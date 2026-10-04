@@ -207,6 +207,15 @@
   // Public API (what compiled JS calls)
   // -----------------------------------------------------------------------
   window.__gofastr = {
+    /** The markup generation this kernel reads (2 = the data-cui-*
+        spelling). Every navigation fetch names it in X-Gofastr-Markup;
+        a server whose markup differs answers with a body that reloads
+        the document instead of a partial this kernel cannot read (see
+        core-ui/runtime.MarkupVersion). Modules read it from here, so a
+        module loaded into an older kernel sends none; nav.js spells the
+        same value as a literal. */
+    _markup: '2',
+
     /** Global document state module. See the DOC_MANIFEST block at the
         top of this file. Split modules (widgets, toasts, backtotop)
         reach it via NS.doc for every persistent <html>/<body> write. */
@@ -1477,8 +1486,11 @@
 
       // Partial fetch. X-Gofastr-From names the origin route so the
       // server renders only the layers the two routes do NOT share and
-      // echoes the swap boundary in X-Gofastr-Swap.
-      const hdrs = { 'X-Gofastr-Navigate': '1' };
+      // echoes the swap boundary in X-Gofastr-Swap. X-Gofastr-Markup is
+      // the kernel's _markup, spelled as a literal here (it costs fewer
+      // gzip bytes than the property read; TestKernelMarkupMatchesGo
+      // holds both spellings to runtime.MarkupVersion).
+      const hdrs = { 'X-Gofastr-Navigate': '1', 'X-Gofastr-Markup': '2' };
       const fromPath = (prevPath || '').split('?')[0];
       if (fromPath && routeEntry(fromPath)) hdrs['X-Gofastr-From'] = fromPath;
       const resp = await fetch(path, { headers: hdrs });
