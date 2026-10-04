@@ -207,6 +207,15 @@
   // Public API (what compiled JS calls)
   // -----------------------------------------------------------------------
   window.__gofastr = {
+    /** The markup generation this kernel reads (2 = the data-cui-*
+        spelling). Every navigation fetch names it in X-Gofastr-Markup;
+        a server whose markup differs answers with a body that reloads
+        the document instead of a partial this kernel cannot read (see
+        core-ui/runtime.MarkupVersion). Modules read it from here, so a
+        module loaded into an older kernel sends none; nav.js spells the
+        same value as a literal. */
+    _markup: '2',
+
     /** Global document state module. See the DOC_MANIFEST block at the
         top of this file. Split modules (widgets, toasts, backtotop)
         reach it via NS.doc for every persistent <html>/<body> write. */
@@ -1477,8 +1486,11 @@
 
       // Partial fetch. X-Gofastr-From names the origin route so the
       // server renders only the layers the two routes do NOT share and
-      // echoes the swap boundary in X-Gofastr-Swap.
-      const hdrs = { 'X-Gofastr-Navigate': '1' };
+      // echoes the swap boundary in X-Gofastr-Swap. X-Gofastr-Markup is
+      // the kernel's _markup, spelled as a literal here (it costs fewer
+      // gzip bytes than the property read; TestKernelMarkupMatchesGo
+      // holds both spellings to runtime.MarkupVersion).
+      const hdrs = { 'X-Gofastr-Navigate': '1', 'X-Gofastr-Markup': '2' };
       const fromPath = (prevPath || '').split('?')[0];
       if (fromPath && routeEntry(fromPath)) hdrs['X-Gofastr-From'] = fromPath;
       const resp = await fetch(path, { headers: hdrs });
@@ -2658,10 +2670,14 @@
   //     without it, `_initToasts` would have run only once at module
   //     load before that DOM existed.
   window.addEventListener('gofastr:navigate', () => {
+    const G = window.__gofastr;
+    // The idle-loaded activelink module reads this at load: only a
+    // document that already navigated client-side has a server mark
+    // for it to clear (src/activelink.js).
+    if (G) G._navigated = true;
     _scanForModules(document);
     // Task A: re-inject aria-live onto any new signal nodes from the swapped page.
     _injectSignalAria();
-    const G = window.__gofastr;
     if (G && G._moduleScanners) {
       for (const name in G._moduleScanners) {
         if (G.loadedModules && G.loadedModules[name]) {
