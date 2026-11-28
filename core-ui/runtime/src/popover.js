@@ -84,6 +84,16 @@
     trigger.classList.add('is-popover-trigger-active');
     trigger.setAttribute('data-cui-popover-trigger', name);
     widget.anchorTrigger = trigger;
+    // A trigger inside an open auto popover (the phone sheet) holds the
+    // popover inside it, so a click in the popover is a click in the
+    // sheet and does not light-dismiss it; a root a closed sheet still
+    // holds goes back to <body>.
+    if (root.showPopover) {
+      const auto = ':is([popover=""],[popover=auto])';
+      const sheet = trigger.closest(auto + ':popover-open');
+      if (sheet) { if (root.parentNode !== sheet) sheet.append(root); }
+      else if (root.parentElement?.closest(auto)) NS.doc.appendBody(root);
+    }
 
     const place = () => {
       if (!Object.prototype.hasOwnProperty.call(NS._widgets, name)
@@ -237,6 +247,20 @@
   };
   document.addEventListener('fui:widget-open', (e) => { if ((e.detail || {}).reinserted) raiseMoved(); });
   document.addEventListener('fui:widget-close', () => queueMicrotask(raiseMoved));
+
+  // An anchored popover goes with what anchored it: it closes with the
+  // auto popover that holds it, and after a navigation that took its
+  // trigger off the page.
+  const closeIf = (gone) => {
+    for (const n in NS._widgets || {}) {
+      const st = NS._widgets[n];
+      if (st?.anchorTrigger && gone(st)) NS.closeWidget(n);
+    }
+  };
+  document.addEventListener('toggle', (e) => {
+    if (e.newState === 'closed') closeIf((st) => st.root !== e.target && e.target.contains?.(st.root));
+  }, true);
+  window.addEventListener('gofastr:navigate', () => closeIf((st) => !st.anchorTrigger.isConnected));
 
   (NS.loadedModules ||= {}).popover = true;
 })();
