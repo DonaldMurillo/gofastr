@@ -428,7 +428,11 @@ func runPluginTrust(args []string) {
 	// Verify that every capability requested in gofastr.settings.yml was
 	// explicitly passed on the command line BEFORE executing the manifest probe.
 	if missingFlags := missingExplicitTrustFlags(*pp, grants); len(missingFlags) > 0 {
-		cli.Fail("Project plugin %q (%s) requests capabilities that must be approved explicitly:", name, strings.Join(pp.Command, " "))
+		source := pp.GoPackage
+		if source == "" {
+			source = strings.Join(pp.Command, " ")
+		}
+		cli.Fail("Project plugin %q (%s) requests capabilities that must be approved explicitly:", name, source)
 		cli.Info("Re-run with: gofastr plugin trust %s %s", name, strings.Join(missingFlags, " "))
 		cli.OsExit(1)
 		return

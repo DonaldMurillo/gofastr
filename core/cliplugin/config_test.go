@@ -338,3 +338,14 @@ func TestDiscoverProjectConfigStopsAtProjectRoot(t *testing.T) {
 		t.Fatalf("unexpected discovered project config: %+v", got)
 	}
 }
+
+func TestGoPackageRequiresConcreteImportPath(t *testing.T) {
+	if !validGoPackage("example.com/project/cmd/plugin") {
+		t.Fatal("rejected a concrete Go import path")
+	}
+	for _, path := range []string{"all", "std", "cmd", "example.com/project/...", "tools/plugin.go", "example.com/plugin@latest", "-toolexec=go", "../plugin", "/tmp/plugin"} {
+		if validGoPackage(path) {
+			t.Errorf("accepted %q as a concrete Go import path", path)
+		}
+	}
+}

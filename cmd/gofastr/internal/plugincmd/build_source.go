@@ -24,7 +24,8 @@ func buildProjectPlugin(ctx context.Context, dir, goPackage string) (path string
 	cmd := exec.CommandContext(ctx, "go", "build", "-mod=readonly", "-buildvcs=false", "-trimpath", "-o", path, goPackage)
 	cmd.Dir = dir
 	cmd.Env = append(cliplugin.BuildExecEnv(cliplugin.EnvOptions{Environ: os.Environ()}),
-		"GOOS="+runtime.GOOS, "GOARCH="+runtime.GOARCH, "CGO_ENABLED=0")
+		"GOOS="+runtime.GOOS, "GOARCH="+runtime.GOARCH, "CGO_ENABLED=0",
+		"GOWORK=off", "GOTOOLCHAIN=local")
 	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
 	cli.Info("Building project plugin %s...", goPackage)
 	if err := cmd.Run(); err != nil {
