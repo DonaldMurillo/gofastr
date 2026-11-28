@@ -34,7 +34,10 @@ few lines, and link the PR or the docs page for the rest.
   `Mcp-Method`/`Mcp-Name` header checks, `LatestHandshakeVersion`,
   `HandshakeProtocolVersions()`, `ErrHeaderMismatch`,
   `ErrMissingRequiredClientCapability`, `ErrUnsupportedProtocolVersion`
-  and the `Meta*` key constants. See
+  and the `Meta*` key constants. A `-32022` refusal's `data.supported`
+  lists only the per-request revisions; a request naming a handshake
+  revision in `_meta` is refused with a message that says to use
+  `initialize`. See
   [MCP server](framework/docs/content/mcp.md#per-request-protocol-2026-07-28)
   ([#945](https://github.com/DonaldMurillo/gofastr/pull/945)).
 - **MCP `2025-11-25`.** `initialize` now negotiates `2025-11-25` beside

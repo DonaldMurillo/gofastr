@@ -177,3 +177,19 @@ func TestNestedArgsRefusalIsNotTheCallersToolError(t *testing.T) {
 		t.Fatalf("outer tools/call = %s, want the nested -32602 as a JSON-RPC error, not an isError result", b)
 	}
 }
+
+// A tool its gate hides answers tools/call with -32602 not found even when the arguments fail its inputSchema: the
+// isError answer is only for a call that passed the gates, so it never confirms a hidden tool exists.
+func TestGateHiddenToolIsNotFoundNotToolError(t *testing.T) {
+	s := NewServer()
+	schema := map[string]any{"type": "object", "properties": map[string]any{"n": map[string]any{"type": "integer"}}, "required": []string{"n"}}
+	noop := func(context.Context, map[string]any) (any, error) { return "ok", nil }
+	if err := s.RegisterTool("hidden", "d", schema, noop, WithToolGate(func(context.Context) error { return errors.New("no") })); err != nil {
+		t.Fatal(err)
+	}
+	resp := s.HandleRequest(context.Background(), Request{JSONRPC: "2.0", ID: 1, Method: "tools/call", Params: json.RawMessage(`{"name":"hidden","arguments":{"n":"x"}}`)})
+	b, _ := json.Marshal(resp)
+	if resp.Error == nil || resp.Error.Code != ErrInvalidParams || !strings.Contains(resp.Error.Message, "not found") || strings.Contains(string(b), `"isError"`) {
+		t.Fatalf("hidden tools/call = %s, want -32602 not found and no isError result", b)
+	}
+}
