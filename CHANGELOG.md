@@ -49,7 +49,9 @@ few lines, and link the PR or the docs page for the rest.
   hidden resource `-32002`; both answered `-32601` before. Arguments that
   fail a tool's `inputSchema` now answer `tools/call` with an `isError`
   result naming the argument, not a JSON-RPC error, so a model can retry;
-  `CallTool` still returns the `-32602` `*RPCError`. A client that branched
+  `CallTool` still returns the `-32602` `*RPCError`. Only the call's own
+  schema check answers `isError`: a handler returning a nested `CallTool`'s
+  refusal answers it as that JSON-RPC error. A client that branched
   on those codes must read the new ones. See
   [MCP server](framework/docs/content/mcp.md)
   ([#944](https://github.com/DonaldMurillo/gofastr/pull/944)).
