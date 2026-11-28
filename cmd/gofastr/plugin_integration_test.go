@@ -737,12 +737,17 @@ plugins:
 		}
 	}
 
-	if _, _, code := runDispatch(t, "seamer"); code == 0 {
-		t.Fatal("project plugin ran before trust")
+	for _, args := range [][]string{{"seamer"}, {"plugin", "doctor", "seamer"}} {
+		out, stderr, code := runDispatch(t, args...)
+		if code == 0 || !strings.Contains(out+stderr, "not trusted") ||
+			!strings.Contains(out+stderr, "gofastr plugin trust seamer") {
+			t.Fatalf("%v should show how to trust the source plugin: %d: %s%s", args, code, out, stderr)
+		}
 	}
 	assertMissing()
 	out, stderr, code := runDispatch(t, "plugin", "trust", "seamer")
-	if code == 0 || !strings.Contains(out+stderr, "--allow-override validate") || strings.Contains(out, "Building project plugin") {
+	if code == 0 || !strings.Contains(out+stderr, "--allow-override validate") ||
+		!strings.Contains(out+stderr, "example.com/helper") || strings.Contains(out, "Building project plugin") {
 		t.Fatalf("trust without grants = %d: %s%s", code, out, stderr)
 	}
 	assertMissing()

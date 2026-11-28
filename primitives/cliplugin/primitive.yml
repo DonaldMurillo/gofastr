@@ -21,6 +21,8 @@ invariants:
       - test: core/cliplugin.TestPrepareVerifiedExecPreventsTOCTOU
       - test: cmd/gofastr.TestProjectPluginTrustAndTamper
       - test: cmd/gofastr.TestProjectPluginTrustBuildsGoPackage
+      - test: cmd/gofastr/internal/plugincmd.TestBuildProjectPluginUsesLocalModule
+      - test: core/cliplugin.TestGoPackageRequiresConcreteImportPath
       - test: cmd/gofastr.TestTrustRequiresExplicitGrants
   - id: project-paths-confined
     rule: A project plugin path resolves inside the project root as a single direct executable, rejecting bare PATH launchers, traversal, and symlinks that escape it.

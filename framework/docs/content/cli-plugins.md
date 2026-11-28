@@ -112,14 +112,20 @@ plugins:
 
 `gofastr plugin trust release-helper --allow-hook pre:release` builds the
 package for the host platform and verifies its manifest. The package must
-be a Go command that builds with CGO disabled and with the project's
-existing module dependencies. The verified executable is cached at
+be a Go command that builds with CGO disabled. Trust uses the installed
+Go toolchain and the project's `go.mod`, including `replace` targets
+outside the project. It ignores `go.work` and uses the plugin environment
+allowlist. Private dependencies that require `SSH_AUTH_SOCK` or credentials
+in `GOPROXY` must already be in the module cache or available through a
+local `replace`.
+The verified executable is cached at
 `.gofastr/plugins/release-helper.exe` on every platform. Keep that
 directory out of version control.
 
 Discovery and command dispatch use the cached executable and apply the
 same SHA-256 pin as a directly declared project executable. Run the trust
 command again after changing the package or updating its dependencies.
+`gofastr plugin untrust` leaves the cached file in place. You can delete it.
 The optional `config` mapping is application data that the plugin can
 read from the project settings file.
 

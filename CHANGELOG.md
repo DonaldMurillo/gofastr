@@ -26,6 +26,10 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Added
 
+- **Project CLI plugins can declare `go_package` and `config`**
+  in `gofastr.settings.yml`. `gofastr plugin trust` builds and verifies the Go
+  command before caching its executable. See
+  [CLI plugins](framework/docs/content/cli-plugins.md#project-plugins-from-go-source).
 - **`mcp.ProtocolVersionHeader`** names the `MCP-Protocol-Version` HTTP
   header. See [MCP server](framework/docs/content/mcp.md)
   ([#943](https://github.com/DonaldMurillo/gofastr/pull/943)).
