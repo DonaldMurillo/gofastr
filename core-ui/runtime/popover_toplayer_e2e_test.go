@@ -96,34 +96,33 @@ func TestReattachedPopoverRisesAgain(t *testing.T) {
 	}
 }
 
-// A closing dialog hands the panels it held back to <body>, which takes
-// an open popover out of the top layer; once that close is done the
-// popover rises again instead of staying hidden.
-func TestPopoverMovedByAClosingDialogRisesAgain(t *testing.T) {
-	var fetches atomic.Int32
-	srv := openAnchorServer(t, &fetches)
+// A popover opened from inside a modal dialog widget mounts inside the
+// dialog, its trigger with it. When the dialog closes, its teardown hands
+// its panels back to <body>, out of the top layer; the next placement
+// finds the trigger gone and closes the popover, rather than leaving it
+// open and undrawn.
+func TestPopoverInAClosingDialogClosesWithIt(t *testing.T) {
+	srv := sheetAnchorServer(t)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
-	var moved bool
+	var inside bool
 	if err := chromedp.Run(ctx,
 		chromedp.Navigate(srv.URL+"/"),
 		chromedp.WaitVisible(`#ready`, chromedp.ByID),
 		until(runtimeReady),
-		chromedp.Evaluate(`document.getElementById('bell').click()`, nil),
+		chromedp.Evaluate(`window.__gofastr.openWidget('dlg')`, nil),
+		until(`!!document.querySelector('dialog[data-cui-widget="dlg"]')?.open`),
+		chromedp.Click(`#bell-dlg`, chromedp.ByID),
 		until(notesRaised),
-		// What the dialog's teardown does after it announces its close.
-		chromedp.Evaluate(`(() => {
-			document.dispatchEvent(new CustomEvent('fui:widget-close', {detail: {name: 'dialog'}}));
-			document.body.append(`+notesRoot+`);
-			return !`+notesRoot+`.matches(':popover-open');
-		})()`, &moved),
+		chromedp.Evaluate(`document.querySelector('dialog[data-cui-widget="dlg"]').contains(`+notesRoot+`)`, &inside),
+		chromedp.Evaluate(`window.__gofastr.closeWidget('dlg')`, nil),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
-	if !moved {
-		t.Fatal("the move did not take the popover out of the top layer; the test needs it to")
+	if !inside {
+		t.Fatal("the popover did not mount inside the open dialog; the test needs it there")
 	}
-	if err := chromedp.Run(ctx, until(notesRaised)); err != nil {
-		t.Fatal("the popover a closing dialog moved stayed out of the top layer, hidden")
+	if err := chromedp.Run(ctx, until(`!Object.prototype.hasOwnProperty.call(window.__gofastr._widgets, 'notes') && `+notesRoot+`.hasAttribute('hidden')`)); err != nil {
+		t.Fatal("after its dialog closed the popover stayed open, out of the top layer and undrawn")
 	}
 }
 
@@ -243,5 +242,112 @@ func TestPopoverWithoutThePopoverAPIIsStillPlaced(t *testing.T) {
 		`(() => { const w = `+notesRoot+`; return [w.style.position, w.hasAttribute('popover') ? 'popover' : 'no popover'].join(' '); })()`)
 	if state != "fixed no popover" {
 		t.Fatalf("without the Popover API the popover is %q, want it placed (fixed) with no popover attribute", state)
+	}
+}
+
+// sheetAnchorServer serves a page whose SSR-inlined popover root has
+// three triggers: one in an auto popover (a phone sheet), one outside
+// it, and one in <main>, which a navigation to /inbox swaps away.
+func sheetAnchorServer(t *testing.T) *httptest.Server {
+	t.Helper()
+	js, err := RuntimeJS()
+	if err != nil {
+		t.Fatal(err)
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("/__gofastr/runtime.js", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/javascript")
+		w.Write([]byte(js))
+	})
+	handleRuntimeModules(t, mux)
+	mux.HandleFunc("/__gofastr/widgets", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprint(w, `[{"cfg":{"name":"notes","hidden":true,"closeOnEscape":true,"closeOnClickOutside":true,"stylePath":"/style/notes.css"},"hidden":true},
+			{"cfg":{"name":"dlg","hidden":true,"backdrop":true,"closeOnEscape":true,"chromePath":"/chrome/dlg"},"hidden":true}]`)
+	})
+	mux.HandleFunc("/style/notes.css", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/css")
+		fmt.Fprint(w, `.cui-widget { position: fixed; } .cui-widget[data-cui-popover-side] { max-inline-size: 360px; background: #fff; }`)
+	})
+	mux.HandleFunc("/chrome/dlg", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		fmt.Fprint(w, `<dialog class="cui-widget" data-cui-widget="dlg" aria-label="Settings"><button id="bell-dlg" type="button" data-cui-open="notes" data-cui-popover-anchor="bottom">Bell</button></dialog>`)
+	})
+	mux.HandleFunc("/", spaPartial(nil, "inbox", "", `<p id="inbox">inbox screen</p>`, `<!doctype html><html><head><title>sheet</title>
+  <script type="application/json" id="gofastr-routes">[{"path":"/"},{"path":"/inbox"}]</script>
+</head><body>
+  <header>
+    <button id="bell-out" type="button" data-cui-open="notes" data-cui-popover-anchor="bottom">Out</button>
+    <div id="sheet" popover style="inset: 0 0 auto auto; margin: 0; width: 200px; height: 80px"><button id="bell-in" type="button" data-cui-open="notes" data-cui-popover-anchor="bottom">In</button></div>
+  </header>
+  <main><button id="bell-main" type="button" data-cui-open="notes" data-cui-popover-anchor="bottom">Main</button></main>
+  <div class="cui-widget" data-cui-widget="notes" role="dialog" aria-label="Notifications" hidden><p id="note-body">a note</p></div>
+  <span id="ready">ready</span>
+  <script src="/__gofastr/runtime.js"></script>
+</body></html>`))
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+const sheetOpen = `document.getElementById('sheet').matches(':popover-open')`
+
+// A popover opened from a trigger in an open auto popover (the phone
+// sheet) lives inside it, so a click in the popover leaves the sheet open;
+// it closes with the sheet, and opened later from outside the sheet it
+// is back in <body>, raised on top.
+func TestPopoverInsideASheetStaysWithTheSheet(t *testing.T) {
+	srv := sheetAnchorServer(t)
+	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
+	var sheetAfterClick bool
+	var parent string
+	if err := chromedp.Run(ctx,
+		chromedp.Navigate(srv.URL+"/"),
+		chromedp.WaitVisible(`#ready`, chromedp.ByID),
+		until(runtimeReady),
+		chromedp.Evaluate(`document.getElementById('sheet').showPopover()`, nil),
+		chromedp.Click(`#bell-in`, chromedp.ByID),
+		until(notesRaised),
+		chromedp.Click(`#note-body`, chromedp.ByID),
+		chromedp.Sleep(200*time.Millisecond),
+		chromedp.Evaluate(sheetOpen+` && `+notesRaised, &sheetAfterClick),
+	); err != nil {
+		t.Fatalf("chromedp: %v", err)
+	}
+	if !sheetAfterClick {
+		t.Fatal("a click inside the popover closed the sheet that holds its trigger")
+	}
+	if err := chromedp.Run(ctx,
+		chromedp.Evaluate(`document.getElementById('sheet').hidePopover()`, nil),
+		until(notesRoot+`.hasAttribute('hidden')`),
+		chromedp.Click(`#bell-out`, chromedp.ByID),
+		until(notesRaised),
+		chromedp.Evaluate(notesRoot+`.parentElement.tagName`, &parent),
+	); err != nil {
+		t.Fatalf("chromedp: %v", err)
+	}
+	if parent != "BODY" {
+		t.Fatalf("opened from outside the sheet the popover sits in %s, want <body>", parent)
+	}
+}
+
+// A client navigation that swaps the trigger off the page closes the
+// popover it anchored, rather than leaving it over the new page.
+func TestNavigationAwayFromTheTriggerClosesThePopover(t *testing.T) {
+	srv := sheetAnchorServer(t)
+	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
+	if err := chromedp.Run(ctx,
+		chromedp.Navigate(srv.URL+"/"),
+		chromedp.WaitVisible(`#ready`, chromedp.ByID),
+		until(runtimeReady),
+		chromedp.Click(`#bell-main`, chromedp.ByID),
+		until(notesRaised),
+		chromedp.Evaluate(`window.__gofastr.navigate('/inbox')`, nil),
+		until(`!!document.getElementById('inbox')`),
+	); err != nil {
+		t.Fatalf("chromedp: %v", err)
+	}
+	if err := chromedp.Run(ctx, until(`!`+notesRoot+` || `+notesRoot+`.hasAttribute('hidden')`)); err != nil {
+		t.Fatal("the popover stayed open after a navigation took its trigger off the page")
 	}
 }

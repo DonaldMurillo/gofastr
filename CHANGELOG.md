@@ -130,6 +130,12 @@ few lines, and link the PR or the docs page for the rest.
   v5 leaves dotfiles out.
 
 ### Fixed
+- **Anchored popovers go with their trigger** (#947). A popover opened
+  from inside a phone sheet stays inside it, so clicking in the popover no
+  longer closes the sheet, and it closes when the sheet does. A
+  `NotificationBell` or any other `data-cui-open` link inside a
+  `PhoneSheet` no longer closes the sheet. An anchored popover closes when
+  a client navigation takes its trigger off the page.
 
 - **`gofastr generate app` no longer follows a font download's redirect
   to another host or to plain http.** It asks only https fonts.googleapis.com
