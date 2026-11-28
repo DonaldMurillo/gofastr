@@ -10,6 +10,8 @@ twins:
     sites:
       - path: core/mcp/protocol.go
         note: negotiateProtocolVersion, and refuseVersionHeader in core/mcp/transport.go.
+      - path: core/mcp/server.go
+        note: callTool, which answers an unknown or gate-hidden tool with -32602 not found.
       - path: framework/experimental/harness/control/mcpserver/server.go
         note: handleInitialize, which always answers 2024-11-05; its http.go reads no MCP-Protocol-Version; an unknown tool still answers -32601.
   - job: Run an app-supplied gate or callback under a recover guard that logs the scrubbed panic and fails closed.
@@ -58,10 +60,11 @@ invariants:
       - test: core/mcp.TestNonScalarIDRefused
       - test: core/mcp.TestInvalidJSONRPCVersion
   - id: args-refusal-is-a-tool-error
-    rule: On the wire, tools/call answers arguments that fail the tool's inputSchema with a result carrying isError true and the reason as its one text block, without running the handler, while CallTool and CallToolFor return an *RPCError with -32602 for the same arguments; a handler that returns such an RPCError from a nested CallTool answers it as a JSON-RPC error, not as the caller's isError.
+    rule: On the wire, tools/call answers a call that passes the tool's gates but whose arguments fail the tool's own inputSchema with a result carrying isError true and the reason as its one text block, without running the handler, while CallTool and CallToolFor return an *RPCError with -32602 for the same arguments; a handler that returns such an RPCError from a nested CallTool answers it as a JSON-RPC error, not as the caller's isError, and a tool its gates hide answers -32602 not found, never isError.
     enforced_by:
       - test: core/mcp.TestArgsRefusalIsToolExecutionError
       - test: core/mcp.TestNestedArgsRefusalIsNotTheCallersToolError
+      - test: core/mcp.TestGateHiddenToolIsNotFoundNotToolError
       - test: core/mcp.TestToolCallArgsMatchInputSchema
   - id: not-found-codes
     rule: tools/call answers an unknown or hidden tool with -32602 and resources/read answers an unknown or hidden resource with -32002 (ErrResourceNotFound); -32601 is kept for an unknown method.
