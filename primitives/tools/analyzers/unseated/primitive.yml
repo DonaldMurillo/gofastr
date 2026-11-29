@@ -4,11 +4,11 @@ code:
   - internal/analyzers/unseated/
 invariants:
   - id: stream-needs-a-seat
-    rule: A family whose package-local call flood holds a stream open (a Content-Type text/event-stream header set or written, a websocket Upgrade, an http.Hijacker.Hijack) and a park (a for or select loop blocking on a receive or ctx.Done(), a channel range, a conn read loop) and no seat acquisition is reported at each open site.
+    rule: A family whose package-local call flood holds a stream open (a Content-Type text/event-stream header set or written, a websocket Upgrade, an http.Hijacker.Hijack) and a park (a for or select loop blocking on a receive or ctx.Done(), a channel range, a conn read loop) and no seat acquisition is reported at each open site. A Hijack call inside a function or method named Hijack or Upgrade is a pass-through, not an open site, so a forwarding wrapper and a local Upgrade stay quiet while their parking callers report (us.go openThroughWrapper and openLocalUpgrade).
     enforced_by:
       - test: internal/analyzers/unseated.TestUnseated
   - id: what-counts-as-a-seat
-    rule: A seat is a call whose name contains seat, or len of a seat-, subs-, stream- or peer-named map compared against a non-zero bound, anywhere on the flood.
+    rule: A seat is a call whose name contains seat, a method call or field read on a value of a core/stream type whose own name contains seat (us.go seatedByPoolCall and seatedByPoolField), or len of a seat-, subs-, stream- or peer-named map compared against a non-zero bound, anywhere on the flood.
     enforced_by:
       - test: internal/analyzers/unseated.TestUnseated
   - id: principal-recheck
