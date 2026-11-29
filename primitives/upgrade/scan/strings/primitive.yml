@@ -29,6 +29,7 @@ invariants:
   - id: classes-as-the-browser-reads-them
     rule: In a value holding a start tag only the class attribute's tokens count, read by internal/retired's markup tokenizer the way a browser builds them; in any other value whitespace-separated tokens count, BEM forms included, and a value holding "{" also counts ".name" selectors with an identifier boundary after them.
     enforced_by:
+      - test: internal/upgrade/scan.TestClassesBEMForms
       - test: internal/upgrade/scan.TestClassesMarkupClassAttrOnly
       - test: internal/upgrade/scan.TestClassesSpacedClassAttr
       - test: internal/upgrade/scan.TestClassesUppercaseClassAttr
