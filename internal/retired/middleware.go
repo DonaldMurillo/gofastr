@@ -15,29 +15,13 @@ import (
 	"github.com/DonaldMurillo/gofastr/internal/renderdiag"
 )
 
-// scanCap bounds how much of a response body the tee records. Pages are
-// finite and whole; the cap only keeps a pathological dev-mode response
-// from parking an unbounded buffer. The scan reads what was recorded.
 const scanCap = 16 << 20
 
-// Middleware arms the retired-markup scan for every response through
-// next: pages, partials, island RPC answers, widget chrome and state,
-// anything an app mounts. framework.App installs it on its router and
-// uihost's standalone router installs it too; it is the only hook.
-// Which bodies are read is decided by Content-Type (see classify), so
-// stylesheets, scripts and streams pass through unrecorded.
-//
-// devMode is the `gofastr dev` predicate (framework/dev's Enabled),
-// asked per request so this package stays leaf-level. In a Go test
-// binary responses are always armed; in production the handler gets
-// the writer it was given and the retired table is never loaded.
+// Middleware scans every finite markup or JSON response through next for
+// retired names, in a Go test binary or while devMode reports true.
 func Middleware(devMode func() bool) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			// A router nested under another armed router: the outer tee
-			// already sees every byte, and a second scan would double
-			// every report. The mark rides the request, because a
-			// wrapper between the two may hide the tee.
 			if r.Context().Value(armedKey{}) != nil || !armed(r.Context(), devMode) {
 				next.ServeHTTP(w, r)
 				return
@@ -50,11 +34,8 @@ func Middleware(devMode func() bool) func(http.Handler) http.Handler {
 	}
 }
 
-// armedKey marks a request an outer Middleware already tees.
 type armedKey struct{}
 
-// armed is the one gate: a Go test binary or `gofastr dev`, minus the
-// per-request production exemption a test can install.
 func armed(ctx context.Context, devMode func() bool) bool {
 	if d, ok := ctx.Value(productionScanKey{}).(*atomic.Bool); ok && d.Load() {
 		return false
@@ -62,11 +43,6 @@ func armed(ctx context.Context, devMode func() bool) bool {
 	return testing.Testing() || devMode()
 }
 
-// reportFindings scans the recorded body and delivers each finding.
-// With no reporter and dev mode on, each (path, name) is logged once
-// per process: `gofastr dev`'s livereload re-serves the same page after
-// every edit, and the console must not drown in repeats. A reporter
-// (a test harness) sees every finding of every response.
 func reportFindings(tee *teeWriter, r *http.Request, dev bool) {
 	if tee.hijacked || tee.buf.Len() == 0 {
 		return
@@ -90,8 +66,6 @@ func reportFindings(tee *teeWriter, r *http.Request, dev bool) {
 	}
 }
 
-// devWarned remembers which (path, finding) pairs were already logged
-// in dev mode.
 var devWarned sync.Map
 
 type devWarnKey struct {
@@ -110,11 +84,8 @@ func devDedupe(path string, f Finding) (skip bool) {
 
 type productionScanKey struct{}
 
-// ProductionScan exempts requests through next from the retired-markup
-// scan the way renderdiag.ProductionStatus exempts them from the
-// test-only 500: a test can drive the production posture (no scan, no
-// table load) inside a test binary. The exemption ends at t.Cleanup,
-// is invisible to any HTTP request, and pans outside a test binary.
+// ProductionScan exempts requests through next from the scan until t
+// ends. It panics outside a test binary.
 func ProductionScan(t testing.TB, next http.Handler) http.Handler {
 	t.Helper()
 	active := renderdiag.TestExemption(t, "retired: ProductionScan")
@@ -124,31 +95,22 @@ func ProductionScan(t testing.TB, next http.Handler) http.Handler {
 	})
 }
 
-// ProductionContext returns ctx carrying the exemption ProductionScan
-// installs, for a caller that builds its own requests: a benchmark
-// timing the production path rather than the test-binary tee. It ends
-// at t.Cleanup and panics outside a test binary.
+// ProductionContext returns ctx carrying the ProductionScan exemption
+// until t ends. It panics outside a test binary.
 func ProductionContext(t testing.TB, ctx context.Context) context.Context {
 	t.Helper()
 	return context.WithValue(ctx, productionScanKey{}, renderdiag.TestExemption(t, "retired: ProductionContext"))
 }
 
-// bodyKind is how a response body is read, decided from its
-// Content-Type at the first WriteHeader or Write.
 type bodyKind int
 
 const (
 	kindUndecided bodyKind = iota
-	kindMarkup             // text/html, xhtml, text/plain: start tags
-	kindJSON               // JSON: each string value holding markup
-	kindSkip               // anything else: not recorded
+	kindMarkup
+	kindJSON
+	kindSkip
 )
 
-// classify maps a Content-Type to a bodyKind. text/plain is markup
-// because the runtime applies a text RPC answer to an html-mode signal
-// as markup; JSON because widget state and JSON RPC answers carry
-// html-mode signal values as strings. Event streams, stylesheets,
-// scripts, images and downloads are skipped and never recorded.
 func classify(contentType string) bodyKind {
 	mt, _, err := mime.ParseMediaType(contentType)
 	if err != nil {
@@ -163,10 +125,6 @@ func classify(contentType string) bodyKind {
 	return kindSkip
 }
 
-// teeWriter records what the handler writes so finish can scan it.
-// Every method passes through unchanged: a retired name is a migration
-// finding, never a change to the response. reveal hands the handler a
-// wrapper exposing exactly the optional interfaces w has.
 type teeWriter struct {
 	http.ResponseWriter
 	buf      bytes.Buffer
@@ -177,10 +135,6 @@ type teeWriter struct {
 
 func (w *teeWriter) tee() *teeWriter { return w }
 
-// decide fixes the body kind from the Content-Type header, sniffing the
-// first chunk the way net/http does when the handler set none. A
-// WriteHeader with no Content-Type leaves the decision to the first
-// Write, where net/http sniffs too.
 func (w *teeWriter) decide(first []byte) {
 	if w.kind != kindUndecided {
 		return
@@ -197,7 +151,7 @@ func (w *teeWriter) decide(first []byte) {
 
 func (w *teeWriter) WriteHeader(code int) {
 	if code >= 100 && code < 200 && code != http.StatusSwitchingProtocols {
-		w.ResponseWriter.WriteHeader(code) // informational: the final status decides
+		w.ResponseWriter.WriteHeader(code)
 		return
 	}
 	w.decide(nil)
@@ -221,9 +175,6 @@ func (w *teeWriter) Write(p []byte) (int, error) {
 	return w.ResponseWriter.Write(p)
 }
 
-// Unwrap lets http.NewResponseController reach the real writer; without
-// it a Flush (or any future controller capability) would silently fail
-// only where the scan is armed.
 func (w *teeWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 
 type teeFlusher struct{ t *teeWriter }
@@ -232,19 +183,11 @@ func (f teeFlusher) Flush() { f.t.ResponseWriter.(http.Flusher).Flush() }
 
 type teeHijacker struct{ t *teeWriter }
 
-// Hijack hands the connection to the handler; from then on nothing it
-// does is a response body, so the scan is dropped.
 func (h teeHijacker) Hijack() (net.Conn, *bufio.ReadWriter, error) {
 	h.t.hijacked = true
 	return h.t.ResponseWriter.(http.Hijacker).Hijack()
 }
 
-// reveal wraps the tee so a handler's interface assertion sees what the
-// underlying writer supports and nothing more: a websocket upgrade
-// asserting http.Hijacker must still find one under the tee, and a
-// writer that cannot flush must not appear to. http.Pusher is not
-// carried: no current browser accepts HTTP/2 push, and the tee only
-// runs in tests and `gofastr dev`.
 func reveal(t *teeWriter) http.ResponseWriter {
 	_, fl := t.ResponseWriter.(http.Flusher)
 	_, hj := t.ResponseWriter.(http.Hijacker)

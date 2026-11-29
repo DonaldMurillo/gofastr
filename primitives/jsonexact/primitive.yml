@@ -1,0 +1,35 @@
+primitive: jsonexact
+summary: JSON decoding that keeps every number an interface value holds exact, for targets holding an any, a map[string]any or an []any, in internal/jsonexact.
+code:
+  - internal/jsonexact/
+on_change:
+  - Code that decodes JSON into an interface-holding target goes through Unmarshal, Decode or a UseNumber decoder and Settle; the floatnum analyzer fires on the rest.
+invariants:
+  - id: big-integers-stay-exact
+    rule: A number of magnitude 2^53 or more under an interface value decodes as a json.Number with its digits, and a smaller one as the float64 json.Unmarshal gives, at any depth, a top-level array or map included.
+    enforced_by:
+      - test: internal/jsonexact.TestUnmarshalKeepsBigIntegers
+      - test: internal/jsonexact.TestUnmarshalKeepsFloatBelowLimit
+      - test: internal/jsonexact.TestSettleAfterStreamDecode
+      - test: internal/jsonexact.TestUnmarshalSettlesATopLevelArray
+  - id: json-unmarshal-errors-kept
+    rule: Data after the first value and a literal out of float64's range are errors, as they are for json.Unmarshal.
+    enforced_by:
+      - test: internal/jsonexact.TestUnmarshalRefusesTrailingData
+      - test: internal/jsonexact.TestUnmarshalRefusesOutOfRange
+  - id: walk-reaches-embeds-and-ends-on-cycles
+    rule: The walk descends an embedded struct of an unexported type, whose exported fields encoding/json fills, and visits each pointer once, so a value that points back into itself ends.
+    enforced_by:
+      - test: internal/jsonexact.TestSettleDescendsUnexportedEmbed
+      - test: internal/jsonexact.TestSettleEndsOnPointerCycle
+decisions:
+  - id: cut-by-magnitude
+    date: 2026-11-29
+    status: accepted
+    decision: Lossless returns a json.Number from 2^53 up and a float64 below, by size rather than by exactness.
+    rejected:
+      - option: Keep a json.Number for every number.
+        why: Code reading an interface has always seen a float64, and under 2^53 every integer has an exact one.
+      - option: Return a float64 whenever it holds the value exactly.
+        why: Past 2^53 not every integer has a float64, so the type a caller sees would change with the digits; at 2^53 and up a json.Number marshals back the same.
+    upholds: [big-integers-stay-exact]

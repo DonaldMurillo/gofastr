@@ -1,0 +1,36 @@
+primitive: uihost.embed.actionscan
+summary: Whether a component's ClientJS calls G.serverAction, read as code, the one answer both embed gates give, gofastr build's check-embed analyzer and the boot walk at Mount, in internal/actionscan.
+code:
+  - internal/actionscan/
+on_change:
+  - A new case goes into testdata/cases.json, which internal/actionscan, framework/uihost's TestBootScanAgreesWithCorpus and cmd/check-embed/embedcheck's TestAnalyzerScanAgreesWithCorpus all run.
+invariants:
+  - id: reads-code-not-bytes
+    rule: ServerActionCall skips comments, string literals, template text and regular-expression literals, telling a regex's / from a division's by what precedes it, and reads a template's ${...} as code.
+    enforced_by:
+      - test: internal/actionscan.TestServerActionCallCorpus
+  - id: any-legal-call-spelling
+    rule: Whitespace or a comment around the dot and before the parenthesis, optional chaining and a parenthesized G still make a call.
+    enforced_by:
+      - test: internal/actionscan.TestServerActionCallCorpus
+  - id: unterminated-input-ends-the-scan
+    rule: An unterminated regex, string, comment or template ends the scan without a call and without reading past the end, and a / with a line break before its end is read as code again.
+    enforced_by:
+      - test: internal/actionscan.TestServerActionCallUnterminated
+decisions:
+  - id: one-scanner-for-both-gates
+    date: 2026-11-29
+    status: accepted
+    decision: The check-embed analyzer and the boot walk both call ServerActionCall.
+    rejected:
+      - option: Let each gate read ClientJS its own way.
+        why: The boot walk matched the bytes G.serverAction( anywhere while check-embed read code, so a mention in a comment passed the build and panicked at boot, and G.serverAction /* … */ ( passed the boot walk after failing the build.
+    upholds: [reads-code-not-bytes]
+  - id: strings-run-only-through-eval
+    date: 2026-11-29
+    status: accepted
+    decision: A call built from a string or a computed property is out of the scan's reach, as it is of the action compiler's lexical rewrite.
+    rejected:
+      - option: Treat every string that mentions G.serverAction as a call.
+        why: A string only becomes code through eval, new Function or a string passed to setTimeout, which the default CSP refuses with script-src 'self' and no 'unsafe-eval'.
+    upholds: [reads-code-not-bytes]

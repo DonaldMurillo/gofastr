@@ -7,11 +7,7 @@ import (
 )
 
 // BrowserPath resolves the executable the test Chrome launches, skipping
-// the test under -short or when no browser is installed. Detection and
-// launch must share one path on every OS; see internal/browserpath for
-// why chromedp's own discovery is not enough. It replaces the
-// browserExecutable helpers framework/uie2e, framework/uihost and
-// framework/static each carried.
+// the test under -short or when no browser is installed.
 func BrowserPath(t testing.TB) string {
 	t.Helper()
 	if testing.Short() {

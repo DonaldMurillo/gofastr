@@ -1,6 +1,4 @@
-// Package linuxbundletest builds Linux desktop bundles for tests: the
-// source form `gofastr desktop build --format=tar.gz` writes, its
-// archive, and the installed form `gofastr desktop install` makes.
+// Package linuxbundletest builds Linux desktop bundles for tests.
 package linuxbundletest
 
 import (
@@ -113,9 +111,7 @@ func TarGz(t testing.TB, s Spec, entries []Entry) []byte {
 	return buf.Bytes()
 }
 
-// Install writes s's installed form at apps/<id> with a receipt for
-// launcher and desktopEntry, as `gofastr desktop install` lays it out,
-// and returns that directory.
+// Install writes s's installed form at apps/<id> and returns that directory.
 func Install(t testing.TB, apps string, s Spec, launcher, desktopEntry []byte) string {
 	t.Helper()
 	dir := filepath.Join(apps, s.ID)
@@ -152,8 +148,7 @@ func Install(t testing.TB, apps string, s Spec, launcher, desktopEntry []byte) s
 	return dir
 }
 
-// WriteSource writes entries as the extracted release directory dir,
-// each at its archive mode, as tar extraction leaves them.
+// WriteSource writes entries as the extracted release directory dir.
 func WriteSource(t testing.TB, dir string, entries []Entry) string {
 	t.Helper()
 	root, err := os.OpenRoot(dir)

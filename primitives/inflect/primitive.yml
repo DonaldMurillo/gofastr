@@ -1,0 +1,18 @@
+primitive: inflect
+summary: The repository's one English singularizer for entity display names, shared by the app generator and framework/i18nui, in internal/inflect.
+code:
+  - internal/inflect/
+on_change:
+  - Singular is naive by design; entity names are identifiers, and an irregular plural such as people comes back as it is.
+invariants:
+  - id: suffix-rules
+    rule: Singular cuts -ies to -y, -sses, -uses (but not -ouses or -auses), -xes, -ches and -shes by "es" and a plain -s by one letter, and leaves a word ending in -ss, -us or -is as it is.
+    enforced_by:
+      - test: internal/inflect.TestSingularSuffixRules
+      - test: internal/inflect.TestSingularRegularPlurals
+  - id: listed-exceptions-at-a-word-start
+    rule: The ieNouns plurals lose only their s, series, species and news stay as they are, and the cutPlurals words lose the letters listed, each only where the word starts at the beginning, after _, - or a space, or as a camelCase part.
+    enforced_by:
+      - test: internal/inflect.TestSingularIeNouns
+      - test: internal/inflect.TestSingularWordsTheSuffixRulesMangled
+      - test: internal/inflect.TestSingularRegularPlurals

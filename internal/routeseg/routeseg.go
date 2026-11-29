@@ -1,8 +1,5 @@
 // Package routeseg holds the app router's segment constraints (":id:int",
-// ":id:uuid", ":slug:alpha", ":code:alnum"): what a constrained segment
-// admits. core-ui/app's router enforces them, and framework/embed reads them
-// to keep a grant's reach to the paths the surface's route matches, without
-// importing the UI layer.
+// ":id:uuid", ":slug:alpha", ":code:alnum").
 package routeseg
 
 import (
@@ -10,18 +7,13 @@ import (
 	"strings"
 )
 
-// constraints is every constraint the router enforces, in the order a
-// registration error lists them: its matcher and the constraints no
-// value satisfies together with it. There is deliberately no "string"
-// constraint: every param is a string, so it would be an unconstrained
-// no-op under a misleading name.
 var constraints = []struct {
 	name     string
 	match    func(string) bool
 	disjoint []string
 }{
 	{"int", isAllDigits, []string{"alpha", "uuid"}},
-	{"uuid", isUUID, []string{"int", "alpha", "alnum"}}, // uuid needs hyphens
+	{"uuid", isUUID, []string{"int", "alpha", "alnum"}},
 	{"alpha", isAllAlpha, []string{"int", "uuid"}},
 	{"alnum", isAllAlnum, []string{"uuid"}},
 }
@@ -41,7 +33,7 @@ func Constraint(seg string) string {
 	if !strings.HasPrefix(seg, ":") {
 		return ""
 	}
-	rest := seg[1:] // drop leading ":"
+	rest := seg[1:]
 	if _, after, ok := strings.Cut(rest, ":"); ok {
 		return after
 	}
@@ -49,16 +41,13 @@ func Constraint(seg string) string {
 }
 
 // ConstraintOK reports whether val, a decoded path segment, satisfies the
-// constraint declared on seg. An absent or unknown constraint passes;
-// unknown names are refused at registration (Valid), so resolve never
-// sees them.
+// constraint declared on seg; an absent or unknown one passes.
 func ConstraintOK(seg, val string) bool {
 	i, ok := lookup(Constraint(seg))
 	return !ok || constraints[i].match(val)
 }
 
-// Valid reports whether name is a constraint the router enforces: the
-// registration-time allowlist.
+// Valid reports whether name is a constraint the router enforces.
 func Valid(name string) bool {
 	_, ok := lookup(name)
 	return ok
@@ -87,8 +76,6 @@ func Overlap(a, b string) bool {
 	return !slices.Contains(constraints[i].disjoint, b) && !slices.Contains(constraints[j].disjoint, a)
 }
 
-// isAllAlpha reports whether s is one or more ASCII letters (the "alpha"
-// constraint). Empty never matches.
 func isAllAlpha(s string) bool {
 	if s == "" {
 		return false
@@ -102,8 +89,6 @@ func isAllAlpha(s string) bool {
 	return true
 }
 
-// isAllAlnum reports whether s is one or more ASCII letters/digits (the
-// "alnum" constraint). Empty never matches.
 func isAllAlnum(s string) bool {
 	if s == "" {
 		return false
@@ -117,8 +102,6 @@ func isAllAlnum(s string) bool {
 	return true
 }
 
-// isAllDigits reports whether s is one or more ASCII digits (the "int"
-// constraint). An empty value never matches, a dynamic segment must bind.
 func isAllDigits(s string) bool {
 	if s == "" {
 		return false
@@ -131,8 +114,6 @@ func isAllDigits(s string) bool {
 	return true
 }
 
-// isUUID reports whether s is a canonical UUID: 8-4-4-4-12 hex digits,
-// case-insensitive, hyphen-separated (36 bytes total).
 func isUUID(s string) bool {
 	if len(s) != 36 {
 		return false

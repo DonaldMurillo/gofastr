@@ -3,8 +3,8 @@ package idslug
 
 import "unicode"
 
-// Make lowercases letters and keeps digits of every script, collapses
-// each other run to one hyphen and trims hyphens at both ends.
+// Make lowercases letters and keeps the letters and digits of every script,
+// turning each other run into one hyphen and trimming hyphens at both ends.
 func Make(s string) string {
 	out := make([]rune, 0, len(s))
 	prevDash := false

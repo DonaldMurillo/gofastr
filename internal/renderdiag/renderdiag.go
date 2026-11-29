@@ -17,10 +17,8 @@ func WithObserver(ctx context.Context, report func(string)) context.Context {
 	return context.WithValue(ctx, observerKey{}, report)
 }
 
-// Report records the panicking subject's type, scrubbed panic and stack
-// before fallback rendering. kind names WHAT panicked — "component",
-// "layout build", "layout area", "fill fallback" — so an operator
-// reading the log is not told a layout panic came from a component.
+// Report logs and reports a recovered render panic; kind names what
+// panicked (component, layout build, layout area, fill fallback).
 func Report(ctx context.Context, kind string, subj any, recovered any) {
 	message := fmt.Sprintf("%s render panic: %T: %s", kind, subj, textsafe.Recovered(recovered))
 	slog.ErrorContext(ctx, message, "stack", string(debug.Stack()))

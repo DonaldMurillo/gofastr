@@ -1,23 +1,5 @@
-// Command tablegen writes internal/retired's retired-name table
-// (retired_table.gen.go) from internal/upgrade's migration registry:
-// every class (strings.classes, css.classes) and attribute
-// (strings.attrs) a breaking note names, kept by names.Keep — the kit's
-// namespaces only, first note wins.
-//
-// The table exists so the dev-mode retired-markup middleware that
-// framework and framework/uihost install does not link the registry:
-// with the registry embedded in those packages, every release-note edit
-// re-ran nearly the whole test suite. TestTableIsCurrent, in this
-// package, fails when the table no longer matches the registry, and a
-// release-note edit selects it because this package imports the
-// registry.
-//
-// This command imports internal/retired/names, never internal/retired:
-// internal/retired only compiles with the table this writes, so a
-// missing, conflicted or stale table must not stop its own regeneration.
-//
-// Run it through go generate (the directive is in internal/retired's
-// set.go):
+// Command tablegen writes internal/retired's retired_table.gen.go from
+// internal/upgrade's migration registry:
 //
 //	go generate ./internal/retired
 package main
@@ -35,7 +17,6 @@ import (
 	"github.com/DonaldMurillo/gofastr/internal/upgrade"
 )
 
-// regenerate is the command a stale table's failure names.
 const regenerate = "go generate ./internal/retired"
 
 func main() {
@@ -58,11 +39,6 @@ func main() {
 	}
 }
 
-// candidates lists every name a breaking note retires, in registry
-// order: releases oldest first, notes as written, and within a note its
-// strings.classes, then css.classes, then strings.attrs. Non-breaking
-// notes contribute nothing: their spellings are not retired. Notes are
-// shared, so every name a note retires carries the same *names.Note.
 func candidates(reg *upgrade.Registry) []names.Entry {
 	var out []names.Entry
 	for i := range reg.Releases {
@@ -85,8 +61,6 @@ func candidates(reg *upgrade.Registry) []names.Entry {
 	return out
 }
 
-// render writes the table: the notes the kept names point at, in first
-// use order, and the kept names in the order names.Keep kept them.
 func render(reg *upgrade.Registry) ([]byte, error) {
 	kept := names.Keep(candidates(reg))
 	index := map[*names.Note]int{}
