@@ -1,0 +1,60 @@
+primitive: tools.analyzers.unboundedbody
+summary: The unboundedbody analyzer, which reports an inbound *http.Request body read, decoded or form-parsed with no size cap on that request's own path.
+code:
+  - internal/analyzers/unboundedbody/
+on_change:
+  - The cap a fix applies is bodylimit.MaxJSONBodyBytes (primitive bodylimit); keep the diagnostic's advice in step with it.
+invariants:
+  - id: request-body-reads-fire
+    rule: io.ReadAll, ioutil.ReadAll, io.Copy, io.CopyBuffer, io.ReadFull, ReadFrom, json.Unmarshal and json, xml and yaml decoders on the Body of an inbound *http.Request, directly, through a local bound once to it or through bufio.NewReader, NewReaderSize or io.TeeReader, are reported unless a cap is on that request's path; an *http.Response body is not this rule's.
+    enforced_by:
+      - test: internal/analyzers/unboundedbody.TestUnboundedBody
+  - id: cap-on-the-reading-path
+    rule: A cap counts when r.Body was rebound from http.MaxBytesReader or io.LimitReader earlier in the reading function, when a same-package helper that rebinds a request's Body was called with r first, when every same-package caller capped the request it passes in, or by mount credit; a cap in a sibling handler of the same file counts for nothing.
+    enforced_by:
+      - test: internal/analyzers/unboundedbody.TestUnboundedBody
+  - id: raw-body-mount-cap-precedes-dispatch
+    rule: Unboundedbody credits a raw-body mount only for a returned http.HandlerFunc that wraps the dispatched request body with a constant http.MaxBytesReader limit immediately before its sole dispatch, and only when every reference to the handler sits inside such a middleware's arguments. Form parsing requires a local or caller-side cap.
+    enforced_by:
+      - test: internal/analyzers/unboundedbody.TestUnboundedBody
+  - id: form-parse-per-handler
+    rule: r.ParseForm, ParseMultipartForm, FormValue, PostFormValue and FormFile in a function with a request parameter are reported once per request per function unless a local or caller-side cap covers them; a bare r.Form or r.PostForm read is not a trigger.
+    enforced_by:
+      - test: internal/analyzers/unboundedbody.TestUnboundedBody
+  - id: tests-are-skipped
+    rule: Reads in _test.go files are not reported.
+    enforced_by:
+      - test: internal/analyzers/unboundedbody.TestUnboundedBody
+decisions:
+  - id: type-aware-lane
+    date: 2026-09-01
+    status: accepted
+    decision: The rule is a type-aware vet analyzer, because io.ReadAll(r.Body) on an inbound request and on an *http.Response are the same spelling with different risks.
+    rejected:
+      - option: a pattern rule in the contracts lane
+        why: A grep cannot tell a request body from a response body.
+    upholds: [request-body-reads-fire]
+  - id: cap-on-the-path-not-in-the-file
+    date: 2026-10-27
+    status: accepted
+    decision: A cap counts only on the path of the request being read.
+    rejected:
+      - option: any MaxBytesReader or LimitReader in the same file (fileHasCap)
+        why: One capped handler silenced an uncapped io.ReadAll(r.Body) in a separately mounted sibling.
+    upholds: [cap-on-the-reading-path]
+  - id: form-parse-needs-its-own-cap
+    date: 2026-09-03
+    status: accepted
+    decision: Form parsing is reported per handler, and mount credit does not cover it.
+    rejected:
+      - option: trust net/http's urlencoded floor
+        why: The stdlib refuses only at 10 MiB, ten times the 1 MiB the auth battery caps the same shape at; admin entitySave, setup handleSubmit and the site demos sat uncapped in files whose other routes were capped.
+    upholds: [form-parse-per-handler]
+  - id: maxbyteshandler-invisible
+    date: 2026-09-03
+    status: accepted
+    decision: A route wrapped in http.MaxBytesHandler at the mount, and GET-only method routing, are invisible to the per-function rule, so such a handler carries its own cap or a query-only accessor.
+    rejected:
+      - option: follow router registrations to credit method routing and MaxBytesHandler
+        why: Nothing in the repo uses MaxBytesHandler, and no GET-only FormValue site exists.
+    revisit_if: A mount in the repo starts using http.MaxBytesHandler.

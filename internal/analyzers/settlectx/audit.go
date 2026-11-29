@@ -15,22 +15,12 @@ import (
 	"golang.org/x/tools/go/types/typeutil"
 )
 
-// audits marks a function that hands the context parameters at these
-// argument indexes, still cancellable, to an audit sink: directly (an
-// interface method on a *Sink/*Auditor value, or one named *Event or
-// *Audit*) or through another audits function. A helper that detaches
-// first (battery/auth's deliverAudit: WithTimeout over WithoutCancel)
-// hands the sink no live context and so carries no fact: its callers are
-// quiet by construction.
 type audits struct{ Index []int }
 
 func (*audits) AFact() {}
 
 func (f *audits) String() string { return fmt.Sprintf("audits%v", f.Index) }
 
-// isAuditCall reports whether call is an interface method that records
-// an audit or security event: the receiver's interface is named *Sink or
-// *Auditor, or the method is named *Event or carries Audit.
 func (a *analyzer) isAuditCall(call *ast.CallExpr) bool {
 	iface, fn := a.ifaceMethod(call)
 	if fn == nil {
@@ -41,8 +31,6 @@ func (a *analyzer) isAuditCall(call *ast.CallExpr) bool {
 		strings.HasSuffix(fn.Name(), "Event") || strings.Contains(fn.Name(), "Audit")
 }
 
-// ifaceMethod returns the named interface and method call invokes, when
-// it is a method called through an interface value.
 func (a *analyzer) ifaceMethod(call *ast.CallExpr) (*types.Named, *types.Func) {
 	sel, ok := ast.Unparen(call.Fun).(*ast.SelectorExpr)
 	if !ok {
@@ -70,17 +58,11 @@ func (a *analyzer) ifaceMethod(call *ast.CallExpr) (*types.Named, *types.Func) {
 	return named, fn
 }
 
-// hostIface reports whether named is an interface a host implements:
-// exported, and declared outside the standard library. An unexported
-// interface is a package's own seam over its drivers (framework/migrate's
-// execQueryer over *sql.DB and *sql.Conn), not a host extension point.
 func hostIface(named *types.Named) bool {
 	pkg := named.Obj().Pkg()
 	return pkg != nil && named.Obj().Exported() && !stdlibPath(pkg.Path())
 }
 
-// stdlibPath: the first path element names a standard-library root. A
-// fixture package ("a") is not one.
 func stdlibPath(path string) bool {
 	first, _, _ := strings.Cut(path, "/")
 	return stdlibRoots[first]
@@ -98,11 +80,6 @@ var stdlibRoots = map[string]bool{
 	"unicode": true, "unique": true, "unsafe": true, "weak": true,
 }
 
-// factIndexes resolves fn's context-argument indexes for either fact
-// kind: the cached fixed-point result when there is one, else — for a
-// foreign function only, this package's own facts never round-trip
-// through export data — the indexes load decodes from fn's object fact.
-// fn is reduced to its Origin before cache and fact lookup.
 func (a *analyzer) factIndexes(
 	fn *types.Func,
 	cache map[*types.Func]map[int]bool,
@@ -126,8 +103,6 @@ func (a *analyzer) factIndexes(
 	return out
 }
 
-// auditIndexes returns the argument indexes at which fn hands a live
-// context to an audit sink.
 func (a *analyzer) auditIndexes(fn *types.Func) map[int]bool {
 	return a.factIndexes(fn, a.audit, func(fn *types.Func) ([]int, bool) {
 		var f audits
@@ -138,9 +113,6 @@ func (a *analyzer) auditIndexes(fn *types.Func) map[int]bool {
 	})
 }
 
-// auditCtxArgs returns the context arguments of call that reach an
-// audit sink: every context argument of a direct sink call, the audits
-// indexes of a helper call.
 func (a *analyzer) auditCtxArgs(call *ast.CallExpr) (args []ast.Expr, helper *types.Func) {
 	info := a.pass.TypesInfo
 	var idx map[int]bool
@@ -165,8 +137,6 @@ func (a *analyzer) auditCtxArgs(call *ast.CallExpr) (args []ast.Expr, helper *ty
 	return args, helper
 }
 
-// collectAudits computes, to a fixed point, the local functions that hand
-// one of their context parameters, still cancellable, to an audit sink.
 func (a *analyzer) collectAudits(fns []*ast.FuncDecl) {
 	for changed := true; changed; {
 		changed = false
@@ -211,7 +181,6 @@ func (a *analyzer) collectAudits(fns []*ast.FuncDecl) {
 	}
 }
 
-// ctxParams maps fn's context parameters to their argument indexes.
 func ctxParams(pass *analysis.Pass, fn *ast.FuncDecl) map[types.Object]int {
 	params := pathflow.ParamIndexes(pass, fn)
 	for obj := range params {
@@ -222,7 +191,6 @@ func ctxParams(pass *analysis.Pass, fn *ast.FuncDecl) map[types.Object]int {
 	return params
 }
 
-// isRequest reports whether obj is an *http.Request: r in r.Context().
 func isRequest(obj types.Object) bool {
 	if obj == nil {
 		return false
@@ -235,11 +203,6 @@ func isRequest(obj types.Object) bool {
 	return ok && n.Obj().Pkg() != nil && n.Obj().Pkg().Path() == "net/http" && n.Obj().Name() == "Request"
 }
 
-// checkAudit walks one body (not its nested literals) for the two audit
-// shapes: an audit event written on the request's own context after a
-// change the request made on it (79cc5197, 9eaba945), and an
-// uncancellable context with no bound handed to a host interface
-// (d799883c).
 func (a *analyzer) checkAudit(r *resolver, body *ast.BlockStmt) {
 	if pathflow.InTestFile(a.pass, body) {
 		return
@@ -292,7 +255,7 @@ func (a *analyzer) checkAudit(r *resolver, body *ast.BlockStmt) {
 				return true
 			}
 			if returnsContext(info.TypeOf(n)) {
-				return true // a derivation, not a change
+				return true
 			}
 			for _, arg := range n.Args {
 				if t := info.TypeOf(arg); t == nil || !isContext(t) {
@@ -307,10 +270,6 @@ func (a *analyzer) checkAudit(r *resolver, body *ast.BlockStmt) {
 	})
 }
 
-// checkHostDetach reports context.WithoutCancel with no bound handed to a
-// host interface: the caller has given up its own cancellation, so a
-// host implementation that blocks (a sink POSTing to a remote) holds it
-// for as long as the remote does (d799883c).
 func (a *analyzer) checkHostDetach(r *resolver, call *ast.CallExpr) {
 	iface, fn := a.ifaceMethod(call)
 	if fn == nil || !hostIface(iface) || a.reported[call.Pos()] {
@@ -329,15 +288,6 @@ func (a *analyzer) checkHostDetach(r *resolver, call *ast.CallExpr) {
 	}
 }
 
-// reportAuditHelpers reports, at a local audit helper's own sink calls,
-// the helpers some caller in this package hands a request context after
-// a change: one report at the place the fix goes (emitSecurity's
-// sink.SecurityEvent before 79cc5197), not one per call site.
-//
-// A helper that hands the context on to another local helper passes the
-// use down: the report lands on the innermost direct sink call (or the
-// call into an imported helper), so a chain emitSecurity → deliverAudit →
-// sink.SecurityEvent reports once, inside deliverAudit.
 func (a *analyzer) reportAuditHelpers() {
 	queue := slices.SortedFunc(maps.Keys(a.auditUses), byPos)
 	for len(queue) > 0 {

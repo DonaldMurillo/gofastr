@@ -1,48 +1,10 @@
-// Package rsakeysize catches an RSA public key built from a decoded
-// modulus that nothing bounds from above.
-//
-// The bug (5c074b43, the 2026-11-01 battery/auth bug bash): passkey
-// registration decoded the COSE RS256 modulus with
-// new(big.Int).SetBytes and checked only BitLen() < 2048. Attestation
-// "none" checks nothing about the key, so anyone could register a
-// 4-Mbit modulus, and every anonymous sign-in attempt against it cost
-// about a minute of CPU: RSA verification grows with the square of
-// the modulus. crypto/tls caps a peer's RSA key at 8192 bits for the
-// same reason (CVE-2023-29409). The fix spelling is an upper bound on
-// the decoded modulus before the key is built:
+// Package rsakeysize reports an RSA public key built from a decoded
+// modulus (big.Int SetBytes, or SetString of a non-constant string), or
+// parsed with x509, that nothing bounds from above. Verification cost
+// grows with the square of the modulus, so a huge key is a CPU denial of
+// service. Refuse the modulus before building the key:
 //
 //	if mod.BitLen() > maxRSABits { return errTooLarge }
-//
-// Shape: an rsa.PublicKey composite literal, or an assignment to an
-// rsa.PublicKey's N field, whose modulus is a big.Int filled by
-// SetBytes, or by SetString of a non-constant string, with no
-// upper-bound BitLen() comparison on that modulus dominating the key
-// construction. A bound counts when it is the condition (or a ||
-// disjunct of the condition) of an earlier if statement whose body
-// leaves (return, panic, continue), or a conjunct of an enclosing if
-// whose then-branch holds the construction, or a call that passes the
-// modulus to a same-package function whose body compares a parameter's
-// BitLen() from above. A lower bound alone (BitLen() < 2048) is the
-// pre-fix shape and does not count. A len() bound on the source bytes
-// counts too: it bounds the modulus the same way.
-//
-// The x509 arm: a *rsa.PublicKey type assertion on the result of
-// x509.ParsePKIXPublicKey, or x509.ParsePKCS1PublicKey's own result,
-// with no upper-bound comparison on that key's N.BitLen() or Size()
-// anywhere in the function. The x509 parsers bound nothing above.
-//
-// Silent postures, deliberately:
-//   - a modulus from a constant (SetString of a literal): a key
-//     compiled into the binary is not attacker input;
-//   - a modulus that is not a SetBytes/SetString result in the
-//     function (generated keys, rsa.GenerateKey, a key read from a
-//     struct the code built itself);
-//   - _test.go files: fixtures build keys from test vectors.
-//
-// Out of reach: a bound checked after construction (pub.Size() >
-// limit before Verify) is not seen by the literal arm; check the
-// modulus before building the key, which is also where a refusal
-// reads best.
 package rsakeysize
 
 import (
@@ -83,7 +45,7 @@ func checkBody(pass *analysis.Pass, body *ast.BlockStmt, bounders map[*types.Fun
 	ast.Inspect(body, func(n ast.Node) bool {
 		switch x := n.(type) {
 		case *ast.FuncLit:
-			return false // checked as its own body
+			return false
 		case *ast.CompositeLit:
 			if !isRSAPublicKey(pass.TypesInfo.TypeOf(x)) {
 				return true
@@ -112,12 +74,10 @@ func checkBody(pass *analysis.Pass, body *ast.BlockStmt, bounders map[*types.Fun
 	})
 }
 
-// isRSAPublicKey reports whether t is rsa.PublicKey or *rsa.PublicKey.
 func isRSAPublicKey(t types.Type) bool {
 	return t != nil && astx.IsNamed(astx.Deref(t), "crypto/rsa", "PublicKey")
 }
 
-// modulusField returns the N value of an rsa.PublicKey literal.
 func modulusField(lit *ast.CompositeLit) ast.Expr {
 	for i, el := range lit.Elts {
 		if kv, ok := el.(*ast.KeyValueExpr); ok {
@@ -133,12 +93,10 @@ func modulusField(lit *ast.CompositeLit) ast.Expr {
 	return nil
 }
 
-// checkModulus reports use when nExpr is a decoded modulus that no
-// upper bound dominates.
 func checkModulus(pass *analysis.Pass, body *ast.BlockStmt, parents map[ast.Node]ast.Node, bound map[types.Object]ast.Expr, bounders map[*types.Func]bool, use ast.Node, nExpr ast.Expr) {
 	nExpr = ast.Unparen(nExpr)
 	var obj types.Object
-	var src ast.Expr // the SetBytes/SetString call
+	var src ast.Expr
 	if id, ok := nExpr.(*ast.Ident); ok {
 		obj = pass.TypesInfo.ObjectOf(id)
 		if b, ok := bound[obj]; ok {
@@ -166,8 +124,6 @@ func checkModulus(pass *analysis.Pass, body *ast.BlockStmt, parents map[ast.Node
 		types.ExprString(nExpr), types.ExprString(call.Fun))
 }
 
-// decodeCall returns e when it is a (*big.Int).SetBytes call, or a
-// SetString call with a non-constant string, nil otherwise.
 func decodeCall(pass *analysis.Pass, e ast.Expr) ast.Expr {
 	call, ok := ast.Unparen(e).(*ast.CallExpr)
 	if !ok || len(call.Args) == 0 {
@@ -192,8 +148,6 @@ func decodeCall(pass *analysis.Pass, e ast.Expr) ast.Expr {
 	return nil
 }
 
-// statementDecode finds obj.SetBytes(x) / obj.SetString(x, base) used
-// as a statement (or its result discarded) in body.
 func statementDecode(pass *analysis.Pass, body *ast.BlockStmt, obj types.Object) ast.Expr {
 	var found ast.Expr
 	ast.Inspect(body, func(n ast.Node) bool {
@@ -215,8 +169,6 @@ func statementDecode(pass *analysis.Pass, body *ast.BlockStmt, obj types.Object)
 	return found
 }
 
-// dominatedByBound reports whether an upper bound on obj (or on the
-// source bytes' len) dominates use.
 func dominatedByBound(pass *analysis.Pass, use ast.Node, parents map[ast.Node]ast.Node, body ast.Node, obj, srcBytes types.Object, bounders map[*types.Func]bool) bool {
 	for _, stmts := range dominance.Prefix(use, parents, body) {
 		for _, st := range stmts {
@@ -255,10 +207,6 @@ func split(e ast.Expr, op token.Token) []ast.Expr {
 	return []ast.Expr{e}
 }
 
-// upperBound reports whether e compares obj.BitLen() (or len(src)) from
-// above. refusal selects the polarity: true for a condition whose
-// branch refuses (size > K), false for one whose branch proceeds
-// (size <= K).
 func upperBound(pass *analysis.Pass, e ast.Expr, obj, srcBytes types.Object, refusal bool) bool {
 	b, ok := ast.Unparen(e).(*ast.BinaryExpr)
 	if !ok {
@@ -277,7 +225,6 @@ func upperBound(pass *analysis.Pass, e ast.Expr, obj, srcBytes types.Object, ref
 	return op == token.LSS || op == token.LEQ
 }
 
-// isSize reports whether e is obj.BitLen() or len(srcBytes).
 func isSize(pass *analysis.Pass, e ast.Expr, obj, srcBytes types.Object) bool {
 	call, ok := ast.Unparen(e).(*ast.CallExpr)
 	if !ok {
@@ -303,8 +250,6 @@ func isSize(pass *analysis.Pass, e ast.Expr, obj, srcBytes types.Object) bool {
 	return false
 }
 
-// callsBounder reports whether the if's Init or Cond passes obj to a
-// same-package function that bounds a parameter's BitLen from above.
 func callsBounder(pass *analysis.Pass, iff *ast.IfStmt, obj types.Object, bounders map[*types.Func]bool) bool {
 	found := false
 	check := func(n ast.Node) {
@@ -333,8 +278,6 @@ func callsBounder(pass *analysis.Pass, iff *ast.IfStmt, obj types.Object, bounde
 	return found
 }
 
-// boundingFuncs finds the package's functions whose body compares a
-// parameter's BitLen() from above in a refusing if.
 func boundingFuncs(pass *analysis.Pass) map[*types.Func]bool {
 	out := map[*types.Func]bool{}
 	for _, decl := range pathflow.FuncsWithBodies(pass) {
@@ -361,8 +304,6 @@ func boundingFuncs(pass *analysis.Pass) map[*types.Func]bool {
 	return out
 }
 
-// checkX509 handles `pk, ok := parsed.(*rsa.PublicKey)` where parsed is
-// an x509.ParsePKIXPublicKey result.
 func checkX509(pass *analysis.Pass, body *ast.BlockStmt, bound map[types.Object]ast.Expr, ta *ast.TypeAssertExpr) {
 	if ta.Type == nil || !isRSAPublicKey(pass.TypesInfo.TypeOf(ta.Type)) {
 		return
@@ -381,11 +322,7 @@ func checkX509(pass *analysis.Pass, body *ast.BlockStmt, bound map[types.Object]
 	checkX509Result(pass, body, parents, ta)
 }
 
-// checkX509Result reports the parsed key expression e when the
-// function never bounds the key it lands in from above.
 func checkX509Result(pass *analysis.Pass, body *ast.BlockStmt, parents map[ast.Node]ast.Node, e ast.Expr) {
-	// The key lands in the first left-hand side of the assignment
-	// holding e.
 	as, ok := parents[e].(*ast.AssignStmt)
 	if !ok || len(as.Lhs) == 0 {
 		return
@@ -403,9 +340,6 @@ func checkX509Result(pass *analysis.Pass, body *ast.BlockStmt, parents map[ast.N
 		id.Name, id.Name)
 }
 
-// keyBounded reports whether body refuses key.N.BitLen() or key.Size()
-// from above anywhere: an if whose body leaves and whose condition (or
-// a || disjunct of it) is size > K or size >= K.
 func keyBounded(pass *analysis.Pass, body *ast.BlockStmt, key types.Object) bool {
 	found := false
 	ast.Inspect(body, func(n ast.Node) bool {
@@ -430,7 +364,6 @@ func keyBounded(pass *analysis.Pass, body *ast.BlockStmt, key types.Object) bool
 	return found
 }
 
-// keySize reports whether e is key.N.BitLen() or key.Size().
 func keySize(pass *analysis.Pass, e ast.Expr, key types.Object) bool {
 	call, ok := ast.Unparen(e).(*ast.CallExpr)
 	if !ok || len(call.Args) != 0 {

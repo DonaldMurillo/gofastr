@@ -1,0 +1,49 @@
+primitive: tools.analyzers.rawtext
+summary: The rawtext analyzer, which keeps every message the framework answers a request with, and every word it writes into a page or hands to the OS, inside the i18n catalog.
+code:
+  - internal/analyzers/rawtext/
+on_change:
+  - The runtime's JavaScript twin of the uitext arm is core-ui/check LintRuntimeProse; a change to what counts as prose is checked against it.
+invariants:
+  - id: response-arms
+    rule: In core, framework, battery, core-ui and examples/meridian, net/http.Error, an i18n.Define inside a function body or with a non-constant key or English, handler.Errorf, a handler.Error literal setting Message, a response helper taking a msg, message, errMsg, errMessage or errorMessage string, an error envelope or problem body whose error, message, title or detail is prose or an error's text, and a constant JSON body written to a ResponseWriter with such a value are reported.
+    enforced_by:
+      - test: internal/analyzers/rawtext.TestRawTextFiresInFrameworkRoots
+  - id: ui-text-arms
+    rule: Prose passed to render.Text, set as a label attribute (aria-label, aria-description, title, placeholder, alt) in a map literal or by index, set on a reader-facing field of a UI-package component by literal or assignment, returned by ScreenTitle or ScreenDescription, handed to the desktop shell's native text calls, or passed to a package helper whose string parameter reaches one of those sinks, is reported.
+    enforced_by:
+      - test: internal/analyzers/rawtext.TestRawTextFiresInFrameworkRoots
+  - id: prose-is-words
+    rule: Prose is a constant, or a concatenation with a constant operand, or a local any assignment gives such a constant, holding two words or one capitalised word; markup, a template, an all-capitals token, a class, key, path or symbol is not prose.
+    enforced_by:
+      - test: internal/analyzers/rawtext.TestRawTextFiresInFrameworkRoots
+  - id: numtext
+    rule: A number turned into Go's digits (strconv.Itoa, FormatInt, FormatUint, FormatFloat, fmt.Sprint or Sprintf of plain numbers) in a phrase params map, render.Text, a label attribute or a reader-facing field is reported.
+    enforced_by:
+      - test: internal/analyzers/rawtext.TestRawTextFiresInFrameworkRoots
+  - id: ctxless
+    rule: A UI component literal with a Ctx context.Context field left unset where a request context is in scope, in kit packages a literal without Ctx handed to a child that always reads its Ctx, and core-ui/store Slice.Default() with a request context in scope are reported.
+    enforced_by:
+      - test: internal/analyzers/rawtext.TestRawTextFiresInFrameworkRoots
+  - id: outside-the-roots-is-quiet
+    rule: Packages outside the four roots and examples/meridian, and _test.go files, are not checked.
+    enforced_by:
+      - test: internal/analyzers/rawtext.TestRawTextQuietOutsideRoots
+      - test: internal/analyzers/rawtext.TestRawTextFiresInFrameworkRoots
+decisions:
+  - id: phrase-is-the-contract
+    date: 2026-10-01
+    status: accepted
+    decision: A refusal is an i18n.Phrase, a package-level catalog key whose last segment is the stable code and whose English the translator replaces per request.
+    rejected:
+      - option: English literals at each http.Error and JSON helper
+        why: 168 http.Error sites and four msg-string helpers held the translated-message-beside-a-code contract only where someone remembered it.
+    upholds: [response-arms]
+  - id: developer-pages-stay-english
+    date: 2026-10-01
+    status: accepted
+    decision: The component gallery, headless.Spec examples, the SDK reference site and the headless.Strings defaults table are exempt from the uitext arm.
+    rejected:
+      - option: translate developer-facing pages too
+        why: They document the API for developers, as the OpenAPI document does, not an app's readers.
+    upholds: [ui-text-arms]

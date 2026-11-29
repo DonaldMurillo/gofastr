@@ -1,0 +1,34 @@
+primitive: tools.analyzers.poisonedconn
+summary: The poisonedconn analyzer, which reports a session reset on a pinned *sql.Conn whose failure would send the connection back to the pool still holding the lock, transaction or setting it was meant to clear.
+code:
+  - internal/analyzers/poisonedconn/
+invariants:
+  - id: resets-on-a-pinned-conn
+    rule: Exec, Query or QueryRow, plain or Context, on a *sql.Conn whose SQL is a constant or a fmt.Sprintf with a constant format and resets session state (pg_advisory_unlock and its _all and _shared forms, RESET, SET other than SET LOCAL, SET TRANSACTION or SET CONSTRAINTS, set_config with false, DISCARD, UNLISTEN, ROLLBACK) is reported when no retire the reset's failure can reach follows.
+    enforced_by:
+      - test: internal/analyzers/poisonedconn.TestPoisonedConn
+  - id: retire-means-badconn
+    rule: A retire is conn.Raw on the same conn handed a literal or a package-local function that returns driver.ErrBadConn, or the conn passed to a package-local helper that does so.
+    enforced_by:
+      - test: internal/analyzers/poisonedconn.TestPoisonedConn
+  - id: success-side-retire-is-no-retire
+    rule: A retire that only the success side of the reset's own error test reaches, the else of if err != nil or the tail after an error branch that leaves, does not count, unless a goto jumps into that tail.
+    enforced_by:
+      - test: internal/analyzers/poisonedconn.TestPoisonedConn
+  - id: exec-unlock-always-fires
+    rule: pg_advisory_unlock run through Exec is reported whatever follows, because the unlock returns false rather than an error when the session does not hold the lock and Exec discards it.
+    enforced_by:
+      - test: internal/analyzers/poisonedconn.TestPoisonedConn
+  - id: no-pinned-session-is-quiet
+    rule: Statements on *sql.Tx or *sql.DB, statements outside the reset list, SQL that is not a readable constant, and _test.go files are not reported.
+    enforced_by:
+      - test: internal/analyzers/poisonedconn.TestPoisonedConn
+decisions:
+  - id: retire-not-close
+    date: 2026-11-10
+    status: accepted
+    decision: A failed reset retires the connection with conn.Raw returning driver.ErrBadConn, so database/sql closes the driver connection and ending the session drops its locks and transaction.
+    rejected:
+      - option: rely on conn.Close
+        why: Close returns the connection to the pool; core/migrate's withLeasedLock and framework/cron's advisory lease both left a lock held by a pooled connection for the life of the process that way.
+    upholds: [resets-on-a-pinned-conn]

@@ -1,0 +1,56 @@
+primitive: tools.analyzers.settlectx
+summary: The settlectx analyzer, which reports an outcome write made on the cancellable context the work it records just ran under, an audit event on the request's context after the change it records, and a host handed context.WithoutCancel with no bound.
+code:
+  - internal/analyzers/settlectx/
+on_change:
+  - The fix this analyzer points at is internal/settle (primitive settle); a change to what counts as detached and bounded is checked against settle.Context.
+invariants:
+  - id: work-is-a-callback-or-a-claim
+    rule: Work is a call of a func-typed parameter, field or map entry (not a local bound to a literal in the same body, not an interface method) under a live context, a call to a function that runs one under its context parameter (a runsCallback fact, to a fixed point), or a claim-named call (claim, dequeue, acquire, lease, lock, reserve); a spawned go call is not work.
+    enforced_by:
+      - test: internal/analyzers/settlectx.TestSettleCtx
+  - id: outcome-after-work-on-the-same-root-fires
+    rule: A later or deferred call whose only result is error, handed a context on the work's root, is reported when its first camel-case word is ack, nack, settle, complete, finish, checkpoint, record, mark, fail, hand or requeue, or it writes a record whose Status or State was set after the work or a literal with a Status or State key; after a claim only release, hand, requeue or unlock settles.
+    enforced_by:
+      - test: internal/analyzers/settlectx.TestSettleCtx
+  - id: roots-follow-derivations
+    rule: A derived context (WithValue, WithCancel, a tracer's Start) keeps its parent's root, r.Context() roots at r, a context field is its own root, context.WithoutCancel ends the chain, and an immediately called literal or named helper is followed by the result index it returns.
+    enforced_by:
+      - test: internal/analyzers/settlectx.TestSettleCtx
+  - id: settle-context-result-is-selected-by-index
+    rule: Settlectx follows the selected context result of named helpers and immediately called function literals through assignments and forwarded returns, with imported detachment facts keyed by result index.
+    enforced_by:
+      - test: internal/analyzers/settlectx.TestSettleCtx
+  - id: detached-and-bounded-is-the-fix
+    rule: WithTimeout or WithDeadline over WithoutCancel, inline, through a local or through a detaches helper, and WithTimeout over context.Background() are quiet; an outcome write under WithoutCancel with no bound, or under a bare context.Background(), is reported.
+    enforced_by:
+      - test: internal/analyzers/settlectx.TestSettleCtx
+  - id: shared-transaction-is-quiet
+    rule: A settle handed the same *sql.Tx, or a type named Tx, as the work commits or rolls back with it and is quiet, as is an outcome write before the work.
+    enforced_by:
+      - test: internal/analyzers/settlectx.TestSettleCtx
+  - id: audit-after-a-change
+    rule: An interface method on a *Sink or *Auditor value, or one named *Event or *Audit*, handed a live context rooted at r.Context() after an earlier call on that root is reported; a helper forwarding its context to such a sink exports an audits fact and the report lands once, on the innermost sink call; an audit with no change before it is quiet.
+    enforced_by:
+      - test: internal/analyzers/settlectx.TestSettleCtx
+  - id: unbounded-detach-to-a-host
+    rule: A method of an exported, non-standard-library interface handed context.WithoutCancel with no timeout over it is reported, and an unexported interface stays quiet.
+    enforced_by:
+      - test: internal/analyzers/settlectx.TestSettleCtx
+decisions:
+  - id: release-is-not-a-callback-settle
+    date: 2026-11-15
+    status: accepted
+    decision: requeue and hand* settle after a callback too, while release and unlock settle only a claim.
+    rejected:
+      - option: treat release as an outcome after any callback
+        why: framework/crud's releaseObjects frees stored media inside the write it follows, which is not an outcome record.
+    upholds: [outcome-after-work-on-the-same-root-fires]
+  - id: cross-function-publish-out-of-reach
+    date: 2026-10-27
+    status: accepted
+    decision: The rule stays within one function body and its facts, so a work and an outcome joined by an event bus in different functions are not seen.
+    rejected:
+      - option: follow EmitAsync from the committed write to webhook.Bridge's publish
+        why: The bus hands the event to another goroutine, and following it would need whole-program dispatch.
+    revisit_if: A second outcome write is lost across the event bus.

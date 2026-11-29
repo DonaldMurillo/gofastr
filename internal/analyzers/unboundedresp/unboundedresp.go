@@ -1,72 +1,8 @@
-// Package unboundedresp catches the unbounded read of an HTTP
-// RESPONSE body: io.ReadAll(resp.Body), or a json/xml/yaml Decoder
-// seated on it, with no io.LimitReader or http.MaxBytesReader anywhere
-// on that body's chain in the function — or one hop away in a
-// same-package helper the body is passed to.
-//
-// Probe: cmd/gofastr/internal/semanticcmd/semantic.go remoteQuery/remoteGet (2026-09-07
-// round-5 red probes). Both fetch a user-named (GOFASTR_URL) endpoint
-// and read its answer with io.ReadAll(resp.Body) /
-// json.NewDecoder(resp.Body): a hostile or wedged endpoint pins memory
-// or holds the CLI forever on a drip feed. evalrunner/mcpprobe.go
-// decodes the booted candidate's /mcp answer the same way.
-//
-// credfetch reported this shape for credential-bearing fetches only;
-// that arm now lives here and covers every client, so the two never
-// double-report. unboundedbody owns REQUEST bodies (r.Body) and
-// deliberately ignores *http.Response; this is the other half of that
-// contract.
-//
-// The fire shape is a read whose argument IS resp.Body. The fix posture
-// reads through the limiter instead — io.ReadAll(io.LimitReader(
-// resp.Body, n)), battery/auth/oidc.go reading 1<<20 is the model — and
-// that read is no sink at all. The one credit for a read of resp.Body
-// itself is a REBIND before it: resp.Body = io.NopCloser(
-// io.LimitReader(resp.Body, n)) or http.MaxBytesReader(w, resp.Body, n)
-// in the same function, or resp handed first to a same-package helper
-// that rebinds its parameter's Body that way. The limiter may sit one
-// local away (limited := io.LimitReader(resp.Body, n);
-// resp.Body = io.NopCloser(limited), 2026-11-03 round): the rebind's
-// right side is resolved through the file's single bindings.
-//
-// Bug bash 2026-10-27 I15 narrowed the credit: it used to be any
-// limiter in the function that MENTIONED the body (wrapsInLimiter), so
-// `_ = io.LimitReader(resp.Body, 1); io.ReadAll(resp.Body)` stayed
-// quiet, and so did an error-path io.ReadAll(resp.Body) beside a capped
-// success-path decode, and a direct read after resp.Body went to a
-// capped reading helper. A limiter bounds what reads through it; a read
-// of the raw body beside it is unbounded.
-//
-// A read is any spelling that pulls the body to EOF: io.ReadAll and
-// ioutil.ReadAll, a json/xml/yaml decoder, io.Copy / io.CopyBuffer into
-// a destination that keeps the bytes in memory, and ReadFrom on one
-// (bytes.Buffer, strings.Builder, a []byte-typed writer). The body may reach it through a local bound once to
-// resp.Body, or through bufio.NewReader / NewReaderSize / io.TeeReader,
-// none of which bounds anything. The 2026-11-02 guard bash found every
-// one of these silent; only io.ReadAll and the decoders on the bare
-// resp.Body selector counted.
-//
-// Silent postures, deliberately:
-//   - io.Copy(io.Discard, resp.Body): the keep-alive drain holds no
-//     memory (the client timeout bounds the drip feed);
-//   - a streaming copy: io.Copy / CopyBuffer / ReadFrom into a writer
-//     that does not keep the bytes (a proxied http.ResponseWriter, an
-//     *os.File download, an io.Writer parameter of unknown type) holds
-//     one chunk at a time, for the same reason the Discard drain is
-//     quiet. Round 3's widening fired on these; the review found them
-//     false positives. Bounding a download's disk use is not this
-//     rule's memory-exhaustion shape;
-//   - request bodies (http.Request.Body): unboundedbody owns them;
-//   - _test.go files: a test client POSTing fixtures to a local
-//     httptest server is not attacker surface;
-//   - a body whose response variable's last binding is a composite
-//     literal (a program-constructed *http.Response): the byte count
-//     is the program's own, not the network's;
-//   - reads through helpers more than one hop away: the cap must be
-//     visible where the read happens or one call away;
-//   - resp.Body handed to a helper (capped or not): the read inside the
-//     helper sees a bare parameter, not a resp.Body selector, so it is
-//     out of this rule's fire shape.
+// Package unboundedresp reports an *http.Response body read to EOF (a
+// ReadAll, a decoder, a copy into memory) with no size bound: the endpoint
+// controls the byte count and can pin memory or drip-feed the reader
+// forever. Read through io.LimitReader or http.MaxBytesReader, or rebind
+// resp.Body to one before the read.
 package unboundedresp
 
 import (
@@ -89,9 +25,7 @@ var Analyzer = &analysis.Analyzer{
 const readMsg = "unbounded read of an *http.Response body: the endpoint controls the byte count — wrap it in io.LimitReader or http.MaxBytesReader before reading (battery/auth/oidc.go reads 1<<20)"
 
 func run(pass *analysis.Pass) (any, error) {
-	// Same-package helpers that REBIND a response parameter's Body to a
-	// limited reader: handing the response to one first is credit.
-	cappingHelpers := map[*types.Func]int{} // fn → index of the rebound parameter
+	cappingHelpers := map[*types.Func]int{}
 	for _, f := range pass.Files {
 		if pathflow.IsTestFile(pass, f) {
 			continue
@@ -118,7 +52,6 @@ func run(pass *analysis.Pass) (any, error) {
 		if pathflow.IsTestFile(pass, f) {
 			continue
 		}
-		// Response variables that are program-constructed, not fetched.
 		literalResp := map[types.Object]bool{}
 		ast.Inspect(f, func(n ast.Node) bool {
 			assign, ok := n.(*ast.AssignStmt)
@@ -150,29 +83,20 @@ func run(pass *analysis.Pass) (any, error) {
 				return true
 			}
 			var src ast.Expr
-			switch qualified(pass, call.Fun) {
+			switch astx.PkgFuncName(pass, call.Fun) {
 			case "io.ReadAll", "ioutil.ReadAll":
-				// io.ReadAll(resp.Body), and its deprecated alias.
 				if len(call.Args) == 1 {
 					src = call.Args[0]
 				}
 			case "json.NewDecoder", "xml.NewDecoder", "yaml.NewDecoder":
-				// json.NewDecoder(resp.Body) / xml.NewDecoder / yaml decoders
 				if len(call.Args) >= 1 {
 					src = call.Args[0]
 				}
 			case "io.Copy", "io.CopyBuffer":
-				// io.Copy(&buf, resp.Body) reads it all into memory as
-				// surely as ReadAll. A copy into a writer that does not
-				// keep the bytes (a ResponseWriter, a file, io.Discard)
-				// streams in fixed chunks and stays quiet.
 				if len(call.Args) >= 2 && buffersInMemory(pass, call.Args[0]) {
 					src = call.Args[1]
 				}
 			default:
-				// buf.ReadFrom(resp.Body) on a bytes.Buffer (or another
-				// in-memory io.ReaderFrom) reads to EOF into memory;
-				// (*os.File).ReadFrom streams.
 				if sel, ok := call.Fun.(*ast.SelectorExpr); ok && sel.Sel.Name == "ReadFrom" && len(call.Args) == 1 && buffersInMemory(pass, sel.X) {
 					src = call.Args[0]
 				}
@@ -189,12 +113,6 @@ func run(pass *analysis.Pass) (any, error) {
 	return nil, nil
 }
 
-// buffersInMemory reports whether a copy destination keeps every byte
-// written to it: a bytes.Buffer, a strings.Builder, or a writer whose
-// type is a []byte. Any other destination (an http.ResponseWriter, an
-// *os.File, io.Discard, an io.Writer interface of unknown dynamic type)
-// streams, holding one chunk at a time, so a copy into it is not the
-// memory exhaustion this rule exists for.
 func buffersInMemory(pass *analysis.Pass, dst ast.Expr) bool {
 	tv, ok := pass.TypesInfo.Types[dst]
 	if !ok || tv.Type == nil {
@@ -218,12 +136,6 @@ func buffersInMemory(pass *analysis.Pass, dst ast.Expr) bool {
 	return false
 }
 
-// reportIfUnbounded fires when a read takes resp.Body itself and
-// nothing rebound resp.Body to a limited reader before the read:
-// directly in this function, or by handing resp to a one-hop helper
-// that rebinds its parameter's Body. A limiter that merely MENTIONS the
-// body is no credit (I15): it bounds whatever reads through it, and
-// this read does not.
 func reportIfUnbounded(pass *analysis.Pass, f *ast.File, call *ast.CallExpr, resp types.Object, literalResp map[types.Object]bool, cappingHelpers map[*types.Func]int, aliases map[types.Object]ast.Expr) {
 	if literalResp[resp] {
 		return
@@ -241,10 +153,6 @@ func reportIfUnbounded(pass *analysis.Pass, f *ast.File, call *ast.CallExpr, res
 	pass.Reportf(call.Pos(), readMsg)
 }
 
-// passesToCappingHelper reports whether fn, before pos, hands the
-// response itself (not its body: a helper given resp.Body cannot rebind
-// resp.Body) to a same-package helper that rebinds that parameter's
-// Body to a limited reader.
 func passesToCappingHelper(pass *analysis.Pass, fn *ast.FuncDecl, resp types.Object, cappingHelpers map[*types.Func]int, pos token.Pos) bool {
 	found := false
 	ast.Inspect(fn.Body, func(n ast.Node) bool {
@@ -272,11 +180,6 @@ func passesToCappingHelper(pass *analysis.Pass, fn *ast.FuncDecl, resp types.Obj
 	return found
 }
 
-// rebindsBody reports whether body, before pos, assigns resp's Body
-// field from an expression holding a limiter over resp's own body:
-// resp.Body = io.NopCloser(io.LimitReader(resp.Body, n)), or
-// http.MaxBytesReader(w, resp.Body, n). Only the rebind makes a later
-// read of resp.Body bounded.
 func rebindsBody(pass *analysis.Pass, body *ast.BlockStmt, resp types.Object, pos token.Pos, aliases map[types.Object]ast.Expr) bool {
 	if resp == nil {
 		return false
@@ -304,11 +207,6 @@ func rebindsBody(pass *analysis.Pass, body *ast.BlockStmt, resp types.Object, po
 	return found
 }
 
-// limitsBodyOf reports whether e contains an io.LimitReader /
-// http.MaxBytesReader call whose reader argument mentions resp —
-// directly, or through a local the limiter was hoisted into
-// (limited := io.LimitReader(resp.Body, n); resp.Body =
-// io.NopCloser(limited)).
 func limitsBodyOf(pass *analysis.Pass, e ast.Expr, resp types.Object, aliases map[types.Object]ast.Expr, depth int) bool {
 	if depth > 4 {
 		return false
@@ -323,7 +221,7 @@ func limitsBodyOf(pass *analysis.Pass, e ast.Expr, resp types.Object, aliases ma
 			return true
 		}
 		limiter := false
-		switch qualified(pass, call.Fun) {
+		switch astx.PkgFuncName(pass, call.Fun) {
 		case "io.LimitReader", "http.MaxBytesReader":
 			limiter = true
 		default:
@@ -337,8 +235,6 @@ func limitsBodyOf(pass *analysis.Pass, e ast.Expr, resp types.Object, aliases ma
 			}
 			return true
 		}
-		// Any other call: its argument may name the local a limiter
-		// was hoisted into.
 		for _, arg := range call.Args {
 			if id, ok := ast.Unparen(arg).(*ast.Ident); ok {
 				if b := aliases[pass.TypesInfo.ObjectOf(id)]; b != nil {
@@ -354,8 +250,6 @@ func limitsBodyOf(pass *analysis.Pass, e ast.Expr, resp types.Object, aliases ma
 	return found
 }
 
-// respObject resolves a call argument naming a response value (resp,
-// &resp, x.resp) to its object, or nil.
 func respObject(pass *analysis.Pass, e ast.Expr) types.Object {
 	e = ast.Unparen(e)
 	if u, ok := e.(*ast.UnaryExpr); ok && u.Op == token.AND {
@@ -370,8 +264,6 @@ func respObject(pass *analysis.Pass, e ast.Expr) types.Object {
 	return nil
 }
 
-// bodyOwner resolves X in X.Body to X's object, when X.Body is the
-// *http.Response field (not a request body or a user struct).
 func bodyOwner(pass *analysis.Pass, arg ast.Expr) (types.Object, bool) {
 	sel, ok := arg.(*ast.SelectorExpr)
 	if !ok || sel.Sel.Name != "Body" {
@@ -421,8 +313,6 @@ func isResponseLit(pass *analysis.Pass, lit *ast.CompositeLit) bool {
 		named.Obj().Pkg().Path() == "net/http" && named.Obj().Name() == "Response"
 }
 
-// mentionsObject reports whether e mentions obj (the response
-// variable) — as resp, resp.Body, &resp.
 func mentionsObject(e ast.Expr, obj types.Object, pass *analysis.Pass) bool {
 	found := false
 	ast.Inspect(e, func(n ast.Node) bool {
@@ -438,7 +328,6 @@ func mentionsObject(e ast.Expr, obj types.Object, pass *analysis.Pass) bool {
 	return found
 }
 
-// funcOf resolves a FuncDecl to its *types.Func object.
 func funcOf(pass *analysis.Pass, fd *ast.FuncDecl) *types.Func {
 	if fd.Name == nil {
 		return nil
@@ -451,8 +340,6 @@ func funcOf(pass *analysis.Pass, fd *ast.FuncDecl) *types.Func {
 	return nil
 }
 
-// indexOfParam returns the positional index of name among fd's
-// parameters.
 func indexOfParam(pass *analysis.Pass, fd *ast.FuncDecl, name *ast.Ident) int {
 	idx := 0
 	for _, field := range fd.Type.Params.List {
@@ -478,25 +365,4 @@ func enclosingFunc(f *ast.File, pos token.Pos) *ast.FuncDecl {
 		}
 	}
 	return match
-}
-
-// qualified renders a call target as "pkg.Func" through the type
-// checker so an aliased import is still the real package.
-func qualified(pass *analysis.Pass, fun ast.Expr) string {
-	sel, ok := fun.(*ast.SelectorExpr)
-	if !ok {
-		return ""
-	}
-	id, ok := sel.X.(*ast.Ident)
-	if !ok {
-		return ""
-	}
-	if pass == nil {
-		return id.Name + "." + sel.Sel.Name
-	}
-	pkg, ok := pass.TypesInfo.Uses[id].(*types.PkgName)
-	if !ok {
-		return ""
-	}
-	return pkg.Imported().Name() + "." + sel.Sel.Name
 }

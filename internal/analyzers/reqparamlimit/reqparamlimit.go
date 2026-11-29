@@ -1,70 +1,8 @@
-// Package reqparamlimit catches unclamped request-sourced integers
-// flowing into limit/cap-shaped call parameters. A client-controlled
-// limit is a denial-of-service lever: a request that says
-// "limit: 9_999_999" makes the server size a search, query, or
-// allocation to the attacker's number. Real instance: the MCP
-// docs-search tool handler forwarded params["limit"] (type-switched
-// out of the request map) verbatim into docs.SearchWithLimit, whose
-// hit list then scaled with whatever the client sent
-// (framework/mcp_introspection.go:282, the seed of this analyzer).
-//
-// Lane: vettool (type-aware), NOT the contracts pattern lane. Two
-// judgements need types.Info and defeat string-pattern rules:
-//   - the callee's parameter NAME at the argument position, resolved
-//     from the callee's types.Signature — docs.SearchWithLimit's
-//     second parameter is named "limit" whatever the import alias or
-//     selector spelling at the call site;
-//   - map type identity: only map[string]any-shaped indexes (string
-//     key, empty-interface element — the decoded-JSON params shape,
-//     named aliases included) count as request-sourced. Typed config
-//     maps (map[string]int) and struct fields never produce an
-//     extraction and stay silent.
-//
-// Sanctioned postures that stay silent:
-//   - a clamp between extraction and use: any comparison of the
-//     extracted variable against a constant literal (limit <= 0,
-//     limit > 100) or a max*-prefixed identifier or field (limit >
-//     maxHits, limit > c.maxHits) in the straight line — this covers
-//     both reassignment clamps (limit = maxHits) and reject-guards
-//     (if limit > maxHits { return err }).
-//   - an expression clamp: limit := min(params["limit"].(int), 100) —
-//     a builtin min/max call anywhere in the assigning expression
-//     counts as clamped in place.
-//   - clean reassignment: limit = defaultLimit after extraction
-//     clears the taint, since the RHS carries none.
-//   - limits sourced from constants, config structs, or typed maps.
-//   - extraction feeding parameters whose name is outside the set (a
-//     string term, a bool flag) — only limit-shaped parameter names
-//     are sinks.
-//
-// Heuristics, exactly as implemented:
-//   - extraction: a type assertion or type switch on m[K] where m is
-//     map[string]any-shaped and K is a string literal matching
-//     (?i)^(limit|max|hits|count|page_?size|batch_?size|top|take)$.
-//     The value may then flow through conversions and plain
-//     assignments; flow is local, forward, straight-line.
-//   - use: the tainted value appears in a positional argument whose
-//     callee parameter name matches the same set. Callee signatures
-//     resolve through types (function or method object, then the
-//     static type of the callee expression); signatures whose
-//     parameters are unnamed match nothing. When no signature is
-//     available at all, fall back to a call-site positional
-//     heuristic — only the FINAL positional argument is treated as
-//     limit-shaped — and builtins and conversions are excluded
-//     outright. The fallback is stated here for completeness: in
-//     compiling code the signature almost always resolves, so the
-//     fallback is effectively unreachable.
-//   - clamp: a comparison (==, !=, <, <=, >, >=) of a tainted
-//     variable against a constant literal or a max* identifier or
-//     field, appearing in an if/switch/for condition between
-//     extraction and use, clears that variable. Taint learned inside
-//     a conditional branch, loop body, or closure stays inside it
-//     (closures are checked as fresh functions with no inherited
-//     taint); assignments made inside type-switch clauses DO escape
-//     the switch, because the switch statement itself always
-//     executes.
-//   - one diagnostic per call site: the first matching argument is
-//     reported at the argument's position.
+// Package reqparamlimit reports a limit-shaped value taken from a decoded
+// request map (params["limit"] and its siblings) and passed, with no clamp
+// in between, to a parameter whose name is limit-shaped: the client then
+// sizes the server's work. Compare it with a constant or a max* bound, or
+// cap it with min.
 package reqparamlimit
 
 import (
@@ -87,17 +25,11 @@ var Analyzer = &analysis.Analyzer{
 	Run:  run,
 }
 
-// nameRe is the request-param and limit-parameter name set.
 var nameRe = regexp.MustCompile(`(?i)^(limit|max|hits|count|page_?size|batch_?size|top|take)$`)
 
-// maxRe matches clamp-bound identifiers and fields (maxHits,
-// maxEntries, MaxBatch).
 var maxRe = regexp.MustCompile(`(?i)^max`)
 
 func run(pass *analysis.Pass) (any, error) {
-	// Function bodies: FuncDecls and FuncLits alike — HTTP and tool
-	// handlers are often closures. Each is analyzed independently;
-	// nothing flows across function boundaries.
 	for _, b := range astx.AllBodies(pass.Files...) {
 		w := &walker{pass: pass, tainted: map[string]string{}}
 		w.block(b.List)
@@ -105,9 +37,6 @@ func run(pass *analysis.Pass) (any, error) {
 	return nil, nil
 }
 
-// walker carries straight-line taint through one function body.
-// tainted maps a variable name to the request-param key that sourced
-// it (used for the diagnostic message).
 type walker struct {
 	pass    *analysis.Pass
 	tainted map[string]string
@@ -141,8 +70,6 @@ func (w *walker) assign(name string, key string, tainted bool) {
 func (w *walker) stmt(s ast.Stmt) {
 	switch st := s.(type) {
 	case *ast.AssignStmt:
-		// Uses are checked against the pre-statement taint; the
-		// assignment then re-taints or cleans its targets.
 		w.checkUses(st.Rhs)
 		key, tainted := w.rhsTaint(st.Rhs)
 		for _, lhs := range st.Lhs {
@@ -177,7 +104,6 @@ func (w *walker) stmt(s ast.Stmt) {
 	case *ast.DeferStmt:
 		w.checkUses([]ast.Expr{st.Call})
 	case *ast.IncDecStmt:
-		// limit++ reads and rewrites in place; taint unchanged.
 	case *ast.IfStmt:
 		if st.Init != nil {
 			w.stmt(st.Init)
@@ -269,10 +195,6 @@ func (w *walker) stmt(s ast.Stmt) {
 	}
 }
 
-// typeSwitch handles `switch v := m[K].(type)`. The switch itself
-// always executes, so assignments its clauses make to outer variables
-// escape it (possible-assignment semantics); the clause variable does
-// not — it is out of scope afterwards.
 func (w *walker) typeSwitch(st *ast.TypeSwitchStmt) {
 	vn, key, isEx := w.typeSwitchExtract(st)
 	if isEx {
@@ -306,9 +228,6 @@ func (w *walker) typeSwitch(st *ast.TypeSwitchStmt) {
 	}
 }
 
-// typeSwitchExtract returns (variable, key, true) when the statement
-// is `v := m[K].(type)` with a request-param-shaped K on a
-// map[string]any-shaped m.
 func (w *walker) typeSwitchExtract(ts *ast.TypeSwitchStmt) (string, string, bool) {
 	if ts.Assign == nil {
 		return "", "", false
@@ -332,9 +251,6 @@ func (w *walker) typeSwitchExtract(ts *ast.TypeSwitchStmt) (string, string, bool
 	return id.Name, key, true
 }
 
-// extractKey reports the request-param key when x is m[K] with K a
-// name-set string literal and m a map with string keys and an
-// empty-interface element (the decoded-JSON params shape).
 func (w *walker) extractKey(x ast.Expr) (string, bool) {
 	idx, ok := x.(*ast.IndexExpr)
 	if !ok {
@@ -362,10 +278,6 @@ func (w *walker) extractKey(x ast.Expr) (string, bool) {
 	return key, true
 }
 
-// rhsTaint reports whether the expressions carry taint (a tainted
-// identifier or an inline extraction), and the sourcing key. A builtin
-// min/max call anywhere in them counts as an expression clamp and
-// wins over taint.
 func (w *walker) rhsTaint(exprs []ast.Expr) (string, bool) {
 	clamped, found := false, false
 	var key string
@@ -388,8 +300,6 @@ func (w *walker) rhsTaint(exprs []ast.Expr) (string, bool) {
 					found, key = true, k
 				}
 			case *ast.IndexExpr:
-				// v := params["limit"]: the two-step read whose
-				// assertion comes later.
 				if k, ok := w.extractKey(n2); ok && !found {
 					found, key = true, k
 				}
@@ -403,8 +313,6 @@ func (w *walker) rhsTaint(exprs []ast.Expr) (string, bool) {
 	return key, found
 }
 
-// argTaint reports whether a call argument carries taint, and the
-// sourcing key.
 func (w *walker) argTaint(arg ast.Expr) (string, bool) {
 	var key string
 	found := false
@@ -431,8 +339,6 @@ func (w *walker) argTaint(arg ast.Expr) (string, bool) {
 	return key, found
 }
 
-// checkUses reports unclamped limit-shaped argument flows in every
-// call inside the expressions. One diagnostic per call site.
 func (w *walker) checkUses(exprs []ast.Expr) {
 	for _, e := range exprs {
 		ast.Inspect(e, func(n ast.Node) bool {
@@ -448,16 +354,13 @@ func (w *walker) checkUses(exprs []ast.Expr) {
 }
 
 const (
-	calleeBuiltin = iota // conversion or builtin call: never a sink here
+	calleeBuiltin = iota
 	calleeResolved
 	calleeUnresolved
 )
 
-// callee classifies the callee of call and returns its signature and
-// short name when resolved.
 func (w *walker) callee(call *ast.CallExpr) (int, *types.Signature, string) {
 	if tv, ok := w.pass.TypesInfo.Types[call.Fun]; ok && tv.IsType() {
-		// A conversion (int(x)) or instantiation, not a call.
 		return calleeBuiltin, nil, ""
 	}
 	switch fn := typeutil.Callee(w.pass.TypesInfo, call).(type) {
@@ -476,8 +379,6 @@ func (w *walker) callee(call *ast.CallExpr) (int, *types.Signature, string) {
 	return calleeUnresolved, nil, ""
 }
 
-// paramNameAt returns the callee parameter name at argument position
-// i, folding variadic tails onto the last parameter.
 func paramNameAt(sig *types.Signature, i int) string {
 	params := sig.Params()
 	n := params.Len()
@@ -495,7 +396,7 @@ func paramNameAt(sig *types.Signature, i int) string {
 
 func (w *walker) checkCall(call *ast.CallExpr) {
 	if call.Ellipsis.IsValid() {
-		return // spread argument has no single position
+		return
 	}
 	kind, sig, fnName := w.callee(call)
 	if kind == calleeBuiltin {
@@ -516,16 +417,12 @@ func (w *walker) checkCall(call *ast.CallExpr) {
 				return
 			}
 		} else if i == len(call.Args)-1 {
-			// Positional fallback, documented above: signature
-			// unavailable, final argument treated as limit-shaped.
 			w.pass.Reportf(arg.Pos(), "reqparamlimit: request-sourced params[%q] passed unclamped to the final parameter of an unresolved callee; clamp it against a constant or max* bound before the call", key)
 			return
 		}
 	}
 }
 
-// clampIDs returns tainted variables compared against a constant
-// literal or a max* identifier/field anywhere in cond.
 func (w *walker) clampIDs(cond ast.Expr) []string {
 	var cleared []string
 	ast.Inspect(cond, func(n ast.Node) bool {
@@ -550,8 +447,6 @@ func (w *walker) clampIDs(cond ast.Expr) []string {
 	return cleared
 }
 
-// isBound reports whether e is a clamp bound: a constant literal or a
-// max*-prefixed identifier or field selector.
 func isBound(e ast.Expr) bool {
 	e = ast.Unparen(e)
 	if _, ok := e.(*ast.BasicLit); ok {
@@ -566,8 +461,6 @@ func isBound(e ast.Expr) bool {
 	return false
 }
 
-// assignedIdents collects every identifier assigned anywhere in the
-// statement list, regardless of path.
 func assignedIdents(list []ast.Stmt) map[string]bool {
 	m := map[string]bool{}
 	for _, s := range list {
