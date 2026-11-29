@@ -1,7 +1,8 @@
 primitive: telemetry.alerts
-summary: The watch loop that writes each finished minute's counts, reads the machine, checks the alert rules, notifies and sends the heartbeat.
+summary: The watch loop that writes each finished minute's counts, reads the machine, checks the alert rules, notifies and sends the heartbeat; and the Alerts counter it checks, which counts failed and slow requests in memory in ten-second buckets over at most an hour.
 code:
   - battery/telemetry/alerts.go
+  - internal/telemetry/alerts.go
   - battery/telemetry/heartbeat.go
 docs:
   - framework/docs/content/telemetry.md
@@ -23,3 +24,30 @@ invariants:
     rule: Init refuses a Heartbeat that is not an absolute http or https URL with a host.
     enforced_by:
       - test: battery/telemetry.TestHeartbeatPingsOnceAMinute
+  - id: rules-do-not-flap
+    rule: A count rule fires when its count reaches AtLeast and resolves only at half of it or less; a disk rule resolves diskSlack points under its line, or one point under a line of diskSlack or less.
+    enforced_by:
+      - test: internal/telemetry.TestAlertDoesNotFlapNearItsThreshold
+      - test: internal/telemetry.TestDiskRuleFollowsTheDisk
+      - test: internal/telemetry.TestDiskRuleResolvesAtAnyLine
+  - id: rules-count-only-what-they-name
+    rule: A rule counts only requests of its kind, on its route when it names one, stamped inside its window.
+    enforced_by:
+      - test: internal/telemetry.TestAlertRulesCountOnlyWhatTheyName
+  - id: unknown-disk-changes-nothing
+    rule: A negative disk percentage changes no disk rule, and before the first reading no disk rule fires.
+    enforced_by:
+      - test: internal/telemetry.TestDiskRuleFollowsTheDisk
+  - id: rules-checked
+    rule: NewAlerts refuses an empty or repeated name, an unknown kind, an AtLeast under 1, a disk rule with a window, a route or a percentage outside 1 to 100, and a window outside one minute to one hour.
+    enforced_by:
+      - test: internal/telemetry.TestAlertRulesAreChecked
+decisions:
+  - id: counts-in-memory
+    date: 2026-11-29
+    status: accepted
+    decision: Alerts counts in memory, in ten-second buckets with an hour of history at most, and a restart starts the counts again.
+    rejected:
+      - option: Keep the counts on disk across a restart.
+        why: A window measured in minutes forgives the counts a restart loses.
+    upholds: [rules-count-only-what-they-name]

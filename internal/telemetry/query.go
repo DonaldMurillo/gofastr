@@ -9,7 +9,6 @@ import (
 	"log/slog"
 	"maps"
 	"math"
-	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -63,17 +62,6 @@ func (s *Store) TailLogs(n int, minLevel slog.Level) ([]LogEntry, error) {
 	return out, err
 }
 
-// wordMatcher reports whether a stored line holds every word of text,
-// in any order and any letter case (ASCII letters; others match as
-// written). Words are what spaces and equals signs separate, so text
-// copied off a screen that shows a line as "GET /search → 200" or
-// "dur_ms=52" finds it: the file holds those as separate JSON values,
-// and the arrow is the screen's own. A quote in a word matches a quote
-// inside a value, never the JSON's own. Text wrapped in double quotes
-// is one word, spaces and all: "mailbox busy" finds those two words
-// side by side. Empty text matches every line.
-//
-// The returned func keeps a scratch buffer: one goroutine at a time.
 func wordMatcher(text string) func(line []byte) bool {
 	var needles [][]byte
 	words := strings.FieldsFunc(text, func(r rune) bool {
@@ -101,9 +89,6 @@ func wordMatcher(text string) func(line []byte) bool {
 	}
 }
 
-// lowerASCII lowers A to Z in place. It leaves every other byte alone,
-// so it cannot map one character onto another the way Unicode folding
-// does.
 func lowerASCII(b []byte) []byte {
 	for i, c := range b {
 		if c >= 'A' && c <= 'Z' {
@@ -114,8 +99,7 @@ func lowerASCII(b []byte) []byte {
 }
 
 // SearchLogs returns up to limit lines stamped in [from, to] that hold
-// every word of text, newest first. See wordMatcher for what a word is
-// and how it is compared.
+// every word of text, newest first.
 func (s *Store) SearchLogs(text string, from, to time.Time, limit int) ([]LogEntry, error) {
 	has := wordMatcher(text)
 	var out []LogEntry
@@ -130,8 +114,7 @@ func (s *Store) SearchLogs(text string, from, to time.Time, limit int) ([]LogEnt
 }
 
 // LogsForTrace returns the lines stamped in [from, to] that carry
-// traceID, oldest first. The window is the trace's own start and end,
-// which is what keeps this a short read.
+// traceID, oldest first.
 func (s *Store) LogsForTrace(traceID string, from, to time.Time) ([]LogEntry, error) {
 	needle, err := traceNeedle(traceID)
 	if err != nil {
@@ -141,7 +124,7 @@ func (s *Store) LogsForTrace(traceID string, from, to time.Time) ([]LogEntry, er
 	err = s.scan(KindLogs, from, to, false, false, func(line []byte) bool {
 		if bytes.Contains(line, needle) {
 			if e, ok := entry(line); ok && inWindow(e.Time, from, to) {
-				e.Line = bytes.Clone(e.Line) // line is the reader's buffer
+				e.Line = bytes.Clone(e.Line)
 				out = append(out, e)
 			}
 		}
@@ -151,8 +134,6 @@ func (s *Store) LogsForTrace(traceID string, from, to time.Time) ([]LogEntry, er
 }
 
 // TraceByID returns the trace's line, or false when no file holds it.
-// It has no time to narrow by, so it asks every day, newest first: a
-// sealed day answers from its ID table, a plain day is read through.
 func (s *Store) TraceByID(traceID string) (json.RawMessage, bool, error) {
 	needle, err := traceNeedle(traceID)
 	if err != nil {
@@ -164,25 +145,20 @@ func (s *Store) TraceByID(traceID string) (json.RawMessage, bool, error) {
 	}
 	for _, d := range days {
 		var found []byte
-		if d.sealed {
-			found, err = s.findSealed(d, traceID, needle)
-		} else {
-			err = s.scanPlain(d, time.Time{}, time.Time{}, false, func(line []byte) bool {
-				if bytes.Contains(head(line), needle) {
-					found = bytes.Clone(line)
-					return false
-				}
-				return true
+		err := readDay(d,
+			func() error {
+				return s.scanPlain(d, time.Time{}, time.Time{}, false, func(line []byte) bool {
+					if bytes.Contains(head(line), needle) {
+						found = bytes.Clone(line)
+						return false
+					}
+					return true
+				})
+			},
+			func() (err error) {
+				found, err = s.findSealed(d, traceID, needle)
+				return err
 			})
-		}
-		// As scan does: a day packed since the listing answers from its
-		// blocks, and one that is gone is passed over.
-		if errors.Is(err, errDayMoved) {
-			found, err = s.findSealed(d, traceID, needle)
-		}
-		if errors.Is(err, os.ErrNotExist) {
-			err = nil
-		}
 		if err != nil || found != nil {
 			return found, found != nil, err
 		}
@@ -233,17 +209,13 @@ type LogQuery struct {
 	// MinLevel is the lowest level listed.
 	MinLevel slog.Level
 	// From and To bound the line's time, inclusive; zero leaves a side
-	// open. A page of older lines is the same query with To set just
-	// before the oldest line already shown.
+	// open.
 	From, To time.Time
 	// SkipPaths leaves out access lines for these paths and the ones
-	// below them ("/__gofastr/"): the fetches of scripts and styles that
-	// otherwise fill a page of the log.
+	// below them.
 	SkipPaths []string
-	// OldestFirst takes the limit from the old end of the window: the
-	// lines just after From, which is the page of newer lines when From
-	// is set just after the newest line already shown. The result is
-	// still returned newest first.
+	// OldestFirst takes the limit from the old end of the window; the
+	// result is still newest first.
 	OldestFirst bool
 }
 
@@ -253,7 +225,6 @@ func (s *Store) Logs(q LogQuery, limit int) ([]LogEntry, error) {
 	return out, err
 }
 
-// budgetEvery is how many lines are read between looks at the clock.
 const budgetEvery = 1024
 
 // Under reports whether a nonempty path matches a prefix exactly or falls
@@ -277,17 +248,12 @@ func UnderNeedles(prefix string) [][]byte {
 	return [][]byte{appendJSONString([]byte(`"path":`), prefix), below}
 }
 
-// LogsWithin is Logs that gives up after budget (zero for no limit): a
-// search for a rare word reads every line of every day, and a sealed
-// day must be unpacked to be read. When it gives up it returns what it
-// found and the time it had read to: lines on the far side of stopped
-// (older, or newer for an OldestFirst query) were not looked at, and
-// the same query bounded there carries on. A zero stopped means the
-// whole window was read.
+// LogsWithin is Logs that gives up after budget (zero for no limit). When
+// it gives up it returns what it found and the time it had read to, where
+// the same query bounded there carries on; a zero stopped means the whole
+// window was read.
 func (s *Store) LogsWithin(q LogQuery, limit int, budget time.Duration) (out []LogEntry, stopped time.Time, err error) {
 	has := wordMatcher(q.Text)
-	// A prefix covers its own path and what is below it, and stops at a
-	// path segment (Under), as the collector's quiet paths do.
 	skips := make([][]byte, 0, 2*len(q.SkipPaths))
 	for _, p := range q.SkipPaths {
 		skips = append(skips, UnderNeedles(p)...)
@@ -310,12 +276,6 @@ func (s *Store) LogsWithin(q LogQuery, limit int, budget time.Duration) (out []L
 	start, seen := time.Now(), 0
 	pg := pageOf[LogEntry]{limit: limit, newestFirst: !q.OldestFirst, at: func(e LogEntry) time.Time { return e.Time }}
 	err = s.scan(KindLogs, q.From, q.To, !q.OldestFirst, false, func(line []byte) bool {
-		// Only lines inside the window count toward a look at the
-		// clock, and only one of them can be where the search stops. A
-		// scan starts a little outside its window, and a search resumed
-		// from where the last one stopped must end up a full stride
-		// further on: counting the lines outside, a stride was what
-		// was left of it after them, which could be a few lines.
 		if budget > 0 {
 			if t, ok := lineTime(line); ok && inWindow(t, q.From, q.To) && !t.Equal(q.To) && !t.Equal(q.From) {
 				if seen++; seen%budgetEvery == 0 && time.Since(start) > budget {
@@ -346,13 +306,12 @@ type TraceQuery struct {
 	// MinDur lists only traces that took at least this long.
 	MinDur time.Duration
 	// From and To bound when the trace ended, inclusive; zero leaves a
-	// side open. To pages older traces, as in LogQuery.
+	// side open.
 	From, To time.Time
-	// Issue, when set, lists only the failed traces of that issue (an
-	// Issue's ID).
+	// Issue, when set, lists only the failed traces of that Issue ID.
 	Issue string
-	// OldestFirst takes the limit from the old end of the window, as in
-	// LogQuery. The result is still returned newest first.
+	// OldestFirst takes the limit from the old end of the window; the
+	// result is still newest first.
 	OldestFirst bool
 }
 
@@ -389,22 +348,13 @@ func (s *Store) Traces(q TraceQuery, limit int) ([]TraceSummary, error) {
 	return out, err
 }
 
-// pageOf gathers one page of a listing. A file is in the order its
-// lines were written, which is the order of their times give or take
-// timeSlop: two requests that end in the same instant can be written
-// either way round. A page cut at the limit-th row read, with the next
-// page asked for by time ("older than the oldest shown"), lost the row
-// that was written out of turn across that cut: it was newer than the
-// page's last row and so on neither page. So the read goes on past the
-// limit until the lines are timeSlop beyond the page's edge, and the
-// page is the limit rows nearest the start by time.
 type pageOf[T any] struct {
 	limit       int
 	newestFirst bool
 	at          func(T) time.Time
 	got         []T
 	full        bool
-	edge        time.Time // the far end of the first limit rows read
+	edge        time.Time
 }
 
 func (p *pageOf[T]) add(row T) {
@@ -421,7 +371,6 @@ func (p *pageOf[T]) add(row T) {
 	}
 }
 
-// more reports whether the scan should go on after line.
 func (p *pageOf[T]) more(line []byte) bool {
 	if !p.full {
 		return true
@@ -436,8 +385,6 @@ func (p *pageOf[T]) more(line []byte) bool {
 	return !t.After(p.edge.Add(timeSlop))
 }
 
-// rows returns the page in the order it was read for: newest first, or
-// oldest first.
 func (p *pageOf[T]) rows() []T {
 	slices.SortStableFunc(p.got, func(a, b T) int {
 		if p.newestFirst {
@@ -448,13 +395,8 @@ func (p *pageOf[T]) rows() []T {
 	return p.got[:min(len(p.got), p.limit)]
 }
 
-// maxMicros is the most microseconds a time.Duration holds.
 const maxMicros = int64(math.MaxInt64 / int64(time.Microsecond))
 
-// micros reads a count of microseconds off a line as a duration. A line
-// is a file anyone with the directory can write: a count past what a
-// duration holds stops at the most one can, and a negative one at zero,
-// instead of wrapping into a small number that looks real.
 func micros(n int64) time.Duration {
 	if n < 0 {
 		return 0
@@ -496,8 +438,6 @@ func ParseTrace(line []byte) (Trace, error) {
 	for i, ws := range wire.Spans {
 		sp := Span{SpanID: ws.SpanID, ParentID: ws.ParentID, Name: ws.Name,
 			Offset: micros(ws.StartUS), Dur: micros(ws.DurUS), Error: ws.Error}
-		// A line holds attributes in the order they were set; a decoded
-		// object does not keep it, so they come back sorted by key.
 		for _, k := range slices.Sorted(maps.Keys(ws.Attrs)) {
 			sp.Attrs = append(sp.Attrs, Attr{Key: k, Value: ws.Attrs[k]})
 		}
@@ -506,8 +446,6 @@ func ParseTrace(line []byte) (Trace, error) {
 	return t, nil
 }
 
-// logsBackward walks log lines newest first, keeping what pick accepts
-// until *out holds limit entries.
 func (s *Store) logsBackward(from, to time.Time, limit int, pick func([]byte) (LogEntry, bool), out *[]LogEntry) error {
 	if limit <= 0 {
 		return nil
@@ -528,7 +466,6 @@ func inWindow(t, from, to time.Time) bool {
 	return (from.IsZero() || !t.Before(from)) && (to.IsZero() || !t.After(to))
 }
 
-// entry reads a log line's time and level. Line aliases the input.
 func entry(line []byte) (LogEntry, bool) {
 	t, ok := lineTime(line)
 	if !ok {
@@ -536,13 +473,11 @@ func entry(line []byte) (LogEntry, bool) {
 	}
 	e := LogEntry{Time: t, Line: line}
 	if lv, ok := stringField(line, `"level":`); ok {
-		// A level slog cannot read stays at Info: the line still shows.
 		_ = e.Level.UnmarshalText([]byte(lv))
 	}
 	return e, true
 }
 
-// summary reads the fields AppendTrace writes ahead of the spans.
 func summary(line []byte) (TraceSummary, bool) {
 	t, ok := lineTime(line)
 	if !ok {
@@ -566,9 +501,6 @@ func summary(line []byte) (TraceSummary, bool) {
 	return sum, true
 }
 
-// head is the part of a trace line that holds its summary: what comes
-// before the spans, which carry "error" and "dur_us" keys of their own.
-// The cut is exact: inside a string the quotes would be escaped.
 func head(line []byte) []byte {
 	h := line[:min(len(line), traceHead)]
 	if i := bytes.Index(h, []byte(`,"spans":[`)); i >= 0 {
@@ -577,8 +509,6 @@ func head(line []byte) []byte {
 	return h
 }
 
-// traceNeedle is the bytes a line carrying traceID contains. Refusing
-// anything but hex keeps a caller's string from shaping the match.
 func traceNeedle(traceID string) ([]byte, error) {
 	if len(traceID) != 32 {
 		return nil, ErrBadTraceID
@@ -592,9 +522,6 @@ func traceNeedle(traceID string) ([]byte, error) {
 	return []byte(`"trace_id":"` + traceID + `"`), nil
 }
 
-// stringField returns the string value that follows the first key in b.
-// key is spelled with its quotes and colon; inside a JSON string those
-// quotes would be escaped, so a match is a real key.
 func stringField(b []byte, key string) (string, bool) {
 	i := bytes.Index(b, []byte(key))
 	if i < 0 {
@@ -619,7 +546,6 @@ func stringField(b []byte, key string) (string, bool) {
 	return "", false
 }
 
-// intField returns the integer that follows the first key in b.
 func intField(b []byte, key string) (int64, bool) {
 	i := bytes.Index(b, []byte(key))
 	if i < 0 {

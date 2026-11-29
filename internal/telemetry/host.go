@@ -9,21 +9,17 @@ import (
 )
 
 // HostReading is one look at the machine and at this process. A field
-// the platform cannot give is zero, and CPU is negative: the first
-// reading has no earlier one to measure from, and only Linux says.
+// the platform cannot give is zero, and CPU negative.
 type HostReading struct {
 	Time time.Time
-	// CPU is the share of all cores that were busy since the reading
-	// before, from 0 to 1.
+	// CPU is the share of all cores busy since the reading before, 0 to 1.
 	CPU float64
-	// MemUsed is the memory programs hold and the kernel cannot hand
-	// back: total less what it reports as available.
+	// MemUsed is total memory less what the kernel reports as available.
 	MemUsed, MemTotal int64
 	// DiskUsed and DiskTotal are of the filesystem the telemetry
-	// directory is on. Space only root may use counts as used.
+	// directory is on.
 	DiskUsed, DiskTotal int64
-	// Goroutines, HeapBytes and RSSBytes are this process's: its
-	// goroutines, the Go heap in use, and the memory it holds.
+	// Goroutines, HeapBytes and RSSBytes are this process's.
 	Goroutines          int
 	HeapBytes, RSSBytes int64
 }
@@ -39,8 +35,7 @@ func (r HostReading) MemPercent() int {
 	return percentOf(r.MemUsed, r.MemTotal)
 }
 
-// HeldBytes is what this process holds: the kernel's count where there
-// is one, else the Go heap.
+// HeldBytes is RSSBytes where the kernel counts it, else HeapBytes.
 func (r HostReading) HeldBytes() int64 {
 	if r.RSSBytes != 0 {
 		return r.RSSBytes
@@ -48,9 +43,8 @@ func (r HostReading) HeldBytes() int64 {
 	return r.HeapBytes
 }
 
-// ByteSize rounds n the way a machine's sizes are read: whole
-// megabytes under a gigabyte, gigabytes to one decimal over it. The
-// unit is "MB" or "GB".
+// ByteSize rounds n to whole megabytes under a gigabyte and to
+// gigabytes over it, and names the unit, "MB" or "GB".
 func ByteSize(n int64) (float64, string) {
 	const mb, gb = 1 << 20, 1 << 30
 	if n < gb {
@@ -66,8 +60,7 @@ func percentOf(used, total int64) int {
 	return int(min(used, total) * 100 / total)
 }
 
-// HostSampler reads the machine. It remembers the CPU counters of its
-// last reading, since a share of time is a difference of two.
+// HostSampler reads the machine.
 type HostSampler struct {
 	dir         string
 	busy, total uint64
@@ -81,8 +74,7 @@ type HostSampler struct {
 }
 
 // NewHostSampler returns a sampler whose disk reading is of the
-// filesystem holding dir. It notes the CPU counters as it is made, so
-// the first reading already measures the time since then.
+// filesystem holding dir.
 func NewHostSampler(dir string) *HostSampler {
 	h := newHostSampler(dir)
 	h.busy, h.total, h.haveCPU = h.cpu()
@@ -106,17 +98,12 @@ func clampInt64(v uint64) int64 {
 	return int64(v)
 }
 
-// Read takes one reading. It is not safe for two callers at once.
+// Read takes one reading. It is not safe for concurrent use.
 func (h *HostSampler) Read(now time.Time) HostReading {
 	r := HostReading{Time: now, CPU: -1, Goroutines: h.goroutines(), HeapBytes: h.heap(), RSSBytes: h.rss()}
 	r.MemUsed, r.MemTotal = h.mem()
 	r.DiskUsed, r.DiskTotal = h.disk(h.dir)
 	if busy, total, ok := h.cpu(); ok {
-		// Counters that went backwards (a restarted container, a
-		// wrapped counter), or that claim more busy time than time
-		// passed, measure nothing: start again from here. A busy
-		// counter that went back alone makes the unsigned difference
-		// enormous, which the last test refuses.
 		if h.haveCPU && total > h.total && busy-h.busy <= total-h.total {
 			r.CPU = float64(busy-h.busy) / float64(total-h.total)
 		}
@@ -125,8 +112,6 @@ func (h *HostSampler) Read(now time.Time) HostReading {
 	return r
 }
 
-// appendHost writes one reading as a line, "time" first as every day
-// file's lines have it. A field with nothing to say is left out.
 func appendHost(b []byte, r HostReading) []byte {
 	b = append(b, `{"time":"`...)
 	b = r.Time.UTC().AppendFormat(b, time.RFC3339)
@@ -152,8 +137,6 @@ func appendHost(b []byte, r HostReading) []byte {
 	return append(b, "}\n"...)
 }
 
-// parseHost reads a line appendHost wrote. A value that is negative or
-// not a number reads as unknown.
 func parseHost(line []byte) (HostReading, bool) {
 	at, ok := lineTime(line)
 	if !ok {
@@ -193,11 +176,10 @@ func (w *Writer) WriteHost(r HostReading) error {
 // HostPoint is the readings of one step of a series.
 type HostPoint struct {
 	Time time.Time
-	// Samples is the readings that fell in the step; with none, the
-	// other fields say nothing.
+	// Samples is the readings that fell in the step.
 	Samples int
-	// CPU is the mean of the step's readings and CPUMax the highest of
-	// them; both are negative when no reading had one.
+	// CPU is the mean of the step's readings and CPUMax the highest;
+	// both are negative when no reading had one.
 	CPU, CPUMax float64
 	// MemUsed is the most any reading in the step saw; DiskUsed is the
 	// step's last.
@@ -207,14 +189,13 @@ type HostPoint struct {
 
 // HostSeries is the machine over a window.
 type HostSeries struct {
-	// Latest is the newest reading in the window; its Time is zero
-	// when there is none.
+	// Latest is the newest reading in the window, zero when none.
 	Latest HostReading
 	Points []HostPoint
 }
 
 // Host returns the machine's readings over [from, to) in steps of
-// whole minutes, as Stats does for requests.
+// whole minutes.
 func (s *Store) Host(from, to time.Time, step time.Duration) (HostSeries, error) {
 	if from.IsZero() || to.IsZero() || !to.After(from) {
 		return HostSeries{}, errors.New("telemetry: host readings need a From before a To")
@@ -274,9 +255,6 @@ func (s *Store) Host(from, to time.Time, step time.Duration) (HostSeries, error)
 	return out, nil
 }
 
-// diskFromBlocks turns a filesystem's block counts into bytes. Numbers
-// that cannot be a disk (no blocks, more free than there are, a size
-// past what an int64 of bytes holds) read as unknown.
 func diskFromBlocks(blocks, avail, bsize uint64) (used, total int64) {
 	if blocks == 0 || bsize == 0 || avail > blocks || bsize > 1<<30 || blocks > (1<<62)/bsize {
 		return 0, 0

@@ -5,25 +5,26 @@ import (
 	"encoding/hex"
 	"hash/fnv"
 	"slices"
+	"strings"
 	"time"
 )
 
-// Issue is one way requests are failing: every failed request with the
-// same route, status and error, once the parts of the error that change
-// from one failure to the next (numbers, IDs) are set aside.
+// Issue is one way requests are failing: the failed requests with the
+// same route, status and error, the changing parts of the error set
+// aside.
 type Issue struct {
 	// ID names the issue in a URL and in TraceQuery.Issue.
 	ID     string
 	Route  string
 	Status int
-	// Err is the error with its changing parts replaced; Example is
-	// the latest failure's error as it was written.
+	// Err is the error with its changing parts replaced; Example is the
+	// latest failure's error as written.
 	Err     string
 	Example string
 	Count   int
 	First   time.Time
 	Last    time.Time
-	// LastTraceID is the latest failure, to open as an example.
+	// LastTraceID is the latest failure.
 	LastTraceID string
 }
 
@@ -36,10 +37,7 @@ func IssueRow(is Issue) map[string]any {
 	}
 }
 
-// MaxIssues bounds how many distinct issues one listing tracks. Past
-// it, failures that fit no issue already seen are counted as left out:
-// an app failing in two thousand different ways has a bug in how its
-// errors are worded, and the list cannot help.
+// MaxIssues bounds how many distinct issues one listing tracks.
 const MaxIssues = 2000
 
 type issueKey struct {
@@ -48,11 +46,6 @@ type issueKey struct {
 	err    string
 }
 
-// stableErr replaces the parts of an error that differ between two
-// failures of the same kind: a run of digits becomes N, and a run of
-// eight or more hex digits and dashes holding a digit (an ID, an
-// address, a UUID) becomes ID. "dial tcp 10.0.0.7:5432" and "dial tcp
-// 10.0.0.9:5432" then group as one.
 func stableErr(s string) string {
 	isHex := func(c byte) bool {
 		return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')
@@ -76,8 +69,6 @@ func stableErr(s string) string {
 			}
 			out = append(out, 'N')
 		default:
-			// Not an ID: keep this byte and look again from the next,
-			// so a word made of hex letters ("deed", "face") stays.
 			out = append(out, s[i])
 			i++
 		}
@@ -106,9 +97,8 @@ func keyOf(sum TraceSummary) issueKey {
 func IssueID(sum TraceSummary) string { return keyOf(sum).id() }
 
 // Issues groups the failed requests that ended in [from, to] and
-// returns up to limit groups, the most recently seen first. Every
-// failed request is kept, so the counts are exact. leftOut counts the
-// failures past the two thousandth distinct issue.
+// returns up to limit groups, the most recently seen first; leftOut
+// counts the failures past MaxIssues distinct issues.
 func (s *Store) Issues(from, to time.Time, limit int) (issues []Issue, leftOut int, err error) {
 	if limit <= 0 {
 		return nil, 0, nil
@@ -126,7 +116,6 @@ func (s *Store) Issues(from, to time.Time, limit int) (issues []Issue, leftOut i
 				leftOut++
 				return true
 			}
-			// Newest first: the first failure met is the latest.
 			g = &Issue{ID: k.id(), Route: sum.Route, Status: sum.Status, Err: k.err, Example: sum.Err,
 				First: sum.Time, Last: sum.Time, LastTraceID: sum.TraceID}
 			groups[k] = g
@@ -151,24 +140,13 @@ func (s *Store) Issues(from, to time.Time, limit int) (issues []Issue, leftOut i
 		if c := b.Last.Compare(a.Last); c != 0 {
 			return c
 		}
-		// Seen in the same instant: the one that happens more comes first.
 		if a.Count != b.Count {
 			if a.Count > b.Count {
 				return -1
 			}
 			return 1
 		}
-		return cmpString(a.ID, b.ID)
+		return strings.Compare(a.ID, b.ID)
 	})
 	return issues[:min(len(issues), limit)], leftOut, nil
-}
-
-func cmpString(a, b string) int {
-	switch {
-	case a < b:
-		return -1
-	case a > b:
-		return 1
-	}
-	return 0
 }
