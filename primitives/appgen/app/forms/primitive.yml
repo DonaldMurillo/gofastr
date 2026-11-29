@@ -1,0 +1,26 @@
+primitive: appgen.app.forms
+summary: Renders the auth forms (login, signup and their error copy seam) and the entity create form with its relation-option script, and finds the screens that host the auth forms.
+code:
+  - cmd/gofastr/internal/appgen/appspec_forms.go
+docs:
+  - framework/docs/content/app-spec.md
+invariants:
+  - id: auth-forms-are-found-at-any-depth
+    rule: A login or signup form nested in a section's children still makes its screen the login or register-error route and gates it as guest-only.
+    enforced_by:
+      - test: cmd/gofastr/internal/appgen.TestAuthGateSeesNestedAuthForms
+      - test: cmd/gofastr/internal/appgen.TestAppSpecSetsRegisterErrorPath
+  - id: auth-links-are-checked
+    rule: The auth forms' footer and forgot-password links go through ui.Link, which degrades an unsafe scheme, and the login form's next field is handler.SafeRelativePathOr of the query.
+    enforced_by:
+      - test: cmd/gofastr/internal/appgen.TestAuthFormHrefRejectsBadScheme
+      - test: cmd/gofastr/internal/appgen.TestLoginFormNextIsARelativePath
+decisions:
+  - id: auth-markup-through-components
+    date: 2026-11-29
+    status: accepted
+    decision: The auth forms are ui.AuthCard, ui.Form, ui.FormField and ui.Link calls, and the hidden next input is html.Input.
+    rejected:
+      - option: Hand-written anchors and inputs through render.Raw.
+        why: render.Raw skipped core-ui/html's URL guard, so a register_href of javascript:... shipped a live anchor, and the generator would own markup outside the design system (hard rule 7).
+    upholds: [auth-links-are-checked]

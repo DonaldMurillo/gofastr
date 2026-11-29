@@ -1,0 +1,59 @@
+primitive: appgen.app.screens
+summary: Renders the screen files - one per standalone screen, one per entity's CRUD screens and the fixed screens_register.go seam - with each screen's mount, imports, record routes, list builder and fallback page header.
+code:
+  - cmd/gofastr/internal/appgen/appspec_screens.go
+docs:
+  - framework/docs/content/app-spec.md
+invariants:
+  - id: screens-without-a-go-name-are-left-out
+    rule: A screen whose type or mount func name would not be a Go identifier is left out of its file, a standalone one as an empty package main file and a CRUD one dropped from its entity's file with its imports, so an unvalidated render still parses.
+    enforced_by:
+      - test: cmd/gofastr/internal/appgen.TestScreenWithNoGoNameIsLeftOut
+      - test: cmd/gofastr/internal/appgen.TestCrudScreenWithNoGoNameIsLeftOut
+  - id: imports-follow-the-emitted-calls
+    rule: A screen file imports core-ui/html, i18nui, framework, net/url and handler when its emitted code calls into them, read from the code's tokens, so a string or comment that names html.Div does not count.
+    enforced_by:
+      - test: cmd/gofastr/internal/appgen.TestHTMLImportIgnoresStringsThatNameIt
+  - id: a-page-has-one-h1
+    rule: A screen none of whose blocks renders an h1, as core/markdown renders it for a markdown block, opens with a page header of its title.
+    enforced_by:
+      - test: cmd/gofastr/internal/appgen.TestScreenWithNoH1GetsPageHeader
+  - id: detail-is-a-drawer-over-its-own-list
+    rule: A detail screen registers as a drawer over its entity's list only when its route less the record param is that list's route.
+    enforced_by:
+      - test: cmd/gofastr/internal/appgen.TestDrawerOnlyOverTheListItSitsUnder
+      - test: cmd/gofastr/internal/appgen.TestAppSpec_NestedCRUDBlocksSynthesized
+  - id: record-base-escapes-each-segment
+    rule: A record screen whose route continues past its record param bases its page on the route up to that param, each param segment escaped on its own, or on / when the param comes first.
+    enforced_by:
+      - test: cmd/gofastr/internal/appgen.TestRecordBaseAtRoot
+  - id: no-record-screen-no-row-links
+    rule: An entity list with no record screen for its entity draws its rows without links.
+    enforced_by:
+      - test: cmd/gofastr/internal/appgen.TestGeneratedListWithoutRecordScreenDrawsNoLinks
+      - test: cmd/gofastr/internal/appgen.TestGeneratedWritableListWithoutRecordScreen
+  - id: entity-routes-use-the-framework-table
+    rule: A generated screen reaches an entity's API at the table entity.Define names, so a camel-case entity routes on its snake-case table like the server does.
+    enforced_by:
+      - test: cmd/gofastr/internal/appgen.TestCamelEntityUsesSnakeRoute
+  - id: api-base-is-the-framework-mount
+    rule: The API base a screen posts to is mountpath.NormalizePrefix of api_prefix, the path framework.App mounts the entities at.
+    enforced_by:
+      - test: cmd/gofastr/internal/appgen.TestScreenAPIBaseMatchesTheFrameworkMount
+decisions:
+  - id: imports-read-off-the-code
+    date: 2026-11-29
+    status: accepted
+    decision: A screen file's html and other optional imports are decided by tokenizing the code its blocks emitted.
+    rejected:
+      - option: A predicate per block kind saying whether it uses the package.
+        why: It drifted from the emitters; it missed the auth form's hidden html.Input and the node screens once the screen root stopped being an html.Div.
+    upholds: [imports-follow-the-emitted-calls]
+  - id: markdown-h1-asks-the-renderer
+    date: 2026-11-29
+    status: accepted
+    decision: Whether a markdown block draws an h1 is read from core/markdown's own output.
+    rejected:
+      - option: A CommonMark-style check for a leading "# " line.
+        why: core/markdown reads "# " only at the start of a line and has no setext headings, so the check took indented and underlined titles for an h1 the page never drew and dropped the page header.
+    upholds: [a-page-has-one-h1]
