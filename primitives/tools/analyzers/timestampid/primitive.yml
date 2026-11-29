@@ -9,7 +9,7 @@ invariants:
       - test: internal/analyzers/timestampid.TestTimestampIDFiresOnWallClockMints
       - test: internal/analyzers/timestampid.TestTimestampIDReadsEveryMintSpelling
   - id: names-that-grant-nothing
-    rule: Observability ids (build, log, trace, span, request, req, run, batch, debug, dev), a bare or place-qualified key, a map key, a value that is not rendered as text, a clock passed as a parameter and _test.go files are not reported.
+    rule: Observability ids (build, log, trace, span, request, req, run, batch, debug, dev, one of each in a/a.go observability), a bare or place-qualified key, a map key, a value that is not rendered as text, a clock passed as a parameter and _test.go files are not reported.
     enforced_by:
       - test: internal/analyzers/timestampid.TestTimestampIDFiresOnWallClockMints
       - test: internal/analyzers/timestampid.TestTimestampIDReadsEveryMintSpelling

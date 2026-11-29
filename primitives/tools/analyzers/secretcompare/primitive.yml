@@ -9,7 +9,7 @@ invariants:
       - test: internal/analyzers/secretcompare.TestSecretCompareRawEqualsOnCredentialFires
       - test: internal/analyzers/secretcompare.TestSecretCompareEquivalentSpellingsFire
   - id: credential-faces-a-guessable-side
-    rule: A compare is reported when an identifier or field operand carries code, token, secret, otp, nonce, pin, password, passwd, apikey, signature, sig, mac, bearer or csrf as a whole camelCase or underscore word (api followed by key counts), and the other side is another credential-named operand or an input read (os.Getenv, a Get, FormValue, PostFormValue, Cookie or Cookies read, judged by a url.Values, http.Header or *http.Request receiver or a header, query, form or cookie name).
+    rule: A compare is reported when an identifier or field operand carries code, token, secret, otp, nonce, pin, password, passwd, apikey, signature, sig, mac, bearer or csrf as a whole camelCase or underscore word (api followed by key counts), and the other side is another credential-named operand or an input read (os.Getenv, a Get, FormValue, PostFormValue, Cookie or Cookies read, judged by a url.Values or http.Header receiver for Get, an *http.Request receiver for FormValue and PostFormValue, or a header, query, form or cookie name in the receiver, as variants.go cookieGet and cookiesGet pin).
     enforced_by:
       - test: internal/analyzers/secretcompare.TestSecretCompareRawEqualsOnCredentialFires
       - test: internal/analyzers/secretcompare.TestSecretCompareEquivalentSpellingsFire

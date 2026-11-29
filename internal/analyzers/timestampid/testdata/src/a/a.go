@@ -237,6 +237,14 @@ func observability() {
 	traceID := fmt.Sprintf("t-%d", time.Now().UnixNano())
 	requestID := fmt.Sprintf("r-%d", time.Now().UnixNano())
 	_, _, _ = buildID, traceID, requestID
+	logID := fmt.Sprintf("l-%d", time.Now().UnixNano())
+	spanID := fmt.Sprintf("s-%d", time.Now().UnixNano())
+	reqID := fmt.Sprintf("q-%d", time.Now().UnixNano())
+	runID := fmt.Sprintf("u-%d", time.Now().UnixNano())
+	batchID := fmt.Sprintf("b-%d", time.Now().UnixNano())
+	debugID := fmt.Sprintf("g-%d", time.Now().UnixNano())
+	devID := fmt.Sprintf("d-%d", time.Now().UnixNano())
+	_, _, _, _, _, _, _ = logID, spanID, reqID, runID, batchID, debugID, devID
 }
 
 // mintAt is the injectable-clock posture: a clock passed as a
