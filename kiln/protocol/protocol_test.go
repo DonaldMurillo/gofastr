@@ -2,6 +2,8 @@ package protocol_test
 
 import (
 	"context"
+	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/DonaldMurillo/gofastr/kiln/internal/kilntest"
@@ -13,6 +15,23 @@ import (
 func newTools(t *testing.T) *protocol.Tools {
 	t.Helper()
 	return kilntest.NewTools(t, "kiln-proto")
+}
+
+func TestAddRouteRejectsLiteralResponseStatus(t *testing.T) {
+	tools := newTools(t)
+	for _, status := range []json.Number{"99", "103", "1000"} {
+		path := "/status-" + string(status)
+		res := tools.AddRoute(t.Context(), protocol.AddRouteArgs{Route: &world.Route{
+			Method: "GET", Path: path, Action: world.Action{Kind: world.ActionRespondJSON, Params: map[string]any{"status": status}},
+		}})
+		if res.OK || res.Kind != "validation" || !strings.Contains(res.Error, path) ||
+			!strings.Contains(res.Error, "respond_json status: "+string(status)+" out of range (200-999)") {
+			t.Errorf("AddRoute status %s = %+v, want route and out-of-range validation error", status, res)
+		}
+	}
+	if got := tools.Live().Session().World.Routes; len(got) != 0 {
+		t.Fatalf("rejected routes reached world: %+v", got)
+	}
 }
 
 func TestAddEntityHappyPath(t *testing.T) {

@@ -193,6 +193,9 @@ few lines, and link the PR or the docs page for the rest.
   Writing a 1xx status without a final response caused `net/http` to emit
   an implicit empty `200 OK` on the wire
   ([#963](https://github.com/DonaldMurillo/gofastr/pull/963)).
+- **BREAKING:** Kiln `add_route` and journal replay reject nonzero numeric
+  `respond_json` statuses outside 200–999 instead of waiting for a request.
+  Replace an out-of-range literal with a status from 200 to 999.
 - **Anchored popovers go with their trigger**
   ([#947](https://github.com/DonaldMurillo/gofastr/issues/947)). A popover
   opened from inside a phone sheet stays inside it, so clicking in the
