@@ -187,6 +187,11 @@ few lines, and link the PR or the docs page for the rest.
   v5 leaves dotfiles out.
 
 ### Fixed
+- **`Redirect` and `RedirectPattern`** percent-encode spaces in redirect
+  targets for both 308 responses and in-app navigation. For example,
+  `/legacy/a%20b` now redirects to `/posts/a%20b`, not `/posts/a b`
+  (PR link pending).
+
 - **`Redirect` and `RedirectPattern`** collapse chains with intermediate query
   strings or fragments to a single hop, carrying them to the final target.
   A query-only self-redirect such as `Redirect("/a", "/a?x=1")` used to loop
