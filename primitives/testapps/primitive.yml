@@ -6,12 +6,15 @@ docs:
   - internal/testapps/README.md
 on_change:
   - A test app nothing drives any more is deleted, and its row in internal/testapps/README.md with it; a new one gets a row naming what drives it.
+  - The gofastr-host skill (cmd/gofastr/internal/agentscmd/embedded/gofastr-host-skill.md and .claude/skills/gofastr-host) names desktop-notes and webmcp-remote-assist as references for app authors; a change to how either is wired keeps its comments true.
 decisions:
-  - id: fixtures-keep-no-author-docs
+  - id: fixtures-swept-references-kept
     date: 2026-11-29
     status: accepted
-    decision: The test apps are swept like framework code, keeping only short package and exported docs, because no app copies them and no page sends a reader to them as an example.
+    decision: The test apps are swept like framework code, except desktop-notes and webmcp-remote-assist, which the gofastr-host skill names as references for app authors and which keep the comments that explain their wiring.
     rejected:
-      - option: Keep their comments as the copied site packages do (cli.chrome/copied-packages-keep-their-docs).
-        why: That exception is for code an app receives as its own; these apps stay in this repository and their tests say what they pin.
-    revisit_if: A doc page or a generator starts pointing app authors at a test app as an example to copy.
+      - option: Keep every test app's comments as the copied site packages do (cli.chrome/copied-packages-keep-their-docs).
+        why: The other apps are fixtures no app author is sent to; their tests say what they pin.
+      - option: Sweep the two references too.
+        why: An app author reading them in the module or on GitHub does not run primitives for, so the comments are their only explanation.
+    revisit_if: A doc page or a skill starts or stops pointing app authors at a test app.

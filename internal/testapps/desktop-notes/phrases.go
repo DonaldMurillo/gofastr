@@ -2,6 +2,9 @@ package main
 
 import "github.com/DonaldMurillo/gofastr/core/i18n"
 
+// The shell's own text: menu rows, the tray tooltip and the settings
+// labels. The shell renders them in the OS language, so a catalog
+// entry for a key translates the native menu with no code change.
 var (
 	menuFile         = i18n.Define("notes.menu.file", "File")
 	menuShow         = i18n.Define("notes.menu.show", "Show Notes")
