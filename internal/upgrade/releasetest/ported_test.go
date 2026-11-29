@@ -12,8 +12,7 @@ import (
 // These pin that for notes whose symbol survives the release with a new
 // shape: the old spelling is found, the ported one is not.
 
-// shippedNote is the note of version whose change starts with prefix,
-// read through the shipped YAML.
+// shippedNote is the shipped note of version whose change starts with prefix.
 func shippedNote(t *testing.T, version, prefix string) *upgrade.Note {
 	t.Helper()
 	return scantest.NoteByChange(t, scantest.Registry(t), version, prefix)
