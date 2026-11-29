@@ -189,7 +189,8 @@ few lines, and link the PR or the docs page for the rest.
 ### Fixed
 - **`gofastr harness` and `gofastr harness mcp` read repo secrets files with
   lines longer than 64 KiB.** Long lines in `.harness-secrets/env` no longer
-  stop the harness from loading provider keys
+  stop the harness from loading provider keys. Files larger than 1 MiB are
+  rejected with an error
   ([#969](https://github.com/DonaldMurillo/gofastr/pull/969)).
 - **BREAKING:** Kiln `effect.Resolve` (`respond_json`) and `effect.Response.WriteTo`
   reject informational 1xx HTTP status codes (`100`–`199`), accepting only
