@@ -190,7 +190,8 @@ few lines, and link the PR or the docs page for the rest.
 - **Generated SDK watches preserve SSE data.** Go `Watch<Entity>` and
   JavaScript `client.<entity>.watch` preserve payload whitespace, join
   `data:` fields with newlines, and deliver empty data events. Regenerate
-  existing SDKs with `gofastr generate sdk`.
+  existing SDKs with `gofastr generate sdk`
+  ([#962](https://github.com/DonaldMurillo/gofastr/pull/962)).
 
 - **Anchored popovers go with their trigger**
   ([#947](https://github.com/DonaldMurillo/gofastr/issues/947)). A popover
