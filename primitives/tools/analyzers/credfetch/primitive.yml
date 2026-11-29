@@ -1,0 +1,45 @@
+primitive: tools.analyzers.credfetch
+summary: The vet analyzer that reports an http.Client with no CheckRedirect used for a credential-bearing request, because Go's default redirect policy re-sends the request's headers, and on 307 and 308 its body, to whatever host the redirect names.
+code:
+  - internal/analyzers/credfetch/
+invariants:
+  - id: fires-on-an-unguarded-credential-client
+    rule: A client whose every provable construction leaves CheckRedirect unset (a composite literal, a package or file var's initializer, a struct field keyed by its struct type and assigned only such clients, a package function returning one, or a local's last binding) is reported once, at that construction, when a Do in the package hands it a credential-bearing request.
+    enforced_by:
+      - test: internal/analyzers/credfetch.TestCredFetch
+  - id: credential-bearing-requests
+    rule: A request is credential-bearing when its form body sets client_secret, password, passwd, secret, token, code, api_key, refresh_token or access_token, when it sets an Authorization, Proxy-Authorization, X-API-Key or Api-Key header by a literal or a constant name or through SetBasicAuth, when it copies a ranged map whose name says headers onto req.Header, or when its URL comes from a field or parameter named tokenURL or tokenEndpoint.
+    enforced_by:
+      - test: internal/analyzers/credfetch.TestCredFetch
+  - id: a-set-checkredirect-is-quiet
+    rule: A CheckRedirect key, or an assignment to a local's CheckRedirect (or to the copy whose address the local holds), or a client-returning function that sets one, proves the client guarded, and a nil value proves nothing.
+    enforced_by:
+      - test: internal/analyzers/credfetch.TestCredFetch
+  - id: guarded-field-writer-wins
+    rule: A field assigned both a guarded and an unguarded client is not reported.
+    enforced_by:
+      - test: internal/analyzers/credfetch.TestCredFetch
+  - id: unproven-and-pass-through-are-quiet
+    rule: A client the pass cannot prove (a parameter, a field with no assignment in the package, http.DefaultClient, the Get and Post helpers) is not reported, nor is a header map ranged from an *http.Request or *http.Response or one whose name does not say headers.
+    enforced_by:
+      - test: internal/analyzers/credfetch.TestCredFetch
+  - id: test-files-are-quiet
+    rule: No function in a _test.go file is checked and no client construction there is recorded, so a client used only from tests is not reported and a test assignment never decides a production field.
+    enforced_by:
+      - test: internal/analyzers/credfetch.TestCredFetch
+decisions:
+  - id: fields-keyed-by-struct-type
+    date: 2026-11-29
+    status: accepted
+    decision: A field's verdict is keyed by its struct type and name.
+    rejected:
+      - option: Key fields by name alone.
+        why: battery/auth has GoogleProvider.httpClient unset and OIDCProvider.httpClient guarded, and a name key would let one silence or condemn the other.
+    upholds: [fires-on-an-unguarded-credential-client]
+  - id: response-reads-belong-to-unboundedresp
+    date: 2026-11-29
+    status: accepted
+    decision: The uncapped decode of a credential fetch's response is unboundedresp's to report.
+    rejected:
+      - option: Keep a decode arm here.
+        why: unboundedresp covers every *http.Response read, so both would report the same site.
