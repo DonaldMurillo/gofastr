@@ -625,3 +625,23 @@ func TestStepsOrdersTheTreeAndPicksTheDetail(t *testing.T) {
 		t.Fatalf("Steps:\n got %s\nwant %s", got.String(), want)
 	}
 }
+
+// A span whose parent chain loops back on itself is still drawn, once,
+// and so is each of two spans that share an ID.
+func TestStepsDrawsEverySpanOnce(t *testing.T) {
+	tr := telemetry.Trace{Spans: []telemetry.Span{
+		{SpanID: "a", Name: "root"},
+		{SpanID: "x", ParentID: "y", Name: "loop one", Offset: 1},
+		{SpanID: "y", ParentID: "x", Name: "loop two", Offset: 2},
+		{SpanID: "d", ParentID: "a", Name: "twin one", Offset: 3},
+		{SpanID: "d", ParentID: "a", Name: "twin two", Offset: 4},
+	}}
+	var got []string
+	for _, s := range telemetry.Steps(tr) {
+		got = append(got, fmt.Sprintf("%d %s", s.Depth, s.Name))
+	}
+	want := []string{"0 root", "1 twin one", "1 twin two", "0 loop one", "1 loop two"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("Steps = %q, want %q", got, want)
+	}
+}

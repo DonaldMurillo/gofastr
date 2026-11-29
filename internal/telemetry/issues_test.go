@@ -186,6 +186,8 @@ func TestLoggedErrorReadsOnlyErrorsInsideATrace(t *testing.T) {
 		"only a message":   {line("ERROR", ``), "payment failed"},
 		"above ERROR":      {line("ERROR+4", `,"err":"fatal"`), "fatal"},
 		"an empty err":     {line("ERROR", `,"err":""`), "payment failed"},
+		"a panic and err":  {line("ERROR", `,"err":"wrapped","panic":"boom"`), "boom"},
+		"a debug line":     {line("DEBUG", `,"err":"x"`), ""},
 		"a warning":        {line("WARN", `,"err":"slow"`), ""},
 		"info":             {line("INFO", `,"err":"x"`), ""},
 		"no trace":         {[]byte(`{"time":"2026-11-13T00:00:00Z","level":"ERROR","msg":"boot failed","err":"x"}`), ""},

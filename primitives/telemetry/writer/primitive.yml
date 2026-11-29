@@ -1,0 +1,71 @@
+primitive: telemetry.writer
+summary: The Writer that appends log lines, traces, stats and host readings to the day's files, keeps the directory inside Retention and MaxDiskBytes, and starts the pass that seals finished days.
+code:
+  - internal/telemetry/writer.go
+docs:
+  - framework/docs/content/telemetry.md
+invariants:
+  - id: line-on-disk-when-write-returns
+    rule: Each line is one write call on a file opened for append with no buffer in between, so a line WriteLog has returned from is in the day file before any Close or flush.
+    enforced_by:
+      - test: internal/telemetry.TestWriterWritesDayFilesTheStoreReads
+  - id: oversized-trace-trimmed
+    rule: A trace whose line would pass maxLine is written without its attributes, then without the later half of its steps until it fits, and counted as Trimmed.
+    enforced_by:
+      - test: internal/telemetry.TestOversizedTraceIsTrimmedToWhatAReaderReturns
+  - id: refused-stats-kept
+    rule: FlushStats leaves the minutes a full directory refuses in the Rollup for up to an hour, measuring the directory again at most once a minute, then drops and counts them.
+    enforced_by:
+      - test: internal/telemetry.TestRefusedStatsAreKept
+  - id: no-write-after-close
+    rule: A write checks closed under its day file's lock, which Close takes before closing the file, so a write after Close returns ErrClosed and never reopens a file.
+    enforced_by:
+      - test: internal/telemetry.TestCloseAgainstWritesInFlight
+  - id: day-never-goes-back
+    rule: A write never opens a day file older than the one already open for its kind, even when the clock steps back.
+    enforced_by:
+      - test: internal/telemetry.TestLateWriteDoesNotReopenAFinishedDay
+  - id: stays-in-its-directory
+    rule: The Writer opens files only through its os.Root, so a planted symlink out of the directory fails the write.
+    enforced_by:
+      - test: internal/telemetry.TestWriterRefusesAPlantedSymlink
+  - id: prune-whole-days
+    rule: prune removes whole past days, every file of every kind, past Retention and then oldest first while over MaxDiskBytes, never today's; a file being packed does not count; while today's files alone are over the cap, each write is dropped and counted as ErrDiskFull.
+    enforced_by:
+      - test: internal/telemetry.TestWriterRemovesFilesPastRetention
+      - test: internal/telemetry.TestWriterHoldsTheDiskCap
+      - test: internal/telemetry.TestFilesBeingPackedDoNotCountTowardTheCap
+      - test: internal/telemetry.TestWriterSealsFinishedDays
+  - id: one-sealing-pass
+    rule: One sealing pass runs at a time, when the writer opens and when a day turns; it seals every finished plain day, rebuilds a sealed day's lost or damaged index, and stops at its next block once Close is called, which waits for it.
+    enforced_by:
+      - test: internal/telemetry.TestCloseStopsASealingPass
+      - test: internal/telemetry.TestCloseWaitsForAPassThatIsStarting
+      - test: internal/telemetry.TestWriterRebuildsALostIndexWhenItOpens
+      - test: internal/telemetry.TestWriterSealsFinishedDays
+decisions:
+  - id: cap-checked-every-8-mib
+    date: 2026-11-29
+    status: accepted
+    decision: The disk cap is checked when a day turns and after every 8 MiB written (pruneEvery), which is how far past the cap the directory can get, and a full directory is measured again at most once a minute.
+    rejected:
+      - option: Measure the directory on every write.
+        why: Listing the directory on every log line costs more than the lines.
+    upholds: [prune-whole-days]
+  - id: sealing-rests-twice-its-work
+    date: 2026-11-29
+    status: accepted
+    decision: Between blocks a sealing pass sleeps twice as long as the block took, up to 200 ms, so on one core it leaves two thirds of the time to the app.
+    rejected:
+      - option: Seal a day in one go.
+        why: A day is hundreds of blocks, and packing them back to back takes the core from the requests being served.
+    upholds: [one-sealing-pass]
+  - id: no-prune-after-a-pass
+    date: 2026-11-29
+    status: accepted
+    decision: A sealing pass no longer prunes when it ends.
+    rejected:
+      - option: Prune after every pass because sealing shrinks the directory.
+        why: A pass seals only days that the prune before it kept, so the directory it leaves is never over the cap where it was not before; no test failed with the call removed.
+    revisit_if: A pass starts doing work that grows the directory.
+    upholds: [prune-whole-days]

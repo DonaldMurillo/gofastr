@@ -14,22 +14,20 @@ import (
 type StatsQuery struct {
 	From, To time.Time
 	// Step is the width of one point of the series, a whole number of
-	// minutes. From is moved back to a multiple of it.
+	// minutes.
 	Step time.Duration
 	// Route, when set, counts that route only.
 	Route string
 }
 
-// StatsCount is the requests counted in one place: a point in time, a
-// route, or the whole window.
+// StatsCount is the requests counted at a point, for a route, or for the
+// whole window.
 type StatsCount struct {
 	N, Failed, Slow int64
-	// P50 and P95 are read from duration buckets, so each is right to
-	// within its bucket: 180 ms may be any time from 100 to 200 ms. A
-	// request slower than the last bucket's edge reads as that edge.
+	// P50 and P95 are read from duration buckets, right to within their
+	// bucket; Mean is exact.
 	P50, P95 time.Duration
-	// Mean is exact.
-	Mean time.Duration
+	Mean     time.Duration
 }
 
 // StatsPoint is one step of the series.
@@ -39,7 +37,7 @@ type StatsPoint struct {
 }
 
 // RouteStats is one route's counts over the window, or one kind of
-// background work's, whose Route is its name.
+// background work's.
 type RouteStats struct {
 	Route string
 	StatsCount
@@ -48,25 +46,20 @@ type RouteStats struct {
 // Stats is the answer to a StatsQuery.
 type Stats struct {
 	Total StatsCount
-	// Points covers the window with no gaps: a step with no requests
-	// is a point of zeros.
+	// Points covers the window with no gaps.
 	Points []StatsPoint
 	// Routes is every route seen, busiest first.
 	Routes []RouteStats
-	// Jobs is the background work of the window (queue jobs, scheduled
-	// runs), by name, busiest first, and JobsTotal all of it. It is not
-	// in Total, Points or Routes: those are the requests people made.
+	// Jobs is the background work of the window by name, busiest first,
+	// and JobsTotal all of it; neither is in Total, Points or Routes.
 	Jobs      []RouteStats
 	JobsTotal StatsCount
 }
 
-// StatsCeiling is the longest duration a percentile reads as: a request
-// that took longer is counted as this long.
+// StatsCeiling is the longest duration a percentile reads as.
 const StatsCeiling = 10 * time.Second
 
-// RoundDuration rounds d to two significant digits: a percentile read
-// from buckets is right to within its bucket, and "683.5 ms" says
-// more than the counts know.
+// RoundDuration rounds d to two significant digits.
 func RoundDuration(d time.Duration) time.Duration {
 	unit := time.Duration(1)
 	for d/unit >= 100 {
@@ -75,18 +68,13 @@ func RoundDuration(d time.Duration) time.Duration {
 	return (d + unit/2) / unit * unit
 }
 
-// maxStatsPoints bounds a series: a chart has no use for more, and a
-// one-minute step over a year must not be asked for.
 const maxStatsPoints = 2000
 
-// maxStatsRoutes bounds the routes of one answer. A minute holds at
-// most maxStatRoutes; a window holds the union, which is the same few
-// patterns unless a router names its routes by request.
 const maxStatsRoutes = 2000
 
 type statSum struct {
 	n, failed, slow int64
-	sum             int64 // microseconds
+	sum             int64
 	h               [statBuckets]int64
 }
 
@@ -109,20 +97,15 @@ func (a *statSum) count() StatsCount {
 	return c
 }
 
-// quantile reads the pct-th percentile from duration buckets: the
-// bucket holding that request, and a place inside it by how far into
-// the bucket's count the request falls.
 func quantile(h *[statBuckets]int64, pct int64) time.Duration {
 	var total int64
 	for _, v := range h {
 		total += v
 	}
-	// A total past this is not a count of requests one machine served,
-	// and total*pct below would overflow.
 	if total <= 0 || total > math.MaxInt64/200 {
 		return 0
 	}
-	rank := (total*pct + 99) / 100 // the request at this place, from 1
+	rank := (total*pct + 99) / 100
 	var before int64
 	for i, v := range h {
 		if v <= 0 || before+v < rank {
@@ -136,28 +119,18 @@ func quantile(h *[statBuckets]int64, pct int64) time.Duration {
 		if i > 0 {
 			lower = statBounds[i-1]
 		}
-		// The bucket's requests are taken to be spread evenly across
-		// it, each at the middle of its own share: one request alone
-		// reads as the middle of the bucket, not its far edge.
-		// In floating point: a count read from a file can be anything,
-		// and the bucket's width times a large one overflows an int64.
 		share := float64(2*(rank-before)-1) / float64(2*v)
 		return lower + time.Duration(float64(statBounds[i]-lower)*share)
 	}
 	return statBounds[len(statBounds)-1]
 }
 
-// parseStat reads one stats line. A count that is negative, or a line
-// with no "n", is not a line this package wrote and is passed over.
 func parseStat(line []byte) (route string, job bool, n, failed, slow, sum int64, h [statBuckets]int64, ok bool) {
 	route, ok = stringField(line, `"route":`)
 	if !ok {
 		return
 	}
-	// The counts follow the route, whose text cannot hold a bare quote.
 	rest := line[bytes.Index(line, []byte(`"route":`)):]
-	// A route that spells the flag is written with its quotes escaped,
-	// so these bytes can only be the flag itself.
 	job = bytes.Contains(rest, []byte(`,"job":true`))
 	n, ok = intField(rest, `"n":`)
 	failed, _ = intField(rest, `"failed":`)
@@ -195,8 +168,7 @@ func parseStat(line []byte) (route string, job bool, n, failed, slow, sum int64,
 	return route, job, n, failed, slow, sum, h, true
 }
 
-// Stats counts the requests of a window from the per-minute lines the
-// app wrote: all of them, where the traces are a sample.
+// Stats counts the requests of a window from the per-minute lines.
 func (s *Store) Stats(q StatsQuery) (Stats, error) {
 	if q.From.IsZero() || q.To.IsZero() || !q.To.After(q.From) {
 		return Stats{}, errors.New("telemetry: stats need a From before a To")

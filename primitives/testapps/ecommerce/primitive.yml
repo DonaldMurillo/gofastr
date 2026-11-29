@@ -1,0 +1,44 @@
+primitive: testapps.ecommerce
+summary: "ecommerce, the app generator's flagship: a storefront of five related entities, screens, endpoints, seed data and a theme declared once in gofastr.yml and emitted into app/ (committed, and compared with the generator's output), plus one owned file, app/entities/order_totals_hooks.go, that derives every order's money server-side."
+code:
+  - internal/testapps/ecommerce/
+on_change:
+  - "app/ is generator output: change gofastr.yml or the generator and regenerate (cd internal/testapps/ecommerce && go run github.com/DonaldMurillo/gofastr/cmd/gofastr generate app gofastr.yml --force); only app/entities/order_totals_hooks.go is edited by hand."
+invariants:
+  - id: totals-derived-server-side
+    rule: Every order write and every order_items write recomputes the order's subtotal (the sum of unit_price times quantity) and total (subtotal plus tax plus shipping_cost) inside the CRUD transaction, the old parent too when an item moves or is deleted, so a recompute failure fails the write and no client value is trusted.
+    enforced_by:
+      - test: internal/testapps/ecommerce/app.TestOrdersTotalServerDerived
+      - test: internal/testapps/ecommerce/app.TestClosedOrderRefusesChanges
+  - id: owned-hooks-replace-the-stubs
+    rule: order_totals_hooks.go registers the real derivations beside the stub hooks gofastr.yml declares, whose generated bodies are no-ops.
+    enforced_by:
+      - test: internal/testapps/ecommerce/app.TestOrdersTotalServerDerived
+  - id: line-priced-from-the-catalog
+    rule: A line item takes its unit price and its name from the product it names, and a draft, archived or deleted product cannot be ordered, on create, on a switch to it or on any edit of a line naming it.
+    enforced_by:
+      - test: internal/testapps/ecommerce/app.TestOnlyActiveProductsCanBeOrdered
+      - test: internal/testapps/ecommerce/app.TestLineNameComesFromProduct
+      - test: internal/testapps/ecommerce/app.TestOrderPricesComeFromProducts
+  - id: closed-order-refuses-changes
+    rule: An order that is shipped, delivered, cancelled or refunded refuses any change to its items, tax or shipping_cost, while a status move through its transition still passes.
+    enforced_by:
+      - test: internal/testapps/ecommerce/app.TestClosedOrderRefusesChanges
+  - id: money-exact-or-refused
+    rule: Money is summed in exact decimal arithmetic in Go, never by SQL, and a derived value a SQLite DECIMAL(19,4) column cannot store exactly is refused, rolling the write back; Postgres stores every value.
+    enforced_by:
+      - test: internal/testapps/ecommerce/app.TestOrderTotalIsExactOrRefused
+      - test: internal/testapps/ecommerce/app.TestOrderTotalsUseDecimalScale
+  - id: order-locked-before-its-items-are-read
+    rule: A recompute takes the order's row lock with a no-op UPDATE before it reads the items, so concurrent item writes on Postgres sum every item.
+    enforced_by:
+      - test: internal/testapps/ecommerce/app/entities.TestOrderTotalsLockBeforeRead
+decisions:
+  - id: sum-in-go
+    date: 2026-11-29
+    status: accepted
+    decision: Order totals are summed with math/big in Go.
+    rejected:
+      - option: SUM in SQL.
+        why: SQLite sums decimal columns as floats, and past 2^53 no ROUND restores the digits it drops (39990000000000005.01 summed to 39990000000000008).
+    upholds: [money-exact-or-refused]
