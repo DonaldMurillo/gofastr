@@ -173,6 +173,22 @@ func TestRedirectPatternChainWithSuffixes(t *testing.T) {
 	}
 }
 
+func TestRedirectChainPathAndFragment(t *testing.T) {
+	for _, c := range []struct{ name, middle, next, want string }{
+		{"fragment-precedence", "/middle/slug#first", "/new#last", "/new#last"},
+		{"hop-path-normalization", "/middle/a%2fb?x=1", "/new/{id}", "/new/a%2Fb?x=1"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			a := NewApp("t")
+			a.Redirect("/old", c.middle)
+			a.RedirectPattern("/middle/{id}", c.next)
+			if target, ok := a.ResolveRedirect("/old"); !ok || target != c.want {
+				t.Errorf("ResolveRedirect(/old) = %q, %v; want %q, true", target, ok, c.want)
+			}
+		})
+	}
+}
+
 func TestRedirectCycleWithSuffixesFailsClosed(t *testing.T) {
 	a := NewApp("t")
 	a.Redirect("/a", "/b?view=all")
