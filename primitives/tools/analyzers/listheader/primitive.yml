@@ -8,7 +8,7 @@ invariants:
     enforced_by:
       - test: internal/analyzers/listheader.TestListHeader
   - id: token-reads
-    rule: The Get is reported when its value is the first argument of a strings Split, SplitN, SplitSeq, SplitAfter, Fields, FieldsSeq, FieldsFunc, Cut, Contains, ContainsAny, EqualFold, HasPrefix, HasSuffix or Index call, an operand of == or != against a non-empty constant, the tag of a switch with a non-empty constant case, or the argument a same-package splitter function token-reads.
+    rule: The Get is reported when its value is the first argument of a strings Split, SplitN, SplitSeq, SplitAfter, Fields, FieldsSeq, FieldsFunc, Cut, Contains, ContainsAny, EqualFold, HasPrefix, HasSuffix or Index call, either argument of strings.EqualFold, an operand of == or != against a non-empty constant, the tag of a switch with a non-empty constant case, or the argument a same-package splitter function token-reads.
     enforced_by:
       - test: internal/analyzers/listheader.TestListHeader
   - id: splitters-are-found-to-a-fixed-point

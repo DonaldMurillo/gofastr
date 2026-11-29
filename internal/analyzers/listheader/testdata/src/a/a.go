@@ -133,6 +133,11 @@ func Query(q url.Values) bool {
 	return headerHasToken(q.Get("Connection"), "upgrade")
 }
 
+// EqualFold is symmetric: the Get is token-compared from either side.
+func ConstantFirst(r *http.Request) bool {
+	return strings.EqualFold("websocket", r.Header.Get("Upgrade")) // want `listheader: Header.Get\("Upgrade"\) reads only the first field line`
+}
+
 // labelled splits only its second parameter: a Get passed as the label
 // is not split.
 func labelled(label, value string) []string {

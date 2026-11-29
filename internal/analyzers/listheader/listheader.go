@@ -132,7 +132,8 @@ func tokenUse(pass *analysis.Pass, e ast.Expr, parents map[ast.Node]ast.Node, sp
 		if len(p.Args) == 0 {
 			return false
 		}
-		if tokenFuncs[astx.PkgFuncName(pass, ast.Unparen(p.Fun))] && p.Args[0] == e {
+		name := astx.PkgFuncName(pass, ast.Unparen(p.Fun))
+		if tokenFuncs[name] && (p.Args[0] == e || name == "strings.EqualFold" && len(p.Args) == 2 && p.Args[1] == e) {
 			return true
 		}
 		if fn, ok := astx.CalleeFunc(pass, ast.Unparen(p.Fun)); ok {
