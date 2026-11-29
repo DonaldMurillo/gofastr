@@ -1,0 +1,50 @@
+primitive: tools.analyzers.asciifold
+summary: The vet analyzer that reports a registry lookup keyed on a Unicode case fold, a comparison of two folds, and an EqualFold against an ASCII constant that guards one, because strings.ToLower and ToUpper map look-alikes onto ASCII (ſ to S, K to k).
+code:
+  - internal/analyzers/asciifold/
+invariants:
+  - id: fires-on-a-folded-registry-key
+    rule: An index into a map whose values are structs, struct pointers or funcs is reported when its key is a strings.ToLower or ToUpper result, directly, through a once-bound local, a one-line fold helper, a package fold variable or a TrimSpace around the fold.
+    enforced_by:
+      - test: internal/analyzers/asciifold.TestASCIIFold
+  - id: folded-identity-compare
+    rule: An == or != whose two operands both fold is reported, and one with a single folded side is not.
+    enforced_by:
+      - test: internal/analyzers/asciifold.TestASCIIFold
+  - id: equalfold-guards-a-lookup
+    rule: strings.EqualFold against a non-empty ASCII constant is reported only when the innermost enclosing if's body keys a registry on the folded value itself.
+    enforced_by:
+      - test: internal/analyzers/asciifold.TestASCIIFold
+  - id: plain-value-maps-are-quiet
+    rule: A lookup into a map of plain values such as a word count is not reported.
+    enforced_by:
+      - test: internal/analyzers/asciifold.TestASCIIFold
+  - id: fold-populated-maps-are-quiet
+    rule: A lookup into a map, local or held in a struct field, that the same file writes with a folded key is not reported, and the folded write itself is not a lookup.
+    enforced_by:
+      - test: internal/analyzers/asciifold.TestASCIIFold
+  - id: denial-membership-is-quiet
+    rule: A blank `_ = m[fold]` is not reported, and a comma-ok `_, ok := m[fold]` is quiet only when the map or the enclosing function is named deny, block, sensitive, reserved, forbidden, reject or strip, or ok is read negated; any other comma-ok membership is reported.
+    enforced_by:
+      - test: internal/analyzers/asciifold.TestASCIIFold
+  - id: pinned-keys-are-quiet
+    rule: A fold of a variable is quiet after an if, before it, that compares a byte or rune view of the variable with the ASCII boundary or passes it to an ascii-named check and whose branch returns, breaks, continues, jumps or panics, and inside the then-branch of an if whose true side proves the whole value ASCII; a length bound, a bound below the boundary, a check that falls through and a check after the fold pin nothing.
+    enforced_by:
+      - test: internal/analyzers/asciifold.TestASCIIFold
+decisions:
+  - id: allow-lists-are-reported
+    date: 2026-11-29
+    status: accepted
+    decision: A comma-ok membership test on a fold is silenced only where its names or a negated ok say it is a deny list.
+    rejected:
+      - option: Silence every membership test that discards the value.
+        why: Folding onto a deny list only makes it stricter, but folding onto an allow list lets a homoglyph inherit the entry's permission, and the syntax alone cannot tell the two apart.
+    upholds: [denial-membership-is-quiet]
+  - id: a-length-bound-is-no-pin
+    date: 2026-11-29
+    status: accepted
+    decision: Only a byte or rune view of the value, or an ascii-named check, pins it ASCII.
+    rejected:
+      - option: Count any bound in the if that mentions the value, len included.
+        why: "ſ is two bytes long and passes a length bound."
+    upholds: [pinned-keys-are-quiet]

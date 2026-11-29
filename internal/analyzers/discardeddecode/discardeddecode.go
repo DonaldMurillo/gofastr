@@ -1,84 +1,9 @@
-// Package discardeddecode catches a request-shaped parse whose error
-// is thrown away: `_ = json.NewDecoder(r.Body).Decode(&body)`,
-// `_ = json.Unmarshal(b, &v)`, `_ = r.ParseForm()`, and the bare
-// statement spelling that drops the result on the floor.
-//
-// The bug class: the decode either read the caller's arguments or it
-// did not, and discarding the error makes both cases look identical —
-// the handler acks an operation whose arguments are the zero value.
-// Probes TestPanelSendRedRejectsMalformed,
-// TestPanelApproveRedRejectsMalformed, TestPanelRejectRedRejects
-// Malformed (kiln/chat/panel.go serveSend/serveApprove/serveReject,
-// 2026-09-02 round) and TestKilnDispatchRedRejectsMalformed
-// (kiln/chat/server.go serveToolDispatch journaling a KindToolCall
-// envelope from a body whose Unmarshal error was discarded) pinned
-// the kiln family; examples/site/main.go servePaletteSearch discards
-// r.ParseForm the same way. All still open. The checked control is
-// server.go serveChatMessage: `if err := Decode(&args); err != nil` →
-// 400.
-//
-// The family is the single-error-result parse set: json/xml/yaml
-// Unmarshal, Decode on a json/xml Decoder, and ParseForm /
-// ParseMultipartForm on an *http.Request — reported when the only
-// result is blanked or dropped as a bare expression statement. The
-// repo's own decoders belong to it too (core/handler UnmarshalStrict
-// and DecodeStrict, internal/jsonexact Unmarshal and Decode), as does
-// Decode on a yaml Decoder: until the 2026-11-02 guard bash the rule
-// knew only the stdlib spellings, so the decoders every inbound seam
-// is told to use could drop their error unseen.
-//
-// Division of labor with discardederr: that rule polices
-// MULTI-VALUE assignments that drop an error while keeping the values
-// around it (the refusal back-channel beside usable results) and is
-// deliberately silent on `_ = f()`. This rule is the 1-result parse
-// family, where `_ = f()` and the bare statement ARE the bug.
-//
-// Silent postures, deliberately:
-//   - the error is assigned and checked, in an if-init or compared
-//     against nil (`if json.Unmarshal(...) == nil`): the checked
-//     spelling, by construction — only blanked or dropped results
-//     report;
-//   - a map-index source (`_ = json.Unmarshal(m["kty"], &kty)`):
-//     probing one possibly-absent field of an envelope that was
-//     itself decoded with its error checked; absence and malformed
-//     collapse to the same zero, and the zero is vetted afterwards
-//     (core/webbotauth jwks.go parseJWK). Decode/ParseForm take no
-//     source operand and have no such spelling;
-//   - _test.go files.
-//
-// The encode arm (2026-11 bug bash, widened 2026-11-08 by #669):
-// json.Marshal / json.MarshalIndent with the error blanked
-// (`b, _ := json.Marshal(v)`) and Encode on a json Encoder with its
-// error blanked or dropped as a bare statement, when the encoded value
-// can actually fail to encode: it holds, at any depth through exported
-// fields, slices, arrays, maps and pointers, an interface (any,
-// map[string]any), a json.RawMessage, a float (NaN and ±Inf are
-// refused), a chan, a func or a complex — and a map whose key is none
-// of a string, an integer and a TextMarshaler (map[float64]string is
-// refused when nonempty, "unsupported key type"). Bug 3516c4d9b: core/mcp's
-// transports encoded a dispatched Response (its Result is `any`) with
-// the error dropped, so a NaN in a content block's _meta answered HTTP
-// with an empty 200 body and stdio with no line at all; the client
-// waited on a reply that never came. The fix spelling is core/mcp
-// encodeResponse: check the error and answer an internal error instead.
-// A composite literal is judged by what it sets: the fields a struct
-// literal leaves out are zero and encode, and a map or slice literal
-// by its elements. Non-envelope replies and event payloads need the
-// same check: an unencodable CRUD row must not disappear silently.
-// Quiet: a
-// value of only strings, ints, bools, byte slices and structs of them
-// (the marshal cannot fail; only the write can, and a lost client is
-// not news), a type that implements json.Marshaler or
-// encoding.TextMarshaler (its own contract, time.Time among them),
-// fields tagged json:"-" and unexported fields, and the checked
-// spellings.
-//
-// One posture the bug narrative names that this rule deliberately
-// does NOT take: "best-effort decodes into a value that is only
-// logged or rendered as text". Syntax cannot tell a render-only sink
-// from a march-on sink (kiln's journalled args are rendered too, and
-// that site is the pinned bug), so no such silence exists; the
-// whole-repo oracle output is the honest record of every discard.
+// Package discardeddecode reports a one-result parse (json, xml or yaml
+// Unmarshal, a Decoder's Decode, ParseForm, the repo's strict decoders)
+// whose error is blanked or dropped, so the zero value marches on as
+// data, and a json Marshal or Encode whose error is dropped on a value
+// that can fail to encode, so the reader gets an empty body. Check the
+// error, refuse the input, and answer a failure.
 package discardeddecode
 
 import (
@@ -160,20 +85,16 @@ func report(pass *analysis.Pass, call *ast.CallExpr, label string) {
 		label)
 }
 
-// familyCall reports whether call is in the 1-result parse family and
-// its label: json/xml/yaml Unmarshal, Decode on a json/xml Decoder,
-// ParseForm/ParseMultipartForm on an *http.Request.
 func familyCall(pass *analysis.Pass, call *ast.CallExpr) (string, bool) {
 	sel, ok := call.Fun.(*ast.SelectorExpr)
 	if !ok {
 		return "", false
 	}
-	// Package-qualified calls: json.Unmarshal, yaml.Unmarshal, ...
 	if id := identOf(sel.X); id != nil {
 		pkgName, _ := pass.TypesInfo.ObjectOf(id).(*types.PkgName)
 		if pkgName != nil && sel.Sel.Name == "Unmarshal" && len(call.Args) > 0 {
 			if _, isProbe := call.Args[0].(*ast.IndexExpr); isProbe {
-				return "", false // map-index optional-field probe
+				return "", false
 			}
 			switch path := pkgName.Imported().Path(); path {
 			case "encoding/json":
@@ -187,15 +108,12 @@ func familyCall(pass *analysis.Pass, call *ast.CallExpr) (string, bool) {
 			}
 		}
 		if pkgName != nil {
-			// The repo's own decoders, the spellings AGENTS.md steers
-			// every inbound seam to: discarding their error is the same
-			// bug, and the zero value marches on all the same.
 			switch pkgName.Imported().Path() + "." + sel.Sel.Name {
 			case handlerPath + ".UnmarshalStrict", handlerPath + ".DecodeStrict",
 				jsonexactPath + ".Unmarshal", jsonexactPath + ".Decode":
 				if len(call.Args) > 0 {
 					if _, isProbe := call.Args[0].(*ast.IndexExpr); isProbe {
-						return "", false // map-index optional-field probe
+						return "", false
 					}
 				}
 				return pkgName.Name() + "." + sel.Sel.Name, true
@@ -203,8 +121,6 @@ func familyCall(pass *analysis.Pass, call *ast.CallExpr) (string, bool) {
 			return "", false
 		}
 	}
-	// Method calls: Decode on *json.Decoder / *xml.Decoder, and
-	// ParseForm / ParseMultipartForm on *http.Request.
 	recv := receiverType(pass, sel)
 	switch {
 	case recv == "encoding/json.Decoder" && sel.Sel.Name == "Decode":
@@ -219,14 +135,11 @@ func familyCall(pass *analysis.Pass, call *ast.CallExpr) (string, bool) {
 	return "", false
 }
 
-// identOf returns e as an identifier when it is one.
 func identOf(e ast.Expr) *ast.Ident {
 	id, _ := e.(*ast.Ident)
 	return id
 }
 
-// receiverType renders the receiver's named type as "importpath.Type"
-// (pointer and alias resolved), or "" when it is not a named type.
 func receiverType(pass *analysis.Pass, sel *ast.SelectorExpr) string {
 	t := pass.TypesInfo.TypeOf(sel.X)
 	if t == nil {
@@ -244,19 +157,12 @@ func receiverType(pass *analysis.Pass, sel *ast.SelectorExpr) string {
 	if !ok {
 		return ""
 	}
-	// The universe error's Named has no package (err.Error() reaches
-	// here through familyCall): no path, no decoder family.
 	if named.Obj().Pkg() == nil {
 		return ""
 	}
 	return named.Obj().Pkg().Path() + "." + named.Obj().Name()
 }
 
-// encodableMapKey reports whether encoding/json accepts a key of type
-// t: a string or integer kind, or a MarshalText. Anything else — a
-// float, a bool, a struct without MarshalText, an interface — is
-// refused at encode time with "unsupported key type", an error a
-// dropped Encode swallows.
 func encodableMapKey(t types.Type) bool {
 	if types.Implements(t, textMarshaler) {
 		return true
@@ -275,9 +181,6 @@ var textMarshaler = types.NewInterfaceType([]*types.Func{
 		), false)),
 }, nil).Complete()
 
-// isYAML reports whether an import path is one of the yaml packages
-// whose Unmarshal is in the family.
-// The repo's strict and lossless decoders.
 const (
 	handlerPath   = "github.com/DonaldMurillo/gofastr/core/handler"
 	jsonexactPath = "github.com/DonaldMurillo/gofastr/internal/jsonexact"
@@ -293,8 +196,6 @@ func reportEncode(pass *analysis.Pass, call *ast.CallExpr, label string, t types
 		label, types.TypeString(t, types.RelativeTo(pass.Pkg)))
 }
 
-// encodeCall matches json.Marshal(v) / json.MarshalIndent(v, ...) and
-// returns the encoded operand.
 func encodeCall(pass *analysis.Pass, call *ast.CallExpr) (string, ast.Expr, bool) {
 	sel, ok := call.Fun.(*ast.SelectorExpr)
 	if !ok || len(call.Args) == 0 {
@@ -315,8 +216,6 @@ func encodeCall(pass *analysis.Pass, call *ast.CallExpr) (string, ast.Expr, bool
 	return "", nil, false
 }
 
-// encoderCall matches Encode on a *json.Encoder and returns the encoded
-// operand.
 func encoderCall(pass *analysis.Pass, call *ast.CallExpr) (string, ast.Expr, bool) {
 	sel, ok := call.Fun.(*ast.SelectorExpr)
 	if !ok || sel.Sel.Name != "Encode" || len(call.Args) != 1 {
@@ -328,10 +227,6 @@ func encoderCall(pass *analysis.Pass, call *ast.CallExpr) (string, ast.Expr, boo
 	return "Encode", call.Args[0], true
 }
 
-// canFailExpr reports whether encoding e can fail. A composite literal
-// is read element by element, so map[string]any{"ok": true, "id": id}
-// is judged by the values it actually holds, not by the `any` its type
-// admits: an any-valued literal of strings and ints cannot fail.
 func canFailExpr(pass *analysis.Pass, e ast.Expr) bool {
 	e = ast.Unparen(e)
 	if u, ok := e.(*ast.UnaryExpr); ok && u.Op == token.AND {
@@ -350,8 +245,6 @@ func canFailExpr(pass *analysis.Pass, e ast.Expr) bool {
 	}
 	switch u := t.Underlying().(type) {
 	case *types.Map:
-		// An empty map encodes as {} whatever its key type; every
-		// entry present is judged by its key, which json may refuse.
 		for _, el := range lit.Elts {
 			kv, ok := el.(*ast.KeyValueExpr)
 			if !ok {
@@ -363,9 +256,6 @@ func canFailExpr(pass *analysis.Pass, e ast.Expr) bool {
 		}
 	case *types.Slice, *types.Array:
 	case *types.Struct:
-		// Fields the literal leaves out are zero: a nil interface or
-		// RawMessage encodes as null and a zero float as 0, so only the
-		// fields it sets can fail.
 		for i, el := range lit.Elts {
 			field := -1
 			if kv, ok := el.(*ast.KeyValueExpr); ok {
@@ -405,9 +295,6 @@ func canFailExpr(pass *analysis.Pass, e ast.Expr) bool {
 	return false
 }
 
-// canFailEncode reports whether encoding/json can refuse a value of
-// static type t: it holds an interface, a json.RawMessage, a float, a
-// chan, a func or a complex where the encoder reaches.
 func canFailEncode(t types.Type) bool {
 	return failWalk(t, map[types.Type]bool{})
 }
@@ -435,14 +322,12 @@ func failWalk(t types.Type, seen map[types.Type]bool) bool {
 		return failWalk(u.Elem(), seen)
 	case *types.Slice:
 		if b, ok := u.Elem().Underlying().(*types.Basic); ok && b.Kind() == types.Byte {
-			return false // base64
+			return false
 		}
 		return failWalk(u.Elem(), seen)
 	case *types.Array:
 		return failWalk(u.Elem(), seen)
 	case *types.Map:
-		// json.Marshal refuses a map whose key is neither a string,
-		// an integer, nor a TextMarshaler: the key itself can fail.
 		if !encodableMapKey(u.Key()) {
 			return true
 		}
@@ -461,8 +346,6 @@ func failWalk(t types.Type, seen map[types.Type]bool) bool {
 	return false
 }
 
-// isRawMessage matches json.RawMessage, a defined type or (under the
-// jsonv2 experiment) an alias of jsontext.Value.
 func isRawMessage(t types.Type) bool {
 	if a, ok := t.(*types.Alias); ok && a.Obj().Pkg() != nil && a.Obj().Pkg().Path() == "encoding/json" && a.Obj().Name() == "RawMessage" {
 		return true
@@ -475,8 +358,6 @@ func isRawMessage(t types.Type) bool {
 	return p == "encoding/json" && name == "RawMessage" || p == "encoding/json/jsontext" && name == "Value"
 }
 
-// marshalsItself reports whether t (or *t) has a MarshalJSON or
-// MarshalText method: its encoding is its own contract.
 func marshalsItself(t types.Type) bool {
 	for _, name := range []string{"MarshalJSON", "MarshalText"} {
 		for _, tt := range []types.Type{t, types.NewPointer(t)} {
@@ -490,7 +371,6 @@ func marshalsItself(t types.Type) bool {
 	return false
 }
 
-// jsonName returns the name part of a struct field's json tag.
 func jsonName(tag string) string {
 	name, _, _ := strings.Cut(reflect.StructTag(tag).Get("json"), ",")
 	return name

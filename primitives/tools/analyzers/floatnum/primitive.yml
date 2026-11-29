@@ -1,0 +1,29 @@
+primitive: tools.analyzers.floatnum
+summary: The vet analyzer that reports JSON decoded into a value holding an empty interface without UseNumber, so an integer past 2^53 comes back as a rounded float64.
+code:
+  - internal/analyzers/floatnum/
+invariants:
+  - id: fires-on-an-interface-decode
+    rule: json.Unmarshal, a json Decoder's Decode, and handler.UnmarshalStrict or DecodeStrict are reported when the target holds, through pointers, slices, arrays, map values and exported fields, an empty interface.
+    enforced_by:
+      - test: internal/analyzers/floatnum.TestFloatNum
+  - id: usenumber-is-quiet
+    rule: A Decode on a local whose UseNumber() is called in the same function, and an UnmarshalStrict passed handler.UseNumber() directly or through a variable, a []StrictOption literal or an append that holds it, are not reported.
+    enforced_by:
+      - test: internal/analyzers/floatnum.TestFloatNum
+  - id: typed-targets-are-quiet
+    rule: A target with no empty interface, a non-empty interface, an unexported field and a type with its own UnmarshalJSON (json.RawMessage among them) are not reported.
+    enforced_by:
+      - test: internal/analyzers/floatnum.TestFloatNum
+  - id: passthrough-decoders-report-at-the-caller
+    rule: A function that decodes into its own interface parameter, or hands it to one that does, exports a lossyParams fact naming the parameter, and the call that passes a pointer to an interface-holding type is reported, in this package or an importer.
+    enforced_by:
+      - test: internal/analyzers/floatnum.TestFloatNum
+  - id: allowed-decodes-export-nothing
+    rule: A decode marked `//gofastr:allow(floatnum)` neither reports nor exports a lossyParams fact.
+    enforced_by:
+      - test: internal/analyzers/floatnum.TestFloatNum
+  - id: test-files-are-quiet
+    rule: Nothing in a _test.go file is reported.
+    enforced_by:
+      - test: internal/analyzers/floatnum.TestFloatNum
