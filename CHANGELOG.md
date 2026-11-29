@@ -187,8 +187,10 @@ few lines, and link the PR or the docs page for the rest.
   v5 leaves dotfiles out.
 
 ### Fixed
-- `freeze.AppSpecYAML` rejects map keys containing carriage returns instead of
-  returning YAML that GoFastr cannot parse. ([#961](https://github.com/DonaldMurillo/gofastr/pull/961))
+- **BREAKING:** `freeze.AppSpecYAML` rejects map keys with control or invisible
+  characters or invalid UTF-8. Rename those keys in your Kiln world before
+  freezing. Freeze now quotes keys containing `:` or `#`
+  ([#961](https://github.com/DonaldMurillo/gofastr/pull/961))
 - **Anchored popovers go with their trigger**
   ([#947](https://github.com/DonaldMurillo/gofastr/issues/947)). A popover
   opened from inside a phone sheet stays inside it, so clicking in the

@@ -767,31 +767,31 @@ func writeYAMLMap(sb *strings.Builder, m map[string]any, indent int, order []str
 }
 
 func writeYAMLEntry(sb *strings.Builder, key string, value any, indent int) {
-	pad := strings.Repeat(" ", indent)
+	head := strings.Repeat(" ", indent) + coreyaml.FormatKey(key) + ":"
 	switch v := value.(type) {
 	case map[string]any:
 		// An empty map is a bare `key:` with nothing indented under it,
 		// which core/yaml reads back as an empty map. It refuses the flow
 		// form `{}`, so writing that made the frozen app spec unparseable.
-		sb.WriteString(pad + key + ":\n")
+		sb.WriteString(head + "\n")
 		writeYAMLMap(sb, v, indent+2, orderFor(key))
 	case []any:
 		if len(v) == 0 {
-			sb.WriteString(pad + key + ": []\n")
+			sb.WriteString(head + " []\n")
 			return
 		}
 		if allScalars(v) {
-			sb.WriteString(pad + key + ": ")
+			sb.WriteString(head + " ")
 			writeFlowList(sb, v)
 			sb.WriteByte('\n')
 			return
 		}
-		sb.WriteString(pad + key + ":\n")
+		sb.WriteString(head + "\n")
 		for _, item := range v {
 			writeYAMLListItem(sb, item, indent+2, orderFor(key))
 		}
 	default:
-		sb.WriteString(pad + key + ": ")
+		sb.WriteString(head + " ")
 		writeScalarInline(sb, value)
 		sb.WriteByte('\n')
 	}
@@ -811,7 +811,7 @@ func writeYAMLListItem(sb *strings.Builder, item any, indent int, order []string
 			keys[0], keys[i] = keys[i], keys[0]
 		}
 		first := keys[0]
-		sb.WriteString(strings.Repeat(" ", indent) + "- " + first + ": ")
+		sb.WriteString(strings.Repeat(" ", indent) + "- " + coreyaml.FormatKey(first) + ": ")
 		if lst, ok := m[first].([]any); ok {
 			writeFlowList(sb, lst)
 		} else {
@@ -981,17 +981,9 @@ func validateYAMLRepresentable(value any, path string) error {
 	return nil
 }
 
-// validateYAMLKey rejects map keys core/yaml cannot parse back: it cuts each
-// line at the first colon and has no quoted-key syntax, comments start at
-// "#", and "[]{}" is rejected key syntax.
 func validateYAMLKey(key, path string) error {
-	if key == "" {
-		return fmt.Errorf("freeze: %s: empty map key cannot be represented in gofastr.yml", joinPath(path, key))
-	}
-	if strings.ContainsAny(key, ":#[]{}\r\n\t") ||
-		key != strings.TrimSpace(key) ||
-		strings.ContainsAny(key[:1], "-'\"") {
-		return fmt.Errorf("freeze: %s: map key %q cannot be represented in gofastr.yml (no colons, comments, brackets, quotes, line breaks, or surrounding whitespace)", joinPath(path, key), key)
+	if reason := coreyaml.KeyRejectReason(key); reason != "" {
+		return fmt.Errorf("freeze: %q: map key %q cannot be represented in gofastr.yml: %s", path, key, reason)
 	}
 	return nil
 }
