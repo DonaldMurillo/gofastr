@@ -188,7 +188,10 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 - **`Redirect` and `RedirectPattern`** collapse chains with intermediate query
-  strings or fragments to a single hop, carrying them to the final target
+  strings or fragments to a single hop, carrying them to the final target.
+  A query-only self-redirect such as `Redirect("/a", "/a?x=1")` used to loop
+  in 308 responses; now `/a` does not redirect and returns 404 if no screen
+  matches
   ([#964](https://github.com/DonaldMurillo/gofastr/pull/964)).
 
 - **BREAKING:** Kiln `effect.Resolve` (`respond_json`) and `effect.Response.WriteTo`

@@ -60,6 +60,7 @@ invariants:
     rule: Redirect chains match only the path of each target, normalize it as an incoming request path, carry forward query pairs unless a later target sets their decoded key, and keep the last specified fragment.
     enforced_by:
       - test: core-ui/app.TestRedirectPatternChainWithSuffixes
+      - test: core-ui/app.TestRedirectChainPathAndFragment
       - test: framework/uihost.TestRedirectChainWithQueryOrFragment
       - test: framework/uihost.TestRedirectChainMatchesEscapedPathLikeDirectGET
   - id: exact-redirect-source-matches-incoming-path
