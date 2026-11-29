@@ -35,3 +35,13 @@ decisions:
       - option: battery/queue exports the const and helper
         why: framework/entityui cannot import a battery package, and no framework package should grow one.
     upholds: [settle-context-is-detached-and-bounded]
+  - id: detached-and-bounded
+    date: 2026-11-29
+    status: accepted
+    decision: An outcome write runs on the caller's context with its cancellation removed and a 10s bound added.
+    rejected:
+      - option: The caller's context as it is.
+        why: A shutdown that lands as the work finishes cancels it, and the outcome write is dropped.
+      - option: context.WithoutCancel alone.
+        why: A store blocked on a dead database would hold the process past Stop.
+    upholds: [settle-context-is-detached-and-bounded]
