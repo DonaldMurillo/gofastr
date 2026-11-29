@@ -514,4 +514,12 @@ func TestPopoverMovedIntoASheetIsNotCachedWithThePage(t *testing.T) {
 	if state != "1|0|0" {
 		t.Fatalf("after Back the notes roots are (count|in <main>|still a popover) %s, want 1|0|0: one closed root, not a cached copy", state)
 	}
+	var marks string
+	if err := chromedp.Run(ctx, chromedp.Evaluate(`(() => { const b = document.getElementById('bell-msheet');
+		return [b.classList.contains('is-popover-trigger-active'), b.hasAttribute('data-cui-popover-trigger'), b.getAttribute('aria-expanded')].join('|'); })()`, &marks)); err != nil {
+		t.Fatalf("chromedp: %v", err)
+	}
+	if marks != "false|false|false" {
+		t.Fatalf("after Back the bell keeps its open marks (active class|popover-trigger|aria-expanded) %s, want false|false|false: the popover is closed", marks)
+	}
 }
