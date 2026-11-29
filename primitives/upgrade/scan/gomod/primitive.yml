@@ -10,14 +10,13 @@ invariants:
     enforced_by:
       - test: internal/upgrade/scan.TestGoVersionPrereleaseBelowRelease
       - test: internal/upgrade/scan.TestGoModPrereleaseBelow
-  - id: directive-not-toolchain
-    rule: Only the go directive is compared; a toolchain line never lifts a go.mod out of a hit, and a go.mod with no go directive reads as go 1.16 on line 1.
+  - id: missing-directive-is-go-1-16
+    rule: A go.mod with no go directive reads as go 1.16 on line 1.
     enforced_by:
-      - test: internal/upgrade/scan.TestGoModToolchainIgnored
       - test: internal/upgrade/scan.TestMissingGoDirectiveUsesDefault
       - test: internal/upgrade/scan.TestNestedGoDirectiveUsesDefault
   - id: every-module-file
-    rule: Every go.mod under the root outside vendor, testdata, node_modules and dot or underscore directories is compared, and one that does not parse is listed in Unscanned.
+    rule: The root module's go.mod and every nested module's are compared, and one that does not parse is listed in Unscanned.
     enforced_by:
       - test: internal/upgrade/scan.TestNestedGoDirectiveUsesDefault
       - test: internal/upgrade/scan.TestScanNestedGoModDirective
