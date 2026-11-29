@@ -4,7 +4,7 @@ code:
   - internal/analyzers/credfetch/
 invariants:
   - id: fires-on-an-unguarded-credential-client
-    rule: A client whose every provable construction leaves CheckRedirect unset (a composite literal, a package or file var's initializer, a struct field keyed by its struct type and assigned only such clients, a package function returning one, or a local's last binding) is reported once, at that construction, when a Do in the package hands it a credential-bearing request.
+    rule: A client whose every provable construction leaves CheckRedirect unset (a composite literal, a package or file var's initializer, a struct field keyed by its struct type and assigned only such clients, a package function returning one directly or through a local, or a local's last binding) is reported once, at that construction, when a Do in the package hands it a credential-bearing request.
     enforced_by:
       - test: internal/analyzers/credfetch.TestCredFetch
   - id: credential-bearing-requests
