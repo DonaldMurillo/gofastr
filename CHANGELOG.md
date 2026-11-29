@@ -189,8 +189,11 @@ few lines, and link the PR or the docs page for the rest.
 ### Fixed
 - **Generated SDK watches preserve SSE data.** Go `Watch<Entity>` and
   JavaScript `client.<entity>.watch` preserve payload whitespace, join
-  `data:` fields with newlines, and deliver empty data events. Regenerate
-  existing SDKs with `gofastr generate sdk`
+  `data:` fields with newlines, and deliver empty data events. The generated
+  CLI's `watch` command always prints one valid JSON line per event, using
+  a JSON string for empty or non-JSON data. Regenerate with
+  `gofastr generate sdk`, or `gofastr generate client` and
+  `gofastr generate cli` for the CLI
   ([#962](https://github.com/DonaldMurillo/gofastr/pull/962)).
 
 - **Anchored popovers go with their trigger**
