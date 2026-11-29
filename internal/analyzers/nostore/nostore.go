@@ -50,9 +50,10 @@ var identityParam = map[string]bool{
 var identityType = regexp.MustCompile(`(?i)(session|token)`)
 
 type sinkSite struct {
-	node     ast.Node
-	paramIdx int
-	body     *ast.BlockStmt
+	node        ast.Node
+	paramIdx    int
+	afterStatus int
+	body        *ast.BlockStmt
 }
 
 type family struct {
@@ -231,20 +232,55 @@ func run(pass *analysis.Pass) (any, error) {
 		return floods[f]
 	}
 
-	uncreditedFlood := func(f *family) map[*family]bool {
-		seen := map[*family]bool{f: true}
-		queue := []*family{f}
+	uncreditedWalk := func(root *family, visit func(*family, uint64)) {
+		type state struct {
+			fam   *family
+			quiet uint64
+		}
+		seen := map[state]bool{}
+		var queue []state
+		push := func(f *family, quiet uint64) {
+			if st := (state{f, quiet}); !f.passthrough && !seen[st] {
+				seen[st] = true
+				queue = append(queue, st)
+			}
+		}
+		push(root, 0)
 		for len(queue) > 0 {
 			cur := queue[0]
 			queue = queue[1:]
-			for next := range cur.callees {
-				if !seen[next] && !ccOK(next, families) {
-					seen[next] = true
-					queue = append(queue, next)
+			visit(cur.fam, cur.quiet)
+			named := map[*family]bool{}
+			for _, call := range cur.fam.callSites {
+				target := byDecl[astx.ResolveCall(pass, call.Fun, funcs, methods)]
+				if target != nil {
+					named[target] = true
+				}
+				if cur.fam.ccBefore(call) {
+					continue
+				}
+				plain := passesWriter(pass, call)
+				if target != nil && target != cur.fam && (plain || !ccOK(target, families)) {
+					push(target, quietArgs(pass, cur.fam, call, cur.quiet))
+				}
+				callee := ast.Unparen(call.Fun)
+				if sel, ok := callee.(*ast.SelectorExpr); ok && sel.Sel.Name == "ServeHTTP" {
+					callee = ast.Unparen(sel.X)
+				}
+				if id, ok := callee.(*ast.Ident); ok {
+					for wired := range wiredInto[pass.TypesInfo.Uses[id]] {
+						if plain || !ccOK(wired, families) {
+							push(wired, 0)
+						}
+					}
+				}
+			}
+			for next := range cur.fam.callees {
+				if !named[next] && !ccOK(next, families) {
+					push(next, 0)
 				}
 			}
 		}
-		return seen
 	}
 
 	resolverOK := func(h *family) bool {
@@ -264,6 +300,9 @@ func run(pass *analysis.Pass) (any, error) {
 	}
 
 	keepSink := func(r *family, sink sinkSite) bool {
+		if sink.paramIdx < 0 {
+			sink.paramIdx = sink.afterStatus
+		}
 		if sink.paramIdx < 0 {
 			return true
 		}
@@ -289,27 +328,6 @@ func run(pass *analysis.Pass) (any, error) {
 			return any2xx
 		}
 		return true
-	}
-
-	bodyCounts := func(r *family) bool {
-		var statuses []sinkSite
-		bodies := false
-		for _, sink := range r.sinks {
-			if sink.paramIdx >= 0 {
-				statuses = append(statuses, sink)
-			} else {
-				bodies = true
-			}
-		}
-		if bodies || len(statuses) == 0 {
-			return true
-		}
-		for _, st := range statuses {
-			if keepSink(r, st) {
-				return true
-			}
-		}
-		return false
 	}
 
 	mounted := map[*ast.BlockStmt]bool{}
@@ -342,18 +360,18 @@ func run(pass *analysis.Pass) (any, error) {
 		if !resolverOK(fam) || ccOK(fam, families) {
 			continue
 		}
-		for r := range uncreditedFlood(fam) {
-			if !bodyCounts(r) {
-				continue
-			}
+		uncreditedWalk(fam, func(r *family, quiet uint64) {
 			for _, sink := range r.sinks {
 				if (mounted[sink.body] && !mountedResolves[sink.body]) || !keepSink(r, sink) || reported[sink.node] {
+					continue
+				}
+				if quietBit(quiet, sink.paramIdx) || quietBit(quiet, sink.afterStatus) {
 					continue
 				}
 				reported[sink.node] = true
 				pass.Reportf(sink.node.Pos(), "%s", nostoreMsg)
 			}
-		}
+		})
 	}
 	return nil, nil
 }
@@ -801,7 +819,7 @@ func bodySinks(pass *analysis.Pass, fam *family, body *ast.BlockStmt, helperSets
 	})
 	allNon2xx := len(consts) > 0
 	for _, c := range consts {
-		if c >= 200 && c <= 299 {
+		if litStatusInt(c) == statusYes {
 			allNon2xx = false
 			break
 		}
@@ -830,17 +848,17 @@ func bodySinks(pass *analysis.Pass, fam *family, body *ast.BlockStmt, helperSets
 				return true
 			}
 			idx = statusParamIdx(pass, fam, call)
-			sinks = append(sinks, sinkSite{node: call, paramIdx: idx, body: body})
+			sinks = append(sinks, sinkSite{node: call, paramIdx: idx, afterStatus: -1, body: body})
 		} else if sinkEncode(pass, fam, call) {
 			if len(call.Args) == 1 {
 				if lit, ok := ast.Unparen(call.Args[0]).(*ast.CompositeLit); ok && fam.ackLiteral(pass, lit) {
 					return true
 				}
 			}
-			sinks = append(sinks, sinkSite{node: call, paramIdx: -1, body: body})
+			sinks = append(sinks, sinkSite{node: call, paramIdx: -1, afterStatus: statusParamBefore(pass, fam, body, call), body: body})
 		} else if sinkWrite(pass, fam, call) ||
 			sinkPrint(pass, fam, call) || sinkRespond(pass, fam, call) {
-			sinks = append(sinks, sinkSite{node: call, paramIdx: -1, body: body})
+			sinks = append(sinks, sinkSite{node: call, paramIdx: -1, afterStatus: statusParamBefore(pass, fam, body, call), body: body})
 		} else {
 			return true
 		}
@@ -858,6 +876,30 @@ func bodySinks(pass *analysis.Pass, fam *family, body *ast.BlockStmt, helperSets
 }
 
 func errorStatusBefore(pass *analysis.Pass, fam *family, body *ast.BlockStmt, n ast.Node) bool {
+	return stmtBefore(body, n, func(st ast.Stmt) bool { return isErrorStatusStmt(pass, fam, st) })
+}
+
+func statusParamBefore(pass *analysis.Pass, fam *family, body *ast.BlockStmt, n ast.Node) int {
+	idx := -1
+	stmtBefore(body, n, func(st ast.Stmt) bool {
+		es, ok := st.(*ast.ExprStmt)
+		if !ok {
+			return false
+		}
+		call, ok := ast.Unparen(es.X).(*ast.CallExpr)
+		if !ok {
+			return false
+		}
+		if sel, ok := call.Fun.(*ast.SelectorExpr); !ok || sel.Sel.Name != "WriteHeader" || !isWriterValue(pass, fam, sel.X) {
+			return false
+		}
+		idx = statusParamIdx(pass, fam, call)
+		return idx >= 0
+	})
+	return idx
+}
+
+func stmtBefore(body *ast.BlockStmt, n ast.Node, match func(ast.Stmt) bool) bool {
 	var path []ast.Node
 	var stack []ast.Node
 	ast.Inspect(body, func(x ast.Node) bool {
@@ -891,7 +933,7 @@ func errorStatusBefore(pass *analysis.Pass, fam *family, body *ast.BlockStmt, n 
 			if st == path[i+1] {
 				break
 			}
-			if isErrorStatusStmt(pass, fam, st) {
+			if match(st) {
 				return true
 			}
 		}
@@ -932,11 +974,11 @@ func statusParamIdx(pass *analysis.Pass, fam *family, call *ast.CallExpr) int {
 	if !ok {
 		return -1
 	}
-	obj := pass.TypesInfo.Uses[id]
-	if obj == nil {
-		return -1
-	}
-	if fam.decl.Type.Params == nil {
+	return paramIndex(pass, fam, pass.TypesInfo.Uses[id])
+}
+
+func paramIndex(pass *analysis.Pass, fam *family, obj types.Object) int {
+	if obj == nil || fam.decl.Type.Params == nil {
 		return -1
 	}
 	idx := 0
@@ -1234,6 +1276,69 @@ func handlerShaped(sig *types.Signature) bool {
 		return false
 	}
 	return named.Obj().Name() == "Request" && named.Obj().Pkg().Path() == "net/http"
+}
+
+func quietBit(quiet uint64, idx int) bool {
+	return idx >= 0 && idx < 64 && quiet&(1<<idx) != 0
+}
+
+func quietArgs(pass *analysis.Pass, fam *family, call *ast.CallExpr, quiet uint64) uint64 {
+	var out uint64
+	for i, arg := range call.Args {
+		if i >= 64 {
+			break
+		}
+		if status2xx(pass, arg) == statusNo {
+			out |= 1 << i
+			continue
+		}
+		id, ok := ast.Unparen(arg).(*ast.Ident)
+		if !ok {
+			continue
+		}
+		obj := pass.TypesInfo.Uses[id]
+		if j := paramIndex(pass, fam, obj); quietBit(quiet, j) && staysNon2xx(pass, fam, obj) {
+			out |= 1 << i
+		}
+	}
+	return out
+}
+
+func staysNon2xx(pass *analysis.Pass, fam *family, obj types.Object) bool {
+	ok := true
+	for _, body := range fam.bodies {
+		ast.Inspect(body, func(n ast.Node) bool {
+			switch st := n.(type) {
+			case *ast.AssignStmt:
+				for i, lhs := range st.Lhs {
+					id, isIdent := ast.Unparen(lhs).(*ast.Ident)
+					if !isIdent || pass.TypesInfo.ObjectOf(id) != obj {
+						continue
+					}
+					if len(st.Lhs) != len(st.Rhs) || st.Tok != token.ASSIGN || status2xx(pass, st.Rhs[i]) != statusNo {
+						ok = false
+					}
+				}
+			case *ast.IncDecStmt:
+				if id, isIdent := ast.Unparen(st.X).(*ast.Ident); isIdent && pass.TypesInfo.ObjectOf(id) == obj {
+					ok = false
+				}
+			case *ast.UnaryExpr:
+				if id, isIdent := ast.Unparen(st.X).(*ast.Ident); isIdent && st.Op == token.AND && pass.TypesInfo.ObjectOf(id) == obj {
+					ok = false
+				}
+			}
+			return ok
+		})
+	}
+	return ok
+}
+
+func passesWriter(pass *analysis.Pass, call *ast.CallExpr) bool {
+	return slices.ContainsFunc(call.Args, func(arg ast.Expr) bool {
+		t := pass.TypesInfo.TypeOf(arg)
+		return t != nil && isResponseWriter(t)
+	})
 }
 
 func isResponseWriter(t types.Type) bool {
