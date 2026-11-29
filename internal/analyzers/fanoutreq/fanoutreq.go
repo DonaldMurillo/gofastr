@@ -108,6 +108,10 @@ func requestSized(pass *analysis.Pass, e ast.Expr, bound map[types.Object]ast.Ex
 		return ""
 	}
 	switch x := e.(type) {
+	case *ast.SliceExpr:
+		if x.High == nil {
+			return requestSized(pass, x.X, bound, collectors)
+		}
 	case *ast.CallExpr:
 		fn, ok := astx.CalleeFunc(pass, ast.Unparen(x.Fun))
 		if !ok {
