@@ -256,8 +256,10 @@ func (mc *MemoryCache) Set(_ context.Context, key string, value any, ttl time.Du
 			if len(mc.items) >= mc.cfg.maxEntries {
 				mc.evictExpiredLocked()
 				if len(mc.items) >= mc.cfg.maxEntries {
-					oldest := mc.lruList.Back().Value.(string)
-					mc.removeLocked(oldest, mc.items[oldest])
+					if oldest := mc.lruList.Back(); oldest != nil {
+						key := oldest.Value.(string)
+						mc.removeLocked(key, mc.items[key])
+					}
 				}
 			}
 			entry.lru = mc.lruList.PushFront(k)
