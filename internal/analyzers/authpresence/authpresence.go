@@ -1,51 +1,8 @@
-// Package authpresence catches an Authorization header's presence
-// used as a scheme test, and a cookie-name fallback list that reads
-// the unprefixed name before its __Host- / __Secure- twin.
-//
-// The bugs (2cfff500, the 2026-11-01 battery/auth bug bash), both in
-// the CSRF path:
-//
-//   - core/middleware SkipBearerAuth, auth.CSRF's default Skip,
-//     returned true for `r.Header.Get("Authorization") != ""`. Basic,
-//     Digest, Negotiate and NTLM are credentials the browser attaches
-//     by itself, to a cross-site form POST too, once a proxy or
-//     intranet challenged for them, so behind an HTTP-auth staging gate
-//     every cookie-authenticated form POST skipped CSRF. Only the
-//     Bearer scheme is not cookie-borne. The fix parses the scheme:
-//     strings.Cut(strings.TrimSpace(h), " ") then
-//     strings.EqualFold(scheme, "bearer").
-//   - battery/auth CSRFToken's cookie fallback ranged over
-//     []string{CSRFCookieName, "__Host-" + CSRFCookieName}. On HTTPS
-//     the __Host- cookie is the one the middleware set, and a sibling
-//     subdomain can plant the bare name but never the prefixed one, so
-//     reading the bare name first let a planted value win. The fix
-//     lists the prefixed name first.
-//
-// Arm (a) fires on a presence test of the Authorization header — a
-// Header.Get("Authorization") value (or a local bound to one, by
-// assignment or var declaration, TrimSpace included, and a reference
-// inside an invoked or escaped nested closure counts)
-// compared with "" or measured with len — in a function that never
-// otherwise uses the value: passes it to a call, slices or indexes it,
-// or compares it with anything but "". A function that calls one that
-// parses the header (a fact, so a helper in another package counts) is
-// quiet too: `if h == "" { anonymous }` followed by parseBearer(r) is a
-// presence check guarding a parse.
-//
-// Arm (b) fires on a []string literal that lists a cookie name before
-// "__Host-"+name or "__Secure-"+name (the same expression, or two
-// constants spelling the pair), when the literal is ranged over by a
-// loop that reads (*http.Request).Cookie with the element.
-//
-// Silent postures, deliberately:
-//   - presence tests of other headers (X-API-Key is not sent by the
-//     browser on its own; its presence is a fine signal);
-//   - a function that forwards the header (req.Header.Set(...,
-//     h)): passing the value on is a use, and the receiver decides;
-//   - a prefixed-first list, and a two-name list ranged by a loop
-//     that only writes cookies (a logout clearing both names in any
-//     order);
-//   - _test.go files.
+// Package authpresence reports an Authorization header whose presence
+// alone decides that a request carries a token, and a cookie fallback
+// list that reads a bare name before its __Host- or __Secure- twin.
+// Parse the scheme (strings.Cut, then strings.EqualFold(scheme,
+// "bearer")), and list the prefixed cookie name first.
 package authpresence
 
 import (
@@ -68,8 +25,6 @@ var Analyzer = &analysis.Analyzer{
 	FactTypes: []analysis.Fact{(*parsesAuth)(nil)},
 }
 
-// parsesAuth marks a function that reads the Authorization header and
-// uses its value beyond a presence test, itself or through a callee.
 type parsesAuth struct{}
 
 func (*parsesAuth) AFact()         {}
@@ -77,10 +32,10 @@ func (*parsesAuth) String() string { return "parsesAuth" }
 
 type funcInfo struct {
 	node     ast.Node
-	obj      *types.Func // nil for a literal
-	presence []ast.Expr  // presence tests
-	uses     bool        // the value is used beyond presence
-	forwards bool        // the value is written into another header
+	obj      *types.Func
+	presence []ast.Expr
+	uses     bool
+	forwards bool
 	callees  []*types.Func
 }
 
@@ -160,16 +115,12 @@ func run(pass *analysis.Pass) (any, error) {
 	return nil, nil
 }
 
-// scanAuth records fi's Authorization reads, presence tests, value
-// uses and callees. Nested literals are their own funcInfo.
 func scanAuth(pass *analysis.Pass, body *ast.BlockStmt, fi *funcInfo) {
 	if body == nil {
 		return
 	}
 	parents := dominance.Parents(body)
 	runnable := runnableLiterals(pass, body, parents)
-	// Locals bound to an Authorization read (or TrimSpace of one), by
-	// assignment or var declaration.
 	locals := map[types.Object]bool{}
 	ast.Inspect(body, func(n ast.Node) bool {
 		if literal, ok := n.(*ast.FuncLit); ok {
@@ -202,10 +153,6 @@ func scanAuth(pass *analysis.Pass, body *ast.BlockStmt, fi *funcInfo) {
 	ast.Inspect(body, func(n ast.Node) bool {
 		switch x := n.(type) {
 		case *ast.FuncLit:
-			// A nested literal is its own funcInfo for its reads and
-			// callees, but a reference there to THIS function's bound
-			// local is still this function's use when the closure can
-			// run (a deferred or goroutine literal guarding on auth).
 			if runnable[x] {
 				litUses(pass, x.Body, parents, locals, fi, runnable)
 			}
@@ -226,9 +173,6 @@ func scanAuth(pass *analysis.Pass, body *ast.BlockStmt, fi *funcInfo) {
 	})
 }
 
-// litUses classifies this function's Authorization locals inside a
-// nested literal's body, recursively; the literal's own reads and
-// callees belong to its own funcInfo.
 func litUses(pass *analysis.Pass, body *ast.BlockStmt, parents map[ast.Node]ast.Node, locals map[types.Object]bool, fi *funcInfo, runnable map[*ast.FuncLit]bool) {
 	if body == nil {
 		return
@@ -276,8 +220,6 @@ func runnableLiterals(pass *analysis.Pass, body *ast.BlockStmt, parents map[ast.
 		case *ast.ParenExpr:
 			return canRun(target, busy)
 		case *ast.AssignStmt:
-			// A store into the callback's holder (callbacks[0] = nil,
-			// holder.parse = nil) writes over it; it never runs it.
 			for _, left := range target.Lhs {
 				if left == expression {
 					return false
@@ -298,8 +240,6 @@ func runnableLiterals(pass *analysis.Pass, body *ast.BlockStmt, parents map[ast.
 				}
 			}
 		case *ast.RangeStmt:
-			// Ranging over a holder hands each element to the value
-			// variable; the callback runs if that variable does.
 			if target.X != expression || target.Value == nil {
 				return false
 			}
@@ -347,7 +287,6 @@ func runnableLiterals(pass *analysis.Pass, body *ast.BlockStmt, parents map[ast.
 	return runnable
 }
 
-// classify decides what one reference to the Authorization value does.
 func classify(pass *analysis.Pass, ref ast.Expr, parents map[ast.Node]ast.Node, locals map[types.Object]bool, fi *funcInfo) {
 	var cur ast.Node = ref
 	for {
@@ -383,12 +322,10 @@ func classify(pass *analysis.Pass, ref ast.Expr, parents map[ast.Node]ast.Node, 
 				}
 			}
 			if isHeaderWrite(pass, x) {
-				// Forwarded: the receiver decides, but forwarding parses
-				// nothing, so it earns no parsesAuth fact.
 				fi.forwards = true
 				return
 			}
-			fi.uses = true // passed to a call
+			fi.uses = true
 			return
 		case *ast.BinaryExpr:
 			if isComparison(x.Op) && (isEmpty(pass, x.X) || isEmpty(pass, x.Y)) {
@@ -398,8 +335,6 @@ func classify(pass *analysis.Pass, ref ast.Expr, parents map[ast.Node]ast.Node, 
 			fi.uses = true
 			return
 		case *ast.AssignStmt:
-			// A binding to another local: classified at that local's
-			// own references.
 			for _, l := range x.Lhs {
 				if id, ok := l.(*ast.Ident); ok && locals[pass.TypesInfo.ObjectOf(id)] {
 					return
@@ -408,8 +343,6 @@ func classify(pass *analysis.Pass, ref ast.Expr, parents map[ast.Node]ast.Node, 
 			fi.uses = true
 			return
 		case *ast.ValueSpec:
-			// A var declaration binding to a local: classified at that
-			// local's own references.
 			for _, n := range x.Names {
 				if locals[pass.TypesInfo.ObjectOf(n)] {
 					return
@@ -426,7 +359,6 @@ func classify(pass *analysis.Pass, ref ast.Expr, parents map[ast.Node]ast.Node, 
 	}
 }
 
-// isHeaderWrite reports whether call is an http.Header Set or Add.
 func isHeaderWrite(pass *analysis.Pass, call *ast.CallExpr) bool {
 	sel, ok := ast.Unparen(call.Fun).(*ast.SelectorExpr)
 	return ok && (sel.Sel.Name == "Set" || sel.Sel.Name == "Add") &&
@@ -459,8 +391,6 @@ func isLen(pass *analysis.Pass, call *ast.CallExpr) bool {
 	return ok
 }
 
-// isAuthValue reports whether e is an Authorization read, a local bound
-// to one, or TrimSpace of either.
 func isAuthValue(pass *analysis.Pass, e ast.Expr, locals map[types.Object]bool) bool {
 	e = ast.Unparen(e)
 	switch x := e.(type) {
@@ -477,7 +407,6 @@ func isAuthValue(pass *analysis.Pass, e ast.Expr, locals map[types.Object]bool) 
 	return false
 }
 
-// isAuthRead reports whether call is http.Header.Get("Authorization").
 func isAuthRead(pass *analysis.Pass, call *ast.CallExpr) bool {
 	sel, ok := ast.Unparen(call.Fun).(*ast.SelectorExpr)
 	if !ok || sel.Sel.Name != "Get" || len(call.Args) != 1 {
@@ -490,7 +419,6 @@ func isAuthRead(pass *analysis.Pass, call *ast.CallExpr) bool {
 	return ok && strings.EqualFold(k, "Authorization")
 }
 
-// checkCookieLists is arm (b).
 func checkCookieLists(pass *analysis.Pass, f *ast.File) {
 	ast.Inspect(f, func(n ast.Node) bool {
 		rs, ok := n.(*ast.RangeStmt)
@@ -527,8 +455,6 @@ func isStringSlice(t types.Type) bool {
 
 var cookiePrefixes = []string{"__Host-", "__Secure-"}
 
-// bareBeforePrefixed finds elements i < j where j is a cookie prefix
-// plus i.
 func bareBeforePrefixed(pass *analysis.Pass, lit *ast.CompositeLit) (bare, prefixed ast.Expr, found bool) {
 	for i, a := range lit.Elts {
 		for _, b := range lit.Elts[i+1:] {
@@ -540,7 +466,6 @@ func bareBeforePrefixed(pass *analysis.Pass, lit *ast.CompositeLit) (bare, prefi
 	return nil, nil, false
 }
 
-// isPrefixedOf reports whether b is a cookie prefix followed by a.
 func isPrefixedOf(pass *analysis.Pass, b, a ast.Expr) bool {
 	if av, ok := astx.StringConstant(pass, a); ok {
 		if bv, ok := astx.StringConstant(pass, b); ok {
@@ -569,8 +494,6 @@ func isPrefixedOf(pass *analysis.Pass, b, a ast.Expr) bool {
 	return isPrefix && types.ExprString(ast.Unparen(be.Y)) == types.ExprString(ast.Unparen(a))
 }
 
-// readsCookieWith reports whether body calls (*http.Request).Cookie
-// with elem.
 func readsCookieWith(pass *analysis.Pass, body *ast.BlockStmt, elem types.Object) bool {
 	found := false
 	ast.Inspect(body, func(n ast.Node) bool {

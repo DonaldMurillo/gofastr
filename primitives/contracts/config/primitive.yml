@@ -82,6 +82,22 @@ invariants:
       - test: framework/contracts.TestLeadingBlockDirectiveCoversItsOwnLine
       - test: framework/contracts/analyzers.TestAbsoluteAttemptsMarkerCoversLiteral
       - test: framework/contracts.TestFileScopedSuppression
+  - id: vet-marker-scope
+    rule: A vettool `//gofastr:allow(<analyzer>) <why>` marker covers its own line, and when nothing but whitespace shares its line also the next non-blank line, so an inline block marker before code covers that line only.
+    enforced_by:
+      - test: internal/analyzers/allow.TestGuardDropsMarkedLinesOnly
+  - id: vet-marker-needs-its-analyzer-and-a-reason
+    rule: A vettool marker silences only the analyzers it names, and only when a reason follows it; a block comment's closing delimiter or separator punctuation is not a reason.
+    enforced_by:
+      - test: internal/analyzers/allow.TestGuardDropsMarkedLinesOnly
+  - id: vet-file-marker-silences-nothing
+    rule: An `allow-file` directive waives contracts rules only and silences no vet analyzer.
+    enforced_by:
+      - test: internal/analyzers/allow.TestGuardDropsMarkedLinesOnly
+  - id: vet-marker-mentioned-in-prose-is-not-live
+    rule: A vettool marker counts only as the first thing in its comment, so prose that mentions one silences nothing.
+    enforced_by:
+      - test: internal/analyzers/allow.TestAllowProseMentionKept
   - id: directives-work-in-every-source-kind
     rule: Directives are read in Go, CSS and JavaScript files alike, including trailing script and CSS comments.
     enforced_by:
@@ -166,7 +182,23 @@ invariants:
     enforced_by:
       - test: framework/contracts.TestMatchGlob
       - test: framework/contracts.TestMatchPathRootAnchors
+twins:
+  - job: Deciding which lines a `//gofastr:allow` comment covers.
+    why: The contracts reader works on source text through codetext for Go, CSS and JavaScript and also widens to a multi-line string that opens on the covered line, while the vettool guard reads Go token positions from the vet pass; one scope function in internal/analyzers/names, which both import, is the merge.
+    sites:
+      - path: framework/contracts/suppress.go
+        note: commentLineBounds, scopeLineFor and scopeEndFor.
+      - path: internal/analyzers/allow/allow.go
+        note: collect, standsAlone and nextCodeLine.
 decisions:
+  - id: vet-exceptions-are-marked
+    date: 2026-11-29
+    status: accepted
+    decision: A repo analyzer's deliberate exception is a `//gofastr:allow` marker with a reason on the site, the spelling contracts directives use, so one grep lists them all.
+    rejected:
+      - option: A silent posture per site inside each analyzer.
+        why: It is invisible to review, and the first whole-repo runs found sites that are the shape on purpose, such as a sandbox probe writing a fixed temp name to prove the write is refused.
+    upholds: [vet-marker-needs-its-analyzer-and-a-reason]
   - id: baseline-keys-on-rule-and-file
     date: 2026-11-17
     status: accepted
