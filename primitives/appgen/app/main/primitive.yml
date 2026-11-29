@@ -19,6 +19,7 @@ invariants:
     enforced_by:
       - test: cmd/gofastr/internal/appgen.TestSeedRunsAfterTheAdminUnderTheStateOverride
       - test: cmd/gofastr/internal/appgen.TestAdminTurnsOnTheAuditLog
+      - test: cmd/gofastr/internal/appgen.TestStateSeedTurnsOnTheAuditLog
   - id: missing-webfont-warns-at-boot
     rule: For each theme font main.go checks its woff2 under the static dir at boot and logs the path when it is missing.
     enforced_by:
@@ -34,15 +35,38 @@ invariants:
       - test: cmd/gofastr/internal/appgen.TestAppSpecDriverImports
       - test: cmd/gofastr/internal/appgen.TestRenderAppSpecMainSqliteDefault
   - id: site-description-never-empty
-    rule: main.go always passes uihost.WithDescription, app.description or one derived from the app name and its entities, since strict mode refuses a site without one.
+    rule: main.go always passes uihost.WithDescription, app.description or one derived from the app name and its entities in plural, since strict mode refuses a site without one.
     enforced_by:
       - test: cmd/gofastr/internal/appgen.TestSiteDescriptionIsNeverEmpty
+      - test: cmd/gofastr/internal/appgen.TestDerivedDescriptionPluralizes
   - id: credentialed-dsn-is-no-fallback
     rule: A database URL that carries a secret, or is the ${DATABASE_URL} reference, is never the committed fallback in openDB; the app then refuses to start without DATABASE_URL.
     enforced_by:
       - test: cmd/gofastr/internal/appgen.TestAppSpecNeverInlinesSecrets
       - test: cmd/gofastr/internal/appgen.TestDSNQuerySecretsStayOutOfSource
       - test: cmd/gofastr/internal/appgen.TestSpacedDSNSecretsStayInEnv
+      - test: cmd/gofastr/internal/appgen.TestDatabaseURLReferenceIsNoFallback
+  - id: register-all-always
+    rule: main.go calls entities.RegisterAll even with no entities, so a later --add entity registers without editing it.
+    enforced_by:
+      - test: cmd/gofastr/internal/appgen.TestEntitySeamAlwaysEmitted
+  - id: dev-base-url-is-a-constant
+    rule: With no app.base_url the sitemap base falls back to the devBaseURL constant, and with one to that URL as a literal, so a reader of the source tells the two apart.
+    enforced_by:
+      - test: cmd/gofastr/internal/appgen.TestDevBaseURLIsAConstant
+  - id: host-options
+    rule: The UI host gets an app icon whose gradient starts at a hex RGB primary or else the framework indigo, a sitemap and robots.txt that leave out the admin path with its trailing slash trimmed, and PWA and public LLM markdown each only when asked for.
+    enforced_by:
+      - test: cmd/gofastr/internal/appgen.TestAppSpecMainEmitsAppIcon
+      - test: cmd/gofastr/internal/appgen.TestAppSpecIconStopsFallBackOnNonHexPrimary
+      - test: cmd/gofastr/internal/appgen.TestAppSpecMainTrimsAdminPathTrailingSlash
+      - test: cmd/gofastr/internal/appgen.TestAppSpecSitemapAndRobotsExcludeAdmin
+      - test: cmd/gofastr/internal/appgen.TestPWADoesNotTurnOnLLMMD
+  - id: admin-battery-defaults
+    rule: The admin battery's role defaults to admin, and its config goes through applyAdminBatteryConfigurators before admin.New.
+    enforced_by:
+      - test: cmd/gofastr/internal/appgen.TestAdminRoleDefaultsToAdmin
+      - test: cmd/gofastr/internal/appgen.TestAdminSeamShipsWithTheBackOffice
 decisions:
   - id: link-both-drivers
     date: 2026-11-29

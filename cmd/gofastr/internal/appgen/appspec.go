@@ -86,14 +86,7 @@ func renderAppSpec(bp appspec.AppSpec, entityOrderOffset, screenOrderOffset int,
 			}
 			files = append(files, GeneratedFile{Name: filepath.Join("entities", file.Name), Content: file.Content})
 		}
-		if len(endpointFiles) > 0 {
-			files = append(files, endpointFiles...)
-			if err := refuseDuplicateDecls(slices.DeleteFunc(slices.Clone(files), func(f GeneratedFile) bool {
-				return path.Dir(filepath.ToSlash(f.Name)) != "entities"
-			})); err != nil {
-				return nil, fmt.Errorf("app spec: %w", err)
-			}
-		}
+		files = append(files, endpointFiles...)
 	} else if len(bp.Endpoints) > 0 {
 		return nil, fmt.Errorf("app spec: endpoints hang under entities, and the app spec declares none")
 	} else if bp.App.Module != "" {
