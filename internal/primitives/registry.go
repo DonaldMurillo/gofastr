@@ -27,11 +27,9 @@ type Registry struct {
 	Root       string
 	Primitives []*Primitive
 	byID       map[string]*Primitive
-	// unparsed holds the ids of primitives whose file did not parse, so a
-	// child is not told its parent is missing.
-	unparsed map[string]bool
-	dir      *os.Root
-	fsys     fs.FS
+	unparsed   map[string]bool
+	dir        *os.Root
+	fsys       fs.FS
 }
 
 // Close releases the directory handle the registry reads the tree
@@ -145,7 +143,6 @@ func (f Finding) String() string { return fmt.Sprintf("%s:%d: %s", f.File, f.Lin
 
 var idPattern = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
 
-// yamlErrorLine reads the line out of a core/yaml parse error.
 var yamlErrorLine = regexp.MustCompile(`^yaml:(\d+):`)
 
 // Load reads every primitive under root/primitives. Content problems come
@@ -170,8 +167,6 @@ func Load(root string) (*Registry, []Finding, error) {
 		}
 		segments := strings.Split(strings.Trim(strings.TrimPrefix(path.Dir(rel), Dir), "/"), "/")
 		id := strings.Join(segments, ".")
-		// The id is the directory path joined with dots, so a dot inside a
-		// directory name would name a different primitive than its place.
 		for _, seg := range segments {
 			if seg != "" && !idPattern.MatchString(seg) {
 				findings = append(findings, Finding{File: rel, Line: 1, Msg: fmt.Sprintf("directory %q is not a kebab-case primitive name", seg)})
