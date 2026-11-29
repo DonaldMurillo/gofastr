@@ -19,20 +19,13 @@ import (
 	"golang.org/x/tools/go/packages"
 )
 
-// packagesLoad is the load entry, a var so tests can observe how many
-// loads a scan runs.
+// packagesLoad is a var so tests can count a scan's loads.
 var packagesLoad = packages.Load
 
-// loadMode is the one mode every load shares: the app's own files and
-// types, the graph's types, and the file lists the constrained-file
-// pass reads.
 const loadMode = packages.NeedName | packages.NeedFiles | packages.NeedCompiledGoFiles |
 	packages.NeedSyntax | packages.NeedTypes | packages.NeedTypesInfo |
 	packages.NeedImports | packages.NeedModule
 
-// findModuleRoot walks up from dir to the filesystem root and returns the
-// first ancestor holding a go.mod. os.Root.Stat confines each probe to the
-// directory it names.
 func findModuleRoot(dir string) (string, error) {
 	moduleRoot, found, err := ancestor.Find(dir, func(dir string) (bool, error) {
 		r, err := os.OpenRoot(dir)
@@ -52,17 +45,10 @@ func findModuleRoot(dir string) (string, error) {
 	return moduleRoot, nil
 }
 
-// loadPackages loads the app's packages once: one packages.Load against
-// the module at or above root, patterns scoped to root, tests included.
-// Dependencies come back as type information, not scan targets; generated
-// files are the app's code and load with it. The go tool inherits the
-// process environment, so GOFLAGS and GOWORK are respected.
 func loadPackages(root, moduleRoot string) ([]*packages.Package, error) {
 	return runLoad(moduleRoot, []string{scanPattern(root, moduleRoot)}, nil, nil)
 }
 
-// scanPattern is the load pattern that scopes a module's packages to
-// the scan root.
 func scanPattern(root, moduleRoot string) string {
 	if rel, err := filepath.Rel(moduleRoot, root); err == nil && rel != "." {
 		return "./" + filepath.ToSlash(rel) + "/..."
@@ -70,10 +56,6 @@ func scanPattern(root, moduleRoot string) string {
 	return "./..."
 }
 
-// runLoad is the load primitive every caller shares: the main load,
-// nested modules, build configurations, and programs built by file
-// name. env holds extra GOOS/GOARCH/CGO_ENABLED pairs appended to the
-// process environment; buildFlags the -tags list.
 func runLoad(dir string, patterns []string, env, buildFlags []string) ([]*packages.Package, error) {
 	cfg := &packages.Config{
 		Mode:       loadMode,
@@ -85,19 +67,12 @@ func runLoad(dir string, patterns []string, env, buildFlags []string) ([]*packag
 	return packagesLoad(cfg, patterns...)
 }
 
-// loadOutcome is one packages.Load's result in its module context: the
-// packages, the directory the go command ran from, and the pattern that
-// scoped them.
 type loadOutcome struct {
 	pkgs    []*packages.Package
-	dir     string // the module the load ran against
+	dir     string
 	pattern string
 }
 
-// nestedModuleSkip names the directories the go.mod walk never enters:
-// trees the go tool itself ignores (underscore and dot prefixes) and
-// the vendored, test-data, and dependency trees a nested module inside
-// is never the app's own code.
 func nestedModuleSkip(name string) bool {
 	switch name {
 	case "vendor", "testdata", "node_modules":
@@ -106,11 +81,6 @@ func nestedModuleSkip(name string) bool {
 	return strings.HasPrefix(name, ".") || strings.HasPrefix(name, "_")
 }
 
-// loadNestedModules appends one load per module directory found below
-// the scan root that no loaded package's module already covers — a
-// go.work that lists the module put its packages in the main load. Every
-// discovered module directory, covered or not, is remembered on the
-// engine for the go.mod matcher.
 func (e *engine) loadNestedModules(loads []loadOutcome) []loadOutcome {
 	covered := map[string]bool{}
 	for _, lo := range loads {
@@ -150,15 +120,6 @@ func (e *engine) loadNestedModules(loads []loadOutcome) []loadOutcome {
 	return loads
 }
 
-// loadConfigurations runs one extra load per (module, build
-// configuration) the loaded packages' IgnoredFiles owe: files a
-// //go:build constraint or a GOOS/GOARCH filename suffix keeps out of
-// every loaded package's CompiledGoFiles. Each load is reported only
-// from the files that owed it, so a file the main load already scanned
-// cannot hit twice; files no configuration reaches land in Unscanned.
-// A package that fails to type-check under its configuration is
-// indexed broken like any other, so the compile-error fallback reads
-// it — a bumped go.mod breaks constrained files too.
 func (e *engine) loadConfigurations(loads []loadOutcome) {
 	scanned := map[string]bool{}
 	for _, lo := range loads {
@@ -181,10 +142,7 @@ func (e *engine) loadConfigurations(loads []loadOutcome) {
 	}
 	groups := map[groupKey]*group{}
 	order := []groupKey{}
-	pending := map[string]bool{} // absolute files already handed to a group
-	// The package names each directory's loaded files declare, test
-	// packages included: an ignore-tagged file declaring one of them is
-	// a disabled member, any other name a program of its own.
+	pending := map[string]bool{}
 	dirNames := map[string]map[string]bool{}
 	for _, lo := range loads {
 		for _, p := range lo.pkgs {
@@ -213,11 +171,6 @@ func (e *engine) loadConfigurations(loads []loadOutcome) {
 			return
 		}
 		if slices.Contains(cfg.tags, "ignore") {
-			// No build includes the file. One declaring its directory's
-			// package is disabled code: built with its siblings it
-			// collides, built alone it misses them. Any other package is
-			// a program run by name (go run gen.go), which builds the
-			// named files alone and ignores their constraints.
 			name := packageClause(src)
 			if dirNames[filepath.Dir(f)][name] {
 				e.noteUnscanned(rel, "excluded from every build by //go:build ignore")
@@ -251,7 +204,6 @@ func (e *engine) loadConfigurations(loads []loadOutcome) {
 		}
 		g.files = append(g.files, f)
 	}
-	// Pass 1: the tool's own record of what each package excluded.
 	for _, lo := range loads {
 		for _, p := range lo.pkgs {
 			for _, f := range p.IgnoredFiles {
@@ -267,9 +219,6 @@ func (e *engine) loadConfigurations(loads []loadOutcome) {
 			}
 		}
 	}
-	// Pass 2: the tree walk. A package whose every file is
-	// constrained drops out of the load entirely, so no IgnoredFiles
-	// entry names its files.
 	e.walkMissed(func(rel, mdir string) {
 		f := filepath.Join(e.root, filepath.FromSlash(rel))
 		if scanned[f] || pending[f] {
@@ -321,14 +270,8 @@ func (e *engine) loadConfigurations(loads []loadOutcome) {
 	}
 }
 
-// walkMissed visits every .go file under the scan root the loads may
-// have missed, with the module directory its package belongs to: a
-// package whose every file is constrained has no package in any load,
-// so no IgnoredFiles entry names its files. Trees the go tool never
-// enumerates and nested modules — loaded on their own — are skipped,
-// as are file names the tool ignores (dot and underscore prefixes).
 func (e *engine) walkMissed(visit func(rel, mdir string)) {
-	nested := map[string]string{} // root-relative module dir → absolute
+	nested := map[string]string{}
 	for _, dir := range e.moduleDirs[1:] {
 		if rel, ok := e.fileRel(dir); ok {
 			nested[rel] = dir
@@ -362,11 +305,9 @@ func (e *engine) walkMissed(visit func(rel, mdir string)) {
 	})
 }
 
-// buildConfig is one GOOS/GOARCH/tags combination that satisfies a
-// file's build constraints.
 type buildConfig struct {
 	goos, goarch string
-	tags         []string // sorted free tags; excludes goos, goarch, cgo
+	tags         []string
 	cgo          bool
 }
 
@@ -389,10 +330,6 @@ func (c buildConfig) buildFlags() []string {
 	return []string{"-tags", strings.Join(c.tags, ",")}
 }
 
-// knownOS and knownArch are the go command's platform name sets
-// (go/build's internal lists, zos included): a file name ending in one
-// is constrained, whatever the toolchain can build. unixOS is the tag
-// set the "unix" shorthand stands for.
 var knownOS = stringSet("aix", "android", "darwin", "dragonfly", "freebsd", "hurd",
 	"illumos", "ios", "js", "linux", "nacl", "netbsd", "openbsd", "plan9",
 	"solaris", "wasip1", "windows", "zos")
@@ -403,13 +340,6 @@ var knownArch = stringSet("386", "amd64", "amd64p32", "arm", "arm64", "arm64be",
 var unixOS = stringSet("aix", "android", "darwin", "dragonfly", "freebsd", "hurd",
 	"illumos", "ios", "linux", "netbsd", "openbsd", "solaris")
 
-// osArches is the GOOS/GOARCH pair table the toolchain builds
-// (go tool dist list, Go 1.27). The solver never offers a pair outside
-// it: the go command rejects the pair outright, failing the whole
-// load, not just the file that named it. Platform names go/build knows
-// but no pair reaches (zos, nacl, hurd, amd64p32, ...) are still real
-// constraints; -tags satisfies them, for //go:build terms and filename
-// suffixes alike, so they stay free tags here.
 var osArches = map[string][]string{
 	"aix":       {"ppc64"},
 	"android":   {"386", "amd64", "arm", "arm64"},
@@ -430,8 +360,6 @@ var osArches = map[string][]string{
 
 var osList = slices.Sorted(maps.Keys(osArches))
 
-// archHasPair is the arch side of osArches: known arch names with at
-// least one supported pair.
 var archHasPair = func() map[string]bool {
 	set := map[string]bool{}
 	for _, arches := range osArches {
@@ -444,25 +372,16 @@ var archHasPair = func() map[string]bool {
 
 var archList = slices.Sorted(maps.Keys(archHasPair))
 
-// maxConstraintTags bounds the free-tag truth assignments the solver
-// enumerates; a constraint naming more is reported Unscanned instead.
 const maxConstraintTags = 8
 
-// solveFileConfig finds one build configuration under which the file
-// compiles: its //go:build expression AND its filename's implied
-// GOOS/GOARCH. An error distinguishes an exhausted search from its tag limit.
 func solveFileConfig(src []byte, name string) (buildConfig, error) {
 	fos, farch := fileOSArch(name)
 	expr, hasExpr := fileBuildConstraint(src)
 	if importsC(src) {
-		// go/build compiles a file that imports "C" only with cgo on:
-		// under CGO_ENABLED=0 it is ignored like a constrained file.
 		expr, hasExpr = andTag(expr, "cgo"), true
 	}
 	if !hasExpr {
 		if fos == "" && farch == "" {
-			// Unconstrained: the main load compiled it, so an
-			// IgnoredFiles entry can only be stale.
 			return buildConfig{goos: runtime.GOOS, goarch: runtime.GOARCH}, nil
 		}
 		return solveBuildConstraint(nil, fos, farch)
@@ -470,12 +389,6 @@ func solveFileConfig(src []byte, name string) (buildConfig, error) {
 	return solveBuildConstraint(expr, fos, farch)
 }
 
-// solveBuildConstraint enumerates candidate platforms and free-tag
-// assignments until one satisfies expr (and the filename's platform,
-// when set): the host's GOOS/GOARCH first, then the expression's own
-// platform tags, then every pairable one; cgo stays off unless nothing
-// else satisfies. At most one OS and one arch are ever true, and every
-// (goos, goarch) offered is a pair from osArches.
 func solveBuildConstraint(expr constraint.Expr, fos, farch string) (buildConfig, error) {
 	var osTags, archTags, free []string
 	seen := stringSet()
@@ -491,16 +404,10 @@ func solveBuildConstraint(expr constraint.Expr, fos, farch string) (buildConfig,
 			archTags = append(archTags, tag)
 		case tag == "unix" || tag == "cgo" || tag == "gc" ||
 			tag == "gccgo" || tag == "boringcrypto":
-			// Reserved: decided by the platform or the toolchain, not
-			// free. go/build remaps boringcrypto to
-			// goexperiment.boringcrypto, which no -tags value carries.
 		default:
 			free = append(free, tag)
 		}
 	}
-	// A filename suffix naming a platform no supported pair reaches
-	// (zos, hurd, amd64p32, ...) still constrains the file, and
-	// -tags satisfies the name: fold it into the expression as a tag.
 	if osArches[fos] == nil {
 		if fos != "" {
 			expr = andTag(expr, fos)
@@ -526,8 +433,6 @@ func solveBuildConstraint(expr constraint.Expr, fos, farch string) (buildConfig,
 		sort.Strings(out[1+len(named):])
 		return dedupSorted(out)
 	}
-	// The suffix's own OS leads the non-host candidates: android also
-	// matches _linux files, but linux is the platform the name means.
 	osNamed := osTags
 	if fos != "" && !slices.Contains(osNamed, fos) {
 		osNamed = append([]string{fos}, osNamed...)
@@ -545,9 +450,6 @@ func solveBuildConstraint(expr constraint.Expr, fos, farch string) (buildConfig,
 						continue
 					}
 					if !slices.Contains(osArches[goos], goarch) {
-						// The go command rejects the pair outright
-						// ("unsupported GOOS/GOARCH pair"), failing
-						// the whole load, not just this file.
 						continue
 					}
 					sat := func(tag string) bool {
@@ -590,7 +492,6 @@ func solveBuildConstraint(expr constraint.Expr, fos, farch string) (buildConfig,
 	return buildConfig{}, fmt.Errorf("no satisfiable build configuration")
 }
 
-// andTag ANDs one tag into expr; a nil expr becomes the tag alone.
 func andTag(expr constraint.Expr, tag string) constraint.Expr {
 	t := &constraint.TagExpr{Tag: tag}
 	if expr == nil {
@@ -599,10 +500,6 @@ func andTag(expr constraint.Expr, tag string) constraint.Expr {
 	return &constraint.AndExpr{X: expr, Y: t}
 }
 
-// satisfiesOSSuffix reports whether GOOS=goos compiles a file whose
-// name carries the fos suffix: the suffix's own OS, or one that
-// matches its files (go help buildconstraint: android matches linux
-// files, illumos solaris, ios darwin; never the other way round).
 func satisfiesOSSuffix(goos, fos string) bool {
 	if goos == fos {
 		return true
@@ -612,7 +509,6 @@ func satisfiesOSSuffix(goos, fos string) bool {
 		(goos == "ios" && fos == "darwin")
 }
 
-// constraintTags walks an expression's tag references into add.
 func constraintTags(x constraint.Expr, add func(string)) {
 	switch x := x.(type) {
 	case *constraint.TagExpr:
@@ -628,9 +524,6 @@ func constraintTags(x constraint.Expr, add func(string)) {
 	}
 }
 
-// fileOSArch extracts the platform a file name implies
-// ("x_linux_amd64.go" → linux, amd64) by the go command's suffix
-// rules; empty means the name constrains nothing.
 func fileOSArch(name string) (goos, goarch string) {
 	base := strings.TrimSuffix(name, "_test.go")
 	if len(base) == len(name) {
@@ -652,8 +545,6 @@ func fileOSArch(name string) (goos, goarch string) {
 	return "", ""
 }
 
-// archFor pins the single GOARCH a GOOS builds on (js and wasip1 build
-// on wasm only), so the candidates reach a valid pair first try.
 func archFor(goos, goarch string) string {
 	if goarch != "" {
 		return goarch
@@ -665,9 +556,6 @@ func archFor(goos, goarch string) string {
 	return ""
 }
 
-// fileBuildConstraint reads a file's header for its build constraint:
-// the //go:build line, or every legacy "// +build" line ANDed. ok is
-// false when the header carries none.
 func fileBuildConstraint(src []byte) (constraint.Expr, bool) {
 	var legacy constraint.Expr
 	for _, line := range strings.Split(string(src), "\n") {
@@ -693,10 +581,6 @@ func fileBuildConstraint(src []byte) (constraint.Expr, bool) {
 	return legacy, legacy != nil
 }
 
-// packageClause is the package name a file declares; "" when the
-// header does not parse.
-// importsC reports whether the file imports "C", which makes it a cgo
-// file only a CGO_ENABLED=1 build compiles.
 func importsC(src []byte) bool {
 	f, err := parser.ParseFile(token.NewFileSet(), "", src, parser.ImportsOnly)
 	if err != nil {

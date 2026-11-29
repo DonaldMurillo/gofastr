@@ -400,6 +400,14 @@ var ownedPackages = []string{
 	"internal/tokenbucket",
 	"internal/uiaction",
 	"internal/winversion",
+	// internal/upgrade, the registry and scanner behind gofastr upgrade.
+	"internal/upgrade",
+	"internal/upgrade/scan",
+	"internal/upgrade/scantest",
+	"internal/upgrade/examplescan",
+	"internal/upgrade/releasetest",
+	"internal/upgrade/releasetest/mid",
+	"internal/upgrade/releasetest/old",
 }
 
 //gofastr:test-reads primitives/ *.go

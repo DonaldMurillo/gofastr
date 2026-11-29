@@ -1,6 +1,8 @@
 package scantest
 
 import (
+	"fmt"
+	"os"
 	"slices"
 	"testing"
 
@@ -40,6 +42,41 @@ func TestOnlyKeepsNamedKinds(t *testing.T) {
 	got := Only(n, "strings")
 	if len(got.Find.Uses) != 0 || len(got.Find.Strings.Classes) != 1 || len(n.Find.Uses) != 1 {
 		t.Fatalf("Only = %+v (original %+v), want strings kept, uses dropped, original intact", got.Find, n.Find)
+	}
+}
+
+func TestRunIsHermetic(t *testing.T) {
+	app := App(t, map[string]string{"main.go": "package main\n\nfunc main() {}\n"}, Options{})
+	Run(t, app, nil, upgrade.MarkerSinks{})
+	for key, want := range map[string]string{"GOPROXY": "off", "GOFLAGS": "-mod=mod", "GOWORK": "off"} {
+		if got := os.Getenv(key); got != want {
+			t.Errorf("%s = %q during the scan, want %q", key, got, want)
+		}
+	}
+}
+
+type fatalTB struct {
+	testing.TB
+	msg string
+}
+
+func (f *fatalTB) Helper()                      {}
+func (f *fatalTB) Fatal(args ...any)            { f.msg = fmt.Sprint(args...); panic(f) }
+func (f *fatalTB) Fatalf(s string, args ...any) { f.msg = fmt.Sprintf(s, args...); panic(f) }
+
+func TestAppRefusesPathsOutsideTheModule(t *testing.T) {
+	tb := &fatalTB{TB: t}
+	var dir string
+	func() {
+		defer func() {
+			if r := recover(); r != nil && r != tb {
+				panic(r)
+			}
+		}()
+		dir = App(tb, map[string]string{"../escaped.go": "package x\n"}, Options{})
+	}()
+	if tb.msg == "" {
+		t.Fatalf("App wrote ../escaped.go outside the module (returned %s)", dir)
 	}
 }
 

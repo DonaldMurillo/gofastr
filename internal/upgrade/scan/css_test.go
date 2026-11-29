@@ -163,6 +163,28 @@ outline-offset:hover {
 		hitAt(css, "outline-offset:2px", "site/site.style.css", "css outline-offset: 2px"))
 }
 
+// Whitespace and comments inside a value collapse to one space.
+func TestCSSDeclarationValueCollapsesSpace(t *testing.T) {
+	css := ".x {\n\toutline: 2px\n\t\tsolid /* c */  red;\n}\n"
+	n := &upgrade.Note{Find: upgrade.Find{CSS: upgrade.CSSMatch{Declarations: []upgrade.CSSDeclaration{
+		{Properties: []string{"outline"}, Value: regexp.MustCompile(`^2px solid red$`)},
+	}}}}
+	matcher := &engine{cssNotes: []*upgrade.Note{n}, hits: map[*upgrade.Note][]Hit{}}
+	matcher.cssFile("app.css", css)
+	if hits := matcher.hits[n]; len(hits) != 1 || hits[0].Why != "css outline: 2px solid red" {
+		t.Fatalf("hits = %+v, want one for the collapsed value", hits)
+	}
+}
+
+// A zero, a surrogate or a code point past U+10FFFF decodes to U+FFFD.
+func TestCSSUnescapeOutOfRangeIsReplacement(t *testing.T) {
+	for _, raw := range []string{`\0`, `\D800 `, `\110000`} {
+		if got := cssUnescape(raw); got != "�" {
+			t.Errorf("cssUnescape(%q) = %q, want U+FFFD", raw, got)
+		}
+	}
+}
+
 func TestCSSDeclarationStartsAtBlock(t *testing.T) {
 	css := `.x {
 	grid-area: a b: 1px;
