@@ -988,10 +988,10 @@ func validateYAMLKey(key, path string) error {
 	if key == "" {
 		return fmt.Errorf("freeze: %s: empty map key cannot be represented in gofastr.yml", joinPath(path, key))
 	}
-	if strings.ContainsAny(key, ":#[]{}\n\t") ||
+	if strings.ContainsAny(key, ":#[]{}\r\n\t") ||
 		key != strings.TrimSpace(key) ||
 		strings.ContainsAny(key[:1], "-'\"") {
-		return fmt.Errorf("freeze: %s: map key %q cannot be represented in gofastr.yml (no colons, comments, brackets, quotes, or surrounding whitespace)", joinPath(path, key), key)
+		return fmt.Errorf("freeze: %s: map key %q cannot be represented in gofastr.yml (no colons, comments, brackets, quotes, line breaks, or surrounding whitespace)", joinPath(path, key), key)
 	}
 	return nil
 }

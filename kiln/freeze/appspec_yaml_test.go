@@ -2,6 +2,7 @@ package freeze_test
 
 import (
 	"encoding/json"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -137,6 +138,44 @@ func TestAppSpecRejectsUnsafeSeedKey(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "aria: label") {
 		t.Fatalf("error should name the offending key: %v", err)
+	}
+}
+
+func TestAppSpecRejectsCarriageReturnInPropKey(t *testing.T) {
+	const (
+		key   = "probeKey"
+		crKey = "probe\rKey"
+		value = "x"
+	)
+	meta := map[string]any{key: value}
+	w := world.New()
+	w.Pages["/"] = &world.Page{Path: "/", Tree: world.Node{
+		Kind:  "heading",
+		Props: map[string]any{"text": "Heading", "meta": meta},
+	}}
+
+	buf, err := freeze.AppSpecYAML(w)
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc, err := coreyaml.Parse(string(buf))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := doc.Map["screens"].List[0].Map["body"].List[0].Map["props"].Map["meta"].Map[key]
+	if got == nil || got.Value != value {
+		t.Fatalf("plain prop key %q did not round-trip: %s", key, buf)
+	}
+
+	delete(meta, key)
+	meta[crKey] = value
+	buf, err = freeze.AppSpecYAML(w)
+	if err == nil {
+		_, parseErr := coreyaml.Parse(string(buf))
+		t.Fatalf("freeze wrote YAML for key %q; parse error: %v", crKey, parseErr)
+	}
+	if len(buf) != 0 || !strings.Contains(err.Error(), strconv.Quote(crKey)) {
+		t.Fatalf("want an error naming key %q and no YAML, got %q, %v", crKey, buf, err)
 	}
 }
 
