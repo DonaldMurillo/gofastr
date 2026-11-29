@@ -1,6 +1,6 @@
 // Package rootread catches reads whose containment under a root is
 // resolved lexically only — the read twin of rootwrite. os.Open /
-// os.ReadFile / os.ReadDir / os.Stat / os.Remove / read-only
+// os.ReadFile / os.ReadDir / os.Stat / read-only
 // os.OpenFile on a path built under a root (filepath.Join or flat
 // concatenation) — directly or one same-package read helper deep
 // (readPage(src): os.ReadFile(src), the I4 hop ported 2026-11) — with
@@ -73,10 +73,10 @@
 //     contained "symlink" gated every read in the function, whatever
 //     its body did and whatever path it got; fixture g and a.go's
 //     guardNamedSymlink pin that;
-//   - O_NOFOLLOW in a read-only OpenFile's flags, and an Lstat of the
-//     Remove target consulted with ModeSymlink: the leaf-following
-//     postures (directory components remain the caller's problem, but
-//     these are the documented partial fixes this rule accepts);
+//   - O_NOFOLLOW in a read-only OpenFile's flags: the leaf-following
+//     posture (directory components remain the caller's problem, but
+//     this is the documented partial fix this rule accepts);
+//   - os.Remove: an unlink is a write, and rootwrite reports it;
 //   - roots that are not parameters or root/base/dir-named fields
 //     (constants name no caller-controlled boundary), literal-only
 //     non-root components, and temp roots (os.MkdirTemp / t.TempDir);
@@ -135,33 +135,31 @@ func run(pass *analysis.Pass) (any, error) {
 	return nil, nil
 }
 
-// osReadSink recognizes the direct os.* read sinks. os.Remove is the
-// leaf sink the Lstat posture maps to. The OpenFile flags resolve
+// osReadSink recognizes the direct os.* read sinks; os.Remove is
+// rootwrite's. The OpenFile flags resolve
 // through the body's bindings first: write bits (or O_NOFOLLOW) held
 // in a local are the same open as inline ones (the 2026-11-03 gap:
 // a write-flag local read as a plain read here, and vice versa in
 // rootwrite).
-func osReadSink(pass *analysis.Pass, call *ast.CallExpr, bound map[types.Object]ast.Expr) (ast.Expr, bool) {
+func osReadSink(pass *analysis.Pass, call *ast.CallExpr, bound map[types.Object]ast.Expr) ast.Expr {
 	switch pathflow.QualifiedFunc(pass, call.Fun) {
 	case "os.Open", "os.ReadFile", "os.ReadDir", "os.Stat":
-		return pathflow.ArgAt(call, 0), false
-	case "os.Remove":
-		return pathflow.ArgAt(call, 0), true
+		return pathflow.ArgAt(call, 0)
 	case "os.OpenFile":
 		flags := pathflow.Resolve(pass, pathflow.ArgAt(call, 1), bound, 0)
 		if !pathflow.HasWriteFlag(flags) && !pathflow.FlagMentions(flags, "O_NOFOLLOW") {
-			return pathflow.ArgAt(call, 0), false
+			return pathflow.ArgAt(call, 0)
 		}
 	}
-	return nil, false
+	return nil
 }
 
 // readSinksOf lists the path arguments call reads: a direct os.* sink,
 // or a same-package read helper's sink parameters (the write twin's
 // I4 hop, ported 2026-11).
 func readSinksOf(pass *analysis.Pass, call *ast.CallExpr, bound map[types.Object]ast.Expr, pkgFuncs map[string][]*ast.FuncDecl, helpers map[*ast.FuncDecl]map[int]bool) []pathflow.SinkArg {
-	if p, leaf := osReadSink(pass, call, bound); p != nil {
-		return []pathflow.SinkArg{{Path: p, Leaf: leaf}}
+	if p := osReadSink(pass, call, bound); p != nil {
+		return []pathflow.SinkArg{{Path: p}}
 	}
 	return pathflow.HelperSinkArgs(pass, call, pkgFuncs, helpers)
 }
@@ -179,11 +177,10 @@ func readHelpers(pass *analysis.Pass, pkgFuncs map[string][]*ast.FuncDecl, isGua
 // resolvedReadHere reports whether body confines the sink's path
 // before reading it: a verified guard on it, a read of the
 // EvalSymlinks result after a containment check against the resolved
-// root, or — for the Remove leaf — an Lstat+ModeSymlink check.
+// root.
 func resolvedReadHere(pass *analysis.Pass, body *ast.BlockStmt, s pathflow.SinkArg, bound map[types.Object]ast.Expr, evals []*ast.CallExpr, isGuard pathflow.GuardFunc, sink ast.Node) bool {
 	return pathflow.GuardsPath(pass, body, s.Path, bound, isGuard, sink) ||
-		pathflow.SymlinkResolved(pass, s.Path, bound, evals, body, sink) ||
-		(s.Leaf && pathflow.LstatLeafCheck(pass, body, s.Path, bound, sink))
+		pathflow.SymlinkResolved(pass, s.Path, bound, evals, body, sink)
 }
 
 func checkFunc(pass *analysis.Pass, fn *ast.FuncDecl, pkgFuncs map[string][]*ast.FuncDecl, isGuard pathflow.GuardFunc, helpers map[*ast.FuncDecl]map[int]bool) {
