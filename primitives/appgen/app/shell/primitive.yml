@@ -27,11 +27,54 @@ invariants:
     rule: A marketing app with no app.theme takes framework/ui/theme.Default, extended with the siteheader tokens.
     enforced_by:
       - test: cmd/gofastr/internal/appgen.TestMarketingChromeThemeExtendWithoutPalette
+      - test: cmd/gofastr/internal/appgen.TestMarketingChromeAppGoWiring
   - id: chrome-links-only-mounted-routes
     rule: The marketing header and footer link a page of their link table only when a screen mounts its route.
     enforced_by:
       - test: cmd/gofastr/internal/appgen.TestMarketingChromeLinksOnlyRegisteredRoutes
+  - id: dark-overlay-starts-from-the-framework
+    rule: app.theme.dark is an overlay on the framework dark palette, and a fill it overrides without its ink keeps the light ink it was paired with.
+    enforced_by:
+      - test: cmd/gofastr/internal/appgen.TestDarkOverlayKeepsDefaultPalette
+  - id: auth-errors-land-on-their-form
+    rule: With auth on, app.go points the battery's form-error redirect at the login screen and the register-error redirect at the signup screen when there is one.
+    enforced_by:
+      - test: cmd/gofastr/internal/appgen.TestAppSpecSynthesizesLoginScreenWhenAuthHasNone
+      - test: cmd/gofastr/internal/appgen.TestAppSpecSetsRegisterErrorPath
+  - id: auth-policy-asks-the-decider
+    rule: The generated authPolicy composes battery/auth's SessionPolicy and RolePolicy, so an access Decider binds role-gated screens.
+    enforced_by:
+      - test: cmd/gofastr/internal/appgen.TestAuthPolicyAsksTheDecider
+  - id: app-go-dsn-is-redacted
+    rule: The dbURL constant in app.go is the database URL with its secret stripped.
+    enforced_by:
+      - test: cmd/gofastr/internal/appgen.TestAppSpecNeverInlinesSecrets
+      - test: cmd/gofastr/internal/appgen.TestDSNQuerySecretsStayOutOfSource
+  - id: marketing-chrome-shape
+    rule: The marketing header has no Links line when no chrome link survives, a Dashboard link for a signed-in visitor, a theme toggle when the app declares a dark scheme, and is pinned by StickyHeader; the footer emits a column only when one of its links survives and a language menu under locale prefixes.
+    enforced_by:
+      - test: cmd/gofastr/internal/appgen.TestMarketingHeaderShape
+      - test: cmd/gofastr/internal/appgen.TestFooterHasNoEmptyColumns
+      - test: cmd/gofastr/internal/appgen.TestFooterLanguageMenuFollowsPrefixes
+  - id: sidebar-footer-pairs-auth-and-theme
+    rule: With a dark scheme the app shell's sidebar footer pairs the auth action and the theme toggle in one cluster.
+    enforced_by:
+      - test: cmd/gofastr/internal/appgen.TestAppShellFooterAndAuthSubmit
+  - id: register-generated-order
+    rule: RegisterGenerated builds appUI before it calls mountGenerated, calls mountGenerated even with no screens, and mounts the toast stack when a screen holds an entity block.
+    enforced_by:
+      - test: cmd/gofastr/internal/appgen.TestAppUIIsBuiltBeforeTheScreensMount
+      - test: cmd/gofastr/internal/appgen.TestScreenSeamAlwaysEmitted
+      - test: cmd/gofastr/internal/appgen.TestEntityScreensMountTheToastStack
 decisions:
+  - id: authpolicy-composes-battery-auth
+    date: 2026-11-29
+    status: accepted
+    decision: The generated authPolicy is battery/auth's SessionPolicy and RolePolicy composed.
+    rejected:
+      - option: A role loop of the generator's own over the signed-in user's roles.
+        why: It never asked an access Decider, so a host's DeciderMiddleware deny did not bind generated role-gated screens.
+    upholds: [auth-policy-asks-the-decider]
   - id: chrome-links-from-one-table
     date: 2026-11-29
     status: accepted
