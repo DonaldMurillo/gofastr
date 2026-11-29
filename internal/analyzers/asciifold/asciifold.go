@@ -79,7 +79,7 @@ func run(pass *analysis.Pass) (any, error) {
 				}
 				pass.Reportf(e.Pos(), "folded comparison: both sides go through ToLower/ToUpper, which map look-alikes onto ASCII (ſ → S, K → k), so a homoglyph equals a real name; fold with internal/asciicase.Lower or refuse non-ASCII first")
 			case *ast.CallExpr:
-				if qualifiedCallee(pass, e.Fun) != "strings.EqualFold" || len(e.Args) != 2 {
+				if astx.PkgFuncName(pass, e.Fun) != "strings.EqualFold" || len(e.Args) != 2 {
 					return true
 				}
 				if !hasASCIIConstantArg(pass, e.Args) {
@@ -251,7 +251,7 @@ func foldedOperand(pass *analysis.Pass, args []ast.Expr, bound map[types.Object]
 			case *ast.ParenExpr:
 				x = e.X
 			case *ast.CallExpr:
-				if qualifiedCallee(pass, e.Fun) == "strings.TrimSpace" && len(e.Args) == 1 {
+				if astx.PkgFuncName(pass, e.Fun) == "strings.TrimSpace" && len(e.Args) == 1 {
 					x = e.Args[0]
 				} else {
 					return nil
@@ -317,7 +317,7 @@ func foldArg(pass *analysis.Pass, x ast.Expr, bound map[types.Object]ast.Expr, h
 	case *ast.ParenExpr:
 		return foldArg(pass, e.X, bound, helpers, foldVars, depth+1)
 	case *ast.CallExpr:
-		switch qualifiedCallee(pass, e.Fun) {
+		switch astx.PkgFuncName(pass, e.Fun) {
 		case "strings.ToLower", "strings.ToUpper":
 			if len(e.Args) == 1 {
 				return e.Args[0]
@@ -389,7 +389,7 @@ func foldParamIndex(pass *analysis.Pass, e ast.Expr, fn *types.Func) (int, bool)
 		case *ast.ParenExpr:
 			e = x.X
 		case *ast.CallExpr:
-			switch qualifiedCallee(pass, x.Fun) {
+			switch astx.PkgFuncName(pass, x.Fun) {
 			case "strings.ToLower", "strings.ToUpper", "strings.TrimSpace":
 				if len(x.Args) != 1 {
 					return 0, false
@@ -427,7 +427,7 @@ func foldVariables(pass *analysis.Pass) map[types.Object]bool {
 				if !ok || len(vs.Names) != 1 || len(vs.Values) != 1 {
 					continue
 				}
-				switch qualifiedCallee(pass, vs.Values[0]) {
+				switch astx.PkgFuncName(pass, vs.Values[0]) {
 				case "strings.ToLower", "strings.ToUpper":
 					if obj := pass.TypesInfo.ObjectOf(vs.Names[0]); obj != nil {
 						out[obj] = true
@@ -733,16 +733,4 @@ func boundExprs(pass *analysis.Pass, f *ast.File) map[types.Object]ast.Expr {
 		astx.RecordLocalBindings(pass, n, bound)
 	}
 	return bound
-}
-
-func qualifiedCallee(pass *analysis.Pass, fun ast.Expr) string {
-	switch f := fun.(type) {
-	case *ast.SelectorExpr:
-		if id, ok := f.X.(*ast.Ident); ok {
-			if pkg, ok := pass.TypesInfo.Uses[id].(*types.PkgName); ok {
-				return pkg.Imported().Name() + "." + f.Sel.Name
-			}
-		}
-	}
-	return ""
 }

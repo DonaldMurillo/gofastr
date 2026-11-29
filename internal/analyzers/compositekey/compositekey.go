@@ -1,52 +1,9 @@
-// Package compositekey catches composite map keys built as
-// `a + SEP + b` string concatenations.
-//
-// Bug class: a delimiter-joined string key is not injective over the pair
-// it encodes. When either input can itself contain SEP, two distinct pairs
-// collide on one entry, and a prefix scan (`strings.HasPrefix(key,
-// owner + SEP)`) matches the rows of both. Found by the 2026-09-01
-// adversarial probes TestStoreOwnerKeyDelimiterNoLeak (an owner named
-// "alice\x00t1" listed and deleted alice's tasks through the a2a memory
-// store, which keyed `tasks[owner + "\x00" + id]`) and
-// TestIdemShardAmbiguousUnderNULPrincipal (the idempotency middleware
-// sharded `storeKey := principal + "\x00" + key`, so ("a\x00b", "c") and
-// ("a", "b\x00c") collapsed onto one claim and cross-poisoned
-// fingerprints). Both were fixed in b79942f7: the store moved to struct
-// keys, the shard to a length-prefixed encoding.
-
-// The join is recognized through the indirections a real bug wears: a
-// local or struct field bound from it, a one-result helper whose body
-// reduces to returning it (statements that only rebind the helper's
-// parameters in front of the return do not hide it), and the one-arg
-// string-preserving normalizers around it at the sink
-// (strings.ToLower/ToUpper/TrimSpace — the usual key normalizers).
-//
-// The rule is deliberately silent on:
-//   - printable separators (":", ".", " ", "|", "-", "/"...): those key
-//     legitimate, human-readable domain spaces (route "GET /x" keys,
-//     dotted message ids, pipe-joined cache shards) all over this repo;
-//     the bug class is the INVISIBLE delimiter, so only control
-//     characters count.
-//   - concatenations never used as a key: ambiguity nobody indexes on is
-//     not a collision.
-//   - fmt.Sprintf keys joined by a separator: interpolation belongs to
-//     the emitident / GOFASTR1401 families. (The print-key arm in
-//     printkey.go is the one Sprintf shape this analyzer owns: a %v of
-//     an interface or pointer value used as a key.)
-//   - keyed-store arguments whose callee parameter name does not say
-//     "key": the Store.Begin/Finish leg fires only when the parameter
-//     name contains "key" (key, storeKey, cacheKey). A keyed store
-//     behind an interface leaves no type-level trace that an argument
-//     is used as a key — the parameter name is the only intent signal
-//     available — so a store naming it claim/name/id stays silent by
-//     declaration, not by oversight. A join that also reaches a map,
-//     map-literal key, delete, or prefix scan in this package is
-//     reported regardless of the name (delete(m, k) joined the sink
-//     set 2026-11-03: the builtin resolves to no *types.Func, so the
-//     general call arm skipped it).
-//   - length-prefixed joins: any operand of the form strconv.Itoa(len(x))
-//     or fmt.Sprint(len(x)) with x also an operand pins the boundary and
-//     makes the join injective (the fixed idempotency shard).
+// Package compositekey reports a map or store key joined from parts with
+// a control-character separator (a + "\x00" + b), which two distinct
+// pairs can share, and a key built from a %v print of a value whose
+// print is not a stable name for it. Use a struct key or a
+// length-prefixed encoding, and key a configuration by its type or by a
+// comparable struct of its fields.
 package compositekey
 
 import (
@@ -65,8 +22,6 @@ var Analyzer = &analysis.Analyzer{
 	Run:  run,
 }
 
-// maxDepth bounds binding and helper resolution: this is a gate, not a
-// dataflow engine.
 const maxDepth = 8
 
 func run(pass *analysis.Pass) (any, error) {
@@ -78,12 +33,6 @@ func run(pass *analysis.Pass) (any, error) {
 	return nil, nil
 }
 
-// joinHelpers collects package functions with exactly one result whose
-// body reduces to a single `return <delimiter join>` — the taskKey/
-// pushKey shape, where the join hides behind a helper call at the sink.
-// Statements in front of the return are allowed while they only rebind
-// the parameters: the guarded `if owner == "" { owner = "anon" }`
-// prefix is the realistic spelling of such a helper.
 func joinHelpers(pass *analysis.Pass) map[*types.Func]ast.Expr {
 	out := map[*types.Func]ast.Expr{}
 	for _, f := range pass.Files {
@@ -114,10 +63,6 @@ func joinHelpers(pass *analysis.Pass) map[*types.Func]ast.Expr {
 	return out
 }
 
-// rebindsOnly reports whether every statement only rebinds parameters
-// of fn: `=` assignments to the parameters, and ifs whose branches
-// contain nothing but such assignments. A `:=` declares a NEW binding
-// (never a parameter of fn) and disqualifies the helper.
 func rebindsOnly(pass *analysis.Pass, stmts []ast.Stmt, fn *types.Func) bool {
 	sig, ok := fn.Type().(*types.Signature)
 	if !ok {
@@ -136,8 +81,6 @@ func rebindsOnly(pass *analysis.Pass, stmts []ast.Stmt, fn *types.Func) bool {
 	for _, st := range stmts {
 		switch s := st.(type) {
 		case *ast.AssignStmt:
-			// token.ASSIGN only: a := declares a new binding, whose
-			// object is never one of fn's parameters.
 			if s.Tok != token.ASSIGN {
 				return false
 			}
@@ -169,10 +112,6 @@ func rebindsOnly(pass *analysis.Pass, stmts []ast.Stmt, fn *types.Func) bool {
 	return true
 }
 
-// checkFile reports every delimiter join that reaches a keyed sink. Each
-// join construction is reported once, at the site it is built: the
-// concatenation itself, the local bound from it, or the helper whose body
-// is the join.
 func checkFile(pass *analysis.Pass, f *ast.File, helpers map[*types.Func]ast.Expr) {
 	bound := boundExprs(pass, f)
 	type tag struct {
@@ -215,7 +154,6 @@ func checkFile(pass *analysis.Pass, f *ast.File, helpers map[*types.Func]ast.Exp
 				report(e.Index)
 			}
 		case *ast.CompositeLit:
-			// Key position of a map composite literal.
 			if _, isMap := astx.MapUnderlying(pass, e); isMap {
 				for _, elt := range e.Elts {
 					kv, ok := elt.(*ast.KeyValueExpr)
@@ -228,9 +166,6 @@ func checkFile(pass *analysis.Pass, f *ast.File, helpers map[*types.Func]ast.Exp
 				}
 			}
 		case *ast.CallExpr:
-			// delete(m, k) is the keyed sink m[k]'s write-side twin;
-			// the builtin resolves to no *types.Func, so it needs its
-			// own arm.
 			if qualifiedCallee(pass, e.Fun) == "delete" && len(e.Args) == 2 && isKey(e.Args[1]) {
 				report(e.Args[1])
 				return true
@@ -239,10 +174,6 @@ func checkFile(pass *analysis.Pass, f *ast.File, helpers map[*types.Func]ast.Exp
 				report(e.Args[1])
 				return true
 			}
-			// An argument sitting in a parameter whose name says it is a
-			// key (key, storeKey, cacheKey...): the idempotency
-			// Store.Begin / Finish shape, where the join feeds a keyed
-			// store behind an interface rather than a map in this file.
 			if fn, ok := astx.CalleeFunc(pass, e.Fun); ok {
 				if sig, ok := fn.Type().(*types.Signature); ok {
 					params := sig.Params()
@@ -261,10 +192,6 @@ func checkFile(pass *analysis.Pass, f *ast.File, helpers map[*types.Func]ast.Exp
 	})
 }
 
-// keySource is one way a delimiter join reaches a sink: the concatenation
-// expression itself, a local variable bound from it, or a one-result
-// helper whose body is the join. obj names the thing to report (local or
-// helper); join is the flattest join expression found.
 type keySource struct {
 	obj  types.Object
 	join ast.Expr
@@ -291,15 +218,13 @@ func keyOrigin(pass *analysis.Pass, x ast.Expr, bound map[types.Object]ast.Expr,
 		if src, ok := bound[obj]; ok {
 			if o := keyOrigin(pass, src, bound, helpers, depth+1); o != nil {
 				if o.obj != nil {
-					return o // a helper or upstream local is the origin
+					return o
 				}
 				return &keySource{obj: obj, join: o.join, node: src}
 			}
 		}
 		return nil
 	case *ast.SelectorExpr:
-		// A join parked on a struct field (`h.k = a + SEP + b`) and
-		// keyed later: boundExprs binds the field object.
 		obj := pass.TypesInfo.ObjectOf(e.Sel)
 		if obj == nil {
 			return nil
@@ -307,7 +232,7 @@ func keyOrigin(pass *analysis.Pass, x ast.Expr, bound map[types.Object]ast.Expr,
 		if src, ok := bound[obj]; ok {
 			if o := keyOrigin(pass, src, bound, helpers, depth+1); o != nil {
 				if o.obj != nil {
-					return o // a helper or upstream binding is the origin
+					return o
 				}
 				return &keySource{obj: obj, join: o.join, node: src}
 			}
@@ -319,8 +244,6 @@ func keyOrigin(pass *analysis.Pass, x ast.Expr, bound map[types.Object]ast.Expr,
 				return &keySource{obj: fn, join: join, node: e}
 			}
 		}
-		// Peel the one-argument string-preserving normalizers — the
-		// most common key wrapper is strings.ToLower around the join.
 		switch qualifiedCallee(pass, e.Fun) {
 		case "strings.ToLower", "strings.ToUpper", "strings.TrimSpace":
 			if len(e.Args) == 1 {
@@ -332,16 +255,6 @@ func keyOrigin(pass *analysis.Pass, x ast.Expr, bound map[types.Object]ast.Expr,
 	return nil
 }
 
-// joinSeparator reports the control-character separator constant of a
-// '+' chain, or "" when the expression is not a delimiter join in this
-// rule's sense. Only control characters (NUL, newline, tab, DEL...) count:
-// those are the invisible delimiters chosen on the assumption "this can
-// never appear in a part", which is exactly the assumption the probes
-// broke. Printable separators (":", ".", " ", "|", "-", "/"...) key
-// legitimate, human-readable domain spaces all over this repo and stay
-// silent. Also disqualifies joins with no non-constant operand (a
-// fixed-string key has nothing to smuggle), non-string results, and
-// length-prefixed joins.
 func joinSeparator(pass *analysis.Pass, x ast.Expr, bound map[types.Object]ast.Expr) string {
 	var ops []ast.Expr
 	if !flattenJoin(x, &ops) {
@@ -372,7 +285,6 @@ func joinSeparator(pass *analysis.Pass, x ast.Expr, bound map[types.Object]ast.E
 	return sep
 }
 
-// flattenJoin collects the operands of a paren-free '+' chain.
 func flattenJoin(x ast.Expr, ops *[]ast.Expr) bool {
 	switch e := x.(type) {
 	case *ast.ParenExpr:
@@ -388,9 +300,6 @@ func flattenJoin(x ast.Expr, ops *[]ast.Expr) bool {
 	}
 }
 
-// lengthPrefixed reports whether any operand is strconv.Itoa(len(x)) or
-// fmt.Sprint(len(x)) with x also an operand: the join then carries its
-// own boundary and is injective.
 func lengthPrefixed(pass *analysis.Pass, ops []ast.Expr) bool {
 	for _, op := range ops {
 		call, ok := op.(*ast.CallExpr)
@@ -413,8 +322,6 @@ func lengthPrefixed(pass *analysis.Pass, ops []ast.Expr) bool {
 	return false
 }
 
-// exprPrintsSame is a syntactic same-expression check (normalizing
-// parentheses), enough for matching a len() argument against an operand.
 func exprPrintsSame(a, b ast.Expr) bool {
 	if p, ok := a.(*ast.ParenExpr); ok {
 		return exprPrintsSame(p.X, b)
@@ -433,9 +340,6 @@ func exprPrintsSame(a, b ast.Expr) bool {
 	return false
 }
 
-// stringConstantResolving resolves a literal, named constant, or local
-// bound to one (transitively) to its constant string value: a local
-// holding a fixed string is a fixed string.
 func stringConstantResolving(pass *analysis.Pass, e ast.Expr, bound map[types.Object]ast.Expr, depth int) (string, bool) {
 	if depth > 4 {
 		return "", false
@@ -472,8 +376,6 @@ func boundExprs(pass *analysis.Pass, f *ast.File) map[types.Object]ast.Expr {
 					}
 				}
 			case *ast.SelectorExpr:
-				// `h.k = a + SEP + b`: bind the field's object, so a join
-				// parked on a struct field and keyed later is recognized.
 				if obj := pass.TypesInfo.ObjectOf(lhs.Sel); obj != nil {
 					m[obj] = st.Rhs[0]
 				}
@@ -491,23 +393,11 @@ func boundExprs(pass *analysis.Pass, f *ast.File) map[types.Object]ast.Expr {
 	return m
 }
 
-// qualifiedCallee renders a call target as "pkg.Func" through the type
-// checker, so an aliased import still resolves to the real package.
 func qualifiedCallee(pass *analysis.Pass, fun ast.Expr) string {
-	switch f := fun.(type) {
-	case *ast.SelectorExpr:
-		if id, ok := f.X.(*ast.Ident); ok {
-			if pkg, ok := pass.TypesInfo.Uses[id].(*types.PkgName); ok {
-				return pkg.Imported().Name() + "." + f.Sel.Name
-			}
-		}
-	case *ast.Ident:
-		if b, ok := pass.TypesInfo.Uses[f].(*types.Builtin); ok {
+	if id, ok := fun.(*ast.Ident); ok {
+		if b, ok := pass.TypesInfo.Uses[id].(*types.Builtin); ok {
 			return b.Name()
 		}
-		if fn, ok := pass.TypesInfo.Uses[f].(*types.Func); ok && fn.Pkg() != nil {
-			return fn.Pkg().Name() + "." + fn.Name()
-		}
 	}
-	return ""
+	return astx.QualifiedCallee(pass, fun)
 }
