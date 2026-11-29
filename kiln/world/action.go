@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/node"
+	"github.com/DonaldMurillo/gofastr/kiln/internal/responsestatus"
 )
 
 // supportedActionKinds is the closed set of action kinds that kiln/effect
@@ -60,11 +61,16 @@ func ValidateHookAction(a Action) error {
 	return validateSurfaceAction("hook", a, HookActionKinds)
 }
 
-// ValidateRouteAction refuses a kind effect.Resolve cannot answer with.
-// The shared set admitted validate/set_field/audit/emit_event on a route,
-// which then answered every request with a 500.
+// ValidateRouteAction checks a new route's action kind and literal response status.
+// Journal replay uses ValidateAction so previously saved routes still load.
 func ValidateRouteAction(a Action) error {
-	return validateSurfaceAction("route", a, RouteActionKinds)
+	if err := validateSurfaceAction("route", a, RouteActionKinds); err != nil {
+		return err
+	}
+	if code := a.Params["status"]; a.Kind == ActionRespondJSON && responsestatus.OutOfRangeLiteral(code) {
+		return fmt.Errorf("respond_json status: %v out of range (%d-%d)", code, responsestatus.Min, responsestatus.Max)
+	}
+	return nil
 }
 
 func validateSurfaceAction(surface string, a Action, kinds []string) error {

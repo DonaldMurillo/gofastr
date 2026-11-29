@@ -9,7 +9,6 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/core/router"
 	"github.com/DonaldMurillo/gofastr/framework/entity"
-	"github.com/DonaldMurillo/gofastr/kiln/internal/responsestatus"
 )
 
 // The checks in this file are the shared half of a parity contract: the
@@ -165,10 +164,6 @@ func ValidateRoute(r *Route) error {
 	if err := router.ValidatePattern(r.Method, r.Path); err != nil {
 		detail := strings.TrimPrefix(err.Error(), fmt.Sprintf("router: invalid route %q: ", r.Method+" "+r.Path))
 		return fmt.Errorf("route %q %q: %s", r.Method, r.Path, detail)
-	}
-	if code := r.Action.Params["status"]; r.Action.Kind == ActionRespondJSON && responsestatus.OutOfRangeLiteral(code) {
-		return fmt.Errorf("route %q %q: respond_json status: %v out of range (%d-%d)",
-			r.Method, r.Path, code, responsestatus.Min, responsestatus.Max)
 	}
 	return nil
 }
