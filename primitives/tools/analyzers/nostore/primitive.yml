@@ -16,7 +16,7 @@ invariants:
     enforced_by:
       - test: internal/analyzers/nostore.TestNoStore
   - id: where-the-credit-sits
-    rule: A Cache-Control set credits a write when it precedes the write unconditionally in the function, in the write's own branch, in every arm of an if chain with no-store or private in one, inside a same-package helper called at top level, or in a package-local wrapper the handler is wired through; a set after the write does not.
+    rule: A Cache-Control set credits a write when it precedes the write unconditionally in the function, in the write's own branch, in every arm of an if chain with no-store or private in one, inside a same-package helper called at top level, or in a package-local wrapper the handler is wired through, which also credits the helpers the handler calls unless an uncredited path reaches them; a set after the write does not.
     enforced_by:
       - test: internal/analyzers/nostore.TestNoStore
   - id: bodies-that-carry-nothing

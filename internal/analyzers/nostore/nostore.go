@@ -231,6 +231,22 @@ func run(pass *analysis.Pass) (any, error) {
 		return floods[f]
 	}
 
+	uncreditedFlood := func(f *family) map[*family]bool {
+		seen := map[*family]bool{f: true}
+		queue := []*family{f}
+		for len(queue) > 0 {
+			cur := queue[0]
+			queue = queue[1:]
+			for next := range cur.callees {
+				if !seen[next] && !ccOK(next, families) {
+					seen[next] = true
+					queue = append(queue, next)
+				}
+			}
+		}
+		return seen
+	}
+
 	resolverOK := func(h *family) bool {
 		for r := range floodOf(h) {
 			if r.resolves {
@@ -326,8 +342,8 @@ func run(pass *analysis.Pass) (any, error) {
 		if !resolverOK(fam) || ccOK(fam, families) {
 			continue
 		}
-		for r := range floodOf(fam) {
-			if ccOK(r, families) || !bodyCounts(r) {
+		for r := range uncreditedFlood(fam) {
+			if !bodyCounts(r) {
 				continue
 			}
 			for _, sink := range r.sinks {
