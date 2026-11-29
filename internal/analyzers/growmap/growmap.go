@@ -98,9 +98,7 @@ func run(pass *analysis.Pass) (any, error) {
 			if !ok || fd.Body == nil {
 				continue
 			}
-			if timeDriven(pass, fd.Body) {
-				markSweeps(pass, fd.Body, swept)
-			}
+			markSweeps(pass, fd.Body, swept)
 		}
 	}
 
@@ -399,34 +397,6 @@ func fieldOf(pass *analysis.Pass, e ast.Expr) *types.Var {
 		return nil
 	}
 	return fv
-}
-
-// timeDriven reports whether body starts a ticker or timer, or reads
-// the clock or compares times (time.Now/Since/Until, a time.Time's
-// Before/After/Sub): the marks of a sweep or a TTL check. A function
-// named expire* that never looks at a clock is not one (core/mcp's
-// expireResourceSubsIfIdleLocked ran only when the last stream closed,
-// which is the bug d3cfff016 fixed).
-func timeDriven(pass *analysis.Pass, body *ast.BlockStmt) bool {
-	found := false
-	ast.Inspect(body, func(n ast.Node) bool {
-		call, ok := n.(*ast.CallExpr)
-		if !ok || found {
-			return !found
-		}
-		sel, ok := call.Fun.(*ast.SelectorExpr)
-		if !ok {
-			return true
-		}
-		if fn, ok := pass.TypesInfo.Uses[sel.Sel].(*types.Func); ok && fn.Pkg() != nil && fn.Pkg().Path() == "time" {
-			switch fn.Name() {
-			case "NewTicker", "Tick", "AfterFunc", "NewTimer", "Now", "Since", "Until", "Before", "After", "Sub":
-				found = true
-			}
-		}
-		return true
-	})
-	return found
 }
 
 // markSweeps records the map fields a TIME-driven delete clears: a

@@ -218,3 +218,17 @@ func (b *broker) Subscribe(w http.ResponseWriter, r *http.Request) {
 	defer b.release(p)
 	<-r.Context().Done()
 }
+
+// Quiet: a sweep that ranges over a ticker handed in by its caller is as
+// clock-driven as one that starts its own.
+type ranged struct{ seen map[string]bool }
+
+func (s *ranged) expire(t *time.Ticker) {
+	for range t.C {
+		clear(s.seen)
+	}
+}
+
+func (s *ranged) add(r *http.Request) {
+	s.seen[r.RemoteAddr] = true
+}
