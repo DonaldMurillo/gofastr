@@ -222,6 +222,8 @@ Chains collapse to one hop even when intermediate targets include a query or fra
 
 An exact redirect matches the same source whether it is written as `/café` or `/caf%C3%A9`.
 
+The redirect target keeps its existing percent escapes and writes spaces as `%20` in both the HTTP redirect and in-app navigation. For example, the pattern above sends `/legacy/a%20b` to `/orders/a%20b`.
+
 Because redirects are consulted **before** screen resolution, a redirect whose `from` overlaps a registered screen, dynamic or exact, panics at registration (and vice versa). Param names are irrelevant, so `/users/{n:int}` overlaps `/users/{id}`, while disjoint constraints (`{n:int}` vs `{h:alpha}`) coexist. A pattern redirect overlaps an exact screen the same way: `/old/{x}` covers the literal path `/old/special`, so registering both panics in either order. An exact redirect may still shadow one concrete path of a dynamic screen.
 
 ### Intercepting routes (drawers & sheets)

@@ -103,7 +103,7 @@ func (ds *UIHost) handlePage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if target, ok := ds.App.ResolveRedirect(path); ok && handler.IsSafeRelativePath(target) {
-		http.Redirect(w, r, scrubCtl(redirecturl.CarryQuery(target, r.URL.RawQuery)), http.StatusPermanentRedirect)
+		http.Redirect(w, r, scrubCtl(escapeRedirectLocation(redirecturl.CarryQuery(target, r.URL.RawQuery))), http.StatusPermanentRedirect)
 		return
 	}
 	if ds.negotiatesMarkdown() {
