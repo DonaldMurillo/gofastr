@@ -59,6 +59,7 @@ invariants:
       - test: cmd/gofastr/internal/verifycmd.TestVerifyJSONBaselineWriteEmitsJSON
       - test: cmd/gofastr/internal/verifycmd.TestBaselineJSONKeepsNotices
       - test: cmd/gofastr/internal/verifycmd.TestVerifyJSONIsParseable
+      - test: cmd/gofastr/internal/verifycmd.TestVerifyJSONCarriesInfoNotices
   - id: baseline-write-is-whole-tree
     rule: --baseline-write combined with --rule, a capability, --analyzer or --sarif exits 2 and writes no file.
     enforced_by:
@@ -81,8 +82,8 @@ invariants:
     enforced_by:
       - test: cmd/gofastr/internal/verifycmd.TestVerifyChangedFixLeavesUntouchedFilesAlone
       - test: cmd/gofastr/internal/verifycmd.TestVerifyFixWithoutChangedFixesEverything
-      - test: cmd/gofastr/internal/verifycmd.TestVerifyRuleFilterFixesOnlyThatRule
-      - test: cmd/gofastr/internal/verifycmd.TestVerifyFixRewritesAndRevalidates
+      - test: cmd/gofastr/internal/verifycmd.TestVerifyRuleFixLeavesOtherFixableRules
+      - test: cmd/gofastr/internal/verifycmd.TestVerifyFixReportsTheReRun
   - id: partial-fix-is-reported
     rule: A fix pass that stops after rewriting files exits 2 with an error naming every file it already wrote, in text and in JSON.
     enforced_by:
@@ -117,6 +118,7 @@ invariants:
     rule: A bare argument is a capability when it names one, else the root when it is a directory and no root was given yet, else an error.
     enforced_by:
       - test: cmd/gofastr/internal/verifycmd.TestParseVerifyArgsAcceptsDirectoryAsRoot
+      - test: cmd/gofastr/internal/verifycmd.TestParseVerifyArgsCapabilityBeatsADirectory
       - test: cmd/gofastr/internal/verifycmd.TestParseVerifyArgsRejectsUnknownCapability
   - id: provenance-report
     rule: verify counts marked files by kind, generator and version, warns for each edited derived file, and counts edited scaffold files without a warning; the scan skips testdata and every tree sourcewalk skips, but not the root it is given.
