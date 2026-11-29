@@ -353,7 +353,11 @@ var ownedPackages = []string{
 	"internal/analyzers/settlectx",
 	"internal/analyzers/siblingresult",
 	"internal/analyzers/silentskip",
+	"internal/analyzers/statusrange",
+	"internal/analyzers/testgap",
 	"internal/analyzers/tightenshared",
+	"internal/analyzers/timestampid",
+	"internal/analyzers/unboundedbody",
 	"internal/analyzers/worldreadable",
 }
 

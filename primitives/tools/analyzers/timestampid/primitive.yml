@@ -1,0 +1,33 @@
+primitive: tools.analyzers.timestampid
+summary: The timestampid analyzer, which reports an identifier, token, session, credential key, nonce, secret or capability minted from wall-clock time, which a second client can enumerate.
+code:
+  - internal/analyzers/timestampid/
+invariants:
+  - id: clock-text-bound-to-a-credential-name
+    rule: time.Now() rendered as text (fmt.Sprintf, Sprint, Sprintln, strconv.FormatInt, FormatUint, Itoa, Format, String, AppendFormat, through method chains, locals and + concatenation) is reported when it is assigned, declared with var, set as a struct field or returned by a function whose last camelCase word is id, token, session, nonce, secret or capability, or key behind a credential word (api, access, secret, private, signing, session, auth, encryption, hmac, master, license, invite, share, capability).
+    enforced_by:
+      - test: internal/analyzers/timestampid.TestTimestampIDFiresOnWallClockMints
+      - test: internal/analyzers/timestampid.TestTimestampIDReadsEveryMintSpelling
+  - id: names-that-grant-nothing
+    rule: Observability ids (build, log, trace, span, request, req, run, batch, debug, dev), a bare or place-qualified key, a map key, a value that is not rendered as text, a clock passed as a parameter and _test.go files are not reported.
+    enforced_by:
+      - test: internal/analyzers/timestampid.TestTimestampIDFiresOnWallClockMints
+      - test: internal/analyzers/timestampid.TestTimestampIDReadsEveryMintSpelling
+  - id: sixteen-random-bytes-quiet
+    rule: An expression that also includes at least 16 bytes of crypto/rand is quiet, a slice of a buffer counts only its own span, and an encoded slice counts the random bytes it keeps (half a hex span, three quarters of a base64 span).
+    enforced_by:
+      - test: internal/analyzers/timestampid.TestTimestampIDFiresOnWallClockMints
+      - test: internal/analyzers/timestampid.TestTimestampIDReadsEveryMintSpelling
+  - id: one-report-per-mint
+    rule: A return of a local already reported at its assignment is not reported again.
+    enforced_by:
+      - test: internal/analyzers/timestampid.TestTimestampIDFiresOnWallClockMints
+decisions:
+  - id: mint-from-crypto-rand
+    date: 2026-09-03
+    status: accepted
+    decision: Credentials and capability ids mint at least 128 bits from crypto/rand, as the ids package and the auth token helpers do; a crypto/rand failure fallback that mints from the clock is still reported.
+    rejected:
+      - option: a wall-clock id with a counter
+        why: It has no unpredictable bits; kiln's ACP session id was the replay capability for a whole journaled conversation.
+    upholds: [clock-text-bound-to-a-credential-name]
