@@ -92,6 +92,7 @@ func TestSetClassMatching(t *testing.T) {
 		{"fui-button", ""},
 		{"xui-button", ""},
 		{"ui-buttonx", ""},
+		{"ui-buttonxy", ""},
 		{"button", ""},
 		{"ui-form", "the ui-form family is renamed"},
 	}

@@ -15,14 +15,11 @@ import (
 
 //go:generate go run ./internal/tablegen -out retired_table.gen.go
 
-// Set is the retired-name set: every class and attribute name a breaking
-// note of the migration registry retired, kept only when it falls in the
-// kit's namespaces (names.Keep). A nil *Set and a zero Set match
-// nothing.
+// Set is the retired-name set. A nil *Set and a zero Set match nothing.
 type Set struct {
-	classes  map[string]*names.Note // class token -> note (BEM stems included by matchClass)
-	attrs    map[string]*names.Note // lowercase attribute name -> note
-	attrPre  []attrPrefix           // entries spelled with a trailing "-"
+	classes  map[string]*names.Note
+	attrs    map[string]*names.Note
+	attrPre  []attrPrefix
 	nonEmpty bool
 }
 
@@ -38,15 +35,13 @@ type Finding struct {
 	Note *names.Note
 }
 
-// Message renders the finding the way a test failure and a dev console
-// warning read it.
+// Message renders the finding for a test failure or a dev console warning.
 func (f Finding) Message() string {
 	return fmt.Sprintf("retired markup: %s %q (%s: %s); run gofastr upgrade",
 		f.Kind, f.Name, f.Note.Version, f.Note.Change)
 }
 
-// New builds a set from the entries names.Keep keeps: the kit's
-// namespaces only, first note wins.
+// New builds a set from the entries names.Keep keeps.
 func New(entries []names.Entry) *Set {
 	set := &Set{}
 	for _, e := range names.Keep(entries) {
@@ -60,8 +55,6 @@ func New(entries []names.Entry) *Set {
 		}
 		lower := asciicase.Lower(e.Name)
 		if strings.HasSuffix(lower, "-") {
-			// The trailing dash is part of the prefix: data-cui-toggle-
-			// retires data-cui-toggle-open, not data-cui-togglex.
 			set.attrPre = append(set.attrPre, attrPrefix{prefix: lower, note: e.Note})
 			continue
 		}
@@ -73,7 +66,6 @@ func New(entries []names.Entry) *Set {
 	return set
 }
 
-// matchClass resolves a token to the most specific matching retired class.
 func (s *Set) matchClass(token string) *names.Note {
 	if len(s.classes) == 0 {
 		return nil
@@ -91,9 +83,6 @@ func (s *Set) matchClass(token string) *names.Note {
 	return nil
 }
 
-// matchAttr resolves one attribute name to the note that retired it, or
-// nil. HTML attribute names are case-insensitive; an entry spelled with
-// a trailing "-" retires every extension of it.
 func (s *Set) matchAttr(name []byte) *names.Note {
 	if !s.nonEmpty {
 		return nil
@@ -110,10 +99,8 @@ func (s *Set) matchAttr(name []byte) *names.Note {
 	return nil
 }
 
-// Check scans rendered HTML and returns every distinct retired name it
-// carries, in document order, deduped per response. Attribute VALUES
-// never match: a kept marker like data-cui-comp="ui-sidebar" is a name
-// in a value slot, not a class or an attribute name.
+// Check returns every distinct retired class token and attribute name
+// in html, in document order.
 func (s *Set) Check(html []byte) []Finding {
 	if s == nil || !s.nonEmpty {
 		return nil
@@ -147,8 +134,6 @@ func (s *Set) Check(html []byte) []Finding {
 	return out
 }
 
-// checkBody scans markup whole and JSON string values individually.
-// It also recognizes valid JSON objects and arrays sniffed as text.
 func (s *Set) checkBody(kind bodyKind, body []byte) []Finding {
 	if kind == kindMarkup && !looksLikeJSON(body) {
 		return s.Check(body)
@@ -195,20 +180,13 @@ func looksLikeJSON(body []byte) bool {
 }
 
 var (
-	// current is the loaded set; nil means "load on next use", so a
-	// test that swaps it out and back can never leave the process with
-	// an empty set standing in for an unloaded one.
 	current   atomic.Pointer[Set]
 	loadMu    sync.Mutex
 	loadCount atomic.Int32
 )
 
 // Current returns the process-wide retired set, built from the generated
-// table (retired_table.gen.go) on first use. Only the scan paths in this
-// package call it (test binaries and `gofastr dev`); production never
-// does, so the table is never read outside those modes. The table is
-// generated from internal/upgrade's migration registry, so a serving
-// binary links neither the registry nor its release notes.
+// table on first use.
 func Current() *Set {
 	if s := current.Load(); s != nil {
 		return s
@@ -224,14 +202,11 @@ func Current() *Set {
 	return set
 }
 
-// Loads reports how many times the retired set has been built from the
-// table. It exists so a test can prove the production path never builds
-// it.
+// Loads reports how many times the set has been built from the table.
 func Loads() int { return int(loadCount.Load()) }
 
-// ResetForTest returns the lazy load to its cold state (and restores the
-// previous state on cleanup), so a test can observe the load decision
-// itself. Test binaries only.
+// ResetForTest returns the lazy load to its cold state until t ends.
+// Test binaries only.
 func ResetForTest(t testing.TB) {
 	requireTestBinary("ResetForTest")
 	t.Helper()
@@ -243,10 +218,8 @@ func ResetForTest(t testing.TB) {
 	})
 }
 
-// UseForTest installs set as the process-wide retired set for the
-// duration of t: the way to drive the full reporting path against a
-// fixture set. Test binaries only; a parallel test that scans sees
-// the fixture set too.
+// UseForTest installs set as the process-wide retired set until t ends.
+// Test binaries only.
 func UseForTest(t testing.TB, set *Set) {
 	requireTestBinary("UseForTest")
 	t.Helper()

@@ -1,0 +1,15 @@
+primitive: retired.tablegen
+summary: The generator of internal/retired's retired-name table from internal/upgrade's migration registry, run by go generate ./internal/retired, in internal/retired/internal/tablegen.
+code:
+  - internal/retired/internal/tablegen/
+invariants:
+  - id: table-matches-the-registry
+    rule: retired_table.gen.go is exactly what the generator writes from the current registry, every class and attribute a breaking note names kept by names.Keep in registry order.
+    enforced_by:
+      - test: internal/retired/internal/tablegen.TestTableIsCurrent
+      - test: internal/retired/internal/tablegen.TestRenderKeepsBreakingKitNames
+      - test: internal/retired/internal/tablegen.TestTableMatchesRegistrySet
+  - id: generator-skips-retired
+    rule: The generator imports internal/retired/names and never internal/retired, so a missing, conflicted or stale table cannot stop its own regeneration.
+    enforced_by:
+      - test: internal/retired/internal/tablegen.TestCommandSkipsRetired

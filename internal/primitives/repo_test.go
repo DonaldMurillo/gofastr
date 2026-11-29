@@ -342,6 +342,10 @@ var ownedPackages = []string{
 	"internal/fileperm",
 	"internal/fileperm/filepermtest",
 	"internal/heldfiletest",
+	"internal/renderdiag",
+	"internal/retired",
+	"internal/retired/internal/tablegen",
+	"internal/retired/names",
 }
 
 //gofastr:test-reads primitives/ *.go
