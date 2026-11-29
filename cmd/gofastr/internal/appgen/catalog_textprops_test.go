@@ -20,7 +20,7 @@ var layoutProps = map[string]bool{"gap": true, "min": true, "align": true, "just
 // appspec's text table: a key missing from it lets `heading: 2026` load
 // and the heading vanish from the page.
 func TestCatalogTextPropsCoverGenerator(t *testing.T) {
-	file, err := parser.ParseFile(token.NewFileSet(), "appspec.go", nil, 0)
+	file, err := parser.ParseFile(token.NewFileSet(), "appspec_blocks.go", nil, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -31,7 +31,7 @@ func TestCatalogTextPropsCoverGenerator(t *testing.T) {
 		}
 	}
 	if render == nil {
-		t.Fatal("renderAppSpecCatalogBlock not found in appspec.go")
+		t.Fatal("renderAppSpecCatalogBlock not found in appspec_blocks.go")
 	}
 	checked := 0
 	ast.Inspect(render.Body, func(n ast.Node) bool {

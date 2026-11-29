@@ -1,0 +1,60 @@
+primitive: appgen.app.shell
+summary: Renders the generated app.go - the layouts and their chrome, the theme, the sidebar, the auth battery and access policy, and RegisterGenerated, which wires them and mounts the screens.
+code:
+  - cmd/gofastr/internal/appgen/appspec_shell.go
+docs:
+  - framework/docs/content/app-spec.md
+invariants:
+  - id: access-and-roles-are-wired
+    rule: With auth on, an entity that declares access gets a package-level access.RolePolicy behind access.Middleware, and nav that restricts an item to a role at any depth gets ui.SetRolesExtractor.
+    enforced_by:
+      - test: cmd/gofastr/internal/appgen.TestGeneratedAppWiresRolesAndAccess
+  - id: sidebar-resolves-per-request
+    rule: The app shell renders its sidebar per request through component.SafeRenderCtx and mounts the phone drawer with ui.MountSidebarFunc, so role-gated items and the footer's auth action follow the visitor.
+    enforced_by:
+      - test: cmd/gofastr/internal/appgen.TestGeneratedSidebarResolvesPerRequest
+  - id: nav-icons-through-the-registry
+    rule: A nav icon reaches the sidebar only as a ui.Icon call and only when it passes appspec.AppSpecNavIconSafe.
+    enforced_by:
+      - test: cmd/gofastr/internal/appgen.TestNavIconGoesThroughTheIconRegistry
+  - id: auth-init-failure-stops-the-boot
+    rule: app.go stops the boot with log.Fatal when the auth battery's Init fails, and reads the signing key from JWT_SECRET rather than a literal.
+    enforced_by:
+      - test: cmd/gofastr/internal/appgen.TestAuthInitErrorFailsBoot
+      - test: cmd/gofastr/internal/appgen.TestAuthInitFailureStopsTheBoot
+      - test: cmd/gofastr/internal/appgen.TestAppSpecNeverInlinesSecrets
+  - id: theme-less-marketing-is-adaptive
+    rule: A marketing app with no app.theme takes framework/ui/theme.Default, extended with the siteheader tokens.
+    enforced_by:
+      - test: cmd/gofastr/internal/appgen.TestMarketingChromeThemeExtendWithoutPalette
+  - id: chrome-links-only-mounted-routes
+    rule: The marketing header and footer link a page of their link table only when a screen mounts its route.
+    enforced_by:
+      - test: cmd/gofastr/internal/appgen.TestMarketingChromeLinksOnlyRegisteredRoutes
+decisions:
+  - id: chrome-links-from-one-table
+    date: 2026-11-29
+    status: accepted
+    decision: The header nav and the footer columns both come from appSpecMarketingLinkTable, filtered by the routes the screens mount.
+    rejected:
+      - option: Literal hrefs in the chrome.
+        why: A one-screen marketing app shipped a footer of links to routes nothing mounts.
+    upholds: [chrome-links-only-mounted-routes]
+  - id: adaptive-theme-only-without-a-palette
+    date: 2026-11-29
+    status: accepted
+    decision: A theme-less marketing app starts from the adaptive framework theme, and a declared app.theme keeps the light-only style.DefaultTheme baseline.
+    rejected:
+      - option: style.DefaultTheme for every app.
+        why: It is light only, so a theme-less marketing app had no dark palette for its toggle.
+      - option: The framework's dark palette under a declared theme too.
+        why: The palette is the author's, and a stock dark palette would replace the brand whenever the OS is dark.
+    upholds: [theme-less-marketing-is-adaptive]
+  - id: sidebar-per-request
+    date: 2026-11-29
+    status: accepted
+    decision: The sidebar config is a function of the request context.
+    rejected:
+      - option: One sidebar config built at startup.
+        why: The footer then showed Sign out to every anonymous visitor and role-gated entries to everyone.
+    upholds: [sidebar-resolves-per-request]

@@ -2,7 +2,6 @@ primitive: contracts
 summary: The semantic checks behind gofastr verify - the rule catalog, the analyzer and pass interfaces, and the run that turns diagnostics into a report.
 code:
   - framework/contracts/
-  - cmd/gofastr/internal/verifycmd/
   - internal/analyzers/suite/
   - internal/contractsrun/
 docs:
@@ -38,13 +37,6 @@ invariants:
     rule: A capability filter admits a finding by its rule rather than its analyzer, preserves meta findings, and counts a stale waiver only when every rule it names is active.
     enforced_by:
       - test: framework/contracts.TestSweepEngineCapabilityFiltersRulesAndWaivers
-  - id: verify-vet-passes-run-once
-    rule: Verify disables hostport and waitgroup only in its second vet pass because plain vet already runs them, and the standalone suite retains both.
-    enforced_by:
-      - test: cmd/gofastr/internal/verifycmd.TestVerifyDisablesDuplicatePassesOnlyInSuiteStage
-      - test: internal/analyzers/suite.TestStandaloneSuiteKeepsStockVetPasses
-    applies:
-      - cmd/vettool/
   - id: redacted-snippet-stays-empty
     rule: Run never fills Snippet from source for a diagnostic marked RedactSnippet.
     enforced_by:

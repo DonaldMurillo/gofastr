@@ -1,0 +1,178 @@
+primitive: contracts.verify
+summary: gofastr verify - parses its flags, runs go vet and the analyzer suite, then the contract run, the fix pass and the baseline, and prints the report as text, JSON or SARIF with what it found about generated and unmounted code.
+code:
+  - cmd/gofastr/internal/verifycmd/
+docs:
+  - framework/docs/content/contracts.md
+on_change:
+  - A new flag goes in printVerifyUsage and framework/docs/content/contracts.md.
+invariants:
+  - id: exit-codes
+    rule: verify exits 0 on a clean tree, 1 on a finding at or above the fail-on severity or a failed vet stage, and 2 on a bad flag, config, rule name or a fix pass that could not finish.
+    enforced_by:
+      - test: cmd/gofastr/internal/verifycmd.TestVerifyCleanProjectExitsZero
+      - test: cmd/gofastr/internal/verifycmd.TestVerifyFindingExitsOne
+      - test: cmd/gofastr/internal/verifycmd.TestVerifyBadConfigExitsTwo
+      - test: cmd/gofastr/internal/verifycmd.TestVerifyExplainUnknownRuleExitsTwo
+  - id: vet-gates-the-report
+    rule: go vet runs before the contract analyzers in text and --json mode alike, and a failed vet stage exits 1 with no diagnostics, the JSON document carrying passed false and the vet output; --no-vet records the skip and still runs the analyzers.
+    enforced_by:
+      - test: cmd/gofastr/internal/verifycmd.TestVerifyJSONRunsVetAndReportsIt
+      - test: cmd/gofastr/internal/verifycmd.TestVerifyJSONRecordsASkippedVet
+  - id: plain-vet-then-the-suite
+    rule: The vet stage runs plain go vet, then the analyzer suite as a second pass with -vettool, and stops after plain vet when it fails, so a type error prints once.
+    enforced_by:
+      - test: cmd/gofastr/internal/verifycmd.TestVerifyVetKeepsDefaultPasses
+      - test: cmd/gofastr/internal/verifycmd.TestVerifyVetsAppsWithSuite
+      - test: cmd/gofastr/internal/verifycmd.TestVerifyVetStopsAfterPlainVet
+      - test: cmd/gofastr/internal/verifycmd.TestVerifyVetHonoursAllowMarker
+  - id: verify-vet-passes-run-once
+    rule: Verify disables hostport and waitgroup only in its second vet pass because plain vet already runs them, and the standalone suite retains both.
+    enforced_by:
+      - test: cmd/gofastr/internal/verifycmd.TestVerifyDisablesDuplicatePassesOnlyInSuiteStage
+      - test: internal/analyzers/suite.TestStandaloneSuiteKeepsStockVetPasses
+    applies:
+      - cmd/vettool/
+  - id: only-the-framework-builds-its-vettool
+    rule: Only a tree whose go.mod declares the gofastr module builds ./cmd/vettool for the suite pass, and a vettool there that does not build fails the stage with the build output; any other tree, one with its own cmd/vettool directory included, runs the suite through this binary.
+    enforced_by:
+      - test: cmd/gofastr/internal/verifycmd.TestBrokenRepoVettoolFails
+      - test: cmd/gofastr/internal/verifycmd.TestAppVettoolDirGetsSuite
+  - id: a-suite-that-cannot-start-fails
+    rule: When this binary cannot name its own path the vet stage fails rather than passing on plain vet alone.
+    enforced_by:
+      - test: cmd/gofastr/internal/verifycmd.TestVerifyFailsWithoutSelfPath
+  - id: newer-toolchain-skips-the-suite
+    rule: A module whose go language version is newer than the one this binary was built with skips the suite pass, passes the vet stage and records the reason in vet.suiteSkipped; a patch release apart or a version that does not parse runs the suite.
+    enforced_by:
+      - test: cmd/gofastr/internal/verifycmd.TestSuiteSkipsNewerToolchain
+      - test: cmd/gofastr/internal/verifycmd.TestVerifyJSONSaysSuiteSkipped
+  - id: vettool-handoff-needs-vet-args
+    rule: The process becomes the analyzer driver only when GOFASTR_VETTOOL is 1 and its arguments are a call go vet makes on a vettool.
+    enforced_by:
+      - test: cmd/gofastr.TestVettoolEnvNeedsVetArgs
+  - id: json-stdout-is-one-document
+    rule: In --json mode stdout holds one JSON document on every path, a flag error, a refusal, a vet failure, a baseline write and a report alike, and the notices text mode prints go in its notices field.
+    enforced_by:
+      - test: cmd/gofastr/internal/verifycmd.TestVerifyFlagErrorsAreJSON
+      - test: cmd/gofastr/internal/verifycmd.TestVerifyJSONFailurePathsStayParseable
+      - test: cmd/gofastr/internal/verifycmd.TestVerifyJSONBaselineWriteEmitsJSON
+      - test: cmd/gofastr/internal/verifycmd.TestBaselineJSONKeepsNotices
+      - test: cmd/gofastr/internal/verifycmd.TestVerifyJSONIsParseable
+      - test: cmd/gofastr/internal/verifycmd.TestVerifyJSONCarriesInfoNotices
+  - id: baseline-write-is-whole-tree
+    rule: --baseline-write combined with --rule, a capability, --analyzer or --sarif exits 2 and writes no file.
+    enforced_by:
+      - test: cmd/gofastr/internal/verifycmd.TestVerifyBaselineWriteRejectsNarrowedRuns
+      - test: cmd/gofastr/internal/verifycmd.TestBaselineSARIFRefusesBeforeWrites
+  - id: unknown-names-are-usage-errors
+    rule: An unknown --rule, capability or flag exits 2 naming it, where the library's Only would match nothing and report a clean run.
+    enforced_by:
+      - test: cmd/gofastr/internal/verifycmd.TestVerifyRuleFilterRejectsAnUnknownRule
+      - test: cmd/gofastr/internal/verifycmd.TestParseVerifyArgsRejectsUnknownCapability
+      - test: cmd/gofastr/internal/verifycmd.TestParseVerifyArgsRejectsUnknownFlag
+  - id: narrowing-comes-last
+    rule: The analyzers always run on the whole tree, and --changed and --rule narrow the report only after the baseline has been applied to all of it, so a suppressed slot stays taken and other rules' baseline entries are not counted as over-accepting.
+    enforced_by:
+      - test: cmd/gofastr/internal/verifycmd.TestVerifyRuleFilterHonoursSuppressedSlots
+      - test: cmd/gofastr/internal/verifycmd.TestVerifyRuleFilterDoesNotMisreportOtherRulesDebt
+      - test: cmd/gofastr/internal/verifycmd.TestVerifyRuleFilterNarrowsReportAndExitCode
+  - id: fix-follows-the-scope
+    rule: --fix rewrites only the findings of the --rule set in the files --changed names, then runs the analyzers again before it reports.
+    enforced_by:
+      - test: cmd/gofastr/internal/verifycmd.TestVerifyChangedFixLeavesUntouchedFilesAlone
+      - test: cmd/gofastr/internal/verifycmd.TestVerifyFixWithoutChangedFixesEverything
+      - test: cmd/gofastr/internal/verifycmd.TestVerifyRuleFixLeavesOtherFixableRules
+      - test: cmd/gofastr/internal/verifycmd.TestVerifyFixReportsTheReRun
+  - id: partial-fix-is-reported
+    rule: A fix pass that stops after rewriting files exits 2 with an error naming every file it already wrote, in text and in JSON.
+    enforced_by:
+      - test: cmd/gofastr/internal/verifycmd.TestVerifyFixReportsPartialWritesOnFailure
+      - test: cmd/gofastr/internal/verifycmd.TestVerifyJSONFixFailureCarriesPartialWrites
+  - id: fix-says-what-it-cannot-fix
+    rule: --fix warns for each --rule with no autofix and still fixes the others, and when nothing is fixed it says whether fixable findings sit outside the --changed files or none in scope has a fix.
+    enforced_by:
+      - test: cmd/gofastr/internal/verifycmd.TestVerifyFixExplainsAnUnfixableRule
+      - test: cmd/gofastr/internal/verifycmd.TestVerifyFixWithMixedRulesStillFixesTheFixableOnes
+      - test: cmd/gofastr/internal/verifycmd.TestVerifyFixReportsFixablesOutsideTheChange
+  - id: baseline-after-fix
+    rule: The baseline applies after the fix pass, so a baselined finding the fix resolved is reported as paid down.
+    enforced_by:
+      - test: cmd/gofastr/internal/verifycmd.TestVerifyBaselineReportsPaidDownDebt
+  - id: only-a-named-baseline-must-exist
+    rule: A --baseline file that does not exist exits 2, while a missing .gofastr-contracts-baseline.json is not mentioned.
+    enforced_by:
+      - test: cmd/gofastr/internal/verifycmd.TestVerifyExplicitMissingBaselineIsAnError
+      - test: cmd/gofastr/internal/verifycmd.TestVerifyWithoutABaselineIsNotNagged
+  - id: sarif-is-a-file
+    rule: --sarif writes its file whatever stdout carries, --json included, and a failing run in SARIF text mode still prints the error and warning counts.
+    enforced_by:
+      - test: cmd/gofastr/internal/verifycmd.TestVerifySarifIsWrittenAlongsideJSON
+      - test: cmd/gofastr/internal/verifycmd.TestVerifySarifModeStatesTheVerdictOnFailure
+  - id: valued-flags-take-both-forms
+    rule: A valued flag takes `--flag value` or `--flag=value`, and in the space form a next argument starting with - is a missing value, not the value.
+    enforced_by:
+      - test: cmd/gofastr/internal/verifycmd.TestValuedFlagRefusesFlagValue
+      - test: cmd/gofastr/internal/verifycmd.TestSarifPathBothForms
+  - id: a-bare-word-is-a-capability-first
+    rule: A bare argument is a capability when it names one, else the root when it is a directory and no root was given yet, else an error.
+    enforced_by:
+      - test: cmd/gofastr/internal/verifycmd.TestParseVerifyArgsAcceptsDirectoryAsRoot
+      - test: cmd/gofastr/internal/verifycmd.TestParseVerifyArgsCapabilityBeatsADirectory
+      - test: cmd/gofastr/internal/verifycmd.TestParseVerifyArgsRejectsUnknownCapability
+  - id: provenance-report
+    rule: verify counts marked files by kind, generator and version, warns for each edited derived file, and counts edited scaffold files without a warning; the scan skips testdata and every tree sourcewalk skips, but not the root it is given.
+    enforced_by:
+      - test: cmd/gofastr/internal/verifycmd.TestReportProvenance
+      - test: cmd/gofastr/internal/verifycmd.TestProvenanceSkipsBuildOutput
+      - test: cmd/gofastr/internal/verifycmd.TestScanProvenanceNormalizesRoot
+      - test: cmd/gofastr.TestGeneratedAppFilesAreMarked
+  - id: unmounted-report
+    rule: verify lists each unmounted copy the settings file names and warns for a copy older than the gofastr release go.mod requires, for an entry whose directory holds no files, and for a file marked as a copy of a package the settings file does not list.
+    enforced_by:
+      - test: cmd/gofastr/internal/verifycmd.TestReportUnmountedWarnings
+      - test: cmd/gofastr/internal/verifycmd.TestReportUnmountedNoGoMod
+decisions:
+  - id: apps-vet-through-this-binary
+    date: 2026-11-29
+    status: accepted
+    decision: An app's suite pass runs this gofastr binary as the vettool, marked by GOFASTR_VETTOOL=1, so it meets the analyzers the framework's CI runs at the CLI's own version.
+    rejected:
+      - option: Ship cmd/vettool as a second binary for apps to build or install.
+        why: It is one more step to set up, and its version can drift from the CLI's.
+      - option: Run only plain go vet on apps.
+        why: An app's code would never meet the checks the framework's own code does.
+    upholds: [plain-vet-then-the-suite, vettool-handoff-needs-vet-args]
+  - id: refuse-a-narrowed-baseline-write
+    date: 2026-11-29
+    status: accepted
+    decision: --baseline-write with a filter is refused rather than reinterpreted.
+    rejected:
+      - option: Record only the filtered rules' entries.
+        why: The baseline is the whole tree's accepted debt, so the write would erase every other rule's entries and the next full run would fail on debt the team had signed off.
+    upholds: [baseline-write-is-whole-tree]
+  - id: re-run-after-fixes
+    date: 2026-11-29
+    status: accepted
+    decision: After --fix writes files, verify runs the analyzers again and reports that run.
+    rejected:
+      - option: Subtract the fixed findings from the first report.
+        why: An edit can resolve or cause a finding the fixer never looked at, and the printed list would be stale right after the files changed.
+    upholds: [fix-follows-the-scope]
+  - id: unfixable-rule-is-a-warning
+    date: 2026-11-29
+    status: accepted
+    decision: A --rule with no autofix is a warning during --fix, not an error.
+    rejected:
+      - option: Refuse the run when any named rule has no autofix.
+        why: Naming three rules where two are fixable should still fix those two.
+    upholds: [fix-says-what-it-cannot-fix]
+  - id: skip-the-suite-on-a-newer-toolchain
+    date: 2026-11-29
+    status: accepted
+    decision: The suite pass is skipped, with the reason in the report, when the module builds with a newer go language version than this binary.
+    rejected:
+      - option: Run the suite anyway.
+        why: The analyzers' type checker reads that toolchain's export data and language version and refuses both, so the stage would fail on every such app.
+    revisit_if: The analyzers can type-check a module built by a newer toolchain than their own.
+    upholds: [newer-toolchain-skips-the-suite]
