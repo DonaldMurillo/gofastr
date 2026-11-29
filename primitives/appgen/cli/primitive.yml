@@ -73,6 +73,10 @@ invariants:
     rule: Each event delivered by the generated entity CLI watch command prints one valid JSON line with a JSON string event name and a data value that is compact JSON for valid JSON payloads, or a JSON string for all other payloads, including empty data.
     enforced_by:
       - test: cmd/gofastr/internal/appgen.TestGeneratedCLIWatchPrintsJSONLines
+  - id: watch-escapes-terminal-control-runes
+    rule: Generated entity CLI watch JSON escapes DEL and C1 controls in both event names and data without changing the decoded values.
+    enforced_by:
+      - test: cmd/gofastr/internal/appgen.TestGeneratedCLIWatchPrintsJSONLines
 decisions:
   - id: refuse-not-rename
     date: 2026-11-28

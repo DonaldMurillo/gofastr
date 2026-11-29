@@ -3,6 +3,7 @@ package appgen
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -33,6 +34,13 @@ func TestGeneratedCLIWatchPrintsJSONLines(t *testing.T) {
 		t.Fatalf("build generated CLI: %v\n%s", err, out)
 	}
 	env := oaCLIEnv(t)
+	var controls, escaped strings.Builder
+	for r := rune(0x7f); r <= 0x9f; r++ {
+		controls.WriteRune(r)
+		fmt.Fprintf(&escaped, "\\u%04x", r)
+	}
+	payload := " ~" + controls.String() + "\u00a0 "
+	wantPayload := `" ~` + escaped.String() + "\u00a0 \""
 	for _, tc := range []struct {
 		name, event, fields, wantData string
 	}{
@@ -40,6 +48,8 @@ func TestGeneratedCLIWatchPrintsJSONLines(t *testing.T) {
 		{"empty", "empty", "data:\n", `""`},
 		{"text", "notice", "data: first \"line\"\ndata: second\n", `"first \"line\"\nsecond"`},
 		{"event-name", "custom\x01event", "data: null\n", "null"},
+		{"terminal-controls-json", controls.String(), "data: \"" + payload + "\"\n", wantPayload},
+		{"terminal-controls-text", controls.String(), "data: " + payload + "\n", wantPayload},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -62,6 +72,9 @@ func TestGeneratedCLIWatchPrintsJSONLines(t *testing.T) {
 			line, end, found := strings.Cut(string(out), "\n")
 			if !found || end != "" || !json.Valid([]byte(line)) {
 				t.Fatalf("watch stdout = %q, want exactly one valid JSON line", out)
+			}
+			if strings.ContainsAny(line, controls.String()) {
+				t.Errorf("watch stdout contains raw DEL or C1: %q", line)
 			}
 			var got struct {
 				Event string          `json:"event"`
