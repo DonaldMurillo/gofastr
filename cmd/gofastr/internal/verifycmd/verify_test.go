@@ -521,6 +521,7 @@ func TestVerifyBaselineWriteRejectsNarrowedRuns(t *testing.T) {
 	for _, args := range [][]string{
 		{"--root", dir, "--no-vet", "--strict", "--rule", "GOFASTR1902", "--baseline-write"},
 		{"--root", dir, "--no-vet", "--strict", "--baseline-write", "routing"},
+		{"--root", dir, "--no-vet", "--strict", "--analyzer", "routing", "--baseline-write"},
 	} {
 		out, code := captureVerify(t, args)
 		if code != 2 {

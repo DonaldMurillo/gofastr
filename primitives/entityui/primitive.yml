@@ -14,7 +14,8 @@ invariants:
       - test: cmd/gofastr/internal/appgen.TestScreenInvalidationDependencies
       - test: cmd/gofastr/internal/appgen.TestGeneratedEntityFormInvalidatesScreens
     applies:
-      - cmd/gofastr/internal/appgen/appspec.go
+      - cmd/gofastr/internal/appgen/appspec_screens.go
+      - cmd/gofastr/internal/appgen/appspec_forms.go
   - id: scriptless-edit-is-opt-in
     rule: Without WithScriptlessEdits the record edit form and the masked-field Replace forms natively post to the CRUD item route; with it they post to <write base>/<id>/_save with the record page as back, and the runtime still PUTs to the CRUD item route either way.
     enforced_by:
