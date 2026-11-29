@@ -341,7 +341,11 @@ var ownedPackages = []string{
 	"internal/analyzers/recoverlog",
 	"internal/analyzers/recoverwrite",
 	"internal/analyzers/reflectset",
+	"internal/analyzers/rootread",
+	"internal/analyzers/rootwrite",
 	"internal/analyzers/siblingresult",
+	"internal/analyzers/tightenshared",
+	"internal/analyzers/worldreadable",
 }
 
 //gofastr:test-reads primitives/ *.go
