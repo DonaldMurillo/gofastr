@@ -278,12 +278,19 @@
   }, true);
   window.addEventListener('gofastr:navigate', () => closeIf((st) => !st.anchorTrigger.isConnected));
 
-  // A root the sheet borrowed belongs on <body>, not the page: the
-  // screen cache (envelope.js captureHTML) drops its copy, or a Back
-  // would hydrate that copy inside the sheet in place of the live root.
+  // The screen cache (envelope.js captureHTML) saves the page, not an
+  // open popover: a root the sheet borrowed belongs on <body>, so its
+  // copy goes, or a Back would hydrate it inside the sheet in place of
+  // the live root; and a trigger's open marks go, or the replayed page
+  // draws it pressed and announces it expanded over a closed popover.
   NS._uncache = (el, c) => {
     const w = '[data-cui-widget]', live = el.querySelectorAll(w);
     c.querySelectorAll(w).forEach((n, i) => live[i].__cuiMoved && n.remove());
+    for (const t of c.querySelectorAll('[data-cui-popover-trigger]')) {
+      t.classList.remove('is-popover-trigger-active');
+      t.removeAttribute('data-cui-popover-trigger');
+      t.setAttribute('aria-expanded', 'false');
+    }
   };
 
   (NS.loadedModules ||= {}).popover = true;
