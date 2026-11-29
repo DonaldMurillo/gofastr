@@ -2151,6 +2151,8 @@ file. Even the provider keys are used only with your consent: asked
 once per repository and key set on a terminal, refused otherwise unless
 remembered or `--allow-repo-secrets` is passed (§ Threat model,
 "Repository-supplied provider keys").
+Long lines in the file, including comments, don't stop the harness
+from reading the rest of the file.
 
 ### Config
 
