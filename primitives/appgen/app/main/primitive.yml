@@ -1,0 +1,62 @@
+primitive: appgen.app.main
+summary: Renders the generated app's main.go - the database it opens, the seed, the audit log, the hooks, the UI host's options and the admin battery.
+code:
+  - cmd/gofastr/internal/appgen/appspec_main.go
+docs:
+  - framework/docs/content/app-spec.md
+invariants:
+  - id: owner-scoped-seed-runs-as-the-admin
+    rule: When an entity declares owner_field and the spec seeds an admin, the generated data seed looks the admin up and runs as that user, so the demo rows are the admin's and a fresh signup starts empty.
+    enforced_by:
+      - test: cmd/gofastr/internal/appgen.TestOwnerScopedSeedRunsAsTheAdmin
+  - id: seed-after-the-admin
+    rule: The data seed is registered after RegisterGenerated, which registers the admin seed, runs under framework.WithStateOverride so a row may start in any state, and stops the boot on the first row that fails.
+    enforced_by:
+      - test: cmd/gofastr/internal/appgen.TestSeedRunsAfterTheAdminUnderTheStateOverride
+      - test: cmd/gofastr/internal/appgen.TestSeedCreateErrorCarriesFieldDetail
+  - id: audit-log-where-it-is-read-or-needed
+    rule: main.go turns on the audit log when the seed writes rows of an entity with states, since a state override is refused without one, and when the admin is on, since its audit page reads it.
+    enforced_by:
+      - test: cmd/gofastr/internal/appgen.TestSeedRunsAfterTheAdminUnderTheStateOverride
+      - test: cmd/gofastr/internal/appgen.TestAdminTurnsOnTheAuditLog
+  - id: missing-webfont-warns-at-boot
+    rule: For each theme font main.go checks its woff2 under the static dir at boot and logs the path when it is missing.
+    enforced_by:
+      - test: cmd/gofastr/internal/appgen.TestMissingWebfontWarnsAtBoot
+      - test: cmd/gofastr/internal/appgen.TestFontsBootCheckEmitted
+  - id: strict-host
+    rule: The generated UI host is mounted with uihost.WithStrict, so a later screen that drops its SEO or its axe scan fails the boot.
+    enforced_by:
+      - test: cmd/gofastr/internal/appgen.TestAppSpecMainEmitsStrictDefaults
+  - id: both-drivers-linked
+    rule: An app with a database blank-imports the SQLite and the Postgres driver whatever the spec declares.
+    enforced_by:
+      - test: cmd/gofastr/internal/appgen.TestAppSpecDriverImports
+      - test: cmd/gofastr/internal/appgen.TestRenderAppSpecMainSqliteDefault
+  - id: site-description-never-empty
+    rule: main.go always passes uihost.WithDescription, app.description or one derived from the app name and its entities, since strict mode refuses a site without one.
+    enforced_by:
+      - test: cmd/gofastr/internal/appgen.TestSiteDescriptionIsNeverEmpty
+  - id: credentialed-dsn-is-no-fallback
+    rule: A database URL that carries a secret, or is the ${DATABASE_URL} reference, is never the committed fallback in openDB; the app then refuses to start without DATABASE_URL.
+    enforced_by:
+      - test: cmd/gofastr/internal/appgen.TestAppSpecNeverInlinesSecrets
+      - test: cmd/gofastr/internal/appgen.TestDSNQuerySecretsStayOutOfSource
+      - test: cmd/gofastr/internal/appgen.TestSpacedDSNSecretsStayInEnv
+decisions:
+  - id: link-both-drivers
+    date: 2026-11-29
+    status: accepted
+    decision: A generated app with a database blank-imports both the SQLite and the Postgres driver, whatever the spec declares.
+    rejected:
+      - option: Link only the declared driver.
+        why: openDB switches on DB_DRIVER at boot, and the other engine answered with sql unknown driver.
+    upholds: [both-drivers-linked]
+  - id: seed-fails-fast
+    date: 2026-11-29
+    status: accepted
+    decision: A seed row that fails aborts the boot with its field messages.
+    rejected:
+      - option: Log the row and go on.
+        why: The CountAll gate then marks the entity seeded, so the dropped row is never retried.
+    upholds: [seed-after-the-admin]
