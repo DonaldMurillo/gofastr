@@ -1,0 +1,46 @@
+primitive: tools.analyzers.hookedread
+summary: The hookedread analyzer, which keeps framework/entityui and battery/admin reading and writing crud rows under crud.WithReadHooks, so a BeforeGet hook that hides a row and an After hook that masks a field hold on every screen.
+code:
+  - internal/analyzers/hookedread/
+invariants:
+  - id: fires-on-a-stored-read
+    rule: A call of CrudHandler GetOne, ListAll, CountAll, SumAll or GroupCountAll, or TypedQuery Find, First, Count or Exists, from framework/crud is reported when its context argument is neither a crud.WithReadHooks(...) call nor a local assigned exactly once from one.
+    enforced_by:
+      - test: internal/analyzers/hookedread.TestHookedRead
+  - id: with-read-hooks-must-be-the-argument
+    rule: A context that wraps crud.WithReadHooks in another call, such as context.WithoutCancel(crud.WithReadHooks(ctx)), does not count as hooked.
+    enforced_by:
+      - test: internal/analyzers/hookedread.TestHookedRead
+  - id: fires-on-a-write-without-hooks
+    rule: A call of CrudHandler CreateOne, UpdateOne, DeleteOne, UpsertOne, RestoreOne, PurgeOne, RunTransition or a Batch*Many call is reported under the same context test, also inside a function named *Unhooked.
+    enforced_by:
+      - test: internal/analyzers/hookedread.TestHookedRead
+  - id: hookless-bulk-writes-always-fire
+    rule: TypedQuery UpdateAll and DeleteAll are reported under any context, crud.WithReadHooks included, since they consult no BeforeGet hook.
+    enforced_by:
+      - test: internal/analyzers/hookedread.TestHookedRead
+  - id: unhooked-readers-may-read-stored
+    rule: A read inside a function whose name ends in Unhooked is not reported.
+    enforced_by:
+      - test: internal/analyzers/hookedread.TestHookedRead
+  - id: only-screen-packages
+    rule: Only packages whose import path ends in /framework/entityui or /battery/admin are checked, their _test.go files excepted, and only methods of types declared in framework/crud match.
+    enforced_by:
+      - test: internal/analyzers/hookedread.TestHookedRead
+decisions:
+  - id: screens-write-under-the-read-hooks
+    date: 2026-11-08
+    status: accepted
+    decision: Every admin and entity-screen write runs under crud.WithReadHooks, so a row a BeforeGet hook hides is refused with the 404 a missing row gets.
+    rejected:
+      - option: Exempt *Unhooked functions from the write check as they are from the read check.
+        why: No screen writes a row its caller cannot read; the stored-value exemption exists only for a prefill, a mask diff and an existence check.
+    upholds: [fires-on-a-write-without-hooks]
+  - id: in-process-callers-read-stored
+    date: 2026-11-29
+    status: accepted
+    decision: The rule holds only the screen packages; crud's own internal reads and in-process Go callers such as seeds and typed repos read stored values by design.
+    rejected:
+      - option: Hold every package that calls the crud read API.
+        why: A trusted Go caller that reads to write back needs the stored values, and crud's internal reads are guarded one by one by TestReadHookParityCrud.
+    upholds: [only-screen-packages]

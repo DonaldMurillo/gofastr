@@ -1,0 +1,63 @@
+primitive: tools.analyzers.laxcoerce
+summary: The laxcoerce analyzer, which reports a wrong type read as absence - a failed comma-ok assertion on a map[string]any entry answered as "not sent", a discarded ok on an any parameter, and a type switch that folds NULL and unreadable into one zero.
+code:
+  - internal/analyzers/laxcoerce/
+invariants:
+  - id: lax-failure-paths
+    rule: In a function with an error result, a v, ok := m[k].(T) on a map[string]any (directly or through a local bound to the index) is reported when its not-ok path returns a nil or no error, continues, breaks or jumps by goto to code that surfaces no error, or zeroes v and falls through.
+    enforced_by:
+      - test: internal/analyzers/laxcoerce.TestLaxCoerce
+      - test: internal/analyzers/laxcoerce.TestReviewSharedErrorLabels
+  - id: every-not-ok-spelling
+    rule: The not-ok path is the then-branch of an if that mentions !ok or ok == false, the else of a bare if ok, the statements after a diverging if ok with no else, and a case !ok or switch ok case false clause.
+    enforced_by:
+      - test: internal/analyzers/laxcoerce.TestLaxCoerce
+  - id: presence-is-separated-per-key
+    rule: A comma-ok index v, present := m["k"] silences assertions on that same map and literal key only, and one with a non-literal key silences the map's non-literal-key assertions.
+    enforced_by:
+      - test: internal/analyzers/laxcoerce.TestLaxCoerce
+  - id: only-any-maps-and-error-functions
+    rule: A map whose element type is not the empty interface, and a function with no error result, are never reported, each function literal being judged with its own error result.
+    enforced_by:
+      - test: internal/analyzers/laxcoerce.TestLaxCoerce
+  - id: discarded-ok-on-an-any-parameter
+    rule: x, _ := p.(T) is reported when p is a parameter of the checked function of empty-interface type, T is not an interface, and x or a one-hop copy of it is used in a call or return after the assertion.
+    enforced_by:
+      - test: internal/analyzers/laxcoerce.TestLaxCoerce
+  - id: nil-fold-coercers
+    rule: A package function that switches on an interface parameter's type with a case nil arm returning the same zero value as its default arm, or as the return right after a switch with no default, is a coercer, and so is a function without an error result that hands its interface parameter to one without testing it against nil.
+    enforced_by:
+      - test: internal/analyzers/laxcoerce.TestLaxCoerce
+  - id: nil-fold-sinks
+    rule: A coercer's result stored into a field named Revoked*, Revoke*, Disabled*, Deleted* or Locked*, or into a pointer field named Expires*, Expiry* or Expired*, is reported, and so is the switch of a coercer whose own name starts with one of those words.
+    enforced_by:
+      - test: internal/analyzers/laxcoerce.TestLaxCoerce
+  - id: test-files-are-skipped
+    rule: Neither arm reports in a _test.go file.
+    enforced_by:
+      - test: internal/analyzers/laxcoerce.TestLaxCoerce
+decisions:
+  - id: an-error-result-is-the-channel
+    date: 2026-11-29
+    status: accepted
+    decision: The assertion arm reports only in functions that have an error result.
+    rejected:
+      - option: Report every not-ok branch that returns zero values.
+        why: A function with no error result has no channel to surface the wrong type; the bug is the nil error that says fine when it is not.
+    upholds: [only-any-maps-and-error-functions]
+  - id: discard-arm-takes-parameters-only
+    date: 2026-11-29
+    status: accepted
+    decision: The discard arm judges only the checked function's own parameters, as negdur does.
+    rejected:
+      - option: Also judge fields, map values and outer parameters a closure captures.
+        why: Those are receiver or caller state rather than the caller-supplied payload the typed delete hooks coerced to an empty id.
+    upholds: [discarded-ok-on-an-any-parameter]
+  - id: value-typed-expiry-fails-closed
+    date: 2026-11-29
+    status: accepted
+    decision: A value-typed ExpiresAt is not a nil-fold sink.
+    rejected:
+      - option: Treat every Expires* field as fail-open.
+        why: A value-typed expiry holds year 1 for the folded zero, which a plain now.After(exp) check reads as long expired, as battery/auth's Session.ExpiresAt does.
+    upholds: [nil-fold-sinks]

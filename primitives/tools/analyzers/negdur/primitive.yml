@@ -1,0 +1,42 @@
+primitive: tools.analyzers.negdur
+summary: The negdur analyzer, which reports a caller-supplied time.Duration whose zero test folds a negative value onto the default or no-expiry arm, so -1s became a one-week session and a negative TTL an immortal cache entry or token.
+code:
+  - internal/analyzers/negdur/
+invariants:
+  - id: substitution
+    rule: if d <= 0, d < 1 or the reversed spelling, whose body assigns d a positive duration constant or a default, fallback, standard or normal named value or call that is not a sentinel name (disabled, off, never, forever, unlimited), is reported at the if.
+    enforced_by:
+      - test: internal/analyzers/negdur.TestNegDur
+  - id: decision-with-a-zero-default
+    rule: d > 0, d >= 1 or d != 0 as the value of an expiry, ttl, deadline, timeout or lifetime named key is reported, with the zero-default message when the function also gives d == 0 or d <= 0 an extending default.
+    enforced_by:
+      - test: internal/analyzers/negdur.TestNegDur
+  - id: bare-decision
+    rule: An if on d > 0 or d != 0 whose body assigns an expir- or deadline-named target, or calls After or Add with d, is reported; a timeout-named field set only when positive is not.
+    enforced_by:
+      - test: internal/analyzers/negdur.TestNegDur
+  - id: a-negative-rejection-silences
+    rule: Every shape is quiet when the function compares d with d < 0, d <= -k, d >= 0 or the reversed spelling anywhere, clamps it with max(d, 0), or hands the same value to a package-local function whose body rejects or clamps that same parameter field.
+    enforced_by:
+      - test: internal/analyzers/negdur.TestNegDur
+  - id: caller-supplied-only
+    rule: Only a parameter, a duration field reached from one through types not named config, options, opts, settings or prefs, or a local bound to either is judged; the receiver, constants, package state and time.Since or time.Until results are not, nor _test.go files.
+    enforced_by:
+      - test: internal/analyzers/negdur.TestNegDur
+decisions:
+  - id: configuration-is-not-caller-data
+    date: 2026-11-29
+    status: accepted
+    decision: Receiver fields and fields of configuration-named types are left alone.
+    rejected:
+      - option: Judge every duration, developer configuration included.
+        why: A developer writing a negative timeout is a footgun, not an inversion an attacker can reach, so host-authored configuration has a different threat model from request data (the adversarial-tests skill).
+    upholds: [caller-supplied-only]
+  - id: a-bare-zero-default-is-quiet
+    date: 2026-11-29
+    status: accepted
+    decision: A d == 0 substitution with no no-expiry decision in the function, and a d <= 0 arm that returns an error, are not reported.
+    rejected:
+      - option: Report every zero test that defaults.
+        why: The negative then keeps its sign on the way to the downstream API (battery/cache redis.go Set leaves the semantics to the client), and refusal is the EntitySessionStore fix posture.
+    upholds: [substitution]
