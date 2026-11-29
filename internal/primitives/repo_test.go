@@ -342,12 +342,18 @@ var ownedPackages = []string{
 	"internal/telemetry/telemetrygen",
 	"internal/telemetry/telemetrytest",
 	"internal/testapps/desktop-notes",
+	"internal/testapps/ecommerce",
+	"internal/testapps/ecommerce/app",
+	"internal/testapps/ecommerce/app/entities",
+	"internal/testapps/ecommerce/app/entities/client",
 	"internal/testapps/hn",
 	"internal/testapps/hn/hnheader",
 	"internal/testapps/layoutlab",
 	"internal/testapps/processmodule-demo",
 	"internal/testapps/processmodule-demo/host",
 	"internal/testapps/processmodule-demo/surface",
+	"internal/testapps/webmcp-remote-assist",
+	"internal/testapps/webmcp-remote-assist/siteheader",
 }
 
 //gofastr:test-reads primitives/ *.go
