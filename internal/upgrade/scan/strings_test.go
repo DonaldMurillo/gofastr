@@ -101,6 +101,21 @@ func main() {
 	wantHits(t, res, n)
 }
 
+// Only the listed argument position of a sink call is a sink.
+func TestClassesMarkerSinkOtherArgHits(t *testing.T) {
+	src := `package main
+
+import "example.com/kit/registry"
+
+func main() {
+	registry.RegisterStyle("sheet", "ui-button")
+}
+`
+	n := classesNote("ui-button")
+	res := mustRunWithSinks(t, newWorkspace(t, defaultKit, map[string]string{"main.go": src}), n)
+	wantHits(t, res, n, hitAt(src, `"ui-button"`, "main.go", "class ui-button"))
+}
+
 func TestClassesMarkerSinkFieldSilent(t *testing.T) {
 	src := `package main
 
@@ -357,9 +372,10 @@ func TestAttrsInsideMarkup(t *testing.T) {
 		"\n" +
 		"func main() {\n" +
 		"\t_ = `<input data-cui-signal=\"\" data-x-fui-signal=\"\">`\n" +
+		"\t_ = `<input x-data-cui-signal=\"\" data-cui-signals=\"\">`\n" +
 		"}\n"
-	// The attribute inside markup matches; the one whose name merely
-	// contains the string does not (no left boundary).
+	// The attribute inside markup matches; a longer name holding it on
+	// either side does not.
 	n := attrsNote("data-cui-signal")
 	res := mustRun(t, newWorkspace(t, defaultKit, map[string]string{"main.go": src}), n)
 	wantHits(t, res, n, hitAt(src, "`<input", "main.go", "attr data-cui-signal"))
@@ -385,11 +401,12 @@ func TestPropertiesVarRead(t *testing.T) {
 func main() {
 	_ = "color: var(--color-muted)"
 	_ = "color: var(--color-muted-2)"
+	_ = "color: var(x--color-muted)"
 }
 `
 	n := &upgrade.Note{Find: upgrade.Find{Strings: upgrade.StringMatch{Properties: []string{"--color-muted"}}}}
 	res := mustRun(t, newWorkspace(t, defaultKit, map[string]string{"main.go": src}), n)
-	// --color-muted-2 is a different property: the token boundary holds.
+	// --color-muted-2 and x--color-muted are other names: both boundaries hold.
 	wantHits(t, res, n, hitAt(src, `"color: var(--color-muted)"`, "main.go", "property --color-muted"))
 }
 

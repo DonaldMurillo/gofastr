@@ -17,13 +17,9 @@ import (
 	"golang.org/x/tools/go/packages"
 )
 
-// Run loads the app at root once and runs every note's Find. sinks are
-// the registry's marker sinks: the places a kept `ui-*` component name
-// is an identifier rather than a class (pass Registry.MarkerSinks).
-//
-// The error is for a scan that could not start at all (no go.mod at or
-// above root, go tool missing); a partial load is not an error, it is
-// TypeChecked=false with the compile-error fallback applied.
+// Run loads the app at root and runs every note's Find, with sinks the
+// registry's MarkerSinks. It errors only when the scan cannot start; a
+// package that does not type-check leaves TypeChecked false.
 func Run(root string, notes []*upgrade.Note, sinks upgrade.MarkerSinks) (*Result, error) {
 	abs, err := filepath.Abs(root)
 	if err != nil {
@@ -62,11 +58,6 @@ func Run(root string, notes []*upgrade.Note, sinks upgrade.MarkerSinks) (*Result
 	if err != nil {
 		return nil, fmt.Errorf("scan: load %s: %w", abs, err)
 	}
-	// Load all Go before matching Go: the main module, every
-	// nested module below root, then one load per build configuration
-	// the collected files owe. All of it flows through the same
-	// collect+index pass, so the cross-package matchers — sink
-	// suppression, the variable follow — judge with the whole picture.
 	e.moduleDirs = []string{moduleRoot}
 	loads := []loadOutcome{{pkgs: pkgs, dir: moduleRoot, pattern: scanPattern(abs, moduleRoot)}}
 	loads = e.loadNestedModules(loads)
@@ -87,14 +78,10 @@ func Run(root string, notes []*upgrade.Note, sinks upgrade.MarkerSinks) (*Result
 	return e.result(), nil
 }
 
-// engine holds one scan's state: the rooted file handles, the note
-// indexes each matcher consults, and the accumulating result.
 type engine struct {
-	root string // absolute
-	// moduleRoot is the go command's working directory for the main
-	// load; moduleDirs holds it plus every nested module directory
-	// found below root, for the go.mod matcher.
+	root       string // absolute
 	moduleRoot string
+	// moduleDirs is moduleRoot then every nested module directory.
 	moduleDirs []string
 	appRoot    *os.Root
 	appFS      fs.FS
@@ -102,26 +89,26 @@ type engine struct {
 	sinks      upgrade.MarkerSinks
 
 	hits          map[*upgrade.Note][]Hit
-	pendingErrs   []Hit                   // compile errors no symbol or import named
-	goHitLines    map[lineKey]bool        // lines holding a typed Go hit
-	shapeSites    map[lineKey][]shapeSite // shapes symbols resolved to a shape their regex refused
+	pendingErrs   []Hit
+	goHitLines    map[lineKey]bool
+	shapeSites    map[lineKey][]shapeSite
 	broken        map[string]bool
-	pkgNames      map[string]string           // import path → declared package name
-	typesByLoad   []map[string]*types.Package // per load: import path → type-checked package, whole graph
-	loadOf        map[*packages.Package]int   // package → its load's index in typesByLoad
-	relCache      map[string]string           // absolute file → root-relative rel ("" = outside root)
+	pkgNames      map[string]string
+	typesByLoad   []map[string]*types.Package
+	loadOf        map[*packages.Package]int
+	relCache      map[string]string
 	declTypeCache map[*types.Package]map[types.Object]*types.TypeName
-	indexed       []indexedPkg              // scanned package variants, in load order
-	objUses       map[types.Object][]objRef // engine-wide: every scanned package's Info.Uses
-	objDefs       map[types.Object]objRef   // engine-wide: each object's defining ident
-	unscanned     []string                  // files no load reached, root-relative
-	report        map[string]bool           // during a configuration load's match: the only files it may report
-	propRes       map[string]*regexp.Regexp // property name → bounded regexp
-	ifaceCache    map[ifaceKey]*ifaceWant   // uses symbol, per load → resolved interface (nil: not one)
+	indexed       []indexedPkg
+	objUses       map[types.Object][]objRef
+	objDefs       map[types.Object]objRef
+	unscanned     []string
+	report        map[string]bool
+	propRes       map[string]*regexp.Regexp
+	ifaceCache    map[ifaceKey]*ifaceWant
 
-	symIndex     map[upgrade.Symbol][]*upgrade.Note // uses
-	shapeIndex   map[upgrade.Symbol][]shapeWant     // shapes
-	fieldWantIdx map[upgrade.Symbol][]fieldWant     // fields
+	symIndex     map[upgrade.Symbol][]*upgrade.Note
+	shapeIndex   map[upgrade.Symbol][]shapeWant
+	fieldWantIdx map[upgrade.Symbol][]fieldWant
 	importExact  map[string][]*upgrade.Note
 	importSub    []importWant
 	strNotes     []*upgrade.Note
@@ -142,7 +129,7 @@ type shapeWant struct {
 }
 
 type importWant struct {
-	prefix string // entry minus "/..."
+	prefix string
 	n      *upgrade.Note
 }
 
@@ -151,8 +138,6 @@ type textWant struct {
 	tm upgrade.TextMatch
 }
 
-// buildIndexes slices the notes once so every matcher looks its finds up
-// by key instead of walking the note list per candidate.
 func (e *engine) buildIndexes() {
 	e.symIndex = map[upgrade.Symbol][]*upgrade.Note{}
 	e.shapeIndex = map[upgrade.Symbol][]shapeWant{}
@@ -194,10 +179,6 @@ func (e *engine) buildIndexes() {
 	}
 }
 
-// collectPkgNames remembers each loaded package's declared name so the
-// compile-error fallback reads "pkgname.Symbol" messages the way go/types
-// writes them. The last import-path element stands in for a package the
-// load could not name.
 func (e *engine) collectPkgNames(pkgs []*packages.Package) {
 	for _, p := range pkgs {
 		if p.Name != "" {
@@ -209,11 +190,6 @@ func (e *engine) collectPkgNames(pkgs []*packages.Package) {
 			}
 		}
 	}
-	// Every type-checked package in this load's graph, by path, for
-	// resolving a symbol's declaring type. Each call is one load, and
-	// loads never share a types universe: a type from one never
-	// implements an interface from another. A test variant
-	// ("pkg [pkg.test]") never replaces the plain package.
 	load := len(e.typesByLoad)
 	byPath := map[string]*types.Package{}
 	e.typesByLoad = append(e.typesByLoad, byPath)
@@ -228,16 +204,10 @@ func (e *engine) collectPkgNames(pkgs []*packages.Package) {
 	})
 }
 
-// indexPackage records one package variant's syntax state engine-wide:
-// every identifier use (for the one-level variable follow) and every
-// defining ident (for decl follows), each with the package context it
-// was seen in. report limits where the package's hits may land (nil:
-// every file) — a configuration load reports only the files that owed
-// it, indexing the whole package so follows still see it all.
 func (e *engine) indexPackage(p *packages.Package, report map[string]bool) {
 	ip := indexedPkg{p: p, broken: len(p.TypeErrors) > 0 || len(p.Errors) > 0, report: report}
 	if ip.broken && (report == nil || e.errorInReport(p, report)) {
-		e.broken[pkgPathKey(p.PkgPath)] = true
+		e.broken[p.PkgPath] = true
 	}
 	if p.TypesInfo == nil {
 		return
@@ -254,10 +224,6 @@ func (e *engine) indexPackage(p *packages.Package, report map[string]bool) {
 	e.indexed = append(e.indexed, ip)
 }
 
-// errorInReport reports whether a configuration load's package failed
-// in a file that load owns: a windows build that breaks only in a file
-// the host load already type-checked says nothing new about the app. An
-// error with no position counts, since no file can disown it.
 func (e *engine) errorInReport(p *packages.Package, report map[string]bool) bool {
 	for _, te := range p.TypeErrors {
 		if report[p.Fset.Position(te.Pos).Filename] {
@@ -288,12 +254,6 @@ func (e *engine) errorInReport(p *packages.Package, report map[string]bool) bool
 	return false
 }
 
-// matchPackage runs every Go matcher over one indexed package variant:
-// the typed matchers when its type info survived, the compile-error
-// fallback when it did not. A half-broken package gets both — whatever
-// still resolves is a real use. A configuration load narrows relToRoot
-// to the files that owed it for the duration, so a file an earlier
-// load already scanned cannot be reported twice.
 func (e *engine) matchPackage(ip indexedPkg) {
 	p := ip.p
 	prev := e.report
@@ -321,25 +281,16 @@ func (e *engine) matchPackage(ip indexedPkg) {
 	}
 }
 
-// pkgCtx is one package's shared syntax state: its type info and the
-// parent map built from its files. A follow that starts at one file's
-// expression can read a use in another package through the use's own
-// context.
 type pkgCtx struct {
 	info    *types.Info
 	parents map[ast.Node]ast.Node
 }
 
-// objRef is one identifier occurrence: the ident and the package
-// context it was seen in.
 type objRef struct {
 	id  *ast.Ident
 	ctx *pkgCtx
 }
 
-// indexedPkg pairs a scanned package variant with its context,
-// whether it compiled, and the files its hits may be reported from
-// (nil: every file).
 type indexedPkg struct {
 	p      *packages.Package
 	ctx    *pkgCtx
@@ -347,9 +298,6 @@ type indexedPkg struct {
 	report map[string]bool
 }
 
-// scansPackage reports whether any compiled file of the package sits
-// under the scan root. Test-main variants generated in the build cache
-// fail this check, as do dependencies.
 func (e *engine) scansPackage(p *packages.Package) bool {
 	for _, f := range compiledSources(p) {
 		if _, ok := e.relToRoot(f); ok {
@@ -359,14 +307,6 @@ func (e *engine) scansPackage(p *packages.Package) bool {
 	return false
 }
 
-// compiledSources names the source file behind each of p's compiled
-// files, index for index with CompiledGoFiles (and Syntax). For a file
-// that imports "C" the go command compiles cgo's rewrite of it, which
-// sits in the build cache: CompiledGoFiles names that copy, so a match
-// keyed on it lands outside the root and is dropped. The copy's //line
-// directives carry the app's own file name, which the package clause's
-// adjusted position reads back. Files cgo generates from nothing
-// (_cgo_gotypes.go) keep their cache name and stay outside the root.
 func compiledSources(p *packages.Package) []string {
 	out := make([]string, len(p.CompiledGoFiles))
 	own := make(map[string]bool, len(p.GoFiles))
@@ -375,9 +315,6 @@ func compiledSources(p *packages.Package) []string {
 	}
 	for i, f := range p.CompiledGoFiles {
 		out[i] = f
-		// Only cgo's cache copy is renamed: an app file compiled as is
-		// keeps its own name, whatever its //line directives say (goyacc
-		// output points them at the .y grammar, inside the root or not).
 		if own[f] {
 			continue
 		}
@@ -392,20 +329,6 @@ func compiledSources(p *packages.Package) []string {
 	return out
 }
 
-// pkgPathKey strips the test-variant suffix go/packages appends
-// ("pkg [pkg.test]") so Broken lists each package once.
-func pkgPathKey(pkgPath string) string {
-	if i := strings.Index(pkgPath, " ["); i >= 0 {
-		return pkgPath[:i]
-	}
-	return pkgPath
-}
-
-// relToRoot maps an absolute path to its root-relative slash path; ok is
-// false outside root — and, while a configuration load's package is
-// being matched, for every file that load does not own (see
-// matchPackage). Results are cached: the typed matchers ask per
-// identifier use, so the report gate sits ahead of the cache.
 func (e *engine) relToRoot(file string) (string, bool) {
 	if e.report != nil && !e.report[file] {
 		return "", false
@@ -421,9 +344,6 @@ func (e *engine) relToRoot(file string) (string, bool) {
 	return rel, ok
 }
 
-// fileRel maps a Go file the go tool reported to its root-relative path.
-// Directory names the CSS/text walk skips (build, dist, vendor, …) do
-// not filter Go: the go tool already decided what loads.
 func (e *engine) fileRel(file string) (string, bool) {
 	rel, err := filepath.Rel(e.root, file)
 	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(os.PathSeparator)) {
@@ -432,9 +352,6 @@ func (e *engine) fileRel(file string) (string, bool) {
 	return filepath.ToSlash(rel), true
 }
 
-// skipDir names the directories the non-Go file walk (CSS, text) skips:
-// vendored and generated trees, build output, and the hidden and "_"
-// directories Go's own tooling ignores.
 func skipDir(name string) bool {
 	switch name {
 	case "vendor", "node_modules", "dist", "bin", "build", "tmp", "testdata":
@@ -443,8 +360,6 @@ func skipDir(name string) bool {
 	return strings.HasPrefix(name, ".") || strings.HasPrefix(name, "_")
 }
 
-// walkApp visits every file under root outside the skipped directories,
-// in lexical order, handing each a reader confined to the app root.
 func (e *engine) walkApp(visit func(rel string, read func() ([]byte, bool))) {
 	e.walkAppSkip(visit, skipDir)
 }
@@ -473,8 +388,6 @@ func (e *engine) walkAppSkip(visit func(rel string, read func() ([]byte, bool)),
 	})
 }
 
-// fileMatchers runs the non-Go matchers that walk the app's files: CSS
-// through the tokenizer and the last-resort text regexes.
 func (e *engine) fileMatchers() {
 	if len(e.cssNotes) > 0 || len(e.textWants) > 0 {
 		e.walkApp(func(rel string, read func() ([]byte, bool)) {
@@ -498,35 +411,23 @@ type lineKey struct {
 	line int
 }
 
-// shapeSite is a use of a shapes symbol whose resolved type did not
-// match the note's regex, kept for the compile-error fallback: the
-// column is the identifier's, so a hit minted from the site lands where
-// the typed walk would have put it.
 type shapeSite struct {
 	n   *upgrade.Note
 	sym upgrade.Symbol
 	col int
 }
 
-// addGo records a Go-API hit (uses, shapes, imports, fields) and
-// remembers its line, which explains a compile error reported there.
 func (e *engine) addGo(n *upgrade.Note, h Hit) {
 	e.add(n, h)
 	e.goHitLines[lineKey{h.File, h.Line}] = true
 }
 
-// noteUnscanned records a file no load could compile, with its reason.
 func (e *engine) noteUnscanned(rel, reason string) {
 	e.unscanned = append(e.unscanned, rel+" ("+reason+")")
 }
 
-// result sorts and dedupes every hit list: sorted by File, Line, Col,
-// Why, identical (File, Line, Col, Why) entries merged — which is also
-// what makes the output independent of map iteration order.
 func (e *engine) result() *Result {
 	res := &Result{Hits: map[*upgrade.Note][]Hit{}, TypeChecked: len(e.broken) == 0}
-	// Pending errors first: explaining one by a shape site mints a hit,
-	// which the hit lists below must include.
 	var unexplained []Hit
 	for _, h := range e.pendingErrs {
 		if !e.explainedByLine(h) && !e.explainedByShapeSite(h) {
@@ -567,9 +468,6 @@ func sortHits(hs []Hit) {
 	})
 }
 
-// dedupeHits keeps one hit per position and match: two compile errors for
-// one missing import (the type checker's and the go command's) are one
-// hit, carrying the first error in sort order.
 func dedupeHits(sorted []Hit) []Hit {
 	out := sorted[:0]
 	for i, h := range sorted {

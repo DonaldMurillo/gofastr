@@ -1,0 +1,49 @@
+primitive: upgrade.scan.strings
+summary: The strings matcher - reads every constant string value in the app's Go code and reports classes, attributes, custom properties and regex matches, skipping values that only reach marker sinks and test prose.
+code:
+  - internal/upgrade/scan/strings.go
+  - internal/upgrade/scan/strings_test.go
+  - internal/upgrade/scan/attr_case_test.go
+invariants:
+  - id: maximal-constant-values
+    rule: Only a maximal constant string expression is matched, so a concatenation folded by the type checker is one value reported once at its start, never its operands.
+    enforced_by:
+      - test: internal/upgrade/scan.TestClassesConcatFoldedOnce
+  - id: test-prose-is-not-markup
+    rule: An argument of testing's Log, Logf, Error, Errorf, Fatal, Fatalf, Skip or Skipf, and the name argument of Run, is never matched; every other testing method's arguments, Setenv's included, are.
+    enforced_by:
+      - test: internal/upgrade/scan.TestTestingMessageSilent
+      - test: internal/upgrade/scan.TestClassesSetenvValueHits
+  - id: marker-sinks-are-not-classes
+    rule: A class value is skipped when it sits in a marker sink - the listed argument position of a sink call, a sink field's value, a map value under an attr_keys key, a qualified constant judged at its selector - or initialises a variable or constant whose every use, in any scanned package, is one; a value with no use anywhere is reported.
+    enforced_by:
+      - test: internal/upgrade/scan.TestClassesMarkerSinkCallSilent
+      - test: internal/upgrade/scan.TestClassesMarkerSinkOtherArgHits
+      - test: internal/upgrade/scan.TestClassesMarkerSinkFieldSilent
+      - test: internal/upgrade/scan.TestClassesAttrKeySinkSilent
+      - test: internal/upgrade/scan.TestClassesConstAllSinkUsesSilent
+      - test: internal/upgrade/scan.TestClassesConstSinkInOtherFile
+      - test: internal/upgrade/scan.TestClassesConstSinkOtherPkgSilent
+      - test: internal/upgrade/scan.TestClassesConstMixedUseOtherPkg
+      - test: internal/upgrade/scan.TestScanCgoFileHit
+  - id: classes-as-the-browser-reads-them
+    rule: In a value holding a start tag only the class attribute's tokens count, read by internal/retired's markup tokenizer the way a browser builds them; in any other value whitespace-separated tokens count, BEM forms included, and a value holding "{" also counts ".name" selectors with an identifier boundary after them.
+    enforced_by:
+      - test: internal/upgrade/scan.TestClassesMarkupClassAttrOnly
+      - test: internal/upgrade/scan.TestClassesSpacedClassAttr
+      - test: internal/upgrade/scan.TestClassesUppercaseClassAttr
+      - test: internal/upgrade/scan.TestClassesUnquotedClassAttr
+      - test: internal/upgrade/scan.TestClassesReferenceInClassAttr
+      - test: internal/upgrade/scan.TestClassesInCSSStringHit
+      - test: internal/upgrade/scan.TestClassesCSSStringLongerSilent
+  - id: attrs-with-boundaries
+    rule: An attribute name matches a map-literal key equal to it, ASCII case folded, or a mention in a value with a start, whitespace or quote before it and an end, whitespace, quote, "=", ">" or "/" after it; a name ending in "-" is a prefix.
+    enforced_by:
+      - test: internal/upgrade/scan.TestAttrsMapKey
+      - test: internal/upgrade/scan.TestAttrsPrefixForm
+      - test: internal/upgrade/scan.TestAttrsInsideMarkup
+      - test: internal/upgrade/scan.TestStringAttrsFoldASCII
+  - id: properties-with-boundaries
+    rule: A custom property matches only where neither side continues it with a letter, digit, "_" or "-".
+    enforced_by:
+      - test: internal/upgrade/scan.TestPropertiesVarRead
