@@ -191,7 +191,8 @@ few lines, and link the PR or the docs page for the rest.
   and answer `500` when the failure happens before response headers are
   written**, instead of silently returning and letting `net/http` emit an
   implicit empty `200 OK`. Post-header write errors are logged without
-  sending a duplicate header or error body.
+  sending a duplicate header or error body
+  ([#965](https://github.com/DonaldMurillo/gofastr/pull/965)).
 - **BREAKING:** Kiln `effect.Resolve` (`respond_json`) and `effect.Response.WriteTo`
   reject informational 1xx HTTP status codes (`100`–`199`), accepting only
   final `200`–`999` statuses (and `0` defaulting to `200` in `WriteTo`).
