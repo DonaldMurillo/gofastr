@@ -154,7 +154,7 @@ func checkFunc(pass *analysis.Pass, fn *ast.FuncDecl) {
 			if !ok || !capabilityName(key.Name) {
 				return true
 			}
-			if _, isField := pass.TypesInfo.ObjectOf(key).(*types.Var); !isField {
+			if v, ok := pass.TypesInfo.ObjectOf(key).(*types.Var); !ok || !v.IsField() {
 				return true // a map key or other non-field spelling
 			}
 			if minted(pass, st.Value, bound, bigRand, 0) {
