@@ -9,7 +9,6 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/appspec"
 	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/project"
-	"github.com/DonaldMurillo/gofastr/core-ui/app"
 )
 
 func appSpecHasEntityAccess(bp appspec.AppSpec) bool {
@@ -38,7 +37,7 @@ var appSpecMarketingLinkTable = []appSpecMarketingLink{
 func appSpecRegisteredMarketingLinks(bp appspec.AppSpec) []appSpecMarketingLink {
 	registered := make(map[string]bool, len(bp.Screens))
 	for _, s := range bp.Screens {
-		registered[app.CanonicalRoutePattern(s.Route)] = true
+		registered[s.Route] = true
 	}
 	var out []appSpecMarketingLink
 	for _, l := range appSpecMarketingLinkTable {
