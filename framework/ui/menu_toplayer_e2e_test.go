@@ -247,12 +247,16 @@ func TestDropdownRenderedOpenIsRaisedOnArrival(t *testing.T) {
 }
 
 // A panel the browser refuses to raise (showPopover throws) drops the
-// popover attribute and stays drawn in its flow, placed as without
-// anchor positioning, instead of being hidden by the browser's rule for a
-// [popover] out of the top layer.
+// popover attribute and falls back to the measured placement: the
+// dropdown's clipping box makes that the float out of it.
 func TestPopupPanelTheBrowserWillNotRaiseStillDraws(t *testing.T) {
 	ctx := popupPage(t, true)
 	const panel = `#dd > .fui-dropmenu__panel`
+	var anchored string
+	evalJS(t, ctx, `getComputedStyle(document.querySelector('`+panel+`')).positionAnchor`, &anchored)
+	if anchored != "--hui-disclosure" {
+		t.Fatalf("the panel's position-anchor is %q; the test needs one the module lifts", anchored)
+	}
 	evalJS(t, ctx, `HTMLElement.prototype.showPopover = function () { throw new DOMException('refused', 'InvalidStateError'); }`, nil)
 	evalJS(t, ctx, `document.querySelector('#dd > summary').click()`, nil)
 	if !pollJS(ctx, `document.getElementById('dd').open`) {
@@ -260,8 +264,8 @@ func TestPopupPanelTheBrowserWillNotRaiseStillDraws(t *testing.T) {
 	}
 	settle()
 	var shown string
-	evalJS(t, ctx, `(() => { const p = document.querySelector('`+panel+`'); return p.hasAttribute('popover') ? 'kept the popover attribute' : getComputedStyle(p).display === 'none' ? 'not drawn' : 'drawn'; })()`, &shown)
+	evalJS(t, ctx, `(() => { const p = document.querySelector('`+panel+`'); return p.hasAttribute('popover') ? 'kept the popover attribute' : getComputedStyle(p).display === 'none' ? 'not drawn' : p.style.position !== 'fixed' ? 'not floated out of its clipping box' : 'drawn'; })()`, &shown)
 	if shown != "drawn" {
-		t.Fatalf("a panel whose showPopover threw is %s, want it drawn in place", shown)
+		t.Fatalf("a panel whose showPopover threw is %s, want it drawn and floated as without the top layer", shown)
 	}
 }
