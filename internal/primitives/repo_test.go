@@ -357,6 +357,7 @@ var ownedPackages = []string{
 	"internal/analyzers/statusrange",
 	"internal/analyzers/suite",
 	"internal/analyzers/testgap",
+	"internal/analyzers/textbind",
 	"internal/analyzers/tightenshared",
 	"internal/analyzers/timestampid",
 	"internal/analyzers/unboundedbody",
