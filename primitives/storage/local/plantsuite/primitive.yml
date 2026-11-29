@@ -1,0 +1,12 @@
+primitive: storage.local.plantsuite
+summary: The shared swap-window security suite both LocalStorage implementations run, battery/storage's and core/upload's, each through its own constructor, afterResolve seam and failure wording, in internal/localstoragetest.
+code:
+  - internal/localstoragetest/
+on_change:
+  - The suite runs inside the packages that import it; a scenario added here fails in both, and a change to one implementation's resolver is proven by that package's TestLocalStorageRefusesMidResolvePlant.
+invariants:
+  - id: plant-after-resolution-is-refused
+    rule: Get, GetRange and Exists never reach a file outside the root through a leaf symlink planted after the key resolved, and Delete and Save never unlink or write outside it through a parent directory swapped for a symlink after resolution.
+    enforced_by:
+      - test: battery/storage.TestLocalStorageRefusesMidResolvePlant
+      - test: core/upload.TestLocalStorageRefusesMidResolvePlant

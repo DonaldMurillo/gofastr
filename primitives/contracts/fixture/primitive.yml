@@ -1,0 +1,18 @@
+primitive: contracts.fixture
+summary: The filesystem fixtures contract tooling tests build, a source file discovery still reads but Report.Apply cannot write, in internal/contractstest.
+code:
+  - internal/contractstest/
+invariants:
+  - id: obstruct-keeps-the-source-readable
+    rule: ObstructApply leaves the file readable at its path and makes a write through an os.Root on its directory fail, on Unix by moving it out of the root behind a symlink, for every uid root included.
+    enforced_by:
+      - test: internal/contractstest.TestObstructApplyPreservesReadableSource
+decisions:
+  - id: obstruct-without-permission-bits
+    date: 2026-11-29
+    status: accepted
+    decision: ObstructApply blocks the write with a symlink out of the root on Unix and a read-only sharing mode handle on Windows.
+    rejected:
+      - option: Clear the file's write bits.
+        why: Root and a Windows administrator write through them, so the fixture would pass or fail by who runs the tests.
+    upholds: [obstruct-keeps-the-source-readable]
