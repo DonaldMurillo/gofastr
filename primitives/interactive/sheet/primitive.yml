@@ -7,7 +7,7 @@ docs:
   - framework/docs/content/layouts.md
 invariants:
   - id: sheet-closes-on-a-followed-link
-    rule: A PhoneSheet closes when a link inside it is followed, but not for a link carrying data-cui-open, whose widget (a NotificationBell's popover) opens over the sheet.
+    rule: A PhoneSheet closes when a link inside it is followed, and stays open for a link carrying data-cui-open (a NotificationBell's trigger).
     enforced_by:
       - test: core-ui/interactive.TestPhoneSheetOpensAndCloses
       - test: core-ui/interactive.TestPhoneSheetStaysOpenForAWidgetLink

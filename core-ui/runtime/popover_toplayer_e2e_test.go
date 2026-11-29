@@ -263,7 +263,8 @@ func sheetAnchorServer(t *testing.T) *httptest.Server {
 	mux.HandleFunc("/__gofastr/widgets", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		fmt.Fprint(w, `[{"cfg":{"name":"notes","hidden":true,"closeOnEscape":true,"closeOnClickOutside":true,"stylePath":"/style/notes.css"},"hidden":true},
-			{"cfg":{"name":"dlg","hidden":true,"backdrop":true,"closeOnEscape":true,"chromePath":"/chrome/dlg"},"hidden":true}]`)
+			{"cfg":{"name":"dlg","hidden":true,"backdrop":true,"closeOnEscape":true,"chromePath":"/chrome/dlg"},"hidden":true},
+			{"cfg":{"name":"sheetdlg","hidden":true,"backdrop":true,"closeOnEscape":true},"hidden":true}]`)
 	})
 	mux.HandleFunc("/style/notes.css", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/css")
@@ -278,7 +279,8 @@ func sheetAnchorServer(t *testing.T) *httptest.Server {
 </head><body>
   <header>
     <button id="bell-out" type="button" data-cui-open="notes" data-cui-popover-anchor="bottom">Out</button>
-    <div id="sheet" popover style="inset: 0 0 auto auto; margin: 0; width: 200px; height: 80px"><button id="bell-in" type="button" data-cui-open="notes" data-cui-popover-anchor="bottom">In</button></div>
+    <div id="sheet" popover style="inset: 0 0 auto auto; margin: 0; width: 200px; height: 80px"><button id="bell-in" type="button" data-cui-open="notes" data-cui-popover-anchor="bottom">In</button>
+      <dialog class="cui-widget" data-cui-widget="sheetdlg" aria-label="Sheet settings" hidden><button id="bell-sheetdlg" type="button" data-cui-open="notes" data-cui-popover-anchor="bottom">Bell</button></dialog></div>
   </header>
   <main><button id="bell-main" type="button" data-cui-open="notes" data-cui-popover-anchor="bottom">Main</button></main>
   <div class="cui-widget" data-cui-widget="notes" role="dialog" aria-label="Notifications" hidden><p id="note-body">a note</p></div>
@@ -349,5 +351,33 @@ func TestNavigationAwayFromTheTriggerClosesThePopover(t *testing.T) {
 	}
 	if err := chromedp.Run(ctx, until(`!`+notesRoot+` || `+notesRoot+`.hasAttribute('hidden')`)); err != nil {
 		t.Fatal("the popover stayed open after a navigation took its trigger off the page")
+	}
+}
+
+// A widget dialog open inside the sheet keeps a popover opened from it:
+// the widget runtime mounts the popover inside the modal dialog, the only
+// live part of the page, and the move into the sheet must not take it out
+// to where the dialog makes it inert.
+func TestPopoverInADialogInsideASheetStaysLive(t *testing.T) {
+	srv := sheetAnchorServer(t)
+	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
+	var inDialog bool
+	var hit string
+	if err := chromedp.Run(ctx,
+		chromedp.Navigate(srv.URL+"/"),
+		chromedp.WaitVisible(`#ready`, chromedp.ByID),
+		until(runtimeReady),
+		chromedp.Evaluate(`document.getElementById('sheet').showPopover()`, nil),
+		chromedp.Evaluate(`window.__gofastr.openWidget('sheetdlg')`, nil),
+		until(`!!document.querySelector('dialog[data-cui-widget="sheetdlg"]').open`),
+		chromedp.Click(`#bell-sheetdlg`, chromedp.ByID),
+		until(notesRaised),
+		chromedp.Evaluate(`document.querySelector('dialog[data-cui-widget="sheetdlg"]').contains(`+notesRoot+`)`, &inDialog),
+		chromedp.Evaluate(onTop, &hit),
+	); err != nil {
+		t.Fatalf("chromedp: %v", err)
+	}
+	if !inDialog || hit != "on top" {
+		t.Fatalf("the popover opened from a dialog in the sheet is inside the dialog=%v and %s; want it in the dialog and live", inDialog, hit)
 	}
 }
