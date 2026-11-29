@@ -77,6 +77,10 @@ func (mc *MemoryCache) cleanupLoop() {
 func (mc *MemoryCache) evictExpired() {
 	mc.mu.Lock()
 	defer mc.mu.Unlock()
+	mc.evictExpiredLocked()
+}
+
+func (mc *MemoryCache) evictExpiredLocked() {
 	now := time.Now()
 	for k, v := range mc.items {
 		if v.hasExpiry && now.After(v.expiresAt) {
@@ -192,16 +196,15 @@ func (mc *MemoryCache) Set(_ context.Context, key string, value any, ttl time.Du
 			}
 			mc.items[k] = entry
 		} else {
+			if len(mc.items) >= mc.cfg.maxEntries {
+				mc.evictExpiredLocked()
+				if len(mc.items) >= mc.cfg.maxEntries {
+					oldest := mc.lruList.Back().Value.(string)
+					mc.removeLocked(oldest, mc.items[oldest])
+				}
+			}
 			entry.lru = mc.lruList.PushFront(k)
 			mc.items[k] = entry
-			for len(mc.items) > mc.cfg.maxEntries {
-				oldest := mc.lruList.Back()
-				if oldest == nil {
-					break
-				}
-				ok := oldest.Value.(string)
-				mc.removeLocked(ok, mc.items[ok])
-			}
 		}
 	} else {
 		mc.items[k] = entry
