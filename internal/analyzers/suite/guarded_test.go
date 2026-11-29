@@ -22,14 +22,8 @@ func TestRepoAnalyzersAreGuarded(t *testing.T) {
 		}
 		for _, elt := range vs.Values[0].(*ast.CompositeLit).Elts {
 			checked++
-			call, ok := elt.(*ast.CallExpr)
-			fn, isSel := ast.Expr(nil), false
-			if ok {
-				fn = call.Fun
-				_, isSel = fn.(*ast.SelectorExpr)
-			}
-			if !ok || !isSel || fn.(*ast.SelectorExpr).Sel.Name != "Guard" || len(call.Args) != 1 {
-				t.Errorf("repoAnalyzers element %s is not allow.Guard(pkg.Analyzer)", types(elt))
+			if !isAllowGuard(elt) {
+				t.Errorf("repoAnalyzers element %s is not allow.Guard(pkg.Analyzer)", exprName(elt))
 			}
 		}
 		return false
@@ -39,7 +33,23 @@ func TestRepoAnalyzersAreGuarded(t *testing.T) {
 	}
 }
 
-func types(e ast.Expr) string {
+func isAllowGuard(e ast.Expr) bool {
+	call, ok := e.(*ast.CallExpr)
+	if !ok || len(call.Args) != 1 {
+		return false
+	}
+	sel, ok := call.Fun.(*ast.SelectorExpr)
+	if !ok || sel.Sel.Name != "Guard" {
+		return false
+	}
+	recv, ok := sel.X.(*ast.Ident)
+	return ok && recv.Name == "allow"
+}
+
+func exprName(e ast.Expr) string {
+	if call, ok := e.(*ast.CallExpr); ok {
+		return exprName(call.Fun) + "(...)"
+	}
 	if sel, ok := e.(*ast.SelectorExpr); ok {
 		if id, ok := sel.X.(*ast.Ident); ok {
 			return id.Name + "." + sel.Sel.Name
