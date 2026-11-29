@@ -44,6 +44,7 @@ cd app && go test ./...
 Notes on freezing:
 - Credentialed database URLs are replaced with `${DATABASE_URL}` rather than written into `gofastr.yml`.
 - `app.json_case` must be camelCase (or empty) to freeze for generated clients.
+- Map keys cannot contain carriage returns. Freeze reports the key before writing any files.
 - Declarative hooks and entity endpoints graduate as owned Go handler stubs to implement in your generated app.
 
 ## Security boundary
