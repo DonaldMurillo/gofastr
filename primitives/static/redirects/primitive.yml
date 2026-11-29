@@ -22,6 +22,10 @@ invariants:
     rule: A redirect target the anchor allow-list refuses is written as "#".
     enforced_by:
       - test: framework/static.TestRedirectPageRefusesUnsafeScheme
+  - id: redirect-source-is-not-a-static-file
+    rule: If a copied static file has the same output path as an exact redirect's stub directory, the build fails and names the redirect source and static file.
+    enforced_by:
+      - test: framework/static.TestExportRefusesRedirectStaticFileCollision
   - id: no-redirects-no-rules-file
     rule: A build with no exact redirects removes a _redirects file an earlier build left in OutDir.
     enforced_by:

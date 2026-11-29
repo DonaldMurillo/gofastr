@@ -64,7 +64,7 @@ func spelledIn(fsys fs.FS, rel string) bool {
 	return true
 }
 
-func (b *Builder) dumpExtraDirs(res *Result, rendered *fileSet) error {
+func (b *Builder) dumpExtraDirs(res *Result, rendered *fileSet, redirects redirectDirs) error {
 	written := newFileSet()
 	for _, p := range res.Assets {
 		written.add(p)
@@ -103,6 +103,9 @@ func (b *Builder) dumpExtraDirs(res *Result, rendered *fileSet) error {
 			if written.has(urlPath) || rendered.has(rel) || b.staticSourceHas(filepath.FromSlash(rel)) {
 				b.log("kept %s (extra dir %s skipped)", urlPath, mount)
 				return nil
+			}
+			if err := redirects.checkStaticFile(rel); err != nil {
+				return err
 			}
 			data, err := fs.ReadFile(fsys, p)
 			if err != nil {
@@ -163,7 +166,7 @@ func appendHostRules(root *os.Root, rel string, data []byte, log func(string, ..
 	return nil
 }
 
-func copyDir(src, dst string, built *fileSet, res *Result, log func(string, ...any)) error {
+func copyDir(src, dst string, built *fileSet, redirects redirectDirs, res *Result, log func(string, ...any)) error {
 	root, err := os.OpenRoot(dst)
 	if err != nil {
 		return err
@@ -201,6 +204,9 @@ func copyDir(src, dst string, built *fileSet, res *Result, log func(string, ...a
 		}
 		if keepBuilt(filepath.ToSlash(rel), built, log) {
 			return nil
+		}
+		if err := redirects.checkStaticFile(slashRel); err != nil {
+			return err
 		}
 		out := filepath.Join(dst, rel)
 		if err := root.MkdirAll(filepath.Dir(rel), 0o755); err != nil {
@@ -305,7 +311,7 @@ func skipIrregular(fsys fs.FS, rel string, d fs.DirEntry, log func(string, ...an
 	return false
 }
 
-func copyFS(fsys fs.FS, dst string, built *fileSet, res *Result, log func(string, ...any)) error {
+func copyFS(fsys fs.FS, dst string, built *fileSet, redirects redirectDirs, res *Result, log func(string, ...any)) error {
 	root, err := os.OpenRoot(dst)
 	if err != nil {
 		return err
@@ -331,6 +337,9 @@ func copyFS(fsys fs.FS, dst string, built *fileSet, res *Result, log func(string
 		}
 		if keepBuilt(path, built, log) {
 			return nil
+		}
+		if err := redirects.checkStaticFile(path); err != nil {
+			return err
 		}
 		data, err := fs.ReadFile(fsys, path)
 		if err != nil {

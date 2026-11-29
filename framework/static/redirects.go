@@ -7,6 +7,7 @@ import (
 	stdhtml "html"
 	"io/fs"
 	"log/slog"
+	"path"
 	"path/filepath"
 	"strings"
 
@@ -16,6 +17,15 @@ import (
 )
 
 type exportRedirect struct{ from, target string }
+
+type redirectDirs map[string]string
+
+func (dirs redirectDirs) checkStaticFile(rel string) error {
+	if from, ok := dirs[rel]; ok {
+		return fmt.Errorf("static: redirect source %q conflicts with static file %q; move the file or change the redirect source", from, "/"+rel)
+	}
+	return nil
+}
 
 func (b *Builder) exportRedirects() []exportRedirect {
 	var redirects []exportRedirect
@@ -42,7 +52,7 @@ func (b *Builder) exportRedirects() []exportRedirect {
 	return redirects
 }
 
-func (b *Builder) writeRedirects(locales []exportLocale, redirects []exportRedirect, pages map[string]bool, rendered *fileSet, owner map[string]string) error {
+func (b *Builder) writeRedirects(locales []exportLocale, redirects []exportRedirect, pages map[string]bool, rendered *fileSet, owner map[string]string, dirs redirectDirs) error {
 	var rules strings.Builder
 	for _, redirect := range redirects {
 		for _, locale := range locales {
@@ -61,6 +71,7 @@ func (b *Builder) writeRedirects(locales []exportLocale, redirects []exportRedir
 				return err
 			}
 			rendered.add(rel)
+			dirs[path.Dir(rel)] = from
 			fmt.Fprintf(&rules, "%s %s 308\n", urlBytesEscaper(b.BasePath+from), href)
 			b.log("redirect %s -> %s", from, href)
 		}

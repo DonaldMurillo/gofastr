@@ -187,6 +187,10 @@ few lines, and link the PR or the docs page for the rest.
   v5 leaves dotfiles out.
 
 ### Fixed
+- **`App.ExportStatic`** names both the redirect source and the static file
+  when an exact redirect needs a directory at the same path as the file.
+  Move the file or change the redirect source.
+
 - **`Redirect` and `RedirectPattern`** collapse chains with intermediate query
   strings or fragments to a single hop, carrying them to the final target.
   A query-only self-redirect such as `Redirect("/a", "/a?x=1")` used to loop
