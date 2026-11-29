@@ -1,0 +1,38 @@
+primitive: tools.analyzers.combinedparse
+summary: The vet analyzer that reports a command's merged stdout and stderr read as a value, so that a warning on stderr changes what the caller parses.
+code:
+  - internal/analyzers/combinedparse/
+invariants:
+  - id: fires-on-merged-output-as-a-value
+    rule: Merged output (a CombinedOutput result, or the String or Bytes of a buffer whose address is both Stdout and Stderr of one exec.Cmd, cmd.Stderr = cmd.Stdout included) is reported as an argument to a strings, bytes, strconv, json, bufio or regexp parser, in a comparison with a non-empty constant, as a switch tag, as a non-error result of a return, or stored into a struct field, in a function, a package-level func literal or a nested literal with its own results.
+    enforced_by:
+      - test: internal/analyzers/combinedparse.TestCombinedParse
+  - id: taint-follows-locals-conversions-and-trims
+    rule: The taint follows string and []byte conversions, slicing, concatenation, the strings and bytes trim and case helpers, a strings or bytes reader over it, and a local assigned from any of those, including one assigned before its source in source order.
+    enforced_by:
+      - test: internal/analyzers/combinedparse.TestCombinedParse
+  - id: error-and-log-text-is-quiet
+    rule: Merged output that reaches only an error, a log line or a writer is not reported.
+    enforced_by:
+      - test: internal/analyzers/combinedparse.TestCombinedParse
+  - id: contains-and-index-probes-are-quiet
+    rule: strings or bytes Contains and Index over merged output are not reported.
+    enforced_by:
+      - test: internal/analyzers/combinedparse.TestCombinedParse
+  - id: length-and-empty-checks-are-quiet
+    rule: A len check, a comparison with "" and a call to a package-local function are not reported, and the taint does not follow into a callee.
+    enforced_by:
+      - test: internal/analyzers/combinedparse.TestCombinedParse
+  - id: test-files-are-quiet
+    rule: Nothing in a _test.go file is reported.
+    enforced_by:
+      - test: internal/analyzers/combinedparse.TestCombinedParse
+decisions:
+  - id: probes-read-both-streams
+    date: 2026-11-29
+    status: accepted
+    decision: A Contains or Index probe over merged output stays quiet.
+    rejected:
+      - option: Report every read of merged output.
+        why: Matching a known message in either stream is how callers detect a tool's complaint, and the merged stream is the right input for that.
+    upholds: [contains-and-index-probes-are-quiet]

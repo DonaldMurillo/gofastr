@@ -1,0 +1,64 @@
+primitive: tools.analyzers.authpresence
+summary: The vet analyzer that reports an Authorization header's presence used as a scheme test, and a cookie fallback list that reads a bare cookie name before its __Host- or __Secure- twin.
+code:
+  - internal/analyzers/authpresence/
+invariants:
+  - id: fires-on-presence-as-scheme
+    rule: A Header.Get("Authorization") value, or a local bound to one or to its TrimSpace, compared with "" or measured with len is reported in a function that uses the value no other way.
+    enforced_by:
+      - test: internal/analyzers/authpresence.TestAuthPresence
+      - test: internal/analyzers/authpresence.TestReviewClosureUses
+  - id: a-used-value-is-quiet
+    rule: Passing the value to a call, slicing or indexing it, or comparing it with anything but "" is a use, and a function that uses it is not reported.
+    enforced_by:
+      - test: internal/analyzers/authpresence.TestAuthPresence
+  - id: a-discarded-cut-parses-nothing
+    rule: A strings.Cut of the value whose result is dropped or assigned only to blanks is not a use.
+    enforced_by:
+      - test: internal/analyzers/authpresence.TestReviewClosureUses
+  - id: closure-uses-count
+    rule: A reference to the function's local inside a nested literal counts for the function only when the literal can run (called, launched, deferred, or bound to something that is), and a literal that is only stored over is not.
+    enforced_by:
+      - test: internal/analyzers/authpresence.TestReviewClosureUses
+      - test: internal/analyzers/authpresence.TestAuthPresence
+  - id: delegated-parse-is-quiet
+    rule: A function that calls one which parses the header, in this package or through an exported fact from another, is not reported.
+    enforced_by:
+      - test: internal/analyzers/authpresence.TestAuthPresence
+  - id: forwarding-is-quiet
+    rule: A function that writes the value into another header with Header.Set or Add is not reported, and forwarding earns no parse fact.
+    enforced_by:
+      - test: internal/analyzers/authpresence.TestAuthPresence
+  - id: other-headers-are-quiet
+    rule: A presence test of any header but Authorization is not reported.
+    enforced_by:
+      - test: internal/analyzers/authpresence.TestAuthPresence
+  - id: fires-on-bare-cookie-first
+    rule: A []string literal ranged over by a loop that calls (*http.Request).Cookie with the element is reported when it lists a name before "__Host-" or "__Secure-" plus that name, as one expression or two constants.
+    enforced_by:
+      - test: internal/analyzers/authpresence.TestAuthPresence
+  - id: prefixed-first-and-cookie-writes-are-quiet
+    rule: A list with the prefixed name first, and one whose loop only writes cookies, is not reported.
+    enforced_by:
+      - test: internal/analyzers/authpresence.TestAuthPresence
+  - id: test-files-are-quiet
+    rule: Nothing in a _test.go file is reported.
+    enforced_by:
+      - test: internal/analyzers/authpresence.TestAuthPresence
+decisions:
+  - id: only-bearer-is-not-cookie-borne
+    date: 2026-11-29
+    status: accepted
+    decision: A request counts as token-authenticated only after its Authorization scheme is parsed and is Bearer.
+    rejected:
+      - option: Treat any Authorization header as a token request.
+        why: The browser attaches Basic, Digest, Negotiate and NTLM by itself to a cross-site form POST once a proxy challenged for them, so behind an HTTP-auth gate every form POST skipped CSRF.
+    upholds: [fires-on-presence-as-scheme]
+  - id: prefixed-cookie-first
+    date: 2026-11-29
+    status: accepted
+    decision: A cookie fallback reads the __Host- or __Secure- name before the bare one.
+    rejected:
+      - option: Read the bare name first.
+        why: A sibling subdomain can plant the bare name but never the prefixed one, so the planted value wins.
+    upholds: [fires-on-bare-cookie-first]
