@@ -27,6 +27,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/internal/astbase"
 	"github.com/DonaldMurillo/gofastr/internal/dsnredact"
 	"github.com/DonaldMurillo/gofastr/internal/fieldtext"
+	"github.com/DonaldMurillo/gofastr/internal/mountpath"
 )
 
 // appSpecHasEntityAccess reports whether any entity declares an `access:`
@@ -3210,11 +3211,7 @@ func renderAppSpecLoginFormExpr(bp appspec.AppSpec, block appspec.AppSpecBlock) 
 // Mirrors framework (*App).apiPrefix so generated client fetches/posts hit
 // the same path the entity routes are registered at.
 func appSpecAPIBase(apiPrefix string) string {
-	p := strings.Trim(apiPrefix, "/")
-	if p == "" {
-		return ""
-	}
-	return "/" + p
+	return mountpath.NormalizePrefix(apiPrefix)
 }
 
 // appSpecAuthBase is where the auth battery mounts its routes:
