@@ -13,20 +13,16 @@ import (
 	"github.com/DonaldMurillo/gofastr/internal/sourcewalk"
 )
 
-// provenanceMaxBytes bounds the files the provenance scan reads: a
-// generated source file is far smaller, and a large asset is not one.
 const provenanceMaxBytes = 4 << 20
 
-// provenanceEntry is one marked file the scan found.
 type provenanceEntry struct {
 	Path   string
 	Marker codegen.Marker
 	Edited bool
 }
 
-// ScanProvenance walks root for files carrying a provenance marker,
-// skipping the directories the go tool skips (vendor, testdata,
-// node_modules, build outputs, and names starting with "." or "_").
+// ScanProvenance returns every file under root that carries a provenance
+// marker, and whether its body changed since it was stamped.
 func ScanProvenance(root string) ([]provenanceEntry, error) {
 	root = filepath.Clean(root)
 	var found []provenanceEntry
@@ -36,8 +32,7 @@ func ScanProvenance(root string) ([]provenanceEntry, error) {
 		}
 		name := d.Name()
 		if d.IsDir() {
-			if p != root && (name == "vendor" || name == "testdata" || name == "node_modules" ||
-				strings.HasPrefix(name, ".") || strings.HasPrefix(name, "_")) {
+			if p != root && name == "testdata" {
 				return filepath.SkipDir
 			}
 			return nil
@@ -67,11 +62,6 @@ func ScanProvenance(root string) ([]provenanceEntry, error) {
 	return found, err
 }
 
-// reportProvenance is verify's account of generated code: how many marked
-// files each generator wrote, at which version, and which derived files
-// were edited since (the next generate discards those edits). Edited
-// scaffold files are counted, not flagged: the user owns them. It returns
-// the marked files for the unmounted report.
 func reportProvenance(root string, note, noteWarn func(string, ...any)) []provenanceEntry {
 	entries, err := ScanProvenance(root)
 	if err != nil {
