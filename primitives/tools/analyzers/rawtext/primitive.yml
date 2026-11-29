@@ -9,6 +9,10 @@ invariants:
     rule: In core, framework, battery, core-ui and examples/meridian, net/http.Error, an i18n.Define inside a function body or with a non-constant key or English, handler.Errorf, a handler.Error literal setting Message, a response helper taking a msg, message, errMsg, errMessage or errorMessage string, an error envelope or problem body whose error, message, title or detail is prose or an error's text, and a constant JSON body written to a ResponseWriter with such a value are reported.
     enforced_by:
       - test: internal/analyzers/rawtext.TestRawTextFiresInFrameworkRoots
+  - id: statusless-structs-are-protocol
+    rule: A struct body is read by the envelope arm only when its type has a json "status" field; a struct with none (a JSON-RPC message, the service control socket's reply) is a protocol message and stays quiet whatever its title or message holds.
+    enforced_by:
+      - test: internal/analyzers/rawtext.TestRawTextFiresInFrameworkRoots
   - id: ui-text-arms
     rule: Prose passed to render.Text, set as a label attribute (aria-label, aria-description, title, placeholder, alt) in a map literal or by index, set on a reader-facing field of a UI-package component by literal or assignment, returned by ScreenTitle or ScreenDescription, handed to the desktop shell's native text calls, or passed to a package helper whose string parameter reaches one of those sinks, is reported.
     enforced_by:
