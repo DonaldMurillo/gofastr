@@ -10,10 +10,14 @@ invariants:
     enforced_by:
       - test: cmd/gofastr/internal/appgen.TestStubIdentSkipsBadMiddleware
       - test: cmd/gofastr/internal/appgen.TestHookWithANonIdentifierHandlerIsNotWired
+      - test: cmd/gofastr/internal/appgen.TestPluginAndHelperWithNoGoNameAreLeftOut
   - id: seed-values-reach-the-app-as-written
-    rule: Every seed value the validator accepted is emitted as a Go literal that reproduces it, an object or a list included, never as nil.
+    rule: Every seed value the validator accepted is emitted as a Go literal that reproduces it, an object or a list included, never as nil, a decimal column's value as its decimal string, with row, object and weight keys sorted so a regenerate does not churn.
     enforced_by:
       - test: cmd/gofastr/internal/appgen.TestSeedComplexValueEmittedNotNulled
+      - test: cmd/gofastr/internal/appgen.TestDecimalSeedIsAString
+      - test: cmd/gofastr/internal/appgen.TestSeedLiteralKeysAreSorted
+      - test: cmd/gofastr/internal/appgen.TestSeedWeightsAreSorted
   - id: hook-description-stays-a-comment
     rule: A hook's description reaches its stub's doc comment through appSpecCommentSafe, so a newline in it cannot end the comment and emit code.
     enforced_by:
