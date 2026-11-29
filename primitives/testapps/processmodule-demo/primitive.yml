@@ -1,0 +1,52 @@
+primitive: testapps.processmodule-demo
+summary: "processmodule-demo, a process module speaking moduleproto over stdio (handshake, ready, health, http routes hello, refresh, tree and items, drain, and one tool, ping), with env knobs that make it misbehave for the process-module gate tests (DEMO_CRASH_ON, DEMO_FORGE_DATAFUI, DEMO_EXTRA_TOOL, DEMO_READY_DELAY_MS, DEMO_QUERY_ENTITY), and the host app that serves it under the sandbox."
+code:
+  - internal/testapps/processmodule-demo/
+on_change:
+  - framework/processmoduletest/gate_test.go and framework/processmodule_*_test.go drive this binary through its knobs; a knob renamed here is renamed there.
+imports:
+  - deny: framework
+    from: [internal/testapps/processmodule-demo, internal/testapps/processmodule-demo/surface]
+    why: The demo is a third-party module, which links only core/moduleproto, its surface package and the standard library.
+    instead: Put what the host needs in the host package, and what both sides need byte for byte in surface.
+invariants:
+  - id: peer-fault-ends-the-child
+    rule: The module exits 1 when its peer faults, so the supervisor restarts it instead of every host call waiting out its deadline.
+    enforced_by:
+      - test: framework.TestDemoChildExitsOnPeerFault
+  - id: handshake-echoes-the-host
+    rule: The handshake answers the host's expected identity and surface digest exactly, and refuses params it cannot decode.
+    enforced_by:
+      - test: framework/processmoduletest.TestGate_CrashContainment
+      - test: framework/processmoduletest.TestGate_NotReadyAndDisabledGates
+  - id: knobs-misbehave-as-named
+    rule: DEMO_CRASH_ON exits mid-call on the named route, DEMO_FORGE_DATAFUI serves a tree smuggling a data-cui-rpc prop, DEMO_EXTRA_TOOL lists a tool the descriptor did not approve, and DEMO_READY_DELAY_MS holds module.ready that long.
+    enforced_by:
+      - test: framework/processmoduletest.TestGate_CrashContainment
+      - test: framework/processmoduletest.TestGate_UIContainment
+      - test: internal/testapps/processmodule-demo.TestExtraToolIsListedOnlyWhenAsked
+      - test: internal/testapps/processmodule-demo.TestReadyWaitsOutTheDelay
+  - id: routes-serve-the-screen
+    rule: hello and refresh answer the screen as a ui.node.v1 body and tree answers the same tree as json, so a test can run the closed validator over the bytes the child would render.
+    enforced_by:
+      - test: internal/testapps/processmodule-demo.TestRefreshAnswersWithTheScreen
+      - test: framework/processmoduletest.TestGate_UIContainment
+  - id: broker-denial-is-a-403
+    rule: items and the ping tool make a reverse host.entity.query carrying only the delegation handle, and items answers a broker denial as a 403.
+    enforced_by:
+      - test: framework/processmoduletest.TestGate_CapabilityContainment
+      - test: framework/processmoduletest.TestGate_RevokeDeniesReverseCall
+  - id: untrusted-never-runs-unconfined
+    rule: The host asks for the sandbox before it registers an untrusted module and exits exitNoSandbox when there is none, never falling back to the trusted runner; -check-sandbox exits 0 whenever it produced a report, conforming or not.
+    enforced_by:
+      - test: internal/testapps/processmodule-demo/host.TestHostUntrustedModule
+      - test: internal/testapps/processmodule-demo/host.TestHostBinaryAnswersSandboxProbe
+decisions:
+  - id: crash-waits-for-the-call
+    date: 2026-11-29
+    status: accepted
+    decision: DEMO_CRASH_ON sleeps 20 ms before it exits, so the host's call is in flight when the child dies.
+    rejected:
+      - option: Exit at once.
+        why: An instant exit can race the response write, and the gate would test something other than a crash mid-call.
+    upholds: [knobs-misbehave-as-named]

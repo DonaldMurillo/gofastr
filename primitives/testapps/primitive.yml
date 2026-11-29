@@ -1,0 +1,17 @@
+primitive: testapps
+summary: Whole apps that the framework's own tests, gates and evals drive; fixtures, not examples (the reference apps are examples/meridian and examples/site), each kept while something depends on it.
+code:
+  - internal/testapps/
+docs:
+  - internal/testapps/README.md
+on_change:
+  - A test app nothing drives any more is deleted, and its row in internal/testapps/README.md with it; a new one gets a row naming what drives it.
+decisions:
+  - id: fixtures-keep-no-author-docs
+    date: 2026-11-29
+    status: accepted
+    decision: The test apps are swept like framework code, keeping only short package and exported docs, because no app copies them and no page sends a reader to them as an example.
+    rejected:
+      - option: Keep their comments as the copied site packages do (cli.chrome/copied-packages-keep-their-docs).
+        why: That exception is for code an app receives as its own; these apps stay in this repository and their tests say what they pin.
+    revisit_if: A doc page or a generator starts pointing app authors at a test app as an example to copy.
