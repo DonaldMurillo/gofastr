@@ -19,6 +19,10 @@ func TestBuildIndexSkipsUnderscoreDirs(t *testing.T) {
 		"go.mod":        "module example.test\n",
 		"pub/p.go":      decode("T"),
 		"_scratch/p.go": decode("S"),
+		"testdata/p.go": decode("V"),
+		"nested/go.mod": "module example.test/nested\n",
+		"nested/p.go":   decode("W"),
+		"pub/p_test.go": decode("X"),
 		// I6: a strict decode that passes options is still indexed.
 		"opts/p.go": "package p\n\nimport (\n\t\"example.test/handler\"\n\t\"example.test/proto\"\n)\n\n" +
 			"func f(b []byte) {\n\tvar x proto.U\n\t_ = handler.UnmarshalStrict(b, &x, handler.UseNumber())\n}\n",

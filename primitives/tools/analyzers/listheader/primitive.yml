@@ -1,0 +1,26 @@
+primitive: tools.analyzers.listheader
+summary: The listheader analyzer, which reports Header.Get of a list-valued header whose tokens are then read, since Get returns only the first field line and a sender may split a list across lines (RFC 9110 section 5.3).
+code:
+  - internal/analyzers/listheader/
+invariants:
+  - id: list-headers-only
+    rule: Only h.Get on an http.Header with a constant name that canonicalizes to Connection, Upgrade, Sec-Websocket-Protocol, Sec-Websocket-Extensions, Accept-Encoding, Te, Cache-Control or Vary is judged, so a single-valued header and a url.Values Get stay quiet.
+    enforced_by:
+      - test: internal/analyzers/listheader.TestListHeader
+  - id: token-reads
+    rule: The Get is reported when its value is the first argument of a strings Split, SplitN, SplitSeq, SplitAfter, Fields, FieldsSeq, FieldsFunc, Cut, Contains, ContainsAny, EqualFold, HasPrefix, HasSuffix or Index call, an operand of == or != against a non-empty constant, the tag of a switch with a non-empty constant case, or the argument a same-package splitter function token-reads.
+    enforced_by:
+      - test: internal/analyzers/listheader.TestListHeader
+  - id: splitters-are-found-to-a-fixed-point
+    rule: A same-package function is a splitter for each string parameter it token-reads, directly or by passing it to another splitter, and only that argument position counts at a call.
+    enforced_by:
+      - test: internal/analyzers/listheader.TestListHeader
+  - id: locals-and-wrappers-are-followed
+    rule: A Get bound to a local by an assignment or a var declaration, through strings TrimSpace, Trim, TrimLeft, TrimRight, TrimPrefix, TrimSuffix, ToLower, ToUpper or Clone as the value argument, is reported when the local is token-read; any other call in between ends the trail.
+    enforced_by:
+      - test: internal/analyzers/listheader.TestListHeader
+      - test: internal/analyzers/listheader.TestReviewWrappedHeaderValues
+  - id: presence-tests-are-quiet
+    rule: A comparison with "" and a value passed on whole are not token reads, and _test.go files are skipped.
+    enforced_by:
+      - test: internal/analyzers/listheader.TestListHeader

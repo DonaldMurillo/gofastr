@@ -132,3 +132,22 @@ func Quiet(r *http.Request, resp *http.Response) string {
 func Query(q url.Values) bool {
 	return headerHasToken(q.Get("Connection"), "upgrade")
 }
+
+// labelled splits only its second parameter: a Get passed as the label
+// is not split.
+func labelled(label, value string) []string {
+	if label == "" {
+		return nil
+	}
+	return strings.Split(value, ",")
+}
+
+func LabelOnly(r *http.Request) []string {
+	return labelled(r.Header.Get("Vary"), "a,b")
+}
+
+// The header as the separator, not the value split: nothing reads its
+// tokens.
+func AsSeparator(r *http.Request, body string) []string {
+	return strings.Split(body, r.Header.Get("Te"))
+}
