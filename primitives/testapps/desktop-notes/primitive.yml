@@ -1,0 +1,65 @@
+primitive: testapps.desktop-notes
+summary: desktop-notes, the desktop battery's dogfood app, a local-first notes app (one owner-scoped entity, entityui screens, the battery's preferences screen, a tray, a quick-note widget window, File > Export and an opt-in updater) that runs unchanged in the OS WebView or over HTTP with --serve, --addr or $PORT.
+code:
+  - internal/testapps/desktop-notes/
+on_change:
+  - cmd/gofastr's desktop tests and the native desktop_e2e suite drive this app; a menu, route or preference renamed here is renamed there.
+invariants:
+  - id: notes-are-owner-scoped
+    rule: The notes entity sets Scope.OwnerField, so each local identity's notes are invisible to any other on the API, the screens and File > Export, which reads as the local identity.
+    enforced_by:
+      - test: internal/testapps/desktop-notes.TestOwnerScopingAcrossUsers
+      - test: internal/testapps/desktop-notes.TestExportIncludesEveryOwnedNote
+  - id: export-reads-every-page
+    rule: File > Export reads the owner's notes in pages until a short page, writes them owner-only to the one path the save dialog returned, and emits notes_exported.
+    enforced_by:
+      - test: internal/testapps/desktop-notes.TestExportIncludesEveryOwnedNote
+      - test: internal/testapps/desktop-notes.TestExportAllWritesMarkdownAndEmits
+  - id: notification-never-fails-the-save
+    rule: The save notification is skipped when the host cannot notify and logged when it fails otherwise, and the save succeeds either way.
+    enforced_by:
+      - test: internal/testapps/desktop-notes.TestFailedNotificationNeverFailsTheSave
+      - test: internal/testapps/desktop-notes.TestSavedNoteFiresNotification
+  - id: quick-note-is-a-window
+    rule: The tray's quick-note row opens the widget in its own window, never navigating the main one.
+    enforced_by:
+      - test: internal/testapps/desktop-notes.TestQuickNoteWidgetOpensFromTrayRow
+  - id: window-title-follows-the-note
+    rule: A note's page title is the note's own title, read through the owner-scoped CRUD handler, and the page script that copies it to the window title is served at /desktop-notes.js.
+    enforced_by:
+      - test: internal/testapps/desktop-notes.TestWindowBootsIntoTheNotesList
+      - test: internal/testapps/desktop-notes.TestScreensRender
+  - id: plugin-needs-no-battery
+    rule: The systeminfo plugin is a no-op, not a startup failure, in an app without the desktop battery.
+    enforced_by:
+      - test: internal/testapps/desktop-notes.TestSystemInfoPluginNeedsNoBattery
+decisions:
+  - id: page-script-embedded
+    date: 2026-11-29
+    status: accepted
+    decision: The page script is embedded and served from its bytes with a hash-versioned URL.
+    rejected:
+      - option: Serve it from a static directory relative to the working directory.
+        why: A bundle launched from Finder runs with its working directory at /, and go run from the repository root would not find the directory either.
+    upholds: [window-title-follows-the-note]
+  - id: tray-item-has-a-title
+    date: 2026-11-29
+    status: accepted
+    decision: The tray item shows a title beside its icon.
+    rejected:
+      - option: An icon-only status item.
+        why: macOS places a new status item left of the others and hides what no longer fits, so an icon-only item vanishes on a full menu bar, and no API chooses the position.
+  - id: drag-handle-is-a-div
+    date: 2026-11-29
+    status: accepted
+    decision: The quick-note widget's drag handle is an html.Div carrying data-cui-window-drag inside a ui.Card header.
+    rejected:
+      - option: A design-system component with the attribute in ExtraAttrs.
+        why: The design-system components strip data-cui-* from ExtraAttrs, and a drag handle is not a button.
+  - id: updater-opt-in
+    date: 2026-11-29
+    status: accepted
+    decision: The updater is configured only when NOTES_UPDATE_FEED and NOTES_UPDATE_KEY are both set.
+    rejected:
+      - option: Always configure an updater.
+        why: The app must run with no release feed.
