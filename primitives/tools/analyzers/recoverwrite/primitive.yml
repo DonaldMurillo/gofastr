@@ -1,0 +1,42 @@
+primitive: tools.analyzers.recoverwrite
+summary: The recoverwrite analyzer, which reports a deferred recover that writes a response with no check that the response had already started, so a late panic would splice an error onto a partial body.
+code:
+  - internal/analyzers/recoverwrite/
+invariants:
+  - id: write-after-recover-fires
+    rule: In a deferred function literal or same-package function whose body calls the builtin recover outside nested literals, a response write after the recover call is reported - WriteHeader or Write on an http.ResponseWriter, http.Error and its siblings, fmt and io writes into one, a json encoder or template Execute into one, or a call to a respond helper.
+    enforced_by:
+      - test: internal/analyzers/recoverwrite.TestRecoverWrite
+  - id: respond-helpers-are-facts
+    rule: A function that writes one of its ResponseWriter parameters is exported as a writesResponse fact with those parameter indexes, so a recover calling an imported helper such as i18n.HTTPError fires.
+    enforced_by:
+      - test: internal/analyzers/recoverwrite.TestRecoverWrite
+  - id: a-state-read-before-the-write-guards
+    rule: A read, before the write and anywhere in the deferred body, of a variable, field or method whose camel-case words include started, wrote, written, committed, sent, flushed, hijacked or streamed quiets the write; a read after the write does not.
+    enforced_by:
+      - test: internal/analyzers/recoverwrite.TestRecoverWrite
+  - id: writing-the-latch-is-no-guard
+    rule: Assigning a state name (started = true, *started = true) records state and does not count as the guard.
+    enforced_by:
+      - test: internal/analyzers/recoverwrite.TestRecoverWrite
+  - id: quiet-without-a-recover-answer
+    rule: A deferred body with no recover call, a write before the recover call, a write inside a nested function literal, and a _test.go file are not reported.
+    enforced_by:
+      - test: internal/analyzers/recoverwrite.TestRecoverWrite
+decisions:
+  - id: abort-not-error-after-start
+    date: 2026-11-01
+    status: accepted
+    decision: Once the response has started, the fix logs and panics with http.ErrAbortHandler so net/http cuts the connection and the client sees a truncated response, never a 200 with error text spliced on.
+    rejected:
+      - option: write the error response unconditionally from the recover
+        why: net/http drops the second WriteHeader and appends the error body to the bytes already sent, which core/handler's HandlerAdapter and core/middleware's RecoveryFn both did.
+    upholds: [write-after-recover-fires]
+  - id: guard-read-need-not-dominate
+    date: 2026-11-01
+    status: accepted
+    decision: A state read anywhere earlier in the deferred body counts as the guard, whether or not it dominates the write.
+    rejected:
+      - option: follow the flag through locals and require it to dominate the write
+        why: Recovery's spelling folds the state into a local (cut = cut || rw.started) before branching, and following it buys nothing a reviewer cannot see.
+    upholds: [a-state-read-before-the-write-guards]
