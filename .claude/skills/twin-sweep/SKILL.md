@@ -31,9 +31,10 @@ In the repository, in the primitives registry: a `twins` entry on the
 primitive that owns the code (`primitives/**/primitive.yml`, format in
 `primitives/README.md`). An entry is a debt. It lists every site, says
 in `why` what keeps them apart today, and is deleted when they become
-one implementation. `go run ./cmd/primitives lint` prints how many are
-left. The target is none whose `why` is work not yet done; an entry
-whose sites cannot share code stays, pinned by a parity test.
+one implementation. An entry whose sites cannot share code stays, marked
+`status: apart`, with the parity test that pins it under `parity`.
+`go run ./cmd/primitives lint` prints how many twins are left to merge
+and how many are kept apart. The target is none left to merge.
 
 Recording a twin there is what makes the next agent see it: the hook in
 `.claude/settings.json` shows the entry to any session that changes one
@@ -162,8 +163,10 @@ Work the families in `twins.md` by finding count, highest first
      through every site and the outcomes are compared. The model is
      `framework/crud/readhook_parity_security_test.go`
      (`TestReadHookParityCrud`). A new site joins by adding a case. The
-     `twins` entry stays, its `why` names the reason code cannot be
-     shared, and an invariant names the parity test as its enforcer.
+     `twins` entry stays with `status: apart`, its `why` names the reason
+     code cannot be shared, and `parity` names the test
+     (`- framework/crud.TestReadHookParityCrud`). Lint refuses an entry
+     marked apart without one.
    - **Intentional difference.** The sites are not twins. Delete the
      entry and record a decision with the reason. Do not leave a comment
      at each site: the registry is where a reader finds it.
@@ -207,10 +210,10 @@ registry itself:
 
 - `twins.md` has no family left open: each one is merged, pinned by a
   proven parity test, or recorded as intentional.
-- No `twins` entry is left whose `why` is work not yet done. Lint counts
-  the entries and cannot judge a `why`, so read each one that
-  `go run ./cmd/primitives lint` still counts: it must name a real
-  reason code cannot be shared and a parity test that enforces it.
+- `go run ./cmd/primitives lint` counts no twin left to merge. Lint
+  checks that each entry kept apart names a parity test that exists,
+  and cannot judge a `why`, so read each kept-apart entry: its `why`
+  must name a real reason code cannot be shared.
 - Every package over 2,000 lines is `RETIRED`, or was read after its
   last churn.
 - Two consecutive rounds found no Major and fewer than 5 twin findings.

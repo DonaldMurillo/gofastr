@@ -1,0 +1,62 @@
+primitive: tools.primitives.registry
+summary: The registry library in internal/primitives that the primitives command is built on - it loads every primitive.yml, lints each reference against the tree, says which primitives own or govern a file, and renders the generated import tests.
+code:
+  - internal/primitives/
+docs:
+  - primitives/README.md
+on_change:
+  - A new key, or a new rule lint enforces, changes the format section or the list under What lint refuses in primitives/README.md in the same commit, and gets a case in TestLintRefuses.
+invariants:
+  - id: lint-refuses-what-the-readme-lists
+    rule: Every refusal primitives/README.md lists under What lint refuses is a lint finding, and the README's example primitive.yml lints clean.
+    enforced_by:
+      - test: internal/primitives.TestLintRefuses
+      - test: internal/primitives.TestREADMEExampleLints
+      - test: internal/primitives.TestValidRegistryIsClean
+  - id: an-unparsed-parent-is-not-missing
+    rule: A child whose parent's primitive.yml exists but does not parse draws no missing-parent finding, and the parse finding carries the line the YAML parser named.
+    enforced_by:
+      - test: internal/primitives.TestUnparsedParentIsNotCalledMissing
+  - id: directories-are-kebab-case
+    rule: A directory under primitives/ whose name is not kebab-case is a finding, because the id joins directory names with dots and a dot inside one would name another place in the tree.
+    enforced_by:
+      - test: internal/primitives.TestLoaderRefusals
+  - id: only-a-test-go-runs-enforces
+    rule: An enforced_by test counts only when a _test.go file in its directory declares it as a top-level function, outside any comment, with a name go test runs - Test alone or Test followed by anything but a lower-case letter.
+    enforced_by:
+      - test: internal/primitives.TestACommentedOutTestEnforcesNothing
+      - test: internal/primitives.TestAHelperNamedLikeATestEnforcesNothing
+  - id: a-trailing-slash-is-a-tree
+    rule: A code or applies entry ending in a slash covers the files of the directory tree below it and never a file of that name; any other entry is a path.Match pattern.
+    enforced_by:
+      - test: internal/primitives.TestLintRefuses
+  - id: an-unread-tree-is-a-finding
+    rule: A code or applies tree that exists but cannot be walked in full is a finding, so a file under it is never taken as checked; a tree that does not exist draws only the matches-no-file finding.
+    enforced_by:
+      - test: internal/primitives.TestATreeThatCannotBeReadIsAFinding
+      - test: internal/primitives.TestLintRefuses
+  - id: a-twin-kept-apart-names-its-parity-test
+    rule: A twins entry whose status is apart names at least one test under parity, every parity entry on any twins entry is a <package dir>.<TestName> test that exists, and status takes no value but apart.
+    enforced_by:
+      - test: internal/primitives.TestLintRefuses
+      - test: internal/primitives.TestValidRegistryIsClean
+  - id: stale-looks-where-go-looks
+    rule: Stale never reads a directory below the root whose name starts with a dot or an underscore or is node_modules, dist or testdata, because go builds no package there and other tools rewrite files there as they run.
+    enforced_by:
+      - test: internal/primitives.TestStaleDoesNotReadWhereGoWouldNotLook
+decisions:
+  - id: a-twin-is-marked-apart-by-status
+    date: 2026-11-29
+    status: accepted
+    decision: A twins entry whose sites cannot share code is marked status apart and names its parity tests under parity, why keeps its one meaning of what holds the sites apart, and an entry with no status waits to be merged, so none of the entries written before needs editing.
+    rejected:
+      - option: An apart key holding the reason the code cannot be shared.
+        why: It would sit beside why with the same meaning, so an entry kept apart would carry two reasons that can drift.
+      - option: Read any entry that names a parity test as kept apart.
+        why: A twin waiting to be merged may be pinned by a parity test too, so the test alone cannot tell the two kinds apart.
+      - option: Name the parity test only in an invariant's enforced_by.
+        why: Lint cannot tell which invariant pins which twin, so it could not refuse an entry kept apart with no test.
+      - option: Accept status merge for the waiting kind as well.
+        why: It would give one state two spellings, when leaving status out already says it.
+    revisit_if: A twin turns up that is neither waiting to be merged nor kept apart for good.
+    upholds: [a-twin-kept-apart-names-its-parity-test]
