@@ -1,7 +1,5 @@
 // Package telemetrygen writes a synthetic, repeatable set of log and
-// trace files for the telemetry benchmarks: the same seed and load give
-// the same bytes on every machine. Log lines go through slog's JSON
-// handler, the one battery/log writes with, so they have the real shape.
+// trace files for the telemetry benchmarks.
 package telemetrygen
 
 import (
@@ -30,8 +28,7 @@ type Load struct {
 	// Days is how many whole UTC days to write, ending the day before
 	// End's.
 	Days int
-	// End anchors the data in time; the last day written is the one
-	// before End's UTC day.
+	// End anchors the data in time.
 	End time.Time
 	// Seed picks the random stream.
 	Seed uint64
@@ -62,8 +59,7 @@ type Stats struct {
 	Samples []Sample `json:"samples"`
 }
 
-// Needle is a word Generate puts in the detail of about one request in
-// 20,000, for a search with few hits.
+// Needle is a word Generate puts in about one request in 20,000.
 const Needle = "zebrafinch"
 
 const manifest = "manifest.json"
@@ -107,9 +103,9 @@ func lastDay(load Load) time.Time {
 	return load.End.UTC().Truncate(24 * time.Hour).Add(-24 * time.Hour)
 }
 
-// Generate writes load's files into cfg.Dir, creating it if needed and
-// replacing any day files already there. cfg's SampleRate and
-// SlowThreshold decide which traces are kept, as the writer will.
+// Generate writes load's files into cfg.Dir, replacing any day files
+// already there; cfg's SampleRate and SlowThreshold decide which traces
+// are kept.
 func Generate(cfg telemetry.Config, load Load) (Stats, error) {
 	cfg, err := cfg.Resolve()
 	if err != nil {
@@ -159,7 +155,6 @@ type gen struct {
 	buf   []byte
 }
 
-// counter counts the bytes that reach a file.
 type counter struct {
 	w *bufio.Writer
 	n int64
@@ -171,8 +166,6 @@ func (c *counter) Write(p []byte) (int, error) {
 	return n, err
 }
 
-// pending is the traces whose root has not ended yet, soonest end
-// first: a trace file is in end order, as the real writer leaves it.
 type pending []telemetry.Trace
 
 func (p pending) Len() int           { return len(p) }
@@ -228,7 +221,7 @@ func (g *gen) day(root *os.Root, day time.Time) (err error) {
 		}
 		g.stats.Requests++
 		if tr == nil || !tr.Time.Before(end) {
-			continue // not kept, or it ends in tomorrow's file
+			continue
 		}
 		if !sampled && !t.Before(noon) {
 			sampled = true
@@ -264,11 +257,8 @@ func (g *gen) id(n int) string {
 	return hex.EncodeToString(b)
 }
 
-// request writes one request's three log lines and returns its trace if
-// the sampling rules keep it.
 func (g *gen) request(h slog.Handler, start time.Time) (*telemetry.Trace, error) {
-	route := routes[int(math.Pow(g.rng.Float64(), 2)*float64(len(routes)))] // early routes are busier
-	// Log-normal around 20 ms; about one request in 300 passes 500 ms.
+	route := routes[int(math.Pow(g.rng.Float64(), 2)*float64(len(routes)))]
 	dur := time.Duration(20e6 * math.Exp(g.rng.NormFloat64()*1.2))
 	status, level := 200, slog.LevelInfo
 	switch p := g.rng.Float64(); {
@@ -309,8 +299,6 @@ func (g *gen) request(h slog.Handler, start time.Time) (*telemetry.Trace, error)
 	if status < 500 && dur < g.cfg.SlowThreshold && g.rng.Float64() >= g.cfg.SampleRate {
 		return nil, nil
 	}
-	// A failed request fails in one of a few ways, each with a detail
-	// that changes from one failure to the next.
 	var errText string
 	if status >= 500 {
 		errText = []string{
@@ -324,7 +312,7 @@ func (g *gen) request(h slog.Handler, start time.Time) (*telemetry.Trace, error)
 		Spans: []telemetry.Span{{SpanID: rootID, Name: "HTTP " + route, Dur: dur,
 			Attrs: []telemetry.Attr{{Key: "http.status_code", Value: fmt.Sprint(status)}, {Key: "request_id", Value: reqID}}}},
 	}
-	for i := range 7 { // seven children: queries and one outbound call
+	for i := range 7 {
 		s := telemetry.Span{SpanID: g.id(8), ParentID: rootID, Offset: dur * time.Duration(i) / 8, Dur: dur / 9}
 		if i == 5 {
 			s.Name = "HTTP POST api.example.com"

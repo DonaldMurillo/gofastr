@@ -184,6 +184,9 @@ func TestInterruptedSealLeavesTheDayReadableOnce(t *testing.T) {
 			if err := sealDay(root, KindLogs, day0, nil); err != nil {
 				t.Fatal(err)
 			}
+			// A line the blocks do not hold: the index, not the leftover, is read.
+			plain = append(plain, logLine(day0.Add(time.Hour), "only in the leftover")...)
+			plain = append(plain, '\n')
 			if err := os.WriteFile(filepath.Join(dir, "logs-20261110.jsonl"), plain, 0o600); err != nil {
 				t.Fatal(err)
 			}
@@ -532,5 +535,35 @@ func TestCloseStopsASealingPass(t *testing.T) {
 	defer s.Close()
 	if logs, err := s.Logs(LogQuery{}, 1<<30); err != nil || len(logs) != 60000 {
 		t.Fatalf("after a stopped pass: %d log lines, %v", len(logs), err)
+	}
+}
+
+// A writer that opens on a sealed day whose index is gone rebuilds it in
+// its sealing pass, so the day is read from its blocks again.
+func TestWriterRebuildsALostIndexWhenItOpens(t *testing.T) {
+	dir := t.TempDir()
+	dayOfLines(t, dir, day0, 500)
+	if err := SealDay(dir, KindLogs, day0); err != nil {
+		t.Fatal(err)
+	}
+	idx := filepath.Join(dir, dayBase(KindLogs, day0)+extIndex)
+	if err := os.Remove(idx); err != nil {
+		t.Fatal(err)
+	}
+	w, err := newWriter(Config{Dir: dir}, func() time.Time { return day0.Add(30 * time.Hour) }, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.bg.Wait()
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	if !checkIndex(root, filepath.Base(idx)) {
+		t.Fatal("the writer's pass left the day without a whole index")
 	}
 }
