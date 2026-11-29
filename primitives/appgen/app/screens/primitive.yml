@@ -11,13 +11,18 @@ invariants:
       - test: cmd/gofastr/internal/appgen.TestScreenWithNoGoNameIsLeftOut
       - test: cmd/gofastr/internal/appgen.TestCrudScreenWithNoGoNameIsLeftOut
   - id: imports-follow-the-emitted-calls
-    rule: A screen file imports core-ui/html, i18nui, framework, net/url and handler when its emitted code calls into them, read from the code's tokens, so a string or comment that names html.Div does not count.
+    rule: A screen file imports core-ui/html, i18nui, framework, net/url and handler when its emitted code selects an exported name from them, read from the code's tokens so a string, a comment or x.html.Div does not count, uihost when a screen opts out of SEO, and database/sql only in the per-screen files that carry a mount func.
     enforced_by:
       - test: cmd/gofastr/internal/appgen.TestHTMLImportIgnoresStringsThatNameIt
+      - test: cmd/gofastr/internal/appgen.TestPackageRefIsASelectorOnTheBareName
+      - test: cmd/gofastr/internal/appgen.TestAggregatedScreensImportNoSQL
+      - test: cmd/gofastr/internal/appgen.TestAppSpecScreenWithoutDescriptionOptsOutViaScreenSEO
   - id: a-page-has-one-h1
-    rule: A screen none of whose blocks renders an h1, as core/markdown renders it for a markdown block, opens with a page header of its title.
+    rule: A screen none of whose blocks renders an h1, as core/markdown renders it for a markdown block and at the level a heading block or node level prop sets, opens with a page header of its title, and an empty screen draws its title as the h1.
     enforced_by:
       - test: cmd/gofastr/internal/appgen.TestScreenWithNoH1GetsPageHeader
+      - test: cmd/gofastr/internal/appgen.TestEmptyScreenDrawsItsTitleAsTheH1
+      - test: cmd/gofastr/internal/appgen.TestListAfterH3KeepsH1
   - id: detail-is-a-drawer-over-its-own-list
     rule: A detail screen registers as a drawer over its entity's list only when its route less the record param is that list's route.
     enforced_by:
@@ -40,6 +45,39 @@ invariants:
     rule: The API base a screen posts to is mountpath.NormalizePrefix of api_prefix, the path framework.App mounts the entities at.
     enforced_by:
       - test: cmd/gofastr/internal/appgen.TestScreenAPIBaseMatchesTheFrameworkMount
+  - id: node-trees-render-through-core-ui
+    rule: A node block renders through core-ui/noderender, never the kiln namespace, with the nodeComponent adapter emitted once in screen_shared.go.
+    enforced_by:
+      - test: cmd/gofastr/internal/appgen.TestNodeScreensUseCoreUIRenderer
+  - id: list-builder-follows-the-block
+    rule: An entity_list block becomes an appUI.List keyed by its entity when the screen has two lists, its fields and pinned filter resolved to the declared columns, based on the home list off it, and titled at level 2 under an earlier h1, a list of another entity included.
+    enforced_by:
+      - test: cmd/gofastr/internal/appgen.TestGeneratedEntityListDraws
+      - test: cmd/gofastr/internal/appgen.TestEntityListFilterEmitsWhere
+      - test: cmd/gofastr/internal/appgen.TestGeneratedListWithoutRecordScreenDrawsNoLinks
+      - test: cmd/gofastr/internal/appgen.TestGeneratedWritableListWithoutRecordScreen
+      - test: cmd/gofastr/internal/appgen.TestListTitleLevelFollowsTheH1Before
+      - test: cmd/gofastr/internal/appgen.TestSecondListTitleIsLevelTwo
+  - id: record-screens-follow-their-key
+    rule: A dynamic screen declares SetParams, a composite-key record mounts one segment per key column and joins them with framework.JoinKey, a detail screen turns on Delete and Duplicate, an edit form with fields omits the rest, and a create screen bases on its list route.
+    enforced_by:
+      - test: cmd/gofastr/internal/appgen.TestStandaloneScreenInvalidatesEntityViews
+      - test: cmd/gofastr/internal/appgen.TestPostFormFollowsMountedScreenPatterns
+      - test: cmd/gofastr/internal/appgen.TestCompositeScreensRenderTheirKeys
+      - test: cmd/gofastr/internal/appgen.TestRecordScreensConfigureTheRecordPage
+      - test: cmd/gofastr/internal/appgen.TestAppSpec_NestedCRUDBlocksSynthesized
+  - id: mount-carries-the-screen
+    rule: A screen mount chains a declared description, invalidates its entities on write with the wildcard selector when the route has params, checks each sourced stat card and chart at boot with a panic naming the screen and block, and a CRUD file mounts its screens in authored order.
+    enforced_by:
+      - test: cmd/gofastr/internal/appgen.TestAuthScreensMountWithDescription
+      - test: cmd/gofastr/internal/appgen.TestScreenInvalidationDependencies
+      - test: cmd/gofastr/internal/appgen.TestStatSourceCheckPanicsAtBoot
+      - test: cmd/gofastr/internal/appgen.TestCrudFileMountsInAuthoredOrder
+  - id: screen-root
+    rule: A screen with actions wraps its stack in an html.Div carrying data-component, and one with no description opts out of SEO with a zero uihost.SEO.
+    enforced_by:
+      - test: cmd/gofastr/internal/appgen.TestScreenWithActionsWrapsItsStack
+      - test: cmd/gofastr/internal/appgen.TestAppSpecScreenWithoutDescriptionOptsOutViaScreenSEO
 decisions:
   - id: imports-read-off-the-code
     date: 2026-11-29
