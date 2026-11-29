@@ -28,8 +28,9 @@ other primitives apply to them.
 
 `primitives show` prints one primitive's summary, code and docs paths,
 `on_change` notes, import bans, invariants with their `applies` patterns,
-and decisions with their rejected options and revisit conditions. It lists
-the primitive's direct children.
+each twin's job with whether it is left to merge or kept apart and its
+parity tests, and decisions with their rejected options and revisit
+conditions. It lists the primitive's direct children.
 Read the primitive's `primitive.yml` for the complete entry.
 
 `AGENTS.md` still names the architecture documents to read before adding
@@ -67,6 +68,11 @@ imports:
 twins:
   - job: What the sites all do.
     why: What keeps them from being one implementation today.
+    # Leave out while the sites wait to be merged; apart says their code cannot be shared.
+    status: apart
+    # <package dir>.<TestName>, required with status apart.
+    parity:
+      - framework/crud.TestEagerLoadScrubsSoftDeleteAndHidden
     sites:
       - path: framework/crud/include.go
         note: Which function, and for what.
@@ -111,12 +117,18 @@ Do not copy a rule into each primitive it governs.
 
 A twins entry is a debt, not a feature. One job belongs in one
 implementation, and the fix for a twin is to merge its sites and delete
-the entry. An entry exists only for the time the sites are still apart,
-and its `why` says what keeps them apart: often nothing but work not yet
-done, rarely a real reason code cannot be shared. `primitives lint`
-prints how many are left. Until a twin is merged, `primitives for` on
-any of its sites prints every other site. A site need not be owned by
-the primitive that lists it.
+the entry. An entry with no `status` waits for that merge, and its `why`
+says what keeps the sites apart today, often nothing but work not yet
+done. An entry whose sites cannot share code, such as Go and
+`runtime.js` or Postgres and SQLite SQL, stays: it carries
+`status: apart`, a `why` that names the reason, and under `parity` the
+test that runs one table of inputs through every site. A waiting entry
+may name a parity test too. `primitives lint` prints how many twins are
+left to merge and how many are kept apart; it checks that a kept-apart
+entry names a parity test that exists, not that its `why` is a real
+reason. Until a twin is merged, `primitives for` on any of its sites
+prints every other site, the twin's status and its parity tests. A site
+need not be owned by the primitive that lists it.
 
 ### Changes to shared rules
 
@@ -170,6 +182,9 @@ site needs no change.
   directory without non-test Go source.
 - A `twins` entry with no `why`, with fewer than two sites, or with a
   site that is not a file.
+- A `twins` entry whose `status` is anything but `apart`, one with
+  `status: apart` and no `parity` test, or a `parity` test that does not
+  exist.
 - An `enforced_by` test that does not exist, an analyzer that is not
   registered, a contract rule that is not in the catalog.
 - An invariant with neither `enforced_by` nor `judge`.

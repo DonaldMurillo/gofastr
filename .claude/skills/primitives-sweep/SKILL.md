@@ -83,8 +83,9 @@ The order of work across packages is in `primitives/PLAN.md`.
    for the same job, merge them (see the `twin-sweep` skill). If the
    merge is too large for this sweep, record a `twins` entry whose `why`
    says what keeps them apart, and pin them with a parity test. The
-   entry is a debt: `primitives lint` counts the ones left, and the goal
-   is none.
+   entry is a debt: `primitives lint` counts the ones left to merge, and
+   the goal is none. Sites that cannot share code are marked
+   `status: apart` and name the test under `parity`.
 
 8. **Delete the comments** the entries replace. Where a symbol is named
    in a registry entry, no pointer back is needed: `primitives for <file>` finds
