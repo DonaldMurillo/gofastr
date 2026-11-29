@@ -97,6 +97,7 @@
       n.removeAttribute('aria-busy');
     }
     c.querySelectorAll('template[data-cui-page-head]').forEach(node => node.remove());
+    NS._uncache?.(el, c);
     return c.innerHTML;
   }
 
