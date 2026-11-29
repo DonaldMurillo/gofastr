@@ -189,7 +189,8 @@ few lines, and link the PR or the docs page for the rest.
 ### Fixed
 - **`gofastr migrate` and `Migrator.RegisterFromReader` accept SQL lines
   longer than 64 KiB.** Long statements no longer fail with
-  `bufio.Scanner: token too long`.
+  `bufio.Scanner: token too long`
+  ([#968](https://github.com/DonaldMurillo/gofastr/pull/968)).
 - **BREAKING:** Kiln `effect.Resolve` (`respond_json`) and `effect.Response.WriteTo`
   reject informational 1xx HTTP status codes (`100`–`199`), accepting only
   final `200`–`999` statuses (and `0` defaulting to `200` in `WriteTo`).
