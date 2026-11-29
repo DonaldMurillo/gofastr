@@ -37,7 +37,7 @@ b[CLASS="ui-button ui-card"] {}
 func TestCSSInvalidClassAttrsStaySilent(t *testing.T) {
 	for _, source := range []string{
 		"[", "[] {}", "[class] {}", "[class~] {}", "[class=] {}",
-		"[class=123] {}", "[class='ui-card", "[class=ui-card {}",
+		"[class=123] {}", "[class='ui-card", "[class='ui-card\n] {}", "[class=ui-card {}",
 		"[class=ui-card invalid] {}", "[class=ui-card i {}",
 	} {
 		note := cssNote([]string{"ui-card"}, nil)

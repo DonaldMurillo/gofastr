@@ -1,0 +1,47 @@
+primitive: upgrade.scan
+summary: The scanner - loads an app once with go/packages, runs every note's matchers over it and returns sorted hits with what it could not type-check, explain or read; this entry owns the engine and the result, and each child owns one matcher or the loads.
+code:
+  - internal/upgrade/scan/
+on_change:
+  - A new matcher kind gets its own child here, with the spelling it hits and the spelling it stays quiet on as invariants, and its registry rules in upgrade.registry.
+invariants:
+  - id: needs-a-module
+    rule: Run errors only when the scan cannot start, as with no go.mod at or above the root; a package that does not type-check is not an error.
+    enforced_by:
+      - test: internal/upgrade/scan.TestRunNoGoMod
+  - id: unread-files-are-listed
+    rule: A file over 8 MiB, or one the walk cannot read, is listed in Unscanned with its reason instead of matched, and a file of exactly 8 MiB is read.
+    enforced_by:
+      - test: internal/upgrade/scan.TestOversizedFilesAreUnscanned
+      - test: internal/upgrade/scan.TestTextAtScanLimitIsRead
+      - test: internal/upgrade/scan.TestUnreadableFilesAreReported
+  - id: half-broken-gets-both
+    rule: A package with type errors gets the typed matchers over whatever still resolved and the compile-error fallback, and is listed in Broken once, its test variant folded in.
+    enforced_by:
+      - test: internal/upgrade/scan.TestFallbackShapeCallExplained
+      - test: internal/upgrade/scan.TestFallbackSignatureChangeExplained
+      - test: internal/upgrade/scan.TestFallbackBrokenKit
+      - test: internal/upgrade/scan.TestBrokenListsEachPackageOnceSorted
+  - id: configuration-loads-report-their-own-files
+    rule: A configuration load reports hits, and marks a package broken, only from the files that owed it the load, so a file the main load scanned never hits twice and a build that breaks only in such a file says nothing.
+    enforced_by:
+      - test: internal/upgrade/scan.TestScanExtraConfigSkipsScannedFiles
+  - id: hits-land-in-the-apps-files
+    rule: A hit in a cgo file is reported at the app's own file, not cgo's rewrite in the build cache, and a file compiled as is keeps its name whatever its //line directives say.
+    enforced_by:
+      - test: internal/upgrade/scan.TestScanCgoFileHit
+      - test: internal/upgrade/scan.TestScanLineDirectiveFileKeepsItsName
+  - id: file-walk-skips-generated-trees
+    rule: The walk for CSS and text skips vendor, node_modules, dist, bin, build, tmp, testdata, dot and underscore directories and static exports, while Go files are filtered only by what the go tool loads.
+    enforced_by:
+      - test: internal/upgrade/scan.TestCSSSkipsUnderscoreAndDotDirs
+      - test: internal/upgrade/scan.TestFileWalkSkipsBuildTrees
+      - test: internal/upgrade/scan.TestCSSSkipsCustomNamedStaticExport
+      - test: internal/upgrade/scan.TestUsesPkgUnderBuildDir
+  - id: result-is-sorted-and-deduped
+    rule: Each note's hits, Unexplained, Broken and Unscanned come back sorted, and hits with the same file, line, column and match are one, keeping the first error in sort order.
+    enforced_by:
+      - test: internal/upgrade/scan.TestHitsDedupeByPositionAndMatch
+      - test: internal/upgrade/scan.TestUnscannedIsSorted
+      - test: internal/upgrade/scan.TestBrokenListsEachPackageOnceSorted
+      - test: internal/upgrade/scan.TestConfigStarOverList
