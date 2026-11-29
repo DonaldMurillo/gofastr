@@ -9,6 +9,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	coreyaml "github.com/DonaldMurillo/gofastr/core/yaml"
 )
 
 func TestUserConfigSaveAndLoadRoundTrip(t *testing.T) {
@@ -347,5 +349,35 @@ func TestGoPackageRequiresConcreteImportPath(t *testing.T) {
 		if validGoPackage(path) {
 			t.Errorf("accepted %q as a concrete Go import path", path)
 		}
+	}
+}
+
+func TestDecodeProjectPluginsRejectsBadGoPackageAndConfig(t *testing.T) {
+	decode := func(t *testing.T, doc string) error {
+		t.Helper()
+		root, err := coreyaml.Parse(doc)
+		if err != nil {
+			t.Fatalf("parse: %v", err)
+		}
+		m, err := coreyaml.ExpectMap(root, "settings")
+		if err != nil {
+			t.Fatalf("settings: %v", err)
+		}
+		_, err = DecodeProjectPlugins(m["plugins"])
+		return err
+	}
+	if err := decode(t, "plugins:\n  - name: helper\n    go_package: example.com/project/cmd/helper\n    config:\n      level: 2\n"); err != nil {
+		t.Fatalf("a concrete go_package with a map config = %v, want it accepted", err)
+	}
+	for name, doc := range map[string]string{
+		"command and go_package": "plugins:\n  - name: helper\n    command: [./bin/helper]\n    go_package: example.com/project/cmd/helper\n",
+		"pattern go_package":     "plugins:\n  - name: helper\n    go_package: all\n",
+		"config not a map":       "plugins:\n  - name: helper\n    go_package: example.com/project/cmd/helper\n    config: nope\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			if err := decode(t, doc); err == nil {
+				t.Fatalf("DecodeProjectPlugins accepted %s", name)
+			}
+		})
 	}
 }
