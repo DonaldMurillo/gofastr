@@ -14,6 +14,9 @@ const (
 	ErrMethodNotFound = -32601
 	ErrInvalidParams  = -32602
 	ErrInternalError  = -32603
+
+	// ErrResourceNotFound answers resources/read for a URI that is not registered or that the caller's gates hide.
+	ErrResourceNotFound = -32002
 )
 
 // Request is a JSON-RPC 2.0 request.
@@ -30,6 +33,8 @@ type Response struct {
 	ID      any       `json:"id"`
 	Result  any       `json:"result,omitempty"`
 	Error   *RPCError `json:"error,omitempty"`
+
+	modern bool
 }
 
 // RPCError is a JSON-RPC 2.0 error object.
@@ -37,6 +42,8 @@ type RPCError struct {
 	Code    int    `json:"code"`
 	Message string `json:"message"`
 	Data    any    `json:"data,omitempty"`
+
+	argsInvalid bool
 }
 
 // Error formats the code and message.
@@ -46,19 +53,21 @@ func (e *RPCError) Error() string {
 
 // HandleRequest dispatches one JSON-RPC 2.0 request and returns its response.
 func (s *Server) HandleRequest(ctx context.Context, req Request) Response {
-	if !validRequestID(req.ID) {
-		return newErrorResponse(nil, ErrInvalidRequest, "invalid request: id must be a string, a number or null")
-	}
-	if req.JSONRPC != "2.0" {
-		return newErrorResponse(req.ID, ErrInvalidRequest, "invalid or missing jsonrpc version")
+	if resp, refused := refuseEnvelope(req); refused {
+		return resp
 	}
 
-	if len(req.Params) > 0 {
-		if err := handler.CheckObjectKeys(req.Params, handler.FoldJSONKey); err != nil {
-			return newErrorResponse(req.ID, ErrInvalidParams, "invalid params: "+err.Error())
-		}
+	facts, rpcErr := readRequestFacts(req)
+	if rpcErr != nil {
+		return Response{JSONRPC: "2.0", ID: req.ID, Error: rpcErr}
 	}
+	if facts.modern || req.Method == "server/discover" {
+		return s.handleModern(ctx, req, facts)
+	}
+	return s.dispatch(ctx, req)
+}
 
+func (s *Server) dispatch(ctx context.Context, req Request) Response {
 	switch req.Method {
 	case "tools/list", "tools/call", "resources/list", "resources/read",
 		"resources/templates/list", "resources/subscribe",
@@ -103,6 +112,22 @@ func (s *Server) HandleRequest(ctx context.Context, req Request) Response {
 	}
 }
 
+// refuseEnvelope answers the id, jsonrpc and ambiguous-params checks every dispatched request passes first.
+func refuseEnvelope(req Request) (Response, bool) {
+	if !validRequestID(req.ID) {
+		return newErrorResponse(nil, ErrInvalidRequest, "invalid request: id must be a string, a number or null"), true
+	}
+	if req.JSONRPC != "2.0" {
+		return newErrorResponse(req.ID, ErrInvalidRequest, "invalid or missing jsonrpc version"), true
+	}
+	if len(req.Params) > 0 {
+		if err := handler.CheckObjectKeys(req.Params, handler.FoldJSONKey); err != nil {
+			return newErrorResponse(req.ID, ErrInvalidParams, "invalid params: "+err.Error()), true
+		}
+	}
+	return Response{}, false
+}
+
 func validRequestID(id any) bool {
 	switch id.(type) {
 	case nil, string, json.Number, float64, float32,
@@ -132,14 +157,27 @@ func newErrorResponse(id any, code int, message string) Response {
 	}
 }
 
-// LatestProtocolVersion is the newest MCP revision the server speaks, answered when the client asks for an unsupported one.
-const LatestProtocolVersion = "2025-06-18"
+// LatestProtocolVersion is the newest MCP revision the server speaks, a modern one that a request declares in its own `_meta`.
+const LatestProtocolVersion = "2026-07-28"
 
-var supportedProtocolVersions = []string{LatestProtocolVersion, "2025-03-26"}
+// LatestHandshakeVersion is the newest revision initialize negotiates, answered when a client asks initialize for one it cannot serve.
+const LatestHandshakeVersion = "2025-11-25"
 
-// SupportedProtocolVersions returns a copy of the MCP revisions initialize negotiates, newest first.
+var modernProtocolVersions = []string{LatestProtocolVersion}
+
+var handshakeProtocolVersions = []string{LatestHandshakeVersion, "2025-06-18", "2025-03-26"}
+
+var supportedProtocolVersions = append(append([]string(nil), modernProtocolVersions...), handshakeProtocolVersions...)
+
+// SupportedProtocolVersions returns a copy of every MCP revision the server speaks, newest first: the modern ones a
+// request declares per request, then the ones initialize negotiates.
 func SupportedProtocolVersions() []string {
 	return append([]string(nil), supportedProtocolVersions...)
+}
+
+// HandshakeProtocolVersions returns a copy of the MCP revisions initialize negotiates, newest first.
+func HandshakeProtocolVersions() []string {
+	return append([]string(nil), handshakeProtocolVersions...)
 }
 
 func negotiateProtocolVersion(params json.RawMessage) string {
@@ -147,23 +185,23 @@ func negotiateProtocolVersion(params json.RawMessage) string {
 		ProtocolVersion json.RawMessage `json:"protocolVersion"`
 	}
 	if len(params) == 0 || json.Unmarshal(params, &p) != nil {
-		return LatestProtocolVersion
+		return LatestHandshakeVersion
 	}
 	var requested string
 	if json.Unmarshal(p.ProtocolVersion, &requested) != nil {
-		return LatestProtocolVersion
+		return LatestHandshakeVersion
 	}
-	for _, v := range supportedProtocolVersions {
+	for _, v := range handshakeProtocolVersions {
 		if v == requested {
 			return v
 		}
 	}
-	return LatestProtocolVersion
+	return LatestHandshakeVersion
 }
 
 func (s *Server) handleInitialize(req Request) Response {
 	s.mu.RLock()
-	name, version, instructions := s.name, s.version, s.instructions
+	serverInfo, instructions := s.serverInfoLocked(), s.instructions
 	s.mu.RUnlock()
 	capabilities := map[string]any{
 		"tools": map[string]any{"listChanged": true},
@@ -177,7 +215,7 @@ func (s *Server) handleInitialize(req Request) Response {
 	result := map[string]any{
 		"protocolVersion": negotiateProtocolVersion(req.Params),
 		"capabilities":    capabilities,
-		"serverInfo":      map[string]any{"name": name, "version": version},
+		"serverInfo":      serverInfo,
 	}
 	if instructions != "" {
 		result["instructions"] = instructions

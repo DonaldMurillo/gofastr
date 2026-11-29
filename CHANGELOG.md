@@ -26,6 +26,36 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Added
 
+- **MCP `subscriptions/listen`** on `ServeSSE` (what `framework.WithMCP()`
+  mounts): a `2026-07-28` client opens one long-lived stream that carries
+  only the change notifications its filter asks for, each tagged with
+  `_meta["io.modelcontextprotocol/subscriptionId"]`
+  (`mcp.MetaSubscriptionID`), under the same gates and limits as the
+  legacy GET stream. A caller at its stream cap gets `429` with
+  `mcp.ErrTooManyStreams` (-32000). `ServeHTTP` and stdio answer `-32601`. See
+  [MCP server](framework/docs/content/mcp.md#per-request-protocol-2026-07-28)
+  ([#946](https://github.com/DonaldMurillo/gofastr/pull/946)).
+- **MCP `2026-07-28`, beside the handshake revisions.** A request whose
+  `params._meta` names `io.modelcontextprotocol/protocolVersion` is served
+  under `2026-07-28` with no `initialize`, on stdio and HTTP; every other
+  request is served as before. New: `server/discover`, the result fields
+  (`resultType`, serverInfo in `_meta`, `ttlMs`/`cacheScope`), the
+  `Mcp-Method`/`Mcp-Name` header checks, `LatestHandshakeVersion`,
+  `HandshakeProtocolVersions()`, `ErrHeaderMismatch`,
+  `ErrMissingRequiredClientCapability`, `ErrUnsupportedProtocolVersion`
+  and the `Meta*` key constants. A `-32022` refusal's `data.supported`
+  lists only the per-request revisions; a request naming a handshake
+  revision in `_meta` is refused with a message that says to use
+  `initialize`. See
+  [MCP server](framework/docs/content/mcp.md#per-request-protocol-2026-07-28)
+  ([#945](https://github.com/DonaldMurillo/gofastr/pull/945)).
+- **MCP `2025-11-25`.** `initialize` now negotiates `2025-11-25` beside
+  `2025-06-18` and `2025-03-26`. New: `WithToolIcons`,
+  `WithResourceIcons`, `WithResourceTemplateIcons`, `WithPromptIcons`
+  (an `https` or `data:` src, else they panic), `SetServerDetails` for
+  serverInfo's title, description, websiteUrl and icons, and
+  `ErrResourceNotFound` (-32002). See [MCP server](framework/docs/content/mcp.md)
+  ([#944](https://github.com/DonaldMurillo/gofastr/pull/944)).
 - **`mcp.ProtocolVersionHeader`** names the `MCP-Protocol-Version` HTTP
   header. See [MCP server](framework/docs/content/mcp.md)
   ([#943](https://github.com/DonaldMurillo/gofastr/pull/943)).
@@ -37,6 +67,24 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Changed
 
+- **BREAKING: `mcp.LatestProtocolVersion` is now `2026-07-28`**, which has
+  no handshake. `initialize` falls back to the new `LatestHandshakeVersion`
+  (`2025-11-25`), and `SupportedProtocolVersions()` now lists `2026-07-28`
+  first; use `HandshakeProtocolVersions()` for the revisions `initialize`
+  negotiates. Code that sent `LatestProtocolVersion` in `initialize`
+  should send `LatestHandshakeVersion`
+  ([#945](https://github.com/DonaldMurillo/gofastr/pull/945)).
+- **BREAKING: MCP not-found codes and argument refusals follow the spec.**
+  An unknown or gate-hidden tool now answers `-32602` and an unknown or
+  hidden resource `-32002`; both answered `-32601` before. Arguments that
+  fail a tool's `inputSchema` now answer `tools/call` with an `isError`
+  result naming the argument, not a JSON-RPC error, so a model can retry;
+  `CallTool` still returns the `-32602` `*RPCError`. Only the call's own
+  schema check answers `isError`: a handler returning a nested `CallTool`'s
+  refusal answers it as that JSON-RPC error. A client that branched
+  on those codes must read the new ones. See
+  [MCP server](framework/docs/content/mcp.md)
+  ([#944](https://github.com/DonaldMurillo/gofastr/pull/944)).
 - **BREAKING: `core/mcp` refuses an unsupported `MCP-Protocol-Version`
   header.** `ServeHTTP` and `ServeSSE` answer `400` with `-32600` and
   `{supported, requested}` when the header names a revision `initialize`
