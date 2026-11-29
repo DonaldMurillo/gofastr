@@ -189,7 +189,7 @@ few lines, and link the PR or the docs page for the rest.
 ### Fixed
 - **`Redirect` and `RedirectPattern`** collapse chains with intermediate query
   strings or fragments to a single hop, carrying them to the final target
-  ([#N](PR_URL)).
+  ([#964](https://github.com/DonaldMurillo/gofastr/pull/964)).
 
 - **Anchored popovers go with their trigger**
   ([#947](https://github.com/DonaldMurillo/gofastr/issues/947)). A popover
