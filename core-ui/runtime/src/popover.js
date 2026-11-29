@@ -87,12 +87,13 @@
     // A trigger inside an open auto popover (the phone sheet) holds the
     // popover inside it, so a click in the popover is a click in the
     // sheet and does not light-dismiss it; a root a closed sheet still
-    // holds goes back to <body>.
+    // holds goes back to <body>. A modal dialog nearer the trigger wins:
+    // the widget runtime mounted the root inside it, the page's live part.
     if (root.showPopover) {
       const auto = ':is([popover=""],[popover=auto])';
-      const sheet = trigger.closest(auto + ':popover-open');
-      if (sheet) { if (root.parentNode !== sheet) sheet.append(root); }
-      else if (root.parentElement?.closest(auto)) NS.doc.appendBody(root);
+      const near = trigger.closest('dialog:modal,' + auto + ':popover-open');
+      if (near?.matches(auto)) { if (root.parentNode !== near) near.append(root); }
+      else if (!near && root.parentElement?.closest(auto)) NS.doc.appendBody(root);
     }
 
     const place = () => {

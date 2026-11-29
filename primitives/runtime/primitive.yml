@@ -133,10 +133,11 @@ invariants:
       - test: core-ui/runtime.TestPopoverTheBrowserWillNotRaiseStillDraws
       - test: core-ui/runtime.TestPopoverWithoutThePopoverAPIIsStillPlaced
   - id: anchored-popover-goes-with-its-trigger
-    rule: A trigger inside an open auto popover (a phone sheet) holds the anchored popover inside that popover, so a click in it does not light-dismiss the sheet, and the anchored popover closes when the sheet does; opened again from outside any auto popover, a root a closed one still holds goes back to <body>. After a client navigation, an anchored popover whose trigger left the page closes.
+    rule: A trigger inside an open auto popover (a phone sheet) holds the anchored popover inside that popover, so a click in it does not light-dismiss the sheet, and the anchored popover closes when the sheet does; a modal dialog nearer the trigger keeps the root the widget runtime mounted inside it, live; opened again from outside any auto popover, a root a closed one still holds goes back to <body>. After a client navigation, an anchored popover whose trigger left the page closes.
     enforced_by:
       - test: core-ui/runtime.TestPopoverInsideASheetStaysWithTheSheet
       - test: core-ui/runtime.TestNavigationAwayFromTheTriggerClosesThePopover
+      - test: core-ui/runtime.TestPopoverInADialogInsideASheetStaysLive
   - id: escape-waits-for-widgetfocus
     rule: An Escape pressed while a modal or popover is open and the demand-loaded widgetfocus module has not registered yet is handed to that module once it loads, so it closes the top layer instead of being lost, unless a layer opened or closed in between; an Escape that belongs to an IME is never forwarded.
     enforced_by:
