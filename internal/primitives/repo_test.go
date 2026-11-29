@@ -339,6 +339,7 @@ var ownedPackages = []string{
 	"internal/analyzers/poisonedconn",
 	"internal/analyzers/quoteident",
 	"internal/analyzers/ratelimitkey",
+	"internal/analyzers/rawtext",
 	"internal/analyzers/recovercallback",
 	"internal/analyzers/recoverlog",
 	"internal/analyzers/recoverwrite",
