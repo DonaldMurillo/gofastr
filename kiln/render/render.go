@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"io"
 	"log/slog"
 	"maps"
 	"net/http"
@@ -100,6 +101,35 @@ func mapHookType(when string) (framework.HookType, error) {
 	return 0, fmt.Errorf("unknown hook event %q", when)
 }
 
+type routeResponseWriter struct {
+	http.ResponseWriter
+	wroteHeader bool
+}
+
+func (w *routeResponseWriter) WriteHeader(code int) {
+	w.ResponseWriter.WriteHeader(code)
+	if code < 100 || code >= 200 {
+		w.wroteHeader = true
+	}
+}
+
+func (w *routeResponseWriter) Write(b []byte) (int, error) {
+	w.wroteHeader = true
+	return w.ResponseWriter.Write(b)
+}
+
+func (w *routeResponseWriter) Flush() {
+	w.wroteHeader = true
+	_ = http.NewResponseController(w.ResponseWriter).Flush()
+}
+
+func (w *routeResponseWriter) ReadFrom(r io.Reader) (int64, error) {
+	w.wroteHeader = true
+	return io.Copy(w.ResponseWriter, r)
+}
+
+func (w *routeResponseWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+
 func applyRoutes(app *framework.App, w *world.World) error {
 	for _, r := range w.Routes {
 		if r == nil || r.Method == "" || r.Path == "" {
@@ -119,7 +149,12 @@ func applyRoutes(app *framework.App, w *world.World) error {
 				http.Error(rw, "render failed", http.StatusInternalServerError)
 				return
 			}
-			if err := resp.WriteTo(rw); err != nil {
+			tw := &routeResponseWriter{ResponseWriter: rw}
+			if err := resp.WriteTo(tw); err != nil {
+				slog.Error("kiln render", "err", err)
+				if !tw.wroteHeader {
+					http.Error(rw, "render failed", http.StatusInternalServerError)
+				}
 				return
 			}
 		}))
