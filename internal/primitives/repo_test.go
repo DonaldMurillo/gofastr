@@ -337,15 +337,20 @@ var ownedPackages = []string{
 	"cmd/gofastr/internal/verifycmd",
 	"cmd/gofastr/internal/plugincmd",
 	// internal/ leaf packages.
+	"internal/appid",
 	"internal/atomicfile",
 	"internal/filelock",
 	"internal/fileperm",
 	"internal/fileperm/filepermtest",
 	"internal/heldfiletest",
+	"internal/linuxbundle",
+	"internal/linuxbundle/linuxbundletest",
+	"internal/procalive",
 	"internal/renderdiag",
 	"internal/retired",
 	"internal/retired/internal/tablegen",
 	"internal/retired/names",
+	"internal/winversion",
 }
 
 //gofastr:test-reads primitives/ *.go
