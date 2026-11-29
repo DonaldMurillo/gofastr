@@ -85,7 +85,6 @@ func (c *Registry) Lint() []Finding {
 	return l.out
 }
 
-// related reports whether one id is the other or its ancestor.
 func related(a, b string) bool {
 	return a == b || strings.HasPrefix(a, b+".") || strings.HasPrefix(b, a+".")
 }
@@ -108,8 +107,6 @@ func (l *linter) isFile(rel string) bool {
 	return err == nil && !info.IsDir()
 }
 
-// expand lists the files a code entry covers: a trailing slash is a
-// directory tree, anything else a path.Match pattern.
 func (l *linter) expand(entry string) ([]string, error) {
 	var out []string
 	if dir, ok := strings.CutSuffix(entry, "/"); ok {
@@ -117,8 +114,6 @@ func (l *linter) expand(entry string) ([]string, error) {
 		_ = fs.WalkDir(l.c.fsys, dir, func(p string, d fs.DirEntry, err error) error {
 			switch {
 			case err != nil:
-				// A missing directory is the "matches no file" finding; any
-				// other failure means part of the tree went unchecked.
 				if unread == nil && !errors.Is(err, fs.ErrNotExist) {
 					unread = err
 				}
@@ -280,7 +275,6 @@ func (l *linter) testsIn(dir string) map[string]bool {
 	names := map[string]bool{}
 	files, _ := fs.Glob(l.c.fsys, path.Join(dir, "*_test.go"))
 	for _, f := range files {
-		// Parsed, not matched: a test inside a block comment is not a test.
 		file, _ := parseGoFile(l.c.fsys, f, 0)
 		if file == nil {
 			continue
@@ -295,8 +289,6 @@ func (l *linter) testsIn(dir string) map[string]bool {
 	return names
 }
 
-// isTestName follows the go command: Test, or Test followed by anything
-// but a lower-case letter. Testhelper is a helper, not a test.
 func isTestName(name string) bool {
 	rest, ok := strings.CutPrefix(name, "Test")
 	if !ok {

@@ -338,6 +338,22 @@ func TestChainPicksTheDeepestOwner(t *testing.T) {
 	}
 }
 
+func TestATreeThatCannotBeReadIsAFinding(t *testing.T) {
+	body := strings.Replace(validPrimitive, "  - pkg/store/\n", "  - pkg/store/\n  - pkg/out/\n", 1)
+	body = strings.Replace(body, "      - pkg/heavy/\n", "      - pkg/heavy/\n      - pkg/out/\n", 1)
+	root := fixture(t, body)
+	// A link out of the root cannot be followed through os.Root, so the walk fails with something other than "not found".
+	if err := os.Symlink(t.TempDir(), filepath.Join(root, "pkg", "out")); err != nil {
+		t.Fatal(err)
+	}
+	got := strings.Join(lint(t, root), "\n")
+	for _, want := range []string{`code "pkg/out/" could not be read in full`, `applies "pkg/out/" could not be read in full`} {
+		if !strings.Contains(got, want) {
+			t.Errorf("want a finding containing %q, got:\n%s", want, got)
+		}
+	}
+}
+
 func TestGenerateAndStale(t *testing.T) {
 	root := fixture(t, validPrimitive)
 	c, _, err := Load(root)
