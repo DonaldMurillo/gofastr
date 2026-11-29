@@ -10,6 +10,8 @@ import (
 	"strings"
 
 	"golang.org/x/tools/go/analysis"
+
+	"github.com/DonaldMurillo/gofastr/internal/analyzers/internal/pathflow"
 )
 
 var maxNameRe = regexp.MustCompile(`(?i)max|limit|cap|ceil`)
@@ -21,7 +23,7 @@ func checkOverflowArms(pass *analysis.Pass, fn *funcInfo, idx *pkgIndex) {
 	usesBitsMul := false
 	ast.Inspect(fn.body, func(n ast.Node) bool {
 		if call, ok := n.(*ast.CallExpr); ok {
-			if q := pkgFunc(pass, call.Fun); strings.HasPrefix(q, "math/bits.Mul") {
+			if q := pathflow.QualifiedFunc(pass, ast.Unparen(call.Fun)); strings.HasPrefix(q, "math/bits.Mul") {
 				usesBitsMul = true
 			}
 		}
@@ -78,7 +80,7 @@ func checkDurationMul(pass *analysis.Pass, fn *funcInfo, r *roots, mul *ast.Bina
 func checkSentinelPlus(pass *analysis.Pass, fn *funcInfo, r *roots, call *ast.CallExpr) {
 	var args []ast.Expr
 	name := ""
-	switch q := pkgFunc(pass, call.Fun); q {
+	switch q := pathflow.QualifiedFunc(pass, ast.Unparen(call.Fun)); q {
 	case "io.LimitReader":
 		if len(call.Args) == 2 {
 			args, name = call.Args[1:], "io.LimitReader"
@@ -373,21 +375,6 @@ func isTimeUnit(pass *analysis.Pass, e ast.Expr) bool {
 	return false
 }
 
-func pkgFunc(pass *analysis.Pass, fun ast.Expr) string {
-	sel, ok := ast.Unparen(fun).(*ast.SelectorExpr)
-	if !ok {
-		return ""
-	}
-	fn, ok := pass.TypesInfo.Uses[sel.Sel].(*types.Func)
-	if !ok || fn.Pkg() == nil {
-		return ""
-	}
-	if sig, ok := fn.Type().(*types.Signature); ok && sig.Recv() != nil {
-		return ""
-	}
-	return fn.Pkg().Path() + "." + fn.Name()
-}
-
 type roots struct {
 	pass   *analysis.Pass
 	idx    *pkgIndex
@@ -518,7 +505,7 @@ func isParseCall(pass *analysis.Pass, e ast.Expr) bool {
 	if !ok {
 		return false
 	}
-	switch pkgFunc(pass, call.Fun) {
+	switch pathflow.QualifiedFunc(pass, ast.Unparen(call.Fun)) {
 	case "strconv.Atoi", "strconv.ParseInt", "strconv.ParseUint", "strconv.ParseFloat":
 		return true
 	}
