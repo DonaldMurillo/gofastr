@@ -189,7 +189,8 @@ few lines, and link the PR or the docs page for the rest.
 ### Fixed
 - **`App.ExportStatic`** names both the redirect source and the static file
   when an exact redirect needs a directory at the same path as the file.
-  Move the file or change the redirect source.
+  Move the file or change the redirect source
+  ([#970](https://github.com/DonaldMurillo/gofastr/pull/970)).
 
 - **`Redirect` and `RedirectPattern`** collapse chains with intermediate query
   strings or fragments to a single hop, carrying them to the final target.
