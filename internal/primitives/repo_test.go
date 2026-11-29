@@ -341,6 +341,7 @@ var ownedPackages = []string{
 	"internal/telemetry/otelspan",
 	"internal/telemetry/telemetrygen",
 	"internal/telemetry/telemetrytest",
+	"internal/testapps/desktop-notes",
 	"internal/testapps/processmodule-demo",
 	"internal/testapps/processmodule-demo/host",
 	"internal/testapps/processmodule-demo/surface",
