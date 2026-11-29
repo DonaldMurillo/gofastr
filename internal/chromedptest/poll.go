@@ -8,10 +8,8 @@ import (
 	"github.com/chromedp/chromedp"
 )
 
-// Poll evaluates expr in the page until it resolves to true or the
-// timeout passes, sleeping 200ms between attempts. It returns the
-// chromedp error from the failing evaluation, or a timeout error naming
-// expr; the caller supplies the failure label.
+// Poll evaluates expr every 200ms until it is true, an evaluation errors
+// or timeout passes.
 func Poll(ctx context.Context, expr string, timeout time.Duration) error {
 	deadline := time.Now().Add(timeout)
 	for {
