@@ -6,6 +6,7 @@ import (
 	"bufio"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -78,12 +79,22 @@ func pendingFromFile(path string) ([]pair, error) {
 		return nil, err
 	}
 	defer f.Close()
+	return readPending(f, path)
+}
+
+func readPending(r io.Reader, path string) ([]pair, error) {
 	var pending []pair
-	scanner := bufio.NewScanner(f)
+	reader := bufio.NewReader(r)
 	lineNo := 0
-	for scanner.Scan() {
+	var readErr error
+	for readErr == nil {
+		var raw string
+		raw, readErr = reader.ReadString('\n')
+		if raw == "" {
+			break
+		}
 		lineNo++
-		line := strings.TrimSpace(scanner.Text())
+		line := strings.TrimSpace(raw)
 		if line == "" || strings.HasPrefix(line, "#") {
 			continue
 		}
@@ -105,8 +116,8 @@ func pendingFromFile(path string) ([]pair, error) {
 		}
 		pending = append(pending, pair{key, val})
 	}
-	if err := scanner.Err(); err != nil {
-		return nil, err
+	if readErr != io.EOF {
+		return nil, readErr
 	}
 	return pending, nil
 }

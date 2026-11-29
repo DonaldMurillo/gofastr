@@ -1,10 +1,28 @@
 package secrets
 
 import (
+	"errors"
+	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"testing/iotest"
 )
+
+func TestReadPendingDiscardsKeysOnReadError(t *testing.T) {
+	const key = "HARNESS_PARTIAL_READ_TEST_API_KEY"
+	t.Setenv(key, "")
+	if err := os.Unsetenv(key); err != nil {
+		t.Fatal(err)
+	}
+	valid := strings.NewReader(key + "=fixture\n")
+	r := io.MultiReader(valid, iotest.ErrReader(io.ErrUnexpectedEOF))
+	pending, err := readPending(r, "env")
+	if !errors.Is(err, io.ErrUnexpectedEOF) || len(pending) != 0 {
+		t.Fatalf("readPending returned %d pending keys, error %v; want no keys and unexpected EOF", len(pending), err)
+	}
+}
 
 func TestLoadFromAndWalkUp(t *testing.T) {
 	// Set up: <tmp>/.git, <tmp>/.harness-secrets/env, <tmp>/a/b/c
