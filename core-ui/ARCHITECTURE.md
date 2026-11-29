@@ -2465,6 +2465,8 @@ checks use the same decoded segment comparisons as screens.
 
 An exact or pattern redirect looks up each successive target by path alone,
 normalizing it just as it would an incoming request path.
+Exact redirects use the same normalization for their source paths, but
+`Routes()` keeps each registered spelling for the manifest and static export.
 Later targets override earlier query pairs by decoded key and replace the
 fragment only when they specify one. The host forwards request query pairs
 whose keys the collapsed target does not set.
