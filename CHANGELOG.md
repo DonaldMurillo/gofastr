@@ -71,6 +71,11 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Changed
 
+- **BREAKING — `dsl.ParseDSL` requires complete dot-separated calls.**
+  Put a dot between the entity name and the first call, and between
+  subsequent calls. Remove trailing dots. The same grammar applies to
+  `dsl.BuildDSLQuery`. See [Query DSL](framework/docs/content/query-dsl.md#programmatic-dsl-frameworkdsl)
+  ([#922](https://github.com/DonaldMurillo/gofastr/pull/922)).
 - **BREAKING: `mcp.LatestProtocolVersion` is now `2026-07-28`**, which has
   no handshake. `initialize` falls back to the new `LatestHandshakeVersion`
   (`2025-11-25`), and `SupportedProtocolVersions()` now lists `2026-07-28`
@@ -191,6 +196,15 @@ few lines, and link the PR or the docs page for the rest.
   `PhoneSheet` no longer closes the sheet. An anchored popover closes when
   a client navigation takes its trigger off the page.
 
+- **HTTP cache and discovery.** Conditional GETs reach the origin, the
+  cache forwards early hints and trailers, OpenAPI path parameters are
+  required, and the API catalog uses `application/linkset+json`.
+  `cache.GetOrSet` rejects an invalid destination before loading data
+  ([#922](https://github.com/DonaldMurillo/gofastr/pull/922)).
+- **SDK archives and shutdown.** SDK ZIP paths are validated before
+  packing, concurrent calls can stop the outbox relay safely, and
+  lifecycle readiness becomes false as shutdown begins
+  ([#922](https://github.com/DonaldMurillo/gofastr/pull/922)).
 - **`gofastr generate app` no longer follows a font download's redirect
   to another host or to plain http.** It asks only https fonts.googleapis.com
   and fonts.gstatic.com for a theme's fonts, but followed any redirect
