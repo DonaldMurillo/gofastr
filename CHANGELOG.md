@@ -188,8 +188,7 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 - `freeze.AppSpecYAML` rejects map keys containing carriage returns instead of
-  returning YAML that GoFastr cannot parse.
-
+  returning YAML that GoFastr cannot parse. ([#961](https://github.com/DonaldMurillo/gofastr/pull/961))
 - **Anchored popovers go with their trigger**
   ([#947](https://github.com/DonaldMurillo/gofastr/issues/947)). A popover
   opened from inside a phone sheet stays inside it, so clicking in the
