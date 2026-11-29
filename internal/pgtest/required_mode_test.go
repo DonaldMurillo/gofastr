@@ -16,6 +16,7 @@ func TestMissingPostgresFailsOnlyWhenRequired(t *testing.T) {
 		{"1", "", true},
 		{"", "true", true},
 		{"", "", false},
+		{" \t", "", false},
 	} {
 		cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestPGHarnessRequired$", "-test.v")
 		cmd.Env = append(os.Environ(), "TEST_POSTGRES_DSN=", "PGTEST_REQUIRED="+tc.required, "GITHUB_ACTIONS="+tc.actions)
