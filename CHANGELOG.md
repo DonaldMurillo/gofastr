@@ -178,9 +178,11 @@ few lines, and link the PR or the docs page for the rest.
   v5 leaves dotfiles out.
 
 ### Fixed
-- **Anchored popovers go with their trigger** (#947). A popover opened
-  from inside a phone sheet stays inside it, so clicking in the popover no
-  longer closes the sheet, and it closes when the sheet does. A
+- **Anchored popovers go with their trigger**
+  ([#947](https://github.com/DonaldMurillo/gofastr/issues/947)). A popover
+  opened from inside a phone sheet stays inside it, so clicking in the
+  popover no longer closes the sheet, and it closes when the sheet does;
+  Back to the page no longer brings back a stale copy of it. A
   `NotificationBell` or any other `data-cui-open` link inside a
   `PhoneSheet` no longer closes the sheet. An anchored popover closes when
   a client navigation takes its trigger off the page.
