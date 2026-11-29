@@ -26,6 +26,39 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Added
 
+- **MCP `subscriptions/listen`** on `ServeSSE` (what `framework.WithMCP()`
+  mounts): a `2026-07-28` client opens one long-lived stream that carries
+  only the change notifications its filter asks for, each tagged with
+  `_meta["io.modelcontextprotocol/subscriptionId"]`
+  (`mcp.MetaSubscriptionID`), under the same gates and limits as the
+  legacy GET stream. A caller at its stream cap gets `429` with
+  `mcp.ErrTooManyStreams` (-32000). `ServeHTTP` and stdio answer `-32601`. See
+  [MCP server](framework/docs/content/mcp.md#per-request-protocol-2026-07-28)
+  ([#946](https://github.com/DonaldMurillo/gofastr/pull/946)).
+- **MCP `2026-07-28`, beside the handshake revisions.** A request whose
+  `params._meta` names `io.modelcontextprotocol/protocolVersion` is served
+  under `2026-07-28` with no `initialize`, on stdio and HTTP; every other
+  request is served as before. New: `server/discover`, the result fields
+  (`resultType`, serverInfo in `_meta`, `ttlMs`/`cacheScope`), the
+  `Mcp-Method`/`Mcp-Name` header checks, `LatestHandshakeVersion`,
+  `HandshakeProtocolVersions()`, `ErrHeaderMismatch`,
+  `ErrMissingRequiredClientCapability`, `ErrUnsupportedProtocolVersion`
+  and the `Meta*` key constants. A `-32022` refusal's `data.supported`
+  lists only the per-request revisions; a request naming a handshake
+  revision in `_meta` is refused with a message that says to use
+  `initialize`. See
+  [MCP server](framework/docs/content/mcp.md#per-request-protocol-2026-07-28)
+  ([#945](https://github.com/DonaldMurillo/gofastr/pull/945)).
+- **MCP `2025-11-25`.** `initialize` now negotiates `2025-11-25` beside
+  `2025-06-18` and `2025-03-26`. New: `WithToolIcons`,
+  `WithResourceIcons`, `WithResourceTemplateIcons`, `WithPromptIcons`
+  (an `https` or `data:` src, else they panic), `SetServerDetails` for
+  serverInfo's title, description, websiteUrl and icons, and
+  `ErrResourceNotFound` (-32002). See [MCP server](framework/docs/content/mcp.md)
+  ([#944](https://github.com/DonaldMurillo/gofastr/pull/944)).
+- **`mcp.ProtocolVersionHeader`** names the `MCP-Protocol-Version` HTTP
+  header. See [MCP server](framework/docs/content/mcp.md)
+  ([#943](https://github.com/DonaldMurillo/gofastr/pull/943)).
 - **`migrate.DetectDialectStrictContext(ctx, db)`** detects the dialect
   like `DetectDialectStrict` and stops probing, or waiting to retry, when
   `ctx` ends, returning its error. See
@@ -39,6 +72,60 @@ few lines, and link the PR or the docs page for the rest.
   subsequent calls. Remove trailing dots. The same grammar applies to
   `dsl.BuildDSLQuery`. See [Query DSL](framework/docs/content/query-dsl.md#programmatic-dsl-frameworkdsl)
   ([#922](https://github.com/DonaldMurillo/gofastr/pull/922)).
+- **BREAKING: `mcp.LatestProtocolVersion` is now `2026-07-28`**, which has
+  no handshake. `initialize` falls back to the new `LatestHandshakeVersion`
+  (`2025-11-25`), and `SupportedProtocolVersions()` now lists `2026-07-28`
+  first; use `HandshakeProtocolVersions()` for the revisions `initialize`
+  negotiates. Code that sent `LatestProtocolVersion` in `initialize`
+  should send `LatestHandshakeVersion`
+  ([#945](https://github.com/DonaldMurillo/gofastr/pull/945)).
+- **BREAKING: MCP not-found codes and argument refusals follow the spec.**
+  An unknown or gate-hidden tool now answers `-32602` and an unknown or
+  hidden resource `-32002`; both answered `-32601` before. Arguments that
+  fail a tool's `inputSchema` now answer `tools/call` with an `isError`
+  result naming the argument, not a JSON-RPC error, so a model can retry;
+  `CallTool` still returns the `-32602` `*RPCError`. Only the call's own
+  schema check answers `isError`: a handler returning a nested `CallTool`'s
+  refusal answers it as that JSON-RPC error. A client that branched
+  on those codes must read the new ones. See
+  [MCP server](framework/docs/content/mcp.md)
+  ([#944](https://github.com/DonaldMurillo/gofastr/pull/944)).
+- **BREAKING: `core/mcp` refuses an unsupported `MCP-Protocol-Version`
+  header.** `ServeHTTP` and `ServeSSE` answer `400` with `-32600` and
+  `{supported, requested}` when the header names a revision `initialize`
+  does not negotiate, or is repeated. Before, the header was ignored. A
+  client that sends its own newest revision instead of the one `initialize`
+  negotiated now gets `400`; send the negotiated one. An absent header is
+  still served. See [MCP server](framework/docs/content/mcp.md)
+  ([#943](https://github.com/DonaldMurillo/gofastr/pull/943)).
+- **BREAKING: `gofastr validate` refuses an `app.static_dir` with a
+  directory whose name starts with a dot**, such as `.git`, `.env.d` or
+  `public/.git`. The app would have served the repository's history or
+  config to anyone. Serve a directory of its own, such as `static`
+  ([#938](https://github.com/DonaldMurillo/gofastr/issues/938)).
+
+- **BREAKING: a `.json` app spec refuses `{}` where an access or database
+  setting takes a single value** (`read`, `create`, `update`, `delete`,
+  `role`, `owner_field`, `tenant_field`, `read_scope.unrestricted`,
+  `app.db.driver` and the rest). `{}` used to load as blank, the weakest
+  setting: `"read": {}` opened reads to everyone, and
+  `"unrestricted": {}` let every signed-in user past the read scope. Write
+  the value, or leave the key out
+  ([#937](https://github.com/DonaldMurillo/gofastr/issues/937)).
+
+- **BREAKING: `gofastr harness` and `gofastr harness mcp` read their
+  config directory (repository-key approvals, `permissions.json`, user
+  `skills/`, the credential salt and `creds.enc`) from
+  `$XDG_CONFIG_HOME/gofastr/harness`**, where `gofastr harness creds`
+  already wrote it. Before, they always read `~/.config/gofastr/harness`,
+  so with `XDG_CONFIG_HOME` set a stored credential was never seen. If you
+  set `XDG_CONFIG_HOME` and kept files under `~/.config/gofastr/harness`,
+  move them to the new directory. A relative `XDG_CONFIG_HOME` is now
+  ignored by all three commands, as the XDG spec says, and they use
+  `~/.config/gofastr/harness`: run inside a cloned repository, a relative
+  path named files the repository's author wrote. If `gofastr harness creds`
+  stored files under a relative `XDG_CONFIG_HOME`, move them to
+  `~/.config/gofastr/harness` or set an absolute path.
 - **BREAKING: a bare list control key no longer filters a same-named
   column.** `?direction=desc`, `?page=2`, `?sort=...` and the other
   control keys (`q` too, when the entity has `SearchFields`) are read only
@@ -106,6 +193,36 @@ few lines, and link the PR or the docs page for the rest.
   packing, concurrent calls can stop the outbox relay safely, and
   lifecycle readiness becomes false as shutdown begins
   ([#922](https://github.com/DonaldMurillo/gofastr/pull/922)).
+- **`gofastr generate app` no longer follows a font download's redirect
+  to another host or to plain http.** It asks only https fonts.googleapis.com
+  and fonts.gstatic.com for a theme's fonts, but followed any redirect
+  their answers named; a redirect within the same https host
+  still works ([#936](https://github.com/DonaldMurillo/gofastr/pull/936)).
+
+- **The app-spec PII lint no longer suggests `multi_tenant: true`**, which
+  `gofastr validate` refuses for a generated app. It names `owner_field` and
+  an `access.read` permission
+  ([#939](https://github.com/DonaldMurillo/gofastr/issues/939)).
+
+- **`gofastr generate`'s unscoped-read warning no longer suggests
+  `multi_tenant: true`**, which `gofastr validate` refuses for a generated
+  app. It names `owner_field` and an `access.read` permission
+  ([#939](https://github.com/DonaldMurillo/gofastr/issues/939)).
+
+- **`gofastr release --url` no longer prints the credentials in a URL it
+  refuses.** The error shows `https://REDACTED@host/...`, so a token in
+  the URL stays out of the terminal and CI logs
+  ([#934](https://github.com/DonaldMurillo/gofastr/pull/934)).
+
+- **`gofastr dev`'s hold page answers `/__livereload` only to its own host
+  names** on a loopback bind, as the page already did for the build output.
+  A page on a name rebound to 127.0.0.1 gets 403
+  ([#941](https://github.com/DonaldMurillo/gofastr/issues/941)).
+
+- **`gofastr telemetry … --json` escapes C1, bidi and zero-width runes**
+  in every subcommand, so a stored route or error cannot reach the terminal
+  raw. A byte that is not UTF-8 inside a stored line's string prints as the
+  escape for U+FFFD. A program reading the JSON decodes the same values.
 - **Toasts show on the top layer and wait out a modal** (#706). The
   toast stack's widget is a manual popover while it holds a toast, so a
   toast shows above menus, popovers and tooltips already open, including
