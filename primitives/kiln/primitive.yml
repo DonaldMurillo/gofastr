@@ -4,6 +4,7 @@ code:
   - kiln/effect/
   - kiln/freeze/
   - kiln/live/
+  - kiln/render/
 docs:
   - framework/docs/content/kiln.md
 invariants:
@@ -38,3 +39,7 @@ invariants:
     enforced_by:
       - test: kiln/effect.TestInformationalStatusRejected
       - test: kiln/render.TestRespondJSONInformationalStatusOverHTTP
+  - id: apply-routes-logs-and-500s-preheader-write-errors
+    rule: Kiln render.Apply route handlers log any Response.WriteTo error and answer 500 when the error happens before response headers are written, rather than letting net/http emit an implicit empty 200; post-header write errors are logged without writing a second header or error body.
+    enforced_by:
+      - test: kiln/render.TestApplyRouteWriteToErrors
