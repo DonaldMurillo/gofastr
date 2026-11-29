@@ -1,0 +1,38 @@
+primitive: tools.analyzers.reqparamlimit
+summary: The reqparamlimit analyzer, which reports a request-sourced limit-shaped map value passed unclamped to a limit-shaped parameter, a client-controlled denial-of-service lever.
+code:
+  - internal/analyzers/reqparamlimit/
+invariants:
+  - id: extraction
+    rule: A type assertion or type switch on m["limit"], "max", "hits", "count", "page_size", "batch_size", "top" or "take" (case-insensitive, underscore optional), where m is map[string]any-shaped (string key, empty-interface element, aliases included), taints its result; typed maps and other keys taint nothing.
+    enforced_by:
+      - test: internal/analyzers/reqparamlimit.TestReqParamLimit
+  - id: sink-is-the-parameter-name
+    rule: A tainted value in a positional argument whose parameter, resolved from the callee's signature, has a name in the same set is reported once per call, at the first such argument.
+    enforced_by:
+      - test: internal/analyzers/reqparamlimit.TestReqParamLimit
+  - id: clamps-clear
+    rule: A comparison of the tainted variable with a literal or a max-prefixed identifier or field in an if, switch or for condition clears it, as do a min or max builtin in the assigning expression and a reassignment from an untainted value.
+    enforced_by:
+      - test: internal/analyzers/reqparamlimit.TestReqParamLimit
+  - id: taint-is-straight-line
+    rule: Taint learned in a branch, loop body or closure stays there, and only assignments inside type switch clauses escape the switch.
+    enforced_by:
+      - test: internal/analyzers/reqparamlimit.TestReqParamLimit
+decisions:
+  - id: vettool-lane
+    date: 2026-09-01
+    status: accepted
+    decision: The rule is a type-aware vet analyzer, not a contracts pattern rule, because it reads the callee's parameter name from its signature and the map's type identity.
+    rejected:
+      - option: a string-pattern rule in the contracts lane
+        why: An import alias or selector spelling hides the parameter name, and a pattern cannot tell map[string]any from a typed config map.
+    upholds: [sink-is-the-parameter-name, extraction]
+  - id: unresolved-callee-fallback
+    date: 2026-09-01
+    status: accepted
+    decision: When no signature resolves, only the final positional argument is treated as limit-shaped.
+    rejected:
+      - option: treat every argument of an unresolved callee as a sink
+        why: In compiling code the signature almost always resolves, so the fallback is a narrow backstop rather than a source of noise.
+    revisit_if: The fallback is shown unreachable on the whole repo and can be deleted.
