@@ -26,6 +26,10 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Added
 
+- **Project CLI plugins can declare `go_package` and `config`**
+  in `gofastr.settings.yml`. `gofastr plugin trust` builds and verifies the Go
+  command before caching its executable. See
+  [CLI plugins](framework/docs/content/cli-plugins.md#project-plugins-from-go-source).
 - **MCP `subscriptions/listen`** on `ServeSSE` (what `framework.WithMCP()`
   mounts): a `2026-07-28` client opens one long-lived stream that carries
   only the change notifications its filter asks for, each tagged with
