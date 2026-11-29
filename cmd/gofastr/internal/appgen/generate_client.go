@@ -320,6 +320,7 @@ func sseLineSplitter() bufio.SplitFunc {
 			return i + 1, line, nil
 		}
 		if atEOF && i > start {
+			scanned = 0
 			return i, line, nil
 		}
 		scanned = i

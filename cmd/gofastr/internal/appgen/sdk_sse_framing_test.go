@@ -91,8 +91,11 @@ const clientSSEFramingTest = `package client
 import (
 	"context"
 	"encoding/json"
+	"io"
+	"net/http"
 	"os"
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -110,6 +113,40 @@ func TestWatchPreservesSSEData(t *testing.T) {
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("watch delivered %q, want %q", got, want)
+	}
+}
+
+type sseResponse string
+
+func (body sseResponse) RoundTrip(*http.Request) (*http.Response, error) {
+	return &http.Response{
+		StatusCode: http.StatusOK,
+		Body: io.NopCloser(strings.NewReader(string(body))),
+	}, nil
+}
+
+func TestWatchDiscardsIncompleteSSEEvent(t *testing.T) {
+	const complete = "event: done\ndata: complete\n\n"
+	for _, tc := range []struct {
+		name, stream string
+	}{
+		{"partial-field", complete + "event: unfinished"},
+		{"partial-data", complete + "data: received\ndata: partial"},
+		{"no-blank-line", complete + "data: unfinished\r"},
+		{"final-lone-cr", "event: done\rdata: complete\r\r"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			client := NewClient("http://example.test", &http.Client{Transport: sseResponse(tc.stream)})
+			var got [][2]string
+			err := client.WatchPosts(context.Background(), func(event string, data []byte) error {
+				got = append(got, [2]string{event, string(data)})
+				return nil
+			})
+			want := [][2]string{{"done", "complete"}}
+			if err != nil || !reflect.DeepEqual(got, want) {
+				t.Fatalf("watch delivered %q and error %v, want %q and no error", got, err, want)
+			}
+		})
 	}
 }
 `

@@ -67,6 +67,10 @@ invariants:
     rule: A single SSE data field can carry exactly 1 MiB of payload after excluding the BOM, field prefix and line ending. One payload byte more reports the event data cap, not the line cap.
     enforced_by:
       - test: cmd/gofastr/internal/appgen.TestSDKClientsBoundSSEEventData
+  - id: go-watch-handles-truncated-streams
+    rule: At clean EOF, a generated Go entity watcher returns without a scanner error and delivers only frames terminated by a blank line, including a blank line ending in a lone CR.
+    enforced_by:
+      - test: cmd/gofastr/internal/appgen.TestSDKWatchPreservesSSEData
   - id: uploads-only-for-writable-files
     rule: Upload calls and CLI file flags cover only the image and file fields a write carries that are neither hidden nor read_only.
     enforced_by:
