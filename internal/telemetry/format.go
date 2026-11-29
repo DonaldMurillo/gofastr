@@ -134,6 +134,9 @@ func Steps(tr Trace) []Step {
 		}
 	}
 	walk(roots, 0)
+	for i := range tr.Spans {
+		walk([]int{i}, 0)
+	}
 	return out
 }
 
