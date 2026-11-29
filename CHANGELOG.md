@@ -187,6 +187,10 @@ few lines, and link the PR or the docs page for the rest.
   v5 leaves dotfiles out.
 
 ### Fixed
+- **`gofastr test` no longer fails passing tests that log a line longer
+  than 64 KiB.** It prints the full scrubbed line and reports the test result
+  ([#PR](https://github.com/DonaldMurillo/gofastr/pull/PR)).
+
 - **Anchored popovers go with their trigger**
   ([#947](https://github.com/DonaldMurillo/gofastr/issues/947)). A popover
   opened from inside a phone sheet stays inside it, so clicking in the
