@@ -1,85 +1,8 @@
-// Package unboundedbody catches an inbound HTTP request body that is read
-// or decoded without a size cap, so a single request can spend the
-// server's memory.
-//
-// The class is a repeat offender here, fixed one sink at a time: multipart
-// bodies capped in memory but not on the wire, an unbounded IN-list split,
-// retained rate-limit key bytes, SSE subscription state, attacker-named
-// DNS lookups. Every fix was correct and none of them stopped the next
-// one, because "did anyone cap this body" is not visible at the call site.
-//
-// The check is type-aware on purpose. The dangerous shape is
-// io.ReadAll(r.Body) where r is an inbound *http.Request; the identical
-// spelling on an *http.Response is an outbound call whose peer you chose,
-// a different and much smaller risk. A grep cannot tell those apart, which
-// is why this lives in the vet lane rather than the contracts one.
-//
-// Read sinks include ReadAll, Copy, CopyBuffer, ReadFrom, JSON/XML/YAML
-// decoders, and fixed-buffer io.ReadFull. Binding r.Body to a local or
-// wrapping it in bufio.NewReader, NewReaderSize, or io.TeeReader keeps
-// the request body visible to the check.
-//
-// A cap counts only when it is on the path of the request being read:
-//
-//   - r.Body rebound from http.MaxBytesReader / io.LimitReader earlier in
-//     the reading function, or a same-package cap-establishing helper
-//     called with r first (limitBody(w, r) then io.ReadAll(r.Body));
-//   - the mount credit: the FuncDecl around the read (the handler, or the
-//     factory returning the handler literal) is referenced in the
-//     package only from inside the arguments of a call to a middleware
-//     that caps the request's Body before dispatch —
-//     battery/semantic/routes.go mounts
-//     limitBody(requireJSON(auth(indexHandler(idx)))), and a method value
-//     limitBody(http.HandlerFunc(s.serve)) counts the same;
-//   - the callers credit: every same-package caller of the reading
-//     function capped the request it passes in, by any spelling above.
-//
-// Until bug bash 2026-10-27 I12 a cap counted when MaxBytesReader or
-// LimitReader appeared anywhere in the same FILE (fileHasCap,
-// unboundedbody.go:107-108,516-518): one io.LimitReader in one handler
-// silenced an uncapped io.ReadAll(r.Body) in a separately mounted
-// sibling, and the capped fixture pinned exactly that.
-//
-// The second posture is per-handler form parity, born from the 2026-09-03
-// probe audit (entity_bodycap_red_test.go TestEntitySaveRedCapsBody on
-// battery/admin entitySave, body_limit_red_test.go TestSetupFormRedCapsBody
-// on battery/setup handleSubmit, formcaps_red_test.go
-// TestSiteDemoRedCapsFormBodies on examples/site servePaletteSearch and
-// WizardDemoHandler — all still open): r.ParseForm, r.ParseMultipartForm,
-// r.FormValue, r.PostFormValue and r.FormFile read the WHOLE body, and the
-// Go stdlib only refuses a urlencoded body at its own 10 MiB floor, ten
-// times the 1 MiB the auth battery caps the same shape at
-// (battery/auth/form_decode.go). The trigger is per handler function, not
-// per file: a cap a sibling handler established is not this handler's cap,
-// which is exactly how the probed sites sat in files whose other routes
-// were capped.
-//
-// Form parsing requires a local or caller-side cap.
-//
-// Silent postures, deliberately:
-//   - a bare r.Form / r.PostForm / r.MultipartForm read is not a trigger:
-//     the selector reads an already-parsed map, and the body read happened
-//     at the parse call, which is where this rule speaks (reporting both
-//     would double-report one surface);
-//   - only the FIRST trigger per request object per function reports
-//     (entitySave's ParseForm plus its three r.PostForm scans are one
-//     finding);
-//   - method routing is invisible to a per-function rule: a FormValue in
-//     a handler the router mounts GET-only never reads a body, but the
-//     mount is not visible here, so such a site still reports and carries
-//     an explicit cap (or a query-only accessor, r.URL.Query().Get)
-//     instead. In-tree no such site exists today;
-//   - a route wrapped in http.MaxBytesHandler at the mount site would cap
-//     the handler invisibly to this rule; nothing in this repo uses
-//     MaxBytesHandler today, and a site that gains one should say so next
-//     to the parse or carry its own wrap;
-//   - for other reads, function literals take mount credit from their
-//     enclosing declaration and caller credit through named helpers;
-//   - for the read posture, a handler the package never references (an
-//     exported handler a host mounts) has no visible cap and reports,
-//     and a "middleware" whose LimitReader wraps something other than a
-//     request's Body caps nothing it is handed;
-//   - _test.go files.
+// Package unboundedbody reports an inbound *http.Request body that is
+// read, decoded or form-parsed with no size cap on that request's own
+// path, so a single request can spend the server's memory. Wrap the body
+// first, r.Body = http.MaxBytesReader(w, r.Body, max), in the handler, in
+// a helper it calls, or in a middleware it is mounted under.
 package unboundedbody
 
 import (
@@ -99,7 +22,6 @@ var Analyzer = &analysis.Analyzer{
 	Run:  run,
 }
 
-// sinks maps body-read calls to the argument position of their reader.
 var sinks = map[string]int{
 	"io.ReadAll":      0,
 	"ioutil.ReadAll":  0,
@@ -112,11 +34,6 @@ var sinks = map[string]int{
 	"io.ReadFull":     0,
 }
 
-// sinkArg returns the reader argument of a body read: a sinks
-// entry, or ReadFrom on any io.ReaderFrom (buf.ReadFrom(r.Body) reads to
-// EOF). The 2026-11-02 guard bash found ioutil.ReadAll, io.CopyBuffer,
-// ReadFrom, a bufio.NewReader wrap and a `body := r.Body` alias all
-// silent.
 func sinkArg(pass *analysis.Pass, call *ast.CallExpr) ast.Expr {
 	if argIdx, ok := sinks[astx.PkgFuncName(pass, call.Fun)]; ok {
 		if argIdx < len(call.Args) {
@@ -165,21 +82,14 @@ func run(pass *analysis.Pass) (any, error) {
 	return nil, nil
 }
 
-// pkgIndex is the package-wide knowledge the per-request sink posture
-// consults: cap-establishing functions, middleware that rebinds a
-// request's Body, every named call site with its innermost and
-// enclosing functions, and every reference to a package function with
-// whether a capping middleware wraps it.
 type pkgIndex struct {
 	pass  *analysis.Pass
 	caps  map[types.Object]bool
 	mount map[types.Object]bool
 	calls map[types.Object][]siteIn
-	refs  map[types.Object][]bool // reference → wrapped by a rebinder's argument
+	refs  map[types.Object][]bool
 }
 
-// siteIn is one same-package call of a named function: the innermost
-// function holding the call, the FuncDecl around it, and the call.
 type siteIn struct {
 	fn   ast.Node
 	encl *ast.FuncDecl
@@ -228,12 +138,6 @@ func buildIndex(pass *analysis.Pass) *pkgIndex {
 	return ix
 }
 
-// sinkCapped reports whether the request obj read at pos in fn (whose
-// enclosing FuncDecl is encl) is capped ON ITS PATH: a rebind of its
-// Body earlier in fn, a cap-establishing helper called with it earlier
-// in fn, the enclosing function mounted only under a Body-rebinding
-// middleware (when allowed), or every same-package caller of fn having capped the
-// request it passes in (recursively, cycle-guarded).
 func (ix *pkgIndex) sinkCapped(fn ast.Node, encl *ast.FuncDecl, obj types.Object, pos token.Pos, allowMount bool, visiting map[types.Object]bool, depth int) bool {
 	if rebindCapped(ix.pass, fn, obj, pos) || helperCapped(ix.pass, fn, obj, pos, ix.caps) {
 		return true
@@ -248,9 +152,6 @@ func (ix *pkgIndex) sinkCapped(fn ast.Node, encl *ast.FuncDecl, obj types.Object
 	if allowMount && ix.mountCapped(fo) {
 		return true
 	}
-	// The callers credit needs the request to be fn's own parameter: a
-	// literal's request never arrives through the enclosing function's
-	// call sites.
 	if fn != ast.Node(encl) || depth > 4 || visiting[fo] || len(ix.calls[fo]) == 0 {
 		return false
 	}
@@ -272,12 +173,6 @@ func (ix *pkgIndex) sinkCapped(fn ast.Node, encl *ast.FuncDecl, obj types.Object
 	return true
 }
 
-// mountCapped reports whether every same-package reference to fo sits
-// inside an argument of a call to a middleware that rebinds a request's
-// Body from a capping constructor (battery/semantic routes.go:
-// limitBody(requireJSON(auth(indexHandler(idx))))). A function the
-// package never references (an exported handler mounted elsewhere) has
-// no visible cap.
 func (ix *pkgIndex) mountCapped(fo types.Object) bool {
 	refs := ix.refs[fo]
 	if len(refs) == 0 {
@@ -291,9 +186,6 @@ func (ix *pkgIndex) mountCapped(fo types.Object) bool {
 	return true
 }
 
-// wrappedByRebinder reports whether the innermost node of stack lies
-// inside an ARGUMENT (not the callee) of a call to a Body-rebinding
-// middleware.
 func (ix *pkgIndex) wrappedByRebinder(stack []ast.Node) bool {
 	for i := len(stack) - 2; i >= 0; i-- {
 		call, ok := stack[i].(*ast.CallExpr)
@@ -310,8 +202,6 @@ func (ix *pkgIndex) wrappedByRebinder(stack []ast.Node) bool {
 	return false
 }
 
-// calleeCall returns the call whose callee the innermost node of stack
-// is (the ident itself, or the Sel of a selector callee), or nil.
 func calleeCall(stack []ast.Node) *ast.CallExpr {
 	child := stack[len(stack)-1]
 	for i := len(stack) - 2; i >= 0; i-- {
@@ -334,8 +224,6 @@ func calleeCall(stack []ast.Node) *ast.CallExpr {
 	return nil
 }
 
-// funcsOf returns the innermost function node on stack and the
-// FuncDecl around it.
 func funcsOf(stack []ast.Node) (ast.Node, *ast.FuncDecl) {
 	var fn ast.Node
 	var encl *ast.FuncDecl
@@ -356,7 +244,6 @@ func funcsOf(stack []ast.Node) (ast.Node, *ast.FuncDecl) {
 	return fn, encl
 }
 
-// walkCalls visits each call and its enclosing AST nodes.
 func walkCalls(f *ast.File, visit func(*ast.CallExpr, []ast.Node)) {
 	var stack []ast.Node
 	ast.Inspect(f, func(n ast.Node) bool {
@@ -372,7 +259,6 @@ func walkCalls(f *ast.File, visit func(*ast.CallExpr, []ast.Node)) {
 	})
 }
 
-// calleeObject resolves a callee expression to its object.
 func calleeObject(pass *analysis.Pass, fun ast.Expr) types.Object {
 	switch f := ast.Unparen(fun).(type) {
 	case *ast.Ident:
@@ -386,10 +272,6 @@ func calleeObject(pass *analysis.Pass, fun ast.Expr) types.Object {
 	return nil
 }
 
-// rebindsRequestBody reports whether body (literals included) assigns
-// an *http.Request's Body from a capping constructor: the middleware
-// spelling, r.Body = http.MaxBytesReader(w, r.Body, n). A function
-// with a LimitReader over some other reader caps nothing it wraps.
 func rebindsRequestBody(pass *analysis.Pass, body ast.Node) bool {
 	found := false
 	ast.Inspect(body, func(n ast.Node) bool {
@@ -498,11 +380,6 @@ func capsBeforeDispatch(pass *analysis.Pass, decl *ast.FuncDecl, sig *types.Sign
 	return ok && body.Sel.Name == "Body" && sameRequest(pass, body.X, request)
 }
 
-// parseMethods are the *http.Request methods that read the whole body.
-// ParseForm and ParseMultipartForm read it outright; FormValue,
-// PostFormValue and FormFile parse on first use. A bare r.Form or
-// r.PostForm read is deliberately absent: the map is already parsed by
-// then, and the parse call is the site this rule reports.
 var parseMethods = map[string]bool{
 	"ParseForm":          true,
 	"ParseMultipartForm": true,
@@ -516,7 +393,6 @@ type formRead struct {
 	req types.Object
 }
 
-// checkFormParse reports the first uncapped parse for each request in fn.
 func (ix *pkgIndex) checkFormParse(call *ast.CallExpr, fn ast.Node, encl *ast.FuncDecl, stack []ast.Node, reported map[formRead]bool) {
 	pass := ix.pass
 	sel, ok := ast.Unparen(call.Fun).(*ast.SelectorExpr)
@@ -534,8 +410,6 @@ func (ix *pkgIndex) checkFormParse(call *ast.CallExpr, fn ast.Node, encl *ast.Fu
 	}
 }
 
-// rebindCapped: an assignment in fn, before pos, rebinds this request's
-// Body from a capping constructor (the battery/auth spelling).
 func rebindCapped(pass *analysis.Pass, fn ast.Node, obj types.Object, pos token.Pos) bool {
 	found := false
 	ast.Inspect(astx.BodyOf(fn), func(n ast.Node) bool {
@@ -563,9 +437,6 @@ func rebindCapped(pass *analysis.Pass, fn ast.Node, obj types.Object, pos token.
 	return found
 }
 
-// helperCapped: a call in fn, before pos, hands this request to a
-// same-package helper whose own body establishes a cap (the crud
-// spelling: limitRequestBody(w, r) then readRequestBody(r)).
 func helperCapped(pass *analysis.Pass, fn ast.Node, obj types.Object, pos token.Pos, caps map[types.Object]bool) bool {
 	found := false
 	ast.Inspect(astx.BodyOf(fn), func(n ast.Node) bool {
@@ -590,8 +461,6 @@ func helperCapped(pass *analysis.Pass, fn ast.Node, obj types.Object, pos token.
 	return found
 }
 
-// requestObject resolves e to its *http.Request variable object, nil
-// when e is not a plain request identifier.
 func requestObject(pass *analysis.Pass, e ast.Expr) types.Object {
 	id, ok := ast.Unparen(e).(*ast.Ident)
 	if !ok {
@@ -607,9 +476,6 @@ func requestObject(pass *analysis.Pass, e ast.Expr) types.Object {
 	return obj
 }
 
-// sameRequest reports whether e is the request variable obj (or, when
-// obj is nil, any inbound request — a trigger whose receiver is not a
-// plain identifier still deserves the function-level credits).
 func sameRequest(pass *analysis.Pass, e ast.Expr, obj types.Object) bool {
 	if obj == nil {
 		return isInboundRequest(pass, e)
@@ -617,7 +483,6 @@ func sameRequest(pass *analysis.Pass, e ast.Expr, obj types.Object) bool {
 	return requestObject(pass, e) == obj
 }
 
-// hasRequestParam reports whether a containing function names an inbound request parameter.
 func hasRequestParam(pass *analysis.Pass, stack []ast.Node) bool {
 	for _, n := range stack {
 		var params *ast.FieldList
@@ -641,9 +506,6 @@ func hasRequestParam(pass *analysis.Pass, stack []ast.Node) bool {
 	return false
 }
 
-// isInboundRequest reports whether expr is a *net/http.Request — the
-// inbound side. An *http.Response body is a different risk class and is
-// deliberately not flagged.
 func isInboundRequest(pass *analysis.Pass, expr ast.Expr) bool {
 	tv, ok := pass.TypesInfo.Types[expr]
 	if !ok {
@@ -652,14 +514,11 @@ func isInboundRequest(pass *analysis.Pass, expr ast.Expr) bool {
 	return isRequestType(tv.Type)
 }
 
-// isRequestType: *net/http.Request (or an http.Request value).
 func isRequestType(t types.Type) bool {
 	named := astx.NamedOf(t)
 	return named != nil && astx.IsNamed(named, "net/http", "Request")
 }
 
-// hasCapCall reports whether n mentions one of the standard capping
-// constructors.
 func hasCapCall(n ast.Node) bool {
 	found := false
 	ast.Inspect(n, func(n ast.Node) bool {
