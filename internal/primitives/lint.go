@@ -162,7 +162,13 @@ func (l *linter) twin(twin Twin) {
 	default:
 		l.errf(twin.Line, "status %q for twins entry %q must be apart, or be left out while the sites wait to be merged", twin.Status, twin.Job)
 	}
+	seen := map[string]bool{}
 	for _, ref := range twin.Parity {
+		if seen[ref.Value] {
+			l.errf(ref.Line, "parity test %q is listed twice", ref.Value)
+			continue
+		}
+		seen[ref.Value] = true
 		l.enforcer(Enforcer{Kind: KindTest, Ref: ref.Value, Line: ref.Line})
 	}
 }
@@ -208,6 +214,10 @@ func (l *linter) enforcer(e Enforcer) {
 			return
 		}
 		dir, name := e.Ref[:i], e.Ref[i+1:]
+		if dir != path.Clean(dir) || strings.ContainsAny(dir, `*?[\`) {
+			l.errf(e.Line, "test %q must name a plain package directory", e.Ref)
+			return
+		}
 		if !l.testsIn(dir)[name] {
 			l.errf(e.Line, "test %s does not exist in %s", name, dir)
 		}

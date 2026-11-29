@@ -15,8 +15,11 @@ registered set and the shared helpers.
 deepequalerrors, hostport, nilness, reflectvaluecompare, scannererr,
 sortslice, sqlrowserr, unusedwrite, waitgroup).
 
-- `make analyze` builds `cmd/vettool` and runs `go vet -vettool` over the
-  tree. The pre-commit hook and CI run the same thing.
+- `make analyze` builds `cmd/vettool` and, through `cmd/affected`, runs
+  `go vet -vettool` over the packages a change affects, then again for
+  Windows and darwin where their files differ. A change under
+  `internal/analyzers/` or `cmd/vettool/` vets every package. The
+  pre-commit hook and CI run the same thing.
 - `gofastr verify` runs the same set over an app, with the gofastr
   binary as the vettool.
 
@@ -61,7 +64,7 @@ the package is in brackets.
 | credfetch | A credential-bearing request sent on a client with no CheckRedirect, so a redirect re-sends the credential to another host. |
 | deferreset | State set before a call that can panic and reset after it outside a defer. |
 | discardeddecode | `_ = json.Unmarshal`, `Decode`, `ParseForm` and similar, so the zero value goes on as data; and a dropped encode error. |
-| discardederr | A multi-value call whose trailing error is dropped while the other results are used. |
+| discardederr | A method call with three or more results whose trailing error is dropped while the other results are used. |
 | discardmutator | A dropped result from a security-state mutation (Delete, Revoke, Mark*) followed by a success response. |
 | divlimit | Division by a caller-supplied page size or limit with no zero guard. |
 | doublewrite | A response write after a deferred response write was armed. |

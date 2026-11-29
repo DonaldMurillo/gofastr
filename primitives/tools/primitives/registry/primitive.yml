@@ -36,7 +36,7 @@ invariants:
       - test: internal/primitives.TestATreeThatCannotBeReadIsAFinding
       - test: internal/primitives.TestLintRefuses
   - id: a-twin-kept-apart-names-its-parity-test
-    rule: A twins entry whose status is apart names at least one test under parity, every parity entry on any twins entry is a <package dir>.<TestName> test that exists, and status takes no value but apart.
+    rule: A twins entry whose status is apart names at least one test under parity, every parity entry on any twins entry is a <package dir>.<TestName> test that exists in a plain package directory and is listed once, and status takes no value but apart, so a status key written with an empty value is refused rather than read as waiting.
     enforced_by:
       - test: internal/primitives.TestLintRefuses
       - test: internal/primitives.TestValidRegistryIsClean

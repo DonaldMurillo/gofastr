@@ -182,10 +182,14 @@ site needs no change.
   directory without non-test Go source.
 - A `twins` entry with no `why`, with fewer than two sites, or with a
   site that is not a file.
-- A `twins` entry whose `status` is anything but `apart`, one with
-  `status: apart` and no `parity` test, or a `parity` test that does not
-  exist.
-- An `enforced_by` test that does not exist, an analyzer that is not
+- A `twins` entry whose `status` is anything but `apart` (an empty
+  `status:` included), one with `status: apart` and no `parity` test, a
+  `parity` test that does not exist, or one listed twice. Lint checks that
+  a parity test exists, not that it runs every site; that is a reviewer's
+  question.
+- An `enforced_by` or `parity` test that does not exist or whose package
+  directory is not a plain path (a glob, or one that `path.Clean` would
+  change), an analyzer that is not
   registered, a contract rule that is not in the catalog.
 - An invariant with neither `enforced_by` nor `judge`.
 - A decision that upholds an invariant that does not exist, or a
