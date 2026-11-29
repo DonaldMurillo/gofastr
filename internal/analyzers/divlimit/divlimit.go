@@ -91,24 +91,32 @@ func checkFunc(pass *analysis.Pass, body *ast.BlockStmt, params map[types.Object
 		if _, isLit := n.(*ast.FuncLit); isLit {
 			return false
 		}
-		bin, ok := n.(*ast.BinaryExpr)
-		if !ok {
+		var dividend, by ast.Expr
+		switch x := n.(type) {
+		case *ast.BinaryExpr:
+			if x.Op != token.QUO && x.Op != token.REM {
+				return true
+			}
+			dividend, by = x.X, x.Y
+		case *ast.AssignStmt:
+			if (x.Tok != token.QUO_ASSIGN && x.Tok != token.REM_ASSIGN) || len(x.Lhs) != 1 || len(x.Rhs) != 1 {
+				return true
+			}
+			dividend, by = x.Lhs[0], x.Rhs[0]
+		default:
 			return true
 		}
-		if bin.Op != token.QUO && bin.Op != token.REM {
+		divisor := divisorCandidate(pass, by, bound, params)
+		if divisor == nil || !isInteger(pass, dividend) || !isInteger(pass, by) {
 			return true
 		}
-		divisor := divisorCandidate(pass, bin.Y, bound, params)
-		if divisor == nil || !isInteger(pass, bin.X) || !isInteger(pass, bin.Y) {
-			return true
-		}
-		if guardedBefore(pass, root, rootParents, divisor, bin) {
+		if guardedBefore(pass, root, rootParents, divisor, n) {
 			return true
 		}
 		if identifier, ok := divisor.(*ast.Ident); ok && captured[pass.TypesInfo.ObjectOf(identifier)] {
 			return true
 		}
-		pass.Reportf(bin.Pos(),
+		pass.Reportf(n.Pos(),
 			"integer division by %s, a caller-supplied value, with no zero-or-one guard: it panics when 0; compare it against 0 (or 1) before dividing",
 			types.ExprString(divisor))
 		return true
