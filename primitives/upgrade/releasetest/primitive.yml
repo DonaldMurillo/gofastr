@@ -1,0 +1,34 @@
+primitive: upgrade.releasetest
+summary: The shipped release notes driven through the real scan engine, one package per era (releasetest from v0.86.0, mid, old), and examplescan, which checks the repo's migrated examples tree scans clean.
+code:
+  - internal/upgrade/releasetest/
+  - internal/upgrade/examplescan/
+on_change:
+  - A new release's notes get their tests in internal/upgrade/releasetest - the affected spelling is a hit, the migrated spelling is not, and Go-API matchers resolve against a stub kit at the real import paths.
+invariants:
+  - id: examples-scan-clean
+    rule: The examples tree, scanned with every v0.86.0 and v0.87.0 note's string, css, config and text matchers, has no hit, and the v0.87.0 scan type-checked.
+    enforced_by:
+      - test: internal/upgrade/examplescan.TestExamplesStaySilent
+decisions:
+  - id: note-scans-apart-from-the-parser
+    date: 2026-11-29
+    status: accepted
+    decision: Tests that scan fixture apps with the go tool live under internal/upgrade/releasetest, apart from the registry package's parser tests.
+    rejected:
+      - option: Keep them in internal/upgrade beside the parser tests.
+        why: The registry package's tests read CHANGELOG.md, so every CHANGELOG edit reran every scan.
+  - id: one-package-per-era
+    date: 2026-11-29
+    status: accepted
+    decision: The release-note tests are split by era - old for v0.3.0 to v0.55.0, mid for v0.56.0 to v0.85.0, releasetest from v0.86.0 on - and the eras share no code.
+    rejected:
+      - option: One package for every release.
+        why: An edit to one era's fixtures would rerun every era's scans.
+  - id: examples-scan-in-its-own-package
+    date: 2026-11-29
+    status: accepted
+    decision: The examples-tree check is its own package, examplescan, whose one scan of the tree serves both releases' assertions.
+    rejected:
+      - option: Keep it in releasetest.
+        why: It reads every file under examples/, so every example edit would rerun every release-note scan beside it.
