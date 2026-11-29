@@ -22,7 +22,7 @@ func TestValidateRoutePattern(t *testing.T) {
 	}
 }
 
-func TestValidateRouteLiteralResponseStatus(t *testing.T) {
+func TestValidateRouteActionLiteralResponseStatus(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
 		params map[string]any
@@ -46,14 +46,13 @@ func TestValidateRouteLiteralResponseStatus(t *testing.T) {
 		{"omitted", nil, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			r := &Route{Method: "GET", Path: "/status", Action: Action{Kind: ActionRespondJSON, Params: tc.params}}
-			err := ValidateRoute(r)
+			err := ValidateRouteAction(Action{Kind: ActionRespondJSON, Params: tc.params})
 			if tc.want == "" {
 				if err != nil {
-					t.Fatalf("ValidateRoute: %v", err)
+					t.Fatalf("ValidateRouteAction: %v", err)
 				}
-			} else if err == nil || err.Error() != `route "GET" "/status": respond_json status: `+tc.want+" out of range (200-999)" {
-				t.Fatalf("ValidateRoute = %v, want route and out-of-range error for %s", err, tc.want)
+			} else if err == nil || err.Error() != "respond_json status: "+tc.want+" out of range (200-999)" {
+				t.Fatalf("ValidateRouteAction = %v, want out-of-range error for %s", err, tc.want)
 			}
 		})
 	}

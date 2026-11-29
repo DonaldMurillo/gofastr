@@ -71,7 +71,7 @@ notes:
     breaking: true
     guidance: "Use a final 2xx-5xx status code in respond_json route actions and effect.Response values; a 1xx status previously caused net/http to emit an implicit empty 200 OK."
     nodetect: "respond_json status values live in Kiln world IR or are evaluated from runtime expressions"
-  - change: "BREAKING - Kiln add_route and journal replay reject nonzero numeric respond_json statuses outside 200-999"
+  - change: "BREAKING - Kiln add_route rejects nonzero numeric respond_json statuses outside 200-999"
     breaking: true
-    guidance: "Replace each out-of-range literal in the route or saved journal entry with a status from 200 to 999. String status expressions are still checked per request."
-    nodetect: "literal status values live in Kiln tool arguments and journal entries"
+    guidance: "Use a status from 200 to 999 when adding a route with a nonzero numeric status. Saved routes still load, and their statuses and string status expressions are checked per request."
+    nodetect: "literal status values live in Kiln tool arguments"

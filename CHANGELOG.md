@@ -193,7 +193,7 @@ few lines, and link the PR or the docs page for the rest.
   Writing a 1xx status without a final response caused `net/http` to emit
   an implicit empty `200 OK` on the wire
   ([#963](https://github.com/DonaldMurillo/gofastr/pull/963)).
-- **BREAKING:** Kiln `add_route` and journal replay reject nonzero numeric
+- **BREAKING:** Kiln `add_route` rejects nonzero numeric
   `respond_json` statuses outside 200–999 instead of waiting for a request.
   Replace an out-of-range literal with a status from 200 to 999
   ([#966](https://github.com/DonaldMurillo/gofastr/pull/966)).

@@ -40,7 +40,8 @@ invariants:
       - test: kiln/effect.TestInformationalStatusRejected
       - test: kiln/render.TestRespondJSONInformationalStatusOverHTTP
   - id: routes-refuse-out-of-range-literal-response-status
-    rule: add_route and journal replay reject a nonzero numeric respond_json status outside the same range that effect.Resolve and effect.Response.WriteTo use; expression statuses are checked at request time.
+    rule: add_route rejects a nonzero numeric respond_json status outside the same range that effect.Resolve and effect.Response.WriteTo use. Saved routes still replay, and expression statuses and saved routes are checked at request time.
     enforced_by:
-      - test: kiln/world.TestValidateRouteLiteralResponseStatus
+      - test: kiln/world.TestValidateRouteActionLiteralResponseStatus
       - test: kiln/protocol.TestAddRouteRejectsLiteralResponseStatus
+      - test: kiln/journal.TestReplayLoadsReleasedRouteStatus
