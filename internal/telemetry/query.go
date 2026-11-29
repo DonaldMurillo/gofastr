@@ -144,26 +144,30 @@ func (s *Store) TraceByID(traceID string) (json.RawMessage, bool, error) {
 		return nil, false, err
 	}
 	for _, d := range days {
-		var found []byte
-		err := readDay(d,
-			func() error {
-				return s.scanPlain(d, time.Time{}, time.Time{}, false, func(line []byte) bool {
-					if bytes.Contains(head(line), needle) {
-						found = bytes.Clone(line)
-						return false
-					}
-					return true
-				})
-			},
-			func() (err error) {
-				found, err = s.findSealed(d, traceID, needle)
-				return err
-			})
+		found, err := s.traceInDay(d, traceID, needle)
 		if err != nil || found != nil {
 			return found, found != nil, err
 		}
 	}
 	return nil, false, nil
+}
+
+func (s *Store) traceInDay(d dayRef, traceID string, needle []byte) (found []byte, err error) {
+	err = readDay(d,
+		func() error {
+			return s.scanPlain(d, time.Time{}, time.Time{}, false, func(line []byte) bool {
+				if bytes.Contains(head(line), needle) {
+					found = bytes.Clone(line)
+					return false
+				}
+				return true
+			})
+		},
+		func() (err error) {
+			found, err = s.findSealed(d, traceID, needle)
+			return err
+		})
+	return found, err
 }
 
 // SlowestTraces returns the n longest traces that ended in [from, to],
