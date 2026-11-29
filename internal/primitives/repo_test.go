@@ -336,6 +336,12 @@ var ownedPackages = []string{
 	// cmd/gofastr, owned by contracts and cliplugin.
 	"cmd/gofastr/internal/verifycmd",
 	"cmd/gofastr/internal/plugincmd",
+	// internal/ leaf packages.
+	"internal/atomicfile",
+	"internal/filelock",
+	"internal/fileperm",
+	"internal/fileperm/filepermtest",
+	"internal/heldfiletest",
 }
 
 //gofastr:test-reads primitives/ *.go

@@ -31,8 +31,7 @@ func Replace(source, target string) error {
 	return retryReplace(func() error { return os.Rename(source, target) })
 }
 
-// ReplaceAt renames source over target inside root. Windows' POSIX replacement
-// semantics let readers that granted FILE_SHARE_DELETE keep reading the old file.
+// ReplaceAt renames source over target inside root.
 func ReplaceAt(root *os.Root, source, target string) error {
 	return retryReplace(func() error { return root.Rename(source, target) })
 }
