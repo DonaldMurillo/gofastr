@@ -1,0 +1,22 @@
+primitive: upgrade
+summary: The machinery behind gofastr upgrade - the migration registry of release notes and the scanner that finds the code each note affects; cli.upgrade drives it, and each child owns one job.
+code:
+  - internal/upgrade/
+docs:
+  - framework/docs/content/upgrading.md
+on_change:
+  - The registry's format has no contributor document; its rules are the invariants of upgrade.registry, and a new matcher kind adds its rules to the child that implements it.
+invariants:
+  - id: serving-code-never-links-the-registry
+    rule: Neither framework, framework/uihost nor internal/retired has internal/upgrade, any package under it, or golang.org/x/tools/go/packages in its dependency closure; the dev-mode retired-markup check reads internal/retired's generated table instead.
+    enforced_by:
+      - test: internal/retired.TestServingPackagesSkipScanEngineAndRegistry
+decisions:
+  - id: retired-markup-reads-a-generated-table
+    date: 2026-11-29
+    status: accepted
+    decision: The serving process learns retired kit names from internal/retired's table, generated from the registry by internal/retired/internal/tablegen.
+    rejected:
+      - option: Import the registry from the retired-markup check.
+        why: The registry embeds every release note, so every package that reaches it is selected by every release-note edit; framework and uihost reaching it once reran nearly the whole suite per release PR.
+    upholds: [serving-code-never-links-the-registry]
