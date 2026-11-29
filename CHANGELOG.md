@@ -193,6 +193,11 @@ few lines, and link the PR or the docs page for the rest.
   in 308 responses; now `/a` does not redirect and returns 404 if no screen
   matches
   ([#964](https://github.com/DonaldMurillo/gofastr/pull/964)).
+- **`ResolveRedirect`** refuses a target whose percent-decoded path
+  `handler.IsSafeRelativePath` refuses, such as `/%2F%2Fevil.com`. A chain
+  stops at the hop before it, so the live server redirects to that last safe
+  hop instead of not redirecting, and the static export no longer writes a
+  stub or `_redirects` rule pointing at it (PRLINK).
 
 - **BREAKING:** Kiln `effect.Resolve` (`respond_json`) and `effect.Response.WriteTo`
   reject informational 1xx HTTP status codes (`100`–`199`), accepting only
