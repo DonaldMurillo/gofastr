@@ -1,0 +1,57 @@
+primitive: tools.analyzers.discardeddecode
+summary: The vet analyzer that reports a one-result parse whose error is thrown away, so the zero value marches on as data, and a json encode with its error thrown away of a value that can fail to encode, so the reader gets an empty body.
+code:
+  - internal/analyzers/discardeddecode/
+invariants:
+  - id: fires-on-a-discarded-parse
+    rule: json, xml or yaml Unmarshal, Decode on a json, xml or yaml Decoder, and ParseForm or ParseMultipartForm on an *http.Request are reported when their error is assigned to _ or the call is a bare statement.
+    enforced_by:
+      - test: internal/analyzers/discardeddecode.TestDiscardedDecodeFiresOnParseDrops
+      - test: internal/analyzers/discardeddecode.TestDiscardedDecodeRepoDecodersFire
+  - id: repo-decoders-are-in-the-family
+    rule: core/handler UnmarshalStrict and DecodeStrict and internal/jsonexact Unmarshal and Decode are in the same family.
+    enforced_by:
+      - test: internal/analyzers/discardeddecode.TestDiscardedDecodeRepoDecodersFire
+  - id: checked-errors-are-quiet
+    rule: A parse whose error is assigned to a variable is not reported.
+    enforced_by:
+      - test: internal/analyzers/discardeddecode.TestDiscardedDecodeFiresOnParseDrops
+  - id: map-index-probes-are-quiet
+    rule: An Unmarshal, family decoders included, whose source is a map index (`m["kty"]`) is not reported.
+    enforced_by:
+      - test: internal/analyzers/discardeddecode.TestDiscardedDecodeFiresOnParseDrops
+  - id: fires-on-a-discarded-encode-that-can-fail
+    rule: json.Marshal or MarshalIndent with its error assigned to _, and Encode on a json Encoder with its error assigned to _ or dropped, are reported when the value holds, through exported fields, slices, arrays, maps and pointers, an interface, a json.RawMessage, a float, a complex, a chan, a func, or a map key that is neither a string, an integer nor a TextMarshaler.
+    enforced_by:
+      - test: internal/analyzers/discardeddecode.TestDiscardedDecodeEncodeArm
+      - test: internal/analyzers/discardeddecode.TestReviewMapKeyEncoding
+      - test: internal/analyzers/discardeddecode.TestReviewJSONMapKeyContract
+  - id: safe-encodes-are-quiet
+    rule: A value of strings, integers, bools, byte slices and structs of them, a type with MarshalJSON or MarshalText, and fields tagged json:"-" or unexported are not reported.
+    enforced_by:
+      - test: internal/analyzers/discardeddecode.TestDiscardedDecodeEncodeArm
+  - id: literals-are-judged-by-what-they-set
+    rule: A composite literal is judged by the elements and fields it sets, so an any-valued map literal of strings, or a struct literal that leaves its interface field out, is not reported, and an empty map literal never fails on its key type.
+    enforced_by:
+      - test: internal/analyzers/discardeddecode.TestDiscardedDecodeEncodeArm
+      - test: internal/analyzers/discardeddecode.TestReviewMapKeyEncoding
+  - id: test-files-are-quiet
+    rule: Nothing in a _test.go file is reported.
+    enforced_by:
+      - test: internal/analyzers/discardeddecode.TestDiscardedDecodeFiresOnParseDrops
+decisions:
+  - id: one-result-family-only
+    date: 2026-11-29
+    status: accepted
+    decision: This rule owns the one-result parse family, where `_ = f()` and the bare statement are the bug; discardederr owns multi-value drops beside kept values.
+    rejected:
+      - option: One rule for every dropped error.
+        why: "`_ = f()` is an idiomatic discard outside the parse family, so the two shapes need different silences."
+  - id: no-render-only-silence
+    date: 2026-11-29
+    status: accepted
+    decision: A discarded decode is reported even when its value is only logged or rendered.
+    rejected:
+      - option: Stay quiet when the decoded value only reaches a log or a template.
+        why: Syntax cannot tell a render-only sink from one that marches on; kiln's journalled arguments are rendered too, and that site was the bug.
+    upholds: [fires-on-a-discarded-parse]

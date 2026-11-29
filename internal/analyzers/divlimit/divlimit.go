@@ -1,46 +1,8 @@
-// Package divlimit catches integer division and remainder by a
-// caller-supplied pagination-sized value that the function never guards
-// against 0 or 1.
-//
-// The bug class: an exported in-process entrypoint taking a raw limit
-// panics with "integer divide by zero" the moment a caller passes 0
-// (or, for page math, 1). Probe TestStreamingListZeroLimitNoPanic
-// found it in framework/crud crud_stream.go ServeStreamingList (fixed
-// in a24928c1): `total / limit` with an unguarded limit panicked the
-// stream before the first row; the fix guards `limit > 0` right where
-// OffsetForPage already guarded its own division.
-//
-// Silent postures, deliberately:
-//   - a guard that proves the divisor NONZERO on the reaching path
-//
-// (review 6): a diverging guard — an earlier if whose condition,
-// when false, proves it (`limit == 0`, `limit < 1`, `limit <= 0`)
-// and whose then-branch never completes normally (return, panic,
-// continue, os.Exit), like `limit <= 0 { return }` — or the
-// condition of an enclosing if whose then-branch holds the
-// division, where the condition HELD (`limit != 0`, `limit > 0`,
-// `limit >= 1`). The polarity matters: `if limit == 0 { return
-// total / limit }` divides exactly when the divisor is zero, a
-// branch that merely logs or returns on the safe values leaves
-// the zero values on the continuing path, and a guard inside a
-// nested conditional body of an earlier statement (a flag-gated
-// check) executes only when the flag is set and dominates
-// nothing;
-//   - divisors not named in the limit/perPage/pageSize/size/count/n
-//     family (parameters, or struct fields of that family — a limit
-//     decoded into a request struct is the standard handler spelling):
-//     a divisor called `rows` or `stride` is not recognizably caller
-//     pagination, and this rule refuses to guess;
-//   - constants and len(...) results: they cannot become 0 from
-//     outside;
-//   - float division: no panic, no rule;
-//   - _test.go files.
-//
-// Every function body is examined, including divisions inside
-// package-level function literals (the handler-table spelling) and
-// inside closures that capture an enclosing function's limit-named
-// parameter — a captured limit is as caller-supplied as a passed one,
-// and guards inside the closure itself protect its eventual invocation.
+// Package divlimit reports integer division or remainder by a
+// caller-supplied pagination-sized value (a parameter, field or parsed
+// local named limit, perPage, pageSize, size, count or n) with no guard
+// proving it nonzero on the path: it panics with integer divide by zero
+// when a caller passes 0. Compare it with 0 (or 1) and leave first.
 package divlimit
 
 import (
@@ -63,10 +25,6 @@ var Analyzer = &analysis.Analyzer{
 	Run:  run,
 }
 
-// limitName matches the pagination-family divisor names exactly
-// (case-insensitively): compound names like `limitPerPage` would need a
-// call site to judge, and substring matching on "n" or "size" matches
-// half the integers in any codebase.
 var limitName = regexp.MustCompile(`^(?i:limit|perPage|pageSize|size|count|n)$`)
 
 func run(pass *analysis.Pass) (any, error) {
@@ -81,7 +39,6 @@ func run(pass *analysis.Pass) (any, error) {
 					checkTree(pass, decl.Type, decl.Body, nil, decl.Body, dominance.Parents(decl.Body), nil)
 				}
 			case *ast.GenDecl:
-				// Package-level literals: var f = func(...) {...}.
 				for _, spec := range decl.Specs {
 					vs, ok := spec.(*ast.ValueSpec)
 					if !ok {
@@ -103,12 +60,6 @@ func run(pass *analysis.Pass) (any, error) {
 	return nil, nil
 }
 
-// checkTree checks one function's own divisions, then its literals',
-// seeding each literal with the parameters of the functions that
-// enclose it: a closure dividing by an enclosing limit-named parameter
-// divides by a caller-supplied value all the same (limit == 0 panics
-// inside f()). Outer guards count only for nonescaping synchronous
-// calls whose captured divisor is never reassigned or addressed.
 func checkTree(pass *analysis.Pass, fnType *ast.FuncType, body *ast.BlockStmt, outer map[types.Object]bool, root *ast.BlockStmt, rootParents map[ast.Node]ast.Node, captured map[types.Object]bool) {
 	params := map[types.Object]bool{}
 	if outer != nil {
@@ -134,15 +85,10 @@ func checkTree(pass *analysis.Pass, fnType *ast.FuncType, body *ast.BlockStmt, o
 	})
 }
 
-// checkFunc reports unguarded divisions in one function's own body.
-// The parameter set (its own, seeded from the enclosing functions) is
-// what the caller hands to nested literals; the guard walk reads the
-// root body's parents.
 func checkFunc(pass *analysis.Pass, body *ast.BlockStmt, params map[types.Object]bool, root *ast.BlockStmt, rootParents map[ast.Node]ast.Node, captured map[types.Object]bool) {
 	bound := pathflow.Bindings(pass, body)
 	ast.Inspect(body, func(n ast.Node) bool {
 		if _, isLit := n.(*ast.FuncLit); isLit {
-			// Closures are judged by their own checkTree call.
 			return false
 		}
 		bin, ok := n.(*ast.BinaryExpr)
@@ -169,26 +115,6 @@ func checkFunc(pass *analysis.Pass, body *ast.BlockStmt, params map[types.Object
 	})
 }
 
-// guardedBefore reports whether the divisor is proven nonzero on every
-// path reaching the division (review 6 made the guard branch-aware):
-//
-//   - a diverging guard: an earlier if whose condition, when FALSE,
-//
-// proves the divisor nonzero — `limit == 0`, `limit < 1`,
-// `limit <= 0` — and whose then-branch never completes normally
-// (return, panic, continue, os.Exit): only in-range values
-// continue past it;
-//   - an enclosing condition: an if whose then-branch holds the
-//
-// division and whose condition, held TRUE there, proves the
-// divisor nonzero — `limit != 0`, `limit > 0`, `limit >= 1`.
-//
-// Polarity is the whole point: `if limit == 0 { return total/limit }`
-// reaches the division exactly when the divisor IS zero, a guard whose
-// branch merely logs (or returns on the SAFE values) leaves the zero
-// values on the continuing path, and a comparison in an unrelated
-// earlier branch of the walk (a flag-gated check) executes only when
-// that branch is taken and dominates nothing.
 func guardedBefore(pass *analysis.Pass, body *ast.BlockStmt, parents map[ast.Node]ast.Node, divisor ast.Expr, div ast.Node) bool {
 	for _, stmts := range dominance.Prefix(div, parents, body) {
 		for _, st := range stmts {
@@ -311,16 +237,6 @@ func closureGuards(pass *analysis.Pass, literal *ast.FuncLit, body *ast.BlockStm
 	return guards
 }
 
-// condProvesNonzero walks a condition's operator tree and reports
-// whether it proves the divisor nonzero: when holds, the condition
-// itself held on the reaching path; when !holds, it failed and the
-// other side of the branch is what runs. For && held, any one operand
-// suffices (A && B held means both held); failed, ¬(A && B) is ¬A ∨
-// ¬B — which operand failed is unknown, so EVERY operand's failure
-// must prove it (`if limit == 0 && strict { return }` with strict
-// false still divides by zero). For || held, which operand is unknown,
-// so every operand must prove it; failed, ¬(A ∨ B) is ¬A ∧ ¬B — both
-// failed, so any one operand's failure proves it.
 func condProvesNonzero(pass *analysis.Pass, cond ast.Expr, divisor ast.Expr, holds bool) bool {
 	switch x := cond.(type) {
 	case *ast.ParenExpr:
@@ -347,8 +263,6 @@ func condProvesNonzero(pass *analysis.Pass, cond ast.Expr, divisor ast.Expr, hol
 	return false
 }
 
-// comparisonProvesNonzero reports whether `divisor op constant` with
-// c ∈ {0, 1} proves the divisor nonzero on the given truth value.
 func comparisonProvesNonzero(pass *analysis.Pass, bin *ast.BinaryExpr, divisor ast.Expr, holds bool) bool {
 	if !isComparison(bin.Op) {
 		return false
@@ -378,13 +292,6 @@ func comparisonProvesNonzero(pass *analysis.Pass, bin *ast.BinaryExpr, divisor a
 	return whenFalse
 }
 
-// nonzeroSide reports for `divisor op c` (divisor on the left, c ∈
-// {0, 1}) which truth value of the comparison proves the divisor
-// nonzero: whenTrue for `limit != 0`, `limit > 0`, `limit > 1`,
-// `limit >= 1`, `limit == 1`, `limit < 0`; whenFalse for `limit == 0`,
-// `limit < 1`, `limit <= 0`, `limit <= 1`, `limit != 1`, `limit >= 0`.
-// Every other combination proves neither side (e.g. `limit >= 0` held
-// still contains 0, and its failure proves < 0).
 func nonzeroSide(op token.Token, c int64) (whenTrue, whenFalse bool) {
 	switch op {
 	case token.EQL:
@@ -392,19 +299,17 @@ func nonzeroSide(op token.Token, c int64) (whenTrue, whenFalse bool) {
 	case token.NEQ:
 		return c == 0, c != 0
 	case token.LSS:
-		return c == 0, c == 1 // D < 0 / ¬(D < 1) ⟹ D ≥ 1
+		return c == 0, c == 1
 	case token.LEQ:
-		return false, true // ¬(D ≤ c) ⟹ D ≥ 1 for c ∈ {0, 1}
+		return false, true
 	case token.GTR:
-		return true, false // D > c ⟹ D ≥ 1; ¬(D > c) ⟹ D ≤ c ∋ 0
+		return true, false
 	case token.GEQ:
-		return c == 1, c == 0 // D ≥ 1 / ¬(D ≥ 0) ⟹ D < 0
+		return c == 1, c == 0
 	}
 	return false, false
 }
 
-// constValue returns the int64 constant value of e, or ok=false —
-// isZeroOrOne's value, split out for nonzeroSide.
 func constValue(pass *analysis.Pass, e ast.Expr) int64 {
 	tv, ok := pass.TypesInfo.Types[e]
 	if !ok || tv.Value == nil || tv.Value.Kind() != constant.Int {
@@ -417,12 +322,6 @@ func constValue(pass *analysis.Pass, e ast.Expr) int64 {
 	return i
 }
 
-// isDivisorExpr reports whether e is the divisor expression: the same
-// identifier object, or a selector with the same receiver ROOT BINDING
-// and the same selected field object. Printed-spelling comparison
-// (types.ExprString) let a block-shadowed `q.Limit` match an outer
-// `q.Limit` comparison and suppress the finding (review 6); binding
-// identity cannot.
 func isDivisorExpr(pass *analysis.Pass, e ast.Expr, divisor ast.Expr) bool {
 	switch d := divisor.(type) {
 	case *ast.Ident:
@@ -443,9 +342,6 @@ func isDivisorExpr(pass *analysis.Pass, e ast.Expr, divisor ast.Expr) bool {
 			return false
 		}
 		if !dHasRoot {
-			// Neither receiver roots in a plain identifier (a call
-			// chain): fall back to the printed receiver, which cannot
-			// shadow.
 			return types.ExprString(ds.X) == types.ExprString(d.X)
 		}
 		return dRoot == eRoot
@@ -453,7 +349,6 @@ func isDivisorExpr(pass *analysis.Pass, e ast.Expr, divisor ast.Expr) bool {
 	return false
 }
 
-// isComparison reports whether op is a comparison operator.
 func isComparison(op token.Token) bool {
 	switch op {
 	case token.EQL, token.NEQ, token.LSS, token.LEQ, token.GTR, token.GEQ:
@@ -462,10 +357,6 @@ func isComparison(op token.Token) bool {
 	return false
 }
 
-// selectorFieldObj resolves the selected field of a struct selector to
-// its *types.Var. Two selectors over the same struct type share the
-// field object, so the receiver binding below is what distinguishes
-// them.
 func selectorFieldObj(pass *analysis.Pass, sel *ast.SelectorExpr) (types.Object, bool) {
 	obj := pass.TypesInfo.ObjectOf(sel.Sel)
 	if obj == nil {
@@ -474,12 +365,6 @@ func selectorFieldObj(pass *analysis.Pass, sel *ast.SelectorExpr) (types.Object,
 	return obj, true
 }
 
-// selectorRootObj resolves the receiver's root binding: the object of
-// the identifier the member chain starts from (`q` of q.Limit,
-// `cfg` of cfg.Q.Limit). A shadowing declaration in an inner scope is
-// a different object, so the same printed selector over it is a
-// different value. ok=false when the chain does not root in an
-// identifier.
 func selectorRootObj(pass *analysis.Pass, sel *ast.SelectorExpr) (types.Object, bool) {
 	x := sel.X
 	for {
@@ -497,14 +382,10 @@ func selectorRootObj(pass *analysis.Pass, sel *ast.SelectorExpr) (types.Object, 
 	}
 }
 
-// divisorCandidate resolves the divisor to a limit-named function
-// parameter, a limit-named struct field, or a local of that name bound
-// to a query/param accessor. Constants and len(...) locals are not
-// caller-supplied.
 func divisorCandidate(pass *analysis.Pass, e ast.Expr, bound map[types.Object]ast.Expr, params map[types.Object]bool) ast.Expr {
 	switch x := e.(type) {
 	case *ast.BasicLit:
-		return nil // constants cannot become 0 from outside
+		return nil
 	case *ast.Ident:
 		obj := pass.TypesInfo.ObjectOf(x)
 		if obj == nil {
@@ -519,8 +400,6 @@ func divisorCandidate(pass *analysis.Pass, e ast.Expr, bound map[types.Object]as
 			}
 			return nil
 		}
-		// A local: it counts only when it was parsed straight out of a
-		// request (strconv on a param accessor), not computed or measured.
 		b, ok := bound[obj]
 		if !ok || !limitName.MatchString(x.Name) {
 			return nil
@@ -535,15 +414,13 @@ func divisorCandidate(pass *analysis.Pass, e ast.Expr, bound map[types.Object]as
 		}
 		return nil
 	case *ast.SelectorExpr:
-		// A limit-named field of anything the caller filled in: the
-		// decoded-request spelling (`q.Total / q.Limit`).
 		obj, ok := pass.TypesInfo.ObjectOf(x.Sel).(*types.Var)
 		if ok && obj.IsField() && limitName.MatchString(x.Sel.Name) {
 			return x
 		}
 		return nil
 	case *ast.CallExpr:
-		return nil // len(...) and every other call result is not caller-named
+		return nil
 	default:
 		return nil
 	}

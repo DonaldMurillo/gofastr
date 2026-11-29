@@ -1,0 +1,38 @@
+primitive: tools.analyzers.divlimit
+summary: The vet analyzer that reports integer division or remainder by a caller-supplied pagination-sized value with no guard proving it nonzero on the path, which panics with integer divide by zero when a caller passes 0.
+code:
+  - internal/analyzers/divlimit/
+invariants:
+  - id: fires-on-an-unguarded-limit-division
+    rule: An integer / or % whose divisor is a parameter, a struct field, or a local parsed by strconv.Atoi, ParseInt or ParseUint, named exactly limit, perPage, pageSize, size, count or n in any case, is reported in a function, a package-level func literal or a nested literal, unless a guard proves it nonzero.
+    enforced_by:
+      - test: internal/analyzers/divlimit.TestDivLimit
+  - id: only-pagination-names
+    rule: A divisor whose name is not exactly one of the pagination names is not reported.
+    enforced_by:
+      - test: internal/analyzers/divlimit.TestDivLimit
+  - id: guards-prove-nonzero-on-the-path
+    rule: A guard counts when an earlier if in a dominating block diverges and its condition failing proves the divisor nonzero, or when an enclosing if's condition holding proves it, with && and || read by truth value; a branch that only logs, a guard nested in an earlier statement's body, and a comparison of a shadowing variable of the same spelling prove nothing.
+    enforced_by:
+      - test: internal/analyzers/divlimit.TestDivLimit
+  - id: closures-see-captured-limits
+    rule: A literal dividing by an enclosing function's limit-named parameter is reported like the function, and a guard in the enclosing function covers it only when every call of the literal is direct, not launched with go or defer, guarded itself, and the parameter is never reassigned or addressed.
+    enforced_by:
+      - test: internal/analyzers/divlimit.TestDivLimit
+  - id: constants-len-and-floats-are-quiet
+    rule: A constant divisor, a call result such as len(...), and float division are not reported.
+    enforced_by:
+      - test: internal/analyzers/divlimit.TestDivLimit
+  - id: test-files-are-quiet
+    rule: Nothing in a _test.go file is reported.
+    enforced_by:
+      - test: internal/analyzers/divlimit.TestDivLimit
+decisions:
+  - id: exact-names-only
+    date: 2026-11-29
+    status: accepted
+    decision: The divisor's name must be exactly one of the pagination names.
+    rejected:
+      - option: Match names by substring.
+        why: Substrings like n or size match half the integers in any codebase, and a compound name such as limitPerPage needs its call site to judge.
+    upholds: [only-pagination-names]
