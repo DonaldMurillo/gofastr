@@ -1,0 +1,10 @@
+primitive: buildoutput
+summary: Recognizing a directory the framework generated, an exported static site, so source scans by the contracts and by gofastr upgrade skip it, in internal/buildoutput.
+code:
+  - internal/buildoutput/
+invariants:
+  - id: export-by-its-assets
+    rule: StaticExport is true only for a directory with no go.mod that holds __gofastr/runtime.js and __gofastr/app.css as regular files.
+    enforced_by:
+      - test: internal/buildoutput.TestStaticExportPreservesModuleSource
+      - test: internal/buildoutput.TestStaticExportNeedsBothRegularAssets

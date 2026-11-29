@@ -1,0 +1,9 @@
+primitive: idslug
+summary: The body of an HTML id derived from free text, shared by framework/ui and framework/headless, in internal/idslug.
+code:
+  - internal/idslug/
+invariants:
+  - id: letters-and-digits-of-every-script
+    rule: Make lowercases letters and keeps the letters and digits of every script, turns each other run into one hyphen and trims hyphens at both ends.
+    enforced_by:
+      - test: internal/idslug.TestMakeKeepsEveryScript

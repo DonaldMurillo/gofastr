@@ -1,0 +1,9 @@
+primitive: panicstack
+summary: A stack taken while a panic unwinds, cut down to the frames from the function that panicked on, for core/middleware's recovery, core/tracing and internal/telemetry, in internal/panicstack.
+code:
+  - internal/panicstack/
+invariants:
+  - id: cut-after-the-last-panic-frame
+    rule: Origin returns the stack after the two lines of its last panic( frame, and the whole stack when it has no panic frame or nothing after it.
+    enforced_by:
+      - test: internal/panicstack.TestOrigin

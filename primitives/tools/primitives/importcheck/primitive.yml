@@ -1,0 +1,11 @@
+primitive: tools.primitives.importcheck
+summary: The body of the TestPrimitiveImports cmd/primitives generates into each package under an imports rule, in internal/importcheck.
+code:
+  - internal/importcheck/
+on_change:
+  - The closure is the one go list builds for the host OS and default build tags, so an import behind another GOOS or a build tag is not seen.
+invariants:
+  - id: banned-dependency-fails-the-test
+    rule: Run fails the test, naming the primitive, its why and its instead, for every banned package in the dependency closure of the package under test, and fails when go list names no dependency at all.
+    enforced_by:
+      - test: internal/importcheck.TestRunFailsOnABannedDependency

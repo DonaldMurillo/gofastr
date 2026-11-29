@@ -1,5 +1,4 @@
 // Package bodylimit defines the inbound JSON body cap and the standard refusal status and phrase.
-// Oversize admin form posts redirect with 303 and result=body-too-large. Form RPCs return 413 with the localized admin body-too-large message.
 package bodylimit
 
 import (
@@ -9,8 +8,8 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/i18n"
 )
 
-// MaxJSONBodyBytes is the cap for inbound JSON bodies, including CRUD, auth, admin ops,
-// semantic queries and the desktop bridge. Surface-specific caps stay with their surfaces.
+// MaxJSONBodyBytes is the cap for inbound JSON bodies; surface-specific caps
+// stay with their surfaces.
 const MaxJSONBodyBytes int64 = 1 << 20 // 1 MiB
 
 // TooLarge reports whether err is a body that passed the cap its reader
