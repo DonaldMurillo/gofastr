@@ -1,0 +1,17 @@
+primitive: astbase
+summary: The go/ast receiver-name helper framework/contracts, which builds without golang.org/x/tools, and internal/analyzers' astx, which sits on it, both need, in internal/astbase importing nothing but go/ast.
+code:
+  - internal/astbase/
+invariants:
+  - id: no-x-tools
+    rule: astbase imports nothing that links golang.org/x/tools, because framework/contracts imports it and framework, which links contracts, must not.
+    enforced_by:
+      - test: internal/retired.TestServingPackagesSkipScanEngineAndRegistry
+  - id: plain-receiver-base
+    rule: RecvBaseName returns the identifier of a T or *T receiver and "" for no receiver and for a generic one.
+    enforced_by:
+      - test: internal/astbase.TestRecvBaseName
+  - id: generic-receiver-base
+    rule: RecvBaseNameGeneric unwraps pointers, parentheses and type argument lists of one or more parameters to the base identifier, and returns "" for anything else.
+    enforced_by:
+      - test: internal/astbase.TestRecvBaseNameGeneric

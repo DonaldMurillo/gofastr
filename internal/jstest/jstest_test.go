@@ -6,12 +6,11 @@ import (
 	"testing"
 )
 
-const sample = `/* header: never fetch("https://evil.example") */
- * still the header
-// checkOrigin(origin) is required
-const ok = checkOrigin(origin); // trailing note
-fetch("https://cdn.example/x.js");
-`
+const sample = "/* header: never fetch(\"https://evil.example\") */\n" +
+	" * still the header\n" +
+	"// checkOrigin(origin) is required\n" +
+	"const ok = checkOrigin(origin); // trailing note\n" +
+	"fetch(\"https://cdn.example/x.js\");\n"
 
 func TestNonCommentJSDropsProse(t *testing.T) {
 	got := NonCommentJS(sample)
@@ -23,7 +22,6 @@ func TestNonCommentJSDropsProse(t *testing.T) {
 	}
 }
 
-// A URL's own "//" is not a comment start: the fetch line is reported, the header is not.
 func TestExternalURLCodeLinesKeepsTheScheme(t *testing.T) {
 	got := ExternalURLCodeLines(sample)
 	want := []string{`fetch("https://cdn.example/x.js");`}

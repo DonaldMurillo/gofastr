@@ -9,8 +9,6 @@ import (
 	"time"
 )
 
-// Each child outcome reaches the parent as RunChild's doc says: a pass, a
-// broken contract, an escaped panic, or a panic the child survived.
 func TestRunChildTriage(t *testing.T) {
 	if testing.Short() {
 		t.Skip("re-execs the test binary twice per case")
