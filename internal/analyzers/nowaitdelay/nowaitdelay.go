@@ -281,26 +281,7 @@ func localOf(pass *analysis.Pass, e ast.Expr) types.Object {
 
 func isCommandContextCall(pass *analysis.Pass, e ast.Expr) bool {
 	call, ok := ast.Unparen(e).(*ast.CallExpr)
-	if !ok {
-		return false
-	}
-	sel, ok := ast.Unparen(call.Fun).(*ast.SelectorExpr)
-	if !ok || sel.Sel.Name != "CommandContext" {
-		return false
-	}
-	return pkgPathBehind(pass, sel.X) == "os/exec"
-}
-
-func pkgPathBehind(pass *analysis.Pass, e ast.Expr) string {
-	id, ok := e.(*ast.Ident)
-	if !ok {
-		return ""
-	}
-	pkg, ok := pass.TypesInfo.Uses[id].(*types.PkgName)
-	if !ok {
-		return ""
-	}
-	return pkg.Imported().Path()
+	return ok && pathflow.QualifiedFunc(pass, ast.Unparen(call.Fun)) == "os/exec.CommandContext"
 }
 
 func isOsFile(pass *analysis.Pass, e ast.Expr) bool {
