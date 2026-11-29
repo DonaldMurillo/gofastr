@@ -1,0 +1,32 @@
+primitive: upgrade.scantest
+summary: Test helpers that write throwaway app modules, with an optional stub of the gofastr module, and run the scanner over registry notes in a hermetic go environment.
+code:
+  - internal/upgrade/scantest/
+on_change:
+  - A scan over a real tree such as examples/ resolves that module's requirements from the local module cache with the network off, so a new dependency there is downloaded before the tests run.
+invariants:
+  - id: kit-stub-stands-in-for-gofastr
+    rule: With a Kit, the app requires ModulePath through a replace to the stub, so its uses type-check against the stub's declarations at their real import paths.
+    enforced_by:
+      - test: internal/upgrade/scantest.TestKitStubResolvesUses
+  - id: hermetic-scan
+    rule: Run scans with GOPROXY=off, GOWORK=off and GOFLAGS=-mod=mod set for the test.
+    enforced_by:
+      - test: internal/upgrade/scantest.TestRunIsHermetic
+  - id: writes-stay-in-the-module
+    rule: App writes every file through an os.Root on its module directory, so a path that leaves the module fails the test.
+    enforced_by:
+      - test: internal/upgrade/scantest.TestAppRefusesPathsOutsideTheModule
+  - id: shared-registry-is-read-only
+    rule: Registry parses the embedded registry once per test binary and hands every caller the same value, and Only narrows a copy of a note, never the shared one.
+    enforced_by:
+      - test: internal/upgrade/scantest.TestRegistryParsesOnce
+      - test: internal/upgrade/scantest.TestOnlyKeepsNamedKinds
+decisions:
+  - id: find-notes-by-change-text
+    date: 2026-11-29
+    status: accepted
+    decision: Release-note tests find a shipped note by the start of its change text, through NoteByChange.
+    rejected:
+      - option: By its index in the release, through Note.
+        why: Several branches append to one pending release file, so an index moves under the test that reads it.
