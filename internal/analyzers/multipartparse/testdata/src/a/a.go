@@ -162,3 +162,13 @@ func formFile(r *http.Request) { // want formFile:"readsMultipart"
 		f.Close()
 	}
 }
+
+// A branch on multipart that parses the form and leaves accepts it: it
+// is not a refusal.
+func parseThenLeave(r *http.Request) string {
+	if r.Header.Get("Content-Type") == "multipart/form-data" {
+		_ = r.ParseForm() // want `multipartparse: parseThenLeave accepts`
+		return r.Form.Get("x")
+	}
+	return ""
+}

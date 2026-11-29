@@ -1,49 +1,7 @@
-// Package nilmapwrite catches an exported function whose map parameter
-// can be nil where something writes into it: an app callback it hands
-// the map to, or the function's own working copy.
-//
-// The bug (round 12 S2-09, 0a5181f4b): crud's typed UpdateOne(ctx, id,
-// body) passed body to doUpdate, which ran the entity's BeforeUpdate
-// hooks with it. A caller with nothing to set passes nil, the zero
-// value of the map type, and a hook that set a field panicked with
-// "assignment to entry in nil map", while an empty body worked. Reading
-// a nil map is fine in Go, so every function on the path looked
-// correct; only the hook's write panics, and the hook is app code the
-// framework cannot see. The fix starts doUpdate from an empty map.
-//
-// Two arms, both on an exported function or method with a parameter p
-// whose type is a map, and both quiet once p is checked first (a
-// comparison with nil, a comparison of len(p) with 0 or 1, or an
-// assignment to p before the site in source order):
-//   - callback: p is passed, as a map-typed parameter, to a callback (a
-//     call through a func-typed value such as a field, a parameter, a
-//     map entry or a local, or a method on an interface), or to a
-//     package-local function or method that passes that parameter to
-//     one, through any number of hops. The callback may write into the
-//     map, and nothing on the path made it. A callback that takes the
-//     map as any (a template's Execute) is taken to read it.
-//   - working copy: p[k] is assigned (`p[k] = v`, `p[k] += v`, `p[k]++`)
-//     and p is then returned or passed on as a call argument. The
-//     function uses the map as its own value, so it can make one when it
-//     is nil. (Button.Render setting attrs["type"] then handing attrs to
-//     the element builder is this shape.)
-//
-// Silent postures, deliberately:
-//   - a function that only fills p in place (writes, reads, len,
-//     delete, range, and nothing that hands p on after the write):
-//     nothing inside it can fix a nil map, because the caller would
-//     never see the map it made, so the caller owns passing one
-//     (InjectOwner, AttrNames, RecordLocalBindings);
-//   - unexported functions are not reported, though the callback arm
-//     follows calls through them: the exported entry above them is
-//     where nil arrives;
-//   - _test.go files.
-//
-// Not covered: a map decoded from a JSON `null` and then treated as an
-// empty write body (S2-07, S2-11). Whether a nil map is wrong there
-// depends on what the caller does with it (an optional object reads
-// fine as nil), so the null-body refusal is held by crud's and mcp's
-// own tests (TestToolsCallRefusesNullArguments and the S2-07 tests).
+// Package nilmapwrite reports an exported function whose map parameter a caller
+// may pass as nil where something writes into it: the parameter handed to a
+// callback taking a map, directly or through package-local calls, or written
+// into and then returned or passed on. Make the map when it is nil first.
 package nilmapwrite
 
 import (
@@ -65,10 +23,8 @@ var Analyzer = &analysis.Analyzer{
 type checker struct {
 	pass  *analysis.Pass
 	decls map[*types.Func]*ast.FuncDecl
-	// memo caches whether parameter i of a function reaches a callback
-	// unguarded; seen breaks recursion.
-	memo map[paramKey]*ast.CallExpr
-	seen map[paramKey]bool
+	memo  map[paramKey]*ast.CallExpr
+	seen  map[paramKey]bool
 }
 
 type paramKey struct {
@@ -112,7 +68,6 @@ func (c *checker) checkFunc(fd *ast.FuncDecl) {
 			continue
 		}
 		name := obj.Name()
-		// The function's own write panics before any callback runs.
 		if w := c.workingCopyWrite(fd.Body, obj); w != nil {
 			c.pass.Reportf(w.Pos(), "%s writes into its map parameter %s and then hands it on, and a caller may pass nil: the write panics. Make %s if it is nil first", fd.Name.Name, name, name)
 			continue
@@ -123,7 +78,6 @@ func (c *checker) checkFunc(fd *ast.FuncDecl) {
 	}
 }
 
-// params lists the declared parameters in order, nil for an unnamed one.
 func (c *checker) params(fd *ast.FuncDecl) []types.Object {
 	var out []types.Object
 	for _, field := range fd.Type.Params.List {
@@ -138,8 +92,6 @@ func (c *checker) params(fd *ast.FuncDecl) []types.Object {
 	return out
 }
 
-// reachesCallback returns the call in fn's body through which parameter
-// i reaches a callback with no guard before it, or nil.
 func (c *checker) reachesCallback(k paramKey) *ast.CallExpr {
 	if call, ok := c.memo[k]; ok {
 		return call
@@ -188,8 +140,6 @@ func (c *checker) callbackCall(body *ast.BlockStmt, obj types.Object) *ast.CallE
 	return found
 }
 
-// isCallbackCall reports a call through a func-typed value rather than a
-// declared function, method, builtin or conversion.
 func (c *checker) isCallbackCall(call *ast.CallExpr) bool {
 	fun := ast.Unparen(call.Fun)
 	if tv, ok := c.pass.TypesInfo.Types[fun]; !ok || tv.IsType() || tv.IsBuiltin() {
@@ -207,8 +157,6 @@ func (c *checker) isCallbackCall(call *ast.CallExpr) bool {
 			if sel.Kind() == types.FieldVal {
 				return true
 			}
-			// A method through an interface is whatever the host
-			// installed behind it.
 			_, iface := sel.Recv().Underlying().(*types.Interface)
 			return sel.Kind() == types.MethodVal && iface
 		}
@@ -217,13 +165,9 @@ func (c *checker) isCallbackCall(call *ast.CallExpr) bool {
 	case *ast.FuncLit:
 		return false
 	}
-	// A map entry, an index into a slice of funcs, a call result.
 	return true
 }
 
-// uninstantiated strips the type arguments from an explicit generic
-// instantiation (f[T]), so a declared generic function reads as declared,
-// and leaves an index into a slice or map of funcs alone.
 func (c *checker) uninstantiated(fun ast.Expr) ast.Expr {
 	var base ast.Expr
 	switch e := fun.(type) {
@@ -247,8 +191,6 @@ func (c *checker) uninstantiated(fun ast.Expr) ast.Expr {
 	return fun
 }
 
-// takesMap reports whether the callee's parameter j is itself a map: a
-// callback taking any (a template's Execute) reads its data.
 func (c *checker) takesMap(call *ast.CallExpr, j int) bool {
 	sig, ok := c.pass.TypesInfo.TypeOf(call.Fun).Underlying().(*types.Signature)
 	if !ok || sig.Params().Len() == 0 {
@@ -267,8 +209,6 @@ func (c *checker) takesMap(call *ast.CallExpr, j int) bool {
 	return isMap
 }
 
-// localCallee resolves a call to a function or method declared in this
-// package with a body.
 func (c *checker) localCallee(call *ast.CallExpr) *types.Func {
 	var id *ast.Ident
 	switch f := ast.Unparen(call.Fun).(type) {
@@ -290,8 +230,6 @@ func (c *checker) localCallee(call *ast.CallExpr) *types.Func {
 	return fn
 }
 
-// workingCopyWrite returns the first write into obj that is followed by
-// obj being returned or passed as a call argument, or nil.
 func (c *checker) workingCopyWrite(body *ast.BlockStmt, obj types.Object) ast.Node {
 	var first ast.Node
 	consider := func(lhs ast.Expr) {
@@ -322,8 +260,6 @@ func (c *checker) workingCopyWrite(body *ast.BlockStmt, obj types.Object) ast.No
 	return first
 }
 
-// handedOnAfter reports obj returned or passed to a non-builtin call
-// after pos.
 func (c *checker) handedOnAfter(body *ast.BlockStmt, obj types.Object, pos token.Pos) bool {
 	handed := false
 	ast.Inspect(body, func(n ast.Node) bool {
@@ -361,8 +297,6 @@ func (c *checker) is(e ast.Expr, obj types.Object) bool {
 	return ok && c.pass.TypesInfo.Uses[id] == obj
 }
 
-// guardedBefore reports whether the body checks obj for nil, checks its
-// length, or reassigns it before pos.
 func (c *checker) guardedBefore(body *ast.BlockStmt, obj types.Object, pos token.Pos) bool {
 	isLen := func(e ast.Expr) bool {
 		call, ok := ast.Unparen(e).(*ast.CallExpr)
