@@ -1,11 +1,6 @@
-// Package logsink names the log-sink call shapes the controlbytes and
-// recoverlog tables share: which calls carry a value toward the
-// operator tail, and which of their arguments carry it. Each analyzer
-// keeps its own taint, guard and scrub rules; this package only
-// matches sinks. Where the two tables had drifted, this is the union:
-// the terminal stream through a local bound to it (controlbytes'
-// spelling) and WriteString/Write on os.Stdout/os.Stderr themselves
-// (recoverlog's) both count.
+// Package logsink names the log-sink call shapes controlbytes and
+// recoverlog share: which calls carry a value toward the operator's
+// terminal or log, and which of their arguments carry it.
 package logsink
 
 import (
@@ -53,9 +48,6 @@ var Shapes = []Shape{
 		Args: ValueArg1,
 	},
 	{
-		// slog.Debug/... on a *slog.Logger receiver — slog.Default()
-		// and injected loggers alike — and package-level slog.*, which
-		// writes to the default logger (stderr).
 		Name: SlogLevels,
 		Matches: func(pass *analysis.Pass, call *ast.CallExpr) bool {
 			sel, ok := ast.Unparen(call.Fun).(*ast.SelectorExpr)
@@ -77,13 +69,9 @@ var Shapes = []Shape{
 			}
 			return astx.IsNamed(astx.Deref(tv.Type), "log/slog", "Logger")
 		},
-		// Warn(msg, k1, v1, k2, v2): the message and the values sit at
-		// even offsets — msg at 0 for the plain form, 1 for *Context.
 		Args: astx.EvenOffsetArgs,
 	},
 	{
-		// Log(ctx, level, msg, k1, v1) on a receiver or package-level:
-		// message and values at even offsets from 2.
 		Name: "slog.Log key-value",
 		Matches: func(pass *analysis.Pass, call *ast.CallExpr) bool {
 			sel, ok := ast.Unparen(call.Fun).(*ast.SelectorExpr)
@@ -113,14 +101,10 @@ var Shapes = []Shape{
 			}
 			switch sel.Sel.Name {
 			case "Print", "Printf", "Println",
-				// Fatal* and Panic* print the same message through the
-				// logger before they exit or panic.
 				"Fatal", "Fatalf", "Fatalln", "Panic", "Panicf", "Panicln":
 			default:
 				return false
 			}
-			// Package-level log.Print* (default logger → stderr), or
-			// the same methods on a *log.Logger receiver.
 			if astx.PkgPathOf(pass, sel) == "log" {
 				return true
 			}
@@ -136,8 +120,6 @@ var Shapes = []Shape{
 			if !ok {
 				return false
 			}
-			// os.Stderr.WriteString(msg) / .Write([]byte(msg)): the
-			// stream written directly, without fmt.
 			if sel.Sel.Name == "WriteString" || sel.Sel.Name == "Write" {
 				if wsel, ok := ast.Unparen(sel.X).(*ast.SelectorExpr); ok &&
 					(wsel.Sel.Name == "Stdout" || wsel.Sel.Name == "Stderr") && astx.PkgPathOf(pass, wsel) == "os" {
@@ -146,8 +128,6 @@ var Shapes = []Shape{
 			}
 			switch astx.PkgFuncName(pass, sel) {
 			case "fmt.Print", "fmt.Printf", "fmt.Println":
-				// No writer argument: these write to os.Stdout
-				// outright, which is the terminal sink.
 				return true
 			case "fmt.Fprint", "fmt.Fprintf", "fmt.Fprintln":
 			default:
@@ -156,10 +136,6 @@ var Shapes = []Shape{
 			if len(call.Args) == 0 {
 				return false
 			}
-			// os.Stdout is itself a selector on the os package; a
-			// local bound to it (every binding) is the same stream,
-			// while a parameter that merely shares the name is not
-			// the terminal sink this rule means.
 			if wsel, ok := ast.Unparen(call.Args[0]).(*ast.SelectorExpr); ok {
 				if wsel.Sel.Name != "Stdout" && wsel.Sel.Name != "Stderr" {
 					return false
@@ -171,8 +147,6 @@ var Shapes = []Shape{
 			}
 			return false
 		},
-		// The F forms carry the writer at offset 0; the bare Print
-		// forms check every argument, format string included.
 		Args: func(call *ast.CallExpr) []ast.Expr {
 			if sel, ok := ast.Unparen(call.Fun).(*ast.SelectorExpr); ok && strings.HasPrefix(sel.Sel.Name, "F") {
 				return call.Args[1:]
@@ -182,8 +156,8 @@ var Shapes = []Shape{
 	},
 }
 
-// ValueArg1 returns the value argument of a two-argument key-value
-// call (offset 1).
+// ValueArg1 returns the value argument of a two-argument key-value call
+// (offset 1).
 func ValueArg1(call *ast.CallExpr) []ast.Expr {
 	if len(call.Args) >= 2 {
 		return call.Args[1:2]
@@ -191,16 +165,11 @@ func ValueArg1(call *ast.CallExpr) []ast.Expr {
 	return nil
 }
 
-// stdLocalsMemo caches stdStreamLocals per pass.
 var stdLocalsMemo = struct {
 	sync.Mutex
 	byPass map[*analysis.Pass]map[types.Object]bool
 }{byPass: map[*analysis.Pass]map[types.Object]bool{}}
 
-// stdStreamLocals maps each local EVERY binding of which is os.Stdout
-// or os.Stderr: fmt.Fprintf(w, …) through such a local is the terminal
-// sink. A local re-bound to some other writer is not, and a parameter
-// that merely shares the name never was.
 func stdStreamLocals(pass *analysis.Pass) map[types.Object]bool {
 	stdLocalsMemo.Lock()
 	defer stdLocalsMemo.Unlock()
