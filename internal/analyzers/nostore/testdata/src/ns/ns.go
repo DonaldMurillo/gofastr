@@ -512,3 +512,43 @@ func claimsFire(w http.ResponseWriter, r *http.Request) {
 	c := claimsOf(r)
 	w.Write([]byte(c.UserID)) // want `2xx response for a resolved principal`
 }
+
+// A handler credited through a wrapper writes through a helper it calls.
+func mountGatedHelper() *http.ServeMux {
+	mux := http.NewServeMux()
+	mux.Handle("/list", gate(gatedList))
+	return mux
+}
+
+func gatedList(w http.ResponseWriter, r *http.Request) {
+	if _, ok := requireUser(w, r); !ok {
+		return
+	}
+	gatedWrite(w)
+	w.Write([]byte("direct"))
+}
+
+func gatedWrite(w http.ResponseWriter) { w.Write([]byte("rows")) }
+
+// The same helper reached from an uncredited handler still fires.
+func mountGatedShared() *http.ServeMux {
+	mux := http.NewServeMux()
+	mux.Handle("/shared", gate(gatedShared))
+	return mux
+}
+
+func gatedShared(w http.ResponseWriter, r *http.Request) {
+	if _, ok := requireUser(w, r); !ok {
+		return
+	}
+	sharedWrite(w)
+}
+
+func openShared(w http.ResponseWriter, r *http.Request) {
+	if _, ok := requireUser(w, r); !ok {
+		return
+	}
+	sharedWrite(w)
+}
+
+func sharedWrite(w http.ResponseWriter) { w.Write([]byte("shared")) } // want `2xx response for a resolved principal`
