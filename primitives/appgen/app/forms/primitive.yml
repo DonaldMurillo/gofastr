@@ -15,6 +15,24 @@ invariants:
     enforced_by:
       - test: cmd/gofastr/internal/appgen.TestAuthFormHrefRejectsBadScheme
       - test: cmd/gofastr/internal/appgen.TestLoginFormNextIsARelativePath
+      - test: cmd/gofastr/internal/appgen.TestLoginFormLinksForgotPassword
+  - id: auth-forms-post-to-the-battery
+    rule: The login and signup forms post to the project's auth base path, /auth by default, the signup to its register route, sign-out names an Action only off /auth, and a gated screen with no login screen sends the visitor to /login.
+    enforced_by:
+      - test: cmd/gofastr/internal/appgen.TestAuthPathsFollowBasePath
+      - test: cmd/gofastr/internal/appgen.TestAddedScreenUsesProjectAPIPrefix
+      - test: cmd/gofastr/internal/appgen.TestAddedScreenMatchesFullGenerate
+      - test: cmd/gofastr/internal/appgen.TestGatedScreenDefaultsToLogin
+  - id: entity-form-controls
+    rule: The create form posts through interactive.Post and resets on success, mounts a relation-filling action only when it has a relation select marked data-rel-entity, fills it only from single-key targets, labels fields through i18nui.FieldLabel, pairs a checkbox posting true with a hidden false, and steps a decimal at 0.0001 and a float at any.
+    enforced_by:
+      - test: cmd/gofastr/internal/appgen.TestEntityFormInvalidatesDependentScreens
+      - test: cmd/gofastr/internal/appgen.TestOnlyRelationFormsMountAnAction
+      - test: cmd/gofastr/internal/appgen.TestRelationSelectUsesTargetKey
+      - test: cmd/gofastr/internal/appgen.TestEntityFormUsesWireNames
+      - test: cmd/gofastr/internal/appgen.TestEntityFormBoolPostsTrue
+      - test: cmd/gofastr/internal/appgen.TestEntityFormNumberSteps
+      - test: cmd/gofastr/internal/appgen.TestEntityFormStartsAtDefaults
 decisions:
   - id: auth-markup-through-components
     date: 2026-11-29
