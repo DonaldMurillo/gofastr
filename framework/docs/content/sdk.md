@@ -16,6 +16,12 @@ Wire format rules match [Entity declarations](entity-declarations.md): `Hidden` 
 
 For OpenAPI schemas, nullable scalar responses and nullable scalar or object collection members use Go pointers, so `null` remains distinct from zero values. TypeScript includes `null` in the types of nullable array items and dictionary values.
 
+## Watching entity events
+
+The generated Go `Watch<Entity>` and JavaScript `client.<entity>.watch` methods join SSE `data:` fields with a newline, remove at most one leading ASCII space per field, and deliver an empty payload when a frame contains a single empty `data:` field. Frames without a data field do not invoke the callback. The 1 MiB event data cap includes newlines between fields.
+
+Go passes the resulting bytes to the callback. JavaScript parses JSON when possible and otherwise passes the text, including the empty string. Regenerate with `gofastr generate sdk` to update an existing SDK.
+
 ## Typed repositories
 
 For server-side Go code that wants to call your own app through the exact same typed interface without spinning up a network socket, the generated Go SDK includes local repository constructors backed by `app.InProcessHandler()`:
