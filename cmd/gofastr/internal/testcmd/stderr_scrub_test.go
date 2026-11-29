@@ -1,6 +1,7 @@
 package testcmd
 
 import (
+	"bufio"
 	"io"
 	"os"
 	"path/filepath"
@@ -12,6 +13,42 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/clitest"
 )
+
+func TestRunTestStopsOnTruncatedOutput(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("fake Go command uses a POSIX shell")
+	}
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "go"), []byte(`#!/bin/sh
+printf '%s\n' '--- PASS: TestChild (0.00s)'
+exec /bin/sleep 30
+`), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir)
+	original := readLines
+	t.Cleanup(func() { readLines = original })
+	readLines = func(r io.Reader, onLine func(string)) error {
+		line, err := bufio.NewReader(r).ReadString('\n')
+		if err != nil {
+			return err
+		}
+		onLine(strings.TrimSuffix(line, "\n"))
+		return io.ErrUnexpectedEOF
+	}
+
+	start := time.Now()
+	var code int
+	out := clitest.CovT_capOutput(t, func() {
+		code = clitest.CovT_capExit(t, func() { RunTest(nil) })
+	})
+	if elapsed := time.Since(start); elapsed >= 15*time.Second {
+		t.Errorf("truncation waited %s for the child to exit", elapsed)
+	}
+	if code != 1 || !strings.Contains(out, "test output truncated after 1 passed / 0 failed: unexpected EOF") {
+		t.Errorf("exit %d, output %q: want a truncation failure", code, out)
+	}
+}
 
 func TestReadTestLinesReturnsReadErrors(t *testing.T) {
 	err := readTestLines(iotest.ErrReader(io.ErrUnexpectedEOF), func(line string) {

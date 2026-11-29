@@ -14,6 +14,8 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/textsafe"
 )
 
+var readLines = readTestLines
+
 func RunTest(args []string) {
 	if cli.HasHelpFlag(args) {
 		printTestUsage()
@@ -50,7 +52,7 @@ func RunTest(args []string) {
 	readDone := make(chan error, 1)
 	go func() {
 		defer stdout.Close()
-		err := readTestLines(stdout, func(line string) {
+		err := readLines(stdout, func(line string) {
 			fmt.Println(colorizeTestLine(line, &passed, &failed))
 		})
 		if err != nil {
