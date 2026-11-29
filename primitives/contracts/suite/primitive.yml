@@ -1,0 +1,44 @@
+primitive: contracts.suite
+summary: The registered analyzer set in internal/analyzers/suite, which cmd/vettool runs over this repo (make analyze, the pre-commit hook, CI) and gofastr verify runs over an app with the gofastr binary as the vettool.
+code:
+  - internal/analyzers/suite/
+on_change:
+  - A newly registered analyzer gets its tools.analyzers child, an allow.Names entry and a line in internal/analyzers/README.md.
+invariants:
+  - id: every-analyzer-registered-or-held-back
+    rule: Every exported *analysis.Analyzer declared under internal/analyzers is registered in repoAnalyzers or held back by a comment line in suite.go that opens with its name, an em dash and the reason.
+    enforced_by:
+      - test: internal/analyzers/suite.TestEveryAnalyzerIsWiredOrExplained
+      - test: internal/analyzers/suite.TestConstructorAnalyzerDeclared
+  - id: allow-names-match-registration
+    rule: allow.Names lists exactly the registered repo analyzers, so a //gofastr:allow marker can name every analyzer that runs and none that does not.
+    enforced_by:
+      - test: internal/analyzers/suite.TestAllowNamesMatchRegistration
+  - id: repo-analyzers-are-guarded
+    rule: Each repo analyzer is registered wrapped in allow.Guard, so a //gofastr:allow marker silences its site.
+    enforced_by:
+      - test: internal/analyzers/suite.TestRepoAnalyzersAreGuarded
+decisions:
+  - id: type-aware-only
+    date: 2026-08-31
+    status: accepted
+    decision: The vettool lane holds type-aware invariants only; pattern-shaped rules (bespoke CSS, hard navigation, inline style or script) live in the contracts pipeline with its exemption system.
+    rejected:
+      - option: duplicate pattern rules as analyzers
+        why: Two lanes would report one site twice under two exemption systems.
+  - id: held-back-analyzers
+    date: 2026-08-31
+    status: accepted
+    decision: fmtformat (4 findings, all false positives on the consumer-side fix) and testgap (40 findings, a test-quality heuristic) keep their fixture tests and stay unregistered.
+    rejected:
+      - option: register them with suppressions on day one
+        why: A blocking gate on a heuristic with a backlog teaches people to ignore the gate.
+    revisit_if: Either backlog is cleared over ./....
+    upholds: [every-analyzer-registered-or-held-back]
+  - id: no-shadow-or-fieldalignment
+    date: 2026-08-31
+    status: accepted
+    decision: The stock shadow and fieldalignment passes are not enabled, while nilness, sqlrowserr and scannererr are.
+    rejected:
+      - option: enable shadow and fieldalignment
+        why: They measured 1816 findings between them, a gate nobody can keep green.
