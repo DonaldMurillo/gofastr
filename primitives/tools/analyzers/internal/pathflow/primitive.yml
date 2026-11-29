@@ -1,0 +1,53 @@
+primitive: tools.analyzers.internal.pathflow
+summary: The path-dataflow helpers rootwrite and rootread share, and the binding, callee and test-file helpers many other analyzers use - is this expression a path built under a caller-supplied root, and did a resolution or guard confine it before the sink.
+code:
+  - internal/analyzers/internal/pathflow/
+on_change:
+  - pathflow is imported by most analyzers; run the tests of the ones that call a changed function, rootwrite and rootread always.
+invariants:
+  - id: o-nofollow-and-ordered-resolution
+    rule: An O_NOFOLLOW flag makes a function a guard, and an EvalSymlinks resolution counts only when it dominates the sink and is filepath.EvalSymlinks itself.
+    judge: Does a change let a call other than filepath.EvalSymlinks, or one after the sink, count as the resolution, or stop O_NOFOLLOW from counting as a guard?
+  - id: joins-under-a-root
+    rule: JoinsUnderRooty holds for a filepath.Join or a flat root + "/" + x concatenation under a root-, base- or dir-named parameter or field with a caller component after the root, through locals, a filepath.Dir wrapper, or one same-package helper that joins its own rooty parameter or a rooty receiver field and returns the joined path.
+    enforced_by:
+      - test: internal/analyzers/rootwrite.TestRootWrite
+  - id: a-resolution-must-be-contained
+    rule: An EvalSymlinks result confines a sink only when the sink uses that result (a local holding it, assigned once and never addressed) and a filepath.Rel or HasPrefix or CutPrefix test of it against the root it was joined under, with a Rel error refused, decides a dominating if in the refusing direction; EvalSymlinks alone confines nothing.
+    enforced_by:
+      - test: internal/analyzers/rootwrite.TestRootWrite
+      - test: internal/analyzers/rootread.TestRootRead
+  - id: checks-dominate-the-sink
+    rule: A guard call and an Lstat check count only when they sit before the sink in a statement that dominates it.
+    enforced_by:
+      - test: internal/analyzers/rootwrite.TestRootWrite
+  - id: guards-are-judged-by-their-bodies
+    rule: A function is a symlink guard when its body, to a fixpoint through wrappers, calls a guard or reads the ModeSymlink bit of an os.Lstat result it holds, and never by its name; an Lstat beside an unrelated ModeSymlink test is no guard.
+    enforced_by:
+      - test: internal/analyzers/rootwrite.TestRootWrite
+      - test: internal/analyzers/rootread.TestRootRead
+  - id: a-guard-gates-only-its-path
+    rule: A guard call gates a sink only when it is handed the sink's own path, its Dir, or a local bound to either.
+    enforced_by:
+      - test: internal/analyzers/rootwrite.TestRootWrite
+  - id: lstat-leaf-check
+    rule: LstatLeafCheck holds only when an os.Lstat of the sink's own target runs before it and the ModeSymlink bit of that Lstat's FileInfo is read.
+    enforced_by:
+      - test: internal/analyzers/rootwrite.TestRootWrite
+decisions:
+  - id: evalsymlinks-is-no-guard
+    date: 2026-11-29
+    status: accepted
+    decision: An EvalSymlinks result confines a path only together with a containment check of that result against the root.
+    rejected:
+      - option: Credit any EvalSymlinks on the chain.
+        why: Replayed quiet fixtures escaped when nothing compared the resolved path with the root, when only the root was resolved and a linked key component led out, and when the check used the resolved path while the sink used the original.
+    upholds: [a-resolution-must-be-contained]
+  - id: guards-by-body-not-name
+    date: 2026-11-29
+    status: accepted
+    decision: A guard is recognised by what its body does.
+    rejected:
+      - option: Count any call whose name contains symlink.
+        why: "`checkSymlink(other)` with a `return nil` body silenced the access."
+    upholds: [guards-are-judged-by-their-bodies]

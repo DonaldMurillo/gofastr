@@ -57,3 +57,12 @@ func reassigned(total, limit int) {
 	limit = 0
 	f()
 }
+
+// The else branch runs when the condition failed: no guard there.
+func elseBranch(total, limit int) int {
+	if limit > 0 {
+		return 0
+	} else {
+		return total / limit // want `integer division by limit`
+	}
+}

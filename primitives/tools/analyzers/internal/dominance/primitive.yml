@@ -1,0 +1,9 @@
+primitive: tools.analyzers.internal.dominance
+summary: The lexical statement-dominance walk the analyzers share - which statements and conditions of a body are sure to run before a given node.
+code:
+  - internal/analyzers/internal/dominance/
+invariants:
+  - id: lexical-dominance
+    rule: Prefix returns, for each enclosing block, the statements before the one on the path to the node, so a check nested in an earlier statement's branch dominates nothing; EnclosingIfConds returns only the conditions of ifs whose then-branch holds the node; Diverges counts return, continue, panic, os.Exit and an if whose both branches diverge.
+    enforced_by:
+      - test: internal/analyzers/divlimit.TestDivLimit
