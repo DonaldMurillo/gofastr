@@ -62,6 +62,11 @@ invariants:
       - test: core-ui/app.TestRedirectPatternChainWithSuffixes
       - test: framework/uihost.TestRedirectChainWithQueryOrFragment
       - test: framework/uihost.TestRedirectChainMatchesEscapedPathLikeDirectGET
+  - id: exact-redirect-source-matches-incoming-path
+    rule: Exact redirects normalize the registered source and the lookup path the same way, while Routes lists the registered source spelling.
+    enforced_by:
+      - test: core-ui/app.TestRedirectEscapedExactSourceInRoutes
+      - test: framework/uihost.TestRedirectChainMatchesEscapedExactSource
   - id: escaped-slashes-survive
     rule: An escaped slash in a param stays inside that param through resolve, match and redirect.
     enforced_by:

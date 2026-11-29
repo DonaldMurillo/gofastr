@@ -41,6 +41,18 @@ func TestRedirectExactInRoutes(t *testing.T) {
 	}
 }
 
+func TestRedirectEscapedExactSourceInRoutes(t *testing.T) {
+	a := NewApp("t")
+	a.Redirect("/caf%C3%A9", "/new")
+	routes := a.Routes()
+	if len(routes) != 1 || routes[0].Path != "/caf%C3%A9" || routes[0].RedirectTo != "/new" {
+		t.Fatalf("Routes() = %+v, want /caf%%C3%%A9 -> /new", routes)
+	}
+	if target, ok := a.ResolveRedirect(routes[0].Path); !ok || target != "/new" {
+		t.Errorf("ResolveRedirect(%q) = %q, %v; want /new, true", routes[0].Path, target, ok)
+	}
+}
+
 // --- pattern redirects with param passthrough ---
 
 func TestRedirectPatternParamPassthrough(t *testing.T) {
