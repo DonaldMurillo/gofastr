@@ -195,7 +195,8 @@ func (b *Builder) Build(ctx context.Context) (Result, error) {
 	}
 	rendered.add("_headers")
 
-	if err := b.writeRedirects(locales, redirects, pageSet(res.Pages), rendered, pageOwner); err != nil {
+	redirectOutput := make(redirectDirs)
+	if err := b.writeRedirects(locales, redirects, pageSet(res.Pages), rendered, pageOwner, redirectOutput); err != nil {
 		return res, err
 	}
 
@@ -298,16 +299,16 @@ func (b *Builder) Build(ctx context.Context) (Result, error) {
 		built.add(rel)
 	}
 	if dir := b.Host.StaticDir(); dir != "" {
-		if err := copyDir(dir, b.OutDir, built, &res, b.log); err != nil {
+		if err := copyDir(dir, b.OutDir, built, redirectOutput, &res, b.log); err != nil {
 			return res, err
 		}
 	} else if fsys := b.Host.StaticFS(); fsys != nil {
-		if err := copyFS(fsys, b.OutDir, built, &res, b.log); err != nil {
+		if err := copyFS(fsys, b.OutDir, built, redirectOutput, &res, b.log); err != nil {
 			return res, err
 		}
 	}
 
-	if err := b.dumpExtraDirs(&res, rendered); err != nil {
+	if err := b.dumpExtraDirs(&res, rendered, redirectOutput); err != nil {
 		return res, err
 	}
 	if err := b.dumpRailScripts(ctx, &res, renderedRoutes, rendered); err != nil {

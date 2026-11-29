@@ -2,7 +2,10 @@ package static
 
 import (
 	"context"
+	"fmt"
 	"io/fs"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"strings"
 	"testing"
@@ -11,6 +14,52 @@ import (
 	coreapp "github.com/DonaldMurillo/gofastr/core-ui/app"
 	"github.com/DonaldMurillo/gofastr/framework/uihost"
 )
+
+func TestExportRefusesRedirectStaticFileCollision(t *testing.T) {
+	for _, tc := range []struct{ name, from, file string }{
+		{"plain", "/robots.txt", "robots.txt"},
+		{"escaped", "/caf%C3%A9.txt", "café.txt"},
+	} {
+		for _, kind := range []string{"disk", "embedded", "extra"} {
+			t.Run(tc.name+"/"+kind, func(t *testing.T) {
+				const body = "static asset"
+				source := fstest.MapFS{tc.file: {Data: []byte(body)}}
+				a := coreapp.NewApp("t")
+				a.Register("/", &homeScreen{}, nil)
+				a.Redirect(tc.from, "/")
+				b := &Builder{OutDir: t.TempDir()}
+				switch kind {
+				case "disk":
+					dir := t.TempDir()
+					if err := os.CopyFS(dir, source); err != nil {
+						t.Fatal(err)
+					}
+					b.Host = uihost.New(a, uihost.WithStaticDir(dir))
+				case "embedded":
+					b.Host = uihost.New(a)
+					b.Host.SetStaticFS(source)
+				case "extra":
+					b.Host = uihost.New(a)
+					b.ExtraDirs = map[string]fs.FS{"/": source}
+				}
+				if kind != "extra" {
+					rec := httptest.NewRecorder()
+					b.Host.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, tc.from, nil))
+					if rec.Code != http.StatusOK || rec.Body.String() != body {
+						t.Fatalf("live GET %s: status %d, body %q; want 200 with the static file", tc.from, rec.Code, rec.Body.String())
+					}
+					t.Logf("live GET %s: %d %q", tc.from, rec.Code, rec.Body.String())
+				}
+				_, err := b.Build(context.Background())
+				want := fmt.Sprintf("redirect source %q conflicts with static file %q", tc.from, "/"+tc.file)
+				if err == nil || !strings.Contains(err.Error(), want) {
+					t.Fatalf("Build error = %v; want a collision naming the redirect source %q and static file %q", err, tc.from, "/"+tc.file)
+				}
+				t.Logf("Build error: %v", err)
+			})
+		}
+	}
+}
 
 func TestStaticSourceKeepsBuiltAssets(t *testing.T) {
 	const index = "search/index.json"
