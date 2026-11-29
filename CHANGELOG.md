@@ -189,7 +189,7 @@ few lines, and link the PR or the docs page for the rest.
 ### Fixed
 - **`gofastr test` no longer fails passing tests that log a line longer
   than 64 KiB.** It prints the full scrubbed line and reports the test result
-  ([#PR](https://github.com/DonaldMurillo/gofastr/pull/PR)).
+  ([#960](https://github.com/DonaldMurillo/gofastr/pull/960)).
 
 - **Anchored popovers go with their trigger**
   ([#947](https://github.com/DonaldMurillo/gofastr/issues/947)). A popover
