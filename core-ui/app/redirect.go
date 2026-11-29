@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/DonaldMurillo/gofastr/internal/redirecturl"
 	"github.com/DonaldMurillo/gofastr/internal/routeseg"
 )
 
@@ -96,11 +97,16 @@ func (r *Router) resolveRedirect(path string) (string, bool) {
 		return "", false
 	}
 	for range 10 {
-		next, ok := r.resolveRedirectOnce(target)
+		beforeFragment, fragment, hasFragment := strings.Cut(target, "#")
+		path, query, _ := strings.Cut(beforeFragment, "?")
+		next, ok := r.resolveRedirectOnce(path)
 		if !ok {
 			return target, true
 		}
-		target = next
+		target = redirecturl.CarryQuery(next, query)
+		if hasFragment && !strings.Contains(next, "#") {
+			target += "#" + fragment
+		}
 	}
 	return "", false
 }

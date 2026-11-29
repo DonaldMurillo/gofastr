@@ -6,8 +6,10 @@ code:
   - core-ui/app/routepath.go
   - core-ui/app/route_seed.go
   - core-ui/app/redirect.go
+  - internal/redirecturl/query.go
 docs:
   - framework/docs/content/layouts.md
+  - framework/docs/content/ui-getting-started.md
 invariants:
   - id: catch-all-needs-a-remainder
     rule: A catch-all segment must be final and carry no constraint, and it matches only a non-empty remainder, decoded once.
@@ -53,6 +55,12 @@ invariants:
       - test: core-ui/app.TestRedirectSubstitutedUnsafeFailsClosed
       - test: core-ui/app.TestRedirectCycleFailsClosed
       - test: core-ui/app.TestRedirectChainResolvesToFinal
+      - test: core-ui/app.TestRedirectCycleWithSuffixesFailsClosed
+  - id: redirect-chains-match-the-path
+    rule: Redirect chains match only the path of each target, carry forward query pairs unless a later target sets their decoded key, and keep the last specified fragment.
+    enforced_by:
+      - test: core-ui/app.TestRedirectPatternChainWithSuffixes
+      - test: framework/uihost.TestRedirectChainWithQueryOrFragment
   - id: escaped-slashes-survive
     rule: An escaped slash in a param stays inside that param through resolve, match and redirect.
     enforced_by:

@@ -151,6 +151,25 @@ func TestRedirectCycleFailsClosed(t *testing.T) {
 	}
 }
 
+func TestRedirectPatternChainWithSuffixes(t *testing.T) {
+	a := NewApp("t")
+	a.Redirect("/old", "/middle/42?view=all#section")
+	a.RedirectPattern("/middle/{id}", "/studio/{id}/?view=grid")
+	a.Redirect("/studio/42/", "/new")
+	if target, ok := a.ResolveRedirect("/old"); !ok || target != "/new?view=grid#section" {
+		t.Errorf("ResolveRedirect(/old) = %q, %v; want /new?view=grid#section, true", target, ok)
+	}
+}
+
+func TestRedirectCycleWithSuffixesFailsClosed(t *testing.T) {
+	a := NewApp("t")
+	a.Redirect("/a", "/b?view=all")
+	a.Redirect("/b", "/a#section")
+	if target, ok := a.ResolveRedirect("/a"); ok {
+		t.Errorf("cycle must not resolve, got %q", target)
+	}
+}
+
 func TestRedirectBackslashTargetPanics(t *testing.T) {
 	a := NewApp("t")
 	msg := panicMsg(t, func() { a.Redirect("/old", `/\evil.com`) })

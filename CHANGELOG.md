@@ -187,6 +187,10 @@ few lines, and link the PR or the docs page for the rest.
   v5 leaves dotfiles out.
 
 ### Fixed
+- **`Redirect` and `RedirectPattern`** collapse chains with intermediate query
+  strings or fragments to a single hop, carrying them to the final target
+  ([#N](PR_URL)).
+
 - **Anchored popovers go with their trigger**
   ([#947](https://github.com/DonaldMurillo/gofastr/issues/947)). A popover
   opened from inside a phone sheet stays inside it, so clicking in the
