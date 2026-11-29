@@ -1,6 +1,6 @@
 // Package allow is the one marked-exception mechanism for the repo
 // analyzers: a diagnostic whose line (or the line right below a
-// stand-alone marker line) carries
+// stand-alone marker line, or the next non-blank line) carries
 //
 //	//gofastr:allow(<analyzer>) <why>
 //
@@ -24,6 +24,7 @@
 package allow
 
 import (
+	"bytes"
 	"go/token"
 	"os"
 	"slices"
@@ -95,12 +96,31 @@ func collect(pass *analysis.Pass, name string) map[lineKey]bool {
 					src = readFile(pass, pos.Filename)
 				}
 				if standsAlone(src, pos, end) {
-					out[lineKey{end.Filename, end.Line + 1}] = true
+					out[lineKey{end.Filename, nextCodeLine(src, end)}] = true
 				}
 			}
 		}
 	}
 	return out
+}
+
+func nextCodeLine(src []byte, end token.Position) int {
+	line := end.Line
+	rest := src[min(end.Offset, len(src)):]
+	if i := bytes.IndexByte(rest, '\n'); i >= 0 {
+		rest = rest[i+1:]
+	} else {
+		return line + 1
+	}
+	for len(rest) > 0 {
+		line++
+		next, after, _ := bytes.Cut(rest, []byte("\n"))
+		if len(bytes.TrimSpace(next)) > 0 {
+			return line
+		}
+		rest = after
+	}
+	return end.Line + 1
 }
 
 func readFile(pass *analysis.Pass, name string) []byte {
