@@ -11,7 +11,7 @@ invariants:
       - test: internal/analyzers/internal/astx.TestNamedTypeRequiresExplicitAliasUnwrap
       - test: internal/analyzers/internal/astx.TestCalleeFuncRequiresExplicitUnparen
   - id: plumbing-func-types
-    rule: IsPrintfFunc matches func(string, ...any) with no results, IsClockFunc a func() time.Time, and IsCancelFunc context.CancelFunc.
+    rule: IsPrintfFunc matches exactly func(string, ...any) with no results, so a result, a non-string first parameter, a non-variadic or extra parameter, or a variadic of anything but the empty interface misses; IsClockFunc matches exactly func() time.Time, so a parameter, a second result or another result type misses; IsCancelFunc matches context.CancelFunc.
     enforced_by:
       - test: internal/analyzers/callbackunderlock.TestCallbackUnderLock
 decisions:
