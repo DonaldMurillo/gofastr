@@ -4,7 +4,7 @@ code:
   - internal/analyzers/divlimit/
 invariants:
   - id: fires-on-an-unguarded-limit-division
-    rule: An integer / or % whose divisor is a parameter, a struct field, or a local parsed by strconv.Atoi, ParseInt or ParseUint, named exactly limit, perPage, pageSize, size, count or n in any case, is reported in a function, a package-level func literal or a nested literal, unless a guard proves it nonzero.
+    rule: An integer /, %, /= or %= whose divisor is a parameter, a struct field, or a local parsed by strconv.Atoi, ParseInt or ParseUint, named exactly limit, perPage, pageSize, size, count or n in any case, is reported in a function, a package-level func literal or a nested literal, unless a guard proves it nonzero.
     enforced_by:
       - test: internal/analyzers/divlimit.TestDivLimit
   - id: only-pagination-names
