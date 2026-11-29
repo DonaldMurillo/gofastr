@@ -1,12 +1,44 @@
 package uihost
 
 import (
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/app"
+	"github.com/DonaldMurillo/gofastr/internal/redirecturl"
 )
+
+func TestRedirectChainWithQueryOrFragment(t *testing.T) {
+	for _, c := range []struct{ name, middle, next, want string }{
+		{"query", "/middle?view=all", "/new", "/new?view=all&lang=en"},
+		{"fragment", "/middle#section", "/new", "/new?lang=en#section"},
+		{"override", "/middle?la%6eg=first&view=all#section", "/new?lang=last#end", "/new?lang=last&view=all#end"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			a := app.NewApp("redirects")
+			a.Redirect("/old", c.middle)
+			a.Redirect("/middle", c.next)
+			server := httptest.NewServer(New(a))
+			t.Cleanup(server.Close)
+			client := server.Client()
+			client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+			resp, err := client.Get(server.URL + "/old?lang=en")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer resp.Body.Close()
+			got := fmt.Sprintf("%d Location: %s", resp.StatusCode, resp.Header.Get("Location"))
+			want := fmt.Sprintf("%d Location: %s", http.StatusPermanentRedirect, c.want)
+			if got != want {
+				t.Errorf("GET /old?lang=en: got %s; want %s", got, want)
+			} else {
+				t.Log(got)
+			}
+		})
+	}
+}
 
 // A declarative redirect dropped the query string on both arms, so
 // /old-pricing?plan=pro&utm_source=x landed on a bare /pricing.
@@ -44,7 +76,7 @@ func TestRedirectKeepsQuery(t *testing.T) {
 }
 
 func TestCarryQueryKeepsFragmentLast(t *testing.T) {
-	if got := carryQuery("/pricing#plans", "a=1"); got != "/pricing?a=1#plans" {
+	if got := redirecturl.CarryQuery("/pricing#plans", "a=1"); got != "/pricing?a=1#plans" {
 		t.Errorf("carryQuery = %q, want /pricing?a=1#plans", got)
 	}
 }
