@@ -22,6 +22,8 @@ The generated Go `Watch<Entity>` and JavaScript `client.<entity>.watch` methods 
 
 Go passes the resulting bytes to the callback. JavaScript parses JSON when possible and otherwise passes the text, including the empty string. Regenerate with `gofastr generate sdk` to update an existing SDK.
 
+The generated [CLI's `watch` command](app-cli.md#customer-experience) writes one JSON line per event. It compacts JSON payloads and writes other payloads as JSON strings.
+
 ## Typed repositories
 
 For server-side Go code that wants to call your own app through the exact same typed interface without spinning up a network socket, the generated Go SDK includes local repository constructors backed by `app.InProcessHandler()`:
