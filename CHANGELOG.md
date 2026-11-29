@@ -197,7 +197,7 @@ few lines, and link the PR or the docs page for the rest.
   `handler.IsSafeRelativePath` refuses, such as `/%2F%2Fevil.com`. A chain
   stops at the hop before it, so the live server redirects to that last safe
   hop instead of not redirecting, and the static export no longer writes a
-  stub or `_redirects` rule pointing at it (PRLINK).
+  stub or `_redirects` rule pointing at it ([#971](https://github.com/DonaldMurillo/gofastr/pull/971)).
 
 - **BREAKING:** Kiln `effect.Resolve` (`respond_json`) and `effect.Response.WriteTo`
   reject informational 1xx HTTP status codes (`100`–`199`), accepting only
