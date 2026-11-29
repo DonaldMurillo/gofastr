@@ -1,0 +1,48 @@
+primitive: renderdiag
+summary: The request-local channels for recovered render panics and retired-markup findings, and the test-binary response wrapper that turns a reported panic into a 500, in internal/renderdiag.
+code:
+  - internal/renderdiag/
+on_change:
+  - TestResponse wraps only a finite render response whose rendering precedes the first write, never an SSE or other stream that commits its headers first.
+invariants:
+  - id: reported-panic-answers-500-in-tests
+    rule: In a test binary the writer TestResponse returns answers 500 once a render panic was reported on its request, still passing the report to an observer the request already had, and production keeps its writer, request and status.
+    enforced_by:
+      - test: internal/renderdiag.TestResponseAnswers500AfterAReportedPanic
+      - test: framework.TestAllowRenderPanicsIsolationAndCleanup
+      - test: internal/renderdiag.TestProductionContextKeepsWriter
+  - id: one-final-status
+    rule: The test writer forwards a 1xx status and keeps waiting, writes the first final status once, and ignores any later one.
+    enforced_by:
+      - test: internal/renderdiag.TestResponseKeepsStatusAfterHints
+      - test: internal/renderdiag.TestResponseWritesOneFinalStatus
+  - id: flush-only-when-the-writer-can
+    rule: The test writer is a Flusher only when the writer under it is one, unwraps for http.NewResponseController, and returns the underlying flush error.
+    enforced_by:
+      - test: internal/renderdiag.TestResponseDelegatesFlushAndUnwrap
+      - test: internal/renderdiag.TestResponsePropagatesFlushError
+      - test: internal/renderdiag.TestResponseFlushAnswersFailureWhenTheWriterCannotFlush
+  - id: exemption-ends-with-the-test
+    rule: A ProductionStatus or ProductionContext exemption gives the production status only until its test's cleanup.
+    enforced_by:
+      - test: framework.TestAllowRenderPanicsIsolationAndCleanup
+  - id: report-names-and-scrubs
+    rule: Report's message names what panicked, kind and subject type, and the panic value through textsafe.Recovered, so no raw control byte reaches the log.
+    enforced_by:
+      - test: internal/renderdiag.TestReportNamesWhatPanicked
+      - test: internal/renderdiag.TestReportScrubsThePanicValue
+  - id: retired-is-not-a-panic
+    rule: A retired-markup report travels on its own context key, never reaching the panic observer whichever was installed last, and logs at warn level when no reporter is installed.
+    enforced_by:
+      - test: internal/renderdiag.TestRetiredAndPanicObserversAreSeparate
+      - test: internal/renderdiag.TestRetiredReportSkipsALaterPanicObserver
+      - test: internal/renderdiag.TestRetiredReportWithoutReporterLogs
+decisions:
+  - id: separate-retired-key
+    date: 2026-11-29
+    status: accepted
+    decision: Retired-markup findings have their own context key and reporter.
+    rejected:
+      - option: Report them through the panic observer.
+        why: A retired name is a migration finding, not a render failure, and must never flip a test response to 500.
+    upholds: [retired-is-not-a-panic]
