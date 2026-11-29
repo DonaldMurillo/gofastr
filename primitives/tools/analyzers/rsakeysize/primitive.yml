@@ -1,0 +1,39 @@
+primitive: tools.analyzers.rsakeysize
+summary: The rsakeysize analyzer, which reports an RSA public key built or parsed from input with no upper bound on its modulus, a CPU denial of service because verification cost grows with the square of the modulus.
+code:
+  - internal/analyzers/rsakeysize/
+invariants:
+  - id: decoded-modulus-fires
+    rule: An rsa.PublicKey composite literal, or an assignment to its N field, whose modulus is a big.Int filled by SetBytes or by SetString of a non-constant string is reported unless an upper bound on that modulus dominates the construction.
+    enforced_by:
+      - test: internal/analyzers/rsakeysize.TestRSAKeySize
+  - id: what-counts-as-an-upper-bound
+    rule: An upper bound is a BitLen() > or >= comparison of the modulus, or a len() bound on its source bytes, in the condition or a || disjunct of an earlier if whose body leaves, a < or <= conjunct of an enclosing if that holds the construction, or a call in such an if that passes the modulus to a same-package function comparing a parameter's BitLen() from above; a lower bound alone does not count.
+    enforced_by:
+      - test: internal/analyzers/rsakeysize.TestRSAKeySize
+  - id: x509-arm
+    rule: A *rsa.PublicKey type assertion on x509.ParsePKIXPublicKey's result, and x509.ParsePKCS1PublicKey's result, are reported unless an if anywhere in the function leaves on that key's N.BitLen() or Size() bounded from above.
+    enforced_by:
+      - test: internal/analyzers/rsakeysize.TestRSAKeySize
+  - id: quiet-sources
+    rule: A modulus from SetString of a constant, a modulus that is no SetBytes or SetString result in the function, and _test.go files are not reported.
+    enforced_by:
+      - test: internal/analyzers/rsakeysize.TestRSAKeySize
+decisions:
+  - id: cap-at-8192
+    date: 2026-11-01
+    status: accepted
+    decision: The fix refuses a decoded modulus with BitLen() above 8192 before the key is built, the cap crypto/tls applies to a peer's key (CVE-2023-29409).
+    rejected:
+      - option: a lower bound only (BitLen() < 2048)
+        why: Passkey registration with attestation none accepted a 4-Mbit modulus, and every anonymous sign-in against it cost about a minute of CPU.
+    upholds: [decoded-modulus-fires]
+  - id: bound-before-construction
+    date: 2026-11-01
+    status: accepted
+    decision: The literal arm credits only a bound checked before the key is built.
+    rejected:
+      - option: credit a pub.Size() check after construction
+        why: Checking the modulus before building the key is where a refusal reads best, and the dominance walk stays local to the construction.
+    revisit_if: A real site bounds the key after construction and before every use.
+    upholds: [what-counts-as-an-upper-bound]
