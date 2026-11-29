@@ -1,43 +1,9 @@
-// Package floatnum catches JSON decoded into a target that holds an
-// interface value (any, map[string]any, []any, or a struct field of one)
-// without UseNumber. encoding/json stores every number under an
-// interface as a float64, so an integer past 2^53 comes back with
-// different digits: 9007199254740993 reads as 9007199254740992.
-//
-// The bug class: the 2026-10-26 bug bash fixed about fifteen of these —
-// typed hooks round-tripping a field through `var decoded any`, MCP tool
-// arguments and results, the generated Go client and CLI, semantic
-// search metadata and its HTTP routes, MCP enum comparison, JSON fields
-// in CRUD. Each was a json.Unmarshal or Decoder.Decode into an
-// interface-holding value. The fix decodes through a json.Decoder that
-// calls UseNumber (internal/jsonexact.Unmarshal does that and
-// converts each json.Number), or passes handler.UseNumber() to
-// handler.UnmarshalStrict.
-//
-// It fires on json.Unmarshal, (*json.Decoder).Decode, and
-// handler.UnmarshalStrict / handler.DecodeStrict, and stays silent when:
-//   - the decoder is a local whose UseNumber() is called in the same
-//     function, or UnmarshalStrict is passed handler.UseNumber(), directly
-//     or through a variable that holds it (a local or package-level
-//     option, a []StrictOption literal or append that includes it,
-//     spread with `opts...`; ledger I3 of the 2026-10-27 bug bash was the
-//     variable form reporting);
-//   - the target holds no empty interface (typed numbers keep their Go
-//     types), or reaches one only through a type with its own
-//     UnmarshalJSON (json.RawMessage is one);
-//   - the file is a _test.go file.
-//
-// A destination that is an interface parameter (`func decode(b []byte,
-// v any)`) has its type at the caller. Such a function exports a
-// lossyParams fact naming the parameter, a wrapper that hands its own
-// interface parameter on inherits it, and the report lands on the call
-// that passes a pointer to an interface-holding type, in this package or
-// any importer. The A2A JSON-RPC decodeParams and kiln's journal
-// Entry.Decode were that shape, and the pointer-only check missed both.
-//
-// A decode whose numbers are never read (only a string discriminator is
-// looked at) carries //gofastr:allow(floatnum) <why>. On a passthrough
-// decode the marker also keeps the fact from being exported.
+// Package floatnum reports JSON decoded into a value holding an empty
+// interface without UseNumber: every number becomes a float64, so an
+// integer past 2^53 comes back changed. Decode with jsonexact.Unmarshal,
+// call UseNumber on the Decoder, or pass handler.UseNumber(); a decode
+// whose numbers are never read carries //gofastr:allow(floatnum) with
+// its reason.
 package floatnum
 
 import (
@@ -65,8 +31,6 @@ const handlerPkg = "github.com/DonaldMurillo/gofastr/core/handler"
 
 const advice = "decode with jsonexact.Unmarshal (or a json.Decoder that calls UseNumber, then jsonexact.Settle) or pass handler.UseNumber()"
 
-// lossyParams marks a function that decodes JSON without UseNumber
-// straight into the interface parameters at these indexes.
 type lossyParams struct{ Index []int }
 
 func (*lossyParams) AFact() {}
@@ -96,9 +60,6 @@ func run(pass *analysis.Pass) (any, error) {
 	return nil, nil
 }
 
-// passthroughs finds the functions in fns that decode lossily into one of
-// their own interface parameters, directly or by handing it to a function
-// that does, iterating until no function gains an index.
 func passthroughs(pass *analysis.Pass, fns []*ast.FuncDecl, allowed func(token.Pos) bool) map[*types.Func][]int {
 	local := map[*types.Func][]int{}
 	add := func(fn *types.Func, i int) bool {
@@ -144,8 +105,6 @@ func passthroughs(pass *analysis.Pass, fns []*ast.FuncDecl, allowed func(token.P
 	return local
 }
 
-// interfaceParams maps each interface-typed parameter of fn to its index.
-// A variadic parameter is a slice, never one of them.
 func interfaceParams(pass *analysis.Pass, fn *types.Func) map[types.Object]int {
 	sig := fn.Type().(*types.Signature)
 	out := map[types.Object]int{}
@@ -166,9 +125,6 @@ func paramIndex(pass *analysis.Pass, params map[types.Object]int, e ast.Expr) (i
 	return i, ok
 }
 
-// lossyIndexes returns the argument indexes of call that its static
-// callee decodes lossily, from this package's passthroughs or an
-// imported fact.
 func lossyIndexes(pass *analysis.Pass, call *ast.CallExpr, local map[*types.Func][]int) []int {
 	var id *ast.Ident
 	switch f := ast.Unparen(call.Fun).(type) {
@@ -206,8 +162,6 @@ func checkBody(pass *analysis.Pass, body *ast.BlockStmt, local map[*types.Func][
 			return true
 		}
 		if target, ok := decodeTarget(pass, call, useNumber); ok {
-			// An interface destination is a passthrough: its type is the
-			// caller's, and the report lands there.
 			if t, ok := interfaceHolding(pass, target); ok {
 				pass.Reportf(call.Pos(), "JSON decoded into %s without UseNumber: an integer past 2^53 comes back as a rounded float64; %s",
 					types.TypeString(t, types.RelativeTo(pass.Pkg)), advice)
@@ -224,8 +178,6 @@ func checkBody(pass *analysis.Pass, body *ast.BlockStmt, local map[*types.Func][
 	})
 }
 
-// interfaceHolding returns the type e points at when it is a pointer to a
-// type a decode can fill with an interface number.
 func interfaceHolding(pass *analysis.Pass, e ast.Expr) (types.Type, bool) {
 	p, ok := pass.TypesInfo.TypeOf(e).(*types.Pointer)
 	if !ok || !holdsInterface(p.Elem(), map[types.Type]bool{}) {
@@ -234,8 +186,6 @@ func interfaceHolding(pass *analysis.Pass, e ast.Expr) (types.Type, bool) {
 	return p.Elem(), true
 }
 
-// decodeTarget returns the destination argument of a JSON decode call
-// that does not keep numbers exact, and false for any other call.
 func decodeTarget(pass *analysis.Pass, call *ast.CallExpr, useNumber map[types.Object]bool) (ast.Expr, bool) {
 	sel, ok := call.Fun.(*ast.SelectorExpr)
 	if !ok {
@@ -265,10 +215,6 @@ func decodeTarget(pass *analysis.Pass, call *ast.CallExpr, useNumber map[types.O
 	return call.Args[0], true
 }
 
-// useNumberDecoders collects the locals whose UseNumber() is called in
-// body, and the variables (locals in body, or package-level) assigned a
-// value that carries handler.UseNumber(): `opt := handler.UseNumber()`,
-// a []StrictOption literal holding one, or an append of one.
 func useNumberDecoders(pass *analysis.Pass, body *ast.BlockStmt) map[types.Object]bool {
 	out := map[types.Object]bool{}
 	for _, f := range pass.Files {
@@ -296,9 +242,6 @@ func useNumberDecoders(pass *analysis.Pass, body *ast.BlockStmt) map[types.Objec
 	return out
 }
 
-// recordUseNumberOptions marks each variable n assigns a value that
-// carries handler.UseNumber(). Only a definite carrier counts: a variable
-// assigned something else is no evidence, and its decode still reports.
 func recordUseNumberOptions(pass *analysis.Pass, n ast.Node, out map[types.Object]bool) {
 	mark := func(lhs []ast.Expr, rhs []ast.Expr) {
 		if len(lhs) != len(rhs) {
@@ -335,9 +278,6 @@ func recordUseNumberOptions(pass *analysis.Pass, n ast.Node, out map[types.Objec
 	}
 }
 
-// carriesUseNumber reports whether e is handler.UseNumber(), a variable
-// recorded as holding it, a composite literal with such an element, or an
-// append call with such an argument.
 func carriesUseNumber(pass *analysis.Pass, e ast.Expr, vars map[types.Object]bool) bool {
 	switch x := ast.Unparen(e).(type) {
 	case *ast.Ident:
@@ -392,10 +332,6 @@ func isJSONDecoder(t types.Type) bool {
 	return obj.Pkg() != nil && obj.Pkg().Path() == "encoding/json" && obj.Name() == "Decoder"
 }
 
-// holdsInterface reports whether decoding into t can store a number in
-// an empty interface: t is one, or reaches one through pointers, slices,
-// arrays, map values or exported struct fields, without passing a type
-// that decodes itself.
 func holdsInterface(t types.Type, seen map[types.Type]bool) bool {
 	if seen[t] {
 		return false
@@ -426,8 +362,6 @@ func holdsInterface(t types.Type, seen map[types.Type]bool) bool {
 	return false
 }
 
-// decodesItself reports whether t or *t has an UnmarshalJSON method.
-// json.RawMessage is one, and a []byte besides.
 func decodesItself(t types.Type) bool {
 	for _, typ := range []types.Type{t, types.NewPointer(t)} {
 		if obj, _, _ := types.LookupFieldOrMethod(typ, true, nil, "UnmarshalJSON"); obj != nil {

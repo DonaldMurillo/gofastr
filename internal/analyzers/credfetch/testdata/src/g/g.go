@@ -70,7 +70,6 @@ func nilPolicy() {
 	c.Do(req)
 }
 
-
 // nilFactory: a client-returning function that sets a nil policy guards
 // nothing.
 func nilFactory() *http.Client {

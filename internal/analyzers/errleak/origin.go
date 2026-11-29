@@ -18,52 +18,11 @@ import (
 	"golang.org/x/tools/go/types/typeutil"
 )
 
-// The decode and rewrap arms (2026-11 bug bashes). Both ask where an
-// error value came from, so both share this origin walk.
-//
-// Decode (1a4d9e2a): a malformed body answered with encoding/json's own
-// text, which names the server's Go types ("cannot unmarshal number into
-// Go struct field batchDeleteRequest.ids of type string", "Go value of
-// type map[string]interface {}"). The 4xx posture above is right for a
-// parser written for clients; encoding/json's text is written for the
-// programmer. An error that comes from json.Unmarshal or
-// (*json.Decoder).Decode, directly, wrapped by fmt.Errorf("%w") or
-// errors.Join, or returned by a function that returns one (an exported
-// rawJSONErr fact, so readRequestBody-style helpers in another package
-// count), fires when its text reaches a call carrying a 4xx/5xx
-// HTTP status constant, a call carrying a JSON-RPC
-// error-code constant (an Err*/Code* integer constant: ErrParse,
-// ErrInvalidParams), or a struct literal with Code and Message fields
-// (an *RPCError). The fix spelling is handler.JSONErrorDetail(err): the
-// JSON path in the client's key spelling and the JSON type expected
-// there, as a phrase; its result is not a json error, so
-// JSONErrorDetail(err).Error() is quiet.
-//
-// Rewrap (d01462e8a): WithToolGate and the server-wide gate wrapped a
-// gate's own *RPCError as &RPCError{Code: ErrInvalidParams, Message:
-// gErr.Error()}, so a client keyed on the code the host chose saw
-// -32602. It fires on a composite literal of an error type T (T or *T
-// implements error) with a field filled from x.Error(), or on a call
-// whose result is *T or carries a *T field (newErrorResponse) handed
-// x.Error(), when x is an interface-typed error that may already be a
-// *T: the result of a call through a func value (a host callback: a
-// gate, a hook), of a function that returns one (an exported
-// foreignErr fact; checkServerGate returns gate(ctx)), or a parameter of
-// the enclosing function. Quiet when the function tests x for *T first
-// (errors.As with a *T target, errors.AsType[*T], x.(*T), a type switch
-// with a *T case: gateRefusal's pass-through), when x is a concrete
-// type, and when x came from a declared function that never returns a
-// callback's error (a module toggle, a validator).
-
-// rawJSONErr marks a function whose error result may be encoding/json's
-// own error, unphrased.
 type rawJSONErr struct{}
 
 func (*rawJSONErr) AFact()         {}
 func (*rawJSONErr) String() string { return "rawJSONErr" }
 
-// foreignErr marks a function whose error result may be a callback's
-// error, of any concrete type.
 type foreignErr struct{}
 
 func (*foreignErr) AFact()         {}
@@ -83,7 +42,6 @@ type originCtx struct {
 	foreig map[*types.Func]bool
 }
 
-// fnOrigins evaluates origins inside one declaration.
 type fnOrigins struct {
 	*originCtx
 	fd     *ast.FuncDecl
@@ -147,7 +105,6 @@ func (c *originCtx) forFunc(fd *ast.FuncDecl) *fnOrigins {
 	return f
 }
 
-// of is the origin of the error expression e as it stands at pos.
 func (f *fnOrigins) of(e ast.Expr, pos token.Pos) origin {
 	info := f.pass.TypesInfo
 	switch x := ast.Unparen(e).(type) {
@@ -156,7 +113,6 @@ func (f *fnOrigins) of(e ast.Expr, pos token.Pos) origin {
 		if obj == nil || f.busy[obj] {
 			return 0
 		}
-		// The latest assignment before pos is the reaching one.
 		var best *errDef
 		for i := range f.defs[obj] {
 			d := &f.defs[obj][i]
@@ -204,7 +160,7 @@ func (f *fnOrigins) callOrigin(call *ast.CallExpr, pos token.Pos) origin {
 		obj = info.Uses[fun]
 	case *ast.SelectorExpr:
 		obj = info.Uses[fun.Sel]
-	case *ast.IndexExpr: // generic instantiation
+	case *ast.IndexExpr:
 		if s, ok := fun.X.(*ast.SelectorExpr); ok {
 			obj = info.Uses[s.Sel]
 		} else if id, ok := fun.X.(*ast.Ident); ok {
@@ -217,12 +173,6 @@ func (f *fnOrigins) callOrigin(call *ast.CallExpr, pos token.Pos) origin {
 	}
 	switch ob := obj.(type) {
 	case *types.Var:
-		// A call through a func value: a host callback, whose error can
-		// be any type the host chose. A local bound only to func
-		// literals in this body is the function's own code (json
-		// detail's pick helper), not a callback: the origin is the
-		// union of the literals' own returns, so a decoder bound to a
-		// literal still carries encoding/json's error.
 		if _, ok := ob.Type().Underlying().(*types.Signature); !ok {
 			return 0
 		}
@@ -234,16 +184,6 @@ func (f *fnOrigins) callOrigin(call *ast.CallExpr, pos token.Pos) origin {
 				}
 			}
 			if own {
-				// The literal's own code: take the origin of its
-				// returns instead of dropping it — a decoder bound to
-				// a literal still returns encoding/json's error
-				// (fromJSONLit), while a callback's error stays
-				// foreign only when the literal itself calls one. A
-				// literal that calls the var itself (re-bound in a
-				// retry loop, or two literals calling each other)
-				// re-enters here: the busy guard cuts the cycle —
-				// any origin reachable through the self call is
-				// reachable through the literal's other returns too.
 				if f.busy[ob] {
 					return 0
 				}
@@ -306,8 +246,6 @@ func (f *fnOrigins) importFact(fn *types.Func, fact analysis.Fact) bool {
 	return f.pass.ImportObjectFact(fn, fact)
 }
 
-// litReturns is the union of the origins a func literal's error
-// results carry.
 func (f *fnOrigins) litReturns(lit *ast.FuncLit, args []ast.Expr, pos token.Pos) origin {
 	if lit == nil || lit.Body == nil {
 		return 0
@@ -364,8 +302,6 @@ func (f *fnOrigins) litReturns(lit *ast.FuncLit, args []ast.Expr, pos token.Pos)
 	return o
 }
 
-// returnsOrigin is the union of the origins a declaration's error
-// results carry, literals' own returns excluded.
 func (f *fnOrigins) returnsOrigin() origin {
 	var o origin
 	ast.Inspect(f.fd.Body, func(n ast.Node) bool {
@@ -388,8 +324,6 @@ func isErrorType(t types.Type) bool {
 	return t != nil && types.Implements(t, errorInterface)
 }
 
-// summarize computes the rawJSONErr and foreignErr summaries of every
-// declaration in the package to a fixed point and exports them.
 func summarize(pass *analysis.Pass, decls []*ast.FuncDecl) *originCtx {
 	c := &originCtx{pass: pass, json: map[*types.Func]bool{}, foreig: map[*types.Func]bool{}}
 	for round := 0; round < 16; round++ {
@@ -411,9 +345,6 @@ func summarize(pass *analysis.Pass, decls []*ast.FuncDecl) *originCtx {
 			break
 		}
 	}
-	// The standard library is not summarised: its callbacks (a
-	// sort.Slice less, an fs.WalkDir visitor) are its own business, and
-	// json.Unmarshal / Decode are named outright.
 	if isStdlib(pass) {
 		return c
 	}
@@ -426,8 +357,6 @@ func summarize(pass *analysis.Pass, decls []*ast.FuncDecl) *originCtx {
 	return c
 }
 
-// isStdlib: an import path with no dot in its first element, outside a
-// testdata tree (fixture packages share the spelling).
 func isStdlib(pass *analysis.Pass) bool {
 	if strings.Contains(strings.SplitN(pass.Pkg.Path(), "/", 2)[0], ".") {
 		return false
@@ -438,7 +367,6 @@ func isStdlib(pass *analysis.Pass) bool {
 	return false
 }
 
-// errorTexts yields each call that renders error text and the corresponding error operand.
 func errorTexts(pass *analysis.Pass, e ast.Node) iter.Seq2[*ast.CallExpr, ast.Expr] {
 	return func(yield func(*ast.CallExpr, ast.Expr) bool) {
 		for n := range ast.Preorder(e) {
@@ -497,8 +425,6 @@ func formattedTextArgs(format string, args []ast.Expr) []ast.Expr {
 	return text
 }
 
-// rpcCodeName: a JSON-RPC error-code constant (ErrParse,
-// ErrInvalidParams, CodeInvalidRequest).
 var rpcCodeName = regexp.MustCompile(`^(Err|Code)[A-Z]\w*$`)
 
 func hasStatusArg(pass *analysis.Pass, args []ast.Expr) bool {
@@ -542,8 +468,6 @@ func intConst(pass *analysis.Pass, e ast.Expr) (int64, bool) {
 	return n, err == nil
 }
 
-// codeMessageStruct: a struct literal type with Code and Message
-// fields, the JSON-RPC error object.
 func codeMessageStruct(t types.Type) bool {
 	s, ok := t.Underlying().(*types.Struct)
 	if !ok {
@@ -563,7 +487,6 @@ func codeMessageStruct(t types.Type) bool {
 
 const decodeMsg = "sends encoding/json's error text to the client: it names the server's Go types and struct fields (cannot unmarshal number into Go struct field T.ids of type string); answer handler.JSONErrorDetail(err), the JSON path and type as a phrase"
 
-// checkDecode is the decode arm over one declaration.
 func checkDecode(pass *analysis.Pass, c *originCtx, fd *ast.FuncDecl, reported map[*ast.CallExpr]bool) {
 	f := c.forFunc(fd)
 	check := func(args []ast.Expr) bool {
@@ -601,8 +524,6 @@ func checkDecode(pass *analysis.Pass, c *originCtx, fd *ast.FuncDecl, reported m
 	})
 }
 
-// errorTypeOf returns the named error type T when t is T or *T and one
-// of them implements error.
 func errorTypeOf(t types.Type) *types.Named {
 	if p, ok := t.(*types.Pointer); ok {
 		t = p.Elem()
@@ -620,8 +541,6 @@ func errorTypeOf(t types.Type) *types.Named {
 	return nil
 }
 
-// carriedErrorType: a call's result that is an error type T, or a
-// struct one of whose fields is (newErrorResponse's Response.Error).
 func carriedErrorType(t types.Type) *types.Named {
 	if n := errorTypeOf(t); n != nil {
 		return n
@@ -638,7 +557,6 @@ func carriedErrorType(t types.Type) *types.Named {
 	return nil
 }
 
-// checkRewrap is the rewrap arm over one declaration.
 func checkRewrap(pass *analysis.Pass, c *originCtx, fd *ast.FuncDecl) {
 	f := c.forFunc(fd)
 	parents := dominance.Parents(fd.Body)
@@ -647,7 +565,7 @@ func checkRewrap(pass *analysis.Pass, c *originCtx, fd *ast.FuncDecl) {
 			for _, x := range errorTexts(pass, a) {
 				tv := pass.TypesInfo.Types[x]
 				if _, isIface := tv.Type.Underlying().(*types.Interface); !isIface {
-					continue // a concrete error is what it is
+					continue
 				}
 				if f.of(x, x.Pos())&(fromForeign|fromParam) == 0 {
 					continue
@@ -693,7 +611,6 @@ func checkRewrap(pass *analysis.Pass, c *originCtx, fd *ast.FuncDecl) {
 	})
 }
 
-// preservesTypedError checks the successful type test on the path to the rebuild.
 func (f *fnOrigins) preservesTypedError(t *types.Named, err ast.Expr, parents map[ast.Node]ast.Node) bool {
 	pass := f.pass
 	body := f.fd.Body
@@ -853,7 +770,6 @@ func (f *fnOrigins) preservesTypedError(t *types.Named, err ast.Expr, parents ma
 	return false
 }
 
-// typeSwitchArm finds the first matching case for a dynamic type, or the default.
 func typeSwitchArm(pass *analysis.Pass, sw *ast.TypeSwitchStmt, dynamic types.Type) *ast.CaseClause {
 	var fallback *ast.CaseClause
 	for _, stmt := range sw.Body.List {

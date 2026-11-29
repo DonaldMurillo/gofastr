@@ -1,0 +1,51 @@
+primitive: tools.analyzers.errleak
+summary: The vet analyzer that reports an internal error's text sent to a client - on a 5xx response, in a JSON-RPC internal error, encoding/json's own decode text on any error answer - and an error type rebuilt from a callback's error text, which loses the code the callback chose.
+code:
+  - internal/analyzers/errleak/
+invariants:
+  - id: fires-on-error-text-at-a-5xx
+    rule: A call with an argument that is a constant 500 to 599 is reported at the first error text in its arguments.
+    enforced_by:
+      - test: internal/analyzers/errleak.TestErrLeak
+  - id: fires-on-error-text-at-an-internal-rpc-code
+    rule: A call with an identifier argument whose name contains Internal is reported at the first error text in its arguments.
+    enforced_by:
+      - test: internal/analyzers/errleak.TestErrLeak
+  - id: error-text-spellings
+    rule: Error text is err.Error() on an error-typed value, fmt.Sprint or Sprintln of an error, or fmt.Sprintf with a constant format whose %v, %s or %q operand (an [n] index included), or an operand past the last verb, is an error; a fixed-string answer and a format handed to a helper are not.
+    enforced_by:
+      - test: internal/analyzers/errleak.TestErrLeak
+      - test: internal/analyzers/errleak.TestReviewErrorOriginsAndFormats
+  - id: parser-text-at-a-4xx-is-quiet
+    rule: Error text at a 4xx status is not reported by the 5xx arm.
+    enforced_by:
+      - test: internal/analyzers/errleak.TestErrLeak
+  - id: decode-error-text-is-for-programmers
+    rule: An error from json.Unmarshal or a json Decoder's Decode, directly, %w-wrapped, joined, or returned by a function that returns one (a rawJSONErr fact), is reported when its text reaches a call with a 4xx or 5xx status constant, a call with an Err- or Code-named JSON-RPC code constant, or a Code and Message literal; handler.JSONErrorDetail(err) is the fix and is quiet.
+    enforced_by:
+      - test: internal/analyzers/errleak.TestErrLeak
+  - id: rewrap-keeps-the-callers-error
+    rule: A literal of an error type T filled from x.Error(), or a call returning or carrying a *T handed x.Error(), is reported when x is an interface-typed error from a callback, a function that returns one (a foreignErr fact) or a parameter, and the function does not test x for *T first; a concrete x and one from a declared function that never returns a callback's error are quiet.
+    enforced_by:
+      - test: internal/analyzers/errleak.TestErrLeak
+  - id: test-files-are-quiet
+    rule: Nothing in a _test.go file is reported.
+    enforced_by:
+      - test: internal/analyzers/errleak.TestErrLeak
+decisions:
+  - id: four-xx-parser-text-is-useful
+    date: 2026-11-29
+    status: accepted
+    decision: A parser's complaint on a 4xx answer is allowed, except encoding/json's own text.
+    rejected:
+      - option: Report error text on every error status.
+        why: For malformed input the parser's message is the most useful answer; encoding/json's text is the exception because it names the server's Go types.
+    upholds: [parser-text-at-a-4xx-is-quiet, decode-error-text-is-for-programmers]
+  - id: sinks-by-signal-not-helper-name
+    date: 2026-11-29
+    status: accepted
+    decision: A sink is any call carrying both a status or code signal and error text, whatever the helper is called.
+    rejected:
+      - option: List the response helpers by name.
+        why: Each project names its own writeJSONError or newErrorResponse, and a name list misses the next one.
+    upholds: [fires-on-error-text-at-a-5xx]
