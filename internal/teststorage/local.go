@@ -7,8 +7,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/upload"
 )
 
-// New opens a LocalStorage at dir and closes it at cleanup; call it after
-// t.TempDir made dir.
+// New opens a LocalStorage at dir, closed at cleanup; call it after t.TempDir.
 func New(t testing.TB, dir string) *upload.LocalStorage {
 	t.Helper()
 	store := upload.NewLocalStorage(dir)
