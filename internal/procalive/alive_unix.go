@@ -7,8 +7,8 @@ import (
 	"syscall"
 )
 
-// Alive checks positive PIDs with signal zero, counting EPERM as evidence of existence.
-// Linux and macOS also exclude readable zombie states. Otherwise the signal result suffices.
+// Alive reports whether pid names a running process; EPERM counts as
+// running and a zombie as gone.
 func Alive(pid int) bool {
 	if pid <= 0 {
 		return false

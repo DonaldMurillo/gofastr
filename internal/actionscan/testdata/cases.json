@@ -1,5 +1,6 @@
 [
   {"js": "G.serverAction(\"save\", params)", "want": true, "why": "the canonical call"},
+  {"js": "G.serverActionLog(\"save\")", "want": false, "why": "a longer member name is not serverAction"},
   {"js": "G.serverAction (\"save\")", "want": true, "why": "whitespace before ( is a legal call the compiler cannot rewrite"},
   {"js": "G.serverAction (\"save\")", "want": true, "why": "Unicode whitespace before ("},
   {"js": "G.serverAction /* why */ (\"save\")", "want": true, "why": "a comment between callee and ("},
