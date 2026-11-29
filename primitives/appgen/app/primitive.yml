@@ -50,6 +50,7 @@ invariants:
     rule: A Markdown H1 suppresses the fallback H1 and lowers the heading of a later entity list.
     enforced_by:
       - test: cmd/gofastr/internal/appgen.TestMarkdownH1LowersFollowingListHeading
+      - test: cmd/gofastr/internal/appgen.TestListTitleLevelFollowsTheH1Before
   - id: subprocess-records-semantic-coverage
     rule: Generated SQLite and Postgres E2E child servers both receive GOFASTR_SEMANTIC_COVERAGE=1 before their driver-specific environment.
     enforced_by:
@@ -98,17 +99,22 @@ invariants:
     rule: view_stubs_impl.go is embedded and written into every generated app as is, so its source, comments included, is generated output.
     judge: Does this change edit view_stubs_impl.go, including its comments, without accepting that every generated app's view_stubs.go changes with it?
   - id: emitted-go-parses-and-declares-once
-    rule: renderAppSpec refuses the whole render when an emitted Go file does not parse, when one package declares a name twice, or when it declares a name one of its files imports.
+    rule: renderAppSpec refuses the whole render when an emitted Go file does not parse, when one package declares a name twice, or when it declares a name one of its files imports, a /vN import binding the path element before the version and an external _test package counting as a package of its own.
     enforced_by:
       - test: cmd/gofastr/internal/appgen.TestAuditParseBackstopFires
       - test: cmd/gofastr/internal/appgen.TestHelperRedeclaringGeneratedFails
       - test: cmd/gofastr/internal/appgen.TestHookShadowingImportFails
+      - test: cmd/gofastr/internal/appgen.TestExternalTestPackageIsCheckedApart
+      - test: cmd/gofastr/internal/appgen.TestMajorVersionImportBindsTheModuleName
   - id: seams-ship-empty
-    rule: An app with a module ships entities/register.go with no entities and screens_register.go with no screens, and admin_register.go whenever the admin is on, so a later --add or a hand-written file extends them without editing an owned file.
+    rule: An app with a module ships entities/register.go with no entities, screens_register.go with no screens and extensions.go always, admin_register.go whenever the admin is on and auth_hooks.go whenever a screen hosts an auth form, so a later --add or a hand-written file extends them without editing an owned file.
     enforced_by:
       - test: cmd/gofastr/internal/appgen.TestEntitySeamAlwaysEmitted
       - test: cmd/gofastr/internal/appgen.TestScreenSeamAlwaysEmitted
       - test: cmd/gofastr/internal/appgen.TestAdminSeamShipsWithTheBackOffice
+      - test: cmd/gofastr/internal/appgen.TestAppSpec_ExtensionSeamShipsAlways
+      - test: cmd/gofastr/internal/appgen.TestAddEntityFragmentPreservesExtensionSeam
+      - test: cmd/gofastr/internal/appgen.TestAuthFormScreenGetsTheHooksSeam
   - id: secrets-stay-out-of-source
     rule: Secrets reach the app only through a .env written with mode 0600, a .gitignore covering it ships with every app, a value that is the ${KEY} reference to its own key is written as a commented KEY= line, and every value reads back through core/dotenv exactly as the spec wrote it.
     enforced_by:
@@ -124,6 +130,31 @@ invariants:
     rule: Rendering expands the seed into new slices and leaves the caller's app spec as it was, so a second render of it emits the same rows.
     enforced_by:
       - test: cmd/gofastr/internal/appgen.TestRenderLeavesSeedRecipeAlone
+      - test: cmd/gofastr/internal/appgen.TestSeedExpansionLeavesSpareCapacityAlone
+  - id: code-render-fetches-nothing
+    rule: RenderAppSpecCode renders the same files without fetching a webfont, for callers that read the code and write nothing.
+    enforced_by:
+      - test: cmd/gofastr/internal/appgen.TestCodeRenderFetchesNoFont
+  - id: file-set-ships-its-tests-not-the-catalog
+    rule: An app with a module and screens ships e2e_test.go, axe_test.go, i18n.go, i18n_test.go and locales/README.md, and the generator never writes a locales/<tag>.json, so a regenerate keeps every translation.
+    enforced_by:
+      - test: cmd/gofastr/internal/appgen.TestFileSetShipsTestsAndNoCatalog
+  - id: marketing-chrome-is-owned-code
+    rule: Marketing screens without a module are refused, and with one the canonical siteheader and sitefooter packages are copied into the app under its import base.
+    enforced_by:
+      - test: cmd/gofastr/internal/appgen.TestMarketingChromeNeedsModule
+      - test: cmd/gofastr/internal/appgen.TestMarketingChromeShipsOwnedPackages
+      - test: cmd/gofastr/internal/appgen.TestMarketingChromeGeneratedFilesAreCurrent
+  - id: pwa-ships-its-icons
+    rule: A PWA app ships placeholder PNG icons under <static>/icons/.
+    enforced_by:
+      - test: cmd/gofastr/internal/appgen.TestPWAAppShipsItsIcons
+  - id: add-continues-the-project-order
+    rule: Under --add, entity and screen orders start after the project's existing counts, so new files register after the old ones.
+    enforced_by:
+      - test: cmd/gofastr/internal/appgen.TestAddScreenOrderNoEntities
+      - test: cmd/gofastr/internal/appgen.TestScaffoldScreenIntoProjectNextOrder
+      - test: cmd/gofastr/internal/appgen.TestAddScreenFragmentWritesPerScreenFile
 decisions:
   - id: unparseable-output-fails-closed
     date: 2026-11-29
