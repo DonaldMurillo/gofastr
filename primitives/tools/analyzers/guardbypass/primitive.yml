@@ -1,0 +1,47 @@
+primitive: tools.analyzers.guardbypass
+summary: The guardbypass analyzer, which reports a direct call to an interface method that a recover guard already wraps, the bypass that let a panicking screen hook kill uihost's soft navigation.
+code:
+  - internal/analyzers/guardbypass/
+invariants:
+  - id: a-guard-wraps-exactly-one-call
+    rule: A declared function is a guard only when a top-level defer recovers on every path (a function literal, or a same-package function named in the defer) and its only work after that defer is one call of a method on one of its own interface-typed parameters, beside returns and ifs that call nothing.
+    enforced_by:
+      - test: internal/analyzers/guardbypass.TestGuardBypass
+  - id: a-conditional-or-repanicking-recover-guards-nothing
+    rule: A function whose deferred recover is conditional or panics again is not a guard, as astx.DirectRecover judges it.
+    enforced_by:
+      - test: internal/analyzers/guardbypass.TestGuardBypass
+  - id: exported-guards-cross-packages-as-facts
+    rule: An exported guard is exported as a fact naming its parameter and method, so a call in an importing package is checked against it, while an unexported guard counts only in its own package.
+    enforced_by:
+      - test: internal/analyzers/guardbypass.TestGuardBypass
+  - id: guards-match-by-method-object
+    rule: A call x.M() on an interface value is reported when a guard wraps the same go/types method object, so a call through an interface that embeds the guarded one matches and an interface declaring its own method of that name does not.
+    enforced_by:
+      - test: internal/analyzers/guardbypass.TestGuardBypass
+  - id: a-recover-already-in-place-covers-the-call
+    rule: A call is quiet after a top-level deferred recover in its own function, or in a function literal's synchronous owner, and is reported when it comes before that defer or sits in a literal started with go.
+    enforced_by:
+      - test: internal/analyzers/guardbypass.TestGuardBypass
+  - id: test-files-are-skipped
+    rule: Calls in _test.go files are not reported, since tests call hooks directly on purpose.
+    enforced_by:
+      - test: internal/analyzers/guardbypass.TestGuardBypass
+decisions:
+  - id: one-call-guards-only
+    date: 2026-11-29
+    status: accepted
+    decision: Only a function that recovers around a single interface-method call counts as a guard.
+    rejected:
+      - option: Treat any function with a deferred recover as a guard for every interface method it calls.
+        why: A handler that recovers and then writes to its http.ResponseWriter would make every w.Write in its package a finding.
+    upholds: [a-guard-wraps-exactly-one-call]
+  - id: literals-are-assumed-synchronous
+    date: 2026-11-29
+    status: accepted
+    decision: A function literal not started with go is taken to run on its owner's frame, so the owner's recover covers it.
+    rejected:
+      - option: Follow each literal to where it is called.
+        why: Needs escape analysis the pass does not have; the known miss is a closure that is returned or stored and runs after its owner returns.
+    revisit_if: A panic escapes through a closure that outlived the frame whose recover the analyzer credited.
+    upholds: [a-recover-already-in-place-covers-the-call]

@@ -55,6 +55,7 @@ func (s *Server) touch(w http.ResponseWriter, r *http.Request) {
 	host := r.RemoteAddr
 	s.mu.Lock()
 	s.hits[host] += 1 // want `hits grows by a key derived from the caller`
+	s.hits[r.Header.Get("X-Forwarded-For")]++
 	s.mu.Unlock()
 }
 
@@ -231,4 +232,42 @@ func (s *ranged) expire(t *time.Ticker) {
 
 func (s *ranged) add(r *http.Request) {
 	s.seen[r.RemoteAddr] = true
+}
+
+// A literal with no identity parameter of its own takes its enclosing
+// function's roots.
+type batch struct{ byCaller map[string]int }
+
+func (b *batch) each(ctx context.Context, items []string) {
+	for range items {
+		func() {
+			b.byCaller[subscriptionCaller(ctx)]++ // want `byCaller grows by a key derived from the caller`
+		}()
+	}
+}
+
+// Quiet, one sweep spelling each: a one-shot timer's select case with no
+// loop around it, and a lazy TTL check.
+type swept struct {
+	once map[string]bool
+	lazy map[string]time.Time
+}
+
+func (s *swept) expireOnce() {
+	t := time.NewTimer(time.Minute)
+	select {
+	case <-t.C:
+		clear(s.once)
+	}
+}
+
+func (s *swept) get(k string) {
+	if v, ok := s.lazy[k]; ok && time.Since(v) > time.Hour {
+		delete(s.lazy, k)
+	}
+}
+
+func (s *swept) add(r *http.Request) {
+	s.once[r.RemoteAddr] = true
+	s.lazy[r.RemoteAddr] = time.Now()
 }

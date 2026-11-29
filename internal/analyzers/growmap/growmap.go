@@ -1,55 +1,8 @@
-// Package growmap catches a per-caller map on a long-lived struct that a
-// request grows and nothing bounds: no size cap and no time-driven sweep.
-//
-// The bug (d3cfff016, core/mcp): Server.resourceSubsBy recorded each
-// (caller, uri) subscription so an unsubscribe released only its own
-// caller's count. The caller is the TCP peer host for an anonymous
-// client, and subscribe needs no open stream, so nothing ever expired an
-// entry: a client with many addresses (an IPv6 prefix) minted a fresh
-// caller per address, and 5000 peers x 10 uris retained 50000 entries
-// while the shared per-uri count beside it held 10. The fix caps the
-// record across every caller (maxResourceSubscriptionPairs) with a
-// len(s.resourceSubsBy) check before the insert.
-//
-// It fires on a write that can add a key — `X.f[k] = v`, `X.f[k] op= v`,
-// `X.f[k]++` — to a map-typed struct field f, inside a function on a
-// request-dispatch path (one with a context.Context or *http.Request
-// parameter, or a literal inside one), when the key k derives from that
-// context or request: it names the ctx or the request (r.RemoteAddr, a
-// header, a cookie) directly, through a call that takes it
-// (subscriptionCaller(ctx), principal.From(ctx)), through a composite
-// literal field, or through locals assigned from any of those.
-//
-// Silent, each for a reason:
-//   - the package compares len(X.f) anywhere (with <, <=, >, >=, == or
-//     !=) against a non-zero bound: a cap exists, the fix posture. A
-//     comparison with the constant 0 is an emptiness probe, not a cap;
-//   - the package deletes from, clears or reassigns f under a
-//     time-comparison guard (`if now.Sub(v) > ttl { delete(m, k) }`)
-//     or in a case or range receiving from a time.Time channel (a
-//     ticker's or timer's C) — a sweep or a TTL check. A function's
-//     name is no evidence: the pre-fix core/mcp had
-//     expireResourceSubsIfIdleLocked, which cleared the record only
-//     when the last SSE stream closed, and subscribe needs no stream.
-//     A delete driven by the caller (unsubscribe, logout), or one in a
-//     body that merely stamps the clock, does not count either: the
-//     attacker never sends it;
-//   - the writing function defers a release of the same field (directly,
-//     or through a package function that names it: core/stream's
-//     `defer b.spliceSeatLocked(sub)`): the entry lives as long as the
-//     request or stream that made it, so it is bounded by the concurrent
-//     connections, which have caps of their own;
-//   - keys from the request BODY or route params: a body-keyed record
-//     is the same growth, but the rule keeps to the identity-derived key
-//     (who is asking), where the per-caller record lives; a body key is
-//     usually bounded by a registry the server owns;
-//   - map fields of a local struct value (a per-request accumulator dies
-//     with the request): only a field reached through a pointer receiver
-//     or a package-level variable is long-lived;
-//   - _test.go files.
-//
-// A map that is bounded by construction (keys from a closed set the
-// server mints) carries //gofastr:allow(growmap) <why>.
+// Package growmap reports a write that adds a key derived from the caller's
+// context or request to a map field of a long-lived struct when nothing in the
+// package bounds the map: no len cap, no time-driven sweep and no deferred
+// release. Refuse past a maximum or expire the entries on a ticker; a map
+// bounded by construction carries //gofastr:allow(growmap) <why>.
 package growmap
 
 import (
@@ -102,9 +55,6 @@ func run(pass *analysis.Pass) (any, error) {
 		}
 	}
 
-	// mentions: per package function, the map fields its body names, so
-	// a deferred call to a cleanup helper (b.spliceSeatLocked(sub)) counts
-	// as touching the field the helper releases.
 	mentions := map[*types.Func]map[*types.Var]bool{}
 	for _, f := range files {
 		for _, d := range f.Decls {
@@ -133,9 +83,6 @@ func run(pass *analysis.Pass) (any, error) {
 	return nil, nil
 }
 
-// lenVsZero: a len(X.f) comparison against the constant 0 is an
-// emptiness probe (== 0, != 0, > 0), not a cap — the fix posture the
-// d3cfff016 check spells `len(s.m) >= max`.
 func lenVsZero(be *ast.BinaryExpr) bool {
 	for _, side := range []ast.Expr{be.X, be.Y} {
 		if lit, ok := ast.Unparen(side).(*ast.BasicLit); ok && lit.Kind == token.INT && lit.Value == "0" {
@@ -145,7 +92,6 @@ func lenVsZero(be *ast.BinaryExpr) bool {
 	return false
 }
 
-// fieldsNamed returns the struct fields body selects.
 func fieldsNamed(pass *analysis.Pass, body ast.Node) map[*types.Var]bool {
 	out := map[*types.Var]bool{}
 	ast.Inspect(body, func(n ast.Node) bool {
@@ -159,11 +105,6 @@ func fieldsNamed(pass *analysis.Pass, body ast.Node) map[*types.Var]bool {
 	return out
 }
 
-// deferReleased returns the map fields a defer in body touches, directly
-// or through a same-package function it calls: an entry tied to the
-// request's own lifetime (released when the stream or request ends) is
-// bounded by the concurrent requests, not by the identities a caller
-// mints.
 func deferReleased(pass *analysis.Pass, body *ast.BlockStmt, mentions map[*types.Func]map[*types.Var]bool) map[*types.Var]bool {
 	out := map[*types.Var]bool{}
 	ast.Inspect(body, func(n ast.Node) bool {
@@ -176,11 +117,6 @@ func deferReleased(pass *analysis.Pass, body *ast.BlockStmt, mentions map[*types
 			case *ast.SelectorExpr:
 				if fv := fieldOf(pass, x); fv != nil {
 					out[fv] = true
-				}
-				if fn, ok := pass.TypesInfo.Uses[x.Sel].(*types.Func); ok {
-					for fv := range mentions[fn] {
-						out[fv] = true
-					}
 				}
 			case *ast.Ident:
 				if fn, ok := pass.TypesInfo.Uses[x].(*types.Func); ok {
@@ -196,7 +132,6 @@ func deferReleased(pass *analysis.Pass, body *ast.BlockStmt, mentions map[*types
 	return out
 }
 
-// identityParams returns the context.Context and *http.Request parameters.
 func identityParams(pass *analysis.Pass, ft *ast.FuncType) map[types.Object]bool {
 	out := map[types.Object]bool{}
 	for _, fl := range ft.Params.List {
@@ -226,8 +161,6 @@ func isIdentityType(t types.Type) bool {
 	return false
 }
 
-// checkBody walks one function body; nested literals inherit the
-// enclosing identity roots and add their own.
 func checkBody(pass *analysis.Pass, body *ast.BlockStmt, roots map[types.Object]bool, lenChecked, swept, released, done map[*types.Var]bool) {
 	assigns := map[types.Object][]ast.Expr{}
 	ast.Inspect(body, func(n ast.Node) bool {
@@ -242,7 +175,6 @@ func checkBody(pass *analysis.Pass, body *ast.BlockStmt, roots map[types.Object]
 					}
 				}
 			} else if len(s.Rhs) == 1 {
-				// v, ok := f(ctx): every left side takes the call.
 				for _, l := range s.Lhs {
 					if id, ok := l.(*ast.Ident); ok {
 						if obj := pass.TypesInfo.ObjectOf(id); obj != nil {
@@ -274,7 +206,7 @@ func checkBody(pass *analysis.Pass, body *ast.BlockStmt, roots map[types.Object]
 		if !derivesFrom(pass, idx.Index, roots, assigns, 0) {
 			return
 		}
-		done[fv] = true // one report per field: its first growing write
+		done[fv] = true
 		pass.Reportf(idx.Pos(), "%s grows by a key derived from the caller (context or request) and nothing bounds it: no len(%s) cap in the package and no time-driven sweep deletes from it, so a caller minting identities (peer addresses) grows it without limit; refuse past a max or expire it on a ticker", fv.Name(), fv.Name())
 	}
 
@@ -305,8 +237,6 @@ func checkBody(pass *analysis.Pass, body *ast.BlockStmt, roots map[types.Object]
 	})
 }
 
-// longLivedMapField returns f for X.f of map type, X a pointer (a
-// receiver, a shared struct) or a package-level variable's field.
 func longLivedMapField(pass *analysis.Pass, e ast.Expr) *types.Var {
 	sel, ok := ast.Unparen(e).(*ast.SelectorExpr)
 	if !ok {
@@ -331,9 +261,6 @@ func longLivedMapField(pass *analysis.Pass, e ast.Expr) *types.Var {
 	return nil
 }
 
-// derivesFrom reports whether e names an identity root, directly, through
-// a call or composite literal holding one, or through locals assigned
-// from one.
 func derivesFrom(pass *analysis.Pass, e ast.Expr, roots map[types.Object]bool, assigns map[types.Object][]ast.Expr, depth int) bool {
 	if depth > 6 || e == nil {
 		return false
@@ -371,7 +298,6 @@ func derivesFrom(pass *analysis.Pass, e ast.Expr, roots map[types.Object]bool, a
 	return found
 }
 
-// lenOfField returns f for len(X.f).
 func lenOfField(pass *analysis.Pass, e ast.Expr) *types.Var {
 	call, ok := ast.Unparen(e).(*ast.CallExpr)
 	if !ok || len(call.Args) != 1 {
@@ -399,13 +325,6 @@ func fieldOf(pass *analysis.Pass, e ast.Expr) *types.Var {
 	return fv
 }
 
-// markSweeps records the map fields a TIME-driven delete clears: a
-// delete, clear or reassign under a time-comparison guard (the TTL
-// check, `if now.Sub(v) > ttl { delete(m, k) }`) or inside a case or
-// range receiving from a time.Time channel (the ticker sweep). A
-// delete in a body that merely touches the clock — the caller-driven
-// unsubscribe that stamps time.Now() — is not a sweep: the attacker
-// never sends it.
 func markSweeps(pass *analysis.Pass, body *ast.BlockStmt, swept map[*types.Var]bool) {
 	parent := dominance.Parents(body)
 	ast.Inspect(body, func(n ast.Node) bool {
@@ -435,8 +354,6 @@ func markSweeps(pass *analysis.Pass, body *ast.BlockStmt, swept map[*types.Var]b
 	})
 }
 
-// timeDrivenAt: walking node's ancestors up to the body root reaches a
-// guard or driver that ties the delete to the clock.
 func timeDrivenAt(pass *analysis.Pass, parent map[ast.Node]ast.Node, node ast.Node) bool {
 	for n := parent[node]; n != nil; n = parent[n] {
 		switch a := n.(type) {
@@ -453,9 +370,6 @@ func timeDrivenAt(pass *analysis.Pass, parent map[ast.Node]ast.Node, node ast.No
 				return true
 			}
 		case *ast.ForStmt:
-			// The ticker loop that empties its maps AFTER the
-			// select's tick case, not inside it: the delete's own
-			// guard may read no clock verb at all.
 			if receivesTimeChan(pass, a.Body) {
 				return true
 			}
@@ -464,10 +378,6 @@ func timeDrivenAt(pass *analysis.Pass, parent map[ast.Node]ast.Node, node ast.No
 	return false
 }
 
-// timeCompares: cond mentions a time comparison verb (Since, Until, or
-// a time.Time's Before/After/Sub), a clock read (Now, the Unix*
-// stamps), or time.Time's Compare — the TTL spellings the guard can
-// spell with int64 seconds as well as time.Time.
 func timeCompares(pass *analysis.Pass, cond ast.Expr) bool {
 	found := false
 	ast.Inspect(cond, func(n ast.Node) bool {
@@ -493,8 +403,6 @@ func timeCompares(pass *analysis.Pass, cond ast.Expr) bool {
 	return found
 }
 
-// timeChannelCase: a select case receiving from a time.Time channel —
-// a Ticker's or Timer's C.
 func timeChannelCase(pass *analysis.Pass, comm ast.Stmt) bool {
 	var chans []ast.Expr
 	switch c := comm.(type) {
@@ -517,7 +425,6 @@ func timeChannelCase(pass *analysis.Pass, comm ast.Stmt) bool {
 	return false
 }
 
-// isTimeChan: t is a channel of time.Time.
 func isTimeChan(t types.Type) bool {
 	ch, ok := t.Underlying().(*types.Chan)
 	if !ok {
@@ -527,9 +434,6 @@ func isTimeChan(t types.Type) bool {
 	return ok && n.Obj().Pkg() != nil && n.Obj().Pkg().Path() == "time" && n.Obj().Name() == "Time"
 }
 
-// receivesTimeChan: body's subtree holds a receive from a time.Time
-// channel — a select case on a Ticker's or Timer's C, or a bare
-// receive — so the code around it runs on the clock's schedule.
 func receivesTimeChan(pass *analysis.Pass, body ast.Node) bool {
 	found := false
 	ast.Inspect(body, func(n ast.Node) bool {
