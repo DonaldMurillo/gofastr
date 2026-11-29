@@ -1,32 +1,9 @@
-// Package layoutfunc flags route-state reads that are lexically inside
-// a layout build (an app.LayoutFunc body) and outside a RouteArea
-// closure (docs/DESIGN-layout-outlets.md, "The lint").
-//
-// Why: a tree layout's build markup is the STATIC chrome of its layer.
-// On a subtree partial the KEPT layers' builds run in collect mode and
-// their markup is discarded — only RouteArea fns travel, as fills. A
-// build that reads the route match (app.MatchFromContext, Match.Param,
-// Match.Path, route.From) or the request (app.RequestFromContext)
-// therefore bakes request-derived chrome into the DOM that no later
-// navigation refreshes: after the first click the shell shows the
-// previous route's state. The correct tools are l.RouteArea (the state
-// arrives as the fn's Match parameter and re-renders per navigation)
-// and the route.* signal bindings, which follow every applied seed.
-//
-// app.QueryFromContext is the same request read. So is a route
-// resolver's value (Key.Get) when the resolver this package declares for
-// that key (Key.From(fn)) reads the query or the request: the tracker's
-// kept project layer drew its issue list from such a value, and Reset to
-// the bare project left the list filtered (D-37).
-//
-// Reads lexically inside a RouteArea closure are the allowed case —
-// including nested closures, and a closure passed by identifier — and
-// everything outside a LayoutFunc body (a resolver, a screen Load, a
-// helper) is silent: the lint is about where the read lives, not
-// whether route state is readable.
-//
-// Born with the 404-outlet work a shell that
-// derived its nav from MatchFromContext went stale on every partial.
+// Package layoutfunc reports a route-state read lexically inside a layout build
+// (an app.LayoutFunc body) and outside a RouteArea closure: app.MatchFromContext,
+// Match.Param, Match.Path, route.From, app.RequestFromContext,
+// app.QueryFromContext, and Key.Get of a key whose resolver in this package
+// reads the query or the request. A build's markup is static chrome a partial
+// never refreshes; take the state from l.RouteArea's fn or bind route.* signals.
 package layoutfunc
 
 import (
@@ -45,10 +22,6 @@ var Analyzer = &analysis.Analyzer{
 	Run:  run,
 }
 
-// moduleFlag overrides the module the layout packages live under. go
-// vet populates pass.Module; analysistest's fixture loader reports an
-// empty module path, so hermetic runs set this flag explicitly (same
-// contract as recovercallback's).
 var moduleFlag *string
 
 func init() {
@@ -65,7 +38,7 @@ func run(pass *analysis.Pass) (any, error) {
 		mod = pass.Module.Path
 	}
 	if mod == "" {
-		return nil, nil // no module context: nothing can match
+		return nil, nil
 	}
 	w := &walker{
 		pass:       pass,
@@ -82,26 +55,15 @@ func run(pass *analysis.Pass) (any, error) {
 	return nil, nil
 }
 
-// walker carries the package paths, the declaration index, and the
-// collected RouteArea closures.
 type walker struct {
 	pass       *analysis.Pass
 	appPath    string
 	routePath  string
 	decls      map[token.Pos]ast.Node
 	areaBodies map[ast.Node]bool
-	// queryKeys holds the resolver keys whose resolver, declared in
-	// this package with Key.From, reads the query or the request.
-	queryKeys map[types.Object]bool
+	queryKeys  map[types.Object]bool
 }
 
-// indexDeclarations maps every declaring identifier to what it
-// declares: a FuncDecl's body, a value's func literal, or the ValueSpec
-// itself. The defining object's Pos is the declaring identifier's
-// position, so Uses lookups key straight into it; literals bound to an
-// identifier (package-level or local: x := func…, var x = func…) key
-// the same way, so a RouteArea closure or a layout build passed by
-// name resolves to its body.
 func (w *walker) indexDeclarations() {
 	for _, f := range w.pass.Files {
 		if pathflow.IsTestFile(w.pass, f) {
@@ -150,10 +112,6 @@ func (w *walker) indexDeclarations() {
 	}
 }
 
-// collectAreaClosures records the body of every fn expression handed
-// to app.RouteArea. The lint's exemption is lexical INSIDE the
-// closure, and a closure passed by identifier is the closure wherever
-// it is declared.
 func (w *walker) collectAreaClosures() {
 	for _, f := range w.pass.Files {
 		if pathflow.IsTestFile(w.pass, f) {
@@ -174,10 +132,6 @@ func (w *walker) collectAreaClosures() {
 	}
 }
 
-// collectQueryResolvers records every key this package declares a
-// resolver for (k.From(fn)) whose fn reads app.QueryFromContext or
-// app.RequestFromContext. The fn resolves like a build does: a literal,
-// or a same-package function or func-valued variable.
 func (w *walker) collectQueryResolvers() {
 	for _, f := range w.pass.Files {
 		if pathflow.IsTestFile(w.pass, f) {
@@ -200,8 +154,6 @@ func (w *walker) collectQueryResolvers() {
 	}
 }
 
-// keyMethod reports the receiver object of a k.<name>(…) call on an
-// app.Key: the key variable a resolver is declared or read through.
 func (w *walker) keyMethod(call *ast.CallExpr, name string) (types.Object, bool) {
 	sel, ok := call.Fun.(*ast.SelectorExpr)
 	if !ok || sel.Sel.Name != name {
@@ -232,8 +184,6 @@ func (w *walker) keyMethod(call *ast.CallExpr, name string) (types.Object, bool)
 	return obj, obj != nil
 }
 
-// readsRequest reports whether body calls app.QueryFromContext or
-// app.RequestFromContext anywhere inside it.
 func (w *walker) readsRequest(body ast.Node) bool {
 	found := false
 	ast.Inspect(body, func(n ast.Node) bool {
@@ -250,11 +200,6 @@ func (w *walker) readsRequest(body ast.Node) bool {
 	return found
 }
 
-// walkFiles finds layout builds in LayoutFunc-typed positions — the
-// build argument of app.NewLayout, an explicitly app.LayoutFunc
-// typed variable, assignment, or conversion — and walks each body,
-// a NAMED build's declaration included (resolveFn; 2026-11, AZ16-04:
-// the three typed arms used to accept literals only).
 func (w *walker) walkFiles() {
 	for _, f := range w.pass.Files {
 		if pathflow.IsTestFile(w.pass, f) {
@@ -264,15 +209,12 @@ func (w *walker) walkFiles() {
 			switch n := n.(type) {
 			case *ast.CallExpr:
 				if fn, ok := w.appFn(n.Fun); ok && fn.Name() == "NewLayout" && len(n.Args) >= 3 {
-					w.walkBuild(w.resolveFn(n.Args[2]), false)
-					return true // the args' non-build parts hold no layout scope of their own
+					w.walkBuild(w.resolveFn(n.Args[2]))
+					return true
 				}
 				if w.isLayoutFuncConversion(n) {
 					for _, a := range n.Args {
-						// A NAMED build resolves like the literal:
-						// app.LayoutFunc(namedBuild) walks the named
-						// body (2026-11, AZ16-04).
-						w.walkBuild(w.resolveFn(a), false)
+						w.walkBuild(w.resolveFn(a))
 					}
 				}
 			case *ast.GenDecl:
@@ -285,7 +227,7 @@ func (w *walker) walkFiles() {
 						continue
 					}
 					for _, v := range vs.Values {
-						w.walkBuild(w.resolveFn(v), false)
+						w.walkBuild(w.resolveFn(v))
 					}
 				}
 			case *ast.AssignStmt:
@@ -296,7 +238,7 @@ func (w *walker) walkFiles() {
 					if !w.isLayoutFuncType(w.typeOf(n.Lhs[i])) {
 						continue
 					}
-					w.walkBuild(w.resolveFn(rhs), false)
+					w.walkBuild(w.resolveFn(rhs))
 				}
 			}
 			return true
@@ -304,9 +246,6 @@ func (w *walker) walkFiles() {
 	}
 }
 
-// resolveFn maps a function expression to its body: a literal's own
-// body, or the declaration an identifier/selector names (same package
-// only — a cross-package build is analyzed in its own package's pass).
 func (w *walker) resolveFn(expr ast.Expr) ast.Node {
 	switch e := expr.(type) {
 	case *ast.FuncLit:
@@ -327,9 +266,6 @@ func (w *walker) resolveFn(expr ast.Expr) ast.Node {
 	return nil
 }
 
-// declBody finds the body a defined object declares: a function's
-// FuncDecl, a literal bound to an identifier, or a variable's
-// func-literal value.
 func (w *walker) declBody(obj types.Object) ast.Node {
 	decl, ok := w.decls[obj.Pos()]
 	if !ok {
@@ -353,59 +289,32 @@ func (w *walker) declBody(obj types.Object) ast.Node {
 	return nil
 }
 
-// walkBuild walks one layout build body. inArea marks everything from
-// a RouteArea closure inward (nested closures included) as the allowed
-// case.
-func (w *walker) walkBuild(root ast.Node, inArea bool) {
+func (w *walker) walkBuild(root ast.Node) {
 	if root == nil {
 		return
 	}
 	ast.Inspect(root, func(n ast.Node) bool {
 		switch n := n.(type) {
 		case *ast.FuncLit:
-			// A closure this package hands to RouteArea is the area
-			// closure wherever it is declared: its whole subtree may
-			// read route state. The BODY, not the literal: walking the
-			// literal again would re-enter this arm forever.
-			if w.areaBodies[n] {
-				w.walkBuild(n.Body, true)
-				return false
-			}
-			return true
+			return !w.areaBodies[n]
 		case *ast.CallExpr:
 			if fn, ok := w.appFn(n.Fun); ok {
 				switch fn.Name() {
 				case "MatchFromContext", "RequestFromContext", "QueryFromContext":
-					if !inArea {
-						w.pass.Reportf(n.Pos(), "%s", finding)
-					}
+					w.pass.Reportf(n.Pos(), "%s", finding)
 				case "Get":
-					if key, ok := w.keyMethod(n, "Get"); ok && !inArea && w.queryKeys[key] {
+					if key, ok := w.keyMethod(n, "Get"); ok && w.queryKeys[key] {
 						w.pass.Reportf(n.Pos(), "%s", queryFinding)
 					}
-				case "RouteArea":
-					// The area closure is the lint's exemption, lexically:
-					// its whole subtree may read route state. The fn may be
-					// a literal here, or a named closure already covered by
-					// the areaBodies arm above.
-					if len(n.Args) >= 2 {
-						if body := w.resolveFn(n.Args[len(n.Args)-1]); body != nil && !w.areaBodies[body] {
-							w.walkBuild(body, true)
-						}
-					}
-					return false // the other children carry no scope of their own
 				}
 				return true
 			}
-			if fn, ok := w.routeFn(n.Fun); ok && fn.Name() == "From" && !inArea {
+			if fn, ok := w.routeFn(n.Fun); ok && fn.Name() == "From" {
 				w.pass.Reportf(n.Pos(), "%s", finding)
 			}
 			return true
 		case *ast.SelectorExpr:
-			// Match.Param / Match.Path reads: keyed on the receiver's
-			// static type, so a Match from anywhere (a helper's return,
-			// a closure capture) is caught, not just the context read.
-			if !inArea && (n.Sel.Name == "Param" || n.Sel.Name == "Path") {
+			if n.Sel.Name == "Param" || n.Sel.Name == "Path" {
 				if named, ok := w.typeOf(n.X).(*types.Named); ok && named.Obj() != nil {
 					if p := named.Obj().Pkg(); p != nil && p.Path() == w.appPath && named.Obj().Name() == "Match" {
 						w.pass.Reportf(n.Pos(), "%s", finding)
@@ -418,14 +327,11 @@ func (w *walker) walkBuild(root ast.Node, inArea bool) {
 	})
 }
 
-// appFn resolves expr to a function declared in the app package: a
-// plain identifier, or pkg.Fn / recv.Fn through Uses.
 func (w *walker) appFn(expr ast.Expr) (*types.Func, bool) {
 	fn, path, ok := w.fnIn(expr)
 	return fn, ok && path == w.appPath
 }
 
-// routeFn resolves expr to a function declared in the route package.
 func (w *walker) routeFn(expr ast.Expr) (*types.Func, bool) {
 	fn, path, ok := w.fnIn(expr)
 	return fn, ok && path == w.routePath
@@ -448,8 +354,6 @@ func (w *walker) fnIn(expr ast.Expr) (*types.Func, string, bool) {
 	return fn, fn.Pkg().Path(), true
 }
 
-// isLayoutFuncConversion reports whether call is the conversion form
-// app.LayoutFunc(func literal).
 func (w *walker) isLayoutFuncConversion(call *ast.CallExpr) bool {
 	var obj types.Object
 	switch e := call.Fun.(type) {
@@ -467,8 +371,6 @@ func (w *walker) isLayoutFuncConversion(call *ast.CallExpr) bool {
 	return p != nil && p.Path() == w.appPath && obj.Name() == "LayoutFunc"
 }
 
-// isLayoutFuncNamed reports whether a written type expression is
-// exactly app.LayoutFunc.
 func (w *walker) isLayoutFuncNamed(expr ast.Expr) bool {
 	if expr == nil {
 		return false
@@ -476,8 +378,6 @@ func (w *walker) isLayoutFuncNamed(expr ast.Expr) bool {
 	return w.isLayoutFuncType(w.typeOf(expr))
 }
 
-// isLayoutFuncType reports whether t is exactly the app.LayoutFunc
-// named type.
 func (w *walker) isLayoutFuncType(t types.Type) bool {
 	named, ok := t.(*types.Named)
 	if !ok || named.Obj() == nil {

@@ -1,0 +1,67 @@
+primitive: tools.analyzers.laxenvelope
+summary: The laxenvelope analyzer, which holds a type's strict-decode contract on every site that decodes it, since stdlib json keeps the last duplicate key and folds key case where a first-occurrence parser reads the first.
+code:
+  - internal/analyzers/laxenvelope/
+invariants:
+  - id: strict-and-lax-spellings
+    rule: A strict decode is a call of a function named UnmarshalStrict or DecodeStrict from any package with the destination second, options allowed only into a variadic third parameter; a lax decode is json.Unmarshal or a *json.Decoder Decode.
+    enforced_by:
+      - test: internal/analyzers/laxenvelope.TestLaxEnvelope
+  - id: same-package-lax-decode
+    rule: A lax decode of a type this package also decodes strictly is reported.
+    enforced_by:
+      - test: internal/analyzers/laxenvelope.TestLaxEnvelope
+  - id: cross-package-lax-decode
+    rule: A lax decode of a type another package decodes strictly is reported, found through the package fact every strict package exports (its own types included) or, for a module type no fact covers, through the module source index.
+    enforced_by:
+      - test: internal/analyzers/laxenvelope.TestLaxEnvelope
+  - id: closure-destinations-resolve-at-call-sites
+    rule: A lax decode into the any parameter of a function literal assigned to a plain identifier is judged by the types passed at that identifier's call sites in the file.
+    enforced_by:
+      - test: internal/analyzers/laxenvelope.TestLaxEnvelope
+  - id: module-index-reads-production-source
+    rule: The module index reads non-test .go files through sourcewalk, skipping testdata and nested modules, and records strict decodes whose destination is declared with an import-qualified type.
+    enforced_by:
+      - test: internal/analyzers/laxenvelope.TestBuildIndexSkipsUnderscoreDirs
+  - id: raw-message-one-level-down
+    rule: A lax decode of a json.RawMessage field of an envelope this package decodes strictly is reported when the destination is a struct, map, slice, array or interface, unless the package passes that Type.Field to CheckObjectKeys and keeps its result.
+    enforced_by:
+      - test: internal/analyzers/laxenvelope.TestLaxEnvelope
+  - id: top-level-walk-one-level-short
+    rule: CheckTopLevelKeys(b) followed in the same function by json.Unmarshal(b, dst) is reported when dst, or an argument passed for it at a package-local call site, is a struct with a nested struct, map, composite slice or array, interface or json.RawMessage field, unless the function also calls CheckObjectKeys on b and keeps its result.
+    enforced_by:
+      - test: internal/analyzers/laxenvelope.TestLaxEnvelope
+  - id: a-discarded-walk-earns-no-credit
+    rule: A CheckObjectKeys call as a bare statement, under go or defer, or assigned only to _ credits nothing in either arm.
+    enforced_by:
+      - test: internal/analyzers/laxenvelope.TestLaxEnvelope
+  - id: test-files-decide-nothing
+    rule: _test.go files are neither checked nor counted as strict sites.
+    enforced_by:
+      - test: internal/analyzers/laxenvelope.TestLaxEnvelope
+      - test: internal/analyzers/laxenvelope.TestBuildIndexSkipsUnderscoreDirs
+decisions:
+  - id: strictness-belongs-to-the-type
+    date: 2026-11-29
+    status: accepted
+    decision: A type decoded strictly anywhere in the module must be decoded strictly everywhere, across packages that never import each other.
+    rejected:
+      - option: Hold the contract inside one package only.
+        why: kiln/agent fed kiln/protocol structs through a bare json.Unmarshal while kiln/chat decoded the same types strictly, and the two packages share no import edge.
+    upholds: [cross-package-lax-decode]
+  - id: index-only-when-needed
+    date: 2026-11-29
+    status: accepted
+    decision: The module index is built only when a lax decode targets a module type that neither this package nor an imported fact already settles, and then once per module root per process.
+    rejected:
+      - option: Build the index for every package.
+        why: go vet runs one process per package, so an unconditional walk of the module would run for every package in the tree.
+    upholds: [cross-package-lax-decode]
+  - id: named-any-helpers-are-not-resolved
+    date: 2026-11-29
+    status: accepted
+    decision: Arm a resolves an any destination only for function literals, and leaves a named helper that decodes into its any parameter to arm c's CheckTopLevelKeys pairing.
+    rejected:
+      - option: Resolve every named helper's any parameter at its call sites.
+        why: Generic decode helpers such as crud's UnmarshalStrict(raw, v any) have no concrete type at the decode itself, and the red probe lives in the arm c pairing.
+    upholds: [closure-destinations-resolve-at-call-sites]
