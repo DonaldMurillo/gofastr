@@ -6,8 +6,7 @@ import (
 	"testing"
 )
 
-// AssertMode checks Unix mode bits, or the read-only attribute exposed by Go on Windows.
-// Use AssertOwnerOnly for secret files, whose Windows permissions require an ACL check.
+// AssertMode checks Unix mode bits, or on Windows the read-only attribute alone.
 func AssertMode(t testing.TB, path string, want os.FileMode) {
 	t.Helper()
 	info, err := os.Stat(path)
