@@ -9,33 +9,21 @@ import (
 	"unicode/utf16"
 )
 
-// ErrNoVersion is the sentinel for an executable the reader cannot
-// take a version resource from: not a PE file, no resource section, no
-// RT_VERSION entry, or a resource that does not parse. Its wrapped
-// messages name no path.
+// ErrNoVersion wraps every reason an executable has no readable version
+// resource. Its messages name no path.
 var ErrNoVersion = errors.New("executable has no readable version resource")
 
 const (
-	rtVersion = 16
-	// maxResourceSection caps the resource section read. A desktop
-	// build's is a few hundred KiB of icons and the version block.
+	rtVersion          = 16
 	maxResourceSection = 16 << 20
-	// maxDepth bounds the VERSIONINFO tree walk: VS_VERSION_INFO,
-	// StringFileInfo, the string table, the strings.
-	maxDepth = 4
+	maxDepth           = 4
 )
 
-// Strings is the string table of a version resource, keyed by the
-// String block's key (ProductVersion, GoFastrAppID, ...). A key that
-// appears twice keeps its first value.
+// Strings is a version resource's string table by key; a repeated key
+// keeps its first value.
 type Strings map[string]string
 
 // ReadFile reads the version resource strings from the PE file at path.
-//
-// It reads the headers itself rather than through debug/pe: the
-// resource-update API that embeds the version rewrites the file and
-// leaves the COFF symbol-table pointer aimed past the end, which
-// debug/pe refuses. Only the section table is needed here.
 func ReadFile(path string) (Strings, error) {
 	f, err := os.Open(path)
 	if err != nil {
@@ -45,9 +33,6 @@ func ReadFile(path string) (Strings, error) {
 	return read(f)
 }
 
-// read parses the DOS stub, the PE signature, the COFF header, the
-// optional header's resource data directory and the section table,
-// then the section that holds the resource directory.
 func read(r io.ReaderAt) (Strings, error) {
 	bad := func(what string) (Strings, error) {
 		return nil, fmt.Errorf("%w: %s", ErrNoVersion, what)
@@ -57,7 +42,7 @@ func read(r io.ReaderAt) (Strings, error) {
 		return bad("not a PE file")
 	}
 	peOff := int64(binary.LittleEndian.Uint32(dos[0x3c:]))
-	var hdr [24]byte // the PE signature, then IMAGE_FILE_HEADER
+	var hdr [24]byte
 	if _, err := r.ReadAt(hdr[:], peOff); err != nil || string(hdr[:4]) != "PE\x00\x00" {
 		return bad("not a PE file")
 	}
@@ -70,8 +55,6 @@ func read(r io.ReaderAt) (Strings, error) {
 	if _, err := r.ReadAt(opt, peOff+24); err != nil {
 		return bad("truncated optional header")
 	}
-	// Data directories start at 96 (PE32) or 112 (PE32+); the count
-	// sits just before them.
 	var ddOff int
 	switch binary.LittleEndian.Uint16(opt) {
 	case 0x10b:
@@ -118,16 +101,11 @@ func read(r io.ReaderAt) (Strings, error) {
 	return bad("resource directory is outside every section")
 }
 
-// findVersion walks the resource tree rooted at sec[root:] (type,
-// then name, then language) to the first RT_VERSION data entry and
-// returns its bytes. secVA is the section's RVA: data entries carry
-// RVAs, not offsets.
 func findVersion(sec []byte, secVA, root uint32) ([]byte, error) {
 	off, isDir, ok := dirEntry(sec, root, root, rtVersion, true)
 	if !ok || !isDir {
 		return nil, fmt.Errorf("%w: no RT_VERSION entry", ErrNoVersion)
 	}
-	// Name level, then language level: take the first entry of each.
 	for range 2 {
 		next, sub, ok := dirEntry(sec, root, off, 0, false)
 		if !ok {
@@ -138,7 +116,6 @@ func findVersion(sec []byte, secVA, root uint32) ([]byte, error) {
 			break
 		}
 	}
-	// off now points at an IMAGE_RESOURCE_DATA_ENTRY.
 	if uint64(off)+16 > uint64(len(sec)) {
 		return nil, fmt.Errorf("%w: RT_VERSION data entry is out of range", ErrNoVersion)
 	}
@@ -154,9 +131,6 @@ func findVersion(sec []byte, secVA, root uint32) ([]byte, error) {
 	return sec[start : start+uint64(size)], nil
 }
 
-// dirEntry reads the IMAGE_RESOURCE_DIRECTORY at sec[off:] and returns
-// the target of the entry with the given ID (byID) or of its first
-// entry. Offsets in the tree are relative to root.
 func dirEntry(sec []byte, root, off uint32, id uint32, byID bool) (target uint32, isDir, ok bool) {
 	if uint64(off)+16 > uint64(len(sec)) {
 		return 0, false, false
@@ -214,11 +188,10 @@ func ParseStrings(blob []byte) (Strings, error) {
 
 type node struct {
 	key      string
-	text     string // a text value (wType 1), up to its NUL
+	text     string
 	children []node
 }
 
-// parseNode parses the block at data[off:] that must end by limit.
 func parseNode(data []byte, off, limit, depth int) (node, error) {
 	bad := func(what string) (node, error) {
 		return node{}, fmt.Errorf("%w: %s", ErrNoVersion, what)
@@ -245,7 +218,7 @@ func parseNode(data []byte, off, limit, depth int) (node, error) {
 	if valueLength > 0 {
 		size := valueLength
 		if valueType == 1 {
-			size = valueLength * 2 // text values count WORDs
+			size = valueLength * 2
 		}
 		if p > end || p+size > end {
 			return bad("value out of range")
@@ -274,9 +247,6 @@ func parseNode(data []byte, off, limit, depth int) (node, error) {
 	return n, nil
 }
 
-// readUTF16Z decodes UTF-16LE from data[p:end] up to a NUL and returns
-// the offset just past the NUL. Without a NUL it decodes to end and
-// reports ok=false.
 func readUTF16Z(data []byte, p, end int) (string, int, bool) {
 	var units []uint16
 	for p+2 <= end {

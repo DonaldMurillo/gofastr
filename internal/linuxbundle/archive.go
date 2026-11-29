@@ -46,10 +46,8 @@ func (e Entry) CopyTo(dst io.Writer) (int64, error) {
 	return io.Copy(dst, f)
 }
 
-// WithManifest sorts the payload entries by name, inventories them into
-// m.Files with their sizes and sha256, and returns them with the
-// manifest.json they make appended last, as gofastr desktop build
-// writes a bundle.
+// WithManifest inventories the payload entries into m.Files and returns
+// them sorted, with manifest.json appended last.
 func WithManifest(m Manifest, entries []Entry) ([]Entry, error) {
 	entries = slices.Clone(entries)
 	slices.SortFunc(entries, func(a, b Entry) int { return strings.Compare(a.Name, b.Name) })
@@ -69,10 +67,8 @@ func WithManifest(m Manifest, entries []Entry) ([]Entry, error) {
 	return append(entries, Entry{Name: ManifestName, Mode: 0o644, Data: append(data, '\n')}), nil
 }
 
-// WriteArchive writes entries under the directory root as a tar.gz with
-// names in order, regular files only, modes 0644 or 0755 and the epoch
-// as every time, so the same bytes make the same archive. It checks
-// every name and mode before writing anything.
+// WriteArchive writes entries under root as a deterministic tar.gz,
+// checking every name and mode before writing anything.
 func WriteArchive(dst io.Writer, root string, entries []Entry) error {
 	if root == "." || !fs.ValidPath(root) || strings.ContainsAny(root, "/\\\x00") || path.Clean(root) != root {
 		return fmt.Errorf("unsafe archive root %q", root)
