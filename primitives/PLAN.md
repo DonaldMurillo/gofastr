@@ -414,8 +414,8 @@ of eight PRs split by job. Every one of its package directories is in
 
 | Group | Code before | Code after | Tests before | Tests after |
 |---|---|---|---|---|
-| analyzers (75 analyzers, 6 helpers) | 21.6% | 1.7% | 9.9% | 9.4% |
-| upgrade | 17.7% | 2.2% | 9.3% | 9.3% |
+| analyzers (73 analyzers, 6 helpers) | 21.6% | 1.7% | 9.9% | 9.4% |
+| upgrade | 17.7% | 2.0% | 9.3% | 9.2% |
 | telemetry | 18.4% | 7.1% | 8.5% | 8.0% |
 | testapps | 22.3% | 12.8% ** | 14.9% | 14.6% |
 | primitives | 5.8% | 4.0% | 1.8% | 1.9% |

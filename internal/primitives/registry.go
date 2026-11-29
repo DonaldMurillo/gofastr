@@ -378,6 +378,9 @@ func parsePrimitive(file, id string, src []byte, findings *[]Finding) *Primitive
 			continue
 		}
 		twin := Twin{Job: d.str(n, "job", true), Why: d.str(n, "why", true), Status: d.str(n, "status", false), Parity: d.refs(n, "parity"), Line: n.Line}
+		if v := n.Map["status"]; v != nil && v.Kind == coreyaml.Scalar && twin.Status == "" {
+			d.errf(v.Line, "status for twins entry %q is empty: write apart, or leave status out while the sites wait to be merged", twin.Job)
+		}
 		for _, s := range d.list(n, "sites") {
 			if !d.mapping(s, "site", "path", "note") {
 				continue

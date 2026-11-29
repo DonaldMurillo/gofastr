@@ -193,6 +193,11 @@ func TestLintRefuses(t *testing.T) {
 		{"twin parity test without package", "pkg/store.TestRowParity", "TestRowParity", `test "TestRowParity" must be <package dir>.<TestName>`},
 		{"twin waiting to merge has its parity test checked", "    status: apart\n    parity:\n      - pkg/store.TestRowParity\n", "    parity:\n      - pkg/store.TestGone\n", "test TestGone does not exist in pkg/store"},
 		{"twin with an unknown status", "status: apart", "status: merged", `status "merged" for twins entry "Checking a row" must be apart`},
+		{"twin with an empty status", "status: apart", `status: ""`, `status for twins entry "Checking a row" is empty`},
+		{"twin with a bare status key", "status: apart", "status:", "status must be a string"},
+		{"twin parity test in a glob directory", "pkg/store.TestRowParity", "pkg/*.TestRowParity", `test "pkg/*.TestRowParity" must name a plain package directory`},
+		{"twin parity test in an unclean directory", "pkg/store.TestRowParity", "pkg/store/.TestRowParity", `test "pkg/store/.TestRowParity" must name a plain package directory`},
+		{"twin parity test listed twice", "      - pkg/store.TestRowParity\n", "      - pkg/store.TestRowParity\n      - pkg/store.TestRowParity\n", `parity test "pkg/store.TestRowParity" is listed twice`},
 		{"twin parity is not a list", "    parity:\n      - pkg/store.TestRowParity\n", "    parity: pkg/store.TestRowParity\n", "parity must be a list"},
 		{"applies matches nothing", "      - pkg/heavy/\n", "      - pkg/gone/\n", `applies "pkg/gone/" matches no file`},
 		{"applies file with a trailing slash", "      - pkg/heavy/\n", "      - go.mod/\n", `applies "go.mod/" matches no file`},
@@ -473,7 +478,7 @@ func TestStaleDoesNotReadWhereGoWouldNotLook(t *testing.T) {
 	}
 	// A real orphan is found; a file of the same name under a directory
 	// the go command ignores is not, because the walk never goes there.
-	for _, dir := range []string{"pkg/heavy", "_scratch/appspecs/app", ".cache/pkg", "pkg/store/testdata/x"} {
+	for _, dir := range []string{"pkg/heavy", "_scratch/appspecs/app", ".cache/pkg", "pkg/store/testdata/x", "web/node_modules/x", "dist/x"} {
 		write(t, root, dir+"/"+ImportsTestFile, "package x\n")
 	}
 	stale, err := c.Stale()
