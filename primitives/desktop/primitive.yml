@@ -17,7 +17,7 @@ invariants:
       - test: battery/desktop.TestNewRefusesConfigEdges
       - test: internal/appid.TestCheck
   - id: app-name-grammar
-    rule: appid.CheckName refuses a display name that is empty, longer than 64 bytes, or holds a slash, a backslash or a control character, DEL included.
+    rule: appid.CheckName refuses a display name that is empty, longer than 64 bytes, or holds a slash, a backslash or a control character, C0, DEL or C1 (U+0080 to U+009F).
     enforced_by:
       - test: internal/appid.TestCheckName
   - id: new-panics-on-bad-config
