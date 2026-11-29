@@ -13,3 +13,8 @@ func TestCallHandlersDirectly(t *testing.T) {
 	var cancel context.CancelFunc
 	cancel()
 }
+
+func TestCallHandlerOnAGoroutine(t *testing.T) {
+	w := &Watcher{onCreate: func(string) {}}
+	go func() { w.onCreate("y") }()
+}
