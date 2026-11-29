@@ -502,3 +502,13 @@ func independentMounts(mux *http.ServeMux) {
 		w.Write([]byte("missing")) // want `2xx response for a resolved principal`
 	})
 }
+
+// An identity field read alone resolves the principal.
+type claims struct{ UserID string }
+
+func claimsOf(r *http.Request) claims { return claims{} }
+
+func claimsFire(w http.ResponseWriter, r *http.Request) {
+	c := claimsOf(r)
+	w.Write([]byte(c.UserID)) // want `2xx response for a resolved principal`
+}

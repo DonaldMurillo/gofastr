@@ -1,0 +1,35 @@
+primitive: tools.analyzers.nowaitdelay
+summary: The nowaitdelay analyzer, which reports an exec.CommandContext child with captured stdout started with no WaitDelay, since cancellation kills only the direct child and a grandchild holding the pipe keeps Wait blocked forever.
+code:
+  - internal/analyzers/nowaitdelay/
+invariants:
+  - id: captured-and-started-unbounded
+    rule: A local bound from exec.CommandContext is reported at its Start, Run, Output or CombinedOutput when its stdout is captured (Output or CombinedOutput, an earlier StdoutPipe, or an earlier Stdout assignment of a value that is neither nil nor an *os.File) and no WaitDelay was set on it before.
+    enforced_by:
+      - test: internal/analyzers/nowaitdelay.TestNoWaitDelay
+  - id: the-chained-form-fires-outright
+    rule: exec.CommandContext(...).Output() and .CombinedOutput() are reported at once, since no variable exists to bound.
+    enforced_by:
+      - test: internal/analyzers/nowaitdelay.TestNoWaitDelay
+  - id: a-wait-delay-before-the-start
+    rule: A .WaitDelay assignment on the local, or passing it at the matching position (counted over all parameters) to a same-package function that assigns WaitDelay on that parameter, before the start, bounds it.
+    enforced_by:
+      - test: internal/analyzers/nowaitdelay.TestNoWaitDelay
+      - test: internal/analyzers/nowaitdelay.TestBoundLateArgsStartsChild
+  - id: provenance-through-wrappers
+    rule: Reassigning the local from a call that takes it and returns an *exec.Cmd keeps it tracked, while reassigning it from anything else ends the tracking.
+    enforced_by:
+      - test: internal/analyzers/nowaitdelay.TestNoWaitDelay
+  - id: what-stays-quiet
+    rule: exec.Command without a context, a Cmd never started, and _test.go files are not reported, and package-level function literals are checked like declarations.
+    enforced_by:
+      - test: internal/analyzers/nowaitdelay.TestNoWaitDelay
+decisions:
+  - id: wrappers-return-the-same-child
+    date: 2026-11-29
+    status: accepted
+    decision: cmd = wrap(cmd) keeps the provenance of the CommandContext child.
+    rejected:
+      - option: Treat every reassignment as a new child.
+        why: The harness Bash tool's sandbox wrapper handed back the same child, and its timeout could not end sleep 3600 & wait through that hop.
+    upholds: [provenance-through-wrappers]
