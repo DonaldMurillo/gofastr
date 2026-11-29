@@ -1,0 +1,30 @@
+primitive: tools.analyzers.multipartparse
+summary: The multipartparse analyzer, which reports ParseForm in a function that accepts multipart/form-data but never reads a multipart body, the shape that made every multipart login arrive empty.
+code:
+  - internal/analyzers/multipartparse/
+invariants:
+  - id: accepting-multipart
+    rule: A function accepts multipart when it compares a value with the constant "multipart/form-data" by ==, !=, a switch case, or strings HasPrefix, EqualFold, Contains or HasSuffix, or calls a bool-returning function that does, in this package or another through an acceptsMultipart fact.
+    enforced_by:
+      - test: internal/analyzers/multipartparse.TestMultipartParse
+  - id: reading-multipart
+    rule: A function reads multipart when it calls ParseMultipartForm, MultipartReader or FormFile on an *http.Request, calls multipart.NewReader, or calls a function that does, through a fixed point in the package and a readsMultipart fact across packages; FormValue and PostFormValue are not reads.
+    enforced_by:
+      - test: internal/analyzers/multipartparse.TestMultipartParse
+  - id: reports-the-parse-form
+    rule: Each (*http.Request).ParseForm call in a function that accepts multipart and does not read it is reported.
+    enforced_by:
+      - test: internal/analyzers/multipartparse.TestMultipartParse
+  - id: a-refusal-is-not-acceptance
+    rule: A positive test (== or HasPrefix, alone or in an && chain) that is an if condition whose body ends in a diverging statement and parses no form, and a switch case on the constant whose body does the same, do not count as accepting.
+    enforced_by:
+      - test: internal/analyzers/multipartparse.TestMultipartParse
+decisions:
+  - id: form-value-is-no-credit
+    date: 2026-11-29
+    status: accepted
+    decision: FormValue and PostFormValue do not count as reading a multipart body.
+    rejected:
+      - option: Credit them, since both call ParseMultipartForm on a fresh request.
+        why: Once ParseForm ran, r.Form and r.PostForm are non-nil and they never parse again; the auth battery's successRedirect read PostFormValue("next") after ParseForm and saw nothing on a multipart body.
+    upholds: [reading-multipart]

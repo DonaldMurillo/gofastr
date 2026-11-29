@@ -1,57 +1,8 @@
-// Package mapwriter catches nondeterministic SSR output at its source:
-// ranging over a Go map while writing into an output builder emits
-// attributes/markup in a different order every render. The class has
-// bitten real code (chart SVG attribute appends in PR #261's review);
-// the fix is always the same — iterate slices.Sorted(maps.Keys(m)),
-// which ranges a slice and never trips this check.
-//
-// The 2026-10-28 round added the one-step-removed arm: a map range that
-// appends to a local slice which is never sorted in the function and
-// then reaches output, either as strings.Join's first argument or as
-// the range source of a loop that writes to a sink. The order leaks the
-// same way, through the slice. Found by the 2026-10-27 bug bash's M5
-// note (schema_diff's Renames changes) and, measuring this arm,
-// core-ui/html Classes: the documented helper for predicate-driven
-// class sets joins its map-ordered classes, so the class attribute
-// changes from render to render. Quiet: any sort.* or slices.Sort* call
-// that takes the slice, and a slice that is returned or stored instead
-// of joined or written (M5's changes list goes through a caller, and
-// collecting map values into a slice is mostly order-free: fanout
-// subscriber lists, cleanup queues). A hand-written sort the rule cannot
-// see carries the allow marker.
-//
-// The 2026-11 bug-bash round added the return arm: a map range whose body
-// returns an error BUILT from the range key or value (a call or composite
-// literal of an error type, fmt.Errorf / errors.New / i18n.NewError / a
-// constructor / &T{...}, whose operands mention the key, the value, or a
-// local derived from either inside the body). The error names whichever
-// entry the iteration reached first, so one input answers different
-// bytes per call. Found by a2b42f4d (framework/crud
-// itemKeyFoldsUnambiguous named the second spelling it happened to reach;
-// parseMultipartBody refused whichever duplicate form key came first).
-// The fix is the same: range slices.Sorted(maps.Keys(m)).
-//
-// The arm reads maps shaped like decoded wire input, and map literals.
-// Round 8 added the literal (R8-RTS-01): core/settings' DecodeEndpoints
-// and Unmounted checked required fields by ranging
-// map[string]*string{"name": &e.Name, ...}, so an entry missing two
-// fields named a different one per `gofastr generate`. A literal is a
-// fixed key set its author wrote in order; range a slice of the keys.
-//
-// The wire shapes are: values of the
-// empty interface (a JSON object), []string (url.Values, http.Header, a
-// multipart form's Value), json.RawMessage, or []*multipart.FileHeader.
-// Measured over ./... on 2026-11-02, every map shape found 48 sites,
-// almost all boot-time validation of typed configuration maps
-// (map[string]Route and the like), where the error a developer sees is
-// one fix away from the next; the wire shapes found 7, each a refusal
-// of request, restore, seed, layout or flag input, and each was fixed. Quiet
-// besides the other shapes: an error
-// that names no entry (`return errors.New("bad")`, `return ErrX`), a
-// returned error variable built elsewhere (`return err`: the range only
-// propagated it), a non-error return (a "find the one match" lookup
-// returns the entry, not a refusal), a return inside a nested func
-// literal, and the len(m) == 1 guard.
+// Package mapwriter reports output whose order follows a Go map's iteration: a
+// write to a strings.Builder, bytes.Buffer, io.Writer or fmt.Fprint* sink inside
+// a map range, a slice appended in map order that reaches strings.Join or a
+// write loop unsorted, and an error built from the entry of a range over decoded
+// wire input or a map literal. Range slices.Sorted(maps.Keys(m)) instead.
 package mapwriter
 
 import (
@@ -71,13 +22,10 @@ var Analyzer = &analysis.Analyzer{
 	Run:  run,
 }
 
-// writeMethods are the sink methods whose call inside a map-range body
-// makes iteration order observable in output.
 var writeMethods = map[string]bool{
 	"WriteString": true, "WriteByte": true, "WriteRune": true, "Write": true,
 }
 
-// writeFuncs are package-level sinks with a writer first argument.
 var writeFuncs = map[string]bool{
 	"fmt.Fprintf": true, "fmt.Fprintln": true, "fmt.Fprint": true,
 }
@@ -123,8 +71,6 @@ func run(pass *analysis.Pass) (any, error) {
 	return nil, nil
 }
 
-// checkJoined reports a local slice appended in map order, never sorted
-// in the function, that later reaches strings.Join or a write loop.
 func checkJoined(pass *analysis.Pass, body *ast.BlockStmt, bound map[types.Object]ast.Expr, guarded []guardRange) {
 	ast.Inspect(body, func(n ast.Node) bool {
 		rng, ok := n.(*ast.RangeStmt)
@@ -150,7 +96,6 @@ func checkJoined(pass *analysis.Pass, body *ast.BlockStmt, bound map[types.Objec
 	})
 }
 
-// appendedLocal matches `s = append(s, ...)` for a function-local s.
 func appendedLocal(pass *analysis.Pass, n ast.Node) (types.Object, token.Pos) {
 	as, ok := n.(*ast.AssignStmt)
 	if !ok || len(as.Lhs) != 1 || len(as.Rhs) != 1 {
@@ -177,7 +122,6 @@ func appendedLocal(pass *analysis.Pass, n ast.Node) (types.Object, token.Pos) {
 	return obj, as.Pos()
 }
 
-// mentions reports whether n refers to obj.
 func mentions(pass *analysis.Pass, n ast.Node, obj types.Object) bool {
 	hit := false
 	ast.Inspect(n, func(x ast.Node) bool {
@@ -189,7 +133,6 @@ func mentions(pass *analysis.Pass, n ast.Node, obj types.Object) bool {
 	return hit
 }
 
-// sortsSlice: a sort.* or slices.Sort* call anywhere in body takes obj.
 func sortsSlice(pass *analysis.Pass, body *ast.BlockStmt, obj types.Object) bool {
 	found := false
 	ast.Inspect(body, func(n ast.Node) bool {
@@ -211,8 +154,6 @@ func sortsSlice(pass *analysis.Pass, body *ast.BlockStmt, obj types.Object) bool
 	return found
 }
 
-// reachesOutput: after pos, obj is strings.Join's first argument or the
-// range source of a loop whose body writes to an output sink.
 func reachesOutput(pass *analysis.Pass, body *ast.BlockStmt, obj types.Object, pos token.Pos, bound map[types.Object]ast.Expr) bool {
 	found := false
 	ast.Inspect(body, func(n ast.Node) bool {
@@ -239,19 +180,6 @@ func reachesOutput(pass *analysis.Pass, body *ast.BlockStmt, obj types.Object, p
 	return found
 }
 
-// rangesInMapOrder reports whether ranging x visits entries in map order.
-//
-// A map does, obviously. So does maps.Keys(m) / maps.Values(m): those
-// return an iterator that walks the map itself, and the prescribed fix is
-// slices.Sorted(maps.Keys(m)) — dropping the slices.Sorted leaves the
-// remediation looking applied while changing nothing. Ranging the result
-// of slices.Sorted, or any other slice, is ordered and fine.
-//
-// The iterator does not stop walking the map when it reaches the range
-// statement through an intermediate value: bound to a variable first
-// (`keys := maps.Keys(m); for k := range keys`), or collected into a
-// slice without sorting (`slices.Collect(maps.Keys(m))`). Both resolve
-// back to the map-ordered source here.
 func rangesInMapOrder(pass *analysis.Pass, x ast.Expr, bound map[types.Object]ast.Expr, depth int) bool {
 	if depth > 8 {
 		return false
@@ -274,8 +202,6 @@ func rangesInMapOrder(pass *analysis.Pass, x ast.Expr, bound map[types.Object]as
 		case "maps.Keys", "maps.Values", "maps.All":
 			return true
 		case "slices.Collect", "slices.Values", "slices.All":
-			// Collecting or re-iterating an unsorted map iterator keeps
-			// map order; only slices.Sorted (and friends) impose one.
 			if len(e.Args) == 1 {
 				return rangesInMapOrder(pass, e.Args[0], bound, depth+1)
 			}
@@ -284,11 +210,6 @@ func rangesInMapOrder(pass *analysis.Pass, x ast.Expr, bound map[types.Object]as
 	return false
 }
 
-// isOutputSink reports whether calling fun writes to an output sink:
-// a write method on a writer-ish receiver, a package-level formatting
-// sink, or either of those reached without selector syntax — bound to
-// a variable before the loop (`write := sb.WriteString`,
-// `fprintf := fmt.Fprintf`) or dot-imported.
 func isOutputSink(pass *analysis.Pass, fun ast.Expr, bound map[types.Object]ast.Expr) bool {
 	switch f := fun.(type) {
 	case *ast.ParenExpr:
@@ -301,7 +222,6 @@ func isOutputSink(pass *analysis.Pass, fun ast.Expr, bound map[types.Object]ast.
 	case *ast.Ident:
 		switch obj := pass.TypesInfo.Uses[f].(type) {
 		case *types.Func:
-			// Dot-imported package function.
 			if obj.Pkg() != nil && writeFuncs[obj.Pkg().Name()+"."+obj.Name()] {
 				return true
 			}
@@ -314,12 +234,6 @@ func isOutputSink(pass *analysis.Pass, fun ast.Expr, bound map[types.Object]ast.
 	return false
 }
 
-// boundExprs maps each local variable defined by a single-value
-// `x := expr` / `var x = expr` / `x = expr` to that expr, so a sink or a
-// range source hidden behind a variable can be resolved to its origin.
-// Only the last binding in source order is kept; the analyzer is a
-// gate, not a dataflow engine, and a variable rebound between the
-// binding and the loop is the rare case it accepts missing.
 func boundExprs(pass *analysis.Pass, f *ast.File) map[types.Object]ast.Expr {
 	out := map[types.Object]ast.Expr{}
 	bind := func(lhs ast.Expr, rhs ast.Expr) {
@@ -351,9 +265,6 @@ func boundExprs(pass *analysis.Pass, f *ast.File) map[types.Object]ast.Expr {
 	return out
 }
 
-// guardRange is the span of an `if len(m) == 1` body plus the guarded
-// expression: the variable it names when it is a plain identifier, or
-// its printed form otherwise.
 type guardRange struct {
 	from, to token.Pos
 	obj      types.Object
@@ -369,9 +280,6 @@ func singleEntryRange(pass *analysis.Pass, rng *ast.RangeStmt, guarded []guardRa
 	return false
 }
 
-// matches reports whether x is the guarded expression: the same
-// variable when the guard named one (so a shadowing declaration inside
-// the guard does not inherit the exemption), else the same spelling.
 func (g guardRange) matches(pass *analysis.Pass, x ast.Expr) bool {
 	if g.obj != nil {
 		id, ok := x.(*ast.Ident)
@@ -380,9 +288,6 @@ func (g guardRange) matches(pass *analysis.Pass, x ast.Expr) bool {
 	return types.ExprString(x) == g.expr
 }
 
-// singleEntryGuards collects the bodies of `if len(m) == 1 { ... }`
-// statements: a map range inside one iterates exactly once, so
-// iteration order is unobservable there.
 func singleEntryGuards(pass *analysis.Pass, f *ast.File) []guardRange {
 	var out []guardRange
 	ast.Inspect(f, func(n ast.Node) bool {
@@ -423,10 +328,6 @@ func singleEntryGuards(pass *analysis.Pass, f *ast.File) []guardRange {
 	return out
 }
 
-// isWriterish reports whether the receiver is a strings.Builder,
-// bytes.Buffer, or something implementing io.Writer — the sinks where
-// ordered output matters. Plain map/slice mutation inside a range is
-// fine (order-insensitive) and stays unflagged.
 func isWriterish(pass *analysis.Pass, recv ast.Expr) bool {
 	tv, ok := pass.TypesInfo.Types[recv]
 	if !ok {
@@ -447,9 +348,6 @@ func isWriterish(pass *analysis.Pass, recv ast.Expr) bool {
 		hasStringWriter(t) || hasStringWriter(types.NewPointer(t))
 }
 
-// hasStringWriter reports whether t has a WriteString(string) method:
-// an output sink in everything but method set, which the io.Writer
-// probe alone would miss.
 func hasStringWriter(t types.Type) bool {
 	obj, _, _ := types.LookupFieldOrMethod(t, true, nil, "WriteString")
 	fn, ok := obj.(*types.Func)
@@ -465,7 +363,6 @@ func hasStringWriter(t types.Type) bool {
 }
 
 var writerIface = func() *types.Interface {
-	// io.Writer built by hand so the analyzer needs no import lookups.
 	sig := types.NewSignatureType(nil, nil, nil,
 		types.NewTuple(types.NewVar(0, nil, "p", types.NewSlice(types.Typ[types.Byte]))),
 		types.NewTuple(
@@ -480,8 +377,6 @@ func implementsWriter(t types.Type) bool {
 	return types.Implements(t, writerIface)
 }
 
-// checkReturned reports a map range whose body returns an error built
-// from the entry it reached: the refusal names a random entry per call.
 func checkReturned(pass *analysis.Pass, f *ast.File, bound map[types.Object]ast.Expr, guarded []guardRange) {
 	ast.Inspect(f, func(n ast.Node) bool {
 		rng, ok := n.(*ast.RangeStmt)
@@ -498,7 +393,7 @@ func checkReturned(pass *analysis.Pass, f *ast.File, bound map[types.Object]ast.
 		ast.Inspect(rng.Body, func(inner ast.Node) bool {
 			switch x := inner.(type) {
 			case *ast.FuncLit:
-				return false // its return leaves the literal, not the range
+				return false
 			case *ast.ReturnStmt:
 				for _, res := range x.Results {
 					if builtErrorFrom(pass, res, tainted) {
@@ -514,9 +409,6 @@ func checkReturned(pass *analysis.Pass, f *ast.File, bound map[types.Object]ast.
 	})
 }
 
-// entryLocals returns the range key and value plus every local the body
-// assigns from an expression that mentions one of them (to a fixed
-// point): col := ch.wireKeyColumn(k) names the entry as surely as k.
 func entryLocals(pass *analysis.Pass, rng *ast.RangeStmt) map[types.Object]bool {
 	out := map[types.Object]bool{}
 	for _, e := range []ast.Expr{rng.Key, rng.Value} {
@@ -561,8 +453,6 @@ func entryLocals(pass *analysis.Pass, rng *ast.RangeStmt) map[types.Object]bool 
 				} else if len(as.Rhs) == 1 {
 					rhs = as.Rhs[0]
 				}
-				// An error result of a call on the entry is propagated,
-				// not built: `err := check(v)` stays out of the set.
 				if rhs != nil && !isErrorType(obj.Type()) && mentionsAny(rhs) {
 					out[obj] = true
 					changed = true
@@ -574,9 +464,6 @@ func entryLocals(pass *analysis.Pass, rng *ast.RangeStmt) map[types.Object]bool 
 	return out
 }
 
-// builtErrorFrom reports whether e constructs an error value (a call or
-// composite literal of an error type) whose operands mention a tainted
-// local.
 func builtErrorFrom(pass *analysis.Pass, e ast.Expr, tainted map[types.Object]bool) bool {
 	e = ast.Unparen(e)
 	if u, ok := e.(*ast.UnaryExpr); ok && u.Op == token.AND {
@@ -615,13 +502,6 @@ func isErrorType(t types.Type) bool {
 	return types.Implements(t, errorIface)
 }
 
-// wireShaped reports whether the ranged map has the shape decoded wire
-// input takes: values of the empty interface (a JSON object decoded into
-// map[string]any), []string (url.Values, http.Header, a multipart form's
-// Value), json.RawMessage, or a slice of *multipart.FileHeader. A
-// refusal that names a random entry of a request body answers different
-// bytes per call; a configuration map's values are typed structs, and
-// the boot error it names is one fix away from the next.
 func wireShaped(pass *analysis.Pass, x ast.Expr, bound map[types.Object]ast.Expr, depth int) bool {
 	if depth > 8 {
 		return false
@@ -645,10 +525,6 @@ func wireShaped(pass *analysis.Pass, x ast.Expr, bound map[types.Object]ast.Expr
 	return false
 }
 
-// mapLiteral reports whether the ranged map is a multi-entry composite
-// literal, or a local bound to one: a fixed key set the author wrote in an
-// order, which the range then randomizes (core/settings' required-field
-// loops).
 func mapLiteral(x ast.Expr, bound map[types.Object]ast.Expr, pass *analysis.Pass, file *ast.File, at token.Pos) bool {
 	literal := resolveMapLiteral(x, bound, pass)
 	if literal == nil || len(literal.Elts) == 0 {
@@ -721,9 +597,6 @@ func resolveMapLiteral(x ast.Expr, bound map[types.Object]ast.Expr, pass *analys
 		}
 		x = ast.Unparen(src)
 	}
-	// An empty literal filled at run time is a built map, the typed
-	// configuration shape this arm leaves alone; only written keys are a
-	// fixed set.
 	lit, ok := x.(*ast.CompositeLit)
 	if !ok {
 		return nil
@@ -735,8 +608,6 @@ func resolveMapLiteral(x ast.Expr, bound map[types.Object]ast.Expr, pass *analys
 }
 
 func wireValue(t types.Type) bool {
-	// json.RawMessage is an alias of jsontext.Value under the jsonv2
-	// experiment and a defined type without it.
 	if a, ok := t.(*types.Alias); ok && a.Obj().Pkg() != nil && a.Obj().Pkg().Path() == "encoding/json" && a.Obj().Name() == "RawMessage" {
 		return true
 	}

@@ -54,6 +54,10 @@ invariants:
     enforced_by:
       - test: internal/analyzers/names.TestParseMarker
       - test: core-ui/check.TestProseMarkerAcceptsMultilineCommentAndSpaceSeparatedNames
+  - id: analyzer-names-match-the-vettool
+    rule: names.Analyzers lists exactly the analyzers internal/analyzers/suite registers, so a marker can name every analyzer that runs and none that does not.
+    enforced_by:
+      - test: internal/analyzers/suite.TestAllowNamesMatchRegistration
   - id: directive-needs-a-reason
     rule: A `//gofastr:allow(<rule>)` or `allow-file` directive with no reason silences nothing and is reported as GOFASTR0001.
     enforced_by:
