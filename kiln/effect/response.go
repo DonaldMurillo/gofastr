@@ -36,13 +36,19 @@ func Resolve(ctx context.Context, a world.Action, scope Scope) (Response, error)
 	}
 }
 
-// validStatus reports whether code is inside the range net/http's
-// WriteHeader accepts. Anything else panics there, and the kiln route path
-// installs raw http.HandlerFuncs (render.applyRoutes) whose panic recovery
-// is an opt-in middleware the world has to declare, so the panic is
-// uncontained by default. 0 is excluded here and normalized to 200 by
-// WriteTo, matching net/http's own "no explicit status" behavior.
-func validStatus(code int) bool { return code >= 100 && code <= 999 }
+const (
+	minResponseStatus = 200
+	maxResponseStatus = 999
+)
+
+// validStatus reports whether code is a final HTTP status that net/http's
+// WriteHeader accepts without panicking. Informational 1xx codes (100-199)
+// are excluded because Response writes a single final response: writing a
+// 1xx without a subsequent final status causes net/http to emit an implicit
+// empty 200 OK (and 101 is a protocol upgrade, not a JSON response). 0 is
+// excluded here and normalized to 200 by WriteTo, matching net/http's own
+// "no explicit status" behavior.
+func validStatus(code int) bool { return code >= minResponseStatus && code <= maxResponseStatus }
 
 // WriteTo writes r as JSON to w.
 func (r Response) WriteTo(w http.ResponseWriter) error {
@@ -51,12 +57,12 @@ func (r Response) WriteTo(w http.ResponseWriter) error {
 	}
 	// Belt and braces: Resolve already rejects an out-of-range status, but
 	// Response is an exported type a caller can construct directly, and the
-	// failure mode here is a process-level panic rather than a bad response.
+	// failure mode here is a process-level panic or implicit empty 200.
 	if !validStatus(r.Status) {
-		return fmt.Errorf("effect: response status %d out of range (100-999)", r.Status)
+		return fmt.Errorf("effect: response status %d out of range (%d-%d)", r.Status, minResponseStatus, maxResponseStatus)
 	}
 	var body []byte
-	if r.Body != nil && r.Status >= 200 && r.Status != http.StatusNoContent &&
+	if r.Body != nil && r.Status != http.StatusNoContent &&
 		r.Status != http.StatusResetContent && r.Status != http.StatusNotModified {
 		data, err := json.Marshal(r.Body)
 		if err != nil {
@@ -97,7 +103,7 @@ func resolveJSON(a world.Action, s Scope) (Response, error) {
 		// and WriteHeader(3) panics. Reject here, before the value can
 		// reach net/http.
 		if !validStatus(resp.Status) {
-			return Response{}, fmt.Errorf("respond_json status: %d out of range (100-999)", resp.Status)
+			return Response{}, fmt.Errorf("respond_json status: %d out of range (%d-%d)", resp.Status, minResponseStatus, maxResponseStatus)
 		}
 	}
 	if v, ok := a.Params["body"]; ok {
