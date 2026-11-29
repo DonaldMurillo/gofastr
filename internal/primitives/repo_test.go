@@ -290,6 +290,7 @@ var ownedPackages = []string{
 	"cmd/mutate",
 	"cmd/mutate/guardmut",
 	"cmd/primitives",
+	"internal/primitives",
 	"cmd/repolint",
 	"cmd/vettool",
 	// cmd/gofastr, scaffolding and project tools.

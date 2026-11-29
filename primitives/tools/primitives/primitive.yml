@@ -16,6 +16,10 @@ invariants:
     enforced_by:
       - test: cmd/primitives.TestCommands
       - test: cmd/primitives.TestAppliedRulesReachForAndStop
+  - id: lint-counts-twins-by-kind
+    rule: lint's clean line counts the twins left to merge apart from those kept apart, for prints a twin's kind and its parity tests with every site, and show lists each of the primitive's twins with its kind and parity tests.
+    enforced_by:
+      - test: cmd/primitives.TestTwinsKeptApartAreCountedAndShown
   - id: gen-check-is-silent-when-current
     rule: gen --check on a current tree exits 0 and prints nothing.
     enforced_by:
