@@ -189,7 +189,8 @@ few lines, and link the PR or the docs page for the rest.
 ### Fixed
 - **`cache.MemoryCache.Set` preserves live entries when expired entries can make room.**
   With `WithMaxEntries`, inserting a new key at capacity removes expired entries
-  before it evicts the least recently used live entry.
+  before it evicts the least recently used live entry
+  ([#959](https://github.com/DonaldMurillo/gofastr/pull/959)).
 
 - **Anchored popovers go with their trigger**
   ([#947](https://github.com/DonaldMurillo/gofastr/issues/947)). A popover
