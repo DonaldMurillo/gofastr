@@ -1,0 +1,46 @@
+primitive: tools.analyzers.wrapwriter
+summary: The wrapwriter analyzer, which reports a ResponseWriter wrapper that hides the connection from http.ResponseController, a wrapper that latches what was sent on some send paths only, and a response header changed after the next handler ran.
+code:
+  - internal/analyzers/wrapwriter/
+invariants:
+  - id: hidden-writer
+    rule: A named struct outside _test.go files that wraps a writer (a field of a ResponseWriter interface type, or a concrete writer that itself wraps one), implements http.ResponseWriter, declares Write or WriteHeader, is handed as the writer argument of a dispatch in its package, and has no Unwrap() http.ResponseWriter in its method set, is reported at its type name.
+    enforced_by:
+      - test: internal/analyzers/wrapwriter.TestWrapWriter
+  - id: hidden-writer-quiet
+    rule: A wrapper with Unwrap() http.ResponseWriter, a type that declares neither Write nor WriteHeader, a type holding no writer, and a wrapper never dispatched in its package are not reported.
+    enforced_by:
+      - test: internal/analyzers/wrapwriter.TestWrapWriter
+  - id: header-after-next
+    rule: A Set, Add or Del on w.Header(), an index assignment into it, or a conversion of it, after a dispatch (a ServeHTTP(http.ResponseWriter, *http.Request) call or a call through a handler-typed variable) whose statement dominates it, on the writer the handler got or the writer that writer passes through to, is reported; a closure deferred before the dispatch in the same block counts as after it.
+    enforced_by:
+      - test: internal/analyzers/wrapwriter.TestWrapWriter
+  - id: header-after-next-quiet
+    rule: Header reads, a header map passed as a call argument, a mutation on a different writer, a dispatch that does not dominate the mutation, a call to a declared function with the handler signature, and _test.go files are not reported.
+    enforced_by:
+      - test: internal/analyzers/wrapwriter.TestWrapWriter
+  - id: partial-latch
+    rule: On a dispatched wrapper whose Write or WriteHeader forwards in a top-level statement, a Flush, FlushError or ReadFrom that sets none of its latches, a pass-through Write on a type with no ReadFrom, and a bool latch set before the forwarded WriteHeader when a deferred recover reads it, are reported.
+    enforced_by:
+      - test: internal/analyzers/wrapwriter.TestWrapWriter
+  - id: partial-latch-quiet
+    rule: Hijack, a sender that sets a bool of its own receiver, a buffering wrapper whose forward sits under an if, a status recorded from a parameter, a teeing Write, and an early latch no deferred recover reads are not reported.
+    enforced_by:
+      - test: internal/analyzers/wrapwriter.TestWrapWriter
+decisions:
+  - id: unwrap-is-the-fix
+    date: 2026-10-27
+    status: accepted
+    decision: The fix is func (w *T) Unwrap() http.ResponseWriter { return w.ResponseWriter }, plus explicit Flush or Hijack where the wrapper must see them, as every other core/middleware wrapper carries.
+    rejected:
+      - option: let a buffering wrapper pass silently
+        why: Timeout, the idempotency recorder and the cache recorder each broke SSE, streaming or websocket routes behind them; the report makes the streaming decision explicit.
+    upholds: [hidden-writer]
+  - id: latch-after-forward
+    date: 2026-11-01
+    status: accepted
+    decision: A latch read by a deferred recover is set after the forwarded WriteHeader returns.
+    rejected:
+      - option: latch before forwarding
+        why: net/http panics on code 0 before anything is sent, and Recovery then treated the response as started and cut the connection instead of sending its 500.
+    upholds: [partial-latch]

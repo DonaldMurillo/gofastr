@@ -1,112 +1,10 @@
-// Package worldreadable catches files and directories written for state
-// or secrets with group/other permission bits: os.WriteFile /
-// os.Create / os.OpenFile(write flags) / os.Mkdir / os.MkdirAll whose
-// mode is a CONSTANT literal carrying group or other bits (0644, 0755,
-// 0666, 0777; os.Create is umask-default 0666), while this repo's own
-// discipline for that artifact class is owner-only (0600/0700 plus
-// fileperm.Restrict, pinned by battery/log, upload storage, the
-// session sqlite store and DEK, freeze's world.json, and the credstore).
-//
-// The bug class: 2026-09-03 adversarial pass round 4 (tests-only red
-// probes, fixes still open) — TestExportDataRedRestrictiveModes
-// (framework/export_data.go: a raw dump of every physical column,
-// password hashes included, landed 0644 inside a 0755 dir),
-// TestHarnessExportRedRestrictsZip (session export.go os.Create),
-// TestCostLedgerRedRestrictiveDir (retention.go MkdirAll 0o755),
-// TestIsolationRedRestrictiveState (isolation.go MkdirAll 0o755),
-// TestJournalRedRestrictsSecretFile (journal.go OpenFile 0o644 three
-// times: the journal embeds Auth.JWTSecret and Admin.SeedPassword
-// verbatim while freeze writes the same data 0600 + fileperm.Restrict).
-//
-// The default is FIRE: a constant group/world mode on a write whose
-// path does not prove itself public is the outlier posture here. The
-// postures below are the carve-outs, and every one is judged from the
-// write's own path expression (provenance and name), never by guessing
-// at content.
-//
-// The 2026-09-07 round added the INVERSE arm: os.WriteFile(path,
-// data, 0o600) with an owner-only constant mode. The mode argument of
-// WriteFile (and OpenFile) applies only when the file is CREATED, so
-// overwriting a pre-existing looser file leaves it group/world-
-// readable with the new secret content (the fileperm.WriteOwnerOnly /
-// writeSecretFile lesson: open O_CREATE|O_TRUNC 0o600, Chmod the
-// HANDLE to 0o600, then write — the mode travels with the write).
-// The inverse arm checks os.WriteFile and atomicfile.Rewrite, which
-// preserves existing permissions. Quiet, deliberately: a path minted
-// under a throwaway root in the same function (os.MkdirTemp / t.TempDir, or a
-// os.CreateTemp result's Name() — the file cannot pre-exist), a
-// package that writes through an owner-only helper instead
-// (WriteOwnerOnly / writeSecretFile / SeedOwnerOnly — no os.WriteFile
-// site exists to fire on), and _test.go files. A fileperm.Restrict
-// AFTER the write does NOT quiet it: the content is exposed in the
-// window between write and tighten, which is the finding.
-//
-// The 2026-10-28 round added the RESTRICT arm for OpenFile: an
-// owner-only os.OpenFile with O_CREATE and no O_EXCL, followed in the
-// same function by fileperm.Restrict on the same path and no handle
-// tighten. The author meant the file to be owner-only even when it
-// already existed and reached for Restrict, which does not change a
-// file's mode off Windows (battery/semantic's WAL, B60, against
-// semantic-search.md's owner-only promise). Quiet: a handle Chmod or
-// fileperm.RestrictOpenFile on that handle (the fix), an
-// os.Chmod of the same path, O_EXCL, and an OpenFile with no Restrict
-// at all (a lock file, a log: nothing claims owner-only for an existing
-// file there, and firing on every such open is noise).
-// Silent postures, deliberately:
-//   - mode expressions that are not constants (a variable, a
-//     parameter, a struct field like battery/log's FileMode or the
-//     codegen file.Mode branch): the caller owns the policy. A
-//     constant is anything the type checker folds — os.FileMode(0o644),
-//     a named const, fs.ModePerm, 0o600|0o044 — not only a bare
-//     literal (widened 2026-11-02: each of those spellings was silent);
-//   - a FILE whose constant mode carries execute bits (0755 scripts,
-//     shims, binaries): the group/other bits are the deployment
-//     posture of an executable, not a read leak;
-//   - paths under a throwaway root: a local bound to os.MkdirTemp /
-//     t.TempDir in the same function;
-//   - a write to a path this function read or opened BEFORE the
-//     write (os.ReadFile / os.Open on the same expression), or that a
-//     same-package caller read before passing it here (cmd/mutate's
-//     restore of pre-mutation source): the perm argument of these
-//     calls applies only at creation, so a write to a known-existing
-//     file leaves its mode alone — a read AFTER the write (a
-//     verifying read-back, 2026-11) is not that evidence;
-//   - PUBLIC artifacts, judged by the path argument's provenance and
-//     name, exactly one of:
-//     (a) the final name component visible in the path assembly — a
-//     literal Join/concat operand, a Sprintf format tail, or a
-//     package-const resolved to its value — ends in a generated-source
-//     or static-asset extension (.go .md .yml .yaml .sql .html .css
-//     .js .ts .tsx .svg .png .jpg .jpeg .ico .webmanifest .mod .sum
-//     .lock, and the committed VCS dotfiles .gitignore .gitkeep
-//     .gitattributes .gitmodules .editorconfig): generated docs,
-//     app specs, migrations, assets, scaffold files;
-//     (b) the path's provenance (the Join root, the whole expression,
-//     or a bare parameter resolved through same-package callers) names
-//     an output/build root: output, outdir, dist, dst, dest, build,
-//     static, assets, public, migration, sarif — the dist/ build
-//     output, the committed migrations/ dir, a CI-consumed SARIF
-//     report, codegen's OutputRoot, the static builder's OutDir/dst;
-//     (c) for DIRECTORIES (Mkdir/MkdirAll): every write reachable
-//     into that dir — same function, an os.CreateTemp minted into it
-//     (the atomic-write pattern, whose mode is set explicitly on the
-//     handle), or one same-package helper hop called with that dir —
-//     is itself public or owner-only (freeze's app spec dir holds
-//     gofastr.yml 0644 + world.json 0600; the migrations dir holds
-//     .sql files; kiln's skill dir holds SKILL.md). A dir with no
-//     reachable writer stays loud: it is created group-traversable and
-//     whatever lands in it decides the exposure (isolation.go, the
-//     cost ledger dir);
-//   - MkdirAll(filepath.Dir(x)) in service of a write whose MODE this
-//     function takes from its caller (the harness Write builtin): the
-//     directory serves a caller-owned policy;
-//   - writers named *Baseline*: the contracts baseline is a reviewed,
-//     committed record by its own documentation ("it lives in the
-//     repository... belongs in the diff");
-//   - unexported writers with no non-test caller in their package
-//     (cmd/gofastr's mkdirAll/writeFile test scaffolding): a helper
-//     that only tests reach carries no production policy;
-//   - _test.go files.
+// Package worldreadable reports a state or secret file or directory created
+// with a constant mode that carries group or other bits (os.Create counts
+// as 0o666), unless the path shows itself public by name or by an output
+// root. It also reports an owner-only os.WriteFile, whose mode applies only
+// when the file is created, and an owner-only os.OpenFile that relies on
+// fileperm.Restrict, which changes no mode off Windows. Pass 0o600 or
+// 0o700, or tighten the open handle before writing.
 package worldreadable
 
 import (
@@ -128,20 +26,14 @@ var Analyzer = &analysis.Analyzer{
 	Run:  run,
 }
 
-// site is one sink call: a file or directory creation whose mode (or
-// os.Create's implicit 0666) may carry group/other bits.
 type site struct {
 	call  *ast.CallExpr
 	path  ast.Expr
-	mode  ast.Expr // nil for os.Create
-	perm  uint64   // effective constant perm; os.Create reports 0o666
+	mode  ast.Expr
+	perm  uint64
 	isDir bool
 }
 
-// publicExts are the generated-source / static-asset extensions: files
-// whose destination is a commit or a build output, not app state. The
-// VCS dotfiles (.gitignore, .gitkeep, ...) are committed project
-// scaffolding.
 var publicExts = map[string]bool{
 	".go": true, ".md": true, ".yml": true, ".yaml": true, ".sql": true,
 	".html": true, ".css": true, ".js": true, ".ts": true, ".tsx": true,
@@ -151,17 +43,11 @@ var publicExts = map[string]bool{
 	".gitmodules": true, ".editorconfig": true,
 }
 
-// outMarkers name the output/build-root family on identifiers in a
-// path's provenance (codegen OutputRoot, static OutDir, copy dst, the
-// committed migrations/ dir, a CI-consumed SARIF report path).
 var outMarkers = []string{
 	"output", "outdir", "dist", "dst", "dest", "build", "static",
 	"assets", "public", "migration", "sarif",
 }
 
-// pkgCtx is the package-level context: package-level funcs, the
-// literal values of package constants (name evidence), and the callee
-// names that non-test code actually calls (test-scaffolding posture).
 type pkgCtx struct {
 	funcs       map[string]*ast.FuncDecl
 	constValues map[string]string
@@ -237,12 +123,9 @@ func checkFunc(pass *analysis.Pass, fn *ast.FuncDecl, ctx *pkgCtx) {
 
 	for _, s := range sites {
 		if s.perm&0o077 == 0 {
-			continue // owner-only or narrower: the discipline itself
+			continue
 		}
 		if !s.isDir && s.perm&0o111 != 0 {
-			// A FILE whose constant mode carries execute bits is an
-			// executable (scripts, shims, binaries): the group/other
-			// bits are the deployment posture, not a read leak.
 			continue
 		}
 		if silent(pass, s, fn, bound, readPaths, ctx, sites, 0) {
@@ -261,10 +144,6 @@ func checkFunc(pass *analysis.Pass, fn *ast.FuncDecl, ctx *pkgCtx) {
 			kind, mode, types.ExprString(s.path))
 	}
 
-	// ADDITIVE arm (2026-09-07): os.WriteFile with an owner-only
-	// constant mode tightens only at CREATE. A pre-existing looser
-	// file keeps its mode; the new content lands group/world-readable.
-	// The write is the leak window even when a Restrict follows.
 	for _, s := range sites {
 		if s.isDir || s.mode == nil || s.perm&0o077 != 0 {
 			continue
@@ -274,18 +153,13 @@ func checkFunc(pass *analysis.Pass, fn *ast.FuncDecl, ctx *pkgCtx) {
 			continue
 		}
 		if underTempRoot(pass, s.path, bound) || createTempMinted(pass, s.path, bound) {
-			continue // the file cannot pre-exist: the mode applies
+			continue
 		}
 		pass.Reportf(s.call.Pos(),
 			"%s mode 0o%03o applies only at create: a pre-existing group/world-readable file keeps its mode and the new content lands readable by every local co-user; open O_CREATE|O_TRUNC 0o600, Chmod the handle before writing (fileperm.WriteOwnerOnly / fileperm.ReplaceOwnerOnly)",
 			callName(callee), s.perm)
 	}
 
-	// RESTRICT arm (2026-10-28, B60): os.OpenFile(path, O_CREATE...,
-	// 0o600) followed by fileperm.Restrict(path, ...) and no handle
-	// tighten. The author wanted the file owner-only even when it
-	// already existed, and Restrict is a no-op off Windows, so a
-	// pre-existing looser file stays readable (battery/semantic's WAL).
 	for _, s := range sites {
 		if s.isDir || s.mode == nil || s.perm&0o077 != 0 {
 			continue
@@ -306,14 +180,10 @@ func checkFunc(pass *analysis.Pass, fn *ast.FuncDecl, ctx *pkgCtx) {
 	}
 }
 
-// restrictsPath reports whether body calls fileperm.Restrict on the
-// same resolved path expression.
 func restrictsPath(pass *analysis.Pass, body *ast.BlockStmt, path ast.Expr, bound map[types.Object]ast.Expr) bool {
 	return callsOnPath(pass, body, path, bound, func(q string) bool { return strings.HasSuffix(q, "fileperm.Restrict") })
 }
 
-// chmodsPath reports whether body calls os.Chmod on the same resolved
-// path expression, which fixes the mode of a file that already existed.
 func chmodsPath(pass *analysis.Pass, body *ast.BlockStmt, path ast.Expr, bound map[types.Object]ast.Expr) bool {
 	return callsOnPath(pass, body, path, bound, func(q string) bool { return q == "os.Chmod" })
 }
@@ -335,7 +205,6 @@ func callsOnPath(pass *analysis.Pass, body *ast.BlockStmt, path ast.Expr, bound 
 	return found
 }
 
-// tightensHandle matches a chmod or RestrictOpenFile to this open's handle.
 func tightensHandle(pass *analysis.Pass, body *ast.BlockStmt, open *ast.CallExpr) bool {
 	bound := map[types.Object]*ast.CallExpr{}
 	source := func(e ast.Expr) *ast.CallExpr {
@@ -412,11 +281,6 @@ func tightensHandle(pass *analysis.Pass, body *ast.BlockStmt, open *ast.CallExpr
 	return found
 }
 
-// createTempMinted reports whether the write's path is the Name() of
-// a file this function minted with os.CreateTemp: fresh by
-// construction, so the create-time mode is the only mode the file
-// ever has. The path expression is the CALL f.Name(), its receiver
-// resolving to the mint.
 func createTempMinted(pass *analysis.Pass, path ast.Expr, bound map[types.Object]ast.Expr) bool {
 	call, ok := pathflow.Resolve(pass, path, bound, 0).(*ast.CallExpr)
 	if !ok {
@@ -430,55 +294,35 @@ func createTempMinted(pass *analysis.Pass, path ast.Expr, bound map[types.Object
 	return ok && pathflow.QualifiedFunc(pass, mint.Fun) == "os.CreateTemp"
 }
 
-// silent reports whether site s is one of the deliberate postures.
-// depth guards the directory-content recursion (one level only).
 func silent(pass *analysis.Pass, s site, fn *ast.FuncDecl, bound map[types.Object]ast.Expr, readPaths map[string]token.Pos, ctx *pkgCtx, all []site, depth int) bool {
-	// Test scaffolding: an unexported writer no non-test code calls.
 	if fn.Recv == nil && !ast.IsExported(fn.Name.Name) && !ctx.calledNames[fn.Name.Name] {
 		return true
 	}
-	// The committed-record writer (contracts baseline).
 	if strings.Contains(strings.ToLower(fn.Name.Name), "baseline") {
 		return true
 	}
-	// Throwaway roots.
 	if underTempRoot(pass, s.path, bound) {
 		return true
 	}
-	// Mode applies only at creation: a path this function read or
-	// opened BEFORE the write exists, so the write cannot loosen
-	// anything — a read after it (a verifying read-back, 2026-11
-	// AZ16-02) proves nothing about create time. The same holds one
-	// hop up: a helper rewriting bytes its caller read from that path
-	// before the call (cmd/mutate's restore).
 	if readBefore(readPaths, exprString(pathflow.Resolve(pass, s.path, bound, 0)), s.call.Pos()) ||
 		callerReadsPath(pass, s, fn, bound, ctx) {
 		return true
 	}
-	// Public by name: generated-source / static-asset extension.
 	if publicNameEvidence(pass, s.path, bound, ctx) {
 		return true
 	}
-	// Public by provenance: an output/build-root name.
 	if outputRooted(pass, s.path, bound, fn, ctx, 0) {
 		return true
 	}
-	// The parent of a write whose MODE the caller owns (the harness
-	// Write builtin): the directory serves a caller-owned policy.
 	if s.isDir && dirOfCallerOwnedWrite(pass, s, fn, bound) {
 		return true
 	}
-	// Directories: public when every reachable write into them is
-	// itself public or owner-only.
 	if s.isDir && depth == 0 && dirHoldsOnlyPublic(pass, s, fn, bound, readPaths, ctx, all) {
 		return true
 	}
 	return false
 }
 
-// collectSites gathers the write sinks in body with their constant
-// modes. Non-constant modes are dropped here: the caller owns the
-// policy.
 func collectSites(pass *analysis.Pass, body *ast.BlockStmt) []site {
 	var out []site
 	ast.Inspect(body, func(n ast.Node) bool {
@@ -488,7 +332,7 @@ func collectSites(pass *analysis.Pass, body *ast.BlockStmt) []site {
 		}
 		q := pathflow.QualifiedFunc(pass, call.Fun)
 		if isRewrite(q) {
-			q = "os.WriteFile" // the same signature and mode-at-create semantics
+			q = "os.WriteFile"
 		}
 		switch q {
 		case "os.WriteFile":
@@ -513,13 +357,8 @@ func collectSites(pass *analysis.Pass, body *ast.BlockStmt) []site {
 	return out
 }
 
-// isRewrite reports internal/atomicfile.Rewrite, os.WriteFile with the
-// write made atomic: perm applies when it creates the file and an
-// existing file keeps its mode, so both arms read it as os.WriteFile.
 func isRewrite(q string) bool { return strings.HasSuffix(q, "atomicfile.Rewrite") }
 
-// callName is the callee as a reader spells it: the package name, not
-// its import path.
 func callName(q string) string {
 	if i := strings.LastIndex(q, "/"); i >= 0 {
 		return q[i+1:]
@@ -527,11 +366,6 @@ func callName(q string) string {
 	return q
 }
 
-// readFirstPaths collects the resolved path expressions the same
-// function reads or opens, with the position of the first read of
-// each: the exemption holds only for a read that comes BEFORE the
-// write (2026-11, AZ16-02 — a verifying read-back after a 0644 write
-// proved nothing about the file's existence at create time).
 func readFirstPaths(pass *analysis.Pass, body *ast.BlockStmt, bound map[types.Object]ast.Expr) map[string]token.Pos {
 	reads := map[string]token.Pos{}
 	ast.Inspect(body, func(n ast.Node) bool {
@@ -553,21 +387,17 @@ func readFirstPaths(pass *analysis.Pass, body *ast.BlockStmt, bound map[types.Ob
 	return reads
 }
 
-// underTempRoot reports whether the path (or the root it is built
-// under) is a local bound to os.MkdirTemp / t.TempDir: throwaway by
-// construction.
 func underTempRoot(pass *analysis.Pass, path ast.Expr, bound map[types.Object]ast.Expr) bool {
 	r := pathflow.Resolve(pass, path, bound, 0)
 	if call, ok := r.(*ast.CallExpr); ok && isTempMint(pass, call) {
 		return true
 	}
-	// The Join/concat root: filepath.Join(tmp, x), tmp + "/" + x.
 	root := assemblyRoot(r)
 	if root == nil {
 		return false
 	}
 	if call, ok := root.(*ast.CallExpr); ok && isTempMint(pass, call) {
-		return true // t.TempDir() inline in the Join
+		return true
 	}
 	if id, ok := root.(*ast.Ident); ok {
 		if b, ok := bound[pass.TypesInfo.ObjectOf(id)]; ok {
@@ -579,21 +409,17 @@ func underTempRoot(pass *analysis.Pass, path ast.Expr, bound map[types.Object]as
 	return false
 }
 
-// isTempMint matches the throwaway-mint calls (os.TempDir itself is
-// NOT one: it is the shared root, not a private one).
 func isTempMint(pass *analysis.Pass, call *ast.CallExpr) bool {
 	q := pathflow.QualifiedFunc(pass, call.Fun)
 	if q == "os.MkdirTemp" || q == "os.CreateTemp" {
 		return true
 	}
 	if sel, ok := call.Fun.(*ast.SelectorExpr); ok && sel.Sel.Name == "TempDir" {
-		return true // t.TempDir()
+		return true
 	}
 	return false
 }
 
-// assemblyRoot returns the root operand of a built path: the first
-// Join argument or the leftmost operand of a flat ADD chain.
 func assemblyRoot(e ast.Expr) ast.Expr {
 	switch x := e.(type) {
 	case *ast.CallExpr:
@@ -611,10 +437,6 @@ func assemblyRoot(e ast.Expr) ast.Expr {
 	return nil
 }
 
-// publicNameEvidence reports whether the path's final name component
-// (through the local's whole binding history: a flag-parsed default
-// may carry the evidence the last reassignment hides) ends in a public
-// extension.
 func publicNameEvidence(pass *analysis.Pass, path ast.Expr, bound map[types.Object]ast.Expr, ctx *pkgCtx) bool {
 	candidates := []ast.Expr{pathflow.Resolve(pass, path, bound, 0)}
 	if id, ok := path.(*ast.Ident); ok {
@@ -632,10 +454,6 @@ func publicNameEvidence(pass *analysis.Pass, path ast.Expr, bound map[types.Obje
 	return false
 }
 
-// finalNameEvidence extracts the visible final-name evidence of a path
-// expression: a literal Join/concat operand, a Sprintf format tail, or
-// a package-const resolved to its literal value. Missing evidence
-// returns ok=false.
 func finalNameEvidence(pass *analysis.Pass, path ast.Expr, bound map[types.Object]ast.Expr, ctx *pkgCtx) (string, bool) {
 	r := pathflow.Resolve(pass, path, bound, 0)
 	var last ast.Expr
@@ -660,9 +478,6 @@ func finalNameEvidence(pass *analysis.Pass, path ast.Expr, bound map[types.Objec
 	return nameFromExpr(pass, pathflow.Resolve(pass, last, bound, 0), bound, ctx), true
 }
 
-// nameFromExpr reduces one component to its name evidence: the literal
-// itself, a const's value, a Sprintf format, or the rightmost operand
-// of a concat chain.
 func nameFromExpr(pass *analysis.Pass, e ast.Expr, bound map[types.Object]ast.Expr, ctx *pkgCtx) string {
 	switch x := e.(type) {
 	case *ast.BasicLit:
@@ -692,8 +507,6 @@ func nameFromExpr(pass *analysis.Pass, e ast.Expr, bound map[types.Object]ast.Ex
 	return ""
 }
 
-// publicExt reports whether the name evidence ends in a
-// generated-source or static-asset extension.
 func publicExt(name string) bool {
 	if name == "" {
 		return false
@@ -705,9 +518,6 @@ func publicExt(name string) bool {
 	return publicExts[strings.ToLower(name[dot:])]
 }
 
-// outputRooted reports whether the path's provenance names an
-// output/build root: directly, through local bindings, or through a
-// bare parameter resolved via same-package callers.
 func outputRooted(pass *analysis.Pass, path ast.Expr, bound map[types.Object]ast.Expr, fn *ast.FuncDecl, ctx *pkgCtx, depth int) bool {
 	if depth > 2 {
 		return false
@@ -722,8 +532,6 @@ func outputRooted(pass *analysis.Pass, path ast.Expr, bound map[types.Object]ast
 			return true
 		}
 	}
-	// A bare parameter: hop to same-package callers and judge the
-	// arguments they pass at that position.
 	for _, c := range cands {
 		id, ok := c.(*ast.Ident)
 		if !ok {
@@ -745,8 +553,6 @@ func outputRooted(pass *analysis.Pass, path ast.Expr, bound map[types.Object]ast
 	return false
 }
 
-// callerArgNamesOutputRoot reports whether any same-package caller of
-// fn passes an output-rooted expression at parameter index idx.
 func callerArgNamesOutputRoot(pass *analysis.Pass, fn *ast.FuncDecl, idx int, ctx *pkgCtx) bool {
 	for _, caller := range ctx.funcs {
 		if caller == fn || caller.Body == nil || !callsName(caller.Body, fn.Name.Name) {
@@ -773,9 +579,6 @@ func callerArgNamesOutputRoot(pass *analysis.Pass, fn *ast.FuncDecl, idx int, ct
 	return false
 }
 
-// exprNamesOutputRoot reports whether e's assembly (or any name or
-// path-literal component in it, through local bindings) carries an
-// output/build-root marker.
 func exprNamesOutputRoot(pass *analysis.Pass, e ast.Expr, bound map[types.Object]ast.Expr) bool {
 	found := false
 	var walk func(ast.Expr, int)
@@ -833,10 +636,6 @@ func exprNamesOutputRoot(pass *analysis.Pass, e ast.Expr, bound map[types.Object
 	return found
 }
 
-// namesOutputRoot matches the output/build-root family on the
-// lowercased identifier (camelCase compounds included: OutDir →
-// "outdir", OutputRoot → "outputroot", MigrationsDir →
-// "migrationsdir").
 func namesOutputRoot(name string) bool {
 	l := strings.ToLower(name)
 	for _, m := range outMarkers {
@@ -847,10 +646,6 @@ func namesOutputRoot(name string) bool {
 	return false
 }
 
-// callerReadsPath reports whether a same-package caller of fn read or
-// opened the expression it passes as this write's path: the helper
-// rewrites bytes that already exist on disk (cmd/mutate's restore of
-// pre-mutation source).
 func callerReadsPath(pass *analysis.Pass, s site, fn *ast.FuncDecl, bound map[types.Object]ast.Expr, ctx *pkgCtx) bool {
 	id, ok := pathflow.Resolve(pass, s.path, bound, 0).(*ast.Ident)
 	if !ok {
@@ -876,10 +671,6 @@ func callerReadsPath(pass *analysis.Pass, s site, fn *ast.FuncDecl, bound map[ty
 	return false
 }
 
-// callerReadsArg reports whether caller reads (os.ReadFile / os.Open)
-// the expression it passes at index idx to callee name — BEFORE the
-// call that hands it over (2026-11: a read after the helper wrote is
-// a read-back, not evidence the file existed at create time).
 func callerReadsArg(pass *analysis.Pass, caller *ast.FuncDecl, idx int, name string, callerBound map[types.Object]ast.Expr) bool {
 	found := false
 	ast.Inspect(caller.Body, func(n ast.Node) bool {
@@ -905,9 +696,6 @@ func callerReadsArg(pass *analysis.Pass, caller *ast.FuncDecl, idx int, name str
 	return found
 }
 
-// readFeedsArgAfter reports whether the read target expression is
-// passed at index idx in a call to name inside caller at a position
-// after the read.
 func readFeedsArgAfter(pass *analysis.Pass, caller *ast.FuncDecl, idx int, name, target string, readPos token.Pos, callerBound map[types.Object]ast.Expr) bool {
 	found := false
 	ast.Inspect(caller.Body, func(n ast.Node) bool {
@@ -928,10 +716,6 @@ func readFeedsArgAfter(pass *analysis.Pass, caller *ast.FuncDecl, idx int, name,
 	return found
 }
 
-// dirOfCallerOwnedWrite reports whether a MkdirAll(filepath.Dir(x)) is
-// the parent-creation of a write whose MODE this function takes from
-// its caller (the harness Write builtin): the directory serves a
-// caller-owned policy.
 func dirOfCallerOwnedWrite(pass *analysis.Pass, s site, fn *ast.FuncDecl, bound map[types.Object]ast.Expr) bool {
 	dRes := pathflow.Resolve(pass, s.path, bound, 0)
 	call, ok := dRes.(*ast.CallExpr)
@@ -968,12 +752,6 @@ func dirOfCallerOwnedWrite(pass *analysis.Pass, s site, fn *ast.FuncDecl, bound 
 	return found
 }
 
-// dirHoldsOnlyPublic reports whether every write reachable into dir
-// site d — same-function writes under the same root, an os.CreateTemp
-// minted into it (the atomic-write pattern: the mode is set explicitly
-// on the handle), or writes in a same-package helper called with that
-// dir — is itself public or owner-only. A dir with no reachable
-// writer stays loud.
 func dirHoldsOnlyPublic(pass *analysis.Pass, d site, fn *ast.FuncDecl, bound map[types.Object]ast.Expr, readPaths map[string]token.Pos, ctx *pkgCtx, all []site) bool {
 	dRes := pathflow.Resolve(pass, d.path, bound, 0)
 	dExpr := exprString(dRes)
@@ -998,8 +776,6 @@ func dirHoldsOnlyPublic(pass *analysis.Pass, d site, fn *ast.FuncDecl, bound map
 			return false
 		}
 	}
-	// The atomic-write pattern: files minted into this dir by
-	// os.CreateTemp carry the write's own explicit handle-chmod policy.
 	ast.Inspect(fn.Body, func(n ast.Node) bool {
 		call, ok := n.(*ast.CallExpr)
 		if !ok || pathflow.QualifiedFunc(pass, call.Fun) != "os.CreateTemp" {
@@ -1012,8 +788,6 @@ func dirHoldsOnlyPublic(pass *analysis.Pass, d site, fn *ast.FuncDecl, bound map
 		}
 		return true
 	})
-	// One helper hop: a package function called with this dir whose
-	// writes under that parameter are all neutral.
 	for _, h := range ctx.funcs {
 		if h == fn || h.Body == nil {
 			continue
@@ -1038,8 +812,6 @@ func dirHoldsOnlyPublic(pass *analysis.Pass, d site, fn *ast.FuncDecl, bound map
 	return linked > 0
 }
 
-// resolveRoot returns the assembly root of a resolved path expression,
-// itself resolved through locals (target := Join(dir, "agents")).
 func resolveRoot(pass *analysis.Pass, resolved ast.Expr, bound map[types.Object]ast.Expr) ast.Expr {
 	root := assemblyRoot(resolved)
 	if root == nil {
@@ -1048,16 +820,13 @@ func resolveRoot(pass *analysis.Pass, resolved ast.Expr, bound map[types.Object]
 	return pathflow.Resolve(pass, root, bound, 0)
 }
 
-// dirContentNeutral reports whether a write into a directory is public
-// or owner-only (anything but a loud group-bits state write).
 func dirContentNeutral(pass *analysis.Pass, w site, fn *ast.FuncDecl, bound map[types.Object]ast.Expr, readPaths map[string]token.Pos, ctx *pkgCtx) bool {
 	if w.perm&0o077 == 0 {
-		return true // owner-only: the discipline itself
+		return true
 	}
 	return silent(pass, w, fn, bound, readPaths, ctx, nil, 1)
 }
 
-// readPathsFor recomputes the read-first set for a helper body.
 func readPathsFor(pass *analysis.Pass, fn *ast.FuncDecl, bound map[types.Object]ast.Expr) map[string]token.Pos {
 	if fn.Body == nil {
 		return map[string]token.Pos{}
@@ -1065,14 +834,11 @@ func readPathsFor(pass *analysis.Pass, fn *ast.FuncDecl, bound map[types.Object]
 	return readFirstPaths(pass, fn.Body, bound)
 }
 
-// readBefore reports whether path was read before pos.
 func readBefore(readPaths map[string]token.Pos, path string, pos token.Pos) bool {
 	p, ok := readPaths[path]
 	return ok && p < pos
 }
 
-// helperConsumesDir reports the parameter name of helper h that the
-// function under check passes this dir expression to, or "".
 func helperConsumesDir(pass *analysis.Pass, body *ast.BlockStmt, h *ast.FuncDecl, dExpr string, bound map[types.Object]ast.Expr) string {
 	found := ""
 	ast.Inspect(body, func(n ast.Node) bool {
@@ -1097,9 +863,6 @@ func helperConsumesDir(pass *analysis.Pass, body *ast.BlockStmt, h *ast.FuncDecl
 	return found
 }
 
-// isDirOf reports whether fileExpr's parent is dirExpr: the
-// filepath.Dir(x) ≡ d linkage (journal's MkdirAll over Dir(path) with
-// the journal file written at path).
 func isDirOf(pass *analysis.Pass, fileExpr, dirExpr ast.Expr, bound map[types.Object]ast.Expr) bool {
 	call, ok := dirExpr.(*ast.CallExpr)
 	if !ok || pathflow.QualifiedFunc(pass, call.Fun) != "path/filepath.Dir" {
@@ -1111,12 +874,6 @@ func isDirOf(pass *analysis.Pass, fileExpr, dirExpr ast.Expr, bound map[types.Ob
 	return exprString(pathflow.Resolve(pass, call.Args[0], bound, 0)) == exprString(fileExpr)
 }
 
-// constPerm evaluates e as a constant permission: any expression the
-// type checker folds to a constant — a literal, os.FileMode(0o644), a
-// named constant, fs.ModePerm, 0o600|0o044. Until the 2026-11-02 guard
-// bash only a bare integer literal counted, so the same 0644 spelled
-// through a conversion or a const sailed past as "caller-owned policy".
-// The permission bits are what is read; type bits (fs.ModeDir) are not.
 func constPerm(pass *analysis.Pass, e ast.Expr) (ast.Expr, uint64, bool) {
 	if e == nil {
 		return nil, 0, false
@@ -1132,9 +889,6 @@ func constPerm(pass *analysis.Pass, e ast.Expr) (ast.Expr, uint64, bool) {
 	return e, v & 0o777, true
 }
 
-// sprintfTail returns everything after the last format verb of a
-// Sprintf format string: the literal name evidence ("%04d_%s.sql" →
-// ".sql").
 func sprintfTail(format string) string {
 	i := strings.LastIndexByte(format, '%')
 	if i < 0 {
@@ -1146,15 +900,11 @@ func sprintfTail(format string) string {
 		j++
 	}
 	if j < len(rest) {
-		j++ // the verb character
+		j++
 	}
 	return rest[j:]
 }
 
-// bindings maps each local defined by an assignment to the expression
-// it was last bound to. Multi-value assignments map each left side to
-// the single call on the right, and range-loop value variables map to
-// the range expression (the scaffold dir list carries the path names).
 func bindings(pass *analysis.Pass, body *ast.BlockStmt) map[types.Object]ast.Expr {
 	bound := map[types.Object]ast.Expr{}
 	ast.Inspect(body, func(n ast.Node) bool {
@@ -1182,7 +932,6 @@ func bindings(pass *analysis.Pass, body *ast.BlockStmt) map[types.Object]ast.Exp
 	return bound
 }
 
-// isParamOf reports whether v is one of fn's parameters.
 func isParamOf(pass *analysis.Pass, fn *ast.FuncDecl, v *types.Var) bool {
 	if fn.Type.Params == nil {
 		return false
@@ -1197,7 +946,6 @@ func isParamOf(pass *analysis.Pass, fn *ast.FuncDecl, v *types.Var) bool {
 	return false
 }
 
-// bindingHistory returns every expression the object was bound to
 func bindingHistory(pass *analysis.Pass, obj types.Object, _ token.Pos) []ast.Expr {
 	var out []ast.Expr
 	for _, f := range pass.Files {
@@ -1224,7 +972,6 @@ func bindingHistory(pass *analysis.Pass, obj types.Object, _ token.Pos) []ast.Ex
 	return out
 }
 
-// paramAt returns helper's parameter name at positional index i.
 func paramAt(fn *ast.FuncDecl, i int) string {
 	if fn.Type.Params == nil {
 		return ""
@@ -1245,7 +992,6 @@ func paramAt(fn *ast.FuncDecl, i int) string {
 	return ""
 }
 
-// callsName reports whether body calls a function of that base name.
 func callsName(body *ast.BlockStmt, name string) bool {
 	found := false
 	ast.Inspect(body, func(n ast.Node) bool {
@@ -1261,7 +1007,6 @@ func callsName(body *ast.BlockStmt, name string) bool {
 	return found
 }
 
-// exprString is a nil-safe types.ExprString.
 func exprString(e ast.Expr) string {
 	if e == nil {
 		return ""

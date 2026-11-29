@@ -64,7 +64,7 @@ func (w *warehouse) drop(ref string) error {
 	if err != nil {
 		return err
 	}
-	return os.Remove(filepath.Join(w.shelfRoot, safe)) // want `read under a root with lexical containment only`
+	return os.Remove(filepath.Join(w.shelfRoot, safe)) // rootwrite reports the unlink; rootread stays quiet
 }
 
 // slurp is the ReadFile shape with a flat concatenation.
@@ -131,7 +131,7 @@ func dropFile(target string) error {
 }
 
 func (w *warehouse) dropViaHelper(ref string) error {
-	return dropFile(filepath.Join(w.shelfRoot, ref)) // want `read under a root with lexical containment only`
+	return dropFile(filepath.Join(w.shelfRoot, ref)) // rootwrite's sink, quiet here
 }
 
 // fetchPageResolved reads the resolved path with no containment check
