@@ -164,6 +164,9 @@ func (c *pkgCtx) collectFuncReturns(fd *ast.FuncDecl) {
 		!c.isClientType(fd.Type.Results.List[0].Type) || fd.Body == nil {
 		return
 	}
+	if c.fnBindings[fd] == nil {
+		c.fnBindings[fd] = lastBindings(c.pass, fd.Body)
+	}
 	checked := map[string]bool{}
 	ast.Inspect(fd.Body, func(n ast.Node) bool {
 		if a, ok := n.(*ast.AssignStmt); ok {

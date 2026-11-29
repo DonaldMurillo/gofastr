@@ -70,3 +70,18 @@ func nilPolicy() {
 	c.Do(req)
 }
 
+
+// nilFactory: a client-returning function that sets a nil policy guards
+// nothing.
+func nilFactory() *http.Client {
+	c := &http.Client{} // want `no CheckRedirect on a credential-bearing fetch`
+	c.CheckRedirect = nil
+	return c
+}
+
+func useNilFactory() {
+	form := url.Values{}
+	form.Set("code", "c")
+	req, _ := http.NewRequest(http.MethodPost, "https://idp.example/x", strings.NewReader(form.Encode()))
+	nilFactory().Do(req)
+}
