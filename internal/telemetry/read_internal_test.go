@@ -226,4 +226,3 @@ func TestWriterRefusesAPlantedSymlink(t *testing.T) {
 		t.Fatalf("the file outside the directory holds %q", b)
 	}
 }
-
