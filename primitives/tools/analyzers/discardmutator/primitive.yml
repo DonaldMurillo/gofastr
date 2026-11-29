@@ -1,0 +1,46 @@
+primitive: tools.analyzers.discardmutator
+summary: The vet analyzer that reports a discarded security-state mutation (a store Delete, Revoke, Mark*, Burn, Purge, Invalidate, Expire or Reset) followed by a success response, so a failed mutation is acknowledged as done.
+code:
+  - internal/analyzers/discardmutator/
+invariants:
+  - id: fires-on-a-discard-before-success
+    rule: A call to Delete, Revoke, Burn, Purge, Invalidate, Expire, Reset or a Mark-prefixed method on a receiver whose text matches store, session, token, verifier, manager, registry or cache, with every result assigned to _ or dropped as a statement, is reported once when a later call in the same function writes a ResponseWriter (WriteHeader with a constant 200 to 399, Write, or http.Redirect with one).
+    enforced_by:
+      - test: internal/analyzers/discardmutator.TestDiscardmutator
+  - id: non-state-receivers-are-quiet
+    rule: A mutator-named method on a receiver whose text does not say state is not reported.
+    enforced_by:
+      - test: internal/analyzers/discardmutator.TestDiscardmutator
+  - id: void-and-kept-results-are-quiet
+    rule: A bare call to a mutator with no results, and an assignment that keeps any result, are not reported.
+    enforced_by:
+      - test: internal/analyzers/discardmutator.TestDiscardmutator
+  - id: error-writes-are-quiet
+    rule: A discard followed only by a return, an error write, a 4xx or 5xx or non-constant status, or a write before it is not reported.
+    enforced_by:
+      - test: internal/analyzers/discardmutator.TestDiscardmutator
+  - id: only-a-response-writer
+    rule: A write counts only when its receiver implements net/http.ResponseWriter, whatever the variable is named.
+    enforced_by:
+      - test: internal/analyzers/discardmutator.TestDiscardmutator
+  - id: closures-are-their-own-scope
+    rule: A write inside a nested function literal does not count for the enclosing function.
+    enforced_by:
+      - test: internal/analyzers/discardmutator.TestDiscardmutator
+decisions:
+  - id: typed-not-pattern
+    date: 2026-11-29
+    status: accepted
+    decision: The rule is a type-aware vet analyzer, not a source pattern.
+    rejected:
+      - option: A pattern lint on names.
+        why: A parameter named w can be a bytes.Buffer and a real ResponseWriter can be named rw, and only the signature says whether a bare call discards a result.
+    upholds: [only-a-response-writer, void-and-kept-results-are-quiet]
+  - id: order-is-over-approximated
+    date: 2026-11-29
+    status: accepted
+    decision: Any success write after the discard in the same body counts, branches and loops included.
+    rejected:
+      - option: Follow control flow to the write.
+        why: The rule is intra-procedural and lexical; a write the discard never reaches is rare enough to mark.
+    upholds: [fires-on-a-discard-before-success]
