@@ -41,7 +41,7 @@ func TestCSSSelectorSilent(t *testing.T) {
 .cui-pos-center > .cui-slot-bare { color: red; }
 .cui-pos-center .cui-slot { color: red; }
 .x::before { content: ".cui-pos-center>.cui-slot"; }
-.y { color: red; }
+.y { color: red; --sel: .cui-pos-center > .cui-slot; }
 `
 	n := selectorNote(".cui-pos-center > .cui-slot")
 	res := mustRun(t, cssWorkspace(t, map[string]string{"static/app.style.css": css}), n)

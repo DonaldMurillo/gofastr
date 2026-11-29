@@ -2,6 +2,7 @@ package scan
 
 import (
 	"maps"
+	"runtime"
 	"testing"
 
 	"github.com/DonaldMurillo/gofastr/internal/upgrade"
@@ -356,6 +357,28 @@ func main() {}
 // configuration load re-type-check qctx and context; that load's
 // qctx.Store names a different context.Context, so no type from the
 // main load implements it.
+// An implementation only a configuration load compiles is judged in that load.
+func TestUsesInterfaceImplInConfigurationLoad(t *testing.T) {
+	kit := maps.Clone(defaultKit)
+	kit["qctx/qctx.go"] = "package qctx\n\nimport \"context\"\n\ntype Store interface{ Finish(ctx context.Context) error }\n"
+	store := "package store\n\ntype S struct{}\n"
+	impl := "package store\n\nimport \"context\"\n\nfunc (S) Finish(ctx context.Context) error { return nil }\n"
+	wire := "package main\n\nimport (\n\t_ \"example.com/app/store\"\n\t\"example.com/kit/qctx\"\n)\n\nvar _ qctx.Store\n\nfunc main() {}\n"
+	sym := upgrade.Symbol{Pkg: "example.com/kit/qctx", Name: "Store", Member: "Finish"}
+	n := &upgrade.Note{Find: upgrade.Find{Uses: []upgrade.Symbol{sym}}}
+	other := "windows"
+	if runtime.GOOS == "windows" {
+		other = "linux"
+	}
+	file := "store/store_" + other + ".go"
+	res := mustRun(t, newWorkspace(t, kit, map[string]string{
+		"main.go":        wire,
+		"store/store.go": store,
+		file:             impl,
+	}), n)
+	wantHits(t, res, n, hitAt(impl, "Finish(ctx", file, sym.String()))
+}
+
 func TestUsesInterfaceImplAcrossLoads(t *testing.T) {
 	kit := maps.Clone(defaultKit)
 	kit["qctx/qctx.go"] = "package qctx\n\nimport \"context\"\n\ntype Store interface{ Finish(ctx context.Context) error }\n"
