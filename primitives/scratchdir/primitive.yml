@@ -1,5 +1,5 @@
 primitive: scratchdir
-summary: Where the app spec gate tests generate and compile their scratch packages inside the repo module, and the check that keeps them invisible to go list ./... and go build ./..., in internal/scratchdir.
+summary: Where the app spec gate tests generate and compile their scratch packages inside the repo module, and the check that keeps them out of a go list or go build of every package, in internal/scratchdir.
 code:
   - internal/scratchdir/
 invariants:
