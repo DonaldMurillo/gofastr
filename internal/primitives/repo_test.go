@@ -336,6 +336,28 @@ var ownedPackages = []string{
 	// cmd/gofastr, owned by contracts and cliplugin.
 	"cmd/gofastr/internal/verifycmd",
 	"cmd/gofastr/internal/plugincmd",
+	// internal/analyzers, growmap to optzero.
+	"internal/analyzers/growmap",
+	"internal/analyzers/guardbypass",
+	"internal/analyzers/hookedread",
+	"internal/analyzers/hygiene",
+	"internal/analyzers/intwrap",
+	"internal/analyzers/iounderlock",
+	"internal/analyzers/keytrim",
+	"internal/analyzers/laxcoerce",
+	"internal/analyzers/laxenvelope",
+	"internal/analyzers/layoutfunc",
+	"internal/analyzers/listheader",
+	"internal/analyzers/mapwriter",
+	"internal/analyzers/multipartparse",
+	"internal/analyzers/names",
+	"internal/analyzers/negdur",
+	"internal/analyzers/nilmapwrite",
+	"internal/analyzers/nonfinite",
+	"internal/analyzers/nostore",
+	"internal/analyzers/nowaitdelay",
+	"internal/analyzers/nullarray",
+	"internal/analyzers/optzero",
 }
 
 //gofastr:test-reads primitives/ *.go
