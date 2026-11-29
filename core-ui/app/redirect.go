@@ -99,7 +99,7 @@ func (r *Router) resolveRedirect(path string) (string, bool) {
 	for range 10 {
 		beforeFragment, fragment, hasFragment := strings.Cut(target, "#")
 		path, query, _ := strings.Cut(beforeFragment, "?")
-		next, ok := r.resolveRedirectOnce(path)
+		next, ok := r.resolveRedirectOnce(RoutePath(path))
 		if !ok {
 			return target, true
 		}

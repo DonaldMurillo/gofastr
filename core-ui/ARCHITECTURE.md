@@ -2463,7 +2463,8 @@ expanded, so an encoded slash inside a catch-all segment never becomes a
 separator. Screen parameters remain decoded; redirect literal and constraint
 checks use the same decoded segment comparisons as screens.
 
-An exact or pattern redirect looks up each successive target by path alone.
+An exact or pattern redirect looks up each successive target by path alone,
+normalizing it just as it would an incoming request path.
 Later targets override earlier query pairs by decoded key and replace the
 fragment only when they specify one. The host forwards request query pairs
 whose keys the collapsed target does not set.

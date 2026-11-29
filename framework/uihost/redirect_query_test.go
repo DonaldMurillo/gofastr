@@ -75,6 +75,37 @@ func TestRedirectKeepsQuery(t *testing.T) {
 	}
 }
 
+func TestRedirectChainMatchesEscapedPathLikeDirectGET(t *testing.T) {
+	for _, slug := range []string{"a%2Fb", "a%2fb", "a%20b", "a%25b"} {
+		t.Run(slug, func(t *testing.T) {
+			a := app.NewApp("redirects")
+			middle := "/legacy/" + slug
+			a.Redirect("/old", middle+"?x=1")
+			a.Redirect("/plain", middle)
+			a.RedirectPattern("/legacy/{slug}", "/posts/{slug}")
+			ds := New(a)
+			location := func(path string) string {
+				t.Helper()
+				rec := httptest.NewRecorder()
+				ds.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+				got := rec.Header().Get("Location")
+				t.Logf("GET %s: %d Location: %s", path, rec.Code, got)
+				if rec.Code != http.StatusPermanentRedirect {
+					t.Fatalf("GET %s: got %d, want %d", path, rec.Code, http.StatusPermanentRedirect)
+				}
+				return got
+			}
+			direct := location(middle)
+			if got := location("/plain"); got != direct {
+				t.Errorf("plain chain = %q, want %q", got, direct)
+			}
+			if got := location("/old"); got != direct+"?x=1" {
+				t.Errorf("query chain = %q, want %q", got, direct+"?x=1")
+			}
+		})
+	}
+}
+
 func TestCarryQueryKeepsFragmentLast(t *testing.T) {
 	if got := redirecturl.CarryQuery("/pricing#plans", "a=1"); got != "/pricing?a=1#plans" {
 		t.Errorf("carryQuery = %q, want /pricing?a=1#plans", got)
