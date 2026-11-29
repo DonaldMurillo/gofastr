@@ -1,5 +1,6 @@
-// Command desktop-notes is the desktop battery's dogfood app, a
-// local-first notes app run in the OS WebView or over HTTP with --serve:
+// Command desktop-notes is the desktop battery's dogfood app: a
+// local-first notes app that runs unchanged inside the OS WebView
+// (desktop.New + Run) or over plain HTTP behind --serve / $PORT.
 //
 //	go run ./internal/testapps/desktop-notes              # opens the window
 //	go run ./internal/testapps/desktop-notes --serve :8080
@@ -28,13 +29,23 @@ import (
 	"github.com/DonaldMurillo/gofastr/internal/fileperm"
 )
 
+// pageJS is the page-side behaviour (copy link, export toast, window
+// title). Embedded, not served from a cwd-relative static dir: a bundle
+// launched from Finder runs with cwd "/", and `go run` from the repo
+// root would not find internal/testapps/desktop-notes/static either.
+//
 //go:embed static/desktop-notes.js
 var pageJS []byte
 
+// appID is the reverse-DNS identity: it names the data directory under
+// the OS user config dir and the identifier of a built desktop app.
 const appID = "dev.gofastr.desktop-notes"
 
 var serveFlag = flag.String("serve", "", "serve the same app over HTTP at this address instead of opening a desktop window")
 
+// addrFlag is what `gofastr dev` passes to every child (`--addr`), so
+// the dev loop and its example sweep can drive this app over HTTP the
+// same way --serve does.
 var addrFlag = flag.String("addr", "", "alias of --serve, the flag gofastr dev passes to the app it launches")
 
 func main() {
@@ -45,6 +56,10 @@ func main() {
 		log.Fatal(err)
 	}
 
+	// --serve, --addr (what `gofastr dev` passes), or $PORT (what PaaS runtimes inject),
+	// runs the identical app over HTTP: the host-independence proof.
+	// The battery stays registered; its boot gate is armed only by Run,
+	// so an HTTP-served instance never needs the window handshake.
 	addr := *serveFlag
 	if addr == "" {
 		addr = *addrFlag
@@ -67,6 +82,10 @@ func main() {
 	}
 }
 
+// buildApp assembles the app. shell is nil in production (native.New
+// fills the OS shell for the platform); tests pass battery/desktop/
+// desktoptest's double. The error path covers AppOptions, which opens
+// the data dir and database before NewApp runs.
 func buildApp(shell desktop.Shell) (*framework.App, *desktop.Battery, error) {
 	opts, err := desktop.AppOptions(appID)
 	if err != nil {
@@ -76,8 +95,13 @@ func buildApp(shell desktop.Shell) (*framework.App, *desktop.Battery, error) {
 		framework.WithConfig(framework.AppConfig{Name: "desktop-notes", APIPrefix: "api"}),
 	)...)
 
+	// The data half: the owner-scoped entity + its hooks.
 	registerNotesEntity(app)
 
+	// The desktop half comes before the screens: the settings screen is
+	// PreferencesScreen(d), so the battery must exist when buildSite
+	// mounts it. The menu handlers below capture d; they only run
+	// after Run.
 	var d *desktop.Battery
 	d = native.New(desktop.Config{
 		ID:     appID,
@@ -88,14 +112,29 @@ func buildApp(shell desktop.Shell) (*framework.App, *desktop.Battery, error) {
 			Chrome:   desktop.ChromeUnified,
 			Material: desktop.MaterialWindow,
 		},
-		Shell:    shell,
+		Shell: shell,
+		// Settings gets three entry points: the app menu's own
+		// Settings item (synthesized by the shell, cmd+,), this File
+		// menu row, and the tray's Settings row below. The screen it
+		// opens is the battery's own preferences form (see buildSite).
 		Settings: &desktop.WindowSpec{Path: "/settings", Title: "Settings", Width: 520, Height: 460},
+		// The app's settings, declared once: stored in the app state
+		// under "settings", read by the save hook through
+		// d.Preferences(), and rendered by desktop.PreferencesScreen at
+		// /settings.
 		Preferences: []desktop.Preference{
 			{Key: "notify_on_save", Label: prefNotifyOnSave, Kind: desktop.PreferenceBool, Default: true},
 			{Key: "export_folder", Label: prefExportFolder, Kind: desktop.PreferenceString, Default: ""},
 		},
+		// gofastr-notes://notes/<id> opens the app on that note; the bundle
+		// registers the scheme with --scheme gofastr-notes.
 		DeepLink: &desktop.DeepLinkConfig{Scheme: "gofastr-notes"},
 		Tray: &desktop.Tray{
+			// A title next to the icon: macOS places a new status item
+			// at the LEFT of the existing ones and hides whatever no
+			// longer fits, so an icon-only item disappears on a full
+			// menu bar. There is no API to choose the position; the
+			// user reorders items with cmd-drag.
 			Title:   "Notes",
 			Tooltip: trayTooltip,
 			Icon:    appIconPNG(),
@@ -103,6 +142,8 @@ func buildApp(shell desktop.Shell) (*framework.App, *desktop.Battery, error) {
 				{Title: menuShow, Role: desktop.RoleShow},
 				{Title: menuNewNote, Navigate: "/notes/create"},
 				{Title: menuQuickNote, Handler: func(ctx context.Context) error {
+					// The widget is a styled window, not a navigation:
+					// a Navigate row would move the MAIN window.
 					if _, err := d.OpenWindow(desktop.Widget("/widget", 320, 280)); err != nil {
 						return fmt.Errorf("open quick note: %w", err)
 					}
@@ -128,13 +169,21 @@ func buildApp(shell desktop.Shell) (*framework.App, *desktop.Battery, error) {
 				{Role: desktop.RoleQuit},
 			}},
 		}},
+		// The updater is opt-in through the environment so the example
+		// runs without a release feed: NOTES_UPDATE_FEED names the
+		// signed manifest, NOTES_UPDATE_KEY its ed25519 public key
+		// (gofastr desktop keygen / feed).
 		Update: updateConfigFromEnv(),
 	})
 
+	// The screens half: framework/ui only.
 	site, err := buildSite(app, d)
 	if err != nil {
 		return nil, nil, err
 	}
+	// Same-origin external script (never inline): the page-side
+	// behaviour for copy-link, export, and the window title, served
+	// from the embedded bytes with the hash-versioned URL.
 	app.Router().Get("/desktop-notes.js", uihost.ScriptHandler(pageJS))
 	app.Mount(uihost.New(site,
 		uihost.WithExtraScripts(uihost.ScriptURL("/desktop-notes.js", pageJS)),
@@ -147,6 +196,11 @@ func buildApp(shell desktop.Shell) (*framework.App, *desktop.Battery, error) {
 	return app, d, nil
 }
 
+// exportAll is the File > Export handler: one native save dialog, one
+// Markdown file of every note the local identity owns, one native
+// event the page turns into a toast. The dialog returns the only path
+// this process may write (the fs allow-list posture); the write is
+// 0600. Notes are read in bounded pages until the owner's list is exhausted.
 func exportAll(ctx context.Context, app *framework.App, d *desktop.Battery) error {
 	if d == nil {
 		return nil
@@ -190,6 +244,8 @@ func exportAll(ctx context.Context, app *framework.App, d *desktop.Battery) erro
 	return d.Emit("notes_exported", map[string]any{"path": path})
 }
 
+// updateConfigFromEnv reads the optional feed settings; nil (no
+// updater) when either is absent.
 func updateConfigFromEnv() *desktop.UpdateConfig {
 	feed, key := os.Getenv("NOTES_UPDATE_FEED"), os.Getenv("NOTES_UPDATE_KEY")
 	if feed == "" || key == "" {
@@ -198,6 +254,9 @@ func updateConfigFromEnv() *desktop.UpdateConfig {
 	return &desktop.UpdateConfig{FeedURL: feed, PublicKey: key}
 }
 
+// checkForUpdates is the File > Check for updates handler: one check,
+// then an event the page turns into a toast. With no feed configured
+// the check answers unsupported, which the page reports as such.
 func checkForUpdates(ctx context.Context, d *desktop.Battery) error {
 	if d == nil {
 		return nil
@@ -216,6 +275,8 @@ func checkForUpdates(ctx context.Context, d *desktop.Battery) error {
 	}
 }
 
+// appIconPNG generates the icon source in code (framework/image), the
+// same "no binary assets in the repo" posture as examples/meridian.
 func appIconPNG() []byte {
 	img, err := fwimage.NewGradient(512, 512, "#0E7C86", "#4338CA")
 	if err != nil {
