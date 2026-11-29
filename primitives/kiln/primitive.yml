@@ -1,6 +1,7 @@
 primitive: kiln
 summary: Kiln authoring and graduation to owned Go.
 code:
+  - kiln/effect/
   - kiln/freeze/
   - kiln/live/
 docs:
@@ -36,3 +37,8 @@ invariants:
     enforced_by:
       - test: kiln/freeze.TestFreezeDebugEndpoints
       - test: kiln/freeze.TestRefusedFreezeCreatesNoDirectory
+  - id: respond-json-rejects-informational-status
+    rule: Kiln respond_json (effect.Resolve and effect.Response.WriteTo) accepts only final HTTP statuses in 200-999 (or 0 defaulting to 200 in WriteTo) and rejects informational 1xx statuses (100-199) so a route never emits an implicit empty 200.
+    enforced_by:
+      - test: kiln/effect.TestInformationalStatusRejected
+      - test: kiln/render.TestRespondJSONInformationalStatusOverHTTP
