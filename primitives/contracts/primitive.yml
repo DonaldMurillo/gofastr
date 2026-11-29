@@ -3,7 +3,6 @@ summary: The semantic checks behind gofastr verify - the rule catalog, the analy
 code:
   - framework/contracts/
   - cmd/gofastr/internal/verifycmd/
-  - internal/analyzers/suite/
   - internal/contractsrun/
 docs:
   - framework/docs/content/contracts.md

@@ -354,11 +354,15 @@ var ownedPackages = []string{
 	"internal/analyzers/siblingresult",
 	"internal/analyzers/silentskip",
 	"internal/analyzers/statusrange",
+	"internal/analyzers/suite",
 	"internal/analyzers/testgap",
 	"internal/analyzers/tightenshared",
 	"internal/analyzers/timestampid",
 	"internal/analyzers/unboundedbody",
+	"internal/analyzers/unboundedresp",
+	"internal/analyzers/unseated",
 	"internal/analyzers/worldreadable",
+	"internal/analyzers/wrapwriter",
 }
 
 //gofastr:test-reads primitives/ *.go
