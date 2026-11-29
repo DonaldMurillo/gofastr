@@ -8,25 +8,14 @@ import (
 )
 
 const (
-	// maxLine is the longest line a reader returns; a longer one is
-	// skipped, never an error.
-	maxLine = 1 << 20
-	// seekGranule is where the time binary search stops halving and
-	// leaves the rest to the scan.
+	maxLine     = 1 << 20
 	seekGranule = 64 << 10
-	// timeSlop widens a time window on both sides: goroutines stamp a
-	// line before they take the write lock, so a file is ordered only
-	// to within the time one write waits.
-	timeSlop = 2 * time.Second
-	// boundEvery is how many lines a windowed scan reads between checks
-	// of whether it has left the window. Parsing a time on every line
-	// would cost more than the scan itself.
-	boundEvery = 512
+	timeSlop    = 2 * time.Second
+	boundEvery  = 512
 )
 
 var timePrefix = []byte(`{"time":"`)
 
-// lineTime parses the leading "time" field both file kinds start with.
 func lineTime(line []byte) (time.Time, bool) {
 	if !bytes.HasPrefix(line, timePrefix) {
 		return time.Time{}, false
@@ -40,15 +29,11 @@ func lineTime(line []byte) (time.Time, bool) {
 	return t, err == nil
 }
 
-// lineReader reads newline-terminated lines without copying the ones
-// that fit its buffer.
 type lineReader struct {
 	rd  *bufio.Reader
 	buf []byte
 }
 
-// A scan reads through a large buffer; a seek probe reads one or two
-// lines and would waste it.
 const (
 	scanBuf  = 256 << 10
 	probeBuf = 4 << 10
@@ -58,10 +43,6 @@ func newLineReader(r io.Reader, size int) *lineReader {
 	return &lineReader{rd: bufio.NewReaderSize(r, size)}
 }
 
-// next returns the next line without its newline, valid until the next
-// call, and the bytes consumed. line is nil for one that is longer than
-// maxLine or has no newline yet (a write in progress); n still counts
-// it. err is io.EOF at end of input.
 func (r *lineReader) next() (line []byte, n int, err error) {
 	chunk, err := r.rd.ReadSlice('\n')
 	n = len(chunk)
@@ -93,8 +74,6 @@ func (r *lineReader) next() (line []byte, n int, err error) {
 	}
 }
 
-// scanForward calls fn with each line of f in [from, to), oldest first,
-// until fn returns false. from must be a line start.
 func scanForward(f io.ReaderAt, from, to int64, fn func(line []byte) bool) error {
 	if to <= from {
 		return nil
@@ -114,14 +93,12 @@ func scanForward(f io.ReaderAt, from, to int64, fn func(line []byte) bool) error
 	}
 }
 
-// scanBackward calls fn with each line of f in [0, end), newest first,
-// until fn returns false. A line is valid only during the call.
 func scanBackward(f io.ReaderAt, end int64, fn func(line []byte) bool) error {
 	const chunk = 1 << 20
 	buf := make([]byte, chunk)
-	var tail []byte   // end of a line whose start lies before pos
-	var joined []byte // b followed by tail, reused across chunks
-	skip := true      // dropping bytes until a newline: a torn or over-long line
+	var tail []byte
+	var joined []byte
+	skip := true
 	for pos := end; pos > 0; {
 		n := min(int64(chunk), pos)
 		pos -= n
@@ -141,14 +118,13 @@ func scanBackward(f io.ReaderAt, end int64, fn func(line []byte) bool) error {
 			data = joined
 		}
 		tail = tail[:0]
-		// data ends with a newline; walk its lines from the last one.
 		for stop := len(data) - 1; ; {
 			i := bytes.LastIndexByte(data[:stop], '\n')
 			if i < 0 && pos > 0 {
 				if stop+1 > maxLine {
 					skip = true
 				} else {
-					tail = append(tail, data[:stop+1]...) // data is b or joined, never tail
+					tail = append(tail, data[:stop+1]...)
 				}
 				break
 			}
@@ -164,10 +140,6 @@ func scanBackward(f io.ReaderAt, end int64, fn func(line []byte) bool) error {
 	return nil
 }
 
-// seekTime returns the start of a line at or before the first line of f
-// stamped t or later, within seekGranule bytes of it. It assumes lines
-// are in time order; callers widen t by timeSlop for the lines that are
-// not quite.
 func seekTime(f io.ReaderAt, size int64, t time.Time) (int64, error) {
 	lo, hi := int64(0), size
 	for hi-lo > seekGranule {
@@ -185,9 +157,6 @@ func seekTime(f io.ReaderAt, size int64, t time.Time) (int64, error) {
 	return lo, nil
 }
 
-// firstLineAfter returns where the first line stamped after t starts,
-// reading on from at, which is the start of a line; size when there is
-// none. A line with no time, or too long to read, is passed over.
 func firstLineAfter(f io.ReaderAt, size, at int64, t time.Time) (int64, error) {
 	lr := newLineReader(io.NewSectionReader(f, at, size-at), probeBuf)
 	for off := at; ; {
@@ -207,8 +176,6 @@ func firstLineAfter(f io.ReaderAt, size, at int64, t time.Time) (int64, error) {
 	}
 }
 
-// firstTimedLine finds the first whole line starting after from, and
-// before to, that carries a time.
 func firstTimedLine(f io.ReaderAt, from, to int64) (start int64, t time.Time, ok bool, err error) {
 	lr := newLineReader(io.NewSectionReader(f, from, to-from), probeBuf)
 	off := from
@@ -216,7 +183,6 @@ func firstTimedLine(f io.ReaderAt, from, to int64) (start int64, t time.Time, ok
 		line, n, err := lr.next()
 		lineStart := off
 		off += int64(n)
-		// The first read lands mid-line; what it returns is a fragment.
 		if !first && line != nil {
 			if lt, ok := lineTime(line); ok {
 				return lineStart, lt, true, nil

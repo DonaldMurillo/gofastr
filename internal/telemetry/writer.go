@@ -19,18 +19,13 @@ import (
 var ErrClosed = errors.New("telemetry: writer closed")
 
 // ErrDiskFull is returned while the current day's files alone fill
-// MaxDiskBytes: there is nothing older left to remove, so new lines are
-// dropped and counted until the day turns or the cap is raised.
+// MaxDiskBytes; the line is dropped and counted.
 var ErrDiskFull = errors.New("telemetry: disk cap reached")
 
-// pruneEvery is how many bytes are written between checks of the disk
-// cap, which is how far past the cap the directory can get.
 const pruneEvery = 8 << 20
 
 // Writer appends log lines and traces to the day's files and keeps the
-// directory inside Retention and MaxDiskBytes. Each line is one write
-// call on a file opened for append, with no buffer in between: a line
-// WriteLog has returned from survives the process being killed.
+// directory inside Retention and MaxDiskBytes.
 type Writer struct {
 	cfg  Config
 	root *os.Root
@@ -43,18 +38,10 @@ type Writer struct {
 	full       atomic.Bool
 	closed     atomic.Bool
 	trimmed    atomic.Int64
-	// lastPrune is when the directory was last measured, in Unix
-	// seconds: a full directory is measured again once a minute.
-	lastPrune atomic.Int64
-	// bgMu orders a sealing pass starting against Close waiting for
-	// the passes that have started.
-	bgMu sync.Mutex
+	lastPrune  atomic.Int64
+	bgMu       sync.Mutex
 
-	// sealing is held by the one pass that packs finished days; bg
-	// counts it, so Close can wait for it to step out.
-	sealing sync.Mutex
-	// flushing orders FlushStats calls: lines reach the file in time
-	// order.
+	sealing  sync.Mutex
 	flushing sync.Mutex
 	bg       sync.WaitGroup
 	sealed   atomic.Int64
@@ -69,23 +56,21 @@ type Writer struct {
 type WriterStats struct {
 	LogLines, LogBytes int64
 	Traces, TraceBytes int64
-	// Dropped is the lines refused because the disk cap was reached or
-	// a write failed.
+	// Dropped is the lines refused for the disk cap or a failed write.
 	Dropped int64
 	// FilesRemoved is the day files deleted for age or for the cap.
 	FilesRemoved int64
 	// DaysSealed is the finished days of one kind packed into blocks.
 	DaysSealed int64
-	// Trimmed is the traces written without their attributes, and
-	// without their later steps where that was not enough, because
-	// whole they were longer than a reader returns.
+	// Trimmed is the traces cut down to fit the longest line a reader
+	// returns.
 	Trimmed int64
 }
 
 type dayFileWriter struct {
 	kind string
 	mu   sync.Mutex
-	day  int64 // days since the epoch, UTC
+	day  int64
 	f    *os.File
 }
 
@@ -95,9 +80,6 @@ func NewWriter(cfg Config) (*Writer, error) {
 	return newWriter(cfg, time.Now, true)
 }
 
-// newWriter is NewWriter with the clock and the sealing pass in the
-// caller's hands: a test of pruning counts plain files, which a pass
-// in the background would be packing while it counts.
 func newWriter(cfg Config, now func() time.Time, seal bool) (*Writer, error) {
 	cfg, err := cfg.Resolve()
 	if err != nil {
@@ -131,7 +113,7 @@ func (w *Writer) Stats() WriterStats {
 }
 
 // WriteLog appends one log entry: a JSON object with "time" first and
-// no newline, which is what battery/log hands a sink. It keeps entry.
+// no newline. It keeps entry.
 func (w *Writer) WriteLog(entry []byte) error {
 	n, err := w.write(&w.logs, append(entry, '\n'))
 	if err == nil {
@@ -147,11 +129,6 @@ var lineBufs = sync.Pool{New: func() any { return new([]byte) }}
 func (w *Writer) WriteTrace(t Trace) error {
 	bp := lineBufs.Get().(*[]byte)
 	*bp = AppendTrace((*bp)[:0], t)
-	// A reader skips a line longer than maxLine, and sealing drops it:
-	// a trace written whole at that size was counted as kept and found
-	// by nothing. Its attributes go first (the steps and their times
-	// are what the page draws), then the later half of its steps, until
-	// the line fits.
 	if len(*bp) > maxLine {
 		w.trimmed.Add(1)
 		t.Spans = slices.Clone(t.Spans)
@@ -175,8 +152,7 @@ func (w *Writer) WriteTrace(t Trace) error {
 	return err
 }
 
-// WriteStats appends the lines Rollup.Take returned: whole lines, in
-// time order.
+// WriteStats appends the lines Rollup.Take returned.
 func (w *Writer) WriteStats(lines []byte) error {
 	if len(lines) == 0 {
 		return nil
@@ -186,15 +162,10 @@ func (w *Writer) WriteStats(lines []byte) error {
 }
 
 // FlushStats writes r's finished minutes, or every minute when all is
-// set (the app is stopping), to the day's stats file.
+// set, to the day's stats file.
 func (w *Writer) FlushStats(r *Rollup, all bool) error {
 	w.flushing.Lock()
 	defer w.flushing.Unlock()
-	// Take empties the minutes it returns. A writer that would refuse
-	// them leaves them where they are, to be written when it can: the
-	// counts are exact, and a refused write lost them for good. While
-	// the directory stays full they are kept for an hour, then let go,
-	// so the map does not grow all day.
 	if w.closed.Load() {
 		return ErrClosed
 	}
@@ -211,21 +182,10 @@ func (w *Writer) FlushStats(r *Rollup, all bool) error {
 
 func (w *Writer) write(d *dayFileWriter, line []byte) (int, error) {
 	d.mu.Lock()
-	// Asked under the lock: Close sets closed and then takes this lock
-	// to close the file, so a write that got here first finishes, and
-	// one that gets here after is refused instead of opening the file
-	// again behind a closed writer.
 	if w.closed.Load() {
 		d.mu.Unlock()
 		return 0, ErrClosed
 	}
-	// The clock is read under the lock too. Read before it, a write
-	// stamped a millisecond before midnight could take the lock after
-	// another had turned the day, and open yesterday's file again: a
-	// day already packed, whose plain file no reader looks at and the
-	// next pass deletes. A day never goes backwards for the same
-	// reason when the clock itself steps back: the line goes in the
-	// file that is open.
 	now := w.now().UTC()
 	day := now.Unix() / 86400
 	if d.f != nil && day < d.day {
@@ -243,8 +203,6 @@ func (w *Writer) write(d *dayFileWriter, line []byte) (int, error) {
 			_ = d.f.Close()
 			d.f = nil
 		}
-		// os.Root refuses a name that leaves the directory, a planted
-		// symlink included.
 		f, err := w.root.OpenFile(FileName(d.kind, now), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
 		if err != nil {
 			d.mu.Unlock()
@@ -261,8 +219,6 @@ func (w *Writer) write(d *dayFileWriter, line []byte) (int, error) {
 	}
 	if turned || w.sinceCheck.Add(int64(n)) >= pruneEvery {
 		w.sinceCheck.Store(0)
-		// A failed prune leaves the directory as it was; the next
-		// check tries again, and the write itself succeeded.
 		_ = w.prune()
 	}
 	if turned {
@@ -271,31 +227,18 @@ func (w *Writer) write(d *dayFileWriter, line []byte) (int, error) {
 	return n, nil
 }
 
-// remeasure measures a full directory again, at most once a minute:
-// room made since (a day removed by hand, a pass that packed one) is
-// found without waiting for midnight.
 func (w *Writer) remeasure(now time.Time) {
 	if last := w.lastPrune.Load(); now.Unix()-last >= 60 && w.lastPrune.CompareAndSwap(last, now.Unix()) {
 		_ = w.prune()
 	}
 }
 
-// errSealStopped ends a sealing pass early: the writer is closing.
 var errSealStopped = errors.New("telemetry: sealing stopped")
 
-// sealPast packs every finished day's plain files into blocks, and
-// rebuilds the index of a sealed day that has lost its own, in the
-// background, one pass at a time. It runs when the writer opens and
-// when the day turns. Between blocks it rests for twice as long as the
-// block took, so on one core it leaves two thirds of the time to the
-// app, and it stops at the next block when the writer closes. A day it
-// cannot seal stays plain and readable, and the next pass tries again.
 func (w *Writer) sealPast() {
 	if w.noSeal {
 		return
 	}
-	// Close sets closed, then takes bgMu before it waits: a pass either
-	// started before that, and is waited for, or sees closed here.
 	w.bgMu.Lock()
 	if w.closed.Load() || !w.sealing.TryLock() {
 		w.bgMu.Unlock()
@@ -329,21 +272,12 @@ func (w *Writer) sealPast() {
 					w.sealed.Add(1)
 				}
 			case extData:
-				// A sealed day whose index was lost or damaged
-				// is rebuilt from its blocks. A failure leaves
-				// it as it was for the next pass.
 				_ = repairDay(w.root, kind, day)
 			}
 		}
-		// Sealing shrinks the directory: the cap may have room again.
-		_ = w.prune()
 	}()
 }
 
-// prune removes days past Retention, then the oldest remaining days
-// while the directory is over MaxDiskBytes. A day goes whole: its plain
-// file or its blocks, summaries and index. Today's files are never
-// removed; if they alone are over the cap, writes stop.
 func (w *Writer) prune() error {
 	w.pruning.Lock()
 	defer w.pruning.Unlock()
@@ -367,19 +301,15 @@ func (w *Writer) prune() error {
 		}
 		info, err := e.Info()
 		if err != nil {
-			continue // removed since the listing
+			continue
 		}
 		files = append(files, file{e.Name(), day, info.Size()})
-		// A file being packed is the day counted a second time, for as
-		// long as the pass runs: with the directory near its cap that
-		// removed a day more than the cap asked, or refused new lines.
 		if !strings.HasSuffix(e.Name(), extTmp) {
 			total += info.Size()
 		}
 	}
 	slices.SortStableFunc(files, func(a, b file) int { return a.day.Compare(b.day) })
 	for i := 0; i < len(files); {
-		// One day's files, of every kind, go or stay together.
 		j, daySize := i, int64(0)
 		for j < len(files) && files[j].day.Equal(files[i].day) {
 			daySize += files[j].size
@@ -402,15 +332,14 @@ func (w *Writer) prune() error {
 	return nil
 }
 
-// Close stops any sealing pass and closes the day files. Writes after
-// it return ErrClosed.
+// Close stops any sealing pass and closes the day files.
 func (w *Writer) Close() error {
 	if w.closed.Swap(true) {
 		return nil
 	}
-	w.bgMu.Lock() // no pass starts from here on
+	w.bgMu.Lock()
 	w.bgMu.Unlock()
-	w.bg.Wait() // a sealing pass stops at its next block
+	w.bg.Wait()
 	var errs []error
 	for _, d := range []*dayFileWriter{&w.logs, &w.traces, &w.stats, &w.host} {
 		d.mu.Lock()
