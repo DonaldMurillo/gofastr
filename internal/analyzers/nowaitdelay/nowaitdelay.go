@@ -1,61 +1,8 @@
-// Package nowaitdelay catches an exec.CommandContext child with
-// captured stdout started with no WaitDelay bound.
-//
-// The bug: exec.CommandContext's context cancellation kills ONLY the
-// direct child. When stdout is captured through a pipe (Output,
-// CombinedOutput, StdoutPipe, or a buffer assigned to Stdout), os/exec
-// spawns a copier that reads until EVERY holder of the pipe's write
-// end closes it — and a grandchild that inherited the pipe holds it
-// for as long as it likes. Wait (and Run/Output/CombinedOutput, which
-// end in Wait) then blocks forever after the kill: the cancellation
-// the context promised never reaches the caller. Cmd.WaitDelay is the
-// Go-team bound for exactly this shape ("a child process that exits
-// but leaves its I/O pipes unclosed", the os/exec docs). Found by the
-// 2026-09-07 red-probe round: cmd/kiln agent_watcher.go runOneAgentTurn
-// runs third-party model-driven adapter CLIs with c.Output() and no
-// WaitDelay — one adapter that shells out in the background wedges the
-// watcher turn forever on cancel (agent_turn_red_test pins it).
-//
-// The fix spellings already in the tree: codegen/extension_command.go
-// and framework/processmodule_probe.go set cmd.WaitDelay inline before
-// the start ("Same fix as codegen/extension_command.go" — the probe
-// runner's own comment), and the evals runners factor it into a
-// same-package helper (configureCommandCancellation sets WaitDelay
-// alongside the process-group teardown).
-//
-// Shape, all within one function: a local bound from
-// exec.CommandContext whose stdout is captured — an Output()/
-// CombinedOutput() call (which is also the start), a StdoutPipe()
-// call, or a Stdout assignment of a non-nil value that is not an
-// *os.File (a file writes straight to the fd: no copier, no hang) —
-// is started (Start/Run/Output/CombinedOutput) with no `.WaitDelay =`
-// assignment on that Cmd earlier in the function and no earlier call
-// passing it to a same-package helper that assigns WaitDelay on the
-// corresponding parameter (the configureCommandCancellation posture).
-// The chained spelling exec.CommandContext(...).Output()/...
-// CombinedOutput() fires outright: no variable exists to bound.
-//
-// Silent postures, deliberately:
-//   - exec.Command with no context: there is no cancellation whose
-//     aftermath WaitDelay would bound (framework/processmodule_probe's
-//     runner builds its child with exec.Command and still sets
-//     WaitDelay, but the rule does not demand it);
-//   - a Cmd reassigned from a call that does not take it (a fresh
-//     exec.Command from a helper): a new child the rule does not
-//     follow. A wrapper that takes the Cmd and returns one
-//     (`cmd = b.SandboxFn(cmd)`) is NOT silent: it hands back the
-//     same CommandContext child, and the 2026-10-27 bug bash (H4)
-//     found the harness Bash tool's timeout unable to end
-//     `sleep 3600 & wait` through exactly that hop. The caller sets
-//     WaitDelay on the returned Cmd, or a same-package wrapper sets
-//     it on its parameter (credited as the helper posture);
-//   - WaitDelay set inline, or via the same-package helper hop, before
-//     the start;
-//   - stdout not captured (Stdout nil or an *os.File): no copier
-//     goroutine exists to strand; Stderr-only capture is not this
-//     rule's shape;
-//   - a Cmd never started in the function;
-//   - _test.go files.
+// Package nowaitdelay reports an exec.CommandContext child whose stdout is
+// captured (Output, CombinedOutput, StdoutPipe, or a non-file Stdout) started
+// with no WaitDelay set on it first. Cancellation kills only the direct child,
+// and a grandchild holding the pipe keeps Wait blocked forever; set
+// cmd.WaitDelay before the start, inline or in a same-package helper.
 package nowaitdelay
 
 import (
@@ -73,39 +20,28 @@ var Analyzer = &analysis.Analyzer{
 	Run:  run,
 }
 
-// startMethods start the child; Output/CombinedOutput also capture.
 var startMethods = map[string]bool{
 	"Start": true, "Run": true, "Output": true, "CombinedOutput": true,
 }
 
-// pipeMethods capture stdout through a pipe and imply the copier.
 var pipeMethods = map[string]bool{
 	"Output": true, "CombinedOutput": true, "StdoutPipe": true,
 }
 
 func run(pass *analysis.Pass) (any, error) {
-	// Same-package helpers that bound a *exec.Cmd parameter with a
-	// WaitDelay assignment (the configureCommandCancellation posture):
-	// callee object → credited parameter positions.
 	helpers := waitDelayHelpers(pass)
 
 	for _, f := range pass.Files {
 		if pathflow.IsTestFile(pass, f) {
-			// A test that hangs on a stray grandchild fails the test
-			// run loudly; it is not a shipped hang.
 			continue
 		}
 		for _, d := range f.Decls {
 			switch d := d.(type) {
 			case *ast.FuncDecl:
-				// Bodyless: a //go:linkname stub or an
-				// assembly-implemented trampoline has no statements
-				// to replay (ffi.callTrampoline).
 				if d.Body != nil {
 					checkBody(pass, helpers, d.Body)
 				}
 			case *ast.GenDecl:
-				// Top-level func literals (var h = func() {...}).
 				for _, spec := range d.Specs {
 					vs, ok := spec.(*ast.ValueSpec)
 					if !ok {
@@ -123,9 +59,6 @@ func run(pass *analysis.Pass) (any, error) {
 	return nil, nil
 }
 
-// waitDelayHelpers maps each package-local function to the parameter
-// positions its own body bounds with a WaitDelay assignment on that
-// parameter.
 func waitDelayHelpers(pass *analysis.Pass) map[types.Object]map[int]bool {
 	helpers := map[types.Object]map[int]bool{}
 	for _, f := range pass.Files {
@@ -135,9 +68,6 @@ func waitDelayHelpers(pass *analysis.Pass) map[types.Object]map[int]bool {
 				continue
 			}
 			var params []*ast.Ident
-			// Positions are counted across ALL parameters (the caller
-			// reads indexes over its whole argument list), not over the
-			// *exec.Cmd subset.
 			positions := map[*ast.Ident]int{}
 			i := 0
 			for _, field := range fn.Type.Params.List {
@@ -174,29 +104,25 @@ func waitDelayHelpers(pass *analysis.Pass) map[types.Object]map[int]bool {
 	return helpers
 }
 
-// cmdEvent is one fact about a Cmd in the body, at a position.
 type cmdEvent struct {
 	pos    token.Pos
 	kind   eventKind
-	obj    types.Object // the tracked local, nil for the chained form
-	method string       // the method name for method-call events
+	obj    types.Object
+	method string
 }
 
 type eventKind int
 
 const (
-	kindBound     eventKind = iota // local (re)bound from exec.CommandContext
-	kindUnbound                    // local reassigned from anything else
-	kindWaitDelay                  // .WaitDelay = on the local
-	kindHelper                     // local passed to a WaitDelay helper
-	kindCapture                    // stdout captured (StdoutPipe / Stdout = buffer)
-	kindStart                      // Start/Run/Output/CombinedOutput
-	kindChained                    // exec.CommandContext(...).Output()/CombinedOutput()
+	kindBound eventKind = iota
+	kindUnbound
+	kindWaitDelay
+	kindHelper
+	kindCapture
+	kindStart
+	kindChained
 )
 
-// checkBody walks one function body collecting Cmd events in source
-// order, then replays each tracked local's events as a small state
-// machine and reports unbounded starts.
 func checkBody(pass *analysis.Pass, helpers map[types.Object]map[int]bool, body *ast.BlockStmt) {
 	var events []cmdEvent
 	ast.Inspect(body, func(n ast.Node) bool {
@@ -218,19 +144,10 @@ func checkBody(pass *analysis.Pass, helpers map[types.Object]map[int]bool, body 
 				case isCommandContextCall(pass, n.Rhs[i]):
 					events = append(events, cmdEvent{pos: n.Pos(), kind: kindBound, obj: obj})
 				case passesThrough(pass, n.Rhs[i], obj):
-					// cmd = wrap(cmd): the wrapper hands back the same
-					// child (bash.go's SandboxFn, ledger H4), so the
-					// provenance survives. A same-package wrapper that
-					// sets WaitDelay is credited by the helper event
-					// the call itself records.
 				default:
-					// A reassignment from anything else ends the
-					// provenance.
 					events = append(events, cmdEvent{pos: n.Pos(), kind: kindUnbound, obj: obj})
 				}
 			}
-			// cmd.Stdout = w, and the cmd.Stdout, cmd.Stderr = w1, w2
-			// spelling.
 			for i, lhs := range n.Lhs {
 				sel, ok := lhs.(*ast.SelectorExpr)
 				if !ok || sel.Sel.Name != "Stdout" {
@@ -244,7 +161,6 @@ func checkBody(pass *analysis.Pass, helpers map[types.Object]map[int]bool, body 
 					events = append(events, cmdEvent{pos: n.Pos(), kind: kindCapture, obj: obj})
 				}
 			}
-			// cmd.WaitDelay = d.
 			for _, lhs := range n.Lhs {
 				sel, ok := lhs.(*ast.SelectorExpr)
 				if !ok || sel.Sel.Name != "WaitDelay" {
@@ -257,7 +173,6 @@ func checkBody(pass *analysis.Pass, helpers map[types.Object]map[int]bool, body 
 		case *ast.CallExpr:
 			sel, ok := ast.Unparen(n.Fun).(*ast.SelectorExpr)
 			if !ok {
-				// A same-package helper taking the Cmd positionally.
 				if id, ok := ast.Unparen(n.Fun).(*ast.Ident); ok {
 					if callee, ok := pass.TypesInfo.ObjectOf(id).(*types.Func); ok {
 						if flagged, ok := helpers[callee]; ok {
@@ -274,7 +189,6 @@ func checkBody(pass *analysis.Pass, helpers map[types.Object]map[int]bool, body 
 				}
 				return true
 			}
-			// The chained spelling: no local exists to bound.
 			if isCommandContextCall(pass, sel.X) && pipeMethods[sel.Sel.Name] && startMethods[sel.Sel.Name] {
 				events = append(events, cmdEvent{pos: n.Pos(), kind: kindChained, method: sel.Sel.Name})
 				return true
@@ -293,7 +207,6 @@ func checkBody(pass *analysis.Pass, helpers map[types.Object]map[int]bool, body 
 		return true
 	})
 
-	// Replay per local: bound → (capture | bound-delay) → start.
 	state := map[types.Object]*cmdState{}
 	for _, ev := range events {
 		switch ev.kind {
@@ -303,7 +216,6 @@ func checkBody(pass *analysis.Pass, helpers map[types.Object]map[int]bool, body 
 				ev.method)
 			continue
 		case kindBound:
-			// A fresh CommandContext result: a new child, reset.
 			state[ev.obj] = &cmdState{bound: true}
 		case kindUnbound:
 			delete(state, ev.obj)
@@ -330,17 +242,12 @@ func checkBody(pass *analysis.Pass, helpers map[types.Object]map[int]bool, body 
 	}
 }
 
-// cmdState is one tracked local's progress between its CommandContext
-// binding and its start.
 type cmdState struct {
 	bound    bool
 	captured bool
 	bounded  bool
 }
 
-// stdoutCaptures reports whether an Stdout assignment RHS is a capture
-// buffer: non-nil and not an *os.File (a file writes straight to the
-// fd; no copier goroutine, no pipe to hold).
 func stdoutCaptures(pass *analysis.Pass, rhs ast.Expr) bool {
 	if id, ok := rhs.(*ast.Ident); ok && id.Name == "nil" {
 		return false
@@ -348,9 +255,6 @@ func stdoutCaptures(pass *analysis.Pass, rhs ast.Expr) bool {
 	return !isOsFile(pass, rhs)
 }
 
-// passesThrough reports whether e is a call returning *exec.Cmd that
-// takes the tracked local obj as an argument: a wrapper that hands the
-// same child back.
 func passesThrough(pass *analysis.Pass, e ast.Expr, obj types.Object) bool {
 	call, ok := ast.Unparen(e).(*ast.CallExpr)
 	if !ok || !isExecCmd(pass, call) {
@@ -364,7 +268,6 @@ func passesThrough(pass *analysis.Pass, e ast.Expr, obj types.Object) bool {
 	return false
 }
 
-// localOf: e is an identifier naming a local variable.
 func localOf(pass *analysis.Pass, e ast.Expr) types.Object {
 	id, ok := ast.Unparen(e).(*ast.Ident)
 	if !ok {
@@ -376,7 +279,6 @@ func localOf(pass *analysis.Pass, e ast.Expr) types.Object {
 	return nil
 }
 
-// isCommandContextCall: e is a call to os/exec.CommandContext.
 func isCommandContextCall(pass *analysis.Pass, e ast.Expr) bool {
 	call, ok := ast.Unparen(e).(*ast.CallExpr)
 	if !ok {
@@ -389,8 +291,6 @@ func isCommandContextCall(pass *analysis.Pass, e ast.Expr) bool {
 	return pkgPathBehind(pass, sel.X) == "os/exec"
 }
 
-// pkgPathBehind renders the imported package path behind an identifier
-// use, "" when it does not name a package.
 func pkgPathBehind(pass *analysis.Pass, e ast.Expr) string {
 	id, ok := e.(*ast.Ident)
 	if !ok {
@@ -403,12 +303,10 @@ func pkgPathBehind(pass *analysis.Pass, e ast.Expr) string {
 	return pkg.Imported().Path()
 }
 
-// isOsFile: e's type is *os.File.
 func isOsFile(pass *analysis.Pass, e ast.Expr) bool {
 	return isPtrToNamed(pass, e, "os", "File")
 }
 
-// isExecCmd: e's type is *exec.Cmd.
 func isExecCmd(pass *analysis.Pass, e ast.Expr) bool {
 	return isPtrToNamed(pass, e, "os/exec", "Cmd")
 }
@@ -426,8 +324,6 @@ func isPtrToNamed(pass *analysis.Pass, e ast.Expr, pkgPath, name string) bool {
 	return ok && n.Obj().Pkg() != nil && n.Obj().Pkg().Path() == pkgPath && n.Obj().Name() == name
 }
 
-// assignsWaitDelayOn reports whether body assigns `.WaitDelay =` on the
-// parameter obj.
 func assignsWaitDelayOn(pass *analysis.Pass, body *ast.BlockStmt, obj types.Object) bool {
 	found := false
 	ast.Inspect(body, func(n ast.Node) bool {
