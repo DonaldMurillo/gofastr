@@ -190,7 +190,7 @@ few lines, and link the PR or the docs page for the rest.
 - **`Redirect` and `RedirectPattern`** percent-encode spaces in redirect
   targets for both 308 responses and in-app navigation. For example,
   `/legacy/a%20b` now redirects to `/posts/a%20b`, not `/posts/a b`
-  (PR link pending).
+  ([#972](https://github.com/DonaldMurillo/gofastr/pull/972)).
 
 - **`Redirect` and `RedirectPattern`** collapse chains with intermediate query
   strings or fragments to a single hop, carrying them to the final target.
