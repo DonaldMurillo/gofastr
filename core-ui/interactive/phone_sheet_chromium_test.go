@@ -338,3 +338,29 @@ func TestPhoneSheetTopBarPinsUnderHeader(t *testing.T) {
 		t.Error("a second tap on the bar left the sheet open")
 	}
 }
+
+// A link that opens a widget (data-cui-open, as a NotificationBell's
+// trigger is) leaves the sheet open: the widget opens over the sheet,
+// while any other followed link still closes it.
+func TestPhoneSheetStaysOpenForAWidgetLink(t *testing.T) {
+	ctx := chromedptest.Context(t, chromedptest.WindowSize(390, 800))
+	var afterWidgetLink, afterLink bool
+	if err := chromedp.Run(ctx,
+		chromedp.Navigate(sheetPage(t)),
+		chromedp.Evaluate(`document.querySelector('#list ol').insertAdjacentHTML('beforeend', '<li><a id="bell" href="#s1" data-cui-open="inbox">Inbox</a></li>')`, nil),
+		chromedp.Click(`.cui-sheet-pill`, chromedp.ByQuery),
+		chromedp.Sleep(500*time.Millisecond),
+		chromedp.Click(`#bell`, chromedp.ByID),
+		chromedp.Evaluate(sheetOpen, &afterWidgetLink),
+		chromedp.Click(`#list a[href="#s0"]`, chromedp.ByQuery),
+		chromedp.Evaluate(sheetOpen, &afterLink),
+	); err != nil {
+		t.Fatal(err)
+	}
+	if !afterWidgetLink {
+		t.Error("a data-cui-open link closed the sheet; the widget it opens belongs over the sheet")
+	}
+	if afterLink {
+		t.Error("a plain link no longer closes the sheet")
+	}
+}
