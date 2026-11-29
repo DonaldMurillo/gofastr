@@ -1,7 +1,6 @@
 package releasetest
 
 import (
-	"strings"
 	"testing"
 
 	"github.com/DonaldMurillo/gofastr/internal/upgrade"
@@ -17,18 +16,7 @@ import (
 // read through the shipped YAML.
 func shippedNote(t *testing.T, version, prefix string) *upgrade.Note {
 	t.Helper()
-	for _, rel := range scantest.Registry(t).Releases {
-		if rel.Version != version {
-			continue
-		}
-		for _, n := range rel.Notes {
-			if strings.HasPrefix(n.Change, prefix) {
-				return n
-			}
-		}
-	}
-	t.Fatalf("no %s note starting %q", version, prefix)
-	return nil
+	return scantest.NoteByChange(t, scantest.Registry(t), version, prefix)
 }
 
 func noteHits(t *testing.T, n *upgrade.Note, kit map[string]string, mainGo string) []string {
