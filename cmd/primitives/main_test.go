@@ -698,3 +698,59 @@ func TestAppliedRulesReachForAndStop(t *testing.T) {
 		t.Errorf("a CSS-only change brings its owner's on_change line:\n%s", msg)
 	}
 }
+
+func TestTwinsKeptApartAreCountedAndShown(t *testing.T) {
+	root := t.TempDir()
+	for name, body := range map[string]string{
+		"go.mod":      "module example.test/m\n",
+		"a/a.go":      "package a\n",
+		"a/a_test.go": "package a\n\nimport \"testing\"\n\nfunc TestParity(t *testing.T) {}\n",
+		"b/b.go":      "package b\n",
+		"c/c.go":      "package c\n",
+		"primitives/x/primitive.yml": "primitive: x\nsummary: Does x.\ncode:\n  - a/\ntwins:\n" +
+			"  - job: Waiting\n    why: Not merged yet.\n    sites:\n      - path: a/a.go\n        note: first\n      - path: c/c.go\n        note: second\n" +
+			"  - job: Apart\n    why: One is Go and one is not.\n    status: apart\n    parity:\n      - a.TestParity\n    sites:\n      - path: a/a.go\n        note: first\n      - path: b/b.go\n        note: second\n",
+	} {
+		p := filepath.Join(root, name)
+		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, tc := range []struct {
+		args       []string
+		want, deny []string
+	}{
+		{[]string{"lint"}, []string{"1 twins left to merge, 1 kept apart: clean"}, nil},
+		{[]string{"for", "b/b.go"}, []string{
+			"SAME JOB IN SEVERAL PLACES: Apart",
+			"Kept apart, the code cannot be shared: One is Go and one is not.",
+			"Pinned together by parity test a.TestParity",
+			"Add the inputs this change touches to the parity test.",
+		}, []string{"Not one implementation yet", "Share the implementation"}},
+		{[]string{"for", "c/c.go"}, []string{
+			"Not one implementation yet because: Not merged yet.",
+			"Share the implementation when the sites can keep the same contract.",
+		}, []string{"Kept apart", "parity test"}},
+		{[]string{"show", "x"}, []string{"twin left to merge: Waiting", "twin kept apart: Apart\n    parity a.TestParity"}, nil},
+	} {
+		var stdout, stderr bytes.Buffer
+		code := run(root, tc.args, strings.NewReader(""), &stdout, &stderr)
+		out := stdout.String() + stderr.String()
+		if code != 0 {
+			t.Errorf("primitives %v: exit %d:\n%s", tc.args, code, out)
+		}
+		for _, want := range tc.want {
+			if !strings.Contains(out, want) {
+				t.Errorf("primitives %v lacks %q:\n%s", tc.args, want, out)
+			}
+		}
+		for _, deny := range tc.deny {
+			if strings.Contains(out, deny) {
+				t.Errorf("primitives %v holds %q:\n%s", tc.args, deny, out)
+			}
+		}
+	}
+}

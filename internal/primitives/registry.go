@@ -54,16 +54,23 @@ type Primitive struct {
 	Decisions  []Decision
 }
 
-// Twin is one job done in more than one place: a defect or a change in
-// one site probably belongs in the others. It is a debt, recorded until
-// the sites become one implementation, and Why says what keeps them
-// apart today.
+// Twin is one job done in more than one place. Why says what keeps the
+// sites apart. Status is TwinApart when their code cannot be shared and
+// empty while they wait to be merged; Parity names the tests that pin
+// the sites together.
 type Twin struct {
-	Job   string
-	Why   string
-	Sites []Site
-	Line  int
+	Job    string
+	Why    string
+	Status string
+	Parity []Ref
+	Sites  []Site
+	Line   int
 }
+
+const TwinApart = "apart"
+
+// Apart reports whether the twin is kept apart rather than waiting to be merged.
+func (t Twin) Apart() bool { return t.Status == TwinApart }
 
 type Site struct {
 	Path string
@@ -367,10 +374,10 @@ func parsePrimitive(file, id string, src []byte, findings *[]Finding) *Primitive
 		})
 	}
 	for _, n := range d.list(root, "twins") {
-		if !d.mapping(n, "twins entry", "job", "why", "sites") {
+		if !d.mapping(n, "twins entry", "job", "why", "status", "parity", "sites") {
 			continue
 		}
-		twin := Twin{Job: d.str(n, "job", true), Why: d.str(n, "why", true), Line: n.Line}
+		twin := Twin{Job: d.str(n, "job", true), Why: d.str(n, "why", true), Status: d.str(n, "status", false), Parity: d.refs(n, "parity"), Line: n.Line}
 		for _, s := range d.list(n, "sites") {
 			if !d.mapping(s, "site", "path", "note") {
 				continue

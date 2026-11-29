@@ -113,10 +113,16 @@ func run(root string, args []string, stdin io.Reader, stdout, stderr io.Writer) 
 			fmt.Fprintf(stderr, "primitives: %d finding(s)\n", len(findings))
 			return 1
 		}
-		invariants, judged, decisions, twins := 0, 0, 0, 0
+		invariants, judged, decisions, twins, apart := 0, 0, 0, 0, 0
 		for _, p := range c.Primitives {
 			decisions += len(p.Decisions)
-			twins += len(p.Twins)
+			for _, twin := range p.Twins {
+				if twin.Apart() {
+					apart++
+				} else {
+					twins++
+				}
+			}
 			for _, inv := range p.Invariants {
 				invariants++
 				if len(inv.EnforcedBy) == 0 {
@@ -124,8 +130,8 @@ func run(root string, args []string, stdin io.Reader, stdout, stderr io.Writer) 
 				}
 			}
 		}
-		fmt.Fprintf(stdout, "primitives: %d primitives, %d invariants (%d judged only), %d decisions, %d twins left to merge: clean\n",
-			len(c.Primitives), invariants, judged, decisions, twins)
+		fmt.Fprintf(stdout, "primitives: %d primitives, %d invariants (%d judged only), %d decisions, %d twins left to merge, %d kept apart: clean\n",
+			len(c.Primitives), invariants, judged, decisions, twins, apart)
 	case "gen":
 		return gen(c, args, stdout, stderr)
 	case "hook":
@@ -159,10 +165,21 @@ func printTwins(w io.Writer, twins []primitives.Twin) {
 		for _, site := range twin.Sites {
 			fmt.Fprintf(w, "  %s: %s\n", site.Path, site.Note)
 		}
-		fmt.Fprintf(w, "  Not one implementation yet because: %s\n", twin.Why)
+		if twin.Apart() {
+			fmt.Fprintf(w, "  Kept apart, the code cannot be shared: %s\n", twin.Why)
+		} else {
+			fmt.Fprintf(w, "  Not one implementation yet because: %s\n", twin.Why)
+		}
+		for _, ref := range twin.Parity {
+			fmt.Fprintf(w, "  Pinned together by parity test %s\n", ref.Value)
+		}
 		fmt.Fprintln(w, "  Read the applicable registry rules for each site. Probe related inputs against the shared rule.")
 		fmt.Fprintln(w, "  Fix reproducible violations in this change and cover valid behavior with regression tests.")
-		fmt.Fprintln(w, "  Explain any site that needs no change. Share the implementation when the sites can keep the same contract.")
+		if twin.Apart() {
+			fmt.Fprintln(w, "  Explain any site that needs no change. Add the inputs this change touches to the parity test.")
+		} else {
+			fmt.Fprintln(w, "  Explain any site that needs no change. Share the implementation when the sites can keep the same contract.")
+		}
 	}
 }
 
@@ -227,6 +244,18 @@ func printPrimitive(c *primitives.Registry, w io.Writer, p *primitives.Primitive
 		if full {
 			for _, ref := range inv.Applies {
 				fmt.Fprintf(w, "    applies: %s\n", ref.Value)
+			}
+		}
+	}
+	if full {
+		for _, twin := range p.Twins {
+			kind := "left to merge"
+			if twin.Apart() {
+				kind = "kept apart"
+			}
+			fmt.Fprintf(w, "  twin %s: %s\n", kind, twin.Job)
+			for _, ref := range twin.Parity {
+				fmt.Fprintf(w, "    parity %s\n", ref.Value)
 			}
 		}
 	}

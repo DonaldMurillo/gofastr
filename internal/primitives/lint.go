@@ -50,14 +50,7 @@ func (c *Registry) Lint() []Finding {
 		}
 		l.imports(p)
 		for _, twin := range p.Twins {
-			if len(twin.Sites) < 2 {
-				l.errf(twin.Line, "twins entry %q names fewer than two sites", twin.Job)
-			}
-			for _, site := range twin.Sites {
-				if site.Path != "" && !l.isFile(site.Path) {
-					l.errf(site.Line, "site %q is not a file", site.Path)
-				}
-			}
+			l.twin(twin)
 		}
 		l.invariants(p)
 		l.decisions(p)
@@ -148,6 +141,29 @@ func (l *linter) imports(p *Primitive) {
 				l.errf(from.Line, "from %v", err)
 			}
 		}
+	}
+}
+
+func (l *linter) twin(twin Twin) {
+	if len(twin.Sites) < 2 {
+		l.errf(twin.Line, "twins entry %q names fewer than two sites", twin.Job)
+	}
+	for _, site := range twin.Sites {
+		if site.Path != "" && !l.isFile(site.Path) {
+			l.errf(site.Line, "site %q is not a file", site.Path)
+		}
+	}
+	switch twin.Status {
+	case "":
+	case TwinApart:
+		if len(twin.Parity) == 0 {
+			l.errf(twin.Line, "twins entry %q is kept apart but names no parity test: list the <package dir>.<TestName> that pins its sites together under parity", twin.Job)
+		}
+	default:
+		l.errf(twin.Line, "status %q for twins entry %q must be apart, or be left out while the sites wait to be merged", twin.Status, twin.Job)
+	}
+	for _, ref := range twin.Parity {
+		l.enforcer(Enforcer{Kind: KindTest, Ref: ref.Value, Line: ref.Line})
 	}
 }
 
