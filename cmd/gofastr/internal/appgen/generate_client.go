@@ -52,7 +52,10 @@ func renderClient(decls []framework.EntityDeclaration) string {
 	if slices.ContainsFunc(decls, intID) {
 		sb.WriteString("\t\"strconv\"\n")
 	}
-	sb.WriteString("\t\"strings\"\n)\n")
+	if uploads {
+		sb.WriteString("\t\"strings\"\n")
+	}
+	sb.WriteString(")\n")
 	sb.WriteString(`
 // maxBodyBytes caps the bytes buffered from any one response body: the
 // 2xx JSON decode and the non-2xx error snapshot alike. A response bigger
@@ -238,46 +241,90 @@ func (c *Client) watchSSE(ctx context.Context, path string, fn func(event string
 	}
 
 	scanner := bufio.NewScanner(resp.Body)
-	scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)
+	// Allow for a leading BOM, "data: ", the delimiter, an LF from
+	// the previous CRLF, and one extra byte to diagnose overflow.
+	scanner.Buffer(make([]byte, 0, 64*1024), maxBodyBytes+len("\ufeffdata: \r\n")+1)
+	scanner.Split(sseLineSplitter())
 	var event string
 	var data []byte
 	for scanner.Scan() {
-		line := scanner.Text()
-		switch {
-		case line == "":
+		line := scanner.Bytes()
+		if len(line) == 0 {
 			if data != nil {
 				if err := fn(event, data); err != nil {
 					return err
 				}
 			}
 			event, data = "", nil
-		case strings.HasPrefix(line, ":"):
-			// comment / heartbeat
-		case strings.HasPrefix(line, "event:"):
-			event = strings.TrimSpace(strings.TrimPrefix(line, "event:"))
-		case strings.HasPrefix(line, "data:"):
+			continue
+		}
+		field, value := splitSSEField(line)
+		switch string(field) {
+		case "event":
+			event = string(value)
+		case "data":
 			// An event joins its data lines until a blank line; bound the
 			// join at the body cap, or a feed that never ends an event
 			// grows the heap without limit.
-			piece := strings.TrimPrefix(strings.TrimPrefix(line, "data:"), " ")
 			separator := ""
 			if data != nil {
 				separator = "\n"
 			}
-			if len(data)+len(separator)+len(piece) > maxBodyBytes {
+			if len(data)+len(separator)+len(value) > maxBodyBytes {
 				return fmt.Errorf("event data exceeds %d bytes", maxBodyBytes)
 			}
 			if data == nil {
 				data = []byte{}
 			}
 			data = append(data, separator...)
-			data = append(data, piece...)
+			data = append(data, value...)
 		}
 	}
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
 	return scanner.Err()
+}
+
+func splitSSEField(line []byte) (field, value []byte) {
+	field, value, _ = bytes.Cut(line, []byte(":"))
+	return field, bytes.TrimPrefix(value, []byte(" "))
+}
+
+func sseLineSplitter() bufio.SplitFunc {
+	first, skipLF, scanned := true, false, 0
+	return func(input []byte, atEOF bool) (int, []byte, error) {
+		start := 0
+		if skipLF && len(input) > 0 && input[0] == '\n' {
+			start = 1
+		}
+		i := max(start, scanned)
+		for i < len(input) && input[i] != '\r' && input[i] != '\n' {
+			i++
+		}
+		line := input[start:i]
+		if first {
+			line = bytes.TrimPrefix(line, []byte("\ufeff"))
+		}
+		if len(line) > maxBodyBytes {
+			field, value := splitSSEField(line)
+			if string(field) != "data" {
+				return 0, nil, fmt.Errorf("event stream line exceeds %d bytes", maxBodyBytes)
+			}
+			if len(value) > maxBodyBytes {
+				return 0, nil, fmt.Errorf("event data exceeds %d bytes", maxBodyBytes)
+			}
+		}
+		if i < len(input) {
+			first, skipLF, scanned = false, input[i] == '\r', 0
+			return i + 1, line, nil
+		}
+		if atEOF && i > start {
+			return i, line, nil
+		}
+		scanned = i
+		return 0, nil, nil
+	}
 }
 
 `)

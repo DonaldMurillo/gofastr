@@ -13,19 +13,30 @@ import (
 )
 
 func TestSDKWatchPreservesSSEData(t *testing.T) {
-	const stream = ": heartbeat\n\n" +
+	const stream = "\ufeffevent: bom\ndata: first\n\n" +
+		": heartbeat\n\n" +
 		"event: no-data\n\n" +
 		"event: whitespace\ndata:   first  \ndata:\tsecond\t\n\n" +
 		"event: multiline\ndata: first\ndata: second\n\n" +
 		"event: empty\ndata:\n\n" +
 		"event: blank-lines\ndata:\ndata: middle\ndata:\n\n" +
-		"event: no-space\r\ndata:single\r\n\r\n"
+		"event: no-space\r\ndata:single\r\n\r\n" +
+		"event: bare\ndata\n\n" +
+		"event:  two \t\ndata: \ufeffkeep\n\n" +
+		"event: ignored\nevent\ndata: reset\n\n" +
+		"event: cr\rdata: left\rdata: right\r\revent: after\r\ndata: ok\n\n"
 	want, err := json.Marshal([][2]string{
+		{"bom", "first"},
 		{"whitespace", "  first  \n\tsecond\t"},
 		{"multiline", "first\nsecond"},
 		{"empty", ""},
 		{"blank-lines", "\nmiddle\n"},
 		{"no-space", "single"},
+		{"bare", ""},
+		{" two \t", "\ufeffkeep"},
+		{"", "reset"},
+		{"cr", "left\nright"},
+		{"after", "ok"},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -109,5 +120,19 @@ import { Client } from "./client.js";
 const client = new Client({ baseURL: process.env.SSE_URL });
 const got = [];
 await client.posts.watch((event, data) => { got.push([event, data]); });
-assert.deepEqual(got, JSON.parse(process.env.SSE_WANT));
+const want = JSON.parse(process.env.SSE_WANT);
+assert.deepEqual(got, want);
+
+const bytes = new Uint8Array(await (await fetch(process.env.SSE_URL + "/posts/_events")).arrayBuffer());
+let at = 0;
+const body = new ReadableStream({
+  pull(controller) {
+    if (at === bytes.length) controller.close();
+    else controller.enqueue(bytes.subarray(at, ++at));
+  },
+});
+const fragmented = new Client({ baseURL: process.env.SSE_URL, fetch: async () => new Response(body) });
+const fragmentedEvents = [];
+await fragmented.posts.watch((event, data) => { fragmentedEvents.push([event, data]); });
+assert.deepEqual(fragmentedEvents, want);
 `

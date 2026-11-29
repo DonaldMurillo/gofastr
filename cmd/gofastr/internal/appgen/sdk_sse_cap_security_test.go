@@ -52,6 +52,39 @@ func TestWatchBoundsEventData(t *testing.T) {
 		t.Errorf("an event a byte past the cap ended the watch with %v, want the cap error", err)
 	}
 }
+
+func TestWatchBoundsSingleDataLine(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		tail string
+		wantSize int
+		wantErr string
+	}{
+		{"near-cap", "", maxBodyBytes - 2, ""},
+		{"at-cap", "é", maxBodyBytes, ""},
+		{"over-cap", "éA", 0, "event data exceeds"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "text/event-stream")
+				w.Write([]byte("\ufeffdata: " + strings.Repeat("é", maxBodyBytes/2-1) + tc.tail + "\r\n\r\n"))
+			}))
+			defer srv.Close()
+			var got []int
+			err := NewClient(srv.URL, nil).WatchPosts(context.Background(), func(_ string, data []byte) error {
+				got = append(got, len(data))
+				return nil
+			})
+			if tc.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.wantErr) || len(got) != 0 {
+					t.Fatalf("watch delivered sizes %v and error %v, want %q and no event", got, err, tc.wantErr)
+				}
+			} else if err != nil || len(got) != 1 || got[0] != tc.wantSize {
+				t.Fatalf("watch delivered sizes %v and error %v, want [%d] and no error", got, err, tc.wantSize)
+			}
+		})
+	}
+}
 `
 
 // Property: every byte the generated clients buffer from a response is
@@ -116,14 +149,16 @@ function endless(piece) {
     },
   });
 }
-function finite(text) {
+function finite(text, splitBeforeCR = false) {
   const bytes = enc.encode(text);
+  const split = splitBeforeCR ? bytes.indexOf(13) : bytes.length;
   let at = 0;
   return new ReadableStream({
     pull(c) {
       if (at >= bytes.length) { c.close(); return; }
-      c.enqueue(bytes.slice(at, at + (64 << 10)));
-      at += 64 << 10;
+      const end = Math.min(at + (64 << 10), at < split ? split : bytes.length);
+      c.enqueue(bytes.subarray(at, end));
+      at = end;
     },
   });
 }
@@ -140,6 +175,9 @@ const cases = [
   ["line-over-cap", () => finite("x" + e(cap / 2 - 1) + "xx")],
   ["data-at-cap", () => finite(dataLines("AA"))],
   ["data-over-cap", () => finite(dataLines("AAA"))],
+  ["single-near-cap", () => finite("\ufeffdata: " + e(cap / 2 - 1) + "\r\n\r\n", true)],
+  ["single-at-cap", () => finite("\ufeffdata: " + e(cap / 2) + "\r\n\r\n", true)],
+  ["single-over-cap", () => finite("\ufeffdata: " + e(cap / 2) + "A\r\n\r\n", true)],
 ];
 for (const [name, body] of cases) {
   const api = new Client({ baseURL: "http://x", fetch: async () => new Response(body(), { status: 200 }) });
@@ -148,7 +186,7 @@ for (const [name, body] of cases) {
   try {
     await api.posts.watch((_, data) => { sizes.push(enc.encode(data).length); });
   } catch (err) {
-    outcome = "refused";
+    outcome = name.startsWith("single-") ? String(err.body).replaceAll(" ", "_") : "refused";
   }
   console.log(name + ":" + outcome + (sizes.length ? "/" + sizes.join(",") : ""));
 }
@@ -162,7 +200,8 @@ for (const [name, body] of cases) {
 		if err != nil {
 			t.Fatalf("node: %v\n%s", err, out)
 		}
-		want := "endless-line:refused endless-event:refused line-at-cap:ended line-over-cap:refused data-at-cap:ended/1048576 data-over-cap:refused"
+		want := "endless-line:refused endless-event:refused line-at-cap:ended line-over-cap:refused data-at-cap:ended/1048576 data-over-cap:refused " +
+			"single-near-cap:ended/1048574 single-at-cap:ended/1048576 single-over-cap:event_stream_event_data_exceeded_1048576_bytes"
 		if got := strings.Join(strings.Fields(string(out)), " "); got != want {
 			t.Errorf("JS watch() outcomes =\n  %s\nwant\n  %s", got, want)
 		}

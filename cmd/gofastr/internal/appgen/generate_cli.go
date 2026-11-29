@@ -1533,7 +1533,8 @@ func apiFail(err error) int {
 // invalid byte read as U+FFFD. Record text, table headers and server
 // error bodies pass through it before a human-format line: a stored
 // title "\x1b[2J..." cleared the screen of whoever ran list -o table.
-// JSON output needs no scrub: its encoder escapes control bytes.
+// JSON output doesn't use this lossy scrub: watch escapes DEL and C1
+// that the JSON encoder leaves literal, preserving the data values.
 func scrubTerminal(s string) string {
 	return strings.Map(func(r rune) rune {
 		if (r < 0x20 && r != '\t') || r == 0x7f || (r >= 0x80 && r <= 0x9f) {

@@ -728,15 +728,22 @@ const jsClientMethods = `  async do(method, path, body) {
       throw new ApiError(resp.status, await this._readBody(resp));
     }
     const reader = resp.body.getReader();
-    const decoder = new TextDecoder();
+    const decoder = new TextDecoder("utf-8", { ignoreBOM: true });
     // The cap counts UTF-8 bytes, as _readBody and the Go client do; a
     // string's length counts UTF-16 code units, as few as a third of them.
     const encoder = new TextEncoder();
     let buffer = "";
     let lineBytes = 0;
+    let first = true;
+    let bomBytes = 0;
+    let skipLF = false;
     let event = "";
     let data = null;
     let dataBytes = 0;
+    const overCap = async (what) => {
+      try { await reader.cancel(); } catch { /* stream already closed */ }
+      return new ApiError(resp.status, "event stream " + what + " exceeded " + cap + " bytes");
+    };
     for (;;) {
       let chunk;
       try {
@@ -746,22 +753,43 @@ const jsClientMethods = `  async do(method, path, body) {
         throw err;
       }
       if (chunk.done) return;
-      buffer += decoder.decode(chunk.value, { stream: true });
-      // A newline byte is never part of a multi-byte character, so the
-      // bytes after the chunk's last one are the open line's.
-      const nl = chunk.value.lastIndexOf(10);
-      lineBytes = nl < 0 ? lineBytes + chunk.value.byteLength : chunk.value.byteLength - nl - 1;
-      // A line, and an event's joined data, are bounded at the body cap
-      // _readBody enforces: a feed that never ends one would otherwise
-      // grow the subscriber's heap without limit.
-      const overCap = async (what) => {
-        try { await reader.cancel(); } catch { /* stream already closed */ }
-        return new ApiError(resp.status, "event stream " + what + " exceeded " + cap + " bytes");
-      };
-      let idx;
-      while ((idx = buffer.indexOf("\n")) >= 0) {
-        const line = buffer.slice(0, idx).replace(/\r$/, "");
-        buffer = buffer.slice(idx + 1);
+      const bytes = chunk.value;
+      for (let at = 0; at < bytes.length;) {
+        if (skipLF) {
+          skipLF = false;
+          if (bytes[at] === 10) { at++; continue; }
+        }
+        // CR and LF are never inside a UTF-8 sequence. Allow for the
+        // BOM, "data: ", and one byte to diagnose overflow.
+        const limit = Math.min(bytes.length, at + cap + 3 + 6 + 1 - lineBytes);
+        let end = at;
+        while (end < limit && bytes[end] !== 13 && bytes[end] !== 10) end++;
+        const complete = bytes[end] === 13 || bytes[end] === 10;
+        let part = decoder.decode(bytes.subarray(at, end), { stream: !complete });
+        if (first && (part !== "" || complete)) {
+          first = false;
+          if (part.startsWith("\ufeff")) {
+            part = part.slice(1);
+            bomBytes = 3;
+          }
+        }
+        buffer += part;
+        lineBytes += end - at;
+        if (!complete && lineBytes - bomBytes <= cap) break;
+        const line = buffer;
+        const colon = line.indexOf(":");
+        const field = colon < 0 ? line : line.slice(0, colon);
+        const valueStart = colon + (line[colon + 1] === " " ? 2 : 1);
+        if (lineBytes - bomBytes > cap) {
+          if (field !== "data") throw await overCap("line");
+          if (lineBytes - bomBytes - valueStart > cap) throw await overCap("event data");
+        }
+        if (!complete) break;
+        at = end + 1;
+        skipLF = bytes[end] === 13;
+        buffer = "";
+        lineBytes = 0;
+        bomBytes = 0;
         if (line === "") {
           if (data !== null) {
             let parsed = data;
@@ -771,19 +799,16 @@ const jsClientMethods = `  async do(method, path, body) {
           event = "";
           data = null;
           dataBytes = 0;
-        } else if (line.startsWith(":")) {
-          // heartbeat
-        } else if (line.startsWith("event:")) {
-          event = line.slice(6).trim();
-        } else if (line.startsWith("data:")) {
-          const piece = line.slice(line[5] === " " ? 6 : 5);
+        } else if (field === "event") {
+          event = colon < 0 ? "" : line.slice(valueStart);
+        } else if (field === "data") {
+          const piece = colon < 0 ? "" : line.slice(valueStart);
           const separator = data === null ? "" : "\n";
           dataBytes += separator.length + encoder.encode(piece).byteLength;
           if (dataBytes > cap) throw await overCap("event data");
           data = (data ?? "") + separator + piece;
         }
       }
-      if (lineBytes > cap) throw await overCap("line");
     }
   }
 
