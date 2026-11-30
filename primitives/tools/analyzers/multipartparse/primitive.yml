@@ -16,7 +16,7 @@ invariants:
     enforced_by:
       - test: internal/analyzers/multipartparse.TestMultipartParse
   - id: a-refusal-is-not-acceptance
-    rule: A positive test (== or HasPrefix, alone or in an && chain) that is an if condition whose body ends in a diverging statement and parses no form, and a switch case on the constant whose body does the same, do not count as accepting.
+    rule: A positive test (== or HasPrefix, alone or in an && chain) that is an if condition whose body ends in a diverging statement and calls none of ParseForm, ParseMultipartForm, MultipartReader or FormFile (streamsUpload calls one, so it accepts), and a switch case on the constant whose body does the same, do not count as accepting.
     enforced_by:
       - test: internal/analyzers/multipartparse.TestMultipartParse
 decisions:
