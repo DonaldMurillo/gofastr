@@ -24,27 +24,44 @@ func gutter() string {
 	return "    "
 }
 
+type entryMarker struct {
+	glyph     string
+	color     string
+	wholeLine bool
+}
+
+var entryMarkers = []entryMarker{
+	{glyph: "←", color: ansiCyan},
+	{glyph: "→", color: ansiBlue},
+	{glyph: "●", color: ansiYellow},
+	{glyph: "✓", color: ansiGreen},
+	{glyph: "✗", color: ansiRed},
+	{glyph: "…", color: ansiDim, wholeLine: true},
+	{glyph: "──", color: ansiDim, wholeLine: true},
+}
+
+func entryMarkerOf(line string) (entryMarker, bool) {
+	for _, m := range entryMarkers {
+		if strings.HasPrefix(line, m.glyph+" ") {
+			return m, true
+		}
+	}
+	return entryMarker{}, false
+}
+
 func colorizeMarker(line string) string {
+	if m, ok := entryMarkerOf(line); ok {
+		if m.wholeLine {
+			return m.color + line + ansiReset
+		}
+		return m.color + m.glyph + ansiReset + line[len(m.glyph):]
+	}
 	switch {
-	case startsWithRune(line, '→'):
-		return ansiBlue + "→" + ansiReset + line[len("→"):]
-	case startsWithRune(line, '←'):
-		return ansiCyan + "←" + ansiReset + line[len("←"):]
-	case startsWithRune(line, '…'):
-		return ansiDim + line + ansiReset
-	case startsWithRune(line, '●'):
-		return ansiYellow + "●" + ansiReset + line[len("●"):]
 	case startsWithASCII(line, "  ⎿ ✗"):
 		rest := line[len("  ⎿ ✗"):]
 		return "  " + ansiDim + "⎿" + ansiReset + " " + ansiRed + "✗" + ansiReset + rest
 	case strings.HasPrefix(line, "  ⎿"):
 		return "  " + ansiDim + "⎿" + ansiReset + line[len("  ⎿"):]
-	case startsWithRune(line, '✓'):
-		return ansiGreen + "✓" + ansiReset + line[len("✓"):]
-	case startsWithRune(line, '✗'):
-		return ansiRed + "✗" + ansiReset + line[len("✗"):]
-	case startsWithASCII(line, "── "):
-		return ansiDim + line + ansiReset
 	case strings.Contains(line, "… (+") && strings.HasSuffix(strings.TrimRight(line, " "), ")"):
 		return ansiDim + line + ansiReset
 	case startsWithASCII(line, "[error]"):
@@ -53,13 +70,6 @@ func colorizeMarker(line string) string {
 		return ansiYellow + line + ansiReset
 	}
 	return line
-}
-
-func startsWithRune(s string, r rune) bool {
-	for _, c := range s {
-		return c == r
-	}
-	return false
 }
 
 func startsWithASCII(s, prefix string) bool {

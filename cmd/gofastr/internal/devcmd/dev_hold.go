@@ -5,7 +5,6 @@ import (
 	"html"
 	"net"
 	"net/http"
-	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -13,6 +12,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/cli"
 	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/loopback"
 	"github.com/DonaldMurillo/gofastr/core/mediatype"
+	"github.com/DonaldMurillo/gofastr/core/textsafe"
 	"github.com/DonaldMurillo/gofastr/framework/dev"
 )
 
@@ -83,7 +83,7 @@ func (h *devHold) show(phase, detail string) {
 		return
 	}
 	h.mu.Lock()
-	h.phase, h.detail = phase, tailString(stripANSI(detail), holdDetailLimit)
+	h.phase, h.detail = phase, tailString(textsafe.StripANSI(detail), holdDetailLimit)
 	h.gen++
 	close(h.changed)
 	h.changed = make(chan struct{})
@@ -253,18 +253,6 @@ func holdPage(title, lead, detail, id string) string {
 	fmt.Fprintf(&b, `</main><script src="%s" data-hold-id="%s"></script>`, holdScriptURL, html.EscapeString(id))
 	b.WriteString(`</body></html>`)
 	return b.String()
-}
-
-var ansiEscape = regexp.MustCompile(`\x1b\[[0-9;]*[A-Za-z]`)
-
-func stripANSI(s string) string {
-	for {
-		next := ansiEscape.ReplaceAllString(s, "")
-		if next == s {
-			return s
-		}
-		s = next
-	}
 }
 
 func tailString(s string, limit int) string {

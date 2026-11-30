@@ -34,10 +34,10 @@ invariants:
     enforced_by:
       - test: cmd/gofastr/internal/devcmd.TestDevHoldServesItsReloadScript
   - id: output-is-escaped-stripped-and-tailed
-    rule: The output a hold shows has every ANSI escape removed, repeated until none is left, keeps its last holdDetailLimit bytes and is HTML-escaped in the page.
+    rule: The output a hold shows loses every whole escape sequence through textsafe.StripANSI, OSC and nested CSI included, keeps its last holdDetailLimit bytes and is HTML-escaped in the page.
     enforced_by:
       - test: cmd/gofastr/internal/devcmd.TestDevHoldStripsEscapesFromTheOutput
-      - test: cmd/gofastr/internal/devcmd.TestStripANSIDoesNotReassemble
+      - test: cmd/gofastr/internal/devcmd.TestHoldDetailLosesWholeEscapes
       - test: cmd/gofastr/internal/devcmd.TestDevHoldKeepsTheTailOfLongOutput
       - test: cmd/gofastr/internal/devcmd.TestDevHoldShowsBuildError
   - id: release-frees-the-port

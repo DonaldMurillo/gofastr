@@ -3,17 +3,9 @@ summary: The centred overlay panel the info slash commands open (help, tasks, we
 code:
   - framework/experimental/harness/client/tui/modal.go
   - framework/experimental/harness/client/tui/sanitize.go
-twins:
-  - job: Remove whole ANSI escape sequences, parameters included, from text that will be shown.
-    why: devcmd's copy lives in an internal package of cmd/gofastr and strips build output for an HTML page, while the TUI's also handles 8-bit C1 introducers; nothing shared holds either.
-    sites:
-      - path: framework/experimental/harness/client/tui/sanitize.go
-        note: stripANSISequences, for modal titles and lines.
-      - path: cmd/gofastr/internal/devcmd/dev_hold.go
-        note: stripANSI, for the dev hold page's build output.
 invariants:
   - id: modal-text-strips-whole-sequences
-    rule: openModal passes every title and line through sanitizeModalText, which removes whole escape sequences (CSI, OSC, DCS, SOS, PM, APC, 7-bit and 8-bit) with their parameters, drops every other textsafe.IsUnsafe rune and turns a newline into a space.
+    rule: openModal passes every title and line through sanitizeModalText, which removes whole escape sequences through textsafe.StripANSI (CSI, OSC, DCS, SOS, PM, APC, 7-bit and 8-bit) with their parameters, drops every other textsafe.IsUnsafe rune and turns a newline into a space.
     enforced_by:
       - test: framework/experimental/harness/client/tui.TestModalRedEscapesInjectedTasks
       - test: framework/experimental/harness/client/tui.TestModalTextStrips8BitStringSequences
