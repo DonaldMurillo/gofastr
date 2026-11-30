@@ -16,6 +16,10 @@ invariants:
     rule: Mount trims slashes off BasePath and prefixes one, and an empty or "/" BasePath mounts the site at /docs/api.
     enforced_by:
       - test: framework/sdkdocs.TestSweepMountNormalizesPaths
+  - id: api-prefix-is-the-framework-mount
+    rule: Mount cleans Config.APIPrefix with mountpath.NormalizePrefix, the function framework.App mounts the entity API with, so every spelling of a prefix documents the path the server serves.
+    enforced_by:
+      - test: framework/sdkdocs.TestAPIPrefixIsTheFrameworkMount
   - id: each-base-path-owns-a-drawer
     rule: Distinct normalized BasePaths on the same router have distinct drawer routes and each trigger opens the drawer for its own mount.
     enforced_by:
