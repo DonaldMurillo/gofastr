@@ -21,3 +21,11 @@ decisions:
       - option: Match the decoded path whatever the escaping.
         why: A router that matches on the escaped path sees different segments, so /api%2Fx would pass the gate as /api/x and route elsewhere.
     upholds: [only-paths-the-router-sees-the-same]
+  - id: framework-routes-stay-gated
+    date: 2026-11-30
+    status: accepted
+    decision: Validate refuses /__gofastr and every prefix under it, so no OpenPrefixes entry can open the framework's own routes.
+    rejected:
+      - option: Let an app open a framework route it chooses, such as one under /__gofastr/.
+        why: That tree holds the runtime, the SSE bus and the sign-in routes, so opening any part of it would let a page on another origin reach the session the gate guards.
+    upholds: [prefix-is-plain-and-not-the-framework]

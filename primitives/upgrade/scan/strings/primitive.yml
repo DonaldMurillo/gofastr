@@ -43,8 +43,23 @@ invariants:
       - test: internal/upgrade/scan.TestAttrsMapKey
       - test: internal/upgrade/scan.TestAttrsPrefixForm
       - test: internal/upgrade/scan.TestAttrsInsideMarkup
+      - test: internal/upgrade/scan.TestAttrsRightBoundaries
       - test: internal/upgrade/scan.TestStringAttrsFoldASCII
+  - id: tags-and-import-paths-are-silent
+    rule: A struct tag or an import path is never matched, under any strings note, because go/types records no constant value for either.
+    enforced_by:
+      - test: internal/upgrade/scan.TestStringsSkipTagsAndImportPaths
   - id: properties-with-boundaries
     rule: A custom property matches only where neither side continues it with a letter, digit, "_" or "-".
     enforced_by:
       - test: internal/upgrade/scan.TestPropertiesVarRead
+decisions:
+  - id: no-skip-set-for-tags-and-imports
+    date: 2026-11-30
+    status: accepted
+    decision: The strings matcher reads only what go/types records as a constant string, with no separate set of positions to skip.
+    rejected:
+      - option: Keep an excluded set of struct tag and import path positions.
+        why: go/types records no constant for either, so the set skipped nothing the constant check did not already drop.
+    revisit_if: go/types starts recording a constant value for a struct tag or an import path.
+    upholds: [tags-and-import-paths-are-silent]

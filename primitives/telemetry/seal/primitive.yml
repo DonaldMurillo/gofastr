@@ -32,10 +32,15 @@ invariants:
       - test: internal/telemetry.TestSealedTraceLookup
       - test: internal/telemetry.TestIndexBlockOutOfRangeIsPassedOver
   - id: one-index-builder
-    rule: sealDay and rebuildIndex file each line through the same traceHeads.add and widen, so a rebuilt index finds every trace and block a sealed one does.
+    rule: sealDay and rebuildIndex file each line through the same traceHeads.add and widen, so a rebuilt index and summaries file are the sealed ones byte for byte, block times included, and a windowed query reads the same blocks after a repair.
     enforced_by:
+      - test: internal/telemetry.TestRebuiltIndexMatchesTheSealedOne
       - test: internal/telemetry.TestDamagedIndexIsRefusedAndRebuilt
       - test: internal/telemetry.TestSealedTraceLookup
+  - id: untimed-block-covers-no-time
+    rule: A block holding no timed line is indexed as covering 0 to 0 by sealing and repair alike, so a read with no window reads it and a windowed read passes over it.
+    enforced_by:
+      - test: internal/telemetry.TestABlockWithNoTimedLineCoversNoTime
 decisions:
   - id: lookup-checks-shape-not-checksum
     date: 2026-11-29
@@ -53,3 +58,12 @@ decisions:
       - option: Keep a copy of the loop in sealDay and in rebuildIndex.
         why: The two copies had to agree for a rebuilt index to find what the sealed one did, and nothing compared them.
     upholds: [one-index-builder]
+  - id: untimed-block-covers-no-time
+    date: 2026-11-29
+    status: accepted
+    decision: A block with no timed line is indexed as covering 0 to 0, which a windowed read skips, since every reader drops a line without a time and so has nothing to find in such a block.
+    rejected:
+      - option: Have the block borrow the last time of the block before it, as flush and rebuildIndex once both did.
+        why: It was a third copy of the time-range logic to keep in step across sealing and repair, and it only made windowed reads unpack blocks whose lines they then drop.
+    revisit_if: A reader starts returning log or trace lines that carry no time.
+    upholds: [untimed-block-covers-no-time, one-index-builder]

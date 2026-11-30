@@ -95,3 +95,32 @@ func TestParseVerifyArgsCapabilityBeatsADirectory(t *testing.T) {
 		t.Errorf("root = %q, capabilities = %v; want the capability", opts.root, opts.capabilities)
 	}
 }
+
+// Upper-casing the verb makes the two routes one, a finding only a fresh analysis after --fix can see.
+func TestVerifyFixReportsFindingsTheFixCaused(t *testing.T) {
+	dir := clitest.WriteModule(t, map[string]string{"main.go": `package main
+
+import "github.com/DonaldMurillo/gofastr/core/router"
+
+func wire(r *router.Router) {
+	r.Handle("post", "/orders", nil)
+	r.Handle("POST", "/orders", nil)
+}
+`})
+	out, code := captureVerify(t, []string{"--root", dir, "--no-vet", "--json", "--fix", "routing"})
+	var doc struct {
+		Diagnostics []struct {
+			Rule string `json:"rule"`
+		} `json:"diagnostics"`
+		Fixed []contracts.FixedDiagnostic `json:"fixed"`
+	}
+	if err := json.Unmarshal([]byte(out), &doc); err != nil {
+		t.Fatalf("stdout is not JSON: %v\n%s", err, out)
+	}
+	if len(doc.Fixed) != 1 || doc.Fixed[0].Rule != contracts.RuleNonUppercaseVerb {
+		t.Fatalf("fixed = %+v, want the one %s finding", doc.Fixed, contracts.RuleNonUppercaseVerb)
+	}
+	if len(doc.Diagnostics) != 1 || doc.Diagnostics[0].Rule != contracts.RuleDuplicateRoute || code == 0 {
+		t.Errorf("after --fix the report lists %+v (exit %d), want the %s the fix caused: it was not re-run", doc.Diagnostics, code, contracts.RuleDuplicateRoute)
+	}
+}

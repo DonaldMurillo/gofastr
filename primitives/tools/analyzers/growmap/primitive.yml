@@ -16,7 +16,7 @@ invariants:
     enforced_by:
       - test: internal/analyzers/growmap.TestGrowMap
   - id: only-a-clock-driven-delete-sweeps
-    rule: A delete, clear or reassign of f counts as a sweep only under an if whose condition reads the clock or compares times, in a select case or range on a time.Time channel, or in a for loop whose body receives from one; a caller-driven delete or an expire-named clear with no clock in it does not count.
+    rule: A delete, clear or reassign of f counts as a sweep only under an if whose condition reads the clock or compares times, in a select case on a time.Time channel, in a range over a Ticker's or Timer's C or time.Tick, or in a for loop after a statement of its body that waits on the clock (a bare time-channel receive, or a select whose other cases all leave the iteration); a caller-driven delete (kept, keptAfter, tickAfter), a range over a time.Time channel nothing sends on (idle) and an expire-named clear with no clock in it do not count.
     enforced_by:
       - test: internal/analyzers/growmap.TestGrowMap
   - id: a-deferred-release-silences

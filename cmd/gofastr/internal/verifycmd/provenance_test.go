@@ -73,3 +73,37 @@ func TestReportProvenance(t *testing.T) {
 		t.Fatalf("warns = %q", warns)
 	}
 }
+
+// A marked file over provenanceMaxBytes is left out of the scan; one at the limit is read.
+func TestScanProvenanceSkipsFilesOverTheSizeLimit(t *testing.T) {
+	root := t.TempDir()
+	m := codegen.Marker{Generator: "app", Kind: codegen.KindDerived, Version: "v0.92.0"}
+	for name, size := range map[string]int{"at.go": provenanceMaxBytes, "over.go": provenanceMaxBytes + 1} {
+		stamped, err := codegen.Stamp(name, "package app\n", m)
+		if err != nil {
+			t.Fatal(err)
+		}
+		pad := size - len(stamped)
+		if pad < 1 {
+			t.Fatalf("premise: the stamped file is already %d bytes", len(stamped))
+		}
+		body := stamped + "//" + strings.Repeat("x", pad-3) + "\n"
+		if len(body) != size {
+			t.Fatalf("premise: %s is %d bytes, want %d", name, len(body), size)
+		}
+		if err := os.WriteFile(filepath.Join(root, name), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	found, err := ScanProvenance(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, e := range found {
+		got = append(got, e.Path)
+	}
+	if len(got) != 1 || got[0] != "at.go" {
+		t.Errorf("scanned %v, want only at.go: a file over %d bytes is skipped", got, provenanceMaxBytes)
+	}
+}
