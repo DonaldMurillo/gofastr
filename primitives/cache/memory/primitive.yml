@@ -10,10 +10,20 @@ invariants:
     enforced_by:
       - test: battery/cache.TestMemoryCache_NegativeTTLNotImmortal
   - id: lru-cap
-    rule: With WithMaxEntries n, inserting past n entries evicts the least recently used, and a Get refreshes an entry's recency.
+    rule: With WithMaxEntries n, inserting a new key when n entries are live evicts the least recently used, and a Get refreshes an entry's recency.
     enforced_by:
       - test: battery/cache.TestMemoryCacheBoundedEvicts
       - test: battery/cache.TestMemoryCacheLRUKeepsRecent
+  - id: reclaim-expired-before-evicting-live
+    rule: Inserting a new key at the WithMaxEntries cap reclaims expired entries before evicting any live entry, even when background cleanup is disabled.
+    enforced_by:
+      - test: battery/cache.TestMemoryCacheReclaimsExpiredBeforeEvictingLive
+      - test: battery/cache.TestMemoryCachePopsExpiredHeapEntriesAtCapacity
+  - id: bounded-expiry-index
+    rule: A bounded MemoryCache indexes exactly its TTL entries in an expiry min-heap, so insertion at capacity and periodic cleanup can stop at the first unexpired entry.
+    enforced_by:
+      - test: battery/cache.TestMemoryCacheExpiryHeapTracksEntryChanges
+      - test: battery/cache.TestMemoryCachePopsExpiredHeapEntriesAtCapacity
   - id: battery-stop-ends-cleanup
     rule: The battery's OnStop calls MemoryCache's Close, ending its cleanup goroutine.
     enforced_by:

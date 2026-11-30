@@ -16,8 +16,8 @@ import (
 type Router struct {
 	screens       map[string]*Screen // path → screen (exact matches)
 	dynamic       []dynamicRoute     // pattern-based routes
-	exactRedir    map[string]string  // exact from → to (permanent redirect)
-	patternRedir  []patternRedirect  // dynamic from → to (param passthrough)
+	exactRedir    map[string]exactRedirect
+	patternRedir  []patternRedirect // dynamic from → to (param passthrough)
 	defaultLayout *Layout
 	layoutsGen    atomic.Uint64
 }

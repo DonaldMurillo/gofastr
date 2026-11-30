@@ -3,7 +3,10 @@ package render_test
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"io"
+	"log/slog"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -232,5 +235,169 @@ func TestRespondJSONRefusesBigStatus(t *testing.T) {
 	}
 	if res, body := get(t, app.Router(), "/big"); res.StatusCode < 500 {
 		t.Errorf("GET /big = %d %q, want a server error", res.StatusCode, body)
+	}
+}
+
+// Informational 1xx statuses are interim responses, not final JSON
+// responses. Over a real HTTP server, writing 103 without a final status
+// caused net/http to emit an implicit empty 200 OK.
+func TestRespondJSONInformationalStatusOverHTTP(t *testing.T) {
+	app, _ := newTestApp(t)
+	w := world.New()
+	w.Routes = []*world.Route{
+		{Method: "GET", Path: "/r100", Action: world.Action{
+			Kind: world.ActionRespondJSON, Params: map[string]any{"status": 100, "body": map[string]any{"ok": true}},
+		}},
+		{Method: "GET", Path: "/r103", Action: world.Action{
+			Kind: world.ActionRespondJSON, Params: map[string]any{"status": 103, "body": map[string]any{"ok": true}},
+		}},
+		{Method: "GET", Path: "/r199", Action: world.Action{
+			Kind: world.ActionRespondJSON, Params: map[string]any{"status": 199, "body": map[string]any{"ok": true}},
+		}},
+		{Method: "GET", Path: "/r201", Action: world.Action{
+			Kind: world.ActionRespondJSON, Params: map[string]any{"status": 201, "body": map[string]any{"ok": true}},
+		}},
+		{Method: "GET", Path: "/r99", Action: world.Action{
+			Kind: world.ActionRespondJSON, Params: map[string]any{"status": 99, "body": map[string]any{"ok": true}},
+		}},
+	}
+	if err := render.Apply(app, w); err != nil {
+		t.Fatalf("Apply: %v", err)
+	}
+	srv := httptest.NewServer(app.Router())
+	defer srv.Close()
+
+	for _, tc := range []struct {
+		path       string
+		wantStatus int
+		wantBody   string
+	}{
+		{"/r100", http.StatusInternalServerError, "render failed\n"},
+		{"/r103", http.StatusInternalServerError, "render failed\n"},
+		{"/r199", http.StatusInternalServerError, "render failed\n"},
+		{"/r99", http.StatusInternalServerError, "render failed\n"},
+		{"/r201", http.StatusCreated, "{\"ok\":true}\n"},
+	} {
+		res, err := srv.Client().Get(srv.URL + tc.path)
+		if err != nil {
+			t.Fatalf("GET %s: %v", tc.path, err)
+		}
+		raw, err := io.ReadAll(res.Body)
+		_ = res.Body.Close()
+		if err != nil {
+			t.Fatalf("GET %s read body: %v", tc.path, err)
+		}
+		if res.StatusCode != tc.wantStatus || string(raw) != tc.wantBody {
+			t.Errorf("GET %s = %d %q, want %d %q", tc.path, res.StatusCode, string(raw), tc.wantStatus, tc.wantBody)
+		}
+	}
+}
+
+type failingBodyWriter struct {
+	header      http.Header
+	status      int
+	headerCalls int
+	writeCalls  int
+	writeErr    error
+}
+
+func (f *failingBodyWriter) Header() http.Header {
+	if f.header == nil {
+		f.header = make(http.Header)
+	}
+	return f.header
+}
+
+func (f *failingBodyWriter) WriteHeader(code int) {
+	f.headerCalls++
+	if f.status == 0 {
+		f.status = code
+	}
+}
+
+func (f *failingBodyWriter) Write([]byte) (int, error) {
+	f.writeCalls++
+	return 0, f.writeErr
+}
+
+// A WriteTo error before headers are written (such as json.Marshal failing
+// on an unmarshalable body) must log and answer 500 rather than letting
+// net/http emit an implicit empty 200. A WriteTo error after headers are
+// written must log without sending a duplicate header or error body.
+func TestApplyRouteWriteToErrors(t *testing.T) {
+	var logs bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+
+	app, _ := newTestApp(t)
+	w := world.New()
+	w.Routes = []*world.Route{
+		{Method: "GET", Path: "/bad-chan", Action: world.Action{
+			Kind:   world.ActionRespondJSON,
+			Params: map[string]any{"status": 201, "body": make(chan int)},
+		}},
+		{Method: "GET", Path: "/bad-nan", Action: world.Action{
+			Kind:   world.ActionRespondJSON,
+			Params: map[string]any{"status": 201, "body": math.NaN()},
+		}},
+		{Method: "GET", Path: "/ok", Action: world.Action{
+			Kind:   world.ActionRespondJSON,
+			Params: map[string]any{"status": 201, "body": map[string]any{"ok": true}},
+		}},
+	}
+	if err := render.Apply(app, w); err != nil {
+		t.Fatalf("Apply: %v", err)
+	}
+	srv := httptest.NewServer(app.Router())
+	defer srv.Close()
+
+	for _, path := range []string{"/bad-chan", "/bad-nan"} {
+		logs.Reset()
+		res, err := srv.Client().Get(srv.URL + path)
+		if err != nil {
+			t.Fatalf("GET %s: %v", path, err)
+		}
+		raw, err := io.ReadAll(res.Body)
+		_ = res.Body.Close()
+		if err != nil {
+			t.Fatalf("GET %s read body: %v", path, err)
+		}
+		if res.StatusCode != http.StatusInternalServerError || string(raw) != "render failed\n" {
+			t.Errorf("GET %s = %d %q, want 500 %q", path, res.StatusCode, string(raw), "render failed\n")
+		}
+		logLine := logs.String()
+		if !strings.Contains(logLine, "kiln render") || !strings.Contains(logLine, "method=GET") || !strings.Contains(logLine, "path="+path) {
+			t.Errorf("GET %s: expected error log with method/path, got %q", path, logLine)
+		}
+	}
+
+	// Post-header write failure: log the error, do not write a second header or error body.
+	// WithoutDefaultMiddleware ensures failingBodyWriter reaches WriteTo directly
+	// rather than being buffered by default timeout middleware.
+	directApp := framework.NewApp(framework.WithoutDefaultMiddleware())
+	directWorld := world.New()
+	directWorld.Routes = []*world.Route{
+		{Method: "GET", Path: "/ok", Action: world.Action{
+			Kind:   world.ActionRespondJSON,
+			Params: map[string]any{"status": 201, "body": map[string]any{"ok": true}},
+		}},
+	}
+	if err := render.Apply(directApp, directWorld); err != nil {
+		t.Fatalf("Apply direct: %v", err)
+	}
+	logs.Reset()
+	writeErr := errors.New("broken pipe")
+	fw := &failingBodyWriter{writeErr: writeErr}
+	directApp.Router().ServeHTTP(fw, httptest.NewRequest(http.MethodGet, "/ok", nil))
+	if fw.status != http.StatusCreated || fw.headerCalls != 1 {
+		t.Errorf("post-header error: status=%d headerCalls=%d, want 201 and 1", fw.status, fw.headerCalls)
+	}
+	if fw.writeCalls != 1 {
+		t.Errorf("post-header error: writeCalls=%d, want 1 (must not append error body)", fw.writeCalls)
+	}
+	postLog := logs.String()
+	if !strings.Contains(postLog, "broken pipe") || !strings.Contains(postLog, "method=GET") || !strings.Contains(postLog, "path=/ok") {
+		t.Errorf("post-header error: expected log with broken pipe and method/path, got %q", postLog)
 	}
 }
