@@ -51,6 +51,7 @@ invariants:
     rule: The process becomes the analyzer driver only when GOFASTR_VETTOOL is 1 and its arguments are a call go vet makes on a vettool.
     enforced_by:
       - test: cmd/gofastr.TestVettoolEnvNeedsVetArgs
+      - test: cmd/gofastr/internal/verifycmd.TestVettoolHandoffNeedsTheEnv
   - id: json-stdout-is-one-document
     rule: In --json mode stdout holds one JSON document on every path, a flag error, a refusal, a vet failure, a baseline write and a report alike, and the notices text mode prints go in its notices field.
     enforced_by:
@@ -70,6 +71,7 @@ invariants:
     enforced_by:
       - test: cmd/gofastr/internal/verifycmd.TestVerifyRuleFilterRejectsAnUnknownRule
       - test: cmd/gofastr/internal/verifycmd.TestParseVerifyArgsRejectsUnknownCapability
+      - test: cmd/gofastr/internal/verifycmd.TestParseVerifyArgsRejectsAWordAfterTheRoot
       - test: cmd/gofastr/internal/verifycmd.TestParseVerifyArgsRejectsUnknownFlag
   - id: narrowing-comes-last
     rule: The analyzers always run on the whole tree, and --changed and --rule narrow the report only after the baseline has been applied to all of it, so a suppressed slot stays taken and other rules' baseline entries are not counted as over-accepting.
@@ -120,6 +122,7 @@ invariants:
     enforced_by:
       - test: cmd/gofastr/internal/verifycmd.TestParseVerifyArgsAcceptsDirectoryAsRoot
       - test: cmd/gofastr/internal/verifycmd.TestParseVerifyArgsCapabilityBeatsADirectory
+      - test: cmd/gofastr/internal/verifycmd.TestParseVerifyArgsRejectsAWordAfterTheRoot
       - test: cmd/gofastr/internal/verifycmd.TestParseVerifyArgsRejectsUnknownCapability
   - id: provenance-report
     rule: verify counts marked files by kind, generator and version, warns for each edited derived file, and counts edited scaffold files without a warning; the scan skips testdata and every tree sourcewalk skips, but not the root it is given, and leaves out a file over provenanceMaxBytes (4 MiB).
