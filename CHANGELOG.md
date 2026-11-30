@@ -233,6 +233,9 @@ few lines, and link the PR or the docs page for the rest.
   v5 leaves dotfiles out.
 
 ### Fixed
+- The harness session store's `RotateKEK` and `ImportDEK` refuse a key
+  that is not 32 bytes. They used to wrap the DEK under a 16- or 24-byte
+  key, which `LoadOrCreateDEK` can never unwrap, locking the log.
 - The WebSocket upgrade's default origin check (`stream.WSConfig` with no
   `CheckOrigin`) is `netguard.OriginAllowed`, so a hostless `Origin` such
   as `null` is refused even on a request with no `Host`.
