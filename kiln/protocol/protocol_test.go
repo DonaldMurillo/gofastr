@@ -48,6 +48,7 @@ func TestAddRouteLiteralResponseStatusMatchesResolve(t *testing.T) {
 		{"negative-zero-number", json.Number("-0"), false},
 		{"fraction-float", float64(200.5), false},
 		{"fraction-number", json.Number("200.5"), false},
+		{"fraction-rounded-to-integer", json.Number("200.000000000000001"), false},
 		{"bool", true, false},
 		{"object", map[string]any{}, false},
 		{"integral-float", float64(200), true},
