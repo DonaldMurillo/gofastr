@@ -201,6 +201,12 @@ few lines, and link the PR or the docs page for the rest.
   an absolute URL), and negotiated Markdown. For example, `/search?q=a b`
   is sent as `/search?q=a%20b`
   ([#977](https://github.com/DonaldMurillo/gofastr/pull/977)).
+- **BREAKING:** `handler.IsSafeRelativePath` and `handler.SafeRelativePathOr`
+  reject paths with `.` or `..` segments, including percent-encoded forms.
+  Use the final rooted target (for example, `/reports` instead of
+  `/drafts/../reports`) for redirects. `app.Redirect` and
+  `app.RedirectPattern` panic at registration on such a target, and a
+  pattern substitution that produces one is not redirected. ([#976](https://github.com/DonaldMurillo/gofastr/pull/976))
 - **BREAKING:** `static.Builder.BasePath` and `App.ExportStatic` now reject
   invalid URL bases before writing files. Use a clean absolute path such as
   `/docs` instead of a full URL, relative path, or ambiguous segments.
