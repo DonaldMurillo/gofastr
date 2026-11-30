@@ -43,6 +43,7 @@ invariants:
     rule: The SQL file parser imposes no line length limit and still reads a final line without a newline and normalizes CRLF to LF.
     enforced_by:
       - test: cmd/gofastr/internal/migratecmd.TestRunMigrateAppliesLongSQLLine
+      - test: core/migrate.TestRegisterFromReaderLineEndings
   - id: migration-read-errors-are-returned
     rule: RegisterFromReader returns non-EOF read errors even after reading valid SQL, instead of registering a possibly truncated migration.
     enforced_by:
