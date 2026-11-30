@@ -42,6 +42,10 @@ invariants:
     rule: On a scoped SQLStore, erasing a user deletes the subscribers they own, and the data export of the subscriber table carries neither the secret nor the credential.
     enforced_by:
       - test: battery/webhook.TestEraseRemovesOwnedSubscribers
+  - id: test-send-is-bounded
+    rule: TestIn queues one webhook.test delivery for a subscriber in the caller's scope whatever its patterns, and refuses a paused subscriber with ErrPaused and a second test inside TestCooldown with ErrTooSoon.
+    enforced_by:
+      - test: battery/webhook/webhookapi.TestSelfServiceLifecycle
 decisions:
   - id: scoping-is-an-addon
     date: 2026-11-30

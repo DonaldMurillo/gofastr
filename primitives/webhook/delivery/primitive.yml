@@ -130,6 +130,11 @@ invariants:
     rule: PublishScopedViews queues the app payload for global subscribers and the scoped payload for owner and tenant subscribers, and queues nothing for a scoped subscriber when the scoped payload is nil.
     enforced_by:
       - test: battery/webhook.TestScopedBridgeWithoutProjectorSkipsScoped
+  - id: refusals-are-marked
+    rule: Every error Subscribe returns for a subscriber it will not store matches ErrRefused through errors.Is and keeps its own message and cause; a store failure does not match.
+    enforced_by:
+      - test: battery/webhook.TestSubscribeRefusesAuthOnSigHeader
+      - test: battery/webhook/webhookapi.TestLimitsAndBadURL
 decisions:
   - id: wrap-custom-clients
     date: 2026-11-20

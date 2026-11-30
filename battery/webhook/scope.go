@@ -2,8 +2,10 @@ package webhook
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/DonaldMurillo/gofastr/core/textsafe"
 )
@@ -69,6 +71,9 @@ type ScopedStore interface {
 	// GetDelivery returns (nil, nil) for an unknown id.
 	GetDelivery(ctx context.Context, id string) (*Delivery, error)
 }
+
+// Scoped reports whether the Manager was built with Options.Scoped.
+func (m *Manager) Scoped() bool { return m.opts.Scoped }
 
 func (m *Manager) scopedStore() (ScopedStore, error) {
 	if !m.opts.Scoped {
@@ -188,6 +193,56 @@ func (m *Manager) ReplayIn(ctx context.Context, s Scope, id string) error {
 		return err
 	}
 	return m.Replay(ctx, id)
+}
+
+// TestEvent is the event name TestIn queues.
+const TestEvent = "webhook.test"
+
+// TestCooldown is how soon after one TestIn the same subscriber may be
+// tested again.
+const TestCooldown = 10 * time.Second
+
+// ErrTooSoon is returned by TestIn inside TestCooldown of the subscriber's
+// last test.
+var ErrTooSoon = errors.New("webhook: test sent too recently")
+
+// ErrPaused is returned by TestIn for a paused subscriber, which would
+// dead-letter the test unsent.
+var ErrPaused = errors.New("webhook: subscriber is paused")
+
+// TestIn queues one TestEvent delivery to subscriber id, whatever its event
+// patterns, when it belongs to scope s and was not tested in the last
+// TestCooldown.
+func (m *Manager) TestIn(ctx context.Context, s Scope, id string) (Delivery, error) {
+	sub, err := m.SubscriberIn(ctx, s, id)
+	if err != nil {
+		return Delivery{}, err
+	}
+	if !sub.Active {
+		return Delivery{}, ErrPaused
+	}
+	now := m.nowFn()
+	recent, err := m.store.ListDeliveries(ctx, id, 20)
+	if err != nil {
+		return Delivery{}, err
+	}
+	for _, d := range recent {
+		if d.Event == TestEvent && now.Sub(d.CreatedAt) < TestCooldown {
+			return Delivery{}, ErrTooSoon
+		}
+	}
+	payload, err := json.Marshal(map[string]any{"type": TestEvent, "subscriberId": sub.ID, "sentAt": now.UTC()})
+	if err != nil {
+		return Delivery{}, err
+	}
+	d := Delivery{
+		ID: newID(), SubscriberID: sub.ID, Event: TestEvent, Payload: payload,
+		Status: StatusPending, NextAttemptAt: now, CreatedAt: now, UpdatedAt: now, Owner: s.Owner,
+	}
+	if err := m.store.AddDelivery(ctx, d); err != nil {
+		return Delivery{}, err
+	}
+	return d, nil
 }
 
 func checkScopedStore(s Store) {
