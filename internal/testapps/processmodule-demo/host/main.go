@@ -1,23 +1,11 @@
-// Command host is the processmodule-demo's host app. It registers the demo
-// module (internal/testapps/processmodule-demo) as an UNTRUSTED process module, so
-// the child runs under this host's sandbox backend (bwrap on Linux,
-// sandbox-exec on macOS), and serves the module's routes:
+// Command host is the processmodule-demo's host app. It serves the demo
+// module as an untrusted process module under this machine's sandbox, or
+// with -trust=trusted under crash isolation only:
 //
-//	go build -o dist/examples/processmodule-demo ./internal/testapps/processmodule-demo
 //	go run ./internal/testapps/processmodule-demo/host -module dist/examples/processmodule-demo
 //	curl localhost:8091/demo/hello
 //
-// Before it registers the module the host asks
-// [framework.App.ProcessModuleSandbox] whether this machine can confine an
-// untrusted module at all. That call probes the backend with the P1–P7
-// conformance suite, re-running THIS binary as the probe child; the
-// framework's package init answers the probe, so main has no hook for it.
-// On a host that does not conform the module stays off and the host says
-// which probe failed; -trust=trusted runs it with crash isolation only.
-//
-// -check-sandbox prints the conformance report as JSON and exits. The
-// tests (and the sandbox-conformance CI job) use it to run the probe
-// through a real host binary rather than the framework's test binary.
+// -check-sandbox prints the sandbox conformance report as JSON and exits.
 package main
 
 import (
@@ -38,10 +26,8 @@ import (
 	_ "github.com/DonaldMurillo/gofastr/sqlite/stdlib"
 )
 
-// moduleName is the demo module's operator-approved name.
 const moduleName = "demo"
 
-// exitNoSandbox is the exit code when an untrusted module cannot run here.
 const exitNoSandbox = 3
 
 func main() {
@@ -96,10 +82,6 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 
-	// Ask first, so a machine without a conforming sandbox still boots
-	// and says why. RegisterProcessModule would refuse the untrusted
-	// module anyway (it panics with the same report); there is no
-	// fallback to the trusted runner.
 	if tier == framework.TrustUntrusted {
 		if _, err := app.ProcessModuleSandbox(); err != nil {
 			fmt.Fprintf(stderr, "host: this machine cannot run untrusted modules, so the demo module stays off.\n%v\n"+
@@ -108,10 +90,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 		}
 	}
 
-	// The demo module requests no grants, so the approved set is empty.
 	app.RegisterProcessModule(desc, framework.ApprovedGrants{})
-	// Process modules install disabled; the operator enables them. This
-	// demo is its own operator.
 	if err := app.ProcessModules().Enable(context.Background(), moduleName); err != nil {
 		fmt.Fprintln(stderr, "host: enable:", err)
 		return 1
@@ -125,10 +104,6 @@ func run(args []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
-// descriptor builds the operator-approved descriptor for the module at
-// path. A real deploy pins ArtifactSHA256 to the build it reviewed; the
-// demo hashes whatever binary it is pointed at, so the operator's
-// approval here is choosing the -module path.
 func descriptor(path string, tier framework.TrustTier) (framework.ProcessModuleDescriptor, error) {
 	abs, err := filepath.Abs(path)
 	if err != nil {
@@ -147,10 +122,6 @@ func descriptor(path string, tier framework.TrustTier) (framework.ProcessModuleD
 		Routes: []framework.RouteDeclaration{
 			{ID: "hello", Method: "GET", Path: "/demo/hello"},
 			{ID: "tree", Method: "GET", Path: "/demo/tree"},
-			// The hello screen's button names this route as its
-			// action_ref. The host renders an action only to a route the
-			// descriptor declares, so leaving it out fails the whole
-			// screen closed (a 503), by design.
 			{ID: "refresh", Method: "POST", Path: "/demo/refresh"},
 		},
 		Tools: []framework.ToolDigest{
@@ -174,7 +145,6 @@ func sha256File(path string) (string, error) {
 	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
-// openDB opens the SQLite store the supervisor keeps module state in.
 func openDB(path string) (*sql.DB, func(), error) {
 	cleanup := func() {}
 	if path == "" {
@@ -193,7 +163,6 @@ func openDB(path string) (*sql.DB, func(), error) {
 	return db, func() { _ = db.Close(); cleanup() }, nil
 }
 
-// sandboxReport is the JSON -check-sandbox prints.
 type sandboxReport struct {
 	Backend   string        `json:"backend"`
 	Available bool          `json:"available"`
@@ -210,9 +179,6 @@ type probeReport struct {
 	Detail   string `json:"detail,omitempty"`
 }
 
-// checkSandbox runs the app's sandbox probe and prints the report. It
-// exits 0 whenever a report was produced, conforming or not: the JSON
-// carries the verdict.
 func checkSandbox(app *framework.App, stdout, stderr io.Writer) int {
 	var report framework.ConformanceReport
 	runner, err := app.ProcessModuleSandbox()

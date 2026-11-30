@@ -189,10 +189,7 @@ func emitTokenEvent(sink AuditSink, ctx context.Context, r *http.Request, kind, 
 
 // RequireAPIScopes refuses a token caller under apiPrefix lacking <resource>:read for GET and HEAD or <resource>:write otherwise.
 func RequireAPIScopes(apiPrefix string) middleware.Middleware {
-	prefix := "/" + strings.Trim(apiPrefix, "/")
-	if prefix == "/" {
-		prefix = ""
-	}
+	prefix := cleanAPIPrefix(apiPrefix)
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			held, tokenAuthed := TokenScopes(r.Context())

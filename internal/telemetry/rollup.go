@@ -3,14 +3,11 @@ package telemetry
 import (
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 )
 
-// statBounds are the upper edges of the duration buckets a minute's
-// requests are counted into; one more bucket holds everything slower
-// than the last. Coarse on purpose: fourteen numbers a line say where
-// the middle and the slow tail of a route are, to within a bucket.
 var statBounds = [...]time.Duration{
 	time.Millisecond, 2 * time.Millisecond, 5 * time.Millisecond,
 	10 * time.Millisecond, 20 * time.Millisecond, 50 * time.Millisecond,
@@ -20,20 +17,16 @@ var statBounds = [...]time.Duration{
 
 const statBuckets = len(statBounds) + 1
 
-// maxStatRoutes is the routes counted apart in one minute. Past it a
-// request counts under OtherRoute: routes are patterns and few, and a
-// router that hands out a new name per request must not grow the map.
 const maxStatRoutes = 200
 
-// OtherRoute is the route of requests past maxStatRoutes in a minute.
+// OtherRoute is the route requests are counted under past the routes a
+// minute holds.
 const OtherRoute = "(other)"
 
 type statKey struct {
-	minute int64 // minutes since the epoch
+	minute int64
 	route  string
-	// job marks background work (a queue job, a scheduled run), which
-	// is counted apart from the requests people made.
-	job bool
+	job    bool
 }
 
 type statCell struct {
@@ -42,14 +35,11 @@ type statCell struct {
 	h               [statBuckets]int64
 }
 
-// Rollup counts every finished request by minute and route: how many,
-// how many failed, how many were slow, and how long they took. The
-// traces on disk are a sample; these counts are not, so a rate or a
-// percentile read from them is about all of the traffic.
+// Rollup counts every finished request by minute and route.
 type Rollup struct {
 	mu     sync.Mutex
 	cells  map[statKey]*statCell
-	routes map[int64]int // routes seen, by minute
+	routes map[int64]int
 }
 
 // NewRollup returns an empty Rollup.
@@ -71,9 +61,7 @@ func (r *Rollup) Observe(at time.Time, route string, dur time.Duration, failed, 
 	r.observe(statKey{minute: at.Unix() / 60, route: route}, dur, failed, slow)
 }
 
-// ObserveJob counts one finished piece of background work, by its name
-// ("process welcome-email", "cron nightly"). It has no "slow": the
-// threshold is for a person waiting on a response.
+// ObserveJob counts one finished piece of background work by its name.
 func (r *Rollup) ObserveJob(at time.Time, name string, dur time.Duration, failed bool) {
 	r.observe(statKey{minute: at.Unix() / 60, route: name, job: true}, dur, failed, false)
 }
@@ -111,11 +99,7 @@ func (r *Rollup) observe(k statKey, dur time.Duration, failed, slow bool) {
 }
 
 // Take removes the minutes that ended before now, or every minute when
-// all is set, and returns them as lines in time order, each ending in a
-// newline. A minute from before now's UTC day is stamped with the day's
-// first minute: a day file holds its own day's lines only, and the few
-// requests that ended in the seconds before midnight count in the
-// minute after it.
+// all is set, and returns them as lines in time order.
 func (r *Rollup) Take(now time.Time, all bool) []byte {
 	current := now.Unix() / 60
 	midnight := now.UTC().Truncate(24*time.Hour).Unix() / 60
@@ -136,7 +120,7 @@ func (r *Rollup) Take(now time.Time, all bool) []byte {
 			}
 			return 1
 		}
-		return cmpString(a.route, b.route)
+		return strings.Compare(a.route, b.route)
 	})
 	cells := make([]statCell, len(keys))
 	for i, k := range keys {
@@ -153,9 +137,6 @@ func (r *Rollup) Take(now time.Time, all bool) []byte {
 	return out
 }
 
-// appendStat writes one line: "time" first, as every day file's lines
-// have it, then the route and its counts. "h" is the duration buckets
-// with the empty ones at its end left off.
 func appendStat(b []byte, minute time.Time, route string, job bool, c *statCell) []byte {
 	b = append(b, `{"time":"`...)
 	b = minute.UTC().AppendFormat(b, time.RFC3339)

@@ -71,6 +71,15 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Changed
 
+- **The embed gates catch more server-action calls.** The embed boot
+  check and `check-embed` now refuse client JS that reads
+  `G.serverAction` in any way, including `G.serverAction.call(...)`,
+  `(0, G.serverAction)(...)` or an alias, since `G.serverAction` is
+  refused inside a frame however it is reached. A `/` after `x++` or an
+  object literal is now read as division, so a call behind one is no
+  longer missed. An embedded screen that passed before can now fail; use
+  an island RPC, a form POST or polling instead
+  ([#951](https://github.com/DonaldMurillo/gofastr/pull/951)).
 - **BREAKING — `dsl.ParseDSL` requires complete dot-separated calls.**
   Put a dot between the entity name and the first call, and between
   subsequent calls. Remove trailing dots. The same grammar applies to
@@ -311,6 +320,31 @@ few lines, and link the PR or the docs page for the rest.
   packing, concurrent calls can stop the outbox relay safely, and
   lifecycle readiness becomes false as shutdown begins
   ([#922](https://github.com/DonaldMurillo/gofastr/pull/922)).
+
+- **Every spelling of `api_prefix` now names the path the framework
+  mounts.** With `v1//api`, `./v1/api` or `v1/api/.`, generated screens
+  posted to `/v1//api/...` and the PWA deny list, the route checks, the Go
+  SDK and its `local` client, the generated CLI and the `sdkdocs` reference
+  named paths the server never mounts, while the API answered at
+  `/v1/api`. `auth.RequireAPIScopes` and `WithBFFPosture` watched that
+  wrong path too, so with such a prefix a read-only token could write and
+  a foreign Origin reached the API. All of them now clean the prefix the
+  way `framework.WithAPIPrefix` does
+  ([#950](https://github.com/DonaldMurillo/gofastr/pull/950)).
+
+- **`gofastr generate app` writes a `stubs.go` that compiles when every
+  hook, middleware or plugin of a kind is skipped** for a name that is not
+  a Go identifier; it imported `context`, `net/http` or the framework
+  for stubs it never wrote
+  ([#950](https://github.com/DonaldMurillo/gofastr/pull/950)).
+
+- **A `//gofastr:allow` marker on a line of its own covers the next
+  non-blank line in the core-ui source lints too**, as it already did in
+  `gofastr verify` and the vettool. `check-csp` (GOFASTR1805) and the
+  runtime JavaScript lints covered only the line right below the marker,
+  so a blank line between marker and code waived nothing
+  ([#954](https://github.com/DonaldMurillo/gofastr/pull/954)).
+
 - **`gofastr generate app` no longer follows a font download's redirect
   to another host or to plain http.** It asks only https fonts.googleapis.com
   and fonts.gstatic.com for a theme's fonts, but followed any redirect

@@ -3,7 +3,6 @@ package appspec
 import (
 	"go/ast"
 	"go/token"
-	"strings"
 )
 
 // DevBaseURL is the origin a generated app falls back to when its spec sets no app.base_url.
@@ -32,7 +31,7 @@ func ReadGeneratedApp(appFile, mainFile *ast.File) AppSpecApp {
 	app.DBURL = consts["dbURL"]
 	app.StaticDir = consts["staticDir"]
 	if v, ok := consts["apiPrefix"]; ok {
-		app.APIPrefix = strings.Trim(v, "/")
+		app.APIPrefix = CleanAPIPrefix(v)
 	}
 
 	ast.Inspect(appFile, func(n ast.Node) bool {

@@ -1,0 +1,46 @@
+primitive: tools.analyzers.bareduration
+summary: The vet analyzer that reports a bare positive integer constant implicitly converted to time.Duration, which is a count of nanoseconds.
+code:
+  - internal/analyzers/bareduration/
+invariants:
+  - id: fires-on-a-bare-count
+    rule: A positive integer constant of type time.Duration whose every leaf is an integer literal or a named untyped constant is reported as a call argument, a composite-literal element or field value, the right side of a plain assignment, a return result, a var value or a channel send.
+    enforced_by:
+      - test: internal/analyzers/bareduration.TestBareDuration
+  - id: zero-and-negative-are-quiet
+    rule: A zero or negative constant is not reported.
+    enforced_by:
+      - test: internal/analyzers/bareduration.TestBareDuration
+  - id: typed-operands-are-quiet
+    rule: A sum or product with a typed operand (a time unit, a Duration value or constant) and a compound assignment such as `d *= 2` are not reported.
+    enforced_by:
+      - test: internal/analyzers/bareduration.TestBareDuration
+  - id: named-and-converted-durations-are-quiet
+    rule: A named time.Duration constant at its use, its const declaration, and an explicit `time.Duration(n)` conversion are not reported.
+    enforced_by:
+      - test: internal/analyzers/bareduration.TestBareDuration
+  - id: math-limits-are-quiet
+    rule: An expression holding a package math constant such as math.MaxInt64 is not reported.
+    enforced_by:
+      - test: internal/analyzers/bareduration.TestBareDuration
+  - id: test-files-are-quiet
+    rule: Nothing in a _test.go file is reported.
+    enforced_by:
+      - test: internal/analyzers/bareduration.TestBareDuration
+decisions:
+  - id: own-analyzer-not-sa1004
+    date: 2026-11-29
+    status: accepted
+    decision: The repo checks every implicit Duration conversion of a bare count itself.
+    rejected:
+      - option: Rely on staticcheck SA1004.
+        why: SA1004 checks time.Sleep only, and the scheduler that took Every(5) enqueued over 12,000 jobs in 20ms.
+    upholds: [fires-on-a-bare-count]
+  - id: sentinels-stay-quiet
+    date: 2026-11-29
+    status: accepted
+    decision: Zero, negative values and math limits are left alone.
+    rejected:
+      - option: Report every untyped constant that becomes a Duration.
+        why: 0 is how the repo spells "unset, take the default", and -1 and math.MaxInt64 are sentinels for disabled and forever, not unit mistakes.
+    upholds: [zero-and-negative-are-quiet, math-limits-are-quiet]

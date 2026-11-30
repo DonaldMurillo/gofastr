@@ -1,0 +1,49 @@
+primitive: telemetry.stats
+summary: The Rollup that counts every finished request by minute and route into duration buckets, the stats day file it writes, and Store.Stats, which reads rates and percentiles of all the traffic back from it where the traces are a sample.
+code:
+  - internal/telemetry/stats.go
+  - internal/telemetry/rollup.go
+docs:
+  - framework/docs/content/telemetry.md
+invariants:
+  - id: quantile-mid-share
+    rule: quantile places the request at its rank at the middle of its own share of its bucket, in floating point, and reads a total past MaxInt64/200 as no answer.
+    enforced_by:
+      - test: internal/telemetry.TestQuantileIsTheRequestAtThatPlace
+      - test: internal/telemetry.TestQuantileSurvivesAnyCount
+  - id: unreadable-lines-passed-over
+    rule: Stats passes over a line with no route or no n, a non-positive n or a negative count, and a bucket count stops growing past 2^50 instead of wrapping.
+    enforced_by:
+      - test: internal/telemetry.TestStatsPassOverLinesTheyCannotRead
+      - test: internal/telemetry.TestStatsBucketCountStopsGrowing
+  - id: window-refused-when-unanswerable
+    rule: Stats refuses a window with no From before its To, a step that is not whole minutes, or more than maxStatsPoints steps.
+    enforced_by:
+      - test: internal/telemetry.TestStatsRefuseAWindowTheyCannotAnswer
+  - id: routes-bounded
+    rule: A minute counts at most maxStatRoutes routes and an answer at most maxStatsRoutes, the rest under OtherRoute.
+    enforced_by:
+      - test: internal/telemetry.TestRollupBoundsRoutesInAMinute
+      - test: internal/telemetry.TestStatsBoundRoutesInAWindow
+  - id: jobs-apart
+    rule: Background work is counted by name apart from requests, outside Total, Points and Routes, and is never slow.
+    enforced_by:
+      - test: internal/telemetry.TestJobsAreCountedApartFromRequests
+  - id: take-keeps-lines-in-their-day
+    rule: Take leaves the minute in progress, and stamps a minute from before now's UTC day with the day's first minute, so a day file holds its own day's lines only.
+    enforced_by:
+      - test: internal/telemetry.TestTakeLeavesTheMinuteInProgress
+      - test: internal/telemetry.TestTakeKeepsALineInsideItsDay
+  - id: negative-duration-is-none
+    rule: A request with a negative duration is counted as taking no time.
+    enforced_by:
+      - test: internal/telemetry.TestRollupCountsANegativeDurationAsNone
+decisions:
+  - id: coarse-buckets
+    date: 2026-11-29
+    status: accepted
+    decision: A minute's durations are counted into fourteen buckets (1, 2, 5 ms up to 10 s, and one over), so a percentile is right to within its bucket and RoundDuration shows two significant digits.
+    rejected:
+      - option: Finer buckets or exact durations.
+        why: Fourteen numbers a line already say where a route's middle and slow tail are, and a line per route per minute must stay small.
+    upholds: [quantile-mid-share]

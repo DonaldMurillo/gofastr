@@ -238,3 +238,8 @@ var _ = log.Print
 // spelling. A bodyless function has no statements to replay; it must
 // stay quiet, never panic.
 func bodylessDecl()
+
+// A package-level function literal is checked like a declaration.
+var runVersion = func(ctx context.Context) ([]byte, error) {
+	return exec.CommandContext(ctx, "tool", "--version").Output() // want `nowaitdelay: exec\.CommandContext\(\.\.\.\)\.Output captures stdout`
+}

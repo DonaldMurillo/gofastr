@@ -33,11 +33,12 @@ invariants:
       - test: core-ui/check.TestLintA11ySkipsShadowedAlias
       - test: core-ui/check.TestLintA11ySkipsLocalFunctions
   - id: allow-marker-grammar
-    rule: A //gofastr:allow(name) marker, parsed by names.ParseMarker like the vet analyzers' marker, counts only as a comment's first text with a reason that is more than separator punctuation, covering its own line when trailing and its line and the next when alone.
+    rule: A //gofastr:allow(name) marker, parsed by names.ParseMarker like the vet analyzers' marker, counts only as a comment's first text with a reason that is more than separator punctuation, covering its own line when trailing, and when alone its line and the next line with any text, blank lines skipped and a comment-only line counted, the contracts.config allow-scope twin's scope.
     enforced_by:
       - test: core-ui/check.TestTrailingProseMarkerOwnLineOnly
       - test: core-ui/check.TestTrailingLayerMarkerOwnLineOnly
       - test: core-ui/check.TestTrailingLayerMarkerGoOwnLineOnly
+      - test: core-ui/check.TestAllowScopeParity
 decisions:
   - id: a11y-fails-open
     date: 2026-11-20

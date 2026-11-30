@@ -1,82 +1,8 @@
-// Package negdur catches time.Duration zero-tests that silently fold a
-// NEGATIVE lifetime onto the "zero means default" or "nonzero means
-// expiry" arm.
-//
-// Bug class: code special-cases 0 — "absent means pick a sensible
-// default" or "absent means no expiry" — with a comparison that puts
-// negative and zero on the SAME side (d <= 0 substituted with a
-// default; d == 0 defaulted while a d > 0 decision arms expiry). A
-// caller who passes a negative duration (clock skew, a unit mix-up, a
-// hostile body) is then handed the strongest setting instead of the
-// weakest: the default (often the longest lifetime the code knows) or
-// immortality. Found by the 2026-09-04 red-probe round:
-// TestSessionNegativeTTLFailsClosed (battery/auth session.go
-// MemorySessionStore.Create: `if ttl <= 0 { ttl = 7 * 24 * time.Hour }`
-// turned -1s into a one-week session) and
-// TestMemoryCacheNegativeTTLNotImmortal (battery/cache memory.go
-// MemoryCache.Set: `== 0` took the default while `hasExpiry: d > 0`
-// made every negative TTL immortal). The reviewer then proved the
-// same inversion needs no default at all (battery/auth apitoken.go):
-// deleting validateTokenSpec's `spec.TTL < 0` rejection left
-// `if spec.TTL > 0 { ExpiresAt = now.Add(spec.TTL) }` minting
-// never-expiring tokens for negative TTLs. The sibling fix shapes
-// show the postures: battery/auth validateTokenSpec rejects
-// `spec.TTL < 0` outright; EntitySessionStore.Create returns an error
-// on `ttl <= 0`.
-//
-// Three spellings fire, all only on CALLER-SUPPLIED durations — a
-// function parameter, a duration field of a parameter struct whose
-// type is not configuration-named, or a local derived from either;
-// constants, package-level vars, and time.Since/time.Until results
-// are not:
-//
-//   - SUBSTITUTION: `if d <= 0 { d = <default> }` (or `d < 1`, or the
-//     operands reversed). The negative joins zero on the default arm
-//     and silently becomes the strongest setting. Reported at the if.
-//     The default must EXTEND the lifetime: a positive duration
-//     constant, or a default/fallback-named field or call. A
-//     substituted zero or a sentinel named disabled/off/never/forever/
-//     unlimited extends nothing and stays quiet.
-//
-//   - NO-EXPIRY DECISION with default: `d > 0` (or `d >= 1`, reversed)
-//     feeding an expiry/limit-named boolean (`hasExpiry: d > 0`) in a
-//     function that ALSO gives `d == 0` (or `d <= 0`) the default
-//     treatment. The zero arm proves 0 is special-cased; the decision
-//     then makes negative mean forever. Reported at the comparison.
-//
-//   - NO-EXPIRY DECISION bare (the reviewer's apitoken proof): a
-//     `d > 0` / `d != 0` comparison guarding a body that arms expiry —
-//     an assignment to an ExpiresAt/expiry/deadline-named target, or a
-//     time.After(d) / .Add(d) call on the subject — with no negative
-//     rejection or clamp in scope, with or without an accompanying
-//     default. "In scope" means in the function itself, or inside a
-//     package-local validator the function calls with the same value
-//     (IssueToken → validateTokenSpec: the unmutated call site stays
-//     quiet because the helper's `spec.TTL < 0` rejection is the
-//     rejection; delete it and the decision fires).
-//
-// Silent postures, deliberately:
-//   - any comparison on the same value that rejects negatives —
-//     `d < 0`, `d <= -k`, `d >= 0`, or the operands reversed — wherever
-//     in the function it sits, and any clamp (`d = max(d, 0)`,
-//     `if d < 0 { d = 0 }`): clamp-to-already-expired is a fix posture;
-//   - a `d <= 0` arm that diverges with an error instead of
-//     substituting (refusal is the EntitySessionStore fix posture), and
-//     a bare `d == 0` substitution with no in-function no-expiry
-//     decision: the negative keeps its sign on the wire to the
-//     downstream API (battery/cache redis.go Set — the host client owns
-//     the semantics there);
-//   - developer configuration: subjects read off the method receiver
-//     (`c.TokenTTL` in `(c *AuthConfig).defaults`) or off a
-//     configuration-named type (Config, Options, …Opts, Settings, at
-//     any selector hop). Per the adversarial-tests skill, host-authored
-//     configuration has a different threat model from caller/request
-//     data: a developer writing a negative timeout is a footgun, not an
-//     inversion an attacker can reach;
-//   - durations that are not caller-supplied: constants, literals,
-//     time.Since/time.Until results, package-level state;
-//   - values of other numeric types — only time.Duration participates;
-//   - _test.go files.
+// Package negdur reports a caller-supplied time.Duration whose zero test puts
+// negative and zero on the same arm: if d <= 0 substituting an extending
+// default, a d > 0 no-expiry decision in a function that also defaults d == 0,
+// and a d > 0 guard that arms expiry with no negative rejection in scope. Reject
+// or clamp negatives (d < 0) before special-casing zero.
 package negdur
 
 import (
@@ -100,31 +26,14 @@ var Analyzer = &analysis.Analyzer{
 	Run:  run,
 }
 
-// defaultRe matches substituted values that state their role: the
-// default the zero arm picks. A default extends a negative lifetime.
 var defaultRe = regexp.MustCompile(`(?i)default|fallback|standard|normal`)
 
-// sentinelRe matches substituted values from the code's own "off"
-// vocabulary: substituting one is a documented contract (disabled =
-// no timer), not the silent strongest-setting inversion.
 var sentinelRe = regexp.MustCompile(`(?i)disabled|disabl|off$|never|forever|unlimited|noexp|sentinel|infinite`)
 
-// expiryRe matches the boolean that carries a no-expiry decision:
-// hasExpiry, ttlLive, deadlineSet...
 var expiryRe = regexp.MustCompile(`(?i)expir|ttl|deadline|timeout|lifetime`)
 
-// armExpiryRe is the STRICT vocabulary for the assignment that arms
-// expiry in a guarded body: ExpiresAt, expiry, deadline, hasExpiry.
-// A timeout-named plain field is not an expiry arm — an
-// override-only-when-positive option setter (`WithListenTimeout(d) {
-// if d > 0 { p.listenTimeout = d } }`) keeps its pre-set default on
-// the skipped arm and never stores the negative, so no inversion
-// exists.
 var armExpiryRe = regexp.MustCompile(`(?i)expir|deadline`)
 
-// configRe matches type names from the developer-configuration
-// vocabulary: a duration field read off one of these is a host
-// setting, not caller/request data.
 var configRe = regexp.MustCompile(`(?i)config|options|opts$|settings|prefs$`)
 
 func run(pass *analysis.Pass) (any, error) {
@@ -151,10 +60,6 @@ func run(pass *analysis.Pass) (any, error) {
 			}
 		}
 	}
-	// rejectsOf: per function, the parameter positions (and field
-	// paths past them) on which it rejects negatives or clamps — the
-	// validator evidence the bare-decision posture honors across a
-	// call.
 	rejectsOf := map[*ast.FuncDecl]map[int]map[string]bool{}
 	for _, fn := range funcs {
 		if r := paramRejects(pass, fn, duration); len(r) > 0 {
@@ -168,36 +73,30 @@ func run(pass *analysis.Pass) (any, error) {
 	return nil, nil
 }
 
-// pkgCtx is the package-level view one function's analysis uses:
-// which package funcs are callable by identifier, and what each of
-// them rejects.
 type pkgCtx struct {
 	funcByObj map[types.Object]*ast.FuncDecl
 	rejectsOf map[*ast.FuncDecl]map[int]map[string]bool
 }
 
-// dstate tracks one duration value through a function.
 type dstate struct {
-	name        string // source spelling, for the diagnostic
-	negRejected bool   // some comparison rejects negatives, or a clamp exists
-	zeroDefault bool   // an == 0 / <= 0 arm substituted an extending default
+	name        string
+	negRejected bool
+	zeroDefault bool
 }
 
-// cmpclass classifies a zero-comparison on a duration value.
 type cmpclass int
 
 const (
-	cmpNone       cmpclass = iota
-	cmpZeroOrLess          // d <= 0, d < 1: negative and zero on the same arm
-	cmpEqualZero           // d == 0
-	cmpPositive            // d > 0, d >= 1, d != 0: negative and zero on the same arm
-	cmpNegReject           // d < 0, d <= -k, d >= 0: negatives get their own arm
+	cmpNone cmpclass = iota
+	cmpZeroOrLess
+	cmpEqualZero
+	cmpPositive
+	cmpNegReject
 )
 
 func checkFunc(pass *analysis.Pass, fn *ast.FuncDecl, duration types.Type, pkg *pkgCtx) {
 	fc := newFuncCtx(pass, fn, duration, pkg)
 
-	// Pass 1: negative rejections and clamps anywhere in the function.
 	ast.Inspect(fn.Body, func(n ast.Node) bool {
 		switch x := n.(type) {
 		case *ast.BinaryExpr:
@@ -214,9 +113,6 @@ func checkFunc(pass *analysis.Pass, fn *ast.FuncDecl, duration types.Type, pkg *
 		return true
 	})
 
-	// Pass 2: the SUBSTITUTION shape and zero-default recording, then
-	// the no-expiry decisions (which read zeroDefault for the whole
-	// function, so they run after it is complete).
 	ast.Inspect(fn.Body, func(n ast.Node) bool {
 		if ifst, ok := n.(*ast.IfStmt); ok {
 			checkIf(fc, ifst)
@@ -234,10 +130,6 @@ func checkFunc(pass *analysis.Pass, fn *ast.FuncDecl, duration types.Type, pkg *
 	})
 }
 
-// newFuncCtx builds one function's resolution context. The RECEIVER
-// is deliberately absent from params: receiver fields are developer
-// configuration (the (c *AuthConfig).defaults posture), not
-// caller-supplied values.
 func newFuncCtx(pass *analysis.Pass, fn *ast.FuncDecl, duration types.Type, pkg *pkgCtx) *funcCtx {
 	fc := &funcCtx{
 		pass:       pass,
@@ -260,19 +152,13 @@ func newFuncCtx(pass *analysis.Pass, fn *ast.FuncDecl, duration types.Type, pkg 
 				idx++
 			}
 			if len(f.Names) == 0 {
-				idx++ // unnamed parameter still occupies a position
+				idx++
 			}
 		}
 	}
 	return fc
 }
 
-// paramRejects records, per parameter position, the field paths on
-// which fn rejects negatives (a `d < 0`-class comparison) or clamps
-// to zero — the evidence the bare-decision posture honors when a
-// caller hands the same value to fn. Rooted at parameters only: what
-// fn does to its own receiver or config fields says nothing about
-// the caller's request data.
 func paramRejects(pass *analysis.Pass, fn *ast.FuncDecl, duration types.Type) map[int]map[string]bool {
 	fc := newFuncCtx(pass, fn, duration, nil)
 	out := map[int]map[string]bool{}
@@ -308,9 +194,6 @@ func paramRejects(pass *analysis.Pass, fn *ast.FuncDecl, duration types.Type) ma
 	return out
 }
 
-// checkDecisionIf fires the NO-EXPIRY DECISION shapes in their
-// statement spelling: `if d > 0 { e.expiresAt = ... }` — the else arm
-// is "no expiry", and a negative lands in it.
 func checkDecisionIf(fc *funcCtx, ifst *ast.IfStmt) {
 	key, name, dur := "", "", ast.Expr(nil)
 	ast.Inspect(ifst.Cond, func(n ast.Node) bool {
@@ -327,9 +210,6 @@ func checkDecisionIf(fc *funcCtx, ifst *ast.IfStmt) {
 	fc.reportDecision(key, name, dur, ifst.Pos())
 }
 
-// bodyArmsExpiry reports whether the guarded body arms expiry off the
-// subject: an assignment to an expiry-named target, or a
-// time.After/.Add call that takes the subject itself as an argument.
 func (fc *funcCtx) bodyArmsExpiry(body *ast.BlockStmt, subjKey string) bool {
 	armed := false
 	ast.Inspect(body, func(n ast.Node) bool {
@@ -354,7 +234,6 @@ func (fc *funcCtx) bodyArmsExpiry(body *ast.BlockStmt, subjKey string) bool {
 	return armed
 }
 
-// checkIf fires the SUBSTITUTION shape and records zero-defaulting.
 func checkIf(fc *funcCtx, ifst *ast.IfStmt) {
 	zeroKey, zeroName := "", ""
 	eqKey, eqName := "", ""
@@ -391,8 +270,6 @@ func checkIf(fc *funcCtx, ifst *ast.IfStmt) {
 	}
 }
 
-// checkKeyValue fires the NO-EXPIRY DECISION shapes in their
-// composite-literal spelling: `hasExpiry: d > 0`.
 func checkKeyValue(fc *funcCtx, kv *ast.KeyValueExpr) {
 	be, ok := kv.Value.(*ast.BinaryExpr)
 	if !ok || !expiryRe.MatchString(exprName(kv.Key)) {
@@ -405,11 +282,6 @@ func checkKeyValue(fc *funcCtx, kv *ast.KeyValueExpr) {
 	fc.reportDecision(key, name, dur, be.Pos())
 }
 
-// reportDecision fires the NO-EXPIRY DECISION: with a zero-default in
-// the function (the memory.go spelling) or bare, with no rejection or
-// clamp in scope (the reviewer's mutated-apitoken proof). A rejection
-// delegated to a package-local validator called with the same value
-// counts as in scope and stays quiet (the unmutated IssueToken).
 func (fc *funcCtx) reportDecision(key, name string, dur ast.Expr, pos token.Pos) {
 	st := fc.state(key, name)
 	if st.negRejected {
@@ -429,12 +301,6 @@ func (fc *funcCtx) reportDecision(key, name string, dur ast.Expr, pos token.Pos)
 		name, name)
 }
 
-// delegatedReject reports whether the function hands the value rooted
-// at (root, suffix) to a package-local validator whose own body
-// rejects negatives on or clamps exactly that value: the helper call
-// puts the rejection in scope (IssueToken → validateTokenSpec). One
-// call level, positional arguments, identifier-called package
-// functions.
 func (fc *funcCtx) delegatedReject(root, suffix string) bool {
 	if fc.pkg == nil || root == "" {
 		return false
@@ -472,16 +338,14 @@ func (fc *funcCtx) delegatedReject(root, suffix string) bool {
 	return validated
 }
 
-// substKind classifies what an if-arm substitutes onto the value.
 type substKind int
 
 const (
-	substNone      substKind = iota
-	substExtending           // a positive duration constant or a default-named value
-	substOther               // zero, a sentinel, or anything unproven
+	substNone substKind = iota
+	substExtending
+	substOther
 )
 
-// substInBody reports what body assigns onto the value.
 func substInBody(fc *funcCtx, body *ast.BlockStmt, key string) substKind {
 	kind := substNone
 	ast.Inspect(body, func(n ast.Node) bool {
@@ -509,12 +373,11 @@ func substInBody(fc *funcCtx, body *ast.BlockStmt, key string) substKind {
 	return kind
 }
 
-// funcCtx carries one function's resolution context.
 type funcCtx struct {
 	pass       *analysis.Pass
 	fn         *ast.FuncDecl
 	params     map[types.Object]bool
-	paramIndex map[string]int // param root key → position
+	paramIndex map[string]int
 	duration   types.Type
 	states     map[string]*dstate
 	allBound   map[types.Object][]ast.Expr
@@ -533,9 +396,6 @@ func (fc *funcCtx) state(key, name string) *dstate {
 	return st
 }
 
-// classify reports the comparison class of be when one side is a
-// caller-supplied duration and the other an integer constant, with
-// the value's key, spelling, and the duration-side expression.
 func (fc *funcCtx) classify(be *ast.BinaryExpr) (key, name string, c cmpclass, dur ast.Expr) {
 	if v, ok := constInt(fc.pass, be.Y); ok {
 		if k, n, ok := fc.resolveKey(be.X); ok {
@@ -589,41 +449,26 @@ func classifyOp(op token.Token, v int64) cmpclass {
 	return cmpNone
 }
 
-// substKind classifies a substituted value: only a positive duration
-// constant or a default-named value extends a negative lifetime.
 func (fc *funcCtx) substKind(e ast.Expr) substKind {
 	if v, ok := constInt(fc.pass, e); ok {
 		if v > 0 {
 			return substExtending
 		}
-		return substOther // zero (or negative): no lifetime extension
+		return substOther
 	}
+	n := ""
 	switch x := e.(type) {
 	case *ast.Ident, *ast.SelectorExpr:
-		n := exprName(x)
-		if defaultRe.MatchString(n) {
-			if !sentinelRe.MatchString(n) {
-				return substExtending
-			}
-		}
-		if sentinelRe.MatchString(n) {
-			return substOther
-		}
+		n = exprName(x)
 	case *ast.CallExpr:
-		n := exprName(x.Fun)
-		if defaultRe.MatchString(n) && !sentinelRe.MatchString(n) {
-			return substExtending
-		}
-	case *ast.BinaryExpr:
-		// Constant arithmetic like 7 * 24 * time.Hour.
-		if v, ok := constInt(fc.pass, e); ok && v > 0 {
-			return substExtending
-		}
+		n = exprName(x.Fun)
+	}
+	if defaultRe.MatchString(n) && !sentinelRe.MatchString(n) {
+		return substExtending
 	}
 	return substOther
 }
 
-// clampsToZero reports whether st is `x = max(x, 0)` (builtin max).
 func (fc *funcCtx) clampsToZero(st *ast.AssignStmt) bool {
 	if len(st.Lhs) != 1 || len(st.Rhs) != 1 {
 		return false
@@ -650,12 +495,6 @@ func (fc *funcCtx) resolveKey(e ast.Expr) (string, string, bool) {
 	return fc.resolve(e, 0)
 }
 
-// resolve resolves e to the key of a caller-supplied duration value: a
-// duration parameter, a duration field of a parameter (through
-// non-configuration selector hops), or a local derived from either. A
-// local is keyed by ITS OWN object (its uses and its re-assignments
-// share one identity), and counts as caller-supplied when ANY of its
-// bindings resolves to one.
 func (fc *funcCtx) resolve(e ast.Expr, depth int) (string, string, bool) {
 	if depth > 6 {
 		return "", "", false
@@ -684,10 +523,6 @@ func (fc *funcCtx) resolve(e ast.Expr, depth int) (string, string, bool) {
 		}
 		return "", "", false
 	case *ast.SelectorExpr:
-		// The SELECTED field is the duration; its base only needs to
-		// be caller-supplied (cfg.TokenTTL where cfg is a param) —
-		// but a base whose type is configuration-named is developer
-		// configuration, not caller data.
 		if !fc.isDuration(x) {
 			return "", "", false
 		}
@@ -695,9 +530,6 @@ func (fc *funcCtx) resolve(e ast.Expr, depth int) (string, string, bool) {
 			return "", "", false
 		}
 		if r, s, ok := fc.rootOfBase(x.X, depth+1); ok {
-			// The field name is part of the key: s.TTL and s.Timeout
-			// are different durations, and rejecting one rejects only
-			// that one (p11).
 			return r + s + "." + x.Sel.Name, x.Sel.Name, true
 		}
 		return "", "", false
@@ -705,11 +537,6 @@ func (fc *funcCtx) resolve(e ast.Expr, depth int) (string, string, bool) {
 	return "", "", false
 }
 
-// rootOfBase resolves e to (param-root key, field-path suffix): the
-// parameter the value flows from and the selector path past it, with
-// locals unwrapped to their bindings. The RECEIVER is not a root —
-// receiver fields are developer configuration — and no selector hop
-// may read off a configuration-named type.
 func (fc *funcCtx) rootOfBase(e ast.Expr, depth int) (string, string, bool) {
 	if depth > 6 {
 		return "", "", false
@@ -746,8 +573,6 @@ func (fc *funcCtx) rootOfBase(e ast.Expr, depth int) (string, string, bool) {
 	return "", "", false
 }
 
-// isConfigTyped reports whether e's type is (a pointer to) a named
-// type from the developer-configuration vocabulary.
 func (fc *funcCtx) isConfigTyped(e ast.Expr) bool {
 	t := fc.pass.TypesInfo.TypeOf(e)
 	for {
@@ -771,7 +596,6 @@ func (fc *funcCtx) isDuration(e ast.Expr) bool {
 	return t != nil && types.Identical(t, fc.duration)
 }
 
-// durationType returns time.Duration from the package's imports.
 func durationType(pass *analysis.Pass) (types.Type, bool) {
 	for _, imp := range pass.Pkg.Imports() {
 		if imp.Name() == "time" {
@@ -783,9 +607,6 @@ func durationType(pass *analysis.Pass) (types.Type, bool) {
 	return nil, false
 }
 
-// allBindings maps each local to EVERY expression it was bound to
-// (single- and multi-value assignments); a local rebound in an arm
-// keeps both.
 func allBindings(pass *analysis.Pass, body *ast.BlockStmt) map[types.Object][]ast.Expr {
 	m := map[types.Object][]ast.Expr{}
 	add := func(id *ast.Ident, e ast.Expr) {
@@ -808,7 +629,7 @@ func allBindings(pass *analysis.Pass, body *ast.BlockStmt) map[types.Object][]as
 					add(id, st.Rhs[i])
 				}
 			}
-		case len(st.Lhs) == 2 && len(st.Rhs) == 1: // v, err := call()
+		case len(st.Lhs) == 2 && len(st.Rhs) == 1:
 			if id, ok := st.Lhs[0].(*ast.Ident); ok {
 				add(id, st.Rhs[0])
 			}
@@ -818,7 +639,6 @@ func allBindings(pass *analysis.Pass, body *ast.BlockStmt) map[types.Object][]as
 	return m
 }
 
-// constInt returns the constant integer value of e, if it has one.
 func constInt(pass *analysis.Pass, e ast.Expr) (int64, bool) {
 	tv, ok := pass.TypesInfo.Types[e]
 	if !ok || tv.Value == nil {
@@ -839,7 +659,6 @@ func constIsZero(pass *analysis.Pass, e ast.Expr) bool {
 	return ok && v == 0
 }
 
-// exprName renders the name-bearing token of e for the name regexes.
 func exprName(e ast.Expr) string {
 	switch x := e.(type) {
 	case *ast.Ident:

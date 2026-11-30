@@ -1,0 +1,113 @@
+primitive: appgen.app.shell
+summary: Renders the generated app.go - the layouts and their chrome, the theme, the sidebar, the auth battery and access policy, and RegisterGenerated, which wires them and mounts the screens.
+code:
+  - cmd/gofastr/internal/appgen/appspec_shell.go
+docs:
+  - framework/docs/content/app-spec.md
+on_change:
+  - gofastr pack reads the sidebar nav back from app.go's AST, so the sidebar footer is assigned after the config literal and the literal keeps a plain Items slice; a change to that shape changes the pack reader in the same commit.
+invariants:
+  - id: access-and-roles-are-wired
+    rule: With auth on, an entity that declares access gets a package-level access.RolePolicy behind access.Middleware, and nav that restricts an item to a role at any depth gets ui.SetRolesExtractor.
+    enforced_by:
+      - test: cmd/gofastr/internal/appgen.TestGeneratedAppWiresRolesAndAccess
+  - id: sidebar-resolves-per-request
+    rule: The app shell renders its sidebar per request through component.SafeRenderCtx and mounts the phone drawer with ui.MountSidebarFunc, so role-gated items and the footer's auth action follow the visitor.
+    enforced_by:
+      - test: cmd/gofastr/internal/appgen.TestGeneratedSidebarResolvesPerRequest
+  - id: nav-icons-through-the-registry
+    rule: A nav icon reaches the sidebar only as a ui.Icon call and only when it passes appspec.AppSpecNavIconSafe.
+    enforced_by:
+      - test: cmd/gofastr/internal/appgen.TestNavIconGoesThroughTheIconRegistry
+  - id: auth-init-failure-stops-the-boot
+    rule: app.go stops the boot with log.Fatal when the auth battery's Init fails, and reads the signing key from JWT_SECRET rather than a literal.
+    enforced_by:
+      - test: cmd/gofastr/internal/appgen.TestAuthInitErrorFailsBoot
+      - test: cmd/gofastr/internal/appgen.TestAuthInitFailureStopsTheBoot
+      - test: cmd/gofastr/internal/appgen.TestAppSpecNeverInlinesSecrets
+  - id: theme-less-marketing-is-adaptive
+    rule: A marketing app with no app.theme takes framework/ui/theme.Default, extended with the siteheader tokens.
+    enforced_by:
+      - test: cmd/gofastr/internal/appgen.TestMarketingChromeThemeExtendWithoutPalette
+      - test: cmd/gofastr/internal/appgen.TestMarketingChromeAppGoWiring
+  - id: chrome-links-only-mounted-routes
+    rule: The marketing header and footer link a page of their link table only when a screen mounts its route.
+    enforced_by:
+      - test: cmd/gofastr/internal/appgen.TestMarketingChromeLinksOnlyRegisteredRoutes
+  - id: dark-overlay-starts-from-the-framework
+    rule: app.theme.dark is an overlay on the framework dark palette, and a fill it overrides without its ink keeps the light ink it was paired with.
+    enforced_by:
+      - test: cmd/gofastr/internal/appgen.TestDarkOverlayKeepsDefaultPalette
+  - id: auth-errors-land-on-their-form
+    rule: With auth on, app.go points the battery's form-error redirect at the login screen and the register-error redirect at the signup screen when there is one, since the generated pages send no Referer and a failed signup would otherwise land on the login form.
+    enforced_by:
+      - test: cmd/gofastr/internal/appgen.TestAppSpecSynthesizesLoginScreenWhenAuthHasNone
+      - test: cmd/gofastr/internal/appgen.TestAppSpecSetsRegisterErrorPath
+  - id: auth-policy-asks-the-decider
+    rule: The generated authPolicy composes battery/auth's SessionPolicy and RolePolicy, so an access Decider binds role-gated screens.
+    enforced_by:
+      - test: cmd/gofastr/internal/appgen.TestAuthPolicyAsksTheDecider
+  - id: app-go-dsn-is-redacted
+    rule: The dbURL constant in app.go is the database URL with its secret stripped.
+    enforced_by:
+      - test: cmd/gofastr/internal/appgen.TestAppSpecNeverInlinesSecrets
+      - test: cmd/gofastr/internal/appgen.TestDSNQuerySecretsStayOutOfSource
+  - id: marketing-chrome-shape
+    rule: The marketing header has no Links line when no chrome link survives, a Dashboard link for a signed-in visitor, a theme toggle when the app declares a dark scheme, and is pinned by StickyHeader; the footer emits a column only when one of its links survives and a language menu under locale prefixes.
+    enforced_by:
+      - test: cmd/gofastr/internal/appgen.TestMarketingHeaderShape
+      - test: cmd/gofastr/internal/appgen.TestFooterHasNoEmptyColumns
+      - test: cmd/gofastr/internal/appgen.TestFooterLanguageMenuFollowsPrefixes
+  - id: sidebar-footer-pairs-auth-and-theme
+    rule: With a dark scheme the app shell's sidebar footer pairs the auth action and the theme toggle in one cluster.
+    enforced_by:
+      - test: cmd/gofastr/internal/appgen.TestAppShellFooterAndAuthSubmit
+  - id: register-generated-order
+    rule: RegisterGenerated builds appUI before it calls mountGenerated, calls mountGenerated even with no screens, and mounts the toast stack when a screen holds an entity block.
+    enforced_by:
+      - test: cmd/gofastr/internal/appgen.TestAppUIIsBuiltBeforeTheScreensMount
+      - test: cmd/gofastr/internal/appgen.TestScreenSeamAlwaysEmitted
+      - test: cmd/gofastr/internal/appgen.TestEntityScreensMountTheToastStack
+decisions:
+  - id: import-conditions-above-the-import-block
+    date: 2026-11-30
+    status: accepted
+    decision: RenderAppSpecApp computes rbac and authSidebar before it writes the import block, since the block's conditions can see only what is declared above them.
+    rejected:
+      - option: Compute each where its code is emitted, below the imports.
+        why: An app with access entities and no auth-gated screen once shipped an app.go that used context.Context without importing context, so it did not compile.
+    upholds: [access-and-roles-are-wired]
+  - id: authpolicy-composes-battery-auth
+    date: 2026-11-29
+    status: accepted
+    decision: The generated authPolicy is battery/auth's SessionPolicy and RolePolicy composed.
+    rejected:
+      - option: A role loop of the generator's own over the signed-in user's roles.
+        why: It never asked an access Decider, so a host's DeciderMiddleware deny did not bind generated role-gated screens.
+    upholds: [auth-policy-asks-the-decider]
+  - id: chrome-links-from-one-table
+    date: 2026-11-29
+    status: accepted
+    decision: The header nav and the footer columns both come from appSpecMarketingLinkTable, filtered by the routes the screens mount.
+    rejected:
+      - option: Literal hrefs in the chrome.
+        why: A one-screen marketing app shipped a footer of links to routes nothing mounts.
+    upholds: [chrome-links-only-mounted-routes]
+  - id: adaptive-theme-only-without-a-palette
+    date: 2026-11-29
+    status: accepted
+    decision: A theme-less marketing app starts from the adaptive framework theme, and a declared app.theme keeps the light-only style.DefaultTheme baseline.
+    rejected:
+      - option: style.DefaultTheme for every app.
+        why: It is light only, so a theme-less marketing app had no dark palette for its toggle.
+      - option: The framework's dark palette under a declared theme too.
+        why: The palette is the author's, and a stock dark palette would replace the brand whenever the OS is dark.
+    upholds: [theme-less-marketing-is-adaptive]
+  - id: sidebar-per-request
+    date: 2026-11-29
+    status: accepted
+    decision: The sidebar config is a function of the request context.
+    rejected:
+      - option: One sidebar config built at startup.
+        why: The footer then showed Sign out to every anonymous visitor and role-gated entries to everyone.
+    upholds: [sidebar-resolves-per-request]

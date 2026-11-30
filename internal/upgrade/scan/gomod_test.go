@@ -64,6 +64,7 @@ func TestGoVersionPrereleaseBelowRelease(t *testing.T) {
 		{"1.26rc1", "1.26", false},
 		{"1.26beta1", "1.26rc1", true},
 		{"1.26rc1", "1.26rc2", true},
+		{"1.26rc2", "1.26rc10", true},
 		{"1.27rc1", "1.27", false},
 		{"1.27rc1", "1.27.0", true},
 		{"1.27beta2", "1.27", false},

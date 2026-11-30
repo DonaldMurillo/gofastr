@@ -1,59 +1,8 @@
-// Package nonfinite catches a strconv.ParseFloat result stored or
-// returned without a NaN/Inf gate.
-//
-// The bug: ParseFloat accepts "NaN", "Inf", "+Infinity" — case-
-// insensitively, with a nil error — so a non-finite value slips every
-// `< min || > max` guard (IEEE-754: every NaN comparison is false).
-// Probe TestLoadFloatRejectsNonFinite (2026-09-05 red round):
-// core/config config.go setField bound `RATE=NaN` straight into a
-// float config field with `v.SetFloat(f)`; every min/max guard on
-// that config was bypassable by one environment variable. Site:
-// core/config/config.go:315.
-//
-// Shape — a strconv.ParseFloat call in a non-test function whose
-// first result reaches a STORE sink or a bare return:
-//   - a store: a struct field or map/slice element assignment, a
-//     field of a composite literal, a Set*-named method call carrying
-//     the value (reflect's SetFloat, a setter), or the parse assigned
-//     STRAIGHT into a map/slice element or struct field
-//     (out["rate"], err = strconv.ParseFloat(env, 64)) — the value
-//     leaves the function as state;
-//   - a bare return: `return f` where the function's results carry
-//     the float with no error/bool companion to gate it. A
-//     `(float64, error)` or `(float64, bool)` result pair is its own
-//     gate and stays quiet.
-//
-// Silent postures, deliberately:
-//   - math.IsNaN(f) / math.IsInf(f, ·) on the value anywhere in the
-//     enclosing function, or a self-inequality `f != f` (the
-//     spelling kiln/expr toInt uses) — the fix posture
-//     (core/schema validateFloat:143, validateDecimal:184);
-//   - the value passed to a same-package validator-named helper
-//     (valid*/check*/sanit*/verif*/finite*/represent*/bound*/reject*/
-//     assert*/guard*) whose body carries an IsNaN/IsInf check — the
-//     negdur IssueToken → validateTokenSpec posture;
-//   - a grammar gate on the parsed STRING in the ParseFloat's own if
-//     condition or a dominating one: a regexp MatchString or
-//     strings.Contains-family test naming the operand (core/yaml:
-//     `err == nil && strings.ContainsAny(raw, ".eE")` — "NaN" carries
-//     none of those runes and can never reach the parse);
-//   - a compile-time constant operand: the value is visible to the
-//     compiler and to review;
-//   - results that only feed comparisons, arithmetic, or formatting —
-//     they never become state, and NaN there is loudly wrong rather
-//     than quietly stored (i18n's Accept-Language q, resource.go's
-//     money sum);
-//   - a non-parameter-rooted operand (a receiver field, a slice of
-//     the receiver's buffer, an AST literal's text): scanner-fed
-//     grammars that cannot spell NaN (core/webbotauth sfv.go's digit
-//     scanner, core/jcs, cmd/gofastr's literal classifier) — the
-//     negdur convention: receiver fields are developer data, not
-//     caller input;
-//   - a slice-append aggregation returned alongside the error
-//     (battery/semantic parseVector): the parse's own error gate
-//     covers the value's domain and the store shape is a list, not a
-//     scalar config value;
-//   - _test.go files.
+// Package nonfinite reports a strconv.ParseFloat result that is stored (a field,
+// element, composite-literal field or Set* call) or returned without an error or
+// bool companion, with no NaN/Inf gate. ParseFloat accepts "NaN" and "Inf" with a
+// nil error and every NaN comparison is false, so min/max guards pass it; check
+// math.IsNaN and math.IsInf before keeping the value.
 package nonfinite
 
 import (
@@ -113,7 +62,6 @@ func checkFunc(pass *analysis.Pass, fn *ast.FuncDecl, pkgFuncs map[string][]*ast
 			}
 		}
 	}
-	// object → the expressions assigned to it in this function
 	assigns := map[types.Object][]ast.Expr{}
 	ast.Inspect(fn.Body, func(n ast.Node) bool {
 		if st, ok := n.(*ast.AssignStmt); ok {
@@ -126,7 +74,6 @@ func checkFunc(pass *analysis.Pass, fn *ast.FuncDecl, pkgFuncs map[string][]*ast
 			}
 		}
 		if rs, ok := n.(*ast.RangeStmt); ok {
-			// range variables root to the ranged expression
 			for _, id := range []*ast.Ident{rangeIdent(rs.Key), rangeIdent(rs.Value)} {
 				if id == nil || id.Name == "_" {
 					continue
@@ -149,21 +96,14 @@ func checkFunc(pass *analysis.Pass, fn *ast.FuncDecl, pkgFuncs map[string][]*ast
 		if !ok || pathflow.QualifiedFunc(pass, call.Fun) != "strconv.ParseFloat" || len(call.Args) != 2 {
 			return true
 		}
-		if tv, ok := pass.TypesInfo.Types[call.Args[0]]; ok && tv.Value != nil {
-			return true // a compile-time constant operand
-		}
 		if !paramRooted(pass, call.Args[0], params, assigns, 0) {
-			return true // scanner/receiver-fed grammar: see the doc comment
+			return true
 		}
 		if grammarGated(pass, call, parents) {
-			return true // the string's charset cannot spell NaN/Inf
+			return true
 		}
 		val, isIdent := st.Lhs[0].(*ast.Ident)
 		if !isIdent || val.Name == "_" {
-			// The parse lands straight in a map/slice element or struct
-			// field (out["rate"], err = strconv.ParseFloat(...)): the
-			// store is the assignment itself, with no variable to gate —
-			// only a math.IsNaN/IsInf on the same target quiets it.
 			if !storeTarget(st.Lhs[0]) {
 				return true
 			}
@@ -192,8 +132,6 @@ func checkFunc(pass *analysis.Pass, fn *ast.FuncDecl, pkgFuncs map[string][]*ast
 	})
 }
 
-// storeTarget reports whether e is a store sink the doc names: a map
-// index or slice element, or a struct field selector.
 func storeTarget(e ast.Expr) bool {
 	switch ast.Unparen(e).(type) {
 	case *ast.IndexExpr, *ast.SelectorExpr:
@@ -202,8 +140,6 @@ func storeTarget(e ast.Expr) bool {
 	return false
 }
 
-// targetChecked reports whether the function gates the stored target
-// itself: math.IsNaN(t) / math.IsInf(t, ·) on the same expression.
 func targetChecked(pass *analysis.Pass, target ast.Expr, body *ast.BlockStmt) bool {
 	text := types.ExprString(target)
 	found := false
@@ -231,11 +167,6 @@ func targetChecked(pass *analysis.Pass, target ast.Expr, body *ast.BlockStmt) bo
 	return found
 }
 
-// paramRooted reports whether e is, or resolves through plain local
-// assignments, string-wrapper calls (strings.TrimSpace/Split/Join…),
-// selectors, and indexes to one of the function's parameters.
-// Receiver-field chains do not root: the negdur convention —
-// developer data, not caller input.
 func paramRooted(pass *analysis.Pass, e ast.Expr, params map[types.Object]bool, assigns map[types.Object][]ast.Expr, depth int) bool {
 	if depth > 6 {
 		return false
@@ -280,9 +211,6 @@ func paramRooted(pass *analysis.Pass, e ast.Expr, params map[types.Object]bool, 
 	return false
 }
 
-// checkedInFunc reports whether the function mentions math.IsNaN(v) /
-// math.IsInf(v, ·) on the parsed variable, or the self-inequality NaN
-// spelling v != v.
 func checkedInFunc(pass *analysis.Pass, obj types.Object, body *ast.BlockStmt) bool {
 	found := false
 	ast.Inspect(body, func(n ast.Node) bool {
@@ -299,7 +227,7 @@ func checkedInFunc(pass *analysis.Pass, obj types.Object, body *ast.BlockStmt) b
 		case *ast.BinaryExpr:
 			if (x.Op == token.NEQ || x.Op == token.EQL) &&
 				isObj(pass, x.X, obj) && isObj(pass, x.Y, obj) {
-				found = true // v != v: the NaN test
+				found = true
 			}
 		}
 		return !found
@@ -307,9 +235,6 @@ func checkedInFunc(pass *analysis.Pass, obj types.Object, body *ast.BlockStmt) b
 	return found
 }
 
-// validatorHop reports whether the parsed variable is passed as an
-// argument to a same-package validator-named helper whose body carries
-// an IsNaN/IsInf check.
 func validatorHop(pass *analysis.Pass, obj types.Object, body *ast.BlockStmt, pkgFuncs map[string][]*ast.FuncDecl) bool {
 	hop := false
 	ast.Inspect(body, func(n ast.Node) bool {
@@ -356,11 +281,6 @@ func bodyChecksFinite(pass *analysis.Pass, body *ast.BlockStmt) bool {
 	return found
 }
 
-// grammarGated reports whether the ParseFloat call sits in a condition
-// that also tests the parsed string's charset: a regexp MatchString or
-// strings.Contains-family call naming the operand. core/yaml's
-// `err == nil && strings.ContainsAny(raw, ".eE")` is the model: "NaN"
-// carries none of those runes, so the parse is unreachable for it.
 func grammarGated(pass *analysis.Pass, call *ast.CallExpr, parents map[ast.Node]ast.Node) bool {
 	var conds []ast.Expr
 	for node := ast.Node(call); node != nil && len(conds) < 4; node = parents[node] {
@@ -376,9 +296,6 @@ func grammarGated(pass *analysis.Pass, call *ast.CallExpr, parents map[ast.Node]
 					return true
 				}
 			case *ast.CallExpr:
-				// A bare call conjunct (`err == nil &&
-				// strings.ContainsAny(raw, ".eE")`, or the whole
-				// condition a regexp test) is the gate itself.
 				if charsetTest(pass, v, call) {
 					return true
 				}
@@ -388,9 +305,6 @@ func grammarGated(pass *analysis.Pass, call *ast.CallExpr, parents map[ast.Node]
 	return false
 }
 
-// charsetTest reports whether e is a charset test of the ParseFloat
-// operand: regexp.MatchString (the package function or a *regexp.Regexp
-// receiver's method) or the strings.Contains family naming the operand.
 func charsetTest(pass *analysis.Pass, e ast.Expr, pf *ast.CallExpr) bool {
 	call, ok := e.(*ast.CallExpr)
 	if !ok {
@@ -399,7 +313,6 @@ func charsetTest(pass *analysis.Pass, e ast.Expr, pf *ast.CallExpr) bool {
 	switch pathflow.QualifiedFunc(pass, call.Fun) {
 	case "regexp.MatchString", "strings.Contains", "strings.ContainsAny", "strings.ContainsRune":
 	default:
-		// A compiled *regexp.Regexp's own MatchString method.
 		sel, ok := ast.Unparen(call.Fun).(*ast.SelectorExpr)
 		if !ok || sel.Sel.Name != "MatchString" {
 			return false
@@ -420,10 +333,6 @@ func sameOperand(a, b ast.Expr) bool {
 	return types.ExprString(a) == types.ExprString(b)
 }
 
-// flattenBool reduces a boolean expression to its leaves: comparison
-// operands and bare (possibly negated) calls, so a CallExpr conjunct
-// (`err == nil && strings.ContainsAny(raw, ".eE")`, or a condition
-// that IS a regexp test) survives instead of being dropped.
 func flattenBool(e ast.Expr) []ast.Expr {
 	var out []ast.Expr
 	var walk func(ast.Expr)
@@ -448,18 +357,13 @@ func flattenBool(e ast.Expr) []ast.Expr {
 	return out
 }
 
-// reachesStoreOrBareReturn reports whether the parsed variable is
-// stored into state or returned bare from the function.
 func reachesStoreOrBareReturn(pass *analysis.Pass, obj types.Object, fn *ast.FuncDecl) bool {
-	gatedResult := false // an error or bool companion rides along
+	gatedResult := false
 	if fn.Type.Results != nil {
 		for _, field := range fn.Type.Results.List {
 			t := pass.TypesInfo.TypeOf(field.Type)
 			if t == nil {
 				continue
-			}
-			if named, ok := t.(*types.Named); ok && named.Obj().Name() == "error" && named.Obj().Pkg() == nil {
-				gatedResult = true
 			}
 			if ifc, ok := t.Underlying().(*types.Interface); ok && ifc.NumMethods() == 1 && ifc.Method(0).Name() == "Error" {
 				gatedResult = true
@@ -474,22 +378,7 @@ func reachesStoreOrBareReturn(pass *analysis.Pass, obj types.Object, fn *ast.Fun
 		switch x := n.(type) {
 		case *ast.AssignStmt:
 			for i, lhs := range x.Lhs {
-				// obj on the LEFT into a field/index is state; a plain
-				// local rebind is not.
-				if isObj(pass, lhs, obj) {
-					if _, isIdent := lhs.(*ast.Ident); !isIdent {
-						stored = true
-						return false
-					}
-				}
-				// obj on the RIGHT into a field/map/slice element
 				if _, isIdent := lhs.(*ast.Ident); !isIdent && i < len(x.Rhs) && isObj(pass, x.Rhs[i], obj) {
-					stored = true
-					return false
-				}
-			}
-			for _, rhs := range x.Rhs {
-				if lit, ok := rhs.(*ast.CompositeLit); ok && literalNames(pass, lit, obj) {
 					stored = true
 					return false
 				}
@@ -502,7 +391,7 @@ func reachesStoreOrBareReturn(pass *analysis.Pass, obj types.Object, fn *ast.Fun
 		case *ast.ReturnStmt:
 			for _, r := range x.Results {
 				if isObj(pass, r, obj) && !gatedResult {
-					stored = true // a bare float return: no gate rides along
+					stored = true
 					return false
 				}
 			}
@@ -510,7 +399,7 @@ func reachesStoreOrBareReturn(pass *analysis.Pass, obj types.Object, fn *ast.Fun
 			if sel, ok := x.Fun.(*ast.SelectorExpr); ok && strings.HasPrefix(sel.Sel.Name, "Set") {
 				for _, a := range x.Args {
 					if isObj(pass, a, obj) {
-						stored = true // SetFloat & friends: the value leaves as state
+						stored = true
 						return false
 					}
 				}

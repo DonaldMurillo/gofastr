@@ -55,6 +55,7 @@ func (s *Server) touch(w http.ResponseWriter, r *http.Request) {
 	host := r.RemoteAddr
 	s.mu.Lock()
 	s.hits[host] += 1 // want `hits grows by a key derived from the caller`
+	s.hits[r.Header.Get("X-Forwarded-For")]++
 	s.mu.Unlock()
 }
 
@@ -217,4 +218,165 @@ func (b *broker) Subscribe(w http.ResponseWriter, r *http.Request) {
 	b.seats[p] = append(b.seats[p], 1)
 	defer b.release(p)
 	<-r.Context().Done()
+}
+
+// Quiet: a sweep that ranges over a ticker handed in by its caller is as
+// clock-driven as one that starts its own.
+type ranged struct{ seen map[string]bool }
+
+func (s *ranged) expire(t *time.Ticker) {
+	for range t.C {
+		clear(s.seen)
+	}
+}
+
+func (s *ranged) add(r *http.Request) {
+	s.seen[r.RemoteAddr] = true
+}
+
+// A literal with no identity parameter of its own takes its enclosing
+// function's roots.
+type batch struct{ byCaller map[string]int }
+
+func (b *batch) each(ctx context.Context, items []string) {
+	for range items {
+		func() {
+			b.byCaller[subscriptionCaller(ctx)]++ // want `byCaller grows by a key derived from the caller`
+		}()
+	}
+}
+
+// Quiet, one sweep spelling each: a one-shot timer's select case with no
+// loop around it, and a lazy TTL check.
+type swept struct {
+	once map[string]bool
+	lazy map[string]time.Time
+}
+
+func (s *swept) expireOnce() {
+	t := time.NewTimer(time.Minute)
+	select {
+	case <-t.C:
+		clear(s.once)
+	}
+}
+
+func (s *swept) get(k string) {
+	if v, ok := s.lazy[k]; ok && time.Since(v) > time.Hour {
+		delete(s.lazy, k)
+	}
+}
+
+func (s *swept) add(r *http.Request) {
+	s.once[r.RemoteAddr] = true
+	s.lazy[r.RemoteAddr] = time.Now()
+}
+
+// A caller-driven delete in a loop that also selects on a keepalive
+// channel: the delete runs on the event case or after any case, not on
+// the clock.
+type kept struct {
+	subs   map[string]bool
+	events chan string
+}
+
+func (s *kept) stream(r *http.Request, keepalive <-chan time.Time) {
+	s.subs[r.RemoteAddr] = true // want `subs grows by a key derived from the caller`
+	for {
+		select {
+		case <-keepalive:
+		case <-s.events:
+			if r.Header.Get("X-Leave") != "" {
+				delete(s.subs, r.RemoteAddr)
+			}
+		}
+	}
+}
+
+type keptAfter struct {
+	subs   map[string]bool
+	events chan string
+}
+
+func (s *keptAfter) stream(r *http.Request, keepalive <-chan time.Time) {
+	s.subs[r.RemoteAddr] = true // want `subs grows by a key derived from the caller`
+	for {
+		select {
+		case <-keepalive:
+		case <-s.events:
+		}
+		if r.Header.Get("X-Leave") != "" {
+			delete(s.subs, r.RemoteAddr)
+		}
+	}
+}
+
+// A range over a time.Time channel nothing sends on sweeps nothing.
+type idle struct {
+	seen  map[string]bool
+	ticks chan time.Time
+}
+
+func (s *idle) drain() {
+	for range s.ticks {
+		clear(s.seen)
+	}
+}
+
+func (s *idle) add(r *http.Request) {
+	s.seen[r.RemoteAddr] = true // want `seen grows by a key derived from the caller`
+}
+
+// Quiet: a bare receive from a ticker gates the rest of the loop body.
+type gated struct{ seen map[string]bool }
+
+func (s *gated) expire(t *time.Ticker) {
+	for {
+		<-t.C
+		clear(s.seen)
+	}
+}
+
+func (s *gated) add(r *http.Request) {
+	s.seen[r.RemoteAddr] = true
+}
+
+// A tick received after the delete does not gate it.
+type tickAfter struct {
+	subs   map[string]bool
+	events chan string
+}
+
+func (s *tickAfter) stream(r *http.Request, t *time.Ticker) {
+	s.subs[r.RemoteAddr] = true // want `subs grows by a key derived from the caller`
+	for {
+		select {
+		case <-s.events:
+			delete(s.subs, r.RemoteAddr)
+		}
+		<-t.C
+	}
+}
+
+// An unlabeled break in a select case leaves the select, not the loop,
+// so the sweep after it can run on done before any tick.
+type brokeOut struct {
+	seen map[string]bool
+}
+
+func (s *brokeOut) sweep(done <-chan struct{}) {
+	t := time.NewTicker(time.Minute)
+	defer t.Stop()
+	for {
+		select {
+		case <-done:
+			break
+		case <-t.C:
+		}
+		clear(s.seen)
+	}
+}
+
+func (s *brokeOut) add(r *http.Request) {
+	s.seen[r.RemoteAddr] = true // want `seen grows by a key derived from the caller`
 }

@@ -1,0 +1,18 @@
+primitive: tools.hookenv
+summary: The shell the git hooks source to set up their environment, strip-git-path.sh, with its tests beside it so a change to it selects them, in internal/hookenv.
+code:
+  - internal/hookenv/
+invariants:
+  - id: git-exec-path-dropped-unless-needed
+    rule: strip-git-path.sh drops git's exec-path from the front of PATH, unless git is reachable only through it.
+    enforced_by:
+      - test: internal/hookenv.TestStripGitPath
+decisions:
+  - id: strip-the-exec-path
+    date: 2026-11-29
+    status: accepted
+    decision: The hooks drop the libexec/git-core entry git puts at the front of PATH before they run go.
+    rejected:
+      - option: Leave PATH as git sets it.
+        why: Tests that run go or git record PATH in their test cache key, so a hook's sweep and a make test from the shell would never share a cached result.
+    upholds: [git-exec-path-dropped-unless-needed]

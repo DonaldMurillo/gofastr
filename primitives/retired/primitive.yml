@@ -1,0 +1,121 @@
+primitive: retired
+summary: The check that reports retired kit class names and data-* attributes in rendered responses, in Go test binaries and under gofastr dev, from a table generated from the upgrade registry, in internal/retired.
+code:
+  - internal/retired/scan.go
+  - internal/retired/set.go
+  - internal/retired/middleware.go
+  - internal/retired/retired_table.gen.go
+  - internal/retired/names/
+on_change:
+  - A breaking note added to internal/upgrade's registry needs go generate ./internal/retired, which TestTableIsCurrent names when the table is stale.
+  - framework.App and uihost's standalone router install Middleware; it is the only hook, and a new response path is scanned only if it passes through one of them.
+invariants:
+  - id: serving-code-skips-the-registry
+    rule: internal/retired, framework and framework/uihost link neither internal/upgrade, any package under it, nor any golang.org/x/tools package; the set reads retired_table.gen.go.
+    enforced_by:
+      - test: internal/retired.TestServingPackagesSkipScanEngineAndRegistry
+  - id: armed-only-in-tests-and-dev
+    rule: Middleware scans only in a Go test binary or when devMode reports true, never under a ProductionScan or ProductionContext exemption, and production never builds the set from the table.
+    enforced_by:
+      - test: internal/retired.TestMiddlewareProductionPassthrough
+      - test: internal/retired.TestProductionContextDisarms
+      - test: internal/retired.TestScanProductionNeverLoadsTable
+      - test: internal/retired.TestMiddlewareScansHTMLFragment
+  - id: response-passes-unchanged
+    rule: The tee passes every byte and status through, exposes exactly the Flusher and Hijacker the writer under it has, unwraps for http.NewResponseController, records at most scanCap bytes and stops recording at a hijack.
+    enforced_by:
+      - test: internal/retired.TestMiddlewareKeepsWriterInterfaces
+      - test: internal/retired.TestMiddlewareStopsAtHijack
+      - test: internal/retired.TestMiddlewareUnwrapsForTheResponseController
+      - test: internal/retired.TestMiddlewareRecordsUpToTheCap
+  - id: body-kind-from-content-type
+    rule: A text/html, xhtml or text/plain body is read as markup, an application/json or +json one string value by string value, any other type is not recorded, and an untyped body is sniffed at its first Write as net/http sniffs it, a 1xx status deciding nothing.
+    enforced_by:
+      - test: internal/retired.TestMiddlewareScansPlainText
+      - test: internal/retired.TestMiddlewareScansJSONStrings
+      - test: internal/retired.TestMiddlewareScansStructuredJSONSuffix
+      - test: internal/retired.TestMiddlewareSkipsOtherTypes
+      - test: internal/retired.TestMiddlewareSkipsEventStream
+      - test: internal/retired.TestMiddlewareSniffsUntypedHTML
+      - test: internal/retired.TestMiddlewareSniffsAfterABareWriteHeader
+      - test: internal/retired.TestMiddlewareUntypedJSON
+      - test: internal/retired.TestMiddlewareScansPageAfterHints
+  - id: nested-router-scans-once
+    rule: A Middleware under another armed one, even behind a wrapper that hides the outer tee, passes the request through unscanned.
+    enforced_by:
+      - test: internal/retired.TestMiddlewareNestedScansOnce
+  - id: dev-console-dedupes
+    rule: With no reporter in dev mode each path and name is logged once per process; outside dev mode every response is logged, and a reporter sees every finding of every response.
+    enforced_by:
+      - test: internal/retired.TestScanDevDedupesPerPathAndName
+      - test: internal/retired.TestScanNonDevLogsEveryResponse
+      - test: internal/retired.TestMiddlewareReportsEveryFindingToAReporterInDev
+  - id: scan-reads-like-a-browser
+    rule: Scan visits start tags only, keeps the first of duplicate attributes folding case, decodes character references in a class value, skips comments up to --> or --!> (an abrupt <!--> included), doctypes, end tags and the bodies of the raw-text elements up to their exact close tag, treats everything after plaintext as text, and terminates on any input.
+    enforced_by:
+      - test: internal/retired.TestScanStartTags
+      - test: internal/retired.TestScanUnterminated
+      - test: internal/retired.TestCheckResumesAfterBangCommentEnd
+  - id: check-reports-each-name-once
+    rule: Check reports an attribute once however its case varies, under the first spelling it met, and a nil Set reports nothing.
+    enforced_by:
+      - test: internal/retired.TestCheckDeduplicatesAttributeNamesIgnoringCase
+      - test: internal/retired.TestNilSetMatchesNothing
+  - id: only-kit-names-first-note
+    rule: names.Keep keeps only ui-, fui- and cui- classes and data-cui-, data-fui- and data-hui- attributes, folding attribute case, and the first note naming a name wins.
+    enforced_by:
+      - test: internal/retired/names.TestKeep
+      - test: internal/retired/names.TestKeepFoldsOnlyASCIIAttributeCase
+      - test: internal/retired.TestSetKitNamespacesOnly
+      - test: internal/retired.TestNewKeepsFirstNote
+  - id: names-match-exactly-or-by-bem
+    rule: A retired class matches its own token and its __ and -- BEM forms, the most specific stem winning, never a longer name it is a prefix of; a retired attribute matches case-insensitively, and one spelled with a trailing dash matches every extension of it.
+    enforced_by:
+      - test: internal/retired.TestSetClassMatching
+      - test: internal/retired.TestSetAttrMatching
+      - test: internal/retired/names.TestClassMatchesOnlyBEMForms
+  - id: values-never-match
+    rule: Check matches class tokens and attribute names, never attribute values, and dedupes findings per response in document order.
+    enforced_by:
+      - test: internal/retired.TestSetCheck
+      - test: internal/retired.TestSetCheckDedupes
+decisions:
+  - id: generated-table
+    date: 2026-11-29
+    status: accepted
+    decision: The set is built from retired_table.gen.go, generated from internal/upgrade's registry by internal/retired/internal/tablegen.
+    rejected:
+      - option: Read the registry at run time.
+        why: The registry embeds every release note, so framework and uihost reaching it re-ran nearly the whole suite on every release-note edit, and the scan engine would put a type checker into serving binaries.
+    upholds: [serving-code-skips-the-registry]
+  - id: scan-rendered-markup
+    date: 2026-11-29
+    status: accepted
+    decision: The check scans finite responses in tests and gofastr dev, on top of gofastr upgrade's source scan.
+    rejected:
+      - option: Rely on the source scan alone.
+        why: A class built at run time, from fmt.Sprintf, the database or a template, is invisible in source and plain in the rendered page.
+  - id: plain-text-and-json-are-markup
+    date: 2026-11-29
+    status: accepted
+    decision: text/plain bodies are read as markup and JSON string values are scanned one by one.
+    rejected:
+      - option: Scan text/html only.
+        why: The runtime applies a text RPC answer to an html-mode signal as markup, and widget state and JSON RPC answers carry html-mode signal values as strings.
+    upholds: [body-kind-from-content-type]
+  - id: kit-namespaces-only
+    date: 2026-11-29
+    status: accepted
+    decision: Rendered markup is checked only for names in the kit's namespaces, while gofastr upgrade's source scan still reports the rest.
+    rejected:
+      - option: Check every name a breaking note retires.
+        why: A note can retire a generic name the kit used to emit, a card class or data-placeholder, that an app may own too.
+    upholds: [only-kit-names-first-note]
+  - id: no-pusher
+    date: 2026-11-29
+    status: accepted
+    decision: The tee does not carry http.Pusher.
+    rejected:
+      - option: Expose Pusher when the writer has one.
+        why: No current browser accepts HTTP/2 push, and the tee runs only in tests and gofastr dev.
+    upholds: [response-passes-unchanged]

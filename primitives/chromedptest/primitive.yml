@@ -1,0 +1,95 @@
+primitive: chromedptest
+summary: The headless Chrome behind the repository's chromedp tests, one shared Chrome per allocator option set with an isolated BrowserContext and window per test, in internal/chromedptest.
+code:
+  - internal/chromedptest/
+on_change:
+  - The package imports only chromedp, cdproto, internal/browserpath and the standard library, so core-ui packages, which must not import framework, can use it.
+  - A test that boots Chrome by hand gives it the same 90s WSURLReadTimeout and WithDialTimeout allowance; TestHandBootedChromeKeepsLaunchAllowance walks the tree for those that do not.
+invariants:
+  - id: one-browser-context-per-test
+    rule: Each Context call opens its own BrowserContext, so tests share no cookies, storage or cache, and its own window at the requested size; a tab opened from the returned context stays in that BrowserContext.
+    enforced_by:
+      - test: internal/chromedptest.TestContextsAreIsolated
+      - test: internal/chromedptest.TestChildTabSharesTheTestsState
+  - id: one-chrome-per-option-set
+    rule: Context calls with the same allocator options share one running Chrome, and an option holding a func, writer or other reference gets a private Chrome that closes with its window.
+    enforced_by:
+      - test: internal/chromedptest.TestContextsShareOneChrome
+      - test: internal/chromedptest.TestReferenceOptionsGetPrivateChrome
+  - id: dead-chrome-is-replaced
+    rule: A shared Chrome that died, or whose window open failed, leaves the pool at once with its reaper disarmed, the next call starts a fresh one, and Context retries a failed open once on it.
+    enforced_by:
+      - test: internal/chromedptest.TestDeadChromeIsReplaced
+  - id: failure-spares-other-windows
+    rule: A retired Chrome closes only when the last window still open on it is released.
+    enforced_by:
+      - test: internal/chromedptest.TestFailedWindowSparesOthers
+  - id: reaper-outlives-nothing
+    rule: A shared Chrome runs beside a reaper that kills it and deletes its profile once the test binary's end of its stdin closes, for any reason the binary exits, and not before.
+    enforced_by:
+      - test: internal/chromedptest.TestReaperKillsAndCleansWhenStdinCloses
+  - id: close-disarms-first
+    rule: Closing a Chrome stops its reaper before it cancels Chrome, so the reaper never kills a process ID the system has reused.
+    enforced_by:
+      - test: internal/chromedptest.TestCloseDisarmsTheReaperBeforeCancellingChrome
+  - id: failed-dispose-retires
+    rule: A test whose BrowserContext fails to dispose, or does not answer within disposeTimeout (10s), retires the Chrome it ran on, so the next call starts a fresh one while other windows on it keep running.
+    enforced_by:
+      - test: internal/chromedptest.TestFailedWindowSparesOthers
+  - id: normal-motion-baseline
+    rule: Every Chrome starts with force-prefers-no-reduced-motion, so a window never prefers reduced motion unless its test asks through its own flags or CDP emulation.
+    enforced_by:
+      - test: internal/chromedptest.TestNormalMotionBaseline
+  - id: no-sharing-on-windows
+    rule: On Windows, or with no sh, every Context call gets a private Chrome.
+    enforced_by:
+      - test: internal/chromedptest.TestNoSharingOnWindows
+  - id: startup-allowance
+    rule: The DevTools websocket-URL read and the websocket dial both get the start timeout, 90s by default, and a hand-booted Chrome elsewhere in the tree gets both too.
+    enforced_by:
+      - test: internal/chromedptest.TestSlowDialWithinStartTimeout
+      - test: internal/chromedptest.TestHandBootedChromeKeepsLaunchAllowance
+      - test: internal/chromedptest.TestLaunchAllowanceCountsEachAllocator
+decisions:
+  - id: share-chrome-isolate-contexts
+    date: 2026-11-29
+    status: accepted
+    decision: A test binary keeps one Chrome per allocator option set and gives each test its own BrowserContext and window in it.
+    rejected:
+      - option: A Chrome per test.
+        why: A launch costs about 360ms and a window in a running Chrome about 110ms.
+    upholds: [one-chrome-per-option-set, one-browser-context-per-test]
+  - id: window-not-tab
+    date: 2026-11-29
+    status: accepted
+    decision: Each test gets a new window, not a tab.
+    rejected:
+      - option: A tab in a shared window.
+        why: A background tab stops running requestAnimationFrame and throttles timers, and the per-test window size needs a window of its own.
+    upholds: [one-browser-context-per-test]
+  - id: reaper-script
+    date: 2026-11-29
+    status: accepted
+    decision: A shared Chrome is killed by an sh script reading a pipe only the test binary holds, with HUP, INT and TERM ignored so a terminal Ctrl-C does not kill the reaper first.
+    rejected:
+      - option: Rely on chromedp cancelling Chrome with its context.
+        why: A shared Chrome's context lives until the binary exits, and outside Linux there is no parent-death signal, so Chrome would keep running after a panic or a -timeout kill.
+      - option: Share on Windows through Git's sh.exe.
+        why: Its kill cannot signal a native Windows process, so a shared Chrome would outlive every test binary.
+    upholds: [reaper-outlives-nothing, no-sharing-on-windows]
+  - id: key-by-printed-allocator
+    date: 2026-11-29
+    status: accepted
+    decision: The pool key is the printed allocator the options configure, binary, flags and environment, leaving out window size and the websocket-URL wait.
+    rejected:
+      - option: Share across reference options too.
+        why: Printing shows a func's address or a writer's innards, so two closures over different values would look the same and a per-test writer would never match.
+    upholds: [one-chrome-per-option-set]
+  - id: background-context-under-watchdog
+    date: 2026-11-29
+    status: accepted
+    decision: Chrome starts on a background context under a watchdog bounded by the start timeout, and the window attaches on its own context the same way.
+    rejected:
+      - option: Start Chrome on the test's deadline context.
+        why: chromedp ties the process to the context its first Run gets, so Chrome would die with the first test's deadline, and a hung cold launch would hang the suite instead of failing the test.
+    upholds: [startup-allowance]

@@ -1,0 +1,22 @@
+primitive: asciicase
+summary: Case folding of A to Z only, the folding Postgres applies to an unquoted identifier and CSS to a keyword, for every name, table, extension or key the repository compares case-insensitively, in internal/asciicase.
+code:
+  - internal/asciicase/
+on_change:
+  - A case-insensitive comparison of a name folds both sides here; the asciifold analyzer reports strings.ToLower, ToUpper and EqualFold on both sides.
+invariants:
+  - id: only-a-to-z-folds
+    rule: Lower maps A to Z to a to z and leaves every other byte as it is, and EqualFold matches two strings or byte slices only when they are equal after that folding.
+    enforced_by:
+      - test: internal/asciicase.TestLowerFoldsASCIIOnly
+      - test: internal/asciicase.TestLowerMatchesToLowerOnASCII
+      - test: internal/asciicase.TestEqualFoldFoldsASCIIOnly
+decisions:
+  - id: no-unicode-case-mapping
+    date: 2026-11-29
+    status: accepted
+    decision: Names fold A to Z only.
+    rejected:
+      - option: strings.ToLower, ToUpper and strings.EqualFold.
+        why: Unicode case mapping folds look-alikes onto ASCII (U+212A KELVIN SIGN lowers to k, U+0130 to i, U+017F uppers to S), so a homoglyph spelling equals a real name once both sides fold.
+    upholds: [only-a-to-z-folds]

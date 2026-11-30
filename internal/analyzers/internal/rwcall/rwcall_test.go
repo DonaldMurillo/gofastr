@@ -25,7 +25,7 @@ func TestResponseWriteTargets(t *testing.T) {
 			return nil, nil
 		},
 	}
-	for _, fixture := range []string{"qualified", "templates"} {
+	for _, fixture := range []string{"qualified", "templates", "shapes"} {
 		t.Run(fixture, func(t *testing.T) {
 			analysistest.Run(t, analysistest.TestData(), analyzer, fixture)
 		})

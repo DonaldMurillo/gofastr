@@ -1,0 +1,50 @@
+primitive: tools.analyzers.unseated
+summary: The unseated, unrechecked and nowritedeadline analyzers over long-lived stream surfaces, which report a stream admitted with no seat, a stream that never re-checks its principal or connect-time decisions, and a stream write with no deadline or a deadline left armed.
+code:
+  - internal/analyzers/unseated/
+invariants:
+  - id: stream-needs-a-seat
+    rule: A family whose package-local call flood holds a stream open (a Content-Type text/event-stream header set or written, a websocket Upgrade, an http.Hijacker.Hijack) and a park (a for or select loop blocking on a receive or ctx.Done(), a channel range, a conn read loop) and no seat acquisition is reported at each open site. A Hijack call inside a function or method named Hijack or Upgrade is a pass-through, not an open site, so a forwarding wrapper and a local Upgrade stay quiet while their parking callers report (us.go openThroughWrapper and openLocalUpgrade).
+    enforced_by:
+      - test: internal/analyzers/unseated.TestUnseated
+  - id: what-counts-as-a-seat
+    rule: A seat is a call whose name contains seat, a method call or field read on a value of a core/stream type whose own name contains seat (us.go seatedByPoolCall and seatedByPoolField), or len of a seat-, subs-, stream- or peer-named map compared against a non-zero bound, anywhere on the flood.
+    enforced_by:
+      - test: internal/analyzers/unseated.TestUnseated
+  - id: principal-recheck
+    rule: A stream whose flood resolves a principal (a user, session or token reader by name, an auth Verify, an authorize call, or a principal-named func field called with the request) and holds a delivery loop is reported at each delivery loop when no handler.RecheckPrincipal or resolver re-run sits on the flood, and at each select-parked delivery loop when the re-check runs only on an event and no park loop reaches it on a timer.
+    enforced_by:
+      - test: internal/analyzers/unseated.TestUnrechecked
+  - id: connect-time-decisions-rerun
+    rule: When the identity is re-checked, each connect-time decision outside the loops (an authorize-named call, a GetTenantID or GetTenant read) in any family of the flood whose callee no park loop calls again is reported.
+    enforced_by:
+      - test: internal/analyzers/unseated.TestUnrechecked
+  - id: write-deadline
+    rule: In a park loop of a family reached from a stream open, the first call that reaches an unbounded client write is reported when no SetWriteDeadline or SetDeadline sits on that family's flood, and a future rc.SetWriteDeadline in a parking stream that no reachable rc.SetWriteDeadline(time.Time{}) follows is reported as a stale deadline.
+    enforced_by:
+      - test: internal/analyzers/unseated.TestNoWriteDeadline
+decisions:
+  - id: one-seat-policy
+    date: 2026-09-07
+    status: accepted
+    decision: Every stream surface admits through core/stream's seat policy, defaultSeatsPerPrincipal with a refuse or evict-oldest overflow, as the SSE broker, the MCP notification stream and the CRUD event stream do.
+    rejected:
+      - option: leave admission to each surface
+        why: The round-5 probes found rtc, a2a, the harness control streams, the remote-assist example and kiln's live events each admitting hundreds of streams for one principal with no refusal.
+    upholds: [stream-needs-a-seat]
+  - id: reachability-not-adjacency
+    date: 2026-09-07
+    status: accepted
+    decision: Opens, parks, seats and re-checks are found over the handler's package-local call flood, and a seat or re-check on one arm of a dispatcher's flood credits the whole flood.
+    rejected:
+      - option: look only in the handler body
+        why: core/a2a opens through newSSEStream and parks in forwardEvents, and the harness ws handler parks in a goroutine run loop.
+    upholds: [stream-needs-a-seat, principal-recheck]
+  - id: clear-armed-deadlines
+    date: 2026-11-10
+    status: accepted
+    decision: A write deadline armed in a parking stream is cleared once the write is flushed, with rc.SetWriteDeadline(time.Time{}).
+    rejected:
+      - option: arm a deadline per write and leave it
+        why: On HTTP/2 the deadline is a stream timer that resets the stream when it fires, write pending or not, so SSEWriter, a2a's sseStream and the MCP GET streams died in their first idle gap over 10s.
+    upholds: [write-deadline]

@@ -1,0 +1,42 @@
+primitive: tools.analyzers.optzero
+summary: The optzero analyzer, which reports a numeric option that lets zero or a negative replace a nonzero default nothing downstream re-checks, the shape behind a zero lease, visibility window, handler budget and poll interval and a negative channel buffer.
+code:
+  - internal/analyzers/optzero/
+invariants:
+  - id: setter-arm
+    rule: An exported With* or Set* function, method or package-level function literal (the prefix followed by an upper-case letter) is reported where it stores a time.Duration or plain integer parameter, through conversions, into a struct field by assignment or by an atomic Store.
+    enforced_by:
+      - test: internal/analyzers/optzero.TestOptZero
+  - id: only-defaulted-unchecked-fields
+    rule: The store is reported only when the field gets a nonzero constant or default-named value somewhere outside a setter, and no use site in the package compares it with 0 or 1 or clamps it with max or min, directly, through Load or through a local copied from it.
+    enforced_by:
+      - test: internal/analyzers/optzero.TestOptZero
+  - id: a-gate-or-a-validator-silences
+    rule: An ordered comparison of the parameter whose branch holds the store or diverges before it, or passing the parameter to any call other than a conversion or the Store, silences the store; an == comparison and an ordered test that only logs do not.
+    enforced_by:
+      - test: internal/analyzers/optzero.TestOptZero
+  - id: zero-default-arm
+    rule: if x == 0 { x = <nonzero> } on a signed integer local, parameter or field is reported when x then reaches make, a time NewTicker, NewTimer, Tick or AfterFunc, context.WithTimeout, Time.Add or a call with a constant SQL LIMIT argument, with no ordered comparison or max/min clamp of x, or of the value it was copied from, before that sink.
+    enforced_by:
+      - test: internal/analyzers/optzero.TestOptZero
+  - id: what-stays-quiet
+    rule: Unexported setters, Without* and Settle-style names, non-numeric parameters, named integer types other than time.Duration, unsigned zero-default subjects and _test.go files are not reported.
+    enforced_by:
+      - test: internal/analyzers/optzero.TestOptZero
+decisions:
+  - id: use-site-checks-count
+    date: 2026-11-29
+    status: accepted
+    decision: A field compared with 0 or 1 where it is read lets its setter pass the value through.
+    rejected:
+      - option: Require every setter to gate its parameter.
+        why: framework/export_data.go's pageSize, the acp maxTurns and the cache cleanupInterval handle zero where the value is read, so the setter's pass-through is fine.
+    upholds: [only-defaulted-unchecked-fields]
+  - id: modes-and-levels-are-values
+    date: 2026-11-29
+    status: accepted
+    decision: Named integer types other than time.Duration are left alone.
+    rejected:
+      - option: Treat every integer kind as a count.
+        why: os.FileMode and enum levels are values where zero is not a missing count, as battery/storage's WithPermissions shows.
+    upholds: [what-stays-quiet]

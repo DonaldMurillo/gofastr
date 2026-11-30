@@ -1,0 +1,41 @@
+primitive: tools.analyzers.nilmapwrite
+summary: The nilmapwrite analyzer, which reports an exported function whose map parameter may arrive nil where something writes into it, the shape that let crud's typed UpdateOne(ctx, id, nil) panic inside an app's BeforeUpdate hook.
+code:
+  - internal/analyzers/nilmapwrite/
+invariants:
+  - id: callback-arm
+    rule: An exported function is reported when a map parameter is passed, as a map-typed argument, to a call through a func-typed value (a field, parameter, map entry or local) or an interface method, directly or through package-local functions that do so at that parameter's position.
+    enforced_by:
+      - test: internal/analyzers/nilmapwrite.TestNilMapWrite
+  - id: declared-and-any-callees-are-not-callbacks
+    rule: A call of a declared function or method, a generic instantiation of one, a builtin or a conversion is not a callback, and a callback whose parameter is not a map (a template's Execute taking any) is taken to read it.
+    enforced_by:
+      - test: internal/analyzers/nilmapwrite.TestNilMapWrite
+  - id: working-copy-arm
+    rule: An exported function is reported at the first p[k] = v, p[k] op= v or p[k]++ on a map parameter p when p is afterwards returned or passed to a non-builtin call; a function that only fills p in place is quiet.
+    enforced_by:
+      - test: internal/analyzers/nilmapwrite.TestNilMapWrite
+  - id: a-guard-before-the-site
+    rule: Both arms are quiet once, before the site, p is compared with nil, len(p) is compared with 0 or 1, or p is reassigned.
+    enforced_by:
+      - test: internal/analyzers/nilmapwrite.TestNilMapWrite
+  - id: exported-entries-only
+    rule: Unexported functions and _test.go files are not reported, though the callback arm follows calls through unexported functions.
+    enforced_by:
+      - test: internal/analyzers/nilmapwrite.TestNilMapWrite
+decisions:
+  - id: in-place-fill-is-the-callers
+    date: 2026-11-29
+    status: accepted
+    decision: A function that only fills its map parameter in place is not reported.
+    rejected:
+      - option: Report every write into a map parameter.
+        why: Nothing inside such a function can fix a nil map, because the caller never sees a map it made, so the caller owns passing one (InjectOwner, AttrNames, RecordLocalBindings).
+    upholds: [working-copy-arm]
+  - id: null-bodies-are-held-elsewhere
+    date: 2026-11-29
+    status: accepted
+    decision: A map decoded from a JSON null and used as an empty write body is not this analyzer's.
+    rejected:
+      - option: Report a nil map that came from decoding null.
+        why: Whether nil is wrong depends on what the caller does with it, since an optional object reads fine as nil; crud's and mcp's own tests (TestToolsCallRefusesNullArguments) hold the null-body refusal.

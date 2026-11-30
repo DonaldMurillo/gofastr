@@ -1,7 +1,6 @@
 package releasetest
 
 import (
-	"strings"
 	"testing"
 
 	"github.com/DonaldMurillo/gofastr/internal/upgrade"
@@ -13,22 +12,10 @@ import (
 // These pin that for notes whose symbol survives the release with a new
 // shape: the old spelling is found, the ported one is not.
 
-// shippedNote is the note of version whose change starts with prefix,
-// read through the shipped YAML.
+// shippedNote is the shipped note of version whose change starts with prefix.
 func shippedNote(t *testing.T, version, prefix string) *upgrade.Note {
 	t.Helper()
-	for _, rel := range scantest.Registry(t).Releases {
-		if rel.Version != version {
-			continue
-		}
-		for _, n := range rel.Notes {
-			if strings.HasPrefix(n.Change, prefix) {
-				return n
-			}
-		}
-	}
-	t.Fatalf("no %s note starting %q", version, prefix)
-	return nil
+	return scantest.NoteByChange(t, scantest.Registry(t), version, prefix)
 }
 
 func noteHits(t *testing.T, n *upgrade.Note, kit map[string]string, mainGo string) []string {
