@@ -1,0 +1,110 @@
+primitive: telemetry.store
+summary: "The day files and the Store that reads them: <kind>-YYYYMMDD.jsonl per kind per UTC day, a log line being slog's JSON object with time first and a trace line one whole trace written by AppendTrace when its root ends, read by scan, seek and query with no index of their own."
+code:
+  - internal/telemetry/config.go
+  - internal/telemetry/format.go
+  - internal/telemetry/scan.go
+  - internal/telemetry/store.go
+  - internal/telemetry/query.go
+  - internal/telemetry/issues.go
+docs:
+  - framework/docs/content/telemetry.md
+on_change:
+  - AppendTrace's field order is what summary, head and the sealed summaries read; a field moved ahead of or behind the spans changes all three.
+invariants:
+  - id: config-zero-means-default
+    rule: Config.Resolve fills each zero field with its default, sets SampleRate to 0 under KeepNoOrdinary, and refuses an empty Dir, a negative duration or size, and a SampleRate that is NaN or outside 0 to 1.
+    enforced_by:
+      - test: internal/telemetry.TestConfigResolve
+  - id: stale-listing-survived
+    rule: Every read of a listed day goes through readDay, so a plain day packed since the listing is read from its blocks and a day removed since is passed over without an error, in scan and in TraceByID alike.
+    enforced_by:
+      - test: internal/telemetry.TestScanPassesOverWhatItsListingLost
+      - test: internal/telemetry.TestQuerySurvivesADayPackedOrRemovedUnderIt
+      - test: internal/telemetry.TestTraceByIDPassesOverWhatItsListingLost
+  - id: window-edges-kept
+    rule: A windowed read returns every line of its window, its end found by reading on from the seek to the first line past To plus timeSlop, and a newest-first read stopping only at a line timeSlop older than From.
+    enforced_by:
+      - test: internal/telemetry.TestWindowEndKeepsTheNewestLongLines
+      - test: internal/telemetry.TestWindowedReadKeepsLinesNearItsEdge
+  - id: probe-skips-a-fragment
+    rule: The time probe skips the first piece it reads after a seek, so the rest of a line holding a nested time field is never taken for a line.
+    enforced_by:
+      - test: internal/telemetry.TestTimeProbeTakesNoFragmentForALine
+  - id: overlong-lines-skipped
+    rule: A line longer than maxLine, or torn, is passed over by forward and backward reads alike, never returned and never an error.
+    enforced_by:
+      - test: internal/telemetry.TestReadersSkipTornAndOversizedLines
+      - test: internal/telemetry.TestBackwardReadSkipsAnOverlongLine
+  - id: rows-written-out-of-turn-paged-once
+    rule: A page reads on past its limit until lines are timeSlop beyond its edge and keeps the limit rows nearest its start by time, so a row written out of turn across a page break is listed on exactly one page.
+    enforced_by:
+      - test: internal/telemetry.TestPagingListsOutOfOrderRowsOnce
+  - id: search-words
+    rule: A search holds every word in any ASCII letter case, words split on spaces, = and the screen's arrow, double-quoted text being one word, each needle spelled as slog spells a value, with no HTML escaping.
+    enforced_by:
+      - test: internal/telemetry.TestSearchFindsWhatTheScreenShows
+      - test: internal/telemetry.TestSearchFindsAWordSlogLeftUnescaped
+  - id: resumed-search-moves-on
+    rule: LogsWithin counts only lines strictly inside its window toward a look at the clock, so the same search bounded at the time it stopped stops again a whole stride further on.
+    enforced_by:
+      - test: internal/telemetry.TestResumedSearchMovesOn
+      - test: internal/telemetry.TestQueriesMatchFullRead
+  - id: skip-paths-stop-at-a-segment
+    rule: A SkipPaths prefix, like Under, covers its own path and the paths below it at a segment boundary and no other.
+    enforced_by:
+      - test: internal/telemetry.TestLogsSkipPathsStopAtAPathSegment
+      - test: internal/telemetry.TestUnderStopsAtAPathSegment
+  - id: trace-id-is-hex
+    rule: A trace ID that is not 32 lowercase hex digits is refused with ErrBadTraceID before it is used as a needle.
+    enforced_by:
+      - test: internal/telemetry.TestQueriesMatchFullRead
+  - id: stored-counts-clamped
+    rule: A microsecond count read off a line becomes a duration clamped to zero and to the most a time.Duration holds, never a wrapped value.
+    enforced_by:
+      - test: internal/telemetry.TestQueriesMatchFullRead
+  - id: summary-fits-the-head
+    rule: AppendTrace writes the summary fields ahead of the spans, the route, path and error cut by summaryText so their escaped bytes fit traceHead, and the stack after the spans, so summary reads a trace from its head alone and never sees the stack.
+    enforced_by:
+      - test: internal/telemetry.TestTraceSummaryStaysInsideItsHead
+      - test: internal/telemetry.TestSummaryText
+      - test: internal/telemetry.TestTraceCarriesWhereItFailed
+      - test: internal/telemetry.TestQueriesMatchFullRead
+  - id: attrs-come-back-sorted
+    rule: ParseTrace returns a span's attributes sorted by key.
+    enforced_by:
+      - test: internal/telemetry.TestParseTraceSortsAttributesByKey
+  - id: steps-draw-every-span-once
+    rule: Steps draws each span once, under its parent and among its siblings by start, with the first StepAttrs attribute as its detail; at the top come the spans whose parent is not in the trace, by start, then each parent loop from its earliest span, the loops by start.
+    enforced_by:
+      - test: internal/telemetry.TestStepsOrdersTheTreeAndPicksTheDetail
+      - test: internal/telemetry.TestStepsDrawsEverySpanOnce
+      - test: internal/telemetry.TestStepsDrawsEachLoopFromItsEarliestSpan
+  - id: issues-group-by-stable-error
+    rule: Issues groups failures by route, status and stableErr (a run of decimal digits to N, a run of eight or more hex digits and dashes holding a digit to ID), its ID hashing the three apart.
+    enforced_by:
+      - test: internal/telemetry.TestStableErrSetsAsideWhatChanges
+      - test: internal/telemetry.TestIssueIDTellsIssuesApart
+  - id: issues-bounded-and-ordered
+    rule: Issues tracks at most MaxIssues groups and counts the failures past them as left out, takes each group's latest failure by time as its example, and lists the latest first, then the more frequent.
+    enforced_by:
+      - test: internal/telemetry.TestIssuesAreBounded
+      - test: internal/telemetry.TestIssueExampleIsTheLatestFailure
+      - test: internal/telemetry.TestIssuesSeenTogetherListTheCommonOneFirst
+decisions:
+  - id: files-ordered-within-slop
+    date: 2026-11-29
+    status: accepted
+    decision: Readers treat a day file as ordered by time only to within timeSlop (2 s), widening every window by it and paging past their limit, because a line is stamped before its write takes the day file's lock.
+    rejected:
+      - option: Treat a file as strictly ordered.
+        why: Two requests ending in the same instant can be written either way round, and a strict cut lost the row written out of turn across a page break.
+    upholds: [window-edges-kept, rows-written-out-of-turn-paged-once]
+  - id: defaults-for-a-small-host
+    date: 2026-11-29
+    status: accepted
+    decision: The defaults (14 days, 5 GiB, a 5% sample, 500 ms slow, a 32 MiB buffer) are what a 1 vCPU, 1 GB, 25 GB host can carry at about 20 requests a second.
+    rejected:
+      - option: Defaults sized for a larger host.
+        why: Every default is a setting a larger host can raise, while the smallest host has no setting that makes it carry more.
+    upholds: [config-zero-means-default]

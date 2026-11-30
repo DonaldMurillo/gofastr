@@ -1,0 +1,4 @@
+primitive: atomicfile.held
+summary: The test helper that holds a file open and reports what that handle keeps reading, so a test tells a rename-over write, which leaves it on the old content, from a truncate in place, in internal/heldfiletest.
+code:
+  - internal/heldfiletest/

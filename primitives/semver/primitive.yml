@@ -1,0 +1,25 @@
+primitive: semver
+summary: The release-version rules the gofastr CLI and the migration registry share, which spellings are a release version and how two order, in internal/semver, a leaf so a version check links no registry.
+code:
+  - internal/semver/
+invariants:
+  - id: three-numbers
+    rule: Validate accepts vMAJOR.MINOR.PATCH with an optional prerelease or build suffix, pseudo-versions included, and refuses the short forms v1 and v1.2.
+    enforced_by:
+      - test: internal/semver.TestPrereleaseAndPseudoVersions
+      - test: internal/semver.TestLess
+  - id: semver-precedence
+    rule: Less orders by semver precedence, a prerelease before its release and numeric prerelease identifiers as numbers, and a malformed version below every valid one.
+    enforced_by:
+      - test: internal/semver.TestLess
+      - test: internal/semver.TestPrereleaseAndPseudoVersions
+      - test: internal/semver.TestLessMalformedSortsLowest
+decisions:
+  - id: malformed-sorts-lowest
+    date: 2026-11-29
+    status: accepted
+    decision: A malformed version compares below every valid one.
+    rejected:
+      - option: Treat it as an error at every comparison.
+        why: An unknown current version then includes every registry entry up to the target, which is what an upgrade from an unknown version needs.
+    upholds: [semver-precedence]

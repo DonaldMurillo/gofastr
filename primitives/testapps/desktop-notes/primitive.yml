@@ -1,0 +1,44 @@
+primitive: testapps.desktop-notes
+summary: desktop-notes, the desktop battery's dogfood app, a local-first notes app (one owner-scoped entity, entityui screens, the battery's preferences screen, a tray, a quick-note widget window, File > Export and an opt-in updater) that runs unchanged in the OS WebView or over HTTP with --serve, --addr or $PORT.
+code:
+  - internal/testapps/desktop-notes/
+on_change:
+  - cmd/gofastr's desktop tests and the native desktop_e2e suite drive this app; a menu, route or preference renamed here is renamed there.
+invariants:
+  - id: notes-are-owner-scoped
+    rule: The notes entity sets Scope.OwnerField, so each local identity's notes are invisible to any other on the API, the screens and File > Export, which reads as the local identity.
+    enforced_by:
+      - test: internal/testapps/desktop-notes.TestOwnerScopingAcrossUsers
+      - test: internal/testapps/desktop-notes.TestExportIncludesEveryOwnedNote
+  - id: export-reads-every-page
+    rule: File > Export reads the owner's notes in pages until a short page, writes them owner-only to the one path the save dialog returned, and emits notes_exported.
+    enforced_by:
+      - test: internal/testapps/desktop-notes.TestExportIncludesEveryOwnedNote
+      - test: internal/testapps/desktop-notes.TestExportAllWritesMarkdownAndEmits
+  - id: notification-never-fails-the-save
+    rule: The save notification is skipped when the host cannot notify and logged when it fails otherwise, and the save succeeds either way.
+    enforced_by:
+      - test: internal/testapps/desktop-notes.TestFailedNotificationNeverFailsTheSave
+      - test: internal/testapps/desktop-notes.TestSavedNoteFiresNotification
+  - id: quick-note-is-a-window
+    rule: The tray's quick-note row opens the widget in its own window, never navigating the main one.
+    enforced_by:
+      - test: internal/testapps/desktop-notes.TestQuickNoteWidgetOpensFromTrayRow
+  - id: window-title-follows-the-note
+    rule: A note's page title is the note's own title, read through the owner-scoped CRUD handler, and the page script that copies it to the window title is served at /desktop-notes.js.
+    enforced_by:
+      - test: internal/testapps/desktop-notes.TestWindowBootsIntoTheNotesList
+      - test: internal/testapps/desktop-notes.TestScreensRender
+  - id: plugin-needs-no-battery
+    rule: The systeminfo plugin is a no-op, not a startup failure, in an app without the desktop battery.
+    enforced_by:
+      - test: internal/testapps/desktop-notes.TestSystemInfoPluginNeedsNoBattery
+decisions:
+  - id: reference-keeps-its-docs
+    date: 2026-11-29
+    status: accepted
+    decision: "desktop-notes keeps its comments on how it is wired, because the gofastr-host skill names it the reference for a desktop app and those comments are the app author's documentation of the wiring; the sweep cut only a line of history from notifyOnSave's comment, with the nil-battery guard it explained (buildApp always passes a battery), which makes it a documented exception to the sweep's 8% target (about 28%), like cli.chrome/copied-packages-keep-their-docs."
+    rejected:
+      - option: Sweep its comments into the registry like a fixture's.
+        why: An app author reading the reference in the module or on GitHub does not run primitives for, and would lose the only explanation of why each piece is wired as it is.
+    revisit_if: The host skill stops pointing at desktop-notes, or a docs page takes over its explanations.

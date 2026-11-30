@@ -7,10 +7,9 @@ import (
 	"testing"
 )
 
-// TestResponse marks recovered render failures as HTTP 500 in test binaries.
-// Use only for finite render responses whose rendering precedes the first write,
-// never for SSE or other streams that commit headers before rendering completes.
-// Production keeps its writer, request, and recovery status unchanged.
+// TestResponse returns a writer that answers 500 once a render panic is
+// reported on the request, in test binaries only. Use it only for a
+// finite render response.
 func TestResponse(w http.ResponseWriter, r *http.Request) (http.ResponseWriter, *http.Request) {
 	if !testing.Testing() {
 		return w, r
@@ -45,10 +44,7 @@ func ProductionStatus(t testing.TB, next http.Handler) http.Handler {
 	})
 }
 
-// ProductionContext returns ctx carrying the exemption ProductionStatus
-// installs, for a caller that builds its own requests: a benchmark
-// timing the production render path rather than the test-only 500
-// wrapper.
+// ProductionContext returns ctx carrying the ProductionStatus exemption.
 func ProductionContext(t testing.TB, ctx context.Context) context.Context {
 	t.Helper()
 	return context.WithValue(ctx, productionStatusKey{}, TestExemption(t, "renderdiag: production status exemption"))
@@ -78,7 +74,7 @@ func (w *testResponse) WriteHeader(status int) {
 		return
 	}
 	if status >= 100 && status < 200 && status != http.StatusSwitchingProtocols {
-		w.ResponseWriter.WriteHeader(status) // informational: forward, keep waiting
+		w.ResponseWriter.WriteHeader(status)
 		return
 	}
 	w.wroteHeader = true
@@ -95,7 +91,6 @@ func (w *testResponse) Write(body []byte) (int, error) {
 	return w.ResponseWriter.Write(body)
 }
 
-// Unwrap lets http.NewResponseController reach the underlying writer.
 func (w *testResponse) Unwrap() http.ResponseWriter {
 	return w.ResponseWriter
 }

@@ -39,8 +39,9 @@ func writeExportReceipt(dir, run string, pages int) error {
 
 // ExportStatic renders every route of the mounted uihost.UIHost, and the
 // assets the runtime needs, to dir as static files. basePath is the URL
-// subpath the site is served under, "" for an apex deploy. It returns an
-// error when no UIHost is mounted.
+// subpath the site is served under, "" or "/" for an apex deploy. A
+// trailing slash is removed. It returns an error when no UIHost is
+// mounted or when basePath is not a clean absolute URL path.
 func (a *App) ExportStatic(ctx context.Context, dir, basePath string) error {
 	_, err := a.exportStatic(ctx, dir, basePath)
 	return err

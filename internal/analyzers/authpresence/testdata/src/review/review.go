@@ -131,3 +131,10 @@ func rangedCallbacks(request *http.Request) bool { // want rangedCallbacks:`pars
 	}
 	return auth != ""
 }
+
+// blankCut: a Cut whose every result is blank parses nothing.
+func blankCut(request *http.Request) bool {
+	auth := request.Header.Get("Authorization")
+	_, _, _ = strings.Cut(auth, " ")
+	return auth != "" // want `authpresence: an Authorization`
+}

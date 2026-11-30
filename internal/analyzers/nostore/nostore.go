@@ -1,109 +1,8 @@
-// Package nostore catches a per-caller 2xx response written with no
-// Cache-Control on its path.
-//
-// The bug class is a shared cache or the back/forward cache replaying
-// one user's response at another's URL: RFC 9111's storage restriction
-// covers Authorization-header requests, NOT cookie-authenticated ones —
-// this framework's default session auth — so every per-caller 200 must
-// suppress storage itself. The repo has pinned the posture surface by
-// surface (magiclink's credential page, the auth battery's
-// writeCredentialHeaders, the admin battery's gate stamping no-store at
-// the one choke point, the uihost's partial/page arms, core/mcp's
-// transports setting no-store before any byte) and the round-5 red
-// probes found the members that missed it one at a time
-// (battery/auth list_nostore, cmd/gofastr chatpage_nostore, core/a2a
-// post_nostore, framework/crud cachectl, harness control rest
-// nostore, kiln/chat nostore, framework/ui table_cachectl, uihost
-// pagecache); this rule is the family enumeration.
-//
-// Shape: a function (or handler literal) whose path RESOLVES A
-// PRINCIPAL — calls a current-user/session reader (GetCurrentUser,
-// GetUser, SessionFrom, TokenScopes, RequireOwner, a verify-token /
-// read-session spelling, auth.Verify), reads an Owner/User/Principal/
-// Session/Caller-named identity field, invokes one through such a
-// field (a2a's cfg.Owner), or receives the identity as a
-// session-named parameter of a session-id type (the harness chat
-// page) — and then WRITES a 2xx body: w.Write, WriteHeader(2xx),
-// json.NewEncoder(w).Encode, a render.Respond* helper, or an
-// fmt.Fprint/io.WriteString onto the writer. Both ends are computed
-// over the package-local call flood (plus the callback wiring below),
-// because neither has to sit in the handler itself: battery/auth's
-// handlers resolve through requireSessionUserID/requireUserID helpers
-// and crud's arms through requireScope, while the REST tree writes
-// through its shared writeJSON and crud's cursor arm through the List
-// closure that calls it. A resolver that REACHES the writer (the
-// writer invoked by a principal-resolving chain) counts the same way:
-// the rest handlers resolve in the handle() wrapper one frame up.
-//
-// Cache-Control credit counts only a value that suppresses storage: a
-// no-store or private directive (any case; private="field" names fields
-// and does not count). no-cache lets every cache store the body and only
-// asks it to revalidate, which a cookie-blind shared cache answers from
-// the stored copy; max-age, public and immutable invite storage. Found
-// by the 2026-11 bug bash: 6afdefa3, the per-caller llm.md and
-// /llm-pages.md answered no-cache, which this rule used to credit. A
-// value that is not a constant is credited (the rule cannot read it).
-// Credit comes in the shapes the repo already uses: the
-// function's own unconditional header set — a set nested in an if/for/
-// switch is a branch, not a posture, and the uihost pagecache finding
-// is exactly a no-store only the re-mint branch executes; a set that
-// guards the SAME conditional branch as the write it precedes DOES
-// credit that write — a branch-local posture is real for its own
-// branch; a
-// call at the function's top level to a same-package helper that sets
-// it unconditionally (writeCredentialHeaders, meHandler's spelling);
-// or a package-local WRAPPER that sets it before invoking the function
-// — computed through callback wiring, where a handler passed into a
-// wrapper (rest's handle(inner,...), the admin battery's guard/gate
-// chain) is credited with the wrapper's header no matter how many
-// frames of parameter threading sit between the registration and the
-// next(w, r) call.
-//
-// Three more postures, added in the follow-up round:
-//
-//   - ACKNOWLEDGEMENT BODIES: an Encode whose payload is a composite
-//     literal built entirely from constants, booleans, and
-//     request-derived scalars (r.PathValue/FormValue/PostFormValue/
-//     Cookie, router.Param(r, ...), or a field of a struct decoded
-//     from the request) carries nothing a cache could replay against
-//     another caller — {"accepted": true}, {"unlinked": provider},
-//     the uihost action acks. The moment a composite embeds anything
-//     else (a store read, a task body, a row) it is data and fires.
-//
-//   - HEADER PASS-THROUGH: a function that copies an upstream or
-//     stored response's headers onto the writer before writing
-//     (maps.Copy(w.Header(), src), or a range loop of Set/Add from the
-//     map) has its caching decided by that origin — the idempotency
-//     replay and the module proxy.
-//
-//   - BODYLESS 2XX: a WriteHeader with no body write anywhere in the
-//     function (a bare 202 Accepted) has no body to store.
-//
-// Postures it deliberately stays silent on, because they are not this
-// bug: a write with no reachable resolver; a response that already
-// carries an unconditional (or same-branch) Cache-Control on its own
-// path (the admin gate, writeAuthError via writeCredentialHeaders, an
-// if/else chain that sets Cache-Control in every arm and no-store or
-// private in at least one: serveVersionedText's per-session arm);
-// WriteHeader(204/205) — no body, nothing to
-// store; an ERROR WRITE — in a family whose every explicit status is a
-// non-2xx constant (webbotauth's 403/503 problem bodies, the module
-// proxy's 503), a body write that a non-2xx WriteHeader precedes in its
-// own or an enclosing block. A write no such status precedes is the
-// implicit 200 and is judged like any other (ledger I8 of the
-// 2026-10-27 bug bash: a `WriteHeader(401); return` arm used to quiet
-// the w.Write(data) after it, because the whole function counted as an
-// error writer); a
-// variable-status WriteHeader whose every resolvable caller constant
-// is non-2xx (the client web UI's writeJSONError answers 409); writes
-// onto anything but the function's own http.ResponseWriter (a marshal
-// into a bytes.Buffer is not a response); a bare .Session field read
-// or l.Session()-shaped call — a live-session accessor is state, not a
-// resolved identity (kiln's watcher and freeze printer), and the
-// id-bearing spellings (UserID, SessionID) plus the reader names carry
-// the real resolutions; a session-named PARAMETER that does not sit
-// beside an *http.Request (the same kiln CLI shape); and everything in
-// _test.go, where a JSON body is a fixture, not a disclosure.
+// Package nostore reports a 2xx response body written on a path that resolves
+// the caller's identity (a session or current-user reader, an identity field or
+// parameter) with no Cache-Control: no-store or private on that path. A shared
+// or back/forward cache keys a cookie-authenticated response by URL alone, so
+// set Cache-Control: no-store before writing a per-caller body.
 package nostore
 
 import (
@@ -130,79 +29,53 @@ var Analyzer = &analysis.Analyzer{
 
 const nostoreMsg = "2xx response for a resolved principal written without a Cache-Control directive that suppresses shared storage: a shared cache can replay one caller's body at another's URL — set Cache-Control: no-store before the write (the writeCredentialHeaders / admin-gate / mcp-transport spellings), or pin it once in the wrapper this handler is mounted behind"
 
-// resolverName matches the identity-reader call spellings by name.
 var resolverName = regexp.MustCompile(`(?i)(currentuser|getuser|sessionfrom|tokenscopes|requireowner|requireauth|verifytoken|readsession|getsession|loadsession|resolvesession|currentsession|allowsession)`)
 
-// resolverName2: a session-bearing verification spelling that contains
-// none of the compact tokens above (verifySessionToken).
 var resolverName2 = regexp.MustCompile(`(?i)session`)
 
-// verifyish restricts resolverName2 to verification-ish verbs, so a
-// bare "sessions" plural or "ParseSession" does not count.
 var verifyish = regexp.MustCompile(`(?i)(verify|require|auth|read|get|load|resolve|current|allow)`)
 
-// identityField: field reads that carry a principal. A bare ".Session"
-// is deliberately absent — a field holding a live session object (kiln's
-// watcher) is state, not a resolved identity; the id-bearing spellings
-// (UserID, SessionID, Owner) are the identity reads.
 var identityField = map[string]bool{
 	"owner": true, "ownerid": true, "userid": true, "user": true,
 	"principal": true, "principalid": true, "caller": true,
 	"callerid": true, "sessionid": true,
 }
 
-// identitySelector: a call through an identity-named field (a2a's
-// cfg.Owner stored as s.owner). "session" is deliberately absent: a
-// Session-named selector is as often a live-session accessor (kiln's
-// l.Session) as an identity, and the reader spellings (ReadSession,
-// verifySessionToken) already carry the real resolutions.
-var identitySelector = map[string]bool{
-	"owner": true, "user": true, "principal": true, "caller": true,
-}
-
-// identityParam: a parameter that IS the identity, of a session or
-// token-named type (the harness chat page's sess ids.SessionID).
 var identityParam = map[string]bool{
 	"sess": true, "session": true, "sessid": true, "sessionid": true,
 	"userid": true, "user": true, "owner": true, "ownerid": true,
 	"principal": true, "caller": true,
 }
 
-// identityType: the parameter's type says session/token/id.
 var identityType = regexp.MustCompile(`(?i)(session|token)`)
 
-// family is one analysis unit: a function declaration plus every
-// function literal it owns.
-// sinkSite is one 2xx write site; paramIdx >= 0 marks a WriteHeader
-// whose status is the family's parameter at that index (judged by the
-// callers' constants before it counts).
 type sinkSite struct {
-	node     ast.Node
-	paramIdx int
-	body     *ast.BlockStmt
+	node        ast.Node
+	paramIdx    int
+	afterStatus int
+	body        *ast.BlockStmt
 }
 
 type family struct {
 	decl         *ast.FuncDecl
 	bodies       []*ast.BlockStmt
-	callees      map[*family]bool // named-call + wiring edges ("invokes")
+	callees      map[*family]bool
 	resolves     bool
 	cc           map[*ast.BlockStmt]ast.Stmt
 	ccCallees    map[*family]bool
 	sinks        []sinkSite
-	callSites    []*ast.CallExpr           // every call in the family
-	passthrough  bool                      // upstream/stored headers copied onto w
-	hasBodyWrite bool                      // any body write (not bare WriteHeader)
-	bindings     map[types.Object]ast.Expr // single-value local assignments
-	decoded      map[types.Object]bool     // locals decoded from the request
-	requests     map[types.Object]bool     // the family's *http.Request params
-	writers      map[types.Object]bool     // the family's ResponseWriter params
+	callSites    []*ast.CallExpr
+	passthrough  bool
+	hasBodyWrite bool
+	bindings     map[types.Object]ast.Expr
+	decoded      map[types.Object]bool
+	requests     map[types.Object]bool
+	writers      map[types.Object]bool
 }
 
-// forwardPair threads a callback parameter into a callee's parameter.
 type forwardPair struct {
-	from types.Object // caller's func-typed param
-	to   types.Object // callee's corresponding param
+	from types.Object
+	to   types.Object
 }
 
 func run(pass *analysis.Pass) (any, error) {
@@ -245,7 +118,6 @@ func run(pass *analysis.Pass) (any, error) {
 		wiredInto[param][f] = true
 	}
 
-	// Per-family facts, named-call edges, and callback wiring.
 	for _, fam := range families {
 		scanFamily(pass, fam)
 		for _, body := range fam.bodies {
@@ -267,9 +139,6 @@ func run(pass *analysis.Pass) (any, error) {
 		}
 	}
 
-	// Helper arm of the CC credit: a top-level call in family F to a
-	// package-local family that sets Cache-Control unconditionally
-	// (meHandler -> writeCredentialHeaders).
 	for changed := true; changed; {
 		changed = false
 		for _, fam := range families {
@@ -296,9 +165,6 @@ func run(pass *analysis.Pass) (any, error) {
 		}
 	}
 
-	// Fixpoint: a param forwarded into another param inherits its wired
-	// handlers, so the wrapper that finally invokes them is credited
-	// (the guard/gate chain: guard(h) -> b.gate(h) -> next(w, r)).
 	for changed := true; changed; {
 		changed = false
 		for _, fp := range forwards {
@@ -346,7 +212,6 @@ func run(pass *analysis.Pass) (any, error) {
 		}
 	}
 
-	// Memoized floods.
 	floods := map[*family]map[*family]bool{}
 	floodOf := func(f *family) map[*family]bool {
 		if floods[f] == nil {
@@ -367,8 +232,57 @@ func run(pass *analysis.Pass) (any, error) {
 		return floods[f]
 	}
 
-	// resolverOK: a resolver in the family's flood, or a resolver that
-	// reaches the family (the wrapper one frame up).
+	uncreditedWalk := func(root *family, visit func(*family, uint64)) {
+		type state struct {
+			fam   *family
+			quiet uint64
+		}
+		seen := map[state]bool{}
+		var queue []state
+		push := func(f *family, quiet uint64) {
+			if st := (state{f, quiet}); !f.passthrough && !seen[st] {
+				seen[st] = true
+				queue = append(queue, st)
+			}
+		}
+		push(root, 0)
+		for len(queue) > 0 {
+			cur := queue[0]
+			queue = queue[1:]
+			visit(cur.fam, cur.quiet)
+			named := map[*family]bool{}
+			for _, call := range cur.fam.callSites {
+				target := byDecl[astx.ResolveCall(pass, call.Fun, funcs, methods)]
+				if target != nil {
+					named[target] = true
+				}
+				if cur.fam.ccBefore(call) {
+					continue
+				}
+				plain := passesWriter(pass, call)
+				if target != nil && target != cur.fam && (plain || !ccOK(target, families)) {
+					push(target, quietArgs(pass, cur.fam, call, cur.quiet))
+				}
+				callee := ast.Unparen(call.Fun)
+				if sel, ok := callee.(*ast.SelectorExpr); ok && sel.Sel.Name == "ServeHTTP" {
+					callee = ast.Unparen(sel.X)
+				}
+				if id, ok := callee.(*ast.Ident); ok {
+					for wired := range wiredInto[pass.TypesInfo.Uses[id]] {
+						if plain || !ccOK(wired, families) {
+							push(wired, 0)
+						}
+					}
+				}
+			}
+			for next := range cur.fam.callees {
+				if !named[next] && !ccOK(next, families) {
+					push(next, 0)
+				}
+			}
+		}
+	}
+
 	resolverOK := func(h *family) bool {
 		for r := range floodOf(h) {
 			if r.resolves {
@@ -385,10 +299,10 @@ func run(pass *analysis.Pass) (any, error) {
 		return false
 	}
 
-	// A variable-status WriteHeader counts unless every resolvable
-	// caller constant is non-2xx (writeJSONError answers 409/500, the
-	// proxy's 503 writer): the write then never ships a 2xx body.
 	keepSink := func(r *family, sink sinkSite) bool {
+		if sink.paramIdx < 0 {
+			sink.paramIdx = sink.afterStatus
+		}
 		if sink.paramIdx < 0 {
 			return true
 		}
@@ -414,31 +328,6 @@ func run(pass *analysis.Pass) (any, error) {
 			return any2xx
 		}
 		return true
-	}
-
-	// A family whose ONLY status sites are variable WriteHeaders that
-	// every caller fills with a non-2xx constant never ships a 2xx
-	// body; its body writes are not sinks either (the client web UI's
-	// writeJSONError answers 409).
-	bodyCounts := func(r *family) bool {
-		var statuses []sinkSite
-		bodies := false
-		for _, sink := range r.sinks {
-			if sink.paramIdx >= 0 {
-				statuses = append(statuses, sink)
-			} else {
-				bodies = true
-			}
-		}
-		if bodies || len(statuses) == 0 {
-			return true
-		}
-		for _, st := range statuses {
-			if keepSink(r, st) {
-				return true
-			}
-		}
-		return false
 	}
 
 	mounted := map[*ast.BlockStmt]bool{}
@@ -471,23 +360,22 @@ func run(pass *analysis.Pass) (any, error) {
 		if !resolverOK(fam) || ccOK(fam, families) {
 			continue
 		}
-		for r := range floodOf(fam) {
-			if ccOK(r, families) || !bodyCounts(r) {
-				continue // the write's own path is protected or non-2xx
-			}
+		uncreditedWalk(fam, func(r *family, quiet uint64) {
 			for _, sink := range r.sinks {
 				if (mounted[sink.body] && !mountedResolves[sink.body]) || !keepSink(r, sink) || reported[sink.node] {
+					continue
+				}
+				if quietBit(quiet, sink.paramIdx) || quietBit(quiet, sink.afterStatus) {
 					continue
 				}
 				reported[sink.node] = true
 				pass.Reportf(sink.node.Pos(), "%s", nostoreMsg)
 			}
-		}
+		})
 	}
 	return nil, nil
 }
 
-// mountedHandler identifies an independently dispatched route callback.
 func mountedHandler(pass *analysis.Pass, lit *ast.FuncLit, parent ast.Node, parents map[ast.Node]ast.Node) bool {
 	node := ast.Node(lit)
 	for ; parent != nil; node, parent = parent, parents[parent] {
@@ -512,11 +400,7 @@ func mountedHandler(pass *analysis.Pass, lit *ast.FuncLit, parent ast.Node, pare
 	return false
 }
 
-// scanFamily computes the family's own facts: writer params, principal
-// resolution, unconditional Cache-Control, 2xx write sinks.
 func scanFamily(pass *analysis.Pass, fam *family) {
-	// Writer params: http.ResponseWriter-typed parameters of the decl
-	// and its owned literals.
 	for _, body := range fam.bodies {
 		_ = body
 	}
@@ -541,12 +425,6 @@ func scanFamily(pass *analysis.Pass, fam *family) {
 	}
 }
 
-// identityParams: a session-named parameter of a session/token-named
-// type hands the function its principal (the harness chat page's sess
-// ids.SessionID). Only handler-shaped functions count — the parameter
-// must sit beside an *http.Request — so a CLI helper that happens to
-// take a *journal.Session (kiln freeze's diff printer) does not make
-// every route its main() also mounts principal-resolved.
 func identityParams(pass *analysis.Pass, fam *family) bool {
 	if fam.decl.Type.Params == nil {
 		return false
@@ -574,14 +452,12 @@ func identityParams(pass *analysis.Pass, fam *family) bool {
 	return false
 }
 
-// isRequestType: *http.Request — the handler shape's second half.
 func isRequestType(t types.Type) bool {
 	named := astx.NamedOf(t)
 	return named != nil && named.Obj() != nil && named.Obj().Name() == "Request" &&
 		named.Obj().Pkg() != nil && named.Obj().Pkg().Path() == "net/http"
 }
 
-// bodyResolves: the principal-resolution spellings.
 func bodyResolves(pass *analysis.Pass, body *ast.BlockStmt) bool {
 	found := false
 	ast.Inspect(body, func(n ast.Node) bool {
@@ -602,8 +478,6 @@ func bodyResolves(pass *analysis.Pass, body *ast.BlockStmt) bool {
 	return found
 }
 
-// resolverCall: a call whose name is an identity-reader spelling, a
-// call through an identity-named field, or auth.Verify.
 func resolverCall(pass *analysis.Pass, call *ast.CallExpr) bool {
 	var name string
 	switch fun := call.Fun.(type) {
@@ -611,15 +485,11 @@ func resolverCall(pass *analysis.Pass, call *ast.CallExpr) bool {
 		name = fun.Name
 	case *ast.SelectorExpr:
 		name = fun.Sel.Name
-		if identitySelector[strings.ToLower(name)] {
-			return true // s.owner(r): the stored resolver invoked
-		}
 		if id, ok := fun.X.(*ast.Ident); ok {
 			if pn, isPkg := pass.TypesInfo.Uses[id].(*types.PkgName); isPkg {
 				if pn.Name() == "auth" && fun.Sel.Name == "Verify" {
 					return true
 				}
-				// Cross-package otherwise: judged by the name arms below.
 			}
 		}
 	default:
@@ -632,12 +502,6 @@ func resolverCall(pass *analysis.Pass, call *ast.CallExpr) bool {
 	return resolverName2.MatchString(low) && verifyish.MatchString(low)
 }
 
-// bodySetsCC: an unconditional Cache-Control set at the body's top
-// level. Branch-nested sets are deliberately not credit, with one
-// exception that is unconditional in effect: a top-level if/else chain
-// that ends in a plain else and sets it in every arm (the uihost
-// serveVersionedText private / immutable / no-cache split). Every path
-// through such a chain runs a set.
 func bodySetsCC(pass *analysis.Pass, body *ast.BlockStmt) ast.Stmt {
 	for _, stmt := range body.List {
 		if statementSetsCC(pass, stmt, nil) {
@@ -658,12 +522,6 @@ func statementSetsCC(pass *analysis.Pass, stmt ast.Stmt, helperSetsCC func(*ast.
 	return false
 }
 
-// everyArmSetsCC reports whether every arm of the if/else chain sets a
-// Cache-Control (any value), and at least one arm sets a storage-
-// suppressing one: the chain decides per arm, and the per-caller arm
-// (serveVersionedText's `private`) is the one that says private. A
-// chain with no final else has a path that sets nothing; a chain whose
-// every arm says no-cache or public suppresses nothing.
 func everyArmSetsCC(pass *analysis.Pass, st *ast.IfStmt) bool {
 	any, suppress := everyArmSetsAnyCC(pass, st)
 	return any && suppress
@@ -705,8 +563,6 @@ func everyArmSetsAnyCC(pass *analysis.Pass, st *ast.IfStmt) (every, suppress boo
 	return false, false
 }
 
-// isCacheControlHeader: Header().Set/Add("Cache-Control", ...) with any
-// value.
 func isCacheControlHeader(call *ast.CallExpr) bool {
 	sel, ok := call.Fun.(*ast.SelectorExpr)
 	if !ok || (sel.Sel.Name != "Set" && sel.Sel.Name != "Add") || len(call.Args) < 2 {
@@ -715,23 +571,8 @@ func isCacheControlHeader(call *ast.CallExpr) bool {
 	return astx.EqualFoldStringLiteral(call.Args[0], "cache-control")
 }
 
-// isCacheControlSet: Header().Set/Add("Cache-Control", v) on any writer
-// value, where v suppresses storage. Only no-store (nothing is stored)
-// and private (no shared cache stores it) do: no-cache lets every cache
-// store the body and only asks it to revalidate, which a cookie-blind
-// shared cache answers from the stored copy; max-age, public and
-// immutable invite storage outright. 6afdefa3: the per-caller llm.md
-// answered no-cache, which this rule used to credit. A value that is not
-// a constant is credited: the rule cannot read it.
 func isCacheControlSet(pass *analysis.Pass, call *ast.CallExpr) bool {
-	sel, ok := call.Fun.(*ast.SelectorExpr)
-	if !ok || (sel.Sel.Name != "Set" && sel.Sel.Name != "Add") {
-		return false
-	}
-	if len(call.Args) < 2 {
-		return false
-	}
-	if !astx.EqualFoldStringLiteral(call.Args[0], "cache-control") {
+	if !isCacheControlHeader(call) {
 		return false
 	}
 	v, ok := astx.StringConstant(pass, call.Args[1])
@@ -741,9 +582,6 @@ func isCacheControlSet(pass *analysis.Pass, call *ast.CallExpr) bool {
 	return suppressesStorage(v)
 }
 
-// suppressesStorage: the Cache-Control value carries a no-store or
-// private directive (private="field" names fields, not the response, and
-// does not count).
 func suppressesStorage(v string) bool {
 	for _, d := range strings.Split(v, ",") {
 		d = strings.ToLower(strings.TrimSpace(d))
@@ -754,10 +592,6 @@ func suppressesStorage(v string) bool {
 	return false
 }
 
-// scanContext collects the per-family facts the sink postures need:
-// the request params, single-value local bindings, locals decoded from
-// the request body, upstream-header pass-through, and whether any body
-// write exists at all.
 func scanContext(pass *analysis.Pass, fam *family) {
 	fam.bindings = map[types.Object]ast.Expr{}
 	fam.decoded = map[types.Object]bool{}
@@ -776,9 +610,6 @@ func scanContext(pass *analysis.Pass, fam *family) {
 				if headerPassthrough(pass, fam, e) {
 					fam.passthrough = true
 				}
-				// A decode of the request into &local marks the local
-				// as request payload (decodeBounded(w, r, &body),
-				// handler.DecodeStrict(r.Body, &req)).
 				for _, arg := range e.Args {
 					un, ok := arg.(*ast.UnaryExpr)
 					if !ok || un.Op != token.AND {
@@ -811,9 +642,6 @@ func scanContext(pass *analysis.Pass, fam *family) {
 					}
 				}
 			case *ast.RangeStmt:
-				// A range whose body sets writer headers from the
-				// iterated values is the loop spelling of the
-				// pass-through (the module proxy's header copy).
 				if rangeSetsWriterHeaders(pass, fam, e) {
 					fam.passthrough = true
 				}
@@ -837,8 +665,6 @@ func scanContext(pass *analysis.Pass, fam *family) {
 				return false
 			}
 			if sinkEncode(pass, fam, call) {
-				// An ack encode is not a cacheable body: a 202 whose
-				// only body is {"accepted": true} is still bodyless.
 				if len(call.Args) == 1 {
 					if lit, ok := ast.Unparen(call.Args[0]).(*ast.CompositeLit); ok && fam.ackLiteral(pass, lit) {
 						return true
@@ -852,8 +678,6 @@ func scanContext(pass *analysis.Pass, fam *family) {
 	}
 }
 
-// headerPassthrough: maps.Copy(w.Header(), src) — the upstream or
-// stored response's headers decide this response's caching.
 func headerPassthrough(pass *analysis.Pass, fam *family, call *ast.CallExpr) bool {
 	sel, ok := call.Fun.(*ast.SelectorExpr)
 	if !ok || sel.Sel.Name != "Copy" || len(call.Args) < 2 {
@@ -862,8 +686,6 @@ func headerPassthrough(pass *analysis.Pass, fam *family, call *ast.CallExpr) boo
 	return isWriterHeader(pass, fam, call.Args[0])
 }
 
-// rangeSetsWriterHeaders: a range loop whose body writes Set/Add onto
-// the writer's header (the module proxy's `for k, v := range res.Headers`).
 func rangeSetsWriterHeaders(pass *analysis.Pass, fam *family, rng *ast.RangeStmt) bool {
 	found := false
 	ast.Inspect(rng.Body, func(n ast.Node) bool {
@@ -884,7 +706,6 @@ func rangeSetsWriterHeaders(pass *analysis.Pass, fam *family, rng *ast.RangeStmt
 	return found
 }
 
-// isWriterHeader: e is X.Header() with X the family's writer.
 func isWriterHeader(pass *analysis.Pass, fam *family, e ast.Expr) bool {
 	call, ok := e.(*ast.CallExpr)
 	if !ok || len(call.Args) != 0 {
@@ -894,8 +715,6 @@ func isWriterHeader(pass *analysis.Pass, fam *family, e ast.Expr) bool {
 	return ok && sel.Sel.Name == "Header" && isWriterValue(pass, fam, sel.X)
 }
 
-// exprMentionsRequest: any identifier in e is one of the family's
-// *http.Request params.
 func exprMentionsRequest(pass *analysis.Pass, e ast.Expr, fam *family) bool {
 	mentions := false
 	ast.Inspect(e, func(n ast.Node) bool {
@@ -910,12 +729,6 @@ func exprMentionsRequest(pass *analysis.Pass, e ast.Expr, fam *family) bool {
 	return mentions
 }
 
-// ackLiteral: every element of the encoded composite is a constant, a
-// boolean, or a request-derived scalar (a path/query/form accessor's
-// result, or a field of a struct decoded from the request) — an
-// acknowledgement body, carrying nothing a cache could replay against
-// another caller. A composite embedding anything else (a store read, a
-// task body, a row) is data and still fires.
 func (fam *family) ackLiteral(pass *analysis.Pass, lit *ast.CompositeLit) bool {
 	for _, elt := range lit.Elts {
 		e := elt
@@ -951,8 +764,6 @@ func (fam *family) ackValue(pass *analysis.Pass, e ast.Expr, depth int) bool {
 		}
 		return fam.ackValue(pass, bound, depth+1)
 	case *ast.SelectorExpr:
-		// A field off a struct decoded from the request body is a
-		// request-derived scalar (the uihost action ack).
 		if id, ok := v.X.(*ast.Ident); ok {
 			if obj := pass.TypesInfo.Uses[id]; obj != nil && fam.decoded[obj] {
 				return true
@@ -967,8 +778,6 @@ func (fam *family) ackValue(pass *analysis.Pass, e ast.Expr, depth int) bool {
 	return false
 }
 
-// requestAccessor: a path/query/form/cookie accessor rooted at the
-// request (router.Param(r, "id"), r.PathValue(...), r.FormValue(...)).
 func requestAccessor(pass *analysis.Pass, call *ast.CallExpr, fam *family) bool {
 	var name string
 	switch fun := call.Fun.(type) {
@@ -987,11 +796,6 @@ func requestAccessor(pass *analysis.Pass, call *ast.CallExpr, fam *family) bool 
 	return exprMentionsRequest(pass, call, fam)
 }
 
-// bodySinks: the 2xx write sites onto the family's own writer. In a
-// family whose every explicit WriteHeader is a non-2xx constant, a write
-// that such a status precedes (webbotauth's 403/503 problem bodies, the
-// proxy's 503) is an error body, not a 2xx one; a write no error status
-// precedes is still the implicit 200.
 func bodySinks(pass *analysis.Pass, fam *family, body *ast.BlockStmt, helperSetsCC func(*ast.CallExpr) bool) []sinkSite {
 	var consts []int64
 	ast.Inspect(body, func(n ast.Node) bool {
@@ -1015,16 +819,11 @@ func bodySinks(pass *analysis.Pass, fam *family, body *ast.BlockStmt, helperSets
 	})
 	allNon2xx := len(consts) > 0
 	for _, c := range consts {
-		if c >= 200 && c <= 299 {
+		if litStatusInt(c) == statusYes {
 			allNon2xx = false
 			break
 		}
 	}
-	// An error-only family's write is an error body only when a non-2xx
-	// status runs before it: a `WriteHeader(401); return` arm followed by
-	// a plain w.Write(data) leaves that write an implicit 200 (ledger I8
-	// of the 2026-10-27 bug bash), so each write is judged on its own
-	// path rather than the whole function going quiet.
 	errorBefore := func(ast.Node) bool { return false }
 	if allNon2xx {
 		errorBefore = func(n ast.Node) bool { return errorStatusBefore(pass, fam, body, n) }
@@ -1040,29 +839,26 @@ func bodySinks(pass *analysis.Pass, fam *family, body *ast.BlockStmt, helperSets
 		if !ok {
 			return true
 		}
-		if fam.passthrough {
-			return true // the origin's headers decide this response
-		}
 		idx := -1
 		if errorBefore(call) {
-			return true // an error body: a non-2xx status already went out
+			return true
 		}
 		if sinkHeader(pass, fam, call) {
 			if !fam.hasBodyWrite {
-				return true // bodyless 2xx: no body, nothing to store
+				return true
 			}
 			idx = statusParamIdx(pass, fam, call)
-			sinks = append(sinks, sinkSite{node: call, paramIdx: idx, body: body})
+			sinks = append(sinks, sinkSite{node: call, paramIdx: idx, afterStatus: -1, body: body})
 		} else if sinkEncode(pass, fam, call) {
 			if len(call.Args) == 1 {
 				if lit, ok := ast.Unparen(call.Args[0]).(*ast.CompositeLit); ok && fam.ackLiteral(pass, lit) {
-					return true // acknowledgement body: nothing to replay
+					return true
 				}
 			}
-			sinks = append(sinks, sinkSite{node: call, paramIdx: -1, body: body})
+			sinks = append(sinks, sinkSite{node: call, paramIdx: -1, afterStatus: statusParamBefore(pass, fam, body, call), body: body})
 		} else if sinkWrite(pass, fam, call) ||
 			sinkPrint(pass, fam, call) || sinkRespond(pass, fam, call) {
-			sinks = append(sinks, sinkSite{node: call, paramIdx: -1, body: body})
+			sinks = append(sinks, sinkSite{node: call, paramIdx: -1, afterStatus: statusParamBefore(pass, fam, body, call), body: body})
 		} else {
 			return true
 		}
@@ -1079,12 +875,31 @@ func bodySinks(pass *analysis.Pass, fam *family, body *ast.BlockStmt, helperSets
 	return sinks
 }
 
-// errorStatusBefore reports whether a non-2xx constant WriteHeader on
-// the family's writer runs before n on every path to it: as an earlier
-// statement of n's own block or of an enclosing block. A function
-// literal written after the status can only run after it too, so its
-// writes count as preceded.
 func errorStatusBefore(pass *analysis.Pass, fam *family, body *ast.BlockStmt, n ast.Node) bool {
+	return stmtBefore(body, n, func(st ast.Stmt) bool { return isErrorStatusStmt(pass, fam, st) })
+}
+
+func statusParamBefore(pass *analysis.Pass, fam *family, body *ast.BlockStmt, n ast.Node) int {
+	idx := -1
+	stmtBefore(body, n, func(st ast.Stmt) bool {
+		es, ok := st.(*ast.ExprStmt)
+		if !ok {
+			return false
+		}
+		call, ok := ast.Unparen(es.X).(*ast.CallExpr)
+		if !ok {
+			return false
+		}
+		if sel, ok := call.Fun.(*ast.SelectorExpr); !ok || sel.Sel.Name != "WriteHeader" || !isWriterValue(pass, fam, sel.X) {
+			return false
+		}
+		idx = statusParamIdx(pass, fam, call)
+		return idx >= 0
+	})
+	return idx
+}
+
+func stmtBefore(body *ast.BlockStmt, n ast.Node, match func(ast.Stmt) bool) bool {
 	var path []ast.Node
 	var stack []ast.Node
 	ast.Inspect(body, func(x ast.Node) bool {
@@ -1118,7 +933,7 @@ func errorStatusBefore(pass *analysis.Pass, fam *family, body *ast.BlockStmt, n 
 			if st == path[i+1] {
 				break
 			}
-			if isErrorStatusStmt(pass, fam, st) {
+			if match(st) {
 				return true
 			}
 		}
@@ -1126,8 +941,6 @@ func errorStatusBefore(pass *analysis.Pass, fam *family, body *ast.BlockStmt, n 
 	return false
 }
 
-// isErrorStatusStmt reports whether st is a bare w.WriteHeader(c) on the
-// family's writer with c a non-2xx constant.
 func isErrorStatusStmt(pass *analysis.Pass, fam *family, st ast.Stmt) bool {
 	es, ok := st.(*ast.ExprStmt)
 	if !ok {
@@ -1153,8 +966,6 @@ func (fam *family) ccBefore(node ast.Node) bool {
 	return false
 }
 
-// statusParamIdx: the WriteHeader argument is one of the family's own
-// parameters; its position lets the callers' constants decide 2xx-ness.
 func statusParamIdx(pass *analysis.Pass, fam *family, call *ast.CallExpr) int {
 	if len(call.Args) != 1 {
 		return -1
@@ -1163,11 +974,11 @@ func statusParamIdx(pass *analysis.Pass, fam *family, call *ast.CallExpr) int {
 	if !ok {
 		return -1
 	}
-	obj := pass.TypesInfo.Uses[id]
-	if obj == nil {
-		return -1
-	}
-	if fam.decl.Type.Params == nil {
+	return paramIndex(pass, fam, pass.TypesInfo.Uses[id])
+}
+
+func paramIndex(pass *analysis.Pass, fam *family, obj types.Object) int {
+	if obj == nil || fam.decl.Type.Params == nil {
 		return -1
 	}
 	idx := 0
@@ -1182,7 +993,6 @@ func statusParamIdx(pass *analysis.Pass, fam *family, call *ast.CallExpr) int {
 	return -1
 }
 
-// sinkWrite: w.Write(...) on the family's writer.
 func sinkWrite(pass *analysis.Pass, fam *family, call *ast.CallExpr) bool {
 	sel, ok := call.Fun.(*ast.SelectorExpr)
 	if !ok || sel.Sel.Name != "Write" {
@@ -1191,7 +1001,6 @@ func sinkWrite(pass *analysis.Pass, fam *family, call *ast.CallExpr) bool {
 	return isWriterValue(pass, fam, sel.X)
 }
 
-// sinkEncode: json.NewEncoder(w).Encode(...).
 func sinkEncode(pass *analysis.Pass, fam *family, call *ast.CallExpr) bool {
 	sel, ok := call.Fun.(*ast.SelectorExpr)
 	if !ok || sel.Sel.Name != "Encode" {
@@ -1210,8 +1019,6 @@ func sinkEncode(pass *analysis.Pass, fam *family, call *ast.CallExpr) bool {
 	return isWriterValue(pass, fam, newEnc.Args[0])
 }
 
-// sinkHeader: w.WriteHeader(N) with N 2xx (204/205 excluded: no body),
-// a non-constant N whose callers include a 2xx, or an unknown N.
 func sinkHeader(pass *analysis.Pass, fam *family, call *ast.CallExpr) bool {
 	sel, ok := call.Fun.(*ast.SelectorExpr)
 	if !ok || sel.Sel.Name != "WriteHeader" {
@@ -1226,13 +1033,9 @@ func sinkHeader(pass *analysis.Pass, fam *family, call *ast.CallExpr) bool {
 	case statusNo:
 		return false
 	}
-	// Unknown constant: the implicit-200 rule — a body write without
-	// an explicit status is a 200; a variable status is judged by its
-	// callers when possible, else treated as 2xx (the fire direction).
 	return true
 }
 
-// sinkPrint: fmt.Fprint*/io.WriteString with the writer first.
 func sinkPrint(pass *analysis.Pass, fam *family, call *ast.CallExpr) bool {
 	sel, ok := call.Fun.(*ast.SelectorExpr)
 	if !ok {
@@ -1249,8 +1052,6 @@ func sinkPrint(pass *analysis.Pass, fam *family, call *ast.CallExpr) bool {
 	return isWriterValue(pass, fam, call.Args[0])
 }
 
-// sinkRespond: render.Respond*/RespondJSON-style helpers with the
-// writer first.
 func sinkRespond(pass *analysis.Pass, fam *family, call *ast.CallExpr) bool {
 	sel, ok := call.Fun.(*ast.SelectorExpr)
 	if !ok {
@@ -1271,7 +1072,6 @@ const (
 	statusVar
 )
 
-// status2xx classifies a WriteHeader argument.
 func status2xx(pass *analysis.Pass, e ast.Expr) int {
 	switch v := e.(type) {
 	case *ast.BasicLit:
@@ -1307,8 +1107,6 @@ func litStatusInt(n int64) int {
 	return statusNo
 }
 
-// isWriterValue: e is one of the family's ResponseWriter params or an
-// alias local bound directly to one (w2 := w).
 func isWriterValue(pass *analysis.Pass, fam *family, e ast.Expr) bool {
 	id, ok := e.(*ast.Ident)
 	if !ok {
@@ -1321,7 +1119,6 @@ func isWriterValue(pass *analysis.Pass, fam *family, e ast.Expr) bool {
 	if fam.writers[obj] {
 		return true
 	}
-	// One-hop alias: w2 := w, resolved through the family's bindings.
 	if bound, ok := fam.bindings[obj]; ok {
 		if bid, ok := bound.(*ast.Ident); ok {
 			if bobj := pass.TypesInfo.Uses[bid]; bobj != nil {
@@ -1332,7 +1129,6 @@ func isWriterValue(pass *analysis.Pass, fam *family, e ast.Expr) bool {
 	return false
 }
 
-// ccOK checks for upstream header ownership or a protected wrapper invocation.
 func ccOK(fam *family, families []*family) bool {
 	if fam.passthrough {
 		return true
@@ -1345,24 +1141,16 @@ func ccOK(fam *family, families []*family) bool {
 	return false
 }
 
-// collectWiring records, for a call to a package-local function or a
-// same-family literal, which package-local handlers are handed to it:
-// a method value or handler-producing call becomes a wired handler; a
-// forwarded func-typed parameter becomes a threading edge.
 func collectWiring(pass *analysis.Pass, call *ast.CallExpr, fam *family, byDecl map[*ast.FuncDecl]*family,
 	funcs, methods map[string][]*ast.FuncDecl, wiredInto map[types.Object]map[*family]bool,
 	addWired func(types.Object, *family), forwards *[]forwardPair) {
 
-	// The callee's parameter objects, in order, plus the family that
-	// owns the callee (nil for cross-package calls).
 	var calleeParams []types.Object
 	var calleeFamily *family
 	if target := astx.ResolveCall(pass, call.Fun, funcs, methods); target != nil {
 		calleeFamily = byDecl[target]
 		calleeParams = funcTypeParams(pass, target.Type)
 	} else if id, ok := call.Fun.(*ast.Ident); ok {
-		// A call to a local function literal of this same family: its
-		// params are threading targets.
 		if lit := boundLiteral(pass, fam, id); lit != nil {
 			calleeParams = funcTypeParams(pass, lit.Type)
 		}
@@ -1389,7 +1177,6 @@ func collectWiring(pass *analysis.Pass, call *ast.CallExpr, fam *family, byDecl 
 				*forwards = append(*forwards, forwardPair{from: obj, to: calleeParams[i]})
 			}
 		case *ast.CallExpr:
-			// A handler-producing call: b.entityRows(ent).
 			if hf := handlerFamilyOf(pass, arg, funcs, methods, byDecl); hf != nil {
 				if calleeFamily != nil {
 					calleeFamily.callees[hf] = true
@@ -1400,10 +1187,6 @@ func collectWiring(pass *analysis.Pass, call *ast.CallExpr, fam *family, byDecl 
 	}
 }
 
-// handlerFamilyOf: the expression names or produces a package-local
-// handler — a method/function VALUE with a handler-shaped signature
-// (rest's s.handleSessions), or a CALL whose result is handler-shaped
-// (the admin battery's b.entityRows(ent) returning the closure).
 func handlerFamilyOf(pass *analysis.Pass, e ast.Expr, funcs, methods map[string][]*ast.FuncDecl, byDecl map[*ast.FuncDecl]*family) *family {
 	if !exprHandlerShaped(pass, e) {
 		return nil
@@ -1411,8 +1194,6 @@ func handlerFamilyOf(pass *analysis.Pass, e ast.Expr, funcs, methods map[string]
 	var target *ast.FuncDecl
 	switch v := ast.Unparen(e).(type) {
 	case *ast.CallExpr:
-		// A handler-producing call (b.entityRows(ent)): the producer's
-		// family owns the returned closure.
 		switch fun := v.Fun.(type) {
 		case *ast.Ident:
 			if decls := funcs[fun.Name]; len(decls) == 1 {
@@ -1447,8 +1228,6 @@ func handlerFamilyOf(pass *analysis.Pass, e ast.Expr, funcs, methods map[string]
 	return byDecl[target]
 }
 
-// exprHandlerShaped: e's type is a handler-shaped signature, or a call
-// whose RESULT is one (or a named handler type like http.HandlerFunc).
 func exprHandlerShaped(pass *analysis.Pass, e ast.Expr) bool {
 	t := exprType(pass, e)
 	if t == nil {
@@ -1457,9 +1236,6 @@ func exprHandlerShaped(pass *analysis.Pass, e ast.Expr) bool {
 	return handlerTypeShaped(t)
 }
 
-// exprType resolves an expression's type: Types for selector/method
-// values and calls, Uses for plain identifiers (a func ident's type
-// lives on its object).
 func exprType(pass *analysis.Pass, e ast.Expr) types.Type {
 	if id, ok := e.(*ast.Ident); ok {
 		if obj := pass.TypesInfo.Uses[id]; obj != nil {
@@ -1479,7 +1255,6 @@ func handlerTypeShaped(t types.Type) bool {
 	return false
 }
 
-// handlerShaped: func(http.ResponseWriter, *http.Request)-ish.
 func handlerShaped(sig *types.Signature) bool {
 	params := sig.Params()
 	if params == nil || params.Len() < 2 {
@@ -1503,8 +1278,69 @@ func handlerShaped(sig *types.Signature) bool {
 	return named.Obj().Name() == "Request" && named.Obj().Pkg().Path() == "net/http"
 }
 
-// isResponseWriter: net/http's ResponseWriter, an alias of it, or an
-// interface with its method trio.
+func quietBit(quiet uint64, idx int) bool {
+	return idx >= 0 && idx < 64 && quiet&(1<<idx) != 0
+}
+
+func quietArgs(pass *analysis.Pass, fam *family, call *ast.CallExpr, quiet uint64) uint64 {
+	var out uint64
+	for i, arg := range call.Args {
+		if i >= 64 {
+			break
+		}
+		if status2xx(pass, arg) == statusNo {
+			out |= 1 << i
+			continue
+		}
+		id, ok := ast.Unparen(arg).(*ast.Ident)
+		if !ok {
+			continue
+		}
+		obj := pass.TypesInfo.Uses[id]
+		if j := paramIndex(pass, fam, obj); quietBit(quiet, j) && staysNon2xx(pass, fam, obj) {
+			out |= 1 << i
+		}
+	}
+	return out
+}
+
+func staysNon2xx(pass *analysis.Pass, fam *family, obj types.Object) bool {
+	ok := true
+	for _, body := range fam.bodies {
+		ast.Inspect(body, func(n ast.Node) bool {
+			switch st := n.(type) {
+			case *ast.AssignStmt:
+				for i, lhs := range st.Lhs {
+					id, isIdent := ast.Unparen(lhs).(*ast.Ident)
+					if !isIdent || pass.TypesInfo.ObjectOf(id) != obj {
+						continue
+					}
+					if len(st.Lhs) != len(st.Rhs) || st.Tok != token.ASSIGN || status2xx(pass, st.Rhs[i]) != statusNo {
+						ok = false
+					}
+				}
+			case *ast.IncDecStmt:
+				if id, isIdent := ast.Unparen(st.X).(*ast.Ident); isIdent && pass.TypesInfo.ObjectOf(id) == obj {
+					ok = false
+				}
+			case *ast.UnaryExpr:
+				if id, isIdent := ast.Unparen(st.X).(*ast.Ident); isIdent && st.Op == token.AND && pass.TypesInfo.ObjectOf(id) == obj {
+					ok = false
+				}
+			}
+			return ok
+		})
+	}
+	return ok
+}
+
+func passesWriter(pass *analysis.Pass, call *ast.CallExpr) bool {
+	return slices.ContainsFunc(call.Args, func(arg ast.Expr) bool {
+		t := pass.TypesInfo.TypeOf(arg)
+		return t != nil && isResponseWriter(t)
+	})
+}
+
 func isResponseWriter(t types.Type) bool {
 	if named, ok := t.(*types.Named); ok && named.Obj() != nil &&
 		named.Obj().Name() == "ResponseWriter" && named.Obj().Pkg() != nil &&
@@ -1529,8 +1365,6 @@ func isResponseWriter(t types.Type) bool {
 	return header && write && writeHeader
 }
 
-// funcTypedParam: e is an identifier naming one of the family's own
-// func-typed parameters (a callback being forwarded).
 func funcTypedParam(pass *analysis.Pass, fam *family, e ast.Expr) types.Object {
 	id, ok := e.(*ast.Ident)
 	if !ok {
@@ -1546,11 +1380,7 @@ func funcTypedParam(pass *analysis.Pass, fam *family, e ast.Expr) types.Object {
 	return obj
 }
 
-// boundLiteral: the function literal bound to a local identifier in
-// the family (guard := func(...){...}).
 func boundLiteral(pass *analysis.Pass, fam *family, id *ast.Ident) *ast.FuncLit {
-	// The call site's identifier is a USE of the variable; the
-	// definition side (guard := func...) carries the object in Defs.
 	obj := pass.TypesInfo.Uses[id]
 	if obj == nil {
 		return nil
@@ -1584,7 +1414,6 @@ func boundLiteral(pass *analysis.Pass, fam *family, id *ast.Ident) *ast.FuncLit 
 	return nil
 }
 
-// familyOwningParam: which family's decl or literals declares param.
 func familyOwningParam(families []*family, param types.Object) *family {
 	for _, fam := range families {
 		if fam.decl.Pos() <= param.Pos() && param.Pos() < fam.decl.End() {
@@ -1594,7 +1423,6 @@ func familyOwningParam(families []*family, param types.Object) *family {
 	return nil
 }
 
-// paramObjects: the decl's and its literals' parameter variables.
 func paramObjects(pass *analysis.Pass, fam *family) []types.Object {
 	out := funcTypeParams(pass, fam.decl.Type)
 	for _, body := range fam.bodies {
@@ -1608,9 +1436,6 @@ func paramObjects(pass *analysis.Pass, fam *family) []types.Object {
 	return out
 }
 
-// funcTypeParams: a FuncType's parameter variables — FuncDecl and
-// FuncLit share the shape. It replaces the former declParams and
-// litParams pair.
 func funcTypeParams(pass *analysis.Pass, ft *ast.FuncType) []types.Object {
 	var out []types.Object
 	if ft.Params == nil {

@@ -1,0 +1,13 @@
+primitive: jstest
+summary: The comment-stripping scans the pins on embedded JavaScript share, so a security assertion reads executable code and never the header prose that states the same rule, in internal/jstest.
+code:
+  - internal/jstest/
+invariants:
+  - id: pins-read-code-not-prose
+    rule: NonCommentJS drops whole-line //, /* and * comment lines and trailing // comments.
+    enforced_by:
+      - test: internal/jstest.TestNonCommentJSDropsProse
+  - id: url-scan-keeps-the-scheme
+    rule: ExternalURLCodeLines reports each line holding an http:// or https:// URL except a whole-line comment, so a URL's own // is not read as a comment and a URL in a trailing comment is reported.
+    enforced_by:
+      - test: internal/jstest.TestExternalURLCodeLinesKeepsTheScheme

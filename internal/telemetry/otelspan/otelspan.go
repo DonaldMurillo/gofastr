@@ -1,11 +1,7 @@
 // Package otelspan feeds finished OpenTelemetry spans to a
-// telemetry.Collector. Install it on the SDK's TracerProvider:
+// telemetry.Collector:
 //
 //	sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(otelspan.New(collector)))
-//
-// It is the one package here that imports the OpenTelemetry SDK, so an
-// app that sends its spans elsewhere does not link the file store's
-// half of it.
 package otelspan
 
 import (
@@ -20,8 +16,8 @@ import (
 	"github.com/DonaldMurillo/gofastr/internal/telemetry"
 )
 
-// Processor is an sdktrace.SpanProcessor that keeps nothing itself:
-// every finished span goes straight to the collector.
+// Processor is an sdktrace.SpanProcessor that hands every finished span
+// to the collector.
 type Processor struct {
 	c     *telemetry.Collector
 	quiet []string
@@ -33,7 +29,7 @@ func New(c *telemetry.Collector, quietPrefixes ...string) *Processor {
 	return &Processor{c: c, quiet: slices.Clone(quietPrefixes)}
 }
 
-// OnStart does nothing: a span is recorded when it ends.
+// OnStart does nothing.
 func (*Processor) OnStart(context.Context, sdktrace.ReadWriteSpan) {}
 
 // OnEnd hands the span to the collector.
@@ -55,9 +51,6 @@ func (p *Processor) OnEnd(s sdktrace.ReadOnlySpan) {
 		e.Span.ParentID = parent.SpanID().String()
 	}
 	if e.Error {
-		// The status text when the span has one (the tracing
-		// middleware's "Internal Server Error", or the panic it
-		// recovered), else the error the span recorded.
 		e.Err = s.Status().Description
 		for _, ev := range s.Events() {
 			if e.Err != "" {
@@ -69,8 +62,6 @@ func (p *Processor) OnEnd(s sdktrace.ReadOnlySpan) {
 				}
 			}
 		}
-		// The stack of an error recorded with one (RecordError with
-		// trace.WithStackTrace), when the span carries none itself.
 		for _, ev := range s.Events() {
 			for _, kv := range ev.Attributes {
 				if ev.Name == "exception" && kv.Key == "exception.stacktrace" && e.Stack == "" {
@@ -93,16 +84,11 @@ func (p *Processor) OnEnd(s sdktrace.ReadOnlySpan) {
 		case "http.target", "url.path":
 			e.Path = kv.Value.AsString()
 		case "exception.stacktrace":
-			// The tracing middleware's, for a panic. It is the
-			// trace's, not one more attribute cut to a line.
 			e.Stack = kv.Value.AsString()
 			continue
 		}
 		e.Span.Attrs = append(e.Span.Attrs, telemetry.Attr{Key: string(kv.Key), Value: kv.Value.Emit()})
 	}
-	// A request is listed by method and route. The mux pattern is the
-	// route and may already start with the method ("GET /orders/{id}");
-	// the span name repeats it, so the name is only for other spans.
 	if route != "" {
 		e.Route = route
 		if method != "" && !strings.Contains(route, " ") {
@@ -111,26 +97,17 @@ func (p *Processor) OnEnd(s sdktrace.ReadOnlySpan) {
 		e.Route = readableRoute(e.Route)
 	}
 	e.Stray = e.Root && s.SpanKind() == trace.SpanKindClient
-	// A trace whose first span is not a server's answer to a request is
-	// work the app set itself: a queue job (a consumer span), a
-	// scheduled run (an internal one). The collector reads this for a
-	// root only, and after it has set a lone call aside.
 	e.Job = s.SpanKind() != trace.SpanKindServer
 	e.Quiet = e.Root && slices.ContainsFunc(p.quiet, func(prefix string) bool { return telemetry.Under(e.Path, prefix) })
 	p.c.SpanEnded(e)
 }
 
-// Shutdown has nothing to flush: the collector holds no finished trace.
+// Shutdown has nothing to flush.
 func (*Processor) Shutdown(context.Context) error { return nil }
 
 // ForceFlush has nothing to flush.
 func (*Processor) ForceFlush(context.Context) error { return nil }
 
-// readableRoute turns two spellings a router uses into words. "{$}" is
-// net/http's mark for "this path and nothing under it": "/{$}" is the
-// home page, and reads as "/". "unmatched" is the tracing middleware's
-// word for a request no route took, which beside a method reads as a
-// route of that name.
 func readableRoute(route string) string {
 	if method, found := strings.CutSuffix(route, "unmatched"); found && (method == "" || strings.HasSuffix(method, " ")) {
 		return method + "(no route)"

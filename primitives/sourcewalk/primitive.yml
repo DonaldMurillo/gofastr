@@ -1,0 +1,22 @@
+primitive: sourcewalk
+summary: The walk of a project's source tree the contracts, gofastr audit and verify, the CLI gates and core-ui/check share, following directory links once and skipping the directories tooling skips, in internal/sourcewalk.
+code:
+  - internal/sourcewalk/
+invariants:
+  - id: links-once-after-the-real-tree
+    rule: Walk follows a link to a directory once, after the real directories, so a tree reached both ways is reported under its real path, and an explicit root is walked even when it is a link.
+    enforced_by:
+      - test: internal/sourcewalk.TestWalkFollowsLinksOnceAndKeepsExplicitRoot
+      - test: internal/sourcewalk.TestWalkReportsTheRealPathBeforeALink
+  - id: skips-tool-directories
+    rule: Below the root, Walk skips vendor, node_modules, dist, bin, build, tmp and every name starting with . or _, as directories and as links.
+    enforced_by:
+      - test: internal/sourcewalk.TestWalkDanglingLoopingAndExcludedLinks
+      - test: internal/sourcewalk.TestWalkFollowsLinksOnceAndKeepsExplicitRoot
+  - id: errors-and-skips-as-walkdir
+    rule: A dangling or looping link is a plain entry, any other stat error goes to visit, and SkipDir and SkipAll behave as in filepath.WalkDir, a root error included.
+    enforced_by:
+      - test: internal/sourcewalk.TestWalkDanglingLoopingAndExcludedLinks
+      - test: internal/sourcewalk.TestWalkPreservesRootErrorsAndSkipDir
+      - test: internal/sourcewalk.TestWalkErrorControls
+      - test: internal/sourcewalk.TestSkipDirSkipsOnlyThatDirectory

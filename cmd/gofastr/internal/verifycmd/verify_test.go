@@ -521,6 +521,7 @@ func TestVerifyBaselineWriteRejectsNarrowedRuns(t *testing.T) {
 	for _, args := range [][]string{
 		{"--root", dir, "--no-vet", "--strict", "--rule", "GOFASTR1902", "--baseline-write"},
 		{"--root", dir, "--no-vet", "--strict", "--baseline-write", "routing"},
+		{"--root", dir, "--no-vet", "--strict", "--analyzer", "routing", "--baseline-write"},
 	} {
 		out, code := captureVerify(t, args)
 		if code != 2 {
@@ -1088,5 +1089,26 @@ func TestVerifyFixReportsFixablesOutsideTheChange(t *testing.T) {
 	}
 	if !strings.Contains(readFixtureFile(t, dir, "untouched.go"), `"post"`) {
 		t.Error("the untouched file's fixable finding was consumed")
+	}
+}
+
+// Once a root is given, a bare word that is not a capability is a typo,
+// not a second root to skip.
+func TestParseVerifyArgsRejectsAWordAfterTheRoot(t *testing.T) {
+	dir, other := t.TempDir(), t.TempDir()
+	for _, args := range [][]string{
+		{"--root", ".", "sercurity"},
+		{"--root=.", "sercurity"},
+		{dir, "sercurity"},
+		{"--root", dir, other},
+	} {
+		_, err := parseVerifyArgs(args)
+		if err == nil {
+			t.Errorf("parseVerifyArgs(%q) accepted the last word", args)
+			continue
+		}
+		if last := args[len(args)-1]; !strings.Contains(err.Error(), last) {
+			t.Errorf("parseVerifyArgs(%q): error does not name %q: %v", args, last, err)
+		}
 	}
 }

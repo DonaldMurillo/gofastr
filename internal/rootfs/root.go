@@ -88,11 +88,8 @@ func (r *Root) ReadFile(name string) ([]byte, error) {
 
 func (r *Root) FS() fs.FS { return fileSystem{r} }
 
-// Confined reports whether fsys is a [Root.FS] or an os.Root.FS view,
-// whose opens the kernel holds inside the directory, symlinks included.
-// A caller that walks an arbitrary fs.FS asks it before trusting a
-// symlink entry: os.DirFS, and any wrapper around one such as fs.Sub,
-// follow a link anywhere on disk.
+// Confined reports whether fsys is a [Root.FS] or an os.Root.FS view, whose
+// opens the kernel holds inside the directory.
 func Confined(fsys fs.FS) bool {
 	if _, ok := fsys.(fileSystem); ok {
 		return true
@@ -100,9 +97,6 @@ func Confined(fsys fs.FS) bool {
 	return fsys != nil && reflect.TypeOf(fsys) == osRootFSType
 }
 
-// osRootFSType is the dynamic type os.Root.FS returns (the unexported
-// *os.rootFS). FS only converts its receiver, so a nil *os.Root yields
-// the type without opening anything.
 var osRootFSType = reflect.TypeOf((*os.Root)(nil).FS())
 
 type fileSystem struct{ root *Root }
@@ -114,9 +108,6 @@ func (f fileSystem) Open(name string) (fs.File, error) {
 	return f.root.Open(filepath.FromSlash(name))
 }
 
-// Stat answers fs.Stat without opening the file, following a symlink
-// inside the root as Open does, so a FIFO is known before an open that
-// would block on it.
 func (f fileSystem) Stat(name string) (fs.FileInfo, error) {
 	if !fs.ValidPath(name) {
 		return nil, &fs.PathError{Op: "stat", Path: name, Err: fs.ErrInvalid}
@@ -124,24 +115,14 @@ func (f fileSystem) Stat(name string) (fs.FileInfo, error) {
 	return f.root.Stat(filepath.FromSlash(name))
 }
 
-// dirFSType is the dynamic type os.DirFS returns (the unexported
-// os.dirFS, a string type holding the directory), captured by
-// constructing one so reflect can recognize the shape without naming
-// the unexported type.
 var dirFSType = reflect.TypeOf(os.DirFS(""))
 
-// DiskFS reports whether fsys is a disk-backed filesystem this package
-// recognizes: os.DirFS directly, or such a value wrapped in any depth
-// of fs.Sub. dir is the directory os.DirFS was built with; a Sub
-// view's own prefix is not included, so a caller that needs the
-// effective directory opens "." on fsys. ConfineDirFS deliberately
-// confines only the plain os.DirFS shape, not a Sub-wrapped one.
+// DiskFS reports whether fsys is an os.DirFS, directly or under fs.Sub,
+// and returns the directory it was built with.
 func DiskFS(fsys fs.FS) (dir string, ok bool) {
 	return diskFS(reflect.ValueOf(fsys))
 }
 
-// diskFS walks value in reflect only: the io/fs.subFS fields it reads
-// are unexported, so their values never cross Interface.
 func diskFS(v reflect.Value) (string, bool) {
 	if dir, ok := dirFSPath(v); ok {
 		return dir, true
@@ -167,13 +148,8 @@ func dirFSPath(v reflect.Value) (string, bool) {
 	return "", false
 }
 
-// ConfineDirFS returns fsys unchanged unless it is an os.DirFS value, in
-// which case it returns the kernel-contained [Root.FS] view over the
-// same directory: a symlink inside the directory pointing outside it is
-// refused at open instead of followed. When the directory cannot be
-// opened as a root it returns an FS whose every open fails with the
-// reason, since reads from a directory that could not be verified are
-// the worse failure. embed.FS and every other fs.FS pass through.
+// ConfineDirFS returns a plain os.DirFS as a [Root.FS] over its directory,
+// failing every open when that cannot be opened, and any other fsys as it is.
 func ConfineDirFS(fsys fs.FS) fs.FS {
 	dir, ok := dirFSPath(reflect.ValueOf(fsys))
 	if !ok {
@@ -186,8 +162,6 @@ func ConfineDirFS(fsys fs.FS) fs.FS {
 	return root.FS()
 }
 
-// failClosedFS is ConfineDirFS's answer for an os.DirFS whose directory
-// cannot be opened as a root.
 type failClosedFS struct{ err error }
 
 func (m failClosedFS) Open(string) (fs.File, error) { return nil, m.err }

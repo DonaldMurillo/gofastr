@@ -1,0 +1,33 @@
+primitive: tools.analyzers.silentskip
+summary: The silentskip analyzer, which reports a loop that waits and retries past an error without a trace, so an outage reads as an empty poll.
+code:
+  - internal/analyzers/silentskip/
+invariants:
+  - id: wait-and-continue-fires
+    rule: Inside a for or range loop, an if on the bare err != nil (err of type error) with no else, whose block ends in continue and waits (time.Sleep, After, Tick, NewTimer or NewTicker, a receive on a time.Timer or time.Ticker channel, a select, or a call to a local closure or same-package function that waits, through any number of hops), is reported when the block never reads err.
+    enforced_by:
+      - test: internal/analyzers/silentskip.TestSilentSkip
+  - id: a-trace-quiets
+    rule: A read of err, a log or log/slog call, a call whose name starts with print, log, warn, error, info, debug or note, and a count (x++ or x += n) in the block quiet it.
+    enforced_by:
+      - test: internal/analyzers/silentskip.TestSilentSkip
+  - id: other-shapes-are-quiet
+    rule: A condition other than the bare err != nil, an if with an else, a block that does not end in continue, a skip that does not wait, and _test.go files are not reported.
+    enforced_by:
+      - test: internal/analyzers/silentskip.TestSilentSkip
+decisions:
+  - id: waiting-retries-only
+    date: 2026-11-02
+    status: accepted
+    decision: Only a skip that waits before it retries is reported.
+    rejected:
+      - option: every unread if err != nil { continue } in a loop, and walk callbacks returning nil over an unread err
+        why: Over ./... that found 101 sites, and 50 even scoped to polling loops and file walks, nearly all deliberate filters with a comment saying so.
+    upholds: [wait-and-continue-fires]
+  - id: no-file-walk-arm
+    date: 2026-11-02
+    status: accepted
+    decision: The file-walk arm was not shipped.
+    rejected:
+      - option: report a walk that skips a file it failed to parse
+        why: The upgrade scan skipping a gofastr.yml that failed to parse was one of 50 deliberate skips and is not separable from them by shape.

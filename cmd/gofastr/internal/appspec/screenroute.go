@@ -51,10 +51,7 @@ func screenRouteOnEntityAPI(bp AppSpec, route string) string {
 	if bp.appless && bp.projectApp == nil {
 		return ""
 	}
-	base := ""
-	if p := strings.Trim(bp.RouteApp().APIPrefix, "/"); p != "" {
-		base = "/" + p
-	}
+	base := bp.RouteApp().APIBase()
 	for _, decl := range bp.Entities {
 		if !EntityDeclarationCRUDEnabled(decl) || !project.IsGoIdentifier(ToCamelCase(decl.Name)) {
 			continue

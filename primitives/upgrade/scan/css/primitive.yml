@@ -1,0 +1,49 @@
+primitive: upgrade.scan.css
+summary: The css matcher - reads every .css file through core-ui/ownstyle's tokenizer and reports class selectors, custom properties, compound selectors and property declarations.
+code:
+  - internal/upgrade/scan/css.go
+  - internal/upgrade/scan/css_test.go
+  - internal/upgrade/scan/css_class_attr_test.go
+  - internal/upgrade/scan/css_selector_test.go
+  - internal/upgrade/scan/css_selector_escape_test.go
+invariants:
+  - id: classes-in-preludes-only
+    rule: A class selector is a hit only in a rule prelude, a run a "{" closes, nested rules and @media blocks included; a run a ";" or "}" closes was a declaration value and is dropped.
+    enforced_by:
+      - test: internal/upgrade/scan.TestCSSDeclValueSilent
+      - test: internal/upgrade/scan.TestCSSNestedRule
+      - test: internal/upgrade/scan.TestCSSInsideMedia
+  - id: class-forms
+    rule: A listed class matches as .name, as a BEM form of it (name--mod, name__part), and as a token of a [class=...] or [class~=...] attribute selector, folded to lower case under the i flag; an attribute selector that is not well formed matches nothing.
+    enforced_by:
+      - test: internal/upgrade/scan.TestCSSBEMForm
+      - test: internal/upgrade/scan.TestCSSClassAttributeSelectors
+      - test: internal/upgrade/scan.TestCSSInvalidClassAttrsStaySilent
+  - id: escapes-decode-as-css-does
+    rule: Idents and attribute strings are compared after CSS escape decoding - one to six hex digits and one following whitespace, U+FFFD for zero, a surrogate or past U+10FFFF, an escaped newline in a string dropped.
+    enforced_by:
+      - test: internal/upgrade/scan.TestCSSEscapedClassSelector
+      - test: internal/upgrade/scan.TestCSSEscapedProperty
+      - test: internal/upgrade/scan.TestCSSClassStringContinuations
+      - test: internal/upgrade/scan.TestCSSClassStringEscapesStayLiteral
+      - test: internal/upgrade/scan.TestCSSUnescapeOutOfRangeIsReplacement
+      - test: internal/upgrade/scan.TestCSSSelectorDecodesIdents
+  - id: properties-declared-or-read
+    rule: A custom property is a hit as a declaration name or as the argument of var().
+    enforced_by:
+      - test: internal/upgrade/scan.TestCSSPropertyDeclAndVar
+      - test: internal/upgrade/scan.TestCSSEscapedProperty
+  - id: selectors-compare-normalized
+    rule: A selector entry matches a prelude that holds the same tokens in order, with whitespace ignored around combinators and commas, the same token kinds, and no run-on into a longer name; text in a declaration value is not a prelude.
+    enforced_by:
+      - test: internal/upgrade/scan.TestCSSSelectorCombinator
+      - test: internal/upgrade/scan.TestCSSSelectorSilent
+      - test: internal/upgrade/scan.TestCSSSelectorKeepsTokenIdentity
+      - test: internal/upgrade/scan.TestCSSSelectorEscapedNamesMatch
+  - id: declarations-read-whole
+    rule: A declaration starts at an ident right after "{" or ";" and runs to the next ";" or "}", whitespace and comments collapsed to one space and a trailing !important dropped; a run that reaches "{" was a nested selector, and a glob limits the sheets it reads.
+    enforced_by:
+      - test: internal/upgrade/scan.TestCSSDeclarationValue
+      - test: internal/upgrade/scan.TestCSSDeclarationStartsAtBlock
+      - test: internal/upgrade/scan.TestCSSDeclarationValueCollapsesSpace
+      - test: internal/upgrade/scan.TestCSSDeclarationGlob

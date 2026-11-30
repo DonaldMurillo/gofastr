@@ -3,7 +3,10 @@
 package filelock
 
 import (
+	"bufio"
+	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"testing"
 	"time"
@@ -63,4 +66,51 @@ func TestLockWaitsForTheHolder(t *testing.T) {
 	if held, err := TryLock(open(t, path)); held || err != nil {
 		t.Fatalf("TryLock after Lock = %v, %v; want refused", held, err)
 	}
+}
+
+// A lock another process holds refuses TryLock here until that process lets go.
+func TestHolderInAnotherProcess(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "lock")
+	cmd := exec.Command(os.Args[0], "-test.run=^TestHolderProcess$", "-test.count=1")
+	cmd.Env = append(os.Environ(), "FILELOCK_HOLD="+path)
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
+	if line, err := bufio.NewReader(stdout).ReadString('\n'); err != nil || line != "held\n" {
+		t.Fatalf("holder process said %q, %v", line, err)
+	}
+	f := open(t, path)
+	if held, err := TryLock(f); held || err != nil {
+		t.Fatalf("TryLock while another process holds the lock = %v, %v; want refused", held, err)
+	}
+	stdin.Close()
+	go func() { _, _ = io.Copy(io.Discard, stdout) }()
+	if err := cmd.Wait(); err != nil {
+		t.Fatalf("holder process: %v", err)
+	}
+	if held, err := TryLock(f); !held || err != nil {
+		t.Fatalf("TryLock after the holder exited = %v, %v", held, err)
+	}
+}
+
+func TestHolderProcess(t *testing.T) {
+	path := os.Getenv("FILELOCK_HOLD")
+	if path == "" {
+		t.Skip("run by TestHolderInAnotherProcess")
+	}
+	f := open(t, path)
+	if held, err := TryLock(f); !held || err != nil {
+		t.Fatalf("holder TryLock = %v, %v", held, err)
+	}
+	os.Stdout.WriteString("held\n")
+	_, _ = io.Copy(io.Discard, os.Stdin)
 }

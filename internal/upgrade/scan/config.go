@@ -15,9 +15,6 @@ import (
 	"github.com/DonaldMurillo/gofastr/internal/upgrade"
 )
 
-// configMatchers walks gofastr.yml (and every *.gofastr.yml beside it)
-// through the YAML parser. A missing file is not an error: there is
-// nothing to match.
 func (e *engine) configMatchers() {
 	if len(e.configNotes) == 0 {
 		return
@@ -44,8 +41,6 @@ func (e *engine) configMatchers() {
 		}
 		doc, err := coreyaml.Parse(string(data))
 		if err != nil {
-			// No config note can read it: say so, or every one of them
-			// reads "nothing found" over a file nobody looked at.
 			e.noteUnscanned(name, "did not parse: "+err.Error())
 			continue
 		}
@@ -57,9 +52,6 @@ func (e *engine) configMatchers() {
 	}
 }
 
-// configWalk descends one key segment; "*" matches any one map key or
-// list item. The matched node's line is the hit; a Value regexp must
-// match the scalar's source text, and a Refused policy must refuse it.
 func (e *engine) configWalk(n *upgrade.Note, cm upgrade.ConfigMatch, node *coreyaml.Node, segs, walked []string, file string) {
 	if node == nil {
 		return
@@ -100,11 +92,6 @@ func (e *engine) configWalk(n *upgrade.Note, cm upgrade.ConfigMatch, node *corey
 	}
 }
 
-// scalarText renders a scalar for a Value regexp: strings verbatim, every
-// other kind as its PARSED value printed with fmt.Sprint — the parser
-// keeps values, not source spellings, so theme: 2.0 matches ^2$, not
-// ^2\.0$; ~ prints "<nil>". upgrading.md lists the forms; the pin is
-// TestConfigScalarValueMatchesParsedForm (#669, R8-NC-SF-03).
 func scalarText(v any) string {
 	if s, ok := v.(string); ok {
 		return s

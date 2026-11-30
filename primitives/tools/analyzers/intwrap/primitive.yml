@@ -1,0 +1,96 @@
+primitive: tools.analyzers.intwrap
+summary: The intwrap analyzer, which reports signed-integer wraps that slip past range checks - unsigned-to-signed conversion, negation in an abs, a float bound converted to int, and Duration, sentinel and offset arithmetic on a caller's value.
+code:
+  - internal/analyzers/intwrap/
+invariants:
+  - id: a-unsigned-to-signed-conversion
+    rule: Shape A reports int, int32 or int64 of an unsigned variable at least as wide as the target, so uint8, uint16 and uint32 into int64 or int stay quiet, as do constants.
+    enforced_by:
+      - test: internal/analyzers/intwrap.TestIntWrap
+  - id: b-negation-in-an-abs
+    rule: Shape B reports -x on a signed integer inside a function whose lowercased name or doc contains "abs", and never float negation or negation elsewhere.
+    enforced_by:
+      - test: internal/analyzers/intwrap.TestIntWrap
+  - id: a-and-b-take-only-any-boxed-operands
+    rule: Shapes A and B fire only on a case variable of a type switch over an empty interface or the value variable of a comma-ok assertion from one.
+    enforced_by:
+      - test: internal/analyzers/intwrap.TestIntWrap
+  - id: c-float-bound-conversion
+    rule: Shape C reports int, int32 or int64 of a dereferenced *float64 or *float32, a math rounding of one, or a local assigned from either, from any source, unless a dominating check compares it below the target's max plus one.
+    enforced_by:
+      - test: internal/analyzers/intwrap.TestIntWrap
+  - id: a-bound-must-dominate-on-the-reaching-path
+    rule: For shapes A to C a bound counts only as an earlier if whose then-branch diverges and whose failed condition leaves the subject in range, or as an enclosing if whose held condition does; a sibling case arm, a flag-gated nested check and the wrong polarity do not count.
+    enforced_by:
+      - test: internal/analyzers/intwrap.TestIntWrap
+  - id: and-or-are-read-by-their-truth-value
+    rule: A failed && proves the range only when every operand's failure does and a held || only when every operand does, while a held && or a failed || needs one operand.
+    enforced_by:
+      - test: internal/analyzers/intwrap.TestIntWrap
+  - id: a-bound-must-fit-the-target
+    rule: math.MaxInt32 and literals within the target guard every target, math.MaxInt and math.MaxInt64 guard only a 64-bit target, and for negation only a comparison with the exact 64-bit minimum excludes it.
+    enforced_by:
+      - test: internal/analyzers/intwrap.TestIntWrap
+  - id: a-rebind-stales-the-guard
+    rule: A guard is not credited when the subject is reassigned between it and the conversion, and is credited when the reassignment comes before it.
+    enforced_by:
+      - test: internal/analyzers/intwrap.TestIntWrap
+  - id: d-duration-multiply
+    rule: Shape D reports time.Duration(x) times a time unit, in either operand order, where x is a caller-reachable signed integer with no upper bound compared before the multiply.
+    enforced_by:
+      - test: internal/analyzers/intwrap.TestIntWrap
+  - id: e-plus-one-sentinel
+    rule: Shape E reports x+k or k+x, k a positive constant, passed as the limit of io.LimitReader, io.CopyN or http.MaxBytesReader when x is caller-reachable or a receiver field some non-constant assignment sets, with no upper bound before it; a receiver field only ever set to constants stays quiet.
+    enforced_by:
+      - test: internal/analyzers/intwrap.TestIntWrap
+  - id: f-offset-multiply
+    rule: Shape F reports (a-1)*b, or a*b stored to an offset or skip name or passed to an Offset or Skip call, when a caller-reachable operand has no upper bound before it, unless the function calls a math/bits Mul or compares with a division by an operand first.
+    enforced_by:
+      - test: internal/analyzers/intwrap.TestIntWrap
+  - id: an-upper-bound-is-ordered-and-before
+    rule: For shapes D to F a bound is an ordered comparison before the arithmetic against a constant above 1, a max, limit, cap or ceil named value, len, cap or math.Max*, or an x = min(x, ...) clamp before it; a sign check and a comparison after the arithmetic do not count.
+    enforced_by:
+      - test: internal/analyzers/intwrap.TestIntWrap
+  - id: caller-reachable-roots
+    rule: A caller-reachable operand is a parameter, a json-tagged field, a strconv parse result, a map or interface extraction, or a local assigned from one; a parameter of an unexported function that every in-package call hands a constant is not.
+    enforced_by:
+      - test: internal/analyzers/intwrap.TestIntWrap
+  - id: package-level-literals-and-test-files
+    rule: Package-level function literals are checked like declarations, and _test.go files are skipped.
+    enforced_by:
+      - test: internal/analyzers/intwrap.TestIntWrap
+decisions:
+  - id: narrow-a-and-b-to-any-boxed
+    date: 2026-09-02
+    status: accepted
+    decision: Shapes A and B fire only on operands unboxed from an empty interface.
+    rejected:
+      - option: Fire on every unsigned conversion and every abs negation.
+        why: The whole-repo run found every other hit bounded by its caller (Unix seconds, read-capped frame lengths, float exponents, ULID timestamps), and the one unbounded site, core/i18n's JSON number coercion, was any-boxed.
+    upholds: [a-and-b-take-only-any-boxed-operands]
+  - id: c-is-not-narrowed
+    date: 2026-11-29
+    status: accepted
+    decision: Shape C fires on a float bound from any source, while plain float64 operands and narrow or unsigned targets stay out of scope.
+    rejected:
+      - option: Narrow shape C to any-boxed sources like A and B.
+        why: A bound is declared data from an app spec or a YAML entity and no caller bounds it, as Max 1e30 publishing a negative OpenAPI maxLength showed.
+      - option: Cover every float64 to int conversion.
+        why: Chart and layout math converts bounded floats everywhere.
+    upholds: [c-float-bound-conversion]
+  - id: a-clamp-after-the-arithmetic-is-too-late
+    date: 2026-11-29
+    status: accepted
+    decision: Shapes D to F credit only a bound compared before the arithmetic.
+    rejected:
+      - option: Credit a comparison anywhere in the function.
+        why: A clamp after the multiply clamps the already wrapped value, which is how the apitoken TTL shipped.
+    upholds: [an-upper-bound-is-ordered-and-before]
+  - id: make-is-not-a-sentinel-sink
+    date: 2026-11-29
+    status: accepted
+    decision: Shape E leaves make out.
+    rejected:
+      - option: Report limit+1 handed to make as well.
+        why: An unbounded caller length panics make with or without the +1, so the sentinel's wrap adds no failure there.
+    upholds: [e-plus-one-sentinel]

@@ -1,0 +1,21 @@
+primitive: fileperm.test
+summary: The test assertions and fixtures for owner-only files under each host's permission model, Unix mode bits or a Windows DACL, in internal/fileperm/filepermtest.
+code:
+  - internal/fileperm/filepermtest/
+on_change:
+  - A test of a secret file asserts with AssertOwnerOnly, never AssertMode, which on Windows reads only the read-only attribute.
+decisions:
+  - id: count-only-object-aces
+    date: 2026-11-29
+    status: accepted
+    decision: The Windows owner-only assertion requires every ACE to grant the owner and counts toward full control only the rights of ACEs that apply to the object itself, not inherit-only ones.
+    rejected:
+      - option: Sum the masks of every ACE.
+        why: Windows may split a directory's owner grant into a current-object ACE and an inherit-only ACE for future children, and the inherit-only one grants nothing on the directory.
+  - id: owner-access-allows-inheritance
+    date: 2026-11-29
+    status: accepted
+    decision: AssertOwnerAccess accepts an inherited owner-only DACL on Windows, for a file such as a SQLite sidecar that is created inside an owner-only directory.
+    rejected:
+      - option: Require the protected DACL AssertOwnerOnly does.
+        why: The SQLite driver creates its -wal and -shm files itself, and they inherit the directory's DACL rather than carry their own.

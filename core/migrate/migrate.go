@@ -166,6 +166,7 @@ func (m *Migrator) Register(mig Migration) error {
 }
 
 // RegisterFromReader parses a "-- +migrate" directive file and registers it.
+// r is trusted: it is read to the end with no size limit.
 func (m *Migrator) RegisterFromReader(r io.Reader) error {
 	mig, err := parseMigration(r, m.dialect)
 	if err != nil {

@@ -47,7 +47,7 @@ func LintLocaleRoutes(bp appspec.AppSpec) []localeRouteFinding {
 	for _, s := range appspec.AppSpecSynthesizeCRUDScreens(bp).Screens {
 		check(fmt.Sprintf("screen %q route", s.Name), s.Route)
 	}
-	if base := appSpecAPIBase(app.APIPrefix); base == "" {
+	if base := app.APIBase(); base == "" {
 		for _, decl := range bp.Entities {
 			if appspec.EntityDeclarationCRUDEnabled(decl) {
 				check(fmt.Sprintf("entity %q API route", decl.Name), appSpecEntityAPIPath("", decl))

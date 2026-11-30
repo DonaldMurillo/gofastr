@@ -39,6 +39,12 @@ func yamlStream(r io.Reader) args {
 	return a
 }
 
+func yamlBlank(b []byte) args {
+	var a args
+	_ = yaml.Unmarshal(b, &a) // want `yaml.Unmarshal error discarded`
+	return a
+}
+
 // Silent: the checked spelling and the map-index optional-field probe.
 func strictChecked(b []byte) (args, error) {
 	var a args

@@ -14,11 +14,6 @@ import (
 	"golang.org/x/tools/go/packages"
 )
 
-// objectSymbols returns the registry spellings an object can be matched
-// by: the package-level symbol for package objects, Type.Member for
-// methods and struct fields keyed by the DECLARING named type — so a
-// promoted field resolves through the embedding type to the type that
-// declares it. Generic instantiations resolve to their origin object.
 func (e *engine) objectSymbols(obj types.Object) []upgrade.Symbol {
 	var out []upgrade.Symbol
 	switch o := obj.(type) {
@@ -51,18 +46,9 @@ func (e *engine) objectSymbols(obj types.Object) []upgrade.Symbol {
 			out = append(out, upgrade.Symbol{Pkg: pkg.Path(), Name: tn.Name(), Member: orig.Name()})
 		}
 	case *types.TypeName:
-		if named, ok := o.Type().(*types.Named); ok && named.TypeArgs().Len() > 0 {
-			orig := named.Origin().Obj()
-			if p := orig.Pkg(); p != nil {
-				return []upgrade.Symbol{{Pkg: p.Path(), Name: orig.Name()}}
-			}
-		}
 		if pkg := o.Pkg(); pkg != nil {
 			out = append(out, upgrade.Symbol{Pkg: pkg.Path(), Name: o.Name()})
 		}
-		// A re-export alias (type Layout = ui.Layout) is matched by the
-		// declaring type's symbol too: members and literals reached
-		// through the alias belong to the target.
 		if o.IsAlias() {
 			if target, ok := types.Unalias(o.Type()).(*types.Named); ok {
 				if tn := target.Obj(); tn != nil && tn != o {
@@ -80,8 +66,6 @@ func (e *engine) objectSymbols(obj types.Object) []upgrade.Symbol {
 	return out
 }
 
-// recvTypeName names the type a method was declared on, through either
-// receiver form.
 func recvTypeName(t types.Type) *types.TypeName {
 	if ptr, ok := t.(*types.Pointer); ok {
 		t = ptr.Elem()
@@ -92,8 +76,6 @@ func recvTypeName(t types.Type) *types.TypeName {
 	return nil
 }
 
-// declaringTypeName names the type that declares a field, by walking the
-// dependency package's scope once per package and caching the result.
 func (e *engine) declaringTypeName(pkg *types.Package, field *types.Var) *types.TypeName {
 	idx, ok := e.declTypeCache[pkg]
 	if !ok {
@@ -103,9 +85,6 @@ func (e *engine) declaringTypeName(pkg *types.Package, field *types.Var) *types.
 	return idx[field]
 }
 
-// buildDeclIndex maps every method and directly declared field of a
-// package's named types to the TypeName that declares it. Scope.Names is
-// sorted, so the walk is deterministic.
 func buildDeclIndex(pkg *types.Package) map[types.Object]*types.TypeName {
 	idx := map[types.Object]*types.TypeName{}
 	scope := pkg.Scope()
@@ -130,14 +109,6 @@ func buildDeclIndex(pkg *types.Package) map[types.Object]*types.TypeName {
 	return idx
 }
 
-// usesPackage reports every identifier use whose object is a listed
-// symbol: calls, selectors, method values, composite-literal keys,
-// generic instantiations, test files included. A shapes entry runs the
-// same walk and adds the uses whose resolved type string matches, so a
-// symbol that survives a release with a new shape stops matching once
-// the type checker sees the new one. Hits are keyed by position so the
-// final dedupe merges the same file's appearances across package
-// variants.
 func (e *engine) usesPackage(p *packages.Package) {
 	if len(e.symIndex) == 0 && len(e.shapeIndex) == 0 {
 		return
@@ -170,10 +141,6 @@ func (e *engine) usesPackage(p *packages.Package) {
 			for _, w := range shapes {
 				ts := shapeString(obj.Type())
 				if !w.re.MatchString(ts) {
-					// The symbol resolved to another shape. Against a kit
-					// already past the release that is the migrated
-					// spelling, unless a compile error on this line says
-					// otherwise (explainedByShapeSite).
 					k := lineKey{rel, pos.Line}
 					e.shapeSites[k] = append(e.shapeSites[k], shapeSite{n: w.n, sym: sym, col: pos.Column})
 					continue
@@ -185,23 +152,12 @@ func (e *engine) usesPackage(p *packages.Package) {
 	}
 }
 
-// shapeString spells a type for a shapes regex: packages by name, and
-// every alias replaced by the type it names, so an app's
-// `type Resp = middleware.IdempotentResponse` reads as the kit type the
-// note's regex was written against.
 func shapeString(t types.Type) string {
 	return types.TypeString(unaliasDeep(t), shapeTypeQual)
 }
 
-// shapeTypeQual prints a package by its name, the way a declaration
-// spells its own types: "func(name string) *app.Layout", with the
-// package the type came from named app, not its import path.
 func shapeTypeQual(p *types.Package) string { return p.Name() }
 
-// unaliasDeep rebuilds t with every alias resolved, through pointers,
-// slices, arrays, maps, channels, tuples and signatures. A generic
-// signature is returned as is: rebuilding it would drop its type
-// parameters, and a method cannot carry any.
 func unaliasDeep(t types.Type) types.Type {
 	switch t := t.(type) {
 	case *types.Alias:
@@ -239,11 +195,6 @@ func unaliasTuple(tp *types.Tuple) *types.Tuple {
 	return types.NewTuple(vars...)
 }
 
-// defsPackage reports app-declared methods that implement a listed
-// interface method: a uses symbol naming an interface's method matches
-// not only call sites but every method an app type declares to
-// implement the interface, whatever the receiver's package. Symbols
-// whose declaring type is not an interface get no Defs matching at all.
 func (e *engine) defsPackage(p *packages.Package) {
 	if p.TypesInfo == nil {
 		return
@@ -290,11 +241,6 @@ func (e *engine) defsPackage(p *packages.Package) {
 			if w.sym.Member != id.Name {
 				continue
 			}
-			// Against the bumped kit an implementation still spelling the
-			// old shape no longer implements the interface, and an
-			// optional one (app.ScreenTitler) breaks no assertion either.
-			// A shapes entry reads it anyway when the method is all the
-			// type misses: it implements every other method.
 			sws := e.shapeIndex[w.sym]
 			impl := typeImplements(sig.Recv().Type(), w.iface)
 			if !impl && (len(sws) == 0 || !typeImplements(sig.Recv().Type(), interfaceWithout(w.iface, w.sym.Member))) {
@@ -310,9 +256,6 @@ func (e *engine) defsPackage(p *packages.Package) {
 					e.addGo(n, Hit{File: rel, Line: pos.Line, Col: pos.Column, Why: w.sym.String()})
 				}
 			}
-			// A shapes entry reads the implementation's own signature: an
-			// app method still spelling the old shape is the hit, one
-			// already ported is not.
 			if len(sws) > 0 {
 				ts := shapeString(sig)
 				for _, sw := range sws {
@@ -325,24 +268,16 @@ func (e *engine) defsPackage(p *packages.Package) {
 	}
 }
 
-// ifaceWant is a uses or shapes symbol whose declaring type is an
-// interface, with that interface resolved for types.Implements.
 type ifaceWant struct {
 	sym   upgrade.Symbol
 	iface *types.Interface
 }
 
-// ifaceKey caches an interface resolution per load.
 type ifaceKey struct {
 	sym  upgrade.Symbol
 	load int
 }
 
-// interfaceWant resolves sym's declaring type once per load, from that
-// load's whole import graph: Go interfaces are structural, so neither
-// the implementing package nor the first package scanned need import
-// the interface's package. The cached entry is nil when the type is not
-// an interface or is in no package of the load.
 func (e *engine) interfaceWant(sym upgrade.Symbol, load int) *ifaceWant {
 	if e.ifaceCache == nil {
 		e.ifaceCache = map[ifaceKey]*ifaceWant{}
@@ -363,8 +298,6 @@ func (e *engine) interfaceWant(sym upgrade.Symbol, load int) *ifaceWant {
 	return w
 }
 
-// lookupNamed resolves the named type a symbol's Name names in its
-// package as the given load type-checked it.
 func (e *engine) lookupNamed(sym upgrade.Symbol, load int) *types.Named {
 	if load >= len(e.typesByLoad) {
 		return nil
@@ -384,7 +317,6 @@ func (e *engine) lookupNamed(sym upgrade.Symbol, load int) *types.Named {
 	return named
 }
 
-// interfaceWithout is iface less its method named member.
 func interfaceWithout(iface *types.Interface, member string) *types.Interface {
 	var ms []*types.Func
 	for i := 0; i < iface.NumMethods(); i++ {
@@ -395,8 +327,6 @@ func interfaceWithout(iface *types.Interface, member string) *types.Interface {
 	return types.NewInterfaceType(ms, nil).Complete()
 }
 
-// typeImplements reports whether the receiver type, or its pointer,
-// implements iface.
 func typeImplements(t types.Type, iface *types.Interface) bool {
 	if ptr, ok := t.(*types.Pointer); ok {
 		t = ptr.Elem()
@@ -407,11 +337,6 @@ func typeImplements(t types.Type, iface *types.Interface) bool {
 	return types.Implements(t, iface) || types.Implements(types.NewPointer(t), iface)
 }
 
-// fieldsFile reports composite-literal key/value pairs whose field meets
-// a FieldMatch, and assignments that set or write into the field: the
-// value is a map literal holding the constant string key (inline, or
-// one level through a variable's single initialiser), or a constant
-// string matching the value regexp.
 func (e *engine) fieldsFile(rel string, f *ast.File, p *packages.Package) {
 	if len(e.fieldWantIdx) == 0 {
 		return
@@ -455,8 +380,6 @@ func (e *engine) fieldsFile(rel string, f *ast.File, p *packages.Package) {
 	})
 }
 
-// fieldAssignHit checks an assignment to the field itself
-// (cfg.Field = value).
 func (e *engine) fieldAssignHit(rel string, p *packages.Package, sel *ast.SelectorExpr, value ast.Expr) {
 	obj := p.TypesInfo.Uses[sel.Sel]
 	if obj == nil {
@@ -465,16 +388,13 @@ func (e *engine) fieldAssignHit(rel string, p *packages.Package, sel *ast.Select
 	for _, sym := range e.objectSymbols(obj) {
 		for _, w := range e.fieldWantIdx[sym] {
 			if !w.fm.Conditioned() {
-				continue // bare field wants are composite-literal keys
+				continue
 			}
 			e.fieldValueHit(rel, p, value, w)
 		}
 	}
 }
 
-// fieldIndexHit checks a keyed write into the field's map
-// (cfg.Field["key"] = ...): the write names the key, so only key
-// conditions can match.
 func (e *engine) fieldIndexHit(rel string, p *packages.Package, ix *ast.IndexExpr) {
 	sel, ok := ix.X.(*ast.SelectorExpr)
 	if !ok {
@@ -500,8 +420,6 @@ func (e *engine) fieldIndexHit(rel string, p *packages.Package, ix *ast.IndexExp
 	}
 }
 
-// fieldWantHit checks one composite-literal key/value pair; conditions
-// share fieldValueHit with assignments.
 func (e *engine) fieldWantHit(rel string, p *packages.Package, kv *ast.KeyValueExpr, w fieldWant) {
 	if w.fm.Conditioned() {
 		e.fieldValueHit(rel, p, kv.Value, w)
@@ -512,11 +430,6 @@ func (e *engine) fieldWantHit(rel string, p *packages.Package, kv *ast.KeyValueE
 		Why: "field " + w.fm.Field.String()})
 }
 
-// fieldValueHit checks one expression written to a want's field: a
-// composite-literal value or an assignment's right-hand side. A map
-// literal or constant may sit one level away, in the single initialiser
-// of the variable the value names — in this file, another file, or
-// another package. A key hit lands on the key, in the file holding it.
 func (e *engine) fieldValueHit(rel string, p *packages.Package, value ast.Expr, w fieldWant) {
 	up := unparenExpr(value)
 	switch {
@@ -574,11 +487,6 @@ func (e *engine) fieldValueHit(rel string, p *packages.Package, value ast.Expr, 
 	}
 }
 
-// followVarExpr resolves expr — a variable or constant, bare or
-// package-qualified — to its single initialiser, one level, the way the
-// strings matcher follows a decl, with the context of the package that
-// declares it. Reassigned variables are not followed: their value at
-// the use cannot be known.
 func (e *engine) followVarExpr(info *types.Info, expr ast.Expr) (ast.Expr, *pkgCtx, bool) {
 	var id *ast.Ident
 	switch x := expr.(type) {
@@ -609,7 +517,7 @@ func (e *engine) followVarExpr(info *types.Info, expr ast.Expr) (ast.Expr, *pkgC
 		}
 	case *ast.AssignStmt:
 		if len(pv.Lhs) != len(pv.Rhs) {
-			return nil, nil, false // a, b := f(): no per-name initialiser
+			return nil, nil, false
 		}
 		for i, lhs := range pv.Lhs {
 			if lid, ok := lhs.(*ast.Ident); ok && lid == ref.id {
@@ -620,8 +528,6 @@ func (e *engine) followVarExpr(info *types.Info, expr ast.Expr) (ast.Expr, *pkgC
 	return nil, nil, false
 }
 
-// varReassigned reports whether any use of obj assigns to it after the
-// initialiser, bare (attrs = ...) or through its package (kitx.Attrs = ...).
 func (e *engine) varReassigned(obj types.Object) bool {
 	for _, u := range e.objUses[obj] {
 		var target ast.Expr = u.id
@@ -641,8 +547,6 @@ func (e *engine) varReassigned(obj types.Object) bool {
 	return false
 }
 
-// importsFile reports import specs whose path equals a listed entry, or
-// sits under one ending in "/...".
 func (e *engine) importsFile(rel string, f *ast.File, p *packages.Package) {
 	if len(e.importExact) == 0 && len(e.importSub) == 0 {
 		return
@@ -674,8 +578,6 @@ func (e *engine) importsFile(rel string, f *ast.File, p *packages.Package) {
 	})
 }
 
-// isSinkField reports whether an object is one of the registry's marker
-// sink fields.
 func (e *engine) isSinkField(obj types.Object) bool {
 	for _, sym := range e.objectSymbols(obj) {
 		for _, fs := range e.sinks.Fields {
@@ -687,7 +589,6 @@ func (e *engine) isSinkField(obj types.Object) bool {
 	return false
 }
 
-// constStringOf reads an expression's constant string value.
 func constStringOf(info *types.Info, expr ast.Expr) (string, bool) {
 	tv, ok := info.Types[expr]
 	if !ok || tv.Value == nil || tv.Value.Kind() != constant.String {
@@ -696,7 +597,6 @@ func constStringOf(info *types.Info, expr ast.Expr) (string, bool) {
 	return constant.StringVal(tv.Value), true
 }
 
-// unparenExpr strips parentheses.
 func unparenExpr(e ast.Expr) ast.Expr {
 	for {
 		if pe, ok := e.(*ast.ParenExpr); ok {

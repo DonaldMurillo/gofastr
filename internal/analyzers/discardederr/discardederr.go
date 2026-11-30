@@ -1,44 +1,8 @@
-// Package discardederr catches a multi-value assignment that drops an
-// error on the floor while keeping the values around it: `ch, cancel, _
-// := m.subscribeImpl(id)`.
-//
-// The bug class: the discarded error is usually the only signal that
-// the call REFUSED, and the zero values handed back in its place are
-// usable enough to march on with — a nil channel that never delivers,
-// a no-op cancel, an empty list that reads as "nothing found". Probe
-// TestSubscribeCapRefusalObservable found it in core-ui/island
-// manager.go Subscribe (fixed in e936f791): a stream-cap refusal was
-// discarded, the documented `for upd := range ch` consume pattern then
-// hung forever on a channel that would never deliver and never close.
-//
-// Silent postures, deliberately:
-//   - `_ = f()` and `_, _ = f()`: discarding everything is a
-//     statement, and an idiomatic one;
-//   - database/sql result accessors (Result.RowsAffected,
-//     Result.LastInsertId): reads after an already-checked Exec whose
-//     count is display-only;
-//   - a Win32 procedure call, (*syscall.LazyProc).Call / (*Proc).Call
-//     and the golang.org/x/sys/windows twins: the error is always
-//     non-nil (GetLastError), so dropping it hides no refusal; r1 is the
-//     result callers check;
-//   - assignments where no kept value is ever used: nothing marches
-//     on with the refusal hidden. A kept value is an identifier or a
-//     receiver/struct field (h.ch, h.cancel — read anywhere in the
-//     body), and a WRITE is not a use: ch = nil or a second
-//     ch, _ = m.fetch() overwrites rather than marches on;
-//
-// Narrowed 2026-09-02 after the whole-repo run measured 165 findings
-// for the broad shape: fire only when the discarded error is the LAST
-// result and the call is a method on a receiver — the subscribeImpl
-// posture, where the error is a refusal back-channel beside usable
-// results. Package-function drops (strconv.Atoi and friends) are not
-// this rule's to police. The arity gate (≥3 results) was dropped the
-// same day: the bug-class paragraph's own "empty list that reads as
-// 'nothing found'" is a two-result shape. Measured with the gate open
-// and the sql accessors excluded: 165 broad, 33 at last+method (25 of
-// them RowsAffected), 8 two-result method drops — all 8 genuine
-// swallowed refusals, fixed in their packages — and the tree now vets
-// clean at 0.
+// Package discardederr reports a multi-value assignment from a method
+// that drops its trailing error while the values kept beside it are
+// used: `ch, cancel, _ := m.subscribe(id)`. The dropped error is usually
+// the only sign the call refused, and the zero values march on. Handle
+// the error or surface it.
 package discardederr
 
 import (
@@ -85,7 +49,7 @@ func run(pass *analysis.Pass) (any, error) {
 func checkFunc(pass *analysis.Pass, body *ast.BlockStmt) {
 	ast.Inspect(body, func(n ast.Node) bool {
 		if _, isLit := n.(*ast.FuncLit); isLit {
-			return false // nested closures get their own checkFunc pass
+			return false
 		}
 		st, ok := n.(*ast.AssignStmt)
 		if !ok || len(st.Lhs) < 2 || len(st.Rhs) != 1 {
@@ -110,10 +74,6 @@ func checkFunc(pass *analysis.Pass, body *ast.BlockStmt) {
 		if blankAt == -1 {
 			return true
 		}
-		// Narrowed 2026-09-02 after the whole-repo run measured 165
-		// findings for the broad shape: fire only when the discarded
-		// error is the LAST result and the call is a method on a
-		// receiver.
 		if blankAt != len(st.Lhs)-1 {
 			return true
 		}
@@ -121,11 +81,6 @@ func checkFunc(pass *analysis.Pass, body *ast.BlockStmt) {
 		if !ok || isPkgName(pass, sel.X) {
 			return true
 		}
-		// The ≥3-result requirement was dropped 2026-09-02: the doc's
-		// own bug class names the two-result refusal ("an empty list
-		// that reads as 'nothing found'"), and the 25 RowsAffected
-		// drops that motivated the arity gate are a nameable stdlib
-		// accessor, excluded below instead of by arity.
 		if isSQLResultMethod(pass, call) || isWin32ProcCall(pass, call) {
 			return true
 		}
@@ -139,10 +94,6 @@ func checkFunc(pass *analysis.Pass, body *ast.BlockStmt) {
 	})
 }
 
-// keepsUsedValue reports whether at least one kept left side — an
-// identifier or a selector field (h.ch, h.cancel) — is used after the
-// assignment: the posture where code marches on with the refusal
-// hidden.
 func keepsUsedValue(pass *analysis.Pass, body *ast.BlockStmt, st *ast.AssignStmt) bool {
 	var kept []types.Object
 	var keptFields []*ast.SelectorExpr
@@ -162,10 +113,6 @@ func keepsUsedValue(pass *analysis.Pass, body *ast.BlockStmt, st *ast.AssignStmt
 	if len(kept) == 0 && len(keptFields) == 0 {
 		return false
 	}
-	// `_ = v` is a discard, not a use; a value explicitly silenced is
-	// not "marching on" with the refusal hidden. A WRITE is not a use
-	// either (ch = nil, a second ch, _ = m.fetch()): a value that is
-	// only ever overwritten never marches on.
 	discarded := map[token.Pos]bool{}
 	written := map[ast.Expr]bool{}
 	ast.Inspect(body, func(n ast.Node) bool {
@@ -326,7 +273,6 @@ func stableIndex(pass *analysis.Pass, left, right ast.Expr, body *ast.BlockStmt)
 	return stable
 }
 
-// isError reports whether t is or implements error.
 func isError(t types.Type) bool {
 	if t == nil {
 		return false
@@ -344,11 +290,6 @@ func calleeName(call *ast.CallExpr) string {
 	return "call"
 }
 
-// isSQLResultMethod reports whether the call is a database/sql result
-// accessor (Result.RowsAffected, Result.LastInsertId): reads after an
-// already-checked Exec whose count is display-only. The 2026-09-02
-// run measured 25 such drops — the noise the old arity gate shed by
-// discarding the whole two-result class.
 func isSQLResultMethod(pass *analysis.Pass, call *ast.CallExpr) bool {
 	sel, ok := call.Fun.(*ast.SelectorExpr)
 	if !ok {
@@ -374,15 +315,6 @@ func isSQLResultMethod(pass *analysis.Pass, call *ast.CallExpr) bool {
 	return obj != nil && obj.Pkg() != nil && obj.Pkg().Path() == "database/sql"
 }
 
-// isWin32ProcCall reports whether the call is Call on a Win32 procedure
-// handle: (*syscall.LazyProc).Call, (*syscall.Proc).Call, or their
-// golang.org/x/sys/windows twins. Their error is ALWAYS non-nil by
-// design: it is built from GetLastError, whatever the last failing call
-// on the thread left there, so it is no refusal signal. The API's own
-// result is r1 (an HRESULT, a handle, a BOOL), and that is what callers
-// check. The windows vet run measured 9 such drops in
-// battery/desktop/internal/win32/com_windows.go and
-// battery/desktop/windows/caps_windows.go.
 func isWin32ProcCall(pass *analysis.Pass, call *ast.CallExpr) bool {
 	sel, ok := call.Fun.(*ast.SelectorExpr)
 	if !ok || sel.Sel.Name != "Call" {
@@ -418,8 +350,6 @@ func isWin32ProcCall(pass *analysis.Pass, call *ast.CallExpr) bool {
 
 var errorIface = types.Universe.Lookup("error").Type().Underlying().(*types.Interface)
 
-// isPkgName reports whether e names an imported package (a qualified
-// function call rather than a method on a receiver).
 func isPkgName(pass *analysis.Pass, e ast.Expr) bool {
 	id, ok := e.(*ast.Ident)
 	if !ok {

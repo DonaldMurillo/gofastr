@@ -20,17 +20,8 @@ import (
 	"golang.org/x/mod/modfile"
 )
 
-// RunVerify is `gofastr verify`: one pipeline that answers "is this a
-// good GoFastr application", where `go build` and `go vet` only answer
-// "does it compile" and "is anything obviously wrong".
-//
-//	gofastr verify                     everything
-//	gofastr verify routing security    only those capabilities
-//	gofastr verify --json              machine-readable, for agents and CI
-//	gofastr verify --sarif out.sarif   for code scanning and IDEs
-//	gofastr verify --fix               apply the mechanical fixes
-//	gofastr verify --explain GOFASTR1002
-//	gofastr verify --list              the whole rule catalog
+// RunVerify runs `gofastr verify` on args and exits 0 when the tree is
+// clean, 1 on a finding at or above the fail-on severity and 2 on bad usage.
 func RunVerify(args []string) {
 	opts, err := parseVerifyArgs(args)
 	if err != nil {
@@ -56,10 +47,6 @@ func RunVerify(args []string) {
 		return
 	}
 
-	// A baseline is "the debt this whole tree accepts". Recording it from
-	// a narrowed run would silently erase every other rule's entries, and
-	// the next full verify/build fails on findings the team had already
-	// signed off, so the combination is refused, not reinterpreted.
 	if opts.baselineWrite && (len(opts.rules) > 0 || len(opts.capabilities) > 0 || len(opts.analyzers) > 0) {
 		failRun(opts.json, "--baseline-write records the whole tree's accepted debt; combined with --rule or a capability filter it would erase every other rule's entries. Run it without filters")
 		cli.OsExit(2)
@@ -83,14 +70,6 @@ func RunVerify(args []string) {
 		return
 	}
 
-	// `go vet` runs first and its failure is fatal. A contract report on
-	// code the compiler already rejects is noise at best and misleading at
-	// worst: half the analyzers cannot parse what they need.
-	//
-	// This runs in --json mode too. It used to be skipped there, which
-	// meant the consumer most likely to act on the output, an agent,
-	// was the only one that got a report on code that does not build,
-	// with nothing in the payload admitting it.
 	vet := &contracts.VetResult{}
 	switch {
 	case opts.noVet:
@@ -104,9 +83,6 @@ func RunVerify(args []string) {
 		vet.Passed = ok
 		vet.SuiteSkipped = suiteSkipped
 		if !ok {
-			// Mirror the text path: report the precondition failure and
-			// no diagnostics, rather than a wall of findings the broken
-			// build makes unreliable.
 			vet.Output = out
 			if opts.json {
 				emitVetFailureJSON(pass.Root, cfg, vet)
@@ -130,13 +106,6 @@ func RunVerify(args []string) {
 		cli.OsExit(2)
 		return
 	}
-	// Report.Only treats an unrecognised name as "match nothing", which
-	// is the safe default for a caller applying fixes. At the CLI it
-	// would turn a typo into a clean run, so reject it here. The
-	// narrowing itself happens LAST, with --changed's: narrowing here
-	// handed the baseline an Only() copy stripped of the suppression
-	// identities it needs, so `--rule` reopened the suppressed-slot hole
-	// and misreported other rules' baseline entries as over-accepting.
 	for _, name := range opts.rules {
 		if _, ok := contracts.LookupRule(name); !ok {
 			failRun(opts.json, "unknown rule %q: run `gofastr verify --list` to see the catalog", name)
@@ -145,11 +114,6 @@ func RunVerify(args []string) {
 		}
 	}
 
-	// success/info/warn all write to STDOUT, so anything they print in
-	// --json mode lands in front of the document and breaks every
-	// consumer. The vet stage was fixed for exactly this; these paths were
-	// not. Collect instead, print in text mode, and marshal in JSON mode
-	// so the information is moved rather than lost.
 	var notices []string
 	note := func(format string, args ...any) {
 		msg := fmt.Sprintf(format, args...)
@@ -167,11 +131,6 @@ func RunVerify(args []string) {
 	}
 	reportUnmounted(opts.root, reportProvenance(opts.root, note, noteWarn), note, noteWarn)
 
-	// The changed-file set is resolved before the fix stage rather than
-	// only before reporting. --changed --fix in a pre-commit hook used to
-	// rewrite the whole tree and then report only the changed files, so
-	// an unrelated file was edited without appearing in the output the
-	// user was reading.
 	var changedFiles map[string]bool
 	if opts.changed {
 		files, changedErr := contracts.ChangedFiles(opts.root, opts.changedRef)
@@ -189,26 +148,14 @@ func RunVerify(args []string) {
 
 	var fixed []contracts.FixedDiagnostic
 	if opts.fix {
-		// Say up front when nothing CAN be fixed. Without this the user
-		// asks to fix a rule, gets the finding back unchanged, and cannot
-		// tell whether the tool failed or the rule simply has no
-		// mechanical fix, which is what `contracts_fix` over MCP has
-		// always said outright.
 		noteUnfixableRules(opts.rules, noteWarn, note)
 
-		// The fix pass is scoped by --rule and --changed; the REPORT
-		// stays whole until the baseline has been applied to it.
 		fixScope := report
 		if len(opts.rules) > 0 {
 			fixScope = fixScope.Only(opts.rules...)
 		}
 		applied, applyErr := fixScope.OnlyFiles(changedFiles).Apply()
 		if applyErr != nil {
-			// Apply writes file by file and stops at the first refusal:
-			// the files before it are already rewritten, and an error
-			// alone would report a clean failure over a half-changed
-			// tree. In the message rather than a notice, so the JSON
-			// mode's exit-2 path carries it too.
 			if len(applied) > 0 {
 				failRun(opts.json, "%v: %s", applyErr, partialWriteNote(applied))
 			} else {
@@ -218,10 +165,6 @@ func RunVerify(args []string) {
 			return
 		}
 		if len(applied) > 0 {
-			// Re-run rather than subtracting the fixed findings from the
-			// old report: an edit can resolve a finding the fixer never
-			// looked at, and printing a stale list right after changing
-			// files on disk is how a tool loses trust.
 			for _, d := range applied {
 				fixed = append(fixed, contracts.FixedDiagnostic{Rule: d.RuleID, File: d.File, Line: d.Line})
 				if !opts.json {
@@ -241,28 +184,17 @@ func RunVerify(args []string) {
 				return
 			}
 		} else if len(fixScope.Diagnostics) > 0 {
-			// Distinguish "nothing is fixable" from "nothing in scope is
-			// fixable". With --changed the fix is narrowed to the changed
-			// files, so fixable findings can exist and still not be
-			// touched; saying none carry a fix would be false.
 			switch {
 			case changedFiles != nil && len(fixScope.Fixable()) > 0:
 				n := len(fixScope.Fixable())
 				note("nothing to fix in the changed files: %d fixable finding%s elsewhere; run without --changed to apply them.",
 					n, map[bool]string{true: " sits", false: "s sit"}[n == 1])
 			default:
-				// "In scope", not "in this report": the fix pass runs
-				// before the baseline is applied (paying down accepted
-				// debt is allowed), so findings it looked at may not be
-				// visible in the report printed below.
 				note("nothing to fix: nothing in scope carries a mechanical fix, baselined debt included; `gofastr verify --explain <rule>` writes out the fix to apply by hand.")
 			}
 		}
 	}
 
-	// The baseline is applied AFTER any --fix pass, so a fix that resolves
-	// baselined debt shows up as an over-accepting entry rather than
-	// silently keeping its allowance.
 	baselineFile := opts.baselinePath
 	if baselineFile == "" {
 		baselineFile = filepath.Join(opts.root, contracts.BaselineFileName)
@@ -274,8 +206,6 @@ func RunVerify(args []string) {
 			cli.OsExit(2)
 			return
 		}
-		// The success half of this path must keep stdout parseable too:
-		// the failure half already ships through failRun.
 		if opts.json {
 			if err := cli.EmitJSON(map[string]any{
 				"baselineWritten": baselineFile,
@@ -291,8 +221,6 @@ func RunVerify(args []string) {
 		}
 		return
 	}
-	// An explicit --baseline must exist; the conventional file is optional,
-	// so a project without one is not nagged.
 	applied, baselineErr := contractsrun.ReadAndApplyBaseline(report, baselineFile)
 	if baselineErr != nil {
 		failRun(opts.json, "%v", baselineErr)
@@ -305,13 +233,6 @@ func RunVerify(args []string) {
 		return
 	}
 
-	// Narrowing happens last, so a finding is only hidden by --changed or
-	// --rule after the baseline has had its say; applied to a narrowed
-	// copy, the baseline lost the suppression identities that keep a
-	// suppressed finding's slot occupied, and counted every other rule's
-	// entries as over-accepting. The analysis itself always ran
-	// whole-tree: a duplicate route introduced by editing one file is
-	// still found, because the other half of the pair was analysed too.
 	if changedFiles != nil {
 		report.RestrictTo(changedFiles)
 	}
@@ -319,16 +240,10 @@ func RunVerify(args []string) {
 		report = report.Only(opts.rules...)
 	}
 
-	// The vet stage is part of the run's meaning, not a side effect of it:
-	// a reader has to be able to tell a clean report from one whose
-	// precondition was never checked.
 	report.Vet = vet
 	report.Notices = notices
 	report.Fixed = fixed
 
-	// SARIF is a FILE destination, not a stdout format; it is written
-	// whenever asked for, whatever stdout carries. Inside the format
-	// switch, `--json --sarif out.sarif` silently dropped the file.
 	if opts.sarifPath != "" {
 		data, marshalErr := contracts.FormatSARIF(report, cli.Version)
 		if marshalErr != nil {
@@ -355,8 +270,6 @@ func RunVerify(args []string) {
 		}
 		emitVerifyJSON(data)
 	case opts.sarifPath != "":
-		// The success line above plus, on failure, the verdict: a
-		// failing run must not end on a green line alone.
 		if !report.Passed() {
 			cli.Fail("%d error(s), %d warning(s): details in %s",
 				report.Counts.Errors, report.Counts.Warnings, opts.sarifPath)
@@ -373,9 +286,6 @@ func RunVerify(args []string) {
 	cli.OsExit(report.ExitCode())
 }
 
-// printVerifyOutcome is the closing line: what happened, and what to run
-// next. A report that ends in a list of problems and nothing else leaves
-// the reader to work out the next move.
 func printVerifyOutcome(report *contracts.Report, fixed bool) {
 	if report.Passed() {
 		fmt.Println()
@@ -392,24 +302,6 @@ func printVerifyOutcome(report *contracts.Report, fixed bool) {
 	}
 }
 
-// runGoVet reports whether `go vet` passed, along with its output. In
-// text mode the output streams straight through so it appears as vet
-// printed it; in JSON mode it is captured instead, because anything on
-// stdout would corrupt the document.
-//
-// Plain `go vet` runs first, then the analyzer suite as a second vet
-// pass: -vettool replaces vet's default passes (printf, copylocks, …)
-// rather than adding to them, so CI runs both, and so does this.
-//
-// The framework's own module gets ./cmd/vettool built and used for the
-// suite pass, in the same lane `make analyze` and CI drive; a vettool
-// that does not build fails the stage rather than skipping the suite.
-//
-// Any other tree (an app) gets the same suite through this binary: vet
-// starts gofastr itself as the vettool (selfVettool), so an app's code
-// meets the checks the framework's own code does. A finding that is the
-// shape on purpose carries //gofastr:allow(<analyzer>) with a reason,
-// the same marker the contracts use.
 func runGoVet(root string, capture bool) (out, suiteSkipped string, ok bool) {
 	var buf strings.Builder
 	transcript := func() string {
@@ -427,8 +319,6 @@ func runGoVet(root string, capture bool) (out, suiteSkipped string, ok bool) {
 		}
 		return cmd.Run() == nil
 	}
-	// A tree that fails plain vet usually fails to type-check, and the
-	// suite would print the same errors a second time.
 	if !run(nil, nil) {
 		return transcript(), "", false
 	}
@@ -466,13 +356,8 @@ func runGoVet(root string, capture bool) (out, suiteSkipped string, ok bool) {
 	return transcript(), suiteSkipped, ok
 }
 
-// cliGoVersion is the toolchain this binary was built with; tests
-// stand in an older one to reach the skip.
 var cliGoVersion = runtime.Version
 
-// isFrameworkTree reports whether root is the GoFastr module itself,
-// the one tree whose ./cmd/vettool is the analyzer suite. An app's
-// directory of that name is the app's own business.
 func isFrameworkTree(root string) bool {
 	body, err := os.ReadFile(filepath.Join(root, "go.mod"))
 	if err != nil {
@@ -481,8 +366,6 @@ func isFrameworkTree(root string) bool {
 	return modfile.ModulePath(body) == project.GofastrModule
 }
 
-// moduleGoVersion is the version of the go command that builds root
-// (GOTOOLCHAIN included), or "" when it cannot be read.
 func moduleGoVersion(root string) string {
 	cmd := exec.Command("go", "env", "GOVERSION")
 	cmd.Dir = root
@@ -493,10 +376,6 @@ func moduleGoVersion(root string) string {
 	return strings.TrimSpace(string(out))
 }
 
-// suiteSkipReason says why the analyzers compiled into this binary cannot
-// check a module whose toolchain is newer than the one the binary was
-// built with: their type checker reads that toolchain's export data and
-// language version, and refuses both. A patch release apart is fine.
 func suiteSkipReason(moduleGo, builtWith string) string {
 	if !goversion.IsValid(moduleGo) || !goversion.IsValid(builtWith) {
 		return ""
@@ -507,9 +386,6 @@ func suiteSkipReason(moduleGo, builtWith string) string {
 	return fmt.Sprintf("gofastr verify: skipped the GoFastr analyzers: this module builds with %s and gofastr was built with %s; install a gofastr built with %s or later to run them", moduleGo, builtWith, goversion.Lang(moduleGo))
 }
 
-// buildRepoVettool builds ./cmd/vettool from root into a private temp
-// dir. Empty bin (with the dir still returned for cleanup) when the
-// tree has no vettool or the build fails.
 func buildRepoVettool(root string) (bin, dir string, err error) {
 	if _, err := os.Stat(filepath.Join(root, "cmd", "vettool")); err != nil {
 		return "", "", err
@@ -527,9 +403,6 @@ func buildRepoVettool(root string) (bin, dir string, err error) {
 	return bin, dir, nil
 }
 
-// emitVetFailureJSON writes the document for a run that stopped at the
-// vet stage: passed=false, no diagnostics, and the vet output attached so
-// the reader does not have to re-run anything to see what broke.
 func emitVetFailureJSON(root string, cfg *contracts.Config, vet *contracts.VetResult) {
 	report := &contracts.Report{Root: root, ConfigPath: cfg.Path, FailOn: cfg.FailOn, Vet: vet}
 	data, err := contracts.FormatJSON(report)
@@ -602,10 +475,6 @@ func listRules(asJSON bool, capabilities []contracts.Capability) {
 	fmt.Printf("\n%s\n", cli.Dim("gofastr verify --explain <id>   full description, why it matters, and the fix"))
 }
 
-// ------------------------------------------------------------------
-// Argument parsing
-// ------------------------------------------------------------------
-
 type verifyOptions struct {
 	root          string
 	configPath    string
@@ -634,11 +503,6 @@ func parseVerifyArgs(args []string) (verifyOptions, error) {
 	sawRoot := false
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
-		// Accept both `--flag value` and `--flag=value`; the docs use the
-		// space form and people type both. In the space form a next token
-		// that looks like a flag is a missing value, not the value:
-		// `--sarif --json` once wrote a SARIF file named `--json`. A value
-		// that really starts with "-" goes in the `=` form.
 		for _, valued := range []string{"--config", "--explain", "--sarif", "--analyzer", "--rule", "--root", "--baseline"} {
 			if arg != valued {
 				continue
@@ -701,9 +565,6 @@ func parseVerifyArgs(args []string) (verifyOptions, error) {
 		case strings.HasPrefix(arg, "-"):
 			return opts, fmt.Errorf("unknown flag %s: run `gofastr verify --help`", arg)
 		default:
-			// A bare word is a capability filter. A path is only accepted
-			// as the root when it is not also a capability name, which is
-			// why `--root` exists for the ambiguous cases.
 			capability, capErr := contracts.ParseCapability(arg)
 			if capErr == nil {
 				opts.capabilities = append(opts.capabilities, capability)
@@ -797,7 +658,6 @@ func emitVerifyJSON(data []byte) {
 	}
 }
 
-// partialWriteNote names the files an aborted fix pass already rewrote.
 func partialWriteNote(applied []contracts.Diagnostic) string {
 	files := map[string]bool{}
 	for _, d := range applied {
@@ -809,9 +669,6 @@ func partialWriteNote(applied []contracts.Diagnostic) string {
 		strings.Join(contracts.SortedFiles(files), ", "))
 }
 
-// noteUnfixableRules warns for each --rule the user asked to fix that has
-// no autofix. It is advisory rather than fatal: naming three rules where
-// two are fixable should still fix those two.
 func noteUnfixableRules(names []string, noteWarn, note func(string, ...any)) {
 	for _, name := range names {
 		rule, ok := contracts.LookupRule(name)

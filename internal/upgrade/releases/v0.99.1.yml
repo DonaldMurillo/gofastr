@@ -1,6 +1,14 @@
 version: v0.99.1
 title: SQL builder and config bounds validation, JSON cursor refusal, nullable SDK results and export checks
 notes:
+  - change: "BREAKING - static.Builder.BasePath and App.ExportStatic reject invalid URL bases"
+    breaking: true
+    guidance: "Use a clean absolute URL path such as /docs/v1, or use an empty string or / for a root deploy. Remove the scheme, host, query, fragment, and any empty or dot segments, and percent-encode spaces and punctuation that has special meaning."
+    nodetect: "the static export base can come from arguments, configuration, or the environment"
+  - change: "App.ExportStatic rejects files that collide with exact redirect stub directories after case folding or Unicode normalization"
+    breaking: true
+    guidance: "Move the copied or generated file, or change the redirect source so none of its directory paths match the file after case folding and Unicode normalization."
+    nodetect: "Redirect routes and output file paths are assembled at export time."
   - change: "BREAKING - freeze.AppSpecYAML rejects map keys with control or invisible characters or invalid UTF-8"
     breaking: true
     guidance: "Rename the key named in the error in your Kiln world, then run freeze again."
@@ -79,3 +87,11 @@ notes:
     breaking: true
     guidance: "Use the final rooted redirect target without . or .. segments, for example /reports instead of /drafts/../reports."
     nodetect: "redirect targets may be assembled at runtime"
+  - change: "BREAKING - app.Redirect and app.RedirectPattern panic at registration when handler.IsSafeRelativePath refuses the target (such as /%2F%2Fevil.com, /a%5Cb, or malformed percent-escapes)"
+    breaking: true
+    guidance: "Pass a single-slash same-app path whose percent-decoded form has no leading //, backslash, or control bytes; those targets previously registered and then silently never redirected."
+    nodetect: "redirect targets can be built at runtime before being passed to Redirect or RedirectPattern"
+  - change: "BREAKING - Kiln add_route rejects a numeric respond_json status that is not an integer from 200 to 999 after JSON decoding, and rejects other non-null literals"
+    breaking: true
+    guidance: "Omit the status to use 200, or supply an integer from 200 to 999 or a string expression. A JSON number rounded to an integer during decoding counts as that integer. Saved routes still load and their statuses are checked per request."
+    nodetect: "literal status values live in Kiln tool arguments"

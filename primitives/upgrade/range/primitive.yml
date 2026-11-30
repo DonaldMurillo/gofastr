@@ -1,0 +1,23 @@
+primitive: upgrade.range
+summary: ReleasesInRange - which releases' notes a project crosses moving from its current version to a target.
+code:
+  - internal/upgrade/range.go
+  - internal/upgrade/range_test.go
+invariants:
+  - id: current-exclusive-target-inclusive
+    rule: ReleasesInRange returns the releases above current up to and including target, every release up to target when current is empty, and none when the two are equal.
+    enforced_by:
+      - test: internal/upgrade.TestReleasesInRange
+  - id: prerelease-target-crosses-its-release
+    rule: A prerelease target includes the notes of the release it precedes, and moving from a prerelease to its release or a later prerelease of it still includes them.
+    enforced_by:
+      - test: internal/upgrade.TestReleasesInRangePrereleaseTarget
+decisions:
+  - id: prerelease-carries-its-release
+    date: 2026-11-29
+    status: accepted
+    decision: The target side compares a release against its lowest prerelease (v0.96.0-0), so an rc target crosses that release's notes.
+    rejected:
+      - option: Compare the target against the release itself.
+        why: An rc of v0.96.0 already carries v0.96.0's changes, so a project moving to it would be told nothing about them.
+    upholds: [prerelease-target-crosses-its-release]

@@ -10,5 +10,5 @@ import (
 
 func TestHookedRead(t *testing.T) {
 	analysistest.Run(t, analysistest.TestData(), hookedread.Analyzer,
-		"github.com/DonaldMurillo/gofastr/framework/entityui", "seeds")
+		"github.com/DonaldMurillo/gofastr/framework/entityui", "github.com/DonaldMurillo/gofastr/battery/admin", "seeds")
 }

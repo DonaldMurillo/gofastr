@@ -1,0 +1,46 @@
+primitive: dsnredact
+summary: The one rule for whether a database DSN carries a credential and the one redactor that strips it, so the rest can be logged or committed, in internal/dsnredact.
+code:
+  - internal/dsnredact/
+on_change:
+  - Code that logs, prints or writes a DSN calls Redact or HasSecret here, never a copy of its own; the copies cmd/gofastr, kiln/freeze and the test harnesses once kept drifted apart.
+invariants:
+  - id: no-secret-round-trips
+    rule: A DSN HasSecret finds no credential in, a SQLite file DSN or a passwordless URL, comes back from Redact unchanged.
+    enforced_by:
+      - test: internal/dsnredact.TestRedact
+      - test: internal/dsnredact.TestRedactMalformedURLPasswordDelimiters
+  - id: url-passwords-removed
+    rule: Redact removes a URL's userinfo password and its password and sslpassword query parameters, and drops a query string it cannot read.
+    enforced_by:
+      - test: internal/dsnredact.TestRedactAllPasswordLocations
+      - test: internal/dsnredact.TestRedactNetworkPathUserinfo
+  - id: ambiguous-userinfo-keeps-only-the-scheme
+    rule: A URL with an @ after a raw authority delimiter keeps only its scheme, whether or not url.Parse accepts it.
+    enforced_by:
+      - test: internal/dsnredact.TestRedactParseSuccessAmbiguousUserinfo
+      - test: internal/dsnredact.TestRedactMalformedURLAmbiguousAtSigns
+  - id: unparsable-url-fails-closed
+    rule: A URL url.Parse rejects is cut textually at the last @, with its query and fragment dropped, and counts as secret-bearing whenever it holds a userinfo section or a query.
+    enforced_by:
+      - test: internal/dsnredact.TestRedactMalformedURLPasswordDelimiters
+      - test: internal/dsnredact.TestRedactMalformedURLQueryWithoutUserinfo
+  - id: keyword-password-dropped-whole
+    rule: A libpq password or sslpassword assignment is dropped whole, with whitespace around the = and a quoted or backslash-escaped value, and a quote inside an unquoted value does not end it.
+    enforced_by:
+      - test: internal/dsnredact.TestSpacedPasswordsAreSecret
+      - test: internal/dsnredact.TestQuotedOptionsAreNotPasswords
+      - test: internal/dsnredact.TestQuoteInsideAnUnquotedPassword
+  - id: redact-is-idempotent
+    rule: Redacting a redacted DSN changes nothing.
+    enforced_by:
+      - test: internal/dsnredact.TestRedactIdempotent
+decisions:
+  - id: quote-aware-fields
+    date: 2026-11-29
+    status: accepted
+    decision: Keyword/value DSNs are split by a reader of whole libpq assignments, quotes and escapes included.
+    rejected:
+      - option: strings.Fields.
+        why: password='a b' splits in two and the password's tail is kept as a field of its own.
+    upholds: [keyword-password-dropped-whole]

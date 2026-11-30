@@ -14,7 +14,7 @@ func TestProvenanceSkipsBuildOutput(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"dist", "bin", "build", "tmp"} {
+	for _, name := range []string{"dist", "bin", "build", "tmp", "vendor", "node_modules", "_scratch", ".cache"} {
 		if err := os.Mkdir(filepath.Join(root, name), 0o700); err != nil {
 			t.Fatal(err)
 		}

@@ -10,11 +10,7 @@ import (
 )
 
 // Analyzers is every repo analyzer the vettool registers, by the name a
-// marker uses: //gofastr:allow(<name>) <why>. internal/analyzers/suite's
-// TestAllowNamesMatchRegistration fails when this list and the
-// registration drift; framework/contracts consults Known so its
-// unknown-suppression meta-rule accepts these names and its stale-
-// suppression check leaves them to the analyzers.
+// marker uses: //gofastr:allow(<name>) <why>.
 var Analyzers = []string{
 	"asciifold",
 	"bareduration",
@@ -75,41 +71,31 @@ var Analyzers = []string{
 	"worldreadable",
 	"wrapwriter",
 
-	// 2026-11 bug-bash rules (response)
 	"recoverwrite",
 	"statusrange",
 	"doublewrite",
 	"listheader",
-	// 2026-11 bug-bash rules (request-misc)
 	"authpresence",
 	"fanoutreq",
 	"multipartparse",
 	"ratelimitkey",
 	"rsakeysize",
 
-	// 2026-11 bug-bash rules (read hooks)
 	"hookedread",
 
-	// 2026-11-25 round-12 rules
 	"combinedparse",
 	"guardbypass",
 	"nilmapwrite",
 }
 
-// Lints is every source lint outside the vettool that shares the
-// marker spelling: a rule that reads files, not types, and drops its
-// own finding at a marked site. layerprefix (core-ui/check) hunts kit
-// vocabulary in kernel and headless sources; its markers sit at the
-// refusal filters and the lightbox wiring. runtimeprose (core-ui/check)
-// holds runtime prose to say(); its markers sit in runtime scripts, which
-// gofastr verify reads for GOFASTR1802/1803 and their directives.
+// Lints is every source lint outside the vettool that honours the same
+// marker spelling.
 var Lints = []string{
 	"layerprefix",
 	"runtimeprose",
 }
 
-// Known reports whether name is a registered repo analyzer or a source
-// lint that honours the marker.
+// Known reports whether name is in Analyzers or Lints.
 func Known(name string) bool {
 	return slices.Contains(Analyzers, name) || slices.Contains(Lints, name)
 }
@@ -123,8 +109,7 @@ func SplitRuleList(list string) []string {
 
 var marker = regexp.MustCompile(`^(?://|/\*)\s*gofastr:allow(-file)?\(([^)]*)\)([^\n]*)`)
 
-// Marker is a parsed directive. The caller validates its rules and reason
-// and decides which lines the directive covers.
+// Marker is a parsed directive; the caller validates it and picks its lines.
 type Marker struct {
 	File   bool
 	Rules  []string

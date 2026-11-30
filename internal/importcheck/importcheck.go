@@ -4,13 +4,13 @@ package importcheck
 
 import (
 	"errors"
+	"fmt"
 	"os/exec"
 	"strings"
 	"testing"
 )
 
-// Ban is one package the package under test must not link, as its
-// primitive declares it.
+// Ban is one package the package under test must not link.
 type Ban struct {
 	Deny      string
 	Primitive string
@@ -19,9 +19,7 @@ type Ban struct {
 }
 
 // Run fails t for every banned package in the dependency closure of the
-// package whose test called it. The closure is the one go list builds
-// for the host OS and the default build tags: an import in a file behind
-// another GOOS or a build tag is not seen.
+// package whose test called it.
 func Run(t *testing.T, bans ...Ban) {
 	t.Helper()
 	out, err := exec.Command("go", "list", "-deps", ".").Output()
@@ -32,16 +30,30 @@ func Run(t *testing.T, bans ...Ban) {
 		}
 		t.Fatalf("go list -deps: %v", err)
 	}
-	deps := map[string]bool{}
-	for line := range strings.SplitSeq(string(out), "\n") {
-		deps[strings.TrimSpace(line)] = true
-	}
-	if len(deps) < 2 {
-		t.Fatalf("go list -deps named no dependency: the check would pass on anything\n%s", out)
+	deps, err := dependencies(out)
+	if err != nil {
+		t.Fatal(err)
 	}
 	for _, ban := range bans {
 		if deps[ban.Deny] {
-			t.Errorf("this package links %s, which primitive %s forbids.\nWhy: %s\nInstead: %s", ban.Deny, ban.Primitive, ban.Why, ban.Instead)
+			t.Error(ban.message())
 		}
 	}
+}
+
+func dependencies(out []byte) (map[string]bool, error) {
+	deps := map[string]bool{}
+	for line := range strings.SplitSeq(string(out), "\n") {
+		if line = strings.TrimSpace(line); line != "" {
+			deps[line] = true
+		}
+	}
+	if len(deps) == 0 {
+		return nil, fmt.Errorf("go list -deps named no dependency: the check would pass on anything\n%s", out)
+	}
+	return deps, nil
+}
+
+func (ban Ban) message() string {
+	return fmt.Sprintf("this package links %s, which primitive %s forbids.\nWhy: %s\nInstead: %s", ban.Deny, ban.Primitive, ban.Why, ban.Instead)
 }

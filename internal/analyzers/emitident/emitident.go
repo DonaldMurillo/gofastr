@@ -1,126 +1,9 @@
-// Package emitident catches names formatted into emitted code without an
-// identifier gate.
-//
-// Bug class: a generator or template renders a caller-supplied name into
-// a slot where the emitted text is CODE — a func/type/variable
-// declaration, a SQL DDL identifier, a CSS string slot, a URL path
-// segment, a JS/TS declaration or object key. Unless the value was
-// validated as an identifier or quoted for that grammar, a name carrying
-// quotes, operators, or keywords changes what the emitted code DOES.
-// Found by the 2026-09-01 adversarial probes:
-// TestHookHandlerMustDeriveIdentifier (app spec hook handlers accepted
-// `x"); PWN() //` straight into `func %s(...)`), TestCLIFieldPayloadBecomesStatements
-// (CLI flag names flowed through toCamelCase into `fld%s :=` declarations
-// — toCamelCase changes case, it does not validate), TestSDKSpecRefusesHostileDeclarations
-// (entity tables landed raw in `"/%s"` path literals of the generated
-// client), TestAlterTableQuotesHostileIdentifiers (kiln interpolated
-// table/column names into `ALTER TABLE %s ADD COLUMN %s`), TestFontFaceCSSRejectsDeclarationBreakers
-// (font families into `font-family: '%s'`), TestWidgetBehaviorURLMatchesRuntimeGate
-// (widget ids into behavior URLs). Fixes: 29219c04, f06f4412, e936f791.
-// The 2026-09-04 red-probe round added the JS/TS side:
-// TestSDKJSIdentSlotRefusesTables (cmd/gofastr/internal/appgen/generate_sdkjs.go wrote
-// entity-table-derived camelCase names into `export const %sFields =`
-// and `readonly %s:` of the generated client.d.ts with only toCamelCase
-// — a transform, not a gate — in front; the .js got the quoted
-// this[%q] spelling, the fix posture, and only the .d.ts was left raw).
-//
-// A slot's argument is gated when it is, resolves to, or is built only
-// from: a call whose name says identifier/quote/slug/sanitize/safe/escape
-// (query.QuoteIdent, SlugifyWidgetID, quotedSlotSanitized, url.PathEscape,
-// sqlType...), a strconv result, a quote-character ReplaceAll, a strings transform (TrimSpace,
-// ToLower, ReplaceAll, Join, Map) whose every text argument is itself
-// gated, a constant, a local that an
-// isXIdent/token.IsIdentifier check in the same function guards —
-// guarding means the emit site is inside the check's success arm or
-// after a failure arm that diverges (return/panic/os.Exit, or a
-// continue confined to emits inside the same loop body); a
-// warn-and-continue check gates nothing — or a derivation rooted at
-// a struct field the SAME PACKAGE identifier-checks somewhere
-// (validate-side gates count: the check may live in the validator
-// while the emitter only renders), or at a field whose own name states
-// the value's TREATMENT (quotedTable, sanitizedSlot). A struct field
-// whose name is a noun for what the value IS (HandlerType, FieldType,
-// Ident, SafeWord) is NOT a gate: the schema's word for a value says
-// nothing about how it was treated.
-// toCamelCase and kin are deliberately NOT gates: they transform, they
-// do not validate — that is precisely the miss the CLI probe drove,
-// and why the fix wrapped the derivation in token.IsIdentifier rather
-// than trusting the casing.
-//
-// The 2026-09-06 classname probe added the CSS identifier family:
-// GenerateUtilityCSS/GenerateCSS emit ".%s { %s }" where the class
-// name IS the selector, so "text-lg{position:fixed;...}x" became a
-// live full-viewport rule (TestClassNameRedSelectorBreakout). The
-// slots: an unquoted class selector (".%s {", ".%s{") — the dot must
-// follow a non-identifier boundary, so dotted-path prose
-// ("app.theme.dark.%s must be a scalar") stays quiet — and a
-// custom-property name ("--%s: ...;") — closed by a ';'-terminated
-// declaration, so CLI-flag prose ("--%s: rename one") stays quiet. A
-// var() REFERENCE ("var(--%s-%s)") is a value slot, not a declaration;
-// a quoted selector verb (".%q {") contains its payload as an invalid
-// selector rather than live CSS; and a class name whose "--" follows
-// identifier bytes (".tp-probe--%s {") is not the custom-property
-// spelling. The fix posture is an isCSSIdent-class gate before the
-// interpolation (the same identifier-check credit as every Go slot).
-// The 2026-09-07 stub round added the type/var RUN form: a declared
-// name that continues past the verb ("type %sRepo struct {",
-// "var %sCount =") is the same declaration slot the bare
-// "type %s struct" already was.
-// The 2026-11-03 round added the const keyword (`const %s =`,
-// evidence '=' only — no slice or := constant exists) and the
-// positional verb `%[n]s`, whose explicit index picks its own
-// argument instead of the sequential count.
-// The rule is deliberately silent on:
-//   - format slots that are not identifier positions: plain %s/%q in
-//     string, argument, or message slots, `List%s(` spellings where the
-//     verb only completes an identifier the call already spells, and the
-//     bare `%s(` callee shape generally — on this repo it matched only
-//     human-readable renderings (diagnostics, TUI bullets, doc text
-//     listing "tool(args)"), never emitted code, so the declaration
-//     spellings (func/type/var/%s :=) carry the Go side alone.
-//   - strconv results, constants, and %v/%d-style verbs; a strings
-//     transform of gated text (strings.ToUpper of a constant or of an
-//     identifier-checked local), and a strings.Map whose mapper is
-//     named for its treatment (sanitizeRune). Bug bash 2026-10-27 I10
-//     took the blanket strings credit away: resolveArg returned gated
-//     for every strings result, so Sprintf("var %s = 1",
-//     strings.TrimSpace(name)) stayed quiet and the eifix
-//     stringsResult fixture pinned the hole. A transform passes its
-//     input through; only a check or a quote gates it. A ReplaceAll /
-//     Replace of a quote character or backslash is that quote (the
-//     PowerShell quote doubling in evals process_test.go): an escaper.
-//   - concatenation into SQL (`"SELECT ..." + x`): GOFASTR1401 owns that
-//     shape; this rule only sees the Sprintf family, so the two cannot
-//     double-report.
-//   - format-INITIAL func/type/var keywords without code evidence:
-//     lowercase messages start with the same nouns ("type %s is not a
-//     struct", "func %s(ctx) was replaced"). A format-initial keyword
-//     is code only with positive evidence after the verb: for func, a
-//     parenthesis immediately after the identifier run plus a '{' or
-//     newline later in the format; for type, one of struct/interface/
-//     map/func/chan/'='/'['/'*' next; for var, '='/':=' or one of
-//     those keywords. After a real code boundary (newline, tab, brace,
-//     paren, semicolon, colon, equals) the keyword alone is evidence.
-//   - SQL statement shapes outside the anchored phrase list (alter/add/
-//     create/drop table, create unique index/index, drop index, create
-//     view/trigger, insert (or replace) into, delete from, pragma
-//     table_info), with the verb allowed to complete an identifier the
-//     phrase began (`create index idx_%s`): a shape not in the list is
-//     silent until its phrase is added.
-//   - verbs after '?' or '#' inside a '/'-leading quoted string: route
-//     slots cover the PATH portion only. A query parameter is a
-//     different grammar with a different escaper (url.QueryEscape),
-//     not an identifier slot.
-//   - JS/TS spellings without their code evidence, deliberately: every
-//     declaration keyword (export const/const/let/function/class/
-//     interface/type, readonly) demands '=' / ':' / '('+brace / '{' or
-//     an extends clause after the name — "let %s go", "type %s is not
-//     a struct", and "interface %s for plugins" are prose. A bare
-//     object key must be the FIRST token of its line AND the emitted
-//     line must end in ';' or ',' — `  %s: %d items` is a two-column
-//     listing, not a member — and must not be quoted: %q and the
-//     this[%q] bracket spelling ARE the fix posture for JS grammars,
-//     where a quoted key cannot leave its object literal.
+// Package emitident reports a name formatted into an identifier slot of
+// emitted code (a Go declaration, SQL DDL, a CSS string, selector or
+// custom property, a route path, a JS or TS declaration or object key)
+// with no identifier gate in front of it: a name carrying quotes or
+// operators changes what the emitted code does. Validate the name as an
+// identifier, or quote it for the target grammar.
 package emitident
 
 import (
@@ -141,30 +24,12 @@ var Analyzer = &analysis.Analyzer{
 	Run:  run,
 }
 
-// gateNameRe matches call names that produce identifier-safe output or
-// check it. "camel" is pointedly absent: toCamelCase was the exact
-// non-gate the probes sailed through.
 var gateNameRe = regexp.MustCompile(`(?i)ident|quote|slug|sanit|safe|escape|type`)
 
-// checkNameRe matches the subset that treats a value as an identifier —
-// checking it (isGoIdentifier, token.IsIdentifier, validateScaffoldName)
-// or quoting it (query.QuoteIdent, query.SafeIdent). Used for the
-// function-local guard tracking and the package field memo.
 var checkNameRe = regexp.MustCompile(`(?i)ident|quote|safe|validat`)
 
-// treatedFieldRe matches field names that state the VALUE'S TREATMENT
-// (quoted, sanitized, escaped): the store constructed the value through
-// a quoting/validation helper and named the field for what was done to
-// it — the battery stores' quotedTable shape. This is deliberately
-// narrower than gateNameRe: noun families like HandlerType/FieldType/
-// Ident describe what a value IS, not how it was treated, and gate
-// nothing.
 var treatedFieldRe = regexp.MustCompile(`(?i)quoted|sanit|escap`)
 
-// isCheckCall reports whether a call is treated as an identifier gate:
-// named for checking/quoting identifiers, and not one of the stdlib
-// display-quoting families (strconv.Quote and friends quote for humans;
-// they are not gates).
 func isCheckCall(pass *analysis.Pass, fun ast.Expr) bool {
 	if !checkNameRe.MatchString(astx.CalleeName(fun)) {
 		return false
@@ -175,8 +40,6 @@ func isCheckCall(pass *analysis.Pass, fun ast.Expr) bool {
 
 const maxDepth = 6
 
-// fmtCalls maps the Sprintf family to the position of their format
-// literal among the call's arguments.
 var fmtCalls = map[string]int{
 	"fmt.Sprintf": 0,
 	"fmt.Fprintf": 1,
@@ -195,11 +58,6 @@ func run(pass *analysis.Pass) (any, error) {
 		}
 	}
 
-	// Package field memo: struct fields that some ident/quote/safe-named
-	// call in this package checks or quotes. The gate may live in the
-	// validator while the emitter only renders (validateAppSpec vs
-	// renderAppSpecStubs), so the memo is package-scoped on the field
-	// name. It only ever silences, never fires.
 	memo := map[string]bool{}
 	for _, f := range pass.Files {
 		bound := bodyBindings(pass, f)
@@ -217,12 +75,6 @@ func run(pass *analysis.Pass) (any, error) {
 		})
 	}
 
-	// Param gate: a local helper's parameter whose EVERY call-site
-	// argument is gated is itself gated — the emitter renders a param the
-	// callers already validated or quoted (qtable/qcol conventions).
-	// Computed to a fixpoint, because gating flows through call chains
-	// (qtable → up → createMigrationsTable → ensureTrackingColumns).
-	// It only ever silences.
 	paramGate := map[*types.Var]bool{}
 	type siteCall struct {
 		fn    *types.Func
@@ -262,8 +114,6 @@ func run(pass *analysis.Pass) (any, error) {
 				}
 				g, fields := resolveArg(pass, c.args[i], c.bound, helperDecls, nil, memo, paramGate, 0)
 				if g || allInMemo(fields, memo) {
-					// Tentatively gated; confirm no other call site
-					// passes an ungated value for this param.
 					allGated := true
 					for _, other := range calls {
 						if other.fn != c.fn || len(other.args) <= i {
@@ -293,20 +143,13 @@ func run(pass *analysis.Pass) (any, error) {
 	return nil, nil
 }
 
-// checkFile reports ungated names formatted into identifier slots. The
-// function-local guard is computed per emit site: a check-named call
-// gates its arguments only where it dominates the emit — the emit
-// inside the check's success arm, or after a failure arm that diverges
-// (return/panic/os.Exit, or a continue guarding emits inside the same
-// loop body only). A check that only warns and falls
-// through gates nothing: the hostile name still reaches the format.
 func checkFile(pass *analysis.Pass, f *ast.File, helperDecls map[*types.Func]*ast.FuncDecl, memo map[string]bool, paramGate map[*types.Var]bool) {
 	bound := bodyBindings(pass, f)
 
 	type guard struct {
 		obj        types.Object
 		st         *ast.IfStmt
-		bodyIsFail bool // check negated (or in the if's INIT): the Body is the failure arm
+		bodyIsFail bool
 	}
 	var processBody func(body *ast.BlockStmt)
 	processBody = func(body *ast.BlockStmt) {
@@ -316,7 +159,7 @@ func checkFile(pass *analysis.Pass, f *ast.File, helperDecls map[*types.Func]*as
 		ast.Inspect(body, func(n ast.Node) bool {
 			switch e := n.(type) {
 			case *ast.FuncLit:
-				processBody(e.Body) // a closure may run later: separate scope
+				processBody(e.Body)
 				return false
 			case *ast.IfStmt:
 				ifs = append(ifs, e)
@@ -346,9 +189,6 @@ func checkFile(pass *analysis.Pass, f *ast.File, helperDecls map[*types.Func]*as
 				})
 			}
 			if st.Init != nil {
-				// A check in the if's INIT:
-				// `if _, err := query.SafeIdent(table); err != nil`
-				// — the Body tests the check's failure.
 				ast.Inspect(st.Init, func(c ast.Node) bool {
 					if call, ok := c.(*ast.CallExpr); ok && isCheckCall(pass, call.Fun) {
 						addGuards(call, st, true)
@@ -361,7 +201,6 @@ func checkFile(pass *analysis.Pass, f *ast.File, helperDecls map[*types.Func]*as
 			guarded := map[types.Object]bool{}
 			for _, g := range guards {
 				if g.bodyIsFail {
-					// The else arm of a negated check is its success arm.
 					if g.st.Else != nil && emit.Pos() >= g.st.Else.Pos() && emit.Pos() <= g.st.Else.End() {
 						guarded[g.obj] = true
 						continue
@@ -370,12 +209,6 @@ func checkFile(pass *analysis.Pass, f *ast.File, helperDecls map[*types.Func]*as
 						if bodyDiverges(pass, g.st.Body) {
 							guarded[g.obj] = true
 						} else if bodyContinues(g.st.Body) && sameLoopBody(loops, g.st, emit) {
-							// A continue only skips the current
-							// iteration: it guards emits inside the
-							// same loop body, never an emit after the
-							// loop — the value that hit the continue
-							// is exactly the unchecked one a post-loop
-							// emit can format.
 							guarded[g.obj] = true
 						}
 					}
@@ -395,9 +228,6 @@ func checkFile(pass *analysis.Pass, f *ast.File, helperDecls map[*types.Func]*as
 	}
 }
 
-// collectCondChecks finds check-named calls in an if condition, tracking
-// how many negations wrap each (the parity decides which arm is the
-// check's success arm).
 func collectCondChecks(pass *analysis.Pass, x ast.Expr, neg int, add func(call *ast.CallExpr, neg int)) {
 	switch e := x.(type) {
 	case *ast.ParenExpr:
@@ -417,11 +247,6 @@ func collectCondChecks(pass *analysis.Pass, x ast.Expr, neg int, add func(call *
 	}
 }
 
-// bodyDiverges reports whether the block's control flow unconditionally
-// leaves the FUNCTION: a top-level return, panic, or os.Exit. Statements
-// nested in inner conditionals do not count — their other paths fall
-// through. A continue does not count either: it only skips to the next
-// iteration (see bodyContinues).
 func bodyDiverges(pass *analysis.Pass, body *ast.BlockStmt) bool {
 	for _, st := range body.List {
 		switch s := st.(type) {
@@ -441,7 +266,6 @@ func bodyDiverges(pass *analysis.Pass, body *ast.BlockStmt) bool {
 	return false
 }
 
-// bodyContinues reports whether the block's top level is a continue.
 func bodyContinues(body *ast.BlockStmt) bool {
 	for _, st := range body.List {
 		if s, ok := st.(*ast.BranchStmt); ok && s.Tok == token.CONTINUE {
@@ -451,9 +275,6 @@ func bodyContinues(body *ast.BlockStmt) bool {
 	return false
 }
 
-// sameLoopBody reports whether st and emit sit inside the same loop's
-// BODY: the innermost loop enclosing st, with emit lexically inside
-// that loop's body. A continue divergence guards only there.
 func sameLoopBody(loops []ast.Node, st *ast.IfStmt, emit *ast.CallExpr) bool {
 	var innermost ast.Node
 	for _, lp := range loops {
@@ -476,8 +297,6 @@ func sameLoopBody(loops []ast.Node, st *ast.IfStmt, emit *ast.CallExpr) bool {
 	return body != nil && emit.Pos() >= body.Pos() && emit.End() <= body.End()
 }
 
-// checkEmit scans one Sprintf-family call's format for identifier slots
-// and reports the first ungated one.
 func checkEmit(pass *analysis.Pass, call *ast.CallExpr, bound map[types.Object]ast.Expr, helperDecls map[*types.Func]*ast.FuncDecl, guarded map[types.Object]bool, memo map[string]bool, paramGate map[*types.Var]bool) {
 	formatIndex, ok := fmtCalls[astx.QualifiedCallee(pass, call.Fun)]
 	if !ok || formatIndex >= len(call.Args) {
@@ -493,7 +312,7 @@ func checkEmit(pass *analysis.Pass, call *ast.CallExpr, bound map[types.Object]a
 			break
 		}
 		if s.quoted {
-			continue // %q is the quoting mechanism in this slot's grammar
+			continue
 		}
 		gated, fields := resolveArg(pass, call.Args[argIndex], bound, helperDecls, guarded, memo, paramGate, 0)
 		if gated || allInMemo(fields, memo) {
@@ -502,20 +321,10 @@ func checkEmit(pass *analysis.Pass, call *ast.CallExpr, bound map[types.Object]a
 		pass.Reportf(call.Pos(),
 			"fmt format substitutes an ungated value into identifier slot %q of emitted code: a name carrying quotes, operators, or keywords changes what the emitted code does; validate it (isGoIdentifier/token.IsIdentifier) or quote it for that grammar",
 			s.text)
-		break // one report per call
+		break
 	}
 }
 
-// ---- format scanning ----------------------------------------------------
-
-// slot is one scanned verb occurrence: argIndex is its 0-based position
-// among the call's arguments AFTER the format string (an explicit
-// %[n] index picks its own; otherwise verbs consume arguments in
-// order), and the slot text is for the diagnostic. quoted marks a %q
-// verb in a grammar where quoting IS the gate (SQL DDL and CSS string
-// slots take double/single-quoted identifiers; Go declaration slots do
-// not — a quoted string in identifier position is still not an
-// identifier).
 type slot struct {
 	argIndex int
 	text     string
@@ -524,8 +333,6 @@ type slot struct {
 
 const identChars = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_"
 
-// scanSlots returns every %s/%q verb of the format that sits in an
-// identifier slot of the emitted code.
 func scanSlots(format string, argCount int) []slot {
 	var out []slot
 	for d := range astx.FormatDirectives(format, argCount) {
@@ -540,24 +347,15 @@ func scanSlots(format string, argCount int) []slot {
 	return out
 }
 
-// identSlotText reports whether the verb at byte offset i sits in an
-// identifier slot of the emitted code, returning slot text for the
-// diagnostic. quoted says the verb is %q; in the grammars where a
-// quoted identifier is the sanctioned spelling (SQL DDL, CSS string
-// slots, route literals) a quoted verb is the gate itself and the slot
-// reports not-scanned.
 func identSlotText(format string, i int, quoted bool) (string, bool) {
 	lower := strings.ToLower(format)
 	after := i + astx.FormatVerbLen(format, i)
 
-	// b is the start of the emitted identifier token containing the verb.
 	b := i
 	for b > 0 && strings.IndexByte(identChars, format[b-1]) >= 0 {
 		b--
 	}
 
-	// Suffix declaration: the emitted identifier containing the verb is
-	// followed by ":=" — `fld%s :=`, `flt%sLike :=`.
 	j := after
 	for j < len(format) && strings.IndexByte(identChars, format[j]) >= 0 {
 		j++
@@ -569,9 +367,6 @@ func identSlotText(format string, i int, quoted bool) (string, bool) {
 		return format[b:min(j+2, len(format))], true
 	}
 
-	// Keyword declaration: func/type/var/const before the identifier
-	// containing the verb — `func %s(`, `type %s struct`, `var %s =`,
-	// `const %s =`.
 	pb := b
 	for pb > 0 && (format[pb-1] == ' ' || format[pb-1] == '\t') {
 		pb--
@@ -580,30 +375,17 @@ func identSlotText(format string, i int, quoted bool) (string, bool) {
 		kwStart := pb - len(kw)
 		if kwStart >= 0 && strings.HasSuffix(lower[:pb], kw) && (kwStart == 0 || !isIdentByte(lower[kwStart-1])) {
 			if kwStart == 0 {
-				// A format-INITIAL keyword is not evidence by itself:
-				// lowercase messages start with the same nouns
-				// ("type %s is not a struct"). Demand positive code
-				// evidence after the verb (declFollows).
 				if declFollows(format, after, kw) {
 					return kw + " " + format[b:after], true
 				}
 				continue
 			}
-			// After a code boundary (newline, tab, brace, paren,
-			// semicolon, colon, equals) the keyword alone is evidence:
-			// "component type %s from another package" is prose, but
-			// nothing but code follows a boundary.
 			if strings.IndexByte("\n\t{;(:=", lower[kwStart-1]) >= 0 {
 				return kw + " " + format[b:after], true
 			}
 		}
 	}
 
-	// SQL identifier slots. %q here IS the quoting mechanism
-	// (SQLite/Postgres double-quoted identifiers). This is an anchored
-	// phrase list, declared as such: a statement shape outside it is
-	// silent until its phrase is added. The verb may complete an
-	// identifier the phrase began (`create index idx_%s`).
 	if !quoted {
 		for _, phrase := range []string{
 			"alter table ", "add column if not exists ", "add column ",
@@ -620,12 +402,6 @@ func identSlotText(format string, i int, quoted bool) (string, bool) {
 		}
 	}
 
-	// CSS string slots: any verb inside a single-quoted run opened as a
-	// CSS string — after a property name and colon (`content: '%s'`,
-	// `font-family: '%s'`) or inside a function call (`url('...')`).
-	// @font-face is only where these slots first appeared. The property
-	// prefix is what keeps an apostrophe in prose ("the app's fonts")
-	// from opening a run; an odd quote count alone would let one.
 	if !quoted && strings.Count(lower[:i], "'")%2 == 1 {
 		q := strings.LastIndexByte(lower[:i], '\'')
 		if q > 0 && cssStringOpen(lower[:q]) {
@@ -633,20 +409,6 @@ func identSlotText(format string, i int, quoted bool) (string, bool) {
 		}
 	}
 
-	// CSS identifier slots: the verb starts the identifier of an
-	// unquoted class selector (`.%s {`, `.%s{`) or a custom-property
-	// name (`--%s: ...;`). A selector is unquoted by grammar: a class
-	// name carrying braces, semicolons, or url( becomes live CSS (the
-	// 2026-09-06 classname probe: "text-lg{position:fixed;...}x" out
-	// of GenerateUtilityCSS). Evidence keeps prose out: the selector
-	// dot must follow a non-identifier boundary (the ".%s" in
-	// "app.theme.dark.%s must be a scalar" is a dotted PATH in a
-	// message, not a selector) and the run must close into a rule
-	// body; a custom property must close into a ';'-terminated
-	// declaration ("--%s: rename one" is CLI prose). A quoted verb
-	// (%q) contains the payload — an invalid selector, not live CSS —
-	// and stays quiet, unlike the string-value slots above where
-	// quoting is the sanctioned spelling.
 	if !quoted {
 		if b > 0 && format[b-1] == '.' && (b == 1 || strings.IndexByte(" \t\n{\"'(:,", format[b-2]) >= 0) {
 			j := after
@@ -678,28 +440,17 @@ func identSlotText(format string, i int, quoted bool) (string, bool) {
 		}
 	}
 
-	// The widget behavior URL shape, then route path literals generally:
-	// a verb that starts a path segment anywhere inside a double-quoted
-	// string beginning with "/" — `"/%s"` and `"/api/v1/%s"` alike; a
-	// deeper segment rewrites the route the same way the first does.
 	if !quoted && strings.Contains(lower, "/__gofastr/widget/") {
 		return "/__gofastr/widget/%s", true
 	}
 	if !quoted && b == i {
 		if q := strings.LastIndexByte(format[:i], '"'); q >= 0 && format[q+1] == '/' {
-			// The PATH portion only: a verb after '?' or '#' sits in
-			// the query string or fragment, a different grammar with
-			// a different escaper.
 			if frag := format[q:i]; !strings.ContainsAny(frag, "?#") {
 				return frag + "%s", true
 			}
 		}
 	}
 
-	// JS/TS declaration spellings: export const/const/let declarations,
-	// function/class/interface/type declarations, readonly properties,
-	// and unquoted object keys at line start. %q never lands here: a
-	// quoted key or this["name"] spelling IS the fix posture.
 	if !quoted {
 		if text, ok := jsIdentSlotText(format, i); ok {
 			return text, true
@@ -708,30 +459,19 @@ func identSlotText(format string, i int, quoted bool) (string, bool) {
 	return "", false
 }
 
-// jsModifiers are the words that may precede a JS/TS declaration keyword
-// at the start of a line. readonly is pointedly NOT here: it is its own
-// slot spelling (readonly %s:), not a modifier of another keyword.
 var jsModifiers = map[string]bool{
 	"export": true, "declare": true, "default": true, "async": true,
 	"abstract": true, "public": true, "private": true, "protected": true,
 	"static": true,
 }
 
-// jsIdentSlotText reports whether the unquoted verb at offset i sits in
-// a JS/TS identifier slot of the emitted code. The grammars are
-// line-oriented: a declaration or object key must start its line, so
-// prose mid-sentence never matches, and every spelling demands positive
-// code evidence after the name (=, :, (, or {) — the same defense the
-// Go side's declFollows mounts against lowercase messages.
 func jsIdentSlotText(format string, i int) (string, bool) {
 	lower := strings.ToLower(format)
-	// w is the first non-blank byte of the verb's line.
 	w := strings.LastIndexByte(format[:i], '\n') + 1
 	for w < i && (format[w] == ' ' || format[w] == '\t') {
 		w++
 	}
 
-	// Declaration keywords, each optionally preceded by modifiers.
 	mw := w
 	var mods []string
 	for {
@@ -750,8 +490,6 @@ func jsIdentSlotText(format string, i int) (string, bool) {
 		}
 	}
 	if kw := jsKeywordAt(lower, mw); kw != "" {
-		// b is the start of the identifier run containing the verb
-		// (computed by the caller too; re-derived here for locality).
 		b := i
 		for b > 0 && isIdentByte(format[b-1]) {
 			b--
@@ -771,16 +509,8 @@ func jsIdentSlotText(format string, i int) (string, bool) {
 				}
 			}
 		}
-		// A declaration spelling that does not carry its keyword's
-		// evidence is prose ("let %s go", "type %s is not a struct");
-		// fall through to the bare-key check, which has its own.
 	}
 
-	// Bare object key: the verb sits inside the line's FIRST token, a
-	// run of identifier bytes and verbs closed by an optional '?' then
-	// ':', with a member terminator (';' or ',') at the end of the
-	// emitted line — that terminator is what separates `  %s: %q;` from
-	// a two-column listing like `  %s: %d items`.
 	k, sawVerb := w, false
 	for k < len(format) {
 		if k == i {
@@ -822,7 +552,6 @@ func jsIdentSlotText(format string, i int) (string, bool) {
 	return "", false
 }
 
-// jsKeywordAt reports which JS/TS declaration keyword starts at w.
 func jsKeywordAt(lower string, w int) string {
 	for _, kw := range []string{"function", "interface", "readonly", "const", "class", "let", "type"} {
 		if strings.HasPrefix(lower[w:], kw) {
@@ -834,11 +563,6 @@ func jsKeywordAt(lower string, w int) string {
 	return ""
 }
 
-// jsDeclEvidence reports whether the text at r (right after the declared
-// name) is the positive code evidence the keyword requires: '=' or ':'
-// for const/let/readonly, a parameter list plus a brace or newline for
-// function, and a '{' (directly or after one extends clause) for
-// class/interface; type takes '=' after an optional generic clause.
 func jsDeclEvidence(format string, r int, kw string) bool {
 	s := r
 	for s < len(format) && (format[s] == ' ' || format[s] == '\t') {
@@ -859,7 +583,6 @@ func jsDeclEvidence(format string, r int, kw string) bool {
 		if format[s] == '{' {
 			return true
 		}
-		// One extends clause: `extends Base` (dots allowed), then '{'.
 		if strings.HasPrefix(format[s:], "extends") && (s+7 >= len(format) || !isIdentByte(format[s+7])) {
 			s += 7
 			for s < len(format) && (format[s] == ' ' || format[s] == '\t') {
@@ -875,8 +598,6 @@ func jsDeclEvidence(format string, r int, kw string) bool {
 		}
 		return false
 	case "type":
-		// Optional generic clause `<T extends X = D>`: scan to the
-		// matching '>' allowing only identifier-ish bytes inside.
 		if format[s] == '<' {
 			d := s + 1
 			for d < len(format) && format[d] != '>' && (isIdentByte(format[d]) || strings.IndexByte(", \t", format[d]) >= 0) {
@@ -910,13 +631,6 @@ func onlyBlank(s string) bool {
 	return true
 }
 
-// declFollows reports whether the text after a format-initial
-// func/type/var keyword's identifier slot is positive evidence of a
-// declaration rather than prose: for func, a parenthesis immediately
-// after the identifier run plus a brace or newline later in the format
-// ("func %s(ctx context.Context) error {", not "func %s(ctx) was
-// replaced"); for type/var, the next word being struct/interface/map/
-// func/chan (or '*'/'[') or an assignment operator.
 func declFollows(format string, after int, kw string) bool {
 	rest := format[after:]
 	spaces := 0
@@ -926,8 +640,6 @@ func declFollows(format string, after int, kw string) bool {
 	rest = rest[spaces:]
 	switch kw {
 	case "func":
-		// The parenthesis follows the identifier RUN, not the verb:
-		// "func %sHandler(ctx context.Context) error {".
 		for len(rest) > 0 && isIdentByte(rest[0]) {
 			rest = rest[1:]
 		}
@@ -943,10 +655,8 @@ func declFollows(format string, after int, kw string) bool {
 			return false
 		}
 		if typeKw(rest) {
-			return true // "type %s struct": the keyword IS the evidence
+			return true
 		}
-		// Else the evidence follows the identifier RUN — "type %sRepo
-		// struct {" — the same run-skip the func case does; the run is
 		for len(rest) > 0 && isIdentByte(rest[0]) {
 			rest = rest[1:]
 		}
@@ -957,8 +667,6 @@ func declFollows(format string, after int, kw string) bool {
 			return true
 		}
 		if kw == "const" {
-			// `const %s = …` / `const %s Version = …`: no slice,
-			// pointer, or := spelling exists for a constant.
 			return strings.HasPrefix(rest, "=")
 		}
 		return strings.HasPrefix(rest, "=") || strings.HasPrefix(rest, "[") ||
@@ -967,7 +675,6 @@ func declFollows(format string, after int, kw string) bool {
 	return false
 }
 
-// paren (`url('`).
 func cssStringOpen(before string) bool {
 	j := len(before)
 	for j > 0 && (before[j-1] == ' ' || before[j-1] == '\t') {
@@ -993,11 +700,6 @@ func isPropByte(c byte) bool {
 	return c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-'
 }
 
-// slotAfterPhrase reports whether the verb at offset i is the identifier
-// slot directly following the given (lowercased) phrase: whitespace,
-// then optionally an identifier prefix the verb completes
-// (`create index idx_%s`). Prose words between phrase and verb (a word
-// followed by more space) disqualify the slot.
 func slotAfterPhrase(lower string, i int, phrase string) bool {
 	start := 0
 	for {
@@ -1017,8 +719,6 @@ func slotAfterPhrase(lower string, i int, phrase string) bool {
 	}
 }
 
-// gapOK reports whether the text between a phrase and its verb is only
-// whitespace followed by identifier bytes glued to the verb.
 func gapOK(s string) bool {
 	i := 0
 	for i < len(s) && (s[i] == ' ' || s[i] == '\t') {
@@ -1034,11 +734,6 @@ func gapOK(s string) bool {
 
 func isIdentByte(c byte) bool { return strings.IndexByte(identChars, c) >= 0 }
 
-// ---- argument resolution -------------------------------------------------
-
-// resolveArg decides whether an argument is gated for an identifier slot
-// and, when not, which struct fields its derivation is rooted at (the
-// package memo may still gate those).
 func resolveArg(pass *analysis.Pass, x ast.Expr, bound map[types.Object]ast.Expr, helperDecls map[*types.Func]*ast.FuncDecl, guarded map[types.Object]bool, memo map[string]bool, paramGate map[*types.Var]bool, depth int) (gated bool, fields map[string]bool) {
 	fields = map[string]bool{}
 	if depth > maxDepth {
@@ -1053,10 +748,10 @@ func resolveArg(pass *analysis.Pass, x ast.Expr, bound map[types.Object]ast.Expr
 	case *ast.ParenExpr:
 		return resolveArg(pass, e.X, bound, helperDecls, guarded, memo, paramGate, depth+1)
 	case *ast.BasicLit:
-		return true, fields // a literal cannot smuggle anything
+		return true, fields
 	case *ast.Ident:
 		if tv, ok := pass.TypesInfo.Types[e]; ok && tv.Value != nil {
-			return true, fields // constant
+			return true, fields
 		}
 		obj := pass.TypesInfo.ObjectOf(e)
 		if obj == nil {
@@ -1077,10 +772,10 @@ func resolveArg(pass *analysis.Pass, x ast.Expr, bound map[types.Object]ast.Expr
 		collect(sub)
 		fields[fieldKey(pass, e)] = true
 		if treatedFieldRe.MatchString(e.Sel.Name) {
-			return true, fields // quotedTable, sanitizedSlot: the name states the VALUE'S TREATMENT
+			return true, fields
 		}
 		if literalField(pass, e, bound, helperDecls, depth) {
-			return true, fields // a field fixed to a literal: no input to smuggle
+			return true, fields
 		}
 		return false, fields
 	case *ast.IndexExpr:
@@ -1094,23 +789,14 @@ func resolveArg(pass *analysis.Pass, x ast.Expr, bound map[types.Object]ast.Expr
 			return true, fields
 		}
 		if q == "fmt.Sprintf" && len(e.Args) > 0 {
-			// A constant format whose verbs are all numeric synthesizes a
-			// safe name ("pp%d"); no string input can reach it.
 			if f, ok := astx.StringConstant(pass, e.Args[0]); ok && numericOnlyVerbs(f) {
 				return true, fields
 			}
 		}
 		if strings.HasPrefix(q, "strconv.") {
-			return true, fields // numeric or Go-quoted text: no bare payload
+			return true, fields
 		}
 		if strings.HasPrefix(q, "strings.") {
-			// I10: a strings result is a TRANSFORM of its arguments
-			// (TrimSpace, ToLower, ReplaceAll, Join): gated only when
-			// every string-shaped argument is. A func-typed argument
-			// (strings.Map's mapper) gates the call when its name says
-			// it sanitizes; otherwise it is skipped, and the mapped
-			// string decides. A ReplaceAll of a quote character is an
-			// escaper, not a transform (quoteEscape).
 			if quoteEscape(pass, q, e) {
 				return true, fields
 			}
@@ -1135,17 +821,12 @@ func resolveArg(pass *analysis.Pass, x ast.Expr, bound map[types.Object]ast.Expr
 		}
 		if fn, ok := astx.CalleeFunc(pass, e.Fun); ok {
 			if decl, ok := helperDecls[fn]; ok && decl.Body != nil {
-				// A local helper: its arguments and the struct fields its
-				// body touches are the derivation roots, and its returns
-				// must themselves be gated.
 				for _, a := range e.Args {
 					_, sub := resolveArg(pass, a, bound, helperDecls, guarded, memo, paramGate, depth+1)
 					collect(sub)
 				}
 				ast.Inspect(decl.Body, func(n ast.Node) bool {
 					if sel, ok := n.(*ast.SelectorExpr); ok {
-						// Only struct-field selectors: a package qualifier
-						// (strings.ToUpper) is not a derivation root.
 						if !isPkgIdent(pass, sel.X) {
 							fields[fieldKey(pass, sel)] = true
 						}
@@ -1155,7 +836,6 @@ func resolveArg(pass *analysis.Pass, x ast.Expr, bound map[types.Object]ast.Expr
 				return helperReturnsGated(pass, decl, bound, helperDecls, guarded, memo, paramGate, depth), fields
 			}
 		}
-		// Any other call: keep walking its arguments for field roots.
 		for _, a := range e.Args {
 			_, sub := resolveArg(pass, a, bound, helperDecls, guarded, memo, paramGate, depth+1)
 			collect(sub)
@@ -1184,15 +864,13 @@ func resolveArg(pass *analysis.Pass, x ast.Expr, bound map[types.Object]ast.Expr
 			}
 		}
 		if allGated {
-			return true, fields // a composite of constants carries no caller input
+			return true, fields
 		}
 		return false, fields
 	}
 	return false, fields
 }
 
-// isFuncTyped reports whether e's type is a function (strings.Map's
-// mapper, strings.FieldsFunc's predicate).
 func isFuncTyped(pass *analysis.Pass, e ast.Expr) bool {
 	t := pass.TypesInfo.TypeOf(e)
 	if t == nil {
@@ -1202,12 +880,6 @@ func isFuncTyped(pass *analysis.Pass, e ast.Expr) bool {
 	return ok
 }
 
-// quoteEscape reports whether call is strings.ReplaceAll / Replace of a
-// single quote character or backslash: the escape that keeps a value
-// inside a quoted slot (PowerShell's '%s' doubles '). It is an escaper,
-// not a transform. The replaced character is not checked against the
-// slot's own delimiter, so escaping " for a '%s' slot is credited too:
-// a miss, never a false positive.
 func quoteEscape(pass *analysis.Pass, q string, call *ast.CallExpr) bool {
 	if (q != "strings.ReplaceAll" && q != "strings.Replace") || len(call.Args) < 2 {
 		return false
@@ -1216,9 +888,6 @@ func quoteEscape(pass *analysis.Pass, q string, call *ast.CallExpr) bool {
 	return ok && (old == "'" || old == `"` || old == "`" || old == `\`)
 }
 
-// isStringShaped reports whether e carries text a strings function can
-// pass through: a string, a []string, a rune or a byte slice. Counts,
-// indexes and the like (strings.Repeat's n) carry no name.
 func isStringShaped(pass *analysis.Pass, e ast.Expr) bool {
 	t := pass.TypesInfo.TypeOf(e)
 	if t == nil {
@@ -1235,8 +904,6 @@ func isStringShaped(pass *analysis.Pass, e ast.Expr) bool {
 	return false
 }
 
-// numericOnlyVerbs reports whether a constant format's verbs are all
-// numeric (%d and friends): no string argument can shape the output.
 func numericOnlyVerbs(format string) bool {
 	saw := false
 	for d := range astx.FormatDirectives(format, math.MaxInt) {
@@ -1256,13 +923,6 @@ func numericOnlyVerbs(format string) bool {
 	return saw
 }
 
-// helperReturnsGated reports whether every return expression of a local
-// helper is itself gated. The returns are resolved against the HELPER'S
-// own local bindings, not the caller's: a helper whose source local is
-// bound to a gated derivation is gated even though the caller has never
-// heard of that local. A strings transform there is gated only when its
-// own argument is: a helper returning strings.TrimSpace(x.Name) needs
-// x.Name validated (the field memo), not the trim.
 func helperReturnsGated(pass *analysis.Pass, decl *ast.FuncDecl, bound map[types.Object]ast.Expr, helperDecls map[*types.Func]*ast.FuncDecl, guarded map[types.Object]bool, memo map[string]bool, paramGate map[*types.Var]bool, depth int) bool {
 	hb := bodyBindings(pass, decl)
 	gated := true
@@ -1280,9 +940,6 @@ func helperReturnsGated(pass *analysis.Pass, decl *ast.FuncDecl, bound map[types
 	return gated
 }
 
-// literalField reports whether x.Sel resolves to a field whose value is
-// a basic literal: a range variable over a composite literal of constant
-// entries (checksum/dirty DDL fragments) carries no caller input.
 func literalField(pass *analysis.Pass, x *ast.SelectorExpr, bound map[types.Object]ast.Expr, helperDecls map[*types.Func]*ast.FuncDecl, depth int) bool {
 	if depth > maxDepth {
 		return false
@@ -1337,12 +994,6 @@ func allInMemo(fields map[string]bool, memo map[string]bool) bool {
 	return true
 }
 
-// fieldKey names a derivation root for the package memo as
-// TypeName.Field: a check on one struct's Table field says nothing
-// about a DIFFERENT struct's Table field (the sdkjsident probe slipped
-// through exactly that conflation: app spec's query.SafeIdent on
-// EntityDeclaration.Table silenced cliEntity.Table in the SDK emitter).
-// Unnamed struct types fall back to the bare field name.
 func fieldKey(pass *analysis.Pass, sel *ast.SelectorExpr) string {
 	t := pass.TypesInfo.TypeOf(sel.X)
 	if p, ok := t.(*types.Pointer); ok {
@@ -1354,14 +1005,11 @@ func fieldKey(pass *analysis.Pass, sel *ast.SelectorExpr) string {
 	return sel.Sel.Name
 }
 
-// fieldRoots collects the struct-field derivation roots (type-qualified
-// by fieldKey) for the package memo.
 func fieldRoots(pass *analysis.Pass, x ast.Expr, bound map[types.Object]ast.Expr, helperDecls map[*types.Func]*ast.FuncDecl) map[string]bool {
 	_, fields := resolveArg(pass, x, bound, helperDecls, nil, map[string]bool{}, nil, 0)
 	return fields
 }
 
-// bodyBindings also records the source of each range value.
 func bodyBindings(pass *analysis.Pass, root ast.Node) map[types.Object]ast.Expr {
 	bound := map[types.Object]ast.Expr{}
 	for n := range ast.Preorder(root) {
@@ -1377,9 +1025,6 @@ func bodyBindings(pass *analysis.Pass, root ast.Node) map[types.Object]ast.Expr 
 	return bound
 }
 
-// isPkgIdent reports whether x is an identifier that resolves to an
-// imported package (used where Uses on the selector's X yields nothing
-// for unevaluated positions).
 func isPkgIdent(pass *analysis.Pass, x ast.Expr) bool {
 	id, ok := x.(*ast.Ident)
 	if !ok {
