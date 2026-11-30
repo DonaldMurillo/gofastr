@@ -214,10 +214,7 @@ func (mc *MemoryCache) Get(_ context.Context, key string, dest any) error {
 // Set stores a value in the cache with the given TTL.
 func (mc *MemoryCache) Set(_ context.Context, key string, value any, ttl time.Duration) error {
 	k := mc.prefixedKey(key)
-	effectiveTTL := ttl
-	if effectiveTTL == 0 {
-		effectiveTTL = mc.cfg.defaultTTL
-	}
+	effectiveTTL := mc.cfg.ttlFor(ttl)
 
 	if effectiveTTL < 0 {
 		mc.mu.Lock()
