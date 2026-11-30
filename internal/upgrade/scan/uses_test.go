@@ -119,8 +119,25 @@ func main() {
 `
 	sym := upgrade.Symbol{Pkg: "example.com/kit/ui", Name: "NewStack"}
 	n := &upgrade.Note{Find: upgrade.Find{Uses: []upgrade.Symbol{sym}}}
-	res := mustRun(t, newWorkspace(t, defaultKit, map[string]string{"main.go": src}), n)
+	field := upgrade.Symbol{Pkg: "example.com/kit/ui", Name: "Stack", Member: "Items"}
+	nf := &upgrade.Note{Find: upgrade.Find{Uses: []upgrade.Symbol{field}}}
+	res := mustRun(t, newWorkspace(t, defaultKit, map[string]string{"main.go": src}), n, nf)
 	wantHits(t, res, n, hitAt(src, "NewStack", "main.go", sym.String()))
+	wantHits(t, res, nf,
+		hitAt(src, "Items = ", "main.go", field.String()),
+		hitAt(src, "Items, ", "main.go", field.String()))
+}
+
+func TestUsesGenericFieldOrigin(t *testing.T) {
+	kit := maps.Clone(defaultKit)
+	kit["gen/gen.go"] = "package gen\n\ntype Box[T any] struct{ Field T }\n"
+	src := "package main\n\nimport \"example.com/kit/gen\"\n\nfunc main() {\n\tb := gen.Box[int]{Field: 1}\n\t_ = b.Field\n}\n"
+	sym := upgrade.Symbol{Pkg: "example.com/kit/gen", Name: "Box", Member: "Field"}
+	n := &upgrade.Note{Find: upgrade.Find{Uses: []upgrade.Symbol{sym}}}
+	res := mustRun(t, newWorkspace(t, kit, map[string]string{"main.go": src}), n)
+	wantHits(t, res, n,
+		hitAt(src, "Field: 1", "main.go", sym.String()),
+		hitAt(src, "Field\n}", "main.go", sym.String()))
 }
 
 func TestUsesInTestFile(t *testing.T) {
@@ -377,6 +394,25 @@ func TestUsesInterfaceImplInConfigurationLoad(t *testing.T) {
 		file:             impl,
 	}), n)
 	wantHits(t, res, n, hitAt(impl, "Finish(ctx", file, sym.String()))
+}
+
+// q's test variant declares its own Job, which store's Finish does not take,
+// so the interface must be judged as the plain package declares it.
+func TestUsesInterfaceImplJudgedByPlainPackage(t *testing.T) {
+	iface := "package q\n\ntype Job struct{}\n\ntype Store interface{ Finish(j *Job) error }\n"
+	impl := "package store\n\nimport \"example.com/app/q\"\n\ntype S struct{}\n\nfunc (S) Finish(j *q.Job) error { return nil }\n"
+	wire := "package main\n\nimport (\n\t\"example.com/app/q\"\n\t\"example.com/app/store\"\n)\n\nvar _ q.Store = store.S{}\n\nfunc main() {}\n"
+	sym := upgrade.Symbol{Pkg: "example.com/app/q", Name: "Store", Member: "Finish"}
+	n := &upgrade.Note{Find: upgrade.Find{Uses: []upgrade.Symbol{sym}}}
+	res := mustRun(t, newWorkspace(t, defaultKit, map[string]string{
+		"main.go":        wire,
+		"q/q.go":         iface,
+		"q/q_test.go":    "package q\n\nimport \"testing\"\n\nfunc TestQ(t *testing.T) {}\n",
+		"store/store.go": impl,
+	}), n)
+	wantHits(t, res, n,
+		hitAt(iface, "Finish(j", "q/q.go", sym.String()),
+		hitAt(impl, "Finish(j", "store/store.go", sym.String()))
 }
 
 func TestUsesInterfaceImplAcrossLoads(t *testing.T) {
