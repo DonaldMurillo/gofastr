@@ -115,6 +115,26 @@ func TestExportWritesEscapedRedirectAtRequestPath(t *testing.T) {
 	}
 }
 
+func TestExportSkipsRedirectToDecodedUnsafeTarget(t *testing.T) {
+	a := coreapp.NewApp("UnsafeRedirect")
+	a.Register("/", &homeScreen{}, nil)
+	a.RedirectPattern("/out/{rest...}", "/{rest...}")
+	a.Redirect("/via-pattern", "/out/%2F%2Fevil.com")
+	a.Redirect("/exact", "/%2F%2Fevil.com")
+
+	out := t.TempDir()
+	if _, err := (&Builder{Host: uihost.New(a), OutDir: out}).Build(context.Background()); err != nil {
+		t.Fatalf("Build: %v", err)
+	}
+	if rules := readOut(t, out, "_redirects"); rules != "/via-pattern /out/%2F%2Fevil.com 308\n" {
+		t.Errorf("SECURITY: [static] _redirects = %q; a redirect whose target decodes to //evil.com must stop "+
+			"at the last safe hop, the same as the live server", rules)
+	}
+	if _, err := os.Stat(filepath.Join(out, "exact")); !os.IsNotExist(err) {
+		t.Errorf("SECURITY: [static] a stub was written for a redirect whose target decodes to //evil.com; stat: %v", err)
+	}
+}
+
 // TestExportNoRedirectsNoRulesFile: an app without redirects leaves no
 // _redirects, not even an earlier build's in a reused OutDir, whose
 // rules would keep redirecting on the host.

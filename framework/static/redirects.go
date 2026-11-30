@@ -34,7 +34,7 @@ func (b *Builder) exportRedirects() []exportRedirect {
 		}
 		target, ok := b.Host.App.ResolveRedirect(route.Path)
 		if !ok {
-			slog.Warn("static: skipped redirect whose chain does not end", "from", route.Path)
+			slog.Warn("static: skipped redirect whose chain loops or reaches an unsafe target", "from", route.Path)
 			continue
 		}
 		redirects = append(redirects, exportRedirect{from: route.Path, target: target})
