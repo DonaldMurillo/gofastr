@@ -2,14 +2,7 @@ primitive: stream.hub
 summary: Hub, the best-effort broadcast of WebSocket messages to a set of connections.
 code:
   - core/stream/hub.go
-twins:
-  - job: Register a connection with a close watcher that ends with the registration, and close every connection on Stop.
-    why: Work not yet done; StateChannel registers on its Run loop after the snapshot read and keeps a role per connection, Hub registers on the caller's goroutine.
-    sites:
-      - path: core/stream/hub.go
-        note: Register, Unregister and Run's stop branch.
-      - path: core/stream/state_channel.go
-        note: runSnapshot, Unregister and Run's stop branch.
+  - core/stream/connset.go
 invariants:
   - id: broadcast-never-waits-on-a-connection
     rule: Broadcast drops a message when the hub's queue is full, and Run drops it for a connection whose send buffer is full, so neither the caller nor the loop waits on a slow connection.
@@ -19,8 +12,28 @@ invariants:
     rule: Unregister stops the connection's close watcher.
     enforced_by:
       - test: core/stream.TestHubUnregisterStopsCloseWatcher
+      - test: core/stream.TestConnSetUnregisterEndsEachWatcher
+  - id: one-connection-set
+    rule: Hub and StateChannel register, unregister and stop-close their connections through one connSet, whose close watcher unregisters a closed connection and ends with the registration, and whose closeAll closes every connection and refuses later registrations.
+    enforced_by:
+      - test: core/stream.TestConnSetUnregisterEndsEachWatcher
+      - test: core/stream.TestHubAutoUnregisterOnClose
+      - test: core/stream.TestStateChannelUnregisterOnConnClose
+      - test: core/stream.TestHubStopClosesConnections
+      - test: core/stream.TestStateChannelStopClosesConns
+    applies:
+      - core/stream/state_channel.go
   - id: stop-closes-and-refuses
     rule: Stop closes every registered connection, and a Register after Stop adds nothing.
     enforced_by:
       - test: core/stream.TestHubStopClosesConnections
       - test: core/stream.TestHubRegisterAfterStop
+decisions:
+  - id: shared-connection-set
+    date: 2026-11-30
+    status: accepted
+    decision: Hub and StateChannel hold their connections in one generic connSet, Hub with no value and StateChannel with each connection's role; each one's own map, watcher map, watcher goroutine and stop-branch close loop are removed.
+    rejected:
+      - option: Keep two registrations because StateChannel registers on its Run loop after the snapshot read and keeps a role.
+        why: Where and when put is called stays each owner's choice, and the role is the set's value, so the registration itself had nothing to differ on.
+    upholds: [one-connection-set]

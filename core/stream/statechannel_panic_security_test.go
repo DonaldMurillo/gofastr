@@ -83,9 +83,7 @@ func TestStateChannelRedPanicNet(t *testing.T) {
 		src := &scRedSource{panicFilter: "boom"}
 		c := NewStateChannel[string, string, scRedEvent](src)
 		conn := newChannelConn(4)
-		c.mu.Lock()
-		c.conns[conn] = "admin"
-		c.mu.Unlock()
+		c.conns.put(conn, "admin", true)
 		t.Cleanup(func() { go conn.Close() })
 
 		scRedGuarded(t, "runEvent (source.FilterEvent)", func() {
@@ -123,9 +121,7 @@ func TestStateChannelRedPanicNet(t *testing.T) {
 		src := &scRedSource{panicFilter: "boom"}
 		c := NewStateChannel[string, string, scRedEvent](src)
 		conn := newChannelConn(4)
-		c.mu.Lock()
-		c.conns[conn] = "admin"
-		c.mu.Unlock()
+		c.conns.put(conn, "admin", true)
 		go c.Run()
 		t.Cleanup(c.Stop)
 
