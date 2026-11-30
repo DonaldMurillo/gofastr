@@ -1091,3 +1091,24 @@ func TestVerifyFixReportsFixablesOutsideTheChange(t *testing.T) {
 		t.Error("the untouched file's fixable finding was consumed")
 	}
 }
+
+// Once a root is given, a bare word that is not a capability is a typo,
+// not a second root to skip.
+func TestParseVerifyArgsRejectsAWordAfterTheRoot(t *testing.T) {
+	dir, other := t.TempDir(), t.TempDir()
+	for _, args := range [][]string{
+		{"--root", ".", "sercurity"},
+		{"--root=.", "sercurity"},
+		{dir, "sercurity"},
+		{"--root", dir, other},
+	} {
+		_, err := parseVerifyArgs(args)
+		if err == nil {
+			t.Errorf("parseVerifyArgs(%q) accepted the last word", args)
+			continue
+		}
+		if last := args[len(args)-1]; !strings.Contains(err.Error(), last) {
+			t.Errorf("parseVerifyArgs(%q): error does not name %q: %v", args, last, err)
+		}
+	}
+}
