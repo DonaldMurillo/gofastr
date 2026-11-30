@@ -78,12 +78,13 @@ invariants:
       - test: cmd/gofastr/internal/verifycmd.TestVerifyRuleFilterDoesNotMisreportOtherRulesDebt
       - test: cmd/gofastr/internal/verifycmd.TestVerifyRuleFilterNarrowsReportAndExitCode
   - id: fix-follows-the-scope
-    rule: --fix rewrites only the findings of the --rule set in the files --changed names, then runs the analyzers again before it reports.
+    rule: --fix rewrites only the findings of the --rule set in the files --changed names, then runs the analyzers again before it reports, so a finding the fix caused is in the report.
     enforced_by:
       - test: cmd/gofastr/internal/verifycmd.TestVerifyChangedFixLeavesUntouchedFilesAlone
       - test: cmd/gofastr/internal/verifycmd.TestVerifyFixWithoutChangedFixesEverything
       - test: cmd/gofastr/internal/verifycmd.TestVerifyRuleFixLeavesOtherFixableRules
       - test: cmd/gofastr/internal/verifycmd.TestVerifyFixReportsTheReRun
+      - test: cmd/gofastr/internal/verifycmd.TestVerifyFixReportsFindingsTheFixCaused
   - id: partial-fix-is-reported
     rule: A fix pass that stops after rewriting files exits 2 with an error naming every file it already wrote, in text and in JSON.
     enforced_by:
@@ -121,11 +122,12 @@ invariants:
       - test: cmd/gofastr/internal/verifycmd.TestParseVerifyArgsCapabilityBeatsADirectory
       - test: cmd/gofastr/internal/verifycmd.TestParseVerifyArgsRejectsUnknownCapability
   - id: provenance-report
-    rule: verify counts marked files by kind, generator and version, warns for each edited derived file, and counts edited scaffold files without a warning; the scan skips testdata and every tree sourcewalk skips, but not the root it is given.
+    rule: verify counts marked files by kind, generator and version, warns for each edited derived file, and counts edited scaffold files without a warning; the scan skips testdata and every tree sourcewalk skips, but not the root it is given, and leaves out a file over provenanceMaxBytes (4 MiB).
     enforced_by:
       - test: cmd/gofastr/internal/verifycmd.TestReportProvenance
       - test: cmd/gofastr/internal/verifycmd.TestProvenanceSkipsBuildOutput
       - test: cmd/gofastr/internal/verifycmd.TestScanProvenanceNormalizesRoot
+      - test: cmd/gofastr/internal/verifycmd.TestScanProvenanceSkipsFilesOverTheSizeLimit
       - test: cmd/gofastr.TestGeneratedAppFilesAreMarked
   - id: unmounted-report
     rule: verify lists each unmounted copy the settings file names and warns for a copy older than the gofastr release go.mod requires, for an entry whose directory holds no files, and for a file marked as a copy of a package the settings file does not list.

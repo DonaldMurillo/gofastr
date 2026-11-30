@@ -18,8 +18,8 @@ import (
 // Property: the emitted e2e_test.go probes the booted app through a
 // Timeout-bearing client — no bare http.Get/http.Post call and no
 // http.DefaultClient remains in the emitted file.
-// Surfaces: cmd/gofastr/internal/appgen/appspec.go e2e template — e2eWaitReady :1221
-// (bare http.Get inside the readiness loop), axePagesFromSitemap :908
+// Surfaces: cmd/gofastr/internal/appgen/appspec_e2e.go e2e template — e2eWaitReady :720
+// (bare http.Get inside the readiness loop), axePagesFromSitemap :412
 // (bare http.Get), and every e2eDo call site
 // passing http.DefaultClient (zero timeout).
 // Finding: a generated app whose server accepts the connection but never
