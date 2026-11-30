@@ -821,27 +821,11 @@ func isCallbackType(t types.Type) bool {
 	if t == nil {
 		return false
 	}
-	if isHandlerType(t) || isCancelFunc(t) || isClockType(t) || isPrintfType(t) || isLoggerAccessor(t) {
+	if isHandlerType(t) || astx.IsCancelFunc(t) || astx.IsClockFunc(t) || astx.IsPrintfFunc(t) || isLoggerAccessor(t) {
 		return false
 	}
 	_, ok := t.Underlying().(*types.Signature)
 	return ok
-}
-
-func isPrintfType(t types.Type) bool {
-	sig, ok := t.Underlying().(*types.Signature)
-	if !ok || !sig.Variadic() || sig.Params().Len() != 2 || sig.Results().Len() != 0 {
-		return false
-	}
-	if !astx.IsString(sig.Params().At(0).Type()) {
-		return false
-	}
-	sl, ok := sig.Params().At(1).Type().Underlying().(*types.Slice)
-	if !ok {
-		return false
-	}
-	e, ok := sl.Elem().Underlying().(*types.Interface)
-	return ok && e.Empty()
 }
 
 func isLoggerAccessor(t types.Type) bool {
@@ -851,14 +835,6 @@ func isLoggerAccessor(t types.Type) bool {
 	}
 	ptr, ok := sig.Results().At(0).Type().(*types.Pointer)
 	return ok && astx.IsNamed(ptr.Elem(), "log/slog", "Logger")
-}
-
-func isClockType(t types.Type) bool {
-	sig, ok := t.Underlying().(*types.Signature)
-	if !ok || sig.Params().Len() != 0 || sig.Results().Len() != 1 {
-		return false
-	}
-	return astx.IsNamed(sig.Results().At(0).Type(), "time", "Time")
 }
 
 func isHandlerType(t types.Type) bool {
@@ -888,10 +864,6 @@ func isHandlerShape(sig *types.Signature) bool {
 		return false
 	}
 	return astx.IsNamed(ptr.Elem(), "net/http", "Request")
-}
-
-func isCancelFunc(t types.Type) bool {
-	return astx.IsNamed(t, "context", "CancelFunc")
 }
 
 func isAfterFunc(pass *analysis.Pass, call *ast.CallExpr) bool {

@@ -2,14 +2,6 @@ primitive: tools.analyzers.callbackunderlock
 summary: The vet analyzer that reports a call through a func-typed field, map element or map-derived local while a sync.Mutex or sync.RWMutex is held, because a blocking or panicking callback then wedges every other user of the lock.
 code:
   - internal/analyzers/callbackunderlock/
-twins:
-  - job: Telling logging, clock and cancel plumbing apart from an app callback by its func type.
-    why: recovercallback keeps its own isPrintfType, isClockType and isCancelFunc while its sweep is in flight; it switches to the astx helpers callbackunderlock now uses, and this entry goes.
-    sites:
-      - path: internal/analyzers/internal/astx/plumbing.go
-        note: IsPrintfFunc, IsClockFunc and IsCancelFunc.
-      - path: internal/analyzers/recovercallback/recovercallback.go
-        note: isPrintfType, isClockType and isCancelFunc behind isCallbackType.
 invariants:
   - id: fires-on-a-callback-under-a-lock
     rule: A call through a func-typed struct field, a map element, or a local whose defining binding is a map value (`v, ok := m[k]`, `for _, v := range m`) is reported when it sits after a Lock or RLock of a sync mutex and before the Unlock or RUnlock of the same receiver expression, or anywhere after the lock when the release is deferred.
