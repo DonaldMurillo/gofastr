@@ -4,15 +4,11 @@ code:
   - framework/experimental/harness/control/auth/
 docs:
   - framework/docs/content/harness-architecture.md
-twins:
-  - job: Fill a claim set's defaults, a fresh JTI and an expiry 24 hours out.
-    why: Work not yet done; Issuer.Begin and ClaimsFor were never pointed at one helper.
-    sites:
-      - path: framework/experimental/harness/control/auth/auth.go
-        note: Encoder.Encode fills Ver, JTI and ExpiresAt when zero.
-      - path: framework/experimental/harness/control/auth/issuance.go
-        note: Issuer.Begin fills JTI and ExpiresAt on its own clock, and ClaimsFor sets both again.
 invariants:
+  - id: one-claim-defaults
+    rule: Encoder.Encode, Issuer.Begin and ClaimsFor fill a zero Ver, JTI and exp through Claims.withDefaults, on the caller's clock, so every minted claim set defaults to the current version, a fresh JTI and an expiry 24 hours out.
+    enforced_by:
+      - test: framework/experimental/harness/control/auth.TestClaimDefaultsAreOneRule
   - id: secret-is-32-bytes
     rule: NewEncoder panics on a secret shorter than 32 bytes.
     enforced_by:
@@ -88,3 +84,11 @@ decisions:
     rejected:
       - option: A RevocationList that writes itself to disk.
         why: The auth package would then own a file path and a format that the harness composition already owns for its other state.
+  - id: claim-defaults-in-one-helper
+    date: 2026-11-30
+    status: accepted
+    decision: Claims.withDefaults is the one place a claim set gets its version, JTI and 24-hour expiry; the inline copies in Issuer.Begin and ClaimsFor were removed.
+    rejected:
+      - option: Keep Encode, Begin and ClaimsFor each filling the fields.
+        why: Three copies of the TTL and the JTI rule; Begin already skipped Ver and left it for Encode to fill later.
+    upholds: [one-claim-defaults]

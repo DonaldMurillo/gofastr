@@ -135,3 +135,27 @@ func TestExportImportDEK(t *testing.T) {
 		t.Errorf("payload missing after export+import: %+v", got)
 	}
 }
+
+func TestDEKWritersRefuseAKeyThatCannotUnwrap(t *testing.T) {
+	dir := t.TempDir()
+	dbPath := filepath.Join(dir, "sessions.db")
+	kek := makeKey()
+	if _, _, err := LoadOrCreateDEK(dbPath, kek); err != nil {
+		t.Fatal(err)
+	}
+	short := kek[:16]
+	if err := RotateKEK(dbPath, kek, short); err == nil {
+		t.Error("RotateKEK wrapped the DEK under a 16-byte KEK that LoadOrCreateDEK can never unwrap")
+	}
+	if _, _, err := LoadOrCreateDEK(dbPath, kek); err != nil {
+		t.Fatalf("refused rotation still replaced the header: %v", err)
+	}
+	recipient := makeKey()
+	out := filepath.Join(dir, "export.dek")
+	if err := ExportDEK(dbPath, kek, recipient, out); err != nil {
+		t.Fatal(err)
+	}
+	if err := ImportDEK(filepath.Join(dir, "other.db"), out, recipient, short); err == nil {
+		t.Error("ImportDEK installed the DEK under a 16-byte local KEK")
+	}
+}
