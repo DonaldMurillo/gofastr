@@ -89,7 +89,10 @@ func TestBuildIndexResolvesQualifiedNamesPerFunction(t *testing.T) {
 			"func declares() {\n\tvar x proto.T\n\t_ = x\n}\n\n" +
 			"func decodes(b []byte, x map[string]any) {\n\t_ = handler.UnmarshalStrict(b, &x)\n}\n\n" +
 			"func bare(b []byte) {\n\tvar o Own\n\t_ = handler.UnmarshalStrict(b, &o)\n}\n\n" +
-			"func control(b []byte) {\n\tvar z proto.Z\n\t_ = handler.UnmarshalStrict(b, &z)\n}\n",
+			"func control(b []byte) {\n\tvar z proto.Z\n\t_ = handler.UnmarshalStrict(b, &z)\n}\n\n" +
+			"func outer(b []byte) {\n\tvar y proto.Y\n\tf := func() {}\n\tf()\n\t_ = handler.UnmarshalStrict(b, &y)\n}\n\n" +
+			"func shadows(b []byte) {\n\tvar w proto.W\n\tg := func(w Own) { _ = handler.UnmarshalStrict(b, &w) }\n\tg(Own{})\n\t_ = w\n}\n\n" +
+			"func leaks(b []byte) {\n\th := func(v proto.V) { _ = v }\n\th(proto.V{})\n\tv := make(map[string]any)\n\t_ = handler.UnmarshalStrict(b, &v)\n}\n",
 	}
 	for name, body := range files {
 		path := filepath.Join(root, filepath.FromSlash(name))
@@ -101,7 +104,7 @@ func TestBuildIndexResolvesQualifiedNamesPerFunction(t *testing.T) {
 		}
 	}
 	got := buildIndex(root, "example.test").strict
-	want := map[string]string{"example.test/proto.Z": "example.test/p"}
+	want := map[string]string{"example.test/proto.Z": "example.test/p", "example.test/proto.Y": "example.test/p"}
 	if !maps.Equal(got, want) {
 		t.Fatalf("indexed %v, want %v", got, want)
 	}
