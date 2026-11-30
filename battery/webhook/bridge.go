@@ -35,7 +35,8 @@ func WithBridgePublishError(fn func(eventType string, err error)) BridgeOption {
 }
 
 // Bridge publishes every named bus event (default: the entity lifecycle
-// events) to the Manager and returns a cancel that detaches them all.
+// events) to the Manager's global subscribers and returns a cancel that
+// detaches them all. Owner and tenant subscribers get no bridged event.
 func Bridge(bus *event.EventBus, mgr *Manager, events ...string) (cancel func()) {
 	return BridgeWithOptions(bus, mgr, events)
 }
@@ -72,7 +73,7 @@ func BridgeWithOptions(bus *event.EventBus, mgr *Manager, events []string, opts 
 				}
 				return nil
 			}
-			if _, err := mgr.PublishScoped(ctx, scope, eventType, payload); err != nil {
+			if _, err := mgr.PublishScopedFunc(ctx, scope, eventType, payload, nil); err != nil {
 				if cfg.onPublishError != nil {
 					cfg.onPublishError(eventType, err)
 				}
