@@ -41,6 +41,8 @@ type Cache interface {
 ## Backends
 
 - **`MemoryCache`:** goroutine-safe in-process LRU cache. Always set `WithTTL` and/or `WithMaxEntries` (building one with neither logs a WARN because unbounded keys leak memory) and close it via `defer c.Close()` or `cache.NewBattery(c)`.
+  When inserting a new key at the `WithMaxEntries` cap, it first removes expired entries. If the cache is still full, it evicts the least recently used live entry.
+  A bounded cache keeps TTL entries in a min-heap, so it can check for expired entries without scanning the cache.
 - **`RedisCache`:** wraps any 5-method `cache.RedisClient` (`Get`, `Set`, `Del`, `Exists`, `FlushDB`). Map driver miss errors to `redis: nil` or `cache.ErrCacheMiss` (other errors surface as backend failures). Implement optional `cache.KeyScanner` (`Keys(ctx, pattern)`) when calling `Clear` on a prefixed Redis cache so `Clear` never flushes unrelated keys.
 
 ## Stampede protection (`GetOrSet`)
@@ -64,6 +66,7 @@ r.Use(cache.CacheMiddlewareWithLimit(c, 30*time.Second, 2<<20))
 
 Conservative shared-cache rules:
 - Caches `GET` responses only (bypassing `Range`, `X-Gofastr-Navigate`, SSE/WebSocket upgrades, and responses > `maxBodyBytes`).
+- Sends requests with `If-Match`, `If-None-Match`, `If-Modified-Since`, or `If-Unmodified-Since` to the origin for evaluation.
 - **Never caches authenticated traffic:** requests with `Authorization`, `Cookie`, `X-API-Key`, or `X-Gofastr-Embed`, and responses with `Set-Cookie`, `304`, or `Cache-Control: no-store`/`no-cache` bypass caching.
 - Honors `s-maxage`/`max-age` caps, `Vary` headers (including `WithI18n` and `WithLocalePrefixes`), and evicts a URL's cached `GET` on unsafe requests (`POST`/`PUT`/`PATCH`/`DELETE`).
 - Sets `X-Cache: HIT`, `MISS`, or `BYPASS`.
