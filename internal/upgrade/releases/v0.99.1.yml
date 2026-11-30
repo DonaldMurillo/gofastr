@@ -75,3 +75,7 @@ notes:
     breaking: true
     guidance: "Use a final 2xx-5xx status code in respond_json route actions and effect.Response values; a 1xx status previously caused net/http to emit an implicit empty 200 OK."
     nodetect: "respond_json status values live in Kiln world IR or are evaluated from runtime expressions"
+  - change: "BREAKING - Kiln add_route rejects a numeric respond_json status that is not an integer from 200 to 999 after JSON decoding, and rejects other non-null literals"
+    breaking: true
+    guidance: "Omit the status to use 200, or supply an integer from 200 to 999 or a string expression. A JSON number rounded to an integer during decoding counts as that integer. Saved routes still load and their statuses are checked per request."
+    nodetect: "literal status values live in Kiln tool arguments"
