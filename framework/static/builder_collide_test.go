@@ -2,12 +2,15 @@ package static
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"testing/fstest"
 
@@ -124,6 +127,68 @@ func TestExportRefusesRedirectDirectoryFileCollision(t *testing.T) {
 				t.Fatalf("Build error = %v; want %s", err, want)
 			}
 			t.Log(err)
+		})
+	}
+}
+
+func TestRejectedRedirectDoesNotSurviveReexport(t *testing.T) {
+	for _, tc := range []struct{ name, from, file, kind string }{
+		{"disk", "/Robots.txt", "/robots.txt", "static"},
+		{"markdown", "/llm-pages.md", "/llm-pages.md", "generated"},
+		{"PWA", "/service-worker.js", "/service-worker.js", "generated"},
+		{"directory spelling", "/About/old", "/about/file.txt", "static"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			b := &Builder{OutDir: t.TempDir()}
+			var opts []uihost.Option
+			switch tc.name {
+			case "disk", "directory spelling":
+				dir := t.TempDir()
+				file := filepath.Join(dir, strings.TrimPrefix(tc.file, "/"))
+				if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(file, []byte("static asset"), 0o644); err != nil {
+					t.Fatal(err)
+				}
+				opts = append(opts, uihost.WithStaticDir(dir))
+			case "PWA":
+				opts = append(opts, uihost.WithPWA(uihost.PWAConfig{}))
+			}
+			export := func(from string) error {
+				a := coreapp.NewApp("t")
+				a.Register("/", &homeScreen{}, nil)
+				a.Redirect(from, "/")
+				b.Host = uihost.New(a, opts...)
+				_, err := b.Build(ctx)
+				return err
+			}
+			want := fmt.Sprintf("redirect source %q conflicts with %s file %q", tc.from, tc.kind, tc.file)
+			if tc.name == "directory spelling" {
+				want = "differ only in case"
+			}
+			if err := export(tc.from); err == nil || !strings.Contains(err.Error(), want) {
+				t.Fatalf("first export: %v; want %s", err, want)
+			} else {
+				t.Logf("first export: %v", err)
+			}
+			oldStub := filepath.Join(b.OutDir, strings.TrimPrefix(tc.from, "/"), "index.html")
+			for _, p := range []string{oldStub, filepath.Join(b.OutDir, "_redirects")} {
+				if _, err := os.Stat(p); !errors.Is(err, fs.ErrNotExist) {
+					t.Errorf("after rejection, %s: stat error = %v; want not exist", p, err)
+				}
+			}
+			if err := export("/moved"); err != nil {
+				t.Fatalf("second export: %v", err)
+			}
+			if _, err := os.Stat(filepath.Join(b.OutDir, "moved", "index.html")); err != nil {
+				t.Fatalf("replacement redirect missing: %v", err)
+			}
+			if _, err := os.Stat(oldStub); !errors.Is(err, fs.ErrNotExist) && !errors.Is(err, syscall.ENOTDIR) {
+				t.Fatalf("after re-export, old stub: stat error = %v; want not exist", err)
+			}
+			t.Log("re-export wrote the replacement redirect and no old stub")
 		})
 	}
 }

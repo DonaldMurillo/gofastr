@@ -76,8 +76,18 @@ func (b *Builder) exportRedirects() []exportRedirect {
 	return redirects
 }
 
-func (b *Builder) writeRedirects(locales []exportLocale, redirects []exportRedirect, pages map[string]bool, rendered *fileSet, owner map[string]string) error {
-	var rules strings.Builder
+type redirectStub struct {
+	ctx             context.Context
+	from, href, rel string
+}
+
+type redirectPlan struct {
+	stubs []redirectStub
+	rules strings.Builder
+}
+
+func (b *Builder) planRedirects(locales []exportLocale, redirects []exportRedirect, pages map[string]bool, rendered *fileSet, owner map[string]string) (*redirectPlan, error) {
+	plan := &redirectPlan{}
 	for _, redirect := range redirects {
 		for _, locale := range locales {
 			from, to := locale.path(redirect.from), redirect.target
@@ -87,30 +97,43 @@ func (b *Builder) writeRedirects(locales []exportLocale, redirects []exportRedir
 			href := b.redirectHref(to, pages)
 			rel := redirectFile(from)
 			if prev, dup := owner[foldPath(rel)]; dup {
-				return fmt.Errorf("static: pages %q and %q both export to %s; give one of them another path", prev, from, rel)
+				return nil, fmt.Errorf("static: pages %q and %q both export to %s; give one of them another path", prev, from, rel)
+			}
+			if err := b.redirectDirs.checkFile(rel, "generated"); err != nil {
+				return nil, err
 			}
 			owner[foldPath(rel)] = from
-			dst := filepath.Join(b.OutDir, filepath.FromSlash(rel))
-			if err := b.writeGenerated(dst, []byte(redirectPage(locale.ctx, href, b.policy()))); err != nil {
-				return err
-			}
+			plan.stubs = append(plan.stubs, redirectStub{locale.ctx, from, href, rel})
 			rendered.add(rel)
-			fmt.Fprintf(&rules, "%s %s 308\n", urlBytesEscaper(b.BasePath+from), href)
-			b.log("redirect %s -> %s", from, href)
+			fmt.Fprintf(&plan.rules, "%s %s 308\n", urlBytesEscaper(b.BasePath+from), href)
 		}
 	}
 	dst := filepath.Join(b.OutDir, "_redirects")
-	if rules.Len() == 0 {
+	if plan.rules.Len() == 0 {
 		if err := removeUnder(b.OutDir, dst); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return fmt.Errorf("static: remove stale _redirects: %w", err)
+			return nil, fmt.Errorf("static: remove stale _redirects: %w", err)
 		}
+	} else {
+		if err := b.redirectDirs.checkFile("_redirects", "generated"); err != nil {
+			return nil, err
+		}
+		rendered.add("_redirects")
+	}
+	return plan, nil
+}
+
+func (b *Builder) publishRedirects(plan *redirectPlan) error {
+	for _, stub := range plan.stubs {
+		dst := filepath.Join(b.OutDir, filepath.FromSlash(stub.rel))
+		if err := b.writeGenerated(dst, []byte(redirectPage(stub.ctx, stub.href, b.policy()))); err != nil {
+			return err
+		}
+		b.log("redirect %s -> %s", stub.from, stub.href)
+	}
+	if plan.rules.Len() == 0 {
 		return nil
 	}
-	if err := b.writeGenerated(dst, []byte(rules.String())); err != nil {
-		return err
-	}
-	rendered.add("_redirects")
-	return nil
+	return b.writeGenerated(filepath.Join(b.OutDir, "_redirects"), []byte(plan.rules.String()))
 }
 
 func (b *Builder) localeTarget(locales i18n.PathLocales, tag, target string) string {
