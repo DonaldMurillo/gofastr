@@ -633,6 +633,10 @@
     NS._chromeCache = {};
     navAt = NS._navEpoch;
     for (const name of [...NS._modalStack]) if (own(name)?.ep !== navAt) NS.closeWidget(name);
+    // A trigger says what the registry holds: a page Back replays from
+    // the screen cache was saved before this close, with its trigger
+    // still expanded.
+    for (const t of document.querySelectorAll('[data-cui-open][aria-expanded]')) t.setAttribute('aria-expanded', !!own(t.dataset.cuiOpen));
   });
 
   // #409: app-wide widget roots survive the SPA full-shell swap. A
