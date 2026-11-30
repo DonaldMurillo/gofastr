@@ -48,10 +48,11 @@ invariants:
       - test: framework/uihost.TestPrefetchCarriesSessionExpiry
       - test: framework/uihost.TestPrefetchExpiryCountsAfterRender
   - id: partial-declarative-redirect-keeps-query
-    rule: A declared redirect on the partial path answers 200 with X-Gofastr-Location carrying the request's query, percent-encoded to ASCII.
+    rule: A declared redirect on the partial path answers 200 with X-Gofastr-Location carrying the request's query, with spaces and non-ASCII bytes percent-encoded without re-encoding existing escapes.
     enforced_by:
       - test: framework/uihost.TestRedirectKeepsQuery
       - test: framework/uihost.TestPartialLocationIsASCII
+      - test: framework/uihost.TestDeclarativeRedirectEscapesLocationOnTheWire
   - id: partial-screen-sees-request
     rule: A screen rendered on the partial path reads the live request, its query included, from its context.
     enforced_by:
