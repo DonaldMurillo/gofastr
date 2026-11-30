@@ -85,6 +85,10 @@ func TestExportRefusesRedirectDirectoryFileCollision(t *testing.T) {
 		{"runtime asset", "/__gofastr/runtime.js", "/__gofastr/runtime.js", ""},
 		{"SEO asset", "/robots.txt", "/robots.txt", "seo"},
 		{"PWA asset", "/service-worker.js", "/service-worker.js", "pwa"},
+		{"PWA register script", "/__gofastr/pwa/register.js", "/__gofastr/pwa/register.js", "pwa"},
+		{"PWA offline page", "/__gofastr/pwa/offline", "/__gofastr/pwa/offline/index.html", "pwa"},
+		{"PWA offline page file", "/__gofastr/pwa/offline/index.html", "/__gofastr/pwa/offline/index.html", "pwa"},
+		{"PWA offline page case twin", "/__gofastr/PWA/Offline", "/__gofastr/pwa/offline/index.html", "pwa"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			a := coreapp.NewApp("t")
