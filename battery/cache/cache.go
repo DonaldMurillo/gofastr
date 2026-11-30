@@ -231,6 +231,7 @@ func WithCleanupInterval(d time.Duration) Option {
 }
 
 // WithMaxEntries bounds a MemoryCache to at most n live entries.
+// Inserting a new key at capacity reclaims expired entries before evicting the least recently used live entry.
 func WithMaxEntries(n int) Option {
 	return func(c *config) {
 		if n < 0 {
