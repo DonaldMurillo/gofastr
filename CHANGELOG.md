@@ -187,6 +187,11 @@ few lines, and link the PR or the docs page for the rest.
   v5 leaves dotfiles out.
 
 ### Fixed
+- **BREAKING:** `app.Redirect` and `app.RedirectPattern` now validate the
+  redirect target with `handler.IsSafeRelativePath` at registration and panic
+  on targets whose percent-decoded path is unsafe (such as `/%2F%2Fevil.com`
+  or `/a%5Cb`) or malformed. Before, those targets registered without error
+  and then silently never redirected.
 - **`Redirect` and `RedirectPattern`** collapse chains with intermediate query
   strings or fragments to a single hop, carrying them to the final target.
   A query-only self-redirect such as `Redirect("/a", "/a?x=1")` used to loop
