@@ -13,6 +13,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core-ui/registry"
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
+	"github.com/DonaldMurillo/gofastr/internal/reservedkey"
 	"github.com/DonaldMurillo/gofastr/internal/uiaction"
 )
 
@@ -151,7 +152,7 @@ func SetSignal(name string) Effect {
 }
 
 func refuseReservedSignalName(name string) {
-	if uiaction.ReservedSignalName(name) {
+	if reservedkey.Is(name) {
 		panic(fmt.Sprintf("interactive: signal name %q is reserved — the runtime kernel refuses every write to __proto__/constructor/prototype, so the control would never fire", name))
 	}
 }

@@ -50,6 +50,38 @@ func (c Claims) AllowsSession(s ids.SessionID) bool {
 	return slices.Contains(c.Sessions, s)
 }
 
+const defaultTTL = 24 * time.Hour
+
+func (c Claims) withDefaults(now time.Time) Claims {
+	if c.Ver == 0 {
+		c.Ver = VerCurrent
+	}
+	if c.JTI == "" {
+		c.JTI = ids.NewJTI()
+	}
+	if c.ExpiresAt == 0 {
+		c.ExpiresAt = now.Add(defaultTTL).Unix()
+	}
+	return c
+}
+
+// The scope refusals Authorize wraps.
+var (
+	ErrCommandScope = errors.New("token is not scoped for command")
+	ErrSessionScope = errors.New("token is not scoped for session")
+)
+
+// Authorize refuses a command kind the token does not allow and a session it does not allow; an empty kind or session skips that check.
+func (c Claims) Authorize(kind string, sess ids.SessionID) error {
+	if kind != "" && !c.AllowsCommand(kind) {
+		return fmt.Errorf("%w %s", ErrCommandScope, kind)
+	}
+	if sess != "" && !c.AllowsSession(sess) {
+		return fmt.Errorf("%w %s", ErrSessionScope, sess)
+	}
+	return nil
+}
+
 // Expired reports whether the token is past its exp at the given time.
 func (c Claims) Expired(now time.Time) bool {
 	return now.Unix() >= c.ExpiresAt
@@ -79,15 +111,7 @@ func GenerateSecret() ([]byte, error) {
 
 // Encode fills a zero Ver, JTI and exp (24h) and returns the `<payload>.<signature>` token.
 func (e *Encoder) Encode(c Claims) (string, error) {
-	if c.Ver == 0 {
-		c.Ver = VerCurrent
-	}
-	if c.JTI == "" {
-		c.JTI = ids.NewJTI()
-	}
-	if c.ExpiresAt == 0 {
-		c.ExpiresAt = time.Now().Add(24 * time.Hour).Unix()
-	}
+	c = c.withDefaults(time.Now())
 	body, err := json.Marshal(c)
 	if err != nil {
 		return "", err

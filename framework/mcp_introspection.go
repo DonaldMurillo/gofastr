@@ -277,7 +277,7 @@ func (a *App) toolRoutines(ctx context.Context, _ map[string]any) (any, error) {
 		for _, r := range registered {
 			out = append(out, map[string]any{
 				"name":         r.Name,
-				"dialect":      dialectStringForTool(r.Dialect),
+				"dialect":      migrate.DialectLabel(r.Dialect),
 				"checksum":     migrate.RoutineChecksum(r),
 				"ledger_state": "unknown",
 				"liveness":     "unknown",
@@ -300,7 +300,7 @@ func (a *App) toolRoutines(ctx context.Context, _ map[string]any) (any, error) {
 		newSum := migrate.RoutineChecksum(r)
 		entry := map[string]any{
 			"name":     r.Name,
-			"dialect":  dialectStringForTool(r.Dialect),
+			"dialect":  migrate.DialectLabel(r.Dialect),
 			"checksum": newSum,
 		}
 		if dialectErr == nil && r.Dialect != "" && r.Dialect != dialect {
@@ -368,13 +368,6 @@ func (a *App) probeRoutineLiveness(ctx context.Context, name string, dialect mig
 	default:
 		return "unknown"
 	}
-}
-
-func dialectStringForTool(d migrate.Dialect) string {
-	if d == "" {
-		return "all"
-	}
-	return string(d)
 }
 
 func readOnlyToolHints() mcp.ToolOption {

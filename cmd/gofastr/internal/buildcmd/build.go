@@ -133,29 +133,7 @@ func buildEmbedGate(pattern string, allowUnverified bool) bool {
 		cli.Fprintf(os.Stderr, "check-embed: %v\n", err)
 		return false
 	}
-	var blocking int
-	for _, u := range unresolved {
-		cli.Fprintf(os.Stderr, "check-embed: %s: %s\n", fset.Position(u.Pos), u.Format())
-		if u.Blocking {
-			blocking++
-		}
-	}
-	if len(findings) == 0 && (blocking == 0 || allowUnverified) {
-		return true
-	}
-	if len(findings) > 0 {
-		fmt.Fprintf(os.Stderr, "check-embed: %d embed surface(s) register a server action:\n\n", len(findings))
-		for _, f := range findings {
-			cli.Fprintf(os.Stderr, "%s: %s\n\n", fset.Position(f.Pos), f.Format())
-		}
-	}
-	if blocking > 0 && !allowUnverified {
-		cli.Fprintf(os.Stderr, "check-embed: %d embed surface path(s) could not be verified; see the notes above.\n"+
-			"Hold the child in a field rather than building it in Render, or move its type into the surface's package. "+
-			"If the surface genuinely cannot be analysed and you have verified it by hand, pass --allow-unverified-embeds.\n\n",
-			blocking)
-	}
-	return false
+	return embedcheck.Verdict(os.Stderr, findings, unresolved, fset, allowUnverified)
 }
 
 func buildCommandExtRefusal(d codegen.Discovery) string {

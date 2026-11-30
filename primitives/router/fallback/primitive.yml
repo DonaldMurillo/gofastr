@@ -4,14 +4,6 @@ code:
   - core/router/fallback.go
 on_change:
   - A change to the 404 path is mirrored on the 405 path (NotFound and MethodNotAllowed, WrapNotFound and WrapMethodNotAllowed) unless the difference is the point.
-twins:
-  - job: Replace a router's fall-through handler with mw(next), next being the previous handler unwrapped from its cachedRoute or, on a Group with none, the next less specific handler resolved per request.
-    why: The two differ only in the field they read and write and the plain default; nothing keeps them apart but work not yet done.
-    sites:
-      - path: core/router/fallback.go
-        note: WrapNotFound, for the 404 handler.
-      - path: core/router/fallback.go
-        note: WrapMethodNotAllowed, for the 405 handler.
 invariants:
   - id: synthesised-redirect-is-gated-and-chained
     rule: A trailing-slash or path-cleaning redirect the mux synthesises runs through the middleware chain when the gate allows its target route, and answers the same 404 as a miss when not; for CONNECT the gate sees only the methodless and CONNECT route keys.
@@ -64,6 +56,10 @@ invariants:
       - test: core/router.TestWrapMethodNotAllowedDelegates
       - test: core/router.TestGroupWrapDelegationStaysInsideTheServedRouter
       - test: core/router.TestRootRedispatchResetsFallbackScope
+  - id: one-wrap-fallback
+    rule: WrapNotFound and WrapMethodNotAllowed are both wrapFallback, differing only in the slot they replace, the Group lookup and the plain default, so the two answer one table of delegation cases alike.
+    enforced_by:
+      - test: core/router.TestWrapFallbackParity
   - id: notfound-replacement-warns
     rule: NotFound logs a warning when it replaces a handler already set on the same router, and WrapNotFound does not.
     enforced_by:
@@ -100,3 +96,11 @@ decisions:
       - option: Chain both handlers automatically.
         why: The router cannot know which handler the author meant to answer first.
     upholds: [notfound-replacement-warns]
+  - id: one-wrap-fallback
+    date: 2026-11-30
+    status: accepted
+    decision: WrapNotFound and WrapMethodNotAllowed call wrapFallback, and the second copy of the unwrap-or-delegate body is deleted.
+    rejected:
+      - option: Keep one body per fallback.
+        why: The two bodies differed only in the field and the default, and the 405 one had no test that its previous handler was unwrapped from its chain.
+    upholds: [one-wrap-fallback]

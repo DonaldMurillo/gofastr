@@ -45,7 +45,7 @@ func quietPathsInside(base, toolName, argv string) bool {
 		pattern, flags := words[0], words[1:]
 		root := ""
 		for i := 0; i < len(flags); i += 2 {
-			if i+1 >= len(flags) || flags[i] != "--root" {
+			if i+1 >= len(flags) || flags[i] != globRootFlag {
 				return false
 			}
 			root = flags[i+1]
@@ -70,9 +70,9 @@ func quietPathsInside(base, toolName, argv string) bool {
 				return false
 			}
 			switch flags[i] {
-			case "--path":
+			case grepPathFlag:
 				path = flags[i+1]
-			case "--glob":
+			case grepGlobFlag:
 				glob = flags[i+1]
 			default:
 				return false

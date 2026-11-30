@@ -9,15 +9,11 @@ docs:
   - framework/docs/content/cache.md
 on_change:
   - A change to what Set does with a TTL lands in MemoryCache and RedisCache together, and in cache.md's interface section.
-twins:
-  - job: Apply the Cache contract's TTL rules, zero meaning the default and negative meaning already expired, on Set.
-    why: Work not yet done; each backend resolves the effective TTL in its own Set, and the parity is held by a negative-TTL test per backend.
-    sites:
-      - path: battery/cache/memory.go
-        note: MemoryCache.Set.
-      - path: battery/cache/redis.go
-        note: RedisCache.Set.
 invariants:
+  - id: one-ttl-rule
+    rule: MemoryCache.Set and RedisCache.Set take the TTL they store under from one function, config.ttlFor, where zero means the default and a negative result means already expired, so the key is dropped and nothing is stored.
+    enforced_by:
+      - test: battery/cache.TestSetTTLRuleIsShared
   - id: fill-is-detached-from-the-leader
     rule: GetOrSet's shared fill runs under the first caller's context values without its cancellation, so one caller leaving does not fail the fill for the others.
     enforced_by:
@@ -45,6 +41,14 @@ invariants:
     enforced_by:
       - test: battery/cache.TestGetOrSetLoaderErrorNotCached
 decisions:
+  - id: ttl-rule-in-config
+    date: 2026-11-30
+    status: accepted
+    decision: The effective TTL of a Set is resolved once, by config.ttlFor, which both backends call.
+    rejected:
+      - option: Resolve the TTL in each backend's own Set.
+        why: The two copies were one rule written twice, held equal only by a negative-TTL test per backend; the copies in MemoryCache.Set and RedisCache.Set were removed.
+    upholds: [one-ttl-rule]
   - id: detach-the-fill
     date: 2026-11-20
     status: accepted

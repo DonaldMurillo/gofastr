@@ -8,7 +8,10 @@ on_change:
   - The token-bucket limiter is core/middleware's (primitive middleware); a change that blurs the two jobs updates rate-limit.md's comparison of them.
 twins:
   - job: Admit an attempt under a sliding window, then block the key for BlockDuration and clear the attempts the block covered once it expires.
-    why: The in-memory window is a map under a mutex and the SQL store is rows other replicas share, decided by SQL; no parity test runs one sequence through both yet.
+    why: The in-memory window is a map under a mutex in one process, while the SQL store is rows every replica shares and decides with SQL statements, so the two cannot run one implementation.
+    status: apart
+    parity:
+      - battery/auth.TestRateLimitWindowParity
     sites:
       - path: framework/ratelimit/limiter.go
         note: Limiter.Admit and evictLocked, the in-process window.

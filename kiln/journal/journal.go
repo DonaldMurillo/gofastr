@@ -125,7 +125,7 @@ func OpenJSONL(path string) (*JSONL, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return nil, fmt.Errorf("journal: ensure dir: %w", err)
 	}
-	f, err := openJournalFile(path, os.O_RDWR|os.O_CREATE)
+	f, err := fileperm.OpenOwnerOnly(path, os.O_RDWR|os.O_CREATE)
 	if err != nil {
 		return nil, fmt.Errorf("journal: open %s: %w", path, err)
 	}
@@ -351,7 +351,7 @@ func (j *JSONL) TruncateAfter(n int) error {
 		return fmt.Errorf("journal: seek start: %w", err)
 	}
 	tmpPath := j.path + ".tmp"
-	tmp, err := openJournalFile(tmpPath, os.O_RDWR|os.O_CREATE|os.O_TRUNC)
+	tmp, err := fileperm.OpenOwnerOnly(tmpPath, os.O_RDWR|os.O_CREATE|os.O_TRUNC)
 	if err != nil {
 		return fmt.Errorf("journal: open tmp: %w", err)
 	}
@@ -399,7 +399,7 @@ func (j *JSONL) TruncateAfter(n int) error {
 	if err := renameJournal(tmpPath, j.path); err != nil {
 		os.Remove(tmpPath)
 		renameErr := fmt.Errorf("journal: rename: %w", err)
-		f, reopenErr := openJournalFile(j.path, os.O_RDWR|os.O_APPEND)
+		f, reopenErr := fileperm.OpenOwnerOnly(j.path, os.O_RDWR|os.O_APPEND)
 		if reopenErr != nil {
 			j.broken = errors.Join(renameErr, fmt.Errorf("journal: reopen original: %w", reopenErr))
 			return j.broken
@@ -407,7 +407,7 @@ func (j *JSONL) TruncateAfter(n int) error {
 		j.file = f
 		return renameErr
 	}
-	f, err := openJournalFile(j.path, os.O_RDWR|os.O_APPEND)
+	f, err := fileperm.OpenOwnerOnly(j.path, os.O_RDWR|os.O_APPEND)
 	if err != nil {
 		return fmt.Errorf("journal: reopen: %w", err)
 	}
@@ -431,30 +431,4 @@ func (j *JSONL) Close() error {
 	err := j.file.Close()
 	j.file = nil
 	return err
-}
-
-// openJournalFile is os.OpenFile with a symlinked-leaf refusal, in the
-// mode every journal file uses (0600: journal lines embed app-config
-// verbatim, the same data freeze writes owner-only). The journal path
-// names untrusted checkout content, and the leaf is the one component a
-// checkout chooses freely: following a symlink there would let the
-// torn-tail heal at open, every Append, and the TruncateAfter rewrite
-// corrupt whatever user-writable file the checkout points at. Lstat is
-// the refusal spelling (portable, unlike O_NOFOLLOW); every caller path
-// is either inside the checkout or a developer-supplied path whose
-// parent chain is not attacker-written. Pinned by
-// TestOpenJournalRefusesSymlinkLeaf.
-func openJournalFile(path string, flag int) (*os.File, error) {
-	if fi, err := os.Lstat(path); err == nil && fi.Mode()&os.ModeSymlink != 0 {
-		return nil, fmt.Errorf("journal: %s is a symlink; refusing to write the journal through it", path)
-	}
-	f, err := os.OpenFile(path, flag, 0o600)
-	if err != nil {
-		return nil, err
-	}
-	if err := fileperm.RestrictOpenFile(f); err != nil {
-		f.Close()
-		return nil, err
-	}
-	return f, nil
 }

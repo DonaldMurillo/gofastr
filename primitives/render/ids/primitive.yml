@@ -7,14 +7,6 @@ docs:
   - framework/docs/content/ui-new-components.md
 on_change:
   - core-ui/app installs the scope once per page (WithRequest), renders islands and deferred outlets as namespaced regions and runs signal seeds through SettleIDs; a change to when ids are handed out must be checked against those callers.
-twins:
-  - job: Scan an HTML start tag's attributes, quote-aware, up to its closing >.
-    why: The registry uses walkTag to keep byte offsets for marker and attribute splicing. The render ID reader uses the HTML tokenizer for decoded values, complete start tags and raw-text handling.
-    sites:
-      - path: core/render/ids.go
-        note: writtenIDs uses golang.org/x/net/html to read id values for ReserveRendered.
-      - path: core-ui/registry/inject.go
-        note: walkTag, behind rootTag, findAttr and spliceAttrs, for the marker and attribute splice, and behind render.go's startTagEnd and hasAttrName for the template scan.
 invariants:
   - id: unique-per-scope
     rule: Within one scope UniqueID returns id the first time and id-2, id-3 on each repeat, skipping a suffixed id already taken or reserved.
@@ -109,3 +101,13 @@ decisions:
       - option: Rely on every component calling ReserveID for an explicit id.
         why: Most components forward an explicit id without calling it, and each one missed is a derived id that can land on it.
     upholds: [reserve-rendered-reads-elements-only, explicit-id-wins]
+  - id: tokenizer-not-walktag
+    date: 2026-11-30
+    status: accepted
+    decision: writtenIDs reads ids with golang.org/x/net/html's tokenizer and is not a twin of the registry's walkTag, because the two answer different questions; writtenIDs needs every complete start tag of a fragment with its id decoded by the attribute reference rules, past comments and raw text, while walkTag needs the byte offsets of one root tag's attributes to splice into.
+    rejected:
+      - option: Read ids with walkTag.
+        why: It walks one tag, decodes no references and knows no raw-text element, so an id inside a script or after a comment would be read wrongly.
+      - option: Splice with the tokenizer.
+        why: The tokenizer gives decoded attribute values but no byte offsets, so the splice could not keep the source bytes it does not change.
+    upholds: [reserve-rendered-reads-elements-only, attribute-reference-rules]

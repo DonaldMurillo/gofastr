@@ -5,16 +5,6 @@ code:
   - framework/experimental/harness/tool/builtins/procgroup_*.go
 docs:
   - framework/docs/content/harness-architecture.md
-twins:
-  - job: Reduce a shell word to the text the shell would run, dropping quotes and backslashes, to check it against a command or flag list.
-    why: The blocklist and the quiet-mode gate grew separately in two packages; the shared rule is unquoting, not the lists, and no package holds a shell-word helper yet.
-    sites:
-      - path: framework/experimental/harness/tool/builtins/bash.go
-        note: segmentCommands and normalizeToken, for the Bash blocklist.
-      - path: framework/experimental/harness/tool/permission/permission.go
-        note: shellQuoting in hasExecArg, for quiet mode's exec-flag refusal.
-      - path: framework/experimental/harness/tool/permission/quietpaths.go
-        note: splitWords, for quiet mode's path arguments.
 invariants:
   - id: blocklist-every-segment
     rule: Bash refuses a command when any segment split on ; | & newline ( ) or a backtick starts with a blocklisted name, after dropping command, env, exec, nohup, sudo and VAR=value prefixes, quotes, backslashes and the directory part.

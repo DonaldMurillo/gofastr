@@ -165,7 +165,7 @@ func ScatterChart(cfg ScatterChartConfig) render.HTML {
 		sb.WriteString(`" data-cui-internal="" text-anchor="`)
 		sb.WriteString(anchor)
 		sb.WriteString(`">`)
-		sb.WriteString(escapeXML(body))
+		sb.WriteString(render.Escape(body))
 		sb.WriteString(`</text>`)
 	}
 	for i, t := range yTicks {
@@ -194,7 +194,7 @@ func ScatterChart(cfg ScatterChartConfig) render.HTML {
 		sb.WriteString(`" transform="rotate(-90 12 `)
 		sb.WriteString(ftoa(mid))
 		sb.WriteString(`)" class="fui-scatter-chart__title" data-cui-internal="" text-anchor="middle">`)
-		sb.WriteString(escapeXML(cfg.YLabel))
+		sb.WriteString(render.Escape(cfg.YLabel))
 		sb.WriteString(`</text>`)
 	}
 
@@ -219,7 +219,7 @@ func ScatterChart(cfg ScatterChartConfig) render.HTML {
 			if p.Label == "" {
 				point = i18nui.ScatterPointBare
 			}
-			sb.WriteString(escapeXML(point.Text(cfg.Ctx, params)))
+			sb.WriteString(render.Escape(point.Text(cfg.Ctx, params)))
 			sb.WriteString(`</title></circle>`)
 		}
 	}

@@ -21,30 +21,12 @@ func main() {
 		fmt.Fprintf(os.Stderr, "%v\n", err)
 		os.Exit(2)
 	}
-	var blocking int
-	for _, u := range unresolved {
-		fmt.Fprintf(os.Stderr, "%s: %s\n", fset.Position(u.Pos), u.Format())
-		if u.Blocking {
-			blocking++
-		}
-	}
-	if len(findings) == 0 && blocking == 0 {
-		if len(unresolved) > 0 {
-			fmt.Printf("  ✓ no embeddable surface registers a server action (%d place(s) not statically followable: see above)\n", len(unresolved))
-			return
-		}
-		fmt.Println("  ✓ no embeddable surface registers a server action")
-		return
-	}
-	if len(findings) == 0 {
-		fmt.Fprintf(os.Stderr, "check-embed: %d embed surface path(s) could not be verified: neither this analyzer nor the boot walk can verify a child built inside Render().\n", blocking)
+	if !embedcheck.Verdict(os.Stderr, findings, unresolved, fset, false) {
 		os.Exit(1)
 	}
-	fmt.Fprintf(os.Stderr, "check-embed: %d embed surface(s) register a server action:\n\n", len(findings))
-	for _, f := range findings {
-		fmt.Fprintf(os.Stderr, "%s: %s\n\n", fset.Position(f.Pos), f.Format())
+	if len(unresolved) > 0 {
+		fmt.Printf("  ✓ no embeddable surface registers a server action (%d place(s) not statically followable: see above)\n", len(unresolved))
+		return
 	}
-	fmt.Fprintln(os.Stderr, "Fix: use an island RPC, a form POST, or polling: all three work in a frame. "+
-		"(G.serverAction posts to the app-global action registry, which has no relationship to any surface.)")
-	os.Exit(1)
+	fmt.Println("  ✓ no embeddable surface registers a server action")
 }

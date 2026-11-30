@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/internal/shellword"
 	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/tool"
 )
 
@@ -160,7 +161,7 @@ func segmentCommands(cmd string) []string {
 	for _, seg := range segs {
 		fields := strings.Fields(seg)
 		for len(fields) > 0 {
-			f := normalizeToken(fields[0])
+			f := shellword.Strip(fields[0])
 			if f == "command" || f == "env" || f == "exec" || f == "nohup" || f == "sudo" {
 				fields = fields[1:]
 				continue
@@ -172,31 +173,10 @@ func segmentCommands(cmd string) []string {
 			break
 		}
 		if len(fields) > 0 {
-			out = append(out, normalizeToken(fields[0]))
+			out = append(out, shellword.Strip(fields[0]))
 		}
 	}
 	return out
-}
-
-func normalizeToken(tok string) string {
-	var b strings.Builder
-	b.Grow(len(tok))
-	escaped := false
-	for _, r := range tok {
-		if escaped {
-			b.WriteRune(r)
-			escaped = false
-			continue
-		}
-		switch r {
-		case '\\':
-			escaped = true
-		case '\'', '"':
-		default:
-			b.WriteRune(r)
-		}
-	}
-	return b.String()
 }
 
 func envSlice(m map[string]string) []string {

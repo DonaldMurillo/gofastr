@@ -166,5 +166,5 @@ func (l approvalList) remember(path string, req Request) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
-	return fileperm.WriteOwnerOnly(path, body)
+	return fileperm.ReplaceOwnerOnly(path, body)
 }

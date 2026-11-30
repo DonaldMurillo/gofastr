@@ -15,6 +15,7 @@ import (
 	fwentity "github.com/DonaldMurillo/gofastr/framework/entity"
 	"github.com/DonaldMurillo/gofastr/framework/uihost"
 	"github.com/DonaldMurillo/gofastr/internal/asciicase"
+	"github.com/DonaldMurillo/gofastr/kiln/world"
 )
 
 var authBasePathRE = regexp.MustCompile(`^(/[A-Za-z0-9_-][A-Za-z0-9._-]*)+$`)
@@ -507,17 +508,18 @@ func ValidateAppSpec(bp AppSpec) error {
 	return errs.err()
 }
 
-// AppSpecHookTypes maps each hook when spelling to the framework lifecycle constant the generated app registers.
-var AppSpecHookTypes = map[string]string{
-	"before_create": "framework.BeforeCreate",
-	"after_create":  "framework.AfterCreate",
-	"before_update": "framework.BeforeUpdate",
-	"after_update":  "framework.AfterUpdate",
-	"before_delete": "framework.BeforeDelete",
-	"after_delete":  "framework.AfterDelete",
-	"before_list":   "framework.BeforeList",
-	"after_list":    "framework.AfterList",
-}
+// AppSpecHookTypes maps each hook when spelling kiln's world.HookTypes admits to the framework constant the generated app registers.
+var AppSpecHookTypes = func() map[string]string {
+	out := make(map[string]string, len(world.HookTypes))
+	for when := range world.HookTypes {
+		name := "framework."
+		for _, part := range strings.Split(when, "_") {
+			name += strings.ToUpper(part[:1]) + part[1:]
+		}
+		out[when] = name
+	}
+	return out
+}()
 
 // AppSpecNavIconSafe reports whether a nav icon holds no markup or control character.
 func AppSpecNavIconSafe(icon string) bool {

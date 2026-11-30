@@ -9,67 +9,70 @@ import (
 
 const maxCacheSize = 4096
 
-var (
-	camelCache   = make(map[string]string)
-	camelCacheMu sync.RWMutex
-)
-
-var (
-	snakeCache   = make(map[string]string)
-	snakeCacheMu sync.RWMutex
-)
-
-func evictOne(m map[string]string) {
-	for k := range m {
-		delete(m, k)
-		return
-	}
+// cache memoizes one conversion, at most maxCacheSize entries, dropping one entry when full.
+type cache struct {
+	mu      sync.RWMutex
+	m       map[string]string
+	convert func(string) string
 }
 
-// ToCamel converts snake_case to camelCase ("author_id" to "authorId").
-func ToCamel(s string) string {
+func (c *cache) get(s string) string {
 	if s == "" {
 		return s
 	}
-
-	camelCacheMu.RLock()
-	if v, ok := camelCache[s]; ok {
-		camelCacheMu.RUnlock()
+	c.mu.RLock()
+	v, ok := c.m[s]
+	c.mu.RUnlock()
+	if ok {
 		return v
 	}
-	camelCacheMu.RUnlock()
+	result := c.convert(s)
+	c.mu.Lock()
+	if len(c.m) >= maxCacheSize {
+		for k := range c.m {
+			delete(c.m, k)
+			break
+		}
+	}
+	c.m[s] = result
+	c.mu.Unlock()
+	return result
+}
 
+func (c *cache) len() int {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return len(c.m)
+}
+
+func (c *cache) reset() {
+	c.mu.Lock()
+	c.m = make(map[string]string)
+	c.mu.Unlock()
+}
+
+var (
+	camelCache = &cache{m: make(map[string]string), convert: camel}
+	snakeCache = &cache{m: make(map[string]string), convert: snake}
+)
+
+// ToCamel converts snake_case to camelCase ("author_id" to "authorId").
+func ToCamel(s string) string { return camelCache.get(s) }
+
+// ToSnake converts camelCase to snake_case ("authorId" to "author_id").
+func ToSnake(s string) string { return snakeCache.get(s) }
+
+func camel(s string) string {
 	parts := strings.Split(s, "_")
 	for i := 1; i < len(parts); i++ {
 		if p := parts[i]; p != "" && p[0] >= 'a' && p[0] <= 'z' {
 			parts[i] = string(p[0]-'a'+'A') + p[1:]
 		}
 	}
-	result := strings.Join(parts, "")
-
-	camelCacheMu.Lock()
-	if len(camelCache) >= maxCacheSize {
-		evictOne(camelCache)
-	}
-	camelCache[s] = result
-	camelCacheMu.Unlock()
-
-	return result
+	return strings.Join(parts, "")
 }
 
-// ToSnake converts camelCase to snake_case ("authorId" to "author_id").
-func ToSnake(s string) string {
-	if s == "" {
-		return s
-	}
-
-	snakeCacheMu.RLock()
-	if v, ok := snakeCache[s]; ok {
-		snakeCacheMu.RUnlock()
-		return v
-	}
-	snakeCacheMu.RUnlock()
-
+func snake(s string) string {
 	var b strings.Builder
 	b.Grow(len(s) + 4)
 	for i, r := range s {
@@ -82,16 +85,7 @@ func ToSnake(s string) string {
 			b.WriteRune(r)
 		}
 	}
-	result := b.String()
-
-	snakeCacheMu.Lock()
-	if len(snakeCache) >= maxCacheSize {
-		evictOne(snakeCache)
-	}
-	snakeCache[s] = result
-	snakeCacheMu.Unlock()
-
-	return result
+	return b.String()
 }
 
 // MapToCamel returns m with every key through ToCamel.

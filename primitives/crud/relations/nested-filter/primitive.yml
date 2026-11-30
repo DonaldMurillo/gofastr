@@ -4,14 +4,6 @@ code:
   - framework/crud/nested_filter.go
 docs:
   - framework/docs/content/query-dsl.md
-twins:
-  - job: Validate a nested relation filter and resolve it to hops, a column and a typed value.
-    why: The HTTP path reads suffix and bracket spellings and repeated keys from a query string while the in-process path takes a typed NestedFilter; nothing but the work of a shared spec keeps them apart.
-    sites:
-      - path: framework/crud/nested_filter.go
-        note: parseNestedFiltersValues, for ?rel.field= keys.
-      - path: framework/crud/nested_filter.go
-        note: resolveNestedFilters, for ListOptions and TypedQuery NestedFilter specs.
 invariants:
   - id: single-segment-identifiers
     rule: "A nested-filter field name and every key column spliced into the subquery is a single-segment SQL identifier; a relation table name is checked with query.SafeIdent and may be schema-qualified. Anything else is refused."
@@ -63,6 +55,10 @@ invariants:
       - test: framework/crud.TestNestedFilterHopRefusesUnreadableTarget
       - test: framework/crud.TestPivotReadGateRBAC
       - test: framework/crud.TestListAll_NestedFilterParity
+  - id: one-nested-filter-resolver
+    rule: ?rel.field= keys and in-process NestedFilter specs resolve through the same three steps, nestedPath for the relation hops, nestedTarget for the field and op, and nestedValues for the values and the in-list cap, so both accept the same filters and refuse the rest with the same reasons; each front end only reads its own spelling of relation, field, op and values.
+    enforced_by:
+      - test: framework/crud.TestNestedFilterSurfacesAgree
 decisions:
   - id: narrow-not-refuse
     status: accepted
@@ -95,3 +91,12 @@ decisions:
       - option: Ask the posture in process too.
         why: In-process callers run with no session by construction, so it refused every nested filter a job or typed repo makes and protected nothing.
     upholds: [nested-filter-posture-is-http-only]
+  - id: nested-filter-steps-shared
+    date: 2026-11-30
+    status: accepted
+    decision: resolveNestedFilters no longer repeats parseNestedFiltersValues' hop walk, field lookup and value checks; both call nestedPath, nestedTarget and nestedValues, and the in-process refusals now carry the HTTP reasons (error.nested_*), keyed by relation.field.
+    rejected:
+      - option: Keep two walks and pin them with a parity test.
+        why: Only reading the key differs; the walk, the field rules and the value rules are the same job, and the in-process copy had already drifted to its own wording.
+    revisit_if: The in-process form gains a relation or field spelling the query string cannot express.
+    upholds: [one-nested-filter-resolver]

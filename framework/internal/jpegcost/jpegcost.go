@@ -1,5 +1,108 @@
-// Package jpegcost estimates what image/jpeg will allocate for a JPEG from its header alone: ProgressiveCoeffBytes.
+// Package jpegcost estimates what image/jpeg will allocate for a JPEG from its header alone, and refuses one past the decode caps: CheckDecode.
 package jpegcost
+
+import (
+	"errors"
+	"fmt"
+	"math"
+)
+
+// The decode caps a zero Limits field takes.
+const (
+	DefaultMaxPixels     int64 = 64 * 1024 * 1024
+	DefaultMaxScans            = 64
+	ScanWalksAtPixelCap        = 10
+	DefaultMaxCoeffBytes int64 = 512 << 20
+)
+
+// Limits are the caps CheckDecode applies; a zero field takes its default, and MaxScanPixels defaults to ScanWalksAtPixelCap times MaxPixels.
+type Limits struct {
+	MaxPixels     int64
+	MaxScans      int
+	MaxScanPixels int64
+	MaxCoeffBytes int64
+}
+
+// CheckDecode refuses a JPEG whose scans pass MaxScans, whose progressive coefficients pass MaxCoeffBytes or cannot be
+// estimated, and then, with dims read only once those pass, whose area passes MaxPixels or whose scans times area pass
+// MaxScanPixels; an error from dims is returned as is.
+func CheckDecode(data []byte, dims func() (width, height int, err error), l Limits) error {
+	l = l.withDefaults()
+	scans := CountScans(data)
+	if scans > l.MaxScans {
+		return fmt.Errorf("JPEG carries %d scans, over the %d-scan decode cap", scans, l.MaxScans)
+	}
+	n, ok := ProgressiveCoeffBytes(data)
+	if !ok {
+		return errors.New("cannot estimate JPEG coefficient memory")
+	}
+	if n > l.MaxCoeffBytes {
+		return fmt.Errorf("progressive JPEG needs %d bytes of coefficients, over the %d-byte decode cap", n, l.MaxCoeffBytes)
+	}
+	width, height, err := dims()
+	if err != nil {
+		return err
+	}
+	if width <= 0 || height <= 0 {
+		return errors.New("invalid image dimensions in header")
+	}
+	if int64(width) > l.MaxPixels/int64(height) {
+		return fmt.Errorf("%dx%d header exceeds the %d-pixel decode cap", width, height, l.MaxPixels)
+	}
+	if int64(scans) > l.MaxScanPixels/(int64(width)*int64(height)) {
+		return fmt.Errorf("JPEG carries %d scans of a %dx%d frame, over the %d pixel-scan decode budget", scans, width, height, l.MaxScanPixels)
+	}
+	return nil
+}
+
+func (l Limits) withDefaults() Limits {
+	if l.MaxPixels <= 0 {
+		l.MaxPixels = DefaultMaxPixels
+	}
+	if l.MaxScans <= 0 {
+		l.MaxScans = DefaultMaxScans
+	}
+	if l.MaxScanPixels <= 0 {
+		l.MaxScanPixels = math.MaxInt64
+		if l.MaxPixels <= math.MaxInt64/ScanWalksAtPixelCap {
+			l.MaxScanPixels = ScanWalksAtPixelCap * l.MaxPixels
+		}
+	}
+	if l.MaxCoeffBytes <= 0 {
+		l.MaxCoeffBytes = DefaultMaxCoeffBytes
+	}
+	return l
+}
+
+// CountScans counts a JPEG's start-of-scan markers, stopping at its end-of-image marker.
+func CountScans(d []byte) int {
+	n := 0
+	for i := 2; i+1 < len(d); {
+		if d[i] != 0xFF {
+			i++
+			continue
+		}
+		m := d[i+1]
+		switch {
+		case m == 0xFF:
+			i++
+			continue
+		case m == 0x00 || m == 0x01 || m == 0xD8 || (m >= 0xD0 && m <= 0xD7):
+			i += 2
+			continue
+		case m == 0xD9:
+			return n
+		}
+		if m == 0xDA {
+			n++
+		}
+		if i+3 >= len(d) {
+			return n
+		}
+		i += 2 + (int(d[i+2])<<8 | int(d[i+3]))
+	}
+	return n
+}
 
 const blockBytes = 64 * 4
 

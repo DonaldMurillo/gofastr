@@ -67,9 +67,9 @@ func applyHooks(app *framework.App, w *world.World) error {
 		if h.Entity == "" {
 			return fmt.Errorf("hook %q: missing entity", h.ID)
 		}
-		hookType, err := mapHookType(h.When)
-		if err != nil {
-			return fmt.Errorf("hook %q: %w", h.ID, err)
+		hookType, ok := world.HookTypes[h.When]
+		if !ok {
+			return fmt.Errorf("hook %q: unknown hook event %q", h.ID, h.When)
 		}
 		hk := h // capture
 		app.HookRegistry(h.Entity).RegisterHook(hookType, func(ctx context.Context, data any) error {
@@ -77,28 +77,6 @@ func applyHooks(app *framework.App, w *world.World) error {
 		})
 	}
 	return nil
-}
-
-func mapHookType(when string) (framework.HookType, error) {
-	switch when {
-	case "before_create":
-		return framework.BeforeCreate, nil
-	case "after_create":
-		return framework.AfterCreate, nil
-	case "before_update":
-		return framework.BeforeUpdate, nil
-	case "after_update":
-		return framework.AfterUpdate, nil
-	case "before_delete":
-		return framework.BeforeDelete, nil
-	case "after_delete":
-		return framework.AfterDelete, nil
-	case "before_list":
-		return framework.BeforeList, nil
-	case "after_list":
-		return framework.AfterList, nil
-	}
-	return 0, fmt.Errorf("unknown hook event %q", when)
 }
 
 type routeResponseWriter struct {
@@ -166,7 +144,7 @@ func applyRoutes(app *framework.App, w *world.World) error {
 func applyAppConfig(app *framework.App, c world.AppConfig) error {
 	app.Config.Name = c.Name
 	app.Config.DebugEndpoints = c.DebugEndpoints
-	app.Config.APIPrefix = strings.Trim(c.APIPrefix, "/")
+	app.Config.APIPrefix = world.CleanAPIPrefix(c.APIPrefix)
 	app.Config.NoLLMMD = !c.LLMMD
 	switch c.JSONCase {
 	case "", "camel", "camelCase":

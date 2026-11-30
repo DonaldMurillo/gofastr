@@ -649,30 +649,43 @@ func fill(s string, params map[string]any, loc *cldrLocale) string {
 	}
 	var b strings.Builder
 	b.Grow(len(s))
-	i := 0
-	for i < len(s) {
-		j := strings.Index(s[i:], "{{")
-		if j < 0 {
-			b.WriteString(s[i:])
-			break
+	Expand(s, func(text string) { b.WriteString(text) }, func(name string) bool {
+		v, ok := params[name]
+		if !ok {
+			return false
 		}
-		b.WriteString(s[i : i+j])
-		k := strings.Index(s[i+j+2:], "}}")
-		if k < 0 {
-			b.WriteString(s[i+j:])
-			break
-		}
-		name := strings.TrimSpace(s[i+j+2 : i+j+2+k])
-		if v, ok := params[name]; ok {
-			if n, isNum := loc.formatParam(v); isNum {
-				b.WriteString(n)
-			} else {
-				fmt.Fprint(&b, v)
-			}
+		if n, isNum := loc.formatParam(v); isNum {
+			b.WriteString(n)
 		} else {
-			b.WriteString(s[i+j : i+j+2+k+2])
+			fmt.Fprint(&b, v)
 		}
-		i = i + j + 2 + k + 2
-	}
+		return true
+	})
 	return b.String()
+}
+
+// Expand walks s, passing each literal run to text and each {{name}}, name trimmed, to value; a placeholder
+// value reports false for is passed to text as written, and an unclosed {{ is literal text.
+func Expand(s string, text func(string), value func(name string) bool) {
+	for s != "" {
+		open := strings.Index(s, "{{")
+		if open < 0 {
+			break
+		}
+		end := strings.Index(s[open+2:], "}}")
+		if end < 0 {
+			break
+		}
+		if open > 0 {
+			text(s[:open])
+		}
+		whole := s[open : open+2+end+2]
+		if !value(strings.TrimSpace(whole[2 : len(whole)-2])) {
+			text(whole)
+		}
+		s = s[open+2+end+2:]
+	}
+	if s != "" {
+		text(s)
+	}
 }

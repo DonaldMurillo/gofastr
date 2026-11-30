@@ -21,6 +21,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/router"
 	"github.com/DonaldMurillo/gofastr/framework/axecov"
 	fembed "github.com/DonaldMurillo/gofastr/framework/embed"
+	"github.com/DonaldMurillo/gofastr/internal/credheader"
 )
 
 func TestSweepEmbedAPIPathsOutsideSurfaceSpace(t *testing.T) {
@@ -495,7 +496,7 @@ func TestSweepEmbedStripMatchesMiddleware(t *testing.T) {
 
 	viaRoute := httptest.NewRequest(http.MethodGet, "/__gofastr/embed/reports/content", nil)
 	set(viaRoute)
-	stripAmbientCredentials(viaRoute)
+	credheader.StripAmbient(viaRoute.Header)
 
 	for _, n := range names {
 		if (seen.Get(n) != "") != (viaRoute.Header.Get(n) != "") {

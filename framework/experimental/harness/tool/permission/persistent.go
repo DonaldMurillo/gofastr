@@ -6,10 +6,8 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
-	"path/filepath"
 
 	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/control"
-	"github.com/DonaldMurillo/gofastr/internal/fileperm"
 )
 
 type persistentFile struct {
@@ -66,37 +64,13 @@ func (e *Engine) ListPersistentRules() []Rule {
 }
 
 func savePersistent(path string, rules []Rule) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return fmt.Errorf("mkdir %s: %w", filepath.Dir(path), err)
-	}
-	data, err := json.MarshalIndent(persistentFile{
-		Version: persistentSchemaVersion,
-		Rules:   rules,
-	}, "", "  ")
-	if err != nil {
-		return err
-	}
-	tmp := path + ".tmp"
-	if err := fileperm.WriteOwnerOnly(tmp, data); err != nil {
-		return fmt.Errorf("write tmp: %w", err)
-	}
-	if err := os.Rename(tmp, path); err != nil {
-		return fmt.Errorf("rename %s → %s: %w", tmp, path, err)
-	}
-	return nil
+	return writeRuleFile(path, persistentFile{Version: persistentSchemaVersion, Rules: rules})
 }
 
 // AnswerToRuleWithPersist is AnswerToRule plus ScopeAlways, which returns a literal rule and true for persist.
 func AnswerToRuleWithPersist(toolName, argvSummary string, ans control.AnswerPermission) (Rule, bool, bool) {
 	if ans.Scope == control.ScopeAlways {
-		act := DecisionAsk
-		switch ans.Decision {
-		case control.DecisionAllow:
-			act = DecisionAllow
-		case control.DecisionDeny:
-			act = DecisionDeny
-		}
-		return Rule{Tool: toolName, ArgvGlob: argvSummary, Action: act}, true, true
+		return Rule{Tool: toolName, ArgvGlob: argvSummary, Action: answerAction(ans.Decision)}, true, true
 	}
 	r, ok := AnswerToRule(toolName, argvSummary, ans)
 	return r, false, ok

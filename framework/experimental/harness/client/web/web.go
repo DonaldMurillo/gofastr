@@ -8,14 +8,14 @@ import (
 	"fmt"
 	"net"
 	"net/http"
-	"strconv"
 	"sync"
 
 	"github.com/DonaldMurillo/gofastr/core/handler"
 	"github.com/DonaldMurillo/gofastr/core/i18n"
-	"github.com/DonaldMurillo/gofastr/core/stream"
+	"github.com/DonaldMurillo/gofastr/core/netguard"
 
 	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/control"
+	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/control/gate"
 	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/control/inproc"
 	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/engine"
 	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/ids"
@@ -29,6 +29,7 @@ type Server struct {
 	Session ids.SessionID
 
 	seats *control.SeatTable
+	hosts []string
 
 	listener net.Listener
 	srv      *http.Server
@@ -42,13 +43,6 @@ func New(c *inproc.Client, session ids.SessionID, bus *engine.Bus) *Server {
 	return &Server{Client: c, Session: session, bus: bus, seats: control.DefaultSeatTable()}
 }
 
-func (s *Server) seatTable() *control.SeatTable {
-	if s.seats != nil {
-		return s.seats
-	}
-	return control.DefaultSeatTable()
-}
-
 // Start serves the web UI on a random 127.0.0.1 port and returns its URL.
 func (s *Server) Start() (string, error) {
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
@@ -56,6 +50,7 @@ func (s *Server) Start() (string, error) {
 		return "", err
 	}
 	s.listener = ln
+	s.hosts, _ = netguard.LoopbackGuards(ln.Addr().String())
 	mux := http.NewServeMux()
 	mux.HandleFunc("/", s.handleIndex)
 	mux.HandleFunc("/events", s.handleSSE)
@@ -92,7 +87,7 @@ func (s *Server) handleHealth(w http.ResponseWriter, _ *http.Request) {
 }
 
 func (s *Server) handleSSE(w http.ResponseWriter, r *http.Request) {
-	if guardLoopback(w, r) {
+	if s.guardLoopback(w, r) {
 		return
 	}
 	flusher, ok := w.(http.Flusher)
@@ -100,47 +95,19 @@ func (s *Server) handleSSE(w http.ResponseWriter, r *http.Request) {
 		i18n.HTTPError(w, r, http.StatusInternalServerError, i18n.StatusPhrase(http.StatusInternalServerError))
 		return
 	}
-	seat, seated := s.seatTable().AcquireSeat("", 0, stream.SeatOverflowRefuse)
+	seat, release, seated := gate.Seat(w, s.seats, "")
 	if !seated {
-		w.Header().Set("Retry-After", "1")
 		i18n.HTTPError(w, r, http.StatusTooManyRequests, i18n.ReasonTooManyStreams)
 		return
 	}
-	defer s.seatTable().ReleaseSeat(seat)
+	defer release()
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
-	ch := s.bus.Subscribe(ctx)
-	w.Header().Set("Content-Type", "text/event-stream")
-	w.Header().Set("Cache-Control", "no-cache")
-	w.Header().Set("Connection", "keep-alive")
-	w.Header().Set("X-Accel-Buffering", "no")
-	w.WriteHeader(http.StatusOK)
-	flusher.Flush()
-	sse := stream.NewSSEWriter(w)
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-seat.Done:
-			return
-		case env, ok := <-ch:
-			if !ok {
-				return
-			}
-			body, err := json.Marshal(env)
-			if err != nil {
-				continue
-			}
-			sse.SetID(strconv.FormatUint(env.ID, 10))
-			if err := sse.WriteEvent(env.Kind, string(body)); err != nil {
-				return
-			}
-		}
-	}
+	gate.StreamEvents(ctx, w, flusher, seat, s.bus.Subscribe(ctx), nil)
 }
 
 func (s *Server) handleInput(w http.ResponseWriter, r *http.Request) {
-	if guardLoopback(w, r) {
+	if s.guardLoopback(w, r) {
 		return
 	}
 	if r.Method != http.MethodPost {

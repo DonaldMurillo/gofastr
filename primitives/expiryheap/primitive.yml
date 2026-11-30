@@ -1,0 +1,9 @@
+primitive: expiryheap
+summary: The generic min-heap of entries by deadline, in internal/expiryheap, that keeps each entry's position so an entry can be removed, fixed or replaced in place; the memory idempotency store and the memory cache use it.
+code:
+  - internal/expiryheap/
+invariants:
+  - id: slots-follow-positions
+    rule: After every Push, Remove, Fix and Replace the entries are in min-heap order by Deadline, each entry's slot equals its position, and an entry that left the heap has slot -1.
+    enforced_by:
+      - test: internal/expiryheap.TestHeapKeepsOrderAndSlots

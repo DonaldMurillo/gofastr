@@ -4,14 +4,6 @@ code:
   - framework/experimental/harness/skill/
 docs:
   - framework/docs/content/harness-architecture.md
-twins:
-  - job: Parse a SKILL.md file and derive its Dir and SHA256.
-    why: The registry reads through an os.Root to refuse a symlinked SKILL.md while skillmd.Parse reads with os.ReadFile; skillmd has no rooted entry point yet.
-    sites:
-      - path: framework/experimental/harness/skill/registry.go
-        note: parseSkillRooted.
-      - path: framework/experimental/harness/skill/skillmd/skillmd.go
-        note: Parse.
 invariants:
   - id: shadow-is-disclosed
     rule: When a later search path has a skill with the same name as an earlier one, the later one wins and Load writes a warning to stderr naming both files.
@@ -23,6 +15,12 @@ invariants:
       - test: framework/experimental/harness/skill.TestSkillTreeSymlinkEscapeRefused
       - test: framework/experimental/harness/skill.TestActivateRefusesSKILLmdSwappedForSymlinkAfterLoad
       - test: framework/experimental/harness/skill.TestRegistrySupportingFileEscape
+  - id: one-skillmd-reader
+    rule: skillmd.Parse is the only reader of a SKILL.md file; it reads through an os.Root over the file's directory, so it refuses a symlinked SKILL.md, and Load and Activate call it.
+    enforced_by:
+      - test: framework/experimental/harness/skill/skillmd.TestParseRefusesSymlinkedSKILLmd
+      - test: framework/experimental/harness/skill.TestSkillTreeSymlinkEscapeRefused
+      - test: framework/experimental/harness/skill.TestActivateRefusesSKILLmdSwappedForSymlinkAfterLoad
 decisions:
   - id: keep-precedence-warn-on-shadow
     date: 2026-11-18
@@ -42,3 +40,11 @@ decisions:
       - option: A lexical check on the cleaned path alone.
         why: It does not see a symlinked file or directory inside the skill tree.
     upholds: [skill-reads-stay-in-tree]
+  - id: parse-reads-rooted
+    date: 2026-11-30
+    status: accepted
+    decision: skillmd.Parse took over the registry's rooted read and the registry's parseSkillRooted copy was removed; Parse had read with os.ReadFile and followed a symlinked SKILL.md, so the rooted read is the one kept.
+    rejected:
+      - option: Keep a rooted copy in the registry and the plain read in skillmd.
+        why: Any other caller of skillmd.Parse would read through a symlink the registry refuses.
+    upholds: [one-skillmd-reader, skill-reads-stay-in-tree]

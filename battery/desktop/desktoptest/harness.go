@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/battery/desktop"
+	"github.com/DonaldMurillo/gofastr/battery/desktop/internal/bootcookie"
 	"github.com/DonaldMurillo/gofastr/framework"
 )
 
@@ -113,7 +114,7 @@ func Run(t testing.TB, app *framework.App, d *desktop.Battery) *Harness {
 	}
 	h.bootRedirect = resp.Header.Get("Location")
 	for _, c := range resp.Cookies() {
-		if c.Name == sessionCookieName || strings.HasPrefix(c.Name, sessionCookieName+"_") {
+		if c.Name == bootcookie.Name || strings.HasPrefix(c.Name, bootcookie.Name+"_") {
 			h.session = c
 		}
 	}
@@ -122,8 +123,6 @@ func Run(t testing.TB, app *framework.App, d *desktop.Battery) *Harness {
 	}
 	return h
 }
-
-const sessionCookieName = "__gofastr_desktop"
 
 // Addr is the loopback host:port the app is listening on.
 func (h *Harness) Addr() string { return h.addr }

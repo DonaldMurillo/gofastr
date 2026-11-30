@@ -7,14 +7,6 @@ code:
   - internal/sseframe/
 docs:
   - framework/docs/content/events.md
-twins:
-  - job: Write an SSE data payload as one "data:" line per LF-separated line with CR and NUL removed.
-    why: "Work not yet done; the harness MCP transport also defangs event:, id:, retry: and data: inside each line and writes bytes, so it would call sseframe.Append on the defanged text."
-    sites:
-      - path: internal/sseframe/sseframe.go
-        note: Append, behind stream.Encode, SSEWriter and handler.SSE.
-      - path: framework/experimental/harness/control/mcpserver/http.go
-        note: sanitizeSSEData and defangSSEDirectives.
 invariants:
   - id: one-sse-encoder
     rule: stream.Encode, SSEWriter.WriteEvent, SSEWriter.WriteData and handler.SSE write a frame through sseframe.Append and emit the same bytes for the same id, name and data, with one exception kept for the existing wire bytes - a name that is empty once cut gives WriteEvent an empty event line that Encode and handler.SSE omit (a browser dispatches both as "message"), so for such a name WriteData is the match.
@@ -70,3 +62,11 @@ decisions:
       - option: Delete the control bytes and keep the rest.
         why: The bytes around them rejoin into the payload being neutralised, so "X\r\nSet-Cookie:" still carries "Set-Cookie:".
     upholds: [field-values-cut-at-control-bytes]
+twins:
+  - job: Frame one SSE event, its event name cut at the first CR, LF or NUL and each data line written as its own data field.
+    why: "Work not yet done; mcp.StreamSSE keeps every payload byte for MCP's byte-for-byte replay, NUL included, while sseframe.Append strips CR and NUL from data, so a merge needs sseframe to offer a byte-keeping data mode first. The harness control plane's replay now frames with mcp.StreamSSE, so its own copy is gone."
+    sites:
+      - path: internal/sseframe/sseframe.go
+        note: Append, for core/stream and core/handler.
+      - path: core/mcp/transport.go
+        note: StreamSSE, for core/mcp's streams, core/a2a and the harness control plane's replay.

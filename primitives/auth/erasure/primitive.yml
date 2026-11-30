@@ -4,9 +4,16 @@ code:
   - battery/auth/erase.go
   - battery/auth/memory_erase.go
   - battery/auth/export.go
+  - battery/auth/data_tables.go
 docs:
   - framework/docs/content/auth.md
 invariants:
+  - id: one-table-resolution
+    rule: canonicalDataTables and configuredDataTables name the users, OAuth links, sessions, 2FA and passkey tables once, and the export and erase registrations, canonical and configured, both read them, so each plane reaches the same table under each name.
+    enforced_by:
+      - test: battery/auth.TestAuthExportEraseParity
+      - test: battery/auth.TestExportCoversConfiguredStoreTables
+      - test: battery/auth.TestEraseCoversConfiguredStoreTables
   - id: configured-tables-reached
     rule: After Init the erasers and exporters name the tables the configured SQL stores use.
     enforced_by:
@@ -29,11 +36,12 @@ invariants:
     rule: Init registers an eraser for the manager's in-memory stores, which OnStop removes.
     enforced_by:
       - test: battery/auth.TestMemoryStoresReachedByErasure
-twins:
-  - job: Name each auth table to the data planes, once for export and once for erasure.
-    why: The two registries take different records (DataExporter with columns, DataEraser with a mode and identity), so each table is declared twice; TestExportCoversConfiguredStoreTables and TestEraseCoversConfiguredStoreTables pin the configured names on both.
-    sites:
-      - path: battery/auth/export.go
-        note: registerCanonicalExporters and resolveExportTables.
-      - path: battery/auth/erase.go
-        note: registerCanonicalErasers and resolveEraseTables.
+decisions:
+  - id: one-table-resolution
+    date: 2026-11-30
+    status: accepted
+    decision: authDataTables holds the five auth table names; the canonical defaults and the configured stores' lookup each fill it once, and registerExporters and registerTableErasers read it.
+    rejected:
+      - option: Name each table in both registerCanonicalExporters and registerCanonicalErasers, and look up each configured store in both resolveExportTables and resolveEraseTables.
+        why: The two registries take different records but name the same tables; the per-plane names and store lookups were removed, and the token, rate-limit and identity registrations stay erase-only.
+    upholds: [one-table-resolution]

@@ -268,7 +268,7 @@ For guarded recovery screens:
 Loopback-bound control surfaces verify `Host` (not just `Origin`) to block DNS rebinding attacks:
 
 - **`/mcp`:** `core/mcp.Server` checks same-origin `Origin`; use `SetAllowedHosts` or `SetRequireLoopbackHost(true)` on local transports (`gofastr dev` pins loopback automatically). Allow tunnels via `SetAllowedOrigins`.
-- **`gofastr harness`**, **`kiln serve`**, and **`battery/service`**: all pin `Host` to their loopback address when bound locally. `kiln` also refuses request-supplied agent commands unless started with `--allow-custom-agent`.
+- **`gofastr harness`**, **`kiln serve`**, and **`battery/service`**: all pin `Host` to their loopback address when bound locally. The harness chat page, `gofastr dev`'s hold page, `gofastr theme edit` and the harness web sidecar pin it to the exact authorities of the address they bound, through `netguard.LoopbackGuards` and `netguard.HostAllowed`. `kiln` also refuses request-supplied agent commands unless started with `--allow-custom-agent`.
 
 Binding publicly (`--addr 0.0.0.0:...`) skips loopback pinning and logs an unauthenticated warning on startup.
 

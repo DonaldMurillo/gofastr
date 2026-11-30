@@ -82,26 +82,8 @@ func run(pass *analysis.Pass) (any, error) {
 			if !ok {
 				return true
 			}
-			var src ast.Expr
-			switch astx.PkgFuncName(pass, call.Fun) {
-			case "io.ReadAll", "ioutil.ReadAll":
-				if len(call.Args) == 1 {
-					src = call.Args[0]
-				}
-			case "json.NewDecoder", "xml.NewDecoder", "yaml.NewDecoder":
-				if len(call.Args) >= 1 {
-					src = call.Args[0]
-				}
-			case "io.Copy", "io.CopyBuffer":
-				if len(call.Args) >= 2 && buffersInMemory(pass, call.Args[0]) {
-					src = call.Args[1]
-				}
-			default:
-				if sel, ok := call.Fun.(*ast.SelectorExpr); ok && sel.Sel.Name == "ReadFrom" && len(call.Args) == 1 && buffersInMemory(pass, sel.X) {
-					src = call.Args[0]
-				}
-			}
-			if src == nil {
+			src, dst, ok := readsrc.ReadToEOF(pass, call)
+			if !ok || dst != nil && !buffersInMemory(pass, dst) {
 				return true
 			}
 			if obj, ok := bodyOwner(pass, readsrc.Source(pass, src, aliases)); ok {

@@ -63,16 +63,25 @@ func (c *Codec) WriteFrame(f *Frame) error {
 	return c.writeFrame(f, nil)
 }
 
-func (c *Codec) writeFrame(f *Frame, locked func()) error {
+// EncodeFrame marshals f and refuses it with *OvercapError when it is longer than maxFrameBytes, the newline not counted.
+func EncodeFrame(f *Frame, maxFrameBytes int) ([]byte, error) {
 	if f == nil {
-		return fmt.Errorf("%w: nil frame", ErrInvalidFrame)
+		return nil, fmt.Errorf("%w: nil frame", ErrInvalidFrame)
 	}
 	body, err := json.Marshal(f)
 	if err != nil {
-		return fmt.Errorf("moduleproto: marshal: %w", err)
+		return nil, fmt.Errorf("moduleproto: marshal: %w", err)
 	}
-	if len(body) > c.max {
-		return &OvercapError{Size: len(body), Cap: c.max}
+	if len(body) > maxFrameBytes {
+		return nil, &OvercapError{Size: len(body), Cap: maxFrameBytes}
+	}
+	return body, nil
+}
+
+func (c *Codec) writeFrame(f *Frame, locked func()) error {
+	body, err := EncodeFrame(f, c.max)
+	if err != nil {
+		return err
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()

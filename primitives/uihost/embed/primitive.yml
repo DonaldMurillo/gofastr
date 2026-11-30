@@ -5,14 +5,6 @@ code:
   - framework/uihost/embed_actions.go
 docs:
   - framework/docs/content/embed.md
-twins:
-  - job: Delete the ambient credentials (Cookie, Authorization, X-API-Key) from a request that an embed grant authorises.
-    why: The uihost embed routes and the app router's embed middleware strip at different points of the request and framework/embed exports no helper for uihost to call; nothing but work keeps them apart.
-    sites:
-      - path: framework/uihost/embed.go
-        note: stripAmbientCredentials, called first by every embed route handler.
-      - path: framework/embed/middleware.go
-        note: Host.Middleware, after the grant is verified and its reach checked.
 invariants:
   - id: api-routes-outside-surface-space
     rule: The exchange, refresh, loader and runtime routes sit outside the /__gofastr/embed/ surface prefix, so no surface name can shadow them.
@@ -31,8 +23,9 @@ invariants:
     enforced_by:
       - test: framework/uihost.TestEmbedExchangeRejectsGET
   - id: no-ambient-credential
-    rule: Every embed route deletes the Cookie, Authorization and X-API-Key headers before any other code reads the request, the same three the embed middleware deletes.
+    rule: Every embed route and the embed middleware delete every credential header but the grant, Cookie, Authorization and X-API-Key, through the one credheader.StripAmbient, before any other code reads the request.
     enforced_by:
+      - test: internal/credheader.TestStripAmbientKeepsOnlyTheEmbedGrant
       - test: framework/uihost.TestEmbedIgnoresSessionCookie
       - test: framework/uihost.TestEmbedStripsAuthHeaders
       - test: framework/uihost.TestSweepEmbedStripMatchesMiddleware
@@ -372,3 +365,11 @@ decisions:
         why: A component referencing a large data graph would turn a boot check into a heap scan or hang it.
     revisit_if: A real component tree exceeds the budget, so the gate misses an offender.
     upholds: [reach-walk-terminates]
+  - id: one-ambient-strip
+    date: 2026-11-30
+    status: accepted
+    decision: credheader.StripAmbient deletes the credential canon less the embed grant; uihost's stripAmbientCredentials and the embed middleware's three Header.Del calls are removed, so a header added to the canon is stripped on both paths.
+    rejected:
+      - option: Export a strip helper from framework/embed for uihost.
+        why: The header list lives in internal/credheader, which both already read, and an exported embed API would only wrap it.
+    upholds: [no-ambient-credential]

@@ -6,7 +6,10 @@ docs:
   - framework/docs/content/harness-architecture.md
 twins:
   - job: Record the USD cost and token counts of each provider call, keyed by session, provider and model.
-    why: provider_attempts lives in the event database for reconciliation against provider billing, while CostLedger is its own unencrypted file that outlives VACUUM of the event log; nothing writes both or checks they agree.
+    why: The two writers reach two SQLite files with different lifetimes - provider_attempts sits in the monthly, retention-pruned and possibly encrypted event database beside the reconciliations it feeds, while CostLedger is a separate owner-only file kept when the event log is pruned - so one INSERT cannot write both, and their tables hold different columns.
+    status: apart
+    parity:
+      - framework/experimental/harness/session/sqlite.TestAttemptsAndLedgerAgreeOnCost
     sites:
       - path: framework/experimental/harness/session/sqlite/attempts.go
         note: RecordAttempt into provider_attempts, summed by LocalCostInPeriod.

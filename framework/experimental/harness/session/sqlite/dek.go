@@ -72,37 +72,7 @@ func ExportDEK(dbPath string, kek, recipientKey []byte, outPath string) error {
 	if err != nil {
 		return err
 	}
-	block, err := aes.NewCipher(recipientKey)
-	if err != nil {
-		return err
-	}
-	gcm, err := cipher.NewGCM(block)
-	if err != nil {
-		return err
-	}
-	nonce := make([]byte, gcm.NonceSize())
-	if _, err := io.ReadFull(rand.Reader, nonce); err != nil {
-		return err
-	}
-	wrapped := gcm.Seal(nonce, nonce, dek, nil)
-	header := DEKHeader{
-		Version:  dekHeaderVersion,
-		Nonce:    nonce,
-		Wrapped:  wrapped[gcm.NonceSize():],
-		Metadata: "exported-for-recipient",
-	}
-	data, err := json.MarshalIndent(header, "", "  ")
-	if err != nil {
-		return err
-	}
-	if err := os.MkdirAll(filepath.Dir(outPath), 0o700); err != nil {
-		return err
-	}
-	tmp := outPath + ".tmp"
-	if err := fileperm.WriteOwnerOnly(tmp, data); err != nil {
-		return err
-	}
-	return os.Rename(tmp, outPath)
+	return writeDEKHeader(outPath, recipientKey, dek, "exported-for-recipient")
 }
 
 // ImportDEK unwraps an ExportDEK file with recipientKey and installs it as dbPath's DEK under localKEK.
@@ -123,6 +93,9 @@ func ImportDEK(dbPath, exportedPath string, recipientKey, localKEK []byte) error
 }
 
 func writeDEKHeader(path string, kek, dek []byte, meta string) error {
+	if len(kek) != 32 {
+		return errors.New("sqlite: KEK must be 32 bytes")
+	}
 	block, err := aes.NewCipher(kek)
 	if err != nil {
 		return err

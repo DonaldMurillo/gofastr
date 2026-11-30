@@ -20,7 +20,7 @@ import (
 )
 
 // Client speaks the OpenAI Chat Completions wire format with SSE streaming.
-// A nil HTTP uses a client that refuses redirects; Name prefixes its errors.
+// A nil HTTP uses a client that refuses redirects; Name prefixes its errors; Headers go on every request.
 type Client struct {
 	BaseURL string
 	APIKey  string
@@ -40,34 +40,82 @@ func (c *Client) Chat(ctx context.Context, req *provider.Request) (<-chan provid
 		return nil, err
 	}
 	httpReq.Header.Set("Content-Type", "application/json")
-	httpReq.Header.Set("Authorization", "Bearer "+c.APIKey)
 	httpReq.Header.Set("Accept", "text/event-stream")
-	for k, v := range c.Headers {
-		httpReq.Header.Set(k, v)
-	}
-
-	client := c.HTTP
-	if client == nil {
-		client = &http.Client{
-			Timeout: 5 * time.Minute,
-			CheckRedirect: func(*http.Request, []*http.Request) error {
-				return http.ErrUseLastResponse
-			},
-		}
-	}
-	resp, err := client.Do(httpReq)
+	resp, err := c.do(httpReq, chatTimeout)
 	if err != nil {
 		return nil, err
 	}
 	if resp.StatusCode != http.StatusOK {
 		defer resp.Body.Close()
-		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 8192))
-		return nil, fmt.Errorf("%s: HTTP %d: %s", c.Name, resp.StatusCode, textsafe.StripUnsafe(string(raw)))
+		return nil, statusError(c.Name, resp)
 	}
 
 	ch := make(chan provider.StreamEvent, 32)
 	go parseSSEStream(ctx, resp.Body, ch)
 	return ch, nil
+}
+
+const (
+	chatTimeout = 5 * time.Minute
+	getTimeout  = 30 * time.Second
+)
+
+// GetJSON fetches BaseURL+path and decodes at most maxBody bytes of a 200 answer into v, refusing duplicate or case-folded keys.
+func (c *Client) GetJSON(ctx context.Context, path string, maxBody int64, v any) error {
+	what := c.Name + " " + path
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.BaseURL+path, nil)
+	if err != nil {
+		return err
+	}
+	resp, err := c.do(req, getTimeout)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return statusError(what, resp)
+	}
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxBody))
+	if err != nil {
+		return fmt.Errorf("%s: read: %w", what, err)
+	}
+	if err := decodeStrict(raw, v); err != nil {
+		return fmt.Errorf("%s: parse: %w", what, err)
+	}
+	return nil
+}
+
+// SetBearer sets the Authorization header a provider request carries its API key in.
+func SetBearer(h http.Header, key string) { h.Set("Authorization", "Bearer "+key) }
+
+func (c *Client) do(req *http.Request, timeout time.Duration) (*http.Response, error) {
+	SetBearer(req.Header, c.APIKey)
+	for k, v := range c.Headers {
+		req.Header.Set(k, v)
+	}
+	client := c.HTTP
+	if client == nil {
+		client = &http.Client{
+			Timeout: timeout,
+			CheckRedirect: func(*http.Request, []*http.Request) error {
+				return http.ErrUseLastResponse
+			},
+		}
+	}
+	return client.Do(req)
+}
+
+func statusError(what string, resp *http.Response) error {
+	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 8192))
+	return fmt.Errorf("%s: HTTP %d: %s", what, resp.StatusCode, textsafe.StripUnsafe(string(raw)))
+}
+
+func decodeStrict(data []byte, v any) error {
+	if err := handler.CheckObjectKeys(data, handler.FoldJSONKey); err != nil {
+		return err
+	}
+	//gofastr:allow(GOFASTR1407) the CheckObjectKeys walk above refused duplicate and case-folded keys at every depth
+	return json.Unmarshal(data, v)
 }
 
 type requestBody struct {
@@ -281,13 +329,7 @@ func parseSSEStream(ctx context.Context, body io.ReadCloser, ch chan<- provider.
 			return
 		}
 		var chunk streamChunk
-		if err := handler.CheckObjectKeys([]byte(payload), handler.FoldJSONKey); err != nil {
-			if !send(provider.StreamEvent{Kind: provider.KindError, Err: fmt.Errorf("parse chunk: %w", err)}) {
-				return
-			}
-			return
-		}
-		if err := json.Unmarshal([]byte(payload), &chunk); err != nil {
+		if err := decodeStrict([]byte(payload), &chunk); err != nil {
 			if !send(provider.StreamEvent{Kind: provider.KindError, Err: fmt.Errorf("parse chunk: %w", err)}) {
 				return
 			}

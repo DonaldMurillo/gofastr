@@ -2,14 +2,6 @@ primitive: tools.analyzers.rootwrite
 summary: The rootwrite analyzer, which reports a write under a caller-supplied root whose containment is lexical only, and a zip entry name assembled from a parameter with no path.Clean.
 code:
   - internal/analyzers/rootwrite/
-twins:
-  - job: Collect the parameters that count as caller data for a sink inside a function, function literal parameters included.
-    why: Moving one walk into pathflow is another sweep's scope; rootwrite still counts every literal's parameters for every write in the declaration, where rootread counts only the literals that enclose the call.
-    sites:
-      - path: internal/analyzers/rootwrite/rootwrite.go
-        note: callerParams.
-      - path: internal/analyzers/rootread/rootread.go
-        note: scopeOf and collectParams.
 invariants:
   - id: write-sinks-under-a-root-fire
     rule: os.WriteFile, os.Create, os.Remove, os.Mkdir, os.MkdirAll, os.CreateTemp's directory, a write-flag os.OpenFile (flags resolved through locals) and the destination of os.Rename, os.Link and os.Symlink, on a path built under a root parameter or root-, base- or dir-named field with a caller-controlled component, are reported.

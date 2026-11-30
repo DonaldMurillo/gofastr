@@ -59,14 +59,13 @@ func DetectDialectStrictContext(ctx context.Context, db *sql.DB) (Dialect, error
 	var lastErr error
 	for i := range attempts {
 		probeCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-		var v string
-		err := db.QueryRowContext(probeCtx, "SELECT version()").Scan(&v)
+		pg, err := query.ProbePostgres(probeCtx, db)
 		cancel()
 		if err := ctx.Err(); err != nil {
 			return "", err
 		}
 		if err == nil {
-			if strings.Contains(strings.ToLower(v), "postgresql") {
+			if pg {
 				return DialectPostgres, nil
 			}
 			return DialectSQLite, nil
@@ -200,8 +199,8 @@ func AutoMigratePlanContext(ctx context.Context, db *sql.DB, plan Plan) error {
 		}
 		sort.Strings(names)
 		slog.Info("migrate: skipping routines declared for a different dialect",
-			"declared", dialectString(skippedRoutines[0].Dialect),
-			"running", dialectString(dialect),
+			"declared", DialectLabel(skippedRoutines[0].Dialect),
+			"running", DialectLabel(dialect),
 			"routines", strings.Join(names, ","),
 			"count", len(names),
 		)

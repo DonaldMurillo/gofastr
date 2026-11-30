@@ -30,7 +30,7 @@ Most apps touch only `handler`, `router`, `render`, and `config` directly; `fram
 
 ### `core/stream`
 - **What:** SSE (`SSEWriter`, `SSEBroker`), RFC 6455 WebSockets (`Upgrade`, `CheckUpgradeRequest`, `WebSocketConn`, `Hub`, `WithUpgradeHook`), `ChunkedWriter`, and sequenced-reconnect `StateChannel` (`SnapshotSource`, `CloseOnOverflow`).
-- **Use:** Direct when adding custom SSE/WebSocket endpoints; `battery/rtc` builds on `StateChannel`. Start at `core/stream/sse_broker.go` (`SSEBroker`).
+- **Use:** Direct when adding custom SSE/WebSocket endpoints; `battery/rtc` builds on `StateChannel`. Start at `core/stream/sse_broker.go` (`SSEBroker`). A custom stream that caps streams per caller seats them with `AdmitSeat`, or with `AdmitSeatFunc` when evicting the oldest stream must do more than close a channel; `SeatCap` gives the cap either applies (16 for 0, none when negative).
 - **Key contracts:**
   - `WebSocketConn` validates UTF-8 on both reads (`1007`) and text writes (`Write`/`WriteString` return `stream.ErrInvalidUTF8`; use `WriteBinary` / `Hub.BroadcastBinary` for arbitrary bytes), enforces `ReadLimit` (`1009`) and `MaxControlFramesPerSecond` (`1008`), drains queued writes on `Close`, and supports `CloseWithStatus(code, reason)`. A negative `WSConfig.PongTimeout` disables pong expiry and checks activity every quarter of `ReadIdleTimeout` (10ms floor).
   - `StateChannel` hydrates reconnecting clients with a role-filtered snapshot (`SnapshotFor` + `FilterEvent`) and strictly monotonic sequences paired with `__gofastr.createSequencedReducer`.
@@ -55,7 +55,7 @@ Most apps touch only `handler`, `router`, `render`, and `config` directly; `fram
 
 ### `core/schema`
 - **What:** Entity field definitions, value validation (including precise `json.Number`), and JSON Schema / OpenAPI property generation (`WireName`, character bounds, patterns, enums).
-- **Use:** Direct in entity declarations. Start at `core/schema/schema.go` (`Field`, `Validate`, `JSONSchema`).
+- **Use:** Direct in entity declarations. Start at `core/schema/schema.go` (`Field`, `Validate`, `JSONSchema`). `FieldProperty` is the one field-to-property mapping that `JSONSchema` and `openapi.FieldToSchema` both start from; they differ only in a relation's and a file's `format`, a UUID's `pattern` (JSONSchema) and `readOnly` (OpenAPI).
 
 ### `core/jcs`
 - **What:** Stdlib-only RFC 8785 JSON Canonicalization Scheme (`CanonicalizeJSON` for raw untrusted bytes with strict checks, `Canonicalize` for Go values).
@@ -64,7 +64,7 @@ Most apps touch only `handler`, `router`, `render`, and `config` directly; `fram
 ## Content & rendering
 
 ### `core/render`
-- **What:** Auto-escaping HTML engine (`HTML`, `Tag`, `Text`, `Raw`, `Attr` with an allow-list that drops `on*` event attributes, `Component[T]`, `Layout`).
+- **What:** Auto-escaping HTML engine (`HTML`, `Tag`, `Text`, `Raw`, `Attr` with an allow-list that drops `on*` event attributes, `SafeAttrName` exposing that allow-list, `Component[T]`, `Layout`).
 - **Use:** Direct for all SSR markup. Start at `core/render/html.go` (`HTML`).
 
 ### `core/markdown`
@@ -84,11 +84,11 @@ Most apps touch only `handler`, `router`, `render`, and `config` directly; `fram
 - **Bounds validation:** Repeated `min` or `max` rules use the highest minimum and lowest maximum, regardless of tag order. Both endpoints are included. If the highest minimum exceeds the lowest maximum, `Load` reports the field and both bounds before reading any source, even for fields in unset optional nested structs. String bounds count Unicode code points, not bytes.
 
 ### `core/netguard`
-- **What:** Shared SSRF & origin checks: `IsInternal` (loopback, private, link-local, CGNAT, metadata, IPv4-mapped/NAT64/6to4/Teredo), `GuardedTransport` (ignores `HTTP_PROXY`/`HTTPS_PROXY` so dial-time checks aren't bypassed), `GuardPlainTransport`, `GuardRoundTripper`, `CheckOutboundURL`, `OriginAllowed`, and `IsLoopbackAuthority`.
+- **What:** Shared SSRF & origin checks: `IsInternal` (loopback, private, link-local, CGNAT, metadata, IPv4-mapped/NAT64/6to4/Teredo), `GuardedTransport` (ignores `HTTP_PROXY`/`HTTPS_PROXY` so dial-time checks aren't bypassed), `GuardPlainTransport`, `GuardRoundTripper`, `CheckOutboundURL`, `OriginAllowed`, `IsLoopbackAuthority`, and for a local-only server `LoopbackGuards` (the Host authorities and Origins of the address it bound) with `HostAllowed` and `IsWildcardHost`.
 - **Use:** Indirect (used by webhooks, A2A, harness, Web Bot Auth, MCP). Start at `core/netguard/netguard.go` (`IsInternal`).
 
 ### `core/textsafe`
-- **What:** Text safety primitives: invisible/bidi/C0/C1/tag-character checks (`IsInvisible`, `IsUnsafe`, `StripInvisible`, `StripUnsafe`, preserving valid flag tag sequences), terminal sanitization (`ScrubTerminal`), Postgres-safe text validation (`Storable`—valid UTF-8 without NUL), and panic logging (`Recovered`, `LogPanic`—call directly as `defer textsafe.LogPanic(ctx, msg)`).
+- **What:** Text safety primitives: invisible/bidi/C0/C1/tag-character checks (`IsInvisible`, `IsUnsafe`, `StripInvisible`, `StripUnsafe`, preserving valid flag tag sequences), terminal sanitization (`ScrubTerminal`, and `StripANSI`, which removes whole escape sequences with their parameters), Postgres-safe text validation (`Storable`—valid UTF-8 without NUL), and panic logging (`Recovered`, `LogPanic`—call directly as `defer textsafe.LogPanic(ctx, msg)`).
 - **Use:** Mostly indirect; call `Storable` before raw SQL binds and `ScrubTerminal` before printing untrusted output. Start at `core/textsafe/textsafe.go`.
 
 ### `core/webbotauth`

@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+
+	"github.com/DonaldMurillo/gofastr/internal/asciicase"
 )
 
 var identRe = regexp.MustCompile(`^[a-zA-Z_][a-zA-Z0-9_]*(\.[a-zA-Z_][a-zA-Z0-9_]*)*$`)
@@ -47,13 +49,7 @@ func FitIdent(name string) string {
 }
 
 func identHash(name string) string {
-	folded := []byte(name)
-	for i, c := range folded {
-		if 'A' <= c && c <= 'Z' {
-			folded[i] = c + ('a' - 'A')
-		}
-	}
-	sum := sha256.Sum256(folded)
+	sum := sha256.Sum256([]byte(asciicase.Lower(name)))
 	return hex.EncodeToString(sum[:4])
 }
 
@@ -105,13 +101,7 @@ func QuoteIdent(s string) string {
 func QuoteFolded(s string) string {
 	parts := strings.Split(s, ".")
 	for i, part := range parts {
-		b := []byte(part)
-		for j, c := range b {
-			if 'A' <= c && c <= 'Z' {
-				b[j] = c + ('a' - 'A')
-			}
-		}
-		parts[i] = QuoteIdent(string(b))
+		parts[i] = QuoteIdent(asciicase.Lower(part))
 	}
 	return strings.Join(parts, ".")
 }

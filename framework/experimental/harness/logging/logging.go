@@ -10,6 +10,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/DonaldMurillo/gofastr/internal/fileperm"
 )
 
 // Level is a log level, ordered Trace < Debug < Info < Warn < Error.
@@ -204,7 +206,7 @@ func (w *DailyFileWriter) Write(p []byte) (int, error) {
 			_ = w.current.Close()
 		}
 		path := filepath.Join(w.dir, "harness-"+today+".log")
-		f, err := openDailyFile(path)
+		f, err := fileperm.OpenOwnerOnly(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY)
 		if err != nil {
 			return 0, err
 		}
@@ -212,21 +214,6 @@ func (w *DailyFileWriter) Write(p []byte) (int, error) {
 		w.day = today
 	}
 	return w.current.Write(p)
-}
-
-func openDailyFile(path string) (*os.File, error) {
-	if fi, err := os.Lstat(path); err == nil && fi.Mode()&os.ModeSymlink != 0 {
-		return nil, fmt.Errorf("logging: %s is a symlink; refusing to write the harness log through it", path)
-	}
-	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
-	if err != nil {
-		return nil, err
-	}
-	if err := f.Chmod(0o600); err != nil {
-		_ = f.Close()
-		return nil, err
-	}
-	return f, nil
 }
 
 // Close closes the underlying file.

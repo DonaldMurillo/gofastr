@@ -7,6 +7,11 @@ import (
 	"strings"
 )
 
+// requestIsHTTPS reports whether r came over TLS or with X-Forwarded-Proto: https in any case, or force is set.
+func requestIsHTTPS(r *http.Request, force bool) bool {
+	return force || r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")
+}
+
 // SecurityHeadersConfig controls defensive HTTP response headers.
 type SecurityHeadersConfig struct {
 	ContentSecurityPolicy string
@@ -110,14 +115,7 @@ func SecurityHeaders(cfg SecurityHeadersConfig) Middleware {
 			h.Set("Cross-Origin-Opener-Policy", coop)
 			h.Set("X-XSS-Protection", "0")
 
-			secure := cfg.Secure
-			if !secure && r.TLS != nil {
-				secure = true
-			}
-			if !secure && strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https") {
-				secure = true
-			}
-			if secure && hstsMaxAge > 0 {
+			if requestIsHTTPS(r, cfg.Secure) && hstsMaxAge > 0 {
 				val := "max-age=" + strconv.Itoa(hstsMaxAge)
 				if cfg.HSTSIncludeSub {
 					val += "; includeSubDomains"

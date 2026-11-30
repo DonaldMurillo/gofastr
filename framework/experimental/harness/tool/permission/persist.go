@@ -44,19 +44,19 @@ func SavePreset(path string, pf *PresetFile) error {
 	if pf.SchemaVersion == 0 {
 		pf.SchemaVersion = 1
 	}
+	sortRules(pf.Rules)
+	return writeRuleFile(path, pf)
+}
+
+func writeRuleFile(path string, v any) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
-	sortRules(pf.Rules)
-	data, err := json.MarshalIndent(pf, "", "  ")
+	data, err := json.MarshalIndent(v, "", "  ")
 	if err != nil {
 		return err
 	}
-	tmp := path + ".tmp"
-	if err := fileperm.WriteOwnerOnly(tmp, data); err != nil {
-		return err
-	}
-	return os.Rename(tmp, path)
+	return fileperm.ReplaceOwnerOnly(path, data)
 }
 
 func sortRules(rules []Rule) {

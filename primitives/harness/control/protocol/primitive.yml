@@ -2,11 +2,24 @@ primitive: harness.control.protocol
 summary: The harness wire protocol - the closed Command and Event unions with their kind strings, the canonical EventEnvelope every transport carries verbatim, the handshake, the JSON codec, and the stable Error reason codes.
 code:
   - framework/experimental/harness/control/protocol.go
+  - framework/experimental/harness/control/resume.go
 docs:
   - framework/docs/content/harness-architecture.md
 on_change:
   - A new command or event kind is added in four places in protocol.go (the type, its Kind method, the All*Kinds list and the decode switch) and changes the handshake's kind lists, which clients read.
 invariants:
+  - id: one-command-session
+    rule: CommandSession names the session of every command that carries a SessionID and reports none for CreateSession, and the ws and mcpserver scope checks read a command's session only through it.
+    enforced_by:
+      - test: framework/experimental/harness/control.TestCommandSessionCoversEveryCommand
+      - test: framework/experimental/harness/control/ws.TestWSAttachOutsideTokenScopeRefused
+  - id: one-resume-cursor
+    rule: ParseEventID reads every transport's resume cursor - rest's Last-Event-ID header, ws's lastEventId parameter and mcpserver's since= - so "" means no resume, a decimal uint64 resumes after it, and anything else is refused.
+    enforced_by:
+      - test: framework/experimental/harness/control.TestParseEventIDIsTheOneResumeCursor
+      - test: framework/experimental/harness/control/rest.TestSSERefusesBadLastEventID
+      - test: framework/experimental/harness/control/ws.TestWSRefusesBadLastEventID
+      - test: framework/experimental/harness/control/mcpserver.TestEventsResourceReplaysSince
   - id: commands-refuse-ambiguous-keys
     rule: UnmarshalCommand refuses a frame with a duplicate or case-folded key at any depth, in the envelope or the body, and still ignores body fields it does not know.
     enforced_by:
@@ -46,3 +59,11 @@ decisions:
       - option: An open registry where plugins add their own kinds.
         why: The handshake could no longer list every kind, and a client could not tell an unknown kind from a malformed frame.
     upholds: [unknown-kind-is-refused, kind-lists-match-codecs]
+  - id: session-and-cursor-in-the-protocol
+    date: 2026-11-30
+    status: accepted
+    decision: The protocol package owns CommandSession and ParseEventID; ws's and mcpserver's commandSession type switches and rest's lastEventID, ws's inline lastEventId parse and mcpserver's since= parse were removed.
+    rejected:
+      - option: Let each transport name a command's session and parse its own cursor.
+        why: The copies drifted - mcpserver's commandSession had no AttachSession, DetachSession or CustomCommand case - and a cursor rule fixed in one transport missed the others.
+    upholds: [one-command-session, one-resume-cursor]

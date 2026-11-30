@@ -58,12 +58,7 @@ func (i *Issuer) Begin(ctx context.Context, claims Claims, desc string) (mintID 
 	if i.channel == nil {
 		return "", ErrNoChannel
 	}
-	if claims.JTI == "" {
-		claims.JTI = ids.NewJTI()
-	}
-	if claims.ExpiresAt == 0 {
-		claims.ExpiresAt = i.now().Add(24 * time.Hour).Unix()
-	}
+	claims = claims.withDefaults(i.now())
 	code, err := generateCode()
 	if err != nil {
 		return "", err
@@ -146,12 +141,9 @@ var _ Channel = PrintTTYChannel{}
 // ClaimsFor returns 24h claims bound to one session and identity class, with no mint right.
 func ClaimsFor(session ids.SessionID, identity control.IdentityClass) Claims {
 	return Claims{
-		Ver:            VerCurrent,
-		JTI:            ids.NewJTI(),
 		Sessions:       []ids.SessionID{session},
 		IdentityClass:  identity,
-		ExpiresAt:      time.Now().Add(24 * time.Hour).Unix(),
 		CanMint:        false,
 		CriticalClaims: []string{"sessions", "identity_class"},
-	}
+	}.withDefaults(time.Now())
 }

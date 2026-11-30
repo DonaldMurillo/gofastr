@@ -20,10 +20,6 @@ invariants:
     rule: CommandPalette and ShortcutSheet FallbackHref, CommandPalette SearchPage, InlineEdit Action and Return and every headless endpoint refuse a path through the one uiaction.SameOriginPath, which wants one leading slash and no backslash anywhere.
     enforced_by:
       - test: framework/ui.TestSameOriginPathGuardsAgree
-  - id: one-reserved-signal-guard
-    rule: ConfirmAction, the interactive signal emitters and headless refuse __proto__, constructor and prototype as a signal name through the one uiaction.ReservedSignalName.
-    enforced_by:
-      - test: framework/ui.TestSignalNameGuardsAgree
   - id: palette-needs-a-source
     rule: CommandPalette panics with neither RPCPath nor Commands, and with Search but no Commands, because the Commands are the list a reader sees before typing.
     enforced_by:
@@ -299,12 +295,3 @@ decisions:
         why: A browser reads a backslash as a slash, so the kit's stricter rule is the safe one and headless had no reason to differ.
     revisit_if: A headless endpoint needs a literal backslash in its path.
     upholds: [one-same-origin-path-guard]
-  - id: one-reserved-signal-guard
-    date: 2026-11-30
-    status: accepted
-    decision: The reserved signal names are one list, uiaction.ReservedSignalName, called by ConfirmAction, core-ui/interactive and headless; ConfirmAction's character class and SetSignal's double-quote refusal stay as surface rules on top of it.
-    rejected:
-      - option: Hold every emitter to ConfirmAction's [A-Za-z0-9_-].
-        why: Only ConfirmAction's name lands in an attribute selector; the other emitters accept names apps already use, and the runtime refuses only the reserved keys.
-    revisit_if: The runtime refuses another signal name, or another emitter puts a name into a selector.
-    upholds: [one-reserved-signal-guard]

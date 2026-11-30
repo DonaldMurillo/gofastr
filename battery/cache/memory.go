@@ -1,7 +1,6 @@
 package cache
 
 import (
-	"container/heap"
 	"container/list"
 	"context"
 	"encoding/json"
@@ -9,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/DonaldMurillo/gofastr/internal/expiryheap"
 	"github.com/DonaldMurillo/gofastr/internal/jsonexact"
 )
 
@@ -23,30 +23,8 @@ func (e *memoryEntry) isExpired() bool {
 	return !e.expiresAt.IsZero() && time.Now().After(e.expiresAt)
 }
 
-type expiryHeap []*memoryEntry
-
-func (h expiryHeap) Len() int           { return len(h) }
-func (h expiryHeap) Less(i, j int) bool { return h[i].expiresAt.Before(h[j].expiresAt) }
-
-func (h expiryHeap) Swap(i, j int) {
-	h[i], h[j] = h[j], h[i]
-	h[i].heapIndex, h[j].heapIndex = i, j
-}
-
-func (h *expiryHeap) Push(x any) {
-	entry := x.(*memoryEntry)
-	entry.heapIndex = len(*h)
-	*h = append(*h, entry)
-}
-
-func (h *expiryHeap) Pop() any {
-	last := len(*h) - 1
-	entry := (*h)[last]
-	entry.heapIndex = -1
-	(*h)[last] = nil
-	*h = (*h)[:last]
-	return entry
-}
+func (e *memoryEntry) Deadline() time.Time { return e.expiresAt }
+func (e *memoryEntry) Slot() *int          { return &e.heapIndex }
 
 // MemoryCache is an in-memory Cache implementation backed by a map with
 // read-write mutex for thread safety.
@@ -57,7 +35,7 @@ type MemoryCache struct {
 	stopCh   chan struct{}
 	stopOnce sync.Once
 	lruList  *list.List
-	expiries expiryHeap
+	expiries expiryheap.Heap[*memoryEntry]
 }
 
 // NewMemoryCache creates a new in-memory cache.
@@ -109,12 +87,11 @@ func (mc *MemoryCache) evictExpired() {
 
 func (mc *MemoryCache) evictExpiredLocked() {
 	if mc.lruList != nil {
-		if len(mc.expiries) == 0 {
+		if mc.expiries.Len() == 0 {
 			return
 		}
 		now := time.Now()
-		for len(mc.expiries) > 0 && now.After(mc.expiries[0].expiresAt) {
-			entry := mc.expiries[0]
+		for entry, ok := mc.expiries.Min(); ok && now.After(entry.expiresAt); entry, ok = mc.expiries.Min() {
 			mc.removeLocked(entry.lru.Value.(string), entry)
 		}
 		return
@@ -152,17 +129,12 @@ func (mc *MemoryCache) removeLocked(key string, entry *memoryEntry) {
 }
 
 func (mc *MemoryCache) removeExpiryLocked(entry *memoryEntry) {
-	if entry.heapIndex >= 0 {
-		heap.Remove(&mc.expiries, entry.heapIndex)
-	}
+	mc.expiries.Remove(entry)
 }
 
 func (mc *MemoryCache) replaceExpiryLocked(old, entry *memoryEntry) {
 	if old.heapIndex >= 0 && !entry.expiresAt.IsZero() {
-		entry.heapIndex = old.heapIndex
-		old.heapIndex = -1
-		mc.expiries[entry.heapIndex] = entry
-		heap.Fix(&mc.expiries, entry.heapIndex)
+		mc.expiries.Replace(old, entry)
 	} else {
 		mc.removeExpiryLocked(old)
 	}
@@ -214,10 +186,7 @@ func (mc *MemoryCache) Get(_ context.Context, key string, dest any) error {
 // Set stores a value in the cache with the given TTL.
 func (mc *MemoryCache) Set(_ context.Context, key string, value any, ttl time.Duration) error {
 	k := mc.prefixedKey(key)
-	effectiveTTL := ttl
-	if effectiveTTL == 0 {
-		effectiveTTL = mc.cfg.defaultTTL
-	}
+	effectiveTTL := mc.cfg.ttlFor(ttl)
 
 	if effectiveTTL < 0 {
 		mc.mu.Lock()
@@ -265,7 +234,7 @@ func (mc *MemoryCache) Set(_ context.Context, key string, value any, ttl time.Du
 			entry.lru = mc.lruList.PushFront(k)
 		}
 		if !entry.expiresAt.IsZero() && entry.heapIndex < 0 {
-			heap.Push(&mc.expiries, entry)
+			mc.expiries.Push(entry)
 		}
 	}
 	mc.items[k] = entry
@@ -309,7 +278,7 @@ func (mc *MemoryCache) Clear(_ context.Context) error {
 	mc.items = make(map[string]*memoryEntry)
 	if mc.lruList != nil {
 		mc.lruList.Init()
-		mc.expiries = nil
+		mc.expiries.Reset()
 	}
 	mc.mu.Unlock()
 	return nil

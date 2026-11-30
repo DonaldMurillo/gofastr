@@ -23,6 +23,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/router"
 	"github.com/DonaldMurillo/gofastr/framework/access"
 	"github.com/DonaldMurillo/gofastr/framework/dev"
+	"github.com/DonaldMurillo/gofastr/internal/credheader"
 )
 
 func (ds *UIHost) handleRuntimeJS(w http.ResponseWriter, r *http.Request) {
@@ -63,7 +64,7 @@ func (ds *UIHost) Mount(r *router.Router) {
 				i18n.HTTPError(w, req, http.StatusUnauthorized, i18n.StatusPhrase(http.StatusUnauthorized))
 				return
 			}
-			stripAmbientCredentials(req)
+			credheader.StripAmbient(req.Header)
 			path := ds.embedSurfacePath(g)
 			if path == "" {
 				path = "\x00none"

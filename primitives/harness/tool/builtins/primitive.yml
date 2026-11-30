@@ -9,7 +9,7 @@ code:
 docs:
   - framework/docs/content/harness-architecture.md
 on_change:
-  - A new built-in declares Mutating truthfully, joins a pack in PackTools, and gets an argv summary in engine FormatArgvSummary so the permission prompt names what it touches.
+  - A new built-in declares Mutating truthfully, joins a pack in PackTools, and gets an argv summary in permission.ArgvSummary so the permission prompt names what it touches.
 invariants:
   - id: toolsearch-always-exposed
     rule: Source.Tools includes ToolSearch whatever EnabledPacks names, an unknown pack included.

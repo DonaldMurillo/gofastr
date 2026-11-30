@@ -507,15 +507,12 @@ func holdStreamStatus(t *testing.T, addr string) int {
 	return res.StatusCode
 }
 
-// One removal pass spliced a nested escape back together: the text/plain
-// hold body (curl in a terminal) still carried a live "\x1b[31m".
-func TestStripANSIDoesNotReassemble(t *testing.T) {
-	for _, in := range []string{"\x1b[\x1b[31m31mred", "\x1b[\x1b[\x1b[0m0m1mx"} {
-		if got := stripANSI(in); strings.Contains(got, "\x1b[") {
-			t.Errorf("stripANSI(%q) = %q, still an escape sequence", in, got)
-		}
-	}
-	if got := stripANSI("\x1b[1mok\x1b[0m"); got != "ok" {
-		t.Errorf("stripANSI kept %q, want ok", got)
+// The hold page's detail reaches curl in a terminal as text/plain, so it
+// loses whole escape sequences, OSC and nested CSI included.
+func TestHoldDetailLosesWholeEscapes(t *testing.T) {
+	h := &devHold{changed: make(chan struct{}), srv: &http.Server{}}
+	h.show("building", "\x1b]0;pwned\x07\x1b[\x1b[31m31mred \x9b1mok\x1b[0m")
+	if _, detail, _, _ := h.state(); strings.ContainsAny(detail, "\x1b\u009b") || strings.Contains(detail, "pwned") {
+		t.Errorf("hold detail kept an escape: %q", detail)
 	}
 }

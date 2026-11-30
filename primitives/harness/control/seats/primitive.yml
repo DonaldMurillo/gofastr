@@ -2,15 +2,11 @@ primitive: harness.control.seats
 summary: Per-principal admission for long-lived control streams (REST SSE, websocket, MCP streamable-HTTP GET) - one process-wide SeatTable, a default cap of DefaultStreamSeats, and Refuse or EvictOldest on overflow through core/stream's shared AdmitSeat.
 code:
   - framework/experimental/harness/control/seats.go
-twins:
-  - job: Resolve a seat cap of 0 to the default of 16 seats per principal.
-    why: control exports DefaultStreamSeats as a public number while core/stream keeps its default unexported, so control resolves 0 itself before AdmitSeat resolves it again; TestSeatTableCapAndEviction pins the two to the same number.
-    sites:
-      - path: framework/experimental/harness/control/seats.go
-        note: seatsFor and DefaultStreamSeats, for SeatTable.AcquireSeat.
-      - path: core/stream/seats.go
-        note: seatsFor and defaultSeatsPerPrincipal, for AdmitSeat.
 invariants:
+  - id: one-default-cap
+    rule: SeatTable.AcquireSeat passes its cap to core/stream.AdmitSeat unresolved, so stream.SeatCap is the one place a cap of 0 becomes the default, and DefaultStreamSeats only names that number.
+    enforced_by:
+      - test: framework/experimental/harness/control.TestSeatTableCapAndEviction
   - id: default-cap-matches-core-stream
     rule: A cap of 0 admits exactly DefaultStreamSeats streams per principal, the same number core/stream.AdmitSeat admits for a cap of 0, and a negative cap admits without limit.
     enforced_by:
@@ -42,3 +38,11 @@ decisions:
       - option: No cap.
         why: Each stream parks a handler goroutine, a bus subscription and a revocation watcher, so one token could hold unbounded resident state.
     upholds: [default-cap-matches-core-stream]
+  - id: cap-resolved-in-core-stream
+    date: 2026-11-30
+    status: accepted
+    decision: control's own seatsFor was removed, and AcquireSeat leaves a cap of 0 for stream.SeatCap to resolve.
+    rejected:
+      - option: Keep seatsFor resolving 0 to DefaultStreamSeats before AdmitSeat resolves it again.
+        why: Two resolutions of one default drift apart the day one number changes; only a test pinned them together.
+    upholds: [one-default-cap]

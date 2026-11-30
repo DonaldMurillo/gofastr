@@ -26,11 +26,43 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Added
 
+- **`netguard.LoopbackGuards`, `netguard.HostAllowed` and
+  `netguard.IsWildcardHost`** compute and check the Host and Origin
+  allow-lists of a local-only server from the address it bound. They moved
+  out of the CLI, and the harness web sidecar now pins its Host with them
+  instead of admitting any loopback host. See
+  [Core packages](framework/docs/content/core-packages.md).
+- **`textsafe.StripANSI`** removes whole escape sequences (CSI, OSC, DCS,
+  SOS, PM, APC, 7-bit and 8-bit) with their parameters. The harness TUI's
+  modals and the dev hold page use it. See
+  [Core packages](framework/docs/content/core-packages.md).
+- `migrate.DialectLabel` renders a dialect the way the `app_routines` MCP
+  tool shows it, `all` for a routine with no dialect.
 - **`middleware.CSRFHiddenInput(masked)`** returns the hidden `_csrf`
   input for a masked CSRF token, and `middleware.CSRFFormField` names the
   field. `ui.Form` and `battery/auth`'s `CSRFInputHTML` and
   `CSRFInputFromCtx` render through it. See
   [Security](framework/docs/content/security.md#masked-tokens).
+- **`stream.AdmitSeatFunc` and `stream.SeatCap`** in `core/stream`:
+  `AdmitSeat` with an eviction callback, and the per-caller cap it applies
+  (16 for 0). The MCP server's SSE subscriber seats now go through them. See
+  [Core packages](framework/docs/content/core-packages.md#corestream).
+- **`moduleproto.EncodeFrame(f, maxFrameBytes)`** marshals a process-module
+  frame and returns `*moduleproto.OvercapError` when it passes the cap. The
+  codec and the host's `413` check for `module.http` both use it. See
+  [Process modules](framework/docs/content/process-modules.md).
+- **`schema.FieldProperty(f)`** in `core/schema` returns the JSON Schema
+  property that `schema.JSONSchema` and `openapi.FieldToSchema` now both
+  build on. `JSONSchema` changes to match the OpenAPI output: a decimal
+  field no longer carries `minimum`/`maximum` (a string cannot be bounded
+  that way), and an `Enum` with no values has no `enum` key instead of an
+  empty or null one. See
+  [Core packages](framework/docs/content/core-packages.md#coreschema).
+- **`query.ProbePostgres(ctx, q)`** in `core/query` asks once for
+  `SELECT version()` and reports whether the banner names PostgreSQL, or
+  the query's error. `query.IsPostgres`, `migrate.DetectDialectStrictContext`
+  and the CRUD handler's dialect probe all call it. See
+  [Migrations](framework/docs/content/migrations.md).
 - **Project CLI plugins can declare `go_package` and `config`**
   in `gofastr.settings.yml`. `gofastr plugin trust` builds and verifies the Go
   command before caching its executable. See
@@ -93,6 +125,60 @@ few lines, and link the PR or the docs page for the rest.
   Table, Menu, Tree and the rest) now panics on a backslash at any
   position, as the `framework/ui` kit already did, since a browser reads
   a backslash as a slash. Before, only `/\` at the start was refused.
+- **The log battery's file sink, the harness log and kiln's journal open
+  their file one way**: a symlink at the path is refused on every platform
+  (the file sink refused it only where `O_NOFOLLOW` exists), and the
+  harness log and journal also open with `O_NOFOLLOW`, so a symlink swapped
+  in after the check is not followed.
+
+- **The harness argv summary moved to `permission.ArgvSummary`**, beside
+  quiet mode's parser of it; `engine.FormatArgvSummary` is gone. The
+  summaries it writes are unchanged.
+
+- **The harness replaces its credential store, repository-secrets
+  approvals and permission rule files whole** through
+  `fileperm.ReplaceOwnerOnly`: a fresh owner-only temporary file renamed
+  over the old one. The approvals file was rewritten in place, so a crash
+  could truncate it, and the other three wrote a fixed `<name>.tmp` that
+  followed a symlink planted there.
+
+- **The harness's `skillmd.Parse` reads through an `os.Root`** over the
+  file's directory and refuses a symlinked `SKILL.md`, as the skill
+  registry already did; the registry now calls it.
+
+- **The harness maintainer export redacts every secret shape the session
+  store redacts on write**, from one shared list, plus e-mail addresses
+  and hex tokens. It now also catches `gho_` tokens, short `sk-` keys,
+  whole PEM key bodies and `NAME_API_KEY=value` assignments, and
+  `redactions.json` counts fine-grained GitHub tokens as `github-pat` and
+  provider keys as `provider-key`.
+
+- **The harness control transports share one set of request checks**,
+  package `control/gate`. `mcpserver.HTTPHandler` gains `AllowedHosts`
+  and `AllowedOrigins` and now refuses a browser `Origin` it does not
+  list, reads the token from `X-Harness-Token` or `?token=` as well as
+  `Bearer`, refuses a POST over 4 MiB with 413 instead of truncating it,
+  and rechecks revocation every 10 s. A `ws` message is capped at 4 MiB
+  (was 16 MiB) and `ws` accepts a `Bearer` token. The rest events stream
+  answers `Cache-Control: no-store`. The scope check is
+  `auth.Claims.Authorize`. See
+  [Harness architecture](framework/docs/content/harness-architecture.md).
+
+- **The harness control plane's MCP POST accepts the same JSON media types
+  as `core/mcp`**: any type with a `+json` suffix, through
+  `handler.IsJSONContentType`, instead of only `application/*+json`. Its GET
+  replay frames events with `mcp.StreamSSE`, so a payload holding `event:`
+  or `id:` text is no longer rewritten.
+
+- **`registry.InjectAttribute`, `Attribute` and `AddAttributeToken` take
+  the attribute names `render.Attr` writes.** They now refuse an `on*`
+  name and a dotted name, and the rule is exported as
+  `render.SafeAttrName`.
+
+- **`gofastr build` and `check-embed` print one verdict.** Both now print
+  every note with a `check-embed:` prefix, the same fix line for a server
+  action, and the same advice for a path they cannot verify.
+
 - **The embed gates catch more server-action calls.** The embed boot
   check and `check-embed` now refuse client JS that reads
   `G.serverAction` in any way, including `G.serverAction.call(...)`,
@@ -218,6 +304,34 @@ few lines, and link the PR or the docs page for the rest.
   v5 leaves dotfiles out.
 
 ### Fixed
+- The harness TUI keeps a tool call's `●` marker out of markdown styling,
+  as it already did for the other entry markers.
+- The `gofastr dev` hold page drops OSC and 8-bit escape sequences from the
+  build output it shows, not only CSI colour codes, so its text/plain body
+  cannot set a terminal's title or hyperlinks.
+- The harness session store's `RotateKEK` and `ImportDEK` refuse a key
+  that is not 32 bytes. They used to wrap the DEK under a 16- or 24-byte
+  key, which `LoadOrCreateDEK` can never unwrap, locking the log.
+- The WebSocket upgrade's default origin check (`stream.WSConfig` with no
+  `CheckOrigin`) is `netguard.OriginAllowed`, so a hostless `Origin` such
+  as `null` is refused even on a request with no `Host`.
+- `auth.MemoryTwoFAStore.CompareAndSwapTwoFA` stores a copy of the new
+  state, so a caller that changes its backup-code slice afterwards no
+  longer changes the stored state.
+- **`MemoryQueue.Nack` dead-letters a job whose `MaxAttempts` is negative**,
+  as the memory worker and `DBQueue` already did, instead of
+  requeueing it forever. All backends now share one retry decision.
+
+
+- **A signal-bound URL attribute is blanked the same on the server and in
+  the browser.** `BindAttr`'s server stamp now also strips the Unicode
+  spaces the runtime strips before it reads the scheme, so a value like
+  `"\u00a0javascript:..."` is blanked on first paint too.
+
+- **`textsafe.Truncate` no longer cuts inside a multi-byte character.**
+  A capped log line stays valid UTF-8. A recovered panic value is capped
+  by the same function, so it now fits in 4 KiB and ends in
+  ` … (truncated)` instead of `…(truncated)`.
 - **BREAKING:** `handler.IsSafeRelativePath` and `handler.SafeRelativePathOr`
   reject paths with `.` or `..` segments, including percent-encoded forms.
   Use the final rooted target (for example, `/reports` instead of
@@ -630,6 +744,21 @@ few lines, and link the PR or the docs page for the rest.
   stays unreachable, `SweepErasureRetention` returns the error and deletes
   nothing, instead of sweeping with a guessed SQLite dialect
   ([#908](https://github.com/DonaldMurillo/gofastr/pull/908)).
+- **Kiln spells `api_prefix` the way the app mounts it.** A prefix such as
+  `v1//api` or `v1/./api` is stored as `v1/api`, so the PWA deny list and the
+  page and entity collision checks name the path entity CRUD is served at.
+- **In-process nested filters refuse with the HTTP reasons.** A
+  `ListOptions.NestedFilters` or TypedQuery nested filter that names an unknown
+  relation or field, a `no_query` field or a bad value now returns the same
+  `error.nested_*` reason as the `?rel.field=` query, keyed `relation.field`.
+- **A file field's `placeholder` is refused when the page would not paint
+  it.** `ImageDerivatives.Validate` now checks it with `urlsafe.InlineRaster`,
+  the render sink's rule, so a data URI carrying `%0d`, `%0a` or a backslash is
+  refused instead of stored as a placeholder that never shows.
+- **`i18nui.HTML` reads an unknown placeholder the way `i18n.Fill` does.** A
+  translation such as `{{x {{verb}}` now stays as written, up to the first
+  `}}`, instead of filling the inner `{{verb}}`; `Fill`, `Phrase.Text` and the
+  runtime's `say()` already read it that way.
 
 #### Fixes that may need a change in your app
 

@@ -10,7 +10,10 @@ docs:
   - framework/docs/content/uploads.md
 twins:
   - job: Assemble SSE data fields for generated entity watchers.
-    why: The standalone SDKs run in different languages with different streaming APIs; TestSDKWatchPreservesSSEData runs both against the same feed.
+    why: The Go client and the JavaScript SDK are generated source in two languages, read with a bufio scanner and a Fetch stream, so no code can be shared; TestSDKWatchPreservesSSEData runs both generated clients against the same feed.
+    status: apart
+    parity:
+      - cmd/gofastr/internal/appgen.TestSDKWatchPreservesSSEData
     sites:
       - path: cmd/gofastr/internal/appgen/generate_client.go
         note: watchSSE reads with a Go scanner.

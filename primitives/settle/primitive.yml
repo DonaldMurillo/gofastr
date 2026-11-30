@@ -4,7 +4,11 @@ code:
   - internal/settle/
 twins:
   - job: Bound an outcome write after its unit of work returned at 10s on a context detached from the caller.
-    why: battery/queue and battery/webhook stay unmountable, and unmount refuses a package that imports a gofastr internal/ package; each keeps a settleTimeout pinned to settle.Timeout.
+    why: battery/queue and battery/webhook must stay unmountable, and gofastr unmount refuses a package that imports a gofastr internal/ package, so neither can call internal/settle; each keeps a settleTimeout pinned to settle.Timeout, and the settlectx analyzer holds the detach.
+    status: apart
+    parity:
+      - battery/queue.TestSettleTimeoutMatchesSettle
+      - battery/webhook.TestSettleTimeoutMatchesSettle
     sites:
       - path: internal/settle/settle.go
         note: Timeout and Context.

@@ -6,28 +6,6 @@ docs:
   - framework/docs/content/harness-architecture.md
 on_change:
   - A new quiet-mode command or tool is checked for every way it can run a process, write a file or read outside the working directory before it joins the allow-list, and the docs' quiet-mode list changes with it.
-twins:
-  - job: Write a rule file owner-only through a temporary file and a rename, making its directory 0700.
-    why: Presets and persistent rules have different JSON wrappers and grew separately; nothing keeps them from one writer.
-    sites:
-      - path: framework/experimental/harness/tool/permission/persist.go
-        note: SavePreset.
-      - path: framework/experimental/harness/tool/permission/persistent.go
-        note: savePersistent.
-  - job: Map an answer's Decision to an allow, deny or ask Rule action and mint a literal rule.
-    why: AnswerToRuleWithPersist was added beside AnswerToRule for ScopeAlways and copied the mapping instead of calling a shared one.
-    sites:
-      - path: framework/experimental/harness/tool/permission/permission.go
-        note: AnswerToRule.
-      - path: framework/experimental/harness/tool/permission/persistent.go
-        note: AnswerToRuleWithPersist.
-  - job: The argv summary format, written by the dispatcher and parsed by quiet mode ("Read:<path>", "Ls:<path>", "Glob:<pattern> --root <dir>", "Grep:<pattern> --path <p> --glob <g>").
-    why: One package formats and another parses, with no shared type; a renamed flag on one side makes quiet mode ask, never allow.
-    sites:
-      - path: framework/experimental/harness/engine/tool_dispatch.go
-        note: FormatArgvSummary.
-      - path: framework/experimental/harness/tool/permission/quietpaths.go
-        note: quietPathsInside.
 invariants:
   - id: rules-literal-unless-glob
     rule: A rule matches its ArgvGlob as an exact string unless Glob is set, and every rule minted from an answer (AnswerToRule and AnswerToRuleWithPersist, ScopeAlways included) has Glob unset and survives a save and load unwidened.
@@ -70,6 +48,34 @@ invariants:
     rule: SavePreset and the persistent-rule save write files with no group or other permission bits, in directories created 0700.
     enforced_by:
       - test: framework/experimental/harness/tool/permission.TestRuleFilesAreOwnerOnly
+  - id: one-argv-format
+    rule: ArgvSummary writes the argv summary and quietPathsInside parses it in the same package, through the same flag names (--root, --path, --glob) and quoting, so every summary of a Read, Ls, Glob or Grep call inside the working directory parses back as inside.
+    enforced_by:
+      - test: framework/experimental/harness/tool/permission.TestArgvSummaryRoundTripsThroughQuietMode
+  - id: one-summary-quote
+    rule: Every quoted word of an argv summary goes through quoteWord, which single-quotes it with each ' spelled as '\''; a Bash cwd or env word is quoted unless it is all shell-safe characters, a search word only when it holds whitespace or a quote.
+    enforced_by:
+      - test: framework/experimental/harness/engine.TestBashSummaryShowsEnvAndCwd
+      - test: framework/experimental/harness/engine.TestArgvSummaryKeepsPlainSearchSpelling
+      - test: framework/experimental/harness/tool/permission.TestArgvSummaryRoundTripsThroughQuietMode
+  - id: bash-summary-carries-env-and-cwd
+    rule: The argv summary of a Bash call is the command behind its cwd and env, spelled and quoted the way a shell would run them, so a rule for the bare command never matches a call with env or cwd.
+    enforced_by:
+      - test: framework/experimental/harness/engine.TestBashSummaryShowsEnvAndCwd
+      - test: framework/experimental/harness/engine.TestQuietModeAsksForBashEnvAndCwd
+  - id: search-summary-names-where-it-reads
+    rule: The argv summary of Grep and Glob holds the directory and file glob they read, quoting a word only when it holds whitespace or a quote, so a plain pattern keeps the spelling saved approvals use.
+    enforced_by:
+      - test: framework/experimental/harness/engine.TestArgvSummaryNamesSearchRoot
+      - test: framework/experimental/harness/engine.TestArgvSummaryKeepsPlainSearchSpelling
+  - id: one-rule-file-writer
+    rule: SavePreset and savePersistent both write through writeRuleFile, which replaces the file whole with fileperm.ReplaceOwnerOnly, so neither is rewritten in place nor written through a symlink planted at its ".tmp" name.
+    enforced_by:
+      - test: framework/experimental/harness/tool/permission.TestRuleFilesAreReplacedWhole
+  - id: one-answer-mapping
+    rule: AnswerToRule and AnswerToRuleWithPersist map an answer's Decision through answerAction, so allow and deny keep their action and anything else becomes ask, whatever the scope.
+    enforced_by:
+      - test: framework/experimental/harness/tool/permission.TestEveryAnswerScopeMapsTheDecisionAlike
   - id: promote-replaces-action
     rule: Promote leaves one preset and profile rule per Tool, ArgvGlob and Glob, carrying the promoted rule's action, and removes the promoted rule from the session.
     enforced_by:
@@ -127,3 +133,32 @@ decisions:
     rejected:
       - option: TOML presets.
         why: Writing them would pull in a TOML writer beside the reader the harness already ships.
+  - id: merge-rule-file-writers
+    date: 2026-11-30
+    status: accepted
+    decision: SavePreset's and savePersistent's own fixed ".tmp" write and rename were merged into writeRuleFile on fileperm.ReplaceOwnerOnly, whose random temporary name does not follow a symlink planted at the fixed one.
+    rejected:
+      - option: Keep a writer per file format.
+        why: The two differed only in their JSON wrapper, which the caller now passes in.
+    upholds: [one-rule-file-writer, rule-files-owner-only]
+  - id: merge-answer-mapping
+    date: 2026-11-30
+    status: accepted
+    decision: The Decision-to-action switch AnswerToRuleWithPersist had copied for ScopeAlways was removed; both callers use answerAction.
+    upholds: [one-answer-mapping]
+  - id: argv-format-beside-its-parser
+    date: 2026-11-30
+    status: accepted
+    decision: The engine's FormatArgvSummary moved here as ArgvSummary, so the format and quiet mode's parse share the flag-name constants and a round-trip test, and engine.FormatArgvSummary was removed; the engine's permission middleware calls ArgvSummary.
+    rejected:
+      - option: Keep the format in the engine and export the flag names from here.
+        why: The prefixes and the quoting would still be written in one package and read in another, and nothing would fail when they drifted.
+    upholds: [one-argv-format]
+  - id: two-quote-predicates-one-escape
+    date: 2026-11-30
+    status: accepted
+    decision: The engine's shellQuote and summaryWord became one quoteWord taking the predicate for a word that needs no quotes; the two predicates stay different on purpose, because a search pattern quoted only for whitespace or a quote keeps the spelling earlier search approvals were saved under, while a Bash cwd or env word must read as the shell would run it.
+    rejected:
+      - option: One predicate for both.
+        why: Either saved search approvals stop matching, or a cwd holding ; or $ is spelled unquoted in a Bash summary.
+    upholds: [one-summary-quote]

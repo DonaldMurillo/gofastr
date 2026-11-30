@@ -6,6 +6,10 @@ code:
 docs:
   - framework/docs/content/auth.md
 invariants:
+  - id: stored-state-is-a-copy
+    rule: A 2FA store keeps its own copy of a state it is handed by SetTwoFA or CompareAndSwapTwoFA, so a caller changing its slice later changes nothing stored.
+    enforced_by:
+      - test: battery/auth.TestTwoFAStoreContract
   - id: plugin-config
     rule: Challenge and verify get a 10/min per-IP floor, a pending session gets ChallengeAttemptsPerSession codes in total (default 10) before it is deleted, a budget-store error refuses the attempt and keeps the session, the enrolment URL carries the period, and production refuses the in-memory store.
     enforced_by:
@@ -93,7 +97,10 @@ decisions:
     upholds: [step-accepted-once]
 twins:
   - job: Store 2FA state with a compare-and-swap and single-use backup codes.
-    why: MemoryTwoFAStore compares structs under a mutex and EntityTwoFAStore compares a version and columns in SQL; they share the TwoFAStore and TwoFAStateSwapper contracts.
+    why: MemoryTwoFAStore compares structs under a mutex and EntityTwoFAStore compares a version and columns in SQL with a sealed secret, so the two cannot share code; TestTwoFAStoreContract runs one contract over both.
+    status: apart
+    parity:
+      - battery/auth.TestTwoFAStoreContract
     sites:
       - path: battery/auth/twofa.go
         note: MemoryTwoFAStore.

@@ -73,15 +73,8 @@ func bindToolParams(ctx context.Context, params map[string]any, dst any) error {
 				if clean != s {
 					return Fail(400, ReasonParameterControlByte, map[string]any{"source": source, "name": strconv.Quote(tag)})
 				}
-				if tf.absent(s) {
-					continue
-				}
-				fv := settableField(rv, tf.index)
-				if !fv.IsValid() {
-					continue
-				}
-				if err := setTagged(fv, s); err != nil {
-					return Fail(400, ReasonInvalidParameter, map[string]any{"source": source, "name": strconv.Quote(tag), "detail": err.Error()})
+				if err := bindTaggedValue(rv, tf, source, s); err != nil {
+					return err
 				}
 			}
 		}

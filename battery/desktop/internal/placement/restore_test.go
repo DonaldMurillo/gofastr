@@ -63,3 +63,24 @@ func TestRestoreFitsSmallWorkArea(t *testing.T) {
 		t.Fatalf("restored %+v, want small work area %+v", got, screen)
 	}
 }
+
+// A frame meets a screen when at least 100 by 50 points of it lie there, scaled for the screen's units.
+func TestMeetsNeedsAHundredByFifty(t *testing.T) {
+	screen := Rect{X: 0, Y: 0, W: 1000, H: 800}
+	for _, tc := range []struct {
+		frame Rect
+		scale float64
+		want  bool
+	}{
+		{Rect{X: 900, Y: 750, W: 400, H: 300}, 1, true},
+		{Rect{X: 901, Y: 750, W: 400, H: 300}, 1, false},
+		{Rect{X: 900, Y: 751, W: 400, H: 300}, 1, false},
+		{Rect{X: 850, Y: 725, W: 400, H: 300}, 1.5, true},
+		{Rect{X: 900, Y: 750, W: 400, H: 300}, 1.5, false},
+		{Rect{X: -300, Y: -250, W: 400, H: 300}, 1, true},
+	} {
+		if got := Meets(tc.frame, screen, tc.scale); got != tc.want {
+			t.Errorf("Meets(%+v, scale %v) = %v, want %v", tc.frame, tc.scale, got, tc.want)
+		}
+	}
+}

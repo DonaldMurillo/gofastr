@@ -6,6 +6,8 @@ import (
 	"math"
 	"math/bits"
 
+	"github.com/DonaldMurillo/gofastr/framework/internal/exif"
+
 	"golang.org/x/image/draw"
 )
 
@@ -232,25 +234,7 @@ func (i *Image) AutoOrient() *Image {
 		out.orient = 0
 		return out
 	}
-	var out *Image
-	switch i.orient {
-	case 2:
-		out = i.Flop()
-	case 3:
-		out = i.Rotate(180)
-	case 4:
-		out = i.Flip()
-	case 5:
-		out = i.Rotate(90).Flop()
-	case 6:
-		out = i.Rotate(90)
-	case 7:
-		out = i.Rotate(270).Flop()
-	case 8:
-		out = i.Rotate(270)
-	default:
-		out = i.derive(i.img)
-	}
+	out := i.derive(exif.Orient(i.img, i.orient, func(r stdimage.Rectangle) draw.Image { return stdimage.NewRGBA(r) }))
 	out.orient = 0
 	return out
 }

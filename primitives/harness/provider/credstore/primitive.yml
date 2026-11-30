@@ -2,14 +2,6 @@ primitive: harness.provider.credstore
 summary: Provider credentials at rest - an AES-GCM encrypted JSON file keyed by (provider, account), with passphrase and machine key derivation and migration of the legacy "provider|account" keys.
 code:
   - framework/experimental/harness/provider/credstore/
-twins:
-  - job: Persist a small owner-only JSON file under the harness config directory.
-    why: Work not yet done; credstore writes a temp file and renames it, the approvals file is written in place, so a crash mid-write can truncate the approvals but not the store.
-    sites:
-      - path: framework/experimental/harness/provider/credstore/credstore.go
-        note: EncryptedFileStore.saveLocked, tmp plus rename.
-      - path: framework/experimental/harness/secrets/consent.go
-        note: approvalList.remember, direct fileperm.WriteOwnerOnly.
 invariants:
   - id: components-cannot-collide
     rule: An entry key encodes provider and account separately as v1:<base64url>:<base64url>, so no two different pairs share a key whatever characters they hold.
@@ -31,7 +23,7 @@ invariants:
       - test: framework/experimental/harness/provider/credstore.TestLoadFailureNotLatched
       - test: framework/experimental/harness/provider/credstore.TestWrongKeyFailsDecrypt
   - id: file-owner-only-ciphertext
-    rule: The store file is written 0600 through a temp file and a rename, holds no plaintext, and NewEncryptedFileStore refuses a key that is not 32 bytes.
+    rule: The store file is written 0600 through fileperm.ReplaceOwnerOnly, holds no plaintext, and NewEncryptedFileStore refuses a key that is not 32 bytes.
     enforced_by:
       - test: framework/experimental/harness/provider/credstore.TestSweepStoreFileIsOwnerOnlyCiphertext
   - id: key-derivation-stable
@@ -39,6 +31,11 @@ invariants:
     enforced_by:
       - test: framework/experimental/harness/provider/credstore.TestSweepKeyDerivationIsStable
       - test: framework/experimental/harness/provider/credstore.TestMachineKey
+  - id: one-owner-only-replace
+    rule: The credential store and the repository-secrets approvals file are both saved through fileperm.ReplaceOwnerOnly, a fresh owner-only temporary file renamed over the old one, so neither is rewritten in place nor written through a symlink planted at its ".tmp" name.
+    enforced_by:
+      - test: framework/experimental/harness/provider/credstore.TestStoreFileIsReplacedWhole
+      - test: framework/experimental/harness/secrets.TestApprovalsFileIsReplacedWhole
 decisions:
   - id: encrypted-file-store
     date: 2026-11-18
@@ -64,3 +61,11 @@ decisions:
       - option: A low iteration count for a faster start.
         why: It makes guessing a passphrase from a copied store file cheap.
     upholds: [key-derivation-stable]
+  - id: replace-not-rewrite
+    date: 2026-11-30
+    status: accepted
+    decision: saveLocked's own fixed ".tmp" write and rename and the approvals file's in-place fileperm.WriteOwnerOnly were removed for fileperm.ReplaceOwnerOnly; the atomic replace is kept because a crash mid-write could truncate the approvals, and the random temporary name because the fixed one followed a symlink planted there.
+    rejected:
+      - option: Keep the approvals write in place.
+        why: A truncated approvals file forgets every remembered repository and asks again, or fails to parse.
+    upholds: [one-owner-only-replace, file-owner-only-ciphertext]
