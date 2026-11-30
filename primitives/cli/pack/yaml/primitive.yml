@@ -18,7 +18,7 @@ invariants:
     rule: A value holding a rune unicode.IsPrint rejects is double-quoted with that rune escaped, and a map key holding one, or invalid UTF-8, is refused with the dotted path of the map it was in.
     enforced_by:
       - test: cmd/gofastr/internal/packcmd.TestPackOutputCarriesNoTerminalControls
-      - test: cmd/gofastr/internal/packcmd.TestYAMLKeyRejectReason_EachVectorIndependently
+      - test: cmd/gofastr/internal/packcmd.TestPackNeverEmitsAnUnreadableFile
       - test: cmd/gofastr/internal/packcmd.TestPackSeedRowKeyInjection
       - test: cmd/gofastr/internal/packcmd.TestPackEntityPropertiesKeyInjection
       - test: cmd/gofastr/internal/packcmd.TestPack_InvalidUTF8ValueRefused
