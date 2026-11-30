@@ -20,7 +20,7 @@ invariants:
       - test: cmd/gofastr/internal/verifycmd.TestVerifyJSONRunsVetAndReportsIt
       - test: cmd/gofastr/internal/verifycmd.TestVerifyJSONRecordsASkippedVet
   - id: plain-vet-then-the-suite
-    rule: The vet stage runs plain go vet, then the analyzer suite as a second pass with -vettool, and stops after plain vet when it fails, so a type error prints once.
+    rule: The vet stage runs plain go vet, then the analyzer suite as a second pass with -vettool, since -vettool replaces vet's default passes rather than adding to them, and stops after plain vet when it fails, so a type error prints once.
     enforced_by:
       - test: cmd/gofastr/internal/verifycmd.TestVerifyVetKeepsDefaultPasses
       - test: cmd/gofastr/internal/verifycmd.TestVerifyVetsAppsWithSuite
