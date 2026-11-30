@@ -191,7 +191,9 @@ func TestAutoPauseNeedsAFailureCounter(t *testing.T) {
 // plainStore hides every optional interface of the store it wraps.
 type plainStore struct{ s *MemoryStore }
 
-func (p plainStore) AddSubscriber(ctx context.Context, s Subscriber) error { return p.s.AddSubscriber(ctx, s) }
+func (p plainStore) AddSubscriber(ctx context.Context, s Subscriber) error {
+	return p.s.AddSubscriber(ctx, s)
+}
 func (p plainStore) GetSubscriber(ctx context.Context, id string) (*Subscriber, error) {
 	return p.s.GetSubscriber(ctx, id)
 }
@@ -201,7 +203,9 @@ func (p plainStore) ListSubscribers(ctx context.Context) ([]Subscriber, error) {
 func (p plainStore) DeleteSubscriber(ctx context.Context, id string) error {
 	return p.s.DeleteSubscriber(ctx, id)
 }
-func (p plainStore) AddDelivery(ctx context.Context, d Delivery) error { return p.s.AddDelivery(ctx, d) }
+func (p plainStore) AddDelivery(ctx context.Context, d Delivery) error {
+	return p.s.AddDelivery(ctx, d)
+}
 func (p plainStore) UpdateDelivery(ctx context.Context, d Delivery) error {
 	return p.s.UpdateDelivery(ctx, d)
 }
