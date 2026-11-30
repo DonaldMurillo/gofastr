@@ -65,7 +65,7 @@ invariants:
     applies:
       - battery/email/smtp.go
   - id: recovered-is-scrubbed-and-capped
-    rule: Recovered applies StripUnsafe to the rendered panic value, keeping a valid subdivision flag's tags and dropping every other IsUnsafe codepoint, then cuts it at 4 KiB on a rune boundary with the marker "…(truncated)", and LogPanic logs that value and the stack once per panic and nothing without one.
+    rule: Recovered applies StripUnsafe to the rendered panic value, keeping a valid subdivision flag's tags and dropping every other IsUnsafe codepoint, then caps it at 4 KiB with Truncate, and LogPanic logs that value and the stack once per panic and nothing without one.
     enforced_by:
       - test: core/textsafe.TestRecoveredStripsControlBytes
       - test: core/textsafe.TestRecoveredCapsAtFourKiBOnARuneBoundary
@@ -73,8 +73,10 @@ invariants:
       - test: core/textsafe.TestLogPanicWithoutPanicIsSilent
       - analyzer: recoverlog
   - id: truncate-shape
-    rule: Truncate returns "" for a cap of zero or less, s unchanged within the cap, a hard cut at max bytes when max is at most the marker's byte length, and otherwise exactly max bytes ending in " … (truncated)".
+    rule: Truncate returns "" for a cap of zero or less, s unchanged within the cap, a hard cut at max bytes when max is at most the marker's byte length, and otherwise at most max bytes ending in " … (truncated)", every cut backed off to a rune boundary so the result stays valid UTF-8; Recovered caps through it, the one cap for log text.
     enforced_by:
+      - test: core/textsafe.TestTruncateCutsOnARuneBoundary
+      - test: core/textsafe.TestRecoveredCapsAtFourKiBOnARuneBoundary
       - test: core/textsafe.TestTruncateNegativeCap
       - test: core/textsafe.TestTruncateLeavesShortStringsAlone
       - test: core/textsafe.TestTruncateAppendsMarkerWithinCap
@@ -135,11 +137,13 @@ decisions:
       - option: Share the entire scrub.
         why: Logs encode unsafe runes byte by byte, while SMTP headers drop C1 and invisible runes and preserve Unicode line separators.
     upholds: [scrubs-share-lowercase-byte-encoding]
-twins:
-  - job: Cap a string bound for a log at a byte length and mark the cut.
-    why: Recovered backs off to a rune boundary with the marker "…(truncated)" while Truncate cuts byte-aligned with " … (truncated)"; merging them needs one marker and one cut rule.
-    sites:
-      - path: core/textsafe/truncate.go
-        note: Truncate, for log lines in core/handler, core/middleware and battery/log.
-      - path: core/textsafe/recovered.go
-        note: Recovered, which cuts a panic value at 4 KiB.
+  - id: one-log-cap
+    date: 2026-11-30
+    status: accepted
+    decision: Recovered caps through Truncate, whose cut now backs off to a rune boundary as Recovered's did, and Recovered's own cut and its "…(truncated)" marker are deleted, so a panic value fits 4 KiB with the marker and ends in " … (truncated)".
+    rejected:
+      - option: Keep Truncate's byte-aligned cut.
+        why: A cut inside a multi-byte rune wrote invalid UTF-8 into the log line.
+      - option: Keep Recovered's marker.
+        why: Two markers for one cut made a log search for truncated lines miss half of them.
+    upholds: [truncate-shape]
