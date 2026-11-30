@@ -88,10 +88,11 @@ invariants:
       - test: internal/analyzers/allow.TestGuardDropsMarkedLinesOnly
       - test: internal/analyzers/allow.TestAllowScopeParity
   - id: allow-scope-parity
-    rule: For every source in internal/analyzers/names/testdata/allow_scope.json, the vettool guard and the contracts reader cover the same lines, so the next non-blank line is the next line with any text, a comment-only line included.
+    rule: For every source in internal/analyzers/names/testdata/allow_scope.json, the vettool guard, the contracts reader and the core-ui source lints' allowedLines (over Go and JavaScript comments) cover the same lines, so the next non-blank line is the next line with any text, a comment-only line included.
     enforced_by:
       - test: internal/analyzers/allow.TestAllowScopeParity
       - test: framework/contracts.TestAllowScopeParity
+      - test: core-ui/check.TestAllowScopeParity
   - id: vet-marker-scope-under-line-directives
     rule: Under a //line directive a stand-alone vettool marker still covers the next non-blank line, because the guard reads the real file at real offsets and keys the covered line by the adjusted position the diagnostic carries.
     enforced_by:
@@ -194,12 +195,14 @@ invariants:
       - test: framework/contracts.TestMatchPathRootAnchors
 twins:
   - job: Deciding which lines a `//gofastr:allow` comment covers.
-    why: The contracts reader works on source text through codetext for Go, CSS and JavaScript and also widens to a multi-line string that opens on the covered line, while the vettool guard reads Go token positions from the vet pass; one scope function in internal/analyzers/names, which both import, is the merge, and until then TestAllowScopeParity in both packages runs one table of sources through each (invariant allow-scope-parity).
+    why: The contracts reader works on source text through codetext for Go, CSS and JavaScript and also widens to a multi-line string that opens on the covered line, while the vettool guard reads Go token positions from the vet pass, and the core-ui source lints, which also run outside a contracts pass (cmd/check-csp under make build, and the runtime tree gates), read Go and JavaScript comments of their own; one scope function in internal/analyzers/names, which all three import, is the merge, and until then TestAllowScopeParity in each package runs one table of sources through it (invariant allow-scope-parity).
     sites:
       - path: framework/contracts/suppress.go
         note: commentLineBounds, scopeLineFor and scopeEndFor.
       - path: internal/analyzers/allow/allow.go
         note: collect, standsAlone and nextCodeOffset.
+      - path: core-ui/check/allowmarker.go
+        note: "allowedLines, aloneOnLine and nextTextLine, behind the core-ui source lints (GOFASTR1804, GOFASTR1805, layerprefix, keyguard, formclobber, runtimeprose, dateutcyear, clipboardawait); no multi-line string widening, which the contracts reader applies to Go only, because the Go-side lints here report a string literal at the line it opens on."
 decisions:
   - id: vet-exceptions-are-marked
     date: 2026-11-29

@@ -179,6 +179,13 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- **A `//gofastr:allow` marker on a line of its own covers the next
+  non-blank line in the core-ui source lints too**, as it already did in
+  `gofastr verify` and the vettool. `check-csp` (GOFASTR1805) and the
+  runtime JavaScript lints covered only the line right below the marker,
+  so a blank line between marker and code waived nothing
+  ([#954](https://github.com/DonaldMurillo/gofastr/pull/954)).
+
 - **`gofastr generate app` no longer follows a font download's redirect
   to another host or to plain http.** It asks only https fonts.googleapis.com
   and fonts.gstatic.com for a theme's fonts, but followed any redirect
