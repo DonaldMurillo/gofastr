@@ -9,7 +9,7 @@ on_change:
   - battery/storage's LocalStorage calls ResolveUnderRoot, RefuseFoldedKey, CommitUnfolded, CreateTempInRoot and ScrubPath; run its tests too.
 twins:
   - job: Store, read and delete objects under a local directory behind the Storage interface.
-    why: battery/storage keeps keys earlier releases wrote readable and applies Windows portability rules to new writes only, so one key policy has to be chosen before the two backends can be one; they already share containment, fold checks, staging and scrubbing.
+    why: Work not yet done, not a key policy; upload's sanitizeKey accepts every key either store reads today (battery/storage also refuses NUL, which no filesystem stores, and a leading backslash, a plain file name on Unix that upload may have written), so reads can take it and writes battery/storage's portability rules. Left are Delete's contract on a missing key or a directory, battery/storage's options and exported BaseDir, the error wording, and the per-package afterResolve test seam; they already share containment, fold checks, staging and scrubbing.
     sites:
       - path: core/upload/local.go
         note: LocalStorage, sanitizeKey and resolveKey.

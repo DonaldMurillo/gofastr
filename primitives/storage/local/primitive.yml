@@ -6,7 +6,7 @@ docs:
   - framework/docs/content/storage.md
 twins:
   - job: Store upload objects on the local filesystem under a pinned os.Root, with symlink containment, atomic staging and folded-key refusal.
-    why: Work not yet done; battery/storage keeps legacy unportable keys readable and supports a temp dir outside the root, and both already share upload.ResolveUnderRoot, RefuseFoldedKey and CommitUnfolded.
+    why: Work not yet done, not a key policy; reads can take upload's sanitizeKey, which accepts every key either store reads today, and writes battery/storage's portability rules. Left are Delete's contract (upload errors on a missing key or a directory, battery/storage returns nil), the WithPermissions and WithTempDir options and the exported BaseDir field, the error wording, and the afterResolve seam each package's swap-window test sets; both already share upload.ResolveUnderRoot, RefuseFoldedKey and CommitUnfolded.
     sites:
       - path: battery/storage/local.go
         note: storage.LocalStorage.
