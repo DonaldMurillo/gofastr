@@ -91,6 +91,12 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Changed
 
+- **The harness control plane's MCP POST accepts the same JSON media types
+  as `core/mcp`**: any type with a `+json` suffix, through
+  `handler.IsJSONContentType`, instead of only `application/*+json`. Its GET
+  replay frames events with `mcp.StreamSSE`, so a payload holding `event:`
+  or `id:` text is no longer rewritten.
+
 - **The embed gates catch more server-action calls.** The embed boot
   check and `check-embed` now refuse client JS that reads
   `G.serverAction` in any way, including `G.serverAction.call(...)`,
