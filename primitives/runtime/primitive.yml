@@ -133,7 +133,7 @@ invariants:
       - test: core-ui/runtime.TestPopoverTheBrowserWillNotRaiseStillDraws
       - test: core-ui/runtime.TestPopoverWithoutThePopoverAPIIsStillPlaced
   - id: anchored-popover-goes-with-its-trigger
-    rule: A trigger inside an open auto popover (a phone sheet) holds the anchored popover inside that popover, so a click in it neither light-dismisses the sheet nor drops focus behind it, and the anchored popover closes when the sheet does and goes back to <body>, even when the sheet closed while the popover was still loading; a modal dialog nearer the trigger keeps the root the widget runtime mounted inside it, live; opened again from outside any auto popover, a root a closed one still holds goes back to <body>. The screen cache never saves a root the sheet holds, so a Back to the page does not bring back a copy of it. After a client navigation, an anchored popover whose trigger left the page closes.
+    rule: A trigger inside an open auto popover (a phone sheet) holds the anchored popover inside that popover, so a click in it neither light-dismisses the sheet nor drops focus behind it, and the anchored popover closes when the sheet does and goes back to <body>, even when the sheet closed while the popover was still loading; a modal dialog nearer the trigger keeps the root the widget runtime mounted inside it, live; opened again from outside any auto popover, a root a closed one still holds goes back to <body>. The screen cache never saves a root the sheet holds, and after a navigation a trigger that is not an open popover's anchor loses its open marks, so a Back to the page brings back neither a copy of the popover nor a trigger drawn as open. After a client navigation, an anchored popover whose trigger left the page closes.
     enforced_by:
       - test: core-ui/runtime.TestPopoverInsideASheetStaysWithTheSheet
       - test: core-ui/runtime.TestPopoverMovedIntoASheetIsNotCachedWithThePage
@@ -147,6 +147,11 @@ invariants:
       - test: core-ui/runtime.TestHeldEscapeSkipsALaterLayer
       - test: core-ui/check.TestLintKeyGuard_Repo
       - test: kiln/integration.TestBrowser_EscClosesModals
+  - id: widget-trigger-says-what-is-open
+    rule: After every client navigation a data-cui-open trigger's aria-expanded is set from whether its widget is open, so a page Back replays from the screen cache, saved before the navigation closed its modal or popover, does not announce a closed widget as expanded, and a panel that stayed open across the navigation is still announced as expanded.
+    enforced_by:
+      - test: core-ui/runtime.TestModalTriggerIsNotExpandedAfterBack
+      - test: core-ui/runtime.TestPopoverMovedIntoASheetIsNotCachedWithThePage
   - id: modal-widget-is-a-native-dialog
     rule: A backdrop'd widget with default chrome is a <dialog> opened with showModal(), so Tab and assistive tech never reach the page behind it from the moment it opens; a close request (Escape, the back gesture) or a scrim click dismisses it through the one dismiss path only when the widget allows it, a scrim click only when the press started on the scrim, a non-modal widget opened over it mounts inside it so it is not inert, and a modal opened from inside it stacks on top and closes alone.
     enforced_by:
