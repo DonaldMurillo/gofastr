@@ -2054,7 +2054,10 @@ description fuzzy match).
 
 **Encrypted-file is the primary store.** AES-GCM with a key derived
 from either a user passphrase (interactive use) or a machine-bound
-key (CI / headless). Implementation lives in `provider/credstore/`.
+key (CI / headless). Implementation lives in `provider/credstore/`:
+`credstore.DirKey(dir, machineKey, passphrase)` resolves the key and
+`credstore.OpenDir(dir, key)` opens `creds.enc` in the config directory,
+and both `gofastr harness creds` and `harness.New` call them.
 
 OS keychain integrations are **opt-in plugins**, build-tagged per
 platform:
