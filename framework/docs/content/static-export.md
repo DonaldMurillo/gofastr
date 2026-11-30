@@ -12,6 +12,7 @@ gofastr export --base /docs _site    # deploy under a subpath (e.g. GitHub Pages
 - **Every registered static screen** (for example `/`, `/pricing`, `/about`), rendered through the exact same SSR pipeline and layouts as the live server.
 - **Dynamic screens** (`/docs/:slug`, `/posts/:slug`) whose component implements `StaticPathsProvider` (`StaticPaths(ctx context.Context) []map[string]string`). Dynamic routes without `StaticPathsProvider` are skipped with a warning.
 - **Locale-prefixed trees** when `framework.WithLocalePrefixes` is enabled (`/es/...` alongside the default locale).
+- **Exact redirects** write a stub at the file the old URL maps to (for example, `/caf%C3%A9` uses `café/index.html`), plus a 308 rule in `_redirects` for hosts that support it. The target is the one the live server sends, so a chain stops before a hop the server refuses, and a redirect whose own target is refused (such as `/%2F%2Fevil.com`) is skipped with a warning.
 - **Assets & metadata:** `/__gofastr/app.css`, per-component CSS, runtime JS, icons from `WithAppIcon`, `/sitemap.xml`, `/robots.txt`, `/llm-pages.md` and per-page `llm.md`, static files from `WithStaticDir`, PWA files (`WithPWA`), and `battery/sitesearch` shards.
 - **Custom contributors:** any battery implementing `static.Contributor` (`ExportStart`, `ExportPage`, `ExportFiles`) can write additional files alongside exported pages. A contributor file takes precedence over a static source file at the same path. A `404.html` in the static source replaces the generated not-found page.
 

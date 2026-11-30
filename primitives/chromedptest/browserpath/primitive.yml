@@ -4,13 +4,14 @@ code:
   - internal/browserpath/
 invariants:
   - id: override-then-path-then-installs
-    rule: Find returns GOFASTR_BROWSER_PATH when that file exists, else the first browser on $PATH, else the first standard install location for the OS that exists, every one an absolute path.
+    rule: Find returns GOFASTR_BROWSER_PATH when it names an executable regular file, else the first browser on $PATH, else the first standard install location for the OS that holds one, every one an absolute path; a directory or a file without an execute bit (any regular file on Windows) is skipped, so a bad override does not mask an installed browser.
     enforced_by:
       - test: internal/browserpath.TestEnvOverrideWins
       - test: internal/browserpath.TestEnvOverrideIgnoredWhenMissing
       - test: internal/browserpath.TestPathBeforeInstallLocations
       - test: internal/browserpath.TestCandidatesAreAbsolute
       - test: internal/browserpath.TestFindsInstalledBrowser
+      - test: internal/browserpath.TestInvalidOverrideDoesNotMaskInstalledBrowser
 decisions:
   - id: resolve-explicitly-everywhere
     date: 2026-11-29
