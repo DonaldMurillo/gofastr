@@ -20,6 +20,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/i18n"
 	"github.com/DonaldMurillo/gofastr/core/mediatype"
 	"github.com/DonaldMurillo/gofastr/core/netguard"
+	"github.com/DonaldMurillo/gofastr/internal/sseframe"
 )
 
 const maxMCPBodyBytes = 1 << 20
@@ -666,20 +667,7 @@ func (ew *errWriter) Write(p []byte) (int, error) {
 
 // StreamSSE writes one SSE event, cutting event at its first CR, LF or NUL and writing each line of data as its own data line.
 func StreamSSE(w io.Writer, event, data string) {
-	event = stripSSEField(event)
-	if event != "" {
-		fmt.Fprintf(w, "event: %s\n", event)
-	}
-	nd := strings.NewReplacer("\r\n", "\n", "\r", "\n").Replace(data)
-	for line := range strings.SplitSeq(nd, "\n") {
-		fmt.Fprintf(w, "data: %s\n", line)
-	}
-	fmt.Fprint(w, "\n")
-}
-
-func stripSSEField(s string) string {
-	if i := strings.IndexAny(s, "\r\n\x00"); i >= 0 {
-		return s[:i]
-	}
-	return s
+	var b strings.Builder
+	sseframe.AppendBytes(&b, "", event, false, data)
+	_, _ = io.WriteString(w, b.String())
 }
