@@ -11,7 +11,7 @@ on_change:
   - framework.App and uihost's standalone router install Middleware; it is the only hook, and a new response path is scanned only if it passes through one of them.
 invariants:
   - id: serving-code-skips-the-registry
-    rule: internal/retired, framework and framework/uihost link neither internal/upgrade nor golang.org/x/tools; the set reads retired_table.gen.go.
+    rule: internal/retired, framework and framework/uihost link neither internal/upgrade, any package under it, nor any golang.org/x/tools package; the set reads retired_table.gen.go.
     enforced_by:
       - test: internal/retired.TestServingPackagesSkipScanEngineAndRegistry
   - id: armed-only-in-tests-and-dev
