@@ -1,6 +1,14 @@
 version: v0.99.1
 title: SQL builder and config bounds validation, JSON cursor refusal, nullable SDK results and export checks
 notes:
+  - change: "BREAKING - freeze.AppSpecYAML rejects map keys with control or invisible characters or invalid UTF-8"
+    breaking: true
+    guidance: "Rename the key named in the error in your Kiln world, then run freeze again."
+    nodetect: "map keys can come from a Kiln journal or from data assembled at runtime"
+  - change: "BREAKING - Query DSL expressions require complete dot-separated calls"
+    breaking: true
+    guidance: "Add a dot before each call and remove any trailing dot in strings passed to dsl.ParseDSL or dsl.BuildDSLQuery."
+    nodetect: "DSL strings can come from saved configuration or be assembled at runtime."
   - change: "BREAKING - InsertBuilder.Build panics on mismatched column and value counts"
     breaking: true
     guidance: "Pass one value per column in the same order, or leave both lists empty for DEFAULT VALUES."
@@ -63,3 +71,7 @@ notes:
     breaking: true
     guidance: "Move the files the app should serve into a directory of their own, such as static, and point app.static_dir at it."
     nodetect: "the value is in the app spec, not in Go source"
+  - change: "BREAKING - Kiln effect.Resolve (respond_json) and effect.Response.WriteTo reject informational 1xx HTTP status codes (100-199), accepting only final 200-999 statuses (or 0 for default 200 in WriteTo)"
+    breaking: true
+    guidance: "Use a final 2xx-5xx status code in respond_json route actions and effect.Response values; a 1xx status previously caused net/http to emit an implicit empty 200 OK."
+    nodetect: "respond_json status values live in Kiln world IR or are evaluated from runtime expressions"

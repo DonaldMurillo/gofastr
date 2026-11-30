@@ -47,6 +47,10 @@ Rejected with line/column errors:
 
 Quote hex/octal-looking string values (for example `values: ["0x01", "0x02"]`) so YAML 1.2 does not parse them as integers.
 
+App-spec writers can call `core/yaml.KeyRejectReason` to check a map key, then
+`core/yaml.FormatKey` to quote it when needed. Kiln freeze and Pack use the
+same rules.
+
 ## Top-level structure
 
 Root keys: `app`, `entities`, `screens`, `nav`, `seed`, `endpoints`, `hooks`, `middleware`, `plugins`, and `helpers`.

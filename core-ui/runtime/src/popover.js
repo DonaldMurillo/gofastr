@@ -64,6 +64,18 @@
     }
 
 
+    // A trigger in an auto popover that closed while this one loaded
+    // takes it along: in the closing transition it still has a size, so
+    // place() would open it over the page. A closed sheet laid out as
+    // page flow (display: contents above its swap width) is not closing.
+    const auto = ':is([popover=""],[popover=auto])';
+    const held = root.showPopover && trigger.closest(auto);
+    const hs = held && !held.matches(':popover-open') && getComputedStyle(held);
+    if (hs && hs.position === 'fixed' && hs.display !== 'contents') {
+      NS.closeWidget(name);
+      return;
+    }
+
     // If we were already anchored to a different trigger (popover
     // re-opened from a sibling), clear the previous trigger's
     // active state + listeners before rebinding.
@@ -84,6 +96,19 @@
     trigger.classList.add('is-popover-trigger-active');
     trigger.setAttribute('data-cui-popover-trigger', name);
     widget.anchorTrigger = trigger;
+    // A trigger inside an open auto popover (the phone sheet) holds the
+    // popover inside it, so a click in the popover is a click in the
+    // sheet and does not light-dismiss it; a root a closed sheet still
+    // holds goes back to <body>. A modal dialog nearer the trigger wins:
+    // the widget runtime mounted the root inside it, the page's live part.
+    // __cuiMoved marks a root the sheet only borrows: the screen cache
+    // leaves it out, and its close hands it back to <body>. tabindex -1
+    // keeps a click on its text from dropping focus behind the sheet.
+    if (root.showPopover) {
+      const near = trigger.closest('dialog:modal,' + auto + ':popover-open');
+      if (near?.matches(auto)) { if (root.parentNode !== near) near.append(root); root.__cuiMoved = true; if (!root.hasAttribute('tabindex')) root.tabIndex = -1; }
+      else if (!near && root.parentElement?.closest(auto)) { NS.doc.appendBody(root); root.__cuiMoved = false; }
+    }
 
     const place = () => {
       if (!Object.prototype.hasOwnProperty.call(NS._widgets, name)
@@ -218,6 +243,7 @@
     // Out of the top layer before teardown, so a hydrated root that is
     // only re-hidden opens as a fresh popover next time.
     if (w && w.removeAttribute) w.removeAttribute('popover');
+    if (w && w.__cuiMoved) { w.__cuiMoved = false; NS.doc.appendBody(w); }
     if (back) {
       try { at.focus({ preventScroll: true }); } catch (_) {}
     }
@@ -237,6 +263,28 @@
   };
   document.addEventListener('fui:widget-open', (e) => { if ((e.detail || {}).reinserted) raiseMoved(); });
   document.addEventListener('fui:widget-close', () => queueMicrotask(raiseMoved));
+
+  // An anchored popover goes with what anchored it: it closes with the
+  // auto popover that holds it, and after a navigation that took its
+  // trigger off the page.
+  const closeIf = (gone) => {
+    for (const n in NS._widgets || {}) {
+      const st = NS._widgets[n];
+      if (st?.anchorTrigger && gone(st)) NS.closeWidget(n);
+    }
+  };
+  document.addEventListener('toggle', (e) => {
+    if (e.newState === 'closed') closeIf((st) => st.root !== e.target && e.target.contains?.(st.root));
+  }, true);
+  window.addEventListener('gofastr:navigate', () => closeIf((st) => !st.anchorTrigger.isConnected));
+
+  // A root the sheet borrowed belongs on <body>, not the page: the
+  // screen cache (envelope.js captureHTML) drops its copy, or a Back
+  // would hydrate that copy inside the sheet in place of the live root.
+  NS._uncache = (el, c) => {
+    const w = '[data-cui-widget]', live = el.querySelectorAll(w);
+    c.querySelectorAll(w).forEach((n, i) => live[i].__cuiMoved && n.remove());
+  };
 
   (NS.loadedModules ||= {}).popover = true;
 })();

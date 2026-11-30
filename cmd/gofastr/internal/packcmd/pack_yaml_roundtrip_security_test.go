@@ -14,7 +14,7 @@ import (
 // REFUSES a map key or emits YAML that reads back with the key and value
 // intact — and it refuses only what it must.
 //
-// yamlKeyRejectReason's table checks that each branch fires for the right
+// core/yaml's key table checks that each branch fires for the right
 // reason. This checks the property that motivates having branches at all,
 // and it is the test that would have caught the quote bypass: `it's` passed
 // every branch, and the emitted `it's: "It's #1"` was unreadable because the
@@ -22,15 +22,16 @@ import (
 // value. No predicate-level assertion covers an interaction like that.
 //
 // The lists below are the oracle, deliberately NOT derived from
-// yamlKeyRejectReason. Asking the code under test what it should do makes
+// coreyaml.KeyRejectReason. Asking the code under test what it should do makes
 // the test agree with any mutation of it: a first version of this called
-// yamlKeyRejectReason for the expectation, and a guard that refused EVERY
+// the key validator for the expectation, and a guard that refused EVERY
 // key passed. The expectation has to be stated independently or it is not
 // an expectation.
 var (
 	mustRefuseKeys = []string{
 		"", "a\nb", "a\rb", "a\tb", " a", "a ", " #a",
 		"a[b", "a]b", "a{b", "a}b", "{a", "[a",
+		"a\x00b", "a\x1bb", "a\x7fb", "a\u202eb", "a\u200bb", "a\xffb",
 	}
 	// These keys need quotes in at least one writer context.
 	mustQuoteKeys = []string{

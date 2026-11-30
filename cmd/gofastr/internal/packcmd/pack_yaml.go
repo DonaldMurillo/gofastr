@@ -21,7 +21,7 @@ func writeYAMLMap(sb *strings.Builder, m map[string]any, indent int, order []str
 }
 
 func writeYAMLEntry(sb *strings.Builder, key string, val any, indent int, path string) error {
-	if reason := yamlKeyRejectReason(key); reason != "" {
+	if reason := coreyaml.KeyRejectReason(key); reason != "" {
 		where := "the top-level map"
 		if path != "" {
 			where = strconv.Quote(path)
@@ -29,10 +29,7 @@ func writeYAMLEntry(sb *strings.Builder, key string, val any, indent int, path s
 		return fmt.Errorf("cannot emit %q as a map key under %s: %s", key, where, reason)
 	}
 	child := joinYAMLPath(path, key)
-	keyText := key
-	if needsKeyQuote(key) {
-		keyText = quoteYAMLStringEscaped(key)
-	}
+	keyText := coreyaml.FormatKey(key)
 	pad := strings.Repeat(" ", indent)
 	switch v := val.(type) {
 	case map[string]any:
@@ -116,24 +113,6 @@ func joinYAMLPath(parent, key string) string {
 		return key
 	}
 	return parent + "." + key
-}
-
-func yamlKeyRejectReason(key string) string {
-	switch {
-	case key == "":
-		return "empty key"
-	case key != strings.TrimSpace(key):
-		return "edge whitespace is unsupported in mapping keys"
-	case strings.ContainsAny(key, "[]{}"):
-		return "flow indicators are unsupported in mapping keys"
-	case hasUnprintable(key):
-		return "control or invisible characters are unsupported in mapping keys"
-	}
-	return ""
-}
-
-func needsKeyQuote(key string) bool {
-	return strings.ContainsAny(key, ":#\"'") || strings.ContainsAny(key[:1], "&*!") || strings.HasPrefix(key, "- ")
 }
 
 func writeFlowList(sb *strings.Builder, list []any) {
@@ -225,10 +204,6 @@ func quoteYAMLStringEscaped(s string) string {
 	}
 	b.WriteByte('"')
 	return b.String()
-}
-
-func hasUnprintable(s string) bool {
-	return !utf8.ValidString(s) || strings.ContainsFunc(s, func(r rune) bool { return !unicode.IsPrint(r) })
 }
 
 var (
