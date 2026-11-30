@@ -13,7 +13,7 @@ invariants:
     enforced_by:
       - test: internal/analyzers/rootwrite.TestRootWrite
   - id: a-resolution-must-be-contained
-    rule: An EvalSymlinks result confines a sink only when the sink uses that result (a local holding it, assigned once and never addressed) and a filepath.Rel or HasPrefix or CutPrefix test of it against the root it was joined under, that root holding one value at the test (a local assigned once before it, or a parameter or field assigned nowhere before it, where a write in a loop around the test counts as before, and never addressed), with a Rel error refused, decides a dominating if in the refusing direction; EvalSymlinks alone confines nothing.
+    rule: An EvalSymlinks result confines a sink only when the sink uses that result (a local holding it, assigned once and never addressed) and a filepath.Rel or HasPrefix or CutPrefix test of it against the root it was joined under, that root holding one value at the test (a local assigned once before it, or a parameter or field assigned nowhere before it, where a write in a loop around the test counts as before, and never addressed, so `if widen { root = "" } else { root = baseDir }` cannot hide its "" behind the last binding), with a Rel error refused, decides a dominating if in the refusing direction; EvalSymlinks alone confines nothing.
     enforced_by:
       - test: internal/analyzers/rootwrite.TestRootWrite
       - test: internal/analyzers/rootread.TestRootRead
