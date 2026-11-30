@@ -8,7 +8,10 @@ docs:
   - framework/docs/content/reactivity.md
 twins:
   - job: Blank a value bound to a URL attribute (href, src, action, xlink:href, formaction) that carries javascript, vbscript or a non-image data scheme after stripping whitespace and control bytes.
-    why: The SSR stamp is Go and the client update is the runtime's JavaScript, which cannot share code; TestSignalURLGuardMirrorsRuntimeAttrs pins the attribute lists together.
+    why: The SSR stamp is Go and the client update is the runtime's JavaScript, and the two languages cannot share code; the Go side strips the runes JavaScript's \s matches so both read a scheme the same way.
+    status: apart
+    parity:
+      - core-ui/store.TestSignalURLGuardParity
     sites:
       - path: core-ui/store/slice.go
         note: sanitizeSignalURL and urlBearingAttrs, for BindAttr's SSR stamp.
@@ -103,3 +106,10 @@ decisions:
       - option: Let the runtime's prototype guard handle them.
         why: The runtime refuses every client write to those keys, so the slice would be a binding SSR keeps stamping that never updates, with no error anywhere.
     upholds: [names-are-safe-signal-keys]
+  - id: ssr-url-guard-strips-js-spaces
+    date: 2026-11-30
+    status: accepted
+    decision: sanitizeSignalURL strips the non-ASCII spaces JavaScript's \s matches (U+00A0, U+1680, U+2000 to U+200A, U+2028, U+2029, U+202F, U+205F, U+3000, U+FEFF) before reading the scheme, as the runtime's guard does.
+    rejected:
+      - option: Strip only C0 and space, as the browser's URL parser does.
+        why: The runtime blanked a value the SSR stamp kept, so the attribute changed on the first client write; blanking both is the stricter answer and no real URL starts with those runes.

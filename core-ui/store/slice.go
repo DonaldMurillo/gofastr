@@ -164,11 +164,20 @@ func sanitizeSignalURL(htmlAttr, value string) string {
 	return value
 }
 
+// jsSpace reports the non-ASCII runes JavaScript's \s matches.
+func jsSpace(r rune) bool {
+	switch r {
+	case 0xa0, 0x1680, 0x2028, 0x2029, 0x202f, 0x205f, 0x3000, 0xfeff:
+		return true
+	}
+	return r >= 0x2000 && r <= 0x200a
+}
+
 func stripURLControlBytes(s string) string {
 	var b strings.Builder
 	b.Grow(len(s))
 	for _, r := range s {
-		if r <= 0x20 {
+		if r <= 0x20 || jsSpace(r) {
 			continue
 		}
 		b.WriteRune(r)
