@@ -20,9 +20,10 @@ invariants:
     enforced_by:
       - test: internal/analyzers/laxenvelope.TestLaxEnvelope
   - id: module-index-reads-production-source
-    rule: The module index reads non-test .go files through sourcewalk, skipping testdata and nested modules, and records strict decodes whose destination is declared with an import-qualified type.
+    rule: The module index reads non-test .go files through sourcewalk, so it skips testdata, nested modules, vendor, node_modules, dist, bin, build, tmp and names starting with . or _, follows a linked directory under the link's path, and records strict decodes whose destination is declared with an import-qualified type.
     enforced_by:
       - test: internal/analyzers/laxenvelope.TestBuildIndexSkipsUnderscoreDirs
+      - test: internal/analyzers/laxenvelope.TestBuildIndexWalksLikeSourcewalk
   - id: raw-message-one-level-down
     rule: A lax decode of a json.RawMessage field of an envelope this package decodes strictly is reported when the destination is a struct, map, slice, array or interface, unless the package passes that Type.Field to CheckObjectKeys and keeps its result.
     enforced_by:
@@ -65,3 +66,12 @@ decisions:
       - option: Resolve every named helper's any parameter at its call sites.
         why: Generic decode helpers such as crud's UnmarshalStrict(raw, v any) have no concrete type at the decode itself, and the red probe lives in the arm c pairing.
     upholds: [closure-destinations-resolve-at-call-sites]
+  - id: index-walks-like-sourcewalk
+    date: 2026-11-30
+    status: accepted
+    decision: The module index takes sourcewalk's directory set and link handling rather than keeping its own.
+    rejected:
+      - option: Walk with filepath.WalkDir and skip only testdata, _ and . directories.
+        why: Every other source walk in the repo goes through sourcewalk, so a second skip list would drift, and no package of this module sits under bin, build or tmp.
+    revisit_if: A module package lives under a directory sourcewalk excludes, whose strict decodes the index would then miss.
+    upholds: [module-index-reads-production-source]
