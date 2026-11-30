@@ -26,6 +26,11 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Added
 
+- **`middleware.CSRFHiddenInput(masked)`** returns the hidden `_csrf`
+  input for a masked CSRF token, and `middleware.CSRFFormField` names the
+  field. `ui.Form` and `battery/auth`'s `CSRFInputHTML` and
+  `CSRFInputFromCtx` render through it. See
+  [Security](framework/docs/content/security.md#masked-tokens).
 - **Project CLI plugins can declare `go_package` and `config`**
   in `gofastr.settings.yml`. `gofastr plugin trust` builds and verifies the Go
   command before caching its executable. See

@@ -173,7 +173,7 @@ middleware.CSRF(middleware.CSRFConfig{
 
 ### Masked tokens
 
-Render `middleware.MaskCSRFToken(token)` into HTML—never the raw cookie value (`middleware.TokenFromContext` returns the raw token). Masking XORs the token with a fresh per-render pad (`m1....`) to prevent BREACH attacks; the middleware unmasks automatically on submit. `ui.Form` and `battery/auth`'s `CSRFToken` / `CSRFTokenFromCtx` already return masked tokens.
+Render `middleware.MaskCSRFToken(token)` into HTML—never the raw cookie value (`middleware.TokenFromContext` returns the raw token). Masking XORs the token with a fresh per-render pad (`m1....`) to prevent BREACH attacks; the middleware unmasks automatically on submit. `ui.Form` and `battery/auth`'s `CSRFToken` / `CSRFTokenFromCtx` already return masked tokens. `middleware.CSRFHiddenInput(masked)` returns the hidden `_csrf` input (`middleware.CSRFFormField`) for a masked token, or `""` for an empty one; `ui.Form` and `battery/auth`'s `CSRFInputHTML` / `CSRFInputFromCtx` render it.
 
 Entity MCP write tools and A2A skills re-dispatch writes through your router with the caller's cookies and forward `middleware.VerifiedCSRFSubmission(ctx)` so nothing bypasses CSRF.
 
@@ -313,7 +313,7 @@ SQLite serializes writes; heavy concurrent write traffic can stall non-write req
 - `SecurityHeaders(SecurityHeadersConfig)` — CSP, HSTS, frame, referrer, permissions headers.
 - `TrustedTypesDirectives(names...)` — the built-in policy's Trusted Types directives, for a policy you write yourself.
 - `CORS(CORSConfig)` — cross-origin headers and preflights.
-- `CSRF(CSRFConfig)`, `MaskCSRFToken(token)`, `VerifiedCSRFSubmission(ctx)` — double-submit CSRF protection.
+- `CSRF(CSRFConfig)`, `MaskCSRFToken(token)`, `CSRFHiddenInput(masked)`, `VerifiedCSRFSubmission(ctx)` — double-submit CSRF protection.
 - `Compress()` — gzip compression for text responses.
 - `RateLimit(RateLimitConfig)` — per-key token bucket.
 - `Timeout(d)` — per-request context deadline.

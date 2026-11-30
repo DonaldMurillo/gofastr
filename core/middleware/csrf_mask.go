@@ -3,10 +3,22 @@ package middleware
 import (
 	"crypto/rand"
 	"encoding/base64"
+	"html"
 	"strings"
 )
 
 const maskedPrefix = "m1."
+
+// CSRFFormField is the form field CSRF reads when CSRFConfig.FormField is empty.
+const CSRFFormField = "_csrf"
+
+// CSRFHiddenInput returns the hidden CSRFFormField input carrying maskedToken, or "" when it is empty.
+func CSRFHiddenInput(maskedToken string) string {
+	if maskedToken == "" {
+		return ""
+	}
+	return `<input type="hidden" name="` + CSRFFormField + `" value="` + html.EscapeString(maskedToken) + `">`
+}
 
 // MaskCSRFToken returns token under a fresh one-time pad, so its bytes differ on every call; render this, never the raw token. Empty stays empty.
 func MaskCSRFToken(token string) string {
