@@ -31,8 +31,9 @@ invariants:
       - test: battery/webhook.TestPublish_RejectsInvalidJSONPayload
       - test: battery/webhook.TestEraseRemovesOwnedDeliveries
   - id: every-client-is-ssrf-guarded
-    rule: Subscribe checks a subscriber URL with netguard.CheckOutboundURL, and without AllowPrivateNetworks every delivery client, a caller-supplied one included, goes through netguard.GuardRoundTripper.
+    rule: Subscribe checks a subscriber URL with netguard.CheckOutboundURL, and without AllowPrivateNetworks every delivery client, a caller-supplied one included, goes through netguard.GuardRoundTripper. An owner or tenant subscriber keeps the guard at Subscribe and at dial time even with AllowPrivateNetworks, which is for the app's own integrations.
     enforced_by:
+      - test: battery/webhook.TestScopedSubscribersKeepSSRFGuard
       - test: battery/webhook.TestSubscribe_RejectsSSRFURL
       - test: battery/webhook.TestSSRFRefusesInternalSuffixHosts
       - test: battery/webhook.TestSSRF_URLWithUserinfoRejected
@@ -127,9 +128,10 @@ invariants:
     enforced_by:
       - test: battery/webhook.TestWebhookMetrics_CountersAndCollector
   - id: scoped-subscribers-get-the-scoped-view
-    rule: PublishScopedViews queues the app payload for global subscribers and the scoped payload for owner and tenant subscribers, and queues nothing for a scoped subscriber when the scoped payload is nil.
+    rule: PublishScopedFunc queues the app payload for global subscribers and, for each owner or tenant subscriber, the payload its function answers, queueing nothing for one it refuses or when the function is nil.
     enforced_by:
       - test: battery/webhook.TestScopedBridgeWithoutProjectorSkipsScoped
+      - test: battery/webhook.TestPublishScopedFuncSkipsOnlyTheRefusedSubscriber
   - id: refusals-are-marked
     rule: Every error Subscribe returns for a subscriber it will not store matches ErrRefused through errors.Is and keeps its own message and cause; a store failure does not match.
     enforced_by:

@@ -95,14 +95,22 @@ invariants:
     enforced_by:
       - test: framework/crud.TestAmbientProbeLeavesOwnerTxIntact
   - id: projected-event-is-the-stream-view
-    rule: CrudHandler.ProjectEvent and the event stream pass a record through the one viewEvent, so a projected event is withheld, masked and run through AfterGet exactly as a stream subscriber with the same context would see it, and App.ProjectEvent refuses an entity event that names no registered entity.
+    rule: CrudHandler.ProjectEvent and the event stream pass a record through the one viewEvent, which refuses what a GET of the record refuses (no read route, no sign-in on an entity that is not Public, no Access.Read on the record, another owner's record without CrossOwnerRead, another tenant's record) and then withholds, masks and runs AfterGet exactly as a stream subscriber with the same context would see it; App.ProjectEvent refuses an entity event that names no entity registered at the event's version.
     enforced_by:
+      - test: framework/crud.TestProjectEventAppliesTheReadGates
+      - test: framework/crud.TestProjectEventHonoursReadScope
+      - test: framework.TestProjectEventUsesTheEventsEntityVersion
       - test: battery/webhook.TestScopedBridgeDeliversTheReadShape
       - test: battery/webhook.TestScopedBridgeHonoursReadHooks
       - test: battery/webhook.TestProjectEventRefusesUnknownEntity
       - test: framework/crud.TestEventStreamHonoursBeforeHookScope
     applies:
       - framework/app.go
+  - id: event-names-its-entity-version
+    rule: A versioned entity's CRUD event carries its version under event.DataKeyVersion, and its event stream carries only events of its own version.
+    enforced_by:
+      - test: framework.TestProjectEventUsesTheEventsEntityVersion
+      - test: framework/crud.TestEventStreamMatchesTheEntityVersion
 decisions:
   - id: redact-at-delivery
     date: 2026-11-15
