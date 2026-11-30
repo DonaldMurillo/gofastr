@@ -24,7 +24,7 @@ func runWatchVerb(cmd string, watch func(c *client.Client, ctx context.Context, 
 			data, _ = json.Marshal(string(data))
 		}
 		name, _ := json.Marshal(event)
-		fmt.Printf("{\"event\":%s,\"data\":%s}\n", name, data)
+		fmt.Printf("{\"event\":%s,\"data\":%s}\n", escapeJSONControls(name), escapeJSONControls(data))
 		return nil
 	})
 	if err != nil && g.ctx.Err() == nil {

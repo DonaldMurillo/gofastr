@@ -28,7 +28,7 @@ Built-in conventions:
 - **Connection precedence:** `--url` → `<BINARY>_URL` / `<BINARY>_TOKEN` env vars → `login` config (`0600` in `os.UserConfigDir()`). Stored tokens are only sent to the exact origin logged into; there is intentionally no `--token` CLI flag (avoiding `ps` leaks).
 - **Exit codes:** `0` success, `1` API/transport error, `2` usage, `4` auth failure (`401`/`403`).
 
-`watch` prints one JSON line per event, with `event` and `data` fields. It compacts JSON payloads onto one line without changing their values. Other payloads are JSON strings, including `""` for an empty payload.
+`watch` prints one JSON line per event, with `event` and `data` fields. It compacts JSON payloads onto one line without changing their values. Other payloads are JSON strings, including `""` for an empty payload. JSON output, including `watch`, `get`, and `list -o json`, escapes DEL (U+007F) and C1 controls (U+0080–U+009F) without changing decoded values.
 
 ## Auth: scoped API tokens
 

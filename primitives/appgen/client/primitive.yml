@@ -55,6 +55,22 @@ invariants:
     enforced_by:
       - test: cmd/gofastr/internal/appgen.TestSDKWatchPreservesSSEData
       - test: cmd/gofastr/internal/appgen.TestSDKClientsBoundSSEEventData
+  - id: watch-parses-sse-lines-and-fields
+    applies:
+      - cmd/gofastr/internal/appgen/generate_sdkjs.go
+    rule: Generated Go and JavaScript entity watchers ignore one leading UTF-8 BOM, recognize LF, CRLF and CR even across reads, and parse each field at the first colon, removing at most one following ASCII space; a bare field has an empty value.
+    enforced_by:
+      - test: cmd/gofastr/internal/appgen.TestSDKWatchPreservesSSEData
+  - id: watch-data-cap-excludes-line-framing
+    applies:
+      - cmd/gofastr/internal/appgen/generate_sdkjs.go
+    rule: A single SSE data field can carry exactly 1 MiB of raw payload after excluding the BOM, field prefix and line ending. JavaScript counts the original bytes even when decoding replaces malformed UTF-8, subtracting the UTF-16 valueStart from the raw lineBytes only for data fields, whose prefix and optional space are ASCII. One payload byte more reports the event data cap, not the line cap.
+    enforced_by:
+      - test: cmd/gofastr/internal/appgen.TestSDKClientsBoundSSEEventData
+  - id: go-watch-handles-truncated-streams
+    rule: At clean EOF, a generated Go entity watcher returns without a scanner error and delivers only frames terminated by a blank line, including a blank line ending in a lone CR.
+    enforced_by:
+      - test: cmd/gofastr/internal/appgen.TestSDKWatchPreservesSSEData
   - id: uploads-only-for-writable-files
     rule: Upload calls and CLI file flags cover only the image and file fields a write carries that are neither hidden nor read_only.
     enforced_by:
