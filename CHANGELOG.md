@@ -71,6 +71,15 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Changed
 
+- **The embed gates catch more server-action calls.** The embed boot
+  check and `check-embed` now refuse client JS that reads
+  `G.serverAction` in any way, including `G.serverAction.call(...)`,
+  `(0, G.serverAction)(...)` or an alias, since `G.serverAction` is
+  refused inside a frame however it is reached. A `/` after `x++` or an
+  object literal is now read as division, so a call behind one is no
+  longer missed. An embedded screen that passed before can now fail; use
+  an island RPC, a form POST or polling instead
+  ([#951](https://github.com/DonaldMurillo/gofastr/pull/951)).
 - **BREAKING — `dsl.ParseDSL` requires complete dot-separated calls.**
   Put a dot between the entity name and the first call, and between
   subsequent calls. Remove trailing dots. The same grammar applies to
