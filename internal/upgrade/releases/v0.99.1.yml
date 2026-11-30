@@ -1,6 +1,10 @@
 version: v0.99.1
 title: SQL builder and config bounds validation, JSON cursor refusal, nullable SDK results and export checks
 notes:
+  - change: "BREAKING - static.Builder.BasePath and App.ExportStatic reject invalid URL bases"
+    breaking: true
+    guidance: "Use a clean absolute URL path such as /docs/v1, or use an empty string or / for a root deploy. Remove the scheme, host, query, fragment, and any empty or dot segments, and percent-encode spaces and punctuation that has special meaning."
+    nodetect: "the static export base can come from arguments, configuration, or the environment"
   - change: "BREAKING - freeze.AppSpecYAML rejects map keys with control or invisible characters or invalid UTF-8"
     breaking: true
     guidance: "Rename the key named in the error in your Kiln world, then run freeze again."

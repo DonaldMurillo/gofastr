@@ -15,6 +15,8 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	coreapp "github.com/DonaldMurillo/gofastr/core-ui/app"
 	"github.com/DonaldMurillo/gofastr/core-ui/compute"
@@ -34,7 +36,8 @@ type Builder struct {
 	// OutDir is the export directory. The files a build writes replace what is there.
 	OutDir string
 	// BasePath is the URL subpath the export is served under, such as
-	// "/gofastr". Empty serves it at the root.
+	// "/gofastr". Empty and "/" serve it at the root. Build removes a
+	// trailing slash and refuses a base that is not a clean absolute URL path.
 	BasePath string
 	// Logger, when set, gets one line per file written, copied or skipped.
 	Logger func(format string, args ...any)
@@ -91,6 +94,51 @@ type Result struct {
 // with a warning; any other render failure fails the build.
 // A non-portable route output path fails before the build writes any files.
 func (b *Builder) Build(ctx context.Context) (Result, error) {
+	base, err := exportBasePath(b.BasePath)
+	if err != nil {
+		return Result{}, err
+	}
+	build := *b
+	build.BasePath = base
+	return build.build(ctx)
+}
+
+const invalidBasePath = "static: invalid base path %q: use a clean absolute URL path such as /docs, or / for the root"
+
+func exportBasePath(raw string) (string, error) {
+	base := strings.TrimSuffix(raw, "/")
+	if base == "" {
+		return "", nil
+	}
+	subpath, ok := strings.CutPrefix(base, "/")
+	if !ok {
+		return "", fmt.Errorf(invalidBasePath, raw)
+	}
+	for _, segment := range strings.Split(subpath, "/") {
+		decoded, err := url.PathUnescape(segment)
+		if err != nil || !utf8.ValidString(decoded) {
+			return "", fmt.Errorf(invalidBasePath, raw)
+		}
+		if segment == "" || decoded == "." || decoded == ".." || strings.ContainsAny(decoded, `/\`) ||
+			strings.ContainsFunc(decoded, unicode.IsControl) {
+			return "", fmt.Errorf(invalidBasePath, raw)
+		}
+		if strings.ContainsFunc(segment, unsafeBasePathRune) {
+			return "", fmt.Errorf(invalidBasePath, raw)
+		}
+	}
+	return base, nil
+}
+
+func unsafeBasePathRune(r rune) bool {
+	if r > unicode.MaxASCII {
+		return unicode.IsSpace(r)
+	}
+	return !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' ||
+		strings.ContainsRune("-._~!$()+;=@%", r))
+}
+
+func (b *Builder) build(ctx context.Context) (Result, error) {
 	ctx = uihost.WithStaticBasePath(ctx, b.BasePath)
 	if b.Host == nil {
 		return Result{}, fmt.Errorf("static: Host is required")

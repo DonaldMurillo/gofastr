@@ -15,6 +15,89 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/uihost"
 )
 
+func TestExportNormalizesBasePath(t *testing.T) {
+	site := coreapp.NewApp("Redirect base path")
+	site.Register("/about", &homeScreen{}, nil)
+	site.Redirect("/old", "/about")
+	for _, tc := range []struct{ name, base, prefix string }{
+		{"apex", "", ""},
+		{"root-slash", "/", ""},
+		{"subpath-trailing-slash", "/docs/v1/", "/docs/v1"},
+		{"subpath", "/docs/v1", "/docs/v1"},
+		{"dollar-in-segment", "/docs$2026", "/docs$2026"},
+		{"unicode-segment", "/café", "/café"},
+		{"escaped-segment", "/caf%C3%A9", "/caf%C3%A9"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			out := t.TempDir()
+			b := &Builder{Host: uihost.New(site), OutDir: out, BasePath: tc.base}
+			if _, err := b.Build(context.Background()); err != nil {
+				t.Fatalf("Build: %v", err)
+			}
+			want := tc.prefix + "/old " + tc.prefix + "/about/ 308\n"
+			if got := readOut(t, out, "_redirects"); got != want {
+				t.Errorf("_redirects = %q, want %q", got, want)
+			}
+			if got := readOut(t, out, "old/index.html"); !strings.Contains(got, `href="`+tc.prefix+`/about/"`) {
+				t.Error("redirect fallback did not use the normalized base path")
+			}
+			if got := readOut(t, out, "about/index.html"); !strings.Contains(got, `"`+tc.prefix+`/__gofastr/`) {
+				t.Error("page assets did not use the normalized base path")
+			}
+			if b.BasePath != tc.base {
+				t.Errorf("Build changed BasePath to %q", b.BasePath)
+			}
+		})
+	}
+}
+
+func TestExportRefusesInvalidBasePath(t *testing.T) {
+	site := coreapp.NewApp("Redirect base path")
+	site.Register("/about", &homeScreen{}, nil)
+	site.Redirect("/old", "/about")
+	for _, tc := range []struct{ name, base string }{
+		{"relative", "docs"},
+		{"absolute-url", "https://example.test/docs"},
+		{"authority", "//docs"},
+		{"two-slashes", "//"},
+		{"empty-interior-segment", "/docs//v1"},
+		{"extra-trailing-slash", "/docs//"},
+		{"dot-segment", "/docs/./v1"},
+		{"parent-segment", "/docs/../v1"},
+		{"escaped-dot-segment", "/docs/%2e/v1"},
+		{"escaped-parent-segment", "/docs/%2e%2e/v1"},
+		{"escaped-slash", "/docs%2Fv1"},
+		{"backslash", `/docs\v1`},
+		{"escaped-backslash", "/docs%5cv1"},
+		{"control", "/docs\x1fv1"},
+		{"escaped-control", "/docs%7fv1"},
+		{"space", "/my docs"},
+		{"unicode-space", "/my\u00a0docs"},
+		{"query", "/docs?lang=en"},
+		{"fragment", "/docs#start"},
+		{"attribute-delimiter", `/my"docs`},
+		{"script-delimiter", "/my'docs"},
+		{"srcset-delimiter", "/my,docs"},
+		{"html-reference", "/docs&amp;more"},
+		{"redirect-wildcard", "/docs/*"},
+		{"redirect-placeholder", "/docs/:section"},
+		{"bad-escape", "/docs%xy"},
+		{"invalid-utf8", "/docs%ff"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			out := filepath.Join(t.TempDir(), "site")
+			_, err := (&Builder{Host: uihost.New(site), OutDir: out, BasePath: tc.base}).Build(context.Background())
+			want := fmt.Sprintf(invalidBasePath, tc.base)
+			if err == nil || err.Error() != want {
+				t.Fatalf("Build error = %v, want %q", err, want)
+			}
+			if _, err := os.Stat(out); !os.IsNotExist(err) {
+				t.Errorf("output directory must not be created: stat returned %v", err)
+			}
+		})
+	}
+}
+
 // TestExportWritesRedirectPages: a static host has no Redirect route to
 // answer /old, so an inbound link to it would land on 404.html. Each
 // exact redirect gets a page at its path that sends the browser on with
