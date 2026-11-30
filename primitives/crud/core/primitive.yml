@@ -12,14 +12,6 @@ code:
   - framework/crud/pool.go
   - framework/crud/logscrub.go
   - framework/crud/reasons.go
-twins:
-  - job: Scan a result set into wire-keyed row maps, typing bool columns.
-    why: The pooled scanner serves only List's hook-free, include-free page, whose rows return to the pool after encoding; every other read keeps its rows past the response.
-    sites:
-      - path: framework/crud/pool.go
-        note: scanRowsPooledWithKeysForEntity, List's pooled page.
-      - path: framework/crud/crud.go
-        note: scanRowsWithKeysForEntity, every other read.
 invariants:
   - id: snapshot-is-a-copy
     rule: The field snapshot holds its own copy of the field declarations, so a host writing the live declarations changes nothing the request path reads until VisibleFields republishes.
@@ -265,6 +257,10 @@ invariants:
     rule: The coercion before the Before hooks leaves a value it cannot read as sent and still converts every other column.
     enforced_by:
       - test: framework/crud.TestCoerceBeforeHooksConvertsPastAnUnreadableValue
+  - id: one-row-scan-loop
+    rule: List's pooled page and every other read scan rows through scanEntityRows, which keys each column by its wire name and types bool columns; the two callers differ only in where the row maps come from and go back to.
+    enforced_by:
+      - test: framework/crud.TestPooledAndBufferedScannersAgree
 decisions:
   - id: copy-on-write-field-snapshot
     status: accepted
@@ -374,3 +370,12 @@ decisions:
         why: It is a data race with a host rewriting a declaration, which TestFieldMutationDuringServeIsRaceFree forbids.
     revisit_if: VisibleFields is called on a hot path, where one snapshot build per call would cost.
     upholds: [visible-fields-republishes-the-snapshot]
+  - id: pooled-scan-shares-the-loop
+    date: 2026-11-30
+    status: accepted
+    decision: scanRowsPooledWithKeysForEntity and scanRowsWithKeysForEntity are thin wrappers over scanEntityRows, which takes the row-map source as a function; the second scan loop is gone.
+    rejected:
+      - option: Keep two loops and a parity test.
+        why: Only the row maps' lifetime differs, which a function argument carries, so one loop serves both.
+    revisit_if: The pooled page needs a scan step the buffered reads must not take.
+    upholds: [one-row-scan-loop]

@@ -90,35 +90,40 @@ func scanRowsPooledForEntity(rows *sql.Rows, cols []string, keyFunc func(string)
 
 func scanRowsPooledWithKeysForEntity(rows *sql.Rows, cols, keys []string, fields []schema.Field) (*[]map[string]any, error) {
 	results := borrowRowSlice()
-	ncol := len(cols)
-	boolCols := databaseBoolColumnsForEntity(rows, ncol, fields, cols)
-	for rows.Next() {
-		ptrs := borrowPtrSlice(ncol)
-		valuesPtr := borrowPtrSlice(ncol)
-		values := *valuesPtr
-		for i := range ncol {
-			(*ptrs)[i] = &values[i]
-		}
-		if err := rows.Scan(*ptrs...); err != nil {
-			returnPtrSlice(ptrs)
-			returnPtrSlice(valuesPtr)
-			returnRowSlice(results)
-			return nil, err
-		}
-		rowPtr := rowMapPool.Get().(*map[string]any)
-		row := *rowPtr
-		for i := range ncol {
-			row[keys[i]] = convertDatabaseValue(values[i], boolCols[i])
-		}
-		*results = append(*results, row)
-		returnPtrSlice(ptrs)
-		returnPtrSlice(valuesPtr)
-	}
-	if err := rows.Err(); err != nil {
+	var err error
+	*results, err = scanEntityRows(rows, cols, keys, fields, *results, func() map[string]any {
+		return *rowMapPool.Get().(*map[string]any)
+	})
+	if err != nil {
 		returnRowSlice(results)
 		return nil, err
 	}
 	return results, nil
+}
+
+// scanEntityRows is the one scan loop: each row becomes a map from newRow keyed by keys, bool columns typed.
+func scanEntityRows(rows *sql.Rows, cols, keys []string, fields []schema.Field, results []map[string]any, newRow func() map[string]any) ([]map[string]any, error) {
+	ncol := len(cols)
+	boolCols := databaseBoolColumnsForEntity(rows, ncol, fields, cols)
+	ptrs := borrowPtrSlice(ncol)
+	valuesPtr := borrowPtrSlice(ncol)
+	defer returnPtrSlice(ptrs)
+	defer returnPtrSlice(valuesPtr)
+	values := *valuesPtr
+	for i := range ncol {
+		(*ptrs)[i] = &values[i]
+	}
+	for rows.Next() {
+		if err := rows.Scan(*ptrs...); err != nil {
+			return results, err
+		}
+		row := newRow()
+		for i := range ncol {
+			row[keys[i]] = convertDatabaseValue(values[i], boolCols[i])
+		}
+		results = append(results, row)
+	}
+	return results, rows.Err()
 }
 
 func convertedKeys(cols []string, keyFunc func(string) string) []string {
