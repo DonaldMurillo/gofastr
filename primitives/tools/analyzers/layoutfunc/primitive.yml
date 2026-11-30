@@ -18,7 +18,7 @@ invariants:
     enforced_by:
       - test: internal/analyzers/layoutfunc.TestLayoutFuncReadingMatchOutsideAreaIsFlagged
   - id: route-area-closures-are-exempt
-    rule: A read lexically inside a closure handed to app.RouteArea, nested closures included and a closure passed by name wherever it is declared, is not reported.
+    rule: A read lexically inside a closure handed to app.RouteArea, nested closures included, parenthesised or not, and a closure passed by name wherever it is declared, is not reported, while a read in RouteArea's other arguments runs in the build and is (parenArea).
     enforced_by:
       - test: internal/analyzers/layoutfunc.TestLayoutFuncReadingMatchOutsideAreaIsFlagged
   - id: only-inside-builds
