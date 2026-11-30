@@ -194,6 +194,14 @@ func Resolve(opts ResolveOptions) []ResolvedPlugin {
 				continue
 			}
 
+			trustKey := projectPluginKey{projectDir: canonProjDir, name: pp.Name}
+			trust, trusted := trustMap[trustKey]
+			if pp.GoPackage != "" && !trusted && !ambiguousTrust[trustKey] {
+				rp.setError(StatusUntrusted, formatUntrustedError(pp))
+				projectEntries = append(projectEntries, rp)
+				continue
+			}
+
 			resolvedCmd, isLocal, err := ResolveExecutable(pp.Command, opts.ProjectConfig.ProjectDir, true)
 			if err != nil {
 				rp.setError(StatusInvalid, err)
@@ -203,15 +211,13 @@ func Resolve(opts ResolveOptions) []ResolvedPlugin {
 			rp.Command = resolvedCmd
 			rp.ProjectLocalBin = isLocal
 
-			trustKey := projectPluginKey{projectDir: canonProjDir, name: pp.Name}
 			if ambiguousTrust[trustKey] {
 				rp.setError(StatusConflict, fmt.Errorf("%w: multiple trust records resolve to project directory %q for plugin %q; run `gofastr plugin untrust %s` and re-trust",
 					ErrDuplicatePlugin, canonProjDir, pp.Name, pp.Name))
 				projectEntries = append(projectEntries, rp)
 				continue
 			}
-			trust, ok := trustMap[trustKey]
-			if !ok {
+			if !trusted {
 				rp.setError(StatusUntrusted, formatUntrustedError(pp))
 				projectEntries = append(projectEntries, rp)
 				continue
@@ -298,8 +304,12 @@ func formatUntrustedError(pp ProjectPlugin) error {
 	if len(req) > 0 {
 		detail = " [requests: " + strings.Join(req, "; ") + "]"
 	}
+	source := pp.GoPackage
+	if source == "" {
+		source = strings.Join(pp.Command, " ")
+	}
 	return fmt.Errorf("%w: project plugin %q (%s)%s is not trusted; inspect and run `gofastr plugin trust %s` to approve it",
-		ErrUntrustedPlugin, pp.Name, strings.Join(pp.Command, " "), detail, pp.Name)
+		ErrUntrustedPlugin, pp.Name, source, detail, pp.Name)
 }
 
 func (r *ResolvedPlugin) setError(status PluginStatus, err error) {

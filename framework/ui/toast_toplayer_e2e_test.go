@@ -11,6 +11,7 @@ import (
 	"math"
 	"testing"
 
+	"github.com/chromedp/cdproto/network"
 	"github.com/chromedp/chromedp"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/widget"
@@ -20,7 +21,7 @@ import (
 // toastPage serves the kit's sheets, the toast stack widget named
 // "toasts" as uihost mounts it, a button, a modal dialog and a manual
 // popover over the stack's corner.
-func toastPage(t *testing.T) context.Context {
+func toastPage(t *testing.T, pre ...chromedp.Action) context.Context {
 	t.Helper()
 	if testing.Short() {
 		t.Skip("browser E2E disabled in short mode")
@@ -32,7 +33,7 @@ func toastPage(t *testing.T) context.Context {
 		`<div id="cover" popover="manual" style="position: fixed; inset: auto 0 0 auto; margin: 0; width: 600px; height: 400px; background: #ccc">Cover</div>` +
 		widget.RenderChrome(def)
 	srv := themeTestPageWithHead(t, head, body)
-	ctx := moduleTestCtxURL(t, srv.URL, emulateFocus(), chromedp.EmulateViewport(900, 600))
+	ctx := moduleTestCtxURL(t, srv.URL, append([]chromedp.Action{emulateFocus(), chromedp.EmulateViewport(900, 600)}, pre...)...)
 	if !pollJS(ctx, moduleLoaded("headless-feedback")) {
 		t.Fatal("headless-feedback did not load")
 	}
@@ -256,10 +257,18 @@ func TestMovedToastStackRisesAgain(t *testing.T) {
 
 // A toast shown before the widget runtime has loaded (a toast the server
 // rendered, or one raised during the first paint) still raises its stack:
-// headless-feedback does not wait on widgets.js for the step.
+// headless-feedback does not wait on widgets.js for the step. The page
+// never loads widgets.js here.
 func TestToastStackRisesBeforeTheWidgetRuntimeLoads(t *testing.T) {
-	ctx := toastPage(t)
-	evalJS(t, ctx, `for (const k of ['mountWidget', 'openWidget', 'closeWidget', '_widgets']) delete window.__gofastr[k]`, nil)
+	ctx := toastPage(t, network.Enable(), network.SetBlockedURLs().WithURLPatterns([]*network.BlockPattern{
+		{URLPattern: "*://*:*/__gofastr/runtime/widgets.js*", Block: true},
+	}))
+	settle()
+	var loaded bool
+	evalJS(t, ctx, `!!(window.__gofastr.loadedModules || {}).widgets || typeof window.__gofastr.mountWidget === 'function'`, &loaded)
+	if loaded {
+		t.Fatal("widgets.js loaded; the test needs a page without the widget runtime")
+	}
 	evalJS(t, ctx, `window.__gofastr.toast({title: 'Saved', ttl: 0})`, nil)
 	if !pollJS(ctx, stackHost+`.matches(':popover-open')`) {
 		t.Fatal("a toast shown before the widget runtime loaded left its stack out of the top layer")
