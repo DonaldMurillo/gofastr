@@ -87,29 +87,9 @@ func makesDir(pass *analysis.Pass, sink ast.Node) bool {
 	return q == "os.Mkdir"
 }
 
-func callerParams(pass *analysis.Pass, fn *ast.FuncDecl) map[types.Object]bool {
-	params := pathflow.ParamObjects(pass, fn)
-	ast.Inspect(fn.Body, func(n ast.Node) bool {
-		lit, ok := n.(*ast.FuncLit)
-		if !ok || lit.Type.Params == nil {
-			return true
-		}
-		for _, f := range lit.Type.Params.List {
-			for _, name := range f.Names {
-				if obj := pass.TypesInfo.ObjectOf(name); obj != nil {
-					params[obj] = true
-				}
-			}
-		}
-		return true
-	})
-	return params
-}
-
 func checkFunc(pass *analysis.Pass, fn *ast.FuncDecl, pkgFuncs map[string][]*ast.FuncDecl, isGuard pathflow.GuardFunc, helpers map[*ast.FuncDecl]map[int]bool) {
 	bound := pathflow.PathBindings(pass, fn.Body)
-	params := callerParams(pass, fn)
-	pathflow.AddRangeVars(pass, fn.Body, bound, params)
+	params := pathflow.CallerParams(pass, fn, bound)
 	declParams := pathflow.ParamObjects(pass, fn)
 	evals := pathflow.EvalSymlinkCalls(pass, fn.Body)
 
