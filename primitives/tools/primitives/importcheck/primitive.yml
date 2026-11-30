@@ -9,3 +9,4 @@ invariants:
     rule: Run fails the test, naming the primitive, its why and its instead, for every banned package in the dependency closure of the package under test, and fails when go list names no dependency at all.
     enforced_by:
       - test: internal/importcheck.TestRunFailsOnABannedDependency
+      - test: internal/importcheck.TestRunFailsWhenGoListNamesNoDependency
