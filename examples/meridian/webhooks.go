@@ -80,12 +80,7 @@ func setupWebhooks(fwApp *framework.App, db *sql.DB) {
 	if err != nil {
 		log.Fatalf("webhook store: %v", err)
 	}
-	// AutoPauseAfter: an endpoint whose last 10 deliveries all died is
-	// paused until its owner resumes it from the Webhooks screen.
-	// AuthorizeScoped: a webhook stops the moment the account behind it
-	// is gone (deleted or erased).
-	mgr := webhook.New(store, webhook.Options{Scoped: true, AutoPauseAfter: 10,
-		AuthorizeScoped: webhookAccountLive(webhookUsers)})
+	mgr := webhook.New(store, webhookOptions(webhookUsers))
 	events := make([]webhookapi.Event, len(webhookCatalog))
 	for i, e := range webhookCatalog {
 		events[i] = webhookapi.Event{Name: e.name, Description: e.text.Text(context.Background())}
@@ -97,12 +92,7 @@ func setupWebhooks(fwApp *framework.App, db *sql.DB) {
 	fwApp.RegisterPlugin(api)
 	webhookAPI, webhookMgr = api, mgr
 
-	// The projector shows a user's subscriber each record the way a GET
-	// of it by that user would, never the stored row: the viewer signs the
-	// subscriber's owner in, as the session middleware would.
-	unbridge := webhook.BridgeWithOptions(fwApp.Events(), mgr, nil,
-		webhook.WithBridgeProjector(fwApp.ProjectEvent),
-		webhook.WithBridgeViewer(webhookReader(webhookUsers)))
+	unbridge := webhook.BridgeWithOptions(fwApp.Events(), mgr, nil, webhookBridgeOptions(fwApp, webhookUsers)...)
 	fwApp.OnStart(func(context.Context) error {
 		mgr.Start()
 		return nil
@@ -113,6 +103,25 @@ func setupWebhooks(fwApp *framework.App, db *sql.DB) {
 		defer cancel()
 		return mgr.Stop(ctx)
 	})
+}
+
+// webhookOptions is the Manager's configuration. AutoPauseAfter: an
+// endpoint whose last 10 deliveries all died is paused until its owner
+// resumes it from the Webhooks screen. AuthorizeScoped: a webhook stops
+// the moment the account behind it is gone (deleted or erased).
+func webhookOptions(users func() userFinder) webhook.Options {
+	return webhook.Options{Scoped: true, AutoPauseAfter: 10, AuthorizeScoped: webhookAccountLive(users)}
+}
+
+// webhookBridgeOptions is the bridge's configuration. The projector shows
+// a user's subscriber each record the way a GET of it by that user would,
+// never the stored row: the viewer signs the subscriber's owner in, as
+// the session middleware would.
+func webhookBridgeOptions(fwApp *framework.App, users func() userFinder) []webhook.BridgeOption {
+	return []webhook.BridgeOption{
+		webhook.WithBridgeProjector(fwApp.ProjectEvent),
+		webhook.WithBridgeViewer(webhookReader(users)),
+	}
 }
 
 // userFinder is the part of the auth user store the webhook hooks read.

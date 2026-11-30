@@ -1,9 +1,10 @@
 package main
 
-// Pins Meridian's webhook wiring (webhooks.go): a bridged event reaches
-// its owner's webhook as the owner's GET shows the record, Mask fields
-// masked, reaches no other user's, and stops once the owner's account is
-// gone.
+// Pins Meridian's webhook wiring (webhooks.go), built from the same
+// webhookOptions and webhookBridgeOptions setupWebhooks uses: a bridged
+// event reaches its owner's webhook as the owner's GET shows the record,
+// Mask fields masked, reaches no other user's, and stops once the
+// owner's account is gone.
 
 import (
 	"context"
@@ -55,7 +56,9 @@ func TestBridgedEventsReachOnlyTheirOwnersWebhook(t *testing.T) {
 	}
 	finder := func() userFinder { return users }
 	store := webhook.NewMemoryStore()
-	mgr := webhook.New(store, webhook.Options{Scoped: true, AuthorizeScoped: webhookAccountLive(finder), Logger: func(string, ...any) {}})
+	opts := webhookOptions(finder)
+	opts.Logger = func(string, ...any) {}
+	mgr := webhook.New(store, opts)
 	ctx := context.Background()
 	subOf := func(owner string) webhook.Subscriber {
 		sub, err := mgr.SubscribeIn(ctx, webhook.Scope{Owner: owner}, webhook.Subscriber{URL: "https://example.com/" + owner, Secret: "x"})
@@ -65,8 +68,7 @@ func TestBridgedEventsReachOnlyTheirOwnersWebhook(t *testing.T) {
 		return sub
 	}
 	aliceHook, bobHook := subOf("alice"), subOf("bob")
-	t.Cleanup(webhook.BridgeWithOptions(app.Events(), mgr, nil,
-		webhook.WithBridgeProjector(app.ProjectEvent), webhook.WithBridgeViewer(webhookReader(finder))))
+	t.Cleanup(webhook.BridgeWithOptions(app.Events(), mgr, nil, webhookBridgeOptions(app, finder)...))
 
 	mrr := "4242"
 	asAlice := handler.SetUser(ctx, users["alice"])

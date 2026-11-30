@@ -86,7 +86,7 @@ invariants:
     applies:
       - examples/meridian/webhooks_screen.go
   - id: an-app-with-users-wires-reader-and-recheck
-    rule: Meridian's Manager re-checks a scoped webhook's account (owner, or CreatedBy for a tenant webhook) with AuthorizeScoped, and its bridge reads each owner webhook's events as that owner signed in, so a bridged record reaches its owner's webhook masked as their GET shows it and no other user's.
+    rule: Meridian's Manager re-checks a scoped webhook's account (owner, or CreatedBy for a tenant webhook) with AuthorizeScoped, and its bridge reads each owner webhook's events as that owner signed in, so a bridged record reaches its owner's webhook masked as their GET shows it and no other user's. setupWebhooks builds both from webhookOptions and webhookBridgeOptions, the helpers the tests build theirs from.
     enforced_by:
       - test: examples/meridian.TestBridgedEventsReachOnlyTheirOwnersWebhook
       - test: examples/meridian.TestTenantWebhookIsRecheckedByItsCreator
