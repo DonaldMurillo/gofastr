@@ -218,6 +218,10 @@ few lines, and link the PR or the docs page for the rest.
   stops at the hop before it, so the live server redirects to that last safe
   hop instead of not redirecting, and the static export no longer writes a
   stub or `_redirects` rule pointing at it ([#971](https://github.com/DonaldMurillo/gofastr/pull/971)).
+- **`Redirect` and `RedirectPattern`** percent-encode spaces in redirect
+  targets for both 308 responses and in-app navigation. For example,
+  `/legacy/a%20b` now redirects to `/posts/a%20b`, not `/posts/a b`
+  ([#972](https://github.com/DonaldMurillo/gofastr/pull/972)).
 - **Generated SDK watches preserve SSE data.** Go `Watch<Entity>` and
   JavaScript `client.<entity>.watch` preserve payload whitespace, join
   `data:` fields with newlines, and deliver empty data events. The generated
