@@ -18,7 +18,10 @@ code:
   - framework/ui/drawerbar.go
 twins:
   - job: Decide whether a navigation link is current under a MatchPath prefix, on a segment boundary with trailing slashes ignored and "/" matching only the root.
-    why: One rule runs in Go for the first paint and one in the browser after each client navigation; no test feeds both the same cases.
+    why: The server answers in Go for the first paint, and the runtime's activelink module answers in the browser after each client navigation without a request, so the rule is written once in Go and once in runtime JS.
+    status: apart
+    parity:
+      - framework/ui.TestSidebarPathMatchParity
     sites:
       - path: framework/ui/sidebar.go
         note: pathMatches, the server's first-paint answer.
