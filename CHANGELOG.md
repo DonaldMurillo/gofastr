@@ -103,6 +103,10 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Changed
 
+- **The harness argv summary moved to `permission.ArgvSummary`**, beside
+  quiet mode's parser of it; `engine.FormatArgvSummary` is gone. The
+  summaries it writes are unchanged.
+
 - **The harness replaces its credential store, repository-secrets
   approvals and permission rule files whole** through
   `fileperm.ReplaceOwnerOnly`: a fresh owner-only temporary file renamed

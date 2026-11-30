@@ -479,7 +479,7 @@ framework/experimental/harness/
 │   ├── tool.go, registry.go
 │   ├── builtins/           Read, Write, Edit, Bash, Grep, Glob, Ls, WebFetch,
 │   │                       Agent, Tasks, ToolSearch
-│   └── permission/         Allow/ask/deny engine + persistable allowlists
+│   └── permission/         Allow/ask/deny engine + persistable allowlists, and the argv summary rules match
 │                           (LoadPersistentRules; rules only — profile preset not loaded yet)
 ├── mcpclient/              MCP wire client. EXISTS but NOT wired into New (see Maturity).
 │   ├── client.go           stdio + http+sse + streamable HTTP
