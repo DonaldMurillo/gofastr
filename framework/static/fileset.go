@@ -50,7 +50,7 @@ func refuseSeparatorName(name string) error {
 	return nil
 }
 
-func checkCaseTwins(res *Result, rendered *fileSet, docs map[string]bool) error {
+func checkCaseTwins(paths []string) error {
 	seen := map[string]string{}
 	check := func(rel string) error {
 		f := foldPath(rel)
@@ -60,7 +60,7 @@ func checkCaseTwins(res *Result, rendered *fileSet, docs map[string]bool) error 
 		seen[f] = rel
 		return nil
 	}
-	for _, p := range writtenPaths(res, rendered, docs) {
+	for _, p := range paths {
 		for i := range len(p) {
 			if p[i] == '/' {
 				if err := check(p[:i+1]); err != nil {

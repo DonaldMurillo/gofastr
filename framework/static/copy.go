@@ -147,7 +147,12 @@ func generatedHostRules(rel string, rendered *fileSet) bool {
 	return (rel == "_headers" || rel == "_redirects") && rendered.hasExact(rel)
 }
 
-func appendHostRules(root *os.Root, rel string, data []byte, log func(string, ...any)) error {
+func appendHostRules(root *os.Root, rel string, data []byte, redirectRules *strings.Builder, log func(string, ...any)) error {
+	if rel == "_redirects" {
+		redirectRules.Write(data)
+		log("appended the static source's %s to the generated one", rel)
+		return nil
+	}
 	f, err := root.OpenFile(rel, os.O_WRONLY|os.O_APPEND, 0)
 	if err != nil {
 		return err
@@ -163,7 +168,7 @@ func appendHostRules(root *os.Root, rel string, data []byte, log func(string, ..
 	return nil
 }
 
-func copyDir(src, dst string, built *fileSet, redirects redirectDirs, res *Result, log func(string, ...any)) error {
+func copyDir(src, dst string, built *fileSet, redirects redirectDirs, redirectRules *strings.Builder, res *Result, log func(string, ...any)) error {
 	root, err := os.OpenRoot(dst)
 	if err != nil {
 		return err
@@ -197,7 +202,7 @@ func copyDir(src, dst string, built *fileSet, redirects redirectDirs, res *Resul
 			if err != nil {
 				return err
 			}
-			return appendHostRules(root, rel, data, log)
+			return appendHostRules(root, rel, data, redirectRules, log)
 		}
 		if keepBuilt(filepath.ToSlash(rel), built, log) {
 			return nil
@@ -308,7 +313,7 @@ func skipIrregular(fsys fs.FS, rel string, d fs.DirEntry, log func(string, ...an
 	return false
 }
 
-func copyFS(fsys fs.FS, dst string, built *fileSet, redirects redirectDirs, res *Result, log func(string, ...any)) error {
+func copyFS(fsys fs.FS, dst string, built *fileSet, redirects redirectDirs, redirectRules *strings.Builder, res *Result, log func(string, ...any)) error {
 	root, err := os.OpenRoot(dst)
 	if err != nil {
 		return err
@@ -330,7 +335,7 @@ func copyFS(fsys fs.FS, dst string, built *fileSet, redirects redirectDirs, res 
 			if err != nil {
 				return err
 			}
-			return appendHostRules(root, filepath.FromSlash(path), data, log)
+			return appendHostRules(root, filepath.FromSlash(path), data, redirectRules, log)
 		}
 		if keepBuilt(path, built, log) {
 			return nil
