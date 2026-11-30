@@ -187,12 +187,22 @@ few lines, and link the PR or the docs page for the rest.
   v5 leaves dotfiles out.
 
 ### Fixed
+- **Generated SDK watches preserve SSE data.** Go `Watch<Entity>` and
+  JavaScript `client.<entity>.watch` preserve payload whitespace, join
+  `data:` fields with newlines, and deliver empty data events. The generated
+  CLI's `watch` command always prints one valid JSON line per event, using
+  a JSON string for empty or non-JSON data. Regenerate with
+  `gofastr generate sdk`, or `gofastr generate client` and
+  `gofastr generate cli` for the CLI
+  ([#962](https://github.com/DonaldMurillo/gofastr/pull/962)).
+
 - **BREAKING:** Kiln `effect.Resolve` (`respond_json`) and `effect.Response.WriteTo`
   reject informational 1xx HTTP status codes (`100`–`199`), accepting only
   final `200`–`999` statuses (and `0` defaulting to `200` in `WriteTo`).
   Writing a 1xx status without a final response caused `net/http` to emit
   an implicit empty `200 OK` on the wire
   ([#963](https://github.com/DonaldMurillo/gofastr/pull/963)).
+
 - **Anchored popovers go with their trigger**
   ([#947](https://github.com/DonaldMurillo/gofastr/issues/947)). A popover
   opened from inside a phone sheet stays inside it, so clicking in the
