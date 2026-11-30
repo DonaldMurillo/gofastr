@@ -25,12 +25,21 @@ func NewMemoryStore() *MemoryStore {
 }
 
 // AddSubscriber stores s, replacing any existing record with the same ID and
-// scope; an ID another scope holds is ErrScopeChange.
+// scope; an ID another scope holds is ErrScopeChange. A non-zero Revision
+// writes only over the record at that revision, ErrConflict otherwise.
 func (m *MemoryStore) AddSubscriber(_ context.Context, s Subscriber) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if cur, ok := m.subscribers[s.ID]; ok && cur.Scope() != s.Scope() {
+	cur, ok := m.subscribers[s.ID]
+	if ok && cur.Scope() != s.Scope() {
 		return ErrScopeChange
+	}
+	if s.Revision != 0 && (!ok || cur.Revision != s.Revision) {
+		return ErrConflict
+	}
+	s.Revision = cur.Revision + 1
+	if ok {
+		s.CreatedBy = cur.CreatedBy
 	}
 	s.Events = slices.Clone(s.Events)
 	m.subscribers[s.ID] = s

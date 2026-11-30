@@ -107,6 +107,7 @@ var (
 	whErrEvents      = i18n.Define("meridian.webhooks.err.events", "Pick at least one event.")
 	whErrLimit       = i18n.Define("meridian.webhooks.err.limit", "You have {{max}} webhooks, the most an account may have. Delete one first.")
 	whErrURL         = i18n.Define("meridian.webhooks.err.url", "This URL cannot take webhooks: {{detail}}.")
+	whErrHTTPS       = i18n.Define("meridian.webhooks.err.https", "Use an https:// URL: webhooks are signed, but only https keeps them private on the way.")
 	whErrFailed      = i18n.Define("meridian.webhooks.err.failed", "That did not work. Try again in a moment.")
 	whErrSignIn      = i18n.Define("meridian.webhooks.err.sign_in", "Sign in again to manage your webhooks.")
 )
@@ -334,9 +335,23 @@ func webhookDeliveryTable(ctx context.Context, ds []webhook.Delivery, id, page s
 // refused renders it again with the reader's input and the refusal.
 type WebhookNewScreen struct {
 	component.ContextOnly
-	url    string
-	events []string
-	errs   ui.FieldErrors
+	url     string
+	events  []string
+	errs    ui.FieldErrors
+	summary string
+}
+
+// refusedCreateForm is the create form again with the reader's input and
+// a refusal: inline on its field, or, for one that belongs to no field (a
+// store failure, say), as the form's summary.
+func refusedCreateForm(target string, events []string, field, msg string) *WebhookNewScreen {
+	s := &WebhookNewScreen{url: target, events: events, errs: ui.FieldErrors{}}
+	if field == "" {
+		s.summary = msg
+	} else {
+		s.errs[field] = msg
+	}
+	return s
 }
 
 func (s *WebhookNewScreen) ScreenTitle(ctx context.Context) string { return whNew.Text(ctx) }
@@ -352,7 +367,7 @@ func (s *WebhookNewScreen) RenderCtx(ctx context.Context) render.HTML {
 	}
 	form := ui.Form(ui.FormConfig{
 		Ctx: ctx, ID: webhookCreateFormID, Action: webhooksNewPath, Method: "POST",
-		SubmitLabel: whCreate.Text(ctx), Errors: s.errs,
+		SubmitLabel: whCreate.Text(ctx), Errors: s.errs, Summary: s.summary,
 		FieldLabels: map[string]string{"url": whURL.Text(ctx), "events": whEventsLegend.Text(ctx)},
 		FieldOrder:  []string{"url", "events"},
 		ExtraAttrs:  interactive.Post(webhooksNewPath).OnSuccess(interactive.SetSignal(webhookCreatedSignal)).Attrs(),
@@ -570,11 +585,7 @@ func handleWebhookCreate(w http.ResponseWriter, r *http.Request) {
 			webhookJSON(w, status, body)
 			return
 		}
-		errs := ui.FieldErrors{}
-		if field != "" {
-			errs[field] = msg
-		}
-		siteHost.RenderScreen(w, r, &WebhookNewScreen{url: target, events: events, errs: errs}, uihost.ScreenResponse{Status: status})
+		siteHost.RenderScreen(w, r, refusedCreateForm(target, events, field, msg), uihost.ScreenResponse{Status: status})
 		return
 	}
 	ui.InvalidateScreens(w, webhooksPath)
@@ -621,6 +632,8 @@ func webhookCreateRefusal(ctx context.Context, s webhook.Scope, err error) (fiel
 		return "events", whErrEvents.Text(ctx), http.StatusBadRequest
 	case errors.Is(err, webhookapi.ErrLimit):
 		return "url", whErrLimit.Text(ctx, map[string]any{"max": webhookAPI.Limit(s)}), http.StatusConflict
+	case errors.Is(err, webhookapi.ErrNeedHTTPS):
+		return "url", whErrHTTPS.Text(ctx), http.StatusBadRequest
 	case errors.Is(err, webhook.ErrRefused):
 		return "url", whErrURL.Text(ctx, map[string]any{"detail": webhookapi.RefusalDetail(err)}), http.StatusBadRequest
 	}

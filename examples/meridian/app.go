@@ -293,9 +293,14 @@ func sidebarConfig(ctx context.Context) ui.SidebarConfig {
 		{Label: chromeTextCustomers.Text(ctx), Href: "/app/customers"},
 		{Label: chromeTextSubscriptions.Text(ctx), Href: "/app/subscriptions"},
 		{Label: chromeTextInvoices.Text(ctx), Href: "/app/invoices"},
-		{Label: chromeTextWebhooks.Text(ctx), Href: "/app/webhooks", MatchPath: "/app/webhooks"},
 		{Label: chromeTextAdmin.Text(ctx), Href: "/admin", Roles: []string{"admin"}},
 	}}
+	// The Webhooks screen is hand-written (webhooks_screen.go), not an app
+	// spec block, so its link is not in the spec's nav either: an app
+	// generated from gofastr.yml would link a path nothing serves. It joins
+	// here, after the spec's items and ahead of the admin link.
+	webhooks := ui.SidebarItem{Label: chromeTextWebhooks.Text(ctx), Href: webhooksPath, MatchPath: webhooksPath}
+	cfg.Items = slices.Insert(cfg.Items, len(cfg.Items)-1, webhooks)
 	var authAction render.HTML
 	if u, ok := handler.GetUser(ctx); ok && u != nil {
 		authAction = ui.SignOut(ui.SignOutConfig{Ctx: ctx, Next: "/"})
