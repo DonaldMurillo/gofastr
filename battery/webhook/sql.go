@@ -18,6 +18,7 @@ import (
 // SQLStore is a SQL-backed Store over a subscribers and a deliveries table, on
 // SQLite or Postgres.
 type SQLStore struct {
+	storeClock
 	db       *sql.DB
 	subTable string
 	delTable string
@@ -303,12 +304,17 @@ func (s *SQLStore) registerSubscribers() {
 // AddSubscriber upserts sub; on a scoped table an id another scope holds is
 // ErrScopeChange and nothing is written.
 func (s *SQLStore) AddSubscriber(ctx context.Context, sub Subscriber) error {
+	_, err := s.addSubscriber(ctx, sub)
+	return err
+}
+
+func (s *SQLStore) addSubscriber(ctx context.Context, sub Subscriber) (int64, error) {
 	if !s.scoped && !sub.Scope().IsGlobal() {
-		return errScopingOff
+		return 0, errScopingOff
 	}
 	events, err := json.Marshal(sub.Events)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	active := 0
 	if sub.Active {
@@ -316,34 +322,35 @@ func (s *SQLStore) AddSubscriber(ctx context.Context, sub Subscriber) error {
 	}
 	encSecret, err := s.codec.Encode(sub.Secret)
 	if err != nil {
-		return fmt.Errorf("webhook: encode secret: %w", err)
+		return 0, fmt.Errorf("webhook: encode secret: %w", err)
 	}
 	encAuth, err := s.encodeAuth(sub.Auth)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	encPrevious, previousUntil := "", any(nil)
 	if sub.PreviousSecret != "" {
 		if encPrevious, err = s.codec.Encode(sub.PreviousSecret); err != nil {
-			return fmt.Errorf("webhook: encode previous secret: %w", err)
+			return 0, fmt.Errorf("webhook: encode previous secret: %w", err)
 		}
 		previousUntil = sub.PreviousSecretUntil.UTC()
 	}
 	if sub.Revision != 0 {
-		return s.updateSubscriberAt(ctx, sub, encSecret, string(events), active, encAuth, encPrevious, previousUntil)
+		if err := s.updateSubscriberAt(ctx, sub, encSecret, string(events), active, encAuth, encPrevious, previousUntil); err != nil {
+			return 0, err
+		}
+		return sub.Revision + 1, nil
 	}
 	args := []any{sub.ID, sub.URL, encSecret, string(events), active, sub.Created, encAuth, encPrevious, previousUntil, sub.ConsecutiveFailures, 1, sub.CreatedBy}
 	if s.scoped {
 		args = append(args, sub.Owner, sub.Tenant)
 	}
-	res, err := s.db.ExecContext(ctx, s.subUpsert(), args...)
-	if err != nil || !s.scoped {
-		return err
+	var revision int64
+	err = s.db.QueryRowContext(ctx, s.subUpsert(), args...).Scan(&revision)
+	if errors.Is(err, sql.ErrNoRows) && s.scoped {
+		return 0, ErrScopeChange
 	}
-	if n, err := res.RowsAffected(); err == nil && n == 0 {
-		return ErrScopeChange
-	}
-	return nil
+	return revision, err
 }
 
 // updateSubscriberAt writes sub only where the stored row is still at
@@ -467,9 +474,7 @@ func (s *SQLStore) openSubscriber(sub *Subscriber, sealedAuth string) error {
 		return fmt.Errorf("webhook: decode secret: %w", err)
 	}
 	sub.Secret = plain
-	if sub.PreviousSecret != "" && !time.Now().Before(sub.PreviousSecretUntil) {
-		sub.PreviousSecret, sub.PreviousSecretUntil = "", time.Time{}
-	}
+	dropEndedOverlap(sub, s.now())
 	if sub.PreviousSecret != "" {
 		if sub.PreviousSecret, err = s.codec.Decode(sub.PreviousSecret); err != nil {
 			return fmt.Errorf("webhook: decode previous secret: %w", err)
@@ -837,7 +842,8 @@ func (s *SQLStore) subUpsert() string {
 			previous_secret = EXCLUDED.previous_secret,
 			previous_until  = EXCLUDED.previous_until,
 			consecutive_failures = EXCLUDED.consecutive_failures,
-			revision        = t.revision + 1%s`, s.subTable, s.subColumns(), placeholderList(cols, s.placeholder), guard)
+			revision        = t.revision + 1%s
+		RETURNING revision`, s.subTable, s.subColumns(), placeholderList(cols, s.placeholder), guard)
 }
 
 func (s *SQLStore) deliveryInsert() string {

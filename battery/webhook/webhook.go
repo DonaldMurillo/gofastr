@@ -346,11 +346,10 @@ func New(s Store, opts Options) *Manager {
 				"so a slow receiver cannot outlive its claim and be sent the delivery twice", opts.LeasePeriod, t, raised)
 			opts.LeasePeriod = raised
 		}
-		if t := opts.HTTPClient.Timeout; opts.AuthorizeScoped != nil && !authorizeFits(opts.LeasePeriod, t, defaultAuthorizeTimeout) {
-			raised := leaseForAuthorize(t, defaultAuthorizeTimeout)
-			opts.Logger("webhook: LeasePeriod %s cannot hold AuthorizeScoped's %s deadline and a send; raised to %s "+
-				"so a slow hook cannot hand the delivery back on every tick", opts.LeasePeriod, defaultAuthorizeTimeout, raised)
-			opts.LeasePeriod = raised
+		if need := leaseForAuthorize(opts.HTTPClient.Timeout, defaultAuthorizeTimeout); opts.AuthorizeScoped != nil && opts.LeasePeriod < need {
+			opts.Logger("webhook: LeasePeriod %s cannot hold AuthorizeScoped's %s deadline, a full send and time to claim; raised to %s "+
+				"so a slow hook cannot hand the delivery back on every tick", opts.LeasePeriod, defaultAuthorizeTimeout, need)
+			opts.LeasePeriod = need
 		}
 	}
 	m := &Manager{
@@ -361,6 +360,9 @@ func New(s Store, opts Options) *Manager {
 		opts:             opts,
 		stopCh:           make(chan struct{}),
 		nowFn:            time.Now,
+	}
+	if c, ok := s.(clockedStore); ok {
+		c.useClock(func() time.Time { return m.nowFn() })
 	}
 	m.scopedClient, m.scopedCredClient = opts.HTTPClient, m.credClient
 	if opts.AllowPrivateNetworks {
@@ -402,27 +404,27 @@ func leaseForClientTimeout(timeout time.Duration) time.Duration {
 	return 2 * timeout
 }
 
-// authorizeFits reports whether a claim of lease leaves the hook its full
-// deadline after the send budget sendBudget would set aside.
-func authorizeFits(lease, timeout, deadline time.Duration) bool {
-	send := lease / 2
-	if timeout > 0 {
-		send = min(timeout, send)
-	}
-	return lease-send >= deadline
-}
+// minAuthorizeSlack is the least time a lease sized for AuthorizeScoped
+// sets aside for the claim and the subscriber lookup before the hook runs.
+const minAuthorizeSlack = 2 * time.Second
 
-// leaseForAuthorize is the hook's deadline plus the client timeout, or
-// twice the deadline with no timeout.
+// leaseForAuthorize is the least lease that leaves the hook its full
+// deadline and the send its full budget after a claim: deadline + send +
+// slack, where send is the client timeout (with none, it keeps half the
+// lease, so it equals deadline + slack) and slack is the larger of
+// minAuthorizeSlack and a fifth of deadline + timeout.
 func leaseForAuthorize(timeout, deadline time.Duration) time.Duration {
 	const maxLease = time.Duration(1<<63 - 1)
-	if timeout <= 0 {
-		return 2 * deadline
-	}
-	if timeout > maxLease-deadline {
+	timeout = max(timeout, 0)
+	if timeout > maxLease/2-deadline {
 		return maxLease
 	}
-	return deadline + timeout
+	base := deadline + timeout
+	hook := deadline + max(minAuthorizeSlack, base/5)
+	if timeout == 0 {
+		return 2 * hook
+	}
+	return hook + timeout
 }
 
 func (m *Manager) logf(format string, args ...any) {
@@ -453,13 +455,34 @@ func (m *Manager) Subscribe(ctx context.Context, s Subscriber) (Subscriber, erro
 	} else if !s.Active {
 		s.Active = true
 	}
-	if err := m.store.AddSubscriber(ctx, s); err != nil {
+	revision, err := m.addSubscriber(ctx, s)
+	if err != nil {
 		return Subscriber{}, err
 	}
-	if s.Revision != 0 {
-		s.Revision++
-	}
+	s.Revision = revision
 	return s, nil
+}
+
+// revisionAdder is a store that answers the revision a subscriber write
+// left stored; MemoryStore and SQLStore are.
+type revisionAdder interface {
+	addSubscriber(ctx context.Context, s Subscriber) (int64, error)
+}
+
+// addSubscriber writes s and answers the revision the store now holds. A
+// store that cannot say answers s.Revision+1 after a revisioned write and
+// zero after a blind one.
+func (m *Manager) addSubscriber(ctx context.Context, s Subscriber) (int64, error) {
+	if ra, ok := m.store.(revisionAdder); ok {
+		return ra.addSubscriber(ctx, s)
+	}
+	if err := m.store.AddSubscriber(ctx, s); err != nil {
+		return 0, err
+	}
+	if s.Revision != 0 {
+		return s.Revision + 1, nil
+	}
+	return 0, nil
 }
 
 // maxConflictRetries bounds a read-modify-write that loses to another write.
@@ -745,11 +768,25 @@ type claimReleaser interface {
 	releaseClaim(ctx context.Context, d Delivery, now time.Time) error
 }
 
+func (m *Manager) claimTooShortToSendAuthorized(d Delivery) bool {
+	return !d.claimedUntil.IsZero() && m.nowFn().Add(m.authorizedSendBudget()).After(d.claimedUntil)
+}
+
 func (m *Manager) leaseTooShort(d Delivery) bool {
 	if d.claimedUntil.IsZero() {
 		return false
 	}
 	return m.nowFn().Add(m.sendBudget()).After(d.claimedUntil)
+}
+
+// authorizedSendBudget is how much of a claim a send needs left once
+// AuthorizeScoped has answered: the full client timeout, or half the lease
+// with none.
+func (m *Manager) authorizedSendBudget() time.Duration {
+	if t := m.opts.HTTPClient.Timeout; t > 0 {
+		return t
+	}
+	return m.opts.LeasePeriod / 2
 }
 
 // sendBudget is how much of a claim a send needs left: half the lease, or
@@ -843,8 +880,17 @@ func (m *Manager) attempt(ctx context.Context, d Delivery) {
 			m.refundShutdown(ctx, d)
 			return
 		}
-		allowed = m.authorizedWithin(ctx, *sub, d.Event, budget)
-		if ctx.Err() != nil || m.leaseTooShort(d) {
+		var answered bool
+		allowed, answered = m.askAuthorize(ctx, *sub, d.Event, budget)
+		if !answered && ctx.Err() == nil {
+			if budget < m.authorizeTimeout {
+				m.logf("webhook: delivery %s: AuthorizeScoped did not answer within the %s its claim could spare; handed back", d.ID, budget)
+				m.refundShutdown(ctx, d)
+				return
+			}
+			m.logf("webhook: AuthorizeScoped did not answer within %s (subscriber %s refused)", budget, sub.ID)
+		}
+		if ctx.Err() != nil || m.claimTooShortToSendAuthorized(d) {
 			m.refundShutdown(ctx, d)
 			return
 		}

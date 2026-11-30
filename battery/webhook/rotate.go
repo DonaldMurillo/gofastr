@@ -3,6 +3,7 @@ package webhook
 import (
 	"context"
 	"errors"
+	"sync/atomic"
 	"time"
 )
 
@@ -62,4 +63,30 @@ func (m *Manager) signingSecrets(sub Subscriber, now time.Time) (primary, next s
 		return sub.Secret, ""
 	}
 	return sub.PreviousSecret, sub.Secret
+}
+
+// storeClock is the clock a store judges a rotation's overlap by when it
+// reads a subscriber back; New points it at the Manager's, the clock
+// signing reads, and it is the wall clock until then.
+type storeClock struct {
+	fn atomic.Pointer[func() time.Time]
+}
+
+func (c *storeClock) now() time.Time {
+	if fn := c.fn.Load(); fn != nil {
+		return (*fn)()
+	}
+	return time.Now()
+}
+
+func (c *storeClock) useClock(fn func() time.Time) { c.fn.Store(&fn) }
+
+type clockedStore interface{ useClock(func() time.Time) }
+
+// dropEndedOverlap clears sub's previous secret once its overlap has ended
+// at now.
+func dropEndedOverlap(sub *Subscriber, now time.Time) {
+	if sub.PreviousSecret != "" && !now.Before(sub.PreviousSecretUntil) {
+		sub.PreviousSecret, sub.PreviousSecretUntil = "", time.Time{}
+	}
 }

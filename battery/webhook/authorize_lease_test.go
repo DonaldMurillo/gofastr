@@ -143,11 +143,12 @@ func TestBudgetExhaustedDeliveryCountsTowardTheRun(t *testing.T) {
 }
 
 // The hook's deadline before a send is cut to what the claim can spare
-// after the send's own budget, never the full authorize deadline.
+// after the send's full client timeout (not half the lease), never the full
+// authorize deadline.
 func TestAuthorizeDeadlineFitsTheLease(t *testing.T) {
 	var left atomic.Int64
 	m := New(NewMemoryStore(), Options{Scoped: true, LeasePeriod: 3 * time.Second,
-		HTTPClient: &http.Client{Timeout: time.Second}, Logger: func(string, ...any) {}})
+		HTTPClient: &http.Client{Timeout: 2 * time.Second}, Logger: func(string, ...any) {}})
 	ctx := context.Background()
 	if _, err := m.SubscribeIn(ctx, Scope{Owner: "a"}, Subscriber{URL: "https://example.com/h", Secret: "x"}); err != nil {
 		t.Fatal(err)
@@ -162,14 +163,16 @@ func TestAuthorizeDeadlineFitsTheLease(t *testing.T) {
 		return false
 	}
 	m.tick(ctx)
-	if got := time.Duration(left.Load()); got <= 0 || got > 2*time.Second+100*time.Millisecond {
-		t.Errorf("the hook's deadline before a send = %s, want at most the 3s lease less the 1s send budget", got)
+	if got := time.Duration(left.Load()); got <= 0 || got > time.Second+100*time.Millisecond {
+		t.Errorf("the hook's deadline before a send = %s, want at most the 3s lease less the 2s client timeout", got)
 	}
 }
 
 // With AuthorizeScoped set, New sizes a LeasedStore's lease for the hook's
-// full deadline plus the send, and logs the raise; a lease that already
-// fits, a store without leases and a Manager without the hook keep theirs.
+// full deadline, the full send and a slack of max(2s, a fifth of the
+// deadline plus the timeout) for the claim and lookup, and logs the raise;
+// a lease that already fits, a store without leases and a Manager without
+// the hook keep theirs.
 func TestNewSizesTheLeaseForAuthorize(t *testing.T) {
 	hook := func(context.Context, Subscriber, string) bool { return true }
 	for _, c := range []struct {
@@ -181,10 +184,13 @@ func TestNewSizesTheLeaseForAuthorize(t *testing.T) {
 		want    time.Duration
 		logged  bool
 	}{
-		{"short-lease", NewMemoryStore(), hook, 2 * time.Second, time.Second, 6 * time.Second, true},
-		{"lease-at-the-client-timeout", NewMemoryStore(), hook, time.Second, time.Second, 6 * time.Second, true},
-		{"no-client-timeout", NewMemoryStore(), hook, 8 * time.Second, 0, 10 * time.Second, true},
-		{"long-client-timeout", NewMemoryStore(), hook, 12 * time.Second, 10 * time.Second, 12 * time.Second, false},
+		{"short-lease", NewMemoryStore(), hook, 2 * time.Second, time.Second, 8 * time.Second, true},
+		{"lease-at-the-client-timeout", NewMemoryStore(), hook, time.Second, time.Second, 8 * time.Second, true},
+		{"no-client-timeout", NewMemoryStore(), hook, 8 * time.Second, 0, 14 * time.Second, true},
+		{"long-client-timeout", NewMemoryStore(), hook, 12 * time.Second, 10 * time.Second, 18 * time.Second, true},
+		{"no-slack", NewMemoryStore(), hook, 15 * time.Second, 10 * time.Second, 18 * time.Second, true},
+		{"just-fits", NewMemoryStore(), hook, 18 * time.Second, 10 * time.Second, 18 * time.Second, false},
+		{"slack-a-fifth", NewMemoryStore(), hook, 70 * time.Second, 60 * time.Second, 78 * time.Second, true},
 		{"fits", NewMemoryStore(), hook, 30 * time.Second, 10 * time.Second, 30 * time.Second, false},
 		{"no-hook", NewMemoryStore(), nil, 2 * time.Second, time.Second, 2 * time.Second, false},
 		{"unleased-store", unleasedStore{}, hook, 2 * time.Second, time.Second, 2 * time.Second, false},
@@ -237,5 +243,163 @@ func TestSlowAuthorizeOnAShortLeaseStillSends(t *testing.T) {
 	ds, _ := m.store.ListDeliveries(ctx, sub.ID, 0)
 	if len(ds) != 1 || ds[0].Status != StatusSuccess {
 		t.Errorf("the delivery = %+v, want success", ds)
+	}
+}
+
+// A hook that leaves the claim less than the full client timeout hands the
+// claim back instead of sending on a lease the send could outlive (12s
+// lease, 10s timeout, 4.9s hook: 7.1s left), and with the hook given to New
+// the lease is sized so the same hook still leaves the send its full
+// timeout.
+func TestAuthorizeLeavesTheSendItsFullTimeout(t *testing.T) {
+	const timeout, hookTook = 10 * time.Second, 4900 * time.Millisecond
+	for _, c := range []struct {
+		name    string
+		atNew   bool
+		wantHit int32
+	}{
+		{"hook-after-new", false, 0},
+		{"hook-at-new", true, 1},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			start := time.Now()
+			var now atomic.Int64
+			now.Store(start.UnixNano())
+			var hits atomic.Int32
+			var leftAtSend atomic.Int64
+			var m *Manager
+			srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+				hits.Add(1)
+				leftAtSend.Store(int64(start.Add(m.opts.LeasePeriod).Sub(m.nowFn())))
+			}))
+			t.Cleanup(srv.Close)
+			var asked atomic.Int32
+			hook := func(context.Context, Subscriber, string) bool {
+				if asked.Add(1) > 1 {
+					now.Add(int64(hookTook))
+				}
+				return true
+			}
+			opts := Options{Scoped: true, AllowPrivateNetworks: true, LeasePeriod: 12 * time.Second,
+				HTTPClient: &http.Client{Timeout: timeout}, Logger: func(string, ...any) {}}
+			if c.atNew {
+				opts.AuthorizeScoped = hook
+			}
+			m = New(NewMemoryStore(), opts)
+			m.opts.AuthorizeScoped = hook
+			m.nowFn = func() time.Time { return time.Unix(0, now.Load()) }
+			loopbackScoped(m)
+			ctx := context.Background()
+			sub := storeScoped(t, m, Scope{Owner: "a"}, Subscriber{URL: srv.URL, Secret: "x"})
+			if _, err := m.PublishScoped(ctx, Scope{Owner: "a"}, "order.paid", []byte(`{}`)); err != nil {
+				t.Fatal(err)
+			}
+			m.tick(ctx)
+			if hits.Load() != c.wantHit {
+				t.Fatalf("the receiver got %d requests, want %d", hits.Load(), c.wantHit)
+			}
+			if c.wantHit == 0 {
+				ds, _ := m.store.ListDeliveries(ctx, sub.ID, 0)
+				if len(ds) != 1 || ds[0].Status != StatusPending || ds[0].Attempts != 0 {
+					t.Errorf("the delivery = %+v, want pending with its attempt refunded", ds)
+				}
+				return
+			}
+			if left := time.Duration(leftAtSend.Load()); left < timeout {
+				t.Errorf("the send started with %s left on its claim, want at least the %s client timeout", left, timeout)
+			}
+		})
+	}
+}
+
+// A hook that runs out its own deadline on a claim with time to spare is a
+// refusal: the delivery is dead-lettered, not handed back.
+func TestAuthorizeOutOfItsOwnDeadlineIsRefused(t *testing.T) {
+	var asked atomic.Int32
+	m := New(NewMemoryStore(), Options{Scoped: true, Logger: func(string, ...any) {},
+		HTTPClient: &http.Client{Timeout: time.Second},
+		AuthorizeScoped: func(ctx context.Context, _ Subscriber, _ string) bool {
+			if asked.Add(1) > 1 {
+				<-ctx.Done()
+			}
+			return true
+		}})
+	m.authorizeTimeout = 50 * time.Millisecond
+	ctx := context.Background()
+	sub, err := m.SubscribeIn(ctx, Scope{Owner: "a"}, Subscriber{URL: "https://example.com/h", Secret: "x"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.PublishScoped(ctx, Scope{Owner: "a"}, "order.paid", []byte(`{}`)); err != nil {
+		t.Fatal(err)
+	}
+	m.tick(ctx)
+	ds, _ := m.store.ListDeliveries(ctx, sub.ID, 0)
+	if len(ds) != 1 || ds[0].Status != StatusDead || ds[0].LastError != "subscriber no longer authorized" {
+		t.Errorf("the delivery after the hook ran out its own deadline = %+v, want dead as refused", ds)
+	}
+}
+
+// slowLookupStore stands in for the time between a claim and the hook by
+// moving the Manager's clock, which only it moves, forward on each
+// subscriber lookup.
+type slowLookupStore struct {
+	*MemoryStore
+	lookup func()
+}
+
+func (s slowLookupStore) GetSubscriber(ctx context.Context, id string) (*Subscriber, error) {
+	s.lookup()
+	return s.MemoryStore.GetSubscriber(ctx, id)
+}
+
+// A hook a little under its deadline is not cut short by the claim and
+// lookup time a lease sized by leaseForAuthorize must cover; when one claim
+// has too little left the hook's timeout hands the claim back once,
+// refunded, and the next claim sends.
+func TestAuthorizeNearItsDeadlineEventuallySends(t *testing.T) {
+	const deadline, timeout, hookTook = time.Second, 200 * time.Millisecond, 900 * time.Millisecond
+	lease := leaseForAuthorize(timeout, deadline)
+	var offset atomic.Int64
+	var lookups atomic.Int32
+	store := slowLookupStore{MemoryStore: NewMemoryStore()}
+	store.lookup = func() {
+		if lookups.Add(1) == 1 {
+			offset.Add(int64(lease - timeout - 100*time.Millisecond))
+			return
+		}
+		offset.Add(int64(deadline))
+	}
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { hits.Add(1) }))
+	t.Cleanup(srv.Close)
+	m := New(store, Options{Scoped: true, AllowPrivateNetworks: true, LeasePeriod: lease,
+		HTTPClient: &http.Client{Timeout: timeout}, Logger: func(string, ...any) {}})
+	m.authorizeTimeout = deadline
+	start := time.Now()
+	m.nowFn = func() time.Time { return start.Add(time.Duration(offset.Load())) }
+	loopbackScoped(m)
+	ctx := context.Background()
+	sub := storeScoped(t, m, Scope{Owner: "a"}, Subscriber{URL: srv.URL, Secret: "x"})
+	if _, err := m.PublishScoped(ctx, Scope{Owner: "a"}, "order.paid", []byte(`{}`)); err != nil {
+		t.Fatal(err)
+	}
+	m.opts.AuthorizeScoped = func(context.Context, Subscriber, string) bool {
+		time.Sleep(hookTook)
+		return true
+	}
+	m.tick(ctx)
+	ds, _ := m.store.ListDeliveries(ctx, sub.ID, 0)
+	if hits.Load() != 0 || len(ds) != 1 || ds[0].Status != StatusPending || ds[0].Attempts != 0 {
+		t.Fatalf("after a claim too short for the hook: %d requests, delivery %+v; want none sent and the claim handed back refunded", hits.Load(), ds)
+	}
+	for range 3 {
+		m.tick(ctx)
+		if hits.Load() > 0 {
+			break
+		}
+	}
+	if hits.Load() != 1 {
+		t.Fatalf("the receiver got %d requests, want 1: a hook a little under its deadline was cut short on every claim", hits.Load())
 	}
 }

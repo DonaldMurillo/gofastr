@@ -59,6 +59,7 @@ invariants:
     rule: PATCH and rotate-secret reread and reapply when another write lands between their read and their write, so neither reverts a concurrent rotation or pause; a write that keeps losing is 409.
     enforced_by:
       - test: battery/webhook/webhookapi.TestPatchKeepsAConcurrentRotation
+      - test: battery/webhook/webhookapi.TestWriteThatKeepsLosingIsBusy
   - id: rotate-answers-the-secret-once
     rule: POST rotate-secret answers the new secret once with oldSecretUntil while the old one still signs, takes an overlap from 0 to MaxOverlap seconds (default DefaultOverlap), refuses any other value or field with 400, and answers another caller's webhook with 404.
     enforced_by:
