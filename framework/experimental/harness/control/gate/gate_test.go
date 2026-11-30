@@ -3,9 +3,12 @@ package gate
 import (
 	"context"
 	"errors"
+	"net/http"
 	"net/http/httptest"
 	"testing"
 	"time"
+
+	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/control"
 )
 
 func TestCheckHostOrigin(t *testing.T) {
@@ -81,5 +84,24 @@ func TestRevokedClosesOnFirstFailure(t *testing.T) {
 	case <-ch:
 	case <-time.After(2 * time.Second):
 		t.Fatal("did not close once the token stopped verifying")
+	}
+}
+
+func TestRevokedNegativeIntervalIsAlreadyClosed(t *testing.T) {
+	ch := Revoked(context.Background(), -time.Second, func() error { return nil })
+	select {
+	case <-ch:
+	case <-time.After(50 * time.Millisecond):
+		t.Fatal("a negative recheck interval was read as the default instead of refused")
+	}
+}
+
+func TestStreamEventsWithoutASeatOpensNothing(t *testing.T) {
+	rec := httptest.NewRecorder()
+	ch := make(chan control.EventEnvelope)
+	close(ch)
+	StreamEvents(context.Background(), rec, rec, nil, ch, nil)
+	if rec.Code != http.StatusTooManyRequests || rec.Header().Get("Retry-After") == "" || rec.Header().Get("Content-Type") == "text/event-stream" {
+		t.Fatalf("a seatless stream answered %d with Content-Type %q", rec.Code, rec.Header().Get("Content-Type"))
 	}
 }

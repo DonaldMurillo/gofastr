@@ -64,10 +64,8 @@ func Verify(r *http.Request, enc *auth.Encoder, rl *auth.RevocationList) (auth.C
 	return auth.Verify(enc, rl, tok, time.Now())
 }
 
-// NoStore marks a control-plane response uncacheable.
-func NoStore(w http.ResponseWriter) {
-	w.Header().Set("Cache-Control", "no-store")
-}
+// NoStore is the Cache-Control value every control-plane response carries.
+const NoStore = "no-store"
 
 // Seat takes a stream seat for principal in t, control.DefaultSeatTable when nil; at the cap it sets Retry-After and returns ok false for the caller to answer 429.
 func Seat(w http.ResponseWriter, t *control.SeatTable, principal string) (seat *control.Seat, release func(), ok bool) {
@@ -82,12 +80,16 @@ func Seat(w http.ResponseWriter, t *control.SeatTable, principal string) (seat *
 	return seat, func() { t.ReleaseSeat(seat) }, true
 }
 
-// Revoked returns a channel closed once verify fails, checked every interval (Recheck when 0) until ctx ends.
+// Revoked returns a channel closed once verify fails, checked every interval (Recheck when 0) until ctx ends; a negative interval returns it closed.
 func Revoked(ctx context.Context, every time.Duration, verify func() error) <-chan struct{} {
-	if every <= 0 {
+	out := make(chan struct{})
+	if every < 0 {
+		close(out)
+		return out
+	}
+	if every == 0 {
 		every = Recheck
 	}
-	out := make(chan struct{})
 	go func() {
 		t := time.NewTicker(every)
 		defer t.Stop()
@@ -106,8 +108,14 @@ func Revoked(ctx context.Context, every time.Duration, verify func() error) <-ch
 	return out
 }
 
-// StreamEvents answers 200 as an SSE stream and writes each envelope from ch, its id set unless 0, until ctx ends, a stop channel closes, ch closes, or check fails before an event.
-func StreamEvents(ctx context.Context, w http.ResponseWriter, f http.Flusher, ch <-chan control.EventEnvelope, check func() bool, stops ...<-chan struct{}) {
+// StreamEvents answers 200 as an SSE stream held by seat and writes each envelope from ch, its id set unless 0, until ctx ends, the seat is evicted, a stop channel closes, ch closes, or check fails before an event; with no seat it answers 429 and opens nothing.
+func StreamEvents(ctx context.Context, w http.ResponseWriter, f http.Flusher, seat *control.Seat, ch <-chan control.EventEnvelope, check func() bool, stops ...<-chan struct{}) {
+	if seat == nil {
+		w.Header().Set("Retry-After", "1")
+		w.WriteHeader(http.StatusTooManyRequests)
+		return
+	}
+	stops = append(stops, seat.SeatDone())
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	for _, stop := range stops {
@@ -120,7 +128,7 @@ func StreamEvents(ctx context.Context, w http.ResponseWriter, f http.Flusher, ch
 		}()
 	}
 	w.Header().Set("Content-Type", "text/event-stream")
-	NoStore(w)
+	w.Header().Set("Cache-Control", NoStore)
 	w.Header().Set("Connection", "keep-alive")
 	w.Header().Set("X-Accel-Buffering", "no")
 	w.WriteHeader(http.StatusOK)

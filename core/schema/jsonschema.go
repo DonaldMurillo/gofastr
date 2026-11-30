@@ -46,6 +46,8 @@ func fieldToJSONSchema(f Field) map[string]any {
 		prop["format"] = "relation"
 	case File:
 		prop["format"] = "uri"
+	default:
+		// Every other type keeps FieldProperty's format.
 	}
 	return prop
 }
