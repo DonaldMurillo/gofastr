@@ -5,6 +5,10 @@ notes:
     breaking: true
     guidance: "Move the copied or generated file, or change the redirect source so none of its directory paths match the file after case folding and Unicode normalization."
     nodetect: "Redirect routes and output file paths are assembled at export time."
+  - change: "BREAKING - freeze.AppSpecYAML rejects map keys with control or invisible characters or invalid UTF-8"
+    breaking: true
+    guidance: "Rename the key named in the error in your Kiln world, then run freeze again."
+    nodetect: "map keys can come from a Kiln journal or from data assembled at runtime"
   - change: "BREAKING - Query DSL expressions require complete dot-separated calls"
     breaking: true
     guidance: "Add a dot before each call and remove any trailing dot in strings passed to dsl.ParseDSL or dsl.BuildDSLQuery."
