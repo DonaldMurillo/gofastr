@@ -12,6 +12,7 @@ import (
 	"testing/fstest"
 
 	coreapp "github.com/DonaldMurillo/gofastr/core-ui/app"
+	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/uihost"
 )
 
@@ -58,6 +59,72 @@ func TestExportRefusesRedirectStaticFileCollision(t *testing.T) {
 				t.Logf("Build error: %v", err)
 			})
 		}
+	}
+}
+
+func TestExportRefusesRedirectDirectoryFileCollision(t *testing.T) {
+	for _, tc := range []struct {
+		name, from, file, source string
+	}{
+		{"parent disk", "/a/b", "/a", "disk"},
+		{"parent embedded", "/a/b", "/a", "embedded"},
+		{"ancestor extra", "/a/b/c", "/a", "extra"},
+		{"case twin", "/Robots.txt", "/robots.txt", "embedded"},
+		{"normalization twin", "/cafe\u0301.txt", "/café.txt", "embedded"},
+		{"page", "/index.html", "/index.html", ""},
+		{"contributor", "/data.json", "/data.json", "contributor"},
+		{"headers", "/_headers", "/_headers", ""},
+		{"redirect rules", "/_redirects", "/_redirects", ""},
+		{"redirect stub", "/old/index.html", "/old/index.html", "redirect"},
+		{"not found page", "/404.html", "/404.html", "404"},
+		{"page markdown", "/llm.md", "/llm.md", ""},
+		{"markdown index", "/llm-pages.md", "/llm-pages.md", ""},
+		{"runtime asset", "/__gofastr/runtime.js", "/__gofastr/runtime.js", ""},
+		{"SEO asset", "/robots.txt", "/robots.txt", "seo"},
+		{"PWA asset", "/service-worker.js", "/service-worker.js", "pwa"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a := coreapp.NewApp("t")
+			a.Register("/", &homeScreen{}, nil)
+			a.Redirect(tc.from, "/")
+			b := &Builder{Host: uihost.New(a), OutDir: t.TempDir()}
+			source := fstest.MapFS{strings.TrimPrefix(tc.file, "/"): {Data: []byte("asset")}}
+			kind := "static"
+			switch tc.source {
+			case "disk":
+				dir := t.TempDir()
+				if err := os.CopyFS(dir, source); err != nil {
+					t.Fatal(err)
+				}
+				b.Host = uihost.New(a, uihost.WithStaticDir(dir))
+			case "embedded":
+				b.Host.SetStaticFS(source)
+			case "extra":
+				b.ExtraDirs = map[string]fs.FS{"/": source}
+			default:
+				kind = "generated"
+				switch tc.source {
+				case "404":
+					a.SetDefaultLayout(coreapp.NewLayout("shell", coreapp.LayoutSpec{}, func(_ context.Context, l *coreapp.LayoutTree) render.HTML {
+						return l.Primary()
+					}))
+				case "contributor":
+					b.Contributors = []Contributor{fileContributor{tc.file}}
+				case "pwa":
+					b.Host = uihost.New(a, uihost.WithPWA(uihost.PWAConfig{}))
+				case "redirect":
+					a.Redirect("/old", "/")
+				case "seo":
+					b.Host = uihost.New(a, uihost.WithRobots(uihost.RobotsConfig{}))
+				}
+			}
+			_, err := b.Build(context.Background())
+			want := fmt.Sprintf("redirect source %q conflicts with %s file %q", tc.from, kind, tc.file)
+			if err == nil || !strings.Contains(err.Error(), want) {
+				t.Fatalf("Build error = %v; want %s", err, want)
+			}
+			t.Log(err)
+		})
 	}
 }
 

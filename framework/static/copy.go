@@ -64,7 +64,7 @@ func spelledIn(fsys fs.FS, rel string) bool {
 	return true
 }
 
-func (b *Builder) dumpExtraDirs(res *Result, rendered *fileSet, redirects redirectDirs) error {
+func (b *Builder) dumpExtraDirs(res *Result, rendered *fileSet) error {
 	written := newFileSet()
 	for _, p := range res.Assets {
 		written.add(p)
@@ -104,14 +104,11 @@ func (b *Builder) dumpExtraDirs(res *Result, rendered *fileSet, redirects redire
 				b.log("kept %s (extra dir %s skipped)", urlPath, mount)
 				return nil
 			}
-			if err := redirects.checkStaticFile(rel); err != nil {
-				return err
-			}
 			data, err := fs.ReadFile(fsys, p)
 			if err != nil {
 				return err
 			}
-			if err := writeUnder(b.OutDir, dst, data); err != nil {
+			if err := b.writeUnder(dst, data, "static"); err != nil {
 				return err
 			}
 			res.Assets = append(res.Assets, urlPath)
@@ -205,7 +202,7 @@ func copyDir(src, dst string, built *fileSet, redirects redirectDirs, res *Resul
 		if keepBuilt(filepath.ToSlash(rel), built, log) {
 			return nil
 		}
-		if err := redirects.checkStaticFile(slashRel); err != nil {
+		if err := redirects.checkFile(slashRel, "static"); err != nil {
 			return err
 		}
 		out := filepath.Join(dst, rel)
@@ -338,7 +335,7 @@ func copyFS(fsys fs.FS, dst string, built *fileSet, redirects redirectDirs, res 
 		if keepBuilt(path, built, log) {
 			return nil
 		}
-		if err := redirects.checkStaticFile(path); err != nil {
+		if err := redirects.checkFile(path, "static"); err != nil {
 			return err
 		}
 		data, err := fs.ReadFile(fsys, path)

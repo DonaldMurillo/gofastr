@@ -20,9 +20,33 @@ type exportRedirect struct{ from, target string }
 
 type redirectDirs map[string]string
 
-func (dirs redirectDirs) checkStaticFile(rel string) error {
-	if from, ok := dirs[rel]; ok {
-		return fmt.Errorf("static: redirect source %q conflicts with static file %q; move the file or change the redirect source", from, "/"+rel)
+func planRedirectDirs(locales []exportLocale, redirects []exportRedirect) redirectDirs {
+	dirs := make(redirectDirs)
+	for _, redirect := range redirects {
+		for _, locale := range locales {
+			from := locale.path(redirect.from)
+			for dir := path.Dir(redirectFile(from)); dir != "."; dir = path.Dir(dir) {
+				key := foldPath(dir)
+				if _, exists := dirs[key]; exists {
+					break
+				}
+				dirs[key] = from
+			}
+		}
+	}
+	return dirs
+}
+
+func redirectFile(from string) string {
+	return filepath.ToSlash(pathToFile(coreapp.RoutePath(from)))
+}
+
+func (dirs redirectDirs) checkFile(rel, kind string) error {
+	if len(dirs) == 0 {
+		return nil
+	}
+	if from, ok := dirs[foldPath(rel)]; ok {
+		return fmt.Errorf("static: redirect source %q conflicts with %s file %q; move the file or change the redirect source", from, kind, "/"+rel)
 	}
 	return nil
 }
@@ -52,7 +76,7 @@ func (b *Builder) exportRedirects() []exportRedirect {
 	return redirects
 }
 
-func (b *Builder) writeRedirects(locales []exportLocale, redirects []exportRedirect, pages map[string]bool, rendered *fileSet, owner map[string]string, dirs redirectDirs) error {
+func (b *Builder) writeRedirects(locales []exportLocale, redirects []exportRedirect, pages map[string]bool, rendered *fileSet, owner map[string]string) error {
 	var rules strings.Builder
 	for _, redirect := range redirects {
 		for _, locale := range locales {
@@ -61,17 +85,16 @@ func (b *Builder) writeRedirects(locales []exportLocale, redirects []exportRedir
 				to = b.localeTarget(locale.set, locale.tag, to)
 			}
 			href := b.redirectHref(to, pages)
-			rel := filepath.ToSlash(pathToFile(coreapp.RoutePath(from)))
+			rel := redirectFile(from)
 			if prev, dup := owner[foldPath(rel)]; dup {
 				return fmt.Errorf("static: pages %q and %q both export to %s; give one of them another path", prev, from, rel)
 			}
 			owner[foldPath(rel)] = from
 			dst := filepath.Join(b.OutDir, filepath.FromSlash(rel))
-			if err := writeUnder(b.OutDir, dst, []byte(redirectPage(locale.ctx, href, b.policy()))); err != nil {
+			if err := b.writeGenerated(dst, []byte(redirectPage(locale.ctx, href, b.policy()))); err != nil {
 				return err
 			}
 			rendered.add(rel)
-			dirs[path.Dir(rel)] = from
 			fmt.Fprintf(&rules, "%s %s 308\n", urlBytesEscaper(b.BasePath+from), href)
 			b.log("redirect %s -> %s", from, href)
 		}
@@ -83,7 +106,7 @@ func (b *Builder) writeRedirects(locales []exportLocale, redirects []exportRedir
 		}
 		return nil
 	}
-	if err := writeUnder(b.OutDir, dst, []byte(rules.String())); err != nil {
+	if err := b.writeGenerated(dst, []byte(rules.String())); err != nil {
 		return err
 	}
 	rendered.add("_redirects")

@@ -187,8 +187,10 @@ few lines, and link the PR or the docs page for the rest.
   v5 leaves dotfiles out.
 
 ### Fixed
-- **`App.ExportStatic`** names both the redirect source and the static file
-  when an exact redirect needs a directory at the same path as the file.
+- **BREAKING:** `App.ExportStatic` names both paths when an exact redirect
+  needs a directory where a copied or generated file goes, including at a
+  parent of the stub. It now also rejects collisions that differ only in case
+  or Unicode normalization, even on filesystems that kept both paths.
   Move the file or change the redirect source
   ([#970](https://github.com/DonaldMurillo/gofastr/pull/970)).
 

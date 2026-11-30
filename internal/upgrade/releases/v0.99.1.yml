@@ -1,6 +1,10 @@
 version: v0.99.1
 title: SQL builder and config bounds validation, JSON cursor refusal, nullable SDK results and export checks
 notes:
+  - change: "App.ExportStatic rejects files that collide with exact redirect stub directories after case folding or Unicode normalization"
+    breaking: true
+    guidance: "Move the copied or generated file, or change the redirect source so none of its directory paths match the file after case folding and Unicode normalization."
+    nodetect: "Redirect routes and output file paths are assembled at export time."
   - change: "BREAKING - Query DSL expressions require complete dot-separated calls"
     breaking: true
     guidance: "Add a dot before each call and remove any trailing dot in strings passed to dsl.ParseDSL or dsl.BuildDSLQuery."

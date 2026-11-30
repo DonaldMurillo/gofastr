@@ -38,7 +38,7 @@ When `WithPWA` is enabled, a static export emits a full-site service worker that
 
 ## Common mistakes
 
-- **Using the same path for an exact redirect and a static file:** a file served by the live UI host can hide an exact redirect. Static export fails and names both paths because the redirect stub needs a directory where the file would go. Move the file or change the redirect source.
+- **Using a file path for an exact redirect:** static export fails and names both paths if a copied or generated file would occupy the redirect stub's directory or any of its parent directories. Changing only the case or Unicode spelling of a path does not avoid the conflict. Move the file or change the redirect source. The live UI host can still serve a static file at the redirect's source.
 - **Forgetting `StaticPathsProvider` on dynamic routes:** `/docs/:slug` produces zero files unless the screen tells the exporter which slugs exist.
 - To publish `/llms.txt` on a static site, add an `llms.txt` file to the static source configured with `WithStaticDir`. `WithLLMsTxt` configures the live server's discovery document.
 - **Exporting an interactive server-RPC island and expecting it to work on GitHub Pages:** static hosts have no Go backend. Use `core-ui/localdb` / `localentity` for browser-local persistence, or deploy the Go binary when you need server mutations.
