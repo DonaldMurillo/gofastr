@@ -26,6 +26,12 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Added
 
+- **`handler.ErrorBody` and `handler.ErrorStatus`** build the flat JSON
+  error envelope and clamp its status to 400-599. `handler.WriteError`,
+  the auth battery and the CRUD routes all use them, so the auth battery
+  no longer sends an empty `"reason"`, and `WriteError`'s keys now come in
+  sorted order. See
+  [Core packages](framework/docs/content/core-packages.md).
 - **`netguard.LoopbackGuards`, `netguard.HostAllowed` and
   `netguard.IsWildcardHost`** compute and check the Host and Origin
   allow-lists of a local-only server from the address it bound. They moved
