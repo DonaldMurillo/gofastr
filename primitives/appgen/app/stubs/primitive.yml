@@ -6,8 +6,9 @@ docs:
   - framework/docs/content/app-spec.md
 invariants:
   - id: stubs-only-for-go-names
-    rule: A middleware, plugin, helper or hook whose derived name is not a Go identifier gets no stub and is registered nowhere, so an unvalidated render still compiles.
+    rule: A middleware, plugin, helper or hook whose derived name is not a Go identifier gets no stub and is registered nowhere, and stubs.go imports context, net/http and framework only when a stub it emits uses them, so an unvalidated render still compiles.
     enforced_by:
+      - test: cmd/gofastr/internal/appgen.TestStubsImportOnlyWhatTheEmittedStubsUse
       - test: cmd/gofastr/internal/appgen.TestStubIdentSkipsBadMiddleware
       - test: cmd/gofastr/internal/appgen.TestHookWithANonIdentifierHandlerIsNotWired
       - test: cmd/gofastr/internal/appgen.TestPluginAndHelperWithNoGoNameAreLeftOut

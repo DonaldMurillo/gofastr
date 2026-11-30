@@ -12,7 +12,7 @@ invariants:
     enforced_by:
       - test: internal/analyzers/fanoutreq.TestFanoutReq
   - id: only-request-collections
-    rule: A url.Values or header map the code built itself, a fixed list and a re-sliced collection are not request-sized.
+    rule: A url.Values or header map the code built itself, a fixed list and a re-slice with a high bound (xs[:n], directly or through a local) are not request-sized; a re-slice with only a low bound (xs[i:]) still is.
     enforced_by:
       - test: internal/analyzers/fanoutreq.TestFanoutReq
   - id: capped-loops-are-quiet
@@ -36,3 +36,11 @@ decisions:
       - option: Treat any break or return as a cap.
         why: A break taken on success (if ok { break }) never runs for an attacker who sends 3000 misses.
     upholds: [capped-loops-are-quiet]
+  - id: a-high-bound-is-the-cap
+    date: 2026-11-29
+    status: accepted
+    decision: requestSized looks through a re-slice with no high bound and treats one with a high bound as no longer request-sized, so the slice rule lives in one function.
+    rejected:
+      - option: Keep the cap as a SliceExpr check in capped.
+        why: capped sees only the range expression, so a capped re-slice bound to a local (cs := r.Cookies()[:n]) would still fire, and requestSized returning nothing for every slice left that branch dead.
+    upholds: [only-request-collections]

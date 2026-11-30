@@ -3,6 +3,7 @@ package telemetry
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -453,6 +454,39 @@ func TestScanPassesOverWhatItsListingLost(t *testing.T) {
 	})
 	if err != nil || n != 4 {
 		t.Errorf("scan read %d lines (err %v), want the 4 of the day that is left and no error", n, err)
+	}
+}
+
+// TraceByID against a listing that goes stale between the two steps.
+func TestTraceByIDPassesOverWhatItsListingLost(t *testing.T) {
+	dir := t.TempDir()
+	dayOfLines(t, dir, day0, 20)
+	s := statsStore(t, dir)
+	id := fmt.Sprintf("%016x%016x", 7*7919+1, 7)
+	needle, err := traceNeedle(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	listed, err := s.days(KindTraces, time.Time{}, time.Time{})
+	if err != nil || len(listed) != 1 || listed[0].sealed {
+		t.Fatalf("listing = %+v (err %v), want the one plain day", listed, err)
+	}
+	if err := SealDay(dir, KindTraces, day0); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := s.traceInDay(listed[0], id, needle); err != nil || !bytes.Contains(got, needle) {
+		t.Fatalf("a day packed since it was listed gives %.40q (err %v), want the trace from its blocks", got, err)
+	}
+	if listed, err = s.days(KindTraces, time.Time{}, time.Time{}); err != nil || len(listed) != 1 || !listed[0].sealed {
+		t.Fatalf("listing = %+v (err %v), want the one sealed day", listed, err)
+	}
+	for _, ext := range []string{extData, extHeads, extIndex} {
+		if err := os.Remove(filepath.Join(dir, listed[0].base+ext)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got, err := s.traceInDay(listed[0], id, needle); err != nil || got != nil {
+		t.Fatalf("a day removed since it was listed gives %.40q (err %v), want nothing and no error", got, err)
 	}
 }
 

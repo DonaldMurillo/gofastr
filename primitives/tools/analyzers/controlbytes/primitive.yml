@@ -20,7 +20,7 @@ invariants:
     enforced_by:
       - test: internal/analyzers/controlbytes.TestControlBytes
   - id: seam-sources
-    rule: At the SMTP, header-line and Detail sinks, a string field of a same-package struct reached from a parameter and a parameter named stderr or stdout are sources too, and at every sink so is a field that some in-package literal filled from recover() or a request-derived value; a field only ever filled with constants stays quiet, and receiver fields never count.
+    rule: At the SMTP, header-line and Detail sinks, a string field of a same-package struct reached from a parameter and a string or []byte parameter named stderr or stdout are sources too, and at every sink so is a field that some in-package literal filled from recover() or a request-derived value; a field only ever filled with constants stays quiet, and receiver fields never count.
     enforced_by:
       - test: internal/analyzers/controlbytes.TestControlBytes
   - id: scrubs-by-name-and-by-body

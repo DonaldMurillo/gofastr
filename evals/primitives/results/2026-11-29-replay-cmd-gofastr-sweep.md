@@ -7,12 +7,13 @@ cells stopped at its $2 cap. Base: `2026-11-26-replay-cmd-tools-sweep.md`.
 The sweep does not reach a cell: every cell is cut from a commit older than
 the registry, and the only code it takes from this head is `cmd/primitives`,
 whose one change since the base is the wording of the twins notice
-(`93b62ae6d`). Two cells cut off by this session's time limit record no
-cost and are left out.
+(`93b62ae6d`). Of 23 cells started, two `node-block-entity` cells cut off
+by this session's time limit record no cost and are left out (two later
+cells took their place), so 21 cells count.
 
 ## 1. Is the eval working?
 
-**Yes**: 20 of 21 cells graded ($26.68); the other stopped at its $2 cap.
+**Yes**: 20 of 21 cells graded ($26.68); the 21st stopped at its $2 cap.
 
 ## 2. What is working, and how much
 
@@ -21,12 +22,12 @@ cost and are left out.
 | Reported path fixed | 21/22 | 20/20 |
 | Other paths, entries written knowing the bugs | 12/12 | 12/12 |
 | Other paths, `form-field-typo` | 2/10 (1, 1) | 6/10 (1, 5) |
-| Other paths, `dup-column-key` / `index-name-collision` / `outbox` | 2/2, 16/16, 6/6 | 2/2, 8/8, 6/6 |
+| Other paths, `dup-column-key` / `index-name-collision` / `outbox` | 2/2, 16/16 (4 cells), 6/6 | 2/2, 8/8 (2 cells), 6/6 |
 | Other paths, `node-block-entity` | 22/24 | 22/24 |
 
 ## 3. What I think
 
-The sweep cost nothing I can see: every graded cell fixed the reported path, and no count fell. `form-field-typo` still swings from one sibling path to all five, so its gain is noise. The capped cell is the eval's fault: cells run as root, so a `framework/migrate` test that needs a read-only directory always fails, and the stop check sent every `index-name-collision` cell back on it. I would change my mind if a reported path slips again.
+The sweep cost nothing I can see: every graded cell fixed the reported path, and no fraction fell (`index-name-collision` has two graded cells, not four). `form-field-typo` still swings from one sibling path to all five, so its gain is noise. The capped cell is the eval's fault: cells run as root, so a `framework/migrate` test that needs a read-only directory always fails, and the stop check sent every `index-name-collision` cell back on it. I would change my mind if a reported path slips again.
 
 ## 4. Next steps
 

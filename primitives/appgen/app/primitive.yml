@@ -17,7 +17,7 @@ docs:
   - framework/docs/content/tutorial-app-spec.md
 invariants:
   - id: route-patterns-follow-screen-router
-    rule: Generated screen mounts and route comparisons use the app router's normalization, including brace-style catch-alls.
+    rule: A generated screen mount, the invalidation selector of its forms and the screen routes the e2e test visits or expects 403 on go through core-ui/app.CanonicalRoutePattern, the app router's normalization, brace-style catch-alls included; the marketing link table compares a screen route as written, since none of its routes holds a param.
     enforced_by:
       - test: cmd/gofastr/internal/appgen.TestGeneratedCatchAllMountMatchesRouter
     applies:
@@ -78,9 +78,10 @@ invariants:
       - test: cmd/gofastr/internal/appgen.TestFontsOfflineReportedMissing
       - test: cmd/gofastr/internal/appgen.TestFontFromAMovedCDNIsReportedMissing
   - id: pwa-follows-the-app
-    rule: A PWA app gets a static dir for its icons, and its deny list carries a custom api_prefix and auth base path so the service worker never caches or intercepts the API.
+    rule: A PWA app gets a static dir for its icons, and its deny list carries the API mount of a custom api_prefix (APIBase, whatever its spelling) and the auth base path so the service worker never caches or intercepts the API.
     enforced_by:
       - test: cmd/gofastr/internal/appgen.TestPWAAppGetsAStaticDirAndItsMountsDenied
+      - test: cmd/gofastr/internal/appgen.TestAPIPrefixSpellingsShareTheFrameworkMount
       - test: cmd/gofastr/internal/appgen.TestAuthBaseReachesPWAAndAxe
   - id: e2e-boots-a-seeded-app
     rule: The generated e2e test loads .env for ADMIN_SEED_PASSWORD whenever the app seeds an admin, with or without a gated screen to log in to, and expects 403 on a screen whose role the admin lacks.
@@ -99,13 +100,14 @@ invariants:
     rule: view_stubs_impl.go is embedded and written into every generated app as is, so its source, comments included, is generated output.
     judge: Does this change edit view_stubs_impl.go, including its comments, without accepting that every generated app's view_stubs.go changes with it?
   - id: emitted-go-parses-and-declares-once
-    rule: renderAppSpec refuses the whole render when an emitted Go file does not parse, when one package declares a name twice, or when it declares a name one of its files imports, a /vN import binding the path element before the version and an external _test package counting as a package of its own.
+    rule: renderAppSpec refuses the whole render when an emitted Go file does not parse, when one package declares a name twice, or when it declares a name one of its files imports, a /vN import binding the path element before the version and an external _test package counting as a package of its own; a name declared twice is reported with both files and the kinds of app spec name (an endpoint handler among them) that can meet in one identifier.
     enforced_by:
       - test: cmd/gofastr/internal/appgen.TestAuditParseBackstopFires
       - test: cmd/gofastr/internal/appgen.TestHelperRedeclaringGeneratedFails
       - test: cmd/gofastr/internal/appgen.TestHookShadowingImportFails
       - test: cmd/gofastr/internal/appgen.TestExternalTestPackageIsCheckedApart
       - test: cmd/gofastr/internal/appgen.TestMajorVersionImportBindsTheModuleName
+      - test: cmd/gofastr/internal/appgen.TestEndpointHandlerClashNamesTheEndpoint
   - id: seams-ship-empty
     rule: An app with a module ships entities/register.go with no entities, screens_register.go with no screens and extensions.go always, admin_register.go whenever the admin is on and auth_hooks.go whenever a screen hosts an auth form, so a later --add or a hand-written file extends them without editing an owned file.
     enforced_by:

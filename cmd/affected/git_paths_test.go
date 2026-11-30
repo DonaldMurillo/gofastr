@@ -45,7 +45,7 @@ func TestGitPathsStayLiteral(t *testing.T) {
 
 func TestNewlinePathsWidenCommandEnv(t *testing.T) {
 	var stderr bytes.Buffer
-	env := changeEnv(nil, []string{"b/testdata/line\nbreak.txt"}, &stderr)
+	env := changeEnv([]string{changedFilesEnv + "=stale/x.go"}, []string{"b/testdata/line\nbreak.txt"}, &stderr)
 	if !slices.Contains(env, "GOFASTR_TEST_ALL=1") {
 		t.Fatalf("ambiguous file list did not widen: %q", env)
 	}

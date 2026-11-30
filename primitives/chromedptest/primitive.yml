@@ -28,6 +28,18 @@ invariants:
     rule: A shared Chrome runs beside a reaper that kills it and deletes its profile once the test binary's end of its stdin closes, for any reason the binary exits, and not before.
     enforced_by:
       - test: internal/chromedptest.TestReaperKillsAndCleansWhenStdinCloses
+  - id: close-disarms-first
+    rule: Closing a Chrome stops its reaper before it cancels Chrome, so the reaper never kills a process ID the system has reused.
+    enforced_by:
+      - test: internal/chromedptest.TestCloseDisarmsTheReaperBeforeCancellingChrome
+  - id: failed-dispose-retires
+    rule: A test whose BrowserContext fails to dispose, or does not answer within disposeTimeout (10s), retires the Chrome it ran on, so the next call starts a fresh one while other windows on it keep running.
+    enforced_by:
+      - test: internal/chromedptest.TestFailedWindowSparesOthers
+  - id: normal-motion-baseline
+    rule: Every Chrome starts with force-prefers-no-reduced-motion, so a window never prefers reduced motion unless its test asks through its own flags or CDP emulation.
+    enforced_by:
+      - test: internal/chromedptest.TestNormalMotionBaseline
   - id: no-sharing-on-windows
     rule: On Windows, or with no sh, every Context call gets a private Chrome.
     enforced_by:
