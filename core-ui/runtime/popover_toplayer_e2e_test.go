@@ -443,7 +443,9 @@ func sheetCacheServer(t *testing.T) *httptest.Server {
 		t.Fatal(err)
 	}
 	home := `<div id="msheet" popover style="inset: auto 0 0 auto; margin: 0; width: 200px; height: 80px">` +
-		`<button id="bell-msheet" type="button" data-cui-open="notes" data-cui-popover-anchor="top">Bell</button> <a id="goA" href="/a">A</a></div>`
+		`<button id="bell-msheet" type="button" data-cui-open="notes" data-cui-popover-anchor="top">Bell</button> <a id="goA" href="/a">A</a></div>` +
+		`<button id="open-mdl" type="button" data-cui-open="mdl">Settings</button>` +
+		`<button id="open-pnl" type="button" data-cui-open="pnl">Panel</button>`
 	page := func(inner string) string {
 		return `<!doctype html><html lang="en"><head><title>cache</title>` +
 			`<script type="application/json" id="gofastr-routes">[{"path":"/","layouts":["l:site"]},{"path":"/a","layouts":["l:site"]}]</script>` +
@@ -461,7 +463,17 @@ func sheetCacheServer(t *testing.T) *httptest.Server {
 	handleRuntimeModules(t, mux)
 	mux.HandleFunc("/__gofastr/widgets", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		fmt.Fprint(w, `[{"cfg":{"name":"notes","hidden":true,"closeOnEscape":true,"closeOnClickOutside":true},"hidden":true}]`)
+		fmt.Fprint(w, `[{"cfg":{"name":"notes","hidden":true,"closeOnEscape":true,"closeOnClickOutside":true},"hidden":true},
+			{"cfg":{"name":"mdl","hidden":true,"backdrop":true,"closeOnEscape":true,"chromePath":"/chrome/mdl"},"hidden":true},
+			{"cfg":{"name":"pnl","hidden":true,"chromePath":"/chrome/pnl"},"hidden":true}]`)
+	})
+	mux.HandleFunc("/chrome/mdl", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		fmt.Fprint(w, `<dialog class="cui-widget" data-cui-widget="mdl" aria-label="Settings"><a id="mdl-go" href="/a">A</a></dialog>`)
+	})
+	mux.HandleFunc("/chrome/pnl", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		fmt.Fprint(w, `<div class="cui-widget" data-cui-widget="pnl" role="region" aria-label="Panel">panel</div>`)
 	})
 	mux.HandleFunc("/", func(w http.ResponseWriter, req *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
@@ -513,5 +525,46 @@ func TestPopoverMovedIntoASheetIsNotCachedWithThePage(t *testing.T) {
 	}
 	if state != "1|0|0" {
 		t.Fatalf("after Back the notes roots are (count|in <main>|still a popover) %s, want 1|0|0: one closed root, not a cached copy", state)
+	}
+	var marks string
+	if err := chromedp.Run(ctx, chromedp.Evaluate(`(() => { const b = document.getElementById('bell-msheet');
+		return [b.classList.contains('is-popover-trigger-active'), b.hasAttribute('data-cui-popover-trigger'), b.getAttribute('aria-expanded')].join('|'); })()`, &marks)); err != nil {
+		t.Fatalf("chromedp: %v", err)
+	}
+	if marks != "false|false|false" {
+		t.Fatalf("after Back the bell keeps its open marks (active class|popover-trigger|aria-expanded) %s, want false|false|false: the popover is closed", marks)
+	}
+}
+
+// A navigation closes an open modal after the page it leaves is cached,
+// so the cached trigger still says expanded; Back to that page must not
+// announce a closed modal as open. A panel stays open across the
+// navigation, and its trigger still says so.
+func TestModalTriggerIsNotExpandedAfterBack(t *testing.T) {
+	srv := sheetCacheServer(t)
+	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
+	var state string
+	if err := chromedp.Run(ctx,
+		chromedp.Navigate(srv.URL+"/"),
+		chromedp.WaitVisible(`#ready`, chromedp.ByID),
+		until(runtimeReady),
+		chromedp.Click(`#open-pnl`, chromedp.ByID),
+		until(`document.getElementById('open-pnl').getAttribute('aria-expanded') === 'true'`),
+		chromedp.Click(`#open-mdl`, chromedp.ByID),
+		until(`!!document.querySelector('dialog[data-cui-widget="mdl"]')?.open && document.getElementById('open-mdl').getAttribute('aria-expanded') === 'true'`),
+		chromedp.Click(`#mdl-go`, chromedp.ByID),
+		until(`!!document.getElementById('screen-a')`),
+		chromedp.Evaluate(`history.back()`, nil),
+		until(`!!document.getElementById('open-mdl')`),
+		chromedp.Sleep(300*time.Millisecond),
+		chromedp.Evaluate(`(() => { const d = document.querySelector('dialog[data-cui-widget="mdl"]');
+			const p = document.querySelector('[data-cui-widget="pnl"]');
+			return [d && d.open ? 'open' : 'closed', document.getElementById('open-mdl').getAttribute('aria-expanded'),
+				p && !p.hidden ? 'open' : 'closed', document.getElementById('open-pnl').getAttribute('aria-expanded')].join('|'); })()`, &state),
+	); err != nil {
+		t.Fatalf("chromedp: %v", err)
+	}
+	if state != "closed|false|open|true" {
+		t.Fatalf("after Back the widgets and their triggers are (modal|its aria-expanded|panel|its aria-expanded) %s, want closed|false|open|true", state)
 	}
 }
