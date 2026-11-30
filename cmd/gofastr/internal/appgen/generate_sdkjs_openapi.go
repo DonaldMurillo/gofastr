@@ -90,7 +90,7 @@ func renderOASDKJSFiles(spec oaSDKSpec) []GeneratedFile {
 
 	js.WriteString(jsParsePrelude)
 	js.WriteString(jsPathEscape)
-	fmt.Fprintf(&js, "const tokenHeader = %s;\nconst tokenPrefix = %s;\n\n", jsQuote(spec.API.TokenHeader), jsQuote(spec.API.TokenPrefix))
+	js.WriteString(jsTokenScheme(spec.API.TokenHeader, spec.API.TokenPrefix))
 	js.WriteString(jsOARuntime)
 	fmt.Fprintf(&js, "/** APIPrefix is the path the document's servers[0].url puts before every operation's path. */\nexport const APIPrefix = %s;\n\n", jsQuote(spec.API.APIPrefix))
 	js.WriteString(jsOAClientHead)
@@ -231,32 +231,7 @@ const jsOAClientHead = `export class Client {
 
 `
 
-const jsOAClientTail = `  async do(method, path, body) {
-    const json = body !== undefined && body !== null;
-    const resp = await this._send(method, path, "", {}, json ? JSON.stringify(body) : undefined, json ? "application/json" : "", null);
-    const text = await this._readBody(resp);
-    return resp.status === 204 || text === "" ? null : parseJSON(text);
-  }
-
-  /**
-   * Sends one request. The token goes under the operation's scheme, and a
-   * redirect is not followed: it would carry the token to whatever origin
-   * it names, so it throws as an ApiError like any other non-2xx answer.
-   */
-  async _send(method, path, query, headers, body, contentType, auth) {
-    const [authHeader, authPrefix] = auth || [tokenHeader, tokenPrefix];
-    if (contentType) headers["Content-Type"] = contentType;
-    if (this.token) headers[authHeader] = authPrefix + this.token;
-    const init = { method, headers, redirect: "manual" };
-    if (body !== undefined) init.body = body;
-    const resp = await this._fetch(this.baseURL + path + (query ? "?" + query : ""), init);
-    if (resp.status < 200 || resp.status >= 300) {
-      throw new ApiError(resp.status, await this._readBody(resp));
-    }
-    return resp;
-  }
-
-  async _call(op, params, body) {
+const jsOAClientTail = jsSendDo + `  async _call(op, params, body) {
     params = params || {};
     const readParam = (name) => Object.prototype.hasOwnProperty.call(params, name) ? params[name] : undefined;
     for (const name of op.required) {

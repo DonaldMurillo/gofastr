@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -103,6 +104,14 @@ func TestGeneratedJSSDK_BrowserRoundTrip(t *testing.T) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		fmt.Fprint(w, "<!doctype html><html><body>harness</body></html>")
 	})
+	var followed atomic.Int32
+	mux.HandleFunc("/redir/", func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "/followed", http.StatusTemporaryRedirect)
+	})
+	mux.HandleFunc("/followed", func(w http.ResponseWriter, _ *http.Request) {
+		followed.Add(1)
+		fmt.Fprint(w, "{}")
+	})
 	mux.Handle("/", app.Router())
 
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
@@ -159,6 +168,9 @@ func TestGeneratedJSSDK_BrowserRoundTrip(t *testing.T) {
       r[key] = { isApiError: e instanceof ApiError, status: e.status, code: e.code, reason: e.reason, message: e.message };
     }
   }
+
+  r.redirect = await new Client({ baseURL: location.origin + '/redir', token: 'tok-1' }).posts.list()
+    .then(() => 'followed', (e) => [e instanceof ApiError, e.status]);
 
   const rb = await api.posts.batchCreate([{ title: 'ok', authorName: 'c' }, {}]);
   r.rbCommitted = rb.committed;
@@ -235,6 +247,10 @@ true`
 	}
 	if r["watchEvent"] != "entity.created" {
 		t.Errorf("watch/SSE broken: %v", r["watchEvent"])
+	}
+	// The token rides every request, so a 3xx is an ApiError, never followed.
+	if red, _ := r["redirect"].([]any); len(red) != 2 || red[0] != true || red[1] != float64(0) || followed.Load() != 0 {
+		t.Errorf("a redirect answered %v and was followed %d times, want ApiError status 0 and none", r["redirect"], followed.Load())
 	}
 	if r["getAfterDelete"] != float64(404) {
 		t.Errorf("delete/get-after broken: %v", r["getAfterDelete"])

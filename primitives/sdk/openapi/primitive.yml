@@ -17,14 +17,6 @@ docs:
 on_change:
   - A change to renderOpenAPIClient or writeOARequestParts changes the --from-openapi CLI's generated output too; say so in CHANGELOG.
   - A new refusal in buildOpenAPIModel applies to both generators; a refusal only a command line needs goes behind oaModelOptions.CLI.
-twins:
-  - job: The JS client's raw escape hatch, do(method, path, body), that sends a JSON body with the token and parses the answer.
-    why: The entity client.js sends only a bearer token and turns a body holding a Blob into multipart FormData; merging them needs the entity Client to carry the token scheme the OpenAPI one reads from the document.
-    sites:
-      - path: cmd/gofastr/internal/appgen/generate_sdkjs.go
-        note: jsClientMethods, the entity Client's do.
-      - path: cmd/gofastr/internal/appgen/generate_sdkjs_openapi.go
-        note: jsOAClientTail, the OpenAPI Client's do over _send.
 invariants:
   - id: one-client-renderer
     rule: The Go SDK's client.go declares every function the --from-openapi CLI's internal/client declares with the same text, both from renderOpenAPIClient, and adds only DoStream and the streamBody type that releases its context on Close.
@@ -114,6 +106,14 @@ invariants:
       - test: cmd/gofastr/internal/appgen.TestOpenAPISDKJSWireBrowser
       - test: cmd/gofastr/internal/appgen.TestOpenAPISDKNullableBody
       - test: cmd/gofastr/internal/appgen.TestOpenAPISDKTypelessBody
+  - id: one-js-send-do
+    rule: The do escape hatch and the _send under it are written once, in jsSendDo, which the entity client.js and the --from-openapi client.js both emit with their own tokenHeader and tokenPrefix; each sends a JSON or FormData body with Accept application/json, puts the token under the scheme, and throws ApiError for a non-2xx answer or a redirect, which it never follows.
+    enforced_by:
+      - test: cmd/gofastr/internal/appgen.TestJSClientsShareOneSendDo
+      - test: cmd/gofastr/internal/appgen.TestGeneratedJSSDK_BrowserRoundTrip
+      - test: cmd/gofastr/internal/appgen.TestOpenAPISDKJSWireBrowser
+    applies:
+      - cmd/gofastr/internal/appgen/generate_sdkjs.go
   - id: manifest-records-the-document
     rule: The manifest of an OpenAPI SDK has source openapi, no entities, and sdk.OpenAPIHash of the document as its schemaHash.
     enforced_by:
@@ -275,3 +275,13 @@ decisions:
       - option: Run every entry.
         why: Flags such as --module or --name would apply to SDKs they were not meant for; gofastr generate already runs every entry.
     upholds: [one-entry-per-run]
+  - id: one-js-send-do
+    date: 2026-11-30
+    status: accepted
+    decision: The entity client.js's own do was removed; both JS clients emit jsSendDo, the entity one declaring tokenHeader Authorization and tokenPrefix Bearer, so the entity client now refuses redirects as the OpenAPI client and both Go SDKs already did, and the OpenAPI client's do now sends Accept application/json and passes a FormData body through.
+    rejected:
+      - option: Keep the entity do following redirects.
+        why: The token rides every request; refusing a 3xx is the safer of the two behaviours and the one the entity Go client already had.
+      - option: Keep the two do methods apart because the token schemes differ.
+        why: The scheme is two module constants the shared _send already reads, so the entity file only has to declare them.
+    upholds: [one-js-send-do]
