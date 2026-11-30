@@ -187,6 +187,11 @@ few lines, and link the PR or the docs page for the rest.
   v5 leaves dotfiles out.
 
 ### Fixed
+- **`gofastr harness` and `gofastr harness mcp` read repo secrets files with
+  lines longer than 64 KiB.** Long lines in `.harness-secrets/env` no longer
+  stop the harness from loading provider keys. Files larger than 1 MiB are
+  rejected with an error
+  ([#969](https://github.com/DonaldMurillo/gofastr/pull/969)).
 - **`gofastr migrate` and `Migrator.RegisterFromReader` accept SQL lines
   longer than 64 KiB.** Long statements no longer fail with
   `bufio.Scanner: token too long`
