@@ -615,6 +615,10 @@ few lines, and link the PR or the docs page for the rest.
   `ListOptions.NestedFilters` or TypedQuery nested filter that names an unknown
   relation or field, a `no_query` field or a bad value now returns the same
   `error.nested_*` reason as the `?rel.field=` query, keyed `relation.field`.
+- **A file field's `placeholder` is refused when the page would not paint
+  it.** `ImageDerivatives.Validate` now checks it with `urlsafe.InlineRaster`,
+  the render sink's rule, so a data URI carrying `%0d`, `%0a` or a backslash is
+  refused instead of stored as a placeholder that never shows.
 
 #### Fixes that may need a change in your app
 

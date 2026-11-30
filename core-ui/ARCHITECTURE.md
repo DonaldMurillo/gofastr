@@ -3579,7 +3579,8 @@ core-ui/
   island/      : runtime-side island manager
   seo/         : typed Schema.org structs → JSON-LD blocks for rich results
                  (nil interfaces and typed-nil pointers emit no block)
-  urlsafe/     : the single URL-scheme allow-list every URL sink runs through
+  urlsafe/     : the single URL-scheme allow-list every URL sink runs through;
+                 InlineRaster is the inline-image (LQIP placeholder) check
   runtime/     : runtime.js (client) + Go embed wrapper
   runtime/src/ : code-split runtime modules (loaded on demand):
                  action, actionloader, activelink, animate, compute,
