@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"math"
 	"net/http"
+	"strconv"
 
 	"github.com/DonaldMurillo/gofastr/kiln/world"
 )
@@ -34,13 +36,19 @@ func Resolve(ctx context.Context, a world.Action, scope Scope) (Response, error)
 	}
 }
 
-// validStatus reports whether code is inside the range net/http's
-// WriteHeader accepts. Anything else panics there, and the kiln route path
-// installs raw http.HandlerFuncs (render.applyRoutes) whose panic recovery
-// is an opt-in middleware the world has to declare, so the panic is
-// uncontained by default. 0 is excluded here and normalized to 200 by
-// WriteTo, matching net/http's own "no explicit status" behavior.
-func validStatus(code int) bool { return code >= 100 && code <= 999 }
+const (
+	minResponseStatus = 200
+	maxResponseStatus = 999
+)
+
+// validStatus reports whether code is a final HTTP status that net/http's
+// WriteHeader accepts without panicking. Informational 1xx codes (100-199)
+// are excluded because Response writes a single final response: writing a
+// 1xx without a subsequent final status causes net/http to emit an implicit
+// empty 200 OK (and 101 is a protocol upgrade, not a JSON response). 0 is
+// excluded here and normalized to 200 by WriteTo, matching net/http's own
+// "no explicit status" behavior.
+func validStatus(code int) bool { return code >= minResponseStatus && code <= maxResponseStatus }
 
 // WriteTo writes r as JSON to w.
 func (r Response) WriteTo(w http.ResponseWriter) error {
@@ -49,52 +57,53 @@ func (r Response) WriteTo(w http.ResponseWriter) error {
 	}
 	// Belt and braces: Resolve already rejects an out-of-range status, but
 	// Response is an exported type a caller can construct directly, and the
-	// failure mode here is a process-level panic rather than a bad response.
+	// failure mode here is a process-level panic or implicit empty 200.
 	if !validStatus(r.Status) {
-		return fmt.Errorf("effect: response status %d out of range (100-999)", r.Status)
+		return fmt.Errorf("effect: response status %d out of range (%d-%d)", r.Status, minResponseStatus, maxResponseStatus)
+	}
+	var body []byte
+	if r.Body != nil && r.Status != http.StatusNoContent &&
+		r.Status != http.StatusResetContent && r.Status != http.StatusNotModified {
+		data, err := json.Marshal(r.Body)
+		if err != nil {
+			return err
+		}
+		body = append(data, '\n')
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(r.Status)
-	if r.Body == nil {
+	if len(body) == 0 {
 		return nil
 	}
-	return json.NewEncoder(w).Encode(r.Body)
+	n, err := w.Write(body)
+	if err == nil && n < len(body) {
+		return io.ErrShortWrite
+	}
+	return err
 }
 
 func resolveJSON(a world.Action, s Scope) (Response, error) {
 	resp := Response{Status: http.StatusOK}
 	if v, ok := a.Params["status"]; ok && v != nil {
-		switch n := v.(type) {
-		case int:
-			resp.Status = n
-		case int64:
-			resp.Status = int(n)
-		case float64, json.Number:
-			// json.Number: the journal keeps an integer past 2^53 exact,
-			// and it is refused as the float64 it used to arrive as was.
-			i, ok := toInt(n)
-			if !ok {
-				return Response{}, fmt.Errorf("respond_json status: %v is not an integer", n)
-			}
-			resp.Status = i
-		case string:
-			out, err := evalExpr(n, s)
+		if src, ok := v.(string); ok {
+			out, err := evalExpr(src, s)
 			if err != nil {
 				return Response{}, fmt.Errorf("respond_json status: %w", err)
 			}
-			i, ok := toInt(out)
-			if !ok {
-				return Response{}, fmt.Errorf("respond_json status: expected int, got %T", out)
-			}
-			resp.Status = i
+			v = out
 		}
+		status, ok := toInt(v)
+		if !ok {
+			return Response{}, fmt.Errorf("respond_json status: expected int, got %T", v)
+		}
+		resp.Status = status
 		// The status is an expression evaluated per request against the
 		// route scope, so its value is attacker-influenced even for a
 		// benign IR, `len(ctx.path)` against a 3-character path yields 3,
 		// and WriteHeader(3) panics. Reject here, before the value can
 		// reach net/http.
 		if !validStatus(resp.Status) {
-			return Response{}, fmt.Errorf("respond_json status: %d out of range (100-999)", resp.Status)
+			return Response{}, fmt.Errorf("respond_json status: %d out of range (%d-%d)", resp.Status, minResponseStatus, maxResponseStatus)
 		}
 	}
 	if v, ok := a.Params["body"]; ok {
@@ -121,7 +130,10 @@ func toInt(v any) (int, bool) {
 	case int:
 		return n, true
 	case int64:
-		return int(n), true
+		return int(n), int64(int(n)) == n
+	case json.Number:
+		i, err := strconv.Atoi(string(n))
+		return i, err == nil
 	case float64:
 		if n != n || n > math.MaxInt32 || n < math.MinInt32 {
 			return 0, false // NaN, ±Inf, or out of a portable int range
@@ -131,7 +143,5 @@ func toInt(v any) (int, bool) {
 		}
 		return int(n), true
 	}
-	// A json.Number (the journal keeps an integer past 2^53 as one) is
-	// past every int range this accepts, so it falls through to false.
 	return 0, false
 }

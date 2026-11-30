@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	coreapp "github.com/DonaldMurillo/gofastr/core-ui/app"
 	"github.com/DonaldMurillo/gofastr/core-ui/urlsafe"
 	"github.com/DonaldMurillo/gofastr/core/i18n"
 )
@@ -33,7 +34,7 @@ func (b *Builder) exportRedirects() []exportRedirect {
 		}
 		target, ok := b.Host.App.ResolveRedirect(route.Path)
 		if !ok {
-			slog.Warn("static: skipped redirect whose chain does not end", "from", route.Path)
+			slog.Warn("static: skipped redirect whose chain loops or reaches an unsafe target", "from", route.Path)
 			continue
 		}
 		redirects = append(redirects, exportRedirect{from: route.Path, target: target})
@@ -50,7 +51,7 @@ func (b *Builder) writeRedirects(locales []exportLocale, redirects []exportRedir
 				to = b.localeTarget(locale.set, locale.tag, to)
 			}
 			href := b.redirectHref(to, pages)
-			rel := filepath.ToSlash(pathToFile(from))
+			rel := filepath.ToSlash(pathToFile(coreapp.RoutePath(from)))
 			if prev, dup := owner[foldPath(rel)]; dup {
 				return fmt.Errorf("static: pages %q and %q both export to %s; give one of them another path", prev, from, rel)
 			}
