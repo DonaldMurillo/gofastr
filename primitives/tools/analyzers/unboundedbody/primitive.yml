@@ -6,7 +6,7 @@ on_change:
   - The cap a fix applies is bodylimit.MaxJSONBodyBytes (primitive bodylimit); keep the diagnostic's advice in step with it.
 invariants:
   - id: request-body-reads-fire
-    rule: io.ReadAll, ioutil.ReadAll, io.Copy, io.CopyBuffer, io.ReadFull, ReadFrom, json.Unmarshal and json, xml and yaml decoders on the Body of an inbound *http.Request, directly, through a local bound once to it or through bufio.NewReader, NewReaderSize or io.TeeReader, are reported unless a cap is on that request's path; an *http.Response body is not this rule's.
+    rule: io.ReadAll, ioutil.ReadAll, io.Copy, io.CopyBuffer, io.ReadFull, ReadFrom and the json, xml and yaml decoders on the Body of an inbound *http.Request, directly, through a local bound once to it or through bufio.NewReader, NewReaderSize or io.TeeReader, are reported unless a cap is on that request's path, and each sink and wrapper has its own fixture (spellings.go for the less common ones); an *http.Response body is not this rule's.
     enforced_by:
       - test: internal/analyzers/unboundedbody.TestUnboundedBody
   - id: cap-on-the-reading-path

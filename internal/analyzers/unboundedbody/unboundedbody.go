@@ -30,7 +30,6 @@ var sinks = map[string]int{
 	"json.NewDecoder": 0,
 	"xml.NewDecoder":  0,
 	"yaml.NewDecoder": 0,
-	"json.Unmarshal":  0,
 	"io.ReadFull":     0,
 }
 
