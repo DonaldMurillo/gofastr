@@ -178,6 +178,7 @@ const incomplete = enc.encode("data: " + "A".repeat(cap) + "\r\n\r\n");
 incomplete["data: ".length + cap - 1] = 0xc2;
 const cases = [
   ["endless-line", () => endless(big)],
+  ["endless-data-line", () => endless("data: " + big)],
   ["endless-event", () => endless("data: " + big + "\n")],
   ["line-at-cap", () => finite("x" + e(cap / 2 - 1) + "x")],
   ["line-over-cap", () => finite("x" + e(cap / 2 - 1) + "xx")],
@@ -210,7 +211,7 @@ for (const [name, body] of cases) {
 		if err != nil {
 			t.Fatalf("node: %v\n%s", err, out)
 		}
-		want := "endless-line:refused endless-event:refused line-at-cap:ended line-over-cap:event_stream_line_exceeded_1048576_bytes data-at-cap:ended/1048576 data-over-cap:refused " +
+		want := "endless-line:refused endless-data-line:refused endless-event:refused line-at-cap:ended line-over-cap:event_stream_line_exceeded_1048576_bytes data-at-cap:ended/1048576 data-over-cap:refused " +
 			"single-near-cap:ended/1048574 single-at-cap:ended/1048576 single-incomplete-at-cap:ended/1048578 single-over-cap:event_stream_event_data_exceeded_1048576_bytes " +
 			"single-way-over-cap:event_stream_event_data_exceeded_1048576_bytes"
 		if got := strings.Join(strings.Fields(string(out)), " "); got != want {
