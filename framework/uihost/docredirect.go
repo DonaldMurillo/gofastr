@@ -18,6 +18,10 @@ func writeDocumentRedirect(w http.ResponseWriter, target string) bool {
 	return true
 }
 
+func escapeRedirectLocation(s string) string {
+	return escapeNonASCII(strings.ReplaceAll(s, " ", "%20"))
+}
+
 func escapeNonASCII(s string) string {
 	var b strings.Builder
 	for i := 0; i < len(s); i++ {
