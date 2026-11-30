@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/DonaldMurillo/gofastr/core/handler"
+	"github.com/DonaldMurillo/gofastr/core/stream"
 	"github.com/DonaldMurillo/gofastr/core/textsafe"
 )
 
@@ -59,25 +60,19 @@ func (s *Server) addFilteredSSESubscriber(ctx context.Context, seatKey string, f
 			return nil, false
 		}
 	}
-	if max := s.seatCapLocked(); max > 0 && len(s.sseSeatOrder[seatKey]) >= max {
-		if s.sseSeatOverflow != SeatOverflowEvictOldest || len(s.sseSeatOrder[seatKey]) == 0 {
-			return nil, false
-		}
-		oldest := s.sseSeatOrder[seatKey][0]
-		s.spliceSeatLocked(oldest)
-		delete(s.sseSubs, oldest)
-		close(oldest.ch)
-		s.expireResourceSubsIfIdleLocked()
+	sub, ok = stream.AdmitSeatFunc(s.sseSeatOrder, seatKey, s.sseSeatCap, s.sseSeatOverflow,
+		func(string) *sseSubscriber {
+			return &sseSubscriber{ch: make(chan sseNotification, sseSubBufferSize), ctx: ctx, seatKey: seatKey, filter: filter}
+		},
+		func(oldest *sseSubscriber) {
+			delete(s.sseSubs, oldest)
+			close(oldest.ch)
+			s.expireResourceSubsIfIdleLocked()
+		})
+	if ok {
+		s.sseSubs[sub] = struct{}{}
 	}
-	sub = &sseSubscriber{
-		ch:      make(chan sseNotification, sseSubBufferSize),
-		ctx:     ctx,
-		seatKey: seatKey,
-		filter:  filter,
-	}
-	s.sseSubs[sub] = struct{}{}
-	s.sseSeatOrder[seatKey] = append(s.sseSeatOrder[seatKey], sub)
-	return sub, true
+	return sub, ok
 }
 
 func (s *Server) removeSSESubscriber(sub *sseSubscriber) {
