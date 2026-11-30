@@ -713,6 +713,10 @@ nav:
     href: /app/subscriptions
   - label: Invoices
     href: /app/invoices
+  # The Webhooks screen is hand-written (webhooks_screen.go): the app
+  # spec has no block for a user's own webhooks, only this link to it.
+  - label: Webhooks
+    href: /app/webhooks
   - label: Admin
     href: /admin
     role: admin          # only signed-in admins see this link
