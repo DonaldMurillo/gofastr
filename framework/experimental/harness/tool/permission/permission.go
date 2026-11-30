@@ -8,6 +8,7 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/control"
 	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/ids"
+	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/internal/shellword"
 )
 
 // Decision is what the engine does with a tool call.
@@ -210,11 +211,9 @@ var execArgFlags = map[string]bool{
 
 var execArgPrefixes = []string{"-fprint", "-fls", "-exec", "-ok"}
 
-var shellQuoting = strings.NewReplacer(`'`, "", `"`, "", `\`, "")
-
 func hasExecArg(cmd string) bool {
 	for tok := range strings.FieldsSeq(cmd) {
-		tok = shellQuoting.Replace(tok)
+		tok = shellword.Strip(tok)
 		if name, _, ok := strings.Cut(tok, "="); ok {
 			tok = name
 		}
