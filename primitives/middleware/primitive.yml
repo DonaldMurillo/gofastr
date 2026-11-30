@@ -5,6 +5,7 @@ code:
   - core/middleware/middleware.go
   - core/middleware/phrases.go
   - core/middleware/requestid.go
+  - core/middleware/shed.go
   - core/middleware/statuswriter.go
 docs:
   - framework/docs/content/security.md
