@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/DonaldMurillo/gofastr/core/handler"
 	"github.com/DonaldMurillo/gofastr/internal/redirecturl"
 	"github.com/DonaldMurillo/gofastr/internal/routeseg"
 )
@@ -118,6 +119,14 @@ func (r *Router) resolveRedirect(path string) (string, bool) {
 }
 
 func (r *Router) resolveRedirectOnce(path string) (string, bool) {
+	t, ok := r.lookupRedirect(path)
+	if !ok || !safeResolvedTarget(t) {
+		return "", false
+	}
+	return t, true
+}
+
+func (r *Router) lookupRedirect(path string) (string, bool) {
 	path = RoutePath(path)
 	if redirect, ok := r.exactRedir[path]; ok {
 		return redirect.to, true
@@ -125,20 +134,14 @@ func (r *Router) resolveRedirectOnce(path string) (string, bool) {
 	pathParts := strings.Split(strings.Trim(path, "/"), "/")
 	for _, pr := range r.patternRedir {
 		if params, ok := matchDynamicRouting(pr.segments, pathParts); ok {
-			t := substituteRedirect(pr.to, params)
-			if !safeResolvedTarget(t) {
-				return "", false
-			}
-			return t, true
+			return substituteRedirect(pr.to, params), true
 		}
 	}
 	return "", false
 }
 
 func safeResolvedTarget(t string) bool {
-	return strings.HasPrefix(t, "/") &&
-		!strings.HasPrefix(t, "//") &&
-		!strings.Contains(t, "\\") &&
+	return handler.IsSafeRelativePath(t) &&
 		!strings.Contains(t, "://") &&
 		!hasControlByte(t)
 }

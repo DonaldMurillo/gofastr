@@ -218,7 +218,7 @@ site.Redirect("/old-pricing", "/pricing")
 site.RedirectPattern("/legacy/{id}", "/orders/{id}")
 ```
 
-Chains collapse to one hop even when intermediate targets include a query or fragment. Later targets override earlier query parameters with the same key, and the last specified fragment is kept. Query parameters from the request are preserved unless a redirect target sets the same key. Targets must be relative same-app paths (open-redirect guard).
+Chains collapse to one hop even when intermediate targets include a query or fragment. Later targets override earlier query parameters with the same key, and the last specified fragment is kept. Query parameters from the request are preserved unless a redirect target sets the same key. Targets must be relative same-app paths (open-redirect guard). A target that is not one once percent-decoded, such as `/%2F%2Fevil.com`, is refused when it is resolved: a chain stops at the hop before it, and a redirect whose own target is refused does not redirect.
 
 An exact redirect matches the same source whether it is written as `/café` or `/caf%C3%A9`.
 
