@@ -17,7 +17,7 @@ docs:
   - framework/docs/content/tutorial-app-spec.md
 invariants:
   - id: route-patterns-follow-screen-router
-    rule: Generated screen mounts and route comparisons use the app router's normalization, including brace-style catch-alls.
+    rule: A generated screen mount, the invalidation selector of its forms and the screen routes the e2e test visits or expects 403 on go through core-ui/app.CanonicalRoutePattern, the app router's normalization, brace-style catch-alls included; the marketing link table compares a screen route as written, since none of its routes holds a param.
     enforced_by:
       - test: cmd/gofastr/internal/appgen.TestGeneratedCatchAllMountMatchesRouter
     applies:
