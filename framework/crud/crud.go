@@ -1197,24 +1197,10 @@ func scanRowsForEntity(rows *sql.Rows, cols []string, keyFunc func(string) strin
 }
 
 func scanRowsWithKeysForEntity(rows *sql.Rows, cols, keys []string, fields []schema.Field) ([]map[string]any, error) {
-	boolCols := databaseBoolColumnsForEntity(rows, len(cols), fields, cols)
-	results := []map[string]any{}
-	for rows.Next() {
-		values := make([]any, len(cols))
-		ptrs := make([]any, len(cols))
-		for i := range values {
-			ptrs[i] = &values[i]
-		}
-		if err := rows.Scan(ptrs...); err != nil {
-			return nil, err
-		}
-		row := make(map[string]any, len(cols))
-		for i := range cols {
-			row[keys[i]] = convertDatabaseValue(values[i], boolCols[i])
-		}
-		results = append(results, row)
-	}
-	if err := rows.Err(); err != nil {
+	results, err := scanEntityRows(rows, cols, keys, fields, []map[string]any{}, func() map[string]any {
+		return make(map[string]any, len(cols))
+	})
+	if err != nil {
 		return nil, err
 	}
 	return results, nil

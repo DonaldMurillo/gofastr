@@ -936,25 +936,29 @@ func ReadLiveColumns(ctx context.Context, db *sql.DB, table string, dialect Dial
 
 func readLiveColumnsQ(ctx context.Context, q queryer, table string, dialect Dialect) (map[string]string, error) {
 	if dialect == DialectPostgres {
-		return readLiveColumnsPostgresQ(ctx, q, table, false)
+		return readLiveColumnsPostgresQ(ctx, q, table)
 	}
 	return readLiveColumnsSQLiteQ(ctx, q, table)
 }
 
 func readEntityColumnsQ(ctx context.Context, q queryer, table string, dialect Dialect) (map[string]string, error) {
-	if dialect == DialectPostgres {
-		return readLiveColumnsPostgresQ(ctx, q, table, true)
+	if dialect != DialectPostgres {
+		return readLiveColumnsSQLiteQ(ctx, q, table)
 	}
-	return readLiveColumnsSQLiteQ(ctx, q, table)
+	live, err := readLiveColumnsBulkPostgres(ctx, q, []string{table})
+	if err != nil || live[table] != nil {
+		return live[table], err
+	}
+	return map[string]string{}, nil
 }
 
 // ReadLiveColumnsPostgres is ReadLiveColumns on Postgres: column name →
 // data_type, with a character type's width ("character varying(255)").
 func ReadLiveColumnsPostgres(ctx context.Context, db *sql.DB, table string) (map[string]string, error) {
-	return readLiveColumnsPostgresQ(ctx, db, table, false)
+	return readLiveColumnsPostgresQ(ctx, db, table)
 }
 
-func readLiveColumnsPostgresQ(ctx context.Context, q queryer, table string, foldedOnly bool) (map[string]string, error) {
+func readLiveColumnsPostgresQ(ctx context.Context, q queryer, table string) (map[string]string, error) {
 	schema, name := splitTable(table)
 	name = pgIdentCut(name)
 	var schemaArg any
@@ -962,9 +966,6 @@ func readLiveColumnsPostgresQ(ctx context.Context, q queryer, table string, fold
 		schemaArg = pgIdentCut(schema)
 	}
 	where := `lower(table_schema) = lower(coalesce($2, current_schema())) AND lower(table_name) = lower($1)`
-	if foldedOnly {
-		where = `table_schema = coalesce(lower($2), current_schema()) AND table_name = lower($1) AND column_name = lower(column_name)`
-	}
 	rows, err := q.QueryContext(ctx, `
 		SELECT column_name, `+pgColumnType("")+`
 		FROM information_schema.columns

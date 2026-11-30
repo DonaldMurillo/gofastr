@@ -7,16 +7,6 @@ docs:
   - framework/docs/content/desktop.md
 on_change:
   - Many of its tests need a display, D-Bus or the GTK stack and skip without them; run them under the Linux desktop CI job before merging.
-twins:
-  - job: Decide whether a remembered window frame still meets a screen, and centre a default frame when it does not.
-    why: Each platform measures in its own space (GTK logical pixels, Win32 physical pixels scaled per monitor DPI, AppKit points flipped from bottom-left), and nothing yet shares the overlap rule across those units.
-    sites:
-      - path: battery/desktop/internal/placement/restore.go
-        note: Restore, the linux shell's placement.
-      - path: battery/desktop/internal/win32/monitors.go
-        note: the monitor frame restore, thresholds scaled by DPI.
-      - path: battery/desktop/macos/shell_darwin.go
-        note: frameVisibleOnScreens and minVisibleFrameW/H.
 invariants:
   - id: frame-needs-real-overlap
     rule: placement.Restore keeps a remembered frame only when it overlaps a screen by at least 100 by 50, and otherwise centres a default frame no larger than the first usable screen.
@@ -27,3 +17,19 @@ invariants:
     rule: refuseNavigation asks AllowNavigation for every navigation action except about:srcdoc, every new-window action, and a response only for the main resource.
     enforced_by:
       - test: battery/desktop/linux.TestRefuseNavigationChecksEveryAction
+  - id: one-frame-overlap-rule
+    rule: The linux, Windows and macOS shells decide whether a remembered frame still meets a screen through placement.Meets, at least MinVisibleWidth by MinVisibleHeight points on one screen scaled to that platform's units, and differ only in converting the frame and screens into those units.
+    enforced_by:
+      - test: battery/desktop/internal/placement.TestMeetsNeedsAHundredByFifty
+      - test: battery/desktop/internal/placement.TestRestoreDropsInvisibleFrames
+      - test: battery/desktop/internal/win32.TestRestoreMonitorFramePhysicalOverlapThreshold
+decisions:
+  - id: frame-overlap-in-placement
+    date: 2026-11-30
+    status: accepted
+    decision: placement.Meets holds the overlap test and its 100 by 50 point thresholds; Restore, win32's RestoreMonitorFrame (scale per monitor DPI) and macOS's frameVisibleOnScreens (scale 1, AppKit points) call it, and macOS's minVisibleFrameW/H and the two hand-written overlap computations are gone. Centring the default frame stays per platform, since macOS hands it to AppKit's center.
+    rejected:
+      - option: Keep three overlap computations pinned by tests.
+        why: Only the units differ, which the caller converts, so the overlap and the thresholds are one rule.
+    revisit_if: A platform needs a threshold that is not the point thresholds scaled.
+    upholds: [one-frame-overlap-rule]

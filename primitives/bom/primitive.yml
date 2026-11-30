@@ -6,7 +6,10 @@ on_change:
   - A reader of a hand-written text file (.env, YAML, CSS, a migration, frontmatter) strips the mark through Trim or TrimBytes and gets a case in TestReadersIgnoreBOM.
 twins:
   - job: Drop one leading U+FEFF from a hand-written text file before parsing it.
-    why: core/dotenv, core/markdown and core/yaml can be copied out of the module by gofastr unmount, where an internal import would not build, so each spells the trim inline; TestReadersIgnoreBOM feeds every reader the same input with and without the mark.
+    why: gofastr unmount can copy core/dotenv, core/markdown and core/yaml out of the module, where an import of internal/bom would not build, so each spells the trim inline; TestReadersIgnoreBOM feeds every reader, internal/bom's through migrate.RoutinesFS, the same input with and without the mark.
+    status: apart
+    parity:
+      - internal/bom.TestReadersIgnoreBOM
     sites:
       - path: internal/bom/bom.go
         note: Trim and TrimBytes.

@@ -324,10 +324,7 @@ func (t *Tools) SetAppConfig(_ context.Context, args SetAppConfigArgs) Result {
 		return invalid("app config requires a non-empty name").
 			withHint(`wrap the app fields under config, for example {"config":{"name":"my-app","module":"example.com/my-app","api_prefix":"api"}}`)
 	}
-	args.Config.APIPrefix = strings.Trim(args.Config.APIPrefix, "/")
-	if args.Config.APIPrefix == "" {
-		args.Config.APIPrefix = "api"
-	}
+	world.NormalizeAPIPrefix(&args.Config)
 	var prev world.AppConfig
 	t.live.ReadSession(func(sess *journal.Session) { prev = sess.World.App })
 	return t.applyEdit(journal.OpSetAppConfig, journal.SetAppConfigPayload{Config: args.Config, Prev: &prev})

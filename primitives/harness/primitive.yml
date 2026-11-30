@@ -46,10 +46,11 @@ invariants:
     enforced_by:
       - test: framework/experimental/harness.TestAppendEventPanicBecomesError
   - id: credstore-key-needs-a-secret
-    rule: New fails unless Config carries a 32-byte MachineKey or a CredstorePass, and a salt file New creates or replaces for a passphrase key is written owner-only (0600), tightening the mode of a short file it overwrites.
+    rule: New keys the store through credstore.DirKey, which fails unless Config carries a 32-byte MachineKey or a CredstorePass, and writes a salt file it creates or replaces for a passphrase key owner-only (0600), tightening the mode of a short file it overwrites.
     enforced_by:
-      - test: framework/experimental/harness.TestCredstoreKeyRequiresPassOrMachineKey
-      - test: framework/experimental/harness.TestSaltFileIsOwnerOnly
+      - test: framework/experimental/harness/provider/credstore.TestDirKeyPrefersTheMachineKeyAndRefusesNone
+      - test: framework/experimental/harness/provider/credstore.TestDirKeySaltIsOwnerOnly
+      - test: cmd/gofastr/internal/harnesscmd.TestCredsAddIsReadByTheHarness
 decisions:
   - id: drain-then-cancel
     date: 2026-11-18

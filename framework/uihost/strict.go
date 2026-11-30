@@ -20,6 +20,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/router"
 	"github.com/DonaldMurillo/gofastr/framework/axecov"
 	"github.com/DonaldMurillo/gofastr/framework/dev"
+	"github.com/DonaldMurillo/gofastr/internal/chromehref"
 )
 
 // StrictLevel is the posture of one strict check. The zero value is
@@ -262,7 +263,7 @@ func (ds *UIHost) strictChromeLinkFindings(cfg StrictConfig) []strictFinding {
 	for _, l := range ds.strictLayouts() {
 		html := string(l.WrapCtx(context.Background(), ""))
 		for _, href := range extractChromeHrefs(html) {
-			path, internal := internalRoutePath(href)
+			_, path, internal := chromehref.Classify(href)
 			if !internal || cfg.exempt(path) {
 				continue
 			}
@@ -323,31 +324,6 @@ func extractChromeHrefs(html string) []string {
 		}
 	}
 	return out
-}
-
-func internalRoutePath(href string) (string, bool) {
-	h := href
-	if i := strings.IndexByte(h, '#'); i >= 0 {
-		h = h[:i]
-	}
-	if i := strings.IndexByte(h, '?'); i >= 0 {
-		h = h[:i]
-	}
-	if h == "" || !strings.HasPrefix(h, "/") {
-		return "", false
-	}
-	if d, err := url.PathUnescape(h); err == nil {
-		h = d
-	}
-	if strings.HasPrefix(h, "//") || strings.Contains(h, `\`) {
-		return "", false
-	}
-	for seg := range strings.SplitSeq(h, "/") {
-		if strings.HasPrefix(seg, ":") || strings.Contains(seg, "{") || strings.Contains(seg, "<") {
-			return "", false
-		}
-	}
-	return h, true
 }
 
 func (ds *UIHost) chromeLinkResolves(path string, probe *getProbe) bool {

@@ -16,6 +16,9 @@ func TestPathRulesMatchMountpath(t *testing.T) {
 		"/p%20th", "/a#b", "/a?b", "/a\\b", "/a//b", "/a/b/..", "/__gofastr",
 		"/__gofastr/sse", "/__gofastr/runtime.js/x", "/__gofastr/t", "/firstparty", "/a/b",
 	}
+	for seg := range reservedGoFastrSegments {
+		paths = append(paths, "/__gofastr/"+seg, "/__gofastr/"+seg+"/x")
+	}
 	for _, p := range paths {
 		want := ""
 		if err := mountpath.Validate("Config.Path", p); err != nil {

@@ -9,7 +9,7 @@ import (
 )
 
 // The pooled scanner List uses on its hook-free path and the buffered one
-// every other read uses give the same rows for the same result set.
+// every other read uses give the same wire-keyed rows, bools typed.
 func TestPooledAndBufferedScannersAgree(t *testing.T) {
 	db, err := sql.Open("sqlite3", ":memory:")
 	if err != nil {
@@ -23,7 +23,7 @@ func TestPooledAndBufferedScannersAgree(t *testing.T) {
 		t.Fatal(err)
 	}
 	cols := []string{"id", "name", "done", "blob"}
-	keys := []string{"id", "name", "done", "blob"}
+	keys := []string{"id", "label", "isDone", "raw"}
 	fields := []schema.Field{{Name: "name", Type: schema.String}, {Name: "done", Type: schema.Bool}}
 	scan := func(pooled bool) []map[string]any {
 		rows, err := db.Query(`SELECT id, name, done, blob FROM t ORDER BY id`)
@@ -45,7 +45,11 @@ func TestPooledAndBufferedScannersAgree(t *testing.T) {
 		}
 		return got
 	}
-	if buffered, pooled := scan(false), scan(true); !reflect.DeepEqual(buffered, pooled) {
+	buffered, pooled := scan(false), scan(true)
+	if !reflect.DeepEqual(buffered, pooled) {
 		t.Fatalf("buffered %v, pooled %v", buffered, pooled)
+	}
+	if want := (map[string]any{"id": int64(1), "label": "a", "isDone": true, "raw": "hi"}); !reflect.DeepEqual(buffered[0], want) {
+		t.Fatalf("row %v, want %v", buffered[0], want)
 	}
 }

@@ -17,7 +17,10 @@ docs:
   - framework/docs/content/hooks-and-transactions.md
 twins:
   - job: Map a driver-reported UNIQUE or NOT NULL refusal to the entity's declared wire field.
-    why: SQLite reports table and columns, while Postgres names the unique constraint or describes the not-null column and relation in a different format, and TestConstraintFieldCasingParity enforces the same HTTP response.
+    why: Each driver words its refusal its own way, SQLite as table.column lists, Postgres by constraint name or by column and relation, so each needs its own parse of the message text; the shared part, matching a column to its declared field and wire key, is already one path, and TestConstraintFieldCasingParity runs one entity through both drivers.
+    status: apart
+    parity:
+      - framework/crud.TestConstraintFieldCasingParity
     sites:
       - path: framework/crud/conflict_fields.go
         note: SQLite diagnostic branches in conflictColumns and notNullColumn.

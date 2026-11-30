@@ -234,7 +234,13 @@ decisions:
     upholds: [ceremonies-verified]
 twins:
   - job: Store passkeys with an atomic per-user cap and a compare-and-swap use record.
-    why: MemoryPasskeyStore locks a map and SQLPasskeyStore counts and inserts in a transaction; TestMemoryPasskeyStoreContract and TestSQLitePasskeyStoreContract run one contract over both.
+    why: MemoryPasskeyStore locks a map and SQLPasskeyStore counts and inserts in a transaction and compares sign counts in SQL, so the two cannot share code; the contract and cap tests run the same steps over both.
+    status: apart
+    parity:
+      - battery/auth.TestMemoryPasskeyStoreContract
+      - battery/auth.TestSQLitePasskeyStoreContract
+      - battery/auth.TestMemoryPasskeyCapUnderRace
+      - battery/auth.TestSQLitePasskeyCapUnderRace
     sites:
       - path: battery/auth/passkey.go
         note: MemoryPasskeyStore.

@@ -4,7 +4,10 @@ code:
   - internal/mountpath/
 twins:
   - job: Refuse a battery mount path or route prefix that is not a literal, absolute path clear of the reserved /__gofastr routes.
-    why: battery/relay stays unmountable, and unmount refuses a package that imports a gofastr internal/ package; relay keeps validatePath and validateSegments, pinned to mountpath by a parity test.
+    why: battery/relay must stay unmountable, and gofastr unmount refuses a package that imports a gofastr internal/ package, so relay keeps its own validatePath and validateSegments instead of calling internal/mountpath.
+    status: apart
+    parity:
+      - battery/relay.TestPathRulesMatchMountpath
     sites:
       - path: internal/mountpath/mountpath.go
         note: Validate and ValidateSegments, used by rtc.

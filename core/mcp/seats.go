@@ -9,7 +9,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/stream"
 )
 
-const defaultSSESeatCap = 16
+var defaultSSESeatCap = stream.SeatCap(0)
 
 // SeatOverflowPolicy is what a caller at the SSE seat cap gets on its next stream; it is core/stream's type.
 type SeatOverflowPolicy = stream.SeatOverflowPolicy
@@ -58,10 +58,7 @@ func sseSeatKey(ctx context.Context, r *http.Request) string {
 }
 
 func (s *Server) seatCapLocked() int {
-	if s.sseSeatCap == 0 {
-		return defaultSSESeatCap
-	}
-	return s.sseSeatCap
+	return stream.SeatCap(s.sseSeatCap)
 }
 
 func (s *Server) spliceSeatLocked(sub *sseSubscriber) {

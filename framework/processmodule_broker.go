@@ -21,10 +21,10 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/textsafe"
 	"github.com/DonaldMurillo/gofastr/framework/access"
 	"github.com/DonaldMurillo/gofastr/framework/crud"
-	fembed "github.com/DonaldMurillo/gofastr/framework/embed"
 	"github.com/DonaldMurillo/gofastr/framework/entity"
 	"github.com/DonaldMurillo/gofastr/framework/event"
 	"github.com/DonaldMurillo/gofastr/framework/filter"
+	"github.com/DonaldMurillo/gofastr/internal/credheader"
 	"github.com/DonaldMurillo/gofastr/internal/jsonexact"
 )
 
@@ -440,11 +440,9 @@ func (b *Broker) entityPath(ent *entity.Entity) string {
 
 func moduleRole(name string) string { return "module/" + name }
 
-var delegationCredentialHeaders = []string{"Authorization", "X-API-Key", fembed.GrantHeader, "Cookie"}
-
 func credentialSnapshot(r *http.Request) http.Header {
 	h := http.Header{}
-	for _, name := range delegationCredentialHeaders {
+	for _, name := range credheader.Names() {
 		for _, v := range r.Header.Values(name) {
 			if v == "" {
 				continue
