@@ -25,6 +25,10 @@ few lines, and link the PR or the docs page for the rest.
 ## [Unreleased]
 
 ### Added
+- **`textsafe.StripANSI`** removes whole escape sequences (CSI, OSC, DCS,
+  SOS, PM, APC, 7-bit and 8-bit) with their parameters. The harness TUI's
+  modals and the dev hold page use it. See
+  [Core packages](framework/docs/content/core-packages.md).
 - `migrate.DialectLabel` renders a dialect the way the `app_routines` MCP
   tool shows it, `all` for a routine with no dialect.
 
@@ -233,6 +237,11 @@ few lines, and link the PR or the docs page for the rest.
   v5 leaves dotfiles out.
 
 ### Fixed
+- The harness TUI keeps a tool call's `●` marker out of markdown styling,
+  as it already did for the other entry markers.
+- The `gofastr dev` hold page drops OSC and 8-bit escape sequences from the
+  build output it shows, not only CSI colour codes, so its text/plain body
+  cannot set a terminal's title or hyperlinks.
 - The harness session store's `RotateKEK` and `ImportDEK` refuse a key
   that is not 32 bytes. They used to wrap the DEK under a 16- or 24-byte
   key, which `LoadOrCreateDEK` can never unwrap, locking the log.
