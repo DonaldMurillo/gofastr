@@ -10,10 +10,11 @@ invariants:
     enforced_by:
       - test: battery/webhook.TestBridgeQueuesOncePerEvent
   - id: owner-read-before-redaction
-    rule: The bridge reads the event's owner before the redactor runs and publishes with PublishFor under it.
+    rule: The bridge reads the event's owner and tenant before the redactor runs and publishes with PublishScoped under them.
     enforced_by:
       - test: battery/webhook.TestBridgeOwnerSurvivesRedactor
       - test: battery/webhook.TestBridgeRecordsEventOwner
+      - test: battery/webhook.TestBridgeRecordsEventTenant
 decisions:
   - id: bridge-errors-are-silent-by-default
     date: 2026-11-20

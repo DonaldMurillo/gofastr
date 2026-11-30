@@ -37,6 +37,13 @@ cancel := webhook.Bridge(app.Events(), mgr, "order.shipped", "user.deleted")
 defer cancel()
 ```
 
+**Users register their own webhooks (SaaS):** turn on scoping with
+`webhook.WithSQLScoping()` on the store and `Options{Scoped: true}`, then
+use `mgr.SubscribeIn(ctx, webhook.Scope{Owner: userID, Tenant: tenantID}, sub)`
+and the other `*In` methods with the scope taken from the session, never
+from the request body. Publish with `mgr.PublishScoped(ctx, scope, event,
+payload)`. A user's subscriber hears only about records that user owns.
+
 **AI-typical anti-pattern.** If you're about to write any of these,
 stop and use `Manager` instead:
 - `http.Post(url, "application/json", body)` in a goroutine to

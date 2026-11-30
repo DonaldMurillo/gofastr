@@ -52,6 +52,10 @@ type Subscriber struct {
 	// Auth is the credential each delivery sends, sealed at rest; Subscribe
 	// replaces it with the rest of the subscriber.
 	Auth Auth
+	// Owner and Tenant are the subscriber's scope (see Scope.Admits); both
+	// empty is a global subscriber. Set only with Options.Scoped.
+	Owner  string
+	Tenant string
 }
 
 // DeliveryStatus is the lifecycle state of a single delivery attempt.
@@ -209,6 +213,11 @@ type Options struct {
 	// Logger receives warnings the worker cannot return to a caller. Default
 	// log.Printf.
 	Logger func(format string, args ...any)
+
+	// Scoped turns on owner and tenant subscribers. It needs a ScopedStore
+	// (MemoryStore, or SQLStore with WithSQLScoping); New panics without one.
+	// Off, every subscriber is global and Subscribe refuses Owner and Tenant.
+	Scoped bool
 }
 
 // Manager owns the worker goroutine and is the entry point for Publish and
@@ -242,6 +251,9 @@ func New(s Store, opts Options) *Manager {
 			panic(err.Error())
 		}
 		sig = *opts.Signature
+	}
+	if opts.Scoped {
+		checkScopedStore(s)
 	}
 	if opts.MaxAttempts <= 0 {
 		opts.MaxAttempts = 6
@@ -333,6 +345,12 @@ func (m *Manager) Subscribe(ctx context.Context, s Subscriber) (Subscriber, erro
 	if s.Secret == "" {
 		return Subscriber{}, errors.New("webhook: subscriber Secret required")
 	}
+	if err := s.Scope().validate(); err != nil {
+		return Subscriber{}, err
+	}
+	if !s.Scope().IsGlobal() && !m.opts.Scoped {
+		return Subscriber{}, errScopingOff
+	}
 	if err := s.Auth.validate(); err != nil {
 		return Subscriber{}, err
 	}
@@ -386,22 +404,29 @@ func (m *Manager) Subscribers(ctx context.Context) ([]Subscriber, error) {
 // Publish fans the event out to every active matching subscriber, owned by no
 // user.
 func (m *Manager) Publish(ctx context.Context, event string, payload []byte) (int, error) {
-	return m.PublishFor(ctx, "", event, payload)
+	return m.PublishScoped(ctx, Scope{}, event, payload)
 }
 
 // PublishFor is Publish for a payload that belongs to owner; erasing owner
 // deletes the deliveries.
 func (m *Manager) PublishFor(ctx context.Context, owner, event string, payload []byte) (int, error) {
+	return m.PublishScoped(ctx, Scope{Owner: owner}, event, payload)
+}
+
+// PublishScoped is Publish for an event about the record of scope ev: it
+// reaches the active matching subscribers whose scope admits ev, and each
+// delivery belongs to ev.Owner.
+func (m *Manager) PublishScoped(ctx context.Context, ev Scope, event string, payload []byte) (int, error) {
+	if err := ev.validate(); err != nil {
+		return 0, err
+	}
 	if err := validateEventName(event); err != nil {
 		return 0, err
 	}
-	if len(payload) > MaxPayloadBytes {
-		return 0, fmt.Errorf("webhook: payload size %d exceeds max %d bytes", len(payload), MaxPayloadBytes)
+	if err := checkPayload(payload); err != nil {
+		return 0, err
 	}
-	if len(payload) > 0 && !json.Valid(payload) {
-		return 0, errors.New("webhook: payload is not valid JSON")
-	}
-	subs, err := m.store.ListSubscribers(ctx)
+	subs, err := m.subscribersAdmitting(ctx, ev)
 	if err != nil {
 		return 0, err
 	}
@@ -424,7 +449,7 @@ func (m *Manager) PublishFor(ctx context.Context, owner, event string, payload [
 			NextAttemptAt: now,
 			CreatedAt:     now,
 			UpdatedAt:     now,
-			Owner:         owner,
+			Owner:         ev.Owner,
 		}
 		if err := m.store.AddDelivery(ctx, d); err != nil {
 			return queued, err
@@ -432,6 +457,16 @@ func (m *Manager) PublishFor(ctx context.Context, owner, event string, payload [
 		queued++
 	}
 	return queued, nil
+}
+
+func checkPayload(payload []byte) error {
+	if len(payload) > MaxPayloadBytes {
+		return fmt.Errorf("webhook: payload size %d exceeds max %d bytes", len(payload), MaxPayloadBytes)
+	}
+	if len(payload) > 0 && !json.Valid(payload) {
+		return errors.New("webhook: payload is not valid JSON")
+	}
+	return nil
 }
 
 // Start launches the worker goroutine; later calls are no-ops.

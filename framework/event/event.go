@@ -24,6 +24,9 @@ const (
 // DataKeyOwnerID is the Data key holding a CRUD event's record owner id.
 const DataKeyOwnerID = "ownerId"
 
+// DataKeyTenantID is the Data key holding a CRUD event's record tenant id.
+const DataKeyTenantID = "tenantId"
+
 // Event is something that happened, delivered to the handlers of its Type.
 type Event struct {
 	// ID is the outbox row ID on a durable delivery, empty on a live emit.

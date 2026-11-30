@@ -31,6 +31,63 @@ _, err = mgr.Publish(ctx, "order.paid", []byte(`{"order_id":"ord_123"}`))
 
 Use a SQL-backed `LeasedStore` in production so multiple replicas share a single durable queue and claim deliveries with leases (see [Horizontal scaling](scaling.md)). Delivery is **at-least-once**: a crash or lease expiry after an endpoint receives a request can cause a retry, so receivers must deduplicate by the delivery ID header.
 
+## Owner and tenant subscribers (opt-in)
+
+By default every subscriber is global: it is yours, and it receives every
+event it matches. A SaaS that lets its own users register webhooks turns
+on scoping, so a user's subscriber only hears about that user's records:
+
+```go
+store, err := webhook.NewSQLStore(db,
+	webhook.WithSQLSecretCodec(codec),
+	webhook.WithSQLScoping(), // adds subscriber owner and tenant columns
+)
+mgr := webhook.New(store, webhook.Options{Scoped: true})
+
+// A user's subscriber: hears only about records that user owns.
+sub, err := mgr.SubscribeIn(ctx, webhook.Scope{Owner: userID, Tenant: tenantID}, webhook.Subscriber{
+	URL:    "https://customer.example/hooks",
+	Secret: secret,
+	Events: []string{"order.*"},
+})
+
+// Publish about a record; only subscribers whose scope admits it get a delivery.
+_, err = mgr.PublishScoped(ctx, webhook.Scope{Owner: order.UserID, Tenant: order.TenantID}, "order.paid", payload)
+```
+
+Without `Options.Scoped`, `Subscribe` refuses an `Owner` or `Tenant` and
+the scoped methods return an error. Without `WithSQLScoping`, a new table
+gets no scope columns. `New` panics when `Scoped` is set on a store that
+cannot keep the scope (`MemoryStore` always can).
+
+Who receives what (`Scope.Admits`):
+
+| Subscriber scope | Receives |
+|---|---|
+| Global (`Scope{}`) | Every matching event, as before. |
+| Tenant (`Scope{Tenant: t}`) | Events about records in tenant `t`, whoever owns them. |
+| Owner (`Scope{Owner: u}`) | Events about records `u` owns. |
+| Owner in a tenant (`Scope{Owner: u, Tenant: t}`) | Events about records `u` owns in tenant `t`. |
+
+An event about no one (`Publish`, or a CRUD event with no owner or tenant)
+reaches only global subscribers. `Bridge` publishes each CRUD event under
+the `ownerId` and `tenantId` it carries (`event.DataKeyOwnerID`,
+`event.DataKeyTenantID`).
+
+The scoped methods (`SubscribeIn`, `SubscribersIn`, `SubscriberIn`,
+`UnsubscribeIn`, `DeliveriesIn`, `DeliveryIn`, `ReplayIn`) take the
+caller's scope and answer `webhook.ErrNotFound` for anything outside it,
+the same answer as a missing id. A subscriber never moves to another
+scope: storing a different scope under an existing id is
+`webhook.ErrScopeChange` from the store (`ErrNotFound` from `SubscribeIn`).
+Take the scope from the signed-in session, never from the request body.
+
+Once a table has the scope columns, every later `NewSQLStore` reads them,
+with or without `WithSQLScoping`, so turning the option off cannot make a
+user's subscriber global. Erasing a user (`App.EraseUserData`) deletes the
+subscribers they own; the data export of the subscriber table leaves out
+the secret and credential.
+
 ## Payload signing and verification
 
 Every outbound request carries a timestamped HMAC-SHA256 signature header (`t=<unix>,v1=<hex>`) computed over:

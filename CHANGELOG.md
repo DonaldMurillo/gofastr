@@ -26,6 +26,13 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Added
 
+- **Owner and tenant webhook subscribers (opt-in)**: `webhook.Options.Scoped`
+  with `webhook.WithSQLScoping()` lets an app's users register their own
+  webhooks that hear only about their own (or their tenant's) records.
+  `Manager.PublishScoped`, the scoped `*In` methods and `Scope.Admits`;
+  `Bridge` now reads `event.DataKeyTenantID`. Off by default: no new columns
+  and no behavior change. See
+  [Outbound webhooks](framework/docs/content/webhooks.md#owner-and-tenant-subscribers-opt-in).
 - **Project CLI plugins can declare `go_package` and `config`**
   in `gofastr.settings.yml`. `gofastr plugin trust` builds and verifies the Go
   command before caching its executable. See

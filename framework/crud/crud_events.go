@@ -30,7 +30,7 @@ const (
 	eventKeyEntity   = "entity"
 	eventKeyTable    = "table"
 	eventKeyRecord   = "record"
-	eventKeyTenantID = "tenantId"
+	eventKeyTenantID = event.DataKeyTenantID
 	eventKeyOwnerID  = event.DataKeyOwnerID
 )
 
