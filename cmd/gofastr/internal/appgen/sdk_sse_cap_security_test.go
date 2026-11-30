@@ -26,18 +26,17 @@ import (
 )
 
 func TestWatchBoundsEventData(t *testing.T) {
-	piece := strings.Repeat("A", 64<<10)
+	const lines = 16
+	piece := strings.Repeat("A", maxBodyBytes/lines-1)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")
 		var b strings.Builder
-		for i := 0; i < 16; i++ {
-			b.WriteString("data: " + piece + "\n")
+		for _, tail := range []string{"A", "AA"} {
+			for i := 0; i < lines-1; i++ {
+				b.WriteString("data: " + piece + "\n")
+			}
+			b.WriteString("data: " + piece + tail + "\n\n")
 		}
-		b.WriteString("\n")
-		for i := 0; i < 16; i++ {
-			b.WriteString("data: " + piece + "\n")
-		}
-		b.WriteString("data: A\n\n")
 		w.Write([]byte(b.String()))
 	}))
 	defer srv.Close()
@@ -130,15 +129,17 @@ function finite(text) {
 }
 const cap = 1 << 20;
 const e = (n) => "é".repeat(n);
-const dataLines = (tail) => Array.from({ length: 16 }, () => "data: " + e(32 << 10) + "\n").join("") + (tail ? "data: " + tail + "\n" : "") + "\n";
+const lines = 16;
+const piece = e(cap / (2 * lines) - 1);
+const dataLines = (tail) => ("data: " + piece + "A\n").repeat(lines - 1) + "data: " + piece + tail + "\n\n";
 const big = "A".repeat(64 << 10);
 const cases = [
   ["endless-line", () => endless(big)],
   ["endless-event", () => endless("data: " + big + "\n")],
   ["line-at-cap", () => finite("x" + e(cap / 2 - 1) + "x")],
   ["line-over-cap", () => finite("x" + e(cap / 2 - 1) + "xx")],
-  ["data-at-cap", () => finite(dataLines(""))],
-  ["data-over-cap", () => finite(dataLines("A"))],
+  ["data-at-cap", () => finite(dataLines("AA"))],
+  ["data-over-cap", () => finite(dataLines("AAA"))],
 ];
 for (const [name, body] of cases) {
   const api = new Client({ baseURL: "http://x", fetch: async () => new Response(body(), { status: 200 }) });

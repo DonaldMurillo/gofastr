@@ -245,7 +245,7 @@ func (c *Client) watchSSE(ctx context.Context, path string, fn func(event string
 		line := scanner.Text()
 		switch {
 		case line == "":
-			if len(data) > 0 {
+			if data != nil {
 				if err := fn(event, data); err != nil {
 					return err
 				}
@@ -259,10 +259,18 @@ func (c *Client) watchSSE(ctx context.Context, path string, fn func(event string
 			// An event joins its data lines until a blank line; bound the
 			// join at the body cap, or a feed that never ends an event
 			// grows the heap without limit.
-			piece := strings.TrimSpace(strings.TrimPrefix(line, "data:"))
-			if len(data)+len(piece) > maxBodyBytes {
+			piece := strings.TrimPrefix(strings.TrimPrefix(line, "data:"), " ")
+			separator := ""
+			if data != nil {
+				separator = "\n"
+			}
+			if len(data)+len(separator)+len(piece) > maxBodyBytes {
 				return fmt.Errorf("event data exceeds %d bytes", maxBodyBytes)
 			}
+			if data == nil {
+				data = []byte{}
+			}
+			data = append(data, separator...)
 			data = append(data, piece...)
 		}
 	}
