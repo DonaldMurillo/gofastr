@@ -5,6 +5,7 @@ code:
 on_change:
   - "app/ is generator output: change gofastr.yml or the generator and regenerate (cd internal/testapps/ecommerce && go run github.com/DonaldMurillo/gofastr/cmd/gofastr generate app gofastr.yml --force); only app/entities/order_totals_hooks.go is edited by hand."
   - Every order-integrity test in app/ skips under -short because it boots the storefront, and the lock tests in app/entities skip without TEST_POSTGRES_DSN, so a change to order_totals_hooks.go is tested with go test ./internal/testapps/ecommerce/app/... run without -short and with TEST_POSTGRES_DSN set.
+  - "idFromKey's false for a present non-string id is not a refusal by itself: orderIDFromRow then reads order_id, so an item row whose orderId is not a string still uses a string order_id, and only a row with neither is refused (carries no order id). Do not describe a non-string id as refused."
 invariants:
   - id: totals-derived-server-side
     rule: Every order write and every order_items write recomputes the order's subtotal (the sum of unit_price times quantity) and total (subtotal plus tax plus shipping_cost) inside the CRUD transaction, the old parent too when an item moves or is deleted, so a recompute failure fails the write and no client value is trusted.
