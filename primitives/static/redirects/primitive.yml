@@ -18,6 +18,10 @@ invariants:
     enforced_by:
       - test: framework/static.TestExportWritesEscapedRedirectAtRequestPath
       - test: framework/static.TestBuildRefusesNonPortableRouteBeforeWriting
+  - id: refused-target-is-not-exported
+    rule: An exact redirect exports the target ResolveRedirect returns, so a chain stops before a hop whose target handler.IsSafeRelativePath refuses, and a redirect whose own target it refuses writes no page and no rule.
+    enforced_by:
+      - test: framework/static.TestExportSkipsRedirectToDecodedUnsafeTarget
   - id: unsafe-target-is-inert
     rule: A redirect target the anchor allow-list refuses is written as "#".
     enforced_by:
