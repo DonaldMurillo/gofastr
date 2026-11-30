@@ -49,6 +49,7 @@ func TestBuildRefusesNonPortableRouteBeforeWriting(t *testing.T) {
 		{name: "question mark", route: "/posts/:slug", slug: "a?b"},
 		{name: "expanded path", route: "/posts/:slug", slug: "chapter/a:b"},
 		{name: "redirect", route: "/old/AUX", redirect: true},
+		{name: "escaped redirect", route: "/old/A%55X", redirect: true},
 		{name: "locale prefix", route: "/", locale: "aux"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
