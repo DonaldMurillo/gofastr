@@ -58,14 +58,8 @@ func CanResource(ctx context.Context, capability Permission, resource Ref) bool 
 	if !ScopeAllows(ctx, capability) {
 		return observe(ctx, capability, false, "can-resource")
 	}
-	if d, ok := ctx.Value(deciderKey{}).(Decider); ok && d != nil {
-		switch d(ctx, GetRoles(ctx), capability, resource) {
-		case DecisionAllow:
-			return observe(ctx, capability, true, "can-resource")
-		case DecisionDeny:
-			return observe(ctx, capability, false, "can-resource")
-		case DecisionAbstain:
-		}
+	if allowed, decided := askDecider(ctx, capability, resource); decided {
+		return observe(ctx, capability, allowed, "can-resource")
 	}
 	return Can(ctx, capability)
 }
@@ -79,27 +73,32 @@ func CanResourceExact(ctx context.Context, capability Permission, resource Ref) 
 	if !ScopeAllows(ctx, capability) {
 		return observe(ctx, capability, false, "can-resource-exact")
 	}
-	if d, ok := ctx.Value(deciderKey{}).(Decider); ok && d != nil {
-		switch d(ctx, GetRoles(ctx), capability, resource) {
-		case DecisionAllow:
-			return observe(ctx, capability, true, "can-resource-exact")
-		case DecisionDeny:
-			return observe(ctx, capability, false, "can-resource-exact")
-		case DecisionAbstain:
-		}
+	if allowed, decided := askDecider(ctx, capability, resource); decided {
+		return observe(ctx, capability, allowed, "can-resource-exact")
 	}
 	return observe(ctx, capability, slices.Contains(GetPermissions(ctx), capability), "can-resource-exact")
 }
 
+// askDecider reports the Decider's verdict on capability, and false for decided when there is none or it abstains.
+func askDecider(ctx context.Context, capability Permission, resource Ref) (allowed, decided bool) {
+	d := GetDecider(ctx)
+	if d == nil {
+		return false, false
+	}
+	switch d(ctx, GetRoles(ctx), capability, resource) {
+	case DecisionAllow:
+		return true, true
+	case DecisionDeny:
+		return false, true
+	default:
+		return false, false
+	}
+}
+
 // requireResource is CanResource's decision without recording an evaluation.
 func requireResource(ctx context.Context, capability Permission, resource Ref) bool {
-	if d := GetDecider(ctx); d != nil {
-		switch d(ctx, GetRoles(ctx), capability, resource) {
-		case DecisionAllow:
-			return true
-		case DecisionDeny:
-			return false
-		}
+	if allowed, decided := askDecider(ctx, capability, resource); decided {
+		return allowed
 	}
 	policy, _ := ctx.Value(policyKey{}).(*RolePolicy)
 	return policy != nil && policy.Can(ctx, capability)

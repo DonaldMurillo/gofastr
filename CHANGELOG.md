@@ -196,6 +196,9 @@ few lines, and link the PR or the docs page for the rest.
   v5 leaves dotfiles out.
 
 ### Fixed
+- The WebSocket upgrade's default origin check (`stream.WSConfig` with no
+  `CheckOrigin`) is `netguard.OriginAllowed`, so a hostless `Origin` such
+  as `null` is refused even on a request with no `Host`.
 - `auth.MemoryTwoFAStore.CompareAndSwapTwoFA` stores a copy of the new
   state, so a caller that changes its backup-code slice afterwards no
   longer changes the stored state.
