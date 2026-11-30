@@ -465,8 +465,12 @@ Windows and macOS rules of `fileperm`, `atomicfile`, `filelock` and
 `procalive`, whose tests run only there, and `ecommerce`'s order-totals
 lock, which needs Postgres.
 
-The repository as a whole is at 6.0%, its tests at 11.8%. Step 2 is done
-once the replay eval after this stack holds its numbers.
+The repository as a whole is at 6.0%, its tests at 11.8%. The replay
+eval after this stack held every number against the 2026-11-29 base: all
+20 graded cells fixed the reported path and every sibling path, two cells
+rose within noise, and the run cost $24.65
+(`evals/primitives/results/2026-11-30-replay-internal-sweep.md`). Step 2 is
+done.
 
 ### 3. Bring the known twins in, and merge them
 
