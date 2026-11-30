@@ -1264,6 +1264,9 @@ func cliInvisibleRunes() string {
 	return strings.Join(cases, ", ")
 }
 
+//go:embed generate_cli_json.go.txt
+var cliJSONControlsSource string
+
 func renderCLIOutput(spec cliSpec) string {
 	return `package main
 
@@ -1456,7 +1459,7 @@ func printJSON(v any) int {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
 	}
-	fmt.Println(string(data))
+	fmt.Println(string(escapeJSONControls(data)))
 	return 0
 }
 
@@ -1468,10 +1471,11 @@ func printRawJSON(raw []byte) int {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
 	}
-	fmt.Println(buf.String())
+	fmt.Println(string(escapeJSONControls(buf.Bytes())))
 	return 0
 }
 
+` + cliJSONControlsSource + `
 // printListTable renders rows as an aligned table. keys are the JSON wire
 // keys in column order; headers the matching titles.
 func printListTable(headers, keys []string, rows []map[string]any) {
@@ -1533,7 +1537,8 @@ func apiFail(err error) int {
 // invalid byte read as U+FFFD. Record text, table headers and server
 // error bodies pass through it before a human-format line: a stored
 // title "\x1b[2J..." cleared the screen of whoever ran list -o table.
-// JSON output needs no scrub: its encoder escapes control bytes.
+// JSON output doesn't use this lossy scrub: it escapes DEL and C1
+// that the JSON encoder leaves literal, preserving the data values.
 func scrubTerminal(s string) string {
 	return strings.Map(func(r rune) rune {
 		if (r < 0x20 && r != '\t') || r == 0x7f || (r >= 0x80 && r <= 0x9f) {
