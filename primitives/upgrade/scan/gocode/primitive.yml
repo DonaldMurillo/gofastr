@@ -8,23 +8,28 @@ code:
   - internal/upgrade/scan/imports_fields_test.go
 invariants:
   - id: uses-resolve-to-the-declaring-object
-    rule: A uses symbol matches every identifier the type checker resolves to it - calls, method values, selectors through a promoted field, composite-literal keys - keyed by the type that declares a method or field, and a re-export alias also matches the type it names.
+    rule: A uses symbol matches every identifier the type checker resolves to it - calls, method values, selectors through a promoted field, composite-literal keys, the fields of a generic type's instantiations - keyed by the type that declares a method or field, and a re-export alias also matches the type it names.
     enforced_by:
       - test: internal/upgrade/scan.TestUsesCall
       - test: internal/upgrade/scan.TestUsesMethodValue
       - test: internal/upgrade/scan.TestUsesPromotedField
       - test: internal/upgrade/scan.TestUsesCompositeKey
+      - test: internal/upgrade/scan.TestUsesGenericInstantiation
+      - test: internal/upgrade/scan.TestUsesGenericFieldOrigin
       - test: internal/upgrade/scan.TestUsesAliasTypeLiteral
       - test: internal/upgrade/scan.TestUsesAliasTypeAssertion
       - test: internal/upgrade/scan.TestUsesAliasReceiverSelection
   - id: implementations-are-uses
-    rule: A uses symbol naming an interface method also matches every method an app type declares that makes it implement the interface, in any package and whether or not that package imports the interface's, judged against the interface as the method's own load type-checked it.
+    rule: A uses symbol naming an interface method also matches every method an app type declares that makes it implement the interface, in any package and whether or not that package imports the interface's, judged against the interface as the method's own load type-checked it, and never against a test variant's copy of the interface's package.
     enforced_by:
+      - test: internal/upgrade/scan.TestUsesInterfaceImplJudgedByPlainPackage
       - test: internal/upgrade/scan.TestUsesInterfaceImplMethods
       - test: internal/upgrade/scan.TestUsesInterfaceImplOtherTypeSilent
       - test: internal/upgrade/scan.TestUsesInterfaceImplNoImport
       - test: internal/upgrade/scan.TestUsesInterfaceImplAcrossLoads
       - test: internal/upgrade/scan.TestUsesInterfaceImplInConfigurationLoad
+    applies:
+      - internal/upgrade/scan/run.go
   - id: shapes-read-the-printed-type
     rule: A shapes entry hits a use, or an implementing method, whose type printed with packages by name and every alias resolved matches its regex; an implementation that misses only that method because of its old shape is still read.
     enforced_by:

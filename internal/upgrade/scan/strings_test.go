@@ -285,12 +285,16 @@ import "testing"
 
 func TestPage(t *testing.T) {
 	t.Fatal("no ui-button on the page")
+	t.Fatalf("no ui-button on %s", "data-cui-signal")
+	t.Error("no ui-button")
 	t.Errorf("want %s", "data-cui-signal" + " set")
 	t.Run("ui-button renders", func(t *testing.T) {})
 	var tb testing.TB = t
 	tb.Log("ui-button")
+	tb.Logf("ui-button %s", "data-cui-signal")
 	if "ui-button" == "" {
-		t.Skip()
+		t.Skip("ui-button")
+		t.Skipf("ui-button %s", "data-cui-signal")
 	}
 }
 `
@@ -379,6 +383,49 @@ func TestAttrsInsideMarkup(t *testing.T) {
 	n := attrsNote("data-cui-signal")
 	res := mustRun(t, newWorkspace(t, defaultKit, map[string]string{"main.go": src}), n)
 	wantHits(t, res, n, hitAt(src, "`<input", "main.go", "attr data-cui-signal"))
+}
+
+// go/types records no constant for a struct tag or an import path, and
+// that alone keeps the strings matcher off them.
+func TestStringsSkipTagsAndImportPaths(t *testing.T) {
+	src := "package main\n" +
+		"\n" +
+		"import _ \"data-cui-signal/btn-old\"\n" +
+		"\n" +
+		"type S struct {\n" +
+		"\tA string `json:\"data-cui-signal\" class:\"btn-old\"`\n" +
+		"\tB string `btn-old`\n" +
+		"}\n" +
+		"\n" +
+		"func main() { _ = S{} }\n"
+	attrs := attrsNote("data-cui-signal")
+	classes := classesNote("btn-old")
+	res := mustRun(t, newWorkspace(t, nil, map[string]string{
+		"go.mod":         "module data-cui-signal\n\ngo 1.27.0\n",
+		"main.go":        src,
+		"btn-old/pkg.go": "package pkg\n",
+	}), attrs, classes)
+	if !res.TypeChecked {
+		t.Fatalf("app did not type-check: %v", hitStrs(res.Unexplained))
+	}
+	wantHits(t, res, attrs)
+	wantHits(t, res, classes)
+}
+
+func TestAttrsRightBoundaries(t *testing.T) {
+	src := "package main\n" +
+		"\n" +
+		"func main() {\n" +
+		"\t_ = `<x data-cui-signal/>`\n" +
+		"\t_ = `<x data-cui-signal>`\n" +
+		"\t_ = `<x a/data-cui-signal >`\n" +
+		"}\n"
+	// "/" and ">" end the name; neither starts one.
+	n := attrsNote("data-cui-signal")
+	res := mustRun(t, newWorkspace(t, defaultKit, map[string]string{"main.go": src}), n)
+	wantHits(t, res, n,
+		hitAt(src, "`<x data-cui-signal/", "main.go", "attr data-cui-signal"),
+		hitAt(src, "`<x data-cui-signal>", "main.go", "attr data-cui-signal"))
 }
 
 func TestAttrsProseMentionIsHit(t *testing.T) {

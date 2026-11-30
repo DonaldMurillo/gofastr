@@ -19,12 +19,24 @@ invariants:
     rule: A Cache-Control set credits a write when it precedes the write unconditionally in the function, in the write's own branch, in every arm of an if chain with no-store or private in one, inside a same-package helper called at top level, or in a package-local wrapper the handler is wired through, which also credits the helpers the handler calls unless an uncredited path reaches them; a set after the write does not.
     enforced_by:
       - test: internal/analyzers/nostore.TestNoStore
+  - id: credit-sits-on-the-edge
+    rule: The report walk stops on a call or wiring edge that a Cache-Control set precedes and on a header pass-through function, and it follows a plain call that hands over the ResponseWriter into a function another caller credits, reporting that function's writes and its helpers' (openCallsGated calling reachedList).
+    enforced_by:
+      - test: internal/analyzers/nostore.TestNoStore
   - id: bodies-that-carry-nothing
     rule: An Encode of a composite literal built only from constants and request-derived scalars, a function that copies upstream headers onto the writer, and a WriteHeader with no body write anywhere are quiet.
     enforced_by:
       - test: internal/analyzers/nostore.TestNoStore
   - id: error-writes
     rule: In a function whose every constant WriteHeader status is non-2xx, a body write that such a status precedes is quiet, while one no status precedes is the implicit 200 and is judged, and _test.go files are skipped.
+    enforced_by:
+      - test: internal/analyzers/nostore.TestNoStore
+  - id: no-content-is-not-2xx
+    rule: A WriteHeader of 204 or 205 counts as a non-2xx status, so neither it nor a body write it precedes is a sink (noContentBodyQuiet).
+    enforced_by:
+      - test: internal/analyzers/nostore.TestNoStore
+  - id: a-status-parameter
+    rule: A WriteHeader whose status is a parameter, and a body write it precedes, are quiet when every resolvable caller passes a non-2xx constant (conflictQuiet) or when the walk reached the function through calls that carry a non-2xx constant into that parameter, a parameter reassigned only to non-2xx constants on the way (openStatusErr); a reassignment to 2xx keeps the writes judged (openFlip).
     enforced_by:
       - test: internal/analyzers/nostore.TestNoStore
 decisions:
@@ -44,3 +56,13 @@ decisions:
       - option: Treat every Session-named read as a resolution.
         why: A live-session accessor is state (kiln's watcher and freeze printer), and the id-bearing spellings and reader names carry the real resolutions.
     upholds: [a-resolved-principal]
+  - id: credit-per-edge
+    date: 2026-11-29
+    status: accepted
+    decision: The report walk credits a call edge that a Cache-Control set precedes, not every function some credited caller reaches, and carries the non-2xx statuses known on the path.
+    rejected:
+      - option: Stop the walk at any function a credited wrapper or caller reaches.
+        why: An uncredited handler that calls that function by name then writes a per-caller body with nothing reported, the gatedList shape the review of PR 955 found.
+      - option: Follow plain calls into credited functions with no path status.
+        why: Shared JSON writers reached by error helpers with a 4xx constant then fire on bodies that never ship as 2xx (entityui writeSavedViewError through writeBulkError).
+    upholds: [credit-sits-on-the-edge, a-status-parameter]

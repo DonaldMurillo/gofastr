@@ -196,3 +196,13 @@ func namedBuildClean(ctx context.Context, l *app.LayoutTree) app.HTML {
 }
 
 var typedClean app.LayoutFunc = namedBuildClean
+
+// A parenthesised area closure is still the area; a route read in
+// RouteArea's other arguments runs in the build and is reported.
+var parenArea = app.NewLayout("paren", app.LayoutSpec{}, func(ctx context.Context, l *app.LayoutTree) app.HTML {
+	m, _ := app.MatchFromContext(ctx)                                                    // want `layout build reads route state outside a RouteArea`
+	return l.RouteArea(m.Param("id"), (func(ctx context.Context, m app.Match) app.HTML { // want `layout build reads route state outside a RouteArea`
+		_, _ = app.MatchFromContext(ctx)
+		return ""
+	}))
+})

@@ -261,6 +261,7 @@ func (w *Writer) sealPast() {
 			time.Sleep(min(2*took, 200*time.Millisecond))
 			return nil
 		}
+		repaired := false
 		for _, e := range entries {
 			kind, day, ext, ok := splitName(e.Name())
 			if !ok || !day.Before(today) || w.closed.Load() {
@@ -272,8 +273,13 @@ func (w *Writer) sealPast() {
 					w.sealed.Add(1)
 				}
 			case extData:
-				_ = repairDay(w.root, kind, day)
+				if rebuilt, _ := repairDay(w.root, kind, day); rebuilt {
+					repaired = true
+				}
 			}
+		}
+		if repaired {
+			_ = w.prune()
 		}
 	}()
 }

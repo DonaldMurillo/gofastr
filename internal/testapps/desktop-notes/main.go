@@ -176,7 +176,8 @@ func buildApp(shell desktop.Shell) (*framework.App, *desktop.Battery, error) {
 		Update: updateConfigFromEnv(),
 	})
 
-	// The screens half: framework/ui only.
+	// The screens half: framework/ui only, mounted before the battery
+	// (its Init looks for the UIHost among the mountables).
 	site, err := buildSite(app, d)
 	if err != nil {
 		return nil, nil, err

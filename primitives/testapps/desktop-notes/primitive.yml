@@ -37,7 +37,7 @@ decisions:
   - id: reference-keeps-its-docs
     date: 2026-11-29
     status: accepted
-    decision: "desktop-notes keeps its comments, because the gofastr-host skill names it the reference for a desktop app and its comments are the app author's documentation of the wiring; this makes it a documented exception to the sweep's 8% target (about 28%), like cli.chrome/copied-packages-keep-their-docs."
+    decision: "desktop-notes keeps its comments on how it is wired, because the gofastr-host skill names it the reference for a desktop app and those comments are the app author's documentation of the wiring; the sweep cut only a line of history from notifyOnSave's comment, with the nil-battery guard it explained (buildApp always passes a battery), which makes it a documented exception to the sweep's 8% target (about 28%), like cli.chrome/copied-packages-keep-their-docs."
     rejected:
       - option: Sweep its comments into the registry like a fixture's.
         why: An app author reading the reference in the module or on GitHub does not run primitives for, and would lose the only explanation of why each piece is wired as it is.

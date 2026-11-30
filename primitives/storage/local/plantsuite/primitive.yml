@@ -10,3 +10,9 @@ invariants:
     enforced_by:
       - test: battery/storage.TestLocalStorageRefusesMidResolvePlant
       - test: core/upload.TestLocalStorageRefusesMidResolvePlant
+  - id: seam-is-test-only
+    rule: The afterResolve seam in battery/storage and core/upload is nil in production; only a test sets it, the suite clears it on cleanup, and no test that touches the store runs in parallel while it is set.
+    judge: Does this change assign afterResolve outside a _test.go file, leave it set after a test, or call t.Parallel in a test of a package whose plant suite installs it?
+    applies:
+      - battery/storage/local.go
+      - core/upload/local.go
