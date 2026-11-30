@@ -1,6 +1,8 @@
 package testcmd
 
 import (
+	"bufio"
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -41,6 +43,38 @@ func TestRunTestPassingModule(t *testing.T) {
 	}
 	if strings.Contains(out, "TestOther") {
 		t.Fatalf("--run=TestAdd did not filter: %s", out)
+	}
+}
+
+func TestRunTestPreservesLongLogLine(t *testing.T) {
+	dir := t.TempDir()
+	clitest.CovT_chdir(t, dir)
+	clitest.WriteFileAll(t, filepath.Join(dir, "go.mod"), "module longlog\n\ngo 1.21\n")
+	const logSize = bufio.MaxScanTokenSize + (6 << 10)
+	clitest.WriteFileAll(t, filepath.Join(dir, "long_test.go"), fmt.Sprintf(`package longlog
+
+import (
+	"strings"
+	"testing"
+)
+
+func TestLongOutput(t *testing.T) {
+	t.Log("start\x1b " + strings.Repeat("x", %d) + " end")
+}
+`, logSize))
+
+	var code int
+	out := clitest.CovT_capOutput(t, func() {
+		code = clitest.CovT_capExit(t, func() { RunTest([]string{"."}) })
+	})
+	if code != -1 {
+		t.Fatalf("passing tests should not exit, got %d: %.500s", code, out)
+	}
+	if !strings.Contains(out, "start "+strings.Repeat("x", logSize)+" end\n") {
+		t.Errorf("did not print the full long log line (output length %d)", len(out))
+	}
+	if !strings.Contains(out, "All tests passed! (1 passed, 0 failed)") {
+		t.Error("missing tally after the long log line")
 	}
 }
 
