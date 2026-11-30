@@ -364,7 +364,7 @@ func (b *Builder) build(ctx context.Context) (Result, error) {
 	if err := b.dumpRailScripts(ctx, &res, renderedRoutes, rendered); err != nil {
 		return res, err
 	}
-	pwa, err := b.planPWAAssets()
+	pwa, err := b.planPWAAssets(redirectPlan)
 	if err != nil {
 		return res, err
 	}
