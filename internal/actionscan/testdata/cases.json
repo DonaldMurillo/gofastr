@@ -65,5 +65,6 @@
   {"js": "if (a) {} else {} /G.serverAction(x)/.test(s)", "want": false, "why": "an else block's closing brace starts a statement"},
   {"js": "`${ {a: 1} / 2 } ${ G.serverAction(\"x\") } ${ 1 /2/ 1 }`", "want": true, "why": "a brace that opens an interpolation's expression is an object literal"},
   {"js": "x => /* body */ {}\n/G.serverAction(x)/.test(s)", "want": false, "why": "a comment after an arrow does not make its body an object literal"},
-  {"js": "x => /G.serverAction(x)/.test(x)", "want": false, "why": "a / right after an arrow starts a regex"}
+  {"js": "x => /G.serverAction(x)/.test(x)", "want": false, "why": "a / right after an arrow starts a regex"},
+  {"js": "function f(n){ return {a: 1} / n; G.serverAction(\"x\") / 2 }", "want": true, "why": "a brace after return opens an object literal, so the / after it divides"}
 ]

@@ -8,6 +8,14 @@ docs:
   - framework/docs/content/sdk.md
   - framework/docs/content/endpoints.md
   - framework/docs/content/uploads.md
+twins:
+  - job: Assemble SSE data fields for generated entity watchers.
+    why: The standalone SDKs run in different languages with different streaming APIs; TestSDKWatchPreservesSSEData runs both against the same feed.
+    sites:
+      - path: cmd/gofastr/internal/appgen/generate_client.go
+        note: watchSSE reads with a Go scanner.
+      - path: cmd/gofastr/internal/appgen/generate_sdkjs.go
+        note: Client._sse reads from a Fetch response stream.
 invariants:
   - id: declaration-text-stays-inert
     rule: Declaration text written into a generated Go or JS line comment has its C0 bytes, U+2028 and U+2029 flattened to spaces, a block comment also breaks */, and a table reaches request paths only path-escaped.
@@ -40,6 +48,13 @@ invariants:
     rule: An endpoint name whose call would take a client.js Resource or Object.prototype member, a Go Client field, a state move's method or command, or a CLI verb is refused, as is one returning an entity the selection leaves out.
     enforced_by:
       - test: cmd/gofastr/internal/generatecmd.TestEndpointResolverRefusals
+  - id: watch-preserves-sse-data
+    applies:
+      - cmd/gofastr/internal/appgen/generate_sdkjs.go
+    rule: Generated Go and JavaScript entity watchers remove only the first ASCII space after data:, join data fields with LF, and dispatch empty data fields but not frames without data. The event data cap counts the joined payload in bytes, including separators.
+    enforced_by:
+      - test: cmd/gofastr/internal/appgen.TestSDKWatchPreservesSSEData
+      - test: cmd/gofastr/internal/appgen.TestSDKClientsBoundSSEEventData
   - id: uploads-only-for-writable-files
     rule: Upload calls and CLI file flags cover only the image and file fields a write carries that are neither hidden nor read_only.
     enforced_by:

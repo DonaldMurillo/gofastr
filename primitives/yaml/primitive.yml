@@ -43,6 +43,15 @@ invariants:
     enforced_by:
       - test: core/yaml.TestYAMLQuotedKeysEvadeDuplicateGuard
       - test: core/yaml.TestMappingKeysRejectDecodedControls
+  - id: app-spec-writers-share-key-rules
+    rule: Kiln freeze and Pack refuse empty keys, edge whitespace, flow brackets or braces, control and invisible characters, and invalid UTF-8; they quote printable keys that could be read as YAML syntax.
+    enforced_by:
+      - test: core/yaml.TestYAMLKeyRejectReason_EachVectorIndependently
+      - test: core/yaml.TestYAMLKeyRejectReason_AcceptsRealKeys
+      - test: core/yaml.TestFormatKeyRoundTrips
+      - test: kiln/freeze.TestAppSpecRejectsUnrepresentablePropKeys
+      - test: kiln/freeze.TestAppSpecPropKeysRoundTrip
+      - test: cmd/gofastr/internal/packcmd.TestPackNeverEmitsAnUnreadableFile
   - id: unsupported-syntax-fails
     rule: Anchors, aliases, every tag spelling including a bare !, flow mappings, a compact nested list on its parent's dash line, a nested mapping on the same line and tab indentation are errors, never read as plain strings.
     enforced_by:
