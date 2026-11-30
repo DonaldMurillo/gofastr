@@ -2,8 +2,11 @@ package protocol_test
 
 import (
 	"context"
+	"encoding/json"
+	"strings"
 	"testing"
 
+	"github.com/DonaldMurillo/gofastr/kiln/effect"
 	"github.com/DonaldMurillo/gofastr/kiln/internal/kilntest"
 	"github.com/DonaldMurillo/gofastr/kiln/journal"
 	"github.com/DonaldMurillo/gofastr/kiln/protocol"
@@ -13,6 +16,63 @@ import (
 func newTools(t *testing.T) *protocol.Tools {
 	t.Helper()
 	return kilntest.NewTools(t, "kiln-proto")
+}
+
+func TestAddRouteRejectsLiteralResponseStatus(t *testing.T) {
+	tools := newTools(t)
+	for _, status := range []json.Number{"99", "103", "1000"} {
+		path := "/status-" + string(status)
+		res := tools.AddRoute(t.Context(), protocol.AddRouteArgs{Route: &world.Route{
+			Method: "GET", Path: path, Action: world.Action{Kind: world.ActionRespondJSON, Params: map[string]any{"status": status}},
+		}})
+		if res.OK || res.Kind != "validation" || !strings.Contains(res.Error, path) ||
+			!strings.Contains(res.Error, "respond_json status: "+string(status)+" out of range (200-999)") {
+			t.Errorf("AddRoute status %s = %+v, want route and out-of-range validation error", status, res)
+		}
+	}
+	if got := tools.Live().Session().World.Routes; len(got) != 0 {
+		t.Fatalf("rejected routes reached world: %+v", got)
+	}
+}
+
+func TestAddRouteLiteralResponseStatusMatchesResolve(t *testing.T) {
+	tools := newTools(t)
+	for _, tc := range []struct {
+		name   string
+		status any
+		wantOK bool
+	}{
+		{"zero-int", 0, false},
+		{"zero-float", float64(0), false},
+		{"zero-number", json.Number("0"), false},
+		{"negative-zero-number", json.Number("-0"), false},
+		{"fraction-float", float64(200.5), false},
+		{"fraction-number", json.Number("200.5"), false},
+		{"fraction-rounded-to-integer", json.Number("200.000000000000001"), false},
+		{"bool", true, false},
+		{"object", map[string]any{}, false},
+		{"integral-float", float64(200), true},
+		{"exponent", json.Number("2e2"), true},
+		{"decimal", json.Number("200.0"), true},
+		{"null", nil, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			action := world.Action{Kind: world.ActionRespondJSON, Params: map[string]any{"status": tc.status}}
+			res := tools.AddRoute(t.Context(), protocol.AddRouteArgs{Route: &world.Route{
+				Method: "GET", Path: "/status-" + tc.name, Action: action,
+			}})
+			response, err := effect.Resolve(t.Context(), action, effect.Scope{})
+			if res.OK != tc.wantOK || (err == nil) != tc.wantOK {
+				t.Fatalf("AddRoute OK = %v (%s), Resolve error = %v, want both accept = %v", res.OK, res.Error, err, tc.wantOK)
+			}
+			if tc.wantOK && response.Status != 200 {
+				t.Fatalf("Resolve status = %d, want 200", response.Status)
+			}
+			if !tc.wantOK && res.Kind != "validation" {
+				t.Fatalf("AddRoute error kind = %q, want validation", res.Kind)
+			}
+		})
+	}
 }
 
 func TestAddEntityHappyPath(t *testing.T) {

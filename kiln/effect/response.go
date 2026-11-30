@@ -5,10 +5,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"math"
 	"net/http"
-	"strconv"
 
+	"github.com/DonaldMurillo/gofastr/kiln/internal/responsestatus"
 	"github.com/DonaldMurillo/gofastr/kiln/world"
 )
 
@@ -36,20 +35,6 @@ func Resolve(ctx context.Context, a world.Action, scope Scope) (Response, error)
 	}
 }
 
-const (
-	minResponseStatus = 200
-	maxResponseStatus = 999
-)
-
-// validStatus reports whether code is a final HTTP status that net/http's
-// WriteHeader accepts without panicking. Informational 1xx codes (100-199)
-// are excluded because Response writes a single final response: writing a
-// 1xx without a subsequent final status causes net/http to emit an implicit
-// empty 200 OK (and 101 is a protocol upgrade, not a JSON response). 0 is
-// excluded here and normalized to 200 by WriteTo, matching net/http's own
-// "no explicit status" behavior.
-func validStatus(code int) bool { return code >= minResponseStatus && code <= maxResponseStatus }
-
 // WriteTo writes r as JSON to w.
 func (r Response) WriteTo(w http.ResponseWriter) error {
 	if r.Status == 0 {
@@ -58,8 +43,8 @@ func (r Response) WriteTo(w http.ResponseWriter) error {
 	// Belt and braces: Resolve already rejects an out-of-range status, but
 	// Response is an exported type a caller can construct directly, and the
 	// failure mode here is a process-level panic or implicit empty 200.
-	if !validStatus(r.Status) {
-		return fmt.Errorf("effect: response status %d out of range (%d-%d)", r.Status, minResponseStatus, maxResponseStatus)
+	if !responsestatus.Valid(r.Status) {
+		return fmt.Errorf("effect: response status %d out of range (%d-%d)", r.Status, responsestatus.Min, responsestatus.Max)
 	}
 	var body []byte
 	if r.Body != nil && r.Status != http.StatusNoContent &&
@@ -92,9 +77,9 @@ func resolveJSON(a world.Action, s Scope) (Response, error) {
 			}
 			v = out
 		}
-		status, ok := toInt(v)
-		if !ok {
-			return Response{}, fmt.Errorf("respond_json status: expected int, got %T", v)
+		status, err := responsestatus.Literal(v)
+		if err != nil {
+			return Response{}, fmt.Errorf("respond_json status: %w", err)
 		}
 		resp.Status = status
 		// The status is an expression evaluated per request against the
@@ -102,8 +87,8 @@ func resolveJSON(a world.Action, s Scope) (Response, error) {
 		// benign IR, `len(ctx.path)` against a 3-character path yields 3,
 		// and WriteHeader(3) panics. Reject here, before the value can
 		// reach net/http.
-		if !validStatus(resp.Status) {
-			return Response{}, fmt.Errorf("respond_json status: %d out of range (%d-%d)", resp.Status, minResponseStatus, maxResponseStatus)
+		if !responsestatus.Valid(resp.Status) {
+			return Response{}, fmt.Errorf("respond_json status: %d out of range (%d-%d)", resp.Status, responsestatus.Min, responsestatus.Max)
 		}
 	}
 	if v, ok := a.Params["body"]; ok {
@@ -119,29 +104,4 @@ func resolveJSON(a world.Action, s Scope) (Response, error) {
 		}
 	}
 	return resp, nil
-}
-
-// toInt narrows a scalar to int. A bare int(f) on a float64 is undefined in
-// Go when f is NaN, ±Inf, or outside int's range, 1e30 produced
-// 9223372036854775807 here, so the float case checks round-trippability
-// instead of trusting the conversion.
-func toInt(v any) (int, bool) {
-	switch n := v.(type) {
-	case int:
-		return n, true
-	case int64:
-		return int(n), int64(int(n)) == n
-	case json.Number:
-		i, err := strconv.Atoi(string(n))
-		return i, err == nil
-	case float64:
-		if n != n || n > math.MaxInt32 || n < math.MinInt32 {
-			return 0, false // NaN, ±Inf, or out of a portable int range
-		}
-		if float64(int(n)) != n {
-			return 0, false // non-integral
-		}
-		return int(n), true
-	}
-	return 0, false
 }
