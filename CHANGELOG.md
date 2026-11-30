@@ -828,6 +828,10 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- **A sidebar item with `MatchPath: "/"` stays current on the root after
+  a client navigation.** The server marked it on `/` at first paint, but
+  the runtime's active-link sweep never matched a `/` prefix and cleared
+  the mark when a client navigation landed on `/`.
 - **Media-type matching is case-insensitive** for auth login redirects,
   MCP SSE framing, Kiln's HTML fallback, the dev hold page, OpenAPI CLI
   JSON pretty-printing, and browser RPC JSON responses.

@@ -22,7 +22,10 @@ on_change:
   - "A new top-sticky part reads var(--ui-sticky-top, 0px) and a new region that scrolls on its own resets --ui-sticky-top to 0px; add it to the sweep_layout tests' tables."
 twins:
   - job: Decide the width below which an open PaneHost side pane becomes an overlay drawer.
-    why: The sheet needs the width as a CSS media query and the behaviour module as a matchMedia string, and neither can read the other at runtime.
+    why: The browser applies the width from the sheet's @media rule, and the behaviour module is a static runtime script that needs it as a matchMedia string; a JS file cannot read a Go constant, so the width is written once in each.
+    status: apart
+    parity:
+      - framework/ui.TestPaneHostBreakpointParity
     sites:
       - path: framework/ui/panehost.go
         note: paneHostCSS, the @media rule that collapses the grid to one column.
