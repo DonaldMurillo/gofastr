@@ -188,7 +188,7 @@ type Options struct {
 	HTTPClient           *http.Client    // default: 10s timeout, no redirects, SSRF-guarded
 	PollInterval         time.Duration   // default 1s
 	MaxResponseBodyBytes int64           // response read cap; default 64 KiB, negative for none
-	AllowPrivateNetworks bool            // turns the SSRF guard off
+	AllowPrivateNetworks bool            // turns the SSRF guard off for global subscribers; owner and tenant ones keep it
 
 	// AllowPlaintextAuth lets a subscriber with Auth use an http:// URL.
 	AllowPlaintextAuth bool
@@ -227,6 +227,12 @@ type Manager struct {
 	opts       Options
 	sig        SignatureFormat
 	credClient *http.Client
+
+	// scopedClient and scopedCredClient deliver to owner and tenant
+	// subscribers: SSRF-guarded even with AllowPrivateNetworks, which is for
+	// the app's own integrations.
+	scopedClient     *http.Client
+	scopedCredClient *http.Client
 
 	startOnce sync.Once
 	stopOnce  sync.Once
@@ -286,17 +292,8 @@ func New(s Store, opts Options) *Manager {
 	if opts.ResponseBodyLimit == 0 {
 		opts.ResponseBodyLimit = defaultResponseBodyLimit
 	}
-	if opts.HTTPClient == nil {
-		opts.HTTPClient = &http.Client{
-			Timeout: 10 * time.Second,
-			CheckRedirect: func(*http.Request, []*http.Request) error {
-				return http.ErrUseLastResponse
-			},
-			Transport: tracing.Transport(netguard.GuardedTransport(opts.AllowPrivateNetworks, "webhook")),
-		}
-	} else if !opts.AllowPrivateNetworks {
-		opts.HTTPClient = ssrfGuardClient(opts.HTTPClient)
-	}
+	callerClient := opts.HTTPClient
+	opts.HTTPClient = deliveryClient(callerClient, opts.AllowPrivateNetworks)
 	if _, leased := s.(LeasedStore); leased {
 		if t := opts.HTTPClient.Timeout; t > 0 && opts.LeasePeriod <= t {
 			raised := leaseForClientTimeout(t)
@@ -305,16 +302,44 @@ func New(s Store, opts Options) *Manager {
 			opts.LeasePeriod = raised
 		}
 	}
-	noRedirect := *opts.HTTPClient
-	noRedirect.CheckRedirect = refuseRedirect
-	return &Manager{
-		credClient: &noRedirect,
+	m := &Manager{
+		credClient: noRedirectClient(opts.HTTPClient),
 		sig:        sig,
 		store:      s,
 		opts:       opts,
 		stopCh:     make(chan struct{}),
 		nowFn:      time.Now,
 	}
+	m.scopedClient, m.scopedCredClient = opts.HTTPClient, m.credClient
+	if opts.AllowPrivateNetworks {
+		m.scopedClient = deliveryClient(callerClient, false)
+		m.scopedCredClient = noRedirectClient(m.scopedClient)
+	}
+	return m
+}
+
+// deliveryClient is the caller's client, or the default one, SSRF-guarded
+// unless allowPrivate.
+func deliveryClient(c *http.Client, allowPrivate bool) *http.Client {
+	if c == nil {
+		return &http.Client{
+			Timeout: 10 * time.Second,
+			CheckRedirect: func(*http.Request, []*http.Request) error {
+				return http.ErrUseLastResponse
+			},
+			Transport: tracing.Transport(netguard.GuardedTransport(allowPrivate, "webhook")),
+		}
+	}
+	if allowPrivate {
+		return c
+	}
+	return ssrfGuardClient(c)
+}
+
+func noRedirectClient(c *http.Client) *http.Client {
+	nr := *c
+	nr.CheckRedirect = refuseRedirect
+	return &nr
 }
 
 func leaseForClientTimeout(timeout time.Duration) time.Duration {
@@ -360,7 +385,7 @@ func (m *Manager) Subscribe(ctx context.Context, s Subscriber) (Subscriber, erro
 	if m.authOnSignatureHeader(s) {
 		return Subscriber{}, errAuthOnSignatureHeader
 	}
-	if err := validateSubscriberURL(s.URL, m.opts.AllowPrivateNetworks); err != nil {
+	if err := validateSubscriberURL(s.URL, m.opts.AllowPrivateNetworks && s.Scope().IsGlobal()); err != nil {
 		return Subscriber{}, err
 	}
 	for _, p := range s.Events {
@@ -417,23 +442,23 @@ func (m *Manager) PublishFor(ctx context.Context, owner, event string, payload [
 // reaches the active matching subscribers whose scope admits ev, and each
 // delivery belongs to ev.Owner.
 func (m *Manager) PublishScoped(ctx context.Context, ev Scope, event string, payload []byte) (int, error) {
-	return m.PublishScopedViews(ctx, ev, event, payload, payload)
+	return m.PublishScopedFunc(ctx, ev, event, payload, func(Subscriber) ([]byte, bool) { return payload, true })
 }
 
-// PublishScopedViews is PublishScoped with one payload for global subscribers
-// and another for owner and tenant subscribers, which are skipped when
-// scopedPayload is nil.
-func (m *Manager) PublishScopedViews(ctx context.Context, ev Scope, event string, appPayload, scopedPayload []byte) (int, error) {
+// PublishScopedFunc is PublishScoped with appPayload for global subscribers
+// and, for each owner or tenant subscriber the event reaches, the payload
+// scoped returns for it. A nil scoped, a false answer, or a payload that is
+// too large or not JSON skips only that subscriber.
+func (m *Manager) PublishScopedFunc(ctx context.Context, ev Scope, event string, appPayload []byte,
+	scoped func(Subscriber) ([]byte, bool)) (int, error) {
 	if err := ev.validate(); err != nil {
 		return 0, err
 	}
 	if err := validateEventName(event); err != nil {
 		return 0, err
 	}
-	for _, p := range [][]byte{appPayload, scopedPayload} {
-		if err := checkPayload(p); err != nil {
-			return 0, err
-		}
+	if err := checkPayload(appPayload); err != nil {
+		return 0, err
 	}
 	subs, err := m.subscribersAdmitting(ctx, ev)
 	if err != nil {
@@ -450,10 +475,13 @@ func (m *Manager) PublishScopedViews(ctx context.Context, ev Scope, event string
 		}
 		payload := appPayload
 		if !s.Scope().IsGlobal() {
-			if scopedPayload == nil {
+			var ok bool
+			if scoped == nil {
 				continue
 			}
-			payload = scopedPayload
+			if payload, ok = scoped(s); !ok || checkPayload(payload) != nil {
+				continue
+			}
 		}
 		d := Delivery{
 			ID:            newID(),
@@ -676,7 +704,10 @@ func (m *Manager) attempt(ctx context.Context, d Delivery) {
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("User-Agent", "GoFastr-Webhook/1")
 	m.sig.setHeaders(req.Header, sub.Secret, ts, d.Event, d.ID, d.Payload)
-	client := m.opts.HTTPClient
+	client, credClient := m.opts.HTTPClient, m.credentialClient()
+	if !sub.Scope().IsGlobal() {
+		client, credClient = m.scopedClient, m.scopedCredClient
+	}
 	refusal := error(nil)
 	switch {
 	case m.plaintextAuth(*sub):
@@ -695,7 +726,7 @@ func (m *Manager) attempt(ctx context.Context, d Delivery) {
 	}
 	if sub.Auth.Kind != AuthNone {
 		sub.Auth.apply(req)
-		client = m.credentialClient()
+		client = credClient
 	}
 
 	resp, err := client.Do(req)

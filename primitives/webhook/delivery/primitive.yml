@@ -31,8 +31,9 @@ invariants:
       - test: battery/webhook.TestPublish_RejectsInvalidJSONPayload
       - test: battery/webhook.TestEraseRemovesOwnedDeliveries
   - id: every-client-is-ssrf-guarded
-    rule: Subscribe checks a subscriber URL with netguard.CheckOutboundURL, and without AllowPrivateNetworks every delivery client, a caller-supplied one included, goes through netguard.GuardRoundTripper.
+    rule: Subscribe checks a subscriber URL with netguard.CheckOutboundURL, and without AllowPrivateNetworks every delivery client, a caller-supplied one included, goes through netguard.GuardRoundTripper. An owner or tenant subscriber keeps the guard at Subscribe and at dial time even with AllowPrivateNetworks, which is for the app's own integrations.
     enforced_by:
+      - test: battery/webhook.TestScopedSubscribersKeepSSRFGuard
       - test: battery/webhook.TestSubscribe_RejectsSSRFURL
       - test: battery/webhook.TestSSRFRefusesInternalSuffixHosts
       - test: battery/webhook.TestSSRF_URLWithUserinfoRejected
