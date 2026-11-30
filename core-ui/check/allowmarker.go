@@ -50,7 +50,7 @@ func jsComments(f jsSource) []markerComment {
 			line:  f.lineOf(i),
 			end:   f.lineOf(end),
 			next:  nextTextLine(f.Src, end, f.lineOf(end)),
-			alone: aloneOnLine(f.Src, i, end),
+			alone: names.MarkerAlone(f.Src, i, end),
 		})
 		i = end
 	}
@@ -67,42 +67,17 @@ func goComments(fset *token.FileSet, file *ast.File, src []byte) []markerComment
 				line:  pos.Line,
 				end:   end.Line,
 				next:  nextTextLine(string(src), end.Offset, end.Line),
-				alone: aloneOnLine(string(src), pos.Offset, end.Offset),
+				alone: names.MarkerAlone(string(src), pos.Offset, end.Offset),
 			})
 		}
 	}
 	return out
 }
 
-func aloneOnLine(src string, start, end int) bool {
-	if start > len(src) || end > len(src) {
-		return false
-	}
-	ls := strings.LastIndexByte(src[:start], '\n') + 1
-	if strings.TrimSpace(src[ls:start]) != "" {
-		return false
-	}
-	le := len(src)
-	if j := strings.IndexByte(src[end:], '\n'); j >= 0 {
-		le = end + j
-	}
-	return strings.TrimSpace(src[end:le]) == ""
-}
-
 func nextTextLine(src string, end, line int) int {
-	if end > len(src) {
+	off, ok := names.NextTextLine(src, end)
+	if !ok {
 		return 0
 	}
-	rest := src[end:]
-	i := strings.IndexByte(rest, '\n')
-	if i < 0 {
-		return 0
-	}
-	for next := range strings.SplitSeq(rest[i+1:], "\n") {
-		line++
-		if strings.TrimSpace(next) != "" {
-			return line
-		}
-	}
-	return 0
+	return line + strings.Count(src[end:off], "\n")
 }

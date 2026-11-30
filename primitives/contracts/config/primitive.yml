@@ -92,7 +92,7 @@ invariants:
       - test: internal/analyzers/allow.TestGuardDropsMarkedLinesOnly
       - test: internal/analyzers/allow.TestAllowScopeParity
   - id: allow-scope-parity
-    rule: For every source in internal/analyzers/names/testdata/allow_scope.json, the vettool guard, the contracts reader and the core-ui source lints' allowedLines (over Go and JavaScript comments) cover the same lines, so the next non-blank line is the next line with any text, a comment-only line included.
+    rule: The vettool guard, the contracts reader and the core-ui source lints decide whether a marker stands alone through names.MarkerAlone and find the line it covers through names.NextTextLine, so for every source in internal/analyzers/names/testdata/allow_scope.json they cover the same lines, the next line with any text, a comment-only line included, and a marker after a file-opening byte order mark standing alone; only the contracts reader then widens to a multi-line Go string opening on that line.
     enforced_by:
       - test: internal/analyzers/allow.TestAllowScopeParity
       - test: framework/contracts.TestAllowScopeParity
@@ -197,16 +197,6 @@ invariants:
     enforced_by:
       - test: framework/contracts.TestMatchGlob
       - test: framework/contracts.TestMatchPathRootAnchors
-twins:
-  - job: Deciding which lines a `//gofastr:allow` comment covers.
-    why: The contracts reader works on source text through codetext for Go, CSS and JavaScript and also widens to a multi-line string that opens on the covered line, while the vettool guard reads Go token positions from the vet pass, and the core-ui source lints, which also run outside a contracts pass (cmd/check-csp under make build, and the runtime tree gates), read Go and JavaScript comments of their own; one scope function in internal/analyzers/names, which all three import, is the merge, and until then TestAllowScopeParity in each package runs one table of sources through it (invariant allow-scope-parity).
-    sites:
-      - path: framework/contracts/suppress.go
-        note: commentLineBounds, scopeLineFor and scopeEndFor.
-      - path: internal/analyzers/allow/allow.go
-        note: collect, standsAlone and nextCodeOffset.
-      - path: core-ui/check/allowmarker.go
-        note: "allowedLines, aloneOnLine and nextTextLine, behind the core-ui source lints (GOFASTR1804, GOFASTR1805, layerprefix, keyguard, formclobber, runtimeprose, dateutcyear, clipboardawait); no multi-line string widening, which the contracts reader applies to Go only, because the Go-side lints here report a string literal at the line it opens on."
 decisions:
   - id: vet-exceptions-are-marked
     date: 2026-11-29
@@ -234,3 +224,12 @@ decisions:
       - option: Follow gitignore and match only the contents.
         why: Layer and subtree patterns name a tree, and the root package would fall outside its own layer.
     upholds: [glob-dialect]
+  - id: allow-scope-in-names
+    date: 2026-11-30
+    status: accepted
+    decision: The stand-alone test and the next-text-line walk live once, in internal/analyzers/names as MarkerAlone and NextTextLine; allow's standsAlone and nextCodeOffset, core-ui/check's aloneOnLine and the walks in its nextTextLine and in contracts' scopeLineFor are gone. The contracts reader's reading of a byte order mark as no text is the shared one, so the vettool guard and the core-ui lints, which read a marker after a BOM as trailing and covered only its own line, now cover the line after it too. Reading the comments stays per site (vet token positions, codetext, core-ui's Go and JavaScript scans), as does the contracts reader's multi-line string widening.
+    rejected:
+      - option: Keep three implementations pinned by TestAllowScopeParity.
+        why: All three already import internal/analyzers/names, and the copies had drifted on the byte order mark.
+    revisit_if: A site reads markers from a source whose line breaks are not newlines.
+    upholds: [allow-scope-parity]

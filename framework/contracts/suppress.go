@@ -122,25 +122,19 @@ func commentLineBounds(source string, c codetext.Comment) (start, end int, stand
 	if i := strings.IndexByte(source[c.End:], '\n'); i >= 0 {
 		end = c.End + i
 	}
-	standalone = strings.TrimSpace(source[start:c.Start]) == "" && strings.TrimSpace(source[c.End:end]) == ""
+	standalone = names.MarkerAlone(source, c.Start, c.End)
 	return
 }
 
 func scopeLineFor(source string, c codetext.Comment) int {
-	_, end, standalone := commentLineBounds(source, c)
-	if !standalone {
+	if !names.MarkerAlone(source, c.Start, c.End) {
 		return c.Line
 	}
-	line := c.Line + strings.Count(c.Text, "\n")
-	if end < len(source) {
-		for next := range strings.SplitSeq(source[end+1:], "\n") {
-			line++
-			if strings.TrimSpace(next) != "" {
-				return line
-			}
-		}
+	off, ok := names.NextTextLine(source, c.End)
+	if !ok {
+		return c.Line
 	}
-	return c.Line
+	return c.Line + strings.Count(source[c.Start:off], "\n")
 }
 
 func scopeEndFor(p *Pass, rel string, scope int) int {
