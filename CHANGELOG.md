@@ -103,6 +103,13 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Changed
 
+- **The harness replaces its credential store, repository-secrets
+  approvals and permission rule files whole** through
+  `fileperm.ReplaceOwnerOnly`: a fresh owner-only temporary file renamed
+  over the old one. The approvals file was rewritten in place, so a crash
+  could truncate it, and the other three wrote a fixed `<name>.tmp` that
+  followed a symlink planted there.
+
 - **The harness's `skillmd.Parse` reads through an `os.Root`** over the
   file's directory and refuses a symlinked `SKILL.md`, as the skill
   registry already did; the registry now calls it.

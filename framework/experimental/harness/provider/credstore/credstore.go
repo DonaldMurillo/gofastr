@@ -271,12 +271,8 @@ func (s *EncryptedFileStore) saveLocked() error {
 	if err != nil {
 		return err
 	}
-	tmp := s.path + ".tmp"
-	if err := fileperm.WriteOwnerOnly(tmp, enc); err != nil {
-		return fmt.Errorf("credstore: write tmp: %w", err)
-	}
-	if err := os.Rename(tmp, s.path); err != nil {
-		return fmt.Errorf("credstore: rename: %w", err)
+	if err := fileperm.ReplaceOwnerOnly(s.path, enc); err != nil {
+		return fmt.Errorf("credstore: write: %w", err)
 	}
 	return nil
 }
