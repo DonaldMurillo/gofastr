@@ -54,20 +54,24 @@ func TestWatchBoundsEventData(t *testing.T) {
 }
 
 func TestWatchBoundsSingleDataLine(t *testing.T) {
+	const dataPrefix = "\ufeffdata: "
+	piece := strings.Repeat("é", maxBodyBytes/2-1)
 	for _, tc := range []struct {
 		name string
-		tail string
+		line string
 		wantSize int
 		wantErr string
 	}{
-		{"near-cap", "", maxBodyBytes - 2, ""},
-		{"at-cap", "é", maxBodyBytes, ""},
-		{"over-cap", "éA", 0, "event data exceeds"},
+		{"near-cap", dataPrefix + piece, maxBodyBytes - 2, ""},
+		{"at-cap", dataPrefix + piece + "é", maxBodyBytes, ""},
+		{"over-cap", dataPrefix + piece + "éA", 0, "event data exceeds"},
+		{"way-over-cap", dataPrefix + piece + strings.Repeat("A", maxBodyBytes), 0, "event data exceeds"},
+		{"line-over-cap", "x" + piece + "xx", 0, "event stream line exceeds"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				w.Header().Set("Content-Type", "text/event-stream")
-				w.Write([]byte("\ufeffdata: " + strings.Repeat("é", maxBodyBytes/2-1) + tc.tail + "\r\n\r\n"))
+				w.Write([]byte(tc.line + "\r\n\r\n"))
 			}))
 			defer srv.Close()
 			var got []int
@@ -186,7 +190,7 @@ for (const [name, body] of cases) {
   try {
     await api.posts.watch((_, data) => { sizes.push(enc.encode(data).length); });
   } catch (err) {
-    outcome = name.startsWith("single-") ? String(err.body).replaceAll(" ", "_") : "refused";
+    outcome = name.startsWith("single-") || name === "line-over-cap" ? String(err.body).replaceAll(" ", "_") : "refused";
   }
   console.log(name + ":" + outcome + (sizes.length ? "/" + sizes.join(",") : ""));
 }
@@ -200,7 +204,7 @@ for (const [name, body] of cases) {
 		if err != nil {
 			t.Fatalf("node: %v\n%s", err, out)
 		}
-		want := "endless-line:refused endless-event:refused line-at-cap:ended line-over-cap:refused data-at-cap:ended/1048576 data-over-cap:refused " +
+		want := "endless-line:refused endless-event:refused line-at-cap:ended line-over-cap:event_stream_line_exceeded_1048576_bytes data-at-cap:ended/1048576 data-over-cap:refused " +
 			"single-near-cap:ended/1048574 single-at-cap:ended/1048576 single-over-cap:event_stream_event_data_exceeded_1048576_bytes"
 		if got := strings.Join(strings.Fields(string(out)), " "); got != want {
 			t.Errorf("JS watch() outcomes =\n  %s\nwant\n  %s", got, want)
