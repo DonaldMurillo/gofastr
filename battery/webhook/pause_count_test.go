@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"sync"
 	"testing"
 	"time"
@@ -131,6 +133,102 @@ func TestOnlyALandedDeadWriteCounts(t *testing.T) {
 			}
 			if got := runOf(t, tc.store); got.ConsecutiveFailures != 0 || got.Active != tc.active {
 				t.Errorf("run %d active %v, want 0 and active %v", got.ConsecutiveFailures, got.Active, tc.active)
+			}
+		})
+	}
+}
+
+// Every store reports a delivery write it fenced as stale as not applied:
+// a retry or dead settle onto a delivered row, and a settle from a claim
+// another worker has since taken over; a plain settle and a settle from
+// the live claim are applied.
+func TestUpdateDeliveryAppliedOnEveryStore(t *testing.T) {
+	eachScopedStore(t, func(t *testing.T, s ScopedStore) {
+		ctx := context.Background()
+		fc := s.(FailureCounter)
+		ls := s.(LeasedStore)
+		now := time.Now().UTC().Truncate(time.Second)
+		later := now.Add(24 * time.Hour)
+		if err := s.AddSubscriber(ctx, Subscriber{ID: "s1", URL: "https://example.com/h", Secret: "x", Events: []string{"*"}, Active: true}); err != nil {
+			t.Fatal(err)
+		}
+		add := func(id string, st DeliveryStatus, next time.Time) Delivery {
+			t.Helper()
+			d := Delivery{ID: id, SubscriberID: "s1", Event: "order.paid", Payload: []byte(`{}`), Status: st,
+				NextAttemptAt: next, CreatedAt: now, UpdatedAt: now}
+			if err := s.AddDelivery(ctx, d); err != nil {
+				t.Fatal(err)
+			}
+			return d
+		}
+		settle := func(name string, d Delivery, st DeliveryStatus, want bool) {
+			t.Helper()
+			d.Status, d.UpdatedAt = st, now
+			if st == StatusPending {
+				d.NextAttemptAt = later
+			} else {
+				d.NextAttemptAt = time.Time{}
+			}
+			got, err := fc.UpdateDeliveryApplied(ctx, d)
+			if err != nil || got != want {
+				t.Errorf("%s: UpdateDeliveryApplied = %v, %v; want %v", name, got, err, want)
+			}
+		}
+
+		delivered := add("delivered", StatusSuccess, time.Time{})
+		settle("dead onto a delivered row", delivered, StatusDead, false)
+		settle("retry onto a delivered row", delivered, StatusPending, false)
+
+		pending := add("pending", StatusPending, later)
+		settle("dead onto a pending row", pending, StatusDead, true)
+
+		add("claimed", StatusPending, now.Add(-time.Second))
+		first, err := ls.ClaimDueDeliveries(ctx, now, 10, time.Minute)
+		if err != nil || len(first) != 1 || first[0].ID != "claimed" {
+			t.Fatalf("first claim = %+v, %v", first, err)
+		}
+		second, err := ls.ClaimDueDeliveries(ctx, now.Add(2*time.Minute), 10, time.Minute)
+		if err != nil || len(second) != 1 || second[0].ID != "claimed" {
+			t.Fatalf("claim after the lease ran out = %+v, %v", second, err)
+		}
+		settle("dead from a lost claim", first[0], StatusDead, false)
+		settle("dead from the live claim", second[0], StatusDead, true)
+	})
+}
+
+// A success counts, zeroing the run, only once its write lands: a success
+// the store failed to save leaves the run where it was.
+func TestOnlyALandedSuccessResetsTheRun(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	defer srv.Close()
+	ctx := context.Background()
+	for name, tc := range map[string]struct {
+		wrap    func(*MemoryStore) Store
+		wantRun int
+	}{
+		"landed success zeroes the run": {func(m *MemoryStore) Store { return m }, 0},
+		"failed success write keeps it": {func(m *MemoryStore) Store { return failingSettleStore{m} }, 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			mem := NewMemoryStore()
+			m := New(tc.wrap(mem), Options{AllowPrivateNetworks: true, AutoPauseAfter: 5, Logger: func(string, ...any) {}})
+			sub, err := m.Subscribe(ctx, Subscriber{URL: srv.URL, Secret: "x"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := mem.RecordOutcome(ctx, sub.ID, true, 5); err != nil {
+				t.Fatal(err)
+			}
+			if n, err := m.Publish(ctx, "order.paid", []byte(`{}`)); err != nil || n != 1 {
+				t.Fatalf("Publish = %d, %v", n, err)
+			}
+			m.tick(ctx)
+			if got := m.DeliveriesTotal(); got != 1 {
+				t.Fatalf("DeliveriesTotal = %d, want the one send", got)
+			}
+			got, _ := mem.GetSubscriber(ctx, sub.ID)
+			if got.ConsecutiveFailures != tc.wantRun {
+				t.Errorf("run = %d, want %d", got.ConsecutiveFailures, tc.wantRun)
 			}
 		})
 	}
