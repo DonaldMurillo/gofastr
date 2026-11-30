@@ -90,6 +90,31 @@ func TestExportWritesRedirectPages(t *testing.T) {
 	}
 }
 
+func TestExportWritesEscapedRedirectAtRequestPath(t *testing.T) {
+	a := coreapp.NewApp("EscapedRedirect")
+	a.Register("/new", &homeScreen{}, nil)
+	a.Register("/:id", &keyedScreen{paths: []map[string]string{{"id": "café"}}}, nil)
+	a.Redirect("/caf%C3%A9", "/new")
+
+	out := t.TempDir()
+	res, err := (&Builder{Host: uihost.New(a), OutDir: out}).Build(context.Background())
+	if err != nil {
+		t.Fatalf("Build: %v", err)
+	}
+	if slices.Contains(res.Pages, "/café") {
+		t.Errorf("Result.Pages lists the redirected path: %v", res.Pages)
+	}
+	if page := readOut(t, out, "café/index.html"); !strings.Contains(page, `<meta http-equiv="refresh" content="0; url=/new/">`) {
+		t.Error("the file a static host serves for /caf%C3%A9/ is not the redirect stub")
+	}
+	if _, err := os.Stat(filepath.Join(out, "caf%C3%A9")); !os.IsNotExist(err) {
+		t.Errorf("an escaped redirect should not leave a stub at the literal escaped filename; stat: %v", err)
+	}
+	if rules := readOut(t, out, "_redirects"); rules != "/caf%C3%A9 /new/ 308\n" {
+		t.Errorf("_redirects = %q", rules)
+	}
+}
+
 // TestExportNoRedirectsNoRulesFile: an app without redirects leaves no
 // _redirects, not even an earlier build's in a reused OutDir, whose
 // rules would keep redirecting on the host.

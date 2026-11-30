@@ -5,8 +5,14 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/DonaldMurillo/gofastr/internal/redirecturl"
 	"github.com/DonaldMurillo/gofastr/internal/routeseg"
 )
+
+type exactRedirect struct {
+	from string
+	to   string
+}
 
 type patternRedirect struct {
 	segments []string
@@ -21,16 +27,17 @@ func (a *App) Redirect(from, to string) {
 	if strings.Contains(from, ":") {
 		panic("app: Redirect from " + from + " is dynamic. Use RedirectPattern for param passthrough")
 	}
-	if _, ok := a.Router.screens[from]; ok {
+	key := RoutePath(from)
+	if _, ok := a.Router.screens[key]; ok {
 		panic("app: redirect from " + from + " collides with a registered screen")
 	}
-	if _, ok := a.Router.exactRedir[from]; ok {
+	if _, ok := a.Router.exactRedir[key]; ok {
 		panic("app: duplicate redirect from " + from)
 	}
 	if a.Router.exactRedir == nil {
-		a.Router.exactRedir = map[string]string{}
+		a.Router.exactRedir = map[string]exactRedirect{}
 	}
-	a.Router.exactRedir[from] = to
+	a.Router.exactRedir[key] = exactRedirect{from: from, to: to}
 }
 
 // RedirectPattern registers a dynamic redirect with param passthrough: /old/{id} → /new/{id}.
@@ -96,18 +103,24 @@ func (r *Router) resolveRedirect(path string) (string, bool) {
 		return "", false
 	}
 	for range 10 {
-		next, ok := r.resolveRedirectOnce(target)
+		beforeFragment, fragment, hasFragment := strings.Cut(target, "#")
+		path, query, _ := strings.Cut(beforeFragment, "?")
+		next, ok := r.resolveRedirectOnce(path)
 		if !ok {
 			return target, true
 		}
-		target = next
+		target = redirecturl.CarryQuery(next, query)
+		if hasFragment && !strings.Contains(next, "#") {
+			target += "#" + fragment
+		}
 	}
 	return "", false
 }
 
 func (r *Router) resolveRedirectOnce(path string) (string, bool) {
-	if to, ok := r.exactRedir[path]; ok {
-		return to, true
+	path = RoutePath(path)
+	if redirect, ok := r.exactRedir[path]; ok {
+		return redirect.to, true
 	}
 	pathParts := strings.Split(strings.Trim(path, "/"), "/")
 	for _, pr := range r.patternRedir {
