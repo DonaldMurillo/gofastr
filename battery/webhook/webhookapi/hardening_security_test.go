@@ -334,3 +334,42 @@ func TestReauthorizationIsRequiredAndCreatorRecorded(t *testing.T) {
 		}
 	}
 }
+
+// losingStore lets another write land between every read and the write
+// that follows it, so a read-modify-write never wins.
+type losingStore struct{ *webhook.MemoryStore }
+
+func (s losingStore) GetSubscriber(ctx context.Context, id string) (*webhook.Subscriber, error) {
+	sub, err := s.MemoryStore.GetSubscriber(ctx, id)
+	if sub != nil {
+		other := *sub
+		other.Revision = 0
+		_ = s.MemoryStore.AddSubscriber(ctx, other)
+	}
+	return sub, err
+}
+
+// A PATCH or rotate-secret that keeps losing to other writes answers 409
+// with the busy reason, never 500.
+func TestWriteThatKeepsLosingIsBusy(t *testing.T) {
+	store := losingStore{MemoryStore: webhook.NewMemoryStore()}
+	e := newEnv(t, nil)
+	e.mgr = webhook.New(store, webhook.Options{Scoped: true, AuthorizeScoped: allowAll})
+	api, err := New(Config{Manager: e.mgr, Events: catalog})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := router.New()
+	api.RegisterRoutes(r)
+	e.h = r
+	id := e.create(alice, "/webhooks", `{"url":"https://example.com/h","events":["order.paid"]}`)["id"].(string)
+	for _, c := range []struct{ method, path, body string }{
+		{http.MethodPatch, "/webhooks/" + id, `{"events":["order.created"]}`},
+		{http.MethodPost, "/webhooks/" + id + "/rotate-secret", ""},
+	} {
+		got := e.do(alice, c.method, c.path, c.body)
+		if got.code != http.StatusConflict || !strings.Contains(got.raw, "changed while saving") {
+			t.Errorf("%s %s that keeps losing = %d %s, want 409 busy", c.method, c.path, got.code, got.raw)
+		}
+	}
+}

@@ -76,7 +76,8 @@ few lines, and link the PR or the docs page for the rest.
   `Subscriber.Revision`, `webhook.ErrConflict` and `webhook.RetryOnConflict`:
   a `Subscribe` of a subscriber read from the store fails with
   `ErrConflict` if it changed since, so a stale write cannot undo a
-  rotation.
+  rotation, and `Subscribe` answers the revision the store now holds. Both
+  stores drop an ended previous secret on read by the Manager's clock.
 - **Webhook auto-pause and re-authorization**: `Options.AutoPauseAfter`
   pauses a subscriber after N dead deliveries in a row and calls
   `Options.OnAutoPause` once; `Subscriber.ConsecutiveFailures` and the
