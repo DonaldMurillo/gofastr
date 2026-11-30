@@ -8,10 +8,13 @@ import (
 	"os"
 	"time"
 
+	"github.com/DonaldMurillo/gofastr/battery/auth"
 	"github.com/DonaldMurillo/gofastr/battery/webhook"
 	"github.com/DonaldMurillo/gofastr/battery/webhook/webhookapi"
+	"github.com/DonaldMurillo/gofastr/core/handler"
 	"github.com/DonaldMurillo/gofastr/core/i18n"
 	"github.com/DonaldMurillo/gofastr/framework"
+	"github.com/DonaldMurillo/gofastr/framework/access"
 	"github.com/DonaldMurillo/gofastr/framework/event"
 )
 
@@ -79,7 +82,10 @@ func setupWebhooks(fwApp *framework.App, db *sql.DB) {
 	}
 	// AutoPauseAfter: an endpoint whose last 10 deliveries all died is
 	// paused until its owner resumes it from the Webhooks screen.
-	mgr := webhook.New(store, webhook.Options{Scoped: true, AutoPauseAfter: 10})
+	// AuthorizeScoped: a webhook stops the moment the account behind it
+	// is gone (deleted or erased).
+	mgr := webhook.New(store, webhook.Options{Scoped: true, AutoPauseAfter: 10,
+		AuthorizeScoped: webhookAccountLive(webhookUsers)})
 	events := make([]webhookapi.Event, len(webhookCatalog))
 	for i, e := range webhookCatalog {
 		events[i] = webhookapi.Event{Name: e.name, Description: e.text.Text(context.Background())}
@@ -92,8 +98,11 @@ func setupWebhooks(fwApp *framework.App, db *sql.DB) {
 	webhookAPI, webhookMgr = api, mgr
 
 	// The projector shows a user's subscriber each record the way a GET
-	// of it would, never the stored row.
-	unbridge := webhook.BridgeWithOptions(fwApp.Events(), mgr, nil, webhook.WithBridgeProjector(fwApp.ProjectEvent))
+	// of it by that user would, never the stored row: the viewer signs the
+	// subscriber's owner in, as the session middleware would.
+	unbridge := webhook.BridgeWithOptions(fwApp.Events(), mgr, nil,
+		webhook.WithBridgeProjector(fwApp.ProjectEvent),
+		webhook.WithBridgeViewer(webhookReader(webhookUsers)))
 	fwApp.OnStart(func(context.Context) error {
 		mgr.Start()
 		return nil
@@ -104,4 +113,61 @@ func setupWebhooks(fwApp *framework.App, db *sql.DB) {
 		defer cancel()
 		return mgr.Stop(ctx)
 	})
+}
+
+// userFinder is the part of the auth user store the webhook hooks read.
+type userFinder interface {
+	FindByID(ctx context.Context, id string) (auth.User, error)
+}
+
+// webhookUsers is the app's user store, nil until auth is wired (after
+// setupWebhooks) or with no database.
+func webhookUsers() userFinder {
+	if authMgr == nil || authMgr.UserStore() == nil {
+		return nil
+	}
+	return authMgr.UserStore()
+}
+
+func findWebhookUser(ctx context.Context, users func() userFinder, id string) auth.User {
+	store := users()
+	if store == nil || id == "" {
+		return nil
+	}
+	u, err := store.FindByID(ctx, id)
+	if err != nil {
+		return nil
+	}
+	return u
+}
+
+// webhookAccountLive is the Manager's AuthorizeScoped: a user's webhook is
+// sent only while its owner's account exists, and a tenant webhook only
+// while the account that made it does.
+func webhookAccountLive(users func() userFinder) func(context.Context, webhook.Subscriber, string) bool {
+	return func(ctx context.Context, sub webhook.Subscriber, _ string) bool {
+		id := sub.Owner
+		if id == "" {
+			id = sub.CreatedBy
+		}
+		return findWebhookUser(ctx, users, id) != nil
+	}
+}
+
+// webhookReader is the bridge's viewer: the subscriber's owner, signed in
+// with their roles, so the projection shows their own records the way
+// their GET does. With no such account the reader stays anonymous and
+// sees nothing of Meridian's signed-in entities.
+func webhookReader(users func() userFinder) webhook.Viewer {
+	return func(ctx context.Context, s webhook.Scope) context.Context {
+		u := findWebhookUser(ctx, users, s.Owner)
+		if u == nil {
+			return ctx
+		}
+		ctx = access.WithRoles(handler.SetUser(ctx, u), u.GetRoles())
+		if rolePolicy != nil {
+			ctx = access.WithPolicy(ctx, rolePolicy)
+		}
+		return ctx
+	}
 }

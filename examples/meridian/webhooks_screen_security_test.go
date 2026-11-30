@@ -161,10 +161,15 @@ func TestWebhooksScreen(t *testing.T) {
 
 	t.Run("script off", func(t *testing.T) {
 		// A refused native create renders the form again with the URL and why.
-		form := url.Values{"url": {"http://localhost/hook"}, "events": {"entity.deleted"}}.Encode()
+		form := url.Values{"url": {"https://localhost/hook"}, "events": {"entity.deleted"}}.Encode()
 		resp, body := webhookScreenDo(t, alice, "POST", base+"/app/webhooks/new", form, true)
-		if resp.StatusCode != http.StatusBadRequest || !strings.Contains(body, "http://localhost/hook") || !strings.Contains(body, "cannot take webhooks") {
+		if resp.StatusCode != http.StatusBadRequest || !strings.Contains(body, "https://localhost/hook") || !strings.Contains(body, "cannot take webhooks") {
 			t.Errorf("a refused native create = %d, want 400 with the form, the URL and the reason:\n%s", resp.StatusCode, body)
+		}
+		form = url.Values{"url": {"http://hooks.example.com/plain"}, "events": {"entity.deleted"}}.Encode()
+		resp, body = webhookScreenDo(t, alice, "POST", base+"/app/webhooks/new", form, true)
+		if resp.StatusCode != http.StatusBadRequest || !strings.Contains(body, "Use an https:// URL") {
+			t.Errorf("a native create with an http URL = %d, want 400 asking for https:\n%s", resp.StatusCode, body)
 		}
 		form = url.Values{"url": {"https://hooks.example.com/alice-nojs"}, "events": {"entity.deleted"}}.Encode()
 		resp, body = webhookScreenDo(t, alice, "POST", base+"/app/webhooks/new", form, true)

@@ -12,6 +12,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/battery/webhook"
 	"github.com/DonaldMurillo/gofastr/core/handler"
 	"github.com/DonaldMurillo/gofastr/core/i18n"
+	"github.com/DonaldMurillo/gofastr/core/netguard"
 	"github.com/DonaldMurillo/gofastr/core/router"
 )
 
@@ -22,6 +23,8 @@ var (
 	reasonJSONOnly         = i18n.Define("webhookapi.json_only", "send the body as application/json")
 	reasonBadEvents        = i18n.Define("webhookapi.bad_events", "events must name one or more catalog events, each once")
 	reasonBadWebhook       = i18n.Define("webhookapi.bad_webhook", "the webhook was refused: {{detail}}")
+	reasonBusy             = i18n.Define("webhookapi.busy", "the webhook changed while saving; try again")
+	reasonNeedHTTPS        = i18n.Define("webhookapi.need_https", "the webhook URL must start with https://")
 	reasonLimit            = i18n.Define("webhookapi.limit", "you have reached the limit of {{max}} webhooks")
 	reasonTooSoon          = i18n.Define("webhookapi.too_soon", "a test was sent moments ago; try again shortly")
 	reasonPaused           = i18n.Define("webhookapi.paused", "the webhook is paused; resume it to send a test")
@@ -172,28 +175,35 @@ func (h handlers) update(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &body) {
 		return
 	}
-	ctx := r.Context()
-	mgr := h.api.cfg.Manager
-	sub, err := mgr.SubscriberIn(ctx, s, router.Param(r, "id"))
-	if err != nil {
-		h.writeRefusal(w, r, s, err)
+	if body.URL != nil && !h.api.checkURL(*body.URL) {
+		writeFail(w, r, http.StatusBadRequest, reasonNeedHTTPS)
 		return
 	}
-	if body.URL != nil {
-		sub.URL = *body.URL
-	}
+	var events []string
 	if body.Events != nil {
-		events, ok := h.api.checkEvents(*body.Events)
-		if !ok {
+		if events, ok = h.api.checkEvents(*body.Events); !ok {
 			writeFail(w, r, http.StatusBadRequest, reasonBadEvents)
 			return
 		}
-		sub.Events = events
 	}
-	if body.Paused != nil {
-		setPaused(&sub, *body.Paused)
-	}
-	sub, err = mgr.SubscribeIn(ctx, s, sub)
+	ctx := r.Context()
+	mgr := h.api.cfg.Manager
+	sub, err := webhook.RetryOnConflict(func() (webhook.Subscriber, error) {
+		sub, err := mgr.SubscriberIn(ctx, s, router.Param(r, "id"))
+		if err != nil {
+			return sub, err
+		}
+		if body.URL != nil {
+			sub.URL = *body.URL
+		}
+		if body.Events != nil {
+			sub.Events = events
+		}
+		if body.Paused != nil {
+			setPaused(&sub, *body.Paused)
+		}
+		return mgr.SubscribeIn(ctx, s, sub)
+	})
 	if err != nil {
 		h.writeRefusal(w, r, s, err)
 		return
@@ -326,10 +336,14 @@ func (h handlers) writeRefusal(w http.ResponseWriter, r *http.Request, s webhook
 		writeFail(w, r, http.StatusTooManyRequests, reasonTooSoon)
 	case errors.Is(err, webhook.ErrPaused):
 		writeFail(w, r, http.StatusConflict, reasonPaused)
+	case errors.Is(err, webhook.ErrConflict):
+		writeFail(w, r, http.StatusConflict, reasonBusy)
 	case errors.Is(err, webhook.ErrRefused):
 		writeFail(w, r, http.StatusBadRequest, reasonBadWebhook, map[string]any{"detail": RefusalDetail(err)})
 	case errors.Is(err, ErrBadEvents):
 		writeFail(w, r, http.StatusBadRequest, reasonBadEvents)
+	case errors.Is(err, ErrNeedHTTPS):
+		writeFail(w, r, http.StatusBadRequest, reasonNeedHTTPS)
 	case errors.Is(err, ErrLimit):
 		writeFail(w, r, http.StatusConflict, reasonLimit, map[string]any{"max": h.api.Limit(s)})
 	case errors.Is(err, ErrNotDead):
@@ -341,8 +355,12 @@ func (h handlers) writeRefusal(w http.ResponseWriter, r *http.Request, s webhook
 
 // RefusalDetail is a webhook.ErrRefused error's own message without the
 // package prefix: it names what was wrong with the caller's URL or events
-// and holds no secret.
+// and holds no secret. An internal-address refusal gets a fixed text: its
+// message names the address the host resolved to.
 func RefusalDetail(err error) string {
+	if errors.Is(err, netguard.ErrInternalTarget) {
+		return "the URL points to a private or internal address"
+	}
 	return strings.TrimPrefix(err.Error(), "webhook: ")
 }
 

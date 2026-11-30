@@ -37,7 +37,7 @@ func newEnv(t *testing.T, mutate func(*Config)) *env {
 	owner.SetExtractor(func(ctx context.Context) (any, bool) { return handler.GetUser(ctx) })
 	t.Cleanup(func() { owner.SetExtractor(nil) })
 	store := webhook.NewMemoryStore()
-	mgr := webhook.New(store, webhook.Options{Scoped: true})
+	mgr := webhook.New(store, webhook.Options{Scoped: true, AuthorizeScoped: allowAll})
 	cfg := Config{Manager: mgr, Events: catalog, TenantRoutes: true}
 	if mutate != nil {
 		mutate(&cfg)
@@ -118,6 +118,8 @@ func (e *env) create(c caller, base, body string) map[string]any {
 }
 
 var alice = caller{user: "alice", tenant: "t1"}
+
+func allowAll(context.Context, webhook.Subscriber, string) bool { return true }
 
 func TestSelfServiceLifecycle(t *testing.T) {
 	e := newEnv(t, nil)
@@ -293,7 +295,7 @@ func TestOperationsApplyTheRouteRules(t *testing.T) {
 	owner.SetExtractor(func(ctx context.Context) (any, bool) { return handler.GetUser(ctx) })
 	t.Cleanup(func() { owner.SetExtractor(nil) })
 	store := webhook.NewMemoryStore()
-	mgr := webhook.New(store, webhook.Options{Scoped: true})
+	mgr := webhook.New(store, webhook.Options{Scoped: true, AuthorizeScoped: allowAll})
 	api, err := New(Config{Manager: mgr, Events: catalog, MaxPerOwner: 1})
 	if err != nil {
 		t.Fatal(err)
@@ -315,8 +317,11 @@ func TestOperationsApplyTheRouteRules(t *testing.T) {
 	if _, _, err := api.Create(ctx, s, "https://example.com/h", []string{"order.*"}, false); !errors.Is(err, ErrBadEvents) {
 		t.Errorf("a pattern create = %v, want ErrBadEvents", err)
 	}
-	if _, _, err := api.Create(ctx, s, "http://localhost/h", []string{"order.paid"}, false); !errors.Is(err, webhook.ErrRefused) {
+	if _, _, err := api.Create(ctx, s, "https://localhost/h", []string{"order.paid"}, false); !errors.Is(err, webhook.ErrRefused) {
 		t.Errorf("an internal URL create = %v, want webhook.ErrRefused", err)
+	}
+	if _, _, err := api.Create(ctx, s, "http://example.com/h", []string{"order.paid"}, false); !errors.Is(err, ErrNeedHTTPS) {
+		t.Errorf("a plain http create = %v, want ErrNeedHTTPS", err)
 	}
 	sub, secret, err := api.Create(ctx, s, "https://example.com/h", []string{"order.paid"}, false)
 	if err != nil || !strings.HasPrefix(secret, "whsec_") || sub.Secret != secret {

@@ -500,6 +500,7 @@
         "events": "Elige al menos un evento.",
         "limit": "Tienes {{max}} webhooks, el máximo por cuenta. Elimina uno primero.",
         "url": "Esta URL no puede recibir webhooks: {{detail}}.",
+        "https": "Usa una URL https://: los webhooks van firmados, pero solo https los mantiene privados por el camino.",
         "failed": "No funcionó. Inténtalo de nuevo en un momento.",
         "sign_in": "Vuelve a iniciar sesión para gestionar tus webhooks."
       }

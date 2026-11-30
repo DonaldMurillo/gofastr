@@ -147,12 +147,11 @@ func TestAuthorizeScoped(t *testing.T) {
 			return allowed.Load()
 		},
 	})
+	loopbackScoped(m)
 	ctx := context.Background()
 	global, _ := m.Subscribe(ctx, Subscriber{URL: srv.URL, Secret: "x"})
-	user, _ := m.SubscribeIn(ctx, Scope{Owner: "alice"}, Subscriber{URL: srv.URL, Secret: "x"})
-	if _, err := m.SubscribeIn(ctx, Scope{Owner: "panics"}, Subscriber{URL: srv.URL, Secret: "x"}); err != nil {
-		t.Fatal(err)
-	}
+	user := storeScoped(t, m, Scope{Owner: "alice"}, Subscriber{URL: srv.URL, Secret: "x"})
+	storeScoped(t, m, Scope{Owner: "panics"}, Subscriber{URL: srv.URL, Secret: "x"})
 	if n, _ := m.PublishScoped(ctx, Scope{Owner: "panics"}, "order.paid", []byte(`{}`)); n != 1 {
 		t.Errorf("publish about a panicking owner queued %d, want only the global one", n)
 	}

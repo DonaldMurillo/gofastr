@@ -65,7 +65,20 @@ type Subscriber struct {
 	// dead-lettered, kept by the worker for Options.AutoPauseAfter; Subscribe
 	// stores what it is given, so resume with it zeroed.
 	ConsecutiveFailures int
+	// CreatedBy is the principal that created an owner or tenant subscriber
+	// (webhookapi sets the signed-in user), so AuthorizeScoped can check
+	// them again later. Stored on the first write and never changed.
+	CreatedBy string
+	// Revision counts the stored record's writes. Subscribe of a subscriber
+	// read from the store (non-zero Revision) writes only while the record
+	// is still at that revision, and is ErrConflict otherwise; zero writes
+	// unconditionally.
+	Revision int64
 }
+
+// ErrConflict is returned by Subscribe when the subscriber changed in the
+// store since it was read: read it again and reapply the change.
+var ErrConflict = errors.New("webhook: subscriber changed since it was read")
 
 // DeliveryStatus is the lifecycle state of a single delivery attempt.
 type DeliveryStatus string
@@ -197,7 +210,7 @@ type Options struct {
 	HTTPClient           *http.Client    // default: 10s timeout, no redirects, SSRF-guarded
 	PollInterval         time.Duration   // default 1s
 	MaxResponseBodyBytes int64           // response read cap; default 64 KiB, negative for none
-	AllowPrivateNetworks bool            // turns the SSRF guard off
+	AllowPrivateNetworks bool            // turns the SSRF guard off for global subscribers; owner and tenant ones keep it
 
 	// AllowPlaintextAuth lets a subscriber with Auth use an http:// URL.
 	AllowPlaintextAuth bool
@@ -233,8 +246,9 @@ type Options struct {
 	OnAutoPause func(ctx context.Context, sub Subscriber)
 	// AuthorizeScoped, when set, is asked about every owner or tenant
 	// subscriber at publish and again before each send: false skips it at
-	// publish and dead-letters the delivery unsent. A panic counts as
-	// false. Global subscribers are never asked.
+	// publish and dead-letters the delivery unsent. It must be fast: it runs
+	// under a 5s deadline, and a timeout or a panic counts as false. Global
+	// subscribers are never asked. Subscriber.CreatedBy names who made it.
 	AuthorizeScoped func(ctx context.Context, sub Subscriber, event string) bool
 
 	// Scoped turns on owner and tenant subscribers. It needs a ScopedStore
@@ -250,6 +264,14 @@ type Manager struct {
 	opts       Options
 	sig        SignatureFormat
 	credClient *http.Client
+
+	// scopedClient and scopedCredClient deliver to owner and tenant
+	// subscribers: SSRF-guarded even with AllowPrivateNetworks, which is for
+	// the app's own integrations.
+	scopedClient     *http.Client
+	scopedCredClient *http.Client
+
+	authorizeTimeout time.Duration
 
 	startOnce sync.Once
 	stopOnce  sync.Once
@@ -314,17 +336,8 @@ func New(s Store, opts Options) *Manager {
 	if opts.ResponseBodyLimit == 0 {
 		opts.ResponseBodyLimit = defaultResponseBodyLimit
 	}
-	if opts.HTTPClient == nil {
-		opts.HTTPClient = &http.Client{
-			Timeout: 10 * time.Second,
-			CheckRedirect: func(*http.Request, []*http.Request) error {
-				return http.ErrUseLastResponse
-			},
-			Transport: tracing.Transport(netguard.GuardedTransport(opts.AllowPrivateNetworks, "webhook")),
-		}
-	} else if !opts.AllowPrivateNetworks {
-		opts.HTTPClient = ssrfGuardClient(opts.HTTPClient)
-	}
+	callerClient := opts.HTTPClient
+	opts.HTTPClient = deliveryClient(callerClient, opts.AllowPrivateNetworks)
 	if _, leased := s.(LeasedStore); leased {
 		if t := opts.HTTPClient.Timeout; t > 0 && opts.LeasePeriod <= t {
 			raised := leaseForClientTimeout(t)
@@ -333,16 +346,45 @@ func New(s Store, opts Options) *Manager {
 			opts.LeasePeriod = raised
 		}
 	}
-	noRedirect := *opts.HTTPClient
-	noRedirect.CheckRedirect = refuseRedirect
-	return &Manager{
-		credClient: &noRedirect,
-		sig:        sig,
-		store:      s,
-		opts:       opts,
-		stopCh:     make(chan struct{}),
-		nowFn:      time.Now,
+	m := &Manager{
+		authorizeTimeout: defaultAuthorizeTimeout,
+		credClient:       noRedirectClient(opts.HTTPClient),
+		sig:              sig,
+		store:            s,
+		opts:             opts,
+		stopCh:           make(chan struct{}),
+		nowFn:            time.Now,
 	}
+	m.scopedClient, m.scopedCredClient = opts.HTTPClient, m.credClient
+	if opts.AllowPrivateNetworks {
+		m.scopedClient = deliveryClient(callerClient, false)
+		m.scopedCredClient = noRedirectClient(m.scopedClient)
+	}
+	return m
+}
+
+// deliveryClient is the caller's client, or the default one, SSRF-guarded
+// unless allowPrivate.
+func deliveryClient(c *http.Client, allowPrivate bool) *http.Client {
+	if c == nil {
+		return &http.Client{
+			Timeout: 10 * time.Second,
+			CheckRedirect: func(*http.Request, []*http.Request) error {
+				return http.ErrUseLastResponse
+			},
+			Transport: tracing.Transport(netguard.GuardedTransport(allowPrivate, "webhook")),
+		}
+	}
+	if allowPrivate {
+		return c
+	}
+	return ssrfGuardClient(c)
+}
+
+func noRedirectClient(c *http.Client) *http.Client {
+	nr := *c
+	nr.CheckRedirect = refuseRedirect
+	return &nr
 }
 
 func leaseForClientTimeout(timeout time.Duration) time.Duration {
@@ -384,7 +426,26 @@ func (m *Manager) Subscribe(ctx context.Context, s Subscriber) (Subscriber, erro
 	if err := m.store.AddSubscriber(ctx, s); err != nil {
 		return Subscriber{}, err
 	}
+	if s.Revision != 0 {
+		s.Revision++
+	}
 	return s, nil
+}
+
+// maxConflictRetries bounds a read-modify-write that loses to another write.
+const maxConflictRetries = 3
+
+// RetryOnConflict runs readModifyWrite again, up to a few times, while it
+// answers ErrConflict: each run must read the subscriber afresh.
+func RetryOnConflict[T any](readModifyWrite func() (T, error)) (T, error) {
+	var out T
+	var err error
+	for range maxConflictRetries {
+		if out, err = readModifyWrite(); !errors.Is(err, ErrConflict) {
+			return out, err
+		}
+	}
+	return out, err
 }
 
 // ErrRefused matches, through errors.Is, every error Subscribe returns for a
@@ -411,6 +472,18 @@ func (m *Manager) checkSubscriber(s Subscriber) error {
 	if !textsafe.Storable(s.PreviousSecret) {
 		return errors.New("webhook: subscriber PreviousSecret must be valid UTF-8 without NUL")
 	}
+	if s.PreviousSecret != "" && s.PreviousSecretUntil.After(m.nowFn().Add(MaxRotationOverlap)) {
+		return errors.New("webhook: subscriber PreviousSecretUntil is further off than MaxRotationOverlap")
+	}
+	if s.Revision < 0 {
+		return errors.New("webhook: subscriber Revision must not be negative")
+	}
+	if s.ConsecutiveFailures < 0 {
+		return errors.New("webhook: subscriber ConsecutiveFailures must not be negative")
+	}
+	if !textsafe.Storable(s.CreatedBy) {
+		return errors.New("webhook: subscriber CreatedBy must be valid UTF-8 without NUL")
+	}
 	if err := s.Scope().validate(); err != nil {
 		return err
 	}
@@ -426,7 +499,7 @@ func (m *Manager) checkSubscriber(s Subscriber) error {
 	if m.authOnSignatureHeader(s) {
 		return errAuthOnSignatureHeader
 	}
-	if err := validateSubscriberURL(s.URL, m.opts.AllowPrivateNetworks); err != nil {
+	if err := validateSubscriberURL(s.URL, m.opts.AllowPrivateNetworks && s.Scope().IsGlobal()); err != nil {
 		return err
 	}
 	for _, p := range s.Events {
@@ -466,30 +539,34 @@ func (m *Manager) PublishFor(ctx context.Context, owner, event string, payload [
 // reaches the active matching subscribers whose scope admits ev, and each
 // delivery belongs to ev.Owner.
 func (m *Manager) PublishScoped(ctx context.Context, ev Scope, event string, payload []byte) (int, error) {
-	return m.PublishScopedViews(ctx, ev, event, payload, payload)
+	return m.PublishScopedFunc(ctx, ev, event, payload, func(Subscriber) ([]byte, bool) { return payload, true })
 }
 
-// PublishScopedViews is PublishScoped with one payload for global subscribers
-// and another for owner and tenant subscribers, which are skipped when
-// scopedPayload is nil.
-func (m *Manager) PublishScopedViews(ctx context.Context, ev Scope, event string, appPayload, scopedPayload []byte) (int, error) {
+// PublishScopedFunc is PublishScoped with appPayload for global subscribers
+// and, for each owner or tenant subscriber the event reaches, the payload
+// scoped returns for it. A nil scoped, a false answer, or a payload that is
+// too large or not JSON skips only that subscriber. Every payload is
+// settled before the first delivery is queued.
+func (m *Manager) PublishScopedFunc(ctx context.Context, ev Scope, event string, appPayload []byte,
+	scoped func(Subscriber) ([]byte, bool)) (int, error) {
 	if err := ev.validate(); err != nil {
 		return 0, err
 	}
 	if err := validateEventName(event); err != nil {
 		return 0, err
 	}
-	for _, p := range [][]byte{appPayload, scopedPayload} {
-		if err := checkPayload(p); err != nil {
-			return 0, err
-		}
+	if err := checkPayload(appPayload); err != nil {
+		return 0, err
 	}
 	subs, err := m.subscribersAdmitting(ctx, ev)
 	if err != nil {
 		return 0, err
 	}
-	now := m.nowFn()
-	queued := 0
+	type queuedFor struct {
+		sub     Subscriber
+		payload []byte
+	}
+	var plan []queuedFor
 	for _, s := range subs {
 		if !s.Active {
 			continue
@@ -502,11 +579,20 @@ func (m *Manager) PublishScopedViews(ctx context.Context, ev Scope, event string
 		}
 		payload := appPayload
 		if !s.Scope().IsGlobal() {
-			if scopedPayload == nil {
+			var ok bool
+			if scoped == nil {
 				continue
 			}
-			payload = scopedPayload
+			if payload, ok = scoped(s); !ok || checkPayload(payload) != nil {
+				continue
+			}
 		}
+		plan = append(plan, queuedFor{s, payload})
+	}
+	now := m.nowFn()
+	queued := 0
+	for _, p := range plan {
+		s, payload := p.sub, p.payload
 		d := Delivery{
 			ID:            newID(),
 			SubscriberID:  s.ID,
@@ -716,7 +802,7 @@ func (m *Manager) attempt(ctx context.Context, d Delivery) {
 	if !m.authorized(ctx, *sub, d.Event) {
 		m.failuresTotal.Add(1)
 		d.Status = StatusDead
-		d.LastError = "subscriber no longer authorized (Options.AuthorizeScoped)"
+		d.LastError = "subscriber no longer authorized"
 		d.NextAttemptAt = time.Time{}
 		d.UpdatedAt = m.nowFn()
 		m.saveDelivery(d)
@@ -741,7 +827,10 @@ func (m *Manager) attempt(ctx context.Context, d Delivery) {
 	if next != "" {
 		req.Header.Set(m.sig.NextHeader, m.sig.Sign(next, ts, d.Event, d.ID, d.Payload))
 	}
-	client := m.opts.HTTPClient
+	client, credClient := m.opts.HTTPClient, m.credentialClient()
+	if !sub.Scope().IsGlobal() {
+		client, credClient = m.scopedClient, m.scopedCredClient
+	}
 	refusal := error(nil)
 	switch {
 	case m.plaintextAuth(*sub):
@@ -759,7 +848,7 @@ func (m *Manager) attempt(ctx context.Context, d Delivery) {
 	}
 	if sub.Auth.Kind != AuthNone {
 		sub.Auth.apply(req)
-		client = m.credentialClient()
+		client = credClient
 	}
 
 	resp, err := client.Do(req)
@@ -784,7 +873,7 @@ func (m *Manager) attempt(ctx context.Context, d Delivery) {
 		d.LastError = ""
 		d.NextAttemptAt = time.Time{}
 		m.saveDelivery(d)
-		m.recordOutcome(ctx, *sub, false)
+		m.recordOutcome(ctx, *sub, d.Event, false)
 		return
 	}
 	d.Status = StatusFailed
@@ -799,7 +888,7 @@ func (m *Manager) settleFailure(ctx context.Context, sub Subscriber, d *Delivery
 	m.schedule(d)
 	m.saveDelivery(*d)
 	if d.Status == StatusDead {
-		m.recordOutcome(ctx, sub, true)
+		m.recordOutcome(ctx, sub, d.Event, true)
 	}
 }
 
