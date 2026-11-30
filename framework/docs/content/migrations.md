@@ -156,6 +156,8 @@ For multi-line SQL, embed a directory with `app.RoutinesFS(routinesFS, "db/routi
 - `<name>.pg.sql` / `<name>.pg.down.sql` — Postgres only (`DialectPostgres`)
 - `<name>.sqlite.sql` / `<name>.sqlite.down.sql` — SQLite only (`DialectSQLite`)
 
+`migrate.DialectLabel(d)` renders a routine's dialect the way the `app_routines` tool and the migrate logs show it: the dialect name, or `all` for a routine with no dialect.
+
 ### Views (`app.View`)
 
 Declare SQL views with `DependsOn` ordering and optional `Materialized: true` (Postgres). Adding `Columns` automatically registers an `Unmanaged` read-only entity (`GET /<view>`, `GET /<view>/{id}`, `GET /<view>/_events`—no write routes, no table DDL):

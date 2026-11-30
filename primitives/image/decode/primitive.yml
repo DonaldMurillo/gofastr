@@ -9,14 +9,6 @@ code:
   - framework/image/errors.go
 on_change:
   - A new input format registers its decoder in decoders.go, gets a Sniff case and a row under "Supported formats" in image.md.
-twins:
-  - job: Refuse a JPEG past the pixel cap, the scan cap, the scans-times-pixels budget or the progressive coefficient budget before decoding it.
-    why: framework/file may not link framework/image, and the shared checks have not yet been moved into framework/internal/jpegcost, which both import.
-    sites:
-      - path: framework/image/image.go
-        note: decodeBytes, the JPEG branch.
-      - path: framework/file/strip.go
-        note: stripJPEG and the orientation bake, with its own stripMax* copies of the defaults.
 invariants:
   - id: strip-path-keeps-decode-budgets
     rule: StripMetadata's orientation bake refuses every JPEG the decode guards refuse at their defaults, scan cap, scan budget and coefficient cap included, and accepts one at the scan cap.
@@ -70,12 +62,12 @@ invariants:
     rule: A JPEG whose scans times width times height exceed MaxJPEGScanPixels, or ten times the effective MaxPixels when unset, saturating at MaxInt64, returns ErrDecompressionBomb.
     enforced_by:
       - test: framework/image.TestDecodeBudgetsJPEGScansByPixels
-      - test: framework/image.TestSweepImageJPEGScanBudgetSaturates
+      - test: framework/internal/jpegcost.TestScanBudgetSaturates
   - id: scans-counted-as-the-decoder-sees-them
     rule: The scan count walks marker segments from SOI, skipping each segment's payload and fill bytes, and stops at the first EOI, so an APPn payload or bytes after EOI add no scans.
     enforced_by:
       - test: framework/image.TestDecodeCountsOnlyScansTheDecoderRuns
-      - test: framework/image.TestSweepImageScanCountSkipsFillBytes
+      - test: framework/internal/jpegcost.TestScanCountSkipsFillBytes
   - id: progressive-coefficients-capped
     rule: A progressive JPEG whose coefficient buffer exceeds MaxProgressiveJPEGBytes (512 MiB by default) returns ErrDecompressionBomb, junk before the frame header included.
     enforced_by:
@@ -113,6 +105,13 @@ invariants:
     enforced_by:
       - test: framework/image.TestHasAlphaDetectsInteriorPixel
       - test: framework/image.TestHasAlphaIgnoresOutOfBoundsForSubImage
+  - id: one-jpeg-decode-guard
+    rule: DecodeWithConfig's JPEG branch and StripMetadata's orientation bake both refuse a JPEG through jpegcost.CheckDecode, the scan cap, the coefficient cap, then the pixel cap and the scans-times-pixels budget, with the defaults held once in jpegcost and image's DefaultMax* constants spelled from them.
+    enforced_by:
+      - test: framework/image.TestDecodeRefusesJPEGScanBomb
+      - test: framework/image.TestDecodeRefusesProgressiveJPEGOverMemoryBudget
+      - test: framework/file.TestStripMetadataRefusesJPEGScanBomb
+      - test: framework/file.TestStripStuffingCannotBypassBudget
 decisions:
   - id: default-pixel-cap-64mp
     date: 2026-11-17
@@ -191,3 +190,12 @@ decisions:
       - option: Sample the corners and centre.
         why: An interior pixel away from the samples can be the only transparent one.
     upholds: [has-alpha-reads-visible-pixels]
+  - id: jpeg-guard-in-jpegcost
+    date: 2026-11-30
+    status: accepted
+    decision: The JPEG decode guards live in framework/internal/jpegcost.CheckDecode with CountScans and the default caps; image's countJPEGScans and jpegScanBudget and strip's stripMax* constants and inline checks are gone. The checks that need only the bytes run before the frame size is read, the order strip had, so a header image/jpeg cannot read still meets the coefficient cap first.
+    rejected:
+      - option: Keep strip's copies pinned by its budget tests.
+        why: framework/file may not import framework/image, but both already import jpegcost, so nothing kept them apart.
+    revisit_if: framework/file needs caps other than the defaults.
+    upholds: [one-jpeg-decode-guard]

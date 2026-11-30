@@ -182,13 +182,16 @@ func TestPlaceholderAllowListsAgree(t *testing.T) {
 		"//evil.example/px.gif",
 		"/uploads/px.gif",
 		"px.gif",
+		"DATA:IMAGE/PNG;base64,AAAA",
+		" data:image/png;base64,AAAA",
+		"data:image/png,%0d%0aX",
+		`data:image/png,a\b`,
+		"data:image/png",
 	}
 	for _, c := range corpus {
 		d := &file.ImageDerivatives{Placeholder: c}
 		accepted := d.Validate() == nil
-		// The render sink: data: scheme AND urlsafe.ImageSource.
-		painted := strings.HasPrefix(strings.ToLower(c), "data:") &&
-			urlsafe.OK(c, urlsafe.ImageSource)
+		painted := urlsafe.InlineRaster(c)
 		if accepted != painted {
 			t.Fatalf("SECURITY: [filefield] placeholder %q: Validate accepted=%v but render sink paints=%v. The two allow-lists must agree; a remote URL stored as a placeholder is a beacon, and a rejected-at-render value is a silently dead LQIP.", c, accepted, painted)
 		}

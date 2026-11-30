@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -15,6 +14,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/internal/fileperm"
 
 	"github.com/DonaldMurillo/gofastr/core/textsafe"
+	"github.com/DonaldMurillo/gofastr/internal/cappedbuf"
 	"github.com/DonaldMurillo/gofastr/kiln/journal"
 	"github.com/DonaldMurillo/gofastr/kiln/live"
 	"github.com/DonaldMurillo/gofastr/kiln/protocol"
@@ -25,26 +25,6 @@ var agentTurnWaitDelay = 2 * time.Second
 var agentShutdownWait = agentTurnWaitDelay + 3*time.Second
 
 const maxAgentStdout = 4 << 20
-
-type cappedBuffer struct {
-	buf       bytes.Buffer
-	limit     int
-	truncated bool
-}
-
-func (b *cappedBuffer) Write(p []byte) (int, error) {
-	if room := b.limit - b.buf.Len(); room > 0 {
-		if len(p) <= room {
-			return b.buf.Write(p)
-		}
-		b.buf.Write(p[:room])
-	}
-	b.truncated = true
-	return len(p), nil
-}
-
-func (b *cappedBuffer) Bytes() []byte { return b.buf.Bytes() }
-func (b *cappedBuffer) Len() int      { return b.buf.Len() }
 
 func countToolsAndErrors(l *live.Live) (calls, errors int) {
 	l.ReadSession(func(sess *journal.Session) {
@@ -255,7 +235,7 @@ func runOneAgentTurn(ctx context.Context, logger *log.Logger, tools *protocol.To
 	c.SysProcAttr = childProcessGroup()
 	c.Cancel = func() error { return killGroup(c.Process) }
 	c.WaitDelay = agentTurnWaitDelay
-	stdout := &cappedBuffer{limit: maxAgentStdout}
+	stdout := &cappedbuf.Buffer{Limit: maxAgentStdout}
 	c.Stdout = stdout
 	if adapter.Dir != "" {
 		if err := os.Mkdir(adapter.Dir, 0o700); err != nil && !errors.Is(err, os.ErrExist) { //gofastr:allow(fixedtmp) the fixed parent is the adapter registry's documented contract (a converted test pins /tmp/kiln-omp exists at 0700); it is created owner-only, a dir we cannot chmod 0700 (i.e. do not own) is refused below, and the agent's actual cwd is the per-turn MkdirTemp child

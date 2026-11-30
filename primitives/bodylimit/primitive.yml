@@ -4,7 +4,11 @@ code:
   - internal/bodylimit/
 twins:
   - job: Map a refused auth request body (over the cap, unreadable, undecodable, bad form) to its status and phrase, and cap it at 1 MiB.
-    why: battery/auth stays unmountable, and unmount refuses a package that imports a gofastr internal/ package; auth keeps a copy pinned to bodylimit by a parity test.
+    why: gofastr unmount refuses a battery that imports a gofastr internal/ package, and battery/auth and battery/webhook must stay unmountable, so each keeps its own copy of the refusal mapping; the parity tests run the same refusals through each copy and through bodylimit.
+    status: apart
+    parity:
+      - battery/auth.TestBodyRefusalsMatchBodylimit
+      - battery/webhook.TestIngestReadRefusalMatchesBodylimit
     sites:
       - path: internal/bodylimit/bodylimit.go
         note: MaxJSONBodyBytes, ReadRefusal, DecodeRefusal, FormRefusal.
@@ -19,6 +23,7 @@ invariants:
     rule: Bodylimit supplies the standard status and phrase for a refused request body (413 with the status phrase for overflow, 400 body_unreadable for a failed read, 400 invalid_json_body for a failed decode, and 400 invalid_form for a failed form parse), with exceptions for the pinned copies under twins and the admin ops envelope, which answers overflow with a 303 redirect and result=body-too-large for a plain form post or a 413 with the localized admin body-too-large message for a form RPC.
     enforced_by:
       - test: battery/auth.TestBodyRefusalsMatchBodylimit
+      - test: battery/webhook.TestIngestReadRefusalMatchesBodylimit
       - test: cmd/gofastr/internal/unmountcmd.TestUnmountableBatteriesImportNoInternal
 
       - test: framework/entityui.TestBulkBodyReadFailureNamesTheUnreadableBody

@@ -68,29 +68,7 @@ func ParseSort(text string, fields []schema.Field) ([]filter.ParsedSort, error) 
 		return nil, i18n.NewError(reasonSortTooMany, map[string]any{"count": len(parts), "max": maxSortTerms})
 	}
 
-	allowed := make(map[string]bool, len(fields))
-	var noQuery map[string]bool
-	alias := make(map[string]string, len(fields))
-	for _, f := range fields {
-		if f.Hidden {
-			continue
-		}
-		if f.NoQuery {
-			if noQuery == nil {
-				noQuery = make(map[string]bool, len(fields))
-			}
-			noQuery[f.Name] = true
-			if f.WireName != "" && f.WireName != f.Name {
-				noQuery[f.WireName] = true
-			}
-			continue
-		}
-		allowed[f.Name] = true
-		if f.WireName != "" && f.WireName != f.Name {
-			allowed[f.WireName] = true
-			alias[f.WireName] = f.Name
-		}
-	}
+	idx := filter.NewSortIndex(fields)
 
 	sorts := make([]filter.ParsedSort, 0, len(parts))
 	for _, part := range parts {
@@ -116,16 +94,11 @@ func ParseSort(text string, fields []schema.Field) ([]filter.ParsedSort, error) 
 				return nil, i18n.NewError(reasonSortBadDirection, map[string]any{"dir": strconv.Quote(textsafe.SanitizeControlBytes(toks[1]))})
 			}
 		}
-		if noQuery[name] {
-			return nil, i18n.NewError(reasonNotSortable, map[string]any{"field": strconv.Quote(name)})
+		col, err := idx.Column(name, reasonInvalidSortField, reasonNotSortable)
+		if err != nil {
+			return nil, err
 		}
-		if !allowed[name] {
-			return nil, i18n.NewError(reasonInvalidSortField, map[string]any{"field": strconv.Quote(name)})
-		}
-		if col, ok := alias[name]; ok {
-			name = col
-		}
-		sorts = append(sorts, filter.ParsedSort{Field: name, Desc: desc})
+		sorts = append(sorts, filter.ParsedSort{Field: col, Desc: desc})
 	}
 	return sorts, nil
 }

@@ -3,7 +3,6 @@ package appspec
 import (
 	"maps"
 	"slices"
-	"strings"
 	"testing"
 
 	"github.com/DonaldMurillo/gofastr/framework"
@@ -18,7 +17,7 @@ func TestHookTypesMatchKiln(t *testing.T) {
 	}
 }
 
-// Each when spelling names the constant whose own String is that spelling without underscores.
+// Each when spelling names the framework constant kiln's world.HookTypes registers it on.
 func TestHookTypesNameTheirConstant(t *testing.T) {
 	constants := map[string]framework.HookType{
 		"framework.BeforeCreate": framework.BeforeCreate,
@@ -36,8 +35,8 @@ func TestHookTypesNameTheirConstant(t *testing.T) {
 			t.Errorf("AppSpecHookTypes[%q] = %q, not a framework hook constant", when, name)
 			continue
 		}
-		if want := strings.ReplaceAll(when, "_", ""); c.String() != want {
-			t.Errorf("AppSpecHookTypes[%q] = %s, which fires on %s", when, name, c.String())
+		if c != world.HookTypes[when] {
+			t.Errorf("AppSpecHookTypes[%q] = %s, which fires on %s, not %s", when, name, c, world.HookTypes[when])
 		}
 	}
 }

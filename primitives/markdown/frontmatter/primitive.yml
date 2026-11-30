@@ -2,14 +2,6 @@ primitive: markdown.frontmatter
 summary: The leading key-value frontmatter block of a markdown document and the Unquote helper the skill parser shares.
 code:
   - core/markdown/frontmatter.go
-twins:
-  - job: Read a leading --- frontmatter block of key value pairs, unquoting each value.
-    why: SKILL.md frontmatter needs list values and refuses a malformed line with an error, while Render has no error channel and reads a malformed block as body; they share only Unquote, and they differ on a repeated key (first wins here, last wins in skillmd).
-    sites:
-      - path: core/markdown/frontmatter.go
-        note: splitFrontmatter, the document's frontmatter.
-      - path: framework/experimental/harness/skill/skillmd/skillmd.go
-        note: parseFrontmatter, a skill's name, description and triggers.
 invariants:
   - id: frontmatter-or-body
     rule: A leading --- pair is frontmatter only when every non-blank line between them is a key value pair with a non-blank key, a comment line opening with a hash, or an indented or - item line continuing a key; otherwise the whole block is body.
@@ -46,3 +38,11 @@ decisions:
       - option: Parse full YAML.
         why: It needs a YAML dependency in core for lists and maps the docs do not use.
     upholds: [frontmatter-or-body]
+  - id: skill-frontmatter-is-another-reader
+    date: 2026-11-30
+    status: accepted
+    decision: core/markdown's splitFrontmatter and skillmd's parseFrontmatter are not twins and stay two readers sharing markdown.Unquote; the twins entry is gone.
+    rejected:
+      - option: One frontmatter parser for both.
+        why: A document's frontmatter is flat key value pairs and a malformed block reads as body because Render has no error channel, while a SKILL.md's carries list values and must refuse a malformed line with an error; one parser would need both grammars and both failure modes behind a switch.
+    revisit_if: Document frontmatter gains list values or an error channel.

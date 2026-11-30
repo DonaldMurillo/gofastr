@@ -139,23 +139,29 @@ func runtimeOwned(src, name string) bool {
 // whose controls are dead DOM, because the module never loads, and a
 // marker for a hook no Spec declares is the kernel fetching a module
 // for markup this package cannot render.
+// wantMarkers are the markers the module must load on, each a root hook a Spec declares.
+var wantMarkers = []string{
+	"[data-hui-reveal]", "[data-hui-color]",
+	"[data-hui-form-errors]", "[data-hui-action]", "[data-hui-drop]",
+	"[data-hui-system]", "[data-hui-table]", "[data-hui-selection]",
+}
+
 func TestBehaviorIsRegisteredWithItsMarkers(t *testing.T) {
 	e, ok := uiregistry.LookupBehavior(BehaviorName)
 	if !ok {
 		t.Fatalf("%q is not registered: every data-hui-* hook this package renders would be bound to nothing", BehaviorName)
 	}
-	if len(e.Markers) != len(behaviorMarkers) {
-		t.Fatalf("%q registers %d markers, behaviorMarkers lists %d: the two lists have drifted",
-			BehaviorName, len(e.Markers), len(behaviorMarkers))
+	if len(e.Markers) != len(wantMarkers) {
+		t.Fatalf("%q registers %d markers, want %d: %v", BehaviorName, len(e.Markers), len(wantMarkers), e.Markers)
 	}
 	registered := map[string]bool{}
 	for _, m := range e.Markers {
 		registered[m] = true
 	}
 	declared := declaredHooks()
-	for _, m := range behaviorMarkers {
+	for _, m := range wantMarkers {
 		if !registered[m] {
-			t.Errorf("marker %s is listed in behaviorMarkers and not registered: a page carrying it loads nothing", m)
+			t.Errorf("marker %s is not registered: a page carrying it loads nothing", m)
 		}
 		if !declared[strings.Trim(m, "[]")] {
 			t.Errorf("marker %s is not a hook any Spec declares: the kernel would load the module for markup this package cannot render", m)

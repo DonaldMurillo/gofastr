@@ -93,7 +93,7 @@ func (a *App) guardDevMCPBind(addr, network string) {
 }
 
 func (a *App) guardDevLiveReloadBind(addr, network string) {
-	if bindIsLocal(addr, network) || config.EnvBool(dev.LiveReloadExposeEnv) {
+	if dev.LiveReloadKept(bindIsLocal(addr, network)) {
 		return
 	}
 	switch dev.WithdrawLiveReload(a.router) {

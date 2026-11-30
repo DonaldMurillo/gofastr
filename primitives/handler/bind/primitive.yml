@@ -8,14 +8,6 @@ code:
   - core/handler/tool.go
 docs:
   - framework/docs/content/core-packages.md
-twins:
-  - job: Bind a tagged query or path value of one typed input from an HTTP request and from MCP tool params.
-    why: Bind receives values the router and URL parsing already produced and cuts a query or path value at its first control byte, while ToolAdapter has no router before it and refuses such a value 400; the tag walk, setters and body decode are already shared.
-    sites:
-      - path: core/handler/bind.go
-        note: bindQuery, bindPath and sanitizeQueryParam.
-      - path: core/handler/tool.go
-        note: bindToolParams.
 invariants:
   - id: source-priority
     rule: Bind applies header, query, path, then the JSON body, a present later value replacing an earlier one and an absent body property keeping it, with tags on untagged embedded structs promoted and nil embedded pointers allocated only when a value arrives.
@@ -78,6 +70,12 @@ invariants:
       - test: core/handler.TestBindDecodeErrorsArePhrased
       - test: core/handler.TestJSONPathEscapesAndCaps
       - test: core/handler.TestToolParamErrorsUseJSONTypes
+  - id: one-tagged-value-step
+    rule: Bind's query and path binding and ToolAdapter's tool params set a tagged field through bindTaggedValue, so the absent test, the setters and the 400 naming source and name are one step; the transports differ only in screening control bytes, which Bind cuts off a value the router already parsed and ToolAdapter refuses.
+    enforced_by:
+      - test: core/handler.TestBindAndToolParamsAgree
+      - test: core/handler.TestBindEmptyQueryIsAbsent
+      - test: core/handler.TestToolAdapterEmptyParam
 decisions:
   - id: bind-decodes-through-unmarshal-strict
     date: 2026-11-19
@@ -95,3 +93,12 @@ decisions:
       - option: Keep encoding/json's last-wins.
         why: A reviewer or log reads the first value while the handler runs the last.
     upholds: [one-strict-decode]
+  - id: bind-step-shared-screening-apart
+    date: 2026-11-30
+    status: accepted
+    decision: bindQuery's, bindPath's and bindToolParams' own absent-settable-set-fail sequences are gone; all three call bindTaggedValue. The control-byte screening stays per transport on purpose, Bind cutting the router-produced value as router.Param does and ToolAdapter, with no router before it, refusing the value 400.
+    rejected:
+      - option: Make ToolAdapter cut control bytes like Bind.
+        why: A tool caller hands the value over whole, so a cut would bind something it never sent; the refusal tells it.
+    revisit_if: MCP tool params gain a router-like parse before ToolAdapter.
+    upholds: [one-tagged-value-step]

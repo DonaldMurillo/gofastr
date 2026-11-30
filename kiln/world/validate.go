@@ -1,6 +1,7 @@
 package world
 
 import (
+	"cmp"
 	"fmt"
 	"maps"
 	"net/http"
@@ -9,6 +10,8 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/core/router"
 	"github.com/DonaldMurillo/gofastr/framework/entity"
+	"github.com/DonaldMurillo/gofastr/framework/hook"
+	"github.com/DonaldMurillo/gofastr/internal/mountpath"
 )
 
 // The checks in this file are the shared half of a parity contract: the
@@ -50,8 +53,13 @@ func ValidatePageTree(n Node) error {
 	return nil
 }
 
-// NormalizeAPIPrefix trims slashes off api_prefix and defaults it to
-// "api", in place. It applies to EVERY app-config write, however the
+// CleanAPIPrefix spells an api_prefix the way the world stores it: the
+// path framework.App mounts entity CRUD at, without its leading slash.
+func CleanAPIPrefix(prefix string) string {
+	return strings.TrimPrefix(mountpath.NormalizePrefix(prefix), "/")
+}
+
+// NormalizeAPIPrefix cleans api_prefix and defaults it to "api", in place. It applies to EVERY app-config write, however the
 // write arrived.
 //
 // The prefix is load-bearing rather than cosmetic. It decides where
@@ -63,10 +71,7 @@ func NormalizeAPIPrefix(c *AppConfig) {
 	if c == nil {
 		return
 	}
-	c.APIPrefix = strings.Trim(c.APIPrefix, "/")
-	if c.APIPrefix == "" {
-		c.APIPrefix = "api"
-	}
+	c.APIPrefix = apiPrefixOrDefault(c.APIPrefix)
 }
 
 // ValidateAppConfig normalizes the prefix and additionally requires a
@@ -205,13 +210,21 @@ func patternsConflict(a, b string) (conflict bool) {
 	return false
 }
 
-// HookEvents is the closed set of hook `when` values, the ones
-// kiln/render's mapHookType binds to a framework hook type. Anything else
-// fails the rebuild, so it is refused before the hook enters the world.
-var HookEvents = []string{
-	"before_create", "after_create", "before_update", "after_update",
-	"before_delete", "after_delete", "before_list", "after_list",
+// HookTypes is the closed set of hook `when` values and the framework hook
+// type each registers; anything else is refused before it enters the world.
+var HookTypes = map[string]hook.HookType{
+	"before_create": hook.BeforeCreate, "after_create": hook.AfterCreate,
+	"before_update": hook.BeforeUpdate, "after_update": hook.AfterUpdate,
+	"before_delete": hook.BeforeDelete, "after_delete": hook.AfterDelete,
+	"before_list": hook.BeforeList, "after_list": hook.AfterList,
 }
+
+// HookEvents is HookTypes' names in lifecycle order.
+var HookEvents = func() []string {
+	names := slices.Collect(maps.Keys(HookTypes))
+	slices.SortFunc(names, func(a, b string) int { return cmp.Compare(HookTypes[a], HookTypes[b]) })
+	return names
+}()
 
 // ValidateHook checks a hook the way the render step will need it: an
 // id, an entity to attach to, a known event, and an action kind a hook
@@ -224,7 +237,7 @@ func ValidateHook(h *Hook) error {
 	if h.Entity == "" {
 		return fmt.Errorf("hook %q: missing entity", h.ID)
 	}
-	if !slices.Contains(HookEvents, h.When) {
+	if _, ok := HookTypes[h.When]; !ok {
 		return fmt.Errorf("hook %q: unknown hook event %q (want one of %s)", h.ID, h.When, strings.Join(HookEvents, ", "))
 	}
 	if err := ValidateHookAction(h.Action); err != nil {
@@ -279,7 +292,7 @@ func EntityMountPath(prefix string, e *Entity) string {
 	if table == "" {
 		return ""
 	}
-	prefix = strings.Trim(prefix, "/")
+	prefix = CleanAPIPrefix(prefix)
 	if prefix == "" {
 		return "/" + table
 	}
@@ -323,7 +336,11 @@ func EntityCollidesWithPage(w *World, e *Entity) string {
 // apiPrefix is the prefix entity CRUD mounts under: the configured one,
 // defaulting to "api" the way NormalizeAPIPrefix does.
 func apiPrefix(w *World) string {
-	if p := strings.Trim(w.App.APIPrefix, "/"); p != "" {
+	return apiPrefixOrDefault(w.App.APIPrefix)
+}
+
+func apiPrefixOrDefault(prefix string) string {
+	if p := CleanAPIPrefix(prefix); p != "" {
 		return p
 	}
 	return "api"

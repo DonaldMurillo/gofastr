@@ -35,6 +35,8 @@ type config struct {
 	// verify is a gofastr binary built from this checkout, so every guide
 	// cell is graded by the same contract catalog.
 	verify string
+	asUser string
+	as     *runAs
 }
 
 func main() {
@@ -49,6 +51,7 @@ func main() {
 	flag.DurationVar(&cfg.timeout, "timeout", 25*time.Minute, "timeout per cell")
 	flag.BoolVar(&cfg.keep, "keep", false, "keep each cell's workspace after it is graded")
 	flag.Float64Var(&cfg.cellBudget, "cell-budget", 2, "most one cell may spend, in USD")
+	flag.StringVar(&cfg.asUser, "as-user", "", "run each cell's agent and its go test grading as this local account, which must already be signed in to Claude Code; the eval runs as root")
 	budget := flag.Float64("budget", 10, "stop starting cells once the run has spent this much, in USD; cells already running finish, so a run can pass it by -concurrency times -cell-budget")
 	suite := flag.String("suite", suiteTrap, "which tasks to run: trap, replay, guide or all")
 	runs := flag.Int("runs", 1, "trials per task and condition")
@@ -183,6 +186,11 @@ func run(cfg config, suite string, tasksFilter, conditionsFilter []string, runs 
 	if cfg.out, err = filepath.Abs(cfg.out); err != nil {
 		return err
 	}
+	if cfg.asUser != "" {
+		if cfg.as, cfg.work, err = lookupRunAs(cfg.asUser, cfg.work); err != nil {
+			return err
+		}
+	}
 	if cfg.work == "" {
 		if cfg.work, err = os.MkdirTemp("", "primitives-eval-"); err != nil {
 			return err
@@ -258,6 +266,14 @@ func run(cfg config, suite string, tasksFilter, conditionsFilter []string, runs 
 	}
 	fmt.Printf("\nspent $%.2f; results in %s\n", spent, cfg.out)
 	return nil
+}
+
+// allowGitOnCells lets this process's git read cells another account owns.
+func allowGitOnCells() {
+	n, _ := strconv.Atoi(os.Getenv("GIT_CONFIG_COUNT"))
+	os.Setenv(fmt.Sprintf("GIT_CONFIG_KEY_%d", n), "safe.directory")
+	os.Setenv(fmt.Sprintf("GIT_CONFIG_VALUE_%d", n), "*")
+	os.Setenv("GIT_CONFIG_COUNT", strconv.Itoa(n+1))
 }
 
 func gitOutput(dir string, args ...string) (string, error) {

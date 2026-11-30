@@ -4,14 +4,6 @@ code:
   - cmd/gofastr/internal/harnesscmd/harness_creds.go
 docs:
   - framework/docs/content/harness-architecture.md
-twins:
-  - job: Derive the credential-store key (a 32-byte machine key as is, else PBKDF2 of the passphrase with the 32-byte salt in the config directory) and open creds.enc there.
-    why: The harness package's deriveCredstoreKey and readOrCreateSalt are unexported and take a harness Config, so the creds subcommand, which opens the store without booting a harness, has its own copy; TestCredsAddIsReadByTheHarness pins them to one result.
-    sites:
-      - path: cmd/gofastr/internal/harnesscmd/harness_creds.go
-        note: openCredstore, deriveCredstoreKeyFromEnv and credsReadOrCreateSalt.
-      - path: framework/experimental/harness/harness.go
-        note: New's creds.enc path, deriveCredstoreKey and readOrCreateSalt.
 invariants:
   - id: one-config-directory
     rule: gofastr harness, gofastr harness mcp and gofastr harness creds use one config directory, $XDG_CONFIG_HOME/gofastr/harness when XDG_CONFIG_HOME is an absolute path and ~/.config/gofastr/harness otherwise, so a credential creds add stores is the one the booted harness reads.
@@ -38,6 +30,12 @@ invariants:
     rule: creds list prints provider and account only, sorted by provider then account.
     enforced_by:
       - test: cmd/gofastr/internal/harnesscmd.TestCredsListIsSorted
+  - id: one-store-opener
+    rule: gofastr harness creds and harness.New both resolve the store key through credstore.DirKey and open the store through credstore.OpenDir, so a credential either one writes the other reads.
+    enforced_by:
+      - test: cmd/gofastr/internal/harnesscmd.TestCredsAddIsReadByTheHarness
+      - test: framework/experimental/harness/provider/credstore.TestDirKeyPrefersTheMachineKeyAndRefusesNone
+      - test: framework/experimental/harness/provider/credstore.TestDirKeySaltIsOwnerOnly
 decisions:
   - id: relative-xdg-config-home-ignored
     date: 2026-11-28
@@ -57,3 +55,12 @@ decisions:
       - option: Drop the argv form.
         why: The documented interface takes it, so it stays, with the warning.
     upholds: [dash-reads-the-secret-off-argv]
+  - id: store-opener-in-credstore
+    date: 2026-11-30
+    status: accepted
+    decision: The key derivation and creds.enc path live once, in credstore.DirKey and credstore.OpenDir; the harness package's deriveCredstoreKey and readOrCreateSalt and the creds subcommand's credsReadOrCreateSalt are gone, and the subcommand keeps only reading the two environment variables.
+    rejected:
+      - option: Export the harness package's helpers.
+        why: They take a harness Config, which the creds subcommand does not build, and the credential store package is the layer both already import.
+    revisit_if: The harness gains a key source the creds subcommand cannot read from the environment.
+    upholds: [one-store-opener]
