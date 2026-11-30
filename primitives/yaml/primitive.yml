@@ -6,15 +6,12 @@ docs:
   - framework/docs/content/app-spec.md
 on_change:
   - A change to what the subset accepts updates the YAML subset list in framework/docs/content/app-spec.md.
-twins:
-  - job: Find which bytes of one line sit inside a quoted scalar.
-    why: 'splitMapping only needs the key side of "key: value" and keeps its own quote loop; folding it into quoteScanner is work not yet done.'
-    sites:
-      - path: core/yaml/yaml.go
-        note: quoteScanner.next, used by stripComment and splitInline.
-      - path: core/yaml/yaml.go
-        note: splitMapping, which opens a quote only before any key text and finds the first unquoted colon followed by whitespace.
 invariants:
+  - id: one-quote-scanner
+    rule: stripComment, splitInline and splitMapping find quoted bytes through the one quoteScanner, so a colon, comma or hash inside a quoted scalar is skipped by all three alike.
+    enforced_by:
+      - test: core/yaml.TestSplitMappingSharesQuoteScanner
+      - test: core/yaml.TestPlainApostropheIsNotAQuote
   - id: bom-and-comments
     rule: 'Parse skips a leading byte order mark and treats # as a comment only outside a quoted scalar and at the start of a line or after a space or tab.'
     enforced_by:
@@ -133,3 +130,11 @@ decisions:
       - option: Accept whatever strconv.ParseFloat accepts.
         why: It also reads hex floats (0x1.8p1) and digit underscores (1_000.5), which every other YAML reader treats as strings.
     upholds: [core-schema-scalars]
+  - id: one-quote-scanner
+    date: 2026-11-30
+    status: accepted
+    decision: splitMapping walks the line with quoteScanner like stripComment and splitInline; its own quote loop, which opened a quote only before any key text, is removed.
+    rejected:
+      - option: Keep splitMapping's own loop because it needs only the key side.
+        why: It read a colon inside a quote that follows a flow bracket or a dash as the key separator, while the comment and inline-list scanners did not.
+    upholds: [one-quote-scanner]
