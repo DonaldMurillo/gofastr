@@ -253,8 +253,8 @@ func appSpecPWAOptionLiteral(bp appspec.AppSpec) string {
 		fields = append(fields, fmt.Sprintf("BackgroundColor: %q", p.BackgroundColor))
 	}
 	var deny []string
-	if prefix := strings.Trim(bp.App.APIPrefix, "/"); prefix != "" && prefix != "api" {
-		deny = append(deny, "/"+prefix)
+	if base := bp.App.APIBase(); base != "" && base != "/api" {
+		deny = append(deny, base)
 	}
 	if bp.App.Auth.Enabled {
 		if base := appSpecAuthBase(bp); base != "/auth" {
