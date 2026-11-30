@@ -27,6 +27,9 @@ type SQLStore struct {
 	// the table has them, whoever added them.
 	addScope bool
 	scoped   bool
+	// betweenRunAndPause, when set, runs between RecordOutcome's two
+	// statements; tests read there.
+	betweenRunAndPause func()
 }
 
 // SQLOption configures SQLStore.
@@ -882,10 +885,13 @@ func (s *SQLStore) RecordOutcome(ctx context.Context, id string, dead bool, paus
 	}); err != nil || pauseAt <= 0 {
 		return false, err
 	}
+	if s.betweenRunAndPause != nil {
+		s.betweenRunAndPause()
+	}
 	var paused bool
 	err := sqlbusy.Retry(ctx, func(ctx context.Context) error {
 		res, err := s.db.ExecContext(ctx, fmt.Sprintf(
-			"UPDATE %s SET active = 0 WHERE id = %s AND active = 1 AND consecutive_failures >= %s",
+			"UPDATE %s SET active = 0, revision = revision + 1 WHERE id = %s AND active = 1 AND consecutive_failures >= %s",
 			s.subTable, s.placeholder(1), s.placeholder(2)), id, pauseAt)
 		if err != nil {
 			return err

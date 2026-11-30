@@ -719,11 +719,17 @@ func (m *Manager) leaseTooShort(d Delivery) bool {
 	if d.claimedUntil.IsZero() {
 		return false
 	}
+	return m.nowFn().Add(m.sendBudget()).After(d.claimedUntil)
+}
+
+// sendBudget is how much of a claim a send needs left: half the lease, or
+// the client timeout when that is shorter.
+func (m *Manager) sendBudget() time.Duration {
 	need := m.opts.LeasePeriod / 2
 	if t := m.opts.HTTPClient.Timeout; t > 0 {
 		need = min(t, need)
 	}
-	return m.nowFn().Add(need).After(d.claimedUntil)
+	return need
 }
 
 func (m *Manager) releaseClaims(ctx context.Context, r claimReleaser, ds []Delivery) {
@@ -775,6 +781,7 @@ func (m *Manager) attempt(ctx context.Context, d Delivery) {
 		d.UpdatedAt = m.nowFn()
 		m.logf("webhook: delivery %s: dead-lettered without sending, %s", d.ID, d.LastError)
 		m.saveDelivery(d)
+		m.recordOutcome(ctx, Subscriber{ID: d.SubscriberID}, d.Event, true)
 		return
 	}
 	m.deliveriesTotal.Add(1)
@@ -799,7 +806,20 @@ func (m *Manager) attempt(ctx context.Context, d Delivery) {
 		m.saveDelivery(d)
 		return
 	}
-	if !m.authorized(ctx, *sub, d.Event) {
+	allowed := true
+	if m.asksAuthorization(*sub) {
+		budget := m.authorizeBudget(d)
+		if budget <= 0 {
+			m.refundShutdown(ctx, d)
+			return
+		}
+		allowed = m.authorizedWithin(ctx, *sub, d.Event, budget)
+		if ctx.Err() != nil || m.leaseTooShort(d) {
+			m.refundShutdown(ctx, d)
+			return
+		}
+	}
+	if !allowed {
 		m.failuresTotal.Add(1)
 		d.Status = StatusDead
 		d.LastError = "subscriber no longer authorized"
