@@ -1,6 +1,7 @@
 package cache
 
 import (
+	"container/heap"
 	"container/list"
 	"context"
 	"encoding/json"
@@ -14,12 +15,37 @@ import (
 type memoryEntry struct {
 	data      []byte
 	expiresAt time.Time
-	hasExpiry bool
 	lru       *list.Element
+	heapIndex int
 }
 
 func (e *memoryEntry) isExpired() bool {
-	return e.hasExpiry && time.Now().After(e.expiresAt)
+	return !e.expiresAt.IsZero() && time.Now().After(e.expiresAt)
+}
+
+type expiryHeap []*memoryEntry
+
+func (h expiryHeap) Len() int           { return len(h) }
+func (h expiryHeap) Less(i, j int) bool { return h[i].expiresAt.Before(h[j].expiresAt) }
+
+func (h expiryHeap) Swap(i, j int) {
+	h[i], h[j] = h[j], h[i]
+	h[i].heapIndex, h[j].heapIndex = i, j
+}
+
+func (h *expiryHeap) Push(x any) {
+	entry := x.(*memoryEntry)
+	entry.heapIndex = len(*h)
+	*h = append(*h, entry)
+}
+
+func (h *expiryHeap) Pop() any {
+	last := len(*h) - 1
+	entry := (*h)[last]
+	entry.heapIndex = -1
+	(*h)[last] = nil
+	*h = (*h)[:last]
+	return entry
 }
 
 // MemoryCache is an in-memory Cache implementation backed by a map with
@@ -31,6 +57,7 @@ type MemoryCache struct {
 	stopCh   chan struct{}
 	stopOnce sync.Once
 	lruList  *list.List
+	expiries expiryHeap
 }
 
 // NewMemoryCache creates a new in-memory cache.
@@ -77,9 +104,25 @@ func (mc *MemoryCache) cleanupLoop() {
 func (mc *MemoryCache) evictExpired() {
 	mc.mu.Lock()
 	defer mc.mu.Unlock()
+	mc.evictExpiredLocked()
+}
+
+func (mc *MemoryCache) evictExpiredLocked() {
+	if mc.lruList != nil {
+		if len(mc.expiries) == 0 {
+			return
+		}
+		now := time.Now()
+		for len(mc.expiries) > 0 && now.After(mc.expiries[0].expiresAt) {
+			entry := mc.expiries[0]
+			mc.removeLocked(entry.lru.Value.(string), entry)
+		}
+		return
+	}
+
 	now := time.Now()
 	for k, v := range mc.items {
-		if v.hasExpiry && now.After(v.expiresAt) {
+		if !v.expiresAt.IsZero() && now.After(v.expiresAt) {
 			mc.removeLocked(k, v)
 		}
 	}
@@ -92,7 +135,7 @@ func (mc *MemoryCache) Len() int {
 	now := time.Now()
 	live := 0
 	for _, entry := range mc.items {
-		if !entry.hasExpiry || !now.After(entry.expiresAt) {
+		if entry.expiresAt.IsZero() || !now.After(entry.expiresAt) {
 			live++
 		}
 	}
@@ -102,8 +145,26 @@ func (mc *MemoryCache) Len() int {
 func (mc *MemoryCache) removeLocked(key string, entry *memoryEntry) {
 	delete(mc.items, key)
 	if mc.lruList != nil && entry != nil && entry.lru != nil {
+		mc.removeExpiryLocked(entry)
 		mc.lruList.Remove(entry.lru)
 		entry.lru = nil
+	}
+}
+
+func (mc *MemoryCache) removeExpiryLocked(entry *memoryEntry) {
+	if entry.heapIndex >= 0 {
+		heap.Remove(&mc.expiries, entry.heapIndex)
+	}
+}
+
+func (mc *MemoryCache) replaceExpiryLocked(old, entry *memoryEntry) {
+	if old.heapIndex >= 0 && !entry.expiresAt.IsZero() {
+		entry.heapIndex = old.heapIndex
+		old.heapIndex = -1
+		mc.expiries[entry.heapIndex] = entry
+		heap.Fix(&mc.expiries, entry.heapIndex)
+	} else {
+		mc.removeExpiryLocked(old)
 	}
 }
 
@@ -174,9 +235,9 @@ func (mc *MemoryCache) Set(_ context.Context, key string, value any, ttl time.Du
 
 	entry := &memoryEntry{
 		data:      data,
-		hasExpiry: effectiveTTL > 0,
+		heapIndex: -1,
 	}
-	if entry.hasExpiry {
+	if effectiveTTL > 0 {
 		entry.expiresAt = time.Now().Add(effectiveTTL)
 	}
 
@@ -190,22 +251,24 @@ func (mc *MemoryCache) Set(_ context.Context, key string, value any, ttl time.Du
 			} else {
 				entry.lru = mc.lruList.PushFront(k)
 			}
-			mc.items[k] = entry
+			mc.replaceExpiryLocked(existing, entry)
 		} else {
-			entry.lru = mc.lruList.PushFront(k)
-			mc.items[k] = entry
-			for len(mc.items) > mc.cfg.maxEntries {
-				oldest := mc.lruList.Back()
-				if oldest == nil {
-					break
+			if len(mc.items) >= mc.cfg.maxEntries {
+				mc.evictExpiredLocked()
+				if len(mc.items) >= mc.cfg.maxEntries {
+					if oldest := mc.lruList.Back(); oldest != nil {
+						key := oldest.Value.(string)
+						mc.removeLocked(key, mc.items[key])
+					}
 				}
-				ok := oldest.Value.(string)
-				mc.removeLocked(ok, mc.items[ok])
 			}
+			entry.lru = mc.lruList.PushFront(k)
 		}
-	} else {
-		mc.items[k] = entry
+		if !entry.expiresAt.IsZero() && entry.heapIndex < 0 {
+			heap.Push(&mc.expiries, entry)
+		}
 	}
+	mc.items[k] = entry
 	mc.mu.Unlock()
 	return nil
 }
@@ -246,6 +309,7 @@ func (mc *MemoryCache) Clear(_ context.Context) error {
 	mc.items = make(map[string]*memoryEntry)
 	if mc.lruList != nil {
 		mc.lruList.Init()
+		mc.expiries = nil
 	}
 	mc.mu.Unlock()
 	return nil
