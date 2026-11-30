@@ -64,7 +64,7 @@ invariants:
   - id: watch-data-cap-excludes-line-framing
     applies:
       - cmd/gofastr/internal/appgen/generate_sdkjs.go
-    rule: A single SSE data field can carry exactly 1 MiB of raw payload after excluding the BOM, field prefix and line ending. JavaScript counts the original bytes even when decoding replaces malformed UTF-8. One payload byte more reports the event data cap, not the line cap.
+    rule: A single SSE data field can carry exactly 1 MiB of raw payload after excluding the BOM, field prefix and line ending. JavaScript counts the original bytes even when decoding replaces malformed UTF-8, subtracting the UTF-16 valueStart from the raw lineBytes only for data fields, whose prefix and optional space are ASCII. One payload byte more reports the event data cap, not the line cap.
     enforced_by:
       - test: cmd/gofastr/internal/appgen.TestSDKClientsBoundSSEEventData
   - id: go-watch-handles-truncated-streams
