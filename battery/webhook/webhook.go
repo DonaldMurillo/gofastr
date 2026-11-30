@@ -361,6 +361,9 @@ func New(s Store, opts Options) *Manager {
 		stopCh:           make(chan struct{}),
 		nowFn:            time.Now,
 	}
+	if c, ok := s.(clockedStore); ok {
+		c.useClock(func() time.Time { return m.nowFn() })
+	}
 	m.scopedClient, m.scopedCredClient = opts.HTTPClient, m.credClient
 	if opts.AllowPrivateNetworks {
 		m.scopedClient = deliveryClient(callerClient, false)
@@ -452,13 +455,34 @@ func (m *Manager) Subscribe(ctx context.Context, s Subscriber) (Subscriber, erro
 	} else if !s.Active {
 		s.Active = true
 	}
-	if err := m.store.AddSubscriber(ctx, s); err != nil {
+	revision, err := m.addSubscriber(ctx, s)
+	if err != nil {
 		return Subscriber{}, err
 	}
-	if s.Revision != 0 {
-		s.Revision++
-	}
+	s.Revision = revision
 	return s, nil
+}
+
+// revisionAdder is a store that answers the revision a subscriber write
+// left stored; MemoryStore and SQLStore are.
+type revisionAdder interface {
+	addSubscriber(ctx context.Context, s Subscriber) (int64, error)
+}
+
+// addSubscriber writes s and answers the revision the store now holds. A
+// store that cannot say answers s.Revision+1 after a revisioned write and
+// zero after a blind one.
+func (m *Manager) addSubscriber(ctx context.Context, s Subscriber) (int64, error) {
+	if ra, ok := m.store.(revisionAdder); ok {
+		return ra.addSubscriber(ctx, s)
+	}
+	if err := m.store.AddSubscriber(ctx, s); err != nil {
+		return 0, err
+	}
+	if s.Revision != 0 {
+		return s.Revision + 1, nil
+	}
+	return 0, nil
 }
 
 // maxConflictRetries bounds a read-modify-write that loses to another write.

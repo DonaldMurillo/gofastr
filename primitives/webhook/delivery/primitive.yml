@@ -147,6 +147,10 @@ invariants:
     enforced_by:
       - test: battery/webhook.TestSubscribeRefusesAuthOnSigHeader
       - test: battery/webhook/webhookapi.TestLimitsAndBadURL
+  - id: subscribe-answers-the-stored-revision
+    rule: Subscribe answers the Revision the store holds after its write, for a subscriber built by hand (zero Revision) as for one read back, so the answer can be written again; a store outside MemoryStore and SQLStore answers Revision plus one after a revisioned write and zero after a blind one.
+    enforced_by:
+      - test: battery/webhook.TestSubscribeReturnsTheStoredRevision
   - id: rotation-overlap-signs-both
     rule: While a rotation overlaps, a delivery signs the format's Header with the previous secret and its NextHeader with the current one; once PreviousSecretUntil passes, or with no NextHeader or a zero overlap, only the current secret signs and no NextHeader is sent.
     enforced_by:
@@ -159,6 +163,7 @@ invariants:
       - test: battery/webhook.TestRotateSecretInRefusesOtherScopes
       - test: battery/webhook.TestSubscribeRefusesBadRotationState
       - test: battery/webhook.TestRotateSecretRetriesOnConflict
+      - test: battery/webhook.TestRotateSecretInRetriesOnConflict
   - id: verify-accepts-the-next-header
     rule: VerifyRequest, TimestampedVerifier and SignatureFormat.Verify accept a signature in Header or NextHeader, never one made with another secret, VerifyRequest leaves the caller's headers as they were, Validate refuses a NextHeader that repeats another header, and a credential header may not be the format's NextHeader, at Subscribe or at send.
     enforced_by:
