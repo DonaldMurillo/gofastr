@@ -77,15 +77,22 @@ func (p projectionApp) createAsAlice(t *testing.T) {
 }
 
 // settle waits until the global subscriber holds want deliveries: the bus
-// emits CRUD events asynchronously.
+// emits CRUD events asynchronously. The publish queues the global delivery
+// first and a scoped one right after, so a test expecting one waits for it
+// with waitFor.
 func (p projectionApp) settle(t *testing.T, want int) {
 	t.Helper()
-	deadline := time.Now().Add(3 * time.Second)
-	for len(p.payloads(t, p.global)) < want && time.Now().Before(deadline) {
-		time.Sleep(5 * time.Millisecond)
-	}
+	p.waitFor(t, p.global, want)
 	if got := len(p.payloads(t, p.global)); got != want {
 		t.Fatalf("the global subscriber got %d deliveries, want %d", got, want)
+	}
+}
+
+func (p projectionApp) waitFor(t *testing.T, sub Subscriber, want int) {
+	t.Helper()
+	deadline := time.Now().Add(3 * time.Second)
+	for len(p.payloads(t, sub)) < want && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
 	}
 }
 
@@ -128,6 +135,7 @@ func TestScopedBridgeDeliversTheReadShape(t *testing.T) {
 	})
 	p.createAsAlice(t)
 	p.settle(t, 1)
+	p.waitFor(t, p.aliceSub, 1)
 	got := p.payloads(t, p.aliceSub)
 	if len(got) != 1 {
 		t.Fatalf("alice's subscriber got %d deliveries, want 1", len(got))
@@ -182,6 +190,7 @@ func TestScopedBridgeRedactsAfterProjecting(t *testing.T) {
 		}))
 	p.createAsAlice(t)
 	p.settle(t, 1)
+	p.waitFor(t, p.aliceSub, 1)
 	got := p.payloads(t, p.aliceSub)
 	if len(got) != 1 || strings.Contains(got[0], `"title"`) || !strings.Contains(got[0], `"card":"****"`) {
 		t.Errorf("alice's payload = %v, want the projected record without the redacted title", got)
