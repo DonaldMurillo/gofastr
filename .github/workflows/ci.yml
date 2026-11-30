@@ -257,12 +257,12 @@ jobs:
         # code goes uncovered in the coverage-floors gate. Installing it lets
         # the probes actually run. If unprivileged user namespaces are
         # restricted on the runner the probes still skip cleanly, never fail.
-        run: sudo apt-get update && sudo apt-get install -y bubblewrap
+        run: scripts/apt-install.sh bubblewrap
 
       - name: Install Linux desktop runtime and virtual display
         # The desktop steps moved to the lint job (2026-11); the libraries
         # stay here so the suites below see the runner they always did.
-        run: sudo apt-get install -y libwebkit2gtk-4.1-0 libnotify4 dbus xvfb xauth dunst xdotool xcompmgr
+        run: scripts/apt-install.sh libwebkit2gtk-4.1-0 libnotify4 dbus xvfb xauth dunst xdotool xcompmgr
 
       - name: Install the gofastr binary
         # cmd/gofastr e2e tests (migrate diff/generate, app spec) skip
@@ -489,7 +489,7 @@ jobs:
       - name: Install Linux desktop runtime and virtual display
         # Runtime libraries only: the shell must still build with CGO=0,
         # without GTK headers or a C wrapper. Keep WebKit's sandbox enabled.
-        run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-0 libnotify4 dbus xvfb xauth dunst xdotool xcompmgr
+        run: scripts/apt-install.sh libwebkit2gtk-4.1-0 libnotify4 dbus xvfb xauth dunst xdotool xcompmgr
 
       # The three gates `make build` runs locally (see Makefile + cmd/check-csp,
       # cmd/check-embed, cmd/repolint). The test job's Build step uses plain
@@ -697,7 +697,7 @@ jobs:
           install-dependencies: true
 
       - name: Install bubblewrap (the framework's sandbox probes)
-        run: sudo apt-get update && sudo apt-get install -y bubblewrap
+        run: scripts/apt-install.sh bubblewrap
 
       - name: Install the gofastr binary
         run: go install ./cmd/gofastr
@@ -862,7 +862,7 @@ jobs:
 
       - name: Install bubblewrap (the linux backend; prlimit ships in util-linux)
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y bubblewrap
+        run: scripts/apt-install.sh bubblewrap
 
       - name: Conformance report from a host app binary
         run: |
@@ -1256,7 +1256,7 @@ jobs:
           install-dependencies: true
 
       - name: Install bubblewrap (the sandbox probes skip without it)
-        run: sudo apt-get update && sudo apt-get install -y bubblewrap
+        run: scripts/apt-install.sh bubblewrap
 
       - name: Install the gofastr binary (the cmd/gofastr e2e tests skip without it)
         run: go install ./cmd/gofastr
