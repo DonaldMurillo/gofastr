@@ -339,7 +339,8 @@ func TestBridgeRecordsEventTenant(t *testing.T) {
 
 // PublishScopedFunc gives each owner or tenant subscriber the payload its
 // function answers, skips one it refuses or answers with a payload that is
-// not JSON or too large, and still delivers to the rest.
+// not JSON or too large, and still delivers to the rest; it asks for every
+// payload before it queues the first delivery.
 func TestPublishScopedFuncSkipsOnlyTheRefusedSubscriber(t *testing.T) {
 	ctx := context.Background()
 	store := NewMemoryStore()
@@ -362,6 +363,9 @@ func TestPublishScopedFuncSkipsOnlyTheRefusedSubscriber(t *testing.T) {
 	}
 	huge := []byte(`"` + strings.Repeat("x", MaxPayloadBytes) + `"`)
 	n, err := m.PublishScopedFunc(ctx, ev, "order.created", []byte(`{"app":1}`), func(s Subscriber) ([]byte, bool) {
+		if ds, _ := store.ListDeliveries(ctx, "global", 0); len(ds) != 0 {
+			t.Error("a delivery was queued before every scoped payload was settled")
+		}
 		switch s.ID {
 		case "tenant":
 			return []byte(`{"view":"tenant"}`), true

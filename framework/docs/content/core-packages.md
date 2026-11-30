@@ -84,7 +84,7 @@ Most apps touch only `handler`, `router`, `render`, and `config` directly; `fram
 - **Bounds validation:** Repeated `min` or `max` rules use the highest minimum and lowest maximum, regardless of tag order. Both endpoints are included. If the highest minimum exceeds the lowest maximum, `Load` reports the field and both bounds before reading any source, even for fields in unset optional nested structs. String bounds count Unicode code points, not bytes.
 
 ### `core/netguard`
-- **What:** Shared SSRF & origin checks: `IsInternal` (loopback, private, link-local, CGNAT, metadata, IPv4-mapped/NAT64/6to4/Teredo), `GuardedTransport` (ignores `HTTP_PROXY`/`HTTPS_PROXY` so dial-time checks aren't bypassed), `GuardPlainTransport`, `GuardRoundTripper`, `CheckOutboundURL`, `OriginAllowed`, and `IsLoopbackAuthority`.
+- **What:** Shared SSRF & origin checks: `IsInternal` (loopback, private, link-local, CGNAT, metadata, IPv4-mapped/NAT64/6to4/Teredo), `GuardedTransport` (ignores `HTTP_PROXY`/`HTTPS_PROXY` so dial-time checks aren't bypassed), `GuardPlainTransport`, `GuardRoundTripper`, `CheckOutboundURL`, `OriginAllowed`, and `IsLoopbackAuthority`. Every refusal of an internal name or address, from `CheckOutboundURL` or a guarded dial, matches `ErrInternalTarget` through `errors.Is`; its message names the address, so show an end user a fixed text instead.
 - **Use:** Indirect (used by webhooks, A2A, harness, Web Bot Auth, MCP). Start at `core/netguard/netguard.go` (`IsInternal`).
 
 ### `core/textsafe`
