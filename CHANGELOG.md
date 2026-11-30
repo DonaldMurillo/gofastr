@@ -221,7 +221,8 @@ few lines, and link the PR or the docs page for the rest.
   is the offline page's path (`/__gofastr/pwa/offline`, in any case or
   Unicode spelling), naming both paths. Before, the export succeeded and the
   offline page overwrote the redirect stub. Change the redirect source
-  ([#970](https://github.com/DonaldMurillo/gofastr/pull/970)).
+  ([#979](https://github.com/DonaldMurillo/gofastr/pull/979), follows
+  [#970](https://github.com/DonaldMurillo/gofastr/pull/970)).
 
 - **BREAKING:** `App.ExportStatic` names both paths when an exact redirect
   needs a directory where a copied or generated file goes, including at a
