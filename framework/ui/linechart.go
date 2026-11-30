@@ -158,7 +158,7 @@ func LineChart(cfg LineChartConfig) render.HTML {
 			sb.WriteString(`"`)
 			if tone.fill != "" {
 				sb.WriteString(` fill="`)
-				sb.WriteString(escapeXML(tone.fill))
+				sb.WriteString(render.Escape(tone.fill))
 				sb.WriteString(`"`)
 			}
 			sb.WriteString(`/>`)
@@ -171,11 +171,11 @@ func LineChart(cfg LineChartConfig) render.HTML {
 		sb.WriteString(`"`)
 		if tone.fill != "" {
 			sb.WriteString(` stroke="`)
-			sb.WriteString(escapeXML(tone.fill))
+			sb.WriteString(render.Escape(tone.fill))
 			sb.WriteString(`"`)
 		}
 		sb.WriteString(`><title>`)
-		sb.WriteString(escapeXML(s.Name))
+		sb.WriteString(render.Escape(s.Name))
 		sb.WriteString(`</title></path>`)
 	}
 
@@ -200,7 +200,7 @@ func LineChart(cfg LineChartConfig) render.HTML {
 			sb.WriteString(`" class="fui-line-chart__label" text-anchor="`)
 			sb.WriteString(anchor)
 			sb.WriteString(`">`)
-			sb.WriteString(escapeXML(lbl))
+			sb.WriteString(render.Escape(lbl))
 			sb.WriteString(`</text>`)
 		}
 	}
@@ -223,7 +223,7 @@ func LineChart(cfg LineChartConfig) render.HTML {
 			sb.WriteString(`"`)
 			if tone.fill != "" {
 				sb.WriteString(` fill="`)
-				sb.WriteString(escapeXML(tone.fill))
+				sb.WriteString(render.Escape(tone.fill))
 				sb.WriteString(`"`)
 			}
 			sb.WriteString(`/>`)
@@ -232,7 +232,7 @@ func LineChart(cfg LineChartConfig) render.HTML {
 			sb.WriteString(`" y="`)
 			sb.WriteString(ftoa(legY + 4))
 			sb.WriteString(`" class="fui-line-chart__legend">`)
-			sb.WriteString(escapeXML(s.Name))
+			sb.WriteString(render.Escape(s.Name))
 			sb.WriteString(`</text>`)
 		}
 	}

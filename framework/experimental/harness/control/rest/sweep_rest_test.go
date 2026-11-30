@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/control"
+	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/control/gate"
 )
 
 func TestRestOriginDeniedWhenUnconfigured(t *testing.T) {
@@ -33,7 +34,7 @@ func TestRestOriginDeniedWhenUnconfigured(t *testing.T) {
 
 func TestRestRefusesOversizeBody(t *testing.T) {
 	s, sess, _, tok := newWiredTestServer(t)
-	body := `{"content":[{"type":"text","text":"` + strings.Repeat("a", maxRESTBody) + `"}]}`
+	body := `{"content":[{"type":"text","text":"` + strings.Repeat("a", gate.MaxCommandBytes) + `"}]}`
 	req := httptest.NewRequest("POST", "/v1/sessions/"+string(sess)+"/input", strings.NewReader(body))
 	req.Header.Set("X-Harness-Token", tok)
 	rec := httptest.NewRecorder()

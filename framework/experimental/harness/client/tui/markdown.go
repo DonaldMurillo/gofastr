@@ -12,17 +12,14 @@ func renderMarkdownInline(line string) string {
 }
 
 func splitColoredMarker(line string) (string, string) {
-	prefixes := []string{
-		ansiCyan + "←" + ansiReset + " ",
-		ansiBlue + "→" + ansiReset + " ",
-		ansiYellow + "⚙" + ansiReset + " ",
-		ansiGreen + "✓" + ansiReset + " ",
-		ansiRed + "✗" + ansiReset + " ",
-		"← ", "→ ", "⚙ ", "✓ ", "✗ ",
-	}
-	for _, p := range prefixes {
-		if strings.HasPrefix(line, p) {
-			return p, line[len(p):]
+	for _, m := range entryMarkers {
+		if m.wholeLine {
+			continue
+		}
+		for _, p := range []string{m.color + m.glyph + ansiReset + " ", m.glyph + " "} {
+			if strings.HasPrefix(line, p) {
+				return p, line[len(p):]
+			}
 		}
 	}
 	return "", line
@@ -110,30 +107,23 @@ type fenceTracker struct {
 	open bool
 }
 
-var entryMarkers = []string{"← ", "→ ", "● ", "⚙ ", "✓ ", "✗ ", "… ", "── "}
-
 const bodyLineMarker = "\x00\x02"
 
 func bodyLine(s string) string {
 	if strings.HasPrefix(s, bodyLineMarker) {
 		return s
 	}
-	for _, p := range entryMarkers {
-		if strings.HasPrefix(s, p) {
-			return bodyLineMarker + s
-		}
+	if _, ok := entryMarkerOf(s); ok {
+		return bodyLineMarker + s
 	}
 	return s
 }
 
 func (f *fenceTracker) next(line string) bool {
 	content, body := strings.CutPrefix(line, bodyLineMarker)
-	for _, p := range entryMarkers {
-		if rest, ok := strings.CutPrefix(content, p); ok && !body {
-			f.open = false
-			content = rest
-			break
-		}
+	if m, ok := entryMarkerOf(content); ok && !body {
+		f.open = false
+		content = content[len(m.glyph)+1:]
 	}
 	if strings.HasPrefix(strings.TrimLeft(content, " "), "```") {
 		f.open = !f.open

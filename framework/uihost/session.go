@@ -20,6 +20,7 @@ import (
 	fembed "github.com/DonaldMurillo/gofastr/framework/embed"
 	"github.com/DonaldMurillo/gofastr/framework/uihost/internal/sessiontoken"
 	"github.com/DonaldMurillo/gofastr/internal/bodylimit"
+	"github.com/DonaldMurillo/gofastr/internal/credheader"
 )
 
 // Session is a browser session: ID is the public stream and presence key,
@@ -175,7 +176,7 @@ func (ds *UIHost) requireSessionOrEmbedGrant(w http.ResponseWriter, r *http.Requ
 			i18n.HTTPError(w, r, http.StatusUnauthorized, i18n.StatusPhrase(http.StatusUnauthorized))
 			return false
 		}
-		stripAmbientCredentials(r)
+		credheader.StripAmbient(r.Header)
 		return true
 	}
 	_, ok := ds.requireValidSession(w, r)

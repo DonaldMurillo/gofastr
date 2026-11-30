@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
+	"github.com/DonaldMurillo/gofastr/core/render"
 )
 
 type chartTone struct{ palette, fill string }
@@ -34,7 +35,7 @@ func (t chartTone) write(sb *strings.Builder, base string) {
 		return
 	}
 	sb.WriteString(`" data-cui-internal="" fill="`)
-	sb.WriteString(escapeXML(t.fill))
+	sb.WriteString(render.Escape(t.fill))
 	sb.WriteString(`"`)
 }
 
@@ -64,19 +65,19 @@ func (r chartRoot) write(sb *strings.Builder) {
 	sb.WriteString(` `)
 	sb.WriteString(strconv.Itoa(r.h))
 	sb.WriteString(`" class="`)
-	sb.WriteString(escapeXML(r.class))
+	sb.WriteString(render.Escape(r.class))
 	sb.WriteString(`" xmlns="http://www.w3.org/2000/svg"`)
 	if r.fullWidth {
 		sb.WriteString(` preserveAspectRatio="none"`)
 	}
 	if r.id != "" {
 		sb.WriteString(` id="`)
-		sb.WriteString(escapeXML(r.id))
+		sb.WriteString(render.Escape(r.id))
 		sb.WriteString(`"`)
 	}
 	if r.labelledBy != "" {
 		sb.WriteString(` role="img" aria-labelledby="`)
-		sb.WriteString(escapeXML(r.labelledBy))
+		sb.WriteString(render.Escape(r.labelledBy))
 		sb.WriteString(`"`)
 	} else {
 		sb.WriteString(` aria-hidden="true"`)

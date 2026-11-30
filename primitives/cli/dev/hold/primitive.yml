@@ -4,14 +4,6 @@ code:
   - cmd/gofastr/internal/devcmd/dev_hold.go
 docs:
   - framework/docs/content/dev-livereload.md
-twins:
-  - job: Turn the dev livereload stream off on a bind other machines can reach unless dev.LiveReloadExposeEnv is set.
-    why: The hold is a plain net/http server in cmd/gofastr and decides from the address the kernel bound, while the app's guard withdraws a route from its router and decides from the address string it was given; TestExposedHoldDropsLiveReload and framework.TestLiveReloadOffOnExposedBind pin the same rule on each side.
-    sites:
-      - path: cmd/gofastr/internal/devcmd/dev_hold.go
-        note: newDevHold's liveReload field.
-      - path: framework/devmcp_bind.go
-        note: guardDevLiveReloadBind.
 invariants:
   - id: every-request-gets-a-503
     rule: Every path but /__livereload and holdScriptURL gets 503 with Retry-After 1, Cache-Control no-store and X-Gofastr-Dev naming the phase (building, build-failed or exited), as an HTML page when Accept holds text/html in any case and as plain text otherwise.
@@ -25,7 +17,7 @@ invariants:
       - test: cmd/gofastr/internal/devcmd.TestExposedHoldHidesBuildOutput
       - test: cmd/gofastr/internal/devcmd.TestLoopbackHoldWithholdsBuildOutputFromAForeignHost
   - id: livereload-off-when-exposed
-    rule: On an exposed bind /__livereload answers 404, which ends an EventSource, unless dev.LiveReloadExposeEnv is set.
+    rule: On an exposed bind /__livereload answers 404, which ends an EventSource, unless dev.LiveReloadExposeEnv is set; the hold and the app's guardDevLiveReloadBind both decide through dev.LiveReloadKept and differ only in how they read loopback.
     enforced_by:
       - test: cmd/gofastr/internal/devcmd.TestExposedHoldDropsLiveReload
       - test: framework.TestLiveReloadOffOnExposedBind
@@ -42,10 +34,10 @@ invariants:
     enforced_by:
       - test: cmd/gofastr/internal/devcmd.TestDevHoldServesItsReloadScript
   - id: output-is-escaped-stripped-and-tailed
-    rule: The output a hold shows has every ANSI escape removed, repeated until none is left, keeps its last holdDetailLimit bytes and is HTML-escaped in the page.
+    rule: The output a hold shows loses every whole escape sequence through textsafe.StripANSI, OSC and nested CSI included, keeps its last holdDetailLimit bytes and is HTML-escaped in the page.
     enforced_by:
       - test: cmd/gofastr/internal/devcmd.TestDevHoldStripsEscapesFromTheOutput
-      - test: cmd/gofastr/internal/devcmd.TestStripANSIDoesNotReassemble
+      - test: cmd/gofastr/internal/devcmd.TestHoldDetailLosesWholeEscapes
       - test: cmd/gofastr/internal/devcmd.TestDevHoldKeepsTheTailOfLongOutput
       - test: cmd/gofastr/internal/devcmd.TestDevHoldShowsBuildError
   - id: release-frees-the-port
@@ -97,3 +89,12 @@ decisions:
     rejected:
       - option: An unlocked byte buffer.
         why: The build's stdout and stderr are two io.MultiWriters over the one holdOutput, which os/exec copies from separate goroutines, and the hold page reads it from another.
+  - id: livereload-rule-in-dev
+    date: 2026-11-30
+    status: accepted
+    decision: The rule that keeps livereload on a bind, loopback or dev.LiveReloadExposeEnv set, is dev.LiveReloadKept, which the hold and framework's guardDevLiveReloadBind call; their own copies of loopback || config.EnvBool(...) are gone.
+    rejected:
+      - option: Also share how each reads loopback.
+        why: The hold reads the address the kernel bound, which is exact, while the app's guard runs on the address string before it listens and must also pass in-process transports; the two answers agree for every TCP address.
+    revisit_if: The app guard runs after its listener is bound.
+    upholds: [livereload-off-when-exposed]

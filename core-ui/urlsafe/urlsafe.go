@@ -96,6 +96,11 @@ func dataImageOK(u string) bool {
 	return slices.Contains(imageDataMediaTypes, mediaType)
 }
 
+// InlineRaster reports whether u is itself a raster image, a data URI that starts the string and passes OK under ImageSource.
+func InlineRaster(u string) bool {
+	return len(u) > len("data:") && strings.EqualFold(u[:len("data:")], "data:") && OK(u, ImageSource)
+}
+
 // Clean returns u when OK(u, p), and "" otherwise.
 func Clean(u string, p Policy) string {
 	if OK(u, p) {

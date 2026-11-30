@@ -69,7 +69,7 @@ type credpassExitSentinel struct{ code int }
 //	never derive its at-rest credential-store key from a
 //	constant published in the repo; with no operator secret
 //	configured it must fail closed exactly like
-//	harness.deriveCredstoreKey.
+//	credstore.DirKey.
 //
 // Surfaces: cmd/gofastr/internal/harnesscmd/harness_mcp.go::runHarnessMCP (boot refusal),
 //
@@ -132,7 +132,7 @@ func TestHarnessMCPRefusesPublicCredstorePass(t *testing.T) {
 	out := stderrText.String()
 
 	if !exited {
-		t.Fatalf("SECURITY: [credstore-public-pass] `gofastr harness mcp` booted a working harness with no GOFASTR_HARNESS_PASSPHRASE and no machine key: the credential store is keyed by the repo-public default passphrase. It must refuse to boot (fail closed like harness.deriveCredstoreKey) instead. stderr so far: %q", out)
+		t.Fatalf("SECURITY: [credstore-public-pass] `gofastr harness mcp` booted a working harness with no GOFASTR_HARNESS_PASSPHRASE and no machine key: the credential store is keyed by the repo-public default passphrase. It must refuse to boot (fail closed like credstore.DirKey) instead. stderr so far: %q", out)
 	}
 	if exitCode == 0 {
 		t.Fatalf("SECURITY: [credstore-public-pass] refusal exited 0; want non-zero")

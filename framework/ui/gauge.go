@@ -146,7 +146,7 @@ func Gauge(cfg GaugeConfig) render.HTML {
 	sb.WriteString(`" font-size="`)
 	sb.WriteString(ftoa(s / 8))
 	sb.WriteString(`" text-anchor="middle">`)
-	sb.WriteString(escapeXML(text))
+	sb.WriteString(render.Escape(text))
 	sb.WriteString(`</text></svg>`)
 
 	attrs := html.SafeExtraAttrs(cfg.ExtraAttrs,

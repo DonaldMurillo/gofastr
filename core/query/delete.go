@@ -1,9 +1,6 @@
 package query
 
-import (
-	"slices"
-	"strings"
-)
+import "slices"
 
 // DeleteBuilder builds a DELETE query with parameterized placeholders.
 type DeleteBuilder struct {
@@ -40,9 +37,5 @@ func (db *DeleteBuilder) Build() (string, []any) {
 	if len(db.returning) == 0 {
 		return sqlStr, args
 	}
-	cols := make([]string, len(db.returning))
-	for i, c := range db.returning {
-		cols[i] = identSlot(sanitizeColumn(c))
-	}
-	return sqlStr + " RETURNING " + strings.Join(cols, ", "), args
+	return sqlStr + " RETURNING " + columnList(db.returning), args
 }

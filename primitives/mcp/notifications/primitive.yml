@@ -5,17 +5,14 @@ code:
   - core/mcp/seats.go
 docs:
   - framework/docs/content/mcp.md
-twins:
-  - job: Admit a per-principal stream against a seat cap whose 0 means 16, refusing or evicting the oldest past it.
-    why: addSSESubscriber must also delete the evicted subscriber from sseSubs and run expireResourceSubsIfIdleLocked, which stream.AdmitSeat (splice plus closing a done channel) cannot reach; the splice itself is shared through stream.SpliceSeat.
-    sites:
-      - path: core/mcp/notifications.go
-        note: addSSESubscriber with seatCapLocked in seats.go.
-      - path: core/stream/seats.go
-        note: AdmitSeat and seatsFor.
-      - path: framework/experimental/harness/control/seats.go
-        note: SeatTable.AcquireSeat and DefaultStreamSeats.
 invariants:
+  - id: one-seat-admission
+    rule: addFilteredSSESubscriber seats a stream through stream.AdmitSeatFunc under stream.SeatCap's cap, 16 for 0 and none for a negative cap, as the harness SeatTable does through stream.AdmitSeat; its evict callback only adds dropping the evicted subscriber from sseSubs, closing its channel and expiring idle resource subscriptions.
+    enforced_by:
+      - test: core/mcp.TestSSESubscriberSeatsEvictOldest
+      - test: core/mcp.TestSSESubscriberSeatsRefusePastCap
+      - test: core/stream.TestSweepAdmitSeatPolicies
+      - test: framework/experimental/harness/control.TestSeatTableCapAndEviction
   - id: list-changed-carries-item-gate
     rule: The list_changed a RegisterTool, UnregisterTool, UnregisterDevImpliedTools, RegisterResource, RegisterResourceTemplate or RegisterPrompt raises carries that item's gate, and a subscriber the gate refuses does not receive it.
     enforced_by:
@@ -60,6 +57,14 @@ invariants:
       - test: core/mcp.TestSSEStreamLimitIsConfigurable
       - test: core/mcp.TestLoweredSSELimitDoesNotEvictRefusedReplacement
 decisions:
+  - id: admit-through-stream
+    date: 2026-11-30
+    status: accepted
+    decision: core/stream exports AdmitSeatFunc, AdmitSeat with an evict callback, and SeatCap, and core/mcp admits its SSE subscribers through them.
+    rejected:
+      - option: Keep addSSESubscriber's own cap check, oldest-seat splice and the 16 in seatCapLocked.
+        why: They restated AdmitSeat because AdmitSeat could only close a done channel; the inline admission and the second default were removed once eviction became a callback.
+    upholds: [one-seat-admission]
   - id: connection-agnostic-subscriptions
     date: 2026-11-18
     status: accepted

@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/DonaldMurillo/gofastr/battery/desktop/internal/bootcookie"
 	"github.com/DonaldMurillo/gofastr/core/handler"
 	"github.com/DonaldMurillo/gofastr/core/i18n"
 	"github.com/DonaldMurillo/gofastr/internal/gatepath"
@@ -12,7 +13,7 @@ import (
 
 const (
 	enterPath         = "/__gofastr/desktop/enter"
-	sessionCookieName = "__gofastr_desktop"
+	sessionCookieName = bootcookie.Name
 )
 
 func (b *Battery) cookieName() string {

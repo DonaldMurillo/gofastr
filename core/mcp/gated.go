@@ -2,13 +2,9 @@ package mcp
 
 import (
 	"context"
-	"log/slog"
 	"reflect"
-	"runtime/debug"
 	"sync"
 	"weak"
-
-	"github.com/DonaldMurillo/gofastr/core/textsafe"
 )
 
 // Gated wraps h with a per-caller gate run before it on every call; a refusal answers as an unknown tool unless wrapped with ShowRefusal. It panics on a nil gate or handler.
@@ -94,12 +90,8 @@ func gatedParts(h ToolHandler) (ToolHandler, []func(context.Context) error) {
 }
 
 func gatedCall(gate func(context.Context) error, ctx context.Context) (err error) {
-	defer func() {
-		if rec := recover(); rec != nil {
-			slog.Error("panic in MCP Gated gate recovered", "operation", "Gated gate",
-				"panic", textsafe.Recovered(rec), "stack", string(debug.Stack()))
-			err = errGatedHidden
-		}
-	}()
-	return gate(ctx)
+	if guarded("Gated gate", func() { err = gate(ctx) }) {
+		return errGatedHidden
+	}
+	return err
 }

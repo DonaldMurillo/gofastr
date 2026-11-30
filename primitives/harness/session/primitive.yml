@@ -5,15 +5,11 @@ code:
 docs:
   - framework/docs/content/harness-architecture.md
 twins:
-  - job: Recognise secret-shaped strings (AWS keys, GitHub tokens, provider keys, bearer tokens, JWTs, private keys) with regexes and replace them with a «redacted:KIND» marker.
-    why: The export deep pass is deliberately broader than the on-write set, and package session cannot import session/sqlite where the on-write list lives; no parity test pins the shared patterns, so a fix to one list does not reach the other.
-    sites:
-      - path: framework/experimental/harness/session/export.go
-        note: deepPatterns and deepRedact, run only at RedactMaintainer.
-      - path: framework/experimental/harness/session/sqlite/redact.go
-        note: redactionSubs and redactSecretMember, run by AppendEvent on every payload.
   - job: Return a session's events with id greater than a cursor, in id order, for stream resume.
-    why: The bus keeps a bounded RAM window of recent events so a reconnect does not hit the database, and falls back to the log only for ids it evicted; no test compares the window's answer with the SQLite store's for the same events.
+    why: One side is a scan of the bus's in-memory slice of recent root-bus events, read under the bus lock so a reconnect costs no database query, and the other is a SQL query over the events table that Bus.fromLog pages through for evicted ids; a memory scan and a SQLite query share no code.
+    status: apart
+    parity:
+      - framework/experimental/harness/engine.TestWindowAndLogAnswerSinceAlike
     sites:
       - path: framework/experimental/harness/engine/events.go
         note: Bus.windowSince over the in-memory replay window (hist).
@@ -63,5 +59,5 @@ decisions:
     decision: RedactStandard exports payloads exactly as the store holds them, relying on the store's on-write redaction.
     rejected:
       - option: Re-run the on-write redactors at export.
-        why: The on-write list lives in session/sqlite, which imports session, so the export cannot call it without an import cycle.
+        why: A payload the store redacted on write holds nothing secretpat.Secrets still matches, so a second pass at export would only cost time.
     revisit_if: A Store implementation can persist payloads without on-write redaction, or callers clear sqlite.Store.Redactors.

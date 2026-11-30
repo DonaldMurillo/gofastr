@@ -10,7 +10,10 @@ on_change:
   - A new prop a framework/ui component panics without is refused in validateCatalogRequired or validateAppSpecControlBlock and gets a case in TestRenderPanicParity.
 twins:
   - job: Which props a catalog or control component refuses to render without.
-    why: The spec checks run on the spec's props while the component constructors run in the generated app's Go, so they cannot share code; TestRenderPanicParity renders each refused shape and keeps the two lists in step.
+    why: The spec checks read untyped YAML props and must refuse with the spec path before any Go is written, while the constructors panic on typed config inside the generated app; the validator could only reach them through a second copy of appgen's prop-to-config emitter, so the panics stay in framework/ui and TestRenderPanicParity runs each refused shape through both.
+    status: apart
+    parity:
+      - cmd/gofastr/internal/appspec.TestRenderPanicParity
     sites:
       - path: cmd/gofastr/internal/appspec/catalog_required.go
         note: validateCatalogRequired, the catalog blocks' required props.

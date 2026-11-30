@@ -24,6 +24,9 @@ func TestGrepSkipsFIFO(t *testing.T) {
 	if err := syscall.Mkfifo(filepath.Join(dir, "pipe"), 0o600); err != nil {
 		t.Skip("mkfifo:", err)
 	}
+	if err := os.Symlink(filepath.Join(dir, "pipe"), filepath.Join(dir, "link")); err != nil {
+		t.Fatal(err)
+	}
 	done := make(chan *tool.ToolResult, 1)
 	go func() {
 		res, _ := Grep{}.Run(context.Background(), mustCall(t, map[string]any{"pattern": "needle", "path": dir}), nil)

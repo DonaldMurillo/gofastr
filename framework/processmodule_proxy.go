@@ -195,16 +195,13 @@ func moduleHTTPFrameFits(params moduleproto.HTTPRequestParams, frameBytes int) b
 		return false
 	}
 	id := uint64(math.MaxUint64)
-	body, err := json.Marshal(&moduleproto.Frame{
+	_, err = moduleproto.EncodeFrame(&moduleproto.Frame{
 		JSONRPC: "2.0",
 		ID:      &id,
 		Method:  moduleproto.MethodHTTP,
 		Params:  raw,
-	})
-	if err != nil {
-		return false
-	}
-	return len(body) <= frameBytes
+	}, frameBytes)
+	return err == nil
 }
 
 var errModuleBodyTooLarge = errors.New("processmodule: request body over the proxy cap")

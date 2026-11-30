@@ -30,7 +30,7 @@ import (
 // source: tool/permission/persistent.go::savePersistent :81-99 wraps
 // absolute paths ("write tmp: open <abs>.tmp: is a directory", "mkdir
 // <dir>: ...").
-// Finding: planting a directory at <path>.tmp (any full disk or unwritable
+// Finding: planting a directory at <path> (any full disk or unwritable
 // XDG_CONFIG_HOME reaches the same arm) publishes the operator's absolute
 // config path to every client on the session.
 // Fix direction: generic message at the publish site ("persisting
@@ -40,10 +40,10 @@ import (
 func TestPermissionPersistRedGeneric(t *testing.T) {
 	dir := t.TempDir()
 	persistPath := filepath.Join(dir, "permissions.json")
-	// Plant a DIRECTORY at the temp-rename path so the atomic write
+	// Plant a DIRECTORY at the rules path so the atomic write
 	// fails deterministically (EISDIR) with the absolute path inside.
-	if err := os.Mkdir(persistPath+".tmp", 0o700); err != nil {
-		t.Fatal("setup broken: plant directory at <path>.tmp:", err)
+	if err := os.Mkdir(persistPath, 0o700); err != nil {
+		t.Fatal("setup broken: plant directory at <path>:", err)
 	}
 
 	bus := NewBus(ids.NewSessionID())
@@ -80,7 +80,7 @@ func TestPermissionPersistRedGeneric(t *testing.T) {
 
 	msg, sawPersistFail := drainPersistFailure(t, events)
 	if !sawPersistFail {
-		t.Fatal("setup broken: no PermissionPersistFailed event published — the .tmp directory plant did not force the persist arm")
+		t.Fatal("setup broken: no PermissionPersistFailed event published — the directory plant did not force the persist arm")
 	}
 	if strings.Contains(msg, dir) || strings.Contains(msg, ".tmp") {
 		t.Errorf("SECURITY: [permission-persist-path] the PermissionPersistFailed control.Error published on the session bus carries internal error text (%q): savePersistent wraps the operator's absolute persistence path and permission_mw forwards err.Error() verbatim to every ws/SSE/MCP client — rest.go:196 two layers up answers the same failure class with a generic message", msg)

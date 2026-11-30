@@ -24,8 +24,8 @@ type Plan struct {
 	Routines []Routine
 }
 
-// dialectString renders a Dialect for log output, "all" for the empty one.
-func dialectString(d Dialect) string {
+// DialectLabel renders a Dialect for output, "all" for the empty one a routine runs on every dialect under.
+func DialectLabel(d Dialect) string {
 	if d == "" {
 		return "all"
 	}

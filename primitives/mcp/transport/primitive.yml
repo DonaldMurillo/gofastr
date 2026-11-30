@@ -5,28 +5,27 @@ code:
 docs:
   - framework/docs/content/mcp.md
 twins:
-  - job: Accept only a JSON media type on an MCP POST.
-    why: core/mcp and the harness control plane are separate servers; the copies have drifted, core/mcp accepting any type with a +json suffix and the harness only application/*+json.
-    sites:
-      - path: core/mcp/transport.go
-        note: isMCPJSONContentType, for ServeHTTP and ServeSSE's POST.
-      - path: framework/experimental/harness/control/mcpserver/http.go
-        note: isAcceptableJSONContentType, for the harness HTTP POST.
-  - job: Frame an untrusted payload as SSE data lines so it cannot start a second event or directive.
-    why: The copies have drifted - StreamSSE keeps the payload byte-for-byte as data lines, while the harness also deletes CR and NUL and rewrites event, id, retry and data prefixes inside the payload; merging needs a choice between the two.
-    sites:
-      - path: core/mcp/transport.go
-        note: StreamSSE and stripSSEField.
-      - path: framework/experimental/harness/control/mcpserver/http.go
-        note: sanitizeSSEData and defangSSEDirectives, for replayed payloads.
   - job: Answer a JSON-RPC response that cannot be encoded with -32603 under the request id instead of no line.
-    why: Each server encodes its own response type; core/mcp falls back to a null id when the id itself cannot encode, the harness does not need to because its ids stay raw JSON.
+    why: core/mcp and the harness control plane are separate JSON-RPC servers that encode different response types, core/mcp's Response with an any id and the harness's rpcResponse with a raw JSON id, so each falls back on its own type; core/mcp also needs a null-id last resort the raw id never needs.
+    status: apart
+    parity:
+      - framework/experimental/harness/control/mcpserver.TestUnencodableResultParity
     sites:
       - path: core/mcp/transport.go
         note: encodeResponse.
       - path: framework/experimental/harness/control/mcpserver/server.go
         note: Server.write.
 invariants:
+  - id: one-sse-data-framing
+    rule: core/mcp's streams, core/a2a and the harness control plane's replayed events frame a payload with mcp.StreamSSE, which turns CRLF and CR into LF and writes every line as its own data line, so a payload is one event with only data fields and reaches the client byte for byte.
+    enforced_by:
+      - test: framework/experimental/harness/control/mcpserver.TestSSEFramingParity
+      - test: framework/experimental/harness/control/mcpserver.TestHTTPGETReplayStripsInjectedSecondEvent
+  - id: one-json-media-type-gate
+    rule: core/mcp's POST and the harness control plane's MCP POST refuse a body with 415 unless handler.IsJSONContentType accepts its Content-Type, application/json or any type with a +json suffix.
+    enforced_by:
+      - test: framework/experimental/harness/control/mcpserver.TestMCPPostContentTypeParity
+      - test: core/handler.TestIsJSONContentType
   - id: stdio-returns-write-errors
     rule: ServeStdio returns the error of a reply, envelope refusal or line-limit refusal it could not write, joined with bufio.ErrTooLong for the line limit, instead of reading on or returning nil.
     enforced_by:
@@ -105,6 +104,24 @@ invariants:
     enforced_by:
       - test: core/mcp.TestServerGateRefusedAtConnectHoldsNoSeat
 decisions:
+  - id: harness-frames-with-streamsse
+    date: 2026-11-30
+    status: accepted
+    decision: The harness control plane's GET replay frames each event with mcp.StreamSSE.
+    rejected:
+      - option: Keep sanitizeSSEData and defangSSEDirectives in the harness.
+        why: Prefixing every line with data is what stops a second event or directive; deleting CR and NUL merged lines and rewrote event, id, retry and data inside the payload, corrupting it. Both functions were removed.
+    upholds: [one-sse-data-framing]
+  - id: mcp-posts-use-handler-json-gate
+    date: 2026-11-30
+    status: accepted
+    decision: Both MCP POST handlers call handler.IsJSONContentType, which accepts a +json suffix on any type, as handler.Bind and the auth battery already do.
+    rejected:
+      - option: Keep isMCPJSONContentType in core/mcp and isAcceptableJSONContentType in the harness.
+        why: They were two copies of handler.IsJSONContentType and had drifted; both were removed.
+      - option: Accept only application/*+json, the harness copy's narrower rule.
+        why: A type such as text/calendar+json is not a CORS-safelisted Content-Type, so a cross-site page cannot send it without a preflight, and narrowing the shared gate would also change handler.Bind for every app.
+    upholds: [one-json-media-type-gate]
   - id: unpinned-host-by-default
     date: 2026-11-18
     status: accepted

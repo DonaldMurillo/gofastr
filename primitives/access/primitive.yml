@@ -4,15 +4,11 @@ code:
   - framework/access/
 docs:
   - framework/docs/content/access-control.md
-twins:
-  - job: Ask the Decider, then fall back to the role policy, for one capability.
-    why: Each entrypoint differs in its scope check, its fallback (Can, exact name, unobserved policy) and the path it reports, and no shared helper has been written.
-    sites:
-      - path: framework/access/decider.go
-        note: CanResource, CanResourceExact and requireResource each switch on the Decider's verdict.
-      - path: framework/access/access.go
-        note: RequirePermission reaches the seam through requireResource.
 invariants:
+  - id: one-decider-consultation
+    rule: CanResource, CanResourceExact and RequirePermission take the Decider's verdict from askDecider, so an allow or deny is final for all three and only an abstain reaches each one's own fallback.
+    enforced_by:
+      - test: framework/access.TestEveryEntrypointTakesTheDecidersVerdict
   - id: can-is-exact-or-global-wildcard
     rule: RolePolicy.Can matches a held permission by exact string or the global "*" only, never by resource:verb wildcard.
     enforced_by:
@@ -107,6 +103,14 @@ invariants:
       - test: framework/access.TestZeroTTLWaitersShareFlight
       - test: framework/access.TestInvalidatedFlightNotShared
 decisions:
+  - id: one-decider-switch
+    date: 2026-11-30
+    status: accepted
+    decision: askDecider is the one switch on a Decider's verdict; each entrypoint keeps its own scope check, fallback and reported path.
+    rejected:
+      - option: Switch on the verdict in each entrypoint.
+        why: CanResource, CanResourceExact and requireResource each held a copy of the switch; the three copies were removed.
+    upholds: [one-decider-consultation]
   - id: can-stays-exact
     date: 2026-11-17
     status: accepted

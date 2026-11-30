@@ -5,15 +5,12 @@ code:
   - framework/experimental/harness/session/sqlite/dek.go
 docs:
   - framework/docs/content/harness-architecture.md
-twins:
-  - job: AES-GCM wrap a DEK under a 32-byte key and write the DEKHeader JSON owner-only through a temp file and rename.
-    why: Nothing but work not yet done; ExportDEK repeats writeDEKHeader's body with a different key, path and metadata string.
-    sites:
-      - path: framework/experimental/harness/session/sqlite/dek.go
-        note: writeDEKHeader, used by LoadOrCreateDEK, RotateKEK and ImportDEK.
-      - path: framework/experimental/harness/session/sqlite/dek.go
-        note: ExportDEK, which wraps under the recipient key.
 invariants:
+  - id: one-dek-header-writer
+    rule: LoadOrCreateDEK, RotateKEK, ImportDEK and ExportDEK write a DEK header only through writeDEKHeader, which refuses a wrapping key that is not 32 bytes and writes owner-only through a temp file and rename.
+    enforced_by:
+      - test: framework/experimental/harness/session/sqlite.TestDEKWritersRefuseAKeyThatCannotUnwrap
+      - test: framework/experimental/harness/session/sqlite.TestExportDEKRedOwnerOnly
   - id: closed-log-is-ciphertext-only
     rule: CloseEncrypted writes <path>.enc owner-only through a temp file and rename, then removes the plaintext database.
     enforced_by:
@@ -63,3 +60,13 @@ decisions:
       - option: X25519 or age public-key recipients.
         why: The harness stays standard-library only, and no age integration exists.
     revisit_if: Escrow must work for a recipient who shares only a public key.
+  - id: export-through-the-header-writer
+    date: 2026-11-30
+    status: accepted
+    decision: ExportDEK calls writeDEKHeader with the recipient key; its own copy of the AES-GCM wrap and the owner-only temp-and-rename write was removed, and writeDEKHeader now refuses a key that is not 32 bytes.
+    rejected:
+      - option: Keep ExportDEK's own wrap-and-write body.
+        why: It was writeDEKHeader line for line with another key, path and metadata, and an earlier copy had already drifted to a plain WriteFile that kept a stale 0644 mode.
+      - option: Leave the key length to aes.NewCipher.
+        why: AES accepts 16 and 24 byte keys, so RotateKEK and ImportDEK wrapped the DEK under a short KEK that unwrap, which demands 32 bytes, could never open again.
+    upholds: [one-dek-header-writer]

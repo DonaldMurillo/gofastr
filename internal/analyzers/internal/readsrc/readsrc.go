@@ -102,3 +102,31 @@ func Source(pass *analysis.Pass, e ast.Expr, aliases map[types.Object]ast.Expr) 
 	}
 	return e
 }
+
+var eofReads = map[string][2]int{
+	"io.ReadAll":      {0, -1},
+	"ioutil.ReadAll":  {0, -1},
+	"json.NewDecoder": {0, -1},
+	"xml.NewDecoder":  {0, -1},
+	"yaml.NewDecoder": {0, -1},
+	"io.Copy":         {1, 0},
+	"io.CopyBuffer":   {1, 0},
+}
+
+// ReadToEOF reports whether call reads a reader to EOF and returns that
+// reader, and for a copy or ReadFrom the writer the bytes go to.
+func ReadToEOF(pass *analysis.Pass, call *ast.CallExpr) (src, dst ast.Expr, ok bool) {
+	if idx, ok := eofReads[astx.PkgFuncName(pass, call.Fun)]; ok {
+		if idx[0] >= len(call.Args) || idx[1] >= len(call.Args) {
+			return nil, nil, false
+		}
+		if idx[1] >= 0 {
+			dst = call.Args[idx[1]]
+		}
+		return call.Args[idx[0]], dst, true
+	}
+	if sel, ok := call.Fun.(*ast.SelectorExpr); ok && sel.Sel.Name == "ReadFrom" && len(call.Args) == 1 {
+		return call.Args[0], sel.X, true
+	}
+	return nil, nil, false
+}

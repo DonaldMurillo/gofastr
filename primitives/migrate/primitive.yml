@@ -4,15 +4,11 @@ code:
   - framework/migrate/
 docs:
   - framework/docs/content/migrations.md
-twins:
-  - job: Read a Postgres table's live columns for the migrator, folded table, schema and column names only, with a character type's width.
-    why: ReadLiveColumnsBulk reads many tables in one catalog join on a *sql.DB, while readEntityColumnsQ reads one table on the lock-holding *sql.Tx; nothing but the work of giving the bulk reader a queryer keeps them apart.
-    sites:
-      - path: framework/migrate/bulk.go
-        note: readLiveColumnsBulkPostgres, the pre-lock read of every managed table.
-      - path: framework/migrate/schema_diff.go
-        note: readLiveColumnsPostgresQ with foldedOnly, the re-read under the lock; TestSweepDiffColumnReadersAgree pins the two to one answer.
 invariants:
+  - id: one-postgres-entity-column-read
+    rule: The pre-lock read of every managed table and the re-read under the migration lock both run readLiveColumnsBulkPostgres, which keeps only folded table, schema and column names and a character type's width; the re-read passes the lock-holding transaction as its queryer.
+    enforced_by:
+      - test: framework/migrate.TestSweepDiffColumnReadersAgree
   - id: one-recorded-column-parser
     rule: recordedConstraints and recordedUniqueColumns read a recorded CREATE TABLE through one parser, recordedColumnDefs, which leaves out the PRIMARY KEY and FOREIGN KEY table constraints, so a column named primary or foreign generates no migration for an unchanged plan.
     enforced_by:
@@ -202,6 +198,14 @@ invariants:
     enforced_by:
       - test: framework/migrate.TestSweepCoreRawTableIsOnlyItsColumns
 decisions:
+  - id: bulk-reader-takes-a-queryer
+    date: 2026-11-30
+    status: accepted
+    decision: readLiveColumnsBulkPostgres takes a queryer, and readEntityColumnsQ reads one table through it on the lock-holding transaction.
+    rejected:
+      - option: Keep the foldedOnly branch of readLiveColumnsPostgresQ for the re-read under the lock.
+        why: It restated the bulk reader's folded-name filter in a second query; the foldedOnly branch was removed.
+    upholds: [one-postgres-entity-column-read]
   - id: column-readers-share-one-parser
     date: 2026-11-16
     status: accepted

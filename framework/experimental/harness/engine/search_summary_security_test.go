@@ -34,7 +34,7 @@ func TestArgvSummaryNamesSearchRoot(t *testing.T) {
 		eng := permission.New(nil)
 		eng.StrictPermissions = true
 		session := ids.NewSessionID()
-		plain := FormatArgvSummary(tc.tool, []byte(tc.plain))
+		plain := permission.ArgvSummary(tc.tool, []byte(tc.plain))
 		rule, ok := permission.AnswerToRule(tc.tool, plain, control.AnswerPermission{
 			Scope: control.ScopeArgvGlob, Decision: control.DecisionAllow,
 		})
@@ -47,7 +47,7 @@ func TestArgvSummaryNamesSearchRoot(t *testing.T) {
 		}
 		seen := map[string]string{plain: tc.plain}
 		for _, in := range tc.wider {
-			s := FormatArgvSummary(tc.tool, []byte(in))
+			s := permission.ArgvSummary(tc.tool, []byte(in))
 			if got := eng.Evaluate(session, tc.tool, s, false); got != permission.DecisionAsk {
 				t.Errorf("%s: approving %s also decides %s (summary %q) as %v, want ask", tc.tool, tc.plain, in, s, got)
 			}
@@ -67,9 +67,10 @@ func TestArgvSummaryKeepsPlainSearchSpelling(t *testing.T) {
 		{"Glob", `{"pattern":"**/*.go"}`, "Glob:**/*.go"},
 		{"Grep", `{"pattern":"a b","path":"src"}`, "Grep:'a b' --path src"},
 		{"Glob", `{"pattern":"*.go","root":"/my dir"}`, "Glob:*.go --root '/my dir'"},
+		{"Grep", `{"pattern":"it's"}`, `Grep:'it'\''s'`},
 	} {
-		if got := FormatArgvSummary(tc.tool, []byte(tc.input)); got != tc.want {
-			t.Errorf("FormatArgvSummary(%s, %s) = %q, want %q", tc.tool, tc.input, got, tc.want)
+		if got := permission.ArgvSummary(tc.tool, []byte(tc.input)); got != tc.want {
+			t.Errorf("permission.ArgvSummary(%s, %s) = %q, want %q", tc.tool, tc.input, got, tc.want)
 		}
 	}
 }

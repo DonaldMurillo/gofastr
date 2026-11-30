@@ -2,17 +2,17 @@ primitive: cache.http
 summary: CacheMiddleware, the shared HTTP response cache for anonymous GETs, keyed by host, escaped path and query, with variants per Vary and eviction on unsafe requests.
 code:
   - battery/cache/middleware.go
+  - internal/credheader/
 docs:
   - framework/docs/content/cache.md
-twins:
-  - job: Name the request headers that make a request a caller's credential.
-    why: framework/app.go cannot be imported by the battery for an unexported helper; TestCacheCredentialCanon pins the two lists equal.
-    sites:
-      - path: battery/cache/middleware.go
-        note: credentialHeaders.
-      - path: framework/app.go
-        note: credentialFingerprint's header list.
 invariants:
+  - id: one-credential-canon
+    rule: internal/credheader names the credential headers (Authorization, X-API-Key, X-Gofastr-Embed, Cookie), and the cache bypass, credentialFingerprint, the broker's delegation snapshot, InProcessHandler's refusal and the crud MCP re-dispatch all read that one list.
+    enforced_by:
+      - test: internal/credheader.TestNamesAreTheCredentialCanon
+      - test: battery/cache.TestCredentialedAndAnonymousNeverShareAnEntry
+      - test: framework.TestFrameworkSitesReadTheCredentialCanon
+      - test: framework/crud.TestRedispatchCarriesEveryCredentialHeader
   - id: credentialed-requests-bypass
     rule: A request with a non-empty Authorization, X-API-Key, X-Gofastr-Embed or Cookie field line is never served from or stored in the cache.
     enforced_by:
@@ -20,7 +20,6 @@ invariants:
       - test: battery/cache.TestCacheMiddleware_DoesNotCacheCookieAuthenticatedRequestsByDefault
       - test: battery/cache.TestCacheSkipsAPIKeyRequests
       - test: battery/cache.TestCacheMiddleware_DoesNotCacheEmbedGrantResponses
-      - test: battery/cache.TestCacheCredentialCanon
       - test: battery/cache.TestCredentialedAndAnonymousNeverShareAnEntry
   - id: bypasses
     rule: Non-GET methods, runtime navigation fetches and GET requests with If-Match, If-None-Match, If-Modified-Since or If-Unmodified-Since pass through with X-Cache BYPASS. Requests with no-cache or no-store bypass stored responses.
@@ -70,3 +69,12 @@ invariants:
     rule: CacheMiddlewareWithLimit panics on a negative maxBodyBytes.
     enforced_by:
       - test: battery/cache.TestCacheLimitRefusesNegative
+decisions:
+  - id: credential-canon-in-internal
+    date: 2026-11-30
+    status: accepted
+    decision: The credential header list lives in internal/credheader, which battery/cache (already importing internal packages), framework, framework/crud and framework/embed import; framework/embed's GrantHeader is credheader.Embed.
+    rejected:
+      - option: Keep a list in each site and pin them equal with source-reading tests.
+        why: Four lists held one rule, and TestCacheCredentialCanon and TestCredentialCanonsAgree parsed source to keep them equal; the lists in battery/cache, framework/app.go, processmodule_broker.go and framework/crud/mcp.go were removed with those tests.
+    upholds: [one-credential-canon]

@@ -2,7 +2,6 @@ package ws
 
 import (
 	"bufio"
-	"cmp"
 	"context"
 	"crypto/sha1"
 	"encoding/base64"
@@ -14,8 +13,6 @@ import (
 	"log"
 	"net"
 	"net/http"
-	"slices"
-	"strconv"
 	"sync"
 	"time"
 
@@ -25,6 +22,7 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/control"
 	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/control/auth"
+	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/control/gate"
 	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/control/multiplex"
 	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/ids"
 )
@@ -56,38 +54,27 @@ type Handler struct {
 	recheck time.Duration
 }
 
-func (h *Handler) seatTable() *control.SeatTable {
-	if h.Seats != nil {
-		return h.Seats
-	}
-	return control.DefaultSeatTable()
-}
-
 // ServeHTTP checks Host, Origin, token, session scope and the upgrade request, then upgrades.
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	if !h.hostOK(r) {
+	w.Header().Set("Cache-Control", gate.NoStore)
+	switch err := gate.CheckHostOrigin(r, h.AllowedHosts, h.AllowedOrigins); {
+	case errors.Is(err, gate.ErrHostRefused):
 		i18n.HTTPError(w, r, http.StatusForbidden, i18n.ReasonCrossOriginHost)
 		return
-	}
-	if !h.originOK(r) {
+	case err != nil:
 		i18n.HTTPError(w, r, http.StatusForbidden, i18n.ReasonOriginRefused)
 		return
 	}
 
-	tok := r.URL.Query().Get("token")
-	if tok == "" {
-		tok = r.Header.Get("X-Harness-Token")
-	}
-	if tok == "" {
+	claims, err := gate.Verify(r, h.Encoder, h.Revocations)
+	switch {
+	case errors.Is(err, gate.ErrNoToken):
 		i18n.HTTPError(w, r, http.StatusUnauthorized, reasonTokenMissing)
 		return
-	}
-	if h.Encoder == nil {
+	case errors.Is(err, gate.ErrNoEncoder):
 		i18n.HTTPError(w, r, http.StatusInternalServerError, i18n.StatusPhrase(http.StatusInternalServerError))
 		return
-	}
-	claims, err := auth.Verify(h.Encoder, h.Revocations, tok, time.Now())
-	if err != nil {
+	case err != nil:
 		i18n.HTTPErrorFor(w, r, http.StatusUnauthorized, err)
 		return
 	}
@@ -98,45 +85,40 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		i18n.HTTPError(w, r, http.StatusBadRequest, reasonInvalidSessionID)
 		return
 	}
-	if !claims.AllowsSession(sess) {
+	if claims.Authorize("", sess) != nil {
 		i18n.HTTPError(w, r, http.StatusForbidden, reasonTokenUnbound)
 		return
 	}
-	var since uint64
-	rawSince := r.URL.Query().Get("lastEventId")
-	resume := rawSince != ""
-	if resume {
-		if since, err = strconv.ParseUint(rawSince, 10, 64); err != nil {
-			i18n.HTTPError(w, r, http.StatusBadRequest, reasonBadLastEventID)
-			return
-		}
+	since, resume, err := control.ParseEventID(r.URL.Query().Get("lastEventId"))
+	if err != nil {
+		i18n.HTTPError(w, r, http.StatusBadRequest, reasonBadLastEventID)
+		return
 	}
 
 	if err := stream.CheckUpgradeRequest(r, func(*http.Request) bool { return true }); err != nil {
 		i18n.HTTPError(w, r, http.StatusBadRequest, i18n.ReasonWebSocketRequired)
 		return
 	}
-	seat, seated := h.seatTable().AcquireSeat(string(claims.JTI), 0, stream.SeatOverflowRefuse)
+	seat, release, seated := gate.Seat(w, h.Seats, string(claims.JTI))
 	if !seated {
-		w.Header().Set("Retry-After", "1")
 		i18n.HTTPError(w, r, http.StatusTooManyRequests, i18n.ReasonTooManyStreams)
 		return
 	}
 	hj, ok := w.(http.Hijacker)
 	if !ok {
-		h.seatTable().ReleaseSeat(seat)
+		release()
 		i18n.HTTPError(w, r, http.StatusInternalServerError, i18n.StatusPhrase(http.StatusInternalServerError))
 		return
 	}
 	conn, rw, err := hj.Hijack()
 	if err != nil {
-		h.seatTable().ReleaseSeat(seat)
+		release()
 		log.Printf("ws: hijack failed: %v", err)
 		i18n.HTTPError(w, r, http.StatusInternalServerError, i18n.StatusPhrase(http.StatusInternalServerError))
 		return
 	}
 	if err := completeHandshake(rw, r); err != nil {
-		h.seatTable().ReleaseSeat(seat)
+		release()
 		_ = conn.Close()
 		return
 	}
@@ -149,31 +131,16 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		mux:         h.Mux,
 		session:     sess,
 		claims:      claims,
-		token:       tok,
+		token:       gate.Token(r),
 		encoder:     h.Encoder,
 		revocations: h.Revocations,
-		seats:       h.seatTable(),
 		seat:        seat,
-		recheck:     cmp.Or(h.recheck, revocationRecheck),
+		release:     release,
+		recheck:     h.recheck,
 		resume:      resume,
 		since:       since,
 	}
 	go wsConn.run(context.Background())
-}
-
-func (h *Handler) hostOK(r *http.Request) bool {
-	if len(h.AllowedHosts) == 0 {
-		return true
-	}
-	return slices.Contains(h.AllowedHosts, r.Host)
-}
-
-func (h *Handler) originOK(r *http.Request) bool {
-	origin := r.Header.Get("Origin")
-	if origin == "" {
-		return true
-	}
-	return slices.Contains(h.AllowedOrigins, origin)
 }
 
 func completeHandshake(rw *bufio.ReadWriter, r *http.Request) error {
@@ -201,8 +168,8 @@ type Conn struct {
 	mux      *multiplex.Mux
 	session  ids.SessionID
 
-	seats   *control.SeatTable
 	seat    *control.Seat
+	release func()
 	recheck time.Duration
 
 	resume bool
@@ -218,7 +185,8 @@ type Conn struct {
 
 func (c *Conn) run(parentCtx context.Context) {
 	defer c.netConn.Close()
-	defer c.seats.ReleaseSeat(c.seat)
+	//gofastr:allow(recovercallback) release is the closure gate.Seat returned in ServeHTTP, which only calls SeatTable.ReleaseSeat; no host code is stored there
+	defer c.release()
 	ctx, cancel := context.WithCancel(parentCtx)
 	defer cancel()
 
@@ -245,12 +213,22 @@ func (c *Conn) run(parentCtx context.Context) {
 		}
 	}
 	go c.eventPump(ctx, events)
-	go c.revocationWatch(ctx)
+	revoked := gate.Revoked(ctx, c.recheck, func() error {
+		_, err := auth.Verify(c.encoder, c.revocations, c.token, time.Now())
+		return err
+	})
+	go func() {
+		select {
+		case <-revoked:
+			_ = c.netConn.Close()
+		case <-ctx.Done():
+		}
+	}()
 
 	var msg []byte
 	assembling := false
 	for {
-		fin, op, payload, err := c.readFrame(wsMessageLimit - len(msg))
+		fin, op, payload, err := c.readFrame(gate.MaxCommandBytes - len(msg))
 		if err != nil {
 			if errors.Is(err, errFrameTooLarge) {
 				c.writeClose()
@@ -286,22 +264,6 @@ func (c *Conn) run(parentCtx context.Context) {
 	}
 }
 
-func (c *Conn) revocationWatch(ctx context.Context) {
-	t := time.NewTicker(c.recheck)
-	defer t.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-t.C:
-			if _, err := auth.Verify(c.encoder, c.revocations, c.token, time.Now()); err != nil {
-				_ = c.netConn.Close()
-				return
-			}
-		}
-	}
-}
-
 type frame struct {
 	Frame string          `json:"frame"`
 	Body  json.RawMessage `json:"body"`
@@ -328,22 +290,17 @@ func (c *Conn) handleText(ctx context.Context, payload []byte) {
 		c.writeText(controlError("decode: " + err.Error()))
 		return
 	}
-	if !c.claims.AllowsCommand(cmd.CommandKind()) {
-		c.writeText(controlError("token is not scoped for " + cmd.CommandKind()))
+	sid, named := control.CommandSession(cmd)
+	if err := c.claims.Authorize(cmd.CommandKind(), sid); err != nil {
+		c.writeText(controlError(err.Error()))
 		return
 	}
-	if sid, ok := commandSession(cmd); ok {
-		switch cmd.(type) {
-		case control.AttachSession, control.DetachSession:
-			if !c.claims.AllowsSession(sid) {
-				c.writeText(controlError("token is not scoped for session " + string(sid)))
-				return
-			}
-		default:
-			if sid != c.session {
-				c.writeText(controlError("command names session " + string(sid) + " but this connection is attached to " + string(c.session)))
-				return
-			}
+	switch cmd.(type) {
+	case control.AttachSession, control.DetachSession:
+	default:
+		if named && sid != c.session {
+			c.writeText(controlError("command names session " + string(sid) + " but this connection is attached to " + string(c.session)))
+			return
 		}
 	}
 	if err := c.mux.Dispatch(ctx, c, cmd); err != nil {
@@ -351,34 +308,11 @@ func (c *Conn) handleText(ctx context.Context, payload []byte) {
 	}
 }
 
-func commandSession(cmd control.Command) (ids.SessionID, bool) {
-	switch v := cmd.(type) {
-	case control.SendInput:
-		return v.SessionID, true
-	case control.CancelTurn:
-		return v.SessionID, true
-	case control.AnswerPermission:
-		return v.SessionID, true
-	case control.AttachSession:
-		return v.SessionID, true
-	case control.DetachSession:
-		return v.SessionID, true
-	case control.SetModel:
-		return v.SessionID, true
-	case control.EnterPlanMode:
-		return v.SessionID, true
-	case control.ExitPlanMode:
-		return v.SessionID, true
-	case control.CustomCommand:
-		return v.SessionID, true
-	}
-	return "", false
-}
-
 func (c *Conn) eventPump(ctx context.Context, ch <-chan control.EventEnvelope) {
 	if ch == nil {
 		return
 	}
+	//gofastr:allow(unrechecked) run re-verifies the token through gate.Revoked every gate.Recheck and closes the socket on refusal (TestWSIdleSocketClosesOnRevocation), and handleText re-verifies on every frame; the analyzer cannot follow gate.Revoked's ticker into its package
 	for {
 		select {
 		case <-ctx.Done():
@@ -416,15 +350,11 @@ func (c *Conn) Close() error                                    { return c.netCo
 
 const wsPayloadChunk = 32 << 10
 
-const wsMessageLimit = 16 << 20
-
 var errFrameTooLarge = errors.New("ws: frame too large")
 
 const wsFrameReadTimeout = 60 * time.Second
 
 var wsFrameWriteTimeout = 10 * time.Second
-
-const revocationRecheck = 10 * time.Second
 
 func (c *Conn) readFrame(room int) (fin bool, op byte, payload []byte, err error) {
 	b0, err := c.reader.ReadByte()

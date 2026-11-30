@@ -13,8 +13,8 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/tool"
 )
 
-// Read and Edit refuse a path that is not a regular file, the rule
-// Grep's openRegular already applies. Opening a FIFO blocks until a
+// Read and Edit refuse a path that is not a regular file, through the
+// openRegularPath Grep calls too. Opening a FIFO blocks until a
 // writer appears and ignores the turn's context, so a quiet-mode Read
 // of one (no prompt: Read is auto-allowed) wedged the turn past
 // CancelTurn, and the session's turn slot with it. /dev/tty never

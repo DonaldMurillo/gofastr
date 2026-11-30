@@ -105,12 +105,27 @@ func TestDemandLoadMarkersMatchRuntimeJS(t *testing.T) {
 	if endIdx > 0 {
 		block = block[:endIdx]
 	}
-	re := regexp.MustCompile(`\{\s*name:\s*'([a-z0-9_-]+)'`)
+	re := regexp.MustCompile(`\{\s*name:\s*'([a-z0-9_-]+)',\s*selector:\s*'([^']*)'`)
+	attr := regexp.MustCompile(`\[([a-z0-9-]+)`)
 	matches := re.FindAllStringSubmatch(block, -1)
 	jsModules := map[string]bool{}
+	jsPairs := map[demandLoadMarker]bool{}
 	for _, m := range matches {
-		if len(m) >= 2 {
-			jsModules[m[1]] = true
+		jsModules[m[1]] = true
+		for _, a := range attr.FindAllStringSubmatch(m[2], -1) {
+			jsPairs[demandLoadMarker{a[1], m[1]}] = true
+		}
+	}
+	goPairs := map[demandLoadMarker]bool{}
+	for _, p := range demandLoadMarkers {
+		goPairs[p] = true
+		if !jsPairs[p] {
+			t.Errorf("Go maps %s to %q but runtime.js does not", p.Marker, p.Module)
+		}
+	}
+	for p := range jsPairs {
+		if !goPairs[p] {
+			t.Errorf("runtime.js maps %s to %q but the Go table does not", p.Marker, p.Module)
 		}
 	}
 	if len(jsModules) == 0 {

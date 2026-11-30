@@ -360,58 +360,70 @@ func (s *Server) ListToolsFor(ctx context.Context) ([]Tool, error) {
 }
 
 func (s *Server) listTools(ctx context.Context) []Tool {
-	s.mu.RLock()
-	gate := s.callGate
-	snapshot := make([]Tool, 0, len(s.tools))
-	for _, t := range s.tools {
-		t.Annotations = clonedAnnotations(t.Annotations)
-		snapshot = append(snapshot, t)
-	}
-	s.mu.RUnlock()
-
-	tools := make([]Tool, 0, len(snapshot))
-	for _, t := range snapshot {
-		if gate != nil && runCallGate(gate, t.Name) != nil {
-			continue
-		}
-		if gateRefused(t.Gate, ctx) {
-			continue
-		}
-		tools = append(tools, t)
-	}
+	tools := s.toolSnapshot(func(t Tool) bool { return !gateRefused(t.Gate, ctx) })
 	slices.SortFunc(tools, func(a, b Tool) int { return strings.Compare(a.Name, b.Name) })
 	return tools
 }
 
-func gateRefused(gate func(ctx context.Context) error, ctx context.Context) (refused bool) {
+func (s *Server) toolSnapshot(keep func(Tool) bool) []Tool {
+	var gate func(string) error
+	return gatedSnapshot(s, func() map[string]Tool {
+		gate = s.callGate
+		return s.tools
+	}, func(t Tool) Tool {
+		t.Annotations = clonedAnnotations(t.Annotations)
+		return t
+	}, func(t Tool) bool {
+		return (gate == nil || runCallGate(gate, t.Name) == nil) && keep(t)
+	})
+}
+
+// gatedSnapshot copies registry, read under the read lock, with clone, then keeps what keep accepts after the lock is released.
+func gatedSnapshot[T any](s *Server, registry func() map[string]T, clone func(T) T, keep func(T) bool) []T {
+	s.mu.RLock()
+	all := registry()
+	snapshot := make([]T, 0, len(all))
+	for _, v := range all {
+		snapshot = append(snapshot, clone(v))
+	}
+	s.mu.RUnlock()
+	return slices.DeleteFunc(snapshot, func(v T) bool { return !keep(v) })
+}
+
+// guarded runs fn and reports whether it panicked, logging the recovered panic, scrubbed, with operation, attrs and the stack.
+func guarded(operation string, fn func(), attrs ...slog.Attr) (panicked bool) {
+	defer func() {
+		if rec := recover(); rec != nil {
+			attrs = append([]slog.Attr{slog.String("operation", operation)}, attrs...)
+			attrs = append(attrs, slog.String("panic", textsafe.Recovered(rec)), slog.String("stack", string(debug.Stack())))
+			slog.Default().LogAttrs(context.Background(), slog.LevelError, "panic in MCP "+operation+" recovered", attrs...)
+			panicked = true
+		}
+	}()
+	fn()
+	return false
+}
+
+func nameAttr(key, name string) slog.Attr {
+	return slog.String(key, textsafe.SanitizeControlBytes(name))
+}
+
+func gateRefused(gate func(ctx context.Context) error, ctx context.Context) bool {
 	if gate == nil {
 		return false
 	}
-	defer func() {
-		if rec := recover(); rec != nil {
-			slog.Error("panic in MCP listing gate recovered", "operation", "listing gate",
-				"panic", textsafe.Recovered(rec), "stack", string(debug.Stack()))
-			refused = true
-		}
-	}()
-	return gate(ctx) != nil
+	var err error
+	return guarded("listing gate", func() { err = gate(ctx) }) || err != nil
 }
 
 func (s *Server) checkToolGate(ctx context.Context, t Tool) (err error) {
 	if t.Gate == nil {
 		return nil
 	}
-	defer func() {
-		if rec := recover(); rec != nil {
-			slog.Error("panic in MCP tool gate recovered", "operation", "tool gate",
-				"tool", textsafe.SanitizeControlBytes(t.Name), "panic", textsafe.Recovered(rec), "stack", string(debug.Stack()))
-			err = &RPCError{Code: ErrInternalError, Message: "internal tool error"}
-		}
-	}()
-	if gErr := t.Gate(ctx); gErr != nil {
-		return gErr
+	if guarded("tool gate", func() { err = t.Gate(ctx) }, nameAttr("tool", t.Name)) {
+		return &RPCError{Code: ErrInternalError, Message: "internal tool error"}
 	}
-	return nil
+	return err
 }
 
 func gateRefusal(err error) *RPCError {
@@ -422,37 +434,14 @@ func gateRefusal(err error) *RPCError {
 }
 
 func runCallGate(gate func(toolName string) error, name string) (err error) {
-	defer func() {
-		if rec := recover(); rec != nil {
-			slog.Error("panic in MCP call gate recovered",
-				slog.String("operation", "call gate"),
-				slog.String("tool", textsafe.SanitizeControlBytes(name)),
-				slog.String("panic", textsafe.Recovered(rec)),
-				slog.String("stack", string(debug.Stack())))
-			err = errors.New("internal tool error")
-		}
-	}()
-	return gate(name)
+	if guarded("call gate", func() { err = gate(name) }, nameAttr("tool", name)) {
+		return errors.New("internal tool error")
+	}
+	return err
 }
 
 func (s *Server) listToolsUnfiltered() []Tool {
-	s.mu.RLock()
-	gate := s.callGate
-	snapshot := make([]Tool, 0, len(s.tools))
-	for _, t := range s.tools {
-		t.Annotations = clonedAnnotations(t.Annotations)
-		snapshot = append(snapshot, t)
-	}
-	s.mu.RUnlock()
-
-	tools := make([]Tool, 0, len(snapshot))
-	for _, t := range snapshot {
-		if gate != nil && runCallGate(gate, t.Name) != nil {
-			continue
-		}
-		tools = append(tools, t)
-	}
-	return tools
+	return s.toolSnapshot(func(Tool) bool { return true })
 }
 
 // SetGate sets a server-wide gate over every tools, resources and prompts method and the notification stream; initialize and ping stay open; nil clears it.
@@ -469,16 +458,10 @@ func (s *Server) checkServerGate(ctx context.Context) (err error) {
 	if gate == nil {
 		return nil
 	}
-	defer func() {
-		if rec := recover(); rec != nil {
-			slog.Error("panic in MCP server gate recovered",
-				slog.String("operation", "server gate"),
-				slog.String("panic", textsafe.Recovered(rec)),
-				slog.String("stack", string(debug.Stack())))
-			err = errors.New("internal tool error")
-		}
-	}()
-	return gate(ctx)
+	if guarded("server gate", func() { err = gate(ctx) }) {
+		return errors.New("internal tool error")
+	}
+	return err
 }
 
 // CallTool runs a tool in process with its own gates and argument validation, but not the server-wide gate.
@@ -591,19 +574,12 @@ func callerFacingError(ctx context.Context, err error) (*RPCError, bool) {
 }
 
 func (s *Server) invokeHandler(ctx context.Context, t Tool, params map[string]any) (result any, err error) {
-	defer func() {
-		if rec := recover(); rec != nil {
-			slog.Error("panic in MCP tool handler recovered", "operation", "tool handler",
-				"tool", textsafe.SanitizeControlBytes(t.Name), "panic", textsafe.Recovered(rec), "stack", string(debug.Stack()))
-			result = nil
-			err = &RPCError{
-				Code:    ErrInternalError,
-				Message: "internal tool error",
-			}
-		}
-	}()
+	h := t.Handler
 	if t.callHandler != nil {
-		return t.callHandler(ctx, params)
+		h = t.callHandler
 	}
-	return t.Handler(ctx, params)
+	if guarded("tool handler", func() { result, err = h(ctx, params) }, nameAttr("tool", t.Name)) {
+		return nil, &RPCError{Code: ErrInternalError, Message: "internal tool error"}
+	}
+	return result, err
 }

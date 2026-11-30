@@ -1,0 +1,82 @@
+package queue
+
+import (
+	"bytes"
+	"context"
+	"database/sql"
+	"fmt"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+)
+
+type browsingQueue interface {
+	Queue
+	Browsable
+	ReplayReporter
+}
+
+func TestBrowseAndReplayParity(t *testing.T) {
+	scenario := func(t *testing.T, q browsingQueue) {
+		ctx := context.Background()
+		for _, id := range []string{"a", "b", "c"} {
+			if err := q.Enqueue(ctx, Job{ID: id, Type: "x", MaxAttempts: 1}); err != nil {
+				t.Fatal(err)
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+		if err := q.Enqueue(ctx, Job{ID: "later", Type: "x", MaxAttempts: 1, ScheduledAt: time.Now().Add(time.Hour)}); err != nil {
+			t.Fatal(err)
+		}
+		check := func(step string, depth, dead int, failed []string) {
+			t.Helper()
+			var buf bytes.Buffer
+			MetricsCollector(q, "l")(&buf)
+			if !strings.Contains(buf.String(), fmt.Sprintf("queue_depth{lane=\"l\"} %d\n", depth)) || !strings.Contains(buf.String(), fmt.Sprintf("queue_dead_letter_jobs{lane=\"l\"} %d\n", dead)) {
+				t.Errorf("%s: metrics\n%s\nwant depth %d and %d dead", step, buf.String(), depth, dead)
+			}
+			stats, err := q.Stats(ctx)
+			if err != nil || stats["failed"] != dead {
+				t.Errorf("%s: Stats failed = %d, %v; want %d", step, stats["failed"], err, dead)
+			}
+			jobs, err := q.ListJobs(ctx, "failed", 10, 0)
+			if err != nil || !slices.Equal(jobIDs(jobs), failed) {
+				t.Errorf("%s: failed jobs %v, %v; want %v", step, jobIDs(jobs), err, failed)
+			}
+		}
+		check("enqueued", 4, 0, nil)
+		var nacked []string
+		for range 2 {
+			job, err := q.Dequeue(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := q.Nack(ctx, job); err != nil {
+				t.Fatal(err)
+			}
+			nacked = append([]string{job.ID}, nacked...)
+			time.Sleep(20 * time.Millisecond)
+		}
+		check("two failed", 2, 2, nacked)
+		if ok, err := q.ReplayJob(ctx, nacked[1]); !ok || err != nil {
+			t.Fatalf("replay of a failed job = %v, %v; want true", ok, err)
+		}
+		check("one replayed", 3, 1, nacked[:1])
+		if ok, err := q.ReplayJob(ctx, nacked[1]); ok || err != nil {
+			t.Fatalf("second replay = %v, %v; want false", ok, err)
+		}
+		if ok, err := q.ReplayJob(ctx, "later"); ok || err != nil {
+			t.Fatalf("replay of a pending job = %v, %v; want false", ok, err)
+		}
+	}
+	t.Run("memory", func(t *testing.T) {
+		q := NewMemoryQueue(0)
+		t.Cleanup(func() { _ = q.Close() })
+		scenario(t, q)
+	})
+	t.Run("redis", func(t *testing.T) { scenario(t, NewRedisQueue(newMockRedis(), "parity")) })
+	t.Run("db", func(t *testing.T) {
+		forBackendQueues(t, nil, func(t *testing.T, _ *sql.DB, q *DBQueue) { scenario(t, q) })
+	})
+}

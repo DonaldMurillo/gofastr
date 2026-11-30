@@ -301,17 +301,15 @@ func TestHTTPHandlerNilEncoderRefuses(t *testing.T) {
 
 // A token revoked after the GET stream connected kept the stream open
 // until the client left: the bearer was verified once, at connect
-// (2026-10-27 bug bash, unrechecked). The keepalive re-verifies it.
+// (2026-10-27 bug bash, unrechecked). The recheck ticker re-verifies it.
 func TestMCPGETStreamEndsOnRevoke(t *testing.T) {
 	s, _, _ := newTestServer(t)
 	enc := auth.NewEncoder(mustTestSecret(t))
 	rl := auth.NewRevocationList()
 	jti := ids.NewJTI()
 	h := NewHTTPHandler(s, enc, rl)
+	h.recheck = 20 * time.Millisecond
 	bearer := "Bearer " + mintHTTPScopeToken(t, enc, func(c *auth.Claims) { c.JTI = jti })
-	prev := keepaliveTicker
-	keepaliveTicker = func() *time.Ticker { return time.NewTicker(20 * time.Millisecond) }
-	defer func() { keepaliveTicker = prev }()
 	srv := httptest.NewServer(h)
 	defer srv.Close()
 

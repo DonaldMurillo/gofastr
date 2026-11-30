@@ -1,5 +1,5 @@
 primitive: tools.analyzers.internal.readsrc
-summary: The helper that finds the reader a whole-body read consumes, for unboundedbody (an inbound request body) and unboundedresp (an *http.Response body); each analyzer keeps its own sinks and silences.
+summary: The helper that finds the reader a whole-body read consumes, for unboundedbody (an inbound request body) and unboundedresp (an *http.Response body); and the one table of calls that read a reader to EOF; each analyzer keeps its own destination policy and silences.
 code:
   - internal/analyzers/internal/readsrc/
 invariants:
@@ -12,3 +12,17 @@ invariants:
     rule: SingleBindings leaves out a local bound more than once, because which binding a read sees depends on flow; BindingsPreferringAssignments uses a declaration's initializer only when no assignment exists.
     enforced_by:
       - test: internal/analyzers/internal/readsrc.TestBindingsDropLocalsBoundTwice
+  - id: one-eof-read-table
+    rule: ReadToEOF is the one table of calls that read a reader to EOF (io.ReadAll, ioutil.ReadAll, the json, xml and yaml decoders, io.Copy, io.CopyBuffer and ReadFrom), returning the reader and, for a copy, the writer; unboundedresp and unboundedbody both call it.
+    enforced_by:
+      - test: internal/analyzers/unboundedresp.TestUnboundedResp
+      - test: internal/analyzers/unboundedbody.TestUnboundedBody
+decisions:
+  - id: one-eof-read-table
+    date: 2026-11-30
+    status: accepted
+    decision: The switch in unboundedresp's run and unboundedbody's sinks map are replaced by ReadToEOF; unboundedresp drops a copy whose writer keeps no bytes, and unboundedbody adds io.ReadFull, which reads a buffer's length rather than to EOF.
+    rejected:
+      - option: Keep a sink table in each analyzer.
+        why: The two tables named the same seven calls, so a new decoder added to one stayed invisible to the other.
+    upholds: [one-eof-read-table]

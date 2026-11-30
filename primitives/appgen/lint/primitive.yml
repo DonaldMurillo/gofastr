@@ -5,14 +5,6 @@ code:
   - cmd/gofastr/internal/appgen/common_lint.go
 docs:
   - framework/docs/content/app-spec.md
-twins:
-  - job: Deciding which chrome href is a concrete in-app route to check against what the app serves.
-    why: uihost's classifier is unexported and returns the decoded path the strict boot routes on, while the lint needs the escaped path so ServeMux keeps an encoded slash inside one segment; merging needs uihost to export a classifier that returns both.
-    sites:
-      - path: cmd/gofastr/internal/appgen/lint_nav_href.go
-        note: navInternalPath, for LintNavHrefs.
-      - path: framework/uihost/strict.go
-        note: internalRoutePath, for the strict boot's chrome-link check.
 invariants:
   - id: nav-requires-get
     rule: Nav lint keeps the registered HTTP method and resolves chrome links with a GET probe.
@@ -63,10 +55,13 @@ invariants:
     enforced_by:
       - test: cmd/gofastr/internal/appgen.TestUploadFieldWithoutStorageWarns
   - id: nav-classification-matches-uihost
-    rule: The nav lint takes as an in-app route exactly the hrefs uihost's strict boot takes, splitting the query and fragment before unescaping and leaving out scheme-relative, backslash, relative and placeholder hrefs.
+    rule: The nav lint and uihost's strict boot take an href as an in-app route through one function, chromehref.Classify; the lint checks its escaped path, so ServeMux keeps an encoded slash inside one segment, and the strict boot its decoded path.
     enforced_by:
-      - test: cmd/gofastr/internal/appgen.TestNavInternalPathClassifiesLikeUIHost
-      - test: framework/uihost.TestInternalRoutePathClassification
+      - test: internal/chromehref.TestClassify
+      - test: cmd/gofastr/internal/appgen.TestNavHrefServed
+      - test: cmd/gofastr/internal/appgen.TestNavHrefEscapedSlashMatchesScreenRouter
+      - test: framework/uihost.TestStrictChromeLinkExclusions
+      - test: framework/uihost.TestStrictChromeLinkPercentEncodedNonASCIIResolves
   - id: nav-lint-skips-what-it-cannot-see
     rule: The nav lint reports nothing for a fragment, skips a role-gated item when auth is on, counts a file under the static dir beneath the directory the app is written to, and under app.llm_md counts a screen's llm.md page as served.
     enforced_by:
@@ -74,6 +69,14 @@ invariants:
       - test: cmd/gofastr/internal/appgen.TestNavHrefServed
       - test: cmd/gofastr/internal/appgen.TestNavHrefStaticUnderOutDir
 decisions:
+  - id: one-chrome-href-classifier
+    date: 2026-11-30
+    status: accepted
+    decision: internal/chromehref.Classify returns both the escaped and the decoded path; the nav lint reads the escaped one and the strict boot the decoded one.
+    rejected:
+      - option: Keep navInternalPath beside uihost's unexported internalRoutePath, pinned by one table run through both.
+        why: The two were one rule that differed only in which path they returned; both copies were removed.
+    upholds: [nav-classification-matches-uihost]
   - id: lints-are-warnings
     date: 2026-11-28
     status: accepted

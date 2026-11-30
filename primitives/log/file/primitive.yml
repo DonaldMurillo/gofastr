@@ -9,7 +9,7 @@ docs:
   - framework/docs/content/log.md
 invariants:
   - id: file-is-owner-only-and-no-symlink
-    rule: The log file is created 0600 by default, its new parents 0700, and a symlink at the path is refused.
+    rule: The log file is created 0600 by default, its new parents 0700, and a symlink at the path is refused, through fileperm.OpenNoFollow on every platform.
     enforced_by:
       - test: battery/log.TestFileSinkDefaultModeIs0o600
       - test: battery/log.TestFileSinkParentDirDefaultModeIs0o700

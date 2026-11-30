@@ -86,50 +86,6 @@ func Parse(s string) (ULID, error) {
 	if len(s) != Length {
 		return ULID{}, fmt.Errorf("ulid: invalid length %d (want %d)", len(s), Length)
 	}
-	first := decodeTable[s[0]]
-	if first == 0xff || first >= 32 {
-		return ULID{}, errors.New("ulid: invalid character")
-	}
-	if first >= 8 {
-		return ULID{}, errors.New("ulid: overflow")
-	}
-	var u ULID
-	u[0] = first << 5
-	carry := uint64(0)
-	bits := 0
-	idx := 0
-	leftoverHigh := uint64(u[0])
-	_ = leftoverHigh
-	for i := 1; i < Length; i++ {
-		v := decodeTable[s[i]]
-		if v == 0xff {
-			return ULID{}, errors.New("ulid: invalid character")
-		}
-		carry = (carry << 5) | uint64(v)
-		bits += 5
-		for bits >= 8 {
-			bits -= 8
-			b := byte((carry >> uint(bits)) & 0xFF)
-			if idx == 0 {
-				u[0] |= (b >> 5)
-				u[0+1] = b << 3
-				idx = 1
-			} else {
-				u[idx] |= (b >> (5 - 3))
-				if idx+1 < 16 {
-					u[idx+1] = b << 3
-				}
-				idx++
-			}
-		}
-	}
-	return parseClean(s)
-}
-
-func parseClean(s string) (ULID, error) {
-	if len(s) != Length {
-		return ULID{}, fmt.Errorf("ulid: invalid length %d (want %d)", len(s), Length)
-	}
 	for i := range Length {
 		if decodeTable[s[i]] == 0xff {
 			return ULID{}, errors.New("ulid: invalid character")
@@ -170,15 +126,8 @@ func (u ULID) Time() time.Time {
 
 // IsValid reports whether s is a syntactically valid ULID string.
 func IsValid(s string) bool {
-	if len(s) != Length {
-		return false
-	}
-	for i := range Length {
-		if decodeTable[s[i]] == 0xff {
-			return false
-		}
-	}
-	return decodeTable[s[0]] < 8
+	_, err := Parse(s)
+	return err == nil
 }
 
 // MustNew returns a new ULID and panics if the random source fails.
@@ -214,7 +163,7 @@ func SplitPrefixed(s string) (prefix string, u ULID, err error) {
 	if !ok || prefix == "" || body == "" {
 		return "", ULID{}, errors.New("ulid: missing prefix or body")
 	}
-	u, err = parseClean(body)
+	u, err = Parse(body)
 	if err != nil {
 		return "", ULID{}, err
 	}

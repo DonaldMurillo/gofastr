@@ -236,6 +236,7 @@ func (g *graph) link(pass *analysis.Pass, n *node) {
 		if !ok || goCalls[call] {
 			return true
 		}
+		g.creditRunnerArgs(call, n)
 		if isAfterFunc(pass, call) && len(call.Args) > 0 {
 			g.markAsync(call.Args[len(call.Args)-1], n)
 			return true
@@ -255,6 +256,57 @@ func (g *graph) link(pass *analysis.Pass, n *node) {
 		}
 		return true
 	})
+}
+
+// creditRunnerArgs protects a function literal passed to a package-local runner that recovers on its own frame and calls that parameter directly.
+func (g *graph) creditRunnerArgs(call *ast.CallExpr, n *node) {
+	fd := g.decls[g.callTarget(call.Fun)]
+	if fd == nil || !hasRecover(g.pass, fd.Body) {
+		return
+	}
+	runs := g.directlyCalledParams(fd)
+	for i, arg := range call.Args {
+		lit, ok := ast.Unparen(arg).(*ast.FuncLit)
+		if !ok || !runs[i] {
+			continue
+		}
+		for _, child := range n.edges {
+			if child.owner == n && child.body == lit.Body {
+				child.hasRecover = true
+			}
+		}
+	}
+}
+
+func (g *graph) directlyCalledParams(fd *ast.FuncDecl) map[int]bool {
+	index := map[types.Object]int{}
+	i := 0
+	for _, field := range fd.Type.Params.List {
+		for _, name := range field.Names {
+			if obj := g.pass.TypesInfo.Defs[name]; obj != nil {
+				index[obj] = i
+			}
+			i++
+		}
+		if len(field.Names) == 0 {
+			i++
+		}
+	}
+	out := map[int]bool{}
+	ast.Inspect(fd.Body, func(x ast.Node) bool {
+		switch x := x.(type) {
+		case *ast.FuncLit, *ast.GoStmt, *ast.DeferStmt:
+			return false
+		case *ast.CallExpr:
+			if id, ok := ast.Unparen(x.Fun).(*ast.Ident); ok {
+				if at, ok := index[g.pass.TypesInfo.Uses[id]]; ok {
+					out[at] = true
+				}
+			}
+		}
+		return true
+	})
+	return out
 }
 
 func (g *graph) interfaceImplementations(m *types.Func) []*node {
@@ -821,27 +873,11 @@ func isCallbackType(t types.Type) bool {
 	if t == nil {
 		return false
 	}
-	if isHandlerType(t) || isCancelFunc(t) || isClockType(t) || isPrintfType(t) || isLoggerAccessor(t) {
+	if isHandlerType(t) || astx.IsCancelFunc(t) || astx.IsClockFunc(t) || astx.IsPrintfFunc(t) || isLoggerAccessor(t) {
 		return false
 	}
 	_, ok := t.Underlying().(*types.Signature)
 	return ok
-}
-
-func isPrintfType(t types.Type) bool {
-	sig, ok := t.Underlying().(*types.Signature)
-	if !ok || !sig.Variadic() || sig.Params().Len() != 2 || sig.Results().Len() != 0 {
-		return false
-	}
-	if !astx.IsString(sig.Params().At(0).Type()) {
-		return false
-	}
-	sl, ok := sig.Params().At(1).Type().Underlying().(*types.Slice)
-	if !ok {
-		return false
-	}
-	e, ok := sl.Elem().Underlying().(*types.Interface)
-	return ok && e.Empty()
 }
 
 func isLoggerAccessor(t types.Type) bool {
@@ -851,14 +887,6 @@ func isLoggerAccessor(t types.Type) bool {
 	}
 	ptr, ok := sig.Results().At(0).Type().(*types.Pointer)
 	return ok && astx.IsNamed(ptr.Elem(), "log/slog", "Logger")
-}
-
-func isClockType(t types.Type) bool {
-	sig, ok := t.Underlying().(*types.Signature)
-	if !ok || sig.Params().Len() != 0 || sig.Results().Len() != 1 {
-		return false
-	}
-	return astx.IsNamed(sig.Results().At(0).Type(), "time", "Time")
 }
 
 func isHandlerType(t types.Type) bool {
@@ -888,10 +916,6 @@ func isHandlerShape(sig *types.Signature) bool {
 		return false
 	}
 	return astx.IsNamed(ptr.Elem(), "net/http", "Request")
-}
-
-func isCancelFunc(t types.Type) bool {
-	return astx.IsNamed(t, "context", "CancelFunc")
 }
 
 func isAfterFunc(pass *analysis.Pass, call *ast.CallExpr) bool {

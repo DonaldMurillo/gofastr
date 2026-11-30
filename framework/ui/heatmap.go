@@ -122,7 +122,7 @@ func Heatmap(cfg HeatmapConfig) render.HTML {
 		sb.WriteString(`" class="fui-heatmap__label" data-cui-internal="" text-anchor="`)
 		sb.WriteString(anchor)
 		sb.WriteString(`">`)
-		sb.WriteString(escapeXML(body))
+		sb.WriteString(render.Escape(body))
 		sb.WriteString(`</text>`)
 	}
 	rect := func(x, y, cw, ch float64, level string) {
@@ -154,7 +154,7 @@ func Heatmap(cfg HeatmapConfig) render.HTML {
 			}
 			rect(colX(j), y, cellW, heatCellH, level)
 			sb.WriteString(`><title>`)
-			sb.WriteString(escapeXML(i18nui.HeatmapCell.Text(cfg.Ctx, map[string]any{"row": r, "col": cfg.Cols[j], "value": value})))
+			sb.WriteString(render.Escape(i18nui.HeatmapCell.Text(cfg.Ctx, map[string]any{"row": r, "col": cfg.Cols[j], "value": value})))
 			sb.WriteString(`</title></rect>`)
 		}
 	}

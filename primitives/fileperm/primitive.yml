@@ -56,7 +56,22 @@ invariants:
     enforced_by:
       - test: internal/fileperm.TestRestrictOpenFileKeepsObjectIdentity
       - test: internal/fileperm.TestOwnerWritesProtectWindowsACL
+  - id: open-refuses-symlinked-leaf
+    rule: OpenNoFollow and OpenOwnerOnly refuse a path whose last component is a live or dangling symlink with ErrSymlinkLeaf and touch nothing through it, and OpenOwnerOnly tightens a file it opens to owner-only; the harness log, kiln's journal and battery/log's file sink open through them.
+    enforced_by:
+      - test: internal/fileperm.TestOpenOwnerOnlyRefusesSymlinkLeafAndTightens
+      - test: framework/experimental/harness/logging.TestDailyWriterRedSymlinkRefused
+      - test: kiln/journal.TestOpenJournalRefusesSymlinkLeaf
+      - test: battery/log.TestFileSinkRefusesSymlink
 decisions:
+  - id: one-no-follow-open
+    date: 2026-11-30
+    status: accepted
+    decision: The harness log's openDailyFile, kiln's openJournalFile and battery/log's unixNoFollow open were removed for OpenNoFollow and OpenOwnerOnly, which do both the Lstat refusal and O_NOFOLLOW; battery/log keeps its own tightening after the open, because its FileMode is configurable and it leaves a log file another user owns at its mode.
+    rejected:
+      - option: Have battery/log tighten through OpenOwnerOnly too.
+        why: It would force 0600 over a FileMode the operator chose and fail on a shared log file the process does not own.
+    upholds: [open-refuses-symlinked-leaf]
   - id: tighten-the-handle
     date: 2026-11-29
     status: accepted

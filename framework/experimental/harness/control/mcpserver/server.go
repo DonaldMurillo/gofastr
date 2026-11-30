@@ -11,7 +11,6 @@ import (
 	"io"
 	"net/url"
 	"os"
-	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -21,6 +20,7 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/control"
 	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/control/auth"
+	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/control/gate"
 	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/control/multiplex"
 	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/control/resources"
 	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/engine"
@@ -137,7 +137,7 @@ func (s *Server) Serve(ctx context.Context) error {
 		}
 	}
 	scanner := bufio.NewScanner(s.in)
-	scanner.Buffer(make([]byte, 64*1024), 4*1024*1024)
+	scanner.Buffer(make([]byte, 64*1024), gate.MaxCommandBytes)
 	var wg sync.WaitGroup
 	defer wg.Wait()
 	slots := make(chan struct{}, maxInFlight)
@@ -474,7 +474,8 @@ func (s *Server) dispatchCommand(ctx context.Context, reqID json.RawMessage, arg
 		s.writeErr(reqID, -32602, err.Error())
 		return
 	}
-	if err := s.authorize(verb, commandSession(cmd)); err != nil {
+	sess, _ := control.CommandSession(cmd)
+	if err := s.authorize(verb, sess); err != nil {
 		s.writeErr(reqID, -32600, err.Error())
 		return
 	}
@@ -499,31 +500,7 @@ func (s *Server) authorize(verb string, sess ids.SessionID) error {
 	if s.Claims == nil {
 		return nil
 	}
-	if !s.Claims.AllowsCommand(verb) {
-		return fmt.Errorf("token is not scoped for %s", verb)
-	}
-	if sess != "" && !s.Claims.AllowsSession(sess) {
-		return fmt.Errorf("token is not scoped for session %s", sess)
-	}
-	return nil
-}
-
-func commandSession(cmd control.Command) ids.SessionID {
-	switch v := cmd.(type) {
-	case control.SendInput:
-		return v.SessionID
-	case control.CancelTurn:
-		return v.SessionID
-	case control.AnswerPermission:
-		return v.SessionID
-	case control.SetModel:
-		return v.SessionID
-	case control.EnterPlanMode:
-		return v.SessionID
-	case control.ExitPlanMode:
-		return v.SessionID
-	}
-	return ""
+	return s.Claims.Authorize(verb, sess)
 }
 
 func decodeCommandFromMCPArgs(verb string, args json.RawMessage) (control.Command, error) {
@@ -643,15 +620,16 @@ func parseEventsURI(uri string) (sess ids.SessionID, since uint64, ok bool, err 
 	if err != nil || len(vals) != 1 || len(vals["since"]) != 1 {
 		return "", 0, true, fmt.Errorf("events URI takes one since=<id> parameter")
 	}
-	if since, err = strconv.ParseUint(vals["since"][0], 10, 64); err != nil {
+	since, resume, err := control.ParseEventID(vals["since"][0])
+	if err != nil || !resume {
 		return "", 0, true, fmt.Errorf("since must be an event id")
 	}
 	return sess, since, true, nil
 }
 
 func (s *Server) readEvents(ctx context.Context, req rpcRequest, uri string, sess ids.SessionID, since uint64) {
-	if s.Claims != nil && !s.Claims.AllowsSession(sess) {
-		s.writeErr(req.ID, -32602, "token is not scoped for session "+string(sess))
+	if err := s.authorize("", sess); err != nil {
+		s.writeErr(req.ID, -32602, err.Error())
 		return
 	}
 	eng := s.Mux.EngineFor(sess)

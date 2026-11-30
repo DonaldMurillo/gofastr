@@ -4,23 +4,6 @@ code:
   - core/render/html.go
 docs:
   - framework/docs/content/core-packages.md
-twins:
-  - job: Escape the five HTML special characters (&, <, >, double and single quote) to entities, ampersand first.
-    why: Nothing but work not yet done; the markdown renderer and the pie chart's SVG labels each carry a replacer of their own instead of calling render.Escape.
-    sites:
-      - path: core/render/html.go
-        note: Escape, behind Text, Attr and every Tag attribute value.
-      - path: core/markdown/inline.go
-        note: htmlEscaper, for markdown text and attributes.
-      - path: framework/ui/piechart.go
-        note: escapeXML, for SVG label text.
-  - job: Decide whether a string is a safe HTML attribute name before writing it into a tag.
-    why: The rules differ today; render.Attr refuses on* handlers and allows no dot, while the registry's splice allows a dot and an on* name; merging needs a decision on which names the splice must accept.
-    sites:
-      - path: core/render/html.go
-        note: isSafeAttrKey, behind Attr, Tag and VoidTag.
-      - path: core-ui/registry/inject.go
-        note: attrNameOK, behind InjectAttribute and Attribute.
 invariants:
   - id: escape-five-ampersand-first
     rule: Escape turns &, <, >, double quote and single quote into &amp;, &lt;, &gt;, &quot; and &#39;, replacing the ampersand first so no entity it writes is escaped twice, and Text and every attribute value go through it.
@@ -28,6 +11,11 @@ invariants:
       - test: core/render.TestEscape_AllFiveSpecialChars
       - test: core/render.TestEscape_AmpersandFirst
       - test: core/render.TestXSS_TextEscapesSingleQuotes
+  - id: one-html-escaper
+    rule: core/markdown's text, code and attribute output and framework/ui's chart and diff markup escape through render.Escape, with no replacer of their own.
+    enforced_by:
+      - test: core/markdown.TestMarkdownEscapesLikeRender
+      - test: framework/ui.TestChartLabelsEscapeLikeRender
   - id: attr-key-allow-list
     rule: Attr returns the empty string, and Tag and VoidTag drop the attribute, for a key that is empty, holds a byte other than an ASCII letter, digit, -, _ or :, or starts with on in any letter case.
     enforced_by:
@@ -36,6 +24,10 @@ invariants:
       - test: core/render.TestTag_DropsEventHandlerAttributeName
       - test: core/render.TestVoidTag_DropsEventHandlerAttributeName
       - test: core/render.TestAttrKeyDropsBreakoutShapes
+  - id: one-attr-name-rule
+    rule: SafeAttrName is the one attribute-name rule, behind Attr, Tag and VoidTag and behind the registry's InjectAttribute, Attribute and AddAttributeToken, so a name the builder would drop is refused by the splice too.
+    enforced_by:
+      - test: core-ui/registry.TestAttrNameMatchesRender
   - id: tag-name-allow-list
     rule: Tag and VoidTag render a name that is not an ASCII letter followed by ASCII letters, digits or hyphens, the empty name included, as span.
     enforced_by:
@@ -67,3 +59,19 @@ decisions:
       - option: Escape the bad name and write it.
         why: No escaping makes whitespace or a quote legal in a tag or attribute name, so the bytes would still open a new attribute.
     upholds: [attr-key-allow-list, tag-name-allow-list]
+  - id: one-html-escaper
+    date: 2026-11-30
+    status: accepted
+    decision: core/markdown's htmlEscaper with escapeHTML and escapeAttr, and framework/ui's escapeXML, are deleted and their callers call render.Escape.
+    rejected:
+      - option: Keep a strings.Replacer in each package.
+        why: The three tables spelled the same five entities, and a fix to one would have missed the others.
+    upholds: [one-html-escaper]
+  - id: one-attr-name-rule
+    date: 2026-11-30
+    status: accepted
+    decision: The registry's attrNameOK is deleted and its callers call render.SafeAttrName, so the splice now refuses an on* name and a dotted name and accepts a leading digit or hyphen, as Attr does.
+    rejected:
+      - option: Keep the splice's looser rule, which allowed a dot and an on* name.
+        why: A spliced on* attribute is the inline handler Attr drops on purpose, and no caller splices a dotted name.
+    upholds: [one-attr-name-rule]

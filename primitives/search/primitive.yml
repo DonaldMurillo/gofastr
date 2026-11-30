@@ -24,7 +24,10 @@ invariants:
       - test: battery/search.TestSearchQueryTermsBounded
 twins:
   - job: Match a sanitized query against indexed documents with Type and FieldEquals filters, the empty query matching all and a punctuation-only one none.
-    why: Each backend speaks its own engine (Go word scan, tsvector and FTS5) and only queryTerms is shared; the parity is held by mirrored tests per backend.
+    why: Each backend matches in its own engine (a Go word scan, a Postgres tsvector query and an SQLite FTS5 MATCH), so the matching cannot be one function; only queryTerms is shared, and Postgres's language config still drops stop words the other two keep.
+    status: apart
+    parity:
+      - battery/search.TestSearchMatchParity
     sites:
       - path: battery/search/memory.go
         note: Memory.Search, scoreTerms and matchesFields.

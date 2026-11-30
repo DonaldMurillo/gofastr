@@ -183,12 +183,12 @@ func PieChart(cfg PieChartConfig) render.HTML {
 		}
 		if tone.fill != "" {
 			sb.WriteString(` fill="`)
-			sb.WriteString(escapeXML(tone.fill))
+			sb.WriteString(render.Escape(tone.fill))
 			sb.WriteString(`"`)
 		}
 		if s.Label != "" {
 			sb.WriteString(`><title>`)
-			sb.WriteString(escapeXML(s.Label))
+			sb.WriteString(render.Escape(s.Label))
 			sb.WriteString(`</title></path>`)
 		} else {
 			sb.WriteString(`/>`)
@@ -203,7 +203,7 @@ func PieChart(cfg PieChartConfig) render.HTML {
 		sb.WriteString(`" y="`)
 		sb.WriteString(ftoa(cy))
 		sb.WriteString(`" class="fui-pie-chart__center-label" text-anchor="middle" dominant-baseline="central">`)
-		sb.WriteString(escapeXML(cfg.CenterLabel))
+		sb.WriteString(render.Escape(cfg.CenterLabel))
 		sb.WriteString(`</text>`)
 		if cfg.CenterSubtext != "" {
 			sb.WriteString(`<text x="`)
@@ -211,7 +211,7 @@ func PieChart(cfg PieChartConfig) render.HTML {
 			sb.WriteString(`" y="`)
 			sb.WriteString(ftoa(cy + 16))
 			sb.WriteString(`" class="fui-pie-chart__center-sub" text-anchor="middle" dominant-baseline="central">`)
-			sb.WriteString(escapeXML(cfg.CenterSubtext))
+			sb.WriteString(render.Escape(cfg.CenterSubtext))
 			sb.WriteString(`</text>`)
 		}
 	}
@@ -226,17 +226,6 @@ func pieFullCircle(cx, cy, r float64, sweep int) string {
 	arc := " A" + ftoa(r) + "," + ftoa(r) + " 0 1 " + strconv.Itoa(sweep) + " "
 	top := ftoa(cx) + "," + ftoa(cy-r)
 	return "M" + top + arc + ftoa(cx) + "," + ftoa(cy+r) + arc + top + " Z"
-}
-
-func escapeXML(s string) string {
-	r := strings.NewReplacer(
-		"&", "&amp;",
-		"<", "&lt;",
-		">", "&gt;",
-		"\"", "&quot;",
-		"'", "&#39;",
-	)
-	return r.Replace(s)
 }
 
 var pieChartStyle = registry.RegisterStyle("ui-pie-chart", pieChartCSS)

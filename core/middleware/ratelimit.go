@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"net"
 	"net/http"
-	"slices"
 	"strconv"
 	"sync"
 	"time"
@@ -200,10 +199,6 @@ func (s *bucketStore) reapLocked(now time.Time) {
 }
 
 func (s *bucketStore) evictLocked(now time.Time) {
-	lowWater := s.maxKeys * 9 / 10
-	if len(s.buckets) <= lowWater {
-		return
-	}
 	type owingBucket struct {
 		key    string
 		tokens int
@@ -215,15 +210,12 @@ func (s *bucketStore) evictLocked(now time.Time) {
 			key: k, tokens: s.tokensAt(b, now), owing: s.timeToFull(b.tokens, b.lastSeen, now),
 		})
 	}
-	slices.SortFunc(pending, func(a, b owingBucket) int {
+	shedToLowWater(pending, func(a, b owingBucket) int {
 		if c := cmp.Compare(b.tokens, a.tokens); c != 0 {
 			return c
 		}
 		return cmp.Compare(a.owing, b.owing)
-	})
-	for i := 0; i < len(pending) && len(s.buckets) > lowWater; i++ {
-		delete(s.buckets, pending[i].key)
-	}
+	}, s.maxKeys, func() int { return len(s.buckets) }, func(b owingBucket) { delete(s.buckets, b.key) })
 }
 
 func defaultRateLimitKey(r *http.Request) string {
