@@ -5,8 +5,9 @@ import (
 	"strings"
 )
 
-// IsSafeRelativePath reports whether p is a single-slash, path-only
-// redirect target with no backslash, NUL, CR, LF or tab, raw or decoded.
+// IsSafeRelativePath reports whether p is a redirect target rooted at a
+// single slash, with no backslash, NUL, CR, LF, tab, or "." or ".." path
+// segments, raw or percent-decoded.
 func IsSafeRelativePath(p string) bool {
 	if p == "" {
 		return false
@@ -32,6 +33,11 @@ func IsSafeRelativePath(p string) bool {
 	}
 	if strings.HasPrefix(u.Path, "//") {
 		return false
+	}
+	for segment := range strings.SplitSeq(u.Path, "/") {
+		if segment == "." || segment == ".." {
+			return false
+		}
 	}
 	return true
 }
