@@ -131,13 +131,22 @@ func ValidationError(fields map[string][]schema.Violation) *Error {
 	}
 }
 
-type errorResponse struct {
-	Error        string              `json:"error"`
-	Code         int                 `json:"code"`
-	Reason       string              `json:"reason,omitempty"`
-	Fields       map[string][]string `json:"fields,omitempty"`
-	FieldReasons map[string][]string `json:"field_reasons,omitempty"`
-	Success      bool                `json:"success"`
+// ErrorStatus is code when it is in 400-599 and 500 otherwise.
+func ErrorStatus(code int) int {
+	if code < 400 || code > 599 {
+		return http.StatusInternalServerError
+	}
+	return code
+}
+
+// ErrorBody is the flat error envelope every framework refusal sends:
+// error, code (through ErrorStatus), reason when set, and success false.
+func ErrorBody(code int, text, reason string) map[string]any {
+	body := map[string]any{"error": text, "code": ErrorStatus(code), "success": false}
+	if reason != "" {
+		body["reason"] = reason
+	}
+	return body
 }
 
 // ViolationBodies renders field violations for a response body: the
@@ -178,19 +187,23 @@ func WriteError(w http.ResponseWriter, r *http.Request, err error) {
 
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
-	code := herr.Code
-	if code < 400 || code > 599 {
+	code := ErrorStatus(herr.Code)
+	text, reason := herr.Message, ""
+	if !herr.Reason.IsZero() {
+		text, reason = herr.Reason.Text(ctx, herr.Params), herr.Reason.Code()
+	}
+	body := ErrorBody(code, text, reason)
+	if fields, codes := ViolationBodies(ctx, herr.Violations); len(fields) > 0 {
+		body["fields"], body["field_reasons"] = fields, codes
+	}
+	b, err := json.Marshal(body)
+	if err != nil {
 		code = http.StatusInternalServerError
+		generic := i18n.StatusPhrase(code)
+		b, _ = json.Marshal(ErrorBody(code, generic.Text(ctx), generic.Code())) //gofastr:allow(discardeddecode) a fixed status phrase and code hold nothing that can fail to encode
 	}
 	w.WriteHeader(code)
-
-	body := errorResponse{Code: code, Error: herr.Message}
-	if !herr.Reason.IsZero() {
-		body.Reason = herr.Reason.Code()
-		body.Error = herr.Reason.Text(ctx, herr.Params)
-	}
-	body.Fields, body.FieldReasons = ViolationBodies(ctx, herr.Violations)
-	json.NewEncoder(w).Encode(body)
+	w.Write(append(b, '\n'))
 }
 
 // RequestFromContext retrieves the *http.Request stored by HandlerAdapter.

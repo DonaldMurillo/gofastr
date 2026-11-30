@@ -479,13 +479,15 @@ func (s *Server) CallToolFor(ctx context.Context, name string, params map[string
 	return s.callTool(ctx, name, params)
 }
 
+// ToolNotFound is the -32602 answer to a tools/call naming a tool the server does not have or hides from the caller.
+func ToolNotFound(name string) *RPCError {
+	return &RPCError{Code: ErrInvalidParams, Message: fmt.Sprintf("tool %q not found", name)}
+}
+
 func (s *Server) callTool(ctx context.Context, name string, params map[string]any) (any, error) {
 	t, ok := s.getTool(name)
 	if !ok {
-		return nil, &RPCError{
-			Code:    ErrInvalidParams,
-			Message: fmt.Sprintf("tool %q not found", name),
-		}
+		return nil, ToolNotFound(name)
 	}
 
 	s.mu.RLock()
@@ -493,26 +495,17 @@ func (s *Server) callTool(ctx context.Context, name string, params map[string]an
 	s.mu.RUnlock()
 	if gate != nil {
 		if err := runCallGate(gate, name); err != nil {
-			return nil, &RPCError{
-				Code:    ErrInvalidParams,
-				Message: fmt.Sprintf("tool %q not found", name),
-			}
+			return nil, ToolNotFound(name)
 		}
 	}
 
 	if gErr := s.checkToolGate(ctx, t); gErr != nil {
-		return nil, maskedRefusalRPC(gErr, &RPCError{
-			Code:    ErrInvalidParams,
-			Message: fmt.Sprintf("tool %q not found", name),
-		})
+		return nil, maskedRefusalRPC(gErr, ToolNotFound(name))
 	}
 
 	for _, gate := range t.handlerGates {
 		if gErr := gatedCall(gate, ctx); gErr != nil {
-			return nil, maskedRefusalRPC(gErr, &RPCError{
-				Code:    ErrInvalidParams,
-				Message: fmt.Sprintf("tool %q not found", name),
-			})
+			return nil, maskedRefusalRPC(gErr, ToolNotFound(name))
 		}
 	}
 
@@ -529,10 +522,7 @@ func (s *Server) callTool(ctx context.Context, name string, params map[string]an
 	result, err := s.invokeHandler(ctx, t, params)
 	if err != nil {
 		if errors.Is(err, errGatedHidden) {
-			return nil, &RPCError{
-				Code:    ErrInvalidParams,
-				Message: fmt.Sprintf("tool %q not found", name),
-			}
+			return nil, ToolNotFound(name)
 		}
 		if rpcErr, ok := callerFacingError(ctx, err); ok {
 			return nil, rpcErr

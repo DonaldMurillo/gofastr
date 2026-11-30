@@ -180,7 +180,9 @@ func HandshakeProtocolVersions() []string {
 	return append([]string(nil), handshakeProtocolVersions...)
 }
 
-func negotiateProtocolVersion(params json.RawMessage) string {
+// NegotiateProtocolVersion is the revision initialize answers for its params: the one the client asked for when initialize
+// negotiates it, and LatestHandshakeVersion otherwise.
+func NegotiateProtocolVersion(params json.RawMessage) string {
 	var p struct {
 		ProtocolVersion json.RawMessage `json:"protocolVersion"`
 	}
@@ -213,7 +215,7 @@ func (s *Server) handleInitialize(req Request) Response {
 		capabilities["prompts"] = map[string]any{"listChanged": true}
 	}
 	result := map[string]any{
-		"protocolVersion": negotiateProtocolVersion(req.Params),
+		"protocolVersion": NegotiateProtocolVersion(req.Params),
 		"capabilities":    capabilities,
 		"serverInfo":      serverInfo,
 	}

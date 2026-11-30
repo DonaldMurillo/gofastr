@@ -26,6 +26,18 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Added
 
+- **`mcp.NegotiateProtocolVersion`, `mcp.VersionHeaderError`,
+  `mcp.DecodeEnvelope` and `mcp.ToolNotFound`** export core/mcp's
+  `initialize` negotiation, its `MCP-Protocol-Version` check, its strict
+  envelope decode and its unknown-tool answer. See
+  [MCP](framework/docs/content/mcp.md).
+- **`handler.ErrorBody` and `handler.ErrorStatus`** build the flat JSON
+  error envelope and clamp its status to 400-599. `handler.WriteError`,
+  the auth battery and the CRUD routes all use them, so the auth battery
+  no longer sends an empty `"reason"`, and `WriteError`'s keys now come in
+  sorted order. See
+  [Core packages](framework/docs/content/core-packages.md).
+
 - **`headless.DropHooks`, `DropListHooks` and `DropStatusHooks`** return
   the attributes the file drop module binds, for a component that lays out
   its own drop zone; `headless.FileUpload` and `ui.FileDropzone` use them,
@@ -112,6 +124,14 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Changed
 
+- **The harness MCP server speaks the revisions core/mcp speaks.**
+  `initialize` negotiates 2025-11-25, 2025-06-18 or 2025-03-26 instead of
+  always answering 2024-11-05; over HTTP an unsupported or repeated
+  `MCP-Protocol-Version` header is answered `400` with `-32600`; an
+  unknown tool answers `-32602` instead of `-32601`; and an envelope with a
+  duplicate, case-folded or unknown key answers `400` with `-32600`, and
+  bytes that are not JSON `-32700`, instead of `-32602`. See
+  [Harness architecture](framework/docs/content/harness-architecture.md).
 - **A WebMCP tool path and an external script src share one grammar.**
   `webmcp` `Tool.Path` now also refuses a C1 control character and a
   percent-encoded second leading slash (`/%2Fhost`), as
@@ -308,6 +328,11 @@ few lines, and link the PR or the docs page for the rest.
   v5 leaves dotfiles out.
 
 ### Fixed
+- The harness control socket closes on a malformed WebSocket frame
+  header: a reserved bit set or a length not in its minimal encoding is
+  refused as RFC 6455 requires, now that it shares core/stream's frame
+  codec.
+
 - **The entity `client.js` from `gofastr generate sdk` refuses redirects**:
   a 3xx answer throws `ApiError` instead of being followed with the token,
   as the Go SDK and the `--from-openapi` client already did. Both JS

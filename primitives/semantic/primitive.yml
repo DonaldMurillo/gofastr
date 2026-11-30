@@ -6,7 +6,11 @@ docs:
   - framework/docs/content/semantic-search.md
 twins:
   - job: Apply Filter.MetaMatch as per-key JSON equality.
-    why: FlatStore compares decoded Go values in process and PgVectorStore compares JSONB in SQL, so the comparison cannot be one function.
+    why: FlatStore compares decoded Go values in process and PgVectorStore compares JSONB in Postgres with meta -> key = value::jsonb, so the comparison is Go on one side and SQL on the other and cannot be one function. The parity test's Postgres arm needs the vector extension (the pgvector/pgvector:pg16 service in CI); it was seen failing there with the match compared as text and with it compared by containment.
+    status: apart
+    parity:
+      - battery/semantic.TestMetaMatchIsEqualityFlat
+      - battery/semantic.TestMetaMatchIsEqualityPgVector
     sites:
       - path: battery/semantic/store_flat.go
         note: filterMatcher, which FlatStore.Candidates and hydrateKeywordHits both use.

@@ -1,5 +1,5 @@
-// Package sseframe writes Server-Sent Event frames for core/stream and
-// core/handler, so both emit the same bytes for the same event.
+// Package sseframe writes Server-Sent Event frames for core/stream,
+// core/handler and core/mcp, so all emit the same bytes for the same event.
 package sseframe
 
 import "strings"
@@ -17,6 +17,18 @@ func Field(s string) string {
 // set, one data line per LF-separated line of data with CR and NUL
 // removed, and the blank line that ends the frame.
 func Append(b *strings.Builder, id, event string, eventLine bool, data string) {
+	appendFrame(b, id, event, eventLine, scrub(data))
+}
+
+// AppendBytes is Append for a payload that keeps every byte: CRLF, CR and
+// LF each end a data line, and NUL stays in the line.
+func AppendBytes(b *strings.Builder, id, event string, eventLine bool, data string) {
+	appendFrame(b, id, event, eventLine, lineBreaks.Replace(data))
+}
+
+var lineBreaks = strings.NewReplacer("\r\n", "\n", "\r", "\n")
+
+func appendFrame(b *strings.Builder, id, event string, eventLine bool, data string) {
 	if id = Field(id); id != "" {
 		b.WriteString("id: ")
 		b.WriteString(id)
@@ -27,7 +39,7 @@ func Append(b *strings.Builder, id, event string, eventLine bool, data string) {
 		b.WriteString(event)
 		b.WriteByte('\n')
 	}
-	for line := range strings.SplitSeq(scrub(data), "\n") {
+	for line := range strings.SplitSeq(data, "\n") {
 		b.WriteString("data: ")
 		b.WriteString(line)
 		b.WriteByte('\n')
