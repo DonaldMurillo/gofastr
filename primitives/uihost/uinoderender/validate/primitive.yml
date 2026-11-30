@@ -11,7 +11,11 @@ on_change:
   - framework/processmodule_proxy.go must keep running Validate before Renderer.Render; the renderer panics on shapes only the validator refuses.
 twins:
   - job: Enumerate the closed set of ui.node.v1 component kinds, each with its own handling.
-    why: The validator lives in core-ui, which cannot import the renderer in framework/uihost; TestEscapeInventoryMatchesSchema pins the constants, the decoders and the props union together but not the renderer's switch.
+    why: The validator lives in core-ui, which may not import framework, and the renderer draws each kind with framework/ui, so one table cannot hold both a kind's decoder and its renderer; the validator's set and the renderer's switch are kept in step by test.
+    status: apart
+    parity:
+      - framework/uihost/uinoderender.TestEscapeInventoryMatchesSchema
+      - framework/uihost/uinoderender.TestRendererCoversEveryComponentKind
     sites:
       - path: core-ui/uinodev1/types.go
         note: The Comp* constants and one prop struct per kind.
