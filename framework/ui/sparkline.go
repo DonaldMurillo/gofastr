@@ -108,42 +108,7 @@ func Sparkline(cfg SparklineConfig) render.HTML {
 		cls += " fui-sparkline--" + string(cfg.Color)
 	}
 	if cfg.Class != "" {
-		cls += " " + escapeXML(cfg.Class)
-	}
-
-	extraAttrs := serializeExtraAttrs(html.SafeExtraAttrs(cfg.ExtraAttrs,
-		"width", "height", "viewBox", "xmlns", "role", "aria-labelledby", "aria-hidden"))
-
-	svgAttrs := strings.Builder{}
-	svgAttrs.WriteString(`width="`)
-	if cfg.FullWidth {
-		svgAttrs.WriteString(`100%" height="`)
-	} else {
-		svgAttrs.WriteString(strconv.Itoa(w))
-		svgAttrs.WriteString(`" height="`)
-	}
-	svgAttrs.WriteString(strconv.Itoa(h))
-	svgAttrs.WriteString(`" viewBox="0 0 `)
-	svgAttrs.WriteString(strconv.Itoa(w))
-	svgAttrs.WriteString(` `)
-	svgAttrs.WriteString(strconv.Itoa(h))
-	svgAttrs.WriteString(`" class="`)
-	svgAttrs.WriteString(cls)
-	svgAttrs.WriteString(`" xmlns="http://www.w3.org/2000/svg"`)
-	if cfg.FullWidth {
-		svgAttrs.WriteString(` preserveAspectRatio="none"`)
-	}
-	if cfg.ID != "" {
-		svgAttrs.WriteString(` id="`)
-		svgAttrs.WriteString(escapeXML(cfg.ID))
-		svgAttrs.WriteString(`"`)
-	}
-	if cfg.LabelledBy != "" {
-		svgAttrs.WriteString(` role="img" aria-labelledby="`)
-		svgAttrs.WriteString(escapeXML(cfg.LabelledBy))
-		svgAttrs.WriteString(`"`)
-	} else {
-		svgAttrs.WriteString(` aria-hidden="true"`)
+		cls += " " + cfg.Class
 	}
 
 	var pathD strings.Builder
@@ -162,9 +127,12 @@ func Sparkline(cfg SparklineConfig) render.HTML {
 		body = `<path d="` + pathD.String() + `" class="fui-sparkline__line"/>`
 	}
 
-	out := `<svg ` + svgAttrs.String() + ` data-cui-comp="ui-sparkline"` + extraAttrs + `>` + body + `</svg>`
-	//gofastr:allow(GOFASTR1403) every interpolated value is escaped above: escapeXML on the class, id and labelledby, render.Attr on the extras, and numbers formatted by strconv/ftoa
-	return sparklineStyle.WrapHTML(render.HTML(out))
+	var sb strings.Builder
+	chartRoot{w: w, h: h, class: cls, id: cfg.ID, labelledBy: cfg.LabelledBy, comp: "ui-sparkline",
+		extra: html.SafeExtraAttrs(cfg.ExtraAttrs, chartRootKeys...), fullWidth: cfg.FullWidth}.write(&sb)
+	sb.WriteString(body)
+	sb.WriteString(`</svg>`)
+	return sparklineStyle.WrapHTML(render.HTML(sb.String()))
 }
 
 // chartNumber writes a value a reader sees in the reader's locale, to two

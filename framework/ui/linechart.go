@@ -2,8 +2,6 @@ package ui
 
 import (
 	"context"
-	"slices"
-	"strconv"
 	"strings"
 	"unicode/utf8"
 
@@ -19,7 +17,7 @@ type LineSeries struct {
 	// Name is the legend label. Required.
 	Name   string
 	Values []float64
-	// Color is a palette token or a raw CSS color; empty cycles the palette.
+	// Color is a palette token, a registered status variant or a CSS color; anything else cycles the palette.
 	Color string
 	// Area fills under the line.
 	Area bool
@@ -117,33 +115,7 @@ func LineChart(cfg LineChartConfig) render.HTML {
 	}
 
 	var sb strings.Builder
-	sb.WriteString(`<svg width="`)
-	sb.WriteString(strconv.Itoa(w))
-	sb.WriteString(`" height="`)
-	sb.WriteString(strconv.Itoa(h))
-	sb.WriteString(`" viewBox="0 0 `)
-	sb.WriteString(strconv.Itoa(w))
-	sb.WriteString(` `)
-	sb.WriteString(strconv.Itoa(h))
-	sb.WriteString(`" class="`)
-	sb.WriteString(escapeXML(cls))
-	sb.WriteString(`" xmlns="http://www.w3.org/2000/svg"`)
-	if cfg.ID != "" {
-		sb.WriteString(` id="`)
-		sb.WriteString(escapeXML(cfg.ID))
-		sb.WriteString(`"`)
-	}
-	if cfg.LabelledBy != "" {
-		sb.WriteString(` role="img" aria-labelledby="`)
-		sb.WriteString(escapeXML(cfg.LabelledBy))
-		sb.WriteString(`"`)
-	} else {
-		sb.WriteString(` aria-hidden="true"`)
-	}
-	sb.WriteString(` data-cui-comp="ui-line-chart"`)
-	sb.WriteString(serializeExtraAttrs(html.SafeExtraAttrs(cfg.ExtraAttrs, "width", "height",
-		"viewBox", "xmlns", "role", "aria-labelledby", "aria-hidden")))
-	sb.WriteString(`>`)
+	chartRoot{w: w, h: h, class: cls, id: cfg.ID, labelledBy: cfg.LabelledBy, comp: "ui-line-chart", extra: html.SafeExtraAttrs(cfg.ExtraAttrs, chartRootKeys...)}.write(&sb)
 
 	const linePad = 4.0
 	inner := plotH - 2*linePad
@@ -158,12 +130,7 @@ func LineChart(cfg LineChartConfig) render.HTML {
 	}
 
 	for i, s := range cfg.Series {
-		color := s.Color
-		isPalette := slices.Contains(chartPalette, color)
-		if color == "" {
-			color = chartPalette[i%len(chartPalette)]
-			isPalette = true
-		}
+		tone := seriesTone(s.Color, i)
 
 		pts, firstX, lastX := chartPoints(s.Values, longest-1, plotW, linePad, inner, min, max)
 		var pathD strings.Builder
@@ -173,25 +140,25 @@ func LineChart(cfg LineChartConfig) render.HTML {
 		}
 
 		seriesCls := "fui-line-chart__line"
-		if isPalette {
-			seriesCls += " fui-line-chart__line--" + color
+		if tone.palette != "" {
+			seriesCls += " fui-line-chart__line--" + tone.palette
 		}
 
 		if s.Area {
 			areaD := pathD.String() + " L" + ftoa(lastX) + "," + ftoa(plotH) +
 				" L" + ftoa(firstX) + "," + ftoa(plotH) + " Z"
 			areaCls := "fui-line-chart__area"
-			if isPalette {
-				areaCls += " fui-line-chart__area--" + color
+			if tone.palette != "" {
+				areaCls += " fui-line-chart__area--" + tone.palette
 			}
 			sb.WriteString(`<path d="`)
 			sb.WriteString(areaD)
 			sb.WriteString(`" class="`)
 			sb.WriteString(areaCls)
 			sb.WriteString(`"`)
-			if !isPalette {
+			if tone.fill != "" {
 				sb.WriteString(` fill="`)
-				sb.WriteString(escapeXML(color))
+				sb.WriteString(escapeXML(tone.fill))
 				sb.WriteString(`"`)
 			}
 			sb.WriteString(`/>`)
@@ -202,9 +169,9 @@ func LineChart(cfg LineChartConfig) render.HTML {
 		sb.WriteString(`" class="`)
 		sb.WriteString(seriesCls)
 		sb.WriteString(`"`)
-		if !isPalette {
+		if tone.fill != "" {
 			sb.WriteString(` stroke="`)
-			sb.WriteString(escapeXML(color))
+			sb.WriteString(escapeXML(tone.fill))
 			sb.WriteString(`"`)
 		}
 		sb.WriteString(`><title>`)
@@ -242,15 +209,10 @@ func LineChart(cfg LineChartConfig) render.HTML {
 		for i, s := range cfg.Series {
 			x := legendSlots[i].x
 			legY := plotH + float64(bottomGutter) + 14 + float64(legendSlots[i].line)*22
-			color := s.Color
-			isPalette := slices.Contains(chartPalette, color)
-			if color == "" {
-				color = chartPalette[i%len(chartPalette)]
-				isPalette = true
-			}
+			tone := seriesTone(s.Color, i)
 			swatchCls := "fui-line-chart__legend-swatch"
-			if isPalette {
-				swatchCls += " fui-line-chart__legend-swatch--" + color
+			if tone.palette != "" {
+				swatchCls += " fui-line-chart__legend-swatch--" + tone.palette
 			}
 			sb.WriteString(`<circle cx="`)
 			sb.WriteString(ftoa(x + 4))
@@ -259,9 +221,9 @@ func LineChart(cfg LineChartConfig) render.HTML {
 			sb.WriteString(`" r="4" class="`)
 			sb.WriteString(swatchCls)
 			sb.WriteString(`"`)
-			if !isPalette {
+			if tone.fill != "" {
 				sb.WriteString(` fill="`)
-				sb.WriteString(escapeXML(color))
+				sb.WriteString(escapeXML(tone.fill))
 				sb.WriteString(`"`)
 			}
 			sb.WriteString(`/>`)

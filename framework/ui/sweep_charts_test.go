@@ -152,6 +152,16 @@ func TestSweepChartsSeriesColorParity(t *testing.T) {
 			t.Errorf("%s: a hex Color is not written as the raw fill or stroke:\n%s", name, h)
 		}
 	}
+	for name, h := range marks(string(testBetaStatus)) {
+		if !strings.Contains(h, `="var(--color-primary)"`) || strings.Contains(h, `="`+string(testBetaStatus)+`"`) {
+			t.Errorf("%s: a registered status variant is not its accent color:\n%s", name, h)
+		}
+	}
+	for name, h := range marks("draft") {
+		if !strings.Contains(h, "--primary") || strings.Contains(h, `="draft"`) {
+			t.Errorf("%s: an invalid Color does not fall back to the palette:\n%s", name, h)
+		}
+	}
 }
 
 func TestSweepChartsAxisGutterFitsPhoneText(t *testing.T) {
