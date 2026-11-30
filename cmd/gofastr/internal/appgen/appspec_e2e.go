@@ -97,7 +97,7 @@ func appSpecE2EWritableTarget(bp appspec.AppSpec) (appSpecCRUDTarget, bool) {
 		names = append(names, e)
 	}
 	sort.Strings(names)
-	apiBase := appSpecAPIBase(bp.App.APIPrefix)
+	apiBase := bp.App.APIBase()
 	for _, e := range names {
 		decl, ok := entityMap[e]
 		if !ok || appSpecUnfillableRelation(decl) || appSpecUnfillableConstraints(decl) {
