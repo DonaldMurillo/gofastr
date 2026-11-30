@@ -22,7 +22,7 @@ The generated Go `Watch<Entity>` and JavaScript `client.<entity>.watch` methods 
 
 The watchers join data fields with LF. A frame with only an empty `data:` or bare `data` field delivers an empty payload; a frame without a data field does not invoke the callback. The 1 MiB event data cap counts the joined payload bytes, not the field prefixes or line endings. A single field can carry exactly 1 MiB of data; going over reports an event data error.
 
-Go passes the resulting bytes to the callback. JavaScript parses JSON when possible and otherwise passes the text, including the empty string. Regenerate with `gofastr generate sdk` to update an existing SDK.
+Go passes the resulting bytes to the callback. JavaScript replaces an incomplete UTF-8 sequence at an SSE line boundary with U+FFFD, then parses JSON when possible and otherwise passes the text, including the empty string. Regenerate with `gofastr generate sdk` to update an existing SDK.
 
 The generated [CLI's `watch` command](app-cli.md#customer-experience) writes one JSON line per event. It compacts JSON payloads, writes other payloads as JSON strings, and escapes DEL and C1 controls without changing decoded values.
 

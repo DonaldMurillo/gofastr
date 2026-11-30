@@ -182,6 +182,7 @@ const cases = [
   ["single-near-cap", () => finite("\ufeffdata: " + e(cap / 2 - 1) + "\r\n\r\n", true)],
   ["single-at-cap", () => finite("\ufeffdata: " + e(cap / 2) + "\r\n\r\n", true)],
   ["single-over-cap", () => finite("\ufeffdata: " + e(cap / 2) + "A\r\n\r\n", true)],
+  ["single-way-over-cap", () => finite("\ufeffdata: " + e(cap / 2 - 1) + "A".repeat(cap) + "\r\n\r\n", true)],
 ];
 for (const [name, body] of cases) {
   const api = new Client({ baseURL: "http://x", fetch: async () => new Response(body(), { status: 200 }) });
@@ -205,7 +206,8 @@ for (const [name, body] of cases) {
 			t.Fatalf("node: %v\n%s", err, out)
 		}
 		want := "endless-line:refused endless-event:refused line-at-cap:ended line-over-cap:event_stream_line_exceeded_1048576_bytes data-at-cap:ended/1048576 data-over-cap:refused " +
-			"single-near-cap:ended/1048574 single-at-cap:ended/1048576 single-over-cap:event_stream_event_data_exceeded_1048576_bytes"
+			"single-near-cap:ended/1048574 single-at-cap:ended/1048576 single-over-cap:event_stream_event_data_exceeded_1048576_bytes " +
+			"single-way-over-cap:event_stream_event_data_exceeded_1048576_bytes"
 		if got := strings.Join(strings.Fields(string(out)), " "); got != want {
 			t.Errorf("JS watch() outcomes =\n  %s\nwant\n  %s", got, want)
 		}
