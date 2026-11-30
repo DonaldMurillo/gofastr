@@ -33,6 +33,13 @@ few lines, and link the PR or the docs page for the rest.
   `Bridge` now reads `event.DataKeyTenantID`. Off by default: no new columns
   and no behavior change. See
   [Outbound webhooks](framework/docs/content/webhooks.md#owner-and-tenant-subscribers-opt-in).
+- **User webhooks get the read shape of a record**: `App.ProjectEvent` (and
+  `crud.CrudHandler.ProjectEvent`) returns a CRUD event the way a GET shows
+  it. `webhook.WithBridgeProjector(app.ProjectEvent)` sends owner and tenant
+  subscribers that view; without it they get no bridged events. Global
+  subscribers still get the stored record, Mask fields unmasked.
+  `Manager.PublishScopedViews` splits the two payloads. New
+  `event.DataKeyEntity`.
 - **Project CLI plugins can declare `go_package` and `config`**
   in `gofastr.settings.yml`. `gofastr plugin trust` builds and verifies the Go
   command before caching its executable. See

@@ -74,6 +74,32 @@ reaches only global subscribers. `Bridge` publishes each CRUD event under
 the `ownerId` and `tenantId` it carries (`event.DataKeyOwnerID`,
 `event.DataKeyTenantID`).
 
+### What a user's subscriber receives from the bridge
+
+A CRUD event carries the stored record: Hidden fields are already gone, but
+Mask fields are not masked. Your own global subscribers get it as stored.
+Owner and tenant subscribers get a bridged event only through a projector,
+which shows the record the way a GET would:
+
+```go
+cancel := webhook.BridgeWithOptions(app.Events(), mgr, nil,
+	webhook.WithBridgeProjector(app.ProjectEvent),
+)
+```
+
+`App.ProjectEvent` runs the same checks as the entity's live event stream:
+it withholds a row the entity's ReadScope or BeforeList/BeforeGet hooks
+hide, masks Mask fields and runs AfterGet. The bridge views the record as a
+caller with no user in the event's tenant, so a mask or hook that keys on
+the reader's role takes its most restrictive branch. A redactor
+(`WithBridgeRedactor`) runs after the projector. Without a projector, owner
+and tenant subscribers receive no bridged events (the bridge logs this once).
+
+Publishing yourself, `PublishScopedViews(ctx, scope, event, appPayload,
+scopedPayload)` sends one payload to global subscribers and another to
+owner and tenant subscribers; a nil `scopedPayload` skips them.
+`PublishScoped` sends the same payload to both.
+
 The scoped methods (`SubscribeIn`, `SubscribersIn`, `SubscriberIn`,
 `UnsubscribeIn`, `DeliveriesIn`, `DeliveryIn`, `ReplayIn`) take the
 caller's scope and answer `webhook.ErrNotFound` for anything outside it,

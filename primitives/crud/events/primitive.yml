@@ -94,6 +94,15 @@ invariants:
     rule: The commit probe's poll statement runs on context.Background(), so giving up on the wait never cancels or poisons the owner's transaction connection.
     enforced_by:
       - test: framework/crud.TestAmbientProbeLeavesOwnerTxIntact
+  - id: projected-event-is-the-stream-view
+    rule: CrudHandler.ProjectEvent and the event stream pass a record through the one viewEvent, so a projected event is withheld, masked and run through AfterGet exactly as a stream subscriber with the same context would see it, and App.ProjectEvent refuses an entity event that names no registered entity.
+    enforced_by:
+      - test: battery/webhook.TestScopedBridgeDeliversTheReadShape
+      - test: battery/webhook.TestScopedBridgeHonoursReadHooks
+      - test: battery/webhook.TestProjectEventRefusesUnknownEntity
+      - test: framework/crud.TestEventStreamHonoursBeforeHookScope
+    applies:
+      - framework/app.go
 decisions:
   - id: redact-at-delivery
     date: 2026-11-15

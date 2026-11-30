@@ -27,7 +27,7 @@ import (
 )
 
 const (
-	eventKeyEntity   = "entity"
+	eventKeyEntity   = event.DataKeyEntity
 	eventKeyTable    = "table"
 	eventKeyRecord   = "record"
 	eventKeyTenantID = event.DataKeyTenantID
@@ -295,16 +295,10 @@ func (ch *CrudHandler) EventStream() http.HandlerFunc {
 				if !authzHeld() {
 					return
 				}
-				if !readScopeUnrestricted(liveCtx(), ch.Entity) {
-					data, _ := ev.Data.(map[string]any)
-					if !ch.readScopeAllowsRecord(data[eventKeyRecord]) {
-						continue
-					}
-				}
-				if ch.eventHookScopeHides(r.WithContext(liveCtx()), ev) {
+				ev, ok := ch.viewEvent(r.WithContext(liveCtx()), ev)
+				if !ok {
 					continue
 				}
-				ev = ch.redactEventRecord(r.WithContext(liveCtx()), ev)
 				payload, err := json.Marshal(ev)
 				if err != nil {
 					continue
@@ -315,6 +309,34 @@ func (ch *CrudHandler) EventStream() http.HandlerFunc {
 			}
 		}
 	}
+}
+
+// viewEvent returns ev as r's caller may see it: withheld when the caller's
+// ReadScope or BeforeList/BeforeGet hooks hide the row, otherwise masked
+// and run through AfterGet.
+func (ch *CrudHandler) viewEvent(r *http.Request, ev event.Event) (event.Event, bool) {
+	if !readScopeUnrestricted(r.Context(), ch.Entity) {
+		data, _ := ev.Data.(map[string]any)
+		if !ch.readScopeAllowsRecord(data[eventKeyRecord]) {
+			return ev, false
+		}
+	}
+	if ch.eventHookScopeHides(r, ev) {
+		return ev, false
+	}
+	return ch.redactEventRecord(r, ev), true
+}
+
+// ProjectEvent returns a lifecycle event of this entity as a GET by ctx's
+// caller would show its record, the shape the event stream sends: false
+// when the caller may not see the row. ctx carries the viewer; one with no
+// user is read as an anonymous caller.
+func (ch *CrudHandler) ProjectEvent(ctx context.Context, ev event.Event) (event.Event, bool) {
+	r, err := http.NewRequestWithContext(ctx, http.MethodGet, "/", nil)
+	if err != nil {
+		return ev, false
+	}
+	return ch.viewEvent(r, ev)
 }
 
 // eventHookScopeHides reports whether the subscriber's BeforeList or

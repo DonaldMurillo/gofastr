@@ -1538,6 +1538,28 @@ func (a *App) CrudHandlerForEntity(ent *entity.Entity) (*crud.CrudHandler, error
 	return ch, nil
 }
 
+// ProjectEvent returns a CRUD lifecycle event as a GET by ctx's caller
+// would show its record (crud.CrudHandler.ProjectEvent), for the entity the
+// event names. It refuses an entity event whose entity is not registered;
+// an event that is not an entity lifecycle event passes unchanged.
+func (a *App) ProjectEvent(ctx context.Context, ev event.Event) (event.Event, bool) {
+	switch ev.Type {
+	case event.EntityCreated, event.EntityUpdated, event.EntityDeleted:
+	default:
+		return ev, true
+	}
+	data, _ := ev.Data.(map[string]any)
+	name, _ := data[event.DataKeyEntity].(string)
+	if name == "" {
+		return ev, false
+	}
+	ch, err := a.CrudHandler(name)
+	if err != nil {
+		return ev, false
+	}
+	return ch.ProjectEvent(ctx, ev)
+}
+
 // MustCrudHandler is CrudHandler that panics on error.
 func (a *App) MustCrudHandler(name string) *crud.CrudHandler {
 	ch, err := a.CrudHandler(name)

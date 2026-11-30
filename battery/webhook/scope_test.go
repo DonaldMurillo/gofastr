@@ -302,7 +302,9 @@ func TestBridgeRecordsEventTenant(t *testing.T) {
 		t.Fatal(err)
 	}
 	bus := event.NewEventBus()
-	defer Bridge(bus, mgr)()
+	defer BridgeWithOptions(bus, mgr, nil, WithBridgeProjector(func(_ context.Context, ev event.Event) (event.Event, bool) {
+		return ev, true
+	}))()
 	_ = bus.Emit(ctx, event.Event{Type: event.EntityCreated, Data: map[string]any{
 		event.DataKeyOwnerID: "u1", event.DataKeyTenantID: "t1", "record": map[string]any{"id": 1},
 	}})

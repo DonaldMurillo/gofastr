@@ -15,6 +15,12 @@ invariants:
       - test: battery/webhook.TestBridgeOwnerSurvivesRedactor
       - test: battery/webhook.TestBridgeRecordsEventOwner
       - test: battery/webhook.TestBridgeRecordsEventTenant
+  - id: scoped-payload-is-projected
+    rule: Owner and tenant subscribers get a bridged event only through WithBridgeProjector, viewed as an anonymous caller in the event's tenant and then redacted; with no projector, or when the projector withholds the row, they get no delivery while global subscribers still get the stored record.
+    enforced_by:
+      - test: battery/webhook.TestScopedBridgeDeliversTheReadShape
+      - test: battery/webhook.TestScopedBridgeWithoutProjectorSkipsScoped
+      - test: battery/webhook.TestScopedBridgeHonoursReadHooks
 decisions:
   - id: bridge-errors-are-silent-by-default
     date: 2026-11-20
@@ -23,3 +29,15 @@ decisions:
     rejected:
       - option: Return the error to the bus.
         why: A buggy emitter or a store blip would then fail the event for every other subscriber on the bus.
+  - id: project-scoped-payloads-as-an-anonymous-reader
+    date: 2026-11-30
+    status: accepted
+    decision: The bridge projects each event once for scoped subscribers, as a caller with no user in the event's tenant, through the same view the CRUD event stream uses.
+    rejected:
+      - option: Send scoped subscribers the stored record, as global ones get.
+        why: CRUD events carry Mask fields unmasked, so a user's endpoint would receive values the API never shows them.
+      - option: Project with the emitting request's context.
+        why: The writer may be an admin whose masks reveal more than the subscriber may see.
+      - option: Project per subscriber as its owner.
+        why: The battery cannot build a signed-in caller for an arbitrary user, and an anonymous view is never wider than the owner's.
+    upholds: [scoped-payload-is-projected]

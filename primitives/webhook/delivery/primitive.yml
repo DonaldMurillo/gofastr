@@ -126,6 +126,10 @@ invariants:
     rule: DeliveriesTotal counts every processed attempt and FailuresTotal every one that did not succeed, never more.
     enforced_by:
       - test: battery/webhook.TestWebhookMetrics_CountersAndCollector
+  - id: scoped-subscribers-get-the-scoped-view
+    rule: PublishScopedViews queues the app payload for global subscribers and the scoped payload for owner and tenant subscribers, and queues nothing for a scoped subscriber when the scoped payload is nil.
+    enforced_by:
+      - test: battery/webhook.TestScopedBridgeWithoutProjectorSkipsScoped
 decisions:
   - id: wrap-custom-clients
     date: 2026-11-20

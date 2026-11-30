@@ -417,14 +417,23 @@ func (m *Manager) PublishFor(ctx context.Context, owner, event string, payload [
 // reaches the active matching subscribers whose scope admits ev, and each
 // delivery belongs to ev.Owner.
 func (m *Manager) PublishScoped(ctx context.Context, ev Scope, event string, payload []byte) (int, error) {
+	return m.PublishScopedViews(ctx, ev, event, payload, payload)
+}
+
+// PublishScopedViews is PublishScoped with one payload for global subscribers
+// and another for owner and tenant subscribers, which are skipped when
+// scopedPayload is nil.
+func (m *Manager) PublishScopedViews(ctx context.Context, ev Scope, event string, appPayload, scopedPayload []byte) (int, error) {
 	if err := ev.validate(); err != nil {
 		return 0, err
 	}
 	if err := validateEventName(event); err != nil {
 		return 0, err
 	}
-	if err := checkPayload(payload); err != nil {
-		return 0, err
+	for _, p := range [][]byte{appPayload, scopedPayload} {
+		if err := checkPayload(p); err != nil {
+			return 0, err
+		}
 	}
 	subs, err := m.subscribersAdmitting(ctx, ev)
 	if err != nil {
@@ -438,6 +447,13 @@ func (m *Manager) PublishScoped(ctx context.Context, ev Scope, event string, pay
 		}
 		if !matchesAny(event, s.Events) {
 			continue
+		}
+		payload := appPayload
+		if !s.Scope().IsGlobal() {
+			if scopedPayload == nil {
+				continue
+			}
+			payload = scopedPayload
 		}
 		d := Delivery{
 			ID:            newID(),
