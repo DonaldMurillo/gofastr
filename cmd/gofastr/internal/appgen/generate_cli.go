@@ -22,6 +22,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/entity"
 	"github.com/DonaldMurillo/gofastr/framework/filter"
 	"github.com/DonaldMurillo/gofastr/internal/asciicase"
+	"github.com/DonaldMurillo/gofastr/internal/mountpath"
 )
 
 var cliVerbs = []string{
@@ -481,11 +482,9 @@ func checkCLIOptions(opts CliOptions) error {
 	return nil
 }
 
-func cliAPIPrefix(p string) string {
-	if p = strings.Trim(strings.TrimSpace(p), "/"); p != "" {
-		return "/" + p
-	}
-	return ""
+// apiMountPrefix spells an API prefix the way framework.App mounts the entity API under it.
+func apiMountPrefix(p string) string {
+	return mountpath.NormalizePrefix(strings.TrimSpace(p))
 }
 
 func isControlByte(r rune) bool { return r < 0x20 || r == 0x7f }
@@ -593,7 +592,7 @@ func buildCLISpec(decls []framework.EntityDeclaration, opts CliOptions, clientIm
 		}
 	}
 
-	apiPrefix := cliAPIPrefix(opts.ApiPrefix)
+	apiPrefix := apiMountPrefix(opts.ApiPrefix)
 
 	binary := strings.TrimSpace(opts.Binary)
 	if binary == "" {
@@ -611,7 +610,7 @@ func buildCLISpec(decls []framework.EntityDeclaration, opts CliOptions, clientIm
 		APIPrefix:    apiPrefix,
 		ClientImport: clientImport,
 	}
-	if strings.ContainsFunc(apiPrefix, isControlByte) {
+	if strings.ContainsFunc(opts.ApiPrefix, isControlByte) {
 		return cliSpec{}, fmt.Errorf("--api-prefix must not contain control characters: %q", opts.ApiPrefix)
 	}
 	structOwners := map[string]string{}

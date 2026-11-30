@@ -12,6 +12,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/handler"
 	"github.com/DonaldMurillo/gofastr/core/middleware"
 	"github.com/DonaldMurillo/gofastr/core/router"
+	"github.com/DonaldMurillo/gofastr/internal/mountpath"
 )
 
 // TokenMiddlewareOption tunes TokenMiddleware.
@@ -189,10 +190,7 @@ func emitTokenEvent(sink AuditSink, ctx context.Context, r *http.Request, kind, 
 
 // RequireAPIScopes refuses a token caller under apiPrefix lacking <resource>:read for GET and HEAD or <resource>:write otherwise.
 func RequireAPIScopes(apiPrefix string) middleware.Middleware {
-	prefix := "/" + strings.Trim(apiPrefix, "/")
-	if prefix == "/" {
-		prefix = ""
-	}
+	prefix := mountpath.NormalizePrefix(apiPrefix)
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			held, tokenAuthed := TokenScopes(r.Context())

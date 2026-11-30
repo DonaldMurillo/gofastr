@@ -29,6 +29,10 @@ invariants:
     rule: The Writer opens files only through its os.Root, so a planted symlink out of the directory fails the write.
     enforced_by:
       - test: internal/telemetry.TestWriterRefusesAPlantedSymlink
+  - id: owner-only-storage
+    rule: The Writer creates its directory 0o700 and each day file 0o600, because they hold request paths, errors and stacks.
+    enforced_by:
+      - test: internal/telemetry.TestWriterWritesDayFilesTheStoreReads
   - id: prune-whole-days
     rule: prune removes whole past days, every file of every kind, past Retention and then oldest first while over MaxDiskBytes, never today's; a file being packed does not count; while today's files alone are over the cap, each write is dropped and counted as ErrDiskFull.
     enforced_by:
