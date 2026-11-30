@@ -189,7 +189,8 @@ few lines, and link the PR or the docs page for the rest.
 ### Fixed
 - **`middleware.NewMemoryIdempotencyStore` preserves live entries when expired entries can make room.**
   Claiming a new key at capacity reclaims expired responses and in-flight claims
-  before evicting live ones, even between periodic cleanups.
+  before evicting live ones, even between periodic cleanups
+  ([#973](https://github.com/DonaldMurillo/gofastr/pull/973)).
 - **`Redirect` and `RedirectPattern`** collapse chains with intermediate query
   strings or fragments to a single hop, carrying them to the final target.
   A query-only self-redirect such as `Redirect("/a", "/a?x=1")` used to loop
