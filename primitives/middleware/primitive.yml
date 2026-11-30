@@ -8,29 +8,19 @@ code:
   - core/middleware/statuswriter.go
 docs:
   - framework/docs/content/security.md
-twins:
-  - job: Record the final status a response sent, forwarding a 1xx other than 101 without recording it and latching the first final status, an implicit 200 from a write or flush included.
-    why: Logging, metrics, tracing and the idempotency recorder share statusRecorder; Recovery keeps its own writer because it forwards every WriteHeader and tracks whether anything started, which panickedStatus reads, and folding it in has not been designed.
-    sites:
-      - path: core/middleware/statuswriter.go
-        note: statusRecorder.WriteHeader and Write, embedded by logging, metrics, tracing and idempotency.
-      - path: core/middleware/recovery.go
-        note: recoveryWriter.WriteHeader and markStarted.
-  - job: Decide whether a request arrived over HTTPS from TLS, an X-Forwarded-Proto of https in any case, or a configured override.
-    why: SecurityHeaders and CSRF each inline the same three-way test against their own config flag (Secure, CookieSecure); nothing shared names it yet.
-    sites:
-      - path: core/middleware/security.go
-        note: The secure test in SecurityHeaders that gates HSTS.
-      - path: core/middleware/csrf.go
-        note: The secure test in CSRF that sets the cookie's Secure flag and __Host- prefix.
-  - job: Bound a map keyed by client-chosen values with an absolute cap and shed to 90 percent of it when live entries must be evicted, cheapest entries first.
-    why: The rate-limit buckets rank by tokens left and the idempotency entries by in-flight state and last access, so the ranking differs while the cap and low-water shape is copied.
-    sites:
-      - path: core/middleware/ratelimit.go
-        note: bucketStore.evictLocked.
-      - path: core/middleware/idempotency.go
-        note: memoryIdempotencyStore.evictLocked.
 invariants:
+  - id: one-status-latch
+    rule: Logging, metrics, tracing, idempotency and Recovery record the status through the one statusRecorder, which forwards a 1xx other than 101 unrecorded, latches the first final status and drops later ones, and latchImplicit records the implicit 200 of a write, flush or copy; Recovery adds only whether a hijack started the response.
+    enforced_by:
+      - test: core/middleware.TestStatusWrappersLatchAlike
+  - id: one-https-test
+    rule: SecurityHeaders and CSRF decide that a request is secure with requestIsHTTPS, true for TLS, an X-Forwarded-Proto of exactly https in any case, or their override flag.
+    enforced_by:
+      - test: core/middleware.TestSecurityHeadersAndCSRFAgreeOnHTTPS
+  - id: one-low-water-shed
+    rule: The rate-limit buckets and the memory idempotency entries shed through shedToLowWater, which removes the cheapest entries first until at most 90 percent of the cap remain; each store supplies only its own ranking.
+    enforced_by:
+      - test: core/middleware.TestBoundedMapsShedToLowWater
   - id: chain-order
     rule: Chain(A, B, C)(h) is A(B(C(h))), and Pipeline.Build applies its middleware in the order they were added.
     enforced_by:
@@ -65,3 +55,28 @@ invariants:
       - test: core/middleware.TestSampledLogging_SanitizesMethod
       - test: core/middleware.TestLogTraceScrubInvisibleChars
       - test: core/middleware.TestRecovery_EncodeBeforeTruncate
+decisions:
+  - id: recovery-writer-embeds-status-recorder
+    date: 2026-11-30
+    status: accepted
+    decision: recoveryWriter embeds statusRecorder and keeps only a hijacked flag, and panickedStatus reads its wroteHeader and status.
+    rejected:
+      - option: Keep recoveryWriter's own WriteHeader and markStarted.
+        why: They recorded the same status as statusRecorder by a second rule; both were removed, and a superfluous WriteHeader after the final status is now dropped instead of forwarded to net/http, which ignored it.
+    upholds: [one-status-latch]
+  - id: one-https-helper
+    date: 2026-11-30
+    status: accepted
+    decision: SecurityHeaders and CSRF call requestIsHTTPS with their own override flag.
+    rejected:
+      - option: Inline the TLS, X-Forwarded-Proto and override test in each middleware.
+        why: It was one rule written twice; both inline tests were removed.
+    upholds: [one-https-test]
+  - id: one-shed-helper
+    date: 2026-11-30
+    status: accepted
+    decision: bucketStore.evictLocked and memoryIdempotencyStore.evictLocked pass their ranking to shedToLowWater.
+    rejected:
+      - option: Keep the 90 percent low-water loop in each evictLocked.
+        why: The cap and low-water shape was copied; both loops were removed and only the rankings stayed with the stores.
+    upholds: [one-low-water-shed]

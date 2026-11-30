@@ -3,7 +3,6 @@ package middleware
 import (
 	"bufio"
 	"bytes"
-	"container/heap"
 	"context"
 	"crypto/sha256"
 	"encoding/binary"
@@ -16,7 +15,7 @@ import (
 	"math"
 	"net"
 	"net/http"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -24,6 +23,7 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/core/i18n"
 	"github.com/DonaldMurillo/gofastr/core/textsafe"
+	"github.com/DonaldMurillo/gofastr/internal/expiryheap"
 )
 
 // IdempotencyKeyHeader is the request header that names a write, so a retry with the same value is answered from the cache.
@@ -383,7 +383,7 @@ type memoryIdempotencyStore struct {
 	maxEntryBytes int
 	mu            sync.Mutex
 	entries       map[string]*idemEntry
-	expiries      idemExpiryHeap
+	expiries      expiryheap.Heap[*idemEntry]
 	lastReap      time.Time
 }
 
@@ -396,29 +396,8 @@ type idemEntry struct {
 	expiryIndex int
 }
 
-type idemExpiryHeap []*idemEntry
-
-func (h idemExpiryHeap) Len() int           { return len(h) }
-func (h idemExpiryHeap) Less(i, j int) bool { return h[i].expires.Before(h[j].expires) }
-
-func (h idemExpiryHeap) Swap(i, j int) {
-	h[i], h[j] = h[j], h[i]
-	h[i].expiryIndex, h[j].expiryIndex = i, j
-}
-
-func (h *idemExpiryHeap) Push(x any) {
-	e := x.(*idemEntry)
-	e.expiryIndex = len(*h)
-	*h = append(*h, e)
-}
-
-func (h *idemExpiryHeap) Pop() any {
-	last := len(*h) - 1
-	e := (*h)[last]
-	(*h)[last] = nil
-	*h = (*h)[:last]
-	return e
-}
+func (e *idemEntry) Deadline() time.Time { return e.expires }
+func (e *idemEntry) Slot() *int          { return &e.expiryIndex }
 
 // MemoryIdempotencyOption configures the in-process store.
 type MemoryIdempotencyOption func(*memoryIdempotencyStore)
@@ -509,7 +488,7 @@ func (s *memoryIdempotencyStore) Begin(_ context.Context, key, fingerprint strin
 		lastAccess:  now,
 	}
 	s.entries[key] = e
-	heap.Push(&s.expiries, e)
+	s.expiries.Push(e)
 	return nil, false, nil
 }
 
@@ -518,23 +497,19 @@ func (s *memoryIdempotencyStore) evictLocked(now time.Time) {
 	if len(s.entries) < s.maxEntries {
 		return
 	}
-	lowWater := s.maxEntries * 9 / 10
-	ranked := make([]*idemEntry, 0, len(s.entries))
-	for _, e := range s.entries {
-		ranked = append(ranked, e)
-	}
-	sort.Slice(ranked, func(i, j int) bool {
-		if (ranked[i].resp == nil) != (ranked[j].resp == nil) {
-			return ranked[i].resp != nil
+	ranked := slices.Collect(maps.Values(s.entries))
+	shedToLowWater(ranked, func(a, b *idemEntry) int {
+		if (a.resp == nil) != (b.resp == nil) {
+			if a.resp != nil {
+				return -1
+			}
+			return 1
 		}
-		if !ranked[i].lastAccess.Equal(ranked[j].lastAccess) {
-			return ranked[i].lastAccess.Before(ranked[j].lastAccess)
+		if c := a.lastAccess.Compare(b.lastAccess); c != 0 {
+			return c
 		}
-		return ranked[i].key < ranked[j].key
-	})
-	for i := 0; i < len(ranked) && len(s.entries) > lowWater; i++ {
-		s.removeLocked(ranked[i])
-	}
+		return strings.Compare(a.key, b.key)
+	}, s.maxEntries, func() int { return len(s.entries) }, s.removeLocked)
 }
 
 func (s *memoryIdempotencyStore) Finish(_ context.Context, key, fingerprint string, resp *IdempotentResponse) error {
@@ -560,13 +535,13 @@ func (s *memoryIdempotencyStore) Finish(_ context.Context, key, fingerprint stri
 	e.resp = resp
 	e.expires = now.Add(s.ttl)
 	e.lastAccess = now
-	heap.Fix(&s.expiries, e.expiryIndex)
+	s.expiries.Fix(e)
 	return nil
 }
 
 func (s *memoryIdempotencyStore) removeLocked(e *idemEntry) {
 	delete(s.entries, e.key)
-	heap.Remove(&s.expiries, e.expiryIndex)
+	s.expiries.Remove(e)
 }
 
 func responseBytes(resp *IdempotentResponse) int {
@@ -583,9 +558,8 @@ func responseBytes(resp *IdempotentResponse) int {
 const idemReapEvery = time.Minute
 
 func (s *memoryIdempotencyStore) reapLocked(now time.Time) {
-	for len(s.expiries) > 0 && !now.Before(s.expiries[0].expires) {
-		e := heap.Pop(&s.expiries).(*idemEntry)
-		delete(s.entries, e.key)
+	for e, ok := s.expiries.Min(); ok && !now.Before(e.expires); e, ok = s.expiries.Min() {
+		s.removeLocked(e)
 	}
 }
 
