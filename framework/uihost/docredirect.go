@@ -13,7 +13,7 @@ func writeDocumentRedirect(w http.ResponseWriter, target string) bool {
 		return false
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	w.Header().Set("X-Gofastr-Document", escapeNonASCII(scrubCtl(target)))
+	w.Header().Set("X-Gofastr-Document", scrubCtl(escapeRedirectLocation(target)))
 	w.WriteHeader(http.StatusOK)
 	return true
 }

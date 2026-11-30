@@ -1770,7 +1770,15 @@ func TestRuntimeModuleSizeBudgets(t *testing.T) {
 		// Not carvable: showModal() must run in the mount, or the modal
 		// shows outside the top layer until a module loads.
 		// 4065 measured + 2 (2026-11-21): a fetched widget body is written through the Trusted Types policy (TestRuntimeSwapsUnderTrustedTypes).
-		"widgets": 4067,
+		// 4096 measured + 2 (2026-11-30, #947): after every navigation a
+		// data-cui-open trigger's aria-expanded is set from the registry,
+		// since a page Back replays from the screen cache was saved
+		// before the navigation closed its modal
+		// (TestModalTriggerIsNotExpandedAfterBack). Not carvable: the
+		// stale trigger comes back on any cached Back, whatever modules
+		// loaded, and a reset at capture time would be wrong for a panel
+		// that stays open across the navigation.
+		"widgets": 4098,
 		// intercept 3104 measured (2026-10-07, the drawer's open-as-page
 		// link): a data-cui-intercept-page link in the top pane closes
 		// the stack and hands its target to the router over the top
