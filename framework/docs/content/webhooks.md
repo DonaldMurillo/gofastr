@@ -140,6 +140,7 @@ app.RegisterPlugin(api) // or api.RegisterRoutes(router)
 | `GET /webhooks/{id}` | One webhook. |
 | `PATCH /webhooks/{id}` | Any of `url`, `events`, `paused`; the secret stays. |
 | `DELETE /webhooks/{id}` | `204`. |
+| `POST /webhooks/{id}/rotate-secret` | Optional `{"overlapSeconds": n}` (0 to 604800, default 86400). Answers the new `secret`, shown this once, and `oldSecretUntil`. |
 | `POST /webhooks/{id}/test` | Queues one `webhook.test` delivery (`202`). `409` while paused, `429` within 10s of the last test. |
 | `GET /webhooks/{id}/deliveries?limit=` | Newest first, up to 100: status, attempts, last error, response code and body (credential redacted), payload. |
 | `POST /webhooks/{id}/deliveries/{delivery}/replay` | Re-queues a dead delivery (`202`); `409` for any other. |
@@ -174,7 +175,7 @@ Every outbound request carries a timestamped HMAC-SHA256 signature header (`t=<u
 ```
 
 - Receivers verify the signature in constant time (or with `webhook.VerifyTimestamped`) using the event name and delivery ID headers, rejecting timestamps outside their tolerance window (`webhook.DefaultTimestampTolerance`, 5 minutes) and deduplicating by delivery ID.
-- The send path signs each delivery with the subscriber's single configured `Secret` (it does not dual-sign with two secrets automatically). If you rotate secrets, coordinate a receiver-side overlap window that accepts both old and new secrets before switching the subscriber's `Secret`.
+- Rotate a secret with `mgr.RotateSecret(ctx, id, newSecret, overlap)` (or `RotateSecretIn` with the caller's scope). For `overlap`, up to `webhook.MaxRotationOverlap` (30 days), deliveries keep signing `X-GoFastr-Signature` with the **old** secret, so a receiver that has not switched keeps working, and add `X-GoFastr-Signature-Next` signed with the new one. A receiver that already holds the new secret verifies with `webhook.VerifyRequest(secret, r.Header, event, deliveryID, body, tolerance)`, which accepts either header (as do `TimestampedVerifier` and `SignatureFormat.Verify`). When the overlap ends only the new secret signs. A zero overlap switches at once. A custom `SignatureFormat` gets the overlap only if it sets `NextHeader`; otherwise rotation switches at once.
 
 ## SSRF and network hardening
 

@@ -230,3 +230,35 @@ func TestMountsAsAPlugin(t *testing.T) {
 		t.Errorf("plugin-mounted events = %d %s", got.code, got.raw)
 	}
 }
+
+// Rotating answers the new secret once, keeps the old one signing for the
+// overlap, and refuses an overlap out of range; another user gets 404.
+func TestRotateSecret(t *testing.T) {
+	e := newEnv(t, nil)
+	made := e.create(alice, "/webhooks", `{"url":"https://example.com/h","events":["order.paid"]}`)
+	id, first := made["id"].(string), made["secret"].(string)
+	got := e.do(alice, http.MethodPost, "/webhooks/"+id+"/rotate-secret", "")
+	next, _ := got.data()["secret"].(string)
+	if got.code != http.StatusOK || !strings.HasPrefix(next, "whsec_") || next == first || got.data()["oldSecretUntil"] == nil {
+		t.Fatalf("rotate = %d %s", got.code, got.raw)
+	}
+	stored, _ := e.mgr.SubscriberIn(context.Background(), webhook.Scope{Owner: "alice", Tenant: "t1"}, id)
+	if stored.Secret != next || stored.PreviousSecret != first {
+		t.Errorf("stored after rotate: secret new=%v previous old=%v", stored.Secret == next, stored.PreviousSecret == first)
+	}
+	if list := e.do(alice, http.MethodGet, "/webhooks", ""); strings.Contains(list.raw, next) || strings.Contains(list.raw, first) {
+		t.Errorf("the list shows a secret: %s", list.raw)
+	}
+	now := e.do(alice, http.MethodPost, "/webhooks/"+id+"/rotate-secret", `{"overlapSeconds":0}`)
+	if now.code != http.StatusOK || now.data()["oldSecretUntil"] != nil {
+		t.Errorf("rotate with no overlap = %d %s", now.code, now.raw)
+	}
+	for _, body := range []string{`{"overlapSeconds":-1}`, `{"overlapSeconds":604801}`, `{"overlap":5}`} {
+		if got := e.do(alice, http.MethodPost, "/webhooks/"+id+"/rotate-secret", body); got.code != http.StatusBadRequest {
+			t.Errorf("rotate with %s = %d, want 400", body, got.code)
+		}
+	}
+	if got := e.do(caller{user: "bob", tenant: "t1"}, http.MethodPost, "/webhooks/"+id+"/rotate-secret", ""); got.code != http.StatusNotFound {
+		t.Errorf("bob's rotate = %d, want 404", got.code)
+	}
+}

@@ -56,6 +56,11 @@ type Subscriber struct {
 	// empty is a global subscriber. Set only with Options.Scoped.
 	Owner  string
 	Tenant string
+	// PreviousSecret is the secret RotateSecret replaced; until
+	// PreviousSecretUntil, deliveries sign the format's Header with it and
+	// NextHeader with Secret. Sealed at rest like Secret.
+	PreviousSecret      string
+	PreviousSecretUntil time.Time
 }
 
 // DeliveryStatus is the lifecycle state of a single delivery attempt.
@@ -380,6 +385,9 @@ func (m *Manager) checkSubscriber(s Subscriber) error {
 	if s.Secret == "" {
 		return errors.New("webhook: subscriber Secret required")
 	}
+	if !textsafe.Storable(s.PreviousSecret) {
+		return errors.New("webhook: subscriber PreviousSecret must be valid UTF-8 without NUL")
+	}
 	if err := s.Scope().validate(); err != nil {
 		return err
 	}
@@ -690,10 +698,15 @@ func (m *Manager) attempt(ctx context.Context, d Delivery) {
 		m.saveDelivery(d)
 		return
 	}
-	ts := m.nowFn().Unix()
+	now := m.nowFn()
+	ts := now.Unix()
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("User-Agent", "GoFastr-Webhook/1")
-	m.sig.setHeaders(req.Header, sub.Secret, ts, d.Event, d.ID, d.Payload)
+	primary, next := m.signingSecrets(*sub, now)
+	m.sig.setHeaders(req.Header, primary, ts, d.Event, d.ID, d.Payload)
+	if next != "" {
+		req.Header.Set(m.sig.NextHeader, m.sig.Sign(next, ts, d.Event, d.ID, d.Payload))
+	}
 	client := m.opts.HTTPClient
 	refusal := error(nil)
 	switch {

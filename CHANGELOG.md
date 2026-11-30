@@ -48,6 +48,15 @@ few lines, and link the PR or the docs page for the rest.
   `Manager.TestIn`, `Manager.Scoped`, `ErrRefused`, `ErrTooSoon`,
   `ErrPaused`. See
   [Self-service routes](framework/docs/content/webhooks.md#self-service-routes-webhookapi).
+- **Webhook secret rotation with an overlap**: `Manager.RotateSecret` /
+  `RotateSecretIn` keep the old secret on `X-GoFastr-Signature` for the
+  overlap and add `X-GoFastr-Signature-Next` signed with the new one.
+  `webhook.VerifyRequest` (and `TimestampedVerifier`,
+  `SignatureFormat.Verify`) accept either header. New
+  `SignatureFormat.NextHeader`, `Subscriber.PreviousSecret` /
+  `PreviousSecretUntil` (sealed at rest), and the
+  `POST /webhooks/{id}/rotate-secret` route. Existing SQL subscriber tables
+  gain `previous_secret` and `previous_until` columns on open.
 - **Project CLI plugins can declare `go_package` and `config`**
   in `gofastr.settings.yml`. `gofastr plugin trust` builds and verifies the Go
   command before caching its executable. See

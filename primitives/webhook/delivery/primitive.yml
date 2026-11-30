@@ -6,6 +6,7 @@ code:
   - battery/webhook/sign.go
   - battery/webhook/format.go
   - battery/webhook/ssrf.go
+  - battery/webhook/rotate.go
 docs:
   - framework/docs/content/webhooks.md
 invariants:
@@ -135,6 +136,20 @@ invariants:
     enforced_by:
       - test: battery/webhook.TestSubscribeRefusesAuthOnSigHeader
       - test: battery/webhook/webhookapi.TestLimitsAndBadURL
+  - id: rotation-overlap-signs-both
+    rule: While a rotation overlaps, a delivery signs the format's Header with the previous secret and its NextHeader with the current one; once PreviousSecretUntil passes, or with no NextHeader or a zero overlap, only the current secret signs and no NextHeader is sent.
+    enforced_by:
+      - test: battery/webhook.TestRotationOverlapSignsWithBothSecrets
+      - test: battery/webhook.TestRotationWithoutOverlapSwitchesAtOnce
+  - id: rotation-is-checked
+    rule: RotateSecret refuses, as ErrRefused and with no write, an overlap below zero or above MaxRotationOverlap, an empty secret and one equal to the current secret, and RotateSecretIn answers another scope's subscriber as ErrNotFound.
+    enforced_by:
+      - test: battery/webhook.TestRotationRefusals
+      - test: battery/webhook.TestRotateSecretInRefusesOtherScopes
+  - id: verify-accepts-the-next-header
+    rule: VerifyRequest, TimestampedVerifier and SignatureFormat.Verify accept a signature in Header or NextHeader, never one made with another secret, and Validate refuses a NextHeader that repeats another header.
+    enforced_by:
+      - test: battery/webhook.TestVerifiersAcceptTheNextHeader
 decisions:
   - id: wrap-custom-clients
     date: 2026-11-20
@@ -152,3 +167,13 @@ decisions:
       - option: Join with dots.
         why: Event names carry dots, so one event and body could be re-split as another.
     upholds: [verify-refuses-ambiguous-headers]
+  - id: rotate-with-a-second-header
+    date: 2026-11-30
+    status: accepted
+    decision: An overlapping rotation keeps the old secret on the signature header and adds the new secret's signature in X-GoFastr-Signature-Next, so a receiver that has not switched keeps verifying and one that has uses VerifyRequest.
+    rejected:
+      - option: Put both v1= values in the one signature header, as Stripe does.
+        why: VerifyTimestamped refuses a repeated v1 as ambiguous, so every receiver already deployed would refuse every delivery during the overlap.
+      - option: Sign the signature header with the new secret from the moment of rotation.
+        why: Every receiver that has not yet switched would start refusing deliveries at once, which is what an overlap exists to avoid.
+    upholds: [rotation-overlap-signs-both, verify-accepts-the-next-header]

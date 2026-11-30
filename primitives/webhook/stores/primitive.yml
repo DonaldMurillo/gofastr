@@ -15,6 +15,10 @@ twins:
       - path: battery/webhook/sql.go
         note: SQLStore.UpdateDelivery, claimPostgres, claimSqlite, releaseClaim, ResetDelivery and ReapTerminalBefore.
 invariants:
+  - id: previous-secret-is-sealed
+    rule: Every store keeps a subscriber's PreviousSecret and PreviousSecretUntil and clears them when stored empty, and SQLStore seals the previous secret with the SecretCodec like the current one.
+    enforced_by:
+      - test: battery/webhook.TestPreviousSecretRoundTripsOnEveryStore
   - id: claim-consumes-one-attempt
     rule: ClaimDueDeliveries on every store bumps the stored attempts by one per claimed row and returns the bumped value, so a crash loop reaches MaxAttempts.
     enforced_by:

@@ -27,6 +27,7 @@ var (
 	reasonPaused           = i18n.Define("webhookapi.paused", "the webhook is paused; resume it to send a test")
 	reasonNotDead          = i18n.Define("webhookapi.not_dead", "only a dead delivery can be replayed")
 	reasonBadLimit         = i18n.Define("webhookapi.bad_limit", "limit must be a whole number from 1 to 100")
+	reasonBadOverlap       = i18n.Define("webhookapi.bad_overlap", "overlapSeconds must be a whole number from 0 to {{max}}")
 	reasonInternal         = i18n.StatusPhrase(http.StatusInternalServerError)
 	maxBodyBytes     int64 = 64 << 10
 )
@@ -40,6 +41,8 @@ type webhookView struct {
 	Paused  bool      `json:"paused"`
 	Created time.Time `json:"created"`
 	Secret  string    `json:"secret,omitempty"`
+	// OldSecretUntil is when a rotated-out secret stops signing.
+	OldSecretUntil *time.Time `json:"oldSecretUntil,omitempty"`
 }
 
 func viewOf(s webhook.Subscriber) webhookView {
@@ -47,7 +50,12 @@ func viewOf(s webhook.Subscriber) webhookView {
 	if events == nil {
 		events = []string{}
 	}
-	return webhookView{ID: s.ID, URL: s.URL, Events: events, Paused: !s.Active, Created: s.Created}
+	v := webhookView{ID: s.ID, URL: s.URL, Events: events, Paused: !s.Active, Created: s.Created}
+	if s.PreviousSecret != "" && time.Now().Before(s.PreviousSecretUntil) {
+		until := s.PreviousSecretUntil
+		v.OldSecretUntil = &until
+	}
+	return v
 }
 
 type deliveryView struct {
@@ -222,6 +230,45 @@ func (h handlers) remove(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// rotateBody is the optional rotate body: how long, in seconds, the old
+// secret keeps signing; default DefaultOverlap.
+type rotateBody struct {
+	OverlapSeconds *int64 `json:"overlapSeconds"`
+}
+
+func (h handlers) rotate(w http.ResponseWriter, r *http.Request) {
+	s, ok := h.scope(w, r, ActionWrite)
+	if !ok {
+		return
+	}
+	var body rotateBody
+	if r.ContentLength != 0 && !decode(w, r, &body) {
+		return
+	}
+	overlap := DefaultOverlap
+	if body.OverlapSeconds != nil {
+		n := *body.OverlapSeconds
+		if n < 0 || n > int64(MaxOverlap/time.Second) {
+			writeFail(w, r, http.StatusBadRequest, reasonBadOverlap, map[string]any{"max": int64(MaxOverlap / time.Second)})
+			return
+		}
+		overlap = time.Duration(n) * time.Second
+	}
+	secret, err := newSecret()
+	if err != nil {
+		writeFail(w, r, http.StatusInternalServerError, reasonInternal)
+		return
+	}
+	sub, err := h.api.cfg.Manager.RotateSecretIn(r.Context(), s, router.Param(r, "id"), secret, overlap)
+	if err != nil {
+		writeRefusal(w, r, err)
+		return
+	}
+	v := viewOf(sub)
+	v.Secret = secret
+	handler.Respond(w, r, map[string]any{"data": v})
 }
 
 func (h handlers) test(w http.ResponseWriter, r *http.Request) {
