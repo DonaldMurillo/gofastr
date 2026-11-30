@@ -626,31 +626,14 @@ func decodeDoubleQuoted(body string) (string, error) {
 }
 
 func splitMapping(s string) (key, value string, valueOffset int, ok bool) {
-	var quote byte
-	for i := 0; i < len(s); i++ {
-		c := s[i]
-		if quote != 0 {
-			if quote == '"' && c == '\\' {
-				i++
-				continue
-			}
-			if c == quote {
-				if quote == '\'' && i+1 < len(s) && s[i+1] == quote {
-					i++
-					continue
-				}
-				quote = 0
-			}
-			continue
-		}
-		if (c == '"' || c == '\'') && strings.TrimSpace(s[:i]) == "" {
-			quote = c
-			continue
-		}
-		if c == ':' && (i+1 == len(s) || s[i+1] == ' ' || s[i+1] == '\t') {
+	var q quoteScanner
+	for i := 0; i < len(s); {
+		n, unquoted := q.next(s, i, false)
+		if unquoted && s[i] == ':' && (i+1 == len(s) || s[i+1] == ' ' || s[i+1] == '\t') {
 			value := strings.TrimLeftFunc(s[i+1:], unicode.IsSpace)
 			return s[:i], value, len(s) - len(value), true
 		}
+		i += n
 	}
 	return "", "", 0, false
 }
