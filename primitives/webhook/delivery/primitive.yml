@@ -181,6 +181,7 @@ invariants:
       - test: battery/webhook.TestStaleWriteCannotUnpauseOnEveryStore
       - test: battery/webhook.TestReadBeforeThePauseCannotUnpause
       - test: battery/webhook.TestOnlyALandedDeadWriteCounts
+      - test: battery/webhook.TestOnlyALandedSuccessResetsTheRun
       - test: battery/webhook.TestBudgetExhaustedDeliveryCountsTowardTheRun
       - test: battery/webhook.TestSubscribeRefusesBadPauseState
   - id: authorize-scoped-fails-closed
