@@ -430,8 +430,8 @@ are under 4%. The analyzers are `tools.analyzers`, one child per
 analyzer; `contracts.suite` owns the registered set, which `gofastr
 verify` runs too.
 
-The stack added 158 primitives, about 820 invariants (8 more judged only)
-and about 245 decisions, and some 290 tests and fixtures for rules whose
+The stack added 158 primitives, about 840 invariants (9 more judged only)
+and about 260 decisions, and over 400 tests and fixtures for rules whose
 named tests passed with the code broken. It recorded 6 twins and merged
 14, among them the analyzers' copies of the plumbing checks and of
 `qualifiedCallee` (now `astx`), telemetry's two day readers (`readDay`)
