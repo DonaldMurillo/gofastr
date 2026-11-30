@@ -51,6 +51,9 @@ func TestRedirectDecodedUnsafeTargetPanics(t *testing.T) {
 		"/a%0ab",
 		"/a%09b",
 		"/%ZZ",
+		"/a/../b",
+		"/./b",
+		"/a/%2E%2E/b",
 	}
 	for _, bad := range badTargets {
 		a := NewApp("t")
