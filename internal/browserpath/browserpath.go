@@ -34,7 +34,9 @@ func Find() (string, bool) {
 	return "", false
 }
 
-func candidates() []string {
+var candidates = installLocations
+
+func installLocations() []string {
 	switch runtime.GOOS {
 	case "windows":
 		var out []string

@@ -60,9 +60,12 @@ func TestSeedIntegralFloatCountIsAccepted(t *testing.T) {
 
 func TestAPIPrefixDefaultsToAPI(t *testing.T) {
 	for src, want := range map[string]string{
-		"app:\n  name: a\n":                     "api",
-		"app:\n  name: a\n  api_prefix: /v1/\n": "v1",
-		"app:\n  name: a\n  api_prefix: \"\"\n": "",
+		"app:\n  name: a\n":                           "api",
+		"app:\n  name: a\n  api_prefix: /v1/\n":       "v1",
+		"app:\n  name: a\n  api_prefix: \"\"\n":       "",
+		"app:\n  name: a\n  api_prefix: v1//api\n":    "v1/api",
+		"app:\n  name: a\n  api_prefix: ./v1/api/.\n": "v1/api",
+		"app:\n  name: a\n  api_prefix: /./\n":        "",
 	} {
 		bp, err := decodeSpecString(t, src)
 		if err != nil {
