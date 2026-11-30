@@ -8,15 +8,11 @@ docs:
   - framework/docs/content/migrations.md
 on_change:
   - A change to the keyword set, the folding or the name fitting changes DDL the migrator writes, so check framework/migrate's tests and existing databases' object names.
-twins:
-  - job: Fold the ASCII letters of an identifier to lower case.
-    why: Two loops in safe.go predate internal/asciicase; nothing but work not yet done keeps them apart.
-    sites:
-      - path: core/query/safe.go
-        note: QuoteFolded and identHash each lowercase A-Z inline.
-      - path: internal/asciicase/asciicase.go
-        note: Lower, which IsKeyword uses.
 invariants:
+  - id: one-ascii-fold
+    rule: QuoteFolded and FitIdent's hash fold an identifier with asciicase.Lower, the fold IsKeyword uses, so A-Z become a-z and every other byte, a non-ASCII letter included, stays as it is.
+    enforced_by:
+      - test: core/query.TestIdentFoldingIsASCIIOnly
   - id: safe-ident-charset
     rule: SafeIdent accepts only non-empty dot-separated parts that start with a letter or underscore and hold only ASCII letters, digits and underscores.
     enforced_by:
@@ -67,6 +63,14 @@ invariants:
     enforced_by:
       - test: core/query.TestRefuseCaseKeptTables
 decisions:
+  - id: fold-with-asciicase
+    date: 2026-11-30
+    status: accepted
+    decision: QuoteFolded and identHash call asciicase.Lower instead of lowercasing A-Z in their own loops.
+    rejected:
+      - option: Keep the two inline A-Z loops in safe.go.
+        why: They copied asciicase.Lower; both loops were removed.
+    upholds: [one-ascii-fold]
   - id: quote-keywords-only
     date: 2026-11-18
     status: accepted

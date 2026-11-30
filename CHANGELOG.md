@@ -26,6 +26,11 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Added
 
+- **`query.ProbePostgres(ctx, q)`** in `core/query` asks once for
+  `SELECT version()` and reports whether the banner names PostgreSQL, or
+  the query's error. `query.IsPostgres`, `migrate.DetectDialectStrictContext`
+  and the CRUD handler's dialect probe all call it. See
+  [Migrations](framework/docs/content/migrations.md).
 - **Project CLI plugins can declare `go_package` and `config`**
   in `gofastr.settings.yml`. `gofastr plugin trust` builds and verifies the Go
   command before caching its executable. See

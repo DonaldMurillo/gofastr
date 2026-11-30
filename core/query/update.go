@@ -51,11 +51,15 @@ func selectVerb(cols []string) string {
 	if len(cols) == 0 {
 		return "SELECT * FROM "
 	}
+	return "SELECT " + columnList(cols) + " FROM "
+}
+
+func columnList(cols []string) string {
 	safe := make([]string, len(cols))
 	for i, c := range cols {
 		safe[i] = identSlot(sanitizeColumn(c))
 	}
-	return "SELECT " + strings.Join(safe, ", ") + " FROM "
+	return strings.Join(safe, ", ")
 }
 
 // Build produces the SQL and arguments, every SET value before every WHERE argument.
@@ -90,11 +94,7 @@ func (ub *UpdateBuilder) Build() (string, []any) {
 
 	if len(ub.returning) > 0 {
 		sb.WriteString(" RETURNING ")
-		sanitizedRet := make([]string, len(ub.returning))
-		for i, c := range ub.returning {
-			sanitizedRet[i] = identSlot(sanitizeColumn(c))
-		}
-		sb.WriteString(strings.Join(sanitizedRet, ", "))
+		sb.WriteString(columnList(ub.returning))
 	}
 
 	return sb.String(), args
