@@ -17,6 +17,7 @@ Embedding a live app into a third-party site creates clickjacking and session-le
 - **Strict scope ceiling:** an embed grant only accesses the explicitly allowed screens and declared API scopes (`access.HeldScopes`). It cannot reach `/admin`, `/print`, `/auth`, or arbitrary CRUD routes outside its grant.
 - **Origin pinning:** `Content-Security-Policy: frame-ancestors <allowed-origin>` restricts which host origins may frame the surface; all non-embedded routes keep `frame-ancestors 'none'`.
 - **Cache safety:** `battery/cache` bypasses caching whenever `X-Gofastr-Embed` is present so per-grant responses never leak across callers, and `battery/relay` strips `X-Gofastr-*` headers on outbound vendor traffic.
+- **No server actions in a frame:** `G.serverAction` is refused inside an embed frame, since the action registry is app-wide and a grant for one surface must not run any action in the app. At boot, `uihost.WithEmbed` refuses an embeddable screen whose client JS reads `G.serverAction` in any way (a call, `.call(...)`, an alias or a bare reference), and `check-embed` reports the same before you deploy. Use an island RPC, a form POST or polling instead; all three work in a frame.
 - **Navigation guard:** links inside an embed frame stay within the embed's allowed surface (forms using `localentity` mark `enctype="application/json"` so the embed navigation guard lets them through).
 
 ## Sizing and theming
