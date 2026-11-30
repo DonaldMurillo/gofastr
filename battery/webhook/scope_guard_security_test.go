@@ -205,3 +205,43 @@ func TestScopedSubscribersKeepSSRFGuard(t *testing.T) {
 		})
 	}
 }
+
+// A delivery the dial-time guard refuses stores a fixed LastError, never the
+// address the host resolved to: the subscriber's owner reads it.
+func TestDialRefusalHidesTheAddress(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+	for _, custom := range []bool{false, true} {
+		t.Run(map[bool]string{false: "default-client", true: "custom-client"}[custom], func(t *testing.T) {
+			ctx := context.Background()
+			store := NewMemoryStore()
+			opts := Options{Scoped: true, Logger: func(string, ...any) {}}
+			if custom {
+				opts.HTTPClient = &http.Client{}
+			}
+			m := New(store, opts)
+			user := Scope{Owner: "u1"}
+			if err := store.AddSubscriber(ctx, Subscriber{ID: "user", URL: srv.URL, Secret: "x", Events: []string{"*"},
+				Active: true, Owner: user.Owner}); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := m.PublishScoped(ctx, user, "order.created", []byte(`{}`)); err != nil {
+				t.Fatal(err)
+			}
+			ds, _ := store.ListDeliveries(ctx, "user", 0)
+			m.attempt(ctx, ds[0])
+			ds, _ = store.ListDeliveries(ctx, "user", 0)
+			if ds[0].Status == StatusSuccess {
+				t.Fatal("the delivery reached a loopback address")
+			}
+			if ds[0].LastError != internalTargetRefusal {
+				t.Errorf("LastError = %q, want %q", ds[0].LastError, internalTargetRefusal)
+			}
+			if strings.Contains(ds[0].LastError, "127.0.0.1") {
+				t.Errorf("LastError names the resolved address: %q", ds[0].LastError)
+			}
+		})
+	}
+}

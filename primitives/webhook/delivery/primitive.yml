@@ -42,6 +42,11 @@ invariants:
       - test: battery/webhook.TestSSRF_AllowPrivateStillEnforcesScheme
       - test: battery/webhook.TestSSRF_CustomClientStillGuarded
       - test: battery/webhook.TestSSRF_CustomRoundTripperGuarded
+  - id: refused-address-is-not-stored
+    rule: An attempt whose request fails with a netguard.ErrInternalTarget refusal stores a fixed LastError saying the URL points to a private or internal address, never the address the host resolved to.
+    enforced_by:
+      - test: battery/webhook.TestDialRefusalHidesTheAddress
+      - test: battery/webhook/webhookapi.TestDeliveriesHideARefusedAddress
   - id: credential-never-follows-a-redirect
     rule: A delivery carrying Subscriber.Auth goes through a client that answers a 3xx as the response instead of following it.
     enforced_by:
