@@ -23,6 +23,7 @@ var (
 	reasonJSONOnly         = i18n.Define("webhookapi.json_only", "send the body as application/json")
 	reasonBadEvents        = i18n.Define("webhookapi.bad_events", "events must name one or more catalog events, each once")
 	reasonBadWebhook       = i18n.Define("webhookapi.bad_webhook", "the webhook was refused: {{detail}}")
+	reasonBusy             = i18n.Define("webhookapi.busy", "the webhook changed while saving; try again")
 	reasonNeedHTTPS        = i18n.Define("webhookapi.need_https", "the webhook URL must start with https://")
 	reasonLimit            = i18n.Define("webhookapi.limit", "you have reached the limit of {{max}} webhooks")
 	reasonTooSoon          = i18n.Define("webhookapi.too_soon", "a test was sent moments ago; try again shortly")
@@ -196,33 +197,36 @@ func (h handlers) update(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &body) {
 		return
 	}
-	ctx := r.Context()
-	mgr := h.api.cfg.Manager
-	sub, err := mgr.SubscriberIn(ctx, s, router.Param(r, "id"))
-	if err != nil {
-		writeRefusal(w, r, err)
+	if body.URL != nil && !h.api.checkURL(*body.URL) {
+		writeFail(w, r, http.StatusBadRequest, reasonNeedHTTPS)
 		return
 	}
-	if body.URL != nil {
-		if !h.api.checkURL(*body.URL) {
-			writeFail(w, r, http.StatusBadRequest, reasonNeedHTTPS)
-			return
-		}
-		sub.URL = *body.URL
-	}
+	var events []string
 	if body.Events != nil {
-		events, ok := h.api.checkEvents(*body.Events)
-		if !ok {
+		if events, ok = h.api.checkEvents(*body.Events); !ok {
 			writeFail(w, r, http.StatusBadRequest, reasonBadEvents)
 			return
 		}
-		sub.Events = events
 	}
-	if body.Paused != nil {
-		sub.Paused = *body.Paused
-		sub.Active = !*body.Paused
-	}
-	sub, err = mgr.SubscribeIn(ctx, s, sub)
+	ctx := r.Context()
+	mgr := h.api.cfg.Manager
+	sub, err := webhook.RetryOnConflict(func() (webhook.Subscriber, error) {
+		sub, err := mgr.SubscriberIn(ctx, s, router.Param(r, "id"))
+		if err != nil {
+			return sub, err
+		}
+		if body.URL != nil {
+			sub.URL = *body.URL
+		}
+		if body.Events != nil {
+			sub.Events = events
+		}
+		if body.Paused != nil {
+			sub.Paused = *body.Paused
+			sub.Active = !*body.Paused
+		}
+		return mgr.SubscribeIn(ctx, s, sub)
+	})
 	if err != nil {
 		writeRefusal(w, r, err)
 		return
@@ -374,6 +378,8 @@ func writeRefusal(w http.ResponseWriter, r *http.Request, err error) {
 		writeFail(w, r, http.StatusTooManyRequests, reasonTooSoon)
 	case errors.Is(err, webhook.ErrPaused):
 		writeFail(w, r, http.StatusConflict, reasonPaused)
+	case errors.Is(err, webhook.ErrConflict):
+		writeFail(w, r, http.StatusConflict, reasonBusy)
 	case errors.Is(err, webhook.ErrRefused):
 		writeFail(w, r, http.StatusBadRequest, reasonBadWebhook, map[string]any{"detail": refusalDetail(err)})
 	default:

@@ -180,6 +180,7 @@ func (s *SQLStore) ensureTables() error {
 		"auth TEXT NOT NULL DEFAULT ''",
 		"previous_secret TEXT NOT NULL DEFAULT ''",
 		"previous_until " + ts,
+		"revision INTEGER NOT NULL DEFAULT 0",
 	} {
 		if err := addColumn(s.db, s.dialect, s.subTable, def); err != nil {
 			return err
@@ -323,7 +324,10 @@ func (s *SQLStore) AddSubscriber(ctx context.Context, sub Subscriber) error {
 		}
 		previousUntil = sub.PreviousSecretUntil.UTC()
 	}
-	args := []any{sub.ID, sub.URL, encSecret, string(events), active, sub.Created, encAuth, encPrevious, previousUntil}
+	if sub.Revision != 0 {
+		return s.updateSubscriberAt(ctx, sub, encSecret, string(events), active, encAuth, encPrevious, previousUntil)
+	}
+	args := []any{sub.ID, sub.URL, encSecret, string(events), active, sub.Created, encAuth, encPrevious, previousUntil, 1}
 	if s.scoped {
 		args = append(args, sub.Owner, sub.Tenant)
 	}
@@ -337,11 +341,39 @@ func (s *SQLStore) AddSubscriber(ctx context.Context, sub Subscriber) error {
 	return nil
 }
 
+// updateSubscriberAt writes sub only where the stored row is still at
+// sub.Revision and in sub's scope: ErrScopeChange when another scope holds
+// the id, ErrConflict when the row moved on or is gone.
+func (s *SQLStore) updateSubscriberAt(ctx context.Context, sub Subscriber, encSecret, events string, active int,
+	encAuth, encPrevious string, previousUntil any) error {
+	where := fmt.Sprintf("id = %s AND revision = %s", s.placeholder(9), s.placeholder(10))
+	args := []any{sub.URL, encSecret, events, active, encAuth, encPrevious, previousUntil, sub.Revision + 1, sub.ID, sub.Revision}
+	if s.scoped {
+		where += fmt.Sprintf(" AND owner = %s AND tenant = %s", s.placeholder(11), s.placeholder(12))
+		args = append(args, sub.Owner, sub.Tenant)
+	}
+	res, err := s.db.ExecContext(ctx, fmt.Sprintf(`UPDATE %s SET url = %s, secret = %s, events = %s, active = %s,
+		auth = %s, previous_secret = %s, previous_until = %s, revision = %s WHERE %s`, s.subTable,
+		s.placeholder(1), s.placeholder(2), s.placeholder(3), s.placeholder(4), s.placeholder(5),
+		s.placeholder(6), s.placeholder(7), s.placeholder(8), where), args...)
+	if err != nil {
+		return err
+	}
+	if n, err := res.RowsAffected(); err != nil || n == 1 {
+		return err
+	}
+	cur, err := s.GetSubscriber(ctx, sub.ID)
+	if err == nil && cur != nil && cur.Scope() != sub.Scope() {
+		return ErrScopeChange
+	}
+	return ErrConflict
+}
+
 func (s *SQLStore) subColumns() string {
 	if s.scoped {
-		return "id, url, secret, events, active, created, auth, previous_secret, previous_until, owner, tenant"
+		return "id, url, secret, events, active, created, auth, previous_secret, previous_until, revision, owner, tenant"
 	}
-	return "id, url, secret, events, active, created, auth, previous_secret, previous_until"
+	return "id, url, secret, events, active, created, auth, previous_secret, previous_until, revision"
 }
 
 func (s *SQLStore) GetSubscriber(ctx context.Context, id string) (*Subscriber, error) {
@@ -429,6 +461,9 @@ func (s *SQLStore) openSubscriber(sub *Subscriber, sealedAuth string) error {
 		return fmt.Errorf("webhook: decode secret: %w", err)
 	}
 	sub.Secret = plain
+	if sub.PreviousSecret != "" && !time.Now().Before(sub.PreviousSecretUntil) {
+		sub.PreviousSecret, sub.PreviousSecretUntil = "", time.Time{}
+	}
 	if sub.PreviousSecret != "" {
 		if sub.PreviousSecret, err = s.codec.Decode(sub.PreviousSecret); err != nil {
 			return fmt.Errorf("webhook: decode previous secret: %w", err)
@@ -714,7 +749,7 @@ func scanSubscriber(r rowScanner, scoped bool) (*Subscriber, string, error) {
 	var events string
 	var active int
 	var previousUntil sql.NullTime
-	dest := []any{&sub.ID, &sub.URL, &sub.Secret, &events, &active, &sub.Created, &sealedAuth, &sub.PreviousSecret, &previousUntil}
+	dest := []any{&sub.ID, &sub.URL, &sub.Secret, &events, &active, &sub.Created, &sealedAuth, &sub.PreviousSecret, &previousUntil, &sub.Revision}
 	if scoped {
 		dest = append(dest, &sub.Owner, &sub.Tenant)
 	}
@@ -780,9 +815,9 @@ func placeholderList(count int, placeholder func(int) string) string {
 // subUpsert never moves a stored subscriber to another scope: on a scoped
 // table the update lands only where the stored owner and tenant match.
 func (s *SQLStore) subUpsert() string {
-	cols, guard := 9, ""
+	cols, guard := 10, ""
 	if s.scoped {
-		cols, guard = 11, `
+		cols, guard = 12, `
 		WHERE t.owner = EXCLUDED.owner AND t.tenant = EXCLUDED.tenant`
 	}
 	return fmt.Sprintf(`INSERT INTO %s AS t (%s)
@@ -794,7 +829,8 @@ func (s *SQLStore) subUpsert() string {
 			active  = EXCLUDED.active,
 			auth    = EXCLUDED.auth,
 			previous_secret = EXCLUDED.previous_secret,
-			previous_until  = EXCLUDED.previous_until%s`, s.subTable, s.subColumns(), placeholderList(cols, s.placeholder), guard)
+			previous_until  = EXCLUDED.previous_until,
+			revision        = t.revision + 1%s`, s.subTable, s.subColumns(), placeholderList(cols, s.placeholder), guard)
 }
 
 func (s *SQLStore) deliveryInsert() string {

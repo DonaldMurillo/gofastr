@@ -16,24 +16,28 @@ const MaxRotationOverlap = 30 * 24 * time.Hour
 // NextHeader, switches at once. A second rotation inside an overlap drops
 // the oldest secret.
 func (m *Manager) RotateSecret(ctx context.Context, id, next string, overlap time.Duration) (Subscriber, error) {
-	sub, err := m.store.GetSubscriber(ctx, id)
-	if err != nil {
-		return Subscriber{}, err
-	}
-	if sub == nil {
-		return Subscriber{}, ErrNotFound
-	}
-	return m.rotate(ctx, *sub, next, overlap)
+	return RetryOnConflict(func() (Subscriber, error) {
+		sub, err := m.store.GetSubscriber(ctx, id)
+		if err != nil {
+			return Subscriber{}, err
+		}
+		if sub == nil {
+			return Subscriber{}, ErrNotFound
+		}
+		return m.rotate(ctx, *sub, next, overlap)
+	})
 }
 
 // RotateSecretIn is RotateSecret for a subscriber of scope s; any other id
 // is ErrNotFound.
 func (m *Manager) RotateSecretIn(ctx context.Context, s Scope, id, next string, overlap time.Duration) (Subscriber, error) {
-	sub, err := m.SubscriberIn(ctx, s, id)
-	if err != nil {
-		return Subscriber{}, err
-	}
-	return m.rotate(ctx, sub, next, overlap)
+	return RetryOnConflict(func() (Subscriber, error) {
+		sub, err := m.SubscriberIn(ctx, s, id)
+		if err != nil {
+			return Subscriber{}, err
+		}
+		return m.rotate(ctx, sub, next, overlap)
+	})
 }
 
 func (m *Manager) rotate(ctx context.Context, sub Subscriber, next string, overlap time.Duration) (Subscriber, error) {

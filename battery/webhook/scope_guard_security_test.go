@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/DonaldMurillo/gofastr/framework"
 )
@@ -113,8 +114,11 @@ func TestScopedSubscriberExportImportRoundTrip(t *testing.T) {
 	}
 	m := New(store, Options{Scoped: true})
 	sub, err := m.SubscribeIn(ctx, Scope{Owner: "u1", Tenant: "t1"}, Subscriber{URL: "https://example.com/h",
-		Secret: "round-trip-secret", Events: []string{"order.*"}, Auth: Auth{Kind: AuthBearer, Token: "round-trip-token"}})
+		Secret: "round-trip-old", Events: []string{"order.*"}, Auth: Auth{Kind: AuthBearer, Token: "round-trip-token"}})
 	if err != nil {
+		t.Fatal(err)
+	}
+	if sub, err = m.RotateSecret(ctx, sub.ID, "round-trip-secret", time.Hour); err != nil {
 		t.Fatal(err)
 	}
 	dir := t.TempDir()
@@ -125,7 +129,7 @@ func TestScopedSubscriberExportImportRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, clear := range []string{"round-trip-secret", "round-trip-token"} {
+	for _, clear := range []string{"round-trip-secret", "round-trip-token", "round-trip-old"} {
 		if strings.Contains(string(raw), clear) {
 			t.Errorf("the export carries %q in clear", clear)
 		}
@@ -143,7 +147,8 @@ func TestScopedSubscriberExportImportRoundTrip(t *testing.T) {
 		t.Fatalf("imported subscriber = %v, %v", got, err)
 	}
 	if got.Secret != "round-trip-secret" || got.Auth.Token != "round-trip-token" ||
-		got.Scope() != sub.Scope() || got.URL != sub.URL || !got.Active {
+		got.PreviousSecret != "round-trip-old" || got.PreviousSecretUntil.Sub(sub.PreviousSecretUntil).Abs() > time.Second ||
+		got.Revision != 2 || got.Scope() != sub.Scope() || got.URL != sub.URL || !got.Active {
 		t.Errorf("imported subscriber = %+v, want %+v", got, sub)
 	}
 }

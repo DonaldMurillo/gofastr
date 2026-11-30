@@ -71,7 +71,11 @@ few lines, and link the PR or the docs page for the rest.
   `SignatureFormat.NextHeader`, `Subscriber.PreviousSecret` /
   `PreviousSecretUntil` (sealed at rest), and the
   `POST /webhooks/{id}/rotate-secret` route. Existing SQL subscriber tables
-  gain `previous_secret` and `previous_until` columns on open.
+  gain `previous_secret`, `previous_until` and `revision` columns on open.
+  `Subscriber.Revision`, `webhook.ErrConflict` and `webhook.RetryOnConflict`:
+  a `Subscribe` of a subscriber read from the store fails with
+  `ErrConflict` if it changed since, so a stale write cannot undo a
+  rotation.
 - **Project CLI plugins can declare `go_package` and `config`**
   in `gofastr.settings.yml`. `gofastr plugin trust` builds and verifies the Go
   command before caching its executable. See

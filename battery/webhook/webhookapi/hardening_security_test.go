@@ -7,10 +7,12 @@ import (
 	"net/http/httptest"
 	"os"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/DonaldMurillo/gofastr/battery/webhook"
 	"github.com/DonaldMurillo/gofastr/core/netguard"
+	"github.com/DonaldMurillo/gofastr/core/router"
 	"github.com/DonaldMurillo/gofastr/framework/access"
 )
 
@@ -52,7 +54,7 @@ func TestCrossSiteFormPostsAreRefused(t *testing.T) {
 }
 
 var crossSitePaths = func(id string) []string {
-	return []string{"/webhooks/" + id + "/test", "/webhooks/" + id + "/deliveries/dead1/replay"}
+	return []string{"/webhooks/" + id + "/test", "/webhooks/" + id + "/deliveries/dead1/replay", "/webhooks/" + id + "/rotate-secret"}
 }
 
 // The routes read only a JSON body of at most 64 KiB.
@@ -184,5 +186,52 @@ func TestRouteAnswersHoldTheirLimits(t *testing.T) {
 	token.scopes = []string{"*:*"}
 	if got := e.do(token, http.MethodGet, "/tenant-webhooks", ""); got.code != http.StatusForbidden {
 		t.Errorf("a token caller on the tenant routes = %d, want 403", got.code)
+	}
+}
+
+// interleavingStore lets another writer change a webhook between a route's
+// read and its write, once.
+type interleavingStore struct {
+	*webhook.MemoryStore
+	armed atomic.Bool
+	write func(webhook.Subscriber)
+}
+
+func (s *interleavingStore) GetSubscriber(ctx context.Context, id string) (*webhook.Subscriber, error) {
+	sub, err := s.MemoryStore.GetSubscriber(ctx, id)
+	if sub != nil && s.armed.CompareAndSwap(true, false) {
+		s.write(*sub)
+	}
+	return sub, err
+}
+
+// A PATCH that loses to a rotation landing between its read and its write
+// reads again and keeps the rotated secret: it never writes back the
+// secret it read.
+func TestPatchKeepsAConcurrentRotation(t *testing.T) {
+	store := &interleavingStore{MemoryStore: webhook.NewMemoryStore()}
+	e := newEnv(t, nil)
+	e.mgr = webhook.New(store, webhook.Options{Scoped: true})
+	api, err := New(Config{Manager: e.mgr, Events: catalog})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := router.New()
+	api.RegisterRoutes(r)
+	e.h = r
+	id := e.create(alice, "/webhooks", `{"url":"https://example.com/h","events":["order.paid"]}`)["id"].(string)
+	ctx := context.Background()
+	store.write = func(cur webhook.Subscriber) {
+		if _, err := e.mgr.RotateSecret(ctx, cur.ID, "rotated-meanwhile", 0); err != nil {
+			t.Error(err)
+		}
+	}
+	store.armed.Store(true)
+	if got := e.do(alice, http.MethodPatch, "/webhooks/"+id, `{"events":["order.created"]}`); got.code != http.StatusOK {
+		t.Fatalf("patch = %d %s", got.code, got.raw)
+	}
+	got, _ := store.MemoryStore.GetSubscriber(ctx, id)
+	if got.Secret != "rotated-meanwhile" || len(got.Events) != 1 || got.Events[0] != "order.created" {
+		t.Errorf("after the patch = secret %q events %v, want the rotation and the patch both kept", got.Secret, got.Events)
 	}
 }

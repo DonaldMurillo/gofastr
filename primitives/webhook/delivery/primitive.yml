@@ -144,14 +144,18 @@ invariants:
       - test: battery/webhook.TestRotationOverlapSignsWithBothSecrets
       - test: battery/webhook.TestRotationWithoutOverlapSwitchesAtOnce
   - id: rotation-is-checked
-    rule: RotateSecret refuses, as ErrRefused and with no write, an overlap below zero or above MaxRotationOverlap, an empty secret and one equal to the current secret, and RotateSecretIn answers another scope's subscriber as ErrNotFound.
+    rule: RotateSecret refuses, as ErrRefused and with no write, an overlap below zero or above MaxRotationOverlap, an empty secret and one equal to the current secret, and RotateSecretIn answers another scope's subscriber as ErrNotFound; Subscribe refuses a PreviousSecret that is not storable text or a PreviousSecretUntil past now plus MaxRotationOverlap. A rotation that loses to another write reads again and reapplies.
     enforced_by:
       - test: battery/webhook.TestRotationRefusals
       - test: battery/webhook.TestRotateSecretInRefusesOtherScopes
+      - test: battery/webhook.TestSubscribeRefusesBadRotationState
+      - test: battery/webhook.TestRotateSecretRetriesOnConflict
   - id: verify-accepts-the-next-header
-    rule: VerifyRequest, TimestampedVerifier and SignatureFormat.Verify accept a signature in Header or NextHeader, never one made with another secret, and Validate refuses a NextHeader that repeats another header.
+    rule: VerifyRequest, TimestampedVerifier and SignatureFormat.Verify accept a signature in Header or NextHeader, never one made with another secret, VerifyRequest leaves the caller's headers as they were, Validate refuses a NextHeader that repeats another header, and a credential header may not be the format's NextHeader, at Subscribe or at send.
     enforced_by:
       - test: battery/webhook.TestVerifiersAcceptTheNextHeader
+      - test: battery/webhook.TestVerifyRequestLeavesHeadersUnchanged
+      - test: battery/webhook.TestAuthOnNextHeaderIsRefused
 decisions:
   - id: wrap-custom-clients
     date: 2026-11-20

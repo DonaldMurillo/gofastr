@@ -61,7 +61,16 @@ type Subscriber struct {
 	// NextHeader with Secret. Sealed at rest like Secret.
 	PreviousSecret      string
 	PreviousSecretUntil time.Time
+	// Revision counts the stored record's writes. Subscribe of a subscriber
+	// read from the store (non-zero Revision) writes only while the record
+	// is still at that revision, and is ErrConflict otherwise; zero writes
+	// unconditionally.
+	Revision int64
 }
+
+// ErrConflict is returned by Subscribe when the subscriber changed in the
+// store since it was read: read it again and reapply the change.
+var ErrConflict = errors.New("webhook: subscriber changed since it was read")
 
 // DeliveryStatus is the lifecycle state of a single delivery attempt.
 type DeliveryStatus string
@@ -386,7 +395,26 @@ func (m *Manager) Subscribe(ctx context.Context, s Subscriber) (Subscriber, erro
 	if err := m.store.AddSubscriber(ctx, s); err != nil {
 		return Subscriber{}, err
 	}
+	if s.Revision != 0 {
+		s.Revision++
+	}
 	return s, nil
+}
+
+// maxConflictRetries bounds a read-modify-write that loses to another write.
+const maxConflictRetries = 3
+
+// RetryOnConflict runs readModifyWrite again, up to a few times, while it
+// answers ErrConflict: each run must read the subscriber afresh.
+func RetryOnConflict[T any](readModifyWrite func() (T, error)) (T, error) {
+	var out T
+	var err error
+	for range maxConflictRetries {
+		if out, err = readModifyWrite(); !errors.Is(err, ErrConflict) {
+			return out, err
+		}
+	}
+	return out, err
 }
 
 // ErrRefused matches, through errors.Is, every error Subscribe returns for a
@@ -412,6 +440,12 @@ func (m *Manager) checkSubscriber(s Subscriber) error {
 	}
 	if !textsafe.Storable(s.PreviousSecret) {
 		return errors.New("webhook: subscriber PreviousSecret must be valid UTF-8 without NUL")
+	}
+	if s.PreviousSecret != "" && s.PreviousSecretUntil.After(m.nowFn().Add(MaxRotationOverlap)) {
+		return errors.New("webhook: subscriber PreviousSecretUntil is further off than MaxRotationOverlap")
+	}
+	if s.Revision < 0 {
+		return errors.New("webhook: subscriber Revision must not be negative")
 	}
 	if err := s.Scope().validate(); err != nil {
 		return err
