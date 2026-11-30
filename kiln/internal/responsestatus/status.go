@@ -40,12 +40,15 @@ func Literal(v any) (int, error) {
 
 func integralNumber(n json.Number) (int, bool) {
 	s := string(n)
+	if !json.Valid([]byte(s)) {
+		return 0, false
+	}
 	if i, err := strconv.Atoi(s); err == nil {
 		return i, true
 	}
 	f, err := n.Float64()
 	i, ok := integralFloat(f)
-	if err != nil || !ok || !json.Valid([]byte(s)) {
+	if err != nil || !ok {
 		return 0, false
 	}
 	if i == 0 {
