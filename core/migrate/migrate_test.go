@@ -361,6 +361,40 @@ DROP TABLE users;`
 	}
 }
 
+func TestRegisterFromReaderLineEndings(t *testing.T) {
+	cases := []struct {
+		name, content, wantUp, wantDown string
+	}{
+		{
+			name:     "CRLF becomes LF",
+			content:  "-- +migrate Version 1\r\n-- +migrate Up\r\nCREATE TABLE a (id int);\r\nCREATE TABLE b (id int);\r\n-- +migrate Down\r\nDROP TABLE b;\r\n",
+			wantUp:   "CREATE TABLE a (id int);\nCREATE TABLE b (id int);",
+			wantDown: "DROP TABLE b;",
+		},
+		{
+			name:     "last line without a newline is kept",
+			content:  "-- +migrate Version 1\n-- +migrate Up\nCREATE TABLE a (id int);\n-- +migrate Down\nDROP TABLE a;",
+			wantUp:   "CREATE TABLE a (id int);",
+			wantDown: "DROP TABLE a;",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			m, _ := newTestMigrator(t)
+			if err := m.RegisterFromReader(strings.NewReader(tc.content)); err != nil {
+				t.Fatalf("RegisterFromReader: %v", err)
+			}
+			mig := m.migrations[0]
+			if mig.Up != tc.wantUp {
+				t.Errorf("Up = %q, want %q", mig.Up, tc.wantUp)
+			}
+			if mig.Down != tc.wantDown {
+				t.Errorf("Down = %q, want %q", mig.Down, tc.wantDown)
+			}
+		})
+	}
+}
+
 func TestRegisterFromReaderMissingVersion(t *testing.T) {
 	m, _ := newTestMigrator(t)
 
