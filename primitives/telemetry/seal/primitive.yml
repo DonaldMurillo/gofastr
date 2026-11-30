@@ -1,0 +1,74 @@
+primitive: telemetry.seal
+summary: "Sealing a finished day: its lines packed into gzip blocks of about 1 MiB (<kind>-YYYYMMDD.jsonl.gz, one valid gzip stream), each trace's summary blocked the same way (traces-YYYYMMDD.heads.gz), and an index of where each block is, the times it covers and which block holds each trace ID (<kind>-YYYYMMDD.idx); and rebuilding a lost index from the blocks."
+code:
+  - internal/telemetry/sealed.go
+docs:
+  - framework/docs/content/telemetry.md
+invariants:
+  - id: index-is-the-commit
+    rule: A day with an index is read from its blocks whatever plain file lies beside it, and a day without one from its plain file; a pass cut short removes its temporary files, so an interrupted seal leaves every line readable exactly once and the next pass finishes the job.
+    enforced_by:
+      - test: internal/telemetry.TestInterruptedSealLeavesTheDayReadableOnce
+    applies:
+      - internal/telemetry/store.go
+  - id: sealed-files-owner-only
+    rule: Sealing and rebuilding an index create the blocks, the summaries and the index 0o600, the mode of the day file they replace.
+    enforced_by:
+      - test: internal/telemetry.TestSealedDayHoldsTheSameLinesAsOneGzipStream
+      - test: internal/telemetry.TestDamagedIndexIsRefusedAndRebuilt
+  - id: index-renamed-last
+    rule: sealDay renames the blocks and the summaries into place before the index, and rebuildIndex the summaries before the index.
+    judge: Does this change put a day's index in place before its blocks or summaries, or remove the plain file before the index is in place?
+  - id: blocks-are-one-gzip-stream
+    rule: A sealed day's block file is one gzip stream holding the day's lines in order, and its summaries file each trace's head closed as an object.
+    enforced_by:
+      - test: internal/telemetry.TestSealedDayHoldsTheSameLinesAsOneGzipStream
+  - id: damaged-index-refused-and-rebuilt
+    rule: An index whose shape does not fit its length, or that claims more blocks than its length holds or a block larger than one can be, fails the read before anything that size is allocated; repair checks the checksum too and rebuilds such an index from the blocks.
+    enforced_by:
+      - test: internal/telemetry.TestDamagedIndexIsRefusedAndRebuilt
+  - id: damaged-block-not-served
+    rule: A block is read one byte past its length, which reaches its gzip checksum, so a damaged block that still unpacks is an error, never data.
+    enforced_by:
+      - test: internal/telemetry.TestDamagedBlockIsNotServed
+  - id: id-lookup-reads-every-candidate
+    rule: A lookup by trace ID reads every block filed under the ID's first 64 bits, telling two traces that share them apart by reading, and passes over a block number the day does not have.
+    enforced_by:
+      - test: internal/telemetry.TestSealedTraceLookup
+      - test: internal/telemetry.TestIndexBlockOutOfRangeIsPassedOver
+  - id: one-index-builder
+    rule: sealDay and rebuildIndex file each line through the same traceHeads.add and widen, so a rebuilt index and summaries file are the sealed ones byte for byte, block times included, and a windowed query reads the same blocks after a repair.
+    enforced_by:
+      - test: internal/telemetry.TestRebuiltIndexMatchesTheSealedOne
+      - test: internal/telemetry.TestDamagedIndexIsRefusedAndRebuilt
+      - test: internal/telemetry.TestSealedTraceLookup
+  - id: untimed-block-covers-no-time
+    rule: A block holding no timed line is indexed as covering 0 to 0 by sealing and repair alike, so a read with no window reads it and a windowed read passes over it.
+    enforced_by:
+      - test: internal/telemetry.TestABlockWithNoTimedLineCoversNoTime
+decisions:
+  - id: lookup-checks-shape-not-checksum
+    date: 2026-11-29
+    status: accepted
+    decision: A query checks an index's shape against its length, and only sealing and repair read the whole file for its checksum.
+    rejected:
+      - option: Check the checksum on every lookup.
+        why: The ID table of a day of traces is a megabyte, and a lookup reads twelve bytes of it.
+    upholds: [damaged-index-refused-and-rebuilt]
+  - id: one-index-builder
+    date: 2026-11-29
+    status: accepted
+    decision: The per-line work of building an index (the ID record, the summary line, the block's time range) is traceHeads.add and widen, which sealing and repair both call.
+    rejected:
+      - option: Keep a copy of the loop in sealDay and in rebuildIndex.
+        why: The two copies had to agree for a rebuilt index to find what the sealed one did, and nothing compared them.
+    upholds: [one-index-builder]
+  - id: untimed-block-covers-no-time
+    date: 2026-11-29
+    status: accepted
+    decision: A block with no timed line is indexed as covering 0 to 0, which a windowed read skips, since every reader drops a line without a time and so has nothing to find in such a block.
+    rejected:
+      - option: Have the block borrow the last time of the block before it, as flush and rebuildIndex once both did.
+        why: It was a third copy of the time-range logic to keep in step across sealing and repair, and it only made windowed reads unpack blocks whose lines they then drop.
+    revisit_if: A reader starts returning log or trace lines that carry no time.
+    upholds: [untimed-block-covers-no-time, one-index-builder]

@@ -101,7 +101,7 @@ func (b *Builder) slashLinks(res Result) error {
 			return fmt.Errorf("static: slash page links: %w", err)
 		}
 		if out := b.slashPageLinks(string(page), pages); out != string(page) {
-			if err := writeUnder(b.OutDir, f, []byte(out)); err != nil {
+			if err := b.writeGenerated(f, []byte(out)); err != nil {
 				return err
 			}
 		}

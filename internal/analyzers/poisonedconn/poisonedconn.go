@@ -1,62 +1,14 @@
-// Package poisonedconn catches a session reset on a pinned *sql.Conn
-// whose failure sends the connection back to the pool still holding the
-// session state it was meant to clear.
-//
-// The bug: code pins a connection (db.Conn) to hold session state — a
-// Postgres advisory lock, an explicit BEGIN, a SET — and clears it before
-// conn.Close. But conn.Close does not end the session; it returns the
-// connection to the pool. When the clearing statement fails, the next
-// borrower inherits the lock, the open transaction, or the setting:
-//   - a8ba13471: core/migrate's withLeasedLock dropped the error of
-//     `SELECT pg_advisory_unlock($1)` on its pinned conn. A NoTransaction
-//     migration that ran its own BEGIN and failed inside it leaves the
-//     session in an aborted transaction, which refuses the unlock, so the
-//     migration lock stayed held by a pooled connection for the life of
-//     the process and every other replica waited on it;
-//   - 4d8705a8b: framework/cron's PostgresAdvisoryLease dropped the same
-//     unlock's error (its comment claimed the next statement closes the
-//     session; it does not), so a cancelled or timed-out unlock left the
-//     leader lock held and no other replica could lead.
-//
-// It fires on Exec/Query/QueryRow (and their Context forms) on a
-// *sql.Conn whose SQL is a constant (or a fmt.Sprintf with a constant
-// format) that resets session state — pg_advisory_unlock(_all),
-// RESET, SET (not SET LOCAL or SET TRANSACTION), session-scoped
-// set_config(…, false), DISCARD, UNLISTEN, ROLLBACK — when:
-//   - no retire the reset's FAILURE can reach: no `conn.Raw(func(any)
-//     error { return driver.ErrBadConn })` on the same conn — inline,
-//     named package-local function, or through a package-local helper
-//     the conn is handed to — on a path the reset's error reaches. A
-//     retire the SUCCESS side of the reset's own error test guards out
-//     (the else of `if err != nil`, the tail after an error branch
-//     that returns) never sees the failure and does not count. That
-//     covers the dropped error (`_, _ = conn.ExecContext(…)`) and the
-//     error branch that only logs before conn.Close;
-//   - or the statement is pg_advisory_unlock run through Exec: the
-//     function returns false (not an error) when the session does not
-//     hold the lock, and Exec discards it.
-//
-// The fix spelling (a8ba13471, 4d8705a8b):
+// Package poisonedconn reports a session reset (an advisory unlock, RESET,
+// SET, set_config, DISCARD, UNLISTEN, ROLLBACK) on a pinned *sql.Conn
+// when nothing retires the connection if the reset fails: conn.Close
+// returns it to the pool still holding the lock, transaction or setting.
+// Retire it on failure, and read pg_advisory_unlock's boolean result:
 //
 //	var released bool
 //	err := conn.QueryRowContext(ctx, "SELECT pg_advisory_unlock($1)", key).Scan(&released)
 //	if err != nil || !released {
 //		_ = conn.Raw(func(any) error { return driver.ErrBadConn })
 //	}
-//
-// Returning driver.ErrBadConn from Raw makes database/sql close the
-// driver connection instead of pooling it; ending the session releases
-// its locks and discards its transaction.
-//
-// Silent postures, deliberately:
-//   - *sql.Tx and *sql.DB: a Tx's rollback ends with the Tx, and a DB
-//     statement runs on whatever connection the pool picks — there is no
-//     pinned session to poison;
-//   - statements that set nothing up for the next borrower: SET LOCAL and
-//     SET TRANSACTION (transaction-scoped), and every statement outside
-//     the reset list (BEGIN, a SELECT, DDL);
-//   - SQL the analyzer cannot read as a constant;
-//   - _test.go files.
 package poisonedconn
 
 import (
@@ -92,9 +44,6 @@ var (
 	setRE       = regexp.MustCompile(`(?i)^\s*SET\s+(\w+)`)
 )
 
-// resets reports whether sql clears or sets session state a pooled
-// connection would carry to its next borrower, and whether it is an
-// advisory unlock.
 func resets(sql string) (reset, unlock bool) {
 	if unlockRE.MatchString(sql) {
 		return true, true
@@ -128,8 +77,6 @@ func run(pass *analysis.Pass) (any, error) {
 	return nil, nil
 }
 
-// check reports the reset calls body makes itself (nested literals are
-// separate units in astx.AllFuncs).
 func check(pass *analysis.Pass, body *ast.BlockStmt, retirers map[*types.Func]int, named map[*types.Func]bool) {
 	ast.Inspect(body, func(n ast.Node) bool {
 		if _, ok := n.(*ast.FuncLit); ok {
@@ -177,8 +124,6 @@ func firstLine(s string) string {
 	return s
 }
 
-// sqlArg is the statement text: the first string-typed argument after
-// an optional context, as a constant or a fmt.Sprintf constant format.
 func sqlArg(pass *analysis.Pass, call *ast.CallExpr) (string, bool) {
 	for _, arg := range call.Args {
 		t := pass.TypesInfo.TypeOf(arg)
@@ -207,14 +152,6 @@ func isConn(t types.Type) bool {
 	return astx.IsNamed(p.Elem(), "database/sql", "Conn")
 }
 
-// retiresIn reports a retire of conn in body that a failure of the
-// reset call can reach: conn.Raw handed a literal or package-local
-// named function that returns driver.ErrBadConn, or conn passed to a
-// retire helper. A retire the SUCCESS side of the reset's own error
-// test guards out (the else of `if err != nil`, the tail after an
-// error branch that returns) never sees the failure, so it does not
-// count. call is nil when there is no one reset to path-check (the
-// retire-helper scan), and every retire counts.
 func retiresIn(pass *analysis.Pass, body *ast.BlockStmt, conn string, retirers map[*types.Func]int, named map[*types.Func]bool, call *ast.CallExpr) bool {
 	spans := successOnlySpans(pass, body, call, errIDsOf(pass, body, call))
 	inSpan := func(pos token.Pos) bool {
@@ -251,9 +188,6 @@ func retiresIn(pass *analysis.Pass, body *ast.BlockStmt, conn string, retirers m
 	return found
 }
 
-// returnsBadConn: a func literal whose body returns driver.ErrBadConn,
-// or the name of a package-local function that does (a working retire:
-// recover-style indirection aside, Raw runs exactly what it is handed).
 func returnsBadConn(pass *analysis.Pass, e ast.Expr, named map[*types.Func]bool) bool {
 	switch e := ast.Unparen(e).(type) {
 	case *ast.FuncLit:
@@ -266,7 +200,6 @@ func returnsBadConn(pass *analysis.Pass, e ast.Expr, named map[*types.Func]bool)
 	return false
 }
 
-// bodyReturnsBadConn: some return statement returns driver.ErrBadConn.
 func bodyReturnsBadConn(pass *analysis.Pass, body *ast.BlockStmt) bool {
 	found := false
 	ast.Inspect(body, func(n ast.Node) bool {
@@ -286,8 +219,6 @@ func bodyReturnsBadConn(pass *analysis.Pass, body *ast.BlockStmt) bool {
 	return found
 }
 
-// namedBadConnFuncs maps the package's named functions whose body
-// returns driver.ErrBadConn, so conn.Raw(badConn) counts as a retire.
 func namedBadConnFuncs(pass *analysis.Pass) map[*types.Func]bool {
 	out := map[*types.Func]bool{}
 	for _, f := range pass.Files {
@@ -304,10 +235,6 @@ func namedBadConnFuncs(pass *analysis.Pass) map[*types.Func]bool {
 	return out
 }
 
-// errIDsOf returns the error variables the enclosing assignment binds
-// from the call: `_, err := conn.ExecContext(…)`, or the Scan that
-// consumes a QueryRow reset. A call whose result is discarded (a bare
-// statement, `_ =`) has none, and every retire counts.
 func errIDsOf(pass *analysis.Pass, body *ast.BlockStmt, call *ast.CallExpr) map[types.Object]bool {
 	out := map[types.Object]bool{}
 	if call == nil {
@@ -344,7 +271,6 @@ func errIDsOf(pass *analysis.Pass, body *ast.BlockStmt, call *ast.CallExpr) map[
 	return out
 }
 
-// isErrNamed: a variable of interface type named like an error.
 func isErrNamed(v *types.Var) bool {
 	if _, ok := v.Type().Underlying().(*types.Interface); !ok {
 		return false
@@ -352,16 +278,8 @@ func isErrNamed(v *types.Var) bool {
 	return v.Name() == "err" || v.Name() == "e" || strings.HasSuffix(v.Name(), "Err") || strings.Contains(v.Name(), "err")
 }
 
-// span is a source range a failure of the reset call cannot reach.
 type span struct{ from, to token.Pos }
 
-// successOnlySpans returns the regions of body a failure of the reset
-// call cannot reach: the success side of an if that tests the reset's
-// own error (the else of `if err != nil`, the then of `if err == nil`)
-// and the tail of a block whose error-reaching side cannot fall
-// through — where a goto into that tail counts as falling through: the
-// failure lands there. Only if statements are analyzed; a switch or
-// select guard stays conservative (no span).
 func successOnlySpans(pass *analysis.Pass, body *ast.BlockStmt, call *ast.CallExpr, errIDs map[types.Object]bool) []span {
 	if call == nil || len(errIDs) == 0 {
 		return nil
@@ -438,7 +356,6 @@ func successOnlySpans(pass *analysis.Pass, body *ast.BlockStmt, call *ast.CallEx
 	return out
 }
 
-// mentionsErr: cond names one of errIDs.
 func mentionsErr(pass *analysis.Pass, cond ast.Expr, errIDs map[types.Object]bool) bool {
 	found := false
 	ast.Inspect(cond, func(n ast.Node) bool {
@@ -452,22 +369,14 @@ func mentionsErr(pass *analysis.Pass, cond ast.Expr, errIDs map[types.Object]boo
 	return found
 }
 
-// impliesNil: e true implies every errID in it is nil (`err == nil`,
-// `err == nil && released`).
 func impliesNil(pass *analysis.Pass, e ast.Expr, errIDs map[types.Object]bool) bool {
 	return errForces(pass, e, errIDs, true)
 }
 
-// forcedByErr: a non-nil errID forces e true (`err != nil`, the
-// disjunction `err != nil || !released`): the else of e cannot hold
-// the failure.
 func forcedByErr(pass *analysis.Pass, e ast.Expr, errIDs map[types.Object]bool) bool {
 	return errForces(pass, e, errIDs, false)
 }
 
-// errForces is the shared walk: with nilSide, e true implies err == nil;
-// without it, err != nil forces e true. The two are duals, so a negation
-// swaps sides and the connectives and comparison trade places.
 func errForces(pass *analysis.Pass, e ast.Expr, errIDs map[types.Object]bool, nilSide bool) bool {
 	either, both, cmp := token.LAND, token.LOR, token.EQL
 	if !nilSide {
@@ -501,7 +410,6 @@ func isNil(e ast.Expr) bool {
 	return ok && id.Name == "nil"
 }
 
-// containsNode reports whether root's subtree holds target.
 func containsNode(root, target ast.Node) bool {
 	if root == nil {
 		return false
@@ -516,10 +424,6 @@ func containsNode(root, target ast.Node) bool {
 	return found
 }
 
-// diverges: control cannot fall through st (a return, a goto or a
-// panic; an if whose both sides diverge). A goto that jumps into a
-// range divergence was granted for still reaches it — gotoInto is the
-// caller's correction for that.
 func diverges(pass *analysis.Pass, st ast.Stmt) bool {
 	switch st := st.(type) {
 	case *ast.IfStmt:
@@ -544,10 +448,6 @@ func diverges(pass *analysis.Pass, st ast.Stmt) bool {
 	return false
 }
 
-// gotoInto: st's subtree holds a goto whose target label lies within
-// [from, to]. A branch that only gotos away looks divergent, but when
-// it jumps INTO the range that divergence was granted for, the failure
-// path reaches it and the range is not success-only.
 func gotoInto(pass *analysis.Pass, st ast.Stmt, from, to token.Pos) bool {
 	found := false
 	ast.Inspect(st, func(n ast.Node) bool {
@@ -563,9 +463,6 @@ func gotoInto(pass *analysis.Pass, st ast.Stmt, from, to token.Pos) bool {
 	return found
 }
 
-// retireHelpers maps the package's functions that retire a *sql.Conn
-// parameter (Raw returning driver.ErrBadConn on it) to that parameter's
-// index.
 func retireHelpers(pass *analysis.Pass) map[*types.Func]int {
 	out := map[*types.Func]int{}
 	for _, f := range pass.Files {

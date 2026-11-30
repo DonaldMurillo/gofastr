@@ -97,7 +97,7 @@ func validateBFFOrigins(values []string) map[string]struct{} {
 }
 
 func normalizeBFFPrefix(prefix string) string {
-	return "/" + strings.Trim(prefix, "/")
+	return "/" + strings.TrimPrefix(cleanAPIPrefix(prefix), "/")
 }
 
 func bffOriginGuard(prefix func() string, allowed map[string]struct{}, tokenPrefix, authBase string) func(http.Handler) http.Handler {

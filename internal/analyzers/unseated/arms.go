@@ -36,32 +36,23 @@ const deadlineMsg = "client write in a long-lived stream's park loop with no wri
 
 const staleDeadlineMsg = "write deadline armed on an http.ResponseController in a long-lived stream and never cleared: on HTTP/2 the deadline is a stream timer that resets the stream when it fires, write pending or not, so the stream dies in its first idle gap longer than the deadline — clear it once the write is flushed with rc.SetWriteDeadline(time.Time{}) (core/stream's SSEWriter, core/a2a's sseStream, core/mcp's GET stream)"
 
-// resolverName: identity-reader spellings (nostore's vocabulary plus
-// the harness claimsFrom).
 var resolverName = regexp.MustCompile(`(?i)(currentuser|getuser$|getuser[^a]|sessionfrom|tokenscopes|requireowner|requireauth|verifytoken|readsession|getsession|loadsession|resolvesession|currentsession|allowsession|claimsfrom)`)
 
-// identityFuncField: a func-typed field invoked with the request is a
-// host-supplied resolver (a2a's Config.Owner, the SSE broker's
-// Principal, rtc's Config.Authorize).
 var identityFuncField = map[string]bool{
 	"owner": true, "principal": true, "user": true, "caller": true,
 	"identify": true, "identity": true, "authenticate": true,
 	"subject": true, "authorize": true,
 }
 
-// tenantAccessor: the tenant read off a request context.
 var tenantAccessor = regexp.MustCompile(`^(Get)?Tenant(ID)?$`)
 
-// parkLoop is one park (a for loop blocking on input, or a channel
-// range) in a family body.
 type parkLoop struct {
 	node  ast.Node
 	body  *ast.BlockStmt
-	reads bool // a conn-read pump
+	reads bool
 	fam   *family
 }
 
-// arms holds the widened arms' lazily computed facts over a graph.
 type arms struct {
 	*graph
 	loops    map[*family][]*parkLoop
@@ -93,11 +84,8 @@ func newArms(pass *analysis.Pass) *arms {
 	return a
 }
 
-// opens: the family holds an admission-shaped open, or builds a
-// core/stream SSEWriter (whose header set lives in core/stream).
 func (a *arms) opens(f *family) bool { return len(f.opens) > 0 || a.sseOpen[f] }
 
-// famHas memoizes "some body of f holds a call satisfying pred".
 func (a *arms) famHas(f *family, key string, pred func(*ast.CallExpr) bool) bool {
 	m := a.has[key]
 	if m == nil {
@@ -123,7 +111,6 @@ func (a *arms) famHas(f *family, key string, pred func(*ast.CallExpr) bool) bool
 	return found
 }
 
-// floodHas: some family in f's flood satisfies famHas.
 func (a *arms) floodHas(f *family, key string, pred func(*ast.CallExpr) bool) bool {
 	for r := range a.floodOf(f) {
 		if a.famHas(r, key, pred) {
@@ -133,9 +120,6 @@ func (a *arms) floodHas(f *family, key string, pred func(*ast.CallExpr) bool) bo
 	return false
 }
 
-// reaches reports whether executing root (a node inside fam) can reach
-// a call satisfying pred: directly, through a closure fam binds to a
-// name and calls, or through a package-local callee's flood.
 func (a *arms) reaches(root ast.Node, fam *family, key string, pred func(*ast.CallExpr) bool) bool {
 	seenLits := map[*ast.FuncLit]bool{}
 	var walk func(n ast.Node) bool
@@ -173,7 +157,6 @@ func (a *arms) reaches(root ast.Node, fam *family, key string, pred func(*ast.Ca
 	return walk(root)
 }
 
-// inLoop: pos sits inside one of fam's park loops.
 func (a *arms) inLoop(fam *family, pos token.Pos) bool {
 	for _, l := range a.loops[fam] {
 		if pos >= l.node.Pos() && pos < l.node.End() {
@@ -182,8 +165,6 @@ func (a *arms) inLoop(fam *family, pos token.Pos) bool {
 	}
 	return false
 }
-
-// ---- the principal re-check arm --------------------------------------
 
 func runRecheck(pass *analysis.Pass) (any, error) {
 	a := newArms(pass)
@@ -213,9 +194,6 @@ func runRecheck(pass *analysis.Pass) (any, error) {
 		if !opened || !resolved || len(delivery) == 0 {
 			continue
 		}
-		// Re-running the resolver inside any park loop of the stream is
-		// a re-check too (the harness REST verifyToken per event, the
-		// harness ws revocationWatch ticker).
 		for _, l := range all {
 			if !rechecked && a.reaches(l.body, l.fam, "resolver", a.resolverCall) {
 				rechecked = true
@@ -230,12 +208,6 @@ func runRecheck(pass *analysis.Pass) (any, error) {
 			}
 			continue
 		}
-		// A select-parked delivery loop whose re-check runs only when an
-		// event arrives re-checks nothing while the stream is idle: the
-		// core/mcp GET stream re-established its caller on the delivery
-		// case alone (2bb698d2e), so a revoked session held its seat for
-		// as long as no notification was raised. Some park loop of the
-		// stream must reach the re-check on a timer.
 		if !a.anyTickRecheck(all) {
 			for _, l := range delivery {
 				if sel := loopSelect(l); sel != nil && !reportedLoop[l.node] && a.reaches(l.body, l.fam, "recheckany", a.recheckAny) {
@@ -244,13 +216,6 @@ func runRecheck(pass *analysis.Pass) (any, error) {
 				}
 			}
 		}
-		// The identity is re-checked; every connect-time decision the
-		// stream's own machinery makes must be re-run on a loop path
-		// too — in EVERY flood family, including a helper the opener
-		// calls that neither opens a stream nor holds a delivery loop
-		// (2026-11-03: the scan used to skip those, so a tenant or
-		// authz decision buried one callee away was never judged).
-		// reaches already credits re-runs through helpers.
 		for r := range reach {
 			for _, body := range r.bodies {
 				ast.Inspect(body, func(n ast.Node) bool {
@@ -282,15 +247,10 @@ func runRecheck(pass *analysis.Pass) (any, error) {
 	return nil, nil
 }
 
-// recheckAny: a principal re-check or a resolver re-run.
 func (a *arms) recheckAny(call *ast.CallExpr) bool {
 	return a.recheckCall(call) || a.resolverCall(call)
 }
 
-// anyTickRecheck: some park loop of the stream reaches a re-check on a
-// timer — a time-driven select case that reaches it, a loop body that
-// reaches it beside a select holding a time-driven case (every tick
-// runs the body again), or a range over a time channel.
 func (a *arms) anyTickRecheck(loops []*parkLoop) bool {
 	for _, l := range loops {
 		if a.tickRecheck(l) {
@@ -344,12 +304,6 @@ func (a *arms) tickRecheck(l *parkLoop) bool {
 	return false
 }
 
-// loopSelect: the select statement a park loop's body parks on —
-// written directly in the body or nested in it (an `if live { select
-// … }` guard), found by the same descent forLoopParks uses, in
-// source order, without crossing a closure boundary. Until 2026-11-03
-// only the top of the body was read, so a loop parked on a nested
-// select was neither reported nor credited.
 func loopSelect(l *parkLoop) *ast.SelectStmt {
 	var found *ast.SelectStmt
 	ast.Inspect(l.body, func(n ast.Node) bool {
@@ -368,8 +322,6 @@ func loopSelect(l *parkLoop) *ast.SelectStmt {
 	return found
 }
 
-// timeCase: a select case receiving from a channel of time.Time (a
-// Ticker's or Timer's C, time.After, time.Tick).
 func timeCase(pass *analysis.Pass, cc *ast.CommClause) bool {
 	var x ast.Expr
 	switch c := cc.Comm.(type) {
@@ -384,20 +336,17 @@ func timeCase(pass *analysis.Pass, cc *ast.CommClause) bool {
 	return ok && recv.Op == token.ARROW && timeChan(pass, recv.X)
 }
 
-// timeChan: e is a channel whose element is time.Time.
 func timeChan(pass *analysis.Pass, e ast.Expr) bool {
 	ch, ok := underlyingChan(typeOf(pass, e))
 	return ok && astx.IsNamed(ch.Elem(), "time", "Time")
 }
 
-// recheckCall: handler.RecheckPrincipal.
 func (a *arms) recheckCall(call *ast.CallExpr) bool {
 	fn, ok := astx.CalleeFunc(a.pass, call.Fun)
 	return ok && fn.Name() == "RecheckPrincipal" && fn.Pkg() != nil &&
 		strings.HasSuffix(fn.Pkg().Path(), "core/handler")
 }
 
-// resolverCall: a call that resolves or authorizes the caller.
 func (a *arms) resolverCall(call *ast.CallExpr) bool {
 	name := astx.CalleeName(call.Fun)
 	if name == "" || name == "RecheckPrincipal" {
@@ -424,8 +373,6 @@ func (a *arms) resolverCall(call *ast.CallExpr) bool {
 	return false
 }
 
-// decisionName: a connect-time decision the identity re-check does not
-// re-run — an authorize-named call, or a tenant read off a context.
 func (a *arms) decisionName(call *ast.CallExpr) (string, bool) {
 	name := astx.CalleeName(call.Fun)
 	if name == "" {
@@ -443,8 +390,6 @@ func (a *arms) decisionName(call *ast.CallExpr) (string, bool) {
 	}
 	return "", false
 }
-
-// ---- the blocked-write arm -------------------------------------------
 
 func runWriteDeadline(pass *analysis.Pass) (any, error) {
 	a := newArms(pass)
@@ -488,8 +433,6 @@ func runWriteDeadline(pass *analysis.Pass) (any, error) {
 	return nil, nil
 }
 
-// firstWrite returns the first call in the loop body (source order)
-// that reaches an unbounded client write, or nil.
 func (a *arms) firstWrite(l *parkLoop) *ast.CallExpr {
 	var site *ast.CallExpr
 	ast.Inspect(l.body, func(n ast.Node) bool {
@@ -509,15 +452,11 @@ func (a *arms) firstWrite(l *parkLoop) *ast.CallExpr {
 	return site
 }
 
-// deadlineCall: a write deadline armed on anything — a ResponseController,
-// a net.Conn, the broker's cut closure.
 func deadlineCall(call *ast.CallExpr) bool {
 	sel, ok := call.Fun.(*ast.SelectorExpr)
 	return ok && (sel.Sel.Name == "SetWriteDeadline" || sel.Sel.Name == "SetDeadline")
 }
 
-// controllerDeadline: call is SetWriteDeadline on an
-// http.ResponseController, returning its argument.
 func (a *arms) controllerDeadline(call *ast.CallExpr) (ast.Expr, bool) {
 	sel, ok := call.Fun.(*ast.SelectorExpr)
 	if !ok || sel.Sel.Name != "SetWriteDeadline" || len(call.Args) != 1 {
@@ -529,8 +468,6 @@ func (a *arms) controllerDeadline(call *ast.CallExpr) (ast.Expr, bool) {
 	return call.Args[0], true
 }
 
-// clearedDeadline: rc.SetWriteDeadline(time.Time{}) on a
-// ResponseController.
 func (a *arms) clearedDeadline(call *ast.CallExpr) bool {
 	arg, ok := a.controllerDeadline(call)
 	if !ok {
@@ -540,22 +477,11 @@ func (a *arms) clearedDeadline(call *ast.CallExpr) bool {
 	return ok && len(lit.Elts) == 0 && astx.IsNamed(typeOf(a.pass, lit), "time", "Time")
 }
 
-// armedSite is a deadline armed in the future, with the body that
-// holds it.
 type armedSite struct {
 	call *ast.CallExpr
 	body ast.Node
 }
 
-// clearedAfter: a call after the armed site, in the body that holds
-// it, clears the deadline: directly, or through a closure or a
-// package-local callee that does. A clear earlier in the handler (the
-// inherited deadline wiped once before the loop) leaves every later
-// arm standing through the idle gap. When the arm sits in a helper
-// with no clear of its own (core/stream's armDeadline), every call of
-// that helper in the stream's reach must be followed by one instead.
-// seen holds the helpers on the current lift chain only, so a helper
-// called twice from one caller is judged at both calls.
 func (a *arms) clearedAfter(f *family, site ast.Node, body ast.Node, reach map[*family]bool, seen map[*family]bool) bool {
 	if a.clearFollows(f, site, body) {
 		return true
@@ -588,21 +514,6 @@ func (a *arms) clearedAfter(f *family, site ast.Node, body ast.Node, reach map[*
 	return callers > 0
 }
 
-// clearFollows: a call after site, inside body, reaches a clear. When
-// site sits in one of f's park loops the clear must sit in that loop's
-// body too: one after the loop leaves every wait for the next event
-// under the deadline the last write armed. The loop is the innermost one
-// holding site that parks: a clear per batch still leaves the inner wait
-// on the batch under the deadline.
-//
-// A deferred clear runs when the function returns, wherever the defer
-// sits: it covers the arm only when nothing waits between the arm and
-// the return (waitsAfter; a per-write helper that takes a slot first
-// still qualifies), and never inside a loop that waits. A clear, or a
-// defer, in a branch that leaves the scope (an error path ending in
-// return, goto or panic, or a break or continue aimed past the scope)
-// covers that path only, so it does not count. A branch that holds the
-// arm itself is the arm's own path.
 func (a *arms) clearFollows(f *family, site ast.Node, body ast.Node) bool {
 	scope := body
 	for _, l := range a.loops[f] {
@@ -639,9 +550,6 @@ func (a *arms) clearFollows(f *family, site ast.Node, body ast.Node) bool {
 	return found
 }
 
-// waitsAfter: something in body can wait once site has run: a wait
-// placed after it, or one anywhere in a loop that holds it (the next
-// iteration runs it after the arm).
 func (a *arms) waitsAfter(body ast.Node, site ast.Node) bool {
 	waits := false
 	ast.Inspect(body, func(n ast.Node) bool {
@@ -670,8 +578,6 @@ func (a *arms) waitsAfter(body ast.Node, site ast.Node) bool {
 	return waits
 }
 
-// onExitBranch: a block on path, below the scope (path[0]) and not
-// holding site, ends by leaving the scope.
 func (a *arms) onExitBranch(path []ast.Node, site ast.Node) bool {
 	for i := len(path) - 1; i > 0; i-- {
 		n := path[i]
@@ -694,9 +600,6 @@ func (a *arms) onExitBranch(path []ast.Node, site ast.Node) bool {
 	return false
 }
 
-// leaves: the statement list ends in a return, a goto, a call of the
-// panic builtin, or a break or continue whose target is not among inner,
-// the statements between the scope and the list.
 func (a *arms) leaves(list []ast.Stmt, inner []ast.Node) bool {
 	if len(list) == 0 {
 		return false
@@ -721,9 +624,6 @@ func (a *arms) leaves(list []ast.Stmt, inner []ast.Node) bool {
 	return false
 }
 
-// branchTargetIn: the statement a break or continue transfers out of is
-// one of inner (outermost first): the labeled statement it names, or the
-// innermost loop (or, for break, switch or select) around it.
 func branchTargetIn(s *ast.BranchStmt, inner []ast.Node) bool {
 	for i := len(inner) - 1; i >= 0; i-- {
 		if s.Label != nil {
@@ -744,11 +644,6 @@ func branchTargetIn(s *ast.BranchStmt, inner []ast.Node) bool {
 	return false
 }
 
-// innermostPark: the body of the innermost parking loop (a channel range,
-// or a loop whose body waits: bodyBlocks) inside outer that holds site,
-// or outer itself. A loop over a slice that only writes, or one that only
-// polls through a select with a default, never waits and is passed
-// through.
 func (a *arms) innermostPark(outer *ast.BlockStmt, site ast.Node) ast.Node {
 	in := ast.Node(outer)
 	ast.Inspect(outer, func(n ast.Node) bool {
@@ -776,10 +671,6 @@ func (a *arms) innermostPark(outer *ast.BlockStmt, site ast.Node) ast.Node {
 	return in
 }
 
-// armedDeadlines: the ResponseController deadlines f arms in the future.
-// A clear is not one, and neither is a past-deadline cut
-// (rc.SetWriteDeadline(time.Now()), the SSEBroker's eviction), which is
-// meant to end the stream.
 func (a *arms) armedDeadlines(f *family) []armedSite {
 	var sites []armedSite
 	for _, body := range f.bodies {
@@ -816,13 +707,6 @@ var wsWriteMethod = map[string]bool{
 	"Write": true, "WriteString": true, "WriteJSON": true,
 }
 
-// unboundedWrite: a write to the client that nothing bounds by itself —
-// onto the ResponseWriter (directly, via its Flusher or a
-// ResponseController, or through fmt/io/json helpers), or a hijacked
-// conn or its bufio wrapper. A core/stream WebSocketConn write is NOT
-// one: its writeFrame arms WSConfig's per-frame WriteTimeout (10s by
-// default). Nor is a core/stream SSEWriter write, which arms a fresh
-// 10s deadline through http.ResponseController each time.
 func (a *arms) unboundedWrite(call *ast.CallExpr) bool {
 	if sel, ok := call.Fun.(*ast.SelectorExpr); ok {
 		t := typeOf(a.pass, sel.X)
@@ -843,8 +727,6 @@ func (a *arms) unboundedWrite(call *ast.CallExpr) bool {
 	return false
 }
 
-// anyClientWrite: an unbounded write, or a core/stream WebSocketConn or
-// SSEWriter write — delivery either way, for the re-check arm.
 func (a *arms) anyClientWrite(call *ast.CallExpr) bool {
 	if a.unboundedWrite(call) {
 		return true
@@ -858,9 +740,6 @@ func (a *arms) anyClientWrite(call *ast.CallExpr) bool {
 		sseWriterMethod[sel.Sel.Name] && streamType(t, "SSEWriter")
 }
 
-// clientWriter: the response writer, its Flusher, a ResponseController,
-// a hijacked conn (anything carrying SetWriteDeadline), or a bufio
-// writer over one.
 func clientWriter(t types.Type) bool {
 	if t == nil {
 		return false
@@ -880,24 +759,18 @@ func clientWriter(t types.Type) bool {
 	return isFunc
 }
 
-// streamType: t (or *t) is core/stream's named type name.
 func streamType(t types.Type, name string) bool {
 	named := astx.NamedOf(t)
 	return named != nil && named.Obj() != nil && named.Obj().Name() == name &&
 		named.Obj().Pkg() != nil && strings.HasSuffix(named.Obj().Pkg().Path(), "core/stream")
 }
 
-// isStreamFunc: call targets core/stream's function name.
 func (a *arms) isStreamFunc(call *ast.CallExpr, name string) bool {
 	fn, ok := astx.CalleeFunc(a.pass, call.Fun)
 	return ok && fn.Name() == name && fn.Pkg() != nil && strings.HasSuffix(fn.Pkg().Path(), "core/stream") &&
 		fn.Type().(*types.Signature).Recv() == nil
 }
 
-// ---- per-family collection -------------------------------------------
-
-// collectLoops returns fam's outermost park loops, by the seat arm's
-// park test (bodyParks / forLoopParks), each body visited once.
 func collectLoops(pass *analysis.Pass, fam *family) []*parkLoop {
 	chanParams := chanParamsOf(pass, fam.decl)
 	var out []*parkLoop
@@ -905,12 +778,12 @@ func collectLoops(pass *analysis.Pass, fam *family) []*parkLoop {
 		ast.Inspect(body, func(n ast.Node) bool {
 			switch st := n.(type) {
 			case *ast.FuncLit:
-				return false // its own body in fam.bodies
+				return false
 			case *ast.RangeStmt:
 				if _, ok := underlyingChan(typeOf(pass, st.X)); ok {
 					if id, isIdent := st.X.(*ast.Ident); isIdent {
 						if obj := pass.TypesInfo.Uses[id]; obj != nil && chanParams[obj] {
-							return true // caller-driven pump
+							return true
 						}
 					}
 					out = append(out, &parkLoop{node: st, body: st.Body, fam: fam})
@@ -928,7 +801,6 @@ func collectLoops(pass *analysis.Pass, fam *family) []*parkLoop {
 	return out
 }
 
-// loopReads: the loop blocks on a conn-read call.
 func loopReads(body *ast.BlockStmt) bool {
 	reads := false
 	ast.Inspect(body, func(n ast.Node) bool {
@@ -948,9 +820,6 @@ func loopReads(body *ast.BlockStmt) bool {
 	return reads
 }
 
-// collectClosures maps a name bound to a function literal (x := func…,
-// var x = func…) to that literal, so a call through the name inside a
-// loop is followed into the literal.
 func collectClosures(pass *analysis.Pass, fam *family) map[types.Object]*ast.FuncLit {
 	out := map[types.Object]*ast.FuncLit{}
 	for _, body := range fam.bodies {
@@ -987,7 +856,6 @@ func collectClosures(pass *analysis.Pass, fam *family) map[types.Object]*ast.Fun
 	return out
 }
 
-// chanParamsOf: decl's channel-typed parameters.
 func chanParamsOf(pass *analysis.Pass, decl *ast.FuncDecl) map[types.Object]bool {
 	out := map[types.Object]bool{}
 	if decl.Type.Params == nil {

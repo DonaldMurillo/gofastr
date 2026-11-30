@@ -1,48 +1,9 @@
-// Package ratelimitkey catches a per-IP rate limit keyed on a client's
-// full address.
-//
-// The bug (be0acf07, the 2026-11-01 battery/auth bug bash): a
-// subscriber is routinely handed a whole IPv6 /64, 2^64 addresses, and
-// every per-IP limit keyed the full address, so one client sending each
-// request from a fresh source address never met a limit: register,
-// login, forgot-password, magic-link send, the 2FA challenge. The fix
-// introduced ratelimit.IPKey, which collapses IPv6 to its /64 (IPv4,
-// mapped included, stays itself), and (*Limiter).ClientKey, which
-// applies it; Middleware, MiddlewareByKey(nil), the auth battery's
-// per-IP limiters and framework.AgentRateLimitKey key on it. The fix
-// spelling is a key that passes through a collapsing helper:
+// Package ratelimitkey reports a per-IP rate-limit key, or a key function,
+// built from a client's full address: one IPv6 subscriber holds a whole
+// /64 and rotates past a per-address limit. Key on ratelimit.IPKey or
+// (*Limiter).ClientKey, which collapse IPv6 to its /64:
 //
 //	allowed, retry := rl.AllowContext(ctx, rl.ClientKey(r))
-//
-// Shape: a raw client address reaching a rate-limit key. A raw address
-// is r.RemoteAddr, the result of net.ParseIP / netip.ParseAddr, the
-// result of a function that returns one (a fact, so ratelimit.ClientIP
-// and (*Limiter).ClientIP count from any package), and anything
-// computed from a raw address — a host split off with SplitHostPort,
-// a prefix concatenated on, a String() of a parsed IP — unless it went
-// through a collapsing function: one that returns the result of
-// (netip.Addr).Prefix, (net.IP).Mask or net.CIDRMask (or a String() of
-// it), or of a function that does (a fact; credited by what the body
-// returns, never by name, so a function that collapses one value and
-// returns another earns nothing). The key positions are:
-//   - a string argument of a limiter call: a method named Allow,
-//     AllowN, AllowContext, Take, Hit, Wait, Reserve or Consume (any
-//     case) on a type whose name says Limit, Bucket or Throttle;
-//   - a func(*http.Request) string value that returns a raw address,
-//     assigned to a field named KeyFunc, passed to a function whose
-//     name says Key or Limit (MiddlewareByKey, RateLimitKey), or
-//     returned by a function whose name says Key. A call through a
-//     func-typed local counts as raw when any assignment to that local
-//     is a raw key function (keyFunc = rl.ClientIP).
-//
-// Silent postures, deliberately:
-//   - a key that does not come from the client address (a user id, an
-//     API key, an agent URL): the rule never guesses a key is an IP;
-//   - an address used for anything but a key (logs, audit rows, the
-//     proxy-trust check): ClientIP stays the full address on purpose;
-//   - a key function the caller supplies (a parameter never assigned a
-//     raw function here);
-//   - _test.go files.
 package ratelimitkey
 
 import (
@@ -64,13 +25,11 @@ var Analyzer = &analysis.Analyzer{
 	FactTypes: []analysis.Fact{(*rawAddr)(nil), (*collapses)(nil)},
 }
 
-// rawAddr marks a function whose result is a client's full address.
 type rawAddr struct{}
 
 func (*rawAddr) AFact()         {}
 func (*rawAddr) String() string { return "rawAddr" }
 
-// collapses marks a function that reduces an address to a prefix.
 type collapses struct{}
 
 func (*collapses) AFact()         {}
@@ -88,9 +47,8 @@ type state struct {
 	byObj    map[*types.Func]*ast.FuncDecl
 	raw      map[*types.Func]bool
 	collapse map[*types.Func]bool
-	// per-declaration context while checking
-	bound   map[types.Object]ast.Expr
-	assigns map[types.Object][]ast.Expr
+	bound    map[types.Object]ast.Expr
+	assigns  map[types.Object][]ast.Expr
 }
 
 func run(pass *analysis.Pass) (any, error) {
@@ -101,7 +59,6 @@ func run(pass *analysis.Pass) (any, error) {
 			s.byObj[fn] = d
 		}
 	}
-	// Collapsers: a fixed point over same-package callees.
 	for changed := true; changed; {
 		changed = false
 		for fn, d := range s.byObj {
@@ -115,7 +72,6 @@ func run(pass *analysis.Pass) (any, error) {
 			}
 		}
 	}
-	// Raw-address functions: a fixed point too.
 	for changed := true; changed; {
 		changed = false
 		for fn, d := range s.byObj {
@@ -144,7 +100,6 @@ func run(pass *analysis.Pass) (any, error) {
 	return nil, nil
 }
 
-// enter sets the binding context for body.
 func (s *state) enter(body *ast.BlockStmt) {
 	s.bound = pathflow.Bindings(s.pass, body)
 	s.assigns = map[types.Object][]ast.Expr{}
@@ -181,10 +136,6 @@ func (s *state) isRawFunc(fn *types.Func) bool {
 	return s.pass.ImportObjectFact(fn, new(rawAddr))
 }
 
-// returnsCollapsed reports whether a return of body (outside literals)
-// yields a collapsed address: the function is a collapsing key helper.
-// The result decides, not a call anywhere in the body, so a handler
-// that collapses one value and returns another earns nothing.
 func (s *state) returnsCollapsed(body *ast.BlockStmt) bool {
 	found := false
 	ast.Inspect(body, func(n ast.Node) bool {
@@ -202,9 +153,6 @@ func (s *state) returnsCollapsed(body *ast.BlockStmt) bool {
 	return found
 }
 
-// isCollapsed reports whether e is an address reduced to a prefix:
-// (netip.Addr).Prefix, (net.IP).Mask, net.CIDRMask, a collapsing
-// function's result, or a method result (String) or binding of one.
 func (s *state) isCollapsed(e ast.Expr, depth int) bool {
 	if depth > 8 {
 		return false
@@ -237,8 +185,6 @@ func (s *state) isCollapsed(e ast.Expr, depth int) bool {
 	return false
 }
 
-// returnsRaw reports whether a return of body (outside literals)
-// yields a raw address first.
 func (s *state) returnsRaw(body *ast.BlockStmt, depth int) bool {
 	found := false
 	ast.Inspect(body, func(n ast.Node) bool {
@@ -256,7 +202,6 @@ func (s *state) returnsRaw(body *ast.BlockStmt, depth int) bool {
 	return found
 }
 
-// isRaw reports whether e is (derived from) a client's full address.
 func (s *state) isRaw(e ast.Expr, depth int) bool {
 	if depth > 8 {
 		return false
@@ -277,8 +222,6 @@ func (s *state) isRaw(e ast.Expr, depth int) bool {
 		}
 		fn, ok := astx.CalleeFunc(s.pass, ast.Unparen(x.Fun))
 		if !ok {
-			// A call through a func-typed local: raw when any
-			// assignment to it is a raw key function.
 			if id, ok := ast.Unparen(x.Fun).(*ast.Ident); ok {
 				for _, a := range s.assigns[s.pass.TypesInfo.ObjectOf(id)] {
 					if s.rawFuncValue(a, depth+1) {
@@ -297,7 +240,7 @@ func (s *state) isRaw(e ast.Expr, depth int) bool {
 		}
 		rt := s.pass.TypesInfo.TypeOf(x)
 		if tup, ok := rt.(*types.Tuple); ok && tup.Len() > 0 {
-			rt = tup.At(0).Type() // host, _, err := net.SplitHostPort(addr)
+			rt = tup.At(0).Type()
 		}
 		if !addrType(rt) {
 			return false
@@ -324,9 +267,6 @@ func identOf(e ast.Expr) *ast.Ident {
 	return id
 }
 
-// rawFuncValue reports whether e is a key function returning a raw
-// address: a literal that returns one, or a function (or method value)
-// with the raw fact.
 func (s *state) rawFuncValue(e ast.Expr, depth int) bool {
 	e = ast.Unparen(e)
 	switch x := e.(type) {
@@ -346,12 +286,11 @@ func (s *state) rawFuncValue(e ast.Expr, depth int) bool {
 	return false
 }
 
-// checkSinks reports raw addresses reaching key positions in d.
 func (s *state) checkSinks(d *ast.FuncDecl) {
 	if fn, ok := s.pass.TypesInfo.Defs[d.Name].(*types.Func); ok && keyFuncName.MatchString(d.Name.Name) && returnsKeyFunc(fn) {
 		ast.Inspect(d.Body, func(n ast.Node) bool {
 			if _, ok := n.(*ast.FuncLit); ok {
-				return false // a literal's own returns are not this function's
+				return false
 			}
 			if ret, ok := n.(*ast.ReturnStmt); ok && len(ret.Results) == 1 && s.rawFuncValue(ret.Results[0], 0) {
 				s.reportFunc(ret.Results[0], "is returned as a rate-limit key function")
@@ -426,19 +365,15 @@ func isPkgFunc(fn *types.Func, pkg, name string) bool {
 	return ok && sig.Recv() == nil && fn.Pkg() != nil && fn.Pkg().Path() == pkg && fn.Name() == name
 }
 
-// addrType reports whether t can carry an address: a string, net.IP or
-// netip.Addr.
 func addrType(t types.Type) bool {
 	return astx.IsString(t) || astx.IsNamed(t, "net", "IP") || astx.IsNamed(t, "net/netip", "Addr")
 }
 
-// addrResult reports whether fn's first result can carry an address.
 func addrResult(fn *types.Func) bool {
 	sig, ok := fn.Type().(*types.Signature)
 	return ok && sig.Results().Len() > 0 && addrType(sig.Results().At(0).Type())
 }
 
-// isKeyFuncType reports whether t is func(*http.Request) string.
 func isKeyFuncType(t types.Type) bool {
 	if t == nil {
 		return false
@@ -449,7 +384,6 @@ func isKeyFuncType(t types.Type) bool {
 		astx.IsString(sig.Results().At(0).Type())
 }
 
-// returnsKeyFunc reports whether fn returns a func(*http.Request) string.
 func returnsKeyFunc(fn *types.Func) bool {
 	sig, ok := fn.Type().(*types.Signature)
 	return ok && sig.Results().Len() == 1 && isKeyFuncType(sig.Results().At(0).Type())

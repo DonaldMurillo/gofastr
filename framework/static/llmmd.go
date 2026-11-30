@@ -59,7 +59,7 @@ func (b *Builder) writeLLMMD(locale exportLocale, res *Result, docs map[string]b
 			}
 			file := pathToLLMFile(locale.path(p))
 			dst := filepath.Join(b.OutDir, file)
-			if err := writeUnder(b.OutDir, dst, []byte(md)); err != nil {
+			if err := b.writeGenerated(dst, []byte(md)); err != nil {
 				return err
 			}
 			res.Assets = append(res.Assets, "/"+filepath.ToSlash(file))
@@ -70,7 +70,7 @@ func (b *Builder) writeLLMMD(locale exportLocale, res *Result, docs map[string]b
 	}
 	indexMD := coreapp.AppLLMMDCtx(coreapp.WithExportedDocs(ctx, exported), b.Host.App)
 	index := locale.path("/llm-pages.md")
-	if err := writeUnder(b.OutDir, filepath.Join(b.OutDir, filepath.FromSlash(strings.TrimPrefix(index, "/"))), []byte(indexMD)); err != nil {
+	if err := b.writeGenerated(filepath.Join(b.OutDir, filepath.FromSlash(strings.TrimPrefix(index, "/"))), []byte(indexMD)); err != nil {
 		return err
 	}
 	res.Assets = append(res.Assets, index)

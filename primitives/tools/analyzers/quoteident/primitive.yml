@@ -1,0 +1,23 @@
+primitive: tools.analyzers.quoteident
+summary: The quoteident analyzer, which reports core/query.QuoteIdent outside core/query so a declared SQL name is quoted the way AutoMigrate created it.
+code:
+  - internal/analyzers/quoteident/
+invariants:
+  - id: every-use-outside-core-query
+    rule: A call of core/query.QuoteIdent, or the function used as a value, in a non-test file of any package but core/query is reported.
+    enforced_by:
+      - test: internal/analyzers/quoteident.TestQuoteIdent
+  - id: quiet-in-core-query-and-tests
+    rule: A QuoteIdent use inside core/query, where it builds QuoteFolded, or in a _test.go file is not reported.
+    enforced_by:
+      - test: internal/analyzers/quoteident.TestQuoteIdent
+decisions:
+  - id: one-quoting-spelling
+    date: 2026-10-26
+    status: accepted
+    decision: Declared SQL identifiers are quoted with query.QuoteFolded, which folds ASCII case and quotes each dotted part, because AutoMigrate writes its DDL unquoted and Postgres folds it.
+    rejected:
+      - option: query.QuoteIdent for declared names
+        why: It keeps case, so a declared "Widgets" names no table on Postgres, and it quotes "app.users" as one identifier with a dot inside it; the 2026-10-26 bug bash fixed about twenty such sites.
+    revisit_if: A name read back from the database catalog is common enough that a catalog-name type would beat the allow marker.
+    upholds: [every-use-outside-core-query]

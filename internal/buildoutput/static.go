@@ -6,8 +6,8 @@ import (
 	"path"
 )
 
-// StaticExport identifies an exported site by its framework assets. A module
-// directory remains source even when it also contains copied runtime assets.
+// StaticExport reports whether dir is an exported site: framework assets and
+// no go.mod.
 func StaticExport(tree fs.FS, dir string) bool {
 	if _, err := fs.Stat(tree, path.Join(dir, "go.mod")); err == nil {
 		return false

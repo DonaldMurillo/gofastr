@@ -188,6 +188,9 @@ func validateRedirectTarget(to string) {
 	if hasControlByte(to) {
 		panic("app: redirect target must not contain a control byte (open-redirect guard): " + strconv.Quote(to))
 	}
+	if !handler.IsSafeRelativePath(to) {
+		panic("app: redirect target must be a safe relative same-app path when decoded (open-redirect guard): " + strconv.Quote(to))
+	}
 }
 
 func patternRedirectExists(redirs []patternRedirect, segs []string) bool {

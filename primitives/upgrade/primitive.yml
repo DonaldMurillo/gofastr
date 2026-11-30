@@ -1,0 +1,9 @@
+primitive: upgrade
+summary: The machinery behind gofastr upgrade - the migration registry of release notes and the scanner that finds the code each note affects; cli.upgrade drives it, and each child owns one job.
+code:
+  - internal/upgrade/
+docs:
+  - framework/docs/content/upgrading.md
+on_change:
+  - The registry's format has no contributor document; its rules are the invariants of upgrade.registry, and a new matcher kind adds its rules to the child that implements it.
+  - Serving code must not link this package or golang.org/x/tools; that rule and why are retired/serving-code-skips-the-registry and retired/generated-table.

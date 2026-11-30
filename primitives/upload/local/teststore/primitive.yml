@@ -1,0 +1,6 @@
+primitive: upload.local.teststore
+summary: The temporary upload.LocalStorage test fixtures open, closed at the test's cleanup, in internal/teststorage.
+code:
+  - internal/teststorage/
+on_change:
+  - Call New after t.TempDir has made dir, so its Close cleanup, registered later, runs before the directory is removed.

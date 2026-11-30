@@ -1,99 +1,10 @@
-// Package intwrap catches the two integer-wrap postures that slip past
-// range checks: unsigned→signed conversion without a bound, and unary
-// negation of MinInt inside an abs.
-//
-// Shape A — `int64(x)` where x is a wide unsigned: the conversion wraps
-// out-of-range values negative, so a validator that checks only
-// `n <= Max` accepts uint64(MaxUint64) read as -1. Probe
-// TestIntUintWrapBypassesMaxBound found it in core/schema validate.go
-// toInt64's uint case (fixed in b79942f7): the uint64 arm had the
-// overflow check, the uint arm — the same width on 64-bit — had none.
-//
-// Shape B — `-x` in a function whose name or doc says abs: |MinInt64|
-// is MaxInt64+1, which does not fit, so -v wraps back to MinInt64 and
-// abs returns a negative. Probe TestAbsNeverReturnsNegative found it in
-// kiln/expr env.go builtinAbs (fixed in f06f4412), where the saturated
-// fix also errs away from every threshold guard consuming abs().
-//
-// Shape C — `int(*f.Max)`, `int(math.Ceil(*f.Min))`, or a local
-// assigned from either: a float bound read through a *float64 (the
-// optional-bound spelling schema fields use) converted to a signed int.
-// A finite value past the int range converts to an implementation-
-// defined int, MinInt64 on amd64, so `Max: 1e30` publishes a negative
-// OpenAPI maxLength (core/openapi schema.go, ledger C3 of the
-// 2026-10-27 bug bash) and an entity form whose max sits below its min
-// (framework/entityui record_form.go intBound, ledger U54). The fix
-// spelling is lengthAttr in the same file: round, refuse past
-// math.MaxInt32, then convert. Shape C is not narrowed to any-boxed
-// sources: a bound is declared data (an app spec, a YAML entity), and
-// no caller bounds it. Plain float64 operands stay out of scope (chart
-// and layout math converts bounded values everywhere), as do targets
-// narrower or unsigned (int8, uint8, …).
-//
-// Shapes D, E and F (2026-11 bug bash, documented in overflow.go) are
-// signed arithmetic that wraps before a guard sees it: a caller's
-// seconds multiplied into a time.Duration (8b19113f2, ce72591bd), a
-// limit+1 sentinel at MaxInt64 handed to io.LimitReader (c0d6e99e0),
-// and (page-1)*limit offset math (b973561c4). Their silences are
-// listed there; the dominance rules below are shapes A–C's.
-//
-// A bound counts only when it proves the subject inside the safe range
-// on the REACHING path (review 6): a diverging guard — an earlier if
-// whose condition, when false, leaves the subject in range (`u >
-// math.MaxInt64`, `v == math.MinInt64`) and whose then-branch never
-// completes normally (return, panic, continue, os.Exit) — or the
-// condition of an enclosing if whose then-branch holds the node, where
-// the condition HELD and must establish the range (`u <=
-// math.MaxInt64`). A check in a sibling case arm of the same type
-// switch guards nothing — that is exactly how the uint arm shipped
-// without the check its uint64 sibling had — and neither does a check
-// inside a flag-gated nested body of an earlier statement, a branch
-// that merely flags the out-of-range values, or `if u <=
-// math.MaxInt64 { return }`, which leaves exactly the wrapping values
-// on the continuing path.
-//
-// The 2026-11-03 round tightened what a bound IS, three ways:
-//
-//   - width-aware: a bound must fit the TARGET. math.MaxInt64 and
-//     bound-sized 64-bit literals no longer guard an int32 conversion —
-//     every value between MaxInt32 and MaxInt64 still wraps — while
-//     MaxInt32 (and smaller literals) guard every target;
-//   - rebind-aware: a guard goes stale when the subject is reassigned
-//     after it — `u = box.(uint64)` between `if u > math.MaxInt64` and
-//     `int64(u)` replaces the value the guard spoke for. A rebind
-//     BEFORE the guard keeps it credited;
-//   - shape E accepts either operand order: 1+limit is limit+1.
-//
-// Shapes D–F and the whole-package scan also reach package-level
-// function literals (`var read = func(...) {...}`), which no FuncDecl
-// carries.
-//
-// Silent postures, deliberately:
-//   - uint8/uint16 sources: they fit every signed target this rule
-//     names, and uint32 → int64/int fits too (width compared, not
-//     family);
-//   - constants: the compiler rejects out-of-range constant conversions;
-//   - any dominating comparison against a bound that FITS THE TARGET —
-//     math.MaxInt32 always, math.MaxInt/MaxInt64 and 64-bit-sized
-//     literals only for 64-bit targets — for shape A,
-//     math.MinInt/MinInt64 (shape B), or a bound-sized integer literal
-//     within the target's width, including one on a value-keeping
-//     widening of the subject (`uint64(u) > math.MaxInt64`, the
-//     spelling a 32-bit build compiles); a sign-changing conversion is
-//     no such widening;
-//   - negation in functions that are not abs-shaped, and float
-//     negation (no wrap);
-//   - _test.go files.
-//
-// Narrowed 2026-09-02 after the whole-repo run: both shapes fire only
-// when the operand is unboxed from an any/empty-interface — a case
-// variable of a type switch over one, or the value variable of a
-// comma-ok assertion from one (`if u, ok := box.(uint64); ok`) — the
-// genuinely unbounded sources. Every other hit in the repo was
-// semantically bounded by its caller (Unix seconds, read-capped frame
-// lengths, float exponents ≤ 324, counter values, ULID timestamps ≤
-// 2^48, generated hex ids), and the only unbounded one — core/i18n's
-// JSON number coercion — was any-boxed, exactly the toInt64 shape.
+// Package intwrap reports signed-integer wraps that slip past range checks:
+// an unsigned value unboxed from an any converted to a signed int (A), its
+// negation inside an abs (B), a *float64 bound converted to an int (C), a
+// caller's value multiplied into a time.Duration (D), limit+1 handed to
+// io.LimitReader, io.CopyN or http.MaxBytesReader (E), and page offset
+// arithmetic (F), each with no bound compared first. Compare against the
+// target's maximum (or math.MinInt64) before the conversion or arithmetic.
 package intwrap
 
 import (
@@ -145,9 +56,6 @@ func run(pass *analysis.Pass) (any, error) {
 	return nil, nil
 }
 
-// funcInfo is one function to check: a declaration, or a package-level
-// function literal (var f = func(...) {...}), which no FuncDecl
-// carries. obj is nil for a literal, and name is its variable's name.
 type funcInfo struct {
 	name string
 	ft   *ast.FuncType
@@ -189,8 +97,6 @@ func funcInfos(pass *analysis.Pass, f *ast.File) []*funcInfo {
 	return out
 }
 
-// checkUnsignedConv reports int/int32/int64(x) where x is an unsigned
-// variable at least as wide as the target.
 func checkUnsignedConv(pass *analysis.Pass, call *ast.CallExpr, parents map[ast.Node]ast.Node, body *ast.BlockStmt, anyVars map[types.Object]bool) {
 	id, ok := call.Fun.(*ast.Ident)
 	if !ok || len(call.Args) != 1 {
@@ -198,7 +104,7 @@ func checkUnsignedConv(pass *analysis.Pass, call *ast.CallExpr, parents map[ast.
 	}
 	tv, ok := pass.TypesInfo.Types[id]
 	if !ok || !tv.IsType() {
-		return // a function call, not a conversion
+		return
 	}
 	target, ok := tv.Type.(*types.Basic)
 	if !ok {
@@ -207,7 +113,7 @@ func checkUnsignedConv(pass *analysis.Pass, call *ast.CallExpr, parents map[ast.
 	var tgtWidth int64
 	switch target.Kind() {
 	case types.Int:
-		tgtWidth = 64 // this repo targets 64-bit platforms
+		tgtWidth = 64
 	case types.Int32:
 		tgtWidth = 32
 	case types.Int64:
@@ -223,11 +129,8 @@ func checkUnsignedConv(pass *analysis.Pass, call *ast.CallExpr, parents map[ast.
 	if obj == nil {
 		return
 	}
-	if _, isConst := obj.(*types.Const); isConst {
-		return // the compiler rejects out-of-range constant conversions
-	}
 	if !anyVars[obj] {
-		return // bounded source: narrowed 2026-09-02, see unboundedSources
+		return
 	}
 	src, ok := pass.TypesInfo.TypeOf(arg).Underlying().(*types.Basic)
 	if !ok || src.Info()&types.IsUnsigned == 0 {
@@ -235,7 +138,7 @@ func checkUnsignedConv(pass *analysis.Pass, call *ast.CallExpr, parents map[ast.
 	}
 	width := srcWidth(src)
 	if width < 32 || tgtWidth > width {
-		return // uint8/uint16 fit; so does uint32 → int64
+		return
 	}
 	if dominatingBound(pass, call, parents, body, subjectOf(pass, arg), boundMax, targetMax(target)) {
 		return
@@ -245,9 +148,6 @@ func checkUnsignedConv(pass *analysis.Pass, call *ast.CallExpr, parents map[ast.
 		src.Name(), target.Name(), maxSuffix(tgtWidth))
 }
 
-// checkFloatBoundConv reports shape C: int/int32/int64(b) where b is a
-// float bound read through a *float64 (`*f.Max`, a rounding of one, or
-// a local assigned from either) with no dominating upper-bound check.
 func checkFloatBoundConv(pass *analysis.Pass, call *ast.CallExpr, parents map[ast.Node]ast.Node, body *ast.BlockStmt, boundLocals map[types.Object]bool) {
 	id, ok := call.Fun.(*ast.Ident)
 	if !ok || len(call.Args) != 1 {
@@ -272,7 +172,6 @@ func checkFloatBoundConv(pass *analysis.Pass, call *ast.CallExpr, parents map[as
 	case isFloatBoundDeref(pass, arg):
 		subj = subjectOf(pass, arg)
 	case isRounding(pass, arg) && isFloatBoundDeref(pass, ast.Unparen(arg.(*ast.CallExpr).Args[0])):
-		// int(math.Ceil(*f.Min)): the guard names the deref.
 		subj = subjectOf(pass, ast.Unparen(arg.(*ast.CallExpr).Args[0]))
 	default:
 		aid, ok := arg.(*ast.Ident)
@@ -292,8 +191,6 @@ func checkFloatBoundConv(pass *analysis.Pass, call *ast.CallExpr, parents map[as
 		subj.str, target.Name())
 }
 
-// isFloatBoundDeref: e is `*x` where x is a *float64, the optional
-// bound spelling schema fields use (Min/Max *float64).
 func isFloatBoundDeref(pass *analysis.Pass, e ast.Expr) bool {
 	star, ok := e.(*ast.StarExpr)
 	if !ok {
@@ -304,7 +201,6 @@ func isFloatBoundDeref(pass *analysis.Pass, e ast.Expr) bool {
 	return ok && (b.Kind() == types.Float64 || b.Kind() == types.Float32)
 }
 
-// isRounding: e is math.Ceil/Floor/Round/Trunc/RoundToEven(x).
 func isRounding(pass *analysis.Pass, e ast.Expr) bool {
 	call, ok := e.(*ast.CallExpr)
 	if !ok || len(call.Args) != 1 {
@@ -329,8 +225,6 @@ func isRounding(pass *analysis.Pass, e ast.Expr) bool {
 	return false
 }
 
-// floatBoundLocals collects locals assigned from a float bound deref or
-// a rounding of one (`n := math.Floor(*b)`).
 func floatBoundLocals(pass *analysis.Pass, body *ast.BlockStmt) map[types.Object]bool {
 	out := map[types.Object]bool{}
 	ast.Inspect(body, func(n ast.Node) bool {
@@ -354,10 +248,9 @@ func floatBoundLocals(pass *analysis.Pass, body *ast.BlockStmt) map[types.Object
 	return out
 }
 
-// checkAbsNeg reports -x on a signed integer in an abs-shaped function.
 func checkAbsNeg(pass *analysis.Pass, un *ast.UnaryExpr, parents map[ast.Node]ast.Node, body *ast.BlockStmt, anyVars map[types.Object]bool) {
 	if tv, ok := pass.TypesInfo.Types[un.X]; ok && tv.Value != nil {
-		return // constant negation folds at compile time: no wrap possible
+		return
 	}
 	t := pass.TypesInfo.TypeOf(un.X)
 	if t == nil {
@@ -365,11 +258,11 @@ func checkAbsNeg(pass *analysis.Pass, un *ast.UnaryExpr, parents map[ast.Node]as
 	}
 	b, ok := t.Underlying().(*types.Basic)
 	if !ok || b.Info()&types.IsInteger == 0 || b.Info()&types.IsUnsigned != 0 {
-		return // float negation and unsigned math cannot wrap here
+		return
 	}
 	subj := subjectOf(pass, un.X)
 	if subj.str == "" || subj.obj == nil || !anyVars[subj.obj] {
-		return // narrowed 2026-09-02 to unbounded sources; see unboundedSources
+		return
 	}
 	if dominatingBound(pass, un, parents, body, subj, boundMin, math.MaxInt64) {
 		return
@@ -379,9 +272,6 @@ func checkAbsNeg(pass *analysis.Pass, un *ast.UnaryExpr, parents map[ast.Node]as
 		subj.str)
 }
 
-// subject identifies the value a guard must name: the object for a
-// plain identifier, the printed form for a selector (`d.v`), either of
-// which is how a bound check spells its operand.
 type subject struct {
 	obj types.Object
 	str string
@@ -409,12 +299,6 @@ func matchesSubject(pass *analysis.Pass, e ast.Expr, s subject) bool {
 	return false
 }
 
-// unwrapWidening strips integer conversions that keep every value of
-// their operand: same signedness, at least as wide. A bound on
-// uint64(n) is a bound on n, and it is how a check is spelled when n's
-// own type cannot hold the bound on a 32-bit build
-// (`uint64(n) > math.MaxInt64` for a uint). A sign-changing conversion
-// stays, so `int64(n) > math.MaxInt64` proves nothing about a uint.
 func unwrapWidening(pass *analysis.Pass, e ast.Expr) ast.Expr {
 	e = ast.Unparen(e)
 	for {
@@ -434,7 +318,6 @@ func unwrapWidening(pass *analysis.Pass, e ast.Expr) ast.Expr {
 		if to.Info()&types.IsUnsigned != from.Info()&types.IsUnsigned {
 			return e
 		}
-		// uint and int count as 64 bits wide: the widest they can be.
 		if pass.TypesSizes.Sizeof(to) < intWidth(pass, from) {
 			return e
 		}
@@ -450,42 +333,13 @@ func intWidth(pass *analysis.Pass, b *types.Basic) int64 {
 	return pass.TypesSizes.Sizeof(b)
 }
 
-// boundMax/boundMin select which family of guards dominates;
-// boundFloatMax is shape C's upper bound on a float subject.
 const (
 	boundMax      = "max"
 	boundMin      = "min"
 	boundFloatMax = "floatmax"
 )
 
-// dominatingBound reports whether node is dominated by a comparison of
-// the subject against a bound no larger than tgtMax (review 6 made the
-// guard branch-aware; the 2026-11-03 round made it width-aware and
-// rebind-aware):
-//
-//   - a diverging guard: an earlier if whose condition, when FALSE,
-//     leaves the subject inside the family's safe range — `if u >
-//     math.MaxInt64 { return }`, `if v == math.MinInt64 { return }` —
-//     and whose then-branch never completes normally (return, panic,
-//     continue, os.Exit): only in-range values continue past it;
-//   - an enclosing condition: an if whose then-branch holds the node
-//     and whose condition, held TRUE there, establishes the safe
-//     range — `if u <= math.MaxInt64 { return int64(u), true }`.
-//
-// A bound wider than the target proves nothing (MaxInt64 does not
-// bound an int32 conversion), and neither does a guard the subject has
-// been reassigned after: u = box.(uint64) between the guard and the
-// conversion replaces the value the guard spoke for. Polarity is the
-// whole point: `if u <= math.MaxInt64 { return }` leaves exactly the
-// out-of-range values on the continuing path, a branch that merely
-// flags (or returns on the in-range values) leaves the wrapping values
-// behind, and a comparison inside a nested conditional body of an
-// earlier statement (a flag-gated check) or a sibling case arm guards
-// nothing — that is exactly how the uint arm shipped without the
-// check its uint64 sibling had.
 func dominatingBound(pass *analysis.Pass, node ast.Node, parents map[ast.Node]ast.Node, body *ast.BlockStmt, subj subject, family string, tgtMax int64) bool {
-	// A guard is stale when the subject is reassigned after it and
-	// before the node.
 	lastAssign := token.NoPos
 	for _, stmts := range dominance.Prefix(node, parents, body) {
 		for _, st := range stmts {
@@ -510,7 +364,7 @@ func dominatingBound(pass *analysis.Pass, node ast.Node, parents map[ast.Node]as
 	}
 	for _, cond := range dominance.EnclosingIfConds(node, parents, body) {
 		if cond.Pos() < lastAssign {
-			continue // the rebind inside the branch replaced the value
+			continue
 		}
 		if condBounds(pass, cond, subj, family, tgtMax, true) {
 			return true
@@ -519,8 +373,6 @@ func dominatingBound(pass *analysis.Pass, node ast.Node, parents map[ast.Node]as
 	return false
 }
 
-// subjectRebindPos returns the position of a top-level assignment to
-// the subject in st, NoPos when st assigns nothing of it.
 func subjectRebindPos(pass *analysis.Pass, st ast.Stmt, subj subject) token.Pos {
 	as, ok := st.(*ast.AssignStmt)
 	if !ok {
@@ -538,16 +390,6 @@ func subjectRebindPos(pass *analysis.Pass, st ast.Stmt, subj subject) token.Pos 
 	return token.NoPos
 }
 
-// condBounds walks a condition's operator tree and reports whether it
-// proves the subject inside the safe range: when holds, the condition
-// itself held on the reaching path; when !holds, it failed and the
-// other side of the branch is what runs. For && held, any one operand
-// suffices (A && B held means both held); failed, ¬(A && B) is ¬A ∨
-// ¬B — which operand failed is unknown, so EVERY operand's failure
-// must prove it (`if u > math.MaxInt64 && strict { return }` with
-// strict false still converts the out-of-range u). For || held, which
-// operand is unknown, so every operand must prove it; failed, ¬(A ∨ B)
-// is ¬A ∧ ¬B — both failed, so any one operand's failure proves it.
 func condBounds(pass *analysis.Pass, cond ast.Expr, subj subject, family string, tgtMax int64, holds bool) bool {
 	switch x := cond.(type) {
 	case *ast.ParenExpr:
@@ -574,11 +416,6 @@ func condBounds(pass *analysis.Pass, cond ast.Expr, subj subject, family string,
 	return false
 }
 
-// comparisonBounds reports whether `subj op bound` proves the subject
-// inside the family's safe range on the given truth value. The bound
-// operand is a math constant of the family or a bound-sized literal no
-// larger than tgtMax — a bound wider than the target still lets every
-// value between the target's max and the bound wrap.
 func comparisonBounds(pass *analysis.Pass, bin *ast.BinaryExpr, subj subject, family string, tgtMax int64, holds bool) bool {
 	if !isComparison(bin.Op) {
 		return false
@@ -610,7 +447,6 @@ func comparisonBounds(pass *analysis.Pass, bin *ast.BinaryExpr, subj subject, fa
 	return whenFalse
 }
 
-// floatComparisonBounds compares against MaxInt+1 without rounding MaxInt.
 func floatComparisonBounds(pass *analysis.Pass, op token.Token, bound ast.Expr, tgtMax int64, holds bool) bool {
 	v := pass.TypesInfo.Types[bound].Value
 	if v == nil || (v.Kind() != constant.Int && v.Kind() != constant.Float) {
@@ -638,16 +474,6 @@ func floatComparisonBounds(pass *analysis.Pass, op token.Token, bound ast.Expr, 
 	return false
 }
 
-// boundSide reports for `subj op bound` (subject on the left, op
-// normalized) which truth value of the comparison proves the subject
-// inside the safe range. For boundMax (conversion safety: subj ≤ Max,
-// and every recognized bound is ≤ MaxInt64): holding, the subject is
-// below or at the bound (<, <=, ==); failing, the subject is at most
-// the bound (> , >= fail to ≤/<, != fails to ==). For boundMin
-// (negation safety: subj > Min, a signed subject is always ≥ Min):
-// holding, strictly above the bound (>); failing, above it (<=), or —
-// only when the bound IS the exact minimum — not equal to it (==),
-// since a signed value that is not MinInt64 is above it.
 func boundSide(pass *analysis.Pass, op token.Token, bound ast.Expr, family string) (whenTrue, whenFalse bool) {
 	if family == boundMax {
 		switch op {
@@ -664,18 +490,11 @@ func boundSide(pass *analysis.Pass, op token.Token, bound ast.Expr, family strin
 	case token.LEQ:
 		return false, true
 	case token.EQL:
-		// ¬(v == MinInt64) proves v > MinInt64 only for the exact
-		// minimum: a signed v is always ≥ it. A larger literal bound
-		// (isBoundLiteral accepts any ≤ MinInt32) still admits MinInt64
-		// on the continuing path.
 		return false, isExactMinBound(pass, bound)
 	}
 	return false, false
 }
 
-// isExactMinBound reports whether e is exactly the 64-bit minimum:
-// the math.MinInt/MinInt64 constants (on the 64-bit platforms this
-// repo targets), or that value spelled as a literal.
 func isExactMinBound(pass *analysis.Pass, e ast.Expr) bool {
 	if isMathBound(pass, e, boundMin, math.MaxInt64) {
 		return true
@@ -704,9 +523,9 @@ func isMathBound(pass *analysis.Pass, e ast.Expr, family string, tgtMax int64) b
 	if family == boundMax {
 		switch sel.Sel.Name {
 		case "MaxInt32":
-			return true // ≤ every target this rule names
+			return true
 		case "MaxInt", "MaxInt64":
-			return tgtMax >= math.MaxInt64 // a 64-bit bound does not bound a 32-bit target
+			return tgtMax >= math.MaxInt64
 		}
 		return false
 	}
@@ -717,16 +536,11 @@ func isMathBound(pass *analysis.Pass, e ast.Expr, family string, tgtMax int64) b
 	return false
 }
 
-// isBoundLiteral accepts a nonnegative integer up to the target max,
-// or a lower bound at or below MinInt32.
 func isBoundLiteral(pass *analysis.Pass, e ast.Expr, family string, tgtMax int64) bool {
 	tv, ok := pass.TypesInfo.Types[e]
 	if !ok || tv.Value == nil {
 		return false
 	}
-	// A float-typed constant (`*f.Max > 0`) is not an Int kind, and
-	// Int64Val panics on one: convert first, and skip what has no
-	// exact integer value.
 	iv := constant.ToInt(tv.Value)
 	if iv.Kind() != constant.Int {
 		return false
@@ -741,8 +555,6 @@ func isBoundLiteral(pass *analysis.Pass, e ast.Expr, family string, tgtMax int64
 	return i <= -(1 << 31)
 }
 
-// targetMax is the largest value a bound may name for a conversion
-// into target (int is 64-bit on every platform this repo ships).
 func targetMax(target *types.Basic) int64 {
 	if target.Kind() == types.Int32 {
 		return math.MaxInt32
@@ -750,8 +562,6 @@ func targetMax(target *types.Basic) int64 {
 	return math.MaxInt64
 }
 
-// isAbsFunc reports whether the function's name or doc says abs. For a
-// package-level literal the name is the variable's.
 func isAbsFunc(fn *funcInfo) bool {
 	name := strings.ToLower(fn.name)
 	if strings.Contains(name, "abs") {
@@ -769,7 +579,7 @@ func srcWidth(b *types.Basic) int64 {
 	case types.Uint32:
 		return 32
 	case types.Uint, types.Uint64:
-		return 64 // uint is 64-bit on every platform this repo ships
+		return 64
 	default:
 		return 0
 	}
@@ -790,16 +600,6 @@ func isComparison(op token.Token) bool {
 	return false
 }
 
-// unboundedSources collects the objects of the genuinely unbounded
-// operands: case variables of a type switch over an any/empty-interface
-// tag (anySwitchVars), and the value variables of comma-ok assertions
-// from one (anyAssertVars) — the same JSON-box value obtained with
-// `if u, ok := box.(uint64); ok` instead of a switch arm. A conversion
-// or negation of a plain int parameter is usually semantically bounded
-// by its caller (Unix seconds, frame lengths under a read cap, float
-// exponents ≤ 324), and the 2026-09-02 whole-repo run measured exactly
-// that: every non-any-boxed hit was bounded, the only unbounded one
-// (core/i18n's JSON number coercion) was any-boxed.
 func unboundedSources(pass *analysis.Pass, body *ast.BlockStmt) map[types.Object]bool {
 	out := anySwitchVars(pass, body)
 	for obj := range anyAssertVars(pass, body) {
@@ -808,8 +608,6 @@ func unboundedSources(pass *analysis.Pass, body *ast.BlockStmt) map[types.Object
 	return out
 }
 
-// anyAssertVars collects the value variables of comma-ok type
-// assertions whose operand has an empty-interface type.
 func anyAssertVars(pass *analysis.Pass, body *ast.BlockStmt) map[types.Object]bool {
 	out := map[types.Object]bool{}
 	ast.Inspect(body, func(n ast.Node) bool {
@@ -819,7 +617,7 @@ func anyAssertVars(pass *analysis.Pass, body *ast.BlockStmt) map[types.Object]bo
 		}
 		ta, ok := st.Rhs[0].(*ast.TypeAssertExpr)
 		if !ok || ta.Type == nil {
-			return true // `x.(type)` or a single-value assert
+			return true
 		}
 		if t := pass.TypesInfo.TypeOf(ta.X); t == nil {
 			return true
@@ -836,14 +634,6 @@ func anyAssertVars(pass *analysis.Pass, body *ast.BlockStmt) map[types.Object]bo
 	return out
 }
 
-// anySwitchVars collects the objects of case variables whose type
-// switch ranges over an any/empty-interface tag — the unbounded
-// sources this rule cares about. A conversion or negation of a plain
-// int parameter is usually semantically bounded by its caller (Unix
-// seconds, frame lengths under a read cap, float exponents ≤ 324), and
-// the 2026-09-02 whole-repo run measured exactly that: every
-// non-any-boxed hit was bounded, the only unbounded one (core/i18n's
-// JSON number coercion) was any-boxed. Narrowed here deliberately.
 func anySwitchVars(pass *analysis.Pass, body *ast.BlockStmt) map[types.Object]bool {
 	out := map[types.Object]bool{}
 	ast.Inspect(body, func(n ast.Node) bool {
@@ -857,7 +647,7 @@ func anySwitchVars(pass *analysis.Pass, body *ast.BlockStmt) map[types.Object]bo
 		}
 		ta, ok := assign.Rhs[0].(*ast.TypeAssertExpr)
 		if !ok || ta.Type != nil {
-			return true // `switch v.(type)`, not `switch v.(T)`
+			return true
 		}
 		if t := pass.TypesInfo.TypeOf(ta.X); t == nil {
 			return true
@@ -871,12 +661,12 @@ func anySwitchVars(pass *analysis.Pass, body *ast.BlockStmt) map[types.Object]bo
 			}
 		}
 		if switchName == "" {
-			return true // `switch v.(type)` with no case variable
+			return true
 		}
 		for _, cc := range ts.Body.List {
 			clause, ok := cc.(*ast.CaseClause)
 			if !ok || len(clause.List) != 1 {
-				continue // multi-type arms keep the interface type
+				continue
 			}
 			caseType := pass.TypesInfo.TypeOf(clause.List[0])
 			if caseType == nil {

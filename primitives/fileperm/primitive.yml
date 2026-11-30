@@ -1,0 +1,101 @@
+primitive: fileperm
+summary: Owner-only files and directories for secrets and local state, mode 0600 or 0700 on Unix and a protected owner-only DACL on Windows, in internal/fileperm.
+code:
+  - internal/fileperm/
+on_change:
+  - A secret- or state-bearing write goes through WriteOwnerOnly or a sibling here, never os.WriteFile with 0600, whose mode applies only when it creates the file; the worldreadable and tightenshared analyzers fire on the open-coded spellings.
+  - Restrict, RestrictDirectoryTree and the DACL half of RestrictOpenFile and TightenOpenFile do their work only on Windows, whose tests run in windows-init.yml; a change to them is proven there, not by a Linux run.
+invariants:
+  - id: mode-fixed-before-the-first-byte
+    rule: WriteOwnerOnly, CreateOwnerOnly and SeedOwnerOnly leave the file at 0600 whether they created it or found it looser, tightening the open handle before any data is written.
+    enforced_by:
+      - test: internal/fileperm.TestWriteOwnerOnlyTightensExistingLooseFile
+      - test: internal/fileperm.TestWriteOwnerOnlyCreates0600
+      - test: internal/fileperm.TestCreateOwnerOnlyTightensAndTruncates
+      - test: internal/fileperm.TestSeedOwnerOnlyTightensAndKeepsContent
+  - id: create-truncates-seed-keeps
+    rule: CreateOwnerOnly truncates an existing file and SeedOwnerOnly keeps its content.
+    enforced_by:
+      - test: internal/fileperm.TestCreateOwnerOnlyTightensAndTruncates
+      - test: internal/fileperm.TestSeedOwnerOnlyTightensAndKeepsContent
+  - id: new-file-is-exclusive
+    rule: WriteNewOwnerOnly and PublishNewOwnerOnly refuse an existing file, a live symlink and a dangling one at path with an fs.ErrExist error, and write through none of them.
+    enforced_by:
+      - test: internal/fileperm.TestWriteNewOwnerOnlyRefusesLinks
+      - test: internal/fileperm.TestPublishNewOwnerOnlyRefusesLinks
+  - id: failed-new-write-leaves-nothing
+    rule: A WriteNewOwnerOnly whose write fails removes the file it created, and a PublishNewOwnerOnly removes its temporary file whether it succeeded or not.
+    enforced_by:
+      - test: internal/fileperm.TestCreateExclusiveRemovesOnFail
+      - test: internal/fileperm.TestPublishNewOwnerOnlyFailures
+  - id: tighten-clears-only-group-and-other
+    rule: TightenOpenFile clears the group and other bits through a handle opened only to read and keeps the owner's bits, so 0444 becomes 0400 and 0755 becomes 0700, and leaves an owner-only mode, 0400 included, as it was.
+    enforced_by:
+      - test: internal/fileperm.TestTightenOpenFileThroughReadHandle
+  - id: mkdir-tightens-only-what-it-made
+    rule: MkdirPrivate makes each missing component with its own Mkdir and sets 0700 on exactly those it created, leaving an existing directory, and one another process creates mid-call, at its mode; it errors when the path is a file.
+    enforced_by:
+      - test: internal/fileperm.TestMkdirPrivateLeavesExistingDirs
+      - test: internal/fileperm.TestMkdirPrivateLeavesARacedDir
+      - test: internal/fileperm.TestMkdirPrivateReportsChmodError
+      - test: internal/fileperm.TestMkdirPrivateRefusesAFile
+  - id: restrict-is-a-no-op-on-unix
+    rule: On Unix Restrict and RestrictDirectoryTree change no mode and return nil, for a missing path and for a path outside root too.
+    enforced_by:
+      - test: internal/fileperm.TestRestrictPreservesMode
+      - test: internal/fileperm.TestRestrictMissingPathReturnsNil
+      - test: internal/fileperm.TestRestrictDirectoryTreePreservesModes
+      - test: internal/fileperm.TestRestrictDirectoryTreeOutsideBaseReturnsNil
+  - id: windows-tree-stays-under-root
+    rule: On Windows RestrictDirectoryTree refuses a path outside root before changing any DACL, and restricts every directory from path up to root, compared case-insensitively.
+    enforced_by:
+      - test: internal/fileperm.TestRestrictDirectoryTreeRejectsOutsideBeforeChangingACL
+      - test: internal/fileperm.TestRestrictDirectoryTreeStopsAtRootWithDifferentCase
+  - id: windows-open-file-keeps-its-object
+    rule: On Windows RestrictOpenFile and TightenOpenFile set the DACL through a ReOpenFile handle on the same object, so a file renamed after it was opened is the one tightened.
+    enforced_by:
+      - test: internal/fileperm.TestRestrictOpenFileKeepsObjectIdentity
+      - test: internal/fileperm.TestOwnerWritesProtectWindowsACL
+decisions:
+  - id: tighten-the-handle
+    date: 2026-11-29
+    status: accepted
+    decision: The owner-only writers open the file and set its mode on the open handle before writing, so the mode travels with every write.
+    rejected:
+      - option: os.WriteFile(path, data, 0o600).
+        why: Its mode applies only when it creates the file, so a 0644 file left by a chmod, a restored backup or a dotfiles manager is refilled with the secret while still world-readable.
+    upholds: [mode-fixed-before-the-first-byte]
+  - id: publish-by-hard-link
+    date: 2026-11-29
+    status: accepted
+    decision: PublishNewOwnerOnly writes a synced owner-only temporary file and hard-links it to path, for a secret another process may read the moment it exists.
+    rejected:
+      - option: An O_EXCL create followed by the write, as WriteNewOwnerOnly does.
+        why: A reader racing a first boot finds the empty file between the create and the write.
+      - option: Rename the temporary file to path.
+        why: A rename replaces a file that is already there, so two processes minting the same secret would each overwrite the other's.
+    upholds: [new-file-is-exclusive]
+  - id: mkdir-one-component-at-a-time
+    date: 2026-11-29
+    status: accepted
+    decision: MkdirPrivate walks up to the first existing component and makes each missing one with os.Mkdir, tightening only a Mkdir it won.
+    rejected:
+      - option: os.MkdirAll(dir, 0o700) then os.Chmod or Restrict on dir.
+        why: That rewrites a directory somebody else owns; a log path under /var/log failed boot as non-root and stripped /var/log as root.
+    upholds: [mkdir-tightens-only-what-it-made]
+  - id: unix-restrict-trusts-the-mode
+    date: 2026-11-29
+    status: accepted
+    decision: On Unix Restrict and RestrictDirectoryTree do nothing and leave confinement under root to the caller, because the 0600 and 0700 modes callers pass already say owner-only; Windows ignores mode bits and needs an explicit protected DACL.
+    rejected:
+      - option: Check that path is under root on Unix too, as the Windows RestrictDirectoryTree does.
+        why: Nothing is changed on Unix, so there is nothing to keep under root; the callers, core/upload and battery/storage, build dir under root before they call.
+    upholds: [restrict-is-a-no-op-on-unix, windows-tree-stays-under-root]
+  - id: reopen-for-write-dac
+    date: 2026-11-29
+    status: accepted
+    decision: The Windows open-file DACL is set through ReOpenFile with READ_CONTROL and WRITE_DAC on the handle Go opened.
+    rejected:
+      - option: Set the DACL by path with SetNamedSecurityInfo.
+        why: The name may point at another object by then, and Go's handle need not carry WRITE_DAC.
+    upholds: [windows-open-file-keeps-its-object]

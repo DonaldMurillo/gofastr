@@ -1,0 +1,43 @@
+primitive: tools.analyzers.fixedtmp
+summary: The vet analyzer that reports a constant or pid-predictable path under the shared temp root reaching a create, mkdir, exec or build sink, where a local co-user can pre-plant the name or a symlink (CWE-377).
+code:
+  - internal/analyzers/fixedtmp/
+invariants:
+  - id: fires-on-a-predictable-temp-path
+    rule: A temp-rooted path with no proven entropy is reported at os.Mkdir, MkdirAll, Create, WriteFile, OpenFile with a write flag, an exec.Command or CommandContext argument, an exec.Cmd Dir assignment, and the Dir or Path of an exec.Cmd literal.
+    enforced_by:
+      - test: internal/analyzers/fixedtmp.TestFixedTmpFiresOnPredictableTempPaths
+      - test: internal/analyzers/fixedtmp.TestFixedTmpReadsEveryRootSpelling
+  - id: temp-root-spellings
+    rule: A path is temp-rooted when it is os.TempDir(), "/tmp" or a "/tmp/..." literal as a Join or concatenation root, a fmt.Sprintf whose format opens "/tmp/" or "%s/" over os.TempDir(), or a "/tmp/..." literal.
+    enforced_by:
+      - test: internal/analyzers/fixedtmp.TestFixedTmpReadsEveryRootSpelling
+  - id: proven-entropy-is-quiet
+    rule: A path, a component of it or its root bound to os.MkdirTemp, os.CreateTemp or t.TempDir, or assembled with crypto/rand directly, through locals, same-package helper and method bodies, or the package-wide provenance of the fields feeding it, is not reported; a pid, uid, hostname, timestamp or unknown helper result is no entropy.
+    enforced_by:
+      - test: internal/analyzers/fixedtmp.TestFixedTmpFiresOnPredictableTempPaths
+  - id: removes-and-reads-are-quiet
+    rule: os.Remove, reads, and a read-only OpenFile are not sinks.
+    enforced_by:
+      - test: internal/analyzers/fixedtmp.TestFixedTmpFiresOnPredictableTempPaths
+  - id: test-files-are-quiet
+    rule: Nothing in a _test.go file is reported.
+    enforced_by:
+      - test: internal/analyzers/fixedtmp.TestFixedTmpFiresOnPredictableTempPaths
+decisions:
+  - id: only-proven-entropy
+    date: 2026-11-29
+    status: accepted
+    decision: A temp path is quiet only when its entropy is proven from MkdirTemp, CreateTemp, t.TempDir or crypto/rand.
+    rejected:
+      - option: Accept a pid, timestamp or hostname as unique enough.
+        why: Each is guessable or known before the fact, which is the whole of CWE-377.
+    upholds: [proven-entropy-is-quiet]
+  - id: unlinks-are-safe
+    date: 2026-11-29
+    status: accepted
+    decision: os.Remove on a fixed temp name stays quiet.
+    rejected:
+      - option: Report every operation on a fixed temp name.
+        why: An unlink follows no symlink target and leaks nothing, so a dev server's shutdown cleanup is safe.
+    upholds: [removes-and-reads-are-quiet]

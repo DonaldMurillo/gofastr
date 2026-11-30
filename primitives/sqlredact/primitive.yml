@@ -1,0 +1,39 @@
+primitive: sqlredact
+summary: A SQL statement reduced to its shape, literals replaced by ?, comments dropped, whitespace collapsed and control bytes escaped, for core/tracing's db.query.text and framework/slowquery's sql attribute, in internal/sqlredact.
+code:
+  - internal/sqlredact/
+invariants:
+  - id: each-dialect-masks-its-literals
+    rule: "Text masks every literal the named engine reads, SQLite and MySQL double-quoted strings, MySQL backslash escapes and # comments, Postgres E'' escapes, nested block comments and dollar-quoted strings, and Unknown masks under all of those rules at once, masking the rest of the statement where a backslash reading decides where a string ends."
+    enforced_by:
+      - test: internal/sqlredact.TestTextMasksEachDialectsLiterals
+  - id: shape-stays
+    rule: Placeholders ($1, ?, :n) and plain identifiers stay under every dialect, and a Postgres double-quoted identifier stays.
+    enforced_by:
+      - test: internal/sqlredact.TestTextKeepsShape
+  - id: control-bytes-escaped
+    rule: Text's output carries no raw control byte.
+    enforced_by:
+      - test: internal/sqlredact.TestTextEscapesControlBytes
+  - id: dialect-from-system-or-driver
+    rule: ForSystem maps OpenTelemetry db.system names and database/sql driver names (postgresql, postgres, pgx, pgx/v5, sqlite, sqlite3, mysql, mariadb) to their dialect, case-insensitively, and anything else to Unknown.
+    enforced_by:
+      - test: internal/sqlredact.TestForSystemKnowsDriverNames
+      - test: internal/sqlredact.TestTextKeepsShape
+decisions:
+  - id: one-masker
+    date: 2026-11-29
+    status: accepted
+    decision: core/tracing and framework/slowquery mask through this one package, with the caller naming the dialect.
+    rejected:
+      - option: A masker in each.
+        why: "slowquery's read every statement as Postgres and leaked SQLite's double-quoted strings, MySQL's backslash escape and Postgres's own nested comment; tracing's leaked the nested comment, MySQL's # comment and a non-ASCII dollar tag."
+    upholds: [each-dialect-masks-its-literals]
+  - id: unknown-hides-identifiers-not-values
+    date: 2026-11-29
+    status: accepted
+    decision: Unknown reads the statement under every engine's rules at once, so it may hide an identifier, never a value.
+    rejected:
+      - option: Read an unknown engine as Postgres.
+        why: A double-quoted string or a backslash escape on another engine would leak its value.
+    upholds: [each-dialect-masks-its-literals]

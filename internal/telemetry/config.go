@@ -1,18 +1,5 @@
-// Package telemetry stores an app's logs and traces as plain JSON-lines
-// files, one file per kind per UTC day, and answers queries by reading
-// those files directly.
-//
-// A plain day is read as a scan, narrowed by a binary search on the
-// leading "time" field where a time window is known; a sealed day
-// (sealed.go) is read through its index. battery/telemetry wires the
-// Writer and Collector into an app, beside its log sink. The package
-// is internal: nothing outside this module can import it.
-//
-// File format. logs-YYYYMMDD.jsonl holds what battery/log already
-// writes: one slog JSON object per line, "time" first, plus "trace_id"
-// and "span_id" attributes on lines written inside a traced request.
-// traces-YYYYMMDD.jsonl holds one complete trace per line, written when
-// its root span ends; AppendTrace is the only writer of that shape.
+// Package telemetry stores an app's logs and traces as JSON-lines files,
+// one per kind per UTC day, and answers queries by reading those files.
 package telemetry
 
 import (
@@ -21,8 +8,6 @@ import (
 	"time"
 )
 
-// Defaults a 1 vCPU / 1 GB / 25 GB host can carry at about 20 requests
-// a second. Every one is a setting; the load is not.
 const (
 	DefaultRetention      = 14 * 24 * time.Hour
 	DefaultMaxDiskBytes   = 5 << 30
@@ -31,35 +16,28 @@ const (
 	DefaultMaxMemoryBytes = 32 << 20
 )
 
-// Config holds the store's settings. The zero value of a field means
-// its default; Resolve fills those in and refuses values that make no
-// sense. Open reads it to answer queries; NewWriter and NewCollector
-// enforce it: Retention and MaxDiskBytes on disk, MaxMemoryBytes in
-// memory, and SampleRate, KeepNoOrdinary and SlowThreshold deciding
-// which traces are kept.
+// Config holds the store's settings. A zero field means its default.
 type Config struct {
 	// Dir is the directory holding the log and trace files.
 	Dir string
 	// Retention is how long a day's files are kept.
 	Retention time.Duration
-	// MaxDiskBytes caps the directory's total size; the oldest files go
-	// first when it is reached, before Retention if need be.
+	// MaxDiskBytes caps the directory's total size; the oldest days go
+	// first.
 	MaxDiskBytes int64
-	// SampleRate is the share of ordinary traces kept, from 0 to 1.
-	// Error and slow traces are always kept. Zero means the default;
-	// set KeepNoOrdinary to keep none.
+	// SampleRate is the share of ordinary traces kept, from 0 to 1. Error
+	// and slow traces are always kept.
 	SampleRate float64
 	// KeepNoOrdinary keeps only error and slow traces.
 	KeepNoOrdinary bool
 	// SlowThreshold is the duration at which a trace counts as slow.
 	SlowThreshold time.Duration
-	// MaxMemoryBytes caps the collector's unfinished-trace buffer. Over the
-	// cap, the collector drops and counts the oldest waiting traces.
+	// MaxMemoryBytes caps the collector's buffer of unfinished traces.
 	MaxMemoryBytes int64
 }
 
 // Resolve returns c with defaults filled in, or an error naming the
-// first setting that is out of range.
+// first setting out of range.
 func (c Config) Resolve() (Config, error) {
 	switch {
 	case c.Dir == "":

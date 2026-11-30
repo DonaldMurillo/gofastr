@@ -1,0 +1,22 @@
+primitive: tools.reviewgate
+summary: The tests of the review-gate skill's runner, .claude/skills/review-gate/review3.py, which the pre-commit hook calls and which fails a commit on exit 1 alone, in internal/reviewgate.
+code:
+  - internal/reviewgate/
+invariants:
+  - id: exit-one-only-on-a-unanimous-block
+    rule: review3.py exits 1 only when all three runs are usable and request changes, exits 2 when a run fails, a reviewer cannot start or git fails, and 0 otherwise.
+    enforced_by:
+      - test: internal/reviewgate.TestVoteDecidesTheExitCode
+      - test: internal/reviewgate.TestFailuresNeverExitOne
+    applies:
+      - .claude/skills/review-gate/review3.py
+  - id: reviewer-found-and-isolated
+    rule: review3.py finds codex off PATH, falls back to the Claude CLI when codex is missing, refuses a reviewer binary that is not executable, and runs codex without the hook's git environment.
+    enforced_by:
+      - test: internal/reviewgate.TestCodexFoundOffPath
+      - test: internal/reviewgate.TestClaudeReviewsWhenCodexIsMissing
+      - test: internal/reviewgate.TestNonExecutableCodexIsNotFound
+      - test: internal/reviewgate.TestNonExecutableClaudeIsNotFound
+      - test: internal/reviewgate.TestCodexRunsWithoutGitEnv
+    applies:
+      - .claude/skills/review-gate/review3.py

@@ -1,0 +1,92 @@
+primitive: telemetry.collector
+summary: The Collector that buffers finished spans by trace and decides, when a trace's root ends, whether to keep it, counting every request into the stats and alerts either way; and otelspan, the SpanProcessor that feeds it from the OpenTelemetry SDK.
+code:
+  - internal/telemetry/collect.go
+  - internal/telemetry/otelspan/
+docs:
+  - framework/docs/content/telemetry.md
+invariants:
+  - id: keep-failed-slow-and-sampled
+    rule: A finished root keeps its trace when it failed or took SlowThreshold or longer, or when its trace ID falls in the SampleRate share; a Quiet root is never sampled in, and a Stray root is kept only when slow.
+    enforced_by:
+      - test: internal/telemetry.TestCollectorKeepsErrorsSlowAndTheSampledShare
+      - test: internal/telemetry/otelspan.TestLoneClientSpanIsNotSampledIn
+      - test: internal/telemetry/otelspan.TestLogsAndCollectorAgreeOnQuietPaths
+  - id: counts-what-it-does-not-keep
+    rule: The Rollup counts every finished root that is neither Stray nor Quiet, and the Alerts every one that is not Stray, kept or not.
+    enforced_by:
+      - test: internal/telemetry.TestCollectorCountsWhatItDoesNotKeep
+      - test: internal/telemetry.TestStrayCallCountsTowardNoAlert
+  - id: buffer-bounded
+    rule: The buffer of unfinished traces, their spans and their logged errors and stacks alike, never holds more than MaxMemoryBytes, dropping the oldest first, and a trace whose root has not ended within maxOpenAge is dropped and counted.
+    enforced_by:
+      - test: internal/telemetry.TestCollectorBufferIsBounded
+      - test: internal/telemetry.TestLoggedErrorsAreHeldToTheBufferCap
+      - test: internal/telemetry.TestLoggedStackIsBoundedAndCounted
+  - id: span-limits
+    rule: A span is cut to maxAttrsPerSpan attributes of at most maxAttrValue bytes and a name of maxSpanName bytes, a trace to maxSpansPerTrace spans besides its root, and a stack, from a span or a log line, to maxStackLen.
+    enforced_by:
+      - test: internal/telemetry.TestSpanIsCutToItsLimits
+      - test: internal/telemetry.TestCollectorCapsSpansPerTrace
+      - test: internal/telemetry.TestCollectorBufferIsBounded
+      - test: internal/telemetry.TestTraceCarriesWhereItFailed
+      - test: internal/telemetry.TestLoggedStackIsBoundedAndCounted
+  - id: err-from-whoever-says-it-best
+    rule: A kept trace's Err is its first failed step's error, else the first error logged inside it when anything failed, else the failed root's own; FailedSteps leaves the root out; and the stack is carried only by a trace that failed.
+    enforced_by:
+      - test: internal/telemetry.TestTraceErrComesFromWhoeverSaysItBest
+      - test: internal/telemetry.TestCollectorKeepsErrorsSlowAndTheSampledShare
+      - test: internal/telemetry.TestLoggedPanicNamesTheFailureAndBringsItsStack
+  - id: logged-error-reads-error-lines-only
+    rule: LoggedError reads only a line at ERROR or above carrying a 32-character trace_id, and names its error by the panic attribute, then err, then error, then the message.
+    enforced_by:
+      - test: internal/telemetry.TestLoggedErrorReadsOnlyErrorsInsideATrace
+  - id: sink-runs-outside-the-lock
+    rule: The sink is called after the collector's lock is released.
+    enforced_by:
+      - test: internal/telemetry.TestSinkRunsOutsideTheLock
+  - id: store-links-no-otel-sdk
+    rule: internal/telemetry does not link the OpenTelemetry SDK; otelspan is the one package that does.
+    enforced_by:
+      - test: internal/telemetry.TestStoreDoesNotLinkTheOTelSDK
+  - id: otelspan-reads-the-span
+    rule: otelspan makes a span with no parent or a remote parent a root, names a request by method and route (the pattern alone when it already holds the method) made readable, marks a client-kind root Stray and a root that is not server-kind a Job, and takes the error from the status text, then the exception message, and the stack from the exception.stacktrace attribute, then the event's.
+    enforced_by:
+      - test: internal/telemetry/otelspan.TestSpansBecomeOneTraceLine
+      - test: internal/telemetry/otelspan.TestStackReachesTheTrace
+      - test: internal/telemetry/otelspan.TestRootSpanKindSaysRequestOrJob
+      - test: internal/telemetry/otelspan.TestReadableRoute
+      - test: internal/telemetry/otelspan.TestTraceRouteIsStoredReadable
+decisions:
+  - id: decide-when-the-root-ends
+    date: 2026-11-29
+    status: accepted
+    decision: The keep decision waits for the trace's root to end, holding its spans in a bounded buffer, so a failed or slow trace is never sampled away.
+    rejected:
+      - option: Decide when a trace starts, as head sampling does.
+        why: Whether a request fails or is slow is known only at its end.
+    upholds: [keep-failed-slow-and-sampled, buffer-bounded]
+  - id: sample-by-trace-id
+    date: 2026-11-29
+    status: accepted
+    decision: The sample reads the first 64 bits of the trace ID against SampleRate.
+    rejected:
+      - option: A random number per trace.
+        why: Every process that sees a trace must decide the same way about it.
+    upholds: [keep-failed-slow-and-sampled]
+  - id: stray-calls-kept-only-when-slow
+    date: 2026-11-29
+    status: accepted
+    decision: A lone outgoing call outside any request or job is kept only when slow and counts toward neither stats nor alerts.
+    rejected:
+      - option: Keep and count it like a request.
+        why: A poll every second fills the sample, and its failures are often probes meant to fail (asking SQLite for version() to learn it is not Postgres); a real one is the caller's to log.
+    upholds: [keep-failed-slow-and-sampled, counts-what-it-does-not-keep]
+  - id: quiet-paths-left-out-of-the-rates
+    date: 2026-11-29
+    status: accepted
+    decision: Requests for the framework's own scripts and styles are kept when they fail or are slow, never sampled, and left out of the Rollup.
+    rejected:
+      - option: Count them like any request.
+        why: A page's assets are not the traffic a rate or a sample is about.
+    upholds: [keep-failed-slow-and-sampled, counts-what-it-does-not-keep]

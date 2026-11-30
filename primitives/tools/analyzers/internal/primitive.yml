@@ -1,0 +1,6 @@
+primitive: tools.analyzers.internal
+summary: The helpers the repo analyzers share under internal/analyzers/internal; each child owns one helper package, which answers a question and decides nothing, while the analyzers pick their sinks and silences.
+code:
+  - internal/analyzers/internal/
+on_change:
+  - A helper serves analyzers that other primitives own; run the tests of every analyzer that imports it, not only the helper's own.

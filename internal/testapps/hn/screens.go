@@ -18,14 +18,10 @@ import (
 	"github.com/DonaldMurillo/gofastr/internal/testapps/hn/hnheader"
 )
 
-// siteName is the name in the bar and after every page title.
 const siteName = "GoFastr News"
 
-// buildSite declares the theme, the one layout and the screens.
 func buildSite(st *store) *uiapp.App {
 	site := uiapp.NewApp(siteName)
-	// A darker orange than the classic bar, so white text on it and the
-	// links on the page keep 4.5:1; a lighter one for dark mode.
 	site.WithTheme(theme.Default(theme.Overrides{
 		Primary: "#C2410C",
 		Dark:    &theme.Overrides{Primary: "#FB923C"},
@@ -35,16 +31,12 @@ func buildSite(st *store) *uiapp.App {
 	for _, l := range []list{listTop, listNewest, listAsk, listShow, listJobs} {
 		site.Register(l.Path, &listScreen{st: st, l: l}, nil)
 	}
-	// /news is the top list under its other name, like the original.
 	site.Register("/news", &listScreen{st: st, l: listTop}, nil)
 	site.Register("/item/{id}", &itemScreen{st: st}, nil)
 	site.Register("/user/{id}", &userScreen{st: st}, nil)
 	return site
 }
 
-// readerShell is the page frame: the top bar over the page column. No
-// footer, so the stack is not a screen-tall one (that would push main,
-// its last child, to the bottom of a short page).
 func readerShell(ctx context.Context, l *uiapp.LayoutTree) render.HTML {
 	return ui.Stack(ui.StackConfig{Gap: ui.GapNone},
 		hnheader.Render(hnheader.Config{
@@ -63,18 +55,13 @@ func readerShell(ctx context.Context, l *uiapp.LayoutTree) render.HTML {
 	)
 }
 
-// column is the page column every screen draws in.
 func column(children ...render.HTML) render.HTML {
 	return ui.Container(ui.ContainerConfig{Width: ui.ContainerPage, Pad: ui.ContainerPadPage},
 		ui.Stack(ui.StackConfig{Gap: ui.GapLG}, children...))
 }
 
-// notFound marks a Load miss: the host answers 404 with the
-// not-found screen.
 func notFound(what string) error { return fmt.Errorf("%s: %w", what, uiapp.ErrNotFound) }
 
-// pageParam reads ?page=N; absent is 1, anything but a positive number
-// is a miss.
 func pageParam(ctx context.Context) (int, error) {
 	v := uiapp.QueryFromContext(ctx).Get("page")
 	if v == "" {
@@ -87,9 +74,6 @@ func pageParam(ctx context.Context) (int, error) {
 	return n, nil
 }
 
-// ── Lists ───────────────────────────────────────────────────────────
-
-// listScreen is one ranked list, thirty stories a page.
 type listScreen struct {
 	component.ContextOnly
 	st *store
@@ -131,10 +115,6 @@ func (s *listScreen) RenderCtx(ctx context.Context) render.HTML {
 	for i, st := range s.stories {
 		entries[i] = storyEntry(ctx, st)
 	}
-	// The pager always links the list's own path, /news included: the
-	// top link's href is "/" and active-link matching is exact, so a
-	// pager that kept /news would drop Top's mark after a client
-	// navigation within the alias.
 	var pager render.HTML
 	if s.pages > 1 {
 		pager = ui.Pagination(ui.PaginationConfig{
@@ -149,9 +129,6 @@ func (s *listScreen) RenderCtx(ctx context.Context) render.HTML {
 	)
 }
 
-// storyEntry is a story's row: the title, its domain, and the line of
-// points, author, age and comments under it. An Ask (or any story
-// without a link) leads to its own page.
 func storyEntry(ctx context.Context, st *Story) ui.Entry {
 	item := "/item/" + st.ID
 	e := ui.Entry{Title: st.Title, Href: item, ID: "story-" + st.ID}
@@ -182,8 +159,6 @@ func commentCount(n int) string {
 	return plural(n, "comment")
 }
 
-// plural counts a word: "1 point", "12 comments". A no-break space
-// keeps the number with its word when the meta line wraps.
 func plural(n int, word string) string {
 	if n == 1 {
 		return "1\u00a0" + word
@@ -199,9 +174,6 @@ func userLink(id string) render.HTML {
 	return html.Link(html.LinkConfig{Href: "/user/" + id, Text: id})
 }
 
-// ── Item ────────────────────────────────────────────────────────────
-
-// itemScreen is a story with its whole thread.
 type itemScreen struct {
 	component.ContextOnly
 	st *store
@@ -257,8 +229,6 @@ func (s *itemScreen) RenderCtx(ctx context.Context) render.HTML {
 	return column(parts...)
 }
 
-// commentTree nests the thread's rows under their parents, keeping the
-// stored order (oldest first) at every level.
 func commentTree(ctx context.Context, rows []*CommentRow) []ui.Comment {
 	kids := map[string][]*CommentRow{}
 	for _, r := range rows {
@@ -291,8 +261,6 @@ func commentTree(ctx context.Context, rows []*CommentRow) []ui.Comment {
 
 var urlRE = regexp.MustCompile(`https?://[^\s]+`)
 
-// paragraphs draws stored text: blank lines split paragraphs, and bare
-// URLs become links. Everything else is escaped text.
 func paragraphs(text string) render.HTML { return render.Join(paragraphList(text)...) }
 
 func paragraphList(text string) []render.HTML {
@@ -314,9 +282,6 @@ func paragraphList(text string) []render.HTML {
 	return ps
 }
 
-// ── User ────────────────────────────────────────────────────────────
-
-// userScreen is one account's profile.
 type userScreen struct {
 	component.ContextOnly
 	st *store
@@ -368,10 +333,6 @@ func (s *userScreen) RenderCtx(ctx context.Context) render.HTML {
 	)
 }
 
-// ── Not found ───────────────────────────────────────────────────────
-
-// notFoundScreen is the 404 body: unknown paths, items, users and pages
-// past the end of a list.
 type notFoundScreen struct{}
 
 func (notFoundScreen) Render() render.HTML {

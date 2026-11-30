@@ -130,6 +130,12 @@ invariants:
       - test: cmd/affected.TestChangeEnvNamesWhatTheSetCameFrom
       - test: cmd/affected.TestWrappedCommandGetsTheChangeSet
       - test: cmd/affected.TestNewlinePathsWidenCommandEnv
+  - id: widened-run-drops-an-inherited-list
+    rule: A widened run hands its command no GOFASTR_AFFECTED_FILES, whatever it inherited, so an affected run nested in another never passes on the outer run's stale list.
+    enforced_by:
+      - test: cmd/affected.TestChangeEnvNamesWhatTheSetCameFrom
+      - test: cmd/affected.TestNewlinePathsWidenCommandEnv
+      - test: cmd/affected.TestWrappedCommandGetsTheChangeSet
   - id: change-env-fits-one-string
     rule: maxChangedEnv keeps GOFASTR_AFFECTED_FILES within Linux's 128 KiB limit on one environment string.
     enforced_by:

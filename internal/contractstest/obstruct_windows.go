@@ -7,9 +7,7 @@ import (
 	"testing"
 )
 
-// ObstructApply keeps source readable but blocks writes until cleanup.
-// A read-only sharing mode refuses even an administrator's second write
-// handle, without depending on symlink privileges or permission bits.
+// ObstructApply keeps path readable but blocks writes until cleanup.
 func ObstructApply(t testing.TB, path string) {
 	t.Helper()
 	name, err := windows.UTF16PtrFromString(path)

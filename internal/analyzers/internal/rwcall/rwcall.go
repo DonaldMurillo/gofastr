@@ -1,22 +1,6 @@
-// Package rwcall answers one question for the response-lifecycle
-// analyzers (recoverwrite, doublewrite, statusrange): does this call
-// write an HTTP response, and to which writer? It decides nothing
-// about when a write is wrong; the analyzers pick that.
-//
-// A call writes a response when it is:
-//   - x.WriteHeader(...) or x.Write(...) on a value x that is an
-//     http.ResponseWriter (its method set holds Header() http.Header and
-//     WriteHeader(int));
-//   - http.Error, http.Redirect, http.NotFound, http.ServeContent,
-//     http.ServeFile or http.ServeFileFS with x as the writer argument;
-//   - fmt.Fprint/Fprintf/Fprintln, io.WriteString or io.Copy/CopyN
-//     into x;
-//   - json.NewEncoder(x).Encode(...);
-//   - a html/template or text/template Execute/ExecuteTemplate into x;
-//   - a call to a function that writes its own writer parameter (a
-//     respond helper): the analyzers compute that set to a fixed point
-//     inside the package with Writers and export it as a fact, so
-//     handler.WriteError and i18n.HTTPError count across packages.
+// Package rwcall decides whether a call writes an HTTP response, and to
+// which writer, for the response-lifecycle analyzers (recoverwrite,
+// doublewrite, statusrange).
 package rwcall
 
 import (
@@ -30,7 +14,8 @@ import (
 	"github.com/DonaldMurillo/gofastr/internal/analyzers/internal/pathflow"
 )
 
-// IsWriter reports whether t is an http.ResponseWriter by its method set.
+// IsWriter reports whether t is an http.ResponseWriter by its method
+// set.
 func IsWriter(t types.Type) bool {
 	if t == nil {
 		return false
@@ -54,8 +39,6 @@ func IsWriter(t types.Type) bool {
 	return ok && sig.Params().Len() == 1
 }
 
-// writerFirst are the package functions whose first argument is the
-// response writer they write.
 var writerFirst = map[string]bool{
 	"net/http.Error":        true,
 	"net/http.Redirect":     true,
@@ -71,8 +54,6 @@ var writerFirst = map[string]bool{
 	"io.CopyN":              true,
 }
 
-// isTemplate: t is a template.Template or *template.Template of html/template or
-// text/template.
 func isTemplate(t types.Type) bool {
 	if t == nil {
 		return false
@@ -109,8 +90,6 @@ func Target(pass *analysis.Pass, call *ast.CallExpr, helpers HelperIndex) ast.Ex
 				return inner.Args[0]
 			}
 		case "Execute", "ExecuteTemplate":
-			// html/template and text/template render into the writer
-			// they are handed.
 			if isTemplate(pass.TypesInfo.TypeOf(sel.X)) && len(call.Args) > 0 && IsWriter(pass.TypesInfo.TypeOf(call.Args[0])) {
 				return call.Args[0]
 			}

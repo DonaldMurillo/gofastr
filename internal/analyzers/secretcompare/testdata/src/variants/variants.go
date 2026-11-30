@@ -48,6 +48,20 @@ func valuesGet(q url.Values, storedToken string) bool {
 	return q.Get("token") == storedToken // want `compared`
 }
 
+// A string cookie accessor on a cookie-named receiver is an input read.
+type cookieSource interface {
+	Cookie(name string) string
+	Cookies(name string) string
+}
+
+func cookieGet(cookies cookieSource, storedToken string) bool {
+	return cookies.Cookie("token") == storedToken // want `compared`
+}
+
+func cookiesGet(cookies cookieSource, storedToken string) bool {
+	return cookies.Cookies("token") == storedToken // want `compared`
+}
+
 func switchCmp(sig []byte, s *store) bool {
 	switch bytes.Compare(sig, s.sig) {
 	case 0: // want `sig compared with bytes.Compare`

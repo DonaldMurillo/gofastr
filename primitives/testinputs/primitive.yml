@@ -1,0 +1,26 @@
+primitive: testinputs
+summary: Puts a subprocess's source files into the calling test's Go test cache key, for a test that runs go run on a command of this module, in internal/testinputs.
+code:
+  - internal/testinputs/
+invariants:
+  - id: reads-every-main-module-dependency
+    rule: Command reads the directory of every main-module package the command builds from, each of its embedded files and every directory between them, and refuses a command that has none.
+    enforced_by:
+      - test: internal/testinputs.TestCommandReadsGeneratorSources
+      - test: internal/testinputs.TestCommandListsEmbeddedDirs
+      - test: internal/testinputs.TestCommandRefusesAnEmptyRead
+    judge: Does this change return a path from Command that it did not read or stat?
+  - id: skips-other-modules
+    rule: Command reads no standard-library or module-cache package, which change only with the toolchain or go.sum and so already change the test binary.
+    enforced_by:
+      - test: internal/testinputs.TestCommandSkipsOtherModules
+      - test: internal/testinputs.TestCommandReadsGeneratorSources
+decisions:
+  - id: read-to-key-the-cache
+    date: 2026-11-29
+    status: accepted
+    decision: The test itself reads the subprocess's sources, so Go's test cache records the directory listings and a changed source file changes the key.
+    rejected:
+      - option: Rely on cmd/affected's addCommandRuns edge.
+        why: That selects the package to run but does not change the cache key, so Go replays the old result after the generator changes.
+    upholds: [reads-every-main-module-dependency]

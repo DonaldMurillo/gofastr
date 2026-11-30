@@ -13,34 +13,6 @@ import (
 	"github.com/DonaldMurillo/gofastr/internal/analyzers/internal/pathflow"
 )
 
-// The nil-fold arm (2026-11, bug 8b19113f in battery/auth). A type switch
-// on a scanned `any` that answers the same zero value for `case nil` and
-// for a type it does not know (the default arm, or the return after the
-// switch) folds "NULL" and "unreadable" into one. For a fact whose
-// presence is what matters — a revocation, an expiry, a lock — that is
-// fail-open: an operator's out-of-band `revoked_at = unixepoch()` scanned
-// as a value the switch did not list, read as NULL, and the token stayed
-// live.
-//
-// A coercer is a package function with an interface-typed parameter p
-// whose body switches on p.(type) with a `case nil` arm and an unknown
-// arm both returning one zero value (time.Time{}, nil, 0, "", false). A
-// wrapper that hands its own interface parameter to a coercer and never
-// tests that parameter against nil itself (timePtrFromRaw over
-// coerceTime) is a coercer too. The arm fires where a coercer's result is
-// stored into a field named Revoked*/Expires*/Disabled*/Deleted*/Locked*
-// (the sink), and on the switch itself when the coercer's own name says
-// it reads one of those facts. An Expires*/Expiry* sink counts only when
-// it is a pointer: a value-typed ExpiresAt holds year 1 for the folded
-// zero, which a plain now.After(exp) reads as long expired (fail-closed;
-// battery/auth's Session.ExpiresAt is that shape).
-//
-// Silent: a wrapper that splits nil off first (`if src == nil { return
-// nil }`, the timePtrFailClosed fix: a non-NULL value it cannot read is
-// set, as the epoch); a coercer whose unknown arm returns something
-// other than the nil arm's zero (an error, a sentinel); a coercer feeding
-// any other field (LastUsedAt: absent and unreadable mean the same
-// there); _test.go files.
 var failOpenName = regexp.MustCompile(`^(Revoked|Revoke|Expires|Expiry|Expired|Disabled|Deleted|Locked)`)
 
 const msgNilFold = "%s answers the same zero for NULL and for a value it cannot read, so an unreadable %s reads as unset (fail-open): split nil off first and treat a non-NULL value it cannot parse as set (timePtrFailClosed)"
@@ -66,14 +38,12 @@ func runNilFold(pass *analysis.Pass) {
 		}
 	}
 
-	coercers := map[*types.Func]token.Pos{} // value: the switch position
+	coercers := map[*types.Func]token.Pos{}
 	for _, d := range decls {
 		if pos, ok := nilFoldSwitch(pass, d.decl); ok {
 			coercers[d.obj] = pos
 		}
 	}
-	// Wrappers: an interface param handed straight to a coercer, never
-	// itself compared with nil.
 	for changed := true; changed; {
 		changed = false
 		for _, d := range decls {
@@ -131,12 +101,6 @@ func runNilFold(pass *analysis.Pass) {
 	}
 }
 
-// failOpenSink reports whether field id is a sink where the folded zero
-// reads as "unset": a Revoked/Disabled/Deleted/Locked field of any type
-// (its zero always means "not"), or an Expires/Expiry field that is a
-// pointer (nil is "never"). A value-typed ExpiresAt is left alone: its
-// zero is year 1, which a plain now.After(exp) check reads as long
-// expired, so the fold there fails closed (battery/auth Session.Expired).
 func failOpenSink(pass *analysis.Pass, id *ast.Ident) bool {
 	if !failOpenName.MatchString(id.Name) {
 		return false
@@ -171,7 +135,6 @@ func hasErrorResult(pass *analysis.Pass, fd *ast.FuncDecl) bool {
 	return false
 }
 
-// coercerCall returns the coercer e calls (unwrapping & and a deref).
 func coercerCall(pass *analysis.Pass, e ast.Expr, coercers map[*types.Func]token.Pos) *types.Func {
 	e = ast.Unparen(e)
 	if u, ok := e.(*ast.UnaryExpr); ok && u.Op == token.AND {
@@ -191,7 +154,6 @@ func coercerCall(pass *analysis.Pass, e ast.Expr, coercers map[*types.Func]token
 	return nil
 }
 
-// interfaceParams returns fd's interface-typed parameters.
 func interfaceParams(pass *analysis.Pass, fd *ast.FuncDecl) map[types.Object]bool {
 	out := map[types.Object]bool{}
 	for _, fl := range fd.Type.Params.List {
@@ -204,9 +166,6 @@ func interfaceParams(pass *analysis.Pass, fd *ast.FuncDecl) map[types.Object]boo
 	return out
 }
 
-// nilFoldSwitch finds `switch p.(type)` on an interface parameter whose
-// `case nil` returns the same zero value as its unknown arm: the default
-// clause, or (with no default) the return right after the switch.
 func nilFoldSwitch(pass *analysis.Pass, fd *ast.FuncDecl) (token.Pos, bool) {
 	params := interfaceParams(pass, fd)
 	if len(params) == 0 {
@@ -273,8 +232,6 @@ func switchesOnParam(pass *analysis.Pass, ts *ast.TypeSwitchStmt, params map[typ
 	return ok && params[pass.TypesInfo.Uses[id]]
 }
 
-// soleReturn returns the single result of a clause body that is exactly
-// one return statement.
 func soleReturn(body []ast.Stmt) ast.Expr {
 	if len(body) != 1 {
 		return nil
@@ -286,8 +243,6 @@ func soleReturn(body []ast.Stmt) ast.Expr {
 	return r.Results[0]
 }
 
-// isZeroExpr reports whether e is a zero value: nil, a zero constant, an
-// empty string, false, or an element-less composite literal.
 func isZeroExpr(pass *analysis.Pass, e ast.Expr) bool {
 	e = ast.Unparen(e)
 	if cl, ok := e.(*ast.CompositeLit); ok {
@@ -310,9 +265,6 @@ func isZeroExpr(pass *analysis.Pass, e ast.Expr) bool {
 	return false
 }
 
-// wrapsCoercer reports whether fd passes one of its interface parameters
-// straight to a coercer and never compares that parameter with nil (nor
-// switches on its type) itself.
 func wrapsCoercer(pass *analysis.Pass, fd *ast.FuncDecl, coercers map[*types.Func]token.Pos) (token.Pos, bool) {
 	params := interfaceParams(pass, fd)
 	if len(params) == 0 {

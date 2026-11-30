@@ -212,6 +212,24 @@ func main() {
 	}
 }
 
+// An import path is named only as a whole path token.
+func TestErrNamesImportWholePaths(t *testing.T) {
+	for _, c := range []struct {
+		msg, entry string
+		want       bool
+	}{
+		{`could not import example.com/kit/tree (no module)`, "example.com/kit/tree", true},
+		{`could not import example.com/kit/treeview (no module)`, "example.com/kit/tree", false},
+		{`could not import example.com/kit/tree/node`, "example.com/kit/tree/...", true},
+		{`could not import example.com/kit/tree`, "example.com/kit/tree/...", true},
+		{`could not import example.com/kit/treeview`, "example.com/kit/tree/...", false},
+	} {
+		if got := errNamesImport(c.msg, c.entry); got != c.want {
+			t.Errorf("errNamesImport(%q, %q) = %v, want %v", c.msg, c.entry, got, c.want)
+		}
+	}
+}
+
 func TestFallbackAliasSpellingExplained(t *testing.T) {
 	// framework.EntityConfig is an alias of entity.EntityConfig: the note
 	// names the declaring type, go/types names the alias the app wrote.

@@ -1,0 +1,30 @@
+primitive: tools.analyzers.sanitizefix
+summary: The sanitizefix analyzer, which reports a scrub that removes a multi-character match in one pass, so the removal splices neighbours that can spell what it removed.
+code:
+  - internal/analyzers/sanitizefix/
+invariants:
+  - id: one-pass-removal-fires
+    rule: In a function whose name says scrub, strip, sanitiz or clean, a regexp ReplaceAllString, ReplaceAllLiteralString, ReplaceAll or ReplaceAllLiteral with an empty string, empty or nil byte slice, whose pattern can match more than one character or is unknown, and a strings or bytes ReplaceAll or Replace of a constant of two or more characters with "", are reported.
+    enforced_by:
+      - test: internal/analyzers/sanitizefix.TestSanitizeFix
+  - id: single-character-removals-are-quiet
+    rule: A one-character literal, a character class, a repetition of one, and a delimited pattern L[^R]*R or L[^R]+R whose class excludes R and holds L, with no case folding, cannot reassemble a match and are quiet.
+    enforced_by:
+      - test: internal/analyzers/sanitizefix.TestSanitizeFix
+  - id: fixpoint-loops-are-quiet
+    rule: A removal inside a for or range loop that compares a string with a string or tests what remains (Contains, ContainsAny, Index, MatchString, Match) is quiet, and so is a single pass every same-package caller runs in such a loop.
+    enforced_by:
+      - test: internal/analyzers/sanitizefix.TestSanitizeFix
+  - id: other-quiet-postures
+    rule: A non-empty replacement, a function whose name says nothing about cleaning, and _test.go files are quiet; a pattern variable that is written again where the call can see the write counts as unknown and fires.
+    enforced_by:
+      - test: internal/analyzers/sanitizefix.TestSanitizeFix
+decisions:
+  - id: loop-to-a-fixpoint
+    date: 2026-11-01
+    status: accepted
+    decision: The fix runs the pass until its output stops changing, with a pass cap that fails closed, or refuses input that still matches after one pass.
+    rejected:
+      - option: one regexp removal per pattern
+        why: framework/uihost's stripInlineScripts turned <scr<script></script>ipt> into <script> and left a live meta refresh, the textbook incomplete sanitisation that strings.ReplaceAll(p, "../", "") also shows.
+    upholds: [one-pass-removal-fires]
