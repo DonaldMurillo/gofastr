@@ -6,14 +6,6 @@ code:
   - cmd/kiln/sysproc_other.go
 docs:
   - framework/docs/content/kiln.md
-twins:
-  - job: Capture a child's stdout up to a byte limit, discarding the rest without a write error.
-    why: codegen's cappedBuffer is unexported in its own package, and no shared internal package holds one yet.
-    sites:
-      - path: cmd/kiln/agent_watcher.go
-        note: cappedBuffer, limit maxAgentStdout.
-      - path: codegen/extension_command.go
-        note: cappedBuffer, limit maxExtensionStdout.
 invariants:
   - id: acp-messages-are-not-turns
     rule: The watcher runs no turn for a chat message an ACP session wrote, since kiln acp answers that message itself.
@@ -44,7 +36,9 @@ invariants:
   - id: stdout-capture-is-capped
     rule: The turn's stdout capture keeps at most maxAgentStdout (4 MiB) and reports every write as complete, so a flood neither grows kiln nor kills the child with a write error.
     enforced_by:
-      - test: cmd/kiln.TestCappedBufferTruncatesSilently
+      - test: cmd/kiln.TestAgentTurnStdoutIsCapped
+      - test: cmd/kiln.TestAgentStdoutCap
+      - test: internal/cappedbuf.TestBufferTruncatesSilently
   - id: work-dir-is-claimed-not-followed
     rule: claimAdapterDir opens the adapter's fixed Dir without following a symlink, chmods the open handle to 0700, and refuses the dir if it cannot or if the name no longer points at the same directory afterwards.
     enforced_by:
@@ -72,6 +66,12 @@ invariants:
     enforced_by:
       - test: cmd/kiln.TestTurnSummary
       - test: cmd/kiln.TestWatcherJournalsATurnSummary
+  - id: one-capped-output-buffer
+    rule: An agent turn's stdout and a command extension's stdout and stderr are each an internal/cappedbuf.Buffer, which keeps at most its Limit, sets Truncated past it and never fails a write.
+    enforced_by:
+      - test: internal/cappedbuf.TestBufferTruncatesSilently
+      - test: cmd/kiln.TestAgentTurnStdoutIsCapped
+      - test: codegen.TestCommandExtensionStdoutIsBounded
 decisions:
   - id: cancel-and-replace
     date: 2026-11-26
@@ -116,3 +116,12 @@ decisions:
         why: A shell the adapter backgrounded outlives the turn and keeps editing the world.
     revisit_if: A supported platform reuses a process-group id while members of the old group still run.
     upholds: [turn-kills-its-group]
+  - id: capped-output-in-internal
+    date: 2026-11-30
+    status: accepted
+    decision: cmd/kiln's and codegen's cappedBuffer types are gone; both use internal/cappedbuf.Buffer.
+    rejected:
+      - option: Keep the two unexported copies.
+        why: Both packages may import internal/, so only the missing package kept them apart.
+    revisit_if: One caller needs to fail the write past its limit.
+    upholds: [one-capped-output-buffer]
