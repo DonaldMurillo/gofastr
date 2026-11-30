@@ -34,6 +34,15 @@ invariants:
       - test: cmd/gofastr/internal/appgen.TestCLIFieldNameMustDeriveIdentifier
       - test: cmd/gofastr/internal/appgen.TestGenerateCLI_HostileTableCannotBreakOutOfPathLiterals
       - test: cmd/gofastr/internal/appgen.TestCLISummaryControlBytesRefused
+  - id: api-prefix-is-the-framework-mount
+    rule: The CLI's --api-prefix, the path of an OpenAPI document's servers[0].url and the Go SDK's API prefix go through apiMountPrefix, which is mountpath.NormalizePrefix as framework.App mounts the entity API, so every spelling of a prefix calls the path the server serves; the control-byte refusal reads the prefix as given, before that cleaning drops the bytes.
+    enforced_by:
+      - test: cmd/gofastr/internal/appgen.TestGeneratedClientsUseTheFrameworkAPIMount
+      - test: cmd/gofastr/internal/appgen.TestCLIAPIPrefixControlCharsRefused
+    judge: Does this change build a generated client's API path from a prefix with strings.Trim or a hand-added slash instead of apiMountPrefix?
+    applies:
+      - cmd/gofastr/internal/appgen/generate_sdk.go
+      - cmd/gofastr/internal/appgen/generate_cli_openapi.go
   - id: filter-flags-follow-the-server
     rule: A list verb offers exactly the suffixed operator flags filter.FilterSuffixes and filter.OpSuitsType allow for the column's type, none for a NoQuery field, a separate -in flag bound to the _in parameter, and the bracket spelling where a bare key reads two ways.
     enforced_by:

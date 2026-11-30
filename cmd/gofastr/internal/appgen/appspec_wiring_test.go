@@ -103,14 +103,20 @@ seed:
 `
 
 func TestGeneratedAppWiresRolesAndAccess(t *testing.T) {
-	appGo := fileContent(renderSpecYAML(t, wiringSpec), "app.go")
-	for _, want := range []string{
-		"ui.SetRolesExtractor(access.RequestUserRoles)",
-		"rolePolicy = access.NewRolePolicy()",
-		"fwApp.Use(access.Middleware(rolePolicy, access.RequestUserRoles))",
-	} {
-		if !strings.Contains(appGo, want) {
-			t.Errorf("app.go lacks %q", want)
+	notesFirst := strings.Replace(wiringSpec, "entities:\n  - name: posts\n", "entities:\n  - name: notes\n    fields:\n      - name: body\n        type: string\n  - name: posts\n", 1)
+	if notesFirst == wiringSpec {
+		t.Fatal("wiringSpec no longer lists posts first under entities")
+	}
+	for name, spec := range map[string]string{"access entity first": wiringSpec, "access entity after one without access": notesFirst} {
+		appGo := fileContent(renderSpecYAML(t, spec), "app.go")
+		for _, want := range []string{
+			"ui.SetRolesExtractor(access.RequestUserRoles)",
+			"rolePolicy = access.NewRolePolicy()",
+			"fwApp.Use(access.Middleware(rolePolicy, access.RequestUserRoles))",
+		} {
+			if !strings.Contains(appGo, want) {
+				t.Errorf("%s: app.go lacks %q", name, want)
+			}
 		}
 	}
 }
