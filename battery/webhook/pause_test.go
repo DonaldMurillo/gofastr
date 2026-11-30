@@ -10,8 +10,9 @@ import (
 	"time"
 )
 
-// Every store extends the run on a dead delivery, zeroes it on a success,
-// and reports the pause to exactly one call.
+// Every store extends an active subscriber's run on a dead delivery, zeroes
+// it on a success, reports the pause to exactly one call, and leaves a
+// paused subscriber's run where it stopped.
 func TestRecordOutcomeOnEveryStore(t *testing.T) {
 	eachScopedStore(t, func(t *testing.T, s ScopedStore) {
 		fc, ok := s.(FailureCounter)
@@ -48,7 +49,7 @@ func TestRecordOutcomeOnEveryStore(t *testing.T) {
 		if got := read(); got.Active || !got.Paused {
 			t.Errorf("subscriber after the pause = active %v paused %v", got.Active, got.Paused)
 		}
-		step(true, false, 4)
+		step(true, false, 3)
 		if paused, _ := fc.RecordOutcome(ctx, "missing", true, 3); paused {
 			t.Error("an unknown id reported a pause")
 		}

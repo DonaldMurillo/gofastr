@@ -28,9 +28,6 @@ type SQLStore struct {
 	// the table has them, whoever added them.
 	addScope bool
 	scoped   bool
-	// betweenRunAndPause, when set, runs between RecordOutcome's two
-	// statements; tests read there.
-	betweenRunAndPause func()
 }
 
 // SQLOption configures SQLStore.
@@ -527,6 +524,12 @@ func (s *SQLStore) AddDelivery(ctx context.Context, d Delivery) error {
 // UpdateDelivery persists a delivery's post-attempt state, never writing
 // attempts, fenced against a stale settle.
 func (s *SQLStore) UpdateDelivery(ctx context.Context, d Delivery) error {
+	_, err := s.UpdateDeliveryApplied(ctx, d)
+	return err
+}
+
+// UpdateDeliveryApplied implements FailureCounter.
+func (s *SQLStore) UpdateDeliveryApplied(ctx context.Context, d Delivery) (bool, error) {
 	var nextAt any
 	if !d.NextAttemptAt.IsZero() {
 		nextAt = d.NextAttemptAt.UTC()
@@ -545,10 +548,17 @@ func (s *SQLStore) UpdateDelivery(ctx context.Context, d Delivery) error {
 		q += ` AND next_attempt_at = ` + s.placeholder(len(args)+1)
 		args = append(args, d.claimedUntil)
 	}
-	return sqlbusy.Retry(ctx, func(ctx context.Context) error {
-		_, err := s.db.ExecContext(ctx, q, args...)
+	var applied bool
+	err := sqlbusy.Retry(ctx, func(ctx context.Context) error {
+		res, err := s.db.ExecContext(ctx, q, args...)
+		if err != nil {
+			return err
+		}
+		n, err := res.RowsAffected()
+		applied = n == 1
 		return err
 	})
+	return applied, err
 }
 
 func (s *SQLStore) ListDeliveries(ctx context.Context, subscriberID string, limit int) ([]Delivery, error) {
@@ -871,9 +881,10 @@ func (s *SQLStore) placeholder(n int) string {
 	return "?"
 }
 
-// RecordOutcome implements FailureCounter: a success zeroes the run, a dead
-// delivery extends it, and the conditional pause update lands for exactly
-// one caller once the run reaches pauseAt.
+// RecordOutcome implements FailureCounter: a success zeroes the run, and a
+// dead delivery extends an active subscriber's run and pauses it at pauseAt
+// in one statement, so no other outcome lands between the two and only the
+// call whose write turned the subscriber inactive is told it paused it.
 func (s *SQLStore) RecordOutcome(ctx context.Context, id string, dead bool, pauseAt int) (bool, error) {
 	if !dead {
 		return false, sqlbusy.Retry(ctx, func(ctx context.Context) error {
@@ -883,27 +894,19 @@ func (s *SQLStore) RecordOutcome(ctx context.Context, id string, dead bool, paus
 			return err
 		})
 	}
-	if err := sqlbusy.Retry(ctx, func(ctx context.Context) error {
-		_, err := s.db.ExecContext(ctx, fmt.Sprintf(
-			"UPDATE %s SET consecutive_failures = consecutive_failures + 1, revision = revision + 1 WHERE id = %s",
-			s.subTable, s.placeholder(1)), id)
-		return err
-	}); err != nil || pauseAt <= 0 {
-		return false, err
-	}
-	if s.betweenRunAndPause != nil {
-		s.betweenRunAndPause()
-	}
+	q := fmt.Sprintf(`UPDATE %s SET consecutive_failures = consecutive_failures + 1, revision = revision + 1,
+		active = CASE WHEN %s > 0 AND consecutive_failures + 1 >= %s THEN 0 ELSE active END
+		WHERE id = %s AND active = 1
+		RETURNING active`, s.subTable, s.placeholder(1), s.placeholder(2), s.placeholder(3))
 	var paused bool
 	err := sqlbusy.Retry(ctx, func(ctx context.Context) error {
-		res, err := s.db.ExecContext(ctx, fmt.Sprintf(
-			"UPDATE %s SET active = 0, revision = revision + 1 WHERE id = %s AND active = 1 AND consecutive_failures >= %s",
-			s.subTable, s.placeholder(1), s.placeholder(2)), id, pauseAt)
-		if err != nil {
-			return err
+		var active int
+		err := s.db.QueryRowContext(ctx, q, pauseAt, pauseAt, id).Scan(&active)
+		if errors.Is(err, sql.ErrNoRows) {
+			paused = false
+			return nil
 		}
-		n, err := res.RowsAffected()
-		paused = n == 1
+		paused = err == nil && active == 0
 		return err
 	})
 	return paused, err
