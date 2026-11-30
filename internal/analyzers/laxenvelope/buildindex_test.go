@@ -4,6 +4,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 )
 
@@ -38,6 +39,42 @@ func TestBuildIndexSkipsUnderscoreDirs(t *testing.T) {
 	}
 	got := buildIndex(root, "example.test").strict
 	want := map[string]string{"example.test/proto.T": "example.test/pub", "example.test/proto.U": "example.test/opts"}
+	if !maps.Equal(got, want) {
+		t.Fatalf("indexed %v, want %v", got, want)
+	}
+}
+
+func TestBuildIndexWalksLikeSourcewalk(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlinks")
+	}
+	root, outside := t.TempDir(), t.TempDir()
+	decode := func(typ string) string {
+		return "package p\n\nimport (\n\t\"example.test/handler\"\n\t\"example.test/proto\"\n)\n\n" +
+			"func f(b []byte) {\n\tvar x proto." + typ + "\n\t_ = handler.UnmarshalStrict(b, &x)\n}\n"
+	}
+	files := map[string]string{
+		filepath.Join(root, "go.mod"):          "module example.test\n",
+		filepath.Join(root, "bin", "p.go"):     decode("B"),
+		filepath.Join(root, "build", "p.go"):   decode("D"),
+		filepath.Join(root, "tmp", "p.go"):     decode("M"),
+		filepath.Join(root, "vendor", "p.go"):  decode("N"),
+		filepath.Join(root, ".hidden", "p.go"): decode("H"),
+		filepath.Join(outside, "p.go"):         decode("L"),
+	}
+	for path, body := range files {
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink(outside, filepath.Join(root, "linked")); err != nil {
+		t.Fatal(err)
+	}
+	got := buildIndex(root, "example.test").strict
+	want := map[string]string{"example.test/proto.L": "example.test/linked"}
 	if !maps.Equal(got, want) {
 		t.Fatalf("indexed %v, want %v", got, want)
 	}
