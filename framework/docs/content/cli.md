@@ -43,6 +43,7 @@ Run `gofastr help` for an overview or `gofastr <command> --help` for every flag.
 - **`gofastr build`**: run codegen, `go vet`, accessibility checks, embed checks, contract verification, and `go build` (default output `bin/server`).
   - Flags: `-o`/`--output`, `--pkg`, `--no-generate`, `--no-a11y`, `--no-embed-check`, `--no-contracts`, `--allow-unverified-embeds`.
 - **`gofastr test [flags] [packages]`**: run Go tests (`./...` by default). Supports `--run`, `--bench`, `--timeout`, `--race`, `--cover`, `--short`.
+  - Test logs are printed with terminal control characters removed. Long log lines do not change whether a test passes or fails.
 - **`gofastr docs [topic]`**: browse embedded docs offline (`--list`, `--grep <term>`).
 - **`gofastr docs serve`**: serve the docs site locally on `127.0.0.1:8083` (`--open`, `--port`, `--release vX.Y.Z`, `--refresh`, `--dir <path>`, or `--full` for live interactive demos).
 
