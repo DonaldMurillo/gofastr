@@ -206,6 +206,9 @@ few lines, and link the PR or the docs page for the rest.
   Writing a 1xx status without a final response caused `net/http` to emit
   an implicit empty `200 OK` on the wire
   ([#963](https://github.com/DonaldMurillo/gofastr/pull/963)).
+- **`gofastr test` no longer fails passing tests that log a line longer
+  than 64 KiB.** It prints the full scrubbed line and reports the test result
+  ([#960](https://github.com/DonaldMurillo/gofastr/pull/960)).
 
 - **`cache.MemoryCache.Set` preserves live entries when expired entries can make room.**
   With `WithMaxEntries`, inserting a new key at capacity removes expired entries
