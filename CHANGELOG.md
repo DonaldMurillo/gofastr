@@ -26,6 +26,10 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Added
 
+- **`stream.AdmitSeatFunc` and `stream.SeatCap`** in `core/stream`:
+  `AdmitSeat` with an eviction callback, and the per-caller cap it applies
+  (16 for 0). The MCP server's SSE subscriber seats now go through them. See
+  [Core packages](framework/docs/content/core-packages.md#corestream).
 - **`moduleproto.EncodeFrame(f, maxFrameBytes)`** marshals a process-module
   frame and returns `*moduleproto.OvercapError` when it passes the cap. The
   codec and the host's `413` check for `module.http` both use it. See

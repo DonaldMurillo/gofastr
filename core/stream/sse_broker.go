@@ -276,7 +276,7 @@ func (b *SSEBroker) Subscribe(w http.ResponseWriter, r *http.Request) {
 	}
 	var evicted *subscriber
 	if !replacing {
-		if seats := seatsFor(b.seatCap); seats > 0 && len(b.seatOrder[sub.principal]) >= seats {
+		if seats := SeatCap(b.seatCap); seats > 0 && len(b.seatOrder[sub.principal]) >= seats {
 			if b.seatOverflow != SeatOverflowEvictOldest || len(b.seatOrder[sub.principal]) == 0 {
 				b.mu.Unlock()
 				i18n.HTTPError(w, r, http.StatusTooManyRequests, i18n.ReasonTooManyStreams)

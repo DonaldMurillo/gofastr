@@ -13,7 +13,8 @@ const (
 	SeatOverflowEvictOldest
 )
 
-func seatsFor(n int) int {
+// SeatCap is the per-principal cap AdmitSeat applies for n: 16 for 0, and no cap for a negative n.
+func SeatCap(n int) int {
 	if n == 0 {
 		return defaultSeatsPerPrincipal
 	}
@@ -47,14 +48,19 @@ type SeatMember interface {
 // SeatOverflowEvictOldest it splices the oldest member and closes its
 // SeatDone channel first. The caller holds the lock on order.
 func AdmitSeat[S SeatMember](order map[string][]S, principal string, n int, overflow SeatOverflowPolicy, newSeat func(principal string) S) (S, bool) {
+	return AdmitSeatFunc(order, principal, n, overflow, newSeat, func(oldest S) { close(oldest.SeatDone()) })
+}
+
+// AdmitSeatFunc is AdmitSeat for a seat that is evicted by evict, called after the oldest seat is spliced out.
+func AdmitSeatFunc[S comparable](order map[string][]S, principal string, n int, overflow SeatOverflowPolicy, newSeat func(principal string) S, evict func(S)) (S, bool) {
 	var zero S
-	if seats := seatsFor(n); seats > 0 && len(order[principal]) >= seats {
+	if seats := SeatCap(n); seats > 0 && len(order[principal]) >= seats {
 		if overflow != SeatOverflowEvictOldest || len(order[principal]) == 0 {
 			return zero, false
 		}
 		oldest := order[principal][0]
 		SpliceSeat(order, principal, oldest)
-		close(oldest.SeatDone())
+		evict(oldest)
 	}
 	seat := newSeat(principal)
 	order[principal] = append(order[principal], seat)
