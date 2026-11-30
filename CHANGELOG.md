@@ -26,6 +26,10 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Added
 
+- **`moduleproto.EncodeFrame(f, maxFrameBytes)`** marshals a process-module
+  frame and returns `*moduleproto.OvercapError` when it passes the cap. The
+  codec and the host's `413` check for `module.http` both use it. See
+  [Process modules](framework/docs/content/process-modules.md).
 - **`schema.FieldProperty(f)`** in `core/schema` returns the JSON Schema
   property that `schema.JSONSchema` and `openapi.FieldToSchema` now both
   build on. `JSONSchema` changes to match the OpenAPI output: a decimal
