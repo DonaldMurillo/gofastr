@@ -187,6 +187,11 @@ few lines, and link the PR or the docs page for the rest.
   v5 leaves dotfiles out.
 
 ### Fixed
+- **BREAKING:** `static.Builder.BasePath` and `App.ExportStatic` now reject
+  invalid URL bases before writing files. Use a clean absolute path such as
+  `/docs` instead of a full URL, relative path, or ambiguous segments.
+  Both `""` and `"/"` export at the root without adding a second slash to
+  generated URLs; one trailing slash on a subpath is removed. ([#975](https://github.com/DonaldMurillo/gofastr/pull/975))
 - **Generated entity watches handle more SSE streams.** Go `Watch<Entity>`
   and JavaScript `client.<entity>.watch` accept a leading UTF-8 BOM, lone
   CR line endings, and bare `data` fields, and preserve event-field spacing
