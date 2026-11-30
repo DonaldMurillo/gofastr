@@ -191,6 +191,13 @@ few lines, and link the PR or the docs page for the rest.
   longer than 64 KiB.** Long statements no longer fail with
   `bufio.Scanner: token too long`
   ([#968](https://github.com/DonaldMurillo/gofastr/pull/968)).
+- **`Redirect` and `RedirectPattern`** collapse chains with intermediate query
+  strings or fragments to a single hop, carrying them to the final target.
+  A query-only self-redirect such as `Redirect("/a", "/a?x=1")` used to loop
+  in 308 responses; now `/a` does not redirect and returns 404 if no screen
+  matches. Exact redirect sources are normalized like requests: registering both
+  `Redirect("/café", …)` and `Redirect("/caf%C3%A9", …)` now panics as a duplicate
+  ([#964](https://github.com/DonaldMurillo/gofastr/pull/964)).
 - **Generated SDK watches preserve SSE data.** Go `Watch<Entity>` and
   JavaScript `client.<entity>.watch` preserve payload whitespace, join
   `data:` fields with newlines, and deliver empty data events. The generated
