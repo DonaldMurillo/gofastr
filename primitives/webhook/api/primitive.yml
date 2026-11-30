@@ -34,12 +34,13 @@ invariants:
       - test: battery/webhook/webhookapi.TestSelfServiceLifecycle
       - test: battery/webhook/webhookapi.TestRouteAnswersHoldTheirLimits
   - id: abuse-is-bounded
-    rule: A create past MaxPerOwner or MaxPerTenant is 409, a test inside TestCooldown of the last is 429 with Retry-After, a test of a paused webhook is 409, a URL that is not https (unless AllowHTTP) is 400, and a URL Subscribe refuses (internal, userinfo) is 400, an internal-address refusal with a fixed detail that never names the resolved address.
+    rule: A create past MaxPerOwner or MaxPerTenant is 409, a test inside TestCooldown of the last is 429 with Retry-After, a test of a paused webhook is 409, a URL that is not https (unless AllowHTTP) is 400, and a URL Subscribe refuses (internal, userinfo) is 400, an internal-address refusal with a fixed detail that never names the resolved address; a delivery the dial-time guard refused shows a fixed last error in the deliveries answer, never the address.
     enforced_by:
       - test: battery/webhook/webhookapi.TestLimitsAndBadURL
       - test: battery/webhook/webhookapi.TestSelfServiceLifecycle
       - test: battery/webhook/webhookapi.TestUserURLsMustBeHTTPS
       - test: battery/webhook/webhookapi.TestAddressRefusalHidesTheResolvedAddress
+      - test: battery/webhook/webhookapi.TestDeliveriesHideARefusedAddress
       - test: battery/webhook/webhookapi.TestRouteAnswersHoldTheirLimits
   - id: requests-are-same-site-json
     rule: Every route sits behind handler.RefuseCrossSite, so a cross-site form post is 403 before any route runs, and a route that reads a body takes only JSON (415 otherwise) of at most 64 KiB (413 past it).

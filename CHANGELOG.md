@@ -59,7 +59,8 @@ few lines, and link the PR or the docs page for the rest.
   refused unless `Authorize` allows them. URLs must be https (`AllowHTTP`
   for local development), a cross-site form post is refused, and every
   answer is `no-store`. New `netguard.ErrInternalTarget` marks an
-  internal-address refusal. New in `battery/webhook`:
+  internal-address refusal; a delivery refused at dial time stores a
+  fixed last error without the address. New in `battery/webhook`:
   `Manager.TestIn`, `Manager.Scoped`, `ErrRefused`, `ErrTooSoon`,
   `ErrPaused`. See
   [Self-service routes](framework/docs/content/webhooks.md#self-service-routes-webhookapi).
