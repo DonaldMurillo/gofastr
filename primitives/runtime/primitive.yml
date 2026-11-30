@@ -149,9 +149,10 @@ invariants:
       - test: core-ui/check.TestLintKeyGuard_Repo
       - test: kiln/integration.TestBrowser_EscClosesModals
   - id: widget-trigger-says-what-is-open
-    rule: After every client navigation every data-cui-open trigger's aria-expanded is set from whether its widget is open, so a page that Back replays from the screen cache, saved before a navigation closed its modal, popover or panel, does not announce a closed widget as expanded, and a panel that stayed open across the navigation is still announced as expanded.
+    rule: After every client navigation every data-cui-open trigger's aria-expanded is set from whether its widget is open, so a page that Back replays from the screen cache, saved before a navigation closed its modal, popover or panel, does not announce a closed widget as expanded, and a panel that stayed open across the navigation is still announced as expanded, its trigger included when the navigation fetched it fresh with no aria-expanded.
     enforced_by:
       - test: core-ui/runtime.TestModalTriggerIsNotExpandedAfterBack
+      - test: core-ui/runtime.TestFetchedTriggerOfAnOpenPanelSaysExpanded
       - test: core-ui/runtime.TestPopoverMovedIntoASheetIsNotCachedWithThePage
   - id: modal-widget-is-a-native-dialog
     rule: A backdrop'd widget with default chrome is a <dialog> opened with showModal(), so Tab and assistive tech never reach the page behind it from the moment it opens; a close request (Escape, the back gesture) or a scrim click dismisses it through the one dismiss path only when the widget allows it, a scrim click only when the press started on the scrim, a non-modal widget opened over it mounts inside it so it is not inert, and a modal opened from inside it stacks on top and closes alone.
