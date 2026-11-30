@@ -187,11 +187,12 @@ few lines, and link the PR or the docs page for the rest.
   v5 leaves dotfiles out.
 
 ### Fixed
-- **`Redirect` and `RedirectPattern`** percent-encode spaces in redirect
-  targets for both 308 responses and in-app navigation. For example,
-  `/legacy/a%20b` now redirects to `/posts/a%20b`, not `/posts/a b`
-  ([#972](https://github.com/DonaldMurillo/gofastr/pull/972)).
-
+- **Kiln `render.Apply` route handlers log `effect.Response.WriteTo` errors
+  and answer `500` when the failure happens before response headers are
+  written**, instead of silently returning and letting `net/http` emit an
+  implicit empty `200 OK`. Post-header write errors are logged without
+  sending a duplicate header or error body
+  ([#965](https://github.com/DonaldMurillo/gofastr/pull/965)).
 - **BREAKING:** `freeze.AppSpecYAML` rejects map keys with control or invisible
   characters or invalid UTF-8. Rename those keys in your Kiln world before
   freezing. Freeze now quotes keys containing `:` or `#`
@@ -208,6 +209,10 @@ few lines, and link the PR or the docs page for the rest.
   stops at the hop before it, so the live server redirects to that last safe
   hop instead of not redirecting, and the static export no longer writes a
   stub or `_redirects` rule pointing at it ([#971](https://github.com/DonaldMurillo/gofastr/pull/971)).
+- **`Redirect` and `RedirectPattern`** percent-encode spaces in redirect
+  targets for both 308 responses and in-app navigation. For example,
+  `/legacy/a%20b` now redirects to `/posts/a%20b`, not `/posts/a b`
+  ([#972](https://github.com/DonaldMurillo/gofastr/pull/972)).
 - **Generated SDK watches preserve SSE data.** Go `Watch<Entity>` and
   JavaScript `client.<entity>.watch` preserve payload whitespace, join
   `data:` fields with newlines, and deliver empty data events. The generated
