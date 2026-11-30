@@ -403,3 +403,26 @@ func TestAuthorizeNearItsDeadlineEventuallySends(t *testing.T) {
 		t.Fatalf("the receiver got %d requests, want 1: a hook a little under its deadline was cut short on every claim", hits.Load())
 	}
 }
+
+// An answer that lands after the hook's deadline is a refusal even when the
+// answer and the deadline are both ready at the select, which picks between
+// them at random.
+func TestAuthorizeAnswerAfterTheDeadlineIsRefused(t *testing.T) {
+	late := make(chan struct{}, 1)
+	m := New(NewMemoryStore(), Options{Scoped: true, Logger: func(string, ...any) {},
+		AuthorizeScoped: func(ctx context.Context, _ Subscriber, _ string) bool {
+			<-ctx.Done()
+			late <- struct{}{}
+			return true
+		}})
+	m.beforeAuthorizeWait = func() {
+		<-late
+		time.Sleep(5 * time.Millisecond)
+	}
+	sub := Subscriber{ID: "s", Owner: "a"}
+	for i := 0; i < 64; i++ {
+		if ok, answered := m.askAuthorize(context.Background(), sub, "order.paid", time.Millisecond); ok || answered {
+			t.Fatalf("run %d: a true answer after the deadline = (ok %v, answered %v), want a refusal", i, ok, answered)
+		}
+	}
+}
