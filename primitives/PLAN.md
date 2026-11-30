@@ -394,8 +394,10 @@ Left judged only, all 22 in the stack's new primitives:
   `appgen.app/view-stubs-ship-verbatim`.
 
 Left unproven: the Windows and macOS desktop packaging rules, whose tests
-run only there (the Windows ones in `windows-init.yml`), and the
-Postgres-only migrate checks. Neither was watched failing here.
+run only there (the Windows ones in `windows-init.yml`). The
+Postgres-only migrate check, `cli.migrate/create-db-checks-first`, was
+later watched failing against a local Postgres 16: with the argument check
+skipped, `up --create-db` created the database before refusing.
 
 The replay eval after it ran on 2026-11-29 and held every number
 (`2026-11-29-replay-cmd-gofastr-sweep.md`): every graded cell fixed the
@@ -462,8 +464,11 @@ kinds apart (`156 twins left to merge, 1 kept apart`).
 
 Left judged only: 8 rules, listed in each PR. Left unproven: the
 Windows and macOS rules of `fileperm`, `atomicfile`, `filelock` and
-`procalive`, whose tests run only there, and `ecommerce`'s order-totals
-lock, which needs Postgres.
+`procalive`, whose tests run only there. `ecommerce`'s order-totals
+lock was later watched failing against a local Postgres 16: without the
+row lock two concurrent items summed to 5 instead of 15, and with the
+status read moved ahead of the lock an item write racing a move to
+`shipped` was accepted.
 
 The repository as a whole is at 6.0%, its tests at 11.8%. The replay
 eval after this stack held every number against the 2026-11-29 base: all
