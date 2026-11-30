@@ -126,3 +126,39 @@ func TestSDKAppPrefixTwoRootSpecs(t *testing.T) {
 		t.Fatalf("explicit prefix beside two specs: %q, %v", opts.apiPrefix, err)
 	}
 }
+
+// The Go SDK and the generated CLI call the path framework.App mounts the
+// entity API at, whichever spelling of the prefix they were given.
+func TestGeneratedClientsUseTheFrameworkAPIMount(t *testing.T) {
+	for prefix, want := range map[string]string{
+		"v1/api": "/v1/api", "/v1/api/": "/v1/api", "v1//api": "/v1/api", "./v1/api": "/v1/api",
+		"v1/api/.": "/v1/api", "v1/x/../api": "/v1/api", " v1/api ": "/v1/api", "": "", "/": "", "./": "",
+	} {
+		sdk, err := buildSDKSpec(sdkFixtureDecls(), &SdkOptions{name: "app", apiPrefix: prefix})
+		if err != nil {
+			t.Fatal(err)
+		}
+		opts := defaultCLIOptions()
+		opts.ApiPrefix = prefix
+		cli, err := buildCLISpec(cliFixtureDecls(), opts, "example.com/app/entities/client")
+		if err != nil {
+			t.Fatal(err)
+		}
+		doc := decodeJSONMap(t, `{"openapi":"3.0.3","servers":[{"url":"https://pets.example/`+strings.TrimSpace(prefix)+`"}],"paths":{"/pets":{"get":{"operationId":"listPets","responses":{"200":{"description":"ok"}}}}}}`)
+		served, err := BuildOpenAPICLISpec(doc, defaultCLIOptions(), "example.com/app/internal/client")
+		if err != nil {
+			t.Fatal(err)
+		}
+		flagged := defaultCLIOptions()
+		flagged.ApiPrefix, flagged.apiPrefixSet = prefix, true
+		overridden, err := BuildOpenAPICLISpec(doc, flagged, "example.com/app/internal/client")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for name, got := range map[string]string{"go sdk": sdk.APIPrefix, "cli": cli.APIPrefix, "openapi cli servers[0].url": served.APIPrefix, "openapi cli --api-prefix": overridden.APIPrefix} {
+			if got != want {
+				t.Errorf("%s with prefix %q calls %q, want %q, the framework's mount", name, prefix, got, want)
+			}
+		}
+	}
+}
