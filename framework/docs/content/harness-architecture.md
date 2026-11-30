@@ -2025,7 +2025,8 @@ discarded, not stored anywhere. The patterns run on each decoded
 string of the event payload, never on the serialized JSON, so a
 match next to a quote or an escape cannot leave an event that no
 longer parses. The export bundle's maintainer pass works the same
-way, and `bundle.json` counts any stored event it could not write
+way, over the same pattern list plus e-mail addresses and long hex
+tokens, and `bundle.json` counts any stored event it could not write
 in `skipped_events`.
 
 **TTL.** Full-content events (`TextDelta`, `ToolResult` body,

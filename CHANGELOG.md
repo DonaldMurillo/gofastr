@@ -97,6 +97,13 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Changed
 
+- **The harness maintainer export redacts every secret shape the session
+  store redacts on write**, from one shared list, plus e-mail addresses
+  and hex tokens. It now also catches `gho_` tokens, short `sk-` keys,
+  whole PEM key bodies and `NAME_API_KEY=value` assignments, and
+  `redactions.json` counts fine-grained GitHub tokens as `github-pat` and
+  provider keys as `provider-key`.
+
 - **The harness control transports share one set of request checks**,
   package `control/gate`. `mcpserver.HTTPHandler` gains `AllowedHosts`
   and `AllowedOrigins` and now refuses a browser `Origin` it does not
