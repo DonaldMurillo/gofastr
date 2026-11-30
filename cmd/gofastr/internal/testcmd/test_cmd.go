@@ -14,6 +14,8 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/textsafe"
 )
 
+var readLines = readTestLines
+
 func RunTest(args []string) {
 	if cli.HasHelpFlag(args) {
 		printTestUsage()
@@ -47,26 +49,25 @@ func RunTest(args []string) {
 
 	passed := 0
 	failed := 0
-	scanDone := make(chan error, 1)
+	readDone := make(chan error, 1)
 	go func() {
 		defer stdout.Close()
-		scanner := bufio.NewScanner(stdout)
-		for scanner.Scan() {
-			fmt.Println(colorizeTestLine(scanner.Text(), &passed, &failed))
-		}
-		if scanner.Err() != nil {
+		err := readLines(stdout, func(line string) {
+			fmt.Println(colorizeTestLine(line, &passed, &failed))
+		})
+		if err != nil {
 			_ = cmd.Process.Kill()
 		}
-		scanDone <- scanner.Err()
+		readDone <- err
 	}()
 	waitErr := cmd.Wait()
 	_ = output.Close()
-	scanErr := <-scanDone
+	readErr := <-readDone
 	stderrErr := stderr.flush()
 
-	if scanErr != nil {
+	if readErr != nil {
 		fmt.Println()
-		cli.Fail("test output truncated after %d passed / %d failed: %v", passed, failed, scanErr)
+		cli.Fail("test output truncated after %d passed / %d failed: %v", passed, failed, readErr)
 		cli.OsExit(1)
 		return
 	}
@@ -81,6 +82,22 @@ func RunTest(args []string) {
 
 	fmt.Println()
 	cli.Success("All tests passed! (%d passed, %d failed)", passed, failed)
+}
+
+func readTestLines(r io.Reader, onLine func(string)) error {
+	reader := bufio.NewReader(r)
+	for {
+		line, err := reader.ReadString('\n')
+		if len(line) > 0 {
+			onLine(strings.TrimSuffix(line, "\n"))
+		}
+		if err == io.EOF {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+	}
 }
 
 func colorizeTestLine(line string, passed, failed *int) string {

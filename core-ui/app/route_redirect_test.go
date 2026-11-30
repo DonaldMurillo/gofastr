@@ -41,6 +41,18 @@ func TestRedirectExactInRoutes(t *testing.T) {
 	}
 }
 
+func TestRedirectEscapedExactSourceInRoutes(t *testing.T) {
+	a := NewApp("t")
+	a.Redirect("/caf%C3%A9", "/new")
+	routes := a.Routes()
+	if len(routes) != 1 || routes[0].Path != "/caf%C3%A9" || routes[0].RedirectTo != "/new" {
+		t.Fatalf("Routes() = %+v, want /caf%%C3%%A9 -> /new", routes)
+	}
+	if target, ok := a.ResolveRedirect(routes[0].Path); !ok || target != "/new" {
+		t.Errorf("ResolveRedirect(%q) = %q, %v; want /new, true", routes[0].Path, target, ok)
+	}
+}
+
 // --- pattern redirects with param passthrough ---
 
 func TestRedirectPatternParamPassthrough(t *testing.T) {
@@ -146,6 +158,41 @@ func TestRedirectCycleFailsClosed(t *testing.T) {
 	a := NewApp("t")
 	a.Redirect("/a", "/b")
 	a.Redirect("/b", "/a")
+	if target, ok := a.ResolveRedirect("/a"); ok {
+		t.Errorf("cycle must not resolve, got %q", target)
+	}
+}
+
+func TestRedirectPatternChainWithSuffixes(t *testing.T) {
+	a := NewApp("t")
+	a.Redirect("/old", "/middle/42?view=all#section")
+	a.RedirectPattern("/middle/{id}", "/studio/{id}/?view=grid")
+	a.Redirect("/studio/42/", "/new")
+	if target, ok := a.ResolveRedirect("/old"); !ok || target != "/new?view=grid#section" {
+		t.Errorf("ResolveRedirect(/old) = %q, %v; want /new?view=grid#section, true", target, ok)
+	}
+}
+
+func TestRedirectChainPathAndFragment(t *testing.T) {
+	for _, c := range []struct{ name, middle, next, want string }{
+		{"fragment-precedence", "/middle/slug#first", "/new#last", "/new#last"},
+		{"hop-path-normalization", "/middle/a%2fb?x=1", "/new/{id}", "/new/a%2Fb?x=1"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			a := NewApp("t")
+			a.Redirect("/old", c.middle)
+			a.RedirectPattern("/middle/{id}", c.next)
+			if target, ok := a.ResolveRedirect("/old"); !ok || target != c.want {
+				t.Errorf("ResolveRedirect(/old) = %q, %v; want %q, true", target, ok, c.want)
+			}
+		})
+	}
+}
+
+func TestRedirectCycleWithSuffixesFailsClosed(t *testing.T) {
+	a := NewApp("t")
+	a.Redirect("/a", "/b?view=all")
+	a.Redirect("/b", "/a#section")
 	if target, ok := a.ResolveRedirect("/a"); ok {
 		t.Errorf("cycle must not resolve, got %q", target)
 	}

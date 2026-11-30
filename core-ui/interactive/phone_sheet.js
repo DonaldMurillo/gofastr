@@ -58,7 +58,9 @@
     new MutationObserver(() => follow(pill, sheet))
       .observe(sheet, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['aria-current'] });
     sheet.addEventListener('click', (e) => {
-      const a = e.target.closest && e.target.closest('a[href]');
+      // A link that opens a widget (data-cui-open) leaves the sheet up:
+      // the widget opens over it.
+      const a = e.target.closest && e.target.closest('a[href]:not([data-cui-open])');
       if (a && sheet.contains(a) && open(sheet)) sheet.hidePopover();
     });
     // A sheet that hangs from a bar hangs from where the bar is drawn:
