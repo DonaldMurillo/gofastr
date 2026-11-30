@@ -52,7 +52,10 @@ func exportLines(t *testing.T, app *framework.App, name string) int {
 // under its configured name.
 func TestEraseRemovesOwnedDeliveries(t *testing.T) {
 	db := eraseTestDB(t)
-	store, err := NewSQLStore(db, WithSQLAllowPlaintext(), WithSQLDeliveriesTable("outgoing"))
+	// Its own subscriber table: the export and erase registry is process
+	// wide, and a scoped store another test opened on the default name
+	// registers an owner eraser this unscoped table cannot answer.
+	store, err := NewSQLStore(db, WithSQLAllowPlaintext(), WithSQLDeliveriesTable("outgoing"), WithSQLSubscribersTable("outgoing_subs"))
 	if err != nil {
 		t.Fatal(err)
 	}
