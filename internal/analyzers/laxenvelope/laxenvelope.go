@@ -13,6 +13,7 @@ import (
 	"go/token"
 	"go/types"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -893,13 +894,27 @@ func collectStrictCalls(f *ast.File, ownPath string, idx *strictIndex) {
 		if typ == nil {
 			return
 		}
-		if q := qualifyTypeExpr(typ, imports); q != "" {
-			for _, name := range names {
+		q := qualifyTypeExpr(typ, imports)
+		for _, name := range names {
+			if q == "" {
+				delete(types_, name.Name)
+			} else {
 				types_[name.Name] = q
 			}
 		}
 	}
+	var stack []ast.Node
+	var saved []map[string]string
 	ast.Inspect(f, func(n ast.Node) bool {
+		if n == nil {
+			if _, ok := stack[len(stack)-1].(*ast.FuncLit); ok {
+				types_ = saved[len(saved)-1]
+				saved = saved[:len(saved)-1]
+			}
+			stack = stack[:len(stack)-1]
+			return true
+		}
+		stack = append(stack, n)
 		switch v := n.(type) {
 		case *ast.FuncDecl:
 			clear(types_)
@@ -914,7 +929,8 @@ func collectStrictCalls(f *ast.File, ownPath string, idx *strictIndex) {
 				}
 			}
 		case *ast.FuncLit:
-			clear(types_)
+			saved = append(saved, types_)
+			types_ = maps.Clone(types_)
 			if v.Type != nil {
 				for _, field := range v.Type.Params.List {
 					record(field.Names, field.Type)

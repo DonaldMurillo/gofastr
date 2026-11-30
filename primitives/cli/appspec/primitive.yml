@@ -33,6 +33,8 @@ invariants:
       - test: cmd/gofastr/internal/appspec.TestAPIMountChecksNormalizeAnUndecodedPrefix
       - test: cmd/gofastr/internal/appgen.TestAPIPrefixSpellingsShareTheFrameworkMount
       - test: cmd/gofastr/internal/appgen.TestScreenAPIBaseMatchesTheFrameworkMount
+      - test: cmd/gofastr/internal/appgen.TestNavHrefRequiresGET
+      - test: cmd/gofastr/internal/appgen.TestE2ETargetUsesTable
     judge: Does this change build an entity API path from APIPrefix with strings.Trim or a hand-added slash instead of APIBase?
     applies:
       - cmd/gofastr/internal/appgen/appspec_assets.go

@@ -15,6 +15,8 @@ func MountShapes() []http.Handler {
 		limitOtherTarget(http.HandlerFunc(otherTargetRead)),
 		limitTwice(http.HandlerFunc(twiceRead)),
 		limitDeadCode(http.HandlerFunc(deadCodeRead)),
+		limitOtherSource(http.HandlerFunc(otherSourceRead)),
+		limitCloneSource(http.HandlerFunc(cloneSourceRead)),
 	}
 }
 
@@ -97,5 +99,31 @@ func limitDeadCode(next http.Handler) http.Handler {
 }
 
 func deadCodeRead(w http.ResponseWriter, r *http.Request) {
+	_, _ = io.ReadAll(r.Body) // want `reads an inbound request body with no size cap`
+}
+
+// The cap reads from a wrapper around the body, not the handler's own
+// r.Body.
+func limitOtherSource(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r.Body = http.MaxBytesReader(w, io.NopCloser(r.Body), maxBody)
+		next.ServeHTTP(w, r)
+	})
+}
+
+func otherSourceRead(w http.ResponseWriter, r *http.Request) {
+	_, _ = io.ReadAll(r.Body) // want `reads an inbound request body with no size cap`
+}
+
+// The cap reads another request's body.
+func limitCloneSource(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r2 := r.Clone(r.Context())
+		r.Body = http.MaxBytesReader(w, r2.Body, maxBody)
+		next.ServeHTTP(w, r)
+	})
+}
+
+func cloneSourceRead(w http.ResponseWriter, r *http.Request) {
 	_, _ = io.ReadAll(r.Body) // want `reads an inbound request body with no size cap`
 }
