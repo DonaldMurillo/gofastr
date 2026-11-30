@@ -12,7 +12,6 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/cli"
 	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/loopback"
-	"github.com/DonaldMurillo/gofastr/core/config"
 	"github.com/DonaldMurillo/gofastr/core/mediatype"
 	"github.com/DonaldMurillo/gofastr/framework/dev"
 )
@@ -58,7 +57,7 @@ func newDevHold(addr string) (*devHold, error) {
 		addr:       ln.Addr().String(),
 		idPrefix:   fmt.Sprintf("gofastr-dev-hold-%d-", time.Now().UnixNano()),
 		exposed:    exposed,
-		liveReload: !exposed || config.EnvBool(dev.LiveReloadExposeEnv),
+		liveReload: dev.LiveReloadKept(!exposed),
 		phase:      holdBuilding,
 		changed:    make(chan struct{}),
 	}
