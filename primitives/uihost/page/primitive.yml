@@ -40,6 +40,10 @@ invariants:
       - test: framework/uihost.TestRedirectChainWithQueryOrFragment
       - test: framework/uihost.TestDeclarativeRedirectEscapesLocationOnTheWire
     judge: Does this change drop the handler.IsSafeRelativePath check in front of the declarative redirect's http.Redirect, which core-ui/app's own refusal currently hides from every test?
+  - id: policy-redirect-escapes-location
+    rule: A screen policy's 303 response percent-encodes spaces in Location instead of sending them raw.
+    enforced_by:
+      - test: framework/uihost.TestPolicyRedirectEscapesLocationOnTheWire
   - id: negotiable-page-varies-on-accept
     rule: Both the markdown and the HTML answer of a page under markdown negotiation carry Vary Accept.
     enforced_by:

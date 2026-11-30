@@ -182,6 +182,10 @@ func membersOnly(ctx context.Context) app.Decision {
 
 ### Per-SSR-screen policies
 
+When a screen policy returns `decide.Redirect("/search?q=a b")`, the host
+sends `/search?q=a%20b` in `Location` for HTML and negotiated Markdown,
+or in `X-Gofastr-Location` for an in-app navigation to a safe relative URL.
+
 Gate `uihost` screens before `Load()` runs using `auth.SessionPolicy` (defaults to `Redirect("/login?next=...")`) and `auth.RolePolicy` (defaults to `Block(403)`, also consults any `access.Decider`):
 
 ```go
