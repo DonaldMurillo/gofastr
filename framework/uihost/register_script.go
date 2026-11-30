@@ -2,11 +2,10 @@ package uihost
 
 import (
 	"fmt"
-	"net/url"
 	"slices"
 	"sort"
-	"strings"
-	"unicode"
+
+	"github.com/DonaldMurillo/gofastr/internal/samepath"
 )
 
 type externalScript struct {
@@ -43,7 +42,7 @@ func (ds *UIHost) RegisterDocumentScript(src string, scope func(path string) boo
 }
 
 func (ds *UIHost) registerScript(s externalScript, caller string) error {
-	if !validExternalScriptSrc(s.src) {
+	if !samepath.Valid(s.src) {
 		return fmt.Errorf("uihost: %s: invalid src %q: must be a same-origin absolute path (\"/x.js\"), optionally with a query (\"/x.js?v=abc\")", caller, s.src)
 	}
 	ds.scriptMu.Lock()
@@ -92,42 +91,4 @@ func (ds *UIHost) markServingBegun() {
 	ds.scriptMu.Lock()
 	ds.servingStarted.Store(true)
 	ds.scriptMu.Unlock()
-}
-
-func validExternalScriptSrc(src string) bool {
-	if src == "" {
-		return false
-	}
-	if !strings.HasPrefix(src, "/") || strings.HasPrefix(src, "//") {
-		return false
-	}
-	if i, j := strings.IndexByte(src, ':'), strings.IndexByte(src, '/'); i >= 0 && (j < 0 || i < j) {
-		return false
-	}
-	u, err := url.Parse(src)
-	if err != nil {
-		return false
-	}
-	if u.Scheme != "" || u.Opaque != "" || u.Host != "" {
-		return false
-	}
-	if strings.Contains(src, "#") || u.Fragment != "" {
-		return false
-	}
-	if hasControlOrBackslash(src) || hasControlOrBackslash(u.Path) {
-		return false
-	}
-	if !strings.HasPrefix(u.Path, "/") || strings.HasPrefix(u.Path, "//") {
-		return false
-	}
-	for _, seg := range strings.Split(u.Path, "/") {
-		if seg == "." || seg == ".." {
-			return false
-		}
-	}
-	return true
-}
-
-func hasControlOrBackslash(s string) bool {
-	return strings.ContainsRune(s, '\\') || strings.IndexFunc(s, unicode.IsControl) >= 0
 }

@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
@@ -16,6 +15,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/router"
 	corestatic "github.com/DonaldMurillo/gofastr/core/static"
 	"github.com/DonaldMurillo/gofastr/framework/uihost"
+	"github.com/DonaldMurillo/gofastr/internal/samepath"
 )
 
 const (
@@ -167,7 +167,7 @@ func validateTool(t Tool) (Tool, string, error) {
 	default:
 		return t, "method", fmt.Errorf("webmcp: Register(%q): unsupported method %q (GET, POST, PUT, PATCH, DELETE)", t.Name, t.Method)
 	}
-	if !validToolPath(t.Path) {
+	if !samepath.Valid(t.Path) {
 		return t, "path", fmt.Errorf("webmcp: Register(%q): Path %q must be a same-origin absolute path (\"/api/x\", query allowed; no scheme, host, fragment, backslash, control chars, or \".\"/\"..\" segments)", t.Name, t.Path)
 	}
 	if len(t.InputSchema) == 0 {
@@ -350,39 +350,4 @@ func hashHex(b []byte) string {
 		h *= prime
 	}
 	return fmt.Sprintf("%016x", h)
-}
-
-func validToolPath(p string) bool {
-	if p == "" || !strings.HasPrefix(p, "/") || strings.HasPrefix(p, "//") {
-		return false
-	}
-	if strings.ContainsAny(p, "\\#") {
-		return false
-	}
-	for _, r := range p {
-		if r < 0x20 || r == 0x7f {
-			return false
-		}
-	}
-	pathOnly := pathPortion(p)
-	decoded, err := url.PathUnescape(pathOnly)
-	if err != nil {
-		return false
-	}
-	if strings.ContainsRune(decoded, '\\') {
-		return false
-	}
-	for _, r := range decoded {
-		if r < 0x20 || r == 0x7f {
-			return false
-		}
-	}
-	for _, form := range []string{pathOnly, decoded} {
-		for _, seg := range strings.Split(form, "/") {
-			if seg == "." || seg == ".." {
-				return false
-			}
-		}
-	}
-	return true
 }
