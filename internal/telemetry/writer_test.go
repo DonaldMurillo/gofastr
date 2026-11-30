@@ -55,7 +55,7 @@ var day0 = time.Date(2026, 11, 10, 0, 0, 0, 0, time.UTC)
 // line is on disk the moment WriteLog returns: nothing is closed or
 // flushed before the reads.
 func TestWriterWritesDayFilesTheStoreReads(t *testing.T) {
-	dir := t.TempDir()
+	dir := filepath.Join(t.TempDir(), "telemetry")
 	ck := &clock{t: day0.Add(23*time.Hour + 59*time.Minute)}
 	w, err := newWriter(Config{Dir: dir}, ck.now, false)
 	if err != nil {
@@ -80,8 +80,14 @@ func TestWriterWritesDayFilesTheStoreReads(t *testing.T) {
 		t.Fatalf("files %v, want %v", got, want)
 	}
 	// Windows has no mode bits to check.
-	if info, err := os.Stat(filepath.Join(dir, "logs-20261110.jsonl")); err != nil || (runtime.GOOS != "windows" && info.Mode().Perm()&0o077 != 0) {
-		t.Fatalf("day file mode %v, err %v: want owner-only", info.Mode(), err)
+	for _, path := range []string{dir, filepath.Join(dir, "logs-20261110.jsonl")} {
+		info, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if runtime.GOOS != "windows" && info.Mode().Perm()&0o077 != 0 {
+			t.Fatalf("%s mode %v: want owner-only", filepath.Base(path), info.Mode())
+		}
 	}
 	s, err := Open(Config{Dir: dir})
 	if err != nil {

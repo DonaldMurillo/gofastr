@@ -111,6 +111,29 @@ func TestDatabaseURLReferenceIsNoFallback(t *testing.T) {
 	}
 }
 
+// With no committed fallback, openDB refuses an empty DATABASE_URL before
+// it resolves a driver, so the app never boots on an empty DSN; a plain
+// DSN stays the fallback and needs no refusal.
+func TestNoFallbackDSNRefusesAnEmptyDatabaseURL(t *testing.T) {
+	const refusal = "\tif dsn == \"\" {\n\t\treturn nil, fmt.Errorf(\"DATABASE_URL is not set"
+	for _, tc := range []struct {
+		driver, url string
+		refuses     bool
+	}{
+		{"postgres", "postgres://app:fixturecredential@db:5432/app", true},
+		{"postgres", "${DATABASE_URL}", true},
+		{"sqlite", "file:plain.db", false},
+	} {
+		bp := appspec.AppSpec{App: appspec.AppSpecApp{Name: "store", Module: "local/store", DBDriver: tc.driver, DBURL: tc.url}}
+		main := RenderAppSpecMain(bp)
+		openDB := main[strings.Index(main, "func openDB"):]
+		at, resolve := strings.Index(openDB, refusal), strings.Index(openDB, "runtimeIsolation.Database(")
+		if got := at >= 0 && at < resolve; got != tc.refuses {
+			t.Errorf("DSN %q: openDB refuses an empty DATABASE_URL = %v, want %v:\n%s", tc.url, got, tc.refuses, openDB)
+		}
+	}
+}
+
 // With no app.base_url the sitemap falls back to the devBaseURL constant,
 // so a reader of the source tells it apart from a declared base URL.
 func TestDevBaseURLIsAConstant(t *testing.T) {

@@ -41,6 +41,10 @@ invariants:
       - test: battery/auth.TestTokenMiddleware_ExposesTokenID
       - test: battery/auth.TestTokenMiddleware_LastUsedThrottle
       - test: battery/auth.TestEventStreamClosesOnRevocation
+  - id: api-scopes-clean-the-prefix
+    rule: RequireAPIScopes cleans its prefix with mountpath.NormalizePrefix, as framework.WithAPIPrefix does, so a prefix such as v1//api scopes the /v1/api mount the entity API answers at rather than a path no request takes.
+    enforced_by:
+      - test: battery/auth.TestAPIScopesCleanThePrefix
   - id: api-scopes-from-the-route
     rule: RequireAPIScopes requires <resource>:read for GET and HEAD and <resource>:write otherwise, from every candidate resource of an unrouted path.
     enforced_by:
