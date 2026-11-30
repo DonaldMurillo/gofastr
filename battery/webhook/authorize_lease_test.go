@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -163,5 +164,78 @@ func TestAuthorizeDeadlineFitsTheLease(t *testing.T) {
 	m.tick(ctx)
 	if got := time.Duration(left.Load()); got <= 0 || got > 2*time.Second+100*time.Millisecond {
 		t.Errorf("the hook's deadline before a send = %s, want at most the 3s lease less the 1s send budget", got)
+	}
+}
+
+// With AuthorizeScoped set, New sizes a LeasedStore's lease for the hook's
+// full deadline plus the send, and logs the raise; a lease that already
+// fits, a store without leases and a Manager without the hook keep theirs.
+func TestNewSizesTheLeaseForAuthorize(t *testing.T) {
+	hook := func(context.Context, Subscriber, string) bool { return true }
+	for _, c := range []struct {
+		name    string
+		store   Store
+		hook    func(context.Context, Subscriber, string) bool
+		lease   time.Duration
+		timeout time.Duration
+		want    time.Duration
+		logged  bool
+	}{
+		{"short-lease", NewMemoryStore(), hook, 2 * time.Second, time.Second, 6 * time.Second, true},
+		{"lease-at-the-client-timeout", NewMemoryStore(), hook, time.Second, time.Second, 6 * time.Second, true},
+		{"no-client-timeout", NewMemoryStore(), hook, 8 * time.Second, 0, 10 * time.Second, true},
+		{"long-client-timeout", NewMemoryStore(), hook, 12 * time.Second, 10 * time.Second, 12 * time.Second, false},
+		{"fits", NewMemoryStore(), hook, 30 * time.Second, 10 * time.Second, 30 * time.Second, false},
+		{"no-hook", NewMemoryStore(), nil, 2 * time.Second, time.Second, 2 * time.Second, false},
+		{"unleased-store", unleasedStore{}, hook, 2 * time.Second, time.Second, 2 * time.Second, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			var logs strings.Builder
+			m := New(c.store, Options{AuthorizeScoped: c.hook, LeasePeriod: c.lease,
+				HTTPClient: &http.Client{Timeout: c.timeout},
+				Logger:     func(format string, _ ...any) { logs.WriteString(format + "\n") }})
+			if m.opts.LeasePeriod != c.want {
+				t.Errorf("LeasePeriod = %s, want %s", m.opts.LeasePeriod, c.want)
+			}
+			if raised := strings.Contains(logs.String(), "AuthorizeScoped"); raised != c.logged {
+				t.Errorf("logged the authorize raise = %v: %q", raised, logs.String())
+			}
+		})
+	}
+}
+
+// A hook slower than what a short lease once left it (lease 2s, client
+// timeout 1s: about 1s) but inside its 5s deadline is waited for, and the
+// delivery is sent instead of handed back on every tick.
+func TestSlowAuthorizeOnAShortLeaseStillSends(t *testing.T) {
+	var hits, asked atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { hits.Add(1) }))
+	t.Cleanup(srv.Close)
+	m := New(NewMemoryStore(), Options{Scoped: true, AllowPrivateNetworks: true, LeasePeriod: 2 * time.Second,
+		HTTPClient: &http.Client{Timeout: time.Second}, Logger: func(string, ...any) {},
+		AuthorizeScoped: func(context.Context, Subscriber, string) bool {
+			if asked.Add(1) > 1 {
+				time.Sleep(1500 * time.Millisecond)
+			}
+			return true
+		}})
+	loopbackScoped(m)
+	ctx := context.Background()
+	sub := storeScoped(t, m, Scope{Owner: "a"}, Subscriber{URL: srv.URL, Secret: "x"})
+	if _, err := m.PublishScoped(ctx, Scope{Owner: "a"}, "order.paid", []byte(`{}`)); err != nil {
+		t.Fatal(err)
+	}
+	for range 3 {
+		m.tick(ctx)
+		if hits.Load() > 0 {
+			break
+		}
+	}
+	if hits.Load() != 1 {
+		t.Fatalf("the receiver got %d requests after three ticks, want 1: a slow hook released the claim every time", hits.Load())
+	}
+	ds, _ := m.store.ListDeliveries(ctx, sub.ID, 0)
+	if len(ds) != 1 || ds[0].Status != StatusSuccess {
+		t.Errorf("the delivery = %+v, want success", ds)
 	}
 }

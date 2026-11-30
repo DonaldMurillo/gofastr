@@ -215,7 +215,7 @@ type Options struct {
 	// AllowPlaintextAuth lets a subscriber with Auth use an http:// URL.
 	AllowPlaintextAuth bool
 	SignatureTolerance time.Duration // documentation only: receivers pass it to VerifyTimestamped
-	LeasePeriod        time.Duration // claim lease with a LeasedStore; default 30s, raised past the client timeout
+	LeasePeriod        time.Duration // claim lease with a LeasedStore; default 30s, raised past the client timeout and, with AuthorizeScoped, to hold its deadline and a send
 
 	// Signature signs deliveries in a receiver's existing scheme; nil keeps
 	// the GoFastr format.
@@ -247,7 +247,8 @@ type Options struct {
 	// AuthorizeScoped, when set, is asked about every owner or tenant
 	// subscriber at publish and again before each send: false skips it at
 	// publish and dead-letters the delivery unsent. It must be fast: it runs
-	// under a 5s deadline, and a timeout or a panic counts as false. Global
+	// under a 5s deadline, and a timeout or a panic counts as false; New
+	// raises LeasePeriod to hold that deadline and a send. Global
 	// subscribers are never asked. Subscriber.CreatedBy names who made it.
 	AuthorizeScoped func(ctx context.Context, sub Subscriber, event string) bool
 
@@ -345,6 +346,12 @@ func New(s Store, opts Options) *Manager {
 				"so a slow receiver cannot outlive its claim and be sent the delivery twice", opts.LeasePeriod, t, raised)
 			opts.LeasePeriod = raised
 		}
+		if t := opts.HTTPClient.Timeout; opts.AuthorizeScoped != nil && !authorizeFits(opts.LeasePeriod, t, defaultAuthorizeTimeout) {
+			raised := leaseForAuthorize(t, defaultAuthorizeTimeout)
+			opts.Logger("webhook: LeasePeriod %s cannot hold AuthorizeScoped's %s deadline and a send; raised to %s "+
+				"so a slow hook cannot hand the delivery back on every tick", opts.LeasePeriod, defaultAuthorizeTimeout, raised)
+			opts.LeasePeriod = raised
+		}
 	}
 	m := &Manager{
 		authorizeTimeout: defaultAuthorizeTimeout,
@@ -393,6 +400,29 @@ func leaseForClientTimeout(timeout time.Duration) time.Duration {
 		return maxLease
 	}
 	return 2 * timeout
+}
+
+// authorizeFits reports whether a claim of lease leaves the hook its full
+// deadline after the send budget sendBudget would set aside.
+func authorizeFits(lease, timeout, deadline time.Duration) bool {
+	send := lease / 2
+	if timeout > 0 {
+		send = min(timeout, send)
+	}
+	return lease-send >= deadline
+}
+
+// leaseForAuthorize is the hook's deadline plus the client timeout, or
+// twice the deadline with no timeout.
+func leaseForAuthorize(timeout, deadline time.Duration) time.Duration {
+	const maxLease = time.Duration(1<<63 - 1)
+	if timeout <= 0 {
+		return 2 * deadline
+	}
+	if timeout > maxLease-deadline {
+		return maxLease
+	}
+	return deadline + timeout
 }
 
 func (m *Manager) logf(format string, args ...any) {
@@ -879,7 +909,7 @@ func (m *Manager) attempt(ctx context.Context, d Delivery) {
 	if err != nil {
 		m.failuresTotal.Add(1)
 		d.Status = StatusFailed
-		d.LastError = err.Error()
+		d.LastError = transportError(err)
 		d.ResponseStatus, d.ResponseBody = 0, ""
 		m.settleFailure(ctx, *sub, &d)
 		return
