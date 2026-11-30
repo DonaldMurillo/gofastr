@@ -103,6 +103,12 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Changed
 
+- **The log battery's file sink, the harness log and kiln's journal open
+  their file one way**: a symlink at the path is refused on every platform
+  (the file sink refused it only where `O_NOFOLLOW` exists), and the
+  harness log and journal also open with `O_NOFOLLOW`, so a symlink swapped
+  in after the check is not followed.
+
 - **The harness argv summary moved to `permission.ArgvSummary`**, beside
   quiet mode's parser of it; `engine.FormatArgvSummary` is gone. The
   summaries it writes are unchanged.
