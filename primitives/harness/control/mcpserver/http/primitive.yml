@@ -18,7 +18,7 @@ invariants:
       - test: framework/experimental/harness/control/mcpserver.TestMCPTokenScopeEnforced
       - test: framework/experimental/harness/control/mcpserver.TestMCPCommandScopeEnforced
   - id: json-content-type-only
-    rule: A POST whose Content-Type is not application/json or application/*+json is refused 415.
+    rule: A POST whose Content-Type handler.IsJSONContentType refuses, anything but application/json or a type with a +json suffix, is refused 415.
     enforced_by:
       - test: framework/experimental/harness/control/mcpserver.TestHTTPPOSTRejectsTextPlain
       - test: framework/experimental/harness/control/mcpserver.TestHTTPPOSTRejectsMissingContentType
@@ -28,11 +28,11 @@ invariants:
       - test: framework/experimental/harness/control/mcpserver.TestHTTPPOSTSessionIDStripsNewlines
       - test: framework/experimental/harness/control/mcpserver.TestHTTPGETSessionIDStripsNewlines
   - id: replayed-sse-is-defanged
-    rule: A replayed SSE payload has CR and NUL removed, every line prefixed with data, and every event, id, retry or data directive inside it rewritten, so it cannot forge a second event or directive.
+    rule: A replayed SSE payload is framed by mcp.StreamSSE, CRLF and CR turned into LF and every line written as its own data line, so it cannot forge a second event or directive.
     enforced_by:
       - test: framework/experimental/harness/control/mcpserver.TestHTTPGETReplayStripsInjectedSecondEvent
       - test: framework/experimental/harness/control/mcpserver.TestHTTPGETReplayStripsInjectedIDDirective
-      - test: framework/experimental/harness/control/mcpserver.TestSSEDataCarriesNoCR
+      - test: framework/experimental/harness/control/mcpserver.TestSSEFramingParity
   - id: every-response-no-store
     rule: Every POST, GET and DELETE response carries Cache-Control no-store.
     enforced_by:

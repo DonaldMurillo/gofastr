@@ -7,13 +7,14 @@ import (
 	"fmt"
 	"io"
 	"log"
-	"mime"
 	"net/http"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/DonaldMurillo/gofastr/core/handler"
 	"github.com/DonaldMurillo/gofastr/core/i18n"
+	"github.com/DonaldMurillo/gofastr/core/mcp"
 	"github.com/DonaldMurillo/gofastr/core/stream"
 
 	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/control"
@@ -113,53 +114,9 @@ func sanitizeSessionID(s string) string {
 	return b.String()
 }
 
-func isAcceptableJSONContentType(ct string) bool {
-	if ct == "" {
-		return false
-	}
-	mt, _, err := mime.ParseMediaType(ct)
-	if err != nil {
-		return false
-	}
-	if mt == "application/json" {
-		return true
-	}
-	if strings.HasPrefix(mt, "application/") && strings.HasSuffix(mt, "+json") {
-		return true
-	}
-	return false
-}
-
-func sanitizeSSEData(payload []byte) []byte {
-	cleaned := make([]byte, 0, len(payload))
-	for _, c := range payload {
-		if c == '\r' || c == 0 {
-			continue
-		}
-		cleaned = append(cleaned, c)
-	}
-	lines := bytes.Split(cleaned, []byte{'\n'})
-	var out bytes.Buffer
-	for _, ln := range lines {
-		out.WriteString("data: ")
-		out.Write(defangSSEDirectives(ln))
-		out.WriteByte('\n')
-	}
-	out.WriteByte('\n')
-	return out.Bytes()
-}
-
-func defangSSEDirectives(ln []byte) []byte {
-	s := string(ln)
-	for _, kw := range []string{"event:", "id:", "retry:", "data:"} {
-		s = strings.ReplaceAll(s, kw, kw[:len(kw)-1]+"_:")
-	}
-	return []byte(s)
-}
-
 func (h *HTTPHandler) handlePOST(w http.ResponseWriter, r *http.Request, sessID string, claims *auth.Claims) {
 	defer r.Body.Close()
-	if !isAcceptableJSONContentType(r.Header.Get("Content-Type")) {
+	if !handler.IsJSONContentType(r.Header.Get("Content-Type")) {
 		i18n.HTTPError(w, r, http.StatusUnsupportedMediaType, i18n.ReasonJSONMediaType)
 		return
 	}
@@ -225,7 +182,7 @@ func (h *HTTPHandler) handleGET(w http.ResponseWriter, r *http.Request, sessID s
 	rc := http.NewResponseController(w)
 	for _, ev := range sess.drain() {
 		_ = rc.SetWriteDeadline(time.Now().Add(sseWriteTimeout))
-		_, _ = w.Write(sanitizeSSEData(ev))
+		mcp.StreamSSE(w, "", string(ev))
 		flusher.Flush()
 		_ = rc.SetWriteDeadline(time.Time{})
 	}

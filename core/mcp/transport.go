@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"mime"
 	"net/http"
 	"slices"
 	"strings"
@@ -29,19 +28,8 @@ const sseWriteTimeout = 10 * time.Second
 
 const sseKeepAliveEvery = 15 * time.Second
 
-func isMCPJSONContentType(ct string) bool {
-	if ct == "" {
-		return false
-	}
-	mt, _, err := mime.ParseMediaType(ct)
-	if err != nil {
-		return false
-	}
-	return mt == "application/json" || strings.HasSuffix(mt, "+json")
-}
-
 func decodeMCPRequest(w http.ResponseWriter, r *http.Request, req *Request) (ok, notification bool) {
-	if !isMCPJSONContentType(r.Header.Get("Content-Type")) {
+	if !handler.IsJSONContentType(r.Header.Get("Content-Type")) {
 		i18n.HTTPError(w, r, http.StatusUnsupportedMediaType, i18n.StatusPhrase(http.StatusUnsupportedMediaType))
 		return false, false
 	}
