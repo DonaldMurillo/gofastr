@@ -24,7 +24,8 @@ func ReleasesInRange(reg *Registry, current, target string) []Release {
 }
 
 func lowestPrerelease(v string) string {
-	if strings.ContainsAny(v, "-+") {
+	v, _, _ = strings.Cut(v, "+")
+	if strings.Contains(v, "-") {
 		return v
 	}
 	return v + "-0"

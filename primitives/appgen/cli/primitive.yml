@@ -2,6 +2,7 @@ primitive: appgen.cli
 summary: "gofastr generate cli: a stdlib-only Go command-line client for a project's entities and endpoints, or for an OpenAPI document, derived on every run except its custom.go."
 code:
   - cmd/gofastr/internal/appgen/generate_cli.go
+  - cmd/gofastr/internal/appgen/generate_cli_watch.go.txt
   - cmd/gofastr/internal/appgen/generate_cli_derived.go
   - cmd/gofastr/internal/appgen/generate_cli_openapi_render.go
   - cmd/gofastr/internal/appgen/generate_cli_test.go
@@ -9,6 +10,7 @@ code:
   - cmd/gofastr/internal/appgen/generate_cli_ops_test.go
 docs:
   - framework/docs/content/app-cli.md
+  - framework/docs/content/sdk.md
 invariants:
   - id: one-declaration-selection
     rule: CLI and SDK generation select declarations through the same CLI entity matcher and keep their own error labels.
@@ -76,6 +78,10 @@ invariants:
     rule: The generated CLI's terminal scrub drops exactly the runes core/textsafe.IsInvisible names, read at generation time, beside C0, DEL and C1.
     enforced_by:
       - test: cmd/gofastr/internal/appgen.TestGeneratedCLIScrubDropsExactlyTextsafeInvisibles
+  - id: watch-prints-one-json-line
+    rule: Each event delivered by the generated entity CLI watch command prints one valid JSON line with a JSON string event name and a data value that is compact JSON for valid JSON payloads, or a JSON string for all other payloads, including empty data.
+    enforced_by:
+      - test: cmd/gofastr/internal/appgen.TestGeneratedCLIWatchPrintsJSONLines
 decisions:
   - id: refuse-not-rename
     date: 2026-11-28

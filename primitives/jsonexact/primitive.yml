@@ -22,6 +22,11 @@ invariants:
     enforced_by:
       - test: internal/jsonexact.TestSettleDescendsUnexportedEmbed
       - test: internal/jsonexact.TestSettleEndsOnPointerCycle
+  - id: full-range-keeps-out-of-range-numbers
+    rule: UnmarshalFullRange keeps a number that overflows float64, or that underflows to zero while its mantissa has a nonzero digit, as a json.Number with its digits, so an already-encoded payload marshals back unchanged where Unmarshal would refuse it.
+    enforced_by:
+      - test: framework/event.TestBridgePreservesJSONNumbersOutsideFloatRange
+      - test: framework/outbox.TestRelayPreservesJSONNumbersOutsideFloatRange
 decisions:
   - id: cut-by-magnitude
     date: 2026-11-29
