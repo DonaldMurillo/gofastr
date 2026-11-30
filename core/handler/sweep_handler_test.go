@@ -20,6 +20,25 @@ func TestSweepSafeRelativePath(t *testing.T) {
 	}
 }
 
+func TestIsSafeRelativePathRejectsDotSegments(t *testing.T) {
+	for _, p := range []string{
+		"/.", "/..", "/./reports", "/drafts/../reports", "/reports/./", "/reports/..",
+		"/%2e/reports", "/drafts/.%2E/reports", "/drafts/%2e%2e/reports", "/drafts%2F..%2Freports",
+	} {
+		if IsSafeRelativePath(p) {
+			t.Errorf("IsSafeRelativePath(%q) = true, want false", p)
+		}
+	}
+	for _, p := range []string{
+		"/.well-known/reports.json", "/reports/.../draft", "/reports%2e", "/reports/a%2Fb",
+		"/reports?next=/drafts/../reports#./summary",
+	} {
+		if !IsSafeRelativePath(p) {
+			t.Errorf("IsSafeRelativePath(%q) = false, want true", p)
+		}
+	}
+}
+
 func TestSweepBindRefusesInfinity(t *testing.T) {
 	for _, v := range []string{"Inf", "-Inf", "+Inf", "NaN"} {
 		var dst struct {
