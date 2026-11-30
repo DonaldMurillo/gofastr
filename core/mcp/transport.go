@@ -20,6 +20,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/i18n"
 	"github.com/DonaldMurillo/gofastr/core/mediatype"
 	"github.com/DonaldMurillo/gofastr/core/netguard"
+	"github.com/DonaldMurillo/gofastr/internal/sseframe"
 )
 
 const maxMCPBodyBytes = 1 << 20
@@ -72,14 +73,21 @@ func encodeResponse(resp Response) []byte {
 	return append(b, '\n')
 }
 
-func decodeEnvelope(raw []byte, req *Request) (notification bool, errResp *Response) {
+// DecodeEnvelope decodes one JSON-RPC message into dst with numbers kept exact, answering -32700 for bytes that are not
+// JSON and -32600 for an envelope handler.UnmarshalStrict refuses, such as one with a duplicate, case-folded or unknown key.
+func DecodeEnvelope(raw []byte, dst any) *RPCError {
 	if !json.Valid(raw) {
-		resp := newErrorResponse(nil, ErrParse, "invalid JSON")
-		return false, &resp
+		return &RPCError{Code: ErrParse, Message: "invalid JSON"}
 	}
-	if err := handler.UnmarshalStrict(raw, req, handler.UseNumber()); err != nil {
-		resp := newErrorResponse(nil, ErrInvalidRequest, "invalid request: "+err.Error())
-		return false, &resp
+	if err := handler.UnmarshalStrict(raw, dst, handler.UseNumber()); err != nil {
+		return &RPCError{Code: ErrInvalidRequest, Message: "invalid request: " + err.Error()}
+	}
+	return nil
+}
+
+func decodeEnvelope(raw []byte, req *Request) (notification bool, errResp *Response) {
+	if rpcErr := DecodeEnvelope(raw, req); rpcErr != nil {
+		return false, &Response{JSONRPC: "2.0", Error: rpcErr}
 	}
 	var env struct {
 		ID json.RawMessage `json:"id"`
@@ -102,14 +110,15 @@ func decodeEnvelope(raw []byte, req *Request) (notification bool, errResp *Respo
 // ProtocolVersionHeader is the HTTP header a client names its negotiated MCP revision in on every request after initialize.
 const ProtocolVersionHeader = "MCP-Protocol-Version"
 
-func refuseVersionHeader(w http.ResponseWriter, r *http.Request, req Request) bool {
-	values := r.Header.Values(ProtocolVersionHeader)
-	if len(values) == 0 || req.Method == "initialize" {
-		return false
+// VersionHeaderError is the -32600 refusal of a request whose MCP-Protocol-Version header values name a revision
+// initialize does not negotiate, or repeat; nil when there is no header or method is initialize.
+func VersionHeaderError(values []string, method string) *RPCError {
+	if len(values) == 0 || method == "initialize" {
+		return nil
 	}
 	requested := strings.TrimSpace(values[0])
 	if len(values) == 1 && slices.Contains(handshakeProtocolVersions, requested) {
-		return false
+		return nil
 	}
 	if len(requested) > maxEchoedVersionBytes {
 		requested = requested[:maxEchoedVersionBytes]
@@ -118,9 +127,15 @@ func refuseVersionHeader(w http.ResponseWriter, r *http.Request, req Request) bo
 	if len(values) > 1 {
 		msg = "repeated " + ProtocolVersionHeader
 	}
-	resp := newErrorResponse(replyID(req.ID), ErrInvalidRequest, msg)
-	resp.Error.Data = map[string]any{"supported": SupportedProtocolVersions(), "requested": requested}
-	writeEnvelopeError(w, resp)
+	return &RPCError{Code: ErrInvalidRequest, Message: msg, Data: map[string]any{"supported": SupportedProtocolVersions(), "requested": requested}}
+}
+
+func refuseVersionHeader(w http.ResponseWriter, r *http.Request, req Request) bool {
+	rpcErr := VersionHeaderError(r.Header.Values(ProtocolVersionHeader), req.Method)
+	if rpcErr == nil {
+		return false
+	}
+	writeEnvelopeError(w, Response{JSONRPC: "2.0", ID: replyID(req.ID), Error: rpcErr})
 	return true
 }
 
@@ -666,20 +681,7 @@ func (ew *errWriter) Write(p []byte) (int, error) {
 
 // StreamSSE writes one SSE event, cutting event at its first CR, LF or NUL and writing each line of data as its own data line.
 func StreamSSE(w io.Writer, event, data string) {
-	event = stripSSEField(event)
-	if event != "" {
-		fmt.Fprintf(w, "event: %s\n", event)
-	}
-	nd := strings.NewReplacer("\r\n", "\n", "\r", "\n").Replace(data)
-	for line := range strings.SplitSeq(nd, "\n") {
-		fmt.Fprintf(w, "data: %s\n", line)
-	}
-	fmt.Fprint(w, "\n")
-}
-
-func stripSSEField(s string) string {
-	if i := strings.IndexAny(s, "\r\n\x00"); i >= 0 {
-		return s[:i]
-	}
-	return s
+	var b strings.Builder
+	sseframe.AppendBytes(&b, "", event, false, data)
+	_, _ = io.WriteString(w, b.String())
 }

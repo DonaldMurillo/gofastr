@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/core/handler"
+	"github.com/DonaldMurillo/gofastr/core/mcp"
 
 	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/control"
 	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/control/auth"
@@ -45,6 +46,9 @@ type Server struct {
 
 	inflight *inflightTable
 	owner    inflightOwner
+
+	versionHeader   []string
+	envelopeRefused atomic.Bool
 }
 
 type inflightOwner struct {
@@ -153,6 +157,11 @@ func (s *Server) Serve(ctx context.Context) error {
 		if !ok {
 			continue
 		}
+		if rpcErr := mcp.VersionHeaderError(s.versionHeader, req.Method); rpcErr != nil {
+			s.envelopeRefused.Store(true)
+			s.writeRPCErr(req.ID, rpcErr)
+			continue
+		}
 		if len(req.ID) == 0 {
 			s.handleNotification(req)
 			continue
@@ -220,6 +229,7 @@ type rpcResponse struct {
 type rpcError struct {
 	Code    int    `json:"code"`
 	Message string `json:"message"`
+	Data    any    `json:"data,omitempty"`
 }
 
 func unmarshalMCPObject(data []byte, dst any) error {
@@ -232,11 +242,9 @@ func unmarshalMCPObject(data []byte, dst any) error {
 
 func (s *Server) decodeRequest(line []byte) (rpcRequest, bool) {
 	var req rpcRequest
-	if err := handler.UnmarshalStrict(line, &req); err != nil {
-		s.write(rpcResponse{
-			JSONRPC: "2.0",
-			Error:   &rpcError{Code: -32602, Message: "invalid JSON: " + err.Error()},
-		})
+	if rpcErr := mcp.DecodeEnvelope(line, &req); rpcErr != nil {
+		s.envelopeRefused.Store(true)
+		s.writeRPCErr(nil, rpcErr)
 		return rpcRequest{}, false
 	}
 	return req, true
@@ -283,7 +291,7 @@ func (s *Server) handleInitialize(req rpcRequest) {
 	s.write(rpcResponse{
 		ID: req.ID,
 		Result: map[string]any{
-			"protocolVersion": "2024-11-05",
+			"protocolVersion": mcp.NegotiateProtocolVersion(req.Params),
 			"capabilities": map[string]any{
 				"tools":     map[string]any{},
 				"resources": map[string]any{},
@@ -358,7 +366,7 @@ func (s *Server) handleToolsCall(ctx context.Context, req rpcRequest) {
 	case "harness.exit_plan_mode":
 		s.dispatchCommand(ctx, req.ID, params.Arguments, "ExitPlanMode")
 	default:
-		s.writeErr(req.ID, -32601, "unknown tool: "+params.Name)
+		s.writeRPCErr(req.ID, mcp.ToolNotFound(params.Name))
 	}
 }
 
@@ -670,6 +678,10 @@ func (s *Server) writeErr(id json.RawMessage, code int, msg string) {
 		ID:    id,
 		Error: &rpcError{Code: code, Message: msg},
 	})
+}
+
+func (s *Server) writeRPCErr(id json.RawMessage, e *mcp.RPCError) {
+	s.write(rpcResponse{ID: id, Error: &rpcError{Code: e.Code, Message: e.Message, Data: e.Data}})
 }
 
 func textContent(text string) map[string]any {

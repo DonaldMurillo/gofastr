@@ -1138,6 +1138,10 @@ The four transports phase as follows:
 clients (low-latency event push, no SSE buffering quirks); `mcpserver`
 is the path for agent-driving-agent: any tool that speaks MCP can
 pilot a harness session without writing harness-specific code.
+`mcpserver` negotiates `initialize`, checks the `MCP-Protocol-Version`
+header and answers an unknown tool or a refused envelope with the same
+`core/mcp` functions as an app's MCP server, so a client sees the same
+revisions and error codes from both.
 
 Each transport must pass the `control/conformance/` cross-transport
 parity suite before it is considered "supported." The suite walks the

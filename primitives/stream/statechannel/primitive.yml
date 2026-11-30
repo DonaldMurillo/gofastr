@@ -40,6 +40,7 @@ invariants:
     rule: Unregister stops the connection's close watcher.
     enforced_by:
       - test: core/stream.TestStateChannelUnregisterStopsCloseWatcher
+      - test: core/stream.TestConnSetUnregisterEndsEachWatcher
 decisions:
   - id: sequence-is-a-json-number
     date: 2026-11-19

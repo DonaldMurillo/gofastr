@@ -1,0 +1,120 @@
+// Package wsframe reads and writes RFC 6455 frames for core/stream's
+// WebSocketConn and the harness control socket, so both parse alike.
+package wsframe
+
+import (
+	"crypto/sha1"
+	"encoding/base64"
+	"encoding/binary"
+	"io"
+)
+
+// Header is one frame's header up to its mask key.
+type Header struct {
+	Fin    bool
+	Opcode byte
+	Masked bool
+	Length uint64
+}
+
+// IsControl reports whether the frame is a close, ping or pong.
+func (h Header) IsControl() bool { return h.Opcode >= 0x8 }
+
+// ProtocolError is a header RFC 6455 forbids; the socket closes with 1002.
+type ProtocolError struct{ Reason string }
+
+func (e *ProtocolError) Error() string { return "protocol error: " + e.Reason }
+
+// ReadHeader reads a frame header, refusing reserved bits, a fragmented
+// or oversized control frame and a length not in its minimal encoding.
+func ReadHeader(r io.Reader) (Header, error) {
+	var b [8]byte
+	if _, err := io.ReadFull(r, b[:2]); err != nil {
+		return Header{}, err
+	}
+	h := Header{
+		Fin:    b[0]&0x80 != 0,
+		Opcode: b[0] & 0x0F,
+		Masked: b[1]&0x80 != 0,
+		Length: uint64(b[1] & 0x7F),
+	}
+	if b[0]&0x70 != 0 {
+		return Header{}, &ProtocolError{"reserved bits set"}
+	}
+	if h.IsControl() && !h.Fin {
+		return Header{}, &ProtocolError{"fragmented control frame"}
+	}
+	switch h.Length {
+	case 126:
+		if _, err := io.ReadFull(r, b[:2]); err != nil {
+			return Header{}, err
+		}
+		if h.Length = uint64(binary.BigEndian.Uint16(b[:2])); h.Length < 126 {
+			return Header{}, &ProtocolError{"non-minimal 16-bit payload length"}
+		}
+	case 127:
+		if _, err := io.ReadFull(r, b[:8]); err != nil {
+			return Header{}, err
+		}
+		if h.Length = binary.BigEndian.Uint64(b[:8]); h.Length <= 0xFFFF {
+			return Header{}, &ProtocolError{"non-minimal 64-bit payload length"}
+		}
+	}
+	if h.IsControl() && h.Length > 125 {
+		return Header{}, &ProtocolError{"oversized control frame"}
+	}
+	return h, nil
+}
+
+const payloadChunk = 32 << 10
+
+// ReadPayload reads h's mask key and payload, in chunks of at most 32 KiB
+// so a claimed length allocates only what arrives, and unmasks it.
+func ReadPayload(r io.Reader, h Header) ([]byte, error) {
+	var mask [4]byte
+	if h.Masked {
+		if _, err := io.ReadFull(r, mask[:]); err != nil {
+			return nil, err
+		}
+	}
+	var payload []byte
+	if h.Length > 0 {
+		chunk := int(min(h.Length, payloadChunk))
+		payload = make([]byte, 0, chunk)
+		buf := make([]byte, chunk)
+		for uint64(len(payload)) < h.Length {
+			want := int(min(h.Length-uint64(len(payload)), uint64(len(buf))))
+			n, err := io.ReadFull(r, buf[:want])
+			if err != nil {
+				return nil, err
+			}
+			payload = append(payload, buf[:n]...)
+		}
+	}
+	if h.Masked {
+		for i := range payload {
+			payload[i] ^= mask[i%4]
+		}
+	}
+	return payload, nil
+}
+
+// AppendHeader appends the unmasked final-frame header for opcode and an
+// n-byte payload, its length in the minimal encoding.
+func AppendHeader(b []byte, opcode byte, n int) []byte {
+	b = append(b, 0x80|opcode)
+	switch {
+	case n <= 125:
+		return append(b, byte(n))
+	case n <= 0xFFFF:
+		return binary.BigEndian.AppendUint16(append(b, 126), uint16(n))
+	default:
+		return binary.BigEndian.AppendUint64(append(b, 127), uint64(n))
+	}
+}
+
+// AcceptKey is the Sec-WebSocket-Accept value for a Sec-WebSocket-Key.
+func AcceptKey(key string) string {
+	h := sha1.Sum([]byte(key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"))
+	return base64.StdEncoding.EncodeToString(h[:])
+}
