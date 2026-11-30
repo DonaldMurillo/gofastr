@@ -38,11 +38,28 @@ func JSONSchema(fields []Field) map[string]any {
 }
 
 func fieldToJSONSchema(f Field) map[string]any {
-	prop := map[string]any{}
-
+	prop := FieldProperty(f)
 	switch f.Type {
-	case String:
+	case UUID:
+		prop["pattern"] = uuidRe.String()
+	case Relation:
+		prop["format"] = "relation"
+	case File:
+		prop["format"] = "uri"
+	}
+	return prop
+}
+
+// FieldProperty is the JSON Schema property for f that JSONSchema and the OpenAPI schemas both start from: its type and format, length and numeric bounds, pattern, enum, default and relation flags.
+// A relation and a file carry no format; each caller sets its own.
+func FieldProperty(f Field) map[string]any {
+	prop := map[string]any{}
+	switch f.Type {
+	case String, Text:
 		prop["type"] = "string"
+		if f.Type == Text {
+			prop["format"] = "textarea"
+		}
 		if f.Min != nil {
 			if n, ok := LengthBound(*f.Min, math.Ceil); ok {
 				prop["minLength"] = n
@@ -56,96 +73,53 @@ func fieldToJSONSchema(f Field) map[string]any {
 		if f.Pattern != "" {
 			prop["pattern"] = f.Pattern
 		}
-
-	case Text:
-		prop["type"] = "string"
-		prop["format"] = "textarea"
-		if f.Min != nil {
-			if n, ok := LengthBound(*f.Min, math.Ceil); ok {
-				prop["minLength"] = n
-			}
-		}
-		if f.Max != nil {
-			if n, ok := LengthBound(*f.Max, math.Floor); ok {
-				prop["maxLength"] = n
-			}
-		}
-		if f.Pattern != "" {
-			prop["pattern"] = f.Pattern
-		}
-
-	case Int:
-		prop["type"] = "integer"
-		if f.Min != nil {
-			prop["minimum"] = *f.Min
-		}
-		if f.Max != nil {
-			prop["maximum"] = *f.Max
-		}
-
-	case Float:
+	case Int, Float:
 		prop["type"] = "number"
+		if f.Type == Int {
+			prop["type"] = "integer"
+		}
 		if f.Min != nil {
 			prop["minimum"] = *f.Min
 		}
 		if f.Max != nil {
 			prop["maximum"] = *f.Max
 		}
-
 	case Decimal:
 		prop["type"] = "string"
 		prop["format"] = "decimal"
-		if f.Min != nil {
-			prop["minimum"] = *f.Min
-		}
-		if f.Max != nil {
-			prop["maximum"] = *f.Max
-		}
-
 	case Bool:
 		prop["type"] = "boolean"
-
 	case Enum:
 		prop["type"] = "string"
-		prop["enum"] = slices.Clone(f.Values)
-
+		if len(f.Values) > 0 {
+			prop["enum"] = slices.Clone(f.Values)
+		}
 	case UUID:
 		prop["type"] = "string"
 		prop["format"] = "uuid"
-		prop["pattern"] = uuidRe.String()
-
 	case Timestamp:
 		prop["type"] = "string"
 		prop["format"] = "date-time"
-
 	case Date:
 		prop["type"] = "string"
 		prop["format"] = "date"
-
 	case JSON:
-
 	case Relation:
 		prop["type"] = "string"
-		prop["format"] = "relation"
 		if f.To != "" {
 			prop["x-relation"] = f.To
 		}
 		if f.Many {
 			prop["x-many"] = true
 		}
-
 	case Image:
 		prop["type"] = "string"
 		prop["format"] = "uri"
-
 	case File:
 		prop["type"] = "string"
-		prop["format"] = "uri"
 	}
-
 	if f.Default != nil {
 		prop["default"] = f.Default
 	}
-
 	return prop
 }
