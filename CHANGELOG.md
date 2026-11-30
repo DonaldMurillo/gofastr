@@ -25,6 +25,8 @@ few lines, and link the PR or the docs page for the rest.
 ## [Unreleased]
 
 ### Added
+- `migrate.DialectLabel` renders a dialect the way the `app_routines` MCP
+  tool shows it, `all` for a routine with no dialect.
 
 - **Project CLI plugins can declare `go_package` and `config`**
   in `gofastr.settings.yml`. `gofastr plugin trust` builds and verifies the Go

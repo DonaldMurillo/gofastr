@@ -19,7 +19,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -362,92 +361,24 @@ func (a *App) collectSources(ctx context.Context) ([]exportSource, error) {
 		if err != nil {
 			return nil, err
 		}
-		merged := migrate.UnionEntities(a.registryView())
-		names := make([]string, 0, len(merged))
-		for n := range merged {
-			names = append(names, n)
-		}
-		sort.Strings(names)
-		tableCols := map[string][]string{}
-		tableName := map[string]string{}
-		tablePK := map[string][]string{}
-		tableSerial := map[string][]string{}
-		tableTimestamps := map[string][]string{}
-		tableDates := map[string][]string{}
-		tableSpell := map[string]string{}
-		for _, n := range names {
-			ent := merged[n]
-			table := asciicase.Lower(ent.GetTable())
-			if _, first := tableCols[table]; !first {
-				tableSpell[table] = ent.GetTable()
-				tableName[table] = n
-				tablePK[table] = ent.KeyColumns()
-				tableCols[table] = []string{}
-			}
-			for _, f := range ent.GetFields() {
-				if f.AutoGenerate == schema.AutoIncrement {
-					tableSerial[table] = appendUnique(tableSerial[table], f.Name)
-				}
-				switch f.Type {
-				case schema.Timestamp:
-					tableTimestamps[table] = appendUnique(tableTimestamps[table], f.Name)
-				case schema.Date:
-					tableDates[table] = appendUnique(tableDates[table], f.Name)
-				default:
-				}
-			}
-			dedup := make(map[string]bool, len(tableCols[table]))
-			for _, c := range tableCols[table] {
-				dedup[strings.ToLower(c)] = true
-			}
-			for _, f := range ent.GetFields() {
-				key := strings.ToLower(f.Name)
-				if dedup[key] {
-					continue
-				}
-				dedup[key] = true
-				tableCols[table] = append(tableCols[table], f.Name)
-			}
-		}
-		pivot := map[string]bool{}
-		for _, raw := range g.sorted {
-			dt, t := g.tables[raw], asciicase.Lower(raw)
-			if !dt.pivot || tableCols[t] != nil {
-				continue
-			}
-			pivot[t] = true
-			tableSpell[t] = raw
-			tableName[t] = dt.name
-			tablePK[t] = dt.key
-			tableCols[t] = slices.Clone(dt.key)
-		}
-		edges := make([]fkEdge, len(g.edges))
-		for i, e := range g.edges {
-			e.child, e.parent = asciicase.Lower(e.child), asciicase.Lower(e.parent)
-			edges[i] = e
-		}
-		tables := make([]string, 0, len(tableCols))
-		for t := range tableCols {
-			tables = append(tables, t)
-		}
-		sort.Strings(tables)
 		emitted := map[string]bool{}
-		for _, t := range orderTables(tables, edges, true) {
-			n := tableName[t]
+		for _, t := range orderTables(g.sorted, g.edges, true) {
+			dt := g.tables[t]
+			n := dt.name
 			src := exportSource{
 				name: n, source: "entity",
-				table: tableSpell[t], primaryKey: tablePK[t], columns: tableCols[t],
-				serial: tableSerial[t], timestamps: tableTimestamps[t], dates: tableDates[t],
+				table: dt.spell, primaryKey: dt.key, columns: dt.cols,
+				serial: dt.serial, timestamps: dt.timestamps, dates: dt.dates,
 			}
-			if pivot[t] {
+			if dt.pivot {
 				src.source = "pivot"
 			}
-			for _, e := range edges {
+			for _, e := range g.edges {
 				switch {
 				case e.child != t:
 				case e.parent == t:
 					src.selfRefs = append(src.selfRefs, e)
-				case tableCols[e.parent] != nil && !emitted[e.parent]:
+				case g.tables[e.parent] != nil && !emitted[e.parent]:
 					src.laterRefs = append(src.laterRefs, e)
 				}
 			}

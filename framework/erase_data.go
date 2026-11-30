@@ -242,7 +242,12 @@ func (a *App) resolveIdentityValue(ctx context.Context, dialect migrate.Dialect,
 type dataTable struct {
 	name        string
 	table       string
+	spell       string
 	key         []string
+	cols        []string
+	serial      []string
+	timestamps  []string
+	dates       []string
 	entities    []string
 	pivot       bool
 	unmanaged   bool
@@ -290,10 +295,25 @@ func (a *App) buildDataGraph() (*dataGraph, error) {
 		t := asciicase.Lower(ent.GetTable())
 		dt := g.tables[t]
 		if dt == nil {
-			dt = &dataTable{name: n, table: t, key: ent.KeyColumns(), unmanaged: true}
+			dt = &dataTable{name: n, table: t, spell: ent.GetTable(), key: ent.KeyColumns(), cols: []string{}, unmanaged: true}
 			g.tables[t] = dt
 		}
 		dt.entities = append(dt.entities, n)
+		for _, f := range ent.GetFields() {
+			if f.AutoGenerate == schema.AutoIncrement {
+				dt.serial = appendUnique(dt.serial, f.Name)
+			}
+			switch f.Type {
+			case schema.Timestamp:
+				dt.timestamps = appendUnique(dt.timestamps, f.Name)
+			case schema.Date:
+				dt.dates = appendUnique(dt.dates, f.Name)
+			default:
+			}
+			if !slices.ContainsFunc(dt.cols, func(c string) bool { return strings.ToLower(c) == strings.ToLower(f.Name) }) {
+				dt.cols = append(dt.cols, f.Name)
+			}
+		}
 		if !ent.Config.Unmanaged {
 			dt.unmanaged = false
 		}
@@ -354,7 +374,8 @@ func (a *App) buildDataGraph() (*dataGraph, error) {
 		if g.tables[pt] != nil {
 			continue
 		}
-		g.tables[pt] = &dataTable{name: p.Table, table: pt, key: []string{p.LocalKey, p.TargetFK}, pivot: true}
+		key := []string{p.LocalKey, p.TargetFK}
+		g.tables[pt] = &dataTable{name: p.Table, table: pt, spell: pt, key: key, cols: slices.Clone(key), pivot: true}
 		g.edges = append(g.edges,
 			fkEdge{child: pt, parent: src, cols: []string{p.LocalKey}, key: []string{p.SourceKey}, label: p.Table},
 			fkEdge{child: pt, parent: dst, cols: []string{p.TargetFK}, key: []string{p.TargetKey}, label: p.Table},
