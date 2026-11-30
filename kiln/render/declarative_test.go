@@ -366,8 +366,9 @@ func TestApplyRouteWriteToErrors(t *testing.T) {
 		if res.StatusCode != http.StatusInternalServerError || string(raw) != "render failed\n" {
 			t.Errorf("GET %s = %d %q, want 500 %q", path, res.StatusCode, string(raw), "render failed\n")
 		}
-		if !strings.Contains(logs.String(), "kiln render") {
-			t.Errorf("GET %s: expected error log containing %q, got %q", path, "kiln render", logs.String())
+		logLine := logs.String()
+		if !strings.Contains(logLine, "kiln render") || !strings.Contains(logLine, "method=GET") || !strings.Contains(logLine, "path="+path) {
+			t.Errorf("GET %s: expected error log with method/path, got %q", path, logLine)
 		}
 	}
 
@@ -395,7 +396,8 @@ func TestApplyRouteWriteToErrors(t *testing.T) {
 	if fw.writeCalls != 1 {
 		t.Errorf("post-header error: writeCalls=%d, want 1 (must not append error body)", fw.writeCalls)
 	}
-	if !strings.Contains(logs.String(), "broken pipe") {
-		t.Errorf("post-header error: expected log containing %q, got %q", "broken pipe", logs.String())
+	postLog := logs.String()
+	if !strings.Contains(postLog, "broken pipe") || !strings.Contains(postLog, "method=GET") || !strings.Contains(postLog, "path=/ok") {
+		t.Errorf("post-header error: expected log with broken pipe and method/path, got %q", postLog)
 	}
 }
