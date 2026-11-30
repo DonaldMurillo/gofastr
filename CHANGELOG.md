@@ -26,6 +26,10 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Added
 
+- **`headless.DropHooks`, `DropListHooks` and `DropStatusHooks`** return
+  the attributes the file drop module binds, for a component that lays out
+  its own drop zone; `headless.FileUpload` and `ui.FileDropzone` use them,
+  and their markup is unchanged.
 - **`netguard.LoopbackGuards`, `netguard.HostAllowed` and
   `netguard.IsWildcardHost`** compute and check the Host and Origin
   allow-lists of a local-only server from the address it bound. They moved

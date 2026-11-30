@@ -17,15 +17,14 @@ code:
   - framework/ui/dropzone.go
   - framework/ui/inlineedit.go
   - framework/ui/segmented.go
-twins:
-  - job: Render a file input under a label with the data-hui-drop root, input, sentence, list and status hooks the headless drop module binds.
-    why: FileDropzone adds a heading, an icon, a named region and a preview strip that headless.FileUpload has no part for, so it builds the drop root by hand.
-    sites:
-      - path: framework/ui/dropzone.go
-        note: FileDropzone builds the hooks itself.
-      - path: framework/headless/upload.go
-        note: FileUpload, which ui.FileUpload dresses.
 invariants:
+  - id: one-drop-hook-writer
+    rule: The drop module's hooks (data-hui-drop, data-hui-drop-input, -one, -many, -list and -status) are written only by headless.DropHooks, DropListHooks and DropStatusHooks in framework/headless/upload.go, which headless.FileUpload and ui.FileDropzone both call, and FileDropzone's and FileUpload's markup is unchanged by it.
+    enforced_by:
+      - test: framework/headless.TestDropHooksHaveOneWriter
+      - test: framework/ui.TestDropzoneAndUploadMarkupGolden
+    applies:
+      - framework/headless/upload.go
   - id: color-field-text-input-is-named
     rule: ColorField gives its text input aria-label TextLabel, else SwatchLabel, unless TextAttrs already sets aria-label or aria-labelledby.
     enforced_by:
@@ -180,3 +179,12 @@ decisions:
       - option: Rules per option count and position that translate the pill.
         why: Every count needs its own rules, and a count nobody wrote breaks.
     upholds: [segmented-indicator-fits-any-count]
+  - id: one-drop-hook-writer
+    date: 2026-11-30
+    status: accepted
+    decision: FileDropzone's hand-written drop root, list and status hooks were removed; it and headless.FileUpload take them from headless.DropHooks, DropListHooks and DropStatusHooks, and the dropzone keeps its own layout.
+    rejected:
+      - option: Build FileDropzone on headless.FileUpload, with new icon, heading, region and preview parts.
+        why: The dropzone puts the input inside a named region inside the label, with a heading and a preview strip, where FileUpload puts the input beside the label; keeping both markups byte for byte would make FileUpload carry a second layout, about 320 lines, for one caller, while the rule the two shared was only the hook contract.
+    revisit_if: A third drop zone layout appears, or FileUpload grows a part one of the dropzone's needs.
+    upholds: [one-drop-hook-writer]
