@@ -466,7 +466,8 @@ func (m *Manager) PublishScoped(ctx context.Context, ev Scope, event string, pay
 // PublishScopedFunc is PublishScoped with appPayload for global subscribers
 // and, for each owner or tenant subscriber the event reaches, the payload
 // scoped returns for it. A nil scoped, a false answer, or a payload that is
-// too large or not JSON skips only that subscriber.
+// too large or not JSON skips only that subscriber. Every payload is
+// settled before the first delivery is queued.
 func (m *Manager) PublishScopedFunc(ctx context.Context, ev Scope, event string, appPayload []byte,
 	scoped func(Subscriber) ([]byte, bool)) (int, error) {
 	if err := ev.validate(); err != nil {
@@ -482,8 +483,11 @@ func (m *Manager) PublishScopedFunc(ctx context.Context, ev Scope, event string,
 	if err != nil {
 		return 0, err
 	}
-	now := m.nowFn()
-	queued := 0
+	type queuedFor struct {
+		sub     Subscriber
+		payload []byte
+	}
+	var plan []queuedFor
 	for _, s := range subs {
 		if !s.Active {
 			continue
@@ -501,6 +505,12 @@ func (m *Manager) PublishScopedFunc(ctx context.Context, ev Scope, event string,
 				continue
 			}
 		}
+		plan = append(plan, queuedFor{s, payload})
+	}
+	now := m.nowFn()
+	queued := 0
+	for _, p := range plan {
+		s, payload := p.sub, p.payload
 		d := Delivery{
 			ID:            newID(),
 			SubscriberID:  s.ID,
