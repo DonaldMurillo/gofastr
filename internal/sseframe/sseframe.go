@@ -27,7 +27,7 @@ func Append(b *strings.Builder, id, event string, eventLine bool, data string) {
 		b.WriteString(event)
 		b.WriteByte('\n')
 	}
-	for line := range strings.SplitSeq(scrub(data), "\n") {
+	for line := range strings.SplitSeq(Scrub(data), "\n") {
 		b.WriteString("data: ")
 		b.WriteString(line)
 		b.WriteByte('\n')
@@ -35,7 +35,8 @@ func Append(b *strings.Builder, id, event string, eventLine bool, data string) {
 	b.WriteByte('\n')
 }
 
-func scrub(s string) string {
+// Scrub returns s with every CR and NUL removed.
+func Scrub(s string) string {
 	if !strings.ContainsAny(s, "\r\x00") {
 		return s
 	}

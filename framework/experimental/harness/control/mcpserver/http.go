@@ -19,6 +19,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/control"
 	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/control/auth"
 	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/ids"
+	"github.com/DonaldMurillo/gofastr/internal/sseframe"
 )
 
 // HTTPHandler serves Server over MCP streamable HTTP: POST for requests, GET for a keepalive stream, DELETE to end a session.
@@ -131,30 +132,16 @@ func isAcceptableJSONContentType(ct string) bool {
 }
 
 func sanitizeSSEData(payload []byte) []byte {
-	cleaned := make([]byte, 0, len(payload))
-	for _, c := range payload {
-		if c == '\r' || c == 0 {
-			continue
-		}
-		cleaned = append(cleaned, c)
-	}
-	lines := bytes.Split(cleaned, []byte{'\n'})
-	var out bytes.Buffer
-	for _, ln := range lines {
-		out.WriteString("data: ")
-		out.Write(defangSSEDirectives(ln))
-		out.WriteByte('\n')
-	}
-	out.WriteByte('\n')
-	return out.Bytes()
+	var b strings.Builder
+	sseframe.Append(&b, "", "", false, defangSSEDirectives(sseframe.Scrub(string(payload))))
+	return []byte(b.String())
 }
 
-func defangSSEDirectives(ln []byte) []byte {
-	s := string(ln)
+func defangSSEDirectives(s string) string {
 	for _, kw := range []string{"event:", "id:", "retry:", "data:"} {
 		s = strings.ReplaceAll(s, kw, kw[:len(kw)-1]+"_:")
 	}
-	return []byte(s)
+	return s
 }
 
 func (h *HTTPHandler) handlePOST(w http.ResponseWriter, r *http.Request, sessID string, claims *auth.Claims) {
