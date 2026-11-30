@@ -191,7 +191,7 @@ func TestOpenAPIFlagTakesEntryPrefix(t *testing.T) {
 		if _, err := ApplyCLIConfigDefaults(&opts); err != nil {
 			t.Fatal(err)
 		}
-		return cliAPIPrefix(opts.ApiPrefix)
+		return apiMountPrefix(opts.ApiPrefix)
 	}
 	fromSettings, explicit := prefix(nil), prefix([]string{"--from-openapi=openapi.json"})
 	if fromSettings != "/v9" || explicit != "/v9" {

@@ -10,7 +10,7 @@ import (
 // What the generated .env says is what core/dotenv reads back, with no
 // ${VAR} expansion, for values that need quoting and values that do not.
 func TestEnvValueReadsBackVerbatim(t *testing.T) {
-	for _, v := range []string{"plain", "a$b", " lead ${HOME}", `"quoted`, "'single", "tab\tend ", "x${PATH} "} {
+	for _, v := range []string{"plain", "a$b", " lead ${HOME}", `"quoted`, "'single", "tab\tend ", "x${PATH} ", ` x\`, ` a\$HOME`} {
 		got, err := dotenv.Parse(strings.NewReader("K=" + envQuote(v) + "\n"))
 		if err != nil {
 			t.Fatalf("%q: %v", v, err)

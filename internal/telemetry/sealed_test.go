@@ -83,6 +83,15 @@ func TestSealedDayHoldsTheSameLinesAsOneGzipStream(t *testing.T) {
 	if got := names(t, dir); !slices.Equal(got, want) {
 		t.Fatalf("files after sealing: %v, want %v", got, want)
 	}
+	for _, name := range want {
+		info, err := os.Stat(filepath.Join(dir, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if info.Mode().Perm()&0o077 != 0 && os.PathSeparator == '/' {
+			t.Errorf("%s mode %v: want owner-only", name, info.Mode())
+		}
+	}
 	for name, orig := range map[string][]byte{"logs-20261110.jsonl.gz": logs, "traces-20261110.jsonl.gz": traces} {
 		if got := gunzipAll(t, filepath.Join(dir, name)); !bytes.Equal(got, orig) {
 			t.Fatalf("%s unpacks to %d bytes, not the %d that were sealed", name, len(got), len(orig))
@@ -90,9 +99,6 @@ func TestSealedDayHoldsTheSameLinesAsOneGzipStream(t *testing.T) {
 		info, _ := os.Stat(filepath.Join(dir, name))
 		if info.Size() > int64(len(orig))/2 {
 			t.Errorf("%s is %d bytes for %d of lines: barely packed", name, info.Size(), len(orig))
-		}
-		if info.Mode().Perm()&0o077 != 0 && os.PathSeparator == '/' {
-			t.Errorf("%s mode %v: want owner-only", name, info.Mode())
 		}
 	}
 	root, _ := os.OpenRoot(dir)
@@ -462,6 +468,11 @@ func TestDamagedIndexIsRefusedAndRebuilt(t *testing.T) {
 		for _, kind := range []string{KindLogs, KindTraces} {
 			if err := RepairDay(dir, kind, day0); err != nil {
 				t.Fatalf("%s: repair %s: %v", name, kind, err)
+			}
+		}
+		for _, file := range []string{"logs-20261110.idx", "traces-20261110.idx", "traces-20261110.heads.gz"} {
+			if info, err := os.Stat(filepath.Join(dir, file)); err != nil || (info.Mode().Perm()&0o077 != 0 && os.PathSeparator == '/') {
+				t.Fatalf("%s: rebuilt %s, err %v: want an owner-only file", name, file, err)
 			}
 		}
 		l, tr, line, err := read()
