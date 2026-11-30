@@ -98,7 +98,7 @@ func (ds *UIHost) handlePartialPage(w http.ResponseWriter, r *http.Request, path
 		return
 	}
 	if target, ok := ds.App.ResolveRedirect(path); ok && handler.IsSafeRelativePath(target) {
-		w.Header().Set("X-Gofastr-Location", escapeNonASCII(scrubCtl(redirecturl.CarryQuery(target, r.URL.RawQuery))))
+		w.Header().Set("X-Gofastr-Location", scrubCtl(escapeRedirectLocation(redirecturl.CarryQuery(target, r.URL.RawQuery))))
 		w.WriteHeader(http.StatusOK)
 		return
 	}
