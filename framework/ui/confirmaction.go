@@ -10,8 +10,8 @@ import (
 	"github.com/DonaldMurillo/gofastr/core-ui/widget"
 	"github.com/DonaldMurillo/gofastr/core-ui/widget/preset"
 	"github.com/DonaldMurillo/gofastr/core/render"
-
 	"github.com/DonaldMurillo/gofastr/framework/i18nui"
+	"github.com/DonaldMurillo/gofastr/internal/uiaction"
 )
 
 // ConfirmActionConfig configures the confirmation flow.
@@ -95,7 +95,7 @@ func parseButtonVariant(v string) ButtonVariant {
 }
 
 func validSuccessSignalName(name string) bool {
-	if name == "__proto__" || name == "constructor" || name == "prototype" {
+	if uiaction.ReservedSignalName(name) {
 		return false
 	}
 	for _, c := range name {

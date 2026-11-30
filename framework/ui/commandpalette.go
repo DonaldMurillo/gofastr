@@ -14,6 +14,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/headless"
 	"github.com/DonaldMurillo/gofastr/framework/i18nui"
+	"github.com/DonaldMurillo/gofastr/internal/uiaction"
 )
 
 // CommandPaletteConfig configures the command palette.
@@ -92,8 +93,7 @@ func checkCommandPalette(cfg CommandPaletteConfig) {
 	if cfg.Search && len(cfg.Commands) == 0 {
 		panic("ui: CommandPalette Search requires Commands — they are the list a reader sees before typing")
 	}
-	if cfg.SearchPage != "" && (!cfg.Search || !strings.HasPrefix(cfg.SearchPage, "/") ||
-		strings.HasPrefix(cfg.SearchPage, "//") || strings.ContainsAny(cfg.SearchPage, "\\?#")) {
+	if cfg.SearchPage != "" && (!cfg.Search || !uiaction.SameOriginPath(cfg.SearchPage) || strings.ContainsAny(cfg.SearchPage, "?#")) {
 		panic("ui: CommandPalette SearchPage needs Search and a same-origin path starting with /, not " + strconv.Quote(cfg.SearchPage))
 	}
 	if cfg.FallbackHref == "" {
@@ -102,8 +102,7 @@ func checkCommandPalette(cfg CommandPaletteConfig) {
 	if cfg.FallbackHref == "#" {
 		panic("ui: CommandPalette FallbackHref must be a real same-origin destination, not #")
 	}
-	if !strings.HasPrefix(cfg.FallbackHref, "/") || strings.HasPrefix(cfg.FallbackHref, "//") ||
-		strings.ContainsRune(cfg.FallbackHref, '\\') {
+	if !uiaction.SameOriginPath(cfg.FallbackHref) {
 		panic("ui: CommandPalette FallbackHref must be same-origin and start with /, not " + cfg.FallbackHref)
 	}
 }

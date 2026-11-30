@@ -151,7 +151,7 @@ func SetSignal(name string) Effect {
 }
 
 func refuseReservedSignalName(name string) {
-	if name == "__proto__" || name == "constructor" || name == "prototype" {
+	if uiaction.ReservedSignalName(name) {
 		panic(fmt.Sprintf("interactive: signal name %q is reserved — the runtime kernel refuses every write to __proto__/constructor/prototype, so the control would never fire", name))
 	}
 }
