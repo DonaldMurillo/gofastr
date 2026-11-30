@@ -32,6 +32,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/entity"
 	"github.com/DonaldMurillo/gofastr/framework/sdk"
 	"github.com/DonaldMurillo/gofastr/internal/asciicase"
+	"github.com/DonaldMurillo/gofastr/internal/mountpath"
 )
 
 // Config configures the SDK docs site.
@@ -126,10 +127,7 @@ func Mount(coreApp *app.App, r *router.Router, cfg Config) error {
 			cfg.AppName = "This app"
 		}
 	}
-	cfg.APIPrefix = strings.Trim(cfg.APIPrefix, "/")
-	if cfg.APIPrefix != "" {
-		cfg.APIPrefix = "/" + cfg.APIPrefix
-	}
+	cfg.APIPrefix = mountpath.NormalizePrefix(cfg.APIPrefix)
 
 	s := &site{cfg: cfg}
 	base := cfg.BasePath
@@ -344,7 +342,7 @@ func (s *site) artifactHandler(key, file string) http.Handler {
 		}
 		if key != "" {
 			a, ok := m.Artifacts[key]
-			if !ok || a.SHA256 == "" || fmt.Sprintf("%x", sha256.Sum256(data)) != a.SHA256 {
+			if !ok || a.File != file || a.SHA256 == "" || fmt.Sprintf("%x", sha256.Sum256(data)) != a.SHA256 {
 				i18n.HTTPError(w, r, http.StatusNotFound, reasonSDKArtifactMissing)
 				return
 			}

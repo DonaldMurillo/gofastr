@@ -7,10 +7,7 @@ import (
 	"time"
 )
 
-// Map copies row far enough that writing into the copy, at any depth,
-// cannot reach row: every map and slice is rebuilt (see [Value]). A nil
-// row copies to an empty map. crud copies a scanned row with it so a
-// redaction hook cannot reach another holder of the same event.
+// Map copies row with Value at every key; a nil row copies to an empty map.
 func Map(row map[string]any) map[string]any {
 	out := make(map[string]any, len(row))
 	for k, v := range row {
@@ -19,38 +16,8 @@ func Map(row map[string]any) map[string]any {
 	return out
 }
 
-// Value rebuilds every map and slice reachable from v, preserving
-// nilness on every path: a nil container copies to the nil container
-// of the same type and an empty one stays empty, so a payload's JSON
-// null survives the copy. [Map] is the documented exception: a nil ROW
-// copies to an empty map.
-// The fast paths below are the shapes the framework itself produces. They are
-// not sufficient on their own: the containers that matter here are the ones an
-// application's write hook INJECTS, and a hand-written type switch only ever
-// covers the shapes whoever wrote it thought of. A first version listed three,
-// which left []byte, []string, map[string]string, [][]map[string]any and
-// anything else sharing storage with the record already handed to the event
-// goroutine, so a hook masking inside one wrote through into the bus, and two
-// SSE subscribers masking concurrently raced on it. That race is "concurrent
-// map writes", a runtime throw no recover() catches. Hence the reflective
-// fallback: unknown container, still copied.
-//
-// Structs are deliberately NOT traversed, and neither is a pointer TO one.
-// Copying an arbitrary struct means copying whatever it embeds, a mutex, a
-// file handle, a driver connection, and this package cannot know which of
-// those a host's hook put in the record. Scalars need no copy.
-//
-// That rationale covers opaque shapes; it does not cover a pointer to a plain
-// container. *map[string]any, *[]any and *[]map[string]any are still the
-// record's own data, just one indirection out, and leaving them aliased
-// reproduced the exact bug the reflective fallback was added for: a redaction
-// hook mutating the response copy wrote through into the record already handed
-// to the event goroutine, so two subscribers masking concurrently raced on one
-// map, "concurrent map writes", a runtime throw no recover() catches. So
-// reflectCopy DOES traverse a pointer whose element is a map, slice or
-// array: it copies the pointee and allocates a fresh pointer to it. Every
-// other pointer element kind (struct above all, but also chan/func/unsafe)
-// is returned as-is.
+// Value rebuilds every map, slice and array reachable from v, preserving
+// nilness. Structs and pointers to them are returned as they are.
 func Value(v any) any {
 	switch t := v.(type) {
 	case nil:
@@ -94,17 +61,10 @@ func Value(v any) any {
 	return reflectCopy(v)
 }
 
-// reflectCopy handles the container shapes the type switch above does not
-// name. It copies maps, slices and arrays element-wise, plus pointers TO
-// those three, which alias the record just as directly, and returns anything
-// else unchanged.
 func reflectCopy(v any) any {
 	rv := reflect.ValueOf(v)
 	switch rv.Kind() {
 	case reflect.Pointer:
-		// A pointer to a container is still the record's data. A pointer to a
-		// struct (or anything else) is not something this package can clone,
-		// see Value's comment.
 		if rv.IsNil() {
 			return v
 		}
@@ -119,7 +79,7 @@ func reflectCopy(v any) any {
 		}
 		out := reflect.New(rv.Type().Elem())
 		out.Elem().Set(cp)
-		return out.Interface()
+		return out.Convert(rv.Type()).Interface()
 	case reflect.Map:
 		if rv.IsNil() {
 			return v
@@ -150,8 +110,6 @@ func reflectCopy(v any) any {
 	}
 }
 
-// reflectValue recurses into an element, going back through the typed
-// fast paths when the element is an interface holding one of them.
 func reflectValue(elem reflect.Value) reflect.Value {
 	switch elem.Kind() {
 	case reflect.Interface:
@@ -160,9 +118,6 @@ func reflectValue(elem reflect.Value) reflect.Value {
 		}
 		return reflect.ValueOf(Value(elem.Interface())).Convert(elem.Type())
 	case reflect.Map, reflect.Slice, reflect.Array, reflect.Pointer:
-		// Pointer is here for the same reason it is in reflectCopy: a
-		// []*map[string]any element aliases the record too. reflectCopy
-		// returns non-container pointers unchanged, so structs stay opaque.
 		cp := reflectCopy(elem.Interface())
 		return reflect.ValueOf(cp)
 	default:

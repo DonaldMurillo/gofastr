@@ -16,6 +16,16 @@ Wire format rules match [Entity declarations](entity-declarations.md): `Hidden` 
 
 For OpenAPI schemas, nullable scalar responses and nullable scalar or object collection members use Go pointers, so `null` remains distinct from zero values. TypeScript includes `null` in the types of nullable array items and dictionary values.
 
+## Watching entity events
+
+The generated Go `Watch<Entity>` and JavaScript `client.<entity>.watch` methods ignore one leading UTF-8 BOM and accept LF, CRLF, or lone CR as a line ending. A field's value starts after its first colon, with at most one leading ASCII space removed. A bare field name has an empty value.
+
+The watchers join data fields with LF. A frame with only an empty `data:` or bare `data` field delivers an empty payload; a frame without a data field does not invoke the callback. The 1 MiB event data cap counts the joined payload bytes, not the field prefixes or line endings. A single field can carry exactly 1 MiB of data; going over reports an event data error.
+
+Go passes the resulting bytes to the callback. JavaScript replaces an incomplete UTF-8 sequence at an SSE line boundary with U+FFFD, then parses JSON when possible and otherwise passes the text, including the empty string. Regenerate with `gofastr generate sdk` to update an existing SDK.
+
+The generated [CLI's `watch` command](app-cli.md#customer-experience) writes one JSON line per event. It compacts JSON payloads, writes other payloads as JSON strings, and escapes DEL and C1 controls without changing decoded values.
+
 ## Typed repositories
 
 For server-side Go code that wants to call your own app through the exact same typed interface without spinning up a network socket, the generated Go SDK includes local repository constructors backed by `app.InProcessHandler()`:
@@ -46,6 +56,8 @@ Both the generator and the hosted SDK docs site compute `framework/sdk.SchemaHas
 
 Artifacts with a missing or unreadable manifest, or a different manifest `schemaVersion`, show an "unknown provenance" banner (`gofastrVersion` records the generator version for display).
 
+`framework/sdk.PackZip` accepts slash-separated relative prefixes and entry paths. It rejects backslashes, NUL bytes, and colons in the first path segment.
+
 ### Static export
 
 SDK docs pages export through `App.ExportStatic` like any screen. Because the live download route serves the Go archive as `go.zip` while the generator writes `sdk-go.zip` in `dist/`, stage the files under their public names first:
@@ -70,6 +82,6 @@ Generated clients authenticate with `Authorization: Bearer <token>` (matching `a
 ## Common mistakes
 
 - **Editing generated SDK files by hand:** `gofastr generate` overwrites derived files. Wrap the generated client or add helpers in a separate file.
-- **Mismatched `APIPrefix`:** know the three defaults: a handwritten `framework.NewApp()` mounts entity routes at the root (`""`) unless you pass `WithAPIPrefix`, app specs default to `api_prefix: api` (`/api`), and `gofastr generate sdk` uses an explicit `--api-prefix` flag or setting, then the app spec's prefix, and otherwise `""`. Pass a remote client base URL that includes whatever prefix your server mounts (or match `--api-prefix`), or every request will 404.
+- **Mismatched `APIPrefix`:** know the three defaults: a handwritten `framework.NewApp()` mounts entity routes at the root (`""`) unless you pass `WithAPIPrefix`, app specs default to `api_prefix: api` (`/api`), and `gofastr generate sdk` uses an explicit `--api-prefix` flag or setting, then the app spec's prefix, and otherwise `""`. The SDK and the `sdkdocs` site (`Config.APIPrefix`) clean the prefix the way the framework mounts it, so `v1/api`, `/v1/api/`, `v1//api` and `./v1/api` all call `/v1/api`. Pass a remote client base URL that includes whatever prefix your server mounts (or match `--api-prefix`), or every request will 404.
 - **Passing `InProcessHandler()` to `http.ListenAndServe`:** `InProcessHandler()` is strictly for trusted in-process Go calls; use `app.Start` or `app.Serve` for network traffic.
 - **Expecting `Hidden` fields in SDK structs:** hidden columns are never exposed on the wire or in generated clients.

@@ -9,9 +9,8 @@ import (
 	"testing"
 )
 
-// ObstructApply leaves source readable by discovery, but outside the project
-// root used by Report.Apply. The kernel refuses Apply's read through the link
-// for every uid, including root; no permission bits or timing are involved.
+// ObstructApply leaves path readable but outside the root Report.Apply
+// writes through.
 func ObstructApply(t testing.TB, path string) {
 	t.Helper()
 	target := filepath.Join(t.TempDir(), "source.txt")

@@ -2,10 +2,13 @@ package effect
 
 import (
 	"context"
+	"encoding/json"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 
+	"github.com/DonaldMurillo/gofastr/kiln/internal/responsestatus"
 	"github.com/DonaldMurillo/gofastr/kiln/world"
 )
 
@@ -108,6 +111,56 @@ func TestWriteToRejectsOutOfRangeStatus(t *testing.T) {
 	}
 	if rec.Code != 200 {
 		t.Errorf("zero status normalized to %d, want 200", rec.Code)
+	}
+}
+
+// TestInformationalStatusRejected pins that informational 1xx statuses
+// (100..199) are rejected by both Resolve and Response.WriteTo rather
+// than emitting an interim status followed by an implicit empty 200 OK.
+func TestInformationalStatusRejected(t *testing.T) {
+	informational := []int{100, 101, 102, 103, responsestatus.Min - 1}
+	for _, code := range informational {
+		for kind, raw := range map[string]any{
+			"int":         code,
+			"float64":     float64(code),
+			"json.Number": json.Number(strconv.Itoa(code)),
+			"expr":        strconv.Itoa(code-3) + " + 3",
+		} {
+			a := world.Action{
+				Kind:   world.ActionRespondJSON,
+				Params: map[string]any{"status": raw, "body": map[string]any{"ok": true}},
+			}
+			if resp, err := Resolve(context.Background(), a, Scope{}); err == nil {
+				t.Errorf("Resolve accepted informational status %d (%s): %+v", code, kind, resp)
+			}
+		}
+
+		rec := httptest.NewRecorder()
+		if err := (Response{Status: code, Body: map[string]any{"ok": true}}).WriteTo(rec); err == nil {
+			t.Errorf("WriteTo accepted informational status %d", code)
+		}
+		if rec.Header().Get("Content-Type") != "" || rec.Body.Len() != 0 {
+			t.Errorf("WriteTo wrote response data for rejected status %d: headers=%v body=%q", code, rec.Header(), rec.Body.String())
+		}
+	}
+
+	// Boundary controls: 200 and 999 remain accepted; 1000 stays rejected.
+	for _, code := range []int{responsestatus.Min, 204, 304, responsestatus.Max} {
+		a := world.Action{
+			Kind:   world.ActionRespondJSON,
+			Params: map[string]any{"status": code, "body": map[string]any{"ok": true}},
+		}
+		resp, err := Resolve(context.Background(), a, Scope{})
+		if err != nil {
+			t.Errorf("Resolve rejected valid boundary status %d: %v", code, err)
+			continue
+		}
+		rec := httptest.NewRecorder()
+		if err := resp.WriteTo(rec); err != nil {
+			t.Errorf("WriteTo rejected valid boundary status %d: %v", code, err)
+		} else if rec.Code != code {
+			t.Errorf("WriteTo status = %d, want %d", rec.Code, code)
+		}
 	}
 }
 

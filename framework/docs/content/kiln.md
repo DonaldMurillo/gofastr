@@ -29,6 +29,14 @@ Agents mutate the app through Kiln's typed tools rather than editing files direc
 - **Pages & behavior:** `add_page`, `update_page_element` (optimistic version checks), `delete_page`, `add_hook`, `delete_hook`, `add_route`, `delete_route`. Page nodes use `framework/ui` component kinds and reject `class`, `style`, and `on*` props.
 - **Plans & undo:** `propose_plan`, `approve_plan`, `reject_plan`, `undo`, `reset_session`. Destructive deletes and `update_entity` require a single-use approved plan (enforced at both call time and journal replay). `undo` truncates the journal and deterministically rebuilds the preview DB from seeds.
 
+`add_route` rejects a numeric `respond_json` status that is not an integer
+from 200 to 999 after JSON decoding. If decoding rounds a number to an integer,
+Kiln uses that integer both when adding the route and when serving it. For
+example, `200.00000000000000001` decodes to `200`. An omitted or null status
+defaults to 200. Use a string for an expression; other types are rejected.
+Saved routes still load. Kiln checks their statuses and evaluates string
+expressions when a request runs the route.
+
 ## Graduating to owned Go
 
 Freeze the journal into a deterministic `gofastr.yml` (plus lossless `world.json`) and run the one-shot app generator:
@@ -44,6 +52,8 @@ cd app && go test ./...
 Notes on freezing:
 - Credentialed database URLs are replaced with `${DATABASE_URL}` rather than written into `gofastr.yml`.
 - `app.json_case` must be camelCase (or empty) to freeze for generated clients.
+- Freeze reports map keys with control or invisible characters or invalid UTF-8 before writing any files. Rename the key in the Kiln world and run freeze again.
+- Freeze quotes keys with YAML punctuation such as `:` or `#` so the parser reads the original key.
 - Declarative hooks and entity endpoints graduate as owned Go handler stubs to implement in your generated app.
 
 ## Security boundary

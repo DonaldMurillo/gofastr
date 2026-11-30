@@ -85,7 +85,7 @@ func TestUndescribedScreenGetsItsWidgetScript(t *testing.T) {
 	if testing.Short() {
 		t.Skip("builds a generated app")
 	}
-	clitest.VariantBuild(t, "framework/uihost/actions.go", "cmd/gofastr/internal/appgen/appspec.go")
+	clitest.VariantBuild(t, "framework/uihost/actions.go", "cmd/gofastr/internal/appgen/appspec_screens.go", "cmd/gofastr/internal/appgen/appspec_forms.go")
 	dir, _ := generateBaseProject(t, componentIDAppSpec)
 	screen := clitest.ReadFile(t, dir, "screen_new_post.go")
 	if !strings.Contains(screen, ") ComponentID() string") || !strings.Contains(screen, ") Actions()") || strings.Contains(screen, "ScreenDescription(") {

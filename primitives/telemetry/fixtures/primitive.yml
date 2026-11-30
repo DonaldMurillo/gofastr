@@ -1,0 +1,9 @@
+primitive: telemetry.fixtures
+summary: Test support for the telemetry packages - telemetrygen, which writes a repeatable synthetic data set for the benchmarks from a seed and a load, and telemetrytest, which appends a line to the day file it belongs to.
+code:
+  - internal/telemetry/telemetrygen/
+  - internal/telemetry/telemetrytest/
+invariants:
+  - id: seed-writes-through-root
+    rule: telemetrytest.Append opens the day file through os.Root, so a symlinked component cannot send a seed line out of the directory.
+    judge: Does this change open a seeded day file by path instead of through os.Root?

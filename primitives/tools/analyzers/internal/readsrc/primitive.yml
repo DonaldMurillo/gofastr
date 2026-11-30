@@ -1,0 +1,14 @@
+primitive: tools.analyzers.internal.readsrc
+summary: The helper that finds the reader a whole-body read consumes, for unboundedbody (an inbound request body) and unboundedresp (an *http.Response body); each analyzer keeps its own sinks and silences.
+code:
+  - internal/analyzers/internal/readsrc/
+invariants:
+  - id: source-sees-through-pass-through-readers
+    rule: Source sees through parentheses, a once-bound local, bufio.NewReader, bufio.NewReaderSize and io.TeeReader, and stops at a limiter such as io.LimitReader, which bounds the read.
+    enforced_by:
+      - test: internal/analyzers/unboundedbody.TestUnboundedBody
+      - test: internal/analyzers/unboundedresp.TestUnboundedResp
+  - id: single-bindings-only
+    rule: SingleBindings leaves out a local bound more than once, because which binding a read sees depends on flow; BindingsPreferringAssignments uses a declaration's initializer only when no assignment exists.
+    enforced_by:
+      - test: internal/analyzers/internal/readsrc.TestBindingsDropLocalsBoundTwice

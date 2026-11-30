@@ -1,50 +1,12 @@
-// Package siblingresult catches a call site that blanks a result its
-// function marks must-use: the flag one path dropped is the flag the
-// other paths exist to honour.
+// Package siblingresult reports a call site that binds a function's
+// results and blanks one its doc comment marks must-use:
 //
-// The bug: battery/auth's MintSession returns (sess, pending, err), and
-// pending means "the account still owes its second factor". The password
-// path read it and sent the browser to the challenge; the magic-link
-// verify handler (b508cc0d) and the OAuth callback (b9b236eb) wrote
-// `sess, _, err := MintSession(...)` and redirected to a landing page
-// that refuses a pending session, so a 2FA account signing in by link or
-// by provider dead-ended. Nothing about either call site looked wrong in
-// isolation; next to the other callers it plainly was.
+//	//gofastr:mustuse <result>...
 //
-// The rule: a function whose doc comment carries
-//
-//	//gofastr:mustuse <result>
-//
-// (the result's declared name, or its index; several may be listed)
-// fires on every call site, in any package of the module, that binds
-// the call's results and blanks a marked one. The mark travels to other
-// packages as a fact. A marker naming no result of the function is
-// itself reported, so a renamed result cannot silently retire it.
-// MintSession's pending carries the mark.
-//
-// The statistical version was written first and measured: fire on a
-// blanked non-error result of a module-local function with at least
-// three call sites, two of them binding and reading that result. Over
-// ./... on 2026-11-02 it found 333 sites. MintSession's twofa step-up
-// was one; nearly all the rest were callers picking the facets of a
-// multi-result helper they need (SafeIdent's cleaned name, a resolver's
-// second return, PathLocale's tag), which is what multiple results are
-// for. A blanked result is a bug only where the result is a contract,
-// and the contract is what the marker writes down.
-//
-// Silent postures, deliberately:
-//   - `_ = f()`, `_, _, _ = f()` and a bare call statement: the whole
-//     result discarded is a call made for its effect, not a result
-//     picked over;
-//   - a call whose results are forwarded (`return f()`) or passed on as
-//     arguments: nothing is blanked;
-//   - unmarked results and unmarked functions;
-//   - _test.go files.
-//
-// The fix spelling is to read the result (`sess, pending, err :=` and a
-// branch on pending). A site that blanks it on purpose (the 2FA step-up,
-// which marks the fresh session cleared on the next line) says why with
-// //gofastr:allow(siblingresult) <why>.
+// where each word is a result's declared name or its index. The mark
+// reaches other packages as a fact, and a marker that names no result is
+// itself reported. Read the result and act on it; a site that blanks it on
+// purpose carries //gofastr:allow(siblingresult) <why>.
 package siblingresult
 
 import (
@@ -69,7 +31,6 @@ var Analyzer = &analysis.Analyzer{
 	FactTypes: []analysis.Fact{(*mustUse)(nil)},
 }
 
-// mustUse lists the result indexes a function's doc marks must-use.
 type mustUse struct{ Index []int }
 
 func (*mustUse) AFact() {}
@@ -149,8 +110,6 @@ func allBlank(lhs []ast.Expr) bool {
 	return true
 }
 
-// collectMarks reads the //gofastr:mustuse lines in this package's
-// function doc comments, reporting a marker that names no result.
 func collectMarks(pass *analysis.Pass) map[*types.Func][]int {
 	out := map[*types.Func][]int{}
 	for _, f := range pass.Files {
@@ -189,8 +148,6 @@ func collectMarks(pass *analysis.Pass) map[*types.Func][]int {
 	return out
 }
 
-// resultIndex resolves a marker word to a result index: the declared
-// name, or a decimal index in range.
 func resultIndex(res *types.Tuple, word string) int {
 	for i := range res.Len() {
 		if res.At(i).Name() == word {
@@ -203,7 +160,6 @@ func resultIndex(res *types.Tuple, word string) int {
 	return -1
 }
 
-// resultName is the result's declared name, or its position.
 func resultName(fn *types.Func, i int) string {
 	if n := fn.Signature().Results().At(i).Name(); n != "" && n != "_" {
 		return n

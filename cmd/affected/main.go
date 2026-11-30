@@ -211,6 +211,7 @@ const changedFilesEnv = "GOFASTR_AFFECTED_FILES"
 const maxChangedEnv = 64 << 10
 
 func changeEnv(env, changed []string, stderr io.Writer) []string {
+	env = slices.DeleteFunc(slices.Clone(env), func(kv string) bool { return strings.HasPrefix(kv, changedFilesEnv+"=") })
 	if changed == nil {
 		return append(env, "GOFASTR_TEST_ALL=1")
 	}
@@ -582,10 +583,13 @@ func (r *testReadSet) parse(src []byte) error {
 }
 
 func readPattern(pat string) (*regexp.Regexp, error) {
-	for _, bad := range []string{"./", "../"} {
-		if strings.HasPrefix(pat, bad) || strings.Contains(pat, "/"+bad) {
-			return nil, fmt.Errorf("pattern %q: paths are repo-relative, without %q", pat, bad)
+	for segment := range strings.SplitSeq(strings.Trim(pat, "/"), "/") {
+		if segment == "." || segment == ".." {
+			return nil, fmt.Errorf("pattern %q: paths are repo-relative, without %q", pat, segment)
 		}
+	}
+	if strings.Contains(pat, "//") {
+		return nil, fmt.Errorf("pattern %q contains an empty path segment", pat)
 	}
 	switch {
 	case strings.HasPrefix(pat, "/"):

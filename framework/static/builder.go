@@ -15,6 +15,8 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	coreapp "github.com/DonaldMurillo/gofastr/core-ui/app"
 	"github.com/DonaldMurillo/gofastr/core-ui/compute"
@@ -34,7 +36,8 @@ type Builder struct {
 	// OutDir is the export directory. The files a build writes replace what is there.
 	OutDir string
 	// BasePath is the URL subpath the export is served under, such as
-	// "/gofastr". Empty serves it at the root.
+	// "/gofastr". Empty and "/" serve it at the root. Build removes a
+	// trailing slash and refuses a base that is not a clean absolute URL path.
 	BasePath string
 	// Logger, when set, gets one line per file written, copied or skipped.
 	Logger func(format string, args ...any)
@@ -63,7 +66,8 @@ type Builder struct {
 	TrustedTypesPolicies []string
 	NoTrustedTypes       bool
 
-	extraDirs map[string]fs.FS
+	extraDirs    map[string]fs.FS
+	redirectDirs redirectDirs
 }
 
 // Contributor adds files to an export from its pages. ExportStart runs
@@ -91,6 +95,51 @@ type Result struct {
 // with a warning; any other render failure fails the build.
 // A non-portable route output path fails before the build writes any files.
 func (b *Builder) Build(ctx context.Context) (Result, error) {
+	base, err := exportBasePath(b.BasePath)
+	if err != nil {
+		return Result{}, err
+	}
+	build := *b
+	build.BasePath = base
+	return build.build(ctx)
+}
+
+const invalidBasePath = "static: invalid base path %q: use a clean absolute URL path such as /docs, or / for the root"
+
+func exportBasePath(raw string) (string, error) {
+	base := strings.TrimSuffix(raw, "/")
+	if base == "" {
+		return "", nil
+	}
+	subpath, ok := strings.CutPrefix(base, "/")
+	if !ok {
+		return "", fmt.Errorf(invalidBasePath, raw)
+	}
+	for _, segment := range strings.Split(subpath, "/") {
+		decoded, err := url.PathUnescape(segment)
+		if err != nil || !utf8.ValidString(decoded) {
+			return "", fmt.Errorf(invalidBasePath, raw)
+		}
+		if segment == "" || decoded == "." || decoded == ".." || strings.ContainsAny(decoded, `/\`) ||
+			strings.ContainsFunc(decoded, unicode.IsControl) {
+			return "", fmt.Errorf(invalidBasePath, raw)
+		}
+		if strings.ContainsFunc(segment, unsafeBasePathRune) {
+			return "", fmt.Errorf(invalidBasePath, raw)
+		}
+	}
+	return base, nil
+}
+
+func unsafeBasePathRune(r rune) bool {
+	if r > unicode.MaxASCII {
+		return unicode.IsSpace(r)
+	}
+	return !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' ||
+		strings.ContainsRune("-._~!$()+;=@%", r))
+}
+
+func (b *Builder) build(ctx context.Context) (Result, error) {
 	ctx = uihost.WithStaticBasePath(ctx, b.BasePath)
 	if b.Host == nil {
 		return Result{}, fmt.Errorf("static: Host is required")
@@ -114,6 +163,7 @@ func (b *Builder) Build(ctx context.Context) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
+	b.redirectDirs = planRedirectDirs(locales, redirects)
 	if err := os.MkdirAll(b.OutDir, 0o755); err != nil {
 		return Result{}, fmt.Errorf("static: create out dir: %w", err)
 	}
@@ -147,7 +197,7 @@ func (b *Builder) Build(ctx context.Context) (Result, error) {
 			pageOwner[foldPath(file)] = p
 			html := b.applyStaticMode(locale.ctx, page)
 			dst := filepath.Join(b.OutDir, pathToFile(p))
-			if err := writeUnder(b.OutDir, dst, []byte(html)); err != nil {
+			if err := b.writeGenerated(dst, []byte(html)); err != nil {
 				return err
 			}
 			b.log("rendered %s -> %s", p, dst)
@@ -190,12 +240,13 @@ func (b *Builder) Build(ctx context.Context) (Result, error) {
 		}
 	}
 
-	if err := writeHeadersFile(b.OutDir, b.policy()); err != nil {
+	if err := b.writeHeadersFile(); err != nil {
 		return res, fmt.Errorf("static: write _headers: %w", err)
 	}
 	rendered.add("_headers")
 
-	if err := b.writeRedirects(locales, redirects, pageSet(res.Pages), rendered, pageOwner); err != nil {
+	redirectPlan, err := b.planRedirects(locales, redirects, pageSet(res.Pages), rendered, pageOwner)
+	if err != nil {
 		return res, err
 	}
 
@@ -204,7 +255,7 @@ func (b *Builder) Build(ctx context.Context) (Result, error) {
 	} else if page, ok := b.Host.RenderStaticNotFoundPage(ctx, "/"); ok {
 		html := b.applyStaticMode(ctx, page)
 		dst := filepath.Join(b.OutDir, "404.html")
-		if err := writeUnder(b.OutDir, dst, []byte(html)); err != nil {
+		if err := b.writeGenerated(dst, []byte(html)); err != nil {
 			return res, err
 		}
 		res.Assets = append(res.Assets, "/404.html")
@@ -280,7 +331,7 @@ func (b *Builder) Build(ctx context.Context) (Result, error) {
 		if !a.binary {
 			body = b.rewriteJSAsset(body)
 		}
-		if err := writeUnder(b.OutDir, dst, body); err != nil {
+		if err := b.writeGenerated(dst, body); err != nil {
 			return res, err
 		}
 		res.Assets = append(res.Assets, a.urlPath)
@@ -298,11 +349,11 @@ func (b *Builder) Build(ctx context.Context) (Result, error) {
 		built.add(rel)
 	}
 	if dir := b.Host.StaticDir(); dir != "" {
-		if err := copyDir(dir, b.OutDir, built, &res, b.log); err != nil {
+		if err := copyDir(dir, b.OutDir, built, b.redirectDirs, &redirectPlan.rules, &res, b.log); err != nil {
 			return res, err
 		}
 	} else if fsys := b.Host.StaticFS(); fsys != nil {
-		if err := copyFS(fsys, b.OutDir, built, &res, b.log); err != nil {
+		if err := copyFS(fsys, b.OutDir, built, b.redirectDirs, &redirectPlan.rules, &res, b.log); err != nil {
 			return res, err
 		}
 	}
@@ -313,6 +364,27 @@ func (b *Builder) Build(ctx context.Context) (Result, error) {
 	if err := b.dumpRailScripts(ctx, &res, renderedRoutes, rendered); err != nil {
 		return res, err
 	}
+	pwa, err := b.planPWAAssets()
+	if err != nil {
+		return res, err
+	}
+	paths := writtenPaths(&res, rendered, docs)
+	if pwa != nil {
+		for _, p := range pwa.paths {
+			if pwa.generated[p] {
+				paths = append(paths, p)
+			}
+		}
+		if pwa.generated[pwaOfflineFile] {
+			paths = append(paths, strings.TrimPrefix(pwaOfflinePath, "/"))
+		}
+	}
+	if err := checkCaseTwins(paths); err != nil {
+		return res, err
+	}
+	if err := b.publishRedirects(redirectPlan); err != nil {
+		return res, err
+	}
 	if err := b.pruneStalePages(res, rendered, docs); err != nil {
 		return res, err
 	}
@@ -320,10 +392,7 @@ func (b *Builder) Build(ctx context.Context) (Result, error) {
 		return res, err
 	}
 
-	if err := b.dumpPWAAssets(&res, frameworkAssetCount, rendered); err != nil {
-		return res, err
-	}
-	if err := checkCaseTwins(&res, rendered, docs); err != nil {
+	if err := b.dumpPWAAssets(pwa, &res, frameworkAssetCount, rendered); err != nil {
 		return res, err
 	}
 	if err := respell(b.OutDir, writtenPaths(&res, rendered, docs)); err != nil {
@@ -377,7 +446,7 @@ func (b *Builder) planLocales(ctx context.Context, redirects []exportRedirect) (
 			locale.paths[route.Path] = paths
 		}
 		for _, redirect := range redirects {
-			if err := checkRouteOutput(redirect.from, locale.path(redirect.from)); err != nil {
+			if err := checkRouteOutput(redirect.from, coreapp.RoutePath(locale.path(redirect.from))); err != nil {
 				return nil, err
 			}
 		}
@@ -572,7 +641,7 @@ func (b *Builder) writeRawAsset(urlPath string, body []byte) error {
 		return err
 	}
 	dst := filepath.Join(b.OutDir, filepath.FromSlash(strings.TrimPrefix(urlPath, "/")))
-	return writeUnder(b.OutDir, dst, body)
+	return b.writeGenerated(dst, body)
 }
 
 func hostPath(p string) string {

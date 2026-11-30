@@ -1,0 +1,45 @@
+primitive: deepcopy
+summary: A copy of a value that rebuilds every map and slice reachable from it, so a holder of the copy, a redaction hook above all, cannot write into the original's containers, in internal/deepcopy.
+code:
+  - internal/deepcopy/
+invariants:
+  - id: every-container-rebuilt
+    rule: Value and Map rebuild every map, slice and array reachable from the value, of any element type, including those behind a pointer to a map, slice or array, and copy a []byte.
+    enforced_by:
+      - test: internal/deepcopy.TestDeepCopyRebuildsEveryNestedContainer
+      - test: internal/deepcopy.TestDeepCopyRebuildsUnnamedContainerShapes
+      - test: internal/deepcopy.TestDeepCopyCopiesPointerContainers
+      - test: internal/deepcopy.TestDeepCopyWalksArrayAndMapElements
+      - test: internal/deepcopy.TestDeepCopyReflectCoversArraysAndNilElements
+      - test: internal/deepcopy.TestDeepCopyReflectDescendsIntoInterfaceElements
+  - id: structs-stay-opaque
+    rule: A struct, a pointer to one and every other non-container kind is returned as it is.
+    enforced_by:
+      - test: internal/deepcopy.TestDeepCopyRefusesUncopyablePointers
+      - test: internal/deepcopy.TestDeepCopyPassesThroughOpaqueKinds
+      - test: internal/deepcopy.TestDeepCopyValuePassesScalarsThrough
+  - id: nilness-preserved
+    rule: A nil container copies to a nil container of the same type and an empty one stays empty, on every path, except that Map of a nil row is an empty map.
+    enforced_by:
+      - test: internal/deepcopy.TestValuePreservesNilnessOnTypedPaths
+      - test: internal/deepcopy.TestValuePreservesNilMapSliceSlots
+      - test: internal/deepcopy.TestDeepCopyHandlesNilContainersAndScalars
+decisions:
+  - id: reflective-fallback
+    date: 2026-11-29
+    status: accepted
+    decision: Shapes the type switch does not name are copied by reflection.
+    rejected:
+      - option: A type switch alone.
+        why: The containers that matter are the ones an application's hook injects; the first version listed three shapes, and a hook masking inside a []string or map[string]string wrote through into the record already handed to the event goroutine, where two subscribers raced into a concurrent map write no recover catches.
+    upholds: [every-container-rebuilt]
+  - id: no-struct-traversal
+    date: 2026-11-29
+    status: accepted
+    decision: Structs are not traversed, but a pointer to a map, slice or array is, the pointee copied behind a fresh pointer.
+    rejected:
+      - option: Copy structs field by field.
+        why: A struct may embed a mutex, a file handle or a driver connection, and this package cannot know which a hook put in the record.
+      - option: Leave every pointer aliased.
+        why: A *map[string]any is still the record's data, and aliasing it reproduced the concurrent map write.
+    upholds: [structs-stay-opaque, every-container-rebuilt]

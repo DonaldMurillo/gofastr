@@ -84,6 +84,12 @@ func discard(ctx context.Context, conn *sql.Conn) {
 	_, _ = conn.ExecContext(ctx, "UNLISTEN *")  // want `poisonedconn: "UNLISTEN \*" on the pinned conn`
 }
 
+// The _all and _shared unlocks are unlocks too: Exec drops their result.
+func unlockForms(ctx context.Context, conn *sql.Conn, key int64) {
+	_, _ = conn.ExecContext(ctx, "SELECT pg_advisory_unlock_all()")           // want `poisonedconn: pg_advisory_unlock returns false`
+	_, _ = conn.ExecContext(ctx, "SELECT pg_advisory_unlock_shared($1)", key) // want `poisonedconn: pg_advisory_unlock returns false`
+}
+
 // Session-scoped set_config (third argument false) through Sprintf: fires.
 func setTenant(ctx context.Context, conn *sql.Conn, table string) {
 	_, _ = conn.ExecContext(ctx, fmt.Sprintf("SELECT set_config('app.tenant', '', false) FROM %s LIMIT 1", table)) // want `poisonedconn: "SELECT set_config`
@@ -114,6 +120,7 @@ func txAndDB(ctx context.Context, db *sql.DB, tx *sql.Tx) {
 func notResets(ctx context.Context, conn *sql.Conn, q string) {
 	_, _ = conn.ExecContext(ctx, "SET LOCAL statement_timeout = 0")
 	_, _ = conn.ExecContext(ctx, "SET TRANSACTION ISOLATION LEVEL SERIALIZABLE")
+	_, _ = conn.ExecContext(ctx, "SET CONSTRAINTS ALL DEFERRED")
 	_, _ = conn.ExecContext(ctx, "SELECT set_config('app.tenant', '', true)")
 	_, _ = conn.ExecContext(ctx, "BEGIN IMMEDIATE")
 	_, _ = conn.ExecContext(ctx, "SELECT pg_advisory_lock(1)")

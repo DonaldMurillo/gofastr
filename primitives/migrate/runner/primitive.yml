@@ -39,6 +39,15 @@ invariants:
       - test: core/migrate.TestKnownDirectivesStillParse
       - test: core/migrate.TestMissingUpDirectiveFailsLoud
       - test: framework/migrate.TestGeneratorGuardCoversNearMissDirectives
+  - id: migration-lines-have-no-length-limit
+    rule: The SQL file parser imposes no line length limit and still reads a final line without a newline and normalizes CRLF to LF.
+    enforced_by:
+      - test: cmd/gofastr/internal/migratecmd.TestRunMigrateAppliesLongSQLLine
+      - test: core/migrate.TestRegisterFromReaderLineEndings
+  - id: migration-read-errors-are-returned
+    rule: RegisterFromReader returns non-EOF read errors even after reading valid SQL, instead of registering a possibly truncated migration.
+    enforced_by:
+      - test: core/migrate.TestRegisterFromReaderPropagatesReadError
   - id: unsectioned-sql-refused
     rule: RegisterFromReader refuses SQL statements before the first Up or Down section even when Up contains SQL, while allowing a preamble of whitespace and SQL comments in the selected dialect.
     enforced_by:

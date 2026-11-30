@@ -3,9 +3,9 @@
 package secrets
 
 import (
-	"bufio"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -60,6 +60,8 @@ func loadFile(path string) error {
 
 type pair struct{ key, val string }
 
+const maxSecretsFileBytes = 1 << 20
+
 func apply(pending []pair) error {
 	for _, p := range pending {
 		if _, present := os.LookupEnv(p.key); present {
@@ -78,12 +80,23 @@ func pendingFromFile(path string) ([]pair, error) {
 		return nil, err
 	}
 	defer f.Close()
+	return readPending(f, path)
+}
+
+func readPending(r io.Reader, path string) ([]pair, error) {
+	body, err := io.ReadAll(io.LimitReader(r, maxSecretsFileBytes+1))
+	if len(body) > maxSecretsFileBytes {
+		return nil, fmt.Errorf("secrets: %s: file exceeds %d-byte limit", path, maxSecretsFileBytes)
+	}
+	if err != nil {
+		return nil, err
+	}
+
 	var pending []pair
-	scanner := bufio.NewScanner(f)
 	lineNo := 0
-	for scanner.Scan() {
+	for raw := range strings.Lines(string(body)) {
 		lineNo++
-		line := strings.TrimSpace(scanner.Text())
+		line := strings.TrimSpace(raw)
 		if line == "" || strings.HasPrefix(line, "#") {
 			continue
 		}
@@ -104,9 +117,6 @@ func pendingFromFile(path string) ([]pair, error) {
 			continue
 		}
 		pending = append(pending, pair{key, val})
-	}
-	if err := scanner.Err(); err != nil {
-		return nil, err
 	}
 	return pending, nil
 }

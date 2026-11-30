@@ -13,6 +13,12 @@ invariants:
     rule: Build refuses a nil Host or a blank OutDir, and Walk a nil host, before rendering anything.
     enforced_by:
       - test: framework/static.TestSweepStaticWalkSkipAndNilHost
+  - id: build-uses-a-clean-absolute-base-path
+    rule: "Builder.Build and App.ExportStatic treat an empty base or / as the root and remove one trailing slash without changing Builder.BasePath. Before rendering or writing, they refuse ambiguous or unsafe path segments with 'static: invalid base path %q: use a clean absolute URL path such as /docs, or / for the root'. All generated URLs use the normalized base."
+    enforced_by:
+      - test: framework/static.TestExportNormalizesBasePath
+      - test: framework/static.TestExportRefusesInvalidBasePath
+      - test: framework.TestAppExportStaticBasePath
   - id: one-page-per-file
     rule: Build refuses two pages, redirect pages or contributor files whose slash paths are one file after case folding and Unicode normalization.
     enforced_by:

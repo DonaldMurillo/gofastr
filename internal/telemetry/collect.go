@@ -2,43 +2,36 @@ package telemetry
 
 import (
 	"container/list"
-	"github.com/DonaldMurillo/gofastr/internal/panicstack"
 	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/DonaldMurillo/gofastr/internal/panicstack"
 )
 
-// Limits on one trace, so a line stays far below the readers' cap and a
-// runaway loop of spans cannot fill the buffer on its own.
 const (
 	maxSpansPerTrace = 512
 	maxAttrsPerSpan  = 32
 	maxAttrValue     = 1024
-	// maxStackLen bounds the stack a trace carries.
-	maxStackLen = 8 << 10
-	maxSpanName = 256
-	// maxOpenAge is how long a trace waits for its root span to end
-	// before its spans are given up.
-	maxOpenAge = 10 * time.Minute
+	maxStackLen      = 8 << 10
+	maxSpanName      = 256
+	maxOpenAge       = 10 * time.Minute
 )
 
 // SpanEnd is one finished span handed to a Collector.
 type SpanEnd struct {
-	TraceID string // 32 hex digits
-	Span    Span   // Offset is ignored; Start places the span
-	Start   time.Time
+	TraceID string
+	// Span's Offset is ignored; Start places the span.
+	Span  Span
+	Start time.Time
 	// Root marks the span whose end completes the trace in this
-	// process: one with no parent, or whose parent is in another
-	// process.
+	// process: one with no parent, or a parent in another process.
 	Root bool
-	// Error marks a span that failed. A failed root keeps the trace; a
-	// failed step under it is recorded and counted, and decides nothing:
-	// a handler that deals with a query's error has not failed.
+	// Error marks a span that failed. Only a failed root keeps the trace.
 	Error bool
-	// Err is what a failed span says went wrong; empty for one that
-	// did not fail.
+	// Err is what a failed span says went wrong.
 	Err string
 	// Route, Path and Status describe the trace; they are read from the
 	// root.
@@ -46,30 +39,20 @@ type SpanEnd struct {
 	Path   string
 	Status int
 	// Job marks a root that is background work: a queue job, a
-	// scheduled run. It is counted apart from requests.
+	// scheduled run.
 	Job bool
-	// Stack is where a failed span failed, when it knows: a panic's
-	// stack. The trace keeps the first one.
+	// Stack is where a failed span failed, when it knows.
 	Stack string
 	// Stray marks a root that is one outgoing call with nothing around
-	// it: a query a background loop ran outside any request or job. It
-	// is kept only when it was slow. A poll every second would fill the
-	// list as a sample, and a failure here is often a probe that is
-	// meant to fail (asking SQLite for version() to learn it is not
-	// Postgres); a real one is the caller's to log.
+	// it. It is kept only when it was slow.
 	Stray bool
-	// Quiet marks a request nobody opens the list to see: a fetch of
-	// the framework's own scripts and styles. It is kept when it failed
-	// or was slow, and never as part of the sample.
+	// Quiet marks a request for the framework's own assets. It is kept
+	// when it failed or was slow, never as part of the sample.
 	Quiet bool
 }
 
 // Collector buffers finished spans by trace and, when a trace's root
-// ends, decides whether to keep it: always when the root failed or the
-// trace was slow, otherwise for SampleRate of them. Because the decision waits
-// for the whole trace, nothing interesting is sampled away. The buffer
-// never exceeds MaxMemoryBytes: past it, the oldest waiting trace is
-// dropped and counted.
+// ends, decides whether to keep it.
 type Collector struct {
 	cfg  Config
 	sink func(Trace) error
@@ -77,16 +60,12 @@ type Collector struct {
 
 	mu    sync.Mutex
 	open  map[string]*openTrace
-	order *list.List // of *openTrace, oldest first
+	order *list.List
 	bytes int64
 
 	kept, sampledOut, dropped, spansDropped, writeErrs atomic.Int64
 
-	// alerts, when set, counts every finished request, kept or not: a
-	// rule about failures must see them all. Set before the first span.
 	alerts *Alerts
-	// rollup, when set, counts every finished request that is not a
-	// quiet path's, kept or not. Set before the first span.
 	rollup *Rollup
 }
 
@@ -95,16 +74,14 @@ type Collector struct {
 func (c *Collector) WatchAlerts(a *Alerts) { c.alerts = a }
 
 // WatchStats has the collector count every finished request into r,
-// leaving out the quiet paths: a page's scripts and styles are not the
-// traffic a rate is about. Call it before the collector sees a span.
+// leaving out the quiet paths. Call it before the collector sees a span.
 func (c *Collector) WatchStats(r *Rollup) { c.rollup = r }
 
 // CollectorStats counts what a Collector has decided.
 type CollectorStats struct {
 	// Kept and SampledOut are finished traces written and not written.
 	Kept, SampledOut int64
-	// Dropped is the traces given up unfinished: the buffer was full or
-	// the root never ended.
+	// Dropped is the traces given up unfinished.
 	Dropped int64
 	// SpansDropped is the spans past a trace's span limit.
 	SpansDropped int64
@@ -121,10 +98,10 @@ type openTrace struct {
 	spans  []Span
 	starts []time.Time
 	bytes  int64
-	failed int    // spans that failed, the root included
-	err    string // the first failed step's Err
-	logErr string // the first error the app logged for the trace
-	stack  string // the first failed span's stack
+	failed int
+	err    string
+	logErr string
+	stack  string
 	elem   *list.Element
 }
 
@@ -157,8 +134,6 @@ func cut(s string, n int) string {
 	return s
 }
 
-// spanCost is what a span counts for against MaxMemoryBytes: its
-// strings plus the fixed part of the structs holding it.
 func spanCost(s Span) int64 {
 	n := 160 + len(s.SpanID) + len(s.ParentID) + len(s.Name)
 	for _, a := range s.Attrs {
@@ -190,8 +165,6 @@ func (c *Collector) SpanEnded(e SpanEnd) {
 	}
 	if e.Error {
 		ot.failed++
-		// The root is the whole, and says so in the status's words
-		// ("Internal Server Error"); a step says what broke.
 		if !e.Root && ot.err == "" {
 			ot.err = e.Err
 		}
@@ -218,7 +191,6 @@ func (c *Collector) SpanEnded(e SpanEnd) {
 	if !e.Root {
 		return
 	}
-	// A lone outgoing call is not a request, and is not counted as one.
 	if c.alerts != nil && !e.Stray {
 		c.alerts.Observe(e.Start.Add(s.Dur), e.Route, e.Error, s.Dur >= c.cfg.SlowThreshold)
 	}
@@ -237,7 +209,6 @@ func (c *Collector) SpanEnded(e SpanEnd) {
 		c.sampledOut.Add(1)
 		return
 	}
-	// The root goes first; every span is placed from the root's start.
 	last := len(ot.spans) - 1
 	ot.spans[0], ot.spans[last] = ot.spans[last], ot.spans[0]
 	ot.starts[0], ot.starts[last] = ot.starts[last], ot.starts[0]
@@ -245,12 +216,8 @@ func (c *Collector) SpanEnded(e SpanEnd) {
 		ot.spans[i].Offset = ot.starts[i].Sub(e.Start)
 	}
 	if e.Error {
-		ot.failed-- // the root is the whole, not a step
+		ot.failed--
 	}
-	// What went wrong, from whoever says it best: the first step that
-	// failed, else the first error the app logged while handling the
-	// request, else the whole's own status text (which for a panic is
-	// the panic).
 	errText := ot.err
 	if errText == "" && (e.Error || ot.failed > 0) {
 		errText = ot.logErr
@@ -262,13 +229,9 @@ func (c *Collector) SpanEnded(e SpanEnd) {
 		Time: e.Start.Add(s.Dur), TraceID: e.TraceID, Route: e.Route, Path: e.Path, Status: e.Status,
 		Dur: s.Dur, Error: e.Error, FailedSteps: ot.failed, Err: errText, Spans: ot.spans,
 	}
-	// Where it failed, for a trace that did: a stack logged by a
-	// request that went on to answer 200 is not a failure's.
 	if e.Error || ot.failed > 0 {
 		t.Stack = ot.stack
 	}
-	// The sink runs outside the lock: a slow disk must not stall every
-	// span ending in the process.
 	if err := c.sink(t); err != nil {
 		c.writeErrs.Add(1)
 		return
@@ -276,16 +239,8 @@ func (c *Collector) SpanEnded(e SpanEnd) {
 	c.kept.Add(1)
 }
 
-// NoteError records an error the app logged inside a trace, for a
-// request that fails without a failed step: the handler that logs what
-// went wrong and answers 500. The first one for a trace is kept, and a
-// trace that never fails makes nothing of it. The line usually comes
-// before any span of the request has ended, so it opens the trace's
-// place in the buffer, which the same cap and the same waiting limit
-// hold.
-//
-// stack, when the line carried one (the log plugin's line for a panic it
-// recovered), is where it failed: the trace keeps the first.
+// NoteError records an error the app logged inside a trace, and the
+// stack its line carried; the trace keeps the first of each.
 func (c *Collector) NoteError(traceID, text, stack string) {
 	if text == "" {
 		return
@@ -316,13 +271,9 @@ func (c *Collector) NoteError(traceID, text, stack string) {
 	}
 }
 
-// LoggedError reads a log entry for an error worth naming a failure by:
-// a line at ERROR or above inside a trace, and its "panic", "err" or
-// "error" attribute, or its message when it has none of them. "panic"
-// comes first: the log plugin's line for a panic it recovered is
-// "http.panic" for every panic, and names the one that happened there.
-// stack is the line's "stack" attribute, from the function that
-// panicked on when it is a panic's.
+// LoggedError reads a log entry at ERROR or above inside a trace for
+// the error it names (its "panic", "err" or "error" attribute, else its
+// message) and the origin of its "stack".
 func LoggedError(entry []byte) (traceID, text, stack string, ok bool) {
 	lv, found := stringField(entry, `"level":`)
 	if !found || len(lv) < 5 || lv[:5] != "ERROR" {
@@ -342,10 +293,6 @@ func LoggedError(entry []byte) (traceID, text, stack string, ok bool) {
 	return "", "", "", false
 }
 
-// makeRoom drops waiting traces until the buffer fits: first the ones
-// whose root never came, then the oldest. The map is bounded by the
-// same cap, since every entry holds at least one span's or one logged
-// error's cost. c.mu must be held.
 func (c *Collector) makeRoom(now time.Time) {
 	for front := c.order.Front(); front != nil; front = c.order.Front() {
 		old := front.Value.(*openTrace)
@@ -357,16 +304,12 @@ func (c *Collector) makeRoom(now time.Time) {
 	}
 }
 
-// remove takes ot out of the buffer. c.mu must be held.
 func (c *Collector) remove(ot *openTrace) {
 	c.order.Remove(ot.elem)
 	delete(c.open, ot.id)
 	c.bytes -= ot.bytes
 }
 
-// sampled reports whether traceID falls in the kept share. It reads the
-// ID, not a random number, so every process that sees the trace decides
-// the same way.
 func sampled(traceID string, rate float64) bool {
 	if len(traceID) < 16 {
 		return false
@@ -375,6 +318,5 @@ func sampled(traceID string, rate float64) bool {
 	if err != nil {
 		return false
 	}
-	// A share in [0, 1): below a rate of 1 always, below 0 never.
 	return float64(v>>11)/(1<<53) < rate
 }

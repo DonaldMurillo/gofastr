@@ -1,44 +1,8 @@
-// Package multipartparse catches a handler that accepts a
-// multipart/form-data body and then parses it with ParseForm alone.
-//
-// The bug (84e4d4b1, the 2026-11-01 battery/auth bug bash): the auth
-// battery's isFormRequest accepted "application/x-www-form-urlencoded"
-// or "multipart/form-data", and decodeAuthCredentials then ran only
-// r.ParseForm. ParseForm never reads a multipart body, so every
-// multipart login or register arrived with no fields and answered 400
-// "email and password required", though auth.md promised multipart
-// works like urlencoded. The fix spelling parses the encoding that was
-// accepted:
-//
-//	if bareContentType(r) != "multipart/form-data" {
-//		return r.ParseForm()
-//	}
-//	return r.ParseMultipartForm(maxBytes)
-//
-// Shape: a function that calls (*http.Request).ParseForm and accepts
-// the multipart content type — it compares a value with the constant
-// "multipart/form-data" (==, !=, a switch case, strings.HasPrefix /
-// EqualFold / Contains), or calls a bool-returning predicate that
-// does, in this package or another (an exported fact) — and never
-// reads a multipart body: no ParseMultipartForm, MultipartReader or
-// FormFile on the request, no multipart.NewReader, and no call to a
-// function (here or, by fact, elsewhere) that does one of those.
-//
-// FormValue and PostFormValue are deliberately NOT credited, though
-// both call ParseMultipartForm on a fresh request: once ParseForm ran,
-// r.Form and r.PostForm are non-nil and they never parse again.
-// 84e4d4b1's successRedirect read PostFormValue("next") after
-// ParseForm and saw nothing on a multipart body for exactly that
-// reason.
-//
-// Silent postures, deliberately:
-//   - a comparison that refuses multipart: an if whose condition is the
-//     positive test (== or HasPrefix, alone or in a && chain) and whose
-//     body leaves without reading anything (return, panic), and a
-//     switch case on the constant whose body does the same;
-//   - a function that compares the constant only to set it (a header
-//     write or an enctype attribute assigns, it does not compare);
-//   - _test.go files.
+// Package multipartparse reports (*http.Request).ParseForm in a function that
+// accepts multipart/form-data (it compares a value with that constant, or calls
+// a predicate that does) and never reads a multipart body. ParseForm never reads
+// one, so every field arrives empty; call ParseMultipartForm for the multipart
+// encoding.
 package multipartparse
 
 import (
@@ -60,15 +24,11 @@ var Analyzer = &analysis.Analyzer{
 	FactTypes: []analysis.Fact{(*acceptsMultipart)(nil), (*readsMultipart)(nil)},
 }
 
-// acceptsMultipart marks a bool-returning function that compares a
-// value with "multipart/form-data": a content-type predicate.
 type acceptsMultipart struct{}
 
 func (*acceptsMultipart) AFact()         {}
 func (*acceptsMultipart) String() string { return "acceptsMultipart" }
 
-// readsMultipart marks a function that reads a multipart body itself
-// or through a callee.
 type readsMultipart struct{}
 
 func (*readsMultipart) AFact()         {}
@@ -105,7 +65,6 @@ func run(pass *analysis.Pass) (any, error) {
 		}
 		return pass.ImportObjectFact(fn, new(acceptsMultipart))
 	}
-	// reads is a fixed point over same-package callees.
 	reads := map[*types.Func]bool{}
 	for _, fi := range infos {
 		if fi.reads {
@@ -159,7 +118,6 @@ func run(pass *analysis.Pass) (any, error) {
 	return nil, nil
 }
 
-// returnsBool reports whether fn's only result is a bool.
 func returnsBool(fn *types.Func) bool {
 	sig, ok := fn.Type().(*types.Signature)
 	if !ok || sig.Results().Len() != 1 {
@@ -169,7 +127,6 @@ func returnsBool(fn *types.Func) bool {
 	return ok && b.Kind() == types.Bool
 }
 
-// scan fills fi from body.
 func scan(pass *analysis.Pass, body *ast.BlockStmt, fi *funcInfo) {
 	parents := dominance.Parents(body)
 	ast.Inspect(body, func(n ast.Node) bool {
@@ -222,7 +179,6 @@ func scanCall(pass *analysis.Pass, call *ast.CallExpr, parents map[ast.Node]ast.
 	fi.callees = append(fi.callees, fn.Origin())
 }
 
-// isRequestMethod reports whether fn is a method of net/http.Request.
 func isRequestMethod(fn *types.Func) bool {
 	sig, ok := fn.Type().(*types.Signature)
 	return ok && sig.Recv() != nil && astx.IsNamed(astx.Deref(sig.Recv().Type()), "net/http", "Request")
@@ -233,9 +189,6 @@ func isMultipart(pass *analysis.Pass, e ast.Expr) bool {
 	return ok && s == multipartType
 }
 
-// refuses reports whether the positive test e is an if condition (or a
-// conjunct of one) whose body leaves without reading anything: the
-// code turns multipart away rather than accepting it.
 func refuses(e ast.Node, parents map[ast.Node]ast.Node) bool {
 	cur := e
 	for {
@@ -257,9 +210,6 @@ func stmtsDiverge(stmts []ast.Stmt) bool {
 	return len(stmts) > 0 && dominance.Diverges(stmts[len(stmts)-1])
 }
 
-// parsesForm reports whether body parses or reads the form itself: a
-// refusal branch writes a status and leaves, so only a form-parsing
-// request method counts against it.
 func parsesForm(body ast.Node) bool {
 	found := false
 	ast.Inspect(body, func(n ast.Node) bool {
@@ -276,7 +226,6 @@ func parsesForm(body ast.Node) bool {
 	return found
 }
 
-// readsIn reports whether stmts parse the form directly.
 func readsIn(stmts []ast.Stmt) bool {
 	return parsesForm(&ast.BlockStmt{List: stmts})
 }

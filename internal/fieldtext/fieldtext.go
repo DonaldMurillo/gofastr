@@ -1,8 +1,5 @@
 // Package fieldtext turns a field value into the text a screen shows and a
-// form control holds. framework/entityui draws its screens with it, and the
-// app generator (cmd/gofastr/internal/appgen) emits a create control's
-// starting value with it, so a generated form and an entityui form start
-// from the same text.
+// form control holds.
 package fieldtext
 
 import (

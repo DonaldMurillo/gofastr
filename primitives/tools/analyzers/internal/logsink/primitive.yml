@@ -1,0 +1,22 @@
+primitive: tools.analyzers.internal.logsink
+summary: The log-sink call shapes controlbytes and recoverlog share - which calls carry a value toward the operator's terminal or log, and which of their arguments carry it.
+code:
+  - internal/analyzers/internal/logsink/
+invariants:
+  - id: log-sink-shapes
+    rule: Shapes holds slog.String and slog.Any values, the slog level calls on a *slog.Logger and package-level slog (message and values), slog.Log, the std log Print, Fatal and Panic families, fmt prints to the terminal streams, and Write and WriteString on os.Stdout and os.Stderr.
+    enforced_by:
+      - test: internal/analyzers/controlbytes.TestControlBytes
+  - id: terminal-locals-bind-only-to-the-streams
+    rule: A local counts as a terminal stream only when every one of its bindings outside test files is os.Stdout or os.Stderr.
+    enforced_by:
+      - test: internal/analyzers/controlbytes.TestControlBytes
+decisions:
+  - id: one-table-the-union
+    date: 2026-11-29
+    status: accepted
+    decision: The two analyzers read one sink table, the union of what each used to list.
+    rejected:
+      - option: Keep a table per analyzer.
+        why: The two had drifted, one reading the terminal through a local bound to it and the other only Write and WriteString on the streams themselves.
+    upholds: [log-sink-shapes]

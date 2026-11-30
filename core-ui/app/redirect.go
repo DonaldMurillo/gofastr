@@ -5,8 +5,15 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/DonaldMurillo/gofastr/core/handler"
+	"github.com/DonaldMurillo/gofastr/internal/redirecturl"
 	"github.com/DonaldMurillo/gofastr/internal/routeseg"
 )
+
+type exactRedirect struct {
+	from string
+	to   string
+}
 
 type patternRedirect struct {
 	segments []string
@@ -21,16 +28,17 @@ func (a *App) Redirect(from, to string) {
 	if strings.Contains(from, ":") {
 		panic("app: Redirect from " + from + " is dynamic. Use RedirectPattern for param passthrough")
 	}
-	if _, ok := a.Router.screens[from]; ok {
+	key := RoutePath(from)
+	if _, ok := a.Router.screens[key]; ok {
 		panic("app: redirect from " + from + " collides with a registered screen")
 	}
-	if _, ok := a.Router.exactRedir[from]; ok {
+	if _, ok := a.Router.exactRedir[key]; ok {
 		panic("app: duplicate redirect from " + from)
 	}
 	if a.Router.exactRedir == nil {
-		a.Router.exactRedir = map[string]string{}
+		a.Router.exactRedir = map[string]exactRedirect{}
 	}
-	a.Router.exactRedir[from] = to
+	a.Router.exactRedir[key] = exactRedirect{from: from, to: to}
 }
 
 // RedirectPattern registers a dynamic redirect with param passthrough: /old/{id} → /new/{id}.
@@ -96,36 +104,44 @@ func (r *Router) resolveRedirect(path string) (string, bool) {
 		return "", false
 	}
 	for range 10 {
-		next, ok := r.resolveRedirectOnce(target)
+		beforeFragment, fragment, hasFragment := strings.Cut(target, "#")
+		path, query, _ := strings.Cut(beforeFragment, "?")
+		next, ok := r.resolveRedirectOnce(path)
 		if !ok {
 			return target, true
 		}
-		target = next
+		target = redirecturl.CarryQuery(next, query)
+		if hasFragment && !strings.Contains(next, "#") {
+			target += "#" + fragment
+		}
 	}
 	return "", false
 }
 
 func (r *Router) resolveRedirectOnce(path string) (string, bool) {
-	if to, ok := r.exactRedir[path]; ok {
-		return to, true
+	t, ok := r.lookupRedirect(path)
+	if !ok || !safeResolvedTarget(t) {
+		return "", false
+	}
+	return t, true
+}
+
+func (r *Router) lookupRedirect(path string) (string, bool) {
+	path = RoutePath(path)
+	if redirect, ok := r.exactRedir[path]; ok {
+		return redirect.to, true
 	}
 	pathParts := strings.Split(strings.Trim(path, "/"), "/")
 	for _, pr := range r.patternRedir {
 		if params, ok := matchDynamicRouting(pr.segments, pathParts); ok {
-			t := substituteRedirect(pr.to, params)
-			if !safeResolvedTarget(t) {
-				return "", false
-			}
-			return t, true
+			return substituteRedirect(pr.to, params), true
 		}
 	}
 	return "", false
 }
 
 func safeResolvedTarget(t string) bool {
-	return strings.HasPrefix(t, "/") &&
-		!strings.HasPrefix(t, "//") &&
-		!strings.Contains(t, "\\") &&
+	return handler.IsSafeRelativePath(t) &&
 		!strings.Contains(t, "://") &&
 		!hasControlByte(t)
 }
@@ -171,6 +187,9 @@ func validateRedirectTarget(to string) {
 	}
 	if hasControlByte(to) {
 		panic("app: redirect target must not contain a control byte (open-redirect guard): " + strconv.Quote(to))
+	}
+	if !handler.IsSafeRelativePath(to) {
+		panic("app: redirect target must be a safe relative same-app path when decoded (open-redirect guard): " + strconv.Quote(to))
 	}
 }
 

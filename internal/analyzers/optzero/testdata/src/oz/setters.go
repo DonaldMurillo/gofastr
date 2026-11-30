@@ -141,3 +141,30 @@ func WithEqLogOnly(q *pollQueue, d time.Duration, logf func(string, ...any)) {
 	}
 	q.pollInterval = d // want `WithEqLogOnly stores d into pollInterval with no check`
 }
+
+// An == refusal turns zero away but lets a negative through, and an
+// ordered test that only logs gates nothing.
+func WithEqReturn(q *pollQueue, d time.Duration) {
+	if d == 0 {
+		return
+	}
+	q.pollInterval = d // want `WithEqReturn stores d into pollInterval with no check`
+}
+
+func WithLogNegative(q *pollQueue, d time.Duration, logf func(string, ...any)) {
+	if d < 0 {
+		logf("negative poll interval")
+	}
+	q.pollInterval = d // want `WithLogNegative stores d into pollInterval with no check`
+}
+
+// A default-named value is a nonzero default as a constant is.
+var defaultLeaseSpan = 5 * time.Minute
+
+type leaser struct{ span time.Duration }
+
+func newLeaser() *leaser { return &leaser{span: defaultLeaseSpan} }
+
+func WithSpan(l *leaser, d time.Duration) {
+	l.span = d // want `WithSpan stores d into span with no check`
+}

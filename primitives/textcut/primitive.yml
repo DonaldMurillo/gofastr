@@ -1,0 +1,10 @@
+primitive: textcut
+summary: Cutting a string to a byte budget on a rune boundary with an ellipsis, for framework/docs, gofastr docs and framework/slowquery, in internal/textcut.
+code:
+  - internal/textcut/
+invariants:
+  - id: cut-on-a-rune-boundary
+    rule: Ellipsis returns a string of at most max bytes unchanged, and otherwise its first max bytes cut back to a rune boundary followed by an ellipsis.
+    enforced_by:
+      - test: internal/textcut.TestEllipsisCutsOnARuneBoundary
+      - test: internal/textcut.TestEllipsisKeepsStringsAtOrUnderMax

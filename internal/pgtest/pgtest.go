@@ -1,25 +1,5 @@
-// Package pgtest provides a shared real-Postgres test harness usable from any
-// package in the module (core/migrate, cmd/gofastr, …) without importing
-// framework/internal/testdb, which is import-restricted to the framework tree.
-//
-// Resolution (memoised once per process):
-//  1. TEST_POSTGRES_DSN env var — CI's `pgvector/pgvector:pg16` service sets
-//     it; locally, `make postgres-up` starts the docker-compose service (same
-//     image) and `make test-pg` exports the matching DSN.
-//  2. unset → t.Skip locally; under CI (PGTEST_REQUIRED=1 or
-//     GITHUB_ACTIONS=true) escalate to t.Fatal so the ~30 real-PG suites can't
-//     silently degrade to SQLite-only behind a green build.
-//
-// This used to spawn postgres:16-alpine through testcontainers-go when the env
-// var was unset. Convenient, but testcontainers had to be a require in the root
-// go.mod, and Go hands a module's requirements to everything that imports it —
-// so every application built on GoFastr resolved the Docker client stack to run
-// `go mod tidy` on a hello-world. A build tag would not have helped: tidy walks
-// every build configuration. The env var was already the preferred path and the
-// documented one for CI, so the container branch was removed rather than hidden.
-//
-// Each DB(t) hands back a connection scoped to a unique schema (search_path),
-// so concurrent tests don't collide, with cleanup registered on t.
+// Package pgtest is the real-Postgres test harness any package in the
+// module can use, from TEST_POSTGRES_DSN.
 package pgtest
 
 import (
@@ -50,19 +30,15 @@ var (
 // DSNEnv names the environment variable that supplies a Postgres test DSN.
 const DSNEnv = "TEST_POSTGRES_DSN"
 
-// ErrNoPostgres is what every caller sees when TEST_POSTGRES_DSN is unset. It
-// names the two ways to supply one rather than reporting a bare absence.
+// ErrNoPostgres is the error when TEST_POSTGRES_DSN is unset; it names how
+// to supply one.
 var ErrNoPostgres = errors.New(
 	"TEST_POSTGRES_DSN is not set — start one with `make postgres-up` (docker compose) " +
 		"or point at an existing server, e.g. " +
 		"TEST_POSTGRES_DSN='postgres://test:test@localhost:5432/pgtest?sslmode=disable'")
 
-// ResolveEnv returns the trimmed TEST_POSTGRES_DSN and "env" as its
-// source, or an error naming how to supply one. Memoised across the
-// whole test process — the one shared read for every Postgres test
-// harness in the module (this package, framework/internal/testdb and
-// the battery/auth fixtures). It resolves a string only: whether a
-// server answers is each entry point's ping to establish.
+// ResolveEnv returns the trimmed TEST_POSTGRES_DSN and "env" as its source,
+// or ErrNoPostgres, read once per process.
 func ResolveEnv() (dsn string, source string, err error) {
 	once.Do(func() {
 		if dsn := strings.TrimSpace(os.Getenv(DSNEnv)); dsn != "" {
@@ -74,18 +50,11 @@ func ResolveEnv() (dsn string, source string, err error) {
 	return baseDSN, using, resolveErr
 }
 
-// resolve returns the resolved base DSN, or an error saying none was supplied.
 func resolve() (string, error) {
 	dsn, _, err := ResolveEnv()
 	return dsn, err
 }
 
-// required reports whether a reachable Postgres is mandatory for this run.
-// True when PGTEST_REQUIRED is set to any non-empty value (the explicit opt-in
-// the CI workflow sets) or when running under GitHub Actions (GITHUB_ACTIONS).
-// When true the harness escalates the no-Postgres t.Skip to a t.Fatal so the
-// ~30 real-PG suites cannot silently degrade to SQLite-only behind a green
-// build. Local dev (neither set) keeps the cheap skip — no Docker, no failure.
 func required() bool {
 	if strings.TrimSpace(os.Getenv("PGTEST_REQUIRED")) != "" {
 		return true
@@ -93,16 +62,8 @@ func required() bool {
 	return os.Getenv("GITHUB_ACTIONS") == "true"
 }
 
-// BaseDSN returns the resolved base DSN (the maintenance/default
-// database), skipping the test when TEST_POSTGRES_DSN is unset and
-// failing it under required mode (see required); this is the single
-// choke point every pgtest entry point (DB, FreshDatabaseDSN,
-// UnusedDSN) flows through. Use BaseDSN directly for
-// EnsureDatabase / CLI round-trips that need a raw connection string.
-// It resolves the string only and never connects: a set-but-unreachable
-// server surfaces at the caller's ping — fatal in DB and
-// FreshDatabaseDSN, invisible to UnusedDSN, which connects only in its
-// returned cleanup.
+// BaseDSN returns the resolved base DSN without connecting, skipping the
+// test when none is set, or failing it when Postgres is required.
 func BaseDSN(t *testing.T) string {
 	t.Helper()
 	dsn, err := resolve()
@@ -118,12 +79,8 @@ func BaseDSN(t *testing.T) string {
 	return dsn
 }
 
-// RewriteDBName returns dsn pointed at database name, dropping any
-// dbname/database query selector first: lib/pq takes the database from
-// the URL path and then adds the query options independently, so a
-// retained selector keeps selecting the original database. This is the
-// one rewrite every database-carving test path shares (this package's
-// FreshDatabaseDSN/UnusedDSN and framework/testkit).
+// RewriteDBName returns the URL dsn pointed at database name, dropping any
+// dbname or database query selector.
 func RewriteDBName(dsn, name string) (string, error) {
 	u, err := url.Parse(dsn)
 	if err != nil {
@@ -144,7 +101,6 @@ func RewriteDBName(dsn, name string) (string, error) {
 	return u.String(), nil
 }
 
-// skipOrFail gives the URL-only database-carving helpers BaseDSN's skip policy.
 func skipOrFail(t *testing.T, format string, args ...any) {
 	t.Helper()
 	if required() {
@@ -153,9 +109,8 @@ func skipOrFail(t *testing.T, format string, args ...any) {
 	t.Skipf(format, args...)
 }
 
-// DB returns a *sql.DB scoped to a fresh, uniquely-named schema (via
-// search_path) on the shared Postgres. An unset TEST_POSTGRES_DSN follows
-// BaseDSN's skip policy. An invalid DSN or unreachable server fails the test.
+// DB returns a *sql.DB scoped to a fresh, uniquely-named schema on the
+// shared Postgres, dropped at cleanup.
 func DB(t *testing.T) *sql.DB {
 	t.Helper()
 	base := BaseDSN(t)
@@ -185,9 +140,8 @@ func DB(t *testing.T) *sql.DB {
 	return db
 }
 
-// SideSchema creates a sibling schema beside db's current one — for
-// objects a test must create OUTSIDE its search_path — and drops it
-// (CASCADE) on cleanup. suffix distinguishes concurrent siblings.
+// SideSchema creates a sibling schema beside db's, for objects a test must
+// create outside its search_path, and drops it at cleanup.
 func SideSchema(t *testing.T, db *sql.DB, suffix string) string {
 	t.Helper()
 	var cur string
@@ -203,9 +157,8 @@ func SideSchema(t *testing.T, db *sql.DB, suffix string) string {
 	return s
 }
 
-// Replica opens a second pool on the schema db (from DB) is scoped to,
-// the way another replica reaches the same tables. It is closed on
-// t.Cleanup, before db's schema is dropped.
+// Replica opens a second pool on the schema db is scoped to, closed at
+// cleanup before that schema is dropped.
 func Replica(t *testing.T, db *sql.DB) *sql.DB {
 	t.Helper()
 	var schema string
@@ -224,13 +177,8 @@ func Replica(t *testing.T, db *sql.DB) *sql.DB {
 	return other
 }
 
-// FreshDatabaseDSN creates a uniquely-named database on the shared
-// Postgres and returns a URL DSN pointing at it, dropped on t.Cleanup.
-// Use for CLI / tooling tests that connect by URL string and expect to
-// own the database (vs DB(t), which schema-scopes a shared one). It
-// skips when TEST_POSTGRES_DSN is unset or not URL-form (failing
-// instead under required mode) and fails the test on the admin ping or
-// CREATE DATABASE when the server is set but unreachable.
+// FreshDatabaseDSN creates a uniquely-named database and returns a URL DSN
+// for it, dropped at cleanup. It skips when the DSN is not URL-form.
 func FreshDatabaseDSN(t *testing.T) string {
 	t.Helper()
 	base := BaseDSN(t)
@@ -262,13 +210,9 @@ func FreshDatabaseDSN(t *testing.T) string {
 	return dsn
 }
 
-// UnusedDSN returns a URL DSN pointing at a uniquely-named database that
-// does NOT yet exist, plus a cleanup that drops it if something created
-// it. Use to test database-creation paths (EnsureDatabase / migrate up
-// --create-db). It skips when TEST_POSTGRES_DSN is unset or not
-// URL-form (failing instead under required mode) and never connects
-// before the test body runs: an unreachable server surfaces in the
-// caller, and only the returned cleanup opens a connection.
+// UnusedDSN returns a URL DSN for a database that does not exist yet, and
+// a cleanup that drops it if something created it. Only the cleanup
+// connects.
 func UnusedDSN(t *testing.T) (string, func()) {
 	t.Helper()
 	base := BaseDSN(t)
@@ -292,10 +236,7 @@ func UnusedDSN(t *testing.T) (string, func()) {
 	return dsn, drop
 }
 
-// RedactDSN masks credentials in a DSN for safe logging. Delegates to
-// internal/dsnredact — the one canonical redactor — so this twin cannot
-// drift again: it returned key=value DSNs verbatim, password included,
-// into the log output of DB / FreshDatabaseDSN / UnusedDSN.
+// RedactDSN masks credentials in a DSN for logging (dsnredact.Redact).
 func RedactDSN(dsn string) string {
 	return dsnredact.Redact(dsn)
 }

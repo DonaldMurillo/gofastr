@@ -1,0 +1,34 @@
+primitive: tools.analyzers.nullarray
+summary: The nullarray analyzer, which reports a possibly nil slice reaching a JSON field the wire schema requires to be an array, the shape that made core/mcp answer "content" and "messages" as null to validating clients.
+code:
+  - internal/analyzers/nullarray/
+invariants:
+  - id: marked-fields-only
+    rule: A slice field carrying //gofastr:required-array in its doc or trailing comment is required, exported as a fact so another package's literals are checked too; the marker on a non-slice field or on a field whose json tag has omitempty is itself reported.
+    enforced_by:
+      - test: internal/analyzers/nullarray.TestNullArray
+  - id: sinks
+    rule: A required field set by a keyed or positional composite-literal element or by x.F = v is reported when the value is not proven non-nil, and a composite literal that leaves it out is reported unless it is returned beside a non-nil error or the same local's field is filled later in the body.
+    enforced_by:
+      - test: internal/analyzers/nullarray.TestNullArray
+  - id: proven-non-nil
+    rule: A composite literal, make, append with a non-spread element, a slice of an array or of a proven value, a conversion of one, a call of a function whose every return is proven (a nonNilResult fact) or that passes through a proven argument (a passThrough fact), and a field with a dominating non-nil initialization are proven.
+    enforced_by:
+      - test: internal/analyzers/nullarray.TestNullArray
+  - id: proven-locals
+    rule: A local is proven when every assignment before the sink is proven, when it is read inside if len(x) > 0 or x != nil, or when an if x == nil or len(x) == 0 guard that sits directly in a block enclosing the sink rebinds it to a proven value or leaves, with no assignment between the guard and the sink.
+    enforced_by:
+      - test: internal/analyzers/nullarray.TestNullArray
+  - id: package-level-and-test-files
+    rule: Package-level composite literals and function literals are checked, and _test.go files are not.
+    enforced_by:
+      - test: internal/analyzers/nullarray.TestNullArray
+decisions:
+  - id: marker-scoped
+    date: 2026-11-29
+    status: accepted
+    decision: Only fields marked //gofastr:required-array are held to the rule.
+    rejected:
+      - option: Hold every slice field without omitempty.
+        why: Most wire structs accept null for an empty list; only the fields a schema requires as arrays (MCP content and messages) fail a validating client.
+    upholds: [marked-fields-only]

@@ -1,7 +1,5 @@
-// Package scrubtest provides the verbatim slog capture sink shared by the
-// panic/log-scrub security tests across the tree: a minimal slog.Handler
-// that stores record attributes unescaped, so a test can detect raw
-// control bytes that a real JSON/text handler would have escaped away.
+// Package scrubtest provides the verbatim slog capture sink the
+// panic and log scrub tests share.
 package scrubtest
 
 import (
@@ -11,9 +9,8 @@ import (
 	"testing"
 )
 
-// Sink is a minimal slog.Handler storing record attributes verbatim (no
-// JSON/text escaping), so a test can detect raw control bytes a real
-// handler would have escaped away. The zero value is ready to use.
+// Sink is a slog.Handler storing record attributes unescaped. The zero
+// value is ready to use.
 type Sink struct {
 	mu    sync.Mutex
 	attrs map[string]string
@@ -37,16 +34,14 @@ func (h *Sink) Handle(_ context.Context, r slog.Record) error {
 func (h *Sink) WithAttrs([]slog.Attr) slog.Handler { return h }
 func (h *Sink) WithGroup(string) slog.Handler      { return h }
 
-// Get returns the last recorded value of key ("" when the key never
-// appeared).
+// Get returns the last recorded value of key, "" when it never appeared.
 func (h *Sink) Get(key string) string {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	return h.attrs[key]
 }
 
-// Attrs returns a copy of every recorded attribute, for setup-broken
-// diagnostics that print what the sink did capture.
+// Attrs returns a copy of every recorded attribute.
 func (h *Sink) Attrs() map[string]string {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -64,9 +59,7 @@ func (h *Sink) Reset() {
 	h.attrs = map[string]string{}
 }
 
-// InstallDefault makes sink the process-wide default logger for the
-// duration of t, restoring the previous default on cleanup — the standard
-// preamble of the scrub probes that read slog.Default().
+// InstallDefault makes sink the default logger until t ends.
 func InstallDefault(t testing.TB, sink *Sink) {
 	t.Helper()
 	prev := slog.Default()

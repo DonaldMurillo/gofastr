@@ -8,6 +8,14 @@ docs:
   - framework/docs/content/sdk.md
   - framework/docs/content/endpoints.md
   - framework/docs/content/uploads.md
+twins:
+  - job: Assemble SSE data fields for generated entity watchers.
+    why: The standalone SDKs run in different languages with different streaming APIs; TestSDKWatchPreservesSSEData runs both against the same feed.
+    sites:
+      - path: cmd/gofastr/internal/appgen/generate_client.go
+        note: watchSSE reads with a Go scanner.
+      - path: cmd/gofastr/internal/appgen/generate_sdkjs.go
+        note: Client._sse reads from a Fetch response stream.
 invariants:
   - id: declaration-text-stays-inert
     rule: Declaration text written into a generated Go or JS line comment has its C0 bytes, U+2028 and U+2029 flattened to spaces, a block comment also breaks */, and a table reaches request paths only path-escaped.
@@ -40,6 +48,29 @@ invariants:
     rule: An endpoint name whose call would take a client.js Resource or Object.prototype member, a Go Client field, a state move's method or command, or a CLI verb is refused, as is one returning an entity the selection leaves out.
     enforced_by:
       - test: cmd/gofastr/internal/generatecmd.TestEndpointResolverRefusals
+  - id: watch-preserves-sse-data
+    applies:
+      - cmd/gofastr/internal/appgen/generate_sdkjs.go
+    rule: Generated Go and JavaScript entity watchers remove only the first ASCII space after data:, join data fields with LF, and dispatch empty data fields but not frames without data. The event data cap counts the joined payload in bytes, including separators.
+    enforced_by:
+      - test: cmd/gofastr/internal/appgen.TestSDKWatchPreservesSSEData
+      - test: cmd/gofastr/internal/appgen.TestSDKClientsBoundSSEEventData
+  - id: watch-parses-sse-lines-and-fields
+    applies:
+      - cmd/gofastr/internal/appgen/generate_sdkjs.go
+    rule: Generated Go and JavaScript entity watchers ignore one leading UTF-8 BOM, recognize LF, CRLF and CR even across reads, and parse each field at the first colon, removing at most one following ASCII space; a bare field has an empty value.
+    enforced_by:
+      - test: cmd/gofastr/internal/appgen.TestSDKWatchPreservesSSEData
+  - id: watch-data-cap-excludes-line-framing
+    applies:
+      - cmd/gofastr/internal/appgen/generate_sdkjs.go
+    rule: A single SSE data field can carry exactly 1 MiB of raw payload after excluding the BOM, field prefix and line ending. JavaScript counts the original bytes even when decoding replaces malformed UTF-8, subtracting the UTF-16 valueStart from the raw lineBytes only for data fields, whose prefix and optional space are ASCII. One payload byte more reports the event data cap, not the line cap.
+    enforced_by:
+      - test: cmd/gofastr/internal/appgen.TestSDKClientsBoundSSEEventData
+  - id: go-watch-handles-truncated-streams
+    rule: At clean EOF, a generated Go entity watcher returns without a scanner error and delivers only frames terminated by a blank line, including a blank line ending in a lone CR.
+    enforced_by:
+      - test: cmd/gofastr/internal/appgen.TestSDKWatchPreservesSSEData
   - id: uploads-only-for-writable-files
     rule: Upload calls and CLI file flags cover only the image and file fields a write carries that are neither hidden nor read_only.
     enforced_by:

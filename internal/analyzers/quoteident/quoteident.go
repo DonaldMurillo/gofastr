@@ -1,23 +1,7 @@
-// Package quoteident keeps SQL identifier quoting to one spelling:
-// query.QuoteFolded. AutoMigrate writes its DDL unquoted, so Postgres
-// folds a declared "Widgets" to widgets, and query.QuoteIdent, which
-// keeps case, then quotes a name no table has. It also wraps a
-// schema-qualified "app.users" as one identifier with a dot inside it.
-// QuoteFolded folds ASCII case and quotes each dotted part, so it names
-// what the DDL created; for a lowercase constant both spellings agree.
-//
-// The bug class: the 2026-10-26 bug bash fixed about twenty sites where
-// a declared table or column (an entity table, the auth users table and
-// its field map, a custom audit table, export, erasure and admin
-// queries) went through QuoteIdent and broke on a mixed-case or
-// schema-qualified name on Postgres.
-//
-// It fires on every use of core/query.QuoteIdent outside core/query,
-// call or function value, and stays silent inside core/query (where
-// QuoteIdent builds QuoteFolded) and in _test.go files. A name read back
-// from the database catalog (information_schema, sqlite_master, a PRAGMA
-// result) is already in its stored case and carries
-// //gofastr:allow(quoteident) <why>.
+// Package quoteident reports every use of core/query.QuoteIdent outside
+// core/query and _test.go files. Quote a declared SQL name with
+// query.QuoteFolded, which names what AutoMigrate created; a name read
+// back from the database catalog carries //gofastr:allow(quoteident) <why>.
 package quoteident
 
 import (

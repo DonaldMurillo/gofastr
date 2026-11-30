@@ -9,8 +9,7 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// TryLock takes a non-blocking exclusive LockFileEx lock on the first
-// byte of f. false with a nil error means another open file holds it.
+// TryLock takes a non-blocking exclusive LockFileEx lock on f's first byte.
 func TryLock(f *os.File) (bool, error) {
 	var ol windows.Overlapped
 	err := windows.LockFileEx(windows.Handle(f.Fd()),
@@ -21,8 +20,7 @@ func TryLock(f *os.File) (bool, error) {
 	return err == nil, err
 }
 
-// Lock takes an exclusive LockFileEx lock on the first byte of f,
-// blocking until the holder releases it. Closing f releases it.
+// Lock takes an exclusive LockFileEx lock on f's first byte, waiting for the holder.
 func Lock(f *os.File) error {
 	return windows.LockFileEx(windows.Handle(f.Fd()), windows.LOCKFILE_EXCLUSIVE_LOCK, 0, 1, 0, new(windows.Overlapped))
 }

@@ -15,21 +15,13 @@ const (
 	AlertFailed AlertKind = "failed"
 	// AlertSlow counts requests at or over the slow threshold.
 	AlertSlow AlertKind = "slow"
-	// AlertDisk watches how full the disk is. Its rule's AtLeast is a
-	// percentage, and it has no window and no route: a disk is as
-	// full as it is.
+	// AlertDisk watches how full the disk is; its rule's AtLeast is a
+	// percentage, with no window and no route.
 	AlertDisk AlertKind = "disk"
 )
 
-// diskSlack is how far below its line, in points, a disk must fall for
-// its rule to resolve: a disk sitting at the line does not fire and
-// resolve by turns.
 const diskSlack = 5
 
-// diskResolveAt is how full a disk may be for its rule to stop firing:
-// diskSlack points under the rule's line, and one point under it for a
-// line too low to have that much room beneath it (a rule at 3% would
-// otherwise wait for a disk at -2%, and never resolve).
 func diskResolveAt(atLeast int) int {
 	if atLeast <= diskSlack {
 		return atLeast - 1
@@ -40,13 +32,13 @@ func diskResolveAt(atLeast int) int {
 // AlertRule fires when at least AtLeast requests of its Kind finished
 // within the last Within.
 type AlertRule struct {
-	// Name identifies the rule in a notification. Required, unique.
+	// Name identifies the rule in a notification; required and unique.
 	Name string
 	Kind AlertKind
-	// AtLeast is the count that fires the rule. At least 1.
+	// AtLeast is the count that fires the rule, at least 1.
 	AtLeast int
-	// Within is the window counted, from one minute to one hour.
-	// Zero means five minutes.
+	// Within is the window counted, from one minute to one hour; zero
+	// means five minutes.
 	Within time.Duration
 	// Route, when set, counts only that route.
 	Route string
@@ -55,37 +47,29 @@ type AlertRule struct {
 // AlertEvent is a rule starting to fire, or stopping.
 type AlertEvent struct {
 	Rule AlertRule
-	// Firing is true when the rule started firing and false when it
-	// resolved.
+	// Firing is true when the rule started firing, false when it resolved.
 	Firing bool
-	// Count is the requests counted in the window at that moment; for
-	// a disk rule, the percentage full.
+	// Count is the requests counted in the window, or for a disk rule the
+	// percentage full.
 	Count int
 	// At is when the change was noticed; Since is when the rule started
 	// firing.
 	At, Since time.Time
 }
 
-// alertBucket is the width of one counting slot: a window's edge is
-// accurate to this.
 const alertBucket = 10 * time.Second
 
 type alertState struct {
 	rule    AlertRule
-	counts  []int // one per bucket, a ring indexed by bucket number
-	newest  int64 // the bucket number counts was last moved to
+	counts  []int
+	newest  int64
 	firing  bool
 	since   time.Time
 	lastSum int
-	// disk is the last percentage a disk rule was told, or negative
-	// before the first.
-	disk int
+	disk    int
 }
 
-// Alerts counts finished requests against a set of rules, in memory:
-// ten seconds of resolution, an hour of history at most, nothing on
-// disk. A restart starts the counts again, which a window measured in
-// minutes forgives.
+// Alerts counts finished requests against a set of rules, in memory.
 type Alerts struct {
 	mu     sync.Mutex
 	states []*alertState
@@ -125,8 +109,6 @@ func NewAlerts(rules []AlertRule) (*Alerts, error) {
 	return a, nil
 }
 
-// advance moves a rule's ring to the bucket holding at, clearing the
-// slots that time has passed.
 func (s *alertState) advance(at time.Time) int64 {
 	b := at.UnixNano() / int64(alertBucket)
 	if b <= s.newest {
@@ -144,8 +126,7 @@ func (s *alertState) advance(at time.Time) int64 {
 	return b
 }
 
-// Observe counts one finished request. A disk rule has no buckets, so
-// a request that gets past its kind test has nowhere to be counted.
+// Observe counts one finished request.
 func (a *Alerts) Observe(at time.Time, route string, failed, slow bool) {
 	if !failed && !slow {
 		return
@@ -157,15 +138,14 @@ func (a *Alerts) Observe(at time.Time, route string, failed, slow bool) {
 			continue
 		}
 		b := s.advance(at)
-		// A request stamped before the window is too old to count.
 		if s.newest-b < int64(len(s.counts)) {
 			s.counts[b%int64(len(s.counts))]++
 		}
 	}
 }
 
-// SetDisk tells the disk rules how full the disk is, 0 to 100. A
-// negative percent is "unknown" and changes nothing.
+// SetDisk tells the disk rules how full the disk is, 0 to 100; a negative
+// percent changes nothing.
 func (a *Alerts) SetDisk(percent int) {
 	if percent < 0 {
 		return
@@ -179,18 +159,14 @@ func (a *Alerts) SetDisk(percent int) {
 	}
 }
 
-// Check brings every rule up to now and returns the ones that changed:
-// a rule fires when its count reaches AtLeast, and resolves when the
-// count has fallen to half of that or less, so a rate hovering at the
-// threshold does not fire and resolve by turns.
+// Check brings every rule up to now and returns the ones that started or
+// stopped firing.
 func (a *Alerts) Check(now time.Time) []AlertEvent {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	var events []AlertEvent
 	for _, s := range a.states {
 		if s.rule.Kind == AlertDisk {
-			// Before the first reading disk is negative, which is
-			// under every line: nothing fires.
 			s.lastSum = s.disk
 			switch {
 			case !s.firing && s.disk >= s.rule.AtLeast:

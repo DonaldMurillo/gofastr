@@ -26,3 +26,9 @@ func (c *WebSocketConn) Close() error               { return nil }
 func Upgrade(w http.ResponseWriter, r *http.Request) (*WebSocketConn, error) {
 	return &WebSocketConn{}, nil
 }
+
+// SeatPool is a seat-typed admission handle: neither its method nor its
+// field name says seat.
+type SeatPool struct{ Max int }
+
+func (p *SeatPool) Admit(principal string) (func(), bool) { return func() {}, true }

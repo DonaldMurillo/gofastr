@@ -1,0 +1,8 @@
+primitive: tools.analyzers
+summary: The repository's own go vet analyzers under internal/analyzers, which make analyze runs through cmd/vettool; each child owns one analyzer, or the shared helpers they are built on.
+code:
+  - internal/analyzers/README.md
+docs:
+  - internal/analyzers/README.md
+on_change:
+  - A new analyzer is registered in internal/analyzers/suite and gets its own child here, with the shape it fires on and the shape it stays quiet on as invariants.

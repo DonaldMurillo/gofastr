@@ -1,0 +1,54 @@
+primitive: scratchdir
+summary: Where the app spec gate tests generate and compile their scratch packages inside the repo module, and the check that keeps them out of a go list or go build of every package, in internal/scratchdir.
+code:
+  - internal/scratchdir/
+invariants:
+  - id: root-hidden-from-dot-dot-dot
+    rule: Root's first element begins with an underscore, so go list ./... skips every scratch package at every moment while an explicit import path still resolves through it, and Root is tracked.
+    enforced_by:
+      - test: internal/scratchdir.TestRootHiddenFromGoList
+      - test: internal/scratchdir.TestRootIsTracked
+      - test: internal/scratchdir.TestModulePathMatchesGoMod
+  - id: package-cleared-and-removed
+    rule: Package clears a stale scratch package of the same name before creating it and removes it at the test's cleanup.
+    enforced_by:
+      - test: internal/scratchdir.TestPackageClearsAStaleRun
+      - test: internal/scratchdir.TestPackageIsRemovedAfterTheTest
+  - id: remove-never-follows-a-link
+    rule: removeTree unlinks a symlink, dir itself included, and never descends through one.
+    enforced_by:
+      - test: internal/scratchdir.TestRemoveTreeDoesNotFollowSymlinks
+      - test: internal/scratchdir.TestRemoveTreeUnlinksASymlinkRoot
+  - id: probe-removes-only-its-own
+    rule: AssertHiddenFromGoList removes its probe, and the scratch directory only when this call created it, never files another writer put there.
+    enforced_by:
+      - test: internal/scratchdir.TestCleanupKeepsOtherWritersFiles
+      - test: internal/scratchdir.TestCleanupRemovesTheScratchItMade
+  - id: root-never-opened
+    rule: Package, Make and Remove never open or stat Root itself, only the scratch package under it.
+    judge: Does this change make Package, Make or Remove open, stat, list or remove Root itself, through os.MkdirAll, os.RemoveAll or otherwise?
+decisions:
+  - id: scratch-inside-the-module
+    date: 2026-11-29
+    status: accepted
+    decision: The gates generate under the module, at Root, so the generated code's imports of its own packages resolve with no go.mod, replace directive or network fetch.
+    rejected:
+      - option: Generate in a temporary directory outside the module.
+        why: The generated app imports its own packages, which then need a module of their own.
+    upholds: [root-hidden-from-dot-dot-dot]
+  - id: one-root-not-beside-each-example
+    date: 2026-11-29
+    status: accepted
+    decision: Every gate generates under one tracked Root that is never removed, and only its children come and go.
+    rejected:
+      - option: Generate beside each example, as examples/<name>/_appspec*gen.
+        why: Go's test cache hashes the directory listings a test reads, so every package that walks the repo saw examples/ change during each sweep and re-ran on an unchanged tree.
+    upholds: [root-never-opened]
+  - id: probe-cleanup-removes-only-what-it-made
+    date: 2026-11-30
+    status: accepted
+    decision: AssertHiddenFromGoList removes its own probe with RemoveAll and the scratch directory only with Remove, and only when its Stat found the directory missing.
+    rejected:
+      - option: Remove the scratch directory recursively at cleanup.
+        why: Another test binary can create the same directory between the Stat and the MkdirAll, so a recursive remove would delete that binary's live files.
+    upholds: [probe-removes-only-its-own]

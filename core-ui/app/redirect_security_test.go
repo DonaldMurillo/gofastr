@@ -38,3 +38,68 @@ func TestRedirectTargetControlBytePanics(t *testing.T) {
 		}
 	}
 }
+
+func TestRedirectDecodedUnsafeTargetPanics(t *testing.T) {
+	badTargets := []string{
+		"/%2F%2Fevil.com",
+		"/%2Fevil.com",
+		"/%2f%2fevil.com",
+		"/a%5Cb",
+		"/%5Cevil.com",
+		"/a%00b",
+		"/a%0db",
+		"/a%0ab",
+		"/a%09b",
+		"/%ZZ",
+		"/a/../b",
+		"/./b",
+		"/a/%2E%2E/b",
+	}
+	for _, bad := range badTargets {
+		a := NewApp("t")
+		msg := panicMsg(t, func() { a.Redirect("/x", bad) })
+		if !strings.Contains(msg, "safe relative same-app path") {
+			t.Errorf("Redirect(%q) panic = %q; want safe relative same-app path guard", bad, msg)
+		}
+		b := NewApp("t")
+		msg = panicMsg(t, func() { b.RedirectPattern("/old/{id}", bad+"/{id}") })
+		if !strings.Contains(msg, "safe relative same-app path") {
+			t.Errorf("RedirectPattern(%q) panic = %q; want safe relative same-app path guard", bad+"/{id}", msg)
+		}
+	}
+	// Valid percent-encoded and parameterized targets still register without panicking.
+	okApp := NewApp("t")
+	for i, good := range []string{
+		"/new",
+		"/caf%C3%A9",
+		"/docs/a%2Fb",
+		"/out/%2F%2Fevil.com",
+		"/search?q=a+b&next=https%3A%2F%2Fexample.com#top",
+	} {
+		okApp.Redirect("/ok-"+string(rune('a'+i)), good)
+	}
+	okApp.RedirectPattern("/p1/{id}", "/new/{id}")
+	okApp.RedirectPattern("/p2/{path...}", "/docs/{path...}")
+	okApp.RedirectPattern("/p3/{id}", "/studio/{id}/?view=grid#sec")
+}
+
+func TestResolveRedirectRefusesDecodedUnsafeTarget(t *testing.T) {
+	a := NewApp("t")
+	a.RedirectPattern("/out/{rest...}", "/{rest...}")
+	a.Redirect("/via-pattern", "/out/%2F%2Fevil.com")
+	for _, tc := range []struct {
+		path, want string
+		ok         bool
+	}{
+		{"/out/%2F%2Fevil.com", "", false},
+		{"/out/a%5Cb", "", false},
+		{"/out/a%09b", "", false},
+		{"/via-pattern", "/out/%2F%2Fevil.com", true},
+		{"/out/docs/intro", "/docs/intro", true},
+	} {
+		if got, ok := a.ResolveRedirect(tc.path); got != tc.want || ok != tc.ok {
+			t.Errorf("SECURITY: [app] ResolveRedirect(%q) = %q, %v; want %q, %v: a target whose decoded path "+
+				"handler.IsSafeRelativePath refuses must fail closed", tc.path, got, ok, tc.want, tc.ok)
+		}
+	}
+}
