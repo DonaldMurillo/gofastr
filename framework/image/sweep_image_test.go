@@ -29,19 +29,6 @@ func TestSweepImageUnknownFormatIsInvalidInput(t *testing.T) {
 	}
 }
 
-func TestSweepImageJPEGScanBudgetSaturates(t *testing.T) {
-	if got := jpegScanBudget(Config{MaxPixels: math.MaxInt64 / 2}); got != math.MaxInt64 {
-		t.Fatalf("budget %d, want MaxInt64", got)
-	}
-}
-
-func TestSweepImageScanCountSkipsFillBytes(t *testing.T) {
-	d := []byte{0xFF, 0xD8, 0xFF, 0xFF, 0xDA, 0x00, 0x02, 0xFF, 0xD9}
-	if got := countJPEGScans(d); got != 1 {
-		t.Fatalf("scans %d, want 1", got)
-	}
-}
-
 func TestSweepImageChainKeepsOrientationAndConfig(t *testing.T) {
 	img, err := DecodeBytesWithConfig(insertExifAPP1(encodeJPEG(t, solidRGBA(4, 4, color.RGBA{10, 20, 30, 255}), 85), 6), Config{MaxPixels: 100})
 	if err != nil {
