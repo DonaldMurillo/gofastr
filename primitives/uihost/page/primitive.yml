@@ -40,6 +40,10 @@ invariants:
       - test: framework/uihost.TestRedirectChainWithQueryOrFragment
       - test: framework/uihost.TestDeclarativeRedirectEscapesLocationOnTheWire
     judge: Does this change drop the handler.IsSafeRelativePath check in front of the declarative redirect's http.Redirect, which core-ui/app's own refusal currently hides from every test?
+  - id: policy-redirect-escapes-location
+    rule: A screen policy's 303 response percent-encodes spaces in Location, and its 200 answer to a script fetch in X-Gofastr-Document, instead of sending them raw.
+    enforced_by:
+      - test: framework/uihost.TestPolicyRedirectEscapesLocationOnTheWire
   - id: negotiable-page-varies-on-accept
     rule: Both the markdown and the HTML answer of a page under markdown negotiation carry Vary Accept.
     enforced_by:
@@ -53,10 +57,11 @@ invariants:
     enforced_by:
       - test: framework/uihost.TestSeed_ResolvedValueInBlockAndConsumer
   - id: off-origin-redirect-for-a-fetch
-    rule: A policy redirect answers a script fetch to an absolute http(s) URL with 200 and the URL, non-ASCII bytes percent-encoded, in X-Gofastr-Document, and every other request or target with 303.
+    rule: A policy redirect answers a script fetch to an absolute http(s) URL with 200 and the URL, spaces and non-ASCII bytes percent-encoded, in X-Gofastr-Document, and every other request or target with 303.
     enforced_by:
       - test: framework/uihost.TestFullPageFetchExternalRedirect
       - test: framework/uihost.TestPartialRedirect_RejectsUnsafeURLs
+      - test: framework/uihost.TestPolicyRedirectEscapesLocationOnTheWire
   - id: head-meta-belongs-to-the-rendered-screen
     rule: A screen's description, SEO fields and HeadHTML reach the head only when the rendered component is of the screen's type and no RenderAlt replaced it, and HeadHTML is read from the rendered instance.
     enforced_by:
