@@ -2,6 +2,7 @@ package uihost
 
 import (
 	"context"
+	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -82,6 +83,8 @@ func TestPartialRedirect_RejectsUnsafeURLs(t *testing.T) {
 	}{
 		{"safe relative", "/login", true, "", 200, "normal SPA-nav path"},
 		{"safe relative with query", "/login?next=/x", true, "", 200, "query is fine"},
+		{"dot segment", "/drafts/../login", false, "", 303, "not a safe relative target for SPA navigation"},
+		{"encoded dot segment", "/drafts/.%2E/login", false, "", 303, "not a safe relative target for SPA navigation"},
 		{"protocol-relative", "//evil.com/x", false, "", 303, "browser-safe hard redirect"},
 		{"absolute https", "https://idp.example/x", false, "https://idp.example/x", 200, "the runtime loads it as a page"},
 		{"absolute http", "http://idp.example/x", false, "http://idp.example/x", 200, "the runtime loads it as a page"},
@@ -123,6 +126,23 @@ func TestPartialRedirect_RejectsUnsafeURLs(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestPartialDeclarativeRedirectRejectsDotSegments(t *testing.T) {
+	a := app.NewApp("redirects")
+	a.Redirect("/old", "/drafts/../reports")
+	ds := New(a)
+	req := httptest.NewRequest(http.MethodGet, "/old", nil)
+	req.Header.Set("X-Gofastr-Navigate", "1")
+	w := httptest.NewRecorder()
+	ds.ServeHTTP(w, req)
+
+	if got := w.Header().Get("X-Gofastr-Location"); got != "" {
+		t.Errorf("X-Gofastr-Location = %q, want no redirect", got)
+	}
+	if w.Code != http.StatusNotFound {
+		t.Errorf("status = %d, want %d", w.Code, http.StatusNotFound)
 	}
 }
 
