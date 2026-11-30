@@ -3,6 +3,7 @@ summary: Kiln authoring and graduation to owned Go.
 code:
   - kiln/effect/
   - kiln/freeze/
+  - kiln/internal/responsestatus/
   - kiln/live/
   - kiln/render/
 docs:
@@ -43,6 +44,13 @@ invariants:
     enforced_by:
       - test: kiln/effect.TestInformationalStatusRejected
       - test: kiln/render.TestRespondJSONInformationalStatusOverHTTP
+  - id: routes-refuse-out-of-range-literal-response-status
+    rule: add_route and effect.Resolve share conversion and range checks. Both reject a numeric respond_json status that is not an integer from 200 to 999 after JSON decoding, and reject other non-null literals. A number rounded to an integer during JSON decoding counts as that integer. Saved routes still replay, and string expressions are checked at request time.
+    enforced_by:
+      - test: kiln/world.TestValidateRouteActionLiteralResponseStatus
+      - test: kiln/protocol.TestAddRouteRejectsLiteralResponseStatus
+      - test: kiln/protocol.TestAddRouteLiteralResponseStatusMatchesResolve
+      - test: kiln/journal.TestReplayLoadsReleasedRouteStatus
   - id: apply-routes-logs-and-500s-preheader-write-errors
     rule: Kiln render.Apply route handlers log any Response.WriteTo error and answer 500 when the error happens before response headers are written, rather than letting net/http emit an implicit empty 200; post-header write errors are logged without writing a second header or error body.
     enforced_by:

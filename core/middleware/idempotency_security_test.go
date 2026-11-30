@@ -14,6 +14,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/core/textsafe"
@@ -415,23 +416,12 @@ func runFinishOwnClaim(t *testing.T, s IdempotencyStore) {
 
 func TestIdemReclaimKeepsFreshRow(t *testing.T) {
 	t.Run("memory", func(t *testing.T) {
-		ms := &memoryIdempotencyStore{
-			ttl:         time.Minute,
-			inFlightTTL: 30 * time.Second,
-			entries:     map[string]*idemEntry{},
-		}
-		ctx := context.Background()
-		_, _, _ = ms.Begin(ctx, "warmup", "fp-w") // consume the first-call reap
-		reseed := func() {
-			ms.mu.Lock()
-			ms.entries["k-f4"] = &idemEntry{
-				fingerprint: "fp-seed",
-				expires:     time.Now().Add(-time.Second),
-				lastAccess:  time.Now().Add(-2 * time.Second),
-			}
-			ms.mu.Unlock()
-		}
-		runReclaimOneWinner(t, ms, "k-f4", reseed)
+		synctest.Test(t, func(t *testing.T) {
+			const hold = idemReapEvery / 120
+			ms := NewMemoryIdempotencyStore(time.Minute, WithMemoryIdempotencyInFlightTTL(hold))
+			claimIdempotencyKey(t, ms, "k-f4")
+			runReclaimOneWinner(t, ms, "k-f4", func() { time.Sleep(hold) })
+		})
 	})
 	t.Run("sql", func(t *testing.T) {
 		db, s := newWALSQLIdemStore(t, 30*time.Second)
