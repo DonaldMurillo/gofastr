@@ -191,11 +191,20 @@ event.
 ## Self-service routes (`webhookapi`)
 
 `battery/webhook/webhookapi` serves the routes a signed-in user manages
-their own webhooks through. It needs a Manager with `Options.Scoped`.
+their own webhooks through. It needs a Manager with `Options.Scoped` and
+`Options.AuthorizeScoped` (see below for going without).
 
 ```go
 import "github.com/DonaldMurillo/gofastr/battery/webhook/webhookapi"
 
+mgr := webhook.New(store, webhook.Options{
+	Scoped: true,
+	// Asked at publish and before each send: false stops a user who was
+	// suspended or demoted. accountActive is your own check.
+	AuthorizeScoped: func(ctx context.Context, sub webhook.Subscriber, event string) bool {
+		return accountActive(ctx, sub.CreatedBy)
+	},
+})
 api, err := webhookapi.New(webhookapi.Config{
 	Manager: mgr,
 	Events: []webhookapi.Event{ // the only names users may subscribe to
@@ -203,6 +212,9 @@ api, err := webhookapi.New(webhookapi.Config{
 		{Name: "order.paid"},
 	},
 })
+if err != nil {
+	return err
+}
 app.RegisterPlugin(api) // or api.RegisterRoutes(router)
 ```
 
