@@ -197,8 +197,9 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 - **`decide.Redirect`** percent-encodes spaces in screen policy redirect
-  headers for HTML, in-app navigation, and negotiated Markdown. For example,
-  `/search?q=a b` is sent as `/search?q=a%20b`
+  headers for HTML, in-app navigation (including `X-Gofastr-Document` for
+  an absolute URL), and negotiated Markdown. For example, `/search?q=a b`
+  is sent as `/search?q=a%20b`
   ([#977](https://github.com/DonaldMurillo/gofastr/pull/977)).
 - **BREAKING:** `static.Builder.BasePath` and `App.ExportStatic` now reject
   invalid URL bases before writing files. Use a clean absolute path such as

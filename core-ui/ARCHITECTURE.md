@@ -2472,8 +2472,9 @@ fragment only when they specify one. The host forwards request query pairs
 whose keys the collapsed target does not set.
 
 Screen policy redirects percent-encode spaces in `Location` (HTML,
-negotiated Markdown and partials that answer 303) and in the partial's
-`X-Gofastr-Location`. Existing percent escapes stay unchanged.
+negotiated Markdown and partials that answer 303), in the partial's
+`X-Gofastr-Location`, and in `X-Gofastr-Document` for an absolute target.
+Existing percent escapes stay unchanged.
 
 Middleware that guards `/session/:sessionId` must not re-parse the
 path: `host.RouteMatchMiddleware()` resolves every request against the
