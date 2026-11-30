@@ -200,6 +200,11 @@ few lines, and link the PR or the docs page for the rest.
   matches. Exact redirect sources are normalized like requests: registering both
   `Redirect("/café", …)` and `Redirect("/caf%C3%A9", …)` now panics as a duplicate
   ([#964](https://github.com/DonaldMurillo/gofastr/pull/964)).
+- **`ResolveRedirect`** refuses a target whose percent-decoded path
+  `handler.IsSafeRelativePath` refuses, such as `/%2F%2Fevil.com`. A chain
+  stops at the hop before it, so the live server redirects to that last safe
+  hop instead of not redirecting, and the static export no longer writes a
+  stub or `_redirects` rule pointing at it ([#971](https://github.com/DonaldMurillo/gofastr/pull/971)).
 - **Generated SDK watches preserve SSE data.** Go `Watch<Entity>` and
   JavaScript `client.<entity>.watch` preserve payload whitespace, join
   `data:` fields with newlines, and deliver empty data events. The generated
