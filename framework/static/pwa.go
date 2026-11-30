@@ -17,55 +17,77 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/uihost"
 )
 
-func (b *Builder) dumpPWAAssets(res *Result, frameworkAssetCount int, written *fileSet) error {
+type pwaFile struct {
+	urlPath string
+	relFile string
+	body    []byte
+}
+
+type pwaPlan struct {
+	manifest        []byte
+	localeManifests []pwaFile
+	paths           []string
+	generated       map[string]bool
+}
+
+func (b *Builder) planPWAAssets() (*pwaPlan, error) {
 	if !b.Host.PWAEnabled() {
-		return nil
+		return nil, nil
 	}
 	manifest, err := b.Host.PWAManifestJSON(context.Background(), b.BasePath)
 	if err != nil {
-		return fmt.Errorf("static: pwa manifest: %w", err)
-	}
-	type pwaFile struct {
-		urlPath string
-		relFile string
-		body    []byte
+		return nil, fmt.Errorf("static: pwa manifest: %w", err)
 	}
 	var localeManifests []pwaFile
 	if locales, byPrefix := b.Host.PathLocales(); byPrefix {
 		for _, tag := range locales.Prefixed {
 			body, err := b.Host.PWAManifestJSON(localeContext(context.Background(), locales, tag), b.BasePath)
 			if err != nil {
-				return fmt.Errorf("static: pwa manifest %s: %w", tag, err)
+				return nil, fmt.Errorf("static: pwa manifest %s: %w", tag, err)
 			}
 			localeManifests = append(localeManifests, pwaFile{locales.Path(tag, "/manifest.webmanifest"), filepath.Join(tag, "manifest.webmanifest"), body})
 		}
 	}
-	const pwaDir = "__gofastr/pwa"
 	generated := map[string]bool{
-		"manifest.webmanifest":  true,
-		"service-worker.js":     true,
-		pwaDir + "/register.js": true,
-		pwaOfflineFile:          true,
+		"manifest.webmanifest": true,
+		"service-worker.js":    true,
+		pwaRegisterJS[1:]:      true,
+		pwaOfflineFile:         true,
 	}
 	for _, f := range localeManifests {
 		generated[filepath.ToSlash(f.relFile)] = true
 	}
 	genPaths := slices.Sorted(maps.Keys(generated))
-	if err := respell(b.OutDir, genPaths); err != nil {
-		return err
-	}
-	var genFiles []fs.FileInfo
 	for _, g := range genPaths {
 		if b.staticSourceHas(g) {
 			delete(generated, g)
 			continue
 		}
-		if fi, err := os.Stat(filepath.Join(b.OutDir, filepath.FromSlash(g))); err == nil {
+		if err := b.redirectDirs.checkFile(g, "generated"); err != nil {
+			return nil, err
+		}
+	}
+	return &pwaPlan{manifest, localeManifests, genPaths, generated}, nil
+}
+
+func (b *Builder) dumpPWAAssets(plan *pwaPlan, res *Result, frameworkAssetCount int, written *fileSet) error {
+	if plan == nil {
+		return nil
+	}
+	if err := respell(b.OutDir, plan.paths); err != nil {
+		return err
+	}
+	var genFiles []fs.FileInfo
+	for _, g := range plan.paths {
+		if !plan.generated[g] {
+			continue
+		}
+		if fi, err := os.Stat(filepath.Join(b.OutDir, filepath.FromSlash(g))); err == nil { //gofastr:allow(rootread) g is a planned PWA output path; Stat follows links only to compare file identities for hash exclusion.
 			genFiles = append(genFiles, fi)
 		}
 	}
 	contentHash, err := hashExportTree(b.OutDir, func(rel string) bool {
-		if generated[rel] {
+		if plan.generated[rel] {
 			return true
 		}
 		fi, err := os.Stat(filepath.Join(b.OutDir, filepath.FromSlash(rel))) //gofastr:allow(rootread) rel is enumerated from hashExportTree's own WalkDir of OutDir — nothing caller-controlled — and following a leaf alias is the point: os.SameFile detects generated-file links
@@ -93,19 +115,19 @@ func (b *Builder) dumpPWAAssets(res *Result, frameworkAssetCount int, written *f
 	offline := b.slashPageLinks(b.rewriteBaseURLs(stampStatic(b.Host.PWAOfflineHTML())), pageSet(res.Pages))
 	offline = applyStaticCSP(offline, b.policy())
 	files := []pwaFile{
-		{"/manifest.webmanifest", "manifest.webmanifest", manifest},
+		{"/manifest.webmanifest", "manifest.webmanifest", plan.manifest},
 		{"/service-worker.js", "service-worker.js", []byte(sw)},
-		{pwaRegisterJS, filepath.Join("__gofastr", "pwa", "register.js"), []byte(b.Host.PWARegisterJS(b.BasePath))},
+		{pwaRegisterJS, filepath.FromSlash(pwaRegisterJS[1:]), []byte(b.Host.PWARegisterJS(b.BasePath))},
 		{pwaOfflinePath, filepath.FromSlash(pwaOfflineFile), []byte(offline)},
 	}
-	files = append(files, localeManifests...)
+	files = append(files, plan.localeManifests...)
 	for _, f := range files {
-		if !generated[filepath.ToSlash(f.relFile)] {
+		if !plan.generated[filepath.ToSlash(f.relFile)] {
 			b.log("kept user-supplied %s", f.urlPath)
 			continue
 		}
 		dst := filepath.Join(b.OutDir, f.relFile)
-		if err := writeUnder(b.OutDir, dst, f.body); err != nil {
+		if err := b.writeGenerated(dst, f.body); err != nil {
 			return err
 		}
 		res.Assets = append(res.Assets, f.urlPath)

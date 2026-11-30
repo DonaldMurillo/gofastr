@@ -218,9 +218,11 @@ site.Redirect("/old-pricing", "/pricing")
 site.RedirectPattern("/legacy/{id}", "/orders/{id}")
 ```
 
-Chains collapse to one hop even when intermediate targets include a query or fragment. Later targets override earlier query parameters with the same key, and the last specified fragment is kept. Query parameters from the request are preserved unless a redirect target sets the same key. Targets must be relative same-app paths (open-redirect guard). A target that is not one once percent-decoded, such as `/%2F%2Fevil.com`, is refused when it is resolved: a chain stops at the hop before it, and a redirect whose own target is refused does not redirect.
+Chains collapse to one hop even when intermediate targets include a query or fragment. Later targets override earlier query parameters with the same key, and the last specified fragment is kept. Query parameters from the request are preserved unless a redirect target sets the same key. Targets must be relative same-app paths, both raw and percent-decoded (open-redirect guard): `Redirect` and `RedirectPattern` panic at registration on a target `handler.IsSafeRelativePath` refuses, such as `/%2F%2Fevil.com` or `/a%5Cb`. A pattern substitution that produces an unsafe decoded target is refused when resolved, and a chain stops at the hop before it.
 
 An exact redirect matches the same source whether it is written as `/café` or `/caf%C3%A9`.
+
+The redirect target keeps its existing percent escapes and writes spaces as `%20` in both the HTTP redirect and in-app navigation. For example, the pattern above sends `/legacy/a%20b` to `/orders/a%20b`.
 
 Because redirects are consulted **before** screen resolution, a redirect whose `from` overlaps a registered screen, dynamic or exact, panics at registration (and vice versa). Param names are irrelevant, so `/users/{n:int}` overlaps `/users/{id}`, while disjoint constraints (`{n:int}` vs `{h:alpha}`) coexist. A pattern redirect overlaps an exact screen the same way: `/old/{x}` covers the literal path `/old/special`, so registering both panics in either order. An exact redirect may still shadow one concrete path of a dynamic screen.
 

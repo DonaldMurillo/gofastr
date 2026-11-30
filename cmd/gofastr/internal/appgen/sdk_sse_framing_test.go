@@ -13,19 +13,30 @@ import (
 )
 
 func TestSDKWatchPreservesSSEData(t *testing.T) {
-	const stream = ": heartbeat\n\n" +
+	const stream = "\ufeffevent: bom\ndata: first\n\n" +
+		": heartbeat\n\n" +
 		"event: no-data\n\n" +
 		"event: whitespace\ndata:   first  \ndata:\tsecond\t\n\n" +
 		"event: multiline\ndata: first\ndata: second\n\n" +
 		"event: empty\ndata:\n\n" +
 		"event: blank-lines\ndata:\ndata: middle\ndata:\n\n" +
-		"event: no-space\r\ndata:single\r\n\r\n"
+		"event: no-space\r\ndata:single\r\n\r\n" +
+		"event: bare\ndata\n\n" +
+		"event:  two \t\ndata: \ufeffkeep\n\n" +
+		"event: ignored\nevent\ndata: reset\n\n" +
+		"event: cr\rdata: left\rdata: right\r\revent: after\r\ndata: ok\n\n"
 	want, err := json.Marshal([][2]string{
+		{"bom", "first"},
 		{"whitespace", "  first  \n\tsecond\t"},
 		{"multiline", "first\nsecond"},
 		{"empty", ""},
 		{"blank-lines", "\nmiddle\n"},
 		{"no-space", "single"},
+		{"bare", ""},
+		{" two \t", "\ufeffkeep"},
+		{"", "reset"},
+		{"cr", "left\nright"},
+		{"after", "ok"},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -80,8 +91,11 @@ const clientSSEFramingTest = `package client
 import (
 	"context"
 	"encoding/json"
+	"io"
+	"net/http"
 	"os"
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -101,6 +115,40 @@ func TestWatchPreservesSSEData(t *testing.T) {
 		t.Errorf("watch delivered %q, want %q", got, want)
 	}
 }
+
+type sseResponse string
+
+func (body sseResponse) RoundTrip(*http.Request) (*http.Response, error) {
+	return &http.Response{
+		StatusCode: http.StatusOK,
+		Body: io.NopCloser(strings.NewReader(string(body))),
+	}, nil
+}
+
+func TestWatchDiscardsIncompleteSSEEvent(t *testing.T) {
+	const complete = "event: done\ndata: complete\n\n"
+	for _, tc := range []struct {
+		name, stream string
+	}{
+		{"partial-field", complete + "event: unfinished"},
+		{"partial-data", complete + "data: received\ndata: partial"},
+		{"no-blank-line", complete + "data: unfinished\r"},
+		{"final-lone-cr", "event: done\rdata: complete\r\r"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			client := NewClient("http://example.test", &http.Client{Transport: sseResponse(tc.stream)})
+			var got [][2]string
+			err := client.WatchPosts(context.Background(), func(event string, data []byte) error {
+				got = append(got, [2]string{event, string(data)})
+				return nil
+			})
+			want := [][2]string{{"done", "complete"}}
+			if err != nil || !reflect.DeepEqual(got, want) {
+				t.Fatalf("watch delivered %q and error %v, want %q and no error", got, err, want)
+			}
+		})
+	}
+}
 `
 
 const clientJSSSEFramingTest = `
@@ -109,5 +157,19 @@ import { Client } from "./client.js";
 const client = new Client({ baseURL: process.env.SSE_URL });
 const got = [];
 await client.posts.watch((event, data) => { got.push([event, data]); });
-assert.deepEqual(got, JSON.parse(process.env.SSE_WANT));
+const want = JSON.parse(process.env.SSE_WANT);
+assert.deepEqual(got, want);
+
+const bytes = new Uint8Array(await (await fetch(process.env.SSE_URL + "/posts/_events")).arrayBuffer());
+let at = 0;
+const body = new ReadableStream({
+  pull(controller) {
+    if (at === bytes.length) controller.close();
+    else controller.enqueue(bytes.subarray(at, ++at));
+  },
+});
+const fragmented = new Client({ baseURL: process.env.SSE_URL, fetch: async () => new Response(body) });
+const fragmentedEvents = [];
+await fragmented.posts.watch((event, data) => { fragmentedEvents.push([event, data]); });
+assert.deepEqual(fragmentedEvents, want);
 `

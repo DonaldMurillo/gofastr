@@ -192,20 +192,52 @@ few lines, and link the PR or the docs page for the rest.
   `/docs` instead of a full URL, relative path, or ambiguous segments.
   Both `""` and `"/"` export at the root without adding a second slash to
   generated URLs; one trailing slash on a subpath is removed. ([#975](https://github.com/DonaldMurillo/gofastr/pull/975))
+- **Generated entity watches handle more SSE streams.** Go `Watch<Entity>`
+  and JavaScript `client.<entity>.watch` accept a leading UTF-8 BOM, lone
+  CR line endings, and bare `data` fields, and preserve event-field spacing
+  after the optional first ASCII space. A single field can carry the full
+  1 MiB of raw payload, even when JavaScript replaces malformed UTF-8;
+  anything larger reports the event data cap. The generated CLI escapes
+  DEL and C1 controls in JSON output, including `watch`, `get`,
+  and `list -o json`, without changing decoded values
+  ([#967](https://github.com/DonaldMurillo/gofastr/pull/967)).
+
+- **BREAKING:** `App.ExportStatic` names both paths when an exact redirect
+  needs a directory where a copied or generated file goes, including at a
+  parent of the stub. It now also rejects collisions that differ only in case
+  or Unicode normalization, even on filesystems that kept both paths.
+  Move the file or change the redirect source
+  ([#970](https://github.com/DonaldMurillo/gofastr/pull/970)).
+
+- **BREAKING:** `app.Redirect` and `app.RedirectPattern` now validate the
+  redirect target with `handler.IsSafeRelativePath` at registration and panic
+  on targets whose percent-decoded path is unsafe (such as `/%2F%2Fevil.com`
+  or `/a%5Cb`) or malformed. Before, those targets registered without error
+  and then silently never redirected ([#974](https://github.com/DonaldMurillo/gofastr/pull/974)).
+
+- **`gofastr harness` and `gofastr harness mcp` read repo secrets files with
+  lines longer than 64 KiB.** Long lines in `.harness-secrets/env` no longer
+  stop the harness from loading provider keys. Files larger than 1 MiB are
+  rejected with an error
+  ([#969](https://github.com/DonaldMurillo/gofastr/pull/969)).
+
 - **`gofastr migrate` and `Migrator.RegisterFromReader` accept SQL lines
   longer than 64 KiB.** Long statements no longer fail with
   `bufio.Scanner: token too long`
   ([#968](https://github.com/DonaldMurillo/gofastr/pull/968)).
+
 - **Kiln `render.Apply` route handlers log `effect.Response.WriteTo` errors
   and answer `500` when the failure happens before response headers are
   written**, instead of silently returning and letting `net/http` emit an
   implicit empty `200 OK`. Post-header write errors are logged without
   sending a duplicate header or error body
   ([#965](https://github.com/DonaldMurillo/gofastr/pull/965)).
+
 - **BREAKING:** `freeze.AppSpecYAML` rejects map keys with control or invisible
   characters or invalid UTF-8. Rename those keys in your Kiln world before
   freezing. Freeze now quotes keys containing `:` or `#`
   ([#961](https://github.com/DonaldMurillo/gofastr/pull/961))
+
 - **`Redirect` and `RedirectPattern`** collapse chains with intermediate query
   strings or fragments to a single hop, carrying them to the final target.
   A query-only self-redirect such as `Redirect("/a", "/a?x=1")` used to loop
@@ -213,11 +245,18 @@ few lines, and link the PR or the docs page for the rest.
   matches. Exact redirect sources are normalized like requests: registering both
   `Redirect("/café", …)` and `Redirect("/caf%C3%A9", …)` now panics as a duplicate
   ([#964](https://github.com/DonaldMurillo/gofastr/pull/964)).
+
 - **`ResolveRedirect`** refuses a target whose percent-decoded path
   `handler.IsSafeRelativePath` refuses, such as `/%2F%2Fevil.com`. A chain
   stops at the hop before it, so the live server redirects to that last safe
   hop instead of not redirecting, and the static export no longer writes a
   stub or `_redirects` rule pointing at it ([#971](https://github.com/DonaldMurillo/gofastr/pull/971)).
+
+- **`Redirect` and `RedirectPattern`** percent-encode spaces in redirect
+  targets for both 308 responses and in-app navigation. For example,
+  `/legacy/a%20b` now redirects to `/posts/a%20b`, not `/posts/a b`
+  ([#972](https://github.com/DonaldMurillo/gofastr/pull/972)).
+
 - **Generated SDK watches preserve SSE data.** Go `Watch<Entity>` and
   JavaScript `client.<entity>.watch` preserve payload whitespace, join
   `data:` fields with newlines, and deliver empty data events. The generated
@@ -241,6 +280,18 @@ few lines, and link the PR or the docs page for the rest.
   With `WithMaxEntries`, inserting a new key at capacity removes expired entries
   before it evicts the least recently used live entry
   ([#959](https://github.com/DonaldMurillo/gofastr/pull/959)).
+
+- **`middleware.NewMemoryIdempotencyStore` preserves live entries when expired entries can make room.**
+  Claiming a new key at capacity reclaims expired responses and in-flight claims
+  before evicting live ones, even between periodic cleanups
+  ([#973](https://github.com/DonaldMurillo/gofastr/pull/973)).
+
+- **BREAKING:** Kiln `add_route` rejects a numeric `respond_json` status
+  that is not an integer from 200 to 999 after JSON decoding. A number that
+  rounds to an integer during decoding counts as that integer. Kiln also
+  rejects booleans, arrays, and objects. Omit the status to use 200, or use a
+  string expression
+  ([#966](https://github.com/DonaldMurillo/gofastr/pull/966)).
 
 - **Anchored popovers go with their trigger**
   ([#947](https://github.com/DonaldMurillo/gofastr/issues/947)). A popover

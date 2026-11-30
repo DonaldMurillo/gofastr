@@ -88,10 +88,10 @@ func insertAfterHead(page, s string) string {
 	return page
 }
 
-func writeHeadersFile(outDir, policy string) error {
+func (b *Builder) writeHeadersFile() error {
 	body := "/*\n" +
-		"  Content-Security-Policy: " + policy + "\n" +
+		"  Content-Security-Policy: " + b.policy() + "\n" +
 		"  X-Content-Type-Options: nosniff\n" +
 		"  Referrer-Policy: strict-origin-when-cross-origin\n"
-	return writeUnder(outDir, filepath.Join(outDir, "_headers"), []byte(body))
+	return b.writeGenerated(filepath.Join(b.OutDir, "_headers"), []byte(body))
 }
