@@ -3,6 +3,8 @@ package ui
 import (
 	"slices"
 	"strings"
+
+	"github.com/DonaldMurillo/gofastr/core/render"
 )
 
 type chartTone struct{ palette, fill string }
@@ -31,7 +33,7 @@ func (t chartTone) write(sb *strings.Builder, base string) {
 		return
 	}
 	sb.WriteString(`" data-cui-internal="" fill="`)
-	sb.WriteString(escapeXML(t.fill))
+	sb.WriteString(render.Escape(t.fill))
 	sb.WriteString(`"`)
 }
 

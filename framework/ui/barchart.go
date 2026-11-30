@@ -177,16 +177,16 @@ func BarChart(cfg BarChartConfig) render.HTML {
 	sb.WriteString(` `)
 	sb.WriteString(strconv.Itoa(h))
 	sb.WriteString(`" class="`)
-	sb.WriteString(escapeXML(cls))
+	sb.WriteString(render.Escape(cls))
 	sb.WriteString(`" xmlns="http://www.w3.org/2000/svg"`)
 	if cfg.ID != "" {
 		sb.WriteString(` id="`)
-		sb.WriteString(escapeXML(cfg.ID))
+		sb.WriteString(render.Escape(cfg.ID))
 		sb.WriteString(`"`)
 	}
 	if cfg.LabelledBy != "" {
 		sb.WriteString(` role="img" aria-labelledby="`)
-		sb.WriteString(escapeXML(cfg.LabelledBy))
+		sb.WriteString(render.Escape(cfg.LabelledBy))
 		sb.WriteString(`"`)
 	} else {
 		sb.WriteString(` aria-hidden="true"`)
@@ -260,12 +260,12 @@ func BarChart(cfg BarChartConfig) render.HTML {
 			sb.WriteString(`" data-cui-internal=""`)
 			if fill != "" {
 				sb.WriteString(` fill="`)
-				sb.WriteString(escapeXML(fill))
+				sb.WriteString(render.Escape(fill))
 				sb.WriteString(`"`)
 			}
 			if b.Label != "" {
 				sb.WriteString(`><title>`)
-				sb.WriteString(escapeXML(i18nui.ChartValue.Text(cfg.Ctx, map[string]any{"label": b.Label, "value": chartNumber(cfg.Ctx, b.Value)})))
+				sb.WriteString(render.Escape(i18nui.ChartValue.Text(cfg.Ctx, map[string]any{"label": b.Label, "value": chartNumber(cfg.Ctx, b.Value)})))
 				sb.WriteString(`</title></rect>`)
 			} else {
 				sb.WriteString(`/>`)
@@ -277,7 +277,7 @@ func BarChart(cfg BarChartConfig) render.HTML {
 				sb.WriteString(`" y="`)
 				sb.WriteString(ftoa(y - 4))
 				sb.WriteString(`" class="fui-bar-chart__value" data-cui-internal="" text-anchor="middle">`)
-				sb.WriteString(escapeXML(chartNumber(cfg.Ctx, b.Value)))
+				sb.WriteString(render.Escape(chartNumber(cfg.Ctx, b.Value)))
 				sb.WriteString(`</text>`)
 			}
 		}
@@ -300,7 +300,7 @@ func BarChart(cfg BarChartConfig) render.HTML {
 					sb.WriteString(ftoa(lineH))
 					sb.WriteString(`">`)
 				}
-				sb.WriteString(escapeXML(ln))
+				sb.WriteString(render.Escape(ln))
 				sb.WriteString(`</tspan>`)
 			}
 			sb.WriteString(`</text>`)

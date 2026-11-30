@@ -74,9 +74,9 @@ func DiffViewer(cfg DiffViewerConfig) render.HTML {
 			right = i18nui.DiffNew.Text(cfg.Ctx)
 		}
 		sb.WriteString(`<div class="fui-diff-viewer__header" data-cui-internal=""><div class="fui-diff-viewer__header-cell">`)
-		sb.WriteString(escapeXML(left))
+		sb.WriteString(render.Escape(left))
 		sb.WriteString(`</div><div class="fui-diff-viewer__header-cell">`)
-		sb.WriteString(escapeXML(right))
+		sb.WriteString(render.Escape(right))
 		sb.WriteString(`</div></div>`)
 
 		i := 0
@@ -84,14 +84,14 @@ func DiffViewer(cfg DiffViewerConfig) render.HTML {
 			ln := lines[i]
 			if strings.HasPrefix(ln, "@@") {
 				sb.WriteString(`<div class="fui-diff-viewer__hunk" data-cui-internal="">`)
-				sb.WriteString(escapeXML(ln))
+				sb.WriteString(render.Escape(ln))
 				sb.WriteString(`</div>`)
 				i++
 				continue
 			}
 			if fileHeaders[i] {
 				sb.WriteString(`<div class="fui-diff-viewer__file" data-cui-internal="">`)
-				sb.WriteString(escapeXML(ln))
+				sb.WriteString(render.Escape(ln))
 				sb.WriteString(`</div>`)
 				i++
 				continue
@@ -120,9 +120,9 @@ func DiffViewer(cfg DiffViewerConfig) render.HTML {
 				}
 				sb.WriteString(`<div class="fui-diff-viewer__row fui-diff-viewer__row--context" data-cui-internal="">`)
 				sb.WriteString(`<div class="fui-diff-viewer__cell"><pre class="fui-diff-viewer__code" tabindex="0">`)
-				sb.WriteString(escapeXML(ctx))
+				sb.WriteString(render.Escape(ctx))
 				sb.WriteString(`</pre></div><div class="fui-diff-viewer__cell"><pre class="fui-diff-viewer__code" tabindex="0">`)
-				sb.WriteString(escapeXML(ctx))
+				sb.WriteString(render.Escape(ctx))
 				sb.WriteString(`</pre></div></div>`)
 				i++
 			}
@@ -133,19 +133,19 @@ func DiffViewer(cfg DiffViewerConfig) render.HTML {
 			switch {
 			case strings.HasPrefix(ln, "@@"):
 				sb.WriteString(`<div class="fui-diff-viewer__hunk" data-cui-internal="">`)
-				sb.WriteString(escapeXML(ln))
+				sb.WriteString(render.Escape(ln))
 				sb.WriteString(`</div>`)
 			case fileHeaders[index]:
 				sb.WriteString(`<div class="fui-diff-viewer__file" data-cui-internal="">`)
-				sb.WriteString(escapeXML(ln))
+				sb.WriteString(render.Escape(ln))
 				sb.WriteString(`</div>`)
 			case strings.HasPrefix(ln, "+"):
 				sb.WriteString(`<div class="fui-diff-viewer__line fui-diff-viewer__line--add" data-cui-internal=""><span class="fui-diff-viewer__gutter">+</span><pre class="fui-diff-viewer__code" tabindex="0">`)
-				sb.WriteString(escapeXML(ln[1:]))
+				sb.WriteString(render.Escape(ln[1:]))
 				sb.WriteString(`</pre></div>`)
 			case strings.HasPrefix(ln, "-"):
 				sb.WriteString(`<div class="fui-diff-viewer__line fui-diff-viewer__line--remove" data-cui-internal=""><span class="fui-diff-viewer__gutter">−</span><pre class="fui-diff-viewer__code" tabindex="0">`)
-				sb.WriteString(escapeXML(ln[1:]))
+				sb.WriteString(render.Escape(ln[1:]))
 				sb.WriteString(`</pre></div>`)
 			default:
 				body := ln
@@ -153,7 +153,7 @@ func DiffViewer(cfg DiffViewerConfig) render.HTML {
 					body = ln[1:]
 				}
 				sb.WriteString(`<div class="fui-diff-viewer__line fui-diff-viewer__line--context" data-cui-internal=""><span class="fui-diff-viewer__gutter"> </span><pre class="fui-diff-viewer__code" tabindex="0">`)
-				sb.WriteString(escapeXML(body))
+				sb.WriteString(render.Escape(body))
 				sb.WriteString(`</pre></div>`)
 			}
 		}
@@ -232,14 +232,14 @@ func flushSplit(sb *strings.Builder, removed, added []string) {
 		sb.WriteString(`<div class="fui-diff-viewer__cell fui-diff-viewer__cell--remove">`)
 		if i < len(removed) {
 			sb.WriteString(`<pre class="fui-diff-viewer__code" tabindex="0">`)
-			sb.WriteString(escapeXML(removed[i]))
+			sb.WriteString(render.Escape(removed[i]))
 			sb.WriteString(`</pre>`)
 		}
 		sb.WriteString(`</div>`)
 		sb.WriteString(`<div class="fui-diff-viewer__cell fui-diff-viewer__cell--add">`)
 		if i < len(added) {
 			sb.WriteString(`<pre class="fui-diff-viewer__code" tabindex="0">`)
-			sb.WriteString(escapeXML(added[i]))
+			sb.WriteString(render.Escape(added[i]))
 			sb.WriteString(`</pre>`)
 		}
 		sb.WriteString(`</div>`)

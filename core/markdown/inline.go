@@ -7,6 +7,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/urlsafe"
+	"github.com/DonaldMurillo/gofastr/core/render"
 )
 
 const maxInlineDepth = 64
@@ -27,7 +28,7 @@ func renderInlineDepth(input string, depth int) string {
 
 func renderInlineAt(input string, depth int, links *linkIndex, base int) string {
 	if depth >= maxInlineDepth {
-		return escapeHTML(input)
+		return render.Escape(input)
 	}
 	var sb strings.Builder
 	var noCloser map[int]bool
@@ -60,13 +61,13 @@ func renderInlineAt(input string, depth int, links *linkIndex, base int) string 
 			}
 			i = j
 		case ch == '\\' && i+1 < len(input) && isPunct(input[i+1]):
-			sb.WriteString(escapeHTML(string(input[i+1])))
+			sb.WriteString(render.Escape(string(input[i+1])))
 			i += 2
 		case ch == '`':
 			end, open := runs.findCodeEnd(i)
 			if end >= 0 {
 				sb.WriteString("<code>")
-				sb.WriteString(escapeHTML(input[i+open : end]))
+				sb.WriteString(render.Escape(input[i+open : end]))
 				sb.WriteString("</code>")
 				i = end + open
 				continue
@@ -77,9 +78,9 @@ func renderInlineAt(input string, depth int, links *linkIndex, base int) string 
 			alt, url, end, ok := links.parseLink(input, base, i+1)
 			if ok {
 				sb.WriteString("<img src=\"")
-				sb.WriteString(escapeAttr(safeImageURL(url)))
+				sb.WriteString(render.Escape(safeImageURL(url)))
 				sb.WriteString("\" alt=\"")
-				sb.WriteString(escapeAttr(alt))
+				sb.WriteString(render.Escape(alt))
 				sb.WriteString("\">")
 				i = end
 				continue
@@ -90,7 +91,7 @@ func renderInlineAt(input string, depth int, links *linkIndex, base int) string 
 			text, url, end, ok := links.parseLink(input, base, i)
 			if ok {
 				sb.WriteString("<a href=\"")
-				sb.WriteString(escapeAttr(safeLinkURL(url)))
+				sb.WriteString(render.Escape(safeLinkURL(url)))
 				sb.WriteString("\">")
 				sb.WriteString(renderInlineAt(text, depth+1, links, base+i+1))
 				sb.WriteString("</a>")
@@ -143,13 +144,13 @@ func renderInlineAt(input string, depth int, links *linkIndex, base int) string 
 				i = closeIdx + run
 				continue
 			}
-			sb.WriteString(escapeHTML(string(ch)))
+			sb.WriteString(render.Escape(string(ch)))
 			i++
 		case ch == '\n':
 			sb.WriteByte('\n')
 			i++
 		case ch == '<', ch == '>', ch == '&', ch == '"', ch == '\'':
-			sb.WriteString(escapeHTML(string(ch)))
+			sb.WriteString(render.Escape(string(ch)))
 			i++
 		default:
 			sb.WriteByte(ch)
@@ -345,18 +346,6 @@ func slugify(text string) string {
 	}
 	return strings.Trim(sb.String(), "-")
 }
-
-var htmlEscaper = strings.NewReplacer(
-	"&", "&amp;",
-	"<", "&lt;",
-	">", "&gt;",
-	"\"", "&quot;",
-	"'", "&#39;",
-)
-
-func escapeHTML(s string) string { return htmlEscaper.Replace(s) }
-
-func escapeAttr(s string) string { return htmlEscaper.Replace(s) }
 
 func safeLinkURL(url string) string {
 	url = stripURLControlBytes(url)
