@@ -148,6 +148,29 @@ cloud session or a container, not a workstation with credentials on it.
 `-budget` stops new cells from starting. Cells already running finish,
 so a run can pass it by `-concurrency` times `-cell-budget`.
 
+### Running cells as another account
+
+By default the agent and the grading `go test` run as whoever runs the
+eval, often root in a container. Root passes every permission check, so
+a test that blocks a write with file modes behaves differently for it,
+and an agent can spend a turn on that. `-as-user <name>` runs each
+cell's agent and its grading `go test` as that local account. The eval
+itself still runs as root: it builds the cells, runs git and grades.
+
+- **Sign-in:** the account must already be signed in to Claude Code on
+  its own, for example by running `claude login` as that account. The
+  eval never copies root's credentials.
+- **Environment:** the account gets its own `HOME`, `USER`, `LOGNAME`,
+  `TMPDIR`, `GOPATH` and `GOCACHE`. Any variable that points inside
+  root's home is left out of its environment, and so is any `PATH`
+  entry there. A CA bundle under root's home has to be put somewhere
+  the account can read.
+- **Workspaces:** `-work` must be a directory the account can enter.
+  Without `-work`, the workspaces go in a new directory in the
+  account's home.
+- **Programs:** the agent program (`-claude`) and `go` must be on the
+  account's `PATH` and executable by everyone.
+
 ## What it does not show
 
 - Four tasks in one package. The rules were picked because their

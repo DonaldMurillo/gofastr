@@ -12,13 +12,13 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
-	"net/url"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
+	"github.com/DonaldMurillo/gofastr/core/netguard"
 	"github.com/DonaldMurillo/gofastr/core/textsafe"
 )
 
@@ -349,15 +349,7 @@ func checkOrigin(r *http.Request, custom func(*http.Request) bool) bool {
 	if custom != nil {
 		return custom(r)
 	}
-	origin := r.Header.Get("Origin")
-	if origin == "" {
-		return true
-	}
-	u, err := url.Parse(origin)
-	if err != nil {
-		return false
-	}
-	return strings.EqualFold(u.Host, r.Host)
+	return netguard.OriginAllowed(r, nil)
 }
 
 // Write queues a text message, blocking while the send queue is full. It

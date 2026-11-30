@@ -36,14 +36,14 @@ invariants:
       - test: framework.TestBrokerHandleBoundToModule
       - test: framework.TestBrokerNonPositiveHandleTTLKeepsDefault
   - id: delegation-carries-credentials-only
-    rule: A delegation snapshot holds every field of the four credential headers in delegationCredentialHeaders and nothing else from the minting request, and that list matches credentialFingerprint and the crud re-dispatch list.
+    rule: A delegation snapshot holds every field of the credential headers credheader.Names lists and nothing else from the minting request.
     enforced_by:
       - test: framework.TestBrokerDelegationPreservesEveryCookieField
       - test: framework.TestBrokerDelegationSnapshotCarriesEveryMintedCredentialField
       - test: framework.TestSweepPMHostSnapshotStashesOnlyCredentials
       - test: framework.TestBrokerDelegationReattachesAPIKeyCredential
       - test: framework.TestBrokerDelegationReattachesEmbedGrant
-      - test: framework.TestCredentialCanonsAgree
+      - test: framework.TestFrameworkSitesReadTheCredentialCanon
   - id: snapshot-cloned-per-call
     rule: snapshotRequest hands each re-dispatch its own copy of the stashed headers, so a middleware that edits one call's request cannot erase the credentials of a later call on the same handle.
     judge: Does this change let two re-dispatches on one delegation handle share, or mutate, the same stashed header map?
