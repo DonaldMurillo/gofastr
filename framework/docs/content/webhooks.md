@@ -114,6 +114,57 @@ user's subscriber global. Erasing a user (`App.EraseUserData`) deletes the
 subscribers they own; the data export of the subscriber table leaves out
 the secret and credential.
 
+## Self-service routes (`webhookapi`)
+
+`battery/webhook/webhookapi` serves the routes a signed-in user manages
+their own webhooks through. It needs a Manager with `Options.Scoped`.
+
+```go
+import "github.com/DonaldMurillo/gofastr/battery/webhook/webhookapi"
+
+api, err := webhookapi.New(webhookapi.Config{
+	Manager: mgr,
+	Events: []webhookapi.Event{ // the only names users may subscribe to
+		{Name: "order.created", Description: "An order was placed."},
+		{Name: "order.paid"},
+	},
+})
+app.RegisterPlugin(api) // or api.RegisterRoutes(router)
+```
+
+| Route | Does |
+|---|---|
+| `GET /webhooks/events` | The catalog. |
+| `GET /webhooks` | The caller's webhooks (never their secrets). |
+| `POST /webhooks` | `{"url","events","paused"}`; answers `201` with the generated `secret` (`whsec_...`), shown this once. |
+| `GET /webhooks/{id}` | One webhook. |
+| `PATCH /webhooks/{id}` | Any of `url`, `events`, `paused`; the secret stays. |
+| `DELETE /webhooks/{id}` | `204`. |
+| `POST /webhooks/{id}/test` | Queues one `webhook.test` delivery (`202`). `409` while paused, `429` within 10s of the last test. |
+| `GET /webhooks/{id}/deliveries?limit=` | Newest first, up to 100: status, attempts, last error, response code and body (credential redacted), payload. |
+| `POST /webhooks/{id}/deliveries/{delivery}/replay` | Re-queues a dead delivery (`202`); `409` for any other. |
+
+The owner comes from `owner.Get` (what your auth battery installs) and the
+tenant from `tenant.GetTenantID`; a body field the route does not read,
+such as `owner`, `tenant`, `id` or `secret`, is a `400`. Another user's
+webhook, or the same user's in another tenant, is a `404`. Users subscribe
+to exact catalog names only, never patterns. A URL that `Subscribe`
+refuses (internal address, userinfo, not HTTPS) is a `400` naming why.
+
+Config:
+
+- `MaxPerOwner` (default 10) and `MaxPerTenant` (default 25) cap webhooks
+  per scope (`409` past them; concurrent creates can pass a cap by a few).
+- `Authorize` runs on every request. The default, `SessionsOnly`, refuses
+  API-token and embed callers (`403`). `AllowTokenScopes("webhooks:read",
+  "webhooks:write")` lets a token through with the scope the action needs;
+  any `func(*http.Request, webhookapi.Request) bool` works.
+- `TenantRoutes` mounts the same routes at `TenantPrefix` (default
+  `/tenant-webhooks`) for tenant-wide webhooks; they need a tenant and
+  `TenantPermission` (default `webhooks:manage_tenant`, an RBAC permission
+  checked with `access.Can`).
+- `Middleware` wraps every route: put your rate limiter here.
+
 ## Payload signing and verification
 
 Every outbound request carries a timestamped HMAC-SHA256 signature header (`t=<unix>,v1=<hex>`) computed over:

@@ -40,6 +40,14 @@ few lines, and link the PR or the docs page for the rest.
   subscribers still get the stored record, Mask fields unmasked.
   `Manager.PublishScopedViews` splits the two payloads. New
   `event.DataKeyEntity`.
+- **`battery/webhook/webhookapi`**: self-service routes for a signed-in
+  user's own webhooks (list, create with a one-time secret, update, delete,
+  test, deliveries, replay) and, opt-in, tenant-wide ones behind a
+  permission. Users pick from an exact event catalog; API tokens are
+  refused unless `Authorize` allows them. New in `battery/webhook`:
+  `Manager.TestIn`, `Manager.Scoped`, `ErrRefused`, `ErrTooSoon`,
+  `ErrPaused`. See
+  [Self-service routes](framework/docs/content/webhooks.md#self-service-routes-webhookapi).
 - **Project CLI plugins can declare `go_package` and `config`**
   in `gofastr.settings.yml`. `gofastr plugin trust` builds and verifies the Go
   command before caching its executable. See

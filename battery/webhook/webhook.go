@@ -336,37 +336,8 @@ func (m *Manager) logf(format string, args ...any) {
 // Subscribe registers or replaces a Subscriber, assigning an ID when empty. It
 // refuses an internal URL unless AllowPrivateNetworks is set.
 func (m *Manager) Subscribe(ctx context.Context, s Subscriber) (Subscriber, error) {
-	if !textsafe.Storable(s.Secret) {
-		return Subscriber{}, errors.New("webhook: subscriber Secret must be valid UTF-8 without NUL")
-	}
-	if !textsafe.Storable(s.ID) {
-		return Subscriber{}, errors.New("webhook: subscriber ID must be valid UTF-8 without NUL")
-	}
-	if s.Secret == "" {
-		return Subscriber{}, errors.New("webhook: subscriber Secret required")
-	}
-	if err := s.Scope().validate(); err != nil {
-		return Subscriber{}, err
-	}
-	if !s.Scope().IsGlobal() && !m.opts.Scoped {
-		return Subscriber{}, errScopingOff
-	}
-	if err := s.Auth.validate(); err != nil {
-		return Subscriber{}, err
-	}
-	if m.plaintextAuth(s) {
-		return Subscriber{}, errPlaintextAuth
-	}
-	if m.authOnSignatureHeader(s) {
-		return Subscriber{}, errAuthOnSignatureHeader
-	}
-	if err := validateSubscriberURL(s.URL, m.opts.AllowPrivateNetworks); err != nil {
-		return Subscriber{}, err
-	}
-	for _, p := range s.Events {
-		if err := validateEventName(p); err != nil {
-			return Subscriber{}, fmt.Errorf("webhook: event pattern: %w", err)
-		}
+	if err := m.checkSubscriber(s); err != nil {
+		return Subscriber{}, refusal{err}
 	}
 	if s.ID == "" {
 		s.ID = newID()
@@ -386,6 +357,53 @@ func (m *Manager) Subscribe(ctx context.Context, s Subscriber) (Subscriber, erro
 		return Subscriber{}, err
 	}
 	return s, nil
+}
+
+// ErrRefused matches, through errors.Is, every error Subscribe returns for a
+// subscriber it will not store (a bad URL, secret, credential, scope or
+// event pattern), as opposed to a store failure.
+var ErrRefused = errors.New("webhook: subscriber refused")
+
+type refusal struct{ err error }
+
+func (r refusal) Error() string        { return r.err.Error() }
+func (r refusal) Unwrap() error        { return r.err }
+func (r refusal) Is(target error) bool { return target == ErrRefused }
+
+func (m *Manager) checkSubscriber(s Subscriber) error {
+	if !textsafe.Storable(s.Secret) {
+		return errors.New("webhook: subscriber Secret must be valid UTF-8 without NUL")
+	}
+	if !textsafe.Storable(s.ID) {
+		return errors.New("webhook: subscriber ID must be valid UTF-8 without NUL")
+	}
+	if s.Secret == "" {
+		return errors.New("webhook: subscriber Secret required")
+	}
+	if err := s.Scope().validate(); err != nil {
+		return err
+	}
+	if !s.Scope().IsGlobal() && !m.opts.Scoped {
+		return errScopingOff
+	}
+	if err := s.Auth.validate(); err != nil {
+		return err
+	}
+	if m.plaintextAuth(s) {
+		return errPlaintextAuth
+	}
+	if m.authOnSignatureHeader(s) {
+		return errAuthOnSignatureHeader
+	}
+	if err := validateSubscriberURL(s.URL, m.opts.AllowPrivateNetworks); err != nil {
+		return err
+	}
+	for _, p := range s.Events {
+		if err := validateEventName(p); err != nil {
+			return fmt.Errorf("webhook: event pattern: %w", err)
+		}
+	}
+	return nil
 }
 
 // Unsubscribe removes a Subscriber. Missing IDs are not an error.

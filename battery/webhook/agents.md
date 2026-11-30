@@ -47,6 +47,10 @@ Bridge CRUD events with
 `webhook.BridgeWithOptions(app.Events(), mgr, nil, webhook.WithBridgeProjector(app.ProjectEvent))`:
 the projector masks Mask fields and withholds rows the read hooks hide.
 Without it, user subscribers get no bridged events.
+Mount the user-facing routes with `battery/webhook/webhookapi`
+(`webhookapi.New(webhookapi.Config{Manager: mgr, Events: catalog})`,
+then `app.RegisterPlugin(api)`); never hand-write create/list/delete
+handlers over `Subscribe`.
 
 **AI-typical anti-pattern.** If you're about to write any of these,
 stop and use `Manager` instead:
