@@ -9,12 +9,35 @@ import (
 	"io"
 	"math"
 	"reflect"
+	"strconv"
+	"strings"
 )
 
 // Unmarshal is json.Unmarshal with every number an interface value holds
 // kept exact (see Lossless).
 func Unmarshal(b []byte, dest any) error {
 	return Decode(b, dest, Lossless)
+}
+
+// UnmarshalFullRange is Unmarshal, except a number outside float64's range
+// stays a json.Number.
+func UnmarshalFullRange(b []byte, dest any) error {
+	return Decode(b, dest, func(n json.Number) (any, error) {
+		value, err := Lossless(n)
+		if errors.Is(err, strconv.ErrRange) {
+			return n, nil
+		}
+		if f, ok := value.(float64); ok && f == 0 {
+			mantissa := n.String()
+			if i := strings.IndexAny(mantissa, "eE"); i >= 0 {
+				mantissa = mantissa[:i]
+			}
+			if strings.ContainsAny(mantissa, "123456789") {
+				return n, nil
+			}
+		}
+		return value, err
+	})
 }
 
 // Decode decodes b into dest with UseNumber and replaces each json.Number
