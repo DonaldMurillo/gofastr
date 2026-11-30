@@ -377,7 +377,7 @@ func (b *Builder) planLocales(ctx context.Context, redirects []exportRedirect) (
 			locale.paths[route.Path] = paths
 		}
 		for _, redirect := range redirects {
-			if err := checkRouteOutput(redirect.from, locale.path(redirect.from)); err != nil {
+			if err := checkRouteOutput(redirect.from, coreapp.RoutePath(locale.path(redirect.from))); err != nil {
 				return nil, err
 			}
 		}

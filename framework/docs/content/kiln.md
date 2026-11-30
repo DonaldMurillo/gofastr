@@ -44,6 +44,8 @@ cd app && go test ./...
 Notes on freezing:
 - Credentialed database URLs are replaced with `${DATABASE_URL}` rather than written into `gofastr.yml`.
 - `app.json_case` must be camelCase (or empty) to freeze for generated clients.
+- Freeze reports map keys with control or invisible characters or invalid UTF-8 before writing any files. Rename the key in the Kiln world and run freeze again.
+- Freeze quotes keys with YAML punctuation such as `:` or `#` so the parser reads the original key.
 - Declarative hooks and entity endpoints graduate as owned Go handler stubs to implement in your generated app.
 
 ## Security boundary

@@ -51,10 +51,16 @@ invariants:
       - test: internal/retired.TestScanNonDevLogsEveryResponse
       - test: internal/retired.TestMiddlewareReportsEveryFindingToAReporterInDev
   - id: scan-reads-like-a-browser
-    rule: Scan visits start tags only, keeps the first of duplicate attributes folding case, decodes character references in a class value, skips comments (an abrupt <!--> included), doctypes, end tags and the bodies of the raw-text elements up to their exact close tag, treats everything after plaintext as text, and terminates on any input.
+    rule: Scan visits start tags only, keeps the first of duplicate attributes folding case, decodes character references in a class value, skips comments up to --> or --!> (an abrupt <!--> included), doctypes, end tags and the bodies of the raw-text elements up to their exact close tag, treats everything after plaintext as text, and terminates on any input.
     enforced_by:
       - test: internal/retired.TestScanStartTags
       - test: internal/retired.TestScanUnterminated
+      - test: internal/retired.TestCheckResumesAfterBangCommentEnd
+  - id: check-reports-each-name-once
+    rule: Check reports an attribute once however its case varies, under the first spelling it met, and a nil Set reports nothing.
+    enforced_by:
+      - test: internal/retired.TestCheckDeduplicatesAttributeNamesIgnoringCase
+      - test: internal/retired.TestNilSetMatchesNothing
   - id: only-kit-names-first-note
     rule: names.Keep keeps only ui-, fui- and cui- classes and data-cui-, data-fui- and data-hui- attributes, folding attribute case, and the first note naming a name wins.
     enforced_by:

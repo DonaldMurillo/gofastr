@@ -13,6 +13,15 @@ invariants:
     rule: A pattern redirect writes no file and no rule.
     enforced_by:
       - test: framework/static.TestExportWritesRedirectPages
+  - id: escaped-source-serves-the-redirect-stub
+    rule: An exact redirect's output file is validated and written at the path a static file server opens for its source URL. The _redirects rule keeps the registered source spelling.
+    enforced_by:
+      - test: framework/static.TestExportWritesEscapedRedirectAtRequestPath
+      - test: framework/static.TestBuildRefusesNonPortableRouteBeforeWriting
+  - id: refused-target-is-not-exported
+    rule: An exact redirect exports the target ResolveRedirect returns, so a chain stops before a hop whose target handler.IsSafeRelativePath refuses, and a redirect whose own target it refuses writes no page and no rule.
+    enforced_by:
+      - test: framework/static.TestExportSkipsRedirectToDecodedUnsafeTarget
   - id: unsafe-target-is-inert
     rule: A redirect target the anchor allow-list refuses is written as "#".
     enforced_by:

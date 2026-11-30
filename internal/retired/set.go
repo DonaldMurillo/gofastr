@@ -125,13 +125,21 @@ func (s *Set) Check(html []byte) []Finding {
 				continue
 			}
 			f := Finding{Kind: "attr", Name: string(a), Note: note}
-			if !seen[f] {
-				seen[f] = true
+			key := findingKey(f)
+			if !seen[key] {
+				seen[key] = true
 				out = append(out, f)
 			}
 		}
 	})
 	return out
+}
+
+func findingKey(f Finding) Finding {
+	if f.Kind == "attr" {
+		f.Name = strings.ToLower(f.Name)
+	}
+	return f
 }
 
 func (s *Set) checkBody(kind bodyKind, body []byte) []Finding {
@@ -166,8 +174,9 @@ func (s *Set) checkBody(kind bodyKind, body []byte) []Finding {
 			continue
 		}
 		for _, f := range s.Check([]byte(str)) {
-			if !seen[f] {
-				seen[f] = true
+			key := findingKey(f)
+			if !seen[key] {
+				seen[key] = true
 				out = append(out, f)
 			}
 		}
