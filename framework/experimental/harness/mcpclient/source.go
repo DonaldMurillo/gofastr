@@ -6,8 +6,6 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/DonaldMurillo/gofastr/core/handler"
-
 	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/control"
 	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/tool"
 )
@@ -87,13 +85,7 @@ func (t *mcpTool) Run(ctx context.Context, call tool.ToolCall, _ tool.EventSink)
 		} `json:"content"`
 		IsError bool `json:"isError"`
 	}
-	if err := handler.CheckObjectKeys(result, handler.FoldJSONKey); err != nil {
-		return &tool.ToolResult{
-			IsError: true,
-			Content: []control.ContentBlock{{Type: "text", Text: fmt.Sprintf("mcp result parse error: %v", err)}},
-		}, nil
-	}
-	//gofastr:allow(GOFASTR1407) the CheckObjectKeys walk above already refused duplicate and case-folded keys at every depth; this Unmarshal only decodes a vetted result
+	//gofastr:allow(GOFASTR1407) readLoop's CheckObjectKeys walk refused duplicate and case-folded keys at every depth of the line this result came in
 	if err := json.Unmarshal(result, &parsed); err != nil {
 		return &tool.ToolResult{
 			IsError: true,

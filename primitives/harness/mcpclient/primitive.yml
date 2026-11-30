@@ -4,14 +4,6 @@ code:
   - framework/experimental/harness/mcpclient/
 docs:
   - framework/docs/content/harness-architecture.md
-twins:
-  - job: Refuse third-party MCP bytes holding duplicate or case-folded JSON keys.
-    why: The readLoop check vets every depth of the whole line, so the result checks in ListTools and mcpTool.Run cannot fire through a Client; they stay as defence until the result checks are dropped or the line check narrowed.
-    sites:
-      - path: framework/experimental/harness/mcpclient/client.go
-        note: readLoop drops the line, and ListTools checks the tools/list result again.
-      - path: framework/experimental/harness/mcpclient/source.go
-        note: mcpTool.Run checks the tools/call result again.
 invariants:
   - id: child-env-is-allowlisted
     rule: A spawned server's environment holds only the allowlisted names (locale, PATH, HOME, TMPDIR, USER, LOGNAME, and the Windows basics), the names in SpawnConfig.InheritEnv and the entries in SpawnConfig.Env, never the rest of the host environment.
@@ -29,6 +21,11 @@ invariants:
   - id: ambiguous-envelope-dropped
     rule: A server line with duplicate or case-folded keys at any depth never resolves a pending call.
     enforced_by:
+      - test: framework/experimental/harness/mcpclient.TestResponseRedRefusesAmbiguousEnvelope
+  - id: one-key-check-per-line
+    rule: readLoop's CheckObjectKeys walk over the whole line is the only duplicate and case-folded key check, so a tools/list or tools/call result holding such keys at any depth never resolves ListTools, CallTool or an MCP tool's Run.
+    enforced_by:
+      - test: framework/experimental/harness/mcpclient.TestNestedAmbiguityNeverResolvesAResult
       - test: framework/experimental/harness/mcpclient.TestResponseRedRefusesAmbiguousEnvelope
   - id: duplicate-response-never-blocks
     rule: The read loop drops a second response for an id whose first answer is still unread instead of blocking, so later calls still resolve.
@@ -76,3 +73,11 @@ decisions:
       - option: HTTP+SSE and streamable HTTP transports, notification subscriptions and stderr capture now.
         why: The MCP servers the shipped profiles start need none of them.
     revisit_if: A profile needs a remote MCP server, a resource subscription, the server's stderr in the harness log, or lazy schema loading.
+  - id: check-the-line-not-the-result
+    date: 2026-11-30
+    status: accepted
+    decision: The result re-checks in ListTools and mcpTool.Run were removed, since every result reaches them only through a Client whose read loop already walked the whole line; the line check is the one kept because it also covers the envelope's id.
+    rejected:
+      - option: Keep the result checks as a second defence.
+        why: They could not fire through a Client, so no test could prove them, and a narrowed line check would have hidden behind them.
+    upholds: [one-key-check-per-line, ambiguous-envelope-dropped]
