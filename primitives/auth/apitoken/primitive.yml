@@ -101,7 +101,10 @@ decisions:
     upholds: [revoke-is-owner-scoped]
 twins:
   - job: Canonicalize an API prefix to the path the framework mounts the entity API at.
-    why: gofastr unmount copies the auth battery into an app, where it cannot import the gofastr module's internal packages, so the battery keeps its own copy of mountpath.NormalizePrefix for RequireAPIScopes and WithBFFPosture; battery/auth.TestCleanAPIPrefixMatchesMountpath runs both over the same spellings.
+    why: gofastr unmount copies the auth battery into an app, where it cannot import the gofastr module's internal packages, so the battery keeps its own copy of mountpath.NormalizePrefix for RequireAPIScopes and WithBFFPosture.
+    status: apart
+    parity:
+      - battery/auth.TestCleanAPIPrefixMatchesMountpath
     sites:
       - path: battery/auth/apiprefix.go
         note: cleanAPIPrefix, used by RequireAPIScopes and normalizeBFFPrefix.
