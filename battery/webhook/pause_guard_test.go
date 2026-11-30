@@ -14,7 +14,8 @@ import (
 )
 
 // An auto-pause bumps the revision, so a Subscribe of a value read before
-// it cannot quietly resume the subscriber.
+// it cannot quietly resume the subscriber; so does an active subscriber's
+// run reset.
 func TestStaleWriteCannotUnpauseOnEveryStore(t *testing.T) {
 	eachScopedStore(t, func(t *testing.T, s ScopedStore) {
 		ctx := context.Background()
@@ -34,8 +35,15 @@ func TestStaleWriteCannotUnpauseOnEveryStore(t *testing.T) {
 		if got, _ := s.GetSubscriber(ctx, sub.ID); got.Active {
 			t.Error("a stale write resumed the auto-paused subscriber")
 		}
-		before, _ := m.SubscriberIn(ctx, Scope{Owner: "a"}, sub.ID)
-		if _, err := s.(FailureCounter).RecordOutcome(ctx, sub.ID, false, 1); err != nil {
+		live, err := m.SubscribeIn(ctx, Scope{Owner: "a"}, Subscriber{URL: "https://example.com/h2", Secret: "x"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.(FailureCounter).RecordOutcome(ctx, live.ID, true, 5); err != nil {
+			t.Fatal(err)
+		}
+		before, _ := m.SubscriberIn(ctx, Scope{Owner: "a"}, live.ID)
+		if _, err := s.(FailureCounter).RecordOutcome(ctx, live.ID, false, 5); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := m.SubscribeIn(ctx, Scope{Owner: "a"}, before); !errors.Is(err, ErrConflict) {

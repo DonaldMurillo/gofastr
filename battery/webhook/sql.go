@@ -889,7 +889,7 @@ func (s *SQLStore) RecordOutcome(ctx context.Context, id string, dead bool, paus
 	if !dead {
 		return false, sqlbusy.Retry(ctx, func(ctx context.Context) error {
 			_, err := s.db.ExecContext(ctx, fmt.Sprintf(
-				"UPDATE %s SET consecutive_failures = 0, revision = revision + 1 WHERE id = %s AND consecutive_failures <> 0",
+				"UPDATE %s SET consecutive_failures = 0, revision = revision + 1 WHERE id = %s AND active = 1 AND consecutive_failures <> 0",
 				s.subTable, s.placeholder(1)), id)
 			return err
 		})
