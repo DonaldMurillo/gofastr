@@ -154,8 +154,9 @@ func TestScopedSubscriberExportImportRoundTrip(t *testing.T) {
 }
 
 // Owner and tenant subscribers keep the SSRF guard with AllowPrivateNetworks
-// on, at Subscribe and at dial time; global subscribers are the app's own
-// and may reach a private address.
+// on, at Subscribe and at dial time, with and without a credential (a
+// subscriber with Auth goes through the scoped credential client); global
+// subscribers are the app's own and may reach a private address.
 func TestScopedSubscribersKeepSSRFGuard(t *testing.T) {
 	var hits atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -168,7 +169,7 @@ func TestScopedSubscribersKeepSSRFGuard(t *testing.T) {
 			hits.Store(0)
 			ctx := context.Background()
 			store := NewMemoryStore()
-			opts := Options{Scoped: true, AllowPrivateNetworks: true, Logger: func(string, ...any) {}}
+			opts := Options{Scoped: true, AllowPrivateNetworks: true, AllowPlaintextAuth: true, Logger: func(string, ...any) {}}
 			if custom {
 				opts.HTTPClient = &http.Client{}
 			}
@@ -184,21 +185,27 @@ func TestScopedSubscribersKeepSSRFGuard(t *testing.T) {
 				Active: true, Owner: user.Owner}); err != nil {
 				t.Fatal(err)
 			}
-			if n, err := m.PublishScoped(ctx, user, "order.created", []byte(`{}`)); err != nil || n != 2 {
+			if err := store.AddSubscriber(ctx, Subscriber{ID: "user-cred", URL: srv.URL, Secret: "x", Events: []string{"*"},
+				Active: true, Owner: user.Owner, Auth: Auth{Kind: AuthBearer, Token: "t"}}); err != nil {
+				t.Fatal(err)
+			}
+			if n, err := m.PublishScoped(ctx, user, "order.created", []byte(`{}`)); err != nil || n != 3 {
 				t.Fatalf("PublishScoped = %d, %v", n, err)
 			}
-			for _, id := range []string{"app", "user"} {
+			for _, id := range []string{"app", "user", "user-cred"} {
 				ds, _ := store.ListDeliveries(ctx, id, 0)
 				m.attempt(ctx, ds[0])
 			}
 			if hits.Load() != 1 {
 				t.Errorf("the loopback receiver got %d requests, want 1 (the app's own)", hits.Load())
 			}
-			ds, _ := store.ListDeliveries(ctx, "user", 0)
-			if ds[0].Status == StatusSuccess {
-				t.Error("the user subscriber's delivery reached a loopback address")
+			for _, id := range []string{"user", "user-cred"} {
+				ds, _ := store.ListDeliveries(ctx, id, 0)
+				if ds[0].Status == StatusSuccess {
+					t.Errorf("the %s subscriber's delivery reached a loopback address", id)
+				}
 			}
-			ds, _ = store.ListDeliveries(ctx, "app", 0)
+			ds, _ := store.ListDeliveries(ctx, "app", 0)
 			if ds[0].Status != StatusSuccess {
 				t.Errorf("the app's delivery = %s (%s), want success", ds[0].Status, ds[0].LastError)
 			}
