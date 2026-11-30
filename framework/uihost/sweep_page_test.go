@@ -22,6 +22,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/middleware"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/core/router"
+	"github.com/DonaldMurillo/gofastr/internal/redirecturl"
 	"github.com/DonaldMurillo/gofastr/internal/renderdiag"
 	"github.com/DonaldMurillo/gofastr/internal/retired"
 	"github.com/DonaldMurillo/gofastr/internal/retired/names"
@@ -317,7 +318,7 @@ func TestSweepPageSubsetLoadsFullBundle(t *testing.T) {
 }
 
 func TestSweepPageCarryQueryMatchesDecodedKeys(t *testing.T) {
-	if got := carryQuery("/p?a%20b=1", "a+b=2&c=3"); got != "/p?a%20b=1&c=3" {
+	if got := redirecturl.CarryQuery("/p?a%20b=1", "a+b=2&c=3"); got != "/p?a%20b=1&c=3" {
 		t.Fatalf("carryQuery = %q; the target's own key wins by its decoded name", got)
 	}
 }

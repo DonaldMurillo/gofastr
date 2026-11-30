@@ -5,6 +5,7 @@ code:
   - kiln/freeze/
   - kiln/internal/responsestatus/
   - kiln/live/
+  - kiln/render/
 docs:
   - framework/docs/content/kiln.md
 invariants:
@@ -20,6 +21,10 @@ invariants:
     rule: Freeze refuses a string value with invalid UTF-8 and names its app-spec path rather than writing YAML that changes the string.
     enforced_by:
       - test: kiln/freeze.TestAppSpecRejectsInvalidUTF8SeedValue
+  - id: graduation-refuses-unrepresentable-keys
+    rule: Freeze names a map key containing control or invisible characters or invalid UTF-8 and returns no app spec.
+    enforced_by:
+      - test: kiln/freeze.TestAppSpecRejectsUnrepresentablePropKeys
   - id: graduation-preserves-entity-docs
     rule: Freeze explicitly carries the preview entity-doc setting into generated configuration without changing omitted hand-written app-spec defaults or the UI-doc switch.
     enforced_by:
@@ -46,3 +51,7 @@ invariants:
       - test: kiln/protocol.TestAddRouteRejectsLiteralResponseStatus
       - test: kiln/protocol.TestAddRouteLiteralResponseStatusMatchesResolve
       - test: kiln/journal.TestReplayLoadsReleasedRouteStatus
+  - id: apply-routes-logs-and-500s-preheader-write-errors
+    rule: Kiln render.Apply route handlers log any Response.WriteTo error and answer 500 when the error happens before response headers are written, rather than letting net/http emit an implicit empty 200; post-header write errors are logged without writing a second header or error body.
+    enforced_by:
+      - test: kiln/render.TestApplyRouteWriteToErrors

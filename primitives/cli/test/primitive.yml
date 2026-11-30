@@ -32,6 +32,14 @@ invariants:
     rule: When reading the child's stdout fails, the child is killed and gofastr test exits 1 saying the output was truncated, instead of printing a tally of part of the run.
     enforced_by:
       - test: cmd/gofastr/internal/testcmd.TestRunTestStopsOnTruncatedOutput
+  - id: stdout-read-errors-are-returned
+    rule: readTestLines returns a read error other than EOF to its caller.
+    enforced_by:
+      - test: cmd/gofastr/internal/testcmd.TestReadTestLinesReturnsReadErrors
+  - id: long-stdout-lines-are-preserved
+    rule: A stdout log line longer than 64 KiB is printed in full after scrubbing, without interrupting the tally or failing the test run.
+    enforced_by:
+      - test: cmd/gofastr/internal/testcmd.TestRunTestPreservesLongLogLine
   - id: inherited-pipes-do-not-hang
     rule: A descendant of go test that keeps stdout or stderr open after go test exits holds gofastr test for at most its WaitDelay, and the tally is still printed.
     enforced_by:

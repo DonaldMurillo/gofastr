@@ -1,6 +1,10 @@
 version: v0.99.1
 title: SQL builder and config bounds validation, JSON cursor refusal, nullable SDK results and export checks
 notes:
+  - change: "BREAKING - freeze.AppSpecYAML rejects map keys with control or invisible characters or invalid UTF-8"
+    breaking: true
+    guidance: "Rename the key named in the error in your Kiln world, then run freeze again."
+    nodetect: "map keys can come from a Kiln journal or from data assembled at runtime"
   - change: "BREAKING - Query DSL expressions require complete dot-separated calls"
     breaking: true
     guidance: "Add a dot before each call and remove any trailing dot in strings passed to dsl.ParseDSL or dsl.BuildDSLQuery."

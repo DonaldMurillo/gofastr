@@ -187,6 +187,28 @@ few lines, and link the PR or the docs page for the rest.
   v5 leaves dotfiles out.
 
 ### Fixed
+- **Kiln `render.Apply` route handlers log `effect.Response.WriteTo` errors
+  and answer `500` when the failure happens before response headers are
+  written**, instead of silently returning and letting `net/http` emit an
+  implicit empty `200 OK`. Post-header write errors are logged without
+  sending a duplicate header or error body
+  ([#965](https://github.com/DonaldMurillo/gofastr/pull/965)).
+- **BREAKING:** `freeze.AppSpecYAML` rejects map keys with control or invisible
+  characters or invalid UTF-8. Rename those keys in your Kiln world before
+  freezing. Freeze now quotes keys containing `:` or `#`
+  ([#961](https://github.com/DonaldMurillo/gofastr/pull/961))
+- **`Redirect` and `RedirectPattern`** collapse chains with intermediate query
+  strings or fragments to a single hop, carrying them to the final target.
+  A query-only self-redirect such as `Redirect("/a", "/a?x=1")` used to loop
+  in 308 responses; now `/a` does not redirect and returns 404 if no screen
+  matches. Exact redirect sources are normalized like requests: registering both
+  `Redirect("/café", …)` and `Redirect("/caf%C3%A9", …)` now panics as a duplicate
+  ([#964](https://github.com/DonaldMurillo/gofastr/pull/964)).
+- **`ResolveRedirect`** refuses a target whose percent-decoded path
+  `handler.IsSafeRelativePath` refuses, such as `/%2F%2Fevil.com`. A chain
+  stops at the hop before it, so the live server redirects to that last safe
+  hop instead of not redirecting, and the static export no longer writes a
+  stub or `_redirects` rule pointing at it ([#971](https://github.com/DonaldMurillo/gofastr/pull/971)).
 - **Generated SDK watches preserve SSE data.** Go `Watch<Entity>` and
   JavaScript `client.<entity>.watch` preserve payload whitespace, join
   `data:` fields with newlines, and deliver empty data events. The generated
@@ -202,6 +224,14 @@ few lines, and link the PR or the docs page for the rest.
   Writing a 1xx status without a final response caused `net/http` to emit
   an implicit empty `200 OK` on the wire
   ([#963](https://github.com/DonaldMurillo/gofastr/pull/963)).
+- **`gofastr test` no longer fails passing tests that log a line longer
+  than 64 KiB.** It prints the full scrubbed line and reports the test result
+  ([#960](https://github.com/DonaldMurillo/gofastr/pull/960)).
+
+- **`cache.MemoryCache.Set` preserves live entries when expired entries can make room.**
+  With `WithMaxEntries`, inserting a new key at capacity removes expired entries
+  before it evicts the least recently used live entry
+  ([#959](https://github.com/DonaldMurillo/gofastr/pull/959)).
 
 - **BREAKING:** Kiln `add_route` rejects a numeric `respond_json` status
   that is not an integer from 200 to 999. It also rejects booleans, arrays,
