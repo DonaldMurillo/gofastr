@@ -187,10 +187,12 @@ few lines, and link the PR or the docs page for the rest.
   v5 leaves dotfiles out.
 
 ### Fixed
-- **`middleware.NewMemoryIdempotencyStore` preserves live entries when expired entries can make room.**
-  Claiming a new key at capacity reclaims expired responses and in-flight claims
-  before evicting live ones, even between periodic cleanups
-  ([#973](https://github.com/DonaldMurillo/gofastr/pull/973)).
+- **Kiln `render.Apply` route handlers log `effect.Response.WriteTo` errors
+  and answer `500` when the failure happens before response headers are
+  written**, instead of silently returning and letting `net/http` emit an
+  implicit empty `200 OK`. Post-header write errors are logged without
+  sending a duplicate header or error body
+  ([#965](https://github.com/DonaldMurillo/gofastr/pull/965)).
 - **BREAKING:** `freeze.AppSpecYAML` rejects map keys with control or invisible
   characters or invalid UTF-8. Rename those keys in your Kiln world before
   freezing. Freeze now quotes keys containing `:` or `#`
@@ -230,6 +232,10 @@ few lines, and link the PR or the docs page for the rest.
   With `WithMaxEntries`, inserting a new key at capacity removes expired entries
   before it evicts the least recently used live entry
   ([#959](https://github.com/DonaldMurillo/gofastr/pull/959)).
+- **`middleware.NewMemoryIdempotencyStore` preserves live entries when expired entries can make room.**
+  Claiming a new key at capacity reclaims expired responses and in-flight claims
+  before evicting live ones, even between periodic cleanups
+  ([#973](https://github.com/DonaldMurillo/gofastr/pull/973)).
 
 - **Anchored popovers go with their trigger**
   ([#947](https://github.com/DonaldMurillo/gofastr/issues/947)). A popover
