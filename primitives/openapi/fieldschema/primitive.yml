@@ -2,14 +2,6 @@ primitive: openapi.fieldschema
 summary: FieldToSchema, FieldsToSchema and Nullable, which turn entity fields into the OpenAPI 3.1 schema objects of request, read and endpoint bodies.
 code:
   - core/openapi/schema.go
-twins:
-  - job: Map one schema.Field to a JSON Schema property - its type, length and numeric bounds, pattern, enum, default and relation flags.
-    why: FieldToSchema speaks OpenAPI 3.1 (format uuid for a relation, binary for a file, readOnly for server-managed fields) while JSONSchema is the exported draft-07 form with relation and uri formats and a UUID pattern; merging would change one published output, and JSONSchema has no caller in the repo.
-    sites:
-      - path: core/openapi/schema.go
-        note: FieldToSchema, the OpenAPI property.
-      - path: core/schema/jsonschema.go
-        note: fieldToJSONSchema behind JSONSchema, the draft-07 property.
 invariants:
   - id: hidden-field-never-published
     rule: FieldsToSchema leaves out every Hidden field from properties and required, so a custom endpoint that reuses an entity's field slice never names a hidden column.
@@ -32,9 +24,21 @@ invariants:
     rule: An Enum property's enum list is a copy, so changing the returned schema never changes the field's Values.
     enforced_by:
       - test: core/openapi.TestEnumSchemaOwnsValues
-  - id: bounds-agree-with-json-schema
-    rule: FieldToSchema and schema.JSONSchema give every field type the same type keyword, length and numeric bounds, pattern, enum, default and relation flags, apart from a decimal's bounds, a UUID's pattern and an Enum with no Values, for which FieldToSchema emits no enum while JSONSchema emits one that encodes as null for nil Values and as [] for an empty slice.
+  - id: one-field-property
+    rule: FieldToSchema and schema.JSONSchema both start from schema.FieldProperty, so every field type gets the same type, format, length and numeric bounds, pattern, enum and default from both, and they differ only in a relation's and a file's format, a UUID's pattern and readOnly.
     enforced_by:
       - test: core/openapi.TestSweepOpenAPIFieldSchemaAgreesWithJSONSchema
+      - test: core/schema.TestJSONSchema_WithConstraints
     applies:
       - core/schema/jsonschema.go
+decisions:
+  - id: one-field-property-mapping
+    date: 2026-11-30
+    status: accepted
+    decision: core/schema exports FieldProperty, and FieldToSchema and JSONSchema add only their own relation and file formats, UUID pattern and readOnly to it; where the copies had drifted, JSONSchema took the OpenAPI behaviour of no bounds on a decimal and no enum key for an Enum without values.
+    rejected:
+      - option: Keep fieldToJSONSchema's own switch beside FieldToSchema's.
+        why: The two switches were one mapping that had already drifted on decimal bounds and empty enums; FieldToSchema's switch was removed and fieldToJSONSchema's became FieldProperty.
+      - option: Keep JSONSchema's bounds on a decimal and its empty enum.
+        why: minimum and maximum do not apply to a string in JSON Schema, and an empty enum admits no value, so both were wrong for the draft-07 output too.
+    upholds: [one-field-property]

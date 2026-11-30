@@ -5,13 +5,17 @@ code:
   - internal/mediatype/browser.go
   - internal/mediatype/browser.js
   - internal/mediatype/browser_test.go
+  - internal/mediatype/browser_parity_test.go
 docs:
   - framework/docs/content/app-cli.md
   - framework/docs/content/core-packages.md
   - framework/docs/content/runtime-contract.md
 twins:
   - job: Case folding for media type detection.
-    why: The browser cannot call Go at runtime, so TestRPCMixedCaseJSONResponse checks the browser against mediatype.Fold.
+    why: The browser cannot call Go at runtime, so the JSON and HTML Content-Type checks in browser.js fold case in JavaScript while Go code calls mediatype.Fold.
+    status: apart
+    parity:
+      - internal/mediatype.TestBrowserChecksMatchFold
     sites:
       - path: core/mediatype/fold.go
         note: Fold, also emitted into standalone generated Go code.

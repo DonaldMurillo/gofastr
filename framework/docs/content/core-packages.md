@@ -55,7 +55,7 @@ Most apps touch only `handler`, `router`, `render`, and `config` directly; `fram
 
 ### `core/schema`
 - **What:** Entity field definitions, value validation (including precise `json.Number`), and JSON Schema / OpenAPI property generation (`WireName`, character bounds, patterns, enums).
-- **Use:** Direct in entity declarations. Start at `core/schema/schema.go` (`Field`, `Validate`, `JSONSchema`).
+- **Use:** Direct in entity declarations. Start at `core/schema/schema.go` (`Field`, `Validate`, `JSONSchema`). `FieldProperty` is the one field-to-property mapping that `JSONSchema` and `openapi.FieldToSchema` both start from; they differ only in a relation's and a file's `format`, a UUID's `pattern` (JSONSchema) and `readOnly` (OpenAPI).
 
 ### `core/jcs`
 - **What:** Stdlib-only RFC 8785 JSON Canonicalization Scheme (`CanonicalizeJSON` for raw untrusted bytes with strict checks, `Canonicalize` for Go values).

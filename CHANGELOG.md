@@ -26,6 +26,13 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Added
 
+- **`schema.FieldProperty(f)`** in `core/schema` returns the JSON Schema
+  property that `schema.JSONSchema` and `openapi.FieldToSchema` now both
+  build on. `JSONSchema` changes to match the OpenAPI output: a decimal
+  field no longer carries `minimum`/`maximum` (a string cannot be bounded
+  that way), and an `Enum` with no values has no `enum` key instead of an
+  empty or null one. See
+  [Core packages](framework/docs/content/core-packages.md#coreschema).
 - **`query.ProbePostgres(ctx, q)`** in `core/query` asks once for
   `SELECT version()` and reports whether the banner names PostgreSQL, or
   the query's error. `query.IsPostgres`, `migrate.DetectDialectStrictContext`
