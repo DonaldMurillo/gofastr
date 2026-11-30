@@ -2,6 +2,7 @@ package world
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 )
 
@@ -35,15 +36,25 @@ func TestValidateRouteActionLiteralResponseStatus(t *testing.T) {
 		{"above", map[string]any{"status": json.Number("1000")}, "1000"},
 		{"negative", map[string]any{"status": int64(-1)}, "-1"},
 		{"float", map[string]any{"status": float64(1000)}, "1000"},
-		{"fraction-below", map[string]any{"status": float64(199.5)}, "199.5"},
-		{"fraction-above", map[string]any{"status": json.Number("999.5")}, "999.5"},
-		{"overflow", map[string]any{"status": json.Number("100000000000000000000")}, "100000000000000000000"},
+		{"zero-int", map[string]any{"status": 0}, "0"},
+		{"zero-float", map[string]any{"status": float64(0)}, "0"},
+		{"zero-number", map[string]any{"status": json.Number("0")}, "0"},
+		{"negative-zero-number", map[string]any{"status": json.Number("-0")}, "0"},
+		{"fraction-below", map[string]any{"status": float64(199.5)}, "expected int, got float64"},
+		{"fraction-above", map[string]any{"status": json.Number("999.5")}, "expected int, got json.Number"},
+		{"fraction-in-range-float", map[string]any{"status": float64(200.5)}, "expected int, got float64"},
+		{"fraction-in-range-number", map[string]any{"status": json.Number("200.5")}, "expected int, got json.Number"},
+		{"overflow", map[string]any{"status": json.Number("100000000000000000000")}, "expected int, got json.Number"},
+		{"bool", map[string]any{"status": true}, "expected int, got bool"},
+		{"object", map[string]any{"status": map[string]any{}}, "expected int, got map[string]interface {}"},
 		{"ok", map[string]any{"status": json.Number("200")}, ""},
+		{"integral-float", map[string]any{"status": float64(200)}, ""},
 		{"exponent", map[string]any{"status": json.Number("2e2")}, ""},
+		{"decimal", map[string]any{"status": json.Number("200.0")}, ""},
 		{"upper-bound", map[string]any{"status": 999}, ""},
 		{"expression", map[string]any{"status": "len(ctx.path)"}, ""},
-		{"zero", map[string]any{"status": 0}, ""},
 		{"omitted", nil, ""},
+		{"null", map[string]any{"status": nil}, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			err := ValidateRouteAction(Action{Kind: ActionRespondJSON, Params: tc.params})
@@ -51,8 +62,14 @@ func TestValidateRouteActionLiteralResponseStatus(t *testing.T) {
 				if err != nil {
 					t.Fatalf("ValidateRouteAction: %v", err)
 				}
-			} else if err == nil || err.Error() != "respond_json status: "+tc.want+" out of range (200-999)" {
-				t.Fatalf("ValidateRouteAction = %v, want out-of-range error for %s", err, tc.want)
+				return
+			}
+			want := "respond_json status: " + tc.want
+			if !strings.HasPrefix(tc.want, "expected int") {
+				want += " out of range (200-999)"
+			}
+			if err == nil || err.Error() != want {
+				t.Fatalf("ValidateRouteAction = %v, want %q", err, want)
 			}
 		})
 	}

@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/DonaldMurillo/gofastr/kiln/effect"
 	"github.com/DonaldMurillo/gofastr/kiln/internal/kilntest"
 	"github.com/DonaldMurillo/gofastr/kiln/journal"
 	"github.com/DonaldMurillo/gofastr/kiln/protocol"
@@ -31,6 +32,45 @@ func TestAddRouteRejectsLiteralResponseStatus(t *testing.T) {
 	}
 	if got := tools.Live().Session().World.Routes; len(got) != 0 {
 		t.Fatalf("rejected routes reached world: %+v", got)
+	}
+}
+
+func TestAddRouteLiteralResponseStatusMatchesResolve(t *testing.T) {
+	tools := newTools(t)
+	for _, tc := range []struct {
+		name   string
+		status any
+		wantOK bool
+	}{
+		{"zero-int", 0, false},
+		{"zero-float", float64(0), false},
+		{"zero-number", json.Number("0"), false},
+		{"negative-zero-number", json.Number("-0"), false},
+		{"fraction-float", float64(200.5), false},
+		{"fraction-number", json.Number("200.5"), false},
+		{"bool", true, false},
+		{"object", map[string]any{}, false},
+		{"integral-float", float64(200), true},
+		{"exponent", json.Number("2e2"), true},
+		{"decimal", json.Number("200.0"), true},
+		{"null", nil, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			action := world.Action{Kind: world.ActionRespondJSON, Params: map[string]any{"status": tc.status}}
+			res := tools.AddRoute(t.Context(), protocol.AddRouteArgs{Route: &world.Route{
+				Method: "GET", Path: "/status-" + tc.name, Action: action,
+			}})
+			response, err := effect.Resolve(t.Context(), action, effect.Scope{})
+			if res.OK != tc.wantOK || (err == nil) != tc.wantOK {
+				t.Fatalf("AddRoute OK = %v (%s), Resolve error = %v, want both accept = %v", res.OK, res.Error, err, tc.wantOK)
+			}
+			if tc.wantOK && response.Status != 200 {
+				t.Fatalf("Resolve status = %d, want 200", response.Status)
+			}
+			if !tc.wantOK && res.Kind != "validation" {
+				t.Fatalf("AddRoute error kind = %q, want validation", res.Kind)
+			}
+		})
 	}
 }
 
