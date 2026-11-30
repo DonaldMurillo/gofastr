@@ -16,17 +16,30 @@ type bridgeOpts struct {
 	onPublishError func(eventType string, err error)
 	redact         func(eventType string, ev event.Event) event.Event
 	project        Projector
+	viewer         Viewer
 }
 
 // Projector returns an event as the caller in ctx may see it, false when
 // that caller may not see it. (*framework.App).ProjectEvent is one.
 type Projector func(ctx context.Context, ev event.Event) (event.Event, bool)
 
+// Viewer builds the context an owner or tenant subscriber reads an event
+// as: base carries the subscriber's tenant; the viewer adds the user and
+// roles the app gives that scope. The default leaves base as it is, an
+// anonymous reader.
+type Viewer func(base context.Context, s Scope) context.Context
+
 // WithBridgeProjector installs the projector owner and tenant subscribers'
-// payloads pass through, viewed as an anonymous caller in the event's
-// tenant, before the redactor. Without one they get no bridged event.
+// payloads pass through, read as the WithBridgeViewer context, before the
+// redactor. Without one they get no bridged event.
 func WithBridgeProjector(p Projector) BridgeOption {
 	return func(o *bridgeOpts) { o.project = p }
+}
+
+// WithBridgeViewer installs the context each owner or tenant subscriber
+// reads a projected event as, typically the subscriber's owner signed in.
+func WithBridgeViewer(v Viewer) BridgeOption {
+	return func(o *bridgeOpts) { o.viewer = v }
 }
 
 // WithBridgeRedactor installs a transform applied to each event before it is
@@ -48,7 +61,8 @@ func WithBridgePublishError(fn func(eventType string, err error)) BridgeOption {
 }
 
 // Bridge publishes every named bus event (default: the entity lifecycle
-// events) to the Manager and returns a cancel that detaches them all.
+// events) to the Manager and returns a cancel that detaches them all. Owner
+// and tenant subscribers get an event only through WithBridgeProjector.
 func Bridge(bus *event.EventBus, mgr *Manager, events ...string) (cancel func()) {
 	return BridgeWithOptions(bus, mgr, events)
 }
@@ -89,14 +103,7 @@ func BridgeWithOptions(bus *event.EventBus, mgr *Manager, events []string, opts 
 				}
 				return nil
 			}
-			scoped, err := cfg.scopedPayload(eventType, scope, raw)
-			if err != nil {
-				if cfg.onMarshalError != nil {
-					cfg.onMarshalError(eventType, err)
-				}
-				return nil
-			}
-			if _, err := mgr.PublishScopedViews(ctx, scope, eventType, payload, scoped); err != nil {
+			if _, err := mgr.PublishScopedFunc(ctx, scope, eventType, payload, cfg.scopedViews(eventType, raw)); err != nil {
 				if cfg.onPublishError != nil {
 					cfg.onPublishError(eventType, err)
 				}
@@ -112,21 +119,54 @@ func BridgeWithOptions(bus *event.EventBus, mgr *Manager, events []string, opts 
 	}
 }
 
-// scopedPayload is the payload owner and tenant subscribers get: the
-// projected, then redacted event, or nil when there is no projector, the
-// event is about no one, or the projector withholds it.
-func (o bridgeOpts) scopedPayload(eventType string, scope Scope, ev event.Event) ([]byte, error) {
-	if o.project == nil || scope.IsGlobal() {
-		return nil, nil
+// scopedViews answers each owner or tenant subscriber's payload: the event
+// projected for the subscriber's reader, then redacted. Each distinct
+// subscriber scope is projected once, and only when a subscriber needs it;
+// with no projector every scoped subscriber is skipped.
+func (o bridgeOpts) scopedViews(eventType string, ev event.Event) func(Subscriber) ([]byte, bool) {
+	if o.project == nil {
+		return nil
 	}
-	viewed, ok := o.project(tenant.SetTenantID(context.Background(), scope.Tenant), ev)
+	type view struct {
+		payload []byte
+		ok      bool
+	}
+	seen := map[Scope]view{}
+	return func(s Subscriber) ([]byte, bool) {
+		sc := s.Scope()
+		if v, done := seen[sc]; done {
+			return v.payload, v.ok
+		}
+		var v view
+		v.payload, v.ok = o.viewFor(eventType, sc, ev)
+		seen[sc] = v
+		return v.payload, v.ok
+	}
+}
+
+func (o bridgeOpts) viewFor(eventType string, sc Scope, ev event.Event) ([]byte, bool) {
+	ctx := context.Background()
+	if sc.Tenant != "" {
+		ctx = tenant.SetTenantID(ctx, sc.Tenant)
+	}
+	if o.viewer != nil {
+		ctx = o.viewer(ctx, sc)
+	}
+	viewed, ok := o.project(ctx, ev)
 	if !ok {
-		return nil, nil
+		return nil, false
 	}
 	if o.redact != nil {
 		viewed = o.redact(eventType, viewed)
 	}
-	return json.Marshal(viewed)
+	payload, err := json.Marshal(viewed)
+	if err != nil {
+		if o.onMarshalError != nil {
+			o.onMarshalError(eventType, err)
+		}
+		return nil, false
+	}
+	return payload, true
 }
 
 // eventScope reads the owner and tenant a CRUD event stamps; an event that

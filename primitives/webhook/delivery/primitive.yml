@@ -33,8 +33,9 @@ invariants:
       - test: battery/webhook.TestPublish_RejectsInvalidJSONPayload
       - test: battery/webhook.TestEraseRemovesOwnedDeliveries
   - id: every-client-is-ssrf-guarded
-    rule: Subscribe checks a subscriber URL with netguard.CheckOutboundURL, and without AllowPrivateNetworks every delivery client, a caller-supplied one included, goes through netguard.GuardRoundTripper.
+    rule: Subscribe checks a subscriber URL with netguard.CheckOutboundURL, and without AllowPrivateNetworks every delivery client, a caller-supplied one included, goes through netguard.GuardRoundTripper. An owner or tenant subscriber keeps the guard at Subscribe and at dial time even with AllowPrivateNetworks, which is for the app's own integrations.
     enforced_by:
+      - test: battery/webhook.TestScopedSubscribersKeepSSRFGuard
       - test: battery/webhook.TestSubscribe_RejectsSSRFURL
       - test: battery/webhook.TestSSRFRefusesInternalSuffixHosts
       - test: battery/webhook.TestSSRF_URLWithUserinfoRejected
@@ -129,9 +130,10 @@ invariants:
     enforced_by:
       - test: battery/webhook.TestWebhookMetrics_CountersAndCollector
   - id: scoped-subscribers-get-the-scoped-view
-    rule: PublishScopedViews queues the app payload for global subscribers and the scoped payload for owner and tenant subscribers, and queues nothing for a scoped subscriber when the scoped payload is nil.
+    rule: PublishScopedFunc queues the app payload for global subscribers and, for each owner or tenant subscriber, the payload its function answers, queueing nothing for one it refuses or when the function is nil.
     enforced_by:
       - test: battery/webhook.TestScopedBridgeWithoutProjectorSkipsScoped
+      - test: battery/webhook.TestPublishScopedFuncSkipsOnlyTheRefusedSubscriber
   - id: refusals-are-marked
     rule: Every error Subscribe returns for a subscriber it will not store matches ErrRefused through errors.Is and keeps its own message and cause; a store failure does not match.
     enforced_by:
@@ -143,14 +145,18 @@ invariants:
       - test: battery/webhook.TestRotationOverlapSignsWithBothSecrets
       - test: battery/webhook.TestRotationWithoutOverlapSwitchesAtOnce
   - id: rotation-is-checked
-    rule: RotateSecret refuses, as ErrRefused and with no write, an overlap below zero or above MaxRotationOverlap, an empty secret and one equal to the current secret, and RotateSecretIn answers another scope's subscriber as ErrNotFound.
+    rule: RotateSecret refuses, as ErrRefused and with no write, an overlap below zero or above MaxRotationOverlap, an empty secret and one equal to the current secret, and RotateSecretIn answers another scope's subscriber as ErrNotFound; Subscribe refuses a PreviousSecret that is not storable text or a PreviousSecretUntil past now plus MaxRotationOverlap. A rotation that loses to another write reads again and reapplies.
     enforced_by:
       - test: battery/webhook.TestRotationRefusals
       - test: battery/webhook.TestRotateSecretInRefusesOtherScopes
+      - test: battery/webhook.TestSubscribeRefusesBadRotationState
+      - test: battery/webhook.TestRotateSecretRetriesOnConflict
   - id: verify-accepts-the-next-header
-    rule: VerifyRequest, TimestampedVerifier and SignatureFormat.Verify accept a signature in Header or NextHeader, never one made with another secret, and Validate refuses a NextHeader that repeats another header.
+    rule: VerifyRequest, TimestampedVerifier and SignatureFormat.Verify accept a signature in Header or NextHeader, never one made with another secret, VerifyRequest leaves the caller's headers as they were, Validate refuses a NextHeader that repeats another header, and a credential header may not be the format's NextHeader, at Subscribe or at send.
     enforced_by:
       - test: battery/webhook.TestVerifiersAcceptTheNextHeader
+      - test: battery/webhook.TestVerifyRequestLeavesHeadersUnchanged
+      - test: battery/webhook.TestAuthOnNextHeaderIsRefused
   - id: auto-pause-after-a-dead-run
     rule: With AutoPauseAfter set, every dead-lettered attempt that reached the subscriber counts toward its run, a success zeroes it, the subscriber is paused once the run reaches AutoPauseAfter, OnAutoPause runs once for that pause, and a paused subscriber is sent nothing more; New panics without a FailureCounter store.
     enforced_by:

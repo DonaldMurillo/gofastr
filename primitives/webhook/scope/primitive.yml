@@ -17,18 +17,30 @@ twins:
         note: SQLStore.SubscribersAdmitting.
 invariants:
   - id: admits-fails-closed
-    rule: A global subscriber admits every event, a tenant subscriber only events of its tenant, an owner subscriber only events about its owner and, when it has a tenant, only in that tenant; an event about no one reaches only global subscribers.
+    rule: A global subscriber admits every event, a tenant subscriber only events of its tenant, an owner subscriber only events about its owner in exactly its own tenant (an owner subscriber with no tenant only events with no tenant); an event about no one reaches only global subscribers.
     enforced_by:
       - test: battery/webhook.TestScopeAdmits
+      - test: battery/webhook.TestScopedQueriesMatchAdmitsOnEveryStore
       - test: battery/webhook.TestPublishScopedReachesOnlyAdmittedSubscribers
+  - id: scoped-methods-need-a-scope
+    rule: Every scoped Manager method refuses the global scope with ErrGlobalScope and changes nothing, OwnerScope and TenantScope refuse an empty owner or tenant, and every scope refuses an owner or tenant that is not storable text.
+    enforced_by:
+      - test: battery/webhook.TestScopedMethodsRefuseOtherScopes
+      - test: battery/webhook.TestScopeConstructorsAndValidation
+  - id: scoped-payload-failure-skips-one-subscriber
+    rule: PublishScopedFunc delivers to global subscribers whatever its scoped function answers, and skips only the owner or tenant subscriber it refuses or answers with a payload that is not JSON or too large; it asks for every scoped payload before it queues the first delivery; PublishScoped gives scoped subscribers the same payload, nil included.
+    enforced_by:
+      - test: battery/webhook.TestPublishScopedFuncSkipsOnlyTheRefusedSubscriber
   - id: scoping-is-opt-in
-    rule: Without Options.Scoped, Subscribe and SubscribeIn refuse an owner or tenant and the scoped methods error; without WithSQLScoping a new SQLStore adds no scope columns; New panics on Scoped over a store that does not keep the scope.
+    rule: Without Options.Scoped, Subscribe and SubscribeIn refuse an owner or tenant and the scoped methods error; without WithSQLScoping a new SQLStore adds no scope columns and its AddSubscriber refuses an owner or tenant without writing; New panics on Scoped over a store that does not keep the scope.
     enforced_by:
       - test: battery/webhook.TestScopingIsOffByDefault
+      - test: battery/webhook.TestUnscopedSQLStoreRefusesScopedSubscriber
   - id: scoped-table-stays-scoped
-    rule: A SQLStore reads owner and tenant whenever its subscriber table has the columns, so reopening without WithSQLScoping never turns a scoped subscriber global.
+    rule: A SQLStore reads owner and tenant whenever its subscriber table has the columns, so reopening without WithSQLScoping never turns a scoped subscriber global; only an undefined-column answer to the probe reads a table as unscoped, and any other probe error fails NewSQLStore.
     enforced_by:
       - test: battery/webhook.TestScopedTableStaysScopedWithoutTheOption
+      - test: battery/webhook.TestScopeColumnProbeFailsClosed
   - id: subscriber-never-changes-scope
     rule: Every store refuses, with ErrScopeChange and no write, to store a subscriber under an id another scope holds, and SubscribeIn answers that as ErrNotFound.
     enforced_by:
@@ -39,14 +51,39 @@ invariants:
     enforced_by:
       - test: battery/webhook.TestScopedMethodsRefuseOtherScopes
   - id: erasure-takes-owned-subscribers
-    rule: On a scoped SQLStore, erasing a user deletes the subscribers they own, and the data export of the subscriber table carries neither the secret nor the credential.
+    rule: On a scoped SQLStore, erasing a user deletes the subscribers they own, and the data export of the subscriber table carries every column, the secret and the credential only as the codec sealed them, so ImportData restores a working subscriber.
     enforced_by:
       - test: battery/webhook.TestEraseRemovesOwnedSubscribers
+      - test: battery/webhook.TestScopedSubscriberExportImportRoundTrip
   - id: test-send-is-bounded
     rule: TestIn queues one webhook.test delivery for a subscriber in the caller's scope whatever its patterns, and refuses a paused subscriber with ErrPaused and a second test inside TestCooldown with ErrTooSoon.
     enforced_by:
       - test: battery/webhook/webhookapi.TestSelfServiceLifecycle
 decisions:
+  - id: owner-subscriber-matches-tenant-exactly
+    date: 2026-11-30
+    status: accepted
+    decision: An owner subscriber admits an event only when both the owner and the tenant match exactly; one made with no tenant hears only events with no tenant.
+    rejected:
+      - option: Let an owner subscriber with no tenant admit the owner's events in every tenant.
+        why: In an app whose user ids are unique only per tenant, a webhook made without a tenant received another tenant's user's records.
+    upholds: [admits-fails-closed]
+  - id: user-subscribers-keep-the-ssrf-guard
+    date: 2026-11-30
+    status: accepted
+    decision: Owner and tenant subscribers are always SSRF-guarded, at Subscribe and at dial time, whatever Options.AllowPrivateNetworks says; the Manager keeps a second, guarded client for them.
+    rejected:
+      - option: Panic in New on Scoped together with AllowPrivateNetworks.
+        why: An app that delivers to its own private integrations would have to run two Managers to also offer user webhooks.
+    upholds: [webhook.delivery/every-client-is-ssrf-guarded]
+  - id: bridge-withholds-scoped-subscribers-without-a-view
+    date: 2026-11-30
+    status: accepted
+    decision: The bridge publishes to global subscribers only until a reader's view of the record exists; owner and tenant subscribers get no bridged event.
+    rejected:
+      - option: Send owner and tenant subscribers the stored record the bus carries.
+        why: The stored record holds Mask fields and fields the record's reader may not see.
+    upholds: [admits-fails-closed]
   - id: scoping-is-an-addon
     date: 2026-11-30
     status: accepted

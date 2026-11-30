@@ -72,11 +72,15 @@ func (m *MemoryStore) RecordOutcome(_ context.Context, id string, dead bool, pau
 		return false, nil
 	}
 	if !dead {
-		s.ConsecutiveFailures = 0
-		m.subscribers[id] = s
+		if s.ConsecutiveFailures != 0 {
+			s.ConsecutiveFailures = 0
+			s.Revision++
+			m.subscribers[id] = s
+		}
 		return false, nil
 	}
 	s.ConsecutiveFailures++
+	s.Revision++
 	paused := pauseAt > 0 && s.Active && s.ConsecutiveFailures >= pauseAt
 	if paused {
 		s.Active, s.Paused = false, true
