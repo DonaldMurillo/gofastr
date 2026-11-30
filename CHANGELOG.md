@@ -194,6 +194,10 @@ few lines, and link the PR or the docs page for the rest.
   Move the file or change the redirect source
   ([#970](https://github.com/DonaldMurillo/gofastr/pull/970)).
 
+- **`gofastr migrate` and `Migrator.RegisterFromReader` accept SQL lines
+  longer than 64 KiB.** Long statements no longer fail with
+  `bufio.Scanner: token too long`
+  ([#968](https://github.com/DonaldMurillo/gofastr/pull/968)).
 - **Kiln `render.Apply` route handlers log `effect.Response.WriteTo` errors
   and answer `500` when the failure happens before response headers are
   written**, instead of silently returning and letting `net/http` emit an
