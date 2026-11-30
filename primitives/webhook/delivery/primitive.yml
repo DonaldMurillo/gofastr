@@ -90,10 +90,12 @@ invariants:
       - test: battery/webhook.TestTickReleasesClaimsItCannotRun
       - test: battery/webhook.TestUnknownLeaseIsNotTooShort
   - id: lease-outlives-the-client-timeout
-    rule: New raises a LeasePeriod no longer than the client timeout to twice that timeout, only for a LeasedStore, and logs it.
+    rule: New raises a LeasePeriod no longer than the client timeout to twice that timeout and then, with AuthorizeScoped set, a LeasePeriod that would leave the hook less than its 5s deadline after the send budget to the deadline plus the client timeout (twice the deadline with no timeout), only for a LeasedStore, and logs each raise.
     enforced_by:
       - test: battery/webhook.TestNewRaisesShortLeaseOnlyForLeasedStore
       - test: battery/webhook.TestLeaseOutlivesClientTimeout
+      - test: battery/webhook.TestNewSizesTheLeaseForAuthorize
+      - test: battery/webhook.TestSlowAuthorizeOnAShortLeaseStillSends
   - id: worker-survives-store-panics
     rule: A panic in store code on the worker loop is logged scrubbed and never kills the worker.
     enforced_by:
@@ -175,11 +177,12 @@ invariants:
       - test: battery/webhook.TestBudgetExhaustedDeliveryCountsTowardTheRun
       - test: battery/webhook.TestSubscribeRefusesBadPauseState
   - id: authorize-scoped-fails-closed
-    rule: AuthorizeScoped is asked about every owner or tenant subscriber, with its CreatedBy, never a global one, at publish (false queues nothing) and before each send (false dead-letters the delivery unsent with lastError "subscriber no longer authorized"), and a panic in it or no answer within its deadline counts as false. Before a send the deadline is 5s cut to what the claim can spare after the send's budget; a Stop during the hook, or a hook that leaves the claim too little time, hands the claim back unsent with its attempt refunded instead.
+    rule: AuthorizeScoped is asked about every owner or tenant subscriber, with its CreatedBy, never a global one, at publish (false queues nothing) and before each send (false dead-letters the delivery unsent with lastError "subscriber no longer authorized"), and a panic in it or no answer within its deadline counts as false. Before a send the deadline is 5s cut to what the claim can spare after the send's budget, which New sizes the lease to cover in full for a fresh claim, so a hook inside 5s is waited for and the delivery sent; a Stop during the hook, or a hook that leaves the claim too little time, hands the claim back unsent with its attempt refunded instead.
     enforced_by:
       - test: battery/webhook.TestStopDuringAuthorizeRefundsTheDelivery
       - test: battery/webhook.TestAuthorizeThatOutlivesTheLeaseReleasesTheClaim
       - test: battery/webhook.TestAuthorizeDeadlineFitsTheLease
+      - test: battery/webhook.TestSlowAuthorizeOnAShortLeaseStillSends
       - test: battery/webhook.TestAuthorizeScoped
       - test: battery/webhook.TestAuthorizeScopedRechecksATenantSubscriber
       - test: battery/webhook.TestAuthorizeScopedTimeoutRefuses

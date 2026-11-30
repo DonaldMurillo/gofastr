@@ -82,8 +82,9 @@ few lines, and link the PR or the docs page for the rest.
   `Options.OnAutoPause` once; `Subscriber.ConsecutiveFailures` and the
   `FailureCounter` store interface back it (SQL tables gain
   `consecutive_failures`). `Options.AuthorizeScoped` re-checks owner and
-  tenant subscribers at publish and before each send, under a 5s deadline;
-  `Subscriber.CreatedBy` (SQL column `created_by`) names who made one, and
+  tenant subscribers at publish and before each send, under a 5s deadline,
+  and with it set `New` raises a `LeasedStore`'s `LeasePeriod` to hold
+  that deadline plus the client timeout; `Subscriber.CreatedBy` (SQL column `created_by`) names who made one, and
   `webhookapi.New` refuses a Manager without the hook unless
   `Config.SkipReauthorization`. Test sends neither count toward nor reset
   the run, and an auto-pause bumps the revision, so a stale write cannot
