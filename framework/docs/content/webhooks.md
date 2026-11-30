@@ -102,7 +102,8 @@ cancel := webhook.BridgeWithOptions(app.Events(), mgr, nil,
 ```
 
 `App.ProjectEvent` applies the read gates a GET of the record applies:
-the entity must have a read route (`Exposure.CRUD` not off), an entity
+the entity must have mounted CRUD routes (not `Exposure.CRUD` off, not
+an app with no database), an entity
 that is not `Public` needs a signed-in reader, the reader needs the
 `Access.Read` permission on that record (a Decider is asked about it),
 an `OwnerField` entity shows only the reader's own records unless the
