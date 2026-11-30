@@ -1,6 +1,10 @@
 package appgen
 
 import (
+	"go/ast"
+	"go/parser"
+	"go/printer"
+	"go/token"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -200,12 +204,34 @@ func TestSelfReferencingSecretIsAPlaceholder(t *testing.T) {
 
 func TestOwnerScopedSeedRunsAsTheAdmin(t *testing.T) {
 	main := fileContent(renderSpecYAML(t, wiringSpec), "main.go")
-	for _, want := range []string{
-		`auth.NewEntityUserStore(db, "auth_users").FindByEmail(ctx, "admin@example.com")`,
-		"ctx = handler.SetUser(ctx, u)",
-	} {
-		if !strings.Contains(main, want) {
-			t.Errorf("the owner-scoped seed does not run as the admin: main.go lacks %q", want)
+	fset := token.NewFileSet()
+	f, err := parser.ParseFile(fset, "main.go", main, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := func(n ast.Node) string {
+		var b strings.Builder
+		if err := printer.Fprint(&b, fset, n); err != nil {
+			t.Fatal(err)
 		}
+		return b.String()
+	}
+	var found bool
+	ast.Inspect(f, func(n ast.Node) bool {
+		ifs, ok := n.(*ast.IfStmt)
+		if !ok || ifs.Init == nil || src(ifs.Init) != `u, _, err := auth.NewEntityUserStore(db, "auth_users").FindByEmail(ctx, "admin@example.com")` {
+			return true
+		}
+		found = true
+		if got := src(ifs.Cond); got != "err == nil && u != nil" {
+			t.Errorf("the admin lookup is guarded by %q, want err == nil && u != nil", got)
+		}
+		if len(ifs.Body.List) != 1 || src(ifs.Body.List[0]) != "ctx = handler.SetUser(ctx, u)" || ifs.Else != nil {
+			t.Errorf("the guarded admin lookup does not only set the seed's user:\n%s", src(ifs))
+		}
+		return false
+	})
+	if !found {
+		t.Errorf("the owner-scoped seed does not look the admin up by its seed email:\n%s", main)
 	}
 }
