@@ -58,3 +58,11 @@ func nonHTTPClosure(assets fs.FS) func(string) error {
 		return f.Close()
 	}
 }
+
+// readAfterVisit reads a name a sibling closure's parameter set: every
+// literal's parameters are caller data, as in rootwrite.
+func readAfterVisit(baseDir string, visit func(func(string))) ([]byte, error) {
+	var picked string
+	visit(func(name string) { picked = name })
+	return os.ReadFile(filepath.Join(baseDir, picked)) // want `read under a root with lexical containment only`
+}

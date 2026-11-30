@@ -670,6 +670,28 @@ func ParamObjects(pass *analysis.Pass, fn *ast.FuncDecl) map[types.Object]bool {
 	return params
 }
 
+// CallerParams collects the caller data a sink in fn can name: fn's
+// parameters, every function literal's parameters, and ranges over them.
+func CallerParams(pass *analysis.Pass, fn *ast.FuncDecl, bound map[types.Object]ast.Expr) map[types.Object]bool {
+	params := ParamObjects(pass, fn)
+	ast.Inspect(fn.Body, func(n ast.Node) bool {
+		lit, ok := n.(*ast.FuncLit)
+		if !ok || lit.Type.Params == nil {
+			return true
+		}
+		for _, f := range lit.Type.Params.List {
+			for _, name := range f.Names {
+				if obj := pass.TypesInfo.ObjectOf(name); obj != nil {
+					params[obj] = true
+				}
+			}
+		}
+		return true
+	})
+	AddRangeVars(pass, fn.Body, bound, params)
+	return params
+}
+
 // SinkParam reports which of decl's parameters a helper's sink path is:
 // the bare parameter, through locals, or its filepath.Dir.
 func SinkParam(pass *analysis.Pass, p ast.Expr, bound map[types.Object]ast.Expr, idx map[types.Object]int) (int, bool) {
