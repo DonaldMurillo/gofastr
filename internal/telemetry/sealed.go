@@ -566,19 +566,20 @@ func RepairDay(dir, kind string, day time.Time) error {
 		return err
 	}
 	defer root.Close()
-	return repairDay(root, kind, day)
+	_, err = repairDay(root, kind, day)
+	return err
 }
 
-func repairDay(root *os.Root, kind string, day time.Time) error {
+func repairDay(root *os.Root, kind string, day time.Time) (rebuilt bool, err error) {
 	base := dayBase(kind, day)
 	if _, err := root.Stat(base + extPlain); err == nil {
-		return nil
+		return false, nil
 	}
 	if _, err := root.Stat(base + extData); err != nil {
-		return nil
+		return false, nil
 	}
 	if checkIndex(root, base+extIndex) {
-		return nil
+		return false, nil
 	}
-	return rebuildIndex(root, kind, day)
+	return true, rebuildIndex(root, kind, day)
 }

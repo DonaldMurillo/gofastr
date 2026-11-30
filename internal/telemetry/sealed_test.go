@@ -300,6 +300,115 @@ func TestSealedTraceLookup(t *testing.T) {
 // A damaged index is an error a query returns, never a panic or a
 // wrong answer, and repair rebuilds it from the blocks: the day reads
 // as it did before.
+// A rebuilt index is the sealed one byte for byte, its times included,
+// so a windowed query reads the same blocks after a repair.
+func TestRebuiltIndexMatchesTheSealedOne(t *testing.T) {
+	dir := t.TempDir()
+	dayOfLines(t, dir, day0, 12000)
+	s := statsStore(t, dir)
+	from, to := day0.Add(time.Hour), day0.Add(2*time.Hour)
+	windowed := func() (int, int) {
+		logs, err1 := s.Logs(LogQuery{From: from, To: to, MinLevel: slog.LevelDebug}, 1<<20)
+		traces, err2 := s.Traces(TraceQuery{From: from, To: to}, 1<<20)
+		if err := errors.Join(err1, err2); err != nil {
+			t.Fatal(err)
+		}
+		return len(logs), len(traces)
+	}
+	for _, kind := range []string{KindLogs, KindTraces} {
+		if err := SealDay(dir, kind, day0); err != nil {
+			t.Fatal(err)
+		}
+	}
+	wantLogs, wantTraces := windowed()
+	if wantLogs < 3600 || wantTraces < 3600 {
+		t.Fatalf("the sealed day holds %d logs and %d traces in its second hour, want 3600 or more of each", wantLogs, wantTraces)
+	}
+	for _, kind := range []string{KindLogs, KindTraces} {
+		base := filepath.Join(dir, dayBase(kind, day0))
+		sealed := map[string][]byte{}
+		for _, ext := range []string{extIndex, extHeads} {
+			sealed[ext], _ = os.ReadFile(base + ext)
+		}
+		if err := os.Remove(base + extIndex); err != nil {
+			t.Fatal(err)
+		}
+		if err := RepairDay(dir, kind, day0); err != nil {
+			t.Fatal(err)
+		}
+		for ext, want := range sealed {
+			if got, _ := os.ReadFile(base + ext); !bytes.Equal(got, want) {
+				t.Errorf("%s: the rebuilt %s differs from the sealed one", kind, ext)
+			}
+		}
+	}
+	if l, tr := windowed(); l != wantLogs || tr != wantTraces {
+		t.Errorf("after repair the second hour holds %d logs and %d traces, want %d and %d", l, tr, wantLogs, wantTraces)
+	}
+}
+
+// A block with no timed line covers no time: sealing and repair both
+// index it as 0 to 0, a read with no window reads it, a windowed one
+// passes over it.
+func TestABlockWithNoTimedLineCoversNoTime(t *testing.T) {
+	dir := t.TempDir()
+	pad := strings.Repeat("x", 180)
+	var b []byte
+	timed := 0
+	for i := range 6000 + 12000 + 100 {
+		if i < 6000 || i >= 18000 {
+			b = fmt.Appendf(b, `{"time":%q,"level":"INFO","msg":"line","pad":%q}`+"\n", day0.Add(time.Duration(i)*time.Second).Format(time.RFC3339Nano), pad)
+			timed++
+		} else {
+			b = fmt.Appendf(b, `{"level":"INFO","msg":"no time","pad":%q}`+"\n", pad)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(dir, FileName(KindLogs, day0)), b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := SealDay(dir, KindLogs, day0); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, dayBase(KindLogs, day0)+extIndex)
+	sealed, _ := os.ReadFile(path)
+	idx, err := readIndexBytes(t, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	untimed := 0
+	for _, r := range idx.data {
+		if r.first == 0 && r.last == 0 {
+			untimed++
+		} else if r.first == 0 || r.last == 0 {
+			t.Errorf("block %+v covers half a range", r)
+		}
+	}
+	if untimed == 0 || untimed == len(idx.data) {
+		t.Fatalf("%d of %d blocks cover no time, want some and not all", untimed, len(idx.data))
+	}
+	os.Remove(path)
+	if err := RepairDay(dir, KindLogs, day0); err != nil {
+		t.Fatal(err)
+	}
+	if rebuilt, _ := os.ReadFile(path); !bytes.Equal(rebuilt, sealed) {
+		t.Error("the rebuilt index differs from the sealed one")
+	}
+	s := statsStore(t, dir)
+	count := func(from, to time.Time) int {
+		n := 0
+		if err := s.scan(KindLogs, from, to, false, false, func([]byte) bool { n++; return true }); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	if n := count(time.Time{}, time.Time{}); n != 18100 {
+		t.Errorf("a read with no window gives %d lines, want all 18100", n)
+	}
+	if n := count(day0, day0.Add(24*time.Hour)); n < timed || n >= 18000 {
+		t.Errorf("a windowed read gives %d lines, want the %d timed ones and not the blocks that cover no time", n, timed)
+	}
+}
+
 func TestDamagedIndexIsRefusedAndRebuilt(t *testing.T) {
 	dir := t.TempDir()
 	dayOfLines(t, dir, day0, 6000)
@@ -565,5 +674,50 @@ func TestWriterRebuildsALostIndexWhenItOpens(t *testing.T) {
 	defer root.Close()
 	if !checkIndex(root, filepath.Base(idx)) {
 		t.Fatal("the writer's pass left the day without a whole index")
+	}
+}
+
+// A pass that rebuilds an index has grown the directory, so it prunes
+// before it ends: the index that takes it over the cap costs the oldest day.
+func TestAPassThatRepairsPrunes(t *testing.T) {
+	dir := t.TempDir()
+	day1 := day0.Add(24 * time.Hour)
+	for _, day := range []time.Time{day0, day1} {
+		writeLogDay(t, dir, day, 500)
+		if err := SealDay(dir, KindLogs, day); err != nil {
+			t.Fatal(err)
+		}
+	}
+	idx := filepath.Join(dir, dayBase(KindLogs, day1)+extIndex)
+	info, err := os.Stat(idx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(idx); err != nil {
+		t.Fatal(err)
+	}
+	var total int64
+	for _, name := range names(t, dir) {
+		fi, err := os.Stat(filepath.Join(dir, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		total += fi.Size()
+	}
+	cfg := Config{Dir: dir, MaxDiskBytes: total + info.Size()/2}
+	w, err := newWriter(cfg, func() time.Time { return day1.Add(30 * time.Hour) }, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.bg.Wait()
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	got := names(t, dir)
+	want := []string{dayBase(KindLogs, day1) + extIndex, dayBase(KindLogs, day1) + extData}
+	slices.Sort(got)
+	slices.Sort(want)
+	if !slices.Equal(got, want) {
+		t.Fatalf("after a pass that rebuilt an index over the cap the directory holds %q, want %q", got, want)
 	}
 }

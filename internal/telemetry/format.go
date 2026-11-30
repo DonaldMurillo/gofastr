@@ -2,6 +2,7 @@ package telemetry
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"slices"
 	"strconv"
@@ -83,7 +84,8 @@ type Step struct {
 }
 
 // Steps orders a trace's spans as a tree, each under its parent and
-// siblings by start.
+// siblings by start, then any spans whose parents loop, each loop from
+// its earliest span.
 func Steps(tr Trace) []Step {
 	known := map[string]bool{}
 	for _, sp := range tr.Spans {
@@ -100,9 +102,12 @@ func Steps(tr Trace) []Step {
 	}
 	out := make([]Step, 0, len(tr.Spans))
 	seen := make([]bool, len(tr.Spans))
+	byStart := func(idx []int) {
+		slices.SortStableFunc(idx, func(a, b int) int { return cmp.Compare(tr.Spans[a].Offset, tr.Spans[b].Offset) })
+	}
 	var walk func(idx []int, depth int)
 	walk = func(idx []int, depth int) {
-		slices.SortStableFunc(idx, func(a, b int) int { return int(tr.Spans[a].Offset - tr.Spans[b].Offset) })
+		byStart(idx)
 		for _, i := range idx {
 			if seen[i] {
 				continue
@@ -122,7 +127,14 @@ func Steps(tr Trace) []Step {
 		}
 	}
 	walk(roots, 0)
-	for i := range tr.Spans {
+	var looped []int
+	for i, done := range seen {
+		if !done {
+			looped = append(looped, i)
+		}
+	}
+	byStart(looped)
+	for _, i := range looped {
 		walk([]int{i}, 0)
 	}
 	return out

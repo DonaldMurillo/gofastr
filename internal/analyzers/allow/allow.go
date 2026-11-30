@@ -65,13 +65,18 @@ func collect(pass *analysis.Pass, name string) map[lineKey]bool {
 					continue
 				}
 				pos := pass.Fset.Position(c.Pos())
-				end := pass.Fset.Position(c.End())
 				out[lineKey{pos.Filename, pos.Line}] = true
+				tf := pass.Fset.File(c.Pos())
 				if src == nil {
-					src = readFile(pass, pos.Filename)
+					src = readFile(pass, tf.Name())
 				}
-				if standsAlone(src, pos, end) {
-					out[lineKey{end.Filename, nextCodeLine(src, end)}] = true
+				start, end := tf.Offset(c.Pos()), tf.Offset(c.End())
+				if !standsAlone(src, start, end) {
+					continue
+				}
+				if off, ok := nextCodeOffset(src, end); ok && off <= tf.Size() {
+					next := pass.Fset.Position(tf.Pos(off))
+					out[lineKey{next.Filename, next.Line}] = true
 				}
 			}
 		}
@@ -79,23 +84,23 @@ func collect(pass *analysis.Pass, name string) map[lineKey]bool {
 	return out
 }
 
-func nextCodeLine(src []byte, end token.Position) int {
-	line := end.Line
-	rest := src[min(end.Offset, len(src)):]
-	if i := bytes.IndexByte(rest, '\n'); i >= 0 {
-		rest = rest[i+1:]
-	} else {
-		return line + 1
+func nextCodeOffset(src []byte, end int) (int, bool) {
+	if end > len(src) {
+		return 0, false
 	}
-	for len(rest) > 0 {
-		line++
-		next, after, _ := bytes.Cut(rest, []byte("\n"))
-		if len(bytes.TrimSpace(next)) > 0 {
-			return line
+	i := bytes.IndexByte(src[end:], '\n')
+	if i < 0 {
+		return 0, false
+	}
+	off := end + i + 1
+	for off < len(src) {
+		line, _, _ := bytes.Cut(src[off:], []byte("\n"))
+		if len(bytes.TrimSpace(line)) > 0 {
+			return off, true
 		}
-		rest = after
+		off += len(line) + 1
 	}
-	return end.Line + 1
+	return 0, false
 }
 
 func readFile(pass *analysis.Pass, name string) []byte {
@@ -108,22 +113,22 @@ func readFile(pass *analysis.Pass, name string) []byte {
 	return b
 }
 
-func standsAlone(src []byte, pos, end token.Position) bool {
-	if pos.Offset > len(src) || end.Offset > len(src) {
+func standsAlone(src []byte, pos, end int) bool {
+	if pos > len(src) || end > len(src) {
 		return false
 	}
-	start := pos.Offset
+	start := pos
 	for start > 0 && src[start-1] != '\n' {
 		start--
 	}
-	if strings.TrimSpace(string(src[start:pos.Offset])) != "" {
+	if strings.TrimSpace(string(src[start:pos])) != "" {
 		return false
 	}
-	stop := end.Offset
+	stop := end
 	for stop < len(src) && src[stop] != '\n' {
 		stop++
 	}
-	return strings.TrimSpace(string(src[end.Offset:stop])) == ""
+	return strings.TrimSpace(string(src[end:stop])) == ""
 }
 
 // Names lists the registered repo analyzers, from internal/analyzers/names.

@@ -153,7 +153,7 @@ func decodeAppSpecApp(node *coreyaml.Node) (AppSpecApp, error) {
 		APIPrefix:   "api",
 	}
 	if v, ok := m["api_prefix"]; ok {
-		app.APIPrefix = strings.Trim(stringValue(v), "/")
+		app.APIPrefix = CleanAPIPrefix(stringValue(v))
 	}
 	if v, ok := m["public_openapi"]; ok {
 		app.PublicOpenAPI = boolValue(v)

@@ -21,6 +21,7 @@ invariants:
     enforced_by:
       - test: internal/telemetry.TestScanPassesOverWhatItsListingLost
       - test: internal/telemetry.TestQuerySurvivesADayPackedOrRemovedUnderIt
+      - test: internal/telemetry.TestTraceByIDPassesOverWhatItsListingLost
   - id: window-edges-kept
     rule: A windowed read returns every line of its window, its end found by reading on from the seek to the first line past To plus timeSlop, and a newest-first read stopping only at a line timeSlop older than From.
     enforced_by:
@@ -74,10 +75,11 @@ invariants:
     enforced_by:
       - test: internal/telemetry.TestParseTraceSortsAttributesByKey
   - id: steps-draw-every-span-once
-    rule: Steps draws each span once, under its parent and among its siblings by start, a span whose parent is not in the trace or whose parent chain loops from the top, with the first StepAttrs attribute as its detail.
+    rule: Steps draws each span once, under its parent and among its siblings by start, with the first StepAttrs attribute as its detail; at the top come the spans whose parent is not in the trace, by start, then each parent loop from its earliest span, the loops by start.
     enforced_by:
       - test: internal/telemetry.TestStepsOrdersTheTreeAndPicksTheDetail
       - test: internal/telemetry.TestStepsDrawsEverySpanOnce
+      - test: internal/telemetry.TestStepsDrawsEachLoopFromItsEarliestSpan
   - id: issues-group-by-stable-error
     rule: Issues groups failures by route, status and stableErr (a run of decimal digits to N, a run of eight or more hex digits and dashes holding a digit to ID), its ID hashing the three apart.
     enforced_by:

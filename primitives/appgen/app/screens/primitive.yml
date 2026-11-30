@@ -41,10 +41,6 @@ invariants:
     rule: A generated screen reaches an entity's API at the table entity.Define names, so a camel-case entity routes on its snake-case table like the server does.
     enforced_by:
       - test: cmd/gofastr/internal/appgen.TestCamelEntityUsesSnakeRoute
-  - id: api-base-is-the-framework-mount
-    rule: The API base a screen posts to is mountpath.NormalizePrefix of api_prefix, the path framework.App mounts the entities at.
-    enforced_by:
-      - test: cmd/gofastr/internal/appgen.TestScreenAPIBaseMatchesTheFrameworkMount
   - id: node-trees-render-through-core-ui
     rule: A node block renders through core-ui/noderender, never the kiln namespace, with the nodeComponent adapter emitted once in screen_shared.go.
     enforced_by:
