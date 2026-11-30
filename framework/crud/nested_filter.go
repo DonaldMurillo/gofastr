@@ -76,102 +76,121 @@ func parseNestedFiltersValues(q url.Values, ent *entity.Entity, registry entity.
 			continue
 		}
 		parts := strings.Split(key, ".")
-		if len(parts) < 2 {
-			continue
+		hops, target, err := nestedPath(ent, registry, key, parts[:len(parts)-1])
+		if err != nil {
+			return nil, err
 		}
-		if len(parts) > maxIncludeDepth+1 {
-			return nil, i18n.NewError(reasonNestedTooManyHops, map[string]any{"key": strconv.Quote(key), "max": maxIncludeDepth})
-		}
-
-		currentEntity := ent
-		var hops []relationHop
-		for i := 0; i < len(parts)-1; i++ {
-			relName := parts[i]
-			rel, ok := relationByName(currentEntity, relName)
-			if !ok {
-				rel, ok = relationByName(currentEntity, casing.ToSnake(relName))
-			}
-			if !ok {
-				return nil, i18n.NewError(reasonNestedUnknownRel, map[string]any{"key": strconv.Quote(key), "relation": strconv.Quote(relName)})
-			}
-			target, err := entity.ResolveTarget(registry, currentEntity, rel.Entity)
-			if err != nil {
-				return nil, i18n.Wrap(reasonNestedTargetFailed, err, map[string]any{"key": strconv.Quote(key), "target": strconv.Quote(rel.Entity)})
-			}
-			if target == nil {
-				return nil, i18n.NewError(reasonNestedTargetMissing, map[string]any{"key": strconv.Quote(key), "target": strconv.Quote(rel.Entity)})
-			}
-			if err := entity.CheckRelationKeys(currentEntity, rel, target); err != nil {
-				return nil, i18n.Wrap(reasonNestedCompositeKey, err, map[string]any{"key": strconv.Quote(key)})
-			}
-			hop, err := newRelationHop(registry, currentEntity, rel, target)
-			if err != nil {
-				return nil, i18n.Wrap(reasonNestedTargetFailed, err, map[string]any{"key": strconv.Quote(key), "target": strconv.Quote(rel.Entity)})
-			}
-			hops = append(hops, hop)
-			currentEntity = target
-		}
-
-		fieldName, op, err := splitFieldOp(currentEntity, parts[len(parts)-1])
+		fieldName, op, err := splitFieldOp(target, parts[len(parts)-1])
 		if err != nil {
 			return nil, i18n.Wrap(reasonNestedFilter, err, map[string]any{"key": strconv.Quote(key)})
 		}
-
-		if !isSafeIdentifier(fieldName) {
-			return nil, i18n.NewError(reasonNestedUnsafeField, map[string]any{"key": strconv.Quote(key)})
+		nf, err := nestedTarget(registry, target, hops, key, fieldName, op)
+		if err != nil {
+			return nil, err
 		}
-
-		target := currentEntity
-		sent := fieldName
-		known, blocked := false, false
-		var colType schema.FieldType
-		if f, ok := nestedField(registry, target, fieldName); ok {
-			known = !f.Hidden
-			blocked = known && f.NoQuery
-			if known {
-				fieldName = f.Name
-				colType = f.Type
-			}
-		}
-		if blocked {
-			return nil, i18n.NewError(reasonNestedNotFilterable, map[string]any{"key": strconv.Quote(key), "field": strconv.Quote(fieldName)})
-		}
-		if !known {
-			return nil, i18n.NewError(reasonNestedUnknownField, map[string]any{"key": strconv.Quote(key), "field": strconv.Quote(fieldName), "entity": strconv.Quote(target.GetName())})
-		}
-		if err := filter.CheckOpType(fieldName, op, colType); err != nil {
-			return nil, i18n.Wrap(reasonNestedFilter, err, map[string]any{"key": strconv.Quote(key)})
-		}
-
-		nf := nestedFilter{
-			Hops:       hops,
-			Relation:   hops[0].Relation,
-			Field:      fieldName,
-			Op:         op,
-			colType:    colType,
-			softDelete: hops[0].SoftDelete,
-			table:      hops[0].Table,
-		}
+		total := len(values)
 		if op == filter.OpIn {
-			vals, total := filter.SplitINValuesBounded(values, filter.MaxINListEntries)
-			if total > filter.MaxINListEntries {
-				return nil, i18n.NewError(reasonNestedInListOverCap, map[string]any{
-					"key": strconv.Quote(key), "field": strconv.Quote(fieldName), "count": total, "max": filter.MaxINListEntries,
-				})
-			}
-			nf.Values = vals
-		} else {
-			if len(values) > 1 {
-				return nil, filter.RepeatedFilterError(key, len(values))
-			}
-			nf.Value = values[0]
+			values, total = filter.SplitINValuesBounded(values, filter.MaxINListEntries)
 		}
-		if err := checkNestedValues(sent, nf); err != nil {
-			return nil, i18n.Wrap(reasonNestedFilter, err, map[string]any{"key": strconv.Quote(key)})
+		if err := nestedValues(&nf, key, fieldName, values, total); err != nil {
+			return nil, err
 		}
 		out = append(out, nf)
 	}
 	return out, nil
+}
+
+// nestedPath resolves the relation path rels from ent, one hop per relation; key names the filter in a refusal.
+func nestedPath(ent *entity.Entity, registry entity.Registry, key string, rels []string) ([]relationHop, *entity.Entity, error) {
+	if len(rels) > maxIncludeDepth {
+		return nil, nil, i18n.NewError(reasonNestedTooManyHops, map[string]any{"key": strconv.Quote(key), "max": maxIncludeDepth})
+	}
+	currentEntity := ent
+	var hops []relationHop
+	for _, relName := range rels {
+		rel, ok := relationByName(currentEntity, relName)
+		if !ok {
+			rel, ok = relationByName(currentEntity, casing.ToSnake(relName))
+		}
+		if !ok {
+			return nil, nil, i18n.NewError(reasonNestedUnknownRel, map[string]any{"key": strconv.Quote(key), "relation": strconv.Quote(relName)})
+		}
+		target, err := entity.ResolveTarget(registry, currentEntity, rel.Entity)
+		if err != nil {
+			return nil, nil, i18n.Wrap(reasonNestedTargetFailed, err, map[string]any{"key": strconv.Quote(key), "target": strconv.Quote(rel.Entity)})
+		}
+		if target == nil {
+			return nil, nil, i18n.NewError(reasonNestedTargetMissing, map[string]any{"key": strconv.Quote(key), "target": strconv.Quote(rel.Entity)})
+		}
+		if err := entity.CheckRelationKeys(currentEntity, rel, target); err != nil {
+			return nil, nil, i18n.Wrap(reasonNestedCompositeKey, err, map[string]any{"key": strconv.Quote(key)})
+		}
+		hop, err := newRelationHop(registry, currentEntity, rel, target)
+		if err != nil {
+			return nil, nil, i18n.Wrap(reasonNestedTargetFailed, err, map[string]any{"key": strconv.Quote(key), "target": strconv.Quote(rel.Entity)})
+		}
+		hops = append(hops, hop)
+		currentEntity = target
+	}
+	return hops, currentEntity, nil
+}
+
+// nestedTarget checks fieldName on the path's target, refusing an unsafe, hidden, unknown or no_query
+// field and an op its type does not take, and returns the filter without its values.
+func nestedTarget(registry entity.Registry, target *entity.Entity, hops []relationHop, key, fieldName string, op filter.FilterOp) (nestedFilter, error) {
+	if !isSafeIdentifier(fieldName) {
+		return nestedFilter{}, i18n.NewError(reasonNestedUnsafeField, map[string]any{"key": strconv.Quote(key)})
+	}
+	known, blocked := false, false
+	var colType schema.FieldType
+	if f, ok := nestedField(registry, target, fieldName); ok {
+		known = !f.Hidden
+		blocked = known && f.NoQuery
+		if known {
+			fieldName = f.Name
+			colType = f.Type
+		}
+	}
+	if blocked {
+		return nestedFilter{}, i18n.NewError(reasonNestedNotFilterable, map[string]any{"key": strconv.Quote(key), "field": strconv.Quote(fieldName)})
+	}
+	if !known {
+		return nestedFilter{}, i18n.NewError(reasonNestedUnknownField, map[string]any{"key": strconv.Quote(key), "field": strconv.Quote(fieldName), "entity": strconv.Quote(target.GetName())})
+	}
+	if err := filter.CheckOpType(fieldName, op, colType); err != nil {
+		return nestedFilter{}, i18n.Wrap(reasonNestedFilter, err, map[string]any{"key": strconv.Quote(key)})
+	}
+	return nestedFilter{
+		Hops:       hops,
+		Relation:   hops[0].Relation,
+		Field:      fieldName,
+		Op:         op,
+		colType:    colType,
+		softDelete: hops[0].SoftDelete,
+		table:      hops[0].Table,
+	}, nil
+}
+
+// nestedValues sets nf's values, refusing an in-list of more than filter.MaxINListEntries (total counts them before
+// any cut), a repeated single value and a value the column cannot hold; sent is the field as the caller named it.
+func nestedValues(nf *nestedFilter, key, sent string, values []string, total int) error {
+	if nf.Op == filter.OpIn {
+		if total > filter.MaxINListEntries {
+			return i18n.NewError(reasonNestedInListOverCap, map[string]any{
+				"key": strconv.Quote(key), "field": strconv.Quote(nf.Field), "count": total, "max": filter.MaxINListEntries,
+			})
+		}
+		nf.Values = values
+	} else {
+		if len(values) > 1 {
+			return filter.RepeatedFilterError(key, len(values))
+		}
+		nf.Value = values[0]
+	}
+	if err := checkNestedValues(sent, *nf); err != nil {
+		return i18n.Wrap(reasonNestedFilter, err, map[string]any{"key": strconv.Quote(key)})
+	}
+	return nil
 }
 
 // nestedField finds the field name names on target, by column, wire or
@@ -234,62 +253,10 @@ func resolveNestedFilters(ent *entity.Entity, registry entity.Registry, specs []
 	}
 	out := make([]nestedFilter, 0, len(specs))
 	for _, spec := range specs {
-		relParts := strings.Split(spec.Relation, ".")
-		if len(relParts) > maxIncludeDepth {
-			return nil, fmt.Errorf("nested filter %q: too many relation hops (max %d)", spec.Relation, maxIncludeDepth)
-		}
-
-		currentEntity := ent
-		var hops []relationHop
-		for _, relName := range relParts {
-			rel, ok := relationByName(currentEntity, relName)
-			if !ok {
-				rel, ok = relationByName(currentEntity, casing.ToSnake(relName))
-			}
-			if !ok {
-				return nil, fmt.Errorf("nested filter: unknown relation %q", relName)
-			}
-			target, err := entity.ResolveTarget(registry, currentEntity, rel.Entity)
-			if err != nil {
-				return nil, fmt.Errorf("nested filter %q.%q: cannot resolve relation target %q: %w",
-					spec.Relation, spec.Field, rel.Entity, err)
-			}
-			if target == nil {
-				return nil, fmt.Errorf("nested filter %q.%q: relation target %q resolved to no entity",
-					spec.Relation, spec.Field, rel.Entity)
-			}
-			if err := entity.CheckRelationKeys(currentEntity, rel, target); err != nil {
-				return nil, fmt.Errorf("nested filter %q.%q: %w", spec.Relation, spec.Field, err)
-			}
-			hop, err := newRelationHop(registry, currentEntity, rel, target)
-			if err != nil {
-				return nil, fmt.Errorf("nested filter %q.%q: %w", spec.Relation, spec.Field, err)
-			}
-			hops = append(hops, hop)
-			currentEntity = target
-		}
-
-		field := spec.Field
-		if !isSafeIdentifier(field) {
-			return nil, fmt.Errorf("nested filter %q.%q: unsafe field name", spec.Relation, spec.Field)
-		}
-
-		target := currentEntity
-		known, blocked := false, false
-		var colType schema.FieldType
-		if f, ok := nestedField(registry, target, field); ok {
-			known = !f.Hidden
-			blocked = known && f.NoQuery
-			if known {
-				field = f.Name
-				colType = f.Type
-			}
-		}
-		if blocked {
-			return nil, fmt.Errorf("nested filter %q.%q: field cannot be filtered", spec.Relation, spec.Field)
-		}
-		if !known {
-			return nil, fmt.Errorf("nested filter %q.%q: field not declared on %q", spec.Relation, spec.Field, target.GetName())
+		key := spec.Relation + "." + spec.Field
+		hops, target, err := nestedPath(ent, registry, key, strings.Split(spec.Relation, "."))
+		if err != nil {
+			return nil, err
 		}
 		op := spec.Op
 		if op == "" {
@@ -298,31 +265,18 @@ func resolveNestedFilters(ent *entity.Entity, registry entity.Registry, specs []
 		switch op {
 		case filter.OpEq, filter.OpNe, filter.OpGt, filter.OpGte, filter.OpLt, filter.OpLte, filter.OpLike, filter.OpIn:
 		default:
-			return nil, fmt.Errorf("nested filter %q.%q: unsupported operator %q", spec.Relation, spec.Field, spec.Op)
+			return nil, fmt.Errorf("nested filter %q: unsupported operator %q", key, spec.Op)
 		}
-		if err := filter.CheckOpType(spec.Field, op, colType); err != nil {
-			return nil, fmt.Errorf("nested filter %q: %w", spec.Relation, err)
+		nf, err := nestedTarget(registry, target, hops, key, spec.Field, op)
+		if err != nil {
+			return nil, err
 		}
-		nf := nestedFilter{
-			Hops:       hops,
-			Relation:   hops[0].Relation,
-			Field:      field,
-			Op:         op,
-			colType:    colType,
-			softDelete: hops[0].SoftDelete,
-			table:      hops[0].Table,
-		}
+		values := []string{spec.Value}
 		if op == filter.OpIn {
-			if len(spec.Values) > filter.MaxINListEntries {
-				return nil, fmt.Errorf("nested filter %q.%q: in-list has %d entries (max %d)",
-					spec.Relation, field, len(spec.Values), filter.MaxINListEntries)
-			}
-			nf.Values = spec.Values
-		} else {
-			nf.Value = spec.Value
+			values = spec.Values
 		}
-		if err := checkNestedValues(spec.Field, nf); err != nil {
-			return nil, fmt.Errorf("nested filter %q: %w", spec.Relation, err)
+		if err := nestedValues(&nf, key, spec.Field, values, len(values)); err != nil {
+			return nil, err
 		}
 		out = append(out, nf)
 	}
