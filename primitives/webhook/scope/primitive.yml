@@ -28,7 +28,7 @@ invariants:
       - test: battery/webhook.TestScopedMethodsRefuseOtherScopes
       - test: battery/webhook.TestScopeConstructorsAndValidation
   - id: scoped-payload-failure-skips-one-subscriber
-    rule: PublishScopedFunc delivers to global subscribers whatever its scoped function answers, and skips only the owner or tenant subscriber it refuses or answers with a payload that is not JSON or too large; PublishScoped gives scoped subscribers the same payload, nil included.
+    rule: PublishScopedFunc delivers to global subscribers whatever its scoped function answers, and skips only the owner or tenant subscriber it refuses or answers with a payload that is not JSON or too large; it asks for every scoped payload before it queues the first delivery; PublishScoped gives scoped subscribers the same payload, nil included.
     enforced_by:
       - test: battery/webhook.TestPublishScopedFuncSkipsOnlyTheRefusedSubscriber
   - id: scoping-is-opt-in
