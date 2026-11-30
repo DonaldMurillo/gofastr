@@ -187,6 +187,11 @@ few lines, and link the PR or the docs page for the rest.
   v5 leaves dotfiles out.
 
 ### Fixed
+- **`decide.Redirect`** percent-encodes spaces in screen policy redirect
+  headers for HTML, in-app navigation, and negotiated Markdown. For example,
+  `/search?q=a b` is sent as `/search?q=a%20b`
+  ([#TBD](https://github.com/DonaldMurillo/gofastr/pulls)).
+
 - **Kiln `render.Apply` route handlers log `effect.Response.WriteTo` errors
   and answer `500` when the failure happens before response headers are
   written**, instead of silently returning and letting `net/http` emit an

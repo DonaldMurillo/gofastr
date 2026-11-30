@@ -75,11 +75,12 @@ invariants:
       - test: framework/uihost.TestErrorPartialArmsRunSessionRollover
       - test: framework/uihost.TestNotFoundEffectiveTitles
   - id: partial-policy-redirect-is-200-location
-    rule: A policy redirect on the partial path answers 200 with X-Gofastr-Location only for a safe relative target, X-Gofastr-Document for an absolute http(s) URL, and a 303 for anything else.
+    rule: A policy redirect on the partial path answers 200 with X-Gofastr-Location only for a safe relative target, X-Gofastr-Document for an absolute http(s) URL, and a 303 for anything else. X-Gofastr-Location and the 303 Location percent-encode spaces and control bytes without re-encoding existing escapes.
     enforced_by:
       - test: framework/uihost.TestPartialRedirect_Returns200WithLocationHeader
       - test: framework/uihost.TestPartialRedirect_RejectsUnsafeURLs
       - test: framework/uihost.TestPartialEarlyExitsCarryNoStore
+      - test: framework/uihost.TestPolicyRedirectEscapesLocationOnTheWire
   - id: partial-status-is-ranked
     rule: A partial answers the status the page ranking decides, a component's SetStatus included, written before any body byte.
     enforced_by:

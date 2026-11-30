@@ -2471,6 +2471,10 @@ Later targets override earlier query pairs by decoded key and replace the
 fragment only when they specify one. The host forwards request query pairs
 whose keys the collapsed target does not set.
 
+Screen policy redirects percent-encode spaces in `Location` (HTML,
+negotiated Markdown and partials that answer 303) and in the partial's
+`X-Gofastr-Location`. Existing percent escapes stay unchanged.
+
 Middleware that guards `/session/:sessionId` must not re-parse the
 path: `host.RouteMatchMiddleware()` resolves every request against the
 screen router and stores an immutable `app.Match` on the context, and
