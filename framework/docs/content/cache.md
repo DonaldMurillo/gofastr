@@ -41,6 +41,8 @@ type Cache interface {
 ## Backends
 
 - **`MemoryCache`:** goroutine-safe in-process LRU cache. Always set `WithTTL` and/or `WithMaxEntries` (building one with neither logs a WARN because unbounded keys leak memory) and close it via `defer c.Close()` or `cache.NewBattery(c)`.
+  When inserting a new key at the `WithMaxEntries` cap, it first removes expired entries. If the cache is still full, it evicts the least recently used live entry.
+  A bounded cache keeps TTL entries in a min-heap, so it can check for expired entries without scanning the cache.
 - **`RedisCache`:** wraps any 5-method `cache.RedisClient` (`Get`, `Set`, `Del`, `Exists`, `FlushDB`). Map driver miss errors to `redis: nil` or `cache.ErrCacheMiss` (other errors surface as backend failures). Implement optional `cache.KeyScanner` (`Keys(ctx, pattern)`) when calling `Clear` on a prefixed Redis cache so `Clear` never flushes unrelated keys.
 
 ## Stampede protection (`GetOrSet`)

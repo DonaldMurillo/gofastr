@@ -198,8 +198,17 @@ few lines, and link the PR or the docs page for the rest.
   strings or fragments to a single hop, carrying them to the final target.
   A query-only self-redirect such as `Redirect("/a", "/a?x=1")` used to loop
   in 308 responses; now `/a` does not redirect and returns 404 if no screen
-  matches
+  matches. Exact redirect sources are normalized like requests: registering both
+  `Redirect("/café", …)` and `Redirect("/caf%C3%A9", …)` now panics as a duplicate
   ([#964](https://github.com/DonaldMurillo/gofastr/pull/964)).
+- **Generated SDK watches preserve SSE data.** Go `Watch<Entity>` and
+  JavaScript `client.<entity>.watch` preserve payload whitespace, join
+  `data:` fields with newlines, and deliver empty data events. The generated
+  CLI's `watch` command always prints one valid JSON line per event, using
+  a JSON string for empty or non-JSON data. Regenerate with
+  `gofastr generate sdk`, or `gofastr generate client` and
+  `gofastr generate cli` for the CLI
+  ([#962](https://github.com/DonaldMurillo/gofastr/pull/962)).
 
 - **BREAKING:** Kiln `effect.Resolve` (`respond_json`) and `effect.Response.WriteTo`
   reject informational 1xx HTTP status codes (`100`–`199`), accepting only
@@ -207,6 +216,14 @@ few lines, and link the PR or the docs page for the rest.
   Writing a 1xx status without a final response caused `net/http` to emit
   an implicit empty `200 OK` on the wire
   ([#963](https://github.com/DonaldMurillo/gofastr/pull/963)).
+- **`gofastr test` no longer fails passing tests that log a line longer
+  than 64 KiB.** It prints the full scrubbed line and reports the test result
+  ([#960](https://github.com/DonaldMurillo/gofastr/pull/960)).
+
+- **`cache.MemoryCache.Set` preserves live entries when expired entries can make room.**
+  With `WithMaxEntries`, inserting a new key at capacity removes expired entries
+  before it evicts the least recently used live entry
+  ([#959](https://github.com/DonaldMurillo/gofastr/pull/959)).
 
 - **Anchored popovers go with their trigger**
   ([#947](https://github.com/DonaldMurillo/gofastr/issues/947)). A popover
