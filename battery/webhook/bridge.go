@@ -61,7 +61,7 @@ func BridgeWithOptions(bus *event.EventBus, mgr *Manager, events []string, opts 
 			if event.IsRemote(ctx) {
 				return nil
 			}
-			owner := eventOwner(e)
+			scope := eventScope(e)
 			if cfg.redact != nil {
 				e = cfg.redact(eventType, e)
 			}
@@ -72,7 +72,7 @@ func BridgeWithOptions(bus *event.EventBus, mgr *Manager, events []string, opts 
 				}
 				return nil
 			}
-			if _, err := mgr.PublishFor(ctx, owner, eventType, payload); err != nil {
+			if _, err := mgr.PublishScoped(ctx, scope, eventType, payload); err != nil {
 				if cfg.onPublishError != nil {
 					cfg.onPublishError(eventType, err)
 				}
@@ -88,11 +88,14 @@ func BridgeWithOptions(bus *event.EventBus, mgr *Manager, events []string, opts 
 	}
 }
 
-func eventOwner(e event.Event) string {
+// eventScope reads the owner and tenant a CRUD event stamps; an event that
+// carries neither is about no one and reaches only global subscribers.
+func eventScope(e event.Event) Scope {
 	data, ok := e.Data.(map[string]any)
 	if !ok {
-		return ""
+		return Scope{}
 	}
 	owner, _ := data[event.DataKeyOwnerID].(string)
-	return owner
+	tenant, _ := data[event.DataKeyTenantID].(string)
+	return Scope{Owner: owner, Tenant: tenant}
 }
