@@ -413,6 +413,31 @@ func NeedsQuote(s string) bool {
 	return err != nil || node.Kind != Scalar || node.Value != s
 }
 
+// KeyRejectReason returns why an app-spec writer cannot emit key, or "" if it can.
+func KeyRejectReason(key string) string {
+	switch {
+	case key == "":
+		return "empty key"
+	case key != strings.TrimSpace(key):
+		return "edge whitespace is unsupported in mapping keys"
+	case strings.ContainsAny(key, "[]{}"):
+		return "flow indicators are unsupported in mapping keys"
+	case !utf8.ValidString(key) || strings.ContainsFunc(key, func(r rune) bool { return !unicode.IsPrint(r) }):
+		return "control or invisible characters are unsupported in mapping keys"
+	}
+	return ""
+}
+
+// FormatKey formats a key accepted by KeyRejectReason for a block mapping,
+// quoting it when needed to keep it from being read as YAML syntax.
+func FormatKey(key string) string {
+	if strings.ContainsAny(key, ":#\"'") || strings.HasPrefix(key, "- ") ||
+		(len(key) > 0 && strings.ContainsAny(key[:1], "&*!")) {
+		return strconv.Quote(key)
+	}
+	return key
+}
+
 func parsePlainInt(raw string) (int64, bool) {
 	var base int
 	switch {
