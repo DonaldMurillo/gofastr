@@ -8,28 +8,10 @@ import (
 func init() { registerCanonicalErasers() }
 
 func registerCanonicalErasers() {
-	datexport.RegisterEraser(datexport.DataEraser{
-		Name: "auth_sessions", Source: "auth", Table: "auth_sessions",
-		Column: "user_id", Mode: datexport.EraseDelete,
-	})
-	datexport.RegisterEraser(datexport.DataEraser{
-		Name: "auth_users", Source: "auth", Table: "auth_users",
-		Column: "id", Mode: datexport.EraseDelete,
-	})
-	datexport.RegisterEraser(datexport.DataEraser{
-		Name: "auth_twofa", Source: "auth", Table: "auth_twofa",
-		Column: "user_id", Mode: datexport.EraseDelete,
-	})
-	datexport.RegisterEraser(datexport.DataEraser{
-		Name: "users_oauth_links", Source: "auth", Table: "users_oauth_links",
-		Column: "user_id", Mode: datexport.EraseDelete,
-	})
-	datexport.RegisterEraser(datexport.DataEraser{
-		Name: "auth_passkeys", Source: "auth", Table: "auth_passkeys",
-		Column: "user_id", Mode: datexport.EraseDelete,
-	})
+	t := canonicalDataTables()
+	registerTableErasers(t)
 	datexport.RegisterIdentityResolver(datexport.IdentityEmail, datexport.DataIdentityResolver{
-		Table: "auth_users", IDColumn: "id", ValueColumn: "email",
+		Table: t.users, IDColumn: t.fields.ID, ValueColumn: t.fields.Email,
 		Canonicalize: canonicalEmailOrEmpty(nil),
 	})
 	for _, p := range append([]tokenPurpose{purposeMagicLink, purposeEmailCode}, userPurposes...) {
@@ -37,43 +19,36 @@ func registerCanonicalErasers() {
 	}
 }
 
+func registerTableErasers(t authDataTables) {
+	for _, e := range []struct{ name, table, column string }{
+		{"auth_sessions", t.sessions, "user_id"},
+		{"auth_users", t.users, t.fields.ID},
+		{"auth_twofa", t.twofa, "user_id"},
+		{"users_oauth_links", t.links, "user_id"},
+		{"auth_passkeys", t.passkeys, "user_id"},
+	} {
+		if e.table != "" {
+			datexport.RegisterEraser(datexport.DataEraser{
+				Name: e.name, Source: "auth", Table: e.table,
+				Column: e.column, Mode: datexport.EraseDelete,
+			})
+		}
+	}
+}
+
 func resolveEraseTables(mgr *AuthManager) {
 	registerMemoryStoreEraser(mgr)
-	if us, ok := mgr.UserStore().(*EntityUserStore); ok {
-		datexport.RegisterEraser(datexport.DataEraser{
-			Name: "auth_users", Source: "auth", Table: us.table,
-			Column: us.fieldMap.ID, Mode: datexport.EraseDelete,
-		})
-		datexport.RegisterEraser(datexport.DataEraser{
-			Name: "users_oauth_links", Source: "auth", Table: us.oauthLinksTable(),
-			Column: "user_id", Mode: datexport.EraseDelete,
-		})
-	}
-	if us, ok := mgr.UserStore().(*EntityUserStore); ok {
+	t := configuredDataTables(mgr)
+	registerTableErasers(t)
+	if t.users != "" {
 		datexport.RegisterIdentityResolver(datexport.IdentityEmail, datexport.DataIdentityResolver{
-			Table: us.table, IDColumn: us.fieldMap.ID, ValueColumn: us.fieldMap.Email,
+			Table: t.users, IDColumn: t.fields.ID, ValueColumn: t.fields.Email,
 			Canonicalize: canonicalEmailOrEmpty(mgr.config.CanonicalizeEmail),
 		})
 	} else if r, ok := datexport.ResolveIdentity(datexport.IdentityEmail); ok &&
 		(r.Canonicalize == nil || (r.Table == "auth_users" && r.IDColumn == "id" && r.ValueColumn == "email")) {
 		r.Canonicalize = canonicalEmailOrEmpty(mgr.config.CanonicalizeEmail)
 		datexport.RegisterIdentityResolver(datexport.IdentityEmail, r)
-	}
-	if ss, ok := mgr.SessionStore().(*EntitySessionStore); ok {
-		datexport.RegisterEraser(datexport.DataEraser{
-			Name: "auth_sessions", Source: "auth", Table: ss.table,
-			Column: "user_id", Mode: datexport.EraseDelete,
-		})
-	}
-	if p, ok := mgr.Plugin("twofa"); ok {
-		if tp, ok := p.(*TwoFAPlugin); ok {
-			if es, ok := tp.store.(*EntityTwoFAStore); ok {
-				datexport.RegisterEraser(datexport.DataEraser{
-					Name: "auth_twofa", Source: "auth", Table: es.table,
-					Column: "user_id", Mode: datexport.EraseDelete,
-				})
-			}
-		}
 	}
 	if cfg := mgr.Config().LoginRateLimitPerAccount; cfg != nil {
 		if rs, ok := cfg.Store.(*SQLRateLimitStore); ok {
@@ -117,12 +92,6 @@ func resolveEraseTables(mgr *AuthManager) {
 	}
 	if p, ok := mgr.Plugin("passkey"); ok {
 		if pp, ok := p.(*PasskeyPlugin); ok {
-			if ps, ok := pp.store.(*SQLPasskeyStore); ok {
-				datexport.RegisterEraser(datexport.DataEraser{
-					Name: "auth_passkeys", Source: "auth", Table: ps.table,
-					Column: "user_id", Mode: datexport.EraseDelete,
-				})
-			}
 			if ms, ok := pp.challenges.(*SQLMagicLinkTokenStore); ok {
 				for _, p := range []tokenPurpose{purposePasskeyRegister, purposePasskeyRegisterQuiet, purposePasskeyReauth} {
 					registerTokenEraser(ms.table, p)
