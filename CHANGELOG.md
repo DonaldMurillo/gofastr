@@ -63,6 +63,14 @@ few lines, and link the PR or the docs page for the rest.
   `FailureCounter` store interface back it (SQL tables gain
   `consecutive_failures`). `Options.AuthorizeScoped` re-checks owner and
   tenant subscribers at publish and before each send.
+- **`webhookapi` operations from Go**, for a settings page of your own:
+  `API.OwnerScope`, `Create`, `SetPaused`, `RotateSecret`, `Replay`,
+  `Events`, `Limit` and `RefusalDetail` apply the routes' rules (scope
+  from the session, catalog, caps, overlap bounds), refusing with
+  `ErrSignIn`, `ErrForbidden`, `ErrBadEvents`, `ErrLimit`, `ErrBadOverlap`
+  or `ErrNotDead`. The routes now call them. Meridian's new Webhooks screen
+  (`/app/webhooks`) is built on them. See
+  [Self-service routes](framework/docs/content/webhooks.md#the-same-operations-from-go).
 - **Project CLI plugins can declare `go_package` and `config`**
   in `gofastr.settings.yml`. `gofastr plugin trust` builds and verifies the Go
   command before caching its executable. See
@@ -233,6 +241,10 @@ few lines, and link the PR or the docs page for the rest.
   v5 leaves dotfiles out.
 
 ### Fixed
+- **A checkbox or radio label longer than its line wraps beside the box**
+  instead of dropping under it, and a `DataTable` `Fit` column in a
+  phone-row slot is as wide as its content instead of 1% (a "just now"
+  drew as "j").
 - **BREAKING:** `handler.IsSafeRelativePath` and `handler.SafeRelativePathOr`
   reject paths with `.` or `..` segments, including percent-encoded forms.
   Use the final rooted target (for example, `/reports` instead of

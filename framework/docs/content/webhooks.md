@@ -166,6 +166,50 @@ Config:
   checked with `access.Can`).
 - `Middleware` wraps every route: put your rate limiter here.
 
+### The same operations from Go
+
+A settings page of your own (server-rendered forms, not the JSON routes)
+calls the operations the routes are built on, so both apply one set of
+rules. Take the scope from the request with `OwnerScope`, never from the
+form:
+
+```go
+func createWebhook(w http.ResponseWriter, r *http.Request) {
+	s, err := api.OwnerScope(r, webhookapi.ActionWrite) // ErrSignIn, ErrForbidden
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusForbidden)
+		return
+	}
+	sub, secret, err := api.Create(r.Context(), s, r.FormValue("url"), r.Form["events"], false)
+	switch {
+	case errors.Is(err, webhookapi.ErrBadEvents), errors.Is(err, webhookapi.ErrLimit):
+		// refuse: not catalog names, or the scope holds api.Limit(s) already
+	case errors.Is(err, webhook.ErrRefused):
+		// the URL was refused; webhookapi.RefusalDetail(err) says why
+	}
+	_ = sub
+	_ = secret // show it in this answer only: no redirect, no URL, Cache-Control: no-store
+}
+```
+
+| Method | Does | Refuses with |
+|---|---|---|
+| `OwnerScope(r, act)` | The signed-in caller's scope in their tenant, after `Authorize`. | `ErrSignIn`, `ErrForbidden` |
+| `Create(ctx, s, url, events, paused)` | A webhook with a generated secret, returned this once. | `ErrBadEvents`, `ErrLimit`, `webhook.ErrRefused` |
+| `SetPaused(ctx, s, id, paused)` | Pause or resume; resuming zeroes `ConsecutiveFailures`. | `webhook.ErrNotFound` |
+| `RotateSecret(ctx, s, id, overlap)` | A new secret, returned this once; the old one signs for `overlap` (0 to `MaxOverlap`). | `ErrBadOverlap`, `webhook.ErrNotFound` |
+| `Replay(ctx, s, webhookID, deliveryID)` | Re-queues a dead delivery of that webhook. | `ErrNotDead`, `webhook.ErrNotFound` |
+| `Events()`, `Limit(s)` | The catalog, and how many webhooks `s` may hold. | |
+
+List, read, delete, test and deliveries need no extra rule: call the
+Manager's `SubscribersIn`, `SubscriberIn`, `UnsubscribeIn`, `TestIn` and
+`DeliveriesIn` with the same scope. A form post to a cookie session is
+forgeable from another site: wrap the handlers in
+`handler.RefuseCrossSite` (or mount `auth.CSRF`). Meridian's Webhooks
+screen (`examples/meridian/webhooks_screen.go`) is a full example: an
+RPC form gets the secret as HTML for a signal-bound region, a script-off
+post gets a page rendered with `UIHost.RenderScreen`.
+
 ## Payload signing and verification
 
 Every outbound request carries a timestamped HMAC-SHA256 signature header (`t=<unix>,v1=<hex>`) computed over:
