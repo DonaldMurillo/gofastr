@@ -206,6 +206,11 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- **A signal-bound URL attribute is blanked the same on the server and in
+  the browser.** `BindAttr`'s server stamp now also strips the Unicode
+  spaces the runtime strips before it reads the scheme, so a value like
+  `"\u00a0javascript:..."` is blanked on first paint too.
+
 - **`textsafe.Truncate` no longer cuts inside a multi-byte character.**
   A capped log line stays valid UTF-8. A recovered panic value is capped
   by the same function, so it now fits in 4 KiB and ends in
