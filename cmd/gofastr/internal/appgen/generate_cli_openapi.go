@@ -583,17 +583,17 @@ func buildOpenAPIModel(doc map[string]any, o oaModelOptions) (cliSpec, error) {
 					switch {
 					case (pu.Scheme == "http" || pu.Scheme == "https") && pu.Host != "":
 						spec.DefaultURL = pu.Scheme + "://" + pu.Host
-						spec.APIPrefix = cliAPIPrefix(pu.EscapedPath())
+						spec.APIPrefix = apiMountPrefix(pu.EscapedPath())
 					case pu.Scheme == "" && pu.Host == "":
-						spec.APIPrefix = cliAPIPrefix(pu.EscapedPath())
+						spec.APIPrefix = apiMountPrefix(pu.EscapedPath())
 					}
 				}
 			}
 		}
 	}
 	if o.APIPrefixSet {
-		spec.APIPrefix = cliAPIPrefix(o.APIPrefix)
-		if strings.ContainsFunc(spec.APIPrefix, isControlByte) {
+		spec.APIPrefix = apiMountPrefix(o.APIPrefix)
+		if strings.ContainsFunc(o.APIPrefix, isControlByte) {
 			return cliSpec{}, fmt.Errorf("--api-prefix must not contain control characters: %q", o.APIPrefix)
 		}
 	}
