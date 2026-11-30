@@ -7,6 +7,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -64,6 +65,38 @@ func TestMemoryCacheLRUKeepsRecent(t *testing.T) {
 	if err := c.Get(ctx, "d", &v); err != nil {
 		t.Errorf("expected 'd' to be present, got %v", err)
 	}
+}
+
+func TestMemoryCacheReclaimsExpiredBeforeEvictingLive(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx := context.Background()
+		c := NewMemoryCache(WithMaxEntries(2), WithCleanupInterval(0))
+		defer c.Close()
+
+		if err := c.Set(ctx, "live", 1, time.Hour); err != nil {
+			t.Fatal(err)
+		}
+		if err := c.Set(ctx, "brief", 2, time.Second); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(2 * time.Second)
+		if got := c.Len(); got != 1 {
+			t.Fatalf("Len before insertion = %d, want 1", got)
+		}
+
+		if err := c.Set(ctx, "new", 3, time.Hour); err != nil {
+			t.Fatal(err)
+		}
+		for key, want := range map[string]int{"live": 1, "new": 3} {
+			var got int
+			if err := c.Get(ctx, key, &got); err != nil || got != want {
+				t.Errorf("Get(%q) = (%d, %v), want (%d, nil)", key, got, err, want)
+			}
+		}
+		if got := c.Len(); got != 2 {
+			t.Errorf("Len after insertion = %d, want 2", got)
+		}
+	})
 }
 
 // c-1: zero-config (no WithMaxEntries) keeps the unbounded default behavior.

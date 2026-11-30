@@ -16,6 +16,14 @@ Wire format rules match [Entity declarations](entity-declarations.md): `Hidden` 
 
 For OpenAPI schemas, nullable scalar responses and nullable scalar or object collection members use Go pointers, so `null` remains distinct from zero values. TypeScript includes `null` in the types of nullable array items and dictionary values.
 
+## Watching entity events
+
+The generated Go `Watch<Entity>` and JavaScript `client.<entity>.watch` methods join SSE `data:` fields with a newline, remove at most one leading ASCII space per field, and deliver an empty payload when a frame contains a single empty `data:` field. Frames without a data field do not invoke the callback. The 1 MiB event data cap includes newlines between fields.
+
+Go passes the resulting bytes to the callback. JavaScript parses JSON when possible and otherwise passes the text, including the empty string. Regenerate with `gofastr generate sdk` to update an existing SDK.
+
+The generated [CLI's `watch` command](app-cli.md#customer-experience) writes one JSON line per event. It compacts JSON payloads and writes other payloads as JSON strings.
+
 ## Typed repositories
 
 For server-side Go code that wants to call your own app through the exact same typed interface without spinning up a network socket, the generated Go SDK includes local repository constructors backed by `app.InProcessHandler()`:
@@ -45,6 +53,8 @@ For an OpenAPI-driven SDK, set `from_openapi: openapi.json` in the generator con
 Both the generator and the hosted SDK docs site compute `framework/sdk.SchemaHash` over the covered entities. When the manifest hash disagrees with the live registry, the site logs a warning and shows a drift banner while keeping downloads working. The site caches the first check per mount — regenerate with `gofastr generate sdk` and redeploy or remount the site to check the new artifacts.
 
 Artifacts with a missing or unreadable manifest, or a different manifest `schemaVersion`, show an "unknown provenance" banner (`gofastrVersion` records the generator version for display).
+
+`framework/sdk.PackZip` accepts slash-separated relative prefixes and entry paths. It rejects backslashes, NUL bytes, and colons in the first path segment.
 
 ### Static export
 
