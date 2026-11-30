@@ -23,6 +23,12 @@ Delivery semantics:
 
 On shutdown, an app with fanout stops the event bridge: it unsubscribes from the fanout, stops tapping the bus, and waits for the publish in flight, but only until the drain context ends. Then `Shutdown` reports `event bridge stop abandoned after the drain deadline` wrapping the context error and runs the remaining stop hooks. The event whose publish was in flight is not cancelled: it keeps running in the background, bounded by the bridge's 5-second publish timeout when the fanout backend honors its context. It may still reach other replicas, or be lost if the process exits first. Events still queued behind it may be dropped, as on any lossy fanout lane; use `framework.WithOutbox(...)` for delivery that survives shutdown. A standalone `event.AttachFanout` stop waits for the publisher with no deadline.
 
+## Event data and the read shape
+
+A CRUD event's `Data` is a map with the entity name (`event.DataKeyEntity`, `"entity"`), its table, the record, and, when the entity has them, the record's owner (`event.DataKeyOwnerID`, `"ownerId"`) and tenant (`event.DataKeyTenantID`, `"tenantId"`), both as strings.
+
+The record is the stored row: Hidden fields are already gone, but Mask fields are not masked and no AfterGet hook has run. Before handing a record to someone outside the app, pass the event through `app.ProjectEvent(ctx, ev)` (or `crud.CrudHandler.ProjectEvent`). It returns the event as a GET by `ctx`'s caller would show the record, the same checks the HTTP stream below applies, and `false` when that caller may not see the row. A `ctx` with no user is read as an anonymous caller. `battery/webhook` uses it for users' own webhooks (see [Webhooks](webhooks.md)).
+
 ## HTTP event stream (`GET /<table>/_events`)
 
 External consumers, CLIs, and local tools can subscribe to `GET /<table>/_events` (`text/event-stream`):
