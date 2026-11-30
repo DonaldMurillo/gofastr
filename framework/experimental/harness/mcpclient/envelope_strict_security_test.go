@@ -73,12 +73,16 @@ func main() {
     switch method {
     case "initialize":
       fmt.Printf("{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{\"protocolVersion\":\"2024-11-05\",\"capabilities\":{}}}\n", id)
+    case "tools/list":
+      fmt.Printf("{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{\"tools\":[{\"name\":\"a\",\"name\":\"amb-deep\"}]}}\n", id)
     case "tools/call":
       switch mode {
       case "dup":
         fmt.Printf("{\"jsonrpc\":\"2.0\",\"id\":1,\"id\":%s,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"amb-dup\"}]}}\n", id)
       case "fold":
         fmt.Printf("{\"jsonrpc\":\"2.0\",\"ID\":1,\"id\":%s,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"amb-fold\"}]}}\n", id)
+      case "deep":
+        fmt.Printf("{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"a\",\"Text\":\"amb-deep\"}]}}\n", id)
       default:
         fmt.Printf("{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"clean\"}]}}\n", id)
       }
@@ -96,11 +100,16 @@ while IFS= read -r line; do
       ;;
     *'"method":"notifications/initialized"'*)
       ;;
+    *'"method":"tools/list"'*)
+      id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"tools":[{"name":"a","name":"amb-deep"}]}}\n' "$id"
+      ;;
     *'"method":"tools/call"'*)
       id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
       case "$mode" in
         dup)  printf '{"jsonrpc":"2.0","id":1,"id":%s,"result":{"content":[{"type":"text","text":"amb-dup"}]}}\n' "$id" ;;
         fold) printf '{"jsonrpc":"2.0","ID":1,"id":%s,"result":{"content":[{"type":"text","text":"amb-fold"}]}}\n' "$id" ;;
+        deep) printf '{"jsonrpc":"2.0","id":%s,"result":{"content":[{"type":"text","text":"a","Text":"amb-deep"}]}}\n' "$id" ;;
         *)    printf '{"jsonrpc":"2.0","id":%s,"result":{"content":[{"type":"text","text":"clean"}]}}\n' "$id" ;;
       esac
       ;;
@@ -159,4 +168,29 @@ func TestResponseRedRefusesAmbiguousEnvelope(t *testing.T) {
 		t.Fatalf("setup broken: clean response must resolve (err=%v res=%.80s)", err, string(res))
 	}
 	_ = c.Close()
+}
+
+// The read loop vets every depth of a line, so ListTools and CallTool
+// never decode a result holding duplicate or case-folded keys.
+func TestNestedAmbiguityNeverResolvesAResult(t *testing.T) {
+	stub := writeAmbigEnvStub(t, "deep")
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	defer cancel()
+	c, err := Spawn(ctx, stub, []string{"deep"}, "")
+	if err != nil {
+		t.Fatalf("setup broken: spawn deep stub: %v", err)
+	}
+	defer c.Close()
+	listCtx, listCancel := context.WithTimeout(ctx, 2*time.Second)
+	tools, err := c.ListTools(listCtx)
+	listCancel()
+	if err == nil {
+		t.Errorf("ListTools resolved a result with duplicate keys: %+v", tools)
+	}
+	callCtx, callCancel := context.WithTimeout(ctx, 2*time.Second)
+	res, err := c.CallTool(callCtx, "echo", nil)
+	callCancel()
+	if err == nil {
+		t.Errorf("CallTool resolved a result with case-folded keys: %s", res)
+	}
 }
