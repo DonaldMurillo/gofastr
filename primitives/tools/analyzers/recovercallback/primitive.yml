@@ -31,6 +31,10 @@ invariants:
     rule: A deferred function literal or a deferred named guard whose body always calls recover directly in its own frame, and never panics, protects its node, stops the flood there, and covers literals that run synchronously in it; a goroutine literal keeps no credit from its launcher, and a recover inside a nested literal counts for nothing.
     enforced_by:
       - test: internal/analyzers/recovercallback.TestRecoverCallback
+  - id: recovering-runner-protects-its-literal
+    rule: A function literal passed to a package-local function that has such a recover on its own frame and calls that parameter directly, not in a go statement, a defer or a nested literal, runs under that recover; a runner that launches, defers or only stores the parameter gives no credit.
+    enforced_by:
+      - test: internal/analyzers/recovercallback.TestRecoverCallback
   - id: imported-guards-travel-as-facts
     rule: An exported function whose body is such a direct recover guard exports a directRecoverFact, and a deferred imported function earns the credit only through that fact.
     enforced_by:
@@ -48,6 +52,14 @@ invariants:
     enforced_by:
       - test: internal/analyzers/recovercallback.TestRecoverCallback
 decisions:
+  - id: runner-credit
+    date: 2026-11-30
+    status: accepted
+    decision: The analyzer credits a literal handed to a recovering runner such as core/mcp's guarded, which wraps every gate and handler call in one recover.
+    rejected:
+      - option: Allow markers at each guarded call site.
+        why: They would silence the analyzer where the protection is real and checkable, and would stay behind if guarded lost its recover.
+    upholds: [recovering-runner-protects-its-literal]
   - id: transitive-dispatch-path
     date: 2026-09-02
     status: accepted
