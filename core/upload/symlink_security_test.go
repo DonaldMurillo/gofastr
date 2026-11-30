@@ -15,7 +15,7 @@ import (
 
 // Pins symlink-escape refusal at every LocalStorage surface, found by the
 // 2026-09-04 red-probe round; fixed by routing Save, open (Get/GetRange),
-// Delete, and Exists through resolveKey → ResolveUnderRoot, which proves
+// Delete, and Exists through resolve → ResolveUnderRoot, which proves
 // containment on the symlink-resolved chain (leaf included) before any
 // filesystem call.
 // Property: a storage key that resolves INSIDE the base directory lexically but
@@ -23,7 +23,7 @@ import (
 // every surface: write, read, range-read, existence check, and delete.
 // Surfaces: core/upload/local.go:Save, core/upload/local.go:open (serves Get
 // and GetRange), core/upload/local.go:Delete, core/upload/local.go:Exists —
-// all behind resolveKey, the single enforcement point. The sibling contract is
+// all behind resolve, the single enforcement point. The sibling contract is
 // framework/contracts TestApplyRefusesSymlinkEscape; battery/storage's
 // LocalStorage holds the same line through the shared ResolveUnderRoot.
 func TestLocalStorageRefusesSymlinkEscape(t *testing.T) {

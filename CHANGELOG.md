@@ -26,6 +26,11 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Added
 
+- **`upload.LocalOption`, `upload.WithPermissions`, `upload.WithTempDir`
+  and `upload.LocalStorage.BaseDir`.** `upload.NewLocalStorage` takes
+  `battery/storage`'s options, because `storage.LocalStorage` is now
+  `upload.LocalStorage` and the two packages share one local backend. See
+  [Storage](framework/docs/content/storage.md#the-local-backend).
 - **`mcp.NegotiateProtocolVersion`, `mcp.VersionHeaderError`,
   `mcp.DecodeEnvelope` and `mcp.ToolNotFound`** export core/mcp's
   `initialize` negotiation, its `MCP-Protocol-Version` check, its strict
@@ -124,6 +129,22 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Changed
 
+- **`upload.LocalStorage.Delete` on a missing key now returns nil**
+  instead of an error wrapping `os.ErrNotExist`. A key naming a directory
+  also returns nil and leaves the directory, as `storage.LocalStorage`
+  already did. Code that checked `errors.Is(err, os.ErrNotExist)` keeps
+  working.
+- **`upload.LocalStorage.Save` refuses a key that is not portable to
+  Windows**, one holding a control byte or one starting with `\`, with
+  `upload.ErrInvalidKey`, as `storage.LocalStorage` did. Objects already
+  stored under such keys stay readable and removable.
+- **`upload.LocalStorage` reads refuse a key holding a NUL byte** with
+  `upload.ErrInvalidKey` (a `400` from `upload.ServeHandler`, not a `500`),
+  answer a canceled context with its error, and word their errors like
+  `storage.LocalStorage`'s: `storage: open "<key>": ...`.
+- **`storage.LocalStorage` and `storage.LocalOption` are aliases of the
+  `upload` types**, and a store built with `WithPermissions(0)` or as a
+  bare struct saves files `0o600` instead of mode `0`.
 - **The harness MCP server speaks the revisions core/mcp speaks.**
   `initialize` negotiates 2025-11-25, 2025-06-18 or 2025-03-26 instead of
   always answering 2024-11-05; over HTTP an unsupported or repeated
