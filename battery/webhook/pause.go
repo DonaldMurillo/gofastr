@@ -71,20 +71,30 @@ func (m *Manager) authorized(ctx context.Context, sub Subscriber, event string) 
 
 // authorizeBudget is how long the hook may take before a send of claimed
 // delivery d: the authorize deadline, cut so the claim still leaves the
-// send its time. Zero or less means the claim cannot fit the hook.
+// send its full budget. Zero or less means the claim cannot fit the hook.
 func (m *Manager) authorizeBudget(d Delivery) time.Duration {
 	if d.claimedUntil.IsZero() {
 		return m.authorizeTimeout
 	}
-	return min(m.authorizeTimeout, d.claimedUntil.Sub(m.nowFn())-m.sendBudget())
+	return min(m.authorizeTimeout, d.claimedUntil.Sub(m.nowFn())-m.authorizedSendBudget())
 }
 
 // authorizedWithin is authorized with its own deadline; a global
 // subscriber, or no hook, is always authorized, and a timeout or a panic
 // is a refusal.
 func (m *Manager) authorizedWithin(ctx context.Context, sub Subscriber, event string, timeout time.Duration) bool {
+	ok, answered := m.askAuthorize(ctx, sub, event, timeout)
+	if !answered {
+		m.logf("webhook: AuthorizeScoped did not answer within %s (subscriber %s refused)", timeout, sub.ID)
+	}
+	return ok
+}
+
+// askAuthorize is authorizedWithin that also reports whether the hook
+// answered before its deadline or ctx ended.
+func (m *Manager) askAuthorize(ctx context.Context, sub Subscriber, event string, timeout time.Duration) (ok, answered bool) {
 	if !m.asksAuthorization(sub) {
-		return true
+		return true, true
 	}
 	actx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
@@ -101,10 +111,9 @@ func (m *Manager) authorizedWithin(ctx context.Context, sub Subscriber, event st
 	}()
 	select {
 	case ok := <-answer:
-		return ok
+		return ok, true
 	case <-actx.Done():
-		m.logf("webhook: AuthorizeScoped did not answer within %s (subscriber %s refused)", timeout, sub.ID)
-		return false
+		return false, false
 	}
 }
 

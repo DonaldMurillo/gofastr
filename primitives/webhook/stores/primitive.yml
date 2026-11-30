@@ -20,10 +20,11 @@ invariants:
     enforced_by:
       - test: battery/webhook.TestRecordOutcomeOnEveryStore
   - id: previous-secret-is-sealed
-    rule: Every store keeps a subscriber's PreviousSecret and PreviousSecretUntil and clears them when stored empty, and SQLStore seals the previous secret with the SecretCodec like the current one, drops an expired one on read without decoding it, and exports it sealed.
+    rule: Every store keeps a subscriber's PreviousSecret and PreviousSecretUntil and clears them when stored empty, every store drops one whose overlap has ended on read, judged by the clock New points it at (the Manager's, which signing reads; the wall clock before any New), and SQLStore seals the previous secret with the SecretCodec like the current one, drops an ended one without decoding it, and exports it sealed.
     enforced_by:
       - test: battery/webhook.TestPreviousSecretRoundTripsOnEveryStore
       - test: battery/webhook.TestExpiredPreviousSecretIsNotDecoded
+      - test: battery/webhook.TestPreviousSecretExpiresByTheManagerClock
       - test: battery/webhook.TestScopedSubscriberExportImportRoundTrip
   - id: created-by-is-kept
     rule: Every store keeps the CreatedBy of a subscriber's first write through every later write, and the subscriber export carries it with the run and the revision.

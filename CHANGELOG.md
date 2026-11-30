@@ -76,7 +76,8 @@ few lines, and link the PR or the docs page for the rest.
   `Subscriber.Revision`, `webhook.ErrConflict` and `webhook.RetryOnConflict`:
   a `Subscribe` of a subscriber read from the store fails with
   `ErrConflict` if it changed since, so a stale write cannot undo a
-  rotation.
+  rotation, and `Subscribe` answers the revision the store now holds. Both
+  stores drop an ended previous secret on read by the Manager's clock.
 - **Webhook auto-pause and re-authorization**: `Options.AutoPauseAfter`
   pauses a subscriber after N dead deliveries in a row and calls
   `Options.OnAutoPause` once; `Subscriber.ConsecutiveFailures` and the
@@ -84,7 +85,9 @@ few lines, and link the PR or the docs page for the rest.
   `consecutive_failures`). `Options.AuthorizeScoped` re-checks owner and
   tenant subscribers at publish and before each send, under a 5s deadline,
   and with it set `New` raises a `LeasedStore`'s `LeasePeriod` to hold
-  that deadline plus the client timeout; `Subscriber.CreatedBy` (SQL column `created_by`) names who made one, and
+  that deadline, the full client timeout and a claim slack of
+  max(2s, a fifth of the two), and a send starts only with the full client
+  timeout left on its claim; `Subscriber.CreatedBy` (SQL column `created_by`) names who made one, and
   `webhookapi.New` refuses a Manager without the hook unless
   `Config.SkipReauthorization`. Test sends neither count toward nor reset
   the run, and an auto-pause bumps the revision, so a stale write cannot
