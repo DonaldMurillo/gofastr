@@ -71,6 +71,10 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Changed
 
+- **`gofastr build` and `check-embed` print one verdict.** Both now print
+  every note with a `check-embed:` prefix, the same fix line for a server
+  action, and the same advice for a path they cannot verify.
+
 - **The embed gates catch more server-action calls.** The embed boot
   check and `check-embed` now refuse client JS that reads
   `G.serverAction` in any way, including `G.serverAction.call(...)`,
