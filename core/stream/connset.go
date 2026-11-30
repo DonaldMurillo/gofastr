@@ -2,9 +2,8 @@ package stream
 
 import "sync"
 
-// connSet is the registration Hub and StateChannel share: each connection
-// with a value, a close watcher that ends with its registration, and a
-// closeAll that refuses later registrations.
+// connSet holds Hub's and StateChannel's connections, each with a value
+// and a close watcher that ends with its registration.
 type connSet[V any] struct {
 	mu      sync.RWMutex
 	conns   map[*WebSocketConn]V
