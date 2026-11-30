@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/DonaldMurillo/gofastr/framework/event"
@@ -79,7 +80,7 @@ func TestScopeAdmits(t *testing.T) {
 		{Scope{Tenant: "t1"}, Scope{Owner: "a"}, false},
 		{Scope{Tenant: "t1"}, Scope{}, false},
 		{Scope{Owner: "a"}, Scope{Owner: "a"}, true},
-		{Scope{Owner: "a"}, Scope{Owner: "a", Tenant: "t1"}, true},
+		{Scope{Owner: "a"}, Scope{Owner: "a", Tenant: "t1"}, false},
 		{Scope{Owner: "a"}, Scope{Owner: "b"}, false},
 		{Scope{Owner: "a"}, Scope{}, false},
 		{Scope{Owner: "a"}, Scope{Tenant: "t1"}, false},
@@ -201,7 +202,7 @@ func TestScopingIsOffByDefault(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if s.ScopingEnabled() || hasScopeColumns(db, "webhook_subscribers") {
+	if has, err := hasScopeColumns(ctx, db, "webhook_subscribers"); s.ScopingEnabled() || has || err != nil {
 		t.Error("a default SQLStore added the scope columns")
 	}
 	defer func() {
@@ -245,7 +246,8 @@ func TestPublishScopedReachesOnlyAdmittedSubscribers(t *testing.T) {
 		ctx := context.Background()
 		m := New(s, Options{Scoped: true})
 		for i, sc := range scopeMatrix {
-			if _, err := m.SubscribeIn(ctx, sc, Subscriber{ID: string(rune('a' + i)), URL: "https://example.com/h", Secret: "x"}); err != nil {
+			if _, err := m.Subscribe(ctx, Subscriber{ID: string(rune('a' + i)), URL: "https://example.com/h", Secret: "x",
+				Owner: sc.Owner, Tenant: sc.Tenant}); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -288,30 +290,102 @@ func TestPublishScopedReachesOnlyAdmittedSubscribers(t *testing.T) {
 	})
 }
 
-// The bridge publishes a CRUD event under the owner and tenant it stamps.
+// The bridge publishes a CRUD event under the owner and tenant it stamps,
+// and to owner and tenant subscribers only through a projector: the stored
+// record it carries holds fields a user may not read.
 func TestBridgeRecordsEventTenant(t *testing.T) {
 	ctx := context.Background()
 	store := NewMemoryStore()
 	mgr := New(store, Options{Scoped: true})
+	global, err := mgr.Subscribe(ctx, Subscriber{URL: "https://example.com/h", Secret: "s"})
+	if err != nil {
+		t.Fatal(err)
+	}
 	tenantSub, err := mgr.SubscribeIn(ctx, Scope{Tenant: "t1"}, Subscriber{URL: "https://example.com/h", Secret: "s"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	otherSub, err := mgr.SubscribeIn(ctx, Scope{Tenant: "t2"}, Subscriber{URL: "https://example.com/h", Secret: "s"})
+	ownerSub, err := mgr.SubscribeIn(ctx, Scope{Owner: "u1", Tenant: "t1"}, Subscriber{URL: "https://example.com/h", Secret: "s"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	bus := event.NewEventBus()
-	defer BridgeWithOptions(bus, mgr, nil, WithBridgeProjector(func(_ context.Context, ev event.Event) (event.Event, bool) {
+	emit := func(bus *event.EventBus) {
+		_ = bus.Emit(ctx, event.Event{Type: event.EntityCreated, Data: map[string]any{
+			event.DataKeyOwnerID: "u1", event.DataKeyTenantID: "t1", "record": map[string]any{"id": 1, "secretNote": "x"},
+		}})
+	}
+	plain := event.NewEventBus()
+	defer Bridge(plain, mgr)()
+	emit(plain)
+	if ds, _ := store.ListDeliveries(ctx, global.ID, 0); len(ds) != 1 || ds[0].Owner != "u1" {
+		t.Errorf("global subscriber deliveries = %+v, want one owned by u1", ds)
+	}
+	for _, sub := range []Subscriber{tenantSub, ownerSub} {
+		if ds, _ := store.ListDeliveries(ctx, sub.ID, 0); len(ds) != 0 {
+			t.Errorf("scoped subscriber %+v got the stored record through a bridge with no projector", sub.Scope())
+		}
+	}
+	projected := event.NewEventBus()
+	defer BridgeWithOptions(projected, mgr, nil, WithBridgeProjector(func(_ context.Context, ev event.Event) (event.Event, bool) {
 		return ev, true
 	}))()
-	_ = bus.Emit(ctx, event.Event{Type: event.EntityCreated, Data: map[string]any{
-		event.DataKeyOwnerID: "u1", event.DataKeyTenantID: "t1", "record": map[string]any{"id": 1},
-	}})
-	if ds, _ := store.ListDeliveries(ctx, tenantSub.ID, 0); len(ds) != 1 || ds[0].Owner != "u1" {
-		t.Errorf("tenant t1 subscriber deliveries = %+v, want one owned by u1", ds)
+	emit(projected)
+	for _, sub := range []Subscriber{tenantSub, ownerSub} {
+		if ds, _ := store.ListDeliveries(ctx, sub.ID, 0); len(ds) != 1 || ds[0].Owner != "u1" {
+			t.Errorf("scoped subscriber %+v deliveries = %+v, want one owned by u1", sub.Scope(), ds)
+		}
 	}
-	if ds, _ := store.ListDeliveries(ctx, otherSub.ID, 0); len(ds) != 0 {
-		t.Errorf("tenant t2 subscriber got tenant t1's event")
+}
+
+// PublishScopedFunc gives each owner or tenant subscriber the payload its
+// function answers, skips one it refuses or answers with a payload that is
+// not JSON or too large, and still delivers to the rest.
+func TestPublishScopedFuncSkipsOnlyTheRefusedSubscriber(t *testing.T) {
+	ctx := context.Background()
+	store := NewMemoryStore()
+	m := New(store, Options{Scoped: true})
+	ev := Scope{Owner: "a", Tenant: "t1"}
+	ids := map[string]string{}
+	for _, name := range []string{"global", "tenant", "refused", "notjson", "huge"} {
+		sc := ev
+		switch name {
+		case "global":
+			sc = Scope{}
+		case "tenant":
+			sc = Scope{Tenant: "t1"}
+		}
+		sub, err := m.Subscribe(ctx, Subscriber{ID: name, URL: "https://example.com/h", Secret: "x", Owner: sc.Owner, Tenant: sc.Tenant})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids[name] = sub.ID
+	}
+	huge := []byte(`"` + strings.Repeat("x", MaxPayloadBytes) + `"`)
+	n, err := m.PublishScopedFunc(ctx, ev, "order.created", []byte(`{"app":1}`), func(s Subscriber) ([]byte, bool) {
+		switch s.ID {
+		case "tenant":
+			return []byte(`{"view":"tenant"}`), true
+		case "notjson":
+			return []byte(`{`), true
+		case "huge":
+			return huge, true
+		}
+		return nil, false
+	})
+	if err != nil || n != 2 {
+		t.Fatalf("PublishScopedFunc = %d, %v; want 2 deliveries", n, err)
+	}
+	want := map[string]string{"global": `{"app":1}`, "tenant": `{"view":"tenant"}`}
+	for name, id := range ids {
+		ds, _ := store.ListDeliveries(ctx, id, 0)
+		switch body, ok := want[name]; {
+		case ok && (len(ds) != 1 || string(ds[0].Payload) != body):
+			t.Errorf("%s deliveries = %+v, want one carrying %s", name, ds, body)
+		case !ok && len(ds) != 0:
+			t.Errorf("%s got a delivery it should have been skipped for", name)
+		}
+	}
+	if n, err := m.PublishScoped(ctx, ev, "order.created", nil); err != nil || n != 5 {
+		t.Errorf("PublishScoped with a nil payload = %d, %v; want every admitted subscriber (5)", n, err)
 	}
 }
