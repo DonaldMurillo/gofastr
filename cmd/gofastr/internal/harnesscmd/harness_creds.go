@@ -1,7 +1,6 @@
 package harnesscmd
 
 import (
-	"crypto/rand"
 	"errors"
 	"fmt"
 	"io"
@@ -12,7 +11,6 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/cli"
 	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/provider/credstore"
-	"github.com/DonaldMurillo/gofastr/internal/fileperm"
 )
 
 func runHarnessCreds(args []string) {
@@ -149,8 +147,7 @@ func openCredstore() (*credstore.EncryptedFileStore, error) {
 	if err != nil {
 		return nil, err
 	}
-	credPath := filepath.Join(xdgConfig, "creds.enc")
-	return credstore.NewEncryptedFileStore(credPath, key)
+	return credstore.OpenDir(xdgConfig, key)
 }
 
 func resolveHarnessXDGConfig() (string, error) {
@@ -185,39 +182,13 @@ func harnessDirs() (config, state string, err error) {
 const noCredstoreKeyHelp = "no credential-store key configured: set GOFASTR_HARNESS_PASSPHRASE, or provide a 32-byte key via GOFASTR_HARNESS_MACHINE_KEY"
 
 func deriveCredstoreKeyFromEnv(xdgConfig string) ([]byte, error) {
-	if mk, err := machineKeyFromEnv(); err != nil {
+	mk, err := machineKeyFromEnv()
+	if err != nil {
 		return nil, fmt.Errorf("GOFASTR_HARNESS_MACHINE_KEY: %w", err)
-	} else if len(mk) == 32 {
-		return mk, nil
 	}
-
-	pass := os.Getenv("GOFASTR_HARNESS_PASSPHRASE")
-	if pass == "" {
+	key, err := credstore.DirKey(xdgConfig, mk, os.Getenv("GOFASTR_HARNESS_PASSPHRASE"))
+	if errors.Is(err, credstore.ErrNoKey) {
 		return nil, errors.New(noCredstoreKeyHelp)
 	}
-
-	saltPath := filepath.Join(xdgConfig, "salt")
-	salt, err := credsReadOrCreateSalt(saltPath)
-	if err != nil {
-		return nil, fmt.Errorf("salt: %w", err)
-	}
-	return credstore.DeriveKey([]byte(pass), salt), nil
-}
-
-func credsReadOrCreateSalt(path string) ([]byte, error) {
-	data, err := os.ReadFile(path)
-	if err == nil && len(data) >= 16 {
-		return data, nil
-	}
-	if err != nil && !os.IsNotExist(err) {
-		return nil, err
-	}
-	salt := make([]byte, 32)
-	if _, err := rand.Read(salt); err != nil {
-		return nil, fmt.Errorf("generate salt: %w", err)
-	}
-	if err := fileperm.WriteOwnerOnly(path, salt); err != nil {
-		return nil, fmt.Errorf("write salt: %w", err)
-	}
-	return salt, nil
+	return key, err
 }
