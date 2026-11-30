@@ -13,6 +13,13 @@ twins:
         note: memoryIdempotencyStore.Begin and reapLocked.
       - path: core/middleware/idempotency_sql.go
         note: SQLIdempotencyStore.Begin, its rate-limited reap and Finish.
+  - job: Keep an indexed min-heap of deadlines to reclaim expired entries before evicting live ones at capacity.
+    why: The cache uses a heapIndex of -1 for entries without a TTL, while every idempotency entry has a deadline; both can use a generic internal/expiryheap later.
+    sites:
+      - path: core/middleware/idempotency.go
+        note: idemExpiryHeap maintains heap positions on Swap and Push and removes the tail on Pop.
+      - path: battery/cache/memory.go
+        note: expiryHeap maintains heap positions the same way and also sets heapIndex to -1 on Pop.
 invariants:
   - id: expired-idempotency-entries-leave-both-stores
     rule: An idempotency entry past its TTL no longer answers a Begin on the memory store or the SQL store, and the memory store schedules its periodic reap at most once per idemReapEvery, as the SQL store does.
