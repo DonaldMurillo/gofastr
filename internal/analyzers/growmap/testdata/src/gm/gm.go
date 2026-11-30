@@ -357,3 +357,26 @@ func (s *tickAfter) stream(r *http.Request, t *time.Ticker) {
 		<-t.C
 	}
 }
+
+// An unlabeled break in a select case leaves the select, not the loop,
+// so the sweep after it can run on done before any tick.
+type brokeOut struct {
+	seen map[string]bool
+}
+
+func (s *brokeOut) sweep(done <-chan struct{}) {
+	t := time.NewTicker(time.Minute)
+	defer t.Stop()
+	for {
+		select {
+		case <-done:
+			break
+		case <-t.C:
+		}
+		clear(s.seen)
+	}
+}
+
+func (s *brokeOut) add(r *http.Request) {
+	s.seen[r.RemoteAddr] = true // want `seen grows by a key derived from the caller`
+}

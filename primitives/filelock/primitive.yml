@@ -18,7 +18,7 @@ decisions:
   - id: os-lock-on-the-handle
     date: 2026-11-29
     status: accepted
-    decision: The lock is flock on Darwin, Linux and the BSDs and LockFileEx on the first byte on Windows, held by the open file, so a crash leaves nothing to clean up.
+    decision: The lock is flock on Darwin, Linux and the BSDs and LockFileEx on the first byte on Windows, held by the open file, so a crash leaves nothing to clean up. Every other system, a Unix target outside that list included, gets no lock, so TryLock reports it held and Lock returns at once (filelock_other.go).
     rejected:
       - option: A lock file created with O_EXCL and removed on exit.
         why: A crashed process leaves the file behind and every later start must guess whether its holder is alive.
