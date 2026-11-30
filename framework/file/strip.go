@@ -25,20 +25,12 @@ func StripMetadata() ProcessOption {
 
 const stripJPEGQuality = 95
 
-const stripMaxPixels int64 = 64 * 1024 * 1024
-
-const stripMaxJPEGScans = 64
-
-const stripMaxJPEGScanPixels = 10 * stripMaxPixels
-
-const stripMaxProgressiveJPEGBytes int64 = 512 << 20
-
 func checkStripPixelCap(w, h int) error {
 	if w <= 0 || h <= 0 {
 		return errors.New("strip: invalid image dimensions in header")
 	}
-	if int64(w) > stripMaxPixels/int64(h) {
-		return fmt.Errorf("strip: %dx%d header exceeds the %d-pixel decode cap", w, h, stripMaxPixels)
+	if int64(w) > jpegcost.DefaultMaxPixels/int64(h) {
+		return fmt.Errorf("strip: %dx%d header exceeds the %d-pixel decode cap", w, h, jpegcost.DefaultMaxPixels)
 	}
 	return nil
 }
@@ -64,7 +56,7 @@ func stripJPEG(data []byte) ([]byte, error) {
 	orient := 0
 	out := make([]byte, 0, len(data))
 	out = append(out, data[0], data[1])
-	i, inScan, scans := 2, false, 0
+	i, inScan := 2, false
 	sawEOI := false
 	for i < len(data) {
 		if inScan {
@@ -126,7 +118,6 @@ func stripJPEG(data []byte) ([]byte, error) {
 			}
 		case marker == 0xFE:
 		case marker == 0xDA:
-			scans++
 			out = append(out, data[i:segLenAt+segLen]...)
 			i = segLenAt + segLen
 			inScan = true
@@ -140,25 +131,15 @@ func stripJPEG(data []byte) ([]byte, error) {
 		return nil, errors.New("jpeg: missing EOI marker")
 	}
 	if orient >= 2 && orient <= 8 {
-		if scans > stripMaxJPEGScans {
-			return nil, fmt.Errorf("strip: JPEG carries %d scans, over the %d-scan decode cap", scans, stripMaxJPEGScans)
+		dims := func() (int, int, error) {
+			cfg, err := jpeg.DecodeConfig(bytes.NewReader(out))
+			if err != nil {
+				return 0, 0, fmt.Errorf("jpeg: decoding header for orientation bake: %w", err)
+			}
+			return cfg.Width, cfg.Height, nil
 		}
-		n, ok := jpegcost.ProgressiveCoeffBytes(out)
-		if !ok {
-			return nil, fmt.Errorf("strip: cannot estimate JPEG coefficient memory")
-		}
-		if n > stripMaxProgressiveJPEGBytes {
-			return nil, fmt.Errorf("strip: progressive JPEG needs %d bytes of coefficients, over the %d-byte decode cap", n, stripMaxProgressiveJPEGBytes)
-		}
-		cfg, err := jpeg.DecodeConfig(bytes.NewReader(out))
-		if err != nil {
-			return nil, fmt.Errorf("jpeg: decoding header for orientation bake: %w", err)
-		}
-		if err := checkStripPixelCap(cfg.Width, cfg.Height); err != nil {
-			return nil, err
-		}
-		if int64(scans) > stripMaxJPEGScanPixels/(int64(cfg.Width)*int64(cfg.Height)) {
-			return nil, fmt.Errorf("strip: JPEG carries %d scans of a %dx%d frame, over the %d pixel-scan decode budget", scans, cfg.Width, cfg.Height, stripMaxJPEGScanPixels)
+		if err := jpegcost.CheckDecode(out, dims, jpegcost.Limits{}); err != nil {
+			return nil, fmt.Errorf("strip: %w", err)
 		}
 		img, err := jpeg.Decode(bytes.NewReader(out))
 		if err != nil {
