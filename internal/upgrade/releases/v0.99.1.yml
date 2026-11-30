@@ -1,6 +1,10 @@
 version: v0.99.1
 title: SQL builder and config bounds validation, JSON cursor refusal, nullable SDK results and export checks
 notes:
+  - change: "App.ExportStatic rejects files that collide with exact redirect stub directories after case folding or Unicode normalization"
+    breaking: true
+    guidance: "Move the copied or generated file, or change the redirect source so none of its directory paths match the file after case folding and Unicode normalization."
+    nodetect: "Redirect routes and output file paths are assembled at export time."
   - change: "BREAKING - freeze.AppSpecYAML rejects map keys with control or invisible characters or invalid UTF-8"
     breaking: true
     guidance: "Rename the key named in the error in your Kiln world, then run freeze again."
