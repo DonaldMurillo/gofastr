@@ -144,14 +144,12 @@ func (ch *CrudHandler) forEntity(ent *entity.Entity) *CrudHandler {
 
 // probeDialect asks q for SELECT version(); certain is false for an
 // error other than SQLite's "no such function".
-func probeDialect(ctx context.Context, q interface {
-	QueryRowContext(context.Context, string, ...any) *sql.Row
-}) (pg, certain bool) {
-	var v string
-	if err := q.QueryRowContext(ctx, "SELECT version()").Scan(&v); err != nil {
+func probeDialect(ctx context.Context, q query.RowQueryer) (pg, certain bool) {
+	pg, err := query.ProbePostgres(ctx, q)
+	if err != nil {
 		return false, strings.Contains(strings.ToLower(err.Error()), "no such function")
 	}
-	return strings.Contains(strings.ToLower(v), "postgresql"), true
+	return pg, true
 }
 
 func (ch *CrudHandler) keyColumn() (string, error) {
