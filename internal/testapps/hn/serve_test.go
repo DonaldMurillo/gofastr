@@ -49,9 +49,11 @@ func TestPageBelowOneIs404(t *testing.T) {
 }
 
 func TestStoredTextIsEscapedAndItsURLsLinked(t *testing.T) {
-	got := string(render.Join(paragraphList("a <b>tag</b> and https://x.example/y.\n\nsecond")...))
-	if strings.Contains(got, "<b>") || !strings.Contains(got, "&lt;b&gt;") {
-		t.Errorf("stored markup was not escaped: %s", got)
+	got := string(render.Join(paragraphList("a <b>tag</b> and https://x.example/y. then <i>tail</i>\n\n<u>no url</u>")...))
+	for _, tag := range []string{"b", "i", "u"} {
+		if strings.Contains(got, "<"+tag+">") || !strings.Contains(got, "&lt;"+tag+"&gt;") {
+			t.Errorf("stored <%s> was not escaped: %s", tag, got)
+		}
 	}
 	if !strings.Contains(got, `href="https://x.example/y"`) || strings.Count(got, "<p") != 2 {
 		t.Errorf("want a link without the trailing dot and two paragraphs: %s", got)

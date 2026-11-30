@@ -29,7 +29,7 @@ invariants:
     enforced_by:
       - test: internal/testapps/hn.TestNewsPagerLinksTheCanonicalTopPath
   - id: stored-text-escaped
-    rule: Stored text is escaped, split into paragraphs at blank lines, with each bare URL, less trailing punctuation, made a nofollow link.
+    rule: Stored text is escaped, the text before, between and after its URLs and every paragraph with none, split into paragraphs at blank lines, with each bare URL, less trailing punctuation, made a nofollow link.
     enforced_by:
       - test: internal/testapps/hn.TestStoredTextIsEscapedAndItsURLsLinked
   - id: no-live-channel
