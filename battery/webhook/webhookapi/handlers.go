@@ -12,6 +12,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/battery/webhook"
 	"github.com/DonaldMurillo/gofastr/core/handler"
 	"github.com/DonaldMurillo/gofastr/core/i18n"
+	"github.com/DonaldMurillo/gofastr/core/netguard"
 	"github.com/DonaldMurillo/gofastr/core/router"
 )
 
@@ -22,6 +23,7 @@ var (
 	reasonJSONOnly         = i18n.Define("webhookapi.json_only", "send the body as application/json")
 	reasonBadEvents        = i18n.Define("webhookapi.bad_events", "events must name one or more catalog events, each once")
 	reasonBadWebhook       = i18n.Define("webhookapi.bad_webhook", "the webhook was refused: {{detail}}")
+	reasonNeedHTTPS        = i18n.Define("webhookapi.need_https", "the webhook URL must start with https://")
 	reasonLimit            = i18n.Define("webhookapi.limit", "you have reached the limit of {{max}} webhooks")
 	reasonTooSoon          = i18n.Define("webhookapi.too_soon", "a test was sent moments ago; try again shortly")
 	reasonPaused           = i18n.Define("webhookapi.paused", "the webhook is paused; resume it to send a test")
@@ -128,6 +130,10 @@ func (h handlers) create(w http.ResponseWriter, r *http.Request) {
 		writeFail(w, r, http.StatusBadRequest, reasonBadEvents)
 		return
 	}
+	if !h.api.checkURL(body.URL) {
+		writeFail(w, r, http.StatusBadRequest, reasonNeedHTTPS)
+		return
+	}
 	ctx := r.Context()
 	mgr := h.api.cfg.Manager
 	have, err := mgr.SubscribersIn(ctx, s)
@@ -190,6 +196,10 @@ func (h handlers) update(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if body.URL != nil {
+		if !h.api.checkURL(*body.URL) {
+			writeFail(w, r, http.StatusBadRequest, reasonNeedHTTPS)
+			return
+		}
 		sub.URL = *body.URL
 	}
 	if body.Events != nil {
@@ -325,8 +335,13 @@ func writeRefusal(w http.ResponseWriter, r *http.Request, err error) {
 }
 
 // refusalDetail is Subscribe's own message without the package prefix; it
-// names what was wrong with the caller's input and holds no secret.
+// names what was wrong with the caller's input and holds no secret. An
+// internal-address refusal gets a fixed text: its message names the
+// address the host resolved to.
 func refusalDetail(err error) string {
+	if errors.Is(err, netguard.ErrInternalTarget) {
+		return "the URL points to a private or internal address"
+	}
 	return strings.TrimPrefix(err.Error(), "webhook: ")
 }
 
