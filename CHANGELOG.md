@@ -40,12 +40,18 @@ few lines, and link the PR or the docs page for the rest.
   binaries read them as global subscribers. See
   [Outbound webhooks](framework/docs/content/webhooks.md#owner-and-tenant-subscribers-opt-in).
 - **User webhooks get the read shape of a record**: `App.ProjectEvent` (and
-  `crud.CrudHandler.ProjectEvent`) returns a CRUD event the way a GET shows
-  it. `webhook.WithBridgeProjector(app.ProjectEvent)` sends owner and tenant
-  subscribers that view; without it they get no bridged events. Global
-  subscribers still get the stored record, Mask fields unmasked.
-  `Manager.PublishScopedViews` splits the two payloads. New
-  `event.DataKeyEntity`.
+  `crud.CrudHandler.ProjectEvent`) returns a CRUD event the way a GET by the
+  context's caller shows it, with the GET's read gates (read route, sign-in,
+  `Access.Read` on the record, owner and tenant match). With
+  `webhook.WithBridgeProjector(app.ProjectEvent)` and
+  `webhook.WithBridgeViewer(...)`, which builds each subscriber's reader,
+  owner and tenant subscribers get that view; without a projector they get
+  no bridged events, and without a viewer the reader is anonymous. Global
+  subscribers still get the stored record, Mask fields unmasked. New
+  `event.DataKeyEntity` and `event.DataKeyVersion`: a versioned entity's
+  CRUD events name their version, `App.ProjectEvent` reads them with that
+  version's config, and a versioned `_events` stream carries only its own
+  version's events.
 - **Project CLI plugins can declare `go_package` and `config`**
   in `gofastr.settings.yml`. `gofastr plugin trust` builds and verifies the Go
   command before caching its executable. See

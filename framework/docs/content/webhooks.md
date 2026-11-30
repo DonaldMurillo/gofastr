@@ -81,39 +81,60 @@ tenant. Give one only to the tenant's admins.
 An event about no one (`Publish`, or a CRUD event with no owner or tenant)
 reaches only global subscribers. `Bridge` publishes each CRUD event under
 the `ownerId` and `tenantId` it carries (`event.DataKeyOwnerID`,
-`event.DataKeyTenantID`), to global subscribers only: the bus carries the
-stored record, with fields a user may not read, so owner and tenant
-subscribers get no bridged event. Publish to them yourself with
-`PublishScoped`, or with `PublishScopedFunc`, which takes one payload for
-global subscribers and a function that answers each owner or tenant
-subscriber's payload (or skips it; a payload that is not JSON or too
-large skips only that subscriber).
+`event.DataKeyTenantID`).
 
 ### What a user's subscriber receives from the bridge
 
 A CRUD event carries the stored record: Hidden fields are already gone, but
 Mask fields are not masked. Your own global subscribers get it as stored.
 Owner and tenant subscribers get a bridged event only through a projector,
-which shows the record the way a GET would:
+which shows the record the way a GET by the subscriber's reader would:
 
 ```go
 cancel := webhook.BridgeWithOptions(app.Events(), mgr, nil,
 	webhook.WithBridgeProjector(app.ProjectEvent),
+	webhook.WithBridgeViewer(func(ctx context.Context, s webhook.Scope) context.Context {
+		// ctx already carries s.Tenant; sign in the subscriber's owner the way
+		// your auth middleware would (user, roles).
+		return signInAs(ctx, s.Owner)
+	}),
 )
 ```
 
-`App.ProjectEvent` runs the same checks as the entity's live event stream:
-it withholds a row the entity's ReadScope or BeforeList/BeforeGet hooks
-hide, masks Mask fields and runs AfterGet. The bridge views the record as a
-caller with no user in the event's tenant, so a mask or hook that keys on
-the reader's role takes its most restrictive branch. A redactor
-(`WithBridgeRedactor`) runs after the projector. Without a projector, owner
-and tenant subscribers receive no bridged events (the bridge logs this once).
+`App.ProjectEvent` applies the read gates a GET of the record applies:
+the entity must have a read route (`Exposure.CRUD` not off), an entity
+that is not `Public` needs a signed-in reader, the reader needs the
+`Access.Read` permission on that record (a Decider is asked about it),
+an `OwnerField` entity shows only the reader's own records unless the
+reader holds `Scope.CrossOwnerRead`, and a `MultiTenant` entity only the
+reader's tenant's. Then it withholds a row the entity's ReadScope or
+BeforeList/BeforeGet hooks hide, masks Mask fields and runs AfterGet. A
+versioned entity's event names its version (`event.DataKeyVersion`), and
+the record is read with that version's config; an event naming a version
+that is not registered is refused.
 
-Publishing yourself, `PublishScopedViews(ctx, scope, event, appPayload,
-scopedPayload)` sends one payload to global subscribers and another to
-owner and tenant subscribers; a nil `scopedPayload` skips them.
-`PublishScoped` sends the same payload to both.
+The reader is the context `WithBridgeViewer` builds for the subscriber's
+scope, from a context that carries only the subscriber's tenant. Without a
+viewer it is that anonymous context, so a non-public entity's records
+reach no user subscriber: the bridge fails closed. The projector runs
+once per distinct subscriber scope, and only when a subscriber of that
+scope matches the event. A redactor (`WithBridgeRedactor`) runs after the
+projector. A view the projector refuses, or that does not marshal, skips
+only that scope's subscribers; global subscribers still get the event.
+Without a projector, owner and tenant subscribers receive no bridged
+events (the bridge logs this once).
+
+An event that is not a CRUD lifecycle event (one you added to the
+bridge's event list) passes `App.ProjectEvent` unchanged, whatever
+`ownerId` it carries: it reaches the owner's subscribers as emitted, so
+emit only what that owner may read.
+
+Publishing yourself, `PublishScoped` sends the same payload, nil
+included, to every subscriber the event reaches. `PublishScopedFunc(ctx,
+scope, event, appPayload, scoped)` sends `appPayload` to global
+subscribers and asks `scoped` for each owner or tenant subscriber's
+payload; a false answer, or a payload that is not JSON or too large,
+skips only that subscriber.
 
 The scoped methods (`SubscribeIn`, `SubscribersIn`, `SubscriberIn`,
 `UnsubscribeIn`, `DeliveriesIn`, `DeliveryIn`, `ReplayIn`) take the
