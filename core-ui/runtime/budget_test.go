@@ -740,7 +740,11 @@ const (
 	// (TestPopoverTheBrowserWillNotRaiseStillDraws,
 	// framework/ui TestToastStackTheBrowserWillNotRaiseStillDraws and
 	// TestPopupPanelTheBrowserWillNotRaiseStillDraws): 17043 → 17093, plus 2.
-	coreGoalGZ = 12718 + 60 + 30 + 113 + 79 + 55 + 33 + 65 + 71 + 73 + 79 + 67 + 33 + 26 + 174 + 3 + 8 + 519 + 97 + 49 + 11 + 3 + 421 + 46 + 211 + 13 + 19 + 8 + 28 + 28 + 114 + 40 + 118 + 37 + 16 + 30 + 84 + 100 + 18 + 52 + 10 + 127 + 4 + 20 + 8 + 35 + 7 + 21 + 42 + 22 + 1 + 6 + 8 + 3 + 2 + 84 + 22 + 139 - 8 + 15 + 51 + 3 + 11 - 2 + 62 + 94 + 50 - 16 + 16 + 27 + 160 + 19 + 57 + 7 + 88 + 101 + 50
+	// The same day the signal paint takes 30 back: attr mode paints an object
+	// as the JSON the text mode and the SSR stamp show, and the text mode's
+	// four branches become that one expression
+	// (core-ui/store TestSignalPaintMatchesSSRStamp): 17093 → 17063, plus 2.
+	coreGoalGZ = 12718 + 60 + 30 + 113 + 79 + 55 + 33 + 65 + 71 + 73 + 79 + 67 + 33 + 26 + 174 + 3 + 8 + 519 + 97 + 49 + 11 + 3 + 421 + 46 + 211 + 13 + 19 + 8 + 28 + 28 + 114 + 40 + 118 + 37 + 16 + 30 + 84 + 100 + 18 + 52 + 10 + 127 + 4 + 20 + 8 + 35 + 7 + 21 + 42 + 22 + 1 + 6 + 8 + 3 + 2 + 84 + 22 + 139 - 8 + 15 + 51 + 3 + 11 - 2 + 62 + 94 + 50 - 16 + 16 + 27 + 160 + 19 + 57 + 7 + 88 + 101 + 50 - 30
 	// The window is still the constraint that matters, and the artifact still
 	// fits inside it in every deployment: nothing in the framework compresses
 	// runtime.js, so the bytes a browser receives are compressed by nginx, a
@@ -1286,7 +1290,9 @@ const (
 	// It cannot carve: it is the one step the popover module and the
 	// headless toast and disclosure modules share, and only the kernel is
 	// loaded before each of them. Two bytes of clearance, cliff fixture re-run.
-	coreCongestionWindowGZ = 19764
+	// The signal paint's one value-to-string expression (see coreGoalGZ)
+	// measures 19735 at level 1 (-27). Two bytes of clearance, cliff fixture re-run.
+	coreCongestionWindowGZ = 19737
 )
 
 // TestCoreBudgetAtPreLayout pins the opt-in budget derivation
@@ -1469,6 +1475,8 @@ func TestCoreBudgetAtPreLayout(t *testing.T) {
 		"every core HTML write and script URL goes through the Trusted Types policy": 101,
 		// Measured 17043 → 17093 (2026-11-30): TestPopoverTheBrowserWillNotRaiseStillDraws.
 		"the kernel's _raise is the one manual-popover step": 50,
+		// Measured 17093 → 17063 (2026-11-30): core-ui/store TestSignalPaintMatchesSSRStamp.
+		"text and attr paint share one value-to-string expression": -30,
 	}
 	sum := preLayoutCoreGZ + clearanceGZ
 	for _, v := range itemised {
@@ -2252,7 +2260,8 @@ func TestEmbedSizeBudgets(t *testing.T) {
 		// default CSP's Trusted Types enforcement, so the kernel's policy and
 		// the mount's _html call ship here too (TestRuntimeSwapsUnderTrustedTypes).
 		// 12418 measured + 2 (2026-11-30): the kernel's _raise ships here too.
-		frameBudgetGZ = 12*1024 + 132
+		// 12387 measured + 2 the same day: the signal paint's one expression.
+		frameBudgetGZ = 12*1024 + 101
 	)
 
 	loader, err := EmbedLoaderJS()
