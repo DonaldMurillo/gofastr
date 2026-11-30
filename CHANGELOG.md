@@ -179,6 +179,30 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- **Every spelling of `api_prefix` now names the path the framework
+  mounts.** With `v1//api`, `./v1/api` or `v1/api/.`, generated screens
+  posted to `/v1//api/...` and the PWA deny list, the route checks, the Go
+  SDK and its `local` client, the generated CLI and the `sdkdocs` reference
+  named paths the server never mounts, while the API answered at
+  `/v1/api`. `auth.RequireAPIScopes` and `WithBFFPosture` watched that
+  wrong path too, so with such a prefix a read-only token could write and
+  a foreign Origin reached the API. All of them now clean the prefix the
+  way `framework.WithAPIPrefix` does
+  ([#950](https://github.com/DonaldMurillo/gofastr/pull/950)).
+
+- **`gofastr generate app` writes a `stubs.go` that compiles when every
+  hook, middleware or plugin of a kind is skipped** for a name that is not
+  a Go identifier; it imported `context`, `net/http` or the framework
+  for stubs it never wrote
+  ([#950](https://github.com/DonaldMurillo/gofastr/pull/950)).
+
+- **A `//gofastr:allow` marker on a line of its own covers the next
+  non-blank line in the core-ui source lints too**, as it already did in
+  `gofastr verify` and the vettool. `check-csp` (GOFASTR1805) and the
+  runtime JavaScript lints covered only the line right below the marker,
+  so a blank line between marker and code waived nothing
+  ([#954](https://github.com/DonaldMurillo/gofastr/pull/954)).
+
 - **`gofastr generate app` no longer follows a font download's redirect
   to another host or to plain http.** It asks only https fonts.googleapis.com
   and fonts.gstatic.com for a theme's fonts, but followed any redirect

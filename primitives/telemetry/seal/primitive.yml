@@ -11,6 +11,11 @@ invariants:
       - test: internal/telemetry.TestInterruptedSealLeavesTheDayReadableOnce
     applies:
       - internal/telemetry/store.go
+  - id: sealed-files-owner-only
+    rule: Sealing and rebuilding an index create the blocks, the summaries and the index 0o600, the mode of the day file they replace.
+    enforced_by:
+      - test: internal/telemetry.TestSealedDayHoldsTheSameLinesAsOneGzipStream
+      - test: internal/telemetry.TestDamagedIndexIsRefusedAndRebuilt
   - id: index-renamed-last
     rule: sealDay renames the blocks and the summaries into place before the index, and rebuildIndex the summaries before the index.
     judge: Does this change put a day's index in place before its blocks or summaries, or remove the plain file before the index is in place?

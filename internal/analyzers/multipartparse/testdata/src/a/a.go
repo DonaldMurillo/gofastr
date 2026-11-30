@@ -172,3 +172,43 @@ func parseThenLeave(r *http.Request) string {
 	}
 	return ""
 }
+
+func containsAccepts(r *http.Request) string {
+	if strings.Contains(r.Header.Get("Content-Type"), "multipart/form-data") {
+		_ = r.ParseForm() // want `multipartparse: containsAccepts accepts`
+		return r.PostForm.Get("q")
+	}
+	return ""
+}
+
+func equalFoldAccepts(r *http.Request) string {
+	if strings.EqualFold(bareContentType(r), "multipart/form-data") {
+		_ = r.ParseForm() // want `multipartparse: equalFoldAccepts accepts`
+		return r.PostForm.Get("q")
+	}
+	return ""
+}
+
+func hasSuffixAccepts(r *http.Request) string {
+	if strings.HasSuffix(bareContentType(r), "multipart/form-data") {
+		_ = r.ParseForm() // want `multipartparse: hasSuffixAccepts accepts`
+		return r.PostForm.Get("q")
+	}
+	return ""
+}
+
+func multipartReader(r *http.Request) { // want multipartReader:"readsMultipart"
+	if !isFormRequest(r) {
+		return
+	}
+	_ = r.ParseForm()
+	mr, err := r.MultipartReader()
+	if err == nil {
+		_ = mr
+	}
+}
+
+func setsHeader(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "multipart/form-data")
+	_ = r.ParseForm()
+}

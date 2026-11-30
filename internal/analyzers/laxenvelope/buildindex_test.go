@@ -79,3 +79,30 @@ func TestBuildIndexWalksLikeSourcewalk(t *testing.T) {
 		t.Fatalf("indexed %v, want %v", got, want)
 	}
 }
+
+func TestBuildIndexResolvesQualifiedNamesPerFunction(t *testing.T) {
+	root := t.TempDir()
+	files := map[string]string{
+		"go.mod": "module example.test\n",
+		"p/p.go": "package p\n\nimport (\n\t\"example.test/handler\"\n\t\"example.test/proto\"\n)\n\n" +
+			"type Own struct{}\n\n" +
+			"func declares() {\n\tvar x proto.T\n\t_ = x\n}\n\n" +
+			"func decodes(b []byte, x map[string]any) {\n\t_ = handler.UnmarshalStrict(b, &x)\n}\n\n" +
+			"func bare(b []byte) {\n\tvar o Own\n\t_ = handler.UnmarshalStrict(b, &o)\n}\n\n" +
+			"func control(b []byte) {\n\tvar z proto.Z\n\t_ = handler.UnmarshalStrict(b, &z)\n}\n",
+	}
+	for name, body := range files {
+		path := filepath.Join(root, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got := buildIndex(root, "example.test").strict
+	want := map[string]string{"example.test/proto.Z": "example.test/p"}
+	if !maps.Equal(got, want) {
+		t.Fatalf("indexed %v, want %v", got, want)
+	}
+}

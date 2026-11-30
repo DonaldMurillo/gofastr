@@ -18,9 +18,10 @@ invariants:
       - test: internal/analyzers/rootwrite.TestRootWrite
       - test: internal/analyzers/rootread.TestRootRead
   - id: checks-dominate-the-sink
-    rule: A guard call and an Lstat check count only when they sit before the sink in a statement that dominates it.
+    rule: A guard call and an Lstat check count only when they sit before the sink in a statement that dominates it; one after the sink, or in a branch the sink does not take, checks nothing.
     enforced_by:
       - test: internal/analyzers/rootwrite.TestRootWrite
+      - test: internal/analyzers/rootwrite.TestRootWriteLstatMustDominateTheSink
   - id: guards-are-judged-by-their-bodies
     rule: A function is a symlink guard when its body, to a fixpoint through wrappers, calls a guard or reads the ModeSymlink bit of an os.Lstat result it holds, and never by its name; an Lstat beside an unrelated ModeSymlink test is no guard.
     enforced_by:
@@ -31,9 +32,10 @@ invariants:
     enforced_by:
       - test: internal/analyzers/rootwrite.TestRootWrite
   - id: lstat-leaf-check
-    rule: LstatLeafCheck holds only when an os.Lstat of the sink's own target runs before it and the ModeSymlink bit of that Lstat's FileInfo is read.
+    rule: LstatLeafCheck holds only when an os.Lstat of the sink's own target dominates the sink and the ModeSymlink bit of that Lstat's FileInfo is read.
     enforced_by:
       - test: internal/analyzers/rootwrite.TestRootWrite
+      - test: internal/analyzers/rootwrite.TestRootWriteLstatMustDominateTheSink
 decisions:
   - id: evalsymlinks-is-no-guard
     date: 2026-11-29
@@ -51,3 +53,18 @@ decisions:
       - option: Count any call whose name contains symlink.
         why: "`checkSymlink(other)` with a `return nil` body silenced the access."
     upholds: [guards-are-judged-by-their-bodies]
+  - id: kernel-confinement-first
+    date: 2026-11-30
+    status: accepted
+    decision: Kernel confinement through os.Root is the fix of first resort, quiet by construction because its methods are no os.* sink; a contained EvalSymlinks resolution, O_NOFOLLOW or an Lstat leaf check is the fallback for a path that already exists.
+    rejected:
+      - option: Recommend the resolve-and-check posture as the fix.
+        why: The check resolves a path the kernel walks again at the sink, so a link swapped in between (TOCTOU) wins; os.Root pins every component in the kernel.
+    upholds: [a-resolution-must-be-contained]
+  - id: contained-parent-is-mkdir-only
+    date: 2026-11-30
+    status: accepted
+    decision: ContainedParent, a filepath.Join(dir, filepath.Base(x)) under a contained dir, credits only an os.Mkdir sink, which refuses an existing leaf whether or not it is a symlink.
+    rejected:
+      - option: Credit os.MkdirAll and os.CreateTemp under a contained parent too.
+        why: os.MkdirAll stats the leaf, follows a link to a directory and returns nil, so the next write through it lands outside; os.CreateTemp's argument is a directory it enters, so a linked one leads out the same way.
