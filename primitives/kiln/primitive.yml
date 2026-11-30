@@ -40,8 +40,9 @@ invariants:
       - test: kiln/effect.TestInformationalStatusRejected
       - test: kiln/render.TestRespondJSONInformationalStatusOverHTTP
   - id: routes-refuse-out-of-range-literal-response-status
-    rule: add_route rejects a nonzero numeric respond_json status outside the same range that effect.Resolve and effect.Response.WriteTo use. Saved routes still replay, and expression statuses and saved routes are checked at request time.
+    rule: add_route and effect.Resolve share conversion and range checks. Both reject a numeric respond_json status that is not an integer from 200 to 999, and reject other non-null literals. Saved routes still replay, and string expressions are checked at request time.
     enforced_by:
       - test: kiln/world.TestValidateRouteActionLiteralResponseStatus
       - test: kiln/protocol.TestAddRouteRejectsLiteralResponseStatus
+      - test: kiln/protocol.TestAddRouteLiteralResponseStatusMatchesResolve
       - test: kiln/journal.TestReplayLoadsReleasedRouteStatus

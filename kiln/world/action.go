@@ -67,8 +67,19 @@ func ValidateRouteAction(a Action) error {
 	if err := validateSurfaceAction("route", a, RouteActionKinds); err != nil {
 		return err
 	}
-	if code := a.Params["status"]; a.Kind == ActionRespondJSON && responsestatus.OutOfRangeLiteral(code) {
-		return fmt.Errorf("respond_json status: %v out of range (%d-%d)", code, responsestatus.Min, responsestatus.Max)
+	v, present := a.Params["status"]
+	if a.Kind != ActionRespondJSON || !present || v == nil {
+		return nil
+	}
+	if _, expression := v.(string); expression {
+		return nil
+	}
+	code, err := responsestatus.Literal(v)
+	if err != nil {
+		return fmt.Errorf("respond_json status: %w", err)
+	}
+	if !responsestatus.Valid(code) {
+		return fmt.Errorf("respond_json status: %d out of range (%d-%d)", code, responsestatus.Min, responsestatus.Max)
 	}
 	return nil
 }

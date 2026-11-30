@@ -2,7 +2,7 @@ package responsestatus
 
 import (
 	"encoding/json"
-	"errors"
+	"fmt"
 	"math"
 	"strconv"
 )
@@ -16,29 +16,36 @@ func Valid(code int) bool {
 	return code >= Min && code <= Max
 }
 
-func OutOfRangeLiteral(value any) bool {
-	var code float64
-	switch n := value.(type) {
+func Literal(v any) (int, error) {
+	switch n := v.(type) {
 	case int:
-		code = float64(n)
+		return n, nil
 	case int64:
-		code = float64(n)
-	case float64:
-		code = n
-	case json.Number:
-		f, err := n.Float64()
-		if err != nil && !errors.Is(err, strconv.ErrRange) {
-			return false
+		if i := int(n); int64(i) == n {
+			return i, nil
 		}
-		code = f
-	default:
-		return false
+	case json.Number:
+		if i, err := strconv.Atoi(string(n)); err == nil {
+			return i, nil
+		}
+		f, err := n.Float64()
+		if err == nil && json.Valid([]byte(n)) {
+			if i, ok := integralFloat(f); ok {
+				return i, nil
+			}
+		}
+	case float64:
+		if i, ok := integralFloat(n); ok {
+			return i, nil
+		}
 	}
-	if code == 0 {
-		return false
+	return 0, fmt.Errorf("expected int, got %T", v)
+}
+
+func integralFloat(n float64) (int, bool) {
+	if !(n >= math.MinInt32 && n <= math.MaxInt32) {
+		return 0, false
 	}
-	if !(code >= math.MinInt32 && code <= math.MaxInt32) {
-		return true
-	}
-	return !Valid(int(math.Floor(code))) || !Valid(int(math.Ceil(code)))
+	i := int(n)
+	return i, float64(i) == n
 }

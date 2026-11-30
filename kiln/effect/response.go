@@ -5,9 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"math"
 	"net/http"
-	"strconv"
 
 	"github.com/DonaldMurillo/gofastr/kiln/internal/responsestatus"
 	"github.com/DonaldMurillo/gofastr/kiln/world"
@@ -79,9 +77,9 @@ func resolveJSON(a world.Action, s Scope) (Response, error) {
 			}
 			v = out
 		}
-		status, ok := toInt(v)
-		if !ok {
-			return Response{}, fmt.Errorf("respond_json status: expected int, got %T", v)
+		status, err := responsestatus.Literal(v)
+		if err != nil {
+			return Response{}, fmt.Errorf("respond_json status: %w", err)
 		}
 		resp.Status = status
 		// The status is an expression evaluated per request against the
@@ -106,29 +104,4 @@ func resolveJSON(a world.Action, s Scope) (Response, error) {
 		}
 	}
 	return resp, nil
-}
-
-// toInt narrows a scalar to int. A bare int(f) on a float64 is undefined in
-// Go when f is NaN, ±Inf, or outside int's range, 1e30 produced
-// 9223372036854775807 here, so the float case checks round-trippability
-// instead of trusting the conversion.
-func toInt(v any) (int, bool) {
-	switch n := v.(type) {
-	case int:
-		return n, true
-	case int64:
-		return int(n), int64(int(n)) == n
-	case json.Number:
-		i, err := strconv.Atoi(string(n))
-		return i, err == nil
-	case float64:
-		if n != n || n > math.MaxInt32 || n < math.MinInt32 {
-			return 0, false // NaN, ±Inf, or out of a portable int range
-		}
-		if float64(int(n)) != n {
-			return 0, false // non-integral
-		}
-		return int(n), true
-	}
-	return 0, false
 }

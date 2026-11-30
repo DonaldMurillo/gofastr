@@ -29,9 +29,10 @@ Agents mutate the app through Kiln's typed tools rather than editing files direc
 - **Pages & behavior:** `add_page`, `update_page_element` (optimistic version checks), `delete_page`, `add_hook`, `delete_hook`, `add_route`, `delete_route`. Page nodes use `framework/ui` component kinds and reject `class`, `style`, and `on*` props.
 - **Plans & undo:** `propose_plan`, `approve_plan`, `reject_plan`, `undo`, `reset_session`. Destructive deletes and `update_entity` require a single-use approved plan (enforced at both call time and journal replay). `undo` truncates the journal and deterministically rebuilds the preview DB from seeds.
 
-`add_route` rejects a nonzero numeric `respond_json` status outside 200–999.
-Saved routes still load. Kiln checks their statuses and string status
-expressions when a request runs the route.
+`add_route` rejects a numeric `respond_json` status that is not an integer
+from 200 to 999. An omitted or null status defaults to 200. Use a string for
+an expression; other types are rejected. Saved routes still load. Kiln checks
+their statuses and evaluates string expressions when a request runs the route.
 
 ## Graduating to owned Go
 
