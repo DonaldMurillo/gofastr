@@ -25,9 +25,9 @@ func (s Subscriber) Scope() Scope { return Scope{Owner: s.Owner, Tenant: s.Tenan
 
 // Admits reports whether a subscriber in scope sub may receive an event about
 // scope ev. A global subscriber takes every event; a tenant subscriber only
-// events in its tenant; an owner subscriber only events about its owner, and
-// only in its tenant when it has one. An event about no one reaches only
-// global subscribers.
+// events in its tenant; an owner subscriber only events about its owner in
+// exactly its own tenant, none when it has none. An event about no one
+// reaches only global subscribers.
 func (sub Scope) Admits(ev Scope) bool {
 	switch {
 	case sub.IsGlobal():
@@ -35,8 +35,28 @@ func (sub Scope) Admits(ev Scope) bool {
 	case sub.Owner == "":
 		return ev.Tenant == sub.Tenant
 	default:
-		return ev.Owner == sub.Owner && (sub.Tenant == "" || ev.Tenant == sub.Tenant)
+		return ev.Owner == sub.Owner && ev.Tenant == sub.Tenant
 	}
+}
+
+// OwnerScope is the scope of one user's subscribers, in tenant when the app
+// is multi-tenant; it refuses an empty owner.
+func OwnerScope(owner, tenant string) (Scope, error) {
+	if owner == "" {
+		return Scope{}, ErrGlobalScope
+	}
+	s := Scope{Owner: owner, Tenant: tenant}
+	return s, s.validate()
+}
+
+// TenantScope is the scope of a tenant's subscribers, which receive every
+// owner's records in the tenant; it refuses an empty tenant.
+func TenantScope(tenant string) (Scope, error) {
+	if tenant == "" {
+		return Scope{}, ErrGlobalScope
+	}
+	s := Scope{Tenant: tenant}
+	return s, s.validate()
 }
 
 func (s Scope) validate() error {
@@ -55,6 +75,11 @@ var ErrNotFound = errors.New("webhook: not found")
 var ErrScopeChange = errors.New("webhook: subscriber id belongs to another scope")
 
 var errScopingOff = errors.New("webhook: owner and tenant subscribers need Options.Scoped")
+
+// ErrGlobalScope is returned by the scoped Manager methods, OwnerScope and
+// TenantScope for a scope with neither an owner nor a tenant: the global
+// scope is the app's own, never a caller's.
+var ErrGlobalScope = errors.New("webhook: a scoped method needs an owner or a tenant")
 
 // ScopedStore is the Store upgrade Options.Scoped needs: it keeps a
 // subscriber's Owner and Tenant, refuses to move a subscriber to another
@@ -75,9 +100,14 @@ type ScopedStore interface {
 // Scoped reports whether the Manager was built with Options.Scoped.
 func (m *Manager) Scoped() bool { return m.opts.Scoped }
 
-func (m *Manager) scopedStore() (ScopedStore, error) {
+// scopedStore is the gate every scoped method passes: scoping on, and a
+// caller scope that names an owner or a tenant.
+func (m *Manager) scopedStore(s Scope) (ScopedStore, error) {
 	if !m.opts.Scoped {
 		return nil, errScopingOff
+	}
+	if s.IsGlobal() {
+		return nil, ErrGlobalScope
 	}
 	return m.store.(ScopedStore), nil
 }
@@ -104,7 +134,7 @@ func (m *Manager) subscribersAdmitting(ctx context.Context, ev Scope) ([]Subscri
 // SubscribeIn is Subscribe for a subscriber of scope s: it stamps s on the
 // subscriber and answers ErrNotFound when its id is held by another scope.
 func (m *Manager) SubscribeIn(ctx context.Context, s Scope, sub Subscriber) (Subscriber, error) {
-	if _, err := m.scopedStore(); err != nil {
+	if _, err := m.scopedStore(s); err != nil {
 		return Subscriber{}, err
 	}
 	if err := s.validate(); err != nil {
@@ -120,7 +150,7 @@ func (m *Manager) SubscribeIn(ctx context.Context, s Scope, sub Subscriber) (Sub
 
 // SubscribersIn lists the subscribers of scope s.
 func (m *Manager) SubscribersIn(ctx context.Context, s Scope) ([]Subscriber, error) {
-	ss, err := m.scopedStore()
+	ss, err := m.scopedStore(s)
 	if err != nil {
 		return nil, err
 	}
@@ -130,7 +160,7 @@ func (m *Manager) SubscribersIn(ctx context.Context, s Scope) ([]Subscriber, err
 // SubscriberIn returns subscriber id when it belongs to scope s, ErrNotFound
 // otherwise.
 func (m *Manager) SubscriberIn(ctx context.Context, s Scope, id string) (Subscriber, error) {
-	if _, err := m.scopedStore(); err != nil {
+	if _, err := m.scopedStore(s); err != nil {
 		return Subscriber{}, err
 	}
 	if !textsafe.Storable(id) {
@@ -167,7 +197,7 @@ func (m *Manager) DeliveriesIn(ctx context.Context, s Scope, id string, limit in
 // DeliveryIn returns delivery id when its subscriber belongs to scope s,
 // ErrNotFound otherwise.
 func (m *Manager) DeliveryIn(ctx context.Context, s Scope, id string) (Delivery, error) {
-	ss, err := m.scopedStore()
+	ss, err := m.scopedStore(s)
 	if err != nil {
 		return Delivery{}, err
 	}

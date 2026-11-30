@@ -92,21 +92,38 @@ func NewSQLStore(db *sql.DB, opts ...SQLOption) (*SQLStore, error) {
 	if err := s.ensureTables(); err != nil {
 		return nil, fmt.Errorf("ensure tables: %w", err)
 	}
-	s.scoped = hasScopeColumns(s.db, s.subTable)
+	scoped, err := hasScopeColumns(context.Background(), s.db, s.subTable)
+	if err != nil {
+		return nil, fmt.Errorf("probe scope columns: %w", err)
+	}
+	s.scoped = scoped
 	registerDeliveries(s.delTable)
 	if s.scoped {
-		registerSubscribers(s.subTable)
+		s.registerSubscribers()
 	}
 	return s, nil
 }
 
-func hasScopeColumns(db *sql.DB, table string) bool {
-	rows, err := db.Query(fmt.Sprintf("SELECT owner, tenant FROM %s WHERE 1 = 0", table))
+// hasScopeColumns reports whether table has the owner and tenant columns.
+// Only an undefined-column answer means it has not: any other error is
+// returned, so a failing probe never reads a scoped table as global.
+func hasScopeColumns(ctx context.Context, db *sql.DB, table string) (bool, error) {
+	rows, err := db.QueryContext(ctx, fmt.Sprintf("SELECT owner, tenant FROM %s WHERE 1 = 0", table))
 	if err != nil {
-		return false
+		if undefinedColumn(err) {
+			return false, nil
+		}
+		return false, err
 	}
-	_ = rows.Close()
-	return true
+	return true, rows.Close()
+}
+
+func undefinedColumn(err error) bool {
+	var state interface{ SQLState() string }
+	if errors.As(err, &state) {
+		return state.SQLState() == "42703"
+	}
+	return strings.Contains(err.Error(), "no such column")
 }
 
 // ScopingEnabled implements ScopedStore.
@@ -263,10 +280,13 @@ func registerDeliveries(table string) {
 	})
 }
 
-func registerSubscribers(table string) {
+// registerSubscribers exports every subscriber column, the secret and the
+// credential as the codec sealed them, so ImportData restores a working row.
+func (s *SQLStore) registerSubscribers() {
+	table := s.subTable
 	datexport.Register(datexport.DataExporter{
 		Name: datexport.ScopedName("webhook_subscribers", table), Source: "webhook", Table: table, PrimaryKey: "id",
-		Columns: []string{"id", "url", "events", "active", "created", "owner", "tenant"},
+		Columns: strings.Split(s.subColumns(), ", "),
 	})
 	datexport.RegisterEraser(datexport.DataEraser{
 		Name: datexport.ScopedName("webhook_subscribers", table), Source: "webhook", Table: table, Column: "owner",
@@ -351,7 +371,7 @@ func (s *SQLStore) SubscribersAdmitting(ctx context.Context, ev Scope) ([]Subscr
 	}
 	return s.querySubscribers(ctx, fmt.Sprintf(`WHERE (owner = '' AND tenant = '')
 		OR (owner = '' AND tenant <> '' AND tenant = %s)
-		OR (owner <> '' AND owner = %s AND (tenant = '' OR tenant = %s))`,
+		OR (owner <> '' AND owner = %s AND tenant = %s)`,
 		s.placeholder(1), s.placeholder(2), s.placeholder(3)), ev.Tenant, ev.Owner, ev.Tenant)
 }
 

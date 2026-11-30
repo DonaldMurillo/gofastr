@@ -1,0 +1,188 @@
+package webhookapi
+
+import (
+	"context"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"strings"
+	"testing"
+
+	"github.com/DonaldMurillo/gofastr/battery/webhook"
+	"github.com/DonaldMurillo/gofastr/core/netguard"
+	"github.com/DonaldMurillo/gofastr/framework/access"
+)
+
+// raw sends body with exactly the given headers, none added.
+func (e *env) raw(c caller, method, path, body string, headers map[string]string) *httptest.ResponseRecorder {
+	e.t.Helper()
+	req := httptest.NewRequest(method, path, strings.NewReader(body))
+	for k, v := range headers {
+		req.Header.Set(k, v)
+	}
+	req = req.WithContext(c.ctx(req.Context()))
+	rec := httptest.NewRecorder()
+	e.h.ServeHTTP(rec, req)
+	return rec
+}
+
+// A cross-site form post is refused before any route runs, the bodyless
+// ones (test, replay) included, and changes nothing.
+func TestCrossSiteFormPostsAreRefused(t *testing.T) {
+	e := newEnv(t, nil)
+	id := e.create(alice, "/webhooks", `{"url":"https://example.com/h","events":["order.paid"]}`)["id"].(string)
+	ctx := context.Background()
+	dead := webhook.Delivery{ID: "dead1", SubscriberID: id, Event: "order.paid", Payload: []byte(`{}`), Status: webhook.StatusDead}
+	if err := e.store.AddDelivery(ctx, dead); err != nil {
+		t.Fatal(err)
+	}
+	forged := map[string]string{"Content-Type": "application/x-www-form-urlencoded", "Sec-Fetch-Site": "cross-site", "Origin": "https://evil.example"}
+	for _, path := range crossSitePaths(id) {
+		if rec := e.raw(alice, http.MethodPost, path, "", forged); rec.Code != http.StatusForbidden {
+			t.Errorf("cross-site form POST %s = %d, want 403", path, rec.Code)
+		}
+	}
+	if rec := e.raw(alice, http.MethodPost, "/webhooks", "url=https://evil.example&events=order.paid", forged); rec.Code != http.StatusForbidden {
+		t.Errorf("cross-site form create = %d, want 403", rec.Code)
+	}
+	if ds, _ := e.store.ListDeliveries(ctx, id, 0); len(ds) != 1 || ds[0].Status != webhook.StatusDead {
+		t.Errorf("a refused cross-site post changed the deliveries: %+v", ds)
+	}
+}
+
+var crossSitePaths = func(id string) []string {
+	return []string{"/webhooks/" + id + "/test", "/webhooks/" + id + "/deliveries/dead1/replay"}
+}
+
+// The routes read only a JSON body of at most 64 KiB.
+func TestBodyGuards(t *testing.T) {
+	e := newEnv(t, nil)
+	for _, ct := range []string{"text/plain", "application/x-www-form-urlencoded", ""} {
+		rec := e.raw(alice, http.MethodPost, "/webhooks", `{"url":"https://example.com/h","events":["order.paid"]}`, map[string]string{"Content-Type": ct})
+		if rec.Code != http.StatusUnsupportedMediaType {
+			t.Errorf("create as %q = %d, want 415", ct, rec.Code)
+		}
+	}
+	huge := `{"url":"https://example.com/h","events":["order.paid"],"x":"` + strings.Repeat("a", 64<<10) + `"}`
+	if rec := e.raw(alice, http.MethodPost, "/webhooks", huge, map[string]string{"Content-Type": "application/json"}); rec.Code != http.StatusRequestEntityTooLarge {
+		t.Errorf("a body over 64 KiB = %d, want 413", rec.Code)
+	}
+	if all, _ := e.store.ListSubscribers(context.Background()); len(all) != 0 {
+		t.Errorf("a refused body stored %d webhooks", len(all))
+	}
+}
+
+// A user-entered URL must be https unless Config.AllowHTTP says otherwise.
+func TestUserURLsMustBeHTTPS(t *testing.T) {
+	e := newEnv(t, nil)
+	if got := e.do(alice, http.MethodPost, "/webhooks", `{"url":"http://example.com/h","events":["order.paid"]}`); got.code != http.StatusBadRequest {
+		t.Errorf("create with http = %d %s, want 400", got.code, got.raw)
+	}
+	id := e.create(alice, "/webhooks", `{"url":"https://example.com/h","events":["order.paid"]}`)["id"].(string)
+	if got := e.do(alice, http.MethodPatch, "/webhooks/"+id, `{"url":"http://example.com/h"}`); got.code != http.StatusBadRequest {
+		t.Errorf("patch to http = %d %s, want 400", got.code, got.raw)
+	}
+	dev := newEnv(t, func(c *Config) { c.AllowHTTP = true })
+	dev.create(alice, "/webhooks", `{"url":"http://example.com/h","events":["order.paid"]}`)
+}
+
+// Every answer, the create answer that carries the secret above all, is
+// marked no-store.
+func TestEveryAnswerIsNoStore(t *testing.T) {
+	e := newEnv(t, nil)
+	id := e.create(alice, "/webhooks", `{"url":"https://example.com/h","events":["order.paid"]}`)["id"].(string)
+	for _, req := range []struct{ method, path, body string }{
+		{http.MethodPost, "/webhooks", `{"url":"https://example.com/h","events":["order.paid"]}`},
+		{http.MethodGet, "/webhooks", ""},
+		{http.MethodGet, "/webhooks/events", ""},
+		{http.MethodGet, "/webhooks/" + id, ""},
+		{http.MethodGet, "/webhooks/" + id + "/deliveries", ""},
+		{http.MethodGet, "/webhooks/missing", ""},
+	} {
+		headers := map[string]string{}
+		if req.body != "" {
+			headers["Content-Type"] = "application/json"
+		}
+		if rec := e.raw(alice, req.method, req.path, req.body, headers); rec.Header().Get("Cache-Control") != "no-store" {
+			t.Errorf("%s %s Cache-Control = %q, want no-store", req.method, req.path, rec.Header().Get("Cache-Control"))
+		}
+	}
+	if rec := e.raw(caller{}, http.MethodGet, "/webhooks", "", nil); rec.Header().Get("Cache-Control") != "no-store" {
+		t.Errorf("the 401 answer is not no-store")
+	}
+}
+
+// A refused address is answered with a fixed detail, never the address the
+// host resolved to.
+func TestAddressRefusalHidesTheResolvedAddress(t *testing.T) {
+	e := newEnv(t, nil)
+	literal := e.do(alice, http.MethodPost, "/webhooks", `{"url":"https://10.1.2.3/h","events":["order.paid"]}`)
+	if literal.code != http.StatusBadRequest || !strings.Contains(literal.raw, "the URL points to a private or internal address") {
+		t.Errorf("a literal internal address = %d %s, want 400 with the fixed detail", literal.code, literal.raw)
+	}
+	host, err := os.Hostname()
+	if err != nil || host == "" || netguard.IsInternalName(host) {
+		t.Skip("no usable host name")
+	}
+	ips, err := net.LookupIP(host)
+	if err != nil || len(ips) == 0 || !netguard.IsInternal(ips[0]) {
+		t.Skipf("host name %q does not resolve to an internal address", host)
+	}
+	got := e.do(alice, http.MethodPost, "/webhooks", `{"url":"https://`+host+`/h","events":["order.paid"]}`)
+	if got.code != http.StatusBadRequest {
+		t.Fatalf("create = %d %s, want 400", got.code, got.raw)
+	}
+	for _, ip := range ips {
+		if strings.Contains(got.raw, ip.String()) {
+			t.Errorf("the refusal names the resolved address %s: %s", ip, got.raw)
+		}
+	}
+}
+
+// New refuses route prefixes the mux cannot serve side by side.
+func TestNewRefusesPrefixesThatCollide(t *testing.T) {
+	e := newEnv(t, nil)
+	for _, c := range []Config{
+		{Prefix: "/"},
+		{Prefix: "//"},
+		{TenantRoutes: true, TenantPrefix: "/"},
+		{TenantRoutes: true, Prefix: "/webhooks", TenantPrefix: "/webhooks/tenant"},
+		{TenantRoutes: true, Prefix: "/hooks/user", TenantPrefix: "/hooks"},
+	} {
+		c.Manager, c.Events = e.mgr, catalog
+		if _, err := New(c); err == nil {
+			t.Errorf("New(Prefix %q, TenantPrefix %q) succeeded", c.Prefix, c.TenantPrefix)
+		}
+	}
+}
+
+// Guards the other tests leave unpinned: an update answer carries no
+// secret, a 429 says when to retry, the tenant cap is 409, and a token
+// caller is refused on the tenant routes by default.
+func TestRouteAnswersHoldTheirLimits(t *testing.T) {
+	e := newEnv(t, func(c *Config) { c.MaxPerTenant = 1 })
+	made := e.create(alice, "/webhooks", `{"url":"https://example.com/h","events":["order.paid"]}`)
+	id, secret := made["id"].(string), made["secret"].(string)
+	if got := e.do(alice, http.MethodPatch, "/webhooks/"+id, `{"events":["order.created"]}`); got.code != 200 || strings.Contains(got.raw, secret) || strings.Contains(got.raw, `"secret"`) {
+		t.Errorf("patch answer = %d %s, want no secret", got.code, got.raw)
+	}
+	e.do(alice, http.MethodPost, "/webhooks/"+id+"/test", "")
+	if rec := e.raw(alice, http.MethodPost, "/webhooks/"+id+"/test", "", nil); rec.Code != http.StatusTooManyRequests || rec.Header().Get("Retry-After") == "" {
+		t.Errorf("a second test = %d, Retry-After %q", rec.Code, rec.Header().Get("Retry-After"))
+	}
+	policy := access.NewRolePolicy()
+	if err := policy.Grant("admin", "webhooks:manage_tenant"); err != nil {
+		t.Fatal(err)
+	}
+	admin := caller{user: "carol", tenant: "t1", roles: []string{"admin"}, policy: policy}
+	e.create(admin, "/tenant-webhooks", `{"url":"https://example.com/team","events":["order.paid"]}`)
+	if got := e.do(admin, http.MethodPost, "/tenant-webhooks", `{"url":"https://example.com/team2","events":["order.paid"]}`); got.code != http.StatusConflict {
+		t.Errorf("a tenant create past MaxPerTenant = %d, want 409", got.code)
+	}
+	token := admin
+	token.scopes = []string{"*:*"}
+	if got := e.do(token, http.MethodGet, "/tenant-webhooks", ""); got.code != http.StatusForbidden {
+		t.Errorf("a token caller on the tenant routes = %d, want 403", got.code)
+	}
+}
