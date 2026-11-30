@@ -83,9 +83,9 @@ var (
 	whNoDeliveriesD  = i18n.Define("meridian.webhooks.no_deliveries_desc", "Send a test, or change one of your records.")
 	whColEvent       = i18n.Define("meridian.webhooks.col.event", "Event")
 	whColResponse    = i18n.Define("meridian.webhooks.col.response", "Response")
-	whColAttempts    = i18n.Define("meridian.webhooks.col.attempts", "Attempts")
 	whColWhen        = i18n.Define("meridian.webhooks.col.when", "When")
 	whColError       = i18n.Define("meridian.webhooks.col.error", "Last error")
+	whAttemptError   = i18n.Define("meridian.webhooks.attempt_error", "Attempt {{n}}: {{error}}")
 	whColActions     = i18n.Define("meridian.webhooks.col.actions", "Actions")
 	whDelivered      = i18n.Define("meridian.webhooks.delivered", "Delivered")
 	whQueued         = i18n.Define("meridian.webhooks.queued", "Queued")
@@ -290,7 +290,7 @@ func webhookDeliveryTable(ctx context.Context, ds []webhook.Delivery, id, page s
 		}
 		lastErr := ui.EmptyValue()
 		if d.LastError != "" {
-			lastErr = render.Text(d.LastError)
+			lastErr = render.Text(whAttemptError.Text(ctx, map[string]any{"n": i18n.Number(ctx, d.Attempts), "error": d.LastError}))
 		}
 		var actions render.HTML
 		if d.Status == webhook.StatusDead {
@@ -300,7 +300,6 @@ func webhookDeliveryTable(ctx context.Context, ds []webhook.Delivery, id, page s
 			"event":    ui.InlineCode(d.Event),
 			"status":   webhookDeliveryBadge(ctx, d),
 			"response": response,
-			"attempts": render.Text(i18n.Number(ctx, d.Attempts)),
 			"when":     agoTime(ctx, now, d.CreatedAt),
 			"error":    lastErr,
 			"actions":  actions,
@@ -312,9 +311,8 @@ func webhookDeliveryTable(ctx context.Context, ds []webhook.Delivery, id, page s
 			{Key: "event", Header: whColEvent.Text(ctx), Phone: ui.PhoneTitle},
 			{Key: "status", Header: whColStatus.Text(ctx), Fit: true, Phone: ui.PhoneMeta},
 			{Key: "response", Header: whColResponse.Text(ctx), Fit: true, Phone: ui.PhoneDetail},
-			{Key: "attempts", Header: whColAttempts.Text(ctx), Fit: true, Align: "end"},
 			{Key: "when", Header: whColWhen.Text(ctx), Fit: true, Phone: ui.PhoneSubtitle},
-			{Key: "error", Header: whColError.Text(ctx), Truncate: true},
+			{Key: "error", Header: whColError.Text(ctx), Wrap: true},
 			{Key: "actions", Header: whColActions.Text(ctx), Fit: true, Align: "end", Phone: ui.PhoneEnd},
 		},
 		Rows:          rows,
