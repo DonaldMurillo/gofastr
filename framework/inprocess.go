@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/DonaldMurillo/gofastr/core/i18n"
+	"github.com/DonaldMurillo/gofastr/internal/credheader"
 )
 
 type inProcessCallKey struct{}
@@ -34,7 +35,7 @@ func isInProcessCredentialHeader(header string) bool {
 	if strings.EqualFold(header, "Proxy-Authorization") {
 		return true
 	}
-	for _, name := range delegationCredentialHeaders {
+	for _, name := range credheader.Names() {
 		if strings.EqualFold(header, name) {
 			return true
 		}

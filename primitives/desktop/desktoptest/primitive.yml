@@ -7,14 +7,6 @@ docs:
   - framework/docs/content/desktop.md
 on_change:
   - The fake Shell changes with the desktop.Shell contract, so every behavior a real shell has (an unscripted prompt denies, Focus shows a hidden window) is mirrored here.
-twins:
-  - job: Name the boot session cookie the gate checks.
-    why: The harness cannot import the battery's unexported sessionCookieName and keeps its own copy of the prefix; every harness test fails at the handshake when the two drift.
-    sites:
-      - path: battery/desktop/handshake.go
-        note: sessionCookieName, the prefix of the per-run cookie.
-      - path: battery/desktop/desktoptest/harness.go
-        note: sessionCookieName, the prefix the harness looks for after /enter.
 invariants:
   - id: harness-never-touches-a-real-profile
     rule: Run points GOFASTR_DESKTOP_DATA_DIR at a test temp dir when it is unset, so a suite never writes under the user's config dir.
@@ -31,3 +23,18 @@ invariants:
   - id: native-harness-waits-for-the-bridge
     rule: NativeMain and NativePhase run Battery.Run on the main goroutine and start the tests only once the main window's page reports the frozen manifest, with a watchdog of GOFASTR_NATIVE_TIMEOUT (10 minutes by default) that quits a run that never gets there.
     judge: Does this change start the native tests before the page reports its manifest, run Battery.Run off the main goroutine, or drop the watchdog?
+  - id: one-boot-cookie-name
+    rule: The battery's gate and the harness read the boot session cookie's name from battery/desktop/internal/bootcookie.Name, so the cookie the handshake sets is the one the harness keeps.
+    enforced_by:
+      - test: battery/desktop/desktoptest.TestRunBootsAndGatesThePage
+      - test: battery/desktop.TestBootCookieDocsNameSession
+decisions:
+  - id: boot-cookie-name-internal
+    date: 2026-11-30
+    status: accepted
+    decision: The boot cookie's name lives in battery/desktop/internal/bootcookie, which handshake.go and desktoptest both import; the harness's own copy of "__gofastr_desktop" is gone.
+    rejected:
+      - option: Export the name from battery/desktop.
+        why: It is not an API an app needs, and an exported constant would be one more name to document and keep.
+    revisit_if: An app outside the battery needs to recognise the boot cookie.
+    upholds: [one-boot-cookie-name]

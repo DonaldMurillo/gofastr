@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"github.com/DonaldMurillo/gofastr/core/textsafe"
+	"github.com/DonaldMurillo/gofastr/internal/cappedbuf"
 	"io"
 	"os"
 	"os/exec"
@@ -71,8 +72,8 @@ func (e *commandExtension) RunPhase(ctx context.Context, phase string, genCtx *C
 	cmd.Env = extensionEnv()
 	cmd.WaitDelay = extensionWaitDelay
 	cmd.Stdin = bytes.NewReader(body)
-	stdout := &cappedBuffer{limit: maxExtensionStdout}
-	stderr := &cappedBuffer{limit: maxExtensionStderr}
+	stdout := &cappedbuf.Buffer{Limit: maxExtensionStdout}
+	stderr := &cappedbuf.Buffer{Limit: maxExtensionStderr}
 	cmd.Stdout = stdout
 	cmd.Stderr = stderr
 	runErr := cmd.Run()
@@ -80,8 +81,8 @@ func (e *commandExtension) RunPhase(ctx context.Context, phase string, genCtx *C
 	if runErr != nil {
 		return ExtensionResponse{}, runErr
 	}
-	if stdout.truncated {
-		return ExtensionResponse{}, fmt.Errorf("extension %q response is too large (exceeded the %d byte limit)", e.name, stdout.limit)
+	if stdout.Truncated {
+		return ExtensionResponse{}, fmt.Errorf("extension %q response is too large (exceeded the %d byte limit)", e.name, stdout.Limit)
 	}
 	if len(bytes.TrimSpace(stdout.Bytes())) == 0 {
 		return ExtensionResponse{}, nil
@@ -106,41 +107,15 @@ func (e *commandExtension) RunPhase(ctx context.Context, phase string, genCtx *C
 
 // replayStderr forwards the child's stderr to the operator with the bytes that
 // drive a terminal removed.
-func (e *commandExtension) replayStderr(stderr *cappedBuffer) {
+func (e *commandExtension) replayStderr(stderr *cappedbuf.Buffer) {
 	if e.stderr == nil || stderr.Len() == 0 {
 		return
 	}
 	_, _ = io.WriteString(e.stderr, textsafe.ScrubTerminal(string(stderr.Bytes())))
-	if stderr.truncated {
-		_, _ = fmt.Fprintf(e.stderr, "\n[gofastr] extension %q stderr truncated at %d bytes\n", e.name, stderr.limit)
+	if stderr.Truncated {
+		_, _ = fmt.Fprintf(e.stderr, "\n[gofastr] extension %q stderr truncated at %d bytes\n", e.name, stderr.Limit)
 	}
 }
-
-// cappedBuffer accumulates at most limit bytes and silently discards the rest,
-// recording that it did. Discarding beats erroring from Write: cmd.Run would
-// then kill the child mid-stream and report the write error instead of the
-// oversize response, which is a worse message for the same condition.
-type cappedBuffer struct {
-	buf       bytes.Buffer
-	limit     int
-	truncated bool
-}
-
-func (c *cappedBuffer) Write(p []byte) (int, error) {
-	if room := c.limit - c.buf.Len(); room > 0 {
-		if len(p) <= room {
-			return c.buf.Write(p)
-		}
-		if _, err := c.buf.Write(p[:room]); err != nil {
-			return 0, err
-		}
-	}
-	c.truncated = true
-	return len(p), nil // absorbed, not an error — see the type comment
-}
-
-func (c *cappedBuffer) Bytes() []byte { return c.buf.Bytes() }
-func (c *cappedBuffer) Len() int      { return c.buf.Len() }
 
 // extensionEnvAllowlist is what a build-time tool needs in order to *run*:
 // where to find binaries, a home and temp directory, locale, and the Go

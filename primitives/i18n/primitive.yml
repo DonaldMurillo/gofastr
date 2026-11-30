@@ -6,12 +6,13 @@ docs:
   - framework/docs/content/i18n.md
 twins:
   - job: Fill a phrase's {{name}} placeholders from named values, trimming the name and leaving an unknown placeholder as written.
-    why: say() is the browser's copy and cannot share Go code, and i18nui.HTML escapes the text around each value so it does not call Fill; the JS copy is pinned by TestRuntimeSayFillsLikeGo, and folding HTML onto Fill's scanner is work not yet done.
+    why: say() is the browser's copy of the fill and runs in runtime.js, which cannot call Go; on the Go side Fill, Phrase.Text and i18nui.HTML share i18n.Expand.
+    status: apart
+    parity:
+      - core-ui/runtime.TestRuntimeSayFillsLikeGo
     sites:
       - path: core/i18n/i18n.go
-        note: fill, behind Fill, FillContext and Phrase.Text.
-      - path: framework/i18nui/i18nui.go
-        note: HTML, which escapes the text and writes each value as given.
+        note: Expand, behind Fill, FillContext, Phrase.Text and i18nui.HTML.
       - path: core-ui/runtime/frag/kernel.js
         note: say(), the runtime's fill of a catalog string.
 invariants:
@@ -90,6 +91,11 @@ invariants:
       - test: core/i18n.TestDirFromScript
       - test: core/i18n.TestEnvLocale
       - test: core/i18n.TestEnvLocaleScriptModifier
+  - id: one-go-placeholder-scanner
+    rule: Fill, FillContext, Phrase.Text and i18nui.HTML walk {{name}} placeholders through i18n.Expand, so HTML fills and leaves the same placeholders Fill does and differs only in escaping the text.
+    enforced_by:
+      - test: framework/i18nui.TestHTMLFillsLikeFill
+      - test: framework/i18nui.TestHTMLEscapesTextNotValues
 decisions:
   - id: negotiate-is-rfc4647-lookup
     date: 2026-11-16
@@ -116,3 +122,12 @@ decisions:
       - option: strings.Split and cap the entries kept.
         why: A 600 KB header still allocated about 3 MB and 500k strings per request before the cap was consulted.
     upholds: [accept-language-work-bounded]
+  - id: html-fills-through-expand
+    date: 2026-11-30
+    status: accepted
+    decision: i18nui.HTML's own placeholder loop is gone; it and fill call i18n.Expand. HTML now takes Fill's reading of an unknown placeholder, everything up to the first }}, so {{x {{verb}} stays as written instead of filling the inner {{verb}}, as Fill and the runtime's say() already did.
+    rejected:
+      - option: Keep HTML's rescan after an unknown {{.
+        why: It made the same catalog line fill differently in a server-rendered sentence and in Phrase.Text and say().
+    revisit_if: HTML needs a placeholder grammar Fill does not have.
+    upholds: [one-go-placeholder-scanner]

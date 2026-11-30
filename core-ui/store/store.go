@@ -9,6 +9,8 @@ import (
 	"sort"
 	"strings"
 	"sync"
+
+	"github.com/DonaldMurillo/gofastr/internal/reservedkey"
 )
 
 // Scope controls when a slice's value is seeded into a page.
@@ -147,8 +149,7 @@ func validateName(name string) {
 	if strings.HasPrefix(name, "route.") {
 		panic(fmt.Sprintf("store: slice name %q is reserved — the route.* prefix belongs to the router's snapshot (store.Route declares the family); declare your slice under another name", name))
 	}
-	switch name {
-	case "__proto__", "constructor", "prototype":
+	if reservedkey.Is(name) {
 		panic(fmt.Sprintf("store: slice name %q is reserved — the runtime kernel refuses every client write to __proto__/constructor/prototype, so the slice would be a dead binding", name))
 	}
 	validateNameChars(name)

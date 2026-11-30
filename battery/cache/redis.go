@@ -75,10 +75,7 @@ func isRedisMiss(err error) bool {
 // Set stores a value in Redis with the given TTL.
 func (rc *RedisCache) Set(ctx context.Context, key string, value any, ttl time.Duration) error {
 	k := rc.prefixedKey(key)
-	effectiveTTL := ttl
-	if effectiveTTL == 0 {
-		effectiveTTL = rc.cfg.defaultTTL
-	}
+	effectiveTTL := rc.cfg.ttlFor(ttl)
 
 	if effectiveTTL < 0 {
 		return rc.client.Del(ctx, k)

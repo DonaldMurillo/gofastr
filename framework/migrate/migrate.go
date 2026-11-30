@@ -199,8 +199,8 @@ func AutoMigratePlanContext(ctx context.Context, db *sql.DB, plan Plan) error {
 		}
 		sort.Strings(names)
 		slog.Info("migrate: skipping routines declared for a different dialect",
-			"declared", dialectString(skippedRoutines[0].Dialect),
-			"running", dialectString(dialect),
+			"declared", DialectLabel(skippedRoutines[0].Dialect),
+			"running", DialectLabel(dialect),
 			"routines", strings.Join(names, ","),
 			"count", len(names),
 		)
