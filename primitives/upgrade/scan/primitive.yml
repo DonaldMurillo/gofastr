@@ -10,7 +10,7 @@ invariants:
     enforced_by:
       - test: internal/upgrade/scan.TestRunNoGoMod
   - id: unread-files-are-listed
-    rule: A file over 8 MiB, or one the walk cannot read, is listed in Unscanned with its reason instead of matched, and a file of exactly 8 MiB is read.
+    rule: Every file is read through an os.Root on the scan root, so a symlink leading outside it is not followed; a file over 8 MiB, or one the walk cannot read (such a symlink included), is listed in Unscanned with its reason instead of matched, and a file of exactly 8 MiB is read.
     enforced_by:
       - test: internal/upgrade/scan.TestOversizedFilesAreUnscanned
       - test: internal/upgrade/scan.TestTextAtScanLimitIsRead
