@@ -120,7 +120,7 @@ func TestExportSkipsRedirectToDecodedUnsafeTarget(t *testing.T) {
 	a.Register("/", &homeScreen{}, nil)
 	a.RedirectPattern("/out/{rest...}", "/{rest...}")
 	a.Redirect("/via-pattern", "/out/%2F%2Fevil.com")
-	a.Redirect("/exact", "/%2F%2Fevil.com")
+	a.Redirect("/loop", "/loop?x=1")
 
 	out := t.TempDir()
 	if _, err := (&Builder{Host: uihost.New(a), OutDir: out}).Build(context.Background()); err != nil {
@@ -130,8 +130,8 @@ func TestExportSkipsRedirectToDecodedUnsafeTarget(t *testing.T) {
 		t.Errorf("SECURITY: [static] _redirects = %q; a redirect whose target decodes to //evil.com must stop "+
 			"at the last safe hop, the same as the live server", rules)
 	}
-	if _, err := os.Stat(filepath.Join(out, "exact")); !os.IsNotExist(err) {
-		t.Errorf("SECURITY: [static] a stub was written for a redirect whose target decodes to //evil.com; stat: %v", err)
+	if _, err := os.Stat(filepath.Join(out, "loop")); !os.IsNotExist(err) {
+		t.Errorf("SECURITY: [static] a stub was written for a redirect ResolveRedirect refused; stat: %v", err)
 	}
 }
 
