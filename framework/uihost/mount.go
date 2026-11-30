@@ -259,46 +259,34 @@ func (ds *UIHost) serveOrRender(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	if path != "/" {
-		if root := ds.staticRootOf(); root != nil {
-			if rel := staticRel(path); rel != "" && staticServable(root.FS(), rel) {
-				if info, statErr := root.Stat(filepath.FromSlash(rel)); statErr == nil && !info.IsDir() {
-					if f, openErr := root.Open(filepath.FromSlash(rel)); openErr == nil {
-						devStaticNoStore(w)
-						ds.markVersionedStatic(w, r, assetKey{rel: rel}, f)
-						http.ServeContent(w, r, path, info.ModTime(), f)
-						_ = f.Close()
-						return
-					}
-				}
+	if rel, info, ok := ds.staticRootFile(path); ok {
+		if f, openErr := ds.staticRootOf().Open(filepath.FromSlash(rel)); openErr == nil {
+			devStaticNoStore(w)
+			ds.markVersionedStatic(w, r, assetKey{rel: rel}, f)
+			http.ServeContent(w, r, path, info.ModTime(), f)
+			_ = f.Close()
+			return
+		}
+	}
+	if f, cleanPath, ok := ds.staticFSFile(path); ok {
+		devStaticNoStore(w)
+		if rs, seekable := f.(io.ReadSeeker); seekable && wantsVersion(r) {
+			if info, err := f.Stat(); err == nil && !info.IsDir() {
+				ds.markVersionedStatic(w, r, assetKey{fromFS: true, rel: cleanPath}, f)
+				http.ServeContent(w, r, path, info.ModTime(), rs)
+				_ = f.Close()
+				return
+			}
+		} else if !seekable && !strings.HasSuffix(path, "/index.html") {
+			if info, err := f.Stat(); err == nil && info.Mode().IsRegular() {
+				serveStaticStream(w, r, cleanPath, f, info.Size(), info.ModTime())
+				_ = f.Close()
+				return
 			}
 		}
-		if ds.staticFS != nil {
-			cleanPath := strings.TrimPrefix(path, "/")
-			if cleanPath != "" && staticServable(ds.staticFS, cleanPath) {
-				//gofastr:allow(rootread) caller-supplied fs.FS: embed.FS carries no symlinks and os.DirFS is re-rooted through os.OpenRoot at install time; the *os.File branch above already goes through os.Root
-				if f, err := ds.staticFS.Open(cleanPath); err == nil && !fsEntryIsDir(f) {
-					devStaticNoStore(w)
-					if rs, seekable := f.(io.ReadSeeker); seekable && wantsVersion(r) {
-						if info, err := f.Stat(); err == nil && !info.IsDir() {
-							ds.markVersionedStatic(w, r, assetKey{fromFS: true, rel: cleanPath}, f)
-							http.ServeContent(w, r, path, info.ModTime(), rs)
-							_ = f.Close()
-							return
-						}
-					} else if !seekable && !strings.HasSuffix(path, "/index.html") {
-						if info, err := f.Stat(); err == nil && info.Mode().IsRegular() {
-							serveStaticStream(w, r, cleanPath, f, info.Size(), info.ModTime())
-							_ = f.Close()
-							return
-						}
-					}
-					_ = f.Close()
-					http.ServeFileFS(w, r, ds.staticFS, cleanPath)
-					return
-				}
-			}
-		}
+		_ = f.Close()
+		http.ServeFileFS(w, r, ds.staticFS, cleanPath)
+		return
 	}
 	if ds.faviconURL != "" && path == ds.faviconURL {
 		w.WriteHeader(http.StatusNoContent)
@@ -315,15 +303,8 @@ func (ds *UIHost) serveOrRender(w http.ResponseWriter, r *http.Request) {
 }
 
 func (ds *UIHost) serveDynamicPageLLMMD(w http.ResponseWriter, r *http.Request, path string) bool {
-	if !ds.pageDocsOn() || !strings.HasSuffix(path, "/llm.md") {
-		return false
-	}
-	base := strings.TrimSuffix(path, "/llm.md")
-	if base == "" {
-		base = "/"
-	}
-	scr, _, ok := ds.App.Router.Resolve(base)
-	if !ok || scr.NoLLMMD {
+	base, scr, ok := ds.dynamicLLMMD(path)
+	if !ok {
 		return false
 	}
 	return ds.servePageLLMMD(w, r, base, scr)
