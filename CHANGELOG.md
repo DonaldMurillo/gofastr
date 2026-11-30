@@ -191,7 +191,7 @@ few lines, and link the PR or the docs page for the rest.
   invalid URL bases before writing files. Use a clean absolute path such as
   `/docs` instead of a full URL, relative path, or ambiguous segments.
   Both `""` and `"/"` export at the root without adding a second slash to
-  generated URLs; one trailing slash on a subpath is removed.
+  generated URLs; one trailing slash on a subpath is removed. ([#975](https://github.com/DonaldMurillo/gofastr/pull/975))
 - **BREAKING:** `freeze.AppSpecYAML` rejects map keys with control or invisible
   characters or invalid UTF-8. Rename those keys in your Kiln world before
   freezing. Freeze now quotes keys containing `:` or `#`
