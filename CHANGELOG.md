@@ -611,6 +611,10 @@ few lines, and link the PR or the docs page for the rest.
 - **Kiln spells `api_prefix` the way the app mounts it.** A prefix such as
   `v1//api` or `v1/./api` is stored as `v1/api`, so the PWA deny list and the
   page and entity collision checks name the path entity CRUD is served at.
+- **In-process nested filters refuse with the HTTP reasons.** A
+  `ListOptions.NestedFilters` or TypedQuery nested filter that names an unknown
+  relation or field, a `no_query` field or a bad value now returns the same
+  `error.nested_*` reason as the `?rel.field=` query, keyed `relation.field`.
 
 #### Fixes that may need a change in your app
 
