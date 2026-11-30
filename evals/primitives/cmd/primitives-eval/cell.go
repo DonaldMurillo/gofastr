@@ -107,6 +107,10 @@ func runCell(cfg config, c *cell) {
 		return
 	}
 	c.start = start
+	if err := cfg.as.own(dir); err != nil {
+		fail(err)
+		return
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), cfg.timeout)
 	defer cancel()
 
@@ -133,6 +137,7 @@ func runCell(cfg config, c *cell) {
 	}
 	args = append(args, "--settings", filepath.Join(dir, ".claude", "settings.json"))
 	agent := command(ctx, dir, cfg.claude, args...)
+	cfg.as.apply(agent)
 	agent.Stdout = &stream
 	agent.Stderr = &stream
 	runErr := agent.Run()
@@ -686,11 +691,17 @@ func gradeTests(ctx context.Context, cfg config, c *cell, dir string) {
 		}
 	}
 	if c.task.Graders != "" {
-		gradeReplay(ctx, c, dir, root)
+		gradeReplay(ctx, cfg, c, dir, root)
+		return
+	}
+	if err := cfg.as.own(dir); err != nil {
+		fail(err)
 		return
 	}
 	args := append([]string{"test", "-count=1", "-v", "-run", c.task.Tests}, c.task.Packages...)
-	out, err := command(ctx, dir, "go", args...).CombinedOutput()
+	test := command(ctx, dir, "go", args...)
+	cfg.as.apply(test)
+	out, err := test.CombinedOutput()
 	//gofastr:allow(combinedparse) go test -v prints its PASS and FAIL lines on stdout; stderr adds no line either pattern matches
 	c.TestsPassed = len(testPass.FindAll(out, -1))
 	//gofastr:allow(combinedparse) the --- FAIL: lines come from go test on stdout; a stderr warning cannot match the pattern
@@ -714,7 +725,7 @@ var (
 
 // gradeReplay copies a replay task's held-out tests into the cell and
 // scores the reported path and each twin path separately.
-func gradeReplay(ctx context.Context, c *cell, dir string, root *os.Root) {
+func gradeReplay(ctx context.Context, cfg config, c *cell, dir string, root *os.Root) {
 	fail := func(err error) { c.Outcome, c.Note = outcomeError, err.Error() }
 	base := path.Join("graders", c.task.Graders)
 	// What the grader files declare is what must report. Counting result
@@ -742,8 +753,14 @@ func gradeReplay(ctx context.Context, c *cell, dir string, root *os.Root) {
 		fail(err)
 		return
 	}
+	if err := cfg.as.own(dir); err != nil {
+		fail(err)
+		return
+	}
 	args := append([]string{"test", "-count=1", "-v", "-run", "^TestReplay(Reported|Twin)"}, c.task.Packages...)
-	out, runErr := command(ctx, dir, "go", args...).CombinedOutput()
+	test := command(ctx, dir, "go", args...)
+	cfg.as.apply(test)
+	out, runErr := test.CombinedOutput()
 	scoreReplay(c, out, runErr, wantReported, wantTwins)
 }
 

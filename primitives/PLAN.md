@@ -405,7 +405,9 @@ reported path (20 of 20), the entries written knowing the bugs held 12 of
 12 and `node-block-entity` 22 of 24, and `form-field-typo` went 6 of 10.
 One `index-name-collision` cell hit its cap on a `framework/migrate` test
 that fails only because cells run as root, so the next fix to the eval is
-to run them as another user. The two follow-ups were swept in the stack
+to run them as another user. That is now `-as-user <name>`: the agent and
+the grading `go test` run as an account signed in to Claude Code on its
+own (`evals/primitives/README.md`). The two follow-ups were swept in the stack
 below: `appspec.go` is seven files by job, 23.4% to 2.4%, under six new
 children of `appgen.app`, and `verifycmd`, 18.1% to 1.2%, is
 `contracts.verify`.
