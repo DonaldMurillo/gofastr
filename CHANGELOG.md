@@ -608,6 +608,9 @@ few lines, and link the PR or the docs page for the rest.
   stays unreachable, `SweepErasureRetention` returns the error and deletes
   nothing, instead of sweeping with a guessed SQLite dialect
   ([#908](https://github.com/DonaldMurillo/gofastr/pull/908)).
+- **Kiln spells `api_prefix` the way the app mounts it.** A prefix such as
+  `v1//api` or `v1/./api` is stored as `v1/api`, so the PWA deny list and the
+  page and entity collision checks name the path entity CRUD is served at.
 
 #### Fixes that may need a change in your app
 
