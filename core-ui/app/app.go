@@ -7,7 +7,6 @@ import (
 	"log/slog"
 	"reflect"
 	"slices"
-	"sort"
 	"strings"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/component"
@@ -304,13 +303,13 @@ func (a *App) Routes() []RouteEntry {
 			Loading:     loadingManifestFor(screenLoading(screen)),
 		})
 	}
-	exactFroms := make([]string, 0, len(a.Router.exactRedir))
-	for from := range a.Router.exactRedir {
-		exactFroms = append(exactFroms, from)
+	exact := make([]exactRedirect, 0, len(a.Router.exactRedir))
+	for _, redirect := range a.Router.exactRedir {
+		exact = append(exact, redirect)
 	}
-	sort.Strings(exactFroms)
-	for _, from := range exactFroms {
-		entries = append(entries, RouteEntry{Path: from, RedirectTo: a.Router.exactRedir[from]})
+	slices.SortFunc(exact, func(a, b exactRedirect) int { return strings.Compare(a.from, b.from) })
+	for _, redirect := range exact {
+		entries = append(entries, RouteEntry{Path: redirect.from, RedirectTo: redirect.to})
 	}
 	for _, pr := range a.Router.patternRedir {
 		entries = append(entries, RouteEntry{

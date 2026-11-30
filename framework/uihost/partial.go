@@ -22,6 +22,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/core/textsafe"
 	"github.com/DonaldMurillo/gofastr/framework/uihost/internal/sessiontoken"
+	"github.com/DonaldMurillo/gofastr/internal/redirecturl"
 )
 
 func (ds *UIHost) handlePartRequest(w http.ResponseWriter, r *http.Request, path, addr string) {
@@ -97,7 +98,7 @@ func (ds *UIHost) handlePartialPage(w http.ResponseWriter, r *http.Request, path
 		return
 	}
 	if target, ok := ds.App.ResolveRedirect(path); ok && handler.IsSafeRelativePath(target) {
-		w.Header().Set("X-Gofastr-Location", escapeNonASCII(scrubCtl(carryQuery(target, r.URL.RawQuery))))
+		w.Header().Set("X-Gofastr-Location", escapeNonASCII(scrubCtl(redirecturl.CarryQuery(target, r.URL.RawQuery))))
 		w.WriteHeader(http.StatusOK)
 		return
 	}
