@@ -87,6 +87,7 @@ func TestExportRefusesRedirectDirectoryFileCollision(t *testing.T) {
 		{"PWA asset", "/service-worker.js", "/service-worker.js", "pwa"},
 		{"PWA register script", "/__gofastr/pwa/register.js", "/__gofastr/pwa/register.js", "pwa"},
 		{"PWA offline page", "/__gofastr/pwa/offline", "/__gofastr/pwa/offline/index.html", "pwa"},
+		{"PWA offline page trailing slash", "/__gofastr/pwa/offline/", "/__gofastr/pwa/offline/index.html", "pwa"},
 		{"PWA offline page file", "/__gofastr/pwa/offline/index.html", "/__gofastr/pwa/offline/index.html", "pwa"},
 		{"PWA offline page case twin", "/__gofastr/PWA/Offline", "/__gofastr/pwa/offline/index.html", "pwa"},
 	} {
