@@ -8,7 +8,10 @@ docs:
   - framework/docs/content/ui-new-components.md
 twins:
   - job: Map a page's data-cui-* markers to the demand modules they load.
-    why: The kernel scans the live DOM in JavaScript and the host scans rendered HTML in Go for preload links; TestDemandLoadMarkersMatchRuntimeJS pins the two tables together.
+    why: The kernel scans the live DOM in JavaScript and the host scans rendered HTML in Go for preload links, and Go cannot run in the browser nor the kernel read a Go table, so the table is written once in each language.
+    status: apart
+    parity:
+      - core-ui/runtime.TestDemandLoadMarkersMatchRuntimeJS
     sites:
       - path: core-ui/runtime/preload.go
         note: demandLoadMarkers, read by NeededModules.

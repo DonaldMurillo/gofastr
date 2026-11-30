@@ -8,7 +8,10 @@ docs:
   - framework/docs/content/site-search.md
 twins:
   - job: Rank a query against the index, from tokenizing to the title bonus and section scores.
-    why: The export runs with no server, so the browser ranks in sitesearch-static.js; every number is an integer so both give one order, and TestStaticSearchMatchesGo runs the same queries through both.
+    why: The static export runs with no server, so the browser must rank in JavaScript (sitesearch-static.js) while a served site ranks in Go, and the two languages cannot share code; every number is an integer so both give one order.
+    status: apart
+    parity:
+      - battery/sitesearch.TestStaticSearchMatchesGo
     sites:
       - path: battery/sitesearch/search.go
         note: Index.SearchPage and sectionScores.
