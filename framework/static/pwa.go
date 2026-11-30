@@ -105,7 +105,7 @@ func (b *Builder) dumpPWAAssets(res *Result, frameworkAssetCount int, written *f
 			continue
 		}
 		dst := filepath.Join(b.OutDir, f.relFile)
-		if err := writeUnder(b.OutDir, dst, f.body); err != nil {
+		if err := b.writeGenerated(dst, f.body); err != nil {
 			return err
 		}
 		res.Assets = append(res.Assets, f.urlPath)
