@@ -46,3 +46,34 @@ func TestDistinctStubNamesRender(t *testing.T) {
 		t.Fatalf("distinct stub names must render: %v", err)
 	}
 }
+
+// An endpoint handler named like a type the entity emitter declares names the endpoint as a cause.
+func TestEndpointHandlerClashNamesTheEndpoint(t *testing.T) {
+	bp := loadSpecYAML(t, `app:
+  name: Clash
+  module: example.com/clash
+  db:
+    driver: sqlite
+    url: file:clash.db
+entities:
+  - name: posts
+    fields:
+      - name: title
+        type: string
+endpoints:
+  - name: feature
+    entity: posts
+    method: POST
+    path: "{id}/feature"
+    handler: entities/posts_endpoints.go#Posts
+`)
+	_, err := RenderAppSpecFiles(bp)
+	if err == nil {
+		t.Fatal("an endpoint handler that redeclares the Posts entity type rendered")
+	}
+	for _, want := range []string{"PostsInput", "entities/posts_endpoints.go", "entities/posts.go", "endpoint handler"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error must name %q: %v", want, err)
+		}
+	}
+}
