@@ -4,7 +4,7 @@ code:
   - internal/analyzers/negdur/
 invariants:
   - id: substitution
-    rule: if d <= 0, d < 1 or the reversed spelling, whose body assigns d a positive duration constant or a default, fallback, standard or normal named value or call that is not a sentinel name (disabled, off, never, forever, unlimited), is reported at the if.
+    rule: if d <= 0, d < 1 or the reversed spelling, whose body assigns d a positive duration constant or a default, fallback, standard or normal named value or call that is not a sentinel name (disabled, off, never, forever, unlimited), is reported at the if; a name that is both, such as defaultNever, is the sentinel.
     enforced_by:
       - test: internal/analyzers/negdur.TestNegDur
   - id: decision-with-a-zero-default
