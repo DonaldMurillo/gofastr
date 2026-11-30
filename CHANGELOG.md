@@ -317,7 +317,9 @@ few lines, and link the PR or the docs page for the rest.
   ([#947](https://github.com/DonaldMurillo/gofastr/issues/947)). A popover
   opened from inside a phone sheet stays inside it, so clicking in the
   popover no longer closes the sheet, and it closes when the sheet does;
-  Back to the page no longer brings back a stale copy of it. A
+  Back to the page no longer brings back a stale copy of it, or its
+  trigger drawn pressed. After Back, a widget trigger no longer announces
+  a modal or popover the navigation closed as expanded. A
   `NotificationBell` or any other `data-cui-open` link inside a
   `PhoneSheet` no longer closes the sheet. An anchored popover closes when
   a client navigation takes its trigger off the page.
