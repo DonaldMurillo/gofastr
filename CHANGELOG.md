@@ -71,6 +71,10 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Changed
 
+- **LineChart and PieChart resolve `Color` like BarChart.** A
+  registered status variant name now draws in its accent color, and a
+  value that is no palette token or CSS color falls back to the palette,
+  where before both were written verbatim as the stroke or fill.
 - **Headless endpoints refuse a backslash anywhere in the path.** A
   headless component's endpoint, Path or RPC (an Island, Pagination,
   Table, Menu, Tree and the rest) now panics on a backslash at any

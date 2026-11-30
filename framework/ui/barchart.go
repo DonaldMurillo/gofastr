@@ -3,7 +3,6 @@ package ui
 import (
 	"context"
 	"math"
-	"strconv"
 	"strings"
 	"unicode/utf8"
 
@@ -168,33 +167,7 @@ func BarChart(cfg BarChartConfig) render.HTML {
 	}
 
 	var sb strings.Builder
-	sb.WriteString(`<svg width="`)
-	sb.WriteString(strconv.Itoa(w))
-	sb.WriteString(`" height="`)
-	sb.WriteString(strconv.Itoa(h))
-	sb.WriteString(`" viewBox="0 0 `)
-	sb.WriteString(strconv.Itoa(w))
-	sb.WriteString(` `)
-	sb.WriteString(strconv.Itoa(h))
-	sb.WriteString(`" class="`)
-	sb.WriteString(escapeXML(cls))
-	sb.WriteString(`" xmlns="http://www.w3.org/2000/svg"`)
-	if cfg.ID != "" {
-		sb.WriteString(` id="`)
-		sb.WriteString(escapeXML(cfg.ID))
-		sb.WriteString(`"`)
-	}
-	if cfg.LabelledBy != "" {
-		sb.WriteString(` role="img" aria-labelledby="`)
-		sb.WriteString(escapeXML(cfg.LabelledBy))
-		sb.WriteString(`"`)
-	} else {
-		sb.WriteString(` aria-hidden="true"`)
-	}
-	sb.WriteString(` data-cui-comp="ui-bar-chart"`)
-	sb.WriteString(serializeExtraAttrs(html.SafeExtraAttrs(cfg.ExtraAttrs,
-		"width", "height", "viewBox", "xmlns", "role", "aria-labelledby", "aria-hidden")))
-	sb.WriteString(`>`)
+	chartRoot{w: w, h: h, class: cls, id: cfg.ID, labelledBy: cfg.LabelledBy, comp: "ui-bar-chart", extra: html.SafeExtraAttrs(cfg.ExtraAttrs, chartRootKeys...)}.write(&sb)
 
 	if cfg.ShowAxis {
 		ticks := niceTicks(valueMax)
