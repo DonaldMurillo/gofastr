@@ -262,3 +262,23 @@ func TestRotateSecret(t *testing.T) {
 		t.Errorf("bob's rotate = %d, want 404", got.code)
 	}
 }
+
+// The view shows the failure run, and resuming a paused webhook clears it.
+func TestResumeClearsTheFailureRun(t *testing.T) {
+	e := newEnv(t, nil)
+	id := e.create(alice, "/webhooks", `{"url":"https://example.com/h","events":["order.paid"]}`)["id"].(string)
+	ctx := context.Background()
+	for range 3 {
+		if _, err := e.store.RecordOutcome(ctx, id, true, 3); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got := e.do(alice, http.MethodGet, "/webhooks/"+id, "")
+	if got.data()["paused"] != true || got.data()["consecutiveFailures"] != float64(3) {
+		t.Fatalf("auto-paused view = %s", got.raw)
+	}
+	resumed := e.do(alice, http.MethodPatch, "/webhooks/"+id, `{"paused":false}`)
+	if resumed.data()["paused"] != false || resumed.data()["consecutiveFailures"] != float64(0) {
+		t.Errorf("resumed view = %s", resumed.raw)
+	}
+}

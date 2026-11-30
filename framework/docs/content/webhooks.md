@@ -189,7 +189,23 @@ Because customers supply webhook destination URLs, outbound delivery enforces st
 
 - Non-2xx responses and transport timeouts retry up to `Options.MaxAttempts` (default `6`) using the `Options.Backoff` duration schedule (defaults: `30s`, `1m`, `5m`, `15m`, `1h`, `3h`).
 - Each delivery attempt is logged (status code, latency, truncated error) for customer debugging and replay.
-- Endpoints that fail continuously can be paused/disabled so dead customer servers do not starve healthy deliveries.
+- Endpoints that fail continuously can be paused automatically: set `Options.AutoPauseAfter` to N and a subscriber is paused once N of its deliveries in a row died after their retries (a success resets the count). `Options.OnAutoPause` runs once per pause, on the worker; tell the owner from there:
+
+  ```go
+  webhook.Options{
+  	AutoPauseAfter: 20,
+  	OnAutoPause: func(ctx context.Context, s webhook.Subscriber) {
+  		_ = notifier.Send(ctx, notify.Notification{
+  			Type: "webhook.paused",
+  			To:   notify.Recipient{UserID: s.Owner},
+  			Data: map[string]any{"url": s.URL},
+  		})
+  	},
+  }
+  ```
+
+  `Subscriber.ConsecutiveFailures` holds the run; resume with `Paused: false` and the run zeroed (the `webhookapi` PATCH does both). Deliveries queued while paused are dead-lettered; replay them after resuming.
+- `Options.AuthorizeScoped(ctx, sub, event) bool` re-checks owner and tenant subscribers (never global ones) at publish and again before each send, so a suspended user or a downgraded plan stops receiving at once. `false` at publish queues nothing; `false` before a send dead-letters the delivery unsent. A panic counts as `false`.
 
 ## Common mistakes
 
