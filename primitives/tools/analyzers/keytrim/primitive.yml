@@ -20,7 +20,7 @@ invariants:
     enforced_by:
       - test: internal/analyzers/keytrim.TestKeyTrim
   - id: presence-checks-and-raw-json-are-quiet
-    rule: A trim whose result is only compared with "" or passed to len is quiet, as is a trim of a json.RawMessage or jsontext.Value, through aliases, and anything in a _test.go file.
+    rule: A trim whose result is only compared with "" or passed to len is quiet, as is a trim of a json.RawMessage or a jsontext.Value spelled directly (jsontextID), through aliases, and anything in a _test.go file.
     enforced_by:
       - test: internal/analyzers/keytrim.TestKeyTrim
 decisions:
