@@ -729,9 +729,6 @@ const jsClientMethods = `  async do(method, path, body) {
     }
     const reader = resp.body.getReader();
     const decoder = new TextDecoder("utf-8", { ignoreBOM: true });
-    // The cap counts UTF-8 bytes, as _readBody and the Go client do; a
-    // string's length counts UTF-16 code units, as few as a third of them.
-    const encoder = new TextEncoder();
     let buffer = "";
     let lineBytes = 0;
     let first = true;
@@ -780,9 +777,10 @@ const jsClientMethods = `  async do(method, path, body) {
         const colon = line.indexOf(":");
         const field = colon < 0 ? line : line.slice(0, colon);
         const valueStart = colon + (line[colon + 1] === " " ? 2 : 1);
+        const valueBytes = colon < 0 ? 0 : lineBytes - bomBytes - valueStart;
         if (lineBytes - bomBytes > cap) {
           if (field !== "data") throw await overCap("line");
-          if (lineBytes - bomBytes - valueStart > cap) throw await overCap("event data");
+          if (valueBytes > cap) throw await overCap("event data");
         }
         if (!complete) break;
         at = end + 1;
@@ -804,7 +802,7 @@ const jsClientMethods = `  async do(method, path, body) {
         } else if (field === "data") {
           const piece = colon < 0 ? "" : line.slice(valueStart);
           const separator = data === null ? "" : "\n";
-          dataBytes += separator.length + encoder.encode(piece).byteLength;
+          dataBytes += separator.length + valueBytes;
           if (dataBytes > cap) throw await overCap("event data");
           data = (data ?? "") + separator + piece;
         }

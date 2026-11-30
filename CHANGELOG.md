@@ -191,8 +191,9 @@ few lines, and link the PR or the docs page for the rest.
   and JavaScript `client.<entity>.watch` accept a leading UTF-8 BOM, lone
   CR line endings, and bare `data` fields, and preserve event-field spacing
   after the optional first ASCII space. A single field can carry the full
-  1 MiB payload; anything larger reports the event data cap. The generated
-  CLI escapes DEL and C1 controls in JSON output, including `watch`, `get`,
+  1 MiB of raw payload, even when JavaScript replaces malformed UTF-8;
+  anything larger reports the event data cap. The generated CLI escapes
+  DEL and C1 controls in JSON output, including `watch`, `get`,
   and `list -o json`, without changing decoded values
   ([#967](https://github.com/DonaldMurillo/gofastr/pull/967)).
 - **Generated SDK watches preserve SSE data.** Go `Watch<Entity>` and
