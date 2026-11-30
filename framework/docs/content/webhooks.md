@@ -210,6 +210,9 @@ to exact catalog names only, never patterns. A URL must be `https://`
 (userinfo, a host that is or resolves to a private or internal address)
 is a `400` naming why; an address refusal says only "the URL points to a
 private or internal address", never the address the host resolved to.
+A delivery the dial-time guard refuses (the host resolved to a private
+address after the webhook was saved) stores the same fixed text as its
+last error, so the deliveries list never shows the address either.
 
 Every answer is `Cache-Control: no-store`. The routes read only a JSON
 body of at most 64 KiB (`415` for any other content type, `413` past the
@@ -316,7 +319,7 @@ Every outbound request carries a timestamped HMAC-SHA256 signature header (`t=<u
 
 Because customers supply webhook destination URLs, outbound delivery enforces strict network guards (`core/netguard`):
 - **HTTPS required** in production (loopback `http://` only when explicitly enabled for local tests).
-- **Private/internal IPs blocked:** RFC 1918, loopback, link-local (including cloud metadata `169.254.169.254`), and IPv6 ULA addresses are rejected at registration **and** in the dial hook after DNS resolution (closing DNS-rebinding TOCTOU).
+- **Private/internal IPs blocked:** RFC 1918, loopback, link-local (including cloud metadata `169.254.169.254`), and IPv6 ULA addresses are rejected at registration **and** in the dial hook after DNS resolution (closing DNS-rebinding TOCTOU). A delivery refused in the dial hook stores the last error "refused: the URL points to a private or internal address", without the address.
 - **Redirects refused:** `3xx` responses are not followed, preventing redirect-to-localhost bypasses and secret leakage.
 - **Timeouts & response caps:** short per-attempt timeouts and small response body caps prevent slowloris or memory-exhaustion attacks from hostile receivers.
 
@@ -340,7 +343,7 @@ Because customers supply webhook destination URLs, outbound delivery enforces st
   ```
 
   `Subscriber.ConsecutiveFailures` holds the run (`Subscribe` refuses a negative one); resume with `Paused: false` and the run zeroed (the `webhookapi` PATCH does both). Every change to the run bumps `Subscriber.Revision`, so a write of a subscriber read before an auto-pause fails with `ErrConflict` instead of resuming it. A panic in `OnAutoPause` is recovered and logged. Deliveries queued while paused are dead-lettered; replay them after resuming.
-- `Options.AuthorizeScoped(ctx, sub, event) bool` re-checks owner and tenant subscribers (never global ones) at publish and again before each send, so a suspended user or a downgraded plan stops receiving at once. `sub.CreatedBy` names who created it (`webhookapi` records the signed-in user), so a tenant webhook made by an admin who has since been demoted can be refused. `false` at publish queues nothing; `false` before a send dead-letters the delivery unsent, with last error `subscriber no longer authorized`. It runs on every publish and send, so keep it fast: it gets a 5s deadline (before a send, cut to what the delivery's claim can spare), and a timeout or a panic counts as `false`. A `Stop` while it runs, or a hook so slow the claim no longer leaves time to send, hands the delivery back unsent with its attempt refunded.
+- `Options.AuthorizeScoped(ctx, sub, event) bool` re-checks owner and tenant subscribers (never global ones) at publish and again before each send, so a suspended user or a downgraded plan stops receiving at once. `sub.CreatedBy` names who created it (`webhookapi` records the signed-in user), so a tenant webhook made by an admin who has since been demoted can be refused. `false` at publish queues nothing; `false` before a send dead-letters the delivery unsent, with last error `subscriber no longer authorized`. It runs on every publish and send, so keep it fast: it gets a 5s deadline (before a send, cut to what the delivery's claim can spare), and a timeout or a panic counts as `false`. With the hook set, `New` raises a `LeasedStore`'s `LeasePeriod` so a fresh claim holds the full 5s plus the HTTP client timeout (10s with no timeout), and logs the raise; a hook that answers inside 5s is waited for, however short the configured lease. A `Stop` while it runs, or a hook so slow the claim no longer leaves time to send, hands the delivery back unsent with its attempt refunded.
 
 ## Common mistakes
 
