@@ -245,6 +245,10 @@ few lines, and link the PR or the docs page for the rest.
   With `WithMaxEntries`, inserting a new key at capacity removes expired entries
   before it evicts the least recently used live entry
   ([#959](https://github.com/DonaldMurillo/gofastr/pull/959)).
+- **`middleware.NewMemoryIdempotencyStore` preserves live entries when expired entries can make room.**
+  Claiming a new key at capacity reclaims expired responses and in-flight claims
+  before evicting live ones, even between periodic cleanups
+  ([#973](https://github.com/DonaldMurillo/gofastr/pull/973)).
 
 - **BREAKING:** Kiln `add_route` rejects a numeric `respond_json` status
   that is not an integer from 200 to 999 after JSON decoding. A number that
