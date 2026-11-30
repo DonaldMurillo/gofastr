@@ -30,9 +30,12 @@ Agents mutate the app through Kiln's typed tools rather than editing files direc
 - **Plans & undo:** `propose_plan`, `approve_plan`, `reject_plan`, `undo`, `reset_session`. Destructive deletes and `update_entity` require a single-use approved plan (enforced at both call time and journal replay). `undo` truncates the journal and deterministically rebuilds the preview DB from seeds.
 
 `add_route` rejects a numeric `respond_json` status that is not an integer
-from 200 to 999. An omitted or null status defaults to 200. Use a string for
-an expression; other types are rejected. Saved routes still load. Kiln checks
-their statuses and evaluates string expressions when a request runs the route.
+from 200 to 999 after JSON decoding. If decoding rounds a number to an integer,
+Kiln uses that integer both when adding the route and when serving it. For
+example, `200.00000000000000001` decodes to `200`. An omitted or null status
+defaults to 200. Use a string for an expression; other types are rejected.
+Saved routes still load. Kiln checks their statuses and evaluates string
+expressions when a request runs the route.
 
 ## Graduating to owned Go
 

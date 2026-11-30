@@ -234,8 +234,10 @@ few lines, and link the PR or the docs page for the rest.
   ([#959](https://github.com/DonaldMurillo/gofastr/pull/959)).
 
 - **BREAKING:** Kiln `add_route` rejects a numeric `respond_json` status
-  that is not an integer from 200 to 999. It also rejects booleans, arrays,
-  and objects. Omit the status to use 200, or use a string expression
+  that is not an integer from 200 to 999 after JSON decoding. A number that
+  rounds to an integer during decoding counts as that integer. Kiln also
+  rejects booleans, arrays, and objects. Omit the status to use 200, or use a
+  string expression
   ([#966](https://github.com/DonaldMurillo/gofastr/pull/966)).
 
 - **Anchored popovers go with their trigger**
