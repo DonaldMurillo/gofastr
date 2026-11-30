@@ -35,7 +35,7 @@ func newEnv(t *testing.T, mutate func(*Config)) *env {
 	owner.SetExtractor(func(ctx context.Context) (any, bool) { return handler.GetUser(ctx) })
 	t.Cleanup(func() { owner.SetExtractor(nil) })
 	store := webhook.NewMemoryStore()
-	mgr := webhook.New(store, webhook.Options{Scoped: true})
+	mgr := webhook.New(store, webhook.Options{Scoped: true, AuthorizeScoped: allowAll})
 	cfg := Config{Manager: mgr, Events: catalog, TenantRoutes: true}
 	if mutate != nil {
 		mutate(&cfg)
@@ -116,6 +116,8 @@ func (e *env) create(c caller, base, body string) map[string]any {
 }
 
 var alice = caller{user: "alice", tenant: "t1"}
+
+func allowAll(context.Context, webhook.Subscriber, string) bool { return true }
 
 func TestSelfServiceLifecycle(t *testing.T) {
 	e := newEnv(t, nil)

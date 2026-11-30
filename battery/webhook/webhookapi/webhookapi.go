@@ -110,6 +110,11 @@ type Config struct {
 	// AllowHTTP accepts http:// webhook URLs, for local development only;
 	// by default a user-entered URL must be https.
 	AllowHTTP bool
+	// SkipReauthorization lets New take a Manager built without
+	// webhook.Options.AuthorizeScoped. Without that hook a user's webhooks
+	// keep receiving after the user is suspended or demoted; set this only
+	// when nothing about a user can change after they create one.
+	SkipReauthorization bool
 }
 
 // API is the configured routes; it is a framework.Plugin.
@@ -125,6 +130,9 @@ func New(cfg Config) (*API, error) {
 	}
 	if !cfg.Manager.Scoped() {
 		return nil, errors.New("webhookapi: Config.Manager needs webhook.Options.Scoped")
+	}
+	if !cfg.Manager.AuthorizesScoped() && !cfg.SkipReauthorization {
+		return nil, errors.New("webhookapi: Config.Manager needs webhook.Options.AuthorizeScoped, so a suspended or demoted user's webhooks stop; set Config.SkipReauthorization to go without")
 	}
 	if len(cfg.Events) == 0 {
 		return nil, errors.New("webhookapi: Config.Events is required: users may subscribe only to cataloged events")

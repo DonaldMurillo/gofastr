@@ -211,7 +211,7 @@ func (s *interleavingStore) GetSubscriber(ctx context.Context, id string) (*webh
 func TestPatchKeepsAConcurrentRotation(t *testing.T) {
 	store := &interleavingStore{MemoryStore: webhook.NewMemoryStore()}
 	e := newEnv(t, nil)
-	e.mgr = webhook.New(store, webhook.Options{Scoped: true})
+	e.mgr = webhook.New(store, webhook.Options{Scoped: true, AuthorizeScoped: allowAll})
 	api, err := New(Config{Manager: e.mgr, Events: catalog})
 	if err != nil {
 		t.Fatal(err)
@@ -233,5 +233,61 @@ func TestPatchKeepsAConcurrentRotation(t *testing.T) {
 	got, _ := store.MemoryStore.GetSubscriber(ctx, id)
 	if got.Secret != "rotated-meanwhile" || len(got.Events) != 1 || got.Events[0] != "order.created" {
 		t.Errorf("after the patch = secret %q events %v, want the rotation and the patch both kept", got.Secret, got.Events)
+	}
+}
+
+// A PATCH that loses to an auto-pause landing between its read and its
+// write reads again and keeps the webhook paused.
+func TestPatchCannotResumeAnAutoPausedWebhook(t *testing.T) {
+	store := &interleavingStore{MemoryStore: webhook.NewMemoryStore()}
+	e := newEnv(t, nil)
+	e.mgr = webhook.New(store, webhook.Options{Scoped: true, AuthorizeScoped: allowAll})
+	api, err := New(Config{Manager: e.mgr, Events: catalog})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := router.New()
+	api.RegisterRoutes(r)
+	e.h = r
+	id := e.create(alice, "/webhooks", `{"url":"https://example.com/h","events":["order.paid"]}`)["id"].(string)
+	ctx := context.Background()
+	store.write = func(cur webhook.Subscriber) {
+		if _, err := store.MemoryStore.RecordOutcome(ctx, cur.ID, true, 1); err != nil {
+			t.Error(err)
+		}
+	}
+	store.armed.Store(true)
+	if got := e.do(alice, http.MethodPatch, "/webhooks/"+id, `{"events":["order.created"]}`); got.code != http.StatusOK {
+		t.Fatalf("patch = %d %s", got.code, got.raw)
+	}
+	got, _ := store.MemoryStore.GetSubscriber(ctx, id)
+	if got.Active || got.Events[0] != "order.created" {
+		t.Errorf("after the patch = active %v events %v, want still paused with the new events", got.Active, got.Events)
+	}
+}
+
+// New refuses a Manager that cannot re-check users unless the app opts out,
+// and a create records who made the webhook.
+func TestReauthorizationIsRequiredAndCreatorRecorded(t *testing.T) {
+	bare := webhook.New(webhook.NewMemoryStore(), webhook.Options{Scoped: true})
+	if _, err := New(Config{Manager: bare, Events: catalog}); err == nil {
+		t.Error("New over a Manager without AuthorizeScoped succeeded")
+	}
+	if _, err := New(Config{Manager: bare, Events: catalog, SkipReauthorization: true}); err != nil {
+		t.Errorf("New with SkipReauthorization = %v", err)
+	}
+	e := newEnv(t, nil)
+	policy := access.NewRolePolicy()
+	if err := policy.Grant("admin", "webhooks:manage_tenant"); err != nil {
+		t.Fatal(err)
+	}
+	admin := caller{user: "carol", tenant: "t1", roles: []string{"admin"}, policy: policy}
+	own := e.create(alice, "/webhooks", `{"url":"https://example.com/h","events":["order.paid"]}`)["id"].(string)
+	team := e.create(admin, "/tenant-webhooks", `{"url":"https://example.com/t","events":["order.paid"]}`)["id"].(string)
+	ctx := context.Background()
+	for id, want := range map[string]string{own: "alice", team: "carol"} {
+		if got, _ := e.store.GetSubscriber(ctx, id); got == nil || got.CreatedBy != want {
+			t.Errorf("webhook %s CreatedBy = %+v, want %s", id, got, want)
+		}
 	}
 }

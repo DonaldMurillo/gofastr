@@ -182,6 +182,7 @@ func (s *SQLStore) ensureTables() error {
 		"previous_until " + ts,
 		"consecutive_failures INTEGER NOT NULL DEFAULT 0",
 		"revision INTEGER NOT NULL DEFAULT 0",
+		"created_by TEXT NOT NULL DEFAULT ''",
 	} {
 		if err := addColumn(s.db, s.dialect, s.subTable, def); err != nil {
 			return err
@@ -328,7 +329,7 @@ func (s *SQLStore) AddSubscriber(ctx context.Context, sub Subscriber) error {
 	if sub.Revision != 0 {
 		return s.updateSubscriberAt(ctx, sub, encSecret, string(events), active, encAuth, encPrevious, previousUntil)
 	}
-	args := []any{sub.ID, sub.URL, encSecret, string(events), active, sub.Created, encAuth, encPrevious, previousUntil, sub.ConsecutiveFailures, 1}
+	args := []any{sub.ID, sub.URL, encSecret, string(events), active, sub.Created, encAuth, encPrevious, previousUntil, sub.ConsecutiveFailures, 1, sub.CreatedBy}
 	if s.scoped {
 		args = append(args, sub.Owner, sub.Tenant)
 	}
@@ -373,9 +374,9 @@ func (s *SQLStore) updateSubscriberAt(ctx context.Context, sub Subscriber, encSe
 
 func (s *SQLStore) subColumns() string {
 	if s.scoped {
-		return "id, url, secret, events, active, created, auth, previous_secret, previous_until, consecutive_failures, revision, owner, tenant"
+		return "id, url, secret, events, active, created, auth, previous_secret, previous_until, consecutive_failures, revision, created_by, owner, tenant"
 	}
-	return "id, url, secret, events, active, created, auth, previous_secret, previous_until, consecutive_failures, revision"
+	return "id, url, secret, events, active, created, auth, previous_secret, previous_until, consecutive_failures, revision, created_by"
 }
 
 func (s *SQLStore) GetSubscriber(ctx context.Context, id string) (*Subscriber, error) {
@@ -751,7 +752,7 @@ func scanSubscriber(r rowScanner, scoped bool) (*Subscriber, string, error) {
 	var events string
 	var active int
 	var previousUntil sql.NullTime
-	dest := []any{&sub.ID, &sub.URL, &sub.Secret, &events, &active, &sub.Created, &sealedAuth, &sub.PreviousSecret, &previousUntil, &sub.ConsecutiveFailures, &sub.Revision}
+	dest := []any{&sub.ID, &sub.URL, &sub.Secret, &events, &active, &sub.Created, &sealedAuth, &sub.PreviousSecret, &previousUntil, &sub.ConsecutiveFailures, &sub.Revision, &sub.CreatedBy}
 	if scoped {
 		dest = append(dest, &sub.Owner, &sub.Tenant)
 	}
@@ -817,9 +818,9 @@ func placeholderList(count int, placeholder func(int) string) string {
 // subUpsert never moves a stored subscriber to another scope: on a scoped
 // table the update lands only where the stored owner and tenant match.
 func (s *SQLStore) subUpsert() string {
-	cols, guard := 11, ""
+	cols, guard := 12, ""
 	if s.scoped {
-		cols, guard = 13, `
+		cols, guard = 14, `
 		WHERE t.owner = EXCLUDED.owner AND t.tenant = EXCLUDED.tenant`
 	}
 	return fmt.Sprintf(`INSERT INTO %s AS t (%s)
@@ -884,7 +885,7 @@ func (s *SQLStore) RecordOutcome(ctx context.Context, id string, dead bool, paus
 	var paused bool
 	err := sqlbusy.Retry(ctx, func(ctx context.Context) error {
 		res, err := s.db.ExecContext(ctx, fmt.Sprintf(
-			"UPDATE %s SET active = 0, revision = revision + 1 WHERE id = %s AND active = 1 AND consecutive_failures >= %s",
+			"UPDATE %s SET active = 0 WHERE id = %s AND active = 1 AND consecutive_failures >= %s",
 			s.subTable, s.placeholder(1), s.placeholder(2)), id, pauseAt)
 		if err != nil {
 			return err

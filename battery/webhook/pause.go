@@ -2,6 +2,7 @@ package webhook
 
 import (
 	"context"
+	"time"
 
 	"github.com/DonaldMurillo/gofastr/core/textsafe"
 )
@@ -15,8 +16,10 @@ type FailureCounter interface {
 	RecordOutcome(ctx context.Context, id string, dead bool, pauseAt int) (paused bool, err error)
 }
 
-func (m *Manager) recordOutcome(ctx context.Context, sub Subscriber, dead bool) {
-	if m.opts.AutoPauseAfter <= 0 {
+// recordOutcome counts a dead delivery toward sub's run, or resets the run
+// on a success; a test send does neither.
+func (m *Manager) recordOutcome(ctx context.Context, sub Subscriber, event string, dead bool) {
+	if m.opts.AutoPauseAfter <= 0 || event == TestEvent {
 		return
 	}
 	fc, ok := m.store.(FailureCounter)
@@ -48,19 +51,39 @@ func (m *Manager) recordOutcome(ctx context.Context, sub Subscriber, dead bool) 
 	m.opts.OnAutoPause(ctx, sub)
 }
 
+const defaultAuthorizeTimeout = 5 * time.Second
+
+// AuthorizesScoped reports whether the Manager was built with
+// Options.AuthorizeScoped.
+func (m *Manager) AuthorizesScoped() bool { return m.opts.AuthorizeScoped != nil }
+
 // authorized asks Options.AuthorizeScoped about an owner or tenant
-// subscriber; a global one, or no hook, is always authorized.
-func (m *Manager) authorized(ctx context.Context, sub Subscriber, event string) (ok bool) {
+// subscriber, under the authorize deadline; a global one, or no hook, is
+// always authorized, and a timeout or a panic is a refusal.
+func (m *Manager) authorized(ctx context.Context, sub Subscriber, event string) bool {
 	if m.opts.AuthorizeScoped == nil || sub.Scope().IsGlobal() {
 		return true
 	}
-	defer func() {
-		if v := recover(); v != nil {
-			m.logf("webhook: AuthorizeScoped panicked (subscriber %s refused): %s", sub.ID, textsafe.Recovered(v))
-			ok = false
-		}
+	actx, cancel := context.WithTimeout(ctx, m.authorizeTimeout)
+	defer cancel()
+	answer := make(chan bool, 1)
+	go func() {
+		ok := false
+		defer func() {
+			if v := recover(); v != nil {
+				m.logf("webhook: AuthorizeScoped panicked (subscriber %s refused): %s", sub.ID, textsafe.Recovered(v))
+			}
+			answer <- ok
+		}()
+		ok = m.opts.AuthorizeScoped(actx, sub, event)
 	}()
-	return m.opts.AuthorizeScoped(ctx, sub, event)
+	select {
+	case ok := <-answer:
+		return ok
+	case <-actx.Done():
+		m.logf("webhook: AuthorizeScoped did not answer within %s (subscriber %s refused)", m.authorizeTimeout, sub.ID)
+		return false
+	}
 }
 
 // RecordOutcome implements FailureCounter under the store's lock.

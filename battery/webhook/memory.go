@@ -38,6 +38,9 @@ func (m *MemoryStore) AddSubscriber(_ context.Context, s Subscriber) error {
 		return ErrConflict
 	}
 	s.Revision = cur.Revision + 1
+	if ok {
+		s.CreatedBy = cur.CreatedBy
+	}
 	s.Events = slices.Clone(s.Events)
 	m.subscribers[s.ID] = s
 	return nil

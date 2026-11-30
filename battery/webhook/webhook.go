@@ -65,6 +65,10 @@ type Subscriber struct {
 	// dead-lettered, kept by the worker for Options.AutoPauseAfter; Subscribe
 	// stores what it is given, so resume with it zeroed.
 	ConsecutiveFailures int
+	// CreatedBy is the principal that created an owner or tenant subscriber
+	// (webhookapi sets the signed-in user), so AuthorizeScoped can check
+	// them again later. Stored on the first write and never changed.
+	CreatedBy string
 	// Revision counts the stored record's writes. Subscribe of a subscriber
 	// read from the store (non-zero Revision) writes only while the record
 	// is still at that revision, and is ErrConflict otherwise; zero writes
@@ -242,8 +246,9 @@ type Options struct {
 	OnAutoPause func(ctx context.Context, sub Subscriber)
 	// AuthorizeScoped, when set, is asked about every owner or tenant
 	// subscriber at publish and again before each send: false skips it at
-	// publish and dead-letters the delivery unsent. A panic counts as
-	// false. Global subscribers are never asked.
+	// publish and dead-letters the delivery unsent. It must be fast: it runs
+	// under a 5s deadline, and a timeout or a panic counts as false. Global
+	// subscribers are never asked. Subscriber.CreatedBy names who made it.
 	AuthorizeScoped func(ctx context.Context, sub Subscriber, event string) bool
 
 	// Scoped turns on owner and tenant subscribers. It needs a ScopedStore
@@ -265,6 +270,8 @@ type Manager struct {
 	// the app's own integrations.
 	scopedClient     *http.Client
 	scopedCredClient *http.Client
+
+	authorizeTimeout time.Duration
 
 	startOnce sync.Once
 	stopOnce  sync.Once
@@ -340,12 +347,13 @@ func New(s Store, opts Options) *Manager {
 		}
 	}
 	m := &Manager{
-		credClient: noRedirectClient(opts.HTTPClient),
-		sig:        sig,
-		store:      s,
-		opts:       opts,
-		stopCh:     make(chan struct{}),
-		nowFn:      time.Now,
+		authorizeTimeout: defaultAuthorizeTimeout,
+		credClient:       noRedirectClient(opts.HTTPClient),
+		sig:              sig,
+		store:            s,
+		opts:             opts,
+		stopCh:           make(chan struct{}),
+		nowFn:            time.Now,
 	}
 	m.scopedClient, m.scopedCredClient = opts.HTTPClient, m.credClient
 	if opts.AllowPrivateNetworks {
@@ -469,6 +477,12 @@ func (m *Manager) checkSubscriber(s Subscriber) error {
 	}
 	if s.Revision < 0 {
 		return errors.New("webhook: subscriber Revision must not be negative")
+	}
+	if s.ConsecutiveFailures < 0 {
+		return errors.New("webhook: subscriber ConsecutiveFailures must not be negative")
+	}
+	if !textsafe.Storable(s.CreatedBy) {
+		return errors.New("webhook: subscriber CreatedBy must be valid UTF-8 without NUL")
 	}
 	if err := s.Scope().validate(); err != nil {
 		return err
@@ -788,7 +802,7 @@ func (m *Manager) attempt(ctx context.Context, d Delivery) {
 	if !m.authorized(ctx, *sub, d.Event) {
 		m.failuresTotal.Add(1)
 		d.Status = StatusDead
-		d.LastError = "subscriber no longer authorized (Options.AuthorizeScoped)"
+		d.LastError = "subscriber no longer authorized"
 		d.NextAttemptAt = time.Time{}
 		d.UpdatedAt = m.nowFn()
 		m.saveDelivery(d)
@@ -859,7 +873,7 @@ func (m *Manager) attempt(ctx context.Context, d Delivery) {
 		d.LastError = ""
 		d.NextAttemptAt = time.Time{}
 		m.saveDelivery(d)
-		m.recordOutcome(ctx, *sub, false)
+		m.recordOutcome(ctx, *sub, d.Event, false)
 		return
 	}
 	d.Status = StatusFailed
@@ -874,7 +888,7 @@ func (m *Manager) settleFailure(ctx context.Context, sub Subscriber, d *Delivery
 	m.schedule(d)
 	m.saveDelivery(*d)
 	if d.Status == StatusDead {
-		m.recordOutcome(ctx, sub, true)
+		m.recordOutcome(ctx, sub, d.Event, true)
 	}
 }
 
