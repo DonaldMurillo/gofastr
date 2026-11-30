@@ -271,3 +271,89 @@ func (s *swept) add(r *http.Request) {
 	s.once[r.RemoteAddr] = true
 	s.lazy[r.RemoteAddr] = time.Now()
 }
+
+// A caller-driven delete in a loop that also selects on a keepalive
+// channel: the delete runs on the event case or after any case, not on
+// the clock.
+type kept struct {
+	subs   map[string]bool
+	events chan string
+}
+
+func (s *kept) stream(r *http.Request, keepalive <-chan time.Time) {
+	s.subs[r.RemoteAddr] = true // want `subs grows by a key derived from the caller`
+	for {
+		select {
+		case <-keepalive:
+		case <-s.events:
+			if r.Header.Get("X-Leave") != "" {
+				delete(s.subs, r.RemoteAddr)
+			}
+		}
+	}
+}
+
+type keptAfter struct {
+	subs   map[string]bool
+	events chan string
+}
+
+func (s *keptAfter) stream(r *http.Request, keepalive <-chan time.Time) {
+	s.subs[r.RemoteAddr] = true // want `subs grows by a key derived from the caller`
+	for {
+		select {
+		case <-keepalive:
+		case <-s.events:
+		}
+		if r.Header.Get("X-Leave") != "" {
+			delete(s.subs, r.RemoteAddr)
+		}
+	}
+}
+
+// A range over a time.Time channel nothing sends on sweeps nothing.
+type idle struct {
+	seen  map[string]bool
+	ticks chan time.Time
+}
+
+func (s *idle) drain() {
+	for range s.ticks {
+		clear(s.seen)
+	}
+}
+
+func (s *idle) add(r *http.Request) {
+	s.seen[r.RemoteAddr] = true // want `seen grows by a key derived from the caller`
+}
+
+// Quiet: a bare receive from a ticker gates the rest of the loop body.
+type gated struct{ seen map[string]bool }
+
+func (s *gated) expire(t *time.Ticker) {
+	for {
+		<-t.C
+		clear(s.seen)
+	}
+}
+
+func (s *gated) add(r *http.Request) {
+	s.seen[r.RemoteAddr] = true
+}
+
+// A tick received after the delete does not gate it.
+type tickAfter struct {
+	subs   map[string]bool
+	events chan string
+}
+
+func (s *tickAfter) stream(r *http.Request, t *time.Ticker) {
+	s.subs[r.RemoteAddr] = true // want `subs grows by a key derived from the caller`
+	for {
+		select {
+		case <-s.events:
+			delete(s.subs, r.RemoteAddr)
+		}
+		<-t.C
+	}
+}
