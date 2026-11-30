@@ -1,0 +1,31 @@
+primitive: gatepath
+summary: Whether a request path sits under one of the prefixes a loopback host's session gate lets through, battery/service's and battery/desktop's Config.OpenPrefixes, matched narrowly so every mistake stays behind the gate, in internal/gatepath.
+code:
+  - internal/gatepath/
+invariants:
+  - id: only-paths-the-router-sees-the-same
+    rule: Open refuses a path that is not clean (one trailing slash aside), a request with a RawPath, and a prefix match off a segment boundary, and is false with no prefixes.
+    enforced_by:
+      - test: internal/gatepath.TestOpenRefusesPathsTheRouterCouldResolveElsewhere
+      - test: internal/gatepath.TestOpenWithNoPrefixesIsAlwaysGated
+  - id: prefix-is-plain-and-not-the-framework
+    rule: Validate refuses a prefix that is not an absolute clean path of unreserved-byte segments with no trailing slash, the bare /, and /__gofastr or anything under it.
+    enforced_by:
+      - test: internal/gatepath.TestValidateRefusesUnsafePrefixes
+decisions:
+  - id: canonical-escaping-only
+    date: 2026-11-29
+    status: accepted
+    decision: A request whose URL carries a RawPath, a percent-encoding other than the canonical escaping of its decoded path, is never open; a canonically escaped one is matched on its decoded path.
+    rejected:
+      - option: Match the decoded path whatever the escaping.
+        why: A router that matches on the escaped path sees different segments, so /api%2Fx would pass the gate as /api/x and route elsewhere.
+    upholds: [only-paths-the-router-sees-the-same]
+  - id: framework-routes-stay-gated
+    date: 2026-11-30
+    status: accepted
+    decision: Validate refuses /__gofastr and every prefix under it, so no OpenPrefixes entry can open the framework's own routes.
+    rejected:
+      - option: Let an app open a framework route it chooses, such as one under /__gofastr/.
+        why: That tree holds the runtime, the SSE bus and the sign-in routes, so opening any part of it would let a page on another origin reach the session the gate guards.
+    upholds: [prefix-is-plain-and-not-the-framework]

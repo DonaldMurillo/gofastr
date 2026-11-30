@@ -1,0 +1,47 @@
+primitive: tools.analyzers.hygiene
+summary: The emptyerrbranch and clienttimeout analyzers, gates on bug classes the repository has already driven to zero, so a report from either is a regression and not noise.
+code:
+  - internal/analyzers/hygiene/
+invariants:
+  - id: empty-error-branch-fires
+    rule: emptyerrbranch reports an if whose body is empty and whose condition is a binary expression with an error-typed left side, and stays quiet on a branch with a statement in it.
+    enforced_by:
+      - test: internal/analyzers/hygiene.TestEmptyErrBranch
+  - id: client-without-timeout-fires
+    rule: clienttimeout reports an http.Client composite literal with no Timeout key, a call of http.Get, http.Post, http.Head or http.PostForm, and any read of http.DefaultClient.
+    enforced_by:
+      - test: internal/analyzers/hygiene.TestClientTimeout
+  - id: a-file-deadline-silences-the-client
+    rule: Every clienttimeout spelling is quiet in a file that calls context.WithTimeout or context.WithDeadline anywhere.
+    enforced_by:
+      - test: internal/analyzers/hygiene.TestClientTimeout
+  - id: test-files-are-skipped
+    rule: Neither analyzer reports in a _test.go file.
+    enforced_by:
+      - test: internal/analyzers/hygiene.TestEmptyErrBranch
+decisions:
+  - id: deadline-is-a-file-convention
+    date: 2026-11-29
+    status: accepted
+    decision: A context deadline anywhere in the file credits every client in it, as unboundedbody's cap check credits a file, since the deadline is conventionally set beside the client it governs.
+    rejected:
+      - option: Require Client.Timeout on every literal.
+        why: A client whose every request carries a context deadline, as core/webbotauth's does, needs no Timeout field, and the field would only add noise.
+      - option: Credit only a deadline in the same function as the call.
+        why: The file test already covers it, so a per-function credit added code and caught nothing more.
+    upholds: [a-file-deadline-silences-the-client]
+  - id: no-sprintf-sql-rule
+    date: 2026-11-29
+    status: accepted
+    decision: There is no analyzer for SQL assembled with fmt.Sprintf.
+    rejected:
+      - option: A sprintfsql rule in this package.
+        why: It was run and found 287 sites, all a table or column identifier interpolated into DDL or DML, which placeholders cannot bind and which already route through quoting helpers; host apps get GOFASTR1401 for a request value reaching the format string.
+    revisit_if: A request-derived value reaches a SQL format string inside the framework.
+  - id: no-handler-context-rule
+    date: 2026-11-29
+    status: accepted
+    decision: There is no analyzer for a handler starting work on a context nobody can cancel.
+    rejected:
+      - option: A handlercontext rule in this package.
+        why: All six sites it found were correct work that must outlive the response (an idempotency release, a cache write, a decoupled SSE stream), and telling them apart needs to know whether the response was written.

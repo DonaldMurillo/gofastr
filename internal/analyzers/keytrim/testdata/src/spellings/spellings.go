@@ -7,6 +7,7 @@ package spellings
 import (
 	"bytes"
 	"encoding/json"
+	"encoding/json/jsontext"
 	"net/http"
 	"net/url"
 	"strings"
@@ -19,6 +20,19 @@ func trim(id string) string {
 
 func trimRight(tenantKey string) string {
 	return strings.TrimRight(tenantKey, " \t\n") // want `keytrim: strings\.TrimRight rewrites the identity value tenantKey`
+}
+
+func trimLeft(actorID string) string {
+	return strings.TrimLeft(actorID, "\t ") // want `keytrim: strings\.TrimLeft rewrites the identity value actorID`
+}
+
+// emptyCutset removes nothing, so it is not the rewrite.
+func emptyCutset(id string) string {
+	return strings.Trim(id, "")
+}
+
+func postFormValue(r *http.Request) string {
+	return strings.TrimSpace(r.PostFormValue("tenant_id")) // want `keytrim: strings\.TrimSpace rewrites the identity value r\.PostFormValue\("tenant_id"\)`
 }
 
 func trimFunc(userID string) string {
@@ -82,6 +96,17 @@ func rawID(frame struct{ ID json.RawMessage }) bool {
 type rawAlias = json.RawMessage
 
 func rawAliasID(frame struct{ ID rawAlias }) bool {
+	id := bytes.TrimSpace(frame.ID)
+	return len(id) > 0 && id[0] == '"'
+}
+
+// A conversion keeps the value: the identity is still what is trimmed.
+func converted(rawID []byte) string {
+	return strings.TrimSpace(string(rawID)) // want `keytrim: strings\.TrimSpace rewrites the identity value rawID`
+}
+
+// The jsontext spelling of raw JSON is quiet too.
+func jsontextID(frame struct{ ID jsontext.Value }) bool {
 	id := bytes.TrimSpace(frame.ID)
 	return len(id) > 0 && id[0] == '"'
 }

@@ -323,3 +323,9 @@ func maybeNilContent() []Content { return nil }
 var makeResult = func(flag bool) toolsCallResult {
 	return toolsCallResult{IsError: flag} // want `Content is a required JSON array, and this literal leaves it nil`
 }
+
+// A slice of an array is never nil.
+func fromArray() toolsCallResult {
+	var blocks [2]Content
+	return toolsCallResult{Content: blocks[:]}
+}

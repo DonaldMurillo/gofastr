@@ -1,0 +1,46 @@
+primitive: tools.analyzers.fanoutreq
+summary: The vet analyzer that reports a backend call made once per element of a collection whose length the request chooses (cookies, header values, form values) with no cap; net/http parses up to 3000 cookies.
+code:
+  - internal/analyzers/fanoutreq/
+invariants:
+  - id: fires-on-a-backend-call-per-element
+    rule: A range over r.Cookies(), r.CookiesNamed(k), Header.Values(k) of a request, an index into a request's url.Values, http.Header or multipart Value map, or a local bound to one, is reported when its body calls a function taking a context.Context, a database/sql Query or Exec, an http.Client method or a package-level net/http request function.
+    enforced_by:
+      - test: internal/analyzers/fanoutreq.TestFanoutReq
+  - id: uncapped-collectors-count
+    rule: A same-package function returning a slice it appends to from an uncapped range over a request-sized collection is request-sized itself, to a fixed point.
+    enforced_by:
+      - test: internal/analyzers/fanoutreq.TestFanoutReq
+  - id: only-request-collections
+    rule: A url.Values or header map the code built itself, a fixed list and a re-slice with a high bound (xs[:n], directly or through a local) are not request-sized; a re-slice with only a low bound (xs[i:]) still is.
+    enforced_by:
+      - test: internal/analyzers/fanoutreq.TestFanoutReq
+  - id: capped-loops-are-quiet
+    rule: A loop whose body, outside nested loops and switches unless the break is labelled, has an if that compares integers and ends in a break or return, is capped; a break taken on any other condition, such as success, caps nothing.
+    enforced_by:
+      - test: internal/analyzers/fanoutreq.TestFanoutReq
+  - id: cpu-only-bodies-are-quiet
+    rule: A body with no backend call, and calls into context, log/slog, runtime/trace and OpenTelemetry, are not reported.
+    enforced_by:
+      - test: internal/analyzers/fanoutreq.TestFanoutReq
+  - id: test-files-are-quiet
+    rule: Nothing in a _test.go file is reported.
+    enforced_by:
+      - test: internal/analyzers/fanoutreq.TestFanoutReq
+decisions:
+  - id: a-success-break-is-no-cap
+    date: 2026-11-29
+    status: accepted
+    decision: Only a break under an integer comparison caps a loop.
+    rejected:
+      - option: Treat any break or return as a cap.
+        why: A break taken on success (if ok { break }) never runs for an attacker who sends 3000 misses.
+    upholds: [capped-loops-are-quiet]
+  - id: a-high-bound-is-the-cap
+    date: 2026-11-29
+    status: accepted
+    decision: requestSized looks through a re-slice with no high bound and treats one with a high bound as no longer request-sized, so the slice rule lives in one function.
+    rejected:
+      - option: Keep the cap as a SliceExpr check in capped.
+        why: capped sees only the range expression, so a capped re-slice bound to a local (cs := r.Cookies()[:n]) would still fire, and requestSized returning nothing for every slice left that branch dead.
+    upholds: [only-request-collections]

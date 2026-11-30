@@ -238,3 +238,24 @@ func TestVersionedPageIDsStayUniqueForLookalikePrefixes(t *testing.T) {
 		}
 	}
 }
+
+// The reference documents the path framework.App mounts the entity API
+// at, whichever spelling of APIPrefix the host passes.
+func TestAPIPrefixIsTheFrameworkMount(t *testing.T) {
+	reg := testRegistry()
+	for _, prefix := range []string{"v1/api", "/v1/api/", "v1//api", "./v1/api", "v1/api/.", "v1/x/../api"} {
+		srv := mountedServer(t, Config{Registry: reg, APIPrefix: prefix})
+		resp, body := get(t, srv, "/docs/api/entities/posts")
+		if resp.StatusCode != 200 {
+			t.Fatalf("APIPrefix %q: the posts page answered %d", prefix, resp.StatusCode)
+		}
+		if !strings.Contains(body, "/v1/api/posts") {
+			t.Errorf("APIPrefix %q: the posts page does not document /v1/api/posts", prefix)
+		}
+		for _, wrong := range []string{"/v1//api", "/./v1", "/v1/api/./", "/v1/x/"} {
+			if strings.Contains(body, wrong) {
+				t.Errorf("APIPrefix %q: the posts page documents %s, a path the server does not mount", prefix, wrong)
+			}
+		}
+	}
+}

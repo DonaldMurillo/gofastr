@@ -1,0 +1,57 @@
+primitive: upgrade.scan.load
+summary: The loads - the module at or above the root, each nested module, and one load per build configuration the constrained files owe, chosen by a solver over //go:build lines and filename suffixes.
+code:
+  - internal/upgrade/scan/load.go
+  - internal/upgrade/scan/load_test.go
+  - internal/upgrade/scan/load_constraint_test.go
+  - internal/upgrade/scan/load_differential_test.go
+  - internal/upgrade/scan/constraint_limit_test.go
+  - internal/upgrade/scan/cgo_test.go
+on_change:
+  - knownOS, knownArch and osArches copy go/build's platform lists and go tool dist list for Go 1.27; a Go release that changes either updates the tables.
+invariants:
+  - id: tests-are-the-apps-code
+    rule: Every load includes test files, tagged ones too.
+    enforced_by:
+      - test: internal/upgrade/scan.TestUsesInTestFile
+      - test: internal/upgrade/scan.TestScanTaggedTestFileHit
+  - id: nested-modules-load-on-their-own
+    rule: Every nested module below the root outside vendor, testdata, node_modules and dot or underscore directories gets a load of its own, once, and its errors read against its own directory.
+    enforced_by:
+      - test: internal/upgrade/scan.TestScanNestedModuleHit
+      - test: internal/upgrade/scan.TestScanNestedModuleInWorkOnce
+      - test: internal/upgrade/scan.TestScanSkipsIgnoredModuleDirs
+      - test: internal/upgrade/scan.TestFallbackNestedModulePaths
+  - id: constrained-files-are-reached
+    rule: A .go file the host build leaves out - named in a package's IgnoredFiles or in a package whose every file is constrained - is loaded under a configuration that compiles it, and one no configuration satisfies, or whose constraint names more than 8 free tags, is listed in Unscanned with that reason.
+    enforced_by:
+      - test: internal/upgrade/scan.TestScanNestedConstrainedFileHit
+      - test: internal/upgrade/scan.TestScanFullyConstrainedPackageHit
+      - test: internal/upgrade/scan.TestScanTagLimitIsNotUnsatisfiable
+      - test: internal/upgrade/scan.TestScanUnsatisfiableUnscanned
+  - id: ignore-tag
+    rule: A //go:build ignore file declaring its directory's package is listed in Unscanned as excluded from every build, and one declaring another package is loaded on its own as a program run by name.
+    enforced_by:
+      - test: internal/upgrade/scan.TestScanIgnoreDisabledFileUnscanned
+      - test: internal/upgrade/scan.TestScanIgnoreGeneratorHit
+  - id: solver-agrees-with-go-list
+    rule: The solver picks a configuration go list agrees compiles the file - the host's platform first, only GOOS/GOARCH pairs the toolchain builds, the implied OSes (android for linux, ios for darwin, illumos for solaris), unix for its OSes, cgo for a file importing "C", a suffix naming an unpairable platform or a free tag satisfied through -tags - reading //go:build, or every legacy +build line ANDed, and the _GOOS_GOARCH suffix of test files too.
+    enforced_by:
+      - test: internal/upgrade/scan.TestDifferentialSolverMatchesGoList
+      - test: internal/upgrade/scan.TestSolveOSPinsValidArch
+      - test: internal/upgrade/scan.TestSolveUnpairableOSViaTags
+      - test: internal/upgrade/scan.TestSolveImpliedOSTags
+      - test: internal/upgrade/scan.TestSolveSuffixSatisfiedByImplyingOS
+      - test: internal/upgrade/scan.TestScanCgoFileHit
+      - test: internal/upgrade/scan.TestSolveLegacyPlusBuildLinesAreANDed
+      - test: internal/upgrade/scan.TestFileOSArchReadsTestFileSuffix
+decisions:
+  - id: only-real-platform-pairs
+    date: 2026-11-29
+    status: accepted
+    decision: The solver offers only the GOOS/GOARCH pairs go tool dist list prints, and treats a platform name no pair reaches as a free tag that -tags satisfies.
+    rejected:
+      - option: Offer any known GOOS with any known GOARCH.
+        why: The go command rejects an unsupported pair outright, failing the whole load and not just the file that named it.
+    revisit_if: A Go release adds or drops a pair.
+    upholds: [solver-agrees-with-go-list]

@@ -2,6 +2,7 @@ package uihost
 
 import (
 	"context"
+	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -82,6 +83,8 @@ func TestPartialRedirect_RejectsUnsafeURLs(t *testing.T) {
 	}{
 		{"safe relative", "/login", true, "", 200, "normal SPA-nav path"},
 		{"safe relative with query", "/login?next=/x", true, "", 200, "query is fine"},
+		{"dot segment", "/drafts/../login", false, "", 303, "not a safe relative target for SPA navigation"},
+		{"encoded dot segment", "/drafts/.%2E/login", false, "", 303, "not a safe relative target for SPA navigation"},
 		{"protocol-relative", "//evil.com/x", false, "", 303, "browser-safe hard redirect"},
 		{"absolute https", "https://idp.example/x", false, "https://idp.example/x", 200, "the runtime loads it as a page"},
 		{"absolute http", "http://idp.example/x", false, "http://idp.example/x", 200, "the runtime loads it as a page"},
@@ -123,6 +126,45 @@ func TestPartialRedirect_RejectsUnsafeURLs(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// Registration refuses a literal dot-segment target, so a dot segment
+// reaches the resolve-time guard only through a pattern substitution.
+func TestPartialDeclarativeRedirectRejectsDotSegments(t *testing.T) {
+	a := app.NewApp("redirects")
+	a.RedirectPattern("/out/{rest...}", "/drafts/{rest...}")
+	ds := New(a)
+
+	serve := func(path string, partial bool) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		if partial {
+			req.Header.Set("X-Gofastr-Navigate", "1")
+		}
+		w := httptest.NewRecorder()
+		ds.ServeHTTP(w, req)
+		return w
+	}
+
+	if w := serve("/out/q3", true); w.Header().Get("X-Gofastr-Location") != "/drafts/q3" {
+		t.Fatalf("partial /out/q3: X-Gofastr-Location = %q, want /drafts/q3", w.Header().Get("X-Gofastr-Location"))
+	}
+	if w := serve("/out/q3", false); w.Code != http.StatusPermanentRedirect || w.Header().Get("Location") != "/drafts/q3" {
+		t.Fatalf("page /out/q3: %d Location %q, want 308 /drafts/q3", w.Code, w.Header().Get("Location"))
+	}
+
+	for _, path := range []string{
+		"/out/../reports",
+		"/out/%2E%2E/reports",
+		"/out/%2e/reports",
+		"/out/a/..",
+	} {
+		if w := serve(path, true); w.Header().Get("X-Gofastr-Location") != "" || w.Code != http.StatusNotFound {
+			t.Errorf("partial %s: %d X-Gofastr-Location %q, want 404 and no redirect", path, w.Code, w.Header().Get("X-Gofastr-Location"))
+		}
+		if w := serve(path, false); w.Header().Get("Location") != "" || w.Code != http.StatusNotFound {
+			t.Errorf("page %s: %d Location %q, want 404 and no redirect", path, w.Code, w.Header().Get("Location"))
+		}
 	}
 }
 

@@ -1,8 +1,11 @@
 primitive: kiln
 summary: Kiln authoring and graduation to owned Go.
 code:
+  - kiln/effect/
   - kiln/freeze/
+  - kiln/internal/responsestatus/
   - kiln/live/
+  - kiln/render/
 docs:
   - framework/docs/content/kiln.md
 invariants:
@@ -18,6 +21,10 @@ invariants:
     rule: Freeze refuses a string value with invalid UTF-8 and names its app-spec path rather than writing YAML that changes the string.
     enforced_by:
       - test: kiln/freeze.TestAppSpecRejectsInvalidUTF8SeedValue
+  - id: graduation-refuses-unrepresentable-keys
+    rule: Freeze names a map key containing control or invisible characters or invalid UTF-8 and returns no app spec.
+    enforced_by:
+      - test: kiln/freeze.TestAppSpecRejectsUnrepresentablePropKeys
   - id: graduation-preserves-entity-docs
     rule: Freeze explicitly carries the preview entity-doc setting into generated configuration without changing omitted hand-written app-spec defaults or the UI-doc switch.
     enforced_by:
@@ -32,3 +39,29 @@ invariants:
     enforced_by:
       - test: kiln/freeze.TestFreezeDebugEndpoints
       - test: kiln/freeze.TestRefusedFreezeCreatesNoDirectory
+  - id: respond-json-rejects-informational-status
+    rule: Kiln respond_json (effect.Resolve and effect.Response.WriteTo) accepts only final HTTP statuses in 200-999 (or 0 defaulting to 200 in WriteTo) and rejects informational 1xx statuses (100-199) so a route never emits an implicit empty 200.
+    enforced_by:
+      - test: kiln/effect.TestInformationalStatusRejected
+      - test: kiln/render.TestRespondJSONInformationalStatusOverHTTP
+  - id: routes-refuse-out-of-range-literal-response-status
+    rule: add_route and effect.Resolve share conversion and range checks. Both reject a numeric respond_json status that is not an integer from 200 to 999 after JSON decoding, and reject other non-null literals. A number rounded to an integer during JSON decoding counts as that integer. Saved routes still replay, and string expressions are checked at request time.
+    enforced_by:
+      - test: kiln/world.TestValidateRouteActionLiteralResponseStatus
+      - test: kiln/protocol.TestAddRouteRejectsLiteralResponseStatus
+      - test: kiln/protocol.TestAddRouteLiteralResponseStatusMatchesResolve
+      - test: kiln/journal.TestReplayLoadsReleasedRouteStatus
+  - id: apply-routes-logs-and-500s-preheader-write-errors
+    rule: Kiln render.Apply route handlers log any Response.WriteTo error and answer 500 when the error happens before response headers are written, rather than letting net/http emit an implicit empty 200; post-header write errors are logged without writing a second header or error body.
+    enforced_by:
+      - test: kiln/render.TestApplyRouteWriteToErrors
+twins:
+  - job: Canonicalize an API prefix to the path the framework mounts the entity API at.
+    why: Kiln still trims slashes off api_prefix by hand, so v1//api gives /v1//api in the PWA deny list and the route checks while framework.App mounts /v1/api; merge onto mountpath.NormalizePrefix as appgen, sdkdocs and battery/auth did in PR 950.
+    sites:
+      - path: kiln/render/uihost.go
+        note: the PWA deny list.
+      - path: kiln/world/validate.go
+        note: the api_prefix default and apiPrefix, which feed the route checks.
+      - path: internal/mountpath/mountpath.go
+        note: NormalizePrefix, used by framework.App and the generators.

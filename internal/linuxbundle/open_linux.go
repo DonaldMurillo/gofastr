@@ -27,20 +27,14 @@ type Bundle struct {
 // Close releases the bundle's directory handle.
 func (b *Bundle) Close() error { return b.Root.Close() }
 
-// Open verifies the bundle directory dir: a strict manifest naming the
-// fixed five-file payload, every file's size and sha256, no unlisted
-// entry, link or directory, an ELF executable for the manifest's
-// architecture and a PNG icon. installed also admits the receipt and
-// requires the owner-only modes install gives each payload file;
-// requireHost refuses a bundle for another architecture than this one.
-// Checksums detect changes, not who published the bundle.
+// Open verifies the bundle directory dir. installed also admits the
+// receipt and requires the installed modes; requireHost refuses another
+// architecture. Checksums detect changes, not who published the bundle.
 func Open(dir string, installed, requireHost bool) (*Bundle, error) {
 	absolute, err := filepath.Abs(dir)
 	if err != nil {
 		return nil, err
 	}
-	// Source roots may be read-only/public, but never a symlink. Root confines
-	// descendants; each inventory member is additionally refused if non-regular.
 	st, err := os.Lstat(absolute)
 	if err != nil {
 		return nil, err
@@ -148,11 +142,8 @@ func checkExecutable(root *os.Root, name, arch string) error {
 	return nil
 }
 
-// OpenInstalled opens the installed bundle directory dir for app id:
-// Open with installed set, the owner-only modes of the directory, bin,
-// the manifest and the receipt, and a receipt that names id and the
-// manifest's exact bytes. The launcher and desktop entry digests are
-// the caller's to check: they live outside dir.
+// OpenInstalled opens the installed bundle directory dir for app id. The
+// launcher and desktop entry digests are the caller's to check.
 func OpenInstalled(dir, id string) (*Bundle, Receipt, error) {
 	b, err := Open(dir, true, false)
 	if err != nil {
@@ -190,10 +181,7 @@ func readReceipt(root *os.Root, m Manifest, rawManifest []byte, id string) (Rece
 }
 
 // ReadInstalled reads which app and version the installation directory
-// dir holds, without hashing its payload: a manifest ParseManifest
-// accepts, naming id, a receipt naming id and the manifest's sha256,
-// and a regular bin/<id>. It is for the running app to know itself;
-// Open and OpenInstalled are the checks of what is on disk.
+// dir holds, without hashing its payload.
 func ReadInstalled(dir, id string) (Manifest, Receipt, error) {
 	st, err := os.Lstat(dir)
 	if err != nil {
@@ -228,10 +216,8 @@ func ReadInstalled(dir, id string) (Manifest, Receipt, error) {
 }
 
 // Populate copies src's payload and manifest into the empty directory
-// dest at their installed modes, re-hashing every byte it writes. It
-// returns the names it created, in order, so a caller can remove them
-// last first on a later failure; on its own failure it has already
-// removed nothing but the file it failed on.
+// dest at their installed modes and returns the names it created, in
+// order; on its own failure it has removed the file it failed on.
 func Populate(src *Bundle, dest *os.Root) ([]string, error) {
 	var created []string
 	if err := dest.Mkdir("bin", 0o700); err != nil {
@@ -252,8 +238,6 @@ func Populate(src *Bundle, dest *os.Root) ([]string, error) {
 
 // OpenRegular opens name under root without following a final symlink or blocking on a FIFO, and refuses anything but a regular file.
 func OpenRegular(root *os.Root, name string) (*os.File, error) {
-	// Nonblocking plus no-follow also prevents a FIFO/symlink replacement between
-	// validation and open from hanging or following the leaf.
 	f, err := root.OpenFile(name, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return nil, err
@@ -345,13 +329,9 @@ func VerifyInstalledMode(root *os.Root, name string, mode fs.FileMode) error {
 	return nil
 }
 
-// OpenDirectory opens the absolute directory name through root-relative
-// handles from /, creating missing parts owner-only when create is set.
-// It refuses a symlink or non-directory anywhere in the chain, an
-// ancestor DirectoryPolicy refuses, and a final directory not owned by
-// this user or writable by group or others. Existing modes are never
-// changed, and nothing here defends against a process running as this
-// user.
+// OpenDirectory opens the absolute directory name from / without following
+// a symlink, creating missing parts owner-only when create is set, and
+// refuses a directory DirectoryPolicy refuses. Existing modes are kept.
 func OpenDirectory(name string, create bool) (*os.Root, error) {
 	if !filepath.IsAbs(name) {
 		return nil, fmt.Errorf("installation path must be absolute")
@@ -401,11 +381,8 @@ func OpenDirectory(name string, create bool) (*os.Root, error) {
 	return root, nil
 }
 
-// DirectoryPolicy reports whether a directory with this owner and mode
-// may sit in an installation path: the final one must be this user's
-// and not group or other writable; an ancestor may also be root's, and
-// a sticky shared one such as /tmp is allowed. An owner can replace
-// descendants even under 0755, hence the ownership rule.
+// DirectoryPolicy reports whether a directory with this owner and mode may
+// sit in an installation path.
 func DirectoryPolicy(owner uint32, mode fs.FileMode, leaf bool) bool {
 	uid := uint32(os.Geteuid())
 	if leaf {

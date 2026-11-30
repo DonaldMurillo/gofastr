@@ -11,17 +11,8 @@ import (
 	"github.com/DonaldMurillo/gofastr/internal/analyzers/internal/pathflow"
 )
 
-// ---- arm three: partial latch -----------------------------------------
-
-// latchSenders are the methods that send the response without a Write
-// or WriteHeader call: a flush sends the headers (200 unless a status
-// was set) and a ReadFrom writes the body. Hijack is not one: it sends
-// no status through the writer (recoveryWriter leaves its status at 0
-// after a bare hijack by design), and a WriteHeader after it fails with
-// ErrHijacked rather than being dropped as superfluous.
 var latchSenders = map[string]bool{"Flush": true, "FlushError": true, "ReadFrom": true}
 
-// methodIndex is the package's method declarations by their *types.Func.
 type methodIndex map[*types.Func]*ast.FuncDecl
 
 func indexMethods(pass *analysis.Pass) methodIndex {
@@ -43,16 +34,12 @@ func indexMethods(pass *analysis.Pass) methodIndex {
 	return out
 }
 
-// checkLatch runs the three latch sub-arms over a dispatched wrapper.
 func checkLatch(pass *analysis.Pass, name string, mset *types.MethodSet, methods methodIndex, recoverReads map[*types.Var]bool, reported map[ast.Node]bool) {
 	checkSenders(pass, name, mset, methods, reported)
 	checkReadFrom(pass, name, mset, methods, reported)
 	checkEarlyLatch(pass, name, mset, methods, recoverReads, reported)
 }
 
-// checkSenders, sub-arm (a): a Flush, FlushError or ReadFrom declared in
-// the package that leaves unset a latch an observing Write or
-// WriteHeader sets.
 func checkSenders(pass *analysis.Pass, name string, mset *types.MethodSet, methods methodIndex, reported map[ast.Node]bool) {
 	latches := latchFields(pass, mset, methods)
 	if len(latches) == 0 {
@@ -82,7 +69,6 @@ func checkSenders(pass *analysis.Pass, name string, mset *types.MethodSet, metho
 	}
 }
 
-// checkReadFrom, sub-arm (b): an observing Write with no ReadFrom.
 func checkReadFrom(pass *analysis.Pass, name string, mset *types.MethodSet, methods methodIndex, reported map[ast.Node]bool) {
 	if mset.Lookup(nil, "ReadFrom") != nil {
 		return
@@ -95,10 +81,6 @@ func checkReadFrom(pass *analysis.Pass, name string, mset *types.MethodSet, meth
 	}
 }
 
-// checkEarlyLatch, sub-arm (c): an observing WriteHeader that sets a
-// latch a deferred recover reads before the forwarded WriteHeader
-// returned. net/http panics on a code outside 100-999 before sending
-// anything, so the recover reads an unsent response as started.
 func checkEarlyLatch(pass *analysis.Pass, name string, mset *types.MethodSet, methods methodIndex, recoverReads map[*types.Var]bool, reported map[ast.Node]bool) {
 	fd := declared(mset, methods, "WriteHeader")
 	if fd == nil {
@@ -132,8 +114,6 @@ func checkEarlyLatch(pass *analysis.Pass, name string, mset *types.MethodSet, me
 	}
 }
 
-// declared: the package's declaration of the named method in mset, nil
-// when it has none or the method comes from another package.
 func declared(mset *types.MethodSet, methods methodIndex, name string) *ast.FuncDecl {
 	sel := mset.Lookup(nil, name)
 	if sel == nil {
@@ -146,10 +126,6 @@ func declared(mset *types.MethodSet, methods methodIndex, name string) *ast.Func
 	return methods[fn]
 }
 
-// recoverReadFields: the fields read inside a deferred recover — a
-// function literal, or a same-package function or method that calls
-// recover() itself (recover works when called directly by the deferred
-// function) — anywhere in the package's non-test files.
 func recoverReadFields(pass *analysis.Pass) map[*types.Var]bool {
 	out := map[*types.Var]bool{}
 	for body := range astx.DeferredBodies(pass, func(f *ast.File) bool { return !pathflow.IsTestFile(pass, f) }) {
@@ -168,8 +144,6 @@ func recoverReadFields(pass *analysis.Pass) map[*types.Var]bool {
 	return out
 }
 
-// callsRecover: body calls the builtin recover (not inside a nested
-// literal, which recovers nothing for this frame).
 func callsRecover(pass *analysis.Pass, body *ast.BlockStmt) bool {
 	found := false
 	ast.Inspect(body, func(n ast.Node) bool {
@@ -188,10 +162,6 @@ func callsRecover(pass *analysis.Pass, body *ast.BlockStmt) bool {
 	return found
 }
 
-// forwardIndex: the index of fd's first top-level statement that calls
-// <recv>.<writer field>.<method>(...) outside any nested block, -1 when
-// none does. A forward under an if (timeoutWriter forwards only once
-// streaming) marks a buffering wrapper, not an observing one.
 func forwardIndex(pass *analysis.Pass, fd *ast.FuncDecl, method string) int {
 	for i, st := range fd.Body.List {
 		found := false
@@ -215,17 +185,10 @@ func forwardIndex(pass *analysis.Pass, fd *ast.FuncDecl, method string) int {
 	return -1
 }
 
-// observing: fd forwards Write or WriteHeader to the wrapped writer at
-// its top level.
 func observing(pass *analysis.Pass, fd *ast.FuncDecl) bool {
 	return forwardIndex(pass, fd, "Write") >= 0 || forwardIndex(pass, fd, "WriteHeader") >= 0
 }
 
-// latchFields: the fields an observing Write or WriteHeader (promoted or
-// declared, transitively through the package's own methods) latches: a
-// bool set to true, or an integer set to a constant (webmcp's
-// `if s.status == 0 { s.status = http.StatusOK }`). `status = code`
-// records, it does not latch.
 func latchFields(pass *analysis.Pass, mset *types.MethodSet, methods methodIndex) []*types.Var {
 	var out []*types.Var
 	seen := map[*types.Var]bool{}
@@ -244,8 +207,6 @@ func latchFields(pass *analysis.Pass, mset *types.MethodSet, methods methodIndex
 	return out
 }
 
-// collectLatches walks fd (and the same-package methods it calls) for
-// latch assignments.
 func collectLatches(pass *analysis.Pass, fd *ast.FuncDecl, methods methodIndex, seen map[*ast.FuncDecl]bool, add func(*types.Var)) {
 	if seen[fd] {
 		return
@@ -288,12 +249,6 @@ func collectLatches(pass *analysis.Pass, fd *ast.FuncDecl, methods methodIndex, 
 	})
 }
 
-// setsOwnFlag: the sender sets a bool field of its receiver to true,
-// itself or through a same-package method on that receiver
-// (idempotencyRecorder's Flush → FlushError sets streamed; the cache
-// recorder's overflow): the wrapper decided what a flush means for what
-// it records, and the latch it skips is not read for a streamed
-// response.
 func setsOwnFlag(pass *analysis.Pass, fd *ast.FuncDecl, methods methodIndex, seen map[*ast.FuncDecl]bool) bool {
 	recv := receiverObj(pass, fd)
 	if recv == nil || seen[fd] {
@@ -332,9 +287,6 @@ func setsOwnFlag(pass *analysis.Pass, fd *ast.FuncDecl, methods methodIndex, see
 	return found
 }
 
-// sets: fd assigns field v (any value), calls a same-package method that
-// does, or hands its receiver whole to a call (io.Copy(writerOnly{w},
-// src) routes the body through Write).
 func sets(pass *analysis.Pass, fd *ast.FuncDecl, v *types.Var, methods methodIndex, seen map[*ast.FuncDecl]bool) bool {
 	if seen[fd] {
 		return false
@@ -373,9 +325,6 @@ func sets(pass *analysis.Pass, fd *ast.FuncDecl, v *types.Var, methods methodInd
 	return found
 }
 
-// passThroughWrite: the type's Write (declared in this package) hands
-// its byte parameter to a Write on the writer it wraps and calls no
-// other Write: an observing wrapper, not a buffer or a transform.
 func passThroughWrite(pass *analysis.Pass, mset *types.MethodSet, methods methodIndex) *ast.FuncDecl {
 	fd := declared(mset, methods, "Write")
 	if fd == nil || len(fd.Type.Params.List) != 1 || len(fd.Type.Params.List[0].Names) != 1 {
@@ -409,8 +358,6 @@ func passThroughWrite(pass *analysis.Pass, mset *types.MethodSet, methods method
 	return nil
 }
 
-// isWriterField: e is <x>.F with F a field whose type is an interface
-// carrying WriteHeader (http.ResponseWriter or one embedding it).
 func isWriterField(pass *analysis.Pass, e *ast.SelectorExpr) bool {
 	v, ok := pass.TypesInfo.Uses[e.Sel].(*types.Var)
 	if !ok || !v.IsField() {
@@ -453,8 +400,6 @@ func receiverObj(pass *analysis.Pass, fd *ast.FuncDecl) types.Object {
 	return pass.TypesInfo.Defs[fd.Recv.List[0].Names[0]]
 }
 
-// mentionsBare: e uses obj other than as the base of a selector (w, not
-// w.ResponseWriter).
 func mentionsBare(pass *analysis.Pass, e ast.Expr, obj types.Object) bool {
 	found := false
 	ast.Inspect(e, func(n ast.Node) bool {

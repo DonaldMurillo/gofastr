@@ -6,8 +6,10 @@ code:
   - core-ui/app/routepath.go
   - core-ui/app/route_seed.go
   - core-ui/app/redirect.go
+  - internal/redirecturl/query.go
 docs:
   - framework/docs/content/layouts.md
+  - framework/docs/content/ui-getting-started.md
 invariants:
   - id: catch-all-needs-a-remainder
     rule: A catch-all segment must be final and carry no constraint, and it matches only a non-empty remainder, decoded once.
@@ -43,8 +45,10 @@ invariants:
     enforced_by:
       - test: core-ui/app.TestResolveRejectsEmptyParamSegs
   - id: redirects-are-safe-local-paths
-    rule: A redirect target is a local path with no control byte or backslash, a collision with a screen or another redirect panics, a substituted unsafe target and a cycle fail closed, and a chain resolves to its final target.
+    rule: A redirect target is a safe relative local path raw and percent-decoded with no control byte or backslash; unsafe targets and collisions with a screen or another redirect panic at registration, a substituted unsafe target and a cycle fail closed, and a chain resolves to its final target.
     enforced_by:
+      - test: core-ui/app.TestRedirectDecodedUnsafeTargetPanics
+      - test: core-ui/app.TestResolveRedirectRefusesDecodedUnsafeTarget
       - test: core-ui/app.TestResolveRedirectRefusesControlBytes
       - test: core-ui/app.TestRedirectTargetControlBytePanics
       - test: core-ui/app.TestRedirectAbsoluteTargetPanics
@@ -53,6 +57,19 @@ invariants:
       - test: core-ui/app.TestRedirectSubstitutedUnsafeFailsClosed
       - test: core-ui/app.TestRedirectCycleFailsClosed
       - test: core-ui/app.TestRedirectChainResolvesToFinal
+      - test: core-ui/app.TestRedirectCycleWithSuffixesFailsClosed
+  - id: redirect-chains-match-the-path
+    rule: Redirect chains match only the path of each target, normalize it as an incoming request path, carry forward query pairs unless a later target sets their decoded key, and keep the last specified fragment.
+    enforced_by:
+      - test: core-ui/app.TestRedirectPatternChainWithSuffixes
+      - test: core-ui/app.TestRedirectChainPathAndFragment
+      - test: framework/uihost.TestRedirectChainWithQueryOrFragment
+      - test: framework/uihost.TestRedirectChainMatchesEscapedPathLikeDirectGET
+  - id: exact-redirect-source-matches-incoming-path
+    rule: Exact redirects normalize the registered source and the lookup path the same way, while Routes lists the registered source spelling.
+    enforced_by:
+      - test: core-ui/app.TestRedirectEscapedExactSourceInRoutes
+      - test: framework/uihost.TestRedirectChainMatchesEscapedExactSource
   - id: escaped-slashes-survive
     rule: An escaped slash in a param stays inside that param through resolve, match and redirect.
     enforced_by:

@@ -1,0 +1,38 @@
+primitive: tools.analyzers.secretcompare
+summary: The secretcompare analyzer, which reports a client-supplied credential compared with a short-circuit compare instead of a constant-time primitive.
+code:
+  - internal/analyzers/secretcompare/
+invariants:
+  - id: compare-spellings
+    rule: An == or != between two string or []byte values, bytes.Equal and slices.Equal on the pair, bytes.Compare or strings.Compare tested against zero (a switch over the call's zero case included), and a switch tag compared with each case are checked, through parentheses and string-to-[]byte conversions; a type parameter whose every term is a string or []byte counts.
+    enforced_by:
+      - test: internal/analyzers/secretcompare.TestSecretCompareRawEqualsOnCredentialFires
+      - test: internal/analyzers/secretcompare.TestSecretCompareEquivalentSpellingsFire
+  - id: credential-faces-a-guessable-side
+    rule: A compare is reported when an identifier or field operand carries code, token, secret, otp, nonce, pin, password, passwd, apikey, signature, sig, mac, bearer or csrf as a whole camelCase or underscore word (api followed by key counts), and the other side is another credential-named operand or an input read (os.Getenv, a Get, FormValue, PostFormValue, Cookie or Cookies read, judged by a url.Values or http.Header receiver for Get, an *http.Request receiver for FormValue and PostFormValue, or a header, query, form or cookie name in the receiver); each word, input read and receiver name has its own fixture in a.go, variants.go or words.go, which fails when that entry is removed.
+    enforced_by:
+      - test: internal/analyzers/secretcompare.TestSecretCompareRawEqualsOnCredentialFires
+      - test: internal/analyzers/secretcompare.TestSecretCompareEquivalentSpellingsFire
+  - id: quiet-compares
+    rule: A literal, named constant or nil on either side, a computed or plain-local other side that is no input read, a Get on a receiver that names no input source, hash- and digest-named operands, non-string operands, an ordering use of Compare, and _test.go files are not reported.
+    enforced_by:
+      - test: internal/analyzers/secretcompare.TestSecretCompareRawEqualsOnCredentialFires
+      - test: internal/analyzers/secretcompare.TestSecretCompareEquivalentSpellingsFire
+decisions:
+  - id: needs-a-guessable-side
+    date: 2026-09-03
+    status: accepted
+    decision: A credential compare fires only when its other side is another credential or an input read, where the timing carries attacker-steerable information.
+    rejected:
+      - option: fire on every compare that names a credential
+        why: Server-held copies compared with each other (oidc's tokenSub != uiSub, the oauth store's refresh token guard) leak nothing a client can probe.
+    upholds: [credential-faces-a-guessable-side]
+  - id: hash-and-digest-are-not-credentials
+    date: 2026-09-03
+    status: accepted
+    decision: hash and digest stay out of the credential words, so a hash- or digest-named compare is not reported.
+    rejected:
+      - option: add hash and digest to the credential words
+        why: The 2026-09-03 whole-repo run found five hash-named compares and all five were content digests (wasm asset identity, SDK schema drift, an ETag version param, a bcrypt list-bookkeeping match, a generator watch loop), with no credential among them.
+    revisit_if: A hash- or digest-named value that a client must guess turns up in a short-circuit compare.
+    upholds: [quiet-compares]

@@ -1,6 +1,4 @@
-// Package telemetrytest provides the file-seeding primitive shared by the
-// telemetry tests: append a record to the on-disk file it belongs to,
-// creating the file if needed.
+// Package telemetrytest seeds the telemetry day files for tests.
 package telemetrytest
 
 import (
@@ -12,13 +10,9 @@ import (
 )
 
 // Append writes line to dir's file for records of kind stamped at,
-// creating the file if needed — the seeding primitive of the file-backed
-// telemetry tests.
+// creating the file if needed.
 func Append(t *testing.T, dir, kind string, at time.Time, line []byte) {
 	t.Helper()
-	// t.TempDir is private to the test, but the write still goes
-	// through OpenRoot: a symlinked component must not silently
-	// redirect the seed file outside the telemetry dir.
 	root, err := os.OpenRoot(dir)
 	if err != nil {
 		t.Fatal(err)

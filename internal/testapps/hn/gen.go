@@ -1,12 +1,5 @@
 package main
 
-// The synthetic dataset. Everything is drawn from one fixed seed, so
-// every boot (and every benchmark run) serves the same bytes; nothing
-// here is copied from Hacker News. Sizes follow the real front page:
-// titles 40–90 characters, a few dozen domains, heavy-tailed points,
-// most stories with a handful of comments and a few with hundreds,
-// threads that run five and more levels deep.
-
 import (
 	"fmt"
 	"math"
@@ -17,13 +10,8 @@ import (
 	"time"
 )
 
-// refTime is "now" for the dataset: every age on every page is
-// measured from it, not from the wall clock, so a page renders the same
-// bytes on every run.
 var refTime = time.Date(2026, time.January, 15, 12, 0, 0, 0, time.UTC)
 
-// Dataset sizes. The list sizes give the HNPWA page counts at 30 per
-// page: top 10 pages, newest 12, ask 2, show 2, jobs 1.
 const (
 	perPage      = 30
 	nStory       = 240
@@ -35,7 +23,6 @@ const (
 	seedA, seedB = 0x6e65_7773, 0x6861_636b
 )
 
-// dataset is everything the seed writes.
 type dataset struct {
 	users    []User
 	stories  []Story
@@ -53,8 +40,6 @@ func generate() dataset {
 	}
 	g.names = names
 
-	// Story kinds, shuffled into posting order; times walk back from
-	// refTime a few minutes apart, so the newest list spans about a day.
 	kinds := slices.Concat(repeat("story", nStory), repeat("ask", nAsk), repeat("show", nShow), repeat("job", nJob))
 	r.Shuffle(len(kinds), func(i, j int) { kinds[i], kinds[j] = kinds[j], kinds[i] })
 	posted := refTime.Add(-time.Duration(r.IntN(120)) * time.Second)
@@ -64,7 +49,6 @@ func generate() dataset {
 		nextID += 1 + r.IntN(40)
 		d.stories = append(d.stories, g.story(strconv.Itoa(nextID), kind, posted))
 	}
-	// The most-voted stories carry the long threads.
 	byPoints := make([]int, len(d.stories))
 	for i := range byPoints {
 		byPoints[i] = i
@@ -99,8 +83,6 @@ func repeat(s string, n int) []string {
 	return out
 }
 
-// hotness ranks the top list: votes decayed by age, the classic
-// gravity formula. Jobs never rank.
 func hotness(s Story) float64 {
 	if s.Kind == "job" {
 		return 0
@@ -116,7 +98,6 @@ type gen struct {
 
 func (g *gen) pick(xs []string) string { return xs[g.r.IntN(len(xs))] }
 
-// lognorm draws a heavy-tailed positive number around median.
 func (g *gen) lognorm(median, sigma float64) float64 {
 	return median * math.Exp(g.r.NormFloat64()*sigma)
 }
@@ -181,7 +162,6 @@ func (g *gen) story(id, kind string, posted time.Time) Story {
 	return s
 }
 
-// title fills a template until it lands in 40–90 characters.
 func (g *gen) title(prefix string, templates []string) string {
 	for {
 		t := g.fill(g.pick(templates))
@@ -201,7 +181,6 @@ func (g *gen) jobTitle() string {
 	}
 }
 
-// fill replaces each {slot} in a template from its word list.
 func (g *gen) fill(t string) string {
 	var b strings.Builder
 	for {
@@ -213,7 +192,6 @@ func (g *gen) fill(t string) string {
 		j := strings.IndexByte(t[i:], '}')
 		b.WriteString(t[:i])
 		if name := t[i+1 : i+j]; name == "item" {
-			// {item} is a {thing} without its article.
 			w := g.pick(slots["thing"])
 			b.WriteString(w[strings.IndexByte(w, ' ')+1:])
 		} else {
@@ -236,13 +214,11 @@ func (g *gen) url(domain string) string {
 	return "https://" + domain + "/" + path
 }
 
-// sentence draws one sentence from the templates.
 func (g *gen) sentence() string {
 	s := g.fill(g.pick(sentences))
 	return strings.ToUpper(s[:1]) + s[1:]
 }
 
-// sentences draws k sentences, none repeating the one before it.
 func (g *gen) sentences(k int) []string {
 	ss := make([]string, k)
 	for i := range ss {
@@ -256,8 +232,6 @@ func (g *gen) sentences(k int) []string {
 	return ss
 }
 
-// paragraphs joins n paragraphs of lo..hi sentences each with blank
-// lines; links adds an occasional URL to a paragraph.
 func (g *gen) paragraphs(n, lo, hi int, links bool) string {
 	ps := make([]string, n)
 	for i := range ps {
@@ -271,8 +245,6 @@ func (g *gen) paragraphs(n, lo, hi int, links bool) string {
 	return strings.Join(ps, "\n\n")
 }
 
-// commentCount sizes a story's thread: most have a few comments, the
-// popular ones 80–300.
 func (g *gen) commentCount(points int, popular bool) int {
 	if popular {
 		return 80 + g.r.IntN(221)
@@ -281,8 +253,6 @@ func (g *gen) commentCount(points int, popular bool) int {
 	return min(n, 45)
 }
 
-// thread grows n comments under s: each new comment answers the story
-// or, more often, a recent comment, so busy threads run deep.
 func (g *gen) thread(s *Story, n int, cid *int) []CommentRow {
 	out := make([]CommentRow, 0, n)
 	depth := map[string]int{}
@@ -293,8 +263,6 @@ func (g *gen) thread(s *Story, n int, cid *int) []CommentRow {
 		id := strconv.Itoa(*cid)
 		parent := ""
 		if i > 0 && g.r.IntN(10) >= 3 {
-			// Favour the newest comments: replies cluster on live
-			// sub-threads.
 			back := min(i, 1+int(math.Abs(g.r.NormFloat64())*6))
 			p := out[i-back]
 			if depth[p.ID] < 14 {
@@ -318,8 +286,6 @@ func (g *gen) thread(s *Story, n int, cid *int) []CommentRow {
 	return out
 }
 
-// splitBody writes k sentences in paras paragraphs, with an occasional
-// link.
 func (g *gen) splitBody(k, paras int) string {
 	ss := g.sentences(k)
 	if g.r.IntN(9) == 0 {
@@ -333,8 +299,6 @@ func (g *gen) splitBody(k, paras int) string {
 	return strings.Join(ps, "\n\n")
 }
 
-// Word lists. Invented names and domains; any match with a real site is
-// chance.
 var (
 	nameA = []string{"ada", "bram", "cole", "dara", "eli", "fen", "gus", "hale", "ivo", "jun", "kai", "lena", "mika", "noor", "otto", "pia", "quin", "rhea", "sol", "tove", "uma", "vik", "wren", "xan", "yara", "zed", "bit", "byte", "null", "async", "lisp", "rust", "tcp", "unix", "kern", "vim", "heap", "stack", "loop", "node", "grep", "sed", "awk", "zero", "delta", "sigma", "tau", "nova"}
 	nameB = []string{"smith", "wolf", "fox", "hart", "stone", "field", "brook", "lake", "ridge", "frost", "vale", "hacker", "coder", "dev", "ops", "nerd", "fan", "bot", "man", "girl", "dude", "wiz", "punk", "sage", "monk", "pilot", "smith", "works", "labs", "mancer"}

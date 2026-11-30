@@ -66,9 +66,6 @@ func (graph *graph) atomicSlotLoad(call *ast.CallExpr) bool {
 	return ok && selector.Sel.Name == "Load" && graph.hostSlots[atomicCallbackSlot(graph.pass, selector.X)]
 }
 
-// hostSlotLoaders finds locals bound to a host slot's Load method value,
-// `load := registry.observer.Load` or a later `load = ...Load`: calling
-// one reads the slot exactly like the direct Load.
 func hostSlotLoaders(pass *analysis.Pass, slots map[types.Object]bool) map[types.Object]bool {
 	loaders := map[types.Object]bool{}
 	if len(slots) == 0 {

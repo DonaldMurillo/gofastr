@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"os"
@@ -344,6 +345,26 @@ func TestManifestIncludesPluginCapability(t *testing.T) {
 	}
 	if _, ran := shell.Config(); ran {
 		t.Fatal("manifest mode touched the shell")
+	}
+}
+
+func TestFailedNotificationNeverFailsTheSave(t *testing.T) {
+	for name, notifyErr := range map[string]error{
+		"unsupported": &desktop.Error{Code: desktop.CodeUnsupported, Message: "no bundle"},
+		"other":       errors.New("notification center gone"),
+	} {
+		app, _, shell := newTestApp(t)
+		shell.SetNotifyErr(notifyErr)
+		ta := framework.TestHarness(t, app).AsUser(harnessUser{id: "u1"})
+		if rec := ta.Post("/api/notes", map[string]any{"title": "Saved anyway", "body": ""}); rec.Status() != http.StatusCreated {
+			t.Errorf("%s: the save answered %d", name, rec.Status())
+		}
+	}
+}
+
+func TestSystemInfoPluginNeedsNoBattery(t *testing.T) {
+	if err := (systemInfoPlugin{}).Init(framework.NewApp()); err != nil {
+		t.Fatalf("Init without a desktop battery: %v", err)
 	}
 }
 

@@ -1,0 +1,25 @@
+primitive: testdb.pgtest
+summary: The real-Postgres test harness any package of the module can use, framework/internal/testdb being import-restricted to the framework tree, a schema-scoped DB per test and fresh or unused databases for CLI tests, in internal/pgtest.
+code:
+  - internal/pgtest/
+on_change:
+  - ResolveEnv is the one memoised read of TEST_POSTGRES_DSN for this package, framework/internal/testdb and the battery/auth fixtures; it resolves a string and never connects.
+invariants:
+  - id: missing-postgres-fails-only-when-required
+    rule: With TEST_POSTGRES_DSN unset, every entry point skips the test, and fails it instead when PGTEST_REQUIRED is non-empty after trimming white space or GITHUB_ACTIONS is true, so the real-Postgres suites cannot skip behind a green CI build.
+    enforced_by:
+      - test: internal/pgtest.TestMissingPostgresFailsOnlyWhenRequired
+      - test: internal/pgtest.TestRequiredModeRejectsInvalidDSN
+  - id: rewrite-drops-competing-selectors
+    rule: RewriteDBName points a URL DSN at the named database and drops every dbname and database query selector, which lib/pq would otherwise apply after the path.
+    enforced_by:
+      - test: internal/pgtest.TestRewriteDBNameDropsCompetingSelectors
+      - test: internal/pgtest.TestUnusedDSNDropsCompetingDBNameSelector
+  - id: logged-dsn-is-redacted
+    rule: Every DSN pgtest logs or puts in an error goes through RedactDSN, which is dsnredact.Redact.
+    enforced_by:
+      - test: internal/pgtest.TestRedactRedKeyValuePasswordStripped
+      - test: internal/pgtest.TestRequiredModeRejectsInvalidDSN
+  - id: unused-dsn-connects-late
+    rule: UnusedDSN opens no connection before the test body runs; only its returned cleanup connects, to drop the database if something created it.
+    judge: Does this change make UnusedDSN, or BaseDSN under it, ping or open a connection before returning?

@@ -32,11 +32,13 @@ invariants:
       - test: framework/uihost.TestParallelPartsMintOneSession
       - test: framework/uihost.TestPartResetReloadsOnceHTTP
   - id: declarative-redirect-308
-    rule: A declarative redirect answers 308 to its target with the request's query carried over, and only when the target is a same-origin relative path.
+    rule: A declarative redirect answers 308 to its same-origin relative target with the request's query carried over and spaces percent-encoded in Location without re-encoding existing escapes.
     enforced_by:
       - test: framework/uihost.TestRedirectHardGET308
       - test: framework/uihost.TestRedirectPatternHardGET308
       - test: framework/uihost.TestRedirectKeepsQuery
+      - test: framework/uihost.TestRedirectChainWithQueryOrFragment
+      - test: framework/uihost.TestDeclarativeRedirectEscapesLocationOnTheWire
     judge: Does this change drop the handler.IsSafeRelativePath check in front of the declarative redirect's http.Redirect, which core-ui/app's own refusal currently hides from every test?
   - id: negotiable-page-varies-on-accept
     rule: Both the markdown and the HTML answer of a page under markdown negotiation carry Vary Accept.
@@ -296,11 +298,13 @@ invariants:
     enforced_by:
       - test: framework/uihost.TestSweepPageExtraScriptSrcsFollowsScope
   - id: carry-query-target-wins
-    rule: carryQuery appends the request's query pairs to a redirect target in request order, skipping each whose decoded key the target sets, and keeps the target's fragment last.
+    rule: CarryQuery appends the request's query pairs to a redirect target in request order, skipping each whose decoded key the target sets, and keeps the target's fragment last.
     enforced_by:
       - test: framework/uihost.TestRedirectKeepsQuery
       - test: framework/uihost.TestCarryQueryKeepsFragmentLast
       - test: framework/uihost.TestSweepPageCarryQueryMatchesDecodedKeys
+    applies:
+      - internal/redirecturl/query.go
   - id: swap-key-percent-encoded
     rule: escapeLayerKey percent-encodes every C0 byte, DEL, byte at or above 0x80 and % itself, and leaves any other key unchanged.
     enforced_by:

@@ -26,10 +26,6 @@ func NormalizePrefix(prefix string) string {
 	return prefix
 }
 
-// reservedGoFastrSegments are the path segments directly under
-// /__gofastr that the framework and its batteries already serve
-// (runtime.js, app.css, the SSE bus, compute workers, …); mounting
-// onto one collides at registration time.
 var reservedGoFastrSegments = map[string]bool{
 	"sse": true, "session": true, "action": true, "widgets": true,
 	"widget": true, "embed": true, "embed.js": true, "embed-runtime.js": true,
@@ -37,9 +33,9 @@ var reservedGoFastrSegments = map[string]bool{
 	"color-scheme.js": true, "compute": true, "pwa": true, "icons": true,
 }
 
-// Validate enforces the mount contract for what (e.g. "Config.Path"):
-// a literal absolute path, clean, and clear of the reserved /__gofastr
-// namespace. The caller prefixes its battery name onto the error text.
+// Validate enforces the mount contract for what (e.g. "Config.Path"): a
+// literal absolute path, clean, and clear of the reserved /__gofastr
+// namespace.
 func Validate(what, p string) error {
 	if !strings.HasPrefix(p, "/") {
 		return fmt.Errorf("%s %q must be absolute (start with /)", what, p)
@@ -65,9 +61,8 @@ func Validate(what, p string) error {
 	return nil
 }
 
-// ValidateSegments carries the per-character and per-segment rules of
-// Validate (control bytes, metacharacters, encoding, traversal) for an
-// already-absolute p; relay applies it to route prefixes.
+// ValidateSegments applies Validate's per-character and per-segment rules
+// to an already-absolute p.
 func ValidateSegments(what, p string) error {
 	for i := range len(p) {
 		c := p[i]

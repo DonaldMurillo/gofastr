@@ -47,6 +47,10 @@ Rejected with line/column errors:
 
 Quote hex/octal-looking string values (for example `values: ["0x01", "0x02"]`) so YAML 1.2 does not parse them as integers.
 
+App-spec writers can call `core/yaml.KeyRejectReason` to check a map key, then
+`core/yaml.FormatKey` to quote it when needed. Kiln freeze and Pack use the
+same rules.
+
 ## Top-level structure
 
 Root keys: `app`, `entities`, `screens`, `nav`, `seed`, `endpoints`, `hooks`, `middleware`, `plugins`, and `helpers`.
@@ -78,7 +82,7 @@ app:
 
 ### API prefix and route ownership
 
-- `app.api_prefix` defaults to `"api"`, mounting entity JSON APIs at `/api/<table>` so bare `/<table>` paths stay free for HTML screens. MCP tools, OpenAPI, and generated `entityui` screens follow the prefix automatically.
+- `app.api_prefix` defaults to `"api"`, mounting entity JSON APIs at `/api/<table>` so bare `/<table>` paths stay free for HTML screens. MCP tools, OpenAPI, and generated `entityui` screens follow the prefix automatically. The prefix is cleaned the way the framework mounts it, so `v1/api`, `/v1/api/`, `v1//api` and `./v1/api` all mount at `/v1/api`, and generated screens, the PWA deny list and the route checks use that one path.
 - `app.static_dir` names a directory the app serves as static files. `gofastr validate` refuses the app root or a directory above it, a directory the generator writes Go into or `app.output_dir`, one holding the SQLite file, and any path with a directory whose name starts with a dot, such as `.git`.
 - With `app.auth.enabled: true`, screens cannot claim `{base_path}/me` (default `/auth/me`) because the auth JSON API owns that `GET` route.
 

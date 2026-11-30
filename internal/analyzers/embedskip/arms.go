@@ -10,22 +10,12 @@ import (
 	"github.com/DonaldMurillo/gofastr/internal/analyzers/internal/pathflow"
 )
 
-// The three 2026-11 arms share one scope: a reflect field walk the
-// embedskip loop detector recognizes. The pointer-gate and
-// TextUnmarshaler arms take the tag-keyed walk and every same-package
-// function that reaches one (Bind reaches collectTagged through
-// bindQuery); the cycle arm takes any function whose own body holds a
-// field walk, tag-keyed or not, because descending is exactly what this
-// analyzer pushes code toward and a descending walk is the one that can
-// loop.
-
 const (
 	msgPointerGate = "struct kind gate on reflect.ValueOf(%s).Elem() binds nothing for a pointer-typed input (Handler[*T, O]): follow the pointer levels down first (a derefType loop) before testing for reflect.Struct"
 	msgTextBinder  = "tag binder sets fields by kind with no encoding.TextUnmarshaler check: a time.Time, UUID or validated enum tagged field fails or binds raw; call UnmarshalText first when the field's address implements it"
 	msgPtrCycle    = "reflect walk recurses through a pointer with no visited set: a value that points back into itself recurses until the stack runs out; remember the pointers walked (map[uintptr]bool on v.Pointer())"
 )
 
-// funcInfo is one package function the arms judge.
 type funcInfo struct {
 	decl    *ast.FuncDecl
 	callees map[*types.Func]bool
@@ -65,9 +55,6 @@ func runArms(pass *analysis.Pass) {
 						if keyed {
 							tagWalk[obj] = true
 						}
-						// The cycle arm's scope: a tag-keyed walk, or one
-						// that descends (the posture this analyzer asks
-						// for, and the one that can loop).
 						if keyed || descends(pass, body) {
 							anyWalk[obj] = true
 						}
@@ -81,7 +68,6 @@ func runArms(pass *analysis.Pass) {
 		return
 	}
 
-	// reach: tag walkers and every function that calls into one.
 	reach := map[*types.Func]bool{}
 	for fn := range tagWalk {
 		reach[fn] = true
@@ -166,7 +152,7 @@ func loopBound(pass *analysis.Pass, n ast.Node) (ast.Expr, *ast.BlockStmt) {
 
 func staticCallee(pass *analysis.Pass, fun ast.Expr) *types.Func {
 	switch f := fun.(type) {
-	case *ast.IndexExpr: // generic instantiation f[T](...)
+	case *ast.IndexExpr:
 		fun = f.X
 	case *ast.IndexListExpr:
 		fun = f.X
@@ -182,14 +168,6 @@ func staticCallee(pass *analysis.Pass, fun ast.Expr) *types.Func {
 	return fn.Origin()
 }
 
-// ---- arm 1: the entry gate with no pointer-level loop (8708ddd5) ----
-
-// checkPointerGate reports `E.Kind() != reflect.Struct` (or ==) where E
-// is one Elem() below reflect.ValueOf/TypeOf of an interface-typed
-// parameter: the destination pointer's pointee, which is itself a
-// pointer for a Handler[*T, O] input. A pointer-kind test on E's
-// variable after that Elem and before the gate (a deref loop, an
-// explicit second level) silences it.
 func checkPointerGate(pass *analysis.Pass, fd *ast.FuncDecl) {
 	params := map[types.Object]bool{}
 	for _, fl := range fd.Type.Params.List {
@@ -205,9 +183,6 @@ func checkPointerGate(pass *analysis.Pass, fd *ast.FuncDecl) {
 	assigns := localAssigns(pass, fd.Body)
 	ptrTests := kindTests(pass, fd.Body, "Pointer", "Ptr")
 
-	// A != gate whose branch returns a built error refuses the input out
-	// loud (config.Load, di.Inject: "expected pointer to struct"); the
-	// bug is the silent skip, a branch that binds nothing and goes on.
 	refused := map[*ast.BinaryExpr]bool{}
 	ast.Inspect(fd.Body, func(n ast.Node) bool {
 		ifs, ok := n.(*ast.IfStmt)
@@ -256,8 +231,6 @@ func checkPointerGate(pass *analysis.Pass, fd *ast.FuncDecl) {
 	})
 }
 
-// returnsBuiltError reports whether body ends in a return whose last
-// result is an errors.New / fmt.Errorf call.
 func returnsBuiltError(pass *analysis.Pass, body *ast.BlockStmt) bool {
 	if body == nil || len(body.List) == 0 {
 		return false
@@ -286,8 +259,6 @@ type assign struct {
 	rhs ast.Expr
 }
 
-// localAssigns lists, per local object, every single-value assignment
-// in source order.
 func localAssigns(pass *analysis.Pass, body *ast.BlockStmt) map[types.Object][]assign {
 	out := map[types.Object][]assign{}
 	ast.Inspect(body, func(n ast.Node) bool {
@@ -320,7 +291,6 @@ func localAssigns(pass *analysis.Pass, body *ast.BlockStmt) map[types.Object][]a
 	return out
 }
 
-// lastBefore returns the latest assignment to obj that starts before pos.
 func lastBefore(as []assign, pos token.Pos) (assign, bool) {
 	var best assign
 	found := false
@@ -332,10 +302,6 @@ func lastBefore(as []assign, pos token.Pos) (assign, bool) {
 	return best, found
 }
 
-// singleDeref reports whether e is exactly one Elem() below
-// reflect.ValueOf(p) / reflect.TypeOf(p) for an interface-typed
-// parameter p, resolving locals through their latest assignment before
-// pos. It returns the position of the Elem step and p's name.
 func singleDeref(pass *analysis.Pass, e ast.Expr, pos token.Pos, assigns map[types.Object][]assign, params map[types.Object]bool, depth int) (token.Pos, string, bool) {
 	if depth > 8 {
 		return 0, "", false
@@ -358,7 +324,6 @@ func singleDeref(pass *analysis.Pass, e ast.Expr, pos token.Pos, assigns map[typ
 	}
 	switch sel.Sel.Name {
 	case "Type":
-		// rv.Type() of a single-deref value names the same level.
 		return singleDeref(pass, sel.X, pos, assigns, params, depth+1)
 	case "Elem":
 		name, ok := reflectOfParam(pass, sel.X, pos, assigns, params, depth+1)
@@ -370,8 +335,6 @@ func singleDeref(pass *analysis.Pass, e ast.Expr, pos token.Pos, assigns map[typ
 	return 0, "", false
 }
 
-// reflectOfParam reports whether e is reflect.ValueOf(p) or
-// reflect.TypeOf(p) for an interface-typed parameter p.
 func reflectOfParam(pass *analysis.Pass, e ast.Expr, pos token.Pos, assigns map[types.Object][]assign, params map[types.Object]bool, depth int) (string, bool) {
 	if depth > 8 {
 		return "", false
@@ -399,7 +362,6 @@ func reflectOfParam(pass *analysis.Pass, e ast.Expr, pos token.Pos, assigns map[
 	return id.Name, true
 }
 
-// kindReceiver returns E from E.Kind().
 func kindReceiver(pass *analysis.Pass, e ast.Expr) (ast.Expr, bool) {
 	call, ok := ast.Unparen(e).(*ast.CallExpr)
 	if !ok || len(call.Args) != 0 {
@@ -417,9 +379,6 @@ type kindTest struct {
 	pos token.Pos
 }
 
-// kindTests lists every `X.Kind() ==/!= reflect.<names>` comparison by
-// X's root variable, and every `case reflect.<names>` of a switch on
-// X.Kind().
 func kindTests(pass *analysis.Pass, body ast.Node, names ...string) []kindTest {
 	var out []kindTest
 	ast.Inspect(body, func(n ast.Node) bool {
@@ -468,8 +427,6 @@ func kindTests(pass *analysis.Pass, body ast.Node, names ...string) []kindTest {
 	return out
 }
 
-// rootObj returns the variable at the base of a selector/call chain:
-// rv for rv.Type(), st for st.
 func rootObj(pass *analysis.Pass, e ast.Expr) types.Object {
 	for {
 		switch x := ast.Unparen(e).(type) {
@@ -510,11 +467,6 @@ func isReflectKindConst(pass *analysis.Pass, e ast.Expr, names ...string) bool {
 	return false
 }
 
-// ---- arm 2: a kind setter with no TextUnmarshaler path (4cd4d974) ----
-
-// kindSetter reports whether fd is a text-to-field setter: it takes a
-// string parameter and switches on V.Kind() with a case that calls
-// V.SetString and another that calls V.SetInt/SetUint/SetFloat/SetBool.
 func kindSetter(pass *analysis.Pass, fd *ast.FuncDecl) (token.Pos, bool) {
 	hasString := false
 	for _, fl := range fd.Type.Params.List {
@@ -562,9 +514,6 @@ func kindSetter(pass *analysis.Pass, fd *ast.FuncDecl) (token.Pos, bool) {
 	return pos, pos.IsValid()
 }
 
-// mentionsTextUnmarshaler reports whether body names
-// encoding.TextUnmarshaler, a package variable initialized from it, or
-// an UnmarshalText method.
 func mentionsTextUnmarshaler(pass *analysis.Pass, body ast.Node) bool {
 	found := false
 	ast.Inspect(body, func(n ast.Node) bool {
@@ -599,9 +548,6 @@ func isTextUnmarshalerName(obj types.Object) bool {
 	return ok && tn.Pkg() != nil && tn.Pkg().Path() == "encoding" && tn.Name() == "TextUnmarshaler"
 }
 
-// pkgVarNamesTU reports whether package variable v is initialized from an
-// expression naming encoding.TextUnmarshaler (the
-// reflect.TypeFor[encoding.TextUnmarshaler]() spelling).
 func pkgVarNamesTU(pass *analysis.Pass, v *types.Var) bool {
 	for _, init := range pass.TypesInfo.InitOrder {
 		for _, lhs := range init.Lhs {
@@ -621,11 +567,6 @@ func pkgVarNamesTU(pass *analysis.Pass, v *types.Var) bool {
 	return false
 }
 
-// ---- arm 3: pointer recursion with no visited set (cdf2cb1b) ----
-
-// checkPointerCycle reports a self-call with V.Elem() as an argument
-// under a pointer-kind branch on V, in a function that walks struct
-// fields, when the function carries no visited set and no depth bound.
 func checkPointerCycle(pass *analysis.Pass, fn *types.Func, fd *ast.FuncDecl) {
 	if carriesVisited(pass, fd) {
 		return
@@ -695,8 +636,6 @@ func with(m map[types.Object]bool, o types.Object) map[types.Object]bool {
 	return out
 }
 
-// pointerCond returns V's root for `V.Kind() == reflect.Pointer` (alone or
-// as a conjunct).
 func pointerCond(pass *analysis.Pass, cond ast.Expr) types.Object {
 	switch c := ast.Unparen(cond).(type) {
 	case *ast.BinaryExpr:
@@ -725,7 +664,6 @@ func pointerCond(pass *analysis.Pass, cond ast.Expr) types.Object {
 	return nil
 }
 
-// elemOf returns V's root for an argument spelled V.Elem().
 func elemOf(pass *analysis.Pass, e ast.Expr) (types.Object, bool) {
 	call, ok := ast.Unparen(e).(*ast.CallExpr)
 	if !ok || len(call.Args) != 0 {
@@ -739,10 +677,6 @@ func elemOf(pass *analysis.Pass, e ast.Expr) (types.Object, bool) {
 	return root, root != nil
 }
 
-// carriesVisited reports whether fd threads a visited set or a depth
-// bound through its recursion: a parameter or receiver that is a map (or
-// a pointer to one, or to a struct holding one), or an integer parameter
-// the body compares.
 func carriesVisited(pass *analysis.Pass, fd *ast.FuncDecl) bool {
 	var fields []*ast.Field
 	if fd.Recv != nil {

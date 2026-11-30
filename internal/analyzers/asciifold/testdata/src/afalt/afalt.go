@@ -274,3 +274,59 @@ func bytePin(name string, i int) *gadget {
 	}
 	return gadgets[strings.ToLower(name)]
 }
+
+// ---- quiet shapes the arms above leave out ----------------------------
+
+// equalFoldVariable: EqualFold with no ASCII constant is not the guard
+// shape.
+func equalFoldVariable(action, other string) *gadget {
+	if strings.EqualFold(action, other) {
+		return gadgets[action]
+	}
+	return nil
+}
+
+// equalFoldConstantLookup: the branch keys the registry on a constant,
+// not on the folded value.
+func equalFoldConstantLookup(action string) *gadget {
+	if strings.EqualFold(action, "slider") {
+		return gadgets["slider"]
+	}
+	return nil
+}
+
+var denyNames = map[string]perm{"drop": {0}}
+
+// checkName: only the map's name says denial.
+func checkName(action string) bool {
+	_, ok := denyNames[strings.ToLower(action)]
+	return ok
+}
+
+// discardAll: a blank assignment drops value and presence alike.
+func discardAll(action string) {
+	_ = allowlist[strings.ToLower(action)]
+}
+
+// trimmedFold: a trim around the fold is still a folded key.
+func trimmedFold(name string) *gadget {
+	return gadgets[strings.TrimSpace(strings.ToLower(name))] // want `registry lookup folds Unicode case`
+}
+
+// nonASCIIBranch: the branch runs when a non-ASCII rune was found, so it
+// proves nothing ASCII inside it.
+func nonASCIIBranch(name string) *gadget {
+	if strings.ContainsFunc(name, func(r rune) bool { return r >= 0x80 }) {
+		return gadgets[strings.ToLower(name)] // want `registry lookup folds Unicode case`
+	}
+	return nil
+}
+
+// lowBound: a byte compared against a bound below the ASCII boundary
+// pins nothing.
+func lowBound(name string) *gadget {
+	if name[0] >= 'a' {
+		return nil
+	}
+	return gadgets[strings.ToLower(name)] // want `registry lookup folds Unicode case`
+}

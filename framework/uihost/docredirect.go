@@ -18,6 +18,10 @@ func writeDocumentRedirect(w http.ResponseWriter, target string) bool {
 	return true
 }
 
+func escapeRedirectLocation(s string) string {
+	return escapeNonASCII(strings.ReplaceAll(s, " ", "%20"))
+}
+
 func escapeNonASCII(s string) string {
 	var b strings.Builder
 	for i := 0; i < len(s); i++ {
@@ -54,43 +58,4 @@ func scriptFetch(r *http.Request) bool {
 		return true
 	}
 	return false
-}
-
-func carryQuery(target, rawQuery string) string {
-	if rawQuery == "" {
-		return target
-	}
-	rest, frag, hasFrag := strings.Cut(target, "#")
-	path, own, _ := strings.Cut(rest, "?")
-	ownKeys := map[string]bool{}
-	pairs := make([]string, 0, 4)
-	for pair := range strings.SplitSeq(own, "&") {
-		if pair == "" {
-			continue
-		}
-		ownKeys[queryKey(pair)] = true
-		pairs = append(pairs, pair)
-	}
-	for pair := range strings.SplitSeq(rawQuery, "&") {
-		if pair == "" || ownKeys[queryKey(pair)] {
-			continue
-		}
-		pairs = append(pairs, pair)
-	}
-	out := path
-	if len(pairs) > 0 {
-		out += "?" + strings.Join(pairs, "&")
-	}
-	if hasFrag {
-		out += "#" + frag
-	}
-	return out
-}
-
-func queryKey(pair string) string {
-	k, _, _ := strings.Cut(pair, "=")
-	if dk, err := url.QueryUnescape(k); err == nil {
-		return dk
-	}
-	return k
 }

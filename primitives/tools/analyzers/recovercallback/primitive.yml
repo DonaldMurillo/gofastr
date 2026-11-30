@@ -1,0 +1,82 @@
+primitive: tools.analyzers.recovercallback
+summary: The recovercallback analyzer, which reports host-supplied callbacks invoked with no recover on the frame along a dispatch path (a goroutine, an AfterFunc target or a read loop) that has no per-request recover net.
+code:
+  - internal/analyzers/recovercallback/
+invariants:
+  - id: callback-shapes
+    rule: A call is a host callback when it goes through a func-typed struct field, a map element, a local taken from either (a map read, a range value, a field copy), a func-typed result of a callback call, a local from a package-local accessor that returns a field or dereferences a pointer, or a Load from an atomic.Pointer of a func that an exported Set, On, Register, With, Use or Add function stores from its parameter, directly or through a Load method value.
+    enforced_by:
+      - test: internal/analyzers/recovercallback.TestRecoverCallback
+  - id: extension-point-methods
+    rule: A call of an exported method of an interface declared in the module, outside a main package, on a receiver that is a field, a map entry, a parameter or a local one hop from one of those, is a host callback, and so is a method value taken from such a receiver.
+    enforced_by:
+      - test: internal/analyzers/recovercallback.TestRecoverCallback
+  - id: plumbing-is-not-a-callback
+    rule: Interface methods of stdlib or third-party interfaces, unexported methods, the Read, Scan, Recv, Decode, Next and Accept families, the QueryContext, QueryRowContext, ExecContext, Wait, Kill, CloseStdin, Signal and Close spellings, zero-argument one-result accessors, and receivers obtained by type assertion or as a call result are not host callbacks.
+    enforced_by:
+      - test: internal/analyzers/recovercallback.TestRecoverCallback
+  - id: infrastructure-types-are-not-callbacks
+    rule: A func value typed http.HandlerFunc or shaped func(http.ResponseWriter, *http.Request), a context.CancelFunc, a cancel-named field, a func() time.Time clock, a printf-shaped sink and a func() *slog.Logger accessor are not callbacks, nor are locals copied from them, nor is a generic instantiation called through an index expression.
+    enforced_by:
+      - test: internal/analyzers/recovercallback.TestRecoverCallback
+  - id: dispatch-path-is-reachability
+    rule: A function is on a dispatch path when the package-local call graph, with interface calls edged to every package-local method of the same name and arity and generic selections canonicalised to their origin method, reaches it from a goroutine or time.AfterFunc target or from a loop that blocks on input (a channel range or assigned receive, a select, a Read-family call, or a bare receive on a time.Ticker or time.Timer channel).
+    enforced_by:
+      - test: internal/analyzers/recovercallback.TestRecoverCallback
+  - id: coordination-waits-and-handlers-seed-nothing
+    rule: A loop whose only wait is a bare discard receive on an ordinary channel, and a loop inside an http-handler-shaped function, do not seed the flood.
+    enforced_by:
+      - test: internal/analyzers/recovercallback.TestRecoverCallback
+  - id: recover-on-the-frame-protects
+    rule: A deferred function literal or a deferred named guard whose body always calls recover directly in its own frame, and never panics, protects its node, stops the flood there, and covers literals that run synchronously in it; a goroutine literal keeps no credit from its launcher, and a recover inside a nested literal counts for nothing.
+    enforced_by:
+      - test: internal/analyzers/recovercallback.TestRecoverCallback
+  - id: imported-guards-travel-as-facts
+    rule: An exported function whose body is such a direct recover guard exports a directRecoverFact, and a deferred imported function earns the credit only through that fact.
+    enforced_by:
+      - test: internal/analyzers/recovercallback.TestRecoverCallback
+  - id: go-launched-callback-always-fires
+    rule: A callback that is itself the target of a go statement is reported whatever path its launcher is on.
+    enforced_by:
+      - test: internal/analyzers/recovercallback.TestRecoverCallback
+  - id: host-filled-http-client
+    rule: Do, Get, Post, Head or PostForm on an *http.Client field that is exported or that the package fills from anything but an http.Client literal, http.DefaultClient, nil or a local only ever bound to one of those is a host callback, reported only on a path reached from a goroutine the package launched.
+    enforced_by:
+      - test: internal/analyzers/recovercallback.TestRecoverCallback
+  - id: tests-are-skipped
+    rule: _test.go files are neither nodes nor sources of callbacks.
+    enforced_by:
+      - test: internal/analyzers/recovercallback.TestRecoverCallback
+decisions:
+  - id: transitive-dispatch-path
+    date: 2026-09-02
+    status: accepted
+    decision: The dispatch path is computed across the package by reachability from goroutine and read-loop seeds.
+    rejected:
+      - option: a lexical reading, a goroutine literal or a method whose own body holds the loop
+        why: It missed core/mcp's callTool, whose loop (ServeStdio) sits three call frames above it.
+    upholds: [dispatch-path-is-reachability]
+  - id: module-path-flag
+    date: 2026-09-02
+    status: accepted
+    decision: The module an extension-point interface must live in comes from pass.Module, with a -module flag that only the hermetic analysistest run sets, because analysistest's loader reports no module.
+    rejected:
+      - option: judge interfaces by package path prefix alone
+        why: Stdlib and vendored interfaces would need a hand-kept list, and io.Reader.Read is data plumbing, not an app callback.
+    upholds: [extension-point-methods]
+  - id: observers-held-by-tests
+    date: 2026-11-13
+    status: accepted
+    decision: The access, event and hook observers and the router hooks are held by their own panic regression tests, not by this analyzer, and synchronous request paths do not seed the flood.
+    rejected:
+      - option: seed the flood from every request handler
+        why: They run on the caller's request goroutine under net/http's per-connection recover; the router needs its own guards because that net can only abort a response.
+    upholds: [coordination-waits-and-handlers-seed-nothing]
+  - id: logging-is-not-a-callback
+    date: 2026-09-02
+    status: accepted
+    decision: Printf-shaped sinks, logger accessors and clock seams are infrastructure, not callbacks.
+    rejected:
+      - option: demand a recover around every injected logger call
+        why: Go's own log/slog does not recover handler panics, so the net would exceed the language's own posture.
+    upholds: [infrastructure-types-are-not-callbacks]

@@ -1,0 +1,42 @@
+primitive: tools.analyzers.unboundedresp
+summary: The unboundedresp analyzer, which reports an *http.Response body read to EOF with no size bound, so the endpoint controls how much memory the read takes or how long it drips.
+code:
+  - internal/analyzers/unboundedresp/
+twins:
+  - job: List the calls that read a reader to EOF (ReadAll, Copy, CopyBuffer, ReadFrom, the json, xml and yaml decoders).
+    why: The two analyzers read opposite bodies and differ on purpose (unboundedresp counts a copy only into a destination that keeps the bytes, unboundedbody counts every copy plus json.Unmarshal and io.ReadFull); a shared table would live in internal/analyzers/internal, another sweep's scope.
+    sites:
+      - path: internal/analyzers/unboundedresp/unboundedresp.go
+        note: the switch in run over io.ReadAll, the decoders, io.Copy and ReadFrom.
+      - path: internal/analyzers/unboundedbody/unboundedbody.go
+        note: sinks and sinkArg.
+invariants:
+  - id: response-body-reads-fire
+    rule: io.ReadAll, ioutil.ReadAll, a json, xml or yaml decoder, and io.Copy, io.CopyBuffer or ReadFrom into a bytes.Buffer, strings.Builder or []byte writer, whose source is an *http.Response's Body, directly, through a local bound once to it, or through bufio.NewReader, NewReaderSize or io.TeeReader, are reported.
+    enforced_by:
+      - test: internal/analyzers/unboundedresp.TestUnboundedResp
+  - id: only-a-rebind-credits
+    rule: A read of resp.Body is quiet only when, before it in the function, resp.Body was rebound to an io.LimitReader or http.MaxBytesReader over it (the limiter may sit one local away), or resp was handed to a same-package helper that rebinds its parameter's Body that way; a limiter beside the read does not count.
+    enforced_by:
+      - test: internal/analyzers/unboundedresp.TestUnboundedResp
+  - id: quiet-response-reads
+    rule: A drain to io.Discard, a streaming copy to a writer that does not keep the bytes, a request body, a response bound last to a composite literal, and _test.go files are not reported.
+    enforced_by:
+      - test: internal/analyzers/unboundedresp.TestUnboundedResp
+decisions:
+  - id: limiter-must-be-read-through
+    date: 2026-10-27
+    status: accepted
+    decision: A limiter credits only the read that goes through it, or a rebind of resp.Body before the read.
+    rejected:
+      - option: any limiter in the function that mentions the body
+        why: An io.LimitReader(resp.Body, 1) discarded beside an io.ReadAll(resp.Body), or a capped success path beside an uncapped error path, stayed quiet.
+    upholds: [only-a-rebind-credits]
+  - id: response-not-request
+    date: 2026-09-07
+    status: accepted
+    decision: This analyzer owns response bodies for every client and unboundedbody owns request bodies, so neither reports the other's reads.
+    rejected:
+      - option: keep credfetch's credential-only response arm
+        why: An unbounded read of any endpoint's answer pins memory, and two rules on one read would double-report it.
+    upholds: [response-body-reads-fire]

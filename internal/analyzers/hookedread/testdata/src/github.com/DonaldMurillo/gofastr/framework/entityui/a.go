@@ -115,3 +115,14 @@ func otherType(ctx context.Context, s store) {
 func unhookedButNot(ctx context.Context, m *meta) {
 	_, _ = m.ch.ListAll(ctx, crud.ListOptions{}) // want `CrudHandler.ListAll reads stored values`
 }
+
+// Near miss: a type named CrudHandler outside the crud package.
+type CrudHandler struct{}
+
+func (*CrudHandler) GetOne(ctx context.Context, id string, includes []string) (map[string]any, error) {
+	return nil, nil
+}
+
+func lookalike(ctx context.Context, h *CrudHandler) {
+	_, _ = h.GetOne(ctx, "x", nil)
+}

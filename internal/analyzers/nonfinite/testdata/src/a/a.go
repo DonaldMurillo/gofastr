@@ -149,6 +149,46 @@ func loadGauge(env string, g *gauge) {
 	}
 }
 
+// Each gate and each store spelling on its own.
+func boolPair(s string) (float64, bool) {
+	f, err := strconv.ParseFloat(s, 64)
+	if err != nil {
+		return 0, false
+	}
+	return f, true
+}
+
+func selfCheckedStore(s string, g *gauge) {
+	f, err := strconv.ParseFloat(s, 64)
+	if err != nil || f != f {
+		return
+	}
+	g.ratio = f
+}
+
+func validRange(f float64) bool { return f > 0 }
+
+func hopWithoutCheck(s string, g *gauge) {
+	f, _ := strconv.ParseFloat(s, 64) // want `strconv.ParseFloat result stored with no math.IsNaN/math.IsInf gate`
+	if validRange(f) {
+		g.ratio = f
+	}
+}
+
+func literalStore(s string) gauge {
+	f, _ := strconv.ParseFloat(s, 64) // want `strconv.ParseFloat result stored with no math.IsNaN/math.IsInf gate`
+	return gauge{ratio: f}
+}
+
+func elementStoreChecked(env map[string]string, out map[string]float64) error {
+	var err error
+	out["rate"], err = strconv.ParseFloat(env["RATE"], 64)
+	if err != nil || math.IsNaN(out["rate"]) || math.IsInf(out["rate"], 0) {
+		return errNonFinite
+	}
+	return nil
+}
+
 // configMap is the map-store spelling.
 func configMap(vars map[string]string) map[string]float64 {
 	out := map[string]float64{}
