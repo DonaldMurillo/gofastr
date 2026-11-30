@@ -210,7 +210,7 @@ func assertAppSpecDeclsUnique(files []parsedGoFile) error {
 				return nil
 			}
 			if prev, dup := decls[key][name]; dup {
-				return fmt.Errorf("app spec: generated %s declares %s %s, which %s already declares as a %s; rename the app spec item that produces one of them", pf.name, what, name, prev.file, prev.what)
+				return fmt.Errorf("app spec: generated %s declares %s %s, which %s already declares as a %s: two app spec names (entities, fields, enum values, move keys, endpoint handlers, hooks, screens or stubs) meet in one identifier; rename the app spec item that produces one of them", pf.name, what, name, prev.file, prev.what)
 			}
 			decls[key][name] = site{file: pf.name, what: what}
 			return nil

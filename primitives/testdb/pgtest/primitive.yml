@@ -6,7 +6,7 @@ on_change:
   - ResolveEnv is the one memoised read of TEST_POSTGRES_DSN for this package, framework/internal/testdb and the battery/auth fixtures; it resolves a string and never connects.
 invariants:
   - id: missing-postgres-fails-only-when-required
-    rule: With TEST_POSTGRES_DSN unset, every entry point skips the test, and fails it instead when PGTEST_REQUIRED is non-empty or GITHUB_ACTIONS is true, so the real-Postgres suites cannot skip behind a green CI build.
+    rule: With TEST_POSTGRES_DSN unset, every entry point skips the test, and fails it instead when PGTEST_REQUIRED is non-empty after trimming white space or GITHUB_ACTIONS is true, so the real-Postgres suites cannot skip behind a green CI build.
     enforced_by:
       - test: internal/pgtest.TestMissingPostgresFailsOnlyWhenRequired
       - test: internal/pgtest.TestRequiredModeRejectsInvalidDSN
