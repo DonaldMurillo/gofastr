@@ -249,59 +249,67 @@ func cloneAttrs(attrs map[string]string) map[string]string {
 }
 
 func valueString(v any) string {
+	const maxSafe = 1 << 53
 	switch t := v.(type) {
 	case string:
 		return t
 	case bool:
 		return strconv.FormatBool(t)
 	case int:
-		return strconv.Itoa(t)
+		if t >= -maxSafe && t <= maxSafe {
+			return strconv.Itoa(t)
+		}
 	case int64:
-		return strconv.FormatInt(t, 10)
-	case float32:
-		if t == 0 {
-			return "0"
+		if t >= -maxSafe && t <= maxSafe {
+			return strconv.FormatInt(t, 10)
 		}
-		b, err := json.Marshal(t)
-		if err != nil {
-			return ""
-		}
-		return string(b)
 	case float64:
 		if math.IsNaN(t) || math.IsInf(t, 0) {
 			return strconv.FormatFloat(t, 'f', -1, 64)
 		}
-		if t == 0 {
-			return "0"
-		}
-		b, err := json.Marshal(t)
-		if err != nil {
-			return ""
-		}
-		return string(b)
-	default:
-		var buf bytes.Buffer
-		enc := json.NewEncoder(&buf)
-		enc.SetEscapeHTML(false)
-		if err := enc.Encode(v); err != nil {
-			return ""
-		}
-		out := bytes.TrimSuffix(buf.Bytes(), []byte("\n"))
-		switch {
-		case string(out) == "null":
-			return ""
-		case len(out) > 0 && out[0] == '"':
-			var str string
-			if json.Unmarshal(out, &str) == nil {
-				return str
-			}
-		case len(out) > 0 && (out[0] == '{' || out[0] == '['):
-			if js, err := jsKeyOrder(out); err == nil {
-				return string(js)
-			}
-		}
-		return string(out)
 	}
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(v); err != nil {
+		return ""
+	}
+	out := bytes.TrimSuffix(buf.Bytes(), []byte("\n"))
+	switch {
+	case string(out) == "null":
+		return ""
+	case len(out) > 0 && out[0] == '"':
+		var str string
+		if json.Unmarshal(out, &str) == nil {
+			return str
+		}
+	case len(out) > 0 && (out[0] == '{' || out[0] == '['):
+		if js, err := jsKeyOrder(out); err == nil {
+			return string(js)
+		}
+	case len(out) > 0 && (out[0] == '-' || out[0] >= '0' && out[0] <= '9'):
+		return jsNumber(string(out))
+	}
+	return string(out)
+}
+
+func jsNumber(num string) string {
+	f, err := strconv.ParseFloat(num, 64)
+	switch {
+	case math.IsInf(f, 1):
+		return "Infinity"
+	case math.IsInf(f, -1):
+		return "-Infinity"
+	case err != nil:
+		return num
+	case f == 0:
+		return "0"
+	}
+	b, err := json.Marshal(f)
+	if err != nil {
+		return num
+	}
+	return string(b)
 }
 
 func jsKeyOrder(raw []byte) ([]byte, error) {

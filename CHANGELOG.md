@@ -314,6 +314,11 @@ few lines, and link the PR or the docs page for the rest.
   clients now share one `do`; the OpenAPI client's `do` also sends
   `Accept: application/json` and passes a `FormData` body through.
   Regenerate the SDK to pick this up.
+- A signal bound to an attribute (`BindAttr`, `data-cui-signal-mode="attr"`)
+  paints an object or array as JSON on a client update, as its server
+  render and text bindings already did, instead of `[object Object]` or a
+  comma list. A bound `json.Number` or an integer past 2^53 renders on the
+  server as the browser shows it after `JSON.parse`.
 - The harness TUI keeps a tool call's `●` marker out of markdown styling,
   as it already did for the other entry markers.
 - The `gofastr dev` hold page drops OSC and 8-bit escape sequences from the

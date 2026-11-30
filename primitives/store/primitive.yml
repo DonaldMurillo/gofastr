@@ -18,7 +18,10 @@ twins:
       - path: core-ui/runtime/frag/kernel.js
         note: _isUnsafeSignalUrl, for every client write in attr mode.
   - job: Turn a signal value into the text or attribute the page shows, and decide whether a boolean attribute is on.
-    why: The SSR stamp is Go and the client paint is JavaScript; TestValueStringMatchesJSNumber, TestValueStringMatchesJSStringify, TestValueStringJSStringAndKeyOrder and TestBooleanAttrOnFollowsJSON pin the Go side to what the runtime paints.
+    why: The SSR stamp is Go and the client paint is the runtime's JavaScript, and the two languages cannot share code; the parity test renders each value with Bind and BindAttr, sets the same JSON on the signal in Chrome, and compares the text, a plain attribute and a boolean attribute.
+    status: apart
+    parity:
+      - core-ui/store.TestSignalPaintMatchesSSRStamp
     sites:
       - path: core-ui/store/slice.go
         note: valueString, jsKeyOrder, booleanAttrOn and booleanSignalAttrs.
@@ -50,6 +53,7 @@ invariants:
       - test: core-ui/store.TestValueStringMatchesJSNumber
       - test: core-ui/store.TestValueStringMatchesJSStringify
       - test: core-ui/store.TestValueStringJSStringAndKeyOrder
+      - test: core-ui/store.TestSignalPaintMatchesSSRStamp
       - test: core-ui/store.TestRace_PerRequestValueIsolation
   - id: bind-attr-is-guarded
     rule: BindAttr renders no binding for an attribute the signal allow-list refuses, writes a boolean attribute only when the JSON value is on (not null, false, "", "false" or zero), and blanks a URL attribute's javascript, vbscript or non-image data value after stripping whitespace and control bytes.
@@ -113,3 +117,13 @@ decisions:
     rejected:
       - option: Strip only C0 and space, as the browser's URL parser does.
         why: The runtime blanked a value the SSR stamp kept, so the attribute changed on the first client write; blanking both is the stricter answer and no real URL starts with those runes.
+  - id: paint-parity-runs-the-runtime
+    date: 2026-11-30
+    status: accepted
+    decision: The stamp and the paint are pinned by one Chrome test that sets each value on the real runtime, and the two drifts it found were fixed on the side that was wrong; attr mode now paints an object or array as the JSON the text mode and the stamp already showed, not [object Object] or a comma list, and valueString spells every JSON number, json.Number and integers past 2^53 included, as JSON.parse then String gives it.
+    rejected:
+      - option: Pull the paint out of signals.js into its own function and run it under Node, as the URL guard's parity test does.
+        why: Running setSignal on the bundled runtime covers the real paint, mode dispatch included, without a new function in the core bundle.
+      - option: Count the Go-only valueString tests as the parity test.
+        why: Their wanted strings are written by hand, so a change to the runtime's paint leaves them green.
+    upholds: [stamp-equals-seed]
