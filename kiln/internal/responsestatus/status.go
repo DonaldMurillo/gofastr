@@ -4,7 +4,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"math/big"
 	"strconv"
+	"strings"
 )
 
 const (
@@ -25,14 +27,8 @@ func Literal(v any) (int, error) {
 			return i, nil
 		}
 	case json.Number:
-		if i, err := strconv.Atoi(string(n)); err == nil {
+		if i, ok := integralNumber(n); ok {
 			return i, nil
-		}
-		f, err := n.Float64()
-		if err == nil && json.Valid([]byte(n)) {
-			if i, ok := integralFloat(f); ok {
-				return i, nil
-			}
 		}
 	case float64:
 		if i, ok := integralFloat(n); ok {
@@ -40,6 +36,27 @@ func Literal(v any) (int, error) {
 		}
 	}
 	return 0, fmt.Errorf("expected int, got %T", v)
+}
+
+func integralNumber(n json.Number) (int, bool) {
+	s := string(n)
+	if i, err := strconv.Atoi(s); err == nil {
+		return i, true
+	}
+	f, err := n.Float64()
+	i, ok := integralFloat(f)
+	if err != nil || !ok || !json.Valid([]byte(s)) {
+		return 0, false
+	}
+	if i == 0 {
+		if end := strings.IndexAny(s, "eE"); end >= 0 {
+			s = s[:end]
+		}
+		return 0, strings.Trim(s, "-0.") == ""
+	}
+	var exact big.Rat
+	_, ok = exact.SetString(s)
+	return i, ok && exact.IsInt()
 }
 
 func integralFloat(n float64) (int, bool) {
