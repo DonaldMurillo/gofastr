@@ -47,6 +47,7 @@ invariants:
   - id: redirects-are-safe-local-paths
     rule: A redirect target is a local path with no control byte or backslash, a collision with a screen or another redirect panics, a substituted unsafe target and a cycle fail closed, and a chain resolves to its final target.
     enforced_by:
+      - test: core-ui/app.TestResolveRedirectRefusesDecodedUnsafeTarget
       - test: core-ui/app.TestResolveRedirectRefusesControlBytes
       - test: core-ui/app.TestRedirectTargetControlBytePanics
       - test: core-ui/app.TestRedirectAbsoluteTargetPanics
