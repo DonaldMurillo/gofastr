@@ -4,6 +4,7 @@ code:
   - internal/analyzers/internal/dominance/
 invariants:
   - id: lexical-dominance
-    rule: Prefix returns, for each enclosing block, the statements before the one on the path to the node, so a check nested in an earlier statement's branch dominates nothing; EnclosingIfConds returns only the conditions of ifs whose then-branch holds the node; Diverges counts return, continue, panic, os.Exit and an if whose both branches diverge.
+    rule: Prefix returns, for each enclosing block, the statements before the one on the path to the node, so a check nested in an earlier statement's branch dominates nothing; EnclosingIfConds returns only the conditions of ifs whose then-branch holds the node; Diverges counts return, continue, panic, os.Exit and an if with an else whose both branches diverge; an if with only a diverging then-branch does not diverge.
     enforced_by:
       - test: internal/analyzers/divlimit.TestDivLimit
+      - test: internal/analyzers/divlimit.TestDivLimitGuardDivergesOnlyWhenBothIfBranchesLeave

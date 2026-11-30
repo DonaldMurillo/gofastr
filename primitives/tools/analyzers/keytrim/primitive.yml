@@ -4,7 +4,7 @@ code:
   - internal/analyzers/keytrim/
 invariants:
   - id: every-whitespace-trim-spelling
-    rule: strings.TrimSpace, bytes.TrimSpace, strings.Trim, TrimLeft or TrimRight with a constant all-whitespace cutset, and strings.TrimFunc with unicode.IsSpace are trims; a cutset holding any other character is not.
+    rule: strings.TrimSpace, bytes.TrimSpace, strings.Trim, TrimLeft or TrimRight with a constant, non-empty, all-whitespace cutset, and strings.TrimFunc with unicode.IsSpace are trims; an empty cutset, which removes nothing, and a cutset holding any other character are not.
     enforced_by:
       - test: internal/analyzers/keytrim.TestKeyTrim
   - id: identity-names

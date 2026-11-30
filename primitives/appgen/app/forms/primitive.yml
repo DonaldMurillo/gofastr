@@ -4,6 +4,8 @@ code:
   - cmd/gofastr/internal/appgen/appspec_forms.go
 docs:
   - framework/docs/content/app-spec.md
+on_change:
+  - gofastr pack reads the auth card back (reverseAuthCard in cmd/gofastr/internal/packcmd knows the exact ui.AuthCard expression and its hidden next html.Input), so a change to that shape changes the reader in the same commit.
 invariants:
   - id: auth-forms-are-found-at-any-depth
     rule: A login or signup form nested in a section's children still makes its screen the login or register-error route and gates it as guest-only.
@@ -24,7 +26,7 @@ invariants:
       - test: cmd/gofastr/internal/appgen.TestAddedScreenMatchesFullGenerate
       - test: cmd/gofastr/internal/appgen.TestGatedScreenDefaultsToLogin
   - id: entity-form-controls
-    rule: The create form posts through interactive.Post and resets on success, mounts a relation-filling action only when it has a relation select marked data-rel-entity, fills it only from single-key targets, labels fields through i18nui.FieldLabel, pairs a checkbox posting true with a hidden false, and steps a decimal at 0.0001 and a float at any.
+    rule: The create form posts through interactive.Post and resets on success, mounts a relation-filling action only when it has a relation select marked data-rel-entity, fills it only from single-key targets, labels fields through i18nui.FieldLabel, pairs a checkbox posting true with a hidden false and never marks it Required, since an unticked box could then not submit, and steps a decimal at 0.0001 and a float at any.
     enforced_by:
       - test: cmd/gofastr/internal/appgen.TestEntityFormInvalidatesDependentScreens
       - test: cmd/gofastr/internal/appgen.TestOnlyRelationFormsMountAnAction

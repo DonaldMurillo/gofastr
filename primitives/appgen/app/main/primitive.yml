@@ -46,6 +46,7 @@ invariants:
       - test: cmd/gofastr/internal/appgen.TestDSNQuerySecretsStayOutOfSource
       - test: cmd/gofastr/internal/appgen.TestSpacedDSNSecretsStayInEnv
       - test: cmd/gofastr/internal/appgen.TestDatabaseURLReferenceIsNoFallback
+      - test: cmd/gofastr/internal/appgen.TestNoFallbackDSNRefusesAnEmptyDatabaseURL
   - id: register-all-always
     rule: main.go calls entities.RegisterAll even with no entities, so a later --add entity registers without editing it.
     enforced_by:

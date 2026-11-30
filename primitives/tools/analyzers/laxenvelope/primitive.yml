@@ -24,6 +24,10 @@ invariants:
     enforced_by:
       - test: internal/analyzers/laxenvelope.TestBuildIndexSkipsUnderscoreDirs
       - test: internal/analyzers/laxenvelope.TestBuildIndexWalksLikeSourcewalk
+  - id: index-resolves-qualified-names-per-function
+    rule: The module index resolves a strict decode's destination name only through declarations in the same function (a var, parameter, result or composite-literal initializer) and records only an import-qualified type; a bare T of the file's own package is not indexed.
+    enforced_by:
+      - test: internal/analyzers/laxenvelope.TestBuildIndexResolvesQualifiedNamesPerFunction
   - id: raw-message-one-level-down
     rule: A lax decode of a json.RawMessage field of an envelope this package decodes strictly is reported when the destination is a struct, map, slice, array or interface, unless the package passes that Type.Field to CheckObjectKeys and keeps its result.
     enforced_by:
@@ -75,3 +79,19 @@ decisions:
         why: Every other source walk in the repo goes through sourcewalk, so a second skip list would drift, and no package of this module sits under bin, build or tmp.
     revisit_if: A module package lives under a directory sourcewalk excludes, whose strict decodes the index would then miss.
     upholds: [module-index-reads-production-source]
+  - id: bare-own-types-are-not-indexed
+    date: 2026-11-30
+    status: accepted
+    decision: The module index skips a strict decode into a bare T of the file's own package.
+    rejected:
+      - option: Index it under the file's own import path.
+        why: A package can hold a value of T only by depending on T's package, and the package fact that package exports reaches every dependent, unexported T included, so the index would add nothing.
+    upholds: [index-resolves-qualified-names-per-function]
+  - id: index-names-are-per-function
+    date: 2026-11-30
+    status: accepted
+    decision: The index's name-to-type map is cleared at each function and function literal.
+    rejected:
+      - option: One name-to-type map for the whole file.
+        why: Declarations are local (kiln/chat declares var args protocol.WorldGetArgs inside its dispatch switch), so a file-scoped map glued two functions' same-named locals together and credited one function's strict decode to the other's type.
+    upholds: [index-resolves-qualified-names-per-function]
