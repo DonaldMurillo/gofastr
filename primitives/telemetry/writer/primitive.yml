@@ -36,13 +36,15 @@ invariants:
       - test: internal/telemetry.TestWriterHoldsTheDiskCap
       - test: internal/telemetry.TestFilesBeingPackedDoNotCountTowardTheCap
       - test: internal/telemetry.TestWriterSealsFinishedDays
+      - test: internal/telemetry.TestAPassThatRepairsPrunes
   - id: one-sealing-pass
-    rule: One sealing pass runs at a time, when the writer opens and when a day turns; it seals every finished plain day, rebuilds a sealed day's lost or damaged index, and stops at its next block once Close is called, which waits for it.
+    rule: One sealing pass runs at a time, when the writer opens and when a day turns; it seals every finished plain day, rebuilds a sealed day's lost or damaged index and then prunes, and stops at its next block once Close is called, which waits for it.
     enforced_by:
       - test: internal/telemetry.TestCloseStopsASealingPass
       - test: internal/telemetry.TestCloseWaitsForAPassThatIsStarting
       - test: internal/telemetry.TestWriterRebuildsALostIndexWhenItOpens
       - test: internal/telemetry.TestWriterSealsFinishedDays
+      - test: internal/telemetry.TestAPassThatRepairsPrunes
 decisions:
   - id: cap-checked-every-8-mib
     date: 2026-11-29
@@ -60,12 +62,14 @@ decisions:
       - option: Seal a day in one go.
         why: A day is hundreds of blocks, and packing them back to back takes the core from the requests being served.
     upholds: [one-sealing-pass]
-  - id: no-prune-after-a-pass
+  - id: prune-after-a-repair
     date: 2026-11-29
     status: accepted
-    decision: A sealing pass no longer prunes when it ends.
+    decision: A sealing pass prunes when it ends only if it rebuilt an index, the one thing a pass writes that grows the directory.
     rejected:
-      - option: Prune after every pass because sealing shrinks the directory.
-        why: A pass seals only days that the prune before it kept, so the directory it leaves is never over the cap where it was not before; no test failed with the call removed.
-    revisit_if: A pass starts doing work that grows the directory.
-    upholds: [prune-whole-days]
+      - option: Prune after every pass.
+        why: Sealing a day shrinks it and a pass seals only days the prune before it kept, so a pass that only sealed never leaves the directory over the cap where it was not before.
+      - option: Never prune after a pass.
+        why: A rebuilt index, and the summaries file rebuilt with it, are new bytes on a directory that may already sit at the cap, and the next check could be a day away on a quiet app.
+    revisit_if: A pass starts writing something other than sealed days and rebuilt indexes.
+    upholds: [prune-whole-days, one-sealing-pass]

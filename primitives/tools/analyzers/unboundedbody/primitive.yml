@@ -14,7 +14,7 @@ invariants:
     enforced_by:
       - test: internal/analyzers/unboundedbody.TestUnboundedBody
   - id: raw-body-mount-cap-precedes-dispatch
-    rule: Unboundedbody credits a raw-body mount only for a returned http.HandlerFunc that wraps the dispatched request body with a constant http.MaxBytesReader limit immediately before its sole dispatch, and only when every reference to the handler sits inside such a middleware's arguments. Form parsing requires a local or caller-side cap.
+    rule: Unboundedbody credits a raw-body mount only for a middleware whose body is one statement returning an http.HandlerFunc whose last two statements are r.Body = http.MaxBytesReader(w, r.Body, limit) and next.ServeHTTP(w, r), with r and w that handler's own parameters in all four places, limit a constant, and next used nowhere else in the handler, and only when every reference to the handler sits inside such a middleware's arguments; i12/mountshape.go breaks each clause once. Form parsing requires a local or caller-side cap.
     enforced_by:
       - test: internal/analyzers/unboundedbody.TestUnboundedBody
   - id: form-parse-per-handler

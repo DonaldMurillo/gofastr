@@ -239,7 +239,7 @@ func scanFamily(pass *analysis.Pass, fam *family) {
 				if isOpenSite(pass, e, name) {
 					fam.opens = append(fam.opens, openSite{call: e, result: openResult[e]})
 				}
-				if seatCall(pass, e) {
+				if seatCall(e) {
 					fam.seats = true
 				}
 			case *ast.AssignStmt:
@@ -339,19 +339,13 @@ func headerMapOpen(pass *analysis.Pass, idx *ast.IndexExpr, as *ast.AssignStmt) 
 	return false
 }
 
-func seatCall(pass *analysis.Pass, call *ast.CallExpr) bool {
+func seatCall(call *ast.CallExpr) bool {
 	var name string
 	switch fun := call.Fun.(type) {
 	case *ast.Ident:
 		name = fun.Name
 	case *ast.SelectorExpr:
-		if strings.Contains(strings.ToLower(fun.Sel.Name), "seat") {
-			return true
-		}
-		if tv, ok := pass.TypesInfo.Types[fun.X]; ok && fromStreamPkg(tv.Type) && typeSaysSeat(tv.Type) {
-			return true
-		}
-		return false
+		name = fun.Sel.Name
 	default:
 		return false
 	}

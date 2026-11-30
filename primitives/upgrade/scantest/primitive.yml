@@ -10,7 +10,7 @@ invariants:
     enforced_by:
       - test: internal/upgrade/scantest.TestKitStubResolvesUses
   - id: hermetic-scan
-    rule: Run scans with GOPROXY=off, GOWORK=off and GOFLAGS=-mod=mod set for the test.
+    rule: Run scans with GOPROXY=off, GOWORK=off and GOFLAGS=-mod=mod in force during the scan and for the rest of the test.
     enforced_by:
       - test: internal/upgrade/scantest.TestRunIsHermetic
   - id: writes-stay-in-the-module
@@ -26,7 +26,18 @@ decisions:
   - id: find-notes-by-change-text
     date: 2026-11-29
     status: accepted
-    decision: Release-note tests find a shipped note by the start of its change text, through NoteByChange.
+    decision: A test of a release that can still gain notes finds its note by the start of the change text through NoteByChange, while tests of releases that have shipped may still index one through Note.
     rejected:
-      - option: By its index in the release, through Note.
+      - option: Index every release's notes through Note.
         why: Several branches append to one pending release file, so an index moves under the test that reads it.
+      - option: Move every test to NoteByChange now.
+        why: A shipped release file gains no notes, so its indexes hold still, and the mid and old tables would trade an index for a copied change prefix with nothing gained.
+    revisit_if: A shipped release file gains, loses or reorders a note.
+  - id: hermetic-scan-is-observed-during-the-scan
+    date: 2026-11-29
+    status: accepted
+    decision: TestRunIsHermetic reads the settings off the go command's behaviour inside the scan, through a go.work, a replace with no require and a module only a file proxy serves.
+    rejected:
+      - option: Read the environment after Run returns.
+        why: t.Setenv lasts the whole test, so that passes when Run sets the variables after the scan.
+    upholds: [hermetic-scan]

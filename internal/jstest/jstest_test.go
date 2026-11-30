@@ -10,7 +10,9 @@ const sample = "/* header: never fetch(\"https://evil.example\") */\n" +
 	" * still the header\n" +
 	"// checkOrigin(origin) is required\n" +
 	"const ok = checkOrigin(origin); // trailing note\n" +
-	"fetch(\"https://cdn.example/x.js\");\n"
+	"fetch(\"https://cdn.example/x.js\");\n" +
+	"x(); // see https://evil.example\n" +
+	"img.src = \"http://plain.example/p.png\";\n"
 
 func TestNonCommentJSDropsProse(t *testing.T) {
 	got := NonCommentJS(sample)
@@ -24,7 +26,7 @@ func TestNonCommentJSDropsProse(t *testing.T) {
 
 func TestExternalURLCodeLinesKeepsTheScheme(t *testing.T) {
 	got := ExternalURLCodeLines(sample)
-	want := []string{`fetch("https://cdn.example/x.js");`}
+	want := []string{`fetch("https://cdn.example/x.js");`, `x(); // see https://evil.example`, `img.src = "http://plain.example/p.png";`}
 	if !slices.Equal(got, want) {
 		t.Fatalf("got %q, want %q", got, want)
 	}

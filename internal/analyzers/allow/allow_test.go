@@ -15,5 +15,5 @@ import (
 // marker with no reason (still reported), and a marker naming another
 // analyzer (still reported).
 func TestGuardDropsMarkedLinesOnly(t *testing.T) {
-	analysistest.Run(t, analysistest.TestData(), allow.Guard(discardeddecode.Analyzer), "a")
+	analysistest.Run(t, analysistest.TestData(), allow.Guard(discardeddecode.Analyzer), "a", "linedir")
 }

@@ -47,3 +47,12 @@ func TestInvalidGoModIsUnscanned(t *testing.T) {
 	}
 	t.Fatalf("invalid go.mod missing from Unscanned: %v", matcher.unscanned)
 }
+
+func TestNestedGoModInSkippedDirsIsNotCompared(t *testing.T) {
+	app := map[string]string{"main.go": "package main\nfunc main() {}\n"}
+	for _, dir := range []string{"nested", "testdata", "vendor", "node_modules", ".hidden", "_old"} {
+		app[dir+"/go.mod"] = "module example.com/" + strings.Trim(dir, "._") + "\n\ngo 1.20\n"
+	}
+	note := gomodNote("1.21")
+	wantHits(t, mustRun(t, newWorkspace(t, nil, app), note), note, "nested/go.mod:3:0 gomod go 1.20 < 1.21")
+}

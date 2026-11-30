@@ -1,0 +1,11 @@
+[
+  {"name": "trailing", "lines": ["package a", "", "var x = 1 //gofastr:allow(RULE) a reason", "var y = 2"], "covered": [3], "uncovered": [4]},
+  {"name": "standalone", "lines": ["package a", "", "//gofastr:allow(RULE) a reason", "var x = 1", "var y = 2"], "covered": [3, 4], "uncovered": [5]},
+  {"name": "blank-line-below", "lines": ["package a", "", "//gofastr:allow(RULE) a reason", "", "var x = 1", "var y = 2"], "covered": [5], "uncovered": [6]},
+  {"name": "comment-line-below", "lines": ["package a", "", "//gofastr:allow(RULE) a reason", "// a note", "var x = 1"], "covered": [4], "uncovered": [5]},
+  {"name": "inline-block-before-code", "lines": ["package a", "", "/* gofastr:allow(RULE) a reason */ var x = 1", "var y = 2"], "covered": [3], "uncovered": [4]},
+  {"name": "standalone-block", "lines": ["package a", "", "/* gofastr:allow(RULE) a reason */", "var x = 1", "var y = 2"], "covered": [4], "uncovered": [5]},
+  {"name": "multiline-block", "lines": ["package a", "", "/*", "\tgofastr:allow(RULE) a reason", "*/", "var x = 1", "var y = 2"], "covered": [6], "uncovered": [7]},
+  {"name": "no-reason", "lines": ["package a", "", "//gofastr:allow(RULE)", "var x = 1"], "covered": [], "uncovered": [3, 4]},
+  {"name": "last-line", "lines": ["package a", "", "var x = 1", "//gofastr:allow(RULE) a reason"], "covered": [4], "uncovered": [3]}
+]

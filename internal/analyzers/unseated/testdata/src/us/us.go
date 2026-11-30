@@ -11,6 +11,8 @@ import (
 	"net"
 	"net/http"
 	"time"
+
+	"github.com/DonaldMurillo/gofastr/core/stream"
 )
 
 // events is the package's fan-out source: a channel the parked loops
@@ -270,4 +272,76 @@ func refuseUpgrade(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_ = conn.c.Close()
+}
+
+// openThroughWrapper hijacks through the forwarding wrapper and parks:
+// the report lands here, never on the wrapper's own Hijack call.
+func openThroughWrapper(w http.ResponseWriter, r *http.Request) {
+	hw := &hijackWrapper{rw: w}
+	conn, _, err := hw.Hijack() // want `long-lived stream opened here`
+	if err != nil {
+		return
+	}
+	pump(conn)
+}
+
+// Upgrade is a local websocket upgrade: its hijack is the mechanism, and
+// its caller is where the rule reports.
+func Upgrade(w http.ResponseWriter, r *http.Request) (net.Conn, error) {
+	hj, ok := w.(http.Hijacker)
+	if !ok {
+		return nil, http.ErrNotSupported
+	}
+	conn, _, err := hj.Hijack()
+	return conn, err
+}
+
+func openLocalUpgrade(w http.ResponseWriter, r *http.Request) {
+	conn, err := Upgrade(w, r) // want `long-lived stream opened here`
+	if err != nil {
+		return
+	}
+	pump(conn)
+}
+
+var pool = &stream.SeatPool{Max: 16}
+
+var active int
+
+// seatedByPoolCall admits through a call on a core/stream seat-typed
+// value: quiet.
+func seatedByPoolCall(w http.ResponseWriter, r *http.Request) {
+	release, ok := pool.Admit(r.RemoteAddr)
+	if !ok {
+		http.Error(w, "too many streams", http.StatusTooManyRequests)
+		return
+	}
+	defer release()
+	w.Header().Set("Content-Type", "text/event-stream")
+	for {
+		select {
+		case <-r.Context().Done():
+			return
+		case ev := <-events():
+			fmt.Fprintf(w, "data: %s\n\n", ev)
+		}
+	}
+}
+
+// seatedByPoolField bounds on a field of a core/stream seat-typed value:
+// quiet.
+func seatedByPoolField(w http.ResponseWriter, r *http.Request) {
+	if active >= pool.Max {
+		http.Error(w, "too many streams", http.StatusTooManyRequests)
+		return
+	}
+	w.Header().Set("Content-Type", "text/event-stream")
+	for {
+		select {
+		case <-r.Context().Done():
+			return
+		case ev := <-events():
+			fmt.Fprintf(w, "data: %s\n\n", ev)
+		}
+	}
 }

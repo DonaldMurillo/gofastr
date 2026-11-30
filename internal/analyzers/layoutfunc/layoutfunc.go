@@ -247,7 +247,7 @@ func (w *walker) walkFiles() {
 }
 
 func (w *walker) resolveFn(expr ast.Expr) ast.Node {
-	switch e := expr.(type) {
+	switch e := ast.Unparen(expr).(type) {
 	case *ast.FuncLit:
 		return e
 	case *ast.Ident:

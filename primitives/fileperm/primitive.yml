@@ -29,7 +29,7 @@ invariants:
       - test: internal/fileperm.TestCreateExclusiveRemovesOnFail
       - test: internal/fileperm.TestPublishNewOwnerOnlyFailures
   - id: tighten-clears-only-group-and-other
-    rule: TightenOpenFile clears the group and other bits through a handle opened only to read, and leaves an owner-only mode, 0400 included, as it was.
+    rule: TightenOpenFile clears the group and other bits through a handle opened only to read and keeps the owner's bits, so 0444 becomes 0400 and 0755 becomes 0700, and leaves an owner-only mode, 0400 included, as it was.
     enforced_by:
       - test: internal/fileperm.TestTightenOpenFileThroughReadHandle
   - id: mkdir-tightens-only-what-it-made

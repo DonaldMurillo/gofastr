@@ -7,6 +7,7 @@ package spellings
 import (
 	"bytes"
 	"encoding/json"
+	"encoding/json/jsontext"
 	"net/http"
 	"net/url"
 	"strings"
@@ -89,4 +90,10 @@ func rawAliasID(frame struct{ ID rawAlias }) bool {
 // A conversion keeps the value: the identity is still what is trimmed.
 func converted(rawID []byte) string {
 	return strings.TrimSpace(string(rawID)) // want `keytrim: strings\.TrimSpace rewrites the identity value rawID`
+}
+
+// The jsontext spelling of raw JSON is quiet too.
+func jsontextID(frame struct{ ID jsontext.Value }) bool {
+	id := bytes.TrimSpace(frame.ID)
+	return len(id) > 0 && id[0] == '"'
 }
