@@ -104,7 +104,11 @@ decisions:
     upholds: [purposes-keep-flows-apart]
 twins:
   - job: Store mailed tokens with single use, expiry, peek and purge by payload.
-    why: MemoryMagicLinkTokenStore keeps a map and SQLMagicLinkTokenStore a table of digests; they share the MagicLinkTokenStore contract, pinned by TestMagicLinkStoresPurgeByPayload over both.
+    why: MemoryMagicLinkTokenStore keeps a map under a mutex and SQLMagicLinkTokenStore a table of token digests read with DELETE ... RETURNING, so the two cannot share code; TestMagicLinkTokenStoreContract and TestMagicLinkStoresPurgeByPayload run one contract over both.
+    status: apart
+    parity:
+      - battery/auth.TestMagicLinkTokenStoreContract
+      - battery/auth.TestMagicLinkStoresPurgeByPayload
     sites:
       - path: battery/auth/magiclink.go
         note: MemoryMagicLinkTokenStore.
