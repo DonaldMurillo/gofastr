@@ -129,8 +129,7 @@ func CSRF(cfg CSRFConfig) Middleware {
 				next.ServeHTTP(w, r)
 				return
 			}
-			secure := cfg.CookieSecure || r.TLS != nil ||
-				strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")
+			secure := requestIsHTTPS(r, cfg.CookieSecure)
 			cookieName := resolveCookieName(secure)
 
 			if isSafeMethod(r.Method) {

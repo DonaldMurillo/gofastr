@@ -126,9 +126,8 @@ type responseWriter struct {
 
 func (rw *responseWriter) ReadFrom(src io.Reader) (int64, error) {
 	copied, err := io.Copy(rw.ResponseWriter, src)
-	if copied > 0 && !rw.wroteHeader {
-		rw.status = http.StatusOK
-		rw.wroteHeader = true
+	if copied > 0 {
+		rw.latchImplicit()
 	}
 	return copied, err
 }
@@ -136,7 +135,7 @@ func (rw *responseWriter) ReadFrom(src io.Reader) (int64, error) {
 type flushWriter struct{ *responseWriter }
 
 func (f flushWriter) Flush() {
-	f.responseWriter.wroteHeader = true
+	f.responseWriter.latchImplicit()
 	if fl, ok := f.responseWriter.ResponseWriter.(http.Flusher); ok {
 		fl.Flush()
 	}

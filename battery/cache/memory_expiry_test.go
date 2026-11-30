@@ -122,14 +122,15 @@ func checkExpiryHeap(t *testing.T, c *MemoryCache, want int) {
 	t.Helper()
 	c.mu.RLock()
 	defer c.mu.RUnlock()
-	if got := len(c.expiries); got != want {
+	if got := c.expiries.Len(); got != want {
 		t.Fatalf("expiry heap length = %d, want %d", got, want)
 	}
-	for i, entry := range c.expiries {
+	entries := c.expiries.Entries()
+	for i, entry := range entries {
 		if entry.heapIndex != i || entry.lru == nil || c.items[entry.lru.Value.(string)] != entry || entry.expiresAt.IsZero() {
 			t.Fatalf("expiry heap entry %d is not indexed to the current TTL entry", i)
 		}
-		if i > 0 && entry.expiresAt.Before(c.expiries[(i-1)/2].expiresAt) {
+		if i > 0 && entry.expiresAt.Before(entries[(i-1)/2].expiresAt) {
 			t.Errorf("expiry heap entry %d expires before its parent", i)
 		}
 	}

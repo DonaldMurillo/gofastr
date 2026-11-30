@@ -93,10 +93,10 @@ func TestMemoryIdempotencyExpiryIndexFollowsEntryRemoval(t *testing.T) {
 				s := NewMemoryIdempotencyStore(time.Hour, WithMemoryStoreMaxEntries(2), WithMemoryStoreMaxEntryBytes(1), WithMemoryIdempotencyInFlightTTL(idemReapEvery/2)).(*memoryIdempotencyStore)
 				claimIdempotencyKey(t, s, "old")
 				tc.run(t, s)
-				if len(s.expiries) != len(s.entries) {
-					t.Fatalf("expiry index holds %d entries, store holds %d", len(s.expiries), len(s.entries))
+				if s.expiries.Len() != len(s.entries) {
+					t.Fatalf("expiry index holds %d entries, store holds %d", s.expiries.Len(), len(s.entries))
 				}
-				for i, e := range s.expiries {
+				for i, e := range s.expiries.Entries() {
 					if s.entries[e.key] != e || e.expiryIndex != i {
 						t.Fatalf("expiry index out of sync for key %q at position %d", e.key, i)
 					}
