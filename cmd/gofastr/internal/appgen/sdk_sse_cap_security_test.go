@@ -154,7 +154,9 @@ function endless(piece) {
   });
 }
 function finite(text, splitBeforeCR = false) {
-  const bytes = enc.encode(text);
+  return finiteBytes(enc.encode(text), splitBeforeCR);
+}
+function finiteBytes(bytes, splitBeforeCR = false) {
   const split = splitBeforeCR ? bytes.indexOf(13) : bytes.length;
   let at = 0;
   return new ReadableStream({
@@ -172,6 +174,8 @@ const lines = 16;
 const piece = e(cap / (2 * lines) - 1);
 const dataLines = (tail) => ("data: " + piece + "A\n").repeat(lines - 1) + "data: " + piece + tail + "\n\n";
 const big = "A".repeat(64 << 10);
+const incomplete = enc.encode("data: " + "A".repeat(cap) + "\r\n\r\n");
+incomplete["data: ".length + cap - 1] = 0xc2;
 const cases = [
   ["endless-line", () => endless(big)],
   ["endless-event", () => endless("data: " + big + "\n")],
@@ -181,6 +185,7 @@ const cases = [
   ["data-over-cap", () => finite(dataLines("AAA"))],
   ["single-near-cap", () => finite("\ufeffdata: " + e(cap / 2 - 1) + "\r\n\r\n", true)],
   ["single-at-cap", () => finite("\ufeffdata: " + e(cap / 2) + "\r\n\r\n", true)],
+  ["single-incomplete-at-cap", () => finiteBytes(incomplete, true)],
   ["single-over-cap", () => finite("\ufeffdata: " + e(cap / 2) + "A\r\n\r\n", true)],
   ["single-way-over-cap", () => finite("\ufeffdata: " + e(cap / 2 - 1) + "A".repeat(cap) + "\r\n\r\n", true)],
 ];
@@ -206,7 +211,7 @@ for (const [name, body] of cases) {
 			t.Fatalf("node: %v\n%s", err, out)
 		}
 		want := "endless-line:refused endless-event:refused line-at-cap:ended line-over-cap:event_stream_line_exceeded_1048576_bytes data-at-cap:ended/1048576 data-over-cap:refused " +
-			"single-near-cap:ended/1048574 single-at-cap:ended/1048576 single-over-cap:event_stream_event_data_exceeded_1048576_bytes " +
+			"single-near-cap:ended/1048574 single-at-cap:ended/1048576 single-incomplete-at-cap:ended/1048578 single-over-cap:event_stream_event_data_exceeded_1048576_bytes " +
 			"single-way-over-cap:event_stream_event_data_exceeded_1048576_bytes"
 		if got := strings.Join(strings.Fields(string(out)), " "); got != want {
 			t.Errorf("JS watch() outcomes =\n  %s\nwant\n  %s", got, want)
