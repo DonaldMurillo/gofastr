@@ -39,14 +39,17 @@ defer cancel()
 
 **Users register their own webhooks (SaaS):** turn on scoping with
 `webhook.WithSQLScoping()` on the store and `Options{Scoped: true}`, then
-use `mgr.SubscribeIn(ctx, webhook.Scope{Owner: userID, Tenant: tenantID}, sub)`
-and the other `*In` methods with the scope taken from the session, never
-from the request body. Publish with `mgr.PublishScoped(ctx, scope, event,
-payload)`. A user's subscriber hears only about records that user owns.
-Bridge CRUD events with
-`webhook.BridgeWithOptions(app.Events(), mgr, nil, webhook.WithBridgeProjector(app.ProjectEvent))`:
-the projector masks Mask fields and withholds rows the read hooks hide.
-Without it, user subscribers get no bridged events.
+build the scope with `webhook.OwnerScope(userID, tenantID)` (or
+`webhook.TenantScope(tenantID)` for a tenant admin) from the session, never
+from the request body, and use `mgr.SubscribeIn(ctx, scope, sub)` and the
+other `*In` methods. Publish with `mgr.PublishScoped(ctx, scope, event,
+payload)`. A user's subscriber hears only about records that user owns in
+its tenant. Bridge CRUD events with
+`webhook.BridgeWithOptions(app.Events(), mgr, nil, webhook.WithBridgeProjector(app.ProjectEvent), webhook.WithBridgeViewer(signIn))`,
+where `signIn` returns a context with the subscriber's owner signed in:
+the projector applies the entity's read gates, masks Mask fields and
+withholds rows the read hooks hide. Without it, user subscribers get no
+bridged events.
 Mount the user-facing routes with `battery/webhook/webhookapi`
 (`webhookapi.New(webhookapi.Config{Manager: mgr, Events: catalog})`,
 then `app.RegisterPlugin(api)`); never hand-write create/list/delete
