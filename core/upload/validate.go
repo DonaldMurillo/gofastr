@@ -33,15 +33,22 @@ func ValidateMIME(file io.ReadSeeker, allowed []string) error {
 
 	detected := http.DetectContentType(buf[:n])
 
-	base := mediaType(detected)
-	if slices.ContainsFunc(allowed, func(a string) bool { return mediaType(a) == base }) {
+	if MIMEAllowed(detected, allowed) {
 		return nil
 	}
 
 	return i18n.NewError(reasonMIMENotAllowed, map[string]any{"type": detected, "allowed": strings.Join(allowed, ", ")})
 }
 
-func mediaType(v string) string {
+// MIMEAllowed reports whether detected's base media type, compared without
+// parameters or case, is one of allowed's.
+func MIMEAllowed(detected string, allowed []string) bool {
+	base := MediaType(detected)
+	return slices.ContainsFunc(allowed, func(a string) bool { return MediaType(a) == base })
+}
+
+// MediaType is v without its parameters, trimmed and lowercased.
+func MediaType(v string) string {
 	if i := strings.IndexByte(v, ';'); i >= 0 {
 		v = v[:i]
 	}
