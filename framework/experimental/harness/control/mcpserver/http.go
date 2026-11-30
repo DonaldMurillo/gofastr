@@ -15,10 +15,10 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/handler"
 	"github.com/DonaldMurillo/gofastr/core/i18n"
 	"github.com/DonaldMurillo/gofastr/core/mcp"
-	"github.com/DonaldMurillo/gofastr/core/stream"
 
 	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/control"
 	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/control/auth"
+	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/control/gate"
 	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/ids"
 )
 
@@ -30,8 +30,14 @@ type HTTPHandler struct {
 	Encoder     *auth.Encoder
 	Revocations *auth.RevocationList
 
+	// AllowedHosts are the exact Host headers admitted; empty admits any.
+	AllowedHosts []string
+	// AllowedOrigins are the exact browser Origins admitted; empty admits none.
+	AllowedOrigins []string
 	// Seats caps the GET streams per token; nil uses control.DefaultSeatTable.
 	Seats *control.SeatTable
+
+	recheck time.Duration
 
 	mu       sync.Mutex
 	sessions map[string]*httpMCPSession
@@ -57,22 +63,23 @@ func NewHTTPHandler(s *Server, enc *auth.Encoder, rl *auth.RevocationList) *HTTP
 	}
 }
 
-func (h *HTTPHandler) seatTable() *control.SeatTable {
-	if h.Seats != nil {
-		return h.Seats
-	}
-	return control.DefaultSeatTable()
-}
-
-// ServeHTTP verifies the bearer token and serves POST, GET and DELETE on the MCP endpoint.
+// ServeHTTP checks Host and Origin, verifies the token and serves POST, GET and DELETE on the MCP endpoint.
 func (h *HTTPHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	gate.NoStore(w)
+	switch err := gate.CheckHostOrigin(r, h.AllowedHosts, h.AllowedOrigins); {
+	case errors.Is(err, gate.ErrHostRefused):
+		i18n.HTTPError(w, r, http.StatusForbidden, i18n.ReasonCrossOriginHost)
+		return
+	case err != nil:
+		i18n.HTTPError(w, r, http.StatusForbidden, i18n.ReasonOriginRefused)
+		return
+	}
 	if h.Encoder == nil {
 		i18n.HTTPError(w, r, http.StatusServiceUnavailable, reasonNoAuthEncoder)
 		return
 	}
-	tok := r.Header.Get("Authorization")
-	c, ok := verifyBearer(h.Encoder, h.Revocations, tok)
-	if !ok {
+	c, err := gate.Verify(r, h.Encoder, h.Revocations)
+	if err != nil {
 		i18n.HTTPError(w, r, http.StatusUnauthorized, i18n.StatusPhrase(http.StatusUnauthorized))
 		return
 	}
@@ -81,7 +88,6 @@ func (h *HTTPHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if sessID == "" {
 		sessID = string(ids.NewSessionID())
 	}
-	w.Header().Set("Cache-Control", "no-store")
 	switch r.Method {
 	case http.MethodPost:
 		h.handlePOST(w, r, sessID, claims)
@@ -120,7 +126,12 @@ func (h *HTTPHandler) handlePOST(w http.ResponseWriter, r *http.Request, sessID 
 		i18n.HTTPError(w, r, http.StatusUnsupportedMediaType, i18n.ReasonJSONMediaType)
 		return
 	}
-	raw, err := io.ReadAll(io.LimitReader(r.Body, 4*1024*1024))
+	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, gate.MaxCommandBytes))
+	var tooLarge *http.MaxBytesError
+	if errors.As(err, &tooLarge) {
+		i18n.HTTPError(w, r, http.StatusRequestEntityTooLarge, i18n.StatusPhrase(http.StatusRequestEntityTooLarge))
+		return
+	}
 	if err != nil {
 		i18n.HTTPError(w, r, http.StatusBadRequest, i18n.ReasonBodyUnreadable)
 		return
@@ -162,15 +173,14 @@ func (h *HTTPHandler) handleGET(w http.ResponseWriter, r *http.Request, sessID s
 	if claims != nil {
 		principal = string(claims.JTI)
 	}
-	seat, seated := h.seatTable().AcquireSeat(principal, 0, stream.SeatOverflowRefuse)
+	seat, release, seated := gate.Seat(w, h.Seats, principal)
 	if !seated {
-		w.Header().Set("Retry-After", "1")
 		i18n.HTTPError(w, r, http.StatusTooManyRequests, i18n.ReasonTooManyStreams)
 		return
 	}
-	defer h.seatTable().ReleaseSeat(seat)
+	defer release()
 	w.Header().Set("Content-Type", "text/event-stream")
-	w.Header().Set("Cache-Control", "no-store")
+	gate.NoStore(w)
 	w.Header().Set("Connection", "keep-alive")
 	w.Header().Set("Mcp-Session-Id", sessID)
 	w.WriteHeader(http.StatusOK)
@@ -186,6 +196,10 @@ func (h *HTTPHandler) handleGET(w http.ResponseWriter, r *http.Request, sessID s
 		flusher.Flush()
 		_ = rc.SetWriteDeadline(time.Time{})
 	}
+	revoked := gate.Revoked(r.Context(), h.recheck, func() error {
+		_, err := gate.Verify(r, h.Encoder, h.Revocations)
+		return err
+	})
 	ticker := keepaliveTicker()
 	defer ticker.Stop()
 	for {
@@ -194,10 +208,9 @@ func (h *HTTPHandler) handleGET(w http.ResponseWriter, r *http.Request, sessID s
 			return
 		case <-seat.Done:
 			return
+		case <-revoked:
+			return
 		case <-ticker.C:
-			if _, ok := verifyBearer(h.Encoder, h.Revocations, r.Header.Get("Authorization")); !ok {
-				return
-			}
 			_ = rc.SetWriteDeadline(time.Now().Add(sseWriteTimeout))
 			if _, err := fmt.Fprint(w, ": ping\n\n"); err != nil {
 				return
@@ -259,20 +272,6 @@ func (s *httpMCPSession) drain() [][]byte {
 	s.pendingEv = nil
 	return out
 }
-
-func verifyBearer(enc *auth.Encoder, rl *auth.RevocationList, header string) (auth.Claims, bool) {
-	if len(header) < len("Bearer ") || header[:len("Bearer ")] != "Bearer " {
-		return auth.Claims{}, false
-	}
-	tok := header[len("Bearer "):]
-	claims, err := auth.Verify(enc, rl, tok, timeNow())
-	if err != nil {
-		return auth.Claims{}, false
-	}
-	return claims, true
-}
-
-var timeNow = realTimeNow
 
 const sseWriteTimeout = 10 * time.Second
 

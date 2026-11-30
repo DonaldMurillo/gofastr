@@ -97,6 +97,17 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Changed
 
+- **The harness control transports share one set of request checks**,
+  package `control/gate`. `mcpserver.HTTPHandler` gains `AllowedHosts`
+  and `AllowedOrigins` and now refuses a browser `Origin` it does not
+  list, reads the token from `X-Harness-Token` or `?token=` as well as
+  `Bearer`, refuses a POST over 4 MiB with 413 instead of truncating it,
+  and rechecks revocation every 10 s. A `ws` message is capped at 4 MiB
+  (was 16 MiB) and `ws` accepts a `Bearer` token. The rest events stream
+  answers `Cache-Control: no-store`. The scope check is
+  `auth.Claims.Authorize`. See
+  [Harness architecture](framework/docs/content/harness-architecture.md).
+
 - **The harness control plane's MCP POST accepts the same JSON media types
   as `core/mcp`**: any type with a `+json` suffix, through
   `handler.IsJSONContentType`, instead of only `application/*+json`. Its GET

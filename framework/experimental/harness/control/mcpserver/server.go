@@ -20,6 +20,7 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/control"
 	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/control/auth"
+	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/control/gate"
 	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/control/multiplex"
 	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/control/resources"
 	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/engine"
@@ -136,7 +137,7 @@ func (s *Server) Serve(ctx context.Context) error {
 		}
 	}
 	scanner := bufio.NewScanner(s.in)
-	scanner.Buffer(make([]byte, 64*1024), 4*1024*1024)
+	scanner.Buffer(make([]byte, 64*1024), gate.MaxCommandBytes)
 	var wg sync.WaitGroup
 	defer wg.Wait()
 	slots := make(chan struct{}, maxInFlight)
@@ -499,13 +500,7 @@ func (s *Server) authorize(verb string, sess ids.SessionID) error {
 	if s.Claims == nil {
 		return nil
 	}
-	if !s.Claims.AllowsCommand(verb) {
-		return fmt.Errorf("token is not scoped for %s", verb)
-	}
-	if sess != "" && !s.Claims.AllowsSession(sess) {
-		return fmt.Errorf("token is not scoped for session %s", sess)
-	}
-	return nil
+	return s.Claims.Authorize(verb, sess)
 }
 
 func decodeCommandFromMCPArgs(verb string, args json.RawMessage) (control.Command, error) {
@@ -633,8 +628,8 @@ func parseEventsURI(uri string) (sess ids.SessionID, since uint64, ok bool, err 
 }
 
 func (s *Server) readEvents(ctx context.Context, req rpcRequest, uri string, sess ids.SessionID, since uint64) {
-	if s.Claims != nil && !s.Claims.AllowsSession(sess) {
-		s.writeErr(req.ID, -32602, "token is not scoped for session "+string(sess))
+	if err := s.authorize("", sess); err != nil {
+		s.writeErr(req.ID, -32602, err.Error())
 		return
 	}
 	eng := s.Mux.EngineFor(sess)

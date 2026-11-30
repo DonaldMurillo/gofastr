@@ -65,6 +65,23 @@ func (c Claims) withDefaults(now time.Time) Claims {
 	return c
 }
 
+// The scope refusals Authorize wraps.
+var (
+	ErrCommandScope = errors.New("token is not scoped for command")
+	ErrSessionScope = errors.New("token is not scoped for session")
+)
+
+// Authorize refuses a command kind the token does not allow and a session it does not allow; an empty kind or session skips that check.
+func (c Claims) Authorize(kind string, sess ids.SessionID) error {
+	if kind != "" && !c.AllowsCommand(kind) {
+		return fmt.Errorf("%w %s", ErrCommandScope, kind)
+	}
+	if sess != "" && !c.AllowsSession(sess) {
+		return fmt.Errorf("%w %s", ErrSessionScope, sess)
+	}
+	return nil
+}
+
 // Expired reports whether the token is past its exp at the given time.
 func (c Claims) Expired(now time.Time) bool {
 	return now.Unix() >= c.ExpiresAt
