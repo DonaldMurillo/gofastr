@@ -236,6 +236,7 @@ func (g *graph) link(pass *analysis.Pass, n *node) {
 		if !ok || goCalls[call] {
 			return true
 		}
+		g.creditRunnerArgs(call, n)
 		if isAfterFunc(pass, call) && len(call.Args) > 0 {
 			g.markAsync(call.Args[len(call.Args)-1], n)
 			return true
@@ -255,6 +256,57 @@ func (g *graph) link(pass *analysis.Pass, n *node) {
 		}
 		return true
 	})
+}
+
+// creditRunnerArgs protects a function literal passed to a package-local runner that recovers on its own frame and calls that parameter directly.
+func (g *graph) creditRunnerArgs(call *ast.CallExpr, n *node) {
+	fd := g.decls[g.callTarget(call.Fun)]
+	if fd == nil || !hasRecover(g.pass, fd.Body) {
+		return
+	}
+	runs := g.directlyCalledParams(fd)
+	for i, arg := range call.Args {
+		lit, ok := ast.Unparen(arg).(*ast.FuncLit)
+		if !ok || !runs[i] {
+			continue
+		}
+		for _, child := range n.edges {
+			if child.owner == n && child.body == lit.Body {
+				child.hasRecover = true
+			}
+		}
+	}
+}
+
+func (g *graph) directlyCalledParams(fd *ast.FuncDecl) map[int]bool {
+	index := map[types.Object]int{}
+	i := 0
+	for _, field := range fd.Type.Params.List {
+		for _, name := range field.Names {
+			if obj := g.pass.TypesInfo.Defs[name]; obj != nil {
+				index[obj] = i
+			}
+			i++
+		}
+		if len(field.Names) == 0 {
+			i++
+		}
+	}
+	out := map[int]bool{}
+	ast.Inspect(fd.Body, func(x ast.Node) bool {
+		switch x := x.(type) {
+		case *ast.FuncLit, *ast.GoStmt, *ast.DeferStmt:
+			return false
+		case *ast.CallExpr:
+			if id, ok := ast.Unparen(x.Fun).(*ast.Ident); ok {
+				if at, ok := index[g.pass.TypesInfo.Uses[id]]; ok {
+					out[at] = true
+				}
+			}
+		}
+		return true
+	})
+	return out
 }
 
 func (g *graph) interfaceImplementations(m *types.Func) []*node {

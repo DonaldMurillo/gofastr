@@ -53,7 +53,7 @@ func (s *Server) handleToolsList(ctx context.Context, req Request) Response {
 		return newErrorResponse(req.ID, ErrInvalidParams, err.Error())
 	}
 	page, next := pageList(s, "tools/list", s.listTools(ctx), offset)
-	return newSuccessResponse(req.ID, toolsListResult{Tools: page, NextCursor: next})
+	return newSuccessResponse(req.ID, toolsListResult{Tools: requiredArray(page), NextCursor: next})
 }
 
 func (s *Server) handleToolsCall(ctx context.Context, req Request) Response {
