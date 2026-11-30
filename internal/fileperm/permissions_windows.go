@@ -12,10 +12,7 @@ import (
 
 var reopenFile = windows.NewLazySystemDLL("kernel32.dll").NewProc("ReOpenFile")
 
-// Restrict replaces a file or directory DACL with an owner-only full-control
-// ACE and protects it from inheriting broader permissions. Windows ignores
-// POSIX mode bits, so this is the equivalent of the repository's 0600/0700
-// policy for sensitive local artifacts.
+// Restrict replaces a file or directory DACL with a protected owner-only full-control ACE.
 func Restrict(path string, directory bool) error {
 	sd, err := windows.GetNamedSecurityInfo(path, windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION)
 	if err != nil {
@@ -47,17 +44,11 @@ func RestrictOpenFile(f *os.File) error {
 	return restrictOpenDACL(f)
 }
 
-// TightenOpenFile gives an open file the owner-only DACL. Windows ignores
-// mode bits, so this is RestrictOpenFile without the chmod, which needs
-// a handle opened for writing; the DACL half reopens the handle for
-// WRITE_DAC itself, so a file opened only to read it is tightened too.
+// TightenOpenFile gives an open file, one opened only to read included, the owner-only DACL.
 func TightenOpenFile(f *os.File) error { return restrictOpenDACL(f) }
 
-// restrictOpenDACL replaces an open file's DACL with the owner-only one.
 func restrictOpenDACL(f *os.File) error {
 	defer runtime.KeepAlive(f)
-	// Go's file handle need not have WRITE_DAC. ReOpenFile obtains that
-	// access to the same object, even if its name changes after the open.
 	h, _, err := reopenFile.Call(f.Fd(), windows.READ_CONTROL|windows.WRITE_DAC,
 		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE, 0)
 	if windows.Handle(h) == windows.InvalidHandle || h == 0 {

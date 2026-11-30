@@ -1,0 +1,9 @@
+primitive: scrubtest
+summary: The verbatim slog capture sink the panic and log scrub tests share, in internal/scrubtest.
+code:
+  - internal/scrubtest/
+invariants:
+  - id: values-stored-raw
+    rule: Sink stores each attribute's value unescaped, so a test sees a raw control byte a JSON or text handler would have escaped.
+    enforced_by:
+      - test: internal/scrubtest.TestSinkKeepsValuesVerbatim

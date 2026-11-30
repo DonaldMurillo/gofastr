@@ -41,7 +41,7 @@ gofastr verify --sarif verify.sarif       # SARIF 2.1.0 for GitHub code scanning
 
 Before running contract analyzers, `gofastr verify` runs `go vet` followed by GoFastr's type-aware vettool analyzers (unbounded body reads, `==` secret compares, world-readable secret files, HTTP clients without timeouts, `discardeddecode`, `textbind`, required JSON arrays, plus extra `x/tools` checks). Use `--no-vet` to skip both passes.
 
-To waive an intentional vettool finding, add a reasoned directive on the line or directly above it:
+To waive an intentional vettool finding, add a reasoned directive at the end of the line, or on a line of its own above it (it then covers the next non-blank line). A directive with no reason waives nothing:
 
 ```go
 //gofastr:allow(clienttimeout) health probe against a local port, bounded by ctx
@@ -60,6 +60,7 @@ r.Handle("POST", "/hooks/stripe", stripeWebhook)
 ```
 
 - A real reason is mandatory (`GOFASTR0001` flags missing reasons, `GOFASTR0003` unknown rules, `GOFASTR0002` stale suppressions that match nothing—clean dead ones with `gofastr verify --rule GOFASTR0002 --fix`).
+- A directive at the end of a line covers that line. One on a line of its own covers its line and the next non-blank line (a comment-only line counts as non-blank). `gofastr verify`, the vettool and the core-ui source lints `check-csp` runs read the same scope.
 - `//gofastr:allow-file(RULE) reason` covers a whole file. `//gofastr:allow(all)` is rejected.
 - In CSS files (`*.style.css` or `.css`), use `/* gofastr:allow(GOFASTR1809) reason */` (must precede the first rule for `GOFASTR1809`). In JS files, use `// gofastr:allow(GOFASTR1802) reason`.
 

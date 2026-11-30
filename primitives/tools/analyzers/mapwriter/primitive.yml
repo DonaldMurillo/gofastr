@@ -1,0 +1,62 @@
+primitive: tools.analyzers.mapwriter
+summary: The mapwriter analyzer, which reports output whose order follows a Go map's random iteration, so the same input renders or refuses with different bytes per call.
+code:
+  - internal/analyzers/mapwriter/
+invariants:
+  - id: write-in-a-map-range
+    rule: Inside a range in map order, a WriteString, WriteByte, WriteRune or Write call on a strings.Builder, a bytes.Buffer, an io.Writer or any type with a WriteString(string) method, or a fmt.Fprintf, Fprintln or Fprint call, is reported, through an alias import, a dot import or a variable bound to the sink.
+    enforced_by:
+      - test: internal/analyzers/mapwriter.TestMapWriter
+      - test: internal/analyzers/mapwriter.TestGateFlagsAllMapWriteSpellings
+      - test: internal/analyzers/mapwriter.TestGateFlagsSinksWithoutSelectorSyntax
+  - id: what-ranges-in-map-order
+    rule: A map ranges in map order, and so do maps.Keys, maps.Values and maps.All of one, slices.Collect, Values or All over one of those, and a variable bound to any of them; a slices.Sorted result does not.
+    enforced_by:
+      - test: internal/analyzers/mapwriter.TestGateFlagsAllMapWriteSpellings
+      - test: internal/analyzers/mapwriter.TestGateFlagsHiddenMapOrderRangeSources
+  - id: a-single-entry-guard-silences
+    rule: A map range inside the body of if len(m) == 1 is quiet when the ranged expression is the same variable the guard measures, or the same spelling when the guard measures a non-identifier.
+    enforced_by:
+      - test: internal/analyzers/mapwriter.TestGuardExemptionResolvesIdentifiers
+  - id: a-joined-slice-in-map-order
+    rule: A function-local slice appended inside a map-order range is reported when no sort or slices.Sort call takes it and after the range it is strings.Join's first argument or the source of a loop that writes to a sink; a returned or stored slice is quiet.
+    enforced_by:
+      - test: internal/analyzers/mapwriter.TestMapWriter
+  - id: an-error-naming-a-random-entry
+    rule: Inside a map-order range over wire-shaped values (the empty interface, []string, json.RawMessage, jsontext.Value or []*multipart.FileHeader) or over a map literal, a return of a call or composite literal of an error type whose operands mention the key, the value or a non-error local derived from them is reported, outside nested function literals.
+    enforced_by:
+      - test: internal/analyzers/mapwriter.TestMapWriter
+      - test: internal/analyzers/mapwriter.TestReviewLiteralAliases
+  - id: a-literal-is-a-fixed-key-set
+    rule: A map literal with two or more entries counts for the return arm, and a one-entry literal counts only when another key is assigned to it or it is passed to a call before the range.
+    enforced_by:
+      - test: internal/analyzers/mapwriter.TestMapWriter
+  - id: test-files-are-skipped
+    rule: _test.go files are not checked.
+    enforced_by:
+      - test: internal/analyzers/mapwriter.TestMapWriter
+decisions:
+  - id: errors-only-from-wire-shapes
+    date: 2026-11-02
+    status: accepted
+    decision: The return arm reads only maps shaped like decoded wire input, and map literals.
+    rejected:
+      - option: Every map shape.
+        why: It found 48 sites, almost all boot-time validation of typed configuration maps whose error is one fix away from the next; the wire shapes found 7, each a refusal of request or seed input, and each was fixed.
+    upholds: [an-error-naming-a-random-entry]
+  - id: a-stored-slice-is-order-free
+    date: 2026-11-29
+    status: accepted
+    decision: The joined arm reports a map-ordered slice only when it reaches strings.Join or a write loop in the same function.
+    rejected:
+      - option: Report every slice collected in map order.
+        why: Collecting map values is mostly order-free (fanout subscriber lists, cleanup queues), and a returned slice reaches output through a caller the pass cannot see; a hand-written sort carries the allow marker.
+    upholds: [a-joined-slice-in-map-order]
+  - id: last-binding-wins
+    date: 2026-11-29
+    status: accepted
+    decision: A variable resolves to the last single-value expression bound to it in the file.
+    rejected:
+      - option: Track every binding along each path.
+        why: The analyzer is a gate, not a dataflow engine; a variable rebound between its binding and the loop is the rare case it accepts missing.
+    revisit_if: A map-order bug ships through a variable rebound before the loop.

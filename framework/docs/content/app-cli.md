@@ -28,7 +28,7 @@ Built-in conventions:
 - **Connection precedence:** `--url` → `<BINARY>_URL` / `<BINARY>_TOKEN` env vars → `login` config (`0600` in `os.UserConfigDir()`). Stored tokens are only sent to the exact origin logged into; there is intentionally no `--token` CLI flag (avoiding `ps` leaks).
 - **Exit codes:** `0` success, `1` API/transport error, `2` usage, `4` auth failure (`401`/`403`).
 
-`watch` prints one JSON line per event, with `event` and `data` fields. It compacts JSON payloads onto one line without changing their values. Other payloads are JSON strings, including `""` for an empty payload.
+`watch` prints one JSON line per event, with `event` and `data` fields. It compacts JSON payloads onto one line without changing their values. Other payloads are JSON strings, including `""` for an empty payload. JSON output, including `watch`, `get`, and `list -o json`, escapes DEL (U+007F) and C1 controls (U+0080–U+009F) without changing decoded values.
 
 ## Auth: scoped API tokens
 
@@ -82,7 +82,7 @@ For an OpenAPI-driven CLI, set `from_openapi: openapi.json` (a local repo file, 
 
 ## Common mistakes
 
-- **Mismatched `--api-prefix`:** baked into the CLI at generation time; if it differs from `AppConfig.APIPrefix`, every request 404s.
+- **Mismatched `--api-prefix`:** baked into the CLI at generation time; if it differs from `AppConfig.APIPrefix`, every request 404s. The prefix, like the path of an OpenAPI document's `servers[0].url`, is cleaned the way the framework mounts it, so `v1//api` and `./v1/api` both call `/v1/api`.
 - **Forgetting `auth.TokenMiddleware` or `auth.RequireAPIScopes("/api")`:** without `TokenMiddleware`, bearer tokens get `401` (exit 4); without `RequireAPIScopes`, token scopes are not enforced.
 - **Editing `*.gen.go` directly:** regenerated on the next run. Put overrides in `custom.go`.
 - **Writing `--published false` instead of `--published=false`:** Go's `flag` package treats space-separated `false` as a positional argument and exits 2.

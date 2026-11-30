@@ -71,6 +71,15 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Changed
 
+- **The embed gates catch more server-action calls.** The embed boot
+  check and `check-embed` now refuse client JS that reads
+  `G.serverAction` in any way, including `G.serverAction.call(...)`,
+  `(0, G.serverAction)(...)` or an alias, since `G.serverAction` is
+  refused inside a frame however it is reached. A `/` after `x++` or an
+  object literal is now read as division, so a call behind one is no
+  longer missed. An embedded screen that passed before can now fail; use
+  an island RPC, a form POST or polling instead
+  ([#951](https://github.com/DonaldMurillo/gofastr/pull/951)).
 - **BREAKING — `dsl.ParseDSL` requires complete dot-separated calls.**
   Put a dot between the entity name and the first call, and between
   subsequent calls. Remove trailing dots. The same grammar applies to
@@ -191,6 +200,44 @@ few lines, and link the PR or the docs page for the rest.
   headers for HTML, in-app navigation, and negotiated Markdown. For example,
   `/search?q=a b` is sent as `/search?q=a%20b`
   ([#977](https://github.com/DonaldMurillo/gofastr/pull/977)).
+- **BREAKING:** `static.Builder.BasePath` and `App.ExportStatic` now reject
+  invalid URL bases before writing files. Use a clean absolute path such as
+  `/docs` instead of a full URL, relative path, or ambiguous segments.
+  Both `""` and `"/"` export at the root without adding a second slash to
+  generated URLs; one trailing slash on a subpath is removed. ([#975](https://github.com/DonaldMurillo/gofastr/pull/975))
+- **Generated entity watches handle more SSE streams.** Go `Watch<Entity>`
+  and JavaScript `client.<entity>.watch` accept a leading UTF-8 BOM, lone
+  CR line endings, and bare `data` fields, and preserve event-field spacing
+  after the optional first ASCII space. A single field can carry the full
+  1 MiB of raw payload, even when JavaScript replaces malformed UTF-8;
+  anything larger reports the event data cap. The generated CLI escapes
+  DEL and C1 controls in JSON output, including `watch`, `get`,
+  and `list -o json`, without changing decoded values
+  ([#967](https://github.com/DonaldMurillo/gofastr/pull/967)).
+
+- **BREAKING:** `App.ExportStatic` names both paths when an exact redirect
+  needs a directory where a copied or generated file goes, including at a
+  parent of the stub. It now also rejects collisions that differ only in case
+  or Unicode normalization, even on filesystems that kept both paths.
+  Move the file or change the redirect source
+  ([#970](https://github.com/DonaldMurillo/gofastr/pull/970)).
+
+- **BREAKING:** `app.Redirect` and `app.RedirectPattern` now validate the
+  redirect target with `handler.IsSafeRelativePath` at registration and panic
+  on targets whose percent-decoded path is unsafe (such as `/%2F%2Fevil.com`
+  or `/a%5Cb`) or malformed. Before, those targets registered without error
+  and then silently never redirected ([#974](https://github.com/DonaldMurillo/gofastr/pull/974)).
+
+- **`gofastr harness` and `gofastr harness mcp` read repo secrets files with
+  lines longer than 64 KiB.** Long lines in `.harness-secrets/env` no longer
+  stop the harness from loading provider keys. Files larger than 1 MiB are
+  rejected with an error
+  ([#969](https://github.com/DonaldMurillo/gofastr/pull/969)).
+
+- **`gofastr migrate` and `Migrator.RegisterFromReader` accept SQL lines
+  longer than 64 KiB.** Long statements no longer fail with
+  `bufio.Scanner: token too long`
+  ([#968](https://github.com/DonaldMurillo/gofastr/pull/968)).
 
 - **Kiln `render.Apply` route handlers log `effect.Response.WriteTo` errors
   and answer `500` when the failure happens before response headers are
@@ -198,10 +245,12 @@ few lines, and link the PR or the docs page for the rest.
   implicit empty `200 OK`. Post-header write errors are logged without
   sending a duplicate header or error body
   ([#965](https://github.com/DonaldMurillo/gofastr/pull/965)).
+
 - **BREAKING:** `freeze.AppSpecYAML` rejects map keys with control or invisible
   characters or invalid UTF-8. Rename those keys in your Kiln world before
   freezing. Freeze now quotes keys containing `:` or `#`
   ([#961](https://github.com/DonaldMurillo/gofastr/pull/961))
+
 - **`Redirect` and `RedirectPattern`** collapse chains with intermediate query
   strings or fragments to a single hop, carrying them to the final target.
   A query-only self-redirect such as `Redirect("/a", "/a?x=1")` used to loop
@@ -209,15 +258,18 @@ few lines, and link the PR or the docs page for the rest.
   matches. Exact redirect sources are normalized like requests: registering both
   `Redirect("/café", …)` and `Redirect("/caf%C3%A9", …)` now panics as a duplicate
   ([#964](https://github.com/DonaldMurillo/gofastr/pull/964)).
+
 - **`ResolveRedirect`** refuses a target whose percent-decoded path
   `handler.IsSafeRelativePath` refuses, such as `/%2F%2Fevil.com`. A chain
   stops at the hop before it, so the live server redirects to that last safe
   hop instead of not redirecting, and the static export no longer writes a
   stub or `_redirects` rule pointing at it ([#971](https://github.com/DonaldMurillo/gofastr/pull/971)).
+
 - **`Redirect` and `RedirectPattern`** percent-encode spaces in redirect
   targets for both 308 responses and in-app navigation. For example,
   `/legacy/a%20b` now redirects to `/posts/a%20b`, not `/posts/a b`
   ([#972](https://github.com/DonaldMurillo/gofastr/pull/972)).
+
 - **Generated SDK watches preserve SSE data.** Go `Watch<Entity>` and
   JavaScript `client.<entity>.watch` preserve payload whitespace, join
   `data:` fields with newlines, and deliver empty data events. The generated
@@ -242,6 +294,18 @@ few lines, and link the PR or the docs page for the rest.
   before it evicts the least recently used live entry
   ([#959](https://github.com/DonaldMurillo/gofastr/pull/959)).
 
+- **`middleware.NewMemoryIdempotencyStore` preserves live entries when expired entries can make room.**
+  Claiming a new key at capacity reclaims expired responses and in-flight claims
+  before evicting live ones, even between periodic cleanups
+  ([#973](https://github.com/DonaldMurillo/gofastr/pull/973)).
+
+- **BREAKING:** Kiln `add_route` rejects a numeric `respond_json` status
+  that is not an integer from 200 to 999 after JSON decoding. A number that
+  rounds to an integer during decoding counts as that integer. Kiln also
+  rejects booleans, arrays, and objects. Omit the status to use 200, or use a
+  string expression
+  ([#966](https://github.com/DonaldMurillo/gofastr/pull/966)).
+
 - **Anchored popovers go with their trigger**
   ([#947](https://github.com/DonaldMurillo/gofastr/issues/947)). A popover
   opened from inside a phone sheet stays inside it, so clicking in the
@@ -260,6 +324,31 @@ few lines, and link the PR or the docs page for the rest.
   packing, concurrent calls can stop the outbox relay safely, and
   lifecycle readiness becomes false as shutdown begins
   ([#922](https://github.com/DonaldMurillo/gofastr/pull/922)).
+
+- **Every spelling of `api_prefix` now names the path the framework
+  mounts.** With `v1//api`, `./v1/api` or `v1/api/.`, generated screens
+  posted to `/v1//api/...` and the PWA deny list, the route checks, the Go
+  SDK and its `local` client, the generated CLI and the `sdkdocs` reference
+  named paths the server never mounts, while the API answered at
+  `/v1/api`. `auth.RequireAPIScopes` and `WithBFFPosture` watched that
+  wrong path too, so with such a prefix a read-only token could write and
+  a foreign Origin reached the API. All of them now clean the prefix the
+  way `framework.WithAPIPrefix` does
+  ([#950](https://github.com/DonaldMurillo/gofastr/pull/950)).
+
+- **`gofastr generate app` writes a `stubs.go` that compiles when every
+  hook, middleware or plugin of a kind is skipped** for a name that is not
+  a Go identifier; it imported `context`, `net/http` or the framework
+  for stubs it never wrote
+  ([#950](https://github.com/DonaldMurillo/gofastr/pull/950)).
+
+- **A `//gofastr:allow` marker on a line of its own covers the next
+  non-blank line in the core-ui source lints too**, as it already did in
+  `gofastr verify` and the vettool. `check-csp` (GOFASTR1805) and the
+  runtime JavaScript lints covered only the line right below the marker,
+  so a blank line between marker and code waived nothing
+  ([#954](https://github.com/DonaldMurillo/gofastr/pull/954)).
+
 - **`gofastr generate app` no longer follows a font download's redirect
   to another host or to plain http.** It asks only https fonts.googleapis.com
   and fonts.gstatic.com for a theme's fonts, but followed any redirect

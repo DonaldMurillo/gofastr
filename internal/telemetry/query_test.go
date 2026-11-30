@@ -625,3 +625,43 @@ func TestStepsOrdersTheTreeAndPicksTheDetail(t *testing.T) {
 		t.Fatalf("Steps:\n got %s\nwant %s", got.String(), want)
 	}
 }
+
+// A span whose parent chain loops back on itself is still drawn, once,
+// and so is each of two spans that share an ID.
+func TestStepsDrawsEverySpanOnce(t *testing.T) {
+	tr := telemetry.Trace{Spans: []telemetry.Span{
+		{SpanID: "a", Name: "root"},
+		{SpanID: "x", ParentID: "y", Name: "loop one", Offset: 1},
+		{SpanID: "y", ParentID: "x", Name: "loop two", Offset: 2},
+		{SpanID: "d", ParentID: "a", Name: "twin one", Offset: 3},
+		{SpanID: "d", ParentID: "a", Name: "twin two", Offset: 4},
+	}}
+	var got []string
+	for _, s := range telemetry.Steps(tr) {
+		got = append(got, fmt.Sprintf("%d %s", s.Depth, s.Name))
+	}
+	want := []string{"0 root", "1 twin one", "1 twin two", "0 loop one", "1 loop two"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("Steps = %q, want %q", got, want)
+	}
+}
+
+// Each parent loop is drawn from its earliest span, the loops by start,
+// whatever order the file holds them in.
+func TestStepsDrawsEachLoopFromItsEarliestSpan(t *testing.T) {
+	tr := telemetry.Trace{Spans: []telemetry.Span{
+		{SpanID: "a", Name: "root", Offset: 9},
+		{SpanID: "p", ParentID: "q", Name: "late loop, late", Offset: 8},
+		{SpanID: "q", ParentID: "p", Name: "late loop, early", Offset: 7},
+		{SpanID: "x", ParentID: "y", Name: "early loop, late", Offset: 2},
+		{SpanID: "y", ParentID: "x", Name: "early loop, early", Offset: 1},
+	}}
+	var got []string
+	for _, s := range telemetry.Steps(tr) {
+		got = append(got, fmt.Sprintf("%d %s", s.Depth, s.Name))
+	}
+	want := []string{"0 root", "0 early loop, early", "1 early loop, late", "0 late loop, early", "1 late loop, late"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("Steps = %q, want %q", got, want)
+	}
+}

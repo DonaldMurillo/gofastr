@@ -1,0 +1,34 @@
+primitive: tools.analyzers.siblingresult
+summary: The siblingresult analyzer, which reports a call site that blanks a result its function's doc marks //gofastr:mustuse, such as battery/auth MintSession's pending.
+code:
+  - internal/analyzers/siblingresult/
+invariants:
+  - id: blanked-marked-result-fires
+    rule: An assignment or var declaration that binds every result of a call to a marked function and blanks a marked one is reported, in any package of the module.
+    enforced_by:
+      - test: internal/analyzers/siblingresult.TestSiblingResult
+  - id: mark-travels-as-a-fact
+    rule: A function's marked result indexes are exported as an object fact, so a call in another package fires the same way.
+    enforced_by:
+      - test: internal/analyzers/siblingresult.TestSiblingResult
+  - id: mark-names-a-result
+    rule: "A //gofastr:mustuse word is a result's declared name or a decimal index in range; a marker naming no result, or a word that is neither, is reported on the function."
+    enforced_by:
+      - test: internal/analyzers/siblingresult.TestSiblingResult
+  - id: marker-is-a-whole-word
+    rule: A comment that only starts with the directive's letters, such as //gofastr:mustusefoo, is not a marker.
+    enforced_by:
+      - test: internal/analyzers/siblingresult.TestSiblingResult
+  - id: whole-discard-is-quiet
+    rule: A call whose every result is blanked, a bare call statement, a forwarded call and a call in a _test.go file are not reported.
+    enforced_by:
+      - test: internal/analyzers/siblingresult.TestSiblingResult
+decisions:
+  - id: marked-not-statistical
+    date: 2026-11-02
+    status: accepted
+    decision: A result is must-use only where its function's doc marks it, because a blanked result is a bug only where the result is a contract.
+    rejected:
+      - option: fire on a blanked non-error result of a module-local function with three or more call sites, two of them reading it
+        why: Over ./... it found 333 sites, nearly all callers picking the facets of a multi-result helper they need, which is what multiple results are for.
+    upholds: [blanked-marked-result-fires]

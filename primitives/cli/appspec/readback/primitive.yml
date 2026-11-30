@@ -8,6 +8,10 @@ docs:
 on_change:
   - A new setting the entity or app emitter writes is read back here in the same commit, or pack drops it from the spec it writes.
 invariants:
+  - id: api-prefix-reads-back-clean
+    rule: The apiPrefix constant of a generated app.go reads back as CleanAPIPrefix spells it, the form the decoder stores.
+    enforced_by:
+      - test: cmd/gofastr/internal/appspec.TestReadGeneratedAppCleansTheAPIPrefix
   - id: anyone-reads-back
     rule: An Access operation set to the framework.Anyone constant reads back as anyone, not as an unset permission.
     enforced_by:

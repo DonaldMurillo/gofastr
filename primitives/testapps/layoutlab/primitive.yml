@@ -1,0 +1,35 @@
+primitive: testapps.layoutlab
+summary: "layoutlab, the tree-layout runtime's fixture app: one shell layout (toolbar, aside and rail outlets and a crumbs route area) and a parts layout with deferred outlets, filled by screens and groups that each render a distinct marker (TOOLBAR-*, ASIDE-*, crumbs:<path>), with fixture routes for slow, failing, wobbling, cross-chain and list-and-detail navigation that its browser tests drive; also exported to static HTML with --export."
+code:
+  - internal/testapps/layoutlab/
+on_change:
+  - A fixture route or marker renamed here is renamed in the e2e tests that click and read it, and examples/site/tracker, the showcase built on the same features, is checked for the same change.
+twins:
+  - job: The breadcrumb and the path-and-id mix of the computed route slices.
+    why: The server paints them in Go for the first load and the runtime recomputes them in the JS reducers after a navigation; the two languages cannot share code.
+    sites:
+      - path: internal/testapps/layoutlab/main.go
+        note: crumbsFor and mixFor, the first paint.
+      - path: internal/testapps/layoutlab/main.go
+        note: labReducersJS, the lab.crumbs and lab.mix reducers.
+invariants:
+  - id: reducers-match-first-paint
+    rule: The lab.crumbs and lab.mix reducers compute what crumbsFor and mixFor paint for the same path and id, so hydration shows no flash.
+    enforced_by:
+      - test: internal/testapps/layoutlab.TestReducersMatchTheirFirstPaint
+  - id: export-leaves-out-failing-fills
+    rule: The static export set leaves out every route whose fill fails on purpose (/broken, /mixfail, /slowfail, /partsfail), since the builder refuses a page whose fill failed and was contained.
+    enforced_by:
+      - test: internal/testapps/layoutlab.TestP13StaticNavKeepsLayerAndFills
+      - test: internal/testapps/layoutlab.TestP13ExportRefusesContainedFill
+  - id: timeline-only-reads
+    rule: The timeline panel and the region outlines only read the runtime's events and regions; no framework behaviour depends on them, and the panel is a direct child of body, never inside a region.
+    judge: Does this change make a lab test or a framework path depend on the timeline panel, or put the panel inside a region or a hidden div?
+decisions:
+  - id: lab-scripts-external
+    date: 2026-11-29
+    status: accepted
+    decision: The reducers and the timeline are external scripts served from /__lab/ after runtime.js, and written beside a static export.
+    rejected:
+      - option: Inline scripts.
+        why: The pages are CSP-clean, and the export's plain handlers would not reach them on a static host.

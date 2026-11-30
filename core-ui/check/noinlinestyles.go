@@ -26,11 +26,6 @@ func LintNoInlineStyles(dir string) (*Result, error) {
 
 func lintInlineStyles(fset *token.FileSet, file *ast.File, filename string, raw []byte, result *Result) {
 	allowed := allowedLines(goComments(fset, file, raw), "GOFASTR1804")
-	for index, line := range strings.Split(string(raw), "\n") {
-		if allowed[index+1] && strings.TrimSpace(line) == "" {
-			allowed[index+2] = true
-		}
-	}
 	sub := &Result{}
 	scanInlineStyles(fset, file, filename, sub)
 	for _, v := range sub.Violations {

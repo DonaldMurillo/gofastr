@@ -1,16 +1,6 @@
-// Package dominance provides the statement-dominance walk shared by
-// the analyzers under internal/analyzers: which statements and
-// conditions of a function body are guaranteed to execute before a
-// given node.
-//
-// Dominance here is lexical. A statement dominates node when it sits
-// in the same block before the statement holding node, or in an
-// enclosing block before the statement on the path down to node. A
-// comparison buried inside the body of a nested conditional of an
-// earlier statement (a flag-gated guard) dominates nothing: it runs
-// only when the branch is taken. The one exception in the other
-// direction: the Init and Cond of an enclosing if whose then-branch
-// holds node always ran by the time node executes, and the cond held.
+// Package dominance provides the lexical statement-dominance walk the
+// analyzers share: which statements and conditions of a body are sure to
+// run before a given node.
 package dominance
 
 import (
@@ -39,8 +29,8 @@ func Parents(body ast.Node) map[ast.Node]ast.Node {
 }
 
 // Prefix returns the statement lists that dominate node: for each
-// enclosing block (BlockStmt, case or comm clause) on the path from
-// node up to body, the statements before the one on the path.
+// enclosing block (BlockStmt, case or comm clause) on the path from node
+// up to body, the statements before the one on the path.
 func Prefix(node ast.Node, parents map[ast.Node]ast.Node, body ast.Node) [][]ast.Stmt {
 	var out [][]ast.Stmt
 	cur := node
@@ -74,11 +64,9 @@ func Prefix(node ast.Node, parents map[ast.Node]ast.Node, body ast.Node) [][]ast
 	return out
 }
 
-// EnclosingIfConds returns the conditions of the enclosing if
-// statements whose then-branch holds node: node executes only when
-// each such condition held, so a bound in one of them dominates.
-// Else-branches contribute nothing (they run when the condition is
-// false).
+// EnclosingIfConds returns the conditions of the enclosing if statements
+// whose then-branch holds node: node executes only when each such
+// condition held, so a bound in one of them dominates.
 func EnclosingIfConds(node ast.Node, parents map[ast.Node]ast.Node, body ast.Node) []ast.Expr {
 	var out []ast.Expr
 	cur := node
@@ -102,8 +90,6 @@ func EnclosingIfConds(node ast.Node, parents map[ast.Node]ast.Node, body ast.Nod
 // an if, its Init and Cond; for loops and switches, their controlling
 // expressions; for plain statements, their expressions — never the
 // bodies of nested conditionals, select clauses, or function literals.
-// A comparison found by walking Spine of a dominating statement is a
-// dominating comparison; one found only inside a skipped body is not.
 func Spine(n ast.Node) []ast.Node {
 	var out []ast.Node
 	var expr func(ast.Node)
@@ -135,15 +121,9 @@ func Spine(n ast.Node) []ast.Node {
 			out = append(out, x)
 			stmt(x.Init)
 			expr(x.Cond)
-			// x.Post is excluded: it runs only after a NORMAL
-			// iteration, so an immediate break reaches later
-			// statements without it.
 		case *ast.RangeStmt:
 			out = append(out, x)
 			expr(x.X)
-			// x.Key and x.Value are excluded: they are assigned (and
-			// their expressions evaluated) only when the range yields,
-			// so an empty range reaches later statements without them.
 		case *ast.SwitchStmt:
 			out = append(out, x)
 			stmt(x.Init)
@@ -205,11 +185,8 @@ func Spine(n ast.Node) []ast.Node {
 	return out
 }
 
-// IfStmtOf returns the if statement st carries: st itself when it is
-// an *ast.IfStmt, or the statement a LabeledStmt chain ends in. The
-// divlimit and intwrap branch-aware guards ask for it: only a real if
-// statement has a condition whose failure branch can leave the guard's
-// values behind.
+// IfStmtOf returns the if statement st carries: st itself when it is an
+// *ast.IfStmt, or the statement a LabeledStmt chain ends in.
 func IfStmtOf(st ast.Stmt) *ast.IfStmt {
 	switch v := st.(type) {
 	case *ast.IfStmt:
@@ -221,20 +198,14 @@ func IfStmtOf(st ast.Stmt) *ast.IfStmt {
 }
 
 // Diverges reports whether every path through st leaves the enclosing
-// statement list without falling through: it ends in a return, a
-// panic, a continue, or an os.Exit call, or is an if/else or block
-// whose arms all diverge. A statement that merely breaks, or a body
-// that can complete normally, does not diverge — the code after the
-// statement stays reachable with the condition's true values, which is
-// exactly what the branch-aware guards refuse to credit (review 6).
+// statement list without falling through: it ends in a return, a panic,
+// a continue, or an os.Exit call, or is an if/else or block whose arms
+// all diverge.
 func Diverges(st ast.Stmt) bool {
 	switch v := st.(type) {
 	case *ast.ReturnStmt:
 		return true
 	case *ast.BranchStmt:
-		// continue skips the rest of the loop body on every path; break
-		// is deliberately absent — it leaves the loop and reaches code
-		// after it, goto can jump backward past the use.
 		return v.Tok == token.CONTINUE
 	case *ast.ExprStmt:
 		return exitsCall(v.X)
@@ -248,15 +219,10 @@ func Diverges(st ast.Stmt) bool {
 	return false
 }
 
-// stmtListDiverges reports whether a block never completes normally:
-// every path either diverges in an earlier statement or reaches the
-// last one, so the last statement deciding is sound.
 func stmtListDiverges(b *ast.BlockStmt) bool {
 	return b != nil && len(b.List) > 0 && Diverges(b.List[len(b.List)-1])
 }
 
-// exitsCall reports whether e is a panic(...) or os.Exit(...) call —
-// the expressions through which a guard branch refuses to continue.
 func exitsCall(e ast.Expr) bool {
 	call, ok := e.(*ast.CallExpr)
 	if !ok {
@@ -272,8 +238,6 @@ func exitsCall(e ast.Expr) bool {
 	return false
 }
 
-// containsPath reports whether node sits inside st per the parent map,
-// for when the path child is nested below statement level.
 func containsPath(st ast.Node, node ast.Node, parents map[ast.Node]ast.Node) bool {
 	for c := node; c != nil; {
 		p, ok := parents[c]

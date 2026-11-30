@@ -16,30 +16,15 @@ import (
 	"github.com/DonaldMurillo/gofastr/internal/semver"
 )
 
-// registryFS is the migration registry: registry.yml (through and the
-// marker sinks) plus one releases/<version>.yml per release that
-// carries migration-relevant changes, maintained alongside CHANGELOG.md
-// (a release PR with a BREAKING change adds its file in the same PR).
-// `gofastr upgrade` reads it to guide a project from its current
-// version to a target. The format is documented for contributors in
-// framework/docs/content/cli.md, under "The migration registry". A
-// breaking note naming kit classes or attributes is copied, with its
-// version and change text, into internal/retired's generated table, so
-// adding such a name, editing that note's change text, or renaming its
-// release file needs `go generate ./internal/retired`
-// (TestTableIsCurrent in internal/retired/internal/tablegen fails until
-// it is run).
-//
 //go:embed registry.yml releases/*.yml
 var registryFS embed.FS
 
 // Load parses the registry embedded in the binary.
 func Load() (*Registry, error) { return ParseFS(registryFS) }
 
-// ParseFS parses a split registry: registry.yml at the root of fsys and
-// every releases/*.yml beside it. Each release file is named after its
-// version; releases come back sorted oldest first. Errors name the file
-// and line (releases/v0.86.0.yml:12: ...).
+// ParseFS parses registry.yml at the root of fsys and every
+// releases/*.yml beside it, releases sorted oldest first. Errors read
+// file:line: message.
 func ParseFS(fsys fs.FS) (*Registry, error) {
 	const top = "registry.yml"
 	src, err := fs.ReadFile(fsys, top)
@@ -88,13 +73,8 @@ func ParseFS(fsys fs.FS) (*Registry, error) {
 	return reg, nil
 }
 
-// Parse parses a registry written as one document: through, the
-// optional marker_sinks, and an inline releases list. Tests use it to
-// feed small registries; the shipped registry is split (ParseFS).
-// Validation is strict — unknown keys, regexes that do not compile,
-// malformed symbols, contradictory note fields are refused — because a
-// registry typo must fail the build's embedded-file test, not a user's
-// upgrade. Errors read registry:<line>: ....
+// Parse parses a registry written as one document, with the releases
+// inline. Errors read registry:line: message.
 func Parse(src string) (*Registry, error) {
 	const name = "registry"
 	root, err := parseDoc([]byte(src))
@@ -130,8 +110,6 @@ func parseDoc(src []byte) (*coreyaml.Node, error) {
 	return root, nil
 }
 
-// parseHeader reads through and marker_sinks from a registry's top
-// document; allowed lists the keys that document may carry.
 func parseHeader(root *coreyaml.Node, allowed ...string) (*Registry, error) {
 	if err := unknownKeys(root, allowed...); err != nil {
 		return nil, err
@@ -238,9 +216,6 @@ func parseNote(n *coreyaml.Node) (Note, error) {
 	return note, parseHits(n, &note)
 }
 
-// parseHits reads a note's hits key. A breaking note with a find must
-// say whether its hits are dead spellings (edit) or code that may
-// still be right (review); the key means nothing anywhere else.
 func parseHits(n *coreyaml.Node, note *Note) error {
 	hn := n.Map["hits"]
 	if !note.Breaking || note.Find.Empty() {
@@ -257,10 +232,6 @@ func parseHits(n *coreyaml.Node, note *Note) error {
 	case hn.Kind == coreyaml.Scalar && v == "edit":
 		note.Review = false
 	case hn.Kind == coreyaml.Scalar && v == "review":
-		// A shapes matcher fires on a use resolving to the OLD shape,
-		// which the release replaced: every hit is a dead spelling, so
-		// review contradicts the matcher. The four shipped notes that
-		// paired them moved to edit with #655's fix batch (#669).
 		if len(note.Find.Shapes) > 0 {
 			return errAt(hn.Line, "hits: review on a shapes matcher: a hit is a use of the old shape, a dead spelling — say hits: edit")
 		}
@@ -327,8 +298,6 @@ func parseFind(n *coreyaml.Node) (Find, error) {
 	return f, nil
 }
 
-// parseShapeMatches reads a find's shapes entries: a symbol and the
-// regex its resolved type string must match, both required.
 func parseShapeMatches(n *coreyaml.Node) ([]ShapeMatch, error) {
 	if n.Kind != coreyaml.List {
 		return nil, errAt(n.Line, "shapes must be a list")
@@ -460,8 +429,6 @@ func parseCSSDeclarations(n *coreyaml.Node) ([]CSSDeclaration, error) {
 			return nil, errAt(pn.Line, "css.declarations.properties is empty")
 		}
 		for _, p := range d.Properties {
-			// A custom property's value is the host's own data; the
-			// properties matcher already finds its declarations.
 			if strings.HasPrefix(p, "--") {
 				return nil, errAt(pn.Line, "css.declarations.properties names the custom property %q; use css.properties", p)
 			}
@@ -482,8 +449,7 @@ func parseCSSDeclarations(n *coreyaml.Node) ([]CSSDeclaration, error) {
 	return out, nil
 }
 
-// URLPolicies maps a fields entry's refused name to its core-ui/urlsafe
-// policy.
+// URLPolicies maps a refused name to its core-ui/urlsafe policy.
 var URLPolicies = map[string]urlsafe.Policy{
 	"anchor":       urlsafe.Anchor,
 	"resource":     urlsafe.Resource,
@@ -725,13 +691,6 @@ func parseMarkerSinks(n *coreyaml.Node) (MarkerSinks, error) {
 	return ms, nil
 }
 
-// parseSymbol reads the registry's symbol spelling: an import path,
-// then Name, or Type.Member. The import path is everything up to the
-// last "/" plus the first dot-separated element after it, so
-// "gofastr/framework/app.Layout.WithHeader" names pkg
-// github.com/DonaldMurillo/gofastr/framework/app, type Layout, member
-// WithHeader, and "database/sql.Open" names pkg database/sql, name
-// Open. The gofastr/ shorthand is expanded first.
 func parseSymbol(n *coreyaml.Node) (Symbol, error) {
 	src, err := optString(n, "symbol")
 	if err != nil {
@@ -814,9 +773,6 @@ func parseStringList(n *coreyaml.Node, what string, expand bool) ([]string, erro
 	return out, nil
 }
 
-// compileRegex compiles a registry regex, refusing both non-compiling
-// and empty sources: the empty regex matches every line, which would
-// flag an entire project as affected.
 func compileRegex(line int, what, src string) (*regexp.Regexp, error) {
 	if src == "" {
 		return nil, errAt(line, "%s is empty", what)
@@ -828,8 +784,6 @@ func compileRegex(line int, what, src string) (*regexp.Regexp, error) {
 	return re, nil
 }
 
-// expandShorthand rewrites a leading "gofastr/" to the full module
-// path, in symbols, imports and marker sinks alike.
 func expandShorthand(s string) string {
 	if rest, ok := strings.CutPrefix(s, "gofastr/"); ok {
 		return ModulePath + "/" + rest
@@ -837,9 +791,6 @@ func expandShorthand(s string) string {
 	return s
 }
 
-// isGoVersion reports whether s is a Go version as the go directive
-// spells one: one to three dot-separated numbers, e.g. "1", "1.27",
-// "1.27.1".
 func isGoVersion(s string) bool {
 	if s == "" {
 		return false
@@ -861,10 +812,6 @@ func isGoVersion(s string) bool {
 	return true
 }
 
-// checkGlob refuses a glob the scanner's matcher would silently never
-// match: a segment path.Match rejects, or a "**" sharing a segment with
-// other characters (the matcher reads "a**" as "a*", within one
-// directory).
 func checkGlob(glob string) error {
 	for _, seg := range strings.Split(glob, "/") {
 		if seg != "**" && strings.Contains(seg, "**") {
@@ -877,11 +824,6 @@ func checkGlob(glob string) error {
 	return nil
 }
 
-// globStructuralExt reports which structural file extension a text
-// glob targets, if any. Go and CSS files are never text targets: the
-// uses matcher reads .go through the type checker and the css matcher
-// reads .css through the CSS tokenizer, so a per-line regex over them
-// would cry wolf on comments and strings.
 func globStructuralExt(glob string) (ext string, structural bool) {
 	seg := glob
 	if i := strings.LastIndex(glob, "/"); i >= 0 {
@@ -910,11 +852,6 @@ func unknownKeys(n *coreyaml.Node, allowed ...string) error {
 	return nil
 }
 
-// optString reads an optional scalar. A missing node is the empty
-// string; anything present must be a scalar the parser read as a
-// string (or an integer, which YAML cannot distinguish from a digit
-// string), and a float is refused with a pointer at quoting so
-// go_below: 1.27 does not silently become 1.27-e0.
 func optString(n *coreyaml.Node, what string) (string, error) {
 	if n == nil {
 		return "", nil
@@ -932,8 +869,6 @@ func optString(n *coreyaml.Node, what string) (string, error) {
 	}
 }
 
-// errAt reports a problem at a line; inFile adds the file name at the
-// document boundary, giving file:line: message.
 func errAt(line int, format string, args ...any) error {
 	return fmt.Errorf("%d: %s", line, fmt.Sprintf(format, args...))
 }

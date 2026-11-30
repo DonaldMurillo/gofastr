@@ -502,3 +502,172 @@ func independentMounts(mux *http.ServeMux) {
 		w.Write([]byte("missing")) // want `2xx response for a resolved principal`
 	})
 }
+
+// An identity field read alone resolves the principal.
+type claims struct{ UserID string }
+
+func claimsOf(r *http.Request) claims { return claims{} }
+
+func claimsFire(w http.ResponseWriter, r *http.Request) {
+	c := claimsOf(r)
+	w.Write([]byte(c.UserID)) // want `2xx response for a resolved principal`
+}
+
+// A handler credited through a wrapper writes through a helper it calls.
+func mountGatedHelper() *http.ServeMux {
+	mux := http.NewServeMux()
+	mux.Handle("/list", gate(gatedList))
+	return mux
+}
+
+func gatedList(w http.ResponseWriter, r *http.Request) {
+	if _, ok := requireUser(w, r); !ok {
+		return
+	}
+	gatedWrite(w)
+	w.Write([]byte("direct"))
+}
+
+func gatedWrite(w http.ResponseWriter) { w.Write([]byte("rows")) }
+
+// The same helper reached from an uncredited handler still fires.
+func mountGatedShared() *http.ServeMux {
+	mux := http.NewServeMux()
+	mux.Handle("/shared", gate(gatedShared))
+	return mux
+}
+
+func gatedShared(w http.ResponseWriter, r *http.Request) {
+	if _, ok := requireUser(w, r); !ok {
+		return
+	}
+	sharedWrite(w)
+}
+
+func openShared(w http.ResponseWriter, r *http.Request) {
+	if _, ok := requireUser(w, r); !ok {
+		return
+	}
+	sharedWrite(w)
+}
+
+func sharedWrite(w http.ResponseWriter) { w.Write([]byte("shared")) } // want `2xx response for a resolved principal`
+
+// A credited handler reached by a plain named call from an uncredited one.
+func mountGatedReached() *http.ServeMux {
+	mux := http.NewServeMux()
+	mux.Handle("/list2", gate(reachedList))
+	mux.HandleFunc("/open", openCallsGated)
+	return mux
+}
+
+func reachedList(w http.ResponseWriter, r *http.Request) {
+	if _, ok := requireUser(w, r); !ok {
+		return
+	}
+	reachedWrite(w)
+	w.Write([]byte("direct")) // want `2xx response for a resolved principal`
+}
+
+func reachedWrite(w http.ResponseWriter) { w.Write([]byte("rows")) } // want `2xx response for a resolved principal`
+
+func openCallsGated(w http.ResponseWriter, r *http.Request) {
+	if _, ok := requireUser(w, r); !ok {
+		return
+	}
+	reachedList(w, r)
+}
+
+// A variable status every resolvable caller fills with a non-2xx constant.
+func conflictQuiet(w http.ResponseWriter, r *http.Request) {
+	if _, ok := requireUser(w, r); !ok {
+		return
+	}
+	writeErrStatus(w, http.StatusConflict, "taken")
+}
+
+func writeErrStatus(w http.ResponseWriter, code int, msg string) {
+	w.WriteHeader(code)
+	w.Write([]byte(msg))
+}
+
+// A 204 carries no body even when a write follows it.
+func noContentBodyQuiet(w http.ResponseWriter, r *http.Request) {
+	if _, ok := requireUser(w, r); !ok {
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+	w.Write([]byte("ignored"))
+}
+
+// A non-2xx status passed down a plain call keeps the shared writer quiet on that path.
+func statusHandler(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	if _, ok := requireUser(w, r); !ok {
+		writeStatusErr(w, http.StatusNotFound)
+		return
+	}
+	writeStatusJSON(w, http.StatusOK, "rows")
+}
+
+func writeStatusErr(w http.ResponseWriter, status int) {
+	if status < 400 {
+		status = http.StatusInternalServerError
+	}
+	writeStatusJSON(w, status, "error")
+}
+
+func writeStatusJSON(w http.ResponseWriter, status int, v any) {
+	w.WriteHeader(status)
+	json.NewEncoder(w).Encode(v)
+}
+
+func openStatusErr(w http.ResponseWriter, r *http.Request) {
+	if _, ok := requireUser(w, r); !ok {
+		return
+	}
+	writeStatusErr(w, http.StatusConflict)
+}
+
+// A status reassigned to 2xx on the path does not stay quiet.
+func flipHandler(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	if _, ok := requireUser(w, r); !ok {
+		return
+	}
+	writeFlipJSON(w, http.StatusOK, "rows")
+	writeFlip(w, http.StatusNotFound)
+}
+
+func writeFlip(w http.ResponseWriter, status int) {
+	if status == http.StatusConflict {
+		status = http.StatusOK
+	}
+	writeFlipJSON(w, status, "error")
+}
+
+func writeFlipJSON(w http.ResponseWriter, status int, v any) {
+	w.WriteHeader(status)        // want `2xx response for a resolved principal`
+	json.NewEncoder(w).Encode(v) // want `2xx response for a resolved principal`
+}
+
+func openFlip(w http.ResponseWriter, r *http.Request) {
+	if _, ok := requireUser(w, r); !ok {
+		return
+	}
+	writeFlip(w, http.StatusConflict)
+}
+
+// A header pass-through helper stays quiet when a resolving handler calls it.
+func openReplay(w http.ResponseWriter, r *http.Request) {
+	if _, ok := requireUser(w, r); !ok {
+		return
+	}
+	writeStored(w, storedResponse())
+}
+
+func writeStored(w http.ResponseWriter, replay stored) {
+	maps.Copy(w.Header(), replay.Header)
+	w.WriteHeader(replay.Status)
+	_, _ = w.Write(replay.Body)
+}

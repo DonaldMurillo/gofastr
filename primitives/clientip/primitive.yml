@@ -1,0 +1,52 @@
+primitive: clientip
+summary: The client address read from X-Forwarded-For from the right past the trusted proxy tiers, the trusted-proxy list a request carries, and the per-client rate-limit key, shared by core/middleware, framework/ratelimit, battery/log and core/webbotauth, in internal/clientip.
+code:
+  - internal/clientip/
+on_change:
+  - Forwarded only reads the header; whether the immediate peer may speak for it at all is the caller's check.
+invariants:
+  - id: walk-from-the-right
+    rule: Forwarded reads every X-Forwarded-For line as one list from the last hop of the last line backwards, skips trusted hops and returns the first untrusted one.
+    enforced_by:
+      - test: internal/clientip.TestForwardedWalksFromTheRight
+      - test: internal/clientip.TestForwardedReadsTheLastLineFirst
+      - test: framework/ratelimit.TestClientIPIgnoresClientXFFPrefix
+      - test: framework/ratelimit.TestLimiterClientIPSkipsTrustedTiers
+  - id: junk-ends-the-walk
+    rule: Forwarded reports no address when it meets an entry that is not an IP, with or without a port, before an untrusted hop, so the caller falls back to the TCP peer.
+    enforced_by:
+      - test: internal/clientip.TestForwardedWalksFromTheRight
+  - id: typo-trusts-nothing
+    rule: ParseProxies drops an entry that is neither an IP nor a CIDR, and the zero Proxies trusts nothing.
+    enforced_by:
+      - test: internal/clientip.TestParseProxiesDropsTypos
+      - test: internal/clientip.TestProxiesZeroValueTrustsNothing
+  - id: ipv6-keyed-by-slash-64
+    rule: RateKey keys an IPv4 address, an IPv4-mapped one included, by itself and an IPv6 address by its /64 prefix.
+    enforced_by:
+      - test: framework/ratelimit.TestIPKeyCollapsesIPv6ToSlash64
+      - test: framework/ratelimit.TestMiddlewareLimitsAWholeSlash64
+decisions:
+  - id: rightmost-untrusted-hop
+    date: 2026-11-29
+    status: accepted
+    decision: The client is the first hop from the right that no trusted proxy vouches past, the address the outermost trusted proxy saw.
+    rejected:
+      - option: The leftmost entry.
+        why: An appending proxy leaves whatever the client sent on the left, so a client could rotate it per request or name a third party in a rate limit or an access log.
+    upholds: [walk-from-the-right]
+  - id: slash-64-rate-key
+    date: 2026-11-29
+    status: accepted
+    decision: An IPv6 client is rate-limited by its /64.
+    rejected:
+      - option: The full IPv6 address.
+        why: One subscriber is routinely handed a whole /64, so a fresh source address per request rotated past every per-IP limit.
+    upholds: [ipv6-keyed-by-slash-64]
+  - id: proxies-ride-the-request
+    date: 2026-11-29
+    status: accepted
+    decision: framework.App stamps its parsed TrustedProxies on every request with WithTrusted, and a package mounted on the App's router reads them with TrustedFrom.
+    rejected:
+      - option: Hand each package its own copy of the list.
+        why: A package such as framework/pluginhost's framed assets holds no App, and a second list could disagree with the first.

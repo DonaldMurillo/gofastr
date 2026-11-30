@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/DonaldMurillo/gofastr/kiln/internal/responsestatus"
 	"github.com/DonaldMurillo/gofastr/kiln/world"
 )
 
@@ -117,7 +118,7 @@ func TestWriteToRejectsOutOfRangeStatus(t *testing.T) {
 // (100..199) are rejected by both Resolve and Response.WriteTo rather
 // than emitting an interim status followed by an implicit empty 200 OK.
 func TestInformationalStatusRejected(t *testing.T) {
-	informational := []int{100, 101, 102, 103, minResponseStatus - 1}
+	informational := []int{100, 101, 102, 103, responsestatus.Min - 1}
 	for _, code := range informational {
 		for kind, raw := range map[string]any{
 			"int":         code,
@@ -143,9 +144,8 @@ func TestInformationalStatusRejected(t *testing.T) {
 		}
 	}
 
-	// Boundary controls: minResponseStatus (200) and maxResponseStatus (999)
-	// remain accepted; maxResponseStatus+1 stays rejected.
-	for _, code := range []int{minResponseStatus, 204, 304, maxResponseStatus} {
+	// Boundary controls: 200 and 999 remain accepted; 1000 stays rejected.
+	for _, code := range []int{responsestatus.Min, 204, 304, responsestatus.Max} {
 		a := world.Action{
 			Kind:   world.ActionRespondJSON,
 			Params: map[string]any{"status": code, "body": map[string]any{"ok": true}},

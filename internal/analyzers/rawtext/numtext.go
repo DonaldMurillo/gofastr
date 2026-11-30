@@ -12,12 +12,6 @@ import (
 	"github.com/DonaldMurillo/gofastr/internal/analyzers/internal/pathflow"
 )
 
-// numberText reports the call that turns e into Go's digits:
-// strconv.Itoa, FormatInt, FormatUint or FormatFloat, or fmt.Sprint or
-// Sprintf whose every value argument is a plain number. A concatenation
-// is number text when one of its operands is, and a local variable when
-// the function assigns it number text (localNumber): the two-line
-// n := strconv.Itoa(size) hoist reaches the phrase just the same.
 func numberText(pass *analysis.Pass, e ast.Expr) (string, bool) {
 	e = ast.Unparen(e)
 	if bin, ok := e.(*ast.BinaryExpr); ok && bin.Op == token.ADD {
@@ -36,7 +30,6 @@ func numberText(pass *analysis.Pass, e ast.Expr) (string, bool) {
 	return numberCall(pass, e)
 }
 
-// numberCall is numberText with no variables followed.
 func numberCall(pass *analysis.Pass, e ast.Expr) (string, bool) {
 	e = ast.Unparen(e)
 	if bin, ok := e.(*ast.BinaryExpr); ok && bin.Op == token.ADD {
@@ -71,8 +64,6 @@ func numberCall(pass *analysis.Pass, e ast.Expr) (string, bool) {
 	return "", false
 }
 
-// plainNumber reports whether e is an integer or float that prints as
-// digits: not a Stringer (a time.Duration prints "1s") or an error.
 func plainNumber(pass *analysis.Pass, e ast.Expr) bool {
 	t := pass.TypesInfo.TypeOf(e)
 	if t == nil || types.Implements(t, errorType) {
@@ -87,9 +78,6 @@ func plainNumber(pass *analysis.Pass, e ast.Expr) bool {
 	return ok && b.Info()&(types.IsInteger|types.IsFloat) != 0
 }
 
-// phraseSink reports whether call fills a phrase or template from a
-// params map: Phrase.Text, Translator.T, and i18n's T, Fill,
-// FillContext, NewError and Wrap.
 func phraseSink(pass *analysis.Pass, call *ast.CallExpr) bool {
 	if pkg, name := callee(pass, call); pkg == module+"core/i18n" {
 		switch name {
@@ -121,11 +109,6 @@ func phraseSink(pass *analysis.Pass, call *ast.CallExpr) bool {
 	return false
 }
 
-// phraseForwarders lists the package's functions and methods that take
-// a variadic or map parameter and call a phrase sink: a helper such as
-// headless's fill(tpl, kv...), which builds the params map itself. Its
-// call sites are sinks too, or a strconv.Itoa passed to it would reach
-// the phrase unseen.
 func phraseForwarders(pass *analysis.Pass) map[*types.Func]bool {
 	out := map[*types.Func]bool{}
 	for _, f := range pass.Files {
@@ -149,8 +132,6 @@ func phraseForwarders(pass *analysis.Pass) map[*types.Func]bool {
 	return out
 }
 
-// takesParams reports whether sig ends in a variadic parameter or takes
-// a map: the two shapes a params-forwarding helper has.
 func takesParams(sig *types.Signature) bool {
 	ps := sig.Params()
 	if sig.Variadic() {
@@ -164,9 +145,6 @@ func takesParams(sig *types.Signature) bool {
 	return false
 }
 
-// checkPhraseParams reports a stringified number in a params map
-// literal handed straight to a phrase sink, in any argument of a
-// helper that forwards to one, or in a map hoisted into a local first.
 func checkPhraseParams(pass *analysis.Pass, call *ast.CallExpr, ui uiReporter) {
 	forwarded := false
 	if !phraseSink(pass, call) {
@@ -192,8 +170,6 @@ func checkPhraseParams(pass *analysis.Pass, call *ast.CallExpr, ui uiReporter) {
 				continue
 			}
 			if fn, ok := numberText(pass, kv.Value); ok {
-				// The hoisted map reports at the sink: the digits may
-				// sit lines above the phrase that reads them.
 				at := kv.Value
 				if hoisted {
 					at = arg
@@ -204,10 +180,6 @@ func checkPhraseParams(pass *analysis.Pass, call *ast.CallExpr, ui uiReporter) {
 	}
 }
 
-// paramsMapArg returns the params map literal an argument carries —
-// the literal itself, or the map a local was declared with when no
-// later assignment or index write changed it (params := map[string]
-// any{…}; phrase.Text(ctx, params)) — and whether it was hoisted.
 func paramsMapArg(pass *analysis.Pass, arg ast.Expr) (lit *ast.CompositeLit, hoisted, ok bool) {
 	e := ast.Unparen(arg)
 	if l, isLit := e.(*ast.CompositeLit); isLit {
@@ -230,13 +202,8 @@ func paramsMapArg(pass *analysis.Pass, arg ast.Expr) (lit *ast.CompositeLit, hoi
 	return nil, false, false
 }
 
-// localParamsCache holds each pass's localParams map while it runs.
-var localParamsCache sync.Map // *analysis.Pass -> map[*types.Var]*ast.CompositeLit
+var localParamsCache sync.Map
 
-// localParams maps each function-scoped variable declared with a map
-// literal (params := map[string]any{…}) onto that literal, when no
-// other assignment, and no index write into it, may have changed what
-// it holds.
 func localParams(pass *analysis.Pass) map[*types.Var]*ast.CompositeLit {
 	if m, ok := localParamsCache.Load(pass); ok {
 		return m.(map[*types.Var]*ast.CompositeLit)
@@ -253,9 +220,6 @@ func localParams(pass *analysis.Pass) map[*types.Var]*ast.CompositeLit {
 		if isMap {
 			_, isMap = pass.TypesInfo.TypeOf(lit).Underlying().(*types.Map)
 		}
-		// Only a local bound to a map literal once and never touched
-		// again is followed: any later binding may be the live one at
-		// the sink.
 		if !isMap || out[v] != nil || poisoned[v] {
 			poisoned[v] = true
 			return
@@ -285,7 +249,7 @@ func localParams(pass *analysis.Pass) map[*types.Var]*ast.CompositeLit {
 					return true
 				}
 				if st.Tok != token.ASSIGN && st.Tok != token.DEFINE {
-					return true // an op-assign keeps what the variable holds
+					return true
 				}
 				for i, l := range st.Lhs {
 					record(l, st.Rhs[i])
@@ -316,8 +280,6 @@ func localParams(pass *analysis.Pass) map[*types.Var]*ast.CompositeLit {
 	return out
 }
 
-// reportNumberText reports number text written into the page, at a
-// render.Text call, a label attribute or a reader-facing field.
 func reportNumberText(pass *analysis.Pass, e ast.Expr, ui uiReporter, where string) {
 	if fn, ok := numberText(pass, e); ok {
 		ui.reportf(e, "%s writes %s in Go's digits: write the number with i18n.Number(ctx, n) (or i18n.Percent, i18n.Currency), which follows the reader's locale", fn, where)

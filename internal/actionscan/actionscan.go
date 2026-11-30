@@ -1,27 +1,5 @@
-// Package actionscan answers one question for both embed gates: does a
-// component's ClientJS call G.serverAction?
-//
-// G.serverAction is refused inside an embed frame, and two gates say so
-// before a customer's page does: `gofastr build`'s check-embed analyzer
-// (cmd/check-embed/embedcheck) and the boot walk at Mount
-// (framework/uihost enforceNoServerActionsOnEmbeds). They read the same
-// ClientJS and must give the same answer: when the boot walk matched the
-// bytes "G.serverAction(" anywhere while check-embed read code, a
-// mention in a comment or a string passed the build and panicked at
-// boot, and a call written G.serverAction /* … */ ( passed the boot walk
-// after failing the build. Both now call ServerActionCall.
-//
-// It reads code, not bytes. Comments, string literals, template text and
-// regular-expression literals are skipped; a template literal's ${…} is
-// read as code. The action compiler's rewrite is lexical (uihost
-// actionsToJS replaces every "G.serverAction(" in the body), so the
-// compiler also rewrites a mention inside a comment or a string, but
-// what it produces there is still a comment or a string: no call ships.
-// A string only becomes code through eval, new Function or a string
-// passed to setTimeout, which the framework's default CSP refuses
-// (script-src 'self', no 'unsafe-eval'); that, and a call assembled
-// through a computed property or concatenation, stays outside this scan
-// and outside the compiler alike.
+// Package actionscan reports whether a component's ClientJS reads
+// G.serverAction, read as code.
 package actionscan
 
 import (
@@ -32,36 +10,22 @@ import (
 
 const name = "serverAction"
 
-// ServerActionCall reports whether clientJS contains a call of
-// G.serverAction outside comments, strings, template text and regular
-// expression literals. Whitespace and comments between the callee and
-// "(" still make a call: legal JavaScript the compiler cannot rewrite,
-// which both gates reject rather than ship a call with no component id.
+// ServerActionCall reports whether clientJS reads the serverAction member
+// of G, to call it or otherwise, outside comments, strings, template text
+// and regular-expression literals.
 func ServerActionCall(clientJS string) bool {
 	found, _ := scanCode(clientJS, 0, false)
 	return found
 }
 
-// regexKeywords are the words after which a "/" starts a regular
-// expression rather than a division.
 var regexKeywords = map[string]bool{
 	"return": true, "typeof": true, "instanceof": true, "in": true, "of": true,
 	"new": true, "delete": true, "void": true, "throw": true, "case": true,
 	"do": true, "else": true, "yield": true, "await": true,
 }
 
-// scanCode scans code from i. With inInterpolation it stops at the "}"
-// that closes a template interpolation (braces nest) and returns the
-// index after it; otherwise it runs to the end of src.
 func scanCode(src string, i int, inInterpolation bool) (bool, int) {
-	depth := 0
-	// prev is the last significant byte outside comments (0 at the
-	// start), and word the identifier or keyword that ended there, if
-	// one did: together they tell a regular expression's "/" from a
-	// division's. parenCtrl remembers, per open "(", whether it opened
-	// an if/while/for/with header: the ")" closing one leaves the scanner
-	// in a statement position, where "/" begins a regular expression
-	// rather than a division.
+	var braceIsObject []bool
 	var prev byte
 	word := ""
 	var parenCtrl []bool
@@ -94,24 +58,36 @@ func scanCode(src string, i int, inInterpolation bool) (bool, int) {
 			ctrl := controlHeader(word)
 			if regexAllowed(prev, word) || prev == ')' || ctrl {
 				if receiverEnd, ok := parenthesizedReceiverEnd(src, i); ok {
-					if after, called := serverActionEnd(src, receiverEnd); called {
+					if after, read := serverActionMember(src, receiverEnd); read {
 						return true, after
 					}
 				}
 			}
 			parenCtrl = append(parenCtrl, ctrl)
 			i, prev, word = i+1, c, ""
-		case inInterpolation && c == '{':
-			depth++
+		case c == '{':
+			braceIsObject = append(braceIsObject, objectLiteralAhead(src, i, prev, word, inInterpolation))
 			i, prev, word = i+1, c, ""
-		case inInterpolation && c == '}':
-			if depth == 0 {
+		case c == '}':
+			n := len(braceIsObject)
+			if n == 0 && inInterpolation {
 				return false, i + 1
 			}
-			depth--
+			object := n > 0 && braceIsObject[n-1]
+			if n > 0 {
+				braceIsObject = braceIsObject[:n-1]
+			}
+			if object {
+				i, prev, word = i+1, valueEnd, ""
+				continue
+			}
 			i, prev, word = i+1, c, ""
+		case (c == '+' || c == '-') && i+1 < len(src) && src[i+1] == c:
+			i, prev, word = i+2, valueEnd, ""
+		case c == '=' && i+1 < len(src) && src[i+1] == '>':
+			i, prev, word = i+2, statementStart, ""
 		case c == 'G' && (i == 0 || !isIdentByte(src[i-1])):
-			if after, ok := serverActionEnd(src, i+1); ok {
+			if after, ok := serverActionMember(src, i+1); ok {
 				return true, after
 			}
 			i, prev, word = i+1, c, "G"
@@ -131,10 +107,7 @@ func scanCode(src string, i int, inInterpolation bool) (bool, int) {
 				ctrl, parenCtrl = parenCtrl[n-1], parenCtrl[:n-1]
 			}
 			if ctrl {
-				// The ")" closed an if/while/for/with header: a "/"
-				// here begins a regular expression, so keep the scanner
-				// in a statement position (prev an opening bracket).
-				i, prev, word = i+1, '(', ""
+				i, prev, word = i+1, statementStart, ""
 				continue
 			}
 			i, prev, word = i+1, c, ""
@@ -164,7 +137,7 @@ func parenthesizedReceiverEnd(src string, start int) (int, bool) {
 	return position, true
 }
 
-func serverActionEnd(src string, start int) (int, bool) {
+func serverActionMember(src string, start int) (int, bool) {
 	member := skipTrivia(src, start)
 	if strings.HasPrefix(src[member:], "?.") {
 		member += 2
@@ -174,23 +147,28 @@ func serverActionEnd(src string, start int) (int, bool) {
 		return 0, false
 	}
 	member = skipTrivia(src, member)
-	if !strings.HasPrefix(src[member:], name) {
-		return 0, false
-	}
 	after := member + len(name)
-	if after < len(src) && isIdentByte(src[after]) {
-		return 0, false
-	}
-	after = skipTrivia(src, after)
-	if strings.HasPrefix(src[after:], "?.") {
-		after = skipTrivia(src, after+2)
-	}
-	return after, after < len(src) && src[after] == '('
+	return after, strings.HasPrefix(src[member:], name) && (after == len(src) || !isIdentByte(src[after]))
 }
 
-// controlHeader reports whether word is the keyword whose parenthesized
-// group is a condition rather than a value: after it closes, a "/"
-// begins a regular expression.
+// valueEnd stands for a token after which a / divides: a postfix ++ or
+// --, or the closing brace of an object literal.
+const valueEnd = ']'
+
+// statementStart stands for a token after which a / starts a regex and a
+// { opens a block: a control header's ) or an arrow's =>.
+const statementStart = ';'
+
+func objectLiteralAhead(src string, i int, prev byte, word string, inInterpolation bool) bool {
+	if word != "" {
+		return word != "do" && word != "else" && regexKeywords[word]
+	}
+	if prev == 0 {
+		return inInterpolation
+	}
+	return strings.IndexByte("(,=:[!&|?+-*%<>~^", prev) >= 0
+}
+
 func controlHeader(word string) bool {
 	switch word {
 	case "if", "while", "for", "with":
@@ -199,10 +177,6 @@ func controlHeader(word string) bool {
 	return false
 }
 
-// regexAllowed reports whether a "/" after prev (and word, when prev
-// ended one) begins a regular expression: at the start, after an
-// operator or an opening bracket, or after a keyword such as return. After
-// a value (an identifier, a number, ")" or "]") it divides.
 func regexAllowed(prev byte, word string) bool {
 	if prev == 0 {
 		return true
@@ -213,9 +187,6 @@ func regexAllowed(prev byte, word string) bool {
 	return strings.IndexByte("(,=:[!&|?{};+-*%<>~^", prev) >= 0
 }
 
-// skipRegex skips a regular-expression literal from just after its
-// opening "/": escapes, a character class (where "/" does not end it),
-// then the flags. A line break first means it was not one.
 func skipRegex(src string, i int) (int, bool) {
 	inClass := false
 	for i < len(src) {
@@ -241,9 +212,6 @@ func skipRegex(src string, i int) (int, bool) {
 	return i, false
 }
 
-// scanTemplate scans a template literal from just after its opening
-// backtick, reading each ${...} interpolation as code, and returns the
-// index after the closing backtick.
 func scanTemplate(src string, i int) (bool, int) {
 	for i < len(src) {
 		switch {

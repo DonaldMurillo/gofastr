@@ -1,0 +1,28 @@
+primitive: sdlisten
+summary: Taking the listening socket systemd's socket activation opened for this process, so an app restarts without its port ever closing, in internal/sdlisten.
+code:
+  - internal/sdlisten/
+on_change:
+  - gofastr deploy looks for Marker in a binary before it hands the port to systemd; a binary without it would open the port itself and find it taken.
+invariants:
+  - id: only-this-processes-sockets
+    rule: Inherited takes no socket unless LISTEN_PID is this process and LISTEN_FDS is at least one, and refuses more than one socket.
+    enforced_by:
+      - test: internal/sdlisten.TestInheritedReadsTheProtocol
+  - id: variables-cleared
+    rule: Inherited clears LISTEN_PID, LISTEN_FDS and LISTEN_FDNAMES once it reads them, so a child does not take the socket for its own.
+    enforced_by:
+      - test: internal/sdlisten.TestChildServesOnThePassedSocket
+  - id: marker-linked-in
+    rule: Every binary that links this package holds the Marker string.
+    enforced_by:
+      - test: internal/sdlisten.TestMarkerIsLinkedIn
+decisions:
+  - id: socket-activation
+    date: 2026-11-29
+    status: accepted
+    decision: An app deployed under systemd serves the socket systemd holds.
+    rejected:
+      - option: Let the app open its own port.
+        why: Between one release and the next, or after a crash, connections are refused for a second; with systemd holding the socket they wait in its queue.
+    upholds: [only-this-processes-sockets]

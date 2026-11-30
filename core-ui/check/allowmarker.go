@@ -12,6 +12,7 @@ import (
 type markerComment struct {
 	text      string
 	line, end int // 1-based lines of its first and last byte
+	next      int // 1-based line of the next line with any text after it, or 0
 	alone     bool
 }
 
@@ -23,8 +24,8 @@ func allowedLines(comments []markerComment, name string) map[int]bool {
 			continue
 		}
 		out[c.line] = true
-		if c.alone {
-			out[c.end+1] = true
+		if c.alone && c.next > 0 {
+			out[c.next] = true
 		}
 	}
 	return out
@@ -48,6 +49,7 @@ func jsComments(f jsSource) []markerComment {
 			text:  f.Src[i:end],
 			line:  f.lineOf(i),
 			end:   f.lineOf(end),
+			next:  nextTextLine(f.Src, end, f.lineOf(end)),
 			alone: aloneOnLine(f.Src, i, end),
 		})
 		i = end
@@ -64,6 +66,7 @@ func goComments(fset *token.FileSet, file *ast.File, src []byte) []markerComment
 				text:  c.Text,
 				line:  pos.Line,
 				end:   end.Line,
+				next:  nextTextLine(string(src), end.Offset, end.Line),
 				alone: aloneOnLine(string(src), pos.Offset, end.Offset),
 			})
 		}
@@ -84,4 +87,22 @@ func aloneOnLine(src string, start, end int) bool {
 		le = end + j
 	}
 	return strings.TrimSpace(src[end:le]) == ""
+}
+
+func nextTextLine(src string, end, line int) int {
+	if end > len(src) {
+		return 0
+	}
+	rest := src[end:]
+	i := strings.IndexByte(rest, '\n')
+	if i < 0 {
+		return 0
+	}
+	for next := range strings.SplitSeq(rest[i+1:], "\n") {
+		line++
+		if strings.TrimSpace(next) != "" {
+			return line
+		}
+	}
+	return 0
 }

@@ -3,7 +3,6 @@ package appspec
 import (
 	"errors"
 	"fmt"
-	"strings"
 
 	"github.com/DonaldMurillo/gofastr/framework"
 	"github.com/DonaldMurillo/gofastr/framework/crud"
@@ -19,11 +18,7 @@ func ValidateAppSpecEndpoints(bp AppSpec) error {
 	indices := map[string][]int{}
 	mounts := map[string]string{}
 	for _, decl := range bp.Entities {
-		mount := "/" + entityTable(decl)
-		if p := strings.Trim(bp.RouteApp().APIPrefix, "/"); p != "" {
-			mount = "/" + p + mount
-		}
-		mounts[decl.Name] = mount
+		mounts[decl.Name] = bp.RouteApp().APIBase() + "/" + entityTable(decl)
 	}
 	names := map[string]bool{}
 	handlers := map[string]string{}

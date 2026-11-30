@@ -19,13 +19,19 @@ invariants:
       - test: framework/static.TestExportWritesEscapedRedirectAtRequestPath
       - test: framework/static.TestBuildRefusesNonPortableRouteBeforeWriting
   - id: refused-target-is-not-exported
-    rule: An exact redirect exports the target ResolveRedirect returns, so a chain stops before a hop whose target handler.IsSafeRelativePath refuses, and a redirect whose own target it refuses writes no page and no rule.
+    rule: An exact redirect exports the target ResolveRedirect returns, so a chain stops before a hop whose target handler.IsSafeRelativePath refuses, and a redirect ResolveRedirect refuses (such as a cycle) writes no page and no rule.
     enforced_by:
       - test: framework/static.TestExportSkipsRedirectToDecodedUnsafeTarget
   - id: unsafe-target-is-inert
     rule: A redirect target the anchor allow-list refuses is written as "#".
     enforced_by:
       - test: framework/static.TestRedirectPageRefusesUnsafeScheme
+  - id: redirect-source-is-not-a-static-file
+    rule: If a generated or copied output file matches an exact redirect stub's directory or any of its parents after case folding and Unicode normalization, the build fails and names the redirect source and file before publishing redirect stubs or rules.
+    enforced_by:
+      - test: framework/static.TestExportRefusesRedirectStaticFileCollision
+      - test: framework/static.TestExportRefusesRedirectDirectoryFileCollision
+      - test: framework/static.TestRejectedRedirectDoesNotSurviveReexport
   - id: no-redirects-no-rules-file
     rule: A build with no exact redirects removes a _redirects file an earlier build left in OutDir.
     enforced_by:

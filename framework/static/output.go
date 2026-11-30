@@ -45,12 +45,19 @@ func portableFilename(name string) bool {
 	return true
 }
 
-func writeUnder(outDir, dst string, data []byte) error {
-	rel, err := relUnder(outDir, dst)
+func (b *Builder) writeGenerated(dst string, data []byte) error {
+	return b.writeUnder(dst, data, "generated")
+}
+
+func (b *Builder) writeUnder(dst string, data []byte, kind string) error {
+	rel, err := relUnder(b.OutDir, dst)
 	if err != nil {
 		return err
 	}
-	root, err := os.OpenRoot(outDir)
+	if err := b.redirectDirs.checkFile(filepath.ToSlash(rel), kind); err != nil {
+		return err
+	}
+	root, err := os.OpenRoot(b.OutDir)
 	if err != nil {
 		return err
 	}

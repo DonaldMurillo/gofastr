@@ -1,0 +1,11 @@
+primitive: reexectest
+summary: The parent side of the tests that pin process-level panic isolation by re-execing the test binary, the spawn and the triage of the child's outcome, in internal/reexectest.
+code:
+  - internal/reexectest/
+on_change:
+  - The child scenario and its exit codes stay with each test; this package owns only the spawn and the triage.
+invariants:
+  - id: triage-by-exit
+    rule: RunChild reruns only testName with childEnv=1 and reports nothing for a clean pass, fails the parent as a broken contract on exit 10 or more, reports finding on any other failure, and reports tag when the child passed but its output holds a panic.
+    enforced_by:
+      - test: internal/reexectest.TestRunChildTriage

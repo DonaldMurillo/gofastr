@@ -9,6 +9,7 @@ docs:
 on_change:
   - A change to what Open accepts or Populate writes changes both what desktop install installs and what the Linux updater swaps in; run TestLinuxDesktopUpdateEndToEnd, which proves desktop uninstall still accepts an updated installation.
   - desktop install checks the bundle's checksums, which prove it is intact, not who published it; nothing here may call an installed bundle authenticated.
+  - OpenDirectory and DirectoryPolicy guard against other users, not against a process running as this user, which can replace anything this user owns; nothing here may claim that defence.
 invariants:
   - id: open-verifies-the-fixed-payload
     rule: Open refuses a bundle whose manifest is not strict JSON of this format, whose payload is not exactly the five expected files at their modes, sizes and sha256, that holds an unlisted file, link or directory, whose executable is not an ELF for the manifest's architecture with its entry in an executable segment, or whose icon is not a PNG of 1 to 4096 pixels a side.
@@ -84,7 +85,37 @@ invariants:
     enforced_by:
       - test: cmd/gofastr/internal/desktopcmd.TestLinuxUpdateVersionWarning
       - test: cmd/gofastr/internal/desktopcmd.TestLinuxArchiveBuildWarnsOfAnUpdateVersion
+  - id: side-names-are-never-an-app
+    rule: An update's <id>~old and <id>~new copies and the <id>~lock file join the id with SideSep, "~", which the app id grammar refuses, so none of them names another installed app.
+    enforced_by:
+      - test: internal/linuxbundle.TestSideNamesAreNeverAnAppID
+  - id: entry-execs-the-launcher-through-sh
+    rule: DesktopEntry's Exec runs /bin/sh with the quoted launcher path as its argument, never -c, and passes a scheme URL as %u.
+    enforced_by:
+      - test: cmd/gofastr/internal/desktopcmd.TestLinuxInstallerRealDesktopExec
+  - id: install-path-refuses-unsafe-directories
+    rule: OpenDirectory walks an absolute path from / and refuses a symlink or non-directory anywhere in it, an ancestor that is neither this user's nor root's or that is writable by group or others without the sticky bit, and a final directory that is not this user's or is writable by group or others, sticky or not.
+    enforced_by:
+      - test: cmd/gofastr/internal/desktopcmd.TestLinuxInstallDirectoryOwnership
+      - test: internal/linuxbundle.TestOpenDirectoryRefusesAnUnsafeChain
+      - test: cmd/gofastr/internal/desktopcmd.TestLinuxInstallPathRefusals
+  - id: install-path-keeps-existing-modes
+    rule: OpenDirectory creates a missing part at 0700 only when create is set and never changes the mode of a directory that exists, even one it refuses.
+    enforced_by:
+      - test: internal/linuxbundle.TestOpenDirectoryRefusesAnUnsafeChain
+  - id: open-regular-never-blocks
+    rule: OpenRegular opens without following a final symlink and without blocking on a FIFO, and refuses anything but a regular file.
+    enforced_by:
+      - test: cmd/gofastr/internal/desktopcmd.TestLinuxInstallPayloadRefusals
 decisions:
+  - id: fixed-shell-in-exec
+    date: 2026-11-29
+    status: accepted
+    decision: The desktop entry's Exec names /bin/sh and passes the generated launcher as its argument.
+    rejected:
+      - option: Name the launcher itself as Exec's executable.
+        why: GIO checks Exec's executable before it expands %% into a literal %, so an installation path holding % or a quote fails that check; as an argument the path can hold anything the escapes cover.
+    upholds: [entry-execs-the-launcher-through-sh]
   - id: one-package-for-the-format
     date: 2026-11-25
     status: accepted
