@@ -212,3 +212,13 @@ func setsHeader(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "multipart/form-data")
 	_ = r.ParseForm()
 }
+
+// A multipart branch that opens the multipart reader and leaves accepts
+// multipart: it is not a refusal.
+func streamsUpload(r *http.Request) bool { // want streamsUpload:"acceptsMultipart" streamsUpload:"readsMultipart"
+	if bareContentType(r) == "multipart/form-data" {
+		_, err := r.MultipartReader()
+		return err == nil
+	}
+	return false
+}

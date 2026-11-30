@@ -25,7 +25,7 @@ invariants:
       - test: internal/analyzers/laxenvelope.TestBuildIndexSkipsUnderscoreDirs
       - test: internal/analyzers/laxenvelope.TestBuildIndexWalksLikeSourcewalk
   - id: index-resolves-qualified-names-per-function
-    rule: The module index resolves a strict decode's destination name only through declarations in the same function (a var, parameter, result or composite-literal initializer) and records only an import-qualified type; a bare T of the file's own package is not indexed.
+    rule: The module index resolves a strict decode's destination name only through declarations in the same function (a var, parameter, result or composite-literal initializer), a function literal seeing its enclosing function's names and its own parameters, and records only an import-qualified type; a bare T of the file's own package is not indexed, and declaring a name with such a type hides any earlier binding of it.
     enforced_by:
       - test: internal/analyzers/laxenvelope.TestBuildIndexResolvesQualifiedNamesPerFunction
   - id: raw-message-one-level-down
@@ -90,8 +90,10 @@ decisions:
   - id: index-names-are-per-function
     date: 2026-11-30
     status: accepted
-    decision: The index's name-to-type map is cleared at each function and function literal.
+    decision: The index's name-to-type map is cleared at each function. A function literal starts from a copy of the enclosing names, adds its parameters, and the enclosing names come back when it ends; a declaration whose type is not indexed removes the name.
     rejected:
       - option: One name-to-type map for the whole file.
         why: Declarations are local (kiln/chat declares var args protocol.WorldGetArgs inside its dispatch switch), so a file-scoped map glued two functions' same-named locals together and credited one function's strict decode to the other's type.
+      - option: Clear the map at each function literal too.
+        why: A closure then wiped the enclosing function's names for the statements after it, so f := func() {} ahead of a strict decode left the decode unindexed (found in review of PR 955; the bug predates the stack).
     upholds: [index-resolves-qualified-names-per-function]
