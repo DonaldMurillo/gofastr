@@ -1144,6 +1144,11 @@ same scenarios (send / cancel / permission / disconnect / reconnect /
 multi-attach) against every transport so cross-transport drift gets
 caught early.
 
+Every transport reads a command's target session with
+`control.CommandSession` and a client's resume cursor (rest's
+`Last-Event-ID`, ws's `lastEventId`, mcpserver's `since=`) with
+`control.ParseEventID`, which refuses anything but a decimal event id.
+
 Every long-lived control stream is seated: `rest` SSE, `ws`, and the
 MCP streamable-HTTP GET stream share one `control.SeatTable`
 (`control.DefaultStreamSeats` = 16 per credential across all three

@@ -207,6 +207,31 @@ func (EnterPlanMode) CommandKind() string    { return "EnterPlanMode" }
 func (ExitPlanMode) CommandKind() string     { return "ExitPlanMode" }
 func (CustomCommand) CommandKind() string    { return "CustomCommand" }
 
+// CommandSession returns the session cmd targets; ok is false for a command that names none, CreateSession.
+func CommandSession(cmd Command) (sess ids.SessionID, ok bool) {
+	switch v := cmd.(type) {
+	case SendInput:
+		return v.SessionID, true
+	case CancelTurn:
+		return v.SessionID, true
+	case AnswerPermission:
+		return v.SessionID, true
+	case AttachSession:
+		return v.SessionID, true
+	case DetachSession:
+		return v.SessionID, true
+	case SetModel:
+		return v.SessionID, true
+	case EnterPlanMode:
+		return v.SessionID, true
+	case ExitPlanMode:
+		return v.SessionID, true
+	case CustomCommand:
+		return v.SessionID, true
+	}
+	return "", false
+}
+
 // AllCommandKinds returns the built-in command kinds in handshake order.
 func AllCommandKinds() []string {
 	return []string{

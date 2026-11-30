@@ -15,7 +15,6 @@ import (
 	"net"
 	"net/http"
 	"slices"
-	"strconv"
 	"sync"
 	"time"
 
@@ -102,14 +101,10 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		i18n.HTTPError(w, r, http.StatusForbidden, reasonTokenUnbound)
 		return
 	}
-	var since uint64
-	rawSince := r.URL.Query().Get("lastEventId")
-	resume := rawSince != ""
-	if resume {
-		if since, err = strconv.ParseUint(rawSince, 10, 64); err != nil {
-			i18n.HTTPError(w, r, http.StatusBadRequest, reasonBadLastEventID)
-			return
-		}
+	since, resume, err := control.ParseEventID(r.URL.Query().Get("lastEventId"))
+	if err != nil {
+		i18n.HTTPError(w, r, http.StatusBadRequest, reasonBadLastEventID)
+		return
 	}
 
 	if err := stream.CheckUpgradeRequest(r, func(*http.Request) bool { return true }); err != nil {
@@ -332,7 +327,7 @@ func (c *Conn) handleText(ctx context.Context, payload []byte) {
 		c.writeText(controlError("token is not scoped for " + cmd.CommandKind()))
 		return
 	}
-	if sid, ok := commandSession(cmd); ok {
+	if sid, ok := control.CommandSession(cmd); ok {
 		switch cmd.(type) {
 		case control.AttachSession, control.DetachSession:
 			if !c.claims.AllowsSession(sid) {
@@ -349,30 +344,6 @@ func (c *Conn) handleText(ctx context.Context, payload []byte) {
 	if err := c.mux.Dispatch(ctx, c, cmd); err != nil {
 		c.writeText(controlError(err.Error()))
 	}
-}
-
-func commandSession(cmd control.Command) (ids.SessionID, bool) {
-	switch v := cmd.(type) {
-	case control.SendInput:
-		return v.SessionID, true
-	case control.CancelTurn:
-		return v.SessionID, true
-	case control.AnswerPermission:
-		return v.SessionID, true
-	case control.AttachSession:
-		return v.SessionID, true
-	case control.DetachSession:
-		return v.SessionID, true
-	case control.SetModel:
-		return v.SessionID, true
-	case control.EnterPlanMode:
-		return v.SessionID, true
-	case control.ExitPlanMode:
-		return v.SessionID, true
-	case control.CustomCommand:
-		return v.SessionID, true
-	}
-	return "", false
 }
 
 func (c *Conn) eventPump(ctx context.Context, ch <-chan control.EventEnvelope) {
