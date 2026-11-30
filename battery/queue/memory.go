@@ -3,7 +3,6 @@ package queue
 import (
 	"container/heap"
 	"context"
-	"errors"
 	"fmt"
 	"log/slog"
 	"maps"
@@ -415,19 +414,12 @@ func (q *MemoryQueue) processJob(rj *runningJob) {
 			"attempt", job.Attempts,
 			"max_attempts", job.MaxAttempts,
 			"err", err)
-		retry := job.Attempts < job.MaxAttempts && !errors.Is(err, ErrPermanent)
-		if retry {
-			next := q.now()
-			d, delayed := retryDelayFrom(err)
-			if delayed {
-				next = next.Add(d)
-			}
-			retry = !pastMaxAge(job, next)
-			if retry && delayed {
-				job.ScheduledAt = next
-			}
+		now := q.now()
+		next, dead := retryAt(job, err, now, 0)
+		if !dead && next.After(now) {
+			job.ScheduledAt = next
 		}
-		if retry {
+		if !dead {
 			if enqErr := q.requeue(context.Background(), job); enqErr != nil {
 				q.logger.Error("queue: job dead-lettered",
 					"job_id", job.ID,
@@ -592,7 +584,7 @@ func (q *MemoryQueue) Nack(ctx context.Context, job Job) error {
 		return nil
 	}
 	stored.Attempts++
-	if (stored.MaxAttempts > 0 && stored.Attempts >= stored.MaxAttempts) || pastMaxAge(stored, q.now()) {
+	if _, dead := retryAt(stored, nil, q.now(), 0); dead {
 		q.retainDead(stored)
 		return nil
 	}
