@@ -443,7 +443,6 @@
         "created": "Creado",
         "event": "Evento",
         "response": "Respuesta",
-        "attempts": "Intentos",
         "when": "Cuándo",
         "error": "Último error",
         "actions": "Acciones"
@@ -451,6 +450,7 @@
       "active": "Activo",
       "paused": "En pausa",
       "failing": "{{n}} fallos seguidos",
+      "attempt_error": "Intento {{n}}: {{error}}",
       "url": "URL de destino",
       "url_help": "Una dirección https:// pública.",
       "url_short": "URL",
