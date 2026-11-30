@@ -75,6 +75,10 @@ notes:
     breaking: true
     guidance: "Use a final 2xx-5xx status code in respond_json route actions and effect.Response values; a 1xx status previously caused net/http to emit an implicit empty 200 OK."
     nodetect: "respond_json status values live in Kiln world IR or are evaluated from runtime expressions"
+  - change: "BREAKING - app.Redirect and app.RedirectPattern panic at registration when handler.IsSafeRelativePath refuses the target (such as /%2F%2Fevil.com, /a%5Cb, or malformed percent-escapes)"
+    breaking: true
+    guidance: "Pass a single-slash same-app path whose percent-decoded form has no leading //, backslash, or control bytes; those targets previously registered and then silently never redirected."
+    nodetect: "redirect targets can be built at runtime before being passed to Redirect or RedirectPattern"
   - change: "BREAKING - Kiln add_route rejects a numeric respond_json status that is not an integer from 200 to 999 after JSON decoding, and rejects other non-null literals"
     breaking: true
     guidance: "Omit the status to use 200, or supply an integer from 200 to 999 or a string expression. A JSON number rounded to an integer during decoding counts as that integer. Saved routes still load and their statuses are checked per request."
