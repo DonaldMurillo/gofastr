@@ -8,21 +8,6 @@ docs:
 on_change:
   - A change to a component's markup moves its nil-Classes golden; regenerate it in the same change and read the diff.
   - Screenshot the rendered examples/meridian (marketing, app, auth, admin, phone width, light and dark) and look at it; a DOM dump or computed style cannot show layout.
-twins:
-  - job: List the markers that load the headless behaviour module.
-    why: The treegate reads registry.Markers arguments as string literals only, so the call cannot take the named slice the marker test compares against.
-    sites:
-      - path: framework/headless/behavior.go
-        note: behaviorMarkers, the slice TestBehaviorIsRegisteredWithItsMarkers reads.
-      - path: framework/headless/behavior.go
-        note: The literal registry.Markers arguments on the RegisterBehavior call.
-  - job: Refuse the signal names __proto__, constructor and prototype at render.
-    why: core-ui/interactive keeps its check unexported, so headless repeats it; each copy is pinned by its own test, TestIslandRefusesAReservedSignal and TestLocalMutatorsRefuseReservedSignals.
-    sites:
-      - path: framework/headless/box.go
-        note: checkSignalName, called by Bind, Island and Action.
-      - path: core-ui/interactive/interactive.go
-        note: refuseReservedSignalName, called by the local signal mutators.
 invariants:
   - id: nil-classes-render-no-class
     rule: A component rendered at a nil Classes carries no class attribute anywhere in its markup.
@@ -244,7 +229,7 @@ invariants:
       - test: framework/headless.TestGalleryRefusesBrokenConfiguration
       - test: framework/headless.TestDisclosureRefusesBrokenConfiguration
   - id: markers-match-declared-hooks
-    rule: The headless module registers exactly the markers behaviorMarkers lists, and each is a hook some spec declares.
+    rule: The headless module's markers live only in the literal registry.Markers arguments of its RegisterBehavior call, which register exactly the test's wantMarkers, each a hook some spec declares.
     enforced_by:
       - test: framework/headless.TestBehaviorIsRegisteredWithItsMarkers
   - id: markers-are-literals
@@ -277,6 +262,12 @@ invariants:
       - test: framework/headless.TestE2E_ServerVerdictStandsOverNativeValid
       - test: framework/headless.TestE2E_RadioGroupSharesOneVerdict
       - test: framework/headless.TestE2E_ServerVerdictStandsWithoutAnID
+  - id: one-reserved-key-list
+    rule: headless's signal names, core-ui/interactive's local signal mutators, core-ui/store slice names, core-ui/localdb key paths and ui.ConfirmAction's SuccessSignal refuse __proto__, constructor and prototype through internal/reservedkey.Is.
+    enforced_by:
+      - test: internal/reservedkey.TestIsNamesTheThreeKeys
+      - test: framework/headless.TestIslandRefusesAReservedSignal
+      - test: core-ui/interactive.TestLocalMutatorsRefuseReservedSignals
 decisions:
   - id: classes-live-in-the-styled-layer
     date: 2026-11-16
@@ -432,3 +423,23 @@ decisions:
       - option: Losing the first click of a cold load.
         why: The sort or page turn and its focus restore would be the one click the cold-cache window ate.
     upholds: [module-requires-the-action-primitive]
+  - id: reserved-keys-in-internal
+    date: 2026-11-30
+    status: accepted
+    decision: The three keys the runtime kernel never writes are listed once, in internal/reservedkey.Is; the literal comparisons in headless, core-ui/interactive, core-ui/store, core-ui/localdb and framework/ui are gone, and each keeps its own refusal message.
+    rejected:
+      - option: Export interactive's check for headless.
+        why: store, localdb and ui held the same list too, and none of them imports interactive.
+    revisit_if: The runtime kernel's reserved-key guard changes its list.
+    upholds: [one-reserved-key-list]
+  - id: markers-only-in-the-registration
+    date: 2026-11-30
+    status: accepted
+    decision: The behaviorMarkers slice in behavior.go is gone; the literal registry.Markers arguments are the module's only marker list, and TestBehaviorIsRegisteredWithItsMarkers holds the expected list as its own wantMarkers.
+    rejected:
+      - option: Pass behaviorMarkers to registry.Markers.
+        why: The treegate reads registry.Markers arguments as string literals only, so the call cannot take a named slice.
+      - option: Keep behaviorMarkers in production code.
+        why: Nothing but the test read it, so it was a second copy the build carried for a test.
+    revisit_if: The treegate learns to read a named slice of literals.
+    upholds: [markers-match-declared-hooks]

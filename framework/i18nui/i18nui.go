@@ -380,28 +380,12 @@ var (
 // translated text is escaped and each {{name}} becomes vars[name] as
 // given. The caller escapes what it builds each value from.
 func HTML(ctx context.Context, p i18n.Phrase, vars map[string]render.HTML) render.HTML {
-	s := p.Text(ctx)
 	var b strings.Builder
-	for {
-		open := strings.Index(s, "{{")
-		if open < 0 {
-			break
-		}
-		end := strings.Index(s[open:], "}}")
-		if end < 0 {
-			break
-		}
-		v, ok := vars[strings.TrimSpace(s[open+2:open+end])]
-		if !ok {
-			b.WriteString(string(render.Text(s[:open+2])))
-			s = s[open+2:]
-			continue
-		}
-		b.WriteString(string(render.Text(s[:open])))
+	i18n.Expand(p.Text(ctx), func(text string) { b.WriteString(string(render.Text(text))) }, func(name string) bool {
+		v, ok := vars[name]
 		b.WriteString(string(v))
-		s = s[open+end+2:]
-	}
-	b.WriteString(string(render.Text(s)))
+		return ok
+	})
 	return render.HTML(b.String())
 }
 

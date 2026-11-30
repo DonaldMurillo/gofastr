@@ -619,6 +619,10 @@ few lines, and link the PR or the docs page for the rest.
   it.** `ImageDerivatives.Validate` now checks it with `urlsafe.InlineRaster`,
   the render sink's rule, so a data URI carrying `%0d`, `%0a` or a backslash is
   refused instead of stored as a placeholder that never shows.
+- **`i18nui.HTML` reads an unknown placeholder the way `i18n.Fill` does.** A
+  translation such as `{{x {{verb}}` now stays as written, up to the first
+  `}}`, instead of filling the inner `{{verb}}`; `Fill`, `Phrase.Text` and the
+  runtime's `say()` already read it that way.
 
 #### Fixes that may need a change in your app
 

@@ -12,6 +12,7 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/core-ui/compute"
 	"github.com/DonaldMurillo/gofastr/core-ui/registry"
+	"github.com/DonaldMurillo/gofastr/internal/reservedkey"
 )
 
 //go:embed localdb.js
@@ -221,8 +222,7 @@ func checkKeyPath(p string) error {
 		if !validSegment(seg) {
 			return fmt.Errorf("key path %q: segment %q is not an ASCII identifier", p, seg)
 		}
-		switch seg {
-		case "__proto__", "constructor", "prototype":
+		if reservedkey.Is(seg) {
 			return fmt.Errorf("key path %q: segment %q is reserved", p, seg)
 		}
 	}
