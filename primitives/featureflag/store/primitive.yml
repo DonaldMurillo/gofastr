@@ -8,7 +8,10 @@ docs:
   - framework/docs/content/feature-flags.md
 twins:
   - job: Store and return flag definitions for the evaluator and admin listings.
-    why: One keeps flags in a map and the other in SQL rows, so only the checks on Set can be shared; checkFlag holds them and TestSweepFeatureflagStoreParity pins what the two return.
+    why: One keeps flags in a map and the other in SQL rows, so only the checks on Set can be shared, and checkFlag already holds them for both; storing and reading back stay one per backend.
+    status: apart
+    parity:
+      - core/featureflag.TestSweepFeatureflagStoreParity
     sites:
       - path: core/featureflag/memory.go
         note: MemoryStore.
