@@ -22,9 +22,9 @@ import (
 	coreoa "github.com/DonaldMurillo/gofastr/core/openapi"
 	"github.com/DonaldMurillo/gofastr/core/schema"
 	"github.com/DonaldMurillo/gofastr/framework/access"
-	fembed "github.com/DonaldMurillo/gofastr/framework/embed"
 	"github.com/DonaldMurillo/gofastr/framework/entity"
 	"github.com/DonaldMurillo/gofastr/framework/internal/mcpname"
+	"github.com/DonaldMurillo/gofastr/internal/credheader"
 )
 
 // RegisterEntityMCPTools registers crud's list, get, create, update and
@@ -346,21 +346,12 @@ func (ch *CrudHandler) deleteTool(router http.Handler) mcp.ToolHandler {
 	}
 }
 
-var redispatchCredentialHeaders = []string{"Cookie", "Authorization", "X-API-Key", fembed.GrantHeader}
-
 func carriesRedispatchCredential(ctx context.Context) bool {
 	orig, ok := mcp.RequestFromContext(ctx)
 	if !ok || orig == nil {
 		return false
 	}
-	for _, name := range redispatchCredentialHeaders {
-		for _, v := range orig.Header.Values(name) {
-			if v != "" {
-				return true
-			}
-		}
-	}
-	return false
+	return credheader.Carries(orig.Header)
 }
 
 func runToolRequest(ctx context.Context, router http.Handler, method, path string, body any) (any, error) {
@@ -381,7 +372,7 @@ func runToolRequest(ctx context.Context, router http.Handler, method, path strin
 	if orig, ok := mcp.RequestFromContext(ctx); ok && orig != nil {
 		req.RemoteAddr = orig.RemoteAddr
 		req.Host = orig.Host
-		for _, name := range append(slices.Clone(redispatchCredentialHeaders), []string{"X-Forwarded-For", "X-Real-IP"}...) {
+		for _, name := range append(credheader.Names(), "X-Forwarded-For", "X-Real-IP") {
 			for _, v := range orig.Header.Values(name) {
 				if v == "" {
 					continue
