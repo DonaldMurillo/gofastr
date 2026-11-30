@@ -9,15 +9,12 @@ docs:
   - framework/docs/content/data-export.md
 on_change:
   - An entity, column kind or stored-object reference that export learns to read, erase must learn to delete, and the reverse.
-twins:
-  - job: Group the registry's entities into physical tables, folded as the unquoted DDL folds them, with their keys and foreign keys.
-    why: Export's sources also carry each table's column union and its serial, timestamp and date columns, which the erase graph does not hold, so collectSources keeps its own entity grouping and reads the graph only for pivots and edges.
-    sites:
-      - path: framework/erase_data.go
-        note: buildDataGraph, the relation graph erasure walks and export orders by.
-      - path: framework/export_data.go
-        note: collectSources, one archive source per physical table.
 invariants:
+  - id: one-table-grouping
+    rule: buildDataGraph groups the registry into physical tables once, with each table's first entity name and spelling, key, column union, serial, timestamp and date columns and its foreign keys, and export's registry sources are its tables in parent-first order.
+    enforced_by:
+      - test: framework.TestExportSourcesAreTheDataGraphTables
+      - test: framework.TestSweepPrivacyGraphAndSourcesAgreeOnTables
   - id: erase-refuses-blank-user
     rule: EraseUserData refuses a user id that is empty or only spaces, because an owner match on "" erases every unowned row.
     enforced_by:
@@ -293,6 +290,14 @@ invariants:
     enforced_by:
       - test: framework.TestEraseUserData_EmailIdentityCanonicalizes
 decisions:
+  - id: export-reads-the-data-graph
+    date: 2026-11-30
+    status: accepted
+    decision: The data graph carries the per-table columns export needs, and collectSources builds its registry sources from the graph.
+    rejected:
+      - option: Keep a second entity grouping in collectSources and read the graph only for pivots and edges.
+        why: It folded and grouped the same entities twice; the grouping in collectSources was removed.
+    upholds: [one-table-grouping]
   - id: keep-identities-until-the-stores-erase
     date: 2026-11-17
     status: accepted

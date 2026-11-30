@@ -18,15 +18,12 @@ imports:
     from: [framework]
     why: The framework_docs_* tools are a separate opt-in that carries the docs corpus with it.
     instead: Let the host pass mcptools.Register to WithMCPTools.
-twins:
-  - job: Render a migrate.Dialect for output, the empty dialect as "all".
-    why: migrate.dialectString is unexported and Dialect is an alias of coremig.Dialect, so it cannot be a method; merging means exporting it from framework/migrate.
-    sites:
-      - path: framework/mcp_introspection.go
-        note: dialectStringForTool, for the app_routines result.
-      - path: framework/migrate/routine.go
-        note: dialectString, for migrate's log attributes.
 invariants:
+  - id: one-dialect-label
+    rule: The app_routines tool and migrate's routine logs render a dialect with migrate.DialectLabel, the empty dialect as all.
+    enforced_by:
+      - test: framework/migrate.TestDialectLabel
+      - test: framework.TestSweepAgentsRoutinesSkipOtherDialect
   - id: control-tools-require-admin
     rule: "The control tools installed by an explicit WithMCPControl run behind MCPRequireRole(\"admin\"), or the gate WithMCPControlGate names, never ungated."
     enforced_by:
@@ -159,6 +156,14 @@ invariants:
       - kiln/agent/mcp/mcp.go
       - kiln/protocol/descriptors.go
 decisions:
+  - id: export-dialect-label
+    date: 2026-11-30
+    status: accepted
+    decision: framework/migrate exports DialectLabel, which the app_routines tool calls.
+    rejected:
+      - option: Keep a private copy in framework beside migrate's unexported dialectString.
+        why: The two were one rule; dialectStringForTool was removed and dialectString became the exported DialectLabel.
+    upholds: [one-dialect-label]
   - id: control-separate-from-introspection
     date: 2026-11-16
     status: accepted
