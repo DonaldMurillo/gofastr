@@ -1,4 +1,4 @@
-package ui
+package middleware
 
 import (
 	"io"
@@ -8,9 +8,12 @@ import (
 	"golang.org/x/net/html"
 )
 
-func TestForm_CSRFTokenInjection(t *testing.T) {
-	for _, token := range []string{`" onclick="alert(1)`, `'><script>alert(2)</script>&`} {
-		markup := string(csrfHiddenInput(token))
+func TestCSRFHiddenInputEscapesToken(t *testing.T) {
+	if got := CSRFHiddenInput(""); got != "" {
+		t.Fatalf("an empty token rendered %q", got)
+	}
+	for _, token := range []string{`" onclick="alert(1)`, `'><script>alert(2)</script>&`, "m1.abc"} {
+		markup := CSRFHiddenInput(token)
 		parser := html.NewTokenizer(strings.NewReader(markup))
 		if parser.Next() != html.StartTagToken {
 			t.Fatalf("expected hidden input: %s", markup)
@@ -21,7 +24,7 @@ func TestForm_CSRFTokenInjection(t *testing.T) {
 			attributes[attribute.Key] = attribute.Val
 		}
 		if input.Data != "input" || len(input.Attr) != 3 || attributes["type"] != "hidden" ||
-			attributes["name"] != "_csrf" || attributes["value"] != token {
+			attributes["name"] != CSRFFormField || attributes["value"] != token {
 			t.Fatalf("token escaped its value attribute: %+v", input)
 		}
 		if parser.Next() != html.ErrorToken || parser.Err() != io.EOF {

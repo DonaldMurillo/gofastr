@@ -102,7 +102,7 @@ func CSRF(cfg CSRFConfig) Middleware {
 		cfg.CookiePath = "/"
 	}
 	if cfg.FormField == "" {
-		cfg.FormField = "_csrf"
+		cfg.FormField = CSRFFormField
 	}
 	if cfg.MaxFormBytes <= 0 {
 		cfg.MaxFormBytes = defaultCSRFMaxFormBytes
