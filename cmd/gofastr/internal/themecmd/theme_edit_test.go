@@ -20,10 +20,10 @@ import (
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/clitest"
-	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/loopback"
 	"github.com/DonaldMurillo/gofastr/core-ui/app"
 	"github.com/DonaldMurillo/gofastr/core-ui/runtime/minify"
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
+	"github.com/DonaldMurillo/gofastr/core/netguard"
 	"github.com/DonaldMurillo/gofastr/framework/gallery"
 	uitheme "github.com/DonaldMurillo/gofastr/framework/ui/theme"
 	"github.com/DonaldMurillo/gofastr/framework/uihost"
@@ -1136,7 +1136,7 @@ func TestThemeEditAddrIsConfinedToLoopback(t *testing.T) {
 		if err != nil {
 			t.Fatalf("loopbackifyThemeAddr(%q) = %q, which is not host:port", in, got)
 		}
-		if !loopback.IsLoopbackHost(host) {
+		if !netguard.IsLoopbackAuthority(host) {
 			t.Errorf("loopbackifyThemeAddr(%q) = %q — a wildcard bind must resolve to loopback", in, got)
 		}
 	}

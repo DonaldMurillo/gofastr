@@ -9,8 +9,8 @@ import (
 	"testing"
 
 	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/clitest"
-	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/loopback"
 	"github.com/DonaldMurillo/gofastr/core-ui/app"
+	"github.com/DonaldMurillo/gofastr/core/netguard"
 	uitheme "github.com/DonaldMurillo/gofastr/framework/ui/theme"
 	"github.com/DonaldMurillo/gofastr/framework/uihost"
 	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
@@ -65,7 +65,7 @@ func newThemeEditE2EServer(t *testing.T) (srv *ThemeEditServer, base string) {
 	}
 	ts := httptest.NewServer(srv)
 	t.Cleanup(ts.Close)
-	srv.Hosts, srv.Origins = loopback.LoopbackGuards(ts.Listener.Addr().String())
+	srv.Hosts, srv.Origins = netguard.LoopbackGuards(ts.Listener.Addr().String())
 	return srv, ts.URL
 }
 

@@ -10,8 +10,8 @@ import (
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/cli"
-	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/loopback"
 	"github.com/DonaldMurillo/gofastr/core/mediatype"
+	"github.com/DonaldMurillo/gofastr/core/netguard"
 	"github.com/DonaldMurillo/gofastr/core/textsafe"
 	"github.com/DonaldMurillo/gofastr/framework/dev"
 )
@@ -51,7 +51,7 @@ func newDevHold(addr string) (*devHold, error) {
 		return nil, err
 	}
 	exposed := !boundLoopback(ln.Addr())
-	hosts, _ := loopback.LoopbackGuards(ln.Addr().String())
+	hosts, _ := netguard.LoopbackGuards(ln.Addr().String())
 	h := &devHold{
 		hosts:      hosts,
 		addr:       ln.Addr().String(),
@@ -145,7 +145,7 @@ func (h *devHold) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			http.NotFound(w, r)
 			return
 		}
-		if !h.exposed && !loopback.HostAllowed(r.Host, h.hosts) {
+		if !h.exposed && !netguard.HostAllowed(r.Host, h.hosts) {
 			http.Error(w, "gofastr dev: this address answers only its own host names", http.StatusForbidden)
 			return
 		}
@@ -158,7 +158,7 @@ func (h *devHold) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	phase, detail, gen, _ := h.state()
-	withheld := h.exposed || !loopback.HostAllowed(r.Host, h.hosts)
+	withheld := h.exposed || !netguard.HostAllowed(r.Host, h.hosts)
 	if withheld {
 		detail = ""
 	}

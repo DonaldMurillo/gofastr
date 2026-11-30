@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/DonaldMurillo/gofastr/core/netguard"
 	"github.com/DonaldMurillo/gofastr/core/stream"
 	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/control"
 )
@@ -35,6 +36,7 @@ func TestEventsSeesAnEventPublishedAsTheStreamOpens(t *testing.T) {
 		}}, r)
 	}))
 	defer ts.Close()
+	s.hosts, _ = netguard.LoopbackGuards(strings.TrimPrefix(ts.URL, "http://"))
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, ts.URL+"/events", nil)

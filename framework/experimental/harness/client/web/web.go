@@ -12,6 +12,7 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/core/handler"
 	"github.com/DonaldMurillo/gofastr/core/i18n"
+	"github.com/DonaldMurillo/gofastr/core/netguard"
 
 	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/control"
 	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/control/gate"
@@ -28,6 +29,7 @@ type Server struct {
 	Session ids.SessionID
 
 	seats *control.SeatTable
+	hosts []string
 
 	listener net.Listener
 	srv      *http.Server
@@ -48,6 +50,7 @@ func (s *Server) Start() (string, error) {
 		return "", err
 	}
 	s.listener = ln
+	s.hosts, _ = netguard.LoopbackGuards(ln.Addr().String())
 	mux := http.NewServeMux()
 	mux.HandleFunc("/", s.handleIndex)
 	mux.HandleFunc("/events", s.handleSSE)
@@ -84,7 +87,7 @@ func (s *Server) handleHealth(w http.ResponseWriter, _ *http.Request) {
 }
 
 func (s *Server) handleSSE(w http.ResponseWriter, r *http.Request) {
-	if guardLoopback(w, r) {
+	if s.guardLoopback(w, r) {
 		return
 	}
 	flusher, ok := w.(http.Flusher)
@@ -104,7 +107,7 @@ func (s *Server) handleSSE(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleInput(w http.ResponseWriter, r *http.Request) {
-	if guardLoopback(w, r) {
+	if s.guardLoopback(w, r) {
 		return
 	}
 	if r.Method != http.MethodPost {
