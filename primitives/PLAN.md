@@ -458,7 +458,7 @@ Brand field and the cluster's Wrap field) miss plain assignments
 
 The top of the stack starts step 3: a twins entry can say `status:
 apart`, and must then name its `parity` tests, and lint counts the two
-kinds apart (`155 twins left to merge, 1 kept apart`).
+kinds apart (`156 twins left to merge, 1 kept apart`).
 
 Left judged only: 8 rules, listed in each PR. Left unproven: the
 Windows and macOS rules of `fileperm`, `atomicfile`, `filelock` and
@@ -480,9 +480,9 @@ work not yet done.
 Status: lint can now count it. A twins entry that stays apart says
 `status: apart` and names its `parity` tests, and lint refuses one that
 names none; an entry without `status` is left to merge. Lint reports
-`155 twins left to merge, 1 kept apart`: the auth battery's copy of
+`156 twins left to merge, 1 kept apart`: the auth battery's copy of
 `mountpath.NormalizePrefix`, which `gofastr unmount` keeps from importing
-`internal/`. Next: sort the 155, merge the ones that can be merged and
+`internal/`. Next: sort the 156, merge the ones that can be merged and
 mark the rest apart (`battery/relay`'s copy of the path checks is the
 same case). The first merges are the
 three the `internal/analyzers` sweep found across its agents:
