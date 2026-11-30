@@ -42,7 +42,7 @@ func PermissionMiddleware(
 		timeout = 60 * time.Second
 	}
 	return func(ctx context.Context, call tool.ToolCall, sink tool.EventSink, next tool.Handler) (*tool.ToolResult, error) {
-		argv := FormatArgvSummary(call.Name, call.Input)
+		argv := permission.ArgvSummary(call.Name, call.Input)
 		origin, _ := ctx.Value(originatorContextKey{}).(ids.ClientID)
 
 		mutating, _ := ctx.Value(mutatingContextKey{}).(bool)
