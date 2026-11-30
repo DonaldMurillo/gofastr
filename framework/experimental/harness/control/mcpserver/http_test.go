@@ -245,7 +245,7 @@ func TestHTTPGETReplayStripsInjectedSecondEvent(t *testing.T) {
 	<-done
 
 	body := rec.Body.String()
-	if strings.Contains(body, "event: forged") {
+	if d := sseDirectiveLines(body); len(d) > 0 || strings.Count(body, "\n\n") != 1 {
 		t.Fatalf("SECURITY: [mcp-http] GET replay backlog injected a second SSE event: %q", body)
 	}
 }
@@ -270,7 +270,7 @@ func TestHTTPGETReplayStripsInjectedIDDirective(t *testing.T) {
 	<-done
 
 	body := rec.Body.String()
-	if strings.Contains(body, "\nid: forged\n") || strings.Contains(body, "event: admin") {
+	if d := sseDirectiveLines(body); len(d) > 0 {
 		t.Fatalf("SECURITY: [mcp-http] GET replay backlog injected raw SSE directives: %q", body)
 	}
 }

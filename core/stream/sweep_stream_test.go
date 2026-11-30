@@ -78,7 +78,7 @@ type sweepSeat struct{ done chan struct{} }
 func (s *sweepSeat) SeatDone() chan struct{} { return s.done }
 
 func TestSweepAdmitSeatPolicies(t *testing.T) {
-	if got := seatsFor(0); got != 16 {
+	if got := SeatCap(0); got != 16 {
 		t.Fatalf("a zero cap resolves to %d seats, want 16", got)
 	}
 	newSeat := func(string) *sweepSeat { return &sweepSeat{done: make(chan struct{})} }

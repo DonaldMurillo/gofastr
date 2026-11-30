@@ -38,6 +38,14 @@ func (w *statusRecorder) Write(b []byte) (int, error) {
 	return w.ResponseWriter.Write(b)
 }
 
+// latchImplicit records the implicit 200 a flush or copy commits when no status was sent.
+func (w *statusRecorder) latchImplicit() {
+	if !w.wroteHeader {
+		w.status = http.StatusOK
+		w.wroteHeader = true
+	}
+}
+
 func (w *statusRecorder) Unwrap() http.ResponseWriter {
 	return w.ResponseWriter
 }
@@ -88,7 +96,7 @@ func copyResponse(wrapped io.Writer, underlying http.ResponseWriter, source io.R
 }
 
 func (w *statusWriter) Flush() {
-	w.wroteHeader = true
+	w.latchImplicit()
 	if f, ok := w.ResponseWriter.(http.Flusher); ok {
 		f.Flush()
 	}

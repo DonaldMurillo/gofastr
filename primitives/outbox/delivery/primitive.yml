@@ -9,7 +9,11 @@ on_change:
   - A change to parentCompletionCondition is reflected in the Semantics section of events.md.
 twins:
   - job: Claim a batch of due deliveries under a lease and spend one attempt per delivery.
-    why: Postgres skips locked rows in a single update while SQLite serializes selection and bounded updates with BEGIN IMMEDIATE, with both claim paths covered by the large-claim and wide-budget parity tests.
+    why: The claim is SQL each engine runs differently; Postgres selects and leases in one UPDATE with FOR UPDATE SKIP LOCKED, which SQLite lacks, so SQLite serializes the selection and bounded updates under BEGIN IMMEDIATE.
+    status: apart
+    parity:
+      - framework/outbox.TestLargeDeliveryClaimParity
+      - framework/outbox.TestWideDeliveryAttemptBudgetParity
     sites:
       - path: framework/outbox/delivery.go
         note: claimDeliveriesPostgres.

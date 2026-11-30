@@ -8,33 +8,22 @@ import (
 
 func init() { registerCanonicalExporters() }
 
-func registerCanonicalExporters() {
-	registerUserExporters("auth_users", "users_oauth_links", DefaultUserFieldMap())
-	registerSessionExporter("auth_sessions")
-	registerTwoFAExporter("auth_twofa")
-	registerPasskeyExporter("auth_passkeys")
-}
+func registerCanonicalExporters() { registerExporters(canonicalDataTables()) }
 
-func resolveExportTables(mgr *AuthManager) {
-	if us, ok := mgr.UserStore().(*EntityUserStore); ok {
-		registerUserExporters(us.table, us.oauthLinksTable(), us.fieldMap)
+func resolveExportTables(mgr *AuthManager) { registerExporters(configuredDataTables(mgr)) }
+
+func registerExporters(t authDataTables) {
+	if t.users != "" {
+		registerUserExporters(t.users, t.links, t.fields)
 	}
-	if ss, ok := mgr.SessionStore().(*EntitySessionStore); ok {
-		registerSessionExporter(ss.table)
+	if t.sessions != "" {
+		registerSessionExporter(t.sessions)
 	}
-	if p, ok := mgr.Plugin("twofa"); ok {
-		if tp, ok := p.(*TwoFAPlugin); ok {
-			if es, ok := tp.store.(*EntityTwoFAStore); ok {
-				registerTwoFAExporter(es.table)
-			}
-		}
+	if t.twofa != "" {
+		registerTwoFAExporter(t.twofa)
 	}
-	if p, ok := mgr.Plugin("passkey"); ok {
-		if pp, ok := p.(*PasskeyPlugin); ok {
-			if ps, ok := pp.store.(*SQLPasskeyStore); ok {
-				registerPasskeyExporter(ps.table)
-			}
-		}
+	if t.passkeys != "" {
+		registerPasskeyExporter(t.passkeys)
 	}
 }
 

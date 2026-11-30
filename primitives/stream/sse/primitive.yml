@@ -16,10 +16,6 @@ invariants:
     judge: Does this change build an SSE id, event or data line anywhere but internal/sseframe?
     applies:
       - core/handler/respond.go
-  - id: harness-frames-through-sseframe
-    rule: "The harness MCP transport's sanitizeSSEData scrubs CR and NUL with sseframe.Scrub, defangs the event, id, retry and data directive keywords in the scrubbed text, and frames it with sseframe.Append, so its bytes match Append's for a payload with no directive keyword."
-    enforced_by:
-      - test: framework/experimental/harness/control/mcpserver.TestSanitizeSSEDataFramesLikeSSEFrame
   - id: field-values-cut-at-control-bytes
     rule: An id, an event name, a comment and LastEventID's value are cut at their first CR, LF or NUL, so no caller-supplied value can start a new SSE field.
     enforced_by:
@@ -66,11 +62,11 @@ decisions:
       - option: Delete the control bytes and keep the rest.
         why: The bytes around them rejoin into the payload being neutralised, so "X\r\nSet-Cookie:" still carries "Set-Cookie:".
     upholds: [field-values-cut-at-control-bytes]
-  - id: harness-frames-through-sseframe
-    date: 2026-11-30
-    status: accepted
-    decision: The harness MCP transport's own data-line loop and CR and NUL filter are deleted; it calls sseframe.Scrub and sseframe.Append and keeps only the keyword defang.
-    rejected:
-      - option: Keep the transport's byte loop.
-        why: It wrote the same data lines as Append, and the harness already links internal packages.
-    upholds: [harness-frames-through-sseframe]
+twins:
+  - job: Frame one SSE event, its event name cut at the first CR, LF or NUL and each data line written as its own data field.
+    why: "Work not yet done; mcp.StreamSSE keeps every payload byte for MCP's byte-for-byte replay, NUL included, while sseframe.Append strips CR and NUL from data, so a merge needs sseframe to offer a byte-keeping data mode first. The harness control plane's replay now frames with mcp.StreamSSE, so its own copy is gone."
+    sites:
+      - path: internal/sseframe/sseframe.go
+        note: Append, for core/stream and core/handler.
+      - path: core/mcp/transport.go
+        note: StreamSSE, for core/mcp's streams, core/a2a and the harness control plane's replay.

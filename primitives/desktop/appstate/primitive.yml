@@ -4,14 +4,6 @@ code:
   - battery/desktop/appstate/
 docs:
   - framework/docs/content/desktop.md
-twins:
-  - job: Write a file owner-only through a temp file in the same directory renamed over the target, never following a symlink at the target.
-    why: The two live in different packages, and internal/atomicfile.WriteFile, the shared writer, follows a symlink at the target, which both of these refuse; the merge needs a no-follow variant in internal/atomicfile.
-    sites:
-      - path: battery/desktop/appstate/appstate.go
-        note: Store.persist, the state file.
-      - path: battery/desktop/cap_fs.go
-        note: writeFileAtomic, fs.writeText.
 invariants:
   - id: key-grammar-and-value-cap
     rule: Get, Set and Delete refuse a key off ^[a-z][a-z0-9_.-]{0,63}$, and Set refuses a value whose encoded JSON passes MaxValueBytes.
@@ -48,3 +40,19 @@ invariants:
     rule: Each watcher runs on its own goroutine outside the store's lock with a recover that logs a panic through the store's logger.
     enforced_by:
       - test: battery/desktop/appstate.TestWatcherPanicUsesStoreLogger
+  - id: one-no-follow-writer
+    rule: Store.persist and fs.writeText both write through internal/atomicfile.WriteFileNoFollow, owner-only, so a symlink at the target is replaced and its target left alone.
+    enforced_by:
+      - test: battery/desktop/appstate.TestSymlinkedStateFileNotFollowed
+      - test: battery/desktop.TestFSWriteTextDoesNotFollowALink
+      - test: internal/atomicfile.TestWriteFileNoFollowReplacesTheLink
+decisions:
+  - id: writers-on-atomicfile-nofollow
+    date: 2026-11-30
+    status: accepted
+    decision: The state file and fs.writeText share internal/atomicfile.WriteFileNoFollow; cap_fs.go's writeFileAtomic and persist's own temp-and-rename are gone.
+    rejected:
+      - option: Use atomicfile.WriteFile.
+        why: It writes through a symlink at the target, which both callers refuse.
+    revisit_if: battery/desktop must become unmountable and so stop importing internal/.
+    upholds: [one-no-follow-writer]

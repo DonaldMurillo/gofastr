@@ -12,16 +12,6 @@ docs:
 on_change:
   - A new refusal goes into ValidateAppSpec through schemaErrors so one run reports every problem, and gets a case in TestValidateRefusals or a test of its own.
   - A new directory gofastr generate writes Go into is added to generatedSourceDirs, and a new battery table to appSpecBatteryTables.
-twins:
-  - job: The closed set of hook lifecycle points a spec or a kiln world may name.
-    why: The generator needs each point's framework constant as Go source text while kiln's live preview needs the constant's value, and nothing yet holds both in one table both packages can import.
-    sites:
-      - path: cmd/gofastr/internal/appspec/validate.go
-        note: AppSpecHookTypes, the names and constants generate app emits.
-      - path: kiln/render/render.go
-        note: mapHookType, the preview's mapping to framework.HookType.
-      - path: kiln/world/validate.go
-        note: HookEvents, the set kiln authoring admits.
 invariants:
   - id: every-problem-in-one-run
     rule: ValidateAppSpec reports every finding of a spec in one error, a single finding unchanged and several joined under their count.
@@ -163,6 +153,12 @@ invariants:
       - test: cmd/gofastr/internal/appspec.TestEndpointGroupRoutes
       - test: cmd/gofastr/internal/appspec.TestEndpointOwnRoutes
       - test: cmd/gofastr/internal/appspec.TestEndpointNamesDifferInAGoBuiltSpec
+  - id: one-hook-point-table
+    rule: kiln/world.HookTypes is the one table of hook lifecycle points; kiln authoring admits its keys, kiln/render registers its values, and AppSpecHookTypes derives each generated constant's name from its keys.
+    enforced_by:
+      - test: cmd/gofastr/internal/appspec.TestHookTypesMatchKiln
+      - test: cmd/gofastr/internal/appspec.TestHookTypesNameTheirConstant
+      - test: kiln/render.TestHookEventsAllMap
 decisions:
   - id: refuse-multi-tenant
     date: 2026-11-28
@@ -212,3 +208,12 @@ decisions:
       - option: Warn on the key too.
         why: The key is the row's address, so a key shared across accounts answers 409 for a row the caller cannot see and tells them it exists; a global unique value such as a public handle can be deliberate.
     upholds: [owner-scoped-keys-hold-the-owner]
+  - id: hook-points-in-kiln-world
+    date: 2026-11-30
+    status: accepted
+    decision: The hook lifecycle points live once, in kiln/world.HookTypes (name to framework/hook type); kiln/render's mapHookType switch and appspec's hand-written AppSpecHookTypes table are gone, and the generator spells each constant from its name.
+    rejected:
+      - option: Keep three lists pinned by tests.
+        why: kiln/world can import framework/hook and appspec can import kiln/world, so one table serves all three.
+    revisit_if: A lifecycle point's framework constant stops being its when spelling in PascalCase.
+    upholds: [one-hook-point-table]

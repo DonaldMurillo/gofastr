@@ -32,7 +32,10 @@ func TestReadersIgnoreBOM(t *testing.T) {
 			if err != nil {
 				return nil, err
 			}
-			return n.Map["name"].Value, nil
+			if v := n.Map["name"]; v != nil {
+				return v.Value, nil
+			}
+			return nil, nil
 		}},
 		{"markdown", "---\ntitle: Hello\n---\n# Body\n", func(s string) (any, error) {
 			d := markdown.Render(s)

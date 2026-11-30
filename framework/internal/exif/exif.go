@@ -1,4 +1,4 @@
-// Package exif reads the orientation tag of an EXIF TIFF block, for framework/image and framework/file.
+// Package exif reads the orientation tag of an EXIF TIFF block and bakes it into pixels, for framework/image and framework/file.
 package exif
 
 import "encoding/binary"

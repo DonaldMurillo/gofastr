@@ -2,6 +2,7 @@ primitive: uihost.strict
 summary: Strict mode - the boot findings a host refuses or warns on, by level and exemption.
 code:
   - framework/uihost/strict.go
+  - internal/chromehref/
 docs:
   - framework/docs/content/strict-mode.md
 invariants:
@@ -79,9 +80,9 @@ invariants:
       - test: framework/uihost.TestExtractChromeHrefs
       - test: framework/uihost.TestExtractChromeHrefsUnescapesEntities
   - id: internal-route-path-classification
-    rule: internalRoutePath splits fragment and query on the raw href, judges only hrefs starting with a slash, decodes percent-escapes, and drops protocol-relative, backslashed and placeholder paths.
+    rule: chromehref.Classify splits fragment and query on the raw href, judges only hrefs starting with a slash, decodes percent-escapes, and drops protocol-relative, backslashed and placeholder paths; the strict boot routes on its decoded path.
     enforced_by:
-      - test: framework/uihost.TestInternalRoutePathClassification
+      - test: internal/chromehref.TestClassify
       - test: framework/uihost.TestStrictChromeLinkPercentEncodedNonASCIIResolves
       - test: framework/uihost.TestStrictChromeLinkExclusions
   - id: link-resolves-like-a-request

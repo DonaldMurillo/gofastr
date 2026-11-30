@@ -7,11 +7,9 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"runtime/debug"
 	"strings"
 
 	"github.com/DonaldMurillo/gofastr/core/handler"
-	"github.com/DonaldMurillo/gofastr/core/textsafe"
 )
 
 // ResourceContents is what resources/read returns: Text or Blob, and a MimeType overriding the resource's.
@@ -173,26 +171,17 @@ func (s *Server) handleResourcesRead(ctx context.Context, req Request) Response 
 }
 
 func (s *Server) readResourceContents(ctx context.Context, res Resource) (out ResourceContents, err error) {
-	inGate := false
-	defer func() {
-		if rec := recover(); rec != nil {
-			slog.Error("panic in MCP resource callback recovered", "operation", "resource callback",
-				"resource", textsafe.SanitizeControlBytes(res.URI), "panic", textsafe.Recovered(rec), "stack", string(debug.Stack()))
-			out = ResourceContents{}
-			if inGate {
-				err = &gateRefusalError{err: errGatePanicked}
-				return
-			}
-			err = &RPCError{Code: ErrInternalError, Message: "internal resource error"}
-		}
-	}()
+	uri := nameAttr("resource", res.URI)
 	if res.gate != nil {
-		inGate = true
-		gErr := res.gate(ctx)
-		inGate = false
-		if gErr != nil {
-			return ResourceContents{}, &gateRefusalError{err: gErr}
+		if guarded("resource callback", func() { err = res.gate(ctx) }, uri) {
+			return ResourceContents{}, &gateRefusalError{err: errGatePanicked}
+		}
+		if err != nil {
+			return ResourceContents{}, &gateRefusalError{err: err}
 		}
 	}
-	return res.contents(ctx)
+	if guarded("resource callback", func() { out, err = res.contents(ctx) }, uri) {
+		return ResourceContents{}, &RPCError{Code: ErrInternalError, Message: "internal resource error"}
+	}
+	return out, err
 }

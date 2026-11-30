@@ -7,7 +7,7 @@ code:
 docs:
   - framework/docs/content/entity-declarations.md
 on_change:
-  - A new FieldType gets a case in validateField, fieldToJSONSchema, FieldTypeLabel and each dialect's column mapping in the migrators.
+  - A new FieldType gets a case in validateField, FieldProperty, FieldTypeLabel and each dialect's column mapping in the migrators.
 invariants:
   - id: field-encodes-as-json
     rule: A Field marshals with encoding/json, its func-typed Mask tagged json:"-" so an encoded Field carries no Mask.

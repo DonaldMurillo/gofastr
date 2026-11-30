@@ -6,7 +6,10 @@ code:
   - framework/image/generate.go
 twins:
   - job: Apply brightness and saturation to every pixel of a source and store premultiplied RGBA.
-    why: The NRGBA, RGBA and YCbCr loops read Pix directly to avoid an interface allocation per pixel, which the generic At loop cannot.
+    why: The colour math is already one function, applyModulation; what stays per site is reading a pixel, which the NRGBA, RGBA and YCbCr loops do straight from Pix in that layout's own encoding to avoid an interface allocation per pixel (pinned by the FastPathAllocsBounded tests), while the generic loop must go through At for any other source.
+    status: apart
+    parity:
+      - framework/image.TestSweepImageModulateFastPathsMatchGeneric
     sites:
       - path: framework/image/modulate.go
         note: modulateNRGBA, modulateRGBA and modulateYCbCr, the fast paths.

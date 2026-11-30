@@ -25,7 +25,29 @@ few lines, and link the PR or the docs page for the rest.
 ## [Unreleased]
 
 ### Added
+- `migrate.DialectLabel` renders a dialect the way the `app_routines` MCP
+  tool shows it, `all` for a routine with no dialect.
 
+- **`stream.AdmitSeatFunc` and `stream.SeatCap`** in `core/stream`:
+  `AdmitSeat` with an eviction callback, and the per-caller cap it applies
+  (16 for 0). The MCP server's SSE subscriber seats now go through them. See
+  [Core packages](framework/docs/content/core-packages.md#corestream).
+- **`moduleproto.EncodeFrame(f, maxFrameBytes)`** marshals a process-module
+  frame and returns `*moduleproto.OvercapError` when it passes the cap. The
+  codec and the host's `413` check for `module.http` both use it. See
+  [Process modules](framework/docs/content/process-modules.md).
+- **`schema.FieldProperty(f)`** in `core/schema` returns the JSON Schema
+  property that `schema.JSONSchema` and `openapi.FieldToSchema` now both
+  build on. `JSONSchema` changes to match the OpenAPI output: a decimal
+  field no longer carries `minimum`/`maximum` (a string cannot be bounded
+  that way), and an `Enum` with no values has no `enum` key instead of an
+  empty or null one. See
+  [Core packages](framework/docs/content/core-packages.md#coreschema).
+- **`query.ProbePostgres(ctx, q)`** in `core/query` asks once for
+  `SELECT version()` and reports whether the banner names PostgreSQL, or
+  the query's error. `query.IsPostgres`, `migrate.DetectDialectStrictContext`
+  and the CRUD handler's dialect probe all call it. See
+  [Migrations](framework/docs/content/migrations.md).
 - **Project CLI plugins can declare `go_package` and `config`**
   in `gofastr.settings.yml`. `gofastr plugin trust` builds and verifies the Go
   command before caching its executable. See
@@ -70,6 +92,12 @@ few lines, and link the PR or the docs page for the rest.
   ([#908](https://github.com/DonaldMurillo/gofastr/pull/908)).
 
 ### Changed
+
+- **The harness control plane's MCP POST accepts the same JSON media types
+  as `core/mcp`**: any type with a `+json` suffix, through
+  `handler.IsJSONContentType`, instead of only `application/*+json`. Its GET
+  replay frames events with `mcp.StreamSSE`, so a payload holding `event:`
+  or `id:` text is no longer rewritten.
 
 - **`registry.InjectAttribute`, `Attribute` and `AddAttributeToken` take
   the attribute names `render.Attr` writes.** They now refuse an `on*`
@@ -205,6 +233,16 @@ few lines, and link the PR or the docs page for the rest.
   v5 leaves dotfiles out.
 
 ### Fixed
+- The WebSocket upgrade's default origin check (`stream.WSConfig` with no
+  `CheckOrigin`) is `netguard.OriginAllowed`, so a hostless `Origin` such
+  as `null` is refused even on a request with no `Host`.
+- `auth.MemoryTwoFAStore.CompareAndSwapTwoFA` stores a copy of the new
+  state, so a caller that changes its backup-code slice afterwards no
+  longer changes the stored state.
+- **`MemoryQueue.Nack` dead-letters a job whose `MaxAttempts` is negative**,
+  as the memory worker and `DBQueue` already did, instead of
+  requeueing it forever. All backends now share one retry decision.
+
 
 - **A signal-bound URL attribute is blanked the same on the server and in
   the browser.** `BindAttr`'s server stamp now also strips the Unicode
@@ -627,6 +665,21 @@ few lines, and link the PR or the docs page for the rest.
   stays unreachable, `SweepErasureRetention` returns the error and deletes
   nothing, instead of sweeping with a guessed SQLite dialect
   ([#908](https://github.com/DonaldMurillo/gofastr/pull/908)).
+- **Kiln spells `api_prefix` the way the app mounts it.** A prefix such as
+  `v1//api` or `v1/./api` is stored as `v1/api`, so the PWA deny list and the
+  page and entity collision checks name the path entity CRUD is served at.
+- **In-process nested filters refuse with the HTTP reasons.** A
+  `ListOptions.NestedFilters` or TypedQuery nested filter that names an unknown
+  relation or field, a `no_query` field or a bad value now returns the same
+  `error.nested_*` reason as the `?rel.field=` query, keyed `relation.field`.
+- **A file field's `placeholder` is refused when the page would not paint
+  it.** `ImageDerivatives.Validate` now checks it with `urlsafe.InlineRaster`,
+  the render sink's rule, so a data URI carrying `%0d`, `%0a` or a backslash is
+  refused instead of stored as a placeholder that never shows.
+- **`i18nui.HTML` reads an unknown placeholder the way `i18n.Fill` does.** A
+  translation such as `{{x {{verb}}` now stays as written, up to the first
+  `}}`, instead of filling the inner `{{verb}}`; `Fill`, `Phrase.Text` and the
+  runtime's `say()` already read it that way.
 
 #### Fixes that may need a change in your app
 

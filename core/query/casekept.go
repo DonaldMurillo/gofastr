@@ -8,7 +8,7 @@ import (
 )
 
 // RowQueryer is the slice of *sql.DB, *sql.Conn and *sql.Tx that
-// RefuseCaseKeptTables needs.
+// RefuseCaseKeptTables and ProbePostgres need.
 type RowQueryer interface {
 	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
 }

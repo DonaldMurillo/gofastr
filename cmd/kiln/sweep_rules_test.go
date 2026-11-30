@@ -107,16 +107,7 @@ func TestDestructiveIntentForcesPlan(t *testing.T) {
 	}
 }
 
-func TestCappedBufferTruncatesSilently(t *testing.T) {
-	b := &cappedBuffer{limit: 4}
-	for _, p := range []string{"ab", "cdef", "gh"} {
-		if n, err := b.Write([]byte(p)); n != len(p) || err != nil {
-			t.Fatalf("Write(%q) = %d, %v; want the full length and no error", p, n, err)
-		}
-	}
-	if string(b.Bytes()) != "abcd" || !b.truncated {
-		t.Fatalf("buffer = %q truncated=%v, want \"abcd\" truncated", b.Bytes(), b.truncated)
-	}
+func TestAgentStdoutCap(t *testing.T) {
 	if maxAgentStdout != 4<<20 {
 		t.Fatalf("maxAgentStdout = %d, want 4 MiB", maxAgentStdout)
 	}
