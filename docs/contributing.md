@@ -91,10 +91,10 @@ The registry paragraph that opened this list is still in `AGENTS.md`.
   `-buildvcs=false` (repolint's `vettool-buildvcs` rule): go vet caches
   each result under the vettool binary's hash, and a commit stamped into
   the binary makes every commit re-vet everything. The registered set is
-  `internal/analyzers/suite/suite.go`. Each analyzer's registry entry
-  (`go run ./cmd/primitives show tools.analyzers.<name>`) holds the bug
-  shape it catches and the postures it stays quiet on, and its
-  diagnostic names the fix: read them when a finding fires.
+  `internal/analyzers/suite/suite.go`. Each analyzer's registry entry,
+  `tools.analyzers.<name>`, holds the bug shape it catches and the
+  postures it stays quiet on, and its diagnostic names the fix: read
+  them when a finding fires.
   `internal/analyzers/README.md` indexes the analyzers, one line each,
   and lists the lints and gates that hold the same kind of rule outside
   the vet suite. The rule most code trips
