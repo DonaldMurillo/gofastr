@@ -190,7 +190,7 @@ func isNearMissDirective(trimmed string) bool {
 }
 
 func parseMigration(r io.Reader, dialect Dialect) (*Migration, error) {
-	scanner := bufio.NewScanner(r)
+	reader := bufio.NewReader(r)
 	var version uint64
 	var name string
 	var noTx bool
@@ -200,8 +200,14 @@ func parseMigration(r io.Reader, dialect Dialect) (*Migration, error) {
 	upOpened := false
 
 	first := true
-	for scanner.Scan() {
-		line := scanner.Text()
+	var readErr error
+	for readErr == nil {
+		var line string
+		line, readErr = reader.ReadString('\n')
+		if line == "" {
+			break
+		}
+		line = strings.TrimSuffix(strings.TrimSuffix(line, "\n"), "\r")
 		if first {
 			line, first = bom.Trim(line), false
 		}
@@ -257,8 +263,8 @@ func parseMigration(r io.Reader, dialect Dialect) (*Migration, error) {
 		}
 	}
 
-	if err := scanner.Err(); err != nil {
-		return nil, fmt.Errorf("reading migration: %w", err)
+	if readErr != io.EOF {
+		return nil, fmt.Errorf("reading migration: %w", readErr)
 	}
 
 	if version == 0 {
