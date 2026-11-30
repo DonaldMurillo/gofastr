@@ -32,13 +32,6 @@ twins:
         note: ServeHTTP checks AllowsSession at upgrade and Conn.handleText checks AllowsCommand and the body's session on every frame.
       - path: framework/experimental/harness/control/mcpserver/server.go
         note: Server.authorize, plus its own AllowsSession check in readEvents.
-  - job: Name the session a decoded command targets.
-    why: Work not yet done; the Command interface does not expose the session, so ws and mcpserver each type-switch, and the mcpserver copy lacks AttachSession, DetachSession and CustomCommand.
-    sites:
-      - path: framework/experimental/harness/control/ws/ws.go
-        note: commandSession.
-      - path: framework/experimental/harness/control/mcpserver/server.go
-        note: commandSession.
   - job: Choose the control.Client identity a command is dispatched as, which decides turn originator and self-approval.
     why: Work not yet done; rest dispatches as the token (one ClientID per JTI), ws as one fresh ClientID per socket, and mcpserver as a fresh ClientID per tool call.
     sites:
@@ -66,15 +59,6 @@ twins:
         note: Conn.revocationWatch and the per-frame Verify in handleText.
       - path: framework/experimental/harness/control/mcpserver/http.go
         note: The keepalive tick in handleGET.
-  - job: Resume a session's event stream after a client-supplied event id, refusing one that is not a number.
-    why: Work not yet done; rest reads the Last-Event-ID header in lastEventID, ws parses a lastEventId query parameter inline, and mcpserver parses since= out of the events URI.
-    sites:
-      - path: framework/experimental/harness/control/rest/rest.go
-        note: lastEventID.
-      - path: framework/experimental/harness/control/ws/ws.go
-        note: The lastEventId parse in Handler.ServeHTTP.
-      - path: framework/experimental/harness/control/mcpserver/server.go
-        note: parseEventsURI.
   - job: Refuse a command body with duplicate or case-folded keys and cap its size.
     why: Work not yet done; rest strict-decodes each command under a 4 MiB MaxBytesReader, ws strict-decodes the frame envelope under a 16 MiB message cap, and mcpserver strict-decodes the envelope and walks params again under a 4 MiB read and scanner cap.
     sites:

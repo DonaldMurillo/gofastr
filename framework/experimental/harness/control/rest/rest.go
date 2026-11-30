@@ -299,8 +299,8 @@ func (s *Server) handleSSE(w http.ResponseWriter, r *http.Request, sessID ids.Se
 		writeError(w, http.StatusInternalServerError, "NoFlusher", "")
 		return
 	}
-	since, resume, ok := lastEventID(r)
-	if !ok {
+	since, resume, err := control.ParseEventID(r.Header.Get("Last-Event-ID"))
+	if err != nil {
 		writeError(w, http.StatusBadRequest, "InvalidLastEventID", "")
 		return
 	}
@@ -358,18 +358,6 @@ func (s *Server) handleSSE(w http.ResponseWriter, r *http.Request, sessID ids.Se
 			}
 		}
 	}
-}
-
-func lastEventID(r *http.Request) (since uint64, resume, ok bool) {
-	raw := r.Header.Get("Last-Event-ID")
-	if raw == "" {
-		return 0, false, true
-	}
-	n, err := strconv.ParseUint(raw, 10, 64)
-	if err != nil {
-		return 0, false, false
-	}
-	return n, true, true
 }
 
 func (s *Server) handleProfiles(w http.ResponseWriter, _ *http.Request) {

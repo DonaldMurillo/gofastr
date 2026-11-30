@@ -11,7 +11,6 @@ import (
 	"io"
 	"net/url"
 	"os"
-	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -474,7 +473,8 @@ func (s *Server) dispatchCommand(ctx context.Context, reqID json.RawMessage, arg
 		s.writeErr(reqID, -32602, err.Error())
 		return
 	}
-	if err := s.authorize(verb, commandSession(cmd)); err != nil {
+	sess, _ := control.CommandSession(cmd)
+	if err := s.authorize(verb, sess); err != nil {
 		s.writeErr(reqID, -32600, err.Error())
 		return
 	}
@@ -506,24 +506,6 @@ func (s *Server) authorize(verb string, sess ids.SessionID) error {
 		return fmt.Errorf("token is not scoped for session %s", sess)
 	}
 	return nil
-}
-
-func commandSession(cmd control.Command) ids.SessionID {
-	switch v := cmd.(type) {
-	case control.SendInput:
-		return v.SessionID
-	case control.CancelTurn:
-		return v.SessionID
-	case control.AnswerPermission:
-		return v.SessionID
-	case control.SetModel:
-		return v.SessionID
-	case control.EnterPlanMode:
-		return v.SessionID
-	case control.ExitPlanMode:
-		return v.SessionID
-	}
-	return ""
 }
 
 func decodeCommandFromMCPArgs(verb string, args json.RawMessage) (control.Command, error) {
@@ -643,7 +625,8 @@ func parseEventsURI(uri string) (sess ids.SessionID, since uint64, ok bool, err 
 	if err != nil || len(vals) != 1 || len(vals["since"]) != 1 {
 		return "", 0, true, fmt.Errorf("events URI takes one since=<id> parameter")
 	}
-	if since, err = strconv.ParseUint(vals["since"][0], 10, 64); err != nil {
+	since, resume, err := control.ParseEventID(vals["since"][0])
+	if err != nil || !resume {
 		return "", 0, true, fmt.Errorf("since must be an event id")
 	}
 	return sess, since, true, nil
