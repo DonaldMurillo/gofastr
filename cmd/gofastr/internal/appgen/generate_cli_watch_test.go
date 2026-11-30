@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -18,7 +19,7 @@ import (
 func TestGeneratedCLIWatchPrintsJSONLines(t *testing.T) {
 	opts := defaultCLIOptions()
 	opts.only = []string{"posts"}
-	opts.verbs = "watch"
+	opts.verbs = "watch,get,list"
 	spec := cliFixtureSpec(t, opts)
 	dir := t.TempDir()
 	clitest.WriteTestFile(t, filepath.Join(dir, "go.mod"), "module example.com/app\n\ngo 1.21\n")
@@ -41,6 +42,55 @@ func TestGeneratedCLIWatchPrintsJSONLines(t *testing.T) {
 	}
 	payload := " ~" + controls.String() + "\u00a0 "
 	wantPayload := `" ~` + escaped.String() + "\u00a0 \""
+	for _, verb := range []string{"get", "list"} {
+		t.Run(verb+"-json-terminal-controls", func(t *testing.T) {
+			path := "/api/posts"
+			record, err := json.Marshal(map[string]string{"title": payload})
+			if err != nil {
+				t.Fatal(err)
+			}
+			args := []string{"posts", verb}
+			wantJSON := string(record)
+			response := `{"data":` + wantJSON + `}`
+			if verb == "get" {
+				path += "/1"
+				args = append(args, "1")
+			} else {
+				response = `{"data":[` + wantJSON + `]}`
+				wantJSON = response
+				args = append(args, "-o", "json")
+			}
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path != path {
+					http.NotFound(w, r)
+					return
+				}
+				w.Header().Set("Content-Type", "application/json")
+				fmt.Fprint(w, response)
+			}))
+			defer srv.Close()
+			args = append(args, "--url", srv.URL)
+			cmd := exec.Command(bin, args...)
+			cmd.Env = env
+			out, err := cmd.CombinedOutput()
+			if err != nil {
+				t.Fatalf("generated %s: %v (%s)", verb, err, out)
+			}
+			if strings.ContainsAny(string(out), controls.String()) {
+				t.Errorf("%s stdout contains raw DEL or C1: %q", verb, out)
+			}
+			var got, want any
+			if err := json.Unmarshal(out, &got); err != nil {
+				t.Fatal(err)
+			}
+			if err := json.Unmarshal([]byte(wantJSON), &want); err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(got, want) {
+				t.Errorf("%s decoded output = %q, want %q", verb, got, want)
+			}
+		})
+	}
 	for _, tc := range []struct {
 		name, event, fields, wantData string
 	}{

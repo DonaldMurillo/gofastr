@@ -192,9 +192,9 @@ few lines, and link the PR or the docs page for the rest.
   CR line endings, and bare `data` fields, and preserve event-field spacing
   after the optional first ASCII space. A single field can carry the full
   1 MiB payload; anything larger reports the event data cap. The generated
-  CLI's `watch` escapes DEL and C1 controls in its JSON output without
-  changing the decoded event name or data ([#967](https://github.com/DonaldMurillo/gofastr/pull/967)).
-
+  CLI escapes DEL and C1 controls in JSON output, including `watch`, `get`,
+  and `list -o json`, without changing decoded values
+  ([#967](https://github.com/DonaldMurillo/gofastr/pull/967)).
 - **Generated SDK watches preserve SSE data.** Go `Watch<Entity>` and
   JavaScript `client.<entity>.watch` preserve payload whitespace, join
   `data:` fields with newlines, and deliver empty data events. The generated

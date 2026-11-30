@@ -24,32 +24,11 @@ func runWatchVerb(cmd string, watch func(c *client.Client, ctx context.Context, 
 			data, _ = json.Marshal(string(data))
 		}
 		name, _ := json.Marshal(event)
-		fmt.Printf("{\"event\":%s,\"data\":%s}\n", escapeWatchJSON(name), escapeWatchJSON(data))
+		fmt.Printf("{\"event\":%s,\"data\":%s}\n", escapeJSONControls(name), escapeJSONControls(data))
 		return nil
 	})
 	if err != nil && g.ctx.Err() == nil {
 		return apiFail(err)
 	}
 	return 0
-}
-
-func escapeWatchJSON(data []byte) []byte {
-	var escaped bytes.Buffer
-	start := 0
-	for i, r := range string(data) {
-		if r < 0x7f || r > 0x9f {
-			continue
-		}
-		escaped.Write(data[start:i])
-		fmt.Fprintf(&escaped, "\\u%04x", r)
-		start = i + 1
-		if r >= 0x80 {
-			start++
-		}
-	}
-	if start == 0 {
-		return data
-	}
-	escaped.Write(data[start:])
-	return escaped.Bytes()
 }
