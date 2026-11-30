@@ -130,7 +130,7 @@ func (ds *UIHost) handlePage(w http.ResponseWriter, r *http.Request) {
 		if scriptFetch(r) && writeDocumentRedirect(w, res.URL) {
 			return
 		}
-		http.Redirect(w, r, scrubCtl(res.URL), http.StatusSeeOther)
+		http.Redirect(w, r, scrubCtl(escapeRedirectLocation(res.URL)), http.StatusSeeOther)
 		return
 	case app.DecisionBlock:
 		writeBlock(w, r, res)
