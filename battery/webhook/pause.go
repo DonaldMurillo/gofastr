@@ -10,10 +10,16 @@ import (
 // FailureCounter is the Store upgrade Options.AutoPauseAfter needs.
 type FailureCounter interface {
 	// RecordOutcome resets subscriber id's run of dead deliveries on a
-	// success, or extends it on a dead one and, once the run reaches pauseAt,
-	// pauses an active subscriber. It reports true only to the call that
-	// paused it, so the pause is announced once across replicas.
+	// success, or extends an active subscriber's run on a dead one and,
+	// once the run reaches pauseAt, pauses it in the same write. It reports
+	// true only to the call that paused it, so the pause is announced once
+	// across replicas.
 	RecordOutcome(ctx context.Context, id string, dead bool, pauseAt int) (paused bool, err error)
+	// UpdateDeliveryApplied is UpdateDelivery that also reports whether the
+	// write landed, false when it was fenced as a stale settle, so a
+	// delivery counts toward the run only once. With AutoPauseAfter set the
+	// Manager writes delivery state through it in place of UpdateDelivery.
+	UpdateDeliveryApplied(ctx context.Context, d Delivery) (applied bool, err error)
 }
 
 // recordOutcome counts a dead delivery toward sub's run, or resets the run
@@ -139,9 +145,12 @@ func (m *MemoryStore) RecordOutcome(_ context.Context, id string, dead bool, pau
 		}
 		return false, nil
 	}
+	if !s.Active {
+		return false, nil
+	}
 	s.ConsecutiveFailures++
 	s.Revision++
-	paused := pauseAt > 0 && s.Active && s.ConsecutiveFailures >= pauseAt
+	paused := pauseAt > 0 && s.ConsecutiveFailures >= pauseAt
 	if paused {
 		s.Active, s.Paused = false, true
 	}

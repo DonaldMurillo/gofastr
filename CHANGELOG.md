@@ -82,7 +82,8 @@ few lines, and link the PR or the docs page for the rest.
   pauses a subscriber after N dead deliveries in a row and calls
   `Options.OnAutoPause` once; `Subscriber.ConsecutiveFailures` and the
   `FailureCounter` store interface back it (SQL tables gain
-  `consecutive_failures`). `Options.AuthorizeScoped` re-checks owner and
+  `consecutive_failures`); a delivery counts only once its dead write
+  lands, and the SQL store extends the run and pauses in one statement. `Options.AuthorizeScoped` re-checks owner and
   tenant subscribers at publish and before each send, under a 5s deadline,
   and with it set `New` raises a `LeasedStore`'s `LeasePeriod` to hold
   that deadline, the full client timeout and a claim slack of

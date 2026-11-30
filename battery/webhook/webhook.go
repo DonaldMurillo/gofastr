@@ -850,8 +850,9 @@ func (m *Manager) attempt(ctx context.Context, d Delivery) {
 		d.NextAttemptAt = time.Time{}
 		d.UpdatedAt = m.nowFn()
 		m.logf("webhook: delivery %s: dead-lettered without sending, %s", d.ID, d.LastError)
-		m.saveDelivery(d)
-		m.recordOutcome(ctx, Subscriber{ID: d.SubscriberID}, d.Event, true)
+		if m.saveDelivery(d) {
+			m.recordOutcome(ctx, Subscriber{ID: d.SubscriberID}, d.Event, true)
+		}
 		return
 	}
 	m.deliveriesTotal.Add(1)
@@ -971,8 +972,9 @@ func (m *Manager) attempt(ctx context.Context, d Delivery) {
 		d.Status = StatusSuccess
 		d.LastError = ""
 		d.NextAttemptAt = time.Time{}
-		m.saveDelivery(d)
-		m.recordOutcome(ctx, *sub, d.Event, false)
+		if m.saveDelivery(d) {
+			m.recordOutcome(ctx, *sub, d.Event, false)
+		}
 		return
 	}
 	d.Status = StatusFailed
@@ -982,11 +984,11 @@ func (m *Manager) attempt(ctx context.Context, d Delivery) {
 }
 
 // settleFailure schedules a failed attempt's retry, or dead-letters it, and
-// counts a dead delivery toward the subscriber's auto-pause.
+// counts a dead delivery toward the subscriber's auto-pause once its dead
+// write lands.
 func (m *Manager) settleFailure(ctx context.Context, sub Subscriber, d *Delivery) {
 	m.schedule(d)
-	m.saveDelivery(*d)
-	if d.Status == StatusDead {
+	if m.saveDelivery(*d) && d.Status == StatusDead {
 		m.recordOutcome(ctx, sub, d.Event, true)
 	}
 }
@@ -1059,17 +1061,29 @@ func (m *Manager) refundShutdown(ctx context.Context, d Delivery) {
 	}
 }
 
-func (m *Manager) saveDelivery(d Delivery) {
+// saveDelivery persists d's state and reports whether the write landed; a
+// failed write is logged, and a write fenced as stale did not land.
+func (m *Manager) saveDelivery(d Delivery) (applied bool) {
 	defer func() {
 		if v := recover(); v != nil {
+			applied = false
 			m.logf("webhook: delivery %s: persist %s state panicked (row may be stale → duplicate delivery): %s", d.ID, d.Status, textsafe.Recovered(v))
 		}
 	}()
 	ctx, cancel := context.WithTimeout(context.Background(), settleTimeout)
 	defer cancel()
-	if err := m.store.UpdateDelivery(ctx, d); err != nil {
-		m.logf("webhook: delivery %s: persist %s state failed (row may be stale → duplicate delivery): %v", d.ID, d.Status, err)
+	var err error
+	if fc, ok := m.store.(FailureCounter); ok && m.opts.AutoPauseAfter > 0 {
+		applied, err = fc.UpdateDeliveryApplied(ctx, d)
+	} else {
+		err = m.store.UpdateDelivery(ctx, d)
+		applied = err == nil
 	}
+	if err != nil {
+		m.logf("webhook: delivery %s: persist %s state failed (row may be stale → duplicate delivery): %v", d.ID, d.Status, err)
+		return false
+	}
+	return applied
 }
 
 // settleTimeout bounds a delivery's state write, a claim release and an
