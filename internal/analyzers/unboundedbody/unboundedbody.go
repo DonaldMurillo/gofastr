@@ -22,25 +22,11 @@ var Analyzer = &analysis.Analyzer{
 	Run:  run,
 }
 
-var sinks = map[string]int{
-	"io.ReadAll":      0,
-	"ioutil.ReadAll":  0,
-	"io.Copy":         1,
-	"io.CopyBuffer":   1,
-	"json.NewDecoder": 0,
-	"xml.NewDecoder":  0,
-	"yaml.NewDecoder": 0,
-	"io.ReadFull":     0,
-}
-
 func sinkArg(pass *analysis.Pass, call *ast.CallExpr) ast.Expr {
-	if argIdx, ok := sinks[astx.PkgFuncName(pass, call.Fun)]; ok {
-		if argIdx < len(call.Args) {
-			return call.Args[argIdx]
-		}
-		return nil
+	if src, _, ok := readsrc.ReadToEOF(pass, call); ok {
+		return src
 	}
-	if sel, ok := call.Fun.(*ast.SelectorExpr); ok && sel.Sel.Name == "ReadFrom" && len(call.Args) == 1 {
+	if astx.PkgFuncName(pass, call.Fun) == "io.ReadFull" && len(call.Args) > 0 {
 		return call.Args[0]
 	}
 	return nil
