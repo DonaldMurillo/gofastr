@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -289,10 +290,10 @@ func (h *Host) Mount(rt *router.Router, scripts ScriptRegistrar, opts ...MountOp
 
 	private := cfg.requesterDependent()
 	scriptH := http.Handler(uihost.ScriptHandler(script))
-	manifestH := http.Handler(manifestHandler(manifest))
+	manifestH := textAssetHandler(jsonType, "no-cache", manifest)
 	if private {
-		scriptH = privateTextHandler("application/javascript; charset=utf-8", string(script), privateETag(script))
-		manifestH = privateTextHandler("application/json; charset=utf-8", string(manifest), privateETag(manifest))
+		scriptH = textAssetHandler("application/javascript; charset=utf-8", privateCache, script)
+		manifestH = textAssetHandler(jsonType, privateCache, manifest)
 	}
 	rt.Get(ScriptRoute, cfg.wrap(scriptH, "application/javascript; charset=utf-8", ""))
 	rt.Get(ManifestRoute, cfg.wrap(manifestH, "application/json; charset=utf-8", `{"tools":[]}`))
@@ -303,25 +304,35 @@ func (h *Host) Mount(rt *router.Router, scripts ScriptRegistrar, opts ...MountOp
 		if err != nil {
 			return fail(fmt.Errorf("webmcp: Mount: marshal instructions: %w", err))
 		}
-		instrH := http.Handler(manifestHandler(body))
+		instrH := textAssetHandler(jsonType, "no-cache", body)
 		if private {
-			instrH = privateTextHandler("application/json; charset=utf-8", string(body), privateETag(body))
+			instrH = textAssetHandler(jsonType, privateCache, body)
 		}
 		rt.Get(InstructionsRoute, cfg.wrap(instrH, "application/json; charset=utf-8", `{"instructions":""}`))
 	}
 	return scriptURL, nil
 }
 
-func manifestHandler(body []byte) http.Handler {
+const (
+	jsonType     = "application/json; charset=utf-8"
+	privateCache = "private, no-store"
+)
+
+// textAssetHandler serves body with a strong ETag of its length and hash, answering a match 304.
+func textAssetHandler(contentType, cacheControl string, body []byte) http.Handler {
 	etag := fmt.Sprintf("%q", fmt.Sprintf("%x", len(body))+"-"+hashHex(body))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
-		h.Set("Content-Type", "application/json; charset=utf-8")
+		h.Set("Content-Type", contentType)
 		h.Set("X-Content-Type-Options", "nosniff")
-		h.Set("Cache-Control", "no-cache")
+		h.Set("Cache-Control", cacheControl)
 		h.Set("ETag", etag)
 		if corestatic.IfNoneMatch(r, etag) {
 			w.WriteHeader(http.StatusNotModified)
+			return
+		}
+		h.Set("Content-Length", strconv.Itoa(len(body)))
+		if r.Method == http.MethodHead {
 			return
 		}
 		_, _ = w.Write(body)

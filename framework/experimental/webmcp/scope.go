@@ -1,12 +1,10 @@
 package webmcp
 
 import (
-	"fmt"
 	"net/http"
 	"strconv"
 
 	"github.com/DonaldMurillo/gofastr/core/router"
-	corestatic "github.com/DonaldMurillo/gofastr/core/static"
 )
 
 // MountOption customizes one Mount call.
@@ -90,27 +88,4 @@ func scopedAsset(include func(*http.Request) bool, emptyContentType, emptyBody s
 			_, _ = w.Write([]byte(emptyBody))
 		}
 	})
-}
-
-func privateTextHandler(contentType, body, etag string) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		h := w.Header()
-		h.Set("Content-Type", contentType)
-		h.Set("X-Content-Type-Options", "nosniff")
-		h.Set("ETag", etag)
-		h.Set("Cache-Control", "private, no-store")
-		if corestatic.IfNoneMatch(r, etag) {
-			w.WriteHeader(http.StatusNotModified)
-			return
-		}
-		h.Set("Content-Length", strconv.Itoa(len(body)))
-		if r.Method == http.MethodHead {
-			return
-		}
-		_, _ = w.Write([]byte(body))
-	})
-}
-
-func privateETag(body []byte) string {
-	return fmt.Sprintf("%q", hashHex(body))
 }
