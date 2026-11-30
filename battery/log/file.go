@@ -87,8 +87,7 @@ func DefaultFileSink(appName string, opts FileOpts) (Sink, error) {
 }
 
 func (s *fileSink) open() error {
-	flags := os.O_APPEND | os.O_CREATE | os.O_WRONLY | unixNoFollow
-	f, err := os.OpenFile(s.path, flags, s.opts.FileMode)
+	f, err := fileperm.OpenNoFollow(s.path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, s.opts.FileMode)
 	if err != nil {
 		return fmt.Errorf("log: open %s: %w", s.path, err)
 	}
