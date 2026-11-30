@@ -1,6 +1,7 @@
 package appgen
 
 import (
+	_ "embed"
 	"fmt"
 	"go/token"
 	"maps"
@@ -2159,6 +2160,9 @@ func sendMultipart(ctx context.Context, c *client.Client, method, path string, f
 
 `
 
+//go:embed generate_cli_watch.go.txt
+var cliWatchVerbSource string
+
 func renderCLIVerbsFile(spec cliSpec) string {
 	list := cliAnyVerb(spec, "list")
 	get := cliAnyVerb(spec, "get")
@@ -2173,10 +2177,13 @@ func renderCLIVerbsFile(spec cliSpec) string {
 	uploads := cliAnyUpload(spec)
 
 	var imports []string
+	if watch {
+		imports = append(imports, "\t\"bytes\"")
+	}
 	if watch || uploads {
 		imports = append(imports, "\t\"context\"")
 	}
-	if list {
+	if list || watch {
 		imports = append(imports, "\t\"encoding/json\"")
 	}
 	if fields || list {
@@ -2687,32 +2694,7 @@ func runBatchDeleteVerb(cmd, base string, args []string) int {
 `)
 	}
 	if watch {
-		sb.WriteString(`// runWatchVerb is the shared watch body: stream the entity's live event
-// feed until interrupted; each event is one JSON line on stdout. watch is
-// the typed client method expression ((*client.Client).Watch<Entity>),
-// bound by each entity's wrapper.
-func runWatchVerb(cmd string, watch func(c *client.Client, ctx context.Context, fn func(event string, data []byte) error) error, args []string) int {
-	fs := newFlagSet(cmd)
-	g, code := parseGlobals(fs, args)
-	if g == nil {
-		return code
-	}
-	if strayArgs(cmd, fs) {
-		return 2
-	}
-	// g.ctx is already signal-cancellable: parseGlobals built it with
-	// signal.NotifyContext, so Ctrl-C cancels the stream here too.
-	err := watch(g.client, g.ctx, func(event string, data []byte) error {
-		fmt.Printf("{\"event\":%q,\"data\":%s}\n", event, data)
-		return nil
-	})
-	if err != nil && g.ctx.Err() == nil {
-		return apiFail(err)
-	}
-	return 0
-}
-
-`)
+		sb.WriteString(cliWatchVerbSource)
 	}
 	return sb.String()
 }

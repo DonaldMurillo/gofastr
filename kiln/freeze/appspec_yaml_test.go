@@ -2,8 +2,10 @@ package freeze_test
 
 import (
 	"encoding/json"
+	"strconv"
 	"strings"
 	"testing"
+	"unicode"
 
 	coreyaml "github.com/DonaldMurillo/gofastr/core/yaml"
 	"github.com/DonaldMurillo/gofastr/kiln/freeze"
@@ -137,6 +139,65 @@ func TestAppSpecRejectsUnsafeSeedKey(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "aria: label") {
 		t.Fatalf("error should name the offending key: %v", err)
+	}
+}
+
+func propKeyWorld(key, value string) *world.World {
+	w := world.New()
+	w.Pages["/"] = &world.Page{Path: "/", Tree: world.Node{
+		Kind:  "heading",
+		Props: map[string]any{"text": "Heading", "meta": map[string]any{key: value}},
+	}}
+	return w
+}
+
+func TestAppSpecRejectsUnrepresentablePropKeys(t *testing.T) {
+	keys := []string{"", "probe\x7fKey", "probe\u202eKey", "probe\u200bKey", "probe\xffKey"}
+	for b := range 0x20 {
+		keys = append(keys, "probe"+string(rune(b))+"Key")
+	}
+	for _, key := range keys {
+		t.Run(strconv.Quote(key), func(t *testing.T) {
+			buf, err := freeze.AppSpecYAML(propKeyWorld(key, "x"))
+			if err == nil {
+				_, parseErr := coreyaml.Parse(string(buf))
+				t.Fatalf("freeze wrote YAML for key %q; parse error: %v", key, parseErr)
+			}
+			if len(buf) != 0 || !strings.Contains(err.Error(), "screens[0].body[0].props.meta") ||
+				(key != "" && !strings.Contains(err.Error(), strconv.Quote(key))) {
+				t.Fatalf("want an error naming key %q and its map and no YAML, got %q, %q", key, buf, err)
+			}
+			if strings.ContainsFunc(err.Error(), func(r rune) bool { return !unicode.IsPrint(r) }) {
+				t.Fatalf("error contains non-printable characters: %q", err)
+			}
+		})
+	}
+}
+
+func TestAppSpecPropKeysRoundTrip(t *testing.T) {
+	const value = "x"
+	for _, key := range []string{"probeKey", "probe: #Key", "`back\\slash'\"key", "- key", "&key", "*key", "!key"} {
+		t.Run(key, func(t *testing.T) {
+			w := propKeyWorld(key, value)
+			w.Pages["/"].Tree.Props["rows"] = []any{map[string]any{key: value}}
+			buf, err := freeze.AppSpecYAML(w)
+			if err != nil {
+				t.Fatal(err)
+			}
+			doc, err := coreyaml.Parse(string(buf))
+			if err != nil {
+				t.Fatal(err)
+			}
+			props := doc.Map["screens"].List[0].Map["body"].List[0].Map["props"].Map
+			got := props["meta"].Map[key]
+			if got == nil || got.Value != value {
+				t.Errorf("prop map key %q did not round-trip: %s", key, buf)
+			}
+			got = props["rows"].List[0].Map[key]
+			if got == nil || got.Value != value {
+				t.Errorf("first key %q of list item did not round-trip: %s", key, buf)
+			}
+		})
 	}
 }
 
