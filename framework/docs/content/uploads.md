@@ -19,6 +19,8 @@ app := framework.NewApp(
 )
 ```
 
+`storage.NewLocalStorage` and `core/upload`'s `upload.NewLocalStorage` build the same store, with the same options; see [Storage](storage.md#the-local-backend).
+
 2. Add a `schema.File` or `schema.Image` field to an entity:
 
 ```go
