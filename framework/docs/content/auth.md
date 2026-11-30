@@ -260,7 +260,7 @@ plaintext, rec, err := auth.IssueToken(ctx, ts, auth.TokenSpec{
 // Middleware wiring alongside SessionMiddleware:
 app.Use(auth.SessionMiddleware(mgr))
 app.Use(auth.TokenMiddleware(mgr.UserStore(), ss, ts, auth.WithTokenAudit(auditSink)))
-app.Use(auth.RequireAPIScopes("/api")) // enforces <resource>:read / <resource>:write across /api
+app.Use(auth.RequireAPIScopes("/api")) // enforces <resource>:read / <resource>:write across /api; the prefix is cleaned like WithAPIPrefix's
 ```
 
 - **Scopes narrow capabilities:** Scopes follow `resource:verb` with `*` wildcards (`posts:*`, `*:read`, `*:*`; max 32 scopes). Sessions and JWTs pass `auth.RequireScope` / `auth.RequireAPIScopes` unscoped; API tokens must hold the required scope on the route, on any `?include=` / `?rel.field=` / cascade target, and `"role:<name>"` for role gates (`RequireRole`, `MCPRole`). Without `RequireAPIScopes` or `RequireScope`, token scopes are advisory only.
