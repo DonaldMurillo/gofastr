@@ -4,9 +4,11 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"io"
 	"regexp"
 	"strings"
 	"testing"
+	"testing/iotest"
 
 	"github.com/DATA-DOG/go-sqlmock"
 )
@@ -433,15 +435,12 @@ func TestWithAdvisoryLock_ConnError(t *testing.T) {
 	}
 }
 
-// errReader always fails, to drive parseMigration's scanner-error branch.
-type errReader struct{}
-
-func (errReader) Read([]byte) (int, error) { return 0, errors.New("read fail") }
-
-func TestParseMigration_ScannerError(t *testing.T) {
+func TestRegisterFromReaderPropagatesReadError(t *testing.T) {
 	m, _ := newTestMigrator(t)
-	if err := m.RegisterFromReader(errReader{}); err == nil {
-		t.Fatal("expected a scanner read error")
+	valid := strings.NewReader("-- +migrate Version 1\n-- +migrate Up\nSELECT 1;\n")
+	r := io.MultiReader(valid, iotest.ErrReader(io.ErrUnexpectedEOF))
+	if err := m.RegisterFromReader(r); !errors.Is(err, io.ErrUnexpectedEOF) {
+		t.Fatalf("RegisterFromReader error = %v, want wrapped unexpected EOF", err)
 	}
 }
 
