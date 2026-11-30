@@ -6,12 +6,10 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
-	"runtime/debug"
 	"slices"
 	"strings"
 
 	"github.com/DonaldMurillo/gofastr/core/handler"
-	"github.com/DonaldMurillo/gofastr/core/textsafe"
 )
 
 // PromptMessage is one prompts/get message: a role ("user" or "assistant") and a content block.
@@ -137,20 +135,7 @@ func gatedListResponse[T any](
 	if err != nil {
 		return newErrorResponse(req.ID, ErrInvalidParams, err.Error())
 	}
-	s.mu.RLock()
-	all := registry()
-	snapshot := make([]T, 0, len(all))
-	for _, v := range all {
-		snapshot = append(snapshot, v)
-	}
-	s.mu.RUnlock()
-	list := make([]T, 0, len(snapshot))
-	for _, v := range snapshot {
-		if gateRefused(gateOf(v), ctx) {
-			continue
-		}
-		list = append(list, v)
-	}
+	list := gatedSnapshot(s, registry, func(v T) T { return v }, func(v T) bool { return !gateRefused(gateOf(v), ctx) })
 	slices.SortFunc(list, less)
 	page, next := pageList(s, method, list, offset)
 	return newSuccessResponse(req.ID, wrap(page, next))
@@ -210,15 +195,10 @@ func (s *Server) handlePromptsGet(ctx context.Context, req Request) Response {
 }
 
 func (s *Server) getPromptMessages(ctx context.Context, p Prompt, args map[string]string) (out []PromptMessage, err error) {
-	defer func() {
-		if rec := recover(); rec != nil {
-			slog.Error("panic in MCP prompt handler recovered", "operation", "prompt handler",
-				"prompt", textsafe.SanitizeControlBytes(p.Name), "panic", textsafe.Recovered(rec), "stack", string(debug.Stack()))
-			out = nil
-			err = &RPCError{Code: ErrInternalError, Message: "internal prompt error"}
-		}
-	}()
-	return p.handler(ctx, args)
+	if guarded("prompt handler", func() { out, err = p.handler(ctx, args) }, nameAttr("prompt", p.Name)) {
+		return nil, &RPCError{Code: ErrInternalError, Message: "internal prompt error"}
+	}
+	return out, err
 }
 
 func handlerErrorResponse(ctx context.Context, req Request, err error, logMsg, genericMsg string, attrs ...slog.Attr) Response {
@@ -234,12 +214,8 @@ func (s *Server) checkPromptGate(ctx context.Context, p Prompt) (err error) {
 	if p.gate == nil {
 		return nil
 	}
-	defer func() {
-		if rec := recover(); rec != nil {
-			slog.Error("panic in MCP prompt gate recovered", "operation", "prompt gate",
-				"prompt", textsafe.SanitizeControlBytes(p.Name), "panic", textsafe.Recovered(rec), "stack", string(debug.Stack()))
-			err = &RPCError{Code: ErrInternalError, Message: "internal prompt error"}
-		}
-	}()
-	return p.gate(ctx)
+	if guarded("prompt gate", func() { err = p.gate(ctx) }, nameAttr("prompt", p.Name)) {
+		return &RPCError{Code: ErrInternalError, Message: "internal prompt error"}
+	}
+	return err
 }

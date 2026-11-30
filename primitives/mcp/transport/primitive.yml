@@ -6,7 +6,10 @@ docs:
   - framework/docs/content/mcp.md
 twins:
   - job: Answer a JSON-RPC response that cannot be encoded with -32603 under the request id instead of no line.
-    why: Each server encodes its own response type; core/mcp falls back to a null id when the id itself cannot encode, the harness does not need to because its ids stay raw JSON.
+    why: core/mcp and the harness control plane are separate JSON-RPC servers that encode different response types, core/mcp's Response with an any id and the harness's rpcResponse with a raw JSON id, so each falls back on its own type; core/mcp also needs a null-id last resort the raw id never needs.
+    status: apart
+    parity:
+      - framework/experimental/harness/control/mcpserver.TestUnencodableResultParity
     sites:
       - path: core/mcp/transport.go
         note: encodeResponse.
