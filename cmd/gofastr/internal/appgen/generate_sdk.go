@@ -539,10 +539,7 @@ func settleSDKSpec(opts *SdkOptions) (sdkSpec, error) {
 		}
 	}
 
-	apiPrefix := strings.Trim(strings.TrimSpace(opts.apiPrefix), "/")
-	if apiPrefix != "" {
-		apiPrefix = "/" + apiPrefix
-	}
+	apiPrefix := apiMountPrefix(opts.apiPrefix)
 
 	appName := sdkMarkdownSafe(opts.name)
 	spec := sdkSpec{

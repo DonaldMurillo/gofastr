@@ -112,3 +112,28 @@ func nearMisses(b *strings.Builder, v, other string) string {
 	}
 	return line
 }
+
+func scrubID(s string) string       { return sanitizeID(s) }
+func removeCtl(s string) string     { return sanitizeID(s) }
+func dropCtlBytes(s string) string  { return sanitizeID(s) }
+func scrubQuoteID(s string) string  { return sanitizeID(s) }
+func stripEscapeID(s string) string { return sanitizeID(s) }
+
+// Each strip name on its own, and strip-named escapers that are quiet.
+func eachStripName(b *strings.Builder, v string) {
+	if v != "" {
+		b.WriteString(scrubID(v)) // want `controlbytes: v is tested for emptiness before scrubID strips it`
+	}
+	if v != "" {
+		b.WriteString(removeCtl(v)) // want `controlbytes: v is tested for emptiness before removeCtl strips it`
+	}
+	if v != "" {
+		b.WriteString(dropCtlBytes(v)) // want `controlbytes: v is tested for emptiness before dropCtlBytes strips it`
+	}
+	if v != "" {
+		b.WriteString(scrubQuoteID(v))
+	}
+	if v != "" {
+		b.WriteString(stripEscapeID(v))
+	}
+}

@@ -169,3 +169,23 @@ func p12(s window2) window2 {
 	}
 	return s
 }
+
+func defaultSpan() time.Duration { return time.Hour }
+
+// A default-named call extends the lifetime as a default-named value does.
+func viaCall(span time.Duration) time.Duration {
+	if span <= 0 { // want `span <= 0 folds a NEGATIVE`
+		span = defaultSpan()
+	}
+	return span
+}
+
+type listener struct{ listenTimeout time.Duration }
+
+// An option that overrides only when positive keeps its default on the
+// skipped arm: a timeout field is not an expiry arm.
+func (l *listener) setTimeout(d time.Duration) {
+	if d > 0 {
+		l.listenTimeout = d
+	}
+}

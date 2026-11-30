@@ -3,6 +3,7 @@ summary: Kiln authoring and graduation to owned Go.
 code:
   - kiln/effect/
   - kiln/freeze/
+  - kiln/internal/responsestatus/
   - kiln/live/
   - kiln/render/
 docs:
@@ -43,7 +44,24 @@ invariants:
     enforced_by:
       - test: kiln/effect.TestInformationalStatusRejected
       - test: kiln/render.TestRespondJSONInformationalStatusOverHTTP
+  - id: routes-refuse-out-of-range-literal-response-status
+    rule: add_route and effect.Resolve share conversion and range checks. Both reject a numeric respond_json status that is not an integer from 200 to 999 after JSON decoding, and reject other non-null literals. A number rounded to an integer during JSON decoding counts as that integer. Saved routes still replay, and string expressions are checked at request time.
+    enforced_by:
+      - test: kiln/world.TestValidateRouteActionLiteralResponseStatus
+      - test: kiln/protocol.TestAddRouteRejectsLiteralResponseStatus
+      - test: kiln/protocol.TestAddRouteLiteralResponseStatusMatchesResolve
+      - test: kiln/journal.TestReplayLoadsReleasedRouteStatus
   - id: apply-routes-logs-and-500s-preheader-write-errors
     rule: Kiln render.Apply route handlers log any Response.WriteTo error and answer 500 when the error happens before response headers are written, rather than letting net/http emit an implicit empty 200; post-header write errors are logged without writing a second header or error body.
     enforced_by:
       - test: kiln/render.TestApplyRouteWriteToErrors
+twins:
+  - job: Canonicalize an API prefix to the path the framework mounts the entity API at.
+    why: Kiln still trims slashes off api_prefix by hand, so v1//api gives /v1//api in the PWA deny list and the route checks while framework.App mounts /v1/api; merge onto mountpath.NormalizePrefix as appgen, sdkdocs and battery/auth did in PR 950.
+    sites:
+      - path: kiln/render/uihost.go
+        note: the PWA deny list.
+      - path: kiln/world/validate.go
+        note: the api_prefix default and apiPrefix, which feed the route checks.
+      - path: internal/mountpath/mountpath.go
+        note: NormalizePrefix, used by framework.App and the generators.

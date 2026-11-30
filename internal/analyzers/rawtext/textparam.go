@@ -10,14 +10,6 @@ import (
 	"github.com/DonaldMurillo/gofastr/internal/analyzers/internal/astx"
 )
 
-// textParams maps each of the package's functions and methods to the
-// string parameters it writes into the page: a parameter passed straight
-// to render.Text, set as a label attribute (in a map literal or by
-// index, attrs["aria-label"] = p), set on a reader-facing field of a UI
-// component, or handed on at such a position of another function in the
-// map. Its call sites are uitext sinks too: chartEmpty(..., "No data
-// yet", ...) shipped English to every empty chart because the literal
-// sat one call away from the attribute it filled.
 func textParams(pass *analysis.Pass) map[*types.Func]map[int]bool {
 	type decl struct {
 		fn     *types.Func
@@ -65,8 +57,6 @@ func textParams(pass *analysis.Pass) map[*types.Func]map[int]bool {
 		out[d.fn][i] = true
 		return true
 	}
-	// Iterate to a fixpoint: a helper that forwards to another helper
-	// becomes a sink once the inner one is known to be.
 	for changed := true; changed; {
 		changed = false
 		for _, d := range decls {
@@ -102,8 +92,6 @@ func textParams(pass *analysis.Pass) map[*types.Func]map[int]bool {
 	return out
 }
 
-// labelIndex reports whether e is m["aria-label"] (or another label
-// attribute) on a string-keyed map.
 func labelIndex(pass *analysis.Pass, e ast.Expr) bool {
 	ix, ok := e.(*ast.IndexExpr)
 	if !ok {
@@ -116,9 +104,6 @@ func labelIndex(pass *analysis.Pass, e ast.Expr) bool {
 	return k.Value != nil && k.Value.Kind() == constant.String && labelAttrs[constant.StringVal(k.Value)]
 }
 
-// textValues are the values a composite literal writes into the page:
-// label attributes of a string-keyed map, and reader-facing string
-// fields of a UI component.
 func textValues(pass *analysis.Pass, lit *ast.CompositeLit) []ast.Expr {
 	t := pass.TypesInfo.TypeOf(lit)
 	if t == nil {
@@ -146,8 +131,6 @@ func textValues(pass *analysis.Pass, lit *ast.CompositeLit) []ast.Expr {
 	return out
 }
 
-// checkTextArgs reports English passed to a parameter that textParams
-// found writing into the page.
 func checkTextArgs(pass *analysis.Pass, call *ast.CallExpr, ui uiReporter) {
 	fn, _ := astx.CalleeFunc(pass, ast.Unparen(call.Fun))
 	sinks := ui.textParams[fn]

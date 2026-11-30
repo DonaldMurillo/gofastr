@@ -12,8 +12,6 @@ import (
 	retirednames "github.com/DonaldMurillo/gofastr/internal/retired/names"
 )
 
-// cssFile runs the CSS matchers over one stylesheet through the CSS
-// tokenizer.
 func (e *engine) cssFile(rel, src string) {
 	toks := ownstyle.Tokenize(src)
 	e.cssClasses(rel, toks)
@@ -22,11 +20,6 @@ func (e *engine) cssFile(rel, src string) {
 	e.cssDeclarations(rel, toks)
 }
 
-// cssDeclarations matches a declaration by property name and value. A
-// declaration starts right after "{" or ";" with an ident and a ":";
-// its value runs to the next ";" or "}", whitespace collapsed and a
-// trailing !important dropped. A "{" before either end means the run
-// was a nested rule's selector (a:hover {), which is dropped.
 func (e *engine) cssDeclarations(rel string, toks []ownstyle.Token) {
 	for i, t := range toks {
 		if t.Type != ownstyle.TokenIdent {
@@ -57,10 +50,6 @@ func (e *engine) cssDeclarations(rel string, toks []ownstyle.Token) {
 	}
 }
 
-// declarationValue reads a declaration value from toks[from:]: the
-// significant tokens up to ";" or "}", one space wherever whitespace or
-// a comment stood, with a trailing !important removed. ok is false when
-// a "{" comes first.
 func declarationValue(toks []ownstyle.Token, from int) (string, bool) {
 	var b strings.Builder
 	space := false
@@ -83,8 +72,6 @@ func declarationValue(toks []ownstyle.Token, from int) (string, bool) {
 	return "", false
 }
 
-// cutImportant strips a trailing "!important" (any case, any space
-// after the "!") from a collapsed value.
 func cutImportant(v string) string {
 	i := strings.LastIndexByte(v, '!')
 	if i < 0 || !strings.EqualFold(strings.TrimSpace(v[i+1:]), "important") {
@@ -93,11 +80,6 @@ func cutImportant(v string) string {
 	return strings.TrimSpace(v[:i])
 }
 
-// cssClasses matches ".name" class selectors (BEM forms count) in
-// selector preludes, including nested rules and @media blocks. A "."
-// followed by an ident is accepted only when a "{" proves the run was a
-// prelude; a ";" or "}" proves it sat inside a declaration value
-// (content: ".x", grid-template-areas: . a b) and drops it.
 func (e *engine) cssClasses(rel string, toks []ownstyle.Token) {
 	type classReference struct {
 		index      int
@@ -195,12 +177,6 @@ func classAttrValue(tokens []ownstyle.Token, start int) int {
 	return value
 }
 
-// cssUnescape decodes escapes in a raw ident token or string content the way the CSS
-// syntax spec consumes them: a backslash and one to six hex digits (plus
-// the one whitespace after them) is that code point, U+FFFD for zero, a
-// surrogate or anything past U+10FFFF; a backslash and any other
-// character is that character. Escaped string line breaks contribute nothing.
-// .ui\2d button names the class ui-button.
 func cssUnescape(raw string) string {
 	if !strings.Contains(raw, `\`) {
 		return raw
@@ -212,7 +188,7 @@ func cssUnescape(raw string) string {
 			i++
 			continue
 		}
-		i++ // the backslash
+		i++
 		if raw[i] == '\n' || raw[i] == '\r' || raw[i] == '\f' {
 			if raw[i] == '\r' && i+1 < len(raw) && raw[i+1] == '\n' {
 				i++
@@ -251,8 +227,6 @@ func isHexByte(c byte) bool {
 	return ('0' <= c && c <= '9') || ('a' <= c && c <= 'f') || ('A' <= c && c <= 'F')
 }
 
-// cssProperties matches custom property names: a declaration name (an
-// ident before ":") or a var() argument.
 func (e *engine) cssProperties(rel string, toks []ownstyle.Token) {
 	for i, t := range toks {
 		if t.Type != ownstyle.TokenIdent {
@@ -299,9 +273,6 @@ func prevSignificant(toks []ownstyle.Token, i int) int {
 	return -1
 }
 
-// selectorRun is one rule prelude, normalized: significant tokens
-// joined, one space where whitespace stood, none around a combinator
-// or a comma. starts maps each token's offset in text to its position.
 type selectorRun struct {
 	text       strings.Builder
 	starts     []selectorTok
@@ -339,8 +310,6 @@ func (s *selectorRun) add(t ownstyle.Token) {
 	s.starts = append(s.starts, position)
 }
 
-// normalizeSelector reads a registry selector the way cssSelectors reads
-// a prelude, so both sides compare in one spelling.
 func normalizeSelector(sel string) *selectorRun {
 	var run selectorRun
 	for _, t := range ownstyle.Tokenize(sel) {
@@ -349,11 +318,6 @@ func normalizeSelector(sel string) *selectorRun {
 	return &run
 }
 
-// cssSelectors matches a selector entry (".a > .b") inside a rule
-// prelude: the normalized compound appears in order, and does not run
-// on into a longer name (.cui-slot-bare is not .cui-slot). Preludes
-// are closed by "{"; a ";" or "}" first means the run was a
-// declaration, which is dropped.
 func (e *engine) cssSelectors(rel string, toks []ownstyle.Token) {
 	var run selectorRun
 	for _, t := range toks {

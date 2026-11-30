@@ -8,7 +8,8 @@ import (
 	"unicode/utf8"
 )
 
-// FormatDirective records byte offsets and zero-based operand positions in a fmt format.
+// FormatDirective records byte offsets and zero-based operand positions
+// in a fmt format.
 type FormatDirective struct {
 	Start, End   int
 	Verb         rune
@@ -19,7 +20,8 @@ type FormatDirective struct {
 	Invalid      bool
 }
 
-// FormatDirectives walks fmt directives, including literal percent signs and malformed directives.
+// FormatDirectives walks fmt directives, including literal percent signs
+// and malformed directives.
 func FormatDirectives(format string, argCount int) iter.Seq[FormatDirective] {
 	return func(yield func(FormatDirective) bool) {
 		next := 0
@@ -37,7 +39,8 @@ func FormatDirectives(format string, argCount int) iter.Seq[FormatDirective] {
 	}
 }
 
-// FormatVerbLen returns the byte length of an operand verb starting at a percent sign.
+// FormatVerbLen returns the byte length of an operand verb starting at a
+// percent sign.
 func FormatVerbLen(format string, offset int) int {
 	d := parseFormatDirective(format, offset, 0, math.MaxInt)
 	if d.Invalid || d.Verb == '%' {

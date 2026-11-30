@@ -1,0 +1,84 @@
+primitive: upgrade.scan.gocode
+summary: The typed Go matchers - uses, shapes, fields and imports - read through the type checker against the gofastr version the app builds with today.
+code:
+  - internal/upgrade/scan/symbols.go
+  - internal/upgrade/scan/uses_test.go
+  - internal/upgrade/scan/shapes_test.go
+  - internal/upgrade/scan/shapes_retired_test.go
+  - internal/upgrade/scan/imports_fields_test.go
+invariants:
+  - id: uses-resolve-to-the-declaring-object
+    rule: A uses symbol matches every identifier the type checker resolves to it - calls, method values, selectors through a promoted field, composite-literal keys, the fields of a generic type's instantiations - keyed by the type that declares a method or field, and a re-export alias also matches the type it names.
+    enforced_by:
+      - test: internal/upgrade/scan.TestUsesCall
+      - test: internal/upgrade/scan.TestUsesMethodValue
+      - test: internal/upgrade/scan.TestUsesPromotedField
+      - test: internal/upgrade/scan.TestUsesCompositeKey
+      - test: internal/upgrade/scan.TestUsesGenericInstantiation
+      - test: internal/upgrade/scan.TestUsesGenericFieldOrigin
+      - test: internal/upgrade/scan.TestUsesAliasTypeLiteral
+      - test: internal/upgrade/scan.TestUsesAliasTypeAssertion
+      - test: internal/upgrade/scan.TestUsesAliasReceiverSelection
+  - id: implementations-are-uses
+    rule: A uses symbol naming an interface method also matches every method an app type declares that makes it implement the interface, in any package and whether or not that package imports the interface's, judged against the interface as the method's own load type-checked it, and never against a test variant's copy of the interface's package.
+    enforced_by:
+      - test: internal/upgrade/scan.TestUsesInterfaceImplJudgedByPlainPackage
+      - test: internal/upgrade/scan.TestUsesInterfaceImplMethods
+      - test: internal/upgrade/scan.TestUsesInterfaceImplOtherTypeSilent
+      - test: internal/upgrade/scan.TestUsesInterfaceImplNoImport
+      - test: internal/upgrade/scan.TestUsesInterfaceImplAcrossLoads
+      - test: internal/upgrade/scan.TestUsesInterfaceImplInConfigurationLoad
+    applies:
+      - internal/upgrade/scan/run.go
+  - id: shapes-read-the-printed-type
+    rule: A shapes entry hits a use, or an implementing method, whose type printed with packages by name and every alias resolved matches its regex; an implementation that misses only that method because of its old shape is still read.
+    enforced_by:
+      - test: internal/upgrade/scan.TestShapesFuncOldSignatureHits
+      - test: internal/upgrade/scan.TestShapesFieldOldTypeHits
+      - test: internal/upgrade/scan.TestShapesDefAliasedParamHits
+      - test: internal/upgrade/scan.TestShapesDefRetiredSignatureHits
+      - test: internal/upgrade/scan.TestShapesDefRetiredNeedsOtherMethods
+  - id: shape-refusals-are-kept-for-the-fallback
+    rule: A use whose shape the regex refuses is no hit, but its line and column are kept so a compile error there that names the symbol becomes one.
+    enforced_by:
+      - test: internal/upgrade/scan.TestFallbackShapeCallExplained
+      - test: internal/upgrade/scan.TestFallbackShapeFieldTypeExplained
+  - id: field-values-follow-one-level
+    rule: A key, value or refused condition reads the field's value inline, assigned (cfg.F = v), written by key (cfg.F["k"] = v, key conditions only), or through the single initialiser of the variable or constant it names in any scanned package; a reassigned variable or one bound by a multi-value assignment is not followed, keys compare ASCII case folded, and a key hit lands on the key.
+    enforced_by:
+      - test: internal/upgrade/scan.TestFieldsKeyLocalVarFollow
+      - test: internal/upgrade/scan.TestFieldsKeySelectorAssign
+      - test: internal/upgrade/scan.TestFieldsKeyIndexWrite
+      - test: internal/upgrade/scan.TestFieldsValueSelectorAssign
+      - test: internal/upgrade/scan.TestFieldsKeyVarOtherFile
+      - test: internal/upgrade/scan.TestFieldsKeyVarOtherPkg
+      - test: internal/upgrade/scan.TestFieldsVarReassignedSilent
+      - test: internal/upgrade/scan.TestFieldsVarReassignedOtherPkgSilent
+      - test: internal/upgrade/scan.TestFieldsKeyMultiValueAssignNotFollowed
+      - test: internal/upgrade/scan.TestFieldsKeyCaseFolds
+  - id: bare-fields-are-literal-keys
+    rule: A fields entry with no condition hits the field written as a composite-literal key and nothing else.
+    enforced_by:
+      - test: internal/upgrade/scan.TestFieldsBareWantIsALiteralKey
+  - id: imports-whole-path
+    rule: An imports entry matches its exact path, and one ending in "/..." matches the path and every path below it, never a sibling that shares its prefix.
+    enforced_by:
+      - test: internal/upgrade/scan.TestImportsSubtree
+      - test: internal/upgrade/scan.TestImportsSharedPrefixSilent
+decisions:
+  - id: bare-fields-are-literal-keys
+    date: 2026-11-29
+    status: accepted
+    decision: An unconditioned fields entry matches only the field as a composite-literal key.
+    rejected:
+      - option: Match every reference to the field, assignments and reads included.
+        why: That is what naming the field under uses does; a note that must see every reference lists it there.
+    revisit_if: A shipped review note lists a field under fields alone and an app sets that field by assignment.
+    upholds: [bare-fields-are-literal-keys]
+  - id: generic-signatures-keep-their-aliases
+    date: 2026-11-29
+    status: accepted
+    decision: unaliasDeep returns a generic signature as it is.
+    rejected:
+      - option: Rebuild it with every alias resolved, like other signatures.
+        why: types.NewSignatureType would drop its type parameters.

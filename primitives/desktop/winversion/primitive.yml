@@ -1,0 +1,49 @@
+primitive: desktop.winversion
+summary: The VERSIONINFO resource a Windows desktop build carries, rendered by gofastr desktop build and read back, in pure Go on any host, by the updater and gofastr desktop feed, in internal/winversion.
+code:
+  - internal/winversion/
+docs:
+  - framework/docs/content/desktop.md
+on_change:
+  - The writer and every reader of the resource go through this package, so a change to Render or to the reader changes what desktop build embeds and what the Windows updater and desktop feed accept; run the Windows updater tests in windows-init.yml.
+invariants:
+  - id: render-reads-back
+    rule: ParseStrings of Render(info) returns ProductVersion and GoFastrAppID as info's Version and ID, beside the file names derived from info.Name.
+    enforced_by:
+      - test: internal/winversion.TestRenderParseRoundTrip
+      - test: internal/winversion.TestReadFindsTheVersionInPE32AndPE32Plus
+  - id: fixed-version-from-parts
+    rule: Render writes info.Parts as the fixed file and product versions, major and minor in the high word and patch and build in the low one.
+    enforced_by:
+      - test: internal/winversion.TestRenderWritesTheFixedFileVersion
+  - id: reader-reads-the-section-table
+    rule: The reader finds the resource directory from the optional header's data directory, at offset 96 for PE32 and 112 for PE32+, and the section that holds it.
+    enforced_by:
+      - test: internal/winversion.TestReadFindsTheVersionInPE32AndPE32Plus
+  - id: reader-is-bounded
+    rule: The reader refuses, with ErrNoVersion, a resource section over 16 MiB, a version tree deeper than four levels, a data entry outside its section and a text value without its NUL, and returns data or ErrNoVersion for any damaged blob, never a panic.
+    enforced_by:
+      - test: internal/winversion.TestReadRefusesAnOversizedResourceSection
+      - test: internal/winversion.TestParseStringsBoundsTheDepth
+      - test: internal/winversion.TestFindVersionRefusesOutOfRangeData
+      - test: internal/winversion.TestParseStringsRefusesMalformedTextValues
+      - test: internal/winversion.TestParseStringsSurvivesDamage
+  - id: only-the-rt-version-id
+    rule: findVersion takes the type entry whose numeric ID is 16, never a named entry whose offset bits read 16, and ParseStrings refuses an empty string table.
+    enforced_by:
+      - test: internal/winversion.TestFindVersionSkipsANamedEntry
+      - test: internal/winversion.TestFindVersionWithoutVersionType
+      - test: internal/winversion.TestParseStringsRefusesAnEmptyTable
+  - id: first-duplicate-wins
+    rule: A string key that appears twice in the table keeps its first value.
+    enforced_by:
+      - test: internal/winversion.TestParseStringsKeepsTheFirstOfADuplicateKey
+decisions:
+  - id: own-pe-header-reader
+    date: 2026-11-29
+    status: accepted
+    decision: The reader parses the DOS stub, PE header, data directories and section table itself.
+    rejected:
+      - option: debug/pe.
+        why: The resource-update API that embeds the version rewrites the file and leaves the COFF symbol-table pointer aimed past the end, which debug/pe refuses.
+    upholds: [reader-reads-the-section-table]

@@ -1,15 +1,5 @@
-// Package localstoragetest holds the shared swap-window security suite
-// for the repo's LocalStorage implementations (battery/storage's local
-// backend and core/upload's): the mid-resolution symlink-plant scenarios
-// pinning the window between a key's containment being proven on the
-// resolved chain and the operation's first filesystem syscall. Each
-// implementation runs the suite through its own store constructor, its
-// own afterResolve seam, and its own SECURITY wording, so breaking
-// either implementation still fails its own package's test.
-//
-// The package has no test files of its own by design: its behavior is
-// exercised through the packages that import it (see
-// scripts/coverage-floors.sh on helper packages).
+// Package localstoragetest holds the swap-window security suite both
+// LocalStorage implementations run.
 package localstoragetest
 
 import (
@@ -24,8 +14,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/internal/fileperm"
 )
 
-// Store is the surface the suite drives; both LocalStorage
-// implementations satisfy it structurally.
+// Store is the surface the suite drives.
 type Store interface {
 	Save(ctx context.Context, key string, r io.Reader) error
 	Delete(ctx context.Context, key string) error
@@ -39,33 +28,19 @@ type Suite struct {
 	// NewStore returns a store rooted at base.
 	NewStore func(t testing.TB, base string) Store
 
-	// SetSeam installs fn as the implementation's afterResolve seam —
-	// the post-resolution, pre-syscall window every plant runs in. fn
-	// may be nil, which restores the production state. The suite
-	// installs one wrapper per scenario and clears the seam on cleanup;
-	// tests must not run in parallel while it is installed.
+	// SetSeam installs fn as the implementation's afterResolve seam, or
+	// clears it for nil. Tests must not run in parallel while it is set.
 	SetSeam func(fn func(string))
 
-	// Tag prefixes the SECURITY failure tags ("storage", "upload") so a
-	// failure stays attributable to the implementation that leaked.
+	// Tag prefixes the SECURITY failure tags.
 	Tag string
 
-	// RootNoun names the containment boundary in failure messages
-	// ("BaseDir", "the storage root").
+	// RootNoun names the containment boundary in failure messages.
 	RootNoun string
 }
 
-// RefusesMidResolvePlant runs the shared scenario table.
-//
-// Family: F3 path canonicalization at filesystem sinks (TOCTOU between
-// the resolved containment proof and the syscalls that follow it).
-// Property: proving containment on the symlink-RESOLVED chain and then
-// issuing the syscall is not containment: a symlink planted into the
-// root AFTER the resolution must still be refused — by the kernel, at
-// the syscall, not by a check that already ran. Every surface sits
-// behind the implementation's resolver, whose resolution the plant must
-// not be able to invalidate between proof and use; the afterResolve
-// seam drives the interleave deterministically and is nil in production.
+// RefusesMidResolvePlant plants a symlink after each key resolves and
+// fails when Get, GetRange, Exists, Delete or Save reaches outside the root.
 func (s Suite) RefusesMidResolvePlant(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("symlink planting and POSIX containment semantics are not portable on Windows")
@@ -77,7 +52,6 @@ func (s Suite) RefusesMidResolvePlant(t *testing.T) {
 	if err := fileperm.WriteOwnerOnly(secret, []byte("OUTSIDE-SECRET")); err != nil {
 		t.Fatal(err)
 	}
-	// The Delete surface needs a victim file under a swappable parent.
 	outsideSub := filepath.Join(outside, "sub")
 	if err := os.MkdirAll(outsideSub, 0o700); err != nil {
 		t.Fatal(err)
@@ -93,11 +67,6 @@ func (s Suite) RefusesMidResolvePlant(t *testing.T) {
 
 	ctx := context.Background()
 
-	// --- Read surfaces: leaf symlink planted at a key that resolved
-	// clean (it did not exist), between resolution and the open. ---
-	// plantLeafSymlink is the shared shape of every read-surface
-	// scenario below: the outside secret lands as a leaf symlink at an
-	// already-resolved key after the resolution saw a clean tree.
 	plantLeafSymlink := func(t *testing.T) {
 		install(func() {
 			_ = os.Symlink(secret, filepath.Join(base, "victim.txt"))
@@ -142,8 +111,6 @@ func (s Suite) RefusesMidResolvePlant(t *testing.T) {
 		}
 	})
 
-	// --- Delete surface: parent directory swapped for a symlink after
-	// the key resolved through the real directory. ---
 	t.Run("Delete", func(t *testing.T) {
 		inRootSub := filepath.Join(base, "sub")
 		if err := os.MkdirAll(inRootSub, 0o700); err != nil {
@@ -154,8 +121,6 @@ func (s Suite) RefusesMidResolvePlant(t *testing.T) {
 		}
 		store := s.NewStore(t, base)
 		install(func() {
-			// Resolution has already proven the chain (it saw the real
-			// directory); the plant may now reshape it freely.
 			if err := os.Remove(filepath.Join(inRootSub, "victim.txt")); err != nil {
 				t.Errorf("swap: remove in-root victim: %v", err)
 				return
@@ -179,8 +144,6 @@ func (s Suite) RefusesMidResolvePlant(t *testing.T) {
 		}
 	})
 
-	// --- Save surface: same parent swap; the staged write must not
-	// land outside the root. ---
 	t.Run("Save", func(t *testing.T) {
 		inRootSub := filepath.Join(base, "sub2")
 		if err := os.MkdirAll(inRootSub, 0o700); err != nil {

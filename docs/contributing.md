@@ -91,13 +91,15 @@ The registry paragraph that opened this list is still in `AGENTS.md`.
   `-buildvcs=false` (repolint's `vettool-buildvcs` rule): go vet caches
   each result under the vettool binary's hash, and a commit stamped into
   the binary makes every commit re-vet everything. The registered set is
-  `internal/analyzers/suite/suite.go`. Each analyzer's own package doc
-  carries the bug shape it catches, the fix spelling it accepts and the
-  postures it deliberately stays silent on: read it when a finding
-  fires. `internal/analyzers/README.md` catalogs what the audit rounds
-  added or widened: analyzers, contracts rules (`GOFASTR14xx`), runtime
-  JS lints (`core-ui/check`) and doc gates. It is not the full list; the
-  suite file is. The rule most code trips
+  `internal/analyzers/suite/suite.go`. Each analyzer package's registry
+  entry, `tools.analyzers.<package>`, holds the bug shapes its analyzers
+  catch and the postures they stay quiet on, and each diagnostic names
+  the fix: read them when a finding fires. Where a diagnostic's name is
+  not its package (`clienttimeout` lives in `hygiene`), the analyzer
+  index in `internal/analyzers/README.md` gives the package in brackets.
+  `internal/analyzers/README.md` indexes the analyzers, one line each,
+  and lists the lints and gates that hold the same kind of rule outside
+  the vet suite. The rule most code trips
   is `mapwriter`: never range a map while writing output, iterate
   `slices.Sorted(maps.Keys(m))`, so SSR/email/prompt bytes are
   deterministic. New invariants go in

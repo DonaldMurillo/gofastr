@@ -20,5 +20,6 @@ func TestLaxEnvelope(t *testing.T) {
 		"xownvia",     // fact reaches a package that never imports xown
 		"xopts",       // I6: a strict decode passing options is still strict
 		"xrawdiscard", // I11: a discarded CheckObjectKeys earns no credit
+		"xmore",
 	)
 }

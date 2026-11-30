@@ -27,11 +27,9 @@ type Registry struct {
 	Root       string
 	Primitives []*Primitive
 	byID       map[string]*Primitive
-	// unparsed holds the ids of primitives whose file did not parse, so a
-	// child is not told its parent is missing.
-	unparsed map[string]bool
-	dir      *os.Root
-	fsys     fs.FS
+	unparsed   map[string]bool
+	dir        *os.Root
+	fsys       fs.FS
 }
 
 // Close releases the directory handle the registry reads the tree
@@ -56,16 +54,23 @@ type Primitive struct {
 	Decisions  []Decision
 }
 
-// Twin is one job done in more than one place: a defect or a change in
-// one site probably belongs in the others. It is a debt, recorded until
-// the sites become one implementation, and Why says what keeps them
-// apart today.
+// Twin is one job done in more than one place. Why says what keeps the
+// sites apart. Status is TwinApart when their code cannot be shared and
+// empty while they wait to be merged; Parity names the tests that pin
+// the sites together.
 type Twin struct {
-	Job   string
-	Why   string
-	Sites []Site
-	Line  int
+	Job    string
+	Why    string
+	Status string
+	Parity []Ref
+	Sites  []Site
+	Line   int
 }
+
+const TwinApart = "apart"
+
+// Apart reports whether the twin is kept apart rather than waiting to be merged.
+func (t Twin) Apart() bool { return t.Status == TwinApart }
 
 type Site struct {
 	Path string
@@ -145,7 +150,6 @@ func (f Finding) String() string { return fmt.Sprintf("%s:%d: %s", f.File, f.Lin
 
 var idPattern = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
 
-// yamlErrorLine reads the line out of a core/yaml parse error.
 var yamlErrorLine = regexp.MustCompile(`^yaml:(\d+):`)
 
 // Load reads every primitive under root/primitives. Content problems come
@@ -170,8 +174,6 @@ func Load(root string) (*Registry, []Finding, error) {
 		}
 		segments := strings.Split(strings.Trim(strings.TrimPrefix(path.Dir(rel), Dir), "/"), "/")
 		id := strings.Join(segments, ".")
-		// The id is the directory path joined with dots, so a dot inside a
-		// directory name would name a different primitive than its place.
 		for _, seg := range segments {
 			if seg != "" && !idPattern.MatchString(seg) {
 				findings = append(findings, Finding{File: rel, Line: 1, Msg: fmt.Sprintf("directory %q is not a kebab-case primitive name", seg)})
@@ -372,10 +374,13 @@ func parsePrimitive(file, id string, src []byte, findings *[]Finding) *Primitive
 		})
 	}
 	for _, n := range d.list(root, "twins") {
-		if !d.mapping(n, "twins entry", "job", "why", "sites") {
+		if !d.mapping(n, "twins entry", "job", "why", "status", "parity", "sites") {
 			continue
 		}
-		twin := Twin{Job: d.str(n, "job", true), Why: d.str(n, "why", true), Line: n.Line}
+		twin := Twin{Job: d.str(n, "job", true), Why: d.str(n, "why", true), Status: d.str(n, "status", false), Parity: d.refs(n, "parity"), Line: n.Line}
+		if v := n.Map["status"]; v != nil && v.Kind == coreyaml.Scalar && twin.Status == "" {
+			d.errf(v.Line, "status for twins entry %q is empty: write apart, or leave status out while the sites wait to be merged", twin.Job)
+		}
 		for _, s := range d.list(n, "sites") {
 			if !d.mapping(s, "site", "path", "note") {
 				continue

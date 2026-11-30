@@ -23,7 +23,7 @@ twins:
         note: The secure test in SecurityHeaders that gates HSTS.
       - path: core/middleware/csrf.go
         note: The secure test in CSRF that sets the cookie's Secure flag and __Host- prefix.
-  - job: Bound a map keyed by client-chosen values with an absolute cap that sheds to 90 percent of it, cheapest entries first.
+  - job: Bound a map keyed by client-chosen values with an absolute cap and shed to 90 percent of it when live entries must be evicted, cheapest entries first.
     why: The rate-limit buckets rank by tokens left and the idempotency entries by in-flight state and last access, so the ranking differs while the cap and low-water shape is copied.
     sites:
       - path: core/middleware/ratelimit.go

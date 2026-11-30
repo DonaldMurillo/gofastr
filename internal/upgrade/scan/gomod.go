@@ -37,8 +37,6 @@ func (e *engine) gomodFiles() {
 	})
 }
 
-// gomodMatchers reads the app's go.mod go directive and reports notes
-// whose go_below it undercuts. The toolchain line never rescues it.
 func (e *engine) gomodMatchers(moduleRoot string) {
 	if len(e.gomodNotes) == 0 {
 		return
@@ -79,13 +77,6 @@ func (e *engine) gomodMatchers(moduleRoot string) {
 	}
 }
 
-// goVersionLess compares go directive spellings as Go versions
-// ("1.26.3" < "1.27"): both normalised to vMAJOR.MINOR.PATCH for semver.
-// The order is the go command's own: a bare language version sits
-// below every release of its minor and a prerelease below the final
-// release, so 1.26 < 1.26rc1 < 1.26.0 < 1.27, and a go 1.27rc1
-// directive is not below 1.27. Unparsable versions compare as equal,
-// never below.
 func goVersionLess(a, b string) bool {
 	va, aok := normalizeGoVersion(a)
 	vb, bok := normalizeGoVersion(b)
@@ -95,9 +86,6 @@ func goVersionLess(a, b string) bool {
 	return semver.Compare(va, vb) < 0
 }
 
-// goPrerelease splits a trailing Go prerelease suffix (rcN, betaN,
-// alphaN) off a version: "1.26rc1" is ("1.26", "rc.1"). The dotted
-// form makes semver order rc2 below rc10 and beta below rc.
 func goPrerelease(s string) (string, string, bool) {
 	for _, tag := range []string{"alpha", "beta", "rc"} {
 		i := strings.LastIndex(s, tag)
@@ -149,10 +137,6 @@ func normalizeGoVersion(s string) (string, bool) {
 	case pre != "":
 		v += "-" + pre
 	case bare:
-		// Go orders a bare language version below every release of
-		// its minor, prereleases included: 1.26 < 1.26rc1 < 1.26.0.
-		// A numeric prerelease sorts below an alphanumeric one, so
-		// v1.26.0-0 lands under v1.26.0-rc.1 and under v1.26.0.
 		v += "-0"
 	}
 	return v, true

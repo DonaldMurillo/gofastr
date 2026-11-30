@@ -1,0 +1,53 @@
+primitive: tools.analyzers.recoverlog
+summary: The recoverlog analyzer, which reports a recover() value that reaches a log sink in the same function, or one same-package helper deep, without a control-byte scrub.
+code:
+  - internal/analyzers/recoverlog/
+invariants:
+  - id: recovered-value-at-a-sink-fires
+    rule: A recover() result reaching one of logsink.Shapes is reported, directly, through a local assigned or declared from it, inside a composite or binary expression, or through a call whose result is a string, an interface or a pointer to one of those.
+    enforced_by:
+      - test: internal/analyzers/recoverlog.TestRecoverLog
+      - test: internal/analyzers/recoverlog.TestRecoverLogEverySink
+  - id: one-helper-hop
+    rule: A recover() value passed to a same-package function or method whose own body sinks that parameter unscrubbed is reported at the call, naming the helper; a helper that scrubs first is quiet, and taint does not cross package boundaries.
+    enforced_by:
+      - test: internal/analyzers/recoverlog.TestRecoverLog
+  - id: scrub-is-named
+    rule: A call whose name matches scrub, sanitiz, strip or recovered (core/textsafe.Recovered is the fix) clears the value, and a truncate-named helper does not.
+    enforced_by:
+      - test: internal/analyzers/recoverlog.TestRecoverLog
+  - id: quote-only-format-clears
+    rule: fmt.Sprintf with a literal format holding at least one verb, every verb %q or %T, clears the value; one %v or %s beside them renders it raw.
+    enforced_by:
+      - test: internal/analyzers/recoverlog.TestRecoverLog
+  - id: non-carrying-results-are-quiet
+    rule: A call whose result is a bool, a number, a struct or a buffer does not carry the value onward, and a recover() value that reaches no log sink is not reported.
+    enforced_by:
+      - test: internal/analyzers/recoverlog.TestRecoverLog
+  - id: tests-and-top-level-literals
+    rule: _test.go files are skipped, and a function literal bound at package level is checked like a declaration.
+    enforced_by:
+      - test: internal/analyzers/recoverlog.TestRecoverLog
+      - test: internal/analyzers/recoverlog.TestRecoverLogEverySink
+  - id: no-double-report-with-controlbytes
+    rule: Recoverlog reports the recover() source at an in-function log sink and controlbytes stays quiet there; controlbytes reports a recover() value carried into a same-package struct field that a reporter seam later logs, and recoverlog stays quiet there.
+    judge: Does this change make recoverlog and controlbytes both report the same call, or neither report a recover() value they split between them?
+    applies:
+      - internal/analyzers/controlbytes/controlbytes.go
+decisions:
+  - id: truncate-is-not-a-scrub
+    date: 2026-09-07
+    status: accepted
+    decision: A truncate-named helper never clears a recovered value.
+    rejected:
+      - option: count truncateLog as a scrub
+        why: It caps the length and passes every control byte, the shape core/handler and core/middleware shipped.
+    upholds: [scrub-is-named]
+  - id: any-percent-q-cleared-nothing
+    date: 2026-09-07
+    status: accepted
+    decision: Only a format whose every verb is %q or %T clears the value.
+    rejected:
+      - option: clear any format containing %q
+        why: A %q beside a %v still renders the value raw.
+    upholds: [quote-only-format-clears]

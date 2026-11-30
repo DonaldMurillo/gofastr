@@ -28,6 +28,7 @@ func TestImportsSubtree(t *testing.T) {
 	src := `package main
 
 import (
+	_ "example.com/kit/patterns"
 	_ "example.com/kit/patterns/accordion"
 	_ "example.com/kit/patterns/tree"
 	_ "example.com/kit/patterns/treeview"
@@ -35,9 +36,14 @@ import (
 
 func main() {}
 `
+	kit := map[string]string{"patterns/patterns.go": "package patterns\n"}
+	for rel, src := range defaultKit {
+		kit[rel] = src
+	}
 	n := &upgrade.Note{Find: upgrade.Find{Imports: []string{"example.com/kit/patterns/..."}}}
-	res := mustRun(t, newWorkspace(t, defaultKit, map[string]string{"main.go": src}), n)
+	res := mustRun(t, newWorkspace(t, kit, map[string]string{"main.go": src}), n)
 	wantHits(t, res, n,
+		hitAt(src, `"example.com/kit/patterns"`, "main.go", "import example.com/kit/patterns"),
 		hitAt(src, `"example.com/kit/patterns/accordion"`, "main.go", "import example.com/kit/patterns/accordion"),
 		hitAt(src, `"example.com/kit/patterns/tree"`, "main.go", "import example.com/kit/patterns/tree"),
 		hitAt(src, `"example.com/kit/patterns/treeview"`, "main.go", "import example.com/kit/patterns/treeview"))
@@ -168,6 +174,43 @@ func main() {
 	res := mustRun(t, newWorkspace(t, defaultKit, map[string]string{"main.go": src}), n)
 	wantHits(t, res, n,
 		hitAt(src, `"disabled"`, "main.go", "field example.com/kit/ui.ButtonConfig.ExtraAttrs key disabled"))
+}
+
+// A fields entry with no condition matches the field as a literal key only.
+func TestFieldsBareWantIsALiteralKey(t *testing.T) {
+	src := `package main
+
+import "example.com/kit/ui"
+
+func main() {
+	cfg := ui.ButtonConfig{ExtraAttrs: nil}
+	cfg.ExtraAttrs = nil
+	_ = cfg
+}
+`
+	f := keyWantField()
+	f.Key = ""
+	n := &upgrade.Note{Find: upgrade.Find{Fields: []upgrade.FieldMatch{f}}}
+	res := mustRun(t, newWorkspace(t, defaultKit, map[string]string{"main.go": src}), n)
+	wantHits(t, res, n, hitAt(src, "ExtraAttrs: nil", "main.go", "field example.com/kit/ui.ButtonConfig.ExtraAttrs"))
+}
+
+// A variable bound by a multi-value assignment is not followed.
+func TestFieldsKeyMultiValueAssignNotFollowed(t *testing.T) {
+	src := `package main
+
+import "example.com/kit/ui"
+
+func pair() (int, map[string]string) { return 0, map[string]string{"disabled": ""} }
+
+func main() {
+	_, attrs := pair()
+	_ = ui.ButtonConfig{ExtraAttrs: attrs}
+}
+`
+	n := &upgrade.Note{Find: upgrade.Find{Fields: []upgrade.FieldMatch{keyWantField()}}}
+	res := mustRun(t, newWorkspace(t, defaultKit, map[string]string{"main.go": src}), n)
+	wantHits(t, res, n)
 }
 
 func TestFieldsKeySelectorAssign(t *testing.T) {

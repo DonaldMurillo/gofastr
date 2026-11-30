@@ -1,12 +1,10 @@
 // Package tokenbucket provides the per-socket token-bucket rate limiter
-// the realtime surfaces (rtc rooms, assist sockets) share: rate tokens
-// per second, burst 2x rate, no initial leniency beyond the burst.
+// the realtime surfaces share.
 package tokenbucket
 
 import "time"
 
-// Bucket is a per-socket token bucket: rate tokens per second, burst 2x
-// rate, no initial leniency beyond the burst.
+// Bucket is a token bucket: rate tokens per second, burst 2x rate.
 type Bucket struct {
 	rate   float64
 	burst  float64

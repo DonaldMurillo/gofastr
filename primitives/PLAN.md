@@ -397,9 +397,80 @@ Left unproven: the Windows and macOS desktop packaging rules, whose tests
 run only there (the Windows ones in `windows-init.yml`), and the
 Postgres-only migrate checks. Neither was watched failing here.
 
-The replay eval after it has not run yet.
+The replay eval after it ran on 2026-11-29 and held every number
+(`2026-11-29-replay-cmd-gofastr-sweep.md`): every graded cell fixed the
+reported path (20 of 20), the entries written knowing the bugs held 12 of
+12 and `node-block-entity` 22 of 24, and `form-field-typo` went 6 of 10.
+One `index-name-collision` cell hit its cap on a `framework/migrate` test
+that fails only because cells run as root, so the next fix to the eval is
+to run them as another user. The two follow-ups were swept in the stack
+below: `appspec.go` is seven files by job, 23.4% to 2.4%, under six new
+children of `appgen.app`, and `verifycmd`, 18.1% to 1.2%, is
+`contracts.verify`.
 
-Next: `internal/`. The repository as a whole is at 8.8%.
+`internal/` is swept, 21.0% to 3.8%, its tests 10.3% to 9.8%, in a stack
+of eight PRs split by job. Every one of its package directories is in
+`TestCoveredPackagesHaveNoUnownedFile`. Per group (before, after):
+
+| Group | Code before | Code after | Tests before | Tests after |
+|---|---|---|---|---|
+| analyzers (73 analyzers, 6 helpers) | 21.6% | 1.7% | 9.9% | 9.4% |
+| upgrade | 17.7% | 2.0% | 9.3% | 9.2% |
+| telemetry | 18.4% | 7.1% | 8.5% | 8.0% |
+| testapps | 22.3% | 12.8% ** | 14.9% | 14.6% |
+| primitives | 5.8% | 4.0% | 1.8% | 1.9% |
+| the 61 leaf packages | 21.8% | 8.1% * | 8.0% | 7.3% |
+
+In the leaf packages, starred, what remains is a one-line doc on each
+exported identifier of packages a few dozen lines long. In `testapps`,
+double-starred, `desktop-notes` and `webmcp-remote-assist` keep their
+comments: the `gofastr-host` skill sends app authors to them, the
+`cli.chrome/copied-packages-keep-their-docs` case. The other test apps
+are under 4%. The analyzers are `tools.analyzers`, one child per
+analyzer; `contracts.suite` owns the registered set, which `gofastr
+verify` runs too.
+
+The stack added 158 primitives, about 840 invariants (9 more judged only)
+and about 260 decisions, and over 400 tests and fixtures for rules whose
+named tests passed with the code broken. It recorded 6 twins and merged
+14, among them the analyzers' copies of the plumbing checks and of
+`qualifiedCallee` (now `astx`), telemetry's two day readers (`readDay`)
+and appgen's two import bases. Fixed on the way:
+
+- `telemetry.Steps` dropped every span whose parent chain looped, so the
+  waterfall and `gofastr telemetry request` were missing them;
+- generated screens posted to a path the server never mounted when
+  `api_prefix` was written as `v1//api` or `./v1/api`;
+- `allow`: a stand-alone vettool marker followed by a blank line silenced
+  nothing, where the contracts marker covers the next non-blank line;
+- `credfetch` never classified a client built in a local and returned,
+  `divlimit` never read `/=` and `%=`, and `listheader` read only the
+  first argument of `strings.EqualFold`;
+- `growmap`, `nostore`, `rootread` and `timestampid` each reported a site
+  they claim to allow (`rootread` and `rootwrite` both reported one
+  `os.Remove`).
+
+None of the analyzer fixes reports a new site in the tree. Flagged, not
+fixed: an upgrade registry `fields` entry without a condition matches a
+composite-literal key only, so two of v0.23.0's notes (the site header's
+Brand field and the cluster's Wrap field) miss plain assignments
+(recorded as a decision with `revisit_if`).
+
+The top of the stack starts step 3: a twins entry can say `status:
+apart`, and must then name its `parity` tests, and lint counts the two
+kinds apart (`156 twins left to merge, 1 kept apart`).
+
+Left judged only: 8 rules, listed in each PR. Left unproven: the
+Windows and macOS rules of `fileperm`, `atomicfile`, `filelock` and
+`procalive`, whose tests run only there, and `ecommerce`'s order-totals
+lock, which needs Postgres.
+
+The repository as a whole is at 6.0%, its tests at 11.8%. The replay
+eval after this stack held every number against the 2026-11-29 base: all
+20 graded cells fixed the reported path and every sibling path, two cells
+rose within noise, and the run cost $24.65
+(`evals/primitives/results/2026-11-30-replay-internal-sweep.md`). Step 2 is
+done.
 
 ### 3. Bring the known twins in, and merge them
 
@@ -409,6 +480,19 @@ code cannot be shared, with a parity test.
 
 Done when `go run ./cmd/primitives lint` counts no twin whose reason is
 work not yet done.
+
+Status: lint can now count it. A twins entry that stays apart says
+`status: apart` and names its `parity` tests, and lint refuses one that
+names none; an entry without `status` is left to merge. Lint reports
+`156 twins left to merge, 1 kept apart`: the auth battery's copy of
+`mountpath.NormalizePrefix`, which `gofastr unmount` keeps from importing
+`internal/`. Next: sort the 156, merge the ones that can be merged and
+mark the rest apart (`battery/relay`'s copy of the path checks is the
+same case). The first merges are the
+three the `internal/analyzers` sweep found across its agents:
+`recovercallback`'s copies of the `astx` plumbing checks, `rootwrite`'s
+`callerParams` and `rootread`'s `scopeOf`, and the read-to-EOF sink table
+of `unboundedresp` and `unboundedbody`.
 
 ### 4. Cover the rest of the framework
 

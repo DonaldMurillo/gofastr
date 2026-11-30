@@ -73,3 +73,21 @@ func constantDivisor(rows int) int {
 func floatDivide(total float64, limit int) float64 {
 	return total / float64(limit)
 }
+
+// parseInt64AndPage parses the divisor with ParseInt.
+func parseInt64AndPage(r *http.Request, rows int64) (int64, error) {
+	size, err := strconv.ParseInt(r.URL.Query().Get("size"), 10, 64)
+	if err != nil {
+		return 0, err
+	}
+	return rows / size, nil // want `integer division by size`
+}
+
+// parseUintAndPage parses the divisor with ParseUint.
+func parseUintAndPage(r *http.Request, rows uint64) (uint64, error) {
+	n, err := strconv.ParseUint(r.URL.Query().Get("n"), 10, 64)
+	if err != nil {
+		return 0, err
+	}
+	return rows % n, nil // want `integer division by n`
+}

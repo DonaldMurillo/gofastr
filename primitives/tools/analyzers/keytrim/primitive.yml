@@ -1,0 +1,33 @@
+primitive: tools.analyzers.keytrim
+summary: The keytrim analyzer, which reports a whitespace trim rewriting an identity value that is then used as a key, so selecting " x " acts on record "x".
+code:
+  - internal/analyzers/keytrim/
+invariants:
+  - id: every-whitespace-trim-spelling
+    rule: strings.TrimSpace, bytes.TrimSpace, strings.Trim, TrimLeft or TrimRight with a constant, non-empty, all-whitespace cutset, and strings.TrimFunc with unicode.IsSpace are trims; an empty cutset, which removes nothing, and a cutset holding any other character are not.
+    enforced_by:
+      - test: internal/analyzers/keytrim.TestKeyTrim
+  - id: identity-names
+    rule: An identity operand is an identifier or field named id or ids, ending in ID, IDs, Id or Ids after a lowercase letter, digit or underscore, or the whole token tenant or actor alone or joined to key, id or ids; names that only contain id or tenant (valid, tenantName) are not.
+    enforced_by:
+      - test: internal/analyzers/keytrim.TestKeyTrim
+  - id: identity-request-reads
+    rule: A url.Values Get, Request FormValue, PostFormValue or PathValue, or Header.Get with a literal key of identity shape is an identity operand, the Header.Get key read in canonical form; a Get on any other type or with a non-literal key is not.
+    enforced_by:
+      - test: internal/analyzers/keytrim.TestKeyTrim
+  - id: locals-and-conversions-are-followed
+    rule: A local bound to an identity operand counts as one, and a string or []byte conversion around the operand is looked through.
+    enforced_by:
+      - test: internal/analyzers/keytrim.TestKeyTrim
+  - id: presence-checks-and-raw-json-are-quiet
+    rule: A trim whose result is only compared with "" or passed to len is quiet, as is a trim of a json.RawMessage or a jsontext.Value spelled directly (jsontextID), through aliases, and anything in a _test.go file.
+    enforced_by:
+      - test: internal/analyzers/keytrim.TestKeyTrim
+decisions:
+  - id: display-sanitizers-are-out-of-reach
+    date: 2026-11-29
+    status: accepted
+    decision: The rule covers trims only, not the control-byte scrub that audit trails apply to tenant, record and actor ids, nor a setup wizard that trims every field in one loop.
+    rejected:
+      - option: Report sanitizeAuditField and loops that trim every submitted field.
+        why: A call-site rule cannot tell the identity-column use of a display sanitizer from the log-sink use that controlbytes requires, and the wizard loop names no identity.

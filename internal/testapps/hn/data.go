@@ -1,9 +1,5 @@
 package main
 
-// The data layer: three entities declared through the framework, stored
-// in SQLite, read through typed queries. The app serves no CRUD routes;
-// the pages are the only way in, and they only read.
-
 import (
 	"context"
 	"database/sql"
@@ -39,8 +35,7 @@ type Story struct {
 	Hot         float64 `json:"hot"`
 }
 
-// CommentRow is one stored comment; ParentID is empty for a top-level
-// comment.
+// CommentRow is one stored comment; ParentID is empty at the top level.
 type CommentRow struct {
 	ID       string `json:"id"`
 	StoryID  string `json:"storyId"`
@@ -50,8 +45,6 @@ type CommentRow struct {
 	Body     string `json:"body"`
 }
 
-// registerEntities declares the three tables. CRUD routes are off: the
-// dataset is read-only and the HTML pages are the whole interface.
 func registerEntities(app *framework.App) {
 	app.Entity("users", framework.EntityConfig{
 		Exposure:   &framework.ExposureConfig{CRUD: new(false)},
@@ -101,8 +94,6 @@ func registerEntities(app *framework.App) {
 	})
 }
 
-// store reads the dataset. One handler per entity; the typed queries
-// built on them decode rows into the structs above.
 type store struct {
 	app                      *framework.App
 	users, stories, comments *crud.CrudHandler
@@ -130,7 +121,6 @@ func newStore(app *framework.App) (*store, error) {
 	return &s, nil
 }
 
-// errNotFound is what a lookup of a missing row returns.
 var errNotFound = errors.New("hn: not found")
 
 var (
@@ -142,19 +132,14 @@ var (
 	colAuthor = framework.NewStringColumn("author")
 )
 
-// list names one of the story lists and how it is ranked.
 type list struct {
-	// Path is the list's own route.
-	Path string
-	// Title is the page title and the list's label.
+	Path  string
 	Title string
 	// Kind narrows to one kind of story; empty is every kind but jobs.
 	Kind string
 	// ByTime ranks newest first; otherwise by hotness.
 	ByTime bool
-	// Cap stops the list after this many stories (the top list holds
-	// 300, like the real one).
-	Cap int
+	Cap    int
 }
 
 var (
@@ -165,8 +150,6 @@ var (
 	listJobs   = list{Path: "/jobs", Title: "Jobs", Kind: "job", ByTime: true}
 )
 
-// page reads one page of a list and the list's page count. A page past
-// the end is errNotFound.
 func (s *store) page(ctx context.Context, l list, page int) ([]*Story, int, error) {
 	q := func() *crud.TypedQuery[Story] {
 		q := framework.NewTypedQuery[Story](s.stories)
@@ -199,17 +182,14 @@ func (s *store) page(ctx context.Context, l list, page int) ([]*Story, int, erro
 	return out, pages, err
 }
 
-// story reads one story.
 func (s *store) story(ctx context.Context, id string) (*Story, error) {
 	return first(framework.NewTypedQuery[Story](s.stories).Where(colID.Eq(id)).First(ctx))
 }
 
-// user reads one user.
 func (s *store) user(ctx context.Context, id string) (*User, error) {
 	return first(framework.NewTypedQuery[User](s.users).Where(colID.Eq(id)).First(ctx))
 }
 
-// thread reads a story's comments, oldest first.
 func (s *store) thread(ctx context.Context, storyID string) ([]*CommentRow, error) {
 	return framework.NewTypedQuery[CommentRow](s.comments).
 		Where(colStory.Eq(storyID)).
@@ -217,7 +197,6 @@ func (s *store) thread(ctx context.Context, storyID string) ([]*CommentRow, erro
 		Find(ctx)
 }
 
-// submissions counts what a user posted.
 func (s *store) submissions(ctx context.Context, author string) (int, error) {
 	return framework.NewTypedQuery[Story](s.stories).Where(colAuthor.Eq(author)).Count(ctx)
 }
@@ -232,10 +211,6 @@ func first[T any](v *T, err error) (*T, error) {
 	return v, nil
 }
 
-// seed writes the generated dataset when the tables are empty. It goes
-// through the entities' own create path, in one transaction: a seed
-// that fails part-way leaves the tables empty, so the next start seeds
-// again instead of keeping users with no stories for good.
 func (s *store) seed(ctx context.Context) error {
 	n, err := framework.NewTypedQuery[User](s.users).Count(ctx)
 	if err != nil {
@@ -259,8 +234,6 @@ func (s *store) seed(ctx context.Context) error {
 	})
 }
 
-// rower is a struct that writes itself as a create body, keyed by
-// column name.
 type rower interface{ row() map[string]any }
 
 func (u User) row() map[string]any {
@@ -282,8 +255,6 @@ func (c CommentRow) row() map[string]any {
 	}
 }
 
-// batch inserts rows in chunks; inside seed's transaction every chunk
-// joins it.
 func batch[T rower](ctx context.Context, h *crud.CrudHandler, rows []T) error {
 	for chunk := range slices.Chunk(rows, 1000) {
 		bodies := make([]map[string]any, len(chunk))

@@ -75,6 +75,8 @@ func TestScanStartTags(t *testing.T) {
 		{"attr with quoted markup value", `<div data-a="<b class=x>">`, []string{`div[data-a][]`}},
 		{"equals before name", `<div =x class=y>`, []string{`div[=x class][y]`}},
 		{"empty class", `<div class="">`, []string{`div[class][]`}},
+		{"longer close tag name", `<script></scripting><div class="ui-button"></script><i>`, []string{`script[][]`, `i[][]`}},
+		{"unterminated quoted class", `<div class="ui-button x`, []string{`div[class][ui-button x]`}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

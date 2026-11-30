@@ -1,11 +1,5 @@
-// Package linuxbundle is the Linux desktop bundle: the fixed five-file
-// payload `gofastr desktop build --format=tar.gz` writes, its
-// manifest, and the installed form `gofastr desktop install` makes of
-// it under the user's data directory with an install receipt.
-//
-// The CLI's install and uninstall and the desktop battery's updater
-// all read and write bundles through this package, so a bundle the
-// updater swaps in is one uninstall accepts.
+// Package linuxbundle is the Linux desktop bundle, its manifest and its
+// installed form with an install receipt.
 package linuxbundle
 
 import (
@@ -43,9 +37,7 @@ const (
 	// MaxReceipt is the largest install receipt read back.
 	MaxReceipt = 64 << 10
 
-	// SideSep joins an installation's directory name to "old" and "new"
-	// for the copies an update keeps beside it. The app id grammar has no
-	// "~", so <id>~old never names another installed app.
+	// SideSep joins an installation's directory name to "old", "new" and "lock".
 	SideSep = "~"
 
 	maxPayloadFile = 16 << 20
@@ -94,10 +86,8 @@ type Receipt struct {
 	DesktopSHA256  string `json:"desktop_sha256"`
 }
 
-// LockName is the file beside an installation that an update of app id
-// and its uninstall each hold for their whole length, so neither runs
-// while the other is part way through. The "~" keeps it off every app's
-// own name.
+// LockName is the file an update of app id and its uninstall each hold
+// for their whole length.
 func LockName(id string) string { return id + SideSep + "lock" }
 
 // NewReceipt is the receipt of an installation of manifest with these launcher and desktop entry bytes.
@@ -140,11 +130,8 @@ func RootName(id, version, arch string) (string, error) {
 	return root, nil
 }
 
-// ParseManifest decodes manifest.json strictly, the manifest and each
-// inventory entry refusing unknown or repeated fields, and refuses a
-// schema, entry point or platform other than this format's and an id,
-// name, version or embedded scheme off their grammars. It checks no
-// file: Open does.
+// ParseManifest decodes manifest.json strictly and checks its identity;
+// it checks no file.
 func ParseManifest(raw []byte) (Manifest, error) {
 	var manifest Manifest
 	if err := handler.UnmarshalStrict(raw, &manifest); err != nil {
@@ -173,10 +160,8 @@ func ParseManifest(raw []byte) (Manifest, error) {
 	return manifest, nil
 }
 
-// CheckIdentity refuses a manifest whose embedded scheme, id, name or
-// version is off its grammar, or whose platform and id and version make
-// no safe archive root. gofastr desktop build checks its flags through
-// it too, so a bundle it writes is one Open accepts.
+// CheckIdentity refuses a manifest whose scheme, id, name or version is
+// off its grammar or that makes no safe archive root.
 func CheckIdentity(m Manifest) error {
 	if m.EmbeddedScheme != "" && !ValidScheme(m.EmbeddedScheme) {
 		return fmt.Errorf("embedded scheme %q must match %s", m.EmbeddedScheme, SchemeGrammar)
@@ -237,9 +222,6 @@ func DesktopEntry(manifest Manifest, root, launcher string) ([]byte, error) {
 		return nil, fmt.Errorf("embedded scheme %q must match %s", manifest.EmbeddedScheme, SchemeGrammar)
 	}
 	quoted := `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`, "`", "\\`", `$`, `\$`, `%`, `%%`).Replace(launcher) + `"`
-	// GIO checks Exec's executable before expanding %% into literal %. A
-	// fixed shell executable keeps arbitrary installation paths in an argument.
-	// There is no -c: the file is our generated launcher; URLs remain argv.
 	command := "/bin/sh " + EscapeDesktopString(quoted)
 	mime := ""
 	if manifest.EmbeddedScheme != "" {

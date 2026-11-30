@@ -1,0 +1,58 @@
+primitive: tools.analyzers.worldreadable
+summary: The worldreadable analyzer, which reports state and secret files and directories created with group or other permission bits, and owner-only creates that leave a pre-existing looser file readable.
+code:
+  - internal/analyzers/worldreadable/
+invariants:
+  - id: loose-constant-mode-fires
+    rule: os.WriteFile, atomicfile.Rewrite, a write-flag os.OpenFile, os.Mkdir and os.MkdirAll with a constant mode carrying group or other bits, and os.Create (0o666), are reported unless a quiet posture holds; a constant is anything the type checker folds, a conversion, a named const, fs.ModePerm or an or-expression.
+    enforced_by:
+      - test: internal/analyzers/worldreadable.TestWorldReadableFiresOnStateSites
+  - id: policy-postures-are-quiet
+    rule: A mode that is not constant, an owner-only mode, and a file mode with execute bits are not reported by the loose-mode arm.
+    enforced_by:
+      - test: internal/analyzers/worldreadable.TestWorldReadableFiresOnStateSites
+  - id: existing-or-throwaway-paths-are-quiet
+    rule: A write under a root bound to os.MkdirTemp, os.CreateTemp or t.TempDir, and a write to a path this function read or opened before the write, or that a same-package caller read before passing it, are quiet; a read after the write proves nothing.
+    enforced_by:
+      - test: internal/analyzers/worldreadable.TestWorldReadableFiresOnStateSites
+  - id: public-artifacts-are-quiet
+    rule: A path whose visible final name ends in a generated-source or static-asset extension, or whose provenance names an output root (output, outdir, dist, dst, dest, build, static, assets, public, migration, sarif), directly or through a same-package caller's argument, is public and quiet.
+    enforced_by:
+      - test: internal/analyzers/worldreadable.TestWorldReadableFiresOnStateSites
+  - id: directory-judged-by-its-contents
+    rule: A directory is quiet when every write reachable into it, in the function, through an os.CreateTemp minted in it, or one same-package helper hop, is public or owner-only, or when it is the parent of a write whose mode the caller passes; a directory with no reachable writer is reported.
+    enforced_by:
+      - test: internal/analyzers/worldreadable.TestWorldReadableFiresOnStateSites
+  - id: writer-postures-are-quiet
+    rule: A writer whose name contains baseline, an unexported function no non-test code calls, and a _test.go file are not reported.
+    enforced_by:
+      - test: internal/analyzers/worldreadable.TestWorldReadableFiresOnStateSites
+  - id: owner-only-create-arm
+    rule: os.WriteFile or atomicfile.Rewrite with an owner-only constant mode is reported, because the mode applies only at create, unless the path is under a temp root or is the Name() of a file this function minted with os.CreateTemp; a fileperm.Restrict after the write does not quiet it.
+    enforced_by:
+      - test: internal/analyzers/worldreadable.TestWorldReadableFiresOnStateSites
+  - id: restrict-arm
+    rule: An owner-only os.OpenFile with O_CREATE and no O_EXCL followed by fileperm.Restrict on the same path is reported unless the open's own handle is tightened (Chmod or fileperm.RestrictOpenFile) or os.Chmod runs on the path; an OpenFile with no Restrict is quiet.
+    enforced_by:
+      - test: internal/analyzers/worldreadable.TestWorldReadableFiresOnStateSites
+  - id: handle-tightening-follows-the-open-into-its-function-literal
+    rule: An owner-only OpenFile site can receive credit for tightening its own handle inside a function literal that encloses the open. An unrelated function literal cannot supply the tighten.
+    enforced_by:
+      - test: internal/analyzers/worldreadable.TestWorldReadableFiresOnStateSites
+decisions:
+  - id: default-is-fire
+    date: 2026-09-03
+    status: accepted
+    decision: A constant group or world mode on a write whose path does not prove itself public is reported, and every carve-out is judged from the write's own path expression, never from its content.
+    rejected:
+      - option: fire only on paths that look secret
+        why: The round's probes found a password-hash dump, a JWT secret journal and session exports written 0644, none named like a secret, while the repo's own discipline for state is 0600/0700 plus fileperm.Restrict.
+    upholds: [loose-constant-mode-fires]
+  - id: restrict-arm-needs-a-restrict
+    date: 2026-10-28
+    status: accepted
+    decision: The restrict arm fires only where a fileperm.Restrict follows the open, since that call shows the author meant the file to be owner-only even when it already existed.
+    rejected:
+      - option: fire on every owner-only OpenFile without O_EXCL
+        why: A lock file or a log claims nothing about an existing file's mode, and firing on each is noise.
+    upholds: [restrict-arm]

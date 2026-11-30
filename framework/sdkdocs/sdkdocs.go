@@ -32,6 +32,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/entity"
 	"github.com/DonaldMurillo/gofastr/framework/sdk"
 	"github.com/DonaldMurillo/gofastr/internal/asciicase"
+	"github.com/DonaldMurillo/gofastr/internal/mountpath"
 )
 
 // Config configures the SDK docs site.
@@ -126,10 +127,7 @@ func Mount(coreApp *app.App, r *router.Router, cfg Config) error {
 			cfg.AppName = "This app"
 		}
 	}
-	cfg.APIPrefix = strings.Trim(cfg.APIPrefix, "/")
-	if cfg.APIPrefix != "" {
-		cfg.APIPrefix = "/" + cfg.APIPrefix
-	}
+	cfg.APIPrefix = mountpath.NormalizePrefix(cfg.APIPrefix)
 
 	s := &site{cfg: cfg}
 	base := cfg.BasePath

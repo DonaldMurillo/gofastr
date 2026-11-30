@@ -116,3 +116,20 @@ func multilineBlockBare(b []byte) {
 	*/
 	_ = json.Unmarshal(b, &x) // want `json.Unmarshal error discarded`
 }
+
+// An allow-file directive waives a contracts rule; it silences no vet
+// analyzer, on its own line or the next.
+func fileMarker(b []byte) {
+	var x v
+	//gofastr:allow-file(discardeddecode) the vettool reads line markers only
+	_ = json.Unmarshal(b, &x) // want `json.Unmarshal error discarded`
+}
+
+// A stand-alone marker covers the next non-blank line, as the contracts
+// directive does.
+func blankLineBelow(b []byte) {
+	var x v
+	//gofastr:allow(discardeddecode) best-effort render of bytes already validated by the caller
+
+	_ = json.Unmarshal(b, &x)
+}

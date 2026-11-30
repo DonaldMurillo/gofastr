@@ -7,9 +7,11 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os/exec"
+	"slices"
 	"testing"
 	"time"
 
+	cdpbrowser "github.com/chromedp/cdproto/browser"
 	"github.com/chromedp/cdproto/cdp"
 	"github.com/chromedp/cdproto/target"
 	"github.com/chromedp/chromedp"
@@ -281,5 +283,27 @@ func TestReferenceOptionsGetPrivateChrome(t *testing.T) {
 func TestNoSharingOnWindows(t *testing.T) {
 	if sh := reaperShell("windows"); sh != "" {
 		t.Errorf("reaperShell(windows) = %q, want none", sh)
+	}
+}
+
+// TestNormalMotionBaseline: every Chrome starts with
+// force-prefers-no-reduced-motion, so a host's reduced-motion setting
+// never reaches a test that did not ask for it.
+func TestNormalMotionBaseline(t *testing.T) {
+	ctx := Context(t)
+	c := chromedp.FromContext(ctx)
+	args, err := cdpbrowser.GetBrowserCommandLine().Do(cdp.WithExecutor(ctx, c.Browser))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(args, "--force-prefers-no-reduced-motion") {
+		t.Errorf("Chrome started without --force-prefers-no-reduced-motion: %q", args)
+	}
+	var reduce bool
+	if err := chromedp.Run(ctx, chromedp.Evaluate(`matchMedia("(prefers-reduced-motion: reduce)").matches`, &reduce)); err != nil {
+		t.Fatal(err)
+	}
+	if reduce {
+		t.Error("the window prefers reduced motion")
 	}
 }

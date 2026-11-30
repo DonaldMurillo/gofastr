@@ -1,28 +1,5 @@
-// Package dsnredact strips credentials from database DSNs so the
-// remainder can be logged or committed (host/db name are configuration,
-// not secrets). It is the one canonical redactor, lifted verbatim from
-// cmd/gofastr/internal/appgen/appspec.go::redactDSN (the rules there were proven
-// against the round-5 probes; the two test-infra twins that drifted from
-// them are its callers now).
-//
-// Rules:
-//
-//   - A DSN that carries no detectable secret is returned unchanged:
-//     SQLite file DSNs and passwordless URLs round-trip verbatim.
-//   - URL form: userinfo passwords and password/sslpassword query parameters
-//     are removed. Unreadable query strings are dropped in full.
-//     An '@' after a raw authority delimiter is ambiguous userinfo even when
-//     parsing succeeds; only the scheme prefix is retained.
-//     A URL url.Parse rejects (e.g. a
-//     password containing a bad % escape) is cut TEXTUALLY at the LAST
-//     '@' before removing query or fragment text. Raw delimiters inside
-//     malformed passwords cannot safely delimit the authority; ambiguous
-//     at signs across those delimiters discard the whole remainder. Fails closed:
-//     an unparsable URL that carries a userinfo section is treated as
-//     secret-bearing.
-//   - key=value form (libpq): password and sslpassword assignments are dropped
-//     whole, allowing whitespace around '=' and quoted or escaped values.
-//     Splitting on whitespace alone would leak the password's tail.
+// Package dsnredact strips credentials from database DSNs so the rest can
+// be logged or committed.
 package dsnredact
 
 import (
@@ -69,9 +46,6 @@ func Redact(dsn string) string {
 		}
 		return dsn[:i+3] + rest
 	}
-	// key=value form: drop the password pair. Values may be libpq
-	// single-quoted and contain spaces (password='a b'), so split
-	// quote-aware; a bare strings.Fields would leak the quoted tail.
 	fields := splitFields(dsn)
 	kept := fields[:0]
 	for _, f := range fields {
@@ -85,23 +59,8 @@ func Redact(dsn string) string {
 	return strings.Join(kept, " ")
 }
 
-// HasSecret reports whether dsn carries a detectable credential: a
-// url.Parse-able userinfo password, a textual userinfo section on a URL
-// url.Parse rejects, a password/sslpassword URL query parameter, or a libpq
-// password/sslpassword assignment with optional whitespace around '='.
-// An '@' beyond a raw authority delimiter also counts as a secret, even if
-// url.Parse accepts a numeric password prefix as a port.
-// SQLite file DSNs without credentials return
-// false: nothing to hide.
-//
-// Fails CLOSED on URL-form DSNs that url.Parse rejects: if there is a
-// userinfo section or query we cannot prove holds no credential, treat it as
-// secret-bearing rather than passing it through verbatim.
-//
-// Exported as the one credential-shape rule for DSNs (Redact routes
-// through it). It replaces the former in-tree copies: cmd/gofastr's
-// dsnHasSecret and kiln/freeze's DSNHasSecret, which were kept in
-// lockstep only by parallel security tests.
+// HasSecret reports whether dsn carries a credential, failing closed on a
+// URL url.Parse rejects that has a userinfo section or a query.
 func HasSecret(dsn string) bool {
 	if dsn == "" {
 		return false
@@ -144,8 +103,6 @@ func ambiguousURLUserinfo(dsn string) bool {
 	return separator >= 0 && strings.LastIndexByte(remainder, '@') > separator
 }
 
-// splitFields reads whole libpq assignments, including whitespace around '=',
-// single-quoted values and backslash escapes inside or outside quotes.
 func splitFields(dsn string) []string {
 	var fields []string
 	for offset := 0; offset < len(dsn); {

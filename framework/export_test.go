@@ -79,6 +79,38 @@ func TestAppExportStatic_NoHostErrors(t *testing.T) {
 	}
 }
 
+func TestAppExportStaticBasePath(t *testing.T) {
+	site := coreapp.NewApp("export-base-test")
+	site.Register("/about", &exportHomeComp{}, nil)
+	site.Redirect("/old", "/about")
+	fwApp := NewApp(WithoutDefaultMiddleware()).Mount(uihost.New(site))
+
+	t.Run("root", func(t *testing.T) {
+		dir := t.TempDir()
+		if err := fwApp.ExportStatic(context.Background(), dir, "/"); err != nil {
+			t.Fatal(err)
+		}
+		rules, err := os.ReadFile(filepath.Join(dir, "_redirects"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want := "/old /about/ 308\n"; string(rules) != want {
+			t.Errorf("_redirects = %q, want %q", rules, want)
+		}
+	})
+	t.Run("invalid", func(t *testing.T) {
+		dir := filepath.Join(t.TempDir(), "site")
+		err := fwApp.ExportStatic(context.Background(), dir, "docs")
+		want := `static: invalid base path "docs": use a clean absolute URL path such as /docs, or / for the root`
+		if err == nil || err.Error() != want {
+			t.Fatalf("ExportStatic error = %v, want %q", err, want)
+		}
+		if _, err := os.Stat(dir); !os.IsNotExist(err) {
+			t.Errorf("output directory must not be created: stat returned %v", err)
+		}
+	})
+}
+
 // TestStartExportsWhenAsked: with GOFASTR_EXPORT set, Start writes the
 // export and returns instead of serving (`gofastr export` runs the app
 // this way).

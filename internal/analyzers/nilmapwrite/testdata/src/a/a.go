@@ -63,6 +63,48 @@ func Guarded(fn hookFunc, m map[string]any) error {
 	return fn(context.Background(), m)
 }
 
+// Each guard alone is enough: a nil test, a length test, a reassignment.
+func NilReturns(fn hookFunc, m map[string]any) error {
+	if m == nil {
+		return nil
+	}
+	return fn(context.Background(), m)
+}
+
+func LenReturns(fn hookFunc, m map[string]any) error {
+	if len(m) < 1 {
+		return nil
+	}
+	return fn(context.Background(), m)
+}
+
+// A length test against anything but 0 or 1 says nothing about nil.
+func LenFive(fn hookFunc, m map[string]any) error {
+	if len(m) > 5 {
+		return nil
+	}
+	return fn(context.Background(), m) // want `LenFive hands its map parameter m to a callback`
+}
+
+func Reassigned(fn hookFunc, m map[string]any, fill func() map[string]any) error {
+	m = fill()
+	return fn(context.Background(), m)
+}
+
+// An increment is a write, and a guard after the site guards nothing.
+func Bump(m map[string]int) map[string]int {
+	m["n"]++ // want `Bump writes into its map parameter m and then hands it on`
+	return m
+}
+
+func LateGuard(fn hookFunc, m map[string]any) error {
+	err := fn(context.Background(), m) // want `LateGuard hands its map parameter m to a callback`
+	if m == nil {
+		return nil
+	}
+	return err
+}
+
 // Render is the working-copy shape: it sets attrs then hands them on.
 func Render(attrs map[string]string, el func(map[string]string) string) string {
 	attrs["type"] = "button" // want `Render writes into its map parameter attrs and then hands it on`

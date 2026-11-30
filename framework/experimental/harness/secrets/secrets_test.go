@@ -1,10 +1,51 @@
 package secrets
 
 import (
+	"errors"
+	"fmt"
+	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"testing/iotest"
 )
+
+func TestReadPendingDiscardsKeysOnReadError(t *testing.T) {
+	const key = "HARNESS_PARTIAL_READ_TEST_API_KEY"
+	t.Setenv(key, "")
+	if err := os.Unsetenv(key); err != nil {
+		t.Fatal(err)
+	}
+	valid := strings.NewReader(key + "=fixture\n")
+	r := io.MultiReader(valid, iotest.ErrReader(io.ErrUnexpectedEOF))
+	pending, err := readPending(r, "env")
+	if !errors.Is(err, io.ErrUnexpectedEOF) || len(pending) != 0 {
+		t.Fatalf("readPending returned %d pending keys, error %v; want no keys and unexpected EOF", len(pending), err)
+	}
+}
+
+func TestReadPendingLimitsFileSize(t *testing.T) {
+	path := filepath.Join(".harness-secrets", "env")
+	for _, size := range []int{maxSecretsFileBytes, maxSecretsFileBytes + 32} {
+		t.Run(fmt.Sprint(size), func(t *testing.T) {
+			r := strings.NewReader("#" + strings.Repeat("x", size-1))
+			pending, err := readPending(r, path)
+			if size == maxSecretsFileBytes {
+				if err != nil {
+					t.Fatalf("exactly at the limit: %v", err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), path) || !strings.Contains(err.Error(), fmt.Sprintf("%d-byte limit", maxSecretsFileBytes)) || len(pending) != 0 {
+				t.Errorf("oversize read returned %d keys and error %v; want a path and size error and no keys", len(pending), err)
+			}
+			if got, want := size-r.Len(), maxSecretsFileBytes+1; got != want {
+				t.Errorf("read %d bytes from oversize file, want %d", got, want)
+			}
+		})
+	}
+}
 
 func TestLoadFromAndWalkUp(t *testing.T) {
 	// Set up: <tmp>/.git, <tmp>/.harness-secrets/env, <tmp>/a/b/c

@@ -49,7 +49,7 @@ invariants:
       - test: cmd/gofastr/internal/appgen.TestEntityFormRelationMountKeepsDefaultOption
       - test: internal/fieldtext.TestForm
     applies:
-      - cmd/gofastr/internal/appgen/appspec.go
+      - cmd/gofastr/internal/appgen/appspec_forms.go
   - id: create-returns-to-its-origin
     rule: A create opened as an intercepted drawer navigates back to the page under it, and otherwise to the list base.
     enforced_by:

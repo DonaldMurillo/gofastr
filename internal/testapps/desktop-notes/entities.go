@@ -83,12 +83,8 @@ func registerNotesHooks(app *framework.App, d *desktop.Battery) {
 
 // notifyOnSave reads the notify_on_save preference (default true).
 // Before Run opens the app state store (the --serve shape) that is
-// the default, matching the notification's history of never failing
-// the save.
+// the default.
 func notifyOnSave(d *desktop.Battery) bool {
-	if d == nil {
-		return true
-	}
 	return d.Preferences().Bool("notify_on_save")
 }
 

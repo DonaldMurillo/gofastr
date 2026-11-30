@@ -9,10 +9,6 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/settings"
 )
 
-// reportUnmounted is verify's account of unmounted copies: each copy the
-// settings file lists, a warning for one older than the gofastr release
-// go.mod requires, for an entry whose directory holds no files, and for
-// a file marked as a copy of a package the settings file does not list.
 func reportUnmounted(root string, marked []provenanceEntry, note, noteWarn func(string, ...any)) {
 	settingsPath, entries, err := project.UnmountedSettings(root)
 	if err != nil {

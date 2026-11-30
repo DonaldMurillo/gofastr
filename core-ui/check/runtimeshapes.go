@@ -38,6 +38,16 @@ func newlineOffsets(s string) []int {
 	return out
 }
 
+func newJSSource(path, src string) jsSource {
+	return jsSource{
+		Path:       path,
+		Src:        src,
+		Code:       stripJS(src, keepJSLiterals),
+		Blank:      stripJS(src, blankJSLiterals),
+		lineStarts: newlineOffsets(src),
+	}
+}
+
 func loadJSSources(roots ...string) ([]jsSource, error) {
 	var dirs []string
 	var files []string
@@ -100,13 +110,7 @@ func loadJSSources(roots ...string) ([]jsSource, error) {
 		if err != nil {
 			return nil, fmt.Errorf("runtime-shape lint: %w", err)
 		}
-		out = append(out, jsSource{
-			Path:       f,
-			Src:        string(raw),
-			Code:       stripJS(string(raw), keepJSLiterals),
-			Blank:      stripJS(string(raw), blankJSLiterals),
-			lineStarts: newlineOffsets(string(raw)),
-		})
+		out = append(out, newJSSource(f, string(raw)))
 	}
 	return out, nil
 }

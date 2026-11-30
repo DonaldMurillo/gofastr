@@ -1,42 +1,8 @@
-// Package combinedparse catches a command's merged stdout and stderr
-// read as a value: parsed, compared, or handed back to the caller.
-//
-// The bug (round 12 S3-02, 94e342b64): the deploy runner ran ssh with
-// `cmd.Stdout, cmd.Stderr = &out, &out` and returned the one buffer.
-// deploy split it with strings.Fields and expected two lines, `uname -m`
-// and the mktemp directory. On first contact ssh prints "Warning:
-// Permanently added ... to the list of known hosts." on stderr, so the
-// split saw extra words and the first deploy to every new server
-// failed. The install step's sentinel parse broke the same way. The fix
-// reads stdout as the value and keeps stderr for the error message.
-//
-// Shape: inside one function, a merged output (the []byte from
-// (*exec.Cmd).CombinedOutput, or a buffer whose address is assigned to
-// both Stdout and Stderr of one exec.Cmd, read through its String or
-// Bytes method) reaches a value use:
-//   - an argument to a parser: strings or bytes Fields, Split, Lines,
-//     Cut, HasPrefix and their kin, strconv.Parse* and Atoi,
-//     json.Unmarshal, a json.Decoder or bufio.Scanner over it, or a
-//     regexp Find or Match method;
-//   - a comparison with a non-empty constant, or a switch tag;
-//   - a non-error result of a return statement, or an assignment to a
-//     struct field.
-//
-// The merged output stays tainted through string and []byte
-// conversions, the strings and bytes trim and case helpers, a reader
-// over it (strings.NewReader, bytes.NewReader, bytes.NewBuffer), and a
-// local assigned from any of those.
-//
-// Silent postures, deliberately:
-//   - the output only reaches an error, a log line or a writer
-//     (fmt.Errorf, t.Fatalf, Fprintf, a logger): stderr is what the
-//     reader of an error message wants;
-//   - strings.Contains and Index on the output: matching a known
-//     message in either stream is how callers detect a tool's
-//     complaint, and the merged stream is the right input for it;
-//   - a len check, an empty-string comparison, or a call to a
-//     package-local function: the taint does not follow calls;
-//   - _test.go files.
+// Package combinedparse reports a command's merged stdout and stderr
+// (CombinedOutput, or one buffer set as both Stdout and Stderr) that
+// reaches a parser, a comparison with a non-empty constant, a switch, a
+// non-error return or a struct field: a warning on stderr then changes
+// the value. Read stdout alone and keep stderr for the error.
 package combinedparse
 
 import (
@@ -55,7 +21,6 @@ var Analyzer = &analysis.Analyzer{
 	Run:  run,
 }
 
-// parsers are the functions that read their argument as data.
 var parsers = map[string]bool{}
 
 func init() {
@@ -76,7 +41,6 @@ func init() {
 	}
 }
 
-// passthrough functions keep their first argument's taint.
 var passthrough = map[string]bool{
 	"strings.TrimSpace": true, "strings.Trim": true, "strings.TrimLeft": true, "strings.TrimRight": true,
 	"strings.TrimPrefix": true, "strings.TrimSuffix": true, "strings.ToLower": true, "strings.ToUpper": true,
@@ -97,8 +61,6 @@ func run(pass *analysis.Pass) (any, error) {
 					checkFunc(pass, d.Type, d.Body)
 				}
 			case *ast.GenDecl:
-				// var runTool = func(...) (string, error) { ... }: a
-				// test seam is a function all the same.
 				for _, spec := range d.Specs {
 					if vs, ok := spec.(*ast.ValueSpec); ok {
 						for _, v := range vs.Values {
@@ -115,20 +77,15 @@ func run(pass *analysis.Pass) (any, error) {
 }
 
 type checker struct {
-	pass *analysis.Pass
-	// tainted holds the locals that carry merged output.
-	tainted map[types.Object]bool
-	// merged holds the buffers wired to both streams of one Cmd.
-	merged map[bufKey]bool
-	// reported dedupes one finding per line.
+	pass     *analysis.Pass
+	tainted  map[types.Object]bool
+	merged   map[bufKey]bool
 	reported map[int]bool
 }
 
 func checkFunc(pass *analysis.Pass, ft *ast.FuncType, body *ast.BlockStmt) {
 	c := &checker{pass: pass, tainted: map[types.Object]bool{}, merged: map[bufKey]bool{}, reported: map[int]bool{}}
 	c.findMergedBuffers(body)
-	// Two passes reach a local assigned before the one it reads in
-	// source order (a loop body, a closure).
 	for range 2 {
 		ast.Inspect(body, func(n ast.Node) bool {
 			switch x := n.(type) {
@@ -150,8 +107,6 @@ func checkFunc(pass *analysis.Pass, ft *ast.FuncType, body *ast.BlockStmt) {
 	c.findSinks(ft, body)
 }
 
-// findMergedBuffers records a buffer whose address feeds both Stdout and
-// Stderr of the same *exec.Cmd.
 func (c *checker) findMergedBuffers(body *ast.BlockStmt) {
 	stdout := map[types.Object]bufKey{}
 	stderr := map[types.Object]bufKey{}
@@ -167,7 +122,6 @@ func (c *checker) findMergedBuffers(body *ast.BlockStmt) {
 			}
 			cmd := c.objOf(sel.X)
 			buf := c.bufferOf(as.Rhs[i])
-			// cmd.Stderr = cmd.Stdout shares the buffer already set.
 			if rs, ok := ast.Unparen(as.Rhs[i]).(*ast.SelectorExpr); ok && c.isCmd(rs.X) && c.objOf(rs.X) == cmd {
 				switch rs.Sel.Name {
 				case "Stdout":
@@ -203,8 +157,6 @@ func (c *checker) isCmd(x ast.Expr) bool {
 	return ok && n.Obj().Pkg() != nil && n.Obj().Pkg().Path() == "os/exec" && n.Obj().Name() == "Cmd"
 }
 
-// objOf resolves an identifier, or the root identifier of a selector
-// chain, to its object.
 func (c *checker) objOf(x ast.Expr) types.Object {
 	switch e := ast.Unparen(x).(type) {
 	case *ast.Ident:
@@ -215,11 +167,8 @@ func (c *checker) objOf(x ast.Expr) types.Object {
 	return nil
 }
 
-// bufKey names one buffer: a local (root only), or a field of one value
-// (root and field), so two values of one struct type stay apart.
 type bufKey struct{ root, field types.Object }
 
-// bufferOf resolves &buf, buf, &x.buf or x.buf to its buffer.
 func (c *checker) bufferOf(x ast.Expr) bufKey {
 	x = ast.Unparen(x)
 	if u, ok := x.(*ast.UnaryExpr); ok && u.Op == token.AND {
@@ -287,7 +236,6 @@ func (c *checker) callee(call *ast.CallExpr) *types.Func {
 	return fn
 }
 
-// taintedExpr reports whether x carries merged output.
 func (c *checker) taintedExpr(x ast.Expr) bool {
 	switch e := ast.Unparen(x).(type) {
 	case *ast.Ident:
@@ -300,7 +248,6 @@ func (c *checker) taintedExpr(x ast.Expr) bool {
 		if c.isCombinedCall(e) {
 			return true
 		}
-		// A conversion: string(out), []byte(s).
 		if tv, ok := c.pass.TypesInfo.Types[e.Fun]; ok && tv.IsType() && len(e.Args) == 1 {
 			return c.taintedExpr(e.Args[0])
 		}
@@ -308,7 +255,6 @@ func (c *checker) taintedExpr(x ast.Expr) bool {
 		if fn == nil {
 			return false
 		}
-		// buf.String() / buf.Bytes() on a merged buffer.
 		if sel, ok := ast.Unparen(e.Fun).(*ast.SelectorExpr); ok && (fn.Name() == "String" || fn.Name() == "Bytes") {
 			if buf := c.bufferOf(sel.X); buf != (bufKey{}) && c.merged[buf] {
 				return true
@@ -326,9 +272,6 @@ func (c *checker) findSinks(ft *ast.FuncType, body *ast.BlockStmt) {
 	ast.Inspect(body, func(n ast.Node) bool {
 		switch x := n.(type) {
 		case *ast.FuncLit:
-			// A closure's returns are its own; its parser calls and
-			// comparisons still count, so walk them without the
-			// enclosing results.
 			c.findSinks(x.Type, x.Body)
 			return false
 		case *ast.CallExpr:
