@@ -7,6 +7,7 @@ package main
 // view and action on a webhook that is not theirs.
 
 import (
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/url"
@@ -184,13 +185,27 @@ func TestWebhooksScreen(t *testing.T) {
 	})
 
 	t.Run("a cross-site form post is refused", func(t *testing.T) {
+		forged := []string{"Sec-Fetch-Site", "cross-site", "Origin", "https://evil.example.com"}
 		form := url.Values{"url": {"https://evil.example.com/steal"}, "events": {"entity.created"}}.Encode()
-		resp, _ := webhookScreenDo(t, alice, "POST", base+"/app/webhooks/new", form, true, "Sec-Fetch-Site", "cross-site", "Origin", "https://evil.example.com")
+		resp, _ := webhookScreenDo(t, alice, "POST", base+"/app/webhooks/new", form, true, forged...)
 		if resp.StatusCode != http.StatusForbidden {
 			t.Errorf("SECURITY: a cross-site native create = %d, want 403", resp.StatusCode)
 		}
 		if _, body := webhookScreenDo(t, alice, "GET", base+"/app/webhooks", "", false); strings.Contains(body, "evil.example.com") {
 			t.Errorf("SECURITY: a cross-site form post registered a webhook")
+		}
+		before := webhookStateOf(t, alice, base, id)
+		if len(before.deliveries) == 0 {
+			t.Fatal("alice's webhook has no delivery to replay")
+		}
+		for _, op := range []string{"pause", "resume", "test", "rotate", "delete", "deliveries/" + url.PathEscape(before.deliveries[0]) + "/replay"} {
+			resp, _ := webhookScreenDo(t, alice, "POST", base+"/app/webhooks/"+url.PathEscape(id)+"/"+op, "", true, forged...)
+			if resp.StatusCode != http.StatusForbidden {
+				t.Errorf("SECURITY: a cross-site native %s = %d, want 403", op, resp.StatusCode)
+			}
+		}
+		if after := webhookStateOf(t, alice, base, id); !after.same(before) {
+			t.Errorf("SECURITY: refused cross-site posts changed alice's webhook: %+v, was %+v", after, before)
 		}
 	})
 
@@ -203,4 +218,54 @@ func TestWebhooksScreen(t *testing.T) {
 			t.Errorf("after delete the webhook reads %d, want 404", resp.StatusCode)
 		}
 	})
+}
+
+// webhookState is what a forged action would change: whether the webhook
+// is there and paused, when its rotated-out secret expires, and its
+// deliveries.
+type webhookState struct {
+	found          bool
+	paused         bool
+	oldSecretUntil string
+	deliveries     []string
+}
+
+func (s webhookState) same(o webhookState) bool {
+	return s.found == o.found && s.paused == o.paused && s.oldSecretUntil == o.oldSecretUntil &&
+		strings.Join(s.deliveries, ",") == strings.Join(o.deliveries, ",")
+}
+
+// webhookStateOf reads the webhook and its deliveries through the JSON API.
+func webhookStateOf(t *testing.T, c *http.Client, base, id string) webhookState {
+	t.Helper()
+	resp, body := webhookScreenDo(t, c, "GET", base+"/api/webhooks/"+url.PathEscape(id), "", false)
+	if resp.StatusCode == http.StatusNotFound {
+		return webhookState{}
+	}
+	var sub struct {
+		Data struct {
+			Paused         bool    `json:"paused"`
+			OldSecretUntil *string `json:"oldSecretUntil"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal([]byte(body), &sub); err != nil || resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET webhook %s = %d: %s (%v)", id, resp.StatusCode, body, err)
+	}
+	st := webhookState{found: true, paused: sub.Data.Paused}
+	if sub.Data.OldSecretUntil != nil {
+		st.oldSecretUntil = *sub.Data.OldSecretUntil
+	}
+	resp, body = webhookScreenDo(t, c, "GET", base+"/api/webhooks/"+url.PathEscape(id)+"/deliveries", "", false)
+	var ds struct {
+		Data []struct {
+			ID string `json:"id"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal([]byte(body), &ds); err != nil || resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET deliveries of %s = %d: %s (%v)", id, resp.StatusCode, body, err)
+	}
+	for _, d := range ds.Data {
+		st.deliveries = append(st.deliveries, d.ID)
+	}
+	return st
 }
