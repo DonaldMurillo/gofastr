@@ -29,15 +29,10 @@ var Analyzer = &analysis.Analyzer{
 	Run:  run,
 }
 
-var scrubName = regexp.MustCompile(`(?i)scrub|sanitiz|clean|escape|quote|redact|encode`)
-
-var (
-	strongScrubName = regexp.MustCompile(`(?i)scrub|sanitiz|escape|quote|redact|encode`)
-	cleanOnlyName   = regexp.MustCompile(`(?i)clean`)
-)
+var scrubName = regexp.MustCompile(`(?i)scrub|sanitiz|escape|quote|redact|encode`)
 
 func scrubTrusted(name string) bool {
-	return scrubName.MatchString(name) && (strongScrubName.MatchString(name) || !cleanOnlyName.MatchString(name))
+	return scrubName.MatchString(name)
 }
 
 func isStdlibNormalizer(pass *analysis.Pass, sel *ast.SelectorExpr) bool {

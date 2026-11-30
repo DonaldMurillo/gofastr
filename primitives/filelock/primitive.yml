@@ -9,6 +9,7 @@ invariants:
     rule: TryLock reports false with a nil error while another open file holds the lock, in this process or another, and takes it once that file closes.
     enforced_by:
       - test: internal/filelock.TestSecondHolderRefusedUntilClose
+      - test: internal/filelock.TestHolderInAnotherProcess
   - id: lock-waits-for-the-holder
     rule: Lock blocks while another open file holds the lock and returns once the holder closes it.
     enforced_by:

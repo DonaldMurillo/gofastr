@@ -182,3 +182,13 @@ func n14(w *worker) {
 		w.opts.tick = 500 * time.Millisecond
 	}
 }
+
+// A name that reads as a default and a sentinel at once is the sentinel.
+var defaultNever time.Duration
+
+func n7b(grant time.Duration) time.Duration {
+	if grant <= 0 {
+		grant = defaultNever
+	}
+	return grant
+}

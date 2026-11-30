@@ -303,7 +303,7 @@ func requestInputType(pass *analysis.Pass, x ast.Expr, method string) bool {
 	case "net/url.Values", "net/http.Header":
 		return method == "Get"
 	case "net/http.Request":
-		return method == "FormValue" || method == "PostFormValue" || method == "Cookie" || method == "Cookies"
+		return method == "FormValue" || method == "PostFormValue"
 	}
 	return false
 }

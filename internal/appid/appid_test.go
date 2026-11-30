@@ -24,7 +24,7 @@ func TestCheckName(t *testing.T) {
 			t.Errorf("CheckName(%q) = %v", name, err)
 		}
 	}
-	for _, name := range []string{"", strings.Repeat("n", 65), "a/b", `a\b`, "tab\there", "new\nline", "del\x7f"} {
+	for _, name := range []string{"", strings.Repeat("n", 65), "a/b", `a\b`, "tab\there", "new\nline", "del\x7f", "nel\u0085here", "csi\u009b2J", "pad\u0080"} {
 		if CheckName(name) == nil {
 			t.Errorf("CheckName(%q) accepted", name)
 		}

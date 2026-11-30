@@ -16,7 +16,6 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/markdown"
 	"github.com/DonaldMurillo/gofastr/framework"
 	"github.com/DonaldMurillo/gofastr/framework/entity"
-	"github.com/DonaldMurillo/gofastr/internal/mountpath"
 )
 
 func RenderAppSpecScreens(bp appspec.AppSpec) string {
@@ -24,7 +23,7 @@ func RenderAppSpecScreens(bp appspec.AppSpec) string {
 	for _, decl := range bp.Entities {
 		entityMap[decl.Name] = decl
 	}
-	apiBase := appSpecAPIBase(bp.RouteApp().APIPrefix)
+	apiBase := bp.RouteApp().APIBase()
 	var sb strings.Builder
 	sb.WriteString("package main\n\n")
 	bp.SetPhraseCollector(appSpecScreenPhrases(bp.PhraseApp(), "screens", "screens"))
@@ -371,7 +370,7 @@ func appSpecScreenFiles(bp appspec.AppSpec, screenOrderOffset int) []GeneratedFi
 	for _, d := range bp.Entities {
 		entityMap[d.Name] = d
 	}
-	apiBase := appSpecAPIBase(bp.RouteApp().APIPrefix)
+	apiBase := bp.RouteApp().APIBase()
 	var files []GeneratedFile
 	files = append(files, GeneratedFile{Name: "screens_register.go", Content: appSpecScreensRegisterGo})
 	if appSpecScreenImports(bp).node {
@@ -759,7 +758,7 @@ func appSpecScreenInvalidation(screen appspec.AppSpecScreen, bp appspec.AppSpec)
 		}
 		for _, decl := range bp.Entities {
 			if name != "" && decl.Name == name {
-				api := appSpecEntityAPIPath(appSpecAPIBase(bp.RouteApp().APIPrefix), decl)
+				api := appSpecEntityAPIPath(bp.RouteApp().APIBase(), decl)
 				if !slices.Contains(apis, api) {
 					apis = append(apis, api)
 				}
@@ -785,7 +784,7 @@ func appSpecScreenImports(bp appspec.AppSpec) screenImportNeeds {
 	for _, decl := range bp.Entities {
 		entityMap[decl.Name] = decl
 	}
-	return appSpecScreensImportNeeds(bp, bp.Screens, entityMap, appSpecAPIBase(bp.RouteApp().APIPrefix))
+	return appSpecScreensImportNeeds(bp, bp.Screens, entityMap, bp.RouteApp().APIBase())
 }
 
 func appSpecScreensImportNeeds(bp appspec.AppSpec, screens []appspec.AppSpecScreen, entityMap map[string]framework.EntityDeclaration, apiBase string) screenImportNeeds {
@@ -977,10 +976,6 @@ func AppSpecScreenDrawsH1(blocks []appspec.AppSpecBlock) bool {
 
 func appSpecMarkdownHasH1(src string) bool {
 	return strings.Contains(string(markdown.RenderHTML(src)), "<h1")
-}
-
-func appSpecAPIBase(apiPrefix string) string {
-	return mountpath.NormalizePrefix(apiPrefix)
 }
 
 func appSpecEntityAPIPath(apiBase string, decl framework.EntityDeclaration) string {
