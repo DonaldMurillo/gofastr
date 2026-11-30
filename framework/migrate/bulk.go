@@ -22,7 +22,7 @@ func ReadLiveColumnsBulk(ctx context.Context, db *sql.DB, tables []string, diale
 	return readLiveColumnsBulkSQLite(ctx, db, tables)
 }
 
-func readLiveColumnsBulkPostgres(ctx context.Context, db *sql.DB, tables []string) (map[string]map[string]string, error) {
+func readLiveColumnsBulkPostgres(ctx context.Context, q queryer, tables []string) (map[string]map[string]string, error) {
 	refs, args := pgTableRefs(tables)
 	query := fmt.Sprintf(`
 		SELECT t.i, c.column_name, %s
@@ -33,7 +33,7 @@ func readLiveColumnsBulkPostgres(ctx context.Context, db *sql.DB, tables []strin
 		ORDER BY t.i, c.ordinal_position
 	`, pgColumnType("c."), refs)
 
-	rows, err := db.QueryContext(ctx, query, args...)
+	rows, err := q.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("bulk column read: %w", err)
 	}
