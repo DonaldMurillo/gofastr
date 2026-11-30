@@ -66,7 +66,8 @@ type Builder struct {
 	TrustedTypesPolicies []string
 	NoTrustedTypes       bool
 
-	extraDirs map[string]fs.FS
+	extraDirs    map[string]fs.FS
+	redirectDirs redirectDirs
 }
 
 // Contributor adds files to an export from its pages. ExportStart runs
@@ -162,6 +163,7 @@ func (b *Builder) build(ctx context.Context) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
+	b.redirectDirs = planRedirectDirs(locales, redirects)
 	if err := os.MkdirAll(b.OutDir, 0o755); err != nil {
 		return Result{}, fmt.Errorf("static: create out dir: %w", err)
 	}
@@ -195,7 +197,7 @@ func (b *Builder) build(ctx context.Context) (Result, error) {
 			pageOwner[foldPath(file)] = p
 			html := b.applyStaticMode(locale.ctx, page)
 			dst := filepath.Join(b.OutDir, pathToFile(p))
-			if err := writeUnder(b.OutDir, dst, []byte(html)); err != nil {
+			if err := b.writeGenerated(dst, []byte(html)); err != nil {
 				return err
 			}
 			b.log("rendered %s -> %s", p, dst)
@@ -238,12 +240,13 @@ func (b *Builder) build(ctx context.Context) (Result, error) {
 		}
 	}
 
-	if err := writeHeadersFile(b.OutDir, b.policy()); err != nil {
+	if err := b.writeHeadersFile(); err != nil {
 		return res, fmt.Errorf("static: write _headers: %w", err)
 	}
 	rendered.add("_headers")
 
-	if err := b.writeRedirects(locales, redirects, pageSet(res.Pages), rendered, pageOwner); err != nil {
+	redirectPlan, err := b.planRedirects(locales, redirects, pageSet(res.Pages), rendered, pageOwner)
+	if err != nil {
 		return res, err
 	}
 
@@ -252,7 +255,7 @@ func (b *Builder) build(ctx context.Context) (Result, error) {
 	} else if page, ok := b.Host.RenderStaticNotFoundPage(ctx, "/"); ok {
 		html := b.applyStaticMode(ctx, page)
 		dst := filepath.Join(b.OutDir, "404.html")
-		if err := writeUnder(b.OutDir, dst, []byte(html)); err != nil {
+		if err := b.writeGenerated(dst, []byte(html)); err != nil {
 			return res, err
 		}
 		res.Assets = append(res.Assets, "/404.html")
@@ -328,7 +331,7 @@ func (b *Builder) build(ctx context.Context) (Result, error) {
 		if !a.binary {
 			body = b.rewriteJSAsset(body)
 		}
-		if err := writeUnder(b.OutDir, dst, body); err != nil {
+		if err := b.writeGenerated(dst, body); err != nil {
 			return res, err
 		}
 		res.Assets = append(res.Assets, a.urlPath)
@@ -346,11 +349,11 @@ func (b *Builder) build(ctx context.Context) (Result, error) {
 		built.add(rel)
 	}
 	if dir := b.Host.StaticDir(); dir != "" {
-		if err := copyDir(dir, b.OutDir, built, &res, b.log); err != nil {
+		if err := copyDir(dir, b.OutDir, built, b.redirectDirs, &redirectPlan.rules, &res, b.log); err != nil {
 			return res, err
 		}
 	} else if fsys := b.Host.StaticFS(); fsys != nil {
-		if err := copyFS(fsys, b.OutDir, built, &res, b.log); err != nil {
+		if err := copyFS(fsys, b.OutDir, built, b.redirectDirs, &redirectPlan.rules, &res, b.log); err != nil {
 			return res, err
 		}
 	}
@@ -361,6 +364,27 @@ func (b *Builder) build(ctx context.Context) (Result, error) {
 	if err := b.dumpRailScripts(ctx, &res, renderedRoutes, rendered); err != nil {
 		return res, err
 	}
+	pwa, err := b.planPWAAssets()
+	if err != nil {
+		return res, err
+	}
+	paths := writtenPaths(&res, rendered, docs)
+	if pwa != nil {
+		for _, p := range pwa.paths {
+			if pwa.generated[p] {
+				paths = append(paths, p)
+			}
+		}
+		if pwa.generated[pwaOfflineFile] {
+			paths = append(paths, strings.TrimPrefix(pwaOfflinePath, "/"))
+		}
+	}
+	if err := checkCaseTwins(paths); err != nil {
+		return res, err
+	}
+	if err := b.publishRedirects(redirectPlan); err != nil {
+		return res, err
+	}
 	if err := b.pruneStalePages(res, rendered, docs); err != nil {
 		return res, err
 	}
@@ -368,10 +392,7 @@ func (b *Builder) build(ctx context.Context) (Result, error) {
 		return res, err
 	}
 
-	if err := b.dumpPWAAssets(&res, frameworkAssetCount, rendered); err != nil {
-		return res, err
-	}
-	if err := checkCaseTwins(&res, rendered, docs); err != nil {
+	if err := b.dumpPWAAssets(pwa, &res, frameworkAssetCount, rendered); err != nil {
 		return res, err
 	}
 	if err := respell(b.OutDir, writtenPaths(&res, rendered, docs)); err != nil {
@@ -620,7 +641,7 @@ func (b *Builder) writeRawAsset(urlPath string, body []byte) error {
 		return err
 	}
 	dst := filepath.Join(b.OutDir, filepath.FromSlash(strings.TrimPrefix(urlPath, "/")))
-	return writeUnder(b.OutDir, dst, body)
+	return b.writeGenerated(dst, body)
 }
 
 func hostPath(p string) string {

@@ -13,9 +13,16 @@ twins:
         note: memoryIdempotencyStore.Begin and reapLocked.
       - path: core/middleware/idempotency_sql.go
         note: SQLIdempotencyStore.Begin, its rate-limited reap and Finish.
+  - job: Keep an indexed min-heap of deadlines to reclaim expired entries before evicting live ones at capacity.
+    why: The cache uses a heapIndex of -1 for entries without a TTL, while every idempotency entry has a deadline; both can use a generic internal/expiryheap later.
+    sites:
+      - path: core/middleware/idempotency.go
+        note: idemExpiryHeap maintains heap positions on Swap and Push and removes the tail on Pop.
+      - path: battery/cache/memory.go
+        note: expiryHeap maintains heap positions the same way and also sets heapIndex to -1 on Pop.
 invariants:
   - id: expired-idempotency-entries-leave-both-stores
-    rule: An idempotency entry past its TTL no longer answers a Begin on the memory store or the SQL store, and the memory store drops expired entries on a Begin at most once per idemReapEvery, as the SQL store reaps.
+    rule: An idempotency entry past its TTL no longer answers a Begin on the memory store or the SQL store, and the memory store schedules its periodic reap at most once per idemReapEvery, as the SQL store does.
     enforced_by:
       - test: core/middleware.TestMemoryIdempotencyReapsExpired
       - test: core/middleware.TestMemoryStore_TTLExpiry
@@ -83,6 +90,18 @@ invariants:
       - test: core/middleware.TestMemoryStore_EntryByteCapDropsOversized
       - test: core/middleware.TestSweepIdempotencyPassesEntryByteCapToDefaultStore
       - test: core/middleware.TestSweepIdempotencyPassesEntryCapToDefaultStore
+  - id: memory-store-evicts-expired-first
+    rule: A new key at capacity removes expired entries before evicting any live replay or in-flight claim, without scanning the live entries for expiration.
+    enforced_by:
+      - test: core/middleware.TestMemoryIdempotencyEvictsExpiredBeforeLive
+      - test: core/middleware.TestMemoryIdempotencyEvictsExpiredCompletionBeforeLive
+    judge: Does the expiry check at capacity scan live entries instead of using the expiry index?
+  - id: memory-store-expiry-index-is-bounded
+    rule: The memory expiry index tracks exactly one deadline per resident entry, including after a claim is replaced, released, discarded, or evicted.
+    enforced_by:
+      - test: core/middleware.TestMemoryIdempotencyExpiryIndexFollowsEntryRemoval
+      - test: core/middleware.TestMemoryIdempotencyEvictsExpiredBeforeLive
+      - test: core/middleware.TestMemoryIdempotencyEvictsExpiredCompletionBeforeLive
   - id: negative-ttl-panics
     rule: A negative TTL passed to Idempotency or NewMemoryIdempotencyStore panics, and zero means 24 hours; the in-flight claim holds 30 seconds unless set.
     enforced_by:

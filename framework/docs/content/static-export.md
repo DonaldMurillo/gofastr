@@ -12,7 +12,7 @@ gofastr export --base /docs _site    # deploy under a subpath (e.g. GitHub Pages
 - **Every registered static screen** (for example `/`, `/pricing`, `/about`), rendered through the exact same SSR pipeline and layouts as the live server.
 - **Dynamic screens** (`/docs/:slug`, `/posts/:slug`) whose component implements `StaticPathsProvider` (`StaticPaths(ctx context.Context) []map[string]string`). Dynamic routes without `StaticPathsProvider` are skipped with a warning.
 - **Locale-prefixed trees** when `framework.WithLocalePrefixes` is enabled (`/es/...` alongside the default locale).
-- **Exact redirects** write a stub at the file the old URL maps to (for example, `/caf%C3%A9` uses `café/index.html`), plus a 308 rule in `_redirects` for hosts that support it. The target is the one the live server sends, so a chain stops before a hop the server refuses, and a redirect whose own target is refused (such as `/%2F%2Fevil.com`) is skipped with a warning.
+- **Exact redirects** write a stub at the file the old URL maps to (for example, `/caf%C3%A9` uses `café/index.html`), plus a 308 rule in `_redirects` for hosts that support it. The target is the one the live server sends, so a chain stops before a hop the server refuses, and a redirect the resolver refuses (such as a cycle) is skipped with a warning.
 - **Assets & metadata:** `/__gofastr/app.css`, per-component CSS, runtime JS, icons from `WithAppIcon`, `/sitemap.xml`, `/robots.txt`, `/llm-pages.md` and per-page `llm.md`, static files from `WithStaticDir`, PWA files (`WithPWA`), and `battery/sitesearch` shards.
 - **Custom contributors:** any battery implementing `static.Contributor` (`ExportStart`, `ExportPage`, `ExportFiles`) can write additional files alongside exported pages. A contributor file takes precedence over a static source file at the same path. A `404.html` in the static source replaces the generated not-found page.
 
@@ -40,6 +40,7 @@ When `WithPWA` is enabled, a static export emits a full-site service worker that
 
 ## Common mistakes
 
+- **Using a file path for an exact redirect:** static export fails and names both paths if a copied or generated file would occupy the redirect stub's directory or any of its parent directories. Changing only the case or Unicode spelling of a path does not avoid the conflict. Move the file or change the redirect source. The live UI host can still serve a static file at the redirect's source.
 - **Forgetting `StaticPathsProvider` on dynamic routes:** `/docs/:slug` produces zero files unless the screen tells the exporter which slugs exist.
 - To publish `/llms.txt` on a static site, add an `llms.txt` file to the static source configured with `WithStaticDir`. `WithLLMsTxt` configures the live server's discovery document.
 - **Exporting an interactive server-RPC island and expecting it to work on GitHub Pages:** static hosts have no Go backend. Use `core-ui/localdb` / `localentity` for browser-local persistence, or deploy the Go binary when you need server mutations.
