@@ -323,6 +323,10 @@ few lines, and link the PR or the docs page for the rest.
   v5 leaves dotfiles out.
 
 ### Fixed
+- The harness control socket closes on a malformed WebSocket frame
+  header: a reserved bit set or a length not in its minimal encoding is
+  refused as RFC 6455 requires, now that it shares core/stream's frame
+  codec.
 - The harness TUI keeps a tool call's `●` marker out of markdown styling,
   as it already did for the other entry markers.
 - The `gofastr dev` hold page drops OSC and 8-bit escape sequences from the
