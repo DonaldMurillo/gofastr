@@ -10,6 +10,10 @@ code:
 docs:
   - framework/docs/content/mcp.md
 invariants:
+  - id: empty-list-is-an-array
+    rule: tools/list, prompts/list, resources/list and resources/templates/list answer an empty array, never null, when nothing is visible; each page goes through requiredArray.
+    enforced_by:
+      - test: core/mcp.TestEmptyListsAreArrays
   - id: one-gated-snapshot
     rule: listTools, listToolsUnfiltered and gatedListResponse read their registry through gatedSnapshot, which copies it under the read lock and runs the call gate and per-item gates on the copy after releasing it.
     enforced_by:

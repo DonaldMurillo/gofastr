@@ -10,6 +10,8 @@ func FieldToSchema(field schema.Field) map[string]any {
 		prop["format"] = "uuid"
 	case schema.File:
 		prop["format"] = "binary"
+	default:
+		// Every other type keeps FieldProperty's format.
 	}
 	if field.ReadOnly || field.AutoGenerate != schema.AutoNone {
 		prop["readOnly"] = true
