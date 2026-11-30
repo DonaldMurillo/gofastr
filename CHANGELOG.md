@@ -196,6 +196,9 @@ few lines, and link the PR or the docs page for the rest.
   v5 leaves dotfiles out.
 
 ### Fixed
+- `auth.MemoryTwoFAStore.CompareAndSwapTwoFA` stores a copy of the new
+  state, so a caller that changes its backup-code slice afterwards no
+  longer changes the stored state.
 - **BREAKING:** `handler.IsSafeRelativePath` and `handler.SafeRelativePathOr`
   reject paths with `.` or `..` segments, including percent-encoded forms.
   Use the final rooted target (for example, `/reports` instead of

@@ -228,8 +228,7 @@ func (m *MemoryTwoFAStore) CompareAndSwapTwoFA(_ context.Context, userID string,
 	case next == nil:
 		delete(m.states, userID)
 	default:
-		cp := *next
-		m.states[userID] = &cp
+		m.states[userID] = cloneTwoFAState(next)
 	}
 	return true, nil
 }
