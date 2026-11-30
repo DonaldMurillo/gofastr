@@ -200,6 +200,11 @@ few lines, and link the PR or the docs page for the rest.
   v5 leaves dotfiles out.
 
 ### Fixed
+
+- **`textsafe.Truncate` no longer cuts inside a multi-byte character.**
+  A capped log line stays valid UTF-8. A recovered panic value is capped
+  by the same function, so it now fits in 4 KiB and ends in
+  ` … (truncated)` instead of `…(truncated)`.
 - **BREAKING:** `handler.IsSafeRelativePath` and `handler.SafeRelativePathOr`
   reject paths with `.` or `..` segments, including percent-encoded forms.
   Use the final rooted target (for example, `/reports` instead of
