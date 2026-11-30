@@ -28,6 +28,8 @@ Pass `--base /my-project` (or pass `"/my-project"` as the third argument to `app
 - Adds the base path before any locale prefix in `llm-pages.md` links to exported page documents, and in the root-relative links inside each page's `llm.md`.
 - Preserves trailing-slash compatibility for static hosts (`dir/index.html`).
 
+`App.ExportStatic` and `static.Builder.BasePath` accept either `""` or `"/"` for a root deploy and remove one trailing slash from a subpath. Use a clean absolute URL path such as `/my-project/v1`, not a full URL or a path with empty, `.`, or `..` segments. Percent-encode spaces and punctuation that would be read as URL, HTML, script, srcset, or redirect-rule syntax. The export rejects malformed escapes, encoded slashes, backslashes, control characters, and invalid UTF-8. The CLI's `--base` flag still takes a subpath without a trailing slash; omit it for a root deploy.
+
 ## Rebuilding locally
 
 Use `static.Builder.Watch` to rebuild when files change under the watch roots. It ignores the export directory and its page manifest, including when the export directory or a watch root is a symlink.
