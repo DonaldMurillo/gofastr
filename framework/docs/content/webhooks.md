@@ -191,11 +191,20 @@ event.
 ## Self-service routes (`webhookapi`)
 
 `battery/webhook/webhookapi` serves the routes a signed-in user manages
-their own webhooks through. It needs a Manager with `Options.Scoped`.
+their own webhooks through. It needs a Manager with `Options.Scoped` and
+`Options.AuthorizeScoped` (see below for going without).
 
 ```go
 import "github.com/DonaldMurillo/gofastr/battery/webhook/webhookapi"
 
+mgr := webhook.New(store, webhook.Options{
+	Scoped: true,
+	// Asked at publish and before each send: false stops a user who was
+	// suspended or demoted. accountActive is your own check.
+	AuthorizeScoped: func(ctx context.Context, sub webhook.Subscriber, event string) bool {
+		return accountActive(ctx, sub.CreatedBy)
+	},
+})
 api, err := webhookapi.New(webhookapi.Config{
 	Manager: mgr,
 	Events: []webhookapi.Event{ // the only names users may subscribe to
@@ -203,6 +212,9 @@ api, err := webhookapi.New(webhookapi.Config{
 		{Name: "order.paid"},
 	},
 })
+if err != nil {
+	return err
+}
 app.RegisterPlugin(api) // or api.RegisterRoutes(router)
 ```
 
@@ -345,7 +357,7 @@ Because customers supply webhook destination URLs, outbound delivery enforces st
 
 - Non-2xx responses and transport timeouts retry up to `Options.MaxAttempts` (default `6`) using the `Options.Backoff` duration schedule (defaults: `30s`, `1m`, `5m`, `15m`, `1h`, `3h`).
 - Each delivery attempt is logged (status code, latency, truncated error) for customer debugging and replay.
-- Endpoints that fail continuously can be paused automatically: set `Options.AutoPauseAfter` to N and a subscriber is paused once N of its deliveries in a row died after their retries (a success resets the count). What counts is a delivery that died on the endpoint's account: after its retries (an HTTP failure or a transport or address refusal), with a stored credential refused before sending, or with its attempt budget used up by crashed workers. A delivery dead-lettered because its subscriber was gone, paused, or refused by `AuthorizeScoped` does not count. Test sends (`TestIn`) neither count nor reset the run. `Options.OnAutoPause` runs once per pause, on the worker; tell the owner from there:
+- Endpoints that fail continuously can be paused automatically: set `Options.AutoPauseAfter` to N and a subscriber is paused once N of its deliveries in a row died after their retries (a success resets the count). What counts is a delivery that died on the endpoint's account: after its retries (an HTTP failure or a transport or address refusal), with a stored credential refused before sending, or with its attempt budget used up by crashed workers. A delivery dead-lettered because its subscriber was gone, paused, or refused by `AuthorizeScoped` does not count. A delivery counts only once its dead write lands: a settle fenced as stale (another worker already delivered it) or failed by the store does not count. Test sends (`TestIn`) neither count nor reset the run. `Options.OnAutoPause` runs once per pause, on the worker; tell the owner from there:
 
   ```go
   webhook.Options{

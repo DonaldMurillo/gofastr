@@ -129,16 +129,22 @@ func (m *MemoryStore) AddDelivery(_ context.Context, d Delivery) error {
 
 // UpdateDelivery persists a delivery's post-attempt state, keeping the stored
 // attempts and fencing a stale settle.
-func (m *MemoryStore) UpdateDelivery(_ context.Context, d Delivery) error {
+func (m *MemoryStore) UpdateDelivery(ctx context.Context, d Delivery) error {
+	_, err := m.UpdateDeliveryApplied(ctx, d)
+	return err
+}
+
+// UpdateDeliveryApplied implements FailureCounter.
+func (m *MemoryStore) UpdateDeliveryApplied(_ context.Context, d Delivery) (bool, error) {
 	m.mu.Lock()
 	cur, ok := m.deliveries[d.ID]
 	if !ok {
 		m.mu.Unlock()
-		return nil
+		return false, nil
 	}
 	if slices.Contains(settleFence(d.Status), cur.Status) || claimFenced(d, cur.NextAttemptAt) {
 		m.mu.Unlock()
-		return nil
+		return false, nil
 	}
 	d.Attempts = cur.Attempts
 	if d.unclaimedAttempt {
@@ -149,7 +155,7 @@ func (m *MemoryStore) UpdateDelivery(_ context.Context, d Delivery) error {
 	d.Payload = cloneBytes(d.Payload)
 	m.deliveries[d.ID] = d
 	m.mu.Unlock()
-	return nil
+	return true, nil
 }
 
 func (m *MemoryStore) ListDeliveries(_ context.Context, subscriberID string, limit int) ([]Delivery, error) {

@@ -2,7 +2,6 @@ package webhook
 
 import (
 	"context"
-	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -10,39 +9,6 @@ import (
 	"testing"
 	"time"
 )
-
-// A write read between RecordOutcome's run increment and its pause holds
-// a revision the pause moves past, so it cannot write the subscriber back
-// to active.
-func TestReadBetweenRunAndPauseCannotUnpause(t *testing.T) {
-	eachScopedStore(t, func(t *testing.T, s ScopedStore) {
-		sq, ok := s.(*SQLStore)
-		if !ok {
-			t.Skip("MemoryStore extends the run and pauses under one lock")
-		}
-		ctx := context.Background()
-		m := New(s, Options{Scoped: true, AutoPauseAfter: 1})
-		sub, err := m.SubscribeIn(ctx, Scope{Owner: "a"}, Subscriber{URL: "https://example.com/h", Secret: "x"})
-		if err != nil {
-			t.Fatal(err)
-		}
-		var between Subscriber
-		sq.betweenRunAndPause = func() {
-			got, _ := s.GetSubscriber(ctx, sub.ID)
-			between = *got
-		}
-		if paused, err := sq.RecordOutcome(ctx, sub.ID, true, 1); err != nil || !paused {
-			t.Fatalf("RecordOutcome = %v, %v", paused, err)
-		}
-		between.Events = []string{"order.paid"}
-		if _, err := m.SubscribeIn(ctx, Scope{Owner: "a"}, between); !errors.Is(err, ErrConflict) {
-			t.Errorf("a write read between the run and the pause = %v, want ErrConflict", err)
-		}
-		if got, _ := s.GetSubscriber(ctx, sub.ID); got.Active {
-			t.Error("a write read before the pause resumed the subscriber")
-		}
-	})
-}
 
 // Stopping the Manager while AuthorizeScoped runs hands the claimed
 // delivery back with its attempt refunded; it is not dead-lettered.

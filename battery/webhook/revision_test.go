@@ -332,10 +332,21 @@ func TestPreviousSecretExpiresByTheManagerClock(t *testing.T) {
 				t.Errorf("%s: read previous secret %q, %v; want %q", c.name, got.PreviousSecret, err, c.want)
 			}
 			list, err := m.SubscribersIn(ctx, in)
+			if err != nil {
+				t.Fatalf("%s: SubscribersIn = %v", c.name, err)
+			}
+			listed := false
 			for _, sub := range list {
-				if sub.ID == c.id && sub.PreviousSecret != c.want {
-					t.Errorf("%s: listed previous secret %q, %v; want %q", c.name, sub.PreviousSecret, err, c.want)
+				if sub.ID != c.id {
+					continue
 				}
+				listed = true
+				if sub.PreviousSecret != c.want {
+					t.Errorf("%s: listed previous secret %q; want %q", c.name, sub.PreviousSecret, c.want)
+				}
+			}
+			if !listed {
+				t.Errorf("%s: SubscribersIn did not list %s", c.name, c.id)
 			}
 		}
 	})
