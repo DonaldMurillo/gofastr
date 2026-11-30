@@ -276,6 +276,11 @@ few lines, and link the PR or the docs page for the rest.
   instead of dropping under it, and a `DataTable` `Fit` column in a
   phone-row slot is as wide as its content instead of 1% (a "just now"
   drew as "j").
+- **`decide.Redirect`** percent-encodes spaces in screen policy redirect
+  headers for HTML, in-app navigation (including `X-Gofastr-Document` for
+  an absolute URL), and negotiated Markdown. For example, `/search?q=a b`
+  is sent as `/search?q=a%20b`
+  ([#977](https://github.com/DonaldMurillo/gofastr/pull/977)).
 - **BREAKING:** `handler.IsSafeRelativePath` and `handler.SafeRelativePathOr`
   reject paths with `.` or `..` segments, including percent-encoded forms.
   Use the final rooted target (for example, `/reports` instead of
@@ -296,6 +301,15 @@ few lines, and link the PR or the docs page for the rest.
   DEL and C1 controls in JSON output, including `watch`, `get`,
   and `list -o json`, without changing decoded values
   ([#967](https://github.com/DonaldMurillo/gofastr/pull/967)).
+
+- `App.ExportStatic` with PWA on now fails, naming both paths, when an exact
+  redirect's stub would be the generated offline page
+  (`/__gofastr/pwa/offline`, in any case or Unicode spelling). Before, the
+  exact path and its trailing-slash form exported and the offline page
+  overwrote the redirect stub. An offline page the static source supplies is
+  unchanged. Change the redirect source
+  ([#979](https://github.com/DonaldMurillo/gofastr/pull/979), follows
+  [#970](https://github.com/DonaldMurillo/gofastr/pull/970)).
 
 - **BREAKING:** `App.ExportStatic` names both paths when an exact redirect
   needs a directory where a copied or generated file goes, including at a
@@ -392,7 +406,9 @@ few lines, and link the PR or the docs page for the rest.
   ([#947](https://github.com/DonaldMurillo/gofastr/issues/947)). A popover
   opened from inside a phone sheet stays inside it, so clicking in the
   popover no longer closes the sheet, and it closes when the sheet does;
-  Back to the page no longer brings back a stale copy of it. A
+  Back to the page no longer brings back a stale copy of it, or its
+  trigger drawn pressed. After Back, a widget trigger no longer announces
+  a modal or popover the navigation closed as expanded. A
   `NotificationBell` or any other `data-cui-open` link inside a
   `PhoneSheet` no longer closes the sheet. An anchored popover closes when
   a client navigation takes its trigger off the page.
