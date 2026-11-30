@@ -71,6 +71,11 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Changed
 
+- **`registry.InjectAttribute`, `Attribute` and `AddAttributeToken` take
+  the attribute names `render.Attr` writes.** They now refuse an `on*`
+  name and a dotted name, and the rule is exported as
+  `render.SafeAttrName`.
+
 - **`gofastr build` and `check-embed` print one verdict.** Both now print
   every note with a `check-embed:` prefix, the same fix line for a server
   action, and the same advice for a path they cannot verify.
