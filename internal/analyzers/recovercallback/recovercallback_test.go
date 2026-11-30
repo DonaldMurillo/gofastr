@@ -20,6 +20,6 @@ func TestRecoverCallback(t *testing.T) {
 		"peerish", "toolgate", "broker", "watcher", "a2aish", "mainseam",
 		"ifacedisp", "fieldlocal", "nestedrec", "tickerloop", "helperguard",
 		"genericdisp", "accessorish", "asyncfield", "atomicslot", "crossguard", "callbackguard",
-		"leaderish", "bridgeish", "lifecycleish", "plumbingish",
+		"leaderish", "bridgeish", "lifecycleish", "plumbingish", "runnerguard",
 		"example.app/fanoutish", "example.org/depish")
 }
