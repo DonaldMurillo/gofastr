@@ -51,7 +51,7 @@ invariants:
     enforced_by:
       - test: battery/webhook.TestScopedMethodsRefuseOtherScopes
   - id: erasure-takes-owned-subscribers
-    rule: On a scoped SQLStore, erasing a user deletes the subscribers they own, and the data export of the subscriber table carries every column, the secret and the credential only as the codec sealed them, so ImportData restores a working subscriber.
+    rule: On a scoped SQLStore, erasing a user deletes the subscribers they own, and the data export of the subscriber table carries every column, the secret and the credential as the store holds them (sealed by the codec, in clear for a plaintext store), so ImportData restores a working subscriber.
     enforced_by:
       - test: battery/webhook.TestEraseRemovesOwnedSubscribers
       - test: battery/webhook.TestScopedSubscriberExportImportRoundTrip

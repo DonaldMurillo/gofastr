@@ -160,8 +160,9 @@ Once a table has the scope columns, every later `NewSQLStore` reads them,
 with or without `WithSQLScoping`, so turning the option off cannot make a
 user's subscriber global. Erasing a user (`App.EraseUserData`) deletes the
 subscribers they own. The data export of the subscriber table carries
-every column, the secret and credential only as the codec sealed them
-(as the auth export carries password hashes), so `App.ImportData`
+every column, the secret and credential as the store holds them: sealed
+by the codec (as the auth export carries password hashes), or in clear
+for a plaintext store (`WithSQLAllowPlaintext`, no codec). `App.ImportData`
 restores working subscribers given the same codec key.
 
 **Rolling it out.** Create no owner or tenant subscriber until every
