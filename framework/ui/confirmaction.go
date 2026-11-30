@@ -12,6 +12,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/render"
 
 	"github.com/DonaldMurillo/gofastr/framework/i18nui"
+	"github.com/DonaldMurillo/gofastr/internal/reservedkey"
 )
 
 // ConfirmActionConfig configures the confirmation flow.
@@ -95,7 +96,7 @@ func parseButtonVariant(v string) ButtonVariant {
 }
 
 func validSuccessSignalName(name string) bool {
-	if name == "__proto__" || name == "constructor" || name == "prototype" {
+	if reservedkey.Is(name) {
 		return false
 	}
 	for _, c := range name {
