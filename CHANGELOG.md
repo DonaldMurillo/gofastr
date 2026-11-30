@@ -192,6 +192,11 @@ few lines, and link the PR or the docs page for the rest.
   on targets whose percent-decoded path is unsafe (such as `/%2F%2Fevil.com`
   or `/a%5Cb`) or malformed. Before, those targets registered without error
   and then silently never redirected ([#974](https://github.com/DonaldMurillo/gofastr/pull/974)).
+- **`gofastr harness` and `gofastr harness mcp` read repo secrets files with
+  lines longer than 64 KiB.** Long lines in `.harness-secrets/env` no longer
+  stop the harness from loading provider keys. Files larger than 1 MiB are
+  rejected with an error
+  ([#969](https://github.com/DonaldMurillo/gofastr/pull/969)).
 - **`gofastr migrate` and `Migrator.RegisterFromReader` accept SQL lines
   longer than 64 KiB.** Long statements no longer fail with
   `bufio.Scanner: token too long`
@@ -245,6 +250,17 @@ few lines, and link the PR or the docs page for the rest.
   With `WithMaxEntries`, inserting a new key at capacity removes expired entries
   before it evicts the least recently used live entry
   ([#959](https://github.com/DonaldMurillo/gofastr/pull/959)).
+- **`middleware.NewMemoryIdempotencyStore` preserves live entries when expired entries can make room.**
+  Claiming a new key at capacity reclaims expired responses and in-flight claims
+  before evicting live ones, even between periodic cleanups
+  ([#973](https://github.com/DonaldMurillo/gofastr/pull/973)).
+
+- **BREAKING:** Kiln `add_route` rejects a numeric `respond_json` status
+  that is not an integer from 200 to 999 after JSON decoding. A number that
+  rounds to an integer during decoding counts as that integer. Kiln also
+  rejects booleans, arrays, and objects. Omit the status to use 200, or use a
+  string expression
+  ([#966](https://github.com/DonaldMurillo/gofastr/pull/966)).
 
 - **Anchored popovers go with their trigger**
   ([#947](https://github.com/DonaldMurillo/gofastr/issues/947)). A popover

@@ -108,3 +108,39 @@ func TestReplayLoadsReleasedShapes(t *testing.T) {
 		Path: "about", Tree: world.Node{Kind: "div"},
 	}}))
 }
+
+func TestReplayLoadsReleasedRouteStatus(t *testing.T) {
+	route := &world.Route{Method: "GET", Path: "/legacy", Action: world.Action{
+		Kind: world.ActionRespondJSON, Params: map[string]any{"status": 1000},
+	}}
+	entries := []Entry{
+		worldEdit(OpAddRoute, AddRoutePayload{Route: route}),
+		planEntry(KindPlanProposed, PlanProposedPayload{
+			PlanID: "p1", Steps: []string{"delete legacy route"},
+			Targets: []PlanTarget{{Op: "delete_route", Name: "GET /legacy"}},
+		}),
+		planEntry(KindPlanApproved, PlanApprovedPayload{PlanID: "p1"}),
+		worldEdit(OpDeleteRoute, DeleteRoutePayload{Method: route.Method, Path: route.Path, Prev: route, PlanID: "p1"}),
+	}
+	for _, tc := range []struct {
+		name   string
+		log    []Entry
+		routes int
+	}{
+		{"retained", entries[:1], 1},
+		{"deleted", entries, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, err := ReplayEntries(tc.log)
+			if err != nil {
+				t.Fatalf("ReplayEntries: %v", err)
+			}
+			if got := len(s.World.Routes); got != tc.routes {
+				t.Fatalf("replayed %d routes, want %d", got, tc.routes)
+			}
+			if tc.routes == 1 && s.World.Routes[0].Action.Params["status"] != float64(1000) {
+				t.Fatalf("replay changed the saved status: %+v", s.World.Routes[0].Action)
+			}
+		})
+	}
+}
