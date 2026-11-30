@@ -35,7 +35,7 @@ POST or PATCH the entity with `multipart/form-data`: GoFastr validates the file,
 
 ## Security rules enforced by default
 
-- **Content sniffing, not filenames:** uploaded bytes are inspected (`http.DetectContentType` / magic bytes) against allowed MIME types. A `.png` containing HTML or script is rejected.
+- **Content sniffing, not filenames:** uploaded bytes are inspected (`http.DetectContentType` / magic bytes) against allowed MIME types. A `.png` containing HTML or script is rejected. An allowed type matches by its base media type, without parameters or case, through `upload.MIMEAllowed` (`upload.MediaType` gives the base), in `core/upload` and in `framework/file`'s `AllowTypes` alike.
 - **SVG restriction:** `schema.Image` rejects `image/svg+xml` by default because inline SVG can execute JavaScript.
 - **Size caps:** per-file (default 32 MiB) and total multipart body caps (default 64 MiB) apply before buffering into storage.
 - **Safe serving:** `upload.ServeHandler(store)` sets `X-Content-Type-Options: nosniff`, forces `Content-Disposition: attachment` for scriptable types (`html`, `svg`, `xml`, etc.), supports `Range`, and refuses path traversal or directory keys.

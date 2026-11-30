@@ -5,6 +5,8 @@ import (
 	"net/http"
 	"unicode/utf16"
 	"unicode/utf8"
+
+	"github.com/DonaldMurillo/gofastr/core/upload"
 )
 
 type wideText struct {
@@ -119,7 +121,7 @@ func rejectWideText(data []byte) error {
 			return fmt.Errorf("%w: HTML/XML/SVG content (wide text)", ErrFileFieldUnsafeContent)
 		}
 	}
-	if ct := mimeBase(http.DetectContentType(head)); isMarkupMIME(ct) {
+	if ct := upload.MediaType(http.DetectContentType(head)); isMarkupMIME(ct) {
 		return fmt.Errorf("%w: %s (wide text)", ErrFileFieldUnsafeContent, ct)
 	}
 	return nil

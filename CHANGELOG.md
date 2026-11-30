@@ -76,6 +76,10 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Changed
 
+- **`file.AllowTypes` matches a type the way `core/upload` does.** An
+  allowed type now matches by its base media type without parameters or
+  case, so `AllowTypes("Image/PNG")` accepts a PNG. Both sides go through
+  the new `upload.MIMEAllowed` and `upload.MediaType`.
 - **LineChart and PieChart resolve `Color` like BarChart.** A
   registered status variant name now draws in its accent color, and a
   value that is no palette token or CSS color falls back to the palette,
