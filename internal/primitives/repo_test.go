@@ -315,7 +315,6 @@ var ownedPackages = []string{
 	"cmd/gofastr/packages/sitefooter",
 	"cmd/gofastr/packages/siteheader",
 	// cmd/gofastr, the dev loop.
-	"cmd/gofastr/internal/loopback",
 	"cmd/gofastr/internal/testcmd",
 	"cmd/gofastr/internal/telemetrycmd",
 	"cmd/gofastr/internal/projectfs",

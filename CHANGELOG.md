@@ -25,6 +25,12 @@ few lines, and link the PR or the docs page for the rest.
 ## [Unreleased]
 
 ### Added
+- **`netguard.LoopbackGuards`, `netguard.HostAllowed` and
+  `netguard.IsWildcardHost`** compute and check the Host and Origin
+  allow-lists of a local-only server from the address it bound. They moved
+  out of the CLI, and the harness web sidecar now pins its Host with them
+  instead of admitting any loopback host. See
+  [Core packages](framework/docs/content/core-packages.md).
 - **`textsafe.StripANSI`** removes whole escape sequences (CSI, OSC, DCS,
   SOS, PM, APC, 7-bit and 8-bit) with their parameters. The harness TUI's
   modals and the dev hold page use it. See

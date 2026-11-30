@@ -24,13 +24,13 @@ import (
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/cli"
-	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/loopback"
 	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/projectfs"
 	"github.com/DonaldMurillo/gofastr/core-ui/app"
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/handler"
 	"github.com/DonaldMurillo/gofastr/core/middleware"
+	"github.com/DonaldMurillo/gofastr/core/netguard"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/core/router"
 	"github.com/DonaldMurillo/gofastr/framework/dev"
@@ -111,7 +111,7 @@ func runThemeEdit(args []string) {
 		cli.OsExit(1)
 	}
 	boundAddr := ln.Addr().String()
-	srv.Hosts, srv.Origins = loopback.LoopbackGuards(boundAddr)
+	srv.Hosts, srv.Origins = netguard.LoopbackGuards(boundAddr)
 
 	tok, err := NewThemeEditToken()
 	if err != nil {
@@ -162,7 +162,7 @@ func loopbackifyThemeAddr(addr string) string {
 	if err != nil {
 		return addr
 	}
-	if loopback.IsWildcardHost(host) {
+	if netguard.IsWildcardHost(host) {
 		return net.JoinHostPort("127.0.0.1", port)
 	}
 	return addr
@@ -177,7 +177,7 @@ func themeEditBindAddr(addr string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("not a host:port address: %w", err)
 	}
-	if !loopback.IsLoopbackHost(host) {
+	if !netguard.IsLoopbackAuthority(host) {
 		return "", fmt.Errorf("%q is not loopback", host)
 	}
 	return resolved, nil
@@ -222,7 +222,7 @@ type ThemeEditServer struct {
 
 // ServeHTTP refuses a Host the session did not bind, then routes the request.
 func (s *ThemeEditServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	if !loopback.HostAllowed(r.Host, s.Hosts) {
+	if !netguard.HostAllowed(r.Host, s.Hosts) {
 		http.Error(w, "forbidden: unexpected Host", http.StatusForbidden)
 		return
 	}

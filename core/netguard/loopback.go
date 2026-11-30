@@ -1,4 +1,4 @@
-package loopback
+package netguard
 
 import (
 	"net"
@@ -21,7 +21,7 @@ func LoopbackGuards(addr string) (hosts, origins []string) {
 		return []string{addr}, []string{"http://" + addr}
 	}
 	names := []string{host}
-	loopback := IsLoopbackHost(host)
+	loopback := IsLoopbackAuthority(host)
 	if loopback || IsWildcardHost(host) {
 		names = []string{"127.0.0.1", "localhost", "::1"}
 		if loopback {
@@ -39,18 +39,6 @@ func LoopbackGuards(addr string) (hosts, origins []string) {
 		origins = append(origins, "http://"+authority)
 	}
 	return hosts, origins
-}
-
-// IsLoopbackHost reports whether host names the loopback interface.
-func IsLoopbackHost(host string) bool {
-	h := strings.Trim(host, "[]")
-	if strings.EqualFold(h, "localhost") {
-		return true
-	}
-	if ip := net.ParseIP(h); ip != nil {
-		return ip.IsLoopback()
-	}
-	return false
 }
 
 // HostAllowed reports whether host matches an allowed authority, ignoring case.

@@ -13,8 +13,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/loopback"
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
+	"github.com/DonaldMurillo/gofastr/core/netguard"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	xharness "github.com/DonaldMurillo/gofastr/framework/experimental/harness"
 	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/control"
@@ -47,7 +47,7 @@ func startHTTPListener(h *xharness.Harness, sess ids.SessionID, bindAddr string)
 		return "", "", nil, lerr
 	}
 	addr := ln.Addr().String()
-	hosts, origins := loopback.LoopbackGuards(addr)
+	hosts, origins := netguard.LoopbackGuards(addr)
 
 	h.Catalog.RegisterEngine(h.Mux.EngineFor(sess))
 
@@ -73,7 +73,7 @@ func startHTTPListener(h *xharness.Harness, sess ids.SessionID, bindAddr string)
 	mux.Handle("/v1/ws", wsHandler)
 	mux.Handle("/v1/", restSrv.Handler())
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
-		if !loopback.HostAllowed(r.Host, hosts) {
+		if !netguard.HostAllowed(r.Host, hosts) {
 			http.Error(w, "forbidden: unexpected Host", http.StatusForbidden)
 			return
 		}
