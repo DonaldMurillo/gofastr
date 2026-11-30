@@ -119,7 +119,7 @@ func TestPublishNewOwnerOnlyRefusesLinks(t *testing.T) {
 // TightenOpenFile clears group and other bits through a read-only
 // handle and leaves an owner-only mode as it is.
 func TestTightenOpenFileThroughReadHandle(t *testing.T) {
-	for from, want := range map[os.FileMode]os.FileMode{0o644: 0o600, 0o640: 0o600, 0o604: 0o600, 0o600: 0o600, 0o400: 0o400} {
+	for from, want := range map[os.FileMode]os.FileMode{0o644: 0o600, 0o640: 0o600, 0o604: 0o600, 0o600: 0o600, 0o400: 0o400, 0o444: 0o400, 0o755: 0o700} {
 		path := filepath.Join(t.TempDir(), "f")
 		if err := os.WriteFile(path, []byte("x"), 0o600); err != nil {
 			t.Fatal(err)

@@ -23,9 +23,10 @@ invariants:
       - test: internal/upgrade/scan.TestFallbackBrokenKit
       - test: internal/upgrade/scan.TestBrokenListsEachPackageOnceSorted
   - id: configuration-loads-report-their-own-files
-    rule: A configuration load reports hits, and marks a package broken, only from the files that owed it the load, so a file the main load scanned never hits twice and a build that breaks only in such a file says nothing.
+    rule: A configuration load reports hits, and marks a package broken, only from the files that owed it the load, so a file the main load scanned never hits twice and a build that breaks only in such a file says nothing, while a package error with no position, such as an import cycle, still marks the package broken.
     enforced_by:
       - test: internal/upgrade/scan.TestScanExtraConfigSkipsScannedFiles
+      - test: internal/upgrade/scan.TestScanConstrainedErrorWithNoPositionBroken
   - id: hits-land-in-the-apps-files
     rule: A hit in a cgo file is reported at the app's own file, not cgo's rewrite in the build cache, and a file compiled as is keeps its name whatever its //line directives say.
     enforced_by:
@@ -42,6 +43,7 @@ invariants:
     rule: Each note's hits, Unexplained, Broken and Unscanned come back sorted, and hits with the same file, line, column and match are one, keeping the first error in sort order.
     enforced_by:
       - test: internal/upgrade/scan.TestHitsDedupeByPositionAndMatch
+      - test: internal/upgrade/scan.TestUnexplainedIsSorted
       - test: internal/upgrade/scan.TestUnscannedIsSorted
       - test: internal/upgrade/scan.TestBrokenListsEachPackageOnceSorted
       - test: internal/upgrade/scan.TestConfigStarOverList

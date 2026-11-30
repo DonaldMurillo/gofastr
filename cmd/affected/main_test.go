@@ -499,7 +499,8 @@ func TestWrappedCommandGetsCoverageDir(t *testing.T) {
 // string degrades to the full run rather than failing the exec.
 func TestChangeEnvNamesWhatTheSetCameFrom(t *testing.T) {
 	var stderr strings.Builder
-	env := changeEnv(nil, nil, &stderr)
+	inherited := []string{"HOME=/h", changedFilesEnv + "=stale/x.go"}
+	env := changeEnv(inherited, nil, &stderr)
 	if v, _ := envValue(env, "GOFASTR_TEST_ALL"); v != "1" {
 		t.Errorf("full run: GOFASTR_TEST_ALL=%q, want 1", v)
 	}
@@ -527,7 +528,7 @@ func TestChangeEnvNamesWhatTheSetCameFrom(t *testing.T) {
 	}
 	over := slices.Clone(fits)
 	over[len(over)-1] = "abc"
-	env = changeEnv(nil, over, &stderr)
+	env = changeEnv(inherited, over, &stderr)
 	if _, ok := envValue(env, changedFilesEnv); ok {
 		t.Errorf("a %d-byte list was handed over past the cap", maxChangedEnv+1)
 	}
@@ -543,6 +544,8 @@ func TestWrappedCommandGetsTheChangeSet(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("prints the variables through sh")
 	}
+	t.Setenv(changedFilesEnv, "stale/x.go")
+	t.Setenv("GOFASTR_TEST_ALL", "")
 	bin := buildAffected(t)
 	root := newRepo(t)
 	show := func() string {

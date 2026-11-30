@@ -1,8 +1,11 @@
 package appspec
 
 import (
+	"strings"
+
 	"github.com/DonaldMurillo/gofastr/core/settings"
 	"github.com/DonaldMurillo/gofastr/framework"
+	"github.com/DonaldMurillo/gofastr/internal/mountpath"
 )
 
 type AppSpec struct {
@@ -126,6 +129,16 @@ type AppSpecApp struct {
 	EntityLLMMD *bool
 	// LocalePrefixes serves each locales/<tag>.json under /<tag>/ (app.locale_prefixes).
 	LocalePrefixes bool
+}
+
+// APIBase is the path the framework mounts entity APIs under for this app: "" or a clean path starting with a slash.
+func (a AppSpecApp) APIBase() string {
+	return mountpath.NormalizePrefix(a.APIPrefix)
+}
+
+// CleanAPIPrefix spells an api_prefix the way AppSpecApp stores it: the framework's mount without its leading slash.
+func CleanAPIPrefix(prefix string) string {
+	return strings.TrimPrefix(mountpath.NormalizePrefix(prefix), "/")
 }
 
 // AppSpecPWA configures the generated app's installable PWA (app.pwa); unset fields take the framework's defaults.

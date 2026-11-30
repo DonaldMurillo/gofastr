@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"unicode"
 )
 
 var pattern = regexp.MustCompile(`^[A-Za-z0-9.-]+$`)
@@ -36,7 +37,7 @@ func CheckName(name string) error {
 		return fmt.Errorf("must not contain a path separator")
 	}
 	for _, r := range name {
-		if r < 0x20 || r == 0x7f {
+		if unicode.IsControl(r) {
 			return fmt.Errorf("must be printable (control character at %q)", r)
 		}
 	}
