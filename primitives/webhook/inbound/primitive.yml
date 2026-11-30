@@ -8,12 +8,16 @@ docs:
   - framework/docs/content/webhooks.md
 twins:
   - job: Mark an envelope processing while consuming one attempt, and settle it without regressing a processed envelope.
-    why: MemoryInboundStore checks the status under its mutex while SQLInboundStore puts the same fence in the UPDATE's WHERE clause; isTerminalInboundStatus is the one rule both read, and the parity tests run both stores.
+    why: MemoryInboundStore checks the status in Go under its mutex, while SQLInboundStore puts the same fence in the UPDATE's WHERE clause so that every replica's write is fenced by the database; a Go check cannot fence another replica's row.
+    status: apart
+    parity:
+      - battery/webhook.TestProcessingClaimSkipsAProcessedEnvelopeOnEveryStore
+      - battery/webhook.TestInboundRedStaleSettleFenced
     sites:
       - path: battery/webhook/inbound_memory.go
-        note: MarkEnvelopeProcessing and UpdateEnvelope.
+        note: MarkEnvelopeProcessing and UpdateEnvelope, through isTerminalInboundStatus.
       - path: battery/webhook/inbound_sql.go
-        note: MarkEnvelopeProcessing and UpdateEnvelope.
+        note: MarkEnvelopeProcessing and UpdateEnvelope, with status <> processed in the WHERE clause.
 invariants:
   - id: verify-before-persist
     rule: IngestHandler caps the body at MaxBodyBytes (413 past it) and verifies before anything persists, answering a failed check 401 with a generic body.
