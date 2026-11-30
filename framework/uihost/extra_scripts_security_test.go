@@ -11,7 +11,7 @@ import (
 
 // WithExtraScripts writes the same script rail RegisterExternalScript
 // guards, and the rail's emit site carries an allow marker that says
-// every src passed validExternalScriptSrc. WithExtraScripts appended raw,
+// every src passed samepath.Valid. WithExtraScripts appended raw,
 // so an off-origin src shipped on every page. It now goes through
 // registerScript: a src the grammar refuses is dropped, a good one ships
 // once, in <head>.

@@ -96,7 +96,7 @@ func TestFillAttrHTMLEscapesParamKey(t *testing.T) {
 	}
 }
 
-// validExternalScriptSrc refuses schemes, hosts and traversal but not a
+// samepath.Valid refuses schemes, hosts and traversal but not a
 // `"`, so the rail's src attribute needs HTML escaping, not %q.
 func TestScriptSrcHTMLEscapesQuote(t *testing.T) {
 	ds := newTestUIHost()

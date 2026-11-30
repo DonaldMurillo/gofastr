@@ -76,6 +76,10 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Changed
 
+- **A WebMCP tool path and an external script src share one grammar.**
+  `webmcp` `Tool.Path` now also refuses a C1 control character and a
+  percent-encoded second leading slash (`/%2Fhost`), as
+  `RegisterExternalScript` already did.
 - **`file.AllowTypes` matches a type the way `core/upload` does.** An
   allowed type now matches by its base media type without parameters or
   case, so `AllowTypes("Image/PNG")` accepts a PNG. Both sides go through
