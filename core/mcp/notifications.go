@@ -4,14 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"log/slog"
 	"net"
-	"runtime/debug"
 	"strings"
 
 	"github.com/DonaldMurillo/gofastr/core/handler"
 	"github.com/DonaldMurillo/gofastr/core/stream"
-	"github.com/DonaldMurillo/gofastr/core/textsafe"
 )
 
 const sseSubBufferSize = 16
@@ -138,15 +135,9 @@ func (s *Server) subscriberMayReceive(ctx context.Context, n sseNotification) bo
 	return true
 }
 
-func gateAllows(gate func(ctx context.Context) error, ctx context.Context) (ok bool) {
-	defer func() {
-		if rec := recover(); rec != nil {
-			slog.Error("panic in MCP notification gate recovered", "operation", "notification gate",
-				"panic", textsafe.Recovered(rec), "stack", string(debug.Stack()))
-			ok = false
-		}
-	}()
-	return gate(ctx) == nil
+func gateAllows(gate func(ctx context.Context) error, ctx context.Context) bool {
+	var err error
+	return !guarded("notification gate", func() { err = gate(ctx) }) && err == nil
 }
 
 type jsonrpcNotification struct {
