@@ -39,8 +39,8 @@ func projectedEvent(ch *CrudHandler, record map[string]any) event.Event {
 
 // ProjectEvent applies the read gates a GET of the record applies before
 // its query: the Access.Read permission on the record, authentication for a
-// non-public entity, the record's owner and tenant against the reader's,
-// and CRUD exposure. Each case was shown to an anonymous or wrong reader.
+// non-public entity, and the record's owner and tenant against the
+// reader's. Each case was shown to an anonymous or wrong reader.
 func TestProjectEventAppliesTheReadGates(t *testing.T) {
 	fields := []schema.Field{{Name: "title", Type: schema.String}}
 	t.Run("read-permission", func(t *testing.T) {
@@ -122,15 +122,6 @@ func TestProjectEventAppliesTheReadGates(t *testing.T) {
 		}
 		if _, ok := ch.ProjectEvent(tenant.SetTenantID(projectCtx("u1"), "t1"), ev); !ok {
 			t.Error("a tenant t1 reader was refused its own tenant's record")
-		}
-	})
-	t.Run("crud-off", func(t *testing.T) {
-		off := false
-		cfg := makeEntityConfig("ledger", "ledger", "", fields)
-		cfg.Exposure = &entity.ExposureConfig{Public: true, CRUD: &off}
-		ch, _ := setupSecurityTestHandler(t, cfg, `CREATE TABLE ledger (id TEXT PRIMARY KEY, title TEXT);`)
-		if _, ok := ch.ProjectEvent(projectCtx("u1"), projectedEvent(ch, map[string]any{"id": "l1", "title": "x"})); ok {
-			t.Error("a record of an entity with no read route was shown")
 		}
 	})
 }

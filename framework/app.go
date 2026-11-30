@@ -1541,7 +1541,7 @@ func (a *App) CrudHandlerForEntity(ent *entity.Entity) (*crud.CrudHandler, error
 // ProjectEvent returns a CRUD lifecycle event as a GET by ctx's caller
 // would show its record (crud.CrudHandler.ProjectEvent), for the entity and
 // version the event names. It refuses an entity event whose entity is not
-// registered at that version; an event that is not an entity lifecycle
+// registered at that version or has no mounted CRUD routes; an event that is not an entity lifecycle
 // event passes unchanged, whatever owner it carries.
 func (a *App) ProjectEvent(ctx context.Context, ev event.Event) (event.Event, bool) {
 	switch ev.Type {
@@ -1559,7 +1559,7 @@ func (a *App) ProjectEvent(ctx context.Context, ev event.Event) (event.Event, bo
 		return ev, false
 	}
 	ent, err := a.Registry.GetVersioned(name, version)
-	if err != nil {
+	if err != nil || !a.EntityCRUDMounted(ent) {
 		return ev, false
 	}
 	return a.wireCrudHandler(ent).ProjectEvent(ctx, ev)

@@ -343,14 +343,10 @@ func eventVersion(data map[string]any) string {
 }
 
 // eventReadable runs the gates a GET of the event's record runs before its
-// query: a read route at all, authentication for an entity that is not
-// Public, the owner, tenant and session gates, the read permission on the
+// query: authentication for an entity that is not Public, the owner, tenant and session gates, the read permission on the
 // record, and the record's owner and tenant against the reader's.
 func (ch *CrudHandler) eventReadable(ctx context.Context, data map[string]any) bool {
 	cfg := ch.Entity.Config
-	if crud := cfg.Exposure.CRUD; crud != nil && !*crud {
-		return false
-	}
 	if cfg.Scope.OwnerField == "" && !cfg.Exposure.Public {
 		if _, ok := handler.GetUser(ctx); !ok {
 			return false
@@ -380,7 +376,8 @@ func (ch *CrudHandler) eventReadable(ctx context.Context, data map[string]any) b
 // ProjectEvent returns a lifecycle event of this entity as a GET by ctx's
 // caller would show its record, the shape the event stream sends: false
 // when the caller may not see the row. ctx carries the viewer; one with no
-// user is read as an anonymous caller.
+// user is read as an anonymous caller. Whether the entity has a read route
+// at all is the caller's to check (App.ProjectEvent does).
 func (ch *CrudHandler) ProjectEvent(ctx context.Context, ev event.Event) (event.Event, bool) {
 	r, err := http.NewRequestWithContext(ctx, http.MethodGet, "/", nil)
 	if err != nil {
