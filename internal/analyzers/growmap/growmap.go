@@ -355,7 +355,11 @@ func markSweeps(pass *analysis.Pass, body *ast.BlockStmt, swept map[*types.Var]b
 }
 
 func timeDrivenAt(pass *analysis.Pass, parent map[ast.Node]ast.Node, node ast.Node) bool {
-	for n := parent[node]; n != nil; n = parent[n] {
+	var top ast.Node
+	for prev, n := node, parent[node]; n != nil; prev, n = n, parent[n] {
+		if _, ok := n.(*ast.BlockStmt); ok {
+			top = prev
+		}
 		switch a := n.(type) {
 		case *ast.IfStmt:
 			if timeCompares(pass, a.Cond) {
@@ -366,11 +370,11 @@ func timeDrivenAt(pass *analysis.Pass, parent map[ast.Node]ast.Node, node ast.No
 				return true
 			}
 		case *ast.RangeStmt:
-			if isTimeChan(pass.TypesInfo.TypeOf(a.X)) {
+			if clockChan(pass, a.X) {
 				return true
 			}
 		case *ast.ForStmt:
-			if receivesTimeChan(pass, a.Body) {
+			if clockGated(pass, a.Body, top) {
 				return true
 			}
 		}
@@ -434,23 +438,82 @@ func isTimeChan(t types.Type) bool {
 	return ok && n.Obj().Pkg() != nil && n.Obj().Pkg().Path() == "time" && n.Obj().Name() == "Time"
 }
 
-func receivesTimeChan(pass *analysis.Pass, body ast.Node) bool {
-	found := false
-	ast.Inspect(body, func(n ast.Node) bool {
-		if found {
+func clockChan(pass *analysis.Pass, e ast.Expr) bool {
+	switch x := ast.Unparen(e).(type) {
+	case *ast.SelectorExpr:
+		if x.Sel.Name != "C" {
 			return false
 		}
-		var comm ast.Stmt
-		switch x := n.(type) {
-		case *ast.CommClause:
-			comm = x.Comm
-		case *ast.AssignStmt, *ast.ExprStmt:
-			comm = x.(ast.Stmt)
+		t := pass.TypesInfo.TypeOf(x.X)
+		if p, ok := t.(*types.Pointer); ok {
+			t = p.Elem()
 		}
-		if comm != nil && timeChannelCase(pass, comm) {
-			found = true
+		n, ok := t.(*types.Named)
+		return ok && n.Obj().Pkg() != nil && n.Obj().Pkg().Path() == "time" && (n.Obj().Name() == "Ticker" || n.Obj().Name() == "Timer")
+	case *ast.CallExpr:
+		sel, ok := x.Fun.(*ast.SelectorExpr)
+		if !ok {
+			return false
 		}
-		return !found
-	})
-	return found
+		fn, ok := pass.TypesInfo.Uses[sel.Sel].(*types.Func)
+		return ok && fn.Pkg() != nil && fn.Pkg().Path() == "time" && (fn.Name() == "Tick" || fn.Name() == "After")
+	}
+	return false
+}
+
+func clockGated(pass *analysis.Pass, body *ast.BlockStmt, top ast.Node) bool {
+	for _, st := range body.List {
+		if st == top {
+			return false
+		}
+		switch x := st.(type) {
+		case *ast.ExprStmt, *ast.AssignStmt:
+			if timeChannelCase(pass, st) {
+				return true
+			}
+		case *ast.SelectStmt:
+			if selectWaitsOnClock(pass, x) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func selectWaitsOnClock(pass *analysis.Pass, sel *ast.SelectStmt) bool {
+	clock := false
+	for _, c := range sel.Body.List {
+		cc, ok := c.(*ast.CommClause)
+		if !ok {
+			continue
+		}
+		if cc.Comm != nil && timeChannelCase(pass, cc.Comm) {
+			clock = true
+			continue
+		}
+		if !leavesIteration(cc.Body) {
+			return false
+		}
+	}
+	return clock
+}
+
+func leavesIteration(list []ast.Stmt) bool {
+	if len(list) == 0 {
+		return false
+	}
+	switch x := list[len(list)-1].(type) {
+	case *ast.ReturnStmt:
+		return true
+	case *ast.BranchStmt:
+		return x.Tok == token.CONTINUE || x.Tok == token.GOTO || (x.Tok == token.BREAK && x.Label != nil)
+	case *ast.ExprStmt:
+		call, ok := x.X.(*ast.CallExpr)
+		if !ok {
+			return false
+		}
+		id, ok := call.Fun.(*ast.Ident)
+		return ok && id.Name == "panic"
+	}
+	return false
 }
