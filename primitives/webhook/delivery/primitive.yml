@@ -183,7 +183,7 @@ invariants:
       - test: battery/webhook.TestBudgetExhaustedDeliveryCountsTowardTheRun
       - test: battery/webhook.TestSubscribeRefusesBadPauseState
   - id: authorize-scoped-fails-closed
-    rule: AuthorizeScoped is asked about every owner or tenant subscriber, with its CreatedBy, never a global one, at publish (false queues nothing) and before each send (false dead-letters the delivery unsent with lastError "subscriber no longer authorized"), and a panic in it or no answer within its deadline counts as false. Before a send the deadline is 5s cut to what the claim can spare after the full client timeout (half the lease with none), which New sizes the lease to cover in full for a fresh claim, so a hook inside 5s is waited for and the delivery sent with the full timeout left on its claim; a hook that runs out its full 5s is a refusal, while a Stop during the hook, a hook that runs out a deadline the claim cut short, or a hook that leaves the claim less than the full client timeout hands the claim back unsent with its attempt refunded instead.
+    rule: AuthorizeScoped is asked about every owner or tenant subscriber, with its CreatedBy, never a global one, at publish (false queues nothing) and before each send (false dead-letters the delivery unsent with lastError "subscriber no longer authorized"), and a panic in it or no answer within its deadline counts as false, even a true answer that lands after the deadline. Before a send the deadline is 5s cut to what the claim can spare after the full client timeout (half the lease with none), which New sizes the lease to cover in full for a fresh claim, so a hook inside 5s is waited for and the delivery sent with the full timeout left on its claim; a hook that runs out its full 5s is a refusal, while a Stop during the hook, a hook that runs out a deadline the claim cut short, or a hook that leaves the claim less than the full client timeout hands the claim back unsent with its attempt refunded instead.
     enforced_by:
       - test: battery/webhook.TestStopDuringAuthorizeRefundsTheDelivery
       - test: battery/webhook.TestAuthorizeThatOutlivesTheLeaseReleasesTheClaim
@@ -191,6 +191,7 @@ invariants:
       - test: battery/webhook.TestSlowAuthorizeOnAShortLeaseStillSends
       - test: battery/webhook.TestAuthorizeLeavesTheSendItsFullTimeout
       - test: battery/webhook.TestAuthorizeOutOfItsOwnDeadlineIsRefused
+      - test: battery/webhook.TestAuthorizeAnswerAfterTheDeadlineIsRefused
       - test: battery/webhook.TestAuthorizeNearItsDeadlineEventuallySends
       - test: battery/webhook.TestAuthorizeScoped
       - test: battery/webhook.TestAuthorizeScopedRechecksATenantSubscriber
