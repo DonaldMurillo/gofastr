@@ -3,7 +3,6 @@ package stream
 import (
 	"context"
 	"crypto/rand"
-	"crypto/sha1"
 	"encoding/base64"
 	"encoding/binary"
 	"errors"
@@ -20,6 +19,7 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/core/netguard"
 	"github.com/DonaldMurillo/gofastr/core/textsafe"
+	"github.com/DonaldMurillo/gofastr/internal/wsframe"
 )
 
 // WebSocketConn is a server-side RFC 6455 connection over a hijacked HTTP
@@ -167,7 +167,7 @@ func Upgrade(w http.ResponseWriter, r *http.Request, cfg WSConfig) (*WebSocketCo
 	}
 	key := r.Header.Get("Sec-WebSocket-Key")
 
-	acceptKey := computeAcceptKey(key)
+	acceptKey := wsframe.AcceptKey(key)
 
 	sendBuf := cfg.SendBuffer
 	if sendBuf <= 0 {
@@ -782,24 +782,7 @@ func (c *WebSocketConn) writeFrameBy(opcode byte, payload []byte, by time.Time) 
 		}
 	}
 
-	var buf []byte
-	length := len(payload)
-
-	buf = append(buf, 0x80|opcode)
-
-	if length <= 125 {
-		buf = append(buf, byte(length))
-	} else if length <= 65535 {
-		buf = append(buf, 126)
-		buf = append(buf, byte(length>>8), byte(length))
-	} else {
-		buf = append(buf, 127)
-		for i := 7; i >= 0; i-- {
-			buf = append(buf, byte(length>>(i*8)))
-		}
-	}
-
-	buf = append(buf, payload...)
+	buf := append(wsframe.AppendHeader(nil, opcode, len(payload)), payload...)
 
 	_, err := c.conn.Write(buf)
 	return err
@@ -815,86 +798,28 @@ func (c *WebSocketConn) readFrame() (*wsFrame, error) {
 	var fragBuf []byte
 
 	for {
-		header := make([]byte, 2)
-		if _, err := io.ReadFull(c.conn, header); err != nil {
+		h, err := wsframe.ReadHeader(c.conn)
+		if perr, ok := errors.AsType[*wsframe.ProtocolError](err); ok {
+			return nil, c.failConn(1002, "stream: "+perr.Error())
+		}
+		if err != nil {
 			return nil, err
 		}
-
-		fin := (header[0] & 0x80) != 0
-		rsv := header[0] & 0x70
-		opcode := header[0] & 0x0F
-		masked := (header[1] & 0x80) != 0
-		length := uint64(header[1] & 0x7F)
-		isControl := opcode >= 0x8
-
-		if rsv != 0 {
-			return nil, c.failConn(1002, "stream: protocol error: reserved bits set")
-		}
-
-		if isControl && !fin {
-			return nil, c.failConn(1002, "stream: protocol error: fragmented control frame")
-		}
-
-		if length == 126 {
-			ext := make([]byte, 2)
-			if _, err := io.ReadFull(c.conn, ext); err != nil {
-				return nil, err
-			}
-			length = uint64(binary.BigEndian.Uint16(ext))
-			if length < 126 {
-				return nil, c.failConn(1002, "stream: protocol error: non-minimal 16-bit payload length")
-			}
-		} else if length == 127 {
-			ext := make([]byte, 8)
-			if _, err := io.ReadFull(c.conn, ext); err != nil {
-				return nil, err
-			}
-			length = binary.BigEndian.Uint64(ext)
-			if length <= 0xFFFF {
-				return nil, c.failConn(1002, "stream: protocol error: non-minimal 64-bit payload length")
-			}
-		}
-
-		if isControl && length > 125 {
-			return nil, c.failConn(1002, "stream: protocol error: oversized control frame")
-		}
+		fin, opcode, length := h.Fin, h.Opcode, h.Length
 
 		if length > uint64(readLimit) {
 			return nil, c.failConn(1009, fmt.Sprintf("stream: message too large (%d > %d)", length, readLimit))
 		}
 
-		if c.config.requireMask && !masked {
+		if c.config.requireMask && !h.Masked {
 			return nil, c.failConn(1002, "stream: protocol error: client frame must be masked")
 		}
 
-		var mask [4]byte
-		if masked {
-			if _, err := io.ReadFull(c.conn, mask[:]); err != nil {
-				return nil, err
-			}
-		}
-
-		var payload []byte
-		if length > 0 {
-			c.setReadDeadline(c.config.ReadIdleTimeout)
-			payload = make([]byte, 0, minInt(int(length), wsPayloadChunk))
-			buf := make([]byte, minInt(int(length), wsPayloadChunk))
-			for uint64(len(payload)) < length {
-				want := minInt(int(length-uint64(len(payload))), len(buf))
-				n, err := io.ReadFull(c.conn, buf[:want])
-				if err != nil {
-					c.clearReadDeadline()
-					return nil, err
-				}
-				payload = append(payload, buf[:n]...)
-			}
-			c.clearReadDeadline()
-		}
-
-		if masked {
-			for i := range payload {
-				payload[i] ^= mask[i%4]
-			}
+		c.setReadDeadline(c.config.ReadIdleTimeout)
+		payload, err := wsframe.ReadPayload(c.conn, h)
+		c.clearReadDeadline()
+		if err != nil {
+			return nil, err
 		}
 
 		c.lastReadActivity.Store(time.Now().UnixNano())
@@ -989,15 +914,6 @@ func (c *WebSocketConn) clearReadDeadline() {
 	}
 }
 
-const wsPayloadChunk = 32 << 10
-
-func minInt(a, b int) int {
-	if a < b {
-		return a
-	}
-	return b
-}
-
 func headerHasToken(values []string, token string) bool {
 	for _, value := range values {
 		for part := range strings.SplitSeq(value, ",") {
@@ -1007,11 +923,6 @@ func headerHasToken(values []string, token string) bool {
 		}
 	}
 	return false
-}
-
-func computeAcceptKey(key string) string {
-	h := sha1.Sum([]byte(key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"))
-	return base64.StdEncoding.EncodeToString(h[:])
 }
 
 // ErrClosed is returned by a write to a closed connection.

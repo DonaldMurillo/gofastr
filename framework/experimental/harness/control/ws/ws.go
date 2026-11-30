@@ -3,13 +3,9 @@ package ws
 import (
 	"bufio"
 	"context"
-	"crypto/sha1"
-	"encoding/base64"
-	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log"
 	"net"
 	"net/http"
@@ -25,9 +21,8 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/control/gate"
 	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/control/multiplex"
 	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/ids"
+	"github.com/DonaldMurillo/gofastr/internal/wsframe"
 )
-
-const handshakeMagic = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 
 const (
 	opcodeContinuation = 0x0
@@ -144,10 +139,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func completeHandshake(rw *bufio.ReadWriter, r *http.Request) error {
-	key := r.Header.Get("Sec-WebSocket-Key")
-	h := sha1.New()
-	h.Write([]byte(key + handshakeMagic))
-	accept := base64.StdEncoding.EncodeToString(h.Sum(nil))
+	accept := wsframe.AcceptKey(r.Header.Get("Sec-WebSocket-Key"))
 	resp := "HTTP/1.1 101 Switching Protocols\r\n" +
 		"Upgrade: websocket\r\n" +
 		"Connection: Upgrade\r\n" +
@@ -229,14 +221,11 @@ func (c *Conn) run(parentCtx context.Context) {
 	assembling := false
 	for {
 		fin, op, payload, err := c.readFrame(gate.MaxCommandBytes - len(msg))
-		if err != nil {
-			if errors.Is(err, errFrameTooLarge) {
-				c.writeClose()
-			}
+		if _, protocol := errors.AsType[*wsframe.ProtocolError](err); protocol || errors.Is(err, errFrameTooLarge) {
+			c.writeClose()
 			return
 		}
-		if op >= opcodeClose && !fin {
-			c.writeClose()
+		if err != nil {
 			return
 		}
 		switch op {
@@ -348,8 +337,6 @@ func (c *Conn) Subscribe(_ context.Context) <-chan control.EventEnvelope {
 func (c *Conn) Send(_ context.Context, _ control.Command) error { return nil }
 func (c *Conn) Close() error                                    { return c.netConn.Close() }
 
-const wsPayloadChunk = 32 << 10
-
 var errFrameTooLarge = errors.New("ws: frame too large")
 
 const wsFrameReadTimeout = 60 * time.Second
@@ -357,66 +344,20 @@ const wsFrameReadTimeout = 60 * time.Second
 var wsFrameWriteTimeout = 10 * time.Second
 
 func (c *Conn) readFrame(room int) (fin bool, op byte, payload []byte, err error) {
-	b0, err := c.reader.ReadByte()
+	h, err := wsframe.ReadHeader(c.reader)
 	if err != nil {
 		return false, 0, nil, err
 	}
-	b1, err := c.reader.ReadByte()
+	if !h.IsControl() && h.Length > uint64(room) {
+		return false, 0, nil, fmt.Errorf("%w (%d bytes)", errFrameTooLarge, h.Length)
+	}
+	_ = c.netConn.SetReadDeadline(time.Now().Add(wsFrameReadTimeout))
+	payload, err = wsframe.ReadPayload(c.reader, h)
+	_ = c.netConn.SetReadDeadline(time.Time{})
 	if err != nil {
 		return false, 0, nil, err
 	}
-	fin = b0&0x80 != 0
-	op = b0 & 0x0F
-	masked := b1&0x80 != 0
-	length := uint64(b1 & 0x7F)
-	if length == 126 {
-		var ext [2]byte
-		if _, err := io.ReadFull(c.reader, ext[:]); err != nil {
-			return false, 0, nil, err
-		}
-		length = uint64(binary.BigEndian.Uint16(ext[:]))
-	} else if length == 127 {
-		var ext [8]byte
-		if _, err := io.ReadFull(c.reader, ext[:]); err != nil {
-			return false, 0, nil, err
-		}
-		length = binary.BigEndian.Uint64(ext[:])
-	}
-	limit := uint64(room)
-	if op >= opcodeClose {
-		limit = 125
-	}
-	if length > limit {
-		return false, 0, nil, fmt.Errorf("%w (%d bytes)", errFrameTooLarge, length)
-	}
-	var mask [4]byte
-	if masked {
-		if _, err := io.ReadFull(c.reader, mask[:]); err != nil {
-			return false, 0, nil, err
-		}
-	}
-	var payloadBuf []byte
-	if length > 0 {
-		_ = c.netConn.SetReadDeadline(time.Now().Add(wsFrameReadTimeout))
-		payloadBuf = make([]byte, 0, min(int(length), wsPayloadChunk))
-		buf := make([]byte, min(int(length), wsPayloadChunk))
-		for uint64(len(payloadBuf)) < length {
-			want := min(int(length-uint64(len(payloadBuf))), len(buf))
-			n, rerr := io.ReadFull(c.reader, buf[:want])
-			if rerr != nil {
-				_ = c.netConn.SetReadDeadline(time.Time{})
-				return false, 0, nil, rerr
-			}
-			payloadBuf = append(payloadBuf, buf[:n]...)
-		}
-		_ = c.netConn.SetReadDeadline(time.Time{})
-	}
-	if masked {
-		for i := range payloadBuf {
-			payloadBuf[i] ^= mask[i%4]
-		}
-	}
-	return fin, op, payloadBuf, nil
+	return h.Fin, h.Opcode, payload, nil
 }
 
 func (c *Conn) writeText(payload []byte) {
@@ -430,21 +371,7 @@ func (c *Conn) writeClose() {
 func (c *Conn) writeFrame(op byte, payload []byte) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	header := []byte{0x80 | op}
-	switch {
-	case len(payload) < 126:
-		header = append(header, byte(len(payload)))
-	case len(payload) <= 0xFFFF:
-		header = append(header, 126)
-		var ext [2]byte
-		binary.BigEndian.PutUint16(ext[:], uint16(len(payload)))
-		header = append(header, ext[:]...)
-	default:
-		header = append(header, 127)
-		var ext [8]byte
-		binary.BigEndian.PutUint64(ext[:], uint64(len(payload)))
-		header = append(header, ext[:]...)
-	}
+	header := wsframe.AppendHeader(nil, op, len(payload))
 	if err := c.netConn.SetWriteDeadline(time.Now().Add(wsFrameWriteTimeout)); err != nil {
 		return err
 	}

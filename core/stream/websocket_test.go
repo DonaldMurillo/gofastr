@@ -13,15 +13,6 @@ import (
 	"time"
 )
 
-func TestComputeAcceptKey(t *testing.T) {
-	// RFC 6455 example
-	got := computeAcceptKey("dGhlIHNhbXBsZSBub25jZQ==")
-	want := "s3pPLMBiTxaQ9kYGzzhZRbK+xOo="
-	if got != want {
-		t.Fatalf("computeAcceptKey = %q, want %q", got, want)
-	}
-}
-
 func TestWebSocketConnWriteRead(t *testing.T) {
 	buf := &bytes.Buffer{}
 	conn := &WebSocketConn{
