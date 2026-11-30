@@ -765,7 +765,7 @@ func (m *Manager) attempt(ctx context.Context, d Delivery) {
 	if err != nil {
 		m.failuresTotal.Add(1)
 		d.Status = StatusFailed
-		d.LastError = err.Error()
+		d.LastError = transportError(err)
 		d.ResponseStatus, d.ResponseBody = 0, ""
 		m.schedule(&d)
 		m.saveDelivery(d)
