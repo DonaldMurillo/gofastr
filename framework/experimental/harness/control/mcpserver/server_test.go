@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/DonaldMurillo/gofastr/core/mcp"
+
 	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/control/multiplex"
 	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/control/resources"
 	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/engine"
@@ -207,7 +209,7 @@ func TestMCPRequiredTokenRejected(t *testing.T) {
 // TestMCPToolsListDispatchParity pins the truthfulness contract of
 // tools/list: every advertised tool must be dispatchable through
 // tools/call. A tool that only exists in the advertisement answers
-// JSON-RPC -32601 ("unknown tool"), a capability that does not exist.
+// mcp.ToolNotFound, a capability that does not exist.
 func TestMCPToolsListDispatchParity(t *testing.T) {
 	s, session, _ := newTestServer(t)
 
@@ -224,9 +226,9 @@ func TestMCPToolsListDispatchParity(t *testing.T) {
 		t.Fatal("tools/list returned no tools")
 	}
 
-	// Valid arguments for every advertised tool so a -32602 (bad args)
-	// never masks a -32601 (unknown tool). run_agent uses wait=none so
-	// the sweep never blocks on a turn.
+	// Valid arguments for every advertised tool, so only a tool missing
+	// from tools/call answers not found. run_agent uses wait=none so the
+	// sweep never blocks on a turn.
 	args := map[string]map[string]any{
 		"harness.create_session":              {"profile": "default"},
 		"harness.list_sessions":               {},
@@ -261,8 +263,8 @@ func TestMCPToolsListDispatchParity(t *testing.T) {
 		if errObj == nil {
 			continue
 		}
-		if code, _ := errObj["code"].(float64); code == -32601 {
-			t.Errorf("tools/list advertises %q but tools/call rejects it as unknown (-32601) — the advertised surface must match the dispatchable surface", name)
+		if msg, _ := errObj["message"].(string); msg == mcp.ToolNotFound(name).Message {
+			t.Errorf("tools/list advertises %q but tools/call answers it not found — the advertised surface must match the dispatchable surface", name)
 		}
 	}
 }

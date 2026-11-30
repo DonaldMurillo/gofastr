@@ -3,6 +3,7 @@ package mcpserver
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -144,6 +145,7 @@ func (h *HTTPHandler) handlePOST(w http.ResponseWriter, r *http.Request, sessID 
 	s.Claims = claims
 	s.inflight = h.inflight
 	s.owner = inflightOwner{principal: string(claims.JTI), session: sessID}
+	s.versionHeader = r.Header.Values(mcp.ProtocolVersionHeader)
 	s.WithIO(in, &out)
 	if err := s.Serve(r.Context()); err != nil && !errors.Is(err, context.Canceled) {
 		if err != io.EOF {
@@ -159,11 +161,22 @@ func (h *HTTPHandler) handlePOST(w http.ResponseWriter, r *http.Request, sessID 
 		w.WriteHeader(http.StatusAccepted)
 		return
 	}
-	w.WriteHeader(http.StatusOK)
+	if s.envelopeRefused.Load() {
+		w.WriteHeader(http.StatusBadRequest)
+	} else {
+		w.WriteHeader(http.StatusOK)
+	}
 	_, _ = w.Write(resp)
 }
 
 func (h *HTTPHandler) handleGET(w http.ResponseWriter, r *http.Request, sessID string, claims *auth.Claims) {
+	if rpcErr := mcp.VersionHeaderError(r.Header.Values(mcp.ProtocolVersionHeader), ""); rpcErr != nil {
+		body, _ := json.Marshal(rpcResponse{JSONRPC: "2.0", Error: &rpcError{Code: rpcErr.Code, Message: rpcErr.Message, Data: rpcErr.Data}}) //gofastr:allow(discardeddecode) a fixed code and message, the header's trimmed value and a string list hold nothing that can fail to encode
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = w.Write(append(body, '\n'))
+		return
+	}
 	flusher, ok := w.(http.Flusher)
 	if !ok {
 		i18n.HTTPError(w, r, http.StatusInternalServerError, i18n.StatusPhrase(http.StatusInternalServerError))
