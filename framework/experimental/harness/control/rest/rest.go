@@ -274,8 +274,8 @@ func (s *Server) handleSSE(w http.ResponseWriter, r *http.Request, sessID ids.Se
 		ch = eng.Bus.Subscribe(ctx)
 	}
 	verify := func() error { _, err := gate.Verify(r, s.Encoder, s.Revocations); return err }
-	gate.StreamEvents(ctx, w, flusher, ch, func() bool { return verify() == nil },
-		seat.Done, gate.Revoked(ctx, s.recheck, verify))
+	gate.StreamEvents(ctx, w, flusher, seat, ch, func() bool { return verify() == nil },
+		gate.Revoked(ctx, s.recheck, verify))
 }
 
 func (s *Server) handleProfiles(w http.ResponseWriter, _ *http.Request) {
@@ -299,7 +299,7 @@ func (s *Server) handleSlashCommands(w http.ResponseWriter, _ *http.Request) {
 }
 
 func writeJSON(w http.ResponseWriter, code int, body any) {
-	gate.NoStore(w)
+	w.Header().Set("Cache-Control", gate.NoStore)
 	w.Header().Set("Content-Type", "application/json")
 	b, err := json.Marshal(body)
 	if err != nil {
