@@ -241,6 +241,14 @@ func WithMaxEntries(n int) Option {
 	}
 }
 
+// ttlFor is the TTL a Set stores under: zero takes the default, and a negative result means already expired.
+func (c config) ttlFor(ttl time.Duration) time.Duration {
+	if ttl == 0 {
+		return c.defaultTTL
+	}
+	return ttl
+}
+
 func applyOptions(opts ...Option) config {
 	cfg := config{
 		defaultTTL:      0,

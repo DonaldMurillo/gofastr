@@ -7,7 +7,10 @@ docs:
   - framework/docs/content/a2a.md
 twins:
   - job: Store tasks and push configs scoped by owner, with version-checked updates and per-tier retention.
-    why: A map store and a SQL store cannot share their queries; TestStoreContract and the per-store subtests of the retention and scope tests run one contract against both.
+    why: MemoryStore keeps records in a map under a mutex and SQLStore keeps them in a table with version-checked UPDATE statements, so the two cannot share their reads, writes or retention queries; TestStoreContract runs one contract over both.
+    status: apart
+    parity:
+      - core/a2a.TestStoreContract
     sites:
       - path: core/a2a/store_memory.go
         note: MemoryStore.

@@ -18,6 +18,7 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/core/i18n"
 	"github.com/DonaldMurillo/gofastr/internal/asciicase"
+	"github.com/DonaldMurillo/gofastr/internal/credheader"
 )
 
 type cachedResponse struct {
@@ -26,19 +27,6 @@ type cachedResponse struct {
 	Body       []byte              `json:"body"`
 	Vary       []string            `json:"vary,omitempty"`
 	Generation string              `json:"generation,omitempty"`
-}
-
-var credentialHeaders = []string{"Authorization", "X-API-Key", "X-Gofastr-Embed", "Cookie"}
-
-func carriesCredential(r *http.Request) bool {
-	for _, name := range credentialHeaders {
-		for _, v := range r.Header.Values(name) {
-			if v != "" {
-				return true
-			}
-		}
-	}
-	return false
 }
 
 // DefaultMaxCacheableBytes caps how large a response CacheMiddleware will
@@ -73,7 +61,7 @@ func CacheMiddlewareWithLimit(cache Cache, ttl time.Duration, maxBodyBytes int) 
 			reqNoCache := reqCC["no-cache"]
 			reqNoStore := reqCC["no-store"]
 
-			hasCreds := carriesCredential(r)
+			hasCreds := credheader.Carries(r.Header)
 
 			isRange := r.Header.Get("Range") != ""
 			isNavigate := r.Header.Get("X-Gofastr-Navigate") == "1"
