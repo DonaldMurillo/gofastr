@@ -56,7 +56,7 @@ type Handler struct {
 
 // ServeHTTP checks Host, Origin, token, session scope and the upgrade request, then upgrades.
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	gate.NoStore(w)
+	w.Header().Set("Cache-Control", gate.NoStore)
 	switch err := gate.CheckHostOrigin(r, h.AllowedHosts, h.AllowedOrigins); {
 	case errors.Is(err, gate.ErrHostRefused):
 		i18n.HTTPError(w, r, http.StatusForbidden, i18n.ReasonCrossOriginHost)
@@ -185,6 +185,7 @@ type Conn struct {
 
 func (c *Conn) run(parentCtx context.Context) {
 	defer c.netConn.Close()
+	//gofastr:allow(recovercallback) release is the closure gate.Seat returned in ServeHTTP, which only calls SeatTable.ReleaseSeat; no host code is stored there
 	defer c.release()
 	ctx, cancel := context.WithCancel(parentCtx)
 	defer cancel()
@@ -311,6 +312,7 @@ func (c *Conn) eventPump(ctx context.Context, ch <-chan control.EventEnvelope) {
 	if ch == nil {
 		return
 	}
+	//gofastr:allow(unrechecked) run re-verifies the token through gate.Revoked every gate.Recheck and closes the socket on refusal (TestWSIdleSocketClosesOnRevocation), and handleText re-verifies on every frame; the analyzer cannot follow gate.Revoked's ticker into its package
 	for {
 		select {
 		case <-ctx.Done():
