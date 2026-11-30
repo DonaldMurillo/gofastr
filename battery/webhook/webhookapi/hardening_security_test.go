@@ -6,8 +6,10 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/DonaldMurillo/gofastr/battery/webhook"
 	"github.com/DonaldMurillo/gofastr/core/netguard"
@@ -137,6 +139,47 @@ func TestAddressRefusalHidesTheResolvedAddress(t *testing.T) {
 		if strings.Contains(got.raw, ip.String()) {
 			t.Errorf("the refusal names the resolved address %s: %s", ip, got.raw)
 		}
+	}
+}
+
+// A delivery the dial-time guard refused (a host that resolved to an
+// internal address after create) shows a fixed last error in the
+// deliveries answer, never the address.
+func TestDeliveriesHideARefusedAddress(t *testing.T) {
+	e := newEnv(t, nil)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+	ctx := context.Background()
+	if err := e.store.AddSubscriber(ctx, webhook.Subscriber{ID: "rebound", URL: srv.URL, Secret: "x",
+		Events: []string{"order.paid"}, Active: true, Owner: alice.user, Tenant: alice.tenant}); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.do(alice, http.MethodPost, "/webhooks/rebound/test", ""); got.code != http.StatusAccepted {
+		t.Fatalf("test = %d %s", got.code, got.raw)
+	}
+	e.mgr.Start()
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		ds, _ := e.store.ListDeliveries(ctx, "rebound", 0)
+		if len(ds) == 1 && ds[0].LastError != "" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the delivery was never attempted")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if err := e.mgr.Stop(ctx); err != nil {
+		t.Fatal(err)
+	}
+	got := e.do(alice, http.MethodGet, "/webhooks/rebound/deliveries", "")
+	if got.code != http.StatusOK || !strings.Contains(got.raw, "the URL points to a private or internal address") {
+		t.Fatalf("deliveries = %d %s, want the fixed last error", got.code, got.raw)
+	}
+	if ip := regexp.MustCompile(`\d{1,3}(\.\d{1,3}){3}|::1`).FindString(got.raw); ip != "" {
+		t.Errorf("the deliveries answer names the address %s: %s", ip, got.raw)
 	}
 }
 
