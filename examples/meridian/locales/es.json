@@ -287,7 +287,8 @@
       "product": "Producto",
       "sign_in": "Iniciar sesión",
       "subscriptions": "Suscripciones",
-      "terms": "Términos"
+      "terms": "Términos",
+      "webhooks": "Webhooks"
     },
     "customers": {
       "billing": {
@@ -421,6 +422,86 @@
         "help": "El código de 6 dígitos de tu aplicación de autenticación.",
         "submit": "Verificar",
         "title": "Introduce tu código de autenticación"
+      }
+    },
+    "webhooks": {
+      "event": {
+        "created": "Se creó un cliente, una suscripción, una factura o un pago tuyo.",
+        "updated": "Se cambió uno de ellos.",
+        "deleted": "Se eliminó uno de ellos."
+      },
+      "title": "Webhooks",
+      "subtitle": "Meridian envía un POST firmado a tu URL cuando cambian tus clientes, suscripciones, facturas o pagos.",
+      "new": "Nuevo webhook",
+      "new_subtitle": "Meridian envía a esta URL cada evento que elijas, firmado con un secreto que solo conocen tú y Meridian.",
+      "empty": "Aún no hay webhooks",
+      "empty_desc": "Añade uno para enterarte de los cambios en tus registros en cuanto ocurren.",
+      "col": {
+        "endpoint": "Destino",
+        "events": "Eventos",
+        "status": "Estado",
+        "created": "Creado",
+        "event": "Evento",
+        "response": "Respuesta",
+        "attempts": "Intentos",
+        "when": "Cuándo",
+        "error": "Último error",
+        "actions": "Acciones"
+      },
+      "active": "Activo",
+      "paused": "En pausa",
+      "failing": "{{n}} fallos seguidos",
+      "url": "URL de destino",
+      "url_help": "Una dirección https:// pública.",
+      "url_short": "URL",
+      "events": "Eventos que enviar",
+      "create": "Crear webhook",
+      "cancel": "Volver a webhooks",
+      "detail": "Destino",
+      "close": "Cerrar",
+      "secret": "Secreto de firma",
+      "secret_set": "Definido. Meridian no vuelve a mostrarlo; rótalo para obtener uno nuevo.",
+      "secret_overlap": "Rotado. El secreto anterior también firma hasta el {{until}}.",
+      "created_title": "Webhook creado",
+      "created_body": "Copia ahora el secreto de firma. Meridian lo muestra solo esta vez; tu destino lo usa para comprobar que cada solicitud viene de Meridian.",
+      "rotated_title": "Nuevo secreto de firma",
+      "rotated_body": "Cópialo ahora; Meridian lo muestra solo esta vez. Hasta el {{until}} cada solicitud se firma con el secreto anterior y con este.",
+      "done": "Listo",
+      "pause": "Pausar",
+      "resume": "Reanudar",
+      "test": "Enviar prueba",
+      "rotate": "Rotar secreto",
+      "rotate_confirm": "¿Crear un secreto de firma nuevo? El anterior sigue firmando durante 24 horas.",
+      "delete": "Eliminar",
+      "delete_confirm": "¿Eliminar este webhook? Meridian deja de enviarle eventos de inmediato.",
+      "deliveries": "Entregas recientes",
+      "deliveries_desc": "Las 20 más recientes, primero la última. Una entrega que falló en todos los reintentos se puede volver a enviar.",
+      "no_deliveries": "Aún no se ha enviado nada",
+      "no_deliveries_desc": "Envía una prueba o cambia uno de tus registros.",
+      "delivered": "Entregada",
+      "queued": "En cola",
+      "retrying": "Reintentando",
+      "gave_up": "Fallida",
+      "replay": "Enviar de nuevo",
+      "not_found": "Ese webhook no existe o no es tuyo.",
+      "load_failed": "No se pudieron cargar tus webhooks. Inténtalo de nuevo en un momento.",
+      "result": {
+        "paused": "Webhook en pausa.",
+        "resumed": "Webhook reanudado.",
+        "tested": "Prueba en cola. Aparece en Entregas recientes.",
+        "deleted": "Webhook eliminado.",
+        "replayed": "Entrega en cola para enviarse de nuevo."
+      },
+      "err": {
+        "not_found": "Ese webhook o esa entrega no existe, o no es tuyo.",
+        "too_soon": "Acaba de salir una prueba. Inténtalo de nuevo en unos segundos.",
+        "paused": "El webhook está en pausa. Reanúdalo para enviar una prueba.",
+        "not_dead": "Solo se puede volver a enviar una entrega que falló en todos los reintentos.",
+        "events": "Elige al menos un evento.",
+        "limit": "Tienes {{max}} webhooks, el máximo por cuenta. Elimina uno primero.",
+        "url": "Esta URL no puede recibir webhooks: {{detail}}.",
+        "failed": "No funcionó. Inténtalo de nuevo en un momento.",
+        "sign_in": "Vuelve a iniciar sesión para gestionar tus webhooks."
       }
     }
   },

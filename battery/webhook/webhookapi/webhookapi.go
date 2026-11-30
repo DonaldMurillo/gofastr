@@ -199,14 +199,12 @@ func (a *API) mount(r *router.Router, base string, scope scopeFunc) {
 
 // ownerScope is the signed-in caller's own scope, in their tenant.
 func (a *API) ownerScope(w http.ResponseWriter, r *http.Request, act Action) (webhook.Scope, bool) {
-	ctx := r.Context()
-	id, ok := callerID(ctx)
-	if !ok {
+	s, err := a.OwnerScope(r, act)
+	switch {
+	case errors.Is(err, ErrSignIn):
 		writeFail(w, r, http.StatusUnauthorized, reasonSignIn)
 		return webhook.Scope{}, false
-	}
-	s := webhook.Scope{Owner: id, Tenant: tenant.GetTenantID(ctx)}
-	if !a.cfg.Authorize(r, Request{Action: act, Scope: s}) {
+	case err != nil:
 		writeFail(w, r, http.StatusForbidden, reasonForbidden)
 		return webhook.Scope{}, false
 	}
@@ -240,13 +238,6 @@ func callerID(ctx context.Context) (string, bool) {
 	}
 	id := fmt.Sprint(v)
 	return id, id != ""
-}
-
-func (a *API) limit(s webhook.Scope) int {
-	if s.Owner == "" {
-		return a.cfg.MaxPerTenant
-	}
-	return a.cfg.MaxPerOwner
 }
 
 // checkEvents refuses an empty list, a name outside the catalog and a

@@ -46,6 +46,7 @@ var (
 	chromeTextCustomers     = i18n.Define("meridian.chrome.customers", "Customers")
 	chromeTextSubscriptions = i18n.Define("meridian.chrome.subscriptions", "Subscriptions")
 	chromeTextInvoices      = i18n.Define("meridian.chrome.invoices", "Invoices")
+	chromeTextWebhooks      = i18n.Define("meridian.chrome.webhooks", "Webhooks")
 	chromeTextAdmin         = i18n.Define("meridian.chrome.admin", "Admin")
 )
 
@@ -292,6 +293,7 @@ func sidebarConfig(ctx context.Context) ui.SidebarConfig {
 		{Label: chromeTextCustomers.Text(ctx), Href: "/app/customers"},
 		{Label: chromeTextSubscriptions.Text(ctx), Href: "/app/subscriptions"},
 		{Label: chromeTextInvoices.Text(ctx), Href: "/app/invoices"},
+		{Label: chromeTextWebhooks.Text(ctx), Href: "/app/webhooks", MatchPath: "/app/webhooks"},
 		{Label: chromeTextAdmin.Text(ctx), Href: "/admin", Roles: []string{"admin"}},
 	}}
 	var authAction render.HTML
@@ -372,6 +374,7 @@ func RegisterGenerated(fwApp *framework.App, site *app.App, db *sql.DB) {
 	// appUI builders, which resolve each entity at render time.
 	mountGenerated(fwApp, site, db)
 	mountAuthRecoveryScreens(site)
+	mountWebhookScreens(fwApp, site)
 	{
 		stack := preset.ToastStack("app-toasts").Build()
 		widget.Mount(fwApp.Router(), &stack)

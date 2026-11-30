@@ -1,0 +1,107 @@
+package main
+
+import (
+	"context"
+	"database/sql"
+	"encoding/base64"
+	"log"
+	"os"
+	"time"
+
+	"github.com/DonaldMurillo/gofastr/battery/webhook"
+	"github.com/DonaldMurillo/gofastr/battery/webhook/webhookapi"
+	"github.com/DonaldMurillo/gofastr/core/i18n"
+	"github.com/DonaldMurillo/gofastr/framework"
+	"github.com/DonaldMurillo/gofastr/framework/event"
+)
+
+// Meridian's users register their own webhooks: each one hears about the
+// customers, invoices, payments and subscriptions its user owns. The
+// JSON routes are webhookapi's under /api/webhooks; the Webhooks screen
+// (webhooks_screen.go) is the same thing as pages.
+
+// webhookAPI is the self-service API and webhookMgr the Manager under
+// it; both nil without a database. The screen's form handlers call the
+// API's operations, so both surfaces apply one set of rules.
+var (
+	webhookAPI *webhookapi.API
+	webhookMgr *webhook.Manager
+)
+
+// webhookKeyEnv names the AES key (base64, 16, 24 or 32 bytes) that
+// seals webhook secrets at rest.
+const webhookKeyEnv = "WEBHOOK_SECRET_KEY"
+
+// The catalog's words. The bridge publishes the entity lifecycle events
+// under their bus names, so those are the names users subscribe to.
+var (
+	webhookEventCreated = i18n.Define("meridian.webhooks.event.created", "A customer, subscription, invoice or payment of yours was created.")
+	webhookEventUpdated = i18n.Define("meridian.webhooks.event.updated", "One of them was changed.")
+	webhookEventDeleted = i18n.Define("meridian.webhooks.event.deleted", "One of them was deleted.")
+)
+
+// webhookCatalog pairs each event users may subscribe to with its words.
+var webhookCatalog = []struct {
+	name string
+	text i18n.Phrase
+}{
+	{event.EntityCreated, webhookEventCreated},
+	{event.EntityUpdated, webhookEventUpdated},
+	{event.EntityDeleted, webhookEventDeleted},
+}
+
+// setupWebhooks opens the webhook store on the app's database, bridges
+// the entity events into it and mounts the self-service routes. The
+// delivery workers start with the app and stop with it.
+func setupWebhooks(fwApp *framework.App, db *sql.DB) {
+	if db == nil {
+		return
+	}
+	codec := webhook.WithSQLAllowPlaintext()
+	if raw := os.Getenv(webhookKeyEnv); raw != "" {
+		key, err := base64.StdEncoding.DecodeString(raw)
+		if err != nil {
+			log.Fatalf("%s: %v", webhookKeyEnv, err)
+		}
+		c, err := webhook.NewAESGCMSecretCodec(key)
+		if err != nil {
+			log.Fatalf("%s: %v", webhookKeyEnv, err)
+		}
+		codec = webhook.WithSQLSecretCodec(c)
+	} else {
+		// Like the dev-mode JWT secret in app.go: fine on a laptop, not
+		// in a deployment.
+		log.Printf("WARN: %s is not set: webhook signing secrets are stored in plaintext; set it to a base64 AES key before deploying", webhookKeyEnv)
+	}
+	store, err := webhook.NewSQLStore(db, codec, webhook.WithSQLScoping())
+	if err != nil {
+		log.Fatalf("webhook store: %v", err)
+	}
+	// AutoPauseAfter: an endpoint whose last 10 deliveries all died is
+	// paused until its owner resumes it from the Webhooks screen.
+	mgr := webhook.New(store, webhook.Options{Scoped: true, AutoPauseAfter: 10})
+	events := make([]webhookapi.Event, len(webhookCatalog))
+	for i, e := range webhookCatalog {
+		events[i] = webhookapi.Event{Name: e.name, Description: e.text.Text(context.Background())}
+	}
+	api, err := webhookapi.New(webhookapi.Config{Manager: mgr, Events: events, Prefix: "/" + apiPrefix + "/webhooks"})
+	if err != nil {
+		log.Fatalf("webhook api: %v", err)
+	}
+	fwApp.RegisterPlugin(api)
+	webhookAPI, webhookMgr = api, mgr
+
+	// The projector shows a user's subscriber each record the way a GET
+	// of it would, never the stored row.
+	unbridge := webhook.BridgeWithOptions(fwApp.Events(), mgr, nil, webhook.WithBridgeProjector(fwApp.ProjectEvent))
+	fwApp.OnStart(func(context.Context) error {
+		mgr.Start()
+		return nil
+	})
+	fwApp.OnStop(func() error {
+		unbridge()
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		return mgr.Stop(ctx)
+	})
+}

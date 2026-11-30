@@ -44,7 +44,27 @@ invariants:
     rule: The webhook view carries consecutiveFailures, and a PATCH that unpauses a webhook zeroes it so auto-pause starts a fresh count.
     enforced_by:
       - test: battery/webhook/webhookapi.TestResumeClearsTheFailureRun
+  - id: operations-apply-the-route-rules
+    rule: OwnerScope, Create, SetPaused, RotateSecret and Replay refuse what the routes refuse (no session, a refused Authorize, a non-catalog event, a create past Limit, an internal URL, an overlap past MaxOverlap, another scope's webhook, a delivery not dead or not under the named webhook), and a resume zeroes ConsecutiveFailures.
+    enforced_by:
+      - test: battery/webhook/webhookapi.TestOperationsApplyTheRouteRules
+  - id: a-page-takes-the-session-scope
+    rule: A page that manages webhooks outside the routes takes its scope from OwnerScope, shows a secret only in the answer that made it, answers another user's webhook with 404 for every view and action, and refuses a cross-site form post.
+    enforced_by:
+      - test: examples/meridian.TestWebhooksScreen
+    applies:
+      - examples/meridian/webhooks_screen.go
 decisions:
+  - id: pages-call-the-route-operations
+    date: 2026-11-30
+    status: accepted
+    decision: The routes are thin JSON wrappers over exported operations (Create, SetPaused, RotateSecret, Replay, OwnerScope), and a server-rendered page calls the same operations.
+    rejected:
+      - option: Let a page call the Manager's scoped methods directly.
+        why: The catalog, the per-scope cap, secret generation and resume clearing the failure run live above the Manager, so a page would write each rule a second time.
+      - option: Let a page call the JSON routes over HTTP.
+        why: A form handler would re-authenticate and re-encode for its own process, and a script-off post could not get the secret as a page.
+    upholds: [operations-apply-the-route-rules]
   - id: hand-written-routes-not-auto-crud
     date: 2026-11-30
     status: accepted

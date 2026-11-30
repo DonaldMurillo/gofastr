@@ -234,3 +234,50 @@ func TestDataTableRowsNarrowKeepTitle(t *testing.T) {
 		t.Errorf("the row menu overlaps the meta or detail: %v", got)
 	}
 }
+
+// A Fit column narrows a wide table to its content with a 1% width. In
+// a phone row its cell is a grid item, and the 1% held there too: a
+// "just now" subtitle drew as "j" and a status badge as its left edge.
+// Each slotted Fit cell is as wide as its content on a phone.
+func TestDataTableRowsFitCellsKeepTheirContent(t *testing.T) {
+	if testing.Short() {
+		t.Skip("browser E2E disabled in short mode")
+	}
+	th := theme.Default()
+	var css strings.Builder
+	for _, e := range registry.All() {
+		css.WriteString(e.CSSFor(th))
+		css.WriteString("\n")
+	}
+	head := `<meta name="viewport" content="width=device-width, initial-scale=1">` +
+		"<style>" + th.CSSCustomProperties() + "\n" + css.String() + "</style>"
+	table := ui.DataTable(ui.DataTableConfig{
+		Columns: []ui.Column{
+			{Key: "event", Header: "Event", Phone: ui.PhoneTitle},
+			{Key: "status", Header: "Status", Fit: true, Phone: ui.PhoneMeta},
+			{Key: "code", Header: "Response", Fit: true, Phone: ui.PhoneDetail},
+			{Key: "when", Header: "When", Fit: true, Phone: ui.PhoneSubtitle},
+		},
+		Responsive: ui.ResponsiveRows,
+		Rows: []ui.Row{{Cells: map[string]render.HTML{
+			"event":  render.HTML(`<span id="title">webhook.test</span>`),
+			"status": ui.StatusBadge(ui.StatusBadgeConfig{Label: "Retrying", ID: "meta"}),
+			"code":   render.HTML(`<span id="detail">502</span>`),
+			"when":   render.HTML(`<span id="sub">just now</span>`),
+		}}},
+	})
+	for _, width := range []int64{375, 320} {
+		srv := themeTestPageWithHead(t, head, `<div id="t">`+string(table)+`</div>`)
+		ctx := moduleTestCtxURL(t, srv.URL, chromedp.EmulateViewport(width, 720), prefersScheme("light"))
+		var cut []string
+		if err := chromedp.Run(ctx, chromedp.Evaluate(`["meta", "detail", "sub"].filter(id => {
+			const e = document.getElementById(id), td = e.closest("td");
+			return td.scrollWidth > td.clientWidth + 0.5 || td.getBoundingClientRect().width < e.scrollWidth - 0.5;
+		})`, &cut)); err != nil {
+			t.Fatal(err)
+		}
+		if len(cut) > 0 {
+			t.Errorf("at %dpx these Fit cells are cut: %v", width, cut)
+		}
+	}
+}
