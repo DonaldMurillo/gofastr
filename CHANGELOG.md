@@ -217,6 +217,12 @@ few lines, and link the PR or the docs page for the rest.
   and `list -o json`, without changing decoded values
   ([#967](https://github.com/DonaldMurillo/gofastr/pull/967)).
 
+- `App.ExportStatic` with PWA on now fails when an exact redirect's source
+  is the offline page's path (`/__gofastr/pwa/offline`, in any case or
+  Unicode spelling), naming both paths. Before, the export succeeded and the
+  offline page overwrote the redirect stub. Change the redirect source
+  ([#970](https://github.com/DonaldMurillo/gofastr/pull/970)).
+
 - **BREAKING:** `App.ExportStatic` names both paths when an exact redirect
   needs a directory where a copied or generated file goes, including at a
   parent of the stub. It now also rejects collisions that differ only in case
