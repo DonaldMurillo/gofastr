@@ -212,6 +212,9 @@ few lines, and link the PR or the docs page for the rest.
   v5 leaves dotfiles out.
 
 ### Fixed
+- **`MemoryQueue.Nack` dead-letters a job whose `MaxAttempts` is negative**,
+  as the memory worker and `DBQueue` already did, instead of
+  requeueing it forever. All backends now share one retry decision.
 - **BREAKING:** `handler.IsSafeRelativePath` and `handler.SafeRelativePathOr`
   reject paths with `.` or `..` segments, including percent-encoded forms.
   Use the final rooted target (for example, `/reports` instead of

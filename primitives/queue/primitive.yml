@@ -8,7 +8,10 @@ docs:
   - framework/docs/content/observability.md
 twins:
   - job: Count, list and replay a queue's jobs (Stats, ListJobs, the queue_depth count and ReplayJob).
-    why: The three backends keep jobs in different stores (a heap in process, Redis lists and hashes, one SQL table), so each needs its own reads and its own atomic replay.
+    why: The three backends keep jobs in different stores (a heap in process, Redis lists and hashes, one SQL table), so each reads its own store and replays atomically within it; no read or move can be shared.
+    status: apart
+    parity:
+      - battery/queue.TestBrowseAndReplayParity
     sites:
       - path: battery/queue/memory.go
         note: MemoryQueue.Stats, ListJobs, pendingDepth and ReplayJob.
@@ -17,22 +20,21 @@ twins:
       - path: battery/queue/db.go
         note: DBQueue.Stats, ListJobs and ReplayJob; its depth is Stats' pending count.
   - job: Register a schedule, and erase a user's schedules together with any job a racing tick wrote for them.
-    why: Scheduler keeps its schedules in process memory and fires from its own goroutine, while DurableScheduler keeps rows that every replica ticks in a SQL transaction, so registration and the erase sweep run against different state.
+    why: Scheduler keeps its schedules in process memory and fires from its own goroutine, while DurableScheduler keeps rows that every replica ticks in a SQL transaction, so registration and the erase run against different state and cannot share code.
+    status: apart
+    parity:
+      - battery/queue.TestSchedulerEraseParity
     sites:
       - path: battery/queue/scheduler.go
         note: Scheduler's Register and its store eraser, which sweeps the DBQueues it feeds.
       - path: battery/queue/durable_scheduler.go
         note: DurableScheduler's Register and the second jobs eraser, queue_scheduler_swept_jobs.
-  - job: Apply the retry policy to a failed job - ErrPermanent, RetryAfterError, MaxAge and the attempt budget.
-    why: Each backend settles in its own store (a SQL UPDATE, a process heap, Redis lists), so the decision runs where the job's state is read; retryDelayFrom and pastMaxAge are the shared rules, and per-backend tests pin each site.
-    sites:
-      - path: battery/queue/db.go
-        note: DBQueue.settleFailure.
-      - path: battery/queue/memory.go
-        note: MemoryQueue's worker path and Nack.
-      - path: battery/queue/redis.go
-        note: RedisQueue.Nack, which applies MaxAge and the budget.
 invariants:
+  - id: one-retry-decision
+    rule: DBQueue.settleFailure, MemoryQueue's worker and Nack and RedisQueue.Nack decide a failed job's fate with retryAt, which dead-letters it when its attempts reach MaxAttempts, its error wraps ErrPermanent, or its next attempt (now plus a RetryAfterError delay or the backend's backoff) falls past MaxAge.
+    enforced_by:
+      - test: battery/queue.TestRetryPolicyParity
+      - test: battery/queue.TestMemoryNackNegativeBudgetDeadLetters
   - id: job-and-schedule-integers-fit
     rule: The SQL queue persists and increments 64-bit job attempts and carries 64-bit priorities and attempt limits through durable scheduling, on both fresh and upgraded databases.
     enforced_by:
@@ -94,6 +96,14 @@ invariants:
     enforced_by:
       - test: battery/queue.TestMemoryJobSpans
 decisions:
+  - id: one-retry-function
+    date: 2026-11-30
+    status: accepted
+    decision: retryAt in queue.go is the one retry decision; each backend only reads the job's state from its own store and writes the outcome back.
+    rejected:
+      - option: Keep the budget, ErrPermanent, RetryAfterError and MaxAge checks inline in each backend.
+        why: They were four copies of one rule and had drifted; the inline checks in db.go, memory.go and redis.go were removed, and MemoryQueue.Nack, which skipped the budget for a negative MaxAttempts and requeued such a job forever, now dead-letters it as its worker path did.
+    upholds: [one-retry-decision]
   - id: stress-soak-scales-under-race
     date: 2026-11-16
     status: accepted
