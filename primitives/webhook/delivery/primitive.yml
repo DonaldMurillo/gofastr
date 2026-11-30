@@ -7,6 +7,7 @@ code:
   - battery/webhook/format.go
   - battery/webhook/ssrf.go
   - battery/webhook/rotate.go
+  - battery/webhook/pause.go
 docs:
   - framework/docs/content/webhooks.md
 invariants:
@@ -150,6 +151,16 @@ invariants:
     rule: VerifyRequest, TimestampedVerifier and SignatureFormat.Verify accept a signature in Header or NextHeader, never one made with another secret, and Validate refuses a NextHeader that repeats another header.
     enforced_by:
       - test: battery/webhook.TestVerifiersAcceptTheNextHeader
+  - id: auto-pause-after-a-dead-run
+    rule: With AutoPauseAfter set, every dead-lettered attempt that reached the subscriber counts toward its run, a success zeroes it, the subscriber is paused once the run reaches AutoPauseAfter, OnAutoPause runs once for that pause, and a paused subscriber is sent nothing more; New panics without a FailureCounter store.
+    enforced_by:
+      - test: battery/webhook.TestAutoPauseAfterDeadDeliveries
+      - test: battery/webhook.TestAutoPauseRunResetsOnSuccess
+      - test: battery/webhook.TestAutoPauseNeedsAFailureCounter
+  - id: authorize-scoped-fails-closed
+    rule: AuthorizeScoped is asked about every owner or tenant subscriber, never a global one, at publish (false queues nothing) and before each send (false dead-letters the delivery unsent), and a panic in it counts as false.
+    enforced_by:
+      - test: battery/webhook.TestAuthorizeScoped
 decisions:
   - id: wrap-custom-clients
     date: 2026-11-20
@@ -177,3 +188,11 @@ decisions:
       - option: Sign the signature header with the new secret from the moment of rotation.
         why: Every receiver that has not yet switched would start refusing deliveries at once, which is what an overlap exists to avoid.
     upholds: [rotation-overlap-signs-both, verify-accepts-the-next-header]
+  - id: pause-on-dead-deliveries-not-attempts
+    date: 2026-11-30
+    status: accepted
+    decision: Auto-pause counts deliveries that died after their retries, not failed attempts.
+    rejected:
+      - option: Count failed attempts.
+        why: A busy subscriber would hit the count in seconds of a short outage that the retry schedule exists to ride out.
+    upholds: [auto-pause-after-a-dead-run]

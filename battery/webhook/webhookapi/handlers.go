@@ -43,6 +43,8 @@ type webhookView struct {
 	Secret  string    `json:"secret,omitempty"`
 	// OldSecretUntil is when a rotated-out secret stops signing.
 	OldSecretUntil *time.Time `json:"oldSecretUntil,omitempty"`
+	// ConsecutiveFailures is the run of dead deliveries auto-pause counts.
+	ConsecutiveFailures int `json:"consecutiveFailures"`
 }
 
 func viewOf(s webhook.Subscriber) webhookView {
@@ -50,7 +52,8 @@ func viewOf(s webhook.Subscriber) webhookView {
 	if events == nil {
 		events = []string{}
 	}
-	v := webhookView{ID: s.ID, URL: s.URL, Events: events, Paused: !s.Active, Created: s.Created}
+	v := webhookView{ID: s.ID, URL: s.URL, Events: events, Paused: !s.Active, Created: s.Created,
+		ConsecutiveFailures: s.ConsecutiveFailures}
 	if s.PreviousSecret != "" && time.Now().Before(s.PreviousSecretUntil) {
 		until := s.PreviousSecretUntil
 		v.OldSecretUntil = &until
@@ -211,6 +214,9 @@ func (h handlers) update(w http.ResponseWriter, r *http.Request) {
 	if body.Paused != nil {
 		sub.Paused = *body.Paused
 		sub.Active = !*body.Paused
+		if !*body.Paused {
+			sub.ConsecutiveFailures = 0
+		}
 	}
 	sub, err = mgr.SubscribeIn(ctx, s, sub)
 	if err != nil {

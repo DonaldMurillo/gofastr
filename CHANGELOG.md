@@ -57,6 +57,12 @@ few lines, and link the PR or the docs page for the rest.
   `PreviousSecretUntil` (sealed at rest), and the
   `POST /webhooks/{id}/rotate-secret` route. Existing SQL subscriber tables
   gain `previous_secret` and `previous_until` columns on open.
+- **Webhook auto-pause and re-authorization**: `Options.AutoPauseAfter`
+  pauses a subscriber after N dead deliveries in a row and calls
+  `Options.OnAutoPause` once; `Subscriber.ConsecutiveFailures` and the
+  `FailureCounter` store interface back it (SQL tables gain
+  `consecutive_failures`). `Options.AuthorizeScoped` re-checks owner and
+  tenant subscribers at publish and before each send.
 - **Project CLI plugins can declare `go_package` and `config`**
   in `gofastr.settings.yml`. `gofastr plugin trust` builds and verifies the Go
   command before caching its executable. See

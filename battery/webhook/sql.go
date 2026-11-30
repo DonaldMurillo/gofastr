@@ -163,6 +163,7 @@ func (s *SQLStore) ensureTables() error {
 		"auth TEXT NOT NULL DEFAULT ''",
 		"previous_secret TEXT NOT NULL DEFAULT ''",
 		"previous_until " + ts,
+		"consecutive_failures INTEGER NOT NULL DEFAULT 0",
 	} {
 		if err := addColumn(s.db, s.dialect, s.subTable, def); err != nil {
 			return err
@@ -303,7 +304,7 @@ func (s *SQLStore) AddSubscriber(ctx context.Context, sub Subscriber) error {
 		}
 		previousUntil = sub.PreviousSecretUntil.UTC()
 	}
-	args := []any{sub.ID, sub.URL, encSecret, string(events), active, sub.Created, encAuth, encPrevious, previousUntil}
+	args := []any{sub.ID, sub.URL, encSecret, string(events), active, sub.Created, encAuth, encPrevious, previousUntil, sub.ConsecutiveFailures}
 	if s.scoped {
 		args = append(args, sub.Owner, sub.Tenant)
 	}
@@ -319,9 +320,9 @@ func (s *SQLStore) AddSubscriber(ctx context.Context, sub Subscriber) error {
 
 func (s *SQLStore) subColumns() string {
 	if s.scoped {
-		return "id, url, secret, events, active, created, auth, previous_secret, previous_until, owner, tenant"
+		return "id, url, secret, events, active, created, auth, previous_secret, previous_until, consecutive_failures, owner, tenant"
 	}
-	return "id, url, secret, events, active, created, auth, previous_secret, previous_until"
+	return "id, url, secret, events, active, created, auth, previous_secret, previous_until, consecutive_failures"
 }
 
 func (s *SQLStore) GetSubscriber(ctx context.Context, id string) (*Subscriber, error) {
@@ -694,7 +695,7 @@ func scanSubscriber(r rowScanner, scoped bool) (*Subscriber, string, error) {
 	var events string
 	var active int
 	var previousUntil sql.NullTime
-	dest := []any{&sub.ID, &sub.URL, &sub.Secret, &events, &active, &sub.Created, &sealedAuth, &sub.PreviousSecret, &previousUntil}
+	dest := []any{&sub.ID, &sub.URL, &sub.Secret, &events, &active, &sub.Created, &sealedAuth, &sub.PreviousSecret, &previousUntil, &sub.ConsecutiveFailures}
 	if scoped {
 		dest = append(dest, &sub.Owner, &sub.Tenant)
 	}
@@ -760,9 +761,9 @@ func placeholderList(count int, placeholder func(int) string) string {
 // subUpsert never moves a stored subscriber to another scope: on a scoped
 // table the update lands only where the stored owner and tenant match.
 func (s *SQLStore) subUpsert() string {
-	cols, guard := 9, ""
+	cols, guard := 10, ""
 	if s.scoped {
-		cols, guard = 11, `
+		cols, guard = 12, `
 		WHERE t.owner = EXCLUDED.owner AND t.tenant = EXCLUDED.tenant`
 	}
 	return fmt.Sprintf(`INSERT INTO %s AS t (%s)
@@ -774,7 +775,8 @@ func (s *SQLStore) subUpsert() string {
 			active  = EXCLUDED.active,
 			auth    = EXCLUDED.auth,
 			previous_secret = EXCLUDED.previous_secret,
-			previous_until  = EXCLUDED.previous_until%s`, s.subTable, s.subColumns(), placeholderList(cols, s.placeholder), guard)
+			previous_until  = EXCLUDED.previous_until,
+			consecutive_failures = EXCLUDED.consecutive_failures%s`, s.subTable, s.subColumns(), placeholderList(cols, s.placeholder), guard)
 }
 
 func (s *SQLStore) deliveryInsert() string {
@@ -800,4 +802,39 @@ func (s *SQLStore) placeholder(n int) string {
 		return fmt.Sprintf("$%d", n)
 	}
 	return "?"
+}
+
+// RecordOutcome implements FailureCounter: a success zeroes the run, a dead
+// delivery extends it, and the conditional pause update lands for exactly
+// one caller once the run reaches pauseAt.
+func (s *SQLStore) RecordOutcome(ctx context.Context, id string, dead bool, pauseAt int) (bool, error) {
+	if !dead {
+		return false, sqlbusy.Retry(ctx, func(ctx context.Context) error {
+			_, err := s.db.ExecContext(ctx, fmt.Sprintf(
+				"UPDATE %s SET consecutive_failures = 0 WHERE id = %s AND consecutive_failures <> 0",
+				s.subTable, s.placeholder(1)), id)
+			return err
+		})
+	}
+	if err := sqlbusy.Retry(ctx, func(ctx context.Context) error {
+		_, err := s.db.ExecContext(ctx, fmt.Sprintf(
+			"UPDATE %s SET consecutive_failures = consecutive_failures + 1 WHERE id = %s",
+			s.subTable, s.placeholder(1)), id)
+		return err
+	}); err != nil || pauseAt <= 0 {
+		return false, err
+	}
+	var paused bool
+	err := sqlbusy.Retry(ctx, func(ctx context.Context) error {
+		res, err := s.db.ExecContext(ctx, fmt.Sprintf(
+			"UPDATE %s SET active = 0 WHERE id = %s AND active = 1 AND consecutive_failures >= %s",
+			s.subTable, s.placeholder(1), s.placeholder(2)), id, pauseAt)
+		if err != nil {
+			return err
+		}
+		n, err := res.RowsAffected()
+		paused = n == 1
+		return err
+	})
+	return paused, err
 }

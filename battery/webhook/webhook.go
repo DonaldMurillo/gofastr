@@ -61,6 +61,10 @@ type Subscriber struct {
 	// NextHeader with Secret. Sealed at rest like Secret.
 	PreviousSecret      string
 	PreviousSecretUntil time.Time
+	// ConsecutiveFailures is how many of its deliveries in a row were
+	// dead-lettered, kept by the worker for Options.AutoPauseAfter; Subscribe
+	// stores what it is given, so resume with it zeroed.
+	ConsecutiveFailures int
 }
 
 // DeliveryStatus is the lifecycle state of a single delivery attempt.
@@ -219,6 +223,20 @@ type Options struct {
 	// log.Printf.
 	Logger func(format string, args ...any)
 
+	// AutoPauseAfter, when positive, pauses a subscriber once that many of
+	// its deliveries in a row were dead-lettered after their retries; a
+	// success resets the count. It needs a FailureCounter store (MemoryStore
+	// and SQLStore are); New panics without one.
+	AutoPauseAfter int
+	// OnAutoPause is called once, on the worker, when AutoPauseAfter pauses
+	// a subscriber: tell its owner (battery/notify), say.
+	OnAutoPause func(ctx context.Context, sub Subscriber)
+	// AuthorizeScoped, when set, is asked about every owner or tenant
+	// subscriber at publish and again before each send: false skips it at
+	// publish and dead-letters the delivery unsent. A panic counts as
+	// false. Global subscribers are never asked.
+	AuthorizeScoped func(ctx context.Context, sub Subscriber, event string) bool
+
 	// Scoped turns on owner and tenant subscribers. It needs a ScopedStore
 	// (MemoryStore, or SQLStore with WithSQLScoping); New panics without one.
 	// Off, every subscriber is global and Subscribe refuses Owner and Tenant.
@@ -259,6 +277,11 @@ func New(s Store, opts Options) *Manager {
 	}
 	if opts.Scoped {
 		checkScopedStore(s)
+	}
+	if opts.AutoPauseAfter > 0 {
+		if _, ok := s.(FailureCounter); !ok {
+			panic(fmt.Sprintf("webhook: Options.AutoPauseAfter needs a store that counts failures (MemoryStore or SQLStore); got %T", s))
+		}
 	}
 	if opts.MaxAttempts <= 0 {
 		opts.MaxAttempts = 6
@@ -474,6 +497,9 @@ func (m *Manager) PublishScopedViews(ctx context.Context, ev Scope, event string
 		if !matchesAny(event, s.Events) {
 			continue
 		}
+		if !m.authorized(ctx, s, event) {
+			continue
+		}
 		payload := appPayload
 		if !s.Scope().IsGlobal() {
 			if scopedPayload == nil {
@@ -687,6 +713,15 @@ func (m *Manager) attempt(ctx context.Context, d Delivery) {
 		m.saveDelivery(d)
 		return
 	}
+	if !m.authorized(ctx, *sub, d.Event) {
+		m.failuresTotal.Add(1)
+		d.Status = StatusDead
+		d.LastError = "subscriber no longer authorized (Options.AuthorizeScoped)"
+		d.NextAttemptAt = time.Time{}
+		d.UpdatedAt = m.nowFn()
+		m.saveDelivery(d)
+		return
+	}
 	d.UpdatedAt = m.nowFn()
 	body := bytes.NewReader(d.Payload)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, sub.URL, body)
@@ -694,8 +729,7 @@ func (m *Manager) attempt(ctx context.Context, d Delivery) {
 		m.failuresTotal.Add(1)
 		d.Status = StatusFailed
 		d.LastError = err.Error()
-		m.schedule(&d)
-		m.saveDelivery(d)
+		m.settleFailure(ctx, *sub, &d)
 		return
 	}
 	now := m.nowFn()
@@ -720,8 +754,7 @@ func (m *Manager) attempt(ctx context.Context, d Delivery) {
 		d.Status = StatusFailed
 		d.LastError = refusal.Error()
 		d.ResponseStatus, d.ResponseBody = 0, ""
-		m.schedule(&d)
-		m.saveDelivery(d)
+		m.settleFailure(ctx, *sub, &d)
 		return
 	}
 	if sub.Auth.Kind != AuthNone {
@@ -739,8 +772,7 @@ func (m *Manager) attempt(ctx context.Context, d Delivery) {
 		d.Status = StatusFailed
 		d.LastError = err.Error()
 		d.ResponseStatus, d.ResponseBody = 0, ""
-		m.schedule(&d)
-		m.saveDelivery(d)
+		m.settleFailure(ctx, *sub, &d)
 		return
 	}
 	d.ResponseStatus = resp.StatusCode
@@ -752,13 +784,23 @@ func (m *Manager) attempt(ctx context.Context, d Delivery) {
 		d.LastError = ""
 		d.NextAttemptAt = time.Time{}
 		m.saveDelivery(d)
+		m.recordOutcome(ctx, *sub, false)
 		return
 	}
 	d.Status = StatusFailed
 	m.failuresTotal.Add(1)
 	d.LastError = fmt.Sprintf("http %d", resp.StatusCode)
-	m.schedule(&d)
-	m.saveDelivery(d)
+	m.settleFailure(ctx, *sub, &d)
+}
+
+// settleFailure schedules a failed attempt's retry, or dead-letters it, and
+// counts a dead delivery toward the subscriber's auto-pause.
+func (m *Manager) settleFailure(ctx context.Context, sub Subscriber, d *Delivery) {
+	m.schedule(d)
+	m.saveDelivery(*d)
+	if d.Status == StatusDead {
+		m.recordOutcome(ctx, sub, true)
+	}
 }
 
 var errPlaintextAuth = errors.New("webhook: Subscriber.Auth needs an https:// URL; set Options.AllowPlaintextAuth for a trusted plain-HTTP receiver")

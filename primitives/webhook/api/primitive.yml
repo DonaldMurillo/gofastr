@@ -40,6 +40,10 @@ invariants:
     rule: POST rotate-secret answers the new secret once with oldSecretUntil while the old one still signs, takes an overlap from 0 to MaxOverlap seconds (default DefaultOverlap), refuses any other value or field with 400, and answers another caller's webhook with 404.
     enforced_by:
       - test: battery/webhook/webhookapi.TestRotateSecret
+  - id: resume-clears-the-run
+    rule: The webhook view carries consecutiveFailures, and a PATCH that unpauses a webhook zeroes it so auto-pause starts a fresh count.
+    enforced_by:
+      - test: battery/webhook/webhookapi.TestResumeClearsTheFailureRun
 decisions:
   - id: hand-written-routes-not-auto-crud
     date: 2026-11-30
