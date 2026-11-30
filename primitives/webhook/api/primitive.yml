@@ -63,9 +63,14 @@ invariants:
     enforced_by:
       - test: battery/webhook/webhookapi.TestRotateSecret
   - id: resume-clears-the-run
-    rule: The webhook view carries consecutiveFailures, and a PATCH that unpauses a webhook zeroes it so auto-pause starts a fresh count.
+    rule: The webhook view carries consecutiveFailures, and a PATCH that unpauses a webhook zeroes it so auto-pause starts a fresh count; a PATCH that loses to an auto-pause rereads and leaves the webhook paused.
     enforced_by:
       - test: battery/webhook/webhookapi.TestResumeClearsTheFailureRun
+      - test: battery/webhook/webhookapi.TestPatchCannotResumeAnAutoPausedWebhook
+  - id: users-are-rechecked
+    rule: New refuses a Manager without AuthorizeScoped unless Config.SkipReauthorization, and every create records the signed-in caller as the webhook's CreatedBy, on the user and the tenant routes.
+    enforced_by:
+      - test: battery/webhook/webhookapi.TestReauthorizationIsRequiredAndCreatorRecorded
 decisions:
   - id: hand-written-routes-not-auto-crud
     date: 2026-11-30
@@ -101,7 +106,7 @@ decisions:
   - id: user-may-resume-a-paused-webhook
     date: 2026-11-30
     status: accepted
-    decision: Pausing is not a suspension; the owner can resume a webhook an admin paused through PATCH. Deleting a user's webhooks is how to stop them.
+    decision: Pausing is not a suspension; the owner can resume a webhook an admin paused through PATCH. To suspend a user, have Options.AuthorizeScoped refuse them, or delete their webhooks.
     rejected:
       - option: A separate admin-only paused flag the routes cannot clear.
         why: It adds a second pause state to every store for a case deletion already covers.

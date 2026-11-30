@@ -162,7 +162,9 @@ func (h handlers) create(w http.ResponseWriter, r *http.Request) {
 		writeFail(w, r, http.StatusInternalServerError, reasonInternal)
 		return
 	}
-	sub, err := mgr.SubscribeIn(ctx, s, webhook.Subscriber{URL: body.URL, Secret: secret, Events: events, Paused: body.Paused})
+	creator, _ := callerID(ctx)
+	sub, err := mgr.SubscribeIn(ctx, s, webhook.Subscriber{URL: body.URL, Secret: secret, Events: events, Paused: body.Paused,
+		CreatedBy: creator})
 	if err != nil {
 		writeRefusal(w, r, err)
 		return

@@ -221,7 +221,14 @@ schedule, so each replay costs at most `MaxAttempts` sends; only a dead
 delivery can be replayed. The test cooldown, like the caps, is checked
 before the write: parallel tests can pass it by a few. A user can resume
 (`PATCH {"paused":false}`) a webhook an admin paused: pausing is not a
-suspension. To stop a user's webhooks, delete them.
+suspension. To suspend a user, have `Options.AuthorizeScoped` refuse them,
+or delete their webhooks.
+
+`New` refuses a Manager built without `Options.AuthorizeScoped`: without
+it a user's webhooks keep receiving after the user is suspended or
+demoted. Set `Config.SkipReauthorization` to go without. Each create
+records the signed-in user as the webhook's `Subscriber.CreatedBy`, so the
+hook can re-check whoever made a tenant webhook.
 
 Config:
 
@@ -264,7 +271,7 @@ Because customers supply webhook destination URLs, outbound delivery enforces st
 
 - Non-2xx responses and transport timeouts retry up to `Options.MaxAttempts` (default `6`) using the `Options.Backoff` duration schedule (defaults: `30s`, `1m`, `5m`, `15m`, `1h`, `3h`).
 - Each delivery attempt is logged (status code, latency, truncated error) for customer debugging and replay.
-- Endpoints that fail continuously can be paused automatically: set `Options.AutoPauseAfter` to N and a subscriber is paused once N of its deliveries in a row died after their retries (a success resets the count). `Options.OnAutoPause` runs once per pause, on the worker; tell the owner from there:
+- Endpoints that fail continuously can be paused automatically: set `Options.AutoPauseAfter` to N and a subscriber is paused once N of its deliveries in a row died after their retries (a success resets the count). A delivery that died before a request went out, because its stored credential was refused or the transport refused the address, counts too. Test sends (`TestIn`) neither count nor reset the run. `Options.OnAutoPause` runs once per pause, on the worker; tell the owner from there:
 
   ```go
   webhook.Options{
@@ -279,8 +286,8 @@ Because customers supply webhook destination URLs, outbound delivery enforces st
   }
   ```
 
-  `Subscriber.ConsecutiveFailures` holds the run; resume with `Paused: false` and the run zeroed (the `webhookapi` PATCH does both). Deliveries queued while paused are dead-lettered; replay them after resuming.
-- `Options.AuthorizeScoped(ctx, sub, event) bool` re-checks owner and tenant subscribers (never global ones) at publish and again before each send, so a suspended user or a downgraded plan stops receiving at once. `false` at publish queues nothing; `false` before a send dead-letters the delivery unsent. A panic counts as `false`.
+  `Subscriber.ConsecutiveFailures` holds the run (`Subscribe` refuses a negative one); resume with `Paused: false` and the run zeroed (the `webhookapi` PATCH does both). Every change to the run bumps `Subscriber.Revision`, so a write of a subscriber read before an auto-pause fails with `ErrConflict` instead of resuming it. A panic in `OnAutoPause` is recovered and logged. Deliveries queued while paused are dead-lettered; replay them after resuming.
+- `Options.AuthorizeScoped(ctx, sub, event) bool` re-checks owner and tenant subscribers (never global ones) at publish and again before each send, so a suspended user or a downgraded plan stops receiving at once. `sub.CreatedBy` names who created it (`webhookapi` records the signed-in user), so a tenant webhook made by an admin who has since been demoted can be refused. `false` at publish queues nothing; `false` before a send dead-letters the delivery unsent, with last error `subscriber no longer authorized`. It runs on every publish and send, so keep it fast: it gets a 5s deadline, and a timeout or a panic counts as `false`.
 
 ## Common mistakes
 

@@ -158,15 +158,21 @@ invariants:
       - test: battery/webhook.TestVerifyRequestLeavesHeadersUnchanged
       - test: battery/webhook.TestAuthOnNextHeaderIsRefused
   - id: auto-pause-after-a-dead-run
-    rule: With AutoPauseAfter set, every dead-lettered attempt that reached the subscriber counts toward its run, a success zeroes it, the subscriber is paused once the run reaches AutoPauseAfter, OnAutoPause runs once for that pause, and a paused subscriber is sent nothing more; New panics without a FailureCounter store.
+    rule: With AutoPauseAfter set, every delivery dead-lettered after its retries counts toward its subscriber's run, those that died before a request went out (a stored credential refused, a transport refusal) included, a success zeroes it, and a TestEvent delivery neither counts nor resets it; the subscriber is paused once the run reaches AutoPauseAfter, OnAutoPause runs once for that pause and a panic in it is recovered there, and a paused subscriber is sent nothing more; every change to the run bumps the subscriber's revision, so a stale write cannot resume it; Subscribe refuses a negative run; New panics without a FailureCounter store.
     enforced_by:
       - test: battery/webhook.TestAutoPauseAfterDeadDeliveries
       - test: battery/webhook.TestAutoPauseRunResetsOnSuccess
       - test: battery/webhook.TestAutoPauseNeedsAFailureCounter
+      - test: battery/webhook.TestAutoPauseRunIgnoresTestsAndCountsUnsentDeaths
+      - test: battery/webhook.TestOnAutoPausePanicIsRecovered
+      - test: battery/webhook.TestStaleWriteCannotUnpauseOnEveryStore
+      - test: battery/webhook.TestSubscribeRefusesBadPauseState
   - id: authorize-scoped-fails-closed
-    rule: AuthorizeScoped is asked about every owner or tenant subscriber, never a global one, at publish (false queues nothing) and before each send (false dead-letters the delivery unsent), and a panic in it counts as false.
+    rule: AuthorizeScoped is asked about every owner or tenant subscriber, with its CreatedBy, never a global one, at publish (false queues nothing) and before each send (false dead-letters the delivery unsent with lastError "subscriber no longer authorized"), and a panic in it or no answer within its 5s deadline counts as false.
     enforced_by:
       - test: battery/webhook.TestAuthorizeScoped
+      - test: battery/webhook.TestAuthorizeScopedRechecksATenantSubscriber
+      - test: battery/webhook.TestAuthorizeScopedTimeoutRefuses
 decisions:
   - id: wrap-custom-clients
     date: 2026-11-20

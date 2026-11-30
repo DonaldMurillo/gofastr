@@ -25,6 +25,10 @@ invariants:
       - test: battery/webhook.TestPreviousSecretRoundTripsOnEveryStore
       - test: battery/webhook.TestExpiredPreviousSecretIsNotDecoded
       - test: battery/webhook.TestScopedSubscriberExportImportRoundTrip
+  - id: created-by-is-kept
+    rule: Every store keeps the CreatedBy of a subscriber's first write through every later write, and the subscriber export carries it with the run and the revision.
+    enforced_by:
+      - test: battery/webhook.TestCreatedByIsKeptOnEveryStore
   - id: stale-subscriber-write-conflicts
     rule: Every store bumps a subscriber's Revision on each write; a write with a non-zero Revision lands only while the stored record is at that revision and is ErrConflict otherwise (a missing id included), and a zero Revision writes unconditionally.
     enforced_by:
