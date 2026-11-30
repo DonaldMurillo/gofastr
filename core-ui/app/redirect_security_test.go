@@ -38,3 +38,28 @@ func TestRedirectTargetControlBytePanics(t *testing.T) {
 		}
 	}
 }
+
+func TestResolveRedirectRefusesDecodedUnsafeTarget(t *testing.T) {
+	a := NewApp("t")
+	a.RedirectPattern("/out/{rest...}", "/{rest...}")
+	a.Redirect("/via-pattern", "/out/%2F%2Fevil.com")
+	a.Redirect("/exact", "/%2F%2Fevil.com")
+	a.Redirect("/exact-backslash", "/a%5Cb")
+	a.Redirect("/to-exact", "/exact")
+	for _, tc := range []struct {
+		path, want string
+		ok         bool
+	}{
+		{"/out/%2F%2Fevil.com", "", false},
+		{"/via-pattern", "/out/%2F%2Fevil.com", true},
+		{"/exact", "", false},
+		{"/exact-backslash", "", false},
+		{"/to-exact", "/exact", true},
+		{"/out/docs/intro", "/docs/intro", true},
+	} {
+		if got, ok := a.ResolveRedirect(tc.path); got != tc.want || ok != tc.ok {
+			t.Errorf("SECURITY: [app] ResolveRedirect(%q) = %q, %v; want %q, %v: a target whose decoded path "+
+				"handler.IsSafeRelativePath refuses must fail closed", tc.path, got, ok, tc.want, tc.ok)
+		}
+	}
+}
