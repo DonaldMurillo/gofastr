@@ -1,0 +1,113 @@
+package appgen
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"testing"
+
+	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/clitest"
+)
+
+func TestSDKWatchPreservesSSEData(t *testing.T) {
+	const stream = ": heartbeat\n\n" +
+		"event: no-data\n\n" +
+		"event: whitespace\ndata:   first  \ndata:\tsecond\t\n\n" +
+		"event: multiline\ndata: first\ndata: second\n\n" +
+		"event: empty\ndata:\n\n" +
+		"event: blank-lines\ndata:\ndata: middle\ndata:\n\n" +
+		"event: no-space\r\ndata:single\r\n\r\n"
+	want, err := json.Marshal([][2]string{
+		{"whitespace", "  first  \n\tsecond\t"},
+		{"multiline", "first\nsecond"},
+		{"empty", ""},
+		{"blank-lines", "\nmiddle\n"},
+		{"no-space", "single"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/posts/_events" {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.Write([]byte(stream))
+	}))
+	defer srv.Close()
+	env := append(os.Environ(), "SSE_URL="+srv.URL, "SSE_WANT="+string(want))
+	decls := bodyCapFixtureDecls()
+	t.Run("go", func(t *testing.T) {
+		dir := t.TempDir()
+		clitest.WriteTestFile(t, filepath.Join(dir, "go.mod"), "module example.com/client\n\ngo 1.21\n")
+		clitest.WriteTestFile(t, filepath.Join(dir, "client.go"), renderClient(decls))
+		clitest.WriteTestFile(t, filepath.Join(dir, "sse_test.go"), clientSSEFramingTest)
+		cmd := exec.Command("go", "test", "-count=1", ".")
+		cmd.Dir = dir
+		cmd.Env = append(env, "GOFLAGS=-mod=mod", "GOTOOLCHAIN=local")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("generated client: %v\n%s", err, out)
+		}
+	})
+	t.Run("js", func(t *testing.T) {
+		node, err := exec.LookPath("node")
+		if err != nil {
+			t.Skip("node is not installed")
+		}
+		dir := t.TempDir()
+		spec := sdkSpec{
+			App: "app", SDKVersion: "0.0.0", GofastrVersion: "dev", Module: "local/app-sdk",
+			Decls: decls, Entities: []cliEntity{buildEntityModel(decls[0], cliVerbs)},
+		}
+		for _, f := range renderSDKJSFiles(spec) {
+			clitest.WriteTestFile(t, filepath.Join(dir, f.Name), f.Content)
+		}
+		clitest.WriteTestFile(t, filepath.Join(dir, "sse.mjs"), clientJSSSEFramingTest)
+		cmd := exec.Command(node, "sse.mjs")
+		cmd.Dir, cmd.Env = dir, env
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("generated client: %v\n%s", err, out)
+		}
+	})
+}
+
+const clientSSEFramingTest = `package client
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"reflect"
+	"testing"
+)
+
+func TestWatchPreservesSSEData(t *testing.T) {
+	var want, got [][2]string
+	if err := json.Unmarshal([]byte(os.Getenv("SSE_WANT")), &want); err != nil {
+		t.Fatal(err)
+	}
+	err := NewClient(os.Getenv("SSE_URL"), nil).WatchPosts(context.Background(), func(event string, data []byte) error {
+		got = append(got, [2]string{event, string(data)})
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("watch delivered %q, want %q", got, want)
+	}
+}
+`
+
+const clientJSSSEFramingTest = `
+import assert from "node:assert/strict";
+import { Client } from "./client.js";
+const client = new Client({ baseURL: process.env.SSE_URL });
+const got = [];
+await client.posts.watch((event, data) => { got.push([event, data]); });
+assert.deepEqual(got, JSON.parse(process.env.SSE_WANT));
+`
