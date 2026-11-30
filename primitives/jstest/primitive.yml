@@ -8,6 +8,6 @@ invariants:
     enforced_by:
       - test: internal/jstest.TestNonCommentJSDropsProse
   - id: url-scan-keeps-the-scheme
-    rule: ExternalURLCodeLines drops only whole-line comments, so a URL's own // is not read as a comment and a URL in a trailing comment is reported.
+    rule: ExternalURLCodeLines reports each line holding an http:// or https:// URL except a whole-line comment, so a URL's own // is not read as a comment and a URL in a trailing comment is reported.
     enforced_by:
       - test: internal/jstest.TestExternalURLCodeLinesKeepsTheScheme

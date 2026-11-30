@@ -1,4 +1,4 @@
-// Package actionscan reports whether a component's ClientJS calls
+// Package actionscan reports whether a component's ClientJS reads
 // G.serverAction, read as code.
 package actionscan
 
@@ -10,8 +10,9 @@ import (
 
 const name = "serverAction"
 
-// ServerActionCall reports whether clientJS calls G.serverAction outside
-// comments, strings, template text and regular-expression literals.
+// ServerActionCall reports whether clientJS reads the serverAction member
+// of G, to call it or otherwise, outside comments, strings, template text
+// and regular-expression literals.
 func ServerActionCall(clientJS string) bool {
 	found, _ := scanCode(clientJS, 0, false)
 	return found
@@ -24,7 +25,7 @@ var regexKeywords = map[string]bool{
 }
 
 func scanCode(src string, i int, inInterpolation bool) (bool, int) {
-	depth := 0
+	var braceIsObject []bool
 	var prev byte
 	word := ""
 	var parenCtrl []bool
@@ -57,24 +58,36 @@ func scanCode(src string, i int, inInterpolation bool) (bool, int) {
 			ctrl := controlHeader(word)
 			if regexAllowed(prev, word) || prev == ')' || ctrl {
 				if receiverEnd, ok := parenthesizedReceiverEnd(src, i); ok {
-					if after, called := serverActionEnd(src, receiverEnd); called {
+					if after, read := serverActionMember(src, receiverEnd); read {
 						return true, after
 					}
 				}
 			}
 			parenCtrl = append(parenCtrl, ctrl)
 			i, prev, word = i+1, c, ""
-		case inInterpolation && c == '{':
-			depth++
+		case c == '{':
+			braceIsObject = append(braceIsObject, objectLiteralAhead(src, i, prev, word, inInterpolation))
 			i, prev, word = i+1, c, ""
-		case inInterpolation && c == '}':
-			if depth == 0 {
+		case c == '}':
+			n := len(braceIsObject)
+			if n == 0 && inInterpolation {
 				return false, i + 1
 			}
-			depth--
+			object := n > 0 && braceIsObject[n-1]
+			if n > 0 {
+				braceIsObject = braceIsObject[:n-1]
+			}
+			if object {
+				i, prev, word = i+1, valueEnd, ""
+				continue
+			}
 			i, prev, word = i+1, c, ""
+		case (c == '+' || c == '-') && i+1 < len(src) && src[i+1] == c:
+			i, prev, word = i+2, valueEnd, ""
+		case c == '=' && i+1 < len(src) && src[i+1] == '>':
+			i, prev, word = i+2, statementStart, ""
 		case c == 'G' && (i == 0 || !isIdentByte(src[i-1])):
-			if after, ok := serverActionEnd(src, i+1); ok {
+			if after, ok := serverActionMember(src, i+1); ok {
 				return true, after
 			}
 			i, prev, word = i+1, c, "G"
@@ -94,7 +107,7 @@ func scanCode(src string, i int, inInterpolation bool) (bool, int) {
 				ctrl, parenCtrl = parenCtrl[n-1], parenCtrl[:n-1]
 			}
 			if ctrl {
-				i, prev, word = i+1, '(', ""
+				i, prev, word = i+1, statementStart, ""
 				continue
 			}
 			i, prev, word = i+1, c, ""
@@ -124,7 +137,7 @@ func parenthesizedReceiverEnd(src string, start int) (int, bool) {
 	return position, true
 }
 
-func serverActionEnd(src string, start int) (int, bool) {
+func serverActionMember(src string, start int) (int, bool) {
 	member := skipTrivia(src, start)
 	if strings.HasPrefix(src[member:], "?.") {
 		member += 2
@@ -134,18 +147,26 @@ func serverActionEnd(src string, start int) (int, bool) {
 		return 0, false
 	}
 	member = skipTrivia(src, member)
-	if !strings.HasPrefix(src[member:], name) {
-		return 0, false
-	}
 	after := member + len(name)
-	if after < len(src) && isIdentByte(src[after]) {
-		return 0, false
+	return after, strings.HasPrefix(src[member:], name) && (after == len(src) || !isIdentByte(src[after]))
+}
+
+// valueEnd stands for a token after which a / divides: a postfix ++ or
+// --, or the closing brace of an object literal.
+const valueEnd = ']'
+
+// statementStart stands for a token after which a / starts a regex and a
+// { opens a block: a control header's ) or an arrow's =>.
+const statementStart = ';'
+
+func objectLiteralAhead(src string, i int, prev byte, word string, inInterpolation bool) bool {
+	if word != "" {
+		return word != "do" && word != "else" && regexKeywords[word]
 	}
-	after = skipTrivia(src, after)
-	if strings.HasPrefix(src[after:], "?.") {
-		after = skipTrivia(src, after+2)
+	if prev == 0 {
+		return inInterpolation
 	}
-	return after, after < len(src) && src[after] == '('
+	return strings.IndexByte("(,=:[!&|?+-*%<>~^", prev) >= 0
 }
 
 func controlHeader(word string) bool {

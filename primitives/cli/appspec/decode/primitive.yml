@@ -32,7 +32,7 @@ invariants:
       - test: cmd/gofastr/internal/appspec.TestJSONAppSpecRefusesEmptyObjectForASingleValue
       - test: cmd/gofastr/internal/appspec.TestExampleAppSpecsLoad
   - id: api-prefix-defaults-to-api
-    rule: app.api_prefix is api when omitted and is stored with its slashes trimmed, so an explicit empty api_prefix mounts entity APIs at the root.
+    rule: app.api_prefix is api when omitted and is stored as CleanAPIPrefix spells it, the framework's mount path without its leading slash (v1//api and ./v1/api/. both store v1/api), so an explicit empty api_prefix, or one that cleans to the root, mounts entity APIs at the root.
     enforced_by:
       - test: cmd/gofastr/internal/appspec.TestAPIPrefixDefaultsToAPI
   - id: seed-email-is-canonical

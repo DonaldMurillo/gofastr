@@ -147,6 +147,21 @@ func TestScanBrokenConstrainedFileBroken(t *testing.T) {
 	}
 }
 
+// The tag closes an import cycle; its error has no position, so it counts
+// against the tagged file's package although that file holds no error.
+func TestScanConstrainedErrorWithNoPositionBroken(t *testing.T) {
+	res := mustRun(t, newWorkspace(t, defaultKit, map[string]string{
+		"main.go":    "package main\n\nimport _ \"example.com/app/a\"\n\nfunc main() {}\n",
+		"a/a.go":     "package a\n\nimport _ \"example.com/app/b\"\n",
+		"a/extra.go": "//go:build extra\n\npackage a\n",
+		"b/b.go":     "package b\n",
+		"b/extra.go": "//go:build extra\n\npackage b\n\nimport _ \"example.com/app/a\"\n",
+	}), &upgrade.Note{Find: upgrade.Find{Uses: []upgrade.Symbol{siteHeaderSym}}})
+	if res.TypeChecked || !slices.Equal(res.Broken, []string{"example.com/app/a"}) {
+		t.Fatalf("TypeChecked=%v Broken=%v, want example.com/app/a broken by the cycle", res.TypeChecked, res.Broken)
+	}
+}
+
 func TestScanUnsatisfiableUnscanned(t *testing.T) {
 	stuck := `//go:build linux && windows
 

@@ -16,8 +16,9 @@ invariants:
       - test: internal/upgrade/scan.TestMissingGoDirectiveUsesDefault
       - test: internal/upgrade/scan.TestNestedGoDirectiveUsesDefault
   - id: every-module-file
-    rule: The root module's go.mod and every nested module's are compared, and one that does not parse is listed in Unscanned.
+    rule: The root module's go.mod and every go.mod under the root outside vendor, testdata, node_modules and dot or underscore directories are compared, and one that does not parse is listed in Unscanned.
     enforced_by:
+      - test: internal/upgrade/scan.TestNestedGoModInSkippedDirsIsNotCompared
       - test: internal/upgrade/scan.TestNestedGoDirectiveUsesDefault
       - test: internal/upgrade/scan.TestScanNestedGoModDirective
       - test: internal/upgrade/scan.TestInvalidGoModIsUnscanned
