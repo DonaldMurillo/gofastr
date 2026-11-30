@@ -296,7 +296,7 @@ decisions:
     decision: The data graph carries the per-table columns export needs, and collectSources builds its registry sources from the graph.
     rejected:
       - option: Keep a second entity grouping in collectSources and read the graph only for pivots and edges.
-        why: It folded and grouped the same entities twice; the grouping in collectSources was removed.
+        why: It folded and grouped the same entities twice; the grouping in collectSources was removed, and column names now fold with asciicase.Lower as table names do.
     upholds: [one-table-grouping]
   - id: keep-identities-until-the-stores-erase
     date: 2026-11-17

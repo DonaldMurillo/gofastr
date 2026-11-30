@@ -310,7 +310,7 @@ func (a *App) buildDataGraph() (*dataGraph, error) {
 				dt.dates = appendUnique(dt.dates, f.Name)
 			default:
 			}
-			if !slices.ContainsFunc(dt.cols, func(c string) bool { return strings.ToLower(c) == strings.ToLower(f.Name) }) {
+			if !slices.ContainsFunc(dt.cols, func(c string) bool { return asciicase.Lower(c) == asciicase.Lower(f.Name) }) {
 				dt.cols = append(dt.cols, f.Name)
 			}
 		}
