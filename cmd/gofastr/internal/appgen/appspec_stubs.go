@@ -44,9 +44,16 @@ func appSpecDecimalLiteral(v any) string {
 func RenderAppSpecStubs(bp appspec.AppSpec) string {
 	var sb strings.Builder
 	sb.WriteString("package main\n\n")
-	needsHTTP := len(bp.Middleware) > 0
-	needsFramework := len(bp.Plugins) > 0
-	needsContext := len(bp.Hooks) > 0
+	stubbed := func(items []appspec.AppSpecNamedStub) bool {
+		return slices.ContainsFunc(items, func(item appspec.AppSpecNamedStub) bool {
+			return project.IsGoIdentifier(appspec.ToCamelCase(item.Name))
+		})
+	}
+	needsHTTP := stubbed(bp.Middleware)
+	needsFramework := stubbed(bp.Plugins)
+	needsContext := slices.ContainsFunc(bp.Hooks, func(hook appspec.AppSpecHook) bool {
+		return project.IsGoIdentifier(strings.TrimSpace(hook.Handler))
+	})
 	if needsHTTP || needsFramework || needsContext {
 		sb.WriteString("import (\n")
 		if needsContext {
