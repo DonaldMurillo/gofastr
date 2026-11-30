@@ -29,22 +29,37 @@ few lines, and link the PR or the docs page for the rest.
 - **Owner and tenant webhook subscribers (opt-in)**: `webhook.Options.Scoped`
   with `webhook.WithSQLScoping()` lets an app's users register their own
   webhooks that hear only about their own (or their tenant's) records.
-  `Manager.PublishScoped`, the scoped `*In` methods and `Scope.Admits`;
-  `Bridge` now reads `event.DataKeyTenantID`. Off by default: no new columns
-  and no behavior change. See
+  `Manager.PublishScoped`, `Manager.PublishScopedFunc`, the scoped `*In`
+  methods (which refuse the global scope with `webhook.ErrGlobalScope`),
+  `webhook.OwnerScope`, `webhook.TenantScope` and `Scope.Admits`; `Bridge`
+  now reads `event.DataKeyTenantID` and sends bridged events to global
+  subscribers only. User subscribers keep the SSRF guard even with
+  `AllowPrivateNetworks`. Off by default: no new columns and no behavior
+  change. **Create no owner or tenant subscriber until every replica runs
+  this version, and do not roll back past it while any exist**: older
+  binaries read them as global subscribers. See
   [Outbound webhooks](framework/docs/content/webhooks.md#owner-and-tenant-subscribers-opt-in).
 - **User webhooks get the read shape of a record**: `App.ProjectEvent` (and
-  `crud.CrudHandler.ProjectEvent`) returns a CRUD event the way a GET shows
-  it. `webhook.WithBridgeProjector(app.ProjectEvent)` sends owner and tenant
-  subscribers that view; without it they get no bridged events. Global
-  subscribers still get the stored record, Mask fields unmasked.
-  `Manager.PublishScopedViews` splits the two payloads. New
-  `event.DataKeyEntity`.
+  `crud.CrudHandler.ProjectEvent`) returns a CRUD event the way a GET by the
+  context's caller shows it, with the GET's read gates (read route, sign-in,
+  `Access.Read` on the record, owner and tenant match). With
+  `webhook.WithBridgeProjector(app.ProjectEvent)` and
+  `webhook.WithBridgeViewer(...)`, which builds each subscriber's reader,
+  owner and tenant subscribers get that view; without a projector they get
+  no bridged events, and without a viewer the reader is anonymous. Global
+  subscribers still get the stored record, Mask fields unmasked. New
+  `event.DataKeyEntity` and `event.DataKeyVersion`: a versioned entity's
+  CRUD events name their version, `App.ProjectEvent` reads them with that
+  version's config, and a versioned `_events` stream carries only its own
+  version's events.
 - **`battery/webhook/webhookapi`**: self-service routes for a signed-in
   user's own webhooks (list, create with a one-time secret, update, delete,
   test, deliveries, replay) and, opt-in, tenant-wide ones behind a
   permission. Users pick from an exact event catalog; API tokens are
-  refused unless `Authorize` allows them. New in `battery/webhook`:
+  refused unless `Authorize` allows them. URLs must be https (`AllowHTTP`
+  for local development), a cross-site form post is refused, and every
+  answer is `no-store`. New `netguard.ErrInternalTarget` marks an
+  internal-address refusal. New in `battery/webhook`:
   `Manager.TestIn`, `Manager.Scoped`, `ErrRefused`, `ErrTooSoon`,
   `ErrPaused`. See
   [Self-service routes](framework/docs/content/webhooks.md#self-service-routes-webhookapi).
@@ -56,7 +71,11 @@ few lines, and link the PR or the docs page for the rest.
   `SignatureFormat.NextHeader`, `Subscriber.PreviousSecret` /
   `PreviousSecretUntil` (sealed at rest), and the
   `POST /webhooks/{id}/rotate-secret` route. Existing SQL subscriber tables
-  gain `previous_secret` and `previous_until` columns on open.
+  gain `previous_secret`, `previous_until` and `revision` columns on open.
+  `Subscriber.Revision`, `webhook.ErrConflict` and `webhook.RetryOnConflict`:
+  a `Subscribe` of a subscriber read from the store fails with
+  `ErrConflict` if it changed since, so a stale write cannot undo a
+  rotation.
 - **Webhook auto-pause and re-authorization**: `Options.AutoPauseAfter`
   pauses a subscriber after N dead deliveries in a row and calls
   `Options.OnAutoPause` once; `Subscriber.ConsecutiveFailures` and the

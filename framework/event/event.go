@@ -30,6 +30,10 @@ const DataKeyTenantID = "tenantId"
 // DataKeyEntity is the Data key holding the name of a CRUD event's entity.
 const DataKeyEntity = "entity"
 
+// DataKeyVersion is the Data key holding the version (the route group
+// prefix) of a CRUD event's entity, set only when the entity is versioned.
+const DataKeyVersion = "entityVersion"
+
 // Event is something that happened, delivered to the handlers of its Type.
 type Event struct {
 	// ID is the outbox row ID on a durable delivery, empty on a live emit.

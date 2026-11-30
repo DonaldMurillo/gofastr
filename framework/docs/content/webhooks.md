@@ -45,7 +45,8 @@ store, err := webhook.NewSQLStore(db,
 mgr := webhook.New(store, webhook.Options{Scoped: true})
 
 // A user's subscriber: hears only about records that user owns.
-sub, err := mgr.SubscribeIn(ctx, webhook.Scope{Owner: userID, Tenant: tenantID}, webhook.Subscriber{
+scope, err := webhook.OwnerScope(userID, tenantID) // refuses an empty userID
+sub, err := mgr.SubscribeIn(ctx, scope, webhook.Subscriber{
 	URL:    "https://customer.example/hooks",
 	Secret: secret,
 	Events: []string{"order.*"},
@@ -66,8 +67,16 @@ Who receives what (`Scope.Admits`):
 |---|---|
 | Global (`Scope{}`) | Every matching event, as before. |
 | Tenant (`Scope{Tenant: t}`) | Events about records in tenant `t`, whoever owns them. |
-| Owner (`Scope{Owner: u}`) | Events about records `u` owns. |
-| Owner in a tenant (`Scope{Owner: u, Tenant: t}`) | Events about records `u` owns in tenant `t`. |
+| Owner (`Scope{Owner: u}`) | Events about records `u` owns that carry no tenant. |
+| Owner in a tenant (`Scope{Owner: u, Tenant: t}`) | Events about records `u` owns in tenant `t`, and no other tenant. |
+
+The owner and the tenant must both match exactly. In a multi-tenant app
+whose user ids are unique only inside a tenant, always give a user's
+scope its tenant: a subscriber made with no tenant hears only events that
+carry none, never the same user id's records in other tenants.
+
+A tenant scope is admin-grade: it receives every owner's records in the
+tenant. Give one only to the tenant's admins.
 
 An event about no one (`Publish`, or a CRUD event with no owner or tenant)
 reaches only global subscribers. `Bridge` publishes each CRUD event under
@@ -79,40 +88,87 @@ the `ownerId` and `tenantId` it carries (`event.DataKeyOwnerID`,
 A CRUD event carries the stored record: Hidden fields are already gone, but
 Mask fields are not masked. Your own global subscribers get it as stored.
 Owner and tenant subscribers get a bridged event only through a projector,
-which shows the record the way a GET would:
+which shows the record the way a GET by the subscriber's reader would:
 
 ```go
 cancel := webhook.BridgeWithOptions(app.Events(), mgr, nil,
 	webhook.WithBridgeProjector(app.ProjectEvent),
+	webhook.WithBridgeViewer(func(ctx context.Context, s webhook.Scope) context.Context {
+		// ctx already carries s.Tenant; sign in the subscriber's owner the way
+		// your auth middleware would (user, roles).
+		return signInAs(ctx, s.Owner)
+	}),
 )
 ```
 
-`App.ProjectEvent` runs the same checks as the entity's live event stream:
-it withholds a row the entity's ReadScope or BeforeList/BeforeGet hooks
-hide, masks Mask fields and runs AfterGet. The bridge views the record as a
-caller with no user in the event's tenant, so a mask or hook that keys on
-the reader's role takes its most restrictive branch. A redactor
-(`WithBridgeRedactor`) runs after the projector. Without a projector, owner
-and tenant subscribers receive no bridged events (the bridge logs this once).
+`App.ProjectEvent` applies the read gates a GET of the record applies:
+the entity must have mounted CRUD routes (not `Exposure.CRUD` off, not
+an app with no database), an entity
+that is not `Public` needs a signed-in reader, the reader needs the
+`Access.Read` permission on that record (a Decider is asked about it),
+an `OwnerField` entity shows only the reader's own records unless the
+reader holds `Scope.CrossOwnerRead`, and a `MultiTenant` entity only the
+reader's tenant's. Then it withholds a row the entity's ReadScope or
+BeforeList/BeforeGet hooks hide, masks Mask fields and runs AfterGet. A
+versioned entity's event names its version (`event.DataKeyVersion`), and
+the record is read with that version's config; an event naming a version
+that is not registered is refused.
 
-Publishing yourself, `PublishScopedViews(ctx, scope, event, appPayload,
-scopedPayload)` sends one payload to global subscribers and another to
-owner and tenant subscribers; a nil `scopedPayload` skips them.
-`PublishScoped` sends the same payload to both.
+The reader is the context `WithBridgeViewer` builds for the subscriber's
+scope, from a context that carries only the subscriber's tenant. Without a
+viewer it is that anonymous context, so a non-public entity's records
+reach no user subscriber: the bridge fails closed. The projector runs
+once per distinct subscriber scope, and only when a subscriber of that
+scope matches the event. A redactor (`WithBridgeRedactor`) runs after the
+projector. A view the projector refuses, or that does not marshal, skips
+only that scope's subscribers; global subscribers still get the event.
+Without a projector, owner and tenant subscribers receive no bridged
+events (the bridge logs this once).
+
+An event that is not a CRUD lifecycle event (one you added to the
+bridge's event list) passes `App.ProjectEvent` unchanged, whatever
+`ownerId` it carries: it reaches the owner's subscribers as emitted, so
+emit only what that owner may read.
+
+Publishing yourself, `PublishScoped` sends the same payload, nil
+included, to every subscriber the event reaches. `PublishScopedFunc(ctx,
+scope, event, appPayload, scoped)` sends `appPayload` to global
+subscribers and asks `scoped` for each owner or tenant subscriber's
+payload; a false answer, or a payload that is not JSON or too large,
+skips only that subscriber.
 
 The scoped methods (`SubscribeIn`, `SubscribersIn`, `SubscriberIn`,
 `UnsubscribeIn`, `DeliveriesIn`, `DeliveryIn`, `ReplayIn`) take the
 caller's scope and answer `webhook.ErrNotFound` for anything outside it,
-the same answer as a missing id. A subscriber never moves to another
-scope: storing a different scope under an existing id is
+the same answer as a missing id. They refuse the global scope
+(`Scope{}`) with `webhook.ErrGlobalScope`: a session with no user or
+tenant must not reach the app's own subscribers. Build the scope with
+`webhook.OwnerScope(userID, tenantID)` or `webhook.TenantScope(tenantID)`,
+which refuse an empty user or tenant. Take it from the signed-in session,
+never from the request body.
+
+A `Subscriber.ID` is unique across every scope. A subscriber never moves
+to another scope: storing a different scope under an existing id is
 `webhook.ErrScopeChange` from the store (`ErrNotFound` from `SubscribeIn`).
-Take the scope from the signed-in session, never from the request body.
+
+Owner and tenant subscribers always keep the SSRF guard, at `Subscribe`
+and when a delivery dials, even with `Options.AllowPrivateNetworks`:
+that option is for the app's own integrations, never for a URL a user
+typed.
 
 Once a table has the scope columns, every later `NewSQLStore` reads them,
 with or without `WithSQLScoping`, so turning the option off cannot make a
 user's subscriber global. Erasing a user (`App.EraseUserData`) deletes the
-subscribers they own; the data export of the subscriber table leaves out
-the secret and credential.
+subscribers they own. The data export of the subscriber table carries
+every column, the secret and credential only as the codec sealed them
+(as the auth export carries password hashes), so `App.ImportData`
+restores working subscribers given the same codec key.
+
+**Rolling it out.** Create no owner or tenant subscriber until every
+replica runs a version with scoping, and do not roll back past it while
+any exist: an older binary does not read the scope columns and treats
+every subscriber as global, so it would send each user's subscriber every
+event.
 
 ## Self-service routes (`webhookapi`)
 
@@ -149,8 +205,23 @@ The owner comes from `owner.Get` (what your auth battery installs) and the
 tenant from `tenant.GetTenantID`; a body field the route does not read,
 such as `owner`, `tenant`, `id` or `secret`, is a `400`. Another user's
 webhook, or the same user's in another tenant, is a `404`. Users subscribe
-to exact catalog names only, never patterns. A URL that `Subscribe`
-refuses (internal address, userinfo, not HTTPS) is a `400` naming why.
+to exact catalog names only, never patterns. A URL must be `https://`
+(`400` otherwise, unless `AllowHTTP`), and one that `Subscribe` refuses
+(userinfo, a host that is or resolves to a private or internal address)
+is a `400` naming why; an address refusal says only "the URL points to a
+private or internal address", never the address the host resolved to.
+
+Every answer is `Cache-Control: no-store`. The routes read only a JSON
+body of at most 64 KiB (`415` for any other content type, `413` past the
+limit), and a cross-site form post is refused (`403`) before any route
+runs, the bodyless `test` and `replay` posts included.
+
+A replay re-queues one dead delivery for a fresh run of the retry
+schedule, so each replay costs at most `MaxAttempts` sends; only a dead
+delivery can be replayed. The test cooldown, like the caps, is checked
+before the write: parallel tests can pass it by a few. A user can resume
+(`PATCH {"paused":false}`) a webhook an admin paused: pausing is not a
+suspension. To stop a user's webhooks, delete them.
 
 Config:
 
@@ -165,6 +236,9 @@ Config:
   `TenantPermission` (default `webhooks:manage_tenant`, an RBAC permission
   checked with `access.Can`).
 - `Middleware` wraps every route: put your rate limiter here.
+- `AllowHTTP` accepts `http://` URLs, for local development only.
+- `Prefix` (default `/webhooks`) and `TenantPrefix` must not be `/`, and
+  must not equal or contain each other; `New` refuses them otherwise.
 
 ## Payload signing and verification
 
@@ -175,7 +249,8 @@ Every outbound request carries a timestamped HMAC-SHA256 signature header (`t=<u
 ```
 
 - Receivers verify the signature in constant time (or with `webhook.VerifyTimestamped`) using the event name and delivery ID headers, rejecting timestamps outside their tolerance window (`webhook.DefaultTimestampTolerance`, 5 minutes) and deduplicating by delivery ID.
-- Rotate a secret with `mgr.RotateSecret(ctx, id, newSecret, overlap)` (or `RotateSecretIn` with the caller's scope). For `overlap`, up to `webhook.MaxRotationOverlap` (30 days), deliveries keep signing `X-GoFastr-Signature` with the **old** secret, so a receiver that has not switched keeps working, and add `X-GoFastr-Signature-Next` signed with the new one. A receiver that already holds the new secret verifies with `webhook.VerifyRequest(secret, r.Header, event, deliveryID, body, tolerance)`, which accepts either header (as do `TimestampedVerifier` and `SignatureFormat.Verify`). When the overlap ends only the new secret signs. A zero overlap switches at once. A custom `SignatureFormat` gets the overlap only if it sets `NextHeader`; otherwise rotation switches at once.
+- Rotate a secret with `mgr.RotateSecret(ctx, id, newSecret, overlap)` (or `RotateSecretIn` with the caller's scope). For `overlap`, up to `webhook.MaxRotationOverlap` (30 days), deliveries keep signing `X-GoFastr-Signature` with the **old** secret, so a receiver that has not switched keeps working, and add `X-GoFastr-Signature-Next` signed with the new one. A receiver that already holds the new secret verifies with `webhook.VerifyRequest(secret, r.Header, event, deliveryID, body, tolerance)`, which accepts either header (as do `TimestampedVerifier` and `SignatureFormat.Verify`). When the overlap ends only the new secret signs. A zero overlap switches at once. A custom `SignatureFormat` gets the overlap only if it sets `NextHeader`; otherwise rotation switches at once. A credential (`Subscriber.Auth`) may not use the `NextHeader` name. An expired previous secret is dropped when the subscriber is read, without being decoded, so a codec key retired after the overlap does not break lookups; `Subscribe` refuses a `PreviousSecretUntil` further off than `MaxRotationOverlap`. The data export carries the previous secret sealed, like the current one.
+- Concurrent changes: every store write bumps `Subscriber.Revision`. `Subscribe` of a subscriber you read from the store writes only while the stored record is still at that revision, and answers `webhook.ErrConflict` otherwise, so a stale read-modify-write cannot revert a rotation; read it again and reapply, or wrap the read-modify-write in `webhook.RetryOnConflict`. `RotateSecret` and the webhookapi `PATCH` and `rotate-secret` routes retry on their own (`409` if they keep losing). A subscriber you build yourself (`Revision` zero) is written unconditionally, as before.
 
 ## SSRF and network hardening
 

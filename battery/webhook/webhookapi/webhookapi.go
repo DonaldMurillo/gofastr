@@ -11,11 +11,13 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/battery/webhook"
+	"github.com/DonaldMurillo/gofastr/core/handler"
 	"github.com/DonaldMurillo/gofastr/core/router"
 	"github.com/DonaldMurillo/gofastr/core/textsafe"
 	"github.com/DonaldMurillo/gofastr/framework"
@@ -105,6 +107,9 @@ type Config struct {
 	Authorize Authorizer
 	// Middleware wraps every route, outermost first (a rate limiter, say).
 	Middleware []router.Middleware
+	// AllowHTTP accepts http:// webhook URLs, for local development only;
+	// by default a user-entered URL must be https.
+	AllowHTTP bool
 }
 
 // API is the configured routes; it is a framework.Plugin.
@@ -134,16 +139,15 @@ func New(cfg Config) (*API, error) {
 		}
 		catalog[e.Name] = true
 	}
-	if cfg.Prefix == "" {
-		cfg.Prefix = "/webhooks"
+	var err error
+	if cfg.Prefix, err = routePrefix(cfg.Prefix, "/webhooks", "Prefix"); err != nil {
+		return nil, err
 	}
-	cfg.Prefix = "/" + strings.Trim(cfg.Prefix, "/")
-	if cfg.TenantPrefix == "" {
-		cfg.TenantPrefix = "/tenant-webhooks"
+	if cfg.TenantPrefix, err = routePrefix(cfg.TenantPrefix, "/tenant-webhooks", "TenantPrefix"); err != nil {
+		return nil, err
 	}
-	cfg.TenantPrefix = "/" + strings.Trim(cfg.TenantPrefix, "/")
-	if cfg.TenantRoutes && cfg.TenantPrefix == cfg.Prefix {
-		return nil, errors.New("webhookapi: TenantPrefix must differ from Prefix")
+	if cfg.TenantRoutes && (nested(cfg.Prefix, cfg.TenantPrefix) || nested(cfg.TenantPrefix, cfg.Prefix)) {
+		return nil, errors.New("webhookapi: TenantPrefix and Prefix must not equal or contain each other")
 	}
 	if cfg.MaxPerOwner <= 0 {
 		cfg.MaxPerOwner = 10
@@ -160,6 +164,24 @@ func New(cfg Config) (*API, error) {
 	return &API{cfg: cfg, catalog: catalog}, nil
 }
 
+// routePrefix is raw ("" for def) as "/a/b", refusing the root, which
+// would mount /{id} over every path of the app.
+func routePrefix(raw, def, field string) (string, error) {
+	if raw == "" {
+		raw = def
+	}
+	p := "/" + strings.Trim(raw, "/")
+	if p == "/" {
+		return "", fmt.Errorf("webhookapi: %s must not be the root", field)
+	}
+	return p, nil
+}
+
+// nested reports whether inner is outer or a path under it.
+func nested(outer, inner string) bool {
+	return inner == outer || strings.HasPrefix(inner, outer+"/")
+}
+
 // Name implements framework.Plugin.
 func (a *API) Name() string { return "webhook-api" }
 
@@ -173,11 +195,21 @@ var _ framework.Plugin = (*API)(nil)
 
 // RegisterRoutes mounts the routes on r.
 func (a *API) RegisterRoutes(r *router.Router) {
-	g := r.Group("", a.cfg.Middleware...)
+	mw := append([]router.Middleware{noStore, handler.RefuseCrossSite}, a.cfg.Middleware...)
+	g := r.Group("", mw...)
 	a.mount(g, a.cfg.Prefix, a.ownerScope)
 	if a.cfg.TenantRoutes {
 		a.mount(g, a.cfg.TenantPrefix, a.tenantScope)
 	}
+}
+
+// noStore marks every answer no-store: the create answer carries the
+// secret, and every other one is one caller's own data.
+func noStore(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		next.ServeHTTP(w, r)
+	})
 }
 
 // scopeFunc resolves the caller's scope, writing the refusal itself.
@@ -205,7 +237,11 @@ func (a *API) ownerScope(w http.ResponseWriter, r *http.Request, act Action) (we
 		writeFail(w, r, http.StatusUnauthorized, reasonSignIn)
 		return webhook.Scope{}, false
 	}
-	s := webhook.Scope{Owner: id, Tenant: tenant.GetTenantID(ctx)}
+	s, err := webhook.OwnerScope(id, tenant.GetTenantID(ctx))
+	if err != nil {
+		writeFail(w, r, http.StatusUnauthorized, reasonSignIn)
+		return webhook.Scope{}, false
+	}
 	if !a.cfg.Authorize(r, Request{Action: act, Scope: s}) {
 		writeFail(w, r, http.StatusForbidden, reasonForbidden)
 		return webhook.Scope{}, false
@@ -220,12 +256,11 @@ func (a *API) tenantScope(w http.ResponseWriter, r *http.Request, act Action) (w
 		writeFail(w, r, http.StatusUnauthorized, reasonSignIn)
 		return webhook.Scope{}, false
 	}
-	t := tenant.GetTenantID(ctx)
-	if t == "" || !access.Can(ctx, a.cfg.TenantPermission) {
+	s, err := webhook.TenantScope(tenant.GetTenantID(ctx))
+	if err != nil || !access.Can(ctx, a.cfg.TenantPermission) {
 		writeFail(w, r, http.StatusForbidden, reasonForbidden)
 		return webhook.Scope{}, false
 	}
-	s := webhook.Scope{Tenant: t}
 	if !a.cfg.Authorize(r, Request{Action: act, Scope: s}) {
 		writeFail(w, r, http.StatusForbidden, reasonForbidden)
 		return webhook.Scope{}, false
@@ -263,6 +298,16 @@ func (a *API) checkEvents(events []string) ([]string, bool) {
 		}
 	}
 	return out, true
+}
+
+// checkURL refuses a URL that is not https, unless AllowHTTP; the SSRF and
+// shape checks are Subscribe's.
+func (a *API) checkURL(raw string) bool {
+	if a.cfg.AllowHTTP {
+		return true
+	}
+	u, err := url.Parse(raw)
+	return err == nil && strings.EqualFold(u.Scheme, "https")
 }
 
 func newSecret() (string, error) {
