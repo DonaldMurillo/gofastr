@@ -192,6 +192,10 @@ few lines, and link the PR or the docs page for the rest.
   `/docs` instead of a full URL, relative path, or ambiguous segments.
   Both `""` and `"/"` export at the root without adding a second slash to
   generated URLs; one trailing slash on a subpath is removed. ([#975](https://github.com/DonaldMurillo/gofastr/pull/975))
+- **`gofastr migrate` and `Migrator.RegisterFromReader` accept SQL lines
+  longer than 64 KiB.** Long statements no longer fail with
+  `bufio.Scanner: token too long`
+  ([#968](https://github.com/DonaldMurillo/gofastr/pull/968)).
 - **Kiln `render.Apply` route handlers log `effect.Response.WriteTo` errors
   and answer `500` when the failure happens before response headers are
   written**, instead of silently returning and letting `net/http` emit an
