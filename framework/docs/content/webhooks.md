@@ -94,8 +94,13 @@ which shows the record the way a GET by the subscriber's reader would:
 cancel := webhook.BridgeWithOptions(app.Events(), mgr, nil,
 	webhook.WithBridgeProjector(app.ProjectEvent),
 	webhook.WithBridgeViewer(func(ctx context.Context, s webhook.Scope) context.Context {
-		// ctx already carries s.Tenant; sign in the subscriber's owner the way
-		// your auth middleware would (user, roles).
+		// ctx already carries s.Tenant.
+		if s.Owner == "" {
+			// A tenant scope: stay anonymous, so only Public entities reach it.
+			return ctx
+		}
+		// Sign in the subscriber's owner the way your auth middleware would,
+		// with the roles their live session has.
 		return signInAs(ctx, s.Owner)
 	}),
 )
@@ -117,7 +122,19 @@ that is not registered is refused.
 The reader is the context `WithBridgeViewer` builds for the subscriber's
 scope, from a context that carries only the subscriber's tenant. Without a
 viewer it is that anonymous context, so a non-public entity's records
-reach no user subscriber: the bridge fails closed. The projector runs
+reach no user subscriber: the bridge fails closed.
+
+For a tenant scope `s.Owner` is `""`, so there is no user to sign in.
+Either return the context unchanged, which keeps the anonymous reader and
+fails closed (only `Public` entities reach tenant subscribers), or sign in
+a reader with the roles of the tenant's admins and
+`Scope.CrossOwnerRead`, since a tenant subscriber receives every owner's
+records. Never sign in a user with an empty id.
+
+The viewer decides what every user webhook can read. A viewer that grants
+more than the owner's live session would (extra roles, `CrossOwnerRead`,
+or a user whose account is gone or locked) widens every user webhook to
+what that reader sees. The projector runs
 once per distinct subscriber scope, and only when a subscriber of that
 scope matches the event. A redactor (`WithBridgeRedactor`) runs after the
 projector. A view the projector refuses, or that does not marshal, skips
