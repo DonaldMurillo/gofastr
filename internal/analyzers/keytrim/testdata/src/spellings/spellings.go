@@ -22,6 +22,19 @@ func trimRight(tenantKey string) string {
 	return strings.TrimRight(tenantKey, " \t\n") // want `keytrim: strings\.TrimRight rewrites the identity value tenantKey`
 }
 
+func trimLeft(actorID string) string {
+	return strings.TrimLeft(actorID, "\t ") // want `keytrim: strings\.TrimLeft rewrites the identity value actorID`
+}
+
+// emptyCutset removes nothing, so it is not the rewrite.
+func emptyCutset(id string) string {
+	return strings.Trim(id, "")
+}
+
+func postFormValue(r *http.Request) string {
+	return strings.TrimSpace(r.PostFormValue("tenant_id")) // want `keytrim: strings\.TrimSpace rewrites the identity value r\.PostFormValue\("tenant_id"\)`
+}
+
 func trimFunc(userID string) string {
 	return strings.TrimFunc(userID, unicode.IsSpace) // want `keytrim: strings\.TrimFunc rewrites the identity value userID`
 }

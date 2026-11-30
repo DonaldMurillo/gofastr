@@ -4,7 +4,7 @@ code:
   - internal/analyzers/poisonedconn/
 invariants:
   - id: resets-on-a-pinned-conn
-    rule: Exec, Query or QueryRow, plain or Context, on a *sql.Conn whose SQL is a constant or a fmt.Sprintf with a constant format and resets session state (pg_advisory_unlock and its _all and _shared forms, RESET, SET other than SET LOCAL, SET TRANSACTION or SET CONSTRAINTS, set_config with false, DISCARD, UNLISTEN, ROLLBACK) is reported when no retire the reset's failure can reach follows.
+    rule: Exec, Query or QueryRow, plain or Context, on a *sql.Conn whose SQL is a constant or a fmt.Sprintf with a constant format and resets session state (pg_advisory_unlock and its _all and _shared forms, RESET, SET other than SET LOCAL, SET TRANSACTION or SET CONSTRAINTS, set_config with false, DISCARD, UNLISTEN, ROLLBACK) is reported when no retire the reset's failure can reach follows; a.go unlockForms pins the _all and _shared unlocks and notResets pins each SET exemption.
     enforced_by:
       - test: internal/analyzers/poisonedconn.TestPoisonedConn
   - id: retire-means-badconn

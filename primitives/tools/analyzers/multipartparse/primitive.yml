@@ -4,7 +4,7 @@ code:
   - internal/analyzers/multipartparse/
 invariants:
   - id: accepting-multipart
-    rule: A function accepts multipart when it compares a value with the constant "multipart/form-data" by ==, !=, a switch case, or strings HasPrefix, EqualFold, Contains or HasSuffix, or calls a bool-returning function that does, in this package or another through an acceptsMultipart fact.
+    rule: A function accepts multipart when it compares a value with the constant "multipart/form-data" by ==, !=, a switch case, or strings HasPrefix, EqualFold, Contains or HasSuffix, or calls a bool-returning function that does, in this package or another through an acceptsMultipart fact; the constant passed to any other call or set in a composite literal, as a header write or an enctype attribute does, is not a comparison.
     enforced_by:
       - test: internal/analyzers/multipartparse.TestMultipartParse
   - id: reading-multipart
@@ -28,3 +28,11 @@ decisions:
       - option: Credit them, since both call ParseMultipartForm on a fresh request.
         why: Once ParseForm ran, r.Form and r.PostForm are non-nil and they never parse again; the auth battery's successRedirect read PostFormValue("next") after ParseForm and saw nothing on a multipart body.
     upholds: [reading-multipart]
+  - id: setting-is-not-accepting
+    date: 2026-11-30
+    status: accepted
+    decision: Only a comparison with the constant counts as accepting multipart; a function that only sets it, in a header write or an enctype attribute, stays quiet.
+    rejected:
+      - option: Count any use of the constant in the function.
+        why: A handler that writes the multipart Content-Type or renders a form with that enctype produces a multipart body rather than taking one in, so its ParseForm on the urlencoded request it does take is correct.
+    upholds: [accepting-multipart]
