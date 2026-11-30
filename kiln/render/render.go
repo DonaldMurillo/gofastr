@@ -119,8 +119,9 @@ func (w *routeResponseWriter) Write(b []byte) (int, error) {
 }
 
 func (w *routeResponseWriter) Flush() {
-	w.wroteHeader = true
-	_ = http.NewResponseController(w.ResponseWriter).Flush()
+	if err := http.NewResponseController(w.ResponseWriter).Flush(); err == nil {
+		w.wroteHeader = true
+	}
 }
 
 func (w *routeResponseWriter) ReadFrom(r io.Reader) (int64, error) {
@@ -145,13 +146,13 @@ func applyRoutes(app *framework.App, w *world.World) error {
 			}
 			resp, err := effect.Resolve(req.Context(), rt.Action, scope)
 			if err != nil {
-				slog.Error("kiln render", "err", err)
+				slog.Error("kiln render", "method", rt.Method, "path", rt.Path, "err", err)
 				http.Error(rw, "render failed", http.StatusInternalServerError)
 				return
 			}
 			tw := &routeResponseWriter{ResponseWriter: rw}
 			if err := resp.WriteTo(tw); err != nil {
-				slog.Error("kiln render", "err", err)
+				slog.Error("kiln render", "method", rt.Method, "path", rt.Path, "err", err)
 				if !tw.wroteHeader {
 					http.Error(rw, "render failed", http.StatusInternalServerError)
 				}
