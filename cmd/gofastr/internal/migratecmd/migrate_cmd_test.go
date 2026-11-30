@@ -1,6 +1,7 @@
 package migratecmd
 
 import (
+	"bufio"
 	"context"
 	"database/sql"
 	"os"
@@ -13,6 +14,37 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/migrate"
 	_ "github.com/DonaldMurillo/gofastr/sqlite/stdlib"
 )
+
+func TestRunMigrateAppliesLongSQLLine(t *testing.T) {
+	dir := covT_migrationsDir(t)
+	dbPath := filepath.Join(dir, "app.db")
+	const payloadSize = bufio.MaxScanTokenSize + (6 << 10)
+	payload := strings.Repeat("x", payloadSize)
+	migration := "-- +migrate Version 2\r\n-- +migrate Name long_line\r\n-- +migrate Up\r\n" +
+		"INSERT INTO posts (id, title) VALUES ('long', 'start\r\n" + payload + " end');"
+	clitest.WriteFileAll(t, filepath.Join(dir, "migrations", "002_long_line.sql"), migration)
+
+	var code int
+	out := clitest.CovT_capOutput(t, func() {
+		code = clitest.CovT_capExit(t, func() { RunMigrate([]string{"--db-url=" + dbPath}) })
+	})
+	if code != -1 || !strings.Contains(out, "Migrations applied") {
+		t.Fatalf("migrate exit = %d, want success:\n%.500s", code, out)
+	}
+
+	db, err := sql.Open("sqlite3", "file:"+dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var title string
+	if err := db.QueryRow("SELECT title FROM posts WHERE id = 'long'").Scan(&title); err != nil {
+		t.Fatal(err)
+	}
+	if want := "start\n" + payload + " end"; title != want {
+		t.Errorf("migrated title differs from expected payload (got %d bytes, want %d)", len(title), len(want))
+	}
+}
 
 func TestLoadMigrationFilesRegistersInOrder(t *testing.T) {
 	dir := t.TempDir()
