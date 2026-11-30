@@ -45,7 +45,8 @@ store, err := webhook.NewSQLStore(db,
 mgr := webhook.New(store, webhook.Options{Scoped: true})
 
 // A user's subscriber: hears only about records that user owns.
-sub, err := mgr.SubscribeIn(ctx, webhook.Scope{Owner: userID, Tenant: tenantID}, webhook.Subscriber{
+scope, err := webhook.OwnerScope(userID, tenantID) // refuses an empty userID
+sub, err := mgr.SubscribeIn(ctx, scope, webhook.Subscriber{
 	URL:    "https://customer.example/hooks",
 	Secret: secret,
 	Events: []string{"order.*"},
@@ -66,27 +67,60 @@ Who receives what (`Scope.Admits`):
 |---|---|
 | Global (`Scope{}`) | Every matching event, as before. |
 | Tenant (`Scope{Tenant: t}`) | Events about records in tenant `t`, whoever owns them. |
-| Owner (`Scope{Owner: u}`) | Events about records `u` owns. |
-| Owner in a tenant (`Scope{Owner: u, Tenant: t}`) | Events about records `u` owns in tenant `t`. |
+| Owner (`Scope{Owner: u}`) | Events about records `u` owns that carry no tenant. |
+| Owner in a tenant (`Scope{Owner: u, Tenant: t}`) | Events about records `u` owns in tenant `t`, and no other tenant. |
+
+The owner and the tenant must both match exactly. In a multi-tenant app
+whose user ids are unique only inside a tenant, always give a user's
+scope its tenant: a subscriber made with no tenant hears only events that
+carry none, never the same user id's records in other tenants.
+
+A tenant scope is admin-grade: it receives every owner's records in the
+tenant. Give one only to the tenant's admins.
 
 An event about no one (`Publish`, or a CRUD event with no owner or tenant)
 reaches only global subscribers. `Bridge` publishes each CRUD event under
 the `ownerId` and `tenantId` it carries (`event.DataKeyOwnerID`,
-`event.DataKeyTenantID`).
+`event.DataKeyTenantID`), to global subscribers only: the bus carries the
+stored record, with fields a user may not read, so owner and tenant
+subscribers get no bridged event. Publish to them yourself with
+`PublishScoped`, or with `PublishScopedFunc`, which takes one payload for
+global subscribers and a function that answers each owner or tenant
+subscriber's payload (or skips it; a payload that is not JSON or too
+large skips only that subscriber).
 
 The scoped methods (`SubscribeIn`, `SubscribersIn`, `SubscriberIn`,
 `UnsubscribeIn`, `DeliveriesIn`, `DeliveryIn`, `ReplayIn`) take the
 caller's scope and answer `webhook.ErrNotFound` for anything outside it,
-the same answer as a missing id. A subscriber never moves to another
-scope: storing a different scope under an existing id is
+the same answer as a missing id. They refuse the global scope
+(`Scope{}`) with `webhook.ErrGlobalScope`: a session with no user or
+tenant must not reach the app's own subscribers. Build the scope with
+`webhook.OwnerScope(userID, tenantID)` or `webhook.TenantScope(tenantID)`,
+which refuse an empty user or tenant. Take it from the signed-in session,
+never from the request body.
+
+A `Subscriber.ID` is unique across every scope. A subscriber never moves
+to another scope: storing a different scope under an existing id is
 `webhook.ErrScopeChange` from the store (`ErrNotFound` from `SubscribeIn`).
-Take the scope from the signed-in session, never from the request body.
+
+Owner and tenant subscribers always keep the SSRF guard, at `Subscribe`
+and when a delivery dials, even with `Options.AllowPrivateNetworks`:
+that option is for the app's own integrations, never for a URL a user
+typed.
 
 Once a table has the scope columns, every later `NewSQLStore` reads them,
 with or without `WithSQLScoping`, so turning the option off cannot make a
 user's subscriber global. Erasing a user (`App.EraseUserData`) deletes the
-subscribers they own; the data export of the subscriber table leaves out
-the secret and credential.
+subscribers they own. The data export of the subscriber table carries
+every column, the secret and credential only as the codec sealed them
+(as the auth export carries password hashes), so `App.ImportData`
+restores working subscribers given the same codec key.
+
+**Rolling it out.** Create no owner or tenant subscriber until every
+replica runs a version with scoping, and do not roll back past it while
+any exist: an older binary does not read the scope columns and treats
+every subscriber as global, so it would send each user's subscriber every
+event.
 
 ## Payload signing and verification
 
