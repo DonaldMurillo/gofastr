@@ -65,7 +65,7 @@ func NewHTTPHandler(s *Server, enc *auth.Encoder, rl *auth.RevocationList) *HTTP
 
 // ServeHTTP checks Host and Origin, verifies the token and serves POST, GET and DELETE on the MCP endpoint.
 func (h *HTTPHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	gate.NoStore(w)
+	w.Header().Set("Cache-Control", gate.NoStore)
 	switch err := gate.CheckHostOrigin(r, h.AllowedHosts, h.AllowedOrigins); {
 	case errors.Is(err, gate.ErrHostRefused):
 		i18n.HTTPError(w, r, http.StatusForbidden, i18n.ReasonCrossOriginHost)
@@ -180,7 +180,7 @@ func (h *HTTPHandler) handleGET(w http.ResponseWriter, r *http.Request, sessID s
 	}
 	defer release()
 	w.Header().Set("Content-Type", "text/event-stream")
-	gate.NoStore(w)
+	w.Header().Set("Cache-Control", gate.NoStore)
 	w.Header().Set("Connection", "keep-alive")
 	w.Header().Set("Mcp-Session-Id", sessID)
 	w.WriteHeader(http.StatusOK)

@@ -103,7 +103,7 @@ func (s *Server) handleSSE(w http.ResponseWriter, r *http.Request) {
 	defer release()
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
-	gate.StreamEvents(ctx, w, flusher, s.bus.Subscribe(ctx), nil, seat.Done)
+	gate.StreamEvents(ctx, w, flusher, seat, s.bus.Subscribe(ctx), nil)
 }
 
 func (s *Server) handleInput(w http.ResponseWriter, r *http.Request) {

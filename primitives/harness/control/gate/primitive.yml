@@ -29,9 +29,10 @@ invariants:
       - test: framework/experimental/harness/control/gate.TestTransportsGateRequestsAlike
       - test: framework/experimental/harness/client/web.TestEventsRefusesPastTheSeatCap
   - id: one-revocation-recheck
-    rule: Every open stream re-verifies its token through Revoked every Recheck (10 seconds) while idle and ends once the token stops verifying.
+    rule: Every open stream re-verifies its token through Revoked every Recheck (10 seconds) while idle and ends once the token stops verifying, and a negative interval returns the channel already closed rather than the default.
     enforced_by:
       - test: framework/experimental/harness/control/gate.TestRevokedClosesOnFirstFailure
+      - test: framework/experimental/harness/control/gate.TestRevokedNegativeIntervalIsAlreadyClosed
       - test: framework/experimental/harness/control/rest.TestSSEIdleStreamEndsOnRevocation
       - test: framework/experimental/harness/control/ws.TestWSIdleSocketClosesOnRevocation
       - test: framework/experimental/harness/control/mcpserver.TestMCPGETStreamEndsOnRevoke
@@ -41,10 +42,11 @@ invariants:
       - test: framework/experimental/harness/control/gate.TestTransportsCapCommandBodies
       - test: framework/experimental/harness/control/ws.TestWSFragmentErrorsClose
   - id: one-sse-writer
-    rule: rest's events stream and the web sidecar's /events write through StreamEvents, which subscribes nothing itself, answers no-store, writes each event's id unless it is 0, and ends on the context, a stop channel, a closed channel or a failed check.
+    rule: rest's events stream and the web sidecar's /events write through StreamEvents, which takes the seat the caller holds and answers 429 with no stream when there is none, ends when the seat is evicted, subscribes nothing itself, answers no-store, writes each event's id unless it is 0, and ends on the context, a stop channel, a closed channel or a failed check.
     enforced_by:
       - test: framework/experimental/harness/control/gate.TestTransportsGateRequestsAlike
       - test: framework/experimental/harness/control/rest.TestSSEGapCarriesNoID
+      - test: framework/experimental/harness/control/gate.TestStreamEventsWithoutASeatOpensNothing
       - test: framework/experimental/harness/client/web.TestEventsSeesAnEventPublishedAsTheStreamOpens
 decisions:
   - id: one-gate-for-the-transports
