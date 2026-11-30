@@ -1,62 +1,9 @@
-// Package silentskip catches a loop that backs off and retries past an
-// error without a word: `if err != nil { wait(); continue }` whose block
-// never reads err.
-//
-// The bug (c9f60506f): DBQueue.workerLoop claimed a job, and on any
-// error slept the poll interval and went round again:
-//
-//	job, err := q.dequeue(ctx, lane, types)
-//	if err != nil {
-//		// ErrNoJob is the steady state, sleep briefly and retry.
-//		if wait() {
-//			return
-//		}
-//		continue
-//	}
-//
-// The comment named the one error the branch was written for; the
-// condition took every error. A lost database, a dropped table or a row
-// the claim could not decode stalled every job on the queue, and the
-// worker said nothing at all: an outage looked exactly like an empty
-// queue. The fix logs the outage's onset and recovery and tests the
-// steady state with errors.Is(err, ErrNoJob).
-//
-// Shape: inside a for or range loop, an `if err != nil` (err of type
-// error, the bare comparison, no else) whose block ends in `continue`,
-// WAITS before it (time.Sleep, time.After, a receive from a timer or
-// ticker channel (<-t.C after t.Reset), a select, or a call to a local
-// closure — `wait := func()` or `var wait = func()` — or a
-// same-package function that does one of those, through any number of
-// hops), and never reads err.
-//
-// Silent postures, deliberately:
-//   - the block reads err in any way: logs it, wraps it, returns it,
-//     records it, compares it with errors.Is or errors.As, hands it to a
-//     note helper (the fix's noteClaimErr);
-//   - the block calls a logger (log, log/slog, or a function or method
-//     whose name leads with print, log, warn, error, info, debug or
-//     note) even without err, or counts (x++, x += n): the skip leaves a
-//     trace;
-//   - a condition that is not the bare `err != nil` (errors.Is(err,
-//     ErrNoJob), `err != nil && !retryable(err)`): the error was looked
-//     at;
-//   - a skip that does not wait (`if err != nil { continue }`): measured
-//     below, that is mostly a deliberate filter;
-//   - nested function literals are their own scope, and _test.go files
-//     are skipped.
-//
-// Measured over ./... on 2026-11-02, before narrowing. Every loop's
-// unread `if err != nil { continue }`, plus walk callbacks returning nil
-// over an unread err: 101 sites. Scoped to polling loops (no condition,
-// or a select, sleep or timer in the body) and file walks (ranging a
-// directory listing, or reading a file in the body): 50 sites, nearly
-// all deliberate: a tail -f that retries a racing Stat, an SSE loop
-// dropping one unencodable event, a dev tool skipping a mid-edit file
-// that does not parse, each with a comment saying so. bb4d0b62a (the
-// upgrade scan skipping a gofastr.yml that failed to parse) was one of
-// the 50 and is not separable from them by shape, so the walk arm was
-// not shipped. The retry-after-wait shape found none once c9f60506f had
-// landed: a hit here means the claim-loop bug came back.
+// Package silentskip reports a loop that waits and retries past an error
+// without reading it: an if err != nil whose block waits (a sleep, a
+// timer, a select, a waiting helper), ends in continue, and never logs,
+// wraps, counts or tests err. Every error, an outage included, then reads
+// as an empty poll. Log the outage's onset, or test the expected case with
+// errors.Is and handle the rest.
 package silentskip
 
 import (
@@ -78,14 +25,9 @@ var Analyzer = &analysis.Analyzer{
 }
 
 type checker struct {
-	pass *analysis.Pass
-	// closures are the locals (or package vars) bound to a func literal
-	// (wait := func() bool { select { … } }, var wait = func() {…}).
-	closures map[types.Object]*ast.FuncLit
-	// funcs are the package's declared functions with bodies, judged
-	// for waiting in resolve.
-	funcs []waitCandidate
-	// waitFuncs are this package's declared functions whose bodies wait.
+	pass      *analysis.Pass
+	closures  map[types.Object]*ast.FuncLit
+	funcs     []waitCandidate
 	waitFuncs map[*types.Func]bool
 }
 
@@ -143,8 +85,6 @@ func (c *checker) index(f *ast.File) {
 				}
 			}
 		case *ast.ValueSpec:
-			// var wait = func() {…}: the same closure, spelled as a
-			// declaration.
 			if len(x.Names) != len(x.Values) {
 				return true
 			}
@@ -160,9 +100,6 @@ func (c *checker) index(f *ast.File) {
 	})
 }
 
-// resolve promotes waiting to a fixed point: a helper that waits only
-// through another helper (pollWait → backoff → time.After) waits, and
-// so does every caller up the chain.
 func (c *checker) resolve() {
 	for changed := true; changed; {
 		changed = false
@@ -178,9 +115,6 @@ func (c *checker) resolve() {
 	}
 }
 
-// checkLoop reports, in a loop's own body (not nested loops or
-// literals), an `if err != nil { …wait…; continue }` that never reads
-// err.
 func (c *checker) checkLoop(body *ast.BlockStmt) {
 	inspectOwn(body, func(ifs *ast.IfStmt) {
 		errObj := c.nilCheckedErr(ifs.Cond)
@@ -198,8 +132,6 @@ func (c *checker) checkLoop(body *ast.BlockStmt) {
 	})
 }
 
-// inspectOwn visits the if statements of body, not descending into
-// nested loops or function literals (their own checks cover them).
 func inspectOwn(body *ast.BlockStmt, fn func(*ast.IfStmt)) {
 	ast.Inspect(body, func(n ast.Node) bool {
 		switch x := n.(type) {
@@ -212,7 +144,6 @@ func inspectOwn(body *ast.BlockStmt, fn func(*ast.IfStmt)) {
 	})
 }
 
-// nilCheckedErr returns the error variable of a bare `err != nil`.
 func (c *checker) nilCheckedErr(cond ast.Expr) types.Object {
 	bin, ok := ast.Unparen(cond).(*ast.BinaryExpr)
 	if !ok || bin.Op != token.NEQ {
@@ -252,8 +183,6 @@ func lastStmt(b *ast.BlockStmt) ast.Stmt {
 	return b.List[len(b.List)-1]
 }
 
-// accounted reports whether the block leaves a trace of the failure: it
-// reads err, logs, or counts.
 func (c *checker) accounted(body *ast.BlockStmt, errObj types.Object) bool {
 	found := false
 	ast.Inspect(body, func(n ast.Node) bool {
@@ -278,7 +207,6 @@ func (c *checker) accounted(body *ast.BlockStmt, errObj types.Object) bool {
 	return found
 }
 
-// logVerbs are the leading words of a logging call.
 var logVerbs = []string{"print", "log", "warn", "error", "info", "debug", "note"}
 
 func (c *checker) isLogCall(call *ast.CallExpr) bool {
@@ -298,11 +226,6 @@ func (c *checker) isLogCall(call *ast.CallExpr) bool {
 	return false
 }
 
-// waitsIn reports whether body waits: a select, a time.Sleep / After /
-// Tick / NewTimer / NewTicker call, a receive from a *time.Timer or
-// *time.Ticker channel (<-t.C, the Reset-then-receive backoff), and
-// (deep) a call to a local closure or a same-package function that
-// waits.
 func (c *checker) waitsIn(body *ast.BlockStmt, deep bool) bool {
 	found := false
 	ast.Inspect(body, func(n ast.Node) bool {
@@ -334,8 +257,6 @@ func (c *checker) waitsIn(body *ast.BlockStmt, deep bool) bool {
 	return found
 }
 
-// waitsRecv matches a receive from a *time.Timer or *time.Ticker
-// channel: <-t.C after t.Reset, the pre-created-timer backoff.
 func (c *checker) waitsRecv(e *ast.UnaryExpr) bool {
 	if e.Op != token.ARROW {
 		return false
@@ -355,8 +276,6 @@ func (c *checker) waitsRecv(e *ast.UnaryExpr) bool {
 	return named.Obj().Pkg().Path() == "time" && (named.Obj().Name() == "Timer" || named.Obj().Name() == "Ticker")
 }
 
-// waits matches time.Sleep, time.After, time.Tick, time.NewTimer and
-// time.NewTicker.
 func (c *checker) waits(call *ast.CallExpr) bool {
 	fn := typeutil.StaticCallee(c.pass.TypesInfo, call)
 	if fn == nil || fn.Pkg() == nil || fn.Pkg().Path() != "time" {

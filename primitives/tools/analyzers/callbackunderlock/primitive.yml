@@ -1,0 +1,62 @@
+primitive: tools.analyzers.callbackunderlock
+summary: The vet analyzer that reports a call through a func-typed field, map element or map-derived local while a sync.Mutex or sync.RWMutex is held, because a blocking or panicking callback then wedges every other user of the lock.
+code:
+  - internal/analyzers/callbackunderlock/
+twins:
+  - job: Telling logging, clock and cancel plumbing apart from an app callback by its func type.
+    why: recovercallback keeps its own isPrintfType, isClockType and isCancelFunc while its sweep is in flight; it switches to the astx helpers callbackunderlock now uses, and this entry goes.
+    sites:
+      - path: internal/analyzers/internal/astx/plumbing.go
+        note: IsPrintfFunc, IsClockFunc and IsCancelFunc.
+      - path: internal/analyzers/recovercallback/recovercallback.go
+        note: isPrintfType, isClockType and isCancelFunc behind isCallbackType.
+invariants:
+  - id: fires-on-a-callback-under-a-lock
+    rule: A call through a func-typed struct field, a map element, or a local whose defining binding is a map value (`v, ok := m[k]`, `for _, v := range m`) is reported when it sits after a Lock or RLock of a sync mutex and before the Unlock or RUnlock of the same receiver expression, or anywhere after the lock when the release is deferred.
+    enforced_by:
+      - test: internal/analyzers/callbackunderlock.TestCallbackUnderLock
+  - id: named-callees-and-plain-locals-are-quiet
+    rule: A call to a named function or method, through a parameter, or through a local whose defining binding is not a map value is not reported, and an index over a generic function is an instantiation, not a map element.
+    enforced_by:
+      - test: internal/analyzers/callbackunderlock.TestCallbackUnderLock
+  - id: only-sync-mutexes-count
+    rule: Only Lock, RLock, Unlock and RUnlock methods of sync.Mutex and sync.RWMutex open or close a region, so a wrapper type's own Lock method opens none.
+    enforced_by:
+      - test: internal/analyzers/callbackunderlock.TestCallbackUnderLock
+  - id: escaping-calls-are-quiet
+    rule: A call inside a nested function literal, and a callee launched with go or defer, is not in the held region, and neither a deferred nor a go-launched Unlock is a release at its statement.
+    enforced_by:
+      - test: internal/analyzers/callbackunderlock.TestCallbackUnderLock
+  - id: plumbing-funcs-are-quiet
+    rule: A field of a printf-shaped type `func(string, ...any)`, a `func() time.Time` clock, or a context.CancelFunc is not a callback.
+    enforced_by:
+      - test: internal/analyzers/callbackunderlock.TestCallbackUnderLock
+  - id: serialized-one-shot-is-quiet
+    rule: Under a deferred release, a callback rooted at the same identifier as the mutex and called outside every loop, or called in a range over a non-map value rooted at the method receiver, is not reported; a call in any other loop is, and with several locks held the exemption must hold for each of them.
+    enforced_by:
+      - test: internal/analyzers/callbackunderlock.TestCallbackUnderLock
+decisions:
+  - id: plain-locals-stay-quiet
+    date: 2026-11-29
+    status: accepted
+    decision: A call through a local or parameter is reported only when every binding of the local is a map value.
+    rejected:
+      - option: Report every func-typed value called under the lock.
+        why: The repo copies a framework-controlled, non-blocking gate to a local and calls it under the lock on purpose (core/mcp listTools' callGate), and which callbacks may run under a registry lock is not visible from the shape.
+    upholds: [named-callees-and-plain-locals-are-quiet]
+  - id: same-object-one-shot-is-exempt
+    date: 2026-11-29
+    status: accepted
+    decision: A one-shot callback on the mutex's own object under a deferred release is exempt, because there the lock is the exactly-once guarantee and a panic unwinds through the deferred unlock.
+    rejected:
+      - option: Report it like any other callback under a lock.
+        why: The style cache computes under the entry lock to run the work exactly once, and the parties it blocks are the same object's own callers, not every reader of a shared registry.
+    upholds: [serialized-one-shot-is-quiet]
+  - id: named-callees-are-another-bug
+    date: 2026-11-29
+    status: accepted
+    decision: A named function or method called under the lock is out of scope.
+    rejected:
+      - option: Report named callees that might take the lock again.
+        why: Re-locking is a deadlock, a different bug, and whether a named callee locks is not visible from the shape.
+    upholds: [named-callees-and-plain-locals-are-quiet]

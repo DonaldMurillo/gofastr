@@ -1,14 +1,6 @@
 // Package hnheader is the reader's top bar: the name and the section
-// links on one strip in the theme's primary colour. The framework ships
-// no news-site masthead, so the app draws its own the sanctioned way:
-// plain html elements composed here, the look in hnheader.style.css (an
-// owned style; `gofastr gen styles` writes hnheader_style.gen.go), every
-// value a theme token.
-//
-// The server marks the current section for first paint; every link
-// hands its current-state to the runtime's activelink module
-// (data-cui-activelink), which moves the mark after a client
-// navigation, since the bar lives in the layout and is not re-rendered.
+// links on one strip, drawn from html elements with the look in
+// hnheader.style.css, an owned style sheet.
 package hnheader
 
 import (
@@ -23,8 +15,7 @@ import (
 // Link is one section.
 type Link struct {
 	Label, Href string
-	// Also lists other paths that show this section (/news is the top
-	// list too).
+	// Also lists other paths that show this section.
 	Also []string
 }
 
@@ -32,8 +23,7 @@ type Link struct {
 type Config struct {
 	// Ctx carries the request, whose path picks the current section.
 	Ctx context.Context
-	// Name is the site name; Mark is the one or two letters in the box
-	// beside it.
+	// Name is the site name; Mark is the one or two letters beside it.
 	Name, Mark string
 	Links      []Link
 }

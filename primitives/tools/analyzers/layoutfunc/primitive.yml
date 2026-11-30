@@ -1,0 +1,40 @@
+primitive: tools.analyzers.layoutfunc
+summary: The layoutfunc analyzer, which reports a route-state read inside a layout build and outside a RouteArea closure, since a kept layer's build markup is static chrome that no partial navigation refreshes.
+code:
+  - internal/analyzers/layoutfunc/
+docs:
+  - framework/docs/content/layouts.md
+invariants:
+  - id: the-reads-it-reports
+    rule: Inside a build body it reports app.MatchFromContext, app.RequestFromContext, app.QueryFromContext, route.From, and Param or Path on any value whose static type is app.Match.
+    enforced_by:
+      - test: internal/analyzers/layoutfunc.TestLayoutFuncReadingMatchOutsideAreaIsFlagged
+  - id: query-resolver-keys
+    rule: Key.Get is reported in a build when this package declares that key's resolver with Key.From and the resolver calls app.QueryFromContext or app.RequestFromContext; a key whose resolver reads only the match is quiet.
+    enforced_by:
+      - test: internal/analyzers/layoutfunc.TestLayoutFuncReadingMatchOutsideAreaIsFlagged
+  - id: every-build-position
+    rule: A build is the third argument of app.NewLayout, the argument of an app.LayoutFunc conversion, the value of a variable declared app.LayoutFunc, or the right side of an assignment to one, each as a literal or as a same-package function or func-valued variable it names.
+    enforced_by:
+      - test: internal/analyzers/layoutfunc.TestLayoutFuncReadingMatchOutsideAreaIsFlagged
+  - id: route-area-closures-are-exempt
+    rule: A read lexically inside a closure handed to app.RouteArea, nested closures included, parenthesised or not, and a closure passed by name wherever it is declared, is not reported, while a read in RouteArea's other arguments runs in the build and is (parenArea).
+    enforced_by:
+      - test: internal/analyzers/layoutfunc.TestLayoutFuncReadingMatchOutsideAreaIsFlagged
+  - id: only-inside-builds
+    rule: A read outside any build body, such as in a resolver, a screen Load or a helper, is not reported, and _test.go files are skipped.
+    enforced_by:
+      - test: internal/analyzers/layoutfunc.TestLayoutFuncReadingMatchOutsideAreaIsFlagged
+  - id: module-from-the-pass-or-the-flag
+    rule: The app and route packages are found under the module go vet reports, or under the -module flag when the driver reports none, and with neither the pass reports nothing.
+    enforced_by:
+      - test: internal/analyzers/layoutfunc.TestLayoutFuncReadingMatchOutsideAreaIsFlagged
+decisions:
+  - id: lexical-not-dataflow
+    date: 2026-11-29
+    status: accepted
+    decision: The rule judges where a read sits lexically, inside or outside a build and a RouteArea closure, not whether route state is readable.
+    rejected:
+      - option: Follow route state through calls from the build into helpers.
+        why: A helper or resolver reading the match is the legitimate case; only the build's own markup is static.
+    upholds: [only-inside-builds]

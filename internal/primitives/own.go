@@ -28,7 +28,6 @@ func matchAny(refs []Ref, file string) bool {
 	return slices.ContainsFunc(refs, func(ref Ref) bool { return matchesPath(ref.Value, file) })
 }
 
-// matchesPath treats an entry ending in a slash as a directory tree.
 func matchesPath(entry, file string) bool {
 	if strings.HasSuffix(entry, "/") {
 		return strings.HasPrefix(file, entry)

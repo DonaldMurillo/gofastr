@@ -1,0 +1,29 @@
+primitive: tools.analyzers.deferreset
+summary: The vet analyzer that reports state set before a call that can panic and reset after it outside a defer, so a panic skips the reset and the state stays set for every later caller.
+code:
+  - internal/analyzers/deferreset/
+invariants:
+  - id: fires-on-a-reset-outside-a-defer
+    rule: In a function, a package-level func literal or a nested literal, a set (a bool field assigned true, or a call whose first camel-case word is begin, claim, acquire or reserve) followed by a panic point (ServeHTTP, Hijack, or a call through a func-typed struct field or parameter) followed by its reset (the same field assigned false, or a call whose first word is release, finish, end, done, abort, complete or unclaim) is reported at the reset.
+    enforced_by:
+      - test: internal/analyzers/deferreset.TestDeferReset
+  - id: a-deferred-reset-is-quiet
+    rule: A reset the body defers (the same flag field, or a reset verb on the same receiver) covers the inline one, and a defer inside a literal the body only passes to a callee covers nothing.
+    enforced_by:
+      - test: internal/analyzers/deferreset.TestDeferReset
+  - id: nothing-to-panic-is-quiet
+    rule: A reset with no panic point between it and its set closes the set, and a set with no reset after the panic point is not reported.
+    enforced_by:
+      - test: internal/analyzers/deferreset.TestDeferReset
+  - id: local-funcs-are-not-callbacks
+    rule: A call through a func-typed local is the function's own code, not a panic point, and ctx.Done() is not a reset.
+    enforced_by:
+      - test: internal/analyzers/deferreset.TestDeferReset
+  - id: launched-calls-are-quiet
+    rule: A call launched with go is not a panic point.
+    enforced_by:
+      - test: internal/analyzers/deferreset.TestDeferReset
+  - id: test-files-are-quiet
+    rule: Nothing in a _test.go file is reported.
+    enforced_by:
+      - test: internal/analyzers/deferreset.TestDeferReset

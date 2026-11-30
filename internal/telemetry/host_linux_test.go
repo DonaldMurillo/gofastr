@@ -5,6 +5,16 @@ import (
 	"time"
 )
 
+// A new sampler notes the CPU counters as it is made, so its first
+// reading already measures the time since.
+func TestFirstReadingMeasuresSinceTheSamplerWasMade(t *testing.T) {
+	h := NewHostSampler(t.TempDir())
+	time.Sleep(150 * time.Millisecond)
+	if r := h.Read(time.Now()); r.CPU < 0 {
+		t.Fatalf("the first reading has no CPU share: %+v", r)
+	}
+}
+
 func TestProcFilesAreReadAsTheKernelWritesThem(t *testing.T) {
 	const stat = "cpu  215180 3833 58180 285662 81552 0 5153 3208 900 0\ncpu0 54423 619 14617 71255 20412 0 1841 776 0 0\n"
 	busy, total, ok := parseProcStat([]byte(stat))

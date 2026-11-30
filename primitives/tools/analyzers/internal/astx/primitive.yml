@@ -1,0 +1,24 @@
+primitive: tools.analyzers.internal.astx
+summary: The small AST and type helpers the repo analyzers share (callee and package resolution, named-type tests, function and body walks, format directives, plumbing func types), one copy each instead of a private one per analyzer.
+code:
+  - internal/analyzers/internal/astx/
+on_change:
+  - A helper here replaces private copies; when a sweep finds another analyzer's copy, move it onto the helper and delete the copy rather than adding a second variant.
+invariants:
+  - id: callers-unwrap-explicitly
+    rule: IsNamed and NamedOf do not see through a type alias and CalleeFunc does not strip parentheses, so a caller that accepts those spellings unwraps them itself.
+    enforced_by:
+      - test: internal/analyzers/internal/astx.TestNamedTypeRequiresExplicitAliasUnwrap
+      - test: internal/analyzers/internal/astx.TestCalleeFuncRequiresExplicitUnparen
+  - id: plumbing-func-types
+    rule: IsPrintfFunc matches exactly func(string, ...any) with no results, so a result, a non-string first parameter, a non-variadic or extra parameter, or a variadic of anything but the empty interface misses; IsClockFunc matches exactly func() time.Time, so a parameter, a second result or another result type misses; IsCancelFunc matches context.CancelFunc.
+    enforced_by:
+      - test: internal/analyzers/callbackunderlock.TestCallbackUnderLock
+decisions:
+  - id: private-qualified-callee-variants
+    date: 2026-11-29
+    status: accepted
+    decision: QualifiedCallee resolves selectors and package functions but not builtins; compositekey adds the builtin arm in its own one-line wrapper.
+    rejected:
+      - option: Add the builtin arm to QualifiedCallee.
+        why: Its other callers (mapwriter, emitident) would start seeing "len" and "delete" where they now see "", a change their tests do not cover.

@@ -82,7 +82,7 @@ For an OpenAPI-driven CLI, set `from_openapi: openapi.json` (a local repo file, 
 
 ## Common mistakes
 
-- **Mismatched `--api-prefix`:** baked into the CLI at generation time; if it differs from `AppConfig.APIPrefix`, every request 404s.
+- **Mismatched `--api-prefix`:** baked into the CLI at generation time; if it differs from `AppConfig.APIPrefix`, every request 404s. The prefix, like the path of an OpenAPI document's `servers[0].url`, is cleaned the way the framework mounts it, so `v1//api` and `./v1/api` both call `/v1/api`.
 - **Forgetting `auth.TokenMiddleware` or `auth.RequireAPIScopes("/api")`:** without `TokenMiddleware`, bearer tokens get `401` (exit 4); without `RequireAPIScopes`, token scopes are not enforced.
 - **Editing `*.gen.go` directly:** regenerated on the next run. Put overrides in `custom.go`.
 - **Writing `--published false` instead of `--published=false`:** Go's `flag` package treats space-separated `false` as a positional argument and exits 2.

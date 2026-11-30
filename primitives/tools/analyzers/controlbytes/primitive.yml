@@ -1,0 +1,81 @@
+primitive: tools.analyzers.controlbytes
+summary: The vet analyzer that reports a request-derived string reaching a log, span-attribute, header, SMTP or redirect sink with no control-byte scrub, and a value tested for emptiness before it is stripped; request paths and headers arrive percent-decoded, so CR, LF, ESC and NUL in them are real bytes.
+code:
+  - internal/analyzers/controlbytes/
+invariants:
+  - id: fires-at-log-sinks
+    rule: A request-derived value is reported at every internal/analyzers/internal/logsink shape (slog attributes, values and messages, the std log families, fmt prints to the terminal streams), in a function body, a package-level func literal, or a nested literal that sees the enclosing function's taint.
+    enforced_by:
+      - test: internal/analyzers/controlbytes.TestControlBytes
+  - id: fires-at-header-and-span-sinks
+    rule: A request-derived value is reported as attribute.String's value and as the value of http.Header Set or Add, unless the header map belongs to an outbound request.
+    enforced_by:
+      - test: internal/analyzers/controlbytes.TestControlBytes
+  - id: fires-at-message-sinks
+    rule: A request-derived value is reported as the argument of smtp.Client Mail or Rcpt, inside a strings.Builder or bytes.Buffer write whose argument concatenates a colon-bearing literal and a CRLF, as a Detail field in a composite literal or assignment, and as http.Redirect's URL.
+    enforced_by:
+      - test: internal/analyzers/controlbytes.TestControlBytes
+  - id: request-sources
+    rule: The sources are the string-bearing request selectors and accessors (Method, Host, RemoteAddr, RequestURI, Header and its Get and Values, URL.Path and RawQuery, FormValue, PathValue, PostFormValue, Referer, UserAgent, BasicAuth, url.Values.Get, an r.Header index, a cookie's Value) and locals bound from them; a whole *http.Request or a same-package struct handed to a helper is not one, and taint does not cross into a callee.
+    enforced_by:
+      - test: internal/analyzers/controlbytes.TestControlBytes
+  - id: seam-sources
+    rule: At the SMTP, header-line and Detail sinks, a string field of a same-package struct reached from a parameter and a string or []byte parameter named stderr or stdout are sources too, and at every sink so is a field that some in-package literal filled from recover() or a request-derived value; a field only ever filled with constants stays quiet, and receiver fields never count.
+    enforced_by:
+      - test: internal/analyzers/controlbytes.TestControlBytes
+  - id: scrubs-by-name-and-by-body
+    rule: A foreign callee clears taint when its name says scrub, sanitize, escape, quote, redact or encode, but not on "clean" alone, so path.Clean and filepath.Clean clear nothing; a same-package callee clears only when its body, or one callee hop, walks the parameter byte by byte against the control range or returns a scrub of it.
+    enforced_by:
+      - test: internal/analyzers/controlbytes.TestControlBytes
+  - id: a-kept-verdict-vets
+    rule: A validator-named call (valid, allow, permit, accept, match, safe) on a variable vets it until an assignment at the top level of the body or one inside a branch that rebinds it to request bytes, and a call whose verdict is dropped as a statement or into _ vets nothing.
+    enforced_by:
+      - test: internal/analyzers/controlbytes.TestControlBytes
+  - id: membership-vets-inside-its-branch
+    rule: A map membership test vets the sink inside the if or switch case whose condition holds it, and a negated membership whose branch returns or panics vets the code after the if.
+    enforced_by:
+      - test: internal/analyzers/controlbytes.TestControlBytes
+  - id: location-is-stricter
+    rule: At http.Redirect and at a Location header, a same-package scrub whose body, or one callee hop, lets a C0 byte through (a != against a C0 literal, or an == beside a printable-boundary test) clears nothing.
+    enforced_by:
+      - test: internal/analyzers/controlbytes.TestControlBytes
+  - id: guard-then-strip
+    rule: An if whose condition tests X non-empty is reported when its body, before any reassignment of X, passes X alone to a strip, scrub, sanitize, remove or drop callee whose result is a Write, Set or Add argument or a composite-literal field; an escaper (escape, quote or encode in the name) and a result stored in a local are not reported.
+    enforced_by:
+      - test: internal/analyzers/controlbytes.TestControlBytes
+  - id: encoders-and-bodies-are-quiet
+    rule: JSON and HTML encoder arguments, the response body, span names and log keys, fmt.Sprint without a writer, and Fprint to any writer but os.Stdout, os.Stderr or a local bound only to them are not sinks.
+    enforced_by:
+      - test: internal/analyzers/controlbytes.TestControlBytes
+  - id: test-files-are-quiet
+    rule: Nothing in a _test.go file is reported.
+    enforced_by:
+      - test: internal/analyzers/controlbytes.TestControlBytes
+decisions:
+  - id: same-package-scrubs-show-their-body
+    date: 2026-11-29
+    status: accepted
+    decision: A same-package helper clears taint by what its body does, while a foreign callee is trusted by its name.
+    rejected:
+      - option: Trust a same-package scrub, quote or escape name.
+        why: battery/email's quoteParamValue stripped CR, LF and NUL and passed every other C0 byte and DEL into quoted MIME parameters, and pass-throughs named escape or redact re-encoded nothing.
+      - option: Read foreign bodies too.
+        why: They are not inspectable in one pass, and url.QueryEscape and url.Values.Encode really do re-encode.
+    upholds: [scrubs-by-name-and-by-body]
+  - id: outbound-headers-are-quiet
+    date: 2026-11-29
+    status: accepted
+    decision: Header writes on an outbound request are left alone.
+    rejected:
+      - option: Treat every http.Header as a sink.
+        why: The client transport validates header bytes at write time and refuses control bytes, while the response writer's headers and the inbound request's do not.
+    upholds: [fires-at-header-and-span-sinks]
+  - id: deny-shaped-dedup-is-credited
+    date: 2026-11-29
+    status: accepted
+    decision: A negated membership whose branch diverges vets the code after it, even when the map is a dedup set rather than an allowlist.
+    rejected:
+      - option: Tell allowlists from dedup maps.
+        why: "`if _, dup := seen[p]; !dup { return }` is lexically the same as an allowlist guard; the names differ, the shape does not."
+    revisit_if: A dedup map spelled as a diverging negated membership lets a control byte through to a sink.
+    upholds: [membership-vets-inside-its-branch]

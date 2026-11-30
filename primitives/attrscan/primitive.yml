@@ -1,0 +1,23 @@
+primitive: attrscan
+summary: The byte scan that finds data-cui-* attribute values in rendered HTML for the SSR host's signal-reference and sheet-marker scans, matching the regexp it replaced, in internal/attrscan.
+code:
+  - internal/attrscan/
+invariants:
+  - id: same-matches-as-the-regexp
+    rule: Values yields exactly what the regexp [\s/]data-cui-(?:names)="(valid+)" (with a closing quote when closed) yields under FindAllStringSubmatch, resuming where that would, so a spelling glued to other text never counts and an empty value never yields.
+    enforced_by:
+      - test: internal/attrscan.TestValuesMatchOracleCases
+      - test: internal/attrscan.TestValuesResumeAfterMatch
+  - id: stops-when-yield-refuses
+    rule: Values stops scanning when its yield returns false.
+    enforced_by:
+      - test: internal/attrscan.TestValuesStopsWhenYieldRefuses
+decisions:
+  - id: index-not-regexp
+    date: 2026-11-29
+    status: accepted
+    decision: The scan jumps between data-cui- occurrences with strings.Index and checks the boundary byte and value by hand.
+    rejected:
+      - option: The regexp.
+        why: Its leading [\s/] class gives Go's regexp no literal prefix to jump to, so each scan stepped over every byte, about 1 ms on the 74 KB meridian homepage, a third of the page's serving CPU, against about 30 µs here.
+    upholds: [same-matches-as-the-regexp]

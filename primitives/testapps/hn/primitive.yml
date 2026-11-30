@@ -1,0 +1,67 @@
+primitive: testapps.hn
+summary: "hn, a Hacker News reader in the HNPWA shape over a synthetic, fixed-seed dataset in SQLite: five ranked lists of thirty paged with ?page=N (top, also at /news, newest, ask, show, jobs), a story page with its whole thread, and a user page, drawn from framework/ui components under its own top bar, hnheader."
+code:
+  - internal/testapps/hn/
+on_change:
+  - The primitives eval's hn-* tasks (evals/primitives) and the first-load numbers in runtime-minification.md run against this app; a change to its pages or its bytes moves their baselines.
+invariants:
+  - id: same-bytes-every-run
+    rule: The dataset comes from one fixed seed, and every age is measured from refTime, never the wall clock, so every run serves the same bytes.
+    enforced_by:
+      - test: internal/testapps/hn.TestSameSeedSameBytes
+      - test: internal/testapps/hn.TestAgesAreMeasuredFromTheDatasetsNow
+  - id: seed-is-one-transaction
+    rule: The seed writes users, stories and comments in one transaction, so a seed that fails part-way leaves the tables empty and the next start seeds again.
+    enforced_by:
+      - test: internal/testapps/hn.TestFailedSeedRollsBack
+  - id: pages-are-the-only-way-in
+    rule: The three entities serve no CRUD routes; the HTML pages are the whole interface, and they only read.
+    enforced_by:
+      - test: internal/testapps/hn.TestEntitiesServeNoCRUDRoutes
+  - id: missing-is-404
+    rule: An unknown item or user, a page past the end of a list and a page that is not a positive number answer the not-found screen with 404.
+    enforced_by:
+      - test: internal/testapps/hn.TestPageOutOfRangeIs404
+      - test: internal/testapps/hn.TestUnknownItemAndUserAre404
+      - test: internal/testapps/hn.TestPageBelowOneIs404
+  - id: pager-links-the-lists-own-path
+    rule: A list's pager links the list's own path, so /news pages link /, the path the top link marks current.
+    enforced_by:
+      - test: internal/testapps/hn.TestNewsPagerLinksTheCanonicalTopPath
+  - id: stored-text-escaped
+    rule: Stored text is escaped, the text before, between and after its URLs and every paragraph with none, split into paragraphs at blank lines, with each bare URL, less trailing punctuation, made a nofollow link.
+    enforced_by:
+      - test: internal/testapps/hn.TestStoredTextIsEscapedAndItsURLsLinked
+  - id: no-live-channel
+    rule: The pages hold no live island and ask for no server-push channel, so nothing stays open after a load.
+    enforced_by:
+      - test: internal/testapps/hn.TestPagesOpenNoLiveChannel
+decisions:
+  - id: compressed-in-process
+    date: 2026-11-29
+    status: accepted
+    decision: The app compresses its own responses.
+    rejected:
+      - option: Leave compression to a proxy.
+        why: The app is benchmarked served directly, with no proxy in front.
+  - id: darker-orange-bar
+    date: 2026-11-29
+    status: accepted
+    decision: The theme's primary is a darker orange than the classic bar (#C2410C), and a lighter one in dark mode.
+    rejected:
+      - option: The classic Hacker News orange.
+        why: White text on it, and the links on the page, fall under 4.5:1.
+  - id: no-footer
+    date: 2026-11-29
+    status: accepted
+    decision: The reader layout has no footer.
+    rejected:
+      - option: A footer under the page column.
+        why: It makes the layout a screen-tall stack, which pushes main, its last child, to the bottom of a short page.
+  - id: no-break-space-in-counts
+    date: 2026-11-29
+    status: accepted
+    decision: A count is joined to its word with a no-break space ("12 comments").
+    rejected:
+      - option: A plain space.
+        why: The meta line wraps and leaves the number at the end of one line and its word on the next.

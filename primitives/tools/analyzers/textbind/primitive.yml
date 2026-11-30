@@ -1,0 +1,43 @@
+primitive: tools.analyzers.textbind
+summary: The textbind analyzer, which reports request text bound into a SQL text parameter with no check that Postgres can store it (valid UTF-8, no NUL byte).
+code:
+  - internal/analyzers/textbind/
+invariants:
+  - id: request-text-sources
+    rule: FormValue, PostFormValue, PathValue, Referer, UserAgent, Cookie and Cookies on an *http.Request, r.URL.Query() on r.URL or a local bound to it, r.Form, r.PostForm, r.Header, a request cookie's Value, and anything read out of them (url.Values reads, slices, concatenations, conversions, string results of calls handed them, strings.Builder output) are request text.
+    enforced_by:
+      - test: internal/analyzers/textbind.TestTextBind
+  - id: sql-bind-sinks
+    rule: Request text in the args of Exec, Query or QueryRow (and Context forms) after the query string, of a Where, OrWhere or Having builder, UpdateBuilder.Set's value, InsertBuilder.Values, or the Args field of a struct literal beside a SQL string, is reported.
+    enforced_by:
+      - test: internal/analyzers/textbind.TestTextBind
+  - id: flow-across-functions-and-fields
+    rule: Per-function summaries (sink, result and check parameters, request-text results, returned receiver fields) reach a fixed point and travel as facts; an interface call takes the union of the package's implementations; a struct field filled with unchecked request text taints every read of it; and a host callback field called with the request is request text.
+    enforced_by:
+      - test: internal/analyzers/textbind.TestTextBind
+  - id: storable-check-quiets
+    rule: A dominating check credited by what the checking body does (utf8.Valid or ValidString together with a NUL test, a byte or rune walk refusing everything past printable ASCII, or a call handing the value to such a function) quiets the bind, and a function binds-then-checks is a sink, not a check.
+    enforced_by:
+      - test: internal/analyzers/textbind.TestTextBind
+  - id: quiet-binds
+    rule: A value vetted against an allow-list, parsed to a non-string type, encoded to ASCII or hashed, the SQL string itself, and _test.go files are not reported.
+    enforced_by:
+      - test: internal/analyzers/textbind.TestTextBind
+decisions:
+  - id: check-before-store
+    date: 2026-11-01
+    status: accepted
+    decision: The fix refuses the value before it binds with a 400 naming the field (textsafe.Storable), or narrows it to the bytes the field may hold (printableASCII for a client-minted key).
+    rejected:
+      - option: let the store refuse it
+        why: Postgres answers SQLSTATE 22021 and the request answers 500, or 503 where the store is a dependency, while SQLite stores the bytes and answers 200.
+    upholds: [sql-bind-sinks]
+  - id: field-wide-not-per-object
+    date: 2026-11-13
+    status: accepted
+    decision: The field arm is field-wide, and a check on the read is not credited, so a field never holds unvetted bytes.
+    rejected:
+      - option: a local-only JSON decode-target arm
+        why: It flagged a field overwritten with trusted text and missed decoded structs passed through aggregate store helpers; closing that needs per-object flow.
+    revisit_if: Per-object, per-field flow and aggregate parameter summaries land together.
+    upholds: [flow-across-functions-and-fields]

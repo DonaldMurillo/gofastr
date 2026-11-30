@@ -1,0 +1,111 @@
+primitive: upgrade.registry
+summary: The migration registry - registry.yml plus one releases/<version>.yml per release with migration-relevant changes, embedded in the binary, and the strict parser that turns it into notes and their matchers.
+code:
+  - internal/upgrade/types.go
+  - internal/upgrade/registry.go
+  - internal/upgrade/registry.yml
+  - internal/upgrade/releases/
+  - internal/upgrade/registry_test.go
+  - internal/upgrade/registry_symbolpkg_test.go
+  - internal/upgrade/parsefs_test.go
+  - internal/upgrade/changelog_breaking_test.go
+  - internal/upgrade/changelog_release_body_test.go
+docs:
+  - framework/docs/content/upgrading.md
+on_change:
+  - Every release PR bumps through in registry.yml; a PR that lands a BREAKING change adds its note to releases/<next version>.yml in the same PR and marks CHANGELOG.md's Unreleased section BREAKING.
+  - A breaking note that adds or drops a kit class or attribute, an edit to the change text of a note that names one, or a renamed release file holding one needs go generate ./internal/retired.
+invariants:
+  - id: unknown-keys-refused
+    rule: A key the format does not define, at any level of registry.yml or a release file, is refused with its line.
+    enforced_by:
+      - test: internal/upgrade.TestParseRefuses
+      - test: internal/upgrade.TestParseErrorsCarryLine
+  - id: errors-name-file-and-line
+    rule: "Every parse error reads file:line: message, with registry as the file for Parse and the file's path within the registry for ParseFS."
+    enforced_by:
+      - test: internal/upgrade.TestParseFSNamesFileInNoteErrors
+      - test: internal/upgrade.TestParseErrorsCarryLine
+      - test: internal/upgrade.TestParseRefuses
+  - id: one-file-per-release
+    rule: ParseFS refuses a release file whose version is not its file name and a releases key in registry.yml, and returns the releases sorted by semver.
+    enforced_by:
+      - test: internal/upgrade.TestParseFSRefusesMisnamedFile
+      - test: internal/upgrade.TestParseFSRefusesReleasesInTop
+      - test: internal/upgrade.TestParseFSSortsBySemver
+  - id: find-or-nodetect
+    rule: Every note carries exactly one of a non-empty find and a nodetect reason, and its change text does not start with "breaking:".
+    enforced_by:
+      - test: internal/upgrade.TestParseRefuses
+  - id: hits-says-edit-or-review
+    rule: A breaking note with a find says hits edit, which clears Review, or hits review, which sets it; any other note carries no hits key and is review.
+    enforced_by:
+      - test: internal/upgrade.TestParseHits
+      - test: internal/upgrade.TestParseRefuses
+  - id: shapes-notes-are-edit
+    rule: hits review on a note with a shapes matcher is refused, because a shapes hit is a use of the shape the release replaced.
+    enforced_by:
+      - test: internal/upgrade.TestParseRefuses
+  - id: regexes-compile-and-are-not-empty
+    rule: Every regex the registry takes must compile and must not be empty, since an empty regex matches every line of the app.
+    enforced_by:
+      - test: internal/upgrade.TestParseRefuses
+  - id: globs-the-scanner-can-match
+    rule: A glob with a segment path.Match refuses, or with "**" sharing a segment with other characters, is refused, as is a text glob whose last segment ends in .go or .css and a css.declarations glob that names no .css file.
+    enforced_by:
+      - test: internal/upgrade.TestParseRefuses
+  - id: symbol-spelling
+    rule: A symbol is an import path then Name or Type.Member, split at the first dot after the path's last slash, with a leading gofastr/ expanded to ModulePath; whitespace, an empty element or more than two elements after the path is refused.
+    enforced_by:
+      - test: internal/upgrade.TestParseFullDocument
+      - test: internal/upgrade.TestParseRefuses
+  - id: match-conditions
+    rule: A fields entry names Type.Member and sets at most one of key, value and refused, a config entry sets at most one of value and refused, refused names anchor, resource or image_source, and a css.declarations entry names no custom property.
+    enforced_by:
+      - test: internal/upgrade.TestParseRefuses
+  - id: strings-are-quoted
+    rule: Where the registry wants a string, a scalar YAML reads as a float or a bool is refused, so go_below 1.27 must be quoted.
+    enforced_by:
+      - test: internal/upgrade.TestParseRefuses
+  - id: scalar-forms
+    rule: go_below is one to three dot-separated runs of digits, and a marker sink's arg is a non-negative integer.
+    enforced_by:
+      - test: internal/upgrade.TestParseRefuses
+  - id: through-is-the-latest-release
+    rule: through equals CHANGELOG.md's newest release heading, at most one release file sits above it and that one is the patch, minor or major after it, and every file at or below it names a release CHANGELOG.md or changelog/ has.
+    enforced_by:
+      - test: internal/upgrade.TestThroughMatchesChangelog
+      - test: internal/upgrade.TestThroughCoversNewestEntry
+      - test: internal/upgrade.TestShippedEntriesAreChangelogReleases
+  - id: breaking-agrees-with-the-changelog
+    rule: A release has a breaking note exactly when its CHANGELOG section says BREAKING, and the pending file above through has one exactly when the Unreleased section says BREAKING.
+    enforced_by:
+      - test: internal/upgrade.TestChangelogAgreesWithUpgradesOnBreaking
+      - test: internal/upgrade.TestUnreleasedMarksPendingBreaking
+    applies:
+      - CHANGELOG.md
+  - id: symbols-name-real-packages
+    rule: Every uses, shapes and fields symbol in the shipped registry names a package in the gofastr module or the standard library.
+    enforced_by:
+      - test: internal/upgrade.TestRegistrySymbolsNameRealPackages
+  - id: retired-table-is-current
+    rule: internal/retired's generated table holds exactly the kit classes and attributes the shipped breaking notes name, with each note's version and change text.
+    enforced_by:
+      - test: internal/retired/internal/tablegen.TestTableIsCurrent
+decisions:
+  - id: strict-parse
+    date: 2026-11-29
+    status: accepted
+    decision: The parser refuses anything it does not understand, at the line that holds it.
+    rejected:
+      - option: Skip unknown keys and entries that do not parse.
+        why: A registry typo would pass the embedded-registry tests and show up only as a note that never fires in a user's upgrade.
+    upholds: [unknown-keys-refused, regexes-compile-and-are-not-empty, globs-the-scanner-can-match]
+  - id: matchers-read-code-structurally
+    date: 2026-11-29
+    status: accepted
+    decision: Each matcher reads its files the way their language means them (Go through the type checker, CSS through the tokenizer, gofastr.yml through the YAML parser), and a per-line text regex is the declared last resort for other files.
+    rejected:
+      - option: A per-line regex over every file.
+        why: It fires on comments, strings and prose that name a changed symbol, and misses a call split across lines or reached through an alias.
+    upholds: [globs-the-scanner-can-match]

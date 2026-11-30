@@ -1,130 +1,12 @@
-// Package settlectx catches an outcome write (ack, nack, settle, record,
-// mark) made on the same cancellable context the unit of work it records
-// just ran under.
-//
-// The bug: a worker runs a handler under ctx, the handler returns, and
-// the worker records the outcome on that same ctx. ctx is the app's
-// lifecycle context (cancelled by Shutdown before the drainers join) or a
-// request's context (cancelled when the handler returns). When the
-// cancel lands while the handler runs, the handler's effects happen, the
-// outcome write fails at once with context.Canceled, and the work is
-// re-run after the lease expires: at-least-once becomes a second email
-// or a second charge on every deploy. Found by the 2026-10-27 bug bash,
-// one ledger entry per surface:
-//   - B29: DBQueue.workerLoop settles with q.fail(ctx, …) and
-//     q.Ack(ctx, job) after q.runHandler(ctx, h, job)
-//     (battery/queue/db.go:1220,1225), ctx the app context;
-//   - B35: ProcessInbound writes the processed and failed marks with
-//     store.UpdateEnvelope(ctx, …) after fn(ctx, *env)
-//     (battery/webhook/inbound.go:432,446);
-//   - U51: RunBulkJob checkpoints a chunk with store.Settle(ctx, …)
-//     after u.runBulk(cctx, …) (framework/entityui/bulk.go:971);
-//   - M19: runSeedsBody records the seed with recordSeeded(ctx, …) after
-//     cfg.Seed(seedCtx, db) (framework/migrate/seed.go:270).
-//
-// The fix spelling is the outbox relay's settleContext
-// (framework/outbox/relay.go:233): context.WithTimeout(
-// context.WithoutCancel(ctx), settleTimeout). WithoutCancel keeps the
-// values and drops the cancel; the timeout bounds the write so a dead
-// database cannot hold Stop. The unbounded detach is its own failure
-// (B27: battery/webhook's saveDelivery settled under a bare
-// context.Background(), so a blocked UPDATE outlived Stop), and the rule
-// reports it too when it follows a callback.
-//
-// Shape, within one function body (a declaration or a literal, each on
-// its own):
-//   - the WORK is a call that runs a caller-supplied callback under a
-//     live context: a call of a func-typed value (a parameter, a field, a
-//     map entry; not a local bound to a func literal in the same body),
-//     or a call to a function that does so under the context parameter
-//     it is handed. That second kind is computed to a fixed point inside
-//     the package and exported as a runsCallback fact, so
-//     q.runHandler → invokeRecovering → h(ctx, job) and RunBulkJob →
-//     runBulk → runAppAction → runAction → a.Run(ctx, …) both count;
-//   - the SETTLE is a later call (or a deferred one anywhere in the body)
-//     whose only result is error, that takes a context resolving to the
-//     same root the work ran under, and that is outcome-shaped: its name
-//     leads with ack, nack, settle, complete, finish, checkpoint, record,
-//     mark or fail (camel-case first word: recordSeeded, MarkDone), or it
-//     writes a record whose Status/State field was set after the work
-//     returned (B35's UpdateEnvelope(ctx, done) with done.Status set
-//     between), or a composite literal with a Status/State key.
-//
-// "Same root" follows locals through their latest assignment: a
-// derivation (WithValue, WithCancel, a tracer's Start, a principal
-// attach) keeps its parent's root; r.Context() roots at r; a struct
-// field holding a context is its own root. context.WithoutCancel ends
-// the chain. A same-package or imported function that returns a context
-// and calls WithoutCancel exports a detaches fact: with a
-// WithTimeout/WithDeadline call in it too, it is the detached, bounded
-// fix; without one, the unbounded-detach report applies.
-//
-// Silent postures, deliberately:
-//   - the settle ctx is detached and bounded: WithTimeout/WithDeadline
-//     over WithoutCancel, inline, through a reassigned local, or through
-//     a detaches helper (the outbox settleContext);
-//   - WithTimeout over context.Background(): bounded, and not the
-//     shutdown bug (it drops the values, which is the caller's call);
-//   - an outcome write before the work (the processing claim B35 makes
-//     with MarkEnvelopeProcessing before fn), or a Status set before the
-//     work: claiming is not recording an outcome;
-//   - work that is the function's own code: a local func literal, a
-//     declared function that never invokes a callback, an interface
-//     method (a store call is not a handler call);
-//   - a spawned `go fn(ctx)`: the work has not returned;
-//   - a callback and a settle on different roots;
-//   - a settle that is handed the same transaction (*sql.Tx or a type
-//     named Tx) as the work: they commit or roll back together;
-//   - outcome-named calls that return more than an error (a lookup, a
-//     renderer) and calls with no outcome name and no status write;
-//   - _test.go files.
-//
-// The 2026-11 lifecycle round added three arms.
-//
-// Hand-backs (0b23d8584): DBQueue.workerLoop claimed a job with
-// q.dequeue(ctx, …), found its type gated, and handed it back with
-// `_ = q.release(ctx, job)` on the worker's own context; a shutdown in
-// between failed the UPDATE and the row stayed claimed, its attempt
-// spent. A claim-named call (claim, dequeue, acquire, lease, lock,
-// reserve) is work too, and the call that hands the claim back
-// (release, handBack, requeue, unlock) on the claim's root is its
-// outcome: "claiming is not recording an outcome", but releasing a
-// claim is. Only a hand-back settles a claim (a mark after a claim is
-// the claim's own bookkeeping). requeue and hand* also settle after a
-// callback; release and unlock do not, because framework/crud's
-// releaseObjects frees stored media inside the write it follows.
-//
-// Audit events (79cc5197, 9eaba945): battery/auth emitted its
-// SecurityEvent on the request's context after the change the event
-// records, so a client that hung up between the two cancelled the audit
-// write and the change left no row. The audit arm fires on an interface
-// method on a *Sink/*Auditor value, or one named *Event or *Audit*, handed
-// a context rooted at r.Context() after an earlier call on that same root
-// (the change). A helper that forwards its context parameter, still
-// cancellable, to such a sink exports an audits fact (to a fixed point,
-// so emitSecurity → deliverAudit → sink chains), and the report lands
-// once, on the innermost sink call, naming the caller that hands it the
-// request context. A helper that detaches first (deliverAudit after the
-// fix) hands the sink no live context, carries no fact, and so its
-// callers are quiet.
-//
-// Unbounded detach to a host (d799883c): 79cc5197 itself handed the sink
-// context.WithoutCancel(ctx) with no bound, so a host sink that blocked
-// held the auth handler as long as its remote did. Any method on an
-// exported, non-standard-library interface handed WithoutCancel with no
-// WithTimeout/WithDeadline over it is reported. An unexported interface is
-// a package's own seam over its drivers (framework/migrate's execQueryer)
-// and stays quiet.
-//
-// Out of reach, and so not in the rule: B25, where the work (a committed
-// HTTP write) and the publish (webhook.Bridge's mgr.Publish(ctx, …),
-// battery/webhook/bridge.go:110) sit in different functions joined by
-// the event bus's EmitAsync, and B27 itself, whose saveDelivery has no
-// context and no callback in its body.
-//
-// Package-level function literals (var worker = func(ctx, …) {…})
-// get the same body check as declared functions; they export no facts
-// (no *types.Func exists for the variable to hang one on).
+// Package settlectx reports an outcome write (an ack, a settle, a record,
+// a mark, a claim's hand-back) made on the same cancellable context the
+// work it records just ran under: when shutdown or the request's end
+// cancels that context, the work has happened, the write fails, and the
+// work runs again. It also reports an audit event written on the request's
+// context after the change it records, and a host interface handed
+// context.WithoutCancel with no bound. Record the outcome under
+// context.WithTimeout(context.WithoutCancel(ctx), d), as internal/settle's
+// Context does.
 package settlectx
 
 import (
@@ -152,16 +34,12 @@ var Analyzer = &analysis.Analyzer{
 
 const advice = "record the outcome under a detached, bounded context: context.WithTimeout(context.WithoutCancel(ctx), d)"
 
-// runsCallback marks a function that invokes a caller-supplied callback
-// (a func-typed value) under the context parameters at these argument
-// indexes, directly or through another runsCallback function.
 type runsCallback struct{ Index []int }
 
 func (*runsCallback) AFact() {}
 
 func (f *runsCallback) String() string { return fmt.Sprintf("runsCallback%v", f.Index) }
 
-// detaches records which context results are detached and whether each is bounded.
 type detaches struct{ Results []detachedResult }
 
 type detachedResult struct {
@@ -218,9 +96,6 @@ func run(pass *analysis.Pass) (any, error) {
 			return true
 		})
 	}
-	// Package-level function literals (var worker = func(...) {...}) get
-	// the same check; they export no facts — there is no *types.Func to
-	// hang one on.
 	for _, f := range pass.Files {
 		if pathflow.IsTestFile(pass, f) {
 			continue
@@ -263,34 +138,28 @@ func run(pass *analysis.Pass) (any, error) {
 func byPos(a, b *types.Func) int { return int(a.Pos() - b.Pos()) }
 
 type analyzer struct {
-	pass      *analysis.Pass
-	runs      map[*types.Func]map[int]bool
-	detaching map[*types.Func][]detachedResult
-	audit     map[*types.Func]map[int]bool
-	// auditSinks: per local audits function, its direct sink calls.
+	pass       *analysis.Pass
+	runs       map[*types.Func]map[int]bool
+	detaching  map[*types.Func][]detachedResult
+	audit      map[*types.Func]map[int]bool
 	auditSinks map[*types.Func][]*ast.CallExpr
-	// auditUses: per local audits function, the first caller that hands it
-	// a request context after a change (reported at the helper's sink).
-	auditUses map[*types.Func]token.Pos
-	// reported: calls already reported, so two arms never report one.
-	reported map[token.Pos]bool
+	auditUses  map[*types.Func]token.Pos
+	reported   map[token.Pos]bool
 }
-
-// ---- context classification ----
 
 type kind int
 
 const (
-	unknown  kind = iota
-	live          // descends from a cancellable root
-	detached      // context.WithoutCancel on the chain
-	fresh         // context.Background / context.TODO
+	unknown kind = iota
+	live
+	detached
+	fresh
 )
 
 type state struct {
 	kind    kind
-	root    types.Object // live only
-	bounded bool         // detached or fresh: a timeout/deadline on the chain
+	root    types.Object
+	bounded bool
 }
 
 type assign struct {
@@ -299,15 +168,11 @@ type assign struct {
 	result int
 }
 
-// resolver answers "what context does this expression hold here" for one
-// top-level function body, nested literals included.
 type resolver struct {
 	a        *analyzer
 	assigns  map[types.Object][]assign
 	reaching func(types.Object, ast.Node) []assign
 	litInput func(types.Object, int) state
-	// closures are locals bound to a func literal in this body: the
-	// function's own code, not a caller-supplied callback.
 	closures map[types.Object]bool
 }
 
@@ -358,8 +223,6 @@ func (a *analyzer) newResolver(body *ast.BlockStmt) *resolver {
 	return r
 }
 
-// classify resolves the context e holds, following the latest assignment
-// to a local before e (straight-line: branches are not split).
 func (r *resolver) classify(e ast.Expr, depth int) state {
 	return r.classifyResult(e, 0, depth)
 }
@@ -377,7 +240,6 @@ func (r *resolver) classifyResult(e ast.Expr, result, depth int) state {
 		}
 		return r.classifyLocal(obj, e, depth)
 	case *ast.SelectorExpr:
-		// A context held in a struct field (w.ctx): the field is the root.
 		if sel, ok := info.Selections[e]; ok && sel.Kind() == types.FieldVal && isContext(sel.Obj().Type()) {
 			return state{kind: live, root: sel.Obj()}
 		}
@@ -415,14 +277,11 @@ func (r *resolver) classifyResult(e ast.Expr, result, depth int) state {
 		if lit, ok := ast.Unparen(e.Fun).(*ast.FuncLit); ok {
 			return r.classifyImmediate(lit, e, result, depth+1)
 		}
-		// A derivation (WithValue, WithCancel, a tracer's Start, a
-		// principal attach): the result carries its parent's cancellation.
 		for _, arg := range e.Args {
 			if t := info.TypeOf(arg); t != nil && isContext(t) {
 				return r.classify(arg, depth+1)
 			}
 		}
-		// r.Context(): the request is the root.
 		if s, ok := ast.Unparen(e.Fun).(*ast.SelectorExpr); ok && s.Sel.Name == "Context" && len(e.Args) == 0 {
 			if id, ok := ast.Unparen(s.X).(*ast.Ident); ok {
 				if obj := info.Uses[id]; obj != nil {
@@ -524,7 +383,6 @@ func (r *resolver) classifyReturn(ret *ast.ReturnStmt, result *types.Var, index,
 	}
 }
 
-// useReturnPaths traces each returned variable back through every reaching assignment.
 func (r *resolver) useReturnPaths(body *ast.BlockStmt) {
 	graph := cfg.New(body, func(call *ast.CallExpr) bool {
 		id, ok := ast.Unparen(call.Fun).(*ast.Ident)
@@ -598,9 +456,6 @@ func returnsContext(t types.Type) bool {
 	return isContext(t)
 }
 
-// ---- facts ----
-
-// detachState reports whether the selected result is detached and bounded.
 func (a *analyzer) detachState(fn *types.Func, index int) (isDetach, bounded bool) {
 	fn = fn.Origin()
 	results := a.detaching[fn]
@@ -619,8 +474,6 @@ func (a *analyzer) detachState(fn *types.Func, index int) (isDetach, bounded boo
 	return false, false
 }
 
-// collectDetaching finds the local functions that return a context built
-// on context.WithoutCancel, and whether a timeout or deadline bounds it.
 func (a *analyzer) collectDetaching(fns []*ast.FuncDecl) {
 	type contextHelper struct {
 		fn       *types.Func
@@ -667,8 +520,6 @@ func (a *analyzer) collectDetaching(fns []*ast.FuncDecl) {
 	}
 }
 
-// runsIndexes returns the argument indexes at which fn invokes a callback
-// under the passed context.
 func (a *analyzer) runsIndexes(fn *types.Func) map[int]bool {
 	return a.factIndexes(fn, a.runs, func(fn *types.Func) ([]int, bool) {
 		var f runsCallback
@@ -679,8 +530,6 @@ func (a *analyzer) runsIndexes(fn *types.Func) map[int]bool {
 	})
 }
 
-// collectRuns computes, to a fixed point, the local functions that run a
-// callback under one of their context parameters.
 func (a *analyzer) collectRuns(fns []*ast.FuncDecl) {
 	for changed := true; changed; {
 		changed = false
@@ -716,14 +565,11 @@ func (a *analyzer) collectRuns(fns []*ast.FuncDecl) {
 	}
 }
 
-// workRoots returns the live context roots under which call runs a
-// callback: a call of a func-typed value with a live context argument,
-// or a call to a runsCallback function at one of its indexes.
 func (a *analyzer) workRoots(r *resolver, call *ast.CallExpr) []types.Object {
 	info := a.pass.TypesInfo
 	var idx map[int]bool
 	if isFuncValueCall(info, call) && !r.isClosure(call) {
-		idx = nil // every context argument counts
+		idx = nil
 	} else if fn := typeutil.StaticCallee(info, call); fn != nil {
 		idx = a.runsIndexes(fn)
 		if len(idx) == 0 {
@@ -748,16 +594,11 @@ func (a *analyzer) workRoots(r *resolver, call *ast.CallExpr) []types.Object {
 	return roots
 }
 
-// isClosure reports whether call invokes a local bound to a func literal
-// in this body.
 func (r *resolver) isClosure(call *ast.CallExpr) bool {
 	id, ok := ast.Unparen(call.Fun).(*ast.Ident)
 	return ok && r.closures[r.a.pass.TypesInfo.Uses[id]]
 }
 
-// isFuncValueCall reports whether call invokes a func-typed value (a
-// parameter, local, or field holding a callback) rather than a declared
-// function or method.
 func isFuncValueCall(info *types.Info, call *ast.CallExpr) bool {
 	tv, ok := info.Types[call.Fun]
 	if !ok || tv.IsType() || tv.IsBuiltin() {
@@ -777,21 +618,16 @@ func isFuncValueCall(info *types.Info, call *ast.CallExpr) bool {
 		_, isVar := info.Uses[f.Sel].(*types.Var)
 		return isVar
 	case *ast.IndexExpr:
-		// handlers[name](ctx, …)
 		_, isFunc := typeutil.Callee(info, call).(*types.Func)
 		return !isFunc
 	}
 	return false
 }
 
-// ---- detection ----
-
 type work struct {
 	end   token.Pos
 	roots []types.Object
 	call  *ast.CallExpr
-	// claim: the work is a claim (dequeue, acquire, lease, lock), not a
-	// callback. Only a hand-back (release, requeue, unlock) settles it.
 	claim bool
 }
 
@@ -801,9 +637,6 @@ type candidate struct {
 	deferred bool
 }
 
-// checkBody walks one function body (not its nested literals) and reports
-// a settle call whose context is the same live root a callback ran under
-// earlier in the body, or a detached context with no bound.
 func (a *analyzer) checkBody(r *resolver, body *ast.BlockStmt) {
 	info := a.pass.TypesInfo
 	var works []work
@@ -818,8 +651,6 @@ func (a *analyzer) checkBody(r *resolver, body *ast.BlockStmt) {
 				visit(n.Call, true, false)
 				return false
 			case *ast.GoStmt:
-				// The spawned call has not returned when the next
-				// statement runs: neither the work nor its settle.
 				return false
 			case *ast.CallExpr:
 				if roots := a.workRoots(r, n); len(roots) > 0 {
@@ -834,7 +665,7 @@ func (a *analyzer) checkBody(r *resolver, body *ast.BlockStmt) {
 				fn := typeutil.StaticCallee(info, n)
 				if fn == nil {
 					if f, ok := typeutil.Callee(info, n).(*types.Func); ok {
-						fn = f // interface method
+						fn = f
 					}
 				}
 				if fn != nil && errorOnly(fn) {
@@ -850,8 +681,6 @@ func (a *analyzer) checkBody(r *resolver, body *ast.BlockStmt) {
 	}
 	statusAt := statusWrites(info, body)
 	for _, c := range cands {
-		// Nearest work first, so the report names the callback that
-		// just returned.
 		for _, w := range slices.Backward(works) {
 			if !c.deferred && w.end > c.call.Pos() {
 				continue
@@ -863,14 +692,10 @@ func (a *analyzer) checkBody(r *resolver, body *ast.BlockStmt) {
 	}
 }
 
-// consider reports c against the work w ran before it, and reports
-// whether it did.
 func (a *analyzer) consider(r *resolver, c candidate, w work, statusAt map[types.Object][]token.Pos) bool {
 	info := a.pass.TypesInfo
 	settle := settleName(c.fn.Name()) || recordsStatus(info, c.call, w.end, statusAt)
 	if w.claim {
-		// After a claim, only handing the claim back is an outcome:
-		// the claim itself, or a status it set, is the claim.
 		settle = releaseName(c.fn.Name())
 	}
 	for _, arg := range c.call.Args {
@@ -907,8 +732,6 @@ func (a *analyzer) consider(r *resolver, c candidate, w work, statusAt map[types
 	return false
 }
 
-// statusWrites indexes `x.Status = …` / `x.State = …` assignments in body
-// by the variable x.
 func statusWrites(info *types.Info, body *ast.BlockStmt) map[types.Object][]token.Pos {
 	out := map[types.Object][]token.Pos{}
 	ast.Inspect(body, func(n ast.Node) bool {
@@ -934,9 +757,6 @@ func statusWrites(info *types.Info, body *ast.BlockStmt) map[types.Object][]toke
 
 func statusField(name string) bool { return name == "Status" || name == "State" }
 
-// recordsStatus reports whether call writes a record whose Status/State
-// was set after the work ended: a variable assigned `v.Status = …` between
-// the work and the call, or a composite literal with a Status key.
 func recordsStatus(info *types.Info, call *ast.CallExpr, after token.Pos, statusAt map[types.Object][]token.Pos) bool {
 	for _, arg := range call.Args {
 		arg = ast.Unparen(arg)
@@ -963,8 +783,6 @@ func recordsStatus(info *types.Info, call *ast.CallExpr, after token.Pos, status
 	return false
 }
 
-// sharesTx reports whether the settle call and the work were handed the
-// same transaction: they commit or roll back together.
 func sharesTx(info *types.Info, settle, w *ast.CallExpr) bool {
 	txs := map[types.Object]bool{}
 	collect := func(c *ast.CallExpr, add bool) bool {
@@ -990,8 +808,6 @@ func sharesTx(info *types.Info, settle, w *ast.CallExpr) bool {
 	return collect(settle, false)
 }
 
-// isTx matches *sql.Tx and any named type called Tx (a driver or
-// framework transaction handle).
 func isTx(t types.Type) bool {
 	if t == nil {
 		return false
@@ -1003,21 +819,14 @@ func isTx(t types.Type) bool {
 	return ok && n.Obj().Name() == "Tx"
 }
 
-// errorOnly reports whether fn's only result is an error: the signature
-// of a write whose outcome is success or failure.
 func errorOnly(fn *types.Func) bool {
 	res := fn.Signature().Results()
 	return res.Len() == 1 && types.Identical(res.At(0).Type(), types.Universe.Lookup("error").Type())
 }
 
-// settleVerbs are the leading words of an outcome-recording call.
 var settleVerbs = map[string]bool{
 	"ack": true, "nack": true, "settle": true, "complete": true, "finish": true,
 	"checkpoint": true, "record": true, "mark": true, "fail": true,
-	// Handing work back is an outcome too (0b23d8584). release and
-	// unlock are outcomes of a claim only (claimRoots): after a callback,
-	// framework/crud's releaseObjects frees stored media inside the
-	// write, not a claim.
 	"hand": true, "requeue": true,
 }
 
@@ -1025,20 +834,14 @@ func settleName(name string) bool {
 	return settleVerbs[astx.FirstWord(name)]
 }
 
-// releaseVerbs lead the call that hands a claim back: release, handBack,
-// requeue, unlock.
 var releaseVerbs = map[string]bool{"release": true, "hand": true, "requeue": true, "unlock": true}
 
 func releaseName(name string) bool {
 	return releaseVerbs[astx.FirstWord(name)]
 }
 
-// claimVerbs lead a call that claims work or a lock for the caller:
-// dequeue, claim, acquire, lease, lock, reserve.
 var claimVerbs = map[string]bool{"claim": true, "dequeue": true, "acquire": true, "lease": true, "lock": true, "reserve": true}
 
-// claimRoots returns the live context roots a claim-named call (a
-// declared function or method, not a callback) runs under.
 func (a *analyzer) claimRoots(r *resolver, call *ast.CallExpr) []types.Object {
 	info := a.pass.TypesInfo
 	fn, ok := typeutil.Callee(info, call).(*types.Func)

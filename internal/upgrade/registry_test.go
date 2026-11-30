@@ -297,6 +297,9 @@ func TestParseRefuses(t *testing.T) {
 
 		{"gomod not a go version", note("        find:\n          gomod:\n            go_below: 1.x\n"), "not a Go version"},
 		{"gomod empty", note("        find:\n          gomod:\n            go_below: \"\"\n"), "not a Go version"},
+		{"gomod four parts", note("        find:\n          gomod:\n            go_below: \"1.2.3.4\"\n"), "not a Go version"},
+		{"gomod empty part", note("        find:\n          gomod:\n            go_below: \"1..2\"\n"), "not a Go version"},
+		{"gomod unquoted float", note("        find:\n          gomod:\n            go_below: 1.27\n"), "must be a quoted string"},
 
 		{"text glob empty", note("        find:\n          text:\n            - glob: \"\"\n              match: x\n"), "glob is empty"},
 		{"text glob bad pattern", note("        find:\n          text:\n            - glob: 'docs/[a-.md'\n              match: x\n"), "syntax error in pattern"},

@@ -1,0 +1,69 @@
+primitive: tools.analyzers.compositekey
+summary: The vet analyzer that reports a map or store key built by joining parts with a control-character separator, which two distinct pairs can share, and a key printed with %v from a value whose print is not a stable name for it.
+code:
+  - internal/analyzers/compositekey/
+invariants:
+  - id: fires-on-a-control-joined-key
+    rule: A string `+` chain with a non-constant operand and a one-byte control-character separator (below 0x20, or DEL) is reported once, where it is built, when it reaches a map index, a map literal key, delete, the prefix of strings.HasPrefix or a call argument, directly, through a local or struct field bound from it, through strings.ToLower, ToUpper or TrimSpace, or through a one-result helper that returns it.
+    enforced_by:
+      - test: internal/analyzers/compositekey.TestCompositeKey
+  - id: only-key-named-parameters
+    rule: A join passed as a call argument is reported only when the callee's parameter name contains "key", in any case.
+    enforced_by:
+      - test: internal/analyzers/compositekey.TestCompositeKey
+  - id: helpers-are-followed-when-they-only-rebind
+    rule: A helper is followed only when every statement before its return assigns to its parameters, directly or inside an if.
+    enforced_by:
+      - test: internal/analyzers/compositekey.TestCompositeKey
+  - id: printable-and-constant-joins-are-quiet
+    rule: A join whose separator is printable, or whose operands are all constants, is not reported.
+    enforced_by:
+      - test: internal/analyzers/compositekey.TestCompositeKey
+  - id: length-prefixed-joins-are-quiet
+    rule: A join with an operand strconv.Itoa(len(x)) or fmt.Sprint(len(x)) whose x is another operand is not reported.
+    enforced_by:
+      - test: internal/analyzers/compositekey.TestCompositeKey
+  - id: fires-on-an-unstable-print-key
+    rule: A map index or a sync.Map key argument built by fmt.Sprintf with a %v, %+v or %#v verb, or by fmt.Sprint, is reported when the operand is a non-empty interface declaring neither String nor Error, or a pointer to anything but a struct of plain values, directly, through a local or through a package helper that returns it.
+    enforced_by:
+      - test: internal/analyzers/compositekey.TestCompositeKey
+  - id: stable-prints-are-quiet
+    rule: An `any` operand, an interface or type with a String or Error method, a pointer to a struct of plain values, a verb outside the v family, and a Sprintf inside a type-switch clause on the same value that lists concrete types are not reported.
+    enforced_by:
+      - test: internal/analyzers/compositekey.TestCompositeKey
+  - id: print-key-skips-test-files
+    rule: The print-key arm reports nothing in a _test.go file.
+    enforced_by:
+      - test: internal/analyzers/compositekey.TestCompositeKey
+decisions:
+  - id: control-separators-only
+    date: 2026-11-29
+    status: accepted
+    decision: Only a control-character separator makes a join reportable.
+    rejected:
+      - option: Report every single-character separator.
+        why: Printable separators key human-readable domain spaces all over the repo (route keys like "GET /x", dotted message ids), and the bug is the invisible delimiter assumed never to appear in a part.
+    upholds: [printable-and-constant-joins-are-quiet]
+  - id: key-intent-from-the-parameter-name
+    date: 2026-11-29
+    status: accepted
+    decision: A keyed store behind an interface is recognised by a parameter name containing "key".
+    rejected:
+      - option: Report a join passed to any call.
+        why: Nothing at the type level says an argument is used as a key, so the parameter name is the only intent signal, and a store naming it claim, name or id stays quiet by declaration.
+    upholds: [only-key-named-parameters]
+  - id: sprintf-joins-belong-to-emitident
+    date: 2026-11-29
+    status: accepted
+    decision: A separator-joined fmt.Sprintf key is left to the interpolation rules; the only Sprintf shape here is the unstable %v print.
+    rejected:
+      - option: Treat a Sprintf with a control separator as a join.
+        why: Interpolation into keys and identifiers belongs to emitident and GOFASTR1401.
+  - id: any-operands-stay-quiet
+    date: 2026-11-29
+    status: accepted
+    decision: An `any` operand of a print key is not reported.
+    rejected:
+      - option: Report %v of an empty interface too.
+        why: An `any` key is usually a scalar id read from a decoded row, and nothing in its static type says otherwise.
+    upholds: [stable-prints-are-quiet]

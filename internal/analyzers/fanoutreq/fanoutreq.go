@@ -1,47 +1,8 @@
-// Package fanoutreq catches one backend call per element of a
-// collection whose length the request chooses.
-//
-// The bug (a81e9c2d, the 2026-11-01 battery/auth bug bash): the auth
-// battery's sessionCookieCandidates returned the value of every cookie
-// named like the session cookie, and SessionMiddleware, logout and
-// /auth/me judged each candidate with a session-store query (two on
-// logout). net/http parses up to 3000 cookies, so one anonymous request
-// with a 42 KB Cookie header drove 2999 queries through the app-wide
-// middleware. The fix spelling reads only the named cookies, drops
-// duplicates and stops at a small cap:
-//
-//	for _, c := range r.CookiesNamed(name) {
-//		if c.Value == "" || slices.Contains(out, c.Value) {
-//			continue
-//		}
-//		out = append(out, c.Value)
-//		if len(out) == maxCandidates {
-//			break
-//		}
-//	}
-//
-// Shape: a range over a request-sized collection — r.Cookies(),
-// r.CookiesNamed(k), r.Header.Values(k), r.Header[k], r.Form[k],
-// r.PostForm[k], r.URL.Query()[k], r.MultipartForm.Value[k], a local
-// bound to one, or the result of a same-package function that collects
-// one into the slice it returns with no cap — whose body makes a
-// backend call: any call taking a context.Context first (logging,
-// tracing and the context package excepted), a database/sql query or
-// exec, or an http.Client request.
-//
-// A cap is a break (or return) under a condition that compares an
-// integer (if len(out) == max { break }, if i >= max { return }), or a
-// range over a re-sliced collection (xs[:n]). A break taken on success
-// (if ok { break }) is no cap: the attacker sends nothing but misses.
-//
-// Silent postures, deliberately:
-//   - a body with no backend call: hashing every Cookie line, copying
-//     header values, a constant-time compare per cookie (the desktop and
-//     service gates) are CPU on bytes already read and bounded by the
-//     header size limit;
-//   - a capped loop, and a capped collector (its callers range a
-//     bounded slice);
-//   - _test.go files.
+// Package fanoutreq reports a backend call made once per element of a
+// collection the request sizes (r.Cookies(), header values, form values)
+// with no cap: one request with a large Cookie header drives thousands
+// of queries. Read only the named values, drop duplicates, and stop at a
+// small maximum.
 package fanoutreq
 
 import (
@@ -64,8 +25,6 @@ var Analyzer = &analysis.Analyzer{
 
 func run(pass *analysis.Pass) (any, error) {
 	decls := pathflow.FuncsWithBodies(pass)
-	// collectors: same-package functions returning a slice built by an
-	// uncapped range over a request-sized collection.
 	collectors := map[*types.Func]bool{}
 	for changed := true; changed; {
 		changed = false
@@ -99,7 +58,7 @@ func run(pass *analysis.Pass) (any, error) {
 		bound := pathflow.Bindings(pass, body)
 		ast.Inspect(body, func(n ast.Node) bool {
 			if _, ok := n.(*ast.FuncLit); ok {
-				return false // its own body
+				return false
 			}
 			rs, ok := n.(*ast.RangeStmt)
 			if !ok {
@@ -138,8 +97,6 @@ func returnsSlice(fn *types.Func) bool {
 	return ok
 }
 
-// requestSized names e when it is a collection the request sizes, ""
-// otherwise.
 func requestSized(pass *analysis.Pass, e ast.Expr, bound map[types.Object]ast.Expr, collectors map[*types.Func]bool) string {
 	e = ast.Unparen(e)
 	if id, ok := e.(*ast.Ident); ok {
@@ -151,6 +108,10 @@ func requestSized(pass *analysis.Pass, e ast.Expr, bound map[types.Object]ast.Ex
 		return ""
 	}
 	switch x := e.(type) {
+	case *ast.SliceExpr:
+		if x.High == nil {
+			return requestSized(pass, x.X, bound, collectors)
+		}
 	case *ast.CallExpr:
 		fn, ok := astx.CalleeFunc(pass, ast.Unparen(x.Fun))
 		if !ok {
@@ -177,14 +138,11 @@ func requestSized(pass *analysis.Pass, e ast.Expr, bound map[types.Object]ast.Ex
 	return ""
 }
 
-// isMultipartValues reports whether e is a multipart.Form's Value map.
 func isMultipartValues(pass *analysis.Pass, e ast.Expr) bool {
 	sel, ok := ast.Unparen(e).(*ast.SelectorExpr)
 	return ok && sel.Sel.Name == "Value" && astx.IsNamed(astx.Deref(pass.TypesInfo.TypeOf(sel.X)), "mime/multipart", "Form")
 }
 
-// fromRequest reports whether e reads off an *http.Request: r.Header,
-// r.Form, r.PostForm, r.URL.Query(), r.MultipartForm.Value.
 func fromRequest(pass *analysis.Pass, e ast.Expr) bool {
 	for i := 0; i < 4; i++ {
 		e = ast.Unparen(e)
@@ -207,12 +165,7 @@ func fromRequest(pass *analysis.Pass, e ast.Expr) bool {
 	return false
 }
 
-// capped reports whether rs bounds its iterations: a re-sliced
-// collection, or a break/return under an integer comparison.
 func capped(pass *analysis.Pass, rs *ast.RangeStmt) bool {
-	if s, ok := ast.Unparen(rs.X).(*ast.SliceExpr); ok && s.High != nil {
-		return true
-	}
 	found := false
 	var walk func(n ast.Node, nested bool)
 	walk = func(n ast.Node, nested bool) {
@@ -225,8 +178,6 @@ func capped(pass *analysis.Pass, rs *ast.RangeStmt) bool {
 				return false
 			case *ast.ForStmt, *ast.RangeStmt, *ast.SwitchStmt, *ast.TypeSwitchStmt, *ast.SelectStmt:
 				if x != ast.Node(rs) && !nested {
-					// An unlabeled break inside targets the inner statement;
-					// a return still leaves.
 					walk(x, true)
 					return false
 				}
@@ -243,9 +194,6 @@ func capped(pass *analysis.Pass, rs *ast.RangeStmt) bool {
 	return found
 }
 
-// leavesLoop reports whether body ends in a break of the loop under
-// test (an unlabeled break counts only outside nested breakables) or a
-// return.
 func leavesLoop(body *ast.BlockStmt, nested bool) bool {
 	if len(body.List) == 0 {
 		return false
@@ -259,8 +207,6 @@ func leavesLoop(body *ast.BlockStmt, nested bool) bool {
 	return false
 }
 
-// integerComparison reports whether cond (or a conjunct/disjunct)
-// compares an integer value.
 func integerComparison(pass *analysis.Pass, cond ast.Expr) bool {
 	found := false
 	ast.Inspect(cond, func(n ast.Node) bool {
@@ -287,7 +233,6 @@ func isInteger(t types.Type) bool {
 	return ok && b.Info()&types.IsInteger != 0
 }
 
-// appends reports whether body appends to a slice.
 func appends(body *ast.BlockStmt) bool {
 	found := false
 	ast.Inspect(body, func(n ast.Node) bool {
@@ -301,12 +246,8 @@ func appends(body *ast.BlockStmt) bool {
 	return found
 }
 
-// quietPkgs are context-taking packages that do no backend work.
 var quietPkgs = []string{"context", "log/slog", "runtime/trace", "go.opentelemetry.io/"}
 
-// backendCall returns the first backend call in body: a call taking a
-// context.Context first, a database/sql query or exec, or an
-// http.Client request.
 func backendCall(pass *analysis.Pass, body *ast.BlockStmt) *ast.CallExpr {
 	var found *ast.CallExpr
 	ast.Inspect(body, func(n ast.Node) bool {
@@ -322,7 +263,6 @@ func backendCall(pass *analysis.Pass, body *ast.BlockStmt) *ast.CallExpr {
 		}
 		fn, ok := astx.CalleeFunc(pass, ast.Unparen(call.Fun))
 		if !ok {
-			// A func-typed field or variable: judge by its signature.
 			if sig, ok := pass.TypesInfo.TypeOf(call.Fun).(*types.Signature); ok && takesContext(sig) {
 				found = call
 			}
@@ -352,7 +292,6 @@ func backendCall(pass *analysis.Pass, body *ast.BlockStmt) *ast.CallExpr {
 	return found
 }
 
-// quiet reports whether path is one of quietPkgs or below one of them.
 func quiet(path string) bool {
 	for _, p := range quietPkgs {
 		root := strings.TrimSuffix(p, "/")

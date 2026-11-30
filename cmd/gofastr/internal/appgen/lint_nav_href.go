@@ -213,9 +213,5 @@ func navPathURL(path string) *url.URL {
 	return &url.URL{Path: decoded, RawPath: path}
 }
 func navEntityAPIMount(bp appspec.AppSpec, decl entity.EntityDeclaration) string {
-	base := ""
-	if prefix := strings.Trim(bp.RouteApp().APIPrefix, "/"); prefix != "" {
-		base = "/" + prefix
-	}
-	return appSpecEntityAPIPath(base, decl)
+	return appSpecEntityAPIPath(bp.RouteApp().APIBase(), decl)
 }

@@ -28,6 +28,16 @@ twins:
         note: sorts on write
       - path: pkg/heavy/heavy.go
         note: sorts on export
+  - job: Checking a row
+    why: The test checks rows the way the store does, in its own file.
+    status: apart
+    parity:
+      - pkg/store.TestRowParity
+    sites:
+      - path: pkg/store/store.go
+        note: checks on write
+      - path: pkg/store/store_test.go
+        note: checks in the test
 invariants:
   - id: rows-keep-order
     rule: Rows keep their order.
@@ -64,7 +74,7 @@ func fixture(t *testing.T, primitive string) string {
 		"primitives/store/primitive.yml":        primitive,
 		"docs/store.md":                         "# store\n",
 		"pkg/store/store.go":                    "package store\n",
-		"pkg/store/store_test.go":               "package store\n\nfunc TestOrder(t *testing.T) {}\n",
+		"pkg/store/store_test.go":               "package store\n\nfunc TestOrder(t *testing.T) {}\n\nfunc TestRowParity(t *testing.T) {}\n",
 		"pkg/heavy/heavy.go":                    "package heavy\n",
 		"internal/analyzers/orderly/orderly.go": "package orderly\n",
 		"internal/analyzers/suite/suite.go":     "package suite\n\nimport _ \"example.test/m/internal/analyzers/orderly\"\n",
@@ -178,6 +188,17 @@ func TestLintRefuses(t *testing.T) {
 		{"twin with one site", "      - path: pkg/heavy/heavy.go\n        note: sorts on export\n", "", "names fewer than two sites"},
 		{"twin site missing", "path: pkg/heavy/heavy.go", "path: pkg/heavy/gone.go", `site "pkg/heavy/gone.go" is not a file`},
 		{"twin site without note", "        note: sorts on export\n", "", "missing note"},
+		{"twin kept apart without a parity test", "    parity:\n      - pkg/store.TestRowParity\n", "", `twins entry "Checking a row" is kept apart but names no parity test`},
+		{"twin parity test does not exist", "pkg/store.TestRowParity", "pkg/store.TestGone", "test TestGone does not exist in pkg/store"},
+		{"twin parity test without package", "pkg/store.TestRowParity", "TestRowParity", `test "TestRowParity" must be <package dir>.<TestName>`},
+		{"twin waiting to merge has its parity test checked", "    status: apart\n    parity:\n      - pkg/store.TestRowParity\n", "    parity:\n      - pkg/store.TestGone\n", "test TestGone does not exist in pkg/store"},
+		{"twin with an unknown status", "status: apart", "status: merged", `status "merged" for twins entry "Checking a row" must be apart`},
+		{"twin with an empty status", "status: apart", `status: ""`, `status for twins entry "Checking a row" is empty`},
+		{"twin with a bare status key", "status: apart", "status:", "status must be a string"},
+		{"twin parity test in a glob directory", "pkg/store.TestRowParity", "pkg/*.TestRowParity", `test "pkg/*.TestRowParity" must name a plain package directory`},
+		{"twin parity test in an unclean directory", "pkg/store.TestRowParity", "pkg/store/.TestRowParity", `test "pkg/store/.TestRowParity" must name a plain package directory`},
+		{"twin parity test listed twice", "      - pkg/store.TestRowParity\n", "      - pkg/store.TestRowParity\n      - pkg/store.TestRowParity\n", `parity test "pkg/store.TestRowParity" is listed twice`},
+		{"twin parity is not a list", "    parity:\n      - pkg/store.TestRowParity\n", "    parity: pkg/store.TestRowParity\n", "parity must be a list"},
 		{"applies matches nothing", "      - pkg/heavy/\n", "      - pkg/gone/\n", `applies "pkg/gone/" matches no file`},
 		{"applies file with a trailing slash", "      - pkg/heavy/\n", "      - go.mod/\n", `applies "go.mod/" matches no file`},
 		{"applies only to own files", "      - pkg/heavy/\n", "      - pkg/store/*.go\n", `applies "pkg/store/*.go" matches only files store owns`},
@@ -338,6 +359,22 @@ func TestChainPicksTheDeepestOwner(t *testing.T) {
 	}
 }
 
+func TestATreeThatCannotBeReadIsAFinding(t *testing.T) {
+	body := strings.Replace(validPrimitive, "  - pkg/store/\n", "  - pkg/store/\n  - pkg/out/\n", 1)
+	body = strings.Replace(body, "      - pkg/heavy/\n", "      - pkg/heavy/\n      - pkg/out/\n", 1)
+	root := fixture(t, body)
+	// A link out of the root cannot be followed through os.Root, so the walk fails with something other than "not found".
+	if err := os.Symlink(t.TempDir(), filepath.Join(root, "pkg", "out")); err != nil {
+		t.Fatal(err)
+	}
+	got := strings.Join(lint(t, root), "\n")
+	for _, want := range []string{`code "pkg/out/" could not be read in full`, `applies "pkg/out/" could not be read in full`} {
+		if !strings.Contains(got, want) {
+			t.Errorf("want a finding containing %q, got:\n%s", want, got)
+		}
+	}
+}
+
 func TestGenerateAndStale(t *testing.T) {
 	root := fixture(t, validPrimitive)
 	c, _, err := Load(root)
@@ -441,7 +478,7 @@ func TestStaleDoesNotReadWhereGoWouldNotLook(t *testing.T) {
 	}
 	// A real orphan is found; a file of the same name under a directory
 	// the go command ignores is not, because the walk never goes there.
-	for _, dir := range []string{"pkg/heavy", "_scratch/appspecs/app", ".cache/pkg", "pkg/store/testdata/x"} {
+	for _, dir := range []string{"pkg/heavy", "_scratch/appspecs/app", ".cache/pkg", "pkg/store/testdata/x", "web/node_modules/x", "dist/x"} {
 		write(t, root, dir+"/"+ImportsTestFile, "package x\n")
 	}
 	stale, err := c.Stale()

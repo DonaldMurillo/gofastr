@@ -1,4 +1,4 @@
-// Package teststorage owns temporary local storage handles for test fixtures.
+// Package teststorage opens temporary local storage for test fixtures.
 package teststorage
 
 import (
@@ -7,7 +7,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/upload"
 )
 
-// New registers Close after the temporary directory was registered for cleanup.
+// New opens a LocalStorage at dir, closed at cleanup; call it after t.TempDir.
 func New(t testing.TB, dir string) *upload.LocalStorage {
 	t.Helper()
 	store := upload.NewLocalStorage(dir)

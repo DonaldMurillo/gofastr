@@ -527,9 +527,10 @@ func writeAuthJSON(w http.ResponseWriter, r *http.Request, status int, body any,
 		writeCredentialHeaders(w)
 	}
 	w.Header().Set("Content-Type", "application/json")
+	//gofastr:allow(nostore) writeCredentialHeaders above sets no-store on every call but those passing skipCredentialHeaders, which all send a constant acknowledgement
 	w.WriteHeader(status)
-	w.Write(b)
-	w.Write([]byte("\n"))
+	//gofastr:allow(nostore) the same credential headers cover the body
+	w.Write(append(b, '\n'))
 }
 
 func writeAuthErrorFor(w http.ResponseWriter, r *http.Request, status int, err error, frame i18n.Phrase) {

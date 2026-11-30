@@ -226,3 +226,15 @@ func TestVerifyFailsWithoutSelfPath(t *testing.T) {
 		t.Fatalf("vet passed with the analyzer pass unable to start:\n%s", out)
 	}
 }
+
+// Vet-shaped arguments alone do not hand the process to the analyzer
+// driver: GOFASTR_VETTOOL must be 1 as well.
+func TestVettoolHandoffNeedsTheEnv(t *testing.T) {
+	origArgs := os.Args
+	t.Cleanup(func() { os.Args = origArgs })
+	for _, env := range []string{"", "0", "true"} {
+		t.Setenv(vettoolEnv, env)
+		os.Args = []string{"gofastr", "-V=full"}
+		RunAsVettoolIfMarked()
+	}
+}

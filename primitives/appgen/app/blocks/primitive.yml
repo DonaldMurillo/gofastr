@@ -1,0 +1,31 @@
+primitive: appgen.app.blocks
+summary: Renders a screen block as Go - catalog blocks as framework/ui components, control blocks, node trees through noderender, and plain text, heading and link blocks.
+code:
+  - cmd/gofastr/internal/appgen/appspec_blocks.go
+  - cmd/gofastr/internal/appgen/appspec_controls.go
+docs:
+  - framework/docs/content/app-spec.md
+invariants:
+  - id: card-heading-follows-its-ancestors
+    rule: A card or titled chart with no titled section or card above it sets HeadingLevel 2, so it sits under the page h1, and one under a titled ancestor keeps ui.Card's default.
+    enforced_by:
+      - test: cmd/gofastr/internal/appgen.TestCardHeadingLevelFollowsItsAncestors
+  - id: layout-props-only-when-set
+    rule: A stack or cluster sets Align and Justify only when the block does, and a section lays its children in a grid only when all are cards or stat cards, else in a left-aligned stack.
+    enforced_by:
+      - test: cmd/gofastr/internal/appgen.TestStackAxisOnlyWhenSet
+      - test: cmd/gofastr/internal/appgen.TestSectionGridOnlyForCards
+  - id: text-blocks
+    rule: A text-less link reads as its href, and a node block's text, label, title, alt, placeholder and aria-label go through the screen's phrases.
+    enforced_by:
+      - test: cmd/gofastr/internal/appgen.TestRenderAppSpecBlockTypes
+      - test: cmd/gofastr/internal/appgen.TestNodeTextIsAPhrase
+decisions:
+  - id: axis-only-when-set
+    date: 2026-11-29
+    status: accepted
+    decision: A stack's Align and Justify are emitted only when the block sets them.
+    rejected:
+      - option: An explicit AlignStart on every stack.
+        why: It shrank each child to its content, so a pricing grid inside a stack held one column.
+    upholds: [layout-props-only-when-set]

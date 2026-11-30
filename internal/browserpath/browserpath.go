@@ -1,17 +1,5 @@
-// Package browserpath resolves the Chrome/Chromium/Edge executable that
-// chromedp should launch.
-//
-// chromedp can discover a browser on its own, but its search is not uniform
-// across platforms: on Windows it looks for Chrome and Chromium but never a
-// discovered Edge installation. Suites that need Edge — the only browser
-// present on a stock Windows box — therefore have to resolve the executable
-// themselves and pass it via chromedp.ExecPath.
-//
-// Resolving explicitly on one platform and letting chromedp guess on the
-// others is how the macOS gap appeared: a PATH-only lookup finds nothing,
-// because Chrome on macOS installs to /Applications/Google Chrome.app and is
-// not on PATH. The whole point of this package is that detection and launch
-// share one code path on every OS.
+// Package browserpath resolves the Chrome, Chromium or Edge executable
+// chromedp launches.
 package browserpath
 
 import (
@@ -21,8 +9,6 @@ import (
 	"runtime"
 )
 
-// pathNames are executables that a browser install may put on $PATH. This is
-// the common case on Linux and inside CI containers.
 var pathNames = []string{"chrome", "chromium", "chromium-browser", "google-chrome", "google-chrome-stable", "msedge"}
 
 // Find returns the browser executable to launch and whether one was found.
@@ -53,9 +39,9 @@ func executable(path string) bool {
 	return err == nil && info.Mode().IsRegular() && (runtime.GOOS == "windows" || info.Mode().Perm()&0o111 != 0)
 }
 
-// candidates returns the standard install locations for the current OS, in
-// preference order.
-func candidates() []string {
+var candidates = installLocations
+
+func installLocations() []string {
 	switch runtime.GOOS {
 	case "windows":
 		var out []string
@@ -73,8 +59,6 @@ func candidates() []string {
 		}
 		return out
 	case "darwin":
-		// Chrome on macOS ships as an .app bundle and is not on $PATH. Both
-		// the system-wide and per-user install locations are checked.
 		rels := []string{
 			"Google Chrome.app/Contents/MacOS/Google Chrome",
 			"Chromium.app/Contents/MacOS/Chromium",

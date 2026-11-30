@@ -1,8 +1,9 @@
 // Package spellings holds the shared-temp-root spellings the 2026-11-02
 // guard bash found fixedtmp blind to: a concat whose first operand is
 // "/tmp/" (the slash on the literal, not a separate "/" operand), a Join
-// rooted at a literal deeper under /tmp, fmt.Sprintf with a "/tmp/..."
-// format, and an exec.Cmd literal's Dir field.
+// rooted at a literal deeper under /tmp, a Join or concat rooted at a bare
+// "/tmp", fmt.Sprintf with a "/tmp/..." format, and an exec.Cmd literal's
+// Dir field.
 package spellings
 
 import (
@@ -19,6 +20,14 @@ func concatSlash() error {
 
 func joinDeeper(name string) error {
 	return os.WriteFile(filepath.Join("/tmp/gofastr", name), nil, 0o600) // want `file created at a fixed path under the shared temp root`
+}
+
+func joinBareRoot() error {
+	return os.WriteFile(filepath.Join("/tmp", "gofastr.lock"), nil, 0o600) // want `file created at a fixed path under the shared temp root`
+}
+
+func concatBareRoot() error {
+	return os.Mkdir("/tmp"+"/gofastr-cache", 0o700) // want `mkdir on a fixed path under the shared temp root`
 }
 
 func sprintfPid() (*os.File, error) {

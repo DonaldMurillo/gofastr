@@ -55,9 +55,6 @@ func assertOwnerACL(t testing.TB, path string, protected bool) {
 		if ace.Header.AceType != windows.ACCESS_ALLOWED_ACE_TYPE || !sid.Equals(owner) {
 			t.Fatalf("%s must grant access only to its owner: %s", path, sd.String())
 		}
-		// Windows may split a directory's owner grant into a current-object
-		// ACE and an inherit-only ACE for future children. Check both SIDs,
-		// but only count rights that apply to this object.
 		if ace.Header.AceFlags&windows.INHERIT_ONLY_ACE == 0 {
 			granted |= ace.Mask
 		}

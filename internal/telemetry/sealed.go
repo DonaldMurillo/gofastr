@@ -15,24 +15,6 @@ import (
 	"time"
 )
 
-// A finished day is sealed: its lines are packed into gzip blocks and
-// the plain file is removed. A sealed day is up to three files.
-//
-//	<kind>-YYYYMMDD.jsonl.gz  the lines, in blocks of about 1 MiB, each
-//	                          block a gzip member of its own. The file
-//	                          is one valid gzip stream: zcat reads it.
-//	traces-YYYYMMDD.heads.gz  traces only: each trace's summary (the
-//	                          line up to its spans), blocked the same
-//	                          way. A list of requests reads this and
-//	                          never unpacks a span.
-//	<kind>-YYYYMMDD.idx       where each block is, the times it covers,
-//	                          and for traces which block holds each
-//	                          trace ID.
-//
-// The index is written last and is the commit: a day with no index is
-// read from its plain file, and a day with one is read from its blocks
-// whatever else is lying beside them. A crash at any point leaves a day
-// readable, and the next pass finishes or redoes the job.
 const (
 	extPlain = ".jsonl"
 	extData  = ".jsonl.gz"
@@ -40,20 +22,16 @@ const (
 	extIndex = ".idx"
 	extTmp   = ".tmp"
 
-	// blockRaw is the uncompressed size at which a block is closed.
-	blockRaw = 1 << 20
-	// maxBlockRaw bounds what a reader will unpack for one block: a
-	// block is closed at blockRaw, so it runs over by one line at most.
+	blockRaw    = 1 << 20
 	maxBlockRaw = blockRaw + maxLine + 1
 )
 
 var indexMagic = [8]byte{'G', 'F', 'T', 'I', 'D', 'X', '1', '\n'}
 
-// blockRef places one block in its file and in time.
 type blockRef struct {
 	off         uint64
 	clen, rlen  uint32
-	first, last int64 // unix nanoseconds of its first and last timed lines
+	first, last int64
 }
 
 const (
@@ -61,8 +39,6 @@ const (
 	idRecSize    = 8 + 4
 )
 
-// sealedIndex is a day's index. The ID table stays on disk and is
-// searched there: a day of traces is a megabyte of it.
 type sealedIndex struct {
 	data, heads []blockRef
 	idsOff      int64
@@ -88,12 +64,10 @@ func getBlockRef(b []byte) blockRef {
 }
 
 type idRec struct {
-	prefix uint64 // the first 16 hex digits of the trace ID
+	prefix uint64
 	block  uint32
 }
 
-// encodeIndex writes the index: magic, the two block tables, the ID
-// table sorted by prefix, and a checksum of all of it.
 func encodeIndex(data, heads []blockRef, ids []idRec) []byte {
 	slices.SortFunc(ids, func(a, b idRec) int {
 		if a.prefix != b.prefix {
@@ -124,10 +98,6 @@ func encodeIndex(data, heads []blockRef, ids []idRec) []byte {
 
 var errBadIndex = errors.New("telemetry: index file is damaged")
 
-// readIndex reads an index's block tables and finds its ID table. It
-// checks the file's shape against its length, not its checksum: that
-// is checked when a day is sealed and when an index is rebuilt, and a
-// lookup must not read a megabyte to find twelve bytes.
 func readIndex(f *os.File) (*sealedIndex, error) {
 	info, err := f.Stat()
 	if err != nil {
@@ -173,9 +143,6 @@ func readIndex(f *os.File) (*sealedIndex, error) {
 	return idx, nil
 }
 
-// blocksFor returns the blocks of id's prefix, searching the ID table
-// where it lies on disk. More than one block is a prefix shared by two
-// traces, which the caller tells apart by reading them.
 func (idx *sealedIndex) blocksFor(f *os.File, prefix uint64) ([]uint32, error) {
 	rec := func(i int) (idRec, error) {
 		var b [idRecSize]byte
@@ -213,17 +180,12 @@ func (idx *sealedIndex) blocksFor(f *os.File, prefix uint64) ([]uint32, error) {
 	return blocks, nil
 }
 
-// blockReader unpacks blocks one after another, keeping its gzip state
-// and its buffers between them: a search unpacks a thousand blocks a
-// day, and setting up a reader for each cost more than reading them.
 type blockReader struct {
 	src *bufio.Reader
 	zr  *gzip.Reader
 	buf []byte
 }
 
-// read unpacks one block and returns its lines, valid until the next
-// read.
 func (b *blockReader) read(f io.ReaderAt, r blockRef) ([]byte, error) {
 	if r.rlen > maxBlockRaw {
 		return nil, errBadIndex
@@ -251,9 +213,6 @@ func (b *blockReader) read(f io.ReaderAt, r blockRef) ([]byte, error) {
 	if _, err := io.ReadFull(b.zr, b.buf); err != nil {
 		return nil, fmt.Errorf("telemetry: block: %w", err)
 	}
-	// One read past the end: it is the read that reaches the block's
-	// checksum, and without it a damaged block that still unpacks was
-	// served as what the app wrote.
 	var past [1]byte
 	if n, err := b.zr.Read(past[:]); n != 0 || err != io.EOF {
 		if err == nil || err == io.EOF {
@@ -264,7 +223,6 @@ func (b *blockReader) read(f io.ReaderAt, r blockRef) ([]byte, error) {
 	return b.buf, nil
 }
 
-// blockWriter packs lines into gzip members and keeps the table of them.
 type blockWriter struct {
 	f      *os.File
 	zw     *gzip.Writer
@@ -274,27 +232,17 @@ type blockWriter struct {
 	off    uint64
 	first  int64
 	last   int64
-	// took is how long packing the last block took, set when add or
-	// flush put one on disk and zero otherwise: what the sealer rests
-	// in proportion to.
-	took time.Duration
+	took   time.Duration
 }
 
 func newBlockWriter(f *os.File) *blockWriter {
 	return &blockWriter{f: f, zw: gzip.NewWriter(io.Discard)}
 }
 
-// add appends one line and its newline, stamped t (zero for a line with
-// no time, which takes the time of the line before it).
 func (w *blockWriter) add(line []byte, t time.Time) error {
 	w.took = 0
 	if !t.IsZero() {
-		ns := t.UnixNano()
-		if w.raw.Len() == 0 || w.first == 0 {
-			w.first = ns
-		}
-		w.last = max(w.last, ns)
-		w.first = min(w.first, ns)
+		widen(&w.first, &w.last, t)
 	}
 	w.raw.Write(line)
 	w.raw.WriteByte('\n')
@@ -320,10 +268,6 @@ func (w *blockWriter) flush() error {
 	if _, err := w.f.Write(w.packed.Bytes()); err != nil {
 		return err
 	}
-	// A block of lines with no time at all borrows the block before it.
-	if w.first == 0 && len(w.table) > 0 {
-		w.first, w.last = w.table[len(w.table)-1].last, w.table[len(w.table)-1].last
-	}
 	w.table = append(w.table, blockRef{off: w.off, clen: uint32(w.packed.Len()), rlen: uint32(w.raw.Len()), first: w.first, last: w.last})
 	w.off += uint64(w.packed.Len())
 	w.raw.Reset()
@@ -332,8 +276,40 @@ func (w *blockWriter) flush() error {
 	return nil
 }
 
-// tracePrefix reads the ID a trace line carries as the 64 bits the
-// index files it under.
+func widen(first, last *int64, t time.Time) {
+	ns := t.UnixNano()
+	if *first == 0 {
+		*first = ns
+	}
+	*first, *last = min(*first, ns), max(*last, ns)
+}
+
+type traceHeads struct {
+	w    *blockWriter
+	ids  []idRec
+	line []byte
+}
+
+func newTraceHeads(f *os.File) *traceHeads { return &traceHeads{w: newBlockWriter(f)} }
+
+func (h *traceHeads) add(line []byte, t time.Time, block int) error {
+	if prefix, ok := tracePrefix(line); ok {
+		h.ids = append(h.ids, idRec{prefix, uint32(block)})
+	}
+	h.line = append(append(h.line[:0], head(line)...), '}')
+	return h.w.add(h.line, t)
+}
+
+func (h *traceHeads) finish() (table []blockRef, ids []idRec, err error) {
+	if h == nil {
+		return nil, nil, nil
+	}
+	if err := errors.Join(h.w.flush(), h.w.f.Sync()); err != nil {
+		return nil, nil, err
+	}
+	return h.w.table, h.ids, nil
+}
+
 func tracePrefix(line []byte) (uint64, bool) {
 	id, ok := stringField(head(line), `"trace_id":`)
 	if !ok || len(id) < 16 {
@@ -350,15 +326,9 @@ func idPrefix(traceID string) uint64 {
 
 func dayBase(kind string, day time.Time) string { return kind + "-" + day.UTC().Format(dayLayout) }
 
-// sealDay packs kind's plain file for day into blocks, writes its index
-// and removes the plain file. It does nothing when there is no plain
-// file, and finishes the job when an earlier pass was cut short. after
-// runs between blocks; an error from it stops the pass and leaves the
-// plain file as it was.
 func sealDay(root *os.Root, kind string, day time.Time, after func(time.Duration) error) (err error) {
 	base := dayBase(kind, day)
 	if _, err := root.Stat(base + extIndex); err == nil {
-		// Sealed already; a plain file still here is a leftover.
 		if rmErr := root.Remove(base + extPlain); rmErr != nil && !errors.Is(rmErr, os.ErrNotExist) {
 			return rmErr
 		}
@@ -383,7 +353,7 @@ func sealDay(root *os.Root, kind string, day time.Time, after func(time.Duration
 	}
 	defer dataF.Close()
 	data := newBlockWriter(dataF)
-	var heads *blockWriter
+	var heads *traceHeads
 	if kind == KindTraces {
 		tmp = append(tmp, base+extHeads)
 		headsF, err := create(base + extHeads)
@@ -391,7 +361,7 @@ func sealDay(root *os.Root, kind string, day time.Time, after func(time.Duration
 			return err
 		}
 		defer headsF.Close()
-		heads = newBlockWriter(headsF)
+		heads = newTraceHeads(headsF)
 	}
 	defer func() {
 		if err != nil {
@@ -401,26 +371,19 @@ func sealDay(root *os.Root, kind string, day time.Time, after func(time.Duration
 		}
 	}()
 
-	var ids []idRec
 	lr := newLineReader(src, scanBuf)
-	var headLine []byte
 	for {
 		line, _, rerr := lr.next()
 		if line != nil && len(line) > 0 {
 			t, _ := lineTime(line)
 			if heads != nil {
-				if prefix, ok := tracePrefix(line); ok {
-					ids = append(ids, idRec{prefix, uint32(len(data.table))})
-				}
-				headLine = append(append(headLine[:0], head(line)...), '}')
-				if err := heads.add(headLine, t); err != nil {
+				if err := heads.add(line, t, len(data.table)); err != nil {
 					return err
 				}
 			}
 			if err := data.add(line, t); err != nil {
 				return err
 			}
-			// A block went to disk: step aside for the app, or stop.
 			if took := data.took; took > 0 && after != nil {
 				if err := after(took); err != nil {
 					return err
@@ -434,21 +397,12 @@ func sealDay(root *os.Root, kind string, day time.Time, after func(time.Duration
 			return rerr
 		}
 	}
-	writers := []*blockWriter{data}
-	var headTable []blockRef
-	if heads != nil {
-		writers = append(writers, heads)
+	if err := errors.Join(data.flush(), data.f.Sync()); err != nil {
+		return err
 	}
-	for _, w := range writers {
-		if err := w.flush(); err != nil {
-			return err
-		}
-		if err := w.f.Sync(); err != nil {
-			return err
-		}
-	}
-	if heads != nil {
-		headTable = heads.table
+	headTable, ids, err := heads.finish()
+	if err != nil {
+		return err
 	}
 	idxF, err := create(base + extIndex)
 	if err != nil {
@@ -458,7 +412,6 @@ func sealDay(root *os.Root, kind string, day time.Time, after func(time.Duration
 	if err := errors.Join(werr, idxF.Sync(), idxF.Close()); err != nil {
 		return err
 	}
-	// The index goes last: it is what says the day is sealed.
 	for _, ext := range []string{extData, extHeads, extIndex} {
 		if ext == extHeads && heads == nil {
 			continue
@@ -470,9 +423,8 @@ func sealDay(root *os.Root, kind string, day time.Time, after func(time.Duration
 	return root.Remove(base + extPlain)
 }
 
-// SealDay seals one day of one kind in dir: see sealDay. The writer
-// does this for every finished day on its own; this is for a tool that
-// works on a directory with no writer open.
+// SealDay seals one day of one kind in dir, for a tool working on a
+// directory with no writer open.
 func SealDay(dir, kind string, day time.Time) error {
 	root, err := os.OpenRoot(dir)
 	if err != nil {
@@ -482,8 +434,6 @@ func SealDay(dir, kind string, day time.Time) error {
 	return sealDay(root, kind, day, nil)
 }
 
-// checkIndex reports whether an index file is whole: its checksum
-// matches and its tables fit its length.
 func checkIndex(root *os.Root, name string) bool {
 	b, err := root.ReadFile(name)
 	if err != nil || len(b) < len(indexMagic)+4 || !bytes.Equal(b[:len(indexMagic)], indexMagic[:]) {
@@ -502,9 +452,6 @@ func checkIndex(root *os.Root, name string) bool {
 	return err == nil
 }
 
-// countingReader counts the bytes handed out, one at a time when asked
-// for one: the gzip reader then takes exactly a member's bytes, and the
-// count is where the next member starts.
 type countingReader struct {
 	rd *bufio.Reader
 	n  uint64
@@ -524,10 +471,6 @@ func (c *countingReader) ReadByte() (byte, error) {
 	return b, err
 }
 
-// rebuildIndex writes a sealed day's index again from its block file,
-// and for traces its summaries too: for a day whose index was lost or
-// damaged after its plain file was removed. The blocks are the record;
-// everything else is derived from them.
 func rebuildIndex(root *os.Root, kind string, day time.Time) (err error) {
 	base := dayBase(kind, day)
 	f, err := root.Open(base + extData)
@@ -535,7 +478,7 @@ func rebuildIndex(root *os.Root, kind string, day time.Time) (err error) {
 		return err
 	}
 	defer f.Close()
-	var heads *blockWriter
+	var heads *traceHeads
 	tmp := []string{base + extIndex}
 	if kind == KindTraces {
 		hf, err := root.OpenFile(base+extHeads+extTmp, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
@@ -543,7 +486,7 @@ func rebuildIndex(root *os.Root, kind string, day time.Time) (err error) {
 			return err
 		}
 		defer hf.Close()
-		heads = newBlockWriter(hf)
+		heads = newTraceHeads(hf)
 		tmp = append(tmp, base+extHeads)
 	}
 	defer func() {
@@ -556,8 +499,6 @@ func rebuildIndex(root *os.Root, kind string, day time.Time) (err error) {
 
 	cr := &countingReader{rd: bufio.NewReaderSize(f, 64<<10)}
 	var table []blockRef
-	var ids []idRec
-	var headLine []byte
 	raw := make([]byte, 0, blockRaw)
 	for {
 		start := cr.n
@@ -587,33 +528,19 @@ func rebuildIndex(root *os.Root, kind string, day time.Time) (err error) {
 			block = block[min(i+1, len(block)):]
 			t, timed := lineTime(line)
 			if timed {
-				ns := t.UnixNano()
-				if ref.first == 0 {
-					ref.first = ns
-				}
-				ref.first, ref.last = min(ref.first, ns), max(ref.last, ns)
+				widen(&ref.first, &ref.last, t)
 			}
 			if heads != nil && len(line) > 0 {
-				if prefix, ok := tracePrefix(line); ok {
-					ids = append(ids, idRec{prefix, uint32(len(table))})
-				}
-				headLine = append(append(headLine[:0], head(line)...), '}')
-				if err := heads.add(headLine, t); err != nil {
+				if err := heads.add(line, t, len(table)); err != nil {
 					return err
 				}
 			}
 		}
-		if ref.first == 0 && len(table) > 0 {
-			ref.first, ref.last = table[len(table)-1].last, table[len(table)-1].last
-		}
 		table = append(table, ref)
 	}
-	var headTable []blockRef
-	if heads != nil {
-		if err := errors.Join(heads.flush(), heads.f.Sync()); err != nil {
-			return err
-		}
-		headTable = heads.table
+	headTable, ids, err := heads.finish()
+	if err != nil {
+		return err
 	}
 	idxF, err := root.OpenFile(base+extIndex+extTmp, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
 	if err != nil {
@@ -631,28 +558,28 @@ func rebuildIndex(root *os.Root, kind string, day time.Time) (err error) {
 	return root.Rename(base+extIndex+extTmp, base+extIndex)
 }
 
-// RepairDay makes a sealed day readable again when its index is missing
-// or damaged and its plain file is gone, by rebuilding the index from
-// the blocks. It does nothing for a day that is whole, plain, or absent.
+// RepairDay rebuilds the index of a sealed day whose index is missing or
+// damaged and whose plain file is gone; it does nothing for any other day.
 func RepairDay(dir, kind string, day time.Time) error {
 	root, err := os.OpenRoot(dir)
 	if err != nil {
 		return err
 	}
 	defer root.Close()
-	return repairDay(root, kind, day)
+	_, err = repairDay(root, kind, day)
+	return err
 }
 
-func repairDay(root *os.Root, kind string, day time.Time) error {
+func repairDay(root *os.Root, kind string, day time.Time) (rebuilt bool, err error) {
 	base := dayBase(kind, day)
 	if _, err := root.Stat(base + extPlain); err == nil {
-		return nil // not sealed yet, or about to be sealed again
+		return false, nil
 	}
 	if _, err := root.Stat(base + extData); err != nil {
-		return nil
+		return false, nil
 	}
 	if checkIndex(root, base+extIndex) {
-		return nil
+		return false, nil
 	}
-	return rebuildIndex(root, kind, day)
+	return true, rebuildIndex(root, kind, day)
 }
