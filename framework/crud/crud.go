@@ -959,10 +959,7 @@ type refusal struct {
 }
 
 func (f refusal) body() map[string]any {
-	body := map[string]any{"error": f.text}
-	if f.reason != "" {
-		body["reason"] = f.reason
-	}
+	body := handler.ErrorBody(f.code, f.text, f.reason)
 	if f.fieldsShape {
 		body["fields"] = f.fields
 		body["field_reasons"] = f.fieldReasons
@@ -1337,9 +1334,7 @@ func writeErrJSON(w http.ResponseWriter, r *http.Request, code int, err error, f
 
 func writeErrorBody(w http.ResponseWriter, r *http.Request, code int, body map[string]any) {
 	w.Header().Set("Cache-Control", "no-store")
-	body["success"] = false
-	body["code"] = code
-	writeJSONStatus(w, r, code, body)
+	writeJSONStatus(w, r, handler.ErrorStatus(code), body)
 }
 
 // writeJSONStatus marshals body before writing, so a body that cannot

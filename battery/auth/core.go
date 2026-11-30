@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/DonaldMurillo/gofastr/core/handler"
 	"github.com/DonaldMurillo/gofastr/core/i18n"
 	"github.com/DonaldMurillo/gofastr/core/router"
 )
@@ -495,15 +496,8 @@ func refuseAuth(w http.ResponseWriter, r *http.Request, isForm bool, status int,
 }
 
 func writeAuthErrorFields(w http.ResponseWriter, r *http.Request, status int, reason i18n.Phrase, fields map[string]string, params ...map[string]any) {
-	if status < 400 || status > 599 {
-		status = http.StatusInternalServerError
-	}
-	body := map[string]any{
-		"error":   reason.Text(requestContext(r), params...),
-		"success": false,
-		"code":    status,
-		"reason":  reason.Code(),
-	}
+	status = handler.ErrorStatus(status)
+	body := handler.ErrorBody(status, reason.Text(requestContext(r), params...), reason.Code())
 	if len(fields) > 0 {
 		body["fields"] = fields
 	}
