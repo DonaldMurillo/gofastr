@@ -204,8 +204,23 @@ The owner comes from `owner.Get` (what your auth battery installs) and the
 tenant from `tenant.GetTenantID`; a body field the route does not read,
 such as `owner`, `tenant`, `id` or `secret`, is a `400`. Another user's
 webhook, or the same user's in another tenant, is a `404`. Users subscribe
-to exact catalog names only, never patterns. A URL that `Subscribe`
-refuses (internal address, userinfo, not HTTPS) is a `400` naming why.
+to exact catalog names only, never patterns. A URL must be `https://`
+(`400` otherwise, unless `AllowHTTP`), and one that `Subscribe` refuses
+(userinfo, a host that is or resolves to a private or internal address)
+is a `400` naming why; an address refusal says only "the URL points to a
+private or internal address", never the address the host resolved to.
+
+Every answer is `Cache-Control: no-store`. The routes read only a JSON
+body of at most 64 KiB (`415` for any other content type, `413` past the
+limit), and a cross-site form post is refused (`403`) before any route
+runs, the bodyless `test` and `replay` posts included.
+
+A replay re-queues one dead delivery for a fresh run of the retry
+schedule, so each replay costs at most `MaxAttempts` sends; only a dead
+delivery can be replayed. The test cooldown, like the caps, is checked
+before the write: parallel tests can pass it by a few. A user can resume
+(`PATCH {"paused":false}`) a webhook an admin paused: pausing is not a
+suspension. To stop a user's webhooks, delete them.
 
 Config:
 
@@ -220,6 +235,9 @@ Config:
   `TenantPermission` (default `webhooks:manage_tenant`, an RBAC permission
   checked with `access.Can`).
 - `Middleware` wraps every route: put your rate limiter here.
+- `AllowHTTP` accepts `http://` URLs, for local development only.
+- `Prefix` (default `/webhooks`) and `TenantPrefix` must not be `/`, and
+  must not equal or contain each other; `New` refuses them otherwise.
 
 ## Payload signing and verification
 
