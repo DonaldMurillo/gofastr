@@ -4,16 +4,6 @@ code:
   - core/mcp/
 docs:
   - framework/docs/content/mcp.md
-twins:
-  - job: Negotiate the MCP revision on initialize, check the MCP-Protocol-Version header on later HTTP requests, answer an unknown tool with -32602 and a refused envelope with -32600.
-    why: Work not yet done; the harness control-plane server answers initialize with a fixed 2024-11-05, a revision older than the header, and its HTTP transport never reads MCP-Protocol-Version, so the two servers disagree on which revisions a client may speak.
-    sites:
-      - path: core/mcp/protocol.go
-        note: negotiateProtocolVersion, and refuseVersionHeader in core/mcp/transport.go.
-      - path: core/mcp/server.go
-        note: callTool, which answers an unknown or gate-hidden tool with -32602 not found.
-      - path: framework/experimental/harness/control/mcpserver/server.go
-        note: handleInitialize, which always answers 2024-11-05; its http.go reads no MCP-Protocol-Version; an unknown tool still answers -32601, and decodeRequest answers an envelope with duplicate keys -32602 where core/mcp answers -32600.
 invariants:
   - id: one-recover-guard
     rule: Every app-supplied gate, handler and callback core/mcp runs (listing, tool, call, server, Gated, prompt, resource and notification gates, tool and prompt handlers, resource contents) runs inside guarded, which logs the recovered panic scrubbed with its operation, the item's name and the stack and reports it, and each caller turns a report into its own fail-closed answer.
@@ -70,6 +60,17 @@ invariants:
       - test: core/mcp.TestServerGateClosesListAndCall
       - test: core/mcp.TestServerGateClosesResourceSubscribe
       - test: core/mcp.TestInitializeAndPingStayOpenUnderServerGate
+  - id: one-protocol-rule-for-both-servers
+    rule: core/mcp and the harness control-plane MCP server negotiate initialize with NegotiateProtocolVersion, refuse an MCP-Protocol-Version header with VersionHeaderError (400 and -32600 over HTTP, POST and GET), decode an envelope with DecodeEnvelope (-32700 for bytes that are not JSON, 400 and -32600 for a duplicate, case-folded or unknown key at any depth) and answer an unknown tool with ToolNotFound (-32602), so both give one table of requests the same status, code, message and revision.
+    enforced_by:
+      - test: framework/experimental/harness/control/mcpserver.TestMCPProtocolParity
+      - test: core/mcp.TestInitializeNegotiatesVersion
+      - test: core/mcp.TestVersionHeaderRefusesUnsupported
+      - test: core/mcp.TestEnvelopeErrorCodes
+      - test: core/mcp.TestNotFoundCodes
+    applies:
+      - framework/experimental/harness/control/mcpserver/server.go
+      - framework/experimental/harness/control/mcpserver/http.go
   - id: version-negotiation
     rule: initialize answers the client's protocolVersion when it is one of HandshakeProtocolVersions (2025-11-25, 2025-06-18, 2025-03-26), and LatestHandshakeVersion for any other, missing or non-string value, 2026-07-28 included, because that revision has no handshake.
     enforced_by:
@@ -296,3 +297,13 @@ decisions:
       - option: A smaller page.
         why: Every listing a GoFastr app serves today fits in 100, so a client written before pagination sees the same single-page response.
     upholds: [page-boundaries]
+  - id: harness-speaks-core-protocol
+    date: 2026-11-30
+    status: accepted
+    decision: core/mcp exports NegotiateProtocolVersion, VersionHeaderError, DecodeEnvelope and ToolNotFound, and the harness control-plane server calls them; its fixed 2024-11-05 initialize answer, its -32601 unknown tool, its -32602 envelope refusal and its unread MCP-Protocol-Version header are gone.
+    rejected:
+      - option: Keep the harness on its own answers.
+        why: A client that negotiated 2025-11-25 with one server was told 2024-11-05 by the other, and a refused envelope or unknown tool carried a different code on each.
+      - option: Run the harness tools on a core/mcp.Server.
+        why: The harness server is a newline-delimited stdio loop with its own in-flight table, cancellation and raw request ids, so swapping the server is a rewrite rather than a merge.
+    upholds: [one-protocol-rule-for-both-servers]
