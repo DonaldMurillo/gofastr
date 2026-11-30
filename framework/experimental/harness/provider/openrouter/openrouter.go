@@ -2,15 +2,10 @@ package openrouter
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"sync"
 	"time"
-
-	"github.com/DonaldMurillo/gofastr/core/handler"
-	"github.com/DonaldMurillo/gofastr/core/textsafe"
 
 	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/provider"
 	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/provider/internal/openai"
@@ -42,17 +37,14 @@ func (p *Provider) Name() string { return "openrouter" }
 
 // Chat implements provider.Provider.
 func (p *Provider) Chat(ctx context.Context, req *provider.Request) (<-chan provider.StreamEvent, error) {
-	client := &openai.Client{
-		BaseURL: p.baseURL(),
-		APIKey:  p.APIKey,
-		HTTP:    p.HTTP,
-		Name:    p.Name(),
-		Headers: map[string]string{
-			"HTTP-Referer": p.referer(),
-			"X-Title":      p.title(),
-		},
-	}
-	return client.Chat(ctx, req)
+	return p.wire(map[string]string{
+		"HTTP-Referer": p.referer(),
+		"X-Title":      p.title(),
+	}).Chat(ctx, req)
+}
+
+func (p *Provider) wire(headers map[string]string) *openai.Client {
+	return &openai.Client{BaseURL: p.baseURL(), APIKey: p.APIKey, HTTP: p.HTTP, Name: p.Name(), Headers: headers}
 }
 
 // Models implements provider.Provider with TTL caching.
@@ -69,30 +61,6 @@ func (p *Provider) Models(ctx context.Context) ([]provider.Model, error) {
 	}
 	p.mu.Unlock()
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, p.baseURL()+"/models", nil)
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("Authorization", "Bearer "+p.APIKey)
-	client := p.HTTP
-	if client == nil {
-		client = &http.Client{
-			Timeout: 30 * time.Second,
-			CheckRedirect: func(*http.Request, []*http.Request) error {
-				return http.ErrUseLastResponse
-			},
-		}
-	}
-	resp, err := client.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		body, _ := io.ReadAll(io.LimitReader(resp.Body, 8192))
-		return nil, fmt.Errorf("openrouter /models: HTTP %d: %s", resp.StatusCode, textsafe.StripUnsafe(string(body)))
-	}
-
 	var parsed struct {
 		Data []struct {
 			ID            string `json:"id"`
@@ -107,15 +75,8 @@ func (p *Provider) Models(ctx context.Context) ([]provider.Model, error) {
 			} `json:"top_provider"`
 		} `json:"data"`
 	}
-	rawModels, err := io.ReadAll(io.LimitReader(resp.Body, modelsMaxBody))
-	if err != nil {
-		return nil, fmt.Errorf("openrouter /models: read: %w", err)
-	}
-	if err := handler.CheckObjectKeys(rawModels, handler.FoldJSONKey); err != nil {
-		return nil, fmt.Errorf("openrouter /models: parse: %w", err)
-	}
-	if err := json.Unmarshal(rawModels, &parsed); err != nil {
-		return nil, fmt.Errorf("openrouter /models: parse: %w", err)
+	if err := p.wire(nil).GetJSON(ctx, "/models", modelsMaxBody, &parsed); err != nil {
+		return nil, err
 	}
 	out := make([]provider.Model, 0, len(parsed.Data))
 	for _, d := range parsed.Data {

@@ -6,6 +6,7 @@ import (
 	"sync"
 
 	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/provider/credstore"
+	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/provider/internal/openai"
 )
 
 // Helper attaches secret headers to outbound provider requests: AttachAuth signs req for provider and account
@@ -41,7 +42,7 @@ func (h *InProcess) AttachAuth(req *http.Request, provider, account string) erro
 	if err != nil {
 		return err
 	}
-	req.Header.Set("Authorization", "Bearer "+secret)
+	openai.SetBearer(req.Header, secret)
 	return nil
 }
 
