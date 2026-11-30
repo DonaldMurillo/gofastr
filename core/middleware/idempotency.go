@@ -584,7 +584,8 @@ const idemReapEvery = time.Minute
 
 func (s *memoryIdempotencyStore) reapLocked(now time.Time) {
 	for len(s.expiries) > 0 && !now.Before(s.expiries[0].expires) {
-		s.removeLocked(s.expiries[0])
+		e := heap.Pop(&s.expiries).(*idemEntry)
+		delete(s.entries, e.key)
 	}
 }
 
