@@ -3,6 +3,7 @@ package webmcp
 import (
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/DonaldMurillo/gofastr/core/router"
@@ -38,12 +39,9 @@ func (h *Host) Handle(rt *router.Router, t Tool, handler http.Handler, opts ...H
 	h.mu.Lock()
 	class, err = h.admitLocked("Handle", t)
 	if err == nil {
-		for _, route := range rt.Routes() {
-			if route.Method == t.Method && route.Pattern == full(rt, pattern) {
-				class = "route_conflict"
-				err = fmt.Errorf("webmcp: Handle(%q): %s %s is already registered on this router; one endpoint cannot serve two tool declarations (and the manifest must not advertise a path the router would panic on)", t.Name, t.Method, full(rt, pattern))
-				break
-			}
+		if _, taken := routeTaken(rt, t.Method, full(rt, pattern)); taken {
+			class = "route_conflict"
+			err = fmt.Errorf("webmcp: Handle(%q): %s %s is already registered on this router; one endpoint cannot serve two tool declarations (and the manifest must not advertise a path the router would panic on)", t.Name, t.Method, full(rt, pattern))
 		}
 	}
 	if err == nil {
@@ -78,6 +76,16 @@ func pathPortion(p string) string {
 }
 
 func full(rt *router.Router, pattern string) string { return rt.Prefix() + pattern }
+
+// routeTaken is the first of patterns, each with the router's prefix, already registered on rt for method.
+func routeTaken(rt *router.Router, method string, patterns ...string) (string, bool) {
+	for _, route := range rt.Routes() {
+		if route.Method == method && slices.Contains(patterns, route.Pattern) {
+			return route.Pattern, true
+		}
+	}
+	return "", false
+}
 
 func registerRoute(rt *router.Router, method, pattern string, h http.Handler) (err error) {
 	defer func() {

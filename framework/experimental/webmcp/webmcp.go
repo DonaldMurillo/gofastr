@@ -261,15 +261,12 @@ func (h *Host) Mount(rt *router.Router, scripts ScriptRegistrar, opts ...MountOp
 	manifestPath := rt.Prefix() + ManifestRoute
 	instructionsPath := rt.Prefix() + InstructionsRoute
 
-	for _, route := range rt.Routes() {
-		if route.Method != http.MethodGet {
-			continue
-		}
-		conflict := route.Pattern == scriptPath || route.Pattern == manifestPath ||
-			(instructions != "" && route.Pattern == instructionsPath)
-		if conflict {
-			return fail(fmt.Errorf("webmcp: Mount: %s is already registered on this router (a second webmcp Host on the same router? mount one Host per router)", route.Pattern))
-		}
+	assets := []string{scriptPath, manifestPath}
+	if instructions != "" {
+		assets = append(assets, instructionsPath)
+	}
+	if taken, ok := routeTaken(rt, http.MethodGet, assets...); ok {
+		return fail(fmt.Errorf("webmcp: Mount: %s is already registered on this router (a second webmcp Host on the same router? mount one Host per router)", taken))
 	}
 
 	scriptURL := uihost.ScriptURL(scriptPath, script)
