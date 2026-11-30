@@ -85,7 +85,7 @@ notes:
     nodetect: "respond_json status values live in Kiln world IR or are evaluated from runtime expressions"
   - change: "BREAKING - handler.IsSafeRelativePath and handler.SafeRelativePathOr reject paths containing dot segments, including percent-encoded forms"
     breaking: true
-    guidance: "Use the final rooted redirect target without . or .. segments, for example /reports instead of /drafts/../reports."
+    guidance: "Use the final rooted redirect target without . or .. segments, for example /reports instead of /drafts/../reports. app.Redirect and app.RedirectPattern panic at registration on such a target."
     nodetect: "redirect targets may be assembled at runtime"
   - change: "BREAKING - app.Redirect and app.RedirectPattern panic at registration when handler.IsSafeRelativePath refuses the target (such as /%2F%2Fevil.com, /a%5Cb, or malformed percent-escapes)"
     breaking: true
