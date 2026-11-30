@@ -100,13 +100,14 @@ invariants:
     rule: view_stubs_impl.go is embedded and written into every generated app as is, so its source, comments included, is generated output.
     judge: Does this change edit view_stubs_impl.go, including its comments, without accepting that every generated app's view_stubs.go changes with it?
   - id: emitted-go-parses-and-declares-once
-    rule: renderAppSpec refuses the whole render when an emitted Go file does not parse, when one package declares a name twice, or when it declares a name one of its files imports, a /vN import binding the path element before the version and an external _test package counting as a package of its own.
+    rule: renderAppSpec refuses the whole render when an emitted Go file does not parse, when one package declares a name twice, or when it declares a name one of its files imports, a /vN import binding the path element before the version and an external _test package counting as a package of its own; a name declared twice is reported with both files and the kinds of app spec name (an endpoint handler among them) that can meet in one identifier.
     enforced_by:
       - test: cmd/gofastr/internal/appgen.TestAuditParseBackstopFires
       - test: cmd/gofastr/internal/appgen.TestHelperRedeclaringGeneratedFails
       - test: cmd/gofastr/internal/appgen.TestHookShadowingImportFails
       - test: cmd/gofastr/internal/appgen.TestExternalTestPackageIsCheckedApart
       - test: cmd/gofastr/internal/appgen.TestMajorVersionImportBindsTheModuleName
+      - test: cmd/gofastr/internal/appgen.TestEndpointHandlerClashNamesTheEndpoint
   - id: seams-ship-empty
     rule: An app with a module ships entities/register.go with no entities, screens_register.go with no screens and extensions.go always, admin_register.go whenever the admin is on and auth_hooks.go whenever a screen hosts an auth form, so a later --add or a hand-written file extends them without editing an owned file.
     enforced_by:
