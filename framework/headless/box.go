@@ -8,6 +8,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
 	"github.com/DonaldMurillo/gofastr/core-ui/interactive"
 	"github.com/DonaldMurillo/gofastr/core/render"
+	"github.com/DonaldMurillo/gofastr/internal/uiaction"
 )
 
 // Slots hold replacement content for named parts.
@@ -66,7 +67,7 @@ func (b Bind) attrs() html.Attrs {
 }
 
 func checkSignalName(name string) {
-	if name == "__proto__" || name == "constructor" || name == "prototype" {
+	if uiaction.ReservedSignalName(name) {
 		panic("headless: signal name " + strconv.Quote(name) + " is reserved and the runtime never writes it")
 	}
 }

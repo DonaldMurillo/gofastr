@@ -2,7 +2,6 @@ package ui
 
 import (
 	"context"
-	"strings"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/component"
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
@@ -12,6 +11,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core-ui/widget/preset"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/i18nui"
+	"github.com/DonaldMurillo/gofastr/internal/uiaction"
 )
 
 // ShortcutItem is one row: a chord ("Mod+K", "/") and what it does.
@@ -58,7 +58,7 @@ func checkShortcutSheet(cfg ShortcutSheetConfig) {
 	if len(cfg.Items) == 0 {
 		panic("ui: ShortcutSheet requires Items")
 	}
-	if !strings.HasPrefix(cfg.FallbackHref, "/") || strings.HasPrefix(cfg.FallbackHref, "//") || strings.ContainsRune(cfg.FallbackHref, '\\') {
+	if !uiaction.SameOriginPath(cfg.FallbackHref) {
 		panic("ui: ShortcutSheet FallbackHref must be same-origin and start with /, not " + cfg.FallbackHref)
 	}
 }

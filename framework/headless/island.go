@@ -1,8 +1,6 @@
 package headless
 
-import (
-	"strings"
-)
+import "github.com/DonaldMurillo/gofastr/internal/uiaction"
 
 // Island is the region an in-page state change renders again: the RPC
 // endpoint that renders it and the signal it is bound to.
@@ -25,7 +23,7 @@ func (i Island) check() {
 }
 
 func checkSameOrigin(component, what, endpoint string) {
-	if !strings.HasPrefix(endpoint, "/") || strings.HasPrefix(endpoint, "//") || strings.HasPrefix(endpoint, "/\\") {
+	if !uiaction.SameOriginPath(endpoint) {
 		panic("headless: " + component + " " + what + " must be same-origin and start with /, not " + endpoint)
 	}
 }

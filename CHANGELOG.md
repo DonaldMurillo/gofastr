@@ -71,6 +71,11 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Changed
 
+- **Headless endpoints refuse a backslash anywhere in the path.** A
+  headless component's endpoint, Path or RPC (an Island, Pagination,
+  Table, Menu, Tree and the rest) now panics on a backslash at any
+  position, as the `framework/ui` kit already did, since a browser reads
+  a backslash as a slash. Before, only `/\` at the start was refused.
 - **The embed gates catch more server-action calls.** The embed boot
   check and `check-embed` now refuse client JS that reads
   `G.serverAction` in any way, including `G.serverAction.call(...)`,
