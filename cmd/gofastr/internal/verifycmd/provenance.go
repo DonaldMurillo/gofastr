@@ -21,8 +21,9 @@ type provenanceEntry struct {
 	Edited bool
 }
 
-// ScanProvenance returns every file under root that carries a provenance
-// marker, and whether its body changed since it was stamped.
+// ScanProvenance returns the files under root that carry a provenance
+// marker and the scan reads, and whether each body changed since it was
+// stamped.
 func ScanProvenance(root string) ([]provenanceEntry, error) {
 	root = filepath.Clean(root)
 	var found []provenanceEntry

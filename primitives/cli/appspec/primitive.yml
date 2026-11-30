@@ -27,6 +27,19 @@ invariants:
       - test: cmd/gofastr/internal/appspec.TestSystemColumnsExistOnlyWhenTheEntityHasThem
       - test: cmd/gofastr/internal/appspec.TestIndexTenantColumnFollowsTenantField
       - test: cmd/gofastr/internal/appspec.TestIndexRefusesIDUnderNaturalKey
+  - id: api-base-is-the-framework-mount
+    rule: AppSpecApp.APIBase is mountpath.NormalizePrefix of APIPrefix, the path framework.App mounts the entities at, and every site that names the entity API mount (the screen-route and endpoint-route checks, the PWA deny list, the nav-href lint, generated screens, the e2e test and the locale lint) reads it, so each api_prefix spelling the loader accepts gives them one path.
+    enforced_by:
+      - test: cmd/gofastr/internal/appspec.TestAPIMountChecksNormalizeAnUndecodedPrefix
+      - test: cmd/gofastr/internal/appgen.TestAPIPrefixSpellingsShareTheFrameworkMount
+      - test: cmd/gofastr/internal/appgen.TestScreenAPIBaseMatchesTheFrameworkMount
+    judge: Does this change build an entity API path from APIPrefix with strings.Trim or a hand-added slash instead of APIBase?
+    applies:
+      - cmd/gofastr/internal/appgen/appspec_assets.go
+      - cmd/gofastr/internal/appgen/appspec_screens.go
+      - cmd/gofastr/internal/appgen/appspec_e2e.go
+      - cmd/gofastr/internal/appgen/lint_nav_href.go
+      - cmd/gofastr/internal/appgen/lint_locale_route.go
   - id: blocks-are-walked-deep
     rule: AppSpecBlocksDeep returns every block under the given ones, depth first in document order, and each question about a screen's entity blocks (create synthesis, the CRUD file, route params, the record screen) walks it rather than the screen's top-level body.
     enforced_by:
