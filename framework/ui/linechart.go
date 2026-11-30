@@ -126,16 +126,16 @@ func LineChart(cfg LineChartConfig) render.HTML {
 	sb.WriteString(` `)
 	sb.WriteString(strconv.Itoa(h))
 	sb.WriteString(`" class="`)
-	sb.WriteString(escapeXML(cls))
+	sb.WriteString(render.Escape(cls))
 	sb.WriteString(`" xmlns="http://www.w3.org/2000/svg"`)
 	if cfg.ID != "" {
 		sb.WriteString(` id="`)
-		sb.WriteString(escapeXML(cfg.ID))
+		sb.WriteString(render.Escape(cfg.ID))
 		sb.WriteString(`"`)
 	}
 	if cfg.LabelledBy != "" {
 		sb.WriteString(` role="img" aria-labelledby="`)
-		sb.WriteString(escapeXML(cfg.LabelledBy))
+		sb.WriteString(render.Escape(cfg.LabelledBy))
 		sb.WriteString(`"`)
 	} else {
 		sb.WriteString(` aria-hidden="true"`)
@@ -191,7 +191,7 @@ func LineChart(cfg LineChartConfig) render.HTML {
 			sb.WriteString(`"`)
 			if !isPalette {
 				sb.WriteString(` fill="`)
-				sb.WriteString(escapeXML(color))
+				sb.WriteString(render.Escape(color))
 				sb.WriteString(`"`)
 			}
 			sb.WriteString(`/>`)
@@ -204,11 +204,11 @@ func LineChart(cfg LineChartConfig) render.HTML {
 		sb.WriteString(`"`)
 		if !isPalette {
 			sb.WriteString(` stroke="`)
-			sb.WriteString(escapeXML(color))
+			sb.WriteString(render.Escape(color))
 			sb.WriteString(`"`)
 		}
 		sb.WriteString(`><title>`)
-		sb.WriteString(escapeXML(s.Name))
+		sb.WriteString(render.Escape(s.Name))
 		sb.WriteString(`</title></path>`)
 	}
 
@@ -233,7 +233,7 @@ func LineChart(cfg LineChartConfig) render.HTML {
 			sb.WriteString(`" class="fui-line-chart__label" text-anchor="`)
 			sb.WriteString(anchor)
 			sb.WriteString(`">`)
-			sb.WriteString(escapeXML(lbl))
+			sb.WriteString(render.Escape(lbl))
 			sb.WriteString(`</text>`)
 		}
 	}
@@ -261,7 +261,7 @@ func LineChart(cfg LineChartConfig) render.HTML {
 			sb.WriteString(`"`)
 			if !isPalette {
 				sb.WriteString(` fill="`)
-				sb.WriteString(escapeXML(color))
+				sb.WriteString(render.Escape(color))
 				sb.WriteString(`"`)
 			}
 			sb.WriteString(`/>`)
@@ -270,7 +270,7 @@ func LineChart(cfg LineChartConfig) render.HTML {
 			sb.WriteString(`" y="`)
 			sb.WriteString(ftoa(legY + 4))
 			sb.WriteString(`" class="fui-line-chart__legend">`)
-			sb.WriteString(escapeXML(s.Name))
+			sb.WriteString(render.Escape(s.Name))
 			sb.WriteString(`</text>`)
 		}
 	}

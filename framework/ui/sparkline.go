@@ -108,7 +108,7 @@ func Sparkline(cfg SparklineConfig) render.HTML {
 		cls += " fui-sparkline--" + string(cfg.Color)
 	}
 	if cfg.Class != "" {
-		cls += " " + escapeXML(cfg.Class)
+		cls += " " + render.Escape(cfg.Class)
 	}
 
 	extraAttrs := serializeExtraAttrs(html.SafeExtraAttrs(cfg.ExtraAttrs,
@@ -135,12 +135,12 @@ func Sparkline(cfg SparklineConfig) render.HTML {
 	}
 	if cfg.ID != "" {
 		svgAttrs.WriteString(` id="`)
-		svgAttrs.WriteString(escapeXML(cfg.ID))
+		svgAttrs.WriteString(render.Escape(cfg.ID))
 		svgAttrs.WriteString(`"`)
 	}
 	if cfg.LabelledBy != "" {
 		svgAttrs.WriteString(` role="img" aria-labelledby="`)
-		svgAttrs.WriteString(escapeXML(cfg.LabelledBy))
+		svgAttrs.WriteString(render.Escape(cfg.LabelledBy))
 		svgAttrs.WriteString(`"`)
 	} else {
 		svgAttrs.WriteString(` aria-hidden="true"`)
@@ -163,7 +163,7 @@ func Sparkline(cfg SparklineConfig) render.HTML {
 	}
 
 	out := `<svg ` + svgAttrs.String() + ` data-cui-comp="ui-sparkline"` + extraAttrs + `>` + body + `</svg>`
-	//gofastr:allow(GOFASTR1403) every interpolated value is escaped above: escapeXML on the class, id and labelledby, render.Attr on the extras, and numbers formatted by strconv/ftoa
+	//gofastr:allow(GOFASTR1403) every interpolated value is escaped above: render.Escape on the class, id and labelledby, render.Attr on the extras, and numbers formatted by strconv/ftoa
 	return sparklineStyle.WrapHTML(render.HTML(out))
 }
 

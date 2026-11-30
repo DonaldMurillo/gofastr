@@ -121,16 +121,16 @@ func Heatmap(cfg HeatmapConfig) render.HTML {
 	sb.WriteString(` `)
 	sb.WriteString(strconv.Itoa(height))
 	sb.WriteString(`" class="`)
-	sb.WriteString(escapeXML(cls))
+	sb.WriteString(render.Escape(cls))
 	sb.WriteString(`" xmlns="http://www.w3.org/2000/svg"`)
 	if cfg.ID != "" {
 		sb.WriteString(` id="`)
-		sb.WriteString(escapeXML(cfg.ID))
+		sb.WriteString(render.Escape(cfg.ID))
 		sb.WriteString(`"`)
 	}
 	if cfg.LabelledBy != "" {
 		sb.WriteString(` role="img" aria-labelledby="`)
-		sb.WriteString(escapeXML(cfg.LabelledBy))
+		sb.WriteString(render.Escape(cfg.LabelledBy))
 		sb.WriteString(`"`)
 	} else {
 		sb.WriteString(` aria-hidden="true"`)
@@ -148,7 +148,7 @@ func Heatmap(cfg HeatmapConfig) render.HTML {
 		sb.WriteString(`" class="fui-heatmap__label" data-cui-internal="" text-anchor="`)
 		sb.WriteString(anchor)
 		sb.WriteString(`">`)
-		sb.WriteString(escapeXML(body))
+		sb.WriteString(render.Escape(body))
 		sb.WriteString(`</text>`)
 	}
 	rect := func(x, y, cw, ch float64, level string) {
@@ -180,7 +180,7 @@ func Heatmap(cfg HeatmapConfig) render.HTML {
 			}
 			rect(colX(j), y, cellW, heatCellH, level)
 			sb.WriteString(`><title>`)
-			sb.WriteString(escapeXML(i18nui.HeatmapCell.Text(cfg.Ctx, map[string]any{"row": r, "col": cfg.Cols[j], "value": value})))
+			sb.WriteString(render.Escape(i18nui.HeatmapCell.Text(cfg.Ctx, map[string]any{"row": r, "col": cfg.Cols[j], "value": value})))
 			sb.WriteString(`</title></rect>`)
 		}
 	}
