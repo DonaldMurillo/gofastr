@@ -10,7 +10,7 @@ invariants:
     enforced_by:
       - test: battery/webhook.TestBridgeQueuesOncePerEvent
   - id: owner-read-before-redaction
-    rule: The bridge reads the event's owner and tenant before the redactor runs and publishes with PublishScoped under them.
+    rule: The bridge reads the event's owner and tenant before the redactor runs and publishes under them with PublishScopedFunc, to global subscribers only; owner and tenant subscribers get no bridged event, since the stored record may hold fields their reader may not see.
     enforced_by:
       - test: battery/webhook.TestBridgeOwnerSurvivesRedactor
       - test: battery/webhook.TestBridgeRecordsEventOwner

@@ -30,7 +30,7 @@ func TestScopedMethodsRefuseOtherScopes(t *testing.T) {
 			t.Fatalf("own DeliveriesIn = %v, %v", ds, err)
 		}
 		dID := ds[0].ID
-		for _, other := range []Scope{{}, {Owner: "bob", Tenant: "t1"}, {Owner: "alice"}, {Tenant: "t1"}, {Owner: "alice", Tenant: "t2"}} {
+		for _, other := range []Scope{{Owner: "bob", Tenant: "t1"}, {Owner: "alice"}, {Tenant: "t1"}, {Owner: "alice", Tenant: "t2"}} {
 			if _, err := m.SubscriberIn(ctx, other, sub.ID); !errors.Is(err, ErrNotFound) {
 				t.Errorf("SubscriberIn as %+v = %v", other, err)
 			}
@@ -55,6 +55,39 @@ func TestScopedMethodsRefuseOtherScopes(t *testing.T) {
 				t.Errorf("SubscribersIn(%+v) = %v, %v; want none", other, list, err)
 			}
 		}
+		global := Scope{}
+		if _, err := m.SubscriberIn(ctx, global, sub.ID); !errors.Is(err, ErrGlobalScope) {
+			t.Errorf("SubscriberIn as the global scope = %v, want ErrGlobalScope", err)
+		}
+		if _, err := m.SubscribersIn(ctx, global); !errors.Is(err, ErrGlobalScope) {
+			t.Errorf("SubscribersIn as the global scope = %v, want ErrGlobalScope", err)
+		}
+		if _, err := m.DeliveriesIn(ctx, global, sub.ID, 0); !errors.Is(err, ErrGlobalScope) {
+			t.Errorf("DeliveriesIn as the global scope = %v, want ErrGlobalScope", err)
+		}
+		if _, err := m.DeliveryIn(ctx, global, dID); !errors.Is(err, ErrGlobalScope) {
+			t.Errorf("DeliveryIn as the global scope = %v, want ErrGlobalScope", err)
+		}
+		if err := m.ReplayIn(ctx, global, dID); !errors.Is(err, ErrGlobalScope) {
+			t.Errorf("ReplayIn as the global scope = %v, want ErrGlobalScope", err)
+		}
+		if err := m.UnsubscribeIn(ctx, global, sub.ID); !errors.Is(err, ErrGlobalScope) {
+			t.Errorf("UnsubscribeIn as the global scope = %v, want ErrGlobalScope", err)
+		}
+		if _, err := m.SubscribeIn(ctx, global, Subscriber{ID: "app-hook", URL: "https://example.com/h", Secret: "x"}); !errors.Is(err, ErrGlobalScope) {
+			t.Errorf("SubscribeIn as the global scope = %v, want ErrGlobalScope", err)
+		}
+		if got, _ := s.GetSubscriber(ctx, "app-hook"); got != nil {
+			t.Error("SubscribeIn with the global scope stored an app-wide subscriber")
+		}
+		for _, id := range []string{"x\x00y", sub.ID + "\x00"} {
+			if _, err := m.SubscriberIn(ctx, alice, id); !errors.Is(err, ErrNotFound) {
+				t.Errorf("SubscriberIn(%q) = %v, want ErrNotFound", id, err)
+			}
+			if _, err := m.DeliveryIn(ctx, alice, id); !errors.Is(err, ErrNotFound) {
+				t.Errorf("DeliveryIn(%q) = %v, want ErrNotFound", id, err)
+			}
+		}
 		got, err := m.SubscriberIn(ctx, alice, sub.ID)
 		if err != nil || got.URL != "https://example.com/h" {
 			t.Errorf("alice's subscriber after the attempts = %+v, %v", got, err)
@@ -65,11 +98,11 @@ func TestScopedMethodsRefuseOtherScopes(t *testing.T) {
 	})
 }
 
-// Erasing a user deletes their scoped subscribers with their deliveries, and
-// a data export never carries a subscriber's secret or credential.
+// Erasing a user deletes the scoped subscribers they own, and a data export
+// carries a subscriber's secret and credential only as the codec sealed them.
 func TestEraseRemovesOwnedSubscribers(t *testing.T) {
 	db := eraseTestDB(t)
-	store, err := NewSQLStore(db, WithSQLAllowPlaintext(), WithSQLScoping(), WithSQLSubscribersTable("hooks"))
+	store, err := NewSQLStore(db, WithSQLSecretCodec(testCodec(t)), WithSQLScoping(), WithSQLSubscribersTable("hooks"))
 	if err != nil {
 		t.Fatal(err)
 	}

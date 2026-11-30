@@ -29,9 +29,15 @@ few lines, and link the PR or the docs page for the rest.
 - **Owner and tenant webhook subscribers (opt-in)**: `webhook.Options.Scoped`
   with `webhook.WithSQLScoping()` lets an app's users register their own
   webhooks that hear only about their own (or their tenant's) records.
-  `Manager.PublishScoped`, the scoped `*In` methods and `Scope.Admits`;
-  `Bridge` now reads `event.DataKeyTenantID`. Off by default: no new columns
-  and no behavior change. See
+  `Manager.PublishScoped`, `Manager.PublishScopedFunc`, the scoped `*In`
+  methods (which refuse the global scope with `webhook.ErrGlobalScope`),
+  `webhook.OwnerScope`, `webhook.TenantScope` and `Scope.Admits`; `Bridge`
+  now reads `event.DataKeyTenantID` and sends bridged events to global
+  subscribers only. User subscribers keep the SSRF guard even with
+  `AllowPrivateNetworks`. Off by default: no new columns and no behavior
+  change. **Create no owner or tenant subscriber until every replica runs
+  this version, and do not roll back past it while any exist**: older
+  binaries read them as global subscribers. See
   [Outbound webhooks](framework/docs/content/webhooks.md#owner-and-tenant-subscribers-opt-in).
 - **User webhooks get the read shape of a record**: `App.ProjectEvent` (and
   `crud.CrudHandler.ProjectEvent`) returns a CRUD event the way a GET shows
