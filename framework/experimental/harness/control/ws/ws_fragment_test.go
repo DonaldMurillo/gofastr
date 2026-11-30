@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/control"
+	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/control/gate"
 	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/engine"
 	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/ids"
 )
@@ -82,7 +83,7 @@ func TestWSFragmentErrorsClose(t *testing.T) {
 	defer cleanup()
 	cmd := helloCommand(t, session)
 	half := len(cmd) / 2
-	big := bytes.Repeat([]byte("a"), 9<<20)
+	big := bytes.Repeat([]byte("a"), gate.MaxCommandBytes*3/4)
 	for _, tc := range []struct {
 		name   string
 		frames [][]byte
@@ -99,7 +100,7 @@ func TestWSFragmentErrorsClose(t *testing.T) {
 		// an open message and the frame after it never pass the cap.
 		{"message over the cap", [][]byte{
 			clientFrame(false, opcodeText, big),
-			clientFrame(true, opcodeContinuation, big[:8<<20])[:14],
+			clientFrame(true, opcodeContinuation, big[:gate.MaxCommandBytes/2])[:14],
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

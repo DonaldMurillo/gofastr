@@ -3,6 +3,7 @@ package auth
 import (
 	"bytes"
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -45,5 +46,30 @@ func TestClaimDefaultsAreOneRule(t *testing.T) {
 	kept := Claims{Ver: VerCurrent, JTI: "jti_kept", ExpiresAt: 42}.withDefaults(clock)
 	if kept.JTI != "jti_kept" || kept.ExpiresAt != 42 {
 		t.Errorf("withDefaults overwrote set fields: %+v", kept)
+	}
+}
+
+func TestAuthorizeChecksKindAndSession(t *testing.T) {
+	a, b := ids.NewSessionID(), ids.NewSessionID()
+	c := Claims{Sessions: []ids.SessionID{a}, Commands: []string{"SendInput"}}
+	for _, tc := range []struct {
+		kind string
+		sess ids.SessionID
+		want error
+	}{
+		{"SendInput", a, nil},
+		{"", a, nil},
+		{"SendInput", "", nil},
+		{"", "", nil},
+		{"CancelTurn", a, ErrCommandScope},
+		{"SendInput", b, ErrSessionScope},
+		{"", b, ErrSessionScope},
+	} {
+		if got := c.Authorize(tc.kind, tc.sess); !errors.Is(got, tc.want) {
+			t.Errorf("Authorize(%q, %q) = %v, want %v", tc.kind, tc.sess, got, tc.want)
+		}
+	}
+	if err := (Claims{}).Authorize("Anything", b); err != nil {
+		t.Errorf("empty scope refused: %v", err)
 	}
 }

@@ -34,6 +34,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/control/gate"
 )
 
 // TestFrameAllocRedTracksDeliveredBytes serves a 10-byte header claiming a
@@ -49,7 +51,7 @@ func TestFrameAllocRedTracksDeliveredBytes(t *testing.T) {
 	runtime.ReadMemStats(&m0)
 	go func() {
 		defer close(done)
-		_, _, _, _ = conn.readFrame(wsMessageLimit)
+		_, _, _, _ = conn.readFrame(gate.MaxCommandBytes)
 	}()
 
 	// Wait until the blocking read (the one after the header was fully
@@ -100,7 +102,7 @@ func (c *frameAllocRedConn) Read(p []byte) (int, error) {
 	if !c.served {
 		c.served = true
 		hdr := []byte{0x81, 0x7F, 0, 0, 0, 0, 0, 0, 0, 0}
-		binary.BigEndian.PutUint64(hdr[2:], 16<<20)
+		binary.BigEndian.PutUint64(hdr[2:], gate.MaxCommandBytes)
 		return copy(p, hdr), nil
 	}
 	c.enteredOne.Do(func() { close(c.entered) })

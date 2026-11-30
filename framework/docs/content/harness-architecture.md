@@ -520,7 +520,8 @@ framework/experimental/harness/
 │   ├── resources/          Catalog aggregation (sessions, profiles, providers, tools, skills)
 │   ├── auth/               Token issuance (TTY 6-digit confirmation), claims, revocation
 │   ├── inproc/             Go-channel transport for bundled clients
-│   ├── rest/               HTTP/REST + SSE; Host/Origin checks; X-Harness-Token
+│   ├── gate/               Checks rest, ws and MCP HTTP share: Host/Origin, token, seats, recheck, body cap, SSE
+│   ├── rest/               HTTP/REST + SSE
 │   ├── ws/                 WebSocket transport (full duplex)
 │   └── mcpserver/          MCP-server transport (engine as MCP) — stdio + streamable HTTP
 ├── client/                 Bundled clients (each speaks the control protocol).
@@ -1144,6 +1145,18 @@ same scenarios (send / cancel / permission / disconnect / reconnect /
 multi-attach) against every transport so cross-transport drift gets
 caught early.
 
+`rest`, `ws` and the MCP HTTP handler run one set of request checks,
+package `control/gate`: `gate.CheckHostOrigin` (a Host not in a
+non-empty `AllowedHosts`, or an Origin not in `AllowedOrigins`, is
+403), `gate.Verify` (the token from `X-Harness-Token`, then
+`Authorization: Bearer`, then `?token=`), `gate.Seat` (429 with
+`Retry-After` past the seat cap), `gate.Revoked` (an open stream
+re-verifies its token every 10 s), `gate.MaxCommandBytes` (4 MiB per
+command body or ws message) and `gate.NoStore` on every answer. The
+scope check is `auth.Claims.Authorize(kind, session)`. The rest events
+stream and the web sidecar's `/events` write through
+`gate.StreamEvents`.
+
 Every transport reads a command's target session with
 `control.CommandSession` and a client's resume cursor (rest's
 `Last-Event-ID`, ws's `lastEventId`, mcpserver's `since=`) with
@@ -1219,8 +1232,8 @@ The upgrade must be a well-formed RFC 6455 handshake (GET, a
 400. A command may arrive in fragments: a text frame without FIN, then
 continuation frames, with pings between them. A continuation with no
 message open, a text frame inside one, a fragmented control frame, a
-control frame over 125 bytes, or a message over 16 MiB closes the
-socket.
+control frame over 125 bytes, or a message over 4 MiB
+(`gate.MaxCommandBytes`) closes the socket.
 
 ### MCP server API
 
@@ -1239,8 +1252,10 @@ HTTP in v0.3.
   the spawn. Authorizations persist in
   `~/.config/gofastr/harness/mcp-parents.lock`.
 - **streamable HTTP** (v0.3): exposed at `/mcp` on the same
-  listener as `rest`/`ws`. Bearer token in `Authorization`; auth
-  and TLS rules identical to `ws`. A handler mounted without an
+  listener as `rest`/`ws`. The token, Host and Origin checks are
+  `rest`'s and `ws`'s (`AllowedHosts`, `AllowedOrigins` on
+  `mcpserver.HTTPHandler`); auth and TLS rules identical to `ws`.
+  A POST over 4 MiB is refused 413. A handler mounted without an
   auth encoder refuses every request with 503: over TCP there is
   no process boundary to lean on, so unauthenticated is not a
   posture the transport will serve.
@@ -1564,8 +1579,9 @@ Revoked `jti`s are stored in `~/.local/state/gofastr/harness/revocations.db`
 and checked on every request. Revocation reaches held streams too, not
 just new handshakes: an open SSE events stream re-verifies the token
 between events and on a 10s ticker, and a live WebSocket re-verifies on
-every inbound command frame and on the same ticker — both close when the
-credential is refused. Revocation API:
+every inbound command frame and on the same ticker, and the MCP HTTP GET
+stream re-verifies on the same ticker — each closes when the credential
+is refused. Revocation API:
 `DELETE /v1/auth/tokens/{jti}`.
 
 #### Per-transport rules

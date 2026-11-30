@@ -1,23 +1,21 @@
 package rest
 
 import (
-	"cmp"
 	"context"
 	"encoding/json"
-	"fmt"
+	"errors"
 	"io"
 	"log"
 	"net/http"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/core/handler"
-	"github.com/DonaldMurillo/gofastr/core/stream"
 
 	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/control"
 	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/control/auth"
+	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/control/gate"
 	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/control/multiplex"
 	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/control/resources"
 	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/ids"
@@ -25,10 +23,6 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/session"
 	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/tool/builtins"
 )
-
-const maxRESTBody = 4 << 20
-
-const revocationRecheck = 10 * time.Second
 
 // Server is the HTTP+SSE control transport.
 type Server struct {
@@ -69,25 +63,18 @@ func (s *Server) Handler() http.Handler {
 	return mux
 }
 
-func (s *Server) seatTable() *control.SeatTable {
-	if s.Seats != nil {
-		return s.Seats
-	}
-	return control.DefaultSeatTable()
-}
-
 func (s *Server) handle(inner http.HandlerFunc, requireToken bool) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if !s.hostOK(r) {
+		switch err := gate.CheckHostOrigin(r, s.AllowedHosts, s.AllowedOrigins); {
+		case errors.Is(err, gate.ErrHostRefused):
 			writeError(w, http.StatusForbidden, "InvalidHost", "Host header not in allowlist")
 			return
-		}
-		if !s.originOK(r) {
+		case err != nil:
 			writeError(w, http.StatusForbidden, "InvalidOrigin", "Origin header not in allowlist")
 			return
 		}
 		if requireToken {
-			claims, err := s.verifyToken(r)
+			claims, err := gate.Verify(r, s.Encoder, s.Revocations)
 			if err != nil {
 				writeError(w, http.StatusUnauthorized, control.ReasonTokenExpired, err.Error())
 				return
@@ -98,45 +85,11 @@ func (s *Server) handle(inner http.HandlerFunc, requireToken bool) http.HandlerF
 	}
 }
 
-func (s *Server) hostOK(r *http.Request) bool {
-	if len(s.AllowedHosts) == 0 {
-		return true
-	}
-	return slices.Contains(s.AllowedHosts, r.Host)
-}
-
-func (s *Server) originOK(r *http.Request) bool {
-	origin := r.Header.Get("Origin")
-	if origin == "" {
-		return true
-	}
-	return slices.Contains(s.AllowedOrigins, origin)
-}
-
 type claimsKey struct{}
 
 func claimsFrom(r *http.Request) (auth.Claims, bool) {
 	c, ok := r.Context().Value(claimsKey{}).(auth.Claims)
 	return c, ok
-}
-
-func (s *Server) verifyToken(r *http.Request) (auth.Claims, error) {
-	tok := r.Header.Get("X-Harness-Token")
-	if tok == "" {
-		if h := r.Header.Get("Authorization"); strings.HasPrefix(h, "Bearer ") {
-			tok = strings.TrimPrefix(h, "Bearer ")
-		}
-	}
-	if tok == "" {
-		tok = r.URL.Query().Get("token")
-	}
-	if tok == "" {
-		return auth.Claims{}, fmt.Errorf("missing token (X-Harness-Token header or ?token=)")
-	}
-	if s.Encoder == nil {
-		return auth.Claims{}, fmt.Errorf("server has no encoder configured")
-	}
-	return auth.Verify(s.Encoder, s.Revocations, tok, time.Now())
 }
 
 func (s *Server) handleHandshake(w http.ResponseWriter, _ *http.Request) {
@@ -188,7 +141,7 @@ func (s *Server) handleSessionItem(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	claims, ok := claimsFrom(r)
-	if !ok || !claims.AllowsSession(sessID) {
+	if !ok || claims.Authorize("", sessID) != nil {
 		writeError(w, http.StatusForbidden, "Forbidden", "token not bound to session")
 		return
 	}
@@ -224,11 +177,11 @@ func (s *Server) handleSessionItem(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handlePOST(w http.ResponseWriter, r *http.Request, sessID ids.SessionID, cmdSeed control.Command) {
 	defer r.Body.Close()
-	if claims, ok := claimsFrom(r); !ok || !claims.AllowsCommand(cmdSeed.CommandKind()) {
+	if claims, ok := claimsFrom(r); !ok || claims.Authorize(cmdSeed.CommandKind(), sessID) != nil {
 		writeError(w, http.StatusForbidden, "Forbidden", "token not permitted for command "+cmdSeed.CommandKind())
 		return
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, maxRESTBody)
+	r.Body = http.MaxBytesReader(w, r.Body, gate.MaxCommandBytes)
 	raw, err := io.ReadAll(r.Body)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "InvalidBody", err.Error())
@@ -305,14 +258,13 @@ func (s *Server) handleSSE(w http.ResponseWriter, r *http.Request, sessID ids.Se
 		return
 	}
 	claims, _ := claimsFrom(r)
-	seat, ok := s.seatTable().AcquireSeat(string(claims.JTI), 0, stream.SeatOverflowRefuse)
+	seat, release, ok := gate.Seat(w, s.Seats, string(claims.JTI))
 	if !ok {
-		w.Header().Set("Retry-After", "1")
 		writeError(w, http.StatusTooManyRequests, "TooManyStreams",
 			"token already holds the maximum number of concurrent event streams")
 		return
 	}
-	defer s.seatTable().ReleaseSeat(seat)
+	defer release()
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
 	var ch <-chan control.EventEnvelope
@@ -321,43 +273,9 @@ func (s *Server) handleSSE(w http.ResponseWriter, r *http.Request, sessID ids.Se
 	} else {
 		ch = eng.Bus.Subscribe(ctx)
 	}
-	w.Header().Set("Content-Type", "text/event-stream")
-	w.Header().Set("Cache-Control", "no-cache")
-	w.Header().Set("Connection", "keep-alive")
-	w.WriteHeader(http.StatusOK)
-	flusher.Flush()
-	sse := stream.NewSSEWriter(w)
-	recheck := time.NewTicker(cmp.Or(s.recheck, revocationRecheck))
-	defer recheck.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-seat.Done:
-			return
-		case <-recheck.C:
-			if _, err := s.verifyToken(r); err != nil {
-				return
-			}
-		case env, ok := <-ch:
-			if !ok {
-				return
-			}
-			if _, err := s.verifyToken(r); err != nil {
-				return
-			}
-			body, err := json.Marshal(env)
-			if err != nil {
-				continue
-			}
-			if env.ID != 0 {
-				sse.SetID(strconv.FormatUint(env.ID, 10))
-			}
-			if err := sse.WriteEvent(env.Kind, string(body)); err != nil {
-				return
-			}
-		}
-	}
+	verify := func() error { _, err := gate.Verify(r, s.Encoder, s.Revocations); return err }
+	gate.StreamEvents(ctx, w, flusher, ch, func() bool { return verify() == nil },
+		seat.Done, gate.Revoked(ctx, s.recheck, verify))
 }
 
 func (s *Server) handleProfiles(w http.ResponseWriter, _ *http.Request) {
@@ -381,7 +299,7 @@ func (s *Server) handleSlashCommands(w http.ResponseWriter, _ *http.Request) {
 }
 
 func writeJSON(w http.ResponseWriter, code int, body any) {
-	w.Header().Set("Cache-Control", "no-store")
+	gate.NoStore(w)
 	w.Header().Set("Content-Type", "application/json")
 	b, err := json.Marshal(body)
 	if err != nil {

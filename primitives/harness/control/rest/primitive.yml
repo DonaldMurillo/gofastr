@@ -5,33 +5,6 @@ code:
 docs:
   - framework/docs/content/harness-architecture.md
 twins:
-  - job: Admit a request only from an allow-listed Host, and from a browser only with an allow-listed Origin.
-    why: Work not yet done; rest and ws each grew their own hostOK and originOK, and the MCP HTTP transport has neither check.
-    sites:
-      - path: framework/experimental/harness/control/rest/rest.go
-        note: Server.hostOK and Server.originOK.
-      - path: framework/experimental/harness/control/ws/ws.go
-        note: Handler.hostOK and Handler.originOK, byte for byte the same.
-      - path: framework/experimental/harness/control/mcpserver/http.go
-        note: HTTPHandler.ServeHTTP checks no Host or Origin at all.
-  - job: Read the capability token off a request and verify it.
-    why: Work not yet done; each transport picks its own headers, so rest takes X-Harness-Token, Bearer or ?token=, ws takes ?token= or X-Harness-Token, and MCP HTTP takes only Bearer.
-    sites:
-      - path: framework/experimental/harness/control/rest/rest.go
-        note: Server.verifyToken.
-      - path: framework/experimental/harness/control/ws/ws.go
-        note: The token lookup at the top of Handler.ServeHTTP.
-      - path: framework/experimental/harness/control/mcpserver/http.go
-        note: verifyBearer.
-  - job: Check a command against the token's command and session scope before it reaches the multiplexer.
-    why: Work not yet done; each transport learns the target session differently (URL path, socket binding plus body, tool arguments) and checks scope where it learns it.
-    sites:
-      - path: framework/experimental/harness/control/rest/rest.go
-        note: handleSessionItem checks AllowsSession and handlePOST checks AllowsCommand.
-      - path: framework/experimental/harness/control/ws/ws.go
-        note: ServeHTTP checks AllowsSession at upgrade and Conn.handleText checks AllowsCommand and the body's session on every frame.
-      - path: framework/experimental/harness/control/mcpserver/server.go
-        note: Server.authorize, plus its own AllowsSession check in readEvents.
   - job: Choose the control.Client identity a command is dispatched as, which decides turn originator and self-approval.
     why: Work not yet done; rest dispatches as the token (one ClientID per JTI), ws as one fresh ClientID per socket, and mcpserver as a fresh ClientID per tool call.
     sites:
@@ -41,42 +14,6 @@ twins:
         note: Conn gets ids.NewClientID() in ServeHTTP.
       - path: framework/experimental/harness/control/mcpserver/server.go
         note: mcpClient gets ids.NewClientID() in runAgentWithShellAccess and dispatchCommand.
-  - job: Seat a long-lived stream per token principal and refuse the one past the cap with 429 and Retry-After before any bytes go out.
-    why: Work not yet done; each transport resolves its Seats field against control.DefaultSeatTable with its own seatTable method and writes its own 429.
-    sites:
-      - path: framework/experimental/harness/control/rest/rest.go
-        note: handleSSE and Server.seatTable.
-      - path: framework/experimental/harness/control/ws/ws.go
-        note: Handler.ServeHTTP before Hijack, and Handler.seatTable.
-      - path: framework/experimental/harness/control/mcpserver/http.go
-        note: handleGET and HTTPHandler.seatTable.
-  - job: Re-verify an open stream's token on a ticker and end the stream once it no longer verifies.
-    why: Work not yet done; rest and ws tick every 10s and also check per event or frame, MCP HTTP checks only on its 15s keepalive.
-    sites:
-      - path: framework/experimental/harness/control/rest/rest.go
-        note: The recheck ticker and the per-event verifyToken in handleSSE.
-      - path: framework/experimental/harness/control/ws/ws.go
-        note: Conn.revocationWatch and the per-frame Verify in handleText.
-      - path: framework/experimental/harness/control/mcpserver/http.go
-        note: The keepalive tick in handleGET.
-  - job: Refuse a command body with duplicate or case-folded keys and cap its size.
-    why: Work not yet done; rest strict-decodes each command under a 4 MiB MaxBytesReader, ws strict-decodes the frame envelope under a 16 MiB message cap, and mcpserver strict-decodes the envelope and walks params again under a 4 MiB read and scanner cap.
-    sites:
-      - path: framework/experimental/harness/control/rest/rest.go
-        note: handlePOST.
-      - path: framework/experimental/harness/control/ws/ws.go
-        note: Conn.handleText and wsMessageLimit.
-      - path: framework/experimental/harness/control/mcpserver/server.go
-        note: decodeRequest and unmarshalMCPObject.
-      - path: framework/experimental/harness/control/mcpserver/http.go
-        note: The LimitReader in handlePOST.
-  - job: Mark every control-plane response Cache-Control no-store.
-    why: Work not yet done; rest sets it in writeJSON, MCP HTTP in ServeHTTP, and the rest SSE stream answers no-cache instead.
-    sites:
-      - path: framework/experimental/harness/control/rest/rest.go
-        note: writeJSON, and handleSSE's no-cache.
-      - path: framework/experimental/harness/control/mcpserver/http.go
-        note: HTTPHandler.ServeHTTP and handleGET.
 invariants:
   - id: host-and-origin-allowlists
     rule: A request whose Host is not in a non-empty AllowedHosts, or that carries an Origin not in AllowedOrigins, is refused 403 before any token check; an empty AllowedOrigins refuses every browser Origin and admits a request with none.
