@@ -192,6 +192,10 @@ few lines, and link the PR or the docs page for the rest.
   `/legacy/a%20b` now redirects to `/posts/a%20b`, not `/posts/a b`
   ([#972](https://github.com/DonaldMurillo/gofastr/pull/972)).
 
+- **BREAKING:** `freeze.AppSpecYAML` rejects map keys with control or invisible
+  characters or invalid UTF-8. Rename those keys in your Kiln world before
+  freezing. Freeze now quotes keys containing `:` or `#`
+  ([#961](https://github.com/DonaldMurillo/gofastr/pull/961))
 - **`Redirect` and `RedirectPattern`** collapse chains with intermediate query
   strings or fragments to a single hop, carrying them to the final target.
   A query-only self-redirect such as `Redirect("/a", "/a?x=1")` used to loop
