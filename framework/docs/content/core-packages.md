@@ -64,7 +64,7 @@ Most apps touch only `handler`, `router`, `render`, and `config` directly; `fram
 ## Content & rendering
 
 ### `core/render`
-- **What:** Auto-escaping HTML engine (`HTML`, `Tag`, `Text`, `Raw`, `Attr` with an allow-list that drops `on*` event attributes, `Component[T]`, `Layout`).
+- **What:** Auto-escaping HTML engine (`HTML`, `Tag`, `Text`, `Raw`, `Attr` with an allow-list that drops `on*` event attributes, `SafeAttrName` exposing that allow-list, `Component[T]`, `Layout`).
 - **Use:** Direct for all SSR markup. Start at `core/render/html.go` (`HTML`).
 
 ### `core/markdown`
