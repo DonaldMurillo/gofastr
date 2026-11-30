@@ -77,7 +77,7 @@ b := &static.Builder{Host: host, OutDir: out,
 
 ## Authentication
 
-Generated clients authenticate with `Authorization: Bearer <token>` (matching `auth.TokenMiddleware` and scoped API tokens from `auth.NewTokensPlugin`) or custom headers configured on the client. The Go SDK and OpenAPI-generated JS/TS SDK refuse redirects by default (`redirect: "manual"`) so bearer tokens are never forwarded to another host; note that the entity-generated JS client uses Fetch's default redirect mode, so avoid serving untrusted 3xx redirects on entity API endpoints.
+Generated clients authenticate with `Authorization: Bearer <token>` (matching `auth.TokenMiddleware` and scoped API tokens from `auth.NewTokensPlugin`) or custom headers configured on the client. The Go SDKs and both generated JS clients refuse redirects (`redirect: "manual"` in client.js) so a token is never forwarded to another host: a 3xx answer throws `ApiError`, with status 0 in a browser, which hides the redirect's status.
 
 ## Common mistakes
 

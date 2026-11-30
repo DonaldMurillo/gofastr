@@ -304,6 +304,12 @@ few lines, and link the PR or the docs page for the rest.
   v5 leaves dotfiles out.
 
 ### Fixed
+- **The entity `client.js` from `gofastr generate sdk` refuses redirects**:
+  a 3xx answer throws `ApiError` instead of being followed with the token,
+  as the Go SDK and the `--from-openapi` client already did. Both JS
+  clients now share one `do`; the OpenAPI client's `do` also sends
+  `Accept: application/json` and passes a `FormData` body through.
+  Regenerate the SDK to pick this up.
 - The harness TUI keeps a tool call's `●` marker out of markdown styling,
   as it already did for the other entry markers.
 - The `gofastr dev` hold page drops OSC and 8-bit escape sequences from the
