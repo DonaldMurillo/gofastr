@@ -57,14 +57,36 @@ const defaultAuthorizeTimeout = 5 * time.Second
 // Options.AuthorizeScoped.
 func (m *Manager) AuthorizesScoped() bool { return m.opts.AuthorizeScoped != nil }
 
+// asksAuthorization reports whether sub is one AuthorizeScoped is asked
+// about: an owner or tenant subscriber, with the hook set.
+func (m *Manager) asksAuthorization(sub Subscriber) bool {
+	return m.opts.AuthorizeScoped != nil && !sub.Scope().IsGlobal()
+}
+
 // authorized asks Options.AuthorizeScoped about an owner or tenant
-// subscriber, under the authorize deadline; a global one, or no hook, is
-// always authorized, and a timeout or a panic is a refusal.
+// subscriber at publish, under the authorize deadline.
 func (m *Manager) authorized(ctx context.Context, sub Subscriber, event string) bool {
-	if m.opts.AuthorizeScoped == nil || sub.Scope().IsGlobal() {
+	return m.authorizedWithin(ctx, sub, event, m.authorizeTimeout)
+}
+
+// authorizeBudget is how long the hook may take before a send of claimed
+// delivery d: the authorize deadline, cut so the claim still leaves the
+// send its time. Zero or less means the claim cannot fit the hook.
+func (m *Manager) authorizeBudget(d Delivery) time.Duration {
+	if d.claimedUntil.IsZero() {
+		return m.authorizeTimeout
+	}
+	return min(m.authorizeTimeout, d.claimedUntil.Sub(m.nowFn())-m.sendBudget())
+}
+
+// authorizedWithin is authorized with its own deadline; a global
+// subscriber, or no hook, is always authorized, and a timeout or a panic
+// is a refusal.
+func (m *Manager) authorizedWithin(ctx context.Context, sub Subscriber, event string, timeout time.Duration) bool {
+	if !m.asksAuthorization(sub) {
 		return true
 	}
-	actx, cancel := context.WithTimeout(ctx, m.authorizeTimeout)
+	actx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	answer := make(chan bool, 1)
 	go func() {
@@ -81,7 +103,7 @@ func (m *Manager) authorized(ctx context.Context, sub Subscriber, event string) 
 	case ok := <-answer:
 		return ok
 	case <-actx.Done():
-		m.logf("webhook: AuthorizeScoped did not answer within %s (subscriber %s refused)", m.authorizeTimeout, sub.ID)
+		m.logf("webhook: AuthorizeScoped did not answer within %s (subscriber %s refused)", timeout, sub.ID)
 		return false
 	}
 }
