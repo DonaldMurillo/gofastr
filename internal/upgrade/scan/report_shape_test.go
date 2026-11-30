@@ -28,6 +28,25 @@ func TestBrokenListsEachPackageOnceSorted(t *testing.T) {
 	}
 }
 
+// Unexplained is sorted although the type checker reports package-level
+// errors before function bodies.
+func TestUnexplainedIsSorted(t *testing.T) {
+	app := map[string]string{
+		"main.go": "package main\n\nfunc main() { _ = missingInBody }\n\nvar _ = missingAtTop\n",
+		"z.go":    "package main\n\nvar _ = missingInZ\n",
+	}
+	res := mustRun(t, newWorkspace(t, defaultKit, app), &upgrade.Note{Find: upgrade.Find{Uses: []upgrade.Symbol{siteHeaderSym}}})
+	got := hitStrs(res.Unexplained)
+	want := []string{
+		"main.go:3:19 undefined: missingInBody",
+		"main.go:5:9 undefined: missingAtTop",
+		"z.go:3:9 undefined: missingInZ",
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("Unexplained = %q, want %q", got, want)
+	}
+}
+
 // Unscanned is sorted whatever order the matchers met its files in.
 func TestUnscannedIsSorted(t *testing.T) {
 	root := newWorkspace(t, defaultKit, map[string]string{
