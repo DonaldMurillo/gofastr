@@ -273,6 +273,9 @@ type Manager struct {
 	scopedCredClient *http.Client
 
 	authorizeTimeout time.Duration
+	// beforeAuthorizeWait, when set, runs just before askAuthorize waits for
+	// the hook's answer or its deadline.
+	beforeAuthorizeWait func()
 
 	startOnce sync.Once
 	stopOnce  sync.Once

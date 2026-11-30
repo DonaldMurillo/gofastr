@@ -109,8 +109,14 @@ func (m *Manager) askAuthorize(ctx context.Context, sub Subscriber, event string
 		}()
 		ok = m.opts.AuthorizeScoped(actx, sub, event)
 	}()
+	if m.beforeAuthorizeWait != nil {
+		m.beforeAuthorizeWait()
+	}
 	select {
 	case ok := <-answer:
+		if actx.Err() != nil {
+			return false, false
+		}
 		return ok, true
 	case <-actx.Done():
 		return false, false
