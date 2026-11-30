@@ -14,3 +14,10 @@ func TestRootWrite(t *testing.T) {
 	t.Setenv("CGO_ENABLED", "0")
 	analysistest.Run(t, analysistest.TestData(), rootwrite.Analyzer, "a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k")
 }
+
+// TestRootWriteLstatMustDominateTheSink: an Lstat+ModeSymlink check of
+// the leaf after the write, or in a branch the write does not take,
+// does not confine it.
+func TestRootWriteLstatMustDominateTheSink(t *testing.T) {
+	analysistest.Run(t, analysistest.TestData(), rootwrite.Analyzer, "lstatorder")
+}

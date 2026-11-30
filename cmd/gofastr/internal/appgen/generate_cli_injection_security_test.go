@@ -105,6 +105,11 @@ func TestCLIAPIPrefixControlCharsRefused(t *testing.T) {
 		if _, err := buildCLISpec(cliFixtureDecls(), opts, "example.com/app/entities/client"); err == nil {
 			t.Errorf("buildCLISpec accepted the --api-prefix %q", prefix)
 		}
+		opts.apiPrefixSet = true
+		doc := decodeJSONMap(t, `{"openapi":"3.0.3","paths":{"/pets":{"get":{"operationId":"listPets","responses":{"200":{"description":"ok"}}}}}}`)
+		if _, err := BuildOpenAPICLISpec(doc, opts, "example.com/app/internal/client"); err == nil {
+			t.Errorf("BuildOpenAPICLISpec accepted the --api-prefix %q", prefix)
+		}
 	}
 }
 
