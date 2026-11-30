@@ -735,7 +735,7 @@ const jsClientMethods = `  async do(method, path, body) {
     let buffer = "";
     let lineBytes = 0;
     let event = "";
-    let data = "";
+    let data = null;
     let dataBytes = 0;
     for (;;) {
       let chunk;
@@ -763,23 +763,24 @@ const jsClientMethods = `  async do(method, path, body) {
         const line = buffer.slice(0, idx).replace(/\r$/, "");
         buffer = buffer.slice(idx + 1);
         if (line === "") {
-          if (data !== "") {
+          if (data !== null) {
             let parsed = data;
             try { parsed = parseJSON(data); } catch { /* keep raw */ }
             await onEvent(event, parsed);
           }
           event = "";
-          data = "";
+          data = null;
           dataBytes = 0;
         } else if (line.startsWith(":")) {
           // heartbeat
         } else if (line.startsWith("event:")) {
           event = line.slice(6).trim();
         } else if (line.startsWith("data:")) {
-          const piece = line.slice(5).trim();
-          dataBytes += encoder.encode(piece).byteLength;
+          const piece = line.slice(line[5] === " " ? 6 : 5);
+          const separator = data === null ? "" : "\n";
+          dataBytes += separator.length + encoder.encode(piece).byteLength;
           if (dataBytes > cap) throw await overCap("event data");
-          data += piece;
+          data = (data ?? "") + separator + piece;
         }
       }
       if (lineBytes > cap) throw await overCap("line");
