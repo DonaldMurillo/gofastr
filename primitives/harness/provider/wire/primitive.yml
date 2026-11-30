@@ -4,14 +4,23 @@ code:
   - framework/experimental/harness/provider/internal/openai/
 invariants:
   - id: default-client-refuses-redirects
-    rule: With no HTTP client given, Chat uses one whose CheckRedirect returns http.ErrUseLastResponse, so the bearer key is never re-sent to the origin a 3xx names.
+    rule: With no HTTP client given, Chat and GetJSON send through Client.do, which builds one whose CheckRedirect returns http.ErrUseLastResponse (a 5 minute timeout for Chat, 30 seconds for GetJSON), so the bearer key is never re-sent to the origin a 3xx names.
     enforced_by:
       - test: framework/experimental/harness/provider/internal/openai.TestChatDefaultClientRefusesRedirect
+      - test: framework/experimental/harness/provider/openrouter.TestModelsRefusesRedirect
+  - id: one-bearer-spelling
+    rule: SetBearer is the only spelling of the Authorization header that carries a provider key as "Bearer <key>"; Client.do and the credential helper's AttachAuth call it.
+    enforced_by:
+      - test: framework/experimental/harness/provider/helper.TestInProcessAttachesBearer
+      - test: framework/experimental/harness/provider/openrouter.TestChatRequestShape
+      - test: framework/experimental/harness/provider/openrouter.TestModelsSendsTheBearerKey
+      - test: framework/experimental/harness/provider/zai.TestChatRequestShape
   - id: error-preview-bounded-and-scrubbed
-    rule: A non-200 answer becomes an error holding the status and at most 8 KiB of the body with control and bidi characters stripped, so a hostile endpoint cannot forge lines in the operator's log.
+    rule: A non-200 answer to Chat or GetJSON becomes, through statusError, an error holding the status and at most 8 KiB of the body with control and bidi characters stripped, so a hostile endpoint cannot forge lines in the operator's log.
     enforced_by:
       - test: framework/experimental/harness/provider/internal/openai.TestHTTPErrorBodyBounded
       - test: framework/experimental/harness/provider/internal/openai.TestSweepHTTPErrorPreviewIsScrubbed
+      - test: framework/experimental/harness/provider/openrouter.TestSweepModelsErrorPreviewIsScrubbed
   - id: tool-call-turn-omits-content
     rule: An assistant message with tool calls and no text is sent with no content field at all, never "content":"", while one with neither text nor tool calls keeps an empty string.
     enforced_by:
@@ -29,6 +38,11 @@ invariants:
     rule: An SSE chunk with duplicate or case-folded JSON keys ends the stream with a KindError event before any of its deltas are sent; unknown keys are still accepted.
     enforced_by:
       - test: framework/experimental/harness/provider/internal/openai.TestStreamChunkRedRefusesFoldedKeys
+  - id: one-strict-decode
+    rule: Each SSE chunk and every GetJSON body is decoded by decodeStrict, which refuses duplicate or case-folded keys at any depth before json.Unmarshal.
+    enforced_by:
+      - test: framework/experimental/harness/provider/internal/openai.TestStreamChunkRedRefusesFoldedKeys
+      - test: framework/experimental/harness/provider/openrouter.TestSweepModelsRefusesFoldedKeys
   - id: truncated-stream-ends-in-error
     rule: A body that ends without [DONE] or a finish_reason ends with a KindError carrying ErrStreamTruncated, so a cut-off answer is never taken for a finished one.
     enforced_by:
@@ -56,6 +70,14 @@ invariants:
       - test: framework/experimental/harness/provider/internal/openai.TestSweepFinishClosesOpenToolCallsBeforeStop
       - test: framework/experimental/harness/provider/internal/openai.TestChatToolUseStreaming
 decisions:
+  - id: models-fetch-through-the-wire-client
+    date: 2026-11-30
+    status: accepted
+    decision: OpenRouter's /models fetch became Client.GetJSON, and its own default client, status error, read limit and key check were removed; Chat and GetJSON share Client.do, statusError and decodeStrict, keeping the 30 second timeout for the catalog fetch and 5 minutes for a chat stream.
+    rejected:
+      - option: One timeout for both.
+        why: A catalog fetch has no reason to hang for the minutes a long answer may stream for.
+    upholds: [default-client-refuses-redirects, error-preview-bounded-and-scrubbed, one-strict-decode, one-bearer-spelling]
   - id: one-client-for-openai-compatible-providers
     date: 2026-11-18
     status: accepted
