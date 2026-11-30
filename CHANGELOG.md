@@ -197,6 +197,13 @@ few lines, and link the PR or the docs page for the rest.
   and `list -o json`, without changing decoded values
   ([#967](https://github.com/DonaldMurillo/gofastr/pull/967)).
 
+- **BREAKING:** `App.ExportStatic` names both paths when an exact redirect
+  needs a directory where a copied or generated file goes, including at a
+  parent of the stub. It now also rejects collisions that differ only in case
+  or Unicode normalization, even on filesystems that kept both paths.
+  Move the file or change the redirect source
+  ([#970](https://github.com/DonaldMurillo/gofastr/pull/970)).
+
 - **BREAKING:** `app.Redirect` and `app.RedirectPattern` now validate the
   redirect target with `handler.IsSafeRelativePath` at registration and panic
   on targets whose percent-decoded path is unsafe (such as `/%2F%2Fevil.com`
