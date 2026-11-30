@@ -103,6 +103,10 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Changed
 
+- **The harness's `skillmd.Parse` reads through an `os.Root`** over the
+  file's directory and refuses a symlinked `SKILL.md`, as the skill
+  registry already did; the registry now calls it.
+
 - **The harness maintainer export redacts every secret shape the session
   store redacts on write**, from one shared list, plus e-mail addresses
   and hex tokens. It now also catches `gho_` tokens, short `sk-` keys,

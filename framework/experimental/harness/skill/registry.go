@@ -1,8 +1,6 @@
 package skill
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"maps"
@@ -58,7 +56,7 @@ func (r *Registry) Load() error {
 			if filepath.Base(path) != "SKILL.md" {
 				return nil
 			}
-			s, err := parseSkillRooted(path)
+			s, err := skillmd.Parse(path)
 			if err != nil {
 				errs = append(errs, fmt.Errorf("%s: %w", path, err))
 				return nil
@@ -85,26 +83,6 @@ func (r *Registry) Load() error {
 	return nil
 }
 
-func parseSkillRooted(path string) (*skillmd.Skill, error) {
-	root, err := os.OpenRoot(filepath.Dir(path))
-	if err != nil {
-		return nil, fmt.Errorf("skillmd: %s: %w", path, err)
-	}
-	defer root.Close()
-	data, err := root.ReadFile(filepath.Base(path))
-	if err != nil {
-		return nil, fmt.Errorf("skillmd: %s: %w", path, err)
-	}
-	s, err := skillmd.ParseBytes(data)
-	if err != nil {
-		return nil, fmt.Errorf("skillmd: %s: %w", path, err)
-	}
-	s.Dir = filepath.Dir(path)
-	sum := sha256.Sum256(data)
-	s.SHA256 = hex.EncodeToString(sum[:])
-	return s, nil
-}
-
 // Tier1Catalog returns every loaded skill's name and description, sorted by name.
 func (r *Registry) Tier1Catalog() []skillmd.Tier1 {
 	r.mu.RLock()
@@ -128,7 +106,7 @@ func (r *Registry) Activate(name string) (string, error) {
 	if e.bodyLoaded {
 		return e.body, nil
 	}
-	parsed, err := parseSkillRooted(e.path)
+	parsed, err := skillmd.Parse(e.path)
 	if err != nil {
 		return "", err
 	}
