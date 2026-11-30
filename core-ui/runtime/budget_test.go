@@ -733,7 +733,14 @@ const (
 	// module could load and every core sink must use it
 	// (TestRuntimeSwapsUnderTrustedTypes, check.TestLintTrustedTypesSinks_RepoIsClean):
 	// 16943 measured → 17043, plus 2.
-	coreGoalGZ = 12718 + 60 + 30 + 113 + 79 + 55 + 33 + 65 + 71 + 73 + 79 + 67 + 33 + 26 + 174 + 3 + 8 + 519 + 97 + 49 + 11 + 3 + 421 + 46 + 211 + 13 + 19 + 8 + 28 + 28 + 114 + 40 + 118 + 37 + 16 + 30 + 84 + 100 + 18 + 52 + 10 + 127 + 4 + 20 + 8 + 35 + 7 + 21 + 42 + 22 + 1 + 6 + 8 + 3 + 2 + 84 + 22 + 139 - 8 + 15 + 51 + 3 + 11 - 2 + 62 + 94 + 50 - 16 + 16 + 27 + 160 + 19 + 57 + 7 + 88 + 101
+	// The 2026-11-30 top-layer merge adds 50: _raise, the one step that
+	// shows a manual popover and drops the attribute on a refusal, moves
+	// into the kernel from the popover module and the headless toast stack
+	// and disclosure, the one place every module can count on
+	// (TestPopoverTheBrowserWillNotRaiseStillDraws,
+	// framework/ui TestToastStackTheBrowserWillNotRaiseStillDraws and
+	// TestPopupPanelTheBrowserWillNotRaiseStillDraws): 17043 → 17093, plus 2.
+	coreGoalGZ = 12718 + 60 + 30 + 113 + 79 + 55 + 33 + 65 + 71 + 73 + 79 + 67 + 33 + 26 + 174 + 3 + 8 + 519 + 97 + 49 + 11 + 3 + 421 + 46 + 211 + 13 + 19 + 8 + 28 + 28 + 114 + 40 + 118 + 37 + 16 + 30 + 84 + 100 + 18 + 52 + 10 + 127 + 4 + 20 + 8 + 35 + 7 + 21 + 42 + 22 + 1 + 6 + 8 + 3 + 2 + 84 + 22 + 139 - 8 + 15 + 51 + 3 + 11 - 2 + 62 + 94 + 50 - 16 + 16 + 27 + 160 + 19 + 57 + 7 + 88 + 101 + 50
 	// The window is still the constraint that matters, and the artifact still
 	// fits inside it in every deployment: nothing in the framework compresses
 	// runtime.js, so the bytes a browser receives are compressed by nginx, a
@@ -1275,7 +1282,11 @@ const (
 	// was measured smallest of four (a same-origin check on script URLs,
 	// +29, and a shared parse helper, +6, were left out). Two bytes of
 	// clearance, cliff fixture re-run.
-	coreCongestionWindowGZ = 19704
+	// The kernel's _raise (see coreGoalGZ) measures 19762 at level 1 (+60).
+	// It cannot carve: it is the one step the popover module and the
+	// headless toast and disclosure modules share, and only the kernel is
+	// loaded before each of them. Two bytes of clearance, cliff fixture re-run.
+	coreCongestionWindowGZ = 19764
 )
 
 // TestCoreBudgetAtPreLayout pins the opt-in budget derivation
@@ -1456,6 +1467,8 @@ func TestCoreBudgetAtPreLayout(t *testing.T) {
 		"a head script's text is not read as tags": 88, // (l1: 121)
 		// Measured 16943 → 17043 (2026-11-21), plus 2: TestRuntimeSwapsUnderTrustedTypes.
 		"every core HTML write and script URL goes through the Trusted Types policy": 101,
+		// Measured 17043 → 17093 (2026-11-30): TestPopoverTheBrowserWillNotRaiseStillDraws.
+		"the kernel's _raise is the one manual-popover step": 50,
 	}
 	sum := preLayoutCoreGZ + clearanceGZ
 	for _, v := range itemised {
@@ -2238,7 +2251,8 @@ func TestEmbedSizeBudgets(t *testing.T) {
 		// 12365 measured + 2 (2026-11-21): the frame document runs under the
 		// default CSP's Trusted Types enforcement, so the kernel's policy and
 		// the mount's _html call ship here too (TestRuntimeSwapsUnderTrustedTypes).
-		frameBudgetGZ = 12*1024 + 79
+		// 12418 measured + 2 (2026-11-30): the kernel's _raise ships here too.
+		frameBudgetGZ = 12*1024 + 132
 	)
 
 	loader, err := EmbedLoaderJS()

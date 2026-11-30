@@ -336,8 +336,7 @@
     if (!p || !p.showPopover) return;
     if (!d.open) return p.removeAttribute('popover');
     if (getComputedStyle(p).positionAnchor !== '--hui-disclosure') return;
-    p.setAttribute('popover', 'manual');
-    try { p.showPopover(); return true; } catch (_) { p.removeAttribute('popover'); }
+    return NS._raise(p);
   }
 
   // ─── listeners, installed once ───────────────────────────────────
