@@ -7,18 +7,6 @@ docs:
   - framework/docs/content/reactivity.md
 on_change:
   - A new or renamed data-cui-* attribute gets its row in the core-ui/ARCHITECTURE.md attribute table and a runtime test in the same change.
-twins:
-  - job: Raise an element into the top layer as a manual popover, and drop the popover attribute when the browser refuses, since a [popover] out of the top layer is not drawn.
-    why: Each module that raises something loads on its own, and none can count on another being there; the headless modules cannot assume the widget runtime is loaded (disclosure and tooltip run on pages with none, and a toast can show before widgets.js arrives), and the popover module is the step's only caller in the runtime.
-    sites:
-      - path: core-ui/runtime/src/popover.js
-        note: place(), for an anchored popover's widget root.
-      - path: framework/headless/feedback.js
-        note: syncLayer, for a toast stack's widget, which may rise before widgets.js loads.
-      - path: framework/headless/disclosure.js
-        note: lift, for a menu or dropdown panel the kit's sheet anchors.
-      - path: framework/headless/tooltip.js
-        note: the upgrade and open of a Tooltip's pop; exempt from dropping the attribute, since the tip shows only while open and a refused show leaves it closed until the next hover or focus tries again. A browser that always refuses never shows the tip, because the upgrade turns the sheet's hover reveal off (since pull request 919).
 invariants:
   - id: sinks-go-through-the-trusted-types-policy
     rule: The kernel creates exactly one Trusted Types policy, named middleware.TrustedTypesPolicy, and every HTML string and script URL the runtime, its modules and the shipped behaviours hand the DOM passes through it, so a page under the default CSP raises no Trusted Types violation on first load, module loads, a poll swap, an html-mode signal, a navigation inside or across shells, or Back.
@@ -132,6 +120,16 @@ invariants:
       - test: core-ui/runtime.TestPopoverInAClosingDialogClosesWithIt
       - test: core-ui/runtime.TestPopoverTheBrowserWillNotRaiseStillDraws
       - test: core-ui/runtime.TestPopoverWithoutThePopoverAPIIsStillPlaced
+  - id: one-manual-popover-step
+    rule: The kernel's _raise is the one step that shows an element as a manual popover and drops the popover attribute when showPopover throws, and the popover module, headless-feedback's toast stack and headless-disclosure's anchored panel each call it; no runtime or headless module carries its own copy.
+    enforced_by:
+      - test: core-ui/runtime.TestRaiseIsTheOneManualPopoverStep
+      - test: core-ui/runtime.TestPopoverTheBrowserWillNotRaiseStillDraws
+      - test: framework/ui.TestToastStackTheBrowserWillNotRaiseStillDraws
+      - test: framework/ui.TestPopupPanelTheBrowserWillNotRaiseStillDraws
+    applies:
+      - framework/headless/feedback.js
+      - framework/headless/disclosure.js
   - id: anchored-popover-goes-with-its-trigger
     rule: A trigger inside an open auto popover (a phone sheet) holds the anchored popover inside that popover, so a click in it neither light-dismisses the sheet nor drops focus behind it, and the anchored popover closes when the sheet does and goes back to <body>, even when the sheet closed while the popover was still loading; a modal dialog nearer the trigger keeps the root the widget runtime mounted inside it, live; opened again from outside any auto popover, a root a closed one still holds goes back to <body>. The screen cache never saves a root the sheet holds, so a Back to the page does not bring back a copy of it. After a client navigation, an anchored popover whose trigger left the page closes.
     enforced_by:
@@ -253,3 +251,16 @@ decisions:
       - option: Tear down on the dialog's close event.
         why: Chromium fires close with the next animation frame, so under load the closed dialog stayed in the page and the answer waited 300 to 900 ms in headless Chrome.
     upholds: [confirm-closes-in-the-closing-task]
+  - id: one-manual-popover-step
+    date: 2026-11-30
+    status: accepted
+    decision: The show-as-manual-popover step with its refusal drop lives once, as the kernel's _raise; the copies in the popover module's place(), headless-feedback's syncLayer and headless-disclosure's lift were removed.
+    rejected:
+      - option: Keep a copy in each module because each loads on its own.
+        why: Every runtime module and headless behaviour is loaded by the kernel's loadModule, so the kernel is always there first, as the headless modules' existing calls to NS._isTabStop and NS._html already assume; the cost is 50 bytes of core gzip, itemised in the core budget.
+      - option: Have headless-tooltip call _raise too.
+        why: A tooltip keeps its popover attribute when a show is refused and stays closed until the next hover or focus, because the upgrade turned the sheet's hover reveal off; dropping the attribute would change that, so its show is a different step.
+      - option: Have the dev layout layer call _raise.
+        why: framework/dev's overlay hides and re-shows its host to stay on top and keeps the attribute on a refusal; it is a dev tool, not a runtime module.
+    revisit_if: A module that raises a manual popover can load without the kernel.
+    upholds: [one-manual-popover-step]

@@ -673,6 +673,12 @@
     _isTabStop: el => el.tabIndex >= 0 && !el.matches(':disabled') && window.__gofastr._rendered(el),
     /** The first Tab stop under root, for initial focus. */
     _firstStop: root => Array.from(root.querySelectorAll(window.__gofastr._focusSel)).find(window.__gofastr._isTabStop),
+    /** Show el as a manual popover in the top layer; a refusal drops the
+        attribute so el still draws. True when el rose. */
+    _raise(el) {
+      el.setAttribute('popover', 'manual');
+      try { el.showPopover(); return true; } catch (_) { el.removeAttribute('popover'); }
+    },
 
     /** The layout demand modules' seam table (src/envelope.js,
         src/loading.js, src/parts.js, src/transition.js). The navigator
