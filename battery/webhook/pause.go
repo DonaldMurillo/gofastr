@@ -134,7 +134,7 @@ func (m *MemoryStore) RecordOutcome(_ context.Context, id string, dead bool, pau
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	s, ok := m.subscribers[id]
-	if !ok {
+	if !ok || !s.Active {
 		return false, nil
 	}
 	if !dead {
@@ -143,9 +143,6 @@ func (m *MemoryStore) RecordOutcome(_ context.Context, id string, dead bool, pau
 			s.Revision++
 			m.subscribers[id] = s
 		}
-		return false, nil
-	}
-	if !s.Active {
 		return false, nil
 	}
 	s.ConsecutiveFailures++
