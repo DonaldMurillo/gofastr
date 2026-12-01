@@ -354,31 +354,46 @@ func TestPopoverEscapedWithFocusInsideOpensDrawn(t *testing.T) {
 
 // A trigger removed while already out of view, so its in-view state does
 // not change, still closes its popover at once. A swap puts content of the
-// same size in its place, so nothing scrolls to run a placement.
+// same size in its place, so nothing scrolls to run a placement. An
+// icon-only trigger, padded with no content, has an empty content box.
 func TestPopoverClosesWhenItsHiddenTriggerIsRemoved(t *testing.T) {
-	srv := inViewServer(t)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
-	if err := chromedp.Run(ctx,
-		chromedp.Navigate(srv.URL+"/"),
-		chromedp.WaitVisible(`#ready`, chromedp.ByID),
-		until(runtimeReady),
-		chromedp.Click(`#bell-box`, chromedp.ByID),
-		until(notesDrawn),
-		chromedp.Evaluate(`document.getElementById('outside').focus()`, nil),
-		chromedp.Evaluate(`document.getElementById('box').scrollTop = 300`, nil),
-		until(notesHidden),
-		chromedp.Evaluate(`(() => { window.__scrolled = 0; window.addEventListener('scroll', () => window.__scrolled++, true);
-			const b = document.getElementById('bell-box'), r = b.getBoundingClientRect(), s = document.createElement('div');
-			s.style.cssText = 'width: ' + r.width + 'px; height: ' + r.height + 'px'; b.replaceWith(s); })()`, nil),
-	); err != nil {
-		t.Fatalf("chromedp: %v", err)
-	}
-	if err := chromedp.Run(ctx, until(notesRoot+`.hasAttribute('hidden') && !`+notesRoot+`.matches(':popover-open')`)); err != nil {
-		t.Fatalf("the popover stayed open after its out-of-view trigger was swapped out with no scroll (%v)", err)
-	}
-	var scrolled int
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`window.__scrolled`, &scrolled)); err != nil || scrolled != 0 {
-		t.Fatalf("the swap scrolled %d times (%v); the test needs a removal nothing scrolls after", scrolled, err)
+	for name, prep := range map[string]string{
+		"text":  ``,
+		"empty": `(() => { const b = document.getElementById('bell-box'); b.textContent = ''; b.style.padding = '10px'; })()`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			srv := inViewServer(t)
+			ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
+			acts := []chromedp.Action{
+				chromedp.Navigate(srv.URL + "/"),
+				chromedp.WaitVisible(`#ready`, chromedp.ByID),
+				until(runtimeReady),
+			}
+			if prep != "" {
+				acts = append(acts, chromedp.Evaluate(prep, nil))
+			}
+			acts = append(acts,
+				chromedp.Click(`#bell-box`, chromedp.ByID),
+				until(notesDrawn),
+				chromedp.Evaluate(`document.getElementById('outside').focus()`, nil),
+				chromedp.Evaluate(`document.getElementById('box').scrollTop = 300`, nil),
+				until(notesHidden),
+				frames(),
+				chromedp.Evaluate(`(() => { document.getElementById('box').style.overflowAnchor = 'none'; window.__scrolled = 0; window.addEventListener('scroll', () => window.__scrolled++, true);
+					const b = document.getElementById('bell-box'), r = b.getBoundingClientRect(), s = document.createElement('div');
+					s.style.cssText = 'display: inline-block; vertical-align: top; width: ' + r.width + 'px; height: ' + r.height + 'px'; b.replaceWith(s); })()`, nil),
+			)
+			if err := chromedp.Run(ctx, acts...); err != nil {
+				t.Fatalf("chromedp: %v", err)
+			}
+			if err := chromedp.Run(ctx, until(notesRoot+`.hasAttribute('hidden') && !`+notesRoot+`.matches(':popover-open')`)); err != nil {
+				t.Fatalf("the popover stayed open after its out-of-view trigger was swapped out with no scroll (%v)", err)
+			}
+			var scrolled int
+			if err := chromedp.Run(ctx, chromedp.Evaluate(`window.__scrolled`, &scrolled)); err != nil || scrolled != 0 {
+				t.Fatalf("the swap scrolled %d times (%v); the test needs a removal nothing scrolls after", scrolled, err)
+			}
+		})
 	}
 }
 
