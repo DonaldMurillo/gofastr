@@ -116,7 +116,8 @@ func (b *Battery) refuse(w http.ResponseWriter, r *http.Request, page string, st
 	res := results[name]
 	if isRPC(r) {
 		message := res.key.Text(r.Context())
-		body := map[string]any{"error": message}
+		status = handler.ErrorStatus(status)
+		body := handler.ErrorBody(status, message, name)
 		if len(fields) > 0 {
 			fieldErrors := make(map[string]string, len(fields))
 			for _, field := range fields {
