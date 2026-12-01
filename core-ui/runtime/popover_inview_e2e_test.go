@@ -14,6 +14,7 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 	"github.com/chromedp/chromedp"
+	"github.com/chromedp/chromedp/kb"
 )
 
 func inViewServer(t *testing.T) *httptest.Server {
@@ -183,7 +184,7 @@ func drawnAfterBoxScroll(t *testing.T, steps ...chromedp.Action) bool {
 	}
 	acts = append(acts, steps...)
 	acts = append(acts,
-		// Opening moves focus into the popover, which keeps it drawn.
+		// Focus outside, so the popover's focus rule does not keep it drawn.
 		chromedp.Evaluate(`document.getElementById('outside').focus()`, nil),
 		chromedp.Evaluate(`document.getElementById('box').scrollTop = 300`, nil),
 		chromedp.Sleep(400*time.Millisecond),
@@ -228,6 +229,9 @@ func TestPopoverReanchoredStopsWatchingTheOldTrigger(t *testing.T) {
 	if !drawnAfterBoxScroll(t,
 		chromedp.Evaluate(`window.__gofastr._anchorPopover('notes', document.getElementById('bell-page'), 'bottom')`, nil),
 		until(`window.__gofastr._widgets.notes.anchorTrigger === document.getElementById('bell-page') && `+notesDrawn),
+		// Let the new observer's first report land before the old trigger
+		// scrolls, or that report can redraw a popover the leak hid.
+		chromedp.Sleep(300*time.Millisecond),
 	) {
 		t.Fatal("a popover anchored to a trigger in view was hidden when the trigger it left scrolled away")
 	}
@@ -254,6 +258,20 @@ func TestPopoverHoldingFocusStaysDrawn(t *testing.T) {
 	}
 	if state != "note-btn|visible" {
 		t.Fatalf("with focus inside, after its trigger scrolled away the popover is (focus|visibility) %s, want note-btn|visible", state)
+	}
+	// A focusout that leaves focus where it was (a window switch) and a
+	// click on the popover's own text keep it drawn and open.
+	if err := chromedp.Run(ctx,
+		chromedp.Evaluate(`document.getElementById('note-btn').dispatchEvent(new FocusEvent('focusout', {bubbles: true, relatedTarget: null}))`, nil),
+		chromedp.Sleep(200*time.Millisecond),
+		chromedp.Click(`#note-body`, chromedp.ByID),
+		chromedp.Sleep(300*time.Millisecond),
+		chromedp.Evaluate(`[`+notesRaised+`, getComputedStyle(`+notesRoot+`).visibility].join('|')`, &state),
+	); err != nil {
+		t.Fatalf("chromedp: %v", err)
+	}
+	if state != "true|visible" {
+		t.Fatalf("after a focusout that kept focus and a click on its text the popover is (open|visibility) %s, want true|visible", state)
 	}
 	if err := chromedp.Run(ctx,
 		chromedp.Evaluate(`document.getElementById('outside').focus()`, nil),
@@ -291,5 +309,36 @@ func TestPopoverClosedWhileHiddenOpensDrawnUnanchored(t *testing.T) {
 	}
 	if vis != "visible" {
 		t.Fatalf("a popover closed while hidden, opened again with no anchor, is %s, want visible", vis)
+	}
+}
+
+// Escape with focus inside a popover kept drawn while its trigger is out
+// of view returns focus to the trigger without hiding the closed root
+// again: opened later with no anchor, it is drawn.
+func TestPopoverEscapedWithFocusInsideOpensDrawn(t *testing.T) {
+	srv := inViewServer(t)
+	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
+	var vis string
+	if err := chromedp.Run(ctx,
+		chromedp.Navigate(srv.URL+"/"),
+		chromedp.WaitVisible(`#ready`, chromedp.ByID),
+		until(runtimeReady),
+		chromedp.Click(`#bell-box`, chromedp.ByID),
+		until(notesDrawn),
+		chromedp.Evaluate(`document.getElementById('note-btn').focus()`, nil),
+		chromedp.Evaluate(`document.getElementById('box').scrollTop = 300`, nil),
+		chromedp.Sleep(300*time.Millisecond),
+		chromedp.KeyEvent(kb.Escape),
+		until(notesRoot+`.hasAttribute('hidden')`),
+		chromedp.Sleep(200*time.Millisecond),
+		chromedp.Evaluate(`document.getElementById('box').scrollTop = 0`, nil),
+		chromedp.Evaluate(`window.__gofastr.openWidget('notes')`, nil),
+		until(`!`+notesRoot+`.hasAttribute('hidden')`),
+		chromedp.Evaluate(`getComputedStyle(`+notesRoot+`).visibility`, &vis),
+	); err != nil {
+		t.Fatalf("chromedp: %v", err)
+	}
+	if vis != "visible" {
+		t.Fatalf("a popover closed by Escape with focus inside, opened again with no anchor, is %s, want visible", vis)
 	}
 }

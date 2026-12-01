@@ -229,11 +229,11 @@
   const FLOAT_PROPS = ['position', 'top', 'left', 'right', 'bottom', 'visibility'];
   const floating = new Map(); // details -> {end}
 
-  // Whether rect r pokes out of a box that clips d, or with gone, lies
+  // Whether rect r pokes out of a box that clips el, or with gone, lies
   // wholly outside one (a trigger scrolled out of its box).
-  function clipped(d, r, gone) {
+  function clipped(from, r, gone) {
     const root = document.documentElement;
-    for (let el = d.parentElement; el && el !== document.body && el !== root; el = el.parentElement) {
+    for (let el = from.parentElement; el && el !== document.body && el !== root; el = el.parentElement) {
       const cs = getComputedStyle(el);
       if (cs.overflowX === 'visible' && cs.overflowY === 'visible') continue;
       const b = el.getBoundingClientRect();
@@ -267,7 +267,8 @@
     const h = p.offsetHeight;
     // And the trigger after: a panel laid out inside the box could give
     // the box a scrollbar, which moved the trigger.
-    const t = (controllerOf(d) || d).getBoundingClientRect();
+    const c = controllerOf(d) || d;
+    const t = c.getBoundingClientRect();
     let top = t.bottom + gap;
     if (top + h > vh - GUTTER && t.top - gap - h >= GUTTER) top = t.top - gap - h;
     let left = floating.get(d).end ? t.right - w : t.left;
@@ -278,7 +279,7 @@
     // Hidden while the trigger is scrolled out of view or out of a box
     // that clips it, as a tooltip is (twinned); a panel holding focus
     // stays drawn, since hiding it would drop focus to <body>.
-    p.style.visibility = (t.bottom <= 0 || t.top >= vh || clipped(d, t, 1)) && !p.contains(document.activeElement) ? 'hidden' : '';
+    p.style.visibility = (t.bottom <= 0 || t.top >= vh || t.right <= 0 || t.left >= vw || clipped(c, t, 1)) && !p.contains(document.activeElement) ? 'hidden' : '';
   }
 
   // A transformed, filtered or contained ancestor is a fixed panel's
@@ -319,6 +320,9 @@
       }
     });
   };
+  // A floating panel that held focus while its trigger was out of view
+  // hides once focus has left it.
+  document.addEventListener('focusout', () => setTimeout(follow));
   let watching = false;
   const syncFloatWatch = () => {
     if (floating.size > 0 && !watching) {
