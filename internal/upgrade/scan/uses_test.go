@@ -11,6 +11,15 @@ import (
 var siteHeaderSym = upgrade.Symbol{Pkg: "example.com/kit/ui", Name: "SiteHeader"}
 var withHeaderSym = upgrade.Symbol{Pkg: "example.com/kit/ui", Name: "Layout", Member: "WithHeader"}
 
+// wantUseHit scans an app whose main.go is src for a note that finds sym
+// and wants one hit, at the first occurrence of anchor.
+func wantUseHit(t *testing.T, src string, sym upgrade.Symbol, anchor string) {
+	t.Helper()
+	n := &upgrade.Note{Find: upgrade.Find{Uses: []upgrade.Symbol{sym}}}
+	res := mustRun(t, newWorkspace(t, defaultKit, map[string]string{"main.go": src}), n)
+	wantHits(t, res, n, hitAt(src, anchor, "main.go", sym.String()))
+}
+
 func TestUsesCall(t *testing.T) {
 	src := `package main
 
@@ -20,9 +29,7 @@ func main() {
 	_ = ui.SiteHeader("t")
 }
 `
-	n := &upgrade.Note{Find: upgrade.Find{Uses: []upgrade.Symbol{siteHeaderSym}}}
-	res := mustRun(t, newWorkspace(t, defaultKit, map[string]string{"main.go": src}), n)
-	wantHits(t, res, n, hitAt(src, "SiteHeader", "main.go", siteHeaderSym.String()))
+	wantUseHit(t, src, siteHeaderSym, "SiteHeader")
 }
 
 func TestUsesMethodValue(t *testing.T) {
@@ -36,9 +43,7 @@ func main() {
 	f("h")
 }
 `
-	n := &upgrade.Note{Find: upgrade.Find{Uses: []upgrade.Symbol{withHeaderSym}}}
-	res := mustRun(t, newWorkspace(t, defaultKit, map[string]string{"main.go": src}), n)
-	wantHits(t, res, n, hitAt(src, "WithHeader", "main.go", withHeaderSym.String()))
+	wantUseHit(t, src, withHeaderSym, "WithHeader")
 }
 
 func TestUsesCallSplitLines(t *testing.T) {
@@ -53,9 +58,7 @@ func main() {
 		)
 }
 `
-	n := &upgrade.Note{Find: upgrade.Find{Uses: []upgrade.Symbol{siteHeaderSym}}}
-	res := mustRun(t, newWorkspace(t, defaultKit, map[string]string{"main.go": src}), n)
-	wantHits(t, res, n, hitAt(src, "SiteHeader", "main.go", siteHeaderSym.String()))
+	wantUseHit(t, src, siteHeaderSym, "SiteHeader")
 }
 
 func TestUsesImportAlias(t *testing.T) {
@@ -67,9 +70,7 @@ func main() {
 	_ = kitui.SiteHeader("t")
 }
 `
-	n := &upgrade.Note{Find: upgrade.Find{Uses: []upgrade.Symbol{siteHeaderSym}}}
-	res := mustRun(t, newWorkspace(t, defaultKit, map[string]string{"main.go": src}), n)
-	wantHits(t, res, n, hitAt(src, "SiteHeader", "main.go", siteHeaderSym.String()))
+	wantUseHit(t, src, siteHeaderSym, "SiteHeader")
 }
 
 func TestUsesPromotedField(t *testing.T) {
@@ -85,9 +86,7 @@ func main() {
 	// The symbol names the DECLARING type (Embedded), and the hit reports
 	// that symbol even though the app spells the embedding type (Wrapper).
 	sym := upgrade.Symbol{Pkg: "example.com/kit/ui", Name: "Embedded", Member: "Promoted"}
-	n := &upgrade.Note{Find: upgrade.Find{Uses: []upgrade.Symbol{sym}}}
-	res := mustRun(t, newWorkspace(t, defaultKit, map[string]string{"main.go": src}), n)
-	wantHits(t, res, n, hitAt(src, "Promoted", "main.go", sym.String()))
+	wantUseHit(t, src, sym, "Promoted")
 }
 
 func TestUsesCompositeKey(t *testing.T) {
@@ -102,9 +101,7 @@ func main() {
 }
 `
 	sym := upgrade.Symbol{Pkg: "example.com/kit/ui", Name: "ButtonConfig", Member: "ExtraAttrs"}
-	n := &upgrade.Note{Find: upgrade.Find{Uses: []upgrade.Symbol{sym}}}
-	res := mustRun(t, newWorkspace(t, defaultKit, map[string]string{"main.go": src}), n)
-	wantHits(t, res, n, hitAt(src, "ExtraAttrs", "main.go", sym.String()))
+	wantUseHit(t, src, sym, "ExtraAttrs")
 }
 
 func TestUsesGenericInstantiation(t *testing.T) {
@@ -259,9 +256,7 @@ func main() {
 	// The app spells the re-export alias; the note names the type that
 	// declares it.
 	sym := upgrade.Symbol{Pkg: "example.com/kit/ui", Name: "Layout"}
-	n := &upgrade.Note{Find: upgrade.Find{Uses: []upgrade.Symbol{sym}}}
-	res := mustRun(t, newWorkspace(t, defaultKit, map[string]string{"main.go": src}), n)
-	wantHits(t, res, n, hitAt(src, "Layout{", "main.go", sym.String()))
+	wantUseHit(t, src, sym, "Layout{")
 }
 
 func TestUsesAliasFieldAccess(t *testing.T) {
@@ -275,9 +270,7 @@ func main() {
 }
 `
 	sym := upgrade.Symbol{Pkg: "example.com/kit/ui", Name: "Layout", Member: "Title"}
-	n := &upgrade.Note{Find: upgrade.Find{Uses: []upgrade.Symbol{sym}}}
-	res := mustRun(t, newWorkspace(t, defaultKit, map[string]string{"main.go": src}), n)
-	wantHits(t, res, n, hitAt(src, "Title", "main.go", sym.String()))
+	wantUseHit(t, src, sym, "Title")
 }
 
 func TestUsesAliasTypeAssertion(t *testing.T) {
@@ -291,9 +284,7 @@ func main() {
 }
 `
 	sym := upgrade.Symbol{Pkg: "example.com/kit/ui", Name: "Layout"}
-	n := &upgrade.Note{Find: upgrade.Find{Uses: []upgrade.Symbol{sym}}}
-	res := mustRun(t, newWorkspace(t, defaultKit, map[string]string{"main.go": src}), n)
-	wantHits(t, res, n, hitAt(src, "Layout)", "main.go", sym.String()))
+	wantUseHit(t, src, sym, "Layout)")
 }
 
 func TestUsesPkgUnderBuildDir(t *testing.T) {
@@ -334,9 +325,7 @@ func main() {
 `
 	// A selection on an alias-typed receiver already keys on the
 	// declaring type; this pins that.
-	n := &upgrade.Note{Find: upgrade.Find{Uses: []upgrade.Symbol{withHeaderSym}}}
-	res := mustRun(t, newWorkspace(t, defaultKit, map[string]string{"main.go": src}), n)
-	wantHits(t, res, n, hitAt(src, "WithHeader", "main.go", withHeaderSym.String()))
+	wantUseHit(t, src, withHeaderSym, "WithHeader")
 }
 
 func TestUsesInterfaceImplNoImport(t *testing.T) {
