@@ -36,7 +36,7 @@ func TestSignalPaintMatchesSSRStamp(t *testing.T) {
 		0, 7, -3, int32(0), uint(5), 0.0, math.Copysign(0, -1), 0.1, -2.5, 1e-7, 0.000001,
 		1e21, 1.23e23, 123456.5, float32(0.1), float32(1e-7), json.Number("1e-400"),
 		json.Number("1e400"), json.Number("-1e400"), json.Number("-0"), json.Number("1.50"),
-		int64(1<<53 + 1), -(1<<60 + 1), uint64(math.MaxUint64),
+		int64(1<<53 + 1), int64(-(1<<60 + 1)), uint64(math.MaxUint64),
 		nil, []string{"a<b", "c"}, []string{}, []int(nil), map[string]int{"10": 1, "9": 2, "a": 3, "01": 4},
 		map[string]any{}, paintPair{A: "&", B: 2}, (*paintPair)(nil), []any{map[string]any{"10": "x", "9": []int{1}}},
 		[]byte("hi"), &s,
