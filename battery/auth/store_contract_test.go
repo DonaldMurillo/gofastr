@@ -174,8 +174,13 @@ func TestTwoFAStoreContract(t *testing.T) {
 			if got, _ := s.GetTwoFA(ctx, "u1"); got != nil {
 				t.Errorf("after delete CAS = %+v", got)
 			}
-			if err := s.SetTwoFA(ctx, "u1", &TwoFAState{Secret: "S"}); err != nil {
+			set := &TwoFAState{Secret: "S", BackupCodes: slices.Clone(codes)}
+			if err := s.SetTwoFA(ctx, "u1", set); err != nil {
 				t.Fatal(err)
+			}
+			set.BackupCodes[0] = "tampered"
+			if got, err := s.GetTwoFA(ctx, "u1"); err != nil || got == nil || !slices.Equal(got.BackupCodes, codes) {
+				t.Fatalf("after SetTwoFA = %+v, %v; the store must not share the caller's slice", got, err)
 			}
 			if err := s.DeleteTwoFA(ctx, "u1"); err != nil {
 				t.Fatal(err)

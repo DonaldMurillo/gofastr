@@ -57,9 +57,10 @@ invariants:
       - test: internal/fileperm.TestRestrictOpenFileKeepsObjectIdentity
       - test: internal/fileperm.TestOwnerWritesProtectWindowsACL
   - id: open-refuses-symlinked-leaf
-    rule: OpenNoFollow and OpenOwnerOnly refuse a path whose last component is a live or dangling symlink with ErrSymlinkLeaf and touch nothing through it, and OpenOwnerOnly tightens a file it opens to owner-only; the harness log, kiln's journal and battery/log's file sink open through them.
+    rule: OpenNoFollow and OpenOwnerOnly refuse a path whose last component is a live or dangling symlink with ErrSymlinkLeaf and touch nothing through it, and OpenOwnerOnly tightens a file it opens to owner-only; the harness log, kiln's journal and battery/log's file sink open through them. On Unix the open itself carries O_NOFOLLOW, so a symlink swapped in after the Lstat check is refused too, and its ELOOP is reported as ErrSymlinkLeaf.
     enforced_by:
       - test: internal/fileperm.TestOpenOwnerOnlyRefusesSymlinkLeafAndTightens
+      - test: internal/fileperm.TestOpenLeafRefusesSymlinkWithoutLstat
       - test: framework/experimental/harness/logging.TestDailyWriterRedSymlinkRefused
       - test: kiln/journal.TestOpenJournalRefusesSymlinkLeaf
       - test: battery/log.TestFileSinkRefusesSymlink

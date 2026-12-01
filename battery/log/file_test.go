@@ -145,7 +145,7 @@ func TestFileSinkRefusesSymlink(t *testing.T) {
 	}
 	link := filepath.Join(dir, "app.log")
 	if err := os.Symlink(realTarget, link); err != nil {
-		t.Fatal(err)
+		t.Skipf("symlinks unavailable: %v", err)
 	}
 	if _, err := FileSink(link, FileOpts{}); err == nil {
 		t.Fatal("FileSink opened a symlinked log path; expected a symlinked-leaf refusal")

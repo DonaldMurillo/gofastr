@@ -3,7 +3,7 @@ title: SQL builder and config bounds validation, JSON cursor refusal, nullable S
 notes:
   - change: "BREAKING - harness engine.FormatArgvSummary moved to permission.ArgvSummary"
     breaking: true
-    hits: review
+    hits: edit
     guidance: "Call permission.ArgvSummary from framework/experimental/harness/tool/permission instead; it takes the same tool name and arguments and returns the same summary."
     find:
       uses:

@@ -61,9 +61,10 @@ invariants:
       - test: core/mcp.TestServerGateClosesResourceSubscribe
       - test: core/mcp.TestInitializeAndPingStayOpenUnderServerGate
   - id: one-protocol-rule-for-both-servers
-    rule: core/mcp and the harness control-plane MCP server negotiate initialize with NegotiateProtocolVersion, refuse an MCP-Protocol-Version header with VersionHeaderError (400 and -32600 over HTTP, POST and GET), decode an envelope with DecodeEnvelope (-32700 for bytes that are not JSON, 400 and -32600 for a duplicate, case-folded or unknown key at any depth) and answer an unknown tool with ToolNotFound (-32602), so both give one table of requests the same status, code, message and revision.
+    rule: core/mcp and the harness control-plane MCP server negotiate initialize with NegotiateProtocolVersion, decode a message with DecodeRequest (-32700 for bytes that are not JSON, 400 and -32600 for a duplicate, case-folded or unknown key at any depth or a notification without jsonrpc 2.0 and a method), check an HTTP POST's MCP headers with HTTPHeaderRefusal (400, -32600 from VersionHeaderError, also on GET, and -32020 for a per-request revision header whose request declares none in _meta), refuse a request's id and jsonrpc version with EnvelopeRefusal (-32600, 200 over HTTP), answer ping with an empty result and an unknown tool with ToolNotFound (-32602), so both give one table of requests the same status, code, message and revision. The harness serves only initialize-negotiated revisions, so a request core/mcp would serve under the per-request 2026-07-28 revision gets 400 and -32022 from it, with data.supported listing only the handshake revisions.
     enforced_by:
       - test: framework/experimental/harness/control/mcpserver.TestMCPProtocolParity
+      - test: framework/experimental/harness/control/mcpserver.TestHTTPRefusesPerRequestRevision
       - test: core/mcp.TestInitializeNegotiatesVersion
       - test: core/mcp.TestVersionHeaderRefusesUnsupported
       - test: core/mcp.TestEnvelopeErrorCodes
