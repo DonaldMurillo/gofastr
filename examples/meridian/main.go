@@ -126,6 +126,8 @@ func main() {
 	// The queue first: its bulk runner joins the entity UI's extensions,
 	// which RegisterGenerated builds the UI from.
 	setupQueue(fwApp, db)
+	// Before RegisterGenerated, which mounts the Webhooks screen over it.
+	setupWebhooks(fwApp, db)
 	appExtensions.FilesURL = filesURL
 	RegisterGenerated(fwApp, site, db)
 	mountFiles(fwApp)
@@ -133,7 +135,7 @@ func main() {
 	// override, see screen_home.go / screen_pricing.go), a sitemap of the
 	// marketing pages only, and a robots.txt that keeps the authed app,
 	// admin, and framework internals out of the index.
-	fwApp.Mount(uihost.New(site,
+	siteHost = uihost.New(site,
 		uihost.WithStaticDir("static"),
 		uihost.WithAppIcon(appIconPNG()),
 		uihost.WithFontPreload("", meridianFonts...),
@@ -145,7 +147,8 @@ func main() {
 			ExcludePaths: []string{"/app", "/admin", "/login", "/signup"},
 		}),
 		uihost.WithRobots(uihost.RobotsConfig{Disallow: []string{"/app", "/admin", "/__gofastr/"}}),
-	))
+	)
+	fwApp.Mount(siteHost)
 	// Public SDK docs + downloads at /docs/api. The artifacts come from
 	// `gofastr generate sdk` (gen/sdk/dist is build output, not committed);
 	// the reference pages render live from the registry either way.
