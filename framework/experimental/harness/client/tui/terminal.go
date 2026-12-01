@@ -238,7 +238,7 @@ func (t *TUI) renderEvent(env control.EventEnvelope) {
 		t.dismissSpinner()
 		t.collapseThinkingBurst()
 		t.ensureBlankBefore()
-		t.appendMultiline("● ", fmt.Sprintf("%s(%s)", textsafe.ScrubTerminal(v.Tool), textsafe.ScrubTerminal(summarizeArgs(v.Args))))
+		t.appendMultiline(toolCallPrefix, fmt.Sprintf("%s(%s)", textsafe.ScrubTerminal(v.Tool), textsafe.ScrubTerminal(summarizeArgs(v.Args))))
 		t.assistantOpen = false
 	case control.ToolCallProgress:
 		t.appendMultiline("  ⎿ ", truncate(textsafe.ScrubTerminal(v.Partial), 400))
@@ -933,18 +933,22 @@ func (t *TUI) draw() {
 	visual := make([]string, 0, len(t.scrollback)*2)
 	code := make([]bool, 0, len(t.scrollback)*2)
 	body := make([]bool, 0, len(t.scrollback)*2)
+	literal := make([]bool, 0, len(t.scrollback)*2)
 	var fence fenceTracker
+	var calls toolCallTracker
 	for _, line := range t.scrollback {
 		if strings.HasPrefix(line, spinnerLineMarker) {
 			line = string(spinnerGlyph(t.spinnerFrame)) + line[len(spinnerLineMarker):]
 		}
 		inCode := fence.next(line)
+		inCall := calls.next(line)
 		var isBody bool
 		line, isBody = strings.CutPrefix(line, bodyLineMarker)
 		for j, row := range wrapLine(line, contentWidth) {
 			visual = append(visual, row)
 			code = append(code, inCode)
 			body = append(body, isBody && j == 0)
+			literal = append(literal, inCall)
 		}
 	}
 
@@ -959,7 +963,7 @@ func (t *TUI) draw() {
 		if !body[i] {
 			styled = colorizeMarker(styled)
 		}
-		if !code[i] {
+		if !code[i] && !literal[i] {
 			styled = renderMarkdownInline(styled)
 		}
 		_, _ = fmt.Fprintf(t.out, "%s%s\r\n", gutter(), styled)
