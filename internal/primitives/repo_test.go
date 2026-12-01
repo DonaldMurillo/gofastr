@@ -165,3 +165,24 @@ func TestCoveredPackagesHaveNoUnownedFile(t *testing.T) {
 		}
 	}
 }
+
+// TestNoTwinWaitsToBeMerged holds this repository to one implementation per
+// job (tools.primitives.registry/no-twin-waits-to-be-merged). The format
+// still reads an entry with no status, because older trees and the replay
+// eval's overlays hold such entries.
+//
+//gofastr:test-reads primitives/
+func TestNoTwinWaitsToBeMerged(t *testing.T) {
+	c, _, err := Load("../..")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	for _, p := range c.Primitives {
+		for _, twin := range p.Twins {
+			if !twin.Apart() {
+				t.Errorf("%s: twins entry %q waits to be merged: make its sites one implementation that every site calls, or, only where the code cannot be shared, mark it status: apart with a why and parity tests", p.ID, twin.Job)
+			}
+		}
+	}
+}
