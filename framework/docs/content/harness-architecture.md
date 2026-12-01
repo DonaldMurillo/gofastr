@@ -1431,9 +1431,10 @@ it never sees how clients are wired.
   multiplexer.
 - **No mid-turn input.** A second `SendInput` arriving while a turn
   is in progress is rejected with
-  `Error{Reason: TurnInProgress}`, whose message names the
-  connection (`originator`) and the `principal` that started the
-  turn. The sender must `CancelTurn` first.
+  `Error{Reason: TurnInProgress}`. Its message names no one: the
+  sender may hold another token, and the running turn's `originator`
+  is already on its `TurnStarted` event for clients attached to the
+  session. The sender must `CancelTurn` first.
 - **Originator tracking.** The `Client.ID()` of the sender is
   recorded on the turn and surfaces on every event for that turn
   as `OriginatorID`; its `Client.Principal()` is recorded too and

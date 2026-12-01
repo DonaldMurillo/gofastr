@@ -3,6 +3,7 @@ package multiplex
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -58,8 +59,8 @@ func heldTurn(t *testing.T, m *Mux, owner control.Client) ids.SessionID {
 }
 
 // Two sockets of one token are two connections with one principal: both
-// attach, and a second SendInput names the running turn's connection and
-// principal.
+// attach, and a second SendInput is refused with the running turn's
+// connection on the error and no one named in its message.
 func TestTurnOwnerIsThePrincipal(t *testing.T) {
 	m := New()
 	tok := ids.Principal(ids.NewJTI())
@@ -77,8 +78,11 @@ func TestTurnOwnerIsThePrincipal(t *testing.T) {
 	if !errors.As(err, &tip) {
 		t.Fatalf("second SendInput: %v, want TurnInProgressError", err)
 	}
-	if tip.OriginatorID != a.ID() || tip.Principal != tok {
-		t.Errorf("TurnInProgressError names %s / %s, want %s / %s", tip.OriginatorID, tip.Principal, a.ID(), tok)
+	if tip.OriginatorID != a.ID() {
+		t.Errorf("TurnInProgressError.OriginatorID %s, want %s", tip.OriginatorID, a.ID())
+	}
+	if msg := tip.Error(); strings.Contains(msg, string(tok)) || strings.Contains(msg, string(a.ID())) {
+		t.Errorf("TurnInProgressError says %q, naming who holds the turn", msg)
 	}
 	call := ids.NewCallID()
 	m.Subscribe(session, call)

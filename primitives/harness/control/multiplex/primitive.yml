@@ -6,10 +6,11 @@ docs:
   - framework/docs/content/harness-architecture.md
 invariants:
   - id: one-turn-per-session
-    rule: A SendInput that arrives while a turn runs on the session is refused with *TurnInProgressError naming the connection and the principal that started the running turn, whatever transport either came from.
+    rule: A SendInput that arrives while a turn runs on the session is refused with *TurnInProgressError, whatever transport either came from; its OriginatorID is the connection that started the turn, and its message names neither that connection nor its token's JTI, since the refused sender may hold another token.
     enforced_by:
       - test: framework/experimental/harness/control/multiplex.TestSendInputRejectsMidTurn
       - test: framework/experimental/harness/control/multiplex.TestTurnOwnerIsThePrincipal
+      - test: framework/experimental/harness/control/mcpserver.TestHTTPToolCallsDispatchAsTokenPrincipal
   - id: slot-free-before-turn-ended
     rule: The turn slot is released through the engine's OnTurnEnd hook before TurnEnded is published, so a client that sends on seeing TurnEnded is never refused as mid-turn.
     enforced_by:

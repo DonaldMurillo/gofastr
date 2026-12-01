@@ -147,8 +147,7 @@ func (m *Mux) handleSendInput(_ context.Context, c control.Client, cmd control.S
 		return ErrUnknownSession
 	}
 	if !st.turnBusy.CompareAndSwap(false, true) {
-		o := st.owner()
-		return &TurnInProgressError{OriginatorID: o.id, Principal: o.principal}
+		return &TurnInProgressError{OriginatorID: st.owner().id}
 	}
 	st.turnOriginator.Store(turnOwner{id: c.ID(), principal: c.Principal()})
 	turnCtx, cancelTurn := context.WithCancelCause(st.engine.Tree.Context())
@@ -256,14 +255,13 @@ var (
 	ErrUnhandledCommand       = errors.New("multiplex: command not handled at this layer")
 )
 
-// TurnInProgressError matches control.ReasonTurnInProgress on the wire; it names the connection and the principal that started the running turn.
+// TurnInProgressError matches control.ReasonTurnInProgress on the wire; OriginatorID is the connection that started the running turn, and Error names no one, since the refused caller may hold another token.
 type TurnInProgressError struct {
 	OriginatorID ids.ClientID
-	Principal    ids.Principal
 }
 
 func (e *TurnInProgressError) Error() string {
-	return "multiplex: another client is sending input (originator " + string(e.OriginatorID) + ", principal " + string(e.Principal) + ")"
+	return "multiplex: another client is sending input"
 }
 
 func (s *engineState) mu() *sessionLock {
