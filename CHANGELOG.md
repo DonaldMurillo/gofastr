@@ -42,9 +42,11 @@ few lines, and link the PR or the docs page for the rest.
   and it answers `ping`. See [MCP](framework/docs/content/mcp.md).
 - **`handler.ErrorBody` and `handler.ErrorStatus`** build the flat JSON
   error envelope and clamp its status to 400-599. `handler.WriteError`,
-  the auth battery and the CRUD routes all use them, so the auth battery
-  no longer sends an empty `"reason"`, and `WriteError`'s keys now come in
-  sorted order. See
+  the auth battery, the CRUD routes and the admin's ops posts all use
+  them, so the auth battery no longer sends an empty `"reason"`,
+  `WriteError`'s keys now come in sorted order, and an admin ops refusal
+  sent as JSON now carries `"code"`, `"success":false` and its result name
+  as `"reason"` beside `"error"` and `"fields"`. See
   [Core packages](framework/docs/content/core-packages.md).
 
 - **`headless.DropHooks`, `DropListHooks` and `DropStatusHooks`** return
@@ -456,9 +458,10 @@ few lines, and link the PR or the docs page for the rest.
 - **The harness control socket closes on an unmasked client frame**, as
   RFC 6455 5.1 requires and `core/stream` already did, and every close it
   sends for a bad frame carries a status: 1002 for a protocol error, 1009
-  for a message over 4 MiB. A 64-bit frame length with its top bit set is a
-  protocol error (1002) on both sockets instead of an oversized message
-  (1009).
+  for a message over 4 MiB, and 1008 for a command sent with a token that
+  no longer verifies, which used to close with no status. A 64-bit frame
+  length with its top bit set is a protocol error (1002) on both sockets
+  instead of an oversized message (1009).
 - **A menu or dropdown panel is where it shows from the moment it
   opens.** It used to sit in the page's flow until the next task, and
   after a scroll its first position in the top layer could be where the
