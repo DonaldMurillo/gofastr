@@ -193,8 +193,9 @@ grades the results.
   `tmp-<name>` already there that is a symlink or belongs to another
   account. Without `-work`,
   the workspaces go in a new directory in the account's home.
-- **Programs:** the agent program (`-claude`) and `go` must be in an
-  absolute directory on the account's `PATH` and executable by everyone.
+- **Programs:** the agent program (`-claude`), `git` and `go` must be in
+  an absolute directory on the account's `PATH` and executable by
+  everyone. The eval checks `git` and `go` before the first cell starts.
 
 ## What it does not show
 
