@@ -215,12 +215,12 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Changed
 
-- **`upload.LocalStorage.Delete` on a missing key now returns nil**
+- **BREAKING: `upload.LocalStorage.Delete` on a missing key now returns nil**
   instead of an error wrapping `os.ErrNotExist`. A key naming a directory
   also returns nil and leaves the directory, as `storage.LocalStorage`
   already did. Code that checked `errors.Is(err, os.ErrNotExist)` keeps
   working.
-- **`upload.LocalStorage.Save` refuses a key that is not portable to
+- **BREAKING: `upload.LocalStorage.Save` refuses a key that is not portable to
   Windows**, one holding a control byte or one starting with `\`, with
   `upload.ErrInvalidKey`, as `storage.LocalStorage` did. Objects already
   stored under such keys stay readable and removable.
@@ -229,7 +229,7 @@ few lines, and link the PR or the docs page for the rest.
   loses that trailing extension, and one starting with a Windows device
   name (`con.tar.gz`) gets an underscore after it, so `upload.Handler` and
   file fields store it instead of answering `500`.
-- **An entity with a file or image field is refused at registration** when
+- **BREAKING: an entity with a file or image field is refused at registration** when
   the entity or field name is a Windows device name (`aux`, `con`, `nul`)
   or ends in a dot or space, since every upload under it would fail. See
   [Uploads](framework/docs/content/uploads.md).
