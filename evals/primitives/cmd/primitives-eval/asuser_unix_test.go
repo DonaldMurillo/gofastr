@@ -3,6 +3,8 @@
 package main
 
 import (
+	"errors"
+	"io/fs"
 	"os"
 	"os/exec"
 	"os/user"
@@ -33,6 +35,10 @@ func nobodyWork(t *testing.T) (*user.User, string) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { os.RemoveAll(work) })
+	// lookupRunAs returns -work with its symlinks resolved.
+	if work, err = filepath.EvalSymlinks(work); err != nil {
+		t.Fatal(err)
+	}
 	// lookupRunAs leaves an existing -work's mode alone, so open it here.
 	if err := os.Chmod(work, 0o711); err != nil {
 		t.Fatal(err)
@@ -88,6 +94,48 @@ func TestRunAsRefusesAWorkTheAccountCannotEnter(t *testing.T) {
 	_, _, err := lookupRunAs("nobody", filepath.Join(closed, "work"))
 	if err == nil || !strings.Contains(err.Error(), "cannot enter "+closed) {
 		t.Fatalf("lookupRunAs under a 0700 directory = %v, want a refusal naming %s", err, closed)
+	}
+	if _, err := os.Lstat(filepath.Join(closed, "work")); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("a refused -work the eval made is still there: %v", err)
+	}
+}
+
+func TestRunAsMakesNoParentsOfWork(t *testing.T) {
+	_, work := nobodyWork(t)
+	missing := filepath.Join(work, "missing")
+	if _, _, err := lookupRunAs("nobody", filepath.Join(missing, "work")); err == nil {
+		t.Fatal("lookupRunAs accepted a -work whose parent does not exist")
+	}
+	if _, err := os.Lstat(missing); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("lookupRunAs left %s behind: %v", missing, err)
+	}
+}
+
+func TestRunAsChecksTheDirectoriesAWorkSymlinkLeadsThrough(t *testing.T) {
+	_, work := nobodyWork(t)
+	closed := filepath.Join(work, "closed")
+	target := filepath.Join(closed, "target")
+	if err := os.MkdirAll(target, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(target, 0o711); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(work, "link")
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := lookupRunAs("nobody", link); err == nil || !strings.Contains(err.Error(), "cannot enter "+closed) {
+		t.Fatalf("lookupRunAs on a symlink into a 0700 directory = %v, want a refusal naming %s", err, closed)
+	}
+}
+
+func TestRunAsRefusesAnEvalNotRunAsRoot(t *testing.T) {
+	saved := geteuid
+	geteuid = func() int { return 1000 }
+	t.Cleanup(func() { geteuid = saved })
+	if _, _, err := lookupRunAs("nobody", t.TempDir()); err == nil || !strings.Contains(err.Error(), "the eval must run as root") {
+		t.Fatalf("lookupRunAs as uid 1000 = %v, want the root requirement", err)
 	}
 }
 
