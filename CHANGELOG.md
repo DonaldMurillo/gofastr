@@ -447,8 +447,8 @@ few lines, and link the PR or the docs page for the rest.
   can no longer approve its own prompt from a second socket or MCP call.
   Each REST request is now its own connection, so a REST-started turn's
   `originator` is no longer the same across requests. The
-  `TurnInProgress` message now names the turn's `principal` as well.
-  A custom `control.Client` must add `Principal()`.
+  `TurnInProgress` message names neither the turn's connection nor its
+  token, since the refused sender may hold another token. A custom `control.Client` must add `Principal()`.
 
 - The harness control socket closes on a malformed WebSocket frame
   header: a reserved bit set or a length not in its minimal encoding is

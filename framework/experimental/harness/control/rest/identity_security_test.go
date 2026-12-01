@@ -89,7 +89,7 @@ func (heldProvider) Chat(ctx context.Context, _ *provider.Request) (<-chan provi
 
 // Every REST request is its own connection, with a fresh ClientID, and
 // every request made with one token is that token's principal: a second
-// input while the first one's turn runs is refused naming the JTI.
+// input while the first one's turn runs is refused without naming the JTI.
 func TestRestConnectionPerRequestPrincipalPerToken(t *testing.T) {
 	s, session, eng, _ := newWiredTestServer(t)
 	tokA := classToken(t, s, session, control.IdentityHuman)
@@ -149,7 +149,7 @@ func TestRestConnectionPerRequestPrincipalPerToken(t *testing.T) {
 	}
 	defer post(held, tok, "cancel", `{}`)
 	rec := post(held, tok, "input", input)
-	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "principal "+string(jti)) {
-		t.Fatalf("second input of the same token: %d %s, want 409 naming principal %s", rec.Code, rec.Body, jti)
+	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "TurnInProgress") || strings.Contains(rec.Body.String(), string(jti)) {
+		t.Fatalf("second input of the same token: %d %s, want 409 TurnInProgress naming no principal", rec.Code, rec.Body)
 	}
 }

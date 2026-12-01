@@ -31,7 +31,7 @@ decisions:
   - id: split-connection-from-principal
     date: 2026-12-01
     status: accepted
-    decision: control.Client carries two identities, ID for the connection and Principal for the token behind it. rest's tokenClientID, which made one ClientID per token, is gone; every transport makes a fresh ClientID per connection and takes the Principal from the verified token's JTI, the only stable identity a token has (claims carry no subject). An in-process client is its own principal, and a stdio MCP server is one principal for all its calls. Events keep the connection ID as originator, and TurnInProgressError names both.
+    decision: control.Client carries two identities, ID for the connection and Principal for the token behind it. rest's tokenClientID, which made one ClientID per token, is gone; every transport makes a fresh ClientID per connection and takes the Principal from the verified token's JTI, the only stable identity a token has (claims carry no subject). An in-process client is its own principal, and a stdio MCP server is one principal for all its calls. Events keep the connection ID as originator, and TurnInProgressError carries it but its message names no one, so a refused caller on another token never learns the holder's JTI.
     rejected:
       - option: One ClientID per token on every transport.
         why: Attach keeps one entry per ID and refuses a duplicate, so a second socket or a concurrent MCP call of the same token could not attach.

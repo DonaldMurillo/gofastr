@@ -47,7 +47,7 @@ func readUntil(t *testing.T, conn net.Conn, want string) string {
 
 // Two sockets dialled with one token are two connections of one
 // principal: both attach and see the turn one of them starts, and the
-// other's input is refused naming the token's JTI.
+// other's input is refused without naming the token's JTI.
 func TestWSTwoSocketsOfOneTokenOnePrincipal(t *testing.T) {
 	session := ids.NewSessionID()
 	bus := engine.NewBus(session)
@@ -83,7 +83,7 @@ func TestWSTwoSocketsOfOneTokenOnePrincipal(t *testing.T) {
 		t.Fatalf("second socket missed the turn the first started: %q", got)
 	}
 	sendCommandFrame(t, second, input)
-	if got := readUntil(t, second, "principal "+string(jti)); !strings.Contains(got, "principal "+string(jti)) {
-		t.Fatalf("second socket's input: %q, want a refusal naming principal %s", got, jti)
+	if got := readUntil(t, second, "sending input"); !strings.Contains(got, "another client is sending input") || strings.Contains(got, string(jti)) {
+		t.Fatalf("second socket's input: %q, want a turn-in-progress refusal naming no principal", got)
 	}
 }
