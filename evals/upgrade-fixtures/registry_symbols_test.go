@@ -499,6 +499,9 @@ type pkgSymbols struct {
 	// it. (A type alias is the same object to the type checker, so the
 	// scan resolves it and it is not listed here.)
 	reexports map[upgrade.Symbol][]string
+	// aliases maps a type alias declared here (type X = pkg.Y) to the
+	// type it names, whose members are the alias's members.
+	aliases map[string]upgrade.Symbol
 }
 
 func (p *pkgSymbols) hasMember(typeName, member string) bool {
@@ -679,7 +682,7 @@ func (s *symbolSource) indexAt(ref, dir string) (*pkgSymbols, error) {
 }
 
 func newPkgSymbols() *pkgSymbols {
-	return &pkgSymbols{decls: map[string]bool{}, members: map[string]map[string]bool{}, reexports: map[upgrade.Symbol][]string{}}
+	return &pkgSymbols{decls: map[string]bool{}, members: map[string]map[string]bool{}, reexports: map[upgrade.Symbol][]string{}, aliases: map[string]upgrade.Symbol{}}
 }
 
 func (p *pkgSymbols) member(typeName, name string) {
@@ -725,7 +728,10 @@ func (p *pkgSymbols) addFile(file *ast.File) {
 				case *ast.TypeSpec:
 					p.decls[sp.Name.Name] = true
 					if sp.Assign.IsValid() {
-						continue // a type alias declares no members
+						if sym, ok := target(sp.Type); ok {
+							p.aliases[sp.Name.Name] = sym
+						}
+						continue // a type alias declares no members of its own
 					}
 					switch t := sp.Type.(type) {
 					case *ast.StructType:

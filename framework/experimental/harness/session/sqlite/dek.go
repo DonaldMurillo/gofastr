@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 
@@ -24,13 +25,17 @@ type DEKHeader struct {
 
 const dekHeaderVersion = 1
 
-// LoadOrCreateDEK unwraps the DEK at <dbPath>.dek with the 32-byte kek, creating one if the header cannot be read, and returns it with the header path.
+// LoadOrCreateDEK unwraps the DEK at <dbPath>.dek with the 32-byte kek, creating one only when the header does not exist, and returns it with the header path.
 func LoadOrCreateDEK(dbPath string, kek []byte) ([]byte, string, error) {
 	if len(kek) != 32 {
 		return nil, "", fmt.Errorf("sqlite: KEK must be 32 bytes")
 	}
 	headerPath := dbPath + ".dek"
-	if data, err := os.ReadFile(headerPath); err == nil {
+	data, err := os.ReadFile(headerPath)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil, "", fmt.Errorf("sqlite: read DEK header: %w", err)
+	}
+	if err == nil {
 		var h DEKHeader
 		if err := json.Unmarshal(data, &h); err != nil {
 			return nil, "", err

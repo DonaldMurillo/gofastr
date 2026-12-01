@@ -58,7 +58,7 @@ store := storage.NewLocalStorage("./uploads",
 | `WithTempDir(dir)` (`storage.` or `upload.`) | Stage each save in `dir` instead of beside the target. A `dir` outside the base stages through absolute paths, since a rename cannot cross the pinned root. |
 | `BaseDir` | The directory every key resolves under. |
 
-- `Save` refuses, with `upload.ErrInvalidKey`, a key that is not portable to Windows (a `:`, a reserved device name such as `NUL`, a component ending in a space or `.`), a control byte or a leading `\`. `Get`, `GetRange`, `Exists` and `Delete` still reach an object an earlier release stored under such a key.
+- `Save` refuses, with `upload.ErrInvalidKey`, a key that is not portable to Windows (a `:`, a reserved device name such as `NUL`, a component ending in a space or `.`), a control byte or a leading `\`. `Get`, `GetRange`, `Exists` and `Delete` still reach an object an earlier release stored under such a key. `upload.CheckKeySegment(s)` applies the same rule to one path segment, and every key `upload.UniqueFilename` mints passes it.
 - `Delete` of a missing key returns nil. A key naming a directory is no object: `Get` and `GetRange` return `upload.ErrNotFound`, `Exists` reports false, and `Delete` returns nil and leaves the directory.
 - No error names the absolute storage root; errors quote the key.
 

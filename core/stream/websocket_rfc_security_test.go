@@ -430,6 +430,7 @@ func TestProtocolErrorsCloseWithStatus(t *testing.T) {
 		"data frame mid-fragment":  {[][]byte{openText, maskedClientFrame(wsopcodeText, []byte("b"))}, 1002},
 		"frame past ReadLimit":     {[][]byte{maskedClientFrame(wsopcodeText, bytes.Repeat([]byte("x"), 32))}, 1009},
 		"message past ReadLimit":   {[][]byte{openText, bigCont}, 1009},
+		"64-bit length, top bit":   {[][]byte{{0x81, 0x80 | 127, 0x80, 0, 0, 0, 0, 0, 0, 1}}, 1002},
 	} {
 		t.Run(name, func(t *testing.T) {
 			conn, cli := newReadPumpConn(t, WSConfig{

@@ -221,8 +221,12 @@ func (c *Conn) run(parentCtx context.Context) {
 	assembling := false
 	for {
 		fin, op, payload, err := c.readFrame(gate.MaxCommandBytes - len(msg))
-		if _, protocol := errors.AsType[*wsframe.ProtocolError](err); protocol || errors.Is(err, errFrameTooLarge) {
-			c.writeClose()
+		if _, protocol := errors.AsType[*wsframe.ProtocolError](err); protocol {
+			c.writeClose(wsframe.CloseProtocolError)
+			return
+		}
+		if errors.Is(err, errFrameTooLarge) {
+			c.writeClose(wsframe.CloseMessageTooBig)
 			return
 		}
 		if err != nil {
@@ -231,7 +235,7 @@ func (c *Conn) run(parentCtx context.Context) {
 		switch op {
 		case opcodeText, opcodeContinuation:
 			if (op == opcodeText) == assembling {
-				c.writeClose()
+				c.writeClose(wsframe.CloseProtocolError)
 				return
 			}
 			msg = append(msg, payload...)
@@ -241,13 +245,13 @@ func (c *Conn) run(parentCtx context.Context) {
 				msg = nil
 			}
 		case opcodeClose:
-			c.writeClose()
+			_ = c.writeFrame(opcodeClose, nil)
 			return
 		case opcodePing:
 			c.writeFrame(opcodePong, payload)
 		case opcodePong:
 		default:
-			c.writeClose()
+			c.writeClose(wsframe.CloseProtocolError)
 			return
 		}
 	}
@@ -270,7 +274,7 @@ func (c *Conn) handleText(ctx context.Context, payload []byte) {
 	}
 	if _, err := auth.Verify(c.encoder, c.revocations, c.token, time.Now()); err != nil {
 		c.writeText(controlError("token rejected: " + err.Error()))
-		c.writeClose()
+		c.writeClose(wsframe.ClosePolicyViolation)
 		_ = c.netConn.Close()
 		return
 	}
@@ -352,6 +356,9 @@ func (c *Conn) readFrame(room int) (fin bool, op byte, payload []byte, err error
 	if !h.IsControl() && h.Length > uint64(room) {
 		return false, 0, nil, fmt.Errorf("%w (%d bytes)", errFrameTooLarge, h.Length)
 	}
+	if err := wsframe.RequireMask(h); err != nil {
+		return false, 0, nil, err
+	}
 	_ = c.netConn.SetReadDeadline(time.Now().Add(wsFrameReadTimeout))
 	payload, err = wsframe.ReadPayload(c.reader, h)
 	_ = c.netConn.SetReadDeadline(time.Time{})
@@ -365,8 +372,8 @@ func (c *Conn) writeText(payload []byte) {
 	_ = c.writeFrame(opcodeText, payload)
 }
 
-func (c *Conn) writeClose() {
-	_ = c.writeFrame(opcodeClose, nil)
+func (c *Conn) writeClose(code uint16) {
+	_ = c.writeFrame(opcodeClose, wsframe.ClosePayload(code))
 }
 
 func (c *Conn) writeFrame(op byte, payload []byte) error {

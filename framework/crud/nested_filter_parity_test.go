@@ -1,19 +1,21 @@
 package crud
 
 import (
+	"errors"
 	"fmt"
 	"net/url"
 	"reflect"
 	"strings"
 	"testing"
 
+	"github.com/DonaldMurillo/gofastr/core/i18n"
 	"github.com/DonaldMurillo/gofastr/core/schema"
 	"github.com/DonaldMurillo/gofastr/framework/entity"
 	"github.com/DonaldMurillo/gofastr/framework/filter"
 )
 
 // One table of nested filters through ?rel.field= and through NestedFilter:
-// both accept the same filters with the same column, op and values, and refuse the rest alike.
+// both accept the same filters with the same column, op and values, and refuse the rest with the same reason.
 func TestNestedFilterSurfacesAgree(t *testing.T) {
 	users := entity.Define("users", entity.EntityConfig{
 		Name: "users", Table: "users", Fields: []schema.Field{
@@ -21,7 +23,9 @@ func TestNestedFilterSurfacesAgree(t *testing.T) {
 			{Name: "nick_name", Type: schema.String},
 			{Name: "secret", Type: schema.String, NoQuery: true},
 			{Name: "pass", Type: schema.String, Hidden: true},
+			{Name: "manager_id", Type: schema.String},
 		},
+		Relations: []entity.Relation{entity.BelongsTo("manager", "users", "manager_id")},
 	}.WithTimestamps(false))
 	posts := entity.Define("posts", entity.EntityConfig{
 		Name: "posts", Table: "posts",
@@ -33,24 +37,27 @@ func TestNestedFilterSurfacesAgree(t *testing.T) {
 	for i := range many {
 		many[i] = fmt.Sprint(i)
 	}
+	maxHops := "author" + strings.Repeat(".manager", maxIncludeDepth-1)
 	for _, tc := range []struct {
 		name   string
 		spec   NestedFilter
-		wantOK bool
+		reason i18n.Phrase // zero when both surfaces accept the filter
 	}{
-		{"eq", NestedFilter{Relation: "author", Field: "age", Op: filter.OpEq, Value: "5"}, true},
-		{"gte", NestedFilter{Relation: "author", Field: "age", Op: filter.OpGte, Value: "5"}, true},
-		{"camel field", NestedFilter{Relation: "author", Field: "nickName", Op: filter.OpLike, Value: "al"}, true},
-		{"in", NestedFilter{Relation: "author", Field: "age", Op: filter.OpIn, Values: []string{"1", "2"}}, true},
-		{"bad value", NestedFilter{Relation: "author", Field: "age", Op: filter.OpEq, Value: "abc"}, false},
-		{"bad in value", NestedFilter{Relation: "author", Field: "age", Op: filter.OpIn, Values: []string{"1", "x"}}, false},
-		{"in over cap", NestedFilter{Relation: "author", Field: "age", Op: filter.OpIn, Values: many}, false},
-		{"like on int", NestedFilter{Relation: "author", Field: "age", Op: filter.OpLike, Value: "1"}, false},
-		{"no_query", NestedFilter{Relation: "author", Field: "secret", Op: filter.OpEq, Value: "x"}, false},
-		{"hidden", NestedFilter{Relation: "author", Field: "pass", Op: filter.OpEq, Value: "x"}, false},
-		{"unknown field", NestedFilter{Relation: "author", Field: "nope", Op: filter.OpEq, Value: "x"}, false},
-		{"unknown relation", NestedFilter{Relation: "editor", Field: "age", Op: filter.OpEq, Value: "1"}, false},
-		{"too many hops", NestedFilter{Relation: strings.Repeat("author.", maxIncludeDepth+1) + "author", Field: "age", Op: filter.OpEq, Value: "1"}, false},
+		{"eq", NestedFilter{Relation: "author", Field: "age", Op: filter.OpEq, Value: "5"}, i18n.Phrase{}},
+		{"gte", NestedFilter{Relation: "author", Field: "age", Op: filter.OpGte, Value: "5"}, i18n.Phrase{}},
+		{"camel field", NestedFilter{Relation: "author", Field: "nickName", Op: filter.OpLike, Value: "al"}, i18n.Phrase{}},
+		{"in", NestedFilter{Relation: "author", Field: "age", Op: filter.OpIn, Values: []string{"1", "2"}}, i18n.Phrase{}},
+		{"self relation", NestedFilter{Relation: "author.manager", Field: "age", Op: filter.OpEq, Value: "1"}, i18n.Phrase{}},
+		{"max hops", NestedFilter{Relation: maxHops, Field: "age", Op: filter.OpEq, Value: "1"}, i18n.Phrase{}},
+		{"bad value", NestedFilter{Relation: "author", Field: "age", Op: filter.OpEq, Value: "abc"}, reasonNestedFilter},
+		{"bad in value", NestedFilter{Relation: "author", Field: "age", Op: filter.OpIn, Values: []string{"1", "x"}}, reasonNestedFilter},
+		{"in over cap", NestedFilter{Relation: "author", Field: "age", Op: filter.OpIn, Values: many}, reasonNestedInListOverCap},
+		{"like on int", NestedFilter{Relation: "author", Field: "age", Op: filter.OpLike, Value: "1"}, reasonNestedFilter},
+		{"no_query", NestedFilter{Relation: "author", Field: "secret", Op: filter.OpEq, Value: "x"}, reasonNestedNotFilterable},
+		{"hidden", NestedFilter{Relation: "author", Field: "pass", Op: filter.OpEq, Value: "x"}, reasonNestedUnknownField},
+		{"unknown field", NestedFilter{Relation: "author", Field: "nope", Op: filter.OpEq, Value: "x"}, reasonNestedUnknownField},
+		{"unknown relation", NestedFilter{Relation: "editor", Field: "age", Op: filter.OpEq, Value: "1"}, reasonNestedUnknownRel},
+		{"too many hops", NestedFilter{Relation: maxHops + ".manager", Field: "age", Op: filter.OpEq, Value: "1"}, reasonNestedTooManyHops},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			key := tc.spec.Relation + "." + tc.spec.Field
@@ -63,10 +70,13 @@ func TestNestedFilterSurfacesAgree(t *testing.T) {
 			}
 			viaHTTP, httpErr := parseNestedFiltersValues(url.Values{key: values}, posts, reg)
 			viaGo, goErr := resolveNestedFilters(posts, reg, []NestedFilter{tc.spec})
-			if (httpErr == nil) != tc.wantOK || (goErr == nil) != tc.wantOK {
-				t.Fatalf("HTTP err %v, in-process err %v; want ok=%v from both", httpErr, goErr, tc.wantOK)
+			if got, want := nestedReason(httpErr), tc.reason.Key(); got != want {
+				t.Errorf("HTTP refusal %q (%v), want %q", got, httpErr, want)
 			}
-			if !tc.wantOK {
+			if got, want := nestedReason(goErr), tc.reason.Key(); got != want {
+				t.Errorf("in-process refusal %q (%v), want %q", got, goErr, want)
+			}
+			if t.Failed() || !tc.reason.IsZero() {
 				return
 			}
 			h, g := viaHTTP[0], viaGo[0]
@@ -76,4 +86,17 @@ func TestNestedFilterSurfacesAgree(t *testing.T) {
 			}
 		})
 	}
+}
+
+// nestedReason is err's outermost reason key, "" for nil and "unphrased" for an error without one.
+func nestedReason(err error) string {
+	if err == nil {
+		return ""
+	}
+	var p i18n.Phrased
+	if !errors.As(err, &p) {
+		return "unphrased"
+	}
+	reason, _ := p.Phrased()
+	return reason.Key()
 }
