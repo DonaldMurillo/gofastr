@@ -196,6 +196,13 @@ few lines, and link the PR or the docs page for the rest.
   v5 leaves dotfiles out.
 
 ### Fixed
+- **An anchored popover follows its trigger out of view**
+  ([#949](https://github.com/DonaldMurillo/gofastr/issues/949)). It is
+  hidden while its trigger is scrolled off the page or out of a box that
+  scrolls, and shows again when the trigger comes back, as a tooltip
+  does. A trigger removed from the page (an island swap, a poll) closes
+  its popover at once instead of at the next scroll.
+
 - **`decide.Redirect`** percent-encodes spaces in screen policy redirect
   headers for HTML, in-app navigation (including `X-Gofastr-Document` for
   an absolute URL), and negotiated Markdown. For example, `/search?q=a b`
