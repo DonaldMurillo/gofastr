@@ -10,6 +10,7 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/control"
 	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/control/auth"
+	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/control/multiplex"
 	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/engine"
 	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/ids"
 	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/provider"
@@ -89,7 +90,9 @@ func (heldProvider) Chat(ctx context.Context, _ *provider.Request) (<-chan provi
 
 // Every REST request is its own connection, with a fresh ClientID, and
 // every request made with one token is that token's principal: a second
-// input while the first one's turn runs is refused without naming the JTI.
+// input while the first one's turn runs is refused without naming the JTI,
+// and an agent token answering a prompt raised in its own turn from another
+// request is refused as self-approval, which another agent token is not.
 func TestRestConnectionPerRequestPrincipalPerToken(t *testing.T) {
 	s, session, eng, _ := newWiredTestServer(t)
 	tokA := classToken(t, s, session, control.IdentityHuman)
@@ -151,5 +154,26 @@ func TestRestConnectionPerRequestPrincipalPerToken(t *testing.T) {
 	rec := post(held, tok, "input", input)
 	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "TurnInProgress") || strings.Contains(rec.Body.String(), string(jti)) {
 		t.Fatalf("second input of the same token: %d %s, want 409 TurnInProgress naming no principal", rec.Code, rec.Body)
+	}
+
+	agentSess := ids.NewSessionID()
+	agentBus := engine.NewBus(agentSess)
+	t.Cleanup(agentBus.Close)
+	s.Mux.RegisterEngine(engine.NewEngine(agentSess, agentBus, heldProvider{}, "fake", engine.NewDispatcher(agentBus, tool.NewRegistry())))
+	agent := classToken(t, s, agentSess, control.IdentityAgent)
+	if rec := post(agentSess, agent, "input", input); rec.Code != http.StatusAccepted {
+		t.Fatalf("agent input: status %d (%s)", rec.Code, rec.Body)
+	}
+	defer post(agentSess, agent, "cancel", `{}`)
+	call := ids.NewCallID()
+	s.Mux.Subscribe(agentSess, call)
+	defer s.Mux.Unsubscribe(agentSess, call)
+	answer := `{"callId":"` + string(call) + `","decision":"allow"}`
+	if rec := post(agentSess, agent, "permission", answer); !strings.Contains(rec.Body.String(), multiplex.ErrAgentCannotSelfApprove.Error()) {
+		t.Errorf("the agent token answering its own turn's prompt: %d %s, want self-approval refused", rec.Code, rec.Body)
+	}
+	other := classToken(t, s, agentSess, control.IdentityAgent)
+	if rec := post(agentSess, other, "permission", answer); !strings.Contains(rec.Body.String(), multiplex.ErrHumanAnswerRequired.Error()) {
+		t.Errorf("another agent token answering: %d %s, want a human answer required", rec.Code, rec.Body)
 	}
 }

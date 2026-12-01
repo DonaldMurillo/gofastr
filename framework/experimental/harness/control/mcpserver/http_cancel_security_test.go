@@ -25,6 +25,13 @@ import (
 // bearers, the agent session and its bus.
 func hangingHTTP(t *testing.T) (string, *auth.Encoder, ids.SessionID, *engine.Bus) {
 	t.Helper()
+	url, enc, sess, bus, _ := hangingHTTPMux(t)
+	return url, enc, sess, bus
+}
+
+// hangingHTTPMux is hangingHTTP that also returns the multiplexer.
+func hangingHTTPMux(t *testing.T) (string, *auth.Encoder, ids.SessionID, *engine.Bus, *multiplex.Mux) {
+	t.Helper()
 	mux := multiplex.New()
 	cat := resources.NewCatalog()
 	sess := ids.NewSessionID()
@@ -38,7 +45,7 @@ func hangingHTTP(t *testing.T) (string, *auth.Encoder, ids.SessionID, *engine.Bu
 	enc := auth.NewEncoder(mustTestSecret(t))
 	srv := httptest.NewServer(NewHTTPHandler(New(mux, cat), enc, auth.NewRevocationList()))
 	t.Cleanup(func() { srv.Close(); bus.Close() })
-	return srv.URL, enc, sess, bus
+	return srv.URL, enc, sess, bus, mux
 }
 
 // postMCP sends one JSON-RPC message as bearer on MCP session mcpSess.

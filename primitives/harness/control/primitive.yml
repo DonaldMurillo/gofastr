@@ -12,7 +12,7 @@ invariants:
     applies:
       - framework/experimental/harness/engine/*.go
   - id: connection-and-principal
-    rule: Client.ID names one connection (a ws socket, an MCP tool call, a REST request) and Client.Principal names who is behind it (a verified token's JTI); the multiplexer attaches and fans out by ID and decides turn ownership and self-approval by Principal, so two connections of one token both attach and are one owner.
+    rule: Client.ID names one connection (a ws socket, an MCP tool call, a REST request) and Client.Principal names who is behind it (a verified token's JTI); the multiplexer attaches and fans out by ID and decides turn ownership and self-approval by Principal, so two connections of one token both attach and are one owner; on every transport an agent token's answer from a second connection to a prompt raised in its own turn is refused as self-approval, and another agent token's answer is not.
     enforced_by:
       - test: framework/experimental/harness/control/multiplex.TestTurnOwnerIsThePrincipal
       - test: framework/experimental/harness/control/multiplex.TestAgentCannotSelfApproveFromSecondConnection

@@ -45,9 +45,11 @@ func readUntil(t *testing.T, conn net.Conn, want string) string {
 	return string(all)
 }
 
-// Two sockets dialled with one token are two connections of one
-// principal: both attach and see the turn one of them starts, and the
-// other's input is refused without naming the token's JTI.
+// Two sockets dialled with one agent token are two connections of one
+// principal: both attach and see the turn one of them starts, the other's
+// input is refused without naming the token's JTI, and its answer to a
+// prompt raised in that turn is refused as self-approval, which a socket of
+// another agent token's is not.
 func TestWSTwoSocketsOfOneTokenOnePrincipal(t *testing.T) {
 	session := ids.NewSessionID()
 	bus := engine.NewBus(session)
@@ -56,7 +58,7 @@ func TestWSTwoSocketsOfOneTokenOnePrincipal(t *testing.T) {
 	secret, _ := auth.GenerateSecret()
 	enc := auth.NewEncoder(secret)
 	jti := ids.NewJTI()
-	tok, err := enc.Encode(auth.Claims{JTI: jti, Sessions: []ids.SessionID{session}, IdentityClass: control.IdentityHuman})
+	tok, err := enc.Encode(auth.Claims{JTI: jti, Sessions: []ids.SessionID{session}, IdentityClass: control.IdentityAgent})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -85,5 +87,24 @@ func TestWSTwoSocketsOfOneTokenOnePrincipal(t *testing.T) {
 	sendCommandFrame(t, second, input)
 	if got := readUntil(t, second, "sending input"); !strings.Contains(got, "another client is sending input") || strings.Contains(got, string(jti)) {
 		t.Fatalf("second socket's input: %q, want a turn-in-progress refusal naming no principal", got)
+	}
+
+	call := ids.NewCallID()
+	mux.Subscribe(session, call)
+	defer mux.Unsubscribe(session, call)
+	answer := control.AnswerPermission{SessionID: session, CallID: call, Decision: control.DecisionAllow}
+	sendCommandFrame(t, second, answer)
+	if want := multiplex.ErrAgentCannotSelfApprove.Error(); !strings.Contains(readUntil(t, second, want), want) {
+		t.Errorf("second socket of the agent token answered its own turn's prompt without a self-approval refusal")
+	}
+	otherTok, err := enc.Encode(auth.Claims{JTI: ids.NewJTI(), Sessions: []ids.SessionID{session}, IdentityClass: control.IdentityAgent})
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := dialWS(t, host, session, otherTok)
+	defer other.Close()
+	sendCommandFrame(t, other, answer)
+	if want := multiplex.ErrHumanAnswerRequired.Error(); !strings.Contains(readUntil(t, other, want), want) {
+		t.Errorf("another agent token's answer was not refused as needing a human")
 	}
 }
