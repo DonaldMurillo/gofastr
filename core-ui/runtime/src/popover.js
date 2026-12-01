@@ -273,7 +273,15 @@
   document.addEventListener('toggle', (e) => {
     if (e.newState === 'closed') closeIf((st) => st.root !== e.target && e.target.contains?.(st.root));
   }, true);
-  window.addEventListener('gofastr:navigate', () => closeIf((st) => !st.anchorTrigger.isConnected));
+  // A trigger the page brought back from the screen cache, marked while
+  // its popover was open, is not that popover's anchor now: its marks go.
+  window.addEventListener('gofastr:navigate', () => {
+    closeIf((st) => !st.anchorTrigger.isConnected);
+    const at = Object.values(NS._widgets || {}).map((st) => st?.anchorTrigger);
+    for (const t of document.querySelectorAll('[data-cui-popover-trigger]')) {
+      if (!at.includes(t)) { t.classList.remove('is-popover-trigger-active'); t.removeAttribute('data-cui-popover-trigger'); }
+    }
+  });
 
   // A root the sheet borrowed belongs on <body>, not the page: the
   // screen cache (envelope.js captureHTML) drops its copy, or a Back

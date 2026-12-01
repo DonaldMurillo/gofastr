@@ -395,7 +395,7 @@ func toggleCSS(_ style.Theme) string {
    inline run, not a label track above a control track. */
 .fui-choice {
   display: inline-flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
   gap: var(--spacing-md, 8px);
   cursor: pointer;
