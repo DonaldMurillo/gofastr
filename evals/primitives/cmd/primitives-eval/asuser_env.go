@@ -1,6 +1,7 @@
 package main
 
 import (
+	"net/url"
 	"path/filepath"
 	"strings"
 )
@@ -20,10 +21,15 @@ var passedToAccount = map[string]bool{
 	"GOEXPERIMENT": true, "GODEBUG": true, "GOROOT": true, "CGO_ENABLED": true,
 }
 
+// pathLists name the variables whose value is a list of directories: an
+// entry inside the invoker's home is dropped and the rest kept. Every
+// other variable is dropped whole when it names a path there.
+var pathLists = map[string]bool{"PATH": true, "SSL_CERT_DIR": true}
+
 // userEnv is the eval's environment for a cell run as another account:
-// the allowlisted variables, minus any that carry a URL's user and
-// password or point inside the invoking account's home, plus the
-// account's own HOME, USER, LOGNAME, TMPDIR and Go caches.
+// the allowlisted variables, minus any that may carry a credential or
+// point inside the invoking account's home, plus the account's own HOME,
+// USER, LOGNAME, TMPDIR and Go caches.
 func userEnv(env []string, invokerHome, home, name, tmp string) []string {
 	set := [][2]string{
 		{"HOME", home},
@@ -36,20 +42,22 @@ func userEnv(env []string, invokerHome, home, name, tmp string) []string {
 	out := make([]string, 0, len(env)+len(set))
 	for _, kv := range env {
 		k, v, _ := strings.Cut(kv, "=")
-		if !passedToAccount[k] && !strings.HasPrefix(k, "LC_") || carriesUserinfo(v) {
+		if !passedToAccount[k] && !strings.HasPrefix(k, "LC_") || carriesCredentials(v) {
 			continue
 		}
-		if invokerHome != "" {
+		if invokerHome != "" && pathLists[k] {
 			var kept []string
-			for _, part := range filepath.SplitList(v) {
-				if !underDir(invokerHome, part) {
-					kept = append(kept, part)
+			for _, dir := range filepath.SplitList(v) {
+				if !underDir(invokerHome, dir) {
+					kept = append(kept, dir)
 				}
 			}
 			if len(kept) == 0 && v != "" {
 				continue
 			}
 			kv = k + "=" + strings.Join(kept, string(filepath.ListSeparator))
+		} else if invokerHome != "" && namesPathUnder(invokerHome, v) {
+			continue
 		}
 		out = append(out, kv)
 	}
@@ -59,22 +67,50 @@ func userEnv(env []string, invokerHome, home, name, tmp string) []string {
 	return out
 }
 
-// carriesUserinfo reports whether v may hold a user or password, failing
-// closed: proxies accept a value with no scheme (user:pass@host:port), and
-// a password with an unescaped reserved byte does not parse as a URL, so
-// any @ in a URL's authority, or in a part that is not an absolute path,
-// counts. A directory such as /opt/go@1.27/bin is a path, not a login.
-func carriesUserinfo(v string) bool {
-	for _, part := range strings.FieldsFunc(v, func(r rune) bool { return r == ',' || r == '|' || r == ' ' }) {
+// listSep splits the comma or pipe lists of GOPROXY and GONOPROXY and the
+// space-separated flags of GOFLAGS.
+func listSep(r rune) bool { return r == ',' || r == '|' || r == ' ' }
+
+// carriesCredentials reports whether v may hold a user, a password or a
+// token, failing closed: proxies accept a value with no scheme
+// (user:pass@host:port), and a password with an unescaped reserved byte
+// does not parse as a URL, so any @ in a URL's authority, or in a part
+// that is not an absolute path, counts, and so does a URL with a query.
+// A directory such as /opt/go@1.27/bin is a path, not a login.
+func carriesCredentials(v string) bool {
+	for _, part := range strings.FieldsFunc(v, listSep) {
 		if _, rest, ok := strings.Cut(part, "://"); ok {
 			authority, _, _ := strings.Cut(rest, "/")
-			if strings.Contains(authority, "@") {
+			if strings.Contains(authority, "@") || strings.Contains(rest, "?") {
 				return true
 			}
 			continue
 		}
 		for _, sub := range filepath.SplitList(part) {
 			if strings.Contains(sub, "@") && !filepath.IsAbs(sub) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// namesPathUnder reports whether v names a path inside dir: as a whole,
+// as an entry of a list, as a flag's value (-modfile=/root/go.mod), or as
+// a file:// URL in any of these. A file URL that does not parse counts.
+func namesPathUnder(dir, v string) bool {
+	for _, part := range append([]string{v}, strings.FieldsFunc(v, listSep)...) {
+		_, val, _ := strings.Cut(part, "=")
+		for _, p := range []string{part, val} {
+			p = strings.Trim(p, `"'`)
+			if strings.HasPrefix(p, "file://") {
+				u, err := url.Parse(p)
+				if err != nil {
+					return true
+				}
+				p = u.Path
+			}
+			if underDir(dir, p) {
 				return true
 			}
 		}
