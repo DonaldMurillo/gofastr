@@ -51,8 +51,9 @@ invariants:
       - test: framework/ui.TestTooltipFocusedOneComesBackAfterAHover
       - test: core-ui/check.TestLintKeyGuard_Repo
   - id: tooltip-sits-beside-its-trigger
-    rule: An open Tooltip's pop is centred on its trigger on the preferred side (left and right following the reading direction of the tooltip's own subtree), else the opposite one, else for left and right below then above - at the sheet's --fui-tooltip-gap (6px when a skin sets none) - by framework/ui's sheet with anchor positioning where the browser has it, and otherwise (no anchor positioning, or a skin whose pop has no position-area) by the module's fixed coordinates, clamped into the viewport, kept in step on scroll and resize and hidden while the trigger is scrolled out of view or out of a box that clips it on an axis that box clips.
+    rule: An open Tooltip's pop is centred on its trigger on the preferred side (left and right following the reading direction of the tooltip's own subtree), else the opposite one, else for left and right below then above - at the sheet's --fui-tooltip-gap (6px when a skin sets none) - by framework/ui's sheet with anchor positioning where the browser has it, and otherwise (no anchor positioning, or a skin whose pop has no position-area) by the module's fixed coordinates, clamped into the viewport, kept in step on scroll and resize and hidden while the trigger is scrolled out of view or out of a box that clips it on an axis that box clips, a box empty on such an axis showing none of it.
     enforced_by:
+      - test: framework/ui.TestTooltipFallbackHidesInAnEmptyClippingBox
       - test: framework/ui.TestTooltipRisesIntoTheTopLayerOutOfAClippingBox
       - test: framework/ui.TestTooltipPlacesItselfWithoutAnchorPositioning
       - test: framework/ui.TestTooltipOpensOnItsPreferredSide

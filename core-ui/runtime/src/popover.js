@@ -231,11 +231,14 @@
     // An observer can hand over several changes at once; the last is now.
     let seen = true;
     const show = widget.anchorShow = (keep) => { root.style.visibility = seen || keep ? '' : 'hidden'; };
+    // In view means some of the trigger shows: the browser also counts a
+    // trigger touching the view, or straddling a box with no height, with
+    // nothing of it shown. The threshold above 0 reports that crossing.
     widget.anchorSeen = new IntersectionObserver((es) => {
-      seen = es[es.length - 1].isIntersecting;
+      seen = es[es.length - 1].intersectionRatio > 0;
       show(root.contains(document.activeElement));
       schedulePlace();
-    });
+    }, { threshold: [0, 1e-6] });
     widget.anchorSeen.observe(trigger);
     // A trigger removed while already out of view changes nothing the
     // observer above reports; its size drops to nothing, and place()

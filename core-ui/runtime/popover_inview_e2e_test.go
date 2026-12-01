@@ -168,7 +168,7 @@ func TestPopoverClosedWhileHiddenOpensDrawn(t *testing.T) {
 func TestPopoverReadsTheLatestTriggerChange(t *testing.T) {
 	shown := openStubbed(t, `window.IntersectionObserver = class {
 			constructor(cb) { this.cb = cb; }
-			observe(target) { this.cb([{ target, isIntersecting: false }, { target, isIntersecting: true }], this); }
+			observe(target) { this.cb([{ target, isIntersecting: false, intersectionRatio: 0 }, { target, isIntersecting: true, intersectionRatio: 1 }], this); }
 			disconnect() {}
 		}`,
 		`getComputedStyle(`+notesRoot+`).visibility`)
@@ -430,5 +430,40 @@ func TestPopoverLeavesNoSizeWatchOnItsOldTrigger(t *testing.T) {
 	}
 	if afterReanchor != 0 || afterClose != 0 {
 		t.Fatalf("size watches left on the old trigger: %d after re-anchoring, %d after closing; want 0 and 0", afterReanchor, afterClose)
+	}
+}
+
+// A clipping box with no height shows none of a trigger straddling it:
+// the browser counts the trigger as touching the view, with nothing of it
+// shown, and the popover is hidden.
+func TestPopoverHidesInAnEmptyClippingBox(t *testing.T) {
+	srv := inViewServer(t)
+	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
+	if err := chromedp.Run(ctx,
+		chromedp.Navigate(srv.URL+"/"),
+		chromedp.WaitVisible(`#ready`, chromedp.ByID),
+		until(runtimeReady),
+		chromedp.Evaluate(`(() => { const e = document.createElement('div');
+			e.style.cssText = 'overflow: hidden; height: 0; width: 300px; margin-top: 60px';
+			e.innerHTML = '<div style="transform: translateY(-10px)"><button id="bell-empty" type="button" data-cui-open="notes" data-cui-popover-anchor="bottom">Empty</button></div>';
+			document.body.prepend(e); })()`, nil),
+		chromedp.Evaluate(`document.getElementById('outside').focus(); document.getElementById('bell-empty').click()`, nil),
+		until(notesRaised),
+		frames(),
+		chromedp.Evaluate(`document.getElementById('outside').focus()`, nil),
+		frames(),
+	); err != nil {
+		t.Fatalf("chromedp: %v", err)
+	}
+	if err := chromedp.Run(ctx, until(notesHidden)); err != nil {
+		t.Fatalf("the popover is drawn though its trigger's clipping box shows none of it (%v)", err)
+	}
+	// The box growing to show the trigger counts as in view again, though
+	// the browser never stopped counting it as touching.
+	if err := chromedp.Run(ctx,
+		chromedp.Evaluate(`document.getElementById('bell-empty').closest('div[style*="height: 0"]').style.height = '60px'`, nil),
+		until(notesDrawn),
+	); err != nil {
+		t.Fatalf("the popover stayed hidden after its trigger's box grew to show it (%v)", err)
 	}
 }
