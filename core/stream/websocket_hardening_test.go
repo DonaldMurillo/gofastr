@@ -125,8 +125,8 @@ func TestWSPingFloodNoStackOverflow(t *testing.T) {
 	}
 }
 
-// Finding 7c: 64-bit length with top bit set must be treated as oversize,
-// not silently turned negative.
+// Finding 7c: a 64-bit length with its top bit set is refused, not
+// silently turned negative; RFC 6455 5.2 makes it a protocol error.
 func TestWSHugeLengthRejected(t *testing.T) {
 	mask := [4]byte{0xaa, 0xbb, 0xcc, 0xdd}
 	var frame bytes.Buffer
@@ -146,9 +146,9 @@ func TestWSHugeLengthRejected(t *testing.T) {
 
 	_, err := conn.readFrame()
 	if err == nil {
-		t.Fatal("expected error for oversize 64-bit length, got nil")
+		t.Fatal("expected error for a 64-bit length with its top bit set, got nil")
 	}
-	if !strings.Contains(err.Error(), "too large") {
+	if !strings.Contains(err.Error(), "most significant bit") {
 		t.Fatalf("unexpected error: %v", err)
 	}
 }

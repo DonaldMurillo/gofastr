@@ -77,7 +77,7 @@ b := &static.Builder{Host: host, OutDir: out,
 
 ## Authentication
 
-Generated clients authenticate with `Authorization: Bearer <token>` (matching `auth.TokenMiddleware` and scoped API tokens from `auth.NewTokensPlugin`) or custom headers configured on the client. The Go SDKs and both generated JS clients refuse redirects (`redirect: "manual"` in client.js) so a token is never forwarded to another host: a 3xx answer throws `ApiError`, with status 0 in a browser, which hides the redirect's status.
+Generated clients authenticate with `Authorization: Bearer <token>` (matching `auth.TokenMiddleware` and scoped API tokens from `auth.NewTokensPlugin`) or custom headers configured on the client. The Go SDKs and both generated JS clients refuse redirects (`redirect: "manual"` in client.js, on every call and on the event stream `watch()` opens) so a token is never forwarded to another host: a 3xx answer throws `ApiError`, with status 0 in a browser, which hides the redirect's status.
 
 ## Common mistakes
 

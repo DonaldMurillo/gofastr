@@ -1,5 +1,5 @@
 primitive: harness.control.mcpserver.http
-summary: MCP streamable HTTP for the harness - every POST runs the stdio Server on the request body with the verified token's claims, GET opens a keepalive-only SSE stream, and DELETE drops the Mcp-Session-Id.
+summary: MCP streamable HTTP for the harness - every POST runs the stdio Server on the request body, read as one message, with the verified token's claims, GET opens a keepalive-only SSE stream, and DELETE answers 204 with no session state to drop.
 code:
   - framework/experimental/harness/control/mcpserver/http.go
   - framework/experimental/harness/control/mcpserver/phrases.go
@@ -17,6 +17,15 @@ invariants:
     enforced_by:
       - test: framework/experimental/harness/control/mcpserver.TestMCPTokenScopeEnforced
       - test: framework/experimental/harness/control/mcpserver.TestMCPCommandScopeEnforced
+  - id: tool-calls-run-as-token-class
+    rule: Each POST dispatches its tool calls with the verified token's identity class, as rest and ws do, whatever IdentityClass the HTTPHandler's Server carries.
+    enforced_by:
+      - test: framework/experimental/harness/control/mcpserver.TestHTTPToolCallsRunAsTokenClass
+  - id: post-body-is-one-message
+    rule: A POST body is one JSON-RPC message whatever whitespace it holds, so a pretty-printed request is answered once and two messages in one body get one error; a body of exactly gate.MaxCommandBytes is served and a longer one is answered 413.
+    enforced_by:
+      - test: framework/experimental/harness/control/mcpserver.TestHTTPPOSTBodyIsOneJSONValue
+      - test: framework/experimental/harness/control/mcpserver.TestHTTPPOSTBodyAtTheCapIsServed
   - id: json-content-type-only
     rule: A POST whose Content-Type handler.IsJSONContentType refuses, anything but application/json or a type with a +json suffix, is refused 415.
     enforced_by:
@@ -27,12 +36,6 @@ invariants:
     enforced_by:
       - test: framework/experimental/harness/control/mcpserver.TestHTTPPOSTSessionIDStripsNewlines
       - test: framework/experimental/harness/control/mcpserver.TestHTTPGETSessionIDStripsNewlines
-  - id: replayed-sse-is-defanged
-    rule: A replayed SSE payload is framed by mcp.StreamSSE, CRLF and CR turned into LF and every line written as its own data line, so it cannot forge a second event or directive.
-    enforced_by:
-      - test: framework/experimental/harness/control/mcpserver.TestHTTPGETReplayStripsInjectedSecondEvent
-      - test: framework/experimental/harness/control/mcpserver.TestHTTPGETReplayStripsInjectedIDDirective
-      - test: framework/experimental/harness/control/mcpserver.TestSSEFramingParity
   - id: every-response-no-store
     rule: Every POST, GET and DELETE response carries Cache-Control no-store.
     enforced_by:
@@ -51,10 +54,6 @@ invariants:
     rule: Each GET stream write runs under a deadline that is cleared once flushed, so an HTTP/2 stream timer left armed never resets an idle stream.
     enforced_by:
       - test: framework/experimental/harness/control/mcpserver.TestHTTPGETClearsWriteDeadline
-  - id: session-records-reaped
-    rule: A session record is dropped when its last GET stream ends with no backlog, so fresh Mcp-Session-Ids do not grow the table.
-    enforced_by:
-      - test: framework/experimental/harness/control/mcpserver.TestMCPHTTPSessionsAreReaped
   - id: cancel-across-posts-same-owner
     rule: All POSTs share one in-flight table keyed by token JTI plus Mcp-Session-Id, so notifications/cancelled in one POST cancels a request another POST runs for the same owner, and never one of another owner.
     enforced_by:
@@ -77,10 +76,17 @@ decisions:
       - option: Own it by Mcp-Session-Id alone.
         why: The client picks Mcp-Session-Id, so one caller could cancel another's requests by naming its id.
     upholds: [cancel-across-posts-same-owner]
+  - id: no-session-table
+    date: 2026-12-01
+    status: accepted
+    decision: The handler keeps no record per Mcp-Session-Id; the id is echoed and, with the token's JTI, owns in-flight requests, and DELETE answers 204 without changing anything.
+    rejected:
+      - option: Keep a per-session record with a backlog the GET stream replays.
+        why: Nothing ever queued to the backlog, since the GET stream carries keepalives only, so the replay path and its tests ran dead code, and a DELETE from any token could mark another token's record closed.
   - id: post-reuses-stdio-server
     date: 2026-11-18
     status: accepted
-    decision: Each POST builds a fresh Server and runs Serve on the body through an in-memory reader and writer.
+    decision: Each POST builds a fresh Server and runs Serve on the body through an in-memory reader and writer, splitting the body as one message rather than at newlines.
     rejected:
       - option: Copy the parent Server by value per POST.
         why: Server holds a sync.Mutex, which must not be copied.

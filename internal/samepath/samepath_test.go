@@ -33,3 +33,31 @@ func TestValid(t *testing.T) {
 		}
 	}
 }
+
+func TestSameOrigin(t *testing.T) {
+	for p, want := range map[string]bool{
+		"/":                 true,
+		"/a/b?x=1#top":      true,
+		"/a/../b":           true,
+		"/island/apps#top":  true,
+		"/a#%zz":            true,
+		"":                  false,
+		"a/b":               false,
+		"//evil.example/x":  false,
+		"/\t/evil.example":  false,
+		"/\n/evil.example":  false,
+		"/\r/evil.example":  false,
+		"/%2Fevil.example":  false,
+		`/\evil.example`:    false,
+		"/a?x=\\":           false,
+		"/a/%5Cb":           false,
+		"/a/%0Ab":           false,
+		"/a/%zz":            false,
+		"https://x.test/a":  false,
+		"javascript:alert1": false,
+	} {
+		if got := SameOrigin(p); got != want {
+			t.Errorf("SameOrigin(%q) = %v, want %v", p, got, want)
+		}
+	}
+}

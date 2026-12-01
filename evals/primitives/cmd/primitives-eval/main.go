@@ -215,6 +215,10 @@ func run(cfg config, suite string, tasksFilter, conditionsFilter []string, runs 
 
 	if suite == suiteGuide || suite == "all" {
 		cfg.verify = filepath.Join(cfg.out, "gofastr")
+		if cfg.as != nil {
+			// The verifier runs as the account, which may not reach -out.
+			cfg.verify = filepath.Join(cfg.work, "gofastr")
+		}
 		if out, err := command(context.Background(), repo, "go", "build", "-o", cfg.verify, "./cmd/gofastr").CombinedOutput(); err != nil {
 			return fmt.Errorf("build gofastr for grading: %v\n%s", err, out)
 		}
@@ -268,26 +272,32 @@ func run(cfg config, suite string, tasksFilter, conditionsFilter []string, runs 
 	return nil
 }
 
-// allowGitOnCells lets this process's git read cells another account owns.
-func allowGitOnCells() {
-	n, _ := strconv.Atoi(os.Getenv("GIT_CONFIG_COUNT"))
-	os.Setenv(fmt.Sprintf("GIT_CONFIG_KEY_%d", n), "safe.directory")
-	os.Setenv(fmt.Sprintf("GIT_CONFIG_VALUE_%d", n), "*")
-	os.Setenv("GIT_CONFIG_COUNT", strconv.Itoa(n+1))
-}
-
 func gitOutput(dir string, args ...string) (string, error) {
 	cmd := exec.Command("git", args...)
 	cmd.Dir = dir
+	out, err := gitRun(cmd, args)
+	return strings.TrimSpace(string(out)), err
+}
+
+// cellGit runs git in a cell. Under -as-user it runs as the account: the
+// agent can write the cell's .git/config, and a hook or fsmonitor named
+// there runs as whoever runs git in the cell, so root never does.
+func cellGit(ctx context.Context, as *runAs, dir string, args ...string) ([]byte, error) {
+	cmd := command(ctx, dir, "git", args...)
+	as.apply(cmd)
+	return gitRun(cmd, args)
+}
+
+func gitRun(cmd *exec.Cmd, args []string) ([]byte, error) {
 	out, err := cmd.Output()
 	if err != nil {
 		var exit *exec.ExitError
 		if errors.As(err, &exit) && len(exit.Stderr) > 0 {
-			return "", fmt.Errorf("git %s: %w: %s", strings.Join(args, " "), err, strings.TrimSpace(string(exit.Stderr)))
+			return nil, fmt.Errorf("git %s: %w: %s", strings.Join(args, " "), err, strings.TrimSpace(string(exit.Stderr)))
 		}
-		return "", fmt.Errorf("git %s: %w", strings.Join(args, " "), err)
+		return nil, fmt.Errorf("git %s: %w", strings.Join(args, " "), err)
 	}
-	return strings.TrimSpace(string(out)), nil
+	return out, nil
 }
 
 func command(ctx context.Context, dir, name string, args ...string) *exec.Cmd {

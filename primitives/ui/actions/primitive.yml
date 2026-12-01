@@ -17,9 +17,11 @@ docs:
   - framework/docs/content/optimistic-ui.md
 invariants:
   - id: one-same-origin-path-guard
-    rule: CommandPalette and ShortcutSheet FallbackHref, CommandPalette SearchPage, InlineEdit Action and Return and every headless endpoint refuse a path through the one uiaction.SameOriginPath, which wants one leading slash and no backslash anywhere.
+    rule: CommandPalette and ShortcutSheet FallbackHref, CommandPalette SearchPage, InlineEdit Action and Return and every headless endpoint refuse a path through the one uiaction.SameOriginPath, which is samepath.SameOrigin - one leading slash and no backslash or control character, before or after percent-decoding the path - so a tab or newline a browser strips cannot turn the href into //host.
     enforced_by:
       - test: framework/ui.TestSameOriginPathGuardsAgree
+      - test: framework/ui.TestShortcutSheetFallbackHrefStaysOnOrigin
+      - test: internal/samepath.TestSameOrigin
   - id: palette-needs-a-source
     rule: CommandPalette panics with neither RPCPath nor Commands, and with Search but no Commands, because the Commands are the list a reader sees before typing.
     enforced_by:
@@ -294,4 +296,14 @@ decisions:
       - option: Keep headless's narrower rule.
         why: A browser reads a backslash as a slash, so the kit's stricter rule is the safe one and headless had no reason to differ.
     revisit_if: A headless endpoint needs a literal backslash in its path.
+    upholds: [one-same-origin-path-guard]
+  - id: same-origin-rule-lives-in-samepath
+    date: 2026-12-01
+    status: accepted
+    decision: uiaction.SameOriginPath calls samepath.SameOrigin, the origin half that samepath.Valid builds on, so the kit refuses a control character (a tab or newline a browser strips, turning /<tab>/evil.example into //evil.example) and a percent-encoded backslash or second leading slash as webmcp and uihost scripts do.
+    rejected:
+      - option: Have SameOriginPath call samepath.Valid.
+        why: Valid also refuses a fragment and a dot segment, which suit a tool path or script src but would break a link or island endpoint such as /island/apps#top, a tested input.
+      - option: Add a control-character check to SameOriginPath alone.
+        why: It would leave two same-origin rules to drift apart again.
     upholds: [one-same-origin-path-guard]
