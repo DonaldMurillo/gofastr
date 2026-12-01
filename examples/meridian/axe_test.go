@@ -172,6 +172,7 @@ func meridianAppPages(customerID, invoiceID string) []string {
 	return []string{
 		"/app", "/app/customers", "/app/customers/" + customerID,
 		"/app/invoices", "/app/invoices/" + invoiceID, "/app/subscriptions",
+		"/app/webhooks", "/app/webhooks/new",
 	}
 }
 
