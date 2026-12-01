@@ -4,7 +4,22 @@ package sqltest
 import (
 	"database/sql"
 	"testing"
+
+	_ "github.com/DonaldMurillo/gofastr/sqlite/stdlib"
 )
+
+// OpenMemory opens an in-memory SQLite database on one connection, since
+// each :memory: connection is its own database, and closes it at cleanup.
+func OpenMemory(t testing.TB) *sql.DB {
+	t.Helper()
+	db, err := sql.Open("sqlite3", ":memory:")
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	db.SetMaxOpenConns(1)
+	t.Cleanup(func() { db.Close() })
+	return db
+}
 
 // Column runs a one-column query and returns its rows as strings, in the
 // order the query returns them, failing t on any error.
