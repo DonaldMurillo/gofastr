@@ -328,6 +328,7 @@ func (c *Conn) eventPump(ctx context.Context, ch <-chan control.EventEnvelope) {
 }
 
 func (c *Conn) ID() ids.ClientID                     { return c.clientID }
+func (c *Conn) Principal() ids.Principal             { return ids.Principal(c.claims.JTI) }
 func (c *Conn) IdentityClass() control.IdentityClass { return c.identity }
 func (c *Conn) Subscribe(_ context.Context) <-chan control.EventEnvelope {
 	ch := make(chan control.EventEnvelope)

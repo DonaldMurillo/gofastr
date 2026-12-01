@@ -45,11 +45,18 @@ func (f *fakeProvider) TokenCount(_ context.Context, _ string, _ []provider.Mess
 
 // stubClient implements control.Client without any real transport.
 type stubClient struct {
-	id    ids.ClientID
-	class control.IdentityClass
+	id        ids.ClientID
+	class     control.IdentityClass
+	principal ids.Principal
 }
 
-func (s stubClient) ID() ids.ClientID                     { return s.id }
+func (s stubClient) ID() ids.ClientID { return s.id }
+func (s stubClient) Principal() ids.Principal {
+	if s.principal == "" {
+		return ids.Principal(s.id)
+	}
+	return s.principal
+}
 func (s stubClient) IdentityClass() control.IdentityClass { return s.class }
 func (s stubClient) Subscribe(_ context.Context) <-chan control.EventEnvelope {
 	ch := make(chan control.EventEnvelope)
@@ -136,10 +143,10 @@ func TestAnswerPermissionAgentCannotSelfApprove(t *testing.T) {
 	// Manually register a pending permission as if the engine had asked.
 	st := m.engines[e.Session]
 	callID := ids.NewCallID()
-	st.turnOriginator.Store(agent.ID())
+	st.turnOriginator.Store(turnOwner{id: agent.ID(), principal: agent.Principal()})
 	st.pendingPerms[callID] = &pendingPermission{
-		originator: agent.ID(),
-		answerCh:   make(chan engine.PermissionAnswer, 1),
+		principal: agent.Principal(),
+		answerCh:  make(chan engine.PermissionAnswer, 1),
 	}
 
 	err := m.Dispatch(context.Background(), agent, control.AnswerPermission{
@@ -163,8 +170,8 @@ func TestAnswerPermissionHumanAllowed(t *testing.T) {
 	callID := ids.NewCallID()
 	answerCh := make(chan engine.PermissionAnswer, 1)
 	st.pendingPerms[callID] = &pendingPermission{
-		originator: ids.NewClientID(), // not the human
-		answerCh:   answerCh,
+		principal: ids.Principal(ids.NewJTI()), // not the human
+		answerCh:  answerCh,
 	}
 
 	err := m.Dispatch(context.Background(), human, control.AnswerPermission{

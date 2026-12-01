@@ -349,6 +349,15 @@ few lines, and link the PR or the docs page for the rest.
   v5 leaves dotfiles out.
 
 ### Fixed
+- The harness control plane now tells a connection apart from the token
+  behind it. `control.Client` gains `Principal()` (the token's JTI), and
+  turn ownership and the agent self-approval check use it, so an agent
+  can no longer approve its own prompt from a second socket or MCP call.
+  Each REST request is now its own connection, so a REST-started turn's
+  `originator` is no longer the same across requests. The
+  `TurnInProgress` message now names the turn's `principal` as well.
+  A custom `control.Client` must add `Principal()`.
+
 - The harness control socket closes on a malformed WebSocket frame
   header: a reserved bit set or a length not in its minimal encoding is
   refused as RFC 6455 requires, now that it shares core/stream's frame

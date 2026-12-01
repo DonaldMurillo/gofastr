@@ -40,6 +40,8 @@ type Server struct {
 	// Claims scope the sessions and commands this connection may use; nil allows all.
 	Claims *auth.Claims
 
+	principal ids.Principal
+
 	in  io.Reader
 	out io.Writer
 	mu  sync.Mutex
@@ -119,6 +121,7 @@ func New(mux *multiplex.Mux, catalog *resources.Catalog) *Server {
 		Mux:           mux,
 		Catalog:       catalog,
 		IdentityClass: control.IdentityAgent,
+		principal:     ids.Principal(ids.NewClientID()),
 		inflight:      newInflightTable(),
 		in:            os.Stdin,
 		out:           os.Stdout,
@@ -394,7 +397,7 @@ func (s *Server) runAgentWithShellAccess(ctx context.Context, reqID json.RawMess
 		s.writeErr(reqID, -32602, "unknown session "+inArgs.SessionID)
 		return
 	}
-	cli := &mcpClient{id: ids.NewClientID(), class: s.IdentityClass}
+	cli := &mcpClient{id: ids.NewClientID(), principal: s.principal, class: s.IdentityClass}
 	if err := s.Mux.Attach(sess, cli); err != nil {
 		s.writeErr(reqID, -32603, err.Error())
 		return
@@ -487,7 +490,7 @@ func (s *Server) dispatchCommand(ctx context.Context, reqID json.RawMessage, arg
 		s.writeErr(reqID, -32600, err.Error())
 		return
 	}
-	cli := &mcpClient{id: ids.NewClientID(), class: s.IdentityClass}
+	cli := &mcpClient{id: ids.NewClientID(), principal: s.principal, class: s.IdentityClass}
 	if err := s.Mux.Dispatch(ctx, cli, cmd); err != nil {
 		s.writeErr(reqID, -32603, err.Error())
 		return
@@ -697,12 +700,14 @@ func jsonString(v any) (string, error) {
 }
 
 type mcpClient struct {
-	id    ids.ClientID
-	class control.IdentityClass
-	subN  atomic.Int64
+	id        ids.ClientID
+	principal ids.Principal
+	class     control.IdentityClass
+	subN      atomic.Int64
 }
 
 func (c *mcpClient) ID() ids.ClientID                     { return c.id }
+func (c *mcpClient) Principal() ids.Principal             { return c.principal }
 func (c *mcpClient) IdentityClass() control.IdentityClass { return c.class }
 func (c *mcpClient) Subscribe(_ context.Context) <-chan control.EventEnvelope {
 	ch := make(chan control.EventEnvelope)
