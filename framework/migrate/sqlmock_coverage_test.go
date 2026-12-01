@@ -193,31 +193,34 @@ func TestAutoMigratePlan_CommitError(t *testing.T) {
 	}
 }
 
-func TestAutoMigratePlan_ViewError(t *testing.T) {
-	db, m := mock(t)
-	expectSQLiteDialect(m)
-	expectSQLiteMigrateLease(m)
-	m.ExpectBegin()
-	m.ExpectExec("CREATE VIEW badv").WillReturnError(errors.New("bad view"))
-	m.ExpectRollback()
-	expectSQLiteMigrateLeaseRelease(m)
-	plan := Plan{Views: []View{{Name: "badv", Select: "SELECT bad"}}}
-	if err := AutoMigratePlanContext(ctxB(), db, plan); err == nil {
-		t.Error("expected view DDL error")
-	}
-}
-
-func TestAutoMigratePlan_RoutineError(t *testing.T) {
-	db, m := mock(t)
-	expectSQLiteDialect(m)
-	expectSQLiteMigrateLease(m)
-	m.ExpectBegin()
-	m.ExpectExec("CREATE VIEW v").WillReturnError(errors.New("bad routine"))
-	m.ExpectRollback()
-	expectSQLiteMigrateLeaseRelease(m)
-	plan := Plan{Routines: []Routine{{Name: "v", Up: "CREATE VIEW v AS SELECT 1"}}}
-	if err := AutoMigratePlanContext(ctxB(), db, plan); err == nil {
-		t.Error("expected routine error")
+// A view or routine whose DDL fails rolls the plan back and returns the
+// error. A plan with routines first creates and reads their ledger.
+func TestAutoMigratePlan_DDLErrorRollsBack(t *testing.T) {
+	for _, tc := range []struct {
+		name, exec string
+		plan       Plan
+		ledger     bool
+	}{
+		{"view", "CREATE VIEW badv", Plan{Views: []View{{Name: "badv", Select: "SELECT bad"}}}, false},
+		{"routine", "CREATE VIEW v", Plan{Routines: []Routine{{Name: "v", Up: "CREATE VIEW v AS SELECT 1"}}}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			db, m := mock(t)
+			expectSQLiteDialect(m)
+			expectSQLiteMigrateLease(m)
+			m.ExpectBegin()
+			if tc.ledger {
+				m.ExpectExec("CREATE TABLE IF NOT EXISTS .gofastr_routines.").WillReturnResult(sqlmock.NewResult(0, 0))
+				m.ExpectQuery("SELECT name, checksum FROM .gofastr_routines.").WillReturnRows(sqlmock.NewRows([]string{"name", "checksum"}))
+			}
+			ddlErr := errors.New("bad " + tc.name)
+			m.ExpectExec(tc.exec).WillReturnError(ddlErr)
+			m.ExpectRollback()
+			expectSQLiteMigrateLeaseRelease(m)
+			if err := AutoMigratePlanContext(ctxB(), db, tc.plan); !errors.Is(err, ddlErr) {
+				t.Errorf("got %v, want the %s DDL error", err, tc.name)
+			}
+		})
 	}
 }
 
