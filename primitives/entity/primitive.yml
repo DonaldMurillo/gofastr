@@ -101,6 +101,10 @@ invariants:
     enforced_by:
       - test: framework/entity.TestValidate_RejectsWireKeyCollision
       - test: framework/entity.TestRelationNamesDoNotShadowScalars
+  - id: file-field-names-are-key-segments
+    rule: Validate refuses a schema.File or schema.Image field whose entity name or field name upload.CheckKeySegment refuses, because its uploads are stored under uploads/<entity>/<field>/.
+    enforced_by:
+      - test: framework/entity.TestValidateRefusesUnwritableUploadSegments
   - id: relation-names-do-not-shadow-scalars
     rule: A relation named after a scalar field is refused unless it is that field's own non-cascade belongs_to.
     enforced_by:
@@ -173,11 +177,19 @@ decisions:
   - id: declaration-errors-fail-at-boot
     date: 2026-11-17
     status: accepted
-    decision: Define and Validate refuse a bad declaration (search, read-scope, cursor, key, Default) at registration, naming the field.
+    decision: Define and Validate refuse a bad declaration (search, read-scope, cursor, key, Default, a file field's upload path) at registration, naming the field.
     rejected:
       - option: Let the first request fail.
         why: A per-request 500 or a silently widened row set is reported as a caller's error, or not at all.
-    upholds: [search-fields-are-visible-text, read-scope-predicates-checked, cursor-columns-are-servable, default-passes-field-validator]
+    upholds: [search-fields-are-visible-text, read-scope-predicates-checked, cursor-columns-are-servable, default-passes-field-validator, file-field-names-are-key-segments]
+  - id: refuse-unwritable-upload-segments
+    date: 2026-12-01
+    status: accepted
+    decision: An entity or file field named like a Windows device (aux, con) or ending in a dot or space is refused at registration, since those names come from the declaration and LocalStorage.Save would refuse every upload under them.
+    rejected:
+      - option: Escape the segment in file.GenerateFilePath.
+        why: The stored key would silently differ from uploads/<entity>/<field>/, and the developer can rename the declaration at no cost.
+    upholds: [file-field-names-are-key-segments]
   - id: refuse-two-in-predicates
     date: 2026-11-17
     status: accepted

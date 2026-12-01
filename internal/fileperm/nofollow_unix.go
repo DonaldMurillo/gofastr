@@ -2,6 +2,11 @@
 
 package fileperm
 
-import "syscall"
+import (
+	"errors"
+	"syscall"
+)
 
 const noFollow = syscall.O_NOFOLLOW
+
+func noFollowRefused(err error) bool { return errors.Is(err, syscall.ELOOP) }
