@@ -24,13 +24,43 @@ func NewMemoryStore() *MemoryStore {
 	}
 }
 
-// AddSubscriber stores s, replacing any existing record with the same ID.
+// AddSubscriber stores s, replacing any existing record with the same ID and
+// scope; an ID another scope holds is ErrScopeChange.
 func (m *MemoryStore) AddSubscriber(_ context.Context, s Subscriber) error {
 	m.mu.Lock()
+	defer m.mu.Unlock()
+	if cur, ok := m.subscribers[s.ID]; ok && cur.Scope() != s.Scope() {
+		return ErrScopeChange
+	}
 	s.Events = slices.Clone(s.Events)
 	m.subscribers[s.ID] = s
-	m.mu.Unlock()
 	return nil
+}
+
+// ScopingEnabled implements ScopedStore; MemoryStore always keeps the scope.
+func (m *MemoryStore) ScopingEnabled() bool { return true }
+
+// SubscribersAdmitting implements ScopedStore.
+func (m *MemoryStore) SubscribersAdmitting(_ context.Context, ev Scope) ([]Subscriber, error) {
+	return m.subscribersWhere(func(s Subscriber) bool { return s.Scope().Admits(ev) }), nil
+}
+
+// SubscribersIn implements ScopedStore.
+func (m *MemoryStore) SubscribersIn(_ context.Context, sc Scope) ([]Subscriber, error) {
+	return m.subscribersWhere(func(s Subscriber) bool { return s.Scope() == sc }), nil
+}
+
+// GetDelivery implements ScopedStore.
+func (m *MemoryStore) GetDelivery(_ context.Context, id string) (*Delivery, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	d, ok := m.deliveries[id]
+	if !ok {
+		return nil, nil
+	}
+	d.Payload = cloneBytes(d.Payload)
+	d.claimedUntil = time.Time{}
+	return &d, nil
 }
 
 // GetSubscriber returns (nil, nil) when the ID is unknown.
@@ -46,15 +76,22 @@ func (m *MemoryStore) GetSubscriber(_ context.Context, id string) (*Subscriber, 
 }
 
 func (m *MemoryStore) ListSubscribers(_ context.Context) ([]Subscriber, error) {
+	return m.subscribersWhere(func(Subscriber) bool { return true }), nil
+}
+
+func (m *MemoryStore) subscribersWhere(keep func(Subscriber) bool) []Subscriber {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	out := make([]Subscriber, 0, len(m.subscribers))
 	for _, s := range m.subscribers {
+		if !keep(s) {
+			continue
+		}
 		s.Events = slices.Clone(s.Events)
 		out = append(out, s)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
-	return out, nil
+	return out
 }
 
 func (m *MemoryStore) DeleteSubscriber(_ context.Context, id string) error {

@@ -23,6 +23,10 @@ type SQLStore struct {
 	delTable string
 	dialect  string
 	codec    SecretCodec
+	// addScope asks for the owner and tenant columns; scoped records that
+	// the table has them, whoever added them.
+	addScope bool
+	scoped   bool
 }
 
 // SQLOption configures SQLStore.
@@ -46,6 +50,12 @@ func WithSQLSecretCodec(c SecretCodec) SQLOption {
 			s.codec = c
 		}
 	}
+}
+
+// WithSQLScoping adds the subscriber owner and tenant columns Options.Scoped
+// needs. A table that already has them is read scoped with or without it.
+func WithSQLScoping() SQLOption {
+	return func(s *SQLStore) { s.addScope = true }
 }
 
 // WithSQLAllowPlaintext opts into plaintext secret storage; without it or a
@@ -82,9 +92,42 @@ func NewSQLStore(db *sql.DB, opts ...SQLOption) (*SQLStore, error) {
 	if err := s.ensureTables(); err != nil {
 		return nil, fmt.Errorf("ensure tables: %w", err)
 	}
+	scoped, err := hasScopeColumns(context.Background(), s.db, s.subTable)
+	if err != nil {
+		return nil, fmt.Errorf("probe scope columns: %w", err)
+	}
+	s.scoped = scoped
 	registerDeliveries(s.delTable)
+	if s.scoped {
+		s.registerSubscribers()
+	}
 	return s, nil
 }
+
+// hasScopeColumns reports whether table has the owner and tenant columns.
+// Only an undefined-column answer means it has not: any other error is
+// returned, so a failing probe never reads a scoped table as global.
+func hasScopeColumns(ctx context.Context, db *sql.DB, table string) (bool, error) {
+	rows, err := db.QueryContext(ctx, fmt.Sprintf("SELECT owner, tenant FROM %s WHERE 1 = 0", table))
+	if err != nil {
+		if undefinedColumn(err) {
+			return false, nil
+		}
+		return false, err
+	}
+	return true, rows.Close()
+}
+
+func undefinedColumn(err error) bool {
+	var state interface{ SQLState() string }
+	if errors.As(err, &state) {
+		return state.SQLState() == "42703"
+	}
+	return strings.Contains(err.Error(), "no such column")
+}
+
+// ScopingEnabled implements ScopedStore.
+func (s *SQLStore) ScopingEnabled() bool { return s.scoped }
 
 func (s *SQLStore) ensureTables() error {
 	ts, blob := "DATETIME", "BLOB"
@@ -135,6 +178,17 @@ func (s *SQLStore) ensureTables() error {
 	}
 	if err := addColumn(s.db, s.dialect, s.subTable, "auth TEXT NOT NULL DEFAULT ''"); err != nil {
 		return err
+	}
+	if s.addScope {
+		for _, def := range []string{"owner TEXT NOT NULL DEFAULT ''", "tenant TEXT NOT NULL DEFAULT ''"} {
+			if err := addColumn(s.db, s.dialect, s.subTable, def); err != nil {
+				return err
+			}
+		}
+		if _, err := s.db.Exec(fmt.Sprintf("CREATE INDEX IF NOT EXISTS %s (owner, tenant)",
+			query.IndexOn(s.dialect == "sqlite", s.subTable+"_scope_idx", s.subTable))); err != nil {
+			return err
+		}
 	}
 	if s.dialect == "postgres" {
 		return nil
@@ -220,7 +274,26 @@ func registerDeliveries(table string) {
 	})
 }
 
+// registerSubscribers exports every subscriber column, the secret and the
+// credential as the codec sealed them, so ImportData restores a working row.
+func (s *SQLStore) registerSubscribers() {
+	table := s.subTable
+	datexport.Register(datexport.DataExporter{
+		Name: datexport.ScopedName("webhook_subscribers", table), Source: "webhook", Table: table, PrimaryKey: "id",
+		Columns: strings.Split(s.subColumns(), ", "),
+	})
+	datexport.RegisterEraser(datexport.DataEraser{
+		Name: datexport.ScopedName("webhook_subscribers", table), Source: "webhook", Table: table, Column: "owner",
+		Mode: datexport.EraseDelete,
+	})
+}
+
+// AddSubscriber upserts sub; on a scoped table an id another scope holds is
+// ErrScopeChange and nothing is written.
 func (s *SQLStore) AddSubscriber(ctx context.Context, sub Subscriber) error {
+	if !s.scoped && !sub.Scope().IsGlobal() {
+		return errScopingOff
+	}
 	events, err := json.Marshal(sub.Events)
 	if err != nil {
 		return err
@@ -237,18 +310,33 @@ func (s *SQLStore) AddSubscriber(ctx context.Context, sub Subscriber) error {
 	if err != nil {
 		return err
 	}
-	upsert := s.subUpsert()
-	_, err = s.db.ExecContext(ctx, upsert, sub.ID, sub.URL, encSecret, string(events), active, sub.Created, encAuth)
-	return err
+	args := []any{sub.ID, sub.URL, encSecret, string(events), active, sub.Created, encAuth}
+	if s.scoped {
+		args = append(args, sub.Owner, sub.Tenant)
+	}
+	res, err := s.db.ExecContext(ctx, s.subUpsert(), args...)
+	if err != nil || !s.scoped {
+		return err
+	}
+	if n, err := res.RowsAffected(); err == nil && n == 0 {
+		return ErrScopeChange
+	}
+	return nil
+}
+
+func (s *SQLStore) subColumns() string {
+	if s.scoped {
+		return "id, url, secret, events, active, created, auth, owner, tenant"
+	}
+	return "id, url, secret, events, active, created, auth"
 }
 
 func (s *SQLStore) GetSubscriber(ctx context.Context, id string) (*Subscriber, error) {
 	row := s.db.QueryRowContext(ctx,
-		fmt.Sprintf("SELECT id, url, secret, events, active, created, auth FROM %s WHERE id = %s",
-			s.subTable, s.placeholder(1)),
+		fmt.Sprintf("SELECT %s FROM %s WHERE id = %s", s.subColumns(), s.subTable, s.placeholder(1)),
 		id,
 	)
-	sub, sealedAuth, err := scanSubscriber(row)
+	sub, sealedAuth, err := scanSubscriber(row, s.scoped)
 	if err != nil || sub == nil {
 		return sub, err
 	}
@@ -259,16 +347,55 @@ func (s *SQLStore) GetSubscriber(ctx context.Context, id string) (*Subscriber, e
 }
 
 func (s *SQLStore) ListSubscribers(ctx context.Context) ([]Subscriber, error) {
+	return s.querySubscribers(ctx, "")
+}
+
+// SubscribersAdmitting implements ScopedStore with the predicate Scope.Admits
+// states, rendered in SQL.
+func (s *SQLStore) SubscribersAdmitting(ctx context.Context, ev Scope) ([]Subscriber, error) {
+	if !s.scoped {
+		return nil, errScopingOff
+	}
+	return s.querySubscribers(ctx, fmt.Sprintf(`WHERE (owner = '' AND tenant = '')
+		OR (owner = '' AND tenant <> '' AND tenant = %s)
+		OR (owner <> '' AND owner = %s AND tenant = %s)`,
+		s.placeholder(1), s.placeholder(2), s.placeholder(3)), ev.Tenant, ev.Owner, ev.Tenant)
+}
+
+// SubscribersIn implements ScopedStore.
+func (s *SQLStore) SubscribersIn(ctx context.Context, sc Scope) ([]Subscriber, error) {
+	if !s.scoped {
+		return nil, errScopingOff
+	}
+	return s.querySubscribers(ctx, fmt.Sprintf("WHERE owner = %s AND tenant = %s",
+		s.placeholder(1), s.placeholder(2)), sc.Owner, sc.Tenant)
+}
+
+// GetDelivery implements ScopedStore.
+func (s *SQLStore) GetDelivery(ctx context.Context, id string) (*Delivery, error) {
+	rows, err := s.db.QueryContext(ctx, fmt.Sprintf("SELECT %s FROM %s WHERE id = %s",
+		deliveryColumns, s.delTable, s.placeholder(1)), id)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	ds, err := scanDeliveries(rows)
+	if err != nil || len(ds) == 0 {
+		return nil, err
+	}
+	return &ds[0], nil
+}
+
+func (s *SQLStore) querySubscribers(ctx context.Context, where string, args ...any) ([]Subscriber, error) {
 	rows, err := s.db.QueryContext(ctx,
-		fmt.Sprintf("SELECT id, url, secret, events, active, created, auth FROM %s ORDER BY id", s.subTable),
-	)
+		fmt.Sprintf("SELECT %s FROM %s %s ORDER BY id", s.subColumns(), s.subTable, where), args...)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	var out []Subscriber
 	for rows.Next() {
-		sub, sealedAuth, err := scanSubscriber(rows)
+		sub, sealedAuth, err := scanSubscriber(rows, s.scoped)
 		if err != nil {
 			return nil, err
 		}
@@ -563,12 +690,16 @@ type rowScanner interface {
 	Scan(dest ...any) error
 }
 
-func scanSubscriber(r rowScanner) (*Subscriber, string, error) {
+func scanSubscriber(r rowScanner, scoped bool) (*Subscriber, string, error) {
 	var sub Subscriber
 	var sealedAuth string
 	var events string
 	var active int
-	err := r.Scan(&sub.ID, &sub.URL, &sub.Secret, &events, &active, &sub.Created, &sealedAuth)
+	dest := []any{&sub.ID, &sub.URL, &sub.Secret, &events, &active, &sub.Created, &sealedAuth}
+	if scoped {
+		dest = append(dest, &sub.Owner, &sub.Tenant)
+	}
+	err := r.Scan(dest...)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		return nil, "", nil
@@ -624,15 +755,22 @@ func placeholderList(count int, placeholder func(int) string) string {
 	return strings.Join(markers, ", ")
 }
 
+// subUpsert never moves a stored subscriber to another scope: on a scoped
+// table the update lands only where the stored owner and tenant match.
 func (s *SQLStore) subUpsert() string {
-	return fmt.Sprintf(`INSERT INTO %s AS t (id, url, secret, events, active, created, auth)
+	cols, guard := 7, ""
+	if s.scoped {
+		cols, guard = 9, `
+		WHERE t.owner = EXCLUDED.owner AND t.tenant = EXCLUDED.tenant`
+	}
+	return fmt.Sprintf(`INSERT INTO %s AS t (%s)
 		VALUES (%s)
 		ON CONFLICT (id) DO UPDATE SET
 			url     = EXCLUDED.url,
 			secret  = EXCLUDED.secret,
 			events  = EXCLUDED.events,
 			active  = EXCLUDED.active,
-			auth    = EXCLUDED.auth`, s.subTable, placeholderList(7, s.placeholder))
+			auth    = EXCLUDED.auth%s`, s.subTable, s.subColumns(), placeholderList(cols, s.placeholder), guard)
 }
 
 func (s *SQLStore) deliveryInsert() string {

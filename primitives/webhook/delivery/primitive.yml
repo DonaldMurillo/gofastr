@@ -31,14 +31,20 @@ invariants:
       - test: battery/webhook.TestPublish_RejectsInvalidJSONPayload
       - test: battery/webhook.TestEraseRemovesOwnedDeliveries
   - id: every-client-is-ssrf-guarded
-    rule: Subscribe checks a subscriber URL with netguard.CheckOutboundURL, and without AllowPrivateNetworks every delivery client, a caller-supplied one included, goes through netguard.GuardRoundTripper.
+    rule: Subscribe checks a subscriber URL with netguard.CheckOutboundURL, and without AllowPrivateNetworks every delivery client, a caller-supplied one included, goes through netguard.GuardRoundTripper. An owner or tenant subscriber keeps the guard at Subscribe and at dial time even with AllowPrivateNetworks, which is for the app's own integrations.
     enforced_by:
+      - test: battery/webhook.TestScopedSubscribersKeepSSRFGuard
       - test: battery/webhook.TestSubscribe_RejectsSSRFURL
       - test: battery/webhook.TestSSRFRefusesInternalSuffixHosts
       - test: battery/webhook.TestSSRF_URLWithUserinfoRejected
       - test: battery/webhook.TestSSRF_AllowPrivateStillEnforcesScheme
       - test: battery/webhook.TestSSRF_CustomClientStillGuarded
       - test: battery/webhook.TestSSRF_CustomRoundTripperGuarded
+  - id: refused-address-is-not-stored
+    rule: An attempt whose request fails with a netguard.ErrInternalTarget refusal stores a fixed LastError saying the URL points to a private or internal address, never the address the host resolved to.
+    enforced_by:
+      - test: battery/webhook.TestDialRefusalHidesTheAddress
+      - test: battery/webhook/webhookapi.TestDeliveriesHideARefusedAddress
   - id: credential-never-follows-a-redirect
     rule: A delivery carrying Subscriber.Auth goes through a client that answers a 3xx as the response instead of following it.
     enforced_by:
@@ -126,6 +132,16 @@ invariants:
     rule: DeliveriesTotal counts every processed attempt and FailuresTotal every one that did not succeed, never more.
     enforced_by:
       - test: battery/webhook.TestWebhookMetrics_CountersAndCollector
+  - id: scoped-subscribers-get-the-scoped-view
+    rule: PublishScopedFunc queues the app payload for global subscribers and, for each owner or tenant subscriber, the payload its function answers, queueing nothing for one it refuses or when the function is nil.
+    enforced_by:
+      - test: battery/webhook.TestScopedBridgeWithoutProjectorSkipsScoped
+      - test: battery/webhook.TestPublishScopedFuncSkipsOnlyTheRefusedSubscriber
+  - id: refusals-are-marked
+    rule: Every error Subscribe returns for a subscriber it will not store matches ErrRefused through errors.Is and keeps its own message and cause; a store failure does not match.
+    enforced_by:
+      - test: battery/webhook.TestSubscribeRefusesAuthOnSigHeader
+      - test: battery/webhook/webhookapi.TestLimitsAndBadURL
 decisions:
   - id: wrap-custom-clients
     date: 2026-11-20

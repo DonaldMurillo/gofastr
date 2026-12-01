@@ -52,6 +52,10 @@ type Subscriber struct {
 	// Auth is the credential each delivery sends, sealed at rest; Subscribe
 	// replaces it with the rest of the subscriber.
 	Auth Auth
+	// Owner and Tenant are the subscriber's scope (see Scope.Admits); both
+	// empty is a global subscriber. Set only with Options.Scoped.
+	Owner  string
+	Tenant string
 }
 
 // DeliveryStatus is the lifecycle state of a single delivery attempt.
@@ -184,7 +188,7 @@ type Options struct {
 	HTTPClient           *http.Client    // default: 10s timeout, no redirects, SSRF-guarded
 	PollInterval         time.Duration   // default 1s
 	MaxResponseBodyBytes int64           // response read cap; default 64 KiB, negative for none
-	AllowPrivateNetworks bool            // turns the SSRF guard off
+	AllowPrivateNetworks bool            // turns the SSRF guard off for global subscribers; owner and tenant ones keep it
 
 	// AllowPlaintextAuth lets a subscriber with Auth use an http:// URL.
 	AllowPlaintextAuth bool
@@ -209,6 +213,11 @@ type Options struct {
 	// Logger receives warnings the worker cannot return to a caller. Default
 	// log.Printf.
 	Logger func(format string, args ...any)
+
+	// Scoped turns on owner and tenant subscribers. It needs a ScopedStore
+	// (MemoryStore, or SQLStore with WithSQLScoping); New panics without one.
+	// Off, every subscriber is global and Subscribe refuses Owner and Tenant.
+	Scoped bool
 }
 
 // Manager owns the worker goroutine and is the entry point for Publish and
@@ -218,6 +227,12 @@ type Manager struct {
 	opts       Options
 	sig        SignatureFormat
 	credClient *http.Client
+
+	// scopedClient and scopedCredClient deliver to owner and tenant
+	// subscribers: SSRF-guarded even with AllowPrivateNetworks, which is for
+	// the app's own integrations.
+	scopedClient     *http.Client
+	scopedCredClient *http.Client
 
 	startOnce sync.Once
 	stopOnce  sync.Once
@@ -242,6 +257,9 @@ func New(s Store, opts Options) *Manager {
 			panic(err.Error())
 		}
 		sig = *opts.Signature
+	}
+	if opts.Scoped {
+		checkScopedStore(s)
 	}
 	if opts.MaxAttempts <= 0 {
 		opts.MaxAttempts = 6
@@ -274,17 +292,8 @@ func New(s Store, opts Options) *Manager {
 	if opts.ResponseBodyLimit == 0 {
 		opts.ResponseBodyLimit = defaultResponseBodyLimit
 	}
-	if opts.HTTPClient == nil {
-		opts.HTTPClient = &http.Client{
-			Timeout: 10 * time.Second,
-			CheckRedirect: func(*http.Request, []*http.Request) error {
-				return http.ErrUseLastResponse
-			},
-			Transport: tracing.Transport(netguard.GuardedTransport(opts.AllowPrivateNetworks, "webhook")),
-		}
-	} else if !opts.AllowPrivateNetworks {
-		opts.HTTPClient = ssrfGuardClient(opts.HTTPClient)
-	}
+	callerClient := opts.HTTPClient
+	opts.HTTPClient = deliveryClient(callerClient, opts.AllowPrivateNetworks)
 	if _, leased := s.(LeasedStore); leased {
 		if t := opts.HTTPClient.Timeout; t > 0 && opts.LeasePeriod <= t {
 			raised := leaseForClientTimeout(t)
@@ -293,16 +302,44 @@ func New(s Store, opts Options) *Manager {
 			opts.LeasePeriod = raised
 		}
 	}
-	noRedirect := *opts.HTTPClient
-	noRedirect.CheckRedirect = refuseRedirect
-	return &Manager{
-		credClient: &noRedirect,
+	m := &Manager{
+		credClient: noRedirectClient(opts.HTTPClient),
 		sig:        sig,
 		store:      s,
 		opts:       opts,
 		stopCh:     make(chan struct{}),
 		nowFn:      time.Now,
 	}
+	m.scopedClient, m.scopedCredClient = opts.HTTPClient, m.credClient
+	if opts.AllowPrivateNetworks {
+		m.scopedClient = deliveryClient(callerClient, false)
+		m.scopedCredClient = noRedirectClient(m.scopedClient)
+	}
+	return m
+}
+
+// deliveryClient is the caller's client, or the default one, SSRF-guarded
+// unless allowPrivate.
+func deliveryClient(c *http.Client, allowPrivate bool) *http.Client {
+	if c == nil {
+		return &http.Client{
+			Timeout: 10 * time.Second,
+			CheckRedirect: func(*http.Request, []*http.Request) error {
+				return http.ErrUseLastResponse
+			},
+			Transport: tracing.Transport(netguard.GuardedTransport(allowPrivate, "webhook")),
+		}
+	}
+	if allowPrivate {
+		return c
+	}
+	return ssrfGuardClient(c)
+}
+
+func noRedirectClient(c *http.Client) *http.Client {
+	nr := *c
+	nr.CheckRedirect = refuseRedirect
+	return &nr
 }
 
 func leaseForClientTimeout(timeout time.Duration) time.Duration {
@@ -324,31 +361,8 @@ func (m *Manager) logf(format string, args ...any) {
 // Subscribe registers or replaces a Subscriber, assigning an ID when empty. It
 // refuses an internal URL unless AllowPrivateNetworks is set.
 func (m *Manager) Subscribe(ctx context.Context, s Subscriber) (Subscriber, error) {
-	if !textsafe.Storable(s.Secret) {
-		return Subscriber{}, errors.New("webhook: subscriber Secret must be valid UTF-8 without NUL")
-	}
-	if !textsafe.Storable(s.ID) {
-		return Subscriber{}, errors.New("webhook: subscriber ID must be valid UTF-8 without NUL")
-	}
-	if s.Secret == "" {
-		return Subscriber{}, errors.New("webhook: subscriber Secret required")
-	}
-	if err := s.Auth.validate(); err != nil {
-		return Subscriber{}, err
-	}
-	if m.plaintextAuth(s) {
-		return Subscriber{}, errPlaintextAuth
-	}
-	if m.authOnSignatureHeader(s) {
-		return Subscriber{}, errAuthOnSignatureHeader
-	}
-	if err := validateSubscriberURL(s.URL, m.opts.AllowPrivateNetworks); err != nil {
-		return Subscriber{}, err
-	}
-	for _, p := range s.Events {
-		if err := validateEventName(p); err != nil {
-			return Subscriber{}, fmt.Errorf("webhook: event pattern: %w", err)
-		}
+	if err := m.checkSubscriber(s); err != nil {
+		return Subscriber{}, refusal{err}
 	}
 	if s.ID == "" {
 		s.ID = newID()
@@ -370,6 +384,53 @@ func (m *Manager) Subscribe(ctx context.Context, s Subscriber) (Subscriber, erro
 	return s, nil
 }
 
+// ErrRefused matches, through errors.Is, every error Subscribe returns for a
+// subscriber it will not store (a bad URL, secret, credential, scope or
+// event pattern), as opposed to a store failure.
+var ErrRefused = errors.New("webhook: subscriber refused")
+
+type refusal struct{ err error }
+
+func (r refusal) Error() string        { return r.err.Error() }
+func (r refusal) Unwrap() error        { return r.err }
+func (r refusal) Is(target error) bool { return target == ErrRefused }
+
+func (m *Manager) checkSubscriber(s Subscriber) error {
+	if !textsafe.Storable(s.Secret) {
+		return errors.New("webhook: subscriber Secret must be valid UTF-8 without NUL")
+	}
+	if !textsafe.Storable(s.ID) {
+		return errors.New("webhook: subscriber ID must be valid UTF-8 without NUL")
+	}
+	if s.Secret == "" {
+		return errors.New("webhook: subscriber Secret required")
+	}
+	if err := s.Scope().validate(); err != nil {
+		return err
+	}
+	if !s.Scope().IsGlobal() && !m.opts.Scoped {
+		return errScopingOff
+	}
+	if err := s.Auth.validate(); err != nil {
+		return err
+	}
+	if m.plaintextAuth(s) {
+		return errPlaintextAuth
+	}
+	if m.authOnSignatureHeader(s) {
+		return errAuthOnSignatureHeader
+	}
+	if err := validateSubscriberURL(s.URL, m.opts.AllowPrivateNetworks && s.Scope().IsGlobal()); err != nil {
+		return err
+	}
+	for _, p := range s.Events {
+		if err := validateEventName(p); err != nil {
+			return fmt.Errorf("webhook: event pattern: %w", err)
+		}
+	}
+	return nil
+}
+
 // Unsubscribe removes a Subscriber. Missing IDs are not an error.
 func (m *Manager) Unsubscribe(ctx context.Context, id string) error {
 	if !textsafe.Storable(id) {
@@ -386,27 +447,47 @@ func (m *Manager) Subscribers(ctx context.Context) ([]Subscriber, error) {
 // Publish fans the event out to every active matching subscriber, owned by no
 // user.
 func (m *Manager) Publish(ctx context.Context, event string, payload []byte) (int, error) {
-	return m.PublishFor(ctx, "", event, payload)
+	return m.PublishScoped(ctx, Scope{}, event, payload)
 }
 
 // PublishFor is Publish for a payload that belongs to owner; erasing owner
 // deletes the deliveries.
 func (m *Manager) PublishFor(ctx context.Context, owner, event string, payload []byte) (int, error) {
+	return m.PublishScoped(ctx, Scope{Owner: owner}, event, payload)
+}
+
+// PublishScoped is Publish for an event about the record of scope ev: it
+// reaches the active matching subscribers whose scope admits ev, and each
+// delivery belongs to ev.Owner.
+func (m *Manager) PublishScoped(ctx context.Context, ev Scope, event string, payload []byte) (int, error) {
+	return m.PublishScopedFunc(ctx, ev, event, payload, func(Subscriber) ([]byte, bool) { return payload, true })
+}
+
+// PublishScopedFunc is PublishScoped with appPayload for global subscribers
+// and, for each owner or tenant subscriber the event reaches, the payload
+// scoped returns for it. A nil scoped, a false answer, or a payload that is
+// too large or not JSON skips only that subscriber. Every payload is
+// settled before the first delivery is queued.
+func (m *Manager) PublishScopedFunc(ctx context.Context, ev Scope, event string, appPayload []byte,
+	scoped func(Subscriber) ([]byte, bool)) (int, error) {
+	if err := ev.validate(); err != nil {
+		return 0, err
+	}
 	if err := validateEventName(event); err != nil {
 		return 0, err
 	}
-	if len(payload) > MaxPayloadBytes {
-		return 0, fmt.Errorf("webhook: payload size %d exceeds max %d bytes", len(payload), MaxPayloadBytes)
+	if err := checkPayload(appPayload); err != nil {
+		return 0, err
 	}
-	if len(payload) > 0 && !json.Valid(payload) {
-		return 0, errors.New("webhook: payload is not valid JSON")
-	}
-	subs, err := m.store.ListSubscribers(ctx)
+	subs, err := m.subscribersAdmitting(ctx, ev)
 	if err != nil {
 		return 0, err
 	}
-	now := m.nowFn()
-	queued := 0
+	type queuedFor struct {
+		sub     Subscriber
+		payload []byte
+	}
+	var plan []queuedFor
 	for _, s := range subs {
 		if !s.Active {
 			continue
@@ -414,6 +495,22 @@ func (m *Manager) PublishFor(ctx context.Context, owner, event string, payload [
 		if !matchesAny(event, s.Events) {
 			continue
 		}
+		payload := appPayload
+		if !s.Scope().IsGlobal() {
+			var ok bool
+			if scoped == nil {
+				continue
+			}
+			if payload, ok = scoped(s); !ok || checkPayload(payload) != nil {
+				continue
+			}
+		}
+		plan = append(plan, queuedFor{s, payload})
+	}
+	now := m.nowFn()
+	queued := 0
+	for _, p := range plan {
+		s, payload := p.sub, p.payload
 		d := Delivery{
 			ID:            newID(),
 			SubscriberID:  s.ID,
@@ -424,7 +521,7 @@ func (m *Manager) PublishFor(ctx context.Context, owner, event string, payload [
 			NextAttemptAt: now,
 			CreatedAt:     now,
 			UpdatedAt:     now,
-			Owner:         owner,
+			Owner:         ev.Owner,
 		}
 		if err := m.store.AddDelivery(ctx, d); err != nil {
 			return queued, err
@@ -432,6 +529,16 @@ func (m *Manager) PublishFor(ctx context.Context, owner, event string, payload [
 		queued++
 	}
 	return queued, nil
+}
+
+func checkPayload(payload []byte) error {
+	if len(payload) > MaxPayloadBytes {
+		return fmt.Errorf("webhook: payload size %d exceeds max %d bytes", len(payload), MaxPayloadBytes)
+	}
+	if len(payload) > 0 && !json.Valid(payload) {
+		return errors.New("webhook: payload is not valid JSON")
+	}
+	return nil
 }
 
 // Start launches the worker goroutine; later calls are no-ops.
@@ -625,7 +732,10 @@ func (m *Manager) attempt(ctx context.Context, d Delivery) {
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("User-Agent", "GoFastr-Webhook/1")
 	m.sig.setHeaders(req.Header, sub.Secret, ts, d.Event, d.ID, d.Payload)
-	client := m.opts.HTTPClient
+	client, credClient := m.opts.HTTPClient, m.credentialClient()
+	if !sub.Scope().IsGlobal() {
+		client, credClient = m.scopedClient, m.scopedCredClient
+	}
 	refusal := error(nil)
 	switch {
 	case m.plaintextAuth(*sub):
@@ -644,7 +754,7 @@ func (m *Manager) attempt(ctx context.Context, d Delivery) {
 	}
 	if sub.Auth.Kind != AuthNone {
 		sub.Auth.apply(req)
-		client = m.credentialClient()
+		client = credClient
 	}
 
 	resp, err := client.Do(req)
@@ -655,7 +765,7 @@ func (m *Manager) attempt(ctx context.Context, d Delivery) {
 	if err != nil {
 		m.failuresTotal.Add(1)
 		d.Status = StatusFailed
-		d.LastError = err.Error()
+		d.LastError = transportError(err)
 		d.ResponseStatus, d.ResponseBody = 0, ""
 		m.schedule(&d)
 		m.saveDelivery(d)
