@@ -1,0 +1,158 @@
+primitive: webhook.api
+summary: battery/webhook/webhookapi - the self-service routes a signed-in user manages their own (or, with a permission, their tenant's) webhooks through.
+code:
+  - battery/webhook/webhookapi/
+docs:
+  - framework/docs/content/webhooks.md
+invariants:
+  - id: scope-comes-from-the-session
+    rule: Every route takes the owner from owner.Get and the tenant from tenant.GetTenantID, and a body naming any field the route does not read, an owner, tenant, id or secret included, is refused with 400 and stores nothing.
+    enforced_by:
+      - test: battery/webhook/webhookapi.TestBodyCannotChooseTheScope
+      - test: battery/webhook/webhookapi.TestOtherCallersCannotReachAWebhook
+  - id: other-scopes-are-not-found
+    rule: Another user, the same user in another tenant, and the tenant routes answer 404 for a user's webhook, its deliveries and a replay, change nothing, and list none of them; a delivery is reached only under its own webhook's path.
+    enforced_by:
+      - test: battery/webhook/webhookapi.TestOtherCallersCannotReachAWebhook
+      - test: battery/webhook/webhookapi.TestReplayChecksTheWebhookInThePath
+  - id: callers-fail-closed
+    rule: An anonymous caller gets 401, and by default (SessionsOnly) a scope-restricted caller such as an API token or embed grant gets 403 on the user and the tenant routes; AllowTokenScopes admits one only with the read or write scope the action needs.
+    enforced_by:
+      - test: battery/webhook/webhookapi.TestCallersAreAuthorized
+      - test: battery/webhook/webhookapi.TestRouteAnswersHoldTheirLimits
+  - id: tenant-routes-need-the-permission
+    rule: The tenant routes refuse a caller with no tenant or without TenantPermission, store tenant-wide webhooks with no owner, and never show a user's own webhooks.
+    enforced_by:
+      - test: battery/webhook/webhookapi.TestTenantRoutes
+  - id: catalog-is-exact
+    rule: New refuses an empty catalog, a wildcard or empty name and the reserved test event, and the routes accept only a non-empty list of catalog names, each once, never a pattern.
+    enforced_by:
+      - test: battery/webhook/webhookapi.TestCatalogIsEnforced
+  - id: secret-is-shown-once
+    rule: The create answer carries the generated secret and no list, get or update answer ever does, and an update keeps the stored secret.
+    enforced_by:
+      - test: battery/webhook/webhookapi.TestSelfServiceLifecycle
+      - test: battery/webhook/webhookapi.TestRouteAnswersHoldTheirLimits
+  - id: abuse-is-bounded
+    rule: A create past MaxPerOwner or MaxPerTenant is 409, a test inside TestCooldown of the last is 429 with Retry-After, a test of a paused webhook is 409, a URL that is not https (unless AllowHTTP) is 400, and a URL Subscribe refuses (internal, userinfo) is 400, an internal-address refusal with a fixed detail that never names the resolved address; a delivery the dial-time guard refused shows a fixed last error in the deliveries answer, never the address.
+    enforced_by:
+      - test: battery/webhook/webhookapi.TestLimitsAndBadURL
+      - test: battery/webhook/webhookapi.TestSelfServiceLifecycle
+      - test: battery/webhook/webhookapi.TestUserURLsMustBeHTTPS
+      - test: battery/webhook/webhookapi.TestAddressRefusalHidesTheResolvedAddress
+      - test: battery/webhook/webhookapi.TestDeliveriesHideARefusedAddress
+      - test: battery/webhook/webhookapi.TestRouteAnswersHoldTheirLimits
+  - id: requests-are-same-site-json
+    rule: Every route sits behind handler.RefuseCrossSite, so a cross-site form post is 403 before any route runs, and a route that reads a body takes only JSON (415 otherwise) of at most 64 KiB (413 past it).
+    enforced_by:
+      - test: battery/webhook/webhookapi.TestCrossSiteFormPostsAreRefused
+      - test: battery/webhook/webhookapi.TestBodyGuards
+  - id: answers-are-no-store
+    rule: Every answer of every route, refusals included, carries Cache-Control no-store.
+    enforced_by:
+      - test: battery/webhook/webhookapi.TestEveryAnswerIsNoStore
+  - id: prefixes-cannot-collide
+    rule: New refuses a Prefix or TenantPrefix that is the root, and with TenantRoutes one that equals or contains the other.
+    enforced_by:
+      - test: battery/webhook/webhookapi.TestNewRefusesPrefixesThatCollide
+  - id: writes-keep-concurrent-changes
+    rule: PATCH and rotate-secret reread and reapply when another write lands between their read and their write, so neither reverts a concurrent rotation or pause; a write that keeps losing is 409.
+    enforced_by:
+      - test: battery/webhook/webhookapi.TestPatchKeepsAConcurrentRotation
+      - test: battery/webhook/webhookapi.TestWriteThatKeepsLosingIsBusy
+  - id: rotate-answers-the-secret-once
+    rule: POST rotate-secret answers the new secret once with oldSecretUntil while the old one still signs, takes an overlap from 0 to MaxOverlap seconds (default DefaultOverlap), refuses any other value or field with 400, and answers another caller's webhook with 404.
+    enforced_by:
+      - test: battery/webhook/webhookapi.TestRotateSecret
+  - id: resume-clears-the-run
+    rule: The webhook view carries consecutiveFailures, and a PATCH that unpauses a webhook zeroes it so auto-pause starts a fresh count; a PATCH that loses to an auto-pause rereads and leaves the webhook paused.
+    enforced_by:
+      - test: battery/webhook/webhookapi.TestResumeClearsTheFailureRun
+      - test: battery/webhook/webhookapi.TestPatchCannotResumeAnAutoPausedWebhook
+  - id: users-are-rechecked
+    rule: New refuses a Manager without AuthorizeScoped unless Config.SkipReauthorization, and every create records the signed-in caller as the webhook's CreatedBy, on the user and the tenant routes.
+    enforced_by:
+      - test: battery/webhook/webhookapi.TestReauthorizationIsRequiredAndCreatorRecorded
+  - id: operations-apply-the-route-rules
+    rule: OwnerScope, Create, SetPaused, RotateSecret and Replay refuse what the routes refuse (no session, a refused Authorize, a non-catalog event, a create past Limit, a URL that is not https, an internal URL, an overlap past MaxOverlap, another scope's webhook, a delivery not dead or not under the named webhook), a resume zeroes ConsecutiveFailures, Create records the caller as CreatedBy, and SetPaused rereads and reapplies when another write lands between its read and its write.
+    enforced_by:
+      - test: battery/webhook/webhookapi.TestOperationsApplyTheRouteRules
+      - test: battery/webhook/webhookapi.TestOperationsKeepConcurrentChangesAndTheCreator
+  - id: a-page-takes-the-session-scope
+    rule: A page that manages webhooks outside the routes takes its scope from OwnerScope, shows a secret only in the answer that made it, answers another user's webhook with 404 for every view and action, refuses a cross-site form post, and shows every refusal of a script-off create, inline on its field or as the form's summary.
+    enforced_by:
+      - test: examples/meridian.TestWebhooksScreen
+      - test: examples/meridian.TestRefusedCreateFormShowsEveryRefusal
+    applies:
+      - examples/meridian/webhooks_screen.go
+  - id: an-app-with-users-wires-reader-and-recheck
+    rule: Meridian's Manager re-checks a scoped webhook's account (owner, or CreatedBy for a tenant webhook) with AuthorizeScoped, and its bridge reads each owner webhook's events as that owner signed in, so a bridged record reaches its owner's webhook masked as their GET shows it and no other user's. setupWebhooks builds both from webhookOptions and webhookBridgeOptions, the helpers the tests build theirs from.
+    enforced_by:
+      - test: examples/meridian.TestBridgedEventsReachOnlyTheirOwnersWebhook
+      - test: examples/meridian.TestTenantWebhookIsRecheckedByItsCreator
+    applies:
+      - examples/meridian/webhooks.go
+decisions:
+  - id: pages-call-the-route-operations
+    date: 2026-11-30
+    status: accepted
+    decision: The routes are thin JSON wrappers over exported operations (Create, SetPaused, RotateSecret, Replay, OwnerScope), and a server-rendered page calls the same operations.
+    rejected:
+      - option: Let a page call the Manager's scoped methods directly.
+        why: The catalog, the per-scope cap, secret generation and resume clearing the failure run live above the Manager, so a page would write each rule a second time.
+      - option: Let a page call the JSON routes over HTTP.
+        why: A form handler would re-authenticate and re-encode for its own process, and a script-off post could not get the secret as a page.
+    upholds: [operations-apply-the-route-rules]
+  - id: hand-written-routes-not-auto-crud
+    date: 2026-11-30
+    status: accepted
+    decision: The webhook routes are hand-written, like auth's token routes, not an auto-CRUD entity.
+    rejected:
+      - option: Expose the subscribers table through auto-CRUD with Scope.OwnerField.
+        why: Auto-CRUD cannot show a generated secret once, run the SSRF check on the URL, keep the secret sealed, or check events against a catalog.
+  - id: catalog-names-not-patterns
+    date: 2026-11-30
+    status: accepted
+    decision: A user subscribes to exact catalog names; patterns stay for the app's own subscribers.
+    rejected:
+      - option: Let users subscribe with patterns checked against the catalog.
+        why: A pattern matches events published later that were never cataloged, internal ones included.
+    upholds: [catalog-is-exact]
+  - id: limits-are-checked-before-the-write
+    date: 2026-11-30
+    status: accepted
+    decision: The per-owner and per-tenant caps count the scope's webhooks before the create, so concurrent creates may pass the cap by a few.
+    rejected:
+      - option: Enforce the cap inside the store with a locked count.
+        why: It needs a store method per backend for a soft abuse bound that a few extra rows do not break.
+    revisit_if: A cap becomes a billing or contractual limit that must hold exactly.
+  - id: test-cooldown-is-soft
+    date: 2026-11-30
+    status: accepted
+    decision: The test cooldown reads the subscriber's recent deliveries before it queues a test, check then act, so parallel test requests can pass it by a few, like the per-owner cap.
+    rejected:
+      - option: Hold a per-subscriber lock or a store-side conditional insert.
+        why: It is an abuse bound on a request a user makes by hand, and each extra test is one signed request to the user's own endpoint.
+    revisit_if: Test sends become a vector for amplifying traffic at a third party.
+  - id: user-may-resume-a-paused-webhook
+    date: 2026-11-30
+    status: accepted
+    decision: Pausing is not a suspension; the owner can resume a webhook an admin paused through PATCH. To suspend a user, have Options.AuthorizeScoped refuse them, or delete their webhooks.
+    rejected:
+      - option: A separate admin-only paused flag the routes cannot clear.
+        why: It adds a second pause state to every store for a case deletion already covers.
+  - id: address-check-lives-in-subscribe-not-the-api
+    date: 2026-11-30
+    status: accepted
+    decision: webhookapi keeps no AllowPrivateNetworks acknowledgement of its own; owner and tenant subscribers keep the SSRF guard inside the Manager whatever Options.AllowPrivateNetworks says.
+    rejected:
+      - option: Refuse a Manager built with AllowPrivateNetworks unless Config.AllowPrivateNetworks acknowledges it.
+        why: The Manager already guards every scoped subscriber at Subscribe and at dial time, so the acknowledgement would gate nothing.
+    upholds: [abuse-is-bounded]
+  - id: tenant-routes-get-their-own-prefix
+    date: 2026-11-30
+    status: accepted
+    decision: Tenant routes mount at TenantPrefix (default /tenant-webhooks), not under Prefix.
+    rejected:
+      - option: Mount them at Prefix + "/tenant".
+        why: The standard mux cannot rank /webhooks/tenant/{id} against /webhooks/{id}/deliveries and panics on registration.

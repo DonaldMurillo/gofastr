@@ -1637,6 +1637,7 @@ func dataTableCSS(_ style.Theme) string {
   }
   [data-cui-comp="ui-data-table"].fui-data-table--responsive-rows .fui-data-table__table td[class*="is-phone-"] {
     display: block;
+    inline-size: auto;
     block-size: auto;
     min-inline-size: 0;
     padding: 0;
