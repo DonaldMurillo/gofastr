@@ -103,11 +103,14 @@
     // holds goes back to <body>. A modal dialog nearer the trigger wins:
     // the widget runtime mounted the root inside it, the page's live part.
     // __cuiMoved marks a root the sheet only borrows: the screen cache
-    // leaves it out, and its close hands it back to <body>. tabindex -1
-    // keeps a click on its text from dropping focus behind the sheet.
+    // leaves it out, and its close hands it back to <body>.
+    // tabindex -1 keeps a click on the popover's text from dropping focus
+    // to <body> (or behind a sheet that holds it), which would hide a
+    // popover whose trigger is out of view.
+    if (!root.hasAttribute('tabindex')) root.tabIndex = -1;
     if (root.showPopover) {
       const near = trigger.closest('dialog:modal,' + auto + ':popover-open');
-      if (near?.matches(auto)) { if (root.parentNode !== near) near.append(root); root.__cuiMoved = true; if (!root.hasAttribute('tabindex')) root.tabIndex = -1; }
+      if (near?.matches(auto)) { if (root.parentNode !== near) near.append(root); root.__cuiMoved = true; }
       else if (!near && root.parentElement?.closest(auto)) { NS.doc.appendBody(root); root.__cuiMoved = false; }
     }
 
@@ -305,13 +308,14 @@
     }
   });
 
-  // Focus leaving a popover whose trigger is out of view hides it.
-  document.addEventListener('focusout', (e) => {
+  // Focus leaving a popover whose trigger is out of view hides it, read
+  // once focus has settled: a window switch keeps focus where it was.
+  document.addEventListener('focusout', () => setTimeout(() => {
     for (const n in NS._widgets || {}) {
       const st = NS._widgets[n];
-      if (st?.anchorShow && st.root.contains(e.target) && !st.root.contains(e.relatedTarget)) st.anchorShow(false);
+      st?.anchorShow?.(st.root.contains(document.activeElement));
     }
-  });
+  }));
 
   // A root the sheet borrowed belongs on <body>, not the page: the
   // screen cache (envelope.js captureHTML) drops its copy, or a Back

@@ -80,7 +80,11 @@ func TestRegisteredBehaviorSizeBudgets(t *testing.T) {
 		// holds focus, as a tooltip and an anchored popover do; the test
 		// reuses the float's own clip walk (+82). It sits in the float's
 		// placement, which runs on every scroll. 3434 measured + 2.
-		"framework/headless/disclosure.js": 3436,
+		// TestPopupPanelHidesWhileItsTriggerIsOffThePage: the check also
+		// covers a trigger scrolled off the viewport sideways, walks the
+		// trigger's own ancestors, and a focusout re-checks a panel that
+		// held focus (+42). 3476 measured + 2.
+		"framework/headless/disclosure.js": 3478,
 		// core-ui/localdb's on-request API module, 3637 measured (2
 		// clearance). 3420 at landing; the second review round added
 		// the late-body rejection in tx, closing a connection a failed

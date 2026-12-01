@@ -242,6 +242,56 @@ func TestPopupPanelHidesWhileItsTriggerIsClippedOut(t *testing.T) {
 	if state != "in-panel|visible" {
 		t.Fatalf("with focus inside, after its trigger scrolled out the panel is (focus|visibility) %s, want in-panel|visible", state)
 	}
+	evalJS(t, ctx, `document.activeElement.blur()`, nil)
+	if !pollJS(ctx, `getComputedStyle(document.querySelector('`+panel+`')).visibility === 'hidden'`) {
+		t.Fatal("the panel stayed drawn after focus left it with its trigger still clipped out")
+	}
+	// A trigger only partly clipped still has its panel drawn.
+	evalJS(t, ctx, `document.getElementById('clip').scrollTop = 8`, nil)
+	if !pollJS(ctx, `getComputedStyle(document.querySelector('`+panel+`')).visibility === 'visible'`) {
+		t.Fatal("the panel is hidden while its trigger is only partly clipped")
+	}
+}
+
+// The same panel hides while the page scrolls its trigger out of the
+// viewport, and landing it (closed) clears the hidden state, so a later
+// open that does not float is drawn.
+func TestPopupPanelHidesWhileItsTriggerIsOffThePage(t *testing.T) {
+	ctx := popupPage(t, false)
+	const panel = `#dd > .fui-dropmenu__panel`
+	evalJS(t, ctx, `(() => { document.getElementById('clip').style.marginTop = '300px';
+		const s = document.createElement('div'); s.style.height = '3000px'; document.body.append(s); })()`, nil)
+	evalJS(t, ctx, `document.querySelector('#dd > summary').click()`, nil)
+	if !pollJS(ctx, `document.getElementById('dd').open && document.querySelector('`+panel+`').style.position === 'fixed' && getComputedStyle(document.querySelector('`+panel+`')).visibility === 'visible'`) {
+		t.Fatal("without anchor positioning the open panel did not float, drawn")
+	}
+	evalJS(t, ctx, `window.scrollTo(0, 500)`, nil)
+	if !pollJS(ctx, `getComputedStyle(document.querySelector('`+panel+`')).visibility === 'hidden'`) {
+		t.Fatal("the floating panel is still drawn after the page scrolled its trigger away")
+	}
+	evalJS(t, ctx, `window.scrollTo(0, 0)`, nil)
+	if !pollJS(ctx, `getComputedStyle(document.querySelector('`+panel+`')).visibility === 'visible'`) {
+		t.Fatal("the floating panel did not show again when the page scrolled its trigger back")
+	}
+	evalJS(t, ctx, `(() => { const w = document.createElement('div'); w.style.width = '4000px'; w.style.height = '1px'; document.body.append(w); window.scrollTo(1500, 0); })()`, nil)
+	if !pollJS(ctx, `getComputedStyle(document.querySelector('`+panel+`')).visibility === 'hidden'`) {
+		t.Fatal("the floating panel is still drawn after the page scrolled its trigger away sideways")
+	}
+	evalJS(t, ctx, `document.getElementById('dd').open = false`, nil)
+	if !pollJS(ctx, `!document.querySelector('`+panel+`').style.position`) {
+		t.Fatal("the closed panel did not land")
+	}
+	evalJS(t, ctx, `(() => { window.scrollTo(0, 0); const c = document.getElementById('clip'); c.style.height = '600px'; })()`, nil)
+	evalJS(t, ctx, `document.querySelector('#dd > summary').click()`, nil)
+	if !pollJS(ctx, `document.getElementById('dd').open`) {
+		t.Fatal("the dropdown did not open again")
+	}
+	settle()
+	var state string
+	evalJS(t, ctx, `(() => { const p = document.querySelector('`+panel+`'); return (p.style.position || 'in flow') + '|' + getComputedStyle(p).visibility; })()`, &state)
+	if state != "in flow|visible" {
+		t.Fatalf("reopened where it fits, the panel is (position|visibility) %s, want in flow|visible", state)
+	}
 }
 
 // A headless disclosure the kit does not style stays in its flow: its
