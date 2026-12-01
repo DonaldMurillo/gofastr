@@ -8,6 +8,13 @@ notes:
     find:
       uses:
         - gofastr/framework/experimental/harness/control.Client.ID
+  - change: "BREAKING - harness engine.FormatArgvSummary moved to permission.ArgvSummary"
+    breaking: true
+    hits: review
+    guidance: "Call permission.ArgvSummary from framework/experimental/harness/tool/permission instead; it takes the same tool name and arguments and returns the same summary."
+    find:
+      uses:
+        - gofastr/framework/experimental/harness/engine.FormatArgvSummary
   - change: "BREAKING - static.Builder.BasePath and App.ExportStatic reject invalid URL bases"
     breaking: true
     guidance: "Use a clean absolute URL path such as /docs/v1, or use an empty string or / for a root deploy. Remove the scheme, host, query, fragment, and any empty or dot segments, and percent-encode spaces and punctuation that has special meaning."
