@@ -6,21 +6,9 @@ import (
 	"path/filepath"
 	"slices"
 	"testing"
-)
 
-// writeTree writes each path => body under root.
-func writeTree(t *testing.T, root string, files map[string]string) {
-	t.Helper()
-	for f, body := range files {
-		p := filepath.Join(root, filepath.FromSlash(f))
-		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
-}
+	"github.com/DonaldMurillo/gofastr/internal/treetest"
+)
 
 func watched(root string, w *Watch) []string {
 	if resolved, err := filepath.EvalSymlinks(root); err == nil {
@@ -41,7 +29,7 @@ func watched(root string, w *Watch) []string {
 // output is skipped, and never a package the build target imports.
 func TestWatcherKeepsGenSourcePackages(t *testing.T) {
 	root := t.TempDir()
-	writeTree(t, root, map[string]string{
+	treetest.Write(t, root, map[string]string{
 		"go.mod":              "module example.com/w\n\ngo 1.22\n",
 		"main.go":             "package main\n\nimport (\n\t_ \"example.com/w/gen\"\n\t_ \"example.com/w/internal/gen\"\n)\n\nfunc main() {}\n",
 		"gen/api.go":          "package gen\n",
@@ -62,7 +50,7 @@ func TestWatcherKeepsGenSourcePackages(t *testing.T) {
 // the watcher must walk the directory it builds.
 func TestWatcherWalksPkgGen(t *testing.T) {
 	root := t.TempDir()
-	writeTree(t, root, map[string]string{
+	treetest.Write(t, root, map[string]string{
 		"go.mod":      "module example.com/w\n\ngo 1.22\n",
 		"gen/main.go": "package main\n\nfunc main() {}\n",
 	})
@@ -84,7 +72,7 @@ func TestWatcherWalksPkgGen(t *testing.T) {
 // stands until the next refresh succeeds.
 func TestWatcherKeepsGraphOnBrokenSave(t *testing.T) {
 	root := t.TempDir()
-	writeTree(t, root, map[string]string{
+	treetest.Write(t, root, map[string]string{
 		"go.mod":     "module example.com/w\n\ngo 1.22\n",
 		"main.go":    "package main\n\nimport _ \"example.com/w/gen\"\n\nfunc main() {}\n",
 		"gen/api.go": "package gen\n",
@@ -93,12 +81,12 @@ func TestWatcherKeepsGraphOnBrokenSave(t *testing.T) {
 	// A half-typed import line: go list -e reports main with no imports
 	// and exits 0, a graph without gen/. The query runs without -e, so
 	// it fails and the last graph stands.
-	writeTree(t, root, map[string]string{"main.go": "package main\n\nimport _ \"example.com/w/gen\n\nfunc main() {}\n"})
+	treetest.Write(t, root, map[string]string{"main.go": "package main\n\nimport _ \"example.com/w/gen\n\nfunc main() {}\n"})
 	w.Refresh()
 	if got := watched(root, w); !slices.Contains(got, "gen/api.go") {
 		t.Fatalf("watched %v after a half-typed import; gen/api.go dropped", got)
 	}
-	writeTree(t, root, map[string]string{"go.mod": "not a go.mod"})
+	treetest.Write(t, root, map[string]string{"go.mod": "not a go.mod"})
 	w.Refresh()
 	if got := watched(root, w); !slices.Contains(got, "gen/api.go") {
 		t.Fatalf("watched %v after a broken save; gen/api.go dropped", got)

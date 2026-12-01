@@ -48,32 +48,12 @@ func TestOpenRefusesABadPayload(t *testing.T) {
 func TestOpenInstalledRefusesAChangedInstallation(t *testing.T) {
 	spec := linuxbundletest.Default("1.0.0")
 	launcher, desktopEntry := []byte("l"), []byte("d")
-	rewrite := func(t *testing.T, dir string, r linuxbundle.Receipt) {
-		root, err := os.OpenRoot(dir)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer root.Close()
-		if err := root.Remove(linuxbundle.ReceiptName); err != nil {
-			t.Fatal(err)
-		}
-		if err := linuxbundle.WriteReceipt(root, r); err != nil {
-			t.Fatal(err)
-		}
-	}
 	chmod := func(rel string, mode os.FileMode) func(*testing.T, string) {
 		return func(t *testing.T, dir string) {
 			if err := os.Chmod(filepath.Join(dir, rel), mode); err != nil {
 				t.Fatal(err)
 			}
 		}
-	}
-	manifest := func(t *testing.T, dir string) []byte {
-		raw, err := os.ReadFile(filepath.Join(dir, linuxbundle.ManifestName))
-		if err != nil {
-			t.Fatal(err)
-		}
-		return raw
 	}
 	cases := map[string]func(*testing.T, string){
 		"the directory open to others":   chmod(".", 0o755),
@@ -82,10 +62,10 @@ func TestOpenInstalledRefusesAChangedInstallation(t *testing.T) {
 		"the receipt readable by all":    chmod(linuxbundle.ReceiptName, 0o644),
 		"a payload file readable by all": chmod("README.txt", 0o644),
 		"a receipt naming another app": func(t *testing.T, dir string) {
-			rewrite(t, dir, linuxbundle.NewReceipt("dev.gofastr.other", manifest(t, dir), launcher, desktopEntry))
+			linuxbundletest.RewriteReceipt(t, dir, linuxbundle.NewReceipt("dev.gofastr.other", linuxbundletest.InstalledManifest(t, dir), launcher, desktopEntry))
 		},
 		"a receipt for another manifest": func(t *testing.T, dir string) {
-			rewrite(t, dir, linuxbundle.NewReceipt(spec.ID, []byte("{}"), launcher, desktopEntry))
+			linuxbundletest.RewriteReceipt(t, dir, linuxbundle.NewReceipt(spec.ID, []byte("{}"), launcher, desktopEntry))
 		},
 		"a receipt with an unknown field": func(t *testing.T, dir string) {
 			if err := os.WriteFile(filepath.Join(dir, linuxbundle.ReceiptName), []byte(`{"schema_version":1,"extra":true}`), 0o600); err != nil {

@@ -9,6 +9,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/DonaldMurillo/gofastr/internal/treetest"
 )
 
 // Two refreshes ran at once and the older, slower query landed last,
@@ -16,7 +18,7 @@ import (
 // a time, so the last call's graph is the one that stands.
 func TestRefreshKeepsNewestGraph(t *testing.T) {
 	root := t.TempDir()
-	writeTree(t, root, map[string]string{"gen/a.go": "package gen\n", "main.go": "package main\n"})
+	treetest.Write(t, root, map[string]string{"gen/a.go": "package gen\n", "main.go": "package main\n"})
 	release := make(chan struct{})
 	var calls int
 	var mu sync.Mutex
@@ -56,7 +58,7 @@ func TestRefreshKeepsNewestGraph(t *testing.T) {
 // app dropped kept its root-level output directory watched for good.
 func TestRefreshDropsRemovedImport(t *testing.T) {
 	root := t.TempDir()
-	writeTree(t, root, map[string]string{
+	treetest.Write(t, root, map[string]string{
 		"go.mod":     "module example.com/w\n\ngo 1.22\n",
 		"main.go":    "package main\n\nimport _ \"example.com/w/gen\"\n\nfunc main() {}\n",
 		"gen/api.go": "package gen\n",
@@ -65,7 +67,7 @@ func TestRefreshDropsRemovedImport(t *testing.T) {
 	if got := watched(root, w); !slices.Contains(got, "gen/api.go") {
 		t.Fatalf("watched %v; the imported gen/ is missing", got)
 	}
-	writeTree(t, root, map[string]string{"main.go": "package main\n\nfunc main() {}\n"})
+	treetest.Write(t, root, map[string]string{"main.go": "package main\n\nfunc main() {}\n"})
 	w.Refresh()
 	if got := watched(root, w); slices.Contains(got, "gen/api.go") {
 		t.Fatalf("watched %v: gen/ stayed watched after main dropped the import", got)
@@ -102,7 +104,7 @@ func TestWatchQueryEndsOnCancel(t *testing.T) {
 		}
 	})
 	root := t.TempDir()
-	writeTree(t, root, map[string]string{
+	treetest.Write(t, root, map[string]string{
 		"go.mod":  "module example.com/w\n\ngo 1.22\n\nrequire example.invalid/stall v1.0.0\n",
 		"main.go": "package main\n\nimport _ \"example.invalid/stall\"\n\nfunc main() {}\n",
 	})
@@ -125,7 +127,7 @@ func TestWatchQueryEndsOnCancel(t *testing.T) {
 // watcher could keep the wrong graph. It lists with the build's env.
 func TestWatchUsesBuildEnv(t *testing.T) {
 	root := t.TempDir()
-	writeTree(t, root, map[string]string{
+	treetest.Write(t, root, map[string]string{
 		"go.mod":     "module example.com/w\n\ngo 1.22\n",
 		"main.go":    "package main\n\nfunc main() {}\n",
 		"nocgo.go":   "//go:build !cgo\n\npackage main\n\nimport _ \"example.com/w/gen\"\n",
@@ -148,7 +150,7 @@ func TestWatchUsesBuildEnv(t *testing.T) {
 // a later save in gen/ still rebuilds.
 func TestRefreshIsNotAChange(t *testing.T) {
 	root := t.TempDir()
-	writeTree(t, root, map[string]string{"main.go": "package main\n", "gen/api.go": "package gen\n"})
+	treetest.Write(t, root, map[string]string{"main.go": "package main\n", "gen/api.go": "package gen\n"})
 	old := time.Now().Add(-time.Hour)
 	for _, f := range []string{"main.go", "gen/api.go"} {
 		if err := os.Chtimes(filepath.Join(root, f), old, old); err != nil {

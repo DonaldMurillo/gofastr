@@ -44,6 +44,16 @@ func CovT_capStderr(t *testing.T, fn func()) string {
 	return captureOutput(t, &os.Stderr, fn)
 }
 
+// CovT_capUsage runs fn until its first cli.OsExit and returns that code,
+// or -1, and what fn wrote to stderr; stdout is dropped.
+func CovT_capUsage(t *testing.T, fn func()) (code int, stderr string) {
+	t.Helper()
+	CovT_capStdout(t, func() {
+		stderr = CovT_capStderr(t, func() { code = CovT_capExit(t, fn) })
+	})
+	return code, stderr
+}
+
 // CovT_capOutput returns what fn wrote to stdout followed by what it wrote to stderr.
 func CovT_capOutput(t *testing.T, fn func()) string {
 	t.Helper()

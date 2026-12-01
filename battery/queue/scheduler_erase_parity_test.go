@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/framework"
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 )
 
 type eraseParitySite struct {
@@ -49,7 +50,7 @@ func TestSchedulerEraseParity(t *testing.T) {
 				},
 				tick: func(now time.Time) error { return s.RunOnce(context.Background(), now) },
 				schedules: func() []string {
-					return columnValues(t, q.db, "SELECT user_id FROM "+q.schedulerSchedulesTable()+" ORDER BY user_id")
+					return sqltest.Column(t, q.db, "SELECT user_id FROM "+q.schedulerSchedulesTable()+" ORDER BY user_id")
 				},
 			}
 		},
@@ -60,7 +61,7 @@ func TestSchedulerEraseParity(t *testing.T) {
 			q := newDurableTestQueue(t, db)
 			site := open(t, q)
 			owners := func() []string {
-				return columnValues(t, db, "SELECT user_id FROM "+q.qt()+" ORDER BY user_id")
+				return sqltest.Column(t, db, "SELECT user_id FROM "+q.qt()+" ORDER BY user_id")
 			}
 			for _, user := range []string{"u1", "u2"} {
 				if err := site.register("digest-"+user, user, base); err != nil {

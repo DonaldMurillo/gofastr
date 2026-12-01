@@ -11,12 +11,13 @@ import (
 	"testing"
 
 	"github.com/DonaldMurillo/gofastr/internal/coverageroot"
+	"github.com/DonaldMurillo/gofastr/internal/treetest"
 )
 
 // A test-reads match selects the package that declares it, never its importers.
 func TestTestReadsMatchSelectsOnlyTheReader(t *testing.T) {
 	root := newRepo(t)
-	writeFiles(t, root, map[string]string{
+	treetest.Write(t, root, map[string]string{
 		"w/w.go":      "package w\n\nfunc W() int { return 1 }\n",
 		"w/w_test.go": "package w\n\n//gofastr:test-reads /README.md\n\nimport \"testing\"\n\nfunc TestW(t *testing.T) {}\n",
 		"y/y.go":      "package y\n\nimport \"example.com/m/w\"\n\nvar Y = w.W()\n",
@@ -47,7 +48,7 @@ func TestRenameCountsBothPaths(t *testing.T) {
 func TestDefaultBasePrefersOriginMain(t *testing.T) {
 	root := newRepo(t)
 	git(t, root, "checkout", "-q", "-b", "feature")
-	writeFiles(t, root, map[string]string{"c/c.go": "package c\n\nfunc C() int { return 7 }\n"})
+	treetest.Write(t, root, map[string]string{"c/c.go": "package c\n\nfunc C() int { return 7 }\n"})
 	git(t, root, "commit", "-q", "-am", "feature work")
 	git(t, root, "update-ref", "refs/remotes/origin/main", "HEAD")
 	want(t, run(t, options{root: root}))
@@ -90,11 +91,11 @@ func TestEnvironmentSpellsTheFlags(t *testing.T) {
 	bin := buildAffected(t)
 	root := newRepo(t)
 	git(t, root, "checkout", "-q", "-b", "feature")
-	writeFiles(t, root, map[string]string{"c/c.go": "package c\n\nfunc C() int { return 7 }\n"})
+	treetest.Write(t, root, map[string]string{"c/c.go": "package c\n\nfunc C() int { return 7 }\n"})
 	git(t, root, "commit", "-q", "-am", "feature work")
 	git(t, root, "branch", "-q", "other", "HEAD")
 	git(t, root, "checkout", "-q", "main")
-	writeFiles(t, root, map[string]string{"f/f.go": "package f\n\nfunc F() int { return 60 }\n"})
+	treetest.Write(t, root, map[string]string{"f/f.go": "package f\n\nfunc F() int { return 60 }\n"})
 	git(t, root, "commit", "-q", "-am", "main moves")
 	git(t, root, "checkout", "-q", "feature")
 	lines := func(out string) []string {
@@ -127,7 +128,7 @@ func TestEnvironmentSpellsTheFlags(t *testing.T) {
 
 func TestTestEmbedSelectsThePackage(t *testing.T) {
 	root := newRepo(t)
-	writeFiles(t, root, map[string]string{
+	treetest.Write(t, root, map[string]string{
 		"t/t.go":         "package t\n",
 		"t/t_test.go":    "package t\n\nimport _ \"embed\"\n\n//go:embed golden/*\nvar golden string\n",
 		"t/golden/a.txt": "a\n",
@@ -138,7 +139,7 @@ func TestTestEmbedSelectsThePackage(t *testing.T) {
 
 func TestExternalTestOfAnImporterIsSelected(t *testing.T) {
 	root := newRepo(t)
-	writeFiles(t, root, map[string]string{
+	treetest.Write(t, root, map[string]string{
 		"x/x.go":      "package x\n",
 		"x/x_test.go": "package x_test\n\nimport (\n\t\"testing\"\n\n\t\"example.com/m/b\"\n)\n\nfunc TestX(t *testing.T) { _ = b.B() }\n",
 	})
@@ -147,7 +148,7 @@ func TestExternalTestOfAnImporterIsSelected(t *testing.T) {
 
 func TestLibraryPathInAStringIsNoEdge(t *testing.T) {
 	root := newRepo(t)
-	writeFiles(t, root, map[string]string{
+	treetest.Write(t, root, map[string]string{
 		"h/h.go":      "package h\n",
 		"h/h_test.go": "package h\n\nimport \"testing\"\n\nfunc TestH(t *testing.T) { _ = \"example.com/m/f\" }\n",
 	})
@@ -156,7 +157,7 @@ func TestLibraryPathInAStringIsNoEdge(t *testing.T) {
 
 func TestTestReadsStarStaysInOneSegment(t *testing.T) {
 	root := newRepo(t)
-	writeFiles(t, root, map[string]string{
+	treetest.Write(t, root, map[string]string{
 		"w/w.go":      "package w\n",
 		"w/w_test.go": "package w\n\n//gofastr:test-reads cfg/*.yml\n\nimport \"testing\"\n\nfunc TestW(t *testing.T) {}\n",
 	})
@@ -182,7 +183,7 @@ func TestChangedFilesFitOneEnvString(t *testing.T) {
 // Under CGO_ENABLED=0 a file importing "C" is not built, so the package differs from a cgo build.
 func TestFilesDifferFromCountsCgoFiles(t *testing.T) {
 	root := newRepo(t)
-	writeFiles(t, root, map[string]string{
+	treetest.Write(t, root, map[string]string{
 		"k/k.go":   "package k\n\nfunc K() int { return 1 }\n",
 		"k/cgo.go": "package k\n\nimport \"C\"\n\nfunc KC() int { return 2 }\n",
 	})
