@@ -738,7 +738,7 @@ func (ds *UIHost) serveMarkdownForPage(w http.ResponseWriter, r *http.Request) b
 	switch res.Decision.Kind {
 	case app.DecisionRedirect:
 		w.Header().Add("Vary", "Accept")
-		http.Redirect(w, r, scrubCtl(res.Decision.URL), http.StatusSeeOther)
+		http.Redirect(w, r, scrubCtl(escapeRedirectLocation(res.Decision.URL)), http.StatusSeeOther)
 		return true
 	case app.DecisionBlock:
 		status = res.Decision.Status

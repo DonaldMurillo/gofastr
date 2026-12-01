@@ -23,6 +23,7 @@ Key `PWAConfig` fields: `Name`, `ShortName`, `Description`, `StartURL`, `Scope`,
 - **Static exports (full-site offline):** `gofastr export` emits a full-site service worker under a separate `gofastr-pwa-static-…` cache prefix that precaches every exported page and asset at install time so the whole site works offline after one visit (and rewrites paths for `--base` and `WithLocalePrefixes`).
   Changing a manifest, registration script, or offline page supplied by the static source rotates the generated worker's cache version.
   `App.ExportStatic` also copies document scripts scoped to the offline route. Serve those scripts from the app router so the worker can precache them.
+  An exact redirect whose stub would be a generated PWA file, such as the offline page at `/__gofastr/pwa/offline`, fails the export and names both paths. Use another redirect source.
 - **Graceful updates:** new workers install in the background without calling `skipWaiting`, activating cleanly when old tabs close. Listen for `window.addEventListener("gofastr:pwa-update", ...)` in an external script (`WithExtraScripts`) if you want to show a "Reload for update" banner.
 
 ## Common mistakes
