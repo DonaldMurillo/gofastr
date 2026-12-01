@@ -181,10 +181,11 @@ few lines, and link the PR or the docs page for the rest.
 ### Changed
 
 - **The log battery's file sink, the harness log and kiln's journal open
-  their file one way**: a symlink at the path is refused on every platform
-  (the file sink refused it only where `O_NOFOLLOW` exists), and the
-  harness log and journal also open with `O_NOFOLLOW`, so a symlink swapped
-  in after the check is not followed.
+  their file one way**: a symlink already at the path is refused on every
+  platform (the file sink refused it only where `O_NOFOLLOW` exists). On
+  Unix all three also open with `O_NOFOLLOW`, so a symlink swapped in after
+  the check is not followed either; Windows has no such flag, so there only
+  the check before the open guards the path.
 
 - **BREAKING: the harness argv summary moved to `permission.ArgvSummary`**, beside
   quiet mode's parser of it; `engine.FormatArgvSummary` is gone. The
