@@ -35,38 +35,9 @@ func (p *Provider) Chat(ctx context.Context, req *provider.Request) (<-chan prov
 	return client.Chat(ctx, req)
 }
 
-// Models implements provider.Provider with a static catalog.
+// Models implements provider.Provider with provider.ZAIModels.
 func (p *Provider) Models(_ context.Context) ([]provider.Model, error) {
-	return []provider.Model{
-		{
-			ID:            "glm-5.1",
-			Name:          "GLM-5.1",
-			ContextWindow: 128_000,
-			MaxOutput:     16_384,
-			Capabilities:  provider.Capabilities{ToolUse: true, Thinking: true, Vision: true},
-		},
-		{
-			ID:            "glm-4.6",
-			Name:          "GLM-4.6",
-			ContextWindow: 128_000,
-			MaxOutput:     8192,
-			Capabilities:  provider.Capabilities{ToolUse: true},
-		},
-		{
-			ID:            "glm-4.5-air",
-			Name:          "GLM-4.5 Air",
-			ContextWindow: 128_000,
-			MaxOutput:     8192,
-			Capabilities:  provider.Capabilities{ToolUse: true},
-		},
-		{
-			ID:            "glm-z1",
-			Name:          "GLM-Z1",
-			ContextWindow: 128_000,
-			MaxOutput:     8192,
-			Capabilities:  provider.Capabilities{ToolUse: true, Thinking: true},
-		},
-	}, nil
+	return provider.ZAIModels(), nil
 }
 
 // TokenCount implements provider.Provider with provider.EstimateTokens.
