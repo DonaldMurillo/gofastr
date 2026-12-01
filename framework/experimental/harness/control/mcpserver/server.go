@@ -32,7 +32,7 @@ type Server struct {
 	Mux     *multiplex.Mux
 	Catalog *resources.Catalog
 
-	// IdentityClass is the class every command from this connection carries; New sets IdentityAgent.
+	// IdentityClass is the class every command from this connection carries; New sets IdentityAgent, and each HTTP POST the verified token's class.
 	IdentityClass control.IdentityClass
 	// RequiredToken, when set, must equal $GOFASTR_HARNESS_TOKEN or Serve refuses to start.
 	RequiredToken string
@@ -45,6 +45,8 @@ type Server struct {
 
 	inflight *inflightTable
 	owner    inflightOwner
+
+	oneMessage bool
 }
 
 type inflightOwner struct {
@@ -137,7 +139,10 @@ func (s *Server) Serve(ctx context.Context) error {
 		}
 	}
 	scanner := bufio.NewScanner(s.in)
-	scanner.Buffer(make([]byte, 64*1024), gate.MaxCommandBytes)
+	scanner.Buffer(make([]byte, 64*1024), gate.MaxCommandBytes+1)
+	if s.oneMessage {
+		scanner.Split(scanWhole)
+	}
 	var wg sync.WaitGroup
 	defer wg.Wait()
 	slots := make(chan struct{}, maxInFlight)
@@ -177,6 +182,13 @@ func (s *Server) Serve(ctx context.Context) error {
 		}()
 	}
 	return scanner.Err()
+}
+
+func scanWhole(data []byte, atEOF bool) (int, []byte, error) {
+	if !atEOF || len(data) == 0 {
+		return 0, nil, nil
+	}
+	return len(data), data, nil
 }
 
 func requestKey(id json.RawMessage) string {
