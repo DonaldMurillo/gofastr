@@ -6,6 +6,8 @@ code:
   - battery/webhook/sign.go
   - battery/webhook/format.go
   - battery/webhook/ssrf.go
+  - battery/webhook/rotate.go
+  - battery/webhook/pause.go
 docs:
   - framework/docs/content/webhooks.md
 invariants:
@@ -31,14 +33,20 @@ invariants:
       - test: battery/webhook.TestPublish_RejectsInvalidJSONPayload
       - test: battery/webhook.TestEraseRemovesOwnedDeliveries
   - id: every-client-is-ssrf-guarded
-    rule: Subscribe checks a subscriber URL with netguard.CheckOutboundURL, and without AllowPrivateNetworks every delivery client, a caller-supplied one included, goes through netguard.GuardRoundTripper.
+    rule: Subscribe checks a subscriber URL with netguard.CheckOutboundURL, and without AllowPrivateNetworks every delivery client, a caller-supplied one included, goes through netguard.GuardRoundTripper. An owner or tenant subscriber keeps the guard at Subscribe and at dial time even with AllowPrivateNetworks, which is for the app's own integrations.
     enforced_by:
+      - test: battery/webhook.TestScopedSubscribersKeepSSRFGuard
       - test: battery/webhook.TestSubscribe_RejectsSSRFURL
       - test: battery/webhook.TestSSRFRefusesInternalSuffixHosts
       - test: battery/webhook.TestSSRF_URLWithUserinfoRejected
       - test: battery/webhook.TestSSRF_AllowPrivateStillEnforcesScheme
       - test: battery/webhook.TestSSRF_CustomClientStillGuarded
       - test: battery/webhook.TestSSRF_CustomRoundTripperGuarded
+  - id: refused-address-is-not-stored
+    rule: An attempt whose request fails with a netguard.ErrInternalTarget refusal stores a fixed LastError saying the URL points to a private or internal address, never the address the host resolved to.
+    enforced_by:
+      - test: battery/webhook.TestDialRefusalHidesTheAddress
+      - test: battery/webhook/webhookapi.TestDeliveriesHideARefusedAddress
   - id: credential-never-follows-a-redirect
     rule: A delivery carrying Subscriber.Auth goes through a client that answers a 3xx as the response instead of following it.
     enforced_by:
@@ -82,10 +90,13 @@ invariants:
       - test: battery/webhook.TestTickReleasesClaimsItCannotRun
       - test: battery/webhook.TestUnknownLeaseIsNotTooShort
   - id: lease-outlives-the-client-timeout
-    rule: New raises a LeasePeriod no longer than the client timeout to twice that timeout, only for a LeasedStore, and logs it.
+    rule: New raises a LeasePeriod no longer than the client timeout to twice that timeout and then, with AuthorizeScoped set, a LeasePeriod below the 5s deadline plus a slack of max(2s, a fifth of the deadline plus the client timeout) plus the client timeout (with no timeout, twice the deadline plus slack) to that sum, only for a LeasedStore, and logs each raise.
     enforced_by:
       - test: battery/webhook.TestNewRaisesShortLeaseOnlyForLeasedStore
       - test: battery/webhook.TestLeaseOutlivesClientTimeout
+      - test: battery/webhook.TestNewSizesTheLeaseForAuthorize
+      - test: battery/webhook.TestSlowAuthorizeOnAShortLeaseStillSends
+      - test: battery/webhook.TestAuthorizeNearItsDeadlineEventuallySends
   - id: worker-survives-store-panics
     rule: A panic in store code on the worker loop is logged scrubbed and never kills the worker.
     enforced_by:
@@ -126,6 +137,67 @@ invariants:
     rule: DeliveriesTotal counts every processed attempt and FailuresTotal every one that did not succeed, never more.
     enforced_by:
       - test: battery/webhook.TestWebhookMetrics_CountersAndCollector
+  - id: scoped-subscribers-get-the-scoped-view
+    rule: PublishScopedFunc queues the app payload for global subscribers and, for each owner or tenant subscriber, the payload its function answers, queueing nothing for one it refuses or when the function is nil.
+    enforced_by:
+      - test: battery/webhook.TestScopedBridgeWithoutProjectorSkipsScoped
+      - test: battery/webhook.TestPublishScopedFuncSkipsOnlyTheRefusedSubscriber
+  - id: refusals-are-marked
+    rule: Every error Subscribe returns for a subscriber it will not store matches ErrRefused through errors.Is and keeps its own message and cause; a store failure does not match.
+    enforced_by:
+      - test: battery/webhook.TestSubscribeRefusesAuthOnSigHeader
+      - test: battery/webhook/webhookapi.TestLimitsAndBadURL
+  - id: subscribe-answers-the-stored-revision
+    rule: Subscribe answers the Revision the store holds after its write, for a subscriber built by hand (zero Revision) as for one read back, so the answer can be written again; a store outside MemoryStore and SQLStore answers Revision plus one after a revisioned write and zero after a blind one.
+    enforced_by:
+      - test: battery/webhook.TestSubscribeReturnsTheStoredRevision
+  - id: rotation-overlap-signs-both
+    rule: While a rotation overlaps, a delivery signs the format's Header with the previous secret and its NextHeader with the current one; once PreviousSecretUntil passes, or with no NextHeader or a zero overlap, only the current secret signs and no NextHeader is sent.
+    enforced_by:
+      - test: battery/webhook.TestRotationOverlapSignsWithBothSecrets
+      - test: battery/webhook.TestRotationWithoutOverlapSwitchesAtOnce
+  - id: rotation-is-checked
+    rule: RotateSecret refuses, as ErrRefused and with no write, an overlap below zero or above MaxRotationOverlap, an empty secret and one equal to the current secret, and RotateSecretIn answers another scope's subscriber as ErrNotFound; Subscribe refuses a PreviousSecret that is not storable text or a PreviousSecretUntil past now plus MaxRotationOverlap. A rotation that loses to another write reads again and reapplies.
+    enforced_by:
+      - test: battery/webhook.TestRotationRefusals
+      - test: battery/webhook.TestRotateSecretInRefusesOtherScopes
+      - test: battery/webhook.TestSubscribeRefusesBadRotationState
+      - test: battery/webhook.TestRotateSecretRetriesOnConflict
+      - test: battery/webhook.TestRotateSecretInRetriesOnConflict
+  - id: verify-accepts-the-next-header
+    rule: VerifyRequest, TimestampedVerifier and SignatureFormat.Verify accept a signature in Header or NextHeader, never one made with another secret, VerifyRequest leaves the caller's headers as they were, Validate refuses a NextHeader that repeats another header, and a credential header may not be the format's NextHeader, at Subscribe or at send.
+    enforced_by:
+      - test: battery/webhook.TestVerifiersAcceptTheNextHeader
+      - test: battery/webhook.TestVerifyRequestLeavesHeadersUnchanged
+      - test: battery/webhook.TestAuthOnNextHeaderIsRefused
+  - id: auto-pause-after-a-dead-run
+    rule: With AutoPauseAfter set, a dead delivery counts toward its subscriber's run when it died on the endpoint's account - after its retries (an HTTP failure, a transport or address refusal, a stored credential refused before sending) or with its attempt budget exhausted - and not when its subscriber was gone, inactive or refused by AuthorizeScoped; a delivery counts, or zeroes the run on a success, only once its terminal write lands, never when the store fenced it as stale or failed it; a TestEvent delivery neither counts nor resets it; the subscriber is paused once the run reaches AutoPauseAfter, OnAutoPause runs once for that pause and a panic in it is recovered there, and a paused subscriber is sent nothing more; every change to the run bumps the subscriber's revision, so a stale write cannot resume it; Subscribe refuses a negative run; New panics without a FailureCounter store.
+    enforced_by:
+      - test: battery/webhook.TestAutoPauseAfterDeadDeliveries
+      - test: battery/webhook.TestAutoPauseRunResetsOnSuccess
+      - test: battery/webhook.TestAutoPauseNeedsAFailureCounter
+      - test: battery/webhook.TestAutoPauseRunIgnoresTestsAndCountsUnsentDeaths
+      - test: battery/webhook.TestOnAutoPausePanicIsRecovered
+      - test: battery/webhook.TestStaleWriteCannotUnpauseOnEveryStore
+      - test: battery/webhook.TestReadBeforeThePauseCannotUnpause
+      - test: battery/webhook.TestOnlyALandedDeadWriteCounts
+      - test: battery/webhook.TestOnlyALandedSuccessResetsTheRun
+      - test: battery/webhook.TestBudgetExhaustedDeliveryCountsTowardTheRun
+      - test: battery/webhook.TestSubscribeRefusesBadPauseState
+  - id: authorize-scoped-fails-closed
+    rule: AuthorizeScoped is asked about every owner or tenant subscriber, with its CreatedBy, never a global one, at publish (false queues nothing) and before each send (false dead-letters the delivery unsent with lastError "subscriber no longer authorized"), and a panic in it or no answer within its deadline counts as false, even a true answer that lands after the deadline. Before a send the deadline is 5s cut to what the claim can spare after the full client timeout (half the lease with none), which New sizes the lease to cover in full for a fresh claim, so a hook inside 5s is waited for and the delivery sent with the full timeout left on its claim; a hook that runs out its full 5s is a refusal, while a Stop during the hook, a hook that runs out a deadline the claim cut short, or a hook that leaves the claim less than the full client timeout hands the claim back unsent with its attempt refunded instead.
+    enforced_by:
+      - test: battery/webhook.TestStopDuringAuthorizeRefundsTheDelivery
+      - test: battery/webhook.TestAuthorizeThatOutlivesTheLeaseReleasesTheClaim
+      - test: battery/webhook.TestAuthorizeDeadlineFitsTheLease
+      - test: battery/webhook.TestSlowAuthorizeOnAShortLeaseStillSends
+      - test: battery/webhook.TestAuthorizeLeavesTheSendItsFullTimeout
+      - test: battery/webhook.TestAuthorizeOutOfItsOwnDeadlineIsRefused
+      - test: battery/webhook.TestAuthorizeAnswerAfterTheDeadlineIsRefused
+      - test: battery/webhook.TestAuthorizeNearItsDeadlineEventuallySends
+      - test: battery/webhook.TestAuthorizeScoped
+      - test: battery/webhook.TestAuthorizeScopedRechecksATenantSubscriber
+      - test: battery/webhook.TestAuthorizeScopedTimeoutRefuses
 decisions:
   - id: wrap-custom-clients
     date: 2026-11-20
@@ -143,3 +215,31 @@ decisions:
       - option: Join with dots.
         why: Event names carry dots, so one event and body could be re-split as another.
     upholds: [verify-refuses-ambiguous-headers]
+  - id: rotate-with-a-second-header
+    date: 2026-11-30
+    status: accepted
+    decision: An overlapping rotation keeps the old secret on the signature header and adds the new secret's signature in X-GoFastr-Signature-Next, so a receiver that has not switched keeps verifying and one that has uses VerifyRequest.
+    rejected:
+      - option: Put both v1= values in the one signature header, as Stripe does.
+        why: VerifyTimestamped refuses a repeated v1 as ambiguous, so every receiver already deployed would refuse every delivery during the overlap.
+      - option: Sign the signature header with the new secret from the moment of rotation.
+        why: Every receiver that has not yet switched would start refusing deliveries at once, which is what an overlap exists to avoid.
+    upholds: [rotation-overlap-signs-both, verify-accepts-the-next-header]
+  - id: pause-on-dead-deliveries-not-attempts
+    date: 2026-11-30
+    status: accepted
+    decision: Auto-pause counts deliveries that died after their retries, not failed attempts.
+    rejected:
+      - option: Count failed attempts.
+        why: A busy subscriber would hit the count in seconds of a short outage that the retry schedule exists to ride out.
+    upholds: [auto-pause-after-a-dead-run]
+  - id: authorize-lease-has-slack
+    date: 2026-11-30
+    status: accepted
+    decision: With AuthorizeScoped set, a claim must leave the send the full client timeout after the hook answers, and New sizes the lease as the 5s deadline plus the client timeout plus max(2s, a fifth of the two), so the claim and the subscriber lookup do not eat into the hook's deadline.
+    rejected:
+      - option: Keep the send's budget at the client timeout capped at half the lease after the hook.
+        why: With a 12s lease and a 10s timeout a 4.9s hook passed the check with 7.1s left, so a send of up to 10s could outlive the claim and another replica send the delivery again.
+      - option: Size the lease as exactly the deadline plus the client timeout.
+        why: The time spent claiming and looking up the subscriber cut the hook below 5s, and a hook that hit that shorter deadline was handed back on every claim, so the delivery could stay pending forever.
+    upholds: [lease-outlives-the-client-timeout, authorize-scoped-fails-closed]
