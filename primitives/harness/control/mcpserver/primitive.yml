@@ -46,7 +46,7 @@ invariants:
       - test: framework/experimental/harness/control/mcpserver.TestDuplicateInFlightIDRefused
       - test: framework/experimental/harness/control/mcpserver.TestInflightCapPerOwner
   - id: no-ambiguous-keys-at-any-depth
-    rule: A request whose envelope has an unknown, duplicate or case-folded key, or whose params or arguments hold a duplicate or case-folded key at any depth, is answered -32600 (400 over HTTP) by mcp.DecodeEnvelope and not run, while an unknown key inside params is tolerated.
+    rule: A request whose envelope has an unknown, duplicate or case-folded key, or whose params or arguments hold a duplicate or case-folded key at any depth, is answered -32600 (400 over HTTP) by mcp.DecodeRequest and not run, while an unknown key inside params is tolerated.
     enforced_by:
       - test: framework/experimental/harness/control/mcpserver.TestMcpPostRejectsDuplicateKeys
       - test: framework/experimental/harness/control/mcpserver.TestMcpPostRejectsCaseFoldedKeys

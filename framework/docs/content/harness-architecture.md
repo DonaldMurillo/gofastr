@@ -1236,8 +1236,10 @@ The upgrade must be a well-formed RFC 6455 handshake (GET, a
 400. A command may arrive in fragments: a text frame without FIN, then
 continuation frames, with pings between them. A continuation with no
 message open, a text frame inside one, a fragmented control frame, a
-control frame over 125 bytes, or a message over 4 MiB
-(`gate.MaxCommandBytes`) closes the socket.
+control frame over 125 bytes, an unmasked frame, a reserved opcode or a
+64-bit length with its top bit set closes the socket with status 1002, as
+`core/stream` does; a message over 4 MiB (`gate.MaxCommandBytes`) closes
+it with 1009.
 
 ### MCP server API
 
@@ -1334,6 +1336,16 @@ check and the 32-request cap count per principal and session across
 POSTs; a request past the cap is refused with -32600. Closing a
 `wait: "turn"` request without a cancel stops the wait and leaves the
 turn running.
+
+Every message goes through core/mcp's own checks, in the order its
+transports run them: `mcp.DecodeRequest`, then over HTTP
+`mcp.HTTPHeaderRefusal`, then `mcp.EnvelopeRefusal`. So a `jsonrpc`
+other than 2.0, an id that is not a string, a number or null, and an
+`MCP-Protocol-Version` header get the answers core/mcp gives, and `ping`
+gets an empty result. The harness speaks only the revisions `initialize`
+negotiates: a request core/mcp would serve under the per-request
+2026-07-28 revision gets 400 and -32022, with `data.supported` listing
+the handshake revisions. Over stdio a `_meta` revision is not checked.
 
 `run_agent_with_shell_access` has two modes mirroring REST:
 synchronous (`wait: "turn"` blocks until the next `TurnEnded` and
