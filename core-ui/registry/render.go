@@ -8,6 +8,7 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/core-ui/component"
 	"github.com/DonaldMurillo/gofastr/core/render"
+	"github.com/DonaldMurillo/gofastr/internal/asciicase"
 	"github.com/DonaldMurillo/gofastr/internal/attrscan"
 )
 
@@ -144,7 +145,7 @@ func indexTemplateTag(html string, from int) int {
 		case name == "" || n == i+1 && !isASCIILetter(html[n]):
 			i++
 			continue
-		case asciiEqualFold(name, "template"):
+		case asciicase.EqualFold(name, "template"):
 			return i
 		}
 		i = startTagEnd(html, i)
@@ -163,7 +164,7 @@ var rawTextElements = []string{"script", "style", "textarea", "title", "xmp", "i
 
 func isRawTextElement(name string) bool {
 	for _, r := range rawTextElements {
-		if asciiEqualFold(name, r) {
+		if asciicase.EqualFold(name, r) {
 			return true
 		}
 	}
@@ -178,7 +179,7 @@ func indexEndTag(html string, from int, name string) int {
 		}
 		i += j
 		n := i + 2
-		if n+len(name) <= len(html) && asciiEqualFold(html[n:n+len(name)], name) &&
+		if n+len(name) <= len(html) && asciicase.EqualFold(html[n:n+len(name)], name) &&
 			(n+len(name) == len(html) || !isTagNameByte(html[n+len(name)])) {
 			return i
 		}
