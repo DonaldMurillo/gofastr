@@ -145,6 +145,8 @@ type ecCallSite struct {
 type ecCtx struct {
 	fn   *ast.FuncDecl
 	bind map[string][]ecRef
+	// decl marks a registration's Table: a struct field there also stands for every value assigned to it.
+	decl bool
 }
 
 type ecPkg struct {
@@ -222,10 +224,10 @@ func eraseCoverPackage(p *contracts.Pass, dir string) *ecPkg {
 		}
 	}
 	for _, d := range pk.pendingErasers {
-		pk.erasers = append(pk.erasers, pk.resolve(d.expr, ecCtx{fn: d.fn}, 0))
+		pk.erasers = append(pk.erasers, pk.resolve(d.expr, ecCtx{fn: d.fn, decl: true}, 0))
 	}
 	for _, d := range pk.pendingExporters {
-		pk.exporters = append(pk.exporters, pk.resolve(d.expr, ecCtx{fn: d.fn}, 0))
+		pk.exporters = append(pk.exporters, pk.resolve(d.expr, ecCtx{fn: d.fn, decl: true}, 0))
 	}
 	for _, pf := range files {
 		for _, d := range pf.file.Decls {
@@ -705,7 +707,14 @@ func (pk *ecPkg) resolve(e ast.Expr, c ecCtx, depth int) []ecRef {
 	case *ast.SelectorExpr:
 		if t := pk.typeOfExpr(v.X, c.fn); t != "" {
 			key := t + "." + v.Sel.Name
-			return []ecRef{{key: "field:" + key, names: pk.defaults(key, depth)}}
+			out := []ecRef{{key: "field:" + key, names: pk.defaults(key, depth)}}
+			if c.decl {
+				out = append(out, pk.fieldSources(key, depth)...)
+			}
+			return out
+		}
+		if x, ok := v.X.(*ast.Ident); ok && c.fn != nil {
+			return pk.rangeElemField(x.Name, v.Sel.Name, c, depth)
 		}
 	case *ast.CallExpr:
 		return pk.resolveCall(v, c, depth)
@@ -726,7 +735,7 @@ func (pk *ecPkg) resolveIdent(name string, c ecCtx, depth int) []ecRef {
 				if !ecCallMatches(site.call, fn) || pi >= len(site.call.Args) {
 					continue
 				}
-				out = append(out, pk.resolve(site.call.Args[pi], ecCtx{fn: site.fn}, depth+1)...)
+				out = append(out, pk.resolve(site.call.Args[pi], ecCtx{fn: site.fn, decl: c.decl}, depth+1)...)
 			}
 			return out
 		}
@@ -792,7 +801,7 @@ func (pk *ecPkg) resolveCall(call *ast.CallExpr, c ecCtx, depth int) []ecRef {
 			return false
 		}
 		if r, ok := n.(*ast.ReturnStmt); ok && len(r.Results) > 0 {
-			out = append(out, pk.resolve(r.Results[0], ecCtx{fn: decl, bind: bind}, depth+1)...)
+			out = append(out, pk.resolve(r.Results[0], ecCtx{fn: decl, bind: bind, decl: c.decl}, depth+1)...)
 		}
 		return true
 	})
@@ -818,6 +827,72 @@ func (pk *ecPkg) defaults(key string, depth int) []string {
 		}
 	}
 	sort.Strings(out)
+	return out
+}
+
+// fieldSources resolves every value assigned to the field key, so a registration through a struct of table names reaches the store fields copied into it.
+func (pk *ecPkg) fieldSources(key string, depth int) []ecRef {
+	if pk.visiting["src:"+key] {
+		return nil
+	}
+	pk.visiting["src:"+key] = true
+	defer delete(pk.visiting, "src:"+key)
+	var out []ecRef
+	for _, s := range pk.fieldInits[key] {
+		out = append(out, pk.resolve(s.expr, ecCtx{fn: s.fn, decl: true}, depth+1)...)
+	}
+	return out
+}
+
+// rangeElemField resolves name.field where name ranges over a literal slice of structs, to that field of each element.
+func (pk *ecPkg) rangeElemField(name, field string, c ecCtx, depth int) []ecRef {
+	if c.fn.Body == nil {
+		return nil
+	}
+	var out []ecRef
+	ast.Inspect(c.fn.Body, func(n ast.Node) bool {
+		rs, ok := n.(*ast.RangeStmt)
+		if !ok {
+			return true
+		}
+		if id, ok := rs.Value.(*ast.Ident); !ok || id.Name != name {
+			return true
+		}
+		lit, ok := rs.X.(*ast.CompositeLit)
+		if !ok {
+			return true
+		}
+		idx := -1
+		if at, ok := lit.Type.(*ast.ArrayType); ok {
+			if st, ok := at.Elt.(*ast.StructType); ok && st.Fields != nil {
+				i := 0
+				for _, f := range st.Fields.List {
+					for _, fname := range f.Names {
+						if fname.Name == field {
+							idx = i
+						}
+						i++
+					}
+				}
+			}
+		}
+		for _, el := range lit.Elts {
+			cl, ok := el.(*ast.CompositeLit)
+			if !ok {
+				continue
+			}
+			for i, e := range cl.Elts {
+				if kv, ok := e.(*ast.KeyValueExpr); ok {
+					if k, ok := kv.Key.(*ast.Ident); ok && k.Name == field {
+						out = append(out, pk.resolve(kv.Value, c, depth+1)...)
+					}
+				} else if i == idx {
+					out = append(out, pk.resolve(e, c, depth+1)...)
+				}
+			}
+		}
+		return true
+	})
 	return out
 }
 
@@ -889,6 +964,14 @@ func (pk *ecPkg) typeOfIdent(name string, fn *ast.FuncDecl) string {
 	ast.Inspect(fn.Body, func(n ast.Node) bool {
 		if found != "" {
 			return false
+		}
+		if vs, ok := n.(*ast.ValueSpec); ok && vs.Type != nil {
+			for _, id := range vs.Names {
+				if t := ecBaseType(vs.Type); id.Name == name && pk.structs[t] != nil {
+					found = t
+				}
+			}
+			return true
 		}
 		as, ok := n.(*ast.AssignStmt)
 		if !ok || len(as.Rhs) == 0 {
