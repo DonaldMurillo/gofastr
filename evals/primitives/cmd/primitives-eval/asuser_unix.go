@@ -162,7 +162,9 @@ func (r *runAs) own(dir string) error {
 
 // apply starts cmd as the account, with its environment, and finds a bare
 // program name on the account's PATH: the eval's own PATH can name a Go
-// toolchain inside root's module cache.
+// toolchain inside root's module cache. A relative PATH entry is skipped:
+// it would be read here against the eval's directory, but run against
+// the cell's.
 func (r *runAs) apply(cmd *exec.Cmd) {
 	if r == nil {
 		return
@@ -181,7 +183,7 @@ func (r *runAs) lookPath(name string) (string, error) {
 			continue
 		}
 		for _, dir := range filepath.SplitList(v) {
-			if dir == "" {
+			if !filepath.IsAbs(dir) {
 				continue
 			}
 			p := filepath.Join(dir, name)
