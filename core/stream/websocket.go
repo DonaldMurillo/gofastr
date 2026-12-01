@@ -811,8 +811,10 @@ func (c *WebSocketConn) readFrame() (*wsFrame, error) {
 			return nil, c.failConn(1009, fmt.Sprintf("stream: message too large (%d > %d)", length, readLimit))
 		}
 
-		if c.config.requireMask && !h.Masked {
-			return nil, c.failConn(1002, "stream: protocol error: client frame must be masked")
+		if c.config.requireMask {
+			if err := wsframe.RequireMask(h); err != nil {
+				return nil, c.failConn(wsframe.CloseProtocolError, "stream: "+err.Error())
+			}
 		}
 
 		c.setReadDeadline(c.config.ReadIdleTimeout)

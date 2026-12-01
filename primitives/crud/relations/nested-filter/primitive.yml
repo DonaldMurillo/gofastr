@@ -56,7 +56,7 @@ invariants:
       - test: framework/crud.TestPivotReadGateRBAC
       - test: framework/crud.TestListAll_NestedFilterParity
   - id: one-nested-filter-resolver
-    rule: ?rel.field= keys and in-process NestedFilter specs resolve through the same three steps, nestedPath for the relation hops, nestedTarget for the field and op, and nestedValues for the values and the in-list cap, so both accept the same filters and refuse the rest with the same reasons; each front end only reads its own spelling of relation, field, op and values.
+    rule: ?rel.field= keys and in-process NestedFilter specs resolve through the same three steps, nestedPath for the relation hops (at most 4, more refused as error.nested_too_many_hops), nestedTarget for the field and op, and nestedValues for the values and the in-list cap, so both accept the same filters and refuse the rest with the same reasons; each front end only reads its own spelling of relation, field, op and values.
     enforced_by:
       - test: framework/crud.TestNestedFilterSurfacesAgree
 decisions:

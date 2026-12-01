@@ -46,7 +46,7 @@ func decodeMCPRequest(w http.ResponseWriter, r *http.Request, req *Request) (ok,
 		writeEnvelopeError(w, newErrorResponse(nil, ErrParse, "invalid JSON: "+handler.BodyReadDetail(err).Error()))
 		return false, false
 	}
-	notification, errResp := decodeEnvelope(raw, req)
+	notification, errResp := DecodeRequest(raw, req)
 	if errResp != nil {
 		writeEnvelopeError(w, *errResp)
 		return false, false
@@ -85,7 +85,10 @@ func DecodeEnvelope(raw []byte, dst any) *RPCError {
 	return nil
 }
 
-func decodeEnvelope(raw []byte, req *Request) (notification bool, errResp *Response) {
+// DecodeRequest decodes one JSON-RPC message as every core/mcp transport does: DecodeEnvelope's checks, then a
+// message with no id key is a notification, refused -32600 unless it carries jsonrpc 2.0 and a method. A refusal is
+// answered before dispatch, 400 over HTTP; EnvelopeRefusal then checks a request's id and version.
+func DecodeRequest(raw []byte, req *Request) (notification bool, errResp *Response) {
 	if rpcErr := DecodeEnvelope(raw, req); rpcErr != nil {
 		return false, &Response{JSONRPC: "2.0", Error: rpcErr}
 	}
@@ -131,12 +134,19 @@ func VersionHeaderError(values []string, method string) *RPCError {
 }
 
 func refuseVersionHeader(w http.ResponseWriter, r *http.Request, req Request) bool {
-	rpcErr := VersionHeaderError(r.Header.Values(ProtocolVersionHeader), req.Method)
-	if rpcErr == nil {
-		return false
+	if resp := versionHeaderRefusal(r.Header, req); resp != nil {
+		writeEnvelopeError(w, *resp)
+		return true
 	}
-	writeEnvelopeError(w, Response{JSONRPC: "2.0", ID: replyID(req.ID), Error: rpcErr})
-	return true
+	return false
+}
+
+func versionHeaderRefusal(h http.Header, req Request) *Response {
+	rpcErr := VersionHeaderError(h.Values(ProtocolVersionHeader), req.Method)
+	if rpcErr == nil {
+		return nil
+	}
+	return &Response{JSONRPC: "2.0", ID: replyID(req.ID), Error: rpcErr}
 }
 
 // Standard request headers the 2026-07-28 Streamable HTTP transport mirrors from the body.
@@ -148,43 +158,54 @@ const (
 var nameHeaderMethods = map[string]bool{"tools/call": true, "resources/read": true, "prompts/get": true}
 
 func refuseHTTPHeaders(w http.ResponseWriter, r *http.Request, req Request, notification bool) bool {
-	if notification {
-		if v := r.Header.Values(ProtocolVersionHeader); len(v) == 1 && slices.Contains(modernProtocolVersions, strings.TrimSpace(v[0])) {
-			return false
-		}
-		return refuseVersionHeader(w, r, req)
-	}
-	facts, rpcErr := readRequestFacts(req)
-	if rpcErr != nil {
-		return false
-	}
-	if !facts.modern {
-		values := r.Header.Values(ProtocolVersionHeader)
-		if len(values) == 1 && slices.Contains(modernProtocolVersions, strings.TrimSpace(values[0])) {
-			if req.Method == "server/discover" {
-				return false
-			}
-			writeEnvelopeError(w, headerMismatch(replyID(req.ID), ProtocolVersionHeader+" names a per-request revision but params._meta carries no "+MetaProtocolVersion))
-			return true
-		}
-		return refuseVersionHeader(w, r, req)
-	}
-	if msg := modernHeaderMismatch(r, req, facts); msg != "" {
-		writeEnvelopeError(w, headerMismatch(replyID(req.ID), msg))
+	if resp := HTTPHeaderRefusal(r.Header, req, notification); resp != nil {
+		writeEnvelopeError(w, *resp)
 		return true
 	}
 	return false
 }
 
-func modernHeaderMismatch(r *http.Request, req Request, facts requestFacts) string {
-	version, msg := singleHeader(r, ProtocolVersionHeader)
+// HTTPHeaderRefusal is the 400 answer ServeHTTP and ServeSSE's POST give a decoded message for its MCP headers: the
+// VersionHeaderError refusal, or -32020 for a per-request revision header on a request whose params._meta declares
+// none and for a modern request whose headers disagree with its body; nil when the headers pass.
+func HTTPHeaderRefusal(h http.Header, req Request, notification bool) *Response {
+	if notification {
+		if v := h.Values(ProtocolVersionHeader); len(v) == 1 && slices.Contains(modernProtocolVersions, strings.TrimSpace(v[0])) {
+			return nil
+		}
+		return versionHeaderRefusal(h, req)
+	}
+	facts, rpcErr := readRequestFacts(req)
+	if rpcErr != nil {
+		return nil
+	}
+	if !facts.modern {
+		values := h.Values(ProtocolVersionHeader)
+		if len(values) == 1 && slices.Contains(modernProtocolVersions, strings.TrimSpace(values[0])) {
+			if req.Method == "server/discover" {
+				return nil
+			}
+			resp := headerMismatch(replyID(req.ID), ProtocolVersionHeader+" names a per-request revision but params._meta carries no "+MetaProtocolVersion)
+			return &resp
+		}
+		return versionHeaderRefusal(h, req)
+	}
+	if msg := modernHeaderMismatch(h, req, facts); msg != "" {
+		resp := headerMismatch(replyID(req.ID), msg)
+		return &resp
+	}
+	return nil
+}
+
+func modernHeaderMismatch(h http.Header, req Request, facts requestFacts) string {
+	version, msg := singleHeader(h, ProtocolVersionHeader)
 	if msg != "" {
 		return msg
 	}
 	if version != facts.version {
 		return ProtocolVersionHeader + " header does not match params._meta " + MetaProtocolVersion
 	}
-	method, msg := singleHeader(r, MethodHeader)
+	method, msg := singleHeader(h, MethodHeader)
 	if msg != "" {
 		return msg
 	}
@@ -194,7 +215,7 @@ func modernHeaderMismatch(r *http.Request, req Request, facts requestFacts) stri
 	if !nameHeaderMethods[req.Method] {
 		return ""
 	}
-	name, msg := singleHeader(r, NameHeader)
+	name, msg := singleHeader(h, NameHeader)
 	if msg != "" {
 		return msg
 	}
@@ -208,8 +229,8 @@ func modernHeaderMismatch(r *http.Request, req Request, facts requestFacts) stri
 	return ""
 }
 
-func singleHeader(r *http.Request, name string) (string, string) {
-	values := r.Header.Values(name)
+func singleHeader(h http.Header, name string) (string, string) {
+	values := h.Values(name)
 	if len(values) == 0 {
 		return "", "missing " + name + " header"
 	}
@@ -411,7 +432,7 @@ func (s *Server) ServeStdio(ctx context.Context, in io.Reader, out io.Writer) er
 		}
 
 		var req Request
-		notification, errResp := decodeEnvelope(line, &req)
+		notification, errResp := DecodeRequest(line, &req)
 		if errResp != nil {
 			if _, err := out.Write(encodeResponse(*errResp)); err != nil {
 				return err

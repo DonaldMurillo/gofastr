@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"testing"
 
+	"github.com/chromedp/cdproto/page"
 	"github.com/chromedp/chromedp"
 
 	"github.com/DonaldMurillo/gofastr/core/render"
@@ -253,7 +254,7 @@ func TestPopupPanelTheBrowserWillNotRaiseStillDraws(t *testing.T) {
 	ctx := popupPage(t, true)
 	const panel = `#dd > .fui-dropmenu__panel`
 	var anchored string
-	evalJS(t, ctx, `getComputedStyle(document.querySelector('`+panel+`')).positionAnchor`, &anchored)
+	evalJS(t, ctx, `(() => { const p = document.querySelector('`+panel+`'); p.setAttribute('popover', 'manual'); const a = getComputedStyle(p).positionAnchor; p.removeAttribute('popover'); return a; })()`, &anchored)
 	if anchored != "--hui-disclosure" {
 		t.Fatalf("the panel's position-anchor is %q; the test needs one the module lifts", anchored)
 	}
@@ -267,5 +268,132 @@ func TestPopupPanelTheBrowserWillNotRaiseStillDraws(t *testing.T) {
 	evalJS(t, ctx, `(() => { const p = document.querySelector('`+panel+`'); return p.hasAttribute('popover') ? 'kept the popover attribute' : getComputedStyle(p).display === 'none' ? 'not drawn' : p.style.position !== 'fixed' ? 'not floated out of its clipping box' : 'drawn'; })()`, &shown)
 	if shown != "drawn" {
 		t.Fatalf("a panel whose showPopover threw is %s, want it drawn and floated as without the top layer", shown)
+	}
+}
+
+// A dropdown or menu opened in the same task as a scroll hangs from its
+// trigger at once. A panel the sheet anchored in its flow took that
+// flow's scroll offset into the top layer, and until the next frame it
+// sat where the trigger had been before the scroll: a click aimed at it
+// in between hit the page under it and closed the popup (the icon
+
+// A dropdown or menu hangs from its trigger as soon as the click that
+// opens it returns, even in the task of a scroll. Placed on the toggle
+// event, a task later, the panel was drawn in its flow in between; and
+// anchored by the sheet in its flow, it carried that flow's scroll offset
+// into the top layer and sat where the trigger had been before the
+// scroll until the next frame. Either way a click aimed at it hit the
+// page under it and closed the popup (the icon catalog's filter toolbar,
+// #994).
+func TestPopupHangsFromItsTriggerAsSoonAsItOpens(t *testing.T) {
+	if testing.Short() {
+		t.Skip("browser E2E disabled in short mode")
+	}
+	popups := map[string]struct {
+		html           render.HTML
+		details, panel string
+	}{
+		"dropdown": {ui.Dropdown(ui.DropdownConfig{ID: "dd", Label: "Filters", Content: render.HTML(`<div style="height: 160px">Filter fields</div>`)}),
+			`#dd`, `.fui-dropmenu__panel`},
+		"menu": {ui.Menu(ui.MenuConfig{ID: "mm", Label: "Actions", Items: popupItems()}),
+			`[data-hui-menu="mm"]`, `.fui-menu__panel`},
+	}
+	for name, c := range popups {
+		t.Run(name, func(t *testing.T) {
+			// No open animation: its transform moves the panel off the
+			// spot the test reads.
+			body := `<style>` + c.panel + ` { animation: none !important }</style>` +
+				`<div style="height: 400px"></div><div style="position: sticky; top: 40px; padding: 8px; background: Canvas">` + string(c.html) + `</div>` +
+				`<div style="height: 3000px"></div>`
+			srv := themeTestPageWithHead(t, kitHead(t, true), body)
+			// In front, so the page draws frames: the stale offset is the
+			// one the last frame drew.
+			ctx := moduleTestCtxURL(t, srv.URL, page.BringToFront(), chromedp.EmulateViewport(900, 600))
+			if !pollJS(ctx, moduleLoaded("headless-disclosure")) {
+				t.Fatal("headless-disclosure did not load")
+			}
+			// The read waits only for the microtasks the click queued, so
+			// it runs before the toggle event; reading the panel's size
+			// first lays it out in its flow, as any script reading the
+			// opened panel does.
+			evalJS(t, ctx, `requestAnimationFrame(() => requestAnimationFrame(() => {
+				const d = document.querySelector('`+c.details+`');
+				const p = d.querySelector(':scope > `+c.panel+`'), s = d.querySelector(':scope > summary');
+				let toggled = false;
+				d.addEventListener('toggle', () => { toggled = true; }, {once: true});
+				window.scrollTo(0, 1400);
+				s.click();
+				p.offsetWidth;
+				queueMicrotask(() => {
+					const r = p.getBoundingClientRect(), a = s.getBoundingClientRect();
+					window.__opened = {Top: r.top, Left: r.left, TriggerBottom: a.bottom, TriggerLeft: a.left, Raised: p.matches(':popover-open'), Toggled: toggled};
+				});
+			}))`, nil)
+			if !pollJS(ctx, `!!window.__opened`) {
+				t.Fatal("the popup did not open")
+			}
+			var got struct {
+				Top, Left, TriggerBottom, TriggerLeft float64
+				Raised, Toggled                       bool
+			}
+			evalJS(t, ctx, `window.__opened`, &got)
+			if got.Toggled {
+				t.Fatal("the toggle event came before the read; the test needs the moment between them")
+			}
+			if !got.Raised {
+				t.Fatal("the popup's panel was not raised into the top layer when the click returned")
+			}
+			if !near(got.Top, got.TriggerBottom+4) || !near(got.Left, got.TriggerLeft) {
+				t.Fatalf("right after opening the panel's corner is at (%v, %v), want it 4px under the trigger at (%v, %v)", got.Left, got.Top, got.TriggerLeft, got.TriggerBottom)
+			}
+		})
+	}
+}
+
+// A dropdown already open in its flow when the module raises it (it
+// arrived rendered open, before the module loaded) hangs from its
+// trigger as soon as it is raised on a scrolled page. Anchored by the
+// sheet in its flow, it carried its flow's scroll offset into the top
+// layer and sat away from its trigger until the next frame.
+func TestPopupOpenInItsFlowHangsFromItsTriggerWhenRaised(t *testing.T) {
+	if testing.Short() {
+		t.Skip("browser E2E disabled in short mode")
+	}
+	dd := ui.Dropdown(ui.DropdownConfig{ID: "dd", Label: "Filters", Open: true,
+		Content: render.HTML(`<div style="height: 160px">Filter fields</div>`)})
+	body := `<style>.fui-dropmenu__panel { animation: none !important }</style>` +
+		`<div style="height: 1000px"></div>` + string(dd) + `<div style="height: 3000px"></div>`
+	srv := themeTestPageWithHead(t, kitHead(t, true), body)
+	ctx := moduleTestCtxURL(t, srv.URL, page.BringToFront(), chromedp.EmulateViewport(900, 600))
+	const panel = `#dd > .fui-dropmenu__panel`
+	if !pollJS(ctx, moduleLoaded("headless-disclosure")) || !pollJS(ctx, `document.querySelector('`+panel+`').matches(':popover-open')`) {
+		t.Fatal("headless-disclosure did not raise the dropdown rendered open")
+	}
+	// Back in its flow, still open, for two frames on the scrolled page:
+	// the state the module finds a dropdown rendered open in.
+	evalJS(t, ctx, `(() => {
+		const d = document.getElementById('dd'), p = d.querySelector(':scope > .fui-dropmenu__panel'), s = d.querySelector(':scope > summary');
+		window.scrollTo(0, 900);
+		p.hidePopover();
+		p.removeAttribute('popover');
+		requestAnimationFrame(() => requestAnimationFrame(() => {
+			window.__gofastr._moduleScanners['headless-disclosure'](document);
+			const r = p.getBoundingClientRect(), a = s.getBoundingClientRect();
+			window.__raised = {Top: r.top, Left: r.left, TriggerBottom: a.bottom, TriggerLeft: a.left, Raised: p.matches(':popover-open')};
+		}));
+	})()`, nil)
+	if !pollJS(ctx, `!!window.__raised`) {
+		t.Fatal("the rescan did not run")
+	}
+	var got struct {
+		Top, Left, TriggerBottom, TriggerLeft float64
+		Raised                                bool
+	}
+	evalJS(t, ctx, `window.__raised`, &got)
+	if !got.Raised {
+		t.Fatal("the rescan did not raise the open dropdown")
+	}
+	if !near(got.Top, got.TriggerBottom+4) || !near(got.Left, got.TriggerLeft) {
+		t.Fatalf("right after it was raised the panel's corner is at (%v, %v), want it 4px under the trigger at (%v, %v)", got.Left, got.Top, got.TriggerLeft, got.TriggerBottom)
 	}
 }

@@ -120,3 +120,74 @@ func TestLiteralOnlyFieldKeepsLiteralCoverage(t *testing.T) {
 		t.Fatalf("no parameter reaches the field; the literal registration covers it, got %v", hs)
 	}
 }
+
+// #991, reduced: battery/auth names its tables once in a struct, filled
+// with the literal defaults at init and with each configured store's
+// field once the manager is built, and registers both planes by ranging
+// over that struct's fields. The registration reaches the store's own
+// field through the struct, so the renamable table is covered.
+const ecTableSetStore = `package vault
+
+` + ecImports + `
+type DB interface{ Exec(string, ...any) }
+
+type SessionStore struct{ db DB; table string }
+
+func NewSessionStore(db DB, table string) *SessionStore {
+	s := &SessionStore{db: db, table: table}
+	s.db.Exec(fmt.Sprintf("CREATE TABLE IF NOT EXISTS %s (id TEXT PRIMARY KEY, user_id TEXT NOT NULL)", quoteFolded(s.table)))
+	return s
+}
+
+func quoteFolded(s string) string { return "\"" + s + "\"" }
+`
+
+func TestTableSetStructCoversTheConfiguredField(t *testing.T) {
+	planes := `package vault
+
+` + ecImports + `
+type tableSet struct{ sessions string }
+
+func canonical() tableSet { return tableSet{sessions: "sessions"} }
+
+func configured(store any) tableSet {
+	var t tableSet
+	if ss, ok := store.(*SessionStore); ok {
+		t.sessions = ss.table
+	}
+	return t
+}
+
+func init() { register(canonical()) }
+
+func wire(store any) { register(configured(store)) }
+
+func register(t tableSet) {
+	for _, e := range []struct{ name, table string }{
+		{"sessions", t.sessions},
+	} {
+		if e.table != "" {
+			datexport.RegisterEraser(datexport.DataEraser{Name: e.name, Table: e.table, Column: "user_id"})
+			datexport.Register(datexport.DataExporter{Name: e.name, Table: e.table})
+		}
+	}
+}
+`
+	ds := fixture(t, map[string]string{
+		"battery/vault/store.go":  ecTableSetStore,
+		"battery/vault/planes.go": planes,
+	})
+	if hs := hits1415(ds); len(hs) != 0 {
+		t.Fatalf("both planes reach ss.table through the table set; want quiet, got %v", hs)
+	}
+
+	// Near-miss: the set is filled with the literal default only, so the
+	// renamable field is still uncovered.
+	ds = fixture(t, map[string]string{
+		"battery/vault/store.go":  ecTableSetStore,
+		"battery/vault/planes.go": strings.Replace(planes, "t.sessions = ss.table", "_ = ss", 1),
+	})
+	if hs := hits1415(ds); len(hs) != 1 {
+		t.Fatalf("a set holding only the literal default must not cover the renamable table, got %v", hs)
+	}
+}
