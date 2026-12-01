@@ -49,7 +49,7 @@ func openAnchorServer(t *testing.T, spaFetches *atomic.Int32) *httptest.Server {
 	// whose chrome and style the delegator will fetch on open.
 	mux.HandleFunc("/__gofastr/widgets", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		fmt.Fprint(w, `[{"cfg":{"name":"notes","hidden":true,"closeOnEscape":true,
+		fmt.Fprint(w, `[{"cfg":{"name":"notes","closeOnEscape":true,
 			"closeOnClick":true,"chromePath":"/chrome/notes","stylePath":"/style/notes.css"},
 			"hidden":true}]`)
 	})
