@@ -198,6 +198,13 @@ few lines, and link the PR or the docs page for the rest.
   registered status variant name now draws in its accent color, and a
   value that is no palette token or CSS color falls back to the palette,
   where before both were written verbatim as the stroke or fill.
+- **Same-origin paths in the UI kit and headless refuse control
+  characters.** CommandPalette and ShortcutSheet `FallbackHref`, InlineEdit
+  `Action` and `Return`, and every headless endpoint now panic on a tab,
+  newline or other control character, or on a percent-encoded backslash or
+  second leading slash. A browser drops a tab or newline from a URL, so
+  `/\t/evil.example` became `//evil.example`, a link to another site.
+  They now use the same rule as webmcp tool paths and external script srcs.
 - **Headless endpoints refuse a backslash anywhere in the path.** A
   headless component's endpoint, Path or RPC (an Island, Pagination,
   Table, Menu, Tree and the rest) now panics on a backslash at any

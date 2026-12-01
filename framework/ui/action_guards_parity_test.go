@@ -2,6 +2,9 @@ package ui
 
 import (
 	"context"
+	"net/url"
+	"regexp"
+	"strings"
 	"testing"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/interactive"
@@ -38,6 +41,7 @@ func TestSameOriginPathGuardsAgree(t *testing.T) {
 		{"", false}, {"#", false}, {"ok", false}, {"//evil.example", false},
 		{`/\evil`, false}, {`/x\evil`, false}, {`/x?y=\z`, false},
 		{"javascript:alert(1)", false}, {"https://x/y", false},
+		{"/\t/x", false}, {"/\n/x", false}, {"/\r/x", false}, {"/%2F/x", false},
 	} {
 		for name, site := range sites {
 			if refused := guardRefuses(func() { site(c.path) }); refused == c.ok {
@@ -69,4 +73,34 @@ func TestSignalNameGuardsAgree(t *testing.T) {
 			}
 		}
 	}
+}
+
+func TestShortcutSheetFallbackHrefStaysOnOrigin(t *testing.T) {
+	base, _ := url.Parse("https://app.example/page")
+	hrefRe := regexp.MustCompile(`href="([^"]*)"`)
+	browserStrip := strings.NewReplacer("\t", "", "\n", "", "\r", "")
+	for _, p := range []string{"/help", "/help?x=1", "/\t/evil.example", "/\n/evil.example", "/\r\n/evil.example", "/%09/evil.example"} {
+		var out string
+		if guardRefuses(func() {
+			out = string(ShortcutSheetTrigger(context.Background(), ShortcutSheetConfig{FallbackHref: p, Items: []ShortcutItem{{Chord: "?", Label: "Help"}}}))
+		}) {
+			continue
+		}
+		m := hrefRe.FindStringSubmatch(out)
+		if m == nil {
+			t.Fatalf("FallbackHref %q: no href in %s", p, out)
+		}
+		ref, err := url.Parse(browserStrip.Replace(unescapeAttr(m[1])))
+		if err != nil {
+			t.Errorf("FallbackHref %q rendered an unparseable href %q", p, m[1])
+			continue
+		}
+		if got := base.ResolveReference(ref); got.Host != base.Host {
+			t.Errorf("FallbackHref %q rendered href %q, which a browser follows to %s", p, m[1], got.Host)
+		}
+	}
+}
+
+func unescapeAttr(s string) string {
+	return strings.NewReplacer("&#9;", "\t", "&#10;", "\n", "&#13;", "\r", "&amp;", "&", "&#34;", `"`, "&#39;", "'").Replace(s)
 }
