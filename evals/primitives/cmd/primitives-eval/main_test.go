@@ -355,6 +355,59 @@ func TestATwinThatDidNotRunIsNotDroppedFromTheTotal(t *testing.T) {
 	}
 }
 
+func TestAGoTestThatNeverStartedIsAnError(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the test links git into a PATH of its own")
+	}
+	git, err := exec.LookPath("git")
+	if err != nil {
+		t.Skip("no git")
+	}
+	cells := map[string]task{
+		"tests":  {Packages: []string{"./a/"}, Tests: "TestA"},
+		"replay": {Packages: []string{"./framework/outbox/"}, Graders: "outbox-lagging-consumer"},
+	}
+	dirs, starts := map[string]string{}, map[string]string{}
+	for name := range cells {
+		dir := t.TempDir()
+		for file, body := range map[string]string{
+			"a/a.go":                     "package a\n",
+			"a/a_test.go":                "package a\n",
+			"framework/outbox/outbox.go": "package outbox\n",
+		} {
+			if err := os.MkdirAll(filepath.Join(dir, filepath.Dir(file)), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(dir, file), []byte(body), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for _, args := range [][]string{{"init", "-q"}, {"add", "-A"}, {"-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "-m", "start"}} {
+			if _, err := gitOutput(dir, args...); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if starts[name], err = gitOutput(dir, "rev-parse", "HEAD"); err != nil {
+			t.Fatal(err)
+		}
+		dirs[name] = dir
+	}
+	// git is on PATH and go is not, so grading gets as far as go test,
+	// which cannot start.
+	bin := t.TempDir()
+	if err := os.Symlink(git, filepath.Join(bin, "git")); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin)
+	for name, tk := range cells {
+		c := &cell{task: tk, start: starts[name]}
+		gradeTests(t.Context(), config{repo: dirs[name]}, c, dirs[name])
+		if c.Outcome != outcomeError || !strings.Contains(c.Note, "go test did not start") {
+			t.Errorf("%s: outcome %s, note %q; want an error saying go test did not start, not a cell that broke", name, c.Outcome, c.Note)
+		}
+	}
+}
+
 func TestACellKeptFromAnEarlierRunIsRefusedAndLeftAlone(t *testing.T) {
 	work := t.TempDir()
 	kept := filepath.Join(work, "observer-panic-plain-1")
