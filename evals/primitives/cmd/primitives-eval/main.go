@@ -214,14 +214,12 @@ func run(cfg config, suite string, tasksFilter, conditionsFilter []string, runs 
 	}
 
 	if suite == suiteGuide || suite == "all" {
-		cfg.verify = filepath.Join(cfg.out, "gofastr")
-		if cfg.as != nil {
-			// The verifier runs as the account, which may not reach -out.
-			cfg.verify = filepath.Join(cfg.work, "gofastr")
+		verify, cleanup, err := buildVerifier(cfg, "./cmd/gofastr")
+		if err != nil {
+			return err
 		}
-		if out, err := command(context.Background(), repo, "go", "build", "-o", cfg.verify, "./cmd/gofastr").CombinedOutput(); err != nil {
-			return fmt.Errorf("build gofastr for grading: %v\n%s", err, out)
-		}
+		defer cleanup()
+		cfg.verify = verify
 	}
 
 	cells := planCells(suite, tasksFilter, conditionsFilter, runs)
@@ -270,6 +268,38 @@ func run(cfg config, suite string, tasksFilter, conditionsFilter []string, runs 
 	}
 	fmt.Printf("\nspent $%.2f; results in %s\n", spent, cfg.out)
 	return nil
+}
+
+// buildVerifier builds pkg from cfg.repo as the gofastr binary the guide
+// cells' verify check runs, and returns its path and what removes it.
+// Under -as-user the verifier runs as the account, which may not reach
+// -out, so it goes in a directory of this run's own under -work, one the
+// account can enter and another run sharing -work cannot overwrite.
+func buildVerifier(cfg config, pkg string) (string, func(), error) {
+	dir, cleanup := cfg.out, func() {}
+	if cfg.as != nil {
+		made, err := os.MkdirTemp(cfg.work, "verifier-")
+		if err != nil {
+			return "", nil, err
+		}
+		dir, cleanup = made, func() { os.RemoveAll(made) }
+		if err := os.Chmod(dir, 0o711); err != nil {
+			cleanup()
+			return "", nil, err
+		}
+	}
+	verify := filepath.Join(dir, "gofastr")
+	if out, err := command(context.Background(), cfg.repo, "go", "build", "-o", verify, pkg).CombinedOutput(); err != nil {
+		cleanup()
+		return "", nil, fmt.Errorf("build gofastr for grading: %v\n%s", err, out)
+	}
+	// The build's mode follows the umask, and 0077 would leave a binary
+	// only root can run.
+	if err := os.Chmod(verify, 0o755); err != nil {
+		cleanup()
+		return "", nil, err
+	}
+	return verify, cleanup, nil
 }
 
 func gitOutput(dir string, args ...string) (string, error) {

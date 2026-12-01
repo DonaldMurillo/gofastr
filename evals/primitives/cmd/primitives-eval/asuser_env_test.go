@@ -1,3 +1,5 @@
+//go:build unix
+
 package main
 
 import (
@@ -94,6 +96,8 @@ func TestUserEnvFailsClosedOnProxyCredentials(t *testing.T) {
 		"http://u:p%zz@proxy:3128",
 		"socks5://u:p@proxy:1080",
 		"https://u:p@goproxy.example,direct",
+		"https://goproxy.example/mod?token=secret,direct",
+		"http://proxy.example:3128?token=secret",
 	} {
 		got := userEnv([]string{"HTTPS_PROXY=" + v, "GOPROXY=" + v}, "/root", "/home/eval", "eval", "/work/tmp-eval")
 		for _, kv := range got {
@@ -105,5 +109,32 @@ func TestUserEnvFailsClosedOnProxyCredentials(t *testing.T) {
 	got := userEnv([]string{"PATH=/opt/homebrew/opt/go@1.27/bin:/usr/bin"}, "/root", "/home/eval", "eval", "/work/tmp-eval")
 	if !slices.Contains(got, "PATH=/opt/homebrew/opt/go@1.27/bin:/usr/bin") {
 		t.Errorf("a PATH directory with an @ in its name was dropped: %q", got)
+	}
+}
+
+func TestUserEnvReadsGoSettingsByTheirOwnSyntax(t *testing.T) {
+	kept := []string{
+		"GOPROXY=file:///srv/modules,https://proxy.golang.org|direct",
+		"GONOPROXY=example.com/private,example.org/*",
+		"GOFLAGS=-mod=mod -modfile=/srv/go.mod",
+	}
+	got := userEnv(append(kept, "SSL_CERT_DIR=/etc/ssl/certs:/root/certs"), "/root", "/home/eval", "eval", "/work/tmp-eval")
+	for _, kv := range append(kept, "SSL_CERT_DIR=/etc/ssl/certs") {
+		if !slices.Contains(got, kv) {
+			t.Errorf("userEnv did not pass %q: %q", kv, got)
+		}
+	}
+	for _, kv := range []string{
+		"GOPROXY=file:///root/modules",
+		"GOPROXY=https://proxy.golang.org,file:///root/modules|direct",
+		"GOFLAGS=-modfile=/root/go.mod",
+		"GOFLAGS=-mod=mod -overlay=/root/overlay.json",
+	} {
+		k, _, _ := strings.Cut(kv, "=")
+		for _, out := range userEnv([]string{kv}, "/root", "/home/eval", "eval", "/work/tmp-eval") {
+			if strings.HasPrefix(out, k+"=") {
+				t.Errorf("userEnv passed %q from %q: it names a path in the invoker's home", out, kv)
+			}
+		}
 	}
 }
