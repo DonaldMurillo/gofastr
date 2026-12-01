@@ -197,15 +197,15 @@ func dropdownCSS(_ style.Theme) string {
 }
 [data-cui-comp="ui-dropdown"].fui-dropmenu--start > .fui-dropmenu__panel { inset-inline-start: 0; }
 [data-cui-comp="ui-dropdown"].fui-dropmenu--end > .fui-dropmenu__panel { inset-inline-end: 0; }
-/* Where the browser has anchor positioning, the panel is anchored to
-   its trigger, and headless-disclosure opens a panel so anchored in
-   the top layer: no clipping box cuts it, and the browser flips it
-   when its side has no room. */
+/* Where the browser has anchor positioning, headless-disclosure opens
+   the panel in the top layer, anchored to its trigger: no clipping box
+   cuts it, and the browser flips it when its side has no room. Only the
+   raised panel is anchored. */
 @supports (anchor-scope: --x) and (position-area: top) {
   [data-cui-comp="ui-dropdown"] { anchor-scope: --hui-disclosure; }
   [data-cui-comp="ui-dropdown"] > summary { anchor-name: --hui-disclosure; }
-  [data-cui-comp="ui-dropdown"] > .fui-dropmenu__panel { position-anchor: --hui-disclosure; }
   [data-cui-comp="ui-dropdown"] > .fui-dropmenu__panel[popover] {
+    position-anchor: --hui-disclosure;
     position: fixed;
     inset: auto;
     margin: var(--spacing-sm, 4px) 0;

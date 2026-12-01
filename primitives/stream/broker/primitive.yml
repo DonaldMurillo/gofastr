@@ -5,20 +5,6 @@ code:
   - core/stream/seats.go
 docs:
   - framework/docs/content/events.md
-twins:
-  - job: Seat a long-lived stream for a principal under a per-principal cap, refusing or evicting the oldest at the cap.
-    why: SSEBroker's eviction must also delete the subscribers-map entry and cut a write parked on the evicted stream after the lock is released, battery/rtc runs room teardown outside its lock, and kiln/live keeps a plain counter; AdmitSeat only closes a done channel under the caller's lock.
-    sites:
-      - path: core/stream/seats.go
-        note: AdmitSeat and SpliceSeat, used by framework/crud and the harness control plane.
-      - path: core/stream/sse_broker.go
-        note: The seat-cap block in Subscribe.
-      - path: core/mcp/seats.go
-        note: The notification-stream seat admission.
-      - path: battery/rtc/seats.go
-        note: The room seat admission.
-      - path: kiln/live/sse.go
-        note: The per-principal stream counter.
 invariants:
   - id: replace-only-own-stream
     rule: A Subscribe whose subscriber_id matches a live stream replaces it only when both carry the same non-empty principal; anonymous or foreign collisions get separate entries.
@@ -37,6 +23,19 @@ invariants:
       - test: core/stream.TestSSEPerPrincipalSubscriberCap
       - test: core/stream.TestSweepEvictOldestSeatsTheNewStream
       - test: core/stream.TestSweepAdmitSeatPolicies
+  - id: one-seat-admission
+    rule: SSEBroker.Subscribe, core/mcp's notification stream, battery/rtc's room sockets and kiln/live's ServeSSE seat a stream through stream.AdmitSeatFunc and free it with SpliceSeat, so every per-principal cap is SeatCap's and each site adds only what its eviction tears down.
+    enforced_by:
+      - test: core/stream.TestSSEPerPrincipalSubscriberCap
+      - test: core/stream.TestSweepEvictOldestSeatsTheNewStream
+      - test: core/mcp.TestSSESubscriberSeatsRefusePastCap
+      - test: core/mcp.TestSSESubscriberSeatsEvictOldest
+      - test: battery/rtc.TestSeatFloodRedCapsSocketsPerUser
+      - test: kiln/live.TestSSESeatsRefuseAtTheSharedCap
+    applies:
+      - core/mcp/notifications.go
+      - battery/rtc/seats.go
+      - kiln/live/sse.go
   - id: admit-seat-policies
     rule: AdmitSeat refuses at the cap under Refuse, splices the oldest member and closes its SeatDone channel under EvictOldest, counts each principal apart, and never refuses under a negative cap; SpliceSeat deletes an emptied key.
     enforced_by:
@@ -104,3 +103,13 @@ decisions:
       - option: Reserve a slot for a reconnect keyed on its requested subscriber_id.
         why: The client runtime sends no id so it never fired, it scanned every subscriber under the write lock, and it let the cap be passed by one.
     upholds: [max-subscribers-is-exact, heartbeat-reclaims-seats]
+  - id: seats-through-admit-seat-func
+    date: 2026-11-30
+    status: accepted
+    decision: SSEBroker, battery/rtc and kiln/live seat through stream.AdmitSeatFunc, their teardown in its evict callback; the broker's inline cap block, rtc's own evict loop and kiln/live's per-principal counter are removed.
+    rejected:
+      - option: Keep each site's own admission because its eviction does more than close a channel.
+        why: AdmitSeatFunc takes the eviction as a callback run under the caller's lock, and the broker's write cut and rtc's socket close already ran after the unlock from a value the callback records.
+      - option: Keep kiln/live's counter because its policy is refuse-only.
+        why: Refuse is one of AdmitSeatFunc's policies, and a counter freed twice by a double release frees two seats where SpliceSeat frees one.
+    upholds: [one-seat-admission]

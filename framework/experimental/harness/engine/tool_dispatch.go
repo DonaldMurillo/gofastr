@@ -3,10 +3,6 @@ package engine
 import (
 	"context"
 	"errors"
-	"fmt"
-	"maps"
-	"slices"
-	"strings"
 
 	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/control"
 	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/ids"
@@ -102,92 +98,3 @@ func (s *busSink) EmitEvent(e control.Event) {
 
 // ErrDispatcherNotReady names a dispatch before any tool source is registered.
 var ErrDispatcherNotReady = errors.New("engine: dispatcher not ready (empty registry)")
-
-func bashSummary(cmd, cwd string, env map[string]string) string {
-	var b strings.Builder
-	if cwd != "" {
-		b.WriteString("cd " + shellQuote(cwd) + " && ")
-	}
-	if len(env) > 0 {
-		b.WriteString("env ")
-		for _, k := range slices.Sorted(maps.Keys(env)) {
-			b.WriteString(shellQuote(k+"="+env[k]) + " ")
-		}
-	}
-	b.WriteString(cmd)
-	return b.String()
-}
-
-func shellQuote(s string) string {
-	if strings.Trim(s, shellSafe) == "" {
-		return s
-	}
-	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
-}
-
-const shellSafe = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-./:=@%+,"
-
-func searchSummary(pattern string, flagValues ...string) string {
-	var b strings.Builder
-	b.WriteString(summaryWord(pattern))
-	for i := 0; i+1 < len(flagValues); i += 2 {
-		if v := flagValues[i+1]; v != "" {
-			b.WriteString(" " + flagValues[i] + " " + summaryWord(v))
-		}
-	}
-	return b.String()
-}
-
-func summaryWord(s string) string {
-	if !strings.ContainsAny(s, " \t\n\r\v\f'") {
-		return s
-	}
-	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
-}
-
-// FormatArgvSummary spells a tool call as the string permission rules match and prompts show.
-func FormatArgvSummary(toolName string, args []byte) string {
-	switch toolName {
-	case "Bash":
-		var bashLike struct {
-			Cmd string            `json:"cmd"`
-			Cwd string            `json:"cwd"`
-			Env map[string]string `json:"env"`
-		}
-		if jsonTryUnmarshal(args, &bashLike) && bashLike.Cmd != "" {
-			return bashSummary(bashLike.Cmd, bashLike.Cwd, bashLike.Env)
-		}
-	case "Read", "Write", "Edit", "Ls":
-		var pathLike struct {
-			Path string `json:"path"`
-		}
-		if jsonTryUnmarshal(args, &pathLike) && pathLike.Path != "" {
-			return fmt.Sprintf("%s:%s", toolName, pathLike.Path)
-		}
-	case "Glob":
-		var glob struct {
-			Pattern string `json:"pattern"`
-			Root    string `json:"root"`
-		}
-		if jsonTryUnmarshal(args, &glob) && glob.Pattern != "" {
-			return "Glob:" + searchSummary(glob.Pattern, "--root", glob.Root)
-		}
-	case "Grep":
-		var grep struct {
-			Pattern string `json:"pattern"`
-			Path    string `json:"path"`
-			Glob    string `json:"glob"`
-		}
-		if jsonTryUnmarshal(args, &grep) && grep.Pattern != "" {
-			return "Grep:" + searchSummary(grep.Pattern, "--path", grep.Path, "--glob", grep.Glob)
-		}
-	case "WebFetch":
-		var w struct {
-			URL string `json:"url"`
-		}
-		if jsonTryUnmarshal(args, &w) && w.URL != "" {
-			return fmt.Sprintf("WebFetch:%s", w.URL)
-		}
-	}
-	return toolName
-}

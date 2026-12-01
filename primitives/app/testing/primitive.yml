@@ -5,15 +5,11 @@ code:
   - framework/semanticcoverage.go
 docs:
   - framework/docs/content/testkit.md
-twins:
-  - job: Install the semantic-coverage observers (routes and entity operations, permissions and roles, hooks, events).
-    why: Nothing but work not yet done; the two differ only in when they flush, at test cleanup or after each newly seen route.
-    sites:
-      - path: framework/semanticcoverage.go
-        note: RecordSemanticCoverage, for a test process.
-      - path: framework/semanticcoverage.go
-        note: enableSemanticCoverageFromEnv, for a serving process under GOFASTR_SEMANTIC_COVERAGE=1.
 invariants:
+  - id: one-coverage-installer
+    rule: RecordSemanticCoverage and the GOFASTR_SEMANTIC_COVERAGE=1 serving path install the same observers through installSemanticCoverage, so both record routes, entity operations, permissions, roles, hooks and events, and differ only in when they flush.
+    enforced_by:
+      - test: framework.TestBothCoverageEntrypointsRecordEveryKind
   - id: harness-initializes-plugins
     rule: TestHarness runs InitPlugins before it returns, so plugin and battery wiring is in place for the first request.
     enforced_by:
@@ -47,6 +43,14 @@ invariants:
       - test: framework.TestSweepServeEntityForPatternPrefersTheLastSegment
       - test: framework.TestEntityForPatternResolvesThroughTheTableName
 decisions:
+  - id: one-coverage-installer
+    date: 2026-11-30
+    status: accepted
+    decision: installSemanticCoverage enables recording and installs every observer; the serving path passes a flush to run after each recorded route.
+    rejected:
+      - option: Install the observers separately in each entrypoint.
+        why: The two copies differed only in the flush; the observer setup in RecordSemanticCoverage and enableSemanticCoverageFromEnv was removed.
+    upholds: [one-coverage-installer]
   - id: coverage-flush-per-test
     date: 2026-11-16
     status: accepted

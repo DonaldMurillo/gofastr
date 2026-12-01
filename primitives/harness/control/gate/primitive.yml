@@ -1,0 +1,74 @@
+primitive: harness.control.gate
+summary: The request checks the network control transports share - the Host and Origin allow-lists, reading and verifying the capability token, the stream seat with its 429, the revocation recheck, the command body cap, Cache-Control no-store and the SSE event writer - so rest, ws, the MCP HTTP handler and the web sidecar answer one request alike.
+code:
+  - framework/experimental/harness/control/gate/
+docs:
+  - framework/docs/content/harness-architecture.md
+invariants:
+  - id: transports-gate-alike
+    rule: rest, ws and the MCP HTTP handler admit or refuse a request through CheckHostOrigin and Verify, so one Host, Origin and token gives the same 403 or 401 on each, or the transport's own admission (200 on rest and MCP, a real 101 upgrade on ws), and every answer but a 101, refusals included, carries Cache-Control no-store.
+    enforced_by:
+      - test: framework/experimental/harness/control/gate.TestTransportsGateRequestsAlike
+      - test: framework/experimental/harness/control/gate.TestCheckHostOrigin
+  - id: one-token-reader
+    rule: Token reads the capability token from X-Harness-Token, then an Authorization Bearer, then the token query parameter, and every transport reads it only through Token and Verify, the stream rechecks included.
+    enforced_by:
+      - test: framework/experimental/harness/control/gate.TestTokenSourceOrder
+      - test: framework/experimental/harness/control/gate.TestTransportsGateRequestsAlike
+  - id: one-scope-check
+    rule: Every transport checks a command's kind and session against the token through auth.Claims.Authorize before the command reaches the multiplexer, and an events read or stream checks its session through it too.
+    enforced_by:
+      - test: framework/experimental/harness/control/auth.TestAuthorizeChecksKindAndSession
+      - test: framework/experimental/harness/control/rest.TestRESTTokenScopeEnforced
+      - test: framework/experimental/harness/control/ws.TestWSTokenCommandScopeEnforced
+      - test: framework/experimental/harness/control/mcpserver.TestMCPTokenScopeEnforced
+      - test: framework/experimental/harness/control/mcpserver.TestEventsResourceHonoursScope
+  - id: one-stream-seat
+    rule: rest's events stream, the ws socket, the MCP GET stream and the web sidecar's /events take their seat through Seat, which sets Retry-After on a refusal before any bytes go out.
+    enforced_by:
+      - test: framework/experimental/harness/control/gate.TestTransportsGateRequestsAlike
+      - test: framework/experimental/harness/client/web.TestEventsRefusesPastTheSeatCap
+  - id: one-revocation-recheck
+    rule: Every open stream re-verifies its token through Revoked every Recheck (10 seconds) while idle and ends once the token stops verifying, and a negative interval returns the channel already closed rather than the default.
+    enforced_by:
+      - test: framework/experimental/harness/control/gate.TestRevokedClosesOnFirstFailure
+      - test: framework/experimental/harness/control/gate.TestRevokedNegativeIntervalIsAlreadyClosed
+      - test: framework/experimental/harness/control/rest.TestSSEIdleStreamEndsOnRevocation
+      - test: framework/experimental/harness/control/ws.TestWSIdleSocketClosesOnRevocation
+      - test: framework/experimental/harness/control/mcpserver.TestMCPGETStreamEndsOnRevoke
+  - id: one-command-body-cap
+    rule: A command body is capped at MaxCommandBytes, 4 MiB, on every transport - rest's POST, the MCP POST and stdio line, and a ws message - and one past it is refused, never truncated and dispatched.
+    enforced_by:
+      - test: framework/experimental/harness/control/gate.TestTransportsCapCommandBodies
+      - test: framework/experimental/harness/control/ws.TestWSFragmentErrorsClose
+  - id: one-sse-writer
+    rule: rest's events stream and the web sidecar's /events write through StreamEvents, which takes the seat the caller holds and answers 429 with no stream when there is none, ends when the seat is evicted, subscribes nothing itself, answers no-store, writes each event's id unless it is 0, and ends on the context, a stop channel, a closed channel or a failed check.
+    enforced_by:
+      - test: framework/experimental/harness/control/gate.TestTransportsGateRequestsAlike
+      - test: framework/experimental/harness/control/rest.TestSSEGapCarriesNoID
+      - test: framework/experimental/harness/control/gate.TestStreamEventsWithoutASeatOpensNothing
+      - test: framework/experimental/harness/client/web.TestEventsSeesAnEventPublishedAsTheStreamOpens
+decisions:
+  - id: one-gate-for-the-transports
+    date: 2026-11-30
+    status: accepted
+    decision: The transports' own checks were removed in favour of this package - rest's and ws's hostOK and originOK, rest's verifyToken, ws's inline token lookup, mcpserver's verifyBearer, the three seatTable methods and their 429 headers, ws's revocationWatch and the MCP keepalive's token check, maxRESTBody, wsMessageLimit and the MCP LimitReader, and the web sidecar's and rest's SSE loops - and the scope checks of all three moved to auth.Claims.Authorize.
+    rejected:
+      - option: Keep a copy of each check per transport.
+        why: They had drifted - the MCP HTTP handler checked no Host or Origin, read only a Bearer token and rechecked revocation only on its 15 s keepalive, ws took no Bearer and allowed 16 MiB messages, and rest's SSE answered no-cache.
+    upholds: [transports-gate-alike, one-token-reader, one-scope-check, one-stream-seat, one-revocation-recheck, one-command-body-cap, one-sse-writer]
+  - id: strictest-shared-behaviour
+    date: 2026-11-30
+    status: accepted
+    decision: Where the transports differed the shared rule takes the stricter answer - the MCP HTTP handler now checks AllowedHosts and AllowedOrigins (an empty AllowedOrigins refusing every browser Origin), a ws message is capped at 4 MiB like a command POST, an oversize MCP POST is refused 413 instead of truncated, and every stream answers no-store.
+    rejected:
+      - option: Keep each transport's own limit and header.
+        why: One token works on all three transports, so the loosest one set the real limit for all of them.
+  - id: one-token-source-order
+    date: 2026-11-30
+    status: accepted
+    decision: Every transport reads X-Harness-Token, then Bearer, then ?token=, so the MCP HTTP handler also accepts the header and the query and ws also accepts Bearer.
+    rejected:
+      - option: Let each transport keep its own subset of sources.
+        why: A token is valid on every transport, so which header carried it adds no protection, and the browser clients of rest and ws need the query because EventSource and WebSocket cannot set headers.
+    revisit_if: A transport must refuse tokens in URLs, for example once one is served off loopback without TLS.

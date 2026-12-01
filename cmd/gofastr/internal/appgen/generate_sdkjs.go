@@ -25,6 +25,7 @@ func renderSDKJSFiles(spec sdkSpec) []GeneratedFile {
 	js.WriteString(jsParsePrelude)
 	js.WriteString(fmt.Sprintf(jsRuntimePrelude, file.MaxProcessFileSize, crud.MaxMultipartBodyBytes))
 	js.WriteString(jsPathEscape)
+	js.WriteString(jsTokenScheme("Authorization", "Bearer "))
 	js.WriteString(jsRuntimeTail)
 
 	dts.WriteString(dtsRuntimePrelude)
@@ -151,7 +152,7 @@ var jsIdentRe = regexp.MustCompile(`^[A-Za-z_$][A-Za-z0-9_$]*$`)
 
 func isJSIdentifier(s string) bool { return jsIdentRe.MatchString(s) }
 
-var jsClientMembers = []string{"baseURL", "token", "_fetch", "do", "_readBody", "_readBytes", "_sse"}
+var jsClientMembers = []string{"baseURL", "token", "_fetch", "do", "_send", "_readBody", "_readBytes", "_sse"}
 
 func writeJSEntity(js, dts *strings.Builder, decl framework.EntityDeclaration, ent cliEntity, decls []framework.EntityDeclaration) {
 	keyIsID := appspec.DeclKeyIsID(decl)
@@ -700,33 +701,50 @@ const jsReadBody = `  /**
 
 `
 
-const jsClientMethods = `  async do(method, path, body) {
-    const headers = { Accept: "application/json" };
-    if (this.token) headers.Authorization = "Bearer " + this.token;
-    const init = { method, headers };
+// jsTokenScheme declares the header and prefix _send puts the token under.
+func jsTokenScheme(header, prefix string) string {
+	return fmt.Sprintf("const tokenHeader = %s;\nconst tokenPrefix = %s;\n\n", jsQuote(header), jsQuote(prefix))
+}
+
+// jsSendDo is the do escape hatch and the _send under it, shared by the
+// entity client.js and the --from-openapi one.
+const jsSendDo = `  async do(method, path, body) {
+    let payload, type = "";
     if (typeof FormData !== "undefined" && body instanceof FormData) {
-      init.body = body; // fetch sets the multipart Content-Type and boundary
+      payload = body; // fetch sets the multipart Content-Type and boundary
     } else if (body !== undefined && body !== null) {
-      headers["Content-Type"] = "application/json";
-      init.body = JSON.stringify(body);
+      payload = JSON.stringify(body);
+      type = "application/json";
     }
-    const resp = await this._fetch(this.baseURL + path, init);
+    const resp = await this._send(method, path, "", { Accept: "application/json" }, payload, type, null);
     const text = await this._readBody(resp);
-    if (resp.status < 200 || resp.status >= 300) {
-      throw new ApiError(resp.status, text);
-    }
-    if (resp.status === 204 || text === "") return null;
-    return parseJSON(text);
+    return resp.status === 204 || text === "" ? null : parseJSON(text);
   }
 
-` + jsReadBody + `  async _sse(path, onEvent, { signal } = {}) {
-    const cap = 1 << 20;
-    const headers = { Accept: "text/event-stream" };
-    if (this.token) headers.Authorization = "Bearer " + this.token;
-    const resp = await this._fetch(this.baseURL + path, { headers, signal });
+  /**
+   * Sends one request. The token goes under the operation's scheme, and a
+   * redirect is not followed: it would carry the token to whatever origin
+   * it names, so it throws as an ApiError like any other non-2xx answer.
+   */
+  async _send(method, path, query, headers, body, contentType, auth, signal) {
+    const [authHeader, authPrefix] = auth || [tokenHeader, tokenPrefix];
+    if (contentType) headers["Content-Type"] = contentType;
+    if (this.token) headers[authHeader] = authPrefix + this.token;
+    const init = { method, headers, redirect: "manual" };
+    if (body !== undefined) init.body = body;
+    if (signal) init.signal = signal;
+    const resp = await this._fetch(this.baseURL + path + (query ? "?" + query : ""), init);
     if (resp.status < 200 || resp.status >= 300) {
       throw new ApiError(resp.status, await this._readBody(resp));
     }
+    return resp;
+  }
+
+`
+
+const jsClientMethods = jsSendDo + jsReadBody + `  async _sse(path, onEvent, { signal } = {}) {
+    const cap = 1 << 20;
+    const resp = await this._send("GET", path, "", { Accept: "text/event-stream" }, undefined, "", null, signal);
     const reader = resp.body.getReader();
     const decoder = new TextDecoder("utf-8", { ignoreBOM: true });
     let buffer = "";

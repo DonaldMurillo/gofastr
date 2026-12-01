@@ -22,7 +22,7 @@ func TestCommands(t *testing.T) {
 	}{
 		{nil, 0, "crud: "},
 		{[]string{"for", "framework/crud/nested_filter.go"}, 0, "crud.relations.nested-filter: "},
-		{[]string{"for", "core-ui/registry/inject.go"}, 0, "Probe related inputs against the shared rule"},
+		{[]string{"for", "core/a2a/store_memory.go"}, 0, "Probe related inputs against the shared rule"},
 		{[]string{"for", "go.mod"}, 0, "no primitive owns this path yet"},
 		{[]string{"show", "crud"}, 0, "child crud.scope: "},
 		{[]string{"show", "crud.read-hooks"}, 0, "rejected Match by position: "},

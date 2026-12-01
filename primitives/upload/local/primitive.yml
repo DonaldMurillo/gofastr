@@ -1,35 +1,45 @@
 primitive: upload.local
-summary: LocalStorage and the containment, fold and staging helpers battery/storage's local backend shares.
+summary: LocalStorage, the one local filesystem backend core/upload and battery/storage share, and its containment, fold and staging helpers.
 code:
   - core/upload/local.go
   - core/upload/keyfold.go
 docs:
   - framework/docs/content/uploads.md
+  - framework/docs/content/storage.md
 on_change:
-  - battery/storage's LocalStorage calls ResolveUnderRoot, RefuseFoldedKey, CommitUnfolded, CreateTempInRoot and ScrubPath; run its tests too.
-twins:
-  - job: Store, read and delete objects under a local directory behind the Storage interface.
-    why: battery/storage keeps keys earlier releases wrote readable and applies Windows portability rules to new writes only, so one key policy has to be chosen before the two backends can be one; they already share containment, fold checks, staging and scrubbing.
-    sites:
-      - path: core/upload/local.go
-        note: LocalStorage, sanitizeKey and resolveKey.
-      - path: battery/storage/local.go
-        note: LocalStorage, validateKey and validateWritableKey.
+  - battery/storage's LocalStorage is this type; run battery/storage's tests too.
 invariants:
   - id: keys-are-clean-and-contained
-    rule: A key that is empty, absolute, holds .. or is not its own clean slash form is refused with ErrInvalidKey, and ResolveUnderRoot refuses a chain, leaf or missing tail included, whose resolved path leaves the base.
+    rule: Every operation refuses with ErrInvalidKey a key that is empty, holds .. or a NUL byte, is absolute or volume-qualified, or is not its own clean slash form, and ResolveUnderRoot refuses a chain, leaf or missing tail included, whose resolved path leaves the base.
     enforced_by:
       - test: core/upload.TestLocalAliasKeysRefused
       - test: core/upload.TestLocalStorageRejectsPathTraversal
       - test: core/upload.TestLocalStorageRefusesSymlinkEscape
       - test: core/upload.TestSweepResolveRefusesSymlinkedMissingTail
       - test: core/upload.TestMintedKeysAreClean
+      - test: battery/storage.TestTraversalRejectedOnEveryOperation
+      - test: battery/storage.TestAliasKeysRefused
+      - test: battery/storage.TestLocalRefusesUnformedKeys
+      - test: battery/storage.TestLocalStorageSymlinkEscapeRefused
+  - id: portability-rules-bind-new-writes-only
+    rule: Save refuses a key with a colon, a reserved Windows device name, a component ending in a space or dot, a control byte or a leading backslash, while Get, GetRange, Exists and Delete still reach an object stored under such a key; CheckKeySegment applies the same per-component rule to one segment.
+    enforced_by:
+      - test: core/upload.TestLegacyKeysStayReachable
+      - test: core/upload.TestCheckKeySegment
+      - test: battery/storage.TestLegacyKeysStayReachable
+      - test: battery/storage.TestLocalRefusesUnformedKeys
   - id: kernel-contained-syscalls
-    rule: Once the base exists every open, stat, write, rename and remove goes through a pinned *os.Root, so a symlink planted after resolution is refused, and a re-pinned root stays open until Close.
+    rule: Once the base exists every open, stat, write, rename and remove goes through a pinned *os.Root, so a symlink planted after resolution, or after the fold check inside the commit, is refused, and a re-pinned root moves to retiredRoots and stays open until Close, which closes every root.
     enforced_by:
       - test: core/upload.TestLocalStorageRefusesMidResolvePlant
+      - test: core/upload.TestCloseClosesThePinnedRoot
+      - test: battery/storage.TestLocalStorageRefusesMidResolvePlant
+      - test: battery/storage.TestFreshSymlinkUploadsKeepRoot
+  - id: writes-go-through-the-pinned-root
+    rule: Save's staging, chmod and rename and Delete's unlink go through the pinned os.Root whenever the base and temp dir sit under it.
+    judge: Does this change make Save or Delete call an absolute-path os function where the pinned os.Root could do the call?
   - id: atomic-durable-save
-    rule: Save writes a 0o600 temp file beside the target in 0o700 directories, syncs it, checks its context once more before taking the commit lock and then renames it into place, so a reader sees the old object or the whole new one and a save canceled before that check keeps the old object; one canceled while it waits on the lock still commits.
+    rule: Save writes a temp file beside the target, or in the WithTempDir directory, in 0o700 directories, syncs it, sets the WithPermissions mode (0o600 by default), checks its context once more before taking the commit lock and then renames it into place, so a reader sees the old object or the whole new one and a save canceled before that check keeps the old object; one canceled while it waits on the lock still commits.
     enforced_by:
       - test: core/upload.TestSaveNotVisibleUntilComplete
       - test: core/upload.TestCanceledMutationsKeepObject
@@ -37,23 +47,41 @@ invariants:
       - test: core/upload.TestLocalStorage_PartialWriteCleanup
       - test: core/upload.TestLocalStorage_SaveRestrictsFilePermissions
       - test: core/upload.TestLocalStorage_SaveRestrictsDirectoryPermissions
+      - test: battery/storage.TestSaveCanceledMidCopyKeepsObject
+      - test: battery/storage.TestLocalStorage_DefaultFilesAreNotWorldReadable
+      - test: battery/storage.TestLocalStorage_DefaultDirectoriesAreNotWorldTraversable
   - id: directories-are-not-objects
-    rule: Get, GetRange, Exists and Delete treat a key naming a directory as not found and leave the directory.
+    rule: A key naming a directory is not found by Get and GetRange, reported absent by Exists, and answered nil by Delete, which leaves the directory.
     enforced_by:
       - test: core/upload.TestDirectoryKeyIsNotAnObject
+      - test: core/upload.TestLocalDeleteIsIdempotent
+      - test: battery/storage.TestLocalDirectoryKeyIsNotAnObject
+      - test: battery/storage.TestLocalDeleteIsIdempotent
+  - id: delete-is-idempotent
+    rule: Delete of a key that names no object returns nil.
+    enforced_by:
+      - test: core/upload.TestLocalDeleteIsIdempotent
+      - test: battery/storage.TestLocalDeleteIsIdempotent
   - id: no-absolute-path-in-errors
-    rule: No error from LocalStorage or the fold walk names the storage base or an absolute path, and for a missing object Get and GetRange wrap ErrNotFound (which wraps os.ErrNotExist), Delete wraps os.ErrNotExist alone and Exists answers false with a nil error.
+    rule: No error from LocalStorage or the fold walk names the storage base, a temp file or any absolute path; wraps quote the key and pass syscall errors, the rename's *os.LinkError among them, through scrubPathError, and for a missing object Get and GetRange wrap ErrNotFound (which wraps os.ErrNotExist) and Exists answers false with a nil error.
     enforced_by:
       - test: core/upload.TestLocalStorage_GetMissingScrubsPath
       - test: core/upload.TestDeleteExistsLeakNoAbsPath
-      - test: core/upload.TestLocalStorage_DeleteMissingIsNotExist
       - test: core/upload.TestSweepFoldWalkErrorNamesNoRoot
+      - test: battery/storage.TestStorageErrorsHideAbsRoot
+      - test: battery/storage.TestSaveTempDirErrorsHidePaths
   - id: folded-keys-refused
-    rule: Save, Get, Exists and Delete refuse a key a case- or normalization-insensitive filesystem folds onto an object stored under another spelling, Save before creating anything and again under CommitUnfolded's lock at the rename.
+    rule: Save, Get, GetRange, Exists and Delete refuse a key a case- or normalization-insensitive filesystem folds onto an object stored under another spelling, Save before creating anything, and Save and Delete again under CommitUnfolded's lock at the commit.
     enforced_by:
+      - contract: GOFASTR1410
       - test: core/upload.TestFoldedKeysDoNotAlias
       - test: core/upload.TestFoldedReadRefused
       - test: core/upload.TestLocalFoldedDeleteRefused
+      - test: battery/storage.TestCaseFoldKeysStayDistinct
+      - test: battery/storage.TestFoldedReadRefused
+      - test: battery/storage.TestFoldedDeleteRefused
+      - test: battery/storage.TestFoldedKeyRaceRefusedOnBoth
+    judge: Does this change add a LocalStorage operation that touches an object without RefuseFoldedKey or CommitUnfolded?
   - id: fold-walk-lists-only-when-needed
     rule: dirMayFold lists a directory on Windows and for a name holding a non-ASCII byte, K, ;, a backtick or ~, and otherwise only when the case-swapped spelling is the same file or its probe fails for a reason other than absence.
     enforced_by:
@@ -81,8 +109,36 @@ decisions:
   - id: one-fold-implementation
     date: 2026-11-19
     status: accepted
-    decision: RefuseFoldedKey, CommitUnfolded, ResolveUnderRoot, CreateTempInRoot and ScrubPath are exported so battery/storage's local backend uses them instead of a private copy.
+    decision: RefuseFoldedKey, CommitUnfolded, ResolveUnderRoot, CreateTempInRoot and ScrubPath were exported for battery/storage's local backend, and stay exported, released API, now that the backend is one (one-local-storage).
     rejected:
       - option: A copy in each backend.
         why: The two backends had drifted on exactly these checks.
     upholds: [folded-keys-refused, keys-are-clean-and-contained]
+  - id: one-local-storage
+    date: 2026-11-30
+    status: accepted
+    decision: battery/storage's LocalStorage copy was deleted and the battery aliases this one; reads take this package's key check, NUL refusal added, and writes battery/storage's Windows-portability rules, Delete returns nil for a missing key, and a directory key is refused by being left in place with a nil answer, as a missing key gets.
+    rejected:
+      - option: Delete on a missing key wraps os.ErrNotExist, as upload's copy did.
+        why: The owner chose battery/storage's idempotent nil; every caller in the repo already treated os.ErrNotExist as done.
+      - option: Delete on a directory key returns ErrInvalidKey.
+        why: Erasure and media cleanup count any error but not-found a hard failure, the bug TestDirectoryKeyIsNotAnObject was written for, and a directory names no object, so there is nothing to delete.
+      - option: Delete on a directory key removes it when empty.
+        why: A directory is a prefix other keys live under, never an object, and removing it races a Save into that prefix.
+    upholds: [delete-is-idempotent, directories-are-not-objects, portability-rules-bind-new-writes-only, storage.local/one-local-implementation]
+  - id: portability-on-write-only
+    date: 2026-11-20
+    status: accepted
+    decision: The Windows-portability and control-byte rules live in checkWritableKey, which only Save calls; sanitizeKey, which every operation calls, holds the security rules.
+    rejected:
+      - option: Apply the portability rules on every operation.
+        why: Stores written by earlier releases hold keys with a colon or a device name, legal on Unix, and those objects would become unreadable and undeletable with no migration path.
+    upholds: [portability-rules-bind-new-writes-only]
+  - id: outside-temp-dir-stages-resolve-then-open
+    date: 2026-11-20
+    status: accepted
+    decision: A WithTempDir outside BaseDir, and a base that cannot be opened as a root, stage through saveResolveThenOpen with absolute paths.
+    rejected:
+      - option: Refuse a temp dir outside the root.
+        why: os.Root.Rename cannot cross the root, and a scratch disk elsewhere is a supported configuration.
+    upholds: [writes-go-through-the-pinned-root]

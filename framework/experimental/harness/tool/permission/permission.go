@@ -8,6 +8,7 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/control"
 	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/ids"
+	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/internal/shellword"
 )
 
 // Decision is what the engine does with a tool call.
@@ -147,13 +148,7 @@ func (e *Engine) RevokeSessionRule(session ids.SessionID, index int) {
 
 // AnswerToRule turns an answer scoped wider than once into a literal session Rule, or false for any other scope.
 func AnswerToRule(toolName, argvSummary string, ans control.AnswerPermission) (Rule, bool) {
-	act := DecisionAsk
-	switch ans.Decision {
-	case control.DecisionAllow:
-		act = DecisionAllow
-	case control.DecisionDeny:
-		act = DecisionDeny
-	}
+	act := answerAction(ans.Decision)
 	switch ans.Scope {
 	case control.ScopeArgvGlob:
 		return Rule{Tool: toolName, ArgvGlob: argvSummary, Action: act}, true
@@ -164,6 +159,16 @@ func AnswerToRule(toolName, argvSummary string, ans control.AnswerPermission) (R
 	default:
 		return Rule{}, false
 	}
+}
+
+func answerAction(d control.Decision) Decision {
+	switch d {
+	case control.DecisionAllow:
+		return DecisionAllow
+	case control.DecisionDeny:
+		return DecisionDeny
+	}
+	return DecisionAsk
 }
 
 func quietModeAllows(workingDir, toolName, argv string) bool {
@@ -206,11 +211,9 @@ var execArgFlags = map[string]bool{
 
 var execArgPrefixes = []string{"-fprint", "-fls", "-exec", "-ok"}
 
-var shellQuoting = strings.NewReplacer(`'`, "", `"`, "", `\`, "")
-
 func hasExecArg(cmd string) bool {
 	for tok := range strings.FieldsSeq(cmd) {
-		tok = shellQuoting.Replace(tok)
+		tok = shellword.Strip(tok)
 		if name, _, ok := strings.Cut(tok, "="); ok {
 			tok = name
 		}

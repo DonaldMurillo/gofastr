@@ -15,28 +15,13 @@ code:
   - framework/ui/toolbar.go
 docs:
   - framework/docs/content/optimistic-ui.md
-twins:
-  - job: Refuse a fallback or endpoint path that is not same-origin before it renders.
-    why: The kit's copies refuse a backslash anywhere while headless's refuses only one right after the leading slash; nothing else keeps them apart, and TestSweepActionsFallbackHrefParity pins the palette and sheet copies to one answer.
-    sites:
-      - path: framework/ui/commandpalette.go
-        note: checkCommandPalette, for FallbackHref.
-      - path: framework/ui/shortcutsheet.go
-        note: checkShortcutSheet, for FallbackHref.
-      - path: framework/ui/inlineedit.go
-        note: The same-origin checks on Action and Return in InlineEdit.
-      - path: framework/headless/island.go
-        note: checkSameOrigin, for every headless endpoint.
-  - job: Refuse a signal name the runtime cannot write before it is emitted.
-    why: "Each emitter grew its own guard: ConfirmAction allows only [A-Za-z0-9_-], interactive.SetSignal refuses a double quote, and all of them refuse __proto__, constructor and prototype, which TestSweepActionsSignalNamesRefuseReservedKeys pins."
-    sites:
-      - path: framework/ui/confirmaction.go
-        note: validSuccessSignalName, for SuccessSignal.
-      - path: core-ui/interactive/interactive.go
-        note: SetSignal and refuseReservedSignalName.
-      - path: framework/headless/box.go
-        note: checkSignalName, for Bind.
 invariants:
+  - id: one-same-origin-path-guard
+    rule: CommandPalette and ShortcutSheet FallbackHref, CommandPalette SearchPage, InlineEdit Action and Return and every headless endpoint refuse a path through the one uiaction.SameOriginPath, which is samepath.SameOrigin - one leading slash and no backslash or control character, before or after percent-decoding the path - so a tab or newline a browser strips cannot turn the href into //host.
+    enforced_by:
+      - test: framework/ui.TestSameOriginPathGuardsAgree
+      - test: framework/ui.TestShortcutSheetFallbackHrefStaysOnOrigin
+      - test: internal/samepath.TestSameOrigin
   - id: palette-needs-a-source
     rule: CommandPalette panics with neither RPCPath nor Commands, and with Search but no Commands, because the Commands are the list a reader sees before typing.
     enforced_by:
@@ -303,3 +288,22 @@ decisions:
       - option: An empty Shortcut meaning off.
         why: The zero value already means the default "/".
     upholds: [global-search-shortcut]
+  - id: one-same-origin-path-guard
+    date: 2026-11-30
+    status: accepted
+    decision: The kit and headless check a same-origin path with uiaction.SameOriginPath; the inline copies in CommandPalette, ShortcutSheet and InlineEdit and headless's checkSameOrigin rule, which refused a backslash only right after the leading slash, are removed, and headless now refuses a backslash anywhere.
+    rejected:
+      - option: Keep headless's narrower rule.
+        why: A browser reads a backslash as a slash, so the kit's stricter rule is the safe one and headless had no reason to differ.
+    revisit_if: A headless endpoint needs a literal backslash in its path.
+    upholds: [one-same-origin-path-guard]
+  - id: same-origin-rule-lives-in-samepath
+    date: 2026-12-01
+    status: accepted
+    decision: uiaction.SameOriginPath calls samepath.SameOrigin, the origin half that samepath.Valid builds on, so the kit refuses a control character (a tab or newline a browser strips, turning /<tab>/evil.example into //evil.example) and a percent-encoded backslash or second leading slash as webmcp and uihost scripts do.
+    rejected:
+      - option: Have SameOriginPath call samepath.Valid.
+        why: Valid also refuses a fragment and a dot segment, which suit a tool path or script src but would break a link or island endpoint such as /island/apps#top, a tested input.
+      - option: Add a control-character check to SameOriginPath alone.
+        why: It would leave two same-origin rules to drift apart again.
+    upholds: [one-same-origin-path-guard]

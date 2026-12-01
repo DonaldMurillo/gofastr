@@ -4,47 +4,14 @@ code:
   - core/mcp/
 docs:
   - framework/docs/content/mcp.md
-twins:
-  - job: Negotiate the MCP revision on initialize, check the MCP-Protocol-Version header on later HTTP requests, and answer an unknown tool with -32602.
-    why: Work not yet done; the harness control-plane server answers initialize with a fixed 2024-11-05, a revision older than the header, and its HTTP transport never reads MCP-Protocol-Version, so the two servers disagree on which revisions a client may speak.
-    sites:
-      - path: core/mcp/protocol.go
-        note: negotiateProtocolVersion, and refuseVersionHeader in core/mcp/transport.go.
-      - path: core/mcp/server.go
-        note: callTool, which answers an unknown or gate-hidden tool with -32602 not found.
-      - path: framework/experimental/harness/control/mcpserver/server.go
-        note: handleInitialize, which always answers 2024-11-05; its http.go reads no MCP-Protocol-Version; an unknown tool still answers -32601.
-  - job: Run an app-supplied gate or callback under a recover guard that logs the scrubbed panic and fails closed.
-    why: Work not yet done; each site answers a different shape (a bool for listings and notifications, an RPCError for tools and prompts, a masked sentinel for Gated and resource gates), so one helper would need to return the error and let each caller map it.
-    sites:
-      - path: core/mcp/server.go
-        note: gateRefused, checkToolGate, runCallGate, checkServerGate and invokeHandler.
-      - path: core/mcp/gated.go
-        note: gatedCall, for Gated wrappers.
-      - path: core/mcp/resources.go
-        note: readResourceContents, for the resource gate and contents func.
-      - path: core/mcp/prompts.go
-        note: getPromptMessages and checkPromptGate.
-      - path: core/mcp/notifications.go
-        note: gateAllows, for delivery-time notification gates.
-  - job: Refuse JSON-RPC messages whose envelope or params hold duplicate or case-folded keys.
-    why: core/mcp, core/acp, core/a2a and the harness control plane are separate JSON-RPC servers with their own request types; all call handler.CheckTopLevelKeys or UnmarshalStrict and handler.CheckObjectKeys, but answer a refused envelope differently (core/mcp -32700 or -32600 with a null id, core/acp -32700, core/a2a HTTP 400 with -32700, the harness -32602), and core/a2a decodes params with jsonexact to keep big integers.
-    sites:
-      - path: core/mcp/transport.go
-        note: decodeEnvelope, the envelope decode every core/mcp transport runs.
-      - path: core/mcp/protocol.go
-        note: HandleRequest, the params check at the dispatch chokepoint.
-      - path: framework/experimental/harness/control/mcpserver/server.go
-        note: decodeRequest on the envelope and unmarshalMCPObject on params and arguments.
-      - path: framework/experimental/harness/mcpclient/client.go
-        note: readLoop on every line a spawned server sends.
-      - path: core/moduleproto/codec.go
-        note: Codec.ReadFrame on every host-to-module frame, refused as ErrInvalidFrame.
-      - path: core/acp/server.go
-        note: decodeEnvelope on each line and decodeParams on every params object.
-      - path: core/a2a/server.go
-        note: ServeHTTP's UnmarshalStrict on the body and decodeParams on params.
 invariants:
+  - id: one-recover-guard
+    rule: Every app-supplied gate, handler and callback core/mcp runs (listing, tool, call, server, Gated, prompt, resource and notification gates, tool and prompt handlers, resource contents) runs inside guarded, which logs the recovered panic scrubbed with its operation, the item's name and the stack and reports it, and each caller turns a report into its own fail-closed answer.
+    enforced_by:
+      - test: core/mcp.TestCallbackPanicsAreLogged
+      - test: core/mcp.TestPanickingGateFailsClosedEverywhere
+      - test: core/mcp.TestSweepPanickingGatesMaskAsUnknown
+      - test: core/mcp.TestPanickingGatesAreLoggedNotSwallowed
   - id: one-callback-error-rule
     rule: tools/call, prompts/get and resources/read decide which callback error crosses the transport in one function, callerFacingError, so an RPCError (wrapped or not) crosses as itself, a typed 4xx handler.Error crosses as invalid params with its code, and every other error is answered with a generic message.
     enforced_by:
@@ -93,6 +60,18 @@ invariants:
       - test: core/mcp.TestServerGateClosesListAndCall
       - test: core/mcp.TestServerGateClosesResourceSubscribe
       - test: core/mcp.TestInitializeAndPingStayOpenUnderServerGate
+  - id: one-protocol-rule-for-both-servers
+    rule: core/mcp and the harness control-plane MCP server negotiate initialize with NegotiateProtocolVersion, decode a message with DecodeRequest (-32700 for bytes that are not JSON, 400 and -32600 for a duplicate, case-folded or unknown key at any depth or a notification without jsonrpc 2.0 and a method), check an HTTP POST's MCP headers with HTTPHeaderRefusal (400, -32600 from VersionHeaderError, also on GET, and -32020 for a per-request revision header whose request declares none in _meta), refuse a request's id and jsonrpc version with EnvelopeRefusal (-32600, 200 over HTTP), answer ping with an empty result and an unknown tool with ToolNotFound (-32602), so both give one table of requests the same status, code, message and revision. The harness serves only initialize-negotiated revisions, so a request core/mcp would serve under the per-request 2026-07-28 revision gets 400 and -32022 from it, with data.supported listing only the handshake revisions.
+    enforced_by:
+      - test: framework/experimental/harness/control/mcpserver.TestMCPProtocolParity
+      - test: framework/experimental/harness/control/mcpserver.TestHTTPRefusesPerRequestRevision
+      - test: core/mcp.TestInitializeNegotiatesVersion
+      - test: core/mcp.TestVersionHeaderRefusesUnsupported
+      - test: core/mcp.TestEnvelopeErrorCodes
+      - test: core/mcp.TestNotFoundCodes
+    applies:
+      - framework/experimental/harness/control/mcpserver/server.go
+      - framework/experimental/harness/control/mcpserver/http.go
   - id: version-negotiation
     rule: initialize answers the client's protocolVersion when it is one of HandshakeProtocolVersions (2025-11-25, 2025-06-18, 2025-03-26), and LatestHandshakeVersion for any other, missing or non-string value, 2026-07-28 included, because that revision has no handshake.
     enforced_by:
@@ -197,6 +176,21 @@ invariants:
     enforced_by:
       - test: core/mcp.TestInitializeServesInstructions
 decisions:
+  - id: duplicate-key-refusal-lives-in-handler
+    date: 2026-11-30
+    status: accepted
+    decision: Every JSON-RPC decoder (core/mcp, the harness MCP server and client, core/moduleproto, core/acp, core/a2a) refuses duplicate and case-folded keys through handler.CheckTopLevelKeys, UnmarshalStrict and CheckObjectKeys, and only maps the refusal to its own protocol's error.
+    rejected:
+      - option: Track the decoders as twins of one rule.
+        why: The refusal already has one implementation in core/handler; the sites differ only in each protocol's error answer (an MCP or ACP error object, HTTP 400 for A2A, ErrInvalidFrame for module frames, a failed call in a client), which is intentional. The harness MCP server answering -32602 where core/mcp answers -32600 is the two-MCP-servers drift recorded with the protocol-revision twin.
+  - id: guarded-reports-callers-map
+    date: 2026-11-30
+    status: accepted
+    decision: guarded returns whether fn panicked and leaves the answer to the caller, a bool for listings and notifications, an RPCError for tools and prompts, a masked sentinel for Gated and resource gates.
+    rejected:
+      - option: Keep a deferred recover with its own slog.Error in each of the ten sites.
+        why: The ten blocks were one rule written with drifting log shapes; all ten were removed.
+    upholds: [one-recover-guard]
   - id: listen-on-serve-sse-only
     date: 2026-11-28
     status: accepted
@@ -304,3 +298,13 @@ decisions:
       - option: A smaller page.
         why: Every listing a GoFastr app serves today fits in 100, so a client written before pagination sees the same single-page response.
     upholds: [page-boundaries]
+  - id: harness-speaks-core-protocol
+    date: 2026-11-30
+    status: accepted
+    decision: core/mcp exports NegotiateProtocolVersion, VersionHeaderError, DecodeEnvelope and ToolNotFound, and the harness control-plane server calls them; its fixed 2024-11-05 initialize answer, its -32601 unknown tool, its -32602 envelope refusal and its unread MCP-Protocol-Version header are gone.
+    rejected:
+      - option: Keep the harness on its own answers.
+        why: A client that negotiated 2025-11-25 with one server was told 2024-11-05 by the other, and a refused envelope or unknown tool carried a different code on each.
+      - option: Run the harness tools on a core/mcp.Server.
+        why: The harness server is a newline-delimited stdio loop with its own in-flight table, cancellation and raw request ids, so swapping the server is a rewrite rather than a merge.
+    upholds: [one-protocol-rule-for-both-servers]

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/DonaldMurillo/gofastr/internal/credheader"
 	"net/http"
 	"net/http/httptest"
 	"sort"
@@ -806,7 +807,7 @@ func TestCacheSkipsAPIKeyRequests(t *testing.T) {
 
 // A credentialed response is never served to an anonymous caller, nor a stored anonymous one to a credentialed caller, whichever field line holds the credential.
 func TestCredentialedAndAnonymousNeverShareAnEntry(t *testing.T) {
-	for _, name := range credentialHeaders {
+	for _, name := range credheader.Names() {
 		for _, lines := range [][]string{{"alice"}, {"", "alice"}} {
 			handler := CacheMiddleware(NewMemoryCache(), time.Minute)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				fmt.Fprintf(w, "for:%s", strings.Join(r.Header.Values(name), ","))

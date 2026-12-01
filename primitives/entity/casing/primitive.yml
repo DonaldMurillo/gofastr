@@ -2,25 +2,20 @@ primitive: entity.casing
 summary: The snake_case and camelCase conversions between column names and JSON keys, with bounded caches and row key conversion shared by the framework and app generator.
 code:
   - internal/casing/
-twins:
-  - job: Look a conversion up in a cache under a read lock, else convert, evict one entry at the cap and store it.
-    why: Work not done; each cache's map and mutex are package vars the tests reset by name, so a shared cache type means touching those tests.
-    sites:
-      - path: internal/casing/casing.go
-        note: ToCamel over camelCache.
-      - path: internal/casing/casing.go
-        note: ToSnake over snakeCache, the same steps.
 invariants:
   - id: caches-are-bounded
     rule: Each conversion cache holds at most 4096 entries, evicting one before it grows past that.
     enforced_by:
-      - test: internal/casing.TestSnakeCacheBounded
-      - test: internal/casing.TestCamelCacheBounded
+      - test: internal/casing.TestCachesBounded
   - id: conversions
     rule: ToCamel preserves the first segment, upper-cases an ASCII lowercase first byte of each later segment and drops the underscores, and ToSnake puts an underscore before every upper-case letter but a leading one and lower-cases it.
     enforced_by:
       - test: internal/casing.TestConversionsAndMappings
       - test: internal/casing.TestSnakeStillConverts
+  - id: one-bounded-cache
+    rule: ToCamel and ToSnake are each a cache value of one type, whose get looks a conversion up under a read lock, else converts, drops one entry at maxCacheSize and stores it.
+    enforced_by:
+      - test: internal/casing.TestCachesBounded
 decisions:
   - id: bounded-random-eviction
     date: 2026-11-17
@@ -32,3 +27,12 @@ decisions:
       - option: LRU.
         why: It adds bookkeeping to every lookup, and the cap already covers real column-name working sets.
     upholds: [caches-are-bounded]
+  - id: casing-cache-type
+    date: 2026-11-30
+    status: accepted
+    decision: The camel and snake caches are two values of one cache type holding its map, lock and converter; the second copy of the lookup, evict and store steps, and evictOne, are gone.
+    rejected:
+      - option: Keep the package-level maps and mutexes the tests reset by name.
+        why: The tests reset through the type instead, so nothing needs the copies.
+    revisit_if: One conversion needs a cache policy the other does not.
+    upholds: [one-bounded-cache]

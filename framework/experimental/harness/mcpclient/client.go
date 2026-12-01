@@ -146,7 +146,7 @@ type ToolDescriptor struct {
 	InputSchema json.RawMessage `json:"inputSchema,omitempty"`
 }
 
-// ListTools returns the server's tools/list, refusing a result with duplicate or case-folded keys.
+// ListTools returns the server's tools/list.
 func (c *Client) ListTools(ctx context.Context) ([]ToolDescriptor, error) {
 	resp, err := c.Call(ctx, "tools/list", nil)
 	if err != nil {
@@ -155,10 +155,7 @@ func (c *Client) ListTools(ctx context.Context) ([]ToolDescriptor, error) {
 	var parsed struct {
 		Tools []ToolDescriptor `json:"tools"`
 	}
-	if err := handler.CheckObjectKeys(resp, handler.FoldJSONKey); err != nil {
-		return nil, err
-	}
-	//gofastr:allow(GOFASTR1407) the CheckObjectKeys walk above already refused duplicate and case-folded keys at every depth; this Unmarshal only decodes a vetted body
+	//gofastr:allow(GOFASTR1407) readLoop's CheckObjectKeys walk refused duplicate and case-folded keys at every depth of the line this result came in
 	if err := json.Unmarshal(resp, &parsed); err != nil {
 		return nil, err
 	}

@@ -14,6 +14,15 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/schema"
 )
 
+type errorResponse struct {
+	Error        string              `json:"error"`
+	Code         int                 `json:"code"`
+	Reason       string              `json:"reason,omitempty"`
+	Fields       map[string][]string `json:"fields,omitempty"`
+	FieldReasons map[string][]string `json:"field_reasons,omitempty"`
+	Success      bool                `json:"success"`
+}
+
 // assertFlatEnvelope decodes body as the one error envelope every route
 // answers (issue #652): "error" is the message text, "code" the status,
 // "reason" the stable code when the error has one, "success" false.
@@ -137,4 +146,25 @@ func TestHandlerAdapter_FlatEnvelope(t *testing.T) {
 		}
 		assertFlatEnvelope(t, 409, w.Body.Bytes(), "conflict")
 	})
+}
+
+func TestWriteErrorIsTheEnvelope(t *testing.T) {
+	for _, tc := range []struct {
+		err        error
+		wantStatus int
+		want       string
+	}{
+		{Fail(http.StatusUnauthorized, i18n.StatusPhrase(http.StatusUnauthorized)), 401, `{"code":401,"error":"unauthorized","reason":"unauthorized","success":false}`},
+		{Fail(999, i18n.StatusPhrase(http.StatusConflict)), 500, `{"code":500,"error":"conflict","reason":"conflict","success":false}`},
+		{Errorf(http.StatusBadRequest, ""), 400, `{"code":400,"error":"","success":false}`},
+	} {
+		w := httptest.NewRecorder()
+		WriteError(w, nil, tc.err)
+		if got := strings.TrimSpace(w.Body.String()); got != tc.want {
+			t.Errorf("%v: body %s, want %s", tc.err, got, tc.want)
+		}
+		if w.Code != tc.wantStatus {
+			t.Errorf("%v: answered %d, want %d", tc.err, w.Code, tc.wantStatus)
+		}
+	}
 }

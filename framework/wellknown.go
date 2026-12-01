@@ -8,21 +8,14 @@ import (
 	"strings"
 
 	"github.com/DonaldMurillo/gofastr/core/i18n"
+	"github.com/DonaldMurillo/gofastr/internal/clientip"
 )
 
 func (a *App) resolveWellKnownBase(r *http.Request) string {
 	if base := strings.TrimRight(a.Config.BaseURL, "/"); base != "" {
 		return base
 	}
-	scheme := "http"
-	if r.TLS != nil {
-		scheme = "https"
-	}
-	if a.trustedProxies.ContainsAddr(r.RemoteAddr) {
-		if u := r.Header.Get("X-Forwarded-Proto"); u == "http" || u == "https" {
-			scheme = u
-		}
-	}
+	scheme, _ := clientip.Scheme(r, a.trustedProxies)
 	return strings.TrimRight(scheme+"://"+r.Host, "/")
 }
 

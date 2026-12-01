@@ -4,15 +4,12 @@ code:
   - framework/experimental/webmcp/handle.go
 docs:
   - framework/docs/content/webmcp.md
-twins:
-  - job: Refuse a route already on the router before registering, because core/router panics on a conflict.
-    why: Mount checks its three fixed GET asset routes and Handle checks one tool route and also recovers ServeMux overlap panics; sharing one pre-flight helper is work not yet done.
-    sites:
-      - path: framework/experimental/webmcp/webmcp.go
-        note: The rt.Routes loop in Mount.
-      - path: framework/experimental/webmcp/handle.go
-        note: The rt.Routes loop and registerRoute in Handle.
 invariants:
+  - id: one-route-preflight
+    rule: Mount and Handle refuse a route already on the router through the one routeTaken, matching the method and the prefixed pattern, before they register anything.
+    enforced_by:
+      - test: framework/experimental/webmcp.TestHandleRejectsDuplicateRoute
+      - test: framework/experimental/webmcp.TestMountConflictDetectionSeesGroupPrefix
   - id: handle-is-atomic
     rule: A Handle that fails on validation, on a route already on the router, or on a ServeMux overlap panic (which comes back as an error) registers neither the manifest entry nor the route; a panic from the router's register hook, which runs after the route is installed, leaves the route without a manifest entry.
     enforced_by:
@@ -34,3 +31,13 @@ invariants:
     enforced_by:
       - test: framework/experimental/webmcp.TestHandleOnGroupedRouterKeepsPrefix
       - test: framework/experimental/webmcp.TestGroupedToolPathReachesRoute
+decisions:
+  - id: one-route-preflight
+    date: 2026-11-30
+    status: accepted
+    decision: Mount's and Handle's rt.Routes loops are replaced by routeTaken; Handle alone also recovers a ServeMux overlap panic through registerRoute, as before.
+    rejected:
+      - option: Route Mount's fixed asset routes through registerRoute too.
+        why: Turning Mount's overlap panic into an error changes Mount's contract, which this merge of the equal-route check does not need.
+    revisit_if: Mount is asked to report an overlapping route as an error.
+    upholds: [one-route-preflight]

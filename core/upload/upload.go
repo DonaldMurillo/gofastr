@@ -26,13 +26,19 @@ const DefaultMaxSize int64 = 32 << 20
 
 // UniqueFilename returns SanitizeFilename(filename) with a UnixNano
 // timestamp and 16 random hex characters before its extension, cut to fit
-// MaxFilenameBytes.
+// MaxFilenameBytes. The result is always a key LocalStorage.Save accepts.
 func UniqueFilename(filename string) string {
 	safe := SanitizeFilename(filename)
 	ext := filepath.Ext(safe)
 	name := strings.TrimSuffix(safe, ext)
+	if ext == "." {
+		ext = ""
+	}
 	if name == "" {
 		name = "upload"
+	}
+	if head, rest, dotted := strings.Cut(name, "."); dotted && reservedDeviceName(name) {
+		name = head + "_." + rest
 	}
 	suffix := fmt.Sprintf("_%d_%s", time.Now().UnixNano(), randomSuffix())
 	budget := MaxFilenameBytes - len(suffix)

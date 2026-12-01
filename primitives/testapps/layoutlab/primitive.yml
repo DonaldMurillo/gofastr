@@ -7,6 +7,9 @@ on_change:
 twins:
   - job: The breadcrumb and the path-and-id mix of the computed route slices.
     why: The server paints them in Go for the first load and the runtime recomputes them in the JS reducers after a navigation; the two languages cannot share code.
+    status: apart
+    parity:
+      - internal/testapps/layoutlab.TestRouteSlicesMatchReducers
     sites:
       - path: internal/testapps/layoutlab/main.go
         note: crumbsFor and mixFor, the first paint.

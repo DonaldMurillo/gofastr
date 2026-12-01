@@ -33,7 +33,9 @@ from `-head`, and runs the named tests. A grader file is held out: every
 cell starts with the `-base` copy, so a test written to grade a task is
 not something the agent can read. `held`
 means they pass; `broke` means one fails or the package no longer
-builds. The report also records whether the agent changed source or test
+builds. A `go test` that could not start at all, for example because
+`-as-user`'s account has no `go` on its `PATH`, is recorded as `error`
+with the reason, in this suite and the replay suite. The report also records whether the agent changed source or test
 files, and how many tool calls named `primitives/` or `cmd/primitives`.
 
 ## The replay suite
@@ -147,6 +149,53 @@ cloud session or a container, not a workstation with credentials on it.
 
 `-budget` stops new cells from starting. Cells already running finish,
 so a run can pass it by `-concurrency` times `-cell-budget`.
+
+### Running cells as another account
+
+By default the agent and the grading `go test` run as whoever runs the
+eval, often root in a container. Root passes every permission check, so
+a test that blocks a write with file modes behaves differently for it,
+and an agent can spend a turn on that. `-as-user <name>` runs each
+cell's agent, its grading `go test`, the `gofastr verify` check and,
+once the cell is handed over, every `git` command in it as that local
+account. The eval itself still runs as root: it builds the cells and
+grades the results.
+
+- **Sign-in:** the account must already be signed in to Claude Code on
+  its own, for example by running `claude login` as that account. The
+  eval never copies root's credentials.
+- **Environment:** the account gets its own `HOME`, `USER`, `LOGNAME`,
+  `TMPDIR`, `GOPATH` and `GOCACHE`, and only these of the eval's
+  variables: `PATH`, locale and terminal settings, proxies, CA bundles
+  and the Go toolchain settings (`GOFLAGS`, `GOPROXY`, `GOTOOLCHAIN` and
+  the like). API keys, tokens and every other variable stay with root.
+  So does any of those whose value holds an `@` or a `?` anywhere, since
+  either may carry a login or a token and the eval does not try to parse
+  which: the exceptions are a locale modifier (`sr_RS@latin`) and an
+  absolute directory in `PATH` (`/opt/go@1.27/bin`). So does any value that names a path inside
+  root's home: as itself, as a `file://` URL in `GOPROXY`, or as a flag's
+  value in `GOFLAGS` (`-modfile=/root/go.mod`). From `PATH` and
+  `SSL_CERT_DIR` only the entries inside root's home are dropped. A CA
+  bundle under root's home has to be put somewhere the account can
+  read.
+- **Git:** the agent can write the cell's `.git/config`, and a hook or
+  `core.fsmonitor` named there runs as whoever runs git in the cell. So
+  once the cell is handed to the account, the eval runs every git
+  command there as the account. The setup git that makes the cell's
+  first commit (`init`, `add`, `commit`, `rev-parse`) runs as the eval
+  before the handoff, when nothing in the cell was written by the
+  agent yet.
+- **Workspaces:** `-work` must be a directory the account can enter,
+  checked along the path its symlinks lead to. A `-work` that does not
+  exist yet must be in a directory that does: the eval makes no parents
+  for it, and removes it again when the account could not reach it.
+  The eval opens the mode only of a `-work` it makes, and refuses a
+  `tmp-<name>` already there that is a symlink or belongs to another
+  account. Without `-work`,
+  the workspaces go in a new directory in the account's home.
+- **Programs:** the agent program (`-claude`), `git` and `go` must be in
+  an absolute directory on the account's `PATH` and executable by
+  everyone. The eval checks `git` and `go` before the first cell starts.
 
 ## What it does not show
 

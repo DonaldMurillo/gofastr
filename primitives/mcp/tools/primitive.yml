@@ -9,15 +9,17 @@ code:
   - core/mcp/requestmeta.go
 docs:
   - framework/docs/content/mcp.md
-twins:
-  - job: Snapshot a registry under the read lock and filter it by gates outside the lock.
-    why: Work not yet done; listTools also applies the name-based call gate and listToolsUnfiltered applies only that one, so gatedListResponse would need a second gate hook to cover them.
-    sites:
-      - path: core/mcp/server.go
-        note: listTools and listToolsUnfiltered, for tools.
-      - path: core/mcp/prompts.go
-        note: gatedListResponse, for prompts, resources and resource templates.
 invariants:
+  - id: empty-list-is-an-array
+    rule: tools/list, prompts/list, resources/list and resources/templates/list answer an empty array, never null, when nothing is visible; each page goes through requiredArray.
+    enforced_by:
+      - test: core/mcp.TestEmptyListsAreArrays
+  - id: one-gated-snapshot
+    rule: listTools, listToolsUnfiltered and gatedListResponse read their registry through gatedSnapshot, which copies it under the read lock and runs the call gate and per-item gates on the copy after releasing it.
+    enforced_by:
+      - test: core/mcp.TestListingGateNeverBlocksRegistry
+      - test: core/mcp.TestListToolsExcludesGated
+      - test: core/mcp.TestGatedPromptHiddenFromList
   - id: args-validated-before-handler
     rule: tools/call, and CallTool in process, check arguments against the tool's inputSchema (type, enum, properties, required, additionalProperties, items, recursively) and answer -32602 before the handler runs, unless the tool was registered WithLaxArgs.
     enforced_by:
@@ -106,6 +108,14 @@ invariants:
     rule: "Values from a tools/call `_meta` are never logged, echoed in an error or used as an identity by core/mcp."
     judge: "Does this change log, echo in an error message, persist, or authorize on a value read from a tools/call `_meta`?"
 decisions:
+  - id: one-snapshot-helper
+    date: 2026-11-30
+    status: accepted
+    decision: gatedSnapshot takes the registry, a clone and a keep function, and the tool listings pass the call gate, read under the lock, inside keep.
+    rejected:
+      - option: Keep the snapshot-and-filter loops in listTools, listToolsUnfiltered and gatedListResponse.
+        why: The three loops were one rule; the two tool loops became toolSnapshot over gatedSnapshot, and gatedListResponse's loop was removed.
+    upholds: [one-gated-snapshot]
   - id: minimal-schema-validator
     date: 2026-11-18
     status: accepted

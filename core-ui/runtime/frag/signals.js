@@ -143,7 +143,8 @@
         // binding beats warning about it after it shipped, and costs
         // the runtime no bytes. The value guard below still runs on
         // every client-side update.
-        let v = String(value ?? '');
+        // An object or array reads as the JSON the text mode paints and the SSR stamp holds.
+        let v = value && typeof value === 'object' ? JSON.stringify(value) : String(value ?? '');
         // URL-bearing attrs (href / src / action / xlink:href /
         // formaction): reject dangerous schemes (javascript:,
         // vbscript:, data: except data:image/*). Stops a signal-
@@ -183,12 +184,8 @@
         if (value != null && typeof value === 'object' && value.ok === false) {
           const t = value.text ? String(value.text).substring(0, 200) : '';
           node.textContent = say('runtime.request_failed_status', 'Request failed ({{status}})', { status: value.status || '?' }) + (t ? ' \u2014 ' + t : '');
-        } else if (value == null) {
-          node.textContent = '';
-        } else if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') {
-          node.textContent = String(value);
         } else {
-          node.textContent = JSON.stringify(value);
+          node.textContent = value && typeof value === 'object' ? JSON.stringify(value) : String(value ?? '');
         }
       }
       return true;

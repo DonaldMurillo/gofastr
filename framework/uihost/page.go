@@ -553,7 +553,7 @@ func (ds *UIHost) injectChromeDoc(ctx context.Context, page, pagePath, sessionID
 		if s.scope != nil {
 			docAttr = " data-cui-doc"
 		}
-		//gofastr:allow(GOFASTR1412) src passed validExternalScriptSrc at registration: a same-origin path, no scheme or host.
+		//gofastr:allow(GOFASTR1412) src passed samepath.Valid at registration: a same-origin path, no scheme or host.
 		fmt.Fprintf(scripts, `<script defer src="%s"%s></script>`+"\n", stdhtml.EscapeString(s.src), docAttr)
 	}
 

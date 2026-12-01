@@ -2,20 +2,17 @@ primitive: webmcp
 summary: Experimental WebMCP bridge - a Host collects server-declared tools, Mount freezes them into a manifest and a bridge script, and the bridge registers each tool on the page's modelContext and proxies its execute() to the declared same-origin endpoint.
 code:
   - framework/experimental/webmcp/
+  - internal/samepath/
 docs:
   - framework/docs/content/webmcp.md
 on_change:
   - The API tracks the WebMCP proposal (Chromium 146+, --enable-blink-features=WebMCP); a change to what the bridge passes to registerTool is checked in a real browser with TestBridgeRegistersAndExecutesTools, which skips without Chromium.
 twins:
-  - job: Decide whether a string is a same-origin absolute path with no scheme, host, fragment, backslash, control byte or dot segment.
-    why: validToolPath must also accept a query and check the percent-decoded path, uihost's validator is unexported and parses with url.Parse; folding them is work not yet done.
-    sites:
-      - path: framework/experimental/webmcp/webmcp.go
-        note: validToolPath, for Tool.Path at Register and Handle.
-      - path: framework/uihost/register_script.go
-        note: validExternalScriptSrc, for RegisterExternalScript srcs.
   - job: Put the page's CSRF meta token on an unsafe-method fetch as X-CSRF-Token.
-    why: The bridge is a standalone script that runs on hosts that render their own tag without the core runtime, so it cannot call the runtime's helper.
+    why: The bridge is a standalone script served to hosts that render their own tag without the core runtime, so it cannot call the runtime's _csrf helper and repeats the meta read itself.
+    status: apart
+    parity:
+      - framework/experimental/webmcp.TestBridgeCSRFHeaderMatchesRuntime
     sites:
       - path: framework/experimental/webmcp/bridge.js
         note: dispatch, for every non-GET tool call.
@@ -27,10 +24,15 @@ invariants:
     enforced_by:
       - test: framework/experimental/webmcp.TestRegisterEnforcesToolNameGrammar
   - id: tool-path-same-origin
-    rule: A Tool.Path is refused unless it is one leading slash and a path with no scheme, host, fragment, backslash, control byte or "." or ".." segment, checked on both the raw path and its percent-decoded form.
+    rule: A Tool.Path is refused unless it is one leading slash and a path with no scheme, host, fragment, backslash, control character or "." or ".." segment, checked on both the raw path and its percent-decoded form.
     enforced_by:
       - test: framework/experimental/webmcp.TestRegisterRejectsBadPaths
       - test: framework/experimental/webmcp.TestPathRejectsEncodedDotSegments
+  - id: one-same-origin-path-grammar
+    rule: A webmcp Tool.Path and a uihost RegisterExternalScript src are checked by the one samepath.Valid, so both accept and refuse the same strings.
+    enforced_by:
+      - test: framework/experimental/webmcp.TestToolPathAndScriptSrcShareOneGrammar
+      - test: internal/samepath.TestValid
   - id: declarations-are-copied
     rule: Register and Handle copy InputSchema, OutputSchema and Examples, so a caller mutating its slices after registration cannot change the manifest Mount freezes.
     enforced_by:
@@ -129,3 +131,11 @@ decisions:
       - option: Load it from a CDN or require npm.
         why: The point of the option is a Go-only app that serves the fallback from its own origin under the bridge's scope and authorization.
     upholds: [bridge-noop-without-api]
+  - id: one-same-origin-path-grammar
+    date: 2026-11-30
+    status: accepted
+    decision: internal/samepath.Valid replaces webmcp's validToolPath and uihost's validExternalScriptSrc, taking the stricter answer of each, so a tool path now also refuses a C1 control character and a percent-encoded second leading slash, and a script src keeps the answers it had, because url.Parse leaves a raw dot segment in the path the old check read.
+    rejected:
+      - option: Export uihost's validator for webmcp to call.
+        why: It would add a uihost API for an internal rule, and uihost's copy did not check the raw path's dot segments.
+    upholds: [one-same-origin-path-grammar]

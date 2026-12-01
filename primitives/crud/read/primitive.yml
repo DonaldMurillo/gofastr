@@ -12,7 +12,10 @@ docs:
   - framework/docs/content/cursor-pagination.md
 twins:
   - job: Sum the Int values returned by the aggregate's scoped read.
-    why: Postgres sums BIGINT into NUMERIC while SQLite's SQL sum overflows at 64 bits, so SQLite streams into big.Int and TestSumAllWideIntParity enforces agreement.
+    why: Postgres's SQL SUM of a BIGINT column returns NUMERIC and never overflows, while SQLite's SUM fails past 64 bits and has no wider type, so SQLite alone falls back to streaming the values into a big.Int; streaming on Postgres too would read every row to replace one aggregate.
+    status: apart
+    parity:
+      - framework/crud.TestSumAllWideIntParity
     sites:
       - path: framework/crud/aggregate.go
         note: SumAll using the Postgres SQL SUM.

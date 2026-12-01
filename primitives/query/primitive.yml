@@ -6,17 +6,11 @@ code:
   - core/query/transaction.go
 docs:
   - framework/docs/content/migrations.md
-twins:
-  - job: Decide whether a database is Postgres by asking it for SELECT version() and looking for the PostgreSQL banner.
-    why: The migrator must fail closed and retries on an unreachable database, and crud reports whether its answer is certain and caches it per executor, while IsPostgres is one best-effort shot; nothing yet shares the banner check between them.
-    sites:
-      - path: core/query/dialect.go
-        note: IsPostgres, one shot, any error reads as not Postgres.
-      - path: framework/migrate/migrate.go
-        note: DetectDialectStrictContext, retried, bounded by the caller's context and failing closed.
-      - path: framework/crud/key.go
-        note: probeDialect and isPostgres, with a certainty flag and a cache.
 invariants:
+  - id: one-postgres-banner-probe
+    rule: IsPostgres, migrate.DetectDialectStrictContext and crud's probeDialect read the dialect through ProbePostgres, which runs SELECT version() once and reports Postgres when the banner holds postgresql in any case; each caller keeps only its own error handling, retries and cache.
+    enforced_by:
+      - test: framework/crud.TestDialectProbesReadTheBannerAlike
   - id: probe-error-is-not-postgres
     rule: IsPostgres reports true only when SELECT version() succeeds with a banner containing postgresql, and false on any error or other banner.
     enforced_by:
@@ -26,6 +20,14 @@ invariants:
     enforced_by:
       - test: core/query.TestTransactionRollsBackOnPanic
 decisions:
+  - id: export-probe-postgres
+    date: 2026-11-30
+    status: accepted
+    decision: core/query exports ProbePostgres, which returns the banner check or the query's error, and the migrator and crud call it instead of reading SELECT version() themselves.
+    rejected:
+      - option: Keep the banner check inline in DetectDialectStrictContext and probeDialect.
+        why: It was one rule written three times; the inline SELECT version() reads in framework/migrate/migrate.go and framework/crud/key.go were removed.
+    upholds: [one-postgres-banner-probe]
   - id: dialect-probe-is-best-effort
     date: 2026-11-18
     status: accepted

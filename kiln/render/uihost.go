@@ -96,7 +96,7 @@ func applyUIHostPages(fwApp *framework.App, w *world.World) error {
 	}
 	if w.App.PWA.Enabled {
 		deny := []string{"/kiln", "/mcp"}
-		if prefix := strings.Trim(w.App.APIPrefix, "/"); prefix != "" && prefix != "api" {
+		if prefix := world.CleanAPIPrefix(w.App.APIPrefix); prefix != "" && prefix != "api" {
 			deny = append(deny, "/"+prefix)
 		}
 		if authPath := strings.TrimSpace(w.App.Auth.BasePath); authPath != "" && authPath != "/auth" {

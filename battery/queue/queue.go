@@ -109,6 +109,19 @@ func pastMaxAge(job Job, next time.Time) bool {
 	return job.MaxAge > 0 && next.After(job.CreatedAt.Add(job.MaxAge))
 }
 
+// retryAt applies the retry policy to a job that failed with reason after job.Attempts attempts:
+// dead, or due again at now plus the RetryAfterError delay or backoff.
+func retryAt(job Job, reason error, now time.Time, backoff time.Duration) (next time.Time, dead bool) {
+	if job.Attempts >= job.MaxAttempts || errors.Is(reason, ErrPermanent) {
+		return time.Time{}, true
+	}
+	next = now.Add(backoff)
+	if d, ok := retryDelayFrom(reason); ok {
+		next = now.Add(d)
+	}
+	return next, pastMaxAge(job, next)
+}
+
 var errNegativeMaxAge = errors.New("queue: Job.MaxAge must not be negative")
 
 // normalizeJob validates age and fills in the ID before setting timestamps

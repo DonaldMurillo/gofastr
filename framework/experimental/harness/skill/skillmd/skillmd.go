@@ -32,11 +32,16 @@ func (s *Skill) Tier1() Tier1 {
 	return Tier1{Name: s.Name, Description: s.Description}
 }
 
-// Parse reads and parses the SKILL.md at path, setting Dir and SHA256.
+// Parse reads the SKILL.md at path through an os.Root over its directory, refusing a symlink that leaves the directory, and sets Dir and SHA256.
 func Parse(path string) (*Skill, error) {
-	data, err := os.ReadFile(path)
+	root, err := os.OpenRoot(filepath.Dir(path))
 	if err != nil {
-		return nil, fmt.Errorf("skillmd: %w", err)
+		return nil, fmt.Errorf("skillmd: %s: %w", path, err)
+	}
+	defer root.Close()
+	data, err := root.ReadFile(filepath.Base(path))
+	if err != nil {
+		return nil, fmt.Errorf("skillmd: %s: %w", path, err)
 	}
 	s, err := ParseBytes(data)
 	if err != nil {

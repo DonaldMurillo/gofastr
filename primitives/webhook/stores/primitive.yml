@@ -8,7 +8,15 @@ docs:
   - framework/docs/content/webhooks.md
 twins:
   - job: Claim due deliveries, settle them behind the terminal and claim fences, hand back unstarted claims, reset dead ones and reap successful ones.
-    why: MemoryStore guards a map with a mutex in process while SQLStore expresses the same fences as WHERE predicates every replica shares; the fence rules themselves are one set of functions (settleFence, claimFenced, leaseFenced), and eachLeasedStore pins the stores against each other.
+    why: MemoryStore guards a map with a mutex in process while SQLStore expresses the same fences as WHERE predicates every replica shares, so each operation is written once in Go and once in SQL; the fence rules themselves are one set of functions (settleFence, claimFenced, leaseFenced).
+    status: apart
+    parity:
+      - battery/webhook.TestDeadNeverOverwritesSuccess
+      - battery/webhook.TestStaleRetryKeepsLiveLease
+      - battery/webhook.TestStaleDeadSettleKeepsReplay
+      - battery/webhook.TestStaleReleaseKeepsNewClaim
+      - battery/webhook.TestClaimConsumesOneAttemptOnEveryStore
+      - battery/webhook.TestResetAndReapTouchOnlyTheirRowsOnEveryStore
     sites:
       - path: battery/webhook/memory.go
         note: MemoryStore.UpdateDelivery, ClaimDueDeliveries, releaseClaim, ResetDelivery and ReapTerminalBefore.

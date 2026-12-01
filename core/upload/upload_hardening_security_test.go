@@ -100,30 +100,8 @@ func TestLocalStorage_GetMissingScrubsPath(t *testing.T) {
 	}
 }
 
-// A second Delete of one key still says the object is gone: cleanup
-// callers treat os.ErrNotExist as done, and the scrubbed wrap dropped it.
-func TestLocalStorage_DeleteMissingIsNotExist(t *testing.T) {
-	t.Parallel()
-	dir := t.TempDir()
-	s := teststorage.New(t, dir)
-	ctx := context.Background()
-	if err := s.Save(ctx, "a/b.bin", strings.NewReader("x")); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.Delete(ctx, "a/b.bin"); err != nil {
-		t.Fatal(err)
-	}
-	err := s.Delete(ctx, "a/b.bin")
-	if !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("second Delete = %v, want os.ErrNotExist", err)
-	}
-	if strings.Contains(err.Error(), dir) {
-		t.Errorf("SECURITY: [storage] error message leaks absolute path %q: %v", dir, err)
-	}
-}
-
 // Pins the absolute-path leak in Delete/Exists errors, found by the
-// 2026-09-04 red-probe round; fixed by routing both through resolveKey
+// 2026-09-04 red-probe round; fixed by routing both through resolve
 // and scrubbing every wrap with ScrubPath.
 // Property: an error returned by any LocalStorage method must not disclose the
 // absolute filesystem path of the storage root or its contents. Save and
@@ -141,15 +119,14 @@ func TestDeleteExistsLeakNoAbsPath(t *testing.T) {
 	store := teststorage.New(t, base)
 	ctx := context.Background()
 
-	sub := filepath.Join(base, "sub")
-	if err := os.MkdirAll(sub, 0o700); err != nil {
+	// A regular file where a key's directory should be fails Remove with
+	// ENOTDIR for every uid; its PathError carries the path Delete must scrub.
+	if err := os.WriteFile(filepath.Join(base, "notdir"), []byte("x"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	// A missing leaf forces Remove to fail for every uid. Its PathError
-	// still carries the absolute path that Delete must scrub.
-	err := store.Delete(ctx, "sub/missing.txt")
-	if !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("Delete = %v, want a wrapped not-exist error", err)
+	err := store.Delete(ctx, "notdir/f.txt")
+	if err == nil {
+		t.Fatal("Delete under a non-directory component succeeded; test setup is wrong")
 	}
 	if strings.Contains(err.Error(), base) {
 		t.Errorf("Delete error discloses the absolute storage path: %q", err)
@@ -159,9 +136,6 @@ func TestDeleteExistsLeakNoAbsPath(t *testing.T) {
 	// regular file where a key's directory component should be fails
 	// the resolution with ENOTDIR — deterministically, for root the
 	// same as anyone: no permission bit is involved.
-	if err := os.WriteFile(filepath.Join(base, "notdir"), []byte("x"), 0o600); err != nil {
-		t.Fatal(err)
-	}
 	_, err = store.Exists(ctx, "notdir/f.txt")
 	if err == nil {
 		t.Fatal("Exists unexpectedly succeeded under a non-directory component; test setup is wrong")

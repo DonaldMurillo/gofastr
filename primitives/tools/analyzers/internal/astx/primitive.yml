@@ -14,6 +14,11 @@ invariants:
     rule: IsPrintfFunc matches exactly func(string, ...any) with no results, so a result, a non-string first parameter, a non-variadic or extra parameter, or a variadic of anything but the empty interface misses; IsClockFunc matches exactly func() time.Time, so a parameter, a second result or another result type misses; IsCancelFunc matches context.CancelFunc.
     enforced_by:
       - test: internal/analyzers/callbackunderlock.TestCallbackUnderLock
+  - id: one-plumbing-classifier
+    rule: IsPrintfFunc, IsClockFunc and IsCancelFunc are the only checks the analyzers use to tell printf, clock and cancel plumbing from an app callback; callbackunderlock and recovercallback both call them.
+    enforced_by:
+      - test: internal/analyzers/callbackunderlock.TestCallbackUnderLock
+      - test: internal/analyzers/recovercallback.TestRecoverCallback
 decisions:
   - id: private-qualified-callee-variants
     date: 2026-11-29
@@ -22,3 +27,11 @@ decisions:
     rejected:
       - option: Add the builtin arm to QualifiedCallee.
         why: Its other callers (mapwriter, emitident) would start seeing "len" and "delete" where they now see "", a change their tests do not cover.
+  - id: recovercallback-uses-plumbing-helpers
+    date: 2026-11-30
+    status: accepted
+    decision: recovercallback's isCallbackType calls astx.IsPrintfFunc, IsClockFunc and IsCancelFunc, and its private isPrintfType, isClockType and isCancelFunc are deleted.
+    rejected:
+      - option: Keep a private copy in recovercallback.
+        why: The copies matched the helpers line for line, so a fix to one would have missed the other.
+    upholds: [one-plumbing-classifier]

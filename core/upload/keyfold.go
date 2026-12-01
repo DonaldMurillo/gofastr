@@ -9,6 +9,8 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+
+	"github.com/DonaldMurillo/gofastr/internal/localseam"
 )
 
 // RefuseFoldedKey returns an error wrapping [ErrInvalidKey] when a
@@ -68,6 +70,9 @@ func CommitUnfolded(key, root string, rt *os.Root, rename func() error) error {
 	defer foldCommitMu.Unlock()
 	if err := RefuseFoldedKey(key, "", root, rt); err != nil {
 		return err
+	}
+	if localseam.AfterFoldCheck != nil {
+		localseam.AfterFoldCheck(key)
 	}
 	return rename()
 }
@@ -146,10 +151,14 @@ func foldedEntryName(fi os.FileInfo, part, parent string, rt *os.Root) (exact bo
 	return false, onDisk
 }
 
-func scrubPathError(err error, key string) error {
+func scrubPathError(err error, path string) error {
 	var pe *fs.PathError
 	if errors.As(err, &pe) {
-		return &fs.PathError{Op: pe.Op, Path: key, Err: pe.Err}
+		return &fs.PathError{Op: pe.Op, Path: path, Err: pe.Err}
+	}
+	var le *os.LinkError
+	if errors.As(err, &le) {
+		return &os.LinkError{Op: le.Op, Old: path, New: path, Err: le.Err}
 	}
 	return err
 }

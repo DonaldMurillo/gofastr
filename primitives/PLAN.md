@@ -394,8 +394,10 @@ Left judged only, all 22 in the stack's new primitives:
   `appgen.app/view-stubs-ship-verbatim`.
 
 Left unproven: the Windows and macOS desktop packaging rules, whose tests
-run only there (the Windows ones in `windows-init.yml`), and the
-Postgres-only migrate checks. Neither was watched failing here.
+run only there (the Windows ones in `windows-init.yml`). The
+Postgres-only migrate check, `cli.migrate/create-db-checks-first`, was
+later watched failing against a local Postgres 16: with the argument check
+skipped, `up --create-db` created the database before refusing.
 
 The replay eval after it ran on 2026-11-29 and held every number
 (`2026-11-29-replay-cmd-gofastr-sweep.md`): every graded cell fixed the
@@ -403,7 +405,9 @@ reported path (20 of 20), the entries written knowing the bugs held 12 of
 12 and `node-block-entity` 22 of 24, and `form-field-typo` went 6 of 10.
 One `index-name-collision` cell hit its cap on a `framework/migrate` test
 that fails only because cells run as root, so the next fix to the eval is
-to run them as another user. The two follow-ups were swept in the stack
+to run them as another user. That is now `-as-user <name>`: the agent and
+the grading `go test` run as an account signed in to Claude Code on its
+own (`evals/primitives/README.md`). The two follow-ups were swept in the stack
 below: `appspec.go` is seven files by job, 23.4% to 2.4%, under six new
 children of `appgen.app`, and `verifycmd`, 18.1% to 1.2%, is
 `contracts.verify`.
@@ -462,8 +466,11 @@ kinds apart (`156 twins left to merge, 1 kept apart`).
 
 Left judged only: 8 rules, listed in each PR. Left unproven: the
 Windows and macOS rules of `fileperm`, `atomicfile`, `filelock` and
-`procalive`, whose tests run only there, and `ecommerce`'s order-totals
-lock, which needs Postgres.
+`procalive`, whose tests run only there. `ecommerce`'s order-totals
+lock was later watched failing against a local Postgres 16: without the
+row lock two concurrent items summed to 5 instead of 15, and with the
+status read moved ahead of the lock an item write racing a move to
+`shipped` was accepted.
 
 The repository as a whole is at 6.0%, its tests at 11.8%. The replay
 eval after this stack held every number against the 2026-11-29 base: all
@@ -481,18 +488,33 @@ code cannot be shared, with a parity test.
 Done when `go run ./cmd/primitives lint` counts no twin whose reason is
 work not yet done.
 
-Status: lint can now count it. A twins entry that stays apart says
-`status: apart` and names its `parity` tests, and lint refuses one that
-names none; an entry without `status` is left to merge. Lint reports
-`156 twins left to merge, 1 kept apart`: the auth battery's copy of
-`mountpath.NormalizePrefix`, which `gofastr unmount` keeps from importing
-`internal/`. Next: sort the 156, merge the ones that can be merged and
-mark the rest apart (`battery/relay`'s copy of the path checks is the
-same case). The first merges are the
-three the `internal/analyzers` sweep found across its agents:
-`recovercallback`'s copies of the `astx` plumbing checks, `rootwrite`'s
-`callerParams` and `rootread`'s `scopeOf`, and the read-to-EOF sink table
-of `unboundedresp` and `unboundedbody`.
+Status: done. A twins entry that stays apart says `status: apart` and
+names its `parity` tests, and lint refuses one that names none; an entry
+without `status` is left to merge. On 2026-11-30 lint reported 157 twins
+left to merge and 1 kept apart. After the twins stack (seven area groups
+and two second passes, each a PR) it reports `0 twins left to merge, 43
+kept apart` (one of the 43 came with main):
+
+- 116 entries are gone: merged into one implementation that every site
+  calls, with an invariant and a test that fails when a site stops
+  calling it, or, for six of them, recorded as not twins with a decision.
+- 41 entries moved to `status: apart`, each with a `why` that names why
+  the code cannot be shared (Go against `runtime.js`, a memory store
+  against a SQL one, a dialect's SQL, a battery that `gofastr unmount`
+  keeps from importing `internal/`) and a parity test seen failing on a
+  break of every site that runs here. The Postgres and pgvector arms were
+  seen failing against local Postgres 16 and the pgvector/pgvector:pg16
+  image.
+- Three entries needed the owner: the harness's client identity is now a
+  per-connection ID plus a principal from the token, the two local
+  storage backends merged with Delete of a missing key returning nil, and
+  the ZAI model catalog and prices are one table taken from OpenRouter's
+  list on 2026-12-01.
+
+The merges fixed 24 bugs that one copy had and the other did
+not, each with a test that failed before the fix (listed in each PR and
+in CHANGELOG). The skill's other exit criteria (retired packages, two
+quiet hunt rounds) belong to the hunts, not to this step.
 
 ### 4. Cover the rest of the framework
 

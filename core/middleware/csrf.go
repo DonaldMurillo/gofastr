@@ -102,7 +102,7 @@ func CSRF(cfg CSRFConfig) Middleware {
 		cfg.CookiePath = "/"
 	}
 	if cfg.FormField == "" {
-		cfg.FormField = "_csrf"
+		cfg.FormField = CSRFFormField
 	}
 	if cfg.MaxFormBytes <= 0 {
 		cfg.MaxFormBytes = defaultCSRFMaxFormBytes
@@ -129,8 +129,7 @@ func CSRF(cfg CSRFConfig) Middleware {
 				next.ServeHTTP(w, r)
 				return
 			}
-			secure := cfg.CookieSecure || r.TLS != nil ||
-				strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")
+			secure := requestIsHTTPS(r, cfg.CookieSecure)
 			cookieName := resolveCookieName(secure)
 
 			if isSafeMethod(r.Method) {

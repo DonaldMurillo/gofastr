@@ -65,6 +65,50 @@ func DeriveKey(passphrase, salt []byte) []byte {
 	return pbkdf2.Key(passphrase, salt, 200_000, 32, sha256.New)
 }
 
+// ErrNoKey is DirKey's refusal when neither a 32-byte machine key nor a passphrase is set.
+var ErrNoKey = errors.New("credstore: need a passphrase or a 32-byte machine key")
+
+// DirKey returns machineKey when it is 32 bytes, else the DeriveKey of pass with the salt file in dir, which it creates owner-only with 32 random bytes unless one of 16 bytes or more is there; with neither it returns ErrNoKey and writes nothing.
+func DirKey(dir string, machineKey []byte, pass string) ([]byte, error) {
+	if len(machineKey) == 32 {
+		return machineKey, nil
+	}
+	if pass == "" {
+		return nil, ErrNoKey
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return nil, err
+	}
+	salt, err := readOrCreateSalt(filepath.Join(dir, "salt"))
+	if err != nil {
+		return nil, fmt.Errorf("salt: %w", err)
+	}
+	return DeriveKey([]byte(pass), salt), nil
+}
+
+// OpenDir opens the store file creds.enc in dir, sealed with key.
+func OpenDir(dir string, key []byte) (*EncryptedFileStore, error) {
+	return NewEncryptedFileStore(filepath.Join(dir, "creds.enc"), key)
+}
+
+func readOrCreateSalt(path string) ([]byte, error) {
+	data, err := os.ReadFile(path)
+	if err == nil && len(data) >= 16 {
+		return data, nil
+	}
+	if err != nil && !os.IsNotExist(err) {
+		return nil, err
+	}
+	salt := make([]byte, 32)
+	if _, err := rand.Read(salt); err != nil {
+		return nil, fmt.Errorf("generate salt: %w", err)
+	}
+	if err := fileperm.WriteOwnerOnly(path, salt); err != nil {
+		return nil, fmt.Errorf("write salt: %w", err)
+	}
+	return salt, nil
+}
+
 // MachineKey derives a 32-byte key from machine-stable inputs, for runs with no passphrase.
 func MachineKey(hostname string, extra []byte) []byte {
 	h := sha256.New()
@@ -227,12 +271,8 @@ func (s *EncryptedFileStore) saveLocked() error {
 	if err != nil {
 		return err
 	}
-	tmp := s.path + ".tmp"
-	if err := fileperm.WriteOwnerOnly(tmp, enc); err != nil {
-		return fmt.Errorf("credstore: write tmp: %w", err)
-	}
-	if err := os.Rename(tmp, s.path); err != nil {
-		return fmt.Errorf("credstore: rename: %w", err)
+	if err := fileperm.ReplaceOwnerOnly(s.path, enc); err != nil {
+		return fmt.Errorf("credstore: write: %w", err)
 	}
 	return nil
 }

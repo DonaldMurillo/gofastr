@@ -90,9 +90,9 @@ func panickedStatus(w http.ResponseWriter, committed bool, status int) int {
 	for cur := w; cur != nil; {
 		if rw, ok := cur.(*recoveryWriter); ok {
 			switch {
-			case !rw.started:
+			case !rw.started():
 				return http.StatusInternalServerError
-			case rw.status != 0:
+			case rw.wroteHeader:
 				return rw.status
 			}
 			break

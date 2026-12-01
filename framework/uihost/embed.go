@@ -25,6 +25,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/textsafe"
 	fembed "github.com/DonaldMurillo/gofastr/framework/embed"
 	"github.com/DonaldMurillo/gofastr/internal/bodylimit"
+	"github.com/DonaldMurillo/gofastr/internal/credheader"
 )
 
 const (
@@ -233,12 +234,6 @@ func (ds *UIHost) embedPagePath(s *fembed.ResolvedSurface, escaped string) (rout
 	return routed, true
 }
 
-func stripAmbientCredentials(r *http.Request) {
-	r.Header.Del("Cookie")
-	r.Header.Del("Authorization")
-	r.Header.Del("X-API-Key")
-}
-
 func applyEmbedFraming(w http.ResponseWriter, origins []string) {
 	h := w.Header()
 	h.Del("X-Frame-Options")
@@ -343,7 +338,7 @@ func (ds *UIHost) embedShellOrigins(r *http.Request, s *fembed.ResolvedSurface) 
 }
 
 func (ds *UIHost) handleEmbedLoaderJS(w http.ResponseWriter, r *http.Request) {
-	stripAmbientCredentials(r)
+	credheader.StripAmbient(r.Header)
 	js, err := runtime.EmbedLoaderJS()
 	if err != nil {
 		i18n.HTTPError(w, r, http.StatusInternalServerError, i18n.StatusPhrase(http.StatusInternalServerError))
@@ -357,7 +352,7 @@ func (ds *UIHost) handleEmbedLoaderJS(w http.ResponseWriter, r *http.Request) {
 }
 
 func (ds *UIHost) handleEmbedRuntimeJS(w http.ResponseWriter, r *http.Request) {
-	stripAmbientCredentials(r)
+	credheader.StripAmbient(r.Header)
 	js, err := runtime.EmbedJS()
 	if err != nil {
 		i18n.HTTPError(w, r, http.StatusInternalServerError, i18n.StatusPhrase(http.StatusInternalServerError))
@@ -391,7 +386,7 @@ func embedError(w http.ResponseWriter, r *http.Request, status int, phrase i18n.
 }
 
 func (ds *UIHost) handleEmbedExchange(w http.ResponseWriter, r *http.Request) {
-	stripAmbientCredentials(r)
+	credheader.StripAmbient(r.Header)
 	if !ds.embedHost.Ready() {
 		embedError(w, r, http.StatusServiceUnavailable, i18n.StatusPhrase(http.StatusServiceUnavailable), "no signing key", nil)
 		return
@@ -425,7 +420,7 @@ func (ds *UIHost) handleEmbedExchange(w http.ResponseWriter, r *http.Request) {
 }
 
 func (ds *UIHost) handleEmbedRefresh(w http.ResponseWriter, r *http.Request) {
-	stripAmbientCredentials(r)
+	credheader.StripAmbient(r.Header)
 	if !ds.embedHost.Ready() {
 		embedError(w, r, http.StatusServiceUnavailable, i18n.StatusPhrase(http.StatusServiceUnavailable), "no signing key", nil)
 		return
@@ -488,7 +483,7 @@ func (ds *UIHost) resolveEmbedSurface(w http.ResponseWriter, r *http.Request) (*
 }
 
 func (ds *UIHost) handleEmbedShell(w http.ResponseWriter, r *http.Request) {
-	stripAmbientCredentials(r)
+	credheader.StripAmbient(r.Header)
 	s, ok := ds.resolveEmbedSurface(w, r)
 	if !ok {
 		return
@@ -634,7 +629,7 @@ func (ds *UIHost) resolveEmbedTheme(s *fembed.ResolvedSurface, encoded string) (
 }
 
 func (ds *UIHost) handleEmbedContent(w http.ResponseWriter, r *http.Request) {
-	stripAmbientCredentials(r)
+	credheader.StripAmbient(r.Header)
 	s, ok := ds.resolveEmbedSurface(w, r)
 	if !ok {
 		return

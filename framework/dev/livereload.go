@@ -10,6 +10,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/DonaldMurillo/gofastr/core/config"
 	"github.com/DonaldMurillo/gofastr/core/i18n"
 	"github.com/DonaldMurillo/gofastr/core/router"
 	"github.com/DonaldMurillo/gofastr/core/stream"
@@ -25,6 +26,11 @@ const (
 
 // LiveReloadExposeEnv keeps the livereload stream on a non-loopback listener.
 const LiveReloadExposeEnv = "GOFASTR_DEV_LIVERELOAD_EXPOSE"
+
+// LiveReloadKept reports whether a listener keeps the livereload stream: always on a loopback bind, elsewhere only with LiveReloadExposeEnv set.
+func LiveReloadKept(loopback bool) bool {
+	return loopback || config.EnvBool(LiveReloadExposeEnv)
+}
 
 var heartbeatInterval = 25 * time.Second
 

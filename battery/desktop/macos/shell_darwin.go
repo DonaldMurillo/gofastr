@@ -15,6 +15,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/battery/desktop"
 	"github.com/DonaldMurillo/gofastr/battery/desktop/internal/ffi"
 	"github.com/DonaldMurillo/gofastr/battery/desktop/internal/objc"
+	frameplace "github.com/DonaldMurillo/gofastr/battery/desktop/internal/placement"
 	"github.com/DonaldMurillo/gofastr/core/textsafe"
 )
 
@@ -126,11 +127,6 @@ func applyWindowStyle(win, webView objc.ID, style desktop.WindowStyle, height in
 	}
 }
 
-const (
-	minVisibleFrameW = 100.0
-	minVisibleFrameH = 50.0
-)
-
 type screenInfo struct {
 	frame, visible objc.Rect
 }
@@ -188,9 +184,7 @@ func frameVisibleOnScreens(f desktop.Frame, screens []screenInfo) bool {
 	}
 	r := frameToRect(f, screens)
 	for _, s := range screens {
-		w := math.Min(r.X+r.W, s.visible.X+s.visible.W) - math.Max(r.X, s.visible.X)
-		h := math.Min(r.Y+r.H, s.visible.Y+s.visible.H) - math.Max(r.Y, s.visible.Y)
-		if w >= minVisibleFrameW && h >= minVisibleFrameH {
+		if frameplace.Meets(frameplace.Rect(r), frameplace.Rect(s.visible), 1) {
 			return true
 		}
 	}

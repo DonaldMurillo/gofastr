@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/core/upload"
+	"github.com/DonaldMurillo/gofastr/internal/localstoragetest"
 )
 
 // DefaultKeyValidator's doc said it prevents traversal, yet it passed an
@@ -97,7 +98,7 @@ func TestLocalRefusesUnformedKeys(t *testing.T) {
 			}
 		}
 	}
-	for _, k := range unportableButExistingKeys {
+	for _, k := range localstoragetest.LegacyKeys() {
 		if err := ls.Save(ctx, k, bytes.NewReader([]byte("x"))); !errors.Is(err, upload.ErrInvalidKey) {
 			t.Errorf("Save(%q) = %v, want upload.ErrInvalidKey", k, err)
 		}

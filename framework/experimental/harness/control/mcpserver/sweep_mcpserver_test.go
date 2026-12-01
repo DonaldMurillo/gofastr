@@ -1,7 +1,6 @@
 package mcpserver
 
 import (
-	"bytes"
 	"context"
 	"net/http"
 	"net/http/httptest"
@@ -63,13 +62,6 @@ func TestNilEncoderAnswers503(t *testing.T) {
 	NewHTTPHandler(s, nil, nil).ServeHTTP(rec, req)
 	if rec.Code != http.StatusServiceUnavailable {
 		t.Fatalf("status = %d, want 503", rec.Code)
-	}
-}
-
-func TestSSEDataCarriesNoCR(t *testing.T) {
-	out := sanitizeSSEData([]byte("a\revent: forged\r\rb"))
-	if bytes.ContainsRune(out, '\r') {
-		t.Fatalf("CR survived: %q", out)
 	}
 }
 

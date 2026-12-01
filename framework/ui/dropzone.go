@@ -9,6 +9,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core-ui/registry"
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/render"
+	"github.com/DonaldMurillo/gofastr/framework/headless"
 	"github.com/DonaldMurillo/gofastr/framework/i18nui"
 )
 
@@ -72,7 +73,6 @@ func FileDropzone(cfg FileDropzoneConfig) render.HTML {
 			prompt = i18nui.DropzoneDropFile.Text(ctx)
 		}
 	}
-	words := StringsFor(ctx)
 
 	inputAttrs := map[string]string{
 		"type":       "file",
@@ -127,21 +127,9 @@ func FileDropzone(cfg FileDropzoneConfig) render.HTML {
 		}, zoneChildren...),
 	)
 
-	children := []render.HTML{zone}
-	children = append(children,
-		render.Tag("ul", map[string]string{
-			"class":              "fui-drop__list",
-			"role":               "list",
-			"data-hui-drop-list": "",
-			"data-cui-internal":  "",
-		}),
-		render.Tag("span", map[string]string{
-			"class":                "fui-drop__status",
-			"role":                 "status",
-			"data-hui-drop-status": "",
-			"data-cui-internal":    "",
-		}),
-	)
+	list, status := headless.DropListHooks(), headless.DropStatusHooks()
+	list["class"], status["class"] = "fui-drop__list", "fui-drop__status"
+	children := []render.HTML{zone, render.Tag("ul", list), render.Tag("span", status)}
 	if cfg.ShowPreview {
 		children = append(children, render.Tag("div", map[string]string{
 			"class":                         "fui-drop__previews",
@@ -173,13 +161,8 @@ func FileDropzone(cfg FileDropzoneConfig) render.HTML {
 		cls += " " + cfg.Class
 	}
 
-	rootAttrs := map[string]string{
-		"class":               cls,
-		"data-hui-drop":       "",
-		"data-hui-drop-input": id,
-		"data-hui-drop-one":   words.FileSelected,
-		"data-hui-drop-many":  words.FilesSelected,
-	}
+	rootAttrs := headless.DropHooks(id, StringsFor(ctx))
+	rootAttrs["class"] = cls
 	merged := map[string]string{}
 	for k, v := range html.SafeExtraAttrs(cfg.ExtraAttrs) {
 		if strings.HasPrefix(strings.ToLower(k), "data-hui-") {

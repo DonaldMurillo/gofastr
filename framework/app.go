@@ -62,6 +62,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/owner"
 	"github.com/DonaldMurillo/gofastr/framework/routegroup"
 	"github.com/DonaldMurillo/gofastr/internal/clientip"
+	"github.com/DonaldMurillo/gofastr/internal/credheader"
 	"github.com/DonaldMurillo/gofastr/internal/mountpath"
 	"github.com/DonaldMurillo/gofastr/internal/retired"
 )
@@ -699,7 +700,7 @@ func ownerPrincipal(r *http.Request) string {
 func credentialFingerprint(r *http.Request) string {
 	h := sha256.New()
 	wrote := false
-	for _, name := range []string{"Authorization", "X-API-Key", fembed.GrantHeader, "Cookie"} {
+	for _, name := range credheader.Names() {
 		for _, v := range r.Header.Values(name) {
 			if v == "" {
 				continue

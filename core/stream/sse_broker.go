@@ -275,28 +275,24 @@ func (b *SSEBroker) Subscribe(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var evicted *subscriber
-	if !replacing {
-		if seats := seatsFor(b.seatCap); seats > 0 && len(b.seatOrder[sub.principal]) >= seats {
-			if b.seatOverflow != SeatOverflowEvictOldest || len(b.seatOrder[sub.principal]) == 0 {
-				b.mu.Unlock()
-				i18n.HTTPError(w, r, http.StatusTooManyRequests, i18n.ReasonTooManyStreams)
-				return
-			}
-			oldest := b.seatOrder[sub.principal][0]
-			b.spliceSeatLocked(oldest)
-			delete(b.subscribers, oldest.regID)
-			close(oldest.done)
-			evicted = oldest
-		}
-	}
 	if replacing {
 		b.spliceSeatLocked(prev)
 		close(prev.done)
 		evicted = prev
+		b.seatOrder[sub.principal] = append(b.seatOrder[sub.principal], sub)
+	} else if _, ok := AdmitSeatFunc(b.seatOrder, sub.principal, b.seatCap, b.seatOverflow,
+		func(string) *subscriber { return sub },
+		func(oldest *subscriber) {
+			delete(b.subscribers, oldest.regID)
+			close(oldest.done)
+			evicted = oldest
+		}); !ok {
+		b.mu.Unlock()
+		i18n.HTTPError(w, r, http.StatusTooManyRequests, i18n.ReasonTooManyStreams)
+		return
 	}
 	sub.regID = registrationID
 	b.subscribers[registrationID] = sub
-	b.seatOrder[sub.principal] = append(b.seatOrder[sub.principal], sub)
 	b.mu.Unlock()
 	if evicted != nil {
 		evicted.interruptWrite()

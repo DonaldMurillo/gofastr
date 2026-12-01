@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+
+	"github.com/DonaldMurillo/gofastr/core/render"
 )
 
 type parser struct {
@@ -214,13 +216,13 @@ func renderFence(p *parser, sb *strings.Builder) {
 
 	sb.WriteString(`<pre tabindex="0"><code`)
 	if info.Lang != "" {
-		fmt.Fprintf(sb, " class=\"%s\"", escapeAttr("language-"+info.Lang))
+		fmt.Fprintf(sb, " class=\"%s\"", render.Escape("language-"+info.Lang))
 	}
 	if info.Meta != "" {
-		fmt.Fprintf(sb, " data-meta=\"%s\"", escapeAttr(info.Meta))
+		fmt.Fprintf(sb, " data-meta=\"%s\"", render.Escape(info.Meta))
 	}
 	sb.WriteString(">")
-	sb.WriteString(escapeHTML(body.String()))
+	sb.WriteString(render.Escape(body.String()))
 	sb.WriteString("</code></pre>\n")
 }
 

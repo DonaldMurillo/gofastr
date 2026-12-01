@@ -415,15 +415,7 @@ func absoluteURL(ctx context.Context) string {
 	if r == nil {
 		return ""
 	}
-	scheme := "http"
-	if r.TLS != nil {
-		scheme = "https"
-	}
-	if clientip.TrustedFrom(r.Context()).ContainsAddr(r.RemoteAddr) {
-		if p := r.Header.Get("X-Forwarded-Proto"); p == "http" || p == "https" {
-			scheme = p
-		}
-	}
+	scheme, _ := clientip.Scheme(r, clientip.TrustedFrom(r.Context()))
 	return scheme + "://" + r.Host + r.URL.Path
 }
 

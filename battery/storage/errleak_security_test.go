@@ -12,17 +12,17 @@ import (
 
 // Pins the absolute-storage-root leak in every LocalStorage error, found
 // by the 2026-09-04 red-probe round; fixed by resolving keys through
-// resolvePath (whose own errors are scrubbed) and rewriting every wrap
-// to quote the key and pass syscall errors through scrubPathError.
+// upload.LocalStorage.resolve (whose own errors are scrubbed) and rewriting every wrap
+// to quote the key and pass syscall errors through scrubPathError (core/upload).
 // Property: an error returned by any LocalStorage operation must not disclose the
 // absolute filesystem path of the storage root. core/upload's LocalStorage scrubs
 // every wrap (ScrubPath) precisely because "the CRUD handlers echo an upload
 // failure straight into a 400 body"; battery/storage is wired through the same
 // documented WithFileStorage path and must hold the same invariant.
-// Surfaces: battery/storage/local.go:Save (create/restrict directory, temp-file,
-// rename wraps), battery/storage/local.go:open (serves Get and GetRange),
-// battery/storage/local.go:Delete, battery/storage/local.go:Exists — plus
-// resolvePath's own resolution errors.
+// Surfaces: core/upload/local.go:Save (create/restrict directory, temp-file,
+// rename wraps), core/upload/local.go:open (serves Get and GetRange),
+// core/upload/local.go:Delete, core/upload/local.go:Exists — plus
+// upload.LocalStorage.resolve's own resolution errors.
 func TestStorageErrorsHideAbsRoot(t *testing.T) {
 	// NAME_MAX is 255 on every POSIX filesystem this battery documents; a
 	// 300-byte component deterministically forces ENAMETOOLONG there.

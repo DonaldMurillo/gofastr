@@ -102,15 +102,32 @@ type unexported struct{ X int }
 		"core-ui/patterns/tabs": parseAPI(t, `package tabs
 func New() {}
 `),
+		"battery/storage": parseAPI(t, `package storage
+type Local struct{ BaseDir, Mode string }
+func (*Local) Save() error { return nil }
+func (*Local) Close() error { return nil }
+`),
 	}
 	to := exportedAPI{
 		"framework/ui": parseAPI(t, `package ui
 type CopyConfig struct{ Target string }
 func Kept() {}
 `),
+		// An alias to a type of the module has that type's members:
+		// BaseDir, Save and Close survive, Mode does not.
+		"battery/storage": parseAPI(t, `package storage
+import "`+mod+`/core/upload"
+type Local = upload.Local
+`),
+		"core/upload": parseAPI(t, `package upload
+type Local struct{ BaseDir string }
+func (*Local) Save() error { return nil }
+func (*Local) Close() error { return nil }
+`),
 	}
 	removed := diffExportedAPI(from, to)
 	want := []string{
+		mod + "/battery/storage.Local.Mode",
 		"import " + mod + "/core-ui/patterns/tabs",
 		mod + "/framework/ui.CopyConfig.Label",
 		mod + "/framework/ui.Dropped",
@@ -138,6 +155,7 @@ releases:
             - gofastr/framework/ui.Gone
           fields:
             - field: gofastr/framework/ui.CopyConfig.Label
+            - field: gofastr/battery/storage.Local.Mode
 `)
 	if err != nil {
 		t.Fatal(err)
@@ -265,13 +283,38 @@ func diffExportedAPI(from, to exportedAPI) []removal {
 				continue
 			}
 			for _, m := range slices.Sorted(mapKeys(old.members[name])) {
-				if ast.IsExported(m) && !cur.hasMember(name, m) {
+				if ast.IsExported(m) && !to.hasMember(dir, name, m) {
 					out = append(out, removal{upgrade.Symbol{Pkg: pkg, Name: name, Member: m}})
 				}
 			}
 		}
 	}
 	return out
+}
+
+// hasMember reports whether type name of package dir has member m,
+// following a type alias to a type of this module: the alias is that
+// type, so it has that type's members.
+func (api exportedAPI) hasMember(dir, name, m string) bool {
+	for range 8 {
+		p := api[dir]
+		if p == nil {
+			return false
+		}
+		if p.hasMember(name, m) {
+			return true
+		}
+		target, ok := p.aliases[name]
+		if !ok {
+			return false
+		}
+		dir, ok = strings.CutPrefix(target.Pkg, upgrade.ModulePath+"/")
+		if !ok {
+			return false
+		}
+		name = target.Name
+	}
+	return false
 }
 
 func hasExported(p *pkgSymbols) bool {

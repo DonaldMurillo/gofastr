@@ -112,33 +112,7 @@ func Heatmap(cfg HeatmapConfig) render.HTML {
 	}
 	height := int(math.Ceil(h))
 	var sb strings.Builder
-	sb.WriteString(`<svg width="`)
-	sb.WriteString(strconv.Itoa(w))
-	sb.WriteString(`" height="`)
-	sb.WriteString(strconv.Itoa(height))
-	sb.WriteString(`" viewBox="0 0 `)
-	sb.WriteString(strconv.Itoa(w))
-	sb.WriteString(` `)
-	sb.WriteString(strconv.Itoa(height))
-	sb.WriteString(`" class="`)
-	sb.WriteString(escapeXML(cls))
-	sb.WriteString(`" xmlns="http://www.w3.org/2000/svg"`)
-	if cfg.ID != "" {
-		sb.WriteString(` id="`)
-		sb.WriteString(escapeXML(cfg.ID))
-		sb.WriteString(`"`)
-	}
-	if cfg.LabelledBy != "" {
-		sb.WriteString(` role="img" aria-labelledby="`)
-		sb.WriteString(escapeXML(cfg.LabelledBy))
-		sb.WriteString(`"`)
-	} else {
-		sb.WriteString(` aria-hidden="true"`)
-	}
-	sb.WriteString(` data-cui-comp="ui-heatmap"`)
-	sb.WriteString(serializeExtraAttrs(html.SafeExtraAttrs(cfg.ExtraAttrs,
-		"width", "height", "viewBox", "xmlns", "role", "aria-labelledby", "aria-hidden")))
-	sb.WriteString(`>`)
+	chartRoot{w: w, h: height, class: cls, id: cfg.ID, labelledBy: cfg.LabelledBy, comp: "ui-heatmap", extra: html.SafeExtraAttrs(cfg.ExtraAttrs, chartRootKeys...)}.write(&sb)
 
 	label := func(x, y float64, anchor, body string) {
 		sb.WriteString(`<text x="`)
@@ -148,7 +122,7 @@ func Heatmap(cfg HeatmapConfig) render.HTML {
 		sb.WriteString(`" class="fui-heatmap__label" data-cui-internal="" text-anchor="`)
 		sb.WriteString(anchor)
 		sb.WriteString(`">`)
-		sb.WriteString(escapeXML(body))
+		sb.WriteString(render.Escape(body))
 		sb.WriteString(`</text>`)
 	}
 	rect := func(x, y, cw, ch float64, level string) {
@@ -180,7 +154,7 @@ func Heatmap(cfg HeatmapConfig) render.HTML {
 			}
 			rect(colX(j), y, cellW, heatCellH, level)
 			sb.WriteString(`><title>`)
-			sb.WriteString(escapeXML(i18nui.HeatmapCell.Text(cfg.Ctx, map[string]any{"row": r, "col": cfg.Cols[j], "value": value})))
+			sb.WriteString(render.Escape(i18nui.HeatmapCell.Text(cfg.Ctx, map[string]any{"row": r, "col": cfg.Cols[j], "value": value})))
 			sb.WriteString(`</title></rect>`)
 		}
 	}

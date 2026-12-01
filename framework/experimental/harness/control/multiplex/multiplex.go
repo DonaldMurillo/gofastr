@@ -35,7 +35,7 @@ type engineState struct {
 }
 
 type pendingPermission struct {
-	originator  ids.ClientID
+	principal   ids.Principal
 	answerCh    chan engine.PermissionAnswer
 	autoApprove bool
 }
@@ -147,9 +147,9 @@ func (m *Mux) handleSendInput(_ context.Context, c control.Client, cmd control.S
 		return ErrUnknownSession
 	}
 	if !st.turnBusy.CompareAndSwap(false, true) {
-		return &TurnInProgressError{OriginatorID: st.originatorID()}
+		return &TurnInProgressError{OriginatorID: st.owner().id}
 	}
-	st.turnOriginator.Store(c.ID())
+	st.turnOriginator.Store(turnOwner{id: c.ID(), principal: c.Principal()})
 	turnCtx, cancelTurn := context.WithCancelCause(st.engine.Tree.Context())
 	st.turnMu.Lock()
 	st.turnCancel = cancelTurn
@@ -157,7 +157,7 @@ func (m *Mux) handleSendInput(_ context.Context, c control.Client, cmd control.S
 	var released atomic.Bool
 	release := func() {
 		if released.CompareAndSwap(false, true) {
-			st.turnOriginator.Store(ids.ClientID(""))
+			st.turnOriginator.Store(turnOwner{})
 			st.turnBusy.Store(false)
 		}
 	}
@@ -195,7 +195,7 @@ func (m *Mux) handleAnswer(ctx context.Context, c control.Client, cmd control.An
 	if !ok {
 		return ErrNoPendingPermission
 	}
-	if c.ID() == pend.originator && c.IdentityClass() == control.IdentityAgent {
+	if c.Principal() == pend.principal && c.IdentityClass() == control.IdentityAgent {
 		return ErrAgentCannotSelfApprove
 	}
 	if !pend.autoApprove && c.IdentityClass() != control.IdentityHuman {
@@ -225,8 +225,8 @@ func (m *Mux) Subscribe(session ids.SessionID, callID ids.CallID) <-chan engine.
 	ch := make(chan engine.PermissionAnswer, 1)
 	st.pendingMu.Lock()
 	st.pendingPerms[callID] = &pendingPermission{
-		originator: st.originatorID(),
-		answerCh:   ch,
+		principal: st.owner().principal,
+		answerCh:  ch,
 	}
 	st.pendingMu.Unlock()
 	return ch
@@ -255,13 +255,13 @@ var (
 	ErrUnhandledCommand       = errors.New("multiplex: command not handled at this layer")
 )
 
-// TurnInProgressError matches control.ReasonTurnInProgress on the wire.
+// TurnInProgressError matches control.ReasonTurnInProgress on the wire; OriginatorID is the connection that started the running turn, and Error names no one, since the refused caller may hold another token.
 type TurnInProgressError struct {
 	OriginatorID ids.ClientID
 }
 
 func (e *TurnInProgressError) Error() string {
-	return "multiplex: another client is sending input (originator " + string(e.OriginatorID) + ")"
+	return "multiplex: another client is sending input"
 }
 
 func (s *engineState) mu() *sessionLock {
@@ -275,9 +275,14 @@ func (l *sessionLock) Unlock()  { l.s.clientsMu.Unlock() }
 func (l *sessionLock) RLock()   { l.s.clientsMu.RLock() }
 func (l *sessionLock) RUnlock() { l.s.clientsMu.RUnlock() }
 
-func (st *engineState) originatorID() ids.ClientID {
+type turnOwner struct {
+	id        ids.ClientID
+	principal ids.Principal
+}
+
+func (st *engineState) owner() turnOwner {
 	if v := st.turnOriginator.Load(); v != nil {
-		return v.(ids.ClientID)
+		return v.(turnOwner)
 	}
-	return ""
+	return turnOwner{}
 }

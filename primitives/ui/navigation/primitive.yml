@@ -18,7 +18,10 @@ code:
   - framework/ui/drawerbar.go
 twins:
   - job: Decide whether a navigation link is current under a MatchPath prefix, on a segment boundary with trailing slashes ignored and "/" matching only the root.
-    why: One rule runs in Go for the first paint and one in the browser after each client navigation; no test feeds both the same cases.
+    why: The server answers in Go for the first paint, and the runtime's activelink module answers in the browser after each client navigation without a request, so the rule is written once in Go and once in runtime JS.
+    status: apart
+    parity:
+      - framework/ui.TestSidebarPathMatchParity
     sites:
       - path: framework/ui/sidebar.go
         note: pathMatches, the server's first-paint answer.
@@ -151,8 +154,9 @@ invariants:
     enforced_by:
       - test: framework/ui.TestDropdownIsADismissablePopup
   - id: popup-panel-anchors-to-its-trigger
-    rule: Where the browser has anchor-scope and position-area, a Menu's top-level panel and a Dropdown's panel carry position-anchor --hui-disclosure scoped to their own root, and once raised sit 4px from their trigger (a TriggerElement menu's caller element) on the side and edge its Position or Align names, flip to the other side or edge when that one has no room, and keep the menu's text colour rather than the popover default; submenus stay inside their panel.
+    rule: Where the browser has anchor-scope and position-area, a Menu's top-level panel and a Dropdown's panel carry position-anchor --hui-disclosure scoped to their own root only once raised ([popover]), never in their flow, and from the moment they are raised sit 4px from their trigger (a TriggerElement menu's caller element) on the side and edge its Position or Align names, flip to the other side or edge when that one has no room, and keep the menu's text colour rather than the popover default; submenus stay inside their panel.
     enforced_by:
+      - test: framework/ui.TestPopupOpenInItsFlowHangsFromItsTriggerWhenRaised
       - test: framework/ui.TestMenuPanelFlipsAboveNearTheBottom
       - test: framework/ui.TestMenuEndPanelLinesUpWithTheTriggerEnd
       - test: framework/ui.TestMenuTopEndPanelOpensAboveTheTriggerEnd

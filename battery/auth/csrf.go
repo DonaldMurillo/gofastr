@@ -16,7 +16,7 @@ import (
 const CSRFCookieName = "auth_csrf"
 
 // CSRFFormField is the hidden-input name CSRFInputHTML emits.
-const CSRFFormField = "_csrf"
+const CSRFFormField = middleware.CSRFFormField
 
 // CSRFHeaderName is the request header name JavaScript clients use.
 const CSRFHeaderName = "X-CSRF-Token"
@@ -91,7 +91,7 @@ func CSRFToken(r *http.Request) string {
 
 // CSRFInputHTML returns the hidden CSRF input for the request, or "" when it has no token.
 func CSRFInputHTML(r *http.Request) template.HTML {
-	return renderCSRFInput(CSRFToken(r))
+	return template.HTML(middleware.CSRFHiddenInput(CSRFToken(r)))
 }
 
 // CSRFTokenFromCtx returns the masked CSRF token the middleware stashed on ctx, or "".
@@ -101,15 +101,7 @@ func CSRFTokenFromCtx(ctx context.Context) string {
 
 // CSRFInputFromCtx is CSRFInputHTML from a context.
 func CSRFInputFromCtx(ctx context.Context) template.HTML {
-	return renderCSRFInput(CSRFTokenFromCtx(ctx))
-}
-
-func renderCSRFInput(tok string) template.HTML {
-	if tok == "" {
-		return ""
-	}
-	return template.HTML(`<input type="hidden" name="` + CSRFFormField +
-		`" value="` + template.HTMLEscapeString(tok) + `">`)
+	return template.HTML(middleware.CSRFHiddenInput(CSRFTokenFromCtx(ctx)))
 }
 
 // crossSiteForm reports whether r is a forgeable browser form post from

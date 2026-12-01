@@ -135,12 +135,9 @@ func TestFileSinkDefaultModeIs0o600(t *testing.T) {
 	}
 }
 
-// TestFileSinkRefusesSymlink (unix only) pins the O_NOFOLLOW behavior:
+// TestFileSinkRefusesSymlink pins fileperm.OpenNoFollow:
 // a planted symlink at the log path can't redirect writes elsewhere.
 func TestFileSinkRefusesSymlink(t *testing.T) {
-	if unixNoFollow == 0 {
-		t.Skip("no O_NOFOLLOW on this platform")
-	}
 	dir := t.TempDir()
 	realTarget := filepath.Join(dir, "target.log")
 	if err := os.WriteFile(realTarget, []byte("attacker"), 0o600); err != nil {
@@ -148,10 +145,10 @@ func TestFileSinkRefusesSymlink(t *testing.T) {
 	}
 	link := filepath.Join(dir, "app.log")
 	if err := os.Symlink(realTarget, link); err != nil {
-		t.Fatal(err)
+		t.Skipf("symlinks unavailable: %v", err)
 	}
 	if _, err := FileSink(link, FileOpts{}); err == nil {
-		t.Fatal("FileSink opened a symlinked log path; expected error from O_NOFOLLOW")
+		t.Fatal("FileSink opened a symlinked log path; expected a symlinked-leaf refusal")
 	}
 }
 

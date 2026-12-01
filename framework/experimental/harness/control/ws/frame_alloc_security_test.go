@@ -34,6 +34,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/control/gate"
 )
 
 // TestFrameAllocRedTracksDeliveredBytes serves a 10-byte header claiming a
@@ -49,7 +51,7 @@ func TestFrameAllocRedTracksDeliveredBytes(t *testing.T) {
 	runtime.ReadMemStats(&m0)
 	go func() {
 		defer close(done)
-		_, _, _, _ = conn.readFrame(wsMessageLimit)
+		_, _, _, _ = conn.readFrame(gate.MaxCommandBytes)
 	}()
 
 	// Wait until the blocking read (the one after the header was fully
@@ -77,8 +79,8 @@ func TestFrameAllocRedTracksDeliveredBytes(t *testing.T) {
 	}
 }
 
-// frameAllocRedConn is a net.Conn whose first Read serves a 10-byte
-// RFC 6455 header (FIN+text, 64-bit length) claiming exactly 16 MiB —
+// frameAllocRedConn is a net.Conn whose first Read serves a masked
+// RFC 6455 header (FIN+text, 64-bit length, mask key) claiming the cap —
 // the largest length readFrame admits — and whose subsequent Reads signal
 // entered and block until Close.
 type frameAllocRedConn struct {
@@ -99,8 +101,8 @@ func newFrameAllocRedConn() *frameAllocRedConn {
 func (c *frameAllocRedConn) Read(p []byte) (int, error) {
 	if !c.served {
 		c.served = true
-		hdr := []byte{0x81, 0x7F, 0, 0, 0, 0, 0, 0, 0, 0}
-		binary.BigEndian.PutUint64(hdr[2:], 16<<20)
+		hdr := []byte{0x81, 0x80 | 0x7F, 0, 0, 0, 0, 0, 0, 0, 0, 1, 2, 3, 4}
+		binary.BigEndian.PutUint64(hdr[2:10], gate.MaxCommandBytes)
 		return copy(p, hdr), nil
 	}
 	c.enteredOne.Do(func() { close(c.entered) })

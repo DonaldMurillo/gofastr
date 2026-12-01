@@ -5,10 +5,7 @@ import (
 	"testing"
 )
 
-// TestPricingForModel_KnownProviders: every provider+model in the
-// shipped static table returns a non-zero rate. Today only zai:glm-5.1
-// (since that's the only provider we ship a static rate for);
-// openrouter populates Pricing dynamically.
+// TestPricingForModel_KnownProviders: ZAI models in the static table return non-zero rates; openrouter prices come from its catalog.
 func TestPricingForModel_KnownProviders(t *testing.T) {
 	cases := []struct {
 		provider, model string

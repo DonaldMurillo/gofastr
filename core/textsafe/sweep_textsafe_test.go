@@ -16,9 +16,9 @@ func TestShortFlagTagRunIsStripped(t *testing.T) {
 
 func TestRecoveredCapsAtFourKiBOnARuneBoundary(t *testing.T) {
 	got := Recovered("a" + strings.Repeat("é", 4096))
-	body, ok := strings.CutSuffix(got, "…(truncated)")
-	if !ok || len(body) > 4096 || len(body) < 4090 || !utf8.ValidString(body) {
-		t.Fatalf("Recovered = %d bytes (valid %v, marker %v), want at most 4096 valid bytes and the marker", len(body), utf8.ValidString(body), ok)
+	body, ok := strings.CutSuffix(got, truncateMarker)
+	if !ok || len(got) > 4096 || len(got) < 4090 || !utf8.ValidString(body) {
+		t.Fatalf("Recovered = %d bytes (valid %v, marker %v), want at most 4096 valid bytes with the marker", len(got), utf8.ValidString(body), ok)
 	}
 }
 

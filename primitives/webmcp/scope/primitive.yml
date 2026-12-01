@@ -4,15 +4,11 @@ code:
   - framework/experimental/webmcp/scope.go
 docs:
   - framework/docs/content/webmcp.md
-twins:
-  - job: Serve a fixed text asset with a strong ETag and 304 revalidation.
-    why: manifestHandler is the public no-cache variant and privateTextHandler the private no-store one; they differ only in Cache-Control and ETag shape, and merging them is work not yet done.
-    sites:
-      - path: framework/experimental/webmcp/webmcp.go
-        note: manifestHandler, for the default manifest and instructions routes.
-      - path: framework/experimental/webmcp/scope.go
-        note: privateTextHandler, for requester-dependent assets.
 invariants:
+  - id: one-text-asset-handler
+    rule: The manifest, the instructions and a private script are served by the one textAssetHandler, public or private by its Cache-Control alone, with a strong length-and-hash ETag, a 304 on a match and a HEAD answered with Content-Length and no body.
+    enforced_by:
+      - test: framework/experimental/webmcp.TestTextAssetsRevalidateInEveryMode
   - id: requester-dependent-is-private
     rule: A mount with WithAssetAuthorization, WithPageScope or WithPrivateAssets serves the script, manifest and instructions under Cache-Control private, no-store, while WithBridgeDebug alone does not.
     enforced_by:
@@ -67,3 +63,11 @@ decisions:
     rejected:
       - option: Scope the asset request on the page path.
         why: The asset fetch's URL is the asset's own path; the page path is not in the request.
+  - id: one-text-asset-handler
+    date: 2026-11-30
+    status: accepted
+    decision: manifestHandler and privateTextHandler are merged into textAssetHandler, which takes the Cache-Control; the private assets now carry the public assets' length-and-hash ETag, and the public ones now send Content-Length and answer HEAD without a body like the private ones did.
+    rejected:
+      - option: Keep a public and a private handler.
+        why: They differed only in Cache-Control and ETag spelling, and the public one sent no Content-Length on HEAD.
+    upholds: [one-text-asset-handler]

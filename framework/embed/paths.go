@@ -1,6 +1,7 @@
 package embed
 
 import (
+	"github.com/DonaldMurillo/gofastr/internal/credheader"
 	"net/http"
 	"path"
 	"strings"
@@ -16,7 +17,7 @@ const (
 	SurfacePrefix = "/__gofastr/embed/"
 
 	// GrantHeader carries the frame's grant on every credentialed request.
-	GrantHeader = "X-Gofastr-Embed"
+	GrantHeader = credheader.Embed
 )
 
 // CSRFExempt reports whether r must not be gated on a CSRF token: it carries a

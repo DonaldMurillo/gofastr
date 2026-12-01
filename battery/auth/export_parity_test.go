@@ -23,6 +23,17 @@ func TestAuthExportEraseParity(t *testing.T) {
 	registerCanonicalErasers()
 	registerCanonicalExporters()
 	assertAuthExportParity(t)
+	tables := map[string]string{}
+	for _, e := range datexport.AllErasers() {
+		if e.Source == "auth" {
+			tables[e.Name] = e.Table
+		}
+	}
+	for _, name := range []string{"auth_users", "users_oauth_links", "auth_sessions", "auth_twofa", "auth_passkeys"} {
+		if tables[name] != name {
+			t.Errorf("the canonical %s eraser reaches %q", name, tables[name])
+		}
+	}
 }
 
 func assertAuthExportParity(t *testing.T) {

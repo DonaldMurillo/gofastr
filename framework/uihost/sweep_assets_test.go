@@ -330,12 +330,18 @@ func TestSweepAssetsResolvePredicateCoversEveryBranch(t *testing.T) {
 	a := app.NewApp("resolve-branches")
 	a.SetDefaultLayout(chromeTestLayout("main", &testHeaderComp{}, nil, &testFooterComp{}))
 	a.RegisterScreen(app.NewScreen("/docs/", &testHomeComp{}).WithTitle("Docs"), nil)
+	a.RegisterScreen(app.NewScreen("/items/{id}", &loadedTitleComp{}).WithTitle("Item"), nil)
 	ds := New(a, WithStaticDir(staticDir))
+	ds.llmMDPublic = true
 	ds.SetStaticFS(fstest.MapFS{"js/app.js": {Data: []byte("1")}, "sub/x.txt": {Data: []byte("x")}})
 	ds.Mount(router.New())
-	for _, p := range []string{"/docs", "/js/app.js", "/sub", "/.env", "/nope"} {
+	for p, resolves := range map[string]bool{"/docs": true, "/js/app.js": true, "/items/7/llm.md": true,
+		"/sub": false, "/.env": false, "/nope": false, "/nope/llm.md": false} {
 		req := httptest.NewRequest(http.MethodGet, p, nil)
 		want := ds.resolvesStaticOrScreen(req)
+		if want != resolves {
+			t.Errorf("%s: predicate %v, want %v", p, want, resolves)
+		}
 		rec := httptest.NewRecorder()
 		ds.serveOrRender(rec, req)
 		if got := rec.Code != http.StatusNotFound; got != want {

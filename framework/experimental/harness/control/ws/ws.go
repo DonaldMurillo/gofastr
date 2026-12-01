@@ -2,20 +2,13 @@ package ws
 
 import (
 	"bufio"
-	"cmp"
 	"context"
-	"crypto/sha1"
-	"encoding/base64"
-	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log"
 	"net"
 	"net/http"
-	"slices"
-	"strconv"
 	"sync"
 	"time"
 
@@ -25,11 +18,11 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/control"
 	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/control/auth"
+	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/control/gate"
 	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/control/multiplex"
 	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/ids"
+	"github.com/DonaldMurillo/gofastr/internal/wsframe"
 )
-
-const handshakeMagic = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 
 const (
 	opcodeContinuation = 0x0
@@ -56,38 +49,27 @@ type Handler struct {
 	recheck time.Duration
 }
 
-func (h *Handler) seatTable() *control.SeatTable {
-	if h.Seats != nil {
-		return h.Seats
-	}
-	return control.DefaultSeatTable()
-}
-
 // ServeHTTP checks Host, Origin, token, session scope and the upgrade request, then upgrades.
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	if !h.hostOK(r) {
+	w.Header().Set("Cache-Control", gate.NoStore)
+	switch err := gate.CheckHostOrigin(r, h.AllowedHosts, h.AllowedOrigins); {
+	case errors.Is(err, gate.ErrHostRefused):
 		i18n.HTTPError(w, r, http.StatusForbidden, i18n.ReasonCrossOriginHost)
 		return
-	}
-	if !h.originOK(r) {
+	case err != nil:
 		i18n.HTTPError(w, r, http.StatusForbidden, i18n.ReasonOriginRefused)
 		return
 	}
 
-	tok := r.URL.Query().Get("token")
-	if tok == "" {
-		tok = r.Header.Get("X-Harness-Token")
-	}
-	if tok == "" {
+	claims, err := gate.Verify(r, h.Encoder, h.Revocations)
+	switch {
+	case errors.Is(err, gate.ErrNoToken):
 		i18n.HTTPError(w, r, http.StatusUnauthorized, reasonTokenMissing)
 		return
-	}
-	if h.Encoder == nil {
+	case errors.Is(err, gate.ErrNoEncoder):
 		i18n.HTTPError(w, r, http.StatusInternalServerError, i18n.StatusPhrase(http.StatusInternalServerError))
 		return
-	}
-	claims, err := auth.Verify(h.Encoder, h.Revocations, tok, time.Now())
-	if err != nil {
+	case err != nil:
 		i18n.HTTPErrorFor(w, r, http.StatusUnauthorized, err)
 		return
 	}
@@ -98,45 +80,40 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		i18n.HTTPError(w, r, http.StatusBadRequest, reasonInvalidSessionID)
 		return
 	}
-	if !claims.AllowsSession(sess) {
+	if claims.Authorize("", sess) != nil {
 		i18n.HTTPError(w, r, http.StatusForbidden, reasonTokenUnbound)
 		return
 	}
-	var since uint64
-	rawSince := r.URL.Query().Get("lastEventId")
-	resume := rawSince != ""
-	if resume {
-		if since, err = strconv.ParseUint(rawSince, 10, 64); err != nil {
-			i18n.HTTPError(w, r, http.StatusBadRequest, reasonBadLastEventID)
-			return
-		}
+	since, resume, err := control.ParseEventID(r.URL.Query().Get("lastEventId"))
+	if err != nil {
+		i18n.HTTPError(w, r, http.StatusBadRequest, reasonBadLastEventID)
+		return
 	}
 
 	if err := stream.CheckUpgradeRequest(r, func(*http.Request) bool { return true }); err != nil {
 		i18n.HTTPError(w, r, http.StatusBadRequest, i18n.ReasonWebSocketRequired)
 		return
 	}
-	seat, seated := h.seatTable().AcquireSeat(string(claims.JTI), 0, stream.SeatOverflowRefuse)
+	seat, release, seated := gate.Seat(w, h.Seats, string(claims.JTI))
 	if !seated {
-		w.Header().Set("Retry-After", "1")
 		i18n.HTTPError(w, r, http.StatusTooManyRequests, i18n.ReasonTooManyStreams)
 		return
 	}
 	hj, ok := w.(http.Hijacker)
 	if !ok {
-		h.seatTable().ReleaseSeat(seat)
+		release()
 		i18n.HTTPError(w, r, http.StatusInternalServerError, i18n.StatusPhrase(http.StatusInternalServerError))
 		return
 	}
 	conn, rw, err := hj.Hijack()
 	if err != nil {
-		h.seatTable().ReleaseSeat(seat)
+		release()
 		log.Printf("ws: hijack failed: %v", err)
 		i18n.HTTPError(w, r, http.StatusInternalServerError, i18n.StatusPhrase(http.StatusInternalServerError))
 		return
 	}
 	if err := completeHandshake(rw, r); err != nil {
-		h.seatTable().ReleaseSeat(seat)
+		release()
 		_ = conn.Close()
 		return
 	}
@@ -149,38 +126,20 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		mux:         h.Mux,
 		session:     sess,
 		claims:      claims,
-		token:       tok,
+		token:       gate.Token(r),
 		encoder:     h.Encoder,
 		revocations: h.Revocations,
-		seats:       h.seatTable(),
 		seat:        seat,
-		recheck:     cmp.Or(h.recheck, revocationRecheck),
+		release:     release,
+		recheck:     h.recheck,
 		resume:      resume,
 		since:       since,
 	}
 	go wsConn.run(context.Background())
 }
 
-func (h *Handler) hostOK(r *http.Request) bool {
-	if len(h.AllowedHosts) == 0 {
-		return true
-	}
-	return slices.Contains(h.AllowedHosts, r.Host)
-}
-
-func (h *Handler) originOK(r *http.Request) bool {
-	origin := r.Header.Get("Origin")
-	if origin == "" {
-		return true
-	}
-	return slices.Contains(h.AllowedOrigins, origin)
-}
-
 func completeHandshake(rw *bufio.ReadWriter, r *http.Request) error {
-	key := r.Header.Get("Sec-WebSocket-Key")
-	h := sha1.New()
-	h.Write([]byte(key + handshakeMagic))
-	accept := base64.StdEncoding.EncodeToString(h.Sum(nil))
+	accept := wsframe.AcceptKey(r.Header.Get("Sec-WebSocket-Key"))
 	resp := "HTTP/1.1 101 Switching Protocols\r\n" +
 		"Upgrade: websocket\r\n" +
 		"Connection: Upgrade\r\n" +
@@ -201,8 +160,8 @@ type Conn struct {
 	mux      *multiplex.Mux
 	session  ids.SessionID
 
-	seats   *control.SeatTable
 	seat    *control.Seat
+	release func()
 	recheck time.Duration
 
 	resume bool
@@ -218,7 +177,8 @@ type Conn struct {
 
 func (c *Conn) run(parentCtx context.Context) {
 	defer c.netConn.Close()
-	defer c.seats.ReleaseSeat(c.seat)
+	//gofastr:allow(recovercallback) release is the closure gate.Seat returned in ServeHTTP, which only calls SeatTable.ReleaseSeat; no host code is stored there
+	defer c.release()
 	ctx, cancel := context.WithCancel(parentCtx)
 	defer cancel()
 
@@ -245,26 +205,37 @@ func (c *Conn) run(parentCtx context.Context) {
 		}
 	}
 	go c.eventPump(ctx, events)
-	go c.revocationWatch(ctx)
+	revoked := gate.Revoked(ctx, c.recheck, func() error {
+		_, err := auth.Verify(c.encoder, c.revocations, c.token, time.Now())
+		return err
+	})
+	go func() {
+		select {
+		case <-revoked:
+			_ = c.netConn.Close()
+		case <-ctx.Done():
+		}
+	}()
 
 	var msg []byte
 	assembling := false
 	for {
-		fin, op, payload, err := c.readFrame(wsMessageLimit - len(msg))
-		if err != nil {
-			if errors.Is(err, errFrameTooLarge) {
-				c.writeClose()
-			}
+		fin, op, payload, err := c.readFrame(gate.MaxCommandBytes - len(msg))
+		if _, protocol := errors.AsType[*wsframe.ProtocolError](err); protocol {
+			c.writeClose(wsframe.CloseProtocolError)
 			return
 		}
-		if op >= opcodeClose && !fin {
-			c.writeClose()
+		if errors.Is(err, errFrameTooLarge) {
+			c.writeClose(wsframe.CloseMessageTooBig)
+			return
+		}
+		if err != nil {
 			return
 		}
 		switch op {
 		case opcodeText, opcodeContinuation:
 			if (op == opcodeText) == assembling {
-				c.writeClose()
+				c.writeClose(wsframe.CloseProtocolError)
 				return
 			}
 			msg = append(msg, payload...)
@@ -274,30 +245,14 @@ func (c *Conn) run(parentCtx context.Context) {
 				msg = nil
 			}
 		case opcodeClose:
-			c.writeClose()
+			_ = c.writeFrame(opcodeClose, nil)
 			return
 		case opcodePing:
 			c.writeFrame(opcodePong, payload)
 		case opcodePong:
 		default:
-			c.writeClose()
+			c.writeClose(wsframe.CloseProtocolError)
 			return
-		}
-	}
-}
-
-func (c *Conn) revocationWatch(ctx context.Context) {
-	t := time.NewTicker(c.recheck)
-	defer t.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-t.C:
-			if _, err := auth.Verify(c.encoder, c.revocations, c.token, time.Now()); err != nil {
-				_ = c.netConn.Close()
-				return
-			}
 		}
 	}
 }
@@ -319,7 +274,7 @@ func (c *Conn) handleText(ctx context.Context, payload []byte) {
 	}
 	if _, err := auth.Verify(c.encoder, c.revocations, c.token, time.Now()); err != nil {
 		c.writeText(controlError("token rejected: " + err.Error()))
-		c.writeClose()
+		c.writeClose(wsframe.ClosePolicyViolation)
 		_ = c.netConn.Close()
 		return
 	}
@@ -328,22 +283,17 @@ func (c *Conn) handleText(ctx context.Context, payload []byte) {
 		c.writeText(controlError("decode: " + err.Error()))
 		return
 	}
-	if !c.claims.AllowsCommand(cmd.CommandKind()) {
-		c.writeText(controlError("token is not scoped for " + cmd.CommandKind()))
+	sid, named := control.CommandSession(cmd)
+	if err := c.claims.Authorize(cmd.CommandKind(), sid); err != nil {
+		c.writeText(controlError(err.Error()))
 		return
 	}
-	if sid, ok := commandSession(cmd); ok {
-		switch cmd.(type) {
-		case control.AttachSession, control.DetachSession:
-			if !c.claims.AllowsSession(sid) {
-				c.writeText(controlError("token is not scoped for session " + string(sid)))
-				return
-			}
-		default:
-			if sid != c.session {
-				c.writeText(controlError("command names session " + string(sid) + " but this connection is attached to " + string(c.session)))
-				return
-			}
+	switch cmd.(type) {
+	case control.AttachSession, control.DetachSession:
+	default:
+		if named && sid != c.session {
+			c.writeText(controlError("command names session " + string(sid) + " but this connection is attached to " + string(c.session)))
+			return
 		}
 	}
 	if err := c.mux.Dispatch(ctx, c, cmd); err != nil {
@@ -351,34 +301,11 @@ func (c *Conn) handleText(ctx context.Context, payload []byte) {
 	}
 }
 
-func commandSession(cmd control.Command) (ids.SessionID, bool) {
-	switch v := cmd.(type) {
-	case control.SendInput:
-		return v.SessionID, true
-	case control.CancelTurn:
-		return v.SessionID, true
-	case control.AnswerPermission:
-		return v.SessionID, true
-	case control.AttachSession:
-		return v.SessionID, true
-	case control.DetachSession:
-		return v.SessionID, true
-	case control.SetModel:
-		return v.SessionID, true
-	case control.EnterPlanMode:
-		return v.SessionID, true
-	case control.ExitPlanMode:
-		return v.SessionID, true
-	case control.CustomCommand:
-		return v.SessionID, true
-	}
-	return "", false
-}
-
 func (c *Conn) eventPump(ctx context.Context, ch <-chan control.EventEnvelope) {
 	if ch == nil {
 		return
 	}
+	//gofastr:allow(unrechecked) run re-verifies the token through gate.Revoked every gate.Recheck and closes the socket on refusal (TestWSIdleSocketClosesOnRevocation), and handleText re-verifies on every frame; the analyzer cannot follow gate.Revoked's ticker into its package
 	for {
 		select {
 		case <-ctx.Done():
@@ -405,6 +332,7 @@ func (c *Conn) eventPump(ctx context.Context, ch <-chan control.EventEnvelope) {
 }
 
 func (c *Conn) ID() ids.ClientID                     { return c.clientID }
+func (c *Conn) Principal() ids.Principal             { return ids.Principal(c.claims.JTI) }
 func (c *Conn) IdentityClass() control.IdentityClass { return c.identity }
 func (c *Conn) Subscribe(_ context.Context) <-chan control.EventEnvelope {
 	ch := make(chan control.EventEnvelope)
@@ -414,107 +342,44 @@ func (c *Conn) Subscribe(_ context.Context) <-chan control.EventEnvelope {
 func (c *Conn) Send(_ context.Context, _ control.Command) error { return nil }
 func (c *Conn) Close() error                                    { return c.netConn.Close() }
 
-const wsPayloadChunk = 32 << 10
-
-const wsMessageLimit = 16 << 20
-
 var errFrameTooLarge = errors.New("ws: frame too large")
 
 const wsFrameReadTimeout = 60 * time.Second
 
 var wsFrameWriteTimeout = 10 * time.Second
 
-const revocationRecheck = 10 * time.Second
-
 func (c *Conn) readFrame(room int) (fin bool, op byte, payload []byte, err error) {
-	b0, err := c.reader.ReadByte()
+	h, err := wsframe.ReadHeader(c.reader)
 	if err != nil {
 		return false, 0, nil, err
 	}
-	b1, err := c.reader.ReadByte()
+	if !h.IsControl() && h.Length > uint64(room) {
+		return false, 0, nil, fmt.Errorf("%w (%d bytes)", errFrameTooLarge, h.Length)
+	}
+	if err := wsframe.RequireMask(h); err != nil {
+		return false, 0, nil, err
+	}
+	_ = c.netConn.SetReadDeadline(time.Now().Add(wsFrameReadTimeout))
+	payload, err = wsframe.ReadPayload(c.reader, h)
+	_ = c.netConn.SetReadDeadline(time.Time{})
 	if err != nil {
 		return false, 0, nil, err
 	}
-	fin = b0&0x80 != 0
-	op = b0 & 0x0F
-	masked := b1&0x80 != 0
-	length := uint64(b1 & 0x7F)
-	if length == 126 {
-		var ext [2]byte
-		if _, err := io.ReadFull(c.reader, ext[:]); err != nil {
-			return false, 0, nil, err
-		}
-		length = uint64(binary.BigEndian.Uint16(ext[:]))
-	} else if length == 127 {
-		var ext [8]byte
-		if _, err := io.ReadFull(c.reader, ext[:]); err != nil {
-			return false, 0, nil, err
-		}
-		length = binary.BigEndian.Uint64(ext[:])
-	}
-	limit := uint64(room)
-	if op >= opcodeClose {
-		limit = 125
-	}
-	if length > limit {
-		return false, 0, nil, fmt.Errorf("%w (%d bytes)", errFrameTooLarge, length)
-	}
-	var mask [4]byte
-	if masked {
-		if _, err := io.ReadFull(c.reader, mask[:]); err != nil {
-			return false, 0, nil, err
-		}
-	}
-	var payloadBuf []byte
-	if length > 0 {
-		_ = c.netConn.SetReadDeadline(time.Now().Add(wsFrameReadTimeout))
-		payloadBuf = make([]byte, 0, min(int(length), wsPayloadChunk))
-		buf := make([]byte, min(int(length), wsPayloadChunk))
-		for uint64(len(payloadBuf)) < length {
-			want := min(int(length-uint64(len(payloadBuf))), len(buf))
-			n, rerr := io.ReadFull(c.reader, buf[:want])
-			if rerr != nil {
-				_ = c.netConn.SetReadDeadline(time.Time{})
-				return false, 0, nil, rerr
-			}
-			payloadBuf = append(payloadBuf, buf[:n]...)
-		}
-		_ = c.netConn.SetReadDeadline(time.Time{})
-	}
-	if masked {
-		for i := range payloadBuf {
-			payloadBuf[i] ^= mask[i%4]
-		}
-	}
-	return fin, op, payloadBuf, nil
+	return h.Fin, h.Opcode, payload, nil
 }
 
 func (c *Conn) writeText(payload []byte) {
 	_ = c.writeFrame(opcodeText, payload)
 }
 
-func (c *Conn) writeClose() {
-	_ = c.writeFrame(opcodeClose, nil)
+func (c *Conn) writeClose(code uint16) {
+	_ = c.writeFrame(opcodeClose, wsframe.ClosePayload(code))
 }
 
 func (c *Conn) writeFrame(op byte, payload []byte) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	header := []byte{0x80 | op}
-	switch {
-	case len(payload) < 126:
-		header = append(header, byte(len(payload)))
-	case len(payload) <= 0xFFFF:
-		header = append(header, 126)
-		var ext [2]byte
-		binary.BigEndian.PutUint16(ext[:], uint16(len(payload)))
-		header = append(header, ext[:]...)
-	default:
-		header = append(header, 127)
-		var ext [8]byte
-		binary.BigEndian.PutUint64(ext[:], uint64(len(payload)))
-		header = append(header, ext[:]...)
-	}
+	header := wsframe.AppendHeader(nil, op, len(payload))
 	if err := c.netConn.SetWriteDeadline(time.Now().Add(wsFrameWriteTimeout)); err != nil {
 		return err
 	}

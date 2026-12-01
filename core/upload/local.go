@@ -13,11 +13,29 @@ import (
 	"sync"
 
 	"github.com/DonaldMurillo/gofastr/internal/fileperm"
+	"github.com/DonaldMurillo/gofastr/internal/localseam"
 )
 
-// LocalStorage implements Storage using the local filesystem.
+// LocalOption configures a LocalStorage.
+type LocalOption func(*LocalStorage)
+
+// WithPermissions sets the mode of saved files; the default is 0o600.
+func WithPermissions(mode os.FileMode) LocalOption {
+	return func(s *LocalStorage) { s.fileMode = mode }
+}
+
+// WithTempDir stages saves in dir instead of beside the target; a dir
+// outside BaseDir stages through absolute paths.
+func WithTempDir(dir string) LocalOption {
+	return func(s *LocalStorage) { s.tempDir = dir }
+}
+
+// LocalStorage implements Storage on the local filesystem under BaseDir.
 type LocalStorage struct {
-	baseDir string
+	// BaseDir is the directory every key resolves under.
+	BaseDir  string
+	fileMode os.FileMode
+	tempDir  string
 
 	rootMu       sync.Mutex
 	root         *os.Root
@@ -26,8 +44,12 @@ type LocalStorage struct {
 }
 
 // NewLocalStorage creates a LocalStorage that saves files under baseDir.
-func NewLocalStorage(baseDir string) *LocalStorage {
-	return &LocalStorage{baseDir: baseDir}
+func NewLocalStorage(baseDir string, opts ...LocalOption) *LocalStorage {
+	s := &LocalStorage{BaseDir: baseDir}
+	for _, opt := range opts {
+		opt(s)
+	}
+	return s
 }
 
 // Close releases the pinned storage root. Call it after in-flight storage
@@ -47,85 +69,127 @@ func (s *LocalStorage) Close() error {
 	return err
 }
 
-var afterResolve func(path string)
-
 func sanitizeKey(key string) (string, error) {
-	if strings.Contains(key, "..") {
-		return "", fmt.Errorf("%w: path traversal detected", ErrInvalidKey)
-	}
 	if key == "" || key == "." {
 		return "", fmt.Errorf("%w: empty key", ErrInvalidKey)
 	}
+	if strings.Contains(key, "..") {
+		return "", fmt.Errorf("%w: key %q contains a path traversal sequence", ErrInvalidKey, key)
+	}
+	if strings.ContainsRune(key, 0) {
+		return "", fmt.Errorf("%w: key %q contains a NUL byte", ErrInvalidKey, key)
+	}
 	if strings.HasPrefix(key, "/") || filepath.IsAbs(key) || filepath.VolumeName(key) != "" {
-		return "", fmt.Errorf("%w: absolute key", ErrInvalidKey)
+		return "", fmt.Errorf("%w: key %q escapes the base directory", ErrInvalidKey, key)
 	}
 	cleaned := filepath.Clean(key)
 	if filepath.ToSlash(cleaned) != key {
-		return "", fmt.Errorf("%w: key is not in its clean form", ErrInvalidKey)
+		return "", fmt.Errorf("%w: key %q is not in its clean form", ErrInvalidKey, key)
 	}
 	return cleaned, nil
 }
 
-type resolvedKey struct {
-	safeKey string
-	absBase string
-	root    string
-	path    string
+func checkWritableKey(key string) error {
+	if strings.IndexFunc(key, func(r rune) bool { return r < 0x20 || r == 0x7F }) >= 0 {
+		return fmt.Errorf("%w: key %q contains a control byte", ErrInvalidKey, key)
+	}
+	if strings.HasPrefix(key, `\`) {
+		return fmt.Errorf("%w: key %q escapes the base directory", ErrInvalidKey, key)
+	}
+	for _, part := range strings.FieldsFunc(key, func(r rune) bool { return r == '/' || r == '\\' }) {
+		if err := checkComponent(part); err != nil {
+			return fmt.Errorf("%w: key %q %s", ErrInvalidKey, key, err)
+		}
+	}
+	return nil
 }
 
-func (s *LocalStorage) resolveKey(key string) (resolvedKey, error) {
+// CheckKeySegment reports, with an error wrapping ErrInvalidKey, whether
+// segment cannot be one path component of a key LocalStorage.Save accepts.
+func CheckKeySegment(segment string) error {
+	if segment == "" || strings.ContainsAny(segment, `/\`) {
+		return fmt.Errorf("%w: key segment %q is empty or holds a path separator", ErrInvalidKey, segment)
+	}
+	if strings.IndexFunc(segment, func(r rune) bool { return r < 0x20 || r == 0x7F }) >= 0 {
+		return fmt.Errorf("%w: key segment %q contains a control byte", ErrInvalidKey, segment)
+	}
+	if err := checkComponent(segment); err != nil {
+		return fmt.Errorf("%w: key segment %q %s", ErrInvalidKey, segment, err)
+	}
+	return nil
+}
+
+func checkComponent(part string) error {
+	if strings.ContainsRune(part, ':') {
+		return errors.New("contains a Windows alternate-data-stream separator")
+	}
+	if trimmed := strings.TrimRight(part, " ."); trimmed == "" || trimmed != part {
+		return errors.New("contains a Windows-invalid path component")
+	}
+	if reservedDeviceName(part) {
+		return fmt.Errorf("contains reserved Windows device name %q", part)
+	}
+	return nil
+}
+
+// reservedDeviceName reports whether Windows reads the path component part,
+// up to its first dot, as a device such as CON or LPT1.
+func reservedDeviceName(part string) bool {
+	base, _, _ := strings.Cut(part, ".")
+	switch strings.ToUpper(base) {
+	case "CON", "PRN", "AUX", "NUL",
+		"COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
+		"LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9":
+		return true
+	}
+	return false
+}
+
+func (s *LocalStorage) resolve(key string) (path, root string, err error) {
 	safeKey, err := sanitizeKey(key)
 	if err != nil {
-		return resolvedKey{}, err
+		return "", "", err
 	}
-
-	fullPath := filepath.Join(s.baseDir, safeKey)
-
-	absBase, err := filepath.Abs(s.baseDir)
+	absBase, err := filepath.Abs(s.BaseDir)
 	if err != nil {
-		return resolvedKey{}, fmt.Errorf("resolving base dir: %w", err)
+		return "", "", fmt.Errorf("storage: resolving base dir: %w", err)
 	}
-	absPath, err := filepath.Abs(fullPath)
-	if err != nil {
-		return resolvedKey{}, fmt.Errorf("resolving file path: %w", err)
-	}
+	absPath := filepath.Join(absBase, safeKey)
 	if !underRoot(absPath, absBase) {
-		return resolvedKey{}, fmt.Errorf("%w: path escapes base directory", ErrInvalidKey)
+		return "", "", fmt.Errorf("%w: key %q escapes the base directory", ErrInvalidKey, key)
 	}
-
-	path, root, err := ResolveUnderRoot(absBase, absPath)
+	path, root, err = ResolveUnderRoot(absBase, absPath)
 	if err != nil {
-		return resolvedKey{}, err
+		return "", "", err
 	}
-	rk := resolvedKey{safeKey: safeKey, absBase: absBase, root: root, path: path}
-	if afterResolve != nil {
-		afterResolve(rk.path)
+	if localseam.AfterResolve != nil {
+		localseam.AfterResolve(path)
 	}
-	return rk, nil
+	return path, root, nil
 }
 
-func (s *LocalStorage) rootFor(rk resolvedKey) *os.Root {
+func (s *LocalStorage) rootFor(base string) *os.Root {
 	s.rootMu.Lock()
 	defer s.rootMu.Unlock()
-	if s.root != nil && s.rootBase == rk.root {
+	if s.root != nil && s.rootBase == base {
 		return s.root
 	}
-	root, err := os.OpenRoot(rk.root)
+	root, err := os.OpenRoot(base)
 	if err != nil {
 		return nil
 	}
 	if s.root != nil {
 		s.retiredRoots = append(s.retiredRoots, s.root)
 	}
-	s.root, s.rootBase = root, rk.root
+	s.root, s.rootBase = root, base
 	return root
 }
 
-func (rk resolvedKey) rel() string {
-	if rk.path == rk.root {
+func rootRel(path, root string) string {
+	if path == root {
 		return "."
 	}
-	return strings.TrimPrefix(rk.path, rk.root+string(os.PathSeparator))
+	return strings.TrimPrefix(path, root+string(os.PathSeparator))
 }
 
 // CreateTempInRoot creates a new 0o600 file in relDir under root, named by
@@ -153,219 +217,234 @@ func CreateTempInRoot(root *os.Root, relDir, pattern string) (*os.File, string, 
 	return nil, "", fmt.Errorf("temp file in %s: too many attempts", relDir)
 }
 
-// Save writes r to baseDir/key through a temp file renamed into place, so
+// Save writes r to BaseDir/key through a temp file renamed into place, so
 // a reader sees the old object or the whole new one. It refuses a key
-// [RefuseFoldedKey] refuses.
+// [RefuseFoldedKey] refuses and, for new writes only, a key that is not
+// portable to Windows or holds a control byte.
 func (s *LocalStorage) Save(ctx context.Context, key string, r io.Reader) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	rk, err := s.resolveKey(key)
+	if _, err := sanitizeKey(key); err != nil {
+		return err
+	}
+	if err := checkWritableKey(key); err != nil {
+		return err
+	}
+	dstPath, root, err := s.resolve(key)
 	if err != nil {
 		return err
 	}
-
-	scrub := func(what, path string, err error) error {
-		return fmt.Errorf("%s: %s", what, ScrubPath(err.Error(), rk.absBase, path))
-	}
-
-	if err := RefuseFoldedKey(key, rk.path, rk.root, s.rootFor(rk)); err != nil {
+	if err := RefuseFoldedKey(key, dstPath, root, s.rootFor(root)); err != nil {
 		return err
 	}
 
-	dir := filepath.Dir(rk.path)
-	root := s.rootFor(rk)
-	if root == nil {
+	dir := filepath.Dir(dstPath)
+	rt := s.rootFor(root)
+	if rt == nil {
 		if err := os.MkdirAll(dir, 0o700); err != nil {
-			return scrub("creating directories", dir, err)
+			return fmt.Errorf("storage: create directory for %q: %w", key, scrubPathError(err, "<file>"))
 		}
-		root = s.rootFor(rk)
+		rt = s.rootFor(root)
 	}
-	if root != nil {
-		rel := rk.rel()
-		if err := root.MkdirAll(filepath.Dir(rel), 0o700); err != nil {
-			return scrub("creating directories", dir, err)
+	if rt != nil {
+		if err := rt.MkdirAll(filepath.Dir(rootRel(dstPath, root)), 0o700); err != nil {
+			return fmt.Errorf("storage: create directory for %q: %w", key, scrubPathError(err, "<file>"))
 		}
-		if err := fileperm.RestrictDirectoryTree(dir, rk.root); err != nil {
-			return scrub("restricting directories", dir, err)
-		}
-		tmp, tmpRel, err := CreateTempInRoot(root, filepath.Dir(rel), ".gofastr-tmp-*")
+	}
+	if err := fileperm.RestrictDirectoryTree(dir, root); err != nil {
+		return fmt.Errorf("storage: restrict directory for %q: %w", key, scrubPathError(err, "<file>"))
+	}
+
+	tempDir := s.tempDir
+	if tempDir == "" {
+		tempDir = dir
+	}
+	if rt == nil {
+		return s.saveResolveThenOpen(ctx, key, dstPath, tempDir, root, r)
+	}
+	relTempDir := filepath.Dir(rootRel(dstPath, root))
+	if tempDir != dir {
+		absTemp, err := filepath.Abs(tempDir)
 		if err != nil {
-			return scrub("creating temp file", rel, err)
+			return fmt.Errorf("storage: resolve temp dir: %w", err)
 		}
-		renamed := false
-		defer func() {
-			if !renamed {
-				tmp.Close()
-				root.Remove(tmpRel)
-			}
-		}()
-
-		if _, err := io.Copy(tmp, r); err != nil {
-			return scrub("writing file", tmpRel, err)
+		resolvedTemp, err := filepath.EvalSymlinks(absTemp)
+		if err != nil || !underRoot(resolvedTemp, root) {
+			return s.saveResolveThenOpen(ctx, key, dstPath, tempDir, root, r)
 		}
-		if err := tmp.Sync(); err != nil {
-			return scrub("syncing file", tmpRel, err)
-		}
-		if err := tmp.Close(); err != nil {
-			return scrub("closing file", tmpRel, err)
-		}
-		if err := root.Chmod(tmpRel, 0o600); err != nil {
-			return scrub("restricting file", tmpRel, err)
-		}
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		if err := CommitUnfolded(key, rk.root, root, func() error {
-			if err := root.Rename(tmpRel, rel); err != nil {
-				return scrub("renaming into place", rk.path, err)
-			}
-			return nil
-		}); err != nil {
-			return err
-		}
-		renamed = true
-		if err := fileperm.Restrict(rk.path, false); err != nil {
-			return scrub("restricting file", rk.path, err)
-		}
-		return nil
+		relTempDir = rootRel(resolvedTemp, root)
 	}
 
-	if err := fileperm.RestrictDirectoryTree(dir, rk.root); err != nil {
-		return scrub("restricting directories", dir, err)
-	}
-	tmp, err := os.CreateTemp(dir, ".gofastr-tmp-*")
+	tmpFile, tmpRel, err := CreateTempInRoot(rt, relTempDir, ".gofastr-tmp-*")
 	if err != nil {
-		return scrub("creating temp file", dir, err)
+		return fmt.Errorf("storage: create temp file: %w", scrubPathError(err, "<file>"))
 	}
-	tmpPath := tmp.Name()
-	renamed := false
+	success := false
 	defer func() {
-		if !renamed {
-			tmp.Close()
-			os.Remove(tmpPath)
+		if !success {
+			tmpFile.Close()
+			rt.Remove(tmpRel)
 		}
 	}()
+	if err := s.fill(tmpFile, r); err != nil {
+		return err
+	}
+	if err := rt.Chmod(tmpRel, s.mode()); err != nil {
+		return fmt.Errorf("storage: chmod temp file: %w", scrubPathError(err, "<file>"))
+	}
+	rel := rootRel(dstPath, root)
+	if err := s.commit(ctx, key, root, dstPath, rt, func() error {
+		return rt.Rename(tmpRel, rel)
+	}); err != nil {
+		return err
+	}
+	success = true
+	return nil
+}
 
+func (s *LocalStorage) mode() os.FileMode {
+	if s.fileMode == 0 {
+		return 0o600
+	}
+	return s.fileMode
+}
+
+func (s *LocalStorage) fill(tmp *os.File, r io.Reader) error {
 	if _, err := io.Copy(tmp, r); err != nil {
-		return scrub("writing file", tmpPath, err)
+		return fmt.Errorf("storage: write temp file: %w", scrubPathError(err, "<file>"))
 	}
 	if err := tmp.Sync(); err != nil {
-		return scrub("syncing file", tmpPath, err)
+		return fmt.Errorf("storage: sync temp file: %w", scrubPathError(err, "<file>"))
 	}
 	if err := tmp.Close(); err != nil {
-		return scrub("closing file", tmpPath, err)
+		return fmt.Errorf("storage: close temp file: %w", scrubPathError(err, "<file>"))
 	}
-	if err := os.Chmod(tmpPath, 0o600); err != nil {
-		return scrub("restricting file", tmpPath, err)
-	}
+	return nil
+}
 
+func (s *LocalStorage) commit(ctx context.Context, key, root, dstPath string, rt *os.Root, rename func() error) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if err := CommitUnfolded(key, rk.root, nil, func() error {
-		if err := os.Rename(tmpPath, rk.path); err != nil {
-			return scrub("renaming into place", rk.path, err)
+	if err := CommitUnfolded(key, root, rt, func() error {
+		if err := rename(); err != nil {
+			return fmt.Errorf("storage: rename temp to final: %s", ScrubPath(scrubPathError(err, "<file>").Error(), root, dstPath))
 		}
 		return nil
 	}); err != nil {
 		return err
 	}
-	renamed = true
-	if err := fileperm.Restrict(rk.path, false); err != nil {
-		return scrub("restricting file", rk.path, err)
+	if err := fileperm.Restrict(dstPath, false); err != nil {
+		return fmt.Errorf("storage: restrict file for %q: %w", key, scrubPathError(err, "<file>"))
 	}
-
 	return nil
 }
 
-// Delete removes the object at key; a directory or missing key is an
-// error wrapping os.ErrNotExist.
+func (s *LocalStorage) saveResolveThenOpen(ctx context.Context, key, dstPath, tempDir, root string, r io.Reader) error {
+	tmpFile, err := os.CreateTemp(tempDir, ".gofastr-tmp-*")
+	if err != nil {
+		return fmt.Errorf("storage: create temp file: %w", scrubPathError(err, "<file>"))
+	}
+	tmpPath := tmpFile.Name()
+	success := false
+	defer func() {
+		if !success {
+			tmpFile.Close()
+			os.Remove(tmpPath)
+		}
+	}()
+	if err := s.fill(tmpFile, r); err != nil {
+		return err
+	}
+	if err := os.Chmod(tmpPath, s.mode()); err != nil {
+		return fmt.Errorf("storage: chmod temp file: %w", scrubPathError(err, "<file>"))
+	}
+	if err := s.commit(ctx, key, root, dstPath, nil, func() error {
+		return os.Rename(tmpPath, dstPath)
+	}); err != nil {
+		return err
+	}
+	success = true
+	return nil
+}
+
+// Delete removes the object at key. A missing key and a key naming a
+// directory return nil, and the directory stays.
 func (s *LocalStorage) Delete(ctx context.Context, key string) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	rk, err := s.resolveKey(key)
+	path, root, err := s.resolve(key)
 	if err != nil {
 		return err
 	}
-
-	root := s.rootFor(rk)
-	var rmErr error
-	if err := CommitUnfolded(key, rk.root, root, func() error {
+	rt := s.rootFor(root)
+	return CommitUnfolded(key, root, rt, func() error {
 		var fi os.FileInfo
-		var stErr error
-		if root != nil {
-			fi, stErr = root.Lstat(rk.rel())
+		var err error
+		if rt != nil {
+			fi, err = rt.Lstat(rootRel(path, root))
 		} else {
-			fi, stErr = os.Lstat(rk.path)
+			fi, err = os.Lstat(path)
 		}
-		if stErr == nil && fi.IsDir() {
-			rmErr = &os.PathError{Op: "remove", Path: rk.path, Err: os.ErrNotExist}
+		if err == nil && fi.IsDir() {
 			return nil
 		}
-		if root != nil {
-			rmErr = root.Remove(rk.rel())
+		if rt != nil {
+			err = rt.Remove(rootRel(path, root))
 		} else {
-			rmErr = os.Remove(rk.path)
+			err = os.Remove(path)
+		}
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("storage: delete %q: %w", key, scrubPathError(err, "<file>"))
 		}
 		return nil
-	}); err != nil {
-		return err
-	}
-	if rmErr != nil {
-		msg := ScrubPath(rmErr.Error(), rk.absBase, rk.path)
-		if errors.Is(rmErr, os.ErrNotExist) {
-			return fmt.Errorf("deleting file: %s: %w", msg, os.ErrNotExist)
-		}
-		return fmt.Errorf("deleting file: %s", msg)
-	}
-
-	return nil
+	})
 }
 
 // Get opens the object at key, or returns an error wrapping [ErrNotFound]
 // for a missing key or a directory. No error names an absolute path.
-func (s *LocalStorage) Get(_ context.Context, key string) (io.ReadCloser, error) {
-	return s.open(key)
+func (s *LocalStorage) Get(ctx context.Context, key string) (io.ReadCloser, error) {
+	return s.open(ctx, key)
 }
 
 // GetRange implements [RangeGetter] through the same open as Get.
-func (s *LocalStorage) GetRange(_ context.Context, key string) (io.ReadSeekCloser, error) {
-	return s.open(key)
+func (s *LocalStorage) GetRange(ctx context.Context, key string) (io.ReadSeekCloser, error) {
+	return s.open(ctx, key)
 }
 
-func (s *LocalStorage) open(key string) (*os.File, error) {
-	rk, err := s.resolveKey(key)
+func (s *LocalStorage) open(ctx context.Context, key string) (*os.File, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	path, root, err := s.resolve(key)
 	if err != nil {
 		return nil, err
 	}
-
-	root := s.rootFor(rk)
-	if err := RefuseFoldedKey(key, "", rk.root, root); err != nil {
+	rt := s.rootFor(root)
+	if err := RefuseFoldedKey(key, path, root, rt); err != nil {
 		return nil, err
 	}
-
 	var f *os.File
-	if root != nil {
-		f, err = root.Open(rk.rel())
+	if rt != nil {
+		f, err = rt.Open(rootRel(path, root))
 	} else {
-		f, err = os.Open(rk.path)
+		f, err = os.Open(path)
 	}
 	if err != nil {
-		if os.IsNotExist(err) {
-			return nil, fmt.Errorf("%w: %s", ErrNotFound, rk.safeKey)
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, fmt.Errorf("%w: %q", ErrNotFound, key)
 		}
-		return nil, fmt.Errorf("opening file: %s", ScrubPath(err.Error(), rk.absBase, rk.path))
+		return nil, fmt.Errorf("storage: open %q: %w", key, scrubPathError(err, "<file>"))
 	}
 	if fi, err := f.Stat(); err != nil || fi.IsDir() {
 		f.Close()
 		if err != nil {
-			return nil, fmt.Errorf("opening file: %s", ScrubPath(err.Error(), rk.absBase, rk.path))
+			return nil, fmt.Errorf("storage: open %q: %w", key, scrubPathError(err, "<file>"))
 		}
-		return nil, fmt.Errorf("%w: %s", ErrNotFound, rk.safeKey)
+		return nil, fmt.Errorf("%w: %q", ErrNotFound, key)
 	}
-
 	return f, nil
 }
 
@@ -439,29 +518,29 @@ func ScrubPath(msg, base, full string) string {
 }
 
 // Exists reports whether an object, not a directory, is stored at key.
-func (s *LocalStorage) Exists(_ context.Context, key string) (bool, error) {
-	rk, err := s.resolveKey(key)
+func (s *LocalStorage) Exists(ctx context.Context, key string) (bool, error) {
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
+	path, root, err := s.resolve(key)
 	if err != nil {
 		return false, err
 	}
-
-	root := s.rootFor(rk)
-	if err := RefuseFoldedKey(key, "", rk.root, root); err != nil {
+	rt := s.rootFor(root)
+	if err := RefuseFoldedKey(key, path, root, rt); err != nil {
 		return false, err
 	}
-
 	var fi os.FileInfo
-	if root != nil {
-		fi, err = root.Stat(rk.rel())
+	if rt != nil {
+		fi, err = rt.Stat(rootRel(path, root))
 	} else {
-		fi, err = os.Stat(rk.path)
+		fi, err = os.Stat(path)
 	}
 	if err != nil {
-		if os.IsNotExist(err) {
+		if errors.Is(err, os.ErrNotExist) {
 			return false, nil
 		}
-		return false, fmt.Errorf("checking file: %s", ScrubPath(err.Error(), rk.absBase, rk.path))
+		return false, fmt.Errorf("storage: stat %q: %w", key, scrubPathError(err, "<file>"))
 	}
-
 	return !fi.IsDir(), nil
 }

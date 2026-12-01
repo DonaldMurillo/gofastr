@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/DonaldMurillo/gofastr/core/mcp"
 	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/control/auth"
 )
 
@@ -26,7 +27,7 @@ import (
 //
 // Property: tools/call arguments refuse ambiguity at every nesting depth,
 // matching core MCP's any-depth rule — a duplicate or case-folded key
-// anywhere inside params/arguments must answer -32602 instead of
+// anywhere inside params/arguments must be refused instead of
 // dispatching, so no first-read intermediary (proxy, WAF, audit logger)
 // can disagree with the executor about which command ran.
 //
@@ -39,7 +40,7 @@ import (
 // {"sessionId":<real>,"meta":{"x":1,"x":2}} dispatches the tool and
 // answers a plain result — the nested duplicate never trips the
 // top-level-only walk; the folded "X"/"x" spelling dispatches too. Core
-// MCP answers -32602 for the same bytes.
+// MCP answers 400 and -32600 for the same bytes.
 //
 // Fix direction: swap CheckTopLevelKeys for CheckObjectKeys inside
 // unmarshalMCPObject — one line, same Unknown-field tolerance (the walk
@@ -47,7 +48,7 @@ import (
 // existing -32602 arm.
 
 // TestMCPArgsRedNestedAmbiguityRefused: tools/call whose arguments carry a
-// duplicate or case-folded key one level down must be refused with -32602.
+// duplicate or case-folded key one level down is refused with 400 and -32600.
 // The flat-clean guard proves unknown fields stay tolerated and dispatch
 // still works, so the refusal demanded below can only come from depth.
 func TestMCPArgsRedNestedAmbiguityRefused(t *testing.T) {
@@ -82,8 +83,8 @@ func TestMCPArgsRedNestedAmbiguityRefused(t *testing.T) {
 				} `json:"error"`
 			}
 			_ = json.Unmarshal([]byte(raw), &resp)
-			if code != http.StatusOK || resp.Error == nil || resp.Error.Code != -32602 {
-				t.Errorf("SECURITY: [harness-mcp-args-depth] tools/call executed with ambiguous nested argument keys: status=%d body=%.200s — unmarshalMCPObject walks only top-level keys (CheckTopLevelKeys) while core MCP enforces the no-ambiguity rule at every depth (protocol.go:63-77, TestParamsDuplicateKeysRefused), so a duplicate/case-folded key inside arguments resolves last-wins and the tool dispatches under args a first-read intermediary parsed differently; answer -32602 via the any-depth CheckObjectKeys walk", code, raw)
+			if code != http.StatusBadRequest || resp.Error == nil || resp.Error.Code != mcp.ErrInvalidRequest {
+				t.Errorf("SECURITY: [harness-mcp-args-depth] tools/call executed with ambiguous nested argument keys: status=%d body=%.200s — unmarshalMCPObject walks only top-level keys (CheckTopLevelKeys) while core MCP enforces the no-ambiguity rule at every depth (protocol.go:63-77, TestParamsDuplicateKeysRefused), so a duplicate/case-folded key inside arguments resolves last-wins and the tool dispatches under args a first-read intermediary parsed differently; answer 400 and -32600 through mcp.DecodeEnvelope as core/mcp does", code, raw)
 			}
 		})
 	}

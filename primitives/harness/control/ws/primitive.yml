@@ -19,7 +19,7 @@ invariants:
     enforced_by:
       - test: framework/experimental/harness/control/ws.TestWSSocketsRedCappedPerToken
   - id: every-frame-is-scoped
-    rule: Each command frame is refused unless the token still verifies, allows the command kind, and the body names the socket's own session (Attach and Detach instead need the token to allow the named session); a frame that fails verification also closes the socket.
+    rule: Each command frame is refused unless the token still verifies, allows the command kind, and the body names the socket's own session (Attach and Detach instead need the token to allow the named session); a frame that fails verification also closes the socket with status 1008.
     enforced_by:
       - test: framework/experimental/harness/control/ws.TestWSTokenCommandScopeEnforced
       - test: framework/experimental/harness/control/ws.TestWSTokenSessionScopeOnCommandBody
@@ -42,12 +42,12 @@ invariants:
     enforced_by:
       - test: framework/experimental/harness/control/ws.TestWSHandshakeAndCommand
   - id: fragmentation-follows-rfc6455
-    rule: A fragmented text message is assembled and run once complete; a continuation with no open message, a text frame inside an open one, a fragmented control frame or a control frame over 125 bytes closes the socket.
+    rule: A fragmented text message is assembled and run once complete; a continuation with no open message, a text frame inside an open one, a fragmented control frame, a control frame over 125 bytes, an unmasked frame or a reserved opcode closes the socket with status 1002, and a message past the cap with 1009.
     enforced_by:
       - test: framework/experimental/harness/control/ws.TestWSFragmentedCommandRuns
       - test: framework/experimental/harness/control/ws.TestWSFragmentErrorsClose
   - id: message-cap-spans-fragments
-    rule: One frame and one assembled message together never hold more than 16 MiB, and a frame past what is left of that cap closes the socket.
+    rule: One frame and one assembled message together never hold more than gate.MaxCommandBytes, and a frame past what is left of that cap closes the socket.
     enforced_by:
       - test: framework/experimental/harness/control/ws.TestWSFragmentErrorsClose
   - id: payload-grows-as-delivered

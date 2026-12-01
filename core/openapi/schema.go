@@ -1,108 +1,21 @@
 package openapi
 
-import (
-	"math"
-	"slices"
-
-	"github.com/DonaldMurillo/gofastr/core/schema"
-)
+import "github.com/DonaldMurillo/gofastr/core/schema"
 
 // FieldToSchema returns the OpenAPI 3.1 schema object for one field.
 func FieldToSchema(field schema.Field) map[string]any {
-	prop := map[string]any{}
-
+	prop := schema.FieldProperty(field)
 	switch field.Type {
-	case schema.String, schema.Text:
-		prop["type"] = "string"
-		if field.Type == schema.Text {
-			prop["format"] = "textarea"
-		}
-		if field.Min != nil {
-			if n, ok := schema.LengthBound(*field.Min, math.Ceil); ok {
-				prop["minLength"] = n
-			}
-		}
-		if field.Max != nil {
-			if n, ok := schema.LengthBound(*field.Max, math.Floor); ok {
-				prop["maxLength"] = n
-			}
-		}
-		if field.Pattern != "" {
-			prop["pattern"] = field.Pattern
-		}
-
-	case schema.Int:
-		prop["type"] = "integer"
-		if field.Min != nil {
-			prop["minimum"] = *field.Min
-		}
-		if field.Max != nil {
-			prop["maximum"] = *field.Max
-		}
-
-	case schema.Float:
-		prop["type"] = "number"
-		if field.Min != nil {
-			prop["minimum"] = *field.Min
-		}
-		if field.Max != nil {
-			prop["maximum"] = *field.Max
-		}
-
-	case schema.Decimal:
-		prop["type"] = "string"
-		prop["format"] = "decimal"
-
-	case schema.Bool:
-		prop["type"] = "boolean"
-
-	case schema.Enum:
-		prop["type"] = "string"
-		if len(field.Values) > 0 {
-			prop["enum"] = slices.Clone(field.Values)
-		}
-
-	case schema.UUID:
-		prop["type"] = "string"
-		prop["format"] = "uuid"
-
-	case schema.Timestamp:
-		prop["type"] = "string"
-		prop["format"] = "date-time"
-
-	case schema.Date:
-		prop["type"] = "string"
-		prop["format"] = "date"
-
-	case schema.JSON:
-
 	case schema.Relation:
-		prop["type"] = "string"
 		prop["format"] = "uuid"
-		if field.To != "" {
-			prop["x-relation"] = field.To
-		}
-		if field.Many {
-			prop["x-many"] = true
-		}
-
-	case schema.Image:
-		prop["type"] = "string"
-		prop["format"] = "uri"
-
 	case schema.File:
-		prop["type"] = "string"
 		prop["format"] = "binary"
+	default:
+		// Every other type keeps FieldProperty's format.
 	}
-
-	if field.Default != nil {
-		prop["default"] = field.Default
-	}
-
 	if field.ReadOnly || field.AutoGenerate != schema.AutoNone {
 		prop["readOnly"] = true
 	}
-
 	return prop
 }
 
