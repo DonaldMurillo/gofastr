@@ -23,6 +23,10 @@ invariants:
     rule: A JPEG Quality of 0 encodes at 80, and a quality outside 1..100 is clamped into it.
     enforced_by:
       - test: framework/image.TestSweepImageEncoderOptionDefaultsAndClamps
+  - id: options-read-one-way
+    rule: JPEG, PNG, GIF, TIFF and WebP read their options through firstOption, so no options is the zero value and only the first of several counts, and a GIF NumColors of 0 encodes 256 colours.
+    enforced_by:
+      - test: framework/image.TestEncodersTakeTheFirstOption
   - id: webp-zero-value-is-lossless
     rule: WebP with zero options encodes lossless VP8L that decodes back to the same pixels.
     enforced_by:

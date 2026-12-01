@@ -95,18 +95,23 @@ type JPEGOptions struct {
 
 // JPEG selects JPEG output.
 func (i *Image) JPEG(opts ...JPEGOptions) *Encoder {
-	o := JPEGOptions{}
+	quality := clampInt(firstOption(opts).Quality, 80, 1, 100)
+	return i.encoder(FormatJPEG, func(w io.Writer, img stdimage.Image) error {
+		return jpeg.Encode(w, img, &jpeg.Options{Quality: quality})
+	})
+}
+
+// firstOption returns opts[0], or the zero options when none are given.
+func firstOption[O any](opts []O) O {
+	var o O
 	if len(opts) > 0 {
 		o = opts[0]
 	}
-	o.Quality = clampInt(o.Quality, 80, 1, 100)
-	return &Encoder{
-		img:    i,
-		format: FormatJPEG,
-		encode: func(w io.Writer, img stdimage.Image) error {
-			return jpeg.Encode(w, img, &jpeg.Options{Quality: o.Quality})
-		},
-	}
+	return o
+}
+
+func (i *Image) encoder(f Format, encode func(io.Writer, stdimage.Image) error) *Encoder {
+	return &Encoder{img: i, format: f, encode: encode}
 }
 
 func clampInt(v, def, lo, hi int) int {
@@ -130,23 +135,12 @@ type PNGOptions struct {
 
 // PNG selects PNG output.
 func (i *Image) PNG(opts ...PNGOptions) *Encoder {
-	o := PNGOptions{}
-	if len(opts) > 0 {
-		o = opts[0]
-	}
+	o := firstOption(opts)
 	if o.Compression < -3 || o.Compression > 0 {
-		return &Encoder{
-			img:    i,
-			format: FormatPNG,
-			err:    fmt.Errorf("image: PNGOptions.Compression %d out of valid range [-3, 0]", o.Compression),
-		}
+		return &Encoder{img: i, format: FormatPNG, err: fmt.Errorf("image: PNGOptions.Compression %d out of valid range [-3, 0]", o.Compression)}
 	}
 	enc := png.Encoder{CompressionLevel: o.Compression}
-	return &Encoder{
-		img:    i,
-		format: FormatPNG,
-		encode: func(w io.Writer, img stdimage.Image) error { return enc.Encode(w, img) },
-	}
+	return i.encoder(FormatPNG, func(w io.Writer, img stdimage.Image) error { return enc.Encode(w, img) })
 }
 
 // GIFOptions configures GIF encoding.
@@ -157,27 +151,15 @@ type GIFOptions struct {
 
 // GIF selects GIF output.
 func (i *Image) GIF(opts ...GIFOptions) *Encoder {
-	o := GIFOptions{}
-	if len(opts) > 0 {
-		o = opts[0]
-	}
-	o.NumColors = clampInt(o.NumColors, 256, 1, 256)
-	return &Encoder{
-		img:    i,
-		format: FormatGIF,
-		encode: func(w io.Writer, img stdimage.Image) error {
-			return gif.Encode(w, img, &gif.Options{NumColors: o.NumColors})
-		},
-	}
+	colors := clampInt(firstOption(opts).NumColors, 256, 1, 256)
+	return i.encoder(FormatGIF, func(w io.Writer, img stdimage.Image) error {
+		return gif.Encode(w, img, &gif.Options{NumColors: colors})
+	})
 }
 
 // BMP selects BMP output.
 func (i *Image) BMP() *Encoder {
-	return &Encoder{
-		img:    i,
-		format: FormatBMP,
-		encode: func(w io.Writer, img stdimage.Image) error { return bmp.Encode(w, img) },
-	}
+	return i.encoder(FormatBMP, bmp.Encode)
 }
 
 // TIFFOptions configures TIFF encoding.
@@ -188,17 +170,10 @@ type TIFFOptions struct {
 
 // TIFF selects TIFF output.
 func (i *Image) TIFF(opts ...TIFFOptions) *Encoder {
-	o := TIFFOptions{}
-	if len(opts) > 0 {
-		o = opts[0]
-	}
-	return &Encoder{
-		img:    i,
-		format: FormatTIFF,
-		encode: func(w io.Writer, img stdimage.Image) error {
-			return tiff.Encode(w, img, &tiff.Options{Compression: o.Compression, Predictor: o.Predictor})
-		},
-	}
+	o := firstOption(opts)
+	return i.encoder(FormatTIFF, func(w io.Writer, img stdimage.Image) error {
+		return tiff.Encode(w, img, &tiff.Options{Compression: o.Compression, Predictor: o.Predictor})
+	})
 }
 
 // WebPOptions configures WebP encoding. The zero value is lossless.
@@ -209,20 +184,8 @@ type WebPOptions struct {
 
 // WebP selects lossless WebP output.
 func (i *Image) WebP(opts ...WebPOptions) *Encoder {
-	var o WebPOptions
-	if len(opts) > 0 {
-		o = opts[0]
+	if firstOption(opts).Lossy {
+		return &Encoder{img: i, format: FormatWebP, err: fmt.Errorf("%w: lossy WebP is not implemented", ErrFormatUnsupported)}
 	}
-	if o.Lossy {
-		return &Encoder{
-			img:    i,
-			format: FormatWebP,
-			err:    fmt.Errorf("%w: lossy WebP is not implemented", ErrFormatUnsupported),
-		}
-	}
-	return &Encoder{
-		img:    i,
-		format: FormatWebP,
-		encode: encodeWebPLossless,
-	}
+	return i.encoder(FormatWebP, encodeWebPLossless)
 }
