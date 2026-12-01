@@ -122,6 +122,15 @@ func (b *Builder) planRedirects(locales []exportLocale, redirects []exportRedire
 	return plan, nil
 }
 
+func (plan *redirectPlan) checkStub(rel string) error {
+	for _, stub := range plan.stubs {
+		if foldPath(stub.rel) == foldPath(rel) {
+			return fmt.Errorf("static: redirect source %q conflicts with generated file %q; move the file or change the redirect source", stub.from, "/"+rel)
+		}
+	}
+	return nil
+}
+
 func (b *Builder) publishRedirects(plan *redirectPlan) error {
 	for _, stub := range plan.stubs {
 		dst := filepath.Join(b.OutDir, filepath.FromSlash(stub.rel))
