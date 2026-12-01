@@ -99,6 +99,11 @@ func TestUserEnvFailsClosedOnProxyCredentials(t *testing.T) {
 		"https://goproxy.example/mod?token=secret,direct",
 		"http://proxy.example:3128?token=secret",
 		"proxy.example:3128?token=secret",
+		"http://u:pa/ss@proxy:3128",
+		"u:/secret@proxy:3128",
+		"//u:/p@proxy:3128",
+		"proxy.example:/x?token=secret",
+		"http://proxy\thttp://u:p@x",
 	} {
 		got := userEnv([]string{"HTTPS_PROXY=" + v, "GOPROXY=" + v}, "/root", "/home/eval", "eval", "/work/tmp-eval")
 		for _, kv := range got {
@@ -136,6 +141,15 @@ func TestUserEnvReadsGoSettingsByTheirOwnSyntax(t *testing.T) {
 			if strings.HasPrefix(out, k+"=") {
 				t.Errorf("userEnv passed %q from %q: it names a path in the invoker's home", out, kv)
 			}
+		}
+	}
+}
+
+func TestUserEnvKeepsLocaleModifiers(t *testing.T) {
+	got := userEnv([]string{"LANG=sr_RS@latin", "LC_ALL=de_DE@euro"}, "/root", "/home/eval", "eval", "/work/tmp-eval")
+	for _, want := range []string{"LANG=sr_RS@latin", "LC_ALL=de_DE@euro"} {
+		if !slices.Contains(got, want) {
+			t.Errorf("a locale modifier was dropped as a login: %q not in %q", want, got)
 		}
 	}
 }
