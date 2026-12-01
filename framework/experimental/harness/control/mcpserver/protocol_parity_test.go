@@ -106,6 +106,8 @@ func TestMCPProtocolParity(t *testing.T) {
 		{"ping", `{"jsonrpc":"2.0","id":6,"method":"ping"}`, nil},
 		{"batch", `[{"jsonrpc":"2.0","id":7,"method":"tools/list"}]`, nil},
 		{"per-request revision header without _meta", `{"jsonrpc":"2.0","id":8,"method":"tools/list"}`, []string{"2026-07-28"}},
+		{"pretty-printed request", "{\n  \"jsonrpc\": \"2.0\",\n  \"id\": 10,\n  \"method\": \"tools/list\"\n}", nil},
+		{"two messages in one POST", "{\"jsonrpc\":\"2.0\",\"id\":11,\"method\":\"ping\"}\n{\"jsonrpc\":\"2.0\",\"id\":12,\"method\":\"ping\"}", nil},
 		{"_meta revision without headers", `{"jsonrpc":"2.0","id":9,"method":"tools/list","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28"}}}`, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
