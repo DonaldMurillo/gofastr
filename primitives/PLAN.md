@@ -488,18 +488,33 @@ code cannot be shared, with a parity test.
 Done when `go run ./cmd/primitives lint` counts no twin whose reason is
 work not yet done.
 
-Status: lint can now count it. A twins entry that stays apart says
-`status: apart` and names its `parity` tests, and lint refuses one that
-names none; an entry without `status` is left to merge. Lint reports
-`156 twins left to merge, 1 kept apart`: the auth battery's copy of
-`mountpath.NormalizePrefix`, which `gofastr unmount` keeps from importing
-`internal/`. Next: sort the 156, merge the ones that can be merged and
-mark the rest apart (`battery/relay`'s copy of the path checks is the
-same case). The first merges are the
-three the `internal/analyzers` sweep found across its agents:
-`recovercallback`'s copies of the `astx` plumbing checks, `rootwrite`'s
-`callerParams` and `rootread`'s `scopeOf`, and the read-to-EOF sink table
-of `unboundedresp` and `unboundedbody`.
+Status: done. A twins entry that stays apart says `status: apart` and
+names its `parity` tests, and lint refuses one that names none; an entry
+without `status` is left to merge. On 2026-11-30 lint reported 157 twins
+left to merge and 1 kept apart. After the twins stack (seven area groups
+and two second passes, each a PR) it reports `0 twins left to merge, 42
+kept apart`:
+
+- 116 entries are gone: merged into one implementation that every site
+  calls, with an invariant and a test that fails when a site stops
+  calling it, or, for six of them, recorded as not twins with a decision.
+- 41 entries moved to `status: apart`, each with a `why` that names why
+  the code cannot be shared (Go against `runtime.js`, a memory store
+  against a SQL one, a dialect's SQL, a battery that `gofastr unmount`
+  keeps from importing `internal/`) and a parity test seen failing on a
+  break of every site that runs here. The Postgres and pgvector arms were
+  seen failing against local Postgres 16 and the pgvector/pgvector:pg16
+  image.
+- Three entries needed the owner: the harness's client identity is now a
+  per-connection ID plus a principal from the token, the two local
+  storage backends merged with Delete of a missing key returning nil, and
+  the ZAI model catalog and prices are one table taken from OpenRouter's
+  list on 2026-12-01.
+
+The merges fixed 24 bugs that one copy had and the other did
+not, each with a test that failed before the fix (listed in each PR and
+in CHANGELOG). The skill's other exit criteria (retired packages, two
+quiet hunt rounds) belong to the hunts, not to this step.
 
 ### 4. Cover the rest of the framework
 
