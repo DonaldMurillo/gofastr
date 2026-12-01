@@ -1,7 +1,6 @@
 package main
 
 import (
-	"net/url"
 	"path/filepath"
 	"strings"
 )
@@ -60,13 +59,24 @@ func userEnv(env []string, invokerHome, home, name, tmp string) []string {
 	return out
 }
 
-// carriesUserinfo reports whether any comma-, pipe- or space-separated
-// part of v is a URL with a user or password in it, as a proxy or a
-// GOPROXY entry can be.
+// carriesUserinfo reports whether v may hold a user or password, failing
+// closed: proxies accept a value with no scheme (user:pass@host:port), and
+// a password with an unescaped reserved byte does not parse as a URL, so
+// any @ in a URL's authority, or in a part that is not an absolute path,
+// counts. A directory such as /opt/go@1.27/bin is a path, not a login.
 func carriesUserinfo(v string) bool {
 	for _, part := range strings.FieldsFunc(v, func(r rune) bool { return r == ',' || r == '|' || r == ' ' }) {
-		if u, err := url.Parse(part); err == nil && u.User != nil {
-			return true
+		if _, rest, ok := strings.Cut(part, "://"); ok {
+			authority, _, _ := strings.Cut(rest, "/")
+			if strings.Contains(authority, "@") {
+				return true
+			}
+			continue
+		}
+		for _, sub := range filepath.SplitList(part) {
+			if strings.Contains(sub, "@") && !filepath.IsAbs(sub) {
+				return true
+			}
 		}
 	}
 	return false
