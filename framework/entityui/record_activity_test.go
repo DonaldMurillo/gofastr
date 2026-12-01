@@ -24,19 +24,29 @@ func invoiceUIWithChanges(t *testing.T, before, after map[string]any) *testUI {
 	}}}))
 }
 
+// wantActivityForChange renders the activity of a one-entry update trail
+// moving before to after and wants it to carry want and none of notWant.
+func wantActivityForChange(t *testing.T, before, after map[string]any, want string, notWant ...string) {
+	t.Helper()
+	body := activityBody(t, invoiceUIWithChanges(t, before, after))
+	if !strings.Contains(body, want) {
+		t.Fatalf("the activity lacks %s:\n%s", want, body)
+	}
+	for _, bad := range notWant {
+		if strings.Contains(body, bad) {
+			t.Fatalf("the activity carries %s:\n%s", bad, body)
+		}
+	}
+}
+
 // The audit log stores wire names (issuedOn, customerId): a multi-word
 // field's change is listed, and an unchanged one is not.
 func TestActivityListsWireNamedFields(t *testing.T) {
-	x := invoiceUIWithChanges(t,
+	wantActivityForChange(t,
 		map[string]any{"issuedOn": "2026-01-05", "customerId": "c1", "memo": "same"},
-		map[string]any{"issuedOn": "2026-02-09", "customerId": "c1", "memo": "same"})
-	body := activityBody(t, x)
-	if !strings.Contains(body, `data-cui-internal="">Issued On</span>`) {
-		t.Fatalf("a wire-named field's change is missing:\n%s", body)
-	}
-	if strings.Contains(body, `data-cui-internal="">Customer</span>`) || strings.Contains(body, `data-cui-internal="">Memo</span>`) {
-		t.Fatalf("an unchanged field is listed as a change:\n%s", body)
-	}
+		map[string]any{"issuedOn": "2026-02-09", "customerId": "c1", "memo": "same"},
+		`data-cui-internal="">Issued On</span>`,
+		`data-cui-internal="">Customer</span>`, `data-cui-internal="">Memo</span>`)
 }
 
 // WithActorName names the actor, escaped; a resolver that panics leaves
@@ -90,14 +100,9 @@ func TestSnapshotTitle(t *testing.T) {
 // An update that moved only a stamp or a masked column reads as a save,
 // with no change list: "made changes" would claim what it cannot show.
 func TestActivityEmptyUpdateReadsAsSave(t *testing.T) {
-	x := invoiceUIWithChanges(t,
+	wantActivityForChange(t,
 		map[string]any{"number": "INV-1", "token": "a", "updatedAt": "2026-01-01T00:00:00Z"},
-		map[string]any{"number": "INV-1", "token": "b", "updatedAt": "2026-01-02T00:00:00Z"})
-	body := activityBody(t, x)
-	if !strings.Contains(body, "<strong>u1</strong> saved this invoice") {
-		t.Fatalf("an update with no visible change must read as a save:\n%s", body)
-	}
-	if strings.Contains(body, "made changes") || strings.Contains(body, "fui-change-list") {
-		t.Fatalf("an update with no visible change claims changes:\n%s", body)
-	}
+		map[string]any{"number": "INV-1", "token": "b", "updatedAt": "2026-01-02T00:00:00Z"},
+		"<strong>u1</strong> saved this invoice",
+		"made changes", "fui-change-list")
 }
