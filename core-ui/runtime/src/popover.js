@@ -92,6 +92,7 @@
       window.removeEventListener('scroll', widget.anchorScroll, { capture: true });
       widget.anchorScroll = null;
     }
+    widget.anchorSeen?.disconnect();
     // Mark trigger as the currently-active source.
     trigger.classList.add('is-popover-trigger-active');
     trigger.setAttribute('data-cui-popover-trigger', name);
@@ -216,6 +217,16 @@
     window.addEventListener('scroll', onScroll, { passive: true, capture: true });
     widget.anchorResize = onResize;
     widget.anchorScroll = onScroll;
+    // The popover goes with where its trigger is on screen: hidden while
+    // the trigger is scrolled out of view or clipped by a box that
+    // scrolls, shown when it comes back (the tooltip's rule, twinned),
+    // and closed by place() the moment the trigger leaves the page or
+    // stops being laid out, with no scroll needed to notice.
+    widget.anchorSeen = new IntersectionObserver(([e]) => {
+      root.style.visibility = e.isIntersecting ? '' : 'hidden';
+      schedulePlace();
+    });
+    widget.anchorSeen.observe(trigger);
   };
 
   // Dismissal (Escape or an outside click) returns focus to the
@@ -243,6 +254,7 @@
     // Out of the top layer before teardown, so a hydrated root that is
     // only re-hidden opens as a fresh popover next time.
     if (w && w.removeAttribute) w.removeAttribute('popover');
+    st.anchorSeen?.disconnect();
     if (w && w.__cuiMoved) { w.__cuiMoved = false; NS.doc.appendBody(w); }
     if (back) {
       try { at.focus({ preventScroll: true }); } catch (_) {}
