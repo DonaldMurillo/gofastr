@@ -154,20 +154,28 @@ By default the agent and the grading `go test` run as whoever runs the
 eval, often root in a container. Root passes every permission check, so
 a test that blocks a write with file modes behaves differently for it,
 and an agent can spend a turn on that. `-as-user <name>` runs each
-cell's agent and its grading `go test` as that local account. The eval
-itself still runs as root: it builds the cells, runs git and grades.
+cell's agent, its grading `go test`, the `gofastr verify` check and
+every `git` command in the cell as that local account. The eval itself
+still runs as root: it builds the cells and grades the results.
 
 - **Sign-in:** the account must already be signed in to Claude Code on
   its own, for example by running `claude login` as that account. The
   eval never copies root's credentials.
 - **Environment:** the account gets its own `HOME`, `USER`, `LOGNAME`,
-  `TMPDIR`, `GOPATH` and `GOCACHE`. Any variable that points inside
-  root's home is left out of its environment, and so is any `PATH`
-  entry there. A CA bundle under root's home has to be put somewhere
-  the account can read.
+  `TMPDIR`, `GOPATH` and `GOCACHE`, and only these of the eval's
+  variables: `PATH`, locale and terminal settings, proxies, CA bundles
+  and the Go toolchain settings (`GOFLAGS`, `GOPROXY`, `GOTOOLCHAIN` and
+  the like). API keys, tokens and every other variable stay with root.
+  So does any of those whose value is a URL with a user or password in
+  it, any value inside root's home, and any `PATH` entry there. A CA
+  bundle under root's home has to be put somewhere the account can
+  read.
+- **Git:** the agent can write the cell's `.git/config`, and a hook or
+  `core.fsmonitor` named there runs as whoever runs git in the cell. So
+  root never does: the eval runs those commands as the account.
 - **Workspaces:** `-work` must be a directory the account can enter.
-  Without `-work`, the workspaces go in a new directory in the
-  account's home.
+  The eval opens the mode only of a `-work` it makes. Without `-work`,
+  the workspaces go in a new directory in the account's home.
 - **Programs:** the agent program (`-claude`) and `go` must be on the
   account's `PATH` and executable by everyone.
 
