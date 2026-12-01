@@ -35,6 +35,12 @@ invariants:
       - test: core/upload.TestSameFilenameDoesNotClobber
       - test: core/upload.TestStoredKeyKeepsValidatedExtension
       - test: core/upload.TestUniqueFilenameFitsComponent
+  - id: minted-keys-are-writable
+    rule: Every key UniqueFilename mints is one LocalStorage.Save accepts; a bare trailing dot is dropped as an extension, and a stem whose part before its first dot is a reserved Windows device name gets an underscore after that part.
+    enforced_by:
+      - test: core/upload.TestUniqueFilenameMintsWritableKeys
+      - test: core/upload.TestHandlerStoresTrailingDotNames
+      - test: framework/file.TestProcessFileFieldStoresAwkwardNamesLocally
   - id: allow-lists-fold-narrowly
     rule: ValidateExt folds extensions by ASCII case only, and ValidateMIME compares base media types case-insensitively, parameters dropped, over a 512-byte sniff read in full across short reads.
     enforced_by:
@@ -63,6 +69,16 @@ decisions:
       - option: A timestamp alone.
         why: Two requests on one clock tick would share a key.
     upholds: [unique-keys]
+  - id: mint-writable-not-refuse
+    date: 2026-12-01
+    status: accepted
+    decision: UniqueFilename reshapes a client filename LocalStorage.Save would refuse (report., notes ., con.tar.gz) into a key it accepts, rather than letting Save answer the upload with a 500.
+    rejected:
+      - option: Relax checkWritableKey for minted keys.
+        why: Windows strips a trailing dot and opens a device for CON.anything, so the stored object would not be the one the key names.
+      - option: Refuse such a filename with a 400.
+        why: The name is the client's, not the content, and the upload of report. was accepted before the portability rules reached core/upload.
+    upholds: [minted-keys-are-writable]
   - id: ascii-only-extension-fold
     date: 2026-11-19
     status: accepted

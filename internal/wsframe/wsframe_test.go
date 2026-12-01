@@ -16,6 +16,7 @@ func TestReadHeaderRefusesWhatRFC6455Forbids(t *testing.T) {
 		{"16-bit length under 126", []byte{0x81, 126, 0x00, 0x7D}},
 		{"64-bit length under 65536", []byte{0x81, 127, 0, 0, 0, 0, 0, 0, 0xFF, 0xFF}},
 		{"ping over 125 bytes", []byte{0x89, 126, 0x00, 0x7E}},
+		{"64-bit length with its top bit set", []byte{0x81, 127, 0x80, 0, 0, 0, 0, 0, 0, 0x01}},
 	} {
 		_, err := ReadHeader(bytes.NewReader(tc.frame))
 		if _, ok := errors.AsType[*ProtocolError](err); !ok {

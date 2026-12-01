@@ -22,13 +22,14 @@ invariants:
       - test: battery/storage.TestLocalRefusesUnformedKeys
       - test: battery/storage.TestLocalStorageSymlinkEscapeRefused
   - id: portability-rules-bind-new-writes-only
-    rule: Save refuses a key with a colon, a reserved Windows device name, a component ending in a space or dot, a control byte or a leading backslash, while Get, GetRange, Exists and Delete still reach an object stored under such a key.
+    rule: Save refuses a key with a colon, a reserved Windows device name, a component ending in a space or dot, a control byte or a leading backslash, while Get, GetRange, Exists and Delete still reach an object stored under such a key; CheckKeySegment applies the same per-component rule to one segment.
     enforced_by:
       - test: core/upload.TestLegacyKeysStayReachable
+      - test: core/upload.TestCheckKeySegment
       - test: battery/storage.TestLegacyKeysStayReachable
       - test: battery/storage.TestLocalRefusesUnformedKeys
   - id: kernel-contained-syscalls
-    rule: Once the base exists every open, stat, write, rename and remove goes through a pinned *os.Root, so a symlink planted after resolution is refused, and a re-pinned root moves to retiredRoots and stays open until Close, which closes every root.
+    rule: Once the base exists every open, stat, write, rename and remove goes through a pinned *os.Root, so a symlink planted after resolution, or after the fold check inside the commit, is refused, and a re-pinned root moves to retiredRoots and stays open until Close, which closes every root.
     enforced_by:
       - test: core/upload.TestLocalStorageRefusesMidResolvePlant
       - test: core/upload.TestCloseClosesThePinnedRoot

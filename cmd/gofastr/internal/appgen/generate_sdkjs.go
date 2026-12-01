@@ -726,12 +726,13 @@ const jsSendDo = `  async do(method, path, body) {
    * redirect is not followed: it would carry the token to whatever origin
    * it names, so it throws as an ApiError like any other non-2xx answer.
    */
-  async _send(method, path, query, headers, body, contentType, auth) {
+  async _send(method, path, query, headers, body, contentType, auth, signal) {
     const [authHeader, authPrefix] = auth || [tokenHeader, tokenPrefix];
     if (contentType) headers["Content-Type"] = contentType;
     if (this.token) headers[authHeader] = authPrefix + this.token;
     const init = { method, headers, redirect: "manual" };
     if (body !== undefined) init.body = body;
+    if (signal) init.signal = signal;
     const resp = await this._fetch(this.baseURL + path + (query ? "?" + query : ""), init);
     if (resp.status < 200 || resp.status >= 300) {
       throw new ApiError(resp.status, await this._readBody(resp));
@@ -743,12 +744,7 @@ const jsSendDo = `  async do(method, path, body) {
 
 const jsClientMethods = jsSendDo + jsReadBody + `  async _sse(path, onEvent, { signal } = {}) {
     const cap = 1 << 20;
-    const headers = { Accept: "text/event-stream" };
-    if (this.token) headers.Authorization = "Bearer " + this.token;
-    const resp = await this._fetch(this.baseURL + path, { headers, signal });
-    if (resp.status < 200 || resp.status >= 300) {
-      throw new ApiError(resp.status, await this._readBody(resp));
-    }
+    const resp = await this._send("GET", path, "", { Accept: "text/event-stream" }, undefined, "", null, signal);
     const reader = resp.body.getReader();
     const decoder = new TextDecoder("utf-8", { ignoreBOM: true });
     let buffer = "";
