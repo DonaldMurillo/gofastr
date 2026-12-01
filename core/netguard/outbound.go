@@ -2,6 +2,7 @@ package netguard
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -11,6 +12,16 @@ import (
 )
 
 const lookupTimeout = 3 * time.Second
+
+// ErrInternalTarget matches, through errors.Is, a refusal of a host that is
+// an internal name or is or resolves to an internal address. Its message
+// names the address; show a caller a fixed text instead.
+var ErrInternalTarget = errors.New("netguard: internal target")
+
+type internalTarget struct{ msg string }
+
+func (e internalTarget) Error() string        { return e.msg }
+func (e internalTarget) Is(target error) bool { return target == ErrInternalTarget }
 
 // CheckOutboundURL refuses a URL that is not http(s), lacks a host or has
 // userinfo and, unless allowPrivate, one whose host is an internal name or
@@ -38,7 +49,7 @@ func CheckOutboundURL(raw, prefix string, allowPrivate bool) error {
 		return nil
 	}
 	if IsInternalName(host) {
-		return fmt.Errorf("%s: host %q targets internal infrastructure", prefix, host)
+		return internalTarget{fmt.Sprintf("%s: host %q targets internal infrastructure", prefix, host)}
 	}
 	if ip := net.ParseIP(host); ip != nil {
 		return refuse(prefix, ip)
@@ -66,7 +77,7 @@ func IsInternalName(host string) bool {
 
 func refuse(prefix string, ip net.IP) error {
 	if reason := Reason(ip); reason != "" {
-		return fmt.Errorf("%s: %s %s not allowed", prefix, reason, ip)
+		return internalTarget{fmt.Sprintf("%s: %s %s not allowed", prefix, reason, ip)}
 	}
 	return nil
 }
