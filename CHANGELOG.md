@@ -176,6 +176,11 @@ few lines, and link the PR or the docs page for the rest.
   harness log and journal also open with `O_NOFOLLOW`, so a symlink swapped
   in after the check is not followed.
 
+- **The harness ZAI catalog and prices are one table, updated.**
+  `provider.ZAIModels()` lists 16 GLM models with the limits and
+  prices OpenRouter showed on 2026-12-01; `zai.Provider.Models` and
+  `PricingForModel("zai", id)` both read it. `glm-z1` and `glm-4-plus`
+  are gone, and `glm-5.1` now costs $1.40/$4.40 per million tokens.
 - **The harness argv summary moved to `permission.ArgvSummary`**, beside
   quiet mode's parser of it; `engine.FormatArgvSummary` is gone. The
   summaries it writes are unchanged.
