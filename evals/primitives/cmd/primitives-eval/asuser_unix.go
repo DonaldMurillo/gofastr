@@ -23,10 +23,13 @@ type runAs struct {
 	env      []string
 }
 
+// geteuid is os.Geteuid; tests replace it to run the check as another user.
+var geteuid = os.Geteuid
+
 // lookupRunAs checks the account and the -work directory it must reach,
 // and returns the work directory, made in the account's home when empty.
 func lookupRunAs(name, work string) (*runAs, string, error) {
-	if os.Geteuid() != 0 {
+	if geteuid() != 0 {
 		return nil, "", fmt.Errorf("-as-user %s: the eval must run as root to start cells as another user", name)
 	}
 	u, err := user.Lookup(name)
@@ -54,17 +57,28 @@ func lookupRunAs(name, work string) (*runAs, string, error) {
 		}
 		made = true
 	} else if _, err := os.Stat(work); errors.Is(err, fs.ErrNotExist) {
-		if err := os.MkdirAll(work, 0o700); err != nil {
-			return nil, "", err
+		// Only the last element is made: parents made as root would be
+		// 0700, refused below and left behind.
+		if err := os.Mkdir(work, 0o700); err != nil {
+			return nil, "", fmt.Errorf("-as-user: make -work %s in an existing directory: %w", work, err)
 		}
 		made = true
 	} else if err != nil {
 		return nil, "", err
 	}
-	if work, err = filepath.Abs(work); err != nil {
-		return nil, "", err
+	// reaches walks the directories the account will actually pass
+	// through, not those a symlink in -work names.
+	given := work
+	if work, err = filepath.Abs(work); err == nil {
+		work, err = filepath.EvalSymlinks(work)
 	}
-	if err := r.reaches(work, !made); err != nil {
+	if err == nil {
+		err = r.reaches(work, !made)
+	}
+	if err != nil {
+		if made {
+			os.Remove(given)
+		}
 		return nil, "", err
 	}
 	if made {

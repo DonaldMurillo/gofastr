@@ -178,7 +178,10 @@ still runs as root: it builds the cells and grades the results.
 - **Git:** the agent can write the cell's `.git/config`, and a hook or
   `core.fsmonitor` named there runs as whoever runs git in the cell. So
   root never does: the eval runs those commands as the account.
-- **Workspaces:** `-work` must be a directory the account can enter.
+- **Workspaces:** `-work` must be a directory the account can enter,
+  checked along the path its symlinks lead to. A `-work` that does not
+  exist yet must be in a directory that does: the eval makes no parents
+  for it, and removes it again when the account could not reach it.
   The eval opens the mode only of a `-work` it makes, and refuses a
   `tmp-<name>` already there that is a symlink or belongs to another
   account. Without `-work`,
