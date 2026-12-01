@@ -8,6 +8,10 @@ docs:
 on_change:
   - A signal source takes no context, so its value is the same for every caller; a widget that needs per-user data sets RequireAuthenticated and reads it in a context-aware slot, never in a signal.
 invariants:
+  - id: catalog-fixtures-use-real-keys
+    rule: A test that serves its own /__gofastr/widgets catalog writes each entry's cfg only with keys catalogConfig marshals, so a fixture never sets an option the runtime is never given (a misspelling, a renamed field, or an entry-level field such as hidden written inside cfg).
+    enforced_by:
+      - test: core-ui/widget.TestCatalogFixturesUseRealConfigKeys
   - id: gates-fail-closed
     rule: RequireSession and RequireAuthenticated gate /state, /chrome and every RPC through the host's installed check, the stricter level wins when both are set, a missing check refuses, and the check sees the widget it guards.
     enforced_by:
