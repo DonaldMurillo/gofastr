@@ -76,7 +76,33 @@ few lines, and link the PR or the docs page for the rest.
   `Subscriber.Revision`, `webhook.ErrConflict` and `webhook.RetryOnConflict`:
   a `Subscribe` of a subscriber read from the store fails with
   `ErrConflict` if it changed since, so a stale write cannot undo a
-  rotation.
+  rotation, and `Subscribe` answers the revision the store now holds. Both
+  stores drop an ended previous secret on read by the Manager's clock.
+- **Webhook auto-pause and re-authorization**: `Options.AutoPauseAfter`
+  pauses a subscriber after N dead deliveries in a row and calls
+  `Options.OnAutoPause` once; `Subscriber.ConsecutiveFailures` and the
+  `FailureCounter` store interface back it (SQL tables gain
+  `consecutive_failures`); a delivery counts only once its dead write
+  lands, and the SQL store extends the run and pauses in one statement. `Options.AuthorizeScoped` re-checks owner and
+  tenant subscribers at publish and before each send, under a 5s deadline,
+  and with it set `New` raises a `LeasedStore`'s `LeasePeriod` to hold
+  that deadline, the full client timeout and a claim slack of
+  max(2s, a fifth of the two), and a send starts only with the full client
+  timeout left on its claim; `Subscriber.CreatedBy` (SQL column `created_by`) names who made one, and
+  `webhookapi.New` refuses a Manager without the hook unless
+  `Config.SkipReauthorization`. Test sends neither count toward nor reset
+  the run, and an auto-pause bumps the revision, so a stale write cannot
+  resume the subscriber.
+- **`webhookapi` operations from Go**, for a settings page of your own:
+  `API.OwnerScope`, `Create`, `SetPaused`, `RotateSecret`, `Replay`,
+  `Events`, `Limit` and `RefusalDetail` apply the routes' rules (scope
+  from the session, catalog, caps, overlap bounds), refusing with
+  `ErrSignIn`, `ErrForbidden`, `ErrBadEvents`, `ErrLimit`, `ErrNeedHTTPS`,
+  `ErrBadOverlap` or `ErrNotDead`. The routes now call them. Meridian's new
+  Webhooks screen (`/app/webhooks`) is built on them, and its Manager
+  re-checks each webhook's account and reads bridged events as the
+  webhook's owner. See
+  [Self-service routes](framework/docs/content/webhooks.md#the-same-operations-from-go).
 - **Project CLI plugins can declare `go_package` and `config`**
   in `gofastr.settings.yml`. `gofastr plugin trust` builds and verifies the Go
   command before caching its executable. See
@@ -247,6 +273,10 @@ few lines, and link the PR or the docs page for the rest.
   v5 leaves dotfiles out.
 
 ### Fixed
+- **A checkbox or radio label longer than its line wraps beside the box**
+  instead of dropping under it, and a `DataTable` `Fit` column in a
+  phone-row slot is as wide as its content instead of 1% (a "just now"
+  drew as "j").
 - **`decide.Redirect`** percent-encodes spaces in screen policy redirect
   headers for HTML, in-app navigation (including `X-Gofastr-Document` for
   an absolute URL), and negotiated Markdown. For example, `/search?q=a b`

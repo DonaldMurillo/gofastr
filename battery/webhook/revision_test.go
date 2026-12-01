@@ -3,6 +3,7 @@ package webhook
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"sync/atomic"
 	"testing"
@@ -241,4 +242,112 @@ func TestVerifyRequestLeavesHeadersUnchanged(t *testing.T) {
 	if len(h) != len(before) || h.Get(EventHeader) != "" || h.Get(DeliveryIDHeader) != "" {
 		t.Errorf("VerifyRequest changed the caller's headers: %v", h)
 	}
+}
+
+// RotateSecretIn, the call the rotate-secret route makes, reads again and
+// reapplies when another write lands between its read and its write.
+func TestRotateSecretInRetriesOnConflict(t *testing.T) {
+	ctx := context.Background()
+	store := &interleavingStore{MemoryStore: NewMemoryStore()}
+	m := New(store, Options{Scoped: true})
+	sub, err := m.SubscribeIn(ctx, Scope{Owner: "a"}, Subscriber{URL: "https://example.com/h", Secret: "old"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	store.write = func(other Subscriber) {
+		other.Events = []string{"order.paid"}
+		if err := store.MemoryStore.AddSubscriber(ctx, other); err != nil {
+			t.Error(err)
+		}
+	}
+	store.armed.Store(true)
+	if _, err := m.RotateSecretIn(ctx, Scope{Owner: "a"}, sub.ID, "new", 0); err != nil {
+		t.Fatalf("RotateSecretIn over an interleaved write = %v", err)
+	}
+	got, _ := store.MemoryStore.GetSubscriber(ctx, sub.ID)
+	if got.Secret != "new" || len(got.Events) != 1 || got.Events[0] != "order.paid" {
+		t.Errorf("after the retry = secret %q events %v, want both changes", got.Secret, got.Events)
+	}
+}
+
+// Subscribe answers the revision the store now holds, after a write of a
+// subscriber built by hand as after one of a subscriber read back, so a
+// caller can write again, and again, with what it got back.
+func TestSubscribeReturnsTheStoredRevision(t *testing.T) {
+	eachScopedStore(t, func(t *testing.T, s ScopedStore) {
+		ctx := context.Background()
+		m := New(s, Options{Scoped: true})
+		in := Scope{Owner: "a"}
+		check := func(step string, got Subscriber, err error) Subscriber {
+			t.Helper()
+			if err != nil {
+				t.Fatalf("%s: %v", step, err)
+			}
+			stored, _ := s.GetSubscriber(ctx, got.ID)
+			if stored == nil || got.Revision != stored.Revision {
+				t.Fatalf("%s answered revision %d; the store holds %+v", step, got.Revision, stored)
+			}
+			return got
+		}
+		sub, err := m.SubscribeIn(ctx, in, Subscriber{URL: "https://example.com/h", Secret: "x"})
+		sub = check("a new subscriber", sub, err)
+		again, err := m.SubscribeIn(ctx, in, Subscriber{ID: sub.ID, URL: "https://example.com/h2", Secret: "x"})
+		sub = check("a write by hand over it", again, err)
+		for i := range 2 {
+			sub.Events = []string{fmt.Sprintf("order.e%d", i)}
+			next, err := m.SubscribeIn(ctx, in, sub)
+			sub = check(fmt.Sprintf("write %d of the struct Subscribe answered", i+1), next, err)
+		}
+	})
+}
+
+// Every store drops a previous secret whose overlap has ended by the
+// Manager's clock, the one signing reads, and keeps one that has not,
+// whatever the wall clock says.
+func TestPreviousSecretExpiresByTheManagerClock(t *testing.T) {
+	eachScopedStore(t, func(t *testing.T, s ScopedStore) {
+		ctx := context.Background()
+		m := New(s, Options{Scoped: true})
+		wall := time.Now()
+		var now atomic.Int64
+		m.nowFn = func() time.Time { return time.Unix(0, now.Load()) }
+		in := Scope{Owner: "a"}
+		for id, until := range map[string]time.Time{"ends-in-an-hour": wall.Add(time.Hour), "ended-an-hour-ago": wall.Add(-time.Hour)} {
+			if err := s.AddSubscriber(ctx, Subscriber{ID: id, URL: "https://example.com/h", Secret: "s", Events: []string{"*"},
+				Active: true, Owner: in.Owner, PreviousSecret: "p", PreviousSecretUntil: until, Created: wall}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for _, c := range []struct {
+			name     string
+			at       time.Time
+			id, want string
+		}{
+			{"overlap ended by the Manager's clock", wall.Add(2 * time.Hour), "ends-in-an-hour", ""},
+			{"overlap still on by the Manager's clock", wall.Add(-2 * time.Hour), "ended-an-hour-ago", "p"},
+		} {
+			now.Store(c.at.UnixNano())
+			got, err := m.SubscriberIn(ctx, in, c.id)
+			if err != nil || got.PreviousSecret != c.want {
+				t.Errorf("%s: read previous secret %q, %v; want %q", c.name, got.PreviousSecret, err, c.want)
+			}
+			list, err := m.SubscribersIn(ctx, in)
+			if err != nil {
+				t.Fatalf("%s: SubscribersIn = %v", c.name, err)
+			}
+			listed := false
+			for _, sub := range list {
+				if sub.ID != c.id {
+					continue
+				}
+				listed = true
+				if sub.PreviousSecret != c.want {
+					t.Errorf("%s: listed previous secret %q; want %q", c.name, sub.PreviousSecret, c.want)
+				}
+			}
+			if !listed {
+				t.Errorf("%s: SubscribersIn did not list %s", c.name, c.id)
+			}
+		}
+	})
 }

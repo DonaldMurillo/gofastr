@@ -46,6 +46,8 @@ type webhookView struct {
 	Secret  string    `json:"secret,omitempty"`
 	// OldSecretUntil is when a rotated-out secret stops signing.
 	OldSecretUntil *time.Time `json:"oldSecretUntil,omitempty"`
+	// ConsecutiveFailures is the run of dead deliveries auto-pause counts.
+	ConsecutiveFailures int `json:"consecutiveFailures"`
 }
 
 func viewOf(s webhook.Subscriber) webhookView {
@@ -53,7 +55,8 @@ func viewOf(s webhook.Subscriber) webhookView {
 	if events == nil {
 		events = []string{}
 	}
-	v := webhookView{ID: s.ID, URL: s.URL, Events: events, Paused: !s.Active, Created: s.Created}
+	v := webhookView{ID: s.ID, URL: s.URL, Events: events, Paused: !s.Active, Created: s.Created,
+		ConsecutiveFailures: s.ConsecutiveFailures}
 	if s.PreviousSecret != "" && time.Now().Before(s.PreviousSecretUntil) {
 		until := s.PreviousSecretUntil
 		v.OldSecretUntil = &until
@@ -134,34 +137,9 @@ func (h handlers) create(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &body) {
 		return
 	}
-	events, ok := h.api.checkEvents(body.Events)
-	if !ok {
-		writeFail(w, r, http.StatusBadRequest, reasonBadEvents)
-		return
-	}
-	if !h.api.checkURL(body.URL) {
-		writeFail(w, r, http.StatusBadRequest, reasonNeedHTTPS)
-		return
-	}
-	ctx := r.Context()
-	mgr := h.api.cfg.Manager
-	have, err := mgr.SubscribersIn(ctx, s)
+	sub, secret, err := h.api.Create(r.Context(), s, body.URL, body.Events, body.Paused)
 	if err != nil {
-		writeFail(w, r, http.StatusInternalServerError, reasonInternal)
-		return
-	}
-	if max := h.api.limit(s); len(have) >= max {
-		writeFail(w, r, http.StatusConflict, reasonLimit, map[string]any{"max": max})
-		return
-	}
-	secret, err := newSecret()
-	if err != nil {
-		writeFail(w, r, http.StatusInternalServerError, reasonInternal)
-		return
-	}
-	sub, err := mgr.SubscribeIn(ctx, s, webhook.Subscriber{URL: body.URL, Secret: secret, Events: events, Paused: body.Paused})
-	if err != nil {
-		writeRefusal(w, r, err)
+		h.writeRefusal(w, r, s, err)
 		return
 	}
 	v := viewOf(sub)
@@ -176,7 +154,7 @@ func (h handlers) get(w http.ResponseWriter, r *http.Request) {
 	}
 	sub, err := h.api.cfg.Manager.SubscriberIn(r.Context(), s, router.Param(r, "id"))
 	if err != nil {
-		writeRefusal(w, r, err)
+		h.writeRefusal(w, r, s, err)
 		return
 	}
 	handler.Respond(w, r, map[string]any{"data": viewOf(sub)})
@@ -222,13 +200,12 @@ func (h handlers) update(w http.ResponseWriter, r *http.Request) {
 			sub.Events = events
 		}
 		if body.Paused != nil {
-			sub.Paused = *body.Paused
-			sub.Active = !*body.Paused
+			setPaused(&sub, *body.Paused)
 		}
 		return mgr.SubscribeIn(ctx, s, sub)
 	})
 	if err != nil {
-		writeRefusal(w, r, err)
+		h.writeRefusal(w, r, s, err)
 		return
 	}
 	handler.Respond(w, r, map[string]any{"data": viewOf(sub)})
@@ -240,7 +217,7 @@ func (h handlers) remove(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := h.api.cfg.Manager.UnsubscribeIn(r.Context(), s, router.Param(r, "id")); err != nil {
-		writeRefusal(w, r, err)
+		h.writeRefusal(w, r, s, err)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
@@ -270,14 +247,9 @@ func (h handlers) rotate(w http.ResponseWriter, r *http.Request) {
 		}
 		overlap = time.Duration(n) * time.Second
 	}
-	secret, err := newSecret()
+	sub, secret, err := h.api.RotateSecret(r.Context(), s, router.Param(r, "id"), overlap)
 	if err != nil {
-		writeFail(w, r, http.StatusInternalServerError, reasonInternal)
-		return
-	}
-	sub, err := h.api.cfg.Manager.RotateSecretIn(r.Context(), s, router.Param(r, "id"), secret, overlap)
-	if err != nil {
-		writeRefusal(w, r, err)
+		h.writeRefusal(w, r, s, err)
 		return
 	}
 	v := viewOf(sub)
@@ -292,7 +264,7 @@ func (h handlers) test(w http.ResponseWriter, r *http.Request) {
 	}
 	d, err := h.api.cfg.Manager.TestIn(r.Context(), s, router.Param(r, "id"))
 	if err != nil {
-		writeRefusal(w, r, err)
+		h.writeRefusal(w, r, s, err)
 		return
 	}
 	writeJSON(w, r, http.StatusAccepted, map[string]any{"data": deliveryOf(d)})
@@ -314,7 +286,7 @@ func (h handlers) deliveries(w http.ResponseWriter, r *http.Request) {
 	}
 	ds, err := h.api.cfg.Manager.DeliveriesIn(r.Context(), s, router.Param(r, "id"), limit)
 	if err != nil {
-		writeRefusal(w, r, err)
+		h.writeRefusal(w, r, s, err)
 		return
 	}
 	out := make([]deliveryView, 0, len(ds))
@@ -329,22 +301,8 @@ func (h handlers) replay(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	ctx := r.Context()
-	mgr := h.api.cfg.Manager
-	d, err := mgr.DeliveryIn(ctx, s, router.Param(r, "delivery"))
-	if err == nil && d.SubscriberID != router.Param(r, "id") {
-		err = webhook.ErrNotFound
-	}
-	if err != nil {
-		writeRefusal(w, r, err)
-		return
-	}
-	if d.Status != webhook.StatusDead {
-		writeFail(w, r, http.StatusConflict, reasonNotDead)
-		return
-	}
-	if err := mgr.ReplayIn(ctx, s, d.ID); err != nil {
-		writeRefusal(w, r, err)
+	if err := h.api.Replay(r.Context(), s, router.Param(r, "id"), router.Param(r, "delivery")); err != nil {
+		h.writeRefusal(w, r, s, err)
 		return
 	}
 	w.WriteHeader(http.StatusAccepted)
@@ -369,7 +327,7 @@ func decode(w http.ResponseWriter, r *http.Request, dst any) bool {
 	return true
 }
 
-func writeRefusal(w http.ResponseWriter, r *http.Request, err error) {
+func (h handlers) writeRefusal(w http.ResponseWriter, r *http.Request, s webhook.Scope, err error) {
 	switch {
 	case errors.Is(err, webhook.ErrNotFound):
 		writeFail(w, r, http.StatusNotFound, reasonNotFound)
@@ -381,17 +339,25 @@ func writeRefusal(w http.ResponseWriter, r *http.Request, err error) {
 	case errors.Is(err, webhook.ErrConflict):
 		writeFail(w, r, http.StatusConflict, reasonBusy)
 	case errors.Is(err, webhook.ErrRefused):
-		writeFail(w, r, http.StatusBadRequest, reasonBadWebhook, map[string]any{"detail": refusalDetail(err)})
+		writeFail(w, r, http.StatusBadRequest, reasonBadWebhook, map[string]any{"detail": RefusalDetail(err)})
+	case errors.Is(err, ErrBadEvents):
+		writeFail(w, r, http.StatusBadRequest, reasonBadEvents)
+	case errors.Is(err, ErrNeedHTTPS):
+		writeFail(w, r, http.StatusBadRequest, reasonNeedHTTPS)
+	case errors.Is(err, ErrLimit):
+		writeFail(w, r, http.StatusConflict, reasonLimit, map[string]any{"max": h.api.Limit(s)})
+	case errors.Is(err, ErrNotDead):
+		writeFail(w, r, http.StatusConflict, reasonNotDead)
 	default:
 		writeFail(w, r, http.StatusInternalServerError, reasonInternal)
 	}
 }
 
-// refusalDetail is Subscribe's own message without the package prefix; it
-// names what was wrong with the caller's input and holds no secret. An
-// internal-address refusal gets a fixed text: its message names the
-// address the host resolved to.
-func refusalDetail(err error) string {
+// RefusalDetail is a webhook.ErrRefused error's own message without the
+// package prefix: it names what was wrong with the caller's URL or events
+// and holds no secret. An internal-address refusal gets a fixed text: its
+// message names the address the host resolved to.
+func RefusalDetail(err error) string {
 	if errors.Is(err, netguard.ErrInternalTarget) {
 		return "the URL points to a private or internal address"
 	}

@@ -18,6 +18,7 @@ import (
 // SQLStore is a SQL-backed Store over a subscribers and a deliveries table, on
 // SQLite or Postgres.
 type SQLStore struct {
+	storeClock
 	db       *sql.DB
 	subTable string
 	delTable string
@@ -180,7 +181,9 @@ func (s *SQLStore) ensureTables() error {
 		"auth TEXT NOT NULL DEFAULT ''",
 		"previous_secret TEXT NOT NULL DEFAULT ''",
 		"previous_until " + ts,
+		"consecutive_failures INTEGER NOT NULL DEFAULT 0",
 		"revision INTEGER NOT NULL DEFAULT 0",
+		"created_by TEXT NOT NULL DEFAULT ''",
 	} {
 		if err := addColumn(s.db, s.dialect, s.subTable, def); err != nil {
 			return err
@@ -298,12 +301,17 @@ func (s *SQLStore) registerSubscribers() {
 // AddSubscriber upserts sub; on a scoped table an id another scope holds is
 // ErrScopeChange and nothing is written.
 func (s *SQLStore) AddSubscriber(ctx context.Context, sub Subscriber) error {
+	_, err := s.addSubscriber(ctx, sub)
+	return err
+}
+
+func (s *SQLStore) addSubscriber(ctx context.Context, sub Subscriber) (int64, error) {
 	if !s.scoped && !sub.Scope().IsGlobal() {
-		return errScopingOff
+		return 0, errScopingOff
 	}
 	events, err := json.Marshal(sub.Events)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	active := 0
 	if sub.Active {
@@ -311,34 +319,35 @@ func (s *SQLStore) AddSubscriber(ctx context.Context, sub Subscriber) error {
 	}
 	encSecret, err := s.codec.Encode(sub.Secret)
 	if err != nil {
-		return fmt.Errorf("webhook: encode secret: %w", err)
+		return 0, fmt.Errorf("webhook: encode secret: %w", err)
 	}
 	encAuth, err := s.encodeAuth(sub.Auth)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	encPrevious, previousUntil := "", any(nil)
 	if sub.PreviousSecret != "" {
 		if encPrevious, err = s.codec.Encode(sub.PreviousSecret); err != nil {
-			return fmt.Errorf("webhook: encode previous secret: %w", err)
+			return 0, fmt.Errorf("webhook: encode previous secret: %w", err)
 		}
 		previousUntil = sub.PreviousSecretUntil.UTC()
 	}
 	if sub.Revision != 0 {
-		return s.updateSubscriberAt(ctx, sub, encSecret, string(events), active, encAuth, encPrevious, previousUntil)
+		if err := s.updateSubscriberAt(ctx, sub, encSecret, string(events), active, encAuth, encPrevious, previousUntil); err != nil {
+			return 0, err
+		}
+		return sub.Revision + 1, nil
 	}
-	args := []any{sub.ID, sub.URL, encSecret, string(events), active, sub.Created, encAuth, encPrevious, previousUntil, 1}
+	args := []any{sub.ID, sub.URL, encSecret, string(events), active, sub.Created, encAuth, encPrevious, previousUntil, sub.ConsecutiveFailures, 1, sub.CreatedBy}
 	if s.scoped {
 		args = append(args, sub.Owner, sub.Tenant)
 	}
-	res, err := s.db.ExecContext(ctx, s.subUpsert(), args...)
-	if err != nil || !s.scoped {
-		return err
+	var revision int64
+	err = s.db.QueryRowContext(ctx, s.subUpsert(), args...).Scan(&revision)
+	if errors.Is(err, sql.ErrNoRows) && s.scoped {
+		return 0, ErrScopeChange
 	}
-	if n, err := res.RowsAffected(); err == nil && n == 0 {
-		return ErrScopeChange
-	}
-	return nil
+	return revision, err
 }
 
 // updateSubscriberAt writes sub only where the stored row is still at
@@ -346,16 +355,17 @@ func (s *SQLStore) AddSubscriber(ctx context.Context, sub Subscriber) error {
 // the id, ErrConflict when the row moved on or is gone.
 func (s *SQLStore) updateSubscriberAt(ctx context.Context, sub Subscriber, encSecret, events string, active int,
 	encAuth, encPrevious string, previousUntil any) error {
-	where := fmt.Sprintf("id = %s AND revision = %s", s.placeholder(9), s.placeholder(10))
-	args := []any{sub.URL, encSecret, events, active, encAuth, encPrevious, previousUntil, sub.Revision + 1, sub.ID, sub.Revision}
+	where := fmt.Sprintf("id = %s AND revision = %s", s.placeholder(10), s.placeholder(11))
+	args := []any{sub.URL, encSecret, events, active, encAuth, encPrevious, previousUntil, sub.ConsecutiveFailures,
+		sub.Revision + 1, sub.ID, sub.Revision}
 	if s.scoped {
-		where += fmt.Sprintf(" AND owner = %s AND tenant = %s", s.placeholder(11), s.placeholder(12))
+		where += fmt.Sprintf(" AND owner = %s AND tenant = %s", s.placeholder(12), s.placeholder(13))
 		args = append(args, sub.Owner, sub.Tenant)
 	}
 	res, err := s.db.ExecContext(ctx, fmt.Sprintf(`UPDATE %s SET url = %s, secret = %s, events = %s, active = %s,
-		auth = %s, previous_secret = %s, previous_until = %s, revision = %s WHERE %s`, s.subTable,
+		auth = %s, previous_secret = %s, previous_until = %s, consecutive_failures = %s, revision = %s WHERE %s`, s.subTable,
 		s.placeholder(1), s.placeholder(2), s.placeholder(3), s.placeholder(4), s.placeholder(5),
-		s.placeholder(6), s.placeholder(7), s.placeholder(8), where), args...)
+		s.placeholder(6), s.placeholder(7), s.placeholder(8), s.placeholder(9), where), args...)
 	if err != nil {
 		return err
 	}
@@ -371,9 +381,9 @@ func (s *SQLStore) updateSubscriberAt(ctx context.Context, sub Subscriber, encSe
 
 func (s *SQLStore) subColumns() string {
 	if s.scoped {
-		return "id, url, secret, events, active, created, auth, previous_secret, previous_until, revision, owner, tenant"
+		return "id, url, secret, events, active, created, auth, previous_secret, previous_until, consecutive_failures, revision, created_by, owner, tenant"
 	}
-	return "id, url, secret, events, active, created, auth, previous_secret, previous_until, revision"
+	return "id, url, secret, events, active, created, auth, previous_secret, previous_until, consecutive_failures, revision, created_by"
 }
 
 func (s *SQLStore) GetSubscriber(ctx context.Context, id string) (*Subscriber, error) {
@@ -461,9 +471,7 @@ func (s *SQLStore) openSubscriber(sub *Subscriber, sealedAuth string) error {
 		return fmt.Errorf("webhook: decode secret: %w", err)
 	}
 	sub.Secret = plain
-	if sub.PreviousSecret != "" && !time.Now().Before(sub.PreviousSecretUntil) {
-		sub.PreviousSecret, sub.PreviousSecretUntil = "", time.Time{}
-	}
+	dropEndedOverlap(sub, s.now())
 	if sub.PreviousSecret != "" {
 		if sub.PreviousSecret, err = s.codec.Decode(sub.PreviousSecret); err != nil {
 			return fmt.Errorf("webhook: decode previous secret: %w", err)
@@ -516,6 +524,12 @@ func (s *SQLStore) AddDelivery(ctx context.Context, d Delivery) error {
 // UpdateDelivery persists a delivery's post-attempt state, never writing
 // attempts, fenced against a stale settle.
 func (s *SQLStore) UpdateDelivery(ctx context.Context, d Delivery) error {
+	_, err := s.UpdateDeliveryApplied(ctx, d)
+	return err
+}
+
+// UpdateDeliveryApplied implements FailureCounter.
+func (s *SQLStore) UpdateDeliveryApplied(ctx context.Context, d Delivery) (bool, error) {
 	var nextAt any
 	if !d.NextAttemptAt.IsZero() {
 		nextAt = d.NextAttemptAt.UTC()
@@ -534,10 +548,17 @@ func (s *SQLStore) UpdateDelivery(ctx context.Context, d Delivery) error {
 		q += ` AND next_attempt_at = ` + s.placeholder(len(args)+1)
 		args = append(args, d.claimedUntil)
 	}
-	return sqlbusy.Retry(ctx, func(ctx context.Context) error {
-		_, err := s.db.ExecContext(ctx, q, args...)
+	var applied bool
+	err := sqlbusy.Retry(ctx, func(ctx context.Context) error {
+		res, err := s.db.ExecContext(ctx, q, args...)
+		if err != nil {
+			return err
+		}
+		n, err := res.RowsAffected()
+		applied = n == 1
 		return err
 	})
+	return applied, err
 }
 
 func (s *SQLStore) ListDeliveries(ctx context.Context, subscriberID string, limit int) ([]Delivery, error) {
@@ -749,7 +770,7 @@ func scanSubscriber(r rowScanner, scoped bool) (*Subscriber, string, error) {
 	var events string
 	var active int
 	var previousUntil sql.NullTime
-	dest := []any{&sub.ID, &sub.URL, &sub.Secret, &events, &active, &sub.Created, &sealedAuth, &sub.PreviousSecret, &previousUntil, &sub.Revision}
+	dest := []any{&sub.ID, &sub.URL, &sub.Secret, &events, &active, &sub.Created, &sealedAuth, &sub.PreviousSecret, &previousUntil, &sub.ConsecutiveFailures, &sub.Revision, &sub.CreatedBy}
 	if scoped {
 		dest = append(dest, &sub.Owner, &sub.Tenant)
 	}
@@ -815,9 +836,9 @@ func placeholderList(count int, placeholder func(int) string) string {
 // subUpsert never moves a stored subscriber to another scope: on a scoped
 // table the update lands only where the stored owner and tenant match.
 func (s *SQLStore) subUpsert() string {
-	cols, guard := 10, ""
+	cols, guard := 12, ""
 	if s.scoped {
-		cols, guard = 12, `
+		cols, guard = 14, `
 		WHERE t.owner = EXCLUDED.owner AND t.tenant = EXCLUDED.tenant`
 	}
 	return fmt.Sprintf(`INSERT INTO %s AS t (%s)
@@ -830,7 +851,9 @@ func (s *SQLStore) subUpsert() string {
 			auth    = EXCLUDED.auth,
 			previous_secret = EXCLUDED.previous_secret,
 			previous_until  = EXCLUDED.previous_until,
-			revision        = t.revision + 1%s`, s.subTable, s.subColumns(), placeholderList(cols, s.placeholder), guard)
+			consecutive_failures = EXCLUDED.consecutive_failures,
+			revision        = t.revision + 1%s
+		RETURNING revision`, s.subTable, s.subColumns(), placeholderList(cols, s.placeholder), guard)
 }
 
 func (s *SQLStore) deliveryInsert() string {
@@ -856,4 +879,35 @@ func (s *SQLStore) placeholder(n int) string {
 		return fmt.Sprintf("$%d", n)
 	}
 	return "?"
+}
+
+// RecordOutcome implements FailureCounter: a success zeroes the run, and a
+// dead delivery extends an active subscriber's run and pauses it at pauseAt
+// in one statement, so no other outcome lands between the two and only the
+// call whose write turned the subscriber inactive is told it paused it.
+func (s *SQLStore) RecordOutcome(ctx context.Context, id string, dead bool, pauseAt int) (bool, error) {
+	if !dead {
+		return false, sqlbusy.Retry(ctx, func(ctx context.Context) error {
+			_, err := s.db.ExecContext(ctx, fmt.Sprintf(
+				"UPDATE %s SET consecutive_failures = 0, revision = revision + 1 WHERE id = %s AND active = 1 AND consecutive_failures <> 0",
+				s.subTable, s.placeholder(1)), id)
+			return err
+		})
+	}
+	q := fmt.Sprintf(`UPDATE %s SET consecutive_failures = consecutive_failures + 1, revision = revision + 1,
+		active = CASE WHEN %s > 0 AND consecutive_failures + 1 >= %s THEN 0 ELSE active END
+		WHERE id = %s AND active = 1
+		RETURNING active`, s.subTable, s.placeholder(1), s.placeholder(2), s.placeholder(3))
+	var paused bool
+	err := sqlbusy.Retry(ctx, func(ctx context.Context) error {
+		var active int
+		err := s.db.QueryRowContext(ctx, q, pauseAt, pauseAt, id).Scan(&active)
+		if errors.Is(err, sql.ErrNoRows) {
+			paused = false
+			return nil
+		}
+		paused = err == nil && active == 0
+		return err
+	})
+	return paused, err
 }

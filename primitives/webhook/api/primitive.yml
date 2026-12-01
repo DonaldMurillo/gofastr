@@ -59,11 +59,50 @@ invariants:
     rule: PATCH and rotate-secret reread and reapply when another write lands between their read and their write, so neither reverts a concurrent rotation or pause; a write that keeps losing is 409.
     enforced_by:
       - test: battery/webhook/webhookapi.TestPatchKeepsAConcurrentRotation
+      - test: battery/webhook/webhookapi.TestWriteThatKeepsLosingIsBusy
   - id: rotate-answers-the-secret-once
     rule: POST rotate-secret answers the new secret once with oldSecretUntil while the old one still signs, takes an overlap from 0 to MaxOverlap seconds (default DefaultOverlap), refuses any other value or field with 400, and answers another caller's webhook with 404.
     enforced_by:
       - test: battery/webhook/webhookapi.TestRotateSecret
+  - id: resume-clears-the-run
+    rule: The webhook view carries consecutiveFailures, and a PATCH that unpauses a webhook zeroes it so auto-pause starts a fresh count; a PATCH that loses to an auto-pause rereads and leaves the webhook paused.
+    enforced_by:
+      - test: battery/webhook/webhookapi.TestResumeClearsTheFailureRun
+      - test: battery/webhook/webhookapi.TestPatchCannotResumeAnAutoPausedWebhook
+  - id: users-are-rechecked
+    rule: New refuses a Manager without AuthorizeScoped unless Config.SkipReauthorization, and every create records the signed-in caller as the webhook's CreatedBy, on the user and the tenant routes.
+    enforced_by:
+      - test: battery/webhook/webhookapi.TestReauthorizationIsRequiredAndCreatorRecorded
+  - id: operations-apply-the-route-rules
+    rule: OwnerScope, Create, SetPaused, RotateSecret and Replay refuse what the routes refuse (no session, a refused Authorize, a non-catalog event, a create past Limit, a URL that is not https, an internal URL, an overlap past MaxOverlap, another scope's webhook, a delivery not dead or not under the named webhook), a resume zeroes ConsecutiveFailures, Create records the caller as CreatedBy, and SetPaused rereads and reapplies when another write lands between its read and its write.
+    enforced_by:
+      - test: battery/webhook/webhookapi.TestOperationsApplyTheRouteRules
+      - test: battery/webhook/webhookapi.TestOperationsKeepConcurrentChangesAndTheCreator
+  - id: a-page-takes-the-session-scope
+    rule: A page that manages webhooks outside the routes takes its scope from OwnerScope, shows a secret only in the answer that made it, answers another user's webhook with 404 for every view and action, refuses a cross-site form post, and shows every refusal of a script-off create, inline on its field or as the form's summary.
+    enforced_by:
+      - test: examples/meridian.TestWebhooksScreen
+      - test: examples/meridian.TestRefusedCreateFormShowsEveryRefusal
+    applies:
+      - examples/meridian/webhooks_screen.go
+  - id: an-app-with-users-wires-reader-and-recheck
+    rule: Meridian's Manager re-checks a scoped webhook's account (owner, or CreatedBy for a tenant webhook) with AuthorizeScoped, and its bridge reads each owner webhook's events as that owner signed in, so a bridged record reaches its owner's webhook masked as their GET shows it and no other user's. setupWebhooks builds both from webhookOptions and webhookBridgeOptions, the helpers the tests build theirs from.
+    enforced_by:
+      - test: examples/meridian.TestBridgedEventsReachOnlyTheirOwnersWebhook
+      - test: examples/meridian.TestTenantWebhookIsRecheckedByItsCreator
+    applies:
+      - examples/meridian/webhooks.go
 decisions:
+  - id: pages-call-the-route-operations
+    date: 2026-11-30
+    status: accepted
+    decision: The routes are thin JSON wrappers over exported operations (Create, SetPaused, RotateSecret, Replay, OwnerScope), and a server-rendered page calls the same operations.
+    rejected:
+      - option: Let a page call the Manager's scoped methods directly.
+        why: The catalog, the per-scope cap, secret generation and resume clearing the failure run live above the Manager, so a page would write each rule a second time.
+      - option: Let a page call the JSON routes over HTTP.
+        why: A form handler would re-authenticate and re-encode for its own process, and a script-off post could not get the secret as a page.
+    upholds: [operations-apply-the-route-rules]
   - id: hand-written-routes-not-auto-crud
     date: 2026-11-30
     status: accepted
@@ -98,7 +137,7 @@ decisions:
   - id: user-may-resume-a-paused-webhook
     date: 2026-11-30
     status: accepted
-    decision: Pausing is not a suspension; the owner can resume a webhook an admin paused through PATCH. Deleting a user's webhooks is how to stop them.
+    decision: Pausing is not a suspension; the owner can resume a webhook an admin paused through PATCH. To suspend a user, have Options.AuthorizeScoped refuse them, or delete their webhooks.
     rejected:
       - option: A separate admin-only paused flag the routes cannot clear.
         why: It adds a second pause state to every store for a case deletion already covers.

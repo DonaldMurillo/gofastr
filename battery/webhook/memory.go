@@ -11,6 +11,7 @@ import (
 
 // MemoryStore is the in-process Store, for single-instance apps and tests.
 type MemoryStore struct {
+	storeClock
 	mu          sync.RWMutex
 	subscribers map[string]Subscriber
 	deliveries  map[string]Delivery
@@ -27,20 +28,28 @@ func NewMemoryStore() *MemoryStore {
 // AddSubscriber stores s, replacing any existing record with the same ID and
 // scope; an ID another scope holds is ErrScopeChange. A non-zero Revision
 // writes only over the record at that revision, ErrConflict otherwise.
-func (m *MemoryStore) AddSubscriber(_ context.Context, s Subscriber) error {
+func (m *MemoryStore) AddSubscriber(ctx context.Context, s Subscriber) error {
+	_, err := m.addSubscriber(ctx, s)
+	return err
+}
+
+func (m *MemoryStore) addSubscriber(_ context.Context, s Subscriber) (int64, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	cur, ok := m.subscribers[s.ID]
 	if ok && cur.Scope() != s.Scope() {
-		return ErrScopeChange
+		return 0, ErrScopeChange
 	}
 	if s.Revision != 0 && (!ok || cur.Revision != s.Revision) {
-		return ErrConflict
+		return 0, ErrConflict
 	}
 	s.Revision = cur.Revision + 1
+	if ok {
+		s.CreatedBy = cur.CreatedBy
+	}
 	s.Events = slices.Clone(s.Events)
 	m.subscribers[s.ID] = s
-	return nil
+	return s.Revision, nil
 }
 
 // ScopingEnabled implements ScopedStore; MemoryStore always keeps the scope.
@@ -78,6 +87,7 @@ func (m *MemoryStore) GetSubscriber(_ context.Context, id string) (*Subscriber, 
 		return nil, nil
 	}
 	s.Events = slices.Clone(s.Events)
+	dropEndedOverlap(&s, m.now())
 	return &s, nil
 }
 
@@ -89,11 +99,13 @@ func (m *MemoryStore) subscribersWhere(keep func(Subscriber) bool) []Subscriber 
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	out := make([]Subscriber, 0, len(m.subscribers))
+	now := m.now()
 	for _, s := range m.subscribers {
 		if !keep(s) {
 			continue
 		}
 		s.Events = slices.Clone(s.Events)
+		dropEndedOverlap(&s, now)
 		out = append(out, s)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
@@ -117,16 +129,22 @@ func (m *MemoryStore) AddDelivery(_ context.Context, d Delivery) error {
 
 // UpdateDelivery persists a delivery's post-attempt state, keeping the stored
 // attempts and fencing a stale settle.
-func (m *MemoryStore) UpdateDelivery(_ context.Context, d Delivery) error {
+func (m *MemoryStore) UpdateDelivery(ctx context.Context, d Delivery) error {
+	_, err := m.UpdateDeliveryApplied(ctx, d)
+	return err
+}
+
+// UpdateDeliveryApplied implements FailureCounter.
+func (m *MemoryStore) UpdateDeliveryApplied(_ context.Context, d Delivery) (bool, error) {
 	m.mu.Lock()
 	cur, ok := m.deliveries[d.ID]
 	if !ok {
 		m.mu.Unlock()
-		return nil
+		return false, nil
 	}
 	if slices.Contains(settleFence(d.Status), cur.Status) || claimFenced(d, cur.NextAttemptAt) {
 		m.mu.Unlock()
-		return nil
+		return false, nil
 	}
 	d.Attempts = cur.Attempts
 	if d.unclaimedAttempt {
@@ -137,7 +155,7 @@ func (m *MemoryStore) UpdateDelivery(_ context.Context, d Delivery) error {
 	d.Payload = cloneBytes(d.Payload)
 	m.deliveries[d.ID] = d
 	m.mu.Unlock()
-	return nil
+	return true, nil
 }
 
 func (m *MemoryStore) ListDeliveries(_ context.Context, subscriberID string, limit int) ([]Delivery, error) {
