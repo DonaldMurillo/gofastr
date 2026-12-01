@@ -103,6 +103,22 @@ func findCloseRune(runes []rune, start int, r rune) int {
 	return -1
 }
 
+const toolCallPrefix = "● "
+
+// toolCallTracker reports whether a scrollback line belongs to a tool-call entry: its toolCallPrefix line and the indented lines appendMultiline continues it with, a "  ⎿" result line excluded.
+type toolCallTracker struct{ open bool }
+
+func (c *toolCallTracker) next(line string) bool {
+	switch {
+	case strings.HasPrefix(line, toolCallPrefix):
+		c.open = true
+	case c.open && strings.HasPrefix(line, "  ") && !strings.HasPrefix(line, "  ⎿"):
+	default:
+		c.open = false
+	}
+	return c.open
+}
+
 type fenceTracker struct {
 	open bool
 }
