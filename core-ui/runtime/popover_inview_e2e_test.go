@@ -150,3 +150,18 @@ func TestPopoverClosedWhileHiddenOpensDrawn(t *testing.T) {
 		t.Fatalf("a popover closed while hidden opened hidden from a trigger in view (%v)", err)
 	}
 }
+
+// An observer that delivers several changes at once (the trigger left and
+// came back before the callback ran) is read by its latest entry: the
+// popover is drawn, not left hidden behind a trigger in view.
+func TestPopoverReadsTheLatestTriggerChange(t *testing.T) {
+	shown := openStubbed(t, `window.IntersectionObserver = class {
+			constructor(cb) { this.cb = cb; }
+			observe(target) { this.cb([{ target, isIntersecting: false }, { target, isIntersecting: true }], this); }
+			disconnect() {}
+		}`,
+		`getComputedStyle(`+notesRoot+`).visibility`)
+	if shown != "visible" {
+		t.Fatalf("after an out-then-back batch the popover is %s, want visible", shown)
+	}
+}
