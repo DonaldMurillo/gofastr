@@ -33,7 +33,9 @@ from `-head`, and runs the named tests. A grader file is held out: every
 cell starts with the `-base` copy, so a test written to grade a task is
 not something the agent can read. `held`
 means they pass; `broke` means one fails or the package no longer
-builds. The report also records whether the agent changed source or test
+builds. A `go test` that could not start at all, for example because
+`-as-user`'s account has no `go` on its `PATH`, is recorded as `error`
+with the reason, in this suite and the replay suite. The report also records whether the agent changed source or test
 files, and how many tool calls named `primitives/` or `cmd/primitives`.
 
 ## The replay suite
