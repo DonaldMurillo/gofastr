@@ -704,6 +704,10 @@ func gradeTests(ctx context.Context, cfg config, c *cell, dir string) {
 	test := command(ctx, dir, "go", args...)
 	cfg.as.apply(test)
 	out, err := test.CombinedOutput()
+	if test.ProcessState == nil {
+		fail(fmt.Errorf("go test did not start: %w", err))
+		return
+	}
 	//gofastr:allow(combinedparse) go test -v prints its PASS and FAIL lines on stdout; stderr adds no line either pattern matches
 	c.TestsPassed = len(testPass.FindAll(out, -1))
 	//gofastr:allow(combinedparse) the --- FAIL: lines come from go test on stdout; a stderr warning cannot match the pattern
@@ -763,6 +767,11 @@ func gradeReplay(ctx context.Context, cfg config, c *cell, dir string, root *os.
 	test := command(ctx, dir, "go", args...)
 	cfg.as.apply(test)
 	out, runErr := test.CombinedOutput()
+	// A go test that never started is the eval's failure, not the cell's.
+	if test.ProcessState == nil {
+		fail(fmt.Errorf("go test did not start: %w", runErr))
+		return
+	}
 	scoreReplay(c, out, runErr, wantReported, wantTwins)
 }
 
