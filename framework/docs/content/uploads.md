@@ -35,6 +35,8 @@ app.Entity("posts", framework.EntityConfig{
 
 POST or PATCH the entity with `multipart/form-data`: GoFastr validates the file, writes it under a generated random key in storage, and saves that storage key in the database column. EntityUI and `battery/admin` automatically render file inputs and previews.
 
+The key is `uploads/<entity>/<field>/<name>`, where `<name>` is `upload.UniqueFilename` of the client's filename: a name local storage cannot hold is reshaped (`report.` is stored as `report_<time>_<random>`, `con.tar.gz` as `con_.tar_<time>_<random>.gz`). The entity and field names come from your declaration, so `Validate` refuses, at registration, a file or image field whose entity or field name is a Windows device name such as `aux` or `con`, or ends in a dot or space (`upload.CheckKeySegment`).
+
 ## Security rules enforced by default
 
 - **Content sniffing, not filenames:** uploaded bytes are inspected (`http.DetectContentType` / magic bytes) against allowed MIME types. A `.png` containing HTML or script is rejected. An allowed type matches by its base media type, without parameters or case, through `upload.MIMEAllowed` (`upload.MediaType` gives the base), in `core/upload` and in `framework/file`'s `AllowTypes` alike.

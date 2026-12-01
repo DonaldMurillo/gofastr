@@ -15,6 +15,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/mcp"
 	"github.com/DonaldMurillo/gofastr/core/query"
 	"github.com/DonaldMurillo/gofastr/core/schema"
+	"github.com/DonaldMurillo/gofastr/core/upload"
 	"github.com/DonaldMurillo/gofastr/internal/casing"
 )
 
@@ -741,6 +742,14 @@ func (e *Entity) Validate() error {
 		}
 		if f.Type == schema.Enum && len(f.Values) == 0 {
 			return fmt.Errorf("entity %q: enum field %q must specify non-empty Values", e.Config.Name, f.Name)
+		}
+		if f.Type == schema.File || f.Type == schema.Image {
+			for _, segment := range []string{e.Config.Name, f.Name} {
+				if err := upload.CheckKeySegment(segment); err != nil {
+					return fmt.Errorf("entity %q: file field %q stores uploads under uploads/%s/%s/, which local storage cannot hold: %w",
+						e.Config.Name, f.Name, e.Config.Name, f.Name, err)
+				}
+			}
 		}
 
 		if err := checkDefault(e.Config.Name, f); err != nil {

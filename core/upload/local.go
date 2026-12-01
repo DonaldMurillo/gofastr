@@ -97,25 +97,52 @@ func checkWritableKey(key string) error {
 		return fmt.Errorf("%w: key %q escapes the base directory", ErrInvalidKey, key)
 	}
 	for _, part := range strings.FieldsFunc(key, func(r rune) bool { return r == '/' || r == '\\' }) {
-		if strings.ContainsRune(part, ':') {
-			return fmt.Errorf("%w: key %q contains a Windows alternate-data-stream separator", ErrInvalidKey, key)
-		}
-		trimmed := strings.TrimRight(part, " .")
-		if trimmed == "" || trimmed != part {
-			return fmt.Errorf("%w: key %q contains a Windows-invalid path component", ErrInvalidKey, key)
-		}
-		base := strings.ToUpper(trimmed)
-		if dot := strings.IndexByte(base, '.'); dot >= 0 {
-			base = base[:dot]
-		}
-		switch base {
-		case "CON", "PRN", "AUX", "NUL",
-			"COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
-			"LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9":
-			return fmt.Errorf("%w: key %q contains reserved Windows device name %q", ErrInvalidKey, key, part)
+		if err := checkComponent(part); err != nil {
+			return fmt.Errorf("%w: key %q %s", ErrInvalidKey, key, err)
 		}
 	}
 	return nil
+}
+
+// CheckKeySegment reports, with an error wrapping ErrInvalidKey, whether
+// segment cannot be one path component of a key LocalStorage.Save accepts.
+func CheckKeySegment(segment string) error {
+	if segment == "" || strings.ContainsAny(segment, `/\`) {
+		return fmt.Errorf("%w: key segment %q is empty or holds a path separator", ErrInvalidKey, segment)
+	}
+	if strings.IndexFunc(segment, func(r rune) bool { return r < 0x20 || r == 0x7F }) >= 0 {
+		return fmt.Errorf("%w: key segment %q contains a control byte", ErrInvalidKey, segment)
+	}
+	if err := checkComponent(segment); err != nil {
+		return fmt.Errorf("%w: key segment %q %s", ErrInvalidKey, segment, err)
+	}
+	return nil
+}
+
+func checkComponent(part string) error {
+	if strings.ContainsRune(part, ':') {
+		return errors.New("contains a Windows alternate-data-stream separator")
+	}
+	if trimmed := strings.TrimRight(part, " ."); trimmed == "" || trimmed != part {
+		return errors.New("contains a Windows-invalid path component")
+	}
+	if reservedDeviceName(part) {
+		return fmt.Errorf("contains reserved Windows device name %q", part)
+	}
+	return nil
+}
+
+// reservedDeviceName reports whether Windows reads the path component part,
+// up to its first dot, as a device such as CON or LPT1.
+func reservedDeviceName(part string) bool {
+	base, _, _ := strings.Cut(part, ".")
+	switch strings.ToUpper(base) {
+	case "CON", "PRN", "AUX", "NUL",
+		"COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
+		"LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9":
+		return true
+	}
+	return false
 }
 
 func (s *LocalStorage) resolve(key string) (path, root string, err error) {
