@@ -186,8 +186,8 @@ still runs as root: it builds the cells and grades the results.
   `tmp-<name>` already there that is a symlink or belongs to another
   account. Without `-work`,
   the workspaces go in a new directory in the account's home.
-- **Programs:** the agent program (`-claude`) and `go` must be on the
-  account's `PATH` and executable by everyone.
+- **Programs:** the agent program (`-claude`) and `go` must be in an
+  absolute directory on the account's `PATH` and executable by everyone.
 
 ## What it does not show
 

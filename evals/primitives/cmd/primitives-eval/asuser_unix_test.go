@@ -312,3 +312,22 @@ func TestRunAsRefusesATmpDirSomeoneElseOwns(t *testing.T) {
 		t.Fatal("lookupRunAs accepted a tmp-nobody owned by another account")
 	}
 }
+
+func TestLookPathSkipsRelativePathEntries(t *testing.T) {
+	cwd, abs := t.TempDir(), t.TempDir()
+	for _, dir := range []string{filepath.Join(cwd, "bin"), abs} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "tool"), []byte("#!/bin/sh\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Chdir(cwd)
+	// A relative entry names a directory under the cell the command runs
+	// in, not under the eval's own working directory.
+	r := &runAs{name: "eval", env: []string{"PATH=bin:" + abs}}
+	if got, err := r.lookPath("tool"); err != nil || got != filepath.Join(abs, "tool") {
+		t.Fatalf("lookPath(tool) = %q, %v; want %s", got, err, filepath.Join(abs, "tool"))
+	}
+}
