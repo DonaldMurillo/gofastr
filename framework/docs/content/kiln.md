@@ -37,6 +37,24 @@ defaults to 200. Use a string for an expression; other types are rejected.
 Saved routes still load. Kiln checks their statuses and evaluates string
 expressions when a request runs the route.
 
+## API prefix and hook points
+
+`kiln/world` exports the two rules the world applies to `api_prefix` and
+to hooks, so a tool that reads a world spells them the same way:
+
+- `world.CleanAPIPrefix(prefix)` returns the prefix as the app mounts
+  entity CRUD, without the leading slash: `v1//api`, `/v1/api/` and
+  `v1/./api` all give `v1/api`. Every app-config write stores the cleaned
+  prefix, defaulting to `api`. The preview app, the PWA deny list, the
+  page and entity collision checks, and `kiln freeze` all use it.
+- `world.HookTypes` maps each hook `when` value to the `hook.HookType` it
+  registers on: `before_create`, `after_create`, `before_update`,
+  `after_update`, `before_delete`, `after_delete`, `before_list` and
+  `after_list`. `add_hook` refuses any other value. `world.HookEvents`
+  lists the same names in lifecycle order, and the app spec's hook check
+  reads the same table, so a hook that freezes is one `gofastr generate
+  app` accepts.
+
 ## Graduating to owned Go
 
 Freeze the journal into a deterministic `gofastr.yml` (plus lossless `world.json`) and run the one-shot app generator:

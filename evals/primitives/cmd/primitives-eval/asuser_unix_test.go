@@ -3,6 +3,8 @@
 package main
 
 import (
+	"errors"
+	"io/fs"
 	"os"
 	"os/exec"
 	"os/user"
@@ -33,6 +35,10 @@ func nobodyWork(t *testing.T) (*user.User, string) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { os.RemoveAll(work) })
+	// lookupRunAs returns -work with its symlinks resolved.
+	if work, err = filepath.EvalSymlinks(work); err != nil {
+		t.Fatal(err)
+	}
 	// lookupRunAs leaves an existing -work's mode alone, so open it here.
 	if err := os.Chmod(work, 0o711); err != nil {
 		t.Fatal(err)
@@ -88,6 +94,48 @@ func TestRunAsRefusesAWorkTheAccountCannotEnter(t *testing.T) {
 	_, _, err := lookupRunAs("nobody", filepath.Join(closed, "work"))
 	if err == nil || !strings.Contains(err.Error(), "cannot enter "+closed) {
 		t.Fatalf("lookupRunAs under a 0700 directory = %v, want a refusal naming %s", err, closed)
+	}
+	if _, err := os.Lstat(filepath.Join(closed, "work")); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("a refused -work the eval made is still there: %v", err)
+	}
+}
+
+func TestRunAsMakesNoParentsOfWork(t *testing.T) {
+	_, work := nobodyWork(t)
+	missing := filepath.Join(work, "missing")
+	if _, _, err := lookupRunAs("nobody", filepath.Join(missing, "work")); err == nil {
+		t.Fatal("lookupRunAs accepted a -work whose parent does not exist")
+	}
+	if _, err := os.Lstat(missing); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("lookupRunAs left %s behind: %v", missing, err)
+	}
+}
+
+func TestRunAsChecksTheDirectoriesAWorkSymlinkLeadsThrough(t *testing.T) {
+	_, work := nobodyWork(t)
+	closed := filepath.Join(work, "closed")
+	target := filepath.Join(closed, "target")
+	if err := os.MkdirAll(target, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(target, 0o711); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(work, "link")
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := lookupRunAs("nobody", link); err == nil || !strings.Contains(err.Error(), "cannot enter "+closed) {
+		t.Fatalf("lookupRunAs on a symlink into a 0700 directory = %v, want a refusal naming %s", err, closed)
+	}
+}
+
+func TestRunAsRefusesAnEvalNotRunAsRoot(t *testing.T) {
+	saved := geteuid
+	geteuid = func() int { return 1000 }
+	t.Cleanup(func() { geteuid = saved })
+	if _, _, err := lookupRunAs("nobody", t.TempDir()); err == nil || !strings.Contains(err.Error(), "the eval must run as root") {
+		t.Fatalf("lookupRunAs as uid 1000 = %v, want the root requirement", err)
 	}
 }
 
@@ -262,5 +310,77 @@ func TestRunAsRefusesATmpDirSomeoneElseOwns(t *testing.T) {
 	}
 	if _, _, err := lookupRunAs("nobody", shared); err == nil {
 		t.Fatal("lookupRunAs accepted a tmp-nobody owned by another account")
+	}
+}
+
+func TestLookPathSkipsRelativePathEntries(t *testing.T) {
+	cwd, abs := t.TempDir(), t.TempDir()
+	for _, dir := range []string{filepath.Join(cwd, "bin"), abs} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "tool"), []byte("#!/bin/sh\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Chdir(cwd)
+	// A relative entry names a directory under the cell the command runs
+	// in, not under the eval's own working directory.
+	r := &runAs{name: "eval", env: []string{"PATH=bin:" + abs}}
+	if got, err := r.lookPath("tool"); err != nil || got != filepath.Join(abs, "tool") {
+		t.Fatalf("lookPath(tool) = %q, %v; want %s", got, err, filepath.Join(abs, "tool"))
+	}
+}
+
+func TestEachRunBuildsAVerifierTheAccountCanRun(t *testing.T) {
+	repo := t.TempDir()
+	for name, body := range map[string]string{
+		"go.mod":  "module example.test/v\n\ngo 1.24\n",
+		"main.go": "package main\n\nfunc main() {}\n",
+	} {
+		if err := os.WriteFile(filepath.Join(repo, name), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	work := t.TempDir()
+	// A directory where an earlier layout put the verifier.
+	if err := os.Mkdir(filepath.Join(work, "gofastr"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	old := syscall.Umask(0o077)
+	t.Cleanup(func() { syscall.Umask(old) })
+	cfg := config{repo: repo, work: work, out: t.TempDir(), as: &runAs{name: "eval"}}
+	var built []string
+	for range 2 {
+		verify, cleanup, err := buildVerifier(cfg, ".")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(cleanup)
+		for p, want := range map[string]os.FileMode{verify: 0o755, filepath.Dir(verify): 0o711 | os.ModeDir} {
+			info, err := os.Stat(p)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if info.Mode() != want {
+				t.Fatalf("%s has mode %v, want %v: the account cannot run the verifier", p, info.Mode(), want)
+			}
+		}
+		built = append(built, verify)
+	}
+	if built[0] == built[1] {
+		t.Fatalf("two runs sharing -work build the verifier at one path, %s", built[0])
+	}
+	_, cleanup, err := buildVerifier(cfg, ".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cleanup()
+	entries, err := os.ReadDir(work)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 3 {
+		t.Fatalf("-work holds %d entries after a run removed its verifier, want 3 (gofastr and two live verifiers)", len(entries))
 	}
 }
