@@ -74,7 +74,13 @@ func TestRegisteredBehaviorSizeBudgets(t *testing.T) {
 		// it on close, the other half of keeping a popup on screen, and
 		// a popup open on arrival is raised the same way (+95). 3352
 		// measured + 2.
-		"framework/headless/disclosure.js": 3354,
+		// TestPopupPanelHidesWhileItsTriggerIsClippedOut (#949): a panel
+		// floated without anchor positioning hides while its trigger is
+		// scrolled out of view or out of a box that clips it, unless it
+		// holds focus, as a tooltip and an anchored popover do; the test
+		// reuses the float's own clip walk (+82). It sits in the float's
+		// placement, which runs on every scroll. 3434 measured + 2.
+		"framework/headless/disclosure.js": 3436,
 		// core-ui/localdb's on-request API module, 3637 measured (2
 		// clearance). 3420 at landing; the second review round added
 		// the late-body rejection in tx, closing a connection a failed

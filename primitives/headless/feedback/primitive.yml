@@ -317,7 +317,7 @@ invariants:
       - test: framework/headless.TestDisclosureRefusesBrokenConfiguration
       - test: framework/headless.TestDisclosureNameMakesAnExclusiveGroup
   - id: disclosure-float-hides-with-its-trigger
-    rule: A disclosure panel the module floats (no anchor positioning) is hidden while its trigger is scrolled out of the viewport or out of a box that clips it on an axis that box clips, and drawn again when the trigger comes back, as a Tooltip's pop is; a panel holding focus stays drawn, since hiding it would drop focus to <body>; landing the panel clears the visibility with the other float styles.
+    rule: A disclosure panel the module floats (no anchor positioning) is hidden while its trigger is scrolled out of the viewport or wholly out of a box that clips it, and drawn again when the trigger comes back, as a Tooltip's pop is; a panel holding focus stays drawn, since hiding it would drop focus to <body>; landing the panel clears the visibility with the other float styles.
     enforced_by:
       - test: framework/ui.TestPopupPanelHidesWhileItsTriggerIsClippedOut
   - id: disclosure-panel-rises-where-the-sheet-anchors-it
