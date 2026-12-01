@@ -92,6 +92,8 @@
       window.removeEventListener('scroll', widget.anchorScroll, { capture: true });
       widget.anchorScroll = null;
     }
+    widget.anchorSeen?.disconnect();
+    widget.anchorSize?.disconnect();
     // Mark trigger as the currently-active source.
     trigger.classList.add('is-popover-trigger-active');
     trigger.setAttribute('data-cui-popover-trigger', name);
@@ -102,11 +104,14 @@
     // holds goes back to <body>. A modal dialog nearer the trigger wins:
     // the widget runtime mounted the root inside it, the page's live part.
     // __cuiMoved marks a root the sheet only borrows: the screen cache
-    // leaves it out, and its close hands it back to <body>. tabindex -1
-    // keeps a click on its text from dropping focus behind the sheet.
+    // leaves it out, and its close hands it back to <body>.
+    // tabindex -1 keeps a click on the popover's text from dropping focus
+    // to <body> (or behind a sheet that holds it), which would hide a
+    // popover whose trigger is out of view.
+    if (!root.hasAttribute('tabindex')) root.tabIndex = -1;
     if (root.showPopover) {
       const near = trigger.closest('dialog:modal,' + auto + ':popover-open');
-      if (near?.matches(auto)) { if (root.parentNode !== near) near.append(root); root.__cuiMoved = true; if (!root.hasAttribute('tabindex')) root.tabIndex = -1; }
+      if (near?.matches(auto)) { if (root.parentNode !== near) near.append(root); root.__cuiMoved = true; }
       else if (!near && root.parentElement?.closest(auto)) { NS.doc.appendBody(root); root.__cuiMoved = false; }
     }
 
@@ -216,6 +221,30 @@
     window.addEventListener('scroll', onScroll, { passive: true, capture: true });
     widget.anchorResize = onResize;
     widget.anchorScroll = onScroll;
+    // The popover goes with where its trigger is on screen: hidden while
+    // the trigger is scrolled out of view or clipped by a box that
+    // scrolls, shown when it comes back (the tooltip's rule, twinned),
+    // and closed by place() the moment the trigger leaves the page or
+    // stops being laid out, with no scroll needed to notice. One holding
+    // focus stays drawn, since hiding it would drop focus to <body>; it
+    // hides when focus leaves (the focusout listener below).
+    // An observer can hand over several changes at once; the last is now.
+    let seen = true;
+    const show = widget.anchorShow = (keep) => { root.style.visibility = seen || keep ? '' : 'hidden'; };
+    // In view means some of the trigger shows: the browser also counts a
+    // trigger touching the view, or straddling a box with no height, with
+    // nothing of it shown. The threshold above 0 reports that crossing.
+    widget.anchorSeen = new IntersectionObserver((es) => {
+      seen = es[es.length - 1].intersectionRatio > 0;
+      show(root.contains(document.activeElement));
+      schedulePlace();
+    }, { threshold: [0, 1e-6] });
+    widget.anchorSeen.observe(trigger);
+    // A trigger removed while already out of view changes nothing the
+    // observer above reports; its size drops to nothing, and place()
+    // closes the popover. The border box, since an icon-only trigger's
+    // content box is empty already.
+    (widget.anchorSize = new ResizeObserver(schedulePlace)).observe(trigger, { box: 'border-box' });
   };
 
   // Dismissal (Escape or an outside click) returns focus to the
@@ -243,6 +272,9 @@
     // Out of the top layer before teardown, so a hydrated root that is
     // only re-hidden opens as a fresh popover next time.
     if (w && w.removeAttribute) w.removeAttribute('popover');
+    st.anchorSeen?.disconnect();
+    st.anchorSize?.disconnect();
+    if (w && w.style) w.style.visibility = '';
     if (w && w.__cuiMoved) { w.__cuiMoved = false; NS.doc.appendBody(w); }
     if (back) {
       try { at.focus({ preventScroll: true }); } catch (_) {}
@@ -285,6 +317,15 @@
       if (!at.includes(t)) { t.classList.remove('is-popover-trigger-active'); t.removeAttribute('data-cui-popover-trigger'); }
     }
   });
+
+  // Focus leaving a popover whose trigger is out of view hides it, read
+  // once focus has settled: a window switch keeps focus where it was.
+  document.addEventListener('focusout', () => setTimeout(() => {
+    for (const n in NS._widgets || {}) {
+      const st = NS._widgets[n];
+      st?.anchorShow?.(st.root.contains(document.activeElement));
+    }
+  }));
 
   // A root the sheet borrowed belongs on <body>, not the page: the
   // screen cache (envelope.js captureHTML) drops its copy, or a Back
