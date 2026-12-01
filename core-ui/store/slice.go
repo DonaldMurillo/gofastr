@@ -256,7 +256,7 @@ func valueString(v any) string {
 	case bool:
 		return strconv.FormatBool(t)
 	case int:
-		if t >= -maxSafe && t <= maxSafe {
+		if n := int64(t); n >= -maxSafe && n <= maxSafe {
 			return strconv.Itoa(t)
 		}
 	case int64:

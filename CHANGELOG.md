@@ -259,7 +259,7 @@ few lines, and link the PR or the docs page for the rest.
   prices OpenRouter showed on 2026-12-01; `zai.Provider.Models` and
   `PricingForModel("zai", id)` both read it. `glm-z1` and `glm-4-plus`
   are gone, and `glm-5.1` now costs $1.40/$4.40 per million tokens.
-- **The harness argv summary moved to `permission.ArgvSummary`**, beside
+- **BREAKING: the harness argv summary moved to `permission.ArgvSummary`**, beside
   quiet mode's parser of it; `engine.FormatArgvSummary` is gone. The
   summaries it writes are unchanged.
 
