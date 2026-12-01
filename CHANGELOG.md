@@ -27,10 +27,14 @@ few lines, and link the PR or the docs page for the rest.
 ### Added
 
 - **`mcp.NegotiateProtocolVersion`, `mcp.VersionHeaderError`,
-  `mcp.DecodeEnvelope` and `mcp.ToolNotFound`** export core/mcp's
+  `mcp.DecodeEnvelope`, `mcp.DecodeRequest`, `mcp.HTTPHeaderRefusal`,
+  `mcp.EnvelopeRefusal` and `mcp.ToolNotFound`** export core/mcp's
   `initialize` negotiation, its `MCP-Protocol-Version` check, its strict
-  envelope decode and its unknown-tool answer. See
-  [MCP](framework/docs/content/mcp.md).
+  envelope decode, its notification, HTTP header and id/version checks and
+  its unknown-tool answer. The harness control-plane MCP server now runs
+  all of them, so it refuses a `jsonrpc` other than 2.0, a missing one, an
+  object or array id and a per-request revision header as core/mcp does,
+  and it answers `ping`. See [MCP](framework/docs/content/mcp.md).
 - **`handler.ErrorBody` and `handler.ErrorStatus`** build the flat JSON
   error envelope and clamp its status to 400-599. `handler.WriteError`,
   the auth battery and the CRUD routes all use them, so the auth battery
@@ -401,6 +405,12 @@ few lines, and link the PR or the docs page for the rest.
   v5 leaves dotfiles out.
 
 ### Fixed
+- **The harness control socket closes on an unmasked client frame**, as
+  RFC 6455 5.1 requires and `core/stream` already did, and every close it
+  sends for a bad frame carries a status: 1002 for a protocol error, 1009
+  for a message over 4 MiB. A 64-bit frame length with its top bit set is a
+  protocol error (1002) on both sockets instead of an oversized message
+  (1009).
 - **A checkbox or radio label longer than its line wraps beside the box**
   instead of dropping under it, and a `DataTable` `Fit` column in a
   phone-row slot is as wide as its content instead of 1% (a "just now"

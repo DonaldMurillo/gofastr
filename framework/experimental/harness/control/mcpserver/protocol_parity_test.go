@@ -96,6 +96,17 @@ func TestMCPProtocolParity(t *testing.T) {
 		{"case-folded envelope key", `{"JSONRPC":"2.0","id":4,"method":"tools/list"}`, nil},
 		{"duplicate key deep in params", `{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"x","arguments":{"m":{"k":1,"k":2}}}}`, nil},
 		{"not JSON", `{nope`, nil},
+		{"wrong jsonrpc version", `{"jsonrpc":"1.0","id":5,"method":"tools/list"}`, nil},
+		{"missing jsonrpc", `{"id":5,"method":"tools/list"}`, nil},
+		{"object id", `{"jsonrpc":"2.0","id":{"a":1},"method":"tools/list"}`, nil},
+		{"array id", `{"jsonrpc":"2.0","id":[1],"method":"tools/list"}`, nil},
+		{"wrong jsonrpc and an unsupported header", `{"jsonrpc":"1.0","id":5,"method":"tools/list"}`, []string{"1999-01-01"}},
+		{"missing method", `{"jsonrpc":"2.0","id":5}`, nil},
+		{"notification without jsonrpc", `{"method":"notifications/cancelled","params":{"requestId":1}}`, nil},
+		{"ping", `{"jsonrpc":"2.0","id":6,"method":"ping"}`, nil},
+		{"batch", `[{"jsonrpc":"2.0","id":7,"method":"tools/list"}]`, nil},
+		{"per-request revision header without _meta", `{"jsonrpc":"2.0","id":8,"method":"tools/list"}`, []string{"2026-07-28"}},
+		{"_meta revision without headers", `{"jsonrpc":"2.0","id":9,"method":"tools/list","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28"}}}`, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got := do(t, harness, http.MethodPost, harness.URL+"/mcp", tc.body, tc.header, true)

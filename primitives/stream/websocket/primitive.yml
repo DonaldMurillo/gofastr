@@ -7,11 +7,12 @@ docs:
   - framework/docs/content/rtc.md
 invariants:
   - id: one-frame-codec
-    rule: WebSocketConn and the harness control socket read every frame header with wsframe.ReadHeader, which refuses reserved bits, a fragmented or oversized control frame and a length not in its minimal encoding, read the mask and payload with wsframe.ReadPayload, write each header with wsframe.AppendHeader and answer the handshake with wsframe.AcceptKey; each keeps only its own limits, mask policy and deadlines.
+    rule: WebSocketConn and the harness control socket read every frame header with wsframe.ReadHeader, which refuses reserved bits, a fragmented or oversized control frame, a length not in its minimal encoding and a 64-bit length with its top bit set, refuse an unmasked client frame with wsframe.RequireMask, read the mask and payload with wsframe.ReadPayload, write each header with wsframe.AppendHeader, answer the handshake with wsframe.AcceptKey, and close with status 1002 on any of those protocol errors and 1009 on a message past the limit; each keeps only its own limits and deadlines.
     enforced_by:
       - test: internal/wsframe.TestReadHeaderRefusesWhatRFC6455Forbids
       - test: internal/wsframe.TestFramesRoundTrip
       - test: framework/experimental/harness/control/ws.TestReadFrameRefusesRFC6455ProtocolErrors
+      - test: framework/experimental/harness/control/ws.TestWSFragmentErrorsClose
       - test: core/stream.TestProtocolErrorsCloseWithStatus
     applies:
       - framework/experimental/harness/control/ws/ws.go
@@ -102,7 +103,7 @@ invariants:
     enforced_by:
       - test: core/stream.TestWSCloseHookRedPanicScrubbed
   - id: frame-protocol-errors-close-with-status
-    rule: readFrame fails the connection with 1002 for set RSV bits, a fragmented or over-125-byte control frame, a non-minimal length, an unmasked client frame, a reserved opcode or a continuation with nothing open, and with 1009 for a frame or reassembled message past ReadLimit.
+    rule: readFrame fails the connection with 1002 for set RSV bits, a fragmented or over-125-byte control frame, a non-minimal length, a 64-bit length with its top bit set, an unmasked client frame, a reserved opcode or a continuation with nothing open, and with 1009 for a frame or reassembled message past ReadLimit.
     enforced_by:
       - test: core/stream.TestProtocolErrorsCloseWithStatus
       - test: core/stream.TestNonMinimalLengthRejected

@@ -9,8 +9,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"net/url"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -47,7 +49,7 @@ type Server struct {
 	inflight *inflightTable
 	owner    inflightOwner
 
-	versionHeader   []string
+	httpHeader      http.Header
 	envelopeRefused atomic.Bool
 }
 
@@ -157,11 +159,6 @@ func (s *Server) Serve(ctx context.Context) error {
 		if !ok {
 			continue
 		}
-		if rpcErr := mcp.VersionHeaderError(s.versionHeader, req.Method); rpcErr != nil {
-			s.envelopeRefused.Store(true)
-			s.writeRPCErr(req.ID, rpcErr)
-			continue
-		}
 		if len(req.ID) == 0 {
 			s.handleNotification(req)
 			continue
@@ -240,14 +237,58 @@ func unmarshalMCPObject(data []byte, dst any) error {
 	return json.Unmarshal(data, dst)
 }
 
+// decodeRequest runs core/mcp's checks in its transports' order: the envelope, the HTTP headers, then a request's id and version.
 func (s *Server) decodeRequest(line []byte) (rpcRequest, bool) {
-	var req rpcRequest
-	if rpcErr := mcp.DecodeEnvelope(line, &req); rpcErr != nil {
+	var req mcp.Request
+	notification, refusal := mcp.DecodeRequest(line, &req)
+	if refusal == nil && s.httpHeader != nil {
+		refusal = mcp.HTTPHeaderRefusal(s.httpHeader, req, notification)
+		if refusal == nil && !notification {
+			refusal = perRequestRevisionRefusal(s.httpHeader, req.ID)
+		}
+	}
+	if refusal != nil {
 		s.envelopeRefused.Store(true)
-		s.writeRPCErr(nil, rpcErr)
+		s.writeRefusal(*refusal)
 		return rpcRequest{}, false
 	}
-	return req, true
+	if notification {
+		return rpcRequest{JSONRPC: req.JSONRPC, Method: req.Method, Params: req.Params}, true
+	}
+	if refusal := mcp.EnvelopeRefusal(req); refusal != nil {
+		s.writeRefusal(*refusal)
+		return rpcRequest{}, false
+	}
+	id, err := json.Marshal(req.ID)
+	if err != nil {
+		s.writeErr(nil, mcp.ErrInvalidRequest, "invalid request: "+err.Error())
+		return rpcRequest{}, false
+	}
+	return rpcRequest{JSONRPC: req.JSONRPC, ID: id, Method: req.Method, Params: req.Params}, true
+}
+
+// perRequestRevisionRefusal answers a request core/mcp would serve under a per-request revision, which the harness does not speak.
+func perRequestRevisionRefusal(h http.Header, id any) *mcp.Response {
+	values := h.Values(mcp.ProtocolVersionHeader)
+	if len(values) != 1 {
+		return nil
+	}
+	if v := strings.TrimSpace(values[0]); !slices.Contains(mcp.SupportedProtocolVersions(), v) || slices.Contains(mcp.HandshakeProtocolVersions(), v) {
+		return nil
+	}
+	return &mcp.Response{JSONRPC: "2.0", ID: id, Error: &mcp.RPCError{
+		Code:    mcp.ErrUnsupportedProtocolVersion,
+		Message: "Unsupported protocol version: the harness negotiates its revision with initialize",
+		Data:    map[string]any{"supported": mcp.HandshakeProtocolVersions(), "requested": strings.TrimSpace(values[0])},
+	}}
+}
+
+func (s *Server) writeRefusal(resp mcp.Response) {
+	id, err := json.Marshal(resp.ID)
+	if err != nil {
+		id = json.RawMessage("null")
+	}
+	s.write(rpcResponse{ID: id, Error: &rpcError{Code: resp.Error.Code, Message: resp.Error.Message, Data: resp.Error.Data}})
 }
 
 func (s *Server) route(ctx context.Context, req rpcRequest) {
@@ -264,10 +305,12 @@ func (s *Server) route(ctx context.Context, req rpcRequest) {
 		s.handleResourcesRead(ctx, req)
 	case "prompts/list":
 		s.handlePromptsList(req)
+	case "ping":
+		s.write(rpcResponse{ID: req.ID, Result: map[string]any{}})
 	default:
 		s.write(rpcResponse{
 			JSONRPC: "2.0", ID: req.ID,
-			Error: &rpcError{Code: -32601, Message: "method not found: " + req.Method},
+			Error: &rpcError{Code: mcp.ErrMethodNotFound, Message: fmt.Sprintf("method %q not found", req.Method)},
 		})
 	}
 }
