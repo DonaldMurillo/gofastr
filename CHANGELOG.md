@@ -241,8 +241,12 @@ few lines, and link the PR or the docs page for the rest.
   already did. Code that checked `errors.Is(err, os.ErrNotExist)` keeps
   working.
 - **BREAKING: `upload.LocalStorage.Save` refuses a key that is not portable to
-  Windows**, one holding a control byte or one starting with `\`, with
-  `upload.ErrInvalidKey`, as `storage.LocalStorage` did. Objects already
+  Windows** with `upload.ErrInvalidKey`, as `storage.LocalStorage` did: a
+  key holding a control byte or a `:`, one starting with `\`, or one with a
+  segment that ends in a dot or a space (`x.`) or is a Windows device name
+  before its first dot (`aux/x`, `dir/con.txt`; CON, PRN, AUX, NUL,
+  COM1-9, LPT1-9 in any case). Other characters Windows forbids, such as
+  `<` or `?`, are still accepted. Objects already
   stored under such keys stay readable and removable.
 - **`upload.UniqueFilename` mints only keys `upload.LocalStorage.Save`
   accepts.** A filename ending in a dot or a space (`report.`, `notes .`)

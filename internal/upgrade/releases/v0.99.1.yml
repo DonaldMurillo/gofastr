@@ -4,7 +4,7 @@ notes:
   - change: "BREAKING - upload.LocalStorage.Save refuses keys that are not portable to Windows"
     breaking: true
     hits: review
-    guidance: "Save now answers upload.ErrInvalidKey for a key with a Windows device name segment (aux, con, nul, com1), a segment ending in a dot or a space, a colon or other Windows-reserved character, a control byte, or a leading backslash, as storage.LocalStorage already did. Keys minted by upload.UniqueFilename are unaffected. If you build keys yourself, check each segment with upload.CheckKeySegment. Objects already stored under such keys stay readable and removable."
+    guidance: "Save now answers upload.ErrInvalidKey for a key holding a control byte or a colon, one starting with a backslash, or one with a segment that ends in a dot or a space or is a Windows device name before its first dot (CON, PRN, AUX, NUL, COM1-9, LPT1-9, any case: aux/x, dir/con.txt), as storage.LocalStorage already did. Keys minted by upload.UniqueFilename are unaffected. If you build keys yourself, check each segment with upload.CheckKeySegment. Objects already stored under such keys stay readable and removable."
     find:
       uses:
         - gofastr/core/upload.LocalStorage.Save
