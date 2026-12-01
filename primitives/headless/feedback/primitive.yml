@@ -326,7 +326,7 @@ invariants:
       - test: framework/ui.TestDropdownRenderedOpenIsRaisedOnArrival
       - test: framework/ui.TestPopupPanelTheBrowserWillNotRaiseStillDraws
   - id: disclosure-panel-placed-when-it-opens
-    rule: headless-disclosure raises, shifts or floats a light-dismiss panel in the microtask after its disclosure's open attribute changes, not only on the toggle event a task later, so no other task finds the opened panel in its flow.
+    rule: headless-disclosure mirrors aria-expanded, records a persistent state, arms or releases a trap, and raises, shifts or floats a light-dismiss panel in the microtask after a disclosure's open attribute changes, not on the toggle event a task later, so no other task finds the opened panel in its flow.
     enforced_by:
       - test: framework/ui.TestPopupHangsFromItsTriggerAsSoonAsItOpens
   - id: feedback-module-markers
@@ -601,10 +601,10 @@ decisions:
   - id: disclosure-panel-placed-on-the-open-attribute
     date: 2026-12-01
     status: accepted
-    decision: headless-disclosure places a popup's panel from a MutationObserver on the open attribute as well as on the toggle event, and the kit's sheets anchor only the raised panel, asked with the popover attribute set (#994).
+    decision: headless-disclosure follows a disclosure's open state from a MutationObserver on the open attribute instead of the toggle event, and the kit's sheets anchor only the raised panel, asked with the popover attribute set (#994).
     rejected:
-      - option: Place the panel on the toggle event alone.
-        why: The event is queued a task after the open, and in between the panel is drawn in its flow, where a click measured on it lands after it has moved.
+      - option: Place the panel on the toggle event, or on both it and the observer.
+        why: The event is queued a task after the open, and in between the panel is drawn in its flow, where a click measured on it lands after it has moved; running both repeats every step and took the module past its size budget.
       - option: Anchor the panel in its flow as well and ask the sheet before setting the attribute.
         why: Chrome carries the scroll offset of the flow it was anchored in into the top layer until the next frame, so a raised panel on a scrolled page first sat where its trigger had been.
     upholds: [disclosure-panel-placed-when-it-opens, disclosure-panel-rises-where-the-sheet-anchors-it]
