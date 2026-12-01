@@ -1,6 +1,7 @@
 package crud
 
 import (
+	"database/sql"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -9,6 +10,29 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/schema"
 	"github.com/DonaldMurillo/gofastr/framework/entity"
 )
+
+// cascadeEntity is a public entity with no timestamps: a generated UUID
+// id, then fields.
+func cascadeEntity(name string, fields []schema.Field, rels ...entity.Relation) *entity.Entity {
+	id := schema.Field{Name: "id", Type: schema.UUID, AutoGenerate: schema.AutoUUID, ReadOnly: true}
+	return entity.Define(name, entity.EntityConfig{
+		Fields:    append([]schema.Field{id}, fields...),
+		Relations: rels,
+		Exposure:  &entity.ExposureConfig{Public: true},
+	}.WithTimestamps(false))
+}
+
+// cascadeHandler serves root over db in casing, with root and others in
+// the registry its cascades resolve targets from.
+func cascadeHandler(db *sql.DB, casing JSONCase, root *entity.Entity, others ...*entity.Entity) *CrudHandler {
+	byName := map[string]*entity.Entity{root.GetName(): root}
+	for _, e := range others {
+		byName[e.GetName()] = e
+	}
+	ch := NewCrudHandler(root, db).WithJSONCase(casing)
+	ch.Registry = stubRegistry{byName: byName}
+	return ch
+}
 
 // A has_one or has_many cascade points each child at its parent by
 // writing the child's foreign key, and the child's create skips a ReadOnly
@@ -27,28 +51,16 @@ func TestCascadeRefusesUnwritableChildLink(t *testing.T) {
 				`CREATE TABLE notes (id TEXT PRIMARY KEY, post_id TEXT, body TEXT)`,
 				`CREATE TABLE posts (id TEXT PRIMARY KEY, title TEXT)`,
 			)
-			fields := []schema.Field{
-				{Name: "id", Type: schema.UUID, AutoGenerate: schema.AutoUUID, ReadOnly: true},
-				{Name: "body", Type: schema.String},
-			}
+			fields := []schema.Field{{Name: "body", Type: schema.String}}
 			if fk != nil {
 				fields = append(fields, *fk)
 			}
-			public := &entity.ExposureConfig{Public: true}
-			notes := entity.Define("notes", entity.EntityConfig{Fields: fields, Exposure: public}.WithTimestamps(false))
-			posts := entity.Define("posts", entity.EntityConfig{
-				Fields: []schema.Field{
-					{Name: "id", Type: schema.UUID, AutoGenerate: schema.AutoUUID, ReadOnly: true},
-					{Name: "title", Type: schema.String},
-				},
-				Relations: []entity.Relation{
-					entity.HasOne("note", "notes", "post_id").WithCascadeWrite(true),
-					entity.HasMany("notes", "notes", "post_id").WithCascadeWrite(true),
-				},
-				Exposure: public,
-			}.WithTimestamps(false))
-			ch := NewCrudHandler(posts, db).WithJSONCase(CaseSnake)
-			ch.Registry = stubRegistry{byName: map[string]*entity.Entity{"posts": posts, "notes": notes}}
+			notes := cascadeEntity("notes", fields)
+			posts := cascadeEntity("posts", []schema.Field{{Name: "title", Type: schema.String}},
+				entity.HasOne("note", "notes", "post_id").WithCascadeWrite(true),
+				entity.HasMany("notes", "notes", "post_id").WithCascadeWrite(true),
+			)
+			ch := cascadeHandler(db, CaseSnake, posts, notes)
 
 			// An update that creates a child (a has_one with none yet, a
 			// has_many item with no id) takes the same refusal.
@@ -91,22 +103,13 @@ func TestCascadeWritableChildLinkAttaches(t *testing.T) {
 		`CREATE TABLE notes (id TEXT PRIMARY KEY, post_id TEXT, body TEXT)`,
 		`CREATE TABLE posts (id TEXT PRIMARY KEY, title TEXT)`,
 	)
-	public := &entity.ExposureConfig{Public: true}
-	notes := entity.Define("notes", entity.EntityConfig{Fields: []schema.Field{
-		{Name: "id", Type: schema.UUID, AutoGenerate: schema.AutoUUID, ReadOnly: true},
+	notes := cascadeEntity("notes", []schema.Field{
 		{Name: "post_id", Type: schema.String},
 		{Name: "body", Type: schema.String},
-	}, Exposure: public}.WithTimestamps(false))
-	posts := entity.Define("posts", entity.EntityConfig{
-		Fields: []schema.Field{
-			{Name: "id", Type: schema.UUID, AutoGenerate: schema.AutoUUID, ReadOnly: true},
-			{Name: "title", Type: schema.String},
-		},
-		Relations: []entity.Relation{entity.HasMany("notes", "notes", "post_id").WithCascadeWrite(true)},
-		Exposure:  public,
-	}.WithTimestamps(false))
-	ch := NewCrudHandler(posts, db).WithJSONCase(CaseSnake)
-	ch.Registry = stubRegistry{byName: map[string]*entity.Entity{"posts": posts, "notes": notes}}
+	})
+	posts := cascadeEntity("posts", []schema.Field{{Name: "title", Type: schema.String}},
+		entity.HasMany("notes", "notes", "post_id").WithCascadeWrite(true))
+	ch := cascadeHandler(db, CaseSnake, posts, notes)
 	got := postCascade(t, ch, `{"title":"t","notes":[{"body":"one"}]}`)
 	var linked int
 	if err := db.QueryRow(`SELECT COUNT(*) FROM notes WHERE post_id = ?`, got["id"]).Scan(&linked); err != nil || linked != 1 {
