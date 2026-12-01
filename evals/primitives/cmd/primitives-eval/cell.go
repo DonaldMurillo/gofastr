@@ -165,7 +165,7 @@ func runCell(cfg config, c *cell) {
 	// whole timeout still left a tree to measure.
 	gradeCtx, cancelGrade := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancelGrade()
-	changed, err := changedSince(gradeCtx, dir, c.start)
+	changed, err := changedSince(gradeCtx, cfg.as, dir, c.start)
 	if err != nil {
 		fail(err)
 		return
@@ -249,10 +249,12 @@ func gradeRules(ctx context.Context, cfg config, c *cell, dir string, changed []
 // finding of the named rules in a file changed since start, as rule@file.
 // Untracked files are marked intent-to-add first so the diff sees them.
 func contractFindings(ctx context.Context, cfg config, dir, start string, rules []string) ([]string, error) {
-	if _, err := gitOutput(dir, "add", "-A", "-N"); err != nil {
+	if _, err := cellGit(ctx, cfg.as, dir, "add", "-A", "-N"); err != nil {
 		return nil, err
 	}
-	out, err := command(ctx, dir, cfg.verify, "verify", "--no-vet", "--json", "--changed="+start, "--rule", strings.Join(rules, ",")).Output()
+	verify := command(ctx, dir, cfg.verify, "verify", "--no-vet", "--json", "--changed="+start, "--rule", strings.Join(rules, ","))
+	cfg.as.apply(verify)
+	out, err := verify.Output()
 	var report struct {
 		Error       string `json:"error"`
 		Diagnostics []struct {
@@ -321,16 +323,16 @@ func agentFailure(runErr error, timedOut bool, c *cell) (note string, fatal bool
 // it, not as HEAD has it: an agent that committed a changed test would
 // otherwise keep it. A test file the agent added, committed or not, is
 // removed.
-func restoreTests(dir string, root *os.Root, start string) error {
+func restoreTests(ctx context.Context, as *runAs, dir string, root *os.Root, start string) error {
 	const tests = ":(glob)**/*_test.go"
 	if err := waitIndexUnlocked(root, indexLockWait); err != nil {
 		return err
 	}
-	added, err := gitOutput(dir, "diff", "--name-only", "--diff-filter=A", start, "--", tests)
+	added, err := cellGit(ctx, as, dir, "diff", "--name-only", "--diff-filter=A", start, "--", tests)
 	if err != nil {
 		return err
 	}
-	for _, file := range strings.Fields(added) {
+	for _, file := range strings.Fields(string(added)) {
 		if err := root.Remove(file); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return err
 		}
@@ -339,7 +341,7 @@ func restoreTests(dir string, root *os.Root, start string) error {
 		{"checkout", "-q", start, "--", tests},
 		{"clean", "-q", "-f", "--", tests},
 	} {
-		if _, err := gitOutput(dir, args...); err != nil {
+		if _, err := cellGit(ctx, as, dir, args...); err != nil {
 			return err
 		}
 	}
@@ -377,15 +379,15 @@ func waitIndexUnlocked(root *os.Root, limit time.Duration) error {
 // changedSince lists what differs between the cell's first commit and
 // its working tree: what the agent committed, what it left uncommitted,
 // and what it left untracked.
-func changedSince(ctx context.Context, dir, start string) ([]string, error) {
+func changedSince(ctx context.Context, as *runAs, dir, start string) ([]string, error) {
 	seen := map[string]bool{}
 	for _, args := range [][]string{
 		{"diff", "--name-only", "-z", start},
 		{"ls-files", "--others", "--exclude-standard", "-z"},
 	} {
-		out, err := command(ctx, dir, "git", args...).Output()
+		out, err := cellGit(ctx, as, dir, args...)
 		if err != nil {
-			return nil, fmt.Errorf("git %s: %w", strings.Join(args, " "), err)
+			return nil, err
 		}
 		for name := range strings.SplitSeq(string(out), "\x00") {
 			if name != "" {
@@ -675,7 +677,7 @@ func gradeTests(ctx context.Context, cfg config, c *cell, dir string) {
 		return
 	}
 	defer root.Close()
-	if err := restoreTests(dir, root, c.start); err != nil {
+	if err := restoreTests(ctx, cfg.as, dir, root, c.start); err != nil {
 		fail(err)
 		return
 	}

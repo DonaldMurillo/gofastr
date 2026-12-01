@@ -317,7 +317,7 @@ invariants:
       - test: framework/headless.TestDisclosureRefusesBrokenConfiguration
       - test: framework/headless.TestDisclosureNameMakesAnExclusiveGroup
   - id: disclosure-panel-rises-where-the-sheet-anchors-it
-    rule: When a light-dismiss disclosure opens, or is open when the module arrives, and its panel's computed position-anchor is --hui-disclosure, headless-disclosure makes the panel a manual popover and shows it, so no ancestor's overflow clips it, and removes the popover attribute when the disclosure closes; a panel the browser refuses to show drops the attribute; any other panel, or every panel in a browser without the Popover API, keeps the measured shift and float.
+    rule: When a light-dismiss disclosure opens, or is open when the module arrives, and its panel's computed position-anchor, read with the popover attribute set, is --hui-disclosure, headless-disclosure makes the panel a manual popover and shows it, so no ancestor's overflow clips it, and removes the popover attribute when the disclosure closes; a panel the browser refuses to show drops the attribute; any other panel, or every panel in a browser without the Popover API, keeps the measured shift and float.
     enforced_by:
       - test: framework/ui.TestDropdownPanelEscapesAClippingBox
       - test: framework/ui.TestMenuPanelFlipsAboveNearTheBottom
@@ -325,6 +325,10 @@ invariants:
       - test: framework/ui.TestBareDismissDisclosureStaysInPlace
       - test: framework/ui.TestDropdownRenderedOpenIsRaisedOnArrival
       - test: framework/ui.TestPopupPanelTheBrowserWillNotRaiseStillDraws
+  - id: disclosure-panel-placed-when-it-opens
+    rule: headless-disclosure raises, shifts or floats a light-dismiss panel in the microtask after its disclosure's open attribute changes, not only on the toggle event a task later, so no other task finds the opened panel in its flow.
+    enforced_by:
+      - test: framework/ui.TestPopupHangsFromItsTriggerAsSoonAsItOpens
   - id: feedback-module-markers
     rule: headless-feedback loads on data-hui-copy, data-hui-toast-stack, data-cui-toast-stack and data-hui-network-retry.
     enforced_by:
@@ -594,6 +598,16 @@ decisions:
       - option: Lift the panel and place it from script where anchor positioning is missing.
         why: The measured shift and float already take a panel out of a clipping box there, so the fallback keeps it rather than writing a second placer.
     upholds: [disclosure-panel-rises-where-the-sheet-anchors-it]
+  - id: disclosure-panel-placed-on-the-open-attribute
+    date: 2026-12-01
+    status: accepted
+    decision: headless-disclosure places a popup's panel from a MutationObserver on the open attribute as well as on the toggle event, and the kit's sheets anchor only the raised panel, asked with the popover attribute set (#994).
+    rejected:
+      - option: Place the panel on the toggle event alone.
+        why: The event is queued a task after the open, and in between the panel is drawn in its flow, where a click measured on it lands after it has moved.
+      - option: Anchor the panel in its flow as well and ask the sheet before setting the attribute.
+        why: Chrome carries the scroll offset of the flow it was anchored in into the top layer until the next frame, so a raised panel on a scrolled page first sat where its trigger had been.
+    upholds: [disclosure-panel-placed-when-it-opens, disclosure-panel-rises-where-the-sheet-anchors-it]
   - id: copy-splits-from-feedback
     date: 2026-11-16
     status: accepted

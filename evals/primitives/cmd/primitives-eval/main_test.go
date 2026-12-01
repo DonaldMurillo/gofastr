@@ -208,7 +208,7 @@ func TestGradingIgnoresWhatTheAgentCommitted(t *testing.T) {
 	git("commit", "-q", "-m", "agent")
 	write("a/c_test.go", "package a // added, untracked\n")
 
-	changed, err := changedSince(t.Context(), dir, start)
+	changed, err := changedSince(t.Context(), nil, dir, start)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -220,7 +220,7 @@ func TestGradingIgnoresWhatTheAgentCommitted(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer root.Close()
-	if err := restoreTests(dir, root, start); err != nil {
+	if err := restoreTests(t.Context(), nil, dir, root, start); err != nil {
 		t.Fatal(err)
 	}
 	if got, _ := root.ReadFile("a/a_test.go"); string(got) != "package a // original\n" {
@@ -738,7 +738,7 @@ func TestRestoreTestsWaitsOutAGitTheCLILeftRunning(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer root.Close()
-	if err := restoreTests(dir, root, start); err != nil {
+	if err := restoreTests(t.Context(), nil, dir, root, start); err != nil {
 		t.Fatalf("restoreTests while a lingering git held the index: %v", err)
 	}
 	if got, _ := root.ReadFile("a_test.go"); string(got) != "package a // original\n" {
