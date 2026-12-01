@@ -131,18 +131,27 @@ func TestAuthManager_UseDuplicatePanics(t *testing.T) {
 // CorePlugin routes via AuthManager
 // ============================================================================
 
+// newTestManager is a DevMode core manager: httptest serves plain HTTP,
+// and DevMode keeps the cookie unprefixed and Secure=false so AddCookie
+// works.
 func newTestManager(t *testing.T) (*AuthManager, *memoryUserStore) {
 	t.Helper()
+	return newCoreManager(t, func(c *AuthConfig) { c.DevMode = true })
+}
+
+// newCoreManager inits a manager running only the core plugin on a fresh
+// memory user store, after mode sets the fields the caller's case needs.
+func newCoreManager(t *testing.T, mode func(*AuthConfig)) (*AuthManager, *memoryUserStore) {
+	t.Helper()
 	userStore := newMemoryUserStore()
-	mgr := New(AuthConfig{
+	cfg := AuthConfig{
 		JWTSecret:  "test-secret",
 		JWTExpiry:  time.Hour,
 		SessionTTL: 24 * time.Hour,
 		UserStore:  userStore,
-		// httptest serves over plain HTTP. DevMode keeps the cookie
-		// readable (no __Host- prefix) and Secure=false so AddCookie works.
-		DevMode: true,
-	})
+	}
+	mode(&cfg)
+	mgr := New(cfg)
 	mgr.Use(NewCorePlugin())
 	if err := mgr.Init(nil); err != nil {
 		t.Fatalf("Init: %v", err)

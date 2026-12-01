@@ -594,40 +594,27 @@ func TestLintCommandBinariesIgnored(t *testing.T) {
 		}
 	})
 
-	// Only directories under cmd/ are commands. A stray file there is not one,
-	// and flagging it would demand a .gitignore entry for something that never
-	// builds to a binary.
 	// The two error arms: an unreadable cmd/ and an unreadable .gitignore must
 	// FAIL, not read as clean. Silently passing on an I/O error is how a lint
 	// reports a green tree it never actually inspected.
-	t.Run("an unreadable cmd directory is an error, not a clean result", func(t *testing.T) {
-		if os.Geteuid() == 0 {
-			t.Skip("running as root: permission bits do not restrict reads")
-		}
-		root := t.TempDir()
-		writeTestFile(t, root, filepath.Join("cmd", "one", "main.go"), "package main\n")
-		writeTestFile(t, root, ".gitignore", "/dist\n")
-		cmdDir := filepath.Join(root, "cmd")
-		filepermtest.MakeUnreadable(t, cmdDir)
-		if _, err := lintCommandBinariesIgnored(root); err == nil {
-			t.Error("an unreadable cmd/ reported no findings and no error — the rule passed on a tree it could not read")
-		}
-	})
+	for _, unreadable := range []string{"cmd", ".gitignore"} {
+		t.Run("an unreadable "+unreadable+" is an error, not a clean result", func(t *testing.T) {
+			if os.Geteuid() == 0 {
+				t.Skip("running as root: permission bits do not restrict reads")
+			}
+			root := t.TempDir()
+			writeTestFile(t, root, filepath.Join("cmd", "one", "main.go"), "package main\n")
+			writeTestFile(t, root, ".gitignore", "/dist\n")
+			filepermtest.MakeUnreadable(t, filepath.Join(root, unreadable))
+			if _, err := lintCommandBinariesIgnored(root); err == nil {
+				t.Errorf("an unreadable %s reported no error: the rule passed on a tree it could not read", unreadable)
+			}
+		})
+	}
 
-	t.Run("an unreadable .gitignore is an error, not a clean result", func(t *testing.T) {
-		if os.Geteuid() == 0 {
-			t.Skip("running as root: permission bits do not restrict reads")
-		}
-		root := t.TempDir()
-		writeTestFile(t, root, filepath.Join("cmd", "one", "main.go"), "package main\n")
-		writeTestFile(t, root, ".gitignore", "/dist\n")
-		gi := filepath.Join(root, ".gitignore")
-		filepermtest.MakeUnreadable(t, gi)
-		if _, err := lintCommandBinariesIgnored(root); err == nil {
-			t.Error("an unreadable .gitignore reported no error — the rule cannot know what is ignored")
-		}
-	})
-
+	// Only directories under cmd/ are commands. A stray file there is not one,
+	// and flagging it would demand a .gitignore entry for something that never
+	// builds to a binary.
 	t.Run("a stray file under cmd is not a command", func(t *testing.T) {
 		root := t.TempDir()
 		writeTestFile(t, root, filepath.Join("cmd", "README.md"), "# commands\n")

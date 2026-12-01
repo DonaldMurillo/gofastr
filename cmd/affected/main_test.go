@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/internal/coverageroot"
+	"github.com/DonaldMurillo/gofastr/internal/treetest"
 )
 
 // fixture is a tiny module with the import shapes the tool must read:
@@ -167,7 +168,7 @@ func TestGoRunOfACommandIsATestEdge(t *testing.T) {
 // nor the gates that go run it.
 func TestEmbeddedNestedPackageSelectsTheEmbedder(t *testing.T) {
 	root := newRepo(t)
-	writeFiles(t, root, map[string]string{
+	treetest.Write(t, root, map[string]string{
 		"g/main.go":       "package main\n\nimport \"embed\"\n\n//go:embed all:tpl\nvar tpl embed.FS\n\nfunc main() { _ = tpl }\n",
 		"g/tpl/tpl.go":    "package tpl\n",
 		"g/tpl/style.css": "a{}\n",
@@ -189,7 +190,7 @@ func TestEmbeddedNestedPackageSelectsTheEmbedder(t *testing.T) {
 // a hand-booted Chrome added elsewhere never selected it (#536).
 func TestDeclaredTestReadsSelectThePackage(t *testing.T) {
 	root := newRepo(t)
-	writeFiles(t, root, map[string]string{
+	treetest.Write(t, root, map[string]string{
 		"w/w.go": "package w\n",
 		"w/w_test.go": "package w\n\n// The gate walks the repo.\n//\n//gofastr:test-reads *_test.go package.json\n" +
 			"//gofastr:test-reads c/ docs/**/*.md /ROOT.md notes/*/\n\nimport \"testing\"\n\nfunc TestW(t *testing.T) {}\n",
@@ -224,7 +225,7 @@ func TestDeclaredTestReadsSelectThePackage(t *testing.T) {
 // imports core-ui/registry; a list of directories would miss the next one.
 func TestTestReadsImportersOfAPackage(t *testing.T) {
 	root := newRepo(t)
-	writeFiles(t, root, map[string]string{
+	treetest.Write(t, root, map[string]string{
 		"r/r.go":      "package r\n",
 		"r/r_test.go": "package r\n\n//gofastr:test-reads importers:example.com/m/a\n\nimport \"testing\"\n\nfunc TestR(t *testing.T) {}\n",
 		"s/s.go":      "package s\n\nimport \"example.com/m/b\"\n\nvar S = b.B()\n",
@@ -236,7 +237,7 @@ func TestTestReadsImportersOfAPackage(t *testing.T) {
 
 	// A nested module is outside go list ./..., so only the file's text
 	// says it imports a.
-	writeFiles(t, root, map[string]string{
+	treetest.Write(t, root, map[string]string{
 		"nested/go.mod": "module example.com/nested\n\ngo 1.22\n",
 		"nested/n.go":   "package n\n\nimport \"example.com/m/a\"\n\nvar N = a.A()\n",
 	})
@@ -244,7 +245,7 @@ func TestTestReadsImportersOfAPackage(t *testing.T) {
 
 	// The registry gates read every .go file whatever the build; an
 	// import behind a constraint still makes v's assets their input.
-	writeFiles(t, root, map[string]string{
+	treetest.Write(t, root, map[string]string{
 		"v/v.go":       "package v\n",
 		"v/v_never.go": "//go:build never\n\npackage v\n\nimport \"example.com/m/a\"\n\nvar V = a.A()\n",
 		"v/v.js":       "x\n",
@@ -256,7 +257,7 @@ func TestTestReadsImportersOfAPackage(t *testing.T) {
 // that dropped it, had at the base; the gate's input still changed.
 func TestTestReadsImportersSeesTheBase(t *testing.T) {
 	root := newRepo(t)
-	writeFiles(t, root, map[string]string{
+	treetest.Write(t, root, map[string]string{
 		"r/r.go":      "package r\n",
 		"r/r_test.go": "package r\n\n//gofastr:test-reads importers:example.com/m/a\n\nimport \"testing\"\n\nfunc TestR(t *testing.T) {}\n",
 		"q/q.go":      "package q\n\nimport \"example.com/m/a\"\n\nvar Q = a.A()\n",
@@ -269,14 +270,14 @@ func TestTestReadsImportersSeesTheBase(t *testing.T) {
 	if err := os.Remove(filepath.Join(root, "q", "q.go")); err != nil {
 		t.Fatal(err)
 	}
-	writeFiles(t, root, map[string]string{"u/u.go": "package u\n\nvar U = 1\n"})
+	treetest.Write(t, root, map[string]string{"u/u.go": "package u\n\nvar U = 1\n"})
 	want(t, run(t, options{root: root, base: "main"}), "q", "r", "u")
 }
 
 // A fixture line inside a raw string is data, not a directive.
 func TestTestReadsInARawStringIsData(t *testing.T) {
 	root := newRepo(t)
-	writeFiles(t, root, map[string]string{
+	treetest.Write(t, root, map[string]string{
 		"w/w.go":      "package w\n",
 		"w/w_test.go": "package w\n\nimport \"testing\"\n\nconst fixture = `\n//gofastr:test-reads\n//gofastr:test-reads *.md\n`\n\nfunc TestW(t *testing.T) { _ = fixture }\n",
 	})
@@ -297,7 +298,7 @@ func TestUnmatchableTestReadsIsAnError(t *testing.T) {
 	} {
 		t.Run(tc.directive, func(t *testing.T) {
 			root := newRepo(t)
-			writeFiles(t, root, map[string]string{
+			treetest.Write(t, root, map[string]string{
 				"w/w.go":      "package w\n",
 				"w/w_test.go": "package w\n\n" + tc.directive + "\n\nimport \"testing\"\n\nfunc TestW(t *testing.T) {}\n",
 			})
@@ -306,19 +307,6 @@ func TestUnmatchableTestReadsIsAnError(t *testing.T) {
 				t.Fatalf("compute error = %v, want %q", err, tc.want)
 			}
 		})
-	}
-}
-
-func writeFiles(t *testing.T, root string, files map[string]string) {
-	t.Helper()
-	for name, body := range files {
-		p := filepath.Join(root, filepath.FromSlash(name))
-		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
-			t.Fatal(err)
-		}
 	}
 }
 
@@ -755,7 +743,7 @@ func TestDeletedPackageSelectsItsImporters(t *testing.T) {
 // same and its !cgo file would be read by neither pass.
 func TestFilesDifferFromKeepsOSSpecificPackages(t *testing.T) {
 	root := newRepo(t)
-	writeFiles(t, root, map[string]string{
+	treetest.Write(t, root, map[string]string{
 		"g/g.go":              "package g\n\nfunc G() int { return 7 }\n",
 		"g/g_windows.go":      "package g\n\nfunc W() int { return 8 }\n",
 		"h/h.go":              "package h\n\nfunc H() int { return 9 }\n",
