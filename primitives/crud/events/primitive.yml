@@ -94,6 +94,24 @@ invariants:
     rule: The commit probe's poll statement runs on context.Background(), so giving up on the wait never cancels or poisons the owner's transaction connection.
     enforced_by:
       - test: framework/crud.TestAmbientProbeLeavesOwnerTxIntact
+  - id: projected-event-is-the-stream-view
+    rule: CrudHandler.ProjectEvent and the event stream pass a record through the one viewEvent, which refuses what a GET of the record refuses (no sign-in on an entity that is not Public, no Access.Read on the record, another owner's record without CrossOwnerRead, another tenant's record) and then withholds, masks and runs AfterGet exactly as a stream subscriber with the same context would see it; App.ProjectEvent also refuses an entity event that names no entity registered at the event's version or an entity whose CRUD routes are not mounted (App.EntityCRUDMounted).
+    enforced_by:
+      - test: framework/crud.TestProjectEventAppliesTheReadGates
+      - test: framework/crud.TestProjectEventHonoursReadScope
+      - test: framework.TestProjectEventUsesTheEventsEntityVersion
+      - test: framework.TestProjectEventRefusesAnEntityWithNoReadRoute
+      - test: battery/webhook.TestScopedBridgeDeliversTheReadShape
+      - test: battery/webhook.TestScopedBridgeHonoursReadHooks
+      - test: battery/webhook.TestProjectEventRefusesUnknownEntity
+      - test: framework/crud.TestEventStreamHonoursBeforeHookScope
+    applies:
+      - framework/app.go
+  - id: event-names-its-entity-version
+    rule: A versioned entity's CRUD event carries its version under event.DataKeyVersion, and its event stream carries only events of its own version.
+    enforced_by:
+      - test: framework.TestProjectEventUsesTheEventsEntityVersion
+      - test: framework/crud.TestEventStreamMatchesTheEntityVersion
 decisions:
   - id: redact-at-delivery
     date: 2026-11-15

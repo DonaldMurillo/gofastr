@@ -28,6 +28,83 @@ few lines, and link the PR or the docs page for the rest.
 - `migrate.DialectLabel` renders a dialect the way the `app_routines` MCP
   tool shows it, `all` for a routine with no dialect.
 
+- **Owner and tenant webhook subscribers (opt-in)**: `webhook.Options.Scoped`
+  with `webhook.WithSQLScoping()` lets an app's users register their own
+  webhooks that hear only about their own (or their tenant's) records.
+  `Manager.PublishScoped`, `Manager.PublishScopedFunc`, the scoped `*In`
+  methods (which refuse the global scope with `webhook.ErrGlobalScope`),
+  `webhook.OwnerScope`, `webhook.TenantScope` and `Scope.Admits`; `Bridge`
+  now reads `event.DataKeyTenantID` and sends bridged events to global
+  subscribers only. User subscribers keep the SSRF guard even with
+  `AllowPrivateNetworks`. Off by default: no new columns and no behavior
+  change. **Create no owner or tenant subscriber until every replica runs
+  this version, and do not roll back past it while any exist**: older
+  binaries read them as global subscribers. See
+  [Outbound webhooks](framework/docs/content/webhooks.md#owner-and-tenant-subscribers-opt-in).
+- **User webhooks get the read shape of a record**: `App.ProjectEvent` (and
+  `crud.CrudHandler.ProjectEvent`) returns a CRUD event the way a GET by the
+  context's caller shows it, with the GET's read gates (read route, sign-in,
+  `Access.Read` on the record, owner and tenant match). With
+  `webhook.WithBridgeProjector(app.ProjectEvent)` and
+  `webhook.WithBridgeViewer(...)`, which builds each subscriber's reader,
+  owner and tenant subscribers get that view; without a projector they get
+  no bridged events, and without a viewer the reader is anonymous. Global
+  subscribers still get the stored record, Mask fields unmasked. New
+  `event.DataKeyEntity` and `event.DataKeyVersion`: a versioned entity's
+  CRUD events name their version, `App.ProjectEvent` reads them with that
+  version's config, and a versioned `_events` stream carries only its own
+  version's events.
+- **`battery/webhook/webhookapi`**: self-service routes for a signed-in
+  user's own webhooks (list, create with a one-time secret, update, delete,
+  test, deliveries, replay) and, opt-in, tenant-wide ones behind a
+  permission. Users pick from an exact event catalog; API tokens are
+  refused unless `Authorize` allows them. URLs must be https (`AllowHTTP`
+  for local development), a cross-site form post is refused, and every
+  answer is `no-store`. New `netguard.ErrInternalTarget` marks an
+  internal-address refusal; a delivery refused at dial time stores a
+  fixed last error without the address. New in `battery/webhook`:
+  `Manager.TestIn`, `Manager.Scoped`, `ErrRefused`, `ErrTooSoon`,
+  `ErrPaused`. See
+  [Self-service routes](framework/docs/content/webhooks.md#self-service-routes-webhookapi).
+- **Webhook secret rotation with an overlap**: `Manager.RotateSecret` /
+  `RotateSecretIn` keep the old secret on `X-GoFastr-Signature` for the
+  overlap and add `X-GoFastr-Signature-Next` signed with the new one.
+  `webhook.VerifyRequest` (and `TimestampedVerifier`,
+  `SignatureFormat.Verify`) accept either header. New
+  `SignatureFormat.NextHeader`, `Subscriber.PreviousSecret` /
+  `PreviousSecretUntil` (sealed at rest), and the
+  `POST /webhooks/{id}/rotate-secret` route. Existing SQL subscriber tables
+  gain `previous_secret`, `previous_until` and `revision` columns on open.
+  `Subscriber.Revision`, `webhook.ErrConflict` and `webhook.RetryOnConflict`:
+  a `Subscribe` of a subscriber read from the store fails with
+  `ErrConflict` if it changed since, so a stale write cannot undo a
+  rotation, and `Subscribe` answers the revision the store now holds. Both
+  stores drop an ended previous secret on read by the Manager's clock.
+- **Webhook auto-pause and re-authorization**: `Options.AutoPauseAfter`
+  pauses a subscriber after N dead deliveries in a row and calls
+  `Options.OnAutoPause` once; `Subscriber.ConsecutiveFailures` and the
+  `FailureCounter` store interface back it (SQL tables gain
+  `consecutive_failures`); a delivery counts only once its dead write
+  lands, and the SQL store extends the run and pauses in one statement. `Options.AuthorizeScoped` re-checks owner and
+  tenant subscribers at publish and before each send, under a 5s deadline,
+  and with it set `New` raises a `LeasedStore`'s `LeasePeriod` to hold
+  that deadline, the full client timeout and a claim slack of
+  max(2s, a fifth of the two), and a send starts only with the full client
+  timeout left on its claim; `Subscriber.CreatedBy` (SQL column `created_by`) names who made one, and
+  `webhookapi.New` refuses a Manager without the hook unless
+  `Config.SkipReauthorization`. Test sends neither count toward nor reset
+  the run, and an auto-pause bumps the revision, so a stale write cannot
+  resume the subscriber.
+- **`webhookapi` operations from Go**, for a settings page of your own:
+  `API.OwnerScope`, `Create`, `SetPaused`, `RotateSecret`, `Replay`,
+  `Events`, `Limit` and `RefusalDetail` apply the routes' rules (scope
+  from the session, catalog, caps, overlap bounds), refusing with
+  `ErrSignIn`, `ErrForbidden`, `ErrBadEvents`, `ErrLimit`, `ErrNeedHTTPS`,
+  `ErrBadOverlap` or `ErrNotDead`. The routes now call them. Meridian's new
+  Webhooks screen (`/app/webhooks`) is built on them, and its Manager
+  re-checks each webhook's account and reads bridged events as the
+  webhook's owner. See
+  [Self-service routes](framework/docs/content/webhooks.md#the-same-operations-from-go).
 - **Project CLI plugins can declare `go_package` and `config`**
   in `gofastr.settings.yml`. `gofastr plugin trust` builds and verifies the Go
   command before caching its executable. See
@@ -198,6 +275,15 @@ few lines, and link the PR or the docs page for the rest.
   v5 leaves dotfiles out.
 
 ### Fixed
+- **A checkbox or radio label longer than its line wraps beside the box**
+  instead of dropping under it, and a `DataTable` `Fit` column in a
+  phone-row slot is as wide as its content instead of 1% (a "just now"
+  drew as "j").
+- **`decide.Redirect`** percent-encodes spaces in screen policy redirect
+  headers for HTML, in-app navigation (including `X-Gofastr-Document` for
+  an absolute URL), and negotiated Markdown. For example, `/search?q=a b`
+  is sent as `/search?q=a%20b`
+  ([#977](https://github.com/DonaldMurillo/gofastr/pull/977)).
 - The WebSocket upgrade's default origin check (`stream.WSConfig` with no
   `CheckOrigin`) is `netguard.OriginAllowed`, so a hostless `Origin` such
   as `null` is refused even on a request with no `Host`.
@@ -224,6 +310,15 @@ few lines, and link the PR or the docs page for the rest.
   DEL and C1 controls in JSON output, including `watch`, `get`,
   and `list -o json`, without changing decoded values
   ([#967](https://github.com/DonaldMurillo/gofastr/pull/967)).
+
+- `App.ExportStatic` with PWA on now fails, naming both paths, when an exact
+  redirect's stub would be the generated offline page
+  (`/__gofastr/pwa/offline`, in any case or Unicode spelling). Before, the
+  exact path and its trailing-slash form exported and the offline page
+  overwrote the redirect stub. An offline page the static source supplies is
+  unchanged. Change the redirect source
+  ([#979](https://github.com/DonaldMurillo/gofastr/pull/979), follows
+  [#970](https://github.com/DonaldMurillo/gofastr/pull/970)).
 
 - **BREAKING:** `App.ExportStatic` names both paths when an exact redirect
   needs a directory where a copied or generated file goes, including at a
@@ -320,7 +415,10 @@ few lines, and link the PR or the docs page for the rest.
   ([#947](https://github.com/DonaldMurillo/gofastr/issues/947)). A popover
   opened from inside a phone sheet stays inside it, so clicking in the
   popover no longer closes the sheet, and it closes when the sheet does;
-  Back to the page no longer brings back a stale copy of it. A
+  Back to the page no longer brings back a stale copy of it, or its
+  trigger drawn pressed. After Back, a widget trigger no longer announces
+  as expanded a modal or popover the navigation closed, or a panel closed
+  on another page. A
   `NotificationBell` or any other `data-cui-open` link inside a
   `PhoneSheet` no longer closes the sheet. An anchored popover closes when
   a client navigation takes its trigger off the page.
