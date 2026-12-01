@@ -151,16 +151,24 @@ func actorStripApp(t *testing.T, db *sql.DB, actor string) *TestApp {
 	return TestHarness(t, app).AsUser(struct{ ID string }{ID: "u1"})
 }
 
-func TestAudit_ActorStripsNewlines(t *testing.T) {
+// actorStripsControl creates a post as actor, whose name carries control
+// bytes between "alice" and "admin", and wants the audit row's actor_id
+// with them stripped.
+func actorStripsControl(t *testing.T, actor, control string) {
+	t.Helper()
 	forEachDialect(t, func(t *testing.T, db *sql.DB, _ Dialect) {
-		ta := actorStripApp(t, db, "alice\nadmin")
+		ta := actorStripApp(t, db, actor)
 		ta.Post("/posts", map[string]any{"title": "hello"}).AssertStatus(t, http.StatusCreated)
 
 		rows := readAuditRows(t, db)
 		if rows[0]["actor_id"] != "aliceadmin" {
-			t.Fatalf("SECURITY: [audit] actor_id retained newline/control bytes %q. Attack: audit-log injection via actor resolver.", rows[0]["actor_id"])
+			t.Fatalf("SECURITY: [audit] actor_id retained %s/control bytes %q. Attack: audit-log injection via actor resolver.", control, rows[0]["actor_id"])
 		}
 	})
+}
+
+func TestAudit_ActorStripsNewlines(t *testing.T) {
+	actorStripsControl(t, "alice\nadmin", "newline")
 }
 
 // deleteRedactStripsRecordID wires an app whose Redact callback rewrites a
@@ -200,15 +208,7 @@ func TestAudit_DeleteRedactStripsNewlinesFromRecordID(t *testing.T) {
 }
 
 func TestAudit_ActorStripsNUL(t *testing.T) {
-	forEachDialect(t, func(t *testing.T, db *sql.DB, _ Dialect) {
-		ta := actorStripApp(t, db, "alice\x00admin")
-		ta.Post("/posts", map[string]any{"title": "hello"}).AssertStatus(t, http.StatusCreated)
-
-		rows := readAuditRows(t, db)
-		if rows[0]["actor_id"] != "aliceadmin" {
-			t.Fatalf("SECURITY: [audit] actor_id retained NUL/control bytes %q. Attack: audit-log injection via actor resolver.", rows[0]["actor_id"])
-		}
-	})
+	actorStripsControl(t, "alice\x00admin", "NUL")
 }
 
 func TestAudit_DeleteRedactStripsNULFromRecordID(t *testing.T) {
