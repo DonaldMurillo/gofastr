@@ -86,3 +86,24 @@ func TestUserEnvPassesNoCredentials(t *testing.T) {
 		t.Fatalf("userEnv =\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
 }
+
+func TestUserEnvFailsClosedOnProxyCredentials(t *testing.T) {
+	for _, v := range []string{
+		"u:p@proxy:3128",
+		"http://u:pa#ss@proxy:3128",
+		"http://u:p%zz@proxy:3128",
+		"socks5://u:p@proxy:1080",
+		"https://u:p@goproxy.example,direct",
+	} {
+		got := userEnv([]string{"HTTPS_PROXY=" + v, "GOPROXY=" + v}, "/root", "/home/eval", "eval", "/work/tmp-eval")
+		for _, kv := range got {
+			if strings.HasPrefix(kv, "HTTPS_PROXY=") || strings.HasPrefix(kv, "GOPROXY=") {
+				t.Errorf("userEnv passed %q to the account", kv)
+			}
+		}
+	}
+	got := userEnv([]string{"PATH=/opt/homebrew/opt/go@1.27/bin:/usr/bin"}, "/root", "/home/eval", "eval", "/work/tmp-eval")
+	if !slices.Contains(got, "PATH=/opt/homebrew/opt/go@1.27/bin:/usr/bin") {
+		t.Errorf("a PATH directory with an @ in its name was dropped: %q", got)
+	}
+}
