@@ -143,7 +143,7 @@ func inlineAnchorServer(t *testing.T) *httptest.Server {
 	handleRuntimeModules(t, mux)
 	mux.HandleFunc("/__gofastr/widgets", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		fmt.Fprint(w, `[{"cfg":{"name":"notes","hidden":true,"closeOnEscape":true,"closeOnClickOutside":true,"stylePath":"/style/notes.css"},"hidden":true}]`)
+		fmt.Fprint(w, `[{"cfg":{"name":"notes","hidden":true,"closeOnEscape":true,"closeOnClick":true,"stylePath":"/style/notes.css"},"hidden":true}]`)
 	})
 	mux.HandleFunc("/style/notes.css", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/css")
@@ -262,7 +262,7 @@ func sheetAnchorServer(t *testing.T) *httptest.Server {
 	handleRuntimeModules(t, mux)
 	mux.HandleFunc("/__gofastr/widgets", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		fmt.Fprint(w, `[{"cfg":{"name":"notes","hidden":true,"closeOnEscape":true,"closeOnClickOutside":true,"stylePath":"/style/notes.css"},"hidden":true},
+		fmt.Fprint(w, `[{"cfg":{"name":"notes","hidden":true,"closeOnEscape":true,"closeOnClick":true,"stylePath":"/style/notes.css"},"hidden":true},
 			{"cfg":{"name":"dlg","hidden":true,"backdrop":true,"closeOnEscape":true,"chromePath":"/chrome/dlg"},"hidden":true},
 			{"cfg":{"name":"sheetdlg","hidden":true,"backdrop":true,"closeOnEscape":true},"hidden":true}]`)
 	})
@@ -464,7 +464,7 @@ func sheetCacheServer(t *testing.T) *httptest.Server {
 	handleRuntimeModules(t, mux)
 	mux.HandleFunc("/__gofastr/widgets", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		fmt.Fprint(w, `[{"cfg":{"name":"notes","hidden":true,"closeOnEscape":true,"closeOnClickOutside":true},"hidden":true},
+		fmt.Fprint(w, `[{"cfg":{"name":"notes","hidden":true,"closeOnEscape":true,"closeOnClick":true},"hidden":true},
 			{"cfg":{"name":"mdl","hidden":true,"backdrop":true,"closeOnEscape":true,"chromePath":"/chrome/mdl"},"hidden":true},
 			{"cfg":{"name":"pnl","hidden":true,"chromePath":"/chrome/pnl"},"hidden":true}]`)
 	})

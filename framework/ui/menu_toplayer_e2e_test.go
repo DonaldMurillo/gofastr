@@ -382,6 +382,28 @@ func TestPopupPanelHidesInAnEmptyClippingBox(t *testing.T) {
 	}
 }
 
+// The same on the other axis: a clipping box with no width shows none
+// of a trigger straddling its edge.
+func TestPopupPanelHidesInAZeroWidthClippingBox(t *testing.T) {
+	ctx := popupPage(t, false)
+	const panel = `#dd > .fui-dropmenu__panel`
+	evalJS(t, ctx, `(() => { const c = document.getElementById('clip'); c.style.overflow = 'hidden'; c.style.width = '0'; c.style.height = '60px';
+		document.querySelector('#dd > summary').style.transform = 'translateX(-10px)'; })()`, nil)
+	evalJS(t, ctx, `document.querySelector('#dd > summary').click()`, nil)
+	if !pollJS(ctx, `document.getElementById('dd').open && document.querySelector('`+panel+`').style.position === 'fixed'`) {
+		t.Fatal("the panel in the zero-width box did not float")
+	}
+	var straddles bool
+	evalJS(t, ctx, `(() => { const r = document.querySelector('#dd > summary').getBoundingClientRect(), c = document.getElementById('clip').getBoundingClientRect(); return r.left < c.left && r.right > c.left; })()`, &straddles)
+	if !straddles {
+		t.Fatal("the test needs the trigger straddling the zero-width box's edge")
+	}
+	evalJS(t, ctx, `document.activeElement.blur(); window.dispatchEvent(new Event('resize'))`, nil)
+	if !pollJS(ctx, `getComputedStyle(document.querySelector('`+panel+`')).visibility === 'hidden'`) {
+		t.Fatal("the panel stayed drawn though its trigger's zero-width clipping box shows none of it")
+	}
+}
+
 // A headless disclosure the kit does not style stays in its flow: its
 // host's own CSS places it.
 func TestBareDismissDisclosureStaysInPlace(t *testing.T) {

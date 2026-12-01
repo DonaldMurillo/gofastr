@@ -325,6 +325,7 @@ invariants:
       - test: framework/ui.TestPopupPanelHidesWithACallerTriggerClippedOut
       - test: framework/ui.TestPopupPanelChecksOnlyTheAxesABoxClips
       - test: framework/ui.TestPopupPanelHidesInAnEmptyClippingBox
+      - test: framework/ui.TestPopupPanelHidesInAZeroWidthClippingBox
   - id: disclosure-panel-rises-where-the-sheet-anchors-it
     rule: When a light-dismiss disclosure opens, or is open when the module arrives, and its panel's computed position-anchor is --hui-disclosure, headless-disclosure makes the panel a manual popover and shows it, so no ancestor's overflow clips it, and removes the popover attribute when the disclosure closes; a panel the browser refuses to show drops the attribute; any other panel, or every panel in a browser without the Popover API, keeps the measured shift and float.
     enforced_by:
