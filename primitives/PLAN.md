@@ -511,6 +511,13 @@ kept apart` (one of the 43 came with main):
   the ZAI model catalog and prices are one table taken from OpenRouter's
   list on 2026-12-01.
 
+#949, merged after the stack, added a 44th entry with no `status`: the
+floating element that hides while its trigger is scrolled or clipped out
+of view, done in `tooltip.js`, `disclosure.js` and `popover.js`. It is
+now `status: apart`, with six parity tests, two per site; each pair fails
+when its site stops hiding. Lint reports `0 twins left to merge, 44 kept
+apart`.
+
 The merges fixed 24 bugs that one copy had and the other did
 not, each with a test that failed before the fix (listed in each PR and
 in CHANGELOG). The skill's other exit criteria (retired packages, two
@@ -525,11 +532,19 @@ check useful outside `framework/crud`.
 Done when `go run ./cmd/primitives for <path>` finds an owner for every
 non-test Go file under those three trees.
 
-Status: done ahead of order for the root `framework` package, so its
-sweep had owners to write to: `app` and its children, `app.processmodule`
-among them, own all 87 files. `TestCoveredPackagesHaveNoUnownedFile`
-fails when a file in a covered package has no owner; add a package to
-its list as this step reaches it.
+Status: done. `TestCoveredPackagesHaveNoUnownedFile` walks
+`framework/`, `core/`, `core-ui/`, `battery/`, `cmd/` and `internal/` and
+fails on any non-test Go file outside `testdata` that no primitive owns.
+It used to read a hand-kept list of package directories, and four
+packages were missing from it: `framework/internal/pngtest` and
+`framework/internal/wstest` (now `image.pngfixtures` and
+`harness.control.ws.fixtures`), and `internal/cappedbuf` and
+`internal/reservedkey`, made by the twins stack (now in `kiln.cli.turns`
+and `headless`, which already held their rules).
+
+The root `framework` package was covered first, so its sweep had owners
+to write to: `app` and its children, `app.processmodule` among them, own
+all 87 files.
 
 `framework/headless` (`headless` and five children), `framework/uihost`
 (thirteen children; `uihost.go` was split into files by job so each has

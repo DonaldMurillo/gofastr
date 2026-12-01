@@ -40,6 +40,10 @@ invariants:
     enforced_by:
       - test: internal/primitives.TestLintRefuses
       - test: internal/primitives.TestValidRegistryIsClean
+  - id: no-twin-waits-to-be-merged
+    rule: Every twins entry in this repository's registry is status apart, with a why naming what keeps its code from being shared and parity tests; a job done in two places is merged into one implementation that every site calls before it lands.
+    enforced_by:
+      - test: internal/primitives.TestNoTwinWaitsToBeMerged
   - id: stale-looks-where-go-looks
     rule: Stale never reads a directory below the root whose name starts with a dot or an underscore or is node_modules, dist or testdata, because go builds no package there and other tools rewrite files there as they run.
     enforced_by:
@@ -60,3 +64,14 @@ decisions:
         why: It would give one state two spellings, when leaving status out already says it.
     revisit_if: A twin turns up that is neither waiting to be merged nor kept apart for good.
     upholds: [a-twin-kept-apart-names-its-parity-test]
+  - id: one-implementation-per-job
+    date: 2026-12-01
+    status: accepted
+    decision: From the end of PLAN.md step 3, no twin waits to be merged in this repository. A repo test refuses an entry with no status, while lint still reads one, because the replay eval's overlays and every tree older than this date hold entries waiting by design.
+    rejected:
+      - option: Make lint refuse an entry with no status.
+        why: Eval cells run this head's primitives command on overlays whose twins wait to be merged, and the stop check turns lint findings into a block, so every cell would stop on a finding the task did not cause.
+      - option: Keep waiting entries and count them, as step 3 did.
+        why: The count went from 0 back to 1 within a day of step 3 closing (#949), and nothing failed.
+    revisit_if: The replay eval stops carrying overlays with waiting twins, so lint can hold the rule itself.
+    upholds: [no-twin-waits-to-be-merged]
