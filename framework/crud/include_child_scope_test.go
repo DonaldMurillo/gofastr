@@ -83,23 +83,29 @@ func listBody(t *testing.T, ch *CrudHandler, target string) (int, string) {
 	return rec.Code, rec.Body.String()
 }
 
+// wantScopedList lists target from ch and wants a 200 that serves shown
+// and not hidden, the row the included entity's own scope hides.
+func wantScopedList(t *testing.T, ch *CrudHandler, target, shown, hidden string) {
+	t.Helper()
+	code, body := listBody(t, ch, target)
+	if code != http.StatusOK {
+		t.Fatalf("status = %d: %s", code, body)
+	}
+	if strings.Contains(body, hidden) {
+		t.Fatalf("%s served %s, which the included entity's scope hides: %s", target, hidden, body)
+	}
+	if !strings.Contains(body, shown) {
+		t.Fatalf("%s dropped the in-scope %s: %s", target, shown, body)
+	}
+}
+
 // GET /projects?include=notes must serve only the notes GET /notes would:
 // the notes entity's BeforeList scope narrows the child SELECT.
 func TestIncludeRunsChildBeforeList(t *testing.T) {
 	notesHooks := hook.NewHookRegistry()
 	notesHooks.RegisterHook(hook.BeforeList, teamScope("a"))
 	projects, _ := projectNotes(t, map[string]*hook.HookRegistry{"notes": notesHooks})
-
-	code, body := listBody(t, projects, "/projects?include=notes")
-	if code != http.StatusOK {
-		t.Fatalf("status = %d: %s", code, body)
-	}
-	if strings.Contains(body, "B-NOTE-SECRET") {
-		t.Fatalf("include served a note the notes BeforeList scope hides: %s", body)
-	}
-	if !strings.Contains(body, "A-NOTE") {
-		t.Fatalf("include dropped the in-scope note: %s", body)
-	}
+	wantScopedList(t, projects, "/projects?include=notes", "A-NOTE", "B-NOTE-SECRET")
 }
 
 // A to-one include mirrors GET /projects/{id}, so the target's BeforeGet
@@ -108,17 +114,7 @@ func TestIncludeToOneRunsBeforeGet(t *testing.T) {
 	projHooks := hook.NewHookRegistry()
 	projHooks.RegisterHook(hook.BeforeGet, teamScope("a"))
 	_, notes := projectNotes(t, map[string]*hook.HookRegistry{"projects": projHooks})
-
-	code, body := listBody(t, notes, "/notes?include=project")
-	if code != http.StatusOK {
-		t.Fatalf("status = %d: %s", code, body)
-	}
-	if strings.Contains(body, "B-PROJECT-SECRET") {
-		t.Fatalf("to-one include served a project its BeforeGet scope hides: %s", body)
-	}
-	if !strings.Contains(body, "A-PROJECT") {
-		t.Fatalf("to-one include dropped the in-scope project: %s", body)
-	}
+	wantScopedList(t, notes, "/notes?include=project", "A-PROJECT", "B-PROJECT-SECRET")
 }
 
 // A child Before hook that fails refuses the include, the way it refuses
