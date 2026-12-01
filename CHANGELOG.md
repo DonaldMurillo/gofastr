@@ -228,7 +228,7 @@ few lines, and link the PR or the docs page for the rest.
   harness log and journal also open with `O_NOFOLLOW`, so a symlink swapped
   in after the check is not followed.
 
-- **The harness argv summary moved to `permission.ArgvSummary`**, beside
+- **BREAKING: the harness argv summary moved to `permission.ArgvSummary`**, beside
   quiet mode's parser of it; `engine.FormatArgvSummary` is gone. The
   summaries it writes are unchanged.
 
