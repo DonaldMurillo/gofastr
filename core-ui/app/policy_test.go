@@ -46,14 +46,21 @@ func blockPolicy() app.Policy {
 	})
 }
 
+// renderAt renders path on a for ctx and fails the test on an error.
+func renderAt(t *testing.T, a *app.App, ctx context.Context, path string) app.RenderResult {
+	t.Helper()
+	res, err := a.RenderPageResult(ctx, path)
+	if err != nil {
+		t.Fatalf("render %s: %v", path, err)
+	}
+	return res
+}
+
 func TestRenderPageResult_AllowsByDefault(t *testing.T) {
 	a := app.NewApp("t")
 	a.Register("/", &homeComp{}, nil)
 
-	res, err := a.RenderPageResult(context.Background(), "/")
-	if err != nil {
-		t.Fatalf("err: %v", err)
-	}
+	res := renderAt(t, a, context.Background(), "/")
 	if res.Kind != app.DecisionAllow {
 		t.Fatalf("want Allow, got %v", res.Kind)
 	}
@@ -66,10 +73,7 @@ func TestRenderPageResult_RedirectsOnPolicyFail(t *testing.T) {
 	a := app.NewApp("t")
 	a.RegisterScreen(app.NewScreen("/dash", &homeComp{}).WithPolicy(authedPolicy()), nil)
 
-	res, err := a.RenderPageResult(context.Background(), "/dash")
-	if err != nil {
-		t.Fatalf("err: %v", err)
-	}
+	res := renderAt(t, a, context.Background(), "/dash")
 	if res.Kind != app.DecisionRedirect || res.URL != "/login" {
 		t.Fatalf("want Redirect /login, got %v %q", res.Kind, res.URL)
 	}
@@ -79,10 +83,7 @@ func TestRenderPageResult_RendersAltForAnon(t *testing.T) {
 	a := app.NewApp("t")
 	a.RegisterScreen(app.NewScreen("/", &homeComp{}).WithPolicy(altPolicy()), nil)
 
-	res, err := a.RenderPageResult(context.Background(), "/")
-	if err != nil {
-		t.Fatalf("err: %v", err)
-	}
+	res := renderAt(t, a, context.Background(), "/")
 	if res.Kind != app.DecisionRenderAlt {
 		t.Fatalf("want RenderAlt, got %v", res.Kind)
 	}
@@ -94,10 +95,7 @@ func TestRenderPageResult_RendersAltForAnon(t *testing.T) {
 	}
 
 	ctx := context.WithValue(context.Background(), authedKey{}, true)
-	res, err = a.RenderPageResult(ctx, "/")
-	if err != nil {
-		t.Fatalf("err: %v", err)
-	}
+	res = renderAt(t, a, ctx, "/")
 	if res.Kind != app.DecisionAllow {
 		t.Fatalf("authed should allow, got %v", res.Kind)
 	}
@@ -110,10 +108,7 @@ func TestRenderPageResult_BlocksWithStatus(t *testing.T) {
 	a := app.NewApp("t")
 	a.RegisterScreen(app.NewScreen("/admin", &homeComp{}).WithPolicy(blockPolicy()), nil)
 
-	res, err := a.RenderPageResult(context.Background(), "/admin")
-	if err != nil {
-		t.Fatalf("err: %v", err)
-	}
+	res := renderAt(t, a, context.Background(), "/admin")
 	if res.Kind != app.DecisionBlock || res.Status != 403 {
 		t.Fatalf("want Block 403, got %v %d", res.Kind, res.Status)
 	}
@@ -125,19 +120,13 @@ func TestPolicy_GroupInheritsThroughScreen(t *testing.T) {
 	g.Screen(app.NewScreen("home", &homeComp{}), nil)
 	a.Router.ScreenGroup(g)
 
-	res, err := a.RenderPageResult(context.Background(), "/dash/home")
-	if err != nil {
-		t.Fatalf("err: %v", err)
-	}
+	res := renderAt(t, a, context.Background(), "/dash/home")
 	if res.Kind != app.DecisionRedirect {
 		t.Fatalf("want Redirect from group policy, got %v", res.Kind)
 	}
 
 	ctx := context.WithValue(context.Background(), authedKey{}, true)
-	res, err = a.RenderPageResult(ctx, "/dash/home")
-	if err != nil {
-		t.Fatalf("err: %v", err)
-	}
+	res = renderAt(t, a, ctx, "/dash/home")
 	if res.Kind != app.DecisionAllow {
 		t.Fatalf("authed should allow group screen, got %v", res.Kind)
 	}
@@ -151,20 +140,14 @@ func TestPolicy_SubGroupAddsToParentChain(t *testing.T) {
 	a.Router.ScreenGroup(g)
 
 	// Anon: parent policy (Redirect) wins first
-	res, err := a.RenderPageResult(context.Background(), "/dash/admin/panel")
-	if err != nil {
-		t.Fatalf("err: %v", err)
-	}
+	res := renderAt(t, a, context.Background(), "/dash/admin/panel")
 	if res.Kind != app.DecisionRedirect {
 		t.Fatalf("want Redirect from parent, got %v", res.Kind)
 	}
 
 	// Authed: parent passes, child blocks
 	ctx := context.WithValue(context.Background(), authedKey{}, true)
-	res, err = a.RenderPageResult(ctx, "/dash/admin/panel")
-	if err != nil {
-		t.Fatalf("err: %v", err)
-	}
+	res = renderAt(t, a, ctx, "/dash/admin/panel")
 	if res.Kind != app.DecisionBlock || res.Status != 403 {
 		t.Fatalf("want Block 403 from child, got %v %d", res.Kind, res.Status)
 	}
