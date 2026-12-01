@@ -31,7 +31,7 @@ func TestPopoverClosedDuringStyleLoadLeavesTriggerIdle(t *testing.T) {
 	mux.HandleFunc("/__gofastr/widgets", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		fmt.Fprint(w, `[{"cfg":{"name":"notes","hidden":true,"closeOnEscape":true,
-			"closeOnClickOutside":true,"chromePath":"/chrome/notes","stylePath":"/style/notes.css"},
+			"closeOnClick":true,"chromePath":"/chrome/notes","stylePath":"/style/notes.css"},
 			"hidden":true}]`)
 	})
 	mux.HandleFunc("/chrome/notes", func(w http.ResponseWriter, _ *http.Request) {
