@@ -206,6 +206,44 @@ func TestPopupPanelFloatsWithoutAnchorPositioning(t *testing.T) {
 	}
 }
 
+// Without anchor positioning a floating panel is hidden while its trigger
+// is clipped out of the box that scrolls it, as a tooltip is, and drawn
+// again when the trigger comes back.
+func TestPopupPanelHidesWhileItsTriggerIsClippedOut(t *testing.T) {
+	ctx := popupPage(t, false)
+	const panel = `#dd > .fui-dropmenu__panel`
+	// The box sits low enough that the trigger scrolled out of it is still
+	// inside the viewport: only the box clips it.
+	evalJS(t, ctx, `(() => { const c = document.getElementById('clip'); c.style.overflow = 'auto'; c.style.marginTop = '300px';
+		const s = document.createElement('div'); s.style.height = '400px'; c.append(s); })()`, nil)
+	evalJS(t, ctx, `document.querySelector('#dd > summary').click()`, nil)
+	if !pollJS(ctx, `document.getElementById('dd').open && document.querySelector('`+panel+`').style.position === 'fixed' && getComputedStyle(document.querySelector('`+panel+`')).visibility === 'visible'`) {
+		t.Fatal("without anchor positioning the open panel did not float, drawn")
+	}
+	evalJS(t, ctx, `document.getElementById('clip').scrollTop = 120`, nil)
+	if !pollJS(ctx, `getComputedStyle(document.querySelector('`+panel+`')).visibility === 'hidden'`) {
+		t.Fatal("the floating panel is still drawn after its trigger scrolled out of its box")
+	}
+	var trigTop float64
+	evalJS(t, ctx, `document.querySelector('#dd > summary').getBoundingClientRect().bottom`, &trigTop)
+	if trigTop <= 0 {
+		t.Fatalf("the trigger's bottom is at %v, off the viewport; the test needs it clipped only by the box", trigTop)
+	}
+	evalJS(t, ctx, `document.getElementById('clip').scrollTop = 0`, nil)
+	if !pollJS(ctx, `getComputedStyle(document.querySelector('`+panel+`')).visibility === 'visible'`) {
+		t.Fatal("the floating panel did not show again when its trigger scrolled back into its box")
+	}
+	// A panel holding focus stays drawn: hiding it would drop focus.
+	evalJS(t, ctx, `(() => { const b = document.createElement('button'); b.id = 'in-panel'; b.textContent = 'Apply';
+		document.querySelector('`+panel+`').append(b); b.focus(); document.getElementById('clip').scrollTop = 120; })()`, nil)
+	settle()
+	var state string
+	evalJS(t, ctx, `document.activeElement.id + '|' + getComputedStyle(document.querySelector('`+panel+`')).visibility`, &state)
+	if state != "in-panel|visible" {
+		t.Fatalf("with focus inside, after its trigger scrolled out the panel is (focus|visibility) %s, want in-panel|visible", state)
+	}
+}
+
 // A headless disclosure the kit does not style stays in its flow: its
 // host's own CSS places it.
 func TestBareDismissDisclosureStaysInPlace(t *testing.T) {

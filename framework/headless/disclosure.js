@@ -226,7 +226,7 @@
   // viewport has no room below, and moved with the trigger while
   // anything scrolls. The written styles are the panel's own inline
   // ones, cleared on close and before every measure.
-  const FLOAT_PROPS = ['position', 'top', 'left', 'right', 'bottom'];
+  const FLOAT_PROPS = ['position', 'top', 'left', 'right', 'bottom', 'visibility'];
   const floating = new Map(); // details -> {end}
 
   function clipped(d, r) {
@@ -263,7 +263,8 @@
     const h = p.offsetHeight;
     // And the trigger after: a panel laid out inside the box could give
     // the box a scrollbar, which moved the trigger.
-    const t = (controllerOf(d) || d).getBoundingClientRect();
+    const tEl = controllerOf(d) || d;
+    const t = tEl.getBoundingClientRect();
     let top = t.bottom + gap;
     if (top + h > vh - GUTTER && t.top - gap - h >= GUTTER) top = t.top - gap - h;
     let left = floating.get(d).end ? t.right - w : t.left;
@@ -271,6 +272,23 @@
     const o = fixedOrigin(p);
     p.style.setProperty('top', (top - o.y) + 'px');
     p.style.setProperty('left', (left - o.x) + 'px');
+    // Hidden while the trigger is scrolled out of view or out of a box
+    // that clips it, as a tooltip is (twinned); a panel holding focus
+    // stays drawn, since hiding it would drop focus to <body>.
+    if (clippedOut(t, tEl) && !p.contains(document.activeElement)) p.style.setProperty('visibility', 'hidden');
+    else p.style.removeProperty('visibility');
+  }
+
+  // Whether a trigger at rect r is scrolled out of the viewport or out of
+  // a box that clips it, on the axes that box clips.
+  function clippedOut(r, from) {
+    const out = (c, x, y) => (y && (r.bottom <= c.top || r.top >= c.bottom)) || (x && (r.right <= c.left || r.left >= c.right));
+    if (out({ top: 0, left: 0, bottom: window.innerHeight, right: window.innerWidth }, true, true)) return true;
+    for (let a = from && from.parentElement; a && a !== document.body && a !== document.documentElement; a = a.parentElement) {
+      const cs = getComputedStyle(a);
+      if (out(a.getBoundingClientRect(), cs.overflowX !== 'visible', cs.overflowY !== 'visible')) return true;
+    }
+    return false;
   }
 
   // A transformed, filtered or contained ancestor is a fixed panel's
