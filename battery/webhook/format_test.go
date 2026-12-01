@@ -5,6 +5,7 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -256,8 +257,8 @@ func TestSubscribeRefusesAuthOnSigHeader(t *testing.T) {
 		URL: "https://example.com/hook", Secret: formatSecret,
 		Auth: Auth{Kind: AuthAPIKey, Header: "x-acme-signature", Token: "key-0123456789"}, // not-a-secret: test fixture
 	})
-	if err != errAuthOnSignatureHeader {
-		t.Fatalf("Subscribe err = %v, want errAuthOnSignatureHeader", err)
+	if !errors.Is(err, errAuthOnSignatureHeader) || !errors.Is(err, ErrRefused) {
+		t.Fatalf("Subscribe err = %v, want errAuthOnSignatureHeader as a refusal", err)
 	}
 }
 
