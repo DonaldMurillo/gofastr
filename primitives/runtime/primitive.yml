@@ -150,6 +150,7 @@ invariants:
       - test: core-ui/runtime.TestPopoverHidesWhileItsTriggerIsScrolledOffThePage
       - test: core-ui/runtime.TestPopoverClosesWhenItsTriggerIsRemoved
       - test: core-ui/runtime.TestPopoverClosedWhileHiddenOpensDrawn
+      - test: core-ui/runtime.TestPopoverReadsTheLatestTriggerChange
       - test: core-ui/runtime.TestNavigationAwayFromTheTriggerClosesThePopover
       - test: core-ui/runtime.TestPopoverInADialogInsideASheetStaysLive
   - id: escape-waits-for-widgetfocus

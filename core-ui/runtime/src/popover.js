@@ -222,8 +222,9 @@
     // scrolls, shown when it comes back (the tooltip's rule, twinned),
     // and closed by place() the moment the trigger leaves the page or
     // stops being laid out, with no scroll needed to notice.
-    widget.anchorSeen = new IntersectionObserver(([e]) => {
-      root.style.visibility = e.isIntersecting ? '' : 'hidden';
+    // An observer can hand over several changes at once; the last is now.
+    widget.anchorSeen = new IntersectionObserver((es) => {
+      root.style.visibility = es[es.length - 1].isIntersecting ? '' : 'hidden';
       schedulePlace();
     });
     widget.anchorSeen.observe(trigger);
