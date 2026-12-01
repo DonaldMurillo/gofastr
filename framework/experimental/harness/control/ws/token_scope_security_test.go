@@ -343,4 +343,7 @@ func TestWsSocketStopsOnRevocation(t *testing.T) {
 			"token jti was revoked after the 101 (received the full turn %.200q) — auth.Verify must "+
 			"re-run per inbound frame and on a periodic watch, closing the socket on refusal", got)
 	}
+	if !strings.Contains(got, "\x88\x02\x03\xf0") {
+		t.Errorf("a command frame on a revoked token must close with status 1008, got %q", got)
+	}
 }
