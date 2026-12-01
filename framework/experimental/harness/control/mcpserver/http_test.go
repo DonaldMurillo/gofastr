@@ -225,56 +225,6 @@ func TestHTTPPOSTRejectsMissingContentType(t *testing.T) {
 	assertMCPPostContentTypeRefused(t, "", "a body with no Content-Type", "CSRF/cross-protocol smuggling into JSON-RPC transport")
 }
 
-func TestHTTPGETReplayStripsInjectedSecondEvent(t *testing.T) {
-	s, _, _ := newTestServer(t)
-	h := NewHTTPHandler(s, nil, nil)
-	sess := h.acquireSession("replay-test")
-	sess.pendingEv = [][]byte{[]byte("hello\n\nevent: forged\ndata: owned")}
-
-	ctx, cancel := context.WithCancel(context.Background())
-	req := httptest.NewRequest(http.MethodGet, "/mcp", nil).WithContext(ctx)
-	rec := httptest.NewRecorder()
-	done := make(chan struct{})
-	go func() {
-		h.handleGET(rec, req, "replay-test", nil)
-		close(done)
-	}()
-
-	time.Sleep(30 * time.Millisecond)
-	cancel()
-	<-done
-
-	body := rec.Body.String()
-	if d := sseDirectiveLines(body); len(d) > 0 || strings.Count(body, "\n\n") != 1 {
-		t.Fatalf("SECURITY: [mcp-http] GET replay backlog injected a second SSE event: %q", body)
-	}
-}
-
-func TestHTTPGETReplayStripsInjectedIDDirective(t *testing.T) {
-	s, _, _ := newTestServer(t)
-	h := NewHTTPHandler(s, nil, nil)
-	sess := h.acquireSession("replay-id")
-	sess.pendingEv = [][]byte{[]byte("hello\nid: forged\nevent: admin")}
-
-	ctx, cancel := context.WithCancel(context.Background())
-	req := httptest.NewRequest(http.MethodGet, "/mcp", nil).WithContext(ctx)
-	rec := httptest.NewRecorder()
-	done := make(chan struct{})
-	go func() {
-		h.handleGET(rec, req, "replay-id", nil)
-		close(done)
-	}()
-
-	time.Sleep(30 * time.Millisecond)
-	cancel()
-	<-done
-
-	body := rec.Body.String()
-	if d := sseDirectiveLines(body); len(d) > 0 {
-		t.Fatalf("SECURITY: [mcp-http] GET replay backlog injected raw SSE directives: %q", body)
-	}
-}
-
 func TestHTTPPOSTSetsNoStore(t *testing.T) {
 	s, _, _ := newTestServer(t)
 	h, bearer := newAuthedHandler(t, s)

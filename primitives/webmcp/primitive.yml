@@ -134,7 +134,7 @@ decisions:
   - id: one-same-origin-path-grammar
     date: 2026-11-30
     status: accepted
-    decision: internal/samepath.Valid replaces webmcp's validToolPath and uihost's validExternalScriptSrc, taking the stricter answer of each, so a tool path now also refuses a C1 control character and a percent-encoded second leading slash, and a script src also refuses a raw dot segment.
+    decision: internal/samepath.Valid replaces webmcp's validToolPath and uihost's validExternalScriptSrc, taking the stricter answer of each, so a tool path now also refuses a C1 control character and a percent-encoded second leading slash, and a script src keeps the answers it had, because url.Parse leaves a raw dot segment in the path the old check read.
     rejected:
       - option: Export uihost's validator for webmcp to call.
         why: It would add a uihost API for an internal rule, and uihost's copy did not check the raw path's dot segments.
