@@ -4,16 +4,6 @@ code:
   - framework/experimental/harness/control/rest/
 docs:
   - framework/docs/content/harness-architecture.md
-twins:
-  - job: Choose the control.Client identity a command is dispatched as, which decides turn originator and self-approval.
-    why: Work not yet done; rest dispatches as the token (one ClientID per JTI), ws as one fresh ClientID per socket, and mcpserver as a fresh ClientID per tool call.
-    sites:
-      - path: framework/experimental/harness/control/rest/rest.go
-        note: tokenClientID and restClient.
-      - path: framework/experimental/harness/control/ws/ws.go
-        note: Conn gets ids.NewClientID() in ServeHTTP.
-      - path: framework/experimental/harness/control/mcpserver/server.go
-        note: mcpClient gets ids.NewClientID() in runAgentWithShellAccess and dispatchCommand.
 invariants:
   - id: host-and-origin-allowlists
     rule: A request whose Host is not in a non-empty AllowedHosts, or that carries an Origin not in AllowedOrigins, is refused 403 before any token check; an empty AllowedOrigins refuses every browser Origin and admits a request with none.
@@ -43,10 +33,10 @@ invariants:
       - test: framework/experimental/harness/control/rest.TestRestInputRejectsDuplicateKeys
       - test: framework/experimental/harness/control/rest.TestRestInputRejectsCaseFoldedKeys
   - id: dispatch-as-the-token
-    rule: A POSTed command is dispatched as a client whose identity class is the token's and whose ClientID is derived from the token's JTI, so the same token is the same client across requests.
+    rule: A POSTed command is dispatched as a client with a fresh ClientID for that one request, the token's JTI as its Principal and the token's identity class.
     enforced_by:
       - test: framework/experimental/harness/control/rest.TestRestAnswerUsesTokenClass
-      - test: framework/experimental/harness/control/rest.TestRestClientIDStablePerToken
+      - test: framework/experimental/harness/control/rest.TestRestConnectionPerRequestPrincipalPerToken
   - id: sse-subscribes-before-headers
     rule: The events stream subscribes to the session bus before it writes the 200, so a turn the client starts on seeing the headers reaches the stream.
     enforced_by:

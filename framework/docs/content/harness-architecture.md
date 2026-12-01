@@ -120,8 +120,8 @@ engine itself knows about *clients*, never about transports.
     `human` or `agent`.** Permission prompts (and any future
     consent-shaped event) honor the distinction. An `agent` client
     cannot self-approve a permission for a turn it originated:
-    `AnswerPermission` from the same `Client.ID()` that originated
-    the turn is rejected. By default, at least one `human` ack is
+    `AnswerPermission` from the same `Client.Principal()` that
+    originated the turn is rejected, from any of its connections. By default, at least one `human` ack is
     required; `--auto-approve` bypasses, honestly named. A REST
     request has no connection to attach, so it dispatches as its
     token: the token's `identity_class`, and one `Client.ID()` for
@@ -426,8 +426,9 @@ posture.
 | **`AttachContext`** | A connection between one `Client` and one `EngineRun`. Carries originator identity. Many `AttachContext`s per `EngineRun` are normal. |
 | **`LogID`** | Append-only event log identity in the SQLite store. A `LogID` can be opened into a new `EngineRun` (resume) or branched. |
 | **`Session`** | Informal umbrella term. In wire protocol and CLI, `SessionID` resolves to `EngineRun` + the active `LogID` it writes to. Use precise names when writing code; only the doc uses "session" loosely. |
-| **`Client`** | An entity attached to an `EngineRun` via some transport. Has an `ID()`, an `identity_class` (`human` or `agent`), and a subscription to the event stream. |
-| **`Originator`** | The `Client.ID()` whose `SendInput` started the current turn. Used by permission middleware. |
+| **`Client`** | An entity attached to an `EngineRun` via some transport. Has an `ID()` naming its connection, a `Principal()` naming who is behind it, an `identity_class` (`human` or `agent`), and a subscription to the event stream. |
+| **`Originator`** | The `Client.ID()` whose `SendInput` started the current turn; events carry it. |
+| **`Principal`** | Who drives a client: the verified token's `jti`, the same for every connection made with that token. An in-process client is its own principal, and a stdio MCP server is one principal for all its calls. Turn ownership and the self-approval guard compare it. |
 | **`Transport`** | The wire that carries `Command`s in and `Event`s out (`inproc`, `rest`, `ws`, `mcp`). |
 | **`untrusted-...` block** | A clearly-delimited section of the system prompt holding content from outside the trust boundary. Standing instruction prevents the model from following instructions inside. |
 | **TOFU** | Trust-on-first-use. The harness hashes a file on first load and asks the user to ack. Subsequent runs verify the hash. |
@@ -444,7 +445,8 @@ inspected without context:
 | `LogID` | `^log_[0-9A-HJKMNP-TV-Z]{26}$` | Persistence-layer ID; an `EngineRun` writes to exactly one `LogID`. |
 | `CallID` | `^call_[0-9A-HJKMNP-TV-Z]{26}$` | One per tool call. |
 | `jti` (token ID) | `^tok_[0-9A-HJKMNP-TV-Z]{26}$` | Revocation key. |
-| `OriginatorID` (= `Client.ID()`) | `^cli_[0-9A-HJKMNP-TV-Z]{26}$` | Stable for the lifetime of the client's attach. |
+| `OriginatorID` (= `Client.ID()`) | `^cli_[0-9A-HJKMNP-TV-Z]{26}$` | One per connection: a WebSocket, one MCP tool call, one REST request. |
+| `Principal` (= `Client.Principal()`) | the token's `jti`, or a `cli_` ID for a client with no token | One per token, shared by all its connections. |
 | Event sequence ID | `uint64`, monotonic per `SessionID` | Used by every stream-resume mechanism (SSE `id`, WS `lastEventId`, MCP resource version). |
 
 **Branch ID-rewrite algorithm.** When events are copied between
@@ -1299,7 +1301,7 @@ capability visible in MCP UI:
 | `harness.list_sessions` | (read) |
 | **`harness.run_agent_with_shell_access`** | `SendInput`: runs the inner agent which can invoke Bash, Read, Write, WebFetch. Outer agent allowlisting this tool is allowlisting RCE-via-LLM. |
 | `harness.cancel_turn` | `CancelTurn` |
-| `harness.answer_permission` | `AnswerPermission` (rejected if originator's `ID()` matches; agents cannot self-approve) |
+| `harness.answer_permission` | `AnswerPermission` (rejected for an agent whose `Principal()` started the turn; agents cannot self-approve) |
 | `harness.set_model` | `SetModel` |
 | `harness.enter_plan_mode` / `harness.exit_plan_mode` | `EnterPlanMode` / `ExitPlanMode` |
 | `harness.end_session` | (DELETE /sessions/{id}) |
@@ -1422,15 +1424,18 @@ it never sees how clients are wired.
   multiplexer.
 - **No mid-turn input.** A second `SendInput` arriving while a turn
   is in progress is rejected with
-  `Error{Reason: TurnInProgress, OriginatorID: ...}`. The sender
-  must `CancelTurn` first.
+  `Error{Reason: TurnInProgress}`, whose message names the
+  connection (`originator`) and the `principal` that started the
+  turn. The sender must `CancelTurn` first.
 - **Originator tracking.** The `Client.ID()` of the sender is
   recorded on the turn and surfaces on every event for that turn
-  as `OriginatorID`.
+  as `OriginatorID`; its `Client.Principal()` is recorded too and
+  owns the turn.
 - **Permission arbitration.** `PermissionRequested` broadcasts to
   all clients with the `OriginatorID` field set. `AnswerPermission`
-  is **rejected** if the answering client's `ID()` equals the
-  `OriginatorID` (agents cannot self-approve their own turn); see
+  from an agent is **rejected** if its `Principal()` started the
+  turn, whichever connection it answers from (agents cannot
+  self-approve their own turn); see
   hard rule 11. By default, at least one client with
   `IdentityClass = human` must answer; multiple human acks for the
   same call after the first are no-ops (first-wins, last-loses for

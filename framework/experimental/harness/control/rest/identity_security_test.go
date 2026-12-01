@@ -10,7 +10,10 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/control"
 	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/control/auth"
+	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/engine"
 	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/ids"
+	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/provider"
+	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/tool"
 )
 
 // classToken mints a token for session with the given identity class.
@@ -75,26 +78,36 @@ func TestRestAnswerUsesTokenClass(t *testing.T) {
 	}
 }
 
-// Every REST request made with one token dispatches as the same client,
-// so a turn's originator names the token that started it, and a second
-// token is a different client. A JTI without the tok_ shape, which the
-// verifier accepts, is one client too.
-func TestRestClientIDStablePerToken(t *testing.T) {
+// heldProvider streams nothing until the turn's context ends.
+type heldProvider struct{ strictWireProvider }
+
+func (heldProvider) Chat(ctx context.Context, _ *provider.Request) (<-chan provider.StreamEvent, error) {
+	ch := make(chan provider.StreamEvent)
+	go func() { <-ctx.Done(); close(ch) }()
+	return ch, nil
+}
+
+// Every REST request is its own connection, with a fresh ClientID, and
+// every request made with one token is that token's principal: a second
+// input while the first one's turn runs is refused naming the JTI.
+func TestRestConnectionPerRequestPrincipalPerToken(t *testing.T) {
 	s, session, eng, _ := newWiredTestServer(t)
 	tokA := classToken(t, s, session, control.IdentityHuman)
-	tokB := classToken(t, s, session, control.IdentityHuman)
-	tokC := jtiToken(t, s, session, control.IdentityHuman, "custom-jti")
+	post := func(sess ids.SessionID, tok, verb, body string) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequest("POST", "/v1/sessions/"+string(sess)+"/"+verb, strings.NewReader(body))
+		req.Header.Set("X-Harness-Token", tok)
+		rec := httptest.NewRecorder()
+		s.Handler().ServeHTTP(rec, req)
+		return rec
+	}
+	const input = `{"content":[{"type":"text","text":"hi"}]}`
 	originator := func(tok string) ids.ClientID {
 		t.Helper()
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
 		events := eng.Bus.Subscribe(ctx)
-		req := httptest.NewRequest("POST", "/v1/sessions/"+string(session)+"/input",
-			strings.NewReader(`{"content":[{"type":"text","text":"hi"}]}`))
-		req.Header.Set("X-Harness-Token", tok)
-		rec := httptest.NewRecorder()
-		s.Handler().ServeHTTP(rec, req)
-		if rec.Code != http.StatusAccepted {
+		if rec := post(session, tok, "input", input); rec.Code != http.StatusAccepted {
 			t.Fatalf("input: status %d (%s)", rec.Code, rec.Body)
 		}
 		var who ids.ClientID
@@ -117,18 +130,26 @@ func TestRestClientIDStablePerToken(t *testing.T) {
 			}
 		}
 	}
-	a1, a2, b := originator(tokA), originator(tokA), originator(tokB)
-	if a1 == "" || a1 != a2 {
-		t.Errorf("one token dispatched as %q then %q, want one stable client", a1, a2)
+	a1, a2 := originator(tokA), originator(tokA)
+	if !ids.ValidClient(a1) || !ids.ValidClient(a2) {
+		t.Errorf("client ids %q, %q are not valid ClientIDs", a1, a2)
 	}
-	if !ids.ValidClient(a1) {
-		t.Errorf("client id %q is not a valid ClientID", a1)
+	if a1 == a2 {
+		t.Errorf("two requests of one token dispatched as one connection %q", a1)
 	}
-	if b == a1 {
-		t.Errorf("two tokens dispatched as the same client %q", a1)
+
+	held := ids.NewSessionID()
+	bus := engine.NewBus(held)
+	t.Cleanup(bus.Close)
+	s.Mux.RegisterEngine(engine.NewEngine(held, bus, heldProvider{}, "fake", engine.NewDispatcher(bus, tool.NewRegistry())))
+	jti := ids.NewJTI()
+	tok := jtiToken(t, s, held, control.IdentityHuman, jti)
+	if rec := post(held, tok, "input", input); rec.Code != http.StatusAccepted {
+		t.Fatalf("held input: status %d (%s)", rec.Code, rec.Body)
 	}
-	c1, c2 := originator(tokC), originator(tokC)
-	if c1 == "" || c1 != c2 || c1 == a1 {
-		t.Errorf("custom-JTI token dispatched as %q then %q, want one client of its own", c1, c2)
+	defer post(held, tok, "cancel", `{}`)
+	rec := post(held, tok, "input", input)
+	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "principal "+string(jti)) {
+		t.Fatalf("second input of the same token: %d %s, want 409 naming principal %s", rec.Code, rec.Body, jti)
 	}
 }

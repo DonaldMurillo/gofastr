@@ -19,7 +19,6 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/control/multiplex"
 	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/control/resources"
 	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/ids"
-	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/internal/ulid"
 	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/session"
 	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/tool/builtins"
 )
@@ -222,7 +221,7 @@ func (s *Server) handlePOST(w http.ResponseWriter, r *http.Request, sessID ids.S
 	}
 
 	claims, _ := claimsFrom(r)
-	c := &restClient{id: tokenClientID(claims.JTI), class: claims.IdentityClass}
+	c := &restClient{id: ids.NewClientID(), principal: ids.Principal(claims.JTI), class: claims.IdentityClass}
 	if err := s.Mux.Dispatch(r.Context(), c, cmd); err != nil {
 		writeError(w, http.StatusConflict, classifyMuxError(err), err.Error())
 		return
@@ -325,19 +324,14 @@ func classifyMuxError(err error) string {
 	return control.ReasonInvalidCommand
 }
 
-func tokenClientID(jti ids.JTI) ids.ClientID {
-	if _, u, err := ulid.SplitPrefixed(string(jti)); err == nil {
-		return ids.ClientID(ids.PrefixClient + "_" + u.String())
-	}
-	return ids.ClientID(ids.PrefixClient + "_" + string(jti))
-}
-
 type restClient struct {
-	id    ids.ClientID
-	class control.IdentityClass
+	id        ids.ClientID
+	principal ids.Principal
+	class     control.IdentityClass
 }
 
 func (c *restClient) ID() ids.ClientID                     { return c.id }
+func (c *restClient) Principal() ids.Principal             { return c.principal }
 func (c *restClient) IdentityClass() control.IdentityClass { return c.class }
 func (c *restClient) Subscribe(_ context.Context) <-chan control.EventEnvelope {
 	ch := make(chan control.EventEnvelope)

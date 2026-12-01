@@ -9,8 +9,10 @@ import (
 
 // Client is one attached controller; every transport implements it and the engine sees only this interface.
 type Client interface {
-	// ID is stable for the attach and is the Originator on events for turns it started.
+	// ID names this one connection: the attach key and the Originator on events for turns it started.
 	ID() ids.ClientID
+	// Principal names who is behind the connection; turn ownership and the self-approval guard compare it.
+	Principal() ids.Principal
 	// IdentityClass says whether a human or an agent drives the client.
 	IdentityClass() IdentityClass
 	// Subscribe returns the client's events; the channel closes on detach or when ctx is done.

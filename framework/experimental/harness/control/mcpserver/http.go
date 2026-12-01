@@ -143,8 +143,9 @@ func (h *HTTPHandler) handlePOST(w http.ResponseWriter, r *http.Request, sessID 
 	s.IdentityClass = h.Server.IdentityClass
 	s.RequiredToken = h.Server.RequiredToken
 	s.Claims = claims
+	s.principal = ids.Principal(claims.JTI)
 	s.inflight = h.inflight
-	s.owner = inflightOwner{principal: string(claims.JTI), session: sessID}
+	s.owner = inflightOwner{principal: string(s.principal), session: sessID}
 	s.versionHeader = r.Header.Values(mcp.ProtocolVersionHeader)
 	s.WithIO(in, &out)
 	if err := s.Serve(r.Context()); err != nil && !errors.Is(err, context.Canceled) {

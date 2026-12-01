@@ -19,8 +19,8 @@ func TestOtherAgentNeedsHumanToAnswer(t *testing.T) {
 	other := stubClient{id: ids.NewClientID(), class: control.IdentityAgent}
 	callID := ids.NewCallID()
 	m.engines[e.Session].pendingPerms[callID] = &pendingPermission{
-		originator: ids.NewClientID(),
-		answerCh:   make(chan engine.PermissionAnswer, 1),
+		principal: ids.Principal(ids.NewJTI()),
+		answerCh:  make(chan engine.PermissionAnswer, 1),
 	}
 	err := m.Dispatch(context.Background(), other, control.AnswerPermission{
 		SessionID: e.Session, CallID: callID, Decision: control.DecisionAllow,
