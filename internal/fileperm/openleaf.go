@@ -14,7 +14,15 @@ func OpenNoFollow(path string, flag int, perm os.FileMode) (*os.File, error) {
 	if fi, err := os.Lstat(path); err == nil && fi.Mode()&fs.ModeSymlink != 0 {
 		return nil, &fs.PathError{Op: "open", Path: path, Err: ErrSymlinkLeaf}
 	}
-	return os.OpenFile(path, flag|noFollow, perm)
+	return openLeaf(path, flag, perm)
+}
+
+func openLeaf(path string, flag int, perm os.FileMode) (*os.File, error) {
+	f, err := os.OpenFile(path, flag|noFollow, perm)
+	if err != nil && noFollowRefused(err) {
+		return nil, &fs.PathError{Op: "open", Path: path, Err: ErrSymlinkLeaf}
+	}
+	return f, err
 }
 
 // OpenOwnerOnly is OpenNoFollow for an owner-only file, tightening one it found looser before returning the handle.
