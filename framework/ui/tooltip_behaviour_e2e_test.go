@@ -546,6 +546,27 @@ func TestTooltipFallbackClipsOnlyOnTheAxisABoxClips(t *testing.T) {
 	}
 }
 
+// A box that clips with nothing to show on that axis (no height) shows
+// none of a trigger straddling it, so its pop is not drawn.
+func TestTooltipFallbackHidesInAnEmptyClippingBox(t *testing.T) {
+	tip := ui.Tooltip(ui.TooltipConfig{Text: "Saves the draft", ID: "tip"},
+		render.HTML(`<button id="trigger" type="button">Save</button>`))
+	ctx := tooltipBodyPage(t, fallbackKit, `<div id="box" style="overflow: hidden; height: 0; width: 300px; margin: 150px 0 0 200px"><div style="transform: translateY(-10px)">`+string(tip)+`</div></div>`, 900, 700)
+	focusID(t, ctx, "trigger")
+	waitOpen(t, ctx, "tip", "focus did not open the pop")
+	var straddles bool
+	evalJS(t, ctx, `(() => { const r = document.getElementById('trigger').getBoundingClientRect(), c = document.getElementById('box').getBoundingClientRect(); return r.top < c.top && r.bottom > c.top; })()`, &straddles)
+	if !straddles {
+		t.Fatal("the test needs the trigger straddling the empty box")
+	}
+	settle()
+	var visible bool
+	evalJS(t, ctx, `getComputedStyle(document.getElementById('tip')).visibility === 'visible'`, &visible)
+	if visible {
+		t.Fatal("the pop is drawn though its trigger's clipping box shows none of it")
+	}
+}
+
 // Entering an inner tooltip's trigger straight from outside hovers the
 // outer tooltip too: focus leaving the outer trigger then leaves the outer
 // pop open while the pointer is still inside its wrapper.
