@@ -28,3 +28,25 @@ func TestStripANSIRemovesWholeSequences(t *testing.T) {
 		}
 	}
 }
+
+// A C1 introducer may arrive as its raw 8-bit byte, which is not valid
+// UTF-8, as well as its UTF-8 encoding; a byte 0x80-0x9F inside a valid
+// UTF-8 rune is a continuation byte and stays.
+func TestStripANSIRemovesRaw8BitIntroducers(t *testing.T) {
+	for in, want := range map[string]string{
+		"\x9b31mred\x9b0m":       "red",
+		"\x9d0;title\x07after":   "after",
+		"\x9d0;title\x9cafter":   "after",
+		"\x90dcs\x9cx":           "x",
+		"\x9d0;本ě\x07ok":         "ok",
+		"日本ě\x9b1mx":             "日本ěx",
+		"ěš 本":                   "ěš 本",
+		"bad\xffbyte\x9c":        "bad\xffbyte\x9c",
+		"\x9b":                   "",
+		"mixed\x1b[1m\x9b2mtext": "mixedtext",
+	} {
+		if got := StripANSI(in); got != want {
+			t.Errorf("StripANSI(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

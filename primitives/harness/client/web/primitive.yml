@@ -8,7 +8,7 @@ on_change:
   - Nothing in cmd/gofastr starts this server yet; the operator's browser chat is cmd/gofastr/internal/harnesscmd/harness_http.go, and both guard through netguard.LoopbackGuards.
 invariants:
   - id: loopback-host-only
-    rule: /events and /input answer 403 to a Host that is not one of netguard.LoopbackGuards of the address Start bound, so a rebound hostname that resolves to 127.0.0.1, another loopback IP and another port are refused.
+    rule: /events and /input answer 403 to a Host that is not one of netguard.LoopbackGuards of the address Start bound, which for a loopback bind is 127.0.0.1, localhost and [::1] on the bound port, so a rebound hostname that resolves to 127.0.0.1, any other loopback IP such as 127.0.0.2, and another port are refused.
     enforced_by:
       - test: framework/experimental/harness/client/web.TestEventsPinsLoopbackHost
   - id: origin-must-match-when-sent

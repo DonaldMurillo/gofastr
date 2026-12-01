@@ -127,8 +127,10 @@ func TestEventsPinsLoopbackHost(t *testing.T) {
 			t.Errorf("SECURITY: /events served a Host it did not bind (%s): status %d", host, code)
 		}
 	}
-	if code := probe("127.0.0.1:8901"); code != http.StatusOK {
-		t.Errorf("loopback Host /events status = %d, want 200", code)
+	for _, host := range []string{"127.0.0.1:8901", "localhost:8901", "[::1]:8901"} {
+		if code := probe(host); code != http.StatusOK {
+			t.Errorf("loopback Host %s: /events status = %d, want 200", host, code)
+		}
 	}
 }
 
