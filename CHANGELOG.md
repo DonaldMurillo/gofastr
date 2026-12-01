@@ -255,7 +255,8 @@ few lines, and link the PR or the docs page for the rest.
   followed a symlink planted there.
 
 - **The harness's `skillmd.Parse` reads through an `os.Root`** over the
-  file's directory and refuses a symlinked `SKILL.md`, as the skill
+  file's directory and refuses a `SKILL.md` that is a symlink leaving that
+  directory, as the skill
   registry already did; the registry now calls it.
 
 - **The harness maintainer export redacts every secret shape the session
