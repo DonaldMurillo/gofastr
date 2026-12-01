@@ -30,7 +30,7 @@ type pwaPlan struct {
 	generated       map[string]bool
 }
 
-func (b *Builder) planPWAAssets() (*pwaPlan, error) {
+func (b *Builder) planPWAAssets(redirects *redirectPlan) (*pwaPlan, error) {
 	if !b.Host.PWAEnabled() {
 		return nil, nil
 	}
@@ -64,6 +64,9 @@ func (b *Builder) planPWAAssets() (*pwaPlan, error) {
 			continue
 		}
 		if err := b.redirectDirs.checkFile(g, "generated"); err != nil {
+			return nil, err
+		}
+		if err := redirects.checkStub(g); err != nil {
 			return nil, err
 		}
 	}
