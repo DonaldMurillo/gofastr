@@ -33,6 +33,10 @@ func nobodyWork(t *testing.T) (*user.User, string) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { os.RemoveAll(work) })
+	// lookupRunAs leaves an existing -work's mode alone, so open it here.
+	if err := os.Chmod(work, 0o711); err != nil {
+		t.Fatal(err)
+	}
 	return u, work
 }
 
@@ -96,9 +100,15 @@ func TestRunAsRefusesRoot(t *testing.T) {
 
 func TestACellRunsItsAgentAndGraderAsTheAccount(t *testing.T) {
 	u, work := nobodyWork(t)
-	t.Setenv("WANT_UID", u.Uid)
-	cfg, stub := stubCell(t, `id -u > agent-uid`)
-	test := "package a\n\nimport (\n\t\"os\"\n\t\"strconv\"\n\t\"testing\"\n)\n\nfunc TestA(t *testing.T) {\n\tif strconv.Itoa(os.Getuid()) != os.Getenv(\"WANT_UID\") {\n\t\tt.Fatalf(\"graded as uid %d\", os.Getuid())\n\t}\n}\n"
+	// The agent also points the cell's git at a hook: every git the eval
+	// then runs in the cell must start it as the account, never as root.
+	cfg, stub := stubCell(t, `id -u > agent-uid
+printf '#!/bin/sh\nid -u >> "%s/.git/git-uids"\n' "$PWD" > .git/mon.sh
+chmod 755 .git/mon.sh
+git config core.fsmonitor "$PWD/.git/mon.sh"`)
+	// The uid is in the source: the account's environment carries only
+	// allowlisted variables, so a WANT_UID set here would not reach it.
+	test := "package a\n\nimport (\n\t\"os\"\n\t\"testing\"\n)\n\nfunc TestA(t *testing.T) {\n\tif os.Getuid() != " + u.Uid + " {\n\t\tt.Fatalf(\"graded as uid %d\", os.Getuid())\n\t}\n}\n"
 	if err := os.WriteFile(filepath.Join(cfg.repo, "a", "a_test.go"), []byte(test), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -145,5 +155,79 @@ func TestACellRunsItsAgentAndGraderAsTheAccount(t *testing.T) {
 	got, err := os.ReadFile(filepath.Join(w, "stub-registry-1", "agent-uid"))
 	if err != nil || strings.TrimSpace(string(got)) != u.Uid {
 		t.Fatalf("agent ran as uid %q (%v), want %s", got, err, u.Uid)
+	}
+	uids, err := os.ReadFile(filepath.Join(w, "stub-registry-1", ".git", "git-uids"))
+	if err != nil {
+		t.Fatalf("the cell's fsmonitor hook never ran, so this test checks nothing: %v", err)
+	}
+	for _, uid := range strings.Fields(string(uids)) {
+		if uid != u.Uid {
+			t.Fatalf("the eval ran git in the cell as uid %s, want %s: a cell's git config runs as whoever runs git there", uid, u.Uid)
+		}
+	}
+	if v := os.Getenv("GIT_CONFIG_COUNT"); v != "" {
+		t.Fatalf("lookupRunAs set GIT_CONFIG_COUNT=%s: the eval's own git must not trust repositories another account owns", v)
+	}
+}
+
+func TestRunAsLeavesAnExistingWorkAlone(t *testing.T) {
+	_, work := nobodyWork(t)
+	shared := filepath.Join(work, "shared")
+	if err := os.Mkdir(shared, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(shared, 0o777|os.ModeSticky); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := lookupRunAs("nobody", shared); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(shared)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := info.Mode() & (os.ModePerm | os.ModeSticky); got != 0o777|os.ModeSticky {
+		t.Fatalf("an existing -work went from 1777 to %v: lookupRunAs changed a directory it did not make", got)
+	}
+	closed := filepath.Join(work, "closed")
+	if err := os.Mkdir(closed, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := lookupRunAs("nobody", closed); err == nil || !strings.Contains(err.Error(), "cannot enter "+closed) {
+		t.Fatalf("lookupRunAs on an existing 0700 -work = %v, want a refusal naming it", err)
+	}
+}
+
+func TestOwnStaysInsideTheCell(t *testing.T) {
+	u, work := nobodyWork(t)
+	r, _, err := lookupRunAs("nobody", work)
+	if err != nil {
+		t.Fatal(err)
+	}
+	outside := filepath.Join(work, "outside")
+	cell := filepath.Join(work, "cell")
+	for _, d := range []string{outside, cell} {
+		if err := os.Mkdir(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	secret := filepath.Join(outside, "secret")
+	if err := os.WriteFile(secret, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(cell, "link")); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.own(cell); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{outside, secret} {
+		info, err := os.Lstat(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if uid := strconv.Itoa(int(info.Sys().(*syscall.Stat_t).Uid)); uid == u.Uid {
+			t.Fatalf("own(cell) handed %s, outside the cell, to %s", p, u.Username)
+		}
 	}
 }
