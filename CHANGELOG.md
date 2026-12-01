@@ -310,6 +310,14 @@ few lines, and link the PR or the docs page for the rest.
   v5 leaves dotfiles out.
 
 ### Fixed
+- **A menu or dropdown panel is where it shows from the moment it
+  opens.** It used to sit in the page's flow until the next task, and
+  after a scroll its first position in the top layer could be where the
+  trigger was before the scroll. A click aimed at it then could land on
+  the page under it and close it; the icon catalog's filter Search button
+  missed this way (#994). Kit sheets now anchor only the raised panel: a
+  skin that sets `position-anchor: --hui-disclosure` on a panel should
+  set it on `[popover]`.
 - **A checkbox or radio label longer than its line wraps beside the box**
   instead of dropping under it, and a `DataTable` `Fit` column in a
   phone-row slot is as wide as its content instead of 1% (a "just now"
