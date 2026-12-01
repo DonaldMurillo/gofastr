@@ -3,10 +3,12 @@ package webhookapi
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/DonaldMurillo/gofastr/battery/webhook"
 	"github.com/DonaldMurillo/gofastr/core/handler"
@@ -35,7 +37,7 @@ func newEnv(t *testing.T, mutate func(*Config)) *env {
 	owner.SetExtractor(func(ctx context.Context) (any, bool) { return handler.GetUser(ctx) })
 	t.Cleanup(func() { owner.SetExtractor(nil) })
 	store := webhook.NewMemoryStore()
-	mgr := webhook.New(store, webhook.Options{Scoped: true})
+	mgr := webhook.New(store, webhook.Options{Scoped: true, AuthorizeScoped: allowAll})
 	cfg := Config{Manager: mgr, Events: catalog, TenantRoutes: true}
 	if mutate != nil {
 		mutate(&cfg)
@@ -116,6 +118,8 @@ func (e *env) create(c caller, base, body string) map[string]any {
 }
 
 var alice = caller{user: "alice", tenant: "t1"}
+
+func allowAll(context.Context, webhook.Subscriber, string) bool { return true }
 
 func TestSelfServiceLifecycle(t *testing.T) {
 	e := newEnv(t, nil)
@@ -260,5 +264,96 @@ func TestRotateSecret(t *testing.T) {
 	}
 	if got := e.do(caller{user: "bob", tenant: "t1"}, http.MethodPost, "/webhooks/"+id+"/rotate-secret", ""); got.code != http.StatusNotFound {
 		t.Errorf("bob's rotate = %d, want 404", got.code)
+	}
+}
+
+// The view shows the failure run, and resuming a paused webhook clears it.
+func TestResumeClearsTheFailureRun(t *testing.T) {
+	e := newEnv(t, nil)
+	id := e.create(alice, "/webhooks", `{"url":"https://example.com/h","events":["order.paid"]}`)["id"].(string)
+	ctx := context.Background()
+	for range 3 {
+		if _, err := e.store.RecordOutcome(ctx, id, true, 3); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got := e.do(alice, http.MethodGet, "/webhooks/"+id, "")
+	if got.data()["paused"] != true || got.data()["consecutiveFailures"] != float64(3) {
+		t.Fatalf("auto-paused view = %s", got.raw)
+	}
+	resumed := e.do(alice, http.MethodPatch, "/webhooks/"+id, `{"paused":false}`)
+	if resumed.data()["paused"] != false || resumed.data()["consecutiveFailures"] != float64(0) {
+		t.Errorf("resumed view = %s", resumed.raw)
+	}
+}
+
+// The Go operations a page calls apply the routes' rules: the scope is the
+// session's, the catalog and the cap hold, a resume clears the failure
+// run, a rotation's overlap is bounded, and only a dead delivery of the
+// named webhook replays.
+func TestOperationsApplyTheRouteRules(t *testing.T) {
+	owner.SetExtractor(func(ctx context.Context) (any, bool) { return handler.GetUser(ctx) })
+	t.Cleanup(func() { owner.SetExtractor(nil) })
+	store := webhook.NewMemoryStore()
+	mgr := webhook.New(store, webhook.Options{Scoped: true, AuthorizeScoped: allowAll})
+	api, err := New(Config{Manager: mgr, Events: catalog, MaxPerOwner: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	req := func(c caller) *http.Request {
+		return httptest.NewRequest(http.MethodPost, "/", nil).WithContext(c.ctx(ctx))
+	}
+	if _, err := api.OwnerScope(req(caller{}), ActionWrite); !errors.Is(err, ErrSignIn) {
+		t.Errorf("anonymous OwnerScope = %v, want ErrSignIn", err)
+	}
+	if _, err := api.OwnerScope(req(caller{user: "alice", scopes: []string{"webhooks:write"}}), ActionWrite); !errors.Is(err, ErrForbidden) {
+		t.Errorf("a token's OwnerScope = %v, want ErrForbidden", err)
+	}
+	s, err := api.OwnerScope(req(alice), ActionWrite)
+	if err != nil || s != (webhook.Scope{Owner: "alice", Tenant: "t1"}) {
+		t.Fatalf("alice's OwnerScope = %+v, %v", s, err)
+	}
+	if _, _, err := api.Create(ctx, s, "https://example.com/h", []string{"order.*"}, false); !errors.Is(err, ErrBadEvents) {
+		t.Errorf("a pattern create = %v, want ErrBadEvents", err)
+	}
+	if _, _, err := api.Create(ctx, s, "https://localhost/h", []string{"order.paid"}, false); !errors.Is(err, webhook.ErrRefused) {
+		t.Errorf("an internal URL create = %v, want webhook.ErrRefused", err)
+	}
+	if _, _, err := api.Create(ctx, s, "http://example.com/h", []string{"order.paid"}, false); !errors.Is(err, ErrNeedHTTPS) {
+		t.Errorf("a plain http create = %v, want ErrNeedHTTPS", err)
+	}
+	sub, secret, err := api.Create(ctx, s, "https://example.com/h", []string{"order.paid"}, false)
+	if err != nil || !strings.HasPrefix(secret, "whsec_") || sub.Secret != secret {
+		t.Fatalf("create = %+v %q %v", sub, secret, err)
+	}
+	if _, _, err := api.Create(ctx, s, "https://example.com/h2", []string{"order.paid"}, false); !errors.Is(err, ErrLimit) {
+		t.Errorf("a create past MaxPerOwner = %v, want ErrLimit", err)
+	}
+	if _, err := store.RecordOutcome(ctx, sub.ID, true, 1); err != nil {
+		t.Fatal(err)
+	}
+	if resumed, err := api.SetPaused(ctx, s, sub.ID, false); err != nil || !resumed.Active || resumed.ConsecutiveFailures != 0 {
+		t.Errorf("resume = %+v %v, want active with the run cleared", resumed, err)
+	}
+	bob := webhook.Scope{Owner: "bob", Tenant: "t1"}
+	if _, err := api.SetPaused(ctx, bob, sub.ID, true); !errors.Is(err, webhook.ErrNotFound) {
+		t.Errorf("bob's pause = %v, want ErrNotFound", err)
+	}
+	if _, _, err := api.RotateSecret(ctx, s, sub.ID, MaxOverlap+time.Second); !errors.Is(err, ErrBadOverlap) {
+		t.Errorf("rotate past MaxOverlap = %v, want ErrBadOverlap", err)
+	}
+	if _, _, err := api.RotateSecret(ctx, bob, sub.ID, 0); !errors.Is(err, webhook.ErrNotFound) {
+		t.Errorf("bob's rotate = %v, want ErrNotFound", err)
+	}
+	d, err := mgr.TestIn(ctx, s, sub.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := api.Replay(ctx, s, sub.ID, d.ID); !errors.Is(err, ErrNotDead) {
+		t.Errorf("replay of a pending delivery = %v, want ErrNotDead", err)
+	}
+	if err := api.Replay(ctx, s, "another-webhook", d.ID); !errors.Is(err, webhook.ErrNotFound) {
+		t.Errorf("replay under another webhook's id = %v, want ErrNotFound", err)
 	}
 }

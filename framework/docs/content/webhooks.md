@@ -191,11 +191,20 @@ event.
 ## Self-service routes (`webhookapi`)
 
 `battery/webhook/webhookapi` serves the routes a signed-in user manages
-their own webhooks through. It needs a Manager with `Options.Scoped`.
+their own webhooks through. It needs a Manager with `Options.Scoped` and
+`Options.AuthorizeScoped` (see below for going without).
 
 ```go
 import "github.com/DonaldMurillo/gofastr/battery/webhook/webhookapi"
 
+mgr := webhook.New(store, webhook.Options{
+	Scoped: true,
+	// Asked at publish and before each send: false stops a user who was
+	// suspended or demoted. accountActive is your own check.
+	AuthorizeScoped: func(ctx context.Context, sub webhook.Subscriber, event string) bool {
+		return accountActive(ctx, sub.CreatedBy)
+	},
+})
 api, err := webhookapi.New(webhookapi.Config{
 	Manager: mgr,
 	Events: []webhookapi.Event{ // the only names users may subscribe to
@@ -203,6 +212,9 @@ api, err := webhookapi.New(webhookapi.Config{
 		{Name: "order.paid"},
 	},
 })
+if err != nil {
+	return err
+}
 app.RegisterPlugin(api) // or api.RegisterRoutes(router)
 ```
 
@@ -242,7 +254,14 @@ schedule, so each replay costs at most `MaxAttempts` sends; only a dead
 delivery can be replayed. The test cooldown, like the caps, is checked
 before the write: parallel tests can pass it by a few. A user can resume
 (`PATCH {"paused":false}`) a webhook an admin paused: pausing is not a
-suspension. To stop a user's webhooks, delete them.
+suspension. To suspend a user, have `Options.AuthorizeScoped` refuse them,
+or delete their webhooks.
+
+`New` refuses a Manager built without `Options.AuthorizeScoped`: without
+it a user's webhooks keep receiving after the user is suspended or
+demoted. Set `Config.SkipReauthorization` to go without. Each create
+records the signed-in user as the webhook's `Subscriber.CreatedBy`, so the
+hook can re-check whoever made a tenant webhook.
 
 Config:
 
@@ -261,6 +280,59 @@ Config:
 - `Prefix` (default `/webhooks`) and `TenantPrefix` must not be `/`, and
   must not equal or contain each other; `New` refuses them otherwise.
 
+### The same operations from Go
+
+A settings page of your own (server-rendered forms, not the JSON routes)
+calls the operations the routes are built on, so both apply one set of
+rules. Take the scope from the request with `OwnerScope`, never from the
+form:
+
+```go
+func createWebhook(w http.ResponseWriter, r *http.Request) {
+	s, err := api.OwnerScope(r, webhookapi.ActionWrite) // ErrSignIn, ErrForbidden
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusForbidden)
+		return
+	}
+	sub, secret, err := api.Create(r.Context(), s, r.FormValue("url"), r.Form["events"], false)
+	switch {
+	case errors.Is(err, webhookapi.ErrBadEvents), errors.Is(err, webhookapi.ErrLimit),
+		errors.Is(err, webhookapi.ErrNeedHTTPS):
+		// refuse: not catalog names, the scope holds api.Limit(s) already,
+		// or the URL is not https
+	case errors.Is(err, webhook.ErrRefused):
+		// the URL was refused; webhookapi.RefusalDetail(err) says why
+	}
+	_ = sub
+	_ = secret // show it in this answer only: no redirect, no URL, Cache-Control: no-store
+}
+```
+
+| Method | Does | Refuses with |
+|---|---|---|
+| `OwnerScope(r, act)` | The signed-in caller's scope in their tenant, after `Authorize`. | `ErrSignIn`, `ErrForbidden` |
+| `Create(ctx, s, url, events, paused)` | A webhook with a generated secret, returned this once; the signed-in caller in `ctx` becomes its `CreatedBy`. | `ErrBadEvents`, `ErrLimit`, `ErrNeedHTTPS`, `webhook.ErrRefused` |
+| `SetPaused(ctx, s, id, paused)` | Pause or resume; resuming zeroes `ConsecutiveFailures`. It rereads and reapplies when another write lands first, so it never reverts a rotation or an auto-pause it did not see. | `webhook.ErrNotFound`, `webhook.ErrConflict` (if it keeps losing) |
+| `RotateSecret(ctx, s, id, overlap)` | A new secret, returned this once; the old one signs for `overlap` (0 to `MaxOverlap`). | `ErrBadOverlap`, `webhook.ErrNotFound` |
+| `Replay(ctx, s, webhookID, deliveryID)` | Re-queues a dead delivery of that webhook. | `ErrNotDead`, `webhook.ErrNotFound` |
+| `Events()`, `Limit(s)` | The catalog, and how many webhooks `s` may hold. | |
+
+List, read, delete, test and deliveries need no extra rule: call the
+Manager's `SubscribersIn`, `SubscriberIn`, `UnsubscribeIn`, `TestIn` and
+`DeliveriesIn` with the same scope. A form post to a cookie session is
+forgeable from another site: wrap the handlers in
+`handler.RefuseCrossSite` (or mount `auth.CSRF`). Meridian's Webhooks
+screen (`examples/meridian/webhooks_screen.go`) is a full example: an
+RPC form gets the secret as HTML for a signal-bound region, a script-off
+post gets a page rendered with `UIHost.RenderScreen`, and a refused
+script-off create shows a field's refusal on the field and any other
+(a store failure) as the form's summary. Its `webhooks.go` wires the
+Manager the way an app with users should: `AuthorizeScoped` stops a
+webhook once the account behind it (its owner, or for a tenant webhook
+its `CreatedBy`) is gone, and the bridge's `WithBridgeViewer` signs the
+subscriber's owner in with their roles, so each owner's webhook gets
+their own records as their GET shows them and nobody else's.
+
 ## Payload signing and verification
 
 Every outbound request carries a timestamped HMAC-SHA256 signature header (`t=<unix>,v1=<hex>`) computed over:
@@ -270,8 +342,8 @@ Every outbound request carries a timestamped HMAC-SHA256 signature header (`t=<u
 ```
 
 - Receivers verify the signature in constant time (or with `webhook.VerifyTimestamped`) using the event name and delivery ID headers, rejecting timestamps outside their tolerance window (`webhook.DefaultTimestampTolerance`, 5 minutes) and deduplicating by delivery ID.
-- Rotate a secret with `mgr.RotateSecret(ctx, id, newSecret, overlap)` (or `RotateSecretIn` with the caller's scope). For `overlap`, up to `webhook.MaxRotationOverlap` (30 days), deliveries keep signing `X-GoFastr-Signature` with the **old** secret, so a receiver that has not switched keeps working, and add `X-GoFastr-Signature-Next` signed with the new one. A receiver that already holds the new secret verifies with `webhook.VerifyRequest(secret, r.Header, event, deliveryID, body, tolerance)`, which accepts either header (as do `TimestampedVerifier` and `SignatureFormat.Verify`). When the overlap ends only the new secret signs. A zero overlap switches at once. A custom `SignatureFormat` gets the overlap only if it sets `NextHeader`; otherwise rotation switches at once. A credential (`Subscriber.Auth`) may not use the `NextHeader` name. An expired previous secret is dropped when the subscriber is read, without being decoded, so a codec key retired after the overlap does not break lookups; `Subscribe` refuses a `PreviousSecretUntil` further off than `MaxRotationOverlap`. The data export carries the previous secret sealed, like the current one.
-- Concurrent changes: every store write bumps `Subscriber.Revision`. `Subscribe` of a subscriber you read from the store writes only while the stored record is still at that revision, and answers `webhook.ErrConflict` otherwise, so a stale read-modify-write cannot revert a rotation; read it again and reapply, or wrap the read-modify-write in `webhook.RetryOnConflict`. `RotateSecret` and the webhookapi `PATCH` and `rotate-secret` routes retry on their own (`409` if they keep losing). A subscriber you build yourself (`Revision` zero) is written unconditionally, as before.
+- Rotate a secret with `mgr.RotateSecret(ctx, id, newSecret, overlap)` (or `RotateSecretIn` with the caller's scope). For `overlap`, up to `webhook.MaxRotationOverlap` (30 days), deliveries keep signing `X-GoFastr-Signature` with the **old** secret, so a receiver that has not switched keeps working, and add `X-GoFastr-Signature-Next` signed with the new one. A receiver that already holds the new secret verifies with `webhook.VerifyRequest(secret, r.Header, event, deliveryID, body, tolerance)`, which accepts either header (as do `TimestampedVerifier` and `SignatureFormat.Verify`). When the overlap ends only the new secret signs. A zero overlap switches at once. A custom `SignatureFormat` gets the overlap only if it sets `NextHeader`; otherwise rotation switches at once. A credential (`Subscriber.Auth`) may not use the `NextHeader` name. An expired previous secret is dropped when the subscriber is read, by either store and by the Manager's clock (the one signing uses), and the SQL store drops it without decoding it, so a codec key retired after the overlap does not break lookups; `Subscribe` refuses a `PreviousSecretUntil` further off than `MaxRotationOverlap`. The data export carries the previous secret sealed, like the current one.
+- Concurrent changes: every store write bumps `Subscriber.Revision`. `Subscribe` of a subscriber you read from the store writes only while the stored record is still at that revision, and answers `webhook.ErrConflict` otherwise, so a stale read-modify-write cannot revert a rotation; read it again and reapply, or wrap the read-modify-write in `webhook.RetryOnConflict`. `RotateSecret`, `RotateSecretIn` and the webhookapi `PATCH` and `rotate-secret` routes retry on their own (`409` if they keep losing). A subscriber you build yourself (`Revision` zero) is written unconditionally, as before. `Subscribe` answers the subscriber with the `Revision` the store now holds, so you can write the answer again without reading it back.
 
 ## SSRF and network hardening
 
@@ -285,7 +357,23 @@ Because customers supply webhook destination URLs, outbound delivery enforces st
 
 - Non-2xx responses and transport timeouts retry up to `Options.MaxAttempts` (default `6`) using the `Options.Backoff` duration schedule (defaults: `30s`, `1m`, `5m`, `15m`, `1h`, `3h`).
 - Each delivery attempt is logged (status code, latency, truncated error) for customer debugging and replay.
-- Endpoints that fail continuously can be paused/disabled so dead customer servers do not starve healthy deliveries.
+- Endpoints that fail continuously can be paused automatically: set `Options.AutoPauseAfter` to N and a subscriber is paused once N of its deliveries in a row died after their retries (a success resets the count). What counts is a delivery that died on the endpoint's account: after its retries (an HTTP failure or a transport or address refusal), with a stored credential refused before sending, or with its attempt budget used up by crashed workers. A delivery dead-lettered because its subscriber was gone, paused, or refused by `AuthorizeScoped` does not count. A delivery counts only once its dead write lands: a settle fenced as stale (another worker already delivered it) or failed by the store does not count. Test sends (`TestIn`) neither count nor reset the run. `Options.OnAutoPause` runs once per pause, on the worker; tell the owner from there:
+
+  ```go
+  webhook.Options{
+  	AutoPauseAfter: 20,
+  	OnAutoPause: func(ctx context.Context, s webhook.Subscriber) {
+  		_ = notifier.Send(ctx, notify.Notification{
+  			Type: "webhook.paused",
+  			To:   notify.Recipient{UserID: s.Owner},
+  			Data: map[string]any{"url": s.URL},
+  		})
+  	},
+  }
+  ```
+
+  `Subscriber.ConsecutiveFailures` holds the run (`Subscribe` refuses a negative one); resume with `Paused: false` and the run zeroed (the `webhookapi` PATCH does both). Every change to the run bumps `Subscriber.Revision`, so a write of a subscriber read before an auto-pause fails with `ErrConflict` instead of resuming it. A panic in `OnAutoPause` is recovered and logged. Deliveries queued while paused are dead-lettered; replay them after resuming.
+- `Options.AuthorizeScoped(ctx, sub, event) bool` re-checks owner and tenant subscribers (never global ones) at publish and again before each send, so a suspended user or a downgraded plan stops receiving at once. `sub.CreatedBy` names who created it (`webhookapi` records the signed-in user), so a tenant webhook made by an admin who has since been demoted can be refused. `false` at publish queues nothing; `false` before a send dead-letters the delivery unsent, with last error `subscriber no longer authorized`. It runs on every publish and send, so keep it fast: it gets a 5s deadline (before a send, cut to what the delivery's claim can spare after the full HTTP client timeout), and a timeout or a panic counts as `false`. With the hook set, `New` raises a `LeasedStore`'s `LeasePeriod` to at least 5s plus the client timeout plus a slack for claiming, the larger of 2s and a fifth of those two (18s for the default 10s timeout; 14s with no timeout), and logs the raise; a hook that answers inside 5s is waited for and the delivery sent with the full client timeout left on its claim, however short the configured lease. A `Stop` while it runs, a hook that runs out a deadline the claim had to cut short, or a hook so slow the claim no longer leaves the full client timeout to send, hands the delivery back unsent with its attempt refunded.
 
 ## Common mistakes
 

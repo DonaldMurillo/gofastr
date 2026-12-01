@@ -61,6 +61,14 @@ type Subscriber struct {
 	// NextHeader with Secret. Sealed at rest like Secret.
 	PreviousSecret      string
 	PreviousSecretUntil time.Time
+	// ConsecutiveFailures is how many of its deliveries in a row were
+	// dead-lettered, kept by the worker for Options.AutoPauseAfter; Subscribe
+	// stores what it is given, so resume with it zeroed.
+	ConsecutiveFailures int
+	// CreatedBy is the principal that created an owner or tenant subscriber
+	// (webhookapi sets the signed-in user), so AuthorizeScoped can check
+	// them again later. Stored on the first write and never changed.
+	CreatedBy string
 	// Revision counts the stored record's writes. Subscribe of a subscriber
 	// read from the store (non-zero Revision) writes only while the record
 	// is still at that revision, and is ErrConflict otherwise; zero writes
@@ -207,7 +215,7 @@ type Options struct {
 	// AllowPlaintextAuth lets a subscriber with Auth use an http:// URL.
 	AllowPlaintextAuth bool
 	SignatureTolerance time.Duration // documentation only: receivers pass it to VerifyTimestamped
-	LeasePeriod        time.Duration // claim lease with a LeasedStore; default 30s, raised past the client timeout
+	LeasePeriod        time.Duration // claim lease with a LeasedStore; default 30s, raised past the client timeout and, with AuthorizeScoped, to hold its deadline and a send
 
 	// Signature signs deliveries in a receiver's existing scheme; nil keeps
 	// the GoFastr format.
@@ -228,6 +236,22 @@ type Options struct {
 	// log.Printf.
 	Logger func(format string, args ...any)
 
+	// AutoPauseAfter, when positive, pauses a subscriber once that many of
+	// its deliveries in a row were dead-lettered after their retries; a
+	// success resets the count. It needs a FailureCounter store (MemoryStore
+	// and SQLStore are); New panics without one.
+	AutoPauseAfter int
+	// OnAutoPause is called once, on the worker, when AutoPauseAfter pauses
+	// a subscriber: tell its owner (battery/notify), say.
+	OnAutoPause func(ctx context.Context, sub Subscriber)
+	// AuthorizeScoped, when set, is asked about every owner or tenant
+	// subscriber at publish and again before each send: false skips it at
+	// publish and dead-letters the delivery unsent. It must be fast: it runs
+	// under a 5s deadline, and a timeout or a panic counts as false; New
+	// raises LeasePeriod to hold that deadline and a send. Global
+	// subscribers are never asked. Subscriber.CreatedBy names who made it.
+	AuthorizeScoped func(ctx context.Context, sub Subscriber, event string) bool
+
 	// Scoped turns on owner and tenant subscribers. It needs a ScopedStore
 	// (MemoryStore, or SQLStore with WithSQLScoping); New panics without one.
 	// Off, every subscriber is global and Subscribe refuses Owner and Tenant.
@@ -247,6 +271,11 @@ type Manager struct {
 	// the app's own integrations.
 	scopedClient     *http.Client
 	scopedCredClient *http.Client
+
+	authorizeTimeout time.Duration
+	// beforeAuthorizeWait, when set, runs just before askAuthorize waits for
+	// the hook's answer or its deadline.
+	beforeAuthorizeWait func()
 
 	startOnce sync.Once
 	stopOnce  sync.Once
@@ -274,6 +303,11 @@ func New(s Store, opts Options) *Manager {
 	}
 	if opts.Scoped {
 		checkScopedStore(s)
+	}
+	if opts.AutoPauseAfter > 0 {
+		if _, ok := s.(FailureCounter); !ok {
+			panic(fmt.Sprintf("webhook: Options.AutoPauseAfter needs a store that counts failures (MemoryStore or SQLStore); got %T", s))
+		}
 	}
 	if opts.MaxAttempts <= 0 {
 		opts.MaxAttempts = 6
@@ -315,14 +349,23 @@ func New(s Store, opts Options) *Manager {
 				"so a slow receiver cannot outlive its claim and be sent the delivery twice", opts.LeasePeriod, t, raised)
 			opts.LeasePeriod = raised
 		}
+		if need := leaseForAuthorize(opts.HTTPClient.Timeout, defaultAuthorizeTimeout); opts.AuthorizeScoped != nil && opts.LeasePeriod < need {
+			opts.Logger("webhook: LeasePeriod %s cannot hold AuthorizeScoped's %s deadline, a full send and time to claim; raised to %s "+
+				"so a slow hook cannot hand the delivery back on every tick", opts.LeasePeriod, defaultAuthorizeTimeout, need)
+			opts.LeasePeriod = need
+		}
 	}
 	m := &Manager{
-		credClient: noRedirectClient(opts.HTTPClient),
-		sig:        sig,
-		store:      s,
-		opts:       opts,
-		stopCh:     make(chan struct{}),
-		nowFn:      time.Now,
+		authorizeTimeout: defaultAuthorizeTimeout,
+		credClient:       noRedirectClient(opts.HTTPClient),
+		sig:              sig,
+		store:            s,
+		opts:             opts,
+		stopCh:           make(chan struct{}),
+		nowFn:            time.Now,
+	}
+	if c, ok := s.(clockedStore); ok {
+		c.useClock(func() time.Time { return m.nowFn() })
 	}
 	m.scopedClient, m.scopedCredClient = opts.HTTPClient, m.credClient
 	if opts.AllowPrivateNetworks {
@@ -364,6 +407,29 @@ func leaseForClientTimeout(timeout time.Duration) time.Duration {
 	return 2 * timeout
 }
 
+// minAuthorizeSlack is the least time a lease sized for AuthorizeScoped
+// sets aside for the claim and the subscriber lookup before the hook runs.
+const minAuthorizeSlack = 2 * time.Second
+
+// leaseForAuthorize is the least lease that leaves the hook its full
+// deadline and the send its full budget after a claim: deadline + send +
+// slack, where send is the client timeout (with none, it keeps half the
+// lease, so it equals deadline + slack) and slack is the larger of
+// minAuthorizeSlack and a fifth of deadline + timeout.
+func leaseForAuthorize(timeout, deadline time.Duration) time.Duration {
+	const maxLease = time.Duration(1<<63 - 1)
+	timeout = max(timeout, 0)
+	if timeout > maxLease/2-deadline {
+		return maxLease
+	}
+	base := deadline + timeout
+	hook := deadline + max(minAuthorizeSlack, base/5)
+	if timeout == 0 {
+		return 2 * hook
+	}
+	return hook + timeout
+}
+
 func (m *Manager) logf(format string, args ...any) {
 	if m.opts.Logger != nil {
 		m.opts.Logger(format, args...)
@@ -392,13 +458,34 @@ func (m *Manager) Subscribe(ctx context.Context, s Subscriber) (Subscriber, erro
 	} else if !s.Active {
 		s.Active = true
 	}
-	if err := m.store.AddSubscriber(ctx, s); err != nil {
+	revision, err := m.addSubscriber(ctx, s)
+	if err != nil {
 		return Subscriber{}, err
 	}
-	if s.Revision != 0 {
-		s.Revision++
-	}
+	s.Revision = revision
 	return s, nil
+}
+
+// revisionAdder is a store that answers the revision a subscriber write
+// left stored; MemoryStore and SQLStore are.
+type revisionAdder interface {
+	addSubscriber(ctx context.Context, s Subscriber) (int64, error)
+}
+
+// addSubscriber writes s and answers the revision the store now holds. A
+// store that cannot say answers s.Revision+1 after a revisioned write and
+// zero after a blind one.
+func (m *Manager) addSubscriber(ctx context.Context, s Subscriber) (int64, error) {
+	if ra, ok := m.store.(revisionAdder); ok {
+		return ra.addSubscriber(ctx, s)
+	}
+	if err := m.store.AddSubscriber(ctx, s); err != nil {
+		return 0, err
+	}
+	if s.Revision != 0 {
+		return s.Revision + 1, nil
+	}
+	return 0, nil
 }
 
 // maxConflictRetries bounds a read-modify-write that loses to another write.
@@ -446,6 +533,12 @@ func (m *Manager) checkSubscriber(s Subscriber) error {
 	}
 	if s.Revision < 0 {
 		return errors.New("webhook: subscriber Revision must not be negative")
+	}
+	if s.ConsecutiveFailures < 0 {
+		return errors.New("webhook: subscriber ConsecutiveFailures must not be negative")
+	}
+	if !textsafe.Storable(s.CreatedBy) {
+		return errors.New("webhook: subscriber CreatedBy must be valid UTF-8 without NUL")
 	}
 	if err := s.Scope().validate(); err != nil {
 		return err
@@ -535,6 +628,9 @@ func (m *Manager) PublishScopedFunc(ctx context.Context, ev Scope, event string,
 			continue
 		}
 		if !matchesAny(event, s.Events) {
+			continue
+		}
+		if !m.authorized(ctx, s, event) {
 			continue
 		}
 		payload := appPayload
@@ -675,15 +771,35 @@ type claimReleaser interface {
 	releaseClaim(ctx context.Context, d Delivery, now time.Time) error
 }
 
+func (m *Manager) claimTooShortToSendAuthorized(d Delivery) bool {
+	return !d.claimedUntil.IsZero() && m.nowFn().Add(m.authorizedSendBudget()).After(d.claimedUntil)
+}
+
 func (m *Manager) leaseTooShort(d Delivery) bool {
 	if d.claimedUntil.IsZero() {
 		return false
 	}
+	return m.nowFn().Add(m.sendBudget()).After(d.claimedUntil)
+}
+
+// authorizedSendBudget is how much of a claim a send needs left once
+// AuthorizeScoped has answered: the full client timeout, or half the lease
+// with none.
+func (m *Manager) authorizedSendBudget() time.Duration {
+	if t := m.opts.HTTPClient.Timeout; t > 0 {
+		return t
+	}
+	return m.opts.LeasePeriod / 2
+}
+
+// sendBudget is how much of a claim a send needs left: half the lease, or
+// the client timeout when that is shorter.
+func (m *Manager) sendBudget() time.Duration {
 	need := m.opts.LeasePeriod / 2
 	if t := m.opts.HTTPClient.Timeout; t > 0 {
 		need = min(t, need)
 	}
-	return m.nowFn().Add(need).After(d.claimedUntil)
+	return need
 }
 
 func (m *Manager) releaseClaims(ctx context.Context, r claimReleaser, ds []Delivery) {
@@ -734,7 +850,9 @@ func (m *Manager) attempt(ctx context.Context, d Delivery) {
 		d.NextAttemptAt = time.Time{}
 		d.UpdatedAt = m.nowFn()
 		m.logf("webhook: delivery %s: dead-lettered without sending, %s", d.ID, d.LastError)
-		m.saveDelivery(d)
+		if m.saveDelivery(d) {
+			m.recordOutcome(ctx, Subscriber{ID: d.SubscriberID}, d.Event, true)
+		}
 		return
 	}
 	m.deliveriesTotal.Add(1)
@@ -759,6 +877,37 @@ func (m *Manager) attempt(ctx context.Context, d Delivery) {
 		m.saveDelivery(d)
 		return
 	}
+	allowed := true
+	if m.asksAuthorization(*sub) {
+		budget := m.authorizeBudget(d)
+		if budget <= 0 {
+			m.refundShutdown(ctx, d)
+			return
+		}
+		var answered bool
+		allowed, answered = m.askAuthorize(ctx, *sub, d.Event, budget)
+		if !answered && ctx.Err() == nil {
+			if budget < m.authorizeTimeout {
+				m.logf("webhook: delivery %s: AuthorizeScoped did not answer within the %s its claim could spare; handed back", d.ID, budget)
+				m.refundShutdown(ctx, d)
+				return
+			}
+			m.logf("webhook: AuthorizeScoped did not answer within %s (subscriber %s refused)", budget, sub.ID)
+		}
+		if ctx.Err() != nil || m.claimTooShortToSendAuthorized(d) {
+			m.refundShutdown(ctx, d)
+			return
+		}
+	}
+	if !allowed {
+		m.failuresTotal.Add(1)
+		d.Status = StatusDead
+		d.LastError = "subscriber no longer authorized"
+		d.NextAttemptAt = time.Time{}
+		d.UpdatedAt = m.nowFn()
+		m.saveDelivery(d)
+		return
+	}
 	d.UpdatedAt = m.nowFn()
 	body := bytes.NewReader(d.Payload)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, sub.URL, body)
@@ -766,8 +915,7 @@ func (m *Manager) attempt(ctx context.Context, d Delivery) {
 		m.failuresTotal.Add(1)
 		d.Status = StatusFailed
 		d.LastError = err.Error()
-		m.schedule(&d)
-		m.saveDelivery(d)
+		m.settleFailure(ctx, *sub, &d)
 		return
 	}
 	now := m.nowFn()
@@ -795,8 +943,7 @@ func (m *Manager) attempt(ctx context.Context, d Delivery) {
 		d.Status = StatusFailed
 		d.LastError = refusal.Error()
 		d.ResponseStatus, d.ResponseBody = 0, ""
-		m.schedule(&d)
-		m.saveDelivery(d)
+		m.settleFailure(ctx, *sub, &d)
 		return
 	}
 	if sub.Auth.Kind != AuthNone {
@@ -814,8 +961,7 @@ func (m *Manager) attempt(ctx context.Context, d Delivery) {
 		d.Status = StatusFailed
 		d.LastError = transportError(err)
 		d.ResponseStatus, d.ResponseBody = 0, ""
-		m.schedule(&d)
-		m.saveDelivery(d)
+		m.settleFailure(ctx, *sub, &d)
 		return
 	}
 	d.ResponseStatus = resp.StatusCode
@@ -826,14 +972,25 @@ func (m *Manager) attempt(ctx context.Context, d Delivery) {
 		d.Status = StatusSuccess
 		d.LastError = ""
 		d.NextAttemptAt = time.Time{}
-		m.saveDelivery(d)
+		if m.saveDelivery(d) {
+			m.recordOutcome(ctx, *sub, d.Event, false)
+		}
 		return
 	}
 	d.Status = StatusFailed
 	m.failuresTotal.Add(1)
 	d.LastError = fmt.Sprintf("http %d", resp.StatusCode)
-	m.schedule(&d)
-	m.saveDelivery(d)
+	m.settleFailure(ctx, *sub, &d)
+}
+
+// settleFailure schedules a failed attempt's retry, or dead-letters it, and
+// counts a dead delivery toward the subscriber's auto-pause once its dead
+// write lands.
+func (m *Manager) settleFailure(ctx context.Context, sub Subscriber, d *Delivery) {
+	m.schedule(d)
+	if m.saveDelivery(*d) && d.Status == StatusDead {
+		m.recordOutcome(ctx, sub, d.Event, true)
+	}
 }
 
 var errPlaintextAuth = errors.New("webhook: Subscriber.Auth needs an https:// URL; set Options.AllowPlaintextAuth for a trusted plain-HTTP receiver")
@@ -904,17 +1061,29 @@ func (m *Manager) refundShutdown(ctx context.Context, d Delivery) {
 	}
 }
 
-func (m *Manager) saveDelivery(d Delivery) {
+// saveDelivery persists d's state and reports whether the write landed; a
+// failed write is logged, and a write fenced as stale did not land.
+func (m *Manager) saveDelivery(d Delivery) (applied bool) {
 	defer func() {
 		if v := recover(); v != nil {
+			applied = false
 			m.logf("webhook: delivery %s: persist %s state panicked (row may be stale → duplicate delivery): %s", d.ID, d.Status, textsafe.Recovered(v))
 		}
 	}()
 	ctx, cancel := context.WithTimeout(context.Background(), settleTimeout)
 	defer cancel()
-	if err := m.store.UpdateDelivery(ctx, d); err != nil {
-		m.logf("webhook: delivery %s: persist %s state failed (row may be stale → duplicate delivery): %v", d.ID, d.Status, err)
+	var err error
+	if fc, ok := m.store.(FailureCounter); ok && m.opts.AutoPauseAfter > 0 {
+		applied, err = fc.UpdateDeliveryApplied(ctx, d)
+	} else {
+		err = m.store.UpdateDelivery(ctx, d)
+		applied = err == nil
 	}
+	if err != nil {
+		m.logf("webhook: delivery %s: persist %s state failed (row may be stale → duplicate delivery): %v", d.ID, d.Status, err)
+		return false
+	}
+	return applied
 }
 
 // settleTimeout bounds a delivery's state write, a claim release and an
