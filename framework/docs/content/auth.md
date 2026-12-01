@@ -207,6 +207,12 @@ import "github.com/DonaldMurillo/gofastr/battery/auth"
 auth.SessionPolicy(auth.WithRedirect("/marketing", auth.NoNext()))
 ```
 
+When a screen policy returns `decide.Redirect("/search?q=a b")`, the host
+sends `/search?q=a%20b` in `Location` for HTML and negotiated Markdown,
+or in `X-Gofastr-Location` for an in-app navigation to a safe relative URL.
+For an in-app navigation to an absolute `https://` URL, the host sends the
+URL in `X-Gofastr-Document` with its spaces encoded the same way.
+
 Inside a component's `RenderCtx`, call `auth.SessionFrom(ctx)` for conditional UI elements.
 
 ### CSRF & Browser-Backend (BFF) posture
