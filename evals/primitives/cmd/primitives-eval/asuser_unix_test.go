@@ -331,3 +331,56 @@ func TestLookPathSkipsRelativePathEntries(t *testing.T) {
 		t.Fatalf("lookPath(tool) = %q, %v; want %s", got, err, filepath.Join(abs, "tool"))
 	}
 }
+
+func TestEachRunBuildsAVerifierTheAccountCanRun(t *testing.T) {
+	repo := t.TempDir()
+	for name, body := range map[string]string{
+		"go.mod":  "module example.test/v\n\ngo 1.24\n",
+		"main.go": "package main\n\nfunc main() {}\n",
+	} {
+		if err := os.WriteFile(filepath.Join(repo, name), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	work := t.TempDir()
+	// A directory where an earlier layout put the verifier.
+	if err := os.Mkdir(filepath.Join(work, "gofastr"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	old := syscall.Umask(0o077)
+	t.Cleanup(func() { syscall.Umask(old) })
+	cfg := config{repo: repo, work: work, out: t.TempDir(), as: &runAs{name: "eval"}}
+	var built []string
+	for range 2 {
+		verify, cleanup, err := buildVerifier(cfg, ".")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(cleanup)
+		for p, want := range map[string]os.FileMode{verify: 0o755, filepath.Dir(verify): 0o711 | os.ModeDir} {
+			info, err := os.Stat(p)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if info.Mode() != want {
+				t.Fatalf("%s has mode %v, want %v: the account cannot run the verifier", p, info.Mode(), want)
+			}
+		}
+		built = append(built, verify)
+	}
+	if built[0] == built[1] {
+		t.Fatalf("two runs sharing -work build the verifier at one path, %s", built[0])
+	}
+	_, cleanup, err := buildVerifier(cfg, ".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cleanup()
+	entries, err := os.ReadDir(work)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 3 {
+		t.Fatalf("-work holds %d entries after a run removed its verifier, want 3 (gofastr and two live verifiers)", len(entries))
+	}
+}
