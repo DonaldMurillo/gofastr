@@ -10,6 +10,14 @@ on_change:
 twins:
   - job: Hide a floating element while the trigger it points at is scrolled out of view or clipped by a box that scrolls, and show it again when the trigger comes back.
     why: The sites cannot share code, since core-ui/runtime sits below framework/headless and each headless behaviour loads on its own. The tooltip and the disclosure panel measure the clip themselves, per axis, on each placement; the anchored popover asks an IntersectionObserver, which also notices a trigger leaving the page without a scroll, and reads in view as some of the trigger showing (a positive ratio), so a trigger only touching the edge or straddling an empty box is out, as at the other two sites. The popover and the panel stay drawn while they hold focus, since hiding them would drop focus to <body>; a tooltip's pop never holds focus.
+    status: apart
+    parity:
+      - framework/ui.TestTooltipFallbackHidesWithItsClippedTrigger
+      - framework/ui.TestTooltipFallbackHidesInAnEmptyClippingBox
+      - framework/ui.TestPopupPanelHidesWhileItsTriggerIsClippedOut
+      - framework/ui.TestPopupPanelHidesInAnEmptyClippingBox
+      - core-ui/runtime.TestPopoverHidesWhileItsTriggerIsClippedOut
+      - core-ui/runtime.TestPopoverHidesInAnEmptyClippingBox
     sites:
       - path: framework/headless/tooltip.js
         note: clippedOut, run by place() on scroll and resize.
