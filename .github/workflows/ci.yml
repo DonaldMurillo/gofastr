@@ -567,9 +567,9 @@ jobs:
           done
 
       - name: Duplicate code (dupl, baseline-gated)
-        # make dupl counts dupl clone groups (threshold 100) over the
-        # repo's Go files and fails when the count GROWS past the
-        # committed scripts/dupl-baseline.txt. Pinned to an exact dupl
+        # make dupl runs dupl (scripts/dupl.sh sets the threshold) over the
+        # repo's Go files and fails unless its clone groups are exactly the
+        # ones scripts/dupl-baseline.txt lists with a reason. Pinned to an exact dupl
         # version in scripts/dupl.sh so its tree matching cannot drift;
         # ~7s on an M-series laptop, dominated by parsing, no services.
         run: make dupl

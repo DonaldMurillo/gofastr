@@ -1,0 +1,12 @@
+primitive: image.pngfixtures
+summary: A builder for small solid-colour PNG fixtures, used by the file metadata and app icon tests.
+code:
+  - framework/internal/pngtest/
+invariants:
+  - id: solid-decodes-to-its-size-and-colour
+    rule: Solid returns a PNG that image/png decodes at the requested width and height with every pixel the requested colour, for any opaque colour; a translucent one passes through premultiplied RGBA and may come back a step off.
+    enforced_by:
+      - test: framework/internal/pngtest.TestSolidDecodesToItsSizeAndColor
+  - id: test-only
+    rule: Only _test.go files import pngtest, so it never links into a binary.
+    judge: Does this change import framework/internal/pngtest from a non-test file?

@@ -4,6 +4,7 @@ code:
   - cmd/kiln/agent_watcher.go
   - cmd/kiln/sysproc_unix.go
   - cmd/kiln/sysproc_other.go
+  - internal/cappedbuf/
 docs:
   - framework/docs/content/kiln.md
 invariants:
