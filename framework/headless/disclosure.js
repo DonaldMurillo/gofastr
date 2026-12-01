@@ -327,17 +327,24 @@
   // ─── the top layer ───────────────────────────────────────────────
   //
   // A panel the kit's sheet anchors to its trigger (position-anchor:
-  // --hui-disclosure, set only where the browser has anchor
-  // positioning) opens as a manual popover, so no ancestor's overflow
-  // clips it and the browser keeps it beside the trigger and flips it.
-  // Any other panel keeps the measured shift and float above.
+  // --hui-disclosure on the [popover] panel, set only where the browser
+  // has anchor positioning) opens as a manual popover, so no ancestor's
+  // overflow clips it and the browser keeps it beside the trigger and
+  // flips it. The sheet is asked with the attribute set, since it
+  // anchors only the raised panel. Any other panel keeps the measured
+  // shift and float above.
   function lift(d) {
     const p = d.querySelector(':scope > :not(summary)');
     if (!p || !p.showPopover) return;
     if (!d.open) return p.removeAttribute('popover');
-    if (getComputedStyle(p).positionAnchor !== '--hui-disclosure') return;
     p.setAttribute('popover', 'manual');
+    if (getComputedStyle(p).positionAnchor !== '--hui-disclosure') return p.removeAttribute('popover');
     try { p.showPopover(); return true; } catch (_) { p.removeAttribute('popover'); }
+  }
+
+  // A popup's panel is raised or kept in view where it opens or closes.
+  function position(d) {
+    if (d.hasAttribute('data-hui-disclosure-dismiss') && !lift(d)) keepInView(d);
   }
 
   // ─── listeners, installed once ───────────────────────────────────
@@ -348,8 +355,17 @@
     mirror(d);
     record(d);
     if (d.hasAttribute('data-hui-disclosure-trap')) applyTrap(d, d.open);
-    if (d.hasAttribute('data-hui-disclosure-dismiss') && !lift(d)) keepInView(d);
+    position(d);
   }, true);
+
+  // The toggle event comes a task after the open: placed only then, the
+  // panel was drawn in its flow in between, so a click aimed at it there
+  // landed where it no longer was. The open attribute is heard at once.
+  new MutationObserver((records) => {
+    for (const r of records) {
+      if (r.target.matches(HOOK + '[data-hui-disclosure-dismiss]')) position(r.target);
+    }
+  }).observe(document.documentElement, { attributes: true, attributeFilter: ['open'], subtree: true });
 
   document.addEventListener('click', (e) => {
     if (e.defaultPrevented) return;
@@ -525,7 +541,7 @@
       // module loaded) fired no toggle this module heard: arm it here.
       if (d.open && d.hasAttribute('data-hui-disclosure-trap')) applyTrap(d, true);
       // A popup open on arrival is raised or kept in view the same way.
-      if (d.open && d.hasAttribute('data-hui-disclosure-dismiss') && !lift(d)) keepInView(d);
+      if (d.open) position(d);
     }
   }
 
