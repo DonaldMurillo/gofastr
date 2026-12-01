@@ -27,11 +27,12 @@ import (
 )
 
 const (
-	eventKeyEntity   = "entity"
+	eventKeyEntity   = event.DataKeyEntity
 	eventKeyTable    = "table"
 	eventKeyRecord   = "record"
-	eventKeyTenantID = "tenantId"
+	eventKeyTenantID = event.DataKeyTenantID
 	eventKeyOwnerID  = event.DataKeyOwnerID
+	eventKeyVersion  = event.DataKeyVersion
 )
 
 // EventOutbox is the transactional outbox CRUD stages lifecycle events to,
@@ -50,6 +51,9 @@ func (ch *CrudHandler) eventData(ctx context.Context, record any) map[string]any
 		eventKeyEntity: ch.Entity.GetName(),
 		eventKeyTable:  ch.Entity.GetTable(),
 		eventKeyRecord: ch.withoutCascadeChildren(record),
+	}
+	if v := ch.Entity.Version; v != "" {
+		data[eventKeyVersion] = v
 	}
 	if ch.Entity.Config.Scope.MultiTenant {
 		if tid, ok := ch.recordColumn(record, ch.Entity.Config.TenantColumn()); ok && tid != nil && fmt.Sprint(tid) != "" {
@@ -200,7 +204,7 @@ func (ch *CrudHandler) EventStream() http.HandlerFunc {
 
 		sse := stream.NewSSEWriter(w)
 
-		entityName := ch.Entity.GetName()
+		entityName, entityVersion := ch.Entity.GetName(), ch.Entity.Version
 		tenantScope := ch.Entity.Config.Scope.MultiTenant
 		tenantID := tenant.GetTenantID(r.Context())
 		ownerScope := ch.Entity.Config.Scope.OwnerField != ""
@@ -241,7 +245,7 @@ func (ch *CrudHandler) EventStream() http.HandlerFunc {
 			if !ok {
 				return nil
 			}
-			if data[eventKeyEntity] != entityName {
+			if data[eventKeyEntity] != entityName || eventVersion(data) != entityVersion {
 				return nil
 			}
 			if tenantScope && tenantID != "" && data[eventKeyTenantID] != tenantID {
@@ -295,16 +299,10 @@ func (ch *CrudHandler) EventStream() http.HandlerFunc {
 				if !authzHeld() {
 					return
 				}
-				if !readScopeUnrestricted(liveCtx(), ch.Entity) {
-					data, _ := ev.Data.(map[string]any)
-					if !ch.readScopeAllowsRecord(data[eventKeyRecord]) {
-						continue
-					}
-				}
-				if ch.eventHookScopeHides(r.WithContext(liveCtx()), ev) {
+				ev, ok := ch.viewEvent(r.WithContext(liveCtx()), ev)
+				if !ok {
 					continue
 				}
-				ev = ch.redactEventRecord(r.WithContext(liveCtx()), ev)
 				payload, err := json.Marshal(ev)
 				if err != nil {
 					continue
@@ -315,6 +313,77 @@ func (ch *CrudHandler) EventStream() http.HandlerFunc {
 			}
 		}
 	}
+}
+
+// viewEvent returns ev as r's caller may see it: withheld when a GET of the
+// record would refuse the caller or the caller's ReadScope or
+// BeforeList/BeforeGet hooks hide the row, otherwise masked and run through
+// AfterGet.
+func (ch *CrudHandler) viewEvent(r *http.Request, ev event.Event) (event.Event, bool) {
+	data, _ := ev.Data.(map[string]any)
+	if !ch.eventReadable(r.Context(), data) {
+		return ev, false
+	}
+	if !readScopeUnrestricted(r.Context(), ch.Entity) {
+		if !ch.readScopeAllowsRecord(data[eventKeyRecord]) {
+			return ev, false
+		}
+	}
+	if ch.eventHookScopeHides(r, ev) {
+		return ev, false
+	}
+	return ch.redactEventRecord(r, ev), true
+}
+
+// eventVersion is the entity version a CRUD event's data names, "" for an
+// unversioned entity.
+func eventVersion(data map[string]any) string {
+	v, _ := data[eventKeyVersion].(string)
+	return v
+}
+
+// eventReadable runs the gates a GET of the event's record runs before its
+// query: authentication for an entity that is not Public, the owner, tenant and session gates, the read permission on the
+// record, and the record's owner and tenant against the reader's.
+func (ch *CrudHandler) eventReadable(ctx context.Context, data map[string]any) bool {
+	cfg := ch.Entity.Config
+	if cfg.Scope.OwnerField == "" && !cfg.Exposure.Public {
+		if _, ok := handler.GetUser(ctx); !ok {
+			return false
+		}
+	}
+	id := ""
+	if row, ok := data[eventKeyRecord].(map[string]any); ok {
+		id, _ = ch.rowID(row)
+	}
+	if ch.scopeGate(ctx, opRead, id) != nil {
+		return false
+	}
+	if cfg.Scope.OwnerField != "" && !owner.IsCrossOwner(ctx) && !ch.crossOwnerReadGranted(ctx) {
+		me, _ := owner.Get(ctx)
+		if fmt.Sprint(data[eventKeyOwnerID]) != fmt.Sprint(me) {
+			return false
+		}
+	}
+	if cfg.Scope.MultiTenant && !tenant.IsCrossTenant(ctx) {
+		if fmt.Sprint(data[eventKeyTenantID]) != tenant.GetTenantID(ctx) {
+			return false
+		}
+	}
+	return true
+}
+
+// ProjectEvent returns a lifecycle event of this entity as a GET by ctx's
+// caller would show its record, the shape the event stream sends: false
+// when the caller may not see the row. ctx carries the viewer; one with no
+// user is read as an anonymous caller. Whether the entity has a read route
+// at all is the caller's to check (App.ProjectEvent does).
+func (ch *CrudHandler) ProjectEvent(ctx context.Context, ev event.Event) (event.Event, bool) {
+	r, err := http.NewRequestWithContext(ctx, http.MethodGet, "/", nil)
+	if err != nil {
+		return ev, false
+	}
+	return ch.viewEvent(r, ev)
 }
 
 // eventHookScopeHides reports whether the subscriber's BeforeList or
