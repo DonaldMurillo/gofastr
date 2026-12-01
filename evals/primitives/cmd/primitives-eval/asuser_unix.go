@@ -105,6 +105,15 @@ func lookupRunAs(name, work string) (*runAs, string, error) {
 	}
 	invoker, _ := os.UserHomeDir()
 	r.env = userEnv(os.Environ(), invoker, u.HomeDir, name, tmp)
+	// Checked now, not by the first cell after its agent has spent its budget.
+	for _, prog := range []string{"git", "go"} {
+		if _, err := r.lookPath(prog); err != nil {
+			if made {
+				os.RemoveAll(work)
+			}
+			return nil, "", err
+		}
+	}
 	return r, work, nil
 }
 
