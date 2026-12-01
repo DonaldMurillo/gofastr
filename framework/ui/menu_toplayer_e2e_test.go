@@ -294,6 +294,42 @@ func TestPopupPanelHidesWhileItsTriggerIsOffThePage(t *testing.T) {
 	}
 }
 
+// A caller-owned trigger can sit in a box that clips it apart from its
+// menu's <details>; the floating panel hides when that box clips the
+// trigger out, though the trigger is still inside the <details>'s box.
+func TestPopupPanelHidesWithACallerTriggerClippedOut(t *testing.T) {
+	ctx := popupPage(t, false)
+	const panel = `#mt-panel`
+	evalJS(t, ctx, `(() => {
+		const d = document.querySelector('details[data-hui-menu="mt"]');
+		const w = document.querySelector('[data-hui-menu-trigger="mt"]');
+		const big = document.createElement('div');
+		big.style.cssText = 'position: fixed; top: 150px; left: 50px; width: 400px; height: 300px; overflow: hidden';
+		const pad = document.createElement('div'); pad.style.height = '280px';
+		big.append(pad, d); document.body.append(big);
+		const box = document.createElement('div');
+		box.id = 'tbox'; box.style.cssText = 'position: fixed; top: 200px; left: 100px; width: 150px; height: 60px; overflow: auto';
+		const above = document.createElement('div'); above.style.height = '100px';
+		const below = document.createElement('div'); below.style.height = '200px';
+		box.append(above, w, below); document.body.append(box); box.scrollTop = 100;
+	})()`, nil)
+	evalJS(t, ctx, `document.getElementById('mtb').click()`, nil)
+	if !pollJS(ctx, `document.querySelector('`+panel+`').style.position === 'fixed' && getComputedStyle(document.querySelector('`+panel+`')).visibility === 'visible'`) {
+		t.Fatal("the caller-trigger menu's panel did not float, drawn")
+	}
+	// Opening a menu moves focus onto its first item, and a panel holding
+	// focus stays drawn.
+	evalJS(t, ctx, `document.activeElement.blur(); document.getElementById('tbox').scrollTop = 0`, nil)
+	var inBig bool
+	evalJS(t, ctx, `(() => { const r = document.getElementById('mtb').getBoundingClientRect(); return r.top >= 150 && r.bottom <= 450; })()`, &inBig)
+	if !inBig {
+		t.Fatal("the test needs the clipped-out trigger still inside the <details>'s box")
+	}
+	if !pollJS(ctx, `getComputedStyle(document.querySelector('`+panel+`')).visibility === 'hidden'`) {
+		t.Fatal("the panel is still drawn after its caller-owned trigger was clipped out of its own box")
+	}
+}
+
 // A headless disclosure the kit does not style stays in its flow: its
 // host's own CSS places it.
 func TestBareDismissDisclosureStaysInPlace(t *testing.T) {

@@ -317,10 +317,11 @@ invariants:
       - test: framework/headless.TestDisclosureRefusesBrokenConfiguration
       - test: framework/headless.TestDisclosureNameMakesAnExclusiveGroup
   - id: disclosure-float-hides-with-its-trigger
-    rule: A disclosure panel the module floats (no anchor positioning) is hidden while its trigger is scrolled out of the viewport, down or sideways, or wholly out of a box that clips it, and drawn again when the trigger comes back, as a Tooltip's pop is; a trigger only partly clipped keeps it drawn; a panel holding focus stays drawn, since hiding it would drop focus to <body>, and hides once focus leaves it; landing the panel clears the visibility with the other float styles, so a later open that does not float is drawn.
+    rule: A disclosure panel the module floats (no anchor positioning) is hidden while its trigger is scrolled out of the viewport, down or sideways, or wholly out of a box that clips the trigger (a caller-owned one outside the <details> included), and drawn again when the trigger comes back, as a Tooltip's pop is; a trigger only partly clipped keeps it drawn; a panel holding focus stays drawn, since hiding it would drop focus to <body>, and hides once focus leaves it; landing the panel clears the visibility with the other float styles, so a later open that does not float is drawn.
     enforced_by:
       - test: framework/ui.TestPopupPanelHidesWhileItsTriggerIsClippedOut
       - test: framework/ui.TestPopupPanelHidesWhileItsTriggerIsOffThePage
+      - test: framework/ui.TestPopupPanelHidesWithACallerTriggerClippedOut
   - id: disclosure-panel-rises-where-the-sheet-anchors-it
     rule: When a light-dismiss disclosure opens, or is open when the module arrives, and its panel's computed position-anchor is --hui-disclosure, headless-disclosure makes the panel a manual popover and shows it, so no ancestor's overflow clips it, and removes the popover attribute when the disclosure closes; a panel the browser refuses to show drops the attribute; any other panel, or every panel in a browser without the Popover API, keeps the measured shift and float.
     enforced_by:
