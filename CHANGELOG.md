@@ -421,7 +421,8 @@ few lines, and link the PR or the docs page for the rest.
   codec.
 
 - **The entity `client.js` from `gofastr generate sdk` refuses redirects**:
-  a 3xx answer throws `ApiError` instead of being followed with the token,
+  a 3xx answer, to a call or to the event stream `watch()` opens, throws
+  `ApiError` instead of being followed with the token,
   as the Go SDK and the `--from-openapi` client already did. Both JS
   clients now share one `do`; the OpenAPI client's `do` also sends
   `Accept: application/json` and passes a `FormData` body through.
