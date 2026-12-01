@@ -214,6 +214,24 @@ few lines, and link the PR or the docs page for the rest.
   `ctx` ends, returning its error. See
   [Migrations](framework/docs/content/migrations.md)
   ([#908](https://github.com/DonaldMurillo/gofastr/pull/908)).
+- **Kiln's prefix and hook rules as Go values.** `world.CleanAPIPrefix`
+  returns an `api_prefix` as the app mounts entity CRUD, without the
+  leading slash (`v1//api` gives `v1/api`). `world.HookTypes` maps each
+  hook `when` value, `before_create` to `after_list`, to its
+  `hook.HookType`; the app spec checks read it too. See
+  [Kiln](framework/docs/content/kiln.md#api-prefix-and-hook-points)
+  ([#992](https://github.com/DonaldMurillo/gofastr/pull/992)).
+- **Helpers that `gofastr` commands and the framework now share**:
+  `dev.LiveReloadKept(loopback)` is the rule for keeping the livereload
+  stream on a listener. `credstore.DirKey` and `credstore.OpenDir` resolve
+  the harness credential key and open `creds.enc` in a config directory;
+  `DirKey` returns `credstore.ErrNoKey` when it has neither a 32-byte
+  machine key nor a passphrase. `filter.NewSortIndex(fields).Column`
+  resolves a sort name to its column, or refuses a hidden, unknown or
+  `no_query` name (`filter.SortIndex`). `urlsafe.InlineRaster` reports
+  whether a string is a data URI image the page will paint.
+  `i18n.Expand` walks the `{{name}}` placeholders in a string
+  ([#992](https://github.com/DonaldMurillo/gofastr/pull/992)).
 
 ### Changed
 
@@ -978,6 +996,11 @@ few lines, and link the PR or the docs page for the rest.
   translation such as `{{x {{verb}}` now stays as written, up to the first
   `}}`, instead of filling the inner `{{verb}}`; `Fill`, `Phrase.Text` and the
   runtime's `say()` already read it that way.
+- **A `gofastr:allow` marker after a byte order mark covers the next line.**
+  When a file starts with a BOM and the marker is alone on that first line,
+  the repo's vettool (`go vet -vettool`) and the `core-ui/check` source
+  lints now waive the next line too, as `gofastr verify` already did
+  ([#992](https://github.com/DonaldMurillo/gofastr/pull/992)).
 
 #### Fixes that may need a change in your app
 
