@@ -68,7 +68,8 @@ imports:
 twins:
   - job: What the sites all do.
     why: What keeps them from being one implementation today.
-    # Leave out while the sites wait to be merged; apart says their code cannot be shared.
+    # apart says the sites' code cannot be shared. Left out, the sites wait to be merged,
+    # which lint reads but this repository refuses (TestNoTwinWaitsToBeMerged).
     status: apart
     # <package dir>.<TestName>, required with status apart.
     parity:
@@ -117,9 +118,10 @@ Do not copy a rule into each primitive it governs.
 
 A twins entry is a debt, not a feature. One job belongs in one
 implementation, and the fix for a twin is to merge its sites and delete
-the entry. An entry with no `status` waits for that merge, and its `why`
-says what keeps the sites apart today, often nothing but work not yet
-done. An entry whose sites cannot share code, such as Go and
+the entry. An entry with no `status` waits for that merge. Lint reads
+one, since older trees and the replay eval hold them, but this
+repository refuses it (`TestNoTwinWaitsToBeMerged`): a twin found here
+is merged in the change that finds it. An entry whose sites cannot share code, such as Go and
 `runtime.js` or Postgres and SQLite SQL, stays: it carries
 `status: apart`, a `why` that names the reason, and under `parity` the
 test that runs one table of inputs through every site. A waiting entry

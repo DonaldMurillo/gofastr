@@ -132,10 +132,15 @@ The registry paragraph that opened this list is still in `AGENTS.md`.
   message and beside the sibling test that carries the contract. The raw
   `go test` output is kept at `.gofastr/red-tests.log`.
 - **Check for duplicated code**: `make dupl` (dupl at threshold 80 over
-  the repo's Go files, examples/evals/testdata/`*.gen.go` excluded). Fails
-  when the clone-group count grows past `scripts/dupl-baseline.txt`;
-  re-baseline with `scripts/dupl.sh --rebaseline` and commit the baseline
-  with the change that moved the number.
+  the repo's Go files, examples/evals/testdata/`*.gen.go` excluded). It
+  fails unless the clone groups it finds are exactly the ones
+  `scripts/dupl-baseline.txt` lists, each with a reason after ` # `. A
+  new group is a twin (hard rule 14): make it one implementation. Only
+  where the code cannot be shared, add a twins entry with
+  `status: apart` on the owning primitive, run
+  `scripts/dupl.sh --rebaseline`, and replace the new line's
+  `UNREVIEWED` with the reason. After a merge, `--rebaseline` drops the
+  group's line. The threshold only goes down (`tools.dupl`).
 - **Run the FULL repo suite (build + vet + test, no cache, generous timeout)**: `./scripts/test-all.sh`. Use this before/after large refactors: it covers the slow chromedp suite (`examples/site`) and `kiln/integration`. `RACE=1`, `SHORT=1`, and a trailing package path are all supported.
 - **Test the site end-to-end (chromedp)** with `go test ./examples/site/ -run TestE2E`.
   Set `GOFASTR_BROWSER_PATH` to a Chrome, Chromium, or Edge executable

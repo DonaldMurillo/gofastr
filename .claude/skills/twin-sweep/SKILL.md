@@ -33,8 +33,10 @@ primitive that owns the code (`primitives/**/primitive.yml`, format in
 in `why` what keeps them apart today, and is deleted when they become
 one implementation. An entry whose sites cannot share code stays, marked
 `status: apart`, with the parity test that pins it under `parity`.
-`go run ./cmd/primitives lint` prints how many twins are left to merge
-and how many are kept apart. The target is none left to merge.
+Since 2026-12-01 none may wait: `TestNoTwinWaitsToBeMerged` fails on an
+entry with no `status`, and `make dupl` fails on a copied block that
+`scripts/dupl-baseline.txt` does not list with a reason (hard rule 14).
+A twin a hunt finds is merged in the fix that finds it.
 
 Recording a twin there is what makes the next agent see it: the hook in
 `.claude/settings.json` shows the entry to any session that changes one
@@ -210,8 +212,8 @@ registry itself:
 
 - `twins.md` has no family left open: each one is merged, pinned by a
   proven parity test, or recorded as intentional.
-- `go run ./cmd/primitives lint` counts no twin left to merge. Lint
-  checks that each entry kept apart names a parity test that exists,
+- No twin waits to be merged (now held by `TestNoTwinWaitsToBeMerged`).
+  Lint checks that each entry kept apart names a parity test that exists,
   and cannot judge a `why`, so read each kept-apart entry: its `why`
   must name a real reason code cannot be shared.
 - Every package over 2,000 lines is `RETIRED`, or was read after its
