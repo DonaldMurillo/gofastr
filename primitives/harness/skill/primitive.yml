@@ -10,15 +10,16 @@ invariants:
     enforced_by:
       - test: framework/experimental/harness/skill.TestProjectSkillShadowWarns
   - id: skill-reads-stay-in-tree
-    rule: Load, Activate and SupportingFile never read bytes from outside a skill's directory, whether through "..", an absolute path, a symlinked SKILL.md, or a symlinked file or directory inside the skill.
+    rule: Load, Activate and SupportingFile never read bytes from outside a skill's directory, whether through "..", an absolute path, or a symlink (SKILL.md itself, or a file or directory inside the skill) that leaves the directory; a link to another file in the same directory is followed.
     enforced_by:
       - test: framework/experimental/harness/skill.TestSkillTreeSymlinkEscapeRefused
       - test: framework/experimental/harness/skill.TestActivateRefusesSKILLmdSwappedForSymlinkAfterLoad
       - test: framework/experimental/harness/skill.TestRegistrySupportingFileEscape
   - id: one-skillmd-reader
-    rule: skillmd.Parse is the only reader of a SKILL.md file; it reads through an os.Root over the file's directory, so it refuses a symlinked SKILL.md, and Load and Activate call it.
+    rule: skillmd.Parse is the only reader of a SKILL.md file; it reads through an os.Root over the file's directory, so it refuses a SKILL.md that is a symlink leaving the directory, and Load and Activate call it.
     enforced_by:
       - test: framework/experimental/harness/skill/skillmd.TestParseRefusesSymlinkedSKILLmd
+      - test: framework/experimental/harness/skill/skillmd.TestParseFollowsALinkInsideTheDirectory
       - test: framework/experimental/harness/skill.TestSkillTreeSymlinkEscapeRefused
       - test: framework/experimental/harness/skill.TestActivateRefusesSKILLmdSwappedForSymlinkAfterLoad
 decisions:
