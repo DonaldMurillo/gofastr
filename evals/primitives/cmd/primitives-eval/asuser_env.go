@@ -42,7 +42,7 @@ func userEnv(env []string, invokerHome, home, name, tmp string) []string {
 	out := make([]string, 0, len(env)+len(set))
 	for _, kv := range env {
 		k, v, _ := strings.Cut(kv, "=")
-		if !passedToAccount[k] && !strings.HasPrefix(k, "LC_") || carriesCredentials(v) {
+		if !passedToAccount[k] && !strings.HasPrefix(k, "LC_") || carriesCredentials(k, v) {
 			continue
 		}
 		if invokerHome != "" && pathLists[k] {
@@ -71,29 +71,28 @@ func userEnv(env []string, invokerHome, home, name, tmp string) []string {
 // space-separated flags of GOFLAGS.
 func listSep(r rune) bool { return r == ',' || r == '|' || r == ' ' }
 
-// carriesCredentials reports whether v may hold a user, a password or a
-// token, failing closed: proxies accept a value with no scheme
-// (user:pass@host:port), and a password with an unescaped reserved byte
-// does not parse as a URL, so any @ in a URL's authority, or in a part
-// that is not an absolute path, counts, and so does a query (?), with or
-// without a scheme.
-// A directory such as /opt/go@1.27/bin is a path, not a login.
-func carriesCredentials(v string) bool {
-	for _, part := range strings.FieldsFunc(v, listSep) {
-		if _, rest, ok := strings.Cut(part, "://"); ok {
-			authority, _, _ := strings.Cut(rest, "/")
-			if strings.Contains(authority, "@") || strings.Contains(rest, "?") {
-				return true
-			}
-			continue
-		}
-		for _, sub := range filepath.SplitList(part) {
-			if (strings.Contains(sub, "@") || strings.Contains(sub, "?")) && !filepath.IsAbs(sub) {
-				return true
-			}
-		}
+// carriesCredentials reports whether the value of k may hold a user, a
+// password or a token. It fails closed and parses nothing: any @ or ? in
+// the value counts, wherever it sits, because a proxy accepts a value with
+// no scheme and a password can hold any byte a parser would stop at. The
+// exceptions are a locale modifier (sr_RS@latin) and, in a list of
+// directories, an absolute directory such as /opt/go@1.27/bin.
+func carriesCredentials(k, v string) bool {
+	if !strings.ContainsAny(v, "@?") {
+		return false
 	}
-	return false
+	if k == "LANG" || k == "LANGUAGE" || strings.HasPrefix(k, "LC_") {
+		return false
+	}
+	if pathLists[k] {
+		for _, dir := range filepath.SplitList(v) {
+			if strings.ContainsAny(dir, "@?") && !filepath.IsAbs(dir) {
+				return true
+			}
+		}
+		return false
+	}
+	return true
 }
 
 // namesPathUnder reports whether v names a path inside dir: as a whole,
