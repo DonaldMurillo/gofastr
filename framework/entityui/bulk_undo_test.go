@@ -14,6 +14,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/access"
 	"github.com/DonaldMurillo/gofastr/framework/entity"
 	"github.com/DonaldMurillo/gofastr/framework/ui"
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 )
 
 // A bulk delete on a soft-deleting entity toasts Undo when its bar asks,
@@ -67,7 +68,7 @@ func toastUndo(t *testing.T, rec *httptest.ResponseRecorder) *interactive.ToastA
 // liveNoteIDs reads the notes not in the trash, sorted.
 func liveNoteIDs(t *testing.T, x *testUI) []string {
 	t.Helper()
-	return sortedIDs(t, x.db, `SELECT id FROM notes WHERE deleted_at IS NULL ORDER BY id`)
+	return sqltest.Column(t, x.db, `SELECT id FROM notes WHERE deleted_at IS NULL ORDER BY id`)
 }
 
 func deleteBody(ids ...string) map[string]any {
