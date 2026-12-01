@@ -34,6 +34,11 @@ type SignatureFormat struct {
 	// Signed is the string the HMAC covers: {body} once, {timestamp} at least
 	// once, {event} and {delivery_id} optional.
 	Signed string
+	// NextHeader, when set, carries the signature made with a subscriber's
+	// new secret while a rotation overlaps (see Manager.RotateSecret); the
+	// GoFastr format uses NextSignatureHeader. Empty: a rotation of a
+	// subscriber in this format takes effect at once.
+	NextHeader string
 }
 
 // Signature format placeholders.
@@ -49,6 +54,7 @@ var defaultSignatureFormat = SignatureFormat{
 	TimestampHeader:  "X-GoFastr-Timestamp",
 	EventHeader:      EventHeader,
 	DeliveryIDHeader: DeliveryIDHeader,
+	NextHeader:       NextSignatureHeader,
 	Prefix:           "t=" + placeTimestamp + ",v1=",
 	Signed:           placeTimestamp + "\n" + placeEvent + "\n" + placeDeliveryID + "\n" + placeBody,
 }
@@ -64,6 +70,7 @@ func (f SignatureFormat) Validate() error {
 		{"TimestampHeader", f.TimestampHeader},
 		{"EventHeader", f.eventHeader()},
 		{"DeliveryIDHeader", f.deliveryIDHeader()},
+		{"NextHeader", f.NextHeader},
 	} {
 		if h.name == "" {
 			continue
@@ -154,6 +161,9 @@ func (f SignatureFormat) headers() []string {
 	if f.TimestampHeader != "" {
 		out = append(out, http.CanonicalHeaderKey(f.TimestampHeader))
 	}
+	if f.NextHeader != "" {
+		out = append(out, http.CanonicalHeaderKey(f.NextHeader))
+	}
 	return out
 }
 
@@ -200,7 +210,8 @@ func (f SignatureFormat) setHeaders(h http.Header, secret string, unixTimestamp 
 }
 
 // Verify reports whether a request carrying headers h and body is a
-// delivery signed in this format with secret, inside tolerance of now.
+// delivery signed in this format with secret, inside tolerance of now, in
+// Header or, while a rotation overlaps, in NextHeader.
 // It reads the timestamp from the signature value when Prefix holds
 // {timestamp} (and then requires TimestampHeader, when set, to carry the
 // same value), else from TimestampHeader. It compares the entire
@@ -213,7 +224,15 @@ func (f SignatureFormat) verify(secret string, h http.Header, body []byte, toler
 	if f.Validate() != nil || strings.TrimSpace(secret) == "" || tolerance <= 0 {
 		return false
 	}
-	got := h.Get(f.Header)
+	if f.verifyIn(f.Header, secret, h, body, tolerance, gofastrFields) {
+		return true
+	}
+	return f.NextHeader != "" && f.verifyIn(f.NextHeader, secret, h, body, tolerance, gofastrFields)
+}
+
+// verifyIn checks the signature carried in header name.
+func (f SignatureFormat) verifyIn(name, secret string, h http.Header, body []byte, tolerance time.Duration, gofastrFields bool) bool {
+	got := h.Get(name)
 	if got == "" {
 		return false
 	}

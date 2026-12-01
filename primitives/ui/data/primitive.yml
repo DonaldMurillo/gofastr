@@ -36,6 +36,10 @@ invariants:
     rule: In ResponsiveRows a column's Phone slot adds is-phone-<slot> to its cells beside their alignment class and leaves the header with its alignment alone.
     enforced_by:
       - test: framework/ui.TestDataTable_ResponsiveRows_SlotsCells
+  - id: phone-fit-cells-keep-their-content
+    rule: In a ResponsiveRows phone row a Fit column's cell in a Phone slot is as wide as its content; the column's 1% table width does not reach the grid cell.
+    enforced_by:
+      - test: framework/ui.TestDataTableRowsFitCellsKeepTheirContent
   - id: rows-mode-needs-a-title
     rule: A ResponsiveRows table with no PhoneTitle column panics.
     enforced_by:
