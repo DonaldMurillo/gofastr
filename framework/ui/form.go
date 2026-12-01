@@ -89,7 +89,6 @@ func Form(cfg FormConfig, fields ...render.HTML) render.HTML {
 
 	if method == "POST" && cfg.Ctx != nil {
 		if tok := middleware.TokenFromContext(cfg.Ctx); tok != "" {
-			//gofastr:allow(GOFASTR1403) CSRFHiddenInput escapes the token
 			body = append(body, render.HTML(middleware.CSRFHiddenInput(middleware.MaskCSRFToken(tok))))
 		}
 	}
