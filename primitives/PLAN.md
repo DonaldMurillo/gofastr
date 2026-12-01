@@ -492,8 +492,8 @@ Status: done. A twins entry that stays apart says `status: apart` and
 names its `parity` tests, and lint refuses one that names none; an entry
 without `status` is left to merge. On 2026-11-30 lint reported 157 twins
 left to merge and 1 kept apart. After the twins stack (seven area groups
-and two second passes, each a PR) it reports `0 twins left to merge, 42
-kept apart`:
+and two second passes, each a PR) it reports `0 twins left to merge, 43
+kept apart` (one of the 43 came with main):
 
 - 116 entries are gone: merged into one implementation that every site
   calls, with an invariant and a test that fails when a site stops
