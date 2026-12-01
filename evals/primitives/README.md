@@ -166,15 +166,19 @@ still runs as root: it builds the cells and grades the results.
   variables: `PATH`, locale and terminal settings, proxies, CA bundles
   and the Go toolchain settings (`GOFLAGS`, `GOPROXY`, `GOTOOLCHAIN` and
   the like). API keys, tokens and every other variable stay with root.
-  So does any of those whose value is a URL with a user or password in
-  it, any value inside root's home, and any `PATH` entry there. A CA
+  So does any of those whose value may carry a login: an `@` in a URL's
+  host part, or in any part that is not an absolute path (proxies read
+  `user:pass@host:port` with no scheme). So does any value inside root's
+  home, and any `PATH` entry there. A CA
   bundle under root's home has to be put somewhere the account can
   read.
 - **Git:** the agent can write the cell's `.git/config`, and a hook or
   `core.fsmonitor` named there runs as whoever runs git in the cell. So
   root never does: the eval runs those commands as the account.
 - **Workspaces:** `-work` must be a directory the account can enter.
-  The eval opens the mode only of a `-work` it makes. Without `-work`,
+  The eval opens the mode only of a `-work` it makes, and refuses a
+  `tmp-<name>` already there that is a symlink or belongs to another
+  account. Without `-work`,
   the workspaces go in a new directory in the account's home.
 - **Programs:** the agent program (`-claude`) and `go` must be on the
   account's `PATH` and executable by everyone.
