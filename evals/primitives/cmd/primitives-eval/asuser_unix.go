@@ -81,37 +81,44 @@ func lookupRunAs(name, work string) (*runAs, string, error) {
 		}
 		return nil, "", err
 	}
+	tmp := filepath.Join(work, "tmp-"+name)
+	// fail undoes what this call made, and only that: until it returns, a
+	// -work it made holds nothing but tmp-<name>, and os.Remove never
+	// empties a directory with content in it.
+	fail := func(err error) (*runAs, string, error) {
+		if made {
+			os.Remove(tmp)
+			os.Remove(work)
+		}
+		return nil, "", err
+	}
 	if made {
 		if err := os.Chmod(work, 0o711); err != nil {
-			return nil, "", err
+			return fail(err)
 		}
 	}
-	tmp := filepath.Join(work, "tmp-"+name)
 	if err := os.MkdirAll(tmp, 0o700); err != nil {
-		return nil, "", err
+		return fail(err)
 	}
 	// In a shared -work such as /tmp, tmp-<name> may already be there: a
 	// symlink or a directory another account owns is refused, not adopted.
 	info, err := os.Lstat(tmp)
 	if err != nil {
-		return nil, "", err
+		return fail(err)
 	}
 	st, ok := info.Sys().(*syscall.Stat_t)
 	if !info.IsDir() || !ok || (st.Uid != 0 && st.Uid != r.uid) {
-		return nil, "", fmt.Errorf("-as-user %s: %s is not a directory owned by root or %s; remove it or pass another -work", name, tmp, name)
+		return fail(fmt.Errorf("-as-user %s: %s is not a directory owned by root or %s; remove it or pass another -work", name, tmp, name))
 	}
 	if err := os.Lchown(tmp, int(r.uid), int(r.gid)); err != nil {
-		return nil, "", err
+		return fail(err)
 	}
 	invoker, _ := os.UserHomeDir()
 	r.env = userEnv(os.Environ(), invoker, u.HomeDir, name, tmp)
 	// Checked now, not by the first cell after its agent has spent its budget.
 	for _, prog := range []string{"git", "go"} {
 		if _, err := r.lookPath(prog); err != nil {
-			if made {
-				os.RemoveAll(work)
-			}
-			return nil, "", err
+			return fail(err)
 		}
 	}
 	return r, work, nil
