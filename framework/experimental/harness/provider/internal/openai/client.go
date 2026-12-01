@@ -114,7 +114,6 @@ func decodeStrict(data []byte, v any) error {
 	if err := handler.CheckObjectKeys(data, handler.FoldJSONKey); err != nil {
 		return err
 	}
-	//gofastr:allow(GOFASTR1407) the CheckObjectKeys walk above refused duplicate and case-folded keys at every depth
 	return json.Unmarshal(data, v)
 }
 
