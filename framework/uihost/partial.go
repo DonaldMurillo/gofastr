@@ -136,15 +136,16 @@ func (ds *UIHost) handlePartialPage(w http.ResponseWriter, r *http.Request, path
 	}
 	switch res.Kind {
 	case app.DecisionRedirect:
+		location := scrubCtl(escapeRedirectLocation(res.URL))
 		if handler.IsSafeRelativePath(res.URL) {
-			w.Header().Set("X-Gofastr-Location", escapeNonASCII(res.URL))
+			w.Header().Set("X-Gofastr-Location", location)
 			w.WriteHeader(http.StatusOK)
 			return
 		}
 		if writeDocumentRedirect(w, res.URL) {
 			return
 		}
-		http.Redirect(w, r, scrubCtl(res.URL), http.StatusSeeOther)
+		http.Redirect(w, r, location, http.StatusSeeOther)
 		return
 	case app.DecisionBlock:
 		writeBlock(w, r, res)
