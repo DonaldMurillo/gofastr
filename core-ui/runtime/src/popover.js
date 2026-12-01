@@ -93,6 +93,7 @@
       widget.anchorScroll = null;
     }
     widget.anchorSeen?.disconnect();
+    widget.anchorSize?.disconnect();
     // Mark trigger as the currently-active source.
     trigger.classList.add('is-popover-trigger-active');
     trigger.setAttribute('data-cui-popover-trigger', name);
@@ -236,6 +237,10 @@
       schedulePlace();
     });
     widget.anchorSeen.observe(trigger);
+    // A trigger removed while already out of view changes nothing the
+    // observer above reports; its size drops to nothing, and place()
+    // closes the popover.
+    (widget.anchorSize = new ResizeObserver(schedulePlace)).observe(trigger);
   };
 
   // Dismissal (Escape or an outside click) returns focus to the
@@ -264,6 +269,7 @@
     // only re-hidden opens as a fresh popover next time.
     if (w && w.removeAttribute) w.removeAttribute('popover');
     st.anchorSeen?.disconnect();
+    st.anchorSize?.disconnect();
     if (w && w.style) w.style.visibility = '';
     if (w && w.__cuiMoved) { w.__cuiMoved = false; NS.doc.appendBody(w); }
     if (back) {

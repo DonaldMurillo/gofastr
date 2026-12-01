@@ -241,7 +241,10 @@
       const left = b.left + el.clientLeft;
       const bottom = top + el.clientHeight;
       const right = left + el.clientWidth;
-      if (gone ? r.bottom <= top || r.top >= bottom || r.right <= left || r.left >= right
+      // Gone counts only the axes the box clips, and an empty box shows
+      // nothing on that axis.
+      const y = cs.overflowY !== 'visible', x = cs.overflowX !== 'visible';
+      if (gone ? (y && (bottom <= top || r.bottom <= top || r.top >= bottom)) || (x && (right <= left || r.right <= left || r.left >= right))
         : r.top < top - 1 || r.left < left - 1 || r.bottom > bottom + 1 || r.right > right + 1) return true;
     }
     return false;
