@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/DonaldMurillo/gofastr/battery/webhook"
 	"github.com/DonaldMurillo/gofastr/core/handler"
@@ -72,6 +73,13 @@ func AllowTokenScopes(read, write access.Permission) Authorizer {
 		return access.ScopeAllows(r.Context(), need)
 	}
 }
+
+// DefaultOverlap is how long a rotated-out secret keeps signing when the
+// rotate request names no overlap; MaxOverlap is the most it may ask for.
+const (
+	DefaultOverlap = 24 * time.Hour
+	MaxOverlap     = 7 * 24 * time.Hour
+)
 
 // Config configures the routes.
 type Config struct {
@@ -216,6 +224,7 @@ func (a *API) mount(r *router.Router, base string, scope scopeFunc) {
 	r.PatchFunc(base+"/{id}", h.update)
 	r.DeleteFunc(base+"/{id}", h.remove)
 	r.PostFunc(base+"/{id}/test", h.test)
+	r.PostFunc(base+"/{id}/rotate-secret", h.rotate)
 	r.GetFunc(base+"/{id}/deliveries", h.deliveries)
 	r.PostFunc(base+"/{id}/deliveries/{delivery}/replay", h.replay)
 }

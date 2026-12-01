@@ -23,12 +23,14 @@ var (
 	reasonJSONOnly         = i18n.Define("webhookapi.json_only", "send the body as application/json")
 	reasonBadEvents        = i18n.Define("webhookapi.bad_events", "events must name one or more catalog events, each once")
 	reasonBadWebhook       = i18n.Define("webhookapi.bad_webhook", "the webhook was refused: {{detail}}")
+	reasonBusy             = i18n.Define("webhookapi.busy", "the webhook changed while saving; try again")
 	reasonNeedHTTPS        = i18n.Define("webhookapi.need_https", "the webhook URL must start with https://")
 	reasonLimit            = i18n.Define("webhookapi.limit", "you have reached the limit of {{max}} webhooks")
 	reasonTooSoon          = i18n.Define("webhookapi.too_soon", "a test was sent moments ago; try again shortly")
 	reasonPaused           = i18n.Define("webhookapi.paused", "the webhook is paused; resume it to send a test")
 	reasonNotDead          = i18n.Define("webhookapi.not_dead", "only a dead delivery can be replayed")
 	reasonBadLimit         = i18n.Define("webhookapi.bad_limit", "limit must be a whole number from 1 to 100")
+	reasonBadOverlap       = i18n.Define("webhookapi.bad_overlap", "overlapSeconds must be a whole number from 0 to {{max}}")
 	reasonInternal         = i18n.StatusPhrase(http.StatusInternalServerError)
 	maxBodyBytes     int64 = 64 << 10
 )
@@ -42,6 +44,8 @@ type webhookView struct {
 	Paused  bool      `json:"paused"`
 	Created time.Time `json:"created"`
 	Secret  string    `json:"secret,omitempty"`
+	// OldSecretUntil is when a rotated-out secret stops signing.
+	OldSecretUntil *time.Time `json:"oldSecretUntil,omitempty"`
 }
 
 func viewOf(s webhook.Subscriber) webhookView {
@@ -49,7 +53,12 @@ func viewOf(s webhook.Subscriber) webhookView {
 	if events == nil {
 		events = []string{}
 	}
-	return webhookView{ID: s.ID, URL: s.URL, Events: events, Paused: !s.Active, Created: s.Created}
+	v := webhookView{ID: s.ID, URL: s.URL, Events: events, Paused: !s.Active, Created: s.Created}
+	if s.PreviousSecret != "" && time.Now().Before(s.PreviousSecretUntil) {
+		until := s.PreviousSecretUntil
+		v.OldSecretUntil = &until
+	}
+	return v
 }
 
 type deliveryView struct {
@@ -188,33 +197,36 @@ func (h handlers) update(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &body) {
 		return
 	}
-	ctx := r.Context()
-	mgr := h.api.cfg.Manager
-	sub, err := mgr.SubscriberIn(ctx, s, router.Param(r, "id"))
-	if err != nil {
-		writeRefusal(w, r, err)
+	if body.URL != nil && !h.api.checkURL(*body.URL) {
+		writeFail(w, r, http.StatusBadRequest, reasonNeedHTTPS)
 		return
 	}
-	if body.URL != nil {
-		if !h.api.checkURL(*body.URL) {
-			writeFail(w, r, http.StatusBadRequest, reasonNeedHTTPS)
-			return
-		}
-		sub.URL = *body.URL
-	}
+	var events []string
 	if body.Events != nil {
-		events, ok := h.api.checkEvents(*body.Events)
-		if !ok {
+		if events, ok = h.api.checkEvents(*body.Events); !ok {
 			writeFail(w, r, http.StatusBadRequest, reasonBadEvents)
 			return
 		}
-		sub.Events = events
 	}
-	if body.Paused != nil {
-		sub.Paused = *body.Paused
-		sub.Active = !*body.Paused
-	}
-	sub, err = mgr.SubscribeIn(ctx, s, sub)
+	ctx := r.Context()
+	mgr := h.api.cfg.Manager
+	sub, err := webhook.RetryOnConflict(func() (webhook.Subscriber, error) {
+		sub, err := mgr.SubscriberIn(ctx, s, router.Param(r, "id"))
+		if err != nil {
+			return sub, err
+		}
+		if body.URL != nil {
+			sub.URL = *body.URL
+		}
+		if body.Events != nil {
+			sub.Events = events
+		}
+		if body.Paused != nil {
+			sub.Paused = *body.Paused
+			sub.Active = !*body.Paused
+		}
+		return mgr.SubscribeIn(ctx, s, sub)
+	})
 	if err != nil {
 		writeRefusal(w, r, err)
 		return
@@ -232,6 +244,45 @@ func (h handlers) remove(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// rotateBody is the optional rotate body: how long, in seconds, the old
+// secret keeps signing; default DefaultOverlap.
+type rotateBody struct {
+	OverlapSeconds *int64 `json:"overlapSeconds"`
+}
+
+func (h handlers) rotate(w http.ResponseWriter, r *http.Request) {
+	s, ok := h.scope(w, r, ActionWrite)
+	if !ok {
+		return
+	}
+	var body rotateBody
+	if r.ContentLength != 0 && !decode(w, r, &body) {
+		return
+	}
+	overlap := DefaultOverlap
+	if body.OverlapSeconds != nil {
+		n := *body.OverlapSeconds
+		if n < 0 || n > int64(MaxOverlap/time.Second) {
+			writeFail(w, r, http.StatusBadRequest, reasonBadOverlap, map[string]any{"max": int64(MaxOverlap / time.Second)})
+			return
+		}
+		overlap = time.Duration(n) * time.Second
+	}
+	secret, err := newSecret()
+	if err != nil {
+		writeFail(w, r, http.StatusInternalServerError, reasonInternal)
+		return
+	}
+	sub, err := h.api.cfg.Manager.RotateSecretIn(r.Context(), s, router.Param(r, "id"), secret, overlap)
+	if err != nil {
+		writeRefusal(w, r, err)
+		return
+	}
+	v := viewOf(sub)
+	v.Secret = secret
+	handler.Respond(w, r, map[string]any{"data": v})
 }
 
 func (h handlers) test(w http.ResponseWriter, r *http.Request) {
@@ -327,6 +378,8 @@ func writeRefusal(w http.ResponseWriter, r *http.Request, err error) {
 		writeFail(w, r, http.StatusTooManyRequests, reasonTooSoon)
 	case errors.Is(err, webhook.ErrPaused):
 		writeFail(w, r, http.StatusConflict, reasonPaused)
+	case errors.Is(err, webhook.ErrConflict):
+		writeFail(w, r, http.StatusConflict, reasonBusy)
 	case errors.Is(err, webhook.ErrRefused):
 		writeFail(w, r, http.StatusBadRequest, reasonBadWebhook, map[string]any{"detail": refusalDetail(err)})
 	default:
