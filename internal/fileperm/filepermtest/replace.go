@@ -36,7 +36,12 @@ func AssertReplacesWhole(t testing.TB, path string, save func() error) {
 	if got, _ := os.ReadFile(victim); string(got) != "victim" {
 		t.Errorf("save wrote through a symlink planted at %s.tmp", path)
 	}
-	if fi, err := os.Lstat(path); err != nil || !fi.Mode().IsRegular() {
+	fi, err := os.Lstat(path)
+	if err != nil || !fi.Mode().IsRegular() {
 		t.Errorf("%s is not a regular file after save: %v, %v", path, fi, err)
+		return
+	}
+	if old, err := os.Lstat(alias); err == nil && os.SameFile(fi, old) {
+		t.Errorf("%s is the file it was before save: save did not replace it", path)
 	}
 }

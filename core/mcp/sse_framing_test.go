@@ -139,3 +139,27 @@ func TestStreamSSE_MultilineDataRoundTrips(t *testing.T) {
 		t.Errorf("SECURITY: [mcp-sse] multiline data not delivered intact.\n got %q\nwant %q", evs[0].data, payload)
 	}
 }
+
+// A CR or CRLF in the payload is a line end to an SSE client, so StreamSSE
+// writes what follows it as data too, never as a field of its own.
+func TestStreamSSE_CRAndCRLFStayData(t *testing.T) {
+	for _, payload := range []string{
+		"hello\n\nevent: forged\ndata: owned",
+		"a\revent: forged\r\rb",
+		"x\r\nid: 7\r\nretry: 1",
+		"nul\x00byte",
+	} {
+		var buf bytes.Buffer
+		StreamSSE(&buf, "", payload)
+		body := buf.String()
+		lines := strings.Split(strings.NewReplacer("\r\n", "\n", "\r", "\n").Replace(body), "\n")
+		for _, line := range lines {
+			if line != "" && !strings.HasPrefix(line, "data:") {
+				t.Errorf("payload %q framed as %q: line %q is not data", payload, body, line)
+			}
+		}
+		if strings.Count(body, "\n\n") != 1 {
+			t.Errorf("payload %q framed as %q: want exactly one event", payload, body)
+		}
+	}
+}

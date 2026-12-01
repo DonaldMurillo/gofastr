@@ -89,7 +89,7 @@ func TestSweepContentTableCarriesAnExplicitEmptyFilter(t *testing.T) {
 }
 
 func TestSweepContentTableSortHrefMeetsTheAnchorPolicy(t *testing.T) {
-	refuse(t, "anchor policy", func() {
+	refuse(t, "Table Path", func() {
 		Table(TableProps{Path: "/apps%0Ax", Columns: []Column{{Key: "name", Header: "Name", Sortable: true}}}, nil)
 	})
 }

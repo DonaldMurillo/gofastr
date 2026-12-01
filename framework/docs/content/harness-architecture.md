@@ -233,7 +233,8 @@ audited against this matrix.
 - **External client over `rest`/`ws` from the same user account.**
   Identity class `human` by default; may be downgraded.
 - **External agent over `mcp` (stdio or HTTP).** Identity class
-  `agent`. Confused-deputy hazard; see below.
+  `agent` over stdio; over HTTP, the bearer token's class.
+  Confused-deputy hazard; see below.
 - **Project-local code:** AGENTS.md, SKILL.md under `<repo>/`,
   hooks under `<repo>/.gofastr/harness/`, MCP servers spawned by
   the active profile. **Treated as untrusted unless approved
@@ -259,11 +260,16 @@ audited against this matrix.
 | Transport | Auth | Identity class | Extra policy |
 |---|---|---|---|
 | `inproc` | trust boundary = process | `human` | None |
-| `rest` over Unix socket | filesystem perms `0600` + capability token | the token's `identity_class` | Host/Origin checks; `X-Harness-Token` header |
-| `rest` / `ws` over TCP loopback | capability token + Host/Origin checks | the token's `identity_class` | Custom header (anti-DNS-rebinding) |
+| `rest` over Unix socket | filesystem perms `0600` + capability token | the token's `identity_class` | Host/Origin checks |
+| `rest` / `ws` over TCP loopback | capability token + Host/Origin checks | the token's `identity_class` | Host pin (anti-DNS-rebinding) |
 | `rest` / `ws` over LAN | capability token + TLS | the token's `identity_class` | Token must be bound to specific session IDs |
 | `mcp` stdio | capability token via **env var** + parent-process attestation | `agent` | Tool exposed as `harness.run_agent_with_shell_access` (honest name) |
-| `mcp` streamable HTTP | capability token in `Authorization` header | `agent` | Same as TCP transport rules |
+| `mcp` streamable HTTP | capability token + Host/Origin checks | the token's `identity_class` | Same as TCP transport rules |
+
+Every gated transport (`rest`, `ws` and `mcp` streamable HTTP) reads
+the token the same way, through `gate.Token`: the `X-Harness-Token`
+header, then `Authorization: Bearer`, then the `?token=` query
+parameter.
 
 ### Token issuance
 
@@ -1236,8 +1242,10 @@ The upgrade must be a well-formed RFC 6455 handshake (GET, a
 400. A command may arrive in fragments: a text frame without FIN, then
 continuation frames, with pings between them. A continuation with no
 message open, a text frame inside one, a fragmented control frame, a
-control frame over 125 bytes, or a message over 4 MiB
-(`gate.MaxCommandBytes`) closes the socket.
+control frame over 125 bytes, an unmasked frame, a reserved opcode or a
+64-bit length with its top bit set closes the socket with status 1002, as
+`core/stream` does; a message over 4 MiB (`gate.MaxCommandBytes`) closes
+it with 1009.
 
 ### MCP server API
 
@@ -1259,7 +1267,11 @@ HTTP in v0.3.
   listener as `rest`/`ws`. The token, Host and Origin checks are
   `rest`'s and `ws`'s (`AllowedHosts`, `AllowedOrigins` on
   `mcpserver.HTTPHandler`); auth and TLS rules identical to `ws`.
-  A POST over 4 MiB is refused 413. A handler mounted without an
+  A POST body is one JSON-RPC message, whatever whitespace or
+  newlines it holds; a body of up to 4 MiB is served and a longer one
+  is refused 413. Each POST runs as the token's identity class. The
+  handler keeps no state per `Mcp-Session-Id`, so `DELETE` answers 204
+  and changes nothing. A handler mounted without an
   auth encoder refuses every request with 503: over TCP there is
   no process boundary to lean on, so unauthenticated is not a
   posture the transport will serve.
@@ -1315,8 +1327,9 @@ keeps the advertised list honest.
 A startup banner emitted on every `mcpserver` attach reminds the
 outer agent (and the user reading their tool log) that this tool
 runs a shell-capable agent. Permission and identity-class rules
-from § Multi-client semantics apply: `mcpserver` clients have
-`IdentityClass = agent`, so they cannot self-approve.
+from § Multi-client semantics apply: `mcpserver` stdio clients have
+`IdentityClass = agent`, so they cannot self-approve, and an HTTP
+client has its token's class.
 
 The server runs each request on its own goroutine (up to 32 at once
 per connection), so a `harness.cancel_turn` sent while a `wait: "turn"`
@@ -1334,6 +1347,16 @@ check and the 32-request cap count per principal and session across
 POSTs; a request past the cap is refused with -32600. Closing a
 `wait: "turn"` request without a cancel stops the wait and leaves the
 turn running.
+
+Every message goes through core/mcp's own checks, in the order its
+transports run them: `mcp.DecodeRequest`, then over HTTP
+`mcp.HTTPHeaderRefusal`, then `mcp.EnvelopeRefusal`. So a `jsonrpc`
+other than 2.0, an id that is not a string, a number or null, and an
+`MCP-Protocol-Version` header get the answers core/mcp gives, and `ping`
+gets an empty result. The harness speaks only the revisions `initialize`
+negotiates: a request core/mcp would serve under the per-request
+2026-07-28 revision gets 400 and -32022, with `data.supported` listing
+the handshake revisions. Over stdio a `_meta` revision is not checked.
 
 `run_agent_with_shell_access` has two modes mirroring REST:
 synchronous (`wait: "turn"` blocks until the next `TurnEnded` and
@@ -1453,13 +1476,16 @@ it never sees how clients are wired.
   Additional defenses against same-origin-policy bypasses (DNS
   rebinding, CSRF):
   - Reject any request whose `Host` header is not exactly
-    `localhost:PORT` or `127.0.0.1:PORT`.
+    `localhost:PORT`, `127.0.0.1:PORT` or `[::1]:PORT`
+    (`netguard.LoopbackGuards` of the bound address).
   - Reject any request with an `Origin` header not in the explicit
     allowlist.
-  - The capability token is required in a custom header
-    `X-Harness-Token` (not `Authorization`) so browsers must
-    preflight; the preflight fails closed for unauthorized
-    origins.
+  - The capability token is read from `X-Harness-Token`, then
+    `Authorization: Bearer`, then `?token=`, on every transport.
+    A cross-origin browser request carrying either header must
+    preflight, and the preflight fails closed for unauthorized
+    origins; a `?token=` request needs no preflight, so the
+    `Origin` check above runs on every request.
 - **A non-loopback `--listen`** (a LAN address, a wildcard such as
   `0.0.0.0:PORT` or `:PORT`, or a name that resolves off loopback) is
   refused at startup. The chat page at `/` embeds a 24 h human-class
@@ -1594,10 +1620,10 @@ is refused. Revocation API:
 |---|---|---|
 | `inproc` | trust boundary = process | No token; engine and client share memory |
 | `rest` over Unix socket | token + `0600` perms | Token required even on socket; perms are defense in depth, not authentication |
-| `rest` / `ws` over TCP loopback | token + `Host`/`Origin` checks + custom header | Defends against DNS rebinding |
+| `rest` / `ws` over TCP loopback | token + `Host`/`Origin` checks | Defends against DNS rebinding |
 | `rest` / `ws` over LAN | token + TLS | Token bound to specific sessions |
 | `mcpserver` stdio | token via env var + parent attestation | Token never in argv |
-| `mcpserver` HTTP | token in `Authorization` | Same as TCP transport |
+| `mcpserver` HTTP | token from `X-Harness-Token`, `Authorization: Bearer` or `?token=` | Same as TCP transport; runs as the token's identity class |
 
 Per-session capability tokens are the unit of sharing: handing a
 token to a teammate or an IDE plugin grants attach rights to one
