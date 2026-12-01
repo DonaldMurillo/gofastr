@@ -3,6 +3,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -44,21 +45,32 @@ func lookupRunAs(name, work string) (*runAs, string, error) {
 		return nil, "", fmt.Errorf("-as-user %s is root; name an account without root's permissions", name)
 	}
 	r := &runAs{name: name, uid: uint32(uid), gid: uint32(gid)}
+	// made is true when the eval makes -work, and only then may it open
+	// the directory's mode: an existing -work such as /tmp keeps its own.
+	made := false
 	if work == "" {
 		if work, err = os.MkdirTemp(u.HomeDir, "primitives-eval-"); err != nil {
 			return nil, "", err
 		}
-	} else if err := os.MkdirAll(work, 0o700); err != nil {
+		made = true
+	} else if _, err := os.Stat(work); errors.Is(err, fs.ErrNotExist) {
+		if err := os.MkdirAll(work, 0o700); err != nil {
+			return nil, "", err
+		}
+		made = true
+	} else if err != nil {
 		return nil, "", err
 	}
 	if work, err = filepath.Abs(work); err != nil {
 		return nil, "", err
 	}
-	if err := r.reaches(work); err != nil {
+	if err := r.reaches(work, !made); err != nil {
 		return nil, "", err
 	}
-	if err := os.Chmod(work, 0o711); err != nil {
-		return nil, "", err
+	if made {
+		if err := os.Chmod(work, 0o711); err != nil {
+			return nil, "", err
+		}
 	}
 	tmp := filepath.Join(work, "tmp-"+name)
 	if err := os.MkdirAll(tmp, 0o700); err != nil {
@@ -67,13 +79,14 @@ func lookupRunAs(name, work string) (*runAs, string, error) {
 	if err := os.Lchown(tmp, int(r.uid), int(r.gid)); err != nil {
 		return nil, "", err
 	}
-	allowGitOnCells()
 	invoker, _ := os.UserHomeDir()
 	r.env = userEnv(os.Environ(), invoker, u.HomeDir, name, tmp)
 	return r, work, nil
 }
 
-func (r *runAs) reaches(work string) error {
+// reaches checks that the account can enter every directory above work,
+// and work itself when self is true.
+func (r *runAs) reaches(work string, self bool) error {
 	for dir := work; ; dir = filepath.Dir(dir) {
 		info, err := os.Stat(dir)
 		if err != nil {
@@ -93,7 +106,7 @@ func (r *runAs) reaches(work string) error {
 		default:
 			enter = mode&0o001 != 0
 		}
-		if !enter && dir != work {
+		if !enter && (self || dir != work) {
 			return fmt.Errorf("-as-user %s cannot enter %s, which holds -work %s; pass a -work it can reach", r.name, dir, work)
 		}
 		if parent := filepath.Dir(dir); parent == dir {
@@ -103,16 +116,23 @@ func (r *runAs) reaches(work string) error {
 }
 
 // own hands the cell tree to the account, so files root wrote (the cell
-// itself, grader files, restored tests) are readable by its go test.
+// itself, grader files, restored tests) are readable by its go test. It
+// walks through an os.Root: a process the agent left running could swap
+// a directory for a symlink mid-walk, and root must not follow it out.
 func (r *runAs) own(dir string) error {
 	if r == nil {
 		return nil
 	}
-	return filepath.WalkDir(dir, func(path string, _ fs.DirEntry, err error) error {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	return fs.WalkDir(root.FS(), ".", func(path string, _ fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
-		return os.Lchown(path, int(r.uid), int(r.gid))
+		return root.Lchown(path, int(r.uid), int(r.gid))
 	})
 }
 
