@@ -23,11 +23,18 @@ Delivery semantics:
 
 On shutdown, an app with fanout stops the event bridge: it unsubscribes from the fanout, stops tapping the bus, and waits for the publish in flight, but only until the drain context ends. Then `Shutdown` reports `event bridge stop abandoned after the drain deadline` wrapping the context error and runs the remaining stop hooks. The event whose publish was in flight is not cancelled: it keeps running in the background, bounded by the bridge's 5-second publish timeout when the fanout backend honors its context. It may still reach other replicas, or be lost if the process exits first. Events still queued behind it may be dropped, as on any lossy fanout lane; use `framework.WithOutbox(...)` for delivery that survives shutdown. A standalone `event.AttachFanout` stop waits for the publisher with no deadline.
 
+## Event data and the read shape
+
+A CRUD event's `Data` is a map with the entity name (`event.DataKeyEntity`, `"entity"`), its version when the entity is versioned (`event.DataKeyVersion`, `"entityVersion"`, the route group prefix such as `"/v2"`), its table, the record, and, when the entity has them, the record's owner (`event.DataKeyOwnerID`, `"ownerId"`) and tenant (`event.DataKeyTenantID`, `"tenantId"`), both as strings.
+
+The record is the stored row: Hidden fields are already gone, but Mask fields are not masked and no AfterGet hook has run. Before handing a record to someone outside the app, pass the event through `app.ProjectEvent(ctx, ev)` (or `crud.CrudHandler.ProjectEvent`). It returns the event as a GET of the record by `ctx`'s caller would show it, and `false` when a GET would refuse that caller: no read route (`App.ProjectEvent` refuses an entity whose CRUD routes are not mounted, such as `Exposure.CRUD` off or an app with no database), no signed-in user on an entity that is not `Public`, no `Access.Read` permission on the record, another owner's record on an `OwnerField` entity (unless the caller holds `Scope.CrossOwnerRead`), another tenant's on a `MultiTenant` entity, or a row the ReadScope or BeforeList/BeforeGet hooks hide. Otherwise Mask fields are masked and AfterGet runs. A `ctx` with no user is read as an anonymous caller. `App.ProjectEvent` reads the record with the config of the version the event names and refuses one it cannot resolve; an event that is not a CRUD lifecycle event passes unchanged. The HTTP stream below sends each subscriber the same view. `battery/webhook` uses it for users' own webhooks (see [Webhooks](webhooks.md)).
+
 ## HTTP event stream (`GET /<table>/_events`)
 
 External consumers, CLIs, and local tools can subscribe to `GET /<table>/_events` (`text/event-stream`):
 
-- **Auth & scoping:** the stream enforces the entity's `Exposure.Access.Read`, `Scope.OwnerField`, `Scope.MultiTenant`, and `ReadScope`. A subscriber only receives events for rows it is allowed to read.
+- **Auth & scoping:** the stream enforces the entity's `Exposure.Access.Read` (on each record, so a Decider is asked about it), `Scope.OwnerField`, `Scope.MultiTenant`, and `ReadScope`. A subscriber only receives events for rows it is allowed to read.
+- **Versions:** a versioned entity's stream (`/v2/<table>/_events`) carries only events written through that version, and the unversioned stream only unversioned ones, so each record is shown with the config of the version that wrote it.
 - **Hidden fields stripped:** `Hidden` columns never appear in SSE payloads.
 - **Event payload:** each SSE message carries the event type (`entity.created`, `entity.updated`, `entity.deleted`), entity name, record ID, and sanitized record JSON (using the mount's JSON wire casing). The stream does not apply query-string filters.
 - **Backpressure & heartbeats:** each subscriber has a 32-event buffer; if a slow client falls behind, the oldest queued events are dropped rather than stalling writers. Periodic comment heartbeats keep proxies from dropping idle connections.

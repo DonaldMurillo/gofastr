@@ -128,9 +128,10 @@ invariants:
       - test: framework/uihost.TestPageMarkdownIsNotStorable
       - test: framework/uihost.TestPageMarkdownIsNoStore
   - id: negotiated-markdown-answers-as-html
-    rule: Negotiated markdown answers as the HTML would, the redirect for a redirect decision, the block's status clamped to 400-599, the page's own status otherwise, and title and SEO front matter only for an allowed, loaded instance.
+    rule: Negotiated markdown answers as the HTML would, the redirect with spaces percent-encoded in Location for a redirect decision, the block's status clamped to 400-599, the page's own status otherwise, and title and SEO front matter only for an allowed, loaded instance.
     enforced_by:
       - test: framework/uihost.TestNegotiatedMarkdownKeepsPolicyStatus
+      - test: framework/uihost.TestPolicyRedirectEscapesLocationOnTheWire
       - test: framework/uihost.TestNegotiatedMarkdownBlockStatusClamped
       - test: framework/uihost.TestNegotiatedMarkdownSetStatus
       - test: framework/uihost.TestSweepAgentNegotiatedMarkdownHidesGatedMetadata
