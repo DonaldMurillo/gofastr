@@ -365,6 +365,12 @@ func (a *App) RenderScreenRaw(path string) (render.HTML, error) {
 // RenderPage renders a full HTML page (<!DOCTYPE html><html>...) for a screen path.
 func (a *App) RenderPage(ctx context.Context, path string) (render.HTML, error) {
 	res, err := a.RenderPageResult(ctx, path)
+	return renderedHTML("page", "RenderPageResult", path, res, err)
+}
+
+// renderedHTML returns an allowed or alternate render's HTML, and an error
+// naming resultFunc for a redirect, a block or an unknown decision.
+func renderedHTML(what, resultFunc, path string, res RenderResult, err error) (render.HTML, error) {
 	if err != nil {
 		return "", err
 	}
@@ -372,11 +378,11 @@ func (a *App) RenderPage(ctx context.Context, path string) (render.HTML, error) 
 	case DecisionAllow, DecisionRenderAlt:
 		return res.HTML, nil
 	case DecisionRedirect:
-		return "", fmt.Errorf("app: %q policy returned redirect to %q; use RenderPageResult to handle", path, res.URL)
+		return "", fmt.Errorf("app: %s %q policy returned redirect to %q; use %s to handle", what, path, res.URL, resultFunc)
 	case DecisionBlock:
-		return "", fmt.Errorf("app: %q policy returned block status %d; use RenderPageResult to handle", path, res.Status)
+		return "", fmt.Errorf("app: %s %q policy returned block status %d; use %s to handle", what, path, res.Status, resultFunc)
 	default:
-		return "", fmt.Errorf("app: %q unknown decision kind %d", path, res.Kind)
+		return "", fmt.Errorf("app: %s %q unknown decision kind %d", what, path, res.Kind)
 	}
 }
 
@@ -679,19 +685,7 @@ func (a *App) renderScreenPageIDs(ctx context.Context, path string, screen *Scre
 // RenderPartial returns just the screen content (no layout, no <html>/<head>/<body>).
 func (a *App) RenderPartial(ctx context.Context, path string) (render.HTML, error) {
 	res, err := a.RenderPartialResult(ctx, path)
-	if err != nil {
-		return "", err
-	}
-	switch res.Kind {
-	case DecisionAllow, DecisionRenderAlt:
-		return res.HTML, nil
-	case DecisionRedirect:
-		return "", fmt.Errorf("app: partial %q policy returned redirect to %q; use RenderPartialResult", path, res.URL)
-	case DecisionBlock:
-		return "", fmt.Errorf("app: partial %q policy returned block %d; use RenderPartialResult", path, res.Status)
-	default:
-		return "", fmt.Errorf("app: partial %q unknown decision kind %d", path, res.Kind)
-	}
+	return renderedHTML("partial", "RenderPartialResult", path, res, err)
 }
 
 // RenderPartialResult is the policy-aware variant of RenderPartial.
