@@ -211,10 +211,11 @@ few lines, and link the PR or the docs page for the rest.
   position, as the `framework/ui` kit already did, since a browser reads
   a backslash as a slash. Before, only `/\` at the start was refused.
 - **The log battery's file sink, the harness log and kiln's journal open
-  their file one way**: a symlink at the path is refused on every platform
-  (the file sink refused it only where `O_NOFOLLOW` exists), and the
-  harness log and journal also open with `O_NOFOLLOW`, so a symlink swapped
-  in after the check is not followed.
+  their file one way**: a symlink already at the path is refused on every
+  platform (the file sink refused it only where `O_NOFOLLOW` exists). On
+  Unix all three also open with `O_NOFOLLOW`, so a symlink swapped in after
+  the check is not followed either; Windows has no such flag, so there only
+  the check before the open guards the path.
 
 - **BREAKING: the harness argv summary moved to `permission.ArgvSummary`**, beside
   quiet mode's parser of it; `engine.FormatArgvSummary` is gone. The
@@ -252,8 +253,9 @@ few lines, and link the PR or the docs page for the rest.
 - **The harness control plane's MCP POST accepts the same JSON media types
   as `core/mcp`**: any type with a `+json` suffix, through
   `handler.IsJSONContentType`, instead of only `application/*+json`. Its GET
-  replay frames events with `mcp.StreamSSE`, so a payload holding `event:`
-  or `id:` text is no longer rewritten.
+  stream no longer has a replay backlog, which nothing ever filled, and the
+  handler keeps no per-`Mcp-Session-Id` record: `DELETE` answers 204 and
+  changes nothing.
 
 - **`registry.InjectAttribute`, `Attribute` and `AddAttributeToken` take
   the attribute names `render.Attr` writes.** They now refuse an `on*`
@@ -389,6 +391,14 @@ few lines, and link the PR or the docs page for the rest.
   v5 leaves dotfiles out.
 
 ### Fixed
+- **A menu or dropdown panel is where it shows from the moment it
+  opens.** It used to sit in the page's flow until the next task, and
+  after a scroll its first position in the top layer could be where the
+  trigger was before the scroll. A click aimed at it then could land on
+  the page under it and close it; the icon catalog's filter Search button
+  missed this way (#994). Kit sheets now anchor only the raised panel: a
+  skin that sets `position-anchor: --hui-disclosure` on a panel should
+  set it on `[popover]`.
 - **A checkbox or radio label longer than its line wraps beside the box**
   instead of dropping under it, and a `DataTable` `Fit` column in a
   phone-row slot is as wide as its content instead of 1% (a "just now"
@@ -403,6 +413,18 @@ few lines, and link the PR or the docs page for the rest.
 - The `gofastr dev` hold page drops OSC and 8-bit escape sequences from the
   build output it shows, not only CSI colour codes, so its text/plain body
   cannot set a terminal's title or hyperlinks.
+- **The harness control plane's MCP POST reads its body as one JSON-RPC
+  message.** A pretty-printed request was split at its newlines and got
+  five -32700 answers; two messages in one POST got two answers joined by
+  a newline. A body of exactly 4 MiB is served instead of answered 500.
+- **The harness control plane's MCP POST runs as the token's identity
+  class**, as `rest` and `ws` do. It used the class of the `Server` the
+  handler was built with, so an agent token on a human-class server could
+  answer permission prompts.
+- **The harness session store's `LoadOrCreateDEK` makes a new DEK only when
+  the `.dek` header does not exist.** Any other read error (too many open
+  files, a symlink loop) wrote a fresh DEK over the header, leaving the
+  encrypted log unreadable; it is now returned.
 - The harness session store's `RotateKEK` and `ImportDEK` refuse a key
   that is not 32 bytes. They used to wrap the DEK under a 16- or 24-byte
   key, which `LoadOrCreateDEK` can never unwrap, locking the log.
