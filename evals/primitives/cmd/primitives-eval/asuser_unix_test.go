@@ -231,3 +231,36 @@ func TestOwnStaysInsideTheCell(t *testing.T) {
 		}
 	}
 }
+
+func TestRunAsRefusesATmpDirSomeoneElseOwns(t *testing.T) {
+	_, work := nobodyWork(t)
+	shared := filepath.Join(work, "shared")
+	if err := os.Mkdir(shared, 0o777); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(shared, 0o777|os.ModeSticky); err != nil {
+		t.Fatal(err)
+	}
+	elsewhere := filepath.Join(work, "elsewhere")
+	if err := os.Mkdir(elsewhere, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(elsewhere, filepath.Join(shared, "tmp-nobody")); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := lookupRunAs("nobody", shared); err == nil {
+		t.Fatal("lookupRunAs accepted a tmp-nobody that is a symlink planted in a shared -work")
+	}
+	if err := os.Remove(filepath.Join(shared, "tmp-nobody")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(shared, "tmp-nobody"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chown(filepath.Join(shared, "tmp-nobody"), 1, 1); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := lookupRunAs("nobody", shared); err == nil {
+		t.Fatal("lookupRunAs accepted a tmp-nobody owned by another account")
+	}
+}
