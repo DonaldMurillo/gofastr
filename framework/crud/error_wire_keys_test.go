@@ -85,37 +85,19 @@ func TestCascadeErrorsUseEachTargetsWireKeys(t *testing.T) {
 				`CREATE TABLE profiles (id TEXT PRIMARY KEY, author_id TEXT, display_name TEXT)`,
 				`INSERT INTO posts (id) VALUES ('p1')`,
 			)
-			public := &entity.ExposureConfig{Public: true}
-			profiles := entity.Define("profiles", entity.EntityConfig{
-				Fields: []schema.Field{
-					{Name: "id", Type: schema.UUID, AutoGenerate: schema.AutoUUID, ReadOnly: true},
-					{Name: "author_id", Type: schema.String},
-					{Name: "display_name", WireName: "nickname", Type: schema.String, Required: true},
-				},
-				Exposure: public,
-			}.WithTimestamps(false))
-			authors := entity.Define("authors", entity.EntityConfig{
-				Fields: []schema.Field{
-					{Name: "id", Type: schema.UUID, AutoGenerate: schema.AutoUUID, ReadOnly: true},
-					{Name: "post_id", Type: schema.String},
-					{Name: "display_name", WireName: "display", Type: schema.String, Required: true},
-				},
-				Relations: []entity.Relation{entity.HasMany("author_profiles", "profiles", "author_id").WithCascadeWrite(true)},
-				Exposure:  public,
-			}.WithTimestamps(false))
-			posts := entity.Define("posts", entity.EntityConfig{
-				Fields: []schema.Field{
-					{Name: "id", Type: schema.UUID, AutoGenerate: schema.AutoUUID, ReadOnly: true},
-					{Name: "author_id", Type: schema.String},
-				},
-				Relations: []entity.Relation{
-					entity.BelongsTo("lead_author", "authors", "author_id").WithCascadeWrite(true),
-					entity.HasMany("guest_authors", "authors", "post_id").WithCascadeWrite(true),
-				},
-				Exposure: public,
-			}.WithTimestamps(false))
-			crud := NewCrudHandler(posts, database).WithJSONCase(casing)
-			crud.Registry = stubRegistry{byName: map[string]*entity.Entity{"posts": posts, "authors": authors, "profiles": profiles}}
+			profiles := cascadeEntity("profiles", []schema.Field{
+				{Name: "author_id", Type: schema.String},
+				{Name: "display_name", WireName: "nickname", Type: schema.String, Required: true},
+			})
+			authors := cascadeEntity("authors", []schema.Field{
+				{Name: "post_id", Type: schema.String},
+				{Name: "display_name", WireName: "display", Type: schema.String, Required: true},
+			}, entity.HasMany("author_profiles", "profiles", "author_id").WithCascadeWrite(true))
+			posts := cascadeEntity("posts", []schema.Field{{Name: "author_id", Type: schema.String}},
+				entity.BelongsTo("lead_author", "authors", "author_id").WithCascadeWrite(true),
+				entity.HasMany("guest_authors", "authors", "post_id").WithCascadeWrite(true),
+			)
+			crud := cascadeHandler(database, casing, posts, authors, profiles)
 			for _, test := range []struct {
 				name string
 				body map[string]any
