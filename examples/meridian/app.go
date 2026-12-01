@@ -46,6 +46,7 @@ var (
 	chromeTextCustomers     = i18n.Define("meridian.chrome.customers", "Customers")
 	chromeTextSubscriptions = i18n.Define("meridian.chrome.subscriptions", "Subscriptions")
 	chromeTextInvoices      = i18n.Define("meridian.chrome.invoices", "Invoices")
+	chromeTextWebhooks      = i18n.Define("meridian.chrome.webhooks", "Webhooks")
 	chromeTextAdmin         = i18n.Define("meridian.chrome.admin", "Admin")
 )
 
@@ -294,6 +295,12 @@ func sidebarConfig(ctx context.Context) ui.SidebarConfig {
 		{Label: chromeTextInvoices.Text(ctx), Href: "/app/invoices"},
 		{Label: chromeTextAdmin.Text(ctx), Href: "/admin", Roles: []string{"admin"}},
 	}}
+	// The Webhooks screen is hand-written (webhooks_screen.go), not an app
+	// spec block, so its link is not in the spec's nav either: an app
+	// generated from gofastr.yml would link a path nothing serves. It joins
+	// here, after the spec's items and ahead of the admin link.
+	webhooks := ui.SidebarItem{Label: chromeTextWebhooks.Text(ctx), Href: webhooksPath, MatchPath: webhooksPath}
+	cfg.Items = slices.Insert(cfg.Items, len(cfg.Items)-1, webhooks)
 	var authAction render.HTML
 	if u, ok := handler.GetUser(ctx); ok && u != nil {
 		authAction = ui.SignOut(ui.SignOutConfig{Ctx: ctx, Next: "/"})
@@ -372,6 +379,7 @@ func RegisterGenerated(fwApp *framework.App, site *app.App, db *sql.DB) {
 	// appUI builders, which resolve each entity at render time.
 	mountGenerated(fwApp, site, db)
 	mountAuthRecoveryScreens(site)
+	mountWebhookScreens(fwApp, site)
 	{
 		stack := preset.ToastStack("app-toasts").Build()
 		widget.Mount(fwApp.Router(), &stack)
