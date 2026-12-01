@@ -156,9 +156,10 @@ By default the agent and the grading `go test` run as whoever runs the
 eval, often root in a container. Root passes every permission check, so
 a test that blocks a write with file modes behaves differently for it,
 and an agent can spend a turn on that. `-as-user <name>` runs each
-cell's agent, its grading `go test`, the `gofastr verify` check and
-every `git` command in the cell as that local account. The eval itself
-still runs as root: it builds the cells and grades the results.
+cell's agent, its grading `go test`, the `gofastr verify` check and,
+once the cell is handed over, every `git` command in it as that local
+account. The eval itself still runs as root: it builds the cells and
+grades the results.
 
 - **Sign-in:** the account must already be signed in to Claude Code on
   its own, for example by running `claude login` as that account. The
@@ -179,7 +180,11 @@ still runs as root: it builds the cells and grades the results.
   read.
 - **Git:** the agent can write the cell's `.git/config`, and a hook or
   `core.fsmonitor` named there runs as whoever runs git in the cell. So
-  root never does: the eval runs those commands as the account.
+  once the cell is handed to the account, the eval runs every git
+  command there as the account. The setup git that makes the cell's
+  first commit (`init`, `add`, `commit`, `rev-parse`) runs as the eval
+  before the handoff, when nothing in the cell was written by the
+  agent yet.
 - **Workspaces:** `-work` must be a directory the account can enter,
   checked along the path its symlinks lead to. A `-work` that does not
   exist yet must be in a directory that does: the eval makes no parents
