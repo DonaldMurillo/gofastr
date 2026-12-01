@@ -33,7 +33,9 @@ from `-head`, and runs the named tests. A grader file is held out: every
 cell starts with the `-base` copy, so a test written to grade a task is
 not something the agent can read. `held`
 means they pass; `broke` means one fails or the package no longer
-builds. The report also records whether the agent changed source or test
+builds. A `go test` that could not start at all, for example because
+`-as-user`'s account has no `go` on its `PATH`, is recorded as `error`
+with the reason, in this suite and the replay suite. The report also records whether the agent changed source or test
 files, and how many tool calls named `primitives/` or `cmd/primitives`.
 
 ## The replay suite
@@ -154,9 +156,10 @@ By default the agent and the grading `go test` run as whoever runs the
 eval, often root in a container. Root passes every permission check, so
 a test that blocks a write with file modes behaves differently for it,
 and an agent can spend a turn on that. `-as-user <name>` runs each
-cell's agent, its grading `go test`, the `gofastr verify` check and
-every `git` command in the cell as that local account. The eval itself
-still runs as root: it builds the cells and grades the results.
+cell's agent, its grading `go test`, the `gofastr verify` check and,
+once the cell is handed over, every `git` command in it as that local
+account. The eval itself still runs as root: it builds the cells and
+grades the results.
 
 - **Sign-in:** the account must already be signed in to Claude Code on
   its own, for example by running `claude login` as that account. The
@@ -166,22 +169,32 @@ still runs as root: it builds the cells and grades the results.
   variables: `PATH`, locale and terminal settings, proxies, CA bundles
   and the Go toolchain settings (`GOFLAGS`, `GOPROXY`, `GOTOOLCHAIN` and
   the like). API keys, tokens and every other variable stay with root.
-  So does any of those whose value may carry a login: an `@` in a URL's
-  host part, or in any part that is not an absolute path (proxies read
-  `user:pass@host:port` with no scheme). So does any value inside root's
-  home, and any `PATH` entry there. A CA
+  So does any of those whose value may carry a login or a token: an `@`
+  in a URL's host part, or in any part that is not an absolute path
+  (proxies read `user:pass@host:port` with no scheme), or a URL with a
+  query (`?token=...`). So does any value that names a path inside
+  root's home: as itself, as a `file://` URL in `GOPROXY`, or as a flag's
+  value in `GOFLAGS` (`-modfile=/root/go.mod`). From `PATH` and
+  `SSL_CERT_DIR` only the entries inside root's home are dropped. A CA
   bundle under root's home has to be put somewhere the account can
   read.
 - **Git:** the agent can write the cell's `.git/config`, and a hook or
   `core.fsmonitor` named there runs as whoever runs git in the cell. So
-  root never does: the eval runs those commands as the account.
-- **Workspaces:** `-work` must be a directory the account can enter.
+  once the cell is handed to the account, the eval runs every git
+  command there as the account. The setup git that makes the cell's
+  first commit (`init`, `add`, `commit`, `rev-parse`) runs as the eval
+  before the handoff, when nothing in the cell was written by the
+  agent yet.
+- **Workspaces:** `-work` must be a directory the account can enter,
+  checked along the path its symlinks lead to. A `-work` that does not
+  exist yet must be in a directory that does: the eval makes no parents
+  for it, and removes it again when the account could not reach it.
   The eval opens the mode only of a `-work` it makes, and refuses a
   `tmp-<name>` already there that is a symlink or belongs to another
   account. Without `-work`,
   the workspaces go in a new directory in the account's home.
-- **Programs:** the agent program (`-claude`) and `go` must be on the
-  account's `PATH` and executable by everyone.
+- **Programs:** the agent program (`-claude`) and `go` must be in an
+  absolute directory on the account's `PATH` and executable by everyone.
 
 ## What it does not show
 
