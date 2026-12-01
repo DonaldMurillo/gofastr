@@ -201,8 +201,9 @@ few lines, and link the PR or the docs page for the rest.
 - **The harness control plane's MCP POST accepts the same JSON media types
   as `core/mcp`**: any type with a `+json` suffix, through
   `handler.IsJSONContentType`, instead of only `application/*+json`. Its GET
-  replay frames events with `mcp.StreamSSE`, so a payload holding `event:`
-  or `id:` text is no longer rewritten.
+  stream no longer has a replay backlog, which nothing ever filled, and the
+  handler keeps no per-`Mcp-Session-Id` record: `DELETE` answers 204 and
+  changes nothing.
 
 - **`registry.InjectAttribute`, `Attribute` and `AddAttributeToken` take
   the attribute names `render.Attr` writes.** They now refuse an `on*`
@@ -352,6 +353,18 @@ few lines, and link the PR or the docs page for the rest.
 - The `gofastr dev` hold page drops OSC and 8-bit escape sequences from the
   build output it shows, not only CSI colour codes, so its text/plain body
   cannot set a terminal's title or hyperlinks.
+- **The harness control plane's MCP POST reads its body as one JSON-RPC
+  message.** A pretty-printed request was split at its newlines and got
+  five -32700 answers; two messages in one POST got two answers joined by
+  a newline. A body of exactly 4 MiB is served instead of answered 500.
+- **The harness control plane's MCP POST runs as the token's identity
+  class**, as `rest` and `ws` do. It used the class of the `Server` the
+  handler was built with, so an agent token on a human-class server could
+  answer permission prompts.
+- **The harness session store's `LoadOrCreateDEK` makes a new DEK only when
+  the `.dek` header does not exist.** Any other read error (too many open
+  files, a symlink loop) wrote a fresh DEK over the header, leaving the
+  encrypted log unreadable; it is now returned.
 - The harness session store's `RotateKEK` and `ImportDEK` refuse a key
   that is not 32 bytes. They used to wrap the DEK under a 16- or 24-byte
   key, which `LoadOrCreateDEK` can never unwrap, locking the log.
