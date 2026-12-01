@@ -8,8 +8,9 @@ docs:
   - framework/docs/content/webhooks.md
 invariants:
   - id: outbound-url-check
-    rule: CheckOutboundURL refuses an empty URL, a scheme other than http or https, a missing host and userinfo in every mode, and unless allowPrivate a localhost, .localhost or .internal name in any case and a literal internal address or a name that resolves to one, each error starting with the caller's prefix.
+    rule: CheckOutboundURL refuses an empty URL, a scheme other than http or https, a missing host and userinfo in every mode, and unless allowPrivate a localhost, .localhost or .internal name in any case and a literal internal address or a name that resolves to one, each error starting with the caller's prefix; every refusal of an internal name or address, at registration or dial time, matches ErrInternalTarget.
     enforced_by:
+      - test: core/netguard.TestInternalTargetRefusalsAreMarked
       - test: core/netguard.TestSweepCheckOutboundURLRefusals
       - test: core/netguard.TestSweepResolvedNamesAreCheckedByAddress
       - test: battery/webhook.TestSSRF_AllowPrivateStillEnforcesScheme
