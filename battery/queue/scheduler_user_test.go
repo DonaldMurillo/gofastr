@@ -2,11 +2,11 @@ package queue
 
 import (
 	"context"
-	"database/sql"
 	"testing"
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/framework"
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 )
 
 // A durable schedule's jobs carried no UserID, so the queue_jobs eraser
@@ -34,7 +34,7 @@ func TestScheduleUserIDReachesErasure(t *testing.T) {
 	if err := s.RunOnce(ctx, base.Add(time.Minute)); err != nil {
 		t.Fatal(err)
 	}
-	if got := columnValues(t, db, "SELECT user_id FROM "+q.qt()+" ORDER BY user_id"); len(got) != 2 || got[0] != "u1" || got[1] != "u2" {
+	if got := sqltest.Column(t, db, "SELECT user_id FROM "+q.qt()+" ORDER BY user_id"); len(got) != 2 || got[0] != "u1" || got[1] != "u2" {
 		t.Fatalf("job owners = %v, want [u1 u2]", got)
 	}
 
@@ -42,10 +42,10 @@ func TestScheduleUserIDReachesErasure(t *testing.T) {
 		t.Fatalf("EraseUserData: %v", err)
 	}
 
-	if got := columnValues(t, db, "SELECT user_id FROM "+q.qt()); len(got) != 1 || got[0] != "u2" {
+	if got := sqltest.Column(t, db, "SELECT user_id FROM "+q.qt()); len(got) != 1 || got[0] != "u2" {
 		t.Errorf("job owners after erasing u1 = %v, want [u2]", got)
 	}
-	if got := columnValues(t, db, "SELECT id FROM "+q.schedulerSchedulesTable()); len(got) != 1 || got[0] != "digest-u2" {
+	if got := sqltest.Column(t, db, "SELECT id FROM "+q.schedulerSchedulesTable()); len(got) != 1 || got[0] != "digest-u2" {
 		t.Errorf("schedules after erasing u1 = %v, want only digest-u2", got)
 	}
 }
@@ -74,31 +74,9 @@ func TestOldScheduleTableGainsUserID(t *testing.T) {
 		RegisterAt(time.Date(2026, 10, 31, 12, 0, 0, 0, time.UTC)); err != nil {
 		t.Fatal(err)
 	}
-	if got := columnValues(t, db, "SELECT user_id FROM "+q.schedulerSchedulesTable()); len(got) != 1 || got[0] != "u1" {
+	if got := sqltest.Column(t, db, "SELECT user_id FROM "+q.schedulerSchedulesTable()); len(got) != 1 || got[0] != "u1" {
 		t.Errorf("schedule user_id = %v, want [u1]", got)
 	}
-}
-
-// columnValues runs a one-column query and returns its rows.
-func columnValues(t *testing.T, db *sql.DB, stmt string) []string {
-	t.Helper()
-	rows, err := db.Query(stmt)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer rows.Close()
-	var out []string
-	for rows.Next() {
-		var v string
-		if err := rows.Scan(&v); err != nil {
-			t.Fatal(err)
-		}
-		out = append(out, v)
-	}
-	if err := rows.Err(); err != nil {
-		t.Fatal(err)
-	}
-	return out
 }
 
 // The in-memory Scheduler holds its schedules in process memory, but the

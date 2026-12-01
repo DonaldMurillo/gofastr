@@ -1,0 +1,9 @@
+primitive: testdb.sqltest
+summary: The SQL read helpers tests of any package of the module share, framework/internal/testdb being import-restricted to the framework tree, in internal/sqltest.
+code:
+  - internal/sqltest/
+invariants:
+  - id: column-reads-every-row-in-order
+    rule: Column returns every row of a one-column query in the order the query returns them, nil for no rows, and fails the test on a query, scan or iteration error.
+    enforced_by:
+      - test: internal/sqltest.TestColumnReadsEveryRowInQueryOrder
