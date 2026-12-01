@@ -148,6 +148,32 @@ func Install(t testing.TB, apps string, s Spec, launcher, desktopEntry []byte) s
 	return dir
 }
 
+// RewriteReceipt replaces the receipt of the installation at dir with r.
+func RewriteReceipt(t testing.TB, dir string, r linuxbundle.Receipt) {
+	t.Helper()
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	if err := root.Remove(linuxbundle.ReceiptName); err != nil {
+		t.Fatal(err)
+	}
+	if err := linuxbundle.WriteReceipt(root, r); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// InstalledManifest is the manifest of the installation at dir.
+func InstalledManifest(t testing.TB, dir string) []byte {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join(dir, linuxbundle.ManifestName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return raw
+}
+
 // WriteSource writes entries as the extracted release directory dir.
 func WriteSource(t testing.TB, dir string, entries []Entry) string {
 	t.Helper()
