@@ -2,6 +2,7 @@ package gate_test
 
 import (
 	"context"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -45,8 +46,12 @@ const (
 type transport struct {
 	name string
 	h    http.Handler
+	// admitted is the status the gated request gets once the gate lets it through.
+	admitted int
 	// gated is a request on a token-gated route; stream opens a long-lived stream.
 	gated, stream func() *http.Request
+	// do serves a request and returns its status, headers and body length.
+	do func(t *testing.T, r *http.Request) (int, http.Header, int)
 }
 
 type fixture struct {
@@ -83,20 +88,55 @@ func newFixture(t *testing.T) *fixture {
 		r.Header.Set("Sec-WebSocket-Key", "dGhlIHNhbXBsZSBub25jZQ==")
 		return r
 	}
+	wsSrv := httptest.NewServer(wsH)
+	t.Cleanup(wsSrv.Close)
 	f.byName = []transport{
-		{"rest", restSrv.Handler(),
+		{"rest", restSrv.Handler(), http.StatusOK,
 			func() *http.Request { return httptest.NewRequest("GET", "/v1/sessions", nil) },
-			func() *http.Request { return httptest.NewRequest("GET", "/v1/sessions/"+string(sess)+"/events", nil) }},
-		{"ws", wsH, wsReq, wsReq},
-		{"mcpserver", mcpH,
+			func() *http.Request { return httptest.NewRequest("GET", "/v1/sessions/"+string(sess)+"/events", nil) },
+			recorded(restSrv.Handler())},
+		{"ws", wsH, http.StatusSwitchingProtocols, wsReq, wsReq, overTheWire(wsSrv)},
+		{"mcpserver", mcpH, http.StatusOK,
 			func() *http.Request {
 				r := httptest.NewRequest("POST", "/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`))
 				r.Header.Set("Content-Type", "application/json")
 				return r
 			},
-			func() *http.Request { return httptest.NewRequest("GET", "/mcp", nil) }},
+			func() *http.Request { return httptest.NewRequest("GET", "/mcp", nil) },
+			recorded(mcpH)},
 	}
 	return f
+}
+
+func recorded(h http.Handler) func(*testing.T, *http.Request) (int, http.Header, int) {
+	return func(_ *testing.T, r *http.Request) (int, http.Header, int) {
+		rec := serve(h, r)
+		return rec.Code, rec.Header(), rec.Body.Len()
+	}
+}
+
+// overTheWire sends r to srv over a real connection, so a WebSocket upgrade
+// can hijack it and answer 101.
+func overTheWire(srv *httptest.Server) func(*testing.T, *http.Request) (int, http.Header, int) {
+	return func(t *testing.T, r *http.Request) (int, http.Header, int) {
+		t.Helper()
+		out, err := http.NewRequestWithContext(t.Context(), r.Method, srv.URL+r.URL.RequestURI(), r.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out.Header = r.Header.Clone()
+		out.Host = r.Host
+		resp, err := srv.Client().Do(out)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode == http.StatusSwitchingProtocols {
+			return resp.StatusCode, resp.Header, 0
+		}
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+		return resp.StatusCode, resp.Header, len(body)
+	}
 }
 
 func (f *fixture) token(t *testing.T) (string, ids.JTI) {
@@ -118,54 +158,52 @@ func serve(h http.Handler, r *http.Request) *httptest.ResponseRecorder {
 	return rec
 }
 
-func outcome(code int) string {
-	switch code {
-	case http.StatusForbidden:
-		return "403"
-	case http.StatusUnauthorized:
-		return "401"
-	case http.StatusTooManyRequests:
-		return "429"
-	}
-	return "admitted"
+// noStoreHolds reports whether an answer carries the no-store every gated answer needs; a 101 hands the connection over and has nothing a cache could keep.
+func noStoreHolds(code int, h http.Header) bool {
+	return code == http.StatusSwitchingProtocols || h.Get("Cache-Control") == "no-store"
 }
 
 // One table of requests runs through rest, ws and the MCP HTTP handler, and
 // every transport must give the same answer through the shared gate.
 func TestTransportsGateRequestsAlike(t *testing.T) {
 	f := newFixture(t)
-	tok, jti := f.token(t)
+	tok, _ := f.token(t)
 	revoked, revokedJTI := f.token(t)
 	f.rl.Revoke(revokedJTI)
+	const admitted = 0
 	for _, tc := range []struct {
 		name  string
 		setup func(r *http.Request)
-		want  string
+		want  int
 	}{
-		{"X-Harness-Token", func(r *http.Request) { r.Header.Set("X-Harness-Token", tok) }, "admitted"},
-		{"Bearer", func(r *http.Request) { r.Header.Set("Authorization", "Bearer "+tok) }, "admitted"},
-		{"query token", func(r *http.Request) { r.URL.RawQuery += "&token=" + tok }, "admitted"},
-		{"listed Origin", func(r *http.Request) { r.Header.Set("X-Harness-Token", tok); r.Header.Set("Origin", goodOrigin) }, "admitted"},
-		{"no token", func(*http.Request) {}, "401"},
-		{"revoked token", func(r *http.Request) { r.Header.Set("X-Harness-Token", revoked) }, "401"},
-		{"Basic auth", func(r *http.Request) { r.Header.Set("Authorization", "Basic "+tok) }, "401"},
-		{"rebound Host", func(r *http.Request) { r.Header.Set("X-Harness-Token", tok); r.Host = "attacker.example:7777" }, "403"},
+		{"X-Harness-Token", func(r *http.Request) { r.Header.Set("X-Harness-Token", tok) }, admitted},
+		{"Bearer", func(r *http.Request) { r.Header.Set("Authorization", "Bearer "+tok) }, admitted},
+		{"query token", func(r *http.Request) { r.URL.RawQuery += "&token=" + tok }, admitted},
+		{"listed Origin", func(r *http.Request) { r.Header.Set("X-Harness-Token", tok); r.Header.Set("Origin", goodOrigin) }, admitted},
+		{"no token", func(*http.Request) {}, http.StatusUnauthorized},
+		{"revoked token", func(r *http.Request) { r.Header.Set("X-Harness-Token", revoked) }, http.StatusUnauthorized},
+		{"Basic auth", func(r *http.Request) { r.Header.Set("Authorization", "Basic "+tok) }, http.StatusUnauthorized},
+		{"rebound Host", func(r *http.Request) { r.Header.Set("X-Harness-Token", tok); r.Host = "attacker.example:7777" }, http.StatusForbidden},
 		{"foreign Origin", func(r *http.Request) {
 			r.Header.Set("X-Harness-Token", tok)
 			r.Header.Set("Origin", "http://evil.example")
-		}, "403"},
-		{"null Origin", func(r *http.Request) { r.Header.Set("X-Harness-Token", tok); r.Header.Set("Origin", "null") }, "403"},
+		}, http.StatusForbidden},
+		{"null Origin", func(r *http.Request) { r.Header.Set("X-Harness-Token", tok); r.Header.Set("Origin", "null") }, http.StatusForbidden},
 	} {
 		for _, tr := range f.byName {
 			r := tr.gated()
 			r.Host = goodHost
 			tc.setup(r)
-			rec := serve(tr.h, r)
-			if got := outcome(rec.Code); got != tc.want {
-				t.Errorf("%s via %s: %s (%d), want %s", tc.name, tr.name, got, rec.Code, tc.want)
+			want := tc.want
+			if want == admitted {
+				want = tr.admitted
 			}
-			if cc := rec.Header().Get("Cache-Control"); cc != "no-store" {
-				t.Errorf("%s via %s: Cache-Control %q, want no-store", tc.name, tr.name, cc)
+			code, hdr, _ := tr.do(t, r)
+			if code != want {
+				t.Errorf("%s via %s: %d, want %d", tc.name, tr.name, code, want)
+			}
+			if !noStoreHolds(code, hdr) {
+				t.Errorf("%s via %s: Cache-Control %q, want no-store", tc.name, tr.name, hdr.Get("Cache-Control"))
 			}
 		}
 	}
@@ -174,10 +212,11 @@ func TestTransportsGateRequestsAlike(t *testing.T) {
 		r := tr.stream()
 		r.Host = goodHost
 		r.Header.Set("X-Harness-Token", tok)
-		if rec := serve(tr.h, r); rec.Header().Get("Cache-Control") != "no-store" {
-			t.Errorf("stream via %s: %d, Cache-Control %q, want no-store", tr.name, rec.Code, rec.Header().Get("Cache-Control"))
+		if code, hdr, _ := tr.do(t, r); !noStoreHolds(code, hdr) {
+			t.Errorf("stream via %s: %d, Cache-Control %q, want no-store", tr.name, code, hdr.Get("Cache-Control"))
 		}
 	}
+	tok, jti := f.token(t)
 	for range control.DefaultStreamSeats {
 		if _, ok := f.seats.AcquireSeat(string(jti), 0, stream.SeatOverflowRefuse); !ok {
 			t.Fatal("could not fill the seats")
@@ -187,9 +226,9 @@ func TestTransportsGateRequestsAlike(t *testing.T) {
 		r := tr.stream()
 		r.Host = goodHost
 		r.Header.Set("X-Harness-Token", tok)
-		rec := serve(tr.h, r)
-		if rec.Code != http.StatusTooManyRequests || rec.Header().Get("Retry-After") == "" || rec.Body.Len() == 0 {
-			t.Errorf("stream past the seat cap via %s: %d, Retry-After %q", tr.name, rec.Code, rec.Header().Get("Retry-After"))
+		code, hdr, n := tr.do(t, r)
+		if code != http.StatusTooManyRequests || hdr.Get("Retry-After") == "" || n == 0 {
+			t.Errorf("stream past the seat cap via %s: %d, Retry-After %q", tr.name, code, hdr.Get("Retry-After"))
 		}
 	}
 }

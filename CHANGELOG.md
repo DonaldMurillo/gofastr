@@ -33,7 +33,8 @@ few lines, and link the PR or the docs page for the rest.
   instead of admitting any loopback host. See
   [Core packages](framework/docs/content/core-packages.md).
 - **`textsafe.StripANSI`** removes whole escape sequences (CSI, OSC, DCS,
-  SOS, PM, APC, 7-bit and 8-bit) with their parameters. The harness TUI's
+  SOS, PM, APC, 7-bit and 8-bit, an 8-bit introducer as UTF-8 or as a raw
+  byte) with their parameters. The harness TUI's
   modals and the dev hold page use it. See
   [Core packages](framework/docs/content/core-packages.md).
 - `migrate.DialectLabel` renders a dialect the way the `app_routines` MCP
@@ -409,7 +410,9 @@ few lines, and link the PR or the docs page for the rest.
   is sent as `/search?q=a%20b`
   ([#977](https://github.com/DonaldMurillo/gofastr/pull/977)).
 - The harness TUI keeps a tool call's `●` marker out of markdown styling,
-  as it already did for the other entry markers.
+  as it already did for the other entry markers, and draws the call's
+  arguments as written, so `Bash(echo **x**)` or a `**/*.go` glob keeps its
+  stars instead of turning bold.
 - The `gofastr dev` hold page drops OSC and 8-bit escape sequences from the
   build output it shows, not only CSI colour codes, so its text/plain body
   cannot set a terminal's title or hyperlinks.
