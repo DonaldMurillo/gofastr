@@ -29,7 +29,7 @@ invariants:
       - test: battery/storage.TestLegacyKeysStayReachable
       - test: battery/storage.TestLocalRefusesUnformedKeys
   - id: kernel-contained-syscalls
-    rule: Once the base exists every open, stat, write, rename and remove goes through a pinned *os.Root, so a symlink planted after resolution is refused, and a re-pinned root moves to retiredRoots and stays open until Close, which closes every root.
+    rule: Once the base exists every open, stat, write, rename and remove goes through a pinned *os.Root, so a symlink planted after resolution, or after the fold check inside the commit, is refused, and a re-pinned root moves to retiredRoots and stays open until Close, which closes every root.
     enforced_by:
       - test: core/upload.TestLocalStorageRefusesMidResolvePlant
       - test: core/upload.TestCloseClosesThePinnedRoot

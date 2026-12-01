@@ -108,38 +108,59 @@ func (s Suite) RefusesMidResolvePlant(t *testing.T) {
 		}
 	})
 
-	t.Run("Delete", func(t *testing.T) {
-		inRootSub := filepath.Join(base, "sub")
-		if err := os.MkdirAll(inRootSub, 0o700); err != nil {
-			t.Fatal(err)
-		}
-		if err := fileperm.WriteOwnerOnly(filepath.Join(inRootSub, "victim.txt"), []byte("IN-ROOT")); err != nil {
-			t.Fatal(err)
-		}
-		store := s.NewStore(t, base)
-		install(func() {
-			if err := os.Remove(filepath.Join(inRootSub, "victim.txt")); err != nil {
-				t.Errorf("swap: remove in-root victim: %v", err)
-				return
+	// Delete is swapped at two points: right after the key resolves, and
+	// inside the commit after the fold check, where only the root-pinned
+	// Lstat and Remove stand between the swapped parent and the outside.
+	for _, swapAt := range []struct {
+		name    string
+		install func(plant func())
+	}{
+		{"Delete", install},
+		{"DeleteAfterFoldCheck", func(plant func()) {
+			localseam.AfterResolve = nil
+			localseam.AfterFoldCheck = func(string) { plant() }
+			t.Cleanup(func() { localseam.AfterFoldCheck = nil })
+		}},
+	} {
+		t.Run(swapAt.name, func(t *testing.T) {
+			inRootSub := filepath.Join(base, "sub")
+			if err := os.MkdirAll(inRootSub, 0o700); err != nil {
+				t.Fatal(err)
 			}
-			if err := os.Remove(inRootSub); err != nil {
-				t.Errorf("swap: remove real sub: %v", err)
-				return
+			if err := fileperm.WriteOwnerOnly(filepath.Join(inRootSub, "victim.txt"), []byte("IN-ROOT")); err != nil {
+				t.Fatal(err)
 			}
-			if err := os.Symlink(outsideSub, inRootSub); err != nil {
-				t.Errorf("swap: plant symlinked sub: %v", err)
+			store := s.NewStore(t, base)
+			swapped := false
+			swapAt.install(func() {
+				swapped = true
+				if err := os.Remove(filepath.Join(inRootSub, "victim.txt")); err != nil {
+					t.Errorf("swap: remove in-root victim: %v", err)
+					return
+				}
+				if err := os.Remove(inRootSub); err != nil {
+					t.Errorf("swap: remove real sub: %v", err)
+					return
+				}
+				if err := os.Symlink(outsideSub, inRootSub); err != nil {
+					t.Errorf("swap: plant symlinked sub: %v", err)
+				}
+			})
+			defer func() {
+				localseam.AfterResolve, localseam.AfterFoldCheck = nil, nil
+				_ = os.Remove(inRootSub)
+				_ = os.MkdirAll(inRootSub, 0o700)
+			}()
+
+			_ = store.Delete(ctx, "sub/victim.txt")
+			if !swapped {
+				t.Fatalf("[%s-plant-delete] the swap never ran: Delete did not reach the seam", s.Tag)
+			}
+			if _, err := os.Stat(filepath.Join(outsideSub, "victim.txt")); err != nil {
+				t.Fatalf("SECURITY: [%s-plant-delete] Delete unlinked a file OUTSIDE %s: the parent directory was swapped for a symlink (%s) and the remove followed it.", s.Tag, s.RootNoun, swapAt.name)
 			}
 		})
-		defer func() {
-			_ = os.Remove(inRootSub)
-			_ = os.MkdirAll(inRootSub, 0o700)
-		}()
-
-		_ = store.Delete(ctx, "sub/victim.txt")
-		if _, err := os.Stat(filepath.Join(outsideSub, "victim.txt")); err != nil {
-			t.Fatalf("SECURITY: [%s-plant-delete] Delete unlinked a file OUTSIDE %s: the parent directory was swapped for a symlink after resolution and the remove followed it.", s.Tag, s.RootNoun)
-		}
-	})
+	}
 
 	t.Run("Save", func(t *testing.T) {
 		inRootSub := filepath.Join(base, "sub2")
