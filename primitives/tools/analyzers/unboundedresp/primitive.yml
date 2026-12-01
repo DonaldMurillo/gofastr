@@ -2,14 +2,6 @@ primitive: tools.analyzers.unboundedresp
 summary: The unboundedresp analyzer, which reports an *http.Response body read to EOF with no size bound, so the endpoint controls how much memory the read takes or how long it drips.
 code:
   - internal/analyzers/unboundedresp/
-twins:
-  - job: List the calls that read a reader to EOF (ReadAll, Copy, CopyBuffer, ReadFrom, the json, xml and yaml decoders).
-    why: The two analyzers read opposite bodies and differ on purpose (unboundedresp counts a copy only into a destination that keeps the bytes, unboundedbody counts every copy plus json.Unmarshal and io.ReadFull); a shared table would live in internal/analyzers/internal, another sweep's scope.
-    sites:
-      - path: internal/analyzers/unboundedresp/unboundedresp.go
-        note: the switch in run over io.ReadAll, the decoders, io.Copy and ReadFrom.
-      - path: internal/analyzers/unboundedbody/unboundedbody.go
-        note: sinks and sinkArg.
 invariants:
   - id: response-body-reads-fire
     rule: io.ReadAll, ioutil.ReadAll, a json, xml or yaml decoder, and io.Copy, io.CopyBuffer or ReadFrom into a bytes.Buffer, strings.Builder or []byte writer, whose source is an *http.Response's Body, directly, through a local bound once to it, or through bufio.NewReader, NewReaderSize or io.TeeReader, are reported.

@@ -54,7 +54,7 @@ Pass a comma-separated list of columns; prefix with `-` for descending:
 GET /api/tickets?sort=-priority,created_at
 ```
 
-When `?sort=` is omitted, the handler falls back to primary key order. Sorting on `Hidden` or `NoQuery` fields is rejected with `400`.
+When `?sort=` is omitted, the handler falls back to primary key order. Sorting on `Hidden` or `NoQuery` fields is rejected with `400`. The filter text's `dsl.ParseSort` applies the same rule: both check a name through `filter.NewSortIndex(fields).Column`, which resolves a wire name to its column and refuses a `Hidden`, unknown or `NoQuery` name.
 
 When cursor pagination is active, `?sort=` is validated and then ignored—cursor walks always order by `EntityConfig.Pagination.CursorFields` (see [Cursor pagination](cursor-pagination.md)).
 

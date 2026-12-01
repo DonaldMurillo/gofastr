@@ -1,5 +1,5 @@
 primitive: stream.sse
-summary: Server-Sent Event framing - SSEWriter, Encode, ChunkedWriter and the one frame encoder in internal/sseframe that core/handler's SSE response type shares.
+summary: Server-Sent Event framing - SSEWriter, Encode, ChunkedWriter and the one frame encoder in internal/sseframe that core/handler's SSE response type and mcp.StreamSSE share.
 code:
   - core/stream/sse.go
   - core/stream/event.go
@@ -7,14 +7,6 @@ code:
   - internal/sseframe/
 docs:
   - framework/docs/content/events.md
-twins:
-  - job: Write an SSE data payload as one "data:" line per LF-separated line with CR and NUL removed.
-    why: "Work not yet done; the harness MCP transport also defangs event:, id:, retry: and data: inside each line and writes bytes, so it would call sseframe.Append on the defanged text."
-    sites:
-      - path: internal/sseframe/sseframe.go
-        note: Append, behind stream.Encode, SSEWriter and handler.SSE.
-      - path: framework/experimental/harness/control/mcpserver/http.go
-        note: sanitizeSSEData and defangSSEDirectives.
 invariants:
   - id: one-sse-encoder
     rule: stream.Encode, SSEWriter.WriteEvent, SSEWriter.WriteData and handler.SSE write a frame through sseframe.Append and emit the same bytes for the same id, name and data, with one exception kept for the existing wire bytes - a name that is empty once cut gives WriteEvent an empty event line that Encode and handler.SSE omit (a browser dispatches both as "message"), so for such a name WriteData is the match.
@@ -24,6 +16,13 @@ invariants:
     judge: Does this change build an SSE id, event or data line anywhere but internal/sseframe?
     applies:
       - core/handler/respond.go
+      - core/mcp/transport.go
+  - id: one-encoder-two-data-modes
+    rule: mcp.StreamSSE frames through sseframe.AppendBytes, which shares Append's id, event and frame writing and differs only in data, where CRLF, CR and LF each end a line and NUL stays, so StreamSSE and stream.Encode give the same bytes for any data without CR or NUL.
+    enforced_by:
+      - test: core/mcp.TestStreamSSEFramesLikeStreamEncode
+    applies:
+      - core/mcp/transport.go
   - id: field-values-cut-at-control-bytes
     rule: An id, an event name, a comment and LastEventID's value are cut at their first CR, LF or NUL, so no caller-supplied value can start a new SSE field.
     enforced_by:
@@ -70,3 +69,13 @@ decisions:
       - option: Delete the control bytes and keep the rest.
         why: The bytes around them rejoin into the payload being neutralised, so "X\r\nSet-Cookie:" still carries "Set-Cookie:".
     upholds: [field-values-cut-at-control-bytes]
+  - id: byte-keeping-data-mode
+    date: 2026-11-30
+    status: accepted
+    decision: sseframe gained AppendBytes, a data mode that keeps NUL and treats CR as a line break, and mcp.StreamSSE calls it; StreamSSE's own event cut and data loop are removed.
+    rejected:
+      - option: Make StreamSSE call Append.
+        why: Append deletes CR and NUL from data, and MCP replays a payload byte for byte, so a NUL in a tool result would be lost.
+      - option: Keep StreamSSE's own framing.
+        why: Its event cut and data loop were a second copy of the injection rule Append holds.
+    upholds: [one-encoder-two-data-modes]

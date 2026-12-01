@@ -548,15 +548,7 @@ func (ds *UIHost) resolveBaseURL(req *http.Request) string {
 	if base := ds.pinnedBaseURL(); base != "" {
 		return base
 	}
-	scheme := "http"
-	if req.TLS != nil {
-		scheme = "https"
-	}
-	if ds.trustedFor(req).ContainsAddr(req.RemoteAddr) {
-		if u := req.Header.Get("X-Forwarded-Proto"); u == "http" || u == "https" {
-			scheme = u
-		}
-	}
+	scheme, _ := clientip.Scheme(req, ds.trustedFor(req))
 	return scheme + "://" + req.Host
 }
 

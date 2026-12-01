@@ -6,6 +6,7 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/ids"
 	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/tool"
+	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/tool/permission"
 )
 
 // Quiet mode decides a Bash call from its argv summary, so a call's env
@@ -46,11 +47,12 @@ func TestBashSummaryShowsEnvAndCwd(t *testing.T) {
 		{`{"cmd":"git diff","cwd":"/tmp/it's here"}`, `cd '/tmp/it'\''s here' && git diff`},
 		{`{"cmd":"ls","env":{"B":"x y","A":"1"}}`, `env A=1 'B=x y' ls`},
 		{`{"cmd":"ls","cwd":"/r","env":{"PATH":""}}`, `cd /r && env PATH= ls`},
+		{`{"cmd":"ls","cwd":"/tmp/a;b$c"}`, `cd '/tmp/a;b$c' && ls`},
 		{`{"cmd":"ls","env":{"J":"j","C":"c","H":"h","A":"a","F":"f","B":"b","I":"i","E":"e","G":"g","D":"d"}}`,
 			`env A=a B=b C=c D=d E=e F=f G=g H=h I=i J=j ls`},
 	} {
-		if got := FormatArgvSummary("Bash", []byte(tc.input)); got != tc.want {
-			t.Errorf("FormatArgvSummary(%s) = %q, want %q", tc.input, got, tc.want)
+		if got := permission.ArgvSummary("Bash", []byte(tc.input)); got != tc.want {
+			t.Errorf("permission.ArgvSummary(%s) = %q, want %q", tc.input, got, tc.want)
 		}
 	}
 }

@@ -1,5 +1,5 @@
 primitive: harness.ids
-summary: Typed harness identifiers - SessionID, LogID, CallID, JTI and ClientID are distinct string types holding a prefix (sess, log, call, tok, cli), "_" and a ULID, made by New* and checked by Valid* and Parse*.
+summary: Typed harness identifiers - SessionID, LogID, CallID, JTI and ClientID are distinct string types holding a prefix (sess, log, call, tok, cli), "_" and a ULID, made by New* and checked by Valid* and Parse*; Principal holds a JTI or a ClientID.
 code:
   - framework/experimental/harness/ids/
 docs:

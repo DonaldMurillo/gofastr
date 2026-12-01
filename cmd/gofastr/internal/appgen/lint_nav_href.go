@@ -16,6 +16,7 @@ import (
 	corestatic "github.com/DonaldMurillo/gofastr/core/static"
 	"github.com/DonaldMurillo/gofastr/framework/crud"
 	"github.com/DonaldMurillo/gofastr/framework/entity"
+	"github.com/DonaldMurillo/gofastr/internal/chromehref"
 )
 
 type navHrefFinding struct{ Path, Href string }
@@ -121,7 +122,7 @@ func LintNavHrefs(bp appspec.AppSpec, projectDir string) []navHrefFinding {
 				continue
 			}
 			at := fmt.Sprintf("%s[%d]", prefix, i)
-			if path, internal := navInternalPath(item.Href); internal {
+			if path, _, internal := chromehref.Classify(item.Href); internal {
 				if routeApp.LocalePrefixes {
 					seg, rest, _ := strings.Cut(strings.TrimPrefix(path, "/"), "/")
 					locale, _ := url.PathUnescape(seg)
@@ -150,26 +151,6 @@ func LintNavHrefs(bp appspec.AppSpec, projectDir string) []navHrefFinding {
 	}
 	walk(bp.Nav, "nav")
 	return findings
-}
-
-func navInternalPath(href string) (string, bool) {
-	h := strings.SplitN(strings.SplitN(href, "#", 2)[0], "?", 2)[0]
-	if h == "" || !strings.HasPrefix(h, "/") {
-		return "", false
-	}
-	decoded, err := url.PathUnescape(h)
-	if err != nil {
-		decoded = h
-	}
-	if strings.HasPrefix(decoded, "//") || strings.Contains(decoded, `\`) {
-		return "", false
-	}
-	for seg := range strings.SplitSeq(decoded, "/") {
-		if strings.HasPrefix(seg, ":") || strings.ContainsAny(seg, "{<") {
-			return "", false
-		}
-	}
-	return h, true
 }
 
 func appSpecScreenProbeRouter(bp appspec.AppSpec) *app.Router {

@@ -2,17 +2,20 @@ primitive: stream.websocket
 summary: WebSocketConn - the RFC 6455 handshake, frame codec, read pump, keepalive and closing handshake, with no external dependency.
 code:
   - core/stream/websocket.go
+  - internal/wsframe/
 docs:
   - framework/docs/content/rtc.md
-twins:
-  - job: Parse and write RFC 6455 frames on a hijacked connection.
-    why: The harness control socket hijacks the connection itself after its own seat and token checks and reads frames on its own command loop, and WebSocketConn exposes no frame-level codec for it to call.
-    sites:
-      - path: core/stream/websocket.go
-        note: readFrame and writeFrameBy.
-      - path: framework/experimental/harness/control/ws/ws.go
-        note: Conn.readFrame, Conn.writeFrame and completeHandshake.
 invariants:
+  - id: one-frame-codec
+    rule: WebSocketConn and the harness control socket read every frame header with wsframe.ReadHeader, which refuses reserved bits, a fragmented or oversized control frame, a length not in its minimal encoding and a 64-bit length with its top bit set, refuse an unmasked client frame with wsframe.RequireMask, read the mask and payload with wsframe.ReadPayload, write each header with wsframe.AppendHeader, answer the handshake with wsframe.AcceptKey, and close with status 1002 on any of those protocol errors and 1009 on a message past the limit; each keeps only its own limits and deadlines.
+    enforced_by:
+      - test: internal/wsframe.TestReadHeaderRefusesWhatRFC6455Forbids
+      - test: internal/wsframe.TestFramesRoundTrip
+      - test: framework/experimental/harness/control/ws.TestReadFrameRefusesRFC6455ProtocolErrors
+      - test: framework/experimental/harness/control/ws.TestWSFragmentErrorsClose
+      - test: core/stream.TestProtocolErrorsCloseWithStatus
+    applies:
+      - framework/experimental/harness/control/ws/ws.go
   - id: close-frame-has-its-own-deadline
     rule: Once WebSocketConn.Close starts, every frame write before its Close frame (a keepalive Ping or a Pong included) carries Close's drain bound and the Close frame a fresh deadline of its own, so a negative WriteTimeout and a peer that stopped reading cannot block Close for good.
     enforced_by:
@@ -100,7 +103,7 @@ invariants:
     enforced_by:
       - test: core/stream.TestWSCloseHookRedPanicScrubbed
   - id: frame-protocol-errors-close-with-status
-    rule: readFrame fails the connection with 1002 for set RSV bits, a fragmented or over-125-byte control frame, a non-minimal length, an unmasked client frame, a reserved opcode or a continuation with nothing open, and with 1009 for a frame or reassembled message past ReadLimit.
+    rule: readFrame fails the connection with 1002 for set RSV bits, a fragmented or over-125-byte control frame, a non-minimal length, a 64-bit length with its top bit set, an unmasked client frame, a reserved opcode or a continuation with nothing open, and with 1009 for a frame or reassembled message past ReadLimit.
     enforced_by:
       - test: core/stream.TestProtocolErrorsCloseWithStatus
       - test: core/stream.TestNonMinimalLengthRejected
@@ -163,3 +166,13 @@ decisions:
     rejected:
       - option: Allocate the declared length up front.
         why: Twelve header bytes would pin ReadLimit of heap per socket.
+  - id: frame-codec-in-internal-wsframe
+    date: 2026-11-30
+    status: accepted
+    decision: The RFC 6455 header and payload codec and the accept key live in internal/wsframe, which core/stream and the harness control socket call; the harness's own header parse, chunked payload read, header writer and accept-key hash are removed, so the harness now also closes on reserved bits and non-minimal lengths.
+    rejected:
+      - option: Export a frame-level codec from WebSocketConn.
+        why: It would add public API to core/stream for two callers inside the module.
+      - option: Keep the harness's codec because it hijacks the connection and reads on its own command loop.
+        why: Hijacking and the loop stay the harness's; only the byte-level parse and write moved, and they hold no connection state.
+    upholds: [one-frame-codec]

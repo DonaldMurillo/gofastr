@@ -7,11 +7,13 @@ import (
 	"fmt"
 	"os"
 	"regexp"
+	"slices"
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/control"
 	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/ids"
 	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/internal/jsonredact"
+	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/internal/secretpat"
 	"github.com/DonaldMurillo/gofastr/internal/fileperm"
 )
 
@@ -175,31 +177,12 @@ func newRedactionReport() *redactionReport {
 	return &redactionReport{Counts: make(map[string]int)}
 }
 
-var deepPatterns = []struct {
-	re   *regexp.Regexp
-	kind string
-}{
-	{regexp.MustCompile(`AKIA[0-9A-Z]{16}`), "aws-access-key"},
-	{regexp.MustCompile(`ASIA[0-9A-Z]{16}`), "aws-session-key"},
-	{regexp.MustCompile(`ghp_[A-Za-z0-9]{36,}`), "github-pat"},
-	{regexp.MustCompile(`github_pat_[A-Za-z0-9_]{60,}`), "github-pat-v2"},
-	{regexp.MustCompile(`sk-(ant|or|proj)?-[A-Za-z0-9_\-]{30,}`), "api-key"},
-	{regexp.MustCompile(`Bearer\s+[A-Za-z0-9\-_\.=]{20,}`), "bearer"},
-	{regexp.MustCompile(`eyJ[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}`), "jwt"},
-	{regexp.MustCompile(`-----BEGIN [A-Z ]+PRIVATE KEY-----`), "private-key"},
-	{regexp.MustCompile(`[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}`), "email"},
-	{regexp.MustCompile(`[a-f0-9]{64,}`), "hex-token"},
-}
+var deepPatterns = append(slices.Clone(secretpat.Secrets),
+	secretpat.Pattern{Kind: "email", Re: regexp.MustCompile(`[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}`), Repl: "«redacted:email»"},
+	secretpat.Pattern{Kind: "hex-token", Re: regexp.MustCompile(`[a-f0-9]{64,}`), Repl: "«redacted:hex-token»"},
+)
 
 func deepRedact(text string) (string, map[string]int) {
 	hits := make(map[string]int)
-	out := text
-	for _, p := range deepPatterns {
-		newOut := p.re.ReplaceAllStringFunc(out, func(m string) string {
-			hits[p.kind]++
-			return "«redacted:" + p.kind + "»"
-		})
-		out = newOut
-	}
-	return out, hits
+	return secretpat.Redact(text, deepPatterns, func(kind string) { hits[kind]++ }), hits
 }

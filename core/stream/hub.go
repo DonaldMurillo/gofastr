@@ -1,25 +1,24 @@
 package stream
 
 import (
-	"sync"
 	"sync/atomic"
 )
 
 // Hub holds a set of WebSocket connections and broadcasts to them.
 type Hub struct {
-	mu          sync.RWMutex
-	connections map[*WebSocketConn]chan struct{}
-	broadcast   chan wsMessage
-	stop        chan struct{}
-	stopped     atomic.Bool
+	conns     connSet[struct{}]
+	broadcast chan wsMessage
+	stop      chan struct{}
+	stopped   atomic.Bool
 }
 
 // NewHub creates a new Hub.
 func NewHub() *Hub {
+	stop := make(chan struct{})
 	return &Hub{
-		connections: make(map[*WebSocketConn]chan struct{}),
-		broadcast:   make(chan wsMessage, 64),
-		stop:        make(chan struct{}),
+		conns:     newConnSet[struct{}](stop),
+		broadcast: make(chan wsMessage, 64),
+		stop:      stop,
 	}
 }
 
@@ -28,27 +27,12 @@ func (h *Hub) Run() {
 	for {
 		select {
 		case <-h.stop:
-			h.mu.Lock()
-			conns := make([]*WebSocketConn, 0, len(h.connections))
-			for conn := range h.connections {
-				conns = append(conns, conn)
-			}
-			h.connections = nil
-			h.mu.Unlock()
-
-			var wg sync.WaitGroup
-			for _, c := range conns {
-				wg.Add(1)
-				go func(cc *WebSocketConn) {
-					defer wg.Done()
-					cc.Close()
-				}(c)
-			}
+			h.conns.closeAll()
 			return
 
 		case msg := <-h.broadcast:
-			h.mu.RLock()
-			for conn := range h.connections {
+			h.conns.mu.RLock()
+			for conn := range h.conns.conns {
 				select {
 				case <-conn.Closed():
 					continue
@@ -60,7 +44,7 @@ func (h *Hub) Run() {
 				default:
 				}
 			}
-			h.mu.RUnlock()
+			h.conns.mu.RUnlock()
 		}
 	}
 }
@@ -70,37 +54,12 @@ func (h *Hub) Register(conn *WebSocketConn) {
 	if h.stopped.Load() {
 		return
 	}
-	h.mu.Lock()
-	if h.connections == nil {
-		h.mu.Unlock()
-		return
-	}
-	if _, ok := h.connections[conn]; ok {
-		h.mu.Unlock()
-		return
-	}
-	stop := make(chan struct{})
-	h.connections[conn] = stop
-	h.mu.Unlock()
-
-	go func() {
-		select {
-		case <-conn.Closed():
-			h.Unregister(conn)
-		case <-stop:
-		case <-h.stop:
-		}
-	}()
+	h.conns.put(conn, struct{}{}, false)
 }
 
 // Unregister removes a connection without closing it.
 func (h *Hub) Unregister(conn *WebSocketConn) {
-	h.mu.Lock()
-	if stop, ok := h.connections[conn]; ok {
-		close(stop)
-		delete(h.connections, conn)
-	}
-	h.mu.Unlock()
+	h.conns.remove(conn)
 }
 
 // Broadcast queues a text message for every connection without blocking;
@@ -165,7 +124,5 @@ func (h *Hub) Stop() {
 
 // Count returns the number of active connections.
 func (h *Hub) Count() int {
-	h.mu.RLock()
-	defer h.mu.RUnlock()
-	return len(h.connections)
+	return h.conns.count()
 }

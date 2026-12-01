@@ -688,7 +688,7 @@ func (q *RedisQueue) Nack(ctx context.Context, claimed Job) error {
 	}
 
 	dest := q.queueName
-	if job.Attempts >= job.MaxAttempts || pastMaxAge(job, q.now()) {
+	if _, dead := retryAt(job, nil, q.now(), 0); dead {
 		dest = q.deadLetterQueue
 	}
 

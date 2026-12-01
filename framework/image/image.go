@@ -17,18 +17,16 @@ import (
 )
 
 // DefaultMaxPixels caps decoded image area at 64 MP.
-const DefaultMaxPixels int64 = 64 * 1024 * 1024
+const DefaultMaxPixels int64 = jpegcost.DefaultMaxPixels
 
 // DefaultMaxSourceBytes caps the source bytes decode buffers, 64 MiB.
 const DefaultMaxSourceBytes int64 = 64 << 20
 
 // DefaultMaxJPEGScans caps the scans a JPEG may carry.
-const DefaultMaxJPEGScans = 64
+const DefaultMaxJPEGScans = jpegcost.DefaultMaxScans
 
 // DefaultMaxJPEGScanPixels is the default JPEG scans-times-pixels budget.
-const DefaultMaxJPEGScanPixels = jpegScanWalksAtPixelCap * DefaultMaxPixels
-
-const jpegScanWalksAtPixelCap = 10
+const DefaultMaxJPEGScanPixels = jpegcost.ScanWalksAtPixelCap * DefaultMaxPixels
 
 // Config holds knobs that propagate through a pipeline.
 type Config struct {
@@ -52,7 +50,7 @@ type Config struct {
 }
 
 // DefaultMaxProgressiveJPEGBytes caps a progressive JPEG's coefficients.
-const DefaultMaxProgressiveJPEGBytes int64 = 512 << 20
+const DefaultMaxProgressiveJPEGBytes int64 = jpegcost.DefaultMaxCoeffBytes
 
 // Image is the pipeline value; every transformation returns a new one.
 type Image struct {
@@ -160,28 +158,12 @@ func decodeBytes(data []byte, cfg Config) (out *Image, err error) {
 		return nil, ErrDecompressionBomb
 	}
 	if format == FormatJPEG {
-		maxScans := cfg.MaxJPEGScans
-		if maxScans <= 0 {
-			maxScans = DefaultMaxJPEGScans
-		}
-		scans := countJPEGScans(data)
-		if scans > maxScans {
-			return nil, fmt.Errorf("%w: JPEG carries %d scans (max %d)", ErrDecompressionBomb, scans, maxScans)
-		}
-		pixels := int64(icfg.Width) * int64(icfg.Height)
-		if budget := jpegScanBudget(cfg); int64(scans) > budget/pixels {
-			return nil, fmt.Errorf("%w: JPEG carries %d scans of %d pixels (budget %d pixel-scans)", ErrDecompressionBomb, scans, pixels, budget)
-		}
-		maxCoeff := cfg.MaxProgressiveJPEGBytes
-		if maxCoeff <= 0 {
-			maxCoeff = DefaultMaxProgressiveJPEGBytes
-		}
-		n, ok := jpegcost.ProgressiveCoeffBytes(data)
-		if !ok {
-			return nil, fmt.Errorf("%w: cannot estimate JPEG coefficient memory", ErrDecompressionBomb)
-		}
-		if n > maxCoeff {
-			return nil, fmt.Errorf("%w: progressive JPEG needs %d bytes of coefficients (max %d)", ErrDecompressionBomb, n, maxCoeff)
+		dims := func() (int, int, error) { return icfg.Width, icfg.Height, nil }
+		if err := jpegcost.CheckDecode(data, dims, jpegcost.Limits{
+			MaxPixels: cfg.MaxPixels, MaxScans: cfg.MaxJPEGScans,
+			MaxScanPixels: cfg.MaxJPEGScanPixels, MaxCoeffBytes: cfg.MaxProgressiveJPEGBytes,
+		}); err != nil {
+			return nil, fmt.Errorf("%w: %v", ErrDecompressionBomb, err)
 		}
 	}
 	img, _, err := stdimage.Decode(bytes.NewReader(data))
@@ -197,45 +179,6 @@ func decodeBytes(data []byte, cfg Config) (out *Image, err error) {
 		frames = countGIFFrames(data)
 	}
 	return &Image{img: img, format: format, orient: orient, frames: frames, cfg: cfg}, nil
-}
-
-func jpegScanBudget(cfg Config) int64 {
-	if cfg.MaxJPEGScanPixels > 0 {
-		return cfg.MaxJPEGScanPixels
-	}
-	if cfg.MaxPixels > math.MaxInt64/jpegScanWalksAtPixelCap {
-		return math.MaxInt64
-	}
-	return jpegScanWalksAtPixelCap * cfg.MaxPixels
-}
-
-func countJPEGScans(d []byte) int {
-	n := 0
-	for i := 2; i+1 < len(d); {
-		if d[i] != 0xFF {
-			i++
-			continue
-		}
-		m := d[i+1]
-		switch {
-		case m == 0xFF:
-			i++
-			continue
-		case m == 0x00 || m == 0x01 || m == 0xD8 || (m >= 0xD0 && m <= 0xD7):
-			i += 2
-			continue
-		case m == 0xD9:
-			return n
-		}
-		if m == 0xDA {
-			n++
-		}
-		if i+3 >= len(d) {
-			return n
-		}
-		i += 2 + (int(d[i+2])<<8 | int(d[i+3]))
-	}
-	return n
 }
 
 func countGIFFrames(data []byte) int {

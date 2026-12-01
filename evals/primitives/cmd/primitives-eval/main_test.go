@@ -208,7 +208,7 @@ func TestGradingIgnoresWhatTheAgentCommitted(t *testing.T) {
 	git("commit", "-q", "-m", "agent")
 	write("a/c_test.go", "package a // added, untracked\n")
 
-	changed, err := changedSince(t.Context(), dir, start)
+	changed, err := changedSince(t.Context(), nil, dir, start)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -220,7 +220,7 @@ func TestGradingIgnoresWhatTheAgentCommitted(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer root.Close()
-	if err := restoreTests(dir, root, start); err != nil {
+	if err := restoreTests(t.Context(), nil, dir, root, start); err != nil {
 		t.Fatal(err)
 	}
 	if got, _ := root.ReadFile("a/a_test.go"); string(got) != "package a // original\n" {
@@ -352,6 +352,59 @@ func TestATwinThatDidNotRunIsNotDroppedFromTheTotal(t *testing.T) {
 	scoreReplay(c, []byte("FAIL\texample.test/framework/access [build failed]\n"), errors.New("exit status 1"), 1, 1)
 	if c.Outcome != outcomeBroke || c.TwinsNotRun != 1 || !strings.Contains(c.Note, "1 did not run") {
 		t.Errorf("no result at all gave %s, %d not run, note %q: want broke with the twin counted", c.Outcome, c.TwinsNotRun, c.Note)
+	}
+}
+
+func TestAGoTestThatNeverStartedIsAnError(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the test links git into a PATH of its own")
+	}
+	git, err := exec.LookPath("git")
+	if err != nil {
+		t.Skip("no git")
+	}
+	cells := map[string]task{
+		"tests":  {Packages: []string{"./a/"}, Tests: "TestA"},
+		"replay": {Packages: []string{"./framework/outbox/"}, Graders: "outbox-lagging-consumer"},
+	}
+	dirs, starts := map[string]string{}, map[string]string{}
+	for name := range cells {
+		dir := t.TempDir()
+		for file, body := range map[string]string{
+			"a/a.go":                     "package a\n",
+			"a/a_test.go":                "package a\n",
+			"framework/outbox/outbox.go": "package outbox\n",
+		} {
+			if err := os.MkdirAll(filepath.Join(dir, filepath.Dir(file)), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(dir, file), []byte(body), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for _, args := range [][]string{{"init", "-q"}, {"add", "-A"}, {"-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "-m", "start"}} {
+			if _, err := gitOutput(dir, args...); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if starts[name], err = gitOutput(dir, "rev-parse", "HEAD"); err != nil {
+			t.Fatal(err)
+		}
+		dirs[name] = dir
+	}
+	// git is on PATH and go is not, so grading gets as far as go test,
+	// which cannot start.
+	bin := t.TempDir()
+	if err := os.Symlink(git, filepath.Join(bin, "git")); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin)
+	for name, tk := range cells {
+		c := &cell{task: tk, start: starts[name]}
+		gradeTests(t.Context(), config{repo: dirs[name]}, c, dirs[name])
+		if c.Outcome != outcomeError || !strings.Contains(c.Note, "go test did not start") {
+			t.Errorf("%s: outcome %s, note %q; want an error saying go test did not start, not a cell that broke", name, c.Outcome, c.Note)
+		}
 	}
 }
 
@@ -738,7 +791,7 @@ func TestRestoreTestsWaitsOutAGitTheCLILeftRunning(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer root.Close()
-	if err := restoreTests(dir, root, start); err != nil {
+	if err := restoreTests(t.Context(), nil, dir, root, start); err != nil {
 		t.Fatalf("restoreTests while a lingering git held the index: %v", err)
 	}
 	if got, _ := root.ReadFile("a_test.go"); string(got) != "package a // original\n" {

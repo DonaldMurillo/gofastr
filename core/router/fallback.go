@@ -183,29 +183,18 @@ func (r *Router) NotFound(handler http.Handler) {
 
 // WrapNotFound replaces the 404 handler with mw(next), next being the previous handler, and the chain runs once.
 func (r *Router) WrapNotFound(mw func(next http.Handler) http.Handler) {
-	r.mu.Lock()
-	prev := r.notFound
-	var next http.Handler = http.NotFoundHandler()
-	switch {
-	case prev != nil:
-		if cr, ok := prev.(*cachedRoute); ok {
-			next = cr.raw
-		} else {
-			next = prev
-		}
-	case r.parent != nil:
-		next = r.delegateFallback(ownNotFound, http.NotFoundHandler())
-	}
-	r.notFound = newCachedRoute(mw(next), r, "", "")
-	r.mu.Unlock()
-	r.registerFallback()
+	r.wrapFallback(&r.notFound, ownNotFound, http.NotFoundHandler(), mw)
 }
 
 // WrapMethodNotAllowed is WrapNotFound for the 405 handler.
 func (r *Router) WrapMethodNotAllowed(mw func(next http.Handler) http.Handler) {
+	r.wrapFallback(&r.methodNotAllowed, ownMethodNotAllowed, http.HandlerFunc(plainMethodNotAllowed), mw)
+}
+
+func (r *Router) wrapFallback(slot *http.Handler, own func(*Router) http.Handler, def http.Handler, mw func(next http.Handler) http.Handler) {
 	r.mu.Lock()
-	prev := r.methodNotAllowed
-	var next http.Handler = http.HandlerFunc(plainMethodNotAllowed)
+	prev := *slot
+	next := def
 	switch {
 	case prev != nil:
 		if cr, ok := prev.(*cachedRoute); ok {
@@ -214,9 +203,9 @@ func (r *Router) WrapMethodNotAllowed(mw func(next http.Handler) http.Handler) {
 			next = prev
 		}
 	case r.parent != nil:
-		next = r.delegateFallback(ownMethodNotAllowed, http.HandlerFunc(plainMethodNotAllowed))
+		next = r.delegateFallback(own, def)
 	}
-	r.methodNotAllowed = newCachedRoute(mw(next), r, "", "")
+	*slot = newCachedRoute(mw(next), r, "", "")
 	r.mu.Unlock()
 	r.registerFallback()
 }

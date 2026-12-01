@@ -41,6 +41,9 @@ func New(id ids.ClientID, class control.IdentityClass, bus *engine.Bus, mux Disp
 // ID implements control.Client.
 func (c *Client) ID() ids.ClientID { return c.id }
 
+// Principal implements control.Client; an in-process client holds no token, so it is its own principal.
+func (c *Client) Principal() ids.Principal { return ids.Principal(c.id) }
+
 // IdentityClass implements control.Client.
 func (c *Client) IdentityClass() control.IdentityClass { return c.class }
 

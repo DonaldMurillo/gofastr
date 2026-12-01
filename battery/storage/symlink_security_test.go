@@ -16,16 +16,16 @@ import (
 
 // Pins symlink-escape refusal at every battery/storage LocalStorage
 // surface, found by the 2026-09-04 red-probe round; fixed by replacing
-// the lexical-only fullPath check with resolvePath, which proves
+// the lexical-only fullPath check with upload.LocalStorage.resolve, which proves
 // containment on the symlink-resolved chain via the shared
 // upload.ResolveUnderRoot before any filesystem call.
 // Property: storage-root containment must be enforced on the RESOLVED path at every
-// filesystem sink. validateKey checks the key lexically only; a symlinked
+// filesystem sink. sanitizeKey checks the key lexically only; a symlinked
 // directory — or a symlinked leaf — inside BaseDir must not funnel reads,
 // writes, existence checks, or deletes outside the root.
-// Surfaces: battery/storage/local.go:Save, battery/storage/local.go:open (serves
-// Get and GetRange), battery/storage/local.go:Delete,
-// battery/storage/local.go:Exists — all behind resolvePath. core/upload's
+// Surfaces: core/upload/local.go:Save, core/upload/local.go:open (serves
+// Get and GetRange), core/upload/local.go:Delete,
+// core/upload/local.go:Exists — all behind upload.LocalStorage.resolve. core/upload's
 // LocalStorage holds the same line through the same helper
 // (TestLocalStorageRefusesSymlinkEscape).
 func TestLocalStorageSymlinkEscapeRefused(t *testing.T) {

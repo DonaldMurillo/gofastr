@@ -158,7 +158,7 @@ func TestHumanize(t *testing.T) {
 
 // HTML escapes the translated text, drops markup values into their
 // placeholders in one pass (a value holding "{{verb}}" stays as written),
-// and leaves an unknown placeholder as text.
+// and leaves an unknown placeholder, up to the first }}, as text, as Fill does.
 func TestHTMLEscapesTextNotValues(t *testing.T) {
 	cat := i18n.NewMapCatalog()
 	cat.Set("fr", AdminActivityLine.Key(), i18n.Message{Text: "<i>{{actor}}</i> a {{verb}} {{record}} {{nope}} {{x {{verb}} <u>"})
@@ -166,7 +166,7 @@ func TestHTMLEscapesTextNotValues(t *testing.T) {
 	got := HTML(ctx, AdminActivityLine, map[string]render.HTML{
 		"actor": "<b>{{verb}}</b>", "verb": render.Text("créé & co"), "record": `<a href="/r/1">INV-1</a>`,
 	})
-	want := `&lt;i&gt;<b>{{verb}}</b>&lt;/i&gt; a créé &amp; co <a href="/r/1">INV-1</a> {{nope}} {{x créé &amp; co &lt;u&gt;`
+	want := `&lt;i&gt;<b>{{verb}}</b>&lt;/i&gt; a créé &amp; co <a href="/r/1">INV-1</a> {{nope}} {{x {{verb}} &lt;u&gt;`
 	if string(got) != want {
 		t.Fatalf("HTML = %q\nwant        %q", got, want)
 	}

@@ -25,6 +25,9 @@ type (
 	ClientID  string
 )
 
+// Principal is who drives a control client: a verified token's JTI, or a ClientID when no token is in play.
+type Principal string
+
 // NewSessionID returns a fresh SessionID.
 func NewSessionID() SessionID { return SessionID(ulid.MustNewPrefixed(PrefixSession)) }
 

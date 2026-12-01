@@ -67,54 +67,32 @@ func (b *Broadcaster) Send(e Event) {
 	}
 }
 
-// sseSeatsPerPrincipal is the per-principal cap on concurrent ServeSSE
-// streams: the same number as core/stream's defaultSeatsPerPrincipal and
-// framework/crud's defaultEventStreamSeats, so the three seat policies in
-// the tree read as one number. Each seat is a goroutine plus a buffered
-// channel, so an uncounted stream surface is a memory/fd exhaustion
-// target for a single caller.
-const sseSeatsPerPrincipal = 16
+// sseSeatsPerPrincipal is the per-principal cap on concurrent ServeSSE streams.
+var sseSeatsPerPrincipal = stream.SeatCap(0)
 
-// sseSeatRegistry counts resident ServeSSE streams per principal. This
-// transport is unauthenticated, so the principal is the TCP peer's host
-// (every anonymous connection from one origin shares one bucket — the
-// same posture framework/crud's event stream takes for anonymous
-// callers). The policy is refuse-at-connect: the principal at its cap
-// gets a 429 and holds nothing.
+type sseSeat struct{ principal string }
+
+// sseSeatRegistry seats ServeSSE streams per TCP peer host, refusing at the cap.
 type sseSeatRegistry struct {
 	mu    sync.Mutex
-	seats map[string]int
+	order map[string][]*sseSeat
 }
 
-// admit seats one stream for principal, reporting whether it was
-// admitted. Over-cap callers are refused, not queued. This is not
-// core/stream.AdmitSeat and stays a plain counter: the policy is
-// refuse-only, so there is no EvictOldest arm, no FIFO to splice, and
-// no channel to close on admission; kiln/live also keeps no
-// core/stream dependency, and AdmitSeat's SeatMember shape (a done
-// channel plus FIFO order) would be state nothing here reads.
-func (r *sseSeatRegistry) admit(principal string) bool {
+func (r *sseSeatRegistry) admit(principal string) (*sseSeat, bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.seats == nil {
-		r.seats = map[string]int{}
+	if r.order == nil {
+		r.order = map[string][]*sseSeat{}
 	}
-	if r.seats[principal] >= sseSeatsPerPrincipal {
-		return false
-	}
-	r.seats[principal]++
-	return true
+	return stream.AdmitSeatFunc(r.order, principal, sseSeatsPerPrincipal, stream.SeatOverflowRefuse,
+		func(principal string) *sseSeat { return &sseSeat{principal: principal} },
+		func(*sseSeat) {})
 }
 
-// release frees a seat when its stream ends; idempotent per admission.
-func (r *sseSeatRegistry) release(principal string) {
+func (r *sseSeatRegistry) release(seat *sseSeat) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if n := r.seats[principal]; n <= 1 {
-		delete(r.seats, principal)
-	} else {
-		r.seats[principal] = n - 1
-	}
+	stream.SpliceSeat(r.order, seat.principal, seat)
 }
 
 // sseSeatPrincipal derives the seat-bucket identity from the TCP peer.
@@ -136,13 +114,13 @@ func (l *Live) ServeSSE(w http.ResponseWriter, r *http.Request) {
 	// most sseSeatsPerPrincipal resident streams (a goroutine plus a
 	// buffered channel each), the 17th is answered 429 at connect. The
 	// seat is held until the handler returns.
-	principal := sseSeatPrincipal(r)
-	if !l.sseSeats.admit(principal) {
+	seat, ok := l.sseSeats.admit(sseSeatPrincipal(r))
+	if !ok {
 		w.Header().Set("Retry-After", "1")
 		http.Error(w, "too many event streams", http.StatusTooManyRequests)
 		return
 	}
-	defer l.sseSeats.release(principal)
+	defer l.sseSeats.release(seat)
 
 	if _, ok := w.(http.Flusher); !ok {
 		http.Error(w, "streaming unsupported", http.StatusInternalServerError)

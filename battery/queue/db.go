@@ -835,16 +835,7 @@ func (q *DBQueue) settleFailure(ctx context.Context, job Job, reason error) (dea
 	if stored.CreatedAt, err = query.ParseDBTime(createdAt); err != nil {
 		return false, fmt.Errorf("queue: decode job %q created_at: %w", job.ID, err)
 	}
-	dead = stored.Attempts >= stored.MaxAttempts || errors.Is(reason, ErrPermanent)
-	next := now
-	if !dead {
-		if d, ok := retryDelayFrom(reason); ok {
-			next = now.Add(d)
-		} else {
-			next = now.Add(q.retryDelay(stored.Attempts))
-		}
-		dead = pastMaxAge(stored, next)
-	}
+	next, dead := retryAt(stored, reason, now, q.retryDelay(stored.Attempts))
 	if dead {
 		stmt := fmt.Sprintf(`UPDATE %s SET status='failed', updated_at = $1,
 			last_error = CASE WHEN $2 = '' THEN last_error ELSE $2 END

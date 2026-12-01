@@ -2,7 +2,6 @@ package ui
 
 import (
 	"context"
-	"html/template"
 	"sort"
 	"strings"
 
@@ -90,7 +89,7 @@ func Form(cfg FormConfig, fields ...render.HTML) render.HTML {
 
 	if method == "POST" && cfg.Ctx != nil {
 		if tok := middleware.TokenFromContext(cfg.Ctx); tok != "" {
-			body = append(body, csrfHiddenInput(middleware.MaskCSRFToken(tok)))
+			body = append(body, render.HTML(middleware.CSRFHiddenInput(middleware.MaskCSRFToken(tok))))
 		}
 	}
 	body = append(body, fields...)
@@ -153,14 +152,6 @@ func splitFormAttrs(extra html.Attrs) (request, plain html.Attrs) {
 		}
 	}
 	return request, plain
-}
-
-const csrfFormField = "_csrf"
-
-func csrfHiddenInput(tok string) render.HTML {
-	//gofastr:allow(GOFASTR1403) the token goes through template.HTMLEscapeString
-	return render.HTML(`<input type="hidden" name="` + csrfFormField +
-		`" value="` + template.HTMLEscapeString(tok) + `">`)
 }
 
 // FormFieldFor renders a FormField whose Error is errs[name].

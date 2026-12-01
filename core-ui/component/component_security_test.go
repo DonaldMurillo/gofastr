@@ -89,7 +89,7 @@ func TestSafeRenderFallbackScrubsPanicValue(t *testing.T) {
 	if n := len(string(html)); n > (4<<10)+512 {
 		t.Errorf("fallback UI did not truncate the panic value: %d bytes", n)
 	}
-	if !strings.Contains(string(html), "…(truncated)") {
+	if !strings.Contains(string(html), " … (truncated)") {
 		t.Errorf("fallback UI missing the truncation marker:\n%.200s", string(html))
 	}
 }

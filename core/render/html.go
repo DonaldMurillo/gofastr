@@ -35,13 +35,15 @@ func Raw(s string) HTML {
 
 // Attr returns key="value" with value escaped, or "" when key is not ASCII letters, digits, -, _ and : or starts with on.
 func Attr(key, value string) string {
-	if !isSafeAttrKey(key) {
+	if !SafeAttrName(key) {
 		return ""
 	}
 	return key + `="` + Escape(value) + `"`
 }
 
-func isSafeAttrKey(key string) bool {
+// SafeAttrName reports whether key is ASCII letters, digits, -, _ and :,
+// not empty and not starting with on: the attribute names Attr writes.
+func SafeAttrName(key string) bool {
 	if key == "" {
 		return false
 	}

@@ -24,14 +24,14 @@ const (
 func RecoveryFn(getLogger func() *slog.Logger) Middleware {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			rw := &recoveryWriter{ResponseWriter: w}
+			rw := &recoveryWriter{statusRecorder: statusRecorder{ResponseWriter: w}}
 			defer func() {
 				if err := recover(); err != nil {
 					if err == http.ErrAbortHandler {
 						panic(err)
 					}
 					err, stack, cut := unwrapPanic(err)
-					cut = cut || rw.started
+					cut = cut || rw.started()
 					if stack == nil {
 						stack = debug.Stack()
 					}
@@ -85,32 +85,14 @@ func unwrapPanic(v any) (val any, stack []byte, cut bool) {
 }
 
 type recoveryWriter struct {
-	http.ResponseWriter
-	started bool
-	status  int
+	statusRecorder
+	hijacked bool
 }
 
-func (w *recoveryWriter) WriteHeader(code int) {
-	w.ResponseWriter.WriteHeader(code)
-	if code >= 200 || code == http.StatusSwitchingProtocols {
-		w.markStarted(code)
-	}
-}
-
-func (w *recoveryWriter) markStarted(code int) {
-	w.started = true
-	if w.status == 0 {
-		w.status = code
-	}
-}
-
-func (w *recoveryWriter) Write(b []byte) (int, error) {
-	w.markStarted(http.StatusOK)
-	return w.ResponseWriter.Write(b)
-}
+func (w *recoveryWriter) started() bool { return w.wroteHeader || w.hijacked }
 
 func (w *recoveryWriter) FlushError() error {
-	w.markStarted(http.StatusOK)
+	w.latchImplicit()
 	return http.NewResponseController(w.ResponseWriter).Flush()
 }
 
@@ -119,17 +101,15 @@ func (w *recoveryWriter) Flush() { _ = w.FlushError() }
 func (w *recoveryWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
 	conn, brw, err := http.NewResponseController(w.ResponseWriter).Hijack()
 	if err == nil {
-		w.started = true
+		w.hijacked = true
 	}
 	return conn, brw, err
 }
 
 func (w *recoveryWriter) ReadFrom(src io.Reader) (int64, error) {
-	w.markStarted(http.StatusOK)
+	w.latchImplicit()
 	return io.Copy(w.ResponseWriter, src)
 }
-
-func (w *recoveryWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 
 func (w *recoveryWriter) Push(target string, opts *http.PushOptions) error {
 	if pu, ok := w.ResponseWriter.(http.Pusher); ok {

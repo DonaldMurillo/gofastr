@@ -27,7 +27,7 @@ import (
 // refuses the second spelling instead of overwriting. Objects written by
 // other tools directly into BaseDir with folded spellings are still the
 // filesystem's behaviour, not the store's.
-// Surfaces: battery/storage/local.go::Save (the only write surface; the
+// Surfaces: core/upload/local.go::Save (the only write surface; the
 // guard runs before both the os.Root path and the saveResolveThenOpen
 // fallback, and covers DIRECTORY components too, so "tenanta/new.txt"
 // cannot be planted inside an existing "TenantA/" namespace). The memory

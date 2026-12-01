@@ -26,6 +26,50 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Added
 
+- **`upload.LocalOption`, `upload.WithPermissions`, `upload.WithTempDir`
+  and `upload.LocalStorage.BaseDir`.** `upload.NewLocalStorage` takes
+  `battery/storage`'s options, because `storage.LocalStorage` is now
+  `upload.LocalStorage` and the two packages share one local backend. See
+  [Storage](framework/docs/content/storage.md#the-local-backend).
+- **`mcp.NegotiateProtocolVersion`, `mcp.VersionHeaderError`,
+  `mcp.DecodeEnvelope`, `mcp.DecodeRequest`, `mcp.HTTPHeaderRefusal`,
+  `mcp.EnvelopeRefusal` and `mcp.ToolNotFound`** export core/mcp's
+  `initialize` negotiation, its `MCP-Protocol-Version` check, its strict
+  envelope decode, its notification, HTTP header and id/version checks and
+  its unknown-tool answer. The harness control-plane MCP server now runs
+  all of them, so it refuses a `jsonrpc` other than 2.0, a missing one, an
+  object or array id and a per-request revision header as core/mcp does,
+  and it answers `ping`. See [MCP](framework/docs/content/mcp.md).
+- **`handler.ErrorBody` and `handler.ErrorStatus`** build the flat JSON
+  error envelope and clamp its status to 400-599. `handler.WriteError`,
+  the auth battery, the CRUD routes and the admin's ops posts all use
+  them, so the auth battery no longer sends an empty `"reason"`,
+  `WriteError`'s keys now come in sorted order, and an admin ops refusal
+  sent as JSON now carries `"code"`, `"success":false` and its result name
+  as `"reason"` beside `"error"` and `"fields"`. See
+  [Core packages](framework/docs/content/core-packages.md).
+
+- **`headless.DropHooks`, `DropListHooks` and `DropStatusHooks`** return
+  the attributes the file drop module binds, for a component that lays out
+  its own drop zone; `headless.FileUpload` and `ui.FileDropzone` use them,
+  and their markup is unchanged.
+- **`upload.CheckKeySegment`** reports whether a string can be one path
+  segment of a key `upload.LocalStorage.Save` accepts. See
+  [Storage](framework/docs/content/storage.md#the-local-backend).
+- **`netguard.LoopbackGuards`, `netguard.HostAllowed` and
+  `netguard.IsWildcardHost`** compute and check the Host and Origin
+  allow-lists of a local-only server from the address it bound. They moved
+  out of the CLI, and the harness web sidecar now pins its Host with them
+  instead of admitting any loopback host. See
+  [Core packages](framework/docs/content/core-packages.md).
+- **`textsafe.StripANSI`** removes whole escape sequences (CSI, OSC, DCS,
+  SOS, PM, APC, 7-bit and 8-bit, an 8-bit introducer as UTF-8 or as a raw
+  byte) with their parameters. The harness TUI's
+  modals and the dev hold page use it. See
+  [Core packages](framework/docs/content/core-packages.md).
+- `migrate.DialectLabel` renders a dialect the way the `app_routines` MCP
+  tool shows it, `all` for a routine with no dialect.
+
 - **Owner and tenant webhook subscribers (opt-in)**: `webhook.Options.Scoped`
   with `webhook.WithSQLScoping()` lets an app's users register their own
   webhooks that hear only about their own (or their tenant's) records.
@@ -103,6 +147,31 @@ few lines, and link the PR or the docs page for the rest.
   re-checks each webhook's account and reads bridged events as the
   webhook's owner. See
   [Self-service routes](framework/docs/content/webhooks.md#the-same-operations-from-go).
+- **`middleware.CSRFHiddenInput(masked)`** returns the hidden `_csrf`
+  input for a masked CSRF token, and `middleware.CSRFFormField` names the
+  field. `ui.Form` and `battery/auth`'s `CSRFInputHTML` and
+  `CSRFInputFromCtx` render through it. See
+  [Security](framework/docs/content/security.md#masked-tokens).
+- **`stream.AdmitSeatFunc` and `stream.SeatCap`** in `core/stream`:
+  `AdmitSeat` with an eviction callback, and the per-caller cap it applies
+  (16 for 0). The MCP server's SSE subscriber seats now go through them. See
+  [Core packages](framework/docs/content/core-packages.md#corestream).
+- **`moduleproto.EncodeFrame(f, maxFrameBytes)`** marshals a process-module
+  frame and returns `*moduleproto.OvercapError` when it passes the cap. The
+  codec and the host's `413` check for `module.http` both use it. See
+  [Process modules](framework/docs/content/process-modules.md).
+- **`schema.FieldProperty(f)`** in `core/schema` returns the JSON Schema
+  property that `schema.JSONSchema` and `openapi.FieldToSchema` now both
+  build on. `JSONSchema` changes to match the OpenAPI output: a decimal
+  field no longer carries `minimum`/`maximum` (a string cannot be bounded
+  that way), and an `Enum` with no values has no `enum` key instead of an
+  empty or null one. See
+  [Core packages](framework/docs/content/core-packages.md#coreschema).
+- **`query.ProbePostgres(ctx, q)`** in `core/query` asks once for
+  `SELECT version()` and reports whether the banner names PostgreSQL, or
+  the query's error. `query.IsPostgres`, `migrate.DetectDialectStrictContext`
+  and the CRUD handler's dialect probe all call it. See
+  [Migrations](framework/docs/content/migrations.md).
 - **Project CLI plugins can declare `go_package` and `config`**
   in `gofastr.settings.yml`. `gofastr plugin trust` builds and verifies the Go
   command before caching its executable. See
@@ -145,8 +214,149 @@ few lines, and link the PR or the docs page for the rest.
   `ctx` ends, returning its error. See
   [Migrations](framework/docs/content/migrations.md)
   ([#908](https://github.com/DonaldMurillo/gofastr/pull/908)).
+- **Kiln's prefix and hook rules as Go values.** `world.CleanAPIPrefix`
+  returns an `api_prefix` as the app mounts entity CRUD, without the
+  leading slash (`v1//api` gives `v1/api`). `world.HookTypes` maps each
+  hook `when` value, `before_create` to `after_list`, to its
+  `hook.HookType`; the app spec checks read it too. See
+  [Kiln](framework/docs/content/kiln.md#api-prefix-and-hook-points)
+  ([#992](https://github.com/DonaldMurillo/gofastr/pull/992)).
+- **Helpers that `gofastr` commands and the framework now share**:
+  `dev.LiveReloadKept(loopback)` is the rule for keeping the livereload
+  stream on a listener. `credstore.DirKey` and `credstore.OpenDir` resolve
+  the harness credential key and open `creds.enc` in a config directory;
+  `DirKey` returns `credstore.ErrNoKey` when it has neither a 32-byte
+  machine key nor a passphrase. `filter.NewSortIndex(fields).Column`
+  resolves a sort name to its column, or refuses a hidden, unknown or
+  `no_query` name (`filter.SortIndex`). `urlsafe.InlineRaster` reports
+  whether a string is a data URI image the page will paint.
+  `i18n.Expand` walks the `{{name}}` placeholders in a string
+  ([#992](https://github.com/DonaldMurillo/gofastr/pull/992)).
 
 ### Changed
+
+- **BREAKING: `upload.LocalStorage.Delete` on a missing key now returns nil**
+  instead of an error wrapping `os.ErrNotExist`. A key naming a directory
+  also returns nil and leaves the directory, as `storage.LocalStorage`
+  already did. Code that checked `errors.Is(err, os.ErrNotExist)` keeps
+  working.
+- **BREAKING: `upload.LocalStorage.Save` refuses a key that is not portable to
+  Windows** with `upload.ErrInvalidKey`, as `storage.LocalStorage` did: a
+  key holding a control byte or a `:`, one starting with `\`, or one with a
+  segment that ends in a dot or a space (`x.`) or is a Windows device name
+  before its first dot (`aux/x`, `dir/con.txt`; CON, PRN, AUX, NUL,
+  COM1-9, LPT1-9 in any case). Other characters Windows forbids, such as
+  `<` or `?`, are still accepted. Objects already
+  stored under such keys stay readable and removable.
+- **`upload.UniqueFilename` mints only keys `upload.LocalStorage.Save`
+  accepts.** A filename ending in a dot or a space (`report.`, `notes .`)
+  loses that trailing extension, and one starting with a Windows device
+  name (`con.tar.gz`) gets an underscore after it, so `upload.Handler` and
+  file fields store it instead of answering `500`.
+- **BREAKING: an entity with a file or image field is refused at registration** when
+  the entity or field name is a Windows device name (`aux`, `con`, `nul`)
+  or ends in a dot or space, since every upload under it would fail. See
+  [Uploads](framework/docs/content/uploads.md).
+- **`upload.LocalStorage` reads refuse a key holding a NUL byte** with
+  `upload.ErrInvalidKey` (a `400` from `upload.ServeHandler`, not a `500`),
+  answer a canceled context with its error, and word their errors like
+  `storage.LocalStorage`'s: `storage: open "<key>": ...`.
+- **`storage.LocalStorage` and `storage.LocalOption` are aliases of the
+  `upload` types**, and a store built with `WithPermissions(0)` or as a
+  bare struct saves files `0o600` instead of mode `0`.
+- **The harness MCP server speaks the revisions core/mcp speaks.**
+  `initialize` negotiates 2025-11-25, 2025-06-18 or 2025-03-26 instead of
+  always answering 2024-11-05; over HTTP an unsupported or repeated
+  `MCP-Protocol-Version` header is answered `400` with `-32600`; an
+  unknown tool answers `-32602` instead of `-32601`; and an envelope with a
+  duplicate, case-folded or unknown key answers `400` with `-32600`, and
+  bytes that are not JSON `-32700`, instead of `-32602`. See
+  [Harness architecture](framework/docs/content/harness-architecture.md).
+- **A WebMCP tool path and an external script src share one grammar.**
+  `webmcp` `Tool.Path` now also refuses a C1 control character and a
+  percent-encoded second leading slash (`/%2Fhost`), as
+  `RegisterExternalScript` already did.
+- **`file.AllowTypes` matches a type the way `core/upload` does.** An
+  allowed type now matches by its base media type without parameters or
+  case, so `AllowTypes("Image/PNG")` accepts a PNG. Both sides go through
+  the new `upload.MIMEAllowed` and `upload.MediaType`.
+- **LineChart and PieChart resolve `Color` like BarChart.** A
+  registered status variant name now draws in its accent color, and a
+  value that is no palette token or CSS color falls back to the palette,
+  where before both were written verbatim as the stroke or fill.
+- **Same-origin paths in the UI kit and headless refuse control
+  characters.** CommandPalette and ShortcutSheet `FallbackHref`, InlineEdit
+  `Action` and `Return`, and every headless endpoint now panic on a tab,
+  newline or other control character, or on a percent-encoded backslash or
+  second leading slash. A browser drops a tab or newline from a URL, so
+  `/\t/evil.example` became `//evil.example`, a link to another site.
+  They now use the same rule as webmcp tool paths and external script srcs.
+- **Headless endpoints refuse a backslash anywhere in the path.** A
+  headless component's endpoint, Path or RPC (an Island, Pagination,
+  Table, Menu, Tree and the rest) now panics on a backslash at any
+  position, as the `framework/ui` kit already did, since a browser reads
+  a backslash as a slash. Before, only `/\` at the start was refused.
+- **The log battery's file sink, the harness log and kiln's journal open
+  their file one way**: a symlink already at the path is refused on every
+  platform (the file sink refused it only where `O_NOFOLLOW` exists). On
+  Unix all three also open with `O_NOFOLLOW`, so a symlink swapped in after
+  the check is not followed either; Windows has no such flag, so there only
+  the check before the open guards the path.
+
+- **The harness ZAI catalog and prices are one table, updated.**
+  `provider.ZAIModels()` lists 16 GLM models with the limits and
+  prices OpenRouter showed on 2026-12-01; `zai.Provider.Models` and
+  `PricingForModel("zai", id)` both read it. `glm-z1` and `glm-4-plus`
+  are gone, and `glm-5.1` now costs $1.40/$4.40 per million tokens.
+- **BREAKING: the harness argv summary moved to `permission.ArgvSummary`**, beside
+  quiet mode's parser of it; `engine.FormatArgvSummary` is gone. The
+  summaries it writes are unchanged.
+
+- **The harness replaces its credential store, repository-secrets
+  approvals and permission rule files whole** through
+  `fileperm.ReplaceOwnerOnly`: a fresh owner-only temporary file renamed
+  over the old one. The approvals file was rewritten in place, so a crash
+  could truncate it, and the other three wrote a fixed `<name>.tmp` that
+  followed a symlink planted there.
+
+- **The harness's `skillmd.Parse` reads through an `os.Root`** over the
+  file's directory and refuses a `SKILL.md` that is a symlink leaving that
+  directory, as the skill
+  registry already did; the registry now calls it.
+
+- **The harness maintainer export redacts every secret shape the session
+  store redacts on write**, from one shared list, plus e-mail addresses
+  and hex tokens. It now also catches `gho_` tokens, short `sk-` keys,
+  whole PEM key bodies and `NAME_API_KEY=value` assignments, and
+  `redactions.json` counts fine-grained GitHub tokens as `github-pat` and
+  provider keys as `provider-key`.
+
+- **The harness control transports share one set of request checks**,
+  package `control/gate`. `mcpserver.HTTPHandler` gains `AllowedHosts`
+  and `AllowedOrigins` and now refuses a browser `Origin` it does not
+  list, reads the token from `X-Harness-Token` or `?token=` as well as
+  `Bearer`, refuses a POST over 4 MiB with 413 instead of truncating it,
+  and rechecks revocation every 10 s. A `ws` message is capped at 4 MiB
+  (was 16 MiB) and `ws` accepts a `Bearer` token. The rest events stream
+  answers `Cache-Control: no-store`. The scope check is
+  `auth.Claims.Authorize`. See
+  [Harness architecture](framework/docs/content/harness-architecture.md).
+
+- **The harness control plane's MCP POST accepts the same JSON media types
+  as `core/mcp`**: any type with a `+json` suffix, through
+  `handler.IsJSONContentType`, instead of only `application/*+json`. Its GET
+  stream no longer has a replay backlog, which nothing ever filled, and the
+  handler keeps no per-`Mcp-Session-Id` record: `DELETE` answers 204 and
+  changes nothing.
+
+- **`registry.InjectAttribute`, `Attribute` and `AddAttributeToken` take
+  the attribute names `render.Attr` writes.** They now refuse an `on*`
+  name and a dotted name, and the rule is exported as
+  `render.SafeAttrName`.
+
+- **`gofastr build` and `check-embed` print one verdict.** Both now print
+  every note with a `check-embed:` prefix, the same fix line for a server
+  action, and the same advice for a path they cannot verify.
 
 - **The embed gates catch more server-action calls.** The embed boot
   check and `check-embed` now refuse client JS that reads
@@ -273,6 +483,21 @@ few lines, and link the PR or the docs page for the rest.
   v5 leaves dotfiles out.
 
 ### Fixed
+- **The harness control socket closes on an unmasked client frame**, as
+  RFC 6455 5.1 requires and `core/stream` already did, and every close it
+  sends for a bad frame carries a status: 1002 for a protocol error, 1009
+  for a message over 4 MiB, and 1008 for a command sent with a token that
+  no longer verifies, which used to close with no status. A 64-bit frame
+  length with its top bit set is a protocol error (1002) on both sockets
+  instead of an oversized message (1009).
+- **A menu or dropdown panel is where it shows from the moment it
+  opens.** It used to sit in the page's flow until the next task, and
+  after a scroll its first position in the top layer could be where the
+  trigger was before the scroll. A click aimed at it then could land on
+  the page under it and close it; the icon catalog's filter Search button
+  missed this way (#994). Kit sheets now anchor only the raised panel: a
+  skin that sets `position-anchor: --hui-disclosure` on a panel should
+  set it on `[popover]`.
 - **An anchored popover follows its trigger out of view**
   ([#949](https://github.com/DonaldMurillo/gofastr/issues/949)). It is
   hidden while its trigger is scrolled off the page or out of a box that
@@ -284,7 +509,6 @@ few lines, and link the PR or the docs page for the rest.
   popover at once instead of at the next scroll. A `Menu` or `Dropdown`
   panel in a browser without CSS anchor positioning hides with its
   trigger the same way.
-
 - **A checkbox or radio label longer than its line wraps beside the box**
   instead of dropping under it, and a `DataTable` `Fit` column in a
   phone-row slot is as wide as its content instead of 1% (a "just now"
@@ -294,6 +518,74 @@ few lines, and link the PR or the docs page for the rest.
   an absolute URL), and negotiated Markdown. For example, `/search?q=a b`
   is sent as `/search?q=a%20b`
   ([#977](https://github.com/DonaldMurillo/gofastr/pull/977)).
+- **BREAKING: the harness control plane now tells a connection apart from
+  the token behind it.** `control.Client` gains `Principal()` (the token's JTI), and
+  turn ownership and the agent self-approval check use it, so an agent
+  can no longer approve its own prompt from a second socket or MCP call.
+  Each REST request is now its own connection, so a REST-started turn's
+  `originator` is no longer the same across requests. The
+  `TurnInProgress` message names neither the turn's connection nor its
+  token, since the refused sender may hold another token. A custom `control.Client` must add `Principal()`.
+
+- The harness control socket closes on a malformed WebSocket frame
+  header: a reserved bit set or a length not in its minimal encoding is
+  refused as RFC 6455 requires, now that it shares core/stream's frame
+  codec.
+
+- **The entity `client.js` from `gofastr generate sdk` refuses redirects**:
+  a 3xx answer, to a call or to the event stream `watch()` opens, throws
+  `ApiError` instead of being followed with the token,
+  as the Go SDK and the `--from-openapi` client already did. Both JS
+  clients now share one `do`; the OpenAPI client's `do` also sends
+  `Accept: application/json` and passes a `FormData` body through.
+  Regenerate the SDK to pick this up.
+- A signal bound to an attribute (`BindAttr`, `data-cui-signal-mode="attr"`)
+  paints an object or array as JSON on a client update, as its server
+  render and text bindings already did, instead of `[object Object]` or a
+  comma list. A bound `json.Number` or an integer past 2^53 renders on the
+  server as the browser shows it after `JSON.parse`.
+- The harness TUI keeps a tool call's `●` marker out of markdown styling,
+  as it already did for the other entry markers, and draws the call's
+  arguments as written, so `Bash(echo **x**)` or a `**/*.go` glob keeps its
+  stars instead of turning bold.
+- The `gofastr dev` hold page drops OSC and 8-bit escape sequences from the
+  build output it shows, not only CSI colour codes, so its text/plain body
+  cannot set a terminal's title or hyperlinks.
+- **The harness control plane's MCP POST reads its body as one JSON-RPC
+  message.** A pretty-printed request was split at its newlines and got
+  five -32700 answers; two messages in one POST got two answers joined by
+  a newline. A body of exactly 4 MiB is served instead of answered 500.
+- **The harness control plane's MCP POST runs as the token's identity
+  class**, as `rest` and `ws` do. It used the class of the `Server` the
+  handler was built with, so an agent token on a human-class server could
+  answer permission prompts.
+- **The harness session store's `LoadOrCreateDEK` makes a new DEK only when
+  the `.dek` header does not exist.** Any other read error (too many open
+  files, a symlink loop) wrote a fresh DEK over the header, leaving the
+  encrypted log unreadable; it is now returned.
+- The harness session store's `RotateKEK` and `ImportDEK` refuse a key
+  that is not 32 bytes. They used to wrap the DEK under a 16- or 24-byte
+  key, which `LoadOrCreateDEK` can never unwrap, locking the log.
+- The WebSocket upgrade's default origin check (`stream.WSConfig` with no
+  `CheckOrigin`) is `netguard.OriginAllowed`, so a hostless `Origin` such
+  as `null` is refused even on a request with no `Host`.
+- `auth.MemoryTwoFAStore.CompareAndSwapTwoFA` stores a copy of the new
+  state, so a caller that changes its backup-code slice afterwards no
+  longer changes the stored state.
+- **`MemoryQueue.Nack` dead-letters a job whose `MaxAttempts` is negative**,
+  as the memory worker and `DBQueue` already did, instead of
+  requeueing it forever. All backends now share one retry decision.
+
+
+- **A signal-bound URL attribute is blanked the same on the server and in
+  the browser.** `BindAttr`'s server stamp now also strips the Unicode
+  spaces the runtime strips before it reads the scheme, so a value like
+  `"\u00a0javascript:..."` is blanked on first paint too.
+
+- **`textsafe.Truncate` no longer cuts inside a multi-byte character.**
+  A capped log line stays valid UTF-8. A recovered panic value is capped
+  by the same function, so it now fits in 4 KiB and ends in
+  ` … (truncated)` instead of `…(truncated)`.
 - **BREAKING:** `handler.IsSafeRelativePath` and `handler.SafeRelativePathOr`
   reject paths with `.` or `..` segments, including percent-encoded forms.
   Use the final rooted target (for example, `/reports` instead of
@@ -718,6 +1010,26 @@ few lines, and link the PR or the docs page for the rest.
   stays unreachable, `SweepErasureRetention` returns the error and deletes
   nothing, instead of sweeping with a guessed SQLite dialect
   ([#908](https://github.com/DonaldMurillo/gofastr/pull/908)).
+- **Kiln spells `api_prefix` the way the app mounts it.** A prefix such as
+  `v1//api` or `v1/./api` is stored as `v1/api`, so the PWA deny list and the
+  page and entity collision checks name the path entity CRUD is served at.
+- **In-process nested filters refuse with the HTTP reasons.** A
+  `ListOptions.NestedFilters` or TypedQuery nested filter that names an unknown
+  relation or field, a `no_query` field or a bad value now returns the same
+  `error.nested_*` reason as the `?rel.field=` query, keyed `relation.field`.
+- **A file field's `placeholder` is refused when the page would not paint
+  it.** `ImageDerivatives.Validate` now checks it with `urlsafe.InlineRaster`,
+  the render sink's rule, so a data URI carrying `%0d`, `%0a` or a backslash is
+  refused instead of stored as a placeholder that never shows.
+- **`i18nui.HTML` reads an unknown placeholder the way `i18n.Fill` does.** A
+  translation such as `{{x {{verb}}` now stays as written, up to the first
+  `}}`, instead of filling the inner `{{verb}}`; `Fill`, `Phrase.Text` and the
+  runtime's `say()` already read it that way.
+- **A `gofastr:allow` marker after a byte order mark covers the next line.**
+  When a file starts with a BOM and the marker is alone on that first line,
+  the repo's vettool (`go vet -vettool`) and the `core-ui/check` source
+  lints now waive the next line too, as `gofastr verify` already did
+  ([#992](https://github.com/DonaldMurillo/gofastr/pull/992)).
 
 #### Fixes that may need a change in your app
 
@@ -924,6 +1236,10 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- **A sidebar item with `MatchPath: "/"` stays current on the root after
+  a client navigation.** The server marked it on `/` at first paint, but
+  the runtime's active-link sweep never matched a `/` prefix and cleared
+  the mark when a client navigation landed on `/`.
 - **Media-type matching is case-insensitive** for auth login redirects,
   MCP SSE framing, Kiln's HTML fallback, the dev hold page, OpenAPI CLI
   JSON pretty-printing, and browser RPC JSON responses.

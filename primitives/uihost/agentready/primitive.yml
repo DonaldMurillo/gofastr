@@ -5,19 +5,16 @@ code:
   - framework/uihost/agentcard_signing.go
 docs:
   - framework/docs/content/agent-ready.md
-twins:
-  - job: Derive a request's origin from TLS, the Host header and an exactly http or https X-Forwarded-Proto sent by a trusted proxy.
-    why: Each copy sits in a package the others do not import and no shared helper exists in internal/clientip yet; pluginhost also refuses a bad value with 400 where the others ignore it.
-    sites:
-      - path: framework/uihost/agentready.go
-        note: resolveBaseURL, for the agent card, the Link header and the sitemap.
-      - path: framework/wellknown.go
-        note: resolveWellKnownBase, for the framework's well-known documents.
-      - path: framework/pluginhost/assets.go
-        note: requestOrigin, for a framed asset's CSP.
-      - path: framework/entityui/record_render.go
-        note: absoluteURL, for a record's copyable link.
 invariants:
+  - id: one-request-scheme
+    rule: The agent card base, the well-known base, a framed plugin asset's CSP origin and a record's copyable link take their scheme from the one clientip.Scheme, which reads X-Forwarded-Proto only from a trusted peer and only when it is exactly http or https; pluginhost alone refuses the request when a trusted peer sends any other value.
+    enforced_by:
+      - test: internal/clientip.TestSchemeTakesExactForwardedProtoFromTrustedPeer
+      - test: framework/uihost.TestForwardedProtoNeedsTrustedPeer
+      - test: framework/uihost.TestForwardedProtoReadsAppProxies
+      - test: framework.TestWellKnownBaseNotSpoofable
+      - test: framework/pluginhost.TestFramedCSPForwardedProtoTrust
+      - test: framework/entityui.TestCopyLinkForwardedProtoTrust
   - id: zero-config-installs-nothing
     rule: WithAgentReady with a zero AgentReadyConfig installs nothing and leaves a config a granular option installed untouched.
     enforced_by:
@@ -216,3 +213,11 @@ decisions:
       - option: Select problem JSON on any positive explicit JSON range.
         why: Accepting a JSON error does not mean the client prefers it to a higher-weight format.
     upholds: [markdown-respects-accept-weights, problem-json-respects-accept-weights, accept-q-zero-refuses]
+  - id: one-request-scheme
+    date: 2026-11-30
+    status: accepted
+    decision: clientip.Scheme derives a request's scheme for uihost, the well-known documents, pluginhost and entityui; the four inline copies are removed, and its ok result lets pluginhost keep refusing a malformed X-Forwarded-Proto while the others fall back to the connection's scheme.
+    rejected:
+      - option: Refuse a malformed value everywhere.
+        why: A discovery document or a copy link has a safe fallback in the connection's scheme, while a CSP origin must not be guessed, so only pluginhost has a reason to fail.
+    upholds: [one-request-scheme]

@@ -77,8 +77,8 @@ func (Grep) Run(ctx context.Context, call tool.ToolCall, _ tool.EventSink) (*too
 				return nil
 			}
 		}
-		f, ok := openRegular(path, d)
-		if !ok {
+		f, err := openRegularPath(path)
+		if err != nil {
 			return nil
 		}
 		defer f.Close()
@@ -148,27 +148,4 @@ func moreToRead(f *os.File) bool {
 	var one [1]byte
 	n, err := f.Read(one[:])
 	return err == nil && n > 0
-}
-
-func openRegular(path string, d fs.DirEntry) (*os.File, bool) {
-	mode := d.Type()
-	if mode&fs.ModeSymlink != 0 {
-		info, err := os.Stat(path)
-		if err != nil {
-			return nil, false
-		}
-		mode = info.Mode().Type()
-	}
-	if !mode.IsRegular() {
-		return nil, false
-	}
-	f, err := os.Open(path)
-	if err != nil {
-		return nil, false
-	}
-	if info, err := f.Stat(); err != nil || !info.Mode().IsRegular() {
-		_ = f.Close()
-		return nil, false
-	}
-	return f, true
 }

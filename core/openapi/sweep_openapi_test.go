@@ -1,7 +1,6 @@
 package openapi
 
 import (
-	"encoding/json"
 	"reflect"
 	"testing"
 
@@ -17,12 +16,12 @@ func TestSweepOpenAPIFieldSchemaAgreesWithJSONSchema(t *testing.T) {
 		}
 		oa := FieldToSchema(f)
 		js := schema.JSONSchema([]schema.Field{f})["properties"].(map[string]any)["f"].(map[string]any)
-		keys := []string{"type", "minLength", "maxLength", "enum", "default", "x-relation", "x-many"}
+		keys := []string{"type", "minLength", "maxLength", "minimum", "maximum", "enum", "default", "x-relation", "x-many"}
 		if ft != schema.UUID {
 			keys = append(keys, "pattern")
 		}
-		if ft != schema.Decimal {
-			keys = append(keys, "minimum", "maximum")
+		if ft != schema.Relation && ft != schema.File {
+			keys = append(keys, "format")
 		}
 		for _, k := range keys {
 			if !reflect.DeepEqual(oa[k], js[k]) {
@@ -30,25 +29,14 @@ func TestSweepOpenAPIFieldSchemaAgreesWithJSONSchema(t *testing.T) {
 			}
 		}
 	}
-	for _, c := range []struct {
-		values   []string
-		wantJSON string
-	}{{nil, "null"}, {[]string{}, "[]"}} {
-		values := c.values
+	for _, values := range [][]string{nil, {}} {
 		f := schema.Field{Name: "f", Type: schema.Enum, Values: values}
 		oa := FieldToSchema(f)
 		js := schema.JSONSchema([]schema.Field{f})["properties"].(map[string]any)["f"].(map[string]any)
-		if _, ok := oa["enum"]; ok {
-			t.Errorf("Values %#v: OpenAPI enum = %v, want none", values, oa["enum"])
-		}
-		if e, ok := js["enum"].([]string); !ok || len(e) != 0 {
-			t.Errorf("Values %#v: JSONSchema enum = %#v, want an empty list", values, js["enum"])
-		}
-		if b, err := json.Marshal(js["enum"]); err != nil || string(b) != c.wantJSON {
-			t.Errorf("Values %#v: JSONSchema enum encodes as %s (%v), want %s", values, b, err, c.wantJSON)
-		}
-		if oa["type"] != js["type"] {
-			t.Errorf("Values %#v: type %v in OpenAPI, %v in JSONSchema", values, oa["type"], js["type"])
+		_, inOA := oa["enum"]
+		_, inJS := js["enum"]
+		if inOA || inJS {
+			t.Errorf("Values %#v: enum %v in OpenAPI, %v in JSONSchema, want none", values, oa["enum"], js["enum"])
 		}
 	}
 }

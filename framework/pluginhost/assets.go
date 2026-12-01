@@ -37,19 +37,9 @@ func framedCSP(origin string, csp []string) string {
 }
 
 func requestOrigin(r *http.Request) (string, bool) {
-	scheme := "http"
-	if r.TLS != nil {
-		scheme = "https"
-	}
-	if clientip.TrustedFrom(r.Context()).ContainsAddr(r.RemoteAddr) {
-		if xf := r.Header.Get("X-Forwarded-Proto"); xf != "" {
-			switch xf {
-			case "http", "https":
-				scheme = xf
-			default:
-				return "", false
-			}
-		}
+	scheme, ok := clientip.Scheme(r, clientip.TrustedFrom(r.Context()))
+	if !ok {
+		return "", false
 	}
 	host := r.Host
 	if host == "" {

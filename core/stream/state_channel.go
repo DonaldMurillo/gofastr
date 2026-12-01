@@ -41,9 +41,7 @@ type SnapshotSource[Role comparable, Snapshot any, Event any] interface {
 type StateChannel[Role comparable, Snapshot any, Event any] struct {
 	source SnapshotSource[Role, Snapshot, Event]
 
-	mu       sync.RWMutex
-	conns    map[*WebSocketConn]Role
-	watchers map[*WebSocketConn]chan struct{}
+	conns connSet[Role]
 
 	qmu     sync.Mutex
 	queue   []stateJob[Role, Snapshot, Event]
@@ -95,12 +93,12 @@ type stateJob[Role comparable, Snapshot any, Event any] struct {
 func NewStateChannel[Role comparable, Snapshot any, Event any](
 	source SnapshotSource[Role, Snapshot, Event],
 ) *StateChannel[Role, Snapshot, Event] {
+	stop := make(chan struct{})
 	return &StateChannel[Role, Snapshot, Event]{
-		source:   source,
-		conns:    make(map[*WebSocketConn]Role),
-		watchers: make(map[*WebSocketConn]chan struct{}),
-		wake:     make(chan struct{}, 1),
-		stop:     make(chan struct{}),
+		source: source,
+		conns:  newConnSet[Role](stop),
+		wake:   make(chan struct{}, 1),
+		stop:   stop,
 	}
 }
 
@@ -180,15 +178,7 @@ func (c *StateChannel[Role, Snapshot, Event]) pop() (stateJob[Role, Snapshot, Ev
 
 // Unregister removes a connection without closing it.
 func (c *StateChannel[Role, Snapshot, Event]) Unregister(conn *WebSocketConn) {
-	c.mu.Lock()
-	if c.conns != nil {
-		delete(c.conns, conn)
-	}
-	if stop, ok := c.watchers[conn]; ok {
-		close(stop)
-		delete(c.watchers, conn)
-	}
-	c.mu.Unlock()
+	c.conns.remove(conn)
 }
 
 // Stop stops the channel and closes every registered connection. Safe to
@@ -201,9 +191,7 @@ func (c *StateChannel[Role, Snapshot, Event]) Stop() {
 
 // Count returns the number of registered connections.
 func (c *StateChannel[Role, Snapshot, Event]) Count() int {
-	c.mu.RLock()
-	defer c.mu.RUnlock()
-	return len(c.conns)
+	return c.conns.count()
 }
 
 // Run is the channel's loop; call it in a goroutine. It returns after
@@ -212,16 +200,7 @@ func (c *StateChannel[Role, Snapshot, Event]) Run() {
 	for {
 		select {
 		case <-c.stop:
-			c.mu.Lock()
-			conns := make([]*WebSocketConn, 0, len(c.conns))
-			for conn := range c.conns {
-				conns = append(conns, conn)
-			}
-			c.conns = nil
-			c.mu.Unlock()
-			for _, conn := range conns {
-				go conn.Close()
-			}
+			c.conns.closeAll()
 			return
 		case <-c.wake:
 			for !c.stopped.Load() {
@@ -243,12 +222,12 @@ func (c *StateChannel[Role, Snapshot, Event]) Run() {
 }
 
 func (c *StateChannel[Role, Snapshot, Event]) runLost() {
-	c.mu.RLock()
-	conns := make([]*WebSocketConn, 0, len(c.conns))
-	for conn := range c.conns {
+	c.conns.mu.RLock()
+	conns := make([]*WebSocketConn, 0, len(c.conns.conns))
+	for conn := range c.conns.conns {
 		conns = append(conns, conn)
 	}
-	c.mu.RUnlock()
+	c.conns.mu.RUnlock()
 	closed := 0
 	for _, conn := range conns {
 		if conn.closing.CompareAndSwap(false, true) {
@@ -273,31 +252,9 @@ func (c *StateChannel[Role, Snapshot, Event]) runSnapshot(job stateJob[Role, Sna
 	seq = max(seq, c.nextSeq)
 	c.nextSeq = seq + 1
 
-	c.mu.Lock()
-	if c.conns == nil {
-		c.mu.Unlock()
+	if !c.conns.put(job.conn, job.role, true) {
 		go job.conn.Close()
 		return
-	}
-	c.conns[job.conn] = job.role
-	var stop chan struct{}
-	if _, watched := c.watchers[job.conn]; !watched {
-		if c.watchers == nil {
-			c.watchers = make(map[*WebSocketConn]chan struct{})
-		}
-		stop = make(chan struct{})
-		c.watchers[job.conn] = stop
-	}
-	c.mu.Unlock()
-	if stop != nil {
-		go func(conn *WebSocketConn) {
-			select {
-			case <-conn.Closed():
-				c.Unregister(conn)
-			case <-stop:
-			case <-c.stop:
-			}
-		}(job.conn)
 	}
 
 	data, err := json.Marshal(SequencedEnvelope[Snapshot]{
@@ -334,9 +291,9 @@ func (c *StateChannel[Role, Snapshot, Event]) runEvent(job stateJob[Role, Snapsh
 		}
 	}()
 
-	c.mu.RLock()
-	pairs := make([]connRole[Role], 0, len(c.conns))
-	for conn, role := range c.conns {
+	c.conns.mu.RLock()
+	pairs := make([]connRole[Role], 0, len(c.conns.conns))
+	for conn, role := range c.conns.conns {
 		select {
 		case <-conn.Closed():
 			continue
@@ -344,7 +301,7 @@ func (c *StateChannel[Role, Snapshot, Event]) runEvent(job stateJob[Role, Snapsh
 		}
 		pairs = append(pairs, connRole[Role]{conn: conn, role: role})
 	}
-	c.mu.RUnlock()
+	c.conns.mu.RUnlock()
 	if len(pairs) == 0 {
 		return
 	}

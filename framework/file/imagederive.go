@@ -7,8 +7,8 @@ import (
 	"net/url"
 	"strings"
 
+	"github.com/DonaldMurillo/gofastr/core-ui/urlsafe"
 	"github.com/DonaldMurillo/gofastr/core/upload"
-	"github.com/DonaldMurillo/gofastr/internal/asciicase"
 )
 
 // DerivedVariant is one stored rendition of an uploaded image.
@@ -114,7 +114,7 @@ func (d *ImageDerivatives) Validate() error {
 		return fmt.Errorf("%w: blurhash is %d bytes (max %d)",
 			ErrFileFieldOversize, len(d.BlurHash), MaxFileFieldStringBytes)
 	}
-	if d.Placeholder != "" && !isRasterDataURL(d.Placeholder) {
+	if d.Placeholder != "" && !urlsafe.InlineRaster(d.Placeholder) {
 		return fmt.Errorf("%w: placeholder is not an inline raster image", ErrFileFieldURLScheme)
 	}
 	return nil
@@ -151,43 +151,4 @@ func AllowTypes(mimes ...string) ProcessOption {
 // derive failure fails the upload.
 func WithImageDeriver(deriver ImageDeriver) ProcessOption {
 	return func(c *processConfig) { c.deriver = deriver }
-}
-
-func isRasterDataURL(s string) bool {
-	const prefix = "data:image/"
-	if len(s) <= len(prefix) {
-		return false
-	}
-	for i := range len(prefix) {
-		c := s[i]
-		if c >= 'A' && c <= 'Z' {
-			c += 'a' - 'A'
-		}
-		if c != prefix[i] {
-			return false
-		}
-	}
-	rest := s[len(prefix):]
-	comma := -1
-	for i := 0; i < len(rest); i++ {
-		if rest[i] == ',' {
-			comma = i
-			break
-		}
-	}
-	if comma <= 0 {
-		return false
-	}
-	meta := rest[:comma]
-	for i := 0; i < len(meta); i++ {
-		if meta[i] == ';' {
-			meta = meta[:i]
-			break
-		}
-	}
-	switch asciicase.Lower(meta) {
-	case "jpeg", "png", "gif", "webp", "avif":
-		return true
-	}
-	return false
 }

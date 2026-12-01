@@ -4,6 +4,7 @@ import (
 	"math"
 
 	"github.com/DonaldMurillo/gofastr/battery/desktop"
+	"github.com/DonaldMurillo/gofastr/battery/desktop/internal/placement"
 )
 
 // WorkArea is a monitor rectangle in physical pixels.
@@ -32,11 +33,9 @@ func RestoreMonitorFrame(frame *desktop.Frame, monitors []MonitorWorkArea, syste
 				continue
 			}
 			scale := float64(effectiveMonitorDPI(monitor.DPI, systemDPI)) / 96
-			right := left + math.Round(float64(frame.Width)*scale)
-			bottom := top + math.Round(float64(frame.Height)*scale)
-			overlapWidth := math.Min(right, float64(area.Right)) - math.Max(left, float64(area.Left))
-			overlapHeight := math.Min(bottom, float64(area.Bottom)) - math.Max(top, float64(area.Top))
-			if overlapWidth >= math.Round(100*scale) && overlapHeight >= math.Round(50*scale) {
+			pixels := placement.Rect{X: left, Y: top, W: math.Round(float64(frame.Width) * scale), H: math.Round(float64(frame.Height) * scale)}
+			screen := placement.Rect{X: float64(area.Left), Y: float64(area.Top), W: float64(area.Right) - float64(area.Left), H: float64(area.Bottom) - float64(area.Top)}
+			if placement.Meets(pixels, screen, scale) {
 				copy := *frame
 				return &copy
 			}

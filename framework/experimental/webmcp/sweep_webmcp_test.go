@@ -40,8 +40,10 @@ func TestHandleRefusesWhatRegisterRefuses(t *testing.T) {
 
 func TestPathRejectsEncodedDotSegments(t *testing.T) {
 	for _, p := range []string{"/api/%2e%2e/admin", "/api/%2E/x", "/api/%5cx"} {
-		if validToolPath(p) {
-			t.Errorf("validToolPath(%q) = true, want false", p)
+		tl := validTool()
+		tl.Path = p
+		if err := New().Register(tl); err == nil {
+			t.Errorf("Register accepted Path %q", p)
 		}
 	}
 }

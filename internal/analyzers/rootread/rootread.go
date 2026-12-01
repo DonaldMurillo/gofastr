@@ -75,6 +75,7 @@ func checkFunc(pass *analysis.Pass, fn *ast.FuncDecl, pkgFuncs map[string][]*ast
 	bound := pathflow.PathBindings(pass, fn.Body)
 	evals := pathflow.EvalSymlinkCalls(pass, fn.Body)
 	parents := dominance.Parents(fn.Body)
+	params := pathflow.CallerParams(pass, fn, bound)
 
 	ast.Inspect(fn.Body, func(n ast.Node) bool {
 		call, ok := n.(*ast.CallExpr)
@@ -82,7 +83,7 @@ func checkFunc(pass *analysis.Pass, fn *ast.FuncDecl, pkgFuncs map[string][]*ast
 			return true
 		}
 
-		params, httpServing := scopeOf(pass, call, parents, fn, bound)
+		httpServing := servesHTTP(pass, call, parents, fn)
 
 		for _, s := range readSinksOf(pass, call, bound, pkgFuncs, helpers) {
 			if s.Path == nil || resolvedReadHere(pass, fn.Body, s, bound, evals, isGuard, call) ||
@@ -107,42 +108,21 @@ func checkFunc(pass *analysis.Pass, fn *ast.FuncDecl, pkgFuncs map[string][]*ast
 	})
 }
 
-func scopeOf(pass *analysis.Pass, call ast.Node, parents map[ast.Node]ast.Node, fn *ast.FuncDecl, bound map[types.Object]ast.Expr) (map[types.Object]bool, bool) {
-	params := map[types.Object]bool{}
-	serving := false
+func servesHTTP(pass *analysis.Pass, call ast.Node, parents map[ast.Node]ast.Node, fn *ast.FuncDecl) bool {
+	if fn.Type.Params != nil && fieldListServesHTTP(pass, fn.Type.Params) {
+		return true
+	}
 	for cur := ast.Node(call); cur != nil; {
 		p, ok := parents[cur]
-		if !ok || p == nil {
-			break
+		if !ok || p == nil || p == fn.Body {
+			return false
 		}
-		if lit, ok := p.(*ast.FuncLit); ok && lit.Type != nil && lit.Type.Params != nil {
-			serving = serving || fieldListServesHTTP(pass, lit.Type.Params)
-			collectParams(pass, lit.Type.Params, params)
-		}
-		if p == fn.Body {
-			break
+		if lit, ok := p.(*ast.FuncLit); ok && lit.Type != nil && lit.Type.Params != nil && fieldListServesHTTP(pass, lit.Type.Params) {
+			return true
 		}
 		cur = p
 	}
-	collectParams(pass, fn.Type.Params, params)
-	pathflow.AddRangeVars(pass, fn.Body, bound, params)
-	if fn.Type.Params != nil && fieldListServesHTTP(pass, fn.Type.Params) {
-		serving = true
-	}
-	return params, serving
-}
-
-func collectParams(pass *analysis.Pass, list *ast.FieldList, out map[types.Object]bool) {
-	if list == nil {
-		return
-	}
-	for _, f := range list.List {
-		for _, name := range f.Names {
-			if obj := pass.TypesInfo.ObjectOf(name); obj != nil {
-				out[obj] = true
-			}
-		}
-	}
+	return false
 }
 
 func fieldListServesHTTP(pass *analysis.Pass, list *ast.FieldList) bool {

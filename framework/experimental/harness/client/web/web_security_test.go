@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/DonaldMurillo/gofastr/core/netguard"
+
 	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/control/inproc"
 	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/control/multiplex"
 	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/engine"
@@ -33,7 +35,9 @@ func newWiredServer(t *testing.T) *Server {
 	c := inproc.New(ids.NewClientID(), 0, bus, mux) // 0 = human identity class
 	_ = mux.Attach(session, c)
 	t.Cleanup(func() { c.Close() })
-	return New(c, session, bus)
+	s := New(c, session, bus)
+	s.hosts, _ = netguard.LoopbackGuards("127.0.0.1:8901")
+	return s
 }
 
 // Property: browser-reachable loopback endpoints must reject
@@ -118,11 +122,15 @@ func TestEventsPinsLoopbackHost(t *testing.T) {
 		return rec.Code
 	}
 
-	if code := probe("rebind.example"); code != http.StatusForbidden {
-		t.Errorf("SECURITY: /events served a rebound Host (rebind.example): status %d", code)
+	for _, host := range []string{"rebind.example", "rebind.example:8901", "127.0.0.2:8901", "127.0.0.1:9999"} {
+		if code := probe(host); code != http.StatusForbidden {
+			t.Errorf("SECURITY: /events served a Host it did not bind (%s): status %d", host, code)
+		}
 	}
-	if code := probe("127.0.0.1:8901"); code != http.StatusOK {
-		t.Errorf("loopback Host /events status = %d, want 200", code)
+	for _, host := range []string{"127.0.0.1:8901", "localhost:8901", "[::1]:8901"} {
+		if code := probe(host); code != http.StatusOK {
+			t.Errorf("loopback Host %s: /events status = %d, want 200", host, code)
+		}
 	}
 }
 

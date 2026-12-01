@@ -90,12 +90,13 @@
         // form (/docs/), apps register /docs, so requiring the slash
         // left the ordinary case permanently dark. /docs-old shares a
         // text prefix with /docs but not a segment, so it stays out.
-        // "/" is never used as a prefix, otherwise every nav link
-        // would match every page. Both sides drop the locale prefix
-        // first: a home link under /es is /es, the root all the same.
+        // "/" matches only the root, otherwise every nav link would
+        // match every page. Both sides drop the locale prefix first: a
+        // home link under /es is /es, the root all the same.
         const hrefBase = pathKey(unloc(hrefPath));
         const currentBase = pathKey(unloc(pathOnly));
-        if (hrefBase !== '/' && hrefBase !== '' && hrefBase !== root() && (currentBase === hrefBase || currentBase.startsWith(hrefBase + '/'))) {
+        const atRoot = hrefBase === '/' || hrefBase === '' || hrefBase === root();
+        if (currentBase === hrefBase || (!atRoot && currentBase.startsWith(hrefBase + '/'))) {
           active = true;
         }
       }

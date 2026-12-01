@@ -315,18 +315,8 @@ func bindQuery(r *http.Request, rv reflect.Value, st reflect.Type) error {
 		if !ok || len(values) == 0 {
 			continue
 		}
-		value := sanitizeQueryParam(values[0])
-		if tf.absent(value) {
-			continue
-		}
-
-		fv := settableField(rv, tf.index)
-		if !fv.IsValid() {
-			continue
-		}
-
-		if err := setTagged(fv, value); err != nil {
-			return Fail(400, ReasonInvalidParameter, map[string]any{"source": "query", "name": strconv.Quote(tf.name), "detail": err.Error()})
+		if err := bindTaggedValue(rv, tf, "query", sanitizeQueryParam(values[0])); err != nil {
+			return err
 		}
 	}
 
@@ -353,14 +343,8 @@ func bindPath(r *http.Request, rv reflect.Value, st reflect.Type) error {
 		if value == "" {
 			continue
 		}
-
-		fv := settableField(rv, tf.index)
-		if !fv.IsValid() {
-			continue
-		}
-
-		if err := setField(fv, value); err != nil {
-			return Fail(400, ReasonInvalidParameter, map[string]any{"source": "path", "name": strconv.Quote(tf.name), "detail": err.Error()})
+		if err := bindTaggedValue(rv, tf, "path", value); err != nil {
+			return err
 		}
 	}
 
@@ -388,6 +372,22 @@ func bindHeaders(r *http.Request, rv reflect.Value, st reflect.Type) error {
 		}
 	}
 
+	return nil
+}
+
+// bindTaggedValue sets the field tf names from a query or path value, Bind's and ToolAdapter's one step after each
+// has read and screened the value: an absent value is skipped and a value the field cannot hold is a 400 naming source.
+func bindTaggedValue(rv reflect.Value, tf taggedField, source, value string) error {
+	if tf.absent(value) {
+		return nil
+	}
+	fv := settableField(rv, tf.index)
+	if !fv.IsValid() {
+		return nil
+	}
+	if err := setTagged(fv, value); err != nil {
+		return Fail(400, ReasonInvalidParameter, map[string]any{"source": source, "name": strconv.Quote(tf.name), "detail": err.Error()})
+	}
 	return nil
 }
 

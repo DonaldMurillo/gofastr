@@ -6,9 +6,11 @@ docs:
   - framework/docs/content/harness-architecture.md
 invariants:
   - id: one-turn-per-session
-    rule: A SendInput that arrives while a turn runs on the session is refused with *TurnInProgressError naming the client that started the running turn, whatever transport either came from.
+    rule: A SendInput that arrives while a turn runs on the session is refused with *TurnInProgressError, whatever transport either came from; its OriginatorID is the connection that started the turn, and its message names neither that connection nor its token's JTI, since the refused sender may hold another token.
     enforced_by:
       - test: framework/experimental/harness/control/multiplex.TestSendInputRejectsMidTurn
+      - test: framework/experimental/harness/control/multiplex.TestTurnOwnerIsThePrincipal
+      - test: framework/experimental/harness/control/mcpserver.TestHTTPToolCallsDispatchAsTokenPrincipal
   - id: slot-free-before-turn-ended
     rule: The turn slot is released through the engine's OnTurnEnd hook before TurnEnded is published, so a client that sends on seeing TurnEnded is never refused as mid-turn.
     enforced_by:
@@ -22,9 +24,10 @@ invariants:
     enforced_by:
       - test: framework/experimental/harness/control/multiplex.TestCancelEndsOnlyThatTurn
   - id: agent-cannot-self-approve
-    rule: An agent-class client cannot answer a permission prompt raised in a turn it started; Dispatch returns ErrAgentCannotSelfApprove.
+    rule: An agent-class client cannot answer a permission prompt raised in a turn its principal started, from that connection or any other; Dispatch returns ErrAgentCannotSelfApprove.
     enforced_by:
       - test: framework/experimental/harness/control/multiplex.TestAnswerPermissionAgentCannotSelfApprove
+      - test: framework/experimental/harness/control/multiplex.TestAgentCannotSelfApproveFromSecondConnection
   - id: human-answers-prompts
     rule: A permission prompt is answered only by a human-class client, so any other agent gets ErrHumanAnswerRequired.
     enforced_by:

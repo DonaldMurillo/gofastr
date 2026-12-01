@@ -2,7 +2,6 @@ package harness
 
 import (
 	"context"
-	"crypto/rand"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -12,7 +11,6 @@ import (
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/core/textsafe"
-	"github.com/DonaldMurillo/gofastr/internal/fileperm"
 
 	xcontext "github.com/DonaldMurillo/gofastr/framework/experimental/harness/context"
 	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/control"
@@ -167,12 +165,11 @@ func New(cfg Config) (*Harness, error) {
 		}
 	}
 
-	credPath := filepath.Join(cfg.XDGConfig, "creds.enc")
-	key, err := deriveCredstoreKey(cfg)
+	key, err := credstore.DirKey(cfg.XDGConfig, cfg.MachineKey, cfg.CredstorePass)
 	if err != nil {
 		return nil, fmt.Errorf("harness: derive credstore key: %w", err)
 	}
-	store, err := credstore.NewEncryptedFileStore(credPath, key)
+	store, err := credstore.OpenDir(cfg.XDGConfig, key)
 	if err != nil {
 		return nil, fmt.Errorf("harness: credstore: %w", err)
 	}
@@ -377,44 +374,4 @@ func defaultSkillPaths(cfg Config) []string {
 		filepath.Join(cfg.XDGConfig, "skills"),
 		filepath.Join(cfg.WorkingDir, ".gofastr", "harness", "skills"),
 	}
-}
-
-func deriveCredstoreKey(cfg Config) ([]byte, error) {
-	if len(cfg.MachineKey) == 32 {
-		return cfg.MachineKey, nil
-	}
-	if cfg.CredstorePass != "" {
-		saltPath := filepath.Join(cfg.XDGConfig, "salt")
-		if err := os.MkdirAll(filepath.Dir(saltPath), 0o700); err != nil {
-			return nil, err
-		}
-		salt, err := readOrCreateSalt(saltPath)
-		if err != nil {
-			return nil, err
-		}
-		return credstore.DeriveKey([]byte(cfg.CredstorePass), salt), nil
-	}
-	return nil, errors.New("harness: need CredstorePass or MachineKey")
-}
-
-func readOrCreateSalt(path string) ([]byte, error) {
-	data, err := os.ReadFile(path)
-	if err == nil && len(data) >= 16 {
-		return data, nil
-	}
-	if !os.IsNotExist(err) && err != nil {
-		return nil, err
-	}
-	salt := make([]byte, 32)
-	if _, err := readRandom(salt); err != nil {
-		return nil, err
-	}
-	if err := fileperm.WriteOwnerOnly(path, salt); err != nil {
-		return nil, err
-	}
-	return salt, nil
-}
-
-func readRandom(b []byte) (int, error) {
-	return rand.Read(b)
 }

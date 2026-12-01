@@ -6,6 +6,26 @@ import (
 	"github.com/DonaldMurillo/gofastr/battery/desktop"
 )
 
+// MinVisibleWidth and MinVisibleHeight are how much of a remembered frame must lie on one screen, in points, for it to be restored.
+const (
+	MinVisibleWidth  = 100.0
+	MinVisibleHeight = 50.0
+)
+
+// Rect is a rectangle in one platform's screen units.
+type Rect struct{ X, Y, W, H float64 }
+
+// Meets reports whether frame overlaps screen by at least MinVisibleWidth by MinVisibleHeight, each times scale (the screen's units per point) and rounded.
+func Meets(frame, screen Rect, scale float64) bool {
+	w := math.Min(frame.X+frame.W, screen.X+screen.W) - math.Max(frame.X, screen.X)
+	h := math.Min(frame.Y+frame.H, screen.Y+screen.H) - math.Max(frame.Y, screen.Y)
+	return w >= math.Round(MinVisibleWidth*scale) && h >= math.Round(MinVisibleHeight*scale)
+}
+
+func rectOf(f desktop.Frame) Rect {
+	return Rect{X: float64(f.X), Y: float64(f.Y), W: float64(f.Width), H: float64(f.Height)}
+}
+
 // Restore chooses the initial remembered frame in top-left screen points.
 func Restore(frame *desktop.Frame, screens []desktop.Frame, defaultWidth, defaultHeight int) *desktop.Frame {
 	if frame == nil {
@@ -16,9 +36,7 @@ func Restore(frame *desktop.Frame, screens []desktop.Frame, defaultWidth, defaul
 			if screen.Width <= 0 || screen.Height <= 0 {
 				continue
 			}
-			overlapWidth := math.Min(float64(frame.X)+float64(frame.Width), float64(screen.X)+float64(screen.Width)) - math.Max(float64(frame.X), float64(screen.X))
-			overlapHeight := math.Min(float64(frame.Y)+float64(frame.Height), float64(screen.Y)+float64(screen.Height)) - math.Max(float64(frame.Y), float64(screen.Y))
-			if overlapWidth >= 100 && overlapHeight >= 50 {
+			if Meets(rectOf(*frame), rectOf(screen), 1) {
 				copy := *frame
 				return &copy
 			}

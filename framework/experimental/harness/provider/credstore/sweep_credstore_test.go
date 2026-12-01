@@ -39,8 +39,8 @@ func TestSweepStoreFileIsOwnerOnlyCiphertext(t *testing.T) {
 	if got, err := wrong.Get("zai", "default"); err == nil {
 		t.Fatalf("reload with a wrong key decrypted %q", got)
 	}
-	if _, err := os.Stat(path + ".tmp"); !os.IsNotExist(err) {
-		t.Fatalf("temp file left behind: %v", err)
+	if left, _ := filepath.Glob(filepath.Join(filepath.Dir(path), ".creds.enc.tmp-*")); len(left) > 0 {
+		t.Fatalf("temp file left behind: %v", left)
 	}
 }
 

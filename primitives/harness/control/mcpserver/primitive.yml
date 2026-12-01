@@ -46,7 +46,7 @@ invariants:
       - test: framework/experimental/harness/control/mcpserver.TestDuplicateInFlightIDRefused
       - test: framework/experimental/harness/control/mcpserver.TestInflightCapPerOwner
   - id: no-ambiguous-keys-at-any-depth
-    rule: A request whose envelope has an unknown, duplicate or case-folded key, or whose params or arguments hold a duplicate or case-folded key at any depth, is answered -32602 and not run, while an unknown key inside params is tolerated.
+    rule: A request whose envelope has an unknown, duplicate or case-folded key, or whose params or arguments hold a duplicate or case-folded key at any depth, is answered -32600 (400 over HTTP) by mcp.DecodeRequest and not run, while an unknown key inside params is tolerated.
     enforced_by:
       - test: framework/experimental/harness/control/mcpserver.TestMcpPostRejectsDuplicateKeys
       - test: framework/experimental/harness/control/mcpserver.TestMcpPostRejectsCaseFoldedKeys
@@ -59,14 +59,6 @@ invariants:
     rule: resources/read of harness/v1://session/{id}/events?since=N returns the events after N from the bus window and the session log, at most 1000 per read.
     enforced_by:
       - test: framework/experimental/harness/control/mcpserver.TestEventsResourceReplaysSince
-twins:
-  - job: Refuse duplicate and case-folded keys in a request's params.
-    why: Belt and braces; decodeRequest's UnmarshalStrict already walks params at every depth, and unmarshalMCPObject walks them again so a caller that skips decodeRequest still gets the check.
-    sites:
-      - path: framework/experimental/harness/control/mcpserver/server.go
-        note: decodeRequest via handler.UnmarshalStrict on the whole line.
-      - path: framework/experimental/harness/control/mcpserver/server.go
-        note: unmarshalMCPObject via handler.CheckObjectKeys on params and arguments.
 decisions:
   - id: no-session-lifecycle-tools
     date: 2026-11-18
@@ -92,3 +84,10 @@ decisions:
       - option: Strict decoding of params too.
         why: MCP evolves by adding fields, and a client a version ahead would be refused for a field this server can ignore.
     upholds: [no-ambiguous-keys-at-any-depth]
+  - id: params-key-walk-is-not-a-twin
+    date: 2026-11-30
+    status: accepted
+    decision: decodeRequest's UnmarshalStrict on the line and unmarshalMCPObject's CheckObjectKeys on params are two calls of core/handler's one duplicate-key rule, not two implementations, so they are not tracked as twins.
+    rejected:
+      - option: Track the two calls as twins.
+        why: Neither holds its own copy of the rule; both call core/handler, and the second call guards a params object a future caller decodes without decodeRequest, as recorded in mcp/duplicate-key-refusal-lives-in-handler.

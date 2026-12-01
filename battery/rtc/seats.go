@@ -22,15 +22,9 @@ func (s *Signaler) admitSeatLocked(roomName string, p *roomPeer, user string) (d
 		p.seat = nil
 		return nil
 	}
-	seat := &socketSeat{user: user, room: roomName, peer: p}
-	p.seat = seat
-	if s.cfg.MaxSocketsPerUser > 0 {
-		for len(s.seatOrder[user]) >= s.cfg.MaxSocketsPerUser {
-			oldest := s.seatOrder[user][0]
-			s.seatOrder[user] = s.seatOrder[user][1:]
-			if len(s.seatOrder[user]) == 0 {
-				delete(s.seatOrder, user)
-			}
+	p.seat, _ = stream.AdmitSeatFunc(s.seatOrder, user, s.cfg.MaxSocketsPerUser, stream.SeatOverflowEvictOldest,
+		func(user string) *socketSeat { return &socketSeat{user: user, room: roomName, peer: p} },
+		func(oldest *socketSeat) {
 			if rm := s.rooms[oldest.room]; rm != nil && rm.peers[oldest.peer.info.ID] == oldest.peer {
 				s.detachLocked(rm, oldest.peer)
 				delete(rm.peers, oldest.peer.info.ID)
@@ -43,8 +37,6 @@ func (s *Signaler) admitSeatLocked(roomName string, p *roomPeer, user string) (d
 				s.broadcastRosterLocked(oldest.room)
 			}
 			displaced = append(displaced, oldest.peer.conn)
-		}
-	}
-	s.seatOrder[user] = append(s.seatOrder[user], seat)
+		})
 	return displaced
 }

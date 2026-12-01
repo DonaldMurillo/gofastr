@@ -18,7 +18,7 @@ type PieSlice struct {
 	Label string
 	// Value is the slice's size, at least 0; a zero slice is skipped.
 	Value float64
-	// Color is a palette token or a raw CSS color; empty cycles the palette.
+	// Color is a palette token, a registered status variant or a CSS color; anything else cycles the palette.
 	Color string
 }
 
@@ -81,36 +81,8 @@ func PieChart(cfg PieChartConfig) render.HTML {
 		cls += " " + cfg.Class
 	}
 
-	extra := html.SafeExtraAttrs(cfg.ExtraAttrs,
-		"width", "height", "viewBox", "xmlns", "role", "aria-labelledby", "aria-hidden")
-
 	var sb strings.Builder
-	sb.WriteString(`<svg width="`)
-	sb.WriteString(strconv.Itoa(size))
-	sb.WriteString(`" height="`)
-	sb.WriteString(strconv.Itoa(size))
-	sb.WriteString(`" viewBox="0 0 `)
-	sb.WriteString(strconv.Itoa(size))
-	sb.WriteString(` `)
-	sb.WriteString(strconv.Itoa(size))
-	sb.WriteString(`" class="`)
-	sb.WriteString(escapeXML(cls))
-	sb.WriteString(`" xmlns="http://www.w3.org/2000/svg"`)
-	if cfg.ID != "" {
-		sb.WriteString(` id="`)
-		sb.WriteString(escapeXML(cfg.ID))
-		sb.WriteString(`"`)
-	}
-	if cfg.LabelledBy != "" {
-		sb.WriteString(` role="img" aria-labelledby="`)
-		sb.WriteString(escapeXML(cfg.LabelledBy))
-		sb.WriteString(`"`)
-	} else {
-		sb.WriteString(` aria-hidden="true"`)
-	}
-	sb.WriteString(` data-cui-comp="ui-pie-chart"`)
-	sb.WriteString(serializeExtraAttrs(extra))
-	sb.WriteString(`>`)
+	chartRoot{w: size, h: size, class: cls, id: cfg.ID, labelledBy: cfg.LabelledBy, comp: "ui-pie-chart", extra: html.SafeExtraAttrs(cfg.ExtraAttrs, chartRootKeys...)}.write(&sb)
 
 	start := -math.Pi / 2
 	paletteIdx := 0
@@ -125,15 +97,13 @@ func PieChart(cfg PieChartConfig) render.HTML {
 			large = 1
 		}
 
-		color := s.Color
-		if color == "" {
-			color = chartPalette[paletteIdx%len(chartPalette)]
+		tone := seriesTone(s.Color, paletteIdx)
+		if tone.palette != "" && tone.palette != s.Color {
 			paletteIdx++
 		}
 		cls := "fui-pie-chart__slice"
-		switch color {
-		case "primary", "info", "success", "warning", "danger":
-			cls += " fui-pie-chart__slice--" + color
+		if tone.palette != "" {
+			cls += " fui-pie-chart__slice--" + tone.palette
 		}
 
 		x1 := cx + r*math.Cos(start)
@@ -211,16 +181,14 @@ func PieChart(cfg PieChartConfig) render.HTML {
 			sb.WriteString(cls)
 			sb.WriteString(`"`)
 		}
-		isPalette := color == "primary" || color == "info" ||
-			color == "success" || color == "warning" || color == "danger"
-		if !isPalette {
+		if tone.fill != "" {
 			sb.WriteString(` fill="`)
-			sb.WriteString(escapeXML(color))
+			sb.WriteString(render.Escape(tone.fill))
 			sb.WriteString(`"`)
 		}
 		if s.Label != "" {
 			sb.WriteString(`><title>`)
-			sb.WriteString(escapeXML(s.Label))
+			sb.WriteString(render.Escape(s.Label))
 			sb.WriteString(`</title></path>`)
 		} else {
 			sb.WriteString(`/>`)
@@ -235,7 +203,7 @@ func PieChart(cfg PieChartConfig) render.HTML {
 		sb.WriteString(`" y="`)
 		sb.WriteString(ftoa(cy))
 		sb.WriteString(`" class="fui-pie-chart__center-label" text-anchor="middle" dominant-baseline="central">`)
-		sb.WriteString(escapeXML(cfg.CenterLabel))
+		sb.WriteString(render.Escape(cfg.CenterLabel))
 		sb.WriteString(`</text>`)
 		if cfg.CenterSubtext != "" {
 			sb.WriteString(`<text x="`)
@@ -243,7 +211,7 @@ func PieChart(cfg PieChartConfig) render.HTML {
 			sb.WriteString(`" y="`)
 			sb.WriteString(ftoa(cy + 16))
 			sb.WriteString(`" class="fui-pie-chart__center-sub" text-anchor="middle" dominant-baseline="central">`)
-			sb.WriteString(escapeXML(cfg.CenterSubtext))
+			sb.WriteString(render.Escape(cfg.CenterSubtext))
 			sb.WriteString(`</text>`)
 		}
 	}
@@ -258,17 +226,6 @@ func pieFullCircle(cx, cy, r float64, sweep int) string {
 	arc := " A" + ftoa(r) + "," + ftoa(r) + " 0 1 " + strconv.Itoa(sweep) + " "
 	top := ftoa(cx) + "," + ftoa(cy-r)
 	return "M" + top + arc + ftoa(cx) + "," + ftoa(cy+r) + arc + top + " Z"
-}
-
-func escapeXML(s string) string {
-	r := strings.NewReplacer(
-		"&", "&amp;",
-		"<", "&lt;",
-		">", "&gt;",
-		"\"", "&quot;",
-		"'", "&#39;",
-	)
-	return r.Replace(s)
 }
 
 var pieChartStyle = registry.RegisterStyle("ui-pie-chart", pieChartCSS)

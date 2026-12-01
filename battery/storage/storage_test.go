@@ -223,7 +223,7 @@ func TestLocalStorageCustomPermissions(t *testing.T) {
 		t.Skip("POSIX permission bits are not portable on Windows")
 	}
 	dir := t.TempDir()
-	ls := newTestLocalStorage(t, dir, WithPermissions(0600))
+	ls := newTestLocalStorage(t, dir, WithPermissions(0o640))
 
 	ctx := context.Background()
 	key := "secret.txt"
@@ -239,8 +239,8 @@ func TestLocalStorageCustomPermissions(t *testing.T) {
 	}
 
 	perm := info.Mode().Perm()
-	if perm != 0600 {
-		t.Fatalf("file permissions: got %o, want 0600", perm)
+	if perm != 0o640 {
+		t.Fatalf("file permissions: got %o, want 0640", perm)
 	}
 }
 

@@ -182,7 +182,7 @@ func appMap(a world.AppConfig) map[string]any {
 	putString(m, "output_dir", a.OutputDir)
 	// Kiln stores the resolved value, so an empty prefix is a deliberate
 	// opt-out and must be emitted explicitly rather than re-defaulting to api.
-	m["api_prefix"] = strings.Trim(a.APIPrefix, "/")
+	m["api_prefix"] = world.CleanAPIPrefix(a.APIPrefix)
 	if len(a.Theme) > 0 || len(a.ThemeDark) > 0 {
 		m["theme"] = ThemeMap(a.Theme, a.ThemeDark)
 	}

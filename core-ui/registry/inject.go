@@ -26,25 +26,9 @@ func injectMarker(html, name string) (render.HTML, error) {
 	return render.HTML(spliceAttr(html, start, "data-cui-comp", name)), nil
 }
 
-func attrNameOK(name string) bool {
-	if name == "" {
-		return false
-	}
-	for i := 0; i < len(name); i++ {
-		c := name[i]
-		switch {
-		case c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z', c == '_', c == ':':
-		case i > 0 && (c >= '0' && c <= '9' || c == '-' || c == '_' || c == '.' || c == ':'):
-		default:
-			return false
-		}
-	}
-	return true
-}
-
 // InjectAttribute splices name="value" into the first opening tag of src.
 func InjectAttribute(src render.HTML, name, value string) (render.HTML, error) {
-	if !attrNameOK(name) {
+	if !render.SafeAttrName(name) {
 		return src, fmt.Errorf("registry: InjectAttribute: %q is not a valid attribute name", name)
 	}
 	html := string(src)
@@ -283,7 +267,7 @@ func htmlEscape(v string) string { return html.EscapeString(v) }
 
 // Attribute reads name's value from the first opening tag of src.
 func Attribute(src render.HTML, name string) (string, bool, error) {
-	if !attrNameOK(name) {
+	if !render.SafeAttrName(name) {
 		return "", false, fmt.Errorf("registry: Attribute: %q is not a valid attribute name", name)
 	}
 	html := string(src)
@@ -302,7 +286,7 @@ func Attribute(src render.HTML, name string) (string, bool, error) {
 // the first opening tag of src, adding the attribute when the tag has
 // none; a list that already holds token comes back unchanged.
 func AddAttributeToken(src render.HTML, name, token string) (render.HTML, error) {
-	if !attrNameOK(name) {
+	if !render.SafeAttrName(name) {
 		return src, fmt.Errorf("registry: AddAttributeToken: %q is not a valid attribute name", name)
 	}
 	if token == "" || strings.ContainsAny(token, " \t\n\r\f\x00") {

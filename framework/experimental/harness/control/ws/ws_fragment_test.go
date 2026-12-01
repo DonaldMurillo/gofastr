@@ -10,8 +10,10 @@ import (
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/control"
+	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/control/gate"
 	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/engine"
 	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/ids"
+	"github.com/DonaldMurillo/gofastr/internal/wsframe"
 )
 
 // clientFrame builds one masked client frame with the given FIN bit and
@@ -82,25 +84,29 @@ func TestWSFragmentErrorsClose(t *testing.T) {
 	defer cleanup()
 	cmd := helloCommand(t, session)
 	half := len(cmd) / 2
-	big := bytes.Repeat([]byte("a"), 9<<20)
+	big := bytes.Repeat([]byte("a"), gate.MaxCommandBytes*3/4)
+	const protocolError, tooBig = "\x88\x02\x03\xea", "\x88\x02\x03\xf1"
 	for _, tc := range []struct {
 		name   string
 		frames [][]byte
+		close  string
 	}{
-		{"continuation opens nothing", [][]byte{clientFrame(true, opcodeContinuation, cmd)}},
+		{"continuation opens nothing", [][]byte{clientFrame(true, opcodeContinuation, cmd)}, protocolError},
 		{"text inside a message", [][]byte{
 			clientFrame(false, opcodeText, cmd[:half]),
 			clientFrame(true, opcodeText, cmd),
-		}},
-		{"fragmented ping", [][]byte{clientFrame(false, opcodePing, []byte("p"))}},
-		{"ping over 125 bytes", [][]byte{clientFrame(true, opcodePing, bytes.Repeat([]byte("p"), 126))}},
+		}, protocolError},
+		{"fragmented ping", [][]byte{clientFrame(false, opcodePing, []byte("p"))}, protocolError},
+		{"ping over 125 bytes", [][]byte{clientFrame(true, opcodePing, bytes.Repeat([]byte("p"), 126))}, protocolError},
+		{"unmasked text", [][]byte{append(wsframe.AppendHeader(nil, opcodeText, len(cmd)), cmd...)}, protocolError},
+		{"reserved opcode", [][]byte{clientFrame(true, 0x3, []byte("x"))}, protocolError},
 		// Only the second frame's header (2 bytes, an 8-byte length, the
 		// mask) is sent: the refusal comes before its payload is read, so
 		// an open message and the frame after it never pass the cap.
 		{"message over the cap", [][]byte{
 			clientFrame(false, opcodeText, big),
-			clientFrame(true, opcodeContinuation, big[:8<<20])[:14],
-		}},
+			clientFrame(true, opcodeContinuation, big[:gate.MaxCommandBytes/2])[:14],
+		}, tooBig},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			conn := dialWS(t, strings.TrimPrefix(urlStr, "http://"), session, tok)
@@ -111,8 +117,8 @@ func TestWSFragmentErrorsClose(t *testing.T) {
 				}
 			}
 			got := readAllFrames(t, conn, 2*time.Second)
-			if !strings.Contains(got, "\x88\x00") || strings.Contains(got, "ws-hello") || strings.Contains(got, "bad frame") {
-				t.Fatalf("want a close and no dispatch, got %q", got)
+			if !strings.Contains(got, tc.close) || strings.Contains(got, "ws-hello") || strings.Contains(got, "bad frame") {
+				t.Fatalf("want close %q and no dispatch, got %q", tc.close, got)
 			}
 		})
 	}

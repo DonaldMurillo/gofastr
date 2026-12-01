@@ -19,10 +19,10 @@ func TestRecoveredStripsControlBytes(t *testing.T) {
 
 func TestRecoveredTruncates(t *testing.T) {
 	got := Recovered(strings.Repeat("é", maxRecoveredLen))
-	if len(got) > maxRecoveredLen+len("…(truncated)") {
+	if len(got) > maxRecoveredLen {
 		t.Fatalf("Recovered did not truncate: %d bytes", len(got))
 	}
-	if !strings.HasSuffix(got, "…(truncated)") {
+	if !strings.HasSuffix(got, truncateMarker) {
 		t.Fatalf("Recovered lost the truncation marker: %q", got[len(got)-20:])
 	}
 	if !strings.HasPrefix(got, "éé") {

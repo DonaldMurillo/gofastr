@@ -1,6 +1,10 @@
 package textsafe
 
-import "testing"
+import (
+	"strings"
+	"testing"
+	"unicode/utf8"
+)
 
 func TestStripInvisibleRemovesBidiAndZeroWidthOnly(t *testing.T) {
 	cases := map[string]string{
@@ -92,6 +96,16 @@ func TestTruncateHardCutWhenMarkerDoesNotFit(t *testing.T) {
 		got := Truncate(in, max)
 		if got != in[:max] {
 			t.Errorf("Truncate(_, %d) = %q, want %q", max, got, in[:max])
+		}
+	}
+}
+
+func TestTruncateCutsOnARuneBoundary(t *testing.T) {
+	in := strings.Repeat("é", 40)
+	for _, max := range []int{3, 7, len(truncateMarker) + 3, 30} {
+		got := Truncate(in, max)
+		if len(got) > max || !utf8.ValidString(got) {
+			t.Errorf("Truncate(_, %d) = %q (%d bytes), want at most %d bytes of valid UTF-8", max, got, len(got), max)
 		}
 	}
 }

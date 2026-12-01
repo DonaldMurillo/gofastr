@@ -459,7 +459,7 @@ func ParseSortValues(q url.Values, fields []schema.Field) ([]ParsedSort, error) 
 	if len(sortValues) == 0 {
 		return nil, nil
 	}
-	idx := newFieldIndex(fields)
+	idx := NewSortIndex(fields)
 	n := 0
 	for _, v := range sortValues {
 		n += strings.Count(v, ",") + 1
@@ -488,18 +488,33 @@ func ParseSortValues(q url.Values, fields []schema.Field) ([]ParsedSort, error) 
 			desc = true
 			field = s[1:]
 		}
-		if idx.noQuery[field] {
-			return nil, notQueryableError(field, reasonNotSortable)
+		col, err := idx.Column(field, reasonInvalidSortField, reasonNotSortable)
+		if err != nil {
+			return nil, err
 		}
-		if !idx.allow[field] {
-			return nil, i18n.NewError(reasonInvalidSortField, map[string]any{"field": strconv.Quote(field)})
-		}
-		if col, ok := idx.alias[field]; ok {
-			field = col
-		}
-		sorts = append(sorts, ParsedSort{Field: field, Desc: desc})
+		sorts = append(sorts, ParsedSort{Field: col, Desc: desc})
 	}
 	return sorts, nil
+}
+
+// SortIndex is a field list's sortable names: a hidden field is unknown, a no_query field is refused, and a wire name maps to its column.
+type SortIndex struct{ idx *fieldIndex }
+
+// NewSortIndex indexes fields for sorting.
+func NewSortIndex(fields []schema.Field) SortIndex { return SortIndex{newFieldIndex(fields)} }
+
+// Column resolves a sort name to its column, refusing a no_query name with notSortable and an unknown or hidden one with invalid; both phrases take {{field}}.
+func (s SortIndex) Column(name string, invalid, notSortable i18n.Phrase) (string, error) {
+	if s.idx.noQuery[name] {
+		return "", notQueryableError(name, notSortable)
+	}
+	if !s.idx.allow[name] {
+		return "", i18n.NewError(invalid, map[string]any{"field": strconv.Quote(name)})
+	}
+	if col, ok := s.idx.alias[name]; ok {
+		return col, nil
+	}
+	return name, nil
 }
 
 func inClause(field string, n, start int) string {

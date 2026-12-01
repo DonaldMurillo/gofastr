@@ -24,6 +24,19 @@ invariants:
       - test: core/handler.TestWriteError_NilOrOutOfRangeCodeIs500
       - test: core/handler.TestWriteErrorTranslatesForRequest
       - test: core/handler.TestWriteError_SetsNoSniff
+  - id: one-envelope-builder
+    rule: ErrorBody is the one builder of the flat error envelope and ErrorStatus the one 400-599 clamp; WriteError, battery/auth's writeAuthErrorFields and writeAuthFieldError, framework/crud's refusal bodies and the admin ops posts' RPC refusals all build theirs with them, so they send the same keys for the same input and omit an empty reason.
+    enforced_by:
+      - test: core/handler.TestWriteErrorIsTheEnvelope
+      - test: battery/auth.TestAuthErrorIsTheHandlerEnvelope
+      - test: battery/auth.TestAuthFieldErrorIsTheHandlerEnvelope
+      - test: framework/crud.TestCRUDErrorIsTheHandlerEnvelope
+      - test: battery/admin.TestOpsRefusalIsTheHandlerEnvelope
+    applies:
+      - battery/auth/core.go
+      - battery/auth/password_change.go
+      - battery/admin/opspost.go
+      - framework/crud/crud.go
   - id: respond-shapes
     rule: Respond answers nil or a typed nil pointer 204, a nil slice or map 200 null, a ResponseType with its control-stripped Content-Type (octet-stream when empty) and nosniff, and any other value as JSON encoded before the status, so a value JSON cannot encode is a 500.
     enforced_by:
@@ -58,6 +71,20 @@ decisions:
       - option: Drop the field.
         why: crud's routes and this writer both sent it before their envelopes became one, and clients branch on it.
     upholds: [one-error-envelope]
+  - id: envelope-builder-exported
+    date: 2026-11-30
+    status: accepted
+    decision: core/handler exports ErrorBody and ErrorStatus, and the auth battery's, crud's and the admin ops posts' own envelope maps are gone; the body is a map, so its keys marshal in sorted order, crud now clamps a status outside 400-599 to 500 as the other two did, and an admin ops RPC refusal now carries code, success false and its result name as reason beside error and fields.
+    rejected:
+      - option: Keep a copy in battery/auth and in framework/crud.
+        why: Batteries may import core/handler, so nothing kept the copies apart, and the auth copy already sent an empty reason the others omit.
+      - option: Keep WriteError's struct key order.
+        why: crud adds keys such as moves and current per refusal, which a struct cannot carry, and JSON object order carries no meaning.
+      - option: Keep the admin ops RPC refusal as error and fields only.
+        why: The runtime's form-error reader takes every refusal as this one envelope, and nothing recorded a reason for the admin's to differ; it predates the builder.
+      - option: Send the admin result phrase's code as reason.
+        why: Two results share a phrase (failed and replay-unsupported), and the result name is the one a plain post already gets as ?result=.
+    upholds: [one-envelope-builder]
   - id: abort-after-start
     date: 2026-11-19
     status: accepted

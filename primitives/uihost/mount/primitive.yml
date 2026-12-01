@@ -3,17 +3,9 @@ summary: Mounting the host on the router - route patterns, the screen and static
 code:
   - framework/uihost/mount.go
   - framework/uihost/routematch.go
-twins:
-  - job: Decide whether a request path resolves to the favicon fallback, a static file, a dynamic llm.md or a screen.
-    why: serveOrRender serves the answer while resolvesStaticOrScreen only says yes or no for the MethodNotAllowed fall-through; merging needs one resolver both call.
-    sites:
-      - path: framework/uihost/mount.go
-        note: serveOrRender, the NotFound catch-all.
-      - path: framework/uihost/static.go
-        note: resolvesStaticOrScreen, the predicate serveMethodNotAllowed asks.
 invariants:
   - id: serve-and-predicate-agree
-    rule: resolvesStaticOrScreen reports true for exactly the paths serveOrRender answers with something other than 404.
+    rule: resolvesStaticOrScreen reports true for exactly the paths serveOrRender answers with something other than 404, because both find a static file through staticRootFile and staticFSFile and a dynamic llm.md through dynamicLLMMD.
     enforced_by:
       - test: framework/uihost.TestResolvePredicateMatchesServeOrRender
       - test: framework/uihost.TestSweepAssetsResolvePredicateCoversEveryBranch
@@ -199,3 +191,12 @@ decisions:
       - option: The comp-bundle.css?names= link live pages use.
         why: Static hosts do not serve a different file per query string.
     upholds: [static-page-links-each-sheet]
+  - id: one-path-resolver
+    date: 2026-11-30
+    status: accepted
+    decision: serveOrRender and resolvesStaticOrScreen find a static-root file, a static fs.FS file and a dynamic llm.md through staticRootFile, staticFSFile and dynamicLLMMD; their two inline copies of each lookup are removed, and a static fs.FS directory hit is now closed instead of leaked.
+    rejected:
+      - option: One resolver returning a target kind that serveOrRender switches on.
+        why: serveOrRender falls through to the next source when an open fails after the stat, which a single precomputed answer would hide.
+    revisit_if: Another source joins the NotFound catch-all.
+    upholds: [serve-and-predicate-agree]

@@ -79,20 +79,35 @@ func FileUpload(p FileUploadProps, s Classes) render.HTML {
 			Attrs(map[string]string{"id": hintID}), render.Text(p.Hint)))
 	}
 
-	own := Attrs(map[string]string{
-		"data-hui-drop-input": p.ID,
-		"data-hui-drop-one":   p.Strings.Resolve().FileSelected,
-		"data-hui-drop-many":  p.Strings.Resolve().FilesSelected,
-	})
-	own["data-hui-drop"] = ""
-	return b.El("div", PartRoot, own,
+	return b.El("div", PartRoot, DropHooks(p.ID, p.Strings),
 		b.El("label", PartDropZone, Internal(Attrs(map[string]string{"for": p.ID})), zoneKids...),
 		b.El("input", PartDropInput, Internal(input)),
-		b.El("ul", PartDropList, Internal(Mark(Attrs(map[string]string{"role": "list"}), "data-hui-drop-list"))),
-		b.El("span", PartStatus, Internal(Mark(Attrs(map[string]string{
-			"role": "status",
-		}), "data-hui-drop-status"))),
+		b.El("ul", PartDropList, DropListHooks()),
+		b.El("span", PartStatus, DropStatusHooks()),
 	)
+}
+
+// DropHooks returns the attributes the drop module finds a drop root by:
+// the root mark, the id of the input it watches and the sentences it says.
+func DropHooks(inputID string, s *Strings) html.Attrs {
+	w := s.Resolve()
+	return Mark(Attrs(map[string]string{
+		"data-hui-drop-input": inputID,
+		"data-hui-drop-one":   w.FileSelected,
+		"data-hui-drop-many":  w.FilesSelected,
+	}), "data-hui-drop")
+}
+
+// DropListHooks returns the attributes of the list the drop module fills
+// with the picked names.
+func DropListHooks() html.Attrs {
+	return Internal(Mark(Attrs(map[string]string{"role": "list"}), "data-hui-drop-list"))
+}
+
+// DropStatusHooks returns the attributes of the status the drop module
+// announces a pick in.
+func DropStatusHooks() html.Attrs {
+	return Internal(Mark(Attrs(map[string]string{"role": "status"}), "data-hui-drop-status"))
 }
 
 func joinIDs(a, b string) string {

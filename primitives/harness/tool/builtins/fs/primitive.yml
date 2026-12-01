@@ -8,14 +8,6 @@ code:
   - framework/experimental/harness/tool/builtins/grep*.go
 docs:
   - framework/docs/content/harness-architecture.md
-twins:
-  - job: Open a path only when it, or a symlink's target, is a regular file, and check the open handle again.
-    why: Read and Edit take a path while Grep takes a WalkDir entry; nothing but work keeps them from one helper.
-    sites:
-      - path: framework/experimental/harness/tool/builtins/read.go
-        note: openRegularPath, for Read and Edit.
-      - path: framework/experimental/harness/tool/builtins/grep.go
-        note: openRegular, for each file Grep walks.
 invariants:
   - id: regular-files-only
     rule: Read, Edit and Grep refuse or skip a path that their stat before opening, or their check of the open handle, finds to be a FIFO, a device or a symlink to one.
@@ -23,6 +15,11 @@ invariants:
       - test: framework/experimental/harness/tool/builtins.TestReadAndEditRefuseNonRegularFiles
       - test: framework/experimental/harness/tool/builtins.TestGrepSkipsFIFO
       - test: framework/experimental/harness/tool/builtins.TestGrepRefusesFIFOPath
+  - id: one-regular-file-open
+    rule: Read, Edit and every file Grep walks open through openRegularPath, which stats the path, symlinks followed, refuses anything but a regular file, and checks the open handle again.
+    enforced_by:
+      - test: framework/experimental/harness/tool/builtins.TestReadAndEditRefuseNonRegularFiles
+      - test: framework/experimental/harness/tool/builtins.TestGrepSkipsFIFO
   - id: grep-byte-cap
     rule: Grep reads at most 8 MiB of one file and says so in the result when the file held more, CRLF lines included.
     enforced_by:
@@ -56,3 +53,11 @@ decisions:
       - option: Confine each file tool to the working directory itself.
         why: A user who approves a read outside the repo then could not get it, and the rule would live in two places.
     upholds: [harness.tool.permission/quiet-paths-under-working-dir]
+  - id: grep-opens-by-path
+    date: 2026-11-30
+    status: accepted
+    decision: Grep's openRegular, which read the type from the WalkDir entry and stat'ed only symlinks, was removed; Grep calls openRegularPath like Read and Edit and pays one stat per file it is about to read anyway.
+    rejected:
+      - option: Keep the DirEntry shortcut beside the path helper.
+        why: Two spellings of the regular-file rule, one of which skipped the stat, can drift apart on a symlink or a FIFO.
+    upholds: [one-regular-file-open, regular-files-only]

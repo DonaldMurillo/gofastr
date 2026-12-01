@@ -6,26 +6,25 @@ docs:
   - framework/docs/content/webhooks.md
 twins:
   - job: List or claim due deliveries in the same order.
-    why: Memory picks from an in-process map under a mutex. SQL orders database rows, and its claims use engine-specific locking. SQLite and Postgres share the SQL ordering clause.
+    why: MemoryStore sorts an in-process map snapshot in Go under its mutex, while SQLStore orders rows in an ORDER BY clause the database runs, so the order is written once in Go and once in SQL; SQLite and Postgres share that one clause.
+    status: apart
+    parity:
+      - battery/webhook.TestDueDeliveryOrderParity
     sites:
       - path: battery/webhook/memory.go
-        note: MemoryStore sorts the due snapshot before applying its limit.
+        note: MemoryStore sorts the due snapshot with dueDeliveryLess before applying its limit.
       - path: battery/webhook/sql.go
-        note: SQLStore shares the order across the due list, both claim selections, and the Postgres claim result.
+        note: dueOrder, shared by the due list, both claim selections and the Postgres claim result.
   - job: Store a subscriber and read it back with the paused state it was given.
     why: MemoryStore keeps the Subscriber struct, while SQLStore keeps one active column that other replicas read and derives Paused from it on the scan, so the two cannot share the round trip.
+    status: apart
+    parity:
+      - battery/webhook.TestPausedSubscriberSurvivesReadModifySubscribe
     sites:
       - path: battery/webhook/memory.go
         note: MemoryStore, which hands back the struct it was given.
       - path: battery/webhook/sql.go
         note: scanSubscriber, which sets Paused from the active column.
-  - job: Retry a settle write that SQLite refuses with a transient SQLITE_BUSY.
-    why: Outbound deliveries and inbound envelopes are separate stores over separate tables with their own statements; the retry loop itself is already one function, sqlbusy.Retry, and each store's write has to be wrapped in it where the statement is built.
-    sites:
-      - path: battery/webhook/sql.go
-        note: SQLStore's claim settles (success, retry, dead, release).
-      - path: battery/webhook/inbound_sql.go
-        note: SQLInboundStore's MarkEnvelopeProcessing, UpdateEnvelope and RegisterDedupeKey.
 invariants:
   - id: due-order-is-stable-across-stores
     rule: Due lists and returned claims put unset deadlines first, then order by earliest due instant and break ties by delivery ID in byte order.
@@ -74,3 +73,14 @@ decisions:
       - option: Redact the longer read and then cut the redacted text at the limit.
         why: The placeholder is shorter than a secret, so text past the limit, a second echo the read cut short included, slides into the kept window.
     upholds: [stored-response-holds-no-credential]
+  - id: one-sqlite-busy-retry
+    date: 2026-11-30
+    status: accepted
+    decision: Every SQLite settle write of SQLStore and SQLInboundStore goes through the one retry loop, sqlbusy.Retry, wrapped where each store builds its statement; the two stores are not twins.
+    rejected:
+      - option: A retry loop in each store.
+        why: Two loops would drift on backoff and on which errors count as transient.
+      - option: One shared settle function for both stores.
+        why: Deliveries and envelopes are separate tables with separate statements; only the retry is common, and it is already one function.
+    revisit_if: A store writes to SQLite without sqlbusy.Retry.
+    upholds: [settle-writes-retry-sqlite-busy]

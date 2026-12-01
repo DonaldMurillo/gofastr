@@ -35,6 +35,8 @@ type config struct {
 	// verify is a gofastr binary built from this checkout, so every guide
 	// cell is graded by the same contract catalog.
 	verify string
+	asUser string
+	as     *runAs
 }
 
 func main() {
@@ -49,6 +51,7 @@ func main() {
 	flag.DurationVar(&cfg.timeout, "timeout", 25*time.Minute, "timeout per cell")
 	flag.BoolVar(&cfg.keep, "keep", false, "keep each cell's workspace after it is graded")
 	flag.Float64Var(&cfg.cellBudget, "cell-budget", 2, "most one cell may spend, in USD")
+	flag.StringVar(&cfg.asUser, "as-user", "", "run each cell's agent and its go test grading as this local account, which must already be signed in to Claude Code; the eval runs as root")
 	budget := flag.Float64("budget", 10, "stop starting cells once the run has spent this much, in USD; cells already running finish, so a run can pass it by -concurrency times -cell-budget")
 	suite := flag.String("suite", suiteTrap, "which tasks to run: trap, replay, guide or all")
 	runs := flag.Int("runs", 1, "trials per task and condition")
@@ -183,6 +186,11 @@ func run(cfg config, suite string, tasksFilter, conditionsFilter []string, runs 
 	if cfg.out, err = filepath.Abs(cfg.out); err != nil {
 		return err
 	}
+	if cfg.asUser != "" {
+		if cfg.as, cfg.work, err = lookupRunAs(cfg.asUser, cfg.work); err != nil {
+			return err
+		}
+	}
 	if cfg.work == "" {
 		if cfg.work, err = os.MkdirTemp("", "primitives-eval-"); err != nil {
 			return err
@@ -206,10 +214,12 @@ func run(cfg config, suite string, tasksFilter, conditionsFilter []string, runs 
 	}
 
 	if suite == suiteGuide || suite == "all" {
-		cfg.verify = filepath.Join(cfg.out, "gofastr")
-		if out, err := command(context.Background(), repo, "go", "build", "-o", cfg.verify, "./cmd/gofastr").CombinedOutput(); err != nil {
-			return fmt.Errorf("build gofastr for grading: %v\n%s", err, out)
+		verify, cleanup, err := buildVerifier(cfg, "./cmd/gofastr")
+		if err != nil {
+			return err
 		}
+		defer cleanup()
+		cfg.verify = verify
 	}
 
 	cells := planCells(suite, tasksFilter, conditionsFilter, runs)
@@ -260,18 +270,64 @@ func run(cfg config, suite string, tasksFilter, conditionsFilter []string, runs 
 	return nil
 }
 
+// buildVerifier builds pkg from cfg.repo as the gofastr binary the guide
+// cells' verify check runs, and returns its path and what removes it.
+// Under -as-user the verifier runs as the account, which may not reach
+// -out, so it goes in a directory of this run's own under -work, one the
+// account can enter and another run sharing -work cannot overwrite.
+func buildVerifier(cfg config, pkg string) (string, func(), error) {
+	dir, cleanup := cfg.out, func() {}
+	if cfg.as != nil {
+		made, err := os.MkdirTemp(cfg.work, "verifier-")
+		if err != nil {
+			return "", nil, err
+		}
+		dir, cleanup = made, func() { os.RemoveAll(made) }
+		if err := os.Chmod(dir, 0o711); err != nil {
+			cleanup()
+			return "", nil, err
+		}
+	}
+	verify := filepath.Join(dir, "gofastr")
+	if out, err := command(context.Background(), cfg.repo, "go", "build", "-o", verify, pkg).CombinedOutput(); err != nil {
+		cleanup()
+		return "", nil, fmt.Errorf("build gofastr for grading: %v\n%s", err, out)
+	}
+	// The build's mode follows the umask, and 0077 would leave a binary
+	// only root can run.
+	if err := os.Chmod(verify, 0o755); err != nil {
+		cleanup()
+		return "", nil, err
+	}
+	return verify, cleanup, nil
+}
+
 func gitOutput(dir string, args ...string) (string, error) {
 	cmd := exec.Command("git", args...)
 	cmd.Dir = dir
+	out, err := gitRun(cmd, args)
+	return strings.TrimSpace(string(out)), err
+}
+
+// cellGit runs git in a cell. Under -as-user it runs as the account: the
+// agent can write the cell's .git/config, and a hook or fsmonitor named
+// there runs as whoever runs git in the cell, so root never does.
+func cellGit(ctx context.Context, as *runAs, dir string, args ...string) ([]byte, error) {
+	cmd := command(ctx, dir, "git", args...)
+	as.apply(cmd)
+	return gitRun(cmd, args)
+}
+
+func gitRun(cmd *exec.Cmd, args []string) ([]byte, error) {
 	out, err := cmd.Output()
 	if err != nil {
 		var exit *exec.ExitError
 		if errors.As(err, &exit) && len(exit.Stderr) > 0 {
-			return "", fmt.Errorf("git %s: %w: %s", strings.Join(args, " "), err, strings.TrimSpace(string(exit.Stderr)))
+			return nil, fmt.Errorf("git %s: %w: %s", strings.Join(args, " "), err, strings.TrimSpace(string(exit.Stderr)))
 		}
-		return "", fmt.Errorf("git %s: %w", strings.Join(args, " "), err)
+		return nil, fmt.Errorf("git %s: %w", strings.Join(args, " "), err)
 	}
-	return strings.TrimSpace(string(out)), nil
+	return out, nil
 }
 
 func command(ctx context.Context, dir, name string, args ...string) *exec.Cmd {

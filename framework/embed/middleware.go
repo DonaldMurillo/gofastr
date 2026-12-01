@@ -16,6 +16,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/i18n"
 	"github.com/DonaldMurillo/gofastr/framework/access"
 	"github.com/DonaldMurillo/gofastr/framework/tenant"
+	"github.com/DonaldMurillo/gofastr/internal/credheader"
 )
 
 type grantCtxKey struct{}
@@ -77,9 +78,7 @@ func (h *Host) Middleware() func(http.Handler) http.Handler {
 				return
 			}
 
-			r.Header.Del("Cookie")
-			r.Header.Del("Authorization")
-			r.Header.Del("X-API-Key")
+			credheader.StripAmbient(r.Header)
 
 			if u, ok := handler.GetUser(r.Context()); ok && u != nil {
 				misordered(w, r, "a user")

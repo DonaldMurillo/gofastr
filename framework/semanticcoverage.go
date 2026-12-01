@@ -23,25 +23,7 @@ func RecordSemanticCoverage(t testing.TB, app *App) {
 	if app == nil || app.router == nil || os.Getenv(semanticCoverageOptOut) != "" {
 		return
 	}
-	semcov.Enable("")
-	app.router.SetServeHook(func(method, pattern string) {
-		semcov.RecordRoute(method, pattern)
-		if name := app.entityForPattern(pattern); name != "" {
-			semcov.RecordEntityOp(name, entityOpFor(method, pattern))
-		}
-	})
-	access.SetObserver(func(e access.Evaluation) {
-		semcov.RecordPermission(string(e.Permission))
-		for _, role := range e.Roles {
-			semcov.RecordRole(role)
-		}
-	})
-	hook.SetObserver(func(f hook.Firing) {
-		semcov.RecordHook(f.Entity, f.Type.String())
-	})
-	event.SetObserver(func(e event.Emission) {
-		semcov.RecordEvent(e.Type)
-	})
+	app.installSemanticCoverage(nil)
 	t.Cleanup(func() {
 		if err := semcov.Flush(); err != nil {
 			t.Logf("semantic coverage: %v", err)
@@ -58,14 +40,25 @@ func (a *App) enableSemanticCoverageFromEnv() {
 	if a.router == nil || os.Getenv(semanticCoverageEnv) != "1" {
 		return
 	}
+	a.installSemanticCoverage(func() {
+		if err := semcov.Flush(); err != nil {
+			a.Logger().Warn("semantic coverage: flush failed", "error", err)
+		}
+	})
+	a.Logger().Info("semantic coverage recording enabled",
+		"manifest", semcov.FileName, "dir", semcov.DefaultDir())
+}
+
+// installSemanticCoverage turns recording on and installs every observer; afterRoute, if set, runs after each served route is recorded.
+func (a *App) installSemanticCoverage(afterRoute func()) {
 	semcov.Enable("")
 	a.router.SetServeHook(func(method, pattern string) {
 		semcov.RecordRoute(method, pattern)
 		if name := a.entityForPattern(pattern); name != "" {
 			semcov.RecordEntityOp(name, entityOpFor(method, pattern))
 		}
-		if err := semcov.Flush(); err != nil {
-			a.Logger().Warn("semantic coverage: flush failed", "error", err)
+		if afterRoute != nil {
+			afterRoute()
 		}
 	})
 	access.SetObserver(func(e access.Evaluation) {
@@ -80,8 +73,6 @@ func (a *App) enableSemanticCoverageFromEnv() {
 	event.SetObserver(func(e event.Emission) {
 		semcov.RecordEvent(e.Type)
 	})
-	a.Logger().Info("semantic coverage recording enabled",
-		"manifest", semcov.FileName, "dir", semcov.DefaultDir())
 }
 
 func (a *App) entityForPattern(pattern string) string {

@@ -16,6 +16,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/control"
 	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/ids"
 	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/internal/jsonredact"
+	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/internal/secretpat"
 	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/session"
 	"github.com/DonaldMurillo/gofastr/internal/fileperm"
 
@@ -403,10 +404,7 @@ type DefaultRedactor struct{}
 
 // Redact replaces every match of the on-write secret patterns.
 func (DefaultRedactor) Redact(text string) string {
-	for _, sub := range redactionSubs {
-		text = sub.regex.ReplaceAllString(text, sub.repl)
-	}
-	return text
+	return secretpat.Redact(text, secretpat.Secrets, nil)
 }
 
 // RedactMember replaces value when key is a secret-suffixed variable name such as ZAI_API_KEY.

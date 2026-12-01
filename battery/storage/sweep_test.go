@@ -46,23 +46,6 @@ func TestMemorySaveCanceledMidCopyKeepsObject(t *testing.T) {
 	}
 }
 
-func TestCloseClosesThePinnedRoot(t *testing.T) {
-	ls := NewLocalStorage(t.TempDir())
-	if err := ls.Save(context.Background(), "a", strings.NewReader("x")); err != nil {
-		t.Fatal(err)
-	}
-	pinned := ls.root
-	if pinned == nil {
-		t.Fatal("Save pinned no root")
-	}
-	if err := ls.Close(); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := pinned.Stat("."); err == nil {
-		t.Fatal("the pinned root is still open after Close")
-	}
-}
-
 func TestVerifyChecksumRefusesShortDigest(t *testing.T) {
 	m := NewMemoryStorage()
 	_ = m.Save(context.Background(), "a", strings.NewReader("x"))

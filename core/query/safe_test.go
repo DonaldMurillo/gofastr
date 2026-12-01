@@ -200,3 +200,16 @@ func TestRefuseCaseKeptTables_FastPaths(t *testing.T) {
 		t.Fatal("invalid table: expected error, got nil")
 	}
 }
+
+func TestIdentFoldingIsASCIIOnly(t *testing.T) {
+	if got, want := QuoteFolded("KEY.İD"), "\"Key\".\"İd\""; got != want {
+		t.Errorf("QuoteFolded folded past ASCII: got %q, want %q", got, want)
+	}
+	long := strings.Repeat("x", MaxIdentBytes)
+	if FitIdent(long+"K") == FitIdent(long+"k") {
+		t.Error("FitIdent hashes the Kelvin sign as k; the hash must fold ASCII letters only")
+	}
+	if FitIdent(long+"K") != FitIdent(long+"k") {
+		t.Error("FitIdent hashes K and k apart; the hash must fold ASCII letters")
+	}
+}

@@ -53,11 +53,7 @@ func (ib *InsertBuilder) Build() (string, []any) {
 	} else {
 
 		sb.WriteString(" (")
-		sanitized := make([]string, len(ib.columns))
-		for i, c := range ib.columns {
-			sanitized[i] = identSlot(sanitizeColumn(c))
-		}
-		sb.WriteString(strings.Join(sanitized, ", "))
+		sb.WriteString(columnList(ib.columns))
 		sb.WriteString(")")
 
 		sb.WriteString(" VALUES (")
@@ -71,11 +67,7 @@ func (ib *InsertBuilder) Build() (string, []any) {
 
 	if len(ib.returning) > 0 {
 		sb.WriteString(" RETURNING ")
-		sanitizedRet := make([]string, len(ib.returning))
-		for i, c := range ib.returning {
-			sanitizedRet[i] = identSlot(sanitizeColumn(c))
-		}
-		sb.WriteString(strings.Join(sanitizedRet, ", "))
+		sb.WriteString(columnList(ib.returning))
 	}
 
 	return sb.String(), slices.Clone(ib.values)

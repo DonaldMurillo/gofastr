@@ -1,5 +1,5 @@
 primitive: harness.client.tui.markdown
-summary: Styles one visual scrollback row as a small markdown subset (headings, **bold**, `code`) and tracks fenced code blocks so their lines are drawn as written.
+summary: Styles one visual scrollback row as a small markdown subset (headings, **bold**, `code`) and tracks fenced code blocks and tool-call entries so their lines are drawn as written.
 code:
   - framework/experimental/harness/client/tui/markdown.go
 invariants:
@@ -8,6 +8,10 @@ invariants:
     enforced_by:
       - test: framework/experimental/harness/client/tui.TestDrawLeavesFencedCodeAsWritten
       - test: framework/experimental/harness/client/tui.TestDrawKnowsAFenceOpenedAboveTheWindow
+  - id: tool-call-drawn-as-written
+    rule: A tool-call entry (its "● " line, the rows it wraps onto and the indented lines a multi-line call continues with) gets no markdown styling, so `**` in a command or glob is drawn as the tool got it; only its marker is coloured.
+    enforced_by:
+      - test: framework/experimental/harness/client/tui.TestDrawLeavesToolCallArgumentsAsWritten
   - id: new-entry-ends-open-fence
     rule: A line that opens a new scrollback entry (prompt, reply, tool call, thinking, separator) ends a fence its message left open, and a reply or thinking line that only starts with such a marker is stored behind bodyLineMarker and does not.
     enforced_by:

@@ -133,3 +133,23 @@ func RateKey(addr string) string {
 	}
 	return p.String()
 }
+
+// Scheme is https over TLS and http otherwise, unless a trusted peer sends
+// X-Forwarded-Proto; ok is false when that header is not exactly http or https.
+func Scheme(r *http.Request, trusted Proxies) (scheme string, ok bool) {
+	scheme = "http"
+	if r.TLS != nil {
+		scheme = "https"
+	}
+	if !trusted.ContainsAddr(r.RemoteAddr) {
+		return scheme, true
+	}
+	switch p := r.Header.Get("X-Forwarded-Proto"); p {
+	case "":
+		return scheme, true
+	case "http", "https":
+		return p, true
+	default:
+		return scheme, false
+	}
+}

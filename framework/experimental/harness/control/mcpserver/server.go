@@ -9,18 +9,21 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"net/url"
 	"os"
-	"strconv"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/core/handler"
+	"github.com/DonaldMurillo/gofastr/core/mcp"
 
 	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/control"
 	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/control/auth"
+	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/control/gate"
 	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/control/multiplex"
 	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/control/resources"
 	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/engine"
@@ -32,12 +35,14 @@ type Server struct {
 	Mux     *multiplex.Mux
 	Catalog *resources.Catalog
 
-	// IdentityClass is the class every command from this connection carries; New sets IdentityAgent.
+	// IdentityClass is the class every command from this connection carries; New sets IdentityAgent, and each HTTP POST the verified token's class.
 	IdentityClass control.IdentityClass
 	// RequiredToken, when set, must equal $GOFASTR_HARNESS_TOKEN or Serve refuses to start.
 	RequiredToken string
 	// Claims scope the sessions and commands this connection may use; nil allows all.
 	Claims *auth.Claims
+
+	principal ids.Principal
 
 	in  io.Reader
 	out io.Writer
@@ -45,6 +50,10 @@ type Server struct {
 
 	inflight *inflightTable
 	owner    inflightOwner
+
+	httpHeader      http.Header
+	envelopeRefused atomic.Bool
+	oneMessage      bool
 }
 
 type inflightOwner struct {
@@ -115,6 +124,7 @@ func New(mux *multiplex.Mux, catalog *resources.Catalog) *Server {
 		Mux:           mux,
 		Catalog:       catalog,
 		IdentityClass: control.IdentityAgent,
+		principal:     ids.Principal(ids.NewClientID()),
 		inflight:      newInflightTable(),
 		in:            os.Stdin,
 		out:           os.Stdout,
@@ -137,7 +147,10 @@ func (s *Server) Serve(ctx context.Context) error {
 		}
 	}
 	scanner := bufio.NewScanner(s.in)
-	scanner.Buffer(make([]byte, 64*1024), 4*1024*1024)
+	scanner.Buffer(make([]byte, 64*1024), gate.MaxCommandBytes+1)
+	if s.oneMessage {
+		scanner.Split(scanWhole)
+	}
 	var wg sync.WaitGroup
 	defer wg.Wait()
 	slots := make(chan struct{}, maxInFlight)
@@ -177,6 +190,13 @@ func (s *Server) Serve(ctx context.Context) error {
 		}()
 	}
 	return scanner.Err()
+}
+
+func scanWhole(data []byte, atEOF bool) (int, []byte, error) {
+	if !atEOF || len(data) == 0 {
+		return 0, nil, nil
+	}
+	return len(data), data, nil
 }
 
 func requestKey(id json.RawMessage) string {
@@ -220,6 +240,7 @@ type rpcResponse struct {
 type rpcError struct {
 	Code    int    `json:"code"`
 	Message string `json:"message"`
+	Data    any    `json:"data,omitempty"`
 }
 
 func unmarshalMCPObject(data []byte, dst any) error {
@@ -230,16 +251,58 @@ func unmarshalMCPObject(data []byte, dst any) error {
 	return json.Unmarshal(data, dst)
 }
 
+// decodeRequest runs core/mcp's checks in its transports' order: the envelope, the HTTP headers, then a request's id and version.
 func (s *Server) decodeRequest(line []byte) (rpcRequest, bool) {
-	var req rpcRequest
-	if err := handler.UnmarshalStrict(line, &req); err != nil {
-		s.write(rpcResponse{
-			JSONRPC: "2.0",
-			Error:   &rpcError{Code: -32602, Message: "invalid JSON: " + err.Error()},
-		})
+	var req mcp.Request
+	notification, refusal := mcp.DecodeRequest(line, &req)
+	if refusal == nil && s.httpHeader != nil {
+		refusal = mcp.HTTPHeaderRefusal(s.httpHeader, req, notification)
+		if refusal == nil && !notification {
+			refusal = perRequestRevisionRefusal(s.httpHeader, req.ID)
+		}
+	}
+	if refusal != nil {
+		s.envelopeRefused.Store(true)
+		s.writeRefusal(*refusal)
 		return rpcRequest{}, false
 	}
-	return req, true
+	if notification {
+		return rpcRequest{JSONRPC: req.JSONRPC, Method: req.Method, Params: req.Params}, true
+	}
+	if refusal := mcp.EnvelopeRefusal(req); refusal != nil {
+		s.writeRefusal(*refusal)
+		return rpcRequest{}, false
+	}
+	id, err := json.Marshal(req.ID)
+	if err != nil {
+		s.writeErr(nil, mcp.ErrInvalidRequest, "invalid request: "+err.Error())
+		return rpcRequest{}, false
+	}
+	return rpcRequest{JSONRPC: req.JSONRPC, ID: id, Method: req.Method, Params: req.Params}, true
+}
+
+// perRequestRevisionRefusal answers a request core/mcp would serve under a per-request revision, which the harness does not speak.
+func perRequestRevisionRefusal(h http.Header, id any) *mcp.Response {
+	values := h.Values(mcp.ProtocolVersionHeader)
+	if len(values) != 1 {
+		return nil
+	}
+	if v := strings.TrimSpace(values[0]); !slices.Contains(mcp.SupportedProtocolVersions(), v) || slices.Contains(mcp.HandshakeProtocolVersions(), v) {
+		return nil
+	}
+	return &mcp.Response{JSONRPC: "2.0", ID: id, Error: &mcp.RPCError{
+		Code:    mcp.ErrUnsupportedProtocolVersion,
+		Message: "Unsupported protocol version: the harness negotiates its revision with initialize",
+		Data:    map[string]any{"supported": mcp.HandshakeProtocolVersions(), "requested": strings.TrimSpace(values[0])},
+	}}
+}
+
+func (s *Server) writeRefusal(resp mcp.Response) {
+	id, err := json.Marshal(resp.ID)
+	if err != nil {
+		id = json.RawMessage("null")
+	}
+	s.write(rpcResponse{ID: id, Error: &rpcError{Code: resp.Error.Code, Message: resp.Error.Message, Data: resp.Error.Data}})
 }
 
 func (s *Server) route(ctx context.Context, req rpcRequest) {
@@ -256,10 +319,12 @@ func (s *Server) route(ctx context.Context, req rpcRequest) {
 		s.handleResourcesRead(ctx, req)
 	case "prompts/list":
 		s.handlePromptsList(req)
+	case "ping":
+		s.write(rpcResponse{ID: req.ID, Result: map[string]any{}})
 	default:
 		s.write(rpcResponse{
 			JSONRPC: "2.0", ID: req.ID,
-			Error: &rpcError{Code: -32601, Message: "method not found: " + req.Method},
+			Error: &rpcError{Code: mcp.ErrMethodNotFound, Message: fmt.Sprintf("method %q not found", req.Method)},
 		})
 	}
 }
@@ -283,7 +348,7 @@ func (s *Server) handleInitialize(req rpcRequest) {
 	s.write(rpcResponse{
 		ID: req.ID,
 		Result: map[string]any{
-			"protocolVersion": "2024-11-05",
+			"protocolVersion": mcp.NegotiateProtocolVersion(req.Params),
 			"capabilities": map[string]any{
 				"tools":     map[string]any{},
 				"resources": map[string]any{},
@@ -358,7 +423,7 @@ func (s *Server) handleToolsCall(ctx context.Context, req rpcRequest) {
 	case "harness.exit_plan_mode":
 		s.dispatchCommand(ctx, req.ID, params.Arguments, "ExitPlanMode")
 	default:
-		s.writeErr(req.ID, -32601, "unknown tool: "+params.Name)
+		s.writeRPCErr(req.ID, mcp.ToolNotFound(params.Name))
 	}
 }
 
@@ -386,7 +451,7 @@ func (s *Server) runAgentWithShellAccess(ctx context.Context, reqID json.RawMess
 		s.writeErr(reqID, -32602, "unknown session "+inArgs.SessionID)
 		return
 	}
-	cli := &mcpClient{id: ids.NewClientID(), class: s.IdentityClass}
+	cli := &mcpClient{id: ids.NewClientID(), principal: s.principal, class: s.IdentityClass}
 	if err := s.Mux.Attach(sess, cli); err != nil {
 		s.writeErr(reqID, -32603, err.Error())
 		return
@@ -474,11 +539,12 @@ func (s *Server) dispatchCommand(ctx context.Context, reqID json.RawMessage, arg
 		s.writeErr(reqID, -32602, err.Error())
 		return
 	}
-	if err := s.authorize(verb, commandSession(cmd)); err != nil {
+	sess, _ := control.CommandSession(cmd)
+	if err := s.authorize(verb, sess); err != nil {
 		s.writeErr(reqID, -32600, err.Error())
 		return
 	}
-	cli := &mcpClient{id: ids.NewClientID(), class: s.IdentityClass}
+	cli := &mcpClient{id: ids.NewClientID(), principal: s.principal, class: s.IdentityClass}
 	if err := s.Mux.Dispatch(ctx, cli, cmd); err != nil {
 		s.writeErr(reqID, -32603, err.Error())
 		return
@@ -499,31 +565,7 @@ func (s *Server) authorize(verb string, sess ids.SessionID) error {
 	if s.Claims == nil {
 		return nil
 	}
-	if !s.Claims.AllowsCommand(verb) {
-		return fmt.Errorf("token is not scoped for %s", verb)
-	}
-	if sess != "" && !s.Claims.AllowsSession(sess) {
-		return fmt.Errorf("token is not scoped for session %s", sess)
-	}
-	return nil
-}
-
-func commandSession(cmd control.Command) ids.SessionID {
-	switch v := cmd.(type) {
-	case control.SendInput:
-		return v.SessionID
-	case control.CancelTurn:
-		return v.SessionID
-	case control.AnswerPermission:
-		return v.SessionID
-	case control.SetModel:
-		return v.SessionID
-	case control.EnterPlanMode:
-		return v.SessionID
-	case control.ExitPlanMode:
-		return v.SessionID
-	}
-	return ""
+	return s.Claims.Authorize(verb, sess)
 }
 
 func decodeCommandFromMCPArgs(verb string, args json.RawMessage) (control.Command, error) {
@@ -643,15 +685,16 @@ func parseEventsURI(uri string) (sess ids.SessionID, since uint64, ok bool, err 
 	if err != nil || len(vals) != 1 || len(vals["since"]) != 1 {
 		return "", 0, true, fmt.Errorf("events URI takes one since=<id> parameter")
 	}
-	if since, err = strconv.ParseUint(vals["since"][0], 10, 64); err != nil {
+	since, resume, err := control.ParseEventID(vals["since"][0])
+	if err != nil || !resume {
 		return "", 0, true, fmt.Errorf("since must be an event id")
 	}
 	return sess, since, true, nil
 }
 
 func (s *Server) readEvents(ctx context.Context, req rpcRequest, uri string, sess ids.SessionID, since uint64) {
-	if s.Claims != nil && !s.Claims.AllowsSession(sess) {
-		s.writeErr(req.ID, -32602, "token is not scoped for session "+string(sess))
+	if err := s.authorize("", sess); err != nil {
+		s.writeErr(req.ID, -32602, err.Error())
 		return
 	}
 	eng := s.Mux.EngineFor(sess)
@@ -694,6 +737,10 @@ func (s *Server) writeErr(id json.RawMessage, code int, msg string) {
 	})
 }
 
+func (s *Server) writeRPCErr(id json.RawMessage, e *mcp.RPCError) {
+	s.write(rpcResponse{ID: id, Error: &rpcError{Code: e.Code, Message: e.Message, Data: e.Data}})
+}
+
 func textContent(text string) map[string]any {
 	return map[string]any{"type": "text", "text": text}
 }
@@ -707,12 +754,14 @@ func jsonString(v any) (string, error) {
 }
 
 type mcpClient struct {
-	id    ids.ClientID
-	class control.IdentityClass
-	subN  atomic.Int64
+	id        ids.ClientID
+	principal ids.Principal
+	class     control.IdentityClass
+	subN      atomic.Int64
 }
 
 func (c *mcpClient) ID() ids.ClientID                     { return c.id }
+func (c *mcpClient) Principal() ids.Principal             { return c.principal }
 func (c *mcpClient) IdentityClass() control.IdentityClass { return c.class }
 func (c *mcpClient) Subscribe(_ context.Context) <-chan control.EventEnvelope {
 	ch := make(chan control.EventEnvelope)

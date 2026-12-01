@@ -45,10 +45,8 @@ func TestDirectoryKeyIsNotAnObject(t *testing.T) {
 			t.Errorf("GET /%s = %d, want 404", key, rec.Code)
 		}
 	}
-	// Delete honours the same property: a directory key is not found,
-	// and the prefix stays. Delete removed an empty prefix and reported
-	// success, and failed a non-empty one with an error that was not
-	// not-found, so erasure counted it a hard failure.
+	// Delete removed an empty prefix and failed a non-empty one with an
+	// error erasure counted a hard failure; now it returns nil and keeps both.
 	if err := s.Save(ctx, "uploads/empty/b.png", strings.NewReader("x")); err != nil {
 		t.Fatal(err)
 	}
@@ -59,8 +57,8 @@ func TestDirectoryKeyIsNotAnObject(t *testing.T) {
 		t.Fatalf("setup: the emptied prefix is gone: %v", err)
 	}
 	for _, key := range []string{"uploads/empty", "uploads/posts"} {
-		if err := s.Delete(ctx, key); !errors.Is(err, os.ErrNotExist) {
-			t.Errorf("Delete(%q) = %v, want os.ErrNotExist", key, err)
+		if err := s.Delete(ctx, key); err != nil {
+			t.Errorf("Delete(%q) = %v, want nil", key, err)
 		}
 		if fi, err := os.Stat(filepath.Join(dir, filepath.FromSlash(key))); err != nil || !fi.IsDir() {
 			t.Errorf("Delete(%q) removed the prefix: %v", key, err)

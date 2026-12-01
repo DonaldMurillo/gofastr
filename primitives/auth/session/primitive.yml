@@ -100,7 +100,10 @@ decisions:
     upholds: [mint-fails-closed]
 twins:
   - job: Store cookie sessions with expiry, markers and per-user purges.
-    why: MemorySessionStore keeps structs in a map and EntitySessionStore keeps digests in a SQL table; the stores cannot share the round trip, only the SessionStore contract.
+    why: MemorySessionStore keeps structs in a map and EntitySessionStore keeps token digests in a SQL table, so the two cannot share their round trip; TestSessionStoreContract runs one contract over both.
+    status: apart
+    parity:
+      - battery/auth.TestSessionStoreContract
     sites:
       - path: battery/auth/session.go
         note: MemorySessionStore.

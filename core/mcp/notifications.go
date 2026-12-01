@@ -4,13 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"log/slog"
 	"net"
-	"runtime/debug"
 	"strings"
 
 	"github.com/DonaldMurillo/gofastr/core/handler"
-	"github.com/DonaldMurillo/gofastr/core/textsafe"
+	"github.com/DonaldMurillo/gofastr/core/stream"
 )
 
 const sseSubBufferSize = 16
@@ -59,25 +57,19 @@ func (s *Server) addFilteredSSESubscriber(ctx context.Context, seatKey string, f
 			return nil, false
 		}
 	}
-	if max := s.seatCapLocked(); max > 0 && len(s.sseSeatOrder[seatKey]) >= max {
-		if s.sseSeatOverflow != SeatOverflowEvictOldest || len(s.sseSeatOrder[seatKey]) == 0 {
-			return nil, false
-		}
-		oldest := s.sseSeatOrder[seatKey][0]
-		s.spliceSeatLocked(oldest)
-		delete(s.sseSubs, oldest)
-		close(oldest.ch)
-		s.expireResourceSubsIfIdleLocked()
+	sub, ok = stream.AdmitSeatFunc(s.sseSeatOrder, seatKey, s.sseSeatCap, s.sseSeatOverflow,
+		func(string) *sseSubscriber {
+			return &sseSubscriber{ch: make(chan sseNotification, sseSubBufferSize), ctx: ctx, seatKey: seatKey, filter: filter}
+		},
+		func(oldest *sseSubscriber) {
+			delete(s.sseSubs, oldest)
+			close(oldest.ch)
+			s.expireResourceSubsIfIdleLocked()
+		})
+	if ok {
+		s.sseSubs[sub] = struct{}{}
 	}
-	sub = &sseSubscriber{
-		ch:      make(chan sseNotification, sseSubBufferSize),
-		ctx:     ctx,
-		seatKey: seatKey,
-		filter:  filter,
-	}
-	s.sseSubs[sub] = struct{}{}
-	s.sseSeatOrder[seatKey] = append(s.sseSeatOrder[seatKey], sub)
-	return sub, true
+	return sub, ok
 }
 
 func (s *Server) removeSSESubscriber(sub *sseSubscriber) {
@@ -143,15 +135,9 @@ func (s *Server) subscriberMayReceive(ctx context.Context, n sseNotification) bo
 	return true
 }
 
-func gateAllows(gate func(ctx context.Context) error, ctx context.Context) (ok bool) {
-	defer func() {
-		if rec := recover(); rec != nil {
-			slog.Error("panic in MCP notification gate recovered", "operation", "notification gate",
-				"panic", textsafe.Recovered(rec), "stack", string(debug.Stack()))
-			ok = false
-		}
-	}()
-	return gate(ctx) == nil
+func gateAllows(gate func(ctx context.Context) error, ctx context.Context) bool {
+	var err error
+	return !guarded("notification gate", func() { err = gate(ctx) }) && err == nil
 }
 
 type jsonrpcNotification struct {

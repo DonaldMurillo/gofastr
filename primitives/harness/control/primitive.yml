@@ -11,6 +11,14 @@ invariants:
     judge: Does this change make engine or multiplex code type-assert or type-switch a control.Client to a transport's concrete type, or branch on which transport a client came from?
     applies:
       - framework/experimental/harness/engine/*.go
+  - id: connection-and-principal
+    rule: Client.ID names one connection (a ws socket, an MCP tool call, a REST request) and Client.Principal names who is behind it (a verified token's JTI); the multiplexer attaches and fans out by ID and decides turn ownership and self-approval by Principal, so two connections of one token both attach and are one owner; on every transport an agent token's answer from a second connection to a prompt raised in its own turn is refused as self-approval, and another agent token's answer is not.
+    enforced_by:
+      - test: framework/experimental/harness/control/multiplex.TestTurnOwnerIsThePrincipal
+      - test: framework/experimental/harness/control/multiplex.TestAgentCannotSelfApproveFromSecondConnection
+      - test: framework/experimental/harness/control/ws.TestWSTwoSocketsOfOneTokenOnePrincipal
+      - test: framework/experimental/harness/control/rest.TestRestConnectionPerRequestPrincipalPerToken
+      - test: framework/experimental/harness/control/mcpserver.TestHTTPToolCallsDispatchAsTokenPrincipal
 decisions:
   - id: one-client-interface
     date: 2026-11-18
@@ -20,3 +28,14 @@ decisions:
       - option: Let the engine special-case transports (for example a direct path for inproc).
         why: Each transport would then carry its own routing and permission behaviour, and a fix in one would miss the others.
     upholds: [engine-sees-only-client]
+  - id: split-connection-from-principal
+    date: 2026-12-01
+    status: accepted
+    decision: control.Client carries two identities, ID for the connection and Principal for the token behind it. rest's tokenClientID, which made one ClientID per token, is gone; every transport makes a fresh ClientID per connection and takes the Principal from the verified token's JTI, the only stable identity a token has (claims carry no subject). An in-process client is its own principal, and a stdio MCP server is one principal for all its calls. Events keep the connection ID as originator, and TurnInProgressError carries it but its message names no one, so a refused caller on another token never learns the holder's JTI.
+    rejected:
+      - option: One ClientID per token on every transport.
+        why: Attach keeps one entry per ID and refuses a duplicate, so a second socket or a concurrent MCP call of the same token could not attach.
+      - option: Keep the three transports as they were.
+        why: The self-approval guard compared connection IDs, so an agent could raise a prompt in one MCP call or ws socket and approve it from another, a bypass that is only dormant while no prompt lets agents answer.
+    revisit_if: Tokens gain a subject claim that outlives one JTI, or a token can mint a child token without a human confirming the code.
+    upholds: [connection-and-principal]

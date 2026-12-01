@@ -7,14 +7,15 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 
 	"github.com/DonaldMurillo/gofastr/core/router"
 	corestatic "github.com/DonaldMurillo/gofastr/core/static"
 	"github.com/DonaldMurillo/gofastr/framework/uihost"
+	"github.com/DonaldMurillo/gofastr/internal/samepath"
 )
 
 const (
@@ -166,7 +167,7 @@ func validateTool(t Tool) (Tool, string, error) {
 	default:
 		return t, "method", fmt.Errorf("webmcp: Register(%q): unsupported method %q (GET, POST, PUT, PATCH, DELETE)", t.Name, t.Method)
 	}
-	if !validToolPath(t.Path) {
+	if !samepath.Valid(t.Path) {
 		return t, "path", fmt.Errorf("webmcp: Register(%q): Path %q must be a same-origin absolute path (\"/api/x\", query allowed; no scheme, host, fragment, backslash, control chars, or \".\"/\"..\" segments)", t.Name, t.Path)
 	}
 	if len(t.InputSchema) == 0 {
@@ -261,15 +262,12 @@ func (h *Host) Mount(rt *router.Router, scripts ScriptRegistrar, opts ...MountOp
 	manifestPath := rt.Prefix() + ManifestRoute
 	instructionsPath := rt.Prefix() + InstructionsRoute
 
-	for _, route := range rt.Routes() {
-		if route.Method != http.MethodGet {
-			continue
-		}
-		conflict := route.Pattern == scriptPath || route.Pattern == manifestPath ||
-			(instructions != "" && route.Pattern == instructionsPath)
-		if conflict {
-			return fail(fmt.Errorf("webmcp: Mount: %s is already registered on this router (a second webmcp Host on the same router? mount one Host per router)", route.Pattern))
-		}
+	assets := []string{scriptPath, manifestPath}
+	if instructions != "" {
+		assets = append(assets, instructionsPath)
+	}
+	if taken, ok := routeTaken(rt, http.MethodGet, assets...); ok {
+		return fail(fmt.Errorf("webmcp: Mount: %s is already registered on this router (a second webmcp Host on the same router? mount one Host per router)", taken))
 	}
 
 	scriptURL := uihost.ScriptURL(scriptPath, script)
@@ -292,10 +290,10 @@ func (h *Host) Mount(rt *router.Router, scripts ScriptRegistrar, opts ...MountOp
 
 	private := cfg.requesterDependent()
 	scriptH := http.Handler(uihost.ScriptHandler(script))
-	manifestH := http.Handler(manifestHandler(manifest))
+	manifestH := textAssetHandler(jsonType, "no-cache", manifest)
 	if private {
-		scriptH = privateTextHandler("application/javascript; charset=utf-8", string(script), privateETag(script))
-		manifestH = privateTextHandler("application/json; charset=utf-8", string(manifest), privateETag(manifest))
+		scriptH = textAssetHandler("application/javascript; charset=utf-8", privateCache, script)
+		manifestH = textAssetHandler(jsonType, privateCache, manifest)
 	}
 	rt.Get(ScriptRoute, cfg.wrap(scriptH, "application/javascript; charset=utf-8", ""))
 	rt.Get(ManifestRoute, cfg.wrap(manifestH, "application/json; charset=utf-8", `{"tools":[]}`))
@@ -306,25 +304,35 @@ func (h *Host) Mount(rt *router.Router, scripts ScriptRegistrar, opts ...MountOp
 		if err != nil {
 			return fail(fmt.Errorf("webmcp: Mount: marshal instructions: %w", err))
 		}
-		instrH := http.Handler(manifestHandler(body))
+		instrH := textAssetHandler(jsonType, "no-cache", body)
 		if private {
-			instrH = privateTextHandler("application/json; charset=utf-8", string(body), privateETag(body))
+			instrH = textAssetHandler(jsonType, privateCache, body)
 		}
 		rt.Get(InstructionsRoute, cfg.wrap(instrH, "application/json; charset=utf-8", `{"instructions":""}`))
 	}
 	return scriptURL, nil
 }
 
-func manifestHandler(body []byte) http.Handler {
+const (
+	jsonType     = "application/json; charset=utf-8"
+	privateCache = "private, no-store"
+)
+
+// textAssetHandler serves body with a strong ETag of its length and hash, answering a match 304.
+func textAssetHandler(contentType, cacheControl string, body []byte) http.Handler {
 	etag := fmt.Sprintf("%q", fmt.Sprintf("%x", len(body))+"-"+hashHex(body))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
-		h.Set("Content-Type", "application/json; charset=utf-8")
+		h.Set("Content-Type", contentType)
 		h.Set("X-Content-Type-Options", "nosniff")
-		h.Set("Cache-Control", "no-cache")
+		h.Set("Cache-Control", cacheControl)
 		h.Set("ETag", etag)
 		if corestatic.IfNoneMatch(r, etag) {
 			w.WriteHeader(http.StatusNotModified)
+			return
+		}
+		h.Set("Content-Length", strconv.Itoa(len(body)))
+		if r.Method == http.MethodHead {
 			return
 		}
 		_, _ = w.Write(body)
@@ -342,39 +350,4 @@ func hashHex(b []byte) string {
 		h *= prime
 	}
 	return fmt.Sprintf("%016x", h)
-}
-
-func validToolPath(p string) bool {
-	if p == "" || !strings.HasPrefix(p, "/") || strings.HasPrefix(p, "//") {
-		return false
-	}
-	if strings.ContainsAny(p, "\\#") {
-		return false
-	}
-	for _, r := range p {
-		if r < 0x20 || r == 0x7f {
-			return false
-		}
-	}
-	pathOnly := pathPortion(p)
-	decoded, err := url.PathUnescape(pathOnly)
-	if err != nil {
-		return false
-	}
-	if strings.ContainsRune(decoded, '\\') {
-		return false
-	}
-	for _, r := range decoded {
-		if r < 0x20 || r == 0x7f {
-			return false
-		}
-	}
-	for _, form := range []string{pathOnly, decoded} {
-		for _, seg := range strings.Split(form, "/") {
-			if seg == "." || seg == ".." {
-				return false
-			}
-		}
-	}
-	return true
 }

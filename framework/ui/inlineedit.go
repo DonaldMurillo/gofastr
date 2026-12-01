@@ -11,6 +11,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/headless"
 	"github.com/DonaldMurillo/gofastr/framework/i18nui"
+	"github.com/DonaldMurillo/gofastr/internal/uiaction"
 )
 
 // InlineEditConfig configures an InlineEdit.
@@ -43,7 +44,7 @@ func InlineEdit(cfg InlineEditConfig) render.HTML {
 		panic("ui: InlineEdit requires Display, Label and Control")
 	}
 	for _, p := range []string{cfg.Action, cfg.Return} {
-		if !strings.HasPrefix(p, "/") || strings.HasPrefix(p, "//") || strings.ContainsRune(p, '\\') {
+		if !uiaction.SameOriginPath(p) {
 			panic("ui: InlineEdit Action and Return must be same-origin paths, not " + p)
 		}
 	}

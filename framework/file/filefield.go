@@ -237,8 +237,8 @@ func ProcessFileField(ctx context.Context, store upload.Storage, file interface 
 	}
 
 	mimeType := http.DetectContentType(data)
-	if cfg.allow != nil && !slices.Contains(cfg.allow, mimeBase(mimeType)) {
-		return nil, fmt.Errorf("%w: %s", ErrFileFieldType, mimeBase(mimeType))
+	if cfg.allow != nil && !upload.MIMEAllowed(mimeType, cfg.allow) {
+		return nil, fmt.Errorf("%w: %s", ErrFileFieldType, upload.MediaType(mimeType))
 	}
 	if mimeType == "application/octet-stream" {
 		if detected := detectMIMEFromName(filename); detected != "" {
@@ -348,13 +348,6 @@ type readerAdapter struct {
 
 func (a readerAdapter) Read(p []byte) (int, error) { return a.r.Read(p) }
 
-func mimeBase(t string) string {
-	if i := strings.IndexByte(t, ';'); i >= 0 {
-		t = t[:i]
-	}
-	return strings.TrimSpace(t)
-}
-
 func rejectUnsafeContent(data []byte) error {
 	head := data
 	if len(head) > 512 {
@@ -390,7 +383,7 @@ func rejectUnsafeContent(data []byte) error {
 		}
 	}
 
-	if ct := mimeBase(http.DetectContentType(head)); isMarkupMIME(ct) {
+	if ct := upload.MediaType(http.DetectContentType(head)); isMarkupMIME(ct) {
 		return fmt.Errorf("%w: %s", ErrFileFieldUnsafeContent, ct)
 	}
 

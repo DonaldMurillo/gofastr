@@ -131,8 +131,8 @@
     syncTrapWatcher();
   };
 
-  // Releasing the trap hangs off the element's own `toggle` event, and
-  // a DETACHED <details> never fires one: a navigation that replaces
+  // Releasing the trap hangs off the element's open attribute, and the
+  // observer below never hears a DETACHED <details>: a navigation that replaces
   // the shell would leave the inert stuck to every other body child,
   // gone from the focus order and the accessibility tree for the life
   // of the tab. Watch for the detach directly, and only while a trap
@@ -157,7 +157,7 @@
       if (!d.isConnected || !d.open) applyTrap(d, false);
       else if (!drawn(d)) {
         applyTrap(d, false);
-        d.removeAttribute('open'); // its toggle mirrors and records
+        d.removeAttribute('open'); // the observer mirrors and records
       }
     }
   };
@@ -177,14 +177,6 @@
       trapWatcher = null;
     }
   };
-
-  function openTraps() {
-    const out = [];
-    for (const d of document.querySelectorAll(HOOK + '[data-hui-disclosure-trap][open]')) {
-      if (d.isConnected) out.push(d);
-    }
-    return out;
-  }
 
   // ─── keeping a popup on screen ───────────────────────────────────
   //
@@ -342,29 +334,43 @@
   // ─── the top layer ───────────────────────────────────────────────
   //
   // A panel the kit's sheet anchors to its trigger (position-anchor:
-  // --hui-disclosure, set only where the browser has anchor
-  // positioning) opens as a manual popover, so no ancestor's overflow
-  // clips it and the browser keeps it beside the trigger and flips it.
-  // Any other panel keeps the measured shift and float above.
+  // --hui-disclosure on the [popover] panel, set only where the browser
+  // has anchor positioning) opens as a manual popover, so no ancestor's
+  // overflow clips it and the browser keeps it beside the trigger and
+  // flips it. The sheet is asked with the attribute set, since it
+  // anchors only the raised panel. Any other panel keeps the measured
+  // shift and float above.
   function lift(d) {
     const p = d.querySelector(':scope > :not(summary)');
     if (!p || !p.showPopover) return;
-    if (!d.open) return p.removeAttribute('popover');
-    if (getComputedStyle(p).positionAnchor !== '--hui-disclosure') return;
-    p.setAttribute('popover', 'manual');
-    try { p.showPopover(); return true; } catch (_) { p.removeAttribute('popover'); }
+    if (d.open) {
+      p.setAttribute('popover', 'manual');
+      if (getComputedStyle(p).positionAnchor === '--hui-disclosure') return NS._raise(p);
+    }
+    p.removeAttribute('popover');
+  }
+
+  // What follows a disclosure's open state: its trap, and its popup
+  // panel raised or kept in view.
+  function settle(d) {
+    if (d.hasAttribute('data-hui-disclosure-trap')) applyTrap(d, d.open);
+    if (d.hasAttribute('data-hui-disclosure-dismiss') && !lift(d)) keepInView(d);
   }
 
   // ─── listeners, installed once ───────────────────────────────────
 
-  document.addEventListener('toggle', (e) => {
-    const d = e.target;
-    if (!d || d.tagName !== 'DETAILS' || !d.hasAttribute('data-hui-disclosure')) return;
-    mirror(d);
-    record(d);
-    if (d.hasAttribute('data-hui-disclosure-trap')) applyTrap(d, d.open);
-    if (d.hasAttribute('data-hui-disclosure-dismiss') && !lift(d)) keepInView(d);
-  }, true);
+  // The open attribute is heard in the microtask after it changes. The
+  // toggle event comes a task later, and a panel placed only then was
+  // drawn in its flow in between, so a click aimed at it there landed
+  // where it no longer was.
+  new MutationObserver((records) => {
+    for (const { target: d } of records) {
+      if (!d.matches(HOOK)) continue;
+      mirror(d);
+      record(d);
+      settle(d);
+    }
+  }).observe(document.documentElement, { attributeFilter: ['open'], subtree: true });
 
   document.addEventListener('click', (e) => {
     if (e.defaultPrevented) return;
@@ -383,7 +389,6 @@
     if (!d) return;
     e.preventDefault();
     d.toggleAttribute('open');
-    mirror(d);
   });
 
   // Escape closes one level: the deepest open disclosure holding focus,
@@ -398,7 +403,7 @@
     if (e.key !== 'Escape' || e.defaultPrevented || e.isComposing || e.keyCode === 229) return;
     // An open modal widget's own CloseOnEscape handler runs; one
     // Escape must not close both.
-    if (NS._modalStack && NS._modalStack.length > 0) return;
+    if (NS._modalStack?.length > 0) return;
     const open = document.querySelectorAll(HOOK + '[open]');
     let deepest = null;
     for (const d of open) {
@@ -421,12 +426,12 @@
     // The Tab-cycle fallback: the topmost open trap disclosure keeps
     // focus inside it while no modal widget is above it. The inert
     // containment above is the primary trap; this catches the rest.
-    if (NS._modalStack && NS._modalStack.length > 0) return;
+    if (NS._modalStack?.length > 0) return;
     // A trap that stopped being drawn lets go (and closes) before this
     // Tab moves: held for it, Tab had no stop to go to and every press
     // was swallowed.
     releaseStaleTraps();
-    const traps = openTraps();
+    const traps = document.querySelectorAll(HOOK + '[data-hui-disclosure-trap][open]');
     if (traps.length === 0) return;
     const d = traps[traps.length - 1];
     const sel = NS._focusSel || 'a[href],button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])';
@@ -509,12 +514,12 @@
   window.addEventListener('click', (e) => {
     if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
     const t = e.target;
-    closeFor(t && t.closest && t.closest('a[href]'));
+    closeFor(t?.closest?.('a[href]'));
   });
   window.addEventListener('gofastr:beforenavigate', (e) => {
     if (e.defaultPrevented) return; // a leave guard or userland kept the page
     const t = e.target;
-    closeFor(t && t.closest && t.closest('a[href]'));
+    closeFor(t?.closest?.('a[href]'));
   });
 
   // Close the non-persistent disclosures on a client-side navigation —
@@ -536,17 +541,15 @@
     for (const d of within(scope, HOOK)) {
       restore(d);
       mirror(d);
-      // A trap open on arrival (rendered open, or tapped before this
-      // module loaded) fired no toggle this module heard: arm it here.
-      if (d.open && d.hasAttribute('data-hui-disclosure-trap')) applyTrap(d, true);
-      // A popup open on arrival is raised or kept in view the same way.
-      if (d.open && d.hasAttribute('data-hui-disclosure-dismiss') && !lift(d)) keepInView(d);
+      // One open on arrival (rendered open, or tapped before this module
+      // loaded) changed no attribute this module heard.
+      if (d.open) settle(d);
     }
   }
 
   function within(root, sel) {
     const out = [];
-    if (root.matches && root.matches(sel)) out.push(root);
+    if (root.matches?.(sel)) out.push(root);
     if (root.querySelectorAll) out.push(...root.querySelectorAll(sel));
     return out;
   }
