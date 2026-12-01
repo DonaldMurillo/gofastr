@@ -6,9 +6,10 @@ docs:
   - framework/docs/content/core-packages.md
 invariants:
   - id: one-ansi-strip
-    rule: Text shown after its escape sequences are removed loses them through one function, StripANSI, which drops whole CSI, OSC, DCS, SOS, PM, APC and two-byte escapes with their parameters, 7-bit and 8-bit, and never leaves an ESC or CSI introducer behind; the TUI's modal text and the dev hold page's build output call it.
+    rule: Text shown after its escape sequences are removed loses them through one function, StripANSI, which drops whole CSI, OSC, DCS, SOS, PM, APC and two-byte escapes with their parameters, 7-bit and 8-bit, an 8-bit introducer counted both in UTF-8 and as a raw byte that starts no valid rune (never a continuation byte), keeps every other byte as it is, and never leaves an ESC or CSI introducer behind; the TUI's modal text and the dev hold page's build output call it.
     enforced_by:
       - test: core/textsafe.TestStripANSIRemovesWholeSequences
+      - test: core/textsafe.TestStripANSIRemovesRaw8BitIntroducers
       - test: framework/experimental/harness/client/tui.TestModalTextStrips8BitStringSequences
       - test: cmd/gofastr/internal/devcmd.TestHoldDetailLosesWholeEscapes
     judge: Does this change remove escape sequences with a regexp or loop of its own instead of calling textsafe.StripANSI?
