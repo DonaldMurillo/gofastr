@@ -98,6 +98,7 @@ func TestUserEnvFailsClosedOnProxyCredentials(t *testing.T) {
 		"https://u:p@goproxy.example,direct",
 		"https://goproxy.example/mod?token=secret,direct",
 		"http://proxy.example:3128?token=secret",
+		"proxy.example:3128?token=secret",
 	} {
 		got := userEnv([]string{"HTTPS_PROXY=" + v, "GOPROXY=" + v}, "/root", "/home/eval", "eval", "/work/tmp-eval")
 		for _, kv := range got {
