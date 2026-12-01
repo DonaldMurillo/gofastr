@@ -47,6 +47,9 @@ few lines, and link the PR or the docs page for the rest.
   the attributes the file drop module binds, for a component that lays out
   its own drop zone; `headless.FileUpload` and `ui.FileDropzone` use them,
   and their markup is unchanged.
+- **`upload.CheckKeySegment`** reports whether a string can be one path
+  segment of a key `upload.LocalStorage.Save` accepts. See
+  [Storage](framework/docs/content/storage.md#the-local-backend).
 - **`netguard.LoopbackGuards`, `netguard.HostAllowed` and
   `netguard.IsWildcardHost`** compute and check the Host and Origin
   allow-lists of a local-only server from the address it bound. They moved
@@ -216,6 +219,15 @@ few lines, and link the PR or the docs page for the rest.
   Windows**, one holding a control byte or one starting with `\`, with
   `upload.ErrInvalidKey`, as `storage.LocalStorage` did. Objects already
   stored under such keys stay readable and removable.
+- **`upload.UniqueFilename` mints only keys `upload.LocalStorage.Save`
+  accepts.** A filename ending in a dot or a space (`report.`, `notes .`)
+  loses that trailing extension, and one starting with a Windows device
+  name (`con.tar.gz`) gets an underscore after it, so `upload.Handler` and
+  file fields store it instead of answering `500`.
+- **An entity with a file or image field is refused at registration** when
+  the entity or field name is a Windows device name (`aux`, `con`, `nul`)
+  or ends in a dot or space, since every upload under it would fail. See
+  [Uploads](framework/docs/content/uploads.md).
 - **`upload.LocalStorage` reads refuse a key holding a NUL byte** with
   `upload.ErrInvalidKey` (a `400` from `upload.ServeHandler`, not a `500`),
   answer a canceled context with its error, and word their errors like
