@@ -8,6 +8,24 @@ notes:
     find:
       uses:
         - gofastr/framework/experimental/harness/control.Client.ID
+  - change: "BREAKING - upload.LocalStorage.Save refuses keys that are not portable to Windows"
+    breaking: true
+    hits: review
+    guidance: "Save now answers upload.ErrInvalidKey for a key with a Windows device name segment (aux, con, nul, com1), a segment ending in a dot or a space, a colon or other Windows-reserved character, a control byte, or a leading backslash, as storage.LocalStorage already did. Keys minted by upload.UniqueFilename are unaffected. If you build keys yourself, check each segment with upload.CheckKeySegment. Objects already stored under such keys stay readable and removable."
+    find:
+      uses:
+        - gofastr/core/upload.LocalStorage.Save
+  - change: "BREAKING - upload.LocalStorage.Delete returns nil for a missing key"
+    breaking: true
+    hits: review
+    guidance: "Delete on a key that does not exist, or that names a directory, now returns nil instead of an error wrapping os.ErrNotExist. Code that tested errors.Is(err, os.ErrNotExist) keeps working. Code that read a non-nil error as proof the object was missing must call Exists first."
+    find:
+      uses:
+        - gofastr/core/upload.LocalStorage.Delete
+  - change: "BREAKING - an entity with a file or image field is refused at registration when its name or the field's name cannot be a storage key segment"
+    breaking: true
+    guidance: "Rename the entity or field named in the error. A Windows device name (aux, con, nul, com1) or a name ending in a dot or a space can no longer hold a file or image field, since every upload under it failed."
+    nodetect: "entity and field names come from Go declarations, app specs and YAML loaded at startup"
   - change: "BREAKING - harness engine.FormatArgvSummary moved to permission.ArgvSummary"
     breaking: true
     hits: edit
