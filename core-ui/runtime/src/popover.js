@@ -221,10 +221,15 @@
     // the trigger is scrolled out of view or clipped by a box that
     // scrolls, shown when it comes back (the tooltip's rule, twinned),
     // and closed by place() the moment the trigger leaves the page or
-    // stops being laid out, with no scroll needed to notice.
+    // stops being laid out, with no scroll needed to notice. One holding
+    // focus stays drawn, since hiding it would drop focus to <body>; it
+    // hides when focus leaves (the focusout listener below).
     // An observer can hand over several changes at once; the last is now.
+    let seen = true;
+    const show = widget.anchorShow = (keep) => { root.style.visibility = seen || keep ? '' : 'hidden'; };
     widget.anchorSeen = new IntersectionObserver((es) => {
-      root.style.visibility = es[es.length - 1].isIntersecting ? '' : 'hidden';
+      seen = es[es.length - 1].isIntersecting;
+      show(root.contains(document.activeElement));
       schedulePlace();
     });
     widget.anchorSeen.observe(trigger);
@@ -256,6 +261,7 @@
     // only re-hidden opens as a fresh popover next time.
     if (w && w.removeAttribute) w.removeAttribute('popover');
     st.anchorSeen?.disconnect();
+    if (w && w.style) w.style.visibility = '';
     if (w && w.__cuiMoved) { w.__cuiMoved = false; NS.doc.appendBody(w); }
     if (back) {
       try { at.focus({ preventScroll: true }); } catch (_) {}
@@ -296,6 +302,14 @@
     const at = Object.values(NS._widgets || {}).map((st) => st?.anchorTrigger);
     for (const t of document.querySelectorAll('[data-cui-popover-trigger]')) {
       if (!at.includes(t)) { t.classList.remove('is-popover-trigger-active'); t.removeAttribute('data-cui-popover-trigger'); }
+    }
+  });
+
+  // Focus leaving a popover whose trigger is out of view hides it.
+  document.addEventListener('focusout', (e) => {
+    for (const n in NS._widgets || {}) {
+      const st = NS._widgets[n];
+      if (st?.anchorShow && st.root.contains(e.target) && !st.root.contains(e.relatedTarget)) st.anchorShow(false);
     }
   });
 

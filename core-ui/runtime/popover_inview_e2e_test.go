@@ -42,7 +42,8 @@ func inViewServer(t *testing.T) *httptest.Server {
     <div style="height: 400px"></div>
   </div>
   <div style="height: 3000px"></div>
-  <div class="cui-widget" data-cui-widget="notes" role="dialog" aria-label="Notifications" hidden><p id="note-body">a note</p></div>
+  <div class="cui-widget" data-cui-widget="notes" role="dialog" aria-label="Notifications" hidden><p id="note-body">a note</p><button id="note-btn" type="button">Act</button></div>
+  <button id="outside" type="button" style="position: fixed; top: 0; right: 0">Outside</button>
   <span id="ready" style="position: fixed; bottom: 0">ready</span>
   <script src="/__gofastr/runtime.js"></script>
 </body></html>`)
@@ -163,5 +164,132 @@ func TestPopoverReadsTheLatestTriggerChange(t *testing.T) {
 		`getComputedStyle(`+notesRoot+`).visibility`)
 	if shown != "visible" {
 		t.Fatalf("after an out-then-back batch the popover is %s, want visible", shown)
+	}
+}
+
+// drawnAfterBoxScroll opens notes from the box bell, runs steps, scrolls the box
+// bell out of view and reports whether the popover is still drawn.
+func drawnAfterBoxScroll(t *testing.T, steps ...chromedp.Action) bool {
+	t.Helper()
+	srv := inViewServer(t)
+	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
+	var drawn bool
+	acts := []chromedp.Action{
+		chromedp.Navigate(srv.URL + "/"),
+		chromedp.WaitVisible(`#ready`, chromedp.ByID),
+		until(runtimeReady),
+		chromedp.Click(`#bell-box`, chromedp.ByID),
+		until(notesDrawn),
+	}
+	acts = append(acts, steps...)
+	acts = append(acts,
+		// Opening moves focus into the popover, which keeps it drawn.
+		chromedp.Evaluate(`document.getElementById('outside').focus()`, nil),
+		chromedp.Evaluate(`document.getElementById('box').scrollTop = 300`, nil),
+		chromedp.Sleep(400*time.Millisecond),
+		chromedp.Evaluate(notesDrawn, &drawn),
+	)
+	if err := chromedp.Run(ctx, acts...); err != nil {
+		t.Fatalf("chromedp: %v", err)
+	}
+	return drawn
+}
+
+// Closing a popover stops watching its trigger: the trigger scrolling
+// away afterwards does not hide the closed root, so opening it again
+// with no trigger to anchor to draws it.
+func TestPopoverClosedStopsWatchingItsTrigger(t *testing.T) {
+	srv := inViewServer(t)
+	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
+	var vis string
+	if err := chromedp.Run(ctx,
+		chromedp.Navigate(srv.URL+"/"),
+		chromedp.WaitVisible(`#ready`, chromedp.ByID),
+		until(runtimeReady),
+		chromedp.Click(`#bell-box`, chromedp.ByID),
+		until(notesDrawn),
+		chromedp.Evaluate(`window.__gofastr.closeWidget('notes')`, nil),
+		until(notesRoot+`.hasAttribute('hidden')`),
+		chromedp.Evaluate(`document.getElementById('box').scrollTop = 300`, nil),
+		chromedp.Sleep(400*time.Millisecond),
+		chromedp.Evaluate(`window.__gofastr.openWidget('notes')`, nil),
+		until(`!`+notesRoot+`.hasAttribute('hidden')`),
+		chromedp.Evaluate(`getComputedStyle(`+notesRoot+`).visibility`, &vis),
+	); err != nil {
+		t.Fatalf("chromedp: %v", err)
+	}
+	if vis != "visible" {
+		t.Fatalf("a closed popover's old trigger scrolling away left it %s when opened again, want visible", vis)
+	}
+}
+
+// Anchoring a popover to another trigger stops watching the first one.
+func TestPopoverReanchoredStopsWatchingTheOldTrigger(t *testing.T) {
+	if !drawnAfterBoxScroll(t,
+		chromedp.Evaluate(`window.__gofastr._anchorPopover('notes', document.getElementById('bell-page'), 'bottom')`, nil),
+		until(`window.__gofastr._widgets.notes.anchorTrigger === document.getElementById('bell-page') && `+notesDrawn),
+	) {
+		t.Fatal("a popover anchored to a trigger in view was hidden when the trigger it left scrolled away")
+	}
+}
+
+// A popover holding focus stays drawn while its trigger is out of view,
+// so focus is not dropped to <body>; it hides once focus leaves it.
+func TestPopoverHoldingFocusStaysDrawn(t *testing.T) {
+	srv := inViewServer(t)
+	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
+	var state string
+	if err := chromedp.Run(ctx,
+		chromedp.Navigate(srv.URL+"/"),
+		chromedp.WaitVisible(`#ready`, chromedp.ByID),
+		until(runtimeReady),
+		chromedp.Click(`#bell-page`, chromedp.ByID),
+		until(notesDrawn),
+		chromedp.Evaluate(`document.getElementById('note-btn').focus()`, nil),
+		chromedp.Evaluate(`window.scrollTo(0, 1500)`, nil),
+		chromedp.Sleep(400*time.Millisecond),
+		chromedp.Evaluate(`[document.activeElement.id, getComputedStyle(`+notesRoot+`).visibility].join('|')`, &state),
+	); err != nil {
+		t.Fatalf("chromedp: %v", err)
+	}
+	if state != "note-btn|visible" {
+		t.Fatalf("with focus inside, after its trigger scrolled away the popover is (focus|visibility) %s, want note-btn|visible", state)
+	}
+	if err := chromedp.Run(ctx,
+		chromedp.Evaluate(`document.getElementById('outside').focus()`, nil),
+		until(notesHidden),
+		chromedp.Evaluate(`window.scrollTo(0, 0)`, nil),
+		until(notesDrawn),
+	); err != nil {
+		t.Fatalf("the popover did not hide once focus left it with its trigger out of view, or did not show again on return (%v)", err)
+	}
+}
+
+// A popover closed while hidden does not stay hidden: opened again with
+// no trigger to anchor to, it is drawn.
+func TestPopoverClosedWhileHiddenOpensDrawnUnanchored(t *testing.T) {
+	srv := inViewServer(t)
+	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
+	if err := chromedp.Run(ctx,
+		chromedp.Navigate(srv.URL+"/"),
+		chromedp.WaitVisible(`#ready`, chromedp.ByID),
+		until(runtimeReady),
+		chromedp.Click(`#bell-box`, chromedp.ByID),
+		until(notesDrawn),
+		chromedp.Evaluate(`document.getElementById('box').scrollTop = 300`, nil),
+		until(notesHidden),
+		chromedp.Evaluate(`window.__gofastr.closeWidget('notes')`, nil),
+		until(notesRoot+`.hasAttribute('hidden')`),
+		chromedp.Evaluate(`window.__gofastr.openWidget('notes')`, nil),
+		until(`!`+notesRoot+`.hasAttribute('hidden')`),
+	); err != nil {
+		t.Fatalf("chromedp: %v", err)
+	}
+	var vis string
+	if err := chromedp.Run(ctx, chromedp.Evaluate(`getComputedStyle(`+notesRoot+`).visibility`, &vis)); err != nil {
+		t.Fatalf("chromedp: %v", err)
+	}
+	if vis != "visible" {
+		t.Fatalf("a popover closed while hidden, opened again with no anchor, is %s, want visible", vis)
 	}
 }
