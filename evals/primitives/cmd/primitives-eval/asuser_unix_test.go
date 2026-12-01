@@ -332,6 +332,82 @@ func TestLookPathSkipsRelativePathEntries(t *testing.T) {
 	}
 }
 
+func TestRunAsChecksGitAndGoBeforeAnyCell(t *testing.T) {
+	_, work := nobodyWork(t)
+	for _, missing := range []string{"git", "go"} {
+		bin, err := os.MkdirTemp(work, "bin-")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(bin, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		for _, prog := range []string{"git", "go"} {
+			if prog == missing {
+				continue
+			}
+			if err := os.WriteFile(filepath.Join(bin, prog), []byte("#!/bin/sh\n"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
+		t.Setenv("PATH", bin)
+		made := filepath.Join(work, "made-"+missing)
+		if _, _, err := lookupRunAs("nobody", made); err == nil || !strings.Contains(err.Error(), missing+" is not on its PATH") {
+			t.Fatalf("lookupRunAs with no %s on the account's PATH = %v, want a refusal naming it", missing, err)
+		}
+		if _, err := os.Lstat(made); !errors.Is(err, fs.ErrNotExist) {
+			t.Fatalf("lookupRunAs left the -work it made, %s, behind: %v", made, err)
+		}
+	}
+}
+
+func TestLookPathSkipsFilesOnlyTheOwnerCanRun(t *testing.T) {
+	private, public := t.TempDir(), t.TempDir()
+	for dir, mode := range map[string]os.FileMode{private: 0o700, public: 0o755} {
+		p := filepath.Join(dir, "tool")
+		if err := os.WriteFile(p, []byte("#!/bin/sh\n"), mode); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(p, mode); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r := &runAs{name: "eval", env: []string{"PATH=" + private + ":" + public}}
+	if got, err := r.lookPath("tool"); err != nil || got != filepath.Join(public, "tool") {
+		t.Fatalf("lookPath(tool) = %q, %v; want %s, the copy everyone can run", got, err, filepath.Join(public, "tool"))
+	}
+	r.env = []string{"PATH=" + private}
+	if got, err := r.lookPath("tool"); err == nil {
+		t.Fatalf("lookPath(tool) = %q with only a 0700 copy on PATH, want an error", got)
+	}
+}
+
+func TestAVerifierWithoutAsUserIsBuiltInOut(t *testing.T) {
+	repo, work, out := t.TempDir(), t.TempDir(), t.TempDir()
+	for name, body := range map[string]string{
+		"go.mod":  "module example.test/v\n\ngo 1.24\n",
+		"main.go": "package main\n\nfunc main() {}\n",
+	} {
+		if err := os.WriteFile(filepath.Join(repo, name), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	verify, cleanup, err := buildVerifier(config{repo: repo, work: work, out: out}, ".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := filepath.Join(out, "gofastr"); verify != want {
+		t.Fatalf("buildVerifier without -as-user = %s, want %s", verify, want)
+	}
+	cleanup()
+	if entries, err := os.ReadDir(work); err != nil || len(entries) != 0 {
+		t.Fatalf("-work holds %d entries after a run without -as-user (%v), want none", len(entries), err)
+	}
+	if _, err := os.Stat(verify); err != nil {
+		t.Fatalf("cleanup removed the verifier in -out: %v", err)
+	}
+}
+
 func TestEachRunBuildsAVerifierTheAccountCanRun(t *testing.T) {
 	repo := t.TempDir()
 	for name, body := range map[string]string{
