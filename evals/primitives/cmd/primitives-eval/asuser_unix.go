@@ -76,6 +76,16 @@ func lookupRunAs(name, work string) (*runAs, string, error) {
 	if err := os.MkdirAll(tmp, 0o700); err != nil {
 		return nil, "", err
 	}
+	// In a shared -work such as /tmp, tmp-<name> may already be there: a
+	// symlink or a directory another account owns is refused, not adopted.
+	info, err := os.Lstat(tmp)
+	if err != nil {
+		return nil, "", err
+	}
+	st, ok := info.Sys().(*syscall.Stat_t)
+	if !info.IsDir() || !ok || (st.Uid != 0 && st.Uid != r.uid) {
+		return nil, "", fmt.Errorf("-as-user %s: %s is not a directory owned by root or %s; remove it or pass another -work", name, tmp, name)
+	}
 	if err := os.Lchown(tmp, int(r.uid), int(r.gid)); err != nil {
 		return nil, "", err
 	}
