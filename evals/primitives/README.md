@@ -166,10 +166,13 @@ still runs as root: it builds the cells and grades the results.
   variables: `PATH`, locale and terminal settings, proxies, CA bundles
   and the Go toolchain settings (`GOFLAGS`, `GOPROXY`, `GOTOOLCHAIN` and
   the like). API keys, tokens and every other variable stay with root.
-  So does any of those whose value may carry a login: an `@` in a URL's
-  host part, or in any part that is not an absolute path (proxies read
-  `user:pass@host:port` with no scheme). So does any value inside root's
-  home, and any `PATH` entry there. A CA
+  So does any of those whose value may carry a login or a token: an `@`
+  in a URL's host part, or in any part that is not an absolute path
+  (proxies read `user:pass@host:port` with no scheme), or a URL with a
+  query (`?token=...`). So does any value that names a path inside
+  root's home: as itself, as a `file://` URL in `GOPROXY`, or as a flag's
+  value in `GOFLAGS` (`-modfile=/root/go.mod`). From `PATH` and
+  `SSL_CERT_DIR` only the entries inside root's home are dropped. A CA
   bundle under root's home has to be put somewhere the account can
   read.
 - **Git:** the agent can write the cell's `.git/config`, and a hook or
