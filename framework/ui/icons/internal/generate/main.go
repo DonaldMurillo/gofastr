@@ -6,7 +6,6 @@ import (
 	"crypto/rand"
 	"encoding/xml"
 	"fmt"
-	"go/ast"
 	"go/format"
 	"go/parser"
 	"go/token"
@@ -18,6 +17,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/DonaldMurillo/gofastr/internal/astbase"
 )
 
 var (
@@ -189,24 +190,8 @@ func handwrittenIdentifiers() (map[string]string, error) {
 		if err != nil {
 			return nil, err
 		}
-		for _, decl := range source.Decls {
-			switch decl := decl.(type) {
-			case *ast.FuncDecl:
-				if decl.Recv == nil {
-					result[decl.Name.Name] = file
-				}
-			case *ast.GenDecl:
-				for _, spec := range decl.Specs {
-					switch spec := spec.(type) {
-					case *ast.TypeSpec:
-						result[spec.Name.Name] = file
-					case *ast.ValueSpec:
-						for _, name := range spec.Names {
-							result[name.Name] = file
-						}
-					}
-				}
-			}
+		for _, name := range astbase.PackageNames(source) {
+			result[name] = file
 		}
 	}
 	return result, nil

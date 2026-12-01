@@ -1,5 +1,5 @@
 primitive: astbase
-summary: The go/ast receiver-name helper framework/contracts, which builds without golang.org/x/tools, and internal/analyzers' astx, which sits on it, both need, in internal/astbase importing nothing but go/ast.
+summary: The go/ast helpers several tools share, in internal/astbase importing nothing but the standard library - the receiver-name helper framework/contracts, which builds without golang.org/x/tools, and internal/analyzers' astx both need, and the package-level name list gofastr new handler and the icon generator both read.
 code:
   - internal/astbase/
 invariants:
@@ -15,3 +15,12 @@ invariants:
     rule: RecvBaseNameGeneric unwraps pointers, parentheses and type argument lists of one or more parameters to the base identifier, and returns "" for anything else.
     enforced_by:
       - test: internal/astbase.TestRecvBaseNameGeneric
+  - id: package-names-one-walk
+    rule: PackageNames returns each function without a receiver, type, var and const a file declares, in source order, and gofastr new handler and the icon generator collect a package's declared names through it.
+    enforced_by:
+      - test: internal/astbase.TestPackageNames
+      - test: cmd/gofastr/internal/newcmd.TestScaffoldHandlerRefusesDeclaredName
+      - test: framework/ui/icons/internal/generate.TestSweepBasicsReservesEveryHandwrittenName
+    applies:
+      - cmd/gofastr/internal/newcmd/new.go
+      - framework/ui/icons/internal/generate/main.go

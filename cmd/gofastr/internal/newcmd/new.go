@@ -19,6 +19,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/projectfs"
 	"github.com/DonaldMurillo/gofastr/core/router"
 	"github.com/DonaldMurillo/gofastr/core/textsafe"
+	"github.com/DonaldMurillo/gofastr/internal/astbase"
 	"golang.org/x/net/http/httpguts"
 )
 
@@ -314,24 +315,8 @@ func dirPackage(root *os.Root, skip string, generated ...*ast.File) (string, map
 			continue
 		}
 		importFiles = append(importFiles, source)
-		for _, d := range f.Decls {
-			switch d := d.(type) {
-			case *ast.FuncDecl:
-				if d.Recv == nil {
-					declared[d.Name.Name] = true
-				}
-			case *ast.GenDecl:
-				for _, spec := range d.Specs {
-					switch spec := spec.(type) {
-					case *ast.TypeSpec:
-						declared[spec.Name.Name] = true
-					case *ast.ValueSpec:
-						for _, id := range spec.Names {
-							declared[id.Name] = true
-						}
-					}
-				}
-			}
+		for _, name := range astbase.PackageNames(f) {
+			declared[name] = true
 		}
 	}
 	for _, f := range generated {
