@@ -154,8 +154,9 @@ invariants:
     enforced_by:
       - test: framework/ui.TestDropdownIsADismissablePopup
   - id: popup-panel-anchors-to-its-trigger
-    rule: Where the browser has anchor-scope and position-area, a Menu's top-level panel and a Dropdown's panel carry position-anchor --hui-disclosure scoped to their own root, and once raised sit 4px from their trigger (a TriggerElement menu's caller element) on the side and edge its Position or Align names, flip to the other side or edge when that one has no room, and keep the menu's text colour rather than the popover default; submenus stay inside their panel.
+    rule: Where the browser has anchor-scope and position-area, a Menu's top-level panel and a Dropdown's panel carry position-anchor --hui-disclosure scoped to their own root only once raised ([popover]), never in their flow, and from the moment they are raised sit 4px from their trigger (a TriggerElement menu's caller element) on the side and edge its Position or Align names, flip to the other side or edge when that one has no room, and keep the menu's text colour rather than the popover default; submenus stay inside their panel.
     enforced_by:
+      - test: framework/ui.TestPopupOpenInItsFlowHangsFromItsTriggerWhenRaised
       - test: framework/ui.TestMenuPanelFlipsAboveNearTheBottom
       - test: framework/ui.TestMenuEndPanelLinesUpWithTheTriggerEnd
       - test: framework/ui.TestMenuTopEndPanelOpensAboveTheTriggerEnd

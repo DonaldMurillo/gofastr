@@ -50,12 +50,13 @@ invariants:
       - test: framework/contracts/analyzers.TestCoverageFromAnotherPackageDoesNotCount
       - test: framework/contracts/analyzers.TestRegisteredTokenTableIsQuiet
   - id: erase-cover-resolves-names-syntactically
-    rule: GOFASTR1415 resolves a table name through literals, constants, receiver fields, quote/ident wrappers and suffix concatenations, so a `+ "_suffix"` sibling is its own table and a wrong literal covers nothing.
+    rule: GOFASTR1415 resolves a table name through literals, constants, receiver fields, quote/ident wrappers and suffix concatenations, so a `+ "_suffix"` sibling is its own table and a wrong literal covers nothing. A registration's Table also reaches through the field of a range over a literal slice of structs and through a struct field to every value assigned to it, so a set of table names filled from the stores' own fields covers those fields.
     enforced_by:
       - test: framework/contracts/analyzers.TestPayloadTableThroughQuotingMethod
       - test: framework/contracts/analyzers.TestSuffixedSiblingIsItsOwnTable
       - test: framework/contracts/analyzers.TestWrongLiteralDoesNotCover
       - test: framework/contracts/analyzers.TestFieldAssignedTableCovers
+      - test: framework/contracts/analyzers.TestTableSetStructCoversTheConfiguredField
   - id: erase-cover-parameter-written-field-needs-its-own-registration
     rule: A field the package also assigns from a function parameter is covered only by a registration on the field itself, not by one under its literal default; a field assigned only literals keeps its literal coverage.
     enforced_by:

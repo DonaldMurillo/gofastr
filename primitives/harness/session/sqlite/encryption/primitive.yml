@@ -11,6 +11,10 @@ invariants:
     enforced_by:
       - test: framework/experimental/harness/session/sqlite.TestDEKWritersRefuseAKeyThatCannotUnwrap
       - test: framework/experimental/harness/session/sqlite.TestExportDEKRedOwnerOnly
+  - id: dek-created-only-when-missing
+    rule: LoadOrCreateDEK writes a fresh DEK only when <path>.dek does not exist; any other read error is returned and the header path is left as it is, so a transient failure cannot replace the key a database is encrypted under.
+    enforced_by:
+      - test: framework/experimental/harness/session/sqlite.TestLoadOrCreateDEKCreatesOnlyWhenMissing
   - id: closed-log-is-ciphertext-only
     rule: CloseEncrypted writes <path>.enc owner-only through a temp file and rename, then removes the plaintext database.
     enforced_by:
