@@ -92,6 +92,10 @@ invariants:
     rule: A flat shorthand key and its grouped key may both be set only with equal values.
     enforced_by:
       - test: framework/entity.TestEntityDeclarationRejectsConflictingFlatAndGroupedJSON
+  - id: declaration-groups-merge-one-way
+    rule: Scope, pagination and exposure merge their flat shorthand keys through mergeDeclarationGroup, each group listing its keys once in declFields, so a flat key alone creates its group and a conflict names that group.
+    enforced_by:
+      - test: framework/entity.TestDeclarationFlatKeysFillTheirGroup
   - id: declaration-numbers-exact
     rule: Decoding a declaration keeps integers past 2^53 exact.
     enforced_by:
