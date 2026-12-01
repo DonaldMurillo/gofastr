@@ -206,6 +206,182 @@ func TestPopupPanelFloatsWithoutAnchorPositioning(t *testing.T) {
 	}
 }
 
+// Without anchor positioning a floating panel is hidden while its trigger
+// is clipped out of the box that scrolls it, as a tooltip is, and drawn
+// again when the trigger comes back.
+func TestPopupPanelHidesWhileItsTriggerIsClippedOut(t *testing.T) {
+	ctx := popupPage(t, false)
+	const panel = `#dd > .fui-dropmenu__panel`
+	// The box sits low enough that the trigger scrolled out of it is still
+	// inside the viewport: only the box clips it.
+	evalJS(t, ctx, `(() => { const c = document.getElementById('clip'); c.style.overflow = 'auto'; c.style.marginTop = '300px';
+		const s = document.createElement('div'); s.style.height = '400px'; c.append(s); })()`, nil)
+	evalJS(t, ctx, `document.querySelector('#dd > summary').click()`, nil)
+	if !pollJS(ctx, `document.getElementById('dd').open && document.querySelector('`+panel+`').style.position === 'fixed' && getComputedStyle(document.querySelector('`+panel+`')).visibility === 'visible'`) {
+		t.Fatal("without anchor positioning the open panel did not float, drawn")
+	}
+	evalJS(t, ctx, `document.getElementById('clip').scrollTop = 120`, nil)
+	if !pollJS(ctx, `getComputedStyle(document.querySelector('`+panel+`')).visibility === 'hidden'`) {
+		t.Fatal("the floating panel is still drawn after its trigger scrolled out of its box")
+	}
+	var trigTop float64
+	evalJS(t, ctx, `document.querySelector('#dd > summary').getBoundingClientRect().bottom`, &trigTop)
+	if trigTop <= 0 {
+		t.Fatalf("the trigger's bottom is at %v, off the viewport; the test needs it clipped only by the box", trigTop)
+	}
+	evalJS(t, ctx, `document.getElementById('clip').scrollTop = 0`, nil)
+	if !pollJS(ctx, `getComputedStyle(document.querySelector('`+panel+`')).visibility === 'visible'`) {
+		t.Fatal("the floating panel did not show again when its trigger scrolled back into its box")
+	}
+	// A panel holding focus stays drawn: hiding it would drop focus. The
+	// panel's top moving shows its placement ran after the scroll.
+	evalJS(t, ctx, `(() => { const b = document.createElement('button'); b.id = 'in-panel'; b.textContent = 'Apply';
+		const p = document.querySelector('`+panel+`'); p.append(b); b.focus(); window.__top = p.style.top;
+		document.getElementById('clip').scrollTop = 120; })()`, nil)
+	if !pollJS(ctx, `document.querySelector('`+panel+`').style.top !== window.__top`) {
+		t.Fatal("the panel's placement never ran after the scroll")
+	}
+	var state string
+	evalJS(t, ctx, `document.activeElement.id + '|' + getComputedStyle(document.querySelector('`+panel+`')).visibility`, &state)
+	if state != "in-panel|visible" {
+		t.Fatalf("with focus inside, after its trigger scrolled out the panel is (focus|visibility) %s, want in-panel|visible", state)
+	}
+	evalJS(t, ctx, `document.activeElement.blur()`, nil)
+	if !pollJS(ctx, `getComputedStyle(document.querySelector('`+panel+`')).visibility === 'hidden'`) {
+		t.Fatal("the panel stayed drawn after focus left it with its trigger still clipped out")
+	}
+	// A trigger only partly clipped still has its panel drawn.
+	evalJS(t, ctx, `document.getElementById('clip').scrollTop = 8`, nil)
+	if !pollJS(ctx, `getComputedStyle(document.querySelector('`+panel+`')).visibility === 'visible'`) {
+		t.Fatal("the panel is hidden while its trigger is only partly clipped")
+	}
+}
+
+// The same panel hides while the page scrolls its trigger out of the
+// viewport, and landing it (closed) clears the hidden state, so a later
+// open that does not float is drawn.
+func TestPopupPanelHidesWhileItsTriggerIsOffThePage(t *testing.T) {
+	ctx := popupPage(t, false)
+	const panel = `#dd > .fui-dropmenu__panel`
+	evalJS(t, ctx, `(() => { document.getElementById('clip').style.marginTop = '300px';
+		const s = document.createElement('div'); s.style.height = '3000px'; document.body.append(s); })()`, nil)
+	evalJS(t, ctx, `document.querySelector('#dd > summary').click()`, nil)
+	if !pollJS(ctx, `document.getElementById('dd').open && document.querySelector('`+panel+`').style.position === 'fixed' && getComputedStyle(document.querySelector('`+panel+`')).visibility === 'visible'`) {
+		t.Fatal("without anchor positioning the open panel did not float, drawn")
+	}
+	evalJS(t, ctx, `window.scrollTo(0, 500)`, nil)
+	if !pollJS(ctx, `getComputedStyle(document.querySelector('`+panel+`')).visibility === 'hidden'`) {
+		t.Fatal("the floating panel is still drawn after the page scrolled its trigger away")
+	}
+	evalJS(t, ctx, `window.scrollTo(0, 0)`, nil)
+	if !pollJS(ctx, `getComputedStyle(document.querySelector('`+panel+`')).visibility === 'visible'`) {
+		t.Fatal("the floating panel did not show again when the page scrolled its trigger back")
+	}
+	evalJS(t, ctx, `(() => { const w = document.createElement('div'); w.style.width = '4000px'; w.style.height = '1px'; document.body.append(w); window.scrollTo(1500, 0); })()`, nil)
+	if !pollJS(ctx, `getComputedStyle(document.querySelector('`+panel+`')).visibility === 'hidden'`) {
+		t.Fatal("the floating panel is still drawn after the page scrolled its trigger away sideways")
+	}
+	evalJS(t, ctx, `document.getElementById('dd').open = false`, nil)
+	if !pollJS(ctx, `!document.querySelector('`+panel+`').style.position`) {
+		t.Fatal("the closed panel did not land")
+	}
+	evalJS(t, ctx, `(() => { window.scrollTo(0, 0); const c = document.getElementById('clip'); c.style.height = '600px'; })()`, nil)
+	evalJS(t, ctx, `document.querySelector('#dd > summary').click()`, nil)
+	if !pollJS(ctx, `document.getElementById('dd').open`) {
+		t.Fatal("the dropdown did not open again")
+	}
+	settle()
+	var state string
+	evalJS(t, ctx, `(() => { const p = document.querySelector('`+panel+`'); return (p.style.position || 'in flow') + '|' + getComputedStyle(p).visibility; })()`, &state)
+	if state != "in flow|visible" {
+		t.Fatalf("reopened where it fits, the panel is (position|visibility) %s, want in flow|visible", state)
+	}
+}
+
+// A caller-owned trigger can sit in a box that clips it apart from its
+// menu's <details>; the floating panel hides when that box clips the
+// trigger out, though the trigger is still inside the <details>'s box.
+func TestPopupPanelHidesWithACallerTriggerClippedOut(t *testing.T) {
+	ctx := popupPage(t, false)
+	const panel = `#mt-panel`
+	evalJS(t, ctx, `(() => {
+		const d = document.querySelector('details[data-hui-menu="mt"]');
+		const w = document.querySelector('[data-hui-menu-trigger="mt"]');
+		const big = document.createElement('div');
+		big.style.cssText = 'position: fixed; top: 150px; left: 50px; width: 400px; height: 300px; overflow: hidden';
+		const pad = document.createElement('div'); pad.style.height = '280px';
+		big.append(pad, d); document.body.append(big);
+		const box = document.createElement('div');
+		box.id = 'tbox'; box.style.cssText = 'position: fixed; top: 200px; left: 100px; width: 150px; height: 60px; overflow: auto';
+		const above = document.createElement('div'); above.style.height = '100px';
+		const below = document.createElement('div'); below.style.height = '200px';
+		box.append(above, w, below); document.body.append(box); box.scrollTop = 100;
+	})()`, nil)
+	evalJS(t, ctx, `document.getElementById('mtb').click()`, nil)
+	if !pollJS(ctx, `document.querySelector('`+panel+`').style.position === 'fixed' && getComputedStyle(document.querySelector('`+panel+`')).visibility === 'visible'`) {
+		t.Fatal("the caller-trigger menu's panel did not float, drawn")
+	}
+	// Opening a menu moves focus onto its first item, and a panel holding
+	// focus stays drawn.
+	evalJS(t, ctx, `document.activeElement.blur(); document.getElementById('tbox').scrollTop = 0`, nil)
+	var inBig bool
+	evalJS(t, ctx, `(() => { const r = document.getElementById('mtb').getBoundingClientRect(); return r.top >= 150 && r.bottom <= 450; })()`, &inBig)
+	if !inBig {
+		t.Fatal("the test needs the clipped-out trigger still inside the <details>'s box")
+	}
+	if !pollJS(ctx, `getComputedStyle(document.querySelector('`+panel+`')).visibility === 'hidden'`) {
+		t.Fatal("the panel is still drawn after its caller-owned trigger was clipped out of its own box")
+	}
+}
+
+// A box that clips only one axis hides the trigger only past that axis:
+// with overflow-x clip and overflow-y visible, a trigger drawn below the
+// box is in view, and its floating panel stays drawn.
+func TestPopupPanelChecksOnlyTheAxesABoxClips(t *testing.T) {
+	ctx := popupPage(t, false)
+	const panel = `#dd > .fui-dropmenu__panel`
+	evalJS(t, ctx, `(() => { const c = document.getElementById('clip'); c.style.overflow = ''; c.style.overflowX = 'clip'; c.style.overflowY = 'visible'; c.style.height = '10px';
+		const s = document.createElement('div'); s.style.height = '20px'; c.prepend(s); })()`, nil)
+	evalJS(t, ctx, `document.querySelector('#dd > summary').click()`, nil)
+	if !pollJS(ctx, `document.getElementById('dd').open && document.querySelector('`+panel+`').style.position === 'fixed'`) {
+		t.Fatal("the panel in the x-clipping box did not float")
+	}
+	var below bool
+	evalJS(t, ctx, `document.querySelector('#dd > summary').getBoundingClientRect().top >= document.getElementById('clip').getBoundingClientRect().bottom`, &below)
+	if !below {
+		t.Fatal("the test needs the trigger drawn wholly below the box")
+	}
+	evalJS(t, ctx, `document.activeElement.blur(); window.dispatchEvent(new Event('resize'))`, nil)
+	settle()
+	var vis string
+	evalJS(t, ctx, `getComputedStyle(document.querySelector('`+panel+`')).visibility`, &vis)
+	if vis != "visible" {
+		t.Fatalf("a trigger below a box that clips only x left its panel %s, want visible", vis)
+	}
+}
+
+// A clipping box with no height shows none of a trigger that straddles
+// it, so the floating panel hides.
+func TestPopupPanelHidesInAnEmptyClippingBox(t *testing.T) {
+	ctx := popupPage(t, false)
+	const panel = `#dd > .fui-dropmenu__panel`
+	evalJS(t, ctx, `(() => { const c = document.getElementById('clip'); c.style.overflow = 'hidden'; c.style.height = '0';
+		document.querySelector('#dd > summary').style.transform = 'translateY(-10px)'; })()`, nil)
+	evalJS(t, ctx, `document.querySelector('#dd > summary').click()`, nil)
+	if !pollJS(ctx, `document.getElementById('dd').open && document.querySelector('`+panel+`').style.position === 'fixed'`) {
+		t.Fatal("the panel in the empty box did not float")
+	}
+	var straddles bool
+	evalJS(t, ctx, `(() => { const r = document.querySelector('#dd > summary').getBoundingClientRect(), c = document.getElementById('clip').getBoundingClientRect(); return r.top < c.top && r.bottom > c.top; })()`, &straddles)
+	if !straddles {
+		t.Fatal("the test needs the trigger straddling the empty box")
+	}
+	evalJS(t, ctx, `document.activeElement.blur(); window.dispatchEvent(new Event('resize'))`, nil)
+	if !pollJS(ctx, `getComputedStyle(document.querySelector('`+panel+`')).visibility === 'hidden'`) {
+		t.Fatal("the panel stayed drawn though its trigger's clipping box shows none of it")
+	}
+}
+
 // A headless disclosure the kit does not style stays in its flow: its
 // host's own CSS places it.
 func TestBareDismissDisclosureStaysInPlace(t *testing.T) {
