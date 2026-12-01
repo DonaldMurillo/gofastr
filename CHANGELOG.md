@@ -354,8 +354,8 @@ few lines, and link the PR or the docs page for the rest.
   v5 leaves dotfiles out.
 
 ### Fixed
-- The harness control plane now tells a connection apart from the token
-  behind it. `control.Client` gains `Principal()` (the token's JTI), and
+- **BREAKING: the harness control plane now tells a connection apart from
+  the token behind it.** `control.Client` gains `Principal()` (the token's JTI), and
   turn ownership and the agent self-approval check use it, so an agent
   can no longer approve its own prompt from a second socket or MCP call.
   Each REST request is now its own connection, so a REST-started turn's
