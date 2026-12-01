@@ -75,7 +75,8 @@ func listSep(r rune) bool { return r == ',' || r == '|' || r == ' ' }
 // token, failing closed: proxies accept a value with no scheme
 // (user:pass@host:port), and a password with an unescaped reserved byte
 // does not parse as a URL, so any @ in a URL's authority, or in a part
-// that is not an absolute path, counts, and so does a URL with a query.
+// that is not an absolute path, counts, and so does a query (?), with or
+// without a scheme.
 // A directory such as /opt/go@1.27/bin is a path, not a login.
 func carriesCredentials(v string) bool {
 	for _, part := range strings.FieldsFunc(v, listSep) {
@@ -87,7 +88,7 @@ func carriesCredentials(v string) bool {
 			continue
 		}
 		for _, sub := range filepath.SplitList(part) {
-			if strings.Contains(sub, "@") && !filepath.IsAbs(sub) {
+			if (strings.Contains(sub, "@") || strings.Contains(sub, "?")) && !filepath.IsAbs(sub) {
 				return true
 			}
 		}
