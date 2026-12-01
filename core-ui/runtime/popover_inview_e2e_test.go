@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
+	cdpruntime "github.com/chromedp/cdproto/runtime"
 	"github.com/chromedp/chromedp"
 	"github.com/chromedp/chromedp/kb"
 )
@@ -52,6 +53,14 @@ func inViewServer(t *testing.T) *httptest.Server {
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 	return srv
+}
+
+// frames waits until the page has drawn two frames and run a task after
+// them: by then any observer report a change queued, the placement it
+// scheduled and a deferred focus check have all landed.
+func frames() chromedp.Action {
+	return chromedp.Evaluate(`new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(r, 0))))`, nil,
+		func(p *cdpruntime.EvaluateParams) *cdpruntime.EvaluateParams { return p.WithAwaitPromise(true) })
 }
 
 const notesDrawn = notesRaised + ` && getComputedStyle(` + notesRoot + `).visibility === 'visible'`
@@ -187,7 +196,7 @@ func drawnAfterBoxScroll(t *testing.T, steps ...chromedp.Action) bool {
 		// Focus outside, so the popover's focus rule does not keep it drawn.
 		chromedp.Evaluate(`document.getElementById('outside').focus()`, nil),
 		chromedp.Evaluate(`document.getElementById('box').scrollTop = 300`, nil),
-		chromedp.Sleep(400*time.Millisecond),
+		frames(),
 		chromedp.Evaluate(notesDrawn, &drawn),
 	)
 	if err := chromedp.Run(ctx, acts...); err != nil {
@@ -212,7 +221,7 @@ func TestPopoverClosedStopsWatchingItsTrigger(t *testing.T) {
 		chromedp.Evaluate(`window.__gofastr.closeWidget('notes')`, nil),
 		until(notesRoot+`.hasAttribute('hidden')`),
 		chromedp.Evaluate(`document.getElementById('box').scrollTop = 300`, nil),
-		chromedp.Sleep(400*time.Millisecond),
+		frames(),
 		chromedp.Evaluate(`window.__gofastr.openWidget('notes')`, nil),
 		until(`!`+notesRoot+`.hasAttribute('hidden')`),
 		chromedp.Evaluate(`getComputedStyle(`+notesRoot+`).visibility`, &vis),
@@ -231,7 +240,7 @@ func TestPopoverReanchoredStopsWatchingTheOldTrigger(t *testing.T) {
 		until(`window.__gofastr._widgets.notes.anchorTrigger === document.getElementById('bell-page') && `+notesDrawn),
 		// Let the new observer's first report land before the old trigger
 		// scrolls, or that report can redraw a popover the leak hid.
-		chromedp.Sleep(300*time.Millisecond),
+		frames(),
 	) {
 		t.Fatal("a popover anchored to a trigger in view was hidden when the trigger it left scrolled away")
 	}
@@ -251,7 +260,7 @@ func TestPopoverHoldingFocusStaysDrawn(t *testing.T) {
 		until(notesDrawn),
 		chromedp.Evaluate(`document.getElementById('note-btn').focus()`, nil),
 		chromedp.Evaluate(`window.scrollTo(0, 1500)`, nil),
-		chromedp.Sleep(400*time.Millisecond),
+		frames(),
 		chromedp.Evaluate(`[document.activeElement.id, getComputedStyle(`+notesRoot+`).visibility].join('|')`, &state),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
@@ -263,9 +272,9 @@ func TestPopoverHoldingFocusStaysDrawn(t *testing.T) {
 	// click on the popover's own text keep it drawn and open.
 	if err := chromedp.Run(ctx,
 		chromedp.Evaluate(`document.getElementById('note-btn').dispatchEvent(new FocusEvent('focusout', {bubbles: true, relatedTarget: null}))`, nil),
-		chromedp.Sleep(200*time.Millisecond),
+		frames(),
 		chromedp.Click(`#note-body`, chromedp.ByID),
-		chromedp.Sleep(300*time.Millisecond),
+		frames(),
 		chromedp.Evaluate(`[`+notesRaised+`, getComputedStyle(`+notesRoot+`).visibility].join('|')`, &state),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
@@ -327,10 +336,10 @@ func TestPopoverEscapedWithFocusInsideOpensDrawn(t *testing.T) {
 		until(notesDrawn),
 		chromedp.Evaluate(`document.getElementById('note-btn').focus()`, nil),
 		chromedp.Evaluate(`document.getElementById('box').scrollTop = 300`, nil),
-		chromedp.Sleep(300*time.Millisecond),
+		frames(),
 		chromedp.KeyEvent(kb.Escape),
 		until(notesRoot+`.hasAttribute('hidden')`),
-		chromedp.Sleep(200*time.Millisecond),
+		frames(),
 		chromedp.Evaluate(`document.getElementById('box').scrollTop = 0`, nil),
 		chromedp.Evaluate(`window.__gofastr.openWidget('notes')`, nil),
 		until(`!`+notesRoot+`.hasAttribute('hidden')`),
@@ -340,5 +349,71 @@ func TestPopoverEscapedWithFocusInsideOpensDrawn(t *testing.T) {
 	}
 	if vis != "visible" {
 		t.Fatalf("a popover closed by Escape with focus inside, opened again with no anchor, is %s, want visible", vis)
+	}
+}
+
+// A trigger removed while already out of view, so its in-view state does
+// not change, still closes its popover at once. A swap puts content of the
+// same size in its place, so nothing scrolls to run a placement.
+func TestPopoverClosesWhenItsHiddenTriggerIsRemoved(t *testing.T) {
+	srv := inViewServer(t)
+	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
+	if err := chromedp.Run(ctx,
+		chromedp.Navigate(srv.URL+"/"),
+		chromedp.WaitVisible(`#ready`, chromedp.ByID),
+		until(runtimeReady),
+		chromedp.Click(`#bell-box`, chromedp.ByID),
+		until(notesDrawn),
+		chromedp.Evaluate(`document.getElementById('outside').focus()`, nil),
+		chromedp.Evaluate(`document.getElementById('box').scrollTop = 300`, nil),
+		until(notesHidden),
+		chromedp.Evaluate(`(() => { window.__scrolled = 0; window.addEventListener('scroll', () => window.__scrolled++, true);
+			const b = document.getElementById('bell-box'), r = b.getBoundingClientRect(), s = document.createElement('div');
+			s.style.cssText = 'width: ' + r.width + 'px; height: ' + r.height + 'px'; b.replaceWith(s); })()`, nil),
+	); err != nil {
+		t.Fatalf("chromedp: %v", err)
+	}
+	if err := chromedp.Run(ctx, until(notesRoot+`.hasAttribute('hidden') && !`+notesRoot+`.matches(':popover-open')`)); err != nil {
+		t.Fatalf("the popover stayed open after its out-of-view trigger was swapped out with no scroll (%v)", err)
+	}
+	var scrolled int
+	if err := chromedp.Run(ctx, chromedp.Evaluate(`window.__scrolled`, &scrolled)); err != nil || scrolled != 0 {
+		t.Fatalf("the swap scrolled %d times (%v); the test needs a removal nothing scrolls after", scrolled, err)
+	}
+}
+
+// Closing a popover or anchoring it elsewhere stops watching the old
+// trigger's size: no ResizeObserver is left on it.
+func TestPopoverLeavesNoSizeWatchOnItsOldTrigger(t *testing.T) {
+	srv := inViewServer(t)
+	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
+	const watching = `window.__ro.filter((o) => o.t.has(document.getElementById('bell-box'))).length`
+	var afterReanchor, afterClose int
+	if err := chromedp.Run(ctx,
+		chromedp.Navigate(srv.URL+"/"),
+		chromedp.WaitVisible(`#ready`, chromedp.ByID),
+		until(runtimeReady),
+		chromedp.Evaluate(`(() => { const R = window.ResizeObserver; window.__ro = [];
+			window.ResizeObserver = class extends R {
+				constructor(cb) { super(cb); this.t = new Set(); window.__ro.push(this); }
+				observe(el, o) { this.t.add(el); super.observe(el, o); }
+				disconnect() { this.t.clear(); super.disconnect(); }
+			}; })()`, nil),
+		chromedp.Click(`#bell-box`, chromedp.ByID),
+		until(notesDrawn),
+		until(watching+` === 1`),
+		chromedp.Evaluate(`window.__gofastr._anchorPopover('notes', document.getElementById('bell-page'), 'bottom')`, nil),
+		until(`window.__gofastr._widgets.notes.anchorTrigger === document.getElementById('bell-page')`),
+		chromedp.Evaluate(watching, &afterReanchor),
+		chromedp.Evaluate(`window.__gofastr._anchorPopover('notes', document.getElementById('bell-box'), 'bottom')`, nil),
+		until(`window.__gofastr._widgets.notes.anchorTrigger === document.getElementById('bell-box')`),
+		chromedp.Evaluate(`window.__gofastr.closeWidget('notes')`, nil),
+		until(notesRoot+`.hasAttribute('hidden')`),
+		chromedp.Evaluate(watching, &afterClose),
+	); err != nil {
+		t.Fatalf("chromedp: %v", err)
+	}
+	if afterReanchor != 0 || afterClose != 0 {
+		t.Fatalf("size watches left on the old trigger: %d after re-anchoring, %d after closing; want 0 and 0", afterReanchor, afterClose)
 	}
 }

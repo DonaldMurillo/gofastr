@@ -84,7 +84,11 @@ func TestRegisteredBehaviorSizeBudgets(t *testing.T) {
 		// covers a trigger scrolled off the viewport sideways, walks the
 		// trigger's own ancestors, and a focusout re-checks a panel that
 		// held focus (+42). 3476 measured + 2.
-		"framework/headless/disclosure.js": 3478,
+		// TestPopupPanelChecksOnlyTheAxesABoxClips and
+		// TestPopupPanelHidesInAnEmptyClippingBox: the trigger check
+		// counts only the axes a box clips, and an empty box as showing
+		// nothing (+29). 3505 measured + 2.
+		"framework/headless/disclosure.js": 3507,
 		// core-ui/localdb's on-request API module, 3637 measured (2
 		// clearance). 3420 at landing; the second review round added
 		// the late-body rejection in tx, closing a connection a failed
