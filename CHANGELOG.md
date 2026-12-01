@@ -319,6 +319,18 @@ few lines, and link the PR or the docs page for the rest.
   v5 leaves dotfiles out.
 
 ### Fixed
+- **An anchored popover follows its trigger out of view**
+  ([#949](https://github.com/DonaldMurillo/gofastr/issues/949)). It is
+  hidden while its trigger is scrolled off the page or out of a box that
+  scrolls, and shows again when the trigger comes back, as a tooltip
+  does. A popover holding focus stays drawn until focus has settled
+  outside it, so a window switch keeps it; its root now carries
+  `tabindex="-1"`, so a click on its text keeps focus in the popover. A
+  trigger removed from the page (an island swap, a poll) closes its
+  popover at once instead of at the next scroll. A `Menu` or `Dropdown`
+  panel in a browser without CSS anchor positioning hides with its
+  trigger the same way.
+
 - **A checkbox or radio label longer than its line wraps beside the box**
   instead of dropping under it, and a `DataTable` `Fit` column in a
   phone-row slot is as wide as its content instead of 1% (a "just now"
