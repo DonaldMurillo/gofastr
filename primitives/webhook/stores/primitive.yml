@@ -15,6 +15,28 @@ twins:
       - path: battery/webhook/sql.go
         note: SQLStore.UpdateDelivery, claimPostgres, claimSqlite, releaseClaim, ResetDelivery and ReapTerminalBefore.
 invariants:
+  - id: pause-is-reported-once
+    rule: RecordOutcome on every store zeroes the run on a success, extends an active subscriber's run on a dead delivery and pauses it at the threshold in the same write, so a racing success cannot land between the two, leaves a paused subscriber's run and revision alone on a success or a dead delivery, and reports a pause only to the call that turned an active subscriber inactive; UpdateDeliveryApplied reports a delivery write fenced as stale as not applied (a retry or dead settle onto a delivered row, or a settle from a claim another worker has since taken over).
+    enforced_by:
+      - test: battery/webhook.TestRecordOutcomeOnEveryStore
+      - test: battery/webhook.TestRacingOutcomesStillPause
+      - test: battery/webhook.TestUpdateDeliveryAppliedOnEveryStore
+  - id: previous-secret-is-sealed
+    rule: Every store keeps a subscriber's PreviousSecret and PreviousSecretUntil and clears them when stored empty, every store drops one whose overlap has ended on read, judged by the clock New points it at (the Manager's, which signing reads; the wall clock before any New), and SQLStore seals the previous secret with the SecretCodec like the current one, drops an ended one without decoding it, and exports it sealed.
+    enforced_by:
+      - test: battery/webhook.TestPreviousSecretRoundTripsOnEveryStore
+      - test: battery/webhook.TestExpiredPreviousSecretIsNotDecoded
+      - test: battery/webhook.TestPreviousSecretExpiresByTheManagerClock
+      - test: battery/webhook.TestScopedSubscriberExportImportRoundTrip
+  - id: created-by-is-kept
+    rule: Every store keeps the CreatedBy of a subscriber's first write through every later write, and the subscriber export carries it with the run and the revision.
+    enforced_by:
+      - test: battery/webhook.TestCreatedByIsKeptOnEveryStore
+  - id: stale-subscriber-write-conflicts
+    rule: Every store bumps a subscriber's Revision on each write; a write with a non-zero Revision lands only while the stored record is at that revision and is ErrConflict otherwise (a missing id included), and a zero Revision writes unconditionally.
+    enforced_by:
+      - test: battery/webhook.TestSubscriberRevisionGuardsStaleWritesOnEveryStore
+      - test: battery/webhook.TestStaleSubscribeCannotRevertARotation
   - id: claim-consumes-one-attempt
     rule: ClaimDueDeliveries on every store bumps the stored attempts by one per claimed row and returns the bumped value, so a crash loop reaches MaxAttempts.
     enforced_by:
@@ -77,6 +99,16 @@ invariants:
     enforced_by:
       - test: battery/webhook.TestAESGCMSecretCodec_DecodeAcceptsLegacyPlaintext
 decisions:
+  - id: optimistic-subscriber-writes
+    date: 2026-11-30
+    status: accepted
+    decision: A subscriber carries a Revision every store bumps; Subscribe of a value read earlier writes only over that revision, and the Manager's and webhookapi's read-modify-writes retry a few times on ErrConflict (RetryOnConflict). A zero Revision keeps the unconditional upsert app code relies on.
+    rejected:
+      - option: Field-level updates (a SetPaused, a SetSecret) instead of a whole-record write.
+        why: Every store would grow one method per field, and app code that reads, edits and calls Subscribe would still revert a concurrent rotation.
+      - option: A lock around the read-modify-write.
+        why: Replicas share the store, not a process lock.
+    upholds: [stale-subscriber-write-conflicts]
   - id: dead-rows-outlive-retention
     date: 2026-11-20
     status: accepted
