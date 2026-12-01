@@ -114,6 +114,18 @@ func TestCaptureRestoresTheStreamOnPanic(t *testing.T) {
 	}
 }
 
+func TestCapUsageReturnsTheExitAndOnlyStderr(t *testing.T) {
+	code, stderr := CovT_capUsage(t, func() {
+		os.Stdout.WriteString("out")
+		os.Stderr.WriteString("err")
+		cli.OsExit(2)
+		os.Stderr.WriteString("after")
+	})
+	if code != 2 || stderr != "err" {
+		t.Fatalf("CovT_capUsage = %d %q, want 2 and stderr up to the exit", code, stderr)
+	}
+}
+
 func TestFirstAppSpecDiffReadsUnexportedFields(t *testing.T) {
 	type spec struct {
 		Name   string
