@@ -361,6 +361,36 @@ func TestRunAsChecksGitAndGoBeforeAnyCell(t *testing.T) {
 	}
 }
 
+func TestAFailedProgramCheckLeavesAnExistingWorkAlone(t *testing.T) {
+	_, work := nobodyWork(t)
+	empty := filepath.Join(work, "empty")
+	full := filepath.Join(work, "full")
+	link := filepath.Join(work, "link")
+	for _, dir := range []string{empty, full} {
+		if err := os.Mkdir(dir, 0o711); err != nil {
+			t.Fatal(err)
+		}
+	}
+	kept := filepath.Join(full, "kept")
+	if err := os.WriteFile(kept, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(full, link); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", t.TempDir())
+	for _, given := range []string{empty, full, link} {
+		if _, _, err := lookupRunAs("nobody", given); err == nil || !strings.Contains(err.Error(), "git is not on its PATH") {
+			t.Fatalf("lookupRunAs(%s) with no git on the account's PATH = %v, want a refusal naming git", given, err)
+		}
+	}
+	for _, p := range []string{empty, kept, link} {
+		if _, err := os.Lstat(p); err != nil {
+			t.Fatalf("a refused -work lost %s, which the eval did not make: %v", p, err)
+		}
+	}
+}
+
 func TestLookPathSkipsFilesOnlyTheOwnerCanRun(t *testing.T) {
 	private, public := t.TempDir(), t.TempDir()
 	for dir, mode := range map[string]os.FileMode{private: 0o700, public: 0o755} {
