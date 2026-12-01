@@ -13,7 +13,7 @@ invariants:
       - test: cmd/gofastr/internal/harnesscmd.TestListenRefusesNonLoopback
       - test: cmd/gofastr/internal/harnesscmd.TestHTTPListenerRefusesWildcard
   - id: guards-pinned-to-the-bound-authority
-    rule: The chat page, the REST API and the WebSocket allow only the Host authorities loopback.LoopbackGuards gives for the address the kernel bound, and the REST API refuses a cross-site Origin.
+    rule: The chat page, the REST API and the WebSocket allow only the Host authorities netguard.LoopbackGuards gives for the address the kernel bound, and the REST API refuses a cross-site Origin.
     enforced_by:
       - test: cmd/gofastr/internal/harnesscmd.TestHTTPListenerPinsTheBoundAuthority
   - id: token-before-the-socket
