@@ -84,11 +84,11 @@ var reasonVerifyFailed = i18n.Define("webhook.verify_failed", "signature verific
 
 var reasonUnstorableText = i18n.Define("webhook.unstorable_text", "dedupe key or owner holds bytes the store cannot save")
 
-// TimestampedVerifier verifies the X-GoFastr-Signature header with
-// VerifyTimestamped.
+// TimestampedVerifier verifies a GoFastr delivery with VerifyRequest: its
+// X-GoFastr-Signature or, during a rotation, X-GoFastr-Signature-Next.
 func TimestampedVerifier(secret string, tolerance time.Duration) InboundVerifier {
 	return func(r *http.Request, body []byte) error {
-		if !VerifyTimestamped(secret, r.Header.Get(SignatureHeader), r.Header.Get(EventHeader), r.Header.Get(DeliveryIDHeader), body, tolerance) {
+		if !VerifyRequest(secret, r.Header, r.Header.Get(EventHeader), r.Header.Get(DeliveryIDHeader), body, tolerance) {
 			return errVerifyFailed
 		}
 		return nil
