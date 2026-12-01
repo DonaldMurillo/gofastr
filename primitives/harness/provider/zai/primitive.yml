@@ -1,15 +1,7 @@
 primitive: harness.provider.zai
-summary: The ZAI GLM provider - Chat through the shared OpenAI client against the general or the Coding Plan endpoint, and a static model catalog.
+summary: The ZAI GLM provider - Chat through the shared OpenAI client against the general or the Coding Plan endpoint, and the static model catalog provider.ZAIModels holds.
 code:
   - framework/experimental/harness/provider/zai/
-twins:
-  - job: List the ZAI models the harness knows about.
-    why: Work not yet done; the catalog and the pricing table were written apart and already disagree (glm-4.6, glm-4.5-air and glm-z1 have no price; glm-4.5 and glm-4-plus are priced but not listed).
-    sites:
-      - path: framework/experimental/harness/provider/zai/zai.go
-        note: Provider.Models, the static catalog.
-      - path: framework/experimental/harness/provider/pricing.go
-        note: zaiPricing, the static price table.
 invariants:
   - id: base-url-choice
     rule: BaseURL wins when set; otherwise CodingPlan selects https://api.z.ai/api/coding/paas/v4 and its absence the general https://api.z.ai/api/paas/v4.
@@ -24,9 +16,13 @@ invariants:
     enforced_by:
       - test: framework/experimental/harness/provider/zai.TestChatHTTPError401
   - id: flagship-first
-    rule: Models lists glm-5.1 first, so a default model picker lands on the current flagship.
+    rule: Models lists glm-5.1 first, the model the default profile names, so a model picker lands on the default.
     enforced_by:
       - test: framework/experimental/harness/provider/zai.TestSweepBaseURLAndCatalog
+  - id: one-zai-table
+    rule: Models and PricingForModel("zai", id) both read provider.ZAIModels, so every catalog model has a price and every priced ZAI model is in the catalog.
+    enforced_by:
+      - test: framework/experimental/harness/provider/zai.TestCatalogAndPricesAgree
 decisions:
   - id: coding-plan-is-an-explicit-flag
     date: 2026-11-18
@@ -45,3 +41,14 @@ decisions:
         why: ZAI's public docs publish no model catalog endpoint.
     revisit_if: ZAI publishes a model catalog API.
     upholds: [flagship-first]
+  - id: zai-models-from-openrouter
+    date: 2026-12-01
+    status: accepted
+    decision: The ZAI catalog and its prices are one table, provider.ZAIModels, copied from the z-ai/ entries of OpenRouter's /api/v1/models on 2026-12-01 without the :batch and -legal variants; its prices are OpenRouter's list prices on that date, not Z.AI's direct prices.
+    rejected:
+      - option: Keep the hand-written catalog in zai.go and the price switch in pricing.go.
+        why: They had drifted apart; glm-4.6, glm-4.5-air and glm-z1 had no price, and glm-4.5 and glm-4-plus were priced but not listed.
+      - option: Keep glm-z1 and glm-4-plus.
+        why: Neither is in OpenRouter's z-ai/ list on 2026-12-01, so the table has no source for their limits or prices; both were dropped.
+    revisit_if: Z.AI publishes a model catalog API or a price list the harness can read, or the default profile moves off glm-5.1.
+    upholds: [one-zai-table, harness.provider/zai-table-matches-openrouter]

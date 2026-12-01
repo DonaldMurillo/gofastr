@@ -10,19 +10,10 @@ func PricingForModel(providerName, modelID string) (Pricing, bool) {
 }
 
 func zaiPricing(modelID string) (Pricing, bool) {
-	switch modelID {
-	case "glm-5.1":
-		return Pricing{
-			InputPerMTok:     0.50,
-			OutputPerMTok:    1.50,
-			CacheReadPerMTok: 0.05,
-		}, true
-	case "glm-4.5", "glm-4-plus":
-		return Pricing{
-			InputPerMTok:     0.10,
-			OutputPerMTok:    0.30,
-			CacheReadPerMTok: 0.01,
-		}, true
+	for _, m := range zaiModels {
+		if m.ID == modelID {
+			return m.Pricing, true
+		}
 	}
 	return Pricing{}, false
 }

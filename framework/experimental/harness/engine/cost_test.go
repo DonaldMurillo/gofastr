@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"math"
 	"testing"
 	"time"
 
@@ -78,9 +79,9 @@ func TestEngineEmitsNonZeroUSDForKnownModel(t *testing.T) {
 			if ci.USD <= 0 {
 				t.Errorf("CostIncremented.USD = %f, want > 0 (zai:glm-5.1 has pricing)", ci.USD)
 			}
-			// 1M input @ $0.50 + 1M output @ $1.50 = $2.00
-			if ci.USD < 1.5 || ci.USD > 2.5 {
-				t.Errorf("USD = %f, want ~2.00 for 1M+1M tokens at glm-5.1 rates", ci.USD)
+			rates, _ := provider.PricingForModel("zai", "glm-5.1")
+			if want := rates.InputPerMTok + rates.OutputPerMTok; math.Abs(ci.USD-want) > 1e-9 {
+				t.Errorf("USD = %f, want %f for 1M+1M tokens at glm-5.1 rates", ci.USD, want)
 			}
 			saw = true
 			return

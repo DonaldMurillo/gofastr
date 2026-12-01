@@ -211,7 +211,7 @@ design intent without presenting it as shipped behavior):
   stream sends keepalives only. A client polls the read to follow a
   turn.
 - **`--framework` default model.** The default profile targets
-  `zai:glm-5.1` (GLM-5.1 is the flagship and first in the ZAI catalog).
+  `zai:glm-5.1`, which is first in the ZAI catalog.
 
 Where a later section reads as if one of the above is live, treat it as
 design intent, not current behavior.
@@ -488,8 +488,9 @@ framework/experimental/harness/
 │   ├── provider.go         Provider interface + Request/StreamEvent/Model/Capabilities
 │   ├── pricing.go,         Pricing + cache-attribution helpers
 │   │   cache_attrib.go
+│   ├── zai_catalog.go      ZAIModels: the ZAI models, their limits and prices
 │   ├── openrouter/         OpenAI-compatible client + model catalog + pricing
-│   ├── zai/                ZAI GLM (static catalog: glm-5.1 first, then 4.6 / 4.5-air / z1)
+│   ├── zai/                ZAI GLM (catalog from provider.ZAIModels, glm-5.1 first)
 │   ├── credstore/          AES-GCM encrypted-file credential store (credstore.go)
 │   ├── helper/             In-process credential helper
 │   └── internal/openai/    Shared OpenAI-shape stream client
@@ -886,9 +887,15 @@ type Provider interface {
 
 ### v0.1 providers
 
-**ZAI GLM.** OpenAI-compatible. API key in credstore. Models
-(`provider/zai/zai.go` static catalog, GLM-5.1 flagship and listed
-first): `glm-5.1`, `glm-4.6`, `glm-4.5-air`, `glm-z1`. Endpoint:
+**ZAI GLM.** OpenAI-compatible. API key in credstore. Models come
+from one table, `provider.ZAIModels()`, which `zai.Provider.Models`
+lists and `provider.PricingForModel("zai", id)` prices: `glm-5.1`
+(listed first, the default model), `glm-5.3-prime`, `glm-5.3-flashx`,
+`glm-5.3-flash`, `glm-5.3`, `glm-5.2`, `glm-5v-turbo`, `glm-5-turbo`,
+`glm-5`, `glm-4.7-flash`, `glm-4.7`, `glm-4.6v`, `glm-4.6`, `glm-4.5v`,
+`glm-4.5` and `glm-4.5-air`. Limits and prices are copied from
+OpenRouter's `z-ai/` models on 2026-12-01, so the prices are
+OpenRouter's list prices, not Z.AI's direct prices. Endpoint:
 `api.z.ai/api/paas/v4` (Coding Plan keys must use the dedicated
 `api.z.ai/api/coding/paas/v4` endpoint; set `ZAI_CODING_PLAN=1`).
 

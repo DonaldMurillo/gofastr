@@ -6,6 +6,8 @@ code:
   - framework/experimental/harness/provider/cache_attrib.go
   - framework/experimental/harness/provider/estimate.go
   - framework/experimental/harness/provider/pricing.go
+  - framework/experimental/harness/provider/zai_catalog.go
+  - framework/experimental/harness/provider/testdata/
   - framework/experimental/harness/provider/providertest/
 docs:
   - framework/docs/content/harness-architecture.md
@@ -27,6 +29,10 @@ invariants:
     enforced_by:
       - test: framework/experimental/harness/provider.TestPricingForModel_UnknownReturnsFalse
       - test: framework/experimental/harness/provider.TestPricingForModel_KnownProviders
+  - id: zai-table-matches-openrouter
+    rule: Every ZAIModels row equals its z-ai/ row in testdata/openrouter-zai-models.json (name, context, max output, tools, reasoning, image input, prompt, completion and cache-read price), and every z-ai/ row but the :batch and -legal variants has a ZAIModels row, so a refresh replaces the testdata and the table together.
+    enforced_by:
+      - test: framework/experimental/harness/provider.TestZAICatalogMatchesOpenRouterSnapshot
 decisions:
   - id: estimate-instead-of-tokenizer
     date: 2026-11-18
@@ -40,7 +46,7 @@ decisions:
   - id: static-pricing-only-where-no-catalog-prices
     date: 2026-11-18
     status: accepted
-    decision: The static pricing table covers ZAI only, at its pay-as-you-go rates; OpenRouter prices come from its /models catalog.
+    decision: The static pricing table covers ZAI only, at the rates in ZAIModels; OpenRouter prices come from its /models catalog.
     rejected:
       - option: A static table for OpenRouter models.
         why: OpenRouter fronts dozens of upstream models whose prices change, and its catalog already carries them.
