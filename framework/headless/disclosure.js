@@ -229,7 +229,9 @@
   const FLOAT_PROPS = ['position', 'top', 'left', 'right', 'bottom', 'visibility'];
   const floating = new Map(); // details -> {end}
 
-  function clipped(d, r) {
+  // Whether rect r pokes out of a box that clips d, or with gone, lies
+  // wholly outside one (a trigger scrolled out of its box).
+  function clipped(d, r, gone) {
     const root = document.documentElement;
     for (let el = d.parentElement; el && el !== document.body && el !== root; el = el.parentElement) {
       const cs = getComputedStyle(el);
@@ -237,8 +239,10 @@
       const b = el.getBoundingClientRect();
       const top = b.top + el.clientTop;
       const left = b.left + el.clientLeft;
-      if (r.top < top - 1 || r.left < left - 1 ||
-          r.bottom > top + el.clientHeight + 1 || r.right > left + el.clientWidth + 1) return true;
+      const bottom = top + el.clientHeight;
+      const right = left + el.clientWidth;
+      if (gone ? r.bottom <= top || r.top >= bottom || r.right <= left || r.left >= right
+        : r.top < top - 1 || r.left < left - 1 || r.bottom > bottom + 1 || r.right > right + 1) return true;
     }
     return false;
   }
@@ -263,8 +267,7 @@
     const h = p.offsetHeight;
     // And the trigger after: a panel laid out inside the box could give
     // the box a scrollbar, which moved the trigger.
-    const tEl = controllerOf(d) || d;
-    const t = tEl.getBoundingClientRect();
+    const t = (controllerOf(d) || d).getBoundingClientRect();
     let top = t.bottom + gap;
     if (top + h > vh - GUTTER && t.top - gap - h >= GUTTER) top = t.top - gap - h;
     let left = floating.get(d).end ? t.right - w : t.left;
@@ -275,20 +278,7 @@
     // Hidden while the trigger is scrolled out of view or out of a box
     // that clips it, as a tooltip is (twinned); a panel holding focus
     // stays drawn, since hiding it would drop focus to <body>.
-    if (clippedOut(t, tEl) && !p.contains(document.activeElement)) p.style.setProperty('visibility', 'hidden');
-    else p.style.removeProperty('visibility');
-  }
-
-  // Whether a trigger at rect r is scrolled out of the viewport or out of
-  // a box that clips it, on the axes that box clips.
-  function clippedOut(r, from) {
-    const out = (c, x, y) => (y && (r.bottom <= c.top || r.top >= c.bottom)) || (x && (r.right <= c.left || r.left >= c.right));
-    if (out({ top: 0, left: 0, bottom: window.innerHeight, right: window.innerWidth }, true, true)) return true;
-    for (let a = from && from.parentElement; a && a !== document.body && a !== document.documentElement; a = a.parentElement) {
-      const cs = getComputedStyle(a);
-      if (out(a.getBoundingClientRect(), cs.overflowX !== 'visible', cs.overflowY !== 'visible')) return true;
-    }
-    return false;
+    p.style.visibility = (t.bottom <= 0 || t.top >= vh || clipped(d, t, 1)) && !p.contains(document.activeElement) ? 'hidden' : '';
   }
 
   // A transformed, filtered or contained ancestor is a fixed panel's
