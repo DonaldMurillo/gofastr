@@ -1245,7 +1245,7 @@ message open, a text frame inside one, a fragmented control frame, a
 control frame over 125 bytes, an unmasked frame, a reserved opcode or a
 64-bit length with its top bit set closes the socket with status 1002, as
 `core/stream` does; a message over 4 MiB (`gate.MaxCommandBytes`) closes
-it with 1009.
+it with 1009, and a command frame whose token no longer verifies with 1008.
 
 ### MCP server API
 
