@@ -114,8 +114,9 @@
   // Whether el is scrolled out of the viewport or of a box that clips it.
   function clippedOut(el) {
     const r = el.getBoundingClientRect();
-    // Only the axes a box clips on: overflow-x: clip leaves y visible.
-    const out = (c, x, y) => (y && (r.bottom <= c.top || r.top >= c.bottom)) || (x && (r.right <= c.left || r.left >= c.right));
+    // Only the axes a box clips on: overflow-x: clip leaves y visible. A
+    // box empty on such an axis shows none of the trigger.
+    const out = (c, x, y) => (y && (c.bottom <= c.top || r.bottom <= c.top || r.top >= c.bottom)) || (x && (c.right <= c.left || r.right <= c.left || r.left >= c.right));
     if (out({ top: 0, left: 0, bottom: window.innerHeight, right: window.innerWidth }, true, true)) return true;
     for (let a = el.parentElement; a && a !== document.body && a !== document.documentElement; a = a.parentElement) {
       const s = getComputedStyle(a);

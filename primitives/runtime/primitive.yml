@@ -20,7 +20,7 @@ twins:
       - path: framework/headless/tooltip.js
         note: the upgrade and open of a Tooltip's pop; exempt from dropping the attribute, since the tip shows only while open and a refused show leaves it closed until the next hover or focus tries again. A browser that always refuses never shows the tip, because the upgrade turns the sheet's hover reveal off (since pull request 919).
   - job: Hide a floating element while the trigger it points at is scrolled out of view or clipped by a box that scrolls, and show it again when the trigger comes back.
-    why: The sites cannot share code, since core-ui/runtime sits below framework/headless and each headless behaviour loads on its own. The tooltip and the disclosure panel measure the clip themselves, per axis, on each placement; the anchored popover asks an IntersectionObserver, which also notices a trigger leaving the page without a scroll, and counts a trigger touching the clip edge as still in view. The popover and the panel stay drawn while they hold focus, since hiding them would drop focus to <body>; a tooltip's pop never holds focus.
+    why: The sites cannot share code, since core-ui/runtime sits below framework/headless and each headless behaviour loads on its own. The tooltip and the disclosure panel measure the clip themselves, per axis, on each placement; the anchored popover asks an IntersectionObserver, which also notices a trigger leaving the page without a scroll, and reads in view as some of the trigger showing (a positive ratio), so a trigger only touching the edge or straddling an empty box is out, as at the other two sites. The popover and the panel stay drawn while they hold focus, since hiding them would drop focus to <body>; a tooltip's pop never holds focus.
     sites:
       - path: framework/headless/tooltip.js
         note: clippedOut, run by place() on scroll and resize.
@@ -160,6 +160,7 @@ invariants:
       - test: core-ui/runtime.TestPopoverEscapedWithFocusInsideOpensDrawn
       - test: core-ui/runtime.TestPopoverClosesWhenItsHiddenTriggerIsRemoved
       - test: core-ui/runtime.TestPopoverLeavesNoSizeWatchOnItsOldTrigger
+      - test: core-ui/runtime.TestPopoverHidesInAnEmptyClippingBox
       - test: core-ui/runtime.TestNavigationAwayFromTheTriggerClosesThePopover
       - test: core-ui/runtime.TestPopoverInADialogInsideASheetStaysLive
   - id: escape-waits-for-widgetfocus
