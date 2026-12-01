@@ -13,3 +13,7 @@ invariants:
     rule: CovT_capStdout and CovT_capStderr put the stream back even when fn panics, and CovT_capOutput returns stdout's capture followed by stderr's.
     enforced_by:
       - test: cmd/gofastr/internal/clitest.TestCaptureRestoresTheStreamOnPanic
+  - id: usage-is-exit-and-stderr
+    rule: CovT_capUsage returns CovT_capExit's code for fn and what fn wrote to stderr before that exit, and drops what it wrote to stdout.
+    enforced_by:
+      - test: cmd/gofastr/internal/clitest.TestCapUsageReturnsTheExitAndOnlyStderr
