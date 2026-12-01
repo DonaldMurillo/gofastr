@@ -21,6 +21,8 @@ func TestReadFrameRefusesRFC6455ProtocolErrors(t *testing.T) {
 		{"16-bit length under 126", []byte{0x81, 0x80 | 126, 0, 2, 0, 0, 0, 0, 'h', 'i'}, true},
 		{"64-bit length under 65536", []byte{0x81, 0x80 | 127, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 'h', 'i'}, true},
 		{"fragmented ping", []byte{0x09, 0x80, 0, 0, 0, 0}, true},
+		{"unmasked text", []byte{0x81, 2, 'h', 'i'}, true},
+		{"64-bit length with its top bit set", []byte{0x81, 0x80 | 127, 0x80, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 'h', 'i'}, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			server, client := net.Pipe()

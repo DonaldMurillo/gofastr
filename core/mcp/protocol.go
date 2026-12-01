@@ -112,18 +112,30 @@ func (s *Server) dispatch(ctx context.Context, req Request) Response {
 	}
 }
 
-// refuseEnvelope answers the id, jsonrpc and ambiguous-params checks every dispatched request passes first.
-func refuseEnvelope(req Request) (Response, bool) {
+// EnvelopeRefusal is the answer HandleRequest gives req before dispatch: -32600 for an id that is not a string, a
+// number or null, or a jsonrpc other than "2.0", and -32602 for params holding a duplicate or case-folded key; nil when
+// req passes. Over HTTP it answers 200.
+func EnvelopeRefusal(req Request) *Response {
 	if !validRequestID(req.ID) {
-		return newErrorResponse(nil, ErrInvalidRequest, "invalid request: id must be a string, a number or null"), true
+		resp := newErrorResponse(nil, ErrInvalidRequest, "invalid request: id must be a string, a number or null")
+		return &resp
 	}
 	if req.JSONRPC != "2.0" {
-		return newErrorResponse(req.ID, ErrInvalidRequest, "invalid or missing jsonrpc version"), true
+		resp := newErrorResponse(req.ID, ErrInvalidRequest, "invalid or missing jsonrpc version")
+		return &resp
 	}
 	if len(req.Params) > 0 {
 		if err := handler.CheckObjectKeys(req.Params, handler.FoldJSONKey); err != nil {
-			return newErrorResponse(req.ID, ErrInvalidParams, "invalid params: "+err.Error()), true
+			resp := newErrorResponse(req.ID, ErrInvalidParams, "invalid params: "+err.Error())
+			return &resp
 		}
+	}
+	return nil
+}
+
+func refuseEnvelope(req Request) (Response, bool) {
+	if resp := EnvelopeRefusal(req); resp != nil {
+		return *resp, true
 	}
 	return Response{}, false
 }

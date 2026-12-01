@@ -10,7 +10,6 @@ import (
 	"log"
 	"net/http"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/core/handler"
@@ -40,17 +39,7 @@ type HTTPHandler struct {
 
 	recheck time.Duration
 
-	mu       sync.Mutex
-	sessions map[string]*httpMCPSession
 	inflight *inflightTable
-}
-
-type httpMCPSession struct {
-	id        string
-	mu        sync.Mutex
-	pendingEv [][]byte
-	closed    bool
-	streams   int
 }
 
 // NewHTTPHandler returns an HTTPHandler; with a nil enc it refuses every request with 503.
@@ -59,7 +48,6 @@ func NewHTTPHandler(s *Server, enc *auth.Encoder, rl *auth.RevocationList) *HTTP
 		Server:      s,
 		Encoder:     enc,
 		Revocations: rl,
-		sessions:    make(map[string]*httpMCPSession),
 		inflight:    newInflightTable(),
 	}
 }
@@ -95,7 +83,6 @@ func (h *HTTPHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case http.MethodGet:
 		h.handleGET(w, r, sessID, claims)
 	case http.MethodDelete:
-		h.dropSession(sessID)
 		w.WriteHeader(http.StatusNoContent)
 	default:
 		i18n.HTTPError(w, r, http.StatusMethodNotAllowed, i18n.StatusPhrase(http.StatusMethodNotAllowed))
@@ -137,16 +124,17 @@ func (h *HTTPHandler) handlePOST(w http.ResponseWriter, r *http.Request, sessID 
 		i18n.HTTPError(w, r, http.StatusBadRequest, i18n.ReasonBodyUnreadable)
 		return
 	}
-	in := bytes.NewReader(append(bytes.TrimSpace(raw), '\n'))
+	in := bytes.NewReader(bytes.TrimSpace(raw))
 	var out bytes.Buffer
 	s := New(h.Server.Mux, h.Server.Catalog)
-	s.IdentityClass = h.Server.IdentityClass
+	s.IdentityClass = claims.IdentityClass
 	s.RequiredToken = h.Server.RequiredToken
 	s.Claims = claims
 	s.principal = ids.Principal(claims.JTI)
 	s.inflight = h.inflight
 	s.owner = inflightOwner{principal: string(s.principal), session: sessID}
-	s.versionHeader = r.Header.Values(mcp.ProtocolVersionHeader)
+	s.httpHeader = r.Header
+	s.oneMessage = true
 	s.WithIO(in, &out)
 	if err := s.Serve(r.Context()); err != nil && !errors.Is(err, context.Canceled) {
 		if err != io.EOF {
@@ -200,16 +188,7 @@ func (h *HTTPHandler) handleGET(w http.ResponseWriter, r *http.Request, sessID s
 	w.WriteHeader(http.StatusOK)
 	flusher.Flush()
 
-	sess := h.acquireSession(sessID)
-	defer h.releaseSession(sessID)
-
 	rc := http.NewResponseController(w)
-	for _, ev := range sess.drain() {
-		_ = rc.SetWriteDeadline(time.Now().Add(sseWriteTimeout))
-		mcp.StreamSSE(w, "", string(ev))
-		flusher.Flush()
-		_ = rc.SetWriteDeadline(time.Time{})
-	}
 	revoked := gate.Revoked(r.Context(), h.recheck, func() error {
 		_, err := gate.Verify(r, h.Encoder, h.Revocations)
 		return err
@@ -233,58 +212,6 @@ func (h *HTTPHandler) handleGET(w http.ResponseWriter, r *http.Request, sessID s
 			_ = rc.SetWriteDeadline(time.Time{})
 		}
 	}
-}
-
-func (h *HTTPHandler) acquireSession(sessID string) *httpMCPSession {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	s, ok := h.sessions[sessID]
-	if !ok {
-		s = &httpMCPSession{id: sessID}
-		h.sessions[sessID] = s
-	}
-	s.streams++
-	return s
-}
-
-func (h *HTTPHandler) releaseSession(sessID string) {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	s, ok := h.sessions[sessID]
-	if !ok {
-		return
-	}
-	if s.streams > 0 {
-		s.streams--
-	}
-	if s.streams > 0 || s.closed {
-		return
-	}
-	s.mu.Lock()
-	idle := len(s.pendingEv) == 0
-	s.mu.Unlock()
-	if idle {
-		delete(h.sessions, sessID)
-	}
-}
-
-func (h *HTTPHandler) dropSession(sessID string) {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	if s, ok := h.sessions[sessID]; ok {
-		s.mu.Lock()
-		s.closed = true
-		s.mu.Unlock()
-		delete(h.sessions, sessID)
-	}
-}
-
-func (s *httpMCPSession) drain() [][]byte {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	out := s.pendingEv
-	s.pendingEv = nil
-	return out
 }
 
 const sseWriteTimeout = 10 * time.Second

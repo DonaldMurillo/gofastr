@@ -26,7 +26,8 @@ type ProtocolError struct{ Reason string }
 func (e *ProtocolError) Error() string { return "protocol error: " + e.Reason }
 
 // ReadHeader reads a frame header, refusing reserved bits, a fragmented
-// or oversized control frame and a length not in its minimal encoding.
+// or oversized control frame, a length not in its minimal encoding and a
+// 64-bit length with its most significant bit set.
 func ReadHeader(r io.Reader) (Header, error) {
 	var b [8]byte
 	if _, err := io.ReadFull(r, b[:2]); err != nil {
@@ -59,11 +60,35 @@ func ReadHeader(r io.Reader) (Header, error) {
 		if h.Length = binary.BigEndian.Uint64(b[:8]); h.Length <= 0xFFFF {
 			return Header{}, &ProtocolError{"non-minimal 64-bit payload length"}
 		}
+		if h.Length>>63 != 0 {
+			return Header{}, &ProtocolError{"64-bit payload length with its most significant bit set"}
+		}
 	}
 	if h.IsControl() && h.Length > 125 {
 		return Header{}, &ProtocolError{"oversized control frame"}
 	}
 	return h, nil
+}
+
+// RequireMask refuses a frame a client sent unmasked, which RFC 6455 5.1
+// says the server must close the connection on.
+func RequireMask(h Header) error {
+	if !h.Masked {
+		return &ProtocolError{"client frame must be masked"}
+	}
+	return nil
+}
+
+// Close status codes of RFC 6455 7.4.1 that both servers send.
+const (
+	CloseProtocolError   uint16 = 1002
+	ClosePolicyViolation uint16 = 1008
+	CloseMessageTooBig   uint16 = 1009
+)
+
+// ClosePayload is the body of a Close frame carrying code.
+func ClosePayload(code uint16) []byte {
+	return binary.BigEndian.AppendUint16(nil, code)
 }
 
 const payloadChunk = 32 << 10

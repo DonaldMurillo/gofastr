@@ -1,28 +1,43 @@
 package main
 
 import (
+	"net/url"
 	"path/filepath"
 	"strings"
 )
 
+// passedToAccount names the variables a cell run as another account keeps
+// from the eval's environment. Everything else is dropped: an allowlist,
+// because a denylist of secret-looking names misses the next one.
+var passedToAccount = map[string]bool{
+	"PATH": true, "LANG": true, "LANGUAGE": true, "TERM": true,
+	"COLORTERM": true, "TZ": true, "NO_COLOR": true,
+	"HTTP_PROXY": true, "HTTPS_PROXY": true, "ALL_PROXY": true, "NO_PROXY": true,
+	"http_proxy": true, "https_proxy": true, "all_proxy": true, "no_proxy": true,
+	"SSL_CERT_FILE": true, "SSL_CERT_DIR": true, "NODE_EXTRA_CA_CERTS": true,
+	"REQUESTS_CA_BUNDLE": true, "CURL_CA_BUNDLE": true, "GIT_SSL_CAINFO": true,
+	"GOFLAGS": true, "GOTOOLCHAIN": true, "GOPROXY": true, "GONOPROXY": true,
+	"GOSUMDB": true, "GONOSUMDB": true, "GOPRIVATE": true, "GOINSECURE": true,
+	"GOEXPERIMENT": true, "GODEBUG": true, "GOROOT": true, "CGO_ENABLED": true,
+}
+
 // userEnv is the eval's environment for a cell run as another account:
-// its own HOME, USER, LOGNAME, TMPDIR and Go caches, and no variable that
-// points inside the invoking account's home, which holds that account's
-// credentials and which the other account cannot read anyway.
+// the allowlisted variables, minus any that carry a URL's user and
+// password or point inside the invoking account's home, plus the
+// account's own HOME, USER, LOGNAME, TMPDIR and Go caches.
 func userEnv(env []string, invokerHome, home, name, tmp string) []string {
-	set := map[string]string{
-		"HOME":    home,
-		"USER":    name,
-		"LOGNAME": name,
-		"TMPDIR":  tmp,
-		"GOPATH":  filepath.Join(home, "go"),
-		"GOCACHE": filepath.Join(home, ".cache", "go-build"),
+	set := [][2]string{
+		{"HOME", home},
+		{"USER", name},
+		{"LOGNAME", name},
+		{"TMPDIR", tmp},
+		{"GOPATH", filepath.Join(home, "go")},
+		{"GOCACHE", filepath.Join(home, ".cache", "go-build")},
 	}
-	drop := map[string]bool{"GOMODCACHE": true}
 	out := make([]string, 0, len(env)+len(set))
 	for _, kv := range env {
 		k, v, _ := strings.Cut(kv, "=")
-		if _, ok := set[k]; ok || drop[k] {
+		if !passedToAccount[k] && !strings.HasPrefix(k, "LC_") || carriesUserinfo(v) {
 			continue
 		}
 		if invokerHome != "" {
@@ -39,10 +54,22 @@ func userEnv(env []string, invokerHome, home, name, tmp string) []string {
 		}
 		out = append(out, kv)
 	}
-	for _, k := range []string{"HOME", "USER", "LOGNAME", "TMPDIR", "GOPATH", "GOCACHE"} {
-		out = append(out, k+"="+set[k])
+	for _, s := range set {
+		out = append(out, s[0]+"="+s[1])
 	}
 	return out
+}
+
+// carriesUserinfo reports whether any comma-, pipe- or space-separated
+// part of v is a URL with a user or password in it, as a proxy or a
+// GOPROXY entry can be.
+func carriesUserinfo(v string) bool {
+	for _, part := range strings.FieldsFunc(v, func(r rune) bool { return r == ',' || r == '|' || r == ' ' }) {
+		if u, err := url.Parse(part); err == nil && u.User != nil {
+			return true
+		}
+	}
+	return false
 }
 
 func underDir(dir, v string) bool {

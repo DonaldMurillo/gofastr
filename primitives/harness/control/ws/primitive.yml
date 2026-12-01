@@ -42,7 +42,7 @@ invariants:
     enforced_by:
       - test: framework/experimental/harness/control/ws.TestWSHandshakeAndCommand
   - id: fragmentation-follows-rfc6455
-    rule: A fragmented text message is assembled and run once complete; a continuation with no open message, a text frame inside an open one, a fragmented control frame or a control frame over 125 bytes closes the socket.
+    rule: A fragmented text message is assembled and run once complete; a continuation with no open message, a text frame inside an open one, a fragmented control frame, a control frame over 125 bytes, an unmasked frame or a reserved opcode closes the socket with status 1002, and a message past the cap with 1009.
     enforced_by:
       - test: framework/experimental/harness/control/ws.TestWSFragmentedCommandRuns
       - test: framework/experimental/harness/control/ws.TestWSFragmentErrorsClose
