@@ -17,10 +17,11 @@ twins:
         note: Server.write.
 invariants:
   - id: one-sse-data-framing
-    rule: core/mcp's streams, core/a2a and the harness control plane's replayed events frame a payload with mcp.StreamSSE, which turns CRLF and CR into LF and writes every line as its own data line, so a payload is one event with only data fields and reaches the client byte for byte.
+    rule: core/mcp's streams and core/a2a frame a payload with mcp.StreamSSE, which turns CRLF and CR into LF and writes every line as its own data line, so a payload is one event with only data fields and reaches the client byte for byte.
     enforced_by:
-      - test: framework/experimental/harness/control/mcpserver.TestSSEFramingParity
-      - test: framework/experimental/harness/control/mcpserver.TestHTTPGETReplayStripsInjectedSecondEvent
+      - test: core/mcp.TestStreamSSE_RoundTripsJSONRPCPayload
+      - test: core/mcp.TestStreamSSE_MultilineDataRoundTrips
+      - test: core/mcp.TestStreamSSE_CRAndCRLFStayData
   - id: one-json-media-type-gate
     rule: core/mcp's POST and the harness control plane's MCP POST refuse a body with 415 unless handler.IsJSONContentType accepts its Content-Type, application/json or any type with a +json suffix.
     enforced_by:
@@ -85,6 +86,7 @@ invariants:
       - test: core/mcp.TestStreamSSE_StripsInjectedEventNUL
       - test: core/mcp.TestStreamSSE_DataCannotInjectSecondEvent
       - test: core/mcp.TestStreamSSE_MultilineDataRoundTrips
+      - test: core/mcp.TestStreamSSE_CRAndCRLFStayData
   - id: endpoint-event-names-mount-path
     rule: The GET stream's first event is an endpoint event naming the path ServeSSE was mounted at.
     enforced_by:
