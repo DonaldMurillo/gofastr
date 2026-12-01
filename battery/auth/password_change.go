@@ -3,7 +3,6 @@ package auth
 import (
 	"context"
 	"crypto/subtle"
-	"encoding/json"
 	"errors"
 	"github.com/DonaldMurillo/gofastr/framework/ratelimit"
 	"log/slog"
@@ -293,16 +292,8 @@ func (m *AuthManager) dropMagicLinks(ctx context.Context, userID, reason, remote
 }
 
 func writeAuthFieldError(w http.ResponseWriter, r *http.Request, reason i18n.Phrase, field string, why schema.Violation) {
-	writeCredentialHeaders(w)
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(http.StatusUnprocessableEntity)
 	ctx := requestContext(r)
-	_ = json.NewEncoder(w).Encode(map[string]any{
-		"error":         reason.Text(ctx),
-		"success":       false,
-		"code":          http.StatusUnprocessableEntity,
-		"reason":        reason.Code(),
-		"fields":        map[string][]string{field: {why.Text(ctx)}},
-		"field_reasons": map[string][]string{field: {why.Reason.Code()}},
-	})
+	body := handler.ErrorBody(http.StatusUnprocessableEntity, reason.Text(ctx), reason.Code())
+	body["fields"], body["field_reasons"] = handler.ViolationBodies(ctx, map[string][]schema.Violation{field: {why}})
+	writeAuthJSON(w, r, http.StatusUnprocessableEntity, body)
 }
