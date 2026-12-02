@@ -97,32 +97,34 @@ func TestCopyButtonIconOnly(t *testing.T) {
 	}
 }
 
+// wantCopyModifier checks that cfg, an icon-only button with one
+// modifier set, draws class, the plain icon-only button does not, and the
+// sheet's rule for class starts with rule.
+func wantCopyModifier(t *testing.T, cfg CopyButtonConfig, class, rule string) {
+	t.Helper()
+	if out := string(CopyButton(cfg)); !classTokenPresent(out, class) {
+		t.Errorf("the modifier lacks %s: %s", class, out)
+	}
+	if out := string(CopyButton(CopyButtonConfig{Target: "x", IconOnly: true})); classTokenPresent(out, class) {
+		t.Errorf("the default draws %s: %s", class, out)
+	}
+	if !strings.Contains(copyButtonCSS(style.Theme{}), "."+class+" {\n"+rule) {
+		t.Errorf("the %s rule does not start with %q", class, rule)
+	}
+}
+
 // Inline adds its class, and its rule sets the knobs on the button
 // itself with the 24px floor.
 func TestCopyButtonInline(t *testing.T) {
-	if out := string(CopyButton(CopyButtonConfig{Target: "x", IconOnly: true, Inline: true})); !classTokenPresent(out, "fui-copy-btn--inline") {
-		t.Errorf("Inline lacks its class: %s", out)
-	}
-	if out := string(CopyButton(CopyButtonConfig{Target: "x", IconOnly: true})); classTokenPresent(out, "fui-copy-btn--inline") {
-		t.Errorf("the default draws the inline class: %s", out)
-	}
-	if !strings.Contains(copyButtonCSS(style.Theme{}), ".fui-copy-btn--inline {\n  --ui-copy-btn-size: 1.5rem;") {
-		t.Error("the inline rule does not set the 24px size knob")
-	}
+	wantCopyModifier(t, CopyButtonConfig{Target: "x", IconOnly: true, Inline: true}, "fui-copy-btn--inline",
+		"  --ui-copy-btn-size: 1.5rem;")
 }
 
 // Ghost adds its class, and its rule drops the outline and the
 // touch-target floor a small icon Button also drops.
 func TestCopyButtonGhost(t *testing.T) {
-	if out := string(CopyButton(CopyButtonConfig{Target: "x", IconOnly: true, Ghost: true})); !classTokenPresent(out, "fui-copy-btn--ghost") {
-		t.Errorf("Ghost lacks its class: %s", out)
-	}
-	if out := string(CopyButton(CopyButtonConfig{Target: "x", IconOnly: true})); classTokenPresent(out, "fui-copy-btn--ghost") {
-		t.Errorf("the default draws the ghost class: %s", out)
-	}
-	if !strings.Contains(copyButtonCSS(style.Theme{}), ".fui-copy-btn--ghost {\n  --ui-copy-btn-size: auto;\n  --ui-copy-btn-border: transparent;") {
-		t.Error("the ghost rule does not clear the size floor and the border")
-	}
+	wantCopyModifier(t, CopyButtonConfig{Target: "x", IconOnly: true, Ghost: true}, "fui-copy-btn--ghost",
+		"  --ui-copy-btn-size: auto;\n  --ui-copy-btn-border: transparent;")
 }
 
 func TestCopyButtonAriaLabelOverride(t *testing.T) {
