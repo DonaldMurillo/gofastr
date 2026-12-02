@@ -66,6 +66,19 @@ func boxOf(t *testing.T, ctx context.Context, sel string) box {
 
 func near(a, b float64) bool { return math.Abs(a-b) <= 2 }
 
+// openRaised clicks trigger, waits until panel is an open popover and
+// settled, and returns the panel's and the trigger's boxes; what names
+// the popup in the failure.
+func openRaised(t *testing.T, ctx context.Context, trigger, panel, what string) (p, trig box) {
+	t.Helper()
+	evalJS(t, ctx, `document.querySelector('`+trigger+`').click()`, nil)
+	if !pollJS(ctx, `document.querySelector('`+panel+`').matches(':popover-open')`) {
+		t.Fatalf("the %s did not open in the top layer", what)
+	}
+	settle()
+	return boxOf(t, ctx, panel), boxOf(t, ctx, trigger)
+}
+
 func lifted(t *testing.T, ctx context.Context, sel string) bool {
 	t.Helper()
 	var v bool
@@ -129,12 +142,7 @@ func TestMenuPanelFlipsAboveNearTheBottom(t *testing.T) {
 func TestMenuEndPanelLinesUpWithTheTriggerEnd(t *testing.T) {
 	ctx := popupPage(t, true)
 	const panel = `[data-hui-menu="me"] > .fui-menu__panel`
-	evalJS(t, ctx, `document.querySelector('[data-hui-menu="me"] > summary').click()`, nil)
-	if !pollJS(ctx, `document.querySelector('`+panel+`').matches(':popover-open')`) {
-		t.Fatal("the end-aligned menu did not open in the top layer")
-	}
-	settle()
-	p, trig := boxOf(t, ctx, panel), boxOf(t, ctx, `[data-hui-menu="me"] > summary`)
+	p, trig := openRaised(t, ctx, `[data-hui-menu="me"] > summary`, panel, "end-aligned menu")
 	if !near(p.Right, trig.Right) || !near(p.Top, trig.Bottom+4) {
 		t.Fatalf("the panel spans (%v, %v)–(%v, %v), want its end at the trigger's (%v) 4px below it (%v)", p.Left, p.Top, p.Right, p.Bottom, trig.Right, trig.Bottom)
 	}
@@ -149,13 +157,7 @@ func TestMenuEndPanelLinesUpWithTheTriggerEnd(t *testing.T) {
 // at the trigger's.
 func TestMenuTopEndPanelOpensAboveTheTriggerEnd(t *testing.T) {
 	ctx := popupPage(t, true)
-	const panel = `[data-hui-menu="mu"] > .fui-menu__panel`
-	evalJS(t, ctx, `document.querySelector('[data-hui-menu="mu"] > summary').click()`, nil)
-	if !pollJS(ctx, `document.querySelector('`+panel+`').matches(':popover-open')`) {
-		t.Fatal("the top-end menu did not open in the top layer")
-	}
-	settle()
-	p, trig := boxOf(t, ctx, panel), boxOf(t, ctx, `[data-hui-menu="mu"] > summary`)
+	p, trig := openRaised(t, ctx, `[data-hui-menu="mu"] > summary`, `[data-hui-menu="mu"] > .fui-menu__panel`, "top-end menu")
 	if !near(p.Right, trig.Right) || !near(p.Bottom, trig.Top-4) {
 		t.Fatalf("the panel spans (%v, %v)–(%v, %v), want it 4px above the trigger (%v) with its end at the trigger's (%v)", p.Left, p.Top, p.Right, p.Bottom, trig.Top, trig.Right)
 	}
@@ -165,13 +167,7 @@ func TestMenuTopEndPanelOpensAboveTheTriggerEnd(t *testing.T) {
 // edge.
 func TestDropdownEndPanelLinesUpWithTheTriggerEnd(t *testing.T) {
 	ctx := popupPage(t, true)
-	const panel = `#de > .fui-dropmenu__panel`
-	evalJS(t, ctx, `document.querySelector('#de > summary').click()`, nil)
-	if !pollJS(ctx, `document.querySelector('`+panel+`').matches(':popover-open')`) {
-		t.Fatal("the end-aligned dropdown did not open in the top layer")
-	}
-	settle()
-	p, trig := boxOf(t, ctx, panel), boxOf(t, ctx, `#de > summary`)
+	p, trig := openRaised(t, ctx, `#de > summary`, `#de > .fui-dropmenu__panel`, "end-aligned dropdown")
 	if !near(p.Right, trig.Right) || !near(p.Top, trig.Bottom+4) {
 		t.Fatalf("the panel spans (%v, %v)–(%v, %v), want its end at the trigger's (%v) 4px below it (%v)", p.Left, p.Top, p.Right, p.Bottom, trig.Right, trig.Bottom)
 	}
@@ -181,13 +177,7 @@ func TestDropdownEndPanelLinesUpWithTheTriggerEnd(t *testing.T) {
 // element.
 func TestCallerTriggerMenuPanelHangsFromTheElement(t *testing.T) {
 	ctx := popupPage(t, true)
-	const panel = `details[data-hui-menu="mt"] > .fui-menu__panel`
-	evalJS(t, ctx, `document.getElementById('mtb').click()`, nil)
-	if !pollJS(ctx, `document.querySelector('`+panel+`').matches(':popover-open')`) {
-		t.Fatal("the caller-trigger menu did not open in the top layer")
-	}
-	settle()
-	p, trig := boxOf(t, ctx, panel), boxOf(t, ctx, `#mtb`)
+	p, trig := openRaised(t, ctx, `#mtb`, `details[data-hui-menu="mt"] > .fui-menu__panel`, "caller-trigger menu")
 	if !near(p.Top, trig.Bottom+4) || !near(p.Left, trig.Left) {
 		t.Fatalf("the panel spans (%v, %v)–(%v, %v), want it 4px under the caller's button at (%v, %v)", p.Left, p.Top, p.Right, p.Bottom, trig.Left, trig.Bottom)
 	}
@@ -364,44 +354,36 @@ func TestPopupPanelChecksOnlyTheAxesABoxClips(t *testing.T) {
 // A clipping box with no height shows none of a trigger that straddles
 // it, so the floating panel hides.
 func TestPopupPanelHidesInAnEmptyClippingBox(t *testing.T) {
-	ctx := popupPage(t, false)
-	const panel = `#dd > .fui-dropmenu__panel`
-	evalJS(t, ctx, `(() => { const c = document.getElementById('clip'); c.style.overflow = 'hidden'; c.style.height = '0';
-		document.querySelector('#dd > summary').style.transform = 'translateY(-10px)'; })()`, nil)
-	evalJS(t, ctx, `document.querySelector('#dd > summary').click()`, nil)
-	if !pollJS(ctx, `document.getElementById('dd').open && document.querySelector('`+panel+`').style.position === 'fixed'`) {
-		t.Fatal("the panel in the empty box did not float")
-	}
-	var straddles bool
-	evalJS(t, ctx, `(() => { const r = document.querySelector('#dd > summary').getBoundingClientRect(), c = document.getElementById('clip').getBoundingClientRect(); return r.top < c.top && r.bottom > c.top; })()`, &straddles)
-	if !straddles {
-		t.Fatal("the test needs the trigger straddling the empty box")
-	}
-	evalJS(t, ctx, `document.activeElement.blur(); window.dispatchEvent(new Event('resize'))`, nil)
-	if !pollJS(ctx, `getComputedStyle(document.querySelector('`+panel+`')).visibility === 'hidden'`) {
-		t.Fatal("the panel stayed drawn though its trigger's clipping box shows none of it")
-	}
+	hidesInAnEmptyClip(t, `c.style.height = '0'`, `translateY(-10px)`, `r.top < c.top && r.bottom > c.top`, "empty box")
 }
 
 // The same on the other axis: a clipping box with no width shows none
 // of a trigger straddling its edge.
 func TestPopupPanelHidesInAZeroWidthClippingBox(t *testing.T) {
+	hidesInAnEmptyClip(t, `c.style.width = '0'; c.style.height = '60px'`, `translateX(-10px)`, `r.left < c.left && r.right > c.left`, "zero-width box")
+}
+
+// hidesInAnEmptyClip shrinks the dropdown's clipping box with shrink,
+// moves its trigger by nudge so that straddle (over the trigger's rect r
+// and the box's c) holds, opens the floating panel and wants it hidden.
+func hidesInAnEmptyClip(t *testing.T, shrink, nudge, straddle, box string) {
+	t.Helper()
 	ctx := popupPage(t, false)
 	const panel = `#dd > .fui-dropmenu__panel`
-	evalJS(t, ctx, `(() => { const c = document.getElementById('clip'); c.style.overflow = 'hidden'; c.style.width = '0'; c.style.height = '60px';
-		document.querySelector('#dd > summary').style.transform = 'translateX(-10px)'; })()`, nil)
+	evalJS(t, ctx, `(() => { const c = document.getElementById('clip'); c.style.overflow = 'hidden'; `+shrink+`;
+		document.querySelector('#dd > summary').style.transform = '`+nudge+`'; })()`, nil)
 	evalJS(t, ctx, `document.querySelector('#dd > summary').click()`, nil)
 	if !pollJS(ctx, `document.getElementById('dd').open && document.querySelector('`+panel+`').style.position === 'fixed'`) {
-		t.Fatal("the panel in the zero-width box did not float")
+		t.Fatalf("the panel in the %s did not float", box)
 	}
 	var straddles bool
-	evalJS(t, ctx, `(() => { const r = document.querySelector('#dd > summary').getBoundingClientRect(), c = document.getElementById('clip').getBoundingClientRect(); return r.left < c.left && r.right > c.left; })()`, &straddles)
+	evalJS(t, ctx, `(() => { const r = document.querySelector('#dd > summary').getBoundingClientRect(), c = document.getElementById('clip').getBoundingClientRect(); return `+straddle+`; })()`, &straddles)
 	if !straddles {
-		t.Fatal("the test needs the trigger straddling the zero-width box's edge")
+		t.Fatalf("the test needs the trigger straddling the %s's edge", box)
 	}
 	evalJS(t, ctx, `document.activeElement.blur(); window.dispatchEvent(new Event('resize'))`, nil)
 	if !pollJS(ctx, `getComputedStyle(document.querySelector('`+panel+`')).visibility === 'hidden'`) {
-		t.Fatal("the panel stayed drawn though its trigger's zero-width clipping box shows none of it")
+		t.Fatalf("the panel stayed drawn though its trigger's %s shows none of it", box)
 	}
 }
 
