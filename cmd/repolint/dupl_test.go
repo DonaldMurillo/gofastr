@@ -164,6 +164,11 @@ func TestDuplGateAcceptsOnlyTheListedGroups(t *testing.T) {
 	}
 	writeTestFile(t, dir, "scripts/dupl-baseline.txt", key+"\n")
 	mustFail("a group with no reason", "with no reason")
+	// An empty or malformed baseline accepts nothing.
+	writeTestFile(t, dir, "scripts/dupl-baseline.txt", "# only a comment\n\n")
+	mustFail("a group against an empty baseline", "does not accept")
+	writeTestFile(t, dir, "scripts/dupl-baseline.txt", "abc\n-3 # x\n")
+	mustFail("a group against a malformed baseline", "does not accept")
 	accept("fixture")
 
 	// On a cold module cache, go's download message is not read as dupl
