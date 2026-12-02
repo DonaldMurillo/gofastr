@@ -1,7 +1,6 @@
 package crud
 
 import (
-	"context"
 	"database/sql"
 	"encoding/json"
 	"net/http"
@@ -14,6 +13,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/handler"
 	"github.com/DonaldMurillo/gofastr/core/schema"
 	"github.com/DonaldMurillo/gofastr/framework/entity"
+	"github.com/DonaldMurillo/gofastr/framework/internal/ownertest"
 	"github.com/DonaldMurillo/gofastr/framework/owner"
 )
 
@@ -69,21 +69,7 @@ func seedRow(t *testing.T, db *sql.DB, id, userID, notes string) {
 }
 
 // installOwnerExtractor wires framework/owner against a testUser stored on ctx.
-func installOwnerExtractor(t *testing.T) {
-	t.Helper()
-	prev := owner.GetExtractor()
-	owner.SetExtractor(func(ctx context.Context) (any, bool) {
-		raw, ok := handler.GetUser(ctx)
-		if !ok || raw == nil {
-			return nil, false
-		}
-		if u, ok := raw.(*testUser); ok {
-			return u.GetID(), true
-		}
-		return nil, false
-	})
-	t.Cleanup(func() { owner.SetExtractor(prev) })
-}
+var installOwnerExtractor = ownertest.Install[*testUser]
 
 func TestOwnerScope_ListExcludesOtherUsersRows(t *testing.T) {
 	installOwnerExtractor(t)
