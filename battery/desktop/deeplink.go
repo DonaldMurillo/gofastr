@@ -242,7 +242,13 @@ func (b *Battery) awaitPageRuntime(w Window) {
 			return
 		}
 		if time.Now().After(deadline) {
-			b.logger.Warn("desktop: the page's runtime did not appear before the deep link was delivered",
+			missing := "the page's runtime"
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			if r, err := pe.EvalAsync(ctx, "return typeof (window.__gofastr && window.__gofastr.navigate) === 'function'"); err == nil && string(r) == "true" {
+				missing = "the page's desktop module"
+			}
+			cancel()
+			b.logger.Warn("desktop: "+missing+" did not load before the deep link was delivered, so its deep_link event may be lost",
 				"waited", deepLinkPageWait.String())
 			return
 		}
