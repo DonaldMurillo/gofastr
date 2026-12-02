@@ -6,7 +6,7 @@ code:
 docs:
   - docs/contributing.md
 on_change:
-  - A clone group is a twin. Merge it into one implementation that every site calls; accept it only where the code cannot be shared, with a twins entry (status apart, why, parity) on the primitive that owns the code and the same reason on its baseline line.
+  - A clone group that does one job twice is a twin. Merge it into one implementation that every site calls; accept it only where the code cannot be shared, with a twins entry (status apart, why, parity) on the primitive that owns the code and the same reason on its baseline line. A group of two different jobs that only share a shape needs no twins entry, only a baseline reason that names both jobs.
   - Lowering THRESHOLD lowers the highest value TestDuplThresholdOnlyGoesDown allows in the same change, and the new groups it finds are merged or given reasons there.
 invariants:
   - id: only-listed-groups-pass
