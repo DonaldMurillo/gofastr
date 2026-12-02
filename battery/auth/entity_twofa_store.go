@@ -163,30 +163,11 @@ func sqliteTableHasColumn(ctx context.Context, db *sql.DB, table, col string) (b
 		if err := rows.Scan(&cid, &name, &ctype, &notnull, &dflt, &pk); err != nil {
 			return false, err
 		}
-		if asciiEqualFold(name, col) {
+		if query.QuoteFolded(name) == query.QuoteFolded(col) {
 			return true, nil
 		}
 	}
 	return false, rows.Err()
-}
-
-func asciiEqualFold(a, b string) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for i := 0; i < len(a); i++ {
-		x, y := a[i], b[i]
-		if 'A' <= x && x <= 'Z' {
-			x += 'a' - 'A'
-		}
-		if 'A' <= y && y <= 'Z' {
-			y += 'a' - 'A'
-		}
-		if x != y {
-			return false
-		}
-	}
-	return true
 }
 
 func (s *EntityTwoFAStore) qTable(stmt string) string {

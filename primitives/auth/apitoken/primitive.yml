@@ -84,6 +84,10 @@ invariants:
     rule: Erasure deletes the erased user's tokens and leaves service-account tokens.
     enforced_by:
       - test: battery/auth.TestEraseRemovesUserAPITokens
+  - id: sql-stores-open-one-way
+    rule: NewSQLAPITokenStore and NewSQLServiceAccountStore open through initSQLStore, which applies the table options over the default, refuses a nil db naming the constructor and an unsafe table naming the store kind, and creates the table.
+    enforced_by:
+      - test: battery/auth.TestSQLMachineStoresShareInit
   - id: mcp-gates
     rule: MCPUser and MCPRole refuse an embed grant and a caller the context Decider denies, and MCPRole one holding none of its roles.
     enforced_by:
