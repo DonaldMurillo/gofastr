@@ -297,52 +297,36 @@ func TestBearerPosture_RoleAgent_CookielessBearerSucceeds(t *testing.T) {
 	}
 }
 
-// A request with NEITHER credential is refused under the browser posture:
-// CSRF has nothing to skip on (no Authorization) and no cookie to double-
-// submit, so the unsafe POST is refused by the CSRF layer before the MCP
-// transport ever sees it.
+// A request with NEITHER credential is refused on both roles: CSRF has
+// nothing to skip on (no Authorization) and no cookie to double-submit,
+// so the unsafe POST is refused by the CSRF layer before the MCP
+// transport ever sees it. The agent role is checked too: if agent routing
+// stopped running CSRF but kept token auth, a RoleServe-only check stays
+// green.
 //
 // The assertion deliberately pins the LAYER, not the branch. A credential-free
 // POST can be refused by the missing-cookie branch or the token-mismatch one
 // and either satisfies the posture contract, so asserting a branch would
 // freeze an incidental detail; only removing CSRF enforcement entirely turns
 // this red.
-func TestBearerPosture_RoleServe_NoCredentialRefusedByCSRF(t *testing.T) {
-	e := newBearerPostureEnv(t, framework.RoleServe, true)
+func TestBearerPosture_NoCredentialRefusedByCSRF(t *testing.T) {
+	for name, role := range map[string]framework.Role{"serve": framework.RoleServe, "agent": framework.RoleAgent} {
+		t.Run(name, func(t *testing.T) {
+			e := newBearerPostureEnv(t, role, true)
 
-	code, body := e.postMCP(t, "", postureInitialize)
-	if code != http.StatusForbidden {
-		t.Fatalf("credential-free initialize: got %d body %s, want 403 from CSRF", code, body)
-	}
-	if !strings.Contains(body, "csrf") {
-		t.Fatalf("refusal must come from the CSRF layer, got: %s", body)
-	}
+			code, body := e.postMCP(t, "", postureInitialize)
+			if code != http.StatusForbidden {
+				t.Fatalf("credential-free initialize: got %d body %s, want 403 from CSRF", code, body)
+			}
+			if !strings.Contains(body, "csrf") {
+				t.Fatalf("refusal must come from the CSRF layer, got: %s", body)
+			}
 
-	code, body = e.postMCP(t, "", postureWhoami)
-	if code != http.StatusForbidden {
-		t.Fatalf("credential-free tools/call: got %d body %s, want 403 from CSRF", code, body)
-	}
-}
-
-// The same refusal on the agent role. Without this the credential-free
-// path was pinned only on RoleServe, while the sole unauthenticated
-// RoleAgent case ran with CSRF unmounted - so if agent routing stopped
-// running CSRF but kept token auth, every guard here stayed green and the
-// "both roles" claim was unverifiable.
-func TestBearerPosture_RoleAgent_NoCredentialRefusedByCSRF(t *testing.T) {
-	e := newBearerPostureEnv(t, framework.RoleAgent, true)
-
-	code, body := e.postMCP(t, "", postureInitialize)
-	if code != http.StatusForbidden {
-		t.Fatalf("credential-free initialize on the agent role: got %d body %s, want 403 from CSRF", code, body)
-	}
-	if !strings.Contains(body, "csrf") {
-		t.Fatalf("refusal on the agent role must come from the CSRF layer, got: %s", body)
-	}
-
-	code, body = e.postMCP(t, "", postureWhoami)
-	if code != http.StatusForbidden {
-		t.Fatalf("credential-free tools/call on the agent role: got %d body %s, want 403 from CSRF", code, body)
+			code, body = e.postMCP(t, "", postureWhoami)
+			if code != http.StatusForbidden {
+				t.Fatalf("credential-free tools/call: got %d body %s, want 403 from CSRF", code, body)
+			}
+		})
 	}
 }
 

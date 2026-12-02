@@ -2,6 +2,7 @@ primitive: uihost
 summary: Serves pages, partials, islands, actions and assets to the runtime, server-rendered first.
 code:
   - framework/uihost/
+  - framework/internal/layouttest/
 docs:
   - core-ui/ARCHITECTURE.md
 invariants:

@@ -34,19 +34,29 @@ func runCapturingPanic(fn func() error) (err error, panicked any) {
 	return fn(), nil
 }
 
+// wantStartPanicContained registers a panicking hook with register and
+// wants App.Start to return an attributed error, never let the panic
+// escape; what names the hook.
+func wantStartPanicContained(t *testing.T, what string, register func(*App)) {
+	t.Helper()
+	t.Setenv("GOFASTR_ISOLATION", "off")
+	app := panicStartHarness()
+	register(app)
+	err, panicked := runCapturingPanic(func() error { return app.Start("127.0.0.1:0") })
+	if panicked != nil {
+		t.Fatalf("SECURITY: [start-panic] a panicking %s escaped App.Start (panic: %v); a host or battery callback bug must abort boot with an error, as Init's callModuleSafe does, not crash it", what, panicked)
+	}
+	if err == nil || !strings.Contains(err.Error(), "panick") {
+		t.Fatalf("SECURITY: [start-panic] App.Start must return an attributed error for a panicking %s, got %v", what, err)
+	}
+}
+
 // TestOnStartHookPanicContained: a panicking OnStart hook must surface as
 // an attributed error from App.Start, never as an escaping panic.
 func TestOnStartHookPanicContained(t *testing.T) {
-	t.Setenv("GOFASTR_ISOLATION", "off")
-	app := panicStartHarness()
-	app.OnStart(func(context.Context) error { panic("onstart hook boom") })
-	err, panicked := runCapturingPanic(func() error { return app.Start("127.0.0.1:0") })
-	if panicked != nil {
-		t.Fatalf("SECURITY: [start-hook-panic] an OnStart hook panic escaped App.Start (panic: %v) — Init panics are isolated via callModuleSafe but start hooks are not, so a host-callback bug crashes boot instead of aborting it with an error", panicked)
-	}
-	if err == nil || !strings.Contains(err.Error(), "panick") {
-		t.Fatalf("SECURITY: [start-hook-panic] App.Start must return an attributed error for a panicking OnStart hook (like Init does), got %v", err)
-	}
+	wantStartPanicContained(t, "OnStart hook", func(app *App) {
+		app.OnStart(func(context.Context) error { panic("onstart hook boom") })
+	})
 }
 
 // TestOnReadyHookPanicContained: a panicking OnReady hook must surface as
@@ -54,34 +64,18 @@ func TestOnStartHookPanicContained(t *testing.T) {
 // drains the just-bound listener), never as an escaping panic that leaves
 // a bound-but-unserved port.
 func TestOnReadyHookPanicContained(t *testing.T) {
-	t.Setenv("GOFASTR_ISOLATION", "off")
-	app := panicStartHarness()
-	app.OnReady(func(string) { panic("onready hook boom") })
-
-	err, panicked := runCapturingPanic(func() error { return app.Start("127.0.0.1:0") })
-	if panicked != nil {
-		t.Fatalf("SECURITY: [ready-hook-panic] an OnReady hook panic escaped App.Start after the listener was bound (panic: %v) — the app aborted no phase, returned no error, and never served", panicked)
-	}
-	if err == nil || !strings.Contains(err.Error(), "panick") {
-		t.Fatalf("SECURITY: [ready-hook-panic] App.Start must return an attributed error for a panicking OnReady hook, got %v", err)
-	}
+	wantStartPanicContained(t, "OnReady hook", func(app *App) {
+		app.OnReady(func(string) { panic("onready hook boom") })
+	})
 }
 
 // TestSeedHookPanicContained: a panicking WithSeed hook must surface as
 // an attributed error from App.Start; seed hooks hold the same trust
 // position as Init and run unrecovered before it.
 func TestSeedHookPanicContained(t *testing.T) {
-	t.Setenv("GOFASTR_ISOLATION", "off")
-	app := panicStartHarness()
-	app.WithSeed(func(context.Context) error { panic("seed hook boom") })
-
-	err, panicked := runCapturingPanic(func() error { return app.Start("127.0.0.1:0") })
-	if panicked != nil {
-		t.Fatalf("SECURITY: [seed-hook-panic] a WithSeed hook panic escaped App.Start (panic: %v) — seed hooks hold the same trust position as Init but run unrecovered", panicked)
-	}
-	if err == nil || !strings.Contains(err.Error(), "panick") {
-		t.Fatalf("SECURITY: [seed-hook-panic] App.Start must return an attributed error for a panicking WithSeed hook, got %v", err)
-	}
+	wantStartPanicContained(t, "WithSeed hook", func(app *App) {
+		app.WithSeed(func(context.Context) error { panic("seed hook boom") })
+	})
 }
 
 // lifecyclePanicBattery is a BatteryLifecycle whose start and stop hooks
@@ -97,16 +91,9 @@ func (b *lifecyclePanicBattery) OnStop(context.Context) error  { panic("battery 
 // surface as an attributed error from App.Start; battery Init is isolated
 // (callModuleSafe) one phase earlier and the start phase must match it.
 func TestBatteryOnStartPanicContained(t *testing.T) {
-	t.Setenv("GOFASTR_ISOLATION", "off")
-	app := panicStartHarness()
-	app.RegisterBattery(&lifecyclePanicBattery{})
-	err, panicked := runCapturingPanic(func() error { return app.Start("127.0.0.1:0") })
-	if panicked != nil {
-		t.Fatalf("SECURITY: [battery-start-panic] a battery OnStart panic escaped App.Start (panic: %v) — battery Init is isolated via callModuleSafe but StartAll is not", panicked)
-	}
-	if err == nil || !strings.Contains(err.Error(), "panick") {
-		t.Fatalf("SECURITY: [battery-start-panic] App.Start must return an attributed error for a panicking battery OnStart, got %v", err)
-	}
+	wantStartPanicContained(t, "battery OnStart", func(app *App) {
+		app.RegisterBattery(&lifecyclePanicBattery{})
+	})
 }
 
 // TestBatteryOnStopPanicContained: a panicking battery OnStop must
