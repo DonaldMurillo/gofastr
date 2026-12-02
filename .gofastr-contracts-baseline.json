@@ -1,16 +1,14 @@
 {
   "schema": 1,
-  "generated": "2026-10-18T01:21:52Z",
+  "generated": "2026-12-02T02:47:40Z",
   "note": "recorded by gofastr verify --baseline-write",
   "counts": {
     "GOFASTR1003": {
-      "examples/site/main.go": 16,
-      "kiln/chat/server.go": 2
+      "examples/site/main.go": 15,
+      "kiln/chat/server.go": 1
     },
     "GOFASTR1502": {
-      "battery/auth/entity_store.go": 1,
-      "framework/experimental/harness/session/sqlite/sqlite.go": 1,
-      "framework/migrate/bulk.go": 1
+      "framework/experimental/harness/session/sqlite/sqlite.go": 1
     },
     "GOFASTR1901": {
       "evals/upgrade-fixtures/fixtures/v0.38.0-app/entities/users.go": 1,
@@ -18,7 +16,6 @@
     },
     "GOFASTR1902": {
       "cmd/kiln/agent_http.go": 2,
-      "internal/testapps/ecommerce/app/app.go": 2,
       "examples/meridian/main.go": 1,
       "framework/uihost/mount.go": 2,
       "kiln/chat/server.go": 2
