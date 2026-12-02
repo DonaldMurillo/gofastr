@@ -1,69 +1,23 @@
-# Accepted dupl clone groups: written by scripts/dupl.sh --rebaseline.
-# One line per group, the files of its clones, sorted. A new line is a
-# twin: see primitives/tools/dupl/primitive.yml before adding one.
-battery/admin/rbac_test.go battery/admin/rbac_test.go
-battery/auth/apitoken_sql.go battery/auth/apitoken_sql.go
-battery/auth/entity_twofa_store.go core-ui/registry/inject.go
-battery/auth/error_envelope_test.go framework/crud/error_envelope_test.go
-battery/auth/jwt_cookie_security_test.go battery/auth/manager_test.go
-battery/desktop/internal/update/apply_linux_test.go internal/linuxbundle/open_linux_test.go
-battery/desktop/phrases.go framework/i18nui/admin.go
-battery/email/scrub_header_value_test.go core/textsafe/controlbytes_test.go
-battery/queue/scheduler_user_test.go framework/entityui/bulk_test.go
-battery/relay/relay_test.go core/webbotauth/authority_test.go
-battery/semantic/routes_security_test.go battery/semantic/routes_security_test.go
-battery/semantic/routes_security_test.go battery/semantic/routes_security_test.go
-battery/setup/phrases.go framework/i18nui/telemetry.go
-battery/storage/swapwindow_security_test.go core/upload/swapwindow_security_test.go
-battery/webhook/inbound_sql_test.go core/featureflag/sql_test.go
-cmd/affected/main_test.go cmd/gofastr/internal/devcmd/dev_watch_test.go
-cmd/gofastr/internal/appgen/appspec_join_app_test.go core-ui/runtime/budget_test.go
-cmd/gofastr/internal/appgen/view_stubs_impl.go internal/testapps/ecommerce/app/view_stubs.go
-cmd/gofastr/internal/deploycmd/usage_error_test.go cmd/gofastr/internal/telemetrycmd/usage_error_test.go
-cmd/gofastr/internal/newcmd/new.go framework/ui/icons/internal/generate/main.go
-cmd/gofastr/internal/project/release_tag_test.go framework/docs/runtime_rows_test.go framework/embed/dynamic_route_security_test.go
-cmd/gofastr/internal/themecmd/theme_edit_test.go framework/ui/textarea_test.go
-cmd/gofastr/internal/themecmd/theme_edit_writeback.go cmd/gofastr/internal/themecmd/theme_edit_writeback.go
-cmd/gofastr/internal/themecmd/theme_edit_writeback.go cmd/gofastr/internal/themecmd/theme_edit_writeback.go cmd/gofastr/internal/themecmd/theme_edit_writeback.go
-cmd/gofastr/packages/siteheader/siteheader.go internal/testapps/webmcp-remote-assist/siteheader/siteheader.go
-cmd/repolint/main_test.go cmd/repolint/main_test.go
-core-ui/app/app.go core-ui/app/app.go
-core-ui/app/policy_test.go core-ui/app/policy_test.go
-core-ui/runtime/popover_inview_e2e_test.go core-ui/runtime/popover_inview_e2e_test.go
-core/handler/reasons.go framework/i18nui/i18nui.go
-core/mcp/prompts.go core/mcp/resource_templates.go core/mcp/resources.go
-framework/a2a_test.go framework/crud/owner_test.go
-framework/a2a_test.go framework/crud/owner_test.go framework/entityui/list_helpers_test.go framework/internal/pmtestkit/pmtestkit.go
-framework/agent_bearer_posture_test.go framework/agent_bearer_posture_test.go
-framework/audit_redact_security_test.go framework/audit_redact_security_test.go
-framework/crud/batch_envelope_security_test.go framework/crud/batch_envelope_security_test.go
-framework/crud/cascade_child_link_test.go framework/crud/error_wire_keys_test.go
-framework/crud/deep_security_test.go framework/crud/deep_security_test.go
-framework/crud/include_child_scope_test.go framework/crud/include_child_scope_test.go
-framework/entity/declaration.go framework/entity/declaration.go
-framework/entityui/list_helpers_test.go framework/internal/pmtestkit/pmtestkit.go
-framework/entityui/record_activity_test.go framework/entityui/record_activity_test.go
-framework/erase_cascade_test.go framework/migrate/sqlite_ownerfk_test.go
-framework/file/filefield_process_security_test.go framework/file/filefield_process_security_test.go
-framework/headless/copy_outcome_e2e_test.go framework/headless/copy_outcome_e2e_test.go
-framework/i18nui/admin.go framework/i18nui/admin.go
-framework/i18nui/telemetry.go framework/i18nui/telemetry.go
-framework/image/encode.go framework/image/encode.go
-framework/layout_shell_test.go framework/uihost/layout_shell_test.go
-framework/lifecycle_security_test.go framework/lifecycle_security_test.go
-framework/migrate/migrate_security_test.go kiln/db/migrate_security_test.go
-framework/migrate/sqlmock_coverage_test.go framework/migrate/sqlmock_coverage_test.go
-framework/processmodule_broker_test.go framework/processmoduletest/helpers_test.go
-framework/processmodule_gate_test.go framework/processmoduletest/gate_test.go
-framework/ui/copybutton_test.go framework/ui/copybutton_test.go
-framework/ui/heatmap.go framework/ui/scatterchart.go
-framework/ui/menu_toplayer_e2e_test.go framework/ui/menu_toplayer_e2e_test.go
-framework/ui/rangeslider_test.go framework/ui/slider_test.go
-framework/ui/toggle.go framework/ui/toggle.go
-framework/uihost/strict_constrained_test.go framework/uihost/strict_constrained_test.go
-internal/testapps/ecommerce/app/e2e_test.go internal/testapps/ecommerce/flagship_test.go
-internal/testapps/ecommerce/app/entities/categories.go internal/testapps/ecommerce/app/entities/order_items.go internal/testapps/ecommerce/app/entities/orders.go internal/testapps/ecommerce/app/entities/products.go internal/testapps/ecommerce/app/entities/reviews.go
-internal/testapps/ecommerce/app/screen_categories_crud.go internal/testapps/ecommerce/app/screen_reviews_crud.go
-internal/testapps/ecommerce/app/screen_orders_crud.go internal/testapps/ecommerce/app/screen_products_crud.go
-internal/upgrade/releasetest/mid/mid_test.go internal/upgrade/releasetest/old/old_test.go
-internal/upgrade/scan/uses_test.go internal/upgrade/scan/uses_test.go internal/upgrade/scan/uses_test.go
+# Accepted dupl clone groups, read by scripts/dupl.sh. One line per group:
+# the files of its clones, sorted, then " # " and why it stays. A new
+# line is a twin: see primitives/tools/dupl/primitive.yml first.
+battery/desktop/phrases.go framework/i18nui/admin.go # Phrase catalogs: each line defines a different translation key, so the lines are data, not logic.
+battery/email/scrub_header_value_test.go core/textsafe/controlbytes_test.go # Two pinned corpora test different functions with different expected output per input; sharing the inputs would hide what each expects.
+battery/relay/relay_test.go core/webbotauth/authority_test.go # Two unrelated table tests of different functions that share only the Go table-test shape.
+battery/setup/phrases.go framework/i18nui/telemetry.go # Phrase catalogs: each line defines a different translation key, so the lines are data, not logic.
+battery/storage/swapwindow_security_test.go core/upload/swapwindow_security_test.go # Both run the one localstoragetest suite; what is left is each package's test entry points, which Go cannot share.
+cmd/gofastr/internal/appgen/appspec_join_app_test.go core-ui/runtime/budget_test.go # False positive: a raw-string fixture constant matched against a one-line integer sum; they share no code.
+cmd/gofastr/internal/appgen/view_stubs_impl.go internal/testapps/ecommerce/app/view_stubs.go # The test app's view_stubs.go is appgen's output of view_stubs_impl.go, checked in and regenerated by the flagship test.
+cmd/gofastr/internal/project/release_tag_test.go framework/docs/runtime_rows_test.go framework/embed/dynamic_route_security_test.go # Three table tests of unrelated two-string predicates in different packages share only Go's table-test shape.
+cmd/gofastr/internal/themecmd/theme_edit_test.go framework/ui/textarea_test.go # Two unrelated render tests (theme editor control, textarea error) share only a run of strings.Contains checks.
+cmd/gofastr/packages/siteheader/siteheader.go internal/testapps/webmcp-remote-assist/siteheader/siteheader.go # siteheader is copied into apps as their own code; the test app's header is that app's own chrome.
+core/handler/reasons.go framework/i18nui/i18nui.go # Phrase catalogs: each line defines a different translation key, so the lines are data, not logic.
+framework/erase_cascade_test.go framework/migrate/sqlite_ownerfk_test.go # Two different entity declarations in different packages; a shared builder would hide which fields each test declares.
+framework/i18nui/admin.go framework/i18nui/admin.go # Phrase catalog: each line defines a different translation key, so the lines are data, not logic.
+framework/i18nui/telemetry.go framework/i18nui/telemetry.go # Phrase catalog: each line defines a different translation key, so the lines are data, not logic.
+framework/ui/rangeslider_test.go framework/ui/slider_test.go # Slider and RangeSlider each pin their own ShowValue markup; the strings differ and a shared helper would hide them.
+internal/testapps/ecommerce/app/e2e_test.go internal/testapps/ecommerce/flagship_test.go # app/e2e_test.go is generator output in a generated app's package main, so it cannot import a shared test helper.
+internal/testapps/ecommerce/app/entities/categories.go internal/testapps/ecommerce/app/entities/order_items.go internal/testapps/ecommerce/app/entities/orders.go internal/testapps/ecommerce/app/entities/products.go internal/testapps/ecommerce/app/entities/reviews.go # Generated entity repos in the ecommerce test app: appgen output, one file per entity, regenerated by the flagship test.
+internal/testapps/ecommerce/app/screen_categories_crud.go internal/testapps/ecommerce/app/screen_reviews_crud.go # Generated CRUD screens in the ecommerce test app: appgen output, one file per entity, regenerated by the flagship test.
+internal/testapps/ecommerce/app/screen_orders_crud.go internal/testapps/ecommerce/app/screen_products_crud.go # Generated CRUD screens in the ecommerce test app: appgen output, one file per entity, regenerated by the flagship test.
+internal/upgrade/releasetest/mid/mid_test.go internal/upgrade/releasetest/old/old_test.go # Frozen release eras share no code by design (upgrade.releasetest/one-package-per-era).

@@ -3,6 +3,7 @@ package migrate_test
 import (
 	"context"
 	"database/sql"
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 	"slices"
 	"strings"
 	"testing"
@@ -200,5 +201,5 @@ func TestBootRefusesTakenUniqueName(t *testing.T) {
 // pgUniqueNames lists the UNIQUE constraints on table, sorted.
 func pgUniqueNames(t *testing.T, db *sql.DB, table string) []string {
 	t.Helper()
-	return queryStrings(t, db, "SELECT conname FROM pg_constraint WHERE conrelid = $1::regclass AND contype = 'u' ORDER BY conname", table)
+	return sqltest.Column(t, db, "SELECT conname FROM pg_constraint WHERE conrelid = $1::regclass AND contype = 'u' ORDER BY conname", table)
 }

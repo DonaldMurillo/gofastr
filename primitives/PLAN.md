@@ -523,6 +523,14 @@ not, each with a test that failed before the fix (listed in each PR and
 in CHANGELOG). The skill's other exit criteria (retired packages, two
 quiet hunt rounds) belong to the hunts, not to this step.
 
+The replay eval after the stack held every number but `form-field-typo`,
+which fell from 10 of 10 to 11 of 30 sibling paths over six cells, the
+score it had on 2026-11-20; every cell got the notice naming its sites
+(`2026-12-01-replay-twins-stack.md`).
+
+From here no twin waits to be merged (hard rule 14):
+`TestNoTwinWaitsToBeMerged` fails on an entry with no `status`.
+
 ### 4. Cover the rest of the framework
 
 A primitive for each part of `framework/`, `core-ui/` and `core/`, each
@@ -563,7 +571,32 @@ A rule that spans primitives keeps one home and lists the other files
 it governs under `applies` (settled in step 1: `crud.scope`'s
 one-builder rule reaches `eager.go` and `include.go` that way).
 
-## Rules for all four
+### 5. Make copied code a decision, then lower the bar
+
+`make dupl` (`tools.dupl`) used to fail only when its count of dupl clone
+groups grew, and on 2026-12-01 the count stood one under its baseline, so
+one new copy would have passed. It now fails unless the groups dupl finds
+at threshold 80 are exactly the ones `scripts/dupl-baseline.txt` lists,
+each with a written reason, and the threshold can only go down.
+
+Status: threshold 80 is done. Of its 66 groups, 46 were merged into one
+implementation each, as were two more that #1004 and a new shared test
+helper brought; 20 stay, each with its reason: phrase catalogs (6),
+generated code in the ecommerce test app (5), tests of different
+functions or fixtures that share only a shape (7), the copied site
+header, and frozen release eras. On the way, five tests turned out to
+pass without reaching the code they guard: four security tests in
+`battery/semantic` (every request got a 401 first) and a migrate rollback
+test (it counted an unexpected statement as the error it wanted). Each
+now reaches its code and was watched failing.
+
+Next, one pull request each: 70, then 60, then 50, for non-test files
+only (`tools.dupl/tests-stay-at-the-current-bar`). At 70 dupl finds 237
+groups, 48 of them in production code; at 60, 548 and 85; at 50, 1,189
+and 176. Each step merges what it finds or gives it a reason, lowers
+`TestDuplThresholdOnlyGoesDown`'s bound, and reruns the replay eval.
+
+## Rules for all steps
 
 - Use Opus for the work and for the eval runs.
 - After each step, rerun the replay eval and add the numbers to
