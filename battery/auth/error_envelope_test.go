@@ -7,9 +7,9 @@ import (
 	"testing"
 
 	"github.com/DonaldMurillo/gofastr/core/handler"
-	"github.com/DonaldMurillo/gofastr/core/handler/handlertest"
 	"github.com/DonaldMurillo/gofastr/core/i18n"
 	"github.com/DonaldMurillo/gofastr/core/schema"
+	"github.com/DonaldMurillo/gofastr/internal/handlertest"
 )
 
 func TestAuthErrorIsTheHandlerEnvelope(t *testing.T) {

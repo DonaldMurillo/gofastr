@@ -72,19 +72,23 @@ func TestClaudeMDOnlyImportsAgentsMD(t *testing.T) {
 // ruleRef is the primitive/invariant pair that ends a numbered rule,
 // whatever separates the rule from it. Paths earlier in the rule, such
 // as `framework/ui`, are not references.
-var ruleRef = regexp.MustCompile("(?m)^\\d+\\. .*`([a-z0-9.-]+)/([a-z0-9-]+)`\\.?$")
+var ruleRef = regexp.MustCompile("(?m)^\\d+\\. .*?((?:`[a-z0-9.-]+/[a-z0-9-]+`(?:, )?)+)\\.?$")
+
+var oneRef = regexp.MustCompile("`([a-z0-9.-]+)/([a-z0-9-]+)`")
 
 func ruleRefs(guide string) [][2]string {
 	var refs [][2]string
 	for _, m := range ruleRef.FindAllStringSubmatch(guide, -1) {
-		refs = append(refs, [2]string{m[1], m[2]})
+		for _, r := range oneRef.FindAllStringSubmatch(m[1], -1) {
+			refs = append(refs, [2]string{r[1], r[2]})
+		}
 	}
 	return refs
 }
 
 func TestRuleRefsIgnoreTheSeparator(t *testing.T) {
-	got := ruleRefs("1. A rule: `a/b-c`.\n2. Another rule \u2014 `ui.x/not-a-rule`.\n3. Survey `framework/ui` first.\n- not numbered `c/d`\n")
-	want := [][2]string{{"a", "b-c"}, {"ui.x", "not-a-rule"}}
+	got := ruleRefs("1. A rule: `a/b-c`.\n2. Another rule \u2014 `ui.x/not-a-rule`.\n3. Survey `framework/ui` first.\n- not numbered `c/d`\n4. Two of them: `e.f/g`, `h/i-j`.\n")
+	want := [][2]string{{"a", "b-c"}, {"ui.x", "not-a-rule"}, {"e.f", "g"}, {"h", "i-j"}}
 	if !slices.Equal(got, want) {
 		t.Errorf("ruleRefs = %v, want %v", got, want)
 	}

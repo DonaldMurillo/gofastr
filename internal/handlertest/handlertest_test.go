@@ -10,10 +10,10 @@ import (
 	"testing"
 )
 
-//gofastr:test-reads importers:github.com/DonaldMurillo/gofastr/core/handler/handlertest
+//gofastr:test-reads importers:github.com/DonaldMurillo/gofastr/internal/handlertest
 func TestSweepOnlyTestFilesImportHandlertest(t *testing.T) {
-	const self = "github.com/DonaldMurillo/gofastr/core/handler/handlertest"
-	root := filepath.Join("..", "..", "..")
+	const self = "github.com/DonaldMurillo/gofastr/internal/handlertest"
+	root := filepath.Join("..", "..")
 	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err

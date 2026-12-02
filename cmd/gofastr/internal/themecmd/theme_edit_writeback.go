@@ -106,14 +106,22 @@ func emitTokenSets(b *strings.Builder, t *style.Theme) {
 		if set.Kind() != reflect.Struct {
 			continue
 		}
-		fmt.Fprintf(b, "\t%s: style.%s{\n", tv.Type().Field(i).Name, set.Type().Name())
+		setField, setType := tv.Type().Field(i).Name, set.Type().Name()
+		if !token.IsIdentifier(setField) || !token.IsIdentifier(setType) {
+			panic("themecmd: token set " + setField + " is not a Go identifier")
+		}
+		fmt.Fprintf(b, "\t%s: style.%s{\n", setField, setType)
 		for j := range set.NumField() {
 			tok := set.Field(j)
 			v := tok.FieldByName("Value")
 			if v.Kind() == reflect.String && v.String() == "" && optionalToken[tok.Type()] {
 				continue
 			}
-			fmt.Fprintf(b, "\t\t%s: style.%s{Value: %s},\n", set.Type().Field(j).Name, tok.Type().Name(), tokenLiteral(v))
+			tokField, tokType := set.Type().Field(j).Name, tok.Type().Name()
+			if !token.IsIdentifier(tokField) || !token.IsIdentifier(tokType) {
+				panic("themecmd: token " + tokField + " is not a Go identifier")
+			}
+			fmt.Fprintf(b, "\t\t%s: style.%s{Value: %s},\n", tokField, tokType, tokenLiteral(v))
 		}
 		b.WriteString("\t},\n")
 	}

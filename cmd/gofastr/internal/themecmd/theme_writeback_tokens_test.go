@@ -20,6 +20,14 @@ func TestWritebackEmitsEveryToken(t *testing.T) {
 		t.Fatal(err)
 	}
 	flat := strings.Join(strings.Fields(string(src)), " ")
+	// Written out here, not read from optionalToken, so the test does not
+	// grade the emitter by its own table.
+	optional := map[reflect.Type]bool{
+		reflect.TypeFor[style.Stroke]():        true,
+		reflect.TypeFor[style.LineHeight]():    true,
+		reflect.TypeFor[style.LetterSpacing](): true,
+		reflect.TypeFor[style.Opacity]():       true,
+	}
 	tv := reflect.ValueOf(th)
 	for i := range tv.NumField() {
 		set := tv.Field(i)
@@ -30,7 +38,7 @@ func TestWritebackEmitsEveryToken(t *testing.T) {
 			field, typ := set.Type().Field(j).Name, set.Field(j).Type().Name()
 			want := field + ": style." + typ + "{Value: "
 			has := strings.Contains(flat, want)
-			unset := set.Field(j).FieldByName("Value").IsZero() && optionalToken[set.Field(j).Type()]
+			unset := set.Field(j).FieldByName("Value").IsZero() && optional[set.Field(j).Type()]
 			if has == unset {
 				t.Errorf("%s.%s: emitted %v, unset optional %v", tv.Type().Field(i).Name, field, has, unset)
 			}

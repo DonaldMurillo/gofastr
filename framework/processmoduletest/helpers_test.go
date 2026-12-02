@@ -4,7 +4,7 @@ package processmoduletest
 // cannot move to framework/internal/pmtestkit. Keep these in sync with:
 //
 //	newTestStore / newStoreDB   framework/processmodule_test.go
-//	broker* helpers             framework/processmodule_broker_test.go
+//	brokerRegistry              framework/processmodule_broker_test.go
 //	newTestSupervisor, newBareTestSupervisor, safeLogf, envRunner,
 //	  descriptorForChild        framework/processmodule_supervisor_test.go
 //	newGateSupervisor, gateSafeLogf, waitForStateTB

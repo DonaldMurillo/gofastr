@@ -17,7 +17,7 @@ type ErrorWriter func(w http.ResponseWriter, r *http.Request, status int, reason
 // CheckEnvelope wants write to answer the body and status WriteError
 // answers for a reason phrase, a status outside 400-599 and an empty
 // reason.
-func CheckEnvelope(t *testing.T, write ErrorWriter) {
+func CheckEnvelope(t testing.TB, write ErrorWriter) {
 	t.Helper()
 	for _, tc := range []struct {
 		status, wantStatus int

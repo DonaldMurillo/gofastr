@@ -10,29 +10,35 @@ on_change:
   - Lowering THRESHOLD lowers the highest value TestDuplThresholdOnlyGoesDown allows in the same change, and the new groups it finds are merged or given reasons there.
 invariants:
   - id: only-listed-groups-pass
-    rule: The gate fails on any clone group the baseline does not list and on any listed group dupl no longer finds, comparing the two as multisets keyed by each group's sorted files, so swapping one clone for another, or adding a second group between files already listed together, fails.
+    rule: The gate fails on any clone group the baseline does not list and on any listed group dupl no longer finds, comparing the two as multisets keyed by each clone's file and length in lines, so moving a clone to another file, swapping or growing a clone between files already listed together, or adding a second group between them fails.
+    enforced_by:
+      - test: cmd/repolint.TestDuplGateAcceptsOnlyTheListedGroups
+  - id: every-file-is-read
+    rule: The gate passes dupl every tracked Go file outside the excluded trees by its unquoted name, and fails when dupl reports a file it could not open or parse.
     enforced_by:
       - test: cmd/repolint.TestDuplGateAcceptsOnlyTheListedGroups
   - id: every-accepted-group-has-a-reason
-    rule: Every baseline line carries a reason after the hash that ends its file list; --rebaseline keeps the reason written for a group still found and marks a new one UNREVIEWED, and the gate refuses a line with no reason or with UNREVIEWED.
+    rule: Every baseline line carries a reason after the hash that ends its clone list; --rebaseline keeps, byte for byte, the reason written for the same clones or for the same files with no clone grown, marks a grown group UNREVIEWED with its old reason beside it and a new group UNREVIEWED, and the gate refuses a line with no reason or with UNREVIEWED.
     enforced_by:
       - test: cmd/repolint.TestDuplGateAcceptsOnlyTheListedGroups
   - id: threshold-only-goes-down
-    rule: The script's THRESHOLD is at most the highest value TestDuplThresholdOnlyGoesDown names.
+    rule: The script assigns THRESHOLD once, runs dupl once with -t "$THRESHOLD", and the value is at most the highest TestDuplThresholdOnlyGoesDown names.
     enforced_by:
       - test: cmd/repolint.TestDuplThresholdOnlyGoesDown
 decisions:
   - id: a-list-not-a-count
     date: 2026-12-01
     status: accepted
-    decision: The baseline lists each accepted clone group by its files, with a reason, instead of holding a count.
+    decision: The baseline lists each accepted clone group as its clones' files and lengths in lines, with a reason, instead of holding a count.
     rejected:
       - option: A count that may only grow by a rebaseline.
         why: A merge that removed one clone left room for a new one, and the count stood at 66 against a baseline of 67 when this was written; a rebaseline changed one number, so nobody saw which clone was accepted.
+      - option: Key a group by its files alone.
+        why: The review of pull request 1005 showed an accepted clone could grow, or be swapped for other copied code, between the same files and still pass.
       - option: Key a group by file and line numbers.
-        why: Any edit above a clone would move its lines and fail the gate on unrelated work.
-    revisit_if: Groups keyed by files alone hide a new clone between files already listed together often enough to matter; the multiset comparison catches a second group, not a group that grows.
-    upholds: [only-listed-groups-pass, every-accepted-group-has-a-reason]
+        why: Any edit above a clone would move its lines and fail the gate on unrelated work; a length moves only when the copy itself changes.
+    revisit_if: A clone is swapped for different copied code of the same length between the same files, which the length key cannot see; a hash of each clone's text would.
+    upholds: [only-listed-groups-pass, every-file-is-read, every-accepted-group-has-a-reason]
   - id: tests-stay-at-the-current-bar
     date: 2026-12-01
     status: accepted

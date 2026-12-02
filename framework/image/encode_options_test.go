@@ -23,6 +23,16 @@ func TestEncodersTakeTheFirstOption(t *testing.T) {
 	same(img.PNG(PNGOptions{Compression: -2}, PNGOptions{Compression: 7}), img.PNG(PNGOptions{Compression: -2}), "PNG takes the first option")
 	same(img.TIFF(), img.TIFF(TIFFOptions{}), "TIFF default is the zero options")
 	same(img.WebP(WebPOptions{}, WebPOptions{Lossy: true}), img.WebP(), "WebP takes the first option")
+	differ := func(a, b *Encoder, what string) {
+		t.Helper()
+		x, err1 := a.Bytes()
+		y, err2 := b.Bytes()
+		if err1 != nil || err2 != nil || bytes.Equal(x, y) {
+			t.Errorf("%s: errors %v %v, equal %v", what, err1, err2, bytes.Equal(x, y))
+		}
+	}
+	differ(img.GIF(GIFOptions{NumColors: 4}), img.GIF(), "GIF honours its first option")
+	differ(img.JPEG(JPEGOptions{Quality: 20}), img.JPEG(), "JPEG honours its first option")
 	if e := img.BMP(); e.Format() != FormatBMP {
 		t.Errorf("BMP format %v", e.Format())
 	} else if _, err := e.Bytes(); err != nil {

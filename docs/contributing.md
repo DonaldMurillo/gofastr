@@ -134,8 +134,9 @@ The registry paragraph that opened this list is still in `AGENTS.md`.
 - **Check for duplicated code**: `make dupl` (dupl at threshold 80 over
   the repo's Go files, examples/evals/testdata/`*.gen.go` excluded). It
   fails unless the clone groups it finds are exactly the ones
-  `scripts/dupl-baseline.txt` lists, each with a reason after ` # `. A
-  new group is a twin (hard rule 14): make it one implementation. Only
+  `scripts/dupl-baseline.txt` lists, each clone by file and length, each
+  group with a reason after ` # `. A new or grown group is a twin (hard
+  rule 14): make it one implementation. Only
   where the code cannot be shared, add a twins entry with
   `status: apart` on the owning primitive, run
   `scripts/dupl.sh --rebaseline`, and replace the new line's

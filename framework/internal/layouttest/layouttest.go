@@ -24,6 +24,7 @@ func Sidebar(name string, sidebar component.Component) *app.Layout {
 	return app.NewLayout(name, app.LayoutSpec{}, func(ctx context.Context, l *app.LayoutTree) render.HTML {
 		inner, _ := component.SafeRenderCtx(ctx, sidebar)
 		return html.Div(html.DivConfig{Class: "layout-body"},
+			//gofastr:allow(rawtext) a test fixture's nav label, matched by tests and never shown to a user
 			html.Nav(html.NavConfig{Label: "Sidebar"}, inner),
 			l.Primary(),
 		)
