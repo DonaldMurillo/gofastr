@@ -213,7 +213,9 @@ func WithServiceAccountTable(name string) SQLServiceAccountStoreOption {
 // NewSQLServiceAccountStore creates the table and returns the store.
 func NewSQLServiceAccountStore(db *sql.DB, opts ...SQLServiceAccountStoreOption) (*SQLServiceAccountStore, error) {
 	return initSQLStore(db, "NewSQLServiceAccountStore", "service-account", "auth_service_accounts", opts,
-		func(db *sql.DB, table string) *SQLServiceAccountStore { return &SQLServiceAccountStore{db: db, table: table} },
+		func(db *sql.DB, table string) *SQLServiceAccountStore {
+			return &SQLServiceAccountStore{db: db, table: table}
+		},
 		(*SQLServiceAccountStore).ensureSchema,
 	)
 }
