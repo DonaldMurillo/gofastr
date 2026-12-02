@@ -19,8 +19,8 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/schema"
 	"github.com/DonaldMurillo/gofastr/framework/crud"
 	"github.com/DonaldMurillo/gofastr/framework/entity"
+	"github.com/DonaldMurillo/gofastr/framework/internal/ownertest"
 	"github.com/DonaldMurillo/gofastr/framework/migrate"
-	"github.com/DonaldMurillo/gofastr/framework/owner"
 
 	_ "github.com/DonaldMurillo/gofastr/sqlite/stdlib"
 )
@@ -261,21 +261,7 @@ func (x *testUI) userCtx(path, query, userID string) context.Context {
 
 // installOwnerExtractor wires framework/owner against testUser, the way
 // auth middleware would.
-func installOwnerExtractor(t testing.TB) {
-	t.Helper()
-	prev := owner.GetExtractor()
-	owner.SetExtractor(func(ctx context.Context) (any, bool) {
-		raw, ok := handler.GetUser(ctx)
-		if !ok || raw == nil {
-			return nil, false
-		}
-		if u, ok := raw.(*testUser); ok {
-			return u.GetID(), true
-		}
-		return nil, false
-	})
-	t.Cleanup(func() { owner.SetExtractor(prev) })
-}
+var installOwnerExtractor = ownertest.Install[*testUser]
 
 // listHTML renders one builder for a context and returns its HTML.
 func listHTML(t testing.TB, b *ListBuilder, ctx context.Context) string {

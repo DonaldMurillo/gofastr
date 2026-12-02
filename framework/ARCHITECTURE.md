@@ -268,6 +268,8 @@ framework/
 │                    shared by image/ and file/ the same way
 ├── internal/jpegtest/ hostile JPEG fixtures (the scan bomb) shared by the
 │                    image/ and file/ tests; imported by _test.go files only
+├── internal/ownertest/ installs a test owner extractor for a test's user
+│                    type; shared by the root, crud/, entityui/ and pmtestkit
 ├── internal/pmtestkit/ process-module test helpers (child artifact, demo
 │                    binary, broker auth middleware) shared by the root and
 │                    processmoduletest tests; imported by _test.go files only
