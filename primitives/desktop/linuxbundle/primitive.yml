@@ -11,6 +11,10 @@ on_change:
   - desktop install checks the bundle's checksums, which prove it is intact, not who published it; nothing here may call an installed bundle authenticated.
   - OpenDirectory and DirectoryPolicy guard against other users, not against a process running as this user, which can replace anything this user owns; nothing here may claim that defence.
 invariants:
+  - id: linuxbundletest-only-in-tests
+    rule: Only _test.go files import internal/linuxbundle/linuxbundletest, so its fixtures never link into a binary.
+    enforced_by:
+      - test: cmd/repolint.TestTestKitsAreImportedOnlyByTests
   - id: open-verifies-the-fixed-payload
     rule: Open refuses a bundle whose manifest is not strict JSON of this format, whose payload is not exactly the five expected files at their modes, sizes and sha256, that holds an unlisted file, link or directory, whose executable is not an ELF for the manifest's architecture with its entry in an executable segment, or whose icon is not a PNG of 1 to 4096 pixels a side.
     enforced_by:

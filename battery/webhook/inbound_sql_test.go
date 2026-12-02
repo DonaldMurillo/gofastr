@@ -8,17 +8,12 @@ import (
 	"testing"
 	"time"
 
-	_ "github.com/DonaldMurillo/gofastr/sqlite/stdlib"
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 )
 
 func openInboundSQLStore(t *testing.T) (*sql.DB, *SQLInboundStore) {
 	t.Helper()
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Fatalf("open: %v", err)
-	}
-	db.SetMaxOpenConns(1)
-	t.Cleanup(func() { db.Close() })
+	db := sqltest.OpenMemory(t)
 	s, err := NewSQLInboundStore(db)
 	if err != nil {
 		t.Fatalf("new: %v", err)
@@ -214,11 +209,7 @@ func TestSQLInbound_EmptyDedupeKeyAllowed(t *testing.T) {
 }
 
 func TestSQLInbound_UnsafeTableRejected(t *testing.T) {
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Fatalf("open: %v", err)
-	}
-	defer db.Close()
+	db := sqltest.OpenMemory(t)
 	// SQL injection attempt via table name, query.SafeTableName must reject it.
 	if _, err := NewSQLInboundStore(db, WithInboundTable("t; DROP TABLE x")); err == nil {
 		t.Errorf("expected error for unsafe table name")
@@ -232,11 +223,7 @@ func TestSQLInbound_NilDBRejected(t *testing.T) {
 }
 
 func TestSQLInbound_CustomTable(t *testing.T) {
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Fatalf("open: %v", err)
-	}
-	defer db.Close()
+	db := sqltest.OpenMemory(t)
 	s, err := NewSQLInboundStore(db, WithInboundTable("custom_inbound"))
 	if err != nil {
 		t.Fatalf("new: %v", err)

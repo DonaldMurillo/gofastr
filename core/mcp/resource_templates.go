@@ -3,7 +3,6 @@ package mcp
 import (
 	"context"
 	"fmt"
-	"strings"
 )
 
 // ResourceTemplate is a registered RFC 6570 URI template, listed by resources/templates/list and never expanded server-side.
@@ -83,12 +82,8 @@ type resourceTemplatesListResult struct {
 }
 
 func (s *Server) handleResourcesTemplatesList(ctx context.Context, req Request) Response {
-	return gatedListResponse(s, ctx, req, "resources/templates/list",
-		func() map[string]ResourceTemplate { return s.templates },
-		func(tpl ResourceTemplate) func(context.Context) error { return tpl.gate },
-		func(a, b ResourceTemplate) int { return strings.Compare(a.URITemplate, b.URITemplate) },
+	return gatedListResponse(s, ctx, req, "resources/templates/list", func() map[string]ResourceTemplate { return s.templates },
 		func(page []ResourceTemplate, next string) any {
 			return resourceTemplatesListResult{ResourceTemplates: requiredArray(page), NextCursor: next}
-		},
-	)
+		})
 }

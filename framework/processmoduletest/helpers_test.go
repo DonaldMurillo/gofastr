@@ -4,7 +4,7 @@ package processmoduletest
 // cannot move to framework/internal/pmtestkit. Keep these in sync with:
 //
 //	newTestStore / newStoreDB   framework/processmodule_test.go
-//	broker* helpers             framework/processmodule_broker_test.go
+//	brokerRegistry              framework/processmodule_broker_test.go
 //	newTestSupervisor, newBareTestSupervisor, safeLogf, envRunner,
 //	  descriptorForChild        framework/processmodule_supervisor_test.go
 //	newGateSupervisor, gateSafeLogf, waitForStateTB
@@ -19,9 +19,9 @@ import (
 
 	_ "github.com/DonaldMurillo/gofastr/sqlite/stdlib"
 
-	"github.com/DonaldMurillo/gofastr/core/schema"
 	"github.com/DonaldMurillo/gofastr/framework"
 	"github.com/DonaldMurillo/gofastr/framework/entity"
+	"github.com/DonaldMurillo/gofastr/framework/internal/pmtestkit"
 )
 
 // ---- store (framework/processmodule_test.go) ----
@@ -64,42 +64,12 @@ func newTestStore(t *testing.T) *framework.SQLProcessModuleStore {
 
 // ---- capability-broker helpers (framework/processmodule_broker_test.go) ----
 
-func brokerSetupDB(t *testing.T, ddl string) *sql.DB {
-	t.Helper()
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Skip("sqlite3 driver not available")
-	}
-	db.SetMaxOpenConns(1)
-	t.Cleanup(func() { _ = db.Close() })
-	if _, err := db.Exec(ddl); err != nil {
-		t.Fatal(err)
-	}
-	return db
-}
-
-func brokerSeedRow(t *testing.T, db *sql.DB, table, id, ownerID, subject string) {
-	t.Helper()
-	if _, err := db.Exec(`INSERT INTO `+table+` (id, user_id, subject) VALUES (?, ?, ?)`,
-		id, ownerID, subject); err != nil {
-		t.Fatal(err)
-	}
-}
-
-func brokerEntity(name, table string, configure func(*entity.EntityConfig)) *entity.Entity {
-	cfg := entity.EntityConfig{Table: table,
-		Fields: []schema.Field{{Name: "user_id", Type: schema.String}, {Name: "subject", Type: schema.String}},
-		// All three groups materialized so configure callbacks can write
-		// through them before Define normalizes.
-		Scope:      &entity.ScopeConfig{OwnerField: "user_id"},
-		Pagination: &entity.PaginationConfig{},
-		Exposure:   &entity.ExposureConfig{},
-	}
-	if configure != nil {
-		configure(&cfg)
-	}
-	return entity.Define(name, cfg.WithTimestamps(false))
-}
+// The broker fixtures live in pmtestkit, shared with the framework root.
+var (
+	brokerSetupDB = pmtestkit.OpenDB
+	brokerSeedRow = pmtestkit.SeedRow
+	brokerEntity  = pmtestkit.Entity
+)
 
 func brokerRegistry(ents ...*entity.Entity) *framework.Registry {
 	r := framework.NewRegistry()

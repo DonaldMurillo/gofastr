@@ -5,6 +5,8 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/DonaldMurillo/gofastr/internal/treetest"
 )
 
 func TestUnrelatedBaseTestsEverything(t *testing.T) {
@@ -21,7 +23,7 @@ func TestUnrelatedBaseTestsEverything(t *testing.T) {
 
 func TestTagsReachGoList(t *testing.T) {
 	root := newRepo(t)
-	writeFiles(t, root, map[string]string{
+	treetest.Write(t, root, map[string]string{
 		"t/t.go":               "package t\n",
 		"t/t_chromium_test.go": "//go:build chromium\n\npackage t\n\nimport (\n\t\"testing\"\n\n\t\"example.com/m/c\"\n)\n\nfunc TestT(t *testing.T) { _ = c.C() }\n",
 	})
@@ -33,7 +35,7 @@ func TestTagsReachGoList(t *testing.T) {
 
 func TestTestReadsDirectoryReachesEveryLevel(t *testing.T) {
 	root := newRepo(t)
-	writeFiles(t, root, map[string]string{
+	treetest.Write(t, root, map[string]string{
 		"w/w.go":      "package w\n",
 		"w/w_test.go": "package w\n\n//gofastr:test-reads cfg/\n\nimport \"testing\"\n\nfunc TestW(t *testing.T) {}\n",
 	})
@@ -42,7 +44,7 @@ func TestTestReadsDirectoryReachesEveryLevel(t *testing.T) {
 
 func TestExternalTestEmbedSelectsThePackage(t *testing.T) {
 	root := newRepo(t)
-	writeFiles(t, root, map[string]string{
+	treetest.Write(t, root, map[string]string{
 		"u/u.go":         "package u\n",
 		"u/u_x_test.go":  "package u_test\n\nimport _ \"embed\"\n\n//go:embed golden/*\nvar golden string\n",
 		"u/golden/a.txt": "a\n",

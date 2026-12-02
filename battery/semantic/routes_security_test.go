@@ -3,11 +3,14 @@ package semantic
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/DonaldMurillo/gofastr/core/i18n"
 )
 
 type errIndex struct {
@@ -23,39 +26,41 @@ func (e errIndex) Snapshot() error                                    { return n
 func (e errIndex) Stats() Stats                                       { return Stats{} }
 func (e errIndex) Close() error                                       { return nil }
 
-func TestHTTPIndex_DoesNotLeakInternalErrors(t *testing.T) {
-	h := Handler(errIndex{addErr: errors.New("upstream embed store password=secret")})
-	req := httptest.NewRequest(http.MethodPost, "/index", bytes.NewBufferString(`{"documents":[{"id":"a","text":"alpha"}]}`))
-	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, req)
-
-	if strings.Contains(rec.Body.String(), "password=secret") {
-		t.Fatalf("SECURITY: [semantic] POST /index leaked internal error text: %q", rec.Body.String())
+// The handler answers an index failure with a bare 500, never the
+// error's own text. Auth is off so the request reaches the index.
+func TestHTTPDoesNotLeakInternalErrors(t *testing.T) {
+	for _, c := range []struct {
+		method, path, body string
+		idx                errIndex
+		secrets            []string
+	}{
+		{http.MethodPost, "/index", `{"documents":[{"id":"a","text":"alpha"}]}`, errIndex{addErr: errors.New("upstream embed store password=secret")}, []string{"password=secret"}},
+		{http.MethodPost, "/query", `{"text":"alpha","k":1}`, errIndex{queryErr: errors.New("dial tcp 10.0.0.5:11434: connect: refused")}, []string{"10.0.0.5", "connect: refused"}},
+		{http.MethodDelete, "/doc/a", "", errIndex{removeErr: errors.New("delete failed: internal bucket secret-bucket")}, []string{"secret-bucket"}},
+	} {
+		rec := serveOpen(c.idx, c.method, c.path, c.body)
+		if rec.Code != http.StatusInternalServerError {
+			t.Errorf("%s %s with a failing index = %d, want 500", c.method, c.path, rec.Code)
+		}
+		for _, secret := range c.secrets {
+			if strings.Contains(rec.Body.String(), secret) {
+				t.Errorf("SECURITY: [semantic] %s %s leaked internal error text: %q", c.method, c.path, rec.Body.String())
+				break
+			}
+		}
 	}
 }
 
-func TestHTTPQuery_DoesNotLeakInternalErrors(t *testing.T) {
-	h := Handler(errIndex{queryErr: errors.New("dial tcp 10.0.0.5:11434: connect: refused")})
-	req := httptest.NewRequest(http.MethodPost, "/query", bytes.NewBufferString(`{"text":"alpha","k":1}`))
-	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, req)
-
-	body := rec.Body.String()
-	if strings.Contains(body, "10.0.0.5") || strings.Contains(body, "connect: refused") {
-		t.Fatalf("SECURITY: [semantic] POST /query leaked internal error text: %q", body)
+// serveOpen serves one request through a Handler on idx with auth turned
+// off, a non-empty body sent as application/json.
+func serveOpen(idx Index, method, path, body string) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(method, path, strings.NewReader(body))
+	if body != "" {
+		req.Header.Set("Content-Type", "application/json")
 	}
-}
-
-func TestHTTPDelete_DoesNotLeakInternalErrors(t *testing.T) {
-	h := Handler(errIndex{removeErr: errors.New("delete failed: internal bucket secret-bucket")})
-	req := httptest.NewRequest(http.MethodDelete, "/doc/a", nil)
-	req.SetPathValue("id", "a")
 	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, req)
-
-	if strings.Contains(rec.Body.String(), "secret-bucket") {
-		t.Fatalf("SECURITY: [semantic] DELETE /doc leaked internal error text: %q", rec.Body.String())
-	}
+	Handler(idx, WithInsecureDisabledAuth()).ServeHTTP(rec, req)
+	return rec
 }
 
 // POST /index and /query auth: shape validation (Content-Type) runs
@@ -131,53 +136,33 @@ func TestHTTPQuery_RejectsMissingContentType(t *testing.T) {
 	}
 }
 
-func TestHTTPIndex_RejectsOversizedBody(t *testing.T) {
-	h := Handler(errIndex{})
-	huge := `{"documents":[{"id":"a","text":"` + strings.Repeat("A", 2<<20) + `"}]}`
-	req := httptest.NewRequest(http.MethodPost, "/index", bytes.NewBufferString(huge))
-	req.Header.Set("Content-Type", "application/json")
-	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, req)
-
-	if rec.Code != http.StatusRequestEntityTooLarge {
-		t.Fatalf("SECURITY: [semantic] POST /index accepted oversized body (%d). Attack: unbounded JSON body DoS.", rec.Code)
+func TestHTTPRejectsOversizedBody(t *testing.T) {
+	for _, c := range []struct{ path, body string }{
+		{"/index", `{"documents":[{"id":"a","text":"` + strings.Repeat("A", 2<<20) + `"}]}`},
+		{"/query", `{"text":"` + strings.Repeat("Q", 2<<20) + `","k":1}`},
+	} {
+		if rec := serveOpen(errIndex{}, http.MethodPost, c.path, c.body); rec.Code != http.StatusRequestEntityTooLarge {
+			t.Errorf("SECURITY: [semantic] POST %s accepted an oversized body (%d). Attack: unbounded JSON body DoS.", c.path, rec.Code)
+		}
 	}
 }
 
-func TestHTTPQuery_RejectsOversizedBody(t *testing.T) {
-	h := Handler(errIndex{})
-	huge := `{"text":"` + strings.Repeat("Q", 2<<20) + `","k":1}`
-	req := httptest.NewRequest(http.MethodPost, "/query", bytes.NewBufferString(huge))
-	req.Header.Set("Content-Type", "application/json")
-	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, req)
-
-	if rec.Code != http.StatusRequestEntityTooLarge {
-		t.Fatalf("SECURITY: [semantic] POST /query accepted oversized body (%d). Attack: unbounded query body DoS.", rec.Code)
-	}
-}
-
-func TestHTTPIndex_InvalidJSONDoesNotEchoDecoderInternals(t *testing.T) {
-	h := Handler(errIndex{})
-	req := httptest.NewRequest(http.MethodPost, "/index", bytes.NewBufferString(`{"documents":[`))
-	req.Header.Set("Content-Type", "application/json")
-	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, req)
-
-	if strings.Contains(strings.ToLower(rec.Body.String()), "unexpected eof") {
-		t.Fatalf("SECURITY: [semantic] POST /index echoed decoder internals: %q", rec.Body.String())
-	}
-}
-
-func TestHTTPQuery_InvalidJSONDoesNotEchoDecoderInternals(t *testing.T) {
-	h := Handler(errIndex{})
-	req := httptest.NewRequest(http.MethodPost, "/query", bytes.NewBufferString(`{"text":`))
-	req.Header.Set("Content-Type", "application/json")
-	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, req)
-
-	if strings.Contains(strings.ToLower(rec.Body.String()), "unexpected eof") {
-		t.Fatalf("SECURITY: [semantic] POST /query echoed decoder internals: %q", rec.Body.String())
+func TestHTTPInvalidJSONDoesNotEchoDecoderInternals(t *testing.T) {
+	for _, c := range []struct{ path, body string }{
+		{"/index", `{"documents":[`},
+		{"/query", `{"text":`},
+	} {
+		rec := serveOpen(errIndex{}, http.MethodPost, c.path, c.body)
+		if rec.Code != http.StatusBadRequest {
+			t.Errorf("POST %s with truncated JSON = %d, want 400", c.path, rec.Code)
+		}
+		// The answer is the envelope's invalid-JSON reason and nothing of
+		// the decoder's own message, whatever its wording.
+		var env struct{ Reason string }
+		if err := json.Unmarshal(rec.Body.Bytes(), &env); err != nil || env.Reason != i18n.ReasonInvalidJSONBody.Code() ||
+			strings.Contains(rec.Body.String(), "invalid JSON:") {
+			t.Errorf("SECURITY: [semantic] POST %s did not answer the invalid-JSON envelope, or echoed decoder internals: %q", c.path, rec.Body.String())
+		}
 	}
 }
 

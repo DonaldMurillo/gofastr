@@ -20,6 +20,10 @@ code:
 docs:
   - framework/docs/content/ui-new-components.md
 invariants:
+  - id: heatmap-and-scatter-share-shape-writers
+    rule: The heatmap and the scatter chart write their labels through writeChartText and their cells and grid lines through openChartShape, so each number goes through ftoa and each label is an escaped, internal text element.
+    enforced_by:
+      - test: framework/ui.TestChartShapesShareOneWriter
   - id: empty-data-is-a-state
     rule: A chart with no drawable data renders the shared ui-chart-empty placeholder instead of panicking, while a programmer error (a negative value, a missing series name or label, an unknown tone, shape or color) panics.
     enforced_by:

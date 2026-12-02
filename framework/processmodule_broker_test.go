@@ -2,7 +2,6 @@ package framework
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -15,10 +14,8 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/core/handler"
 	"github.com/DonaldMurillo/gofastr/core/moduleproto"
-	"github.com/DonaldMurillo/gofastr/core/router"
 	"github.com/DonaldMurillo/gofastr/core/schema"
 	"github.com/DonaldMurillo/gofastr/framework/access"
-	"github.com/DonaldMurillo/gofastr/framework/crud"
 	"github.com/DonaldMurillo/gofastr/framework/entity"
 	"github.com/DonaldMurillo/gofastr/framework/event"
 	"github.com/DonaldMurillo/gofastr/framework/internal/pmtestkit"
@@ -39,42 +36,12 @@ import (
 
 // ----- test doubles -----
 
-func brokerSetupDB(t *testing.T, ddl string) *sql.DB {
-	t.Helper()
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Skip("sqlite3 driver not available")
-	}
-	db.SetMaxOpenConns(1)
-	t.Cleanup(func() { _ = db.Close() })
-	if _, err := db.Exec(ddl); err != nil {
-		t.Fatal(err)
-	}
-	return db
-}
-
-func brokerSeedRow(t *testing.T, db *sql.DB, table, id, ownerID, subject string) {
-	t.Helper()
-	if _, err := db.Exec(`INSERT INTO `+table+` (id, user_id, subject) VALUES (?, ?, ?)`,
-		id, ownerID, subject); err != nil {
-		t.Fatal(err)
-	}
-}
-
-func brokerEntity(name, table string, configure func(*entity.EntityConfig)) *entity.Entity {
-	cfg := entity.EntityConfig{Table: table,
-		Fields: []schema.Field{{Name: "user_id", Type: schema.String}, {Name: "subject", Type: schema.String}},
-		// All three groups materialized so configure callbacks can write
-		// through them before Define normalizes.
-		Scope:      &entity.ScopeConfig{OwnerField: "user_id"},
-		Pagination: &entity.PaginationConfig{},
-		Exposure:   &entity.ExposureConfig{},
-	}
-	if configure != nil {
-		configure(&cfg)
-	}
-	return entity.Define(name, cfg.WithTimestamps(false))
-}
+// The broker fixtures live in pmtestkit, shared with processmoduletest.
+var (
+	brokerSetupDB = pmtestkit.OpenDB
+	brokerSeedRow = pmtestkit.SeedRow
+	brokerEntity  = pmtestkit.Entity
+)
 
 func brokerRegistry(ents ...*entity.Entity) *Registry {
 	r := NewRegistry()
@@ -104,16 +71,10 @@ func newCrudBrokerEnv(t *testing.T, name, table string, configure func(*entity.E
 	ent := brokerEntity(name, table, configure)
 	ent.SetDB(db)
 	reg := brokerRegistry(ent)
-	ch := crud.NewCrudHandler(ent, db)
-	ch.Registry = reg
-	ch.JSONCase = crud.CaseSnake
-	inner := router.New()
-	crud.RegisterCrudRoutes(inner, ch, "/"+table, crud.CrudRouteOptions{NoLLMMD: true})
 	if policy == nil {
 		policy = access.NewRolePolicy()
 	}
-	wrapped := pmtestkit.AuthMiddleware(policy, rolesFor)(inner)
-	broker := NewBroker(wrapped, reg, nil, "", WithBrokerPolicy(policy))
+	broker := NewBroker(pmtestkit.CrudRoutes(db, reg, policy, rolesFor, ent), reg, nil, "", WithBrokerPolicy(policy))
 	return broker, policy
 }
 

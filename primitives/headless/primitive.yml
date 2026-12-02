@@ -2,6 +2,7 @@ primitive: headless
 summary: The structure half of the design system - components that render tags, roles, labels and data-hui-* hooks with no classes, a Classes value that maps parts to classes, and the behaviour module that binds the hooks.
 code:
   - framework/headless/
+  - internal/reservedkey/
 docs:
   - framework/docs/content/ui-headless.md
   - core-ui/ARCHITECTURE.md

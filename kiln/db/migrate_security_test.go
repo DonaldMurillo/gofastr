@@ -18,9 +18,8 @@ import (
 // property the framework's own SQLDefault fixed and pinned
 // (framework/migrate/migrate.go:1077-1113: "the old unescaped
 // fmt.Sprintf(\"'%v'\", v) fallback let a kiln add_entity payload close
-// the literal and commit an extra column"). kiln/db keeps a private
-// mirror (sqlDefault) whose default arm still splices %v raw between
-// unescaped quotes.
+// the literal and commit an extra column"). kiln/db's sqlDefault renders
+// through it with the SQLite dialect; this pins that it still does.
 //
 // Reachability note (verified against this worktree): alignColumns is
 // today the only caller, and its only divergence from the framework's
@@ -31,64 +30,37 @@ import (
 // strings once the first statement parses, so the moment any path lets
 // a genuinely-new column reach alignColumns with a hostile non-scalar
 // default (or the diff condition changes), the DEFAULT clause executes
-// arbitrary DDL. The framework deleted this arm after a verified
-// payload; the mirror must not keep it.
+// arbitrary DDL.
 //
-// isSingleQuotedLiteral mirrors the framework's test helper: s is one
-// SQL string literal with every interior quote doubled.
-func isSingleQuotedLiteral(s string) bool {
-	if len(s) < 2 || s[0] != '\'' || s[len(s)-1] != '\'' {
-		return false
-	}
-	inner := s[1 : len(s)-1]
-	for i := 0; i < len(inner); i++ {
-		if inner[i] != '\'' {
-			continue
-		}
-		if i+1 >= len(inner) || inner[i+1] != '\'' {
-			return false
-		}
-		i++ // skip the escaped pair
-	}
-	return true
-}
+// Each case names the exact literal: the whole rendering between single
+// quotes, every interior quote doubled.
 
 type stringerDefault string
 
 func (s stringerDefault) String() string { return string(s) }
 
 func TestSQLDefaultRendersOneLiteral(t *testing.T) {
-	hostile := []struct {
+	for _, tc := range []struct {
 		name string
 		f    schema.Field
+		want string
 	}{
 		{"json map default", schema.Field{Name: "meta", Type: schema.JSON,
-			Default: map[string]any{"a": "'; DROP TABLE victims; --"}}},
+			Default: map[string]any{"a": "'; DROP TABLE victims; --"}}, `'{"a":"''; DROP TABLE victims; --"}'`},
 		{"json slice default", schema.Field{Name: "tags", Type: schema.JSON,
-			Default: []any{"x'; ATTACH DATABASE '/tmp/kiln-pwn.db' AS q; --"}}},
+			Default: []any{"x'; ATTACH DATABASE '/tmp/kiln-pwn.db' AS q; --"}}, `'["x''; ATTACH DATABASE ''/tmp/kiln-pwn.db'' AS q; --"]'`},
 		{"stringer default", schema.Field{Name: "flag", Type: schema.String,
-			Default: stringerDefault("y'; DROP TABLE victims; --")}},
-	}
-	for _, tc := range hostile {
-		if got := sqlDefault(tc.f); !isSingleQuotedLiteral(got) {
-			t.Errorf("SECURITY: [kiln/db] sqlDefault(%s) = %s: the default arm splices the "+
-				"%%v rendering raw between unescaped quotes, so one quote in the value "+
-				"closes the literal and appends arbitrary DDL to ALTER TABLE ... ADD COLUMN. "+
-				"The framework deleted this exact arm after a verified kiln payload "+
-				"(framework/migrate/migrate.go:1077-1113); the mirror must render, then "+
-				"quote-double, never splice.", tc.name, got)
+			Default: stringerDefault("y'; DROP TABLE victims; --")}, `'y''; DROP TABLE victims; --'`},
+		// Controls: the scalar arms keep their exact renderings.
+		{"string default", schema.Field{Default: "o'brien"}, `'o''brien'`},
+		{"int default", schema.Field{Default: 42}, "42"},
+		{"bool default", schema.Field{Default: true}, "1"},
+	} {
+		if got := sqlDefault(tc.f); got != tc.want {
+			t.Errorf("SECURITY: [kiln/db] sqlDefault(%s) = %s, want %s: a default must render, then "+
+				"quote-double, never splice, or one quote in the value closes the literal and "+
+				"appends arbitrary DDL to ALTER TABLE ... ADD COLUMN.", tc.name, got, tc.want)
 		}
-	}
-	// Controls: the scalar arms must keep their exact renderings so the
-	// fix cannot regress them.
-	if got := sqlDefault(schema.Field{Default: "o'brien"}); got != "'o''brien'" {
-		t.Errorf("[kiln/db] string escaping regressed: %s", got)
-	}
-	if got := sqlDefault(schema.Field{Default: 42}); got != "42" {
-		t.Errorf("[kiln/db] int default regressed: %s", got)
-	}
-	if got := sqlDefault(schema.Field{Default: true}); got != "1" {
-		t.Errorf("[kiln/db] bool default regressed: %s", got)
 	}
 }
 

@@ -49,26 +49,6 @@ func TestLinuxPlatformReadsTheInstallation(t *testing.T) {
 
 func TestLinuxPlatformNeedsAnIntactInstallation(t *testing.T) {
 	spec := linuxbundletest.Default("1.0.0")
-	rewriteReceipt := func(t *testing.T, dir string, r linuxbundle.Receipt) {
-		root, err := os.OpenRoot(dir)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer root.Close()
-		if err := root.Remove(linuxbundle.ReceiptName); err != nil {
-			t.Fatal(err)
-		}
-		if err := linuxbundle.WriteReceipt(root, r); err != nil {
-			t.Fatal(err)
-		}
-	}
-	manifestOf := func(t *testing.T, dir string) []byte {
-		raw, err := os.ReadFile(filepath.Join(dir, linuxbundle.ManifestName))
-		if err != nil {
-			t.Fatal(err)
-		}
-		return raw
-	}
 	cases := []struct {
 		name  string
 		setup func(t *testing.T, dir string) string
@@ -89,11 +69,11 @@ func TestLinuxPlatformNeedsAnIntactInstallation(t *testing.T) {
 			return filepath.Join(moved, "bin", spec.ID)
 		}, false},
 		{"a receipt for another manifest", func(t *testing.T, dir string) string {
-			rewriteReceipt(t, dir, linuxbundle.NewReceipt(spec.ID, []byte("{}"), testLauncher, testDesktop))
+			linuxbundletest.RewriteReceipt(t, dir, linuxbundle.NewReceipt(spec.ID, []byte("{}"), testLauncher, testDesktop))
 			return filepath.Join(dir, "bin", spec.ID)
 		}, true},
 		{"a receipt naming another app", func(t *testing.T, dir string) string {
-			rewriteReceipt(t, dir, linuxbundle.NewReceipt("dev.gofastr.other", manifestOf(t, dir), testLauncher, testDesktop))
+			linuxbundletest.RewriteReceipt(t, dir, linuxbundle.NewReceipt("dev.gofastr.other", linuxbundletest.InstalledManifest(t, dir), testLauncher, testDesktop))
 			return filepath.Join(dir, "bin", spec.ID)
 		}, true},
 		{"an apps directory others can write", func(t *testing.T, dir string) string {

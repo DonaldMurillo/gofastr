@@ -12,9 +12,9 @@ imports:
     instead: Take what a helper needs from the root as a parameter, or keep the helper in the root's test files.
 invariants:
   - id: only-tests-import-pmtestkit
-    rule: No non-test Go file under framework/ imports framework/internal/pmtestkit.
+    rule: No non-test Go file imports framework/internal/pmtestkit.
     enforced_by:
-      - test: framework/internal/pmtestkit.TestSweepOnlyTestFilesImportPmtestkit
+      - test: cmd/repolint.TestTestKitsAreImportedOnlyByTests
 decisions:
   - id: suites-outside-the-race-gate
     date: 2026-11-17

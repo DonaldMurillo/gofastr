@@ -446,14 +446,11 @@ func TestAssignAndGrantChangesHonorDeciderDeny(t *testing.T) {
 			if err := r.mgr.SetUserRoles(context.Background(), id, c.before); err != nil {
 				t.Fatal(err)
 			}
-			h := http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-				ctx := access.WithDecider(req.Context(), func(_ context.Context, _ []string, p access.Permission, _ access.Ref) access.Decision {
-					if p == "posts:read" {
-						return access.DecisionDeny
-					}
-					return access.DecisionAbstain
-				})
-				r.as(theAdmin).ServeHTTP(w, req.WithContext(ctx))
+			h := r.asAdminDeciding(func(p access.Permission) access.Decision {
+				if p == "posts:read" {
+					return access.DecisionDeny
+				}
+				return access.DecisionAbstain
 			})
 			c.data["user_id"] = id
 			if rr := rpc(h, "/admin/rbac/"+c.path, c.data); rr.Code != http.StatusForbidden {
@@ -469,6 +466,44 @@ func TestAssignAndGrantChangesHonorDeciderDeny(t *testing.T) {
 	}
 }
 
+// asAdminDeciding serves the admin as theAdmin with decide as the
+// request's access.Decider.
+func (r *rbacEnv) asAdminDeciding(decide func(access.Permission) access.Decision) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		ctx := access.WithDecider(req.Context(), func(_ context.Context, _ []string, p access.Permission, _ access.Ref) access.Decision {
+			return decide(p)
+		})
+		r.as(theAdmin).ServeHTTP(w, req.WithContext(ctx))
+	})
+}
+
+// voteOnWildcard casts vote on "*", denies posts:read and abstains on
+// everything else.
+func voteOnWildcard(vote access.Decision) func(access.Permission) access.Decision {
+	return func(p access.Permission) access.Decision {
+		switch p {
+		case access.Wildcard:
+			return vote
+		case "posts:read":
+			return access.DecisionDeny
+		default:
+			return access.DecisionAbstain
+		}
+	}
+}
+
+// wildcardVotes are the Decider's votes on "*" and the status a change
+// that moves "*" answers under each.
+var wildcardVotes = []struct {
+	name string
+	vote access.Decision
+	want int
+}{
+	{"abstain", access.DecisionAbstain, http.StatusForbidden},
+	{"deny", access.DecisionDeny, http.StatusForbidden},
+	{"allow", access.DecisionAllow, http.StatusNoContent},
+}
+
 func TestWildcardRoleChangesRequireDeciderAllow(t *testing.T) {
 	const wildcardRole = "platform"
 	for _, change := range []struct {
@@ -479,15 +514,7 @@ func TestWildcardRoleChangesRequireDeciderAllow(t *testing.T) {
 		{name: "assign", before: nil, after: []string{wildcardRole}},
 		{name: "remove", before: []string{wildcardRole}, after: nil},
 	} {
-		for _, decision := range []struct {
-			name string
-			vote access.Decision
-			want int
-		}{
-			{"abstain", access.DecisionAbstain, http.StatusForbidden},
-			{"deny", access.DecisionDeny, http.StatusForbidden},
-			{"allow", access.DecisionAllow, http.StatusNoContent},
-		} {
+		for _, decision := range wildcardVotes {
 			t.Run(change.name+"/"+decision.name, func(t *testing.T) {
 				r := newRBACEnv(t, Config{})
 				if err := r.policy.Grant(wildcardRole, access.Wildcard); err != nil {
@@ -497,19 +524,7 @@ func TestWildcardRoleChangesRequireDeciderAllow(t *testing.T) {
 				if err := r.mgr.SetUserRoles(t.Context(), id, change.before); err != nil {
 					t.Fatal(err)
 				}
-				h := http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-					ctx := access.WithDecider(req.Context(), func(_ context.Context, _ []string, p access.Permission, _ access.Ref) access.Decision {
-						switch p {
-						case access.Wildcard:
-							return decision.vote
-						case "posts:read":
-							return access.DecisionDeny
-						default:
-							return access.DecisionAbstain
-						}
-					})
-					r.as(theAdmin).ServeHTTP(w, req.WithContext(ctx))
-				})
+				h := r.asAdminDeciding(voteOnWildcard(decision.vote))
 				rr := rpc(h, "/admin/rbac/_assign", map[string]any{"user_id": id, "roles": strings.Join(change.after, ",")})
 				if rr.Code != decision.want {
 					t.Errorf("status = %d, want %d, body = %s", rr.Code, decision.want, rr.Body)
@@ -534,30 +549,10 @@ func TestWildcardGrantRequiresDeciderAllow(t *testing.T) {
 		{"/admin/rbac/_grant", map[string]any{"role": "editor", "permission": "*"}},
 		{"/admin/rbac/_permissions", map[string]any{"role": "editor", "permission": []any{"posts:read", "*"}, "grant": []any{"0:0", "0:1"}}},
 	} {
-		for _, decision := range []struct {
-			name string
-			vote access.Decision
-			want int
-		}{
-			{"abstain", access.DecisionAbstain, http.StatusForbidden},
-			{"deny", access.DecisionDeny, http.StatusForbidden},
-			{"allow", access.DecisionAllow, http.StatusNoContent},
-		} {
+		for _, decision := range wildcardVotes {
 			t.Run(route.path+"/"+decision.name, func(t *testing.T) {
 				r := newRBACEnv(t, Config{})
-				h := http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-					ctx := access.WithDecider(req.Context(), func(_ context.Context, _ []string, p access.Permission, _ access.Ref) access.Decision {
-						switch p {
-						case access.Wildcard:
-							return decision.vote
-						case "posts:read":
-							return access.DecisionDeny
-						default:
-							return access.DecisionAbstain
-						}
-					})
-					r.as(theAdmin).ServeHTTP(w, req.WithContext(ctx))
-				})
+				h := r.asAdminDeciding(voteOnWildcard(decision.vote))
 				rr := rpc(h, route.path, route.fields)
 				if rr.Code != decision.want {
 					t.Errorf("status = %d, want %d, body = %s", rr.Code, decision.want, rr.Body)

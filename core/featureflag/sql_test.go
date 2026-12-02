@@ -6,17 +6,12 @@ import (
 	"reflect"
 	"testing"
 
-	_ "github.com/DonaldMurillo/gofastr/sqlite/stdlib"
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 )
 
 func openSQLStore(t *testing.T) (*sql.DB, *SQLStore) {
 	t.Helper()
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Fatalf("open: %v", err)
-	}
-	db.SetMaxOpenConns(1)
-	t.Cleanup(func() { db.Close() })
+	db := sqltest.OpenMemory(t)
 	s, err := NewSQLStore(db)
 	if err != nil {
 		t.Fatalf("new: %v", err)

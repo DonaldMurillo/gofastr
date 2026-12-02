@@ -39,6 +39,21 @@ func batchEnvelopeRequest(t *testing.T, method, body string) *http.Request {
 	return req
 }
 
+// batchCreateRefused posts body to an empty posts _batch and wants a 400
+// with no row stored; what names the key the body smuggles.
+func batchCreateRefused(t *testing.T, body, what string) {
+	t.Helper()
+	ch, db := batchEnvelopeHandler(t)
+	rec := httptest.NewRecorder()
+	ch.BatchCreate()(rec, batchEnvelopeRequest(t, http.MethodPost, body))
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("SECURITY: [strict-json] POST _batch with %s returned %d, want 400. Body: %s", what, rec.Code, rec.Body.String())
+	}
+	if n := countPosts(t, db); n != 0 {
+		t.Fatalf("SECURITY: [strict-json] a batch with %s persisted %d rows, want 0", what, n)
+	}
+}
+
 func countPosts(t *testing.T, db *sql.DB) int {
 	t.Helper()
 	var n int
@@ -64,18 +79,9 @@ func postTitle(t *testing.T, db *sql.DB, id string) string {
 // executor runs the attacker's.
 func TestBatchEnvelopeRejectsDuplicateKeys(t *testing.T) {
 	t.Run("create", func(t *testing.T) {
-		ch, db := batchEnvelopeHandler(t)
-		req := batchEnvelopeRequest(t, http.MethodPost,
-			`{"items":[{"title":"benign"}],"items":[{"title":"evil-dup"}]}`)
-		rec := httptest.NewRecorder()
-		ch.BatchCreate()(rec, req)
-
-		if rec.Code != http.StatusBadRequest {
-			t.Fatalf("SECURITY: [strict-json] POST _batch with duplicated top-level key %q returned %d, want 400. Attack: last-key-wins smuggles the second items array past first-occurrence validators. Body: %s", "items", rec.Code, rec.Body.String())
-		}
-		if n := countPosts(t, db); n != 0 {
-			t.Fatalf("SECURITY: [strict-json] duplicated-key batch persisted %d rows, want 0", n)
-		}
+		// Attack: last-key-wins smuggles the second items array past
+		// first-occurrence validators.
+		batchCreateRefused(t, `{"items":[{"title":"benign"}],"items":[{"title":"evil-dup"}]}`, `duplicated top-level key "items"`)
 	})
 
 	t.Run("update", func(t *testing.T) {
@@ -120,18 +126,7 @@ func TestBatchEnvelopeRejectsDuplicateKeys(t *testing.T) {
 // exact-tag requirement.
 func TestBatchEnvelopeRejectsCaseFoldedKey(t *testing.T) {
 	t.Run("create", func(t *testing.T) {
-		ch, db := batchEnvelopeHandler(t)
-		req := batchEnvelopeRequest(t, http.MethodPost,
-			`{"Items":[{"title":"evil-fold"}]}`)
-		rec := httptest.NewRecorder()
-		ch.BatchCreate()(rec, req)
-
-		if rec.Code != http.StatusBadRequest {
-			t.Fatalf("SECURITY: [strict-json] POST _batch with case-folded key %q returned %d, want 400. Body: %s", "Items", rec.Code, rec.Body.String())
-		}
-		if n := countPosts(t, db); n != 0 {
-			t.Fatalf("SECURITY: [strict-json] case-folded batch persisted %d rows, want 0", n)
-		}
+		batchCreateRefused(t, `{"Items":[{"title":"evil-fold"}]}`, `case-folded key "Items"`)
 	})
 
 	t.Run("delete", func(t *testing.T) {
@@ -155,18 +150,7 @@ func TestBatchEnvelopeRejectsCaseFoldedKey(t *testing.T) {
 // mirroring bindBody's DisallowUnknownFields + exact-tag check, so the
 // envelope cannot carry extra fields only some parsers see.
 func TestBatchEnvelopeRejectsUnknownKey(t *testing.T) {
-	ch, db := batchEnvelopeHandler(t)
-	req := batchEnvelopeRequest(t, http.MethodPost,
-		`{"items":[{"title":"a"}],"smuggled":"x"}`)
-	rec := httptest.NewRecorder()
-	ch.BatchCreate()(rec, req)
-
-	if rec.Code != http.StatusBadRequest {
-		t.Fatalf("SECURITY: [strict-json] POST _batch with unknown top-level key %q returned %d, want 400. Body: %s", "smuggled", rec.Code, rec.Body.String())
-	}
-	if n := countPosts(t, db); n != 0 {
-		t.Fatalf("SECURITY: [strict-json] unknown-key batch persisted %d rows, want 0", n)
-	}
+	batchCreateRefused(t, `{"items":[{"title":"a"}],"smuggled":"x"}`, `unknown top-level key "smuggled"`)
 }
 
 // TestBatchEnvelopeAcceptsSingleKeyBody is the happy path: a clean

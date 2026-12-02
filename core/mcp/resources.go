@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"strings"
 
 	"github.com/DonaldMurillo/gofastr/core/handler"
 )
@@ -116,14 +115,10 @@ type resourceContentItem struct {
 }
 
 func (s *Server) handleResourcesList(ctx context.Context, req Request) Response {
-	return gatedListResponse(s, ctx, req, "resources/list",
-		func() map[string]Resource { return s.resources },
-		func(r Resource) func(context.Context) error { return r.gate },
-		func(a, b Resource) int { return strings.Compare(a.URI, b.URI) },
+	return gatedListResponse(s, ctx, req, "resources/list", func() map[string]Resource { return s.resources },
 		func(page []Resource, next string) any {
 			return resourcesListResult{Resources: requiredArray(page), NextCursor: next}
-		},
-	)
+		})
 }
 
 func (s *Server) handleResourcesRead(ctx context.Context, req Request) Response {

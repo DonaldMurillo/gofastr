@@ -10,21 +10,11 @@ import (
 	"time"
 )
 
+// newProdTestManager is a production-mode core manager; it only allows
+// the memory session store unit tests run on.
 func newProdTestManager(t *testing.T) (*AuthManager, *memoryUserStore) {
 	t.Helper()
-	userStore := newMemoryUserStore()
-	mgr := New(AuthConfig{
-		JWTSecret:           "test-secret",
-		JWTExpiry:           time.Hour,
-		SessionTTL:          24 * time.Hour,
-		UserStore:           userStore,
-		AllowInMemoryStores: true, // unit tests run on the memory session store
-	})
-	mgr.Use(NewCorePlugin())
-	if err := mgr.Init(nil); err != nil {
-		t.Fatalf("Init: %v", err)
-	}
-	return mgr, userStore
+	return newCoreManager(t, func(c *AuthConfig) { c.AllowInMemoryStores = true })
 }
 
 func TestJWTRejectsFutureIssuedAt(t *testing.T) {
