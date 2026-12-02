@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/project"
+	"github.com/DonaldMurillo/gofastr/internal/treetest"
 )
 
 // The dev loop's go list and go build stamped version control info, so
@@ -26,7 +27,7 @@ func TestDevGoCommandsRunNoGit(t *testing.T) {
 		t.Skip("git not installed")
 	}
 	root := t.TempDir()
-	writeTree(t, root, map[string]string{
+	treetest.Write(t, root, map[string]string{
 		"go.mod":  "module example.com/vcs\n\ngo 1.22\n",
 		"main.go": "package main\n\nfunc main() {}\n",
 	})

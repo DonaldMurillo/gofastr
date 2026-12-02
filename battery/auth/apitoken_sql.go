@@ -20,26 +20,22 @@ type SQLAPITokenStore struct {
 }
 
 // SQLAPITokenStoreOption tunes NewSQLAPITokenStore.
-type SQLAPITokenStoreOption func(*sqlAPITokenStoreConfig)
+type SQLAPITokenStoreOption func(*sqlTableConfig)
 
-type sqlAPITokenStoreConfig struct {
+type sqlTableConfig struct {
 	table string
 }
 
 // WithAPITokenTable sets the token table name (default auth_api_tokens).
 func WithAPITokenTable(name string) SQLAPITokenStoreOption {
-	return func(c *sqlAPITokenStoreConfig) { c.table = name }
+	return func(c *sqlTableConfig) { c.table = name }
 }
 
 // NewSQLAPITokenStore creates the token table and returns the store.
 func NewSQLAPITokenStore(db *sql.DB, opts ...SQLAPITokenStoreOption) (*SQLAPITokenStore, error) {
-	c := sqlAPITokenStoreConfig{table: "auth_api_tokens"}
-	for _, o := range opts {
-		o(&c)
-	}
-	return initSQLStore(db, "NewSQLAPITokenStore", "api-token", c.table,
+	return initSQLStore(db, "NewSQLAPITokenStore", "api-token", "auth_api_tokens", opts,
 		func(db *sql.DB, table string) *SQLAPITokenStore { return &SQLAPITokenStore{db: db, table: table} },
-		func(s *SQLAPITokenStore) error { return s.ensureSchema(context.Background()) },
+		(*SQLAPITokenStore).ensureSchema,
 	)
 }
 
@@ -207,32 +203,29 @@ type SQLServiceAccountStore struct {
 }
 
 // SQLServiceAccountStoreOption tunes NewSQLServiceAccountStore.
-type SQLServiceAccountStoreOption func(*sqlServiceAccountStoreConfig)
-
-type sqlServiceAccountStoreConfig struct {
-	table string
-}
+type SQLServiceAccountStoreOption func(*sqlTableConfig)
 
 // WithServiceAccountTable sets the table name (default auth_service_accounts).
 func WithServiceAccountTable(name string) SQLServiceAccountStoreOption {
-	return func(c *sqlServiceAccountStoreConfig) { c.table = name }
+	return func(c *sqlTableConfig) { c.table = name }
 }
 
 // NewSQLServiceAccountStore creates the table and returns the store.
 func NewSQLServiceAccountStore(db *sql.DB, opts ...SQLServiceAccountStoreOption) (*SQLServiceAccountStore, error) {
-	c := sqlServiceAccountStoreConfig{table: "auth_service_accounts"}
-	for _, o := range opts {
-		o(&c)
-	}
-	return initSQLStore(db, "NewSQLServiceAccountStore", "service-account", c.table,
+	return initSQLStore(db, "NewSQLServiceAccountStore", "service-account", "auth_service_accounts", opts,
 		func(db *sql.DB, table string) *SQLServiceAccountStore {
 			return &SQLServiceAccountStore{db: db, table: table}
 		},
-		func(s *SQLServiceAccountStore) error { return s.ensureSchema(context.Background()) },
+		(*SQLServiceAccountStore).ensureSchema,
 	)
 }
 
-func initSQLStore[S any](db *sql.DB, ctorName, kind, table string, build func(db *sql.DB, table string) S, ensure func(S) error) (S, error) {
+func initSQLStore[S any, O ~func(*sqlTableConfig)](db *sql.DB, ctorName, kind, defaultTable string, opts []O, build func(db *sql.DB, table string) S, ensure func(S, context.Context) error) (S, error) {
+	c := sqlTableConfig{table: defaultTable}
+	for _, o := range opts {
+		o(&c)
+	}
+	table := c.table
 	var zero S
 	if db == nil {
 		return zero, fmt.Errorf("auth: %s: db is nil", ctorName)
@@ -241,7 +234,7 @@ func initSQLStore[S any](db *sql.DB, ctorName, kind, table string, build func(db
 		return zero, fmt.Errorf("auth: %s table %q: %w", kind, table, err)
 	}
 	s := build(db, table)
-	if err := ensure(s); err != nil {
+	if err := ensure(s, context.Background()); err != nil {
 		return zero, fmt.Errorf("auth: create %s table: %w", kind, err)
 	}
 	return s, nil

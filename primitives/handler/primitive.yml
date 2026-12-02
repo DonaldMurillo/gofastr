@@ -6,6 +6,7 @@ code:
   - core/handler/respond.go
   - core/handler/context.go
   - core/handler/principal.go
+  - internal/handlertest/
 docs:
   - framework/docs/content/core-packages.md
 invariants:
@@ -37,6 +38,12 @@ invariants:
       - battery/auth/password_change.go
       - battery/admin/opspost.go
       - framework/crud/crud.go
+  - id: envelope-cases-in-one-place
+    rule: handlertest.CheckEnvelope holds the envelope cases a package's own error writer is checked against, and no non-test Go file imports handlertest.
+    enforced_by:
+      - test: battery/auth.TestAuthErrorIsTheHandlerEnvelope
+      - test: framework/crud.TestCRUDErrorIsTheHandlerEnvelope
+      - test: cmd/repolint.TestTestKitsAreImportedOnlyByTests
   - id: respond-shapes
     rule: Respond answers nil or a typed nil pointer 204, a nil slice or map 200 null, a ResponseType with its control-stripped Content-Type (octet-stream when empty) and nosniff, and any other value as JSON encoded before the status, so a value JSON cannot encode is a 500.
     enforced_by:

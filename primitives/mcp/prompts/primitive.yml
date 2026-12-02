@@ -32,6 +32,16 @@ invariants:
       - core/mcp/cursor.go
       - core/mcp/resources.go
       - core/mcp/resource_templates.go
+  - id: gated-lists-share-one-handler
+    rule: prompts/list, resources/list and resources/templates/list each pass only their registry and result wrapper to gatedListResponse, which gates each item by its listGate and sorts by its listKey (a prompt's name, a resource's URI, a template's uriTemplate).
+    enforced_by:
+      - test: core/mcp.TestGatedListsSortByTheirKey
+      - test: core/mcp.TestGatedPromptHiddenFromList
+      - test: core/mcp.TestGatedResourceHiddenFromList
+      - test: core/mcp.TestGatedTemplateHiddenFromList
+    applies:
+      - core/mcp/resources.go
+      - core/mcp/resource_templates.go
 decisions:
   - id: one-gated-list-handler
     date: 2026-11-19

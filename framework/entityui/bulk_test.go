@@ -2,7 +2,6 @@ package entityui
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -19,6 +18,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/schema"
 	"github.com/DonaldMurillo/gofastr/framework/access"
 	"github.com/DonaldMurillo/gofastr/framework/entity"
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 )
 
 // postBulk posts body to the invoices bulk handler as ctx's caller and
@@ -52,32 +52,10 @@ func bulkCtx(u string, policy *access.RolePolicy, roles ...string) context.Conte
 	return ctx
 }
 
-// sortedIDs runs query (one id column) and returns the ids it read.
-func sortedIDs(t *testing.T, db *sql.DB, query string) []string {
-	t.Helper()
-	rows, err := db.Query(query)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer rows.Close()
-	var out []string
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			t.Fatal(err)
-		}
-		out = append(out, id)
-	}
-	if err := rows.Err(); err != nil {
-		t.Fatal(err)
-	}
-	return out
-}
-
 // invoiceIDs reads the invoice ids left, sorted.
 func invoiceIDs(t *testing.T, x *testUI) []string {
 	t.Helper()
-	return sortedIDs(t, x.db, `SELECT id FROM invoices ORDER BY id`)
+	return sqltest.Column(t, x.db, `SELECT id FROM invoices ORDER BY id`)
 }
 
 func invoiceStatus(t *testing.T, x *testUI, id string) string {

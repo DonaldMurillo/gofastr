@@ -13,7 +13,8 @@ invariants:
       - test: framework/internal/jpegtest.TestFixturesDecodeAndCostWhatTheyClaim
   - id: test-only
     rule: Only _test.go files import jpegtest, so it never links into a binary.
-    judge: Does this change import framework/internal/jpegtest from a non-test file?
+    enforced_by:
+      - test: cmd/repolint.TestTestKitsAreImportedOnlyByTests
 decisions:
   - id: eobrun-scans
     date: 2026-11-17

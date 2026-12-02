@@ -1,0 +1,13 @@
+primitive: treetest
+summary: The fixture file-tree writer tests across the module share, in internal/treetest.
+code:
+  - internal/treetest/
+invariants:
+  - id: only-tests-import-it
+    rule: Only _test.go files import treetest, so it never links into a binary.
+    enforced_by:
+      - test: cmd/repolint.TestTestKitsAreImportedOnlyByTests
+  - id: writes-every-file-under-root
+    rule: Write puts each slash-separated path under root with its body, creates missing parent directories owner-only, and replaces a file already there.
+    enforced_by:
+      - test: internal/treetest.TestWriteMakesEveryFileUnderRoot

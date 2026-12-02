@@ -36,9 +36,10 @@ invariants:
       - test: battery/desktop.TestDeepLinkBeforeFlushKeepsArrivalOrder
       - test: battery/desktop.TestDeepLinksQueueUntilWindow
   - id: delivery-waits-for-the-runtime
-    rule: Delivery waits, up to deepLinkPageWait, until a window that can evaluate scripts reports the runtime's navigate before it evaluates the navigation.
+    rule: Delivery waits, up to deepLinkPageWait, until a window that can evaluate scripts reports both the runtime's navigate and the desktop module's _dispatch before it evaluates the navigation and emits the deep_link event, since bridge.js loads that module after the core runtime and an event sent before it is dropped.
     enforced_by:
       - test: battery/desktop.TestDeepLinkWaitsForThePageRuntime
+      - test: battery/desktop.TestDeepLinkWaitsForTheDesktopModule
   - id: delivery-panic-contained
     rule: A panic during one delivery on the drain goroutine is recovered and logged, and the drain carries on.
     enforced_by:

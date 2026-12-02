@@ -8,7 +8,9 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -79,23 +81,7 @@ func emitThemeGoSourceWithDoc(t style.Theme, pkgName string, doc []string) ([]by
 		b.WriteString("\t},\n")
 	}
 
-	emitColorSet(&b, &t.Colors)
-	emitSpacingScale(&b, &t.Spacing)
-	emitRadiusSet(&b, &t.Radii)
-	emitStrokeSet(&b, &t.Strokes)
-	emitLeadingSet(&b, &t.Leading)
-	emitTrackingSet(&b, &t.Tracking)
-	emitOpacitySet(&b, &t.Opacities)
-	emitFontSet(&b, &t.Fonts)
-	emitBreakpointSet(&b, &t.Breakpoints)
-	emitShadowSet(&b, &t.Shadows)
-	emitZIndexSet(&b, &t.ZIndex)
-	emitDurationSet(&b, &t.Durations)
-	emitEasingSet(&b, &t.Easings)
-	emitFontSizeSet(&b, &t.Typography)
-	emitFontWeightSet(&b, &t.FontWeights)
-	emitLayoutSet(&b, &t.Layout)
-	emitCodeSet(&b, &t.Code)
+	emitTokenSets(&b, &t)
 
 	b.WriteString("}\n\n")
 	b.WriteString("// init fills in token Names from struct-field paths. After this\n")
@@ -111,185 +97,53 @@ func emitThemeGoSourceWithDoc(t style.Theme, pkgName string, doc []string) ([]by
 	return formatted, nil
 }
 
-func emitColorSet(b *strings.Builder, c *style.ColorSet) {
-	b.WriteString("\tColors: style.ColorSet{\n")
-	emitColor(b, "Primary", c.Primary)
-	emitColor(b, "PrimaryFg", c.PrimaryFg)
-	emitColor(b, "Secondary", c.Secondary)
-	emitColor(b, "SecondaryFg", c.SecondaryFg)
-	emitColor(b, "Background", c.Background)
-	emitColor(b, "Surface", c.Surface)
-	emitColor(b, "SurfaceSoft", c.SurfaceSoft)
-	emitColor(b, "Text", c.Text)
-	emitColor(b, "TextMuted", c.TextMuted)
-	emitColor(b, "TextSubtle", c.TextSubtle)
-	emitColor(b, "Border", c.Border)
-	emitColor(b, "BorderStrong", c.BorderStrong)
-	emitColor(b, "Danger", c.Danger)
-	emitColor(b, "DangerFg", c.DangerFg)
-	emitColor(b, "Success", c.Success)
-	emitColor(b, "Warning", c.Warning)
-	emitColor(b, "Info", c.Info)
-	emitColor(b, "Accent", c.Accent)
-	emitColor(b, "CodeSurface", c.CodeSurface)
-	emitColor(b, "CodeText", c.CodeText)
-	emitColor(b, "CodeBorder", c.CodeBorder)
-	b.WriteString("\t},\n")
-}
-
-func emitColor(b *strings.Builder, field string, c style.Color) {
-	fmt.Fprintf(b, "\t\t%s: style.Color{Value: %q},\n", field, c.Value)
-}
-
-func emitSpacingScale(b *strings.Builder, s *style.SpacingScale) {
-	b.WriteString("\tSpacing: style.SpacingScale{\n")
-	emitSpacing(b, "XS", s.XS)
-	emitSpacing(b, "SM", s.SM)
-	emitSpacing(b, "MD", s.MD)
-	emitSpacing(b, "LG", s.LG)
-	emitSpacing(b, "XL", s.XL)
-	emitSpacing(b, "XXL", s.XXL)
-	emitSpacing(b, "XXXL", s.XXXL)
-	b.WriteString("\t},\n")
-}
-
-func emitSpacing(b *strings.Builder, field string, s style.Spacing) {
-	fmt.Fprintf(b, "\t\t%s: style.Spacing{Value: %d},\n", field, s.Value)
-}
-
-func emitRadiusSet(b *strings.Builder, r *style.RadiusSet) {
-	b.WriteString("\tRadii: style.RadiusSet{\n")
-	fmt.Fprintf(b, "\t\tNone: style.Radius{Name: %q, Value: %d},\n", "none", r.None.Value)
-	fmt.Fprintf(b, "\t\tSM:   style.Radius{Value: %d},\n", r.SM.Value)
-	fmt.Fprintf(b, "\t\tMD:   style.Radius{Value: %d},\n", r.MD.Value)
-	fmt.Fprintf(b, "\t\tLG:   style.Radius{Value: %d},\n", r.LG.Value)
-	fmt.Fprintf(b, "\t\tXL:   style.Radius{Value: %d},\n", r.XL.Value)
-	fmt.Fprintf(b, "\t\tFull: style.Radius{Value: %d},\n", r.Full.Value)
-	b.WriteString("\t},\n")
-}
-
-func emitStrokeSet(b *strings.Builder, s *style.StrokeSet) {
-	b.WriteString("\tStrokes: style.StrokeSet{\n")
-	emitStroke(b, "Thin", s.Thin)
-	emitStroke(b, "Thick", s.Thick)
-	emitStroke(b, "Focus", s.Focus)
-	emitStroke(b, "FocusOffset", s.FocusOffset)
-	b.WriteString("\t},\n")
-}
-
-func emitStroke(b *strings.Builder, field string, s style.Stroke) {
-	if s.Value != "" {
-		fmt.Fprintf(b, "\t\t%s: style.Stroke{Value: %q},\n", field, s.Value)
+// emitTokenSets writes each struct field of t, a token set, as a composite
+// literal of its tokens in declaration order.
+func emitTokenSets(b *strings.Builder, t *style.Theme) {
+	tv := reflect.ValueOf(t).Elem()
+	for i := range tv.NumField() {
+		set := tv.Field(i)
+		if set.Kind() != reflect.Struct {
+			continue
+		}
+		setField, setType := tv.Type().Field(i).Name, set.Type().Name()
+		if !token.IsIdentifier(setField) || !token.IsIdentifier(setType) {
+			panic("themecmd: token set " + setField + " is not a Go identifier")
+		}
+		fmt.Fprintf(b, "\t%s: style.%s{\n", setField, setType)
+		for j := range set.NumField() {
+			tok := set.Field(j)
+			v := tok.FieldByName("Value")
+			if v.Kind() == reflect.String && v.String() == "" && optionalToken[tok.Type()] {
+				continue
+			}
+			tokField, tokType := set.Type().Field(j).Name, tok.Type().Name()
+			if !token.IsIdentifier(tokField) || !token.IsIdentifier(tokType) {
+				panic("themecmd: token " + tokField + " is not a Go identifier")
+			}
+			fmt.Fprintf(b, "\t\t%s: style.%s{Value: %s},\n", tokField, tokType, tokenLiteral(v))
+		}
+		b.WriteString("\t},\n")
 	}
 }
 
-func emitLeadingSet(b *strings.Builder, s *style.LeadingSet) {
-	b.WriteString("\tLeading: style.LeadingSet{\n")
-	emitLineHeight(b, "Tight", s.Tight)
-	emitLineHeight(b, "Snug", s.Snug)
-	emitLineHeight(b, "Normal", s.Normal)
-	emitLineHeight(b, "Relaxed", s.Relaxed)
-	b.WriteString("\t},\n")
+var optionalToken = map[reflect.Type]bool{
+	reflect.TypeFor[style.Stroke]():        true,
+	reflect.TypeFor[style.LineHeight]():    true,
+	reflect.TypeFor[style.LetterSpacing](): true,
+	reflect.TypeFor[style.Opacity]():       true,
 }
 
-func emitLineHeight(b *strings.Builder, field string, l style.LineHeight) {
-	if l.Value != "" {
-		fmt.Fprintf(b, "\t\t%s: style.LineHeight{Value: %q},\n", field, l.Value)
+func tokenLiteral(v reflect.Value) string {
+	switch {
+	case v.Type() == reflect.TypeFor[time.Duration]():
+		return durationLiteral(time.Duration(v.Int()))
+	case v.Kind() == reflect.String:
+		return strconv.Quote(v.String())
+	case v.CanInt():
+		return strconv.FormatInt(v.Int(), 10)
 	}
-}
-
-func emitTrackingSet(b *strings.Builder, s *style.TrackingSet) {
-	b.WriteString("\tTracking: style.TrackingSet{\n")
-	emitLetterSpacing(b, "Tighter", s.Tighter)
-	emitLetterSpacing(b, "Tight", s.Tight)
-	emitLetterSpacing(b, "Snug", s.Snug)
-	emitLetterSpacing(b, "Wide", s.Wide)
-	emitLetterSpacing(b, "Wider", s.Wider)
-	b.WriteString("\t},\n")
-}
-
-func emitLetterSpacing(b *strings.Builder, field string, l style.LetterSpacing) {
-	if l.Value != "" {
-		fmt.Fprintf(b, "\t\t%s: style.LetterSpacing{Value: %q},\n", field, l.Value)
-	}
-}
-
-func emitOpacitySet(b *strings.Builder, s *style.OpacitySet) {
-	b.WriteString("\tOpacities: style.OpacitySet{\n")
-	emitOpacity(b, "Faint", s.Faint)
-	emitOpacity(b, "Disabled", s.Disabled)
-	emitOpacity(b, "Muted", s.Muted)
-	b.WriteString("\t},\n")
-}
-
-func emitOpacity(b *strings.Builder, field string, o style.Opacity) {
-	if o.Value != "" {
-		fmt.Fprintf(b, "\t\t%s: style.Opacity{Value: %q},\n", field, o.Value)
-	}
-}
-
-func emitFontSet(b *strings.Builder, f *style.FontSet) {
-	b.WriteString("\tFonts: style.FontSet{\n")
-	emitFont(b, "Body", f.Body)
-	emitFont(b, "Heading", f.Heading)
-	emitFont(b, "Mono", f.Mono)
-	b.WriteString("\t},\n")
-}
-
-func emitFont(b *strings.Builder, field string, f style.Font) {
-	fmt.Fprintf(b, "\t\t%s: style.Font{Value: %q},\n", field, f.Value)
-}
-
-func emitBreakpointSet(b *strings.Builder, bp *style.BreakpointSet) {
-	b.WriteString("\tBreakpoints: style.BreakpointSet{\n")
-	fmt.Fprintf(b, "\t\tSM:  style.Breakpoint{Value: %d},\n", bp.SM.Value)
-	fmt.Fprintf(b, "\t\tMD:  style.Breakpoint{Value: %d},\n", bp.MD.Value)
-	fmt.Fprintf(b, "\t\tLG:  style.Breakpoint{Value: %d},\n", bp.LG.Value)
-	fmt.Fprintf(b, "\t\tXL:  style.Breakpoint{Value: %d},\n", bp.XL.Value)
-	fmt.Fprintf(b, "\t\tXXL: style.Breakpoint{Value: %d},\n", bp.XXL.Value)
-	b.WriteString("\t},\n")
-}
-
-func emitShadowSet(b *strings.Builder, s *style.ShadowSet) {
-	b.WriteString("\tShadows: style.ShadowSet{\n")
-	emitShadow(b, "None", s.None)
-	emitShadow(b, "XS", s.XS)
-	emitShadow(b, "SM", s.SM)
-	emitShadow(b, "MD", s.MD)
-	emitShadow(b, "LG", s.LG)
-	emitShadow(b, "XL", s.XL)
-	b.WriteString("\t},\n")
-}
-
-func emitShadow(b *strings.Builder, field string, s style.Shadow) {
-	fmt.Fprintf(b, "\t\t%s: style.Shadow{Value: %q},\n", field, s.Value)
-}
-
-func emitZIndexSet(b *strings.Builder, z *style.ZIndexSet) {
-	b.WriteString("\tZIndex: style.ZIndexSet{\n")
-	fmt.Fprintf(b, "\t\tDropdown: style.ZIndexValue{Value: %d},\n", z.Dropdown.Value)
-	fmt.Fprintf(b, "\t\tSticky:   style.ZIndexValue{Value: %d},\n", z.Sticky.Value)
-	fmt.Fprintf(b, "\t\tModal:    style.ZIndexValue{Value: %d},\n", z.Modal.Value)
-	fmt.Fprintf(b, "\t\tPopover:  style.ZIndexValue{Value: %d},\n", z.Popover.Value)
-	fmt.Fprintf(b, "\t\tToast:    style.ZIndexValue{Value: %d},\n", z.Toast.Value)
-	b.WriteString("\t},\n")
-}
-
-func emitDurationSet(b *strings.Builder, d *style.DurationSet) {
-	b.WriteString("\tDurations: style.DurationSet{\n")
-	emitDuration(b, "Fast", d.Fast)
-	emitDuration(b, "Normal", d.Normal)
-	emitDuration(b, "Slow", d.Slow)
-	emitDuration(b, "OverlayEnter", d.OverlayEnter)
-	emitDuration(b, "OverlayExit", d.OverlayExit)
-	emitDuration(b, "ToastEnter", d.ToastEnter)
-	emitDuration(b, "ToastExit", d.ToastExit)
-	emitDuration(b, "DropdownEnter", d.DropdownEnter)
-	b.WriteString("\t},\n")
-}
-
-func emitDuration(b *strings.Builder, field string, d style.Duration) {
-	fmt.Fprintf(b, "\t\t%s: style.Duration{Value: %s},\n", field, durationLiteral(d.Value))
+	panic("theme edit: no literal for a token value of type " + v.Type().String())
 }
 
 func durationLiteral(d time.Duration) string {
@@ -300,80 +154,6 @@ func durationLiteral(d time.Duration) string {
 		return fmt.Sprintf("%d * time.Microsecond", d/time.Microsecond)
 	}
 	return fmt.Sprintf("time.Duration(%d)", int64(d))
-}
-
-func emitEasingSet(b *strings.Builder, e *style.EasingSet) {
-	b.WriteString("\tEasings: style.EasingSet{\n")
-	emitEasing(b, "EaseOut", e.EaseOut)
-	emitEasing(b, "EaseIn", e.EaseIn)
-	emitEasing(b, "EaseInOut", e.EaseInOut)
-	emitEasing(b, "Spring", e.Spring)
-	b.WriteString("\t},\n")
-}
-
-func emitEasing(b *strings.Builder, field string, e style.Easing) {
-	fmt.Fprintf(b, "\t\t%s: style.Easing{Value: %q},\n", field, e.Value)
-}
-
-func emitFontSizeSet(b *strings.Builder, f *style.FontSizeSet) {
-	b.WriteString("\tTypography: style.FontSizeSet{\n")
-	emitFontSize(b, "XS", f.XS)
-	emitFontSize(b, "SM", f.SM)
-	emitFontSize(b, "Base", f.Base)
-	emitFontSize(b, "LG", f.LG)
-	emitFontSize(b, "XL", f.XL)
-	emitFontSize(b, "XXL", f.XXL)
-	emitFontSize(b, "XXXL", f.XXXL)
-	b.WriteString("\t},\n")
-}
-
-func emitFontSize(b *strings.Builder, field string, f style.FontSize) {
-	fmt.Fprintf(b, "\t\t%s: style.FontSize{Value: %q},\n", field, f.Value)
-}
-
-func emitFontWeightSet(b *strings.Builder, w *style.FontWeightSet) {
-	b.WriteString("\tFontWeights: style.FontWeightSet{\n")
-	emitFontWeight(b, "Normal", w.Normal)
-	emitFontWeight(b, "Medium", w.Medium)
-	emitFontWeight(b, "Semibold", w.Semibold)
-	emitFontWeight(b, "Bold", w.Bold)
-	b.WriteString("\t},\n")
-}
-
-func emitFontWeight(b *strings.Builder, field string, w style.FontWeight) {
-	fmt.Fprintf(b, "\t\t%s: style.FontWeight{Value: %d},\n", field, w.Value)
-}
-
-func emitLayoutSet(b *strings.Builder, l *style.LayoutSet) {
-	b.WriteString("\tLayout: style.LayoutSet{\n")
-	fmt.Fprintf(b, "\t\tTouchTarget: style.Spacing{Value: %d},\n", l.TouchTarget.Value)
-	emitSize(b, "PageWidth", l.PageWidth)
-	emitSize(b, "PageGutter", l.PageGutter)
-	emitSize(b, "HeaderHeight", l.HeaderHeight)
-	emitSize(b, "NarrowWidth", l.NarrowWidth)
-	emitSize(b, "ContentWidth", l.ContentWidth)
-	emitSize(b, "WideWidth", l.WideWidth)
-	b.WriteString("\t},\n")
-}
-
-func emitSize(b *strings.Builder, field string, s style.Size) {
-	fmt.Fprintf(b, "\t\t%s: style.Size{Value: %q},\n", field, s.Value)
-}
-
-func emitCodeSet(b *strings.Builder, c *style.CodeSet) {
-	b.WriteString("\tCode: style.CodeSet{\n")
-	emitCodeColor(b, "KW", c.KW)
-	emitCodeColor(b, "FN", c.FN)
-	emitCodeColor(b, "Str", c.Str)
-	emitCodeColor(b, "Num", c.Num)
-	emitCodeColor(b, "Com", c.Com)
-	emitCodeColor(b, "Type", c.Type)
-	emitCodeColor(b, "PN", c.PN)
-	b.WriteString("\t},\n")
-}
-
-func emitCodeColor(b *strings.Builder, field string, c style.CodeColor) {
-	fmt.Fprintf(b, "\t\t%s: style.CodeColor{Value: %q},\n", field, c.Value)
 }
 
 func packageNameForPath(p string) string {

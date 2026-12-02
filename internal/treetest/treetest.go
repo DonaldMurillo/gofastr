@@ -1,0 +1,44 @@
+// Package treetest writes the file trees tests build their fixtures from.
+package treetest
+
+import (
+	"maps"
+	"os"
+	"path/filepath"
+	"slices"
+	"testing"
+)
+
+// Write writes each slash-separated path in files, relative to root, with
+// its body, creating parent directories owner-only and files 0o600, and
+// replacing a file already there. It writes through os.Root, so no path
+// can leave root.
+func Write(t testing.TB, root string, files map[string]string) {
+	t.Helper()
+	r, err := os.OpenRoot(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	for _, name := range slices.Sorted(maps.Keys(files)) {
+		body, p := files[name], filepath.FromSlash(name)
+		if err := r.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		f, err := r.OpenFile(p, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := f.Chmod(0o600); err != nil {
+			f.Close()
+			t.Fatal(err)
+		}
+		if _, err := f.WriteString(body); err != nil {
+			f.Close()
+			t.Fatal(err)
+		}
+		if err := f.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+}

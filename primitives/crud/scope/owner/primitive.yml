@@ -2,6 +2,7 @@ primitive: crud.scope.owner
 summary: The one seam for who owns a row - the process-wide owner Extractor an auth battery installs, and the server-side cross-owner bypass.
 code:
   - framework/owner/
+  - framework/internal/ownertest/
 docs:
   - framework/docs/content/entity-declarations.md
   - framework/docs/content/auth.md
@@ -32,6 +33,11 @@ invariants:
   - id: cross-owner-only-server-side
     rule: AllowCrossOwner is set only from server-side Go behind the host's own permission check, never from client input and never on an auto-CRUD route's request context.
     judge: Does this change call owner.AllowCrossOwner on a value or branch a client controls, or put it on the context of an HTTP CRUD route?
+  - id: test-extractor-only-in-tests
+    rule: ownertest.Install maps only a user of its type parameter to that user's GetID, restores the previous extractor when the test ends, and no non-test Go file imports ownertest except pmtestkit.
+    enforced_by:
+      - test: framework/internal/ownertest.TestInstallOwnsOnlyItsUserTypeAndRestores
+      - test: cmd/repolint.TestTestKitsAreImportedOnlyByTests
 decisions:
   - id: extractor-is-a-seam
     date: 2026-11-17

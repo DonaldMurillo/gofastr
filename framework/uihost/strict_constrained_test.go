@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/app"
+	"github.com/DonaldMurillo/gofastr/core-ui/component"
 	"github.com/DonaldMurillo/gofastr/framework/axecov"
 )
 
@@ -34,7 +35,11 @@ func TestStrictChecksConstrainedRoutes(t *testing.T) {
 	}
 }
 
-func TestStrictAxeDemandsConstrainedRoute(t *testing.T) {
+// wantAxeDemanded registers screen at route beside a scanned "/" and wants
+// strict boot to demand route's axe scan until scanned, a concrete URL of
+// it, is recorded.
+func wantAxeDemanded(t *testing.T, route string, screen component.Component, scanned string) {
+	t.Helper()
 	t.Setenv("GOFASTR_AXE_COVERAGE_DIR", "") // cmd/affected sets it; this test resolves from cwd
 	t.Chdir(t.TempDir())
 	t.Setenv("GOFASTR_DEV", "1")
@@ -43,18 +48,22 @@ func TestStrictAxeDemandsConstrainedRoute(t *testing.T) {
 	}
 	a := app.NewApp("demo")
 	a.Register("/", &describedScreen{}, nil)
-	a.Register("/notes/:id:int", &intPathsScreen{}, nil)
+	a.Register(route, screen, nil)
 	msg := mountPanic(t, New(a, strictSiteOptions()...))
-	if !strings.Contains(msg, `axe coverage: screen "/notes/:id:int"`) {
-		t.Fatalf("uncovered constrained route not demanded:\n%s", msg)
+	if !strings.Contains(msg, `axe coverage: screen "`+route+`"`) {
+		t.Fatalf("unscanned route %s not demanded:\n%s", route, msg)
 	}
-	// A scan of a concrete URL covers it.
-	if err := axecov.Record(".", "/notes/1", "dark"); err != nil {
+	if err := axecov.Record(".", scanned, "dark"); err != nil {
 		t.Fatal(err)
 	}
 	if msg := mountPanic(t, New(a, strictSiteOptions()...)); msg != "" {
-		t.Fatalf("scanned constrained route still flagged:\n%s", msg)
+		t.Fatalf("route %s still flagged after a scan of %s:\n%s", route, scanned, msg)
 	}
+}
+
+// A scan of a concrete URL covers a constrained route.
+func TestStrictAxeDemandsConstrainedRoute(t *testing.T) {
+	wantAxeDemanded(t, "/notes/:id:int", &intPathsScreen{}, "/notes/1")
 }
 
 // A brace that never closes is a literal, not a parameter:
@@ -64,24 +73,5 @@ func TestStrictAxeDemandsConstrainedRoute(t *testing.T) {
 // any literal page instead of warning it invisible as a dynamic route
 // that declares no StaticPaths.
 func TestStrictAxeDemandsLiteralBraceRoute(t *testing.T) {
-	t.Setenv("GOFASTR_AXE_COVERAGE_DIR", "") // cmd/affected sets it; this test resolves from cwd
-	t.Chdir(t.TempDir())
-	t.Setenv("GOFASTR_DEV", "1")
-	if err := axecov.Record(".", "/", "dark"); err != nil {
-		t.Fatal(err)
-	}
-	a := app.NewApp("demo")
-	a.Register("/", &describedScreen{}, nil)
-	a.Register("/lit/{x", &describedScreen{}, nil)
-	msg := mountPanic(t, New(a, strictSiteOptions()...))
-	if !strings.Contains(msg, `axe coverage: screen "/lit/{x"`) {
-		t.Fatalf("literal-brace route not demanded:\n%s", msg)
-	}
-	// A scan of the literal path covers it.
-	if err := axecov.Record(".", "/lit/{x", "dark"); err != nil {
-		t.Fatal(err)
-	}
-	if msg := mountPanic(t, New(a, strictSiteOptions()...)); msg != "" {
-		t.Fatalf("scanned literal-brace route still flagged:\n%s", msg)
-	}
+	wantAxeDemanded(t, "/lit/{x", &describedScreen{}, "/lit/{x")
 }

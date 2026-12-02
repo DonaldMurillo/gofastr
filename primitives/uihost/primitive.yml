@@ -2,9 +2,14 @@ primitive: uihost
 summary: Serves pages, partials, islands, actions and assets to the runtime, server-rendered first.
 code:
   - framework/uihost/
+  - framework/internal/layouttest/
 docs:
   - core-ui/ARCHITECTURE.md
 invariants:
+  - id: layouttest-only-in-tests
+    rule: Only _test.go files import framework/internal/layouttest, so its fixture layouts never link into a binary.
+    enforced_by:
+      - test: cmd/repolint.TestTestKitsAreImportedOnlyByTests
   - id: in-page-state-stays-on-its-route
     rule: A screen's own sort, page and filter live in its query string, and a region embedded in a page is an island; neither gets a route of its own.
     enforced_by:

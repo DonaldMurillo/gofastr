@@ -296,40 +296,32 @@ func TestProcessFileFieldDeriveFailureOrphans(t *testing.T) {
 		return out
 	}
 
-	t.Run("derive failure must not orphan the saved primary", func(t *testing.T) {
-		store := &deleteLedgerStorage{}
-		_, err := file.ProcessFileField(context.Background(), store, bytes.NewReader(payload), "photo.png", "users", "avatar", file.WithImageDeriver(failingDeriver{}))
-		if err == nil {
-			t.Fatal("control: a failing deriver must still fail the upload")
-		}
-		if orphans := remaining(store); len(orphans) > 0 {
-			t.Fatalf("SECURITY: [filefield-orphan] upload was rejected (err=%v) but its bytes persist in storage with no compensating delete: keys %v remain (saved=%v deleted=%v). Attack: repeat inert non-image posts against an Image field — every request fails AND stores the full object; unbounded storage growth invisible to row-driven cleanup (store.Save at filefield.go:288 precedes the deriver at :302-306 with no store.Delete on any later error path).", err, orphans, store.saved, store.deleted)
-		}
-	})
-
-	t.Run("mid-variant derive failure must not orphan primary and saved renditions", func(t *testing.T) {
-		store := &deleteLedgerStorage{}
-		_, err := file.ProcessFileField(context.Background(), store, bytes.NewReader(payload), "photo.png", "users", "avatar", file.WithImageDeriver(partialDeriver{}))
-		if err == nil {
-			t.Fatal("control: a deriver failing after saving a rendition must still fail the upload")
-		}
-		if orphans := remaining(store); len(orphans) > 0 {
-			t.Fatalf("SECURITY: [filefield-orphan] upload rejected mid-derivation (err=%v) but the primary AND already-saved rendition persist: keys %v remain (saved=%v deleted=%v). Attack: each rejected request leaves a full-size object plus partial renditions on disk, referenced by no row (variant loop saves incrementally, imagefield.go:160-168; no store.Delete on the error path).", err, orphans, store.saved, store.deleted)
-		}
-	})
-
-	t.Run("canceled derive failure must not orphan the primary", func(t *testing.T) {
-		store := &deleteLedgerStorage{}
-		ctx, cancel := context.WithCancel(context.Background())
-		defer cancel()
-		_, err := file.ProcessFileField(ctx, store, bytes.NewReader(payload), "photo.png", "users", "avatar", file.WithImageDeriver(cancelingDeriver{cancel}))
-		if err == nil {
-			t.Fatal("control: a failing deriver must still fail the upload")
-		}
-		if orphans := remaining(store); len(orphans) > 0 {
-			t.Fatalf("SECURITY: [filefield-orphan] the request was canceled before the cleanup and keys %v remain (saved=%v deleted=%v)", orphans, store.saved, store.deleted)
-		}
-	})
+	for _, tc := range []struct {
+		name, when string
+		deriver    func(context.CancelFunc) file.ImageDeriver
+	}{
+		{"derive failure must not orphan the saved primary", "the deriver failed",
+			func(context.CancelFunc) file.ImageDeriver { return failingDeriver{} }},
+		// The variant loop saves renditions one by one, so a failure part
+		// way leaves the primary and the renditions saved so far.
+		{"mid-variant derive failure must not orphan primary and saved renditions", "the deriver failed after saving a rendition",
+			func(context.CancelFunc) file.ImageDeriver { return partialDeriver{} }},
+		{"canceled derive failure must not orphan the primary", "the request was canceled before the cleanup",
+			func(cancel context.CancelFunc) file.ImageDeriver { return cancelingDeriver{cancel} }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store := &deleteLedgerStorage{}
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			_, err := file.ProcessFileField(ctx, store, bytes.NewReader(payload), "photo.png", "users", "avatar", file.WithImageDeriver(tc.deriver(cancel)))
+			if err == nil {
+				t.Fatalf("control: the upload succeeded though %s", tc.when)
+			}
+			if orphans := remaining(store); len(orphans) > 0 {
+				t.Fatalf("SECURITY: [filefield-orphan] %s and the upload was rejected (err=%v), but keys %v remain in storage (saved=%v deleted=%v). Attack: repeat inert non-image posts against an Image field; every request fails AND stores its bytes, referenced by no row, so storage grows without bound.", tc.when, err, orphans, store.saved, store.deleted)
+			}
+		})
+	}
 
 	// Control: compensation must fire only on failure — a successful
 	// process keeps exactly the stored references and deletes nothing.

@@ -11,6 +11,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/entity"
 	"github.com/DonaldMurillo/gofastr/framework/internal/testdb"
 	"github.com/DonaldMurillo/gofastr/framework/migrate"
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 )
 
 // Two columns made Unique on an existing table whose <table>_<col>_key
@@ -200,5 +201,5 @@ func TestBootRefusesTakenUniqueName(t *testing.T) {
 // pgUniqueNames lists the UNIQUE constraints on table, sorted.
 func pgUniqueNames(t *testing.T, db *sql.DB, table string) []string {
 	t.Helper()
-	return queryStrings(t, db, "SELECT conname FROM pg_constraint WHERE conrelid = $1::regclass AND contype = 'u' ORDER BY conname", table)
+	return sqltest.Column(t, db, "SELECT conname FROM pg_constraint WHERE conrelid = $1::regclass AND contype = 'u' ORDER BY conname", table)
 }

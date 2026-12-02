@@ -188,20 +188,7 @@ type RadioGroupConfig struct {
 
 // RadioGroup renders a <fieldset> of radios sharing one name.
 func RadioGroup(cfg RadioGroupConfig) render.HTML {
-	return renderToggleGroup(toggleGroupSpec{
-		kind:     "RadioGroup",
-		ctx:      cfg.Ctx,
-		leafType: "radio",
-		name:     cfg.Name,
-		legend:   cfg.Legend,
-		help:     cfg.Help,
-		errText:  cfg.Error,
-		id:       cfg.ID,
-		class:    cfg.Class,
-		required: cfg.Required,
-		extra:    html.SafeExtraAttrs(cfg.ExtraAttrs, "role", "aria-describedby"),
-		options:  normalizeToggleOptions(cfg.Options),
-	})
+	return renderToggleGroup(toggleGroupConfig[RadioGroupOption](cfg).spec("RadioGroup", "radio"))
 }
 
 // CheckboxGroupOption describes one checkbox in a CheckboxGroup.
@@ -233,20 +220,39 @@ type CheckboxGroupConfig struct {
 
 // CheckboxGroup renders a <fieldset> of checkboxes sharing one name.
 func CheckboxGroup(cfg CheckboxGroupConfig) render.HTML {
-	return renderToggleGroup(toggleGroupSpec{
-		kind:     "CheckboxGroup",
-		ctx:      cfg.Ctx,
-		leafType: "checkbox",
-		name:     cfg.Name,
-		legend:   cfg.Legend,
-		help:     cfg.Help,
-		errText:  cfg.Error,
-		id:       cfg.ID,
-		class:    cfg.Class,
-		required: cfg.Required,
-		extra:    html.SafeExtraAttrs(cfg.ExtraAttrs, "role", "aria-describedby"),
-		options:  normalizeToggleOptions(cfg.Options),
-	})
+	return renderToggleGroup(toggleGroupConfig[CheckboxGroupOption](cfg).spec("CheckboxGroup", "checkbox"))
+}
+
+// toggleGroupConfig has the fields of RadioGroupConfig and
+// CheckboxGroupConfig, in their order, so each converts to it.
+type toggleGroupConfig[O RadioGroupOption | CheckboxGroupOption] struct {
+	Ctx        context.Context
+	Name       string
+	Legend     string
+	Options    []O
+	Help       string
+	Error      string
+	Required   bool
+	ID         string
+	Class      string
+	ExtraAttrs html.Attrs
+}
+
+func (c toggleGroupConfig[O]) spec(kind, leafType string) toggleGroupSpec {
+	return toggleGroupSpec{
+		kind:     kind,
+		ctx:      c.Ctx,
+		leafType: leafType,
+		name:     c.Name,
+		legend:   c.Legend,
+		help:     c.Help,
+		errText:  c.Error,
+		id:       c.ID,
+		class:    c.Class,
+		required: c.Required,
+		extra:    html.SafeExtraAttrs(c.ExtraAttrs, "role", "aria-describedby"),
+		options:  normalizeToggleOptions(c.Options),
+	}
 }
 
 type toggleOption struct {

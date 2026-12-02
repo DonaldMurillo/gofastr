@@ -2,7 +2,6 @@
 package pmtestkit
 
 import (
-	"context"
 	"crypto/sha256"
 	"fmt"
 	"io"
@@ -17,7 +16,7 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/core/handler"
 	"github.com/DonaldMurillo/gofastr/framework/access"
-	"github.com/DonaldMurillo/gofastr/framework/owner"
+	"github.com/DonaldMurillo/gofastr/framework/internal/ownertest"
 )
 
 // User is the session user AuthMiddleware resolves from Cookie "sid=<id>".
@@ -29,18 +28,7 @@ func (u *User) GetID() string { return u.ID }
 // InstallOwnerExtractor maps a *User in the context to its owner id until t ends.
 func InstallOwnerExtractor(t testing.TB) {
 	t.Helper()
-	prev := owner.GetExtractor()
-	owner.SetExtractor(func(ctx context.Context) (any, bool) {
-		raw, ok := handler.GetUser(ctx)
-		if !ok || raw == nil {
-			return nil, false
-		}
-		if u, ok := raw.(*User); ok {
-			return u.GetID(), true
-		}
-		return nil, false
-	})
-	t.Cleanup(func() { owner.SetExtractor(prev) })
+	ownertest.Install[*User](t)
 }
 
 // AuthMiddleware installs policy, and the user and roles of a "sid=<id>"

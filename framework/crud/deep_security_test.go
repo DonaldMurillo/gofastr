@@ -2,6 +2,7 @@ package crud
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -1040,21 +1041,29 @@ func TestInclude_SensitiveRelationNotExposed(t *testing.T) {
 		"hidden password_hash field leaked in list response")
 }
 
+// nestedFilterPosts is an owner-scoped prefix_posts table whose author
+// relation points at prefix_users, both created empty.
+func nestedFilterPosts(t *testing.T, prefix string) (*CrudHandler, *sql.DB) {
+	t.Helper()
+	posts, users := prefix+"_posts", prefix+"_users"
+	return setupSecurityTestHandler(t, entity.EntityConfig{Name: posts,
+		Table: posts,
+		Fields: []schema.Field{
+			{Name: "user_id", Type: schema.String, Required: true},
+			{Name: "title", Type: schema.String},
+		}, Scope: &entity.ScopeConfig{OwnerField: "user_id"}, Relations: []entity.Relation{
+			{Name: "author", Type: entity.RelManyToOne, Entity: users, ForeignKey: []string{"author_id"}},
+		},
+	}.WithTimestamps(false), `CREATE TABLE `+posts+` (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, title TEXT, author_id TEXT);
+	CREATE TABLE `+users+` (id TEXT PRIMARY KEY, name TEXT)`)
+}
+
 // TestNestedFilter_SQLInjection verifies that SQL injection in a nested
 // filter value is handled safely via parameterized queries.
 func TestNestedFilter_SQLInjection(t *testing.T) {
 	t.Parallel()
 	installSecurityOwnerExtractor(t)
-	ch, db := setupSecurityTestHandler(t, entity.EntityConfig{Name: "nf_posts",
-		Table: "nf_posts",
-		Fields: []schema.Field{
-			{Name: "user_id", Type: schema.String, Required: true},
-			{Name: "title", Type: schema.String},
-		}, Scope: &entity.ScopeConfig{OwnerField: "user_id"}, Relations: []entity.Relation{
-			{Name: "author", Type: entity.RelManyToOne, Entity: "nf_users", ForeignKey: []string{"author_id"}},
-		},
-	}.WithTimestamps(false), `CREATE TABLE nf_posts (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, title TEXT, author_id TEXT);
-	CREATE TABLE nf_users (id TEXT PRIMARY KEY, name TEXT)`)
+	ch, db := nestedFilterPosts(t, "nf")
 
 	// Verify the table exists before the request
 	var preCount int
@@ -1111,16 +1120,7 @@ func TestNestedFilter_DeeplyNested(t *testing.T) {
 func TestNestedFilter_NonexistentField(t *testing.T) {
 	t.Parallel()
 	installSecurityOwnerExtractor(t)
-	ch, _ := setupSecurityTestHandler(t, entity.EntityConfig{Name: "nff_posts",
-		Table: "nff_posts",
-		Fields: []schema.Field{
-			{Name: "user_id", Type: schema.String, Required: true},
-			{Name: "title", Type: schema.String},
-		}, Scope: &entity.ScopeConfig{OwnerField: "user_id"}, Relations: []entity.Relation{
-			{Name: "author", Type: entity.RelManyToOne, Entity: "nff_users", ForeignKey: []string{"author_id"}},
-		},
-	}.WithTimestamps(false), `CREATE TABLE nff_posts (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, title TEXT, author_id TEXT);
-	CREATE TABLE nff_users (id TEXT PRIMARY KEY, name TEXT)`)
+	ch, _ := nestedFilterPosts(t, "nff")
 
 	// parseNestedFilters can only validate the field against the target
 	// entity when the registry knows it, without a registry the unknown

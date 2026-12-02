@@ -6,8 +6,8 @@ docs:
   - docs/contributing.md
 invariants:
   - id: only-tests-import-it
-    rule: No non-test Go file under cmd/gofastr outside clitest itself imports clitest, so no test helper or fixture ships in the gofastr binary.
+    rule: No non-test Go file outside clitest itself imports clitest, so no test helper or fixture ships in the gofastr binary.
     enforced_by:
-      - test: cmd/gofastr/internal/clitest.TestOnlyTestsImportClitest
+      - test: cmd/repolint.TestTestKitsAreImportedOnlyByTests
     applies:
       - cmd/gofastr/
