@@ -72,6 +72,19 @@ const duplOther = `(m map[string][]string, keys []string) (string, bool) {
 }
 `
 
+// duplOtherEven is duplOther padded to duplBody's clone length, so its
+// group gets the same key as duplBody's and only a multiset tells them apart.
+var duplOtherEven = strings.Replace(duplOther, "\tseen := map[string]bool{}\n", "\tseen := map[string]bool{}\n\t_ = len(keys) + 0\n\t_ = len(keys) + 1\n", 1)
+
+func goEnv(t *testing.T, key string) string {
+	t.Helper()
+	out, err := exec.Command("go", "env", key).Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(out)
+}
+
 func duplSource(fn string) string { return "package p\n\nfunc " + fn + duplBody }
 
 //gofastr:test-reads /scripts/dupl.sh
@@ -153,6 +166,17 @@ func TestDuplGateAcceptsOnlyTheListedGroups(t *testing.T) {
 	mustFail("a group with no reason", "with no reason")
 	accept("fixture")
 
+	// On a cold module cache, go's download message is not read as dupl
+	// failing to read a file.
+	if strings.TrimSpace(goEnv(t, "GOPROXY")) != "off" {
+		cold := append(env[:len(env):len(env)], "GOMODCACHE="+t.TempDir(), "GOFLAGS=-modcacherw")
+		cmd := exec.Command("bash", "scripts/dupl.sh")
+		cmd.Dir, cmd.Env = dir, cold
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("the gate failed on a cold module cache: %v\n%s", err, out)
+		}
+	}
+
 	// One clone moved to another file keeps the count and still fails.
 	writeTestFile(t, dir, "b/b.go", "package p\n\nfunc B() int { return 2 }\n")
 	writeTestFile(t, dir, "c/c.go", duplSource("C"))
@@ -180,8 +204,9 @@ func TestDuplGateAcceptsOnlyTheListedGroups(t *testing.T) {
 	}
 	mustFail("a grown clone after --rebaseline", "with no reason")
 
-	// A second group between files already accepted together is new, and
-	// the failure names the new clone, not the accepted one.
+	// A second group between files already accepted together, with the
+	// same clone lengths and so the same key, is new: the baseline lists
+	// that key once. The failure names both groups' clones.
 	writeTestFile(t, dir, "a/a.go", duplSource("A"))
 	writeTestFile(t, dir, "b/b.go", duplSource("B"))
 	writeTestFile(t, dir, "scripts/dupl-baseline.txt", key+" # fixture\n")
@@ -189,12 +214,19 @@ func TestDuplGateAcceptsOnlyTheListedGroups(t *testing.T) {
 		t.Fatalf("the restored tree failed: %v\n%s", err, out)
 	}
 	// A different function between the two keeps dupl from joining them into one group.
-	writeTestFile(t, dir, "a/a.go", duplSource("A")+"\nfunc Sep() int { return 1 }\n\nfunc A2"+duplOther)
-	writeTestFile(t, dir, "b/b.go", duplSource("B")+"\nfunc Sep(s []string) []string { return append(s, s...) }\n\nfunc B2"+duplOther)
-	out = mustFail("a second group between accepted files", "does not accept")
-	second := regexp.MustCompile(`a/a\.go:(\d+),\d+ b/b\.go`).FindStringSubmatch(out)
-	if second == nil || second[1] == "3" {
-		t.Fatalf("the failure did not name the new clone, which starts after the accepted one:\n%s", out)
+	writeTestFile(t, dir, "a/a.go", duplSource("A")+"\nfunc Sep() int { return 1 }\n\nfunc A2"+duplOtherEven)
+	writeTestFile(t, dir, "b/b.go", duplSource("B")+"\nfunc Sep(s []string) []string { return append(s, s...) }\n\nfunc B2"+duplOtherEven)
+	if out, err := run("--rebaseline"); err != nil {
+		t.Fatalf("--rebaseline: %v\n%s", err, out)
+	}
+	keys := regexp.MustCompile(`(?m)^(a/a\.go:\d+ b/b\.go:\d+) # `).FindAllStringSubmatch(baseline(), -1)
+	if len(keys) != 2 || keys[0][1] != keys[1][1] {
+		t.Fatalf("the fixture needs two groups with one key:\n%s", baseline())
+	}
+	writeTestFile(t, dir, "scripts/dupl-baseline.txt", keys[0][1]+" # fixture\n")
+	out = mustFail("a second group with an accepted key", "does not accept")
+	if starts := regexp.MustCompile(`a/a\.go:(\d+),\d+ b/b\.go`).FindAllStringSubmatch(out, -1); len(starts) != 2 {
+		t.Fatalf("the failure did not name both groups that share the key:\n%s", out)
 	}
 
 	// Reasons survive --rebaseline byte for byte, backslashes included.
@@ -239,11 +271,15 @@ func TestDuplThresholdOnlyGoesDown(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if n := strings.Count(string(src), "THRESHOLD="); n != 1 {
-		t.Fatalf("scripts/dupl.sh assigns THRESHOLD %d times, want once", n)
+	// THRESHOLD is written once, as THRESHOLD=<n>: every other mention reads it.
+	if n := len(regexp.MustCompile(`(^|[^$A-Za-z0-9_{])THRESHOLD\b`).FindAllString(string(src), -1)); n != 1 {
+		t.Fatalf("scripts/dupl.sh writes THRESHOLD %d times, want once", n)
 	}
-	if calls := regexp.MustCompile(`mibk/dupl@\S+ (.*)`).FindAllStringSubmatch(string(src), -1); len(calls) != 1 || !strings.HasPrefix(calls[0][1], `-t "$THRESHOLD" `) {
-		t.Fatalf("scripts/dupl.sh must run dupl once, with -t \"$THRESHOLD\": %q", calls)
+	// dupl runs once, and its only threshold flag is -t "$THRESHOLD".
+	calls := regexp.MustCompile(`(?m)^.*"\$tmp/dupl" (.*)$`).FindAllStringSubmatch(string(src), -1)
+	flag := regexp.MustCompile(`(^|\s)-{1,2}t(hreshold)?(\s|=|$)`)
+	if len(calls) != 1 || len(flag.FindAllStringIndex(calls[0][1], -1)) != 1 || !strings.HasPrefix(calls[0][1], `-t "$THRESHOLD" `) {
+		t.Fatalf("scripts/dupl.sh must run dupl once, with -t \"$THRESHOLD\" as its only threshold: %q", calls)
 	}
 	m := regexp.MustCompile(`(?m)^THRESHOLD=([0-9]+)$`).FindSubmatch(src)
 	if m == nil {

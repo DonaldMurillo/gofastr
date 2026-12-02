@@ -38,9 +38,17 @@ fi
 
 nfiles=$(printf '%s\n' "$files" | wc -l | tr -d ' ')
 echo "==> dupl -t $THRESHOLD over $nfiles Go files"
-errf=$(mktemp)
-trap 'rm -f "$errf"' EXIT
-out=$(printf '%s\n' "$files" | go run github.com/mibk/dupl@"$DUPL_VERSION" -t "$THRESHOLD" -files 2>"$errf")
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+# Built apart from the run, so go's own messages (a module download on a
+# cold cache) are not read as dupl failing to read a file.
+if ! GOBIN="$tmp" go install github.com/mibk/dupl@"$DUPL_VERSION" >"$tmp/build.log" 2>&1; then
+  echo "dupl: could not build dupl@$DUPL_VERSION:" >&2
+  cat "$tmp/build.log" >&2
+  exit 1
+fi
+errf="$tmp/dupl.err"
+out=$(printf '%s\n' "$files" | "$tmp/dupl" -t "$THRESHOLD" -files 2>"$errf")
 # dupl logs a file it cannot open or parse and goes on; a skipped file
 # would hide its clones, so any message fails the gate.
 if [ -s "$errf" ]; then

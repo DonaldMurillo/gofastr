@@ -235,6 +235,17 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Changed
 
+- **`app.RenderPage` and `app.RenderPartial` return one error format** for a
+  policy redirect or block. A page error now names the page (`app: page "/x"
+  policy returned redirect to "/login"; use RenderPageResult to handle`), and a
+  partial block reads `block status 403; use RenderPartialResult to handle`
+  where it read `block 403; use RenderPartialResult`. Code that matched the old
+  text should switch to `RenderPageResult` or `RenderPartialResult`, which
+  return the decision itself.
+- **`gofastr theme init` and `gofastr theme edit` no longer write
+  `Name: "none"` for `Radii.None`** in the `theme.go` they emit. The name was
+  redundant: `style.AutoFillNames` derives `none` from the field name, so the
+  theme renders the same.
 - **BREAKING: `upload.LocalStorage.Delete` on a missing key now returns nil**
   instead of an error wrapping `os.ErrNotExist`. A key naming a directory
   also returns nil and leaves the directory, as `storage.LocalStorage`
