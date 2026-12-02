@@ -8,6 +8,7 @@ import (
 	"io"
 	"log/slog"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -302,5 +303,50 @@ func TestDeepLinkWaitsForThePageRuntime(t *testing.T) {
 	b.deliverDeepLink(w, "notes://a", "/a")
 	if n := len(w.fakeWindow.evaluated); n == 0 {
 		t.Fatal("the navigate eval ran before the page's runtime answered")
+	}
+}
+
+// twoStagePage is a page whose core runtime (navigate) boots before its
+// desktop module (_dispatch), as bridge.js loads that module on demand: a
+// deep_link event dispatched in between is lost, as on a real page.
+type twoStagePage struct {
+	*fakeWindow
+	asks atomic.Int32
+	lost atomic.Bool
+}
+
+func (w *twoStagePage) booted() (core, desk bool) {
+	n := w.asks.Load()
+	return n >= 2, n >= 5
+}
+
+func (w *twoStagePage) EvalAsync(_ context.Context, js string) (json.RawMessage, error) {
+	w.asks.Add(1)
+	core, desk := w.booted()
+	ok := core
+	if strings.Contains(js, "_dispatch") {
+		ok = core && desk
+	}
+	return json.RawMessage(strconv.FormatBool(ok)), nil
+}
+
+func (w *twoStagePage) Eval(js string) error {
+	if _, desk := w.booted(); strings.Contains(js, "._dispatch(") && !desk {
+		w.lost.Store(true)
+	}
+	return w.fakeWindow.Eval(js)
+}
+
+func TestDeepLinkWaitsForTheDesktopModule(t *testing.T) {
+	b := New(Config{ID: "dlmodule.example.app", Shell: newFakeShell(), Logger: testLogger(t), DeepLink: &DeepLinkConfig{Scheme: "notes"}})
+	w := &twoStagePage{fakeWindow: &fakeWindow{id: MainWindowID}}
+	b.window = w
+	b.windows[MainWindowID] = w
+	b.deliverDeepLink(w, "notes://a", "/a")
+	if w.lost.Load() {
+		t.Fatal("the deep_link event was dispatched before the page's desktop module loaded, so the page never saw it")
+	}
+	if !strings.Contains(strings.Join(w.evals(), "\n"), "._dispatch(") {
+		t.Fatal("no deep_link event was dispatched")
 	}
 }

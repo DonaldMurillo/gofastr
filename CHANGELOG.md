@@ -1247,6 +1247,11 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- **A deep link that opened or reached a desktop app could lose its
+  `deep_link` event.** Delivery waited only for the core runtime's
+  `navigate`, but the event goes through the desktop module, which
+  `bridge.js` loads after it; a link arriving in between navigated the
+  window and dropped the event. Delivery now waits for both.
 - **A sidebar item with `MatchPath: "/"` stays current on the root after
   a client navigation.** The server marked it on `/` at first paint, but
   the runtime's active-link sweep never matched a `/` prefix and cleared

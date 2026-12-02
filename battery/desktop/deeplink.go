@@ -222,6 +222,12 @@ func (b *Battery) drainDeepLinks() {
 
 const deepLinkPageWait = 15 * time.Second
 
+// pageRuntimeReady holds until the page can take both halves of a delivery:
+// the core runtime's navigate, and the desktop module's _dispatch for the
+// deep_link event, which bridge.js loads on demand after the core runtime.
+const pageRuntimeReady = "return typeof (window.__gofastr && window.__gofastr.navigate) === 'function' && " +
+	"typeof (window.__gofastr.desktop && window.__gofastr.desktop._dispatch) === 'function'"
+
 func (b *Battery) awaitPageRuntime(w Window) {
 	pe, ok := w.(PageEvaluator)
 	if !ok {
@@ -230,7 +236,7 @@ func (b *Battery) awaitPageRuntime(w Window) {
 	deadline := time.Now().Add(deepLinkPageWait)
 	for {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-		r, err := pe.EvalAsync(ctx, "return typeof (window.__gofastr && window.__gofastr.navigate) === 'function'")
+		r, err := pe.EvalAsync(ctx, pageRuntimeReady)
 		cancel()
 		if err == nil && string(r) == "true" {
 			return
