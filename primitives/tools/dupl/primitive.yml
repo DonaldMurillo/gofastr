@@ -14,7 +14,7 @@ invariants:
     enforced_by:
       - test: cmd/repolint.TestDuplGateAcceptsOnlyTheListedGroups
   - id: every-file-is-read
-    rule: The gate passes dupl every tracked Go file outside the excluded trees by its unquoted name, and fails when dupl reports a file it could not open or parse.
+    rule: The gate builds dupl apart from running it, passes it every tracked Go file outside the excluded trees by its unquoted name, and fails when dupl reports a file it could not open or parse, but not when go reports a module download on a cold cache.
     enforced_by:
       - test: cmd/repolint.TestDuplGateAcceptsOnlyTheListedGroups
   - id: every-accepted-group-has-a-reason
@@ -22,7 +22,7 @@ invariants:
     enforced_by:
       - test: cmd/repolint.TestDuplGateAcceptsOnlyTheListedGroups
   - id: threshold-only-goes-down
-    rule: The script assigns THRESHOLD once, runs dupl once with -t "$THRESHOLD", and the value is at most the highest TestDuplThresholdOnlyGoesDown names.
+    rule: The script writes THRESHOLD once, as THRESHOLD=<n>, runs dupl once with -t "$THRESHOLD" as its only threshold flag, and the value is at most the highest TestDuplThresholdOnlyGoesDown names.
     enforced_by:
       - test: cmd/repolint.TestDuplThresholdOnlyGoesDown
 decisions:
