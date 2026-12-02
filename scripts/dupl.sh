@@ -126,15 +126,15 @@ if [ "$rebaseline" = "1" ]; then
       sub(/[[:space:]]+$/, "", k)
       if (substr(r, 1, 17) == "UNREVIEWED (was: " && substr(r, length(r)) == ")") r = substr(r, 18, length(r) - 18)
       else if (substr(r, 1, 10) == "UNREVIEWED") r = ""
-      ok[++n] = k; or[n] = r; of[n] = files(k)
+      ok[++n] = k; rs[n] = r; of[n] = files(k)
       next
     }
     {
       r = ""; hit = 0
-      for (i = 1; i <= n; i++) if (!used[i] && ok[i] == $0) { used[i] = 1; r = or[i]; hit = 1; break }
+      for (i = 1; i <= n; i++) if (!used[i] && ok[i] == $0) { used[i] = 1; r = rs[i]; hit = 1; break }
       if (!hit) for (i = 1; i <= n; i++) if (!used[i] && of[i] == files($0)) {
         used[i] = 1
-        if (or[i] != "") r = grew($0, ok[i]) ? "UNREVIEWED (was: " or[i] ")" : or[i]
+        if (rs[i] != "") r = grew($0, ok[i]) ? "UNREVIEWED (was: " rs[i] ")" : rs[i]
         break
       }
       print $0 " # " (r == "" ? "UNREVIEWED" : r)
