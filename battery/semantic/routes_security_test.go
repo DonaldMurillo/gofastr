@@ -3,11 +3,14 @@ package semantic
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/DonaldMurillo/gofastr/core/i18n"
 )
 
 type errIndex struct {
@@ -153,8 +156,12 @@ func TestHTTPInvalidJSONDoesNotEchoDecoderInternals(t *testing.T) {
 		if rec.Code != http.StatusBadRequest {
 			t.Errorf("POST %s with truncated JSON = %d, want 400", c.path, rec.Code)
 		}
-		if strings.Contains(strings.ToLower(rec.Body.String()), "unexpected eof") {
-			t.Errorf("SECURITY: [semantic] POST %s echoed decoder internals: %q", c.path, rec.Body.String())
+		// The answer is the envelope's invalid-JSON reason and nothing of
+		// the decoder's own message, whatever its wording.
+		var env struct{ Reason string }
+		if err := json.Unmarshal(rec.Body.Bytes(), &env); err != nil || env.Reason != i18n.ReasonInvalidJSONBody.Code() ||
+			strings.Contains(rec.Body.String(), "invalid JSON:") {
+			t.Errorf("SECURITY: [semantic] POST %s did not answer the invalid-JSON envelope, or echoed decoder internals: %q", c.path, rec.Body.String())
 		}
 	}
 }

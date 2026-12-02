@@ -15,6 +15,9 @@ func TestWritebackEmitsEveryToken(t *testing.T) {
 	th := uitheme.Default()
 	style.AutoFillNames(&th)
 	th.Strokes.Focus = style.Stroke{}
+	th.Leading.Tight = style.LineHeight{}
+	th.Tracking.Wider = style.LetterSpacing{}
+	th.Opacities.Muted = style.Opacity{}
 	src, err := emitThemeGoSource(th, "theme")
 	if err != nil {
 		t.Fatal(err)

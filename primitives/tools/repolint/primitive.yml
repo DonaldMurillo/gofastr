@@ -5,6 +5,7 @@ code:
 docs:
   - docs/contributing.md
 on_change:
+  - A new package that only tests may import is added to testKits in cmd/repolint/testkits_test.go, and its primitive names TestTestKitsAreImportedOnlyByTests.
   - A new repository-level rule gets its own file and a child primitive here and is called from lintRepo, while a per-line rule over linted files goes in lintBytes in main.go; every finding names the rule id that users grep for.
 invariants:
   - id: walk-skips-output-and-dot-dirs
