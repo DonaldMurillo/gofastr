@@ -143,30 +143,13 @@ func ScatterChart(cfg ScatterChartConfig) render.HTML {
 	chartRoot{w: w, h: h, class: cls, id: cfg.ID, labelledBy: cfg.LabelledBy, comp: "ui-scatter-chart", extra: html.SafeExtraAttrs(cfg.ExtraAttrs, chartRootKeys...)}.write(&sb)
 
 	line := func(x1, y1, x2, y2 float64, class string) {
-		sb.WriteString(`<line x1="`)
-		sb.WriteString(ftoa(x1))
-		sb.WriteString(`" y1="`)
-		sb.WriteString(ftoa(y1))
-		sb.WriteString(`" x2="`)
-		sb.WriteString(ftoa(x2))
-		sb.WriteString(`" y2="`)
-		sb.WriteString(ftoa(y2))
-		sb.WriteString(`" class="`)
+		openChartShape(&sb, "line", svgNum{"x1", x1}, svgNum{"y1", y1}, svgNum{"x2", x2}, svgNum{"y2", y2})
+		sb.WriteString(` class="`)
 		sb.WriteString(class)
 		sb.WriteString(`" data-cui-internal=""/>`)
 	}
 	text := func(x, y float64, anchor, class, body string) {
-		sb.WriteString(`<text x="`)
-		sb.WriteString(ftoa(x))
-		sb.WriteString(`" y="`)
-		sb.WriteString(ftoa(y))
-		sb.WriteString(`" class="`)
-		sb.WriteString(class)
-		sb.WriteString(`" data-cui-internal="" text-anchor="`)
-		sb.WriteString(anchor)
-		sb.WriteString(`">`)
-		sb.WriteString(render.Escape(body))
-		sb.WriteString(`</text>`)
+		writeChartText(&sb, x, y, anchor, class, body)
 	}
 	for i, t := range yTicks {
 		y := py(t)

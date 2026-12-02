@@ -50,6 +50,34 @@ type chartRoot struct {
 	fullWidth                   bool
 }
 
+// svgNum is one numeric SVG attribute.
+type svgNum struct {
+	name string
+	v    float64
+}
+
+// openChartShape writes <tag and each numeric attribute, leaving the tag open.
+func openChartShape(sb *strings.Builder, tag string, attrs ...svgNum) {
+	sb.WriteString("<" + tag)
+	for _, a := range attrs {
+		sb.WriteString(" " + a.name + `="`)
+		sb.WriteString(ftoa(a.v))
+		sb.WriteString(`"`)
+	}
+}
+
+// writeChartText writes an internal <text> label at (x, y) with body escaped.
+func writeChartText(sb *strings.Builder, x, y float64, anchor, class, body string) {
+	openChartShape(sb, "text", svgNum{"x", x}, svgNum{"y", y})
+	sb.WriteString(` class="`)
+	sb.WriteString(class)
+	sb.WriteString(`" data-cui-internal="" text-anchor="`)
+	sb.WriteString(anchor)
+	sb.WriteString(`">`)
+	sb.WriteString(render.Escape(body))
+	sb.WriteString(`</text>`)
+}
+
 // write opens the chart's root svg.
 func (r chartRoot) write(sb *strings.Builder) {
 	sb.WriteString(`<svg width="`)

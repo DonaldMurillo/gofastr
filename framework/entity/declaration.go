@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 
 	"github.com/DonaldMurillo/gofastr/core/schema"
@@ -59,64 +60,71 @@ func (d *EntityDeclaration) UnmarshalJSON(data []byte) error {
 	}
 
 	*d = EntityDeclaration(decoded)
-	if d.Scope != nil || declarationHasAny(root, "soft_delete", "multi_tenant", "tenant_field", "owner_field", "cross_owner_read") {
-		if d.Scope == nil {
-			d.Scope = &ScopeDeclaration{}
-		}
-		if err := mergeDeclarationFields(d.Name, root, scopeJSON,
-			declFieldOf("soft_delete", &d.Scope.SoftDelete),
-			declFieldOf("multi_tenant", &d.Scope.MultiTenant),
-			declFieldOf("tenant_field", &d.Scope.TenantField),
-			declFieldOf("owner_field", &d.Scope.OwnerField),
-			declFieldOf("cross_owner_read", &d.Scope.CrossOwnerRead),
-		); err != nil {
-			return err
-		}
+	if err := mergeDeclarationGroup(d.Name, root, "scope", scopeJSON, &d.Scope); err != nil {
+		return err
 	}
-	if d.Pagination != nil || declarationHasAny(root, "cursor_field", "cursor_fields", "max_list_limit") {
-		if d.Pagination == nil {
-			d.Pagination = &PaginationDeclaration{}
-		}
-		if err := mergeDeclarationFields(d.Name, root, paginationJSON,
-			declFieldOf("cursor_field", &d.Pagination.CursorField),
-			declFieldOf("cursor_fields", &d.Pagination.CursorFields),
-			declFieldOf("max_list_limit", &d.Pagination.MaxListLimit),
-		); err != nil {
-			return err
-		}
+	if err := mergeDeclarationGroup(d.Name, root, "pagination", paginationJSON, &d.Pagination); err != nil {
+		return err
 	}
-	if d.Exposure != nil || declarationHasAny(root, "crud", "mcp", "public", "access", "read_scope") {
-		if d.Exposure == nil {
-			d.Exposure = &ExposureDeclaration{}
-		}
-		if err := mergeDeclarationFields(d.Name, root, exposureJSON,
-			declFieldOf("crud", &d.Exposure.CRUD),
-			declFieldOf("mcp", &d.Exposure.MCP),
-			declFieldOf("public", &d.Exposure.Public),
-			declFieldOf("access", &d.Exposure.Access),
-			declFieldOf("read_scope", &d.Exposure.ReadScope),
-		); err != nil {
-			return err
-		}
-	}
-	return nil
+	return mergeDeclarationGroup(d.Name, root, "exposure", exposureJSON, &d.Exposure)
 }
 
-// declField merges one JSON key from its group into a declaration field.
-type declField func(name string, root, group map[string]json.RawMessage) error
+// declField merges one flat key into its field of a declaration group.
+type declField struct {
+	key   string
+	merge func(entity, group string, root, groupJSON map[string]json.RawMessage) error
+}
 
 // declFieldOf binds key to dst, keeping dst's concrete type so the merge
 // decodes into it directly.
 func declFieldOf[T any](key string, dst *T) declField {
-	return func(name string, root, group map[string]json.RawMessage) error {
-		return mergeDeclarationJSONField(name, root, group, key, dst)
+	return declField{key, func(entity, group string, root, groupJSON map[string]json.RawMessage) error {
+		return mergeDeclarationJSONField(entity, group, root, groupJSON, key, dst)
+	}}
+}
+
+func (s *ScopeDeclaration) declFields() []declField {
+	return []declField{
+		declFieldOf("soft_delete", &s.SoftDelete),
+		declFieldOf("multi_tenant", &s.MultiTenant),
+		declFieldOf("tenant_field", &s.TenantField),
+		declFieldOf("owner_field", &s.OwnerField),
+		declFieldOf("cross_owner_read", &s.CrossOwnerRead),
 	}
 }
 
-// mergeDeclarationFields runs each field's merge, stopping at the first error.
-func mergeDeclarationFields(name string, root, group map[string]json.RawMessage, fields ...declField) error {
-	for _, f := range fields {
-		if err := f(name, root, group); err != nil {
+func (p *PaginationDeclaration) declFields() []declField {
+	return []declField{
+		declFieldOf("cursor_field", &p.CursorField),
+		declFieldOf("cursor_fields", &p.CursorFields),
+		declFieldOf("max_list_limit", &p.MaxListLimit),
+	}
+}
+
+func (e *ExposureDeclaration) declFields() []declField {
+	return []declField{
+		declFieldOf("crud", &e.CRUD),
+		declFieldOf("mcp", &e.MCP),
+		declFieldOf("public", &e.Public),
+		declFieldOf("access", &e.Access),
+		declFieldOf("read_scope", &e.ReadScope),
+	}
+}
+
+// mergeDeclarationGroup merges the group's flat shorthand keys into *dst,
+// creating it when only flat keys are set, stopping at the first error.
+func mergeDeclarationGroup[G any, PG interface {
+	*G
+	declFields() []declField
+}](entity string, root map[string]json.RawMessage, group string, groupJSON map[string]json.RawMessage, dst *PG) error {
+	if *dst == nil {
+		if !slices.ContainsFunc(PG(new(G)).declFields(), func(f declField) bool { _, ok := root[f.key]; return ok }) {
+			return nil
+		}
+		*dst = new(G)
+	}
+	for _, f := range (*dst).declFields() {
+		if err := f.merge(entity, group, root, groupJSON); err != nil {
 			return err
 		}
 	}
@@ -135,17 +143,8 @@ func declarationGroupJSON(root map[string]json.RawMessage, key string) (map[stri
 	return group, nil
 }
 
-func declarationHasAny(root map[string]json.RawMessage, keys ...string) bool {
-	for _, key := range keys {
-		if _, ok := root[key]; ok {
-			return true
-		}
-	}
-	return false
-}
-
 func mergeDeclarationJSONField[T any](
-	entityName string,
+	entityName, groupName string,
 	root, group map[string]json.RawMessage,
 	key string,
 	target *T,
@@ -163,28 +162,17 @@ func mergeDeclarationJSONField[T any](
 		var grouped T
 		//gofastr:allow(floatnum) same T as the flat decode above: no interface value to round
 		if err := json.Unmarshal(groupedRaw, &grouped); err != nil {
-			return fmt.Errorf("%s.%s: %w", declarationGroupForKey(key), key, err)
+			return fmt.Errorf("%s.%s: %w", groupName, key, err)
 		}
 		if !reflect.DeepEqual(flat, grouped) {
 			return fmt.Errorf(
 				"entity %q: conflicting declaration values for %s and %s.%s (%v != %v)",
-				entityName, key, declarationGroupForKey(key), key, flat, grouped,
+				entityName, key, groupName, key, flat, grouped,
 			)
 		}
 	}
 	*target = flat
 	return nil
-}
-
-func declarationGroupForKey(key string) string {
-	switch key {
-	case "soft_delete", "multi_tenant", "tenant_field", "owner_field", "cross_owner_read":
-		return "scope"
-	case "cursor_field", "cursor_fields", "max_list_limit":
-		return "pagination"
-	default:
-		return "exposure"
-	}
 }
 
 // ScopeDeclaration is the JSON/YAML shape of ScopeConfig.

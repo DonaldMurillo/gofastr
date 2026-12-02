@@ -11,6 +11,16 @@ invariants:
       - test: internal/asciicase.TestLowerFoldsASCIIOnly
       - test: internal/asciicase.TestLowerMatchesToLowerOnASCII
       - test: internal/asciicase.TestEqualFoldFoldsASCIIOnly
+  - id: html-and-sqlite-names-fold-here
+    rule: core-ui/registry matches tag and attribute names with EqualFold, and the auth battery, which cannot import internal packages, finds a SQLite column by comparing query.QuoteFolded spellings, so neither keeps a fold loop of its own.
+    enforced_by:
+      - test: core-ui/registry.TestAttribute
+      - test: core-ui/registry.TestAttributeSpliceMatchesABrowser
+      - test: battery/auth.TestSQLiteColumnCheckFoldsASCIIOnly
+    applies:
+      - core-ui/registry/inject.go
+      - core-ui/registry/render.go
+      - battery/auth/entity_twofa_store.go
 decisions:
   - id: no-unicode-case-mapping
     date: 2026-11-29

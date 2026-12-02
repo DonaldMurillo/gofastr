@@ -19,6 +19,10 @@ code:
 docs:
   - framework/docs/content/form-module.md
 invariants:
+  - id: toggle-groups-map-one-config
+    rule: RadioGroup and CheckboxGroup convert their config to toggleGroupConfig and build their spec through its one spec method, so given the same fields they render the same markup but for the input type.
+    enforced_by:
+      - test: framework/ui.TestRadioAndCheckboxGroupsMapEveryField
   - id: one-csrf-hidden-input
     rule: Form, battery/auth's CSRFInputHTML and CSRFInputFromCtx render the hidden _csrf input through the one middleware.CSRFHiddenInput, which escapes the token and renders nothing for an empty one.
     enforced_by:

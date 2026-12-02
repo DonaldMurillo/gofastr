@@ -111,32 +111,40 @@ type promptsGetResult struct {
 }
 
 func (s *Server) handlePromptsList(ctx context.Context, req Request) Response {
-	return gatedListResponse(s, ctx, req, "prompts/list",
-		func() map[string]Prompt { return s.prompts },
-		func(p Prompt) func(context.Context) error { return p.gate },
-		func(a, b Prompt) int { return strings.Compare(a.Name, b.Name) },
+	return gatedListResponse(s, ctx, req, "prompts/list", func() map[string]Prompt { return s.prompts },
 		func(page []Prompt, next string) any {
 			return promptsListResult{Prompts: requiredArray(page), NextCursor: next}
-		},
-	)
+		})
 }
 
-func gatedListResponse[T any](
+// listedItem is an item a gated list method serves, sorted by its key.
+type listedItem interface {
+	Prompt | Resource | ResourceTemplate
+	listKey() string
+	listGate() func(context.Context) error
+}
+
+func (p Prompt) listKey() string                                 { return p.Name }
+func (p Prompt) listGate() func(context.Context) error           { return p.gate }
+func (r Resource) listKey() string                               { return r.URI }
+func (r Resource) listGate() func(context.Context) error         { return r.gate }
+func (t ResourceTemplate) listKey() string                       { return t.URITemplate }
+func (t ResourceTemplate) listGate() func(context.Context) error { return t.gate }
+
+func gatedListResponse[T listedItem](
 	s *Server,
 	ctx context.Context,
 	req Request,
 	method string,
 	registry func() map[string]T,
-	gateOf func(T) func(context.Context) error,
-	less func(a, b T) int,
 	wrap func(page []T, next string) any,
 ) Response {
 	offset, err := s.listOffset(req, method)
 	if err != nil {
 		return newErrorResponse(req.ID, ErrInvalidParams, err.Error())
 	}
-	list := gatedSnapshot(s, registry, func(v T) T { return v }, func(v T) bool { return !gateRefused(gateOf(v), ctx) })
-	slices.SortFunc(list, less)
+	list := gatedSnapshot(s, registry, func(v T) T { return v }, func(v T) bool { return !gateRefused(v.listGate(), ctx) })
+	slices.SortFunc(list, func(a, b T) int { return strings.Compare(a.listKey(), b.listKey()) })
 	page, next := pageList(s, method, list, offset)
 	return newSuccessResponse(req.ID, wrap(page, next))
 }

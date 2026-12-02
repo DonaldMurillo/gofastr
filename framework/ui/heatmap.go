@@ -115,26 +115,11 @@ func Heatmap(cfg HeatmapConfig) render.HTML {
 	chartRoot{w: w, h: height, class: cls, id: cfg.ID, labelledBy: cfg.LabelledBy, comp: "ui-heatmap", extra: html.SafeExtraAttrs(cfg.ExtraAttrs, chartRootKeys...)}.write(&sb)
 
 	label := func(x, y float64, anchor, body string) {
-		sb.WriteString(`<text x="`)
-		sb.WriteString(ftoa(x))
-		sb.WriteString(`" y="`)
-		sb.WriteString(ftoa(y))
-		sb.WriteString(`" class="fui-heatmap__label" data-cui-internal="" text-anchor="`)
-		sb.WriteString(anchor)
-		sb.WriteString(`">`)
-		sb.WriteString(render.Escape(body))
-		sb.WriteString(`</text>`)
+		writeChartText(&sb, x, y, anchor, "fui-heatmap__label", body)
 	}
 	rect := func(x, y, cw, ch float64, level string) {
-		sb.WriteString(`<rect x="`)
-		sb.WriteString(ftoa(x))
-		sb.WriteString(`" y="`)
-		sb.WriteString(ftoa(y))
-		sb.WriteString(`" width="`)
-		sb.WriteString(ftoa(cw))
-		sb.WriteString(`" height="`)
-		sb.WriteString(ftoa(ch))
-		sb.WriteString(`" rx="3" class="fui-heatmap__cell fui-heatmap__cell--`)
+		openChartShape(&sb, "rect", svgNum{"x", x}, svgNum{"y", y}, svgNum{"width", cw}, svgNum{"height", ch})
+		sb.WriteString(` rx="3" class="fui-heatmap__cell fui-heatmap__cell--`)
 		sb.WriteString(level)
 		sb.WriteString(`" data-cui-internal=""`)
 	}
