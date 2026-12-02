@@ -15,6 +15,30 @@ const copyControl = `<span data-hui-copy data-hui-copy-target="code" data-hui-co
 	`data-hui-copy-sentence="Copied {{name}}" data-hui-copy-failed="Could not copy {{name}}" data-hui-copy-failed-label="Not copied" data-hui-copy-name="the command">` +
 	`<button id="cp" type="button" data-hui-copy-label>Copy</button><span data-hui-copy-status></span></span>`
 
+// plainCopy is a copy wrapper for the element with id "code" that
+// carries no failure copy of its own.
+const plainCopy = `<span data-hui-copy data-hui-copy-target="code" data-hui-copy-copied="Copied" data-hui-copy-back="Copy">` +
+	`<button id="cp" type="button" data-hui-copy-label>Copy</button><span data-hui-copy-status></span></span>`
+
+// copiedFrom serves field with a plain copy wrapper, runs edit, clicks
+// Copy and returns, as JSON, what the clipboard was given: null for
+// nothing.
+func copiedFrom(t *testing.T, field, edit string) string {
+	t.Helper()
+	ctx := behaviorPage(t, startBehaviorServer(t, field+plainCopy))
+	if !pollTrue(ctx, controlsLoadedExpr(CopyBehaviorName)) {
+		t.Fatal("module never loaded")
+	}
+	if err := chromedp.Run(ctx, chromedp.Evaluate(`window.__copied = null;
+		Object.defineProperty(navigator, 'clipboard', {configurable: true, value: {writeText: (t) => { window.__copied = t; return Promise.resolve(); }}});
+		`+edit+`;
+		document.getElementById('cp').click()`, nil)); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(200 * time.Millisecond)
+	return evalString(t, ctx, `JSON.stringify(window.__copied)`)
+}
+
 // A copy whose clipboard write is refused (a declined permission) or
 // impossible (no clipboard on an insecure origin) does not say it
 // copied: the wrapper reads failed, never done, the label shows the
@@ -52,22 +76,8 @@ func TestE2E_CopyReadsAFieldsValue(t *testing.T) {
 		{"textarea", `<textarea id="code">as rendered</textarea>`},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			b := startBehaviorServer(t, c.field+
-				`<span data-hui-copy data-hui-copy-target="code" data-hui-copy-copied="Copied" data-hui-copy-back="Copy">`+
-				`<button id="cp" type="button" data-hui-copy-label>Copy</button><span data-hui-copy-status></span></span>`)
-			ctx := behaviorPage(t, b)
-			if !pollTrue(ctx, controlsLoadedExpr(CopyBehaviorName)) {
-				t.Fatal("module never loaded")
-			}
-			if err := chromedp.Run(ctx, chromedp.Evaluate(`window.__copied = null;
-				Object.defineProperty(navigator, 'clipboard', {configurable: true, value: {writeText: (t) => { window.__copied = t; return Promise.resolve(); }}});
-				document.getElementById('code').value = 'as edited';
-				document.getElementById('cp').click()`, nil)); err != nil {
-				t.Fatal(err)
-			}
-			time.Sleep(200 * time.Millisecond)
-			if got := evalString(t, ctx, `String(window.__copied)`); got != "as edited" {
-				t.Fatalf("copied %q, want the field's current value", got)
+			if got := copiedFrom(t, c.field, `document.getElementById('code').value = 'as edited'`); got != `"as edited"` {
+				t.Fatalf("copied %s, want the field's current value", got)
 			}
 		})
 	}
@@ -113,41 +123,14 @@ func TestE2E_CopyToastCrossesTheModuleSplit(t *testing.T) {
 // A password field is never copied: its value would land in the
 // clipboard history. The click writes nothing.
 func TestE2E_CopyNeverReadsAPasswordField(t *testing.T) {
-	b := startBehaviorServer(t, `<input id="code" type="password" value="hunter2">`+
-		`<span data-hui-copy data-hui-copy-target="code" data-hui-copy-copied="Copied" data-hui-copy-back="Copy">`+
-		`<button id="cp" type="button" data-hui-copy-label>Copy</button><span data-hui-copy-status></span></span>`)
-	ctx := behaviorPage(t, b)
-	if !pollTrue(ctx, controlsLoadedExpr(CopyBehaviorName)) {
-		t.Fatal("module never loaded")
-	}
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`window.__copied = null;
-		Object.defineProperty(navigator, 'clipboard', {configurable: true, value: {writeText: (t) => { window.__copied = t; return Promise.resolve(); }}});
-		document.getElementById('cp').click()`, nil)); err != nil {
-		t.Fatal(err)
-	}
-	time.Sleep(200 * time.Millisecond)
-	if got := evalString(t, ctx, `String(window.__copied)`); got != "null" {
-		t.Fatalf("a password field was copied: %q", got)
+	if got := copiedFrom(t, `<input id="code" type="password" value="hunter2">`, ``); got != "null" {
+		t.Fatalf("a password field was copied: %s", got)
 	}
 }
 
 // A field's value is copied exactly, including leading spaces and a trailing newline.
 func TestE2E_CopyKeepsAFieldsWhitespace(t *testing.T) {
-	b := startBehaviorServer(t, `<textarea id="code"></textarea>`+
-		`<span data-hui-copy data-hui-copy-target="code" data-hui-copy-copied="Copied" data-hui-copy-back="Copy">`+
-		`<button id="cp" type="button" data-hui-copy-label>Copy</button><span data-hui-copy-status></span></span>`)
-	ctx := behaviorPage(t, b)
-	if !pollTrue(ctx, controlsLoadedExpr(CopyBehaviorName)) {
-		t.Fatal("module never loaded")
-	}
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`window.__copied = null;
-		Object.defineProperty(navigator, 'clipboard', {configurable: true, value: {writeText: (t) => { window.__copied = t; return Promise.resolve(); }}});
-		document.getElementById('code').value = '  indented\n';
-		document.getElementById('cp').click()`, nil)); err != nil {
-		t.Fatal(err)
-	}
-	time.Sleep(200 * time.Millisecond)
-	if got := evalString(t, ctx, `JSON.stringify(window.__copied)`); got != `"  indented\n"` {
+	if got := copiedFrom(t, `<textarea id="code"></textarea>`, `document.getElementById('code').value = '  indented\n'`); got != `"  indented\n"` {
 		t.Fatalf("copied %s, want the field's value with its whitespace", got)
 	}
 }
@@ -183,9 +166,7 @@ func TestCopyPreservesPreformattedText(t *testing.T) {
 // restore timer, so it restores the label itself, even on a wrapper
 // with no failed label of its own.
 func TestE2E_CopyFailureAfterSuccessRestoresTheLabel(t *testing.T) {
-	b := startBehaviorServer(t, `<pre id="code">npm i gofastr</pre>`+
-		`<span data-hui-copy data-hui-copy-target="code" data-hui-copy-copied="Copied" data-hui-copy-back="Copy">`+
-		`<button id="cp" type="button" data-hui-copy-label>Copy</button><span data-hui-copy-status></span></span>`)
+	b := startBehaviorServer(t, `<pre id="code">npm i gofastr</pre>`+plainCopy)
 	ctx := behaviorPage(t, b)
 	if !pollTrue(ctx, controlsLoadedExpr(CopyBehaviorName)) {
 		t.Fatal("module never loaded")

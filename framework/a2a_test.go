@@ -24,7 +24,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/router"
 	"github.com/DonaldMurillo/gofastr/core/schema"
 	"github.com/DonaldMurillo/gofastr/framework/entity"
-	"github.com/DonaldMurillo/gofastr/framework/owner"
+	"github.com/DonaldMurillo/gofastr/framework/internal/ownertest"
 )
 
 // Building an app resolves isolation settings: framework/isolation looks
@@ -71,21 +71,7 @@ func a2aBearerAuth(tokens map[string]string) router.Middleware {
 
 // installA2AOwnerExtractor wires framework/owner against the a2aTestUser
 // stored on ctx, mirroring battery/auth's init-time extractor.
-func installA2AOwnerExtractor(t *testing.T) {
-	t.Helper()
-	prev := owner.GetExtractor()
-	owner.SetExtractor(func(ctx context.Context) (any, bool) {
-		raw, ok := handler.GetUser(ctx)
-		if !ok || raw == nil {
-			return nil, false
-		}
-		if u, ok := raw.(*a2aTestUser); ok {
-			return u.GetID(), true
-		}
-		return nil, false
-	})
-	t.Cleanup(func() { owner.SetExtractor(prev) })
-}
+var installA2AOwnerExtractor = ownertest.Install[*a2aTestUser]
 
 // a2aEchoSkill is a hand-written skill: echoes text parts into one
 // artifact and completes.

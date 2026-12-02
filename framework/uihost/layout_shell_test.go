@@ -7,18 +7,18 @@ import (
 	"github.com/DonaldMurillo/gofastr/core-ui/component"
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
 	"github.com/DonaldMurillo/gofastr/core/render"
+	"github.com/DonaldMurillo/gofastr/framework/internal/layouttest"
 )
 
 // Layout shell builders for this package's fixtures: the tree-layout
 // spellings of the header/sidebar/footer chrome the removed
 // fixed-template API emitted, so tests read the way they always did.
 
-// bareLayout is a layout whose body is the primary slot alone.
-func bareLayout(name string) *app.Layout {
-	return app.NewLayout(name, app.LayoutSpec{}, func(ctx context.Context, l *app.LayoutTree) render.HTML {
-		return l.Primary()
-	})
-}
+// The bare and sidebar shells are shared with the framework root's tests.
+var (
+	bareLayout    = layouttest.Bare
+	sidebarLayout = layouttest.Sidebar
+)
 
 // headerLayout renders a banner header above the primary slot.
 func headerLayout(name string, header component.Component) *app.Layout {
@@ -66,16 +66,5 @@ func footerLayout(name string, footers ...component.Component) *app.Layout {
 			parts = append(parts, html.Footer(html.FooterConfig{ContentInfo: true}, inner))
 		}
 		return render.Join(parts...)
-	})
-}
-
-// sidebarLayout renders a sidebar nav beside the primary slot.
-func sidebarLayout(name string, sidebar component.Component) *app.Layout {
-	return app.NewLayout(name, app.LayoutSpec{}, func(ctx context.Context, l *app.LayoutTree) render.HTML {
-		inner, _ := component.SafeRenderCtx(ctx, sidebar)
-		return html.Div(html.DivConfig{Class: "layout-body"},
-			html.Nav(html.NavConfig{Label: "Sidebar"}, inner),
-			l.Primary(),
-		)
 	})
 }

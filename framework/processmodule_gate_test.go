@@ -11,9 +11,8 @@ import (
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/core/moduleproto"
-	"github.com/DonaldMurillo/gofastr/core/router"
 	"github.com/DonaldMurillo/gofastr/framework/access"
-	"github.com/DonaldMurillo/gofastr/framework/crud"
+	"github.com/DonaldMurillo/gofastr/framework/entity"
 	"github.com/DonaldMurillo/gofastr/framework/internal/pmtestkit"
 )
 
@@ -208,30 +207,12 @@ type gateCapEnv struct {
 // test (different gate items want different owner distributions).
 func newGateCapEnv(t *testing.T) *gateCapEnv {
 	t.Helper()
-	// Register the global owner extractor so RequireOwner (owner.Get) can
-	// resolve the Cookie-derived pmtestkit.User to an owner id, the same
-	// setup newCrudBrokerEnv uses in processmodule_broker_test.go.
-	pmtestkit.InstallOwnerExtractor(t)
-	db := brokerSetupDB(t,
-		`CREATE TABLE articles (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, subject TEXT);`+
-			`CREATE TABLE secrets (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, subject TEXT);`)
-	articles := brokerEntity("articles", "articles", nil)
-	secrets := brokerEntity("secrets", "secrets", nil)
-	articles.SetDB(db)
-	secrets.SetDB(db)
-	reg := brokerRegistry(articles, secrets)
-	artCH := crud.NewCrudHandler(articles, db)
-	artCH.Registry = reg
-	artCH.JSONCase = crud.CaseSnake
-	secCH := crud.NewCrudHandler(secrets, db)
-	secCH.Registry = reg
-	secCH.JSONCase = crud.CaseSnake
-	inner := router.New()
-	crud.RegisterCrudRoutes(inner, artCH, "/articles", crud.CrudRouteOptions{NoLLMMD: true})
-	crud.RegisterCrudRoutes(inner, secCH, "/secrets", crud.CrudRouteOptions{NoLLMMD: true})
-	policy := access.NewRolePolicy()
-	wrapped := pmtestkit.AuthMiddleware(policy, nil)(inner)
-	return &gateCapEnv{db: db, router: wrapped, registry: reg, policy: policy}
+	env := &gateCapEnv{}
+	env.db, env.router, env.policy = pmtestkit.ArticlesAndSecrets(t, func(ents ...*entity.Entity) entity.Registry {
+		env.registry = brokerRegistry(ents...)
+		return env.registry
+	})
+	return env
 }
 
 // newBroker returns a fresh capability Broker over the shared router /
