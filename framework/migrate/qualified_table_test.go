@@ -12,6 +12,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/internal/testdb"
 	"github.com/DonaldMurillo/gofastr/framework/migrate"
 	"github.com/DonaldMurillo/gofastr/internal/pgtest"
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 )
 
 // otherSchema creates a Postgres schema outside the test's search_path and
@@ -59,33 +60,10 @@ func pgIndexDef(t *testing.T, db *sql.DB, s, name string) string {
 // pgKeyCols lists the primary-key columns of a (qualified) table, in key order.
 func pgKeyCols(t *testing.T, db *sql.DB, table string) []string {
 	t.Helper()
-	return queryStrings(t, db, `SELECT a.attname FROM pg_constraint con
+	return sqltest.Column(t, db, `SELECT a.attname FROM pg_constraint con
 		CROSS JOIN LATERAL unnest(con.conkey) WITH ORDINALITY AS k(n, ord)
 		JOIN pg_attribute a ON a.attrelid = con.conrelid AND a.attnum = k.n
 		WHERE con.contype = 'p' AND con.conrelid = $1::regclass ORDER BY k.ord`, table)
-}
-
-// queryStrings runs a query selecting one text column and returns its
-// values in row order.
-func queryStrings(t *testing.T, db *sql.DB, q string, args ...any) []string {
-	t.Helper()
-	rows, err := db.Query(q, args...)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer rows.Close()
-	var out []string
-	for rows.Next() {
-		var c string
-		if err := rows.Scan(&c); err != nil {
-			t.Fatal(err)
-		}
-		out = append(out, c)
-	}
-	if err := rows.Err(); err != nil {
-		t.Fatal(err)
-	}
-	return out
 }
 
 // Boot read app.widgets's columns by comparing the catalog's bare widgets
