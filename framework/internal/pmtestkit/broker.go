@@ -63,8 +63,9 @@ func ArticlesAndSecrets(t testing.TB, register func(ents ...*entity.Entity) enti
 	t.Helper()
 	InstallOwnerExtractor(t)
 	db := OpenDB(t,
-		`CREATE TABLE articles (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, subject TEXT);`+
-			`CREATE TABLE secrets (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, subject TEXT);`)
+		//gofastr:allow(GOFASTR1415) test fixture tables in a test-only kit (cmd/repolint.TestTestKitsAreImportedOnlyByTests); no app ever creates them
+		`CREATE TABLE articles (id TEXT NOT NULL PRIMARY KEY, user_id TEXT NOT NULL, subject TEXT);`+
+			`CREATE TABLE secrets (id TEXT NOT NULL PRIMARY KEY, user_id TEXT NOT NULL, subject TEXT);`)
 	articles, secrets := Entity("articles", "articles", nil), Entity("secrets", "secrets", nil)
 	articles.SetDB(db)
 	secrets.SetDB(db)
