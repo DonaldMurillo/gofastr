@@ -67,12 +67,9 @@ red-tests:
 	@./scripts/red-tests.sh
 
 
-# Duplicate-code gate (issue #417): dupl over the repo's Go files
-# (threshold 100, test files included, examples/evals/testdata/*.gen.go
-# excluded), gated by scripts/dupl-baseline.txt: fails when the
-# clone-group count GROWS. Pay clones down and the count drops; accept
-# new debt deliberately with scripts/dupl.sh --rebaseline, committed
-# together with the change that moved the number.
+# Duplicate-code gate (issue #417): dupl over the repo's Go files, gated by
+# scripts/dupl-baseline.txt, which lists every accepted clone group with a
+# reason. Rules: primitives/tools/dupl/primitive.yml.
 dupl:
 	@./scripts/dupl.sh
 

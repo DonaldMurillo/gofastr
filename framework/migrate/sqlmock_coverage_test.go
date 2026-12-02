@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/DATA-DOG/go-sqlmock"
 
@@ -217,8 +218,15 @@ func TestAutoMigratePlan_DDLErrorRollsBack(t *testing.T) {
 			m.ExpectExec(tc.exec).WillReturnError(ddlErr)
 			m.ExpectRollback()
 			expectSQLiteMigrateLeaseRelease(m)
-			if err := AutoMigratePlanContext(ctxB(), db, tc.plan); !errors.Is(err, ddlErr) {
+			// A missing rollback holds the connection the lease release
+			// needs, so the deadline turns that hang into a failure.
+			ctx, cancel := context.WithTimeout(ctxB(), 5*time.Second)
+			defer cancel()
+			if err := AutoMigratePlanContext(ctx, db, tc.plan); !errors.Is(err, ddlErr) {
 				t.Errorf("got %v, want the %s DDL error", err, tc.name)
+			}
+			if err := m.ExpectationsWereMet(); err != nil {
+				t.Errorf("the transaction was not rolled back and the lease released: %v", err)
 			}
 		})
 	}

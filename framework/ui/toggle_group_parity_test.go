@@ -22,10 +22,19 @@ func TestRadioAndCheckboxGroupsMapEveryField(t *testing.T) {
 	if got := strings.ReplaceAll(check, "checkbox", "radio"); got != radio {
 		t.Fatalf("the groups differ beyond the input type:\nradio    %s\ncheckbox %s", radio, check)
 	}
-	for _, want := range []string{`id="g"`, ` c`, `data-x="1"`, `>L<`, `>e<`, `value="b"`, `disabled`, `checked`, `required`} {
+	if !classTokenPresent(radio, "c") {
+		t.Errorf("RadioGroup lacks its Class token c:\n%s", radio)
+	}
+	for _, want := range []string{`id="g"`, `data-x="1"`, `>L<`, `>e<`, `value="b"`, `disabled`, `checked`, `required`} {
 		if !strings.Contains(radio, want) {
 			t.Errorf("RadioGroup lacks %q:\n%s", want, radio)
 		}
+	}
+	// Help shows only without an Error, so it gets a render of its own.
+	radioHelp := string(RadioGroup(RadioGroupConfig{Name: "n", Legend: "L", Help: "h", ID: "g", Options: []RadioGroupOption{{Value: "a", Label: "A"}}}))
+	checkHelp := string(CheckboxGroup(CheckboxGroupConfig{Name: "n", Legend: "L", Help: "h", ID: "g", Options: []CheckboxGroupOption{{Value: "a", Label: "A"}}}))
+	if !strings.Contains(radioHelp, ">h<") || strings.ReplaceAll(checkHelp, "checkbox", "radio") != radioHelp {
+		t.Errorf("Help is not mapped alike, or not drawn:\nradio    %s\ncheckbox %s", radioHelp, checkHelp)
 	}
 	if strings.Contains(radio, "dropped") {
 		t.Errorf("ExtraAttrs role reached the fieldset:\n%s", radio)

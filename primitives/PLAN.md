@@ -581,10 +581,11 @@ each with a written reason, and the threshold can only go down.
 
 Status: threshold 80 is done. Of its 66 groups, 46 were merged into one
 implementation each, as were two more that #1004 and a new shared test
-helper brought; 20 stay, each with its reason: phrase catalogs (6),
+helper brought; 20 stay, each with its reason: phrase catalogs (5),
 generated code in the ecommerce test app (5), tests of different
-functions or fixtures that share only a shape (7), the copied site
-header, and frozen release eras. On the way, five tests turned out to
+functions or fixtures that share only a shape (7), two packages' entry
+points into one shared test suite, the copied site header, and frozen
+release eras. On the way, five tests turned out to
 pass without reaching the code they guard: four security tests in
 `battery/semantic` (every request got a 401 first) and a migrate rollback
 test (it counted an unexpected statement as the error it wanted). Each

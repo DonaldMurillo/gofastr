@@ -40,7 +40,7 @@ invariants:
       - test: core-ui/app.TestRenderRawLayoutPanicIsTagged
       - test: core-ui/app.TestBoundaryFallbackPanicIsContained
   - id: html-only-renders-answer-one-way
-    rule: RenderPage and RenderPartial return their Result variant's HTML through renderedHTML, which returns HTML for allow and an alternate and an error naming the Result variant for a redirect, a block or an unknown decision.
+    rule: RenderPage and RenderPartial return their Result variant's HTML through renderedHTML, which returns HTML for allow and an alternate, an error naming the Result variant for a redirect or a block, and an error naming the kind for any other decision.
     enforced_by:
       - test: core-ui/app.TestRenderPageAndPartialAnswerDecisionsAlike
 decisions:

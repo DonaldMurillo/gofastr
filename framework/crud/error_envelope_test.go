@@ -4,8 +4,8 @@ import (
 	"net/http"
 	"testing"
 
-	"github.com/DonaldMurillo/gofastr/core/handler/handlertest"
 	"github.com/DonaldMurillo/gofastr/core/i18n"
+	"github.com/DonaldMurillo/gofastr/internal/handlertest"
 )
 
 func TestCRUDErrorIsTheHandlerEnvelope(t *testing.T) {

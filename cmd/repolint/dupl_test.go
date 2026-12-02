@@ -108,67 +108,128 @@ func TestDuplGateAcceptsOnlyTheListedGroups(t *testing.T) {
 		out, err := cmd.CombinedOutput()
 		return string(out), err
 	}
+	baseline := func() string {
+		t.Helper()
+		b, err := os.ReadFile(filepath.Join(dir, "scripts", "dupl-baseline.txt"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	// accept rebaselines and gives every UNREVIEWED line the reason.
+	accept := func(reason string) {
+		t.Helper()
+		if out, err := run("--rebaseline"); err != nil {
+			t.Fatalf("--rebaseline: %v\n%s", err, out)
+		}
+		writeTestFile(t, dir, "scripts/dupl-baseline.txt", regexp.MustCompile(`UNREVIEWED.*`).ReplaceAllString(baseline(), reason))
+		if out, err := run(); err != nil {
+			t.Fatalf("the accepted tree failed the gate: %v\n%s", err, out)
+		}
+	}
+	mustFail := func(why, want string) string {
+		t.Helper()
+		out, err := run()
+		if err == nil || !strings.Contains(out, want) {
+			t.Fatalf("%s passed, or its failure lacks %q: %v\n%s", why, want, err, out)
+		}
+		return out
+	}
 	if out, err := exec.Command("git", "init", "-q", dir).CombinedOutput(); err != nil {
 		t.Fatalf("git init: %v\n%s", err, out)
 	}
 	writeTestFile(t, dir, "a/a.go", duplSource("A"))
 	writeTestFile(t, dir, "b/b.go", duplSource("B"))
 	writeTestFile(t, dir, "c/c.go", "package c\n\nfunc C() int { return 1 }\n")
-	if out, err := run("--rebaseline"); err != nil || !strings.Contains(out, "1 new groups are marked UNREVIEWED") {
+	if out, err := run("--rebaseline"); err != nil || !strings.Contains(out, "1 groups are marked UNREVIEWED") {
 		t.Fatalf("--rebaseline: %v\n%s", err, out)
 	}
-	if out, err := run(); err == nil || !strings.Contains(out, "with no reason") {
-		t.Fatalf("a group marked UNREVIEWED passed: %v\n%s", err, out)
+	mustFail("a group marked UNREVIEWED", "with no reason")
+	key := strings.TrimSuffix(regexp.MustCompile(`(?m)^(a/a\.go:\d+ b/b\.go:\d+) # `).FindString(baseline()), " # ")
+	if key == "" {
+		t.Fatalf("the baseline keys no group by its files and clone lengths:\n%s", baseline())
 	}
-	writeTestFile(t, dir, "scripts/dupl-baseline.txt", "a/a.go b/b.go\n")
-	if out, err := run(); err == nil || !strings.Contains(out, "with no reason") {
-		t.Fatalf("a group with no reason passed: %v\n%s", err, out)
-	}
-	writeTestFile(t, dir, "scripts/dupl-baseline.txt", "a/a.go b/b.go # fixture\n")
-	if out, err := run(); err != nil || !strings.Contains(out, "1 clone groups, all accepted") {
-		t.Fatalf("the accepted tree failed the gate: %v\n%s", err, out)
-	}
+	writeTestFile(t, dir, "scripts/dupl-baseline.txt", key+"\n")
+	mustFail("a group with no reason", "with no reason")
+	accept("fixture")
 
-	// One clone swapped for another keeps the count and still fails.
+	// One clone moved to another file keeps the count and still fails.
 	writeTestFile(t, dir, "b/b.go", "package p\n\nfunc B() int { return 2 }\n")
 	writeTestFile(t, dir, "c/c.go", duplSource("C"))
-	out, err := run()
-	if err == nil || !strings.Contains(out, "does not accept") || !strings.Contains(out, "c/c.go:") ||
-		!strings.Contains(out, "no longer finds") || !strings.Contains(out, "a/a.go b/b.go") {
-		t.Fatalf("a swapped clone passed or was not named: %v\n%s", err, out)
+	out := mustFail("a swapped clone", "does not accept")
+	if !strings.Contains(out, "c/c.go:") || !strings.Contains(out, "no longer finds") || !strings.Contains(out, key) {
+		t.Fatalf("the swap's new and gone groups were not both named:\n%s", out)
 	}
 
-	// A second group between files already accepted together is new.
+	// Between files accepted together, a clone swapped for one of another
+	// length, or grown, is new; --rebaseline marks the grown one UNREVIEWED.
 	writeTestFile(t, dir, "b/b.go", duplSource("B"))
 	writeTestFile(t, dir, "c/c.go", "package c\n\nfunc C() int { return 1 }\n")
-	writeTestFile(t, dir, "scripts/dupl-baseline.txt", "a/a.go b/b.go # fixture\n")
+	writeTestFile(t, dir, "scripts/dupl-baseline.txt", key+" # fixture\n")
+	writeTestFile(t, dir, "a/a.go", "package p\n\nfunc A"+duplOther)
+	writeTestFile(t, dir, "b/b.go", "package p\n\nfunc B"+duplOther)
+	mustFail("a clone swapped within its accepted files", "does not accept")
+	writeTestFile(t, dir, "a/a.go", duplSource("A")+"\nfunc A2"+duplBody)
+	writeTestFile(t, dir, "b/b.go", duplSource("B")+"\nfunc B2"+duplBody)
+	mustFail("a grown clone", "does not accept")
+	if out, err := run("--rebaseline"); err != nil {
+		t.Fatalf("--rebaseline: %v\n%s", err, out)
+	}
+	if !strings.Contains(baseline(), " # UNREVIEWED (was: fixture)\n") {
+		t.Fatalf("--rebaseline accepted a grown clone, or dropped its old reason:\n%s", baseline())
+	}
+	mustFail("a grown clone after --rebaseline", "with no reason")
+
+	// A second group between files already accepted together is new, and
+	// the failure names the new clone, not the accepted one.
+	writeTestFile(t, dir, "a/a.go", duplSource("A"))
+	writeTestFile(t, dir, "b/b.go", duplSource("B"))
+	writeTestFile(t, dir, "scripts/dupl-baseline.txt", key+" # fixture\n")
 	if out, err := run(); err != nil {
 		t.Fatalf("the restored tree failed: %v\n%s", err, out)
 	}
 	// A different function between the two keeps dupl from joining them into one group.
 	writeTestFile(t, dir, "a/a.go", duplSource("A")+"\nfunc Sep() int { return 1 }\n\nfunc A2"+duplOther)
 	writeTestFile(t, dir, "b/b.go", duplSource("B")+"\nfunc Sep(s []string) []string { return append(s, s...) }\n\nfunc B2"+duplOther)
-	if out, err := run("--rebaseline"); err != nil || !strings.Contains(out, "2 clone groups") {
-		t.Fatalf("the fixture needs two groups between a.go and b.go: %v\n%s", err, out)
+	out = mustFail("a second group between accepted files", "does not accept")
+	second := regexp.MustCompile(`a/a\.go:(\d+),\d+ b/b\.go`).FindStringSubmatch(out)
+	if second == nil || second[1] == "3" {
+		t.Fatalf("the failure did not name the new clone, which starts after the accepted one:\n%s", out)
 	}
-	base, err := os.ReadFile(filepath.Join(dir, "scripts", "dupl-baseline.txt"))
-	if err != nil {
+
+	// Reasons survive --rebaseline byte for byte, backslashes included.
+	reason := `kept: \n and \t are text`
+	accept("first")
+	lines := strings.SplitAfter(strings.TrimSpace(baseline()), "\n")
+	writeTestFile(t, dir, "scripts/dupl-baseline.txt", strings.Join(lines[:len(lines)-1], "")+strings.Replace(lines[len(lines)-1], "first", reason, 1)+"\n")
+	if out, err := run("--rebaseline"); err != nil {
+		t.Fatalf("--rebaseline: %v\n%s", err, out)
+	}
+	if !strings.Contains(baseline(), " # "+reason+"\n") || !strings.Contains(baseline(), " # fixture\n") {
+		t.Fatalf("--rebaseline did not keep both reasons as written:\n%s", baseline())
+	}
+
+	// A clone in a file whose name is not ASCII is read, not skipped.
+	writeTestFile(t, dir, "a/a.go", duplSource("A"))
+	writeTestFile(t, dir, "b/b.go", duplSource("B"))
+	writeTestFile(t, dir, "scripts/dupl-baseline.txt", key+" # fixture\n")
+	writeTestFile(t, dir, "c/café.go", duplSource("Cafe"))
+	mustFail("a clone in café.go", "c/café.go:")
+	if err := os.Remove(filepath.Join(dir, "c", "café.go")); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(base), "a/a.go b/b.go # fixture\na/a.go b/b.go # UNREVIEWED\n") {
-		t.Fatalf("--rebaseline lost the written reason or did not mark the new group:\n%s", base)
-	}
-	writeTestFile(t, dir, "scripts/dupl-baseline.txt", "a/a.go b/b.go # fixture\n")
-	if out, err := run(); err == nil || !strings.Contains(out, "does not accept") {
-		t.Fatalf("a second group between accepted files passed: %v\n%s", err, out)
+
+	// A file dupl cannot parse would hide its clones, so it fails the gate.
+	writeTestFile(t, dir, "c/broken.go", "package c\n\nfunc (\n")
+	mustFail("a file dupl cannot parse", "could not read every file")
+	if err := os.Remove(filepath.Join(dir, "c", "broken.go")); err != nil {
+		t.Fatal(err)
 	}
 
 	// A clone that is gone must leave the list, so its slot cannot be reused.
 	writeTestFile(t, dir, "a/a.go", "package p\n\nfunc A() int { return 3 }\n")
 	writeTestFile(t, dir, "b/b.go", "package p\n\nfunc B() int { return 2 }\n")
-	if out, err := run(); err == nil || !strings.Contains(out, "no longer finds") {
-		t.Fatalf("a stale accepted group passed: %v\n%s", err, out)
-	}
+	mustFail("a stale accepted group", "no longer finds")
 }
 
 //gofastr:test-reads /scripts/dupl.sh
@@ -177,6 +238,12 @@ func TestDuplThresholdOnlyGoesDown(t *testing.T) {
 	src, err := os.ReadFile(filepath.Join("..", "..", "scripts", "dupl.sh"))
 	if err != nil {
 		t.Fatal(err)
+	}
+	if n := strings.Count(string(src), "THRESHOLD="); n != 1 {
+		t.Fatalf("scripts/dupl.sh assigns THRESHOLD %d times, want once", n)
+	}
+	if calls := regexp.MustCompile(`mibk/dupl@\S+ (.*)`).FindAllStringSubmatch(string(src), -1); len(calls) != 1 || !strings.HasPrefix(calls[0][1], `-t "$THRESHOLD" `) {
+		t.Fatalf("scripts/dupl.sh must run dupl once, with -t \"$THRESHOLD\": %q", calls)
 	}
 	m := regexp.MustCompile(`(?m)^THRESHOLD=([0-9]+)$`).FindSubmatch(src)
 	if m == nil {

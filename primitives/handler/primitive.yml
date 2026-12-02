@@ -6,7 +6,7 @@ code:
   - core/handler/respond.go
   - core/handler/context.go
   - core/handler/principal.go
-  - core/handler/handlertest/
+  - internal/handlertest/
 docs:
   - framework/docs/content/core-packages.md
 invariants:
@@ -43,7 +43,7 @@ invariants:
     enforced_by:
       - test: battery/auth.TestAuthErrorIsTheHandlerEnvelope
       - test: framework/crud.TestCRUDErrorIsTheHandlerEnvelope
-      - test: core/handler/handlertest.TestSweepOnlyTestFilesImportHandlertest
+      - test: internal/handlertest.TestSweepOnlyTestFilesImportHandlertest
   - id: respond-shapes
     rule: Respond answers nil or a typed nil pointer 204, a nil slice or map 200 null, a ResponseType with its control-stripped Content-Type (octet-stream when empty) and nosniff, and any other value as JSON encoded before the status, so a value JSON cannot encode is a 500.
     enforced_by:
