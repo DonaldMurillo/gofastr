@@ -1,61 +1,14 @@
 package clitest
 
 import (
-	"go/parser"
-	"go/token"
-	"io/fs"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"reflect"
-	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/cli"
 )
-
-//gofastr:test-reads cmd/gofastr/
-func TestOnlyTestsImportClitest(t *testing.T) {
-	if moduleRoot == "" {
-		t.Skip("no go.mod at or above the test's working directory")
-	}
-	const self = "github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/clitest"
-	root := filepath.Join(moduleRoot, "cmd", "gofastr")
-	checked := 0
-	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if d.IsDir() {
-			if d.Name() == "testdata" || path == filepath.Join(root, "internal", "clitest") {
-				return filepath.SkipDir
-			}
-			return nil
-		}
-		if !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
-			return nil
-		}
-		f, err := parser.ParseFile(token.NewFileSet(), path, nil, parser.ImportsOnly)
-		if err != nil {
-			return nil
-		}
-		checked++
-		for _, imp := range f.Imports {
-			if p, _ := strconv.Unquote(imp.Path.Value); p == self {
-				rel, _ := filepath.Rel(moduleRoot, path)
-				t.Errorf("%s imports clitest: only _test.go files may", rel)
-			}
-		}
-		return nil
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if checked < 100 {
-		t.Fatalf("walked only %d Go files under %s", checked, root)
-	}
-}
 
 func TestFindModuleRootOutsideAModuleIsEmpty(t *testing.T) {
 	if os.Getenv("CLITEST_REEXEC_OUTSIDE_MODULE") == "1" {

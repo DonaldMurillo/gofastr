@@ -4,6 +4,8 @@ import (
 	"database/sql"
 	"strings"
 	"testing"
+
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 )
 
 // Both SQL machine-identity stores open through initSQLStore: a nil db
@@ -37,11 +39,7 @@ func TestSQLMachineStoresShareInit(t *testing.T) {
 			if err := tc.open(nil, ""); err == nil || err.Error() != "auth: "+tc.ctor+": db is nil" {
 				t.Fatalf("nil db: %v", err)
 			}
-			db, err := sql.Open("sqlite3", ":memory:")
-			if err != nil {
-				t.Fatal(err)
-			}
-			t.Cleanup(func() { _ = db.Close() })
+			db := sqltest.OpenMemory(t)
 			if err := tc.open(db, "bad;table"); err == nil || !strings.HasPrefix(err.Error(), "auth: "+tc.kind+" table \"bad;table\":") {
 				t.Fatalf("unsafe table: %v", err)
 			}

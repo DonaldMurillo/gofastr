@@ -3,6 +3,10 @@ summary: The SQL read helpers tests of any package of the module share, framewor
 code:
   - internal/sqltest/
 invariants:
+  - id: only-tests-import-it
+    rule: Only _test.go files import sqltest, so neither testing nor the SQLite driver it loads links into a binary.
+    enforced_by:
+      - test: cmd/repolint.TestTestKitsAreImportedOnlyByTests
   - id: column-reads-every-row-in-order
     rule: Column returns every row of a one-column query in the order the query returns them, nil for no rows, and fails the test on a query, scan or iteration error.
     enforced_by:

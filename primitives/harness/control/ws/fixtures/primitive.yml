@@ -9,4 +9,5 @@ invariants:
       - test: framework/internal/wstest.TestMaskedTextFrameIsAValidClientFrame
   - id: test-only
     rule: Only _test.go files import wstest, so it never links into a binary.
-    judge: Does this change import framework/internal/wstest from a non-test file?
+    enforced_by:
+      - test: cmd/repolint.TestTestKitsAreImportedOnlyByTests
