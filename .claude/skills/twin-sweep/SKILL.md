@@ -40,10 +40,13 @@ A twin a hunt finds is merged in the fix that finds it.
 
 Merge by composition (`tools.dupl/merge-by-composition`): the shared part
 becomes a small function, an embedded type, a narrow interface or a func
-value that both sites use and that reads on its own. If the merge needs a
-flag, a mode, an options field naming the caller, or a branch on which
-caller is asking, the sites do two jobs that share a shape: leave them
-apart with a reason, and don't merge them.
+value that both sites use, that reads on its own and does a job of its
+own. If the merge needs a flag, a mode, an options field naming the
+caller, or a branch on which caller is asking, or if each caller would
+hand it most of what it does, don't merge. Leave the sites apart: with a
+baseline reason when they do two jobs that share a shape, and as a
+`twins` entry with `status: apart` and a parity test when they still do
+one job, such as one rule written for HTTP and for MCP.
 
 Recording a twin there is what makes the next agent see it: the hook in
 `.claude/settings.json` shows the entry to any session that changes one
