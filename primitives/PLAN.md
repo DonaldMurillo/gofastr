@@ -571,7 +571,7 @@ A rule that spans primitives keeps one home and lists the other files
 it governs under `applies` (settled in step 1: `crud.scope`'s
 one-builder rule reaches `eager.go` and `include.go` that way).
 
-### 5. Make copied code a decision, then lower the bar
+### 5. Make copied code a decision, merged by composition
 
 `make dupl` (`tools.dupl`) used to fail only when its count of dupl clone
 groups grew, and on 2026-12-01 the count stood one under its baseline, so
@@ -591,11 +591,24 @@ pass without reaching the code they guard: four security tests in
 test (it counted an unexpected statement as the error it wanted). Each
 now reaches its code and was watched failing.
 
-Next, one pull request each: 70, then 60, then 50, for non-test files
-only (`tools.dupl/tests-stay-at-the-current-bar`). At 70 dupl finds 237
-groups, 48 of them in production code; at 60, 548 and 85; at 50, 1,189
-and 176. Each step merges what it finds or gives it a reason, lowers
-`TestDuplThresholdOnlyGoesDown`'s bound, and reruns the replay eval.
+The step-downs to 70, 60 and 50 are dropped
+(`tools.dupl/threshold-stays-at-80`). Non-test code at 80 is 0.12%
+duplicated lines (10 groups in 502,000 lines), and even at 40 it is
+1.85%, under Sonar's default gate of 3% on new code. The bugs this work
+found came from one job written twice, not from code that looks alike,
+and a copy below 80 averages about a dozen lines, which mostly merges
+into a helper its callers configure. So the rest of the step is:
+
+- Copies are merged by composition (`tools.dupl/merge-by-composition`):
+  a shared function, an embedded type, a narrow interface or a func value
+  that reads on its own. A merge that needs a flag, a mode or a branch on
+  the caller is refused and the copies stay apart.
+- The 27 groups in non-test code that appear at 70 and not at 80 are
+  reviewed once against that test, and only those that pass are merged.
+- Twins dupl cannot see, one job written in different words, are found
+  the way step 3 found them, by the bug hunts and the twin-sweep skill.
+- Next: a cognitive-complexity baseline (`gocognit`) that only goes
+  down, like dupl's, so a merge cannot raise complexity unseen.
 
 ## Rules for all steps
 

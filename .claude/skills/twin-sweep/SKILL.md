@@ -38,6 +38,13 @@ entry with no `status`, and `make dupl` fails on a copied block that
 `scripts/dupl-baseline.txt` does not list with a reason (hard rule 14).
 A twin a hunt finds is merged in the fix that finds it.
 
+Merge by composition (`tools.dupl/merge-by-composition`): the shared part
+becomes a small function, an embedded type, a narrow interface or a func
+value that both sites use and that reads on its own. If the merge needs a
+flag, a mode, an options field naming the caller, or a branch on which
+caller is asking, the sites do two jobs that share a shape: leave them
+apart with a reason, and don't merge them.
+
 Recording a twin there is what makes the next agent see it: the hook in
 `.claude/settings.json` shows the entry to any session that changes one
 of its sites, and the stop check asks every session about sibling paths
