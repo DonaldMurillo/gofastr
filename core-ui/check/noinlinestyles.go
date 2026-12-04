@@ -24,16 +24,7 @@ func LintNoInlineStyles(dir string) (*Result, error) {
 	return res[0], nil
 }
 
-func lintInlineStyles(fset *token.FileSet, file *ast.File, filename string, raw []byte, result *Result) {
-	allowed := allowedLines(goComments(fset, file, raw), "GOFASTR1804")
-	sub := &Result{}
-	scanInlineStyles(fset, file, filename, sub)
-	for _, v := range sub.Violations {
-		if !allowed[v.Line] {
-			result.Violations = append(result.Violations, v)
-		}
-	}
-}
+var lintInlineStyles = dropAllowed("GOFASTR1804", scanInlineStyles)
 
 // ScanInlineStylesIn runs the inline-style detector over one parsed file, for a contracts pass.
 func ScanInlineStylesIn(fset *token.FileSet, file *ast.File, filename string, raw []byte) *Result {

@@ -81,7 +81,11 @@ The order of work across packages is in `primitives/PLAN.md`.
 
 7. **Two ways to do one job.** When the sweep finds two internal paths
    for the same job, merge them in this change (hard rule 14, the
-   `twin-sweep` skill). A twin cannot wait to be merged:
+   `twin-sweep` skill), by composition: a shared function, embedded type,
+   narrow interface or func value that does a job of its own, never a
+   helper callers steer (a flag, a mode, an options field naming the
+   caller, a branch on the caller) or hand their own steps to
+   (`tools.dupl/merge-by-composition`). A twin cannot wait to be merged:
    `TestNoTwinWaitsToBeMerged` fails on an entry with no `status`. Only
    sites that cannot share code get a `twins` entry, marked
    `status: apart`, with a `why` naming the reason and the test under

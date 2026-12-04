@@ -18,6 +18,7 @@ import (
 
 	"golang.org/x/tools/go/analysis"
 
+	"github.com/DonaldMurillo/gofastr/internal/analyzers/internal/astx"
 	"github.com/DonaldMurillo/gofastr/internal/analyzers/internal/pathflow"
 )
 
@@ -133,25 +134,12 @@ func unconv(pass *analysis.Pass, e ast.Expr) ast.Expr {
 	}
 }
 
-func fieldOf(pass *analysis.Pass, e ast.Expr) *types.Var {
-	sel, ok := ast.Unparen(e).(*ast.SelectorExpr)
-	if !ok {
-		return nil
-	}
-	s, ok := pass.TypesInfo.Selections[sel]
-	if !ok || s.Kind() != types.FieldVal {
-		return nil
-	}
-	v, _ := s.Obj().(*types.Var)
-	return v
-}
-
 func storeCall(pass *analysis.Pass, call *ast.CallExpr) (*types.Var, ast.Expr) {
 	sel, ok := ast.Unparen(call.Fun).(*ast.SelectorExpr)
 	if !ok || sel.Sel.Name != "Store" || len(call.Args) != 1 {
 		return nil, nil
 	}
-	f := fieldOf(pass, sel.X)
+	f := astx.FieldOf(pass, sel.X)
 	if f == nil || !isAtomic(f.Type()) {
 		return nil, nil
 	}
@@ -199,7 +187,7 @@ func fieldDefaults(pass *analysis.Pass, files []*ast.File, setters map[*ast.Func
 						return true
 					}
 					for i, l := range x.Lhs {
-						if v := fieldOf(pass, l); v != nil && isNumeric(v.Type()) && isDefaultValue(pass, x.Rhs[i]) {
+						if v := astx.FieldOf(pass, l); v != nil && isNumeric(v.Type()) && isDefaultValue(pass, x.Rhs[i]) {
 							out[v] = true
 						}
 					}
@@ -283,7 +271,7 @@ func fieldsComparedToZero(pass *analysis.Pass, files []*ast.File) map[*types.Var
 
 func fieldRead(pass *analysis.Pass, e ast.Expr) *types.Var {
 	e = unconv(pass, e)
-	if v := fieldOf(pass, e); v != nil {
+	if v := astx.FieldOf(pass, e); v != nil {
 		return v
 	}
 	call, ok := e.(*ast.CallExpr)
@@ -294,7 +282,7 @@ func fieldRead(pass *analysis.Pass, e ast.Expr) *types.Var {
 	if !ok || sel.Sel.Name != "Load" {
 		return nil
 	}
-	if v := fieldOf(pass, sel.X); v != nil && isAtomic(v.Type()) {
+	if v := astx.FieldOf(pass, sel.X); v != nil && isAtomic(v.Type()) {
 		return v
 	}
 	return nil
@@ -418,7 +406,7 @@ func checkSetter(pass *analysis.Pass, name string, ftype *ast.FuncType, body *as
 				return true
 			}
 			for i, l := range x.Lhs {
-				v := fieldOf(pass, l)
+				v := astx.FieldOf(pass, l)
 				if v == nil {
 					continue
 				}
@@ -533,7 +521,7 @@ func subjectKey(pass *analysis.Pass, e ast.Expr) string {
 	case *ast.Ident:
 		return x.Name
 	case *ast.SelectorExpr:
-		if fieldOf(pass, x) == nil {
+		if astx.FieldOf(pass, x) == nil {
 			return ""
 		}
 		if subjectKey(pass, ast.Unparen(x.X)) == "" {

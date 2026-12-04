@@ -73,13 +73,18 @@ func LintNoInlineScripts(dir string) (*Result, error) {
 	return res[0], nil
 }
 
-func lintInlineScripts(fset *token.FileSet, file *ast.File, filename string, raw []byte, result *Result) {
-	allowed := allowedLines(goComments(fset, file, raw), "GOFASTR1805")
-	sub := &Result{}
-	scanInlineScripts(fset, file, filename, sub)
-	for _, v := range sub.Violations {
-		if !allowed[v.Line] {
-			result.Violations = append(result.Violations, v)
+var lintInlineScripts = dropAllowed("GOFASTR1805", scanInlineScripts)
+
+// dropAllowed runs scan and keeps only the violations no //gofastr:allow(rule) marker covers.
+func dropAllowed(rule string, scan func(fset *token.FileSet, file *ast.File, filename string, result *Result)) func(fset *token.FileSet, file *ast.File, filename string, raw []byte, result *Result) {
+	return func(fset *token.FileSet, file *ast.File, filename string, raw []byte, result *Result) {
+		allowed := allowedLines(goComments(fset, file, raw), rule)
+		sub := &Result{}
+		scan(fset, file, filename, sub)
+		for _, v := range sub.Violations {
+			if !allowed[v.Line] {
+				result.Violations = append(result.Violations, v)
+			}
 		}
 	}
 }

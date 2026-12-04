@@ -71,8 +71,11 @@ var (
 	kernel32 = syscall.NewLazyDLL(kernel32Name)
 )
 
+// Call invokes the named procedure in dll and returns the error the OS set,
+// or the lookup error when dll does not export name.
+//
 //go:uintptrescapes
-func call(dll *syscall.LazyDLL, name string, args ...uintptr) (uintptr, uintptr, error) {
+func Call(dll *syscall.LazyDLL, name string, args ...uintptr) (uintptr, uintptr, error) {
 	p := dll.NewProc(name)
 	if err := p.Find(); err != nil {
 		return 0, 0, err
@@ -87,17 +90,17 @@ func call(dll *syscall.LazyDLL, name string, args ...uintptr) (uintptr, uintptr,
 func UTF16(s string) (*uint16, error) { return syscall.UTF16PtrFromString(s) }
 
 func ModuleHandle() uintptr {
-	r, _, _ := call(kernel32, "GetModuleHandleW", 0)
+	r, _, _ := Call(kernel32, "GetModuleHandleW", 0)
 	return r
 }
 
 func CurrentThreadID() uint32 {
-	r, _, _ := call(kernel32, "GetCurrentThreadId")
+	r, _, _ := Call(kernel32, "GetCurrentThreadId")
 	return uint32(r)
 }
 
 func PostMessage(hwnd uintptr, msg uint32, wp, lp uintptr) error {
-	r, _, err := call(user32, "PostMessageW", hwnd, uintptr(msg), wp, lp)
+	r, _, err := Call(user32, "PostMessageW", hwnd, uintptr(msg), wp, lp)
 	if r == 0 {
 		return fmt.Errorf("PostMessageW: %w", lastError(err))
 	}
@@ -105,7 +108,7 @@ func PostMessage(hwnd uintptr, msg uint32, wp, lp uintptr) error {
 }
 
 func PostThreadMessage(threadID uint32, msg uint32, wp, lp uintptr) error {
-	r, _, err := call(user32, "PostThreadMessageW", uintptr(threadID), uintptr(msg), wp, lp)
+	r, _, err := Call(user32, "PostThreadMessageW", uintptr(threadID), uintptr(msg), wp, lp)
 	if r == 0 {
 		return fmt.Errorf("PostThreadMessageW: %w", lastError(err))
 	}
@@ -119,8 +122,8 @@ func CreateNamedMutex(name string) (handle uintptr, alreadyExists bool, err erro
 	}
 	// CreateMutexW sets ERROR_ALREADY_EXISTS when it opens an existing
 	// object. Clear any earlier thread error so that value is reliable.
-	_, _, _ = call(kernel32, "SetLastError", 0)
-	handle, _, callErr := call(kernel32, "CreateMutexW", 0, 0, uintptr(unsafe.Pointer(wideName)))
+	_, _, _ = Call(kernel32, "SetLastError", 0)
+	handle, _, callErr := Call(kernel32, "CreateMutexW", 0, 0, uintptr(unsafe.Pointer(wideName)))
 	runtime.KeepAlive(wideName)
 	if handle == 0 {
 		return 0, false, fmt.Errorf("CreateMutexW(%q): %w", name, lastError(callErr))
@@ -139,7 +142,7 @@ func CloseHandle(handle uintptr) error {
 	if handle == 0 {
 		return nil
 	}
-	r, _, callErr := call(kernel32, "CloseHandle", handle)
+	r, _, callErr := Call(kernel32, "CloseHandle", handle)
 	if r == 0 {
 		return fmt.Errorf("CloseHandle: %w", lastError(callErr))
 	}
@@ -199,7 +202,7 @@ func RegisterWindowClass(c WindowClass) error {
 		Background: c.Background,
 		ClassName:  name,
 	}
-	r, _, callErr := call(user32, "RegisterClassExW", uintptr(unsafe.Pointer(&wc)))
+	r, _, callErr := Call(user32, "RegisterClassExW", uintptr(unsafe.Pointer(&wc)))
 	if r == 0 {
 		// ERROR_CLASS_ALREADY_EXISTS is a normal second shell construction.
 		if errno, ok := lastError(callErr).(syscall.Errno); ok && errno == 1410 {
@@ -223,7 +226,7 @@ func LoadIconResource(id uint16, width, height int32) uintptr {
 	if width == 0 && height == 0 {
 		flags |= lrDefaultSize
 	}
-	r, _, _ := call(user32, "LoadImageW", ModuleHandle(), uintptr(id), imageIcon,
+	r, _, _ := Call(user32, "LoadImageW", ModuleHandle(), uintptr(id), imageIcon,
 		uintptr(uint32(width)), uintptr(uint32(height)), flags)
 	return r
 }
@@ -241,7 +244,7 @@ func CreateWindowEx(exStyle uint32, className, title string, style uint32, x, y,
 	if err != nil {
 		return 0, err
 	}
-	h, _, callErr := call(user32, "CreateWindowExW", uintptr(exStyle),
+	h, _, callErr := Call(user32, "CreateWindowExW", uintptr(exStyle),
 		uintptr(unsafe.Pointer(class)), uintptr(unsafe.Pointer(caption)), uintptr(style),
 		uintptr(uint32(x)), uintptr(uint32(y)), uintptr(uint32(width)), uintptr(uint32(height)),
 		parent, 0, ModuleHandle(), 0)
@@ -251,16 +254,16 @@ func CreateWindowEx(exStyle uint32, className, title string, style uint32, x, y,
 	return h, nil
 }
 
-func ShowWindow(hwnd uintptr)             { _, _, _ = call(user32, "ShowWindow", hwnd, SW_SHOW) }
-func ShowWindowCmd(hwnd uintptr, cmd int) { _, _, _ = call(user32, "ShowWindow", hwnd, uintptr(cmd)) }
-func UpdateWindow(hwnd uintptr)           { _, _, _ = call(user32, "UpdateWindow", hwnd) }
-func DestroyWindow(hwnd uintptr)          { _, _, _ = call(user32, "DestroyWindow", hwnd) }
+func ShowWindow(hwnd uintptr)             { _, _, _ = Call(user32, "ShowWindow", hwnd, SW_SHOW) }
+func ShowWindowCmd(hwnd uintptr, cmd int) { _, _, _ = Call(user32, "ShowWindow", hwnd, uintptr(cmd)) }
+func UpdateWindow(hwnd uintptr)           { _, _, _ = Call(user32, "UpdateWindow", hwnd) }
+func DestroyWindow(hwnd uintptr)          { _, _, _ = Call(user32, "DestroyWindow", hwnd) }
 func DefWindowProc(hwnd uintptr, msg uint32, wp, lp uintptr) uintptr {
-	r, _, _ := call(user32, "DefWindowProcW", hwnd, uintptr(msg), wp, lp)
+	r, _, _ := Call(user32, "DefWindowProcW", hwnd, uintptr(msg), wp, lp)
 	return r
 }
 func SendMessage(hwnd uintptr, msg uint32, wp, lp uintptr) uintptr {
-	r, _, _ := call(user32, "SendMessageW", hwnd, uintptr(msg), wp, lp)
+	r, _, _ := Call(user32, "SendMessageW", hwnd, uintptr(msg), wp, lp)
 	return r
 }
 
@@ -268,7 +271,7 @@ func SendMessageTimeout(hwnd uintptr, msg uint32, wp, lp uintptr, timeout uint32
 	var result uintptr
 	// SMTO_ABORTIFHUNG prevents a launching copy from waiting forever on
 	// an existing process whose UI thread is stuck.
-	r, _, callErr := call(user32, "SendMessageTimeoutW", hwnd, uintptr(msg), wp, lp,
+	r, _, callErr := Call(user32, "SendMessageTimeoutW", hwnd, uintptr(msg), wp, lp,
 		uintptr(0x0002), uintptr(timeout), uintptr(unsafe.Pointer(&result)))
 	if r == 0 {
 		return 0, fmt.Errorf("SendMessageTimeoutW: %w", lastError(callErr))
@@ -316,17 +319,17 @@ func SendKeyboardShortcut(key uint16, modifiers ...uint16) error {
 }
 
 var sendInputCall = func(count uintptr, inputs unsafe.Pointer, size uintptr) (uintptr, error) {
-	r, _, err := call(user32, "SendInput", count, uintptr(inputs), size)
+	r, _, err := Call(user32, "SendInput", count, uintptr(inputs), size)
 	return r, err
 }
 
-func ReleaseCapture() { _, _, _ = call(user32, "ReleaseCapture") }
+func ReleaseCapture() { _, _, _ = Call(user32, "ReleaseCapture") }
 func SetWindowText(hwnd uintptr, title string) error {
 	p, err := UTF16(title)
 	if err != nil {
 		return err
 	}
-	r, _, callErr := call(user32, "SetWindowTextW", hwnd, uintptr(unsafe.Pointer(p)))
+	r, _, callErr := Call(user32, "SetWindowTextW", hwnd, uintptr(unsafe.Pointer(p)))
 	if r == 0 {
 		return fmt.Errorf("SetWindowTextW: %w", lastError(callErr))
 	}
@@ -338,14 +341,14 @@ func SetWindowText(hwnd uintptr, title string) error {
 func GetWindowText(hwnd uintptr) string {
 	return readWindowText(
 		func() int {
-			n, _, _ := call(user32, "GetWindowTextLengthW", hwnd)
+			n, _, _ := Call(user32, "GetWindowTextLengthW", hwnd)
 			if n > maxWindowTextUnits {
 				return maxWindowTextUnits
 			}
 			return int(n)
 		},
 		func(buf []uint16) int {
-			n, _, _ := call(user32, "GetWindowTextW", hwnd, uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf)))
+			n, _, _ := Call(user32, "GetWindowTextW", hwnd, uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf)))
 			if n >= uintptr(len(buf)) {
 				return len(buf) - 1
 			}
@@ -383,7 +386,7 @@ func readWindowTextInto(n int, read func([]uint16) int) (string, int) {
 
 func GetClientSize(hwnd uintptr) (int, int) {
 	var rect struct{ Left, Top, Right, Bottom int32 }
-	_, _, _ = call(user32, "GetClientRect", hwnd, uintptr(unsafe.Pointer(&rect)))
+	_, _, _ = Call(user32, "GetClientRect", hwnd, uintptr(unsafe.Pointer(&rect)))
 	return int(rect.Right - rect.Left), int(rect.Bottom - rect.Top)
 }
 
@@ -392,7 +395,7 @@ func MoveWindow(hwnd uintptr, x, y, width, height int, repaint bool) error {
 	if repaint {
 		paint = 1
 	}
-	r, _, callErr := call(user32, "MoveWindow", hwnd, uintptr(x), uintptr(y), uintptr(width), uintptr(height), paint)
+	r, _, callErr := Call(user32, "MoveWindow", hwnd, uintptr(x), uintptr(y), uintptr(width), uintptr(height), paint)
 	if r == 0 {
 		return fmt.Errorf("MoveWindow: %w", lastError(callErr))
 	}
@@ -414,7 +417,7 @@ type Message struct {
 
 // GetMessage returns (false, nil) after WM_QUIT and (false, err) on failure.
 func GetMessage(m *Message) (bool, error) {
-	r, _, callErr := call(user32, "GetMessageW", uintptr(unsafe.Pointer(m)), 0, 0, 0)
+	r, _, callErr := Call(user32, "GetMessageW", uintptr(unsafe.Pointer(m)), 0, 0, 0)
 	if int32(r) == -1 {
 		return false, fmt.Errorf("GetMessageW: %w", lastError(callErr))
 	}
@@ -422,23 +425,23 @@ func GetMessage(m *Message) (bool, error) {
 }
 
 func TranslateDispatch(m *Message) {
-	_, _, _ = call(user32, "TranslateMessage", uintptr(unsafe.Pointer(m)))
-	_, _, _ = call(user32, "DispatchMessageW", uintptr(unsafe.Pointer(m)))
+	_, _, _ = Call(user32, "TranslateMessage", uintptr(unsafe.Pointer(m)))
+	_, _, _ = Call(user32, "DispatchMessageW", uintptr(unsafe.Pointer(m)))
 }
 
-func PostQuitMessage(code int)         { _, _, _ = call(user32, "PostQuitMessage", uintptr(code)) }
-func SetForegroundWindow(hwnd uintptr) { _, _, _ = call(user32, "SetForegroundWindow", hwnd) }
-func BringWindowToTop(hwnd uintptr)    { _, _, _ = call(user32, "BringWindowToTop", hwnd) }
+func PostQuitMessage(code int)         { _, _, _ = Call(user32, "PostQuitMessage", uintptr(code)) }
+func SetForegroundWindow(hwnd uintptr) { _, _, _ = Call(user32, "SetForegroundWindow", hwnd) }
+func BringWindowToTop(hwnd uintptr)    { _, _, _ = Call(user32, "BringWindowToTop", hwnd) }
 
 func CreateMenu() (uintptr, error) {
-	r, _, err := call(user32, "CreateMenu")
+	r, _, err := Call(user32, "CreateMenu")
 	if r == 0 {
 		return 0, fmt.Errorf("CreateMenu: %w", lastError(err))
 	}
 	return r, nil
 }
 func CreatePopupMenu() (uintptr, error) {
-	r, _, err := call(user32, "CreatePopupMenu")
+	r, _, err := Call(user32, "CreatePopupMenu")
 	if r == 0 {
 		return 0, fmt.Errorf("CreatePopupMenu: %w", lastError(err))
 	}
@@ -455,7 +458,7 @@ func AppendMenu(menu uintptr, flags uint32, idOrSubmenu uintptr, title string) e
 		}
 		p = uintptr(unsafe.Pointer(wide))
 	}
-	r, _, callErr := call(user32, "AppendMenuW", menu, uintptr(flags), idOrSubmenu, p)
+	r, _, callErr := Call(user32, "AppendMenuW", menu, uintptr(flags), idOrSubmenu, p)
 	runtime.KeepAlive(wide)
 	if r == 0 {
 		return fmt.Errorf("AppendMenuW: %w", lastError(callErr))
@@ -463,16 +466,16 @@ func AppendMenu(menu uintptr, flags uint32, idOrSubmenu uintptr, title string) e
 	return nil
 }
 func SetMenu(hwnd, menu uintptr) error {
-	r, _, err := call(user32, "SetMenu", hwnd, menu)
+	r, _, err := Call(user32, "SetMenu", hwnd, menu)
 	if r == 0 {
 		return fmt.Errorf("SetMenu: %w", lastError(err))
 	}
 	return nil
 }
-func DrawMenuBar(hwnd uintptr) { _, _, _ = call(user32, "DrawMenuBar", hwnd) }
+func DrawMenuBar(hwnd uintptr) { _, _, _ = Call(user32, "DrawMenuBar", hwnd) }
 
 func TrackPopupMenu(menu, hwnd uintptr, x, y int) uintptr {
-	r, _, _ := call(user32, "TrackPopupMenu", menu, TPM_RETURNCMD|TPM_RIGHTBUTTON,
+	r, _, _ := Call(user32, "TrackPopupMenu", menu, TPM_RETURNCMD|TPM_RIGHTBUTTON,
 		uintptr(x), uintptr(y), 0, hwnd, 0)
 	return r
 }
@@ -486,37 +489,37 @@ func MessageBox(hwnd uintptr, text, caption string, flags uint32) int32 {
 	if err != nil {
 		return 0
 	}
-	r, _, _ := call(user32, "MessageBoxW", hwnd, uintptr(unsafe.Pointer(pText)), uintptr(unsafe.Pointer(pCaption)), uintptr(flags))
+	r, _, _ := Call(user32, "MessageBoxW", hwnd, uintptr(unsafe.Pointer(pText)), uintptr(unsafe.Pointer(pCaption)), uintptr(flags))
 	return int32(r)
 }
 
 func LoadCursor(id uintptr) uintptr {
-	r, _, _ := call(user32, "LoadCursorW", 0, id)
+	r, _, _ := Call(user32, "LoadCursorW", 0, id)
 	return r
 }
 
 func ClientToScreen(hwnd uintptr, x, y int32) (int32, int32) {
 	p := struct{ X, Y int32 }{x, y}
-	_, _, _ = call(user32, "ClientToScreen", hwnd, uintptr(unsafe.Pointer(&p)))
+	_, _, _ = Call(user32, "ClientToScreen", hwnd, uintptr(unsafe.Pointer(&p)))
 	return p.X, p.Y
 }
 
 func SetWindowLongPtr(hwnd uintptr, index int32, value uintptr) uintptr {
-	r, _, _ := call(user32, "SetWindowLongPtrW", hwnd, uintptr(uint32(index)), value)
+	r, _, _ := Call(user32, "SetWindowLongPtrW", hwnd, uintptr(uint32(index)), value)
 	return r
 }
 
 func GetWindowLongPtr(hwnd uintptr, index int32) uintptr {
-	r, _, _ := call(user32, "GetWindowLongPtrW", hwnd, uintptr(uint32(index)))
+	r, _, _ := Call(user32, "GetWindowLongPtrW", hwnd, uintptr(uint32(index)))
 	return r
 }
 
 func FrameChanged(hwnd uintptr) {
-	_, _, _ = call(user32, "SetWindowPos", hwnd, 0, 0, 0, 0, 0, SWP_NOMOVE|SWP_NOSIZE|SWP_NOZORDER|SWP_FRAMECHANGED)
+	_, _, _ = Call(user32, "SetWindowPos", hwnd, 0, 0, 0, 0, 0, SWP_NOMOVE|SWP_NOSIZE|SWP_NOZORDER|SWP_FRAMECHANGED)
 }
 
 func SetWindowPos(hwnd uintptr, x, y, width, height int32, flags uint32) error {
-	r, _, callErr := call(user32, "SetWindowPos", hwnd, 0,
+	r, _, callErr := Call(user32, "SetWindowPos", hwnd, 0,
 		uintptr(uint32(x)), uintptr(uint32(y)), uintptr(uint32(width)), uintptr(uint32(height)), uintptr(flags))
 	if r == 0 {
 		return fmt.Errorf("SetWindowPos: %w", lastError(callErr))
@@ -525,12 +528,12 @@ func SetWindowPos(hwnd uintptr, x, y, width, height int32, flags uint32) error {
 }
 
 func Menu(hwnd uintptr) uintptr {
-	r, _, _ := call(user32, "GetMenu", hwnd)
+	r, _, _ := Call(user32, "GetMenu", hwnd)
 	return r
 }
 
 func WindowDPI(hwnd uintptr) uint32 {
-	r, _, err := call(user32, "GetDpiForWindow", hwnd)
+	r, _, err := Call(user32, "GetDpiForWindow", hwnd)
 	if err != nil || r == 0 {
 		return SystemDPI()
 	}
@@ -538,7 +541,7 @@ func WindowDPI(hwnd uintptr) uint32 {
 }
 
 func SystemDPI() uint32 {
-	r, _, err := call(user32, "GetDpiForSystem")
+	r, _, err := Call(user32, "GetDpiForSystem")
 	if err != nil || r == 0 {
 		return 96
 	}
@@ -549,7 +552,7 @@ func SystemMetricForDPI(index int32, dpi uint32) int32 {
 	if dpi == 0 {
 		dpi = 96
 	}
-	r, _, err := call(user32, "GetSystemMetricsForDpi", uintptr(uint32(index)), uintptr(dpi))
+	r, _, err := Call(user32, "GetSystemMetricsForDpi", uintptr(uint32(index)), uintptr(dpi))
 	if err != nil {
 		return SystemMetric(index)
 	}
@@ -561,56 +564,56 @@ func SystemMetricForDPI(index int32, dpi uint32) int32 {
 // awareness, it is already safe to create crisp windows.
 func EnablePerMonitorV2DPI() bool {
 	const perMonitorV2 = ^uintptr(3) // DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 (-4)
-	r, _, _ := call(user32, "SetProcessDpiAwarenessContext", perMonitorV2)
+	r, _, _ := Call(user32, "SetProcessDpiAwarenessContext", perMonitorV2)
 	if r != 0 {
 		return true
 	}
-	context, _, err := call(user32, "GetThreadDpiAwarenessContext")
+	context, _, err := Call(user32, "GetThreadDpiAwarenessContext")
 	if err != nil || context == 0 {
 		return false
 	}
-	awareness, _, err := call(user32, "GetAwarenessFromDpiAwarenessContext", context)
+	awareness, _, err := Call(user32, "GetAwarenessFromDpiAwarenessContext", context)
 	return err == nil && int32(awareness) == 2 // PROCESS_PER_MONITOR_DPI_AWARE
 }
 
 func WindowFromPoint(x, y int32) uintptr {
-	r, _, _ := call(user32, "WindowFromPoint", uintptr(uint32(y))<<32|uintptr(uint32(x)))
+	r, _, _ := Call(user32, "WindowFromPoint", uintptr(uint32(y))<<32|uintptr(uint32(x)))
 	return r
 }
 
 func IsWindowVisible(hwnd uintptr) bool {
-	r, _, _ := call(user32, "IsWindowVisible", hwnd)
+	r, _, _ := Call(user32, "IsWindowVisible", hwnd)
 	return r != 0
 }
 
 func IsZoomed(hwnd uintptr) bool {
-	r, _, _ := call(user32, "IsZoomed", hwnd)
+	r, _, _ := Call(user32, "IsZoomed", hwnd)
 	return r != 0
 }
 
 func IsIconic(hwnd uintptr) bool {
-	r, _, _ := call(user32, "IsIconic", hwnd)
+	r, _, _ := Call(user32, "IsIconic", hwnd)
 	return r != 0
 }
 
 func SystemMetric(index int32) int32 {
-	r, _, _ := call(user32, "GetSystemMetrics", uintptr(uint32(index)))
+	r, _, _ := Call(user32, "GetSystemMetrics", uintptr(uint32(index)))
 	return int32(r)
 }
 
 func GetWindowRect(hwnd uintptr) (left, top, right, bottom int32, ok bool) {
 	var r struct{ Left, Top, Right, Bottom int32 }
-	v, _, _ := call(user32, "GetWindowRect", hwnd, uintptr(unsafe.Pointer(&r)))
+	v, _, _ := Call(user32, "GetWindowRect", hwnd, uintptr(unsafe.Pointer(&r)))
 	return r.Left, r.Top, r.Right, r.Bottom, v != 0
 }
 
 func GetForegroundWindow() uintptr {
-	r, _, _ := call(user32, "GetForegroundWindow")
+	r, _, _ := Call(user32, "GetForegroundWindow")
 	return r
 }
 
 func KeyDown(vkey uint16) bool {
-	r, _, _ := call(user32, "GetKeyState", uintptr(vkey))
+	r, _, _ := Call(user32, "GetKeyState", uintptr(vkey))
 	return int16(r) < 0
 }
 
@@ -621,7 +624,7 @@ func SetTopMost(hwnd uintptr) {
 		swpNoMove     = 0x0002
 		swpNoActivate = 0x0010
 	)
-	_, _, _ = call(user32, "SetWindowPos", hwnd, hwndTopMost, 0, 0, 0, 0, swpNoSize|swpNoMove|swpNoActivate)
+	_, _, _ = Call(user32, "SetWindowPos", hwnd, hwndTopMost, 0, 0, 0, 0, swpNoSize|swpNoMove|swpNoActivate)
 }
 
 func FindWindow(className, title string) uintptr {
@@ -632,13 +635,13 @@ func FindWindow(className, title string) uintptr {
 	if title != "" {
 		caption, _ = UTF16(title)
 	}
-	r, _, _ := call(user32, "FindWindowW", uintptr(unsafe.Pointer(class)), uintptr(unsafe.Pointer(caption)))
+	r, _, _ := Call(user32, "FindWindowW", uintptr(unsafe.Pointer(class)), uintptr(unsafe.Pointer(caption)))
 	return r
 }
 
 func FindWindowEx(parent uintptr, className string, title *uint16) uintptr {
 	class, _ := UTF16(className)
-	r, _, _ := call(user32, "FindWindowExW", parent, 0, uintptr(unsafe.Pointer(class)), uintptr(unsafe.Pointer(title)))
+	r, _, _ := Call(user32, "FindWindowExW", parent, 0, uintptr(unsafe.Pointer(class)), uintptr(unsafe.Pointer(title)))
 	return r
 }
 
@@ -649,11 +652,11 @@ func FindOwnedWindow(owner uintptr, className, title string) uintptr {
 	caption, _ := UTF16(title)
 	var after uintptr
 	for {
-		hwnd, _, _ := call(user32, "FindWindowExW", 0, after, uintptr(unsafe.Pointer(class)), uintptr(unsafe.Pointer(caption)))
+		hwnd, _, _ := Call(user32, "FindWindowExW", 0, after, uintptr(unsafe.Pointer(class)), uintptr(unsafe.Pointer(caption)))
 		if hwnd == 0 {
 			return 0
 		}
-		windowOwner, _, _ := call(user32, "GetWindow", hwnd, 4 /* GW_OWNER */)
+		windowOwner, _, _ := Call(user32, "GetWindow", hwnd, 4 /* GW_OWNER */)
 		if windowOwner == owner {
 			return hwnd
 		}
@@ -662,17 +665,17 @@ func FindOwnedWindow(owner uintptr, className, title string) uintptr {
 }
 
 func ClickWindow(hwnd uintptr) {
-	_, _, _ = call(user32, "SendMessageW", hwnd, 0x00F5 /* BM_CLICK */, 0, 0)
+	_, _, _ = Call(user32, "SendMessageW", hwnd, 0x00F5 /* BM_CLICK */, 0, 0)
 }
 
 func CursorPosition() (int32, int32) {
 	var p struct{ X, Y int32 }
-	_, _, _ = call(user32, "GetCursorPos", uintptr(unsafe.Pointer(&p)))
+	_, _, _ = Call(user32, "GetCursorPos", uintptr(unsafe.Pointer(&p)))
 	return p.X, p.Y
 }
 
 func IsWindow(hwnd uintptr) bool {
-	r, _, _ := call(user32, "IsWindow", hwnd)
+	r, _, _ := Call(user32, "IsWindow", hwnd)
 	return r != 0
 }
 
@@ -719,7 +722,7 @@ func DwmDefWindowProc(hwnd uintptr, msg uint32, wp, lp uintptr) (uintptr, bool) 
 }
 
 func CurrentProcessID() uint32 {
-	r, _, _ := call(kernel32, "GetCurrentProcessId")
+	r, _, _ := Call(kernel32, "GetCurrentProcessId")
 	return uint32(r)
 }
 

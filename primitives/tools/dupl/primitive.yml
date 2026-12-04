@@ -8,6 +8,7 @@ docs:
 on_change:
   - A clone group that does one job twice is a twin. Merge it into one implementation that every site calls; accept it only where the code cannot be shared, with a twins entry (status apart, why, parity) on the primitive that owns the code and the same reason on its baseline line. A group of two different jobs that only share a shape needs no twins entry, only a baseline reason that names both jobs.
   - Lowering THRESHOLD lowers the highest value TestDuplThresholdOnlyGoesDown allows in the same change, and the new groups it finds are merged or given reasons there.
+  - Merge copies by composition (merge-by-composition) - a shared function, an embedded type, a narrow interface or a func value both sites use, doing a job of its own. A merge callers would steer (a flag, a mode, an options field naming the caller, a branch on which caller it serves) or hand their own steps to means the copies do two jobs that share a shape; give them a baseline reason. Copies of one job whose code cannot be shared at all (another language, an import ban) keep a twins entry with status apart and a parity test.
 invariants:
   - id: only-listed-groups-pass
     rule: The gate fails on any clone group the baseline does not list and on any listed group dupl no longer finds, comparing the two as multisets keyed by each clone's file and length in lines, so moving a clone to another file, swapping or growing a clone between files already listed together, or adding a second group between them fails.
@@ -41,7 +42,8 @@ decisions:
     upholds: [only-listed-groups-pass, every-file-is-read, every-accepted-group-has-a-reason]
   - id: tests-stay-at-the-current-bar
     date: 2026-12-01
-    status: accepted
+    status: superseded
+    superseded_by: threshold-stays-at-80
     decision: Test files stay in the scan at the threshold they have today, and later step-downs (70, 60, 50, one pull request each) lower it for non-test files only. Copied test setup is merged into helpers; repeated cases may stay, with a reason.
     rejected:
       - option: Hold tests to the same falling threshold as production code.
@@ -50,3 +52,24 @@ decisions:
         why: It would loosen today's gate, which already counts 45 groups in tests.
     revisit_if: A bug traces to two copies of test setup drifting apart.
     upholds: [threshold-only-goes-down]
+  - id: threshold-stays-at-80
+    date: 2026-12-04
+    status: accepted
+    decision: The threshold stays at 80 for test and non-test files alike; the planned step-downs to 70, 60 and 50 are dropped. Lower bands are reviewed by hand once and merged only where merge-by-composition allows.
+    rejected:
+      - option: Lower the threshold for non-test files to 70, 60 and 50, one pull request each.
+        why: At 80 the non-test code was 0.12% duplicated lines (10 groups in 502,000 lines), at 50 still 0.83% and at 40 1.85%, all under Sonar's default gate of 3% on new code; a copy at 50 averages about 12 lines, and merging copies that small mostly yields a helper its callers steer or hand their own steps to, which merge-by-composition refuses, so the step-downs would buy little and add the wrong abstractions.
+    revisit_if: A bug traces to two drifted copies below 80 tokens that neither the twins registry nor a review would have caught.
+    upholds: [threshold-only-goes-down]
+  - id: merge-by-composition
+    date: 2026-12-04
+    status: accepted
+    decision: Copies are merged by composition - the shared part becomes a small function, an embedded type, a narrow interface or a func value that each site uses and that reads on its own, naming what it does and nothing of its callers. The shared piece must do a job of its own; data and a func value that job runs on are fine parameters (check.dropAllowed takes a rule code and a scan). A merge is refused, and the copies stay apart, when callers would steer it - a flag, a mode, an options field meaning which caller is asking, a branch on the caller - or would hand it most of what it does, several func values standing for each caller's own steps, leaving it only wiring.
+    rejected:
+      - option: Merge every copy into one helper, configured by its callers.
+        why: Copies that need a flag to merge do two jobs that share a shape; the flag couples every caller to every other and is where the next change goes wrong.
+      - option: Judge each merge by how many lines it saves.
+        why: Lines saved say nothing about whether the shared piece has one job; the bugs the twins work found came from one job written twice, not from code that looks alike.
+    revisit_if: A merge passes this test and still makes its callers harder to change.
+    upholds: [every-accepted-group-has-a-reason]
+
