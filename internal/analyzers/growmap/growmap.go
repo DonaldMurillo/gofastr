@@ -239,10 +239,10 @@ func checkBody(pass *analysis.Pass, body *ast.BlockStmt, roots map[types.Object]
 
 func longLivedMapField(pass *analysis.Pass, e ast.Expr) *types.Var {
 	fv := astx.FieldOf(pass, e)
-	if fv == nil {
+	sel, ok := ast.Unparen(e).(*ast.SelectorExpr)
+	if fv == nil || !ok {
 		return nil
 	}
-	sel := ast.Unparen(e).(*ast.SelectorExpr)
 	if _, ok := fv.Type().Underlying().(*types.Map); !ok {
 		return nil
 	}
