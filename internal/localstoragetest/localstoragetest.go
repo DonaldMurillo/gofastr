@@ -75,13 +75,8 @@ func (s Suite) RefusesMidResolvePlant(t *testing.T) {
 		store := s.NewStore(t, base)
 		plantLeafSymlink(t)
 
-		rc, err := store.Get(ctx, "victim.txt")
-		if err == nil {
-			body, _ := io.ReadAll(rc)
-			rc.Close()
-			if string(body) == "OUTSIDE-SECRET" {
-				t.Fatalf("SECURITY: [%s-plant-read] Get served OUTSIDE-SECRET from a symlink planted after resolution: the containment proof ran on a clean tree and the open followed a tree that was swapped underneath it.", s.Tag)
-			}
+		if servedSecret(store.Get(ctx, "victim.txt")) {
+			t.Fatalf("SECURITY: [%s-plant-read] Get served OUTSIDE-SECRET from a symlink planted after resolution: the containment proof ran on a clean tree and the open followed a tree that was swapped underneath it.", s.Tag)
 		}
 	})
 
@@ -89,13 +84,8 @@ func (s Suite) RefusesMidResolvePlant(t *testing.T) {
 		store := s.NewStore(t, base)
 		plantLeafSymlink(t)
 
-		rs, err := store.GetRange(ctx, "victim.txt")
-		if err == nil {
-			body, _ := io.ReadAll(rs)
-			rs.Close()
-			if string(body) == "OUTSIDE-SECRET" {
-				t.Fatalf("SECURITY: [%s-plant-read] GetRange served OUTSIDE-SECRET from a post-resolution symlink plant.", s.Tag)
-			}
+		if servedSecret(store.GetRange(ctx, "victim.txt")) {
+			t.Fatalf("SECURITY: [%s-plant-read] GetRange served OUTSIDE-SECRET from a post-resolution symlink plant.", s.Tag)
 		}
 	})
 
@@ -318,4 +308,15 @@ func (s Suite) DeleteIsIdempotent(t *testing.T) {
 	if ok, err := store.Exists(ctx, "uploads/posts/a.png"); err != nil || !ok {
 		t.Errorf("[%s-delete] the object under the directory = %v, %v; want it kept", s.Tag, ok, err)
 	}
+}
+
+// servedSecret reports whether an open succeeded and its body is the
+// outside secret the suite plants.
+func servedSecret(rc io.ReadCloser, err error) bool {
+	if err != nil {
+		return false
+	}
+	defer rc.Close()
+	body, _ := io.ReadAll(rc)
+	return string(body) == "OUTSIDE-SECRET"
 }
