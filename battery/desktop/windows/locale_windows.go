@@ -5,6 +5,8 @@ package windows
 import (
 	"syscall"
 	"unsafe"
+
+	"github.com/DonaldMurillo/gofastr/battery/desktop/internal/win32"
 )
 
 // muiLanguageName asks GetUserPreferredUILanguages for names ("fr-CA"),
@@ -16,13 +18,13 @@ const muiLanguageName = 0x8
 // the environment, names the menu language.
 func preferredLanguages() []string {
 	var num, size uint32
-	r, _, _ := callWindows(capKernel, "GetUserPreferredUILanguages", muiLanguageName,
+	r, _, _ := win32.Call(capKernel, "GetUserPreferredUILanguages", muiLanguageName,
 		uintptr(unsafe.Pointer(&num)), 0, uintptr(unsafe.Pointer(&size)))
 	if r == 0 || size == 0 {
 		return nil
 	}
 	buf := make([]uint16, size)
-	r, _, _ = callWindows(capKernel, "GetUserPreferredUILanguages", muiLanguageName,
+	r, _, _ = win32.Call(capKernel, "GetUserPreferredUILanguages", muiLanguageName,
 		uintptr(unsafe.Pointer(&num)), uintptr(unsafe.Pointer(&buf[0])), uintptr(unsafe.Pointer(&size)))
 	if r == 0 {
 		return nil
