@@ -100,7 +100,7 @@ func checkEarlyLatch(pass *analysis.Pass, name string, mset *types.MethodSet, me
 				return true
 			}
 			for i, lhs := range as.Lhs {
-				v := fieldOf(pass, lhs)
+				v := astx.FieldOf(pass, lhs)
 				if v == nil || !recoverReads[v] || !isTrue(as.Rhs[i]) || reported[lhs] {
 					continue
 				}
@@ -134,7 +134,7 @@ func recoverReadFields(pass *analysis.Pass) map[*types.Var]bool {
 		}
 		ast.Inspect(body, func(n ast.Node) bool {
 			if s, ok := n.(*ast.SelectorExpr); ok {
-				if v, ok := pass.TypesInfo.Uses[s.Sel].(*types.Var); ok && v.IsField() {
+				if v := astx.FieldOf(pass, s); v != nil {
 					out[v] = true
 				}
 			}
@@ -221,7 +221,7 @@ func collectLatches(pass *analysis.Pass, fd *ast.FuncDecl, methods methodIndex, 
 				return true
 			}
 			for i, lhs := range n.Lhs {
-				v := fieldOf(pass, lhs)
+				v := astx.FieldOf(pass, lhs)
 				if v == nil {
 					continue
 				}
@@ -303,7 +303,7 @@ func sets(pass *analysis.Pass, fd *ast.FuncDecl, v *types.Var, methods methodInd
 			return false
 		case *ast.AssignStmt:
 			for _, lhs := range n.Lhs {
-				if fieldOf(pass, lhs) == v {
+				if astx.FieldOf(pass, lhs) == v {
 					found = true
 				}
 			}
@@ -359,26 +359,14 @@ func passThroughWrite(pass *analysis.Pass, mset *types.MethodSet, methods method
 }
 
 func isWriterField(pass *analysis.Pass, e *ast.SelectorExpr) bool {
-	v, ok := pass.TypesInfo.Uses[e.Sel].(*types.Var)
-	if !ok || !v.IsField() {
+	v := astx.FieldOf(pass, e)
+	if v == nil {
 		return false
 	}
 	if _, ok := v.Type().Underlying().(*types.Interface); !ok {
 		return false
 	}
 	return types.NewMethodSet(v.Type()).Lookup(nil, "WriteHeader") != nil
-}
-
-func fieldOf(pass *analysis.Pass, e ast.Expr) *types.Var {
-	s, ok := ast.Unparen(e).(*ast.SelectorExpr)
-	if !ok {
-		return nil
-	}
-	v, ok := pass.TypesInfo.Uses[s.Sel].(*types.Var)
-	if !ok || !v.IsField() {
-		return nil
-	}
-	return v
 }
 
 func calledMethod(pass *analysis.Pass, call *ast.CallExpr, methods methodIndex) *ast.FuncDecl {

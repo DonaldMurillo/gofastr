@@ -47,6 +47,27 @@ var x = render.HTML(`+"`<script>alert(1)</script>`"+`)
 		t.Fatal("expected violation for inline <script> block")
 	}
 }
+
+// The style lint's code is its sibling in the same helper; it must not
+// waive a script.
+func TestLintNoInlineScripts_StyleCodeIsNoWaiver(t *testing.T) {
+	dir := t.TempDir()
+	writeFixture(t, dir, "bad.go", `package x
+import "github.com/DonaldMurillo/gofastr/core/render"
+func f() render.HTML {
+	//gofastr:allow(GOFASTR1804) the inline-style rule's marker
+	return render.HTML(`+"`<script>alert(1)</script>`"+`)
+}
+`)
+	res, err := LintNoInlineScripts(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !res.HasErrors() {
+		t.Fatal("allow(GOFASTR1804) waived an inline script; only allow(GOFASTR1805) may")
+	}
+}
+
 func TestLintNoInlineScripts_AllowsExternalSrc(t *testing.T) {
 	requireNoInlineScripts(t, "ok.go", `package x
 import "github.com/DonaldMurillo/gofastr/core/render"

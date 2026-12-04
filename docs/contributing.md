@@ -135,13 +135,22 @@ The registry paragraph that opened this list is still in `AGENTS.md`.
   the repo's Go files, examples/evals/testdata/`*.gen.go` excluded). It
   fails unless the clone groups it finds are exactly the ones
   `scripts/dupl-baseline.txt` lists, each clone by file and length, each
-  group with a reason after ` # `. A new or grown group is a twin (hard
-  rule 14): make it one implementation. Only
-  where the code cannot be shared, add a twins entry with
-  `status: apart` on the owning primitive, run
-  `scripts/dupl.sh --rebaseline`, and replace the new line's
-  `UNREVIEWED` with the reason. After a merge, `--rebaseline` drops the
-  group's line. The threshold only goes down (`tools.dupl`).
+  group with a reason after ` # `. A new or grown group whose sites do
+  one job is a twin (hard rule 14): make it one implementation. Keep it
+  only where the code cannot be shared, with a twins entry on the
+  owning primitive with `status: apart` and a `parity` test that pins
+  the sites; or where the sites do two
+  jobs that only share a shape, which a merge would have to steer (see
+  below). For either, run `scripts/dupl.sh --rebaseline` and replace
+  the new line's `UNREVIEWED` with the reason, naming both jobs for the
+  second. After a merge, `--rebaseline` drops the
+  group's line. The threshold stays at 80
+  (`tools.dupl/threshold-stays-at-80`), and
+  `TestDuplThresholdOnlyGoesDown` refuses raising it. Merge by composition: a shared
+  function, embedded type, narrow interface or func value that reads on
+  its own and does a job of its own. A merge callers would steer (a flag,
+  a mode, an options field naming the caller, a branch on the caller) or
+  hand their own steps to is refused (`tools.dupl/merge-by-composition`).
 - **Run the FULL repo suite (build + vet + test, no cache, generous timeout)**: `./scripts/test-all.sh`. Use this before/after large refactors: it covers the slow chromedp suite (`examples/site`) and `kiln/integration`. `RACE=1`, `SHORT=1`, and a trailing package path are all supported.
 - **Test the site end-to-end (chromedp)** with `go test ./examples/site/ -run TestE2E`.
   Set `GOFASTR_BROWSER_PATH` to a Chrome, Chromium, or Edge executable

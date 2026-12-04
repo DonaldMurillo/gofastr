@@ -18,7 +18,7 @@ var monitorWorkAreaCallback = syscall.NewCallback(func(monitor, device uintptr, 
 		Flags   uint32
 	}
 	info.Size = uint32(unsafe.Sizeof(info))
-	if result, _, _ := call(user32, "GetMonitorInfoW", monitor, uintptr(unsafe.Pointer(&info))); result != 0 {
+	if result, _, _ := Call(user32, "GetMonitorInfoW", monitor, uintptr(unsafe.Pointer(&info))); result != 0 {
 		areas := (*[]MonitorWorkArea)(state)
 		area := MonitorWorkArea{Bounds: info.Work, DPI: monitorDPI(monitor)}
 		if info.Flags&1 != 0 {
@@ -33,7 +33,7 @@ var monitorWorkAreaCallback = syscall.NewCallback(func(monitor, device uintptr, 
 func monitorDPI(monitor uintptr) uint32 {
 	const effectiveDPI = 0
 	var horizontal, vertical uint32
-	result, _, _ := call(shcore, "GetDpiForMonitor", monitor, effectiveDPI,
+	result, _, _ := Call(shcore, "GetDpiForMonitor", monitor, effectiveDPI,
 		uintptr(unsafe.Pointer(&horizontal)), uintptr(unsafe.Pointer(&vertical)))
 	if result != 0 || horizontal == 0 {
 		return SystemDPI()
@@ -47,7 +47,7 @@ func MonitorWorkAreas() []MonitorWorkArea {
 	var pin runtime.Pinner
 	pin.Pin(&areas)
 	defer pin.Unpin()
-	result, _, _ := call(user32, "EnumDisplayMonitors", 0, 0, monitorWorkAreaCallback, uintptr(unsafe.Pointer(&areas)))
+	result, _, _ := Call(user32, "EnumDisplayMonitors", 0, 0, monitorWorkAreaCallback, uintptr(unsafe.Pointer(&areas)))
 	if result == 0 {
 		return nil
 	}

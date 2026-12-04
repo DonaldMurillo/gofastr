@@ -40,6 +40,8 @@ func (*runsCallback) AFact() {}
 
 func (f *runsCallback) String() string { return fmt.Sprintf("runsCallback%v", f.Index) }
 
+func (f *runsCallback) indexes() []int { return f.Index }
+
 type detaches struct{ Results []detachedResult }
 
 type detachedResult struct {
@@ -521,13 +523,7 @@ func (a *analyzer) collectDetaching(fns []*ast.FuncDecl) {
 }
 
 func (a *analyzer) runsIndexes(fn *types.Func) map[int]bool {
-	return a.factIndexes(fn, a.runs, func(fn *types.Func) ([]int, bool) {
-		var f runsCallback
-		if !a.pass.ImportObjectFact(fn, &f) {
-			return nil, false
-		}
-		return f.Index, true
-	})
+	return a.factIndexes(fn, a.runs, new(runsCallback))
 }
 
 func (a *analyzer) collectRuns(fns []*ast.FuncDecl) {

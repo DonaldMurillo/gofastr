@@ -221,7 +221,7 @@ func (c *checker) collectStores() {
 			switch n := n.(type) {
 			case *ast.AssignStmt:
 				for i, lhs := range n.Lhs {
-					if v := fieldOf(c.pass, lhs); v != nil && isInt(v.Type()) {
+					if v := astx.FieldOf(c.pass, lhs); v != nil && isInt(v.Type()) {
 						var rhs ast.Expr
 						if len(n.Lhs) == len(n.Rhs) && (n.Tok == token.ASSIGN || n.Tok == token.DEFINE) {
 							rhs = n.Rhs[i]
@@ -308,7 +308,7 @@ func (c *checker) computeStatusFields() bool {
 		for _, fn := range astx.AllFuncs(f) {
 			body := astx.BodyOf(fn)
 			c.eachStatusCall(body, func(call *ast.CallExpr, arg ast.Expr) {
-				v := fieldOf(c.pass, arg)
+				v := astx.FieldOf(c.pass, arg)
 				if v == nil || v.Pkg() != c.pass.Pkg || c.statusField[v] || c.storableOutside(v) {
 					return
 				}
@@ -686,7 +686,7 @@ func (c *checker) knownGoodDepth(e ast.Expr, body *ast.BlockStmt, fn ast.Node, p
 		if receivedStatus(c.pass, x) {
 			return true
 		}
-		if v := fieldOf(c.pass, x); v != nil && c.statusField[v] {
+		if v := astx.FieldOf(c.pass, x); v != nil && c.statusField[v] {
 			return true
 		}
 	}
@@ -1093,16 +1093,4 @@ func pathKey(pass *analysis.Pass, e ast.Expr) string {
 		}
 	}
 	return ""
-}
-
-func fieldOf(pass *analysis.Pass, e ast.Expr) *types.Var {
-	s, ok := ast.Unparen(e).(*ast.SelectorExpr)
-	if !ok {
-		return nil
-	}
-	v, ok := pass.TypesInfo.Uses[s.Sel].(*types.Var)
-	if !ok || !v.IsField() {
-		return nil
-	}
-	return v
 }

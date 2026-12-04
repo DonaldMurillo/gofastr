@@ -96,7 +96,7 @@ func fieldsNamed(pass *analysis.Pass, body ast.Node) map[*types.Var]bool {
 	out := map[*types.Var]bool{}
 	ast.Inspect(body, func(n ast.Node) bool {
 		if sel, ok := n.(*ast.SelectorExpr); ok {
-			if fv := fieldOf(pass, sel); fv != nil {
+			if fv := astx.FieldOf(pass, sel); fv != nil {
 				out[fv] = true
 			}
 		}
@@ -115,7 +115,7 @@ func deferReleased(pass *analysis.Pass, body *ast.BlockStmt, mentions map[*types
 		ast.Inspect(ds.Call, func(m ast.Node) bool {
 			switch x := m.(type) {
 			case *ast.SelectorExpr:
-				if fv := fieldOf(pass, x); fv != nil {
+				if fv := astx.FieldOf(pass, x); fv != nil {
 					out[fv] = true
 				}
 			case *ast.Ident:
@@ -238,12 +238,9 @@ func checkBody(pass *analysis.Pass, body *ast.BlockStmt, roots map[types.Object]
 }
 
 func longLivedMapField(pass *analysis.Pass, e ast.Expr) *types.Var {
+	fv := astx.FieldOf(pass, e)
 	sel, ok := ast.Unparen(e).(*ast.SelectorExpr)
-	if !ok {
-		return nil
-	}
-	fv, ok := pass.TypesInfo.Uses[sel.Sel].(*types.Var)
-	if !ok || !fv.IsField() {
+	if fv == nil || !ok {
 		return nil
 	}
 	if _, ok := fv.Type().Underlying().(*types.Map); !ok {
@@ -310,19 +307,7 @@ func lenOfField(pass *analysis.Pass, e ast.Expr) *types.Var {
 	if b, ok := pass.TypesInfo.Uses[id].(*types.Builtin); !ok || b.Name() != "len" {
 		return nil
 	}
-	return fieldOf(pass, call.Args[0])
-}
-
-func fieldOf(pass *analysis.Pass, e ast.Expr) *types.Var {
-	sel, ok := ast.Unparen(e).(*ast.SelectorExpr)
-	if !ok {
-		return nil
-	}
-	fv, ok := pass.TypesInfo.Uses[sel.Sel].(*types.Var)
-	if !ok || !fv.IsField() {
-		return nil
-	}
-	return fv
+	return astx.FieldOf(pass, call.Args[0])
 }
 
 func markSweeps(pass *analysis.Pass, body *ast.BlockStmt, swept map[*types.Var]bool) {
@@ -338,12 +323,12 @@ func markSweeps(pass *analysis.Pass, body *ast.BlockStmt, swept map[*types.Var]b
 			if !ok || (b.Name() != "delete" && b.Name() != "clear") {
 				return true
 			}
-			if fv := fieldOf(pass, x.Args[0]); fv != nil && timeDrivenAt(pass, parent, x) {
+			if fv := astx.FieldOf(pass, x.Args[0]); fv != nil && timeDrivenAt(pass, parent, x) {
 				swept[fv] = true
 			}
 		case *ast.AssignStmt:
 			for _, l := range x.Lhs {
-				if fv := fieldOf(pass, l); fv != nil {
+				if fv := astx.FieldOf(pass, l); fv != nil {
 					if _, ok := fv.Type().Underlying().(*types.Map); ok && timeDrivenAt(pass, parent, x) {
 						swept[fv] = true
 					}
