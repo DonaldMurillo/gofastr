@@ -24,7 +24,7 @@ invariants:
       - test: core-ui/check.TestLintNoInlineScripts_AllowsInertJSONLiteral
       - test: core-ui/check.TestLintNoInlineScripts_AllowsInertJSONType
   - id: inline-styles-are-flagged
-    rule: LintNoInlineStyles flags a style attribute in a string literal, a "style" attrs-map key or index assignment of a string, in any separator spelling, unless a //gofastr:allow(inlinestyle) marker covers the line.
+    rule: LintNoInlineStyles flags a style attribute in a string literal, a "style" attrs-map key or index assignment of a string, in any separator spelling, unless a //gofastr:allow(GOFASTR1804) marker with a reason covers the line; the rule is matched by its code, with no short-name alias.
     enforced_by:
       - test: core-ui/check.TestLintNoInlineStyles_FlagsRawAttributeInString
       - test: core-ui/check.TestLintNoInlineStyles_FlagsAttrsMapKey
