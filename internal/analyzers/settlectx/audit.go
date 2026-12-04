@@ -21,6 +21,14 @@ func (*audits) AFact() {}
 
 func (f *audits) String() string { return fmt.Sprintf("audits%v", f.Index) }
 
+func (f *audits) indexes() []int { return f.Index }
+
+// indexFact is a fact that marks parameters of a function by index.
+type indexFact interface {
+	analysis.Fact
+	indexes() []int
+}
+
 func (a *analyzer) isAuditCall(call *ast.CallExpr) bool {
 	iface, fn := a.ifaceMethod(call)
 	if fn == nil {
@@ -83,7 +91,7 @@ var stdlibRoots = map[string]bool{
 func (a *analyzer) factIndexes(
 	fn *types.Func,
 	cache map[*types.Func]map[int]bool,
-	load func(*types.Func) ([]int, bool),
+	fact indexFact,
 ) map[int]bool {
 	fn = fn.Origin()
 	if idx, ok := cache[fn]; ok {
@@ -92,25 +100,18 @@ func (a *analyzer) factIndexes(
 	if fn.Pkg() == a.pass.Pkg {
 		return nil
 	}
-	index, ok := load(fn)
-	if !ok {
+	if !a.pass.ImportObjectFact(fn, fact) {
 		return nil
 	}
 	out := map[int]bool{}
-	for _, i := range index {
+	for _, i := range fact.indexes() {
 		out[i] = true
 	}
 	return out
 }
 
 func (a *analyzer) auditIndexes(fn *types.Func) map[int]bool {
-	return a.factIndexes(fn, a.audit, func(fn *types.Func) ([]int, bool) {
-		var f audits
-		if !a.pass.ImportObjectFact(fn, &f) {
-			return nil, false
-		}
-		return f.Index, true
-	})
+	return a.factIndexes(fn, a.audit, new(audits))
 }
 
 func (a *analyzer) auditCtxArgs(call *ast.CallExpr) (args []ast.Expr, helper *types.Func) {
