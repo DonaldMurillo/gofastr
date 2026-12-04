@@ -174,6 +174,20 @@ func Deref(t types.Type) types.Type {
 	return t
 }
 
+// FieldOf returns the struct field a selector expression e names, or nil
+// when e is not a selector or names something other than a field.
+func FieldOf(pass *analysis.Pass, e ast.Expr) *types.Var {
+	sel, ok := ast.Unparen(e).(*ast.SelectorExpr)
+	if !ok {
+		return nil
+	}
+	v, ok := pass.TypesInfo.Uses[sel.Sel].(*types.Var)
+	if !ok || !v.IsField() {
+		return nil
+	}
+	return v
+}
+
 // CollectLiterals appends body and every function-literal body nested
 // inside it (recursively) to out.
 func CollectLiterals(body *ast.BlockStmt, out *[]*ast.BlockStmt) {
