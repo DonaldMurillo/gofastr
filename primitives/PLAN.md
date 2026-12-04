@@ -596,8 +596,9 @@ The step-downs to 70, 60 and 50 are dropped
 duplicated lines (10 groups in 502,000 lines), and even at 40 it is
 1.85%, under Sonar's default gate of 3% on new code. The bugs this work
 found came from one job written twice, not from code that looks alike,
-and a copy below 80 averages about a dozen lines, which mostly merges
-into a helper its callers configure. So the rest of the step is:
+and a copy below 80 averages about a dozen lines: merging copies that
+small mostly yields a helper its callers configure, the wrong abstraction
+merge-by-composition refuses. So the rest of the step is:
 
 - Copies are merged by composition (`tools.dupl/merge-by-composition`):
   a shared function, an embedded type, a narrow interface or a func value
