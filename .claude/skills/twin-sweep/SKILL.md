@@ -50,8 +50,9 @@ most of what it does, the sites do two jobs that share a shape: don't
 merge them. If dupl reports them, give them a reason on their
 `scripts/dupl-baseline.txt` line; if it does not, add no line (the
 baseline lists exactly what dupl finds) and record the intentional
-difference as a decision, as in step 2 below. Call sites two jobs only when what they do differs, not where they
-run: one rule enforced at the HTTP and the MCP entry points is one job.
+difference as a decision, as in step 2 of "The twin work" below. Sites
+do two jobs only when what they do differs, not where they run: one rule
+enforced at the HTTP and the MCP entry points is one job.
 
 Recording a twin there is what makes the next agent see it: the hook in
 `.claude/settings.json` shows the entry to any session that changes one
