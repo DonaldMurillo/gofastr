@@ -603,8 +603,18 @@ into a helper its callers configure. So the rest of the step is:
   a shared function, an embedded type, a narrow interface or a func value
   that reads on its own. A merge that needs a flag, a mode or a branch on
   the caller is refused and the copies stay apart.
-- The 26 groups in non-test code that appear at 70 and not at 80 are
-  reviewed once against that test, and only those that pass are merged.
+- The 26 groups in non-test code that appear at 70 and not at 80 were
+  reviewed once against that test (2026-12-04). Five were merged, each
+  into a shared function, a func value or a narrow interface:
+  `win32.Call` (a byte-for-byte copy in the Windows shell),
+  `check.dropAllowed` for the two CSP lints, `astx.FieldOf` for three
+  analyzers, settlectx's `indexFact`, and `localstoragetest`'s
+  `servedSecret`. Thirteen stay: the shared part was already extracted
+  (`stream.AdmitSeat`, `traced`, `openPlan`, `reapMatching`, pathflow),
+  a merge would need a helper each caller configures, relay's copy of
+  mountpath is held apart by the unmount ban, or the lines are data
+  tables. Eight are `gofastr generate client` output in the ecommerce
+  test app; changing them means changing the generator for every app.
 - Twins dupl cannot see, one job written in different words, are found
   the way step 3 found them, by the bug hunts and the twin-sweep skill.
 - Next: a cognitive-complexity baseline (`gocognit`) that only goes
