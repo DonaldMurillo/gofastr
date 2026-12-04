@@ -2,6 +2,7 @@ package astx_test
 
 import (
 	"go/ast"
+	"go/importer"
 	"go/parser"
 	"go/token"
 	"go/types"
@@ -75,5 +76,54 @@ func main() { (f)() }
 	fn, ok := astx.CalleeFunc(pass, ast.Unparen(call.Fun))
 	if !ok || fn == nil || fn.Name() != "f" {
 		t.Errorf("CalleeFunc(f) = %v, %v; want f, true", fn, ok)
+	}
+}
+
+func TestFieldOfNamesOnlyStructFields(t *testing.T) {
+	src := `package p
+
+import "errors"
+
+type S struct{ f int }
+
+func (S) m() {}
+
+var s S
+
+var (
+	plain  = s.f
+	paren  = (s.f)
+	pkgVar = errors.ErrUnsupported
+	method = s.m
+	bare   = s
+)
+`
+	fset := token.NewFileSet()
+	f, err := parser.ParseFile(fset, "a.go", src, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	info := &types.Info{Uses: map[*ast.Ident]types.Object{}, Defs: map[*ast.Ident]types.Object{}}
+	conf := types.Config{Importer: importer.ForCompiler(fset, "source", nil)}
+	if _, err := conf.Check("p", fset, []*ast.File{f}, info); err != nil {
+		t.Fatal(err)
+	}
+	pass := &analysis.Pass{Fset: fset, TypesInfo: info}
+	values := map[string]ast.Expr{}
+	for _, d := range f.Decls {
+		if g, ok := d.(*ast.GenDecl); ok && g.Tok == token.VAR {
+			for _, spec := range g.Specs {
+				vs := spec.(*ast.ValueSpec)
+				if len(vs.Values) == 1 {
+					values[vs.Names[0].Name] = vs.Values[0]
+				}
+			}
+		}
+	}
+	for name, wantField := range map[string]bool{"plain": true, "paren": true, "pkgVar": false, "method": false, "bare": false} {
+		got := astx.FieldOf(pass, values[name])
+		if wantField && (got == nil || got.Name() != "f") || !wantField && got != nil {
+			t.Errorf("FieldOf(%s) = %v, want a field: %v", name, got, wantField)
+		}
 	}
 }

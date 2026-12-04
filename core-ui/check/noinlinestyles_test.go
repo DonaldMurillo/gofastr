@@ -81,6 +81,24 @@ func f() string {
 	}
 }
 
+// The waiver names the rule by its code; a short name such as
+// inlinestyle is no alias for it.
+func TestLintNoInlineStyles_ShortNameIsNoWaiver(t *testing.T) {
+	dir := writeStyleFixture(t, `
+func f() string {
+	//gofastr:allow(inlinestyle) a short name the lint does not read
+	return "<div style=\"display: none\">x</div>"
+}
+`)
+	res, err := LintNoInlineStyles(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !res.HasErrors() {
+		t.Fatal("allow(inlinestyle) waived an inline style; only allow(GOFASTR1804) may")
+	}
+}
+
 // The marker is rule-scoped: it waives the style rule, not whatever
 // else the line carries.
 func TestLintNoInlineStyles_AllowMarkerOtherRule(t *testing.T) {
