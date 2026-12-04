@@ -141,8 +141,9 @@ The registry paragraph that opened this list is still in `AGENTS.md`.
   `status: apart` on the owning primitive, run
   `scripts/dupl.sh --rebaseline`, and replace the new line's
   `UNREVIEWED` with the reason. After a merge, `--rebaseline` drops the
-  group's line. The threshold stays at 80 and may only go down
-  (`tools.dupl/threshold-stays-at-80`). Merge by composition: a shared
+  group's line. The threshold stays at 80
+  (`tools.dupl/threshold-stays-at-80`), and
+  `TestDuplThresholdOnlyGoesDown` refuses raising it. Merge by composition: a shared
   function, embedded type, narrow interface or func value that reads on
   its own and does a job of its own. A merge callers would steer (a flag,
   a mode, an options field naming the caller, a branch on the caller) or

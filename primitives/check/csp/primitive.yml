@@ -16,6 +16,7 @@ invariants:
       - test: core-ui/check.TestInlineImportMapFlagged
       - test: core-ui/check.TestLintNoInlineScripts_FlagsTagCallWithChildren
       - test: core-ui/check.TestConcatScriptOpenTagFlagged
+      - test: core-ui/check.TestLintNoInlineScripts_StyleCodeIsNoWaiver
   - id: src-and-type-are-real-attributes
     rule: A script passes only for a src attribute name preceded by whitespace, so data-src does not count, or for an inert JSON or text type.
     enforced_by:
@@ -33,6 +34,7 @@ invariants:
       - test: core-ui/check.TestSecurityStyleAttrSeparatorBypass
       - test: core-ui/check.TestLintNoInlineStyles_HonorsAllowMarker
       - test: core-ui/check.TestLintNoInlineStyles_AllowMarkerOtherRule
+      - test: core-ui/check.TestLintNoInlineStyles_ScriptCodeIsNoWaiver
   - id: ignore-directive-is-comment-initial
     rule: A file opts out of both CSP lints only with check-csp:ignore-file as a whole comment line, gofmt-spaced or not, never by quoting it in prose; test files are never linted.
     enforced_by:

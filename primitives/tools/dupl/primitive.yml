@@ -71,5 +71,5 @@ decisions:
       - option: Judge each merge by how many lines it saves.
         why: Lines saved say nothing about whether the shared piece has one job; the bugs the twins work found came from one job written twice, not from code that looks alike.
     revisit_if: A merge passes this test and still makes its callers harder to change.
-    upholds: [only-listed-groups-pass]
+    upholds: [every-accepted-group-has-a-reason]
 
