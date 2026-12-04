@@ -603,7 +603,7 @@ into a helper its callers configure. So the rest of the step is:
   a shared function, an embedded type, a narrow interface or a func value
   that reads on its own. A merge that needs a flag, a mode or a branch on
   the caller is refused and the copies stay apart.
-- The 27 groups in non-test code that appear at 70 and not at 80 are
+- The 26 groups in non-test code that appear at 70 and not at 80 are
   reviewed once against that test, and only those that pass are merged.
 - Twins dupl cannot see, one job written in different words, are found
   the way step 3 found them, by the bug hunts and the twin-sweep skill.
