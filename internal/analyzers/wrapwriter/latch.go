@@ -134,7 +134,7 @@ func recoverReadFields(pass *analysis.Pass) map[*types.Var]bool {
 		}
 		ast.Inspect(body, func(n ast.Node) bool {
 			if s, ok := n.(*ast.SelectorExpr); ok {
-				if v, ok := pass.TypesInfo.Uses[s.Sel].(*types.Var); ok && v.IsField() {
+				if v := astx.FieldOf(pass, s); v != nil {
 					out[v] = true
 				}
 			}
@@ -359,8 +359,8 @@ func passThroughWrite(pass *analysis.Pass, mset *types.MethodSet, methods method
 }
 
 func isWriterField(pass *analysis.Pass, e *ast.SelectorExpr) bool {
-	v, ok := pass.TypesInfo.Uses[e.Sel].(*types.Var)
-	if !ok || !v.IsField() {
+	v := astx.FieldOf(pass, e)
+	if v == nil {
 		return false
 	}
 	if _, ok := v.Type().Underlying().(*types.Interface); !ok {

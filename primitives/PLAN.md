@@ -603,8 +603,9 @@ to, the wrong abstraction merge-by-composition refuses. So the rest of the step 
 - Copies are merged by composition (`tools.dupl/merge-by-composition`):
   a shared function, an embedded type, a narrow interface or a func value
   that reads on its own and does a job of its own. A merge callers would
-  steer (a flag, a mode, a branch on the caller) or hand their own steps
-  to is refused and the copies stay apart.
+  steer (a flag, a mode, an options field naming the caller, a branch on
+  the caller) or hand their own steps to is refused and the copies stay
+  apart.
 - The 26 groups in non-test code that appear at 70 and not at 80 were
   reviewed once against that test (2026-12-04). Five were merged, each
   into a shared function, a func value or a narrow interface:
