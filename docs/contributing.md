@@ -137,8 +137,9 @@ The registry paragraph that opened this list is still in `AGENTS.md`.
   `scripts/dupl-baseline.txt` lists, each clone by file and length, each
   group with a reason after ` # `. A new or grown group whose sites do
   one job is a twin (hard rule 14): make it one implementation. Keep it
-  only where the code cannot be shared, with a twins entry with
-  `status: apart` on the owning primitive; or where the sites do two
+  only where the code cannot be shared, with a twins entry on the
+  owning primitive with `status: apart` and a `parity` test that pins
+  the sites; or where the sites do two
   jobs that only share a shape, which a merge would have to steer (see
   below). For either, run `scripts/dupl.sh --rebaseline` and replace
   the new line's `UNREVIEWED` with the reason, naming both jobs for the
