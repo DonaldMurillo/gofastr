@@ -624,7 +624,8 @@ to, the wrong abstraction merge-by-composition refuses. So the rest of the step 
   the way step 3 found them, by the bug hunts and the twin-sweep skill.
 - A cognitive-complexity gate (`tools.gocognit`, 2026-12-05):
   `scripts/gocognit-baseline.txt` lists every function that scores over
-  15 (3844 on 2026-12-05), test files included, each at its score, and
+  15 (3800 on 2026-12-05, after this change simplified 44 of the
+  3844), test files included, each at its score, and
   `make gocognit` fails on any difference. A new function over
   15 or a listed one that grows fails, a lower score must be written down,
   and a change that edits a listed function must bring it to 15 or below.

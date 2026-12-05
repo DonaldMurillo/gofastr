@@ -299,8 +299,9 @@ func TestCognitThresholdOnlyGoesDown(t *testing.T) {
 }
 
 // The pre-commit hook runs the gate unconditionally and fails the commit
-// when it fails: a line of its own outside any if, loop or case, with
-// nothing after the call but the hook's fail-and-exit.
+// when it fails: a line of its own outside any if, loop, case, group,
+// subshell or function, with nothing after the call but the hook's
+// fail-and-exit.
 //
 //gofastr:test-reads /.githooks/pre-commit
 func TestPreCommitHookRunsTheCognitGate(t *testing.T) {
@@ -314,21 +315,77 @@ func TestPreCommitHookRunsTheCognitGate(t *testing.T) {
 }
 
 // hookRunsAtTopLevel reports whether a line of the sh script matches call
-// while no if, for, while, until or case it opened is still open.
+// while nothing it opened is still open: an if, for, while, until or case,
+// or a line ending in { or ( (a group, a subshell, a function body),
+// closed by a line starting with } or ).
 func hookRunsAtTopLevel(script string, call *regexp.Regexp) bool {
-	open := regexp.MustCompile(`^\s*(if|for|while|until|case)\s`)
-	shut := regexp.MustCompile(`^\s*(fi|done|esac)\b`)
+	open := regexp.MustCompile(`^(if|for|while|until|case)\s|[{(]$`)
+	shut := regexp.MustCompile(`^((fi|done|esac)\b|[})])`)
+	oneLine := regexp.MustCompile(`;\s*(fi|done|esac)\b`)
 	depth := 0
 	for _, line := range strings.Split(script, "\n") {
+		line = strings.TrimSpace(line)
 		switch {
-		case strings.HasPrefix(strings.TrimSpace(line), "#"):
+		case strings.HasPrefix(line, "#"):
 		case depth == 0 && call.MatchString(line):
 			return true
-		case open.MatchString(line) && !regexp.MustCompile(`;\s*(fi|done|esac)\b`).MatchString(line):
+		case open.MatchString(line) && !oneLine.MatchString(line):
 			depth++
 		case shut.MatchString(line):
 			depth--
 		}
 	}
 	return false
+}
+
+// A gate line the hook would not stop on is not top-level: wrapped in a
+// block, a subshell, a background group or an uncalled function. A
+// heredoc, an exit before the line or a false && on the line before are
+// out of a line scanner's reach.
+func TestHookRunsAtTopLevelSeesWrappers(t *testing.T) {
+	const gate = `./scripts/gocognit.sh || { fail "gate"; exit 1; }`
+	call := regexp.MustCompile(`^\./scripts/gocognit\.sh \|\| \{ fail "[^"]*"; exit 1; \}$`)
+	cases := map[string]bool{
+		"at top level":            true,
+		"after a function":        true,
+		"in an if":                false,
+		"in a subshell":           false,
+		"in a background group":   false,
+		"in an uncalled function": false,
+		"in a loop":               false,
+		"commented out":           false,
+	}
+	scripts := map[string]string{
+		"at top level":            gate,
+		"after a function":        "fail() {\n  echo \"$1\"\n}\n" + gate,
+		"in an if":                "if true; then\n  " + gate + "\nfi",
+		"in a subshell":           "(\n" + gate + "\n)",
+		"in a background group":   "{\n" + gate + "\n} &",
+		"in an uncalled function": "gate() {\n" + gate + "\n}",
+		"in a loop":               "for x in a; do\n" + gate + "\ndone",
+		"commented out":           "# " + gate,
+	}
+	for name, want := range cases {
+		if got := hookRunsAtTopLevel(scripts[name], call); got != want {
+			t.Errorf("%s: hookRunsAtTopLevel = %v, want %v", name, got, want)
+		}
+	}
+}
+
+// The gate builds gocognit with go's checksum checks on, so a tampered
+// zip in the module cache fails the build instead of running in every
+// commit's hook.
+//
+//gofastr:test-reads /scripts/gocognit.sh
+func TestCognitGateKeepsChecksumsOn(t *testing.T) {
+	body, err := os.ReadFile("../../scripts/gocognit.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	off := regexp.MustCompile(`GOSUMDB=off|GONOSUMDB|GONOSUMCHECK|GOINSECURE|GOFLAGS=[^ ]*-insecure|GOPRIVATE`)
+	for i, line := range strings.Split(string(body), "\n") {
+		if m := off.FindString(line); m != "" && !strings.HasPrefix(strings.TrimSpace(line), "#") {
+			t.Errorf("scripts/gocognit.sh:%d sets %s, which turns off checksum checks for the gocognit build", i+1, m)
+		}
+	}
 }

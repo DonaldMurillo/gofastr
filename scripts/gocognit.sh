@@ -57,9 +57,14 @@ trap 'rm -rf "$tmp"' EXIT
 # cold cache) are not read as gocognit failing to read a file.
 # The module cache first, so a machine with a warm cache builds it offline
 # (go install asks the proxy about deprecations even for a cached module),
-# then the configured proxy.
+# then the configured proxy. Checksums stay on: go checks the cached zip
+# against the sumdb data it cached beside it.
 gocognit_pkg=github.com/uudashr/gocognit/cmd/gocognit@"$GOCOGNIT_VERSION"
-if ! GOBIN="$tmp" GOPROXY="file://$(go env GOMODCACHE)/cache/download" GOSUMDB=off \
+modcache=$(go env GOMODCACHE)
+case "$modcache" in
+[A-Za-z]:*) modcache="/$(printf '%s' "$modcache" | tr '\\' /)" ;; # file:///C:/...
+esac
+if ! GOBIN="$tmp" GOPROXY="file://$modcache/cache/download" \
     go install "$gocognit_pkg" >"$tmp/build.log" 2>&1 &&
   ! GOBIN="$tmp" go install "$gocognit_pkg" >>"$tmp/build.log" 2>&1; then
   echo "gocognit: could not build gocognit@$GOCOGNIT_VERSION:" >&2
@@ -255,7 +260,7 @@ GO
   awk -v t="$touched" 'BEGIN { n = split(t, a, "\n"); for (i = 1; i <= n; i++) keep[a[i]] = 1 } keep[$2] { print $2, $3 }' "$tmp/found.raw" >"$tmp/spans.in"
   : >"$tmp/spans"
   if [ -s "$tmp/spans.in" ]; then
-    (cd "$tmp/span" && GOWORK=off GOFLAGS= GO111MODULE=on go mod init span >/dev/null 2>&1 && go build -o span . ) ||
+    (cd "$tmp/span" && export GOWORK=off GOFLAGS= GO111MODULE=on && go mod init span >/dev/null 2>&1 && go build -o span .) ||
       { echo "gocognit: could not build the span reader" >&2; exit 1; }
     "$tmp/span/span" <"$tmp/spans.in" >"$tmp/spans" || exit 1
   fi
