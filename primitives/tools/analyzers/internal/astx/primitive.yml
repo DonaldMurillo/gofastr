@@ -6,7 +6,7 @@ on_change:
   - A helper here replaces private copies; when a sweep finds another analyzer's copy, move it onto the helper and delete the copy rather than adding a second variant.
 invariants:
   - id: field-of-names-only-struct-fields
-    rule: FieldOf returns the struct field a selector names, through any parentheses, and nil for a package-qualified variable, a method value or anything that is not a selector; growmap, optzero, statusrange and wrapwriter's latch read fields through it rather than a copy of their own.
+    rule: FieldOf returns the struct field a selector names, through any parentheses, and nil for a package-qualified variable, a method value or anything that is not a selector; growmap, optzero, statusrange, textbind, unseated and wrapwriter's latch read fields through it rather than a copy of their own.
     enforced_by:
       - test: internal/analyzers/internal/astx.TestFieldOfNamesOnlyStructFields
   - id: callers-unwrap-explicitly
