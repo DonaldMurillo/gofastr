@@ -3,15 +3,14 @@ package main
 import (
 	"encoding/json"
 	"errors"
-	"io"
 	"net/http"
-	"os"
 	"strings"
 	"testing"
 
 	"github.com/DonaldMurillo/gofastr/battery/desktop"
 	"github.com/DonaldMurillo/gofastr/battery/desktop/desktoptest"
 	"github.com/DonaldMurillo/gofastr/framework"
+	"github.com/DonaldMurillo/gofastr/internal/outputtest"
 )
 
 // Building an app resolves isolation settings: framework/isolation looks
@@ -315,28 +314,11 @@ func TestManifestIncludesPluginCapability(t *testing.T) {
 	}
 	t.Setenv(desktop.ManifestEnv, "1")
 
-	var out string
-	func() {
-		old := os.Stdout
-		r, w, err := os.Pipe()
-		if err != nil {
-			t.Fatal(err)
+	out := outputtest.Stdout(t, func() {
+		if err := d.Run(app); err != nil {
+			t.Errorf("Run in manifest mode: %v", err)
 		}
-		os.Stdout = w
-		var buf strings.Builder
-		done := make(chan struct{})
-		go func() { defer close(done); _, _ = io.Copy(&buf, r) }()
-		func() {
-			defer func() { os.Stdout = old }()
-			if err := d.Run(app); err != nil {
-				t.Errorf("Run in manifest mode: %v", err)
-			}
-			w.Close()
-		}()
-		<-done
-		r.Close()
-		out = buf.String()
-	}()
+	})
 
 	for _, want := range []string{`"systeminfo"`, `"cpuCount"`, `"clipboard"`, `"window"`} {
 		if !strings.Contains(out, want) {

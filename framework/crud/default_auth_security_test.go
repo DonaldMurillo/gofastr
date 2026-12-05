@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 	_ "github.com/DonaldMurillo/gofastr/sqlite/stdlib"
 
 	"github.com/DonaldMurillo/gofastr/core/handler"
@@ -23,11 +24,7 @@ import (
 // and no per-user scoping.
 func setupPlainHandler(t *testing.T) (*CrudHandler, *sql.DB) {
 	t.Helper()
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Skip("sqlite3 driver not available")
-	}
-	t.Cleanup(func() { db.Close() })
+	db := sqltest.OpenMemory(t)
 	if _, err := db.Exec(`CREATE TABLE notes (id TEXT PRIMARY KEY, title TEXT)`); err != nil {
 		t.Fatal(err)
 	}
@@ -100,11 +97,7 @@ func TestAuthenticatedCreateAllowedByDefault(t *testing.T) {
 // gated writes use a declared Access block instead (blank Access.Read +
 // a real Access.Create permission).
 func TestPublicEntityOpensReadAndWrite(t *testing.T) {
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Skip("sqlite3 driver not available")
-	}
-	t.Cleanup(func() { db.Close() })
+	db := sqltest.OpenMemory(t)
 	if _, err := db.Exec(`CREATE TABLE posts (id TEXT PRIMARY KEY, title TEXT)`); err != nil {
 		t.Fatal(err)
 	}
@@ -168,11 +161,7 @@ func TestAccessEntityUnaffectedByDefaultGate(t *testing.T) {
 // anonymous subscriber turns the public list endpoint into a real-time
 // scrape of every write. Only Public (the full opt-out) opens the stream.
 func TestSSEStricterThanBlankReadAccess(t *testing.T) {
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Skip("sqlite3 driver not available")
-	}
-	t.Cleanup(func() { db.Close() })
+	db := sqltest.OpenMemory(t)
 	if _, err := db.Exec(`CREATE TABLE posts (id TEXT PRIMARY KEY, title TEXT)`); err != nil {
 		t.Fatal(err)
 	}

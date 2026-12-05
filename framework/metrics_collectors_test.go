@@ -2,7 +2,6 @@ package framework
 
 import (
 	"context"
-	"database/sql"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -10,6 +9,7 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/core/middleware"
 	"github.com/DonaldMurillo/gofastr/framework/event"
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 )
 
 // TestAppMetrics_NilWithoutWithMetrics pins that the accessor returns nil
@@ -27,11 +27,7 @@ func TestAppMetrics_NilWithoutWithMetrics(t *testing.T) {
 // on the single /metrics endpoint once any caller takes the metrics handle
 // (a battery's Init in real apps; app.Metrics() here stands in for that).
 func TestAppMetrics_DBPoolCollector(t *testing.T) {
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Skip("sqlite3 driver not available")
-	}
-	t.Cleanup(func() { db.Close() })
+	db := sqltest.OpenMemory(t)
 
 	app := NewApp(WithDB(db), WithMetrics())
 	m := app.Metrics()
@@ -75,11 +71,7 @@ func TestAppMetrics_DBPoolCollector(t *testing.T) {
 // itself. The DB-pool collector must still land alongside it, so the two
 // framework-owned collectors coexist on one scrape.
 func TestAppMetrics_OutboxCollectorAutoWired(t *testing.T) {
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Skip("sqlite3 driver not available")
-	}
-	t.Cleanup(func() { db.Close() })
+	db := sqltest.OpenMemory(t)
 
 	app := NewApp(WithDB(db), WithMetrics(),
 		WithOutbox(),

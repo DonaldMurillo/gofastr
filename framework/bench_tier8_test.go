@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/DonaldMurillo/gofastr/core/schema"
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 	_ "github.com/DonaldMurillo/gofastr/sqlite/stdlib"
 )
 
@@ -35,11 +36,7 @@ func BenchmarkT8_ColdStart_Minimal(b *testing.B) {
 	b.ReportAllocs()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		db, err := sql.Open("sqlite3", ":memory:")
-		if err != nil {
-			b.Fatalf("open: %v", err)
-		}
-		db.SetMaxOpenConns(1)
+		db := sqltest.OpenMemory(b)
 		if _, err := db.Exec(`CREATE TABLE worlds (id TEXT PRIMARY KEY, random_number INTEGER)`); err != nil {
 			b.Fatalf("ddl: %v", err)
 		}
@@ -68,11 +65,7 @@ func BenchmarkT8_ColdStart_TenEntities(b *testing.B) {
 	b.ReportAllocs()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		db, err := sql.Open("sqlite3", ":memory:")
-		if err != nil {
-			b.Fatalf("open: %v", err)
-		}
-		db.SetMaxOpenConns(1)
+		db := sqltest.OpenMemory(b)
 		for j := range 10 {
 			if _, err := db.Exec(fmt.Sprintf(
 				`CREATE TABLE ent_%d (id TEXT PRIMARY KEY, name TEXT, val INTEGER)`, j)); err != nil {

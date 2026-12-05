@@ -2,7 +2,6 @@ package auth
 
 import (
 	"context"
-	"database/sql"
 	"net/http"
 	"testing"
 	"time"
@@ -10,6 +9,7 @@ import (
 	_ "github.com/DonaldMurillo/gofastr/sqlite/stdlib"
 
 	"github.com/DonaldMurillo/gofastr/core/router"
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 )
 
 // SECURITY TEST — fixed 2026-09-05, red-probe round 4 (contract decided:
@@ -37,12 +37,7 @@ import (
 // password-holding user, persists that provider's tokens, unlinks, and
 // asserts the stored credential row is gone.
 func TestUnlinkDropsStoredProviderTokens(t *testing.T) {
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
-	db.SetMaxOpenConns(1)
+	db := sqltest.OpenMemory(t)
 
 	ctx := context.Background()
 	users := NewEntityUserStore(db, "users")

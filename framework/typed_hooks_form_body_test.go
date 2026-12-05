@@ -11,6 +11,7 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/core/schema"
 	"github.com/DonaldMurillo/gofastr/framework/entity"
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 )
 
 type formHookRow struct {
@@ -25,11 +26,7 @@ type formHookRow struct {
 // number cleanup ran, so a blank optional int, a filled "2" and a
 // checkbox's "true" each failed with a 400 that named the Go type.
 func TestTypedHookTakesFormShapedBody(t *testing.T) {
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Skip("sqlite3 driver not available")
-	}
-	t.Cleanup(func() { db.Close() })
+	db := sqltest.OpenMemory(t)
 	if _, err := db.Exec(`CREATE TABLE forms (
 		id TEXT PRIMARY KEY, title TEXT, count INTEGER, done INTEGER, ratio REAL,
 		created_at TEXT, updated_at TEXT)`); err != nil {
@@ -114,11 +111,7 @@ func TestTypedHookTakesFormShapedBody(t *testing.T) {
 // cleanup first. On the update arm a blank clears its column, unless a
 // hook gave the field a value: then the hook's value is written.
 func TestTypedHookUpsertTakesFormShapedBody(t *testing.T) {
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Skip("sqlite3 driver not available")
-	}
-	t.Cleanup(func() { db.Close() })
+	db := sqltest.OpenMemory(t)
 	if _, err := db.Exec(`CREATE TABLE forms (
 		id TEXT PRIMARY KEY, title TEXT, count INTEGER, done INTEGER, ratio REAL,
 		created_at TEXT, updated_at TEXT)`); err != nil {

@@ -3,7 +3,6 @@ package auth
 import (
 	"bufio"
 	"context"
-	"database/sql"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -13,6 +12,7 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/core/datexport"
 	"github.com/DonaldMurillo/gofastr/framework"
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 )
 
 // Every table the erase plane reaches is one the export plane dumps, so an
@@ -104,12 +104,7 @@ func TestExportCoversConfiguredStoreTables(t *testing.T) {
 }
 
 func exportConfiguredStores(t *testing.T, userTable string) {
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
-	db.SetMaxOpenConns(1)
+	db := sqltest.OpenMemory(t)
 	ctx := context.Background()
 
 	users := NewEntityUserStore(db, userTable)

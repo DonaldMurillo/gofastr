@@ -2,10 +2,10 @@ package dsl
 
 import (
 	"context"
-	"database/sql"
 	"strings"
 	"testing"
 
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 	_ "github.com/DonaldMurillo/gofastr/sqlite/stdlib"
 )
 
@@ -49,11 +49,7 @@ func TestDSLAfterRefusesForeignOrder(t *testing.T) {
 	}
 
 	// Walking after() the documented way serves every row exactly once.
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Skip("sqlite3 driver not available")
-	}
-	defer db.Close()
+	db := sqltest.OpenMemory(t)
 	if _, err := db.Exec(`CREATE TABLE posts (id TEXT PRIMARY KEY, status TEXT, seq INTEGER NOT NULL, created_at TEXT, updated_at TEXT)`); err != nil {
 		t.Fatal(err)
 	}

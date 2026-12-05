@@ -2,10 +2,10 @@ package auth
 
 import (
 	"context"
-	"database/sql"
 	"testing"
 	"time"
 
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 	_ "github.com/DonaldMurillo/gofastr/sqlite/stdlib"
 )
 
@@ -26,12 +26,7 @@ func TestMemorySessionStoreCreateSweepsExpiredSessions(t *testing.T) {
 }
 
 func TestEntitySessionStoreCreateSweepsExpiredSessions(t *testing.T) {
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
-	db.SetMaxOpenConns(1)
+	db := sqltest.OpenMemory(t)
 	if _, err := db.Exec("CREATE TABLE sessions (id TEXT PRIMARY KEY, token TEXT NOT NULL UNIQUE, user_id TEXT NOT NULL, created_at DATETIME NOT NULL, expires_at DATETIME NOT NULL, two_factor_verified BOOLEAN NOT NULL DEFAULT FALSE, pending_two_factor BOOLEAN NOT NULL DEFAULT FALSE)"); err != nil {
 		t.Fatalf("create sessions table: %v", err)
 	}

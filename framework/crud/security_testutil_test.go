@@ -18,6 +18,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/schema"
 	"github.com/DonaldMurillo/gofastr/framework/entity"
 	"github.com/DonaldMurillo/gofastr/framework/owner"
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 )
 
 // RequestOpts replaces positional string parameters for test requests.
@@ -38,12 +39,7 @@ type RequestOpts struct {
 // the data.
 func setupDB(t *testing.T, ddl ...string) *sql.DB {
 	t.Helper()
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Fatalf("open sqlite: %v", err)
-	}
-	db.SetMaxOpenConns(1)
-	t.Cleanup(func() { db.Close() })
+	db := sqltest.OpenMemory(t)
 
 	for _, stmt := range ddl {
 		if _, err := db.Exec(stmt); err != nil {

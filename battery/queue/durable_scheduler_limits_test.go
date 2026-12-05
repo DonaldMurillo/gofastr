@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/core/query"
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 	_ "github.com/DonaldMurillo/gofastr/sqlite/stdlib"
 )
 
@@ -27,12 +28,7 @@ func TestDurableSchedulerBoundsCatchUp(t *testing.T) {
 		}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			db, err := sql.Open("sqlite3", ":memory:")
-			if err != nil {
-				t.Fatal(err)
-			}
-			t.Cleanup(func() { _ = db.Close() })
-			db.SetMaxOpenConns(1)
+			db := sqltest.OpenMemory(t)
 			q, err := NewDBQueue(db)
 			if err != nil {
 				t.Fatal(err)
@@ -76,12 +72,7 @@ func TestDurableSchedulerBoundsCatchUp(t *testing.T) {
 }
 
 func TestOccurrenceRetentionDisableAndCadence(t *testing.T) {
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
-	db.SetMaxOpenConns(1)
+	db := sqltest.OpenMemory(t)
 	q, err := NewDBQueue(db)
 	if err != nil {
 		t.Fatal(err)

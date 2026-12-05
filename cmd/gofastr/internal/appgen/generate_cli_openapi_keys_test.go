@@ -1,7 +1,6 @@
 package appgen
 
 import (
-	"database/sql"
 	"encoding/json"
 	"net/http/httptest"
 	"os"
@@ -16,6 +15,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework"
 	"github.com/DonaldMurillo/gofastr/framework/entity"
 	"github.com/DonaldMurillo/gofastr/framework/openapi"
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 	_ "github.com/DonaldMurillo/gofastr/sqlite/stdlib"
 )
 
@@ -26,12 +26,7 @@ func TestOpenAPICLICompositeKeys(t *testing.T) {
 	if testing.Short() {
 		t.Skip("builds a generated CLI; skipped under -short")
 	}
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Fatal(err)
-	}
-	db.SetMaxOpenConns(1)
-	defer db.Close()
+	db := sqltest.OpenMemory(t)
 	app := framework.NewApp(framework.WithDB(db), framework.WithoutDefaultMiddleware(), framework.WithAPIPrefix("/api"))
 	app.Entity("enrollments", framework.EntityConfig{
 		Exposure:   &framework.ExposureConfig{Public: true},

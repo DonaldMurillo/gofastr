@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/DonaldMurillo/gofastr/framework"
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 )
 
 // NewSQLAPITokenStore registers its table with
@@ -17,12 +18,7 @@ import (
 // machine credential the deployment issued is dead after the restore.
 func exportTokenStores(t *testing.T) (*sql.DB, *SQLAPITokenStore, *SQLServiceAccountStore) {
 	t.Helper()
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
-	db.SetMaxOpenConns(1)
+	db := sqltest.OpenMemory(t)
 	tokens, err := NewSQLAPITokenStore(db)
 	if err != nil {
 		t.Fatal(err)

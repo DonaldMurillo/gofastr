@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 	_ "github.com/DonaldMurillo/gofastr/sqlite/stdlib"
 
 	"github.com/DonaldMurillo/gofastr/core/router"
@@ -525,11 +526,7 @@ func TestTwoFAChallengeNoResurrect(t *testing.T) {
 // documented production posture for the secret column.
 func newSealedTwoFAStore(t *testing.T) *EntityTwoFAStore {
 	t.Helper()
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Fatalf("open sqlite: %v", err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
+	db := sqltest.OpenMemory(t)
 	s, err := NewEntityTwoFAStore(db, "auth_twofa", EntityTwoFAStoreConfig{
 		EncryptionKey: []byte("test-sealing-key-not-a-secret"),
 	})

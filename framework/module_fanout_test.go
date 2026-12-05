@@ -2,25 +2,20 @@ package framework
 
 import (
 	"context"
-	"database/sql"
 	"testing"
 	"time"
 
 	_ "github.com/DonaldMurillo/gofastr/sqlite/stdlib"
 
 	"github.com/DonaldMurillo/gofastr/core/fanout"
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 )
 
 func TestModuleFanoutPropagation(t *testing.T) {
 	// Shared DB so both replicas' module stores see the same persisted state.
 	// After M2, the fanout message is a refresh SIGNAL, the receiving
 	// replica re-reads from its store, so the store must be shared.
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Fatalf("open sqlite: %v", err)
-	}
-	defer db.Close()
-	db.SetMaxOpenConns(1)
+	db := sqltest.OpenMemory(t)
 
 	f := fanout.NewInProcess()
 

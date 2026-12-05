@@ -1,9 +1,9 @@
 package query
 
 import (
-	"database/sql"
 	"testing"
 
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 	_ "github.com/DonaldMurillo/gofastr/sqlite/stdlib"
 )
 
@@ -11,11 +11,7 @@ import (
 // error"), while Postgres takes it, so an offset-only TypedQuery failed
 // on SQLite alone (2026-10-27 D14).
 func TestOffsetWithoutLimitRunsOnSQLite(t *testing.T) {
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
+	db := sqltest.OpenMemory(t)
 	if _, err := db.Exec(`CREATE TABLE items (id INTEGER PRIMARY KEY); INSERT INTO items (id) VALUES (1), (2), (3)`); err != nil {
 		t.Fatal(err)
 	}

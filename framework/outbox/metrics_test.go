@@ -3,13 +3,13 @@ package outbox
 import (
 	"bytes"
 	"context"
-	"database/sql"
 	"fmt"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/framework/event"
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 )
 
 // TestOutbox_MetricsCollector pins the per-consumer pending/dead-letter
@@ -17,11 +17,7 @@ import (
 // expanding deliveries, the collector renders outbox_pending for the consumer
 // with the right count, plus a dead-letter line for a dead delivery.
 func TestOutbox_MetricsCollector(t *testing.T) {
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Skip("sqlite3 driver not available")
-	}
-	t.Cleanup(func() { db.Close() })
+	db := sqltest.OpenMemory(t)
 
 	o, err := New(db)
 	if err != nil {
@@ -79,11 +75,7 @@ func TestOutbox_MetricsCollector(t *testing.T) {
 // The dead-letter figure is a COUNT of the rows dead now, so a Replay makes
 // it fall: declared a counter named _total, every fall read as a reset.
 func TestOutboxDeadLetterMetricIsAGauge(t *testing.T) {
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Skip("sqlite3 driver not available")
-	}
-	t.Cleanup(func() { db.Close() })
+	db := sqltest.OpenMemory(t)
 	o, err := New(db)
 	if err != nil {
 		t.Fatalf("new outbox: %v", err)

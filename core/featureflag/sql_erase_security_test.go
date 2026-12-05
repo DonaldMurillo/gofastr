@@ -3,7 +3,6 @@ package featureflag_test
 import (
 	"bufio"
 	"context"
-	"database/sql"
 	"os"
 	"path/filepath"
 	"slices"
@@ -11,6 +10,7 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/core/featureflag"
 	"github.com/DonaldMurillo/gofastr/framework"
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 	_ "github.com/DonaldMurillo/gofastr/sqlite/stdlib"
 )
 
@@ -18,12 +18,7 @@ import (
 // keeps the flags and the other members (S27). A data export carries
 // the flag table under its configured name.
 func TestEraseRemovesFlagCohortMember(t *testing.T) {
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Fatal(err)
-	}
-	db.SetMaxOpenConns(1)
-	t.Cleanup(func() { _ = db.Close() })
+	db := sqltest.OpenMemory(t)
 	s, err := featureflag.NewSQLStore(db, featureflag.WithSQLTable("rollouts"))
 	if err != nil {
 		t.Fatal(err)
@@ -74,12 +69,7 @@ func TestEraseRemovesFlagCohortMember(t *testing.T) {
 // other members stay, including tenant "victim"'s user "other", whose
 // tenant part only looks like the erased id.
 func TestEraseRemovesTenantQualifiedMember(t *testing.T) {
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Fatal(err)
-	}
-	db.SetMaxOpenConns(1)
-	t.Cleanup(func() { _ = db.Close() })
+	db := sqltest.OpenMemory(t)
 	s, err := featureflag.NewSQLStore(db, featureflag.WithSQLTable("tenant_rollouts"))
 	if err != nil {
 		t.Fatal(err)

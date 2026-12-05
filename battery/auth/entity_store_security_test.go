@@ -18,21 +18,13 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 	_ "github.com/DonaldMurillo/gofastr/sqlite/stdlib"
 )
 
 func newEntitySecurityStore(t *testing.T) (*sql.DB, *EntityUserStore) {
 	t.Helper()
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Fatalf("open sqlite: %v", err)
-	}
-	// ":memory:" is per pool connection (see the oauth-link fixture): pin
-	// the pool so every goroutine shares one schema. database/sql then
-	// serializes the statements themselves, which is exactly the
-	// count-then-insert interleaving the unique constraint must survive.
-	db.SetMaxOpenConns(1)
-	t.Cleanup(func() { _ = db.Close() })
+	db := sqltest.OpenMemory(t)
 	store := NewEntityUserStore(db, "users")
 	if err := store.EnsureSchema(context.Background()); err != nil {
 		t.Fatalf("EnsureSchema: %v", err)

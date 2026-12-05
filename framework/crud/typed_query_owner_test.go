@@ -10,6 +10,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/handler"
 	"github.com/DonaldMurillo/gofastr/core/schema"
 	"github.com/DonaldMurillo/gofastr/framework/entity"
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 )
 
 func openSqliteMem(t *testing.T) (*sql.DB, error) {
@@ -317,13 +318,9 @@ var _ = http.MethodGet
 
 func TestTypedQuery_UpdateAllBelongsToScopeEnforced(t *testing.T) {
 	installOwnerExtractor(t)
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Skip("sqlite3 driver not available")
-	}
-	t.Cleanup(func() { db.Close() })
+	db := sqltest.OpenMemory(t)
 
-	_, err = db.Exec(`
+	_, err := db.Exec(`
 		CREATE TABLE parents (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, name TEXT);
 		CREATE TABLE items (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, parent_id TEXT, title TEXT);
 	`)

@@ -13,6 +13,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/entity"
 	"github.com/DonaldMurillo/gofastr/framework/pagination"
 	"github.com/DonaldMurillo/gofastr/internal/pgtest"
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 )
 
 // seededTimestamps are RFC 3339 "…Z" values a seed script or migration
@@ -85,12 +86,7 @@ func TestCursorOverSeededTimestamps(t *testing.T) {
 	for _, columnType := range []string{"TEXT", "DATETIME", "TIMESTAMP"} {
 		for _, unmanaged := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/unmanaged=%v", columnType, unmanaged), func(t *testing.T) {
-				database, err := sql.Open("sqlite3", ":memory:")
-				if err != nil {
-					t.Fatal(err)
-				}
-				database.SetMaxOpenConns(1)
-				t.Cleanup(func() { database.Close() })
+				database := sqltest.OpenMemory(t)
 				handler := seededTimestampHandler(t, database, columnType, unmanaged)
 				for _, id := range []string{"w1", "w2"} {
 					if _, err := handler.CreateOne(t.Context(), map[string]any{"id": id}); err != nil {

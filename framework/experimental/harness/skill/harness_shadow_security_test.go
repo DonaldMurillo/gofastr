@@ -15,35 +15,13 @@ package skill
 // catalog.
 
 import (
-	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
-)
 
-// captureStderr runs fn with os.Stderr swapped to a pipe and returns
-// what was written. The swap makes this test incompatible with
-// t.Parallel(); it must stay sequential (it does).
-func captureStderr(t *testing.T, fn func()) string {
-	t.Helper()
-	old := os.Stderr
-	r, w, err := os.Pipe()
-	if err != nil {
-		t.Fatalf("pipe: %v", err)
-	}
-	os.Stderr = w
-	defer func() { os.Stderr = old }()
-	fn()
-	if err := w.Close(); err != nil {
-		t.Fatalf("close pipe: %v", err)
-	}
-	out, err := io.ReadAll(r)
-	if err != nil {
-		t.Fatalf("read pipe: %v", err)
-	}
-	return string(out)
-}
+	"github.com/DonaldMurillo/gofastr/internal/outputtest"
+)
 
 // TestProjectSkillShadowWarns pins the decided arm of the contract: the
 // project skill still wins (Activate returns the project body), and the
@@ -72,7 +50,7 @@ func TestProjectSkillShadowWarns(t *testing.T) {
 		r       *Registry
 		loadErr error
 	)
-	warned := captureStderr(t, func() {
+	warned := outputtest.Stderr(t, func() {
 		// The exact search order harness.New wires (harness.go
 		// defaultSkillPaths): global first, project second — later wins.
 		r = NewRegistry(global, filepath.Join(project, ".gofastr", "harness", "skills"))

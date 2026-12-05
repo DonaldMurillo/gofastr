@@ -1,21 +1,16 @@
 package queue
 
 import (
-	"database/sql"
 	"testing"
 
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 	_ "github.com/DonaldMurillo/gofastr/sqlite/stdlib"
 )
 
 // SQLite names the schema on the index, never on the indexed table:
 // CREATE INDEX "x" ON "main"."jobs" is a syntax error there.
 func TestSQLiteQualifiedQueueBuilds(t *testing.T) {
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Fatal(err)
-	}
-	db.SetMaxOpenConns(1)
-	t.Cleanup(func() { _ = db.Close() })
+	db := sqltest.OpenMemory(t)
 	q, err := NewDBQueue(db, WithTable("main.jobs"))
 	if err != nil {
 		t.Fatalf("NewDBQueue with a schema-qualified table: %v", err)

@@ -2,8 +2,8 @@ package webhook
 
 import (
 	"context"
-	"database/sql"
 	"encoding/base64"
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -218,12 +218,7 @@ func TestSubscribeRefusesMalformedAuth(t *testing.T) {
 // SQLStore seals the credential with the secret codec: the column never
 // holds the token, and it reads back whole.
 func TestSQLStoreSealsAuth(t *testing.T) {
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Fatal(err)
-	}
-	db.SetMaxOpenConns(1)
-	t.Cleanup(func() { db.Close() })
+	db := sqltest.OpenMemory(t)
 	codec, err := NewAESGCMSecretCodec([]byte("0123456789abcdef0123456789abcdef"))
 	if err != nil {
 		t.Fatal(err)
@@ -265,12 +260,7 @@ func TestSQLStoreSealsAuth(t *testing.T) {
 
 // A database an earlier release created gains the new columns at open.
 func TestSQLStoreUpgradesOldTables(t *testing.T) {
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Fatal(err)
-	}
-	db.SetMaxOpenConns(1)
-	t.Cleanup(func() { db.Close() })
+	db := sqltest.OpenMemory(t)
 	for _, q := range []string{
 		`CREATE TABLE webhook_subscribers (id TEXT PRIMARY KEY, url TEXT NOT NULL, secret TEXT NOT NULL,
 			events TEXT NOT NULL, active INTEGER NOT NULL, created DATETIME NOT NULL)`,

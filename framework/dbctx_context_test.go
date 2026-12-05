@@ -2,10 +2,11 @@ package framework
 
 import (
 	"context"
-	"database/sql"
 	"net/http"
 	"net/http/httptest"
 	"testing"
+
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 )
 
 // TestWithDBContextNilDBIsNoOp pins the UI-only-app contract: stamping a nil
@@ -28,11 +29,7 @@ func TestWithDBContextNilDBIsNoOp(t *testing.T) {
 // stamped in is retrievable downstream, the package-portable alternative to a
 // global handle.
 func TestWithDBContextRoundTrips(t *testing.T) {
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Skipf("sqlite3 driver not available: %v", err)
-	}
-	defer db.Close()
+	db := sqltest.OpenMemory(t)
 
 	ctx := WithDBContext(context.Background(), db)
 	got, ok := DBFromContext(ctx)

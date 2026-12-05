@@ -17,6 +17,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/hook"
 	"github.com/DonaldMurillo/gofastr/framework/owner"
 	"github.com/DonaldMurillo/gofastr/framework/tenant"
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 )
 
 // hiddenOwnerLogs is the logs table with its owner column injected by
@@ -24,12 +25,7 @@ import (
 // field gets.
 func hiddenOwnerLogs(t *testing.T) (*CrudHandler, *sql.DB) {
 	t.Helper()
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Skip("sqlite3 driver not available")
-	}
-	t.Cleanup(func() { db.Close() })
-	db.SetMaxOpenConns(1)
+	db := sqltest.OpenMemory(t)
 	if _, err := db.Exec(`CREATE TABLE logs (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, notes TEXT)`); err != nil {
 		t.Fatal(err)
 	}
@@ -203,12 +199,7 @@ func TestHiddenOwnerEventStampsRowOwner(t *testing.T) {
 // injected Hidden: every write arm that stamps a row.
 func hiddenOwnerTasks(t *testing.T) (*CrudHandler, *sql.DB) {
 	t.Helper()
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Skip("sqlite3 driver not available")
-	}
-	t.Cleanup(func() { db.Close() })
-	db.SetMaxOpenConns(1)
+	db := sqltest.OpenMemory(t)
 	if _, err := db.Exec(`CREATE TABLE tasks (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, notes TEXT,
 		status TEXT NOT NULL DEFAULT 'draft', deleted_at TIMESTAMP)`); err != nil {
 		t.Fatal(err)
@@ -280,12 +271,7 @@ func TestHiddenOwnerEveryArmStampsRowOwner(t *testing.T) {
 // SECURITY (D39): a cross-tenant delete of a row whose tenant column is
 // not in the payload is stamped with the row's tenant, not the writer's.
 func TestDeleteEventStampsRowTenant(t *testing.T) {
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Skip("sqlite3 driver not available")
-	}
-	t.Cleanup(func() { db.Close() })
-	db.SetMaxOpenConns(1)
+	db := sqltest.OpenMemory(t)
 	if _, err := db.Exec(`CREATE TABLE docs (id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, body TEXT)`); err != nil {
 		t.Fatal(err)
 	}
@@ -425,12 +411,7 @@ func TestEventStampHolderNests(t *testing.T) {
 // its stored key.
 func TestHiddenOwnerStampMatchesStoredKey(t *testing.T) {
 	installOwnerExtractor(t)
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Skip("sqlite3 driver not available")
-	}
-	t.Cleanup(func() { db.Close() })
-	db.SetMaxOpenConns(1)
+	db := sqltest.OpenMemory(t)
 	if _, err := db.Exec(`CREATE TABLE notes (id TEXT PRIMARY KEY COLLATE NOCASE, user_id TEXT NOT NULL, body TEXT)`); err != nil {
 		t.Fatal(err)
 	}

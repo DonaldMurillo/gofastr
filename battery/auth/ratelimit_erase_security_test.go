@@ -2,11 +2,11 @@ package auth
 
 import (
 	"context"
-	"database/sql"
 	"testing"
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/framework"
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 )
 
 // An erasure deletes the per-account login limiter's rows for the user:
@@ -16,11 +16,7 @@ import (
 func TestEraseRemovesLoginLimitRows(t *testing.T) {
 	for _, scope := range []string{"", "acct_login"} {
 		t.Run("scope="+scope, func(t *testing.T) {
-			db, err := sql.Open("sqlite3", ":memory:")
-			if err != nil {
-				t.Fatalf("open sqlite: %v", err)
-			}
-			t.Cleanup(func() { _ = db.Close() })
+			db := sqltest.OpenMemory(t)
 			ctx := context.Background()
 
 			users := NewEntityUserStore(db, "users")

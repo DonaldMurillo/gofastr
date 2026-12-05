@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 	_ "github.com/DonaldMurillo/gofastr/sqlite/stdlib"
 
 	"github.com/DonaldMurillo/gofastr/core/handler"
@@ -32,11 +33,7 @@ func withTestUser(r *http.Request, id string) *http.Request {
 // "logs" table with an explicit user_id column and OwnerField wired.
 func setupOwnerScopedHandler(t *testing.T) (*CrudHandler, *sql.DB) {
 	t.Helper()
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Skip("sqlite3 driver not available")
-	}
-	t.Cleanup(func() { db.Close() })
+	db := sqltest.OpenMemory(t)
 
 	if _, err := db.Exec(`CREATE TABLE logs (
 		id TEXT PRIMARY KEY,
@@ -154,11 +151,7 @@ func TestOwnerScope_CreateAutoStampsOwner(t *testing.T) {
 // persisted on create even though it's hidden from the API surface.
 func setupHiddenOwnerHandler(t *testing.T) (*CrudHandler, *sql.DB) {
 	t.Helper()
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Skip("sqlite3 driver not available")
-	}
-	t.Cleanup(func() { db.Close() })
+	db := sqltest.OpenMemory(t)
 	if _, err := db.Exec(`CREATE TABLE logs (
 		id TEXT PRIMARY KEY,
 		user_id TEXT,

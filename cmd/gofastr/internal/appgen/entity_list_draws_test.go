@@ -3,7 +3,6 @@ package appgen
 import (
 	"bytes"
 	"context"
-	"database/sql"
 	"log/slog"
 	"net/http/httptest"
 	"regexp"
@@ -15,6 +14,7 @@ import (
 	coreyaml "github.com/DonaldMurillo/gofastr/core/yaml"
 	"github.com/DonaldMurillo/gofastr/framework"
 	"github.com/DonaldMurillo/gofastr/framework/entityui"
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 	_ "github.com/DonaldMurillo/gofastr/sqlite/stdlib"
 )
 
@@ -91,12 +91,7 @@ func renderGeneratedList(t *testing.T, listKeys string) (loadErr error, expr, ht
 		t.Fatal("the generator emitted no appUI.List chain")
 	}
 
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Fatal(err)
-	}
-	db.SetMaxOpenConns(1)
-	t.Cleanup(func() { _ = db.Close() })
+	db := sqltest.OpenMemory(t)
 	app := framework.NewApp(framework.WithDB(db), framework.WithoutDefaultMiddleware())
 	for _, decl := range bp.Entities {
 		cfg, err := decl.Config()

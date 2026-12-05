@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 	_ "github.com/DonaldMurillo/gofastr/sqlite/stdlib"
 
 	"github.com/DonaldMurillo/gofastr/core/schema"
@@ -21,11 +22,7 @@ import (
 // shared by the RestoreOne/PurgeOne tests.
 func setupSoftDeleteWorld(t *testing.T) (*CrudHandler, *sql.DB) {
 	t.Helper()
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Skip("sqlite3 driver not available")
-	}
-	t.Cleanup(func() { db.Close() })
+	db := sqltest.OpenMemory(t)
 	if _, err := db.Exec(`CREATE TABLE invoices (
 		id TEXT PRIMARY KEY,
 		user_id TEXT NOT NULL,
@@ -104,11 +101,7 @@ func TestRestoreOneOwnerIsolation(t *testing.T) {
 }
 
 func TestRestoreOneTenantIsolation(t *testing.T) {
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Skip("sqlite3 driver not available")
-	}
-	t.Cleanup(func() { db.Close() })
+	db := sqltest.OpenMemory(t)
 	if _, err := db.Exec(`CREATE TABLE tdocs (id TEXT PRIMARY KEY, tenant_id TEXT, title TEXT, deleted_at TEXT)`); err != nil {
 		t.Fatal(err)
 	}
@@ -126,7 +119,7 @@ func TestRestoreOneTenantIsolation(t *testing.T) {
 		{"id": "t2row", "tenant_id": "t2", "deleted_at": "2026-01-01T00:00:00Z"},
 	})
 
-	err = ch.RestoreOne(tenant.SetTenantID(context.Background(), "t1"), "t2row")
+	err := ch.RestoreOne(tenant.SetTenantID(context.Background(), "t1"), "t2row")
 	if !errors.Is(err, errNotFound) {
 		t.Fatalf("SECURITY: t1 restoring t2's row = %v, want errNotFound", err)
 	}
@@ -300,11 +293,7 @@ func TestPurgeOneOwnerIsolation(t *testing.T) {
 }
 
 func TestPurgeOneTenantIsolation(t *testing.T) {
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Skip("sqlite3 driver not available")
-	}
-	t.Cleanup(func() { db.Close() })
+	db := sqltest.OpenMemory(t)
 	if _, err := db.Exec(`CREATE TABLE tdocs2 (id TEXT PRIMARY KEY, tenant_id TEXT, deleted_at TEXT)`); err != nil {
 		t.Fatal(err)
 	}
@@ -424,11 +413,7 @@ func TestPurgeOneResultInvisible(t *testing.T) {
 // An entity keeping timestamps (the default) gets updated_at set on
 // restore, and that SET must not shift the id's placeholder.
 func TestRestoreOneWithTimestamps(t *testing.T) {
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Skip("sqlite3 driver not available")
-	}
-	t.Cleanup(func() { db.Close() })
+	db := sqltest.OpenMemory(t)
 	if _, err := db.Exec(`CREATE TABLE notes (id TEXT PRIMARY KEY, title TEXT, created_at TEXT, updated_at TEXT, deleted_at TEXT)`); err != nil {
 		t.Fatal(err)
 	}

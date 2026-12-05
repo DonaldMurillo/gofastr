@@ -8,6 +8,7 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/framework/ratelimit"
 	"github.com/DonaldMurillo/gofastr/internal/pgtest"
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 )
 
 func TestRateLimitWindowParity(t *testing.T) {
@@ -25,13 +26,7 @@ func TestRateLimitWindowParity(t *testing.T) {
 	sites := map[string]func(*testing.T) ratelimit.Store{
 		"memory": func(*testing.T) ratelimit.Store { return nil },
 		"sqlite": sqlStore(func(t *testing.T) *sql.DB {
-			db, err := sql.Open("sqlite3", ":memory:")
-			if err != nil {
-				t.Fatal(err)
-			}
-			db.SetMaxOpenConns(1)
-			t.Cleanup(func() { _ = db.Close() })
-			return db
+			return sqltest.OpenMemory(t)
 		}),
 		"postgres": sqlStore(func(t *testing.T) *sql.DB { return pgtest.DB(t) }),
 	}

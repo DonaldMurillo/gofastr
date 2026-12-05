@@ -2,21 +2,18 @@ package auth
 
 import (
 	"context"
-	"database/sql"
 	"fmt"
 	"testing"
 
-	_ "github.com/DonaldMurillo/gofastr/sqlite/stdlib"
 	"golang.org/x/crypto/bcrypt"
+
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
+	_ "github.com/DonaldMurillo/gofastr/sqlite/stdlib"
 )
 
 func newTwoFAStore(t *testing.T) *EntityTwoFAStore {
 	t.Helper()
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Fatalf("open sqlite: %v", err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
+	db := sqltest.OpenMemory(t)
 	s, err := NewEntityTwoFAStore(db, "auth_twofa", testTwoFAStoreConfig())
 	if err != nil {
 		t.Fatalf("NewEntityTwoFAStore: %v", err)
@@ -255,11 +252,7 @@ func TestEntityTwoFA_ReenrolKeepsNewCodes(t *testing.T) {
 // version column existed. CREATE TABLE IF NOT EXISTS no-ops on it, so the
 // column would be missing and every 2FA op would error.
 func TestEntityTwoFA_EnsureSchemaAddsVersionToOldTable(t *testing.T) {
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Fatalf("open: %v", err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
+	db := sqltest.OpenMemory(t)
 
 	// Simulate an old-shape table WITHOUT the version column.
 	if _, err := db.Exec("CREATE TABLE auth_twofa (user_id TEXT PRIMARY KEY, enabled INTEGER NOT NULL DEFAULT 0, secret TEXT NOT NULL DEFAULT '', backup_codes TEXT NOT NULL DEFAULT '[]', verified INTEGER NOT NULL DEFAULT 0)"); err != nil {
@@ -309,11 +302,7 @@ func TestEntityTwoFA_RejectsBadTableName(t *testing.T) {
 // TestEntityTwoFA_PluginEnsuresSchema pins the self-migration contract:
 // wiring the store into TwoFAPlugin needs no hand-rolled DDL.
 func TestEntityTwoFA_PluginEnsuresSchema(t *testing.T) {
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Fatalf("open sqlite: %v", err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
+	db := sqltest.OpenMemory(t)
 
 	mgr := New(AuthConfig{JWTSecret: "k", AllowInMemoryStores: true}) // durable 2FA store; sessions opt into memory for this schema test
 	mgr.Use(NewCorePlugin().WithTwoFactorURL("/login/2fa"))

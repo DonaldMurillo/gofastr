@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 	_ "github.com/DonaldMurillo/gofastr/sqlite/stdlib"
 )
 
@@ -89,12 +90,7 @@ func scanForColumn(t *testing.T, db *sql.DB, table, column string) bool {
 // through SQLite: a schedule registered in America/New_York re-emerges with
 // the same location and fires at the local wall-clock time after reload.
 func TestDurableSchedulerPersistsTZOnRegistration(t *testing.T) {
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
-	db.SetMaxOpenConns(1)
+	db := sqltest.OpenMemory(t)
 	q, err := NewDBQueue(db)
 	if err != nil {
 		t.Fatal(err)

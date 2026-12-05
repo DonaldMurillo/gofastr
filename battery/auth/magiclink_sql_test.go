@@ -2,10 +2,10 @@ package auth
 
 import (
 	"context"
-	"database/sql"
 	"testing"
 	"time"
 
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 	_ "github.com/DonaldMurillo/gofastr/sqlite/stdlib"
 )
 
@@ -14,11 +14,7 @@ var _ MagicLinkTokenStore = (*SQLMagicLinkTokenStore)(nil)
 
 func newSQLStore(t *testing.T) *SQLMagicLinkTokenStore {
 	t.Helper()
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Skip("sqlite3 driver unavailable")
-	}
-	t.Cleanup(func() { db.Close() })
+	db := sqltest.OpenMemory(t)
 	s, err := NewSQLMagicLinkTokenStore(db)
 	if err != nil {
 		t.Fatalf("NewSQLMagicLinkTokenStore: %v", err)

@@ -1,10 +1,10 @@
 package a2a
 
 import (
-	"database/sql"
 	"testing"
 
 	"github.com/DonaldMurillo/gofastr/core/datexport"
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 )
 
 // Two SQL stores behind two prefixes each keep their tables in the
@@ -14,11 +14,7 @@ import (
 func TestPrefixedStoresBothErase(t *testing.T) {
 	datexport.Reset(t)
 	t.Cleanup(func() { datexport.Reset(t) })
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
+	db := sqltest.OpenMemory(t)
 	for _, prefix := range []string{"t1_", "t2_"} {
 		if _, err := NewSQLStore(db, WithTablePrefix(prefix)); err != nil {
 			t.Fatal(err)

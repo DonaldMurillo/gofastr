@@ -2,13 +2,13 @@ package queue
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"testing"
 	"time"
 
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 	_ "github.com/DonaldMurillo/gofastr/sqlite/stdlib"
 )
 
@@ -19,12 +19,7 @@ import (
 func TestSettleSurvivesShutdown(t *testing.T) {
 	for name, outcome := range map[string]error{"ack": nil, "nack": errors.New("boom")} {
 		t.Run(name, func(t *testing.T) {
-			db, err := sql.Open("sqlite3", ":memory:")
-			if err != nil {
-				t.Fatalf("open: %v", err)
-			}
-			db.SetMaxOpenConns(1)
-			t.Cleanup(func() { db.Close() })
+			db := sqltest.OpenMemory(t)
 
 			q, err := NewDBQueue(db, WithWorkers(1))
 			if err != nil {

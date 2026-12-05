@@ -2,13 +2,13 @@ package framework
 
 import (
 	"context"
-	"database/sql"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 
 	"github.com/DonaldMurillo/gofastr/framework/event"
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 )
 
 // TestMetricsEndpointCarriesFrameworkCollectorsWithNoBattery pins the
@@ -19,12 +19,7 @@ import (
 // so both collectors were missing and an alert on outbox_dead_letter
 // had no series to fire on.
 func TestMetricsEndpointCarriesFrameworkCollectorsWithNoBattery(t *testing.T) {
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Skip("sqlite3 driver not available")
-	}
-	db.SetMaxOpenConns(1)
-	t.Cleanup(func() { db.Close() })
+	db := sqltest.OpenMemory(t)
 	app, cleanup := startApp(t, NewApp(WithDB(db), WithMetrics(),
 		WithOutbox(),
 		WithOutboxConsumer("witness", event.EntityCreated,

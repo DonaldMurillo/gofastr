@@ -3,7 +3,6 @@ package auth
 import (
 	"bytes"
 	"context"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -11,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 	_ "github.com/DonaldMurillo/gofastr/sqlite/stdlib"
 )
 
@@ -21,12 +21,7 @@ import (
 // deleted_at, before the auth battery's EnsureSchema runs; the store sees
 // the column there and stops resolving a trashed row.
 func TestSoftDeletedUserCannotSignIn(t *testing.T) {
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Fatalf("open sqlite: %v", err)
-	}
-	db.SetMaxOpenConns(1)
-	t.Cleanup(func() { _ = db.Close() })
+	db := sqltest.OpenMemory(t)
 	// The table AutoMigrate makes for a soft-deleting users entity.
 	if _, err := db.Exec(`CREATE TABLE users (
 		id TEXT PRIMARY KEY, email TEXT UNIQUE NOT NULL,

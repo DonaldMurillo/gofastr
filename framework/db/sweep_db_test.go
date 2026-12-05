@@ -7,17 +7,13 @@ import (
 	"strconv"
 	"testing"
 
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 	_ "github.com/DonaldMurillo/gofastr/sqlite/stdlib"
 )
 
 func savepointTx(t *testing.T) (*sql.DB, *sql.Tx) {
 	t.Helper()
-	conn, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Fatal(err)
-	}
-	conn.SetMaxOpenConns(1)
-	t.Cleanup(func() { conn.Close() })
+	conn := sqltest.OpenMemory(t)
 	if _, err := conn.Exec("CREATE TABLE t (v TEXT)"); err != nil {
 		t.Fatal(err)
 	}

@@ -2,9 +2,9 @@ package auth
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"errors"
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 	"net/http"
 	"net/http/httptest"
 	"os/exec"
@@ -62,12 +62,7 @@ func TestReauthLookupErrorFailsClosed(t *testing.T) {
 // registered after the session signed in, in the same second, must not
 // read back as older than the session.
 func TestSQLPasskeyKeepsPredateOrder(t *testing.T) {
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Fatal(err)
-	}
-	db.SetMaxOpenConns(1)
-	t.Cleanup(func() { _ = db.Close() })
+	db := sqltest.OpenMemory(t)
 	store := sqlPasskeyStore(t, db)
 	second := time.Now().UTC().Truncate(time.Second).Add(-2 * time.Hour)
 	sess := &Session{UserID: "u-alice", CreatedAt: second.Add(400 * time.Millisecond)}

@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 	_ "github.com/DonaldMurillo/gofastr/sqlite/stdlib"
 
 	"github.com/DonaldMurillo/gofastr/framework"
@@ -24,11 +25,7 @@ import (
 
 func newTestLive(t *testing.T, j journal.Journal) (*live.Live, *sql.DB) {
 	t.Helper()
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Fatalf("sqlite: %v", err)
-	}
-	t.Cleanup(func() { db.Close() })
+	db := sqltest.OpenMemory(t)
 	factory := func() *framework.App {
 		return framework.NewApp(framework.WithDB(db))
 	}

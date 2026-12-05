@@ -2,7 +2,6 @@ package factory_test
 
 import (
 	"context"
-	"database/sql"
 	"sync/atomic"
 	"testing"
 
@@ -12,6 +11,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/entity"
 	"github.com/DonaldMurillo/gofastr/framework/factory"
 	"github.com/DonaldMurillo/gofastr/framework/hook"
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 	_ "github.com/DonaldMurillo/gofastr/sqlite/stdlib"
 )
 
@@ -22,12 +22,7 @@ import (
 // casing the App wires onto its own handlers, so a test seeding through
 // the factory skipped every hook the app registered.
 func TestFactoryFromAppRegistryRunsTheAppPipeline(t *testing.T) {
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Fatal(err)
-	}
-	db.SetMaxOpenConns(1)
-	t.Cleanup(func() { _ = db.Close() })
+	db := sqltest.OpenMemory(t)
 
 	app := framework.NewApp(framework.WithConfig(framework.AppConfig{JSONCase: crud.CaseSnake}), framework.WithDB(db))
 	app.Entity("gadgets", entity.EntityConfig{

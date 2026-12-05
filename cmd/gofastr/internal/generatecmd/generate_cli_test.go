@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"bytes"
 	"context"
-	"database/sql"
 	"encoding/json"
 	"net/http/httptest"
 	"os"
@@ -19,6 +18,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/clitest"
 	"github.com/DonaldMurillo/gofastr/core/schema"
 	"github.com/DonaldMurillo/gofastr/framework"
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 	_ "github.com/DonaldMurillo/gofastr/sqlite/stdlib"
 )
 
@@ -190,18 +190,7 @@ func TestGenerateCLI_RoundTripLiveServer(t *testing.T) {
 	}
 
 	// Server: posts entity (session-required by default) + token middleware.
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Fatal(err)
-	}
-	// A pooled sqlite :memory: DSN gives every NEW connection a fresh,
-	// EMPTY database. Under the concurrency this test creates (a
-	// long-lived SSE watch plus parallel CLI calls) the pool opens a
-	// second connection whose token lookup then hits "no such table:
-	// auth_api_tokens" and the request silently degrades to anonymous:
-	// the CLI 401s or never sees an event. One connection = one database.
-	db.SetMaxOpenConns(1)
-	defer db.Close()
+	db := sqltest.OpenMemory(t)
 	app := framework.NewApp(framework.WithDB(db), framework.WithoutDefaultMiddleware(),
 		framework.WithAPIPrefix("/api"))
 	app.Entity("posts", framework.EntityConfig{

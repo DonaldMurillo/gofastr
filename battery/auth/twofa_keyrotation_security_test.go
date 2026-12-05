@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 	_ "github.com/DonaldMurillo/gofastr/sqlite/stdlib"
 )
 
@@ -28,12 +29,7 @@ import (
 // TestTwoFAStoreSealsSecretAtRest.
 
 func TestTwoFARekeyNotServedAsSeed(t *testing.T) {
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Skipf("sqlite3 driver unavailable: %v", err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
-	db.SetMaxOpenConns(1)
+	db := sqltest.OpenMemory(t)
 
 	ctx := context.Background()
 	s1, err := NewEntityTwoFAStore(db, "auth_twofa_rekey", EntityTwoFAStoreConfig{
@@ -99,12 +95,7 @@ func TestTwoFARekeyNotServedAsSeed(t *testing.T) {
 // the current key on that read, and the next read no longer needs the
 // old key.
 func TestTwoFADrainResealsUnderCurrentKey(t *testing.T) {
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Skipf("sqlite3 driver unavailable: %v", err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
-	db.SetMaxOpenConns(1)
+	db := sqltest.OpenMemory(t)
 
 	ctx := context.Background()
 	s1, err := NewEntityTwoFAStore(db, "auth_twofa_drain", EntityTwoFAStoreConfig{

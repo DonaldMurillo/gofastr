@@ -14,25 +14,10 @@ import (
 func TestInitRejectsUnknownDBDriver(t *testing.T) {
 	dir := t.TempDir()
 	clitest.CovT_chdir(t, dir)
-	// osExit unwinds via panic (covT_capExit), and the capture helpers read
-	// their temp file only AFTER fn returns, so the read is skipped on the
-	// panic path. Swap os.Stderr ourselves (the ✗ refusal goes there) and
-	// read inline once covT_capExit has recovered the panic (it returns
-	// normally, so execution continues here).
-	old := os.Stderr
-	f, err := os.CreateTemp(t.TempDir(), "stderr-*")
-	if err != nil {
-		t.Fatal(err)
-	}
-	os.Stderr = f
-	code := clitest.CovT_capExit(t, func() { RunInit([]string{"app", "--db=mysql"}) })
-	os.Stderr = old
-	_ = f.Close()
-	captured, err := os.ReadFile(f.Name())
-	if err != nil {
-		t.Fatal(err)
-	}
-	out := string(captured)
+	var code int
+	out := clitest.CovT_capStderr(t, func() {
+		code = clitest.CovT_capExit(t, func() { RunInit([]string{"app", "--db=mysql"}) })
+	})
 	if code != 1 {
 		t.Fatalf("unknown --db=mysql should exit 1, got %d", code)
 	}

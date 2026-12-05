@@ -2,22 +2,18 @@ package auth
 
 import (
 	"context"
-	"database/sql"
 	"testing"
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/framework"
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 )
 
 // Erasing a user deletes the API tokens they own, so an account later
 // given the same id inherits none of them (A30). A service account that
 // shares the id keeps its tokens, and a data export carries the table.
 func TestEraseRemovesUserAPITokens(t *testing.T) {
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Fatalf("open sqlite: %v", err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
+	db := sqltest.OpenMemory(t)
 	s, err := NewSQLAPITokenStore(db, WithAPITokenTable("machine_tokens"))
 	if err != nil {
 		t.Fatalf("NewSQLAPITokenStore: %v", err)

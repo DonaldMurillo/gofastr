@@ -1,7 +1,6 @@
 package framework
 
 import (
-	"database/sql"
 	"fmt"
 	"net/http"
 	"strings"
@@ -10,6 +9,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/router"
 	"github.com/DonaldMurillo/gofastr/core/schema"
 	"github.com/DonaldMurillo/gofastr/framework/entity"
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 )
 
 type screenRouteMountable struct{ patterns []string }
@@ -22,17 +22,13 @@ func (m screenRouteMountable) RoutePatterns() []string { return m.patterns }
 // actionable diagnostic that names the entity, the colliding path, and a
 // fix, not the opaque "/foods/llm.md conflicts with pattern" mux panic.
 func TestEntityScreenCollisionMsg(t *testing.T) {
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Skip("sqlite3 driver not available")
-	}
-	t.Cleanup(func() { _ = db.Close() })
+	db := sqltest.OpenMemory(t)
 
 	app := NewApp(WithDB(db), WithoutDefaultMiddleware())
 	// A screen lives at /foods.
 	app.Router().Get("/foods", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
 
-	err = app.TryEntity("foods", entity.EntityConfig{
+	err := app.TryEntity("foods", entity.EntityConfig{
 		Table:  "foods",
 		Fields: []schema.Field{{Name: "name", Type: schema.String, Required: true}},
 	}.WithTimestamps(false))
@@ -52,11 +48,7 @@ func TestEntityScreenCollisionMsg(t *testing.T) {
 }
 
 func TestEntityScreenCollisionMsgWhenScreenMountsSecond(t *testing.T) {
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
+	db := sqltest.OpenMemory(t)
 
 	app := NewApp(WithDB(db), WithoutDefaultMiddleware())
 	app.Entity("foods", entity.EntityConfig{

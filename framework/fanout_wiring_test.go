@@ -24,6 +24,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/entity"
 	"github.com/DonaldMurillo/gofastr/framework/event"
 	"github.com/DonaldMurillo/gofastr/framework/uihost"
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 )
 
 // TestWithFanout_CrossAppDelivery drives the full seam: a CRUD write on app
@@ -392,12 +393,7 @@ func TestEventBridgeShutdownDeadline(t *testing.T) {
 // GrantStore into the app's shared fanout: a grant on replica A's store
 // propagates to replica B's live policy without a restart.
 func TestWithFanout_GrantStorePropagates(t *testing.T) {
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Fatalf("open: %v", err)
-	}
-	defer db.Close()
-	db.SetMaxOpenConns(1) // one shared in-memory DB for both stores
+	db := sqltest.OpenMemory(t) // one shared in-memory DB for both stores
 	ctx := context.Background()
 
 	policyA := access.NewRolePolicy()
@@ -461,11 +457,7 @@ func TestWithGrantStore_FanoutSubscribeErrorPanics(t *testing.T) {
 			t.Fatalf("panic = %v, want it to mention access fanout subscribe", r)
 		}
 	}()
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Fatalf("open: %v", err)
-	}
-	defer db.Close()
+	db := sqltest.OpenMemory(t)
 	policy := access.NewRolePolicy()
 	store := access.NewGrantStore(db, policy)
 	if err := store.EnsureSchema(context.Background()); err != nil {

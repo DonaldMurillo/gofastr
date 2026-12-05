@@ -11,6 +11,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/entity"
 	"github.com/DonaldMurillo/gofastr/framework/migrate"
 	"github.com/DonaldMurillo/gofastr/internal/pgtest"
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 	_ "github.com/DonaldMurillo/gofastr/sqlite/stdlib"
 )
 
@@ -65,12 +66,7 @@ func forMixedCaseAuth(t *testing.T, ents []*entity.Entity, fn func(t *testing.T,
 		fn(t, db)
 	}
 	t.Run("sqlite", func(t *testing.T) {
-		db, err := sql.Open("sqlite3", ":memory:")
-		if err != nil {
-			t.Fatal(err)
-		}
-		db.SetMaxOpenConns(1)
-		t.Cleanup(func() { db.Close() })
+		db := sqltest.OpenMemory(t)
 		run(t, db)
 	})
 	t.Run("postgres", func(t *testing.T) { run(t, pgtest.DB(t)) })

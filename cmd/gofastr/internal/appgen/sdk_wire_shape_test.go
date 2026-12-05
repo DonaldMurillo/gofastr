@@ -1,7 +1,6 @@
 package appgen
 
 import (
-	"database/sql"
 	"encoding/json"
 	"go/ast"
 	"go/parser"
@@ -21,6 +20,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/crud"
 	"github.com/DonaldMurillo/gofastr/framework/entity"
 	"github.com/DonaldMurillo/gofastr/framework/migrate"
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 	_ "github.com/DonaldMurillo/gofastr/sqlite/stdlib"
 )
 
@@ -58,12 +58,7 @@ func wireShapeDecls() []framework.EntityDeclaration {
 // handler on SQLite and returns each response body, keyed by entity.
 func wireShapeRecords(t *testing.T, declarations []framework.EntityDeclaration) map[string]map[string]any {
 	t.Helper()
-	database, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer database.Close()
-	database.SetMaxOpenConns(1)
+	database := sqltest.OpenMemory(t)
 	registry := framework.NewRegistry()
 	for _, declaration := range declarations {
 		configuration, err := declaration.Config()

@@ -2,7 +2,6 @@ package auth
 
 import (
 	"context"
-	"database/sql"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -12,6 +11,7 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/core/handler"
 	"github.com/DonaldMurillo/gofastr/core/router"
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 )
 
 // A path value arrives percent-decoded, and router.Param cuts a NUL but
@@ -31,12 +31,7 @@ func (s *unlinkRecorder) UnlinkOAuthGuarded(ctx context.Context, userID, provide
 }
 
 func TestUnlinkRefusesUnstorableProvider(t *testing.T) {
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
-	db.SetMaxOpenConns(1)
+	db := sqltest.OpenMemory(t)
 	ctx := context.Background()
 	users := &unlinkRecorder{EntityUserStore: NewEntityUserStore(db, "users")}
 	if err := users.EnsureSchema(ctx); err != nil {

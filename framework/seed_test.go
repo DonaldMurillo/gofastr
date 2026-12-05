@@ -19,6 +19,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/schema"
 	"github.com/DonaldMurillo/gofastr/framework/entity"
 	"github.com/DonaldMurillo/gofastr/framework/migrate"
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 )
 
 //go:embed testdata/seed_widgets.json
@@ -39,11 +40,7 @@ func newSeedRegistry(t *testing.T, ents ...*entity.Entity) entity.Registry {
 // Seed callback runs exactly once across multiple RunSeeds calls because the
 // _gofastr_seeded ledger records its name on success.
 func TestRunSeeds_FiresOnceAndShortCircuits(t *testing.T) {
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Skip("sqlite3 driver not available")
-	}
-	t.Cleanup(func() { db.Close() })
+	db := sqltest.OpenMemory(t)
 
 	calls := 0
 	cfg := entity.EntityConfig{
@@ -82,11 +79,7 @@ func TestRunSeeds_FiresOnceAndShortCircuits(t *testing.T) {
 // TestRunSeeds_ErrorAbortsAndLeavesLedgerEmpty: if Seed returns an error,
 // the ledger row must NOT be inserted, so the next RunSeeds call retries.
 func TestRunSeeds_ErrorAbortsAndLeavesLedgerEmpty(t *testing.T) {
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Skip("sqlite3 driver not available")
-	}
-	t.Cleanup(func() { db.Close() })
+	db := sqltest.OpenMemory(t)
 
 	attempts := 0
 	cfg := entity.EntityConfig{
@@ -129,11 +122,7 @@ func TestRunSeeds_ErrorAbortsAndLeavesLedgerEmpty(t *testing.T) {
 // the embedded JSON is reachable inside the Seed callback via
 // entity.SeedDataFromContext.
 func TestRunSeeds_SeedDataFromContext(t *testing.T) {
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Skip("sqlite3 driver not available")
-	}
-	t.Cleanup(func() { db.Close() })
+	db := sqltest.OpenMemory(t)
 
 	cfg := entity.EntityConfig{
 		Fields: []schema.Field{
@@ -186,11 +175,7 @@ func TestRunSeeds_SeedDataFromContext(t *testing.T) {
 // entities don't even create the ledger table, the framework stays out
 // of the way when seeding is unused.
 func TestRunSeeds_NoSeedNoOp(t *testing.T) {
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Skip("sqlite3 driver not available")
-	}
-	t.Cleanup(func() { db.Close() })
+	db := sqltest.OpenMemory(t)
 
 	cfg := entity.EntityConfig{
 		Fields: []schema.Field{{Name: "name", Type: schema.String, Required: true}},
@@ -219,11 +204,7 @@ func TestRunSeeds_NoSeedNoOp(t *testing.T) {
 // /openapi.json bytes across restarts (breaking ETag caching) and
 // non-deterministic MCP tools/list responses.
 func TestRegisterEntities_SortsByName(t *testing.T) {
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Skip("sqlite3 driver not available")
-	}
-	t.Cleanup(func() { db.Close() })
+	db := sqltest.OpenMemory(t)
 
 	app := NewApp(WithDB(db))
 	app.RegisterEntities(map[string]entity.EntityConfig{
@@ -270,11 +251,7 @@ func equalSlice(a, b []string) bool {
 // should land in the registry, with the same auto-CRUD/MCP side effects
 // as individual Entity() calls.
 func TestRegisterEntities(t *testing.T) {
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Skip("sqlite3 driver not available")
-	}
-	t.Cleanup(func() { db.Close() })
+	db := sqltest.OpenMemory(t)
 
 	app := NewApp(WithDB(db))
 	app.RegisterEntities(map[string]entity.EntityConfig{
@@ -296,11 +273,7 @@ func TestRegisterEntities(t *testing.T) {
 // previous startHook spawned (cron workers, queue consumers, SSE
 // pumps) tears down instead of leaking past Start returning.
 func TestAppStart_CancelsAppCtxOnStartHookFailure(t *testing.T) {
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Skip("sqlite3 driver not available")
-	}
-	t.Cleanup(func() { db.Close() })
+	db := sqltest.OpenMemory(t)
 
 	app := NewApp(WithDB(db))
 	var seenCtx context.Context
@@ -338,11 +311,7 @@ func (e stringError) Error() string { return string(e) }
 // that would silently record the entity as seeded with empty data. The
 // framework refuses to register the entity in that shape.
 func TestEntity_PanicsWhenSeedFSWithoutSeedPath(t *testing.T) {
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Skip("sqlite3 driver not available")
-	}
-	t.Cleanup(func() { db.Close() })
+	db := sqltest.OpenMemory(t)
 
 	defer func() {
 		r := recover()
@@ -370,11 +339,7 @@ func TestEntity_PanicsWhenSeedFSWithoutSeedPath(t *testing.T) {
 // log line per seed start + completion so operators can debug a slow or
 // hung seed. The log line should carry the entity name.
 func TestRunSeeds_LogsLifecycle(t *testing.T) {
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Skip("sqlite3 driver not available")
-	}
-	t.Cleanup(func() { db.Close() })
+	db := sqltest.OpenMemory(t)
 
 	var logBuf bytes.Buffer
 	logger := slog.New(slog.NewTextHandler(&logBuf, &slog.HandlerOptions{Level: slog.LevelDebug}))
@@ -410,11 +375,7 @@ func TestRunSeeds_LogsLifecycle(t *testing.T) {
 // during a hung Seed actually unblocks RunSeeds. Without this, App.Start
 // can hang forever on a misbehaving Seed (e.g. blocking HTTP fetch).
 func TestRunSeeds_RespectsContextCancellation(t *testing.T) {
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Skip("sqlite3 driver not available")
-	}
-	t.Cleanup(func() { db.Close() })
+	db := sqltest.OpenMemory(t)
 
 	cfg := entity.EntityConfig{
 		Fields: []schema.Field{{Name: "name", Type: schema.String, Required: true}},
@@ -450,11 +411,7 @@ func TestRunSeeds_RespectsContextCancellation(t *testing.T) {
 // RunSeeds reads the ledger ONCE, not per entity. With 50 entities and
 // network DB latency, the per-entity read was an N+1 hotspot.
 func TestRunSeeds_UsesBatchLedgerRead(t *testing.T) {
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Skip("sqlite3 driver not available")
-	}
-	t.Cleanup(func() { db.Close() })
+	db := sqltest.OpenMemory(t)
 
 	ents := make([]*entity.Entity, 0, 5)
 	for i := range 5 {
@@ -593,12 +550,7 @@ func TestAppStart_WiresRunSeeds(t *testing.T) {
 // the cancelled lifecycle context at adoption and return instead of
 // serving.
 func TestShutdownDuringStartupStopsStart(t *testing.T) {
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Fatal(err)
-	}
-	db.SetMaxOpenConns(1)
-	t.Cleanup(func() { db.Close() })
+	db := sqltest.OpenMemory(t)
 
 	app := NewApp(WithDB(db))
 	app.OnStart(func(ctx context.Context) error {
@@ -631,12 +583,7 @@ func TestShutdownDuringStartupStopsStart(t *testing.T) {
 // shutting the app down between its own row insert and the ledger write
 // that follows every seed.
 func TestShutdownDuringSeedIsGraceful(t *testing.T) {
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Fatal(err)
-	}
-	db.SetMaxOpenConns(1)
-	t.Cleanup(func() { db.Close() })
+	db := sqltest.OpenMemory(t)
 
 	app := NewApp(WithDB(db))
 	app.Entity("seed_shutdown_race", entity.EntityConfig{

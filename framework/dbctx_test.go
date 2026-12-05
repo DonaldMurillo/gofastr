@@ -5,17 +5,15 @@ import (
 	"database/sql"
 	"net/http"
 	"testing"
+
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 )
 
 // TestDBFromContext_RoundTrips asserts the context DB accessor returns the
 // handle stamped via WithDBContext, giving screens a package-portable way
 // to reach the app's *sql.DB through ctx instead of a package-level global.
 func TestDBFromContext_RoundTrips(t *testing.T) {
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Skip("sqlite3 driver not available")
-	}
-	t.Cleanup(func() { _ = db.Close() })
+	db := sqltest.OpenMemory(t)
 
 	// Nothing stamped → not found.
 	if _, ok := DBFromContext(context.Background()); ok {
@@ -36,11 +34,7 @@ func TestDBFromContext_RoundTrips(t *testing.T) {
 // middleware that stamps the handle into every request context, so a
 // screen handler can pull it without a global.
 func TestAppInjectsDBContext(t *testing.T) {
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Skip("sqlite3 driver not available")
-	}
-	t.Cleanup(func() { _ = db.Close() })
+	db := sqltest.OpenMemory(t)
 
 	app := NewApp(WithDB(db), WithoutDefaultMiddleware())
 

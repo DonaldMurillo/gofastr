@@ -12,6 +12,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework"
 	"github.com/DonaldMurillo/gofastr/framework/filter"
 	"github.com/DonaldMurillo/gofastr/internal/pgtest"
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 	_ "github.com/DonaldMurillo/gofastr/sqlite/stdlib"
 )
 
@@ -177,12 +178,7 @@ func TestSQLKeywordsWorkAsNames(t *testing.T) {
 		}
 	}
 	t.Run("sqlite", func(t *testing.T) {
-		db, err := sql.Open("sqlite3", ":memory:")
-		if err != nil {
-			t.Fatal(err)
-		}
-		db.SetMaxOpenConns(1)
-		defer db.Close()
+		db := sqltest.OpenMemory(t)
 		probe(t, db)
 	})
 	t.Run("postgres", func(t *testing.T) {

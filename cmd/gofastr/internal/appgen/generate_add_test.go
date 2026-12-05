@@ -3,7 +3,6 @@ package appgen
 import (
 	"encoding/json"
 	"fmt"
-	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -162,30 +161,12 @@ func TestOverwriteErrorNamesAddPath(t *testing.T) {
 	_, bp := clitest.AddSetup(t, addTestAppSpec("example.com/addtest"))
 	// First generate succeeds (writes main.go, app.go, …).
 	clitest.CovT_capStdout(t, func() { GenerateFromAppSpec(GenerateOptions{Spec: bp}) })
-	// Second plain generate (no --add, no --force) must refuse and name --add.
-	// Capture both streams panic-safely (the ✗ line goes to stderr, the
-	// hint lines to stdout): the capture helpers' read-after-fn is skipped
-	// when fn panics via osExit, so redirect to a temp file ourselves and
-	// read it in a recover'd defer.
-	oldOut, oldErr := os.Stdout, os.Stderr
-	f, err := os.CreateTemp(t.TempDir(), "output-*")
-	if err != nil {
-		t.Fatal(err)
-	}
-	os.Stdout, os.Stderr = f, f
-	var out string
-	code := clitest.CovT_capExit(t, func() {
-		defer func() {
-			_, _ = f.Seek(0, io.SeekStart)
-			b, _ := io.ReadAll(f)
-			out = string(b)
-		}()
-		GenerateFromAppSpec(GenerateOptions{Spec: bp})
+	// Second plain generate (no --add, no --force) must refuse and name --add:
+	// the ✗ line goes to stderr, the hint lines to stdout.
+	var code int
+	out := clitest.CovT_capOutput(t, func() {
+		code = clitest.CovT_capExit(t, func() { GenerateFromAppSpec(GenerateOptions{Spec: bp}) })
 	})
-	os.Stdout, os.Stderr = oldOut, oldErr
-	if err := f.Close(); err != nil {
-		t.Fatalf("close captured stdout: %v", err)
-	}
 	if code != 1 {
 		t.Fatalf("want exit 1 on conflict, got %d", code)
 	}

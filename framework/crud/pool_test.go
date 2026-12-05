@@ -1,9 +1,10 @@
 package crud
 
 import (
-	"database/sql"
 	"fmt"
 	"testing"
+
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 )
 
 // Finding 12: pools must not retain unbounded historical capacity.
@@ -94,13 +95,9 @@ func TestBorrowReturnPtrSlice(t *testing.T) {
 
 func TestScanRowsPooledEmpty(t *testing.T) {
 	// Use an in-memory SQLite to test scanRowsPooled end-to-end.
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Skip("sqlite3 driver not available")
-	}
-	defer db.Close()
+	db := sqltest.OpenMemory(t)
 
-	_, err = db.Exec("CREATE TABLE t (id INTEGER, name TEXT)")
+	_, err := db.Exec("CREATE TABLE t (id INTEGER, name TEXT)")
 	if err != nil {
 		t.Skipf("sqlite3 not available: %v", err)
 	}
@@ -122,13 +119,9 @@ func TestScanRowsPooledEmpty(t *testing.T) {
 }
 
 func TestScanRowsPooledWithData(t *testing.T) {
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Skip("sqlite3 driver not available")
-	}
-	defer db.Close()
+	db := sqltest.OpenMemory(t)
 
-	_, err = db.Exec("CREATE TABLE t (id INTEGER, name TEXT)")
+	_, err := db.Exec("CREATE TABLE t (id INTEGER, name TEXT)")
 	if err != nil {
 		t.Skipf("sqlite3 not available: %v", err)
 	}
@@ -162,13 +155,9 @@ func TestScanRowsPooledWithData(t *testing.T) {
 }
 
 func TestScanRowsPooledKeyFunc(t *testing.T) {
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Skip("sqlite3 driver not available")
-	}
-	defer db.Close()
+	db := sqltest.OpenMemory(t)
 
-	_, err = db.Exec("CREATE TABLE t (my_col INTEGER)")
+	_, err := db.Exec("CREATE TABLE t (my_col INTEGER)")
 	if err != nil {
 		t.Skipf("sqlite3 not available: %v", err)
 	}
@@ -211,11 +200,7 @@ func TestScanRowsPooledKeyFunc(t *testing.T) {
 // values. Scan a 50-row result set (the bench's limit=50 workload) and
 // assert every row carries its own id/name.
 func TestScanRowsPooled_NoAliasingAcrossRows(t *testing.T) {
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Skip("sqlite3 driver not available")
-	}
-	defer db.Close()
+	db := sqltest.OpenMemory(t)
 
 	if _, err := db.Exec("CREATE TABLE t (id INTEGER, name TEXT)"); err != nil {
 		t.Skipf("sqlite3 not available: %v", err)

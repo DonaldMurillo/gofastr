@@ -2,10 +2,10 @@ package auth
 
 import (
 	"context"
-	"database/sql"
 	"testing"
 	"time"
 
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 	_ "github.com/DonaldMurillo/gofastr/sqlite/stdlib"
 )
 
@@ -44,11 +44,7 @@ func TestSessionNegativeTTLFailsClosed(t *testing.T) {
 		}
 	}
 
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Skipf("sqlite3 driver unavailable: %v", err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
+	db := sqltest.OpenMemory(t)
 	ent := NewEntitySessionStore(db, "sessions_negttl")
 	if err := ent.EnsureSchema(ctx); err != nil {
 		t.Fatalf("EnsureSchema: %v", err)

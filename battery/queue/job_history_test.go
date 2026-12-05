@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 	"strings"
 	"testing"
 	"time"
@@ -13,12 +14,7 @@ import (
 // workers; the test drives claims and outcomes itself.
 func openHistoryQueue(t *testing.T, opts ...DBQueueOption) (*sql.DB, *DBQueue) {
 	t.Helper()
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Fatal(err)
-	}
-	db.SetMaxOpenConns(1)
-	t.Cleanup(func() { db.Close() })
+	db := sqltest.OpenMemory(t)
 	q, err := NewDBQueue(db, append([]DBQueueOption{WithWorkers(0)}, opts...)...)
 	if err != nil {
 		t.Fatal(err)

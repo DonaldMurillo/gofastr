@@ -1,11 +1,11 @@
 package analyzers_test
 
 import (
-	"database/sql"
 	"strings"
 	"testing"
 
 	"github.com/DonaldMurillo/gofastr/framework/contracts"
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 	_ "github.com/DonaldMurillo/gofastr/sqlite/stdlib"
 )
 
@@ -66,12 +66,7 @@ func TestNullableKeyRuleMatchesSQLite(t *testing.T) {
 			if c.nullable && !strings.Contains(hs[0].Message, c.names) {
 				t.Errorf("message should name %q: %s", c.names, hs[0].Message)
 			}
-			db, err := sql.Open("sqlite3", ":memory:")
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer db.Close()
-			db.SetMaxOpenConns(1)
+			db := sqltest.OpenMemory(t)
 			if _, err := db.Exec(c.ddl); err != nil {
 				t.Fatal(err)
 			}

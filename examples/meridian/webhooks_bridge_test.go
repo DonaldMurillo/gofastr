@@ -8,7 +8,6 @@ package main
 
 import (
 	"context"
-	"database/sql"
 	"strings"
 	"testing"
 	"time"
@@ -18,6 +17,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/handler"
 	"github.com/DonaldMurillo/gofastr/examples/meridian/entities"
 	"github.com/DonaldMurillo/gofastr/framework"
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 )
 
 type fakeUsers map[string]auth.User
@@ -30,12 +30,7 @@ func (f fakeUsers) FindByID(_ context.Context, id string) (auth.User, error) {
 }
 
 func TestBridgedEventsReachOnlyTheirOwnersWebhook(t *testing.T) {
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Fatal(err)
-	}
-	db.SetMaxOpenConns(1)
-	t.Cleanup(func() { db.Close() })
+	db := sqltest.OpenMemory(t)
 	app := framework.NewApp(framework.WithDB(db), framework.WithoutDefaultMiddleware())
 	entities.RegisterAll(app)
 	customers, err := app.Registry.Get("customers")

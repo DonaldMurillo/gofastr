@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"database/sql"
 	"testing"
 
 	// The owner extractor is installed by battery/auth's package init;
@@ -11,6 +10,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/handler"
 	"github.com/DonaldMurillo/gofastr/examples/meridian/entities"
 	"github.com/DonaldMurillo/gofastr/framework"
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 	_ "github.com/DonaldMurillo/gofastr/sqlite/stdlib"
 )
 
@@ -24,12 +24,7 @@ func (a lifecycleActor) GetRoles() []string { return nil }
 // owner, with the relation targets a billing row names already seeded.
 func lifecycleApp(t *testing.T) (context.Context, *framework.App) {
 	t.Helper()
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Fatal(err)
-	}
-	db.SetMaxOpenConns(1)
-	t.Cleanup(func() { db.Close() })
+	db := sqltest.OpenMemory(t)
 	app := framework.NewApp(framework.WithDB(db), framework.WithoutDefaultMiddleware())
 	entities.RegisterAll(app)
 	if err := framework.AutoMigrate(db, app.Registry); err != nil {

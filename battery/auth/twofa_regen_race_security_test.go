@@ -2,7 +2,6 @@ package auth
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -13,6 +12,7 @@ import (
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/core/router"
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 )
 
 // regenRaceStore runs a one-shot hook inside the backup-code regeneration's
@@ -160,12 +160,7 @@ func TestBackupRegenKeepsConcurrentState(t *testing.T) {
 	stores := map[string]func(t *testing.T) TwoFAStore{
 		"memory": func(*testing.T) TwoFAStore { return NewMemoryTwoFAStore() },
 		"sql": func(t *testing.T) TwoFAStore {
-			db, err := sql.Open("sqlite3", ":memory:")
-			if err != nil {
-				t.Fatal(err)
-			}
-			db.SetMaxOpenConns(1)
-			t.Cleanup(func() { db.Close() })
+			db := sqltest.OpenMemory(t)
 			s, err := NewEntityTwoFAStore(db, "auth_twofa", testTwoFAStoreConfig())
 			if err != nil {
 				t.Fatal(err)

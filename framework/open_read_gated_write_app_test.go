@@ -1,11 +1,11 @@
 package framework
 
 import (
-	"database/sql"
 	"net/http"
 	"strings"
 	"testing"
 
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 	_ "github.com/DonaldMurillo/gofastr/sqlite/stdlib"
 
 	"github.com/DonaldMurillo/gofastr/core/schema"
@@ -24,11 +24,7 @@ import (
 // user actually deploys.
 func openReadGatedWriteApp(t *testing.T) *App {
 	t.Helper()
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Skip("sqlite3 driver not available")
-	}
-	t.Cleanup(func() { db.Close() })
+	db := sqltest.OpenMemory(t)
 
 	app := NewApp(WithConfig(AppConfig{Name: "gated", APIPrefix: "/api"}), WithDB(db))
 	app.Entity("users", EntityConfig{

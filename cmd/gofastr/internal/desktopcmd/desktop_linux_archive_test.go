@@ -483,7 +483,7 @@ func TestLinuxArchiveBuildWarnsOfAnUpdateVersion(t *testing.T) {
 	}{{"1.2", true}, {"1.2.0", false}} {
 		t.Run(c.version, func(t *testing.T) {
 			f := desktopBuildFlags{id: "dev.example.warn", version: c.version, pkg: "./testdata/no-such-package", out: t.TempDir(), format: "tar.gz"}
-			out := captureStdout(t, func() {
+			out := clitest.CovT_capStdout(t, func() {
 				if err := buildLinuxDesktopArchive(f, "Warn", runtime.GOARCH); err == nil {
 					t.Fatal("the build of a missing package succeeded")
 				}
@@ -493,25 +493,4 @@ func TestLinuxArchiveBuildWarnsOfAnUpdateVersion(t *testing.T) {
 			}
 		})
 	}
-}
-
-// captureStdout runs fn with os.Stdout sent to a pipe and returns what it wrote.
-func captureStdout(t *testing.T, fn func()) string {
-	t.Helper()
-	r, w, err := os.Pipe()
-	if err != nil {
-		t.Fatal(err)
-	}
-	saved := os.Stdout
-	os.Stdout = w
-	done := make(chan string)
-	go func() {
-		b, _ := io.ReadAll(r)
-		done <- string(b)
-	}()
-	defer func() { os.Stdout = saved }()
-	fn()
-	os.Stdout = saved
-	_ = w.Close()
-	return <-done
 }

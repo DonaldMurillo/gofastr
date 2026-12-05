@@ -2,7 +2,6 @@ package migrate
 
 import (
 	"context"
-	"database/sql"
 	"fmt"
 	"regexp"
 	"strings"
@@ -10,6 +9,8 @@ import (
 	"time"
 
 	"github.com/DATA-DOG/go-sqlmock"
+
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 	_ "github.com/DonaldMurillo/gofastr/sqlite/stdlib"
 )
 
@@ -497,11 +498,7 @@ func TestNowFunc(t *testing.T) {
 }
 
 func TestSQLiteIntegration(t *testing.T) {
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Fatalf("open sqlite: %v", err)
-	}
-	defer db.Close()
+	db := sqltest.OpenMemory(t)
 
 	m := New(db, WithDialect(DialectSQLite))
 
@@ -605,11 +602,7 @@ func TestSQLiteIntegration(t *testing.T) {
 }
 
 func TestSQLiteCreateMigrationsTable(t *testing.T) {
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Fatalf("open sqlite: %v", err)
-	}
-	defer db.Close()
+	db := sqltest.OpenMemory(t)
 
 	m := New(db, WithDialect(DialectSQLite))
 	ctx := context.Background()

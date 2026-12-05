@@ -1,9 +1,9 @@
 package query
 
 import (
-	"database/sql"
 	"testing"
 
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 	_ "github.com/DonaldMurillo/gofastr/sqlite/stdlib"
 )
 
@@ -42,11 +42,7 @@ func TestSQLitePragma(t *testing.T) {
 
 // SQLite runs the spelling IndexOn gives it for a schema-qualified table.
 func TestIndexOnSQLiteQualifiedRuns(t *testing.T) {
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
+	db := sqltest.OpenMemory(t)
 	if _, err := db.Exec(`CREATE TABLE "main"."events" (a TEXT)`); err != nil {
 		t.Fatal(err)
 	}

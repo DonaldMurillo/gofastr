@@ -2,7 +2,6 @@ package appgen
 
 import (
 	"context"
-	"database/sql"
 	"fmt"
 	"net"
 	"net/http"
@@ -16,6 +15,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/schema"
 	"github.com/DonaldMurillo/gofastr/framework"
 	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 	_ "github.com/DonaldMurillo/gofastr/sqlite/stdlib"
 	"github.com/chromedp/chromedp"
 )
@@ -60,15 +60,7 @@ func TestGeneratedJSSDK_BrowserRoundTrip(t *testing.T) {
 		t.Fatal("client.js not rendered")
 	}
 
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Fatal(err)
-	}
-	// One connection = one database: a pooled :memory: DSN hands each new
-	// pool connection an empty schema, and this test runs an SSE watch
-	// concurrently with creates.
-	db.SetMaxOpenConns(1)
-	defer db.Close()
+	db := sqltest.OpenMemory(t)
 	app := framework.NewApp(
 		framework.WithDB(db),
 		framework.WithoutDefaultMiddleware(),
