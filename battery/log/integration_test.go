@@ -3,7 +3,6 @@ package log_test
 import (
 	"bytes"
 	"context"
-	"database/sql"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -14,6 +13,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/battery/log"
 	"github.com/DonaldMurillo/gofastr/core/middleware"
 	"github.com/DonaldMurillo/gofastr/framework"
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 	_ "github.com/DonaldMurillo/gofastr/sqlite/stdlib"
 )
 
@@ -399,11 +399,7 @@ func TestPluginDefaultsToFileSinkWhenEmpty(t *testing.T) {
 // battery takes the metrics handle during Init and the framework attaches
 // its DB-pool collector there.
 func TestLogInit_AttachesFrameworkMetrics(t *testing.T) {
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Skip("sqlite driver not available")
-	}
-	t.Cleanup(func() { db.Close() })
+	db := sqltest.OpenMemory(t)
 
 	app := framework.NewApp(
 		framework.WithConfig(framework.AppConfig{Name: "test"}),

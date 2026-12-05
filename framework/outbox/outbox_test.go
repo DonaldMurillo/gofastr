@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 	_ "github.com/DonaldMurillo/gofastr/sqlite/stdlib"
 )
 
@@ -17,12 +18,7 @@ import (
 // tests use.
 func openOutbox(t *testing.T, opts ...Option) (*sql.DB, *Outbox) {
 	t.Helper()
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Fatalf("open sqlite: %v", err)
-	}
-	db.SetMaxOpenConns(1)
-	t.Cleanup(func() { db.Close() })
+	db := sqltest.OpenMemory(t)
 	// Default to a zero handler grace so completion/abandonment/drop happen
 	// promptly in unit tests; grace-specific tests pass their own
 	// WithHandlerGrace after this to override.
@@ -187,23 +183,15 @@ func TestAppend_EmptyDataBecomesNull(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func TestNew_InvalidTable(t *testing.T) {
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Fatalf("open: %v", err)
-	}
-	t.Cleanup(func() { db.Close() })
-	_, err = New(db, WithTable("bad name; drop"))
+	db := sqltest.OpenMemory(t)
+	_, err := New(db, WithTable("bad name; drop"))
 	if err == nil {
 		t.Fatal("expected error for invalid table name, got nil")
 	}
 }
 
 func TestNew_CustomTable(t *testing.T) {
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Fatalf("open: %v", err)
-	}
-	t.Cleanup(func() { db.Close() })
+	db := sqltest.OpenMemory(t)
 	if _, err := New(db, WithTable("my_outbox")); err != nil {
 		t.Fatalf("New with custom table: %v", err)
 	}
@@ -222,12 +210,7 @@ func TestNew_CustomTable(t *testing.T) {
 // WithoutEnsureTable must skip the boot CREATE TABLE, leaving construction
 // clean but the table absent until the operator's own migration creates it.
 func TestNew_WithoutEnsureTable(t *testing.T) {
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Fatalf("open: %v", err)
-	}
-	db.SetMaxOpenConns(1)
-	t.Cleanup(func() { db.Close() })
+	db := sqltest.OpenMemory(t)
 
 	o, err := New(db, WithoutEnsureTable())
 	if err != nil {

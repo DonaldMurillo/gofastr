@@ -21,21 +21,17 @@ import (
 
 	migrate "github.com/DonaldMurillo/gofastr/core/migrate"
 	"github.com/DonaldMurillo/gofastr/internal/pgtest"
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 )
 
 // forEachRealDialect runs fn against a real in-memory SQLite and a real
 // Postgres (skipped when PG is unreachable). No mocks.
 func forEachRealDialect(t *testing.T, fn func(t *testing.T, db *sql.DB, d migrate.Dialect)) {
 	t.Run("sqlite", func(t *testing.T) {
-		db, err := sql.Open("sqlite3", ":memory:")
-		if err != nil {
-			t.Fatalf("open sqlite: %v", err)
-		}
-		db.SetMaxOpenConns(1)
+		db := sqltest.OpenMemory(t)
 		if _, err := db.Exec("PRAGMA foreign_keys = ON"); err != nil {
 			t.Fatalf("enable sqlite FKs: %v", err)
 		}
-		t.Cleanup(func() { db.Close() })
 		fn(t, db, migrate.DialectSQLite)
 	})
 	t.Run("postgres", func(t *testing.T) {

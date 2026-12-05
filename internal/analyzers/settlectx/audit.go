@@ -90,11 +90,11 @@ var stdlibRoots = map[string]bool{
 
 func (a *analyzer) factIndexes(
 	fn *types.Func,
-	cache map[*types.Func]map[int]bool,
+	local map[*types.Func]map[int]bool,
 	fact indexFact,
 ) map[int]bool {
 	fn = fn.Origin()
-	if idx, ok := cache[fn]; ok {
+	if idx, ok := local[fn]; ok {
 		return idx
 	}
 	if fn.Pkg() == a.pass.Pkg {

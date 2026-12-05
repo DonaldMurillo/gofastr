@@ -2,7 +2,6 @@ package authui_test
 
 import (
 	"context"
-	"database/sql"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -18,6 +17,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core-ui/app"
 	"github.com/DonaldMurillo/gofastr/core/router"
 	"github.com/DonaldMurillo/gofastr/framework/uihost"
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 )
 
 // linkCatcher keeps the last magic link the plugin sent.
@@ -32,12 +32,7 @@ func (c *linkCatcher) SendMagicLink(_ context.Context, _, link string) error {
 // the auth CSRF middleware, and returns the router and a fresh link path.
 func magicLinkRig(t *testing.T) (http.Handler, string) {
 	t.Helper()
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Fatal(err)
-	}
-	db.SetMaxOpenConns(1)
-	t.Cleanup(func() { _ = db.Close() })
+	db := sqltest.OpenMemory(t)
 	host := uihost.New(app.NewApp("authui"))
 	mgr := auth.New(auth.AuthConfig{
 		SessionTTL: time.Hour, SessionCookie: "session_id", DevMode: true,

@@ -2,7 +2,6 @@ package auth
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -13,6 +12,7 @@ import (
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/core/router"
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 	_ "github.com/DonaldMurillo/gofastr/sqlite/stdlib"
 )
 
@@ -68,12 +68,7 @@ type claimRig struct {
 // the undecorated one.
 func newClaimRig(t *testing.T, wrap ...func(*EntityUserStore) UserStore) *claimRig {
 	t.Helper()
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Fatalf("open sqlite: %v", err)
-	}
-	t.Cleanup(func() { db.Close() })
-	db.SetMaxOpenConns(1)
+	db := sqltest.OpenMemory(t)
 	store := NewEntityUserStore(db, "claim_users")
 	rig := &claimRig{
 		t:        t,
@@ -458,12 +453,7 @@ func TestVerifiedLoginMarksAccount(t *testing.T) {
 // existing row unverified.
 func TestLegacyUsersStayUnverified(t *testing.T) {
 	ctx := context.Background()
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	db.SetMaxOpenConns(1)
+	db := sqltest.OpenMemory(t)
 	for _, stmt := range []string{
 		`CREATE TABLE legacy_users (id TEXT PRIMARY KEY, email TEXT UNIQUE NOT NULL, password_hash TEXT NOT NULL DEFAULT '', roles TEXT NOT NULL DEFAULT '[]', password_set INTEGER NOT NULL DEFAULT 0)`,
 		`INSERT INTO legacy_users (id, email, password_hash, roles, password_set) VALUES ('u1', 'old@example.com', 'x', '[]', 1)`,

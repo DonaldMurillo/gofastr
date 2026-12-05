@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 	_ "github.com/DonaldMurillo/gofastr/sqlite/stdlib"
 )
 
@@ -19,41 +20,17 @@ func mustReg(t *testing.T, m *Migrator, mig Migration) {
 	}
 }
 
-// queryStrings runs a single-column query and returns its values in row
-// order, failing the test on a query, scan, or iteration error. seqOrder
-// and pkColumns share this loop.
-func queryStrings(t *testing.T, db *sql.DB, label, query string) []string {
-	t.Helper()
-	rows, err := db.Query(query)
-	if err != nil {
-		t.Fatalf("%s: %v", label, err)
-	}
-	defer rows.Close()
-	var out []string
-	for rows.Next() {
-		var v string
-		if err := rows.Scan(&v); err != nil {
-			t.Fatalf("scan %s: %v", label, err)
-		}
-		out = append(out, v)
-	}
-	if err := rows.Err(); err != nil {
-		t.Fatalf("iterate rows: %v", err)
-	}
-	return out
-}
-
 // seqOrder reads the `who` column of the seq table in insertion order, the
 // observable proof of the (version, group) apply sequence.
 func seqOrder(t *testing.T, db *sql.DB) []string {
 	t.Helper()
-	return queryStrings(t, db, "seq", "SELECT who FROM seq ORDER BY id")
+	return sqltest.Column(t, db, "SELECT who FROM seq ORDER BY id")
 }
 
 // pkColumns returns the tracking-table PK columns via SQLite pragma.
 func pkColumns(t *testing.T, db *sql.DB) []string {
 	t.Helper()
-	return queryStrings(t, db, "pragma_table_info", "SELECT name FROM pragma_table_info('_migrations') WHERE pk > 0 ORDER BY pk")
+	return sqltest.Column(t, db, "SELECT name FROM pragma_table_info('_migrations') WHERE pk > 0 ORDER BY pk")
 }
 
 // ---- parse ----

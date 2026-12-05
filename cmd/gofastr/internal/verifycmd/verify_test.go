@@ -106,97 +106,34 @@ func TestParseVerifyArgsAcceptsDirectoryAsRoot(t *testing.T) {
 	}
 }
 
-// captureVerify runs the command with stdout redirected and osExit
-// intercepted, returning the output and the requested exit code.
+// captureVerify runs the command with stdout captured and osExit
+// recorded, returning the output and the last requested exit code.
 func captureVerify(t *testing.T, args []string) (string, int) {
 	t.Helper()
-	return captureVerifyStream(t, args, &os.Stdout)
+	return runVerifyCaptured(t, args, clitest.CovT_capStdout)
 }
 
-// captureVerifyBoth is captureVerify with stderr joined after stdout in
-// one run: the report and help go to stdout, the ✗ verdict line to
-// stderr (cli.Fail), and a failing run asserts either.
+// captureVerifyBoth is captureVerify with stderr joined after stdout: the
+// report and help go to stdout, the ✗ verdict line to stderr (cli.Fail),
+// and a failing run asserts either.
 func captureVerifyBoth(t *testing.T, args []string) (string, int) {
 	t.Helper()
-	t.Setenv("GOFASTR_AXE_COVERAGE_DIR", "")
-	t.Setenv("GOFASTR_SEMANTIC_COVERAGE_DIR", "")
-	origExit, origStdout, origStderr := cli.OsExit, os.Stdout, os.Stderr
-	code := 0
-	cli.OsExit = func(c int) { code = c }
-	outR, outW, err := os.Pipe()
-	if err != nil {
-		t.Fatal(err)
-	}
-	errR, errW, err := os.Pipe()
-	if err != nil {
-		t.Fatal(err)
-	}
-	os.Stdout, os.Stderr = outW, errW
-	defer func() {
-		cli.OsExit, os.Stdout, os.Stderr = origExit, origStdout, origStderr
-	}()
-	read := func(r *os.File) chan string {
-		done := make(chan string, 1)
-		go func() {
-			var b strings.Builder
-			buf := make([]byte, 4096)
-			for {
-				n, readErr := r.Read(buf)
-				b.Write(buf[:n])
-				if readErr != nil {
-					break
-				}
-			}
-			done <- b.String()
-		}()
-		return done
-	}
-	outDone, errDone := read(outR), read(errR)
-	RunVerify(args)
-	outW.Close()
-	errW.Close()
-	out, errOut := <-outDone, <-errDone
-	outR.Close()
-	errR.Close()
-	return out + errOut, code
+	return runVerifyCaptured(t, args, clitest.CovT_capOutput)
 }
 
-func captureVerifyStream(t *testing.T, args []string, stream **os.File) (string, int) {
+// runVerifyCaptured records osExit without stopping RunVerify, so the run
+// finishes its output before the code is read.
+func runVerifyCaptured(t *testing.T, args []string, capture func(*testing.T, func()) string) (string, int) {
 	t.Helper()
 	// cmd/affected sets it for the sweep, and verify would read the repo's
 	// semantic-coverage manifest instead of the fixture's.
 	t.Setenv("GOFASTR_AXE_COVERAGE_DIR", "")
 	t.Setenv("GOFASTR_SEMANTIC_COVERAGE_DIR", "")
-	origExit, origStream := cli.OsExit, *stream
+	origExit := cli.OsExit
 	code := 0
 	cli.OsExit = func(c int) { code = c }
-	r, w, err := os.Pipe()
-	if err != nil {
-		t.Fatal(err)
-	}
-	*stream = w
-	defer func() {
-		cli.OsExit, *stream = origExit, origStream
-	}()
-
-	done := make(chan string, 1)
-	go func() {
-		var b strings.Builder
-		buf := make([]byte, 4096)
-		for {
-			n, readErr := r.Read(buf)
-			b.Write(buf[:n])
-			if readErr != nil {
-				break
-			}
-		}
-		done <- b.String()
-	}()
-
-	RunVerify(args)
-	w.Close()
-	out := <-done
-	r.Close()
+	defer func() { cli.OsExit = origExit }()
+	out := capture(t, func() { RunVerify(args) })
 	return out, code
 }
 

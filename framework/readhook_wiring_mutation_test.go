@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 	_ "github.com/DonaldMurillo/gofastr/sqlite/stdlib"
 
 	"github.com/DonaldMurillo/gofastr/core/schema"
@@ -19,11 +20,7 @@ import (
 
 func newReadHookWorld(t *testing.T) (*App, *sql.DB) {
 	t.Helper()
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { db.Close() })
+	db := sqltest.OpenMemory(t)
 	if _, err := db.Exec(`
 		CREATE TABLE rw_authors (id TEXT PRIMARY KEY, name TEXT, secret TEXT);
 		CREATE TABLE rw_posts (id TEXT PRIMARY KEY, title TEXT, author_id TEXT);

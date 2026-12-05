@@ -1,11 +1,11 @@
 package analyzers_test
 
 import (
-	"database/sql"
 	"strings"
 	"testing"
 
 	"github.com/DonaldMurillo/gofastr/framework/contracts"
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 	_ "github.com/DonaldMurillo/gofastr/sqlite/stdlib"
 )
 
@@ -32,11 +32,7 @@ func nkFixture(t *testing.T, name, body string) []contracts.Diagnostic {
 // The rule fires exactly where SQLite stores a NULL key: each statement
 // is read by the rule and also run, with a NULL-key insert, on SQLite.
 func TestNullableKeyRuleMatchesSQLite(t *testing.T) {
-	cases := []struct {
-		name, ddl, insert, key string
-		nullable               bool
-		names                  string
-	}{
+	cases := []nullableKeyCase{
 		{"text key", `CREATE TABLE IF NOT EXISTS t (id TEXT PRIMARY KEY, v TEXT)`, `INSERT INTO t (id, v) VALUES (NULL, 'a')`, "id", true, "column id "},
 		{"text key says not null", `CREATE TABLE IF NOT EXISTS t (id TEXT PRIMARY KEY NOT NULL, v TEXT)`, `INSERT INTO t (id, v) VALUES (NULL, 'a')`, "id", false, ""},
 		{"not null before the key", `CREATE TABLE t (id TEXT NOT NULL PRIMARY KEY, v TEXT)`, `INSERT INTO t (id, v) VALUES (NULL, 'a')`, "id", false, ""},
@@ -58,32 +54,38 @@ func TestNullableKeyRuleMatchesSQLite(t *testing.T) {
 		{"quoted key column", `CREATE TABLE t ("Key" TEXT, v TEXT, PRIMARY KEY ("Key"))`, `INSERT INTO t ("Key") VALUES (NULL)`, `"Key"`, true, "column key "},
 	}
 	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-			hs := nkFixture(t, "store/ddl.go", "`"+c.ddl+"`")
-			if fired := len(hs) == 1; fired != c.nullable {
-				t.Fatalf("rule fired=%v, want %v: %v", fired, c.nullable, hs)
-			}
-			if c.nullable && !strings.Contains(hs[0].Message, c.names) {
-				t.Errorf("message should name %q: %s", c.names, hs[0].Message)
-			}
-			db, err := sql.Open("sqlite3", ":memory:")
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer db.Close()
-			db.SetMaxOpenConns(1)
-			if _, err := db.Exec(c.ddl); err != nil {
-				t.Fatal(err)
-			}
-			_, insertErr := db.Exec(c.insert)
-			var stored int
-			if err := db.QueryRow(`SELECT COUNT(*) FROM t WHERE ` + c.key + ` IS NULL`).Scan(&stored); err != nil {
-				t.Fatal(err)
-			}
-			if (stored > 0) != c.nullable {
-				t.Fatalf("SQLite stored %d NULL keys (insert error %v), rule said nullable=%v", stored, insertErr, c.nullable)
-			}
-		})
+		t.Run(c.name, func(t *testing.T) { checkNullableKeyCase(t, c) })
+	}
+}
+
+type nullableKeyCase struct {
+	name, ddl, insert, key string
+	nullable               bool
+	names                  string
+}
+
+// checkNullableKeyCase reads c.ddl with the rule, then runs it and c.insert
+// on SQLite and counts the NULL keys stored.
+func checkNullableKeyCase(t *testing.T, c nullableKeyCase) {
+	t.Helper()
+	hs := nkFixture(t, "store/ddl.go", "`"+c.ddl+"`")
+	if fired := len(hs) == 1; fired != c.nullable {
+		t.Fatalf("rule fired=%v, want %v: %v", fired, c.nullable, hs)
+	}
+	if c.nullable && !strings.Contains(hs[0].Message, c.names) {
+		t.Errorf("message should name %q: %s", c.names, hs[0].Message)
+	}
+	db := sqltest.OpenMemory(t)
+	if _, err := db.Exec(c.ddl); err != nil {
+		t.Fatal(err)
+	}
+	_, insertErr := db.Exec(c.insert)
+	var stored int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM t WHERE ` + c.key + ` IS NULL`).Scan(&stored); err != nil {
+		t.Fatal(err)
+	}
+	if (stored > 0) != c.nullable {
+		t.Fatalf("SQLite stored %d NULL keys (insert error %v), rule said nullable=%v", stored, insertErr, c.nullable)
 	}
 }
 

@@ -1,20 +1,16 @@
 package outbox
 
 import (
-	"database/sql"
 	"testing"
 
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 	_ "github.com/DonaldMurillo/gofastr/sqlite/stdlib"
 )
 
 // SQLite names the schema on the index, never on the indexed table:
 // CREATE INDEX "main"."x" ON "main"."events" is a syntax error there.
 func TestSQLiteQualifiedTableBuilds(t *testing.T) {
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
+	db := sqltest.OpenMemory(t)
 	if _, err := New(db, WithTable("main.events")); err != nil {
 		t.Fatalf("New with a schema-qualified table: %v", err)
 	}

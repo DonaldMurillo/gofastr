@@ -12,6 +12,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/schema"
 	"github.com/DonaldMurillo/gofastr/framework/entity"
 	"github.com/DonaldMurillo/gofastr/framework/migrate"
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 )
 
 // ----- registry harness ----------------------------------------------------
@@ -36,12 +37,7 @@ func (r *fakeRegistry) put(e *entity.Entity) { r.entities[e.GetName()] = e }
 // in-memory sqlite DB whose schema has been auto-migrated.
 func migratedRegistry(t *testing.T) (*fakeRegistry, *sql.DB) {
 	t.Helper()
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Fatalf("open: %v", err)
-	}
-	db.SetMaxOpenConns(1)
-	t.Cleanup(func() { _ = db.Close() })
+	db := sqltest.OpenMemory(t)
 
 	e := entity.Define("widget", entity.EntityConfig{
 		Name:  "widget",

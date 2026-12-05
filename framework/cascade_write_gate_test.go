@@ -16,6 +16,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/event"
 	"github.com/DonaldMurillo/gofastr/framework/hook"
 	"github.com/DonaldMurillo/gofastr/framework/owner"
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 )
 
 // gateCascadeApp: a public parent whose cascade relations point at a
@@ -145,12 +146,7 @@ func TestCascadeRollbackEmitsNoChildEvent(t *testing.T) {
 // holding CrossOwnerRead can read another owner's deck, and must still not
 // be able to link cards to it.
 func TestCascadeOnlyUpdateUsesWriteScope(t *testing.T) {
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Skip("sqlite3 driver not available")
-	}
-	db.SetMaxOpenConns(1)
-	t.Cleanup(func() { db.Close() })
+	db := sqltest.OpenMemory(t)
 
 	app := NewApp(WithConfig(AppConfig{Name: "xowrite", APIPrefix: "/api"}), WithDB(db))
 	app.Entity("decks", EntityConfig{

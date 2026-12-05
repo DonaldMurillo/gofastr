@@ -151,6 +151,25 @@ The registry paragraph that opened this list is still in `AGENTS.md`.
   its own and does a job of its own. A merge callers would steer (a flag,
   a mode, an options field naming the caller, a branch on the caller) or
   hand their own steps to is refused (`tools.dupl/merge-by-composition`).
+- **Check cognitive complexity**: `make gocognit` (gocognit over the
+  same files as dupl, tests included). Every function scoring over 15 is
+  listed in `scripts/gocognit-baseline.txt` as
+  `<score> <file> <function>`, and a listed score may only fall. Two
+  things fail: a new function over 15 or a listed one that grew, and a
+  change that edits a line inside any function over 15, however small the
+  edit: the function you change is the function you simplify, in the same
+  change. The change is your working tree against `--base <rev>`, CI's
+  pull request base, or the merge-base with main. Split the function into
+  functions that each do a job of their own, or return early instead of
+  nesting, then run `scripts/gocognit.sh --rebaseline`, which lowers or
+  drops lines and never adds or raises one. A merge of copies that would
+  raise a score is one its callers steer, so keep the copies apart. A
+  listed function that only moved or was renamed gets its line edited by
+  hand at its old score. `TestCognitThresholdOnlyGoesDown` refuses
+  raising the threshold. The pre-commit hook runs
+  the gate on every commit with no skip variable, and CI runs it again.
+  Why 15: `evals/complexity/`. Rules:
+  `tools.gocognit`.
 - **Run the FULL repo suite (build + vet + test, no cache, generous timeout)**: `./scripts/test-all.sh`. Use this before/after large refactors: it covers the slow chromedp suite (`examples/site`) and `kiln/integration`. `RACE=1`, `SHORT=1`, and a trailing package path are all supported.
 - **Test the site end-to-end (chromedp)** with `go test ./examples/site/ -run TestE2E`.
   Set `GOFASTR_BROWSER_PATH` to a Chrome, Chromium, or Edge executable

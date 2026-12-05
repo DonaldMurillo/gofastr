@@ -16,6 +16,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/schema"
 	"github.com/DonaldMurillo/gofastr/framework/crud"
 	"github.com/DonaldMurillo/gofastr/framework/entity"
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 )
 
 // newValidationTestHandler builds a bare CrudHandler (no OwnerField, no
@@ -24,12 +25,7 @@ import (
 // extractors.
 func newValidationTestHandler(t *testing.T, fields []schema.Field, ddl string) (*crud.CrudHandler, *sql.DB) {
 	t.Helper()
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Fatalf("open sqlite: %v", err)
-	}
-	db.SetMaxOpenConns(1)
-	t.Cleanup(func() { db.Close() })
+	db := sqltest.OpenMemory(t)
 	if _, err := db.Exec(ddl); err != nil {
 		t.Fatalf("exec DDL: %v", err)
 	}

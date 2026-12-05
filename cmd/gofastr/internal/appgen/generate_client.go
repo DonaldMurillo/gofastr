@@ -154,6 +154,27 @@ func (c *Client) doSingleJSON(ctx context.Context, method, path string, body, ou
 	return decodeExact(envelope["data"], out)
 }
 
+// decodeAs runs send with a fresh T to decode into and returns it, or T's
+// zero value when send fails.
+func decodeAs[T any](send func(out any) error) (T, error) {
+	var out T
+	if err := send(&out); err != nil {
+		var zero T
+		return zero, err
+	}
+	return out, nil
+}
+
+// jsonAs is doJSON decoding the response into a T.
+func jsonAs[T any](ctx context.Context, c *Client, method, path string, body any) (T, error) {
+	return decodeAs[T](func(out any) error { return c.doJSON(ctx, method, path, body, out) })
+}
+
+// singleAs is doSingleJSON decoding the record into a T.
+func singleAs[T any](ctx context.Context, c *Client, method, path string, body any) (T, error) {
+	return decodeAs[T](func(out any) error { return c.doSingleJSON(ctx, method, path, body, out) })
+}
+
 // Do is the raw escape hatch under the typed methods: it sends method+path
 // with an optional JSON body and decodes the 2xx response into out, applying
 // the same base URL, auth header, and error handling. Reach for it when the
@@ -527,55 +548,10 @@ func renderClientEntity(decl framework.EntityDeclaration, decls []framework.Enti
 	var sb strings.Builder
 
 	keyIsID := appspec.DeclKeyIsID(decl)
-	sb.WriteString(fmt.Sprintf("type %s struct {\n", struct_))
-	if keyIsID {
-		sb.WriteString("\tID " + goIDType(decl) + " `json:\"id\"`\n")
-	}
-	for _, field := range responseFields(decl) {
-		if (keyIsID && field.Name == "id") || field.Hidden {
-			continue
-		}
-		typ := goTypeForField(field.Type)
-		if !readFieldTakesValue(decl, field) {
-			typ = "*" + typ
-		}
-		sb.WriteString(fmt.Sprintf("\t%s %s `json:\"%s,omitempty\"`\n",
-			appspec.ToCamelCase(field.Name),
-			typ,
-			appspec.WireKey(field.Name)))
-	}
-	relField, relDecode := renderClientRelationDecode(decl, decls, struct_)
-	sb.WriteString(relField)
-	sb.WriteString("}\n\n")
-	sb.WriteString(relDecode)
-	sb.WriteString(fmt.Sprintf("type %sInput struct {\n", struct_))
-	for _, field := range decl.Fields {
-		if field.Hidden || dropCreate(field) {
-			continue
-		}
-		if inputTakesValue(field) {
-			sb.WriteString(fmt.Sprintf("\t%s %s `json:\"%s\"`\n",
-				appspec.ToCamelCase(field.Name),
-				goTypeForField(field.Type),
-				appspec.WireKey(field.Name)))
-			continue
-		}
-		sb.WriteString(fmt.Sprintf("\t%s %s `json:\"%s,omitempty\"`\n",
-			appspec.ToCamelCase(field.Name),
-			goPatchPointerTypeForField(field.Type),
-			appspec.WireKey(field.Name)))
-	}
-	sb.WriteString("}\n\n")
+	writeClientRecordStruct(&sb, decl, decls, struct_)
+	writeClientInputStruct(&sb, decl, struct_, dropCreate)
 	sb.WriteString(fmt.Sprintf("type %sPatch struct {\n", struct_))
-	for _, field := range decl.Fields {
-		if field.Hidden || dropUpdate(field) {
-			continue
-		}
-		sb.WriteString(fmt.Sprintf("\t%s %s `json:\"%s,omitempty\"`\n",
-			appspec.ToCamelCase(field.Name),
-			goPatchPointerTypeForField(field.Type),
-			appspec.WireKey(field.Name)))
-	}
+	writeClientPatchFields(&sb, decl, dropUpdate)
 	sb.WriteString("}\n\n")
 
 	sb.WriteString(fmt.Sprintf("type %sListResponse struct {\n", struct_))
@@ -588,66 +564,46 @@ func renderClientEntity(decl framework.EntityDeclaration, decls []framework.Enti
 
 	sb.WriteString(fmt.Sprintf(`// List%s fetches a page of %s. Pass nil for params to use server defaults.
 func (c *Client) List%s(ctx context.Context, params url.Values) (%sListResponse, error) {
-	var out %sListResponse
 	path := "/%s"
 	if params != nil {
 		path += "?" + params.Encode()
 	}
-	if err := c.doJSON(ctx, http.MethodGet, path, nil, &out); err != nil {
-		return %sListResponse{}, err
-	}
-	return out, nil
+	return jsonAs[%sListResponse](ctx, c, http.MethodGet, path, nil)
 }
 
-`, pluralStruct, goCommentSafe(table), pluralStruct, struct_, struct_, route, struct_))
+`, pluralStruct, goCommentSafe(table), pluralStruct, struct_, route, struct_))
 
 	keyParams, keyPath := goKeyParams(decl), goKeyPath(decl, route)
 	sb.WriteString(fmt.Sprintf(`// Get%s fetches a single record by %s. Returns *APIError with 404 when missing.
 func (c *Client) Get%s(ctx context.Context, %s) (%s, error) {
-	var out %s
-	if err := c.doSingleJSON(ctx, http.MethodGet, %s, nil, &out); err != nil {
-		return %s{}, err
-	}
-	return out, nil
+	return singleAs[%s](ctx, c, http.MethodGet, %s, nil)
 }
 
-`, struct_, keyDoc(decl), struct_, keyParams, struct_, struct_, keyPath, struct_))
+`, struct_, keyDoc(decl), struct_, keyParams, struct_, struct_, keyPath))
 
 	sb.WriteString(fmt.Sprintf(`// Create%s posts a new record and returns the server-canonical row.
 func (c *Client) Create%s(ctx context.Context, body %sInput) (%s, error) {
-	var out %s
-	if err := c.doSingleJSON(ctx, http.MethodPost, "/%s", body, &out); err != nil {
-		return %s{}, err
-	}
-	return out, nil
+	return singleAs[%s](ctx, c, http.MethodPost, "/%s", body)
 }
 
-`, struct_, struct_, struct_, struct_, struct_, route, struct_))
+`, struct_, struct_, struct_, struct_, struct_, route))
 
 	sb.WriteString(fmt.Sprintf(`// Update%s updates the record at %s with the partial body.
 func (c *Client) Update%s(ctx context.Context, %s, body %sInput) (%s, error) {
-	var out %s
-	if err := c.doSingleJSON(ctx, http.MethodPut, %s, body, &out); err != nil {
-		return %s{}, err
-	}
-	return out, nil
+	return singleAs[%s](ctx, c, http.MethodPut, %s, body)
 }
 
-`, struct_, keyDoc(decl), struct_, keyParams, struct_, struct_, struct_, keyPath, struct_))
+`, struct_, keyDoc(decl), struct_, keyParams, struct_, struct_, struct_, keyPath))
 
 	sb.WriteString(fmt.Sprintf(`// Patch%s updates exactly the fields whose pointers in body are non-nil.
 // A nil field is omitted (the server leaves it untouched); a non-nil pointer
 // sets the field, including to a zero value (false, 0, ""), which a value
 // payload cannot express. Pass an empty %sPatch to no-op.
 func (c *Client) Patch%s(ctx context.Context, %s, body %sPatch) (%s, error) {
-	var out %s
-	if err := c.doSingleJSON(ctx, http.MethodPatch, %s, body, &out); err != nil {
-		return %s{}, err
-	}
-	return out, nil
+	return singleAs[%s](ctx, c, http.MethodPatch, %s, body)
 }
 
-`, struct_, struct_, struct_, keyParams, struct_, struct_, struct_, keyPath, struct_))
+`, struct_, struct_, struct_, keyParams, struct_, struct_, struct_, keyPath))
 
 	sb.WriteString(fmt.Sprintf(`// Delete%s removes the record at %s.
 func (c *Client) Delete%s(ctx context.Context, %s) error {
@@ -657,23 +613,8 @@ func (c *Client) Delete%s(ctx context.Context, %s) error {
 `, struct_, keyDoc(decl), struct_, keyParams, keyPath))
 
 	sb.WriteString(fmt.Sprintf("type %sBatchPatch struct {\n", struct_))
-	if keyIsID {
-		sb.WriteString("\tID " + goIDType(decl) + " `json:\"id\"`\n")
-	} else {
-		for _, k := range declKeyCols(decl) {
-			sb.WriteString(fmt.Sprintf("\t%s %s `json:\"%s\"`\n",
-				appspec.ToCamelCase(k.Name), goTypeForField(k.Field.Type), appspec.WireKey(k.Name)))
-		}
-	}
-	for _, field := range decl.Fields {
-		if field.Hidden || dropUpdate(field) {
-			continue
-		}
-		sb.WriteString(fmt.Sprintf("\t%s %s `json:\"%s,omitempty\"`\n",
-			appspec.ToCamelCase(field.Name),
-			goPatchPointerTypeForField(field.Type),
-			appspec.WireKey(field.Name)))
-	}
+	writeClientBatchKeyFields(&sb, decl, keyIsID)
+	writeClientPatchFields(&sb, decl, dropUpdate)
 	sb.WriteString("}\n\n")
 
 	sb.WriteString(fmt.Sprintf(`// BatchCreate%s creates up to 100 records atomically (one transaction).
@@ -716,25 +657,7 @@ func (c *Client) Watch%s(ctx context.Context, fn func(event string, data []byte)
 
 `, struct_, struct_, route))
 
-	for _, t := range crud.RoutableTransitions(decl.States) {
-		what := fmt.Sprintf("%s: %s → %s", goCommentSafe(decl.States.Field), goCommentSafe(strings.Join(t.From, "|")), goCommentSafe(t.To))
-		if t.Stamp != "" {
-			what += ", stamps " + goCommentSafe(t.Stamp)
-		}
-		fmt.Fprintf(&sb, `// %[1]s%[2]s runs the %[3]q move on the record at %[7]s (%[4]s).
-// The server writes the state and any stamp; the request sends an empty
-// JSON body (the route requires the content type).
-func (c *Client) %[1]s%[2]s(ctx context.Context, %[6]s) (%[2]s, error) {
-	var out %[2]s
-	path := %[5]s+"/transitions/"+url.PathEscape(%[3]q)
-	if err := c.doSingleJSON(ctx, http.MethodPost, path, moveBody, &out); err != nil {
-		return %[2]s{}, err
-	}
-	return out, nil
-}
-
-`, appspec.ToCamelCase(t.Key), struct_, t.Key, what, keyPath, keyParams, keyDoc(decl))
-	}
+	writeClientTransitions(&sb, decl, struct_, keyPath, keyParams)
 
 	for _, ep := range sdkEndpoints(decl) {
 		sb.WriteString(renderClientEndpoint(ep, route))
@@ -742,4 +665,91 @@ func (c *Client) %[1]s%[2]s(ctx context.Context, %[6]s) (%[2]s, error) {
 
 	sb.WriteString(renderClientUploads(decl, route))
 	return sb.String()
+}
+
+func writeClientTransitions(sb *strings.Builder, decl framework.EntityDeclaration, struct_, keyPath, keyParams string) {
+	for _, t := range crud.RoutableTransitions(decl.States) {
+		what := fmt.Sprintf("%s: %s → %s", goCommentSafe(decl.States.Field), goCommentSafe(strings.Join(t.From, "|")), goCommentSafe(t.To))
+		if t.Stamp != "" {
+			what += ", stamps " + goCommentSafe(t.Stamp)
+		}
+		fmt.Fprintf(sb, `// %[1]s%[2]s runs the %[3]q move on the record at %[7]s (%[4]s).
+// The server writes the state and any stamp; the request sends an empty
+// JSON body (the route requires the content type).
+func (c *Client) %[1]s%[2]s(ctx context.Context, %[6]s) (%[2]s, error) {
+	path := %[5]s+"/transitions/"+url.PathEscape(%[3]q)
+	return singleAs[%[2]s](ctx, c, http.MethodPost, path, moveBody)
+}
+
+`, appspec.ToCamelCase(t.Key), struct_, t.Key, what, keyPath, keyParams, keyDoc(decl))
+	}
+}
+
+func writeClientRecordStruct(sb *strings.Builder, decl framework.EntityDeclaration, decls []framework.EntityDeclaration, struct_ string) {
+	keyIsID := appspec.DeclKeyIsID(decl)
+	sb.WriteString(fmt.Sprintf("type %s struct {\n", struct_))
+	if keyIsID {
+		sb.WriteString("\tID " + goIDType(decl) + " `json:\"id\"`\n")
+	}
+	for _, field := range responseFields(decl) {
+		if (keyIsID && field.Name == "id") || field.Hidden {
+			continue
+		}
+		typ := goTypeForField(field.Type)
+		if !readFieldTakesValue(decl, field) {
+			typ = "*" + typ
+		}
+		sb.WriteString(fmt.Sprintf("\t%s %s `json:\"%s,omitempty\"`\n",
+			appspec.ToCamelCase(field.Name),
+			typ,
+			appspec.WireKey(field.Name)))
+	}
+	relField, relDecode := renderClientRelationDecode(decl, decls, struct_)
+	sb.WriteString(relField)
+	sb.WriteString("}\n\n")
+	sb.WriteString(relDecode)
+}
+
+func writeClientInputStruct(sb *strings.Builder, decl framework.EntityDeclaration, struct_ string, dropCreate func(framework.FieldDeclaration) bool) {
+	sb.WriteString(fmt.Sprintf("type %sInput struct {\n", struct_))
+	for _, field := range decl.Fields {
+		if field.Hidden || dropCreate(field) {
+			continue
+		}
+		if inputTakesValue(field) {
+			sb.WriteString(fmt.Sprintf("\t%s %s `json:\"%s\"`\n",
+				appspec.ToCamelCase(field.Name),
+				goTypeForField(field.Type),
+				appspec.WireKey(field.Name)))
+			continue
+		}
+		sb.WriteString(fmt.Sprintf("\t%s %s `json:\"%s,omitempty\"`\n",
+			appspec.ToCamelCase(field.Name),
+			goPatchPointerTypeForField(field.Type),
+			appspec.WireKey(field.Name)))
+	}
+	sb.WriteString("}\n\n")
+}
+
+func writeClientPatchFields(sb *strings.Builder, decl framework.EntityDeclaration, dropUpdate func(framework.FieldDeclaration) bool) {
+	for _, field := range decl.Fields {
+		if field.Hidden || dropUpdate(field) {
+			continue
+		}
+		sb.WriteString(fmt.Sprintf("\t%s %s `json:\"%s,omitempty\"`\n",
+			appspec.ToCamelCase(field.Name),
+			goPatchPointerTypeForField(field.Type),
+			appspec.WireKey(field.Name)))
+	}
+}
+
+func writeClientBatchKeyFields(sb *strings.Builder, decl framework.EntityDeclaration, keyIsID bool) {
+	if keyIsID {
+		sb.WriteString("\tID " + goIDType(decl) + " `json:\"id\"`\n")
+		return
+	}
+	for _, k := range declKeyCols(decl) {
+		sb.WriteString(fmt.Sprintf("\t%s %s `json:\"%s\"`\n",
+			appspec.ToCamelCase(k.Name), goTypeForField(k.Field.Type), appspec.WireKey(k.Name)))
+	}
 }

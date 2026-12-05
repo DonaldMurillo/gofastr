@@ -8,16 +8,13 @@ import (
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/framework/ratelimit"
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 	_ "github.com/DonaldMurillo/gofastr/sqlite/stdlib"
 )
 
 func newRLStore(t *testing.T) (*SQLRateLimitStore, *sql.DB) {
 	t.Helper()
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Fatalf("open sqlite: %v", err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
+	db := sqltest.OpenMemory(t)
 	s := NewSQLRateLimitStore(db, "auth_rate_limits")
 	if err := s.EnsureSchema(context.Background()); err != nil {
 		t.Fatalf("EnsureSchema: %v", err)
@@ -176,10 +173,7 @@ func TestSQLRateLimit_RecoversAfterTransientSchemaError(t *testing.T) {
 	ctx := context.Background()
 	cfg := rlTestConfig()
 
-	deadDB, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Fatalf("open: %v", err)
-	}
+	deadDB := sqltest.OpenMemory(t)
 	_ = deadDB.Close() // EnsureSchema will now error on this handle.
 
 	s := NewSQLRateLimitStore(deadDB, "auth_rate_limits")
@@ -188,11 +182,7 @@ func TestSQLRateLimit_RecoversAfterTransientSchemaError(t *testing.T) {
 	}
 
 	// DB recovers (swap in a live handle, single-goroutine test).
-	liveDB, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Fatalf("open live: %v", err)
-	}
-	t.Cleanup(func() { _ = liveDB.Close() })
+	liveDB := sqltest.OpenMemory(t)
 	s.db = liveDB
 
 	if ok, _, err := s.Allow(ctx, "login_ip|1.2.3.4", cfg); err != nil || !ok {

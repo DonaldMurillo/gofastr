@@ -13,6 +13,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/schema"
 	"github.com/DonaldMurillo/gofastr/framework/entity"
 	"github.com/DonaldMurillo/gofastr/framework/filter"
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 	"github.com/DonaldMurillo/gofastr/internal/teststorage"
 )
 
@@ -33,11 +34,7 @@ func TestSortPinsNullsOnlyOnSQLiteNullableColumns(t *testing.T) {
 		return out
 	}
 	open := func() *sql.DB {
-		db, err := sql.Open("sqlite3", ":memory:")
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { db.Close() })
+		db := sqltest.OpenMemory(t)
 		return db
 	}
 	got := pinned(open())
@@ -86,12 +83,7 @@ func (c *probeCountingExecutor) ExecContext(ctx context.Context, q string, args 
 // A handler whose DB is a wrapper with no *sql.DB behind it asks for the
 // dialect once, whichever dialect-dependent operations run on it.
 func TestWrappedDBHandlerProbesDialectOnce(t *testing.T) {
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	db.SetMaxOpenConns(1)
+	db := sqltest.OpenMemory(t)
 	if _, err := db.Exec(`CREATE TABLE posts (id TEXT PRIMARY KEY, title TEXT NOT NULL, views INTEGER, price TEXT, seen_at TEXT, doc TEXT)`); err != nil {
 		t.Fatal(err)
 	}
@@ -165,11 +157,7 @@ func TestWrappedDBHandlerProbesDialectOnce(t *testing.T) {
 // A handler built as a literal over a DB with no *sql.DB behind it has
 // nowhere to remember its dialect, so it is refused, not re-asked.
 func TestLiteralHandlerOnWrappedDBRefusesDialectCheck(t *testing.T) {
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
+	db := sqltest.OpenMemory(t)
 	exec := &probeCountingExecutor{db: db}
 	built := NewCrudHandler(entity.Define("posts", entity.EntityConfig{Fields: []schema.Field{{Name: "title", Type: schema.String}}}), exec)
 	if built.forEntity(built.Entity).onPostgres(context.Background()) || built.onPostgres(context.Background()) || exec.probes != 1 {

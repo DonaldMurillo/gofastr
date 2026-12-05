@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/core/query"
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 	_ "github.com/DonaldMurillo/gofastr/sqlite/stdlib"
 )
 
@@ -27,30 +28,7 @@ func TestDurableSchedulerBoundsCatchUp(t *testing.T) {
 		}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			db, err := sql.Open("sqlite3", ":memory:")
-			if err != nil {
-				t.Fatal(err)
-			}
-			t.Cleanup(func() { _ = db.Close() })
-			db.SetMaxOpenConns(1)
-			q, err := NewDBQueue(db)
-			if err != nil {
-				t.Fatal(err)
-			}
-			scheduler, err := NewDurableScheduler(q, DurableSchedulerConfig{
-				OwnerID:               "bounded",
-				LeaseDuration:         time.Minute,
-				MaxCatchUpOccurrences: limit,
-			})
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err := test.schedule(scheduler).Job("bounded", nil).RegisterAt(base); err != nil {
-				t.Fatal(err)
-			}
-			if err := scheduler.RunOnce(context.Background(), now); err != nil {
-				t.Fatal(err)
-			}
+			db, q := runBoundedCatchUp(t, test.schedule, limit, base, now)
 			var occurrences int
 			if err := db.QueryRow("SELECT COUNT(*) FROM " + q.schedulerOccurrencesTable()).Scan(&occurrences); err != nil {
 				t.Fatal(err)
@@ -58,30 +36,54 @@ func TestDurableSchedulerBoundsCatchUp(t *testing.T) {
 			if occurrences != limit {
 				t.Fatalf("occurrences = %d, want bounded %d", occurrences, limit)
 			}
-			// The kept occurrences are the newest: after downtime longer
-			// than the search bound, the tick nearest now must still run.
-			var raw any
-			if err := db.QueryRow("SELECT MAX(scheduled_tick) FROM " + q.schedulerOccurrencesTable()).Scan(&raw); err != nil {
-				t.Fatal(err)
-			}
-			newest, err := query.ParseDBTime(raw)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if now.Sub(newest) > time.Minute {
-				t.Fatalf("newest occurrence = %v, %v before now: catch-up kept the oldest ticks and skipped the newest", newest, now.Sub(newest))
-			}
+			assertNewestOccurrenceNear(t, db, q, now)
 		})
 	}
 }
 
-func TestOccurrenceRetentionDisableAndCadence(t *testing.T) {
-	db, err := sql.Open("sqlite3", ":memory:")
+// runBoundedCatchUp registers schedule at base on a fresh queue whose
+// scheduler keeps at most limit catch-up occurrences, then runs it once at now.
+func runBoundedCatchUp(t *testing.T, schedule func(*DurableScheduler) *DurableScheduleBuilder, limit int, base, now time.Time) (*sql.DB, *DBQueue) {
+	t.Helper()
+	db := sqltest.OpenMemory(t)
+	q := newDurableTestQueue(t, db)
+	scheduler, err := NewDurableScheduler(q, DurableSchedulerConfig{
+		OwnerID:               "bounded",
+		LeaseDuration:         time.Minute,
+		MaxCatchUpOccurrences: limit,
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = db.Close() })
-	db.SetMaxOpenConns(1)
+	if err := schedule(scheduler).Job("bounded", nil).RegisterAt(base); err != nil {
+		t.Fatal(err)
+	}
+	if err := scheduler.RunOnce(context.Background(), now); err != nil {
+		t.Fatal(err)
+	}
+	return db, q
+}
+
+// assertNewestOccurrenceNear checks the kept occurrences are the newest:
+// after downtime longer than the search bound, the tick nearest now must
+// still run.
+func assertNewestOccurrenceNear(t *testing.T, db *sql.DB, q *DBQueue, now time.Time) {
+	t.Helper()
+	var raw any
+	if err := db.QueryRow("SELECT MAX(scheduled_tick) FROM " + q.schedulerOccurrencesTable()).Scan(&raw); err != nil {
+		t.Fatal(err)
+	}
+	newest, err := query.ParseDBTime(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if now.Sub(newest) > time.Minute {
+		t.Fatalf("newest occurrence = %v, %v before now: catch-up kept the oldest ticks and skipped the newest", newest, now.Sub(newest))
+	}
+}
+
+func TestOccurrenceRetentionDisableAndCadence(t *testing.T) {
+	db := sqltest.OpenMemory(t)
 	q, err := NewDBQueue(db)
 	if err != nil {
 		t.Fatal(err)

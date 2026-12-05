@@ -10,6 +10,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 	_ "github.com/DonaldMurillo/gofastr/sqlite/stdlib"
 )
 
@@ -17,12 +18,7 @@ import (
 // two tenants.
 func postsDB(t *testing.T) *sql.DB {
 	t.Helper()
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Fatal(err)
-	}
-	db.SetMaxOpenConns(1)
-	t.Cleanup(func() { _ = db.Close() })
+	db := sqltest.OpenMemory(t)
 	if _, err := db.Exec(`CREATE TABLE posts (id TEXT, tenant_id TEXT, status TEXT, name TEXT);
 INSERT INTO posts VALUES
   ('a1','A','draft','x'),

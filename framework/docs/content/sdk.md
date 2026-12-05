@@ -9,7 +9,7 @@ gofastr generate sdk --from-openapi api.json  # from an OpenAPI 3 document
 
 ## What gets generated
 
-- **Go SDK:** stdlib-only client (`net/http`, `encoding/json`) with typed structs, request options, pointer-based patch payloads (so explicit zero values serialize properly), pagination helpers, batch operations, custom endpoints, and SSE event watchers.
+- **Go SDK:** stdlib-only client (`net/http`, `encoding/json`) with typed structs, request options, pointer-based patch payloads (so explicit zero values serialize properly), pagination helpers, batch operations, custom endpoints, and SSE event watchers. A typed call that returns an error also returns its type's zero value, never the fields decoded before a failure.
 - **JavaScript / TypeScript SDK:** fetch-based client with `.d.ts` type definitions, matching the mount's JSON wire casing (camelCase by default, decimals as strings, files/images as URLs).
 
 Wire format rules match [Entity declarations](entity-declarations.md): `Hidden` fields are omitted, `ReadOnly` fields appear only on read structs, and `States`-managed fields are omitted from patch structs.

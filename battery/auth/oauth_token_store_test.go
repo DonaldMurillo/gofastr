@@ -2,7 +2,6 @@ package auth
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -11,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 	_ "github.com/DonaldMurillo/gofastr/sqlite/stdlib"
 )
 
@@ -19,11 +19,7 @@ var _ OAuthTokenStore = (*SQLOAuthTokenStore)(nil)
 
 func newSQLOAuthTokenStore(t *testing.T) *SQLOAuthTokenStore {
 	t.Helper()
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Skip("sqlite3 driver unavailable")
-	}
-	t.Cleanup(func() { db.Close() })
+	db := sqltest.OpenMemory(t)
 	s, err := NewSQLOAuthTokenStore(db, SQLOAuthTokenStoreConfig{
 		EncryptionKey: []byte("test-oauth-token-store-key-0123456789"),
 	})
@@ -88,11 +84,7 @@ func TestOAuthTokenStore_GetNotFound(t *testing.T) {
 func TestOAuthTokenStore_StoredOpaque(t *testing.T) {
 	// Tokens must not be stored as bare plaintext columns: a DB dump should
 	// not leak the live access/refresh secrets. The SQL store seals them.
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Skip("sqlite3 driver unavailable")
-	}
-	t.Cleanup(func() { db.Close() })
+	db := sqltest.OpenMemory(t)
 	s, err := NewSQLOAuthTokenStore(db, SQLOAuthTokenStoreConfig{EncryptionKey: []byte("0123456789abcdef0123456789abcdef")})
 	if err != nil {
 		t.Fatalf("NewSQLOAuthTokenStore: %v", err)
@@ -325,11 +317,7 @@ func TestGoogleRefreshToken_ParsesResponse(t *testing.T) {
 }
 
 func TestOAuthStore_RequiresKey(t *testing.T) {
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Skip("sqlite3 driver unavailable")
-	}
-	t.Cleanup(func() { db.Close() })
+	db := sqltest.OpenMemory(t)
 	// Empty EncryptionKey must fail closed, refresh tokens are password-
 	// equivalent and must never be sealed with a default key.
 	if _, err := NewSQLOAuthTokenStore(db); err == nil {
@@ -356,12 +344,7 @@ func TestOAuthStore_RequiresKey(t *testing.T) {
 // applies the newer Save WHILE the refresh exchange is in flight (after
 // RefreshOAuthToken's Get, before its Save).
 func TestRefreshDoesNotClobberNewerToken(t *testing.T) {
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Skip("sqlite3 driver unavailable")
-	}
-	t.Cleanup(func() { db.Close() })
-	db.SetMaxOpenConns(1) // :memory: is per-connection; one conn shares the DB
+	db := sqltest.OpenMemory(t)
 	store, err := NewSQLOAuthTokenStore(db, SQLOAuthTokenStoreConfig{
 		EncryptionKey: []byte("test-oauth-token-store-key-0123456789"),
 	})

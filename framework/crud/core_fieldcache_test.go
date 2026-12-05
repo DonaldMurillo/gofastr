@@ -1,7 +1,6 @@
 package crud_test
 
 import (
-	"database/sql"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -12,18 +11,14 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/schema"
 	"github.com/DonaldMurillo/gofastr/framework/crud"
 	"github.com/DonaldMurillo/gofastr/framework/entity"
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 )
 
 // App wiring and generated typed handlers assign JSONCase directly after
 // NewCrudHandler built the camelCase snapshot; the next request serves
 // the case now set.
 func TestJSONCaseAssignedAfterConstruction(t *testing.T) {
-	database, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Fatal(err)
-	}
-	database.SetMaxOpenConns(1)
-	t.Cleanup(func() { database.Close() })
+	database := sqltest.OpenMemory(t)
 	if _, err := database.Exec(`CREATE TABLE things (id TEXT PRIMARY KEY, item_name TEXT)`); err != nil {
 		t.Fatal(err)
 	}
@@ -54,12 +49,7 @@ func TestJSONCaseAssignedAfterConstruction(t *testing.T) {
 // that form naming neither: an in-process body keyed itemName writes no
 // column instead of whichever field was declared first.
 func TestBodyKeyTwoColumnsShareNamesNeither(t *testing.T) {
-	database, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Fatal(err)
-	}
-	database.SetMaxOpenConns(1)
-	t.Cleanup(func() { database.Close() })
+	database := sqltest.OpenMemory(t)
 	if _, err := database.Exec(`CREATE TABLE pairs (id TEXT PRIMARY KEY, item_name TEXT, item__name TEXT)`); err != nil {
 		t.Fatal(err)
 	}

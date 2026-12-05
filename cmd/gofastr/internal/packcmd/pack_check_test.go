@@ -1,7 +1,6 @@
 package packcmd
 
 import (
-	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -237,22 +236,11 @@ func TestPackCheckNotesGoToStderr(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "helpers.go"), []byte("package main\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	errF, err := os.CreateTemp(t.TempDir(), "stderr-*")
-	if err != nil {
-		t.Fatal(err)
-	}
-	oldErr := os.Stderr
-	os.Stderr = errF
-	out := clitest.CovT_capStdout(t, func() { RunPack([]string{dir}) })
-	os.Stderr = oldErr
-	if _, err := errF.Seek(0, io.SeekStart); err != nil {
-		t.Fatal(err)
-	}
-	stderr, err := io.ReadAll(errF)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(string(stderr), "1 hand-written file(s) are not in the spec: helpers.go") {
+	var stderr string
+	out := clitest.CovT_capStdout(t, func() {
+		stderr = clitest.CovT_capStderr(t, func() { RunPack([]string{dir}) })
+	})
+	if !strings.Contains(stderr, "1 hand-written file(s) are not in the spec: helpers.go") {
 		t.Fatalf("stderr:\n%s", stderr)
 	}
 	if strings.Contains(out, "hand-written") {

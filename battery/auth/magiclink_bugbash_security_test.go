@@ -3,7 +3,6 @@ package auth
 import (
 	"bytes"
 	"context"
-	"database/sql"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -14,6 +13,7 @@ import (
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/core/router"
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 	_ "github.com/DonaldMurillo/gofastr/sqlite/stdlib"
 )
 
@@ -219,12 +219,7 @@ func TestMagicLinkRequestedEventCarriesUserID(t *testing.T) {
 // 500), and lastSweep had already moved, so nothing retried for 15
 // minutes.
 func TestSQLMagicLinkCreateTokenSurvivesSweepFailure(t *testing.T) {
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
-	db.SetMaxOpenConns(1)
+	db := sqltest.OpenMemory(t)
 	s, err := NewSQLMagicLinkTokenStore(db)
 	if err != nil {
 		t.Fatal(err)

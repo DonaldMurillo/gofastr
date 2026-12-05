@@ -9,17 +9,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 	_ "github.com/DonaldMurillo/gofastr/sqlite/stdlib"
 )
 
 func openSQLStore(t *testing.T) (*sql.DB, *SQLStore) {
 	t.Helper()
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Fatalf("open: %v", err)
-	}
-	db.SetMaxOpenConns(1)
-	t.Cleanup(func() { db.Close() })
+	db := sqltest.OpenMemory(t)
 	s, err := NewSQLStore(db, WithSQLAllowPlaintext())
 	if err != nil {
 		t.Fatalf("new: %v", err)
@@ -33,12 +29,7 @@ func openSQLStore(t *testing.T) (*sql.DB, *SQLStore) {
 // secrets in cleartext was the previous default and is exactly the
 // kind of accidental cleartext store that the agent's audit flagged.
 func TestSQLStore_RefusesPlaintextWithoutOptIn(t *testing.T) {
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Fatalf("open: %v", err)
-	}
-	db.SetMaxOpenConns(1)
-	defer db.Close()
+	db := sqltest.OpenMemory(t)
 	if _, err := NewSQLStore(db); err == nil {
 		t.Errorf("SECURITY: [webhook_secret] NewSQLStore(db) succeeded without an explicit codec or plaintext opt-in. Attack: subscriber secrets persisted in cleartext.")
 	}

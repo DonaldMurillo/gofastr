@@ -2,10 +2,10 @@ package auth
 
 import (
 	"context"
-	"database/sql"
 	"testing"
 	"time"
 
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 	_ "github.com/DonaldMurillo/gofastr/sqlite/stdlib"
 )
 
@@ -28,12 +28,7 @@ import (
 // TestMagicLinkStoreSweepsExpired mints an already-expired token and then a
 // live one; the mint path must not leave the expired row behind.
 func TestMagicLinkStoreSweepsExpired(t *testing.T) {
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
-	db.SetMaxOpenConns(1) // :memory: is per-connection; one conn shares the DB
+	db := sqltest.OpenMemory(t) // :memory: is per-connection; one conn shares the DB
 
 	s, err := NewSQLMagicLinkTokenStore(db)
 	if err != nil {

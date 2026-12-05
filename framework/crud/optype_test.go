@@ -1,7 +1,6 @@
 package crud
 
 import (
-	"database/sql"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -11,6 +10,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/schema"
 	"github.com/DonaldMurillo/gofastr/framework/entity"
 	"github.com/DonaldMurillo/gofastr/framework/filter"
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 )
 
 // The operator/type rule (filter.CheckOpType) holds on every filter
@@ -42,11 +42,7 @@ func TestInProcessNestedRefusesMistypedOp(t *testing.T) {
 }
 
 func TestListMistypedOpAnswers400(t *testing.T) {
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Skip("sqlite3 driver not available")
-	}
-	t.Cleanup(func() { db.Close() })
+	db := sqltest.OpenMemory(t)
 	if _, err := db.Exec(`CREATE TABLE tallies (id TEXT PRIMARY KEY, count INTEGER, label TEXT)`); err != nil {
 		t.Fatal(err)
 	}

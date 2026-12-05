@@ -9,6 +9,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/entity"
 	"github.com/DonaldMurillo/gofastr/framework/filter"
 	"github.com/DonaldMurillo/gofastr/framework/tenant"
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 )
 
 // The Deleted list option: ListOptions.Deleted narrows a list (and its
@@ -21,11 +22,7 @@ import (
 // soft-deleting "notes" table.
 func setupSoftDeleteHandler(t *testing.T) (*CrudHandler, *sql.DB) {
 	t.Helper()
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Skip("sqlite3 driver not available")
-	}
-	t.Cleanup(func() { db.Close() })
+	db := sqltest.OpenMemory(t)
 	if _, err := db.Exec(`CREATE TABLE notes (
 		id TEXT PRIMARY KEY,
 		user_id TEXT NOT NULL,

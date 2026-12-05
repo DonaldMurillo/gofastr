@@ -1,11 +1,11 @@
 package outbox
 
 import (
-	"database/sql"
 	"testing"
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/core/query"
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 	_ "github.com/DonaldMurillo/gofastr/sqlite/stdlib"
 )
 
@@ -63,12 +63,7 @@ func TestLegacyTimeSetsDriverAwareIdempotency(t *testing.T) {
 // both layouts as pure logic.
 func TestProbeBindLayoutOnShippedDriver(t *testing.T) {
 	const sqliteLayout = "2006-01-02 15:04:05.999999999-07:00"
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
-	db.SetMaxOpenConns(1)
+	db := sqltest.OpenMemory(t)
 	o, err := New(db)
 	if err != nil {
 		t.Fatal(err)

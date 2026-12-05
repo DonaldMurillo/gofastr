@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 	_ "github.com/DonaldMurillo/gofastr/sqlite/stdlib"
 
 	"github.com/DonaldMurillo/gofastr/core/schema"
@@ -28,11 +29,7 @@ import (
 // stays open.
 func setupOpenReadGatedWriteHandler(t *testing.T) (*CrudHandler, *sql.DB) {
 	t.Helper()
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Skip("sqlite3 driver not available")
-	}
-	t.Cleanup(func() { db.Close() })
+	db := sqltest.OpenMemory(t)
 	if _, err := db.Exec(`CREATE TABLE posts (id TEXT PRIMARY KEY, title TEXT)`); err != nil {
 		t.Fatal(err)
 	}
@@ -265,11 +262,7 @@ func TestCanReadScoped_PostureMatrix(t *testing.T) {
 // the collection (empty ID), so a screen using it would render a record the
 // read-one route refuses by id. CanReadRecordScoped closes that.
 func TestCanReadRecordScoped_ConsultsThePerRecordDecider(t *testing.T) {
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Skip("sqlite3 driver not available")
-	}
-	t.Cleanup(func() { db.Close() })
+	db := sqltest.OpenMemory(t)
 	if _, err := db.Exec(`CREATE TABLE projects (id TEXT PRIMARY KEY, name TEXT)`); err != nil {
 		t.Fatal(err)
 	}
@@ -308,11 +301,7 @@ func TestCanReadRecordScoped_ConsultsThePerRecordDecider(t *testing.T) {
 // requireOwnerContext honours it and the HTTP route's RequireOwner does not.
 // Honouring it here would let a screen render rows GET /api/<entity> refuses.
 func TestCanReadScoped_IgnoresCrossOwnerMarker(t *testing.T) {
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Skip("sqlite3 driver not available")
-	}
-	t.Cleanup(func() { db.Close() })
+	db := sqltest.OpenMemory(t)
 	if _, err := db.Exec(`CREATE TABLE docs (id TEXT PRIMARY KEY, owner_id TEXT)`); err != nil {
 		t.Fatal(err)
 	}

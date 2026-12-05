@@ -3,13 +3,13 @@ package auth
 import (
 	"context"
 	"crypto/sha256"
-	"database/sql"
 	"encoding/hex"
 	"errors"
 	"strings"
 	"sync/atomic"
 	"testing"
 
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 	_ "github.com/DonaldMurillo/gofastr/sqlite/stdlib"
 )
 
@@ -48,11 +48,7 @@ func TestPasswordlessPlaceholderTracksDefaultHasher(t *testing.T) {
 		t.Errorf("cleared-password placeholder under argon2 default = %q, want an $argon2id$ hash", phcAlgoPrefix(fresh))
 	}
 
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Fatalf("open sqlite: %v", err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
+	db := sqltest.OpenMemory(t)
 	users := NewEntityUserStore(db, "users")
 	ctx := context.Background()
 	if err := users.EnsureSchema(ctx); err != nil {

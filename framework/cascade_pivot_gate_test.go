@@ -7,18 +7,14 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/core/schema"
 	"github.com/DonaldMurillo/gofastr/framework/entity"
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 )
 
 // pivotGateApp registers the join table of posts⇄tags as its own entity
 // with the given exposure.
 func pivotGateApp(t *testing.T, pivotExposure *entity.ExposureConfig) *App {
 	t.Helper()
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Skip("sqlite3 driver not available")
-	}
-	db.SetMaxOpenConns(1)
-	t.Cleanup(func() { db.Close() })
+	db := sqltest.OpenMemory(t)
 	app := NewApp(WithConfig(AppConfig{Name: "pivotgate", APIPrefix: "/api"}), WithDB(db))
 	app.Entity("posts", EntityConfig{
 		Fields: []schema.Field{{Name: "title", Type: schema.String}},

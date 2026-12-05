@@ -2,22 +2,18 @@ package framework
 
 import (
 	"context"
-	"database/sql"
 	"testing"
 
 	"github.com/DonaldMurillo/gofastr/core/schema"
 	"github.com/DonaldMurillo/gofastr/framework/entity"
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 )
 
 // TestWithSeed_RunsAfterMigrate asserts that a func registered via
 // App.WithSeed runs AFTER auto-migration, so it can INSERT into a table
 // that Start() just created, the "no such table" footgun.
 func TestWithSeed_RunsAfterMigrate(t *testing.T) {
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Skip("sqlite3 driver not available")
-	}
-	t.Cleanup(func() { _ = db.Close() })
+	db := sqltest.OpenMemory(t)
 
 	app := NewApp(WithDB(db), WithoutDefaultMiddleware())
 	app.Entity("widgets", entity.EntityConfig{
@@ -73,11 +69,7 @@ func runStartPhasesForTest(a *App) error {
 // runSeedHooksSerialized: with a SQLite (or nil) DB there is no advisory lock,
 // so the hooks run unlocked. Fast (no container).
 func TestRunSeedHooksSerialized_SQLiteUnlocked(t *testing.T) {
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Fatalf("open: %v", err)
-	}
-	defer db.Close()
+	db := sqltest.OpenMemory(t)
 	ran := false
 	a := NewApp(WithDB(db))
 	a.WithSeed(func(context.Context) error { ran = true; return nil })

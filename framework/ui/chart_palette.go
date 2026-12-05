@@ -39,6 +39,24 @@ func (t chartTone) write(sb *strings.Builder, base string) {
 	sb.WriteString(`"`)
 }
 
+// class is base with the palette modifier, when the tone has one.
+func (t chartTone) class(base string) string {
+	if t.palette == "" {
+		return base
+	}
+	return base + " " + base + "--" + t.palette
+}
+
+// writePaint writes the tone's raw color as attr, when it has one.
+func (t chartTone) writePaint(sb *strings.Builder, attr string) {
+	if t.fill == "" {
+		return
+	}
+	sb.WriteString(" " + attr + `="`)
+	sb.WriteString(render.Escape(t.fill))
+	sb.WriteString(`"`)
+}
+
 var chartPalette = []string{"primary", "info", "success", "warning", "danger"}
 
 var chartRootKeys = []string{"width", "height", "viewBox", "xmlns", "role", "aria-labelledby", "aria-hidden"}

@@ -1,0 +1,82 @@
+primitive: tools.gocognit
+summary: The cognitive-complexity gate - scripts/gocognit.sh scores every function with gocognit and fails unless each one over the threshold is listed in scripts/gocognit-baseline.txt at exactly its score, and unless every listed function the change edits has been brought to the threshold or below.
+code:
+  - scripts/gocognit.sh
+  - scripts/gocognit-baseline.txt
+  - .githooks/pre-commit
+docs:
+  - docs/contributing.md
+on_change:
+  - A change that edits a listed function brings it to the threshold or below in the same change, however small the edit; a doc comment above it is not part of it.
+  - A function that crosses the threshold, or a listed one that grows, is split into smaller functions that each do a job of their own, or flattened with early returns. A merge of copies (tools.dupl/merge-by-composition) that would raise a score is a merge its callers steer; keep the copies apart instead.
+  - A listed function that moved to another file or was renamed keeps its old score, edited into its line by hand, so the change shows in review; --rebaseline never adds a line or raises a score.
+  - Lowering THRESHOLD lowers the highest value TestCognitThresholdOnlyGoesDown allows in the same change, and the functions it newly finds are added to the baseline by hand in that change.
+invariants:
+  - id: scores-only-fall
+    rule: The gate fails on a function over the threshold that the baseline does not list, on a listed function whose score rose, and on a listed line whose function now scores lower, is under the threshold or is gone, keying each line by file and function name and pairing lines of one key (several init) by score.
+    enforced_by:
+      - test: cmd/repolint.TestCognitGateOnlyLetsScoresFall
+  - id: edited-functions-come-under
+    rule: The gate fails naming each function over the threshold in which the change, the working tree against --base, else $GOFASTR_AFFECTED_BASE, else the merge-base with origin/main or main of HEAD, or of MERGE_HEAD while a merge is being committed so the merge's incoming side is not counted, changed, added or deleted a line; a function runs from its func line to its last line as go/parser reads it in the file's own numbering, so a raw string holding a lone closing brace or a //line directive does not end it early, and the diff's file names do not depend on the user's git config such as diff.noprefix. A base that is not a commit fails the gate; with no base at all the rule is skipped and says so.
+    enforced_by:
+      - test: cmd/repolint.TestCognitGateMakesAnEditedFunctionSimpler
+  - id: the-hook-runs-the-gate
+    rule: .githooks/pre-commit runs scripts/gocognit.sh with no arguments, no GOFASTR_AFFECTED_BASE and no skip variable, and stops the commit when the gate fails, so no later step runs; the test runs the hook with every variable it writes as $X, ${X…} or ${#X} set to 1, with all of them unset, and with each alone set to 1, so a skip is out of its reach when it waits for a value other than 1 (such as [ "$X" = yes ]), for two or more variables set while another is unset, for PATH, HOME, TMPDIR, PWD, IFS, a GIT_ name or GOFASTR_AFFECTED_BASE, or for a variable read some other way, such as printenv X, env | grep or a name built for eval.
+    enforced_by:
+      - test: cmd/repolint.TestPreCommitHookRunsTheCognitGate
+      - test: cmd/repolint.TestHookStopsAtGateSeesWrappers
+  - id: rebaseline-only-lowers
+    rule: With a baseline present, --rebaseline lowers lines to the code's scores and drops lines whose function is gone or under the threshold, writes no new or grown function, and fails naming each one it left out; only a missing baseline is written whole.
+    enforced_by:
+      - test: cmd/repolint.TestCognitGateOnlyLetsScoresFall
+  - id: every-file-is-scored
+    rule: The gate builds gocognit apart from running it, from the module cache first so a warm cache builds it with no proxy, then through the configured proxy, with go's checksum checks on both times; passes it every tracked Go file outside the trees scripts/dupl.sh excludes, and fails when gocognit reports anything on stderr other than its note on under-counted recursion, or when the run exits other than 0 or the 1 or 123 BSD or GNU xargs reports for a listing.
+    enforced_by:
+      - test: cmd/repolint.TestCognitGateOnlyLetsScoresFall
+      - test: cmd/repolint.TestCognitGateMakesAnEditedFunctionSimpler
+      - test: cmd/repolint.TestCognitGateKeepsChecksumsOn
+  - id: threshold-only-goes-down
+    rule: The script writes THRESHOLD once, as THRESHOLD=<n>, runs gocognit once with -over "$THRESHOLD" as its only threshold flag, and the value is at most the highest TestCognitThresholdOnlyGoesDown names.
+    enforced_by:
+      - test: cmd/repolint.TestCognitThresholdOnlyGoesDown
+decisions:
+  - id: a-ratchet-at-30
+    date: 2026-12-05
+    status: superseded
+    superseded_by: fifteen-and-every-edit
+    decision: The gate lists every function over 30, test files included, at its score, and lets each score only fall; the 1093 functions over 30 on 2026-12-05 are the first baseline.
+    rejected:
+      - option: Sonar's threshold of 15.
+        why: 3844 functions score over 15, most of them table tests and command dispatchers that read top to bottom; a list that long is read by no one.
+      - option: A total or a count that may not grow.
+        why: Lowering one function would leave room to raise another unseen, the hole a-list-not-a-count closed for dupl.
+      - option: A written reason on every line, as dupl's baseline has.
+        why: 1093 reasons written at once would be boilerplate. A line added later shows in review as the one new line in the file.
+    revisit_if: Lines are added by hand faster than they fall, or a bug traces to a function listed here.
+    upholds: [scores-only-fall, threshold-only-goes-down]
+  - id: fifteen-and-every-edit
+    date: 2026-12-05
+    status: accepted
+    decision: The threshold is 15, test files included, and a change that edits a function over 15 brings it to 15 or below in that change. The 3844 functions over 15 on 2026-12-05 are the baseline, less the 44 this branch had edited, which it brought under, leaving 3800.
+    rejected:
+      - option: Keep 30.
+        why: In this repository's history (evals/complexity/results/2026-12-05.md) the odds that a change to a non-test function is a fix rise from 6 on with no single knee, and sit between about 1.3 and 2 times the 0-5 band's all the way from 11 to 50, so 30 marks nothing. 15 is a judgment, not a measured knee - 11-15 is the first band near 1.6, and 15 holds 38% of the fix weight while listing a tenth of the non-test functions; 10 would list about a sixth.
+      - option: Leave test files out of the gate.
+        why: The same study found no rise in a test's odds of a fix with its score, but a test is held to the bar of the code it checks, so one rule covers both.
+      - option: Make a change that touches a file bring every listed function in that file under.
+        why: In the three months before 2026-12-05 that would have hit 64% of commits with a median of 4 and up to 19 rewrites each; holding the edited functions hits 46% with a median of 1, and puts each rewrite in the code being changed.
+    revisit_if: Rewrites forced by edits start to cause bugs of their own, or a rerun of the study moves the first rise.
+    upholds: [edited-functions-come-under, threshold-only-goes-down]
+  - id: the-gate-runs-before-each-commit
+    date: 2026-12-05
+    status: accepted
+    decision: The pre-commit hook runs the gate on every commit, after gofmt and before vet, with no variable that skips it; only git commit --no-verify gets past it, and CI runs it again.
+    rejected:
+      - option: Leave it to CI and make gocognit.
+        why: A branch learns it must simplify a function only after it is pushed, when the edit is cold; the hook says so while the function is open.
+      - option: A skip variable like the test sweep's.
+        why: The gate takes seconds, so there is no slow case to excuse, and a variable would be the way every inconvenient commit goes through.
+      - option: Score only the staged index.
+        why: The vet and test steps read the working tree against the branch point; one reading for every step keeps the hook from passing a tree it never checked twice.
+    revisit_if: The gate takes long enough that people reach for --no-verify.
+    upholds: [the-hook-runs-the-gate]

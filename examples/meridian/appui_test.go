@@ -8,12 +8,12 @@ package main
 
 import (
 	"context"
-	"database/sql"
 	"strings"
 	"testing"
 
 	"github.com/DonaldMurillo/gofastr/framework"
 	"github.com/DonaldMurillo/gofastr/framework/entityui"
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 
 	"github.com/DonaldMurillo/gofastr/examples/meridian/entities"
 	_ "github.com/DonaldMurillo/gofastr/sqlite/stdlib"
@@ -24,11 +24,7 @@ import (
 // query would (the entity lookup, the read gate).
 func newTestAppUI(t *testing.T) *entityui.UI {
 	t.Helper()
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Fatalf("open sqlite: %v", err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
+	db := sqltest.OpenMemory(t)
 	fwApp := framework.NewApp(framework.WithDB(db))
 	entities.RegisterAll(fwApp)
 	return fwApp.EntityUI(withViewStubs(fwApp, appExtensions))

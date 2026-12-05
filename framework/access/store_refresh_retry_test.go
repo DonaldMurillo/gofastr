@@ -2,11 +2,11 @@ package access
 
 import (
 	"context"
-	"database/sql"
 	"testing"
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/core/fanout"
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 
 	_ "github.com/DonaldMurillo/gofastr/sqlite/stdlib"
 )
@@ -20,12 +20,7 @@ import (
 // queues rebuilds only roles that still hold a baseline or a DB grant: the
 // failed role's own re-mark is what clears it.
 func TestGrantRefreshRetriesAfterOutage(t *testing.T) {
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Fatal(err)
-	}
-	db.SetMaxOpenConns(1)
-	t.Cleanup(func() { _ = db.Close() })
+	db := sqltest.OpenMemory(t)
 	ctx := context.Background()
 	policy := NewRolePolicy()
 	s := NewGrantStore(db, policy)

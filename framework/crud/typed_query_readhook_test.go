@@ -6,6 +6,7 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 	_ "github.com/DonaldMurillo/gofastr/sqlite/stdlib"
 
 	"github.com/DonaldMurillo/gofastr/core/schema"
@@ -27,11 +28,7 @@ type maskedRow struct {
 // masking `secret`.
 func maskedRowHandler(t *testing.T, chain hook.HookType) *CrudHandler {
 	t.Helper()
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
+	db := sqltest.OpenMemory(t)
 	if _, err := db.Exec(`CREATE TABLE masked (id TEXT PRIMARY KEY, secret TEXT)`); err != nil {
 		t.Fatal(err)
 	}

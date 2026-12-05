@@ -8,17 +8,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 	_ "github.com/DonaldMurillo/gofastr/sqlite/stdlib"
 )
 
 func openSQLIdemStoreWithOpts(t *testing.T, opts ...SQLIdempotencyOption) (*sql.DB, *SQLIdempotencyStore) {
 	t.Helper()
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Fatalf("open: %v", err)
-	}
-	db.SetMaxOpenConns(1)
-	t.Cleanup(func() { db.Close() })
+	db := sqltest.OpenMemory(t)
 	s, err := NewSQLIdempotencyStore(db, opts...)
 	if err != nil {
 		t.Fatalf("new: %v", err)

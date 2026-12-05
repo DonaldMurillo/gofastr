@@ -13,6 +13,7 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/core/datexport"
 	"github.com/DonaldMurillo/gofastr/framework"
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 )
 
 // Every table the erase plane reaches is one the export plane dumps, so an
@@ -104,12 +105,7 @@ func TestExportCoversConfiguredStoreTables(t *testing.T) {
 }
 
 func exportConfiguredStores(t *testing.T, userTable string) {
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
-	db.SetMaxOpenConns(1)
+	db := sqltest.OpenMemory(t)
 	ctx := context.Background()
 
 	users := NewEntityUserStore(db, userTable)
@@ -118,80 +114,66 @@ func exportConfiguredStores(t *testing.T, userTable string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	passkeys, err := NewSQLPasskeyStore(db, "passkeys")
-	if err != nil {
-		t.Fatal(err)
-	}
-	challenges, err := NewSQLMagicLinkTokenStore(db, "passkey_challenges")
-	if err != nil {
-		t.Fatal(err)
-	}
-	mgr := New(AuthConfig{
+	passkeys, _, passkeyPlugin := newConfiguredPasskeys(t, db)
+	initAuthManager(t, AuthConfig{
 		JWTSecret: "export-wiring", SessionCookie: "session_id", SessionTTL: time.Hour,
 		UserStore: users, SessionStore: sessions,
-	})
-	mgr.Use(NewCorePlugin().WithTwoFactorURL("/login/2fa"))
-	mgr.Use(NewTwoFAPlugin(TwoFAConfig{Store: twofa}))
-	mgr.Use(NewPasskeyPlugin(PasskeyConfig{NoAddedNotice: true,
-		RPID: "example.com", Origins: []string{"https://example.com"},
-		Store: passkeys, ChallengeStore: challenges, TwoFactorURL: "/2fa",
-	}))
-	if err := mgr.Init(nil); err != nil {
-		t.Fatalf("Init: %v", err)
-	}
-	if err := twofa.EnsureSchema(ctx); err != nil {
-		t.Fatal(err)
-	}
+	}, NewCorePlugin().WithTwoFactorURL("/login/2fa"), NewTwoFAPlugin(TwoFAConfig{Store: twofa}), passkeyPlugin)
+	ensureSchemas(t, twofa)
 
-	hash, err := HashPassword("password123")
-	if err != nil {
-		t.Fatal(err)
-	}
-	u, err := users.CreateUser(ctx, "export-wiring@example.com", hash, []string{"user"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	id := u.GetID()
+	id := seedUser(t, users, "export-wiring@example.com", "password123").GetID()
 	if err := users.MarkEmailVerified(ctx, id); err != nil {
 		t.Fatal(err)
 	}
 	if err := users.SetUserName(ctx, id, "Ada"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := sessions.Create(ctx, id, time.Hour); err != nil {
-		t.Fatal(err)
-	}
 	// Two links under one provider: the table's key is (provider,
 	// provider_id), and paging by provider alone would drop one.
-	for _, pid := range []string{"g-1", "g-2"} {
-		if err := users.LinkOAuth(ctx, id, "google", pid); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if err := twofa.SetTwoFA(ctx, id, &TwoFAState{Enabled: true, Secret: GenerateSecret(), Verified: true}); err != nil {
-		t.Fatal(err)
-	}
-	if err := passkeys.AddPasskey(ctx, PasskeyCredential{
-		ID: []byte("cred-1"), UserID: id, PublicKey: []byte{1}, Algorithm: coseAlgES256, CreatedAt: time.Now(),
-	}, 20); err != nil {
-		t.Fatal(err)
-	}
+	seedAccountRows(t, users, sessions, twofa, passkeys, id, "g-1", "g-2")
 
 	app := framework.NewApp(framework.WithDB(db))
 	dir := t.TempDir()
 	if err := app.ExportData(ctx, dir, framework.WithExportPageSize(1)); err != nil {
 		t.Fatalf("ExportData: %v", err)
 	}
-	tables := map[string]struct {
-		table, col string
-		rows       int
-	}{
+	tables := map[string]exportedAuthTable{
 		"auth_users":        {userTable, "id", 1},
 		"auth_sessions":     {"sessions", "user_id", 1},
 		"auth_twofa":        {"user_twofa", "user_id", 1},
 		"users_oauth_links": {userTable + "_oauth_links", "user_id", 2},
 		"auth_passkeys":     {"passkeys", "user_id", 1},
 	}
+	assertExportedRows(t, dir, tables, id)
+	if row := ndjsonRows(t, dir, "auth_users")[0]; row["name"] != "Ada" || (row["email_verified"] != true && row["email_verified"] != float64(1)) {
+		t.Errorf("the user row lost its name or verified flag: %v", row)
+	}
+	assertAuthExportParity(t)
+
+	// The restore brings the account back whole.
+	restoreFromExport(t, app, db, dir, tables)
+	if st, err := twofa.GetTwoFA(ctx, id); err != nil || st == nil || !st.Enabled {
+		t.Errorf("2FA after the restore = %+v, %v; want the enrolment back", st, err)
+	}
+	if lu, err := users.FindByOAuth(ctx, "google", "g-1"); err != nil || lu == nil || lu.GetID() != id {
+		t.Errorf("OAuth link after the restore = %v, %v; want %s", lu, err, id)
+	}
+	if ok, err := users.IsEmailVerified(ctx, id); err != nil || !ok {
+		t.Errorf("email verified after the restore = %v, %v; want true", ok, err)
+	}
+}
+
+// exportedAuthTable is the live table behind one auth exporter, the
+// column naming the user, and how many of the user's rows it holds.
+type exportedAuthTable struct {
+	table, col string
+	rows       int
+}
+
+// assertExportedRows checks each exporter's file holds the user's rows and
+// no one else's.
+func assertExportedRows(t *testing.T, dir string, tables map[string]exportedAuthTable, id string) {
+	t.Helper()
 	for name, m := range tables {
 		rows := ndjsonRows(t, dir, name)
 		if len(rows) != m.rows {
@@ -203,27 +185,17 @@ func exportConfiguredStores(t *testing.T, userTable string) {
 			}
 		}
 	}
-	if row := ndjsonRows(t, dir, "auth_users")[0]; row["name"] != "Ada" || (row["email_verified"] != true && row["email_verified"] != float64(1)) {
-		t.Errorf("the user row lost its name or verified flag: %v", row)
-	}
-	assertAuthExportParity(t)
+}
 
-	// The restore brings the account back whole.
+// restoreFromExport empties every exported table and imports dir back.
+func restoreFromExport(t *testing.T, app *framework.App, db *sql.DB, dir string, tables map[string]exportedAuthTable) {
+	t.Helper()
 	for _, m := range tables {
 		if _, err := db.Exec(`DELETE FROM "` + m.table + `"`); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if err := app.ImportData(ctx, dir); err != nil {
+	if err := app.ImportData(context.Background(), dir); err != nil {
 		t.Fatalf("ImportData: %v", err)
-	}
-	if st, err := twofa.GetTwoFA(ctx, id); err != nil || st == nil || !st.Enabled {
-		t.Errorf("2FA after the restore = %+v, %v; want the enrolment back", st, err)
-	}
-	if lu, err := users.FindByOAuth(ctx, "google", "g-1"); err != nil || lu == nil || lu.GetID() != id {
-		t.Errorf("OAuth link after the restore = %v, %v; want %s", lu, err, id)
-	}
-	if ok, err := users.IsEmailVerified(ctx, id); err != nil || !ok {
-		t.Errorf("email verified after the restore = %v, %v; want true", ok, err)
 	}
 }

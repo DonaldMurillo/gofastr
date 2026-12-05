@@ -56,7 +56,7 @@ func TestBuildLogger(t *testing.T) {
 		return string(b)
 	}
 	dir := t.TempDir()
-	quiet := covT_capStderr(t, func() {
+	quiet := clitest.CovT_capStderr(t, func() {
 		l := buildLogger(dir, false, "")
 		l.Info("info-line")
 		l.Debug("debug-line")
@@ -68,7 +68,7 @@ func TestBuildLogger(t *testing.T) {
 		t.Fatalf("toStderr=false wrote to stderr: %q", quiet)
 	}
 	dir = t.TempDir()
-	errOut := covT_capStderr(t, func() {
+	errOut := clitest.CovT_capStderr(t, func() {
 		l := buildLogger(dir, true, "engine=debug")
 		l.WithComponent("engine").Debug("engine-debug")
 		l.WithComponent("other").Debug("other-debug")

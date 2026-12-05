@@ -26,6 +26,15 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Added
 
+- **A cognitive-complexity gate** (`scripts/gocognit.sh`, `make gocognit`,
+  CI and the pre-commit hook). It runs gocognit v1.3.0 over the same Go
+  files as `scripts/dupl.sh`, test files included.
+  `scripts/gocognit-baseline.txt` lists each function that scores over
+  15, at its score, and a listed score may only fall. A commit that edits
+  a line inside a function over 15 fails until that function is at 15 or
+  below. The hook runs the gate on every commit with no skip variable;
+  gocognit is built from the module cache when it is there, so the hook
+  works offline. Why 15: `evals/complexity/results/2026-12-05.md`.
 - **`upload.LocalOption`, `upload.WithPermissions`, `upload.WithTempDir`
   and `upload.LocalStorage.BaseDir`.** `upload.NewLocalStorage` takes
   `battery/storage`'s options, because `storage.LocalStorage` is now
@@ -234,6 +243,16 @@ few lines, and link the PR or the docs page for the rest.
   ([#992](https://github.com/DonaldMurillo/gofastr/pull/992)).
 
 ### Changed
+
+- **The generated Go client is shorter.** `gofastr generate client` (and
+  the Go SDK's client) now emits small generic helpers, `jsonAs` and
+  `singleAs`, plus `withFilesAs` when an entity has a file or image
+  field, and each entity's list, get, create, update, patch, upload,
+  state-move and endpoint method is one call to one of them, so an app's
+  `entities/client/client.go` loses a few lines per method. The methods'
+  names, signatures and behaviour are unchanged: a
+  call that fails still returns its type's zero value with the error. Run
+  `gofastr generate` to refresh an existing client.
 
 - **`app.RenderPage` and `app.RenderPartial` return one error format** for a
   policy redirect or block. A page error now names the page (`app: page "/x"
@@ -494,6 +513,14 @@ few lines, and link the PR or the docs page for the rest.
   v5 leaves dotfiles out.
 
 ### Fixed
+
+- **`ui.LineChart`, `ui.PieChart` and `ui.Sparkline` mark their insides
+  internal.** Their lines, areas, slices, axis and legend labels, legend
+  swatches and a donut's center text now carry `data-cui-internal`, as
+  the other charts' do, so a page's owned styles stop at them. The line
+  chart's legend labels also gain `text-anchor="start"`. The kit-marks
+  check rendered these charts only empty before, so it never saw them; it
+  now renders them with data.
 - **A deep link that opened or reached a desktop app could lose its
   `deep_link` event.** Delivery waited only for the core runtime's
   `navigate`, but the event goes through the desktop module, which

@@ -20,6 +20,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 	"github.com/DonaldMurillo/gofastr/internal/teststorage"
 
 	_ "github.com/DonaldMurillo/gofastr/sqlite/stdlib"
@@ -47,12 +48,7 @@ const productsDDL = `CREATE TABLE products (
 
 func productsHandler(t *testing.T, deriver file.ImageDeriver) (*crud.CrudHandler, *sql.DB, string) {
 	t.Helper()
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Fatalf("open sqlite: %v", err)
-	}
-	db.SetMaxOpenConns(1)
-	t.Cleanup(func() { db.Close() })
+	db := sqltest.OpenMemory(t)
 	if _, err := db.Exec(productsDDL); err != nil {
 		t.Fatalf("ddl: %v", err)
 	}
@@ -219,12 +215,7 @@ func TestUploadRejectsNonImageOnImageField(t *testing.T) {
 // A File field is any binary, a PDF, a CSV. Running the image pipeline over
 // it would fail every upload, so only schema.Image is wired.
 func TestUploadOnFileFieldSkipsPipeline(t *testing.T) {
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Fatalf("open sqlite: %v", err)
-	}
-	db.SetMaxOpenConns(1)
-	t.Cleanup(func() { db.Close() })
+	db := sqltest.OpenMemory(t)
 	if _, err := db.Exec(`CREATE TABLE docs (id TEXT PRIMARY KEY, name TEXT, attachment TEXT, attachment_blurhash TEXT)`); err != nil {
 		t.Fatalf("ddl: %v", err)
 	}

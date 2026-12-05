@@ -27,7 +27,6 @@ package framework_test
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -39,6 +38,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/mcp"
 	"github.com/DonaldMurillo/gofastr/core/router"
 	"github.com/DonaldMurillo/gofastr/framework"
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 
 	// Registers the "sqlite3" driver this file opens. Explicit rather
 	// than relying on a transitive import from a sibling test file.
@@ -78,12 +78,7 @@ func newBearerPostureEnv(t *testing.T, role framework.Role, mountCSRF bool) *bea
 
 	// Fatal, never Skip: a skipped posture guard is indistinguishable
 	// from a passing one in CI.
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Fatalf("open sqlite3: %v", err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
-	db.SetMaxOpenConns(1)
+	db := sqltest.OpenMemory(t)
 
 	alice := identityUser{id: "u-alice", email: "alice@example.com"}
 	users := &identityUserStore{

@@ -1,0 +1,13 @@
+primitive: outputtest
+summary: The stdout and stderr capture tests across the module share, in internal/outputtest; clitest's CovT_ capture helpers run on it.
+code:
+  - internal/outputtest/
+invariants:
+  - id: only-tests-import-it
+    rule: Only _test.go files and clitest import outputtest, so it never links into a binary.
+    enforced_by:
+      - test: cmd/repolint.TestTestKitsAreImportedOnlyByTests
+  - id: capture-reads-all-and-restores
+    rule: Stdout and Stderr return everything fn wrote to the stream, however much, without a reader that fn's writes could block on, and put the stream back even when fn panics.
+    enforced_by:
+      - test: internal/outputtest.TestCaptureReadsTheStreamAndRestoresIt

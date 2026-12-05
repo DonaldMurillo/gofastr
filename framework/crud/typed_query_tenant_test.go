@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"testing"
 
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 	_ "github.com/DonaldMurillo/gofastr/sqlite/stdlib"
 
 	"github.com/DonaldMurillo/gofastr/core/schema"
@@ -100,11 +101,7 @@ func TestTypedQuery_FindCrossTenantOptIn(t *testing.T) {
 // tnotes table with MultiTenant on, local to the typed-query tenant tests.
 func setupTenantScopedHandlerTQ(t *testing.T) (*CrudHandler, *sql.DB) {
 	t.Helper()
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Skip("sqlite3 driver not available")
-	}
-	t.Cleanup(func() { db.Close() })
+	db := sqltest.OpenMemory(t)
 	if _, err := db.Exec(`CREATE TABLE tnotes (id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, notes TEXT)`); err != nil {
 		t.Fatal(err)
 	}

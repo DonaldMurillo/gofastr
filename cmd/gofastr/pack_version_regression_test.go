@@ -1,7 +1,6 @@
 package main
 
 import (
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -20,21 +19,10 @@ func TestPackVersionCheckUsesAppDirectory(t *testing.T) {
 
 	dir := t.TempDir()
 	clitest.WriteTestFile(t, filepath.Join(dir, "go.mod"), "module example.com/packprobe\n\nrequire "+project.GofastrModule+" v0.90.0\n")
-	stderr, err := os.CreateTemp(t.TempDir(), "stderr-*")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer stderr.Close()
-	originalStderr := os.Stderr
-	os.Stderr = stderr
-	defer func() { os.Stderr = originalStderr }()
-
-	warnVersionMismatch("pack", []string{"--out", "snapshot.yml", dir})
-	warning, err := os.ReadFile(stderr.Name())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(string(warning), "requires "+project.GofastrModule+" v0.90.0") {
+	warning := clitest.CovT_capStderr(t, func() {
+		warnVersionMismatch("pack", []string{"--out", "snapshot.yml", dir})
+	})
+	if !strings.Contains(warning, "requires "+project.GofastrModule+" v0.90.0") {
 		t.Fatalf("pack did not warn about the target project's version: %q", warning)
 	}
 }

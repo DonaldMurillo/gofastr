@@ -13,6 +13,7 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/core/middleware"
 	"github.com/DonaldMurillo/gofastr/framework"
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 	_ "github.com/DonaldMurillo/gofastr/sqlite/stdlib"
 )
 
@@ -20,32 +21,10 @@ import (
 // for them and keeps everyone else's (S28). A data export carries the
 // table under its configured name.
 func TestEraseRemovesCachedReplays(t *testing.T) {
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Fatal(err)
-	}
-	db.SetMaxOpenConns(1)
-	t.Cleanup(func() { _ = db.Close() })
-	store, err := middleware.NewSQLIdempotencyStore(db, middleware.WithSQLIdempotencyTable("replays"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	mw := middleware.Idempotency(middleware.IdempotencyConfig{
-		Store:     store,
-		Principal: func(r *http.Request) string { return r.Header.Get("X-User") },
-	})
-	h := mw(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write([]byte("order for " + r.Header.Get("X-User")))
-	}))
+	db := sqltest.OpenMemory(t)
+	h := replayingOrderHandler(t, db)
 	for _, user := range []string{"victim", "bystander"} {
-		req := httptest.NewRequest(http.MethodPost, "/orders", strings.NewReader("{}"))
-		req.Header.Set("Idempotency-Key", "k1")
-		req.Header.Set("X-User", user)
-		rec := httptest.NewRecorder()
-		h.ServeHTTP(rec, req)
-		if rec.Code != http.StatusOK {
-			t.Fatalf("%s: status %d", user, rec.Code)
-		}
+		postOrderAs(t, h, user)
 	}
 	ctx := context.Background()
 	app := framework.NewApp(framework.WithDB(db))
@@ -68,36 +47,45 @@ func TestEraseRemovesCachedReplays(t *testing.T) {
 	if _, err := app.EraseUserData(ctx, "victim"); err != nil {
 		t.Fatalf("EraseUserData: %v", err)
 	}
-	var bodies []string
-	rows, err := db.Query(`SELECT body FROM replays`)
+	bodies := sqltest.Column(t, db, `SELECT body FROM replays`)
+	if len(bodies) != 1 || bodies[0] != "order for bystander" {
+		t.Errorf("replays after erase = %q, want only the bystander's", bodies)
+	}
+}
+
+// replayingOrderHandler answers each order with the caller's name, behind
+// the idempotency middleware storing replays per X-User in table replays.
+func replayingOrderHandler(t *testing.T, db *sql.DB) http.Handler {
+	t.Helper()
+	store, err := middleware.NewSQLIdempotencyStore(db, middleware.WithSQLIdempotencyTable("replays"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	for rows.Next() {
-		var b []byte
-		if err := rows.Scan(&b); err != nil {
-			t.Fatal(err)
-		}
-		bodies = append(bodies, string(b))
-	}
-	if err := rows.Err(); err != nil {
-		t.Fatal(err)
-	}
-	_ = rows.Close()
-	if len(bodies) != 1 || bodies[0] != "order for bystander" {
-		t.Errorf("replays after erase = %q, want only the bystander's", bodies)
+	mw := middleware.Idempotency(middleware.IdempotencyConfig{
+		Store:     store,
+		Principal: func(r *http.Request) string { return r.Header.Get("X-User") },
+	})
+	return mw(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte("order for " + r.Header.Get("X-User")))
+	}))
+}
+
+func postOrderAs(t *testing.T, h http.Handler, user string) {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodPost, "/orders", strings.NewReader("{}"))
+	req.Header.Set("Idempotency-Key", "k1")
+	req.Header.Set("X-User", user)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("%s: status %d", user, rec.Code)
 	}
 }
 
 // A table an earlier release created gains the principal column, and
 // opening the store again over it does not fail.
 func TestIdemStoreAddsPrincipalColumn(t *testing.T) {
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Fatal(err)
-	}
-	db.SetMaxOpenConns(1)
-	t.Cleanup(func() { _ = db.Close() })
+	db := sqltest.OpenMemory(t)
 	if _, err := db.Exec(`CREATE TABLE idempotency_keys (key TEXT PRIMARY KEY, fingerprint TEXT NOT NULL,
 		status INTEGER, headers TEXT, body BLOB, expires_at DATETIME NOT NULL, created_at DATETIME NOT NULL)`); err != nil {
 		t.Fatal(err)

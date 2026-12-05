@@ -1,21 +1,16 @@
 package db
 
 import (
-	"database/sql"
 	"testing"
 
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 	_ "github.com/DonaldMurillo/gofastr/sqlite/stdlib"
 )
 
 // SQLite takes a schema on the pragma, never inside its parentheses:
 // PRAGMA table_info("main"."t") is a syntax error there.
 func TestColumnsOfQualifiedTable(t *testing.T) {
-	d, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Fatal(err)
-	}
-	d.SetMaxOpenConns(1)
-	t.Cleanup(func() { _ = d.Close() })
+	d := sqltest.OpenMemory(t)
 	if _, err := d.Exec(`CREATE TABLE t (a TEXT, b TEXT)`); err != nil {
 		t.Fatal(err)
 	}

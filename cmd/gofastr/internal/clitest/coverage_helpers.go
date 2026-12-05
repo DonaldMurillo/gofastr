@@ -1,11 +1,11 @@
 package clitest
 
 import (
-	"io"
 	"os"
 	"testing"
 
 	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/cli"
+	"github.com/DonaldMurillo/gofastr/internal/outputtest"
 )
 
 // CovT_capExit runs fn until its first cli.OsExit and returns that code, or -1.
@@ -35,13 +35,13 @@ type CovT_exitSentinel struct{}
 // CovT_capStdout returns what fn wrote to stdout; nest CovT_capExit inside it.
 func CovT_capStdout(t *testing.T, fn func()) string {
 	t.Helper()
-	return captureOutput(t, &os.Stdout, fn)
+	return outputtest.Stdout(t, fn)
 }
 
 // CovT_capStderr is CovT_capStdout for stderr.
 func CovT_capStderr(t *testing.T, fn func()) string {
 	t.Helper()
-	return captureOutput(t, &os.Stderr, fn)
+	return outputtest.Stderr(t, fn)
 }
 
 // CovT_capUsage runs fn until its first cli.OsExit and returns that code,
@@ -62,29 +62,6 @@ func CovT_capOutput(t *testing.T, fn func()) string {
 		errOut = CovT_capStderr(t, fn)
 	})
 	return out + errOut
-}
-
-func captureOutput(t *testing.T, stream **os.File, fn func()) string {
-	t.Helper()
-	old := *stream
-	f, err := os.CreateTemp(t.TempDir(), "output-*")
-	if err != nil {
-		t.Fatal(err)
-	}
-	*stream = f
-	defer func() {
-		*stream = old
-		_ = f.Close()
-	}()
-	fn()
-	if _, err := f.Seek(0, io.SeekStart); err != nil {
-		t.Fatal(err)
-	}
-	b, err := io.ReadAll(f)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return string(b)
 }
 
 // CovT_chdir changes to dir until the test ends.

@@ -2,21 +2,17 @@ package crud
 
 import (
 	"context"
-	"database/sql"
 	"testing"
 
 	"github.com/DonaldMurillo/gofastr/core/schema"
 	"github.com/DonaldMurillo/gofastr/framework/entity"
 	"github.com/DonaldMurillo/gofastr/framework/filter"
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 	_ "github.com/DonaldMurillo/gofastr/sqlite/stdlib"
 )
 
 func TestSQLiteManyToManyNestedPredicate(t *testing.T) {
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Fatalf("open sqlite: %v", err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
+	db := sqltest.OpenMemory(t)
 	for _, ddl := range []string{
 		`CREATE TABLE m2m_posts (id TEXT PRIMARY KEY, title TEXT NOT NULL)`,
 		`CREATE TABLE m2m_tags (id TEXT PRIMARY KEY, label TEXT NOT NULL)`,

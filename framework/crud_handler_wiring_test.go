@@ -1,12 +1,12 @@
 package framework
 
 import (
-	"database/sql"
 	"reflect"
 	"testing"
 
 	"github.com/DonaldMurillo/gofastr/core/schema"
 	"github.com/DonaldMurillo/gofastr/framework/entity"
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 )
 
 // CrudHandlerForEntity said it was wired like CrudHandler(name) and set
@@ -16,11 +16,7 @@ import (
 // without child hooks (2026-10-27 S5, S21). Every field but BasePath,
 // which each sets for its own mount, must match.
 func TestCrudHandlerForEntityWiredLikeCrudHandler(t *testing.T) {
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
+	db := sqltest.OpenMemory(t)
 	app := NewApp(WithDB(db), WithoutDefaultMiddleware(),
 		WithImagePipeline(stubDeriver{"all"}),
 		WithImagePipelineFor("posts", "cover", stubDeriver{"cover"}),
@@ -41,7 +37,16 @@ func TestCrudHandlerForEntityWiredLikeCrudHandler(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a, b := reflect.ValueOf(byName).Elem(), reflect.ValueOf(byEnt).Elem()
+	exportedFieldsMatch(t, reflect.ValueOf(byName).Elem(), reflect.ValueOf(byEnt).Elem())
+	if byEnt.ImageDeriver == nil || byEnt.FieldImageDerivers["cover"] == nil || !byEnt.StripUploadMetadata || byEnt.ChildHooks == nil {
+		t.Error("CrudHandlerForEntity left the image pipeline, metadata strip or child hooks unset")
+	}
+}
+
+// exportedFieldsMatch compares every exported field of the two handlers
+// but BasePath; a func field must be set on both or on neither.
+func exportedFieldsMatch(t *testing.T, a, b reflect.Value) {
+	t.Helper()
 	for i := range a.NumField() {
 		f := a.Type().Field(i)
 		if !f.IsExported() || f.Name == "BasePath" {
@@ -57,8 +62,5 @@ func TestCrudHandlerForEntityWiredLikeCrudHandler(t *testing.T) {
 		if !reflect.DeepEqual(x.Interface(), y.Interface()) {
 			t.Errorf("%s differs: CrudHandler %v, CrudHandlerForEntity %v", f.Name, x.Interface(), y.Interface())
 		}
-	}
-	if byEnt.ImageDeriver == nil || byEnt.FieldImageDerivers["cover"] == nil || !byEnt.StripUploadMetadata || byEnt.ChildHooks == nil {
-		t.Error("CrudHandlerForEntity left the image pipeline, metadata strip or child hooks unset")
 	}
 }

@@ -13,6 +13,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/entity"
 	"github.com/DonaldMurillo/gofastr/framework/pagination"
 	"github.com/DonaldMurillo/gofastr/internal/pgtest"
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 )
 
 // seededTimestamps are RFC 3339 "…Z" values a seed script or migration
@@ -85,34 +86,36 @@ func TestCursorOverSeededTimestamps(t *testing.T) {
 	for _, columnType := range []string{"TEXT", "DATETIME", "TIMESTAMP"} {
 		for _, unmanaged := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/unmanaged=%v", columnType, unmanaged), func(t *testing.T) {
-				database, err := sql.Open("sqlite3", ":memory:")
-				if err != nil {
-					t.Fatal(err)
-				}
-				database.SetMaxOpenConns(1)
-				t.Cleanup(func() { database.Close() })
-				handler := seededTimestampHandler(t, database, columnType, unmanaged)
-				for _, id := range []string{"w1", "w2"} {
-					if _, err := handler.CreateOne(t.Context(), map[string]any{"id": id}); err != nil {
-						t.Fatal(err)
-					}
-				}
-				_, sorted := timestampIDs(t, listTimestamps(handler, "limit=20&sort=created_at,id"))
-				if len(sorted) != len(seededTimestamps)+2 {
-					t.Fatalf("sorted list has %d rows, want %d", len(sorted), len(seededTimestamps)+2)
-				}
-				forward := seededWalk(t, handler, "forward")
-				servedOnce(t, "forward", forward, sorted)
-				if !slices.Equal(forward, sorted) {
-					t.Errorf("forward walk %v, sorted list %v", forward, sorted)
-				}
-				servedOnce(t, "backward", seededWalk(t, handler, "backward"), sorted)
-				keyOnly := url.QueryEscape(pagination.EncodeCursor("id", sorted[1]))
-				if _, after := timestampIDs(t, listTimestamps(handler, "limit=2&cursor="+keyOnly)); !slices.Equal(after, sorted[2:4]) {
-					t.Errorf("page after key-only cursor %s: %v, want %v", sorted[1], after, sorted[2:4])
-				}
+				pagesSeededTimestampsOnce(t, columnType, unmanaged)
 			})
 		}
+	}
+}
+
+// pagesSeededTimestampsOnce adds two framework-written rows to the seeded
+// ones and walks them both ways and from a key-only cursor.
+func pagesSeededTimestampsOnce(t *testing.T, columnType string, unmanaged bool) {
+	t.Helper()
+	database := sqltest.OpenMemory(t)
+	handler := seededTimestampHandler(t, database, columnType, unmanaged)
+	for _, id := range []string{"w1", "w2"} {
+		if _, err := handler.CreateOne(t.Context(), map[string]any{"id": id}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, sorted := timestampIDs(t, listTimestamps(handler, "limit=20&sort=created_at,id"))
+	if len(sorted) != len(seededTimestamps)+2 {
+		t.Fatalf("sorted list has %d rows, want %d", len(sorted), len(seededTimestamps)+2)
+	}
+	forward := seededWalk(t, handler, "forward")
+	servedOnce(t, "forward", forward, sorted)
+	if !slices.Equal(forward, sorted) {
+		t.Errorf("forward walk %v, sorted list %v", forward, sorted)
+	}
+	servedOnce(t, "backward", seededWalk(t, handler, "backward"), sorted)
+	keyOnly := url.QueryEscape(pagination.EncodeCursor("id", sorted[1]))
+	if _, after := timestampIDs(t, listTimestamps(handler, "limit=2&cursor="+keyOnly)); !slices.Equal(after, sorted[2:4]) {
+		t.Errorf("page after key-only cursor %s: %v, want %v", sorted[1], after, sorted[2:4])
 	}
 }
 

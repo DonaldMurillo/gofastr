@@ -2,7 +2,6 @@ package framework
 
 import (
 	"context"
-	"database/sql"
 	"net/http"
 	"strings"
 	"testing"
@@ -11,6 +10,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/handler"
 	"github.com/DonaldMurillo/gofastr/core/schema"
 	"github.com/DonaldMurillo/gofastr/framework/entity"
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 )
 
 // WithMCPControl is the mutating half of the MCP surface: a locally
@@ -144,11 +144,7 @@ func TestDevImpliedMountYieldsToManualMCPRoute(t *testing.T) {
 func TestDevLoopImpliesEntityMCPTools(t *testing.T) {
 	t.Setenv("GOFASTR_DEV", "1")
 	t.Setenv("GOFASTR_ENV", "")
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
+	db := sqltest.OpenMemory(t)
 	createPostsTable(t, db)
 	app := NewApp(WithDB(db))
 	app.Entity("posts", entity.EntityConfig{
@@ -171,11 +167,7 @@ func TestDevLoopImpliesEntityMCPTools(t *testing.T) {
 
 func TestNoDevEntityMCPStaysOptIn(t *testing.T) {
 	t.Setenv("GOFASTR_DEV", "")
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
+	db := sqltest.OpenMemory(t)
 	createPostsTable(t, db)
 	app := NewApp(WithDB(db))
 	app.Entity("posts", entity.EntityConfig{

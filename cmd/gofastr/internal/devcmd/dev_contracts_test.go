@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/clitest"
 	"github.com/DonaldMurillo/gofastr/framework/contracts"
 )
 
@@ -138,33 +139,7 @@ func waitWatchIdle(t *testing.T, w *devContractWatch) {
 // test.
 func captureWatch(t *testing.T, w *devContractWatch) string {
 	t.Helper()
-	origStdout := os.Stdout
-	r, pw, err := os.Pipe()
-	if err != nil {
-		t.Fatal(err)
-	}
-	os.Stdout = pw
-	defer func() { os.Stdout = origStdout }()
-
-	done := make(chan string, 1)
-	go func() {
-		var b strings.Builder
-		buf := make([]byte, 4096)
-		for {
-			n, readErr := r.Read(buf)
-			b.Write(buf[:n])
-			if readErr != nil {
-				break
-			}
-		}
-		done <- b.String()
-	}()
-
-	w.analyse()
-	pw.Close()
-	out := <-done
-	r.Close()
-	return out
+	return clitest.CovT_capStdout(t, w.analyse)
 }
 
 // writeWatchTree lays out a tree with one GOFASTR1002 finding, plus any

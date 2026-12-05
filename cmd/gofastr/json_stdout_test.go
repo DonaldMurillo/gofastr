@@ -216,21 +216,16 @@ entities:
 
 func runJSONParity(t *testing.T, args []string, wantCode int) string {
 	t.Helper()
-	stderr, err := os.CreateTemp(t.TempDir(), "stderr-*")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer stderr.Close()
-	originalStderr := os.Stderr
-	os.Stderr = stderr
-	defer func() { os.Stderr = originalStderr }()
 	var code int
+	var stderr string
 	output := clitest.CovT_capStdout(t, func() {
-		stdout := os.Stdout
-		code = clitest.CovT_capExit(t, func() { dispatch(args) })
-		if os.Stdout != stdout {
-			t.Fatal("dispatch did not restore stdout after returning or exiting")
-		}
+		stderr = clitest.CovT_capStderr(t, func() {
+			stdout := os.Stdout
+			code = clitest.CovT_capExit(t, func() { dispatch(args) })
+			if os.Stdout != stdout {
+				t.Fatal("dispatch did not restore stdout after returning or exiting")
+			}
+		})
 	})
 	if code == -1 {
 		code = 0
@@ -239,14 +234,20 @@ func runJSONParity(t *testing.T, args []string, wantCode int) string {
 		t.Errorf("%q: exit = %d, want %d; stdout = %q", args, code, wantCode, output)
 	}
 	assertOneJSON(t, output)
-	data, err := os.ReadFile(stderr.Name())
-	if err != nil {
-		t.Fatal(err)
-	}
-	return string(data)
+	return stderr
 }
 
 func TestJSONHelpIsUsage(t *testing.T) {
+	for _, args := range jsonHelpCases() {
+		t.Run(strings.Join(args, "_"), func(t *testing.T) {
+			checkJSONHelpIsUsage(t, args)
+		})
+	}
+}
+
+// jsonHelpCases lists every --json command line that also asks for help:
+// the fixed ones, each generator, and each generate alias under --watch.
+func jsonHelpCases() [][]string {
 	cases := [][]string{
 		{"generate", "--json", "--help"},
 		{"gen", "--json", "-h"},
@@ -257,38 +258,39 @@ func TestJSONHelpIsUsage(t *testing.T) {
 		{"plugin", "list", "--json", "--help"},
 		{"plugin", "doctor", "--json", "-h"},
 	}
+	helps := []string{"--help", "-h"}
 	for _, generator := range appgen.Generators {
-		for _, help := range []string{"--help", "-h"} {
+		for _, help := range helps {
 			cases = append(cases, []string{"generate", generator.Name, "--json", help})
 		}
 	}
 	for _, alias := range findCommand("generate").names {
-		for _, help := range []string{"--help", "-h"} {
+		for _, help := range helps {
 			cases = append(cases, []string{alias, "--watch", "--json", help})
 		}
 	}
-	for _, args := range cases {
-		t.Run(strings.Join(args, "_"), func(t *testing.T) {
-			jsonParitySandbox(t)
-			var stdout string
-			originalStderr := os.Stderr
-			stderr := clitest.CovT_capStdout(t, func() {
-				os.Stderr = os.Stdout
-				defer func() { os.Stderr = originalStderr }()
-				stdout = clitest.CovT_capStdout(t, func() {
-					code := clitest.CovT_capExit(t, func() { dispatch(args) })
-					if code != -1 && code != 0 {
-						t.Errorf("help exit = %d, want 0", code)
-					}
-				})
-			})
-			if stdout != "" || !strings.Contains(stderr, "Usage") {
-				t.Fatalf("stdout = %q, stderr = %q; want only stderr usage", stdout, stderr)
-			}
-			if len(args) > 1 && args[1] == "sdk" && !strings.Contains(stderr, "--sdk-version=<semver>") {
-				t.Fatalf("SDK help missing its own flags: %q", stderr)
+	return cases
+}
+
+// checkJSONHelpIsUsage asserts help exits 0 and prints usage only to
+// stderr, and that SDK help names its own flags.
+func checkJSONHelpIsUsage(t *testing.T, args []string) {
+	t.Helper()
+	jsonParitySandbox(t)
+	var stdout string
+	stderr := clitest.CovT_capStderr(t, func() {
+		stdout = clitest.CovT_capStdout(t, func() {
+			code := clitest.CovT_capExit(t, func() { dispatch(args) })
+			if code != -1 && code != 0 {
+				t.Errorf("help exit = %d, want 0", code)
 			}
 		})
+	})
+	if stdout != "" || !strings.Contains(stderr, "Usage") {
+		t.Fatalf("stdout = %q, stderr = %q; want only stderr usage", stdout, stderr)
+	}
+	if len(args) > 1 && args[1] == "sdk" && !strings.Contains(stderr, "--sdk-version=<semver>") {
+		t.Fatalf("SDK help missing its own flags: %q", stderr)
 	}
 }
 

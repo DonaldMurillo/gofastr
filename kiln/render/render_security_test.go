@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 	_ "github.com/DonaldMurillo/gofastr/sqlite/stdlib"
 
 	"github.com/DonaldMurillo/gofastr/framework"
@@ -108,11 +109,7 @@ func seedWorld(seed *world.Seed, table string) *world.World {
 
 func openSeedDB(t *testing.T) *sql.DB {
 	t.Helper()
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
+	db := sqltest.OpenMemory(t)
 	// The columns kiln's migration gives an entity with only a name
 	// field: the implicit UUID key and the default timestamps, with no
 	// NOT NULL on the key (SQLite's TEXT PRIMARY KEY allows NULL).
@@ -256,11 +253,7 @@ func TestKilnToolNameKeepsRealTools(t *testing.T) {
 // does; this file lives in the internal test package, so it needs its own.
 func newWorldApp(t *testing.T) *framework.App {
 	t.Helper()
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
+	db := sqltest.OpenMemory(t)
 	return framework.NewApp(framework.WithDB(db))
 }
 

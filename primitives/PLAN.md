@@ -622,8 +622,16 @@ to, the wrong abstraction merge-by-composition refuses. So the rest of the step 
   test app; changing them means changing the generator for every app.
 - Twins dupl cannot see, one job written in different words, are found
   the way step 3 found them, by the bug hunts and the twin-sweep skill.
-- Next: a cognitive-complexity baseline (`gocognit`) that only goes
-  down, like dupl's, so a merge cannot raise complexity unseen.
+- A cognitive-complexity gate (`tools.gocognit`, 2026-12-05):
+  `scripts/gocognit-baseline.txt` lists every function that scores over
+  15 (3800 on 2026-12-05, after this change simplified 44 of the
+  3844), test files included, each at its score, and
+  `make gocognit` fails on any difference. A new function over
+  15 or a listed one that grows fails, a lower score must be written down,
+  and a change that edits a listed function must bring it to 15 or below.
+  15 is a judgment: in this repo's history (`evals/complexity/`) the odds
+  that a change is a fix rise from 6 on with no single knee, and 15 holds
+  38% of the fix weight while listing a tenth of the non-test functions.
 
 ## Rules for all steps
 
