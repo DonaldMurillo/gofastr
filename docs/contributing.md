@@ -151,6 +151,18 @@ The registry paragraph that opened this list is still in `AGENTS.md`.
   its own and does a job of its own. A merge callers would steer (a flag,
   a mode, an options field naming the caller, a branch on the caller) or
   hand their own steps to is refused (`tools.dupl/merge-by-composition`).
+- **Check cognitive complexity**: `make gocognit` (gocognit over the
+  same files as dupl). Every function scoring over 30 is listed in
+  `scripts/gocognit-baseline.txt` as `<score> <file> <function>`, and a
+  listed score may only fall. A new function over 30, or a listed one
+  that grew, fails: split it into functions that each do a job of their
+  own, or return early instead of nesting. A merge that would raise a
+  score is one its callers steer, so keep the copies apart instead.
+  After a function gets simpler, `scripts/gocognit.sh --rebaseline`
+  lowers or drops its line; it never adds or raises one. A listed
+  function that moved or was renamed gets its line edited by hand, at
+  its old score. `TestCognitThresholdOnlyGoesDown` refuses raising the
+  threshold. Rules: `tools.gocognit`.
 - **Run the FULL repo suite (build + vet + test, no cache, generous timeout)**: `./scripts/test-all.sh`. Use this before/after large refactors: it covers the slow chromedp suite (`examples/site`) and `kiln/integration`. `RACE=1`, `SHORT=1`, and a trailing package path are all supported.
 - **Test the site end-to-end (chromedp)** with `go test ./examples/site/ -run TestE2E`.
   Set `GOFASTR_BROWSER_PATH` to a Chrome, Chromium, or Edge executable

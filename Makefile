@@ -1,4 +1,4 @@
-.PHONY: analyze primitives build build-all build-cmd build-examples csp-check embed-check test test-all test-pg test-pg-env test-pg-only test-race bench bench-sqlite bench-pg bench-pg-evidence bench-tier1 bench-tier2 bench-tier3 bench-tier4 bench-tier5 bench-tier6 bench-tier7 bench-tier8 bench-tier9 bench-techempower bench-overhead bench-resources bench-smoke lint repo-lint dupl mutate postgres-up postgres-down generate dev clean security security-full fuzz hooks install ollama-up ollama-down ollama-logs semantic-live
+.PHONY: analyze primitives build build-all build-cmd build-examples csp-check embed-check test test-all test-pg test-pg-env test-pg-only test-race bench bench-sqlite bench-pg bench-pg-evidence bench-tier1 bench-tier2 bench-tier3 bench-tier4 bench-tier5 bench-tier6 bench-tier7 bench-tier8 bench-tier9 bench-techempower bench-overhead bench-resources bench-smoke lint repo-lint dupl gocognit mutate postgres-up postgres-down generate dev clean security security-full fuzz hooks install ollama-up ollama-down ollama-logs semantic-live
 
 # ---- Build ----
 #
@@ -72,6 +72,12 @@ red-tests:
 # reason. Rules: primitives/tools/dupl/primitive.yml.
 dupl:
 	@./scripts/dupl.sh
+
+# Cognitive-complexity gate: every function over the threshold is listed in
+# scripts/gocognit-baseline.txt, and a listed score only falls. Rules:
+# primitives/tools/gocognit/primitive.yml.
+gocognit:
+	@./scripts/gocognit.sh
 
 # The primitives registry (primitives/): lint every reference, fail on stale
 # generated files.
