@@ -21,7 +21,7 @@ invariants:
     enforced_by:
       - test: cmd/repolint.TestCognitGateMakesAnEditedFunctionSimpler
   - id: the-hook-runs-the-gate
-    rule: .githooks/pre-commit runs scripts/gocognit.sh with no arguments, no GOFASTR_AFFECTED_BASE and no skip variable, and stops the commit when the gate fails, so no later step runs; the test runs the hook with every variable it names set to 1 and again with all of them unset, so a skip that waits for any other value, such as [ "$X" = yes ], is out of its reach.
+    rule: .githooks/pre-commit runs scripts/gocognit.sh with no arguments, no GOFASTR_AFFECTED_BASE and no skip variable, and stops the commit when the gate fails, so no later step runs; the test runs the hook with every variable it writes as $X, ${X…} or ${#X} set to 1, with all of them unset, and with each alone set to 1, so a skip is out of its reach when it waits for a value other than 1 (such as [ "$X" = yes ]), for two or more variables set while another is unset, for a GIT_ name or GOFASTR_AFFECTED_BASE, or for a variable read some other way, such as printenv X, env | grep or a name built for eval.
     enforced_by:
       - test: cmd/repolint.TestPreCommitHookRunsTheCognitGate
       - test: cmd/repolint.TestHookStopsAtGateSeesWrappers
