@@ -353,6 +353,7 @@ func TestHookStopsAtGateSeesWrappers(t *testing.T) {
 		"in an if on a skip variable":                    "if [ -z \"${NO_COGNIT:-}\" ]; then\n" + gate + "\nfi",
 		"with the base set on the line":                  "GOFASTR_AFFECTED_BASE=HEAD " + gate,
 		"with the base exported before it":               "export GOFASTR_AFFECTED_BASE=HEAD\n" + gate,
+		"in an if on a variable being 1":                 "if [ \"${RUN_COGNIT:-}\" = 1 ]; then\n" + gate + "\nfi",
 	} {
 		err := hookStopsAtGate(t, strings.Replace(string(body), gate, wrap, 1))
 		if err == nil {
@@ -360,15 +361,38 @@ func TestHookStopsAtGateSeesWrappers(t *testing.T) {
 		}
 		t.Logf("%s: %v", name, firstLine(err))
 	}
+	held := strings.Replace(string(body), gate, gate+" &\nsleep 30", 1)
+	if err := hookStopsAtGateWithin(t, held, 2*time.Second); err == nil {
+		t.Error("backgrounded with a process that holds the output: the hook still counts as stopping at the gate")
+	} else {
+		t.Logf("backgrounded with a process that holds the output: %v", firstLine(err))
+	}
 }
 
-// hookStopsAtGate runs hook in a scratch checkout where go and gofmt do
-// nothing, scripts/gocognit.sh records its arguments and the base it
-// reads from the environment and exits 1, and every variable the hook
-// names is set to 1. It returns nil only when the hook ran the gate with
-// no arguments and no base, exited non-zero within the timeout, and ran go
-// no more after it.
+// hookStopsAtGate runs hook twice, once with every variable it names set
+// to 1 and once with all of them unset, so a gate that runs only under one
+// of the two fails. It returns nil only when both runs stop at the gate.
 func hookStopsAtGate(t *testing.T, hook string) error {
+	t.Helper()
+	return hookStopsAtGateWithin(t, hook, time.Minute)
+}
+
+func hookStopsAtGateWithin(t *testing.T, hook string, timeout time.Duration) error {
+	t.Helper()
+	for set, label := range map[bool]string{true: "set to 1", false: "unset"} {
+		if err := hookRunStopsAtGate(t, hook, set, timeout); err != nil {
+			return fmt.Errorf("with the hook's variables %s: %w", label, err)
+		}
+	}
+	return nil
+}
+
+// hookRunStopsAtGate runs hook in a scratch checkout where go and gofmt do
+// nothing and scripts/gocognit.sh records its arguments and the base it
+// reads from the environment and exits 1. It returns nil only when the
+// hook ran the gate with no arguments and no base, exited non-zero within
+// timeout, and ran go no more after it.
+func hookRunStopsAtGate(t *testing.T, hook string, set bool, timeout time.Duration) error {
 	t.Helper()
 	dir := t.TempDir()
 	strip, err := os.ReadFile("../../internal/hookenv/strip-git-path.sh")
@@ -393,16 +417,16 @@ func hookStopsAtGate(t *testing.T, hook string) error {
 			t.Fatal(err)
 		}
 	}
-	env := hookEnv(dir, hook)
+	env := hookEnv(dir, hook, set)
 	initCmd := exec.Command("git", "-C", dir, "init", "-q")
 	initCmd.Env = env
 	if out, err := initCmd.CombinedOutput(); err != nil {
 		t.Fatalf("git init: %v\n%s", err, out)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "sh", ".githooks/pre-commit")
-	cmd.Dir, cmd.Env = dir, env
+	cmd.Dir, cmd.Env, cmd.WaitDelay = dir, env, time.Second
 	out, runErr := cmd.CombinedOutput()
 	ran, err := os.ReadFile(filepath.Join(dir, "gate.ran"))
 	switch {
@@ -411,7 +435,7 @@ func hookStopsAtGate(t *testing.T, hook string) error {
 	case strings.TrimSpace(string(ran)) != "0 unset":
 		return fmt.Errorf("the hook ran scripts/gocognit.sh with %q (arguments, then GOFASTR_AFFECTED_BASE), want \"0 unset\"", strings.TrimSpace(string(ran)))
 	case ctx.Err() != nil:
-		return fmt.Errorf("the hook was still running a minute after scripts/gocognit.sh failed:\n%s", out)
+		return fmt.Errorf("the hook was still running %s after it started, past the gate that failed:\n%s", timeout, out)
 	case runErr == nil:
 		return fmt.Errorf("the hook exited 0 after scripts/gocognit.sh failed:\n%s", out)
 	}
@@ -421,21 +445,29 @@ func hookStopsAtGate(t *testing.T, hook string) error {
 	return nil
 }
 
-// hookEnv is the environment hookStopsAtGate runs the hook in: bin first
-// on PATH, no inherited GIT_ or GOFASTR_ variable, and every variable the
-// hook names set to 1 except the ones the shell, git or the gate's base use.
-func hookEnv(dir, hook string) []string {
-	env := []string{"PATH=" + filepath.Join(dir, "bin") + string(os.PathListSeparator) + os.Getenv("PATH")}
-	for _, kv := range os.Environ() {
-		if !strings.HasPrefix(kv, "PATH=") && !strings.HasPrefix(kv, "GIT_") && !strings.HasPrefix(kv, "GOFASTR_") {
-			env = append(env, kv)
-		}
-	}
+// hookEnv is the environment hookRunStopsAtGate runs the hook in: bin
+// first on PATH, no inherited GIT_ or GOFASTR_ variable, and every variable
+// the hook names, except the ones the shell, git or the gate's base use,
+// set to 1 when set is true and left out of the environment otherwise.
+func hookEnv(dir, hook string, set bool) []string {
+	named := map[string]bool{}
 	for _, m := range regexp.MustCompile(`\$\{?([A-Za-z_][A-Za-z0-9_]*)`).FindAllStringSubmatch(hook, -1) {
 		switch name := m[1]; {
 		case name == "PATH", name == "HOME", name == "TMPDIR", name == "PWD", name == "IFS",
 			name == "GOFASTR_AFFECTED_BASE", strings.HasPrefix(name, "GIT_"):
 		default:
+			named[name] = true
+		}
+	}
+	env := []string{"PATH=" + filepath.Join(dir, "bin") + string(os.PathListSeparator) + os.Getenv("PATH")}
+	for _, kv := range os.Environ() {
+		name, _, _ := strings.Cut(kv, "=")
+		if name != "PATH" && !named[name] && !strings.HasPrefix(name, "GIT_") && !strings.HasPrefix(name, "GOFASTR_") {
+			env = append(env, kv)
+		}
+	}
+	for name := range named {
+		if set {
 			env = append(env, name+"=1")
 		}
 	}
