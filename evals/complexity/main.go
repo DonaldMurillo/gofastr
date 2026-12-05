@@ -60,16 +60,28 @@ func (b *blobReader) read(rev, path string) []byte {
 	return buf[:n]
 }
 
+// funcs scores each function of one file the way the gate's command line
+// (gocognit v1.3.0 given file paths) does: one file at a time, through
+// ComplexityStats, which counts recursion found anywhere in the file and
+// leaves out //gocognit:ignore functions.
 func funcs(src []byte) []fn {
 	fset := token.NewFileSet()
-	f, err := parser.ParseFile(fset, "x.go", src, parser.SkipObjectResolution)
+	f, err := parser.ParseFile(fset, "x.go", src, parser.ParseComments|parser.SkipObjectResolution)
 	if err != nil {
 		return nil
+	}
+	score := map[token.Position]int{}
+	for _, st := range gocognit.ComplexityStats(f, fset, nil) {
+		score[st.Pos] = st.Complexity
 	}
 	var out []fn
 	for _, d := range f.Decls {
 		fd, ok := d.(*ast.FuncDecl)
 		if !ok || fd.Body == nil {
+			continue
+		}
+		sc, ok := score[fset.Position(fd.Pos())]
+		if !ok {
 			continue
 		}
 		name := fd.Name.Name
@@ -102,7 +114,7 @@ func funcs(src []byte) []fn {
 			name:  name,
 			start: fset.Position(fd.Pos()).Line,
 			end:   fset.Position(fd.End()).Line,
-			score: gocognit.Complexity(fd),
+			score: sc,
 			stmts: stmts,
 		})
 	}
@@ -115,35 +127,91 @@ var (
 )
 
 type fileDiff struct {
-	path  string
-	lines map[int]int // old-side line -> changed weight
+	path    string
+	lines   map[int]int // old-side line -> changed weight
+	inserts []int       // pure insertions, each after this old-side line
+}
+
+// changed is how many of fd's changed lines fall in f. An insertion after
+// old line a sits between lines a and a+1, so it counts only when both are
+// in f; one that falls between two functions counts for neither.
+func (fd *fileDiff) changed(f fn) int {
+	ch := 0
+	for l, wt := range fd.lines {
+		if l >= f.start && l <= f.end {
+			ch += wt
+		}
+	}
+	for _, a := range fd.inserts {
+		if a >= f.start && a < f.end {
+			ch++
+		}
+	}
+	return ch
+}
+
+// diffPath returns the path in a "--- " or "+++ " header line, without its
+// "a/" or "b/" prefix, or "" for /dev/null.
+func diffPath(p, prefix string) string {
+	p = strings.TrimSuffix(p, "\t") // git adds a tab after a path with a space
+	if strings.HasPrefix(p, `"`) {
+		u, err := strconv.Unquote(p)
+		if err != nil {
+			return ""
+		}
+		p = u
+	}
+	if p == "/dev/null" || !strings.HasPrefix(p, prefix) {
+		return ""
+	}
+	return strings.TrimPrefix(p, prefix)
+}
+
+func fail(err error) {
+	fmt.Fprintln(os.Stderr, "cogstudy:", err)
+	os.Exit(1)
 }
 
 func main() {
-	repo := os.Args[1]
+	if len(os.Args) < 2 || len(os.Args) > 3 {
+		fail(fmt.Errorf("usage: cogstudy REPO [REV]"))
+	}
+	repo, rev := os.Args[1], "HEAD"
+	if len(os.Args) == 3 {
+		rev = os.Args[2]
+	}
 	blobs := newBlobReader(repo)
 	w := csv.NewWriter(os.Stdout)
 	w.Write([]string{"commit", "nfiles", "path", "test", "func", "score", "loc", "stmts", "changed"})
 
-	cmd := exec.Command("git", "-C", repo, "log", "--no-merges", "-p", "-U0", "--no-color",
-		"--no-ext-diff", "--format=COMMIT %H %P", "--", "*.go")
-	out, _ := cmd.StdoutPipe()
-	if err := cmd.Start(); err != nil {
-		panic(err)
+	// Every option that a user's git config could change in the output is
+	// set here: path quoting, a/ and b/ prefixes, colour, external diff
+	// tools, signatures and the diff algorithm.
+	cmd := exec.Command("git", "-C", repo, "-c", "core.quotePath=false", "log", "--no-merges",
+		"-p", "-U0", "--no-color", "--no-ext-diff", "--src-prefix=a/", "--dst-prefix=b/",
+		"--no-show-signature", "--diff-algorithm=myers", "--format=COMMIT %H %P", rev, "--", "*.go")
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		fail(err)
 	}
-	sc := bufio.NewScanner(out)
-	sc.Buffer(make([]byte, 1<<20), 1<<26)
+	cmd.Stderr = os.Stderr
+	if err := cmd.Start(); err != nil {
+		fail(err)
+	}
+	rd := bufio.NewReaderSize(out, 1<<20)
 
 	var commit, parent string
-	var files []*fileDiff
+	var files []*fileDiff // the commit's pre-existing, non-excluded Go files
+	var ngo int           // every Go file the commit touches
 	var cur *fileDiff
+	inHeader := false // between a "diff --git" line and its first hunk
 	flush := func() {
 		if commit == "" || parent == "" {
 			return
 		}
-		n := strconv.Itoa(len(files))
+		n := strconv.Itoa(ngo)
 		for _, fd := range files {
-			if len(fd.lines) == 0 {
+			if len(fd.lines) == 0 && len(fd.inserts) == 0 {
 				continue
 			}
 			src := blobs.read(parent, fd.path)
@@ -152,12 +220,7 @@ func main() {
 			}
 			test := strconv.FormatBool(strings.HasSuffix(fd.path, "_test.go"))
 			for _, f := range funcs(src) {
-				ch := 0
-				for l, wt := range fd.lines {
-					if l >= f.start && l <= f.end {
-						ch += wt
-					}
-				}
+				ch := fd.changed(f)
 				if ch == 0 {
 					continue
 				}
@@ -166,8 +229,14 @@ func main() {
 			}
 		}
 	}
-	for sc.Scan() {
-		line := sc.Text()
+	for {
+		line, rerr := rd.ReadString('\n')
+		if rerr != nil && rerr != io.EOF {
+			io.Copy(io.Discard, out) // let git finish writing before Wait
+			cmd.Wait()
+			fail(rerr)
+		}
+		line = strings.TrimSuffix(line, "\n")
 		switch {
 		case strings.HasPrefix(line, "COMMIT "):
 			flush()
@@ -176,20 +245,22 @@ func main() {
 			if len(f) > 2 {
 				parent = f[2]
 			}
-			files, cur = nil, nil
-		case strings.HasPrefix(line, "--- "):
-			p := strings.TrimPrefix(line, "--- ")
-			cur = nil
-			if p == "/dev/null" || !strings.HasPrefix(p, "a/") {
-				continue
-			}
-			p = strings.TrimPrefix(p, "a/")
-			if !strings.HasSuffix(p, ".go") || excluded.MatchString(p) {
+			files, cur, ngo, inHeader = nil, nil, 0, false
+		case strings.HasPrefix(line, "diff --git "):
+			ngo++
+			cur, inHeader = nil, true
+		case inHeader && strings.HasPrefix(line, "--- "):
+			p := diffPath(strings.TrimPrefix(line, "--- "), "a/")
+			if p == "" || !strings.HasSuffix(p, ".go") || excluded.MatchString(p) {
 				continue
 			}
 			cur = &fileDiff{path: p, lines: map[int]int{}}
 			files = append(files, cur)
-		case strings.HasPrefix(line, "@@ ") && cur != nil:
+		case strings.HasPrefix(line, "@@ "):
+			inHeader = false
+			if cur == nil {
+				continue
+			}
 			m := hunkRe.FindStringSubmatch(line)
 			if m == nil {
 				continue
@@ -200,19 +271,23 @@ func main() {
 				b, _ = strconv.Atoi(m[2])
 			}
 			if b == 0 {
-				// Pure insertion after old line a: it lands in the function
-				// holding line a, or the next line if a closes nothing.
-				cur.lines[a] += 1
+				cur.inserts = append(cur.inserts, a)
 				continue
 			}
 			for l := a; l < a+b; l++ {
 				cur.lines[l] += 1
 			}
 		}
+		if rerr == io.EOF {
+			break
+		}
 	}
 	flush()
 	w.Flush()
+	if err := w.Error(); err != nil {
+		fail(err)
+	}
 	if err := cmd.Wait(); err != nil {
-		panic(err)
+		fail(err)
 	}
 }
