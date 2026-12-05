@@ -348,6 +348,11 @@ func TestHookStopsAtGateSeesWrappers(t *testing.T) {
 		"behind a skip variable":                         "[ -n \"$GOFASTR_SKIP_COGNIT\" ] || " + gate,
 		"with an argument":                               strings.Replace(gate, "gocognit.sh", "gocognit.sh --base HEAD", 1),
 		"commented out":                                  "# " + gate,
+		"behind a skip variable without the prefix":      "[ -n \"${SKIP_GOCOGNIT:-}\" ] || " + gate,
+		"behind a skip variable in mixed case":           "[ -n \"${GOFASTR_SKIP_cognit:-}\" ] || " + gate,
+		"in an if on a skip variable":                    "if [ -z \"${NO_COGNIT:-}\" ]; then\n" + gate + "\nfi",
+		"with the base set on the line":                  "GOFASTR_AFFECTED_BASE=HEAD " + gate,
+		"with the base exported before it":               "export GOFASTR_AFFECTED_BASE=HEAD\n" + gate,
 	} {
 		err := hookStopsAtGate(t, strings.Replace(string(body), gate, wrap, 1))
 		if err == nil {
@@ -358,10 +363,11 @@ func TestHookStopsAtGateSeesWrappers(t *testing.T) {
 }
 
 // hookStopsAtGate runs hook in a scratch checkout where go and gofmt do
-// nothing, scripts/gocognit.sh records its arguments and exits 1, and
-// every GOFASTR_ variable the hook names is set to 1. It returns nil only
-// when the hook ran the gate with no arguments, exited non-zero, and ran
-// go no more after it.
+// nothing, scripts/gocognit.sh records its arguments and the base it
+// reads from the environment and exits 1, and every variable the hook
+// names is set to 1. It returns nil only when the hook ran the gate with
+// no arguments and no base, exited non-zero within the timeout, and ran go
+// no more after it.
 func hookStopsAtGate(t *testing.T, hook string) error {
 	t.Helper()
 	dir := t.TempDir()
@@ -373,7 +379,7 @@ func hookStopsAtGate(t *testing.T, hook string) error {
 	files := map[string]string{
 		".githooks/pre-commit":               hook,
 		"internal/hookenv/strip-git-path.sh": string(strip),
-		"scripts/gocognit.sh":                "#!/bin/sh\necho \"$#\" >\"$(dirname \"$0\")/../gate.ran\"\nexit 1\n",
+		"scripts/gocognit.sh":                "#!/bin/sh\necho \"$# ${GOFASTR_AFFECTED_BASE-unset}\" >\"$(dirname \"$0\")/../gate.ran\"\nexit 1\n",
 		"bin/go": "#!/bin/sh\n[ ! -f " + shQuote(filepath.Join(dir, "gate.ran")) + " ] || echo \"$*\" >>" +
 			shQuote(filepath.Join(dir, "after.log")) + "\n[ \"$1 $2\" != \"env GOROOT\" ] || echo " + shQuote(root) + "\n",
 		"goroot/bin/gofmt": "#!/bin/sh\n",
@@ -387,17 +393,11 @@ func hookStopsAtGate(t *testing.T, hook string) error {
 			t.Fatal(err)
 		}
 	}
-	if out, err := exec.Command("git", "-C", dir, "init", "-q").CombinedOutput(); err != nil {
+	env := hookEnv(dir, hook)
+	initCmd := exec.Command("git", "-C", dir, "init", "-q")
+	initCmd.Env = env
+	if out, err := initCmd.CombinedOutput(); err != nil {
 		t.Fatalf("git init: %v\n%s", err, out)
-	}
-	env := []string{"PATH=" + filepath.Join(dir, "bin") + string(os.PathListSeparator) + os.Getenv("PATH")}
-	for _, kv := range os.Environ() {
-		if !strings.HasPrefix(kv, "PATH=") && !strings.HasPrefix(kv, "GIT_") && !strings.HasPrefix(kv, "GOFASTR_") {
-			env = append(env, kv)
-		}
-	}
-	for _, name := range regexp.MustCompile(`GOFASTR_[A-Z0-9_]+`).FindAllString(hook, -1) {
-		env = append(env, name+"=1")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
@@ -408,8 +408,10 @@ func hookStopsAtGate(t *testing.T, hook string) error {
 	switch {
 	case err != nil:
 		return fmt.Errorf("the hook never ran scripts/gocognit.sh:\n%s", out)
-	case strings.TrimSpace(string(ran)) != "0":
-		return fmt.Errorf("the hook ran scripts/gocognit.sh with %s arguments, want none", strings.TrimSpace(string(ran)))
+	case strings.TrimSpace(string(ran)) != "0 unset":
+		return fmt.Errorf("the hook ran scripts/gocognit.sh with %q (arguments, then GOFASTR_AFFECTED_BASE), want \"0 unset\"", strings.TrimSpace(string(ran)))
+	case ctx.Err() != nil:
+		return fmt.Errorf("the hook was still running a minute after scripts/gocognit.sh failed:\n%s", out)
 	case runErr == nil:
 		return fmt.Errorf("the hook exited 0 after scripts/gocognit.sh failed:\n%s", out)
 	}
@@ -417,6 +419,27 @@ func hookStopsAtGate(t *testing.T, hook string) error {
 		return fmt.Errorf("the hook went on after scripts/gocognit.sh failed and ran go %s", strings.TrimSpace(string(after)))
 	}
 	return nil
+}
+
+// hookEnv is the environment hookStopsAtGate runs the hook in: bin first
+// on PATH, no inherited GIT_ or GOFASTR_ variable, and every variable the
+// hook names set to 1 except the ones the shell, git or the gate's base use.
+func hookEnv(dir, hook string) []string {
+	env := []string{"PATH=" + filepath.Join(dir, "bin") + string(os.PathListSeparator) + os.Getenv("PATH")}
+	for _, kv := range os.Environ() {
+		if !strings.HasPrefix(kv, "PATH=") && !strings.HasPrefix(kv, "GIT_") && !strings.HasPrefix(kv, "GOFASTR_") {
+			env = append(env, kv)
+		}
+	}
+	for _, m := range regexp.MustCompile(`\$\{?([A-Za-z_][A-Za-z0-9_]*)`).FindAllStringSubmatch(hook, -1) {
+		switch name := m[1]; {
+		case name == "PATH", name == "HOME", name == "TMPDIR", name == "PWD", name == "IFS",
+			name == "GOFASTR_AFFECTED_BASE", strings.HasPrefix(name, "GIT_"):
+		default:
+			env = append(env, name+"=1")
+		}
+	}
+	return env
 }
 
 func firstLine(err error) string {
