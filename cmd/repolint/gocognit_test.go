@@ -362,11 +362,15 @@ func TestHookStopsAtGateSeesWrappers(t *testing.T) {
 		t.Logf("%s: %v", name, firstLine(err))
 	}
 	held := strings.Replace(string(body), gate, gate+" &\nsleep 30", 1)
-	if err := hookStopsAtGateWithin(t, held, 2*time.Second); err == nil {
-		t.Error("backgrounded with a process that holds the output: the hook still counts as stopping at the gate")
-	} else {
-		t.Logf("backgrounded with a process that holds the output: %v", firstLine(err))
+	start := time.Now()
+	err = hookStopsAtGateWithin(t, held, 2*time.Second)
+	if took := time.Since(start); took > 15*time.Second {
+		t.Errorf("backgrounded with a process that holds the output: the run took %s, past its 2s timeout", took.Round(time.Second))
 	}
+	if err == nil {
+		t.Error("backgrounded with a process that holds the output: the hook still counts as stopping at the gate")
+	}
+	t.Logf("backgrounded with a process that holds the output: %v", firstLine(err))
 }
 
 // hookStopsAtGate runs hook twice, once with every variable it names set
