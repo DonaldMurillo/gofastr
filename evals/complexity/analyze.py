@@ -65,7 +65,14 @@ def clusters(sel):
 # commit, not the row, as the unit: the variances are cluster-robust
 # (sandwich) sums over commits, with the usual G/(G-1) correction.
 
+def too_few(sel, title):
+    commits = len({r["commit"] for r in sel})
+    if commits < 2:
+        print(f"\n### {title}\n\nSkipped: {commits} commit(s), and a commit-clustered interval needs at least two.")
+    return commits < 2
+
 def table(sel, outcome, title):
+    if too_few(sel, title): return
     w, y, n, loc = collections.defaultdict(float), collections.defaultdict(float), collections.Counter(), collections.defaultdict(list)
     cw = collections.defaultdict(lambda: collections.defaultdict(float))  # band -> commit -> weight
     outcome_of = {}
@@ -84,6 +91,7 @@ def table(sel, outcome, title):
         print(f"| {bname(i)} | {n[i]} | {w[i]:.0f} | {G} | {p:.3f} | {c-h:.3f}-{c+h:.3f} | {int(np.median(loc[i]))} |")
 
 def logit(sel, outcome, title):
+    if too_few(sel, title): return
     used = [i for i in range(len(BANDS)) if i not in REF]
     # With --area, each area of 300 rows or more gets a term, the largest is
     # the reference, and the smaller ones share one "other" term.

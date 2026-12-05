@@ -55,7 +55,7 @@ decisions:
   - id: fifteen-and-every-edit
     date: 2026-12-05
     status: accepted
-    decision: The threshold is 15, test files included, and a change that edits a function over 15 brings it to 15 or below in that change. The 3844 functions over 15 on 2026-12-05 are the baseline, less the 43 this branch had edited, which it brought under, leaving 3801.
+    decision: The threshold is 15, test files included, and a change that edits a function over 15 brings it to 15 or below in that change. The 3844 functions over 15 on 2026-12-05 are the baseline, less the 44 this branch had edited, which it brought under, leaving 3800.
     rejected:
       - option: Keep 30.
         why: In this repository's history (evals/complexity/results/2026-12-05.md) the odds that a change to a non-test function is a fix rise from 6 on with no single knee, and sit between about 1.3 and 2 times the 0-5 band's all the way from 11 to 50, so 30 marks nothing. 15 is a judgment, not a measured knee - 11-15 is the first band near 1.6, and 15 holds 38% of the fix weight while listing a tenth of the non-test functions; 10 would list a fifth.
