@@ -2,6 +2,7 @@ package framework
 
 import (
 	"context"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -59,25 +60,18 @@ func TestProjectEventUsesTheEventsEntityVersion(t *testing.T) {
 	if rec := viewed.Data.(map[string]any)["record"].(map[string]any); rec["card"] != "****" {
 		t.Errorf("projected card = %v, want the /v2 mask", rec["card"])
 	}
-	for _, v := range []string{"/v9", ""} {
-		other := map[string]any{}
-		for k, val := range data {
-			other[k] = val
-		}
-		other[event.DataKeyVersion] = v
-		if v == "" {
-			delete(other, event.DataKeyVersion)
-			app2 := NewApp(WithDB(db), WithoutDefaultMiddleware())
-			app2.GroupEntity(app2.Group("/v2"), "orders", entity.EntityConfig{Table: "orders",
-				Exposure: &entity.ExposureConfig{Public: true}, Fields: masked})
-			if _, ok := app2.ProjectEvent(context.Background(), event.Event{Type: ev.Type, Data: other}); ok {
-				t.Error("an unversioned event was projected through the only, versioned registration")
-			}
-			continue
-		}
-		if _, ok := app.ProjectEvent(context.Background(), event.Event{Type: ev.Type, Data: other}); ok {
-			t.Errorf("an event naming version %q, which is not registered, was projected", v)
-		}
+	other := maps.Clone(data)
+	other[event.DataKeyVersion] = "/v9"
+	if _, ok := app.ProjectEvent(context.Background(), event.Event{Type: ev.Type, Data: other}); ok {
+		t.Errorf("an event naming version %q, which is not registered, was projected", "/v9")
+	}
+	unversioned := maps.Clone(data)
+	delete(unversioned, event.DataKeyVersion)
+	app2 := NewApp(WithDB(db), WithoutDefaultMiddleware())
+	app2.GroupEntity(app2.Group("/v2"), "orders", entity.EntityConfig{Table: "orders",
+		Exposure: &entity.ExposureConfig{Public: true}, Fields: masked})
+	if _, ok := app2.ProjectEvent(context.Background(), event.Event{Type: ev.Type, Data: unversioned}); ok {
+		t.Error("an unversioned event was projected through the only, versioned registration")
 	}
 }
 

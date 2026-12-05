@@ -577,8 +577,10 @@ jobs:
       - name: Cognitive complexity (gocognit, baseline-gated)
         # make gocognit fails when a function crosses the threshold
         # (scripts/gocognit.sh sets it) without a line in
-        # scripts/gocognit-baseline.txt, or a listed function's score
-        # changes; a lower score needs --rebaseline. ~2s, no services.
+        # scripts/gocognit-baseline.txt, when a listed function's score
+        # changes (a lower one needs --rebaseline), or when the pull request
+        # edits a listed function without bringing it under. The base is
+        # GOFASTR_AFFECTED_BASE, fetched above. ~2s, no services.
         run: make gocognit
 
       - name: Linux desktop (CGO-free runtime and CLI)

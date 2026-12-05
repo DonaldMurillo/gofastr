@@ -118,55 +118,6 @@ var sqlKeywordNames = strings.Fields(`
 // and a list, and passes ValidateAppSpec, on SQLite and on Postgres. A
 // word that breaks on either engine belongs back in the refusal.
 func TestSQLKeywordsWorkAsNames(t *testing.T) {
-	// works reports whether an entity named table with one column named
-	// column migrates on db and then takes a create and a list: a word can
-	// pass the DDL and still break every query (SQLite's raise).
-	works := func(t *testing.T, db *sql.DB, table, column string) error {
-		app := framework.NewApp(framework.WithDB(db), framework.WithoutDefaultMiddleware())
-		cfg, err := framework.EntityDeclaration{Name: table, Fields: []framework.FieldDeclaration{{Name: column, Type: "string"}}}.Config()
-		if err != nil {
-			t.Fatalf("config %s.%s: %v", table, column, err)
-		}
-		app.Entity(table, cfg)
-		if err := framework.AutoMigrate(db, app.Registry); err != nil {
-			return err
-		}
-		ent, err := app.Registry.Get(table)
-		if err != nil {
-			t.Fatal(err)
-		}
-		h := framework.NewCrudHandler(ent, db)
-		ctx := context.Background()
-		if _, err := h.CreateOne(ctx, map[string]any{column: "x"}); err != nil {
-			return err
-		}
-		rows, err := h.ListAll(ctx, framework.ListOptions{
-			Filters: []filter.ParsedFilter{{Field: column, Op: filter.OpEq, Value: "x"}},
-			Sorts:   []filter.ParsedSort{{Field: column, Desc: true}},
-		})
-		if err != nil {
-			return err
-		}
-		// The row is keyed by the column's JSON spelling (current_date
-		// reads back as currentDate), so look for the value.
-		if len(rows) != 1 || !slices.Contains(slices.Collect(maps.Values(rows[0])), any("x")) {
-			return fmt.Errorf("list = %v, want the one row", rows)
-		}
-		return nil
-	}
-	probe := func(t *testing.T, db *sql.DB) {
-		if err := works(t, db, "widgets", "label"); err != nil {
-			t.Fatalf("a plain table and column do not work; the probe is broken: %v", err)
-		}
-		for _, w := range sqlKeywordNames {
-			if err := works(t, db, w, "label"); err != nil {
-				t.Errorf("table %q: %v", w, err)
-			}
-			if err := works(t, db, "t_"+w, w); err != nil {
-				t.Errorf("column %q: %v", w, err)
-			}
-		}
-	}
 	for _, w := range sqlKeywordNames {
 		bp := AppSpec{Entities: []framework.EntityDeclaration{{
 			Name:    w,
@@ -179,9 +130,62 @@ func TestSQLKeywordsWorkAsNames(t *testing.T) {
 	}
 	t.Run("sqlite", func(t *testing.T) {
 		db := sqltest.OpenMemory(t)
-		probe(t, db)
+		probeSQLKeywordNames(t, db)
 	})
 	t.Run("postgres", func(t *testing.T) {
-		probe(t, pgtest.DB(t))
+		probeSQLKeywordNames(t, pgtest.DB(t))
 	})
+}
+
+// probeSQLKeywordNames checks a plain table and column work on db, then
+// tries every keyword as a table name and as a column name.
+func probeSQLKeywordNames(t *testing.T, db *sql.DB) {
+	if err := sqlNameWorks(t, db, "widgets", "label"); err != nil {
+		t.Fatalf("a plain table and column do not work; the probe is broken: %v", err)
+	}
+	for _, w := range sqlKeywordNames {
+		if err := sqlNameWorks(t, db, w, "label"); err != nil {
+			t.Errorf("table %q: %v", w, err)
+		}
+		if err := sqlNameWorks(t, db, "t_"+w, w); err != nil {
+			t.Errorf("column %q: %v", w, err)
+		}
+	}
+}
+
+// sqlNameWorks reports whether an entity named table with one column named
+// column migrates on db and then takes a create and a list: a word can
+// pass the DDL and still break every query (SQLite's raise).
+func sqlNameWorks(t *testing.T, db *sql.DB, table, column string) error {
+	app := framework.NewApp(framework.WithDB(db), framework.WithoutDefaultMiddleware())
+	cfg, err := framework.EntityDeclaration{Name: table, Fields: []framework.FieldDeclaration{{Name: column, Type: "string"}}}.Config()
+	if err != nil {
+		t.Fatalf("config %s.%s: %v", table, column, err)
+	}
+	app.Entity(table, cfg)
+	if err := framework.AutoMigrate(db, app.Registry); err != nil {
+		return err
+	}
+	ent, err := app.Registry.Get(table)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := framework.NewCrudHandler(ent, db)
+	ctx := context.Background()
+	if _, err := h.CreateOne(ctx, map[string]any{column: "x"}); err != nil {
+		return err
+	}
+	rows, err := h.ListAll(ctx, framework.ListOptions{
+		Filters: []filter.ParsedFilter{{Field: column, Op: filter.OpEq, Value: "x"}},
+		Sorts:   []filter.ParsedSort{{Field: column, Desc: true}},
+	})
+	if err != nil {
+		return err
+	}
+	// The row is keyed by the column's JSON spelling (current_date
+	// reads back as currentDate), so look for the value.
+	if len(rows) != 1 || !slices.Contains(slices.Collect(maps.Values(rows[0])), any("x")) {
+		return fmt.Errorf("list = %v, want the one row", rows)
+	}
+	return nil
 }

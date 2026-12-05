@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -16,8 +17,10 @@ import (
 	_ "github.com/DonaldMurillo/gofastr/sqlite/stdlib"
 )
 
-//gofastr:test-reads internal/testapps/real-estate/gofastr.yml
-func TestPublicListingsOnlyActive(t *testing.T) {
+// realEstateApp boots the real-estate test app's entities on an in-memory
+// database and migrates them.
+func realEstateApp(t *testing.T) (*framework.App, *sql.DB) {
+	t.Helper()
 	spec, err := appspec.LoadAppSpec("../../internal/testapps/real-estate/gofastr.yml")
 	if err != nil {
 		t.Fatal(err)
@@ -34,10 +37,26 @@ func TestPublicListingsOnlyActive(t *testing.T) {
 	if err := framework.AutoMigrate(database, app.Registry); err != nil {
 		t.Fatal(err)
 	}
+	return app, database
+}
+
+func listingID(index int) string {
+	return fmt.Sprintf("00000000-0000-4000-8000-%012d", index)
+}
+
+func getAs(app *framework.App, caller context.Context, path string) *httptest.ResponseRecorder {
+	request := httptest.NewRequest(http.MethodGet, path, nil).WithContext(caller)
+	response := httptest.NewRecorder()
+	app.Router().ServeHTTP(response, request)
+	return response
+}
+
+//gofastr:test-reads internal/testapps/real-estate/gofastr.yml
+func TestPublicListingsOnlyActive(t *testing.T) {
+	app, database := realEstateApp(t)
 	statuses := []string{"draft", "active", "pending", "sold", "rented", "withdrawn"}
 	for index, status := range statuses {
-		id := fmt.Sprintf("00000000-0000-4000-8000-%012d", index)
-		if _, err := database.Exec(`INSERT INTO properties (id, title, slug, property_type, listing_type, price, address, city, status) VALUES (?, ?, ?, 'house', 'sale', 1, 'Test address', 'Test city', ?)`, id, status, status, status); err != nil {
+		if _, err := database.Exec(`INSERT INTO properties (id, title, slug, property_type, listing_type, price, address, city, status) VALUES (?, ?, ?, 'house', 'sale', 1, 'Test address', 'Test city', ?)`, listingID(index), status, status, status); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -49,34 +68,37 @@ func TestPublicListingsOnlyActive(t *testing.T) {
 	staff := access.WithRoles(access.WithPolicy(reader, policy), []string{"staff"})
 	for name, caller := range map[string]context.Context{"anonymous": context.Background(), "reader": reader, "staff": staff} {
 		t.Run(name, func(t *testing.T) {
-			request := httptest.NewRequest(http.MethodGet, "/properties", nil).WithContext(caller)
-			response := httptest.NewRecorder()
-			app.Router().ServeHTTP(response, request)
-			var envelope struct {
-				Data []map[string]any `json:"data"`
-			}
-			if err := json.Unmarshal(response.Body.Bytes(), &envelope); err != nil || response.Code != http.StatusOK {
-				t.Fatalf("list = %d, %v: %s", response.Code, err, response.Body.String())
-			}
-			want := 1
-			if name == "staff" {
-				want = len(statuses)
-			}
-			if len(envelope.Data) != want {
-				t.Errorf("%s sees %d listings; want %d", name, len(envelope.Data), want)
-			}
-			for index, status := range statuses {
-				request := httptest.NewRequest(http.MethodGet, fmt.Sprintf("/properties/00000000-0000-4000-8000-%012d", index), nil).WithContext(caller)
-				response := httptest.NewRecorder()
-				app.Router().ServeHTTP(response, request)
-				want := http.StatusNotFound
-				if name == "staff" || status == "active" {
-					want = http.StatusOK
-				}
-				if response.Code != want {
-					t.Errorf("%s reads %s = %d; want %d: %s", name, status, response.Code, want, response.Body.String())
-				}
-			}
+			checkListingVisibility(t, app, name, caller, statuses)
 		})
+	}
+}
+
+// checkListingVisibility asserts staff see every listing in the list and
+// by id, and everyone else sees only the active one.
+func checkListingVisibility(t *testing.T, app *framework.App, name string, caller context.Context, statuses []string) {
+	t.Helper()
+	response := getAs(app, caller, "/properties")
+	var envelope struct {
+		Data []map[string]any `json:"data"`
+	}
+	if err := json.Unmarshal(response.Body.Bytes(), &envelope); err != nil || response.Code != http.StatusOK {
+		t.Fatalf("list = %d, %v: %s", response.Code, err, response.Body.String())
+	}
+	want := 1
+	if name == "staff" {
+		want = len(statuses)
+	}
+	if len(envelope.Data) != want {
+		t.Errorf("%s sees %d listings; want %d", name, len(envelope.Data), want)
+	}
+	for index, status := range statuses {
+		response := getAs(app, caller, "/properties/"+listingID(index))
+		want := http.StatusNotFound
+		if name == "staff" || status == "active" {
+			want = http.StatusOK
+		}
+		if response.Code != want {
+			t.Errorf("%s reads %s = %d; want %d: %s", name, status, response.Code, want, response.Body.String())
+		}
 	}
 }

@@ -1,9 +1,7 @@
 package auth
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -30,35 +28,19 @@ func TestSoftDeletedUserCannotSignIn(t *testing.T) {
 		t.Fatalf("create users: %v", err)
 	}
 	users := NewEntityUserStore(db, "users")
-	mgr := New(AuthConfig{
+	mgr := initAuthManager(t, AuthConfig{
 		JWTSecret:     "softdelete-test-secret",
 		SessionTTL:    time.Hour,
 		SessionCookie: "session_id",
 		UserStore:     users,
 		SessionStore:  NewEntitySessionStore(db, "sessions"),
-	})
-	mgr.Use(NewCorePlugin())
-	if err := mgr.Init(nil); err != nil {
-		t.Fatalf("init auth: %v", err)
-	}
+	}, NewCorePlugin())
 	ctx := context.Background()
-	hash, err := HashPassword("securepass123")
-	if err != nil {
-		t.Fatalf("hash: %v", err)
-	}
-	u, err := users.CreateUser(ctx, "gone@example.com", hash, []string{"user"})
-	if err != nil {
-		t.Fatalf("CreateUser: %v", err)
-	}
+	u := seedUser(t, users, "gone@example.com", "securepass123")
 	r := mountRoutes(mgr)
 
 	login := func() *httptest.ResponseRecorder {
-		body, _ := json.Marshal(map[string]string{"email": "gone@example.com", "password": "securepass123"})
-		req := httptest.NewRequest(http.MethodPost, "/auth/login", bytes.NewReader(body))
-		req.Header.Set("Content-Type", "application/json")
-		rr := httptest.NewRecorder()
-		r.ServeHTTP(rr, req)
-		return rr
+		return postAuthJSON(r, "/auth/login", map[string]string{"email": "gone@example.com", "password": "securepass123"}, "application/json")
 	}
 	me := func(session string) int {
 		req := httptest.NewRequest(http.MethodGet, "/auth/me", nil)
@@ -71,12 +53,7 @@ func TestSoftDeletedUserCannotSignIn(t *testing.T) {
 	if rr.Code != http.StatusOK {
 		t.Fatalf("setup: login = %d (body=%s)", rr.Code, rr.Body.String())
 	}
-	var session string
-	for _, c := range rr.Result().Cookies() {
-		if c.Name == "session_id" {
-			session = c.Value
-		}
-	}
+	session := mintedSession(rr)
 	if code := me(session); code != http.StatusOK {
 		t.Fatalf("setup: /auth/me = %d", code)
 	}

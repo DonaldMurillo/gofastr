@@ -35,7 +35,8 @@ func newGateRepo(t *testing.T, script string) *gateRepo {
 	writeTestFile(t, dir, "scripts/"+script, string(src))
 	var env []string
 	for _, kv := range os.Environ() {
-		if !strings.HasPrefix(kv, "GOWORK=") && !strings.HasPrefix(kv, "GOFLAGS=") {
+		// CI's pull request base names a commit the fixture repo lacks.
+		if !strings.HasPrefix(kv, "GOWORK=") && !strings.HasPrefix(kv, "GOFLAGS=") && !strings.HasPrefix(kv, "GOFASTR_AFFECTED_BASE=") {
 			env = append(env, kv)
 		}
 	}
@@ -59,14 +60,31 @@ func (g *gateRepo) run(args ...string) (string, error) {
 	return string(out), err
 }
 
-// mustFail runs the gate and fails the test unless the gate fails saying want.
-func (g *gateRepo) mustFail(why, want string) string {
+// mustFail runs the gate with args and fails the test unless the gate
+// fails saying want.
+func (g *gateRepo) mustFail(why, want string, args ...string) string {
 	g.t.Helper()
-	out, err := g.run()
+	out, err := g.run(args...)
 	if err == nil || !strings.Contains(out, want) {
 		g.t.Fatalf("%s passed, or its failure lacks %q: %v\n%s", why, want, err, out)
 	}
 	return out
+}
+
+// mustPass runs the gate with args and fails the test if the gate fails.
+func (g *gateRepo) mustPass(why string, args ...string) string {
+	g.t.Helper()
+	out, err := g.run(args...)
+	if err != nil {
+		g.t.Fatalf("%s failed the gate: %v\n%s", why, err, out)
+	}
+	return out
+}
+
+// write writes body to the file at rel in the repository.
+func (g *gateRepo) write(rel, body string) {
+	g.t.Helper()
+	writeTestFile(g.t, g.dir, rel, body)
 }
 
 // read returns the file at rel in the repository.

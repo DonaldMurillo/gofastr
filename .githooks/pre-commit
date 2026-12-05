@@ -3,7 +3,8 @@
 #
 # Runs the same blocking steps as .github/workflows/ci.yml's first job
 # (build, gofmt on tracked files, vet, the deterministic test sweep,
-# coverage floors) plus a secrets/sensitive-file scan, so a commit that
+# coverage floors), the lint job's cognitive-complexity gate, plus a
+# secrets/sensitive-file scan, so a commit that
 # would fail CI fails HERE first. Keep the test command in sync with the
 # workflow when editing either.
 #
@@ -115,6 +116,15 @@ if [ -n "$gofmt_output" ]; then
   exit 1
 fi
 pass "Code formatted"
+
+# ---- 2b. Cognitive complexity ----
+# The same gate as CI, with no skip variable: no function may cross the
+# threshold, and a function over it that this branch edits must come under
+# (primitives/tools/gocognit/primitive.yml). It reads the working tree
+# against the branch point, like the vet and test steps.
+echo ""
+./scripts/gocognit.sh || { fail "Cognitive complexity gate (scripts/gocognit.sh)"; exit 1; }
+pass "Cognitive complexity gate"
 
 # ---- 3. Secret/credential scanning ----
 echo ""

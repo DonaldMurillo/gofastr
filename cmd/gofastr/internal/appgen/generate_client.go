@@ -548,55 +548,10 @@ func renderClientEntity(decl framework.EntityDeclaration, decls []framework.Enti
 	var sb strings.Builder
 
 	keyIsID := appspec.DeclKeyIsID(decl)
-	sb.WriteString(fmt.Sprintf("type %s struct {\n", struct_))
-	if keyIsID {
-		sb.WriteString("\tID " + goIDType(decl) + " `json:\"id\"`\n")
-	}
-	for _, field := range responseFields(decl) {
-		if (keyIsID && field.Name == "id") || field.Hidden {
-			continue
-		}
-		typ := goTypeForField(field.Type)
-		if !readFieldTakesValue(decl, field) {
-			typ = "*" + typ
-		}
-		sb.WriteString(fmt.Sprintf("\t%s %s `json:\"%s,omitempty\"`\n",
-			appspec.ToCamelCase(field.Name),
-			typ,
-			appspec.WireKey(field.Name)))
-	}
-	relField, relDecode := renderClientRelationDecode(decl, decls, struct_)
-	sb.WriteString(relField)
-	sb.WriteString("}\n\n")
-	sb.WriteString(relDecode)
-	sb.WriteString(fmt.Sprintf("type %sInput struct {\n", struct_))
-	for _, field := range decl.Fields {
-		if field.Hidden || dropCreate(field) {
-			continue
-		}
-		if inputTakesValue(field) {
-			sb.WriteString(fmt.Sprintf("\t%s %s `json:\"%s\"`\n",
-				appspec.ToCamelCase(field.Name),
-				goTypeForField(field.Type),
-				appspec.WireKey(field.Name)))
-			continue
-		}
-		sb.WriteString(fmt.Sprintf("\t%s %s `json:\"%s,omitempty\"`\n",
-			appspec.ToCamelCase(field.Name),
-			goPatchPointerTypeForField(field.Type),
-			appspec.WireKey(field.Name)))
-	}
-	sb.WriteString("}\n\n")
+	writeClientRecordStruct(&sb, decl, decls, struct_)
+	writeClientInputStruct(&sb, decl, struct_, dropCreate)
 	sb.WriteString(fmt.Sprintf("type %sPatch struct {\n", struct_))
-	for _, field := range decl.Fields {
-		if field.Hidden || dropUpdate(field) {
-			continue
-		}
-		sb.WriteString(fmt.Sprintf("\t%s %s `json:\"%s,omitempty\"`\n",
-			appspec.ToCamelCase(field.Name),
-			goPatchPointerTypeForField(field.Type),
-			appspec.WireKey(field.Name)))
-	}
+	writeClientPatchFields(&sb, decl, dropUpdate)
 	sb.WriteString("}\n\n")
 
 	sb.WriteString(fmt.Sprintf("type %sListResponse struct {\n", struct_))
@@ -658,23 +613,8 @@ func (c *Client) Delete%s(ctx context.Context, %s) error {
 `, struct_, keyDoc(decl), struct_, keyParams, keyPath))
 
 	sb.WriteString(fmt.Sprintf("type %sBatchPatch struct {\n", struct_))
-	if keyIsID {
-		sb.WriteString("\tID " + goIDType(decl) + " `json:\"id\"`\n")
-	} else {
-		for _, k := range declKeyCols(decl) {
-			sb.WriteString(fmt.Sprintf("\t%s %s `json:\"%s\"`\n",
-				appspec.ToCamelCase(k.Name), goTypeForField(k.Field.Type), appspec.WireKey(k.Name)))
-		}
-	}
-	for _, field := range decl.Fields {
-		if field.Hidden || dropUpdate(field) {
-			continue
-		}
-		sb.WriteString(fmt.Sprintf("\t%s %s `json:\"%s,omitempty\"`\n",
-			appspec.ToCamelCase(field.Name),
-			goPatchPointerTypeForField(field.Type),
-			appspec.WireKey(field.Name)))
-	}
+	writeClientBatchKeyFields(&sb, decl, keyIsID)
+	writeClientPatchFields(&sb, decl, dropUpdate)
 	sb.WriteString("}\n\n")
 
 	sb.WriteString(fmt.Sprintf(`// BatchCreate%s creates up to 100 records atomically (one transaction).
@@ -717,12 +657,23 @@ func (c *Client) Watch%s(ctx context.Context, fn func(event string, data []byte)
 
 `, struct_, struct_, route))
 
+	writeClientTransitions(&sb, decl, struct_, keyPath, keyParams)
+
+	for _, ep := range sdkEndpoints(decl) {
+		sb.WriteString(renderClientEndpoint(ep, route))
+	}
+
+	sb.WriteString(renderClientUploads(decl, route))
+	return sb.String()
+}
+
+func writeClientTransitions(sb *strings.Builder, decl framework.EntityDeclaration, struct_, keyPath, keyParams string) {
 	for _, t := range crud.RoutableTransitions(decl.States) {
 		what := fmt.Sprintf("%s: %s → %s", goCommentSafe(decl.States.Field), goCommentSafe(strings.Join(t.From, "|")), goCommentSafe(t.To))
 		if t.Stamp != "" {
 			what += ", stamps " + goCommentSafe(t.Stamp)
 		}
-		fmt.Fprintf(&sb, `// %[1]s%[2]s runs the %[3]q move on the record at %[7]s (%[4]s).
+		fmt.Fprintf(sb, `// %[1]s%[2]s runs the %[3]q move on the record at %[7]s (%[4]s).
 // The server writes the state and any stamp; the request sends an empty
 // JSON body (the route requires the content type).
 func (c *Client) %[1]s%[2]s(ctx context.Context, %[6]s) (%[2]s, error) {
@@ -732,11 +683,73 @@ func (c *Client) %[1]s%[2]s(ctx context.Context, %[6]s) (%[2]s, error) {
 
 `, appspec.ToCamelCase(t.Key), struct_, t.Key, what, keyPath, keyParams, keyDoc(decl))
 	}
+}
 
-	for _, ep := range sdkEndpoints(decl) {
-		sb.WriteString(renderClientEndpoint(ep, route))
+func writeClientRecordStruct(sb *strings.Builder, decl framework.EntityDeclaration, decls []framework.EntityDeclaration, struct_ string) {
+	keyIsID := appspec.DeclKeyIsID(decl)
+	sb.WriteString(fmt.Sprintf("type %s struct {\n", struct_))
+	if keyIsID {
+		sb.WriteString("\tID " + goIDType(decl) + " `json:\"id\"`\n")
 	}
+	for _, field := range responseFields(decl) {
+		if (keyIsID && field.Name == "id") || field.Hidden {
+			continue
+		}
+		typ := goTypeForField(field.Type)
+		if !readFieldTakesValue(decl, field) {
+			typ = "*" + typ
+		}
+		sb.WriteString(fmt.Sprintf("\t%s %s `json:\"%s,omitempty\"`\n",
+			appspec.ToCamelCase(field.Name),
+			typ,
+			appspec.WireKey(field.Name)))
+	}
+	relField, relDecode := renderClientRelationDecode(decl, decls, struct_)
+	sb.WriteString(relField)
+	sb.WriteString("}\n\n")
+	sb.WriteString(relDecode)
+}
 
-	sb.WriteString(renderClientUploads(decl, route))
-	return sb.String()
+func writeClientInputStruct(sb *strings.Builder, decl framework.EntityDeclaration, struct_ string, dropCreate func(framework.FieldDeclaration) bool) {
+	sb.WriteString(fmt.Sprintf("type %sInput struct {\n", struct_))
+	for _, field := range decl.Fields {
+		if field.Hidden || dropCreate(field) {
+			continue
+		}
+		if inputTakesValue(field) {
+			sb.WriteString(fmt.Sprintf("\t%s %s `json:\"%s\"`\n",
+				appspec.ToCamelCase(field.Name),
+				goTypeForField(field.Type),
+				appspec.WireKey(field.Name)))
+			continue
+		}
+		sb.WriteString(fmt.Sprintf("\t%s %s `json:\"%s,omitempty\"`\n",
+			appspec.ToCamelCase(field.Name),
+			goPatchPointerTypeForField(field.Type),
+			appspec.WireKey(field.Name)))
+	}
+	sb.WriteString("}\n\n")
+}
+
+func writeClientPatchFields(sb *strings.Builder, decl framework.EntityDeclaration, dropUpdate func(framework.FieldDeclaration) bool) {
+	for _, field := range decl.Fields {
+		if field.Hidden || dropUpdate(field) {
+			continue
+		}
+		sb.WriteString(fmt.Sprintf("\t%s %s `json:\"%s,omitempty\"`\n",
+			appspec.ToCamelCase(field.Name),
+			goPatchPointerTypeForField(field.Type),
+			appspec.WireKey(field.Name)))
+	}
+}
+
+func writeClientBatchKeyFields(sb *strings.Builder, decl framework.EntityDeclaration, keyIsID bool) {
+	if keyIsID {
+		sb.WriteString("\tID " + goIDType(decl) + " `json:\"id\"`\n")
+		return
+	}
+	for _, k := range declKeyCols(decl) {
+		sb.WriteString(fmt.Sprintf("\t%s %s `json:\"%s\"`\n",
+			appspec.ToCamelCase(k.Name), goTypeForField(k.Field.Type), appspec.WireKey(k.Name)))
+	}
 }

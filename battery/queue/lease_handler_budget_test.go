@@ -20,10 +20,6 @@ import (
 // valid alone, so neither one's own check can see it: NewDBQueue refuses
 // the pairing, and SetLeaseTimeout keeps the lease it had.
 func TestHandlerBudgetMustFitInsideLease(t *testing.T) {
-	open := func(opts ...DBQueueOption) (*DBQueue, error) {
-		db := sqltest.OpenMemory(t)
-		return NewDBQueue(db, opts...)
-	}
 	for _, tc := range []struct {
 		name string
 		opts []DBQueueOption
@@ -33,7 +29,7 @@ func TestHandlerBudgetMustFitInsideLease(t *testing.T) {
 		{"lease set after the budget", []DBQueueOption{WithDBHandlerTimeout(2 * time.Minute), WithLeaseTimeout(time.Minute)}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			q, err := open(tc.opts...)
+			q, err := openBudgetQueue(t, tc.opts...)
 			if err == nil {
 				t.Fatalf("NewDBQueue accepted a handler budget no shorter than the lease (lease %s, budget %s)", q.lease, q.handlerTimeout)
 			}
@@ -51,29 +47,38 @@ func TestHandlerBudgetMustFitInsideLease(t *testing.T) {
 		{"defaults", nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if _, err := open(tc.opts...); err != nil {
+			if _, err := openBudgetQueue(t, tc.opts...); err != nil {
 				t.Fatalf("NewDBQueue refused a lease that covers the handler budget: %v", err)
 			}
 		})
 	}
 
-	t.Run("setter keeps the lease", func(t *testing.T) {
-		var logs bytes.Buffer
-		q, err := open(WithDBHandlerTimeout(time.Minute),
-			WithDBLogger(slog.New(slog.NewTextHandler(&logs, nil))))
-		if err != nil {
-			t.Fatal(err)
-		}
-		q.SetLeaseTimeout(30 * time.Second)
-		if got := q.leaseTimeout(); got != 5*time.Minute {
-			t.Errorf("SetLeaseTimeout(30s) under a 1m handler budget left the lease at %s, want the 5m it had", got)
-		}
-		if !strings.Contains(logs.String(), "lease") {
-			t.Errorf("the refused lease was not logged: %q", logs.String())
-		}
-		q.SetLeaseTimeout(90 * time.Second)
-		if got := q.leaseTimeout(); got != 90*time.Second {
-			t.Errorf("SetLeaseTimeout(90s) over a 1m budget: lease %s, want 90s", got)
-		}
-	})
+	t.Run("setter keeps the lease", assertSetterKeepsLease)
+}
+
+func openBudgetQueue(t *testing.T, opts ...DBQueueOption) (*DBQueue, error) {
+	db := sqltest.OpenMemory(t)
+	return NewDBQueue(db, opts...)
+}
+
+// assertSetterKeepsLease checks SetLeaseTimeout refuses, and logs, a lease
+// no longer than the handler budget, and accepts one that covers it.
+func assertSetterKeepsLease(t *testing.T) {
+	var logs bytes.Buffer
+	q, err := openBudgetQueue(t, WithDBHandlerTimeout(time.Minute),
+		WithDBLogger(slog.New(slog.NewTextHandler(&logs, nil))))
+	if err != nil {
+		t.Fatal(err)
+	}
+	q.SetLeaseTimeout(30 * time.Second)
+	if got := q.leaseTimeout(); got != 5*time.Minute {
+		t.Errorf("SetLeaseTimeout(30s) under a 1m handler budget left the lease at %s, want the 5m it had", got)
+	}
+	if !strings.Contains(logs.String(), "lease") {
+		t.Errorf("the refused lease was not logged: %q", logs.String())
+	}
+	q.SetLeaseTimeout(90 * time.Second)
+	if got := q.leaseTimeout(); got != 90*time.Second {
+		t.Errorf("SetLeaseTimeout(90s) over a 1m budget: lease %s, want 90s", got)
+	}
 }
