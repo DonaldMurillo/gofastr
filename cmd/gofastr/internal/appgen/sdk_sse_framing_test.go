@@ -53,16 +53,7 @@ func TestSDKWatchPreservesSSEData(t *testing.T) {
 	env := append(os.Environ(), "SSE_URL="+srv.URL, "SSE_WANT="+string(want))
 	decls := bodyCapFixtureDecls()
 	t.Run("go", func(t *testing.T) {
-		dir := t.TempDir()
-		clitest.WriteTestFile(t, filepath.Join(dir, "go.mod"), "module example.com/client\n\ngo 1.21\n")
-		clitest.WriteTestFile(t, filepath.Join(dir, "client.go"), renderClient(decls))
-		clitest.WriteTestFile(t, filepath.Join(dir, "sse_test.go"), clientSSEFramingTest)
-		cmd := exec.Command("go", "test", "-count=1", ".")
-		cmd.Dir = dir
-		cmd.Env = append(env, "GOFLAGS=-mod=mod", "GOTOOLCHAIN=local")
-		if out, err := cmd.CombinedOutput(); err != nil {
-			t.Fatalf("generated client: %v\n%s", err, out)
-		}
+		runGeneratedClientTest(t, decls, "sse_test.go", clientSSEFramingTest, env...)
 	})
 	t.Run("js", func(t *testing.T) {
 		node, err := exec.LookPath("node")

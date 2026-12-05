@@ -17,6 +17,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/entity"
 	"github.com/DonaldMurillo/gofastr/framework/event"
 	"github.com/DonaldMurillo/gofastr/framework/outbox"
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 )
 
 // ──────────────────────────────────────────────────────────────────────
@@ -164,12 +165,7 @@ func startOnRandomPort(t *testing.T, app *App) (addr string, stop func()) {
 
 func sqliteDB(t *testing.T) *sql.DB {
 	t.Helper()
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Skip("sqlite3 driver not available")
-	}
-	db.SetMaxOpenConns(1)
-	t.Cleanup(func() { _ = db.Close() })
+	db := sqltest.OpenMemory(t)
 	return db
 }
 

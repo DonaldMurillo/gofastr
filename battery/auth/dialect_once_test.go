@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/DonaldMurillo/gofastr/framework/migrate"
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 	_ "github.com/DonaldMurillo/gofastr/sqlite/stdlib"
 )
 
@@ -27,10 +28,7 @@ type probeConnector struct {
 
 func newProbeDB(t *testing.T) (*sql.DB, *probeConnector) {
 	t.Helper()
-	open, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Fatal(err)
-	}
+	open := sqltest.OpenMemory(t)
 	c := &probeConnector{base: open.Driver()}
 	_ = open.Close()
 	c.mode.Store("")

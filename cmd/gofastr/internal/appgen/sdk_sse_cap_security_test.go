@@ -7,7 +7,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/clitest"
 	"github.com/DonaldMurillo/gofastr/framework"
 )
 
@@ -103,16 +102,7 @@ func TestWatchBoundsSingleDataLine(t *testing.T) {
 // data), generate_client.go watchSSE (event data).
 func TestSDKClientsBoundSSEEventData(t *testing.T) {
 	t.Run("go", func(t *testing.T) {
-		dir := t.TempDir()
-		clitest.WriteTestFile(t, filepath.Join(dir, "go.mod"), "module example.com/client\n\ngo 1.21\n")
-		clitest.WriteTestFile(t, filepath.Join(dir, "client.go"), renderClient(bodyCapFixtureDecls()))
-		clitest.WriteTestFile(t, filepath.Join(dir, "sse_test.go"), clientSSECapTest)
-		cmd := exec.Command("go", "test", "-count=1", ".")
-		cmd.Dir = dir
-		cmd.Env = append(os.Environ(), "GOFLAGS=-mod=mod", "GOTOOLCHAIN=local")
-		if out, err := cmd.CombinedOutput(); err != nil {
-			t.Fatalf("generated client: %v\n%s", err, out)
-		}
+		runGeneratedClientTest(t, bodyCapFixtureDecls(), "sse_test.go", clientSSECapTest)
 	})
 	t.Run("js", func(t *testing.T) {
 		node, err := exec.LookPath("node")

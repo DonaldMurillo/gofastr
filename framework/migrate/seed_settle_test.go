@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/DonaldMurillo/gofastr/core/schema"
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 )
 
 // A shutdown that lands as a seed finishes must not drop its ledger row:
@@ -13,12 +14,7 @@ import (
 // cancelled, and the next boot seeded again (2026-10-27 bug bash,
 // settlectx).
 func TestSeedLedgerSurvivesCancel(t *testing.T) {
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Skip("sqlite3 driver not available")
-	}
-	db.SetMaxOpenConns(1)
-	t.Cleanup(func() { db.Close() })
+	db := sqltest.OpenMemory(t)
 	if _, err := db.Exec("CREATE TABLE posts (id TEXT PRIMARY KEY, title TEXT)"); err != nil {
 		t.Fatalf("create table: %v", err)
 	}

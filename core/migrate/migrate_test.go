@@ -2,7 +2,6 @@ package migrate
 
 import (
 	"context"
-	"database/sql"
 	"fmt"
 	"regexp"
 	"strings"
@@ -10,6 +9,8 @@ import (
 	"time"
 
 	"github.com/DATA-DOG/go-sqlmock"
+
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 	_ "github.com/DonaldMurillo/gofastr/sqlite/stdlib"
 )
 
@@ -497,11 +498,7 @@ func TestNowFunc(t *testing.T) {
 }
 
 func TestSQLiteIntegration(t *testing.T) {
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Fatalf("open sqlite: %v", err)
-	}
-	defer db.Close()
+	db := sqltest.OpenMemory(t)
 
 	m := New(db, WithDialect(DialectSQLite))
 
@@ -535,33 +532,8 @@ func TestSQLiteIntegration(t *testing.T) {
 	}
 
 	// Verify the users table has the email column.
-	rows, err := db.QueryContext(ctx, "SELECT name FROM pragma_table_info('users') ORDER BY cid")
-	if err != nil {
-		t.Fatalf("pragma_table_info: %v", err)
-	}
-	defer rows.Close()
-	var columns []string
-	for rows.Next() {
-		var colName string
-		if err := rows.Scan(&colName); err != nil {
-			t.Fatalf("scan: %v", err)
-		}
-		columns = append(columns, colName)
-	}
-	if err := rows.Err(); err != nil {
-		t.Fatalf("iterate rows: %v", err)
-	}
-
-	expectedCols := map[string]bool{"id": true, "name": true, "email": true}
-	for _, col := range columns {
-		if !expectedCols[col] {
-			t.Errorf("unexpected column %q", col)
-		}
-		delete(expectedCols, col)
-	}
-	if len(expectedCols) > 0 {
-		t.Errorf("missing columns: %v", expectedCols)
-	}
+	columns := sqltest.Column(t, db, "SELECT name FROM pragma_table_info('users') ORDER BY cid")
+	assertColumnSet(t, columns, "id", "name", "email")
 
 	// Verify status.
 	status, err := m.Status(ctx)
@@ -604,12 +576,27 @@ func TestSQLiteIntegration(t *testing.T) {
 	}
 }
 
-func TestSQLiteCreateMigrationsTable(t *testing.T) {
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Fatalf("open sqlite: %v", err)
+// assertColumnSet reports each column outside want and each wanted column
+// missing from columns.
+func assertColumnSet(t *testing.T, columns []string, want ...string) {
+	t.Helper()
+	expectedCols := map[string]bool{}
+	for _, col := range want {
+		expectedCols[col] = true
 	}
-	defer db.Close()
+	for _, col := range columns {
+		if !expectedCols[col] {
+			t.Errorf("unexpected column %q", col)
+		}
+		delete(expectedCols, col)
+	}
+	if len(expectedCols) > 0 {
+		t.Errorf("missing columns: %v", expectedCols)
+	}
+}
+
+func TestSQLiteCreateMigrationsTable(t *testing.T) {
+	db := sqltest.OpenMemory(t)
 
 	m := New(db, WithDialect(DialectSQLite))
 	ctx := context.Background()

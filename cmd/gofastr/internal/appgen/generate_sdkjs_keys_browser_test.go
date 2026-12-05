@@ -1,7 +1,6 @@
 package appgen
 
 import (
-	"database/sql"
 	"fmt"
 	"net"
 	"net/http"
@@ -11,6 +10,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/schema"
 	"github.com/DonaldMurillo/gofastr/framework"
 	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 	_ "github.com/DonaldMurillo/gofastr/sqlite/stdlib"
 	"github.com/chromedp/chromedp"
 )
@@ -67,12 +67,7 @@ func TestJSSDKCompositeKeys(t *testing.T) {
 		}
 	}
 
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Fatal(err)
-	}
-	db.SetMaxOpenConns(1)
-	defer db.Close()
+	db := sqltest.OpenMemory(t)
 	app := framework.NewApp(framework.WithDB(db), framework.WithoutDefaultMiddleware())
 	app.Entity("enrollments", framework.EntityConfig{
 		Table:      "enrollments",

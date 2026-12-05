@@ -16,17 +16,14 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/schema"
 	"github.com/DonaldMurillo/gofastr/framework/entity"
 	"github.com/DonaldMurillo/gofastr/framework/migrate"
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 )
 
 // openSQLiteMem opens an in-memory SQLite DB pinned to a single connection so
 // every query shares the same :memory: database.
 func openSQLiteMem(t *testing.T) *sql.DB {
 	t.Helper()
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Skipf("sqlite3 driver not available: %v", err)
-	}
-	db.SetMaxOpenConns(1)
+	db := sqltest.OpenMemory(t)
 	return db
 }
 

@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/DonaldMurillo/gofastr/core/i18n"
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 
 	"github.com/DonaldMurillo/gofastr/battery/auth"
 	_ "github.com/DonaldMurillo/gofastr/sqlite/stdlib"
@@ -24,12 +25,8 @@ import (
 // hardcoded "users" default.
 func setupSQLite(t *testing.T) *sql.DB {
 	t.Helper()
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Fatalf("open sqlite: %v", err)
-	}
-	t.Cleanup(func() { db.Close() })
-	_, err = db.Exec(`CREATE TABLE auth_users (
+	db := sqltest.OpenMemory(t)
+	_, err := db.Exec(`CREATE TABLE auth_users (
 		id TEXT PRIMARY KEY,
 		email TEXT UNIQUE NOT NULL,
 		password_hash TEXT NOT NULL DEFAULT '',
@@ -486,12 +483,8 @@ func TestRender_PageContainsComponents(t *testing.T) {
 // table name is host-configurable, so any custom name must work.
 func TestAdminStep_CustomTableName(t *testing.T) {
 	const customTable = "my_app_users"
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Fatalf("open sqlite: %v", err)
-	}
-	t.Cleanup(func() { db.Close() })
-	_, err = db.Exec(`CREATE TABLE ` + customTable + ` (
+	db := sqltest.OpenMemory(t)
+	_, err := db.Exec(`CREATE TABLE ` + customTable + ` (
 		id TEXT PRIMARY KEY,
 		email TEXT UNIQUE NOT NULL,
 		password_hash TEXT NOT NULL DEFAULT '',

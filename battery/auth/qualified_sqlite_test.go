@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"testing"
 
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 	_ "github.com/DonaldMurillo/gofastr/sqlite/stdlib"
 )
 
@@ -41,12 +42,7 @@ func TestSQLiteQualifiedTableIndexes(t *testing.T) {
 	}
 	for _, s := range stores {
 		t.Run(s.name, func(t *testing.T) {
-			db, err := sql.Open("sqlite3", ":memory:")
-			if err != nil {
-				t.Fatal(err)
-			}
-			db.SetMaxOpenConns(1)
-			t.Cleanup(func() { _ = db.Close() })
+			db := sqltest.OpenMemory(t)
 			if err := s.ensure(db); err != nil {
 				t.Fatalf("schema-qualified table: %v", err)
 			}

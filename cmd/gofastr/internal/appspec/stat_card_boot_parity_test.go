@@ -1,13 +1,13 @@
 package appspec
 
 import (
-	"database/sql"
 	"strings"
 	"testing"
 
 	coreyaml "github.com/DonaldMurillo/gofastr/core/yaml"
 	"github.com/DonaldMurillo/gofastr/framework"
 	"github.com/DonaldMurillo/gofastr/framework/entityui"
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 	_ "github.com/DonaldMurillo/gofastr/sqlite/stdlib"
 )
 
@@ -87,11 +87,7 @@ func chartBlock(entity, groupBy string) string {
 // the generated screens check their cards with at boot.
 func bootUI(t *testing.T, bp AppSpec) *entityui.UI {
 	t.Helper()
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { db.Close() })
+	db := sqltest.OpenMemory(t)
 	app := framework.NewApp(framework.WithDB(db), framework.WithoutDefaultMiddleware())
 	for _, decl := range bp.Entities {
 		cfg, err := decl.Config()

@@ -11,6 +11,7 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/core/schema"
 	"github.com/DonaldMurillo/gofastr/framework/entity"
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 )
 
 type formHookRow struct {
@@ -25,11 +26,7 @@ type formHookRow struct {
 // number cleanup ran, so a blank optional int, a filled "2" and a
 // checkbox's "true" each failed with a 400 that named the Go type.
 func TestTypedHookTakesFormShapedBody(t *testing.T) {
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Skip("sqlite3 driver not available")
-	}
-	t.Cleanup(func() { db.Close() })
+	db := sqltest.OpenMemory(t)
 	if _, err := db.Exec(`CREATE TABLE forms (
 		id TEXT PRIMARY KEY, title TEXT, count INTEGER, done INTEGER, ratio REAL,
 		created_at TEXT, updated_at TEXT)`); err != nil {
@@ -52,29 +49,11 @@ func TestTypedHookTakesFormShapedBody(t *testing.T) {
 		return nil
 	})
 
-	send := func(method, path, body string, want int) map[string]any {
-		t.Helper()
-		req := widgetTestUser(httptest.NewRequest(method, path, strings.NewReader(body)))
-		req.Header.Set("Content-Type", "application/json")
-		rec := httptest.NewRecorder()
-		app.Router().ServeHTTP(rec, req)
-		if rec.Code != want {
-			t.Fatalf("%s %s %s = %d, want %d: %s", method, path, body, rec.Code, want, rec.Body.String())
-		}
-		var out struct {
-			Data map[string]any `json:"data"`
-		}
-		if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
-			t.Fatalf("decode %s: %v", rec.Body.String(), err)
-		}
-		return out.Data
-	}
-
-	row := send(http.MethodPost, "/forms", `{"title":"a","count":"","done":"true","ratio":""}`, http.StatusCreated)
+	row := formJSONData(t, app, http.MethodPost, "/forms", `{"title":"a","count":"","done":"true","ratio":""}`, http.StatusCreated)
 	if row["count"] != nil || row["done"] != true {
 		t.Errorf("create with blanks: count = %#v, done = %#v; want null and true", row["count"], row["done"])
 	}
-	row = send(http.MethodPost, "/forms", `{"title":"b","count":"2","done":"false","ratio":"1.5"}`, http.StatusCreated)
+	row = formJSONData(t, app, http.MethodPost, "/forms", `{"title":"b","count":"2","done":"false","ratio":"1.5"}`, http.StatusCreated)
 	if row["count"] != float64(2) || row["done"] != false || row["ratio"] != 1.5 {
 		t.Errorf("create with values: %v", row)
 	}
@@ -83,11 +62,11 @@ func TestTypedHookTakesFormShapedBody(t *testing.T) {
 	}
 
 	id, _ := row["id"].(string)
-	row = send(http.MethodPatch, "/forms/"+id, `{"count":"","done":"true","ratio":""}`, http.StatusOK)
+	row = formJSONData(t, app, http.MethodPatch, "/forms/"+id, `{"count":"","done":"true","ratio":""}`, http.StatusOK)
 	if row["count"] != nil || row["done"] != true || row["ratio"] != nil {
 		t.Errorf("blank update: %v, want count and ratio null, done true", row)
 	}
-	row = send(http.MethodPatch, "/forms/"+id, `{"count":"7"}`, http.StatusOK)
+	row = formJSONData(t, app, http.MethodPatch, "/forms/"+id, `{"count":"7"}`, http.StatusOK)
 	if row["count"] != float64(7) {
 		t.Errorf("update count = %#v, want 7", row["count"])
 	}
@@ -97,28 +76,54 @@ func TestTypedHookTakesFormShapedBody(t *testing.T) {
 	for _, c := range []struct{ method, path string }{
 		{http.MethodPost, "/forms"}, {http.MethodPatch, "/forms/" + id},
 	} {
-		req := widgetTestUser(httptest.NewRequest(c.method, c.path, strings.NewReader(`{"title":"c","count":"abc"}`)))
-		req.Header.Set("Content-Type", "application/json")
-		rec := httptest.NewRecorder()
-		app.Router().ServeHTTP(rec, req)
-		if rec.Code != http.StatusBadRequest {
-			t.Fatalf("%s count abc = %d, want 400: %s", c.method, rec.Code, rec.Body.String())
-		}
-		if b := rec.Body.String(); strings.Contains(b, "formHookRow") || strings.Contains(b, "int64") || strings.Contains(b, "Go struct") {
-			t.Errorf("%s 400 body names the hook's Go type: %s", c.method, b)
-		}
+		refusesUnreadableCount(t, app, c.method, c.path)
 	}
+}
+
+// refusesUnreadableCount sends a count no pass can read and wants a 400
+// that does not name the hook's Go type.
+func refusesUnreadableCount(t *testing.T, app *App, method, path string) {
+	t.Helper()
+	rec := serveFormJSON(app, method, path, `{"title":"c","count":"abc"}`)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("%s count abc = %d, want 400: %s", method, rec.Code, rec.Body.String())
+	}
+	if b := rec.Body.String(); strings.Contains(b, "formHookRow") || strings.Contains(b, "int64") || strings.Contains(b, "Go struct") {
+		t.Errorf("%s 400 body names the hook's Go type: %s", method, b)
+	}
+}
+
+// serveFormJSON sends body as JSON, signed in, through the app's router.
+func serveFormJSON(app *App, method, path, body string) *httptest.ResponseRecorder {
+	req := widgetTestUser(httptest.NewRequest(method, path, strings.NewReader(body)))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	app.Router().ServeHTTP(rec, req)
+	return rec
+}
+
+// formJSONData sends body, wants the status want, and returns the
+// response's data object.
+func formJSONData(t *testing.T, app *App, method, path, body string, want int) map[string]any {
+	t.Helper()
+	rec := serveFormJSON(app, method, path, body)
+	if rec.Code != want {
+		t.Fatalf("%s %s %s = %d, want %d: %s", method, path, body, rec.Code, want, rec.Body.String())
+	}
+	var out struct {
+		Data map[string]any `json:"data"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+		t.Fatalf("decode %s: %v", rec.Body.String(), err)
+	}
+	return out.Data
 }
 
 // UpsertOne runs the BeforeCreate hooks too, so it takes the same
 // cleanup first. On the update arm a blank clears its column, unless a
 // hook gave the field a value: then the hook's value is written.
 func TestTypedHookUpsertTakesFormShapedBody(t *testing.T) {
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Skip("sqlite3 driver not available")
-	}
-	t.Cleanup(func() { db.Close() })
+	db := sqltest.OpenMemory(t)
 	if _, err := db.Exec(`CREATE TABLE forms (
 		id TEXT PRIMARY KEY, title TEXT, count INTEGER, done INTEGER, ratio REAL,
 		created_at TEXT, updated_at TEXT)`); err != nil {

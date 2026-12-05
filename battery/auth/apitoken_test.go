@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 	_ "github.com/DonaldMurillo/gofastr/sqlite/stdlib"
 
 	"github.com/DonaldMurillo/gofastr/core/handler"
@@ -19,15 +20,10 @@ import (
 // ─── test fixtures ──────────────────────────────────────────────────────────
 
 // newTokenTestDB opens an in-memory sqlite DB and returns both SQL stores
-// with their schemas ensured. Skips when the sqlite3 driver is absent.
+// with their schemas ensured, failing t when the database cannot be opened.
 func newTokenTestDB(t *testing.T) (*sql.DB, *SQLAPITokenStore, *SQLServiceAccountStore) {
 	t.Helper()
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Skip("sqlite3 driver unavailable")
-	}
-	t.Cleanup(func() { db.Close() })
-	db.SetMaxOpenConns(1) // :memory: is per-connection; one conn shares the DB
+	db := sqltest.OpenMemory(t)
 	ts, err := NewSQLAPITokenStore(db)
 	if err != nil {
 		t.Fatalf("NewSQLAPITokenStore: %v", err)

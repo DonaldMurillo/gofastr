@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"bytes"
 	"context"
-	"database/sql"
 	"encoding/json"
 	"net/http/httptest"
 	"os"
@@ -19,6 +18,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/clitest"
 	"github.com/DonaldMurillo/gofastr/core/schema"
 	"github.com/DonaldMurillo/gofastr/framework"
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 	_ "github.com/DonaldMurillo/gofastr/sqlite/stdlib"
 )
 
@@ -189,19 +189,53 @@ func TestGenerateCLI_RoundTripLiveServer(t *testing.T) {
 		t.Fatalf("build CLI: %v\n%s", err, out)
 	}
 
-	// Server: posts entity (session-required by default) + token middleware.
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
+	srv := newLiveTokenServer(t)
+	ctx := context.Background()
+	home := t.TempDir()
+	env := append(os.Environ(),
+		"HOME="+home, "XDG_CONFIG_HOME="+filepath.Join(home, ".config"),
+		"MYAPP_URL="+srv.URL, "MYAPP_TOKEN="+srv.plaintext)
+	run := func(args ...string) (string, int) { return runCLICode(t, bin, env, args...) }
+
+	checkLiveHelp(t, run)
+	id := checkLiveCRUD(t, run)
+	checkLiveBatch(t, run, srv.URL)
+	checkLiveWatch(t, bin, env, run)
+
+	// delete
+	if out, code := run("posts", "delete", id); code != 0 {
+		t.Fatalf("delete exited %d: %s", code, out)
+	}
+
+	checkLiveStoredLogin(t, bin, env, home, srv)
+
+	// revoked token → auth exit code 4
+	if err := srv.tokens.Revoke(ctx, srv.issuedID, "service", srv.saID); err != nil {
 		t.Fatal(err)
 	}
-	// A pooled sqlite :memory: DSN gives every NEW connection a fresh,
-	// EMPTY database. Under the concurrency this test creates (a
-	// long-lived SSE watch plus parallel CLI calls) the pool opens a
-	// second connection whose token lookup then hits "no such table:
-	// auth_api_tokens" and the request silently degrades to anonymous:
-	// the CLI 401s or never sees an event. One connection = one database.
-	db.SetMaxOpenConns(1)
-	defer db.Close()
+	if out, code := run("posts", "list"); code != 4 {
+		t.Fatalf("revoked token should exit 4, got %d: %s", code, out)
+	}
+}
+
+// liveCLIRun runs the generated CLI against the live server and returns its
+// combined output and exit code.
+type liveCLIRun func(args ...string) (string, int)
+
+// liveTokenServer is the in-process server of the live round trip: the
+// posts entity (session-required by default) behind the token middleware,
+// with one service account holding one issued token.
+type liveTokenServer struct {
+	*httptest.Server
+	tokens    auth.APITokenStore
+	plaintext string
+	issuedID  string
+	saID      string
+}
+
+func newLiveTokenServer(t *testing.T) *liveTokenServer {
+	t.Helper()
+	db := sqltest.OpenMemory(t)
 	app := framework.NewApp(framework.WithDB(db), framework.WithoutDefaultMiddleware(),
 		framework.WithAPIPrefix("/api"))
 	app.Entity("posts", framework.EntityConfig{
@@ -236,27 +270,15 @@ func TestGenerateCLI_RoundTripLiveServer(t *testing.T) {
 	}
 	app.Use(auth.TokenMiddleware(nil, accounts, tokens))
 	srv := httptest.NewServer(app.Router())
-	defer srv.Close()
+	t.Cleanup(srv.Close)
+	return &liveTokenServer{Server: srv, tokens: tokens, plaintext: plaintext, issuedID: issued.ID, saID: sa.ID}
+}
 
-	home := t.TempDir()
-	env := append(os.Environ(),
-		"HOME="+home, "XDG_CONFIG_HOME="+filepath.Join(home, ".config"),
-		"MYAPP_URL="+srv.URL, "MYAPP_TOKEN="+plaintext)
-	run := func(args ...string) (string, int) {
-		cmd := exec.Command(bin, args...)
-		cmd.Env = env
-		out, err := cmd.CombinedOutput()
-		code := 0
-		if exitErr, ok := err.(*exec.ExitError); ok {
-			code = exitErr.ExitCode()
-		} else if err != nil {
-			t.Fatalf("run %v: %v\n%s", args, err, out)
-		}
-		return string(out), code
-	}
-
-	// help surfaces: root usage, bare entity group, verb --help; all exit 0;
-	// an unknown subcommand exits 2 but still shows the group usage
+// checkLiveHelp covers the help surfaces: root usage, bare entity group,
+// verb --help; all exit 0; an unknown subcommand exits 2 but still shows
+// the group usage.
+func checkLiveHelp(t *testing.T, run liveCLIRun) {
+	t.Helper()
 	out, code := run("--help")
 	if code != 0 || !strings.Contains(out, "posts list") {
 		t.Fatalf("root help exited %d: %s", code, out)
@@ -273,9 +295,14 @@ func TestGenerateCLI_RoundTripLiveServer(t *testing.T) {
 	if out, code = run("posts", "frobnicate"); code != 2 || !strings.Contains(out, "posts list") {
 		t.Fatalf("unknown subcommand should exit 2 with group usage, got %d: %s", code, out)
 	}
+}
 
+// checkLiveCRUD creates a post through field flags, then reads, patches,
+// updates and lists it, and returns its id.
+func checkLiveCRUD(t *testing.T, run liveCLIRun) string {
+	t.Helper()
 	// create via field flags
-	out, code = run("posts", "create", "--title", "hello", "--views", "3")
+	out, code := run("posts", "create", "--title", "hello", "--views", "3")
 	if code != 0 {
 		t.Fatalf("create exited %d: %s", code, out)
 	}
@@ -317,9 +344,15 @@ func TestGenerateCLI_RoundTripLiveServer(t *testing.T) {
 	if !strings.Contains(out, "edited") || !strings.Contains(out, "title") {
 		t.Fatalf("table output missing row/header: %s", out)
 	}
+	return id
+}
 
-	// batch-create + batch-delete
-	if out, code = run("posts", "batch-create", "--json", `[{"title":"batch-row-1"},{"title":"batch-row-2"}]`); code != 0 {
+// checkLiveBatch runs batch-create and batch-delete, then a batch the
+// server rolls back.
+func checkLiveBatch(t *testing.T, run liveCLIRun, srvURL string) {
+	t.Helper()
+	out, code := run("posts", "batch-create", "--json", `[{"title":"batch-row-1"},{"title":"batch-row-2"}]`)
+	if code != 0 {
 		t.Fatalf("batch-create exited %d: %s", code, out)
 	}
 	var batch struct {
@@ -335,7 +368,7 @@ func TestGenerateCLI_RoundTripLiveServer(t *testing.T) {
 	bid2, _ := batch.Results[1].Data["id"].(string)
 	// ids straddling a flag: the trailing id must not be silently dropped
 	// (--url is the value flag; the token rides MYAPP_TOKEN env, never argv)
-	if out, code = run("posts", "batch-delete", bid1, "--url", srv.URL, bid2); code != 0 {
+	if out, code = run("posts", "batch-delete", bid1, "--url", srvURL, bid2); code != 0 {
 		t.Fatalf("batch-delete exited %d: %s", code, out)
 	}
 	if out, code = run("posts", "list", "-o", "table"); code != 0 || strings.Contains(out, "batch-row-") {
@@ -350,15 +383,17 @@ func TestGenerateCLI_RoundTripLiveServer(t *testing.T) {
 	if !strings.Contains(out, `"committed": false`) {
 		t.Fatalf("rollback envelope missing from stdout: %s", out)
 	}
+}
 
-	// watch: subscribe, create until an event line arrives. The
-	// subscription attaches asynchronously, so creates retry until one
-	// lands inside the live window; the budget is generous because CI
-	// runners under load have delivered the first event only after
-	// several seconds. stderr is captured so a watch process that dies
-	// immediately (empty stdout, fast EOF) explains itself instead of
-	// failing as a bare timeout.
-	wctx, wcancel := context.WithTimeout(ctx, 60*time.Second)
+// checkLiveWatch subscribes, then creates until an event line arrives. The
+// subscription attaches asynchronously, so creates retry until one lands
+// inside the live window; the budget is generous because CI runners under
+// load have delivered the first event only after several seconds. stderr
+// is captured so a watch process that dies immediately (empty stdout, fast
+// EOF) explains itself instead of failing as a bare timeout.
+func checkLiveWatch(t *testing.T, bin string, env []string, run liveCLIRun) {
+	t.Helper()
+	wctx, wcancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer wcancel()
 	watch := exec.CommandContext(wctx, bin, "posts", "watch")
 	watch.Env = env
@@ -379,40 +414,40 @@ func TestGenerateCLI_RoundTripLiveServer(t *testing.T) {
 		}
 		close(lines)
 	}()
-	var eventLine string
-poll:
-	for i := 0; i < 100; i++ {
-		run("posts", "create", "--title", "sse")
-		select {
-		case l, ok := <-lines:
-			if ok {
-				eventLine = l
-				break poll
-			}
-			// Closed with no line: the watch process ended (EOF). No
-			// more events can arrive, stop creating and report.
-			break poll
-		case <-time.After(500 * time.Millisecond):
-		case <-wctx.Done():
-			break poll
-		}
-	}
+	eventLine := awaitWatchEvent(wctx, lines, run)
 	wcancel()
 	watchErr := watch.Wait()
 	if !strings.Contains(eventLine, "entity.created") {
 		t.Fatalf("watch produced no created event: %q (watch exit: %v, stderr: %s)",
 			eventLine, watchErr, watchStderr.String())
 	}
+}
 
-	// delete
-	if out, code = run("posts", "delete", id); code != 0 {
-		t.Fatalf("delete exited %d: %s", code, out)
+// awaitWatchEvent creates posts until the watch prints a line, its output
+// closes, or wctx ends, and returns the line ("" when none came).
+func awaitWatchEvent(wctx context.Context, lines <-chan string, run liveCLIRun) string {
+	for i := 0; i < 100; i++ {
+		run("posts", "create", "--title", "sse")
+		select {
+		case l := <-lines:
+			// A closed channel yields "": the watch process ended (EOF).
+			// No more events can arrive, stop creating and report.
+			return l
+		case <-time.After(500 * time.Millisecond):
+		case <-wctx.Done():
+			return ""
+		}
 	}
+	return ""
+}
 
-	// login stores the token; a run without env token uses the config file
+// checkLiveStoredLogin runs login, which stores the token; a run without
+// the env token then uses the config file.
+func checkLiveStoredLogin(t *testing.T, bin string, env []string, home string, srv *liveTokenServer) {
+	t.Helper()
 	login := exec.Command(bin, "login", "--url", srv.URL, "--with-token")
 	login.Env = env
-	login.Stdin = bytes.NewBufferString(plaintext + "\n")
+	login.Stdin = bytes.NewBufferString(srv.plaintext + "\n")
 	if out, err := login.CombinedOutput(); err != nil {
 		t.Fatalf("login: %v\n%s", err, out)
 	}
@@ -423,13 +458,5 @@ poll:
 	stored.Env = noTokenEnv
 	if out, err := stored.CombinedOutput(); err != nil {
 		t.Fatalf("list with stored token: %v\n%s", err, out)
-	}
-
-	// revoked token → auth exit code 4
-	if err := tokens.Revoke(ctx, issued.ID, "service", sa.ID); err != nil {
-		t.Fatal(err)
-	}
-	if out, code = run("posts", "list"); code != 4 {
-		t.Fatalf("revoked token should exit 4, got %d: %s", code, out)
 	}
 }

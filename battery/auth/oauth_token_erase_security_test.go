@@ -2,21 +2,17 @@ package auth
 
 import (
 	"context"
-	"database/sql"
 	"testing"
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/framework"
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 )
 
 // Erasing a user deletes their stored provider tokens, under the table
 // name the store was configured with, and a data export carries them.
 func TestEraseRemovesOAuthTokens(t *testing.T) {
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Fatalf("open sqlite: %v", err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
+	db := sqltest.OpenMemory(t)
 	s, err := NewSQLOAuthTokenStore(db, SQLOAuthTokenStoreConfig{
 		Table: "provider_tokens", EncryptionKey: []byte("erase-oauth-token-key"),
 	})

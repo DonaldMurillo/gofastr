@@ -3,7 +3,6 @@ package appgen
 import (
 	"bytes"
 	"context"
-	"database/sql"
 	"log/slog"
 	"net/http/httptest"
 	"regexp"
@@ -15,6 +14,7 @@ import (
 	coreyaml "github.com/DonaldMurillo/gofastr/core/yaml"
 	"github.com/DonaldMurillo/gofastr/framework"
 	"github.com/DonaldMurillo/gofastr/framework/entityui"
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 	_ "github.com/DonaldMurillo/gofastr/sqlite/stdlib"
 )
 
@@ -91,12 +91,20 @@ func renderGeneratedList(t *testing.T, listKeys string) (loadErr error, expr, ht
 		t.Fatal("the generator emitted no appUI.List chain")
 	}
 
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Fatal(err)
-	}
-	db.SetMaxOpenConns(1)
-	t.Cleanup(func() { _ = db.Close() })
+	b := replayListChain(newListDrawsUI(t, bp).List("posts"), expr)
+	var buf bytes.Buffer
+	old := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, nil)))
+	defer slog.SetDefault(old)
+	ctx := appui.WithRequest(context.Background(), httptest.NewRequest("GET", "/", nil))
+	return nil, expr, string(b.RenderCtx(ctx)), strings.TrimSpace(buf.String())
+}
+
+// newListDrawsUI returns an entityui.UI over the spec's entities, in
+// in-process SQLite with one seeded posts row.
+func newListDrawsUI(t *testing.T, bp appspec.AppSpec) *entityui.UI {
+	t.Helper()
+	db := sqltest.OpenMemory(t)
 	app := framework.NewApp(framework.WithDB(db), framework.WithoutDefaultMiddleware())
 	for _, decl := range bp.Entities {
 		cfg, err := decl.Config()
@@ -116,9 +124,11 @@ func renderGeneratedList(t *testing.T, listKeys string) (loadErr error, expr, ht
 	if _, err := h.CreateOne(context.Background(), map[string]any{"title": "Hello row", "authorName": "Ann", "isFeatured": true, "meta": 5}); err != nil {
 		t.Fatalf("seed row: %v", err)
 	}
+	return ui
+}
 
-	// Replay the generated chain's Columns and Where.
-	b := ui.List("posts")
+// replayListChain replays the generated chain's Columns and Where on b.
+func replayListChain(b *entityui.ListBuilder, expr string) *entityui.ListBuilder {
 	if m := regexp.MustCompile(`\.Columns\(([^)]*)\)`).FindStringSubmatch(expr); m != nil {
 		var cols []string
 		for _, c := range strings.Split(m[1], ", ") {
@@ -129,12 +139,7 @@ func renderGeneratedList(t *testing.T, listKeys string) (loadErr error, expr, ht
 	if m := regexp.MustCompile(`\.Where\("([^"]*)", "([^"]*)"\)`).FindStringSubmatch(expr); m != nil {
 		b = b.Where(m[1], m[2])
 	}
-	var buf bytes.Buffer
-	old := slog.Default()
-	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, nil)))
-	defer slog.SetDefault(old)
-	ctx := appui.WithRequest(context.Background(), httptest.NewRequest("GET", "/", nil))
-	return nil, expr, string(b.RenderCtx(ctx)), strings.TrimSpace(buf.String())
+	return b
 }
 
 func listDrew(html string) bool {

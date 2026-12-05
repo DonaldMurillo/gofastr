@@ -2,19 +2,15 @@ package access_test
 
 import (
 	"context"
-	"database/sql"
 	"testing"
 
 	"github.com/DonaldMurillo/gofastr/framework/access"
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 	_ "github.com/DonaldMurillo/gofastr/sqlite/stdlib"
 )
 
 func TestGrantStoreSQLiteLifecycle(t *testing.T) {
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
+	db := sqltest.OpenMemory(t)
 	ctx := context.Background()
 	policy := access.NewRolePolicy()
 	store := access.NewGrantStore(db, policy)

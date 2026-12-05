@@ -1,12 +1,8 @@
 package appgen
 
 import (
-	"os"
-	"os/exec"
-	"path/filepath"
 	"testing"
 
-	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/clitest"
 	"github.com/DonaldMurillo/gofastr/framework"
 )
 
@@ -85,14 +81,5 @@ func TestClientKeepsBigIntegers(t *testing.T) {
 			{Name: "author_id", Type: "relation", To: "authors"},
 		}},
 	}
-	dir := t.TempDir()
-	clitest.WriteTestFile(t, filepath.Join(dir, "go.mod"), "module example.com/client\n\ngo 1.21\n")
-	clitest.WriteTestFile(t, filepath.Join(dir, "client.go"), renderClient(decls))
-	clitest.WriteTestFile(t, filepath.Join(dir, "number_test.go"), clientNumberTest)
-	cmd := exec.Command("go", "test", "-count=1", ".")
-	cmd.Dir = dir
-	cmd.Env = append(os.Environ(), "GOFLAGS=-mod=mod", "GOTOOLCHAIN=local")
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("generated client: %v\n%s", err, out)
-	}
+	runGeneratedClientTest(t, decls, "number_test.go", clientNumberTest)
 }

@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 )
 
 // AppendAuditEvent writes a non-CRUD row outside any entity/hook flow, so
@@ -84,11 +86,7 @@ func TestAppendAuditEvent_NilDiffWritesNULL(t *testing.T) {
 // (sanitizeAuditField). A forged newline in record_id would split audit
 // records in forensics tooling.
 func TestAppendAuditEvent_SanitisesTextColumns(t *testing.T) {
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Fatalf("open sqlite: %v", err)
-	}
-	t.Cleanup(func() { db.Close() })
+	db := sqltest.OpenMemory(t)
 	if err := EnsureAuditTable(db, "audit_log"); err != nil {
 		t.Fatalf("EnsureAuditTable: %v", err)
 	}
@@ -123,14 +121,10 @@ func TestAppendAuditEvent_SanitisesTextColumns(t *testing.T) {
 }
 
 func TestAppendAuditEvent_InvalidTableErrors(t *testing.T) {
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Fatalf("open sqlite: %v", err)
-	}
-	t.Cleanup(func() { db.Close() })
+	db := sqltest.OpenMemory(t)
 	// A table name with a space is rejected by query.SafeIdent and must
 	// surface as an error, never reach the DB.
-	err = AppendAuditEvent(context.Background(), db, "audit log", "auth", "x", "r", "a", nil)
+	err := AppendAuditEvent(context.Background(), db, "audit log", "auth", "x", "r", "a", nil)
 	if err == nil {
 		t.Fatal("expected error for invalid table name, got nil")
 	}
@@ -141,11 +135,7 @@ func TestAppendAuditEvent_EmptyRecordIDKept(t *testing.T) {
 	// error (writeAuditRow writes the empty string verbatim). The auth
 	// sink substitutes "-" for empty before calling, but AppendAuditEvent
 	// itself must not panic or reject it.
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Fatalf("open sqlite: %v", err)
-	}
-	t.Cleanup(func() { db.Close() })
+	db := sqltest.OpenMemory(t)
 	if err := EnsureAuditTable(db, "audit_log"); err != nil {
 		t.Fatalf("EnsureAuditTable: %v", err)
 	}

@@ -3,7 +3,7 @@ package queue
 import (
 	"bytes"
 	"context"
-	"database/sql"
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 	"log/slog"
 	"strings"
 	"sync"
@@ -48,12 +48,7 @@ func waitForLog(t *testing.T, buf *syncBuffer, want string) {
 // onset of such an outage once and its recovery once; the queue now does
 // the same.
 func TestClaimErrorsAreLogged(t *testing.T) {
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Fatal(err)
-	}
-	db.SetMaxOpenConns(1)
-	t.Cleanup(func() { _ = db.Close() })
+	db := sqltest.OpenMemory(t)
 	buf := &syncBuffer{}
 	q, err := NewDBQueue(db, WithWorkers(0), WithDBLogger(slog.New(slog.NewTextHandler(buf, nil))))
 	if err != nil {

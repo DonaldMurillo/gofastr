@@ -2,7 +2,6 @@ package crud
 
 import (
 	"context"
-	"database/sql"
 	"testing"
 
 	"github.com/DonaldMurillo/gofastr/core/schema"
@@ -10,15 +9,12 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/entity"
 	"github.com/DonaldMurillo/gofastr/framework/owner"
 	"github.com/DonaldMurillo/gofastr/framework/tenant"
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 )
 
 func writeGateHandler(t *testing.T, cfg entity.EntityConfig) *CrudHandler {
 	t.Helper()
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Skip("sqlite3 driver not available")
-	}
-	t.Cleanup(func() { db.Close() })
+	db := sqltest.OpenMemory(t)
 	ent := entity.Define("projects", cfg.WithTimestamps(false))
 	ent.SetDB(db)
 	return NewCrudHandler(ent, db)

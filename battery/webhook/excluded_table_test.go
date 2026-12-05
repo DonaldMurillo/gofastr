@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/internal/pgtest"
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 )
 
 // A subscribers table named excluded collides with the EXCLUDED pseudo-row
@@ -19,13 +20,7 @@ func TestSubscribersTableNamedExcluded(t *testing.T) {
 		db   func(t *testing.T) *sql.DB
 	}{
 		{"sqlite", func(t *testing.T) *sql.DB {
-			db, err := sql.Open("sqlite3", ":memory:")
-			if err != nil {
-				t.Fatalf("open: %v", err)
-			}
-			db.SetMaxOpenConns(1)
-			t.Cleanup(func() { db.Close() })
-			return db
+			return sqltest.OpenMemory(t)
 		}},
 		{"postgres", pgtest.DB},
 	} {
@@ -34,22 +29,29 @@ func TestSubscribersTableNamedExcluded(t *testing.T) {
 			if err != nil {
 				t.Fatalf("new store: %v", err)
 			}
-			ctx := context.Background()
-			sub := Subscriber{ID: "s1", URL: "https://a.example/hook", Secret: "k", Events: []string{"e"}, Active: true, Created: time.Now()}
-			if err := s.AddSubscriber(ctx, sub); err != nil {
-				t.Fatalf("add: %v", err)
-			}
-			sub.URL = "https://b.example/hook"
-			if err := s.AddSubscriber(ctx, sub); err != nil {
-				t.Fatalf("upsert over an existing id: %v", err)
-			}
-			got, err := s.GetSubscriber(ctx, "s1")
-			if err != nil || got == nil {
-				t.Fatalf("get: %v, %v", got, err)
-			}
-			if got.URL != sub.URL {
-				t.Errorf("url after upsert = %q, want %q", got.URL, sub.URL)
-			}
+			assertUpsertReplacesURL(t, s)
 		})
+	}
+}
+
+// assertUpsertReplacesURL adds a subscriber, adds it again under the same
+// id with a new URL, and checks the stored row took the new URL.
+func assertUpsertReplacesURL(t *testing.T, s *SQLStore) {
+	t.Helper()
+	ctx := context.Background()
+	sub := Subscriber{ID: "s1", URL: "https://a.example/hook", Secret: "k", Events: []string{"e"}, Active: true, Created: time.Now()}
+	if err := s.AddSubscriber(ctx, sub); err != nil {
+		t.Fatalf("add: %v", err)
+	}
+	sub.URL = "https://b.example/hook"
+	if err := s.AddSubscriber(ctx, sub); err != nil {
+		t.Fatalf("upsert over an existing id: %v", err)
+	}
+	got, err := s.GetSubscriber(ctx, "s1")
+	if err != nil || got == nil {
+		t.Fatalf("get: %v, %v", got, err)
+	}
+	if got.URL != sub.URL {
+		t.Errorf("url after upsert = %q, want %q", got.URL, sub.URL)
 	}
 }

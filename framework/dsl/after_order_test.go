@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 	_ "github.com/DonaldMurillo/gofastr/sqlite/stdlib"
 )
 
@@ -49,48 +50,16 @@ func TestDSLAfterRefusesForeignOrder(t *testing.T) {
 	}
 
 	// Walking after() the documented way serves every row exactly once.
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Skip("sqlite3 driver not available")
-	}
-	defer db.Close()
-	if _, err := db.Exec(`CREATE TABLE posts (id TEXT PRIMARY KEY, status TEXT, seq INTEGER NOT NULL, created_at TEXT, updated_at TEXT)`); err != nil {
-		t.Fatal(err)
-	}
-	for i, id := range []string{"a", "b", "c", "d", "e", "f"} {
-		if _, err := db.Exec(`INSERT INTO posts (id, status, seq) VALUES (?, 'x', ?)`, id, 6-i); err != nil {
-			t.Fatal(err)
-		}
-	}
+	db := afterOrderDB(t)
 	seen := map[string]int{}
 	after := ""
 	for page := 0; page < 10; page++ {
-		q := `posts.order(id).limit(2)`
-		if after != "" {
-			q = `posts.order(id).after("` + after + `").limit(2)`
+		ids := afterOrderPage(t, reg, db, after)
+		for _, id := range ids {
+			seen[id]++
+			after = id
 		}
-		qb, err := BuildDSLQuery(reg, q)
-		if err != nil {
-			t.Fatalf("%s: %v", q, err)
-		}
-		sqlStr, args := qb.Build()
-		rows, err := db.QueryContext(context.Background(), "SELECT id FROM ("+sqlStr+")", args...)
-		if err != nil {
-			t.Fatalf("query %s: %v", sqlStr, err)
-		}
-		n := 0
-		for rows.Next() {
-			if err := rows.Scan(&after); err != nil {
-				t.Fatal(err)
-			}
-			seen[after]++
-			n++
-		}
-		if err := rows.Err(); err != nil {
-			t.Fatal(err)
-		}
-		rows.Close()
-		if n < 2 {
+		if len(ids) < 2 {
 			break
 		}
 	}
@@ -99,4 +68,51 @@ func TestDSLAfterRefusesForeignOrder(t *testing.T) {
 			t.Errorf("row %q served %d times walking order(id).after(id); want once (seen=%v)", id, seen[id], seen)
 		}
 	}
+}
+
+// afterOrderDB holds posts a to f, whose seq runs opposite to their id.
+func afterOrderDB(t *testing.T) *sql.DB {
+	t.Helper()
+	db := sqltest.OpenMemory(t)
+	if _, err := db.Exec(`CREATE TABLE posts (id TEXT PRIMARY KEY, status TEXT, seq INTEGER NOT NULL, created_at TEXT, updated_at TEXT)`); err != nil {
+		t.Fatal(err)
+	}
+	for i, id := range []string{"a", "b", "c", "d", "e", "f"} {
+		if _, err := db.Exec(`INSERT INTO posts (id, status, seq) VALUES (?, 'x', ?)`, id, 6-i); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return db
+}
+
+// afterOrderPage runs posts.order(id).limit(2), after the given id when
+// one is set, and returns the ids the page served in order.
+func afterOrderPage(t *testing.T, reg dslRegistry, db *sql.DB, after string) []string {
+	t.Helper()
+	q := `posts.order(id).limit(2)`
+	if after != "" {
+		q = `posts.order(id).after("` + after + `").limit(2)`
+	}
+	qb, err := BuildDSLQuery(reg, q)
+	if err != nil {
+		t.Fatalf("%s: %v", q, err)
+	}
+	sqlStr, args := qb.Build()
+	rows, err := db.QueryContext(context.Background(), "SELECT id FROM ("+sqlStr+")", args...)
+	if err != nil {
+		t.Fatalf("query %s: %v", sqlStr, err)
+	}
+	defer rows.Close()
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, id)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	return ids
 }

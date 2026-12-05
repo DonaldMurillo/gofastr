@@ -110,6 +110,11 @@ func (c *Client) doSingleWithFiles(ctx context.Context, method, path string, bod
 	return decodeExact(envelope["data"], out)
 }
 
+// withFilesAs is doSingleWithFiles decoding the record into a T.
+func withFilesAs[T any](ctx context.Context, c *Client, method, path string, body any, columns map[string]string, parts map[string]FilePart) (T, error) {
+	return decodeAs[T](func(out any) error { return c.doSingleWithFiles(ctx, method, path, body, columns, parts, out) })
+}
+
 // encodeMultipart writes fields and then files, each in key order, into
 // one multipart body. A key or file name holding a control character is
 // refused: it would end the part's header line.
@@ -236,31 +241,19 @@ func renderClientUploads(decl framework.EntityDeclaration, route string) string 
 	fmt.Fprintf(&sb, `// Create%[1]sWithFiles is Create%[1]s with file uploads. When files holds
 // any, the request is multipart/form-data: body's fields go beside the files.
 func (c *Client) Create%[1]sWithFiles(ctx context.Context, body %[1]sInput, files %[2]s) (%[1]s, error) {
-	var out %[1]s
-	if err := c.doSingleWithFiles(ctx, http.MethodPost, "/%[3]s", body, %[4]s, files.parts(), &out); err != nil {
-		return %[1]s{}, err
-	}
-	return out, nil
+	return withFilesAs[%[1]s](ctx, c, http.MethodPost, "/%[3]s", body, %[4]s, files.parts())
 }
 
 // Update%[1]sWithFiles is Update%[1]s with file uploads, sent the way
 // Create%[1]sWithFiles sends them.
 func (c *Client) Update%[1]sWithFiles(ctx context.Context, %[5]s, body %[1]sInput, files %[2]s) (%[1]s, error) {
-	var out %[1]s
-	if err := c.doSingleWithFiles(ctx, http.MethodPut, %[6]s, body, %[4]s, files.parts(), &out); err != nil {
-		return %[1]s{}, err
-	}
-	return out, nil
+	return withFilesAs[%[1]s](ctx, c, http.MethodPut, %[6]s, body, %[4]s, files.parts())
 }
 
 // Patch%[1]sWithFiles is Patch%[1]s with file uploads, sent the way
 // Create%[1]sWithFiles sends them.
 func (c *Client) Patch%[1]sWithFiles(ctx context.Context, %[5]s, body %[1]sPatch, files %[2]s) (%[1]s, error) {
-	var out %[1]s
-	if err := c.doSingleWithFiles(ctx, http.MethodPatch, %[6]s, body, %[4]s, files.parts(), &out); err != nil {
-		return %[1]s{}, err
-	}
-	return out, nil
+	return withFilesAs[%[1]s](ctx, c, http.MethodPatch, %[6]s, body, %[4]s, files.parts())
 }
 
 `, struct_, files, route, columns, goKeyParams(decl), goKeyPath(decl, route))

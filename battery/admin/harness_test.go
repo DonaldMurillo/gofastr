@@ -26,6 +26,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/entityui"
 	"github.com/DonaldMurillo/gofastr/framework/tenant"
 	"github.com/DonaldMurillo/gofastr/framework/uihost"
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 )
 
 // roleUser is a signed-in user: an id for audit rows and roles for the
@@ -45,13 +46,7 @@ var (
 
 func newDB(t *testing.T) *sql.DB {
 	t.Helper()
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Fatalf("open: %v", err)
-	}
-	db.SetMaxOpenConns(1)
-	t.Cleanup(func() { _ = db.Close() })
-	return db
+	return sqltest.OpenMemory(t)
 }
 
 func newDBQueue(t *testing.T, db *sql.DB) *queue.DBQueue {

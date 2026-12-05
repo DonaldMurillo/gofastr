@@ -165,7 +165,7 @@ func mountRoutes(mgr *AuthManager) *router.Router {
 	return r
 }
 
-func seedUser(t *testing.T, store *memoryUserStore, email, password string) User {
+func seedUser(t *testing.T, store UserStore, email, password string) User {
 	t.Helper()
 	hash, err := HashPassword(password)
 	if err != nil {

@@ -15,6 +15,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/entity"
 	"github.com/DonaldMurillo/gofastr/framework/entityui"
 	"github.com/DonaldMurillo/gofastr/framework/uihost"
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 
 	"github.com/chromedp/chromedp"
 )
@@ -41,12 +42,7 @@ func (s *entityUIE2EScreen) RenderCtx(ctx context.Context) render.HTML {
 
 func entityUIE2EApp(t *testing.T, tune func(*entityui.UI) *entityui.UI) (*httptest.Server, *sql.DB) {
 	t.Helper()
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Fatal(err)
-	}
-	db.SetMaxOpenConns(1)
-	t.Cleanup(func() { _ = db.Close() })
+	db := sqltest.OpenMemory(t)
 	fw := framework.NewApp(framework.WithDB(db), framework.WithAPIPrefix("/api"))
 	t.Cleanup(func() { _ = fw.Shutdown(context.Background()) })
 	fw.Entity("deals", entity.EntityConfig{

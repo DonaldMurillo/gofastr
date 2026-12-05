@@ -1,11 +1,11 @@
 package outbox
 
 import (
-	"database/sql"
 	"testing"
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/core/query"
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 	_ "github.com/DonaldMurillo/gofastr/sqlite/stdlib"
 )
 
@@ -15,12 +15,7 @@ import (
 // another relay could claim it at once (2026-10-27 B10). Each write is
 // guarded on the text it read.
 func TestNormalizeKeepsDeliveryClaimedMeanwhile(t *testing.T) {
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
-	db.SetMaxOpenConns(1)
+	db := sqltest.OpenMemory(t)
 	o, err := New(db, WithHandlerGrace(0))
 	if err != nil {
 		t.Fatal(err)

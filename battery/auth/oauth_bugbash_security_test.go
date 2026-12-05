@@ -6,7 +6,6 @@ package auth
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -20,6 +19,7 @@ import (
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/core/router"
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 	_ "github.com/DonaldMurillo/gofastr/sqlite/stdlib"
 )
 
@@ -353,12 +353,7 @@ func TestOAuthCallbackWithoutCodeRecordsNoNonce(t *testing.T) {
 
 func newSharedSQLOAuthTokenStore(t *testing.T) *SQLOAuthTokenStore {
 	t.Helper()
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { db.Close() })
-	db.SetMaxOpenConns(1) // :memory: is per connection
+	db := sqltest.OpenMemory(t) // :memory: is per connection
 	s, err := NewSQLOAuthTokenStore(db, SQLOAuthTokenStoreConfig{
 		EncryptionKey: []byte("test-oauth-token-store-key-0123456789"),
 	})

@@ -2,11 +2,11 @@ package featureflag
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"strings"
 	"testing"
 
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 	_ "github.com/DonaldMurillo/gofastr/sqlite/stdlib"
 )
 
@@ -121,11 +121,8 @@ func TestSQLTableNameGuardShapes(t *testing.T) {
 		strings.Repeat("f", 65), // over length cap
 	}
 	for _, name := range rejected {
-		db, err := sql.Open("sqlite3", ":memory:")
-		if err != nil {
-			t.Fatalf("open: %v", err)
-		}
-		_, err = NewSQLStore(db, WithSQLTable(name))
+		db := sqltest.OpenMemory(t)
+		_, err := NewSQLStore(db, WithSQLTable(name))
 		db.Close()
 		if err == nil {
 			t.Errorf("table name %q was accepted, want rejection", name)
@@ -139,11 +136,7 @@ func TestSQLTableNameGuardShapes(t *testing.T) {
 	}
 
 	// Valid names must still be accepted, and a bad dialect rejected.
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Fatalf("open: %v", err)
-	}
-	defer db.Close()
+	db := sqltest.OpenMemory(t)
 	for _, name := range []string{"feature_flags", "flags_v2", "_f"} {
 		s, err := NewSQLStore(db, WithSQLTable(name))
 		if err != nil {

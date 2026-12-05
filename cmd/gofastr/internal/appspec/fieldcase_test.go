@@ -2,11 +2,11 @@ package appspec
 
 import (
 	"context"
-	"database/sql"
 	"strings"
 	"testing"
 
 	"github.com/DonaldMurillo/gofastr/framework"
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 )
 
 // A field or relation name that does not start with a lower-case letter
@@ -40,13 +40,15 @@ func TestAppSpecAcceptsNamesTheRepoCanWrite(t *testing.T) {
 			t.Errorf("fields %q and %q: %v, want a collision", pair[0], pair[1], err)
 		}
 	}
+	checkCreateOneKeepsUpperCaseField(t)
+}
 
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Fatal(err)
-	}
-	db.SetMaxOpenConns(1)
-	defer db.Close()
+// checkCreateOneKeepsUpperCaseField writes a Title field through
+// MarshalEntity and CreateOne, the path the generated typed repo takes,
+// and checks the value lands in its column.
+func checkCreateOneKeepsUpperCaseField(t *testing.T) {
+	t.Helper()
+	db := sqltest.OpenMemory(t)
 	app := framework.NewApp(framework.WithDB(db), framework.WithoutDefaultMiddleware())
 	cfg, err := framework.EntityDeclaration{Name: "posts", Fields: []framework.FieldDeclaration{{Name: "Title", Type: "string"}}}.Config()
 	if err != nil {

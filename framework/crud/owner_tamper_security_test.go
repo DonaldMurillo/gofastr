@@ -2,7 +2,6 @@ package crud
 
 import (
 	"context"
-	"database/sql"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -10,6 +9,7 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/core/schema"
 	"github.com/DonaldMurillo/gofastr/framework/entity"
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 )
 
 // TestUpdate_OwnerIDTamperRejected verifies that including the OwnerField
@@ -63,12 +63,7 @@ func TestUpdate_InternalErrorNotLeaked(t *testing.T) {
 	})
 	// Intentionally point at a non-existent table to force a 500 from
 	// the database layer.
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Fatal(err)
-	}
-	db.SetMaxOpenConns(1)
-	t.Cleanup(func() { db.Close() })
+	db := sqltest.OpenMemory(t)
 	_, _ = db.Exec("CREATE TABLE things_real (id TEXT PRIMARY KEY)") // not what entity points at
 	ent := entity.Define(cfg.Table, cfg)
 	ent.SetDB(db)

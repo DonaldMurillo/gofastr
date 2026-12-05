@@ -17,18 +17,14 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/schema"
 	"github.com/DonaldMurillo/gofastr/framework/crud"
 	"github.com/DonaldMurillo/gofastr/framework/entity"
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 )
 
 // decimalStorageRoutes serves CRUD for a table of custom Decimal RawTypes
 // over a fresh in-memory SQLite database.
 func decimalStorageRoutes(t *testing.T) (*router.Router, *sql.DB) {
 	t.Helper()
-	database, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Fatal(err)
-	}
-	database.SetMaxOpenConns(1)
-	t.Cleanup(func() { database.Close() })
+	database := sqltest.OpenMemory(t)
 	if _, err := database.Exec(`CREATE TABLE decimal_storage (id TEXT PRIMARY KEY, units NUMERIC(30,0), tiny NUMERIC, memo TEXT, amount DECIMAL(19,4), real_value REAL, float_value FLOAT, double_value DOUBLE PRECISION, point_value "FLOATING POINT", text_value "REAL TEXT")`); err != nil {
 		t.Fatal(err)
 	}

@@ -4,6 +4,8 @@ import (
 	"database/sql"
 	"fmt"
 	"testing"
+
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 )
 
 // Finding 12: pools must not retain unbounded historical capacity.
@@ -94,13 +96,9 @@ func TestBorrowReturnPtrSlice(t *testing.T) {
 
 func TestScanRowsPooledEmpty(t *testing.T) {
 	// Use an in-memory SQLite to test scanRowsPooled end-to-end.
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Skip("sqlite3 driver not available")
-	}
-	defer db.Close()
+	db := sqltest.OpenMemory(t)
 
-	_, err = db.Exec("CREATE TABLE t (id INTEGER, name TEXT)")
+	_, err := db.Exec("CREATE TABLE t (id INTEGER, name TEXT)")
 	if err != nil {
 		t.Skipf("sqlite3 not available: %v", err)
 	}
@@ -122,13 +120,9 @@ func TestScanRowsPooledEmpty(t *testing.T) {
 }
 
 func TestScanRowsPooledWithData(t *testing.T) {
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Skip("sqlite3 driver not available")
-	}
-	defer db.Close()
+	db := sqltest.OpenMemory(t)
 
-	_, err = db.Exec("CREATE TABLE t (id INTEGER, name TEXT)")
+	_, err := db.Exec("CREATE TABLE t (id INTEGER, name TEXT)")
 	if err != nil {
 		t.Skipf("sqlite3 not available: %v", err)
 	}
@@ -162,13 +156,9 @@ func TestScanRowsPooledWithData(t *testing.T) {
 }
 
 func TestScanRowsPooledKeyFunc(t *testing.T) {
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Skip("sqlite3 driver not available")
-	}
-	defer db.Close()
+	db := sqltest.OpenMemory(t)
 
-	_, err = db.Exec("CREATE TABLE t (my_col INTEGER)")
+	_, err := db.Exec("CREATE TABLE t (my_col INTEGER)")
 	if err != nil {
 		t.Skipf("sqlite3 not available: %v", err)
 	}
@@ -211,11 +201,7 @@ func TestScanRowsPooledKeyFunc(t *testing.T) {
 // values. Scan a 50-row result set (the bench's limit=50 workload) and
 // assert every row carries its own id/name.
 func TestScanRowsPooled_NoAliasingAcrossRows(t *testing.T) {
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Skip("sqlite3 driver not available")
-	}
-	defer db.Close()
+	db := sqltest.OpenMemory(t)
 
 	if _, err := db.Exec("CREATE TABLE t (id INTEGER, name TEXT)"); err != nil {
 		t.Skipf("sqlite3 not available: %v", err)
@@ -229,18 +215,7 @@ func TestScanRowsPooled_NoAliasingAcrossRows(t *testing.T) {
 		}
 	}
 
-	rows, err := db.Query("SELECT id, name FROM t ORDER BY id")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer rows.Close()
-
-	result, err := scanRowsPooled(rows, []string{"id", "name"}, func(s string) string { return s })
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer returnRowSlice(result)
-
+	result := scanIDNamePooled(t, db)
 	if len(*result) != N {
 		t.Fatalf("expected %d rows, got %d", N, len(*result))
 	}
@@ -258,16 +233,7 @@ func TestScanRowsPooled_NoAliasingAcrossRows(t *testing.T) {
 
 	// Drive the pool through two full cycles, by now any aliasing bug
 	// would also surface as a stale value leaking into a fresh scan.
-	rows2, err := db.Query("SELECT id, name FROM t ORDER BY id")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer rows2.Close()
-	result2, err := scanRowsPooled(rows2, []string{"id", "name"}, func(s string) string { return s })
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer returnRowSlice(result2)
+	result2 := scanIDNamePooled(t, db)
 	if len(*result2) != N {
 		t.Fatalf("second scan: expected %d rows, got %d", N, len(*result2))
 	}
@@ -277,4 +243,21 @@ func TestScanRowsPooled_NoAliasingAcrossRows(t *testing.T) {
 			t.Fatalf("second scan row %d name = %q, want %q", i, gotName, want)
 		}
 	}
+}
+
+// scanIDNamePooled scans table t's id and name columns through the pool;
+// the rows close and the slice returns to the pool when the test ends.
+func scanIDNamePooled(t *testing.T, db *sql.DB) *[]map[string]any {
+	t.Helper()
+	rows, err := db.Query("SELECT id, name FROM t ORDER BY id")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { rows.Close() })
+	result, err := scanRowsPooled(rows, []string{"id", "name"}, func(s string) string { return s })
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { returnRowSlice(result) })
+	return result
 }

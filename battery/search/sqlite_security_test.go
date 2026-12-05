@@ -2,9 +2,9 @@ package search
 
 import (
 	"context"
-	"database/sql"
 	"testing"
 
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 	_ "github.com/DonaldMurillo/gofastr/sqlite/stdlib"
 )
 
@@ -12,11 +12,7 @@ import (
 // rejected at construction via core/query.SafeIdent, before any SQL is
 // ever generated.
 func TestSQLiteHostileTableNameRejected(t *testing.T) {
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Fatalf("open: %v", err)
-	}
-	defer db.Close()
+	db := sqltest.OpenMemory(t)
 
 	hostile := []string{
 		`foo; DROP TABLE x; --`,

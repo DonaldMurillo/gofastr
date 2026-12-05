@@ -2,7 +2,6 @@ package auth
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -13,6 +12,7 @@ import (
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/core/router"
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 )
 
 // regenRaceStore runs a one-shot hook inside the backup-code regeneration's
@@ -157,15 +157,28 @@ func (g *regenRig) state() *TwoFAState {
 // pending session; a disable in that gap was resurrected on the SQL store,
 // which had no conditional write at all.
 func TestBackupRegenKeepsConcurrentState(t *testing.T) {
-	stores := map[string]func(t *testing.T) TwoFAStore{
+	stagings := []struct {
+		at    string
+		stage func(*regenRaceStore, func())
+	}{
+		{"after the read", (*regenRaceStore).afterHandlerRead},
+		{"before the write", (*regenRaceStore).beforeSwap},
+	}
+	for name, mk := range regenStores() {
+		for _, st := range stagings {
+			t.Run(name+"/challenge "+st.at, func(t *testing.T) { regenAcrossChallenge(t, mk(t), st.stage) })
+		}
+		t.Run(name+"/disable after the read", func(t *testing.T) { regenAcrossDisable(t, mk(t)) })
+		t.Run(name+"/re-enroll after the read", func(t *testing.T) { regenAcrossReenroll(t, mk(t)) })
+	}
+}
+
+// regenStores builds each 2FA store the regeneration race runs against.
+func regenStores() map[string]func(t *testing.T) TwoFAStore {
+	return map[string]func(t *testing.T) TwoFAStore{
 		"memory": func(*testing.T) TwoFAStore { return NewMemoryTwoFAStore() },
 		"sql": func(t *testing.T) TwoFAStore {
-			db, err := sql.Open("sqlite3", ":memory:")
-			if err != nil {
-				t.Fatal(err)
-			}
-			db.SetMaxOpenConns(1)
-			t.Cleanup(func() { db.Close() })
+			db := sqltest.OpenMemory(t)
 			s, err := NewEntityTwoFAStore(db, "auth_twofa", testTwoFAStoreConfig())
 			if err != nil {
 				t.Fatal(err)
@@ -180,82 +193,92 @@ func TestBackupRegenKeepsConcurrentState(t *testing.T) {
 			return s
 		},
 	}
-	for name, mk := range stores {
-		for _, at := range []string{"after the read", "before the write"} {
-			t.Run(name+"/challenge "+at, func(t *testing.T) {
-				g := newRegenRig(t, mk(t))
-				first := loginSessionCookie(t, g.r)
-				second := loginSessionCookie(t, g.r)
-				code := g.code()
-				hook := func() {
-					if got := g.challenge(first, code); got != http.StatusOK {
-						t.Errorf("first challenge = %d, want 200", got)
-					}
-				}
-				if at == "after the read" {
-					g.store.onGet, g.store.gets, g.store.getAt = hook, 0, handlerRead
-				} else {
-					g.store.onSwap = hook
-				}
-				w := g.post("/auth/2fa/backup-codes", "", g.main)
-				g.store.mustHaveFired(t)
-				if w.Code != http.StatusOK {
-					t.Fatalf("regenerate = %d %s, want 200", w.Code, w.Body.String())
-				}
-				if st := g.state(); st == nil || st.LastUsedStep == 0 {
-					t.Fatal("regeneration rolled back the consumed TOTP step")
-				}
-				if got := g.challenge(second, code); got == http.StatusOK {
-					t.Fatal("one TOTP code stepped up a second session after the regeneration")
-				}
-				var resp struct {
-					Codes []string `json:"backup_codes"`
-				}
-				if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil || len(resp.Codes) == 0 {
-					t.Fatalf("regenerate answer: %s", w.Body.String())
-				}
-				if got := g.challenge(second, resp.Codes[0]); got != http.StatusOK {
-					t.Fatalf("a regenerated backup code = %d, want 200", got)
-				}
-			})
+}
+
+// afterHandlerRead stages hook right after the handler's own GetTwoFA.
+func (s *regenRaceStore) afterHandlerRead(hook func()) {
+	s.onGet, s.gets, s.getAt = hook, 0, handlerRead
+}
+
+// beforeSwap stages hook right before the regeneration's write.
+func (s *regenRaceStore) beforeSwap(hook func()) {
+	s.onSwap = hook
+}
+
+// regenAcrossChallenge lands a TOTP challenge inside the regeneration's
+// read-modify-write: the consumed step must survive it, so the same code
+// cannot step up a second session, and the regenerated codes still work.
+func regenAcrossChallenge(t *testing.T, inner TwoFAStore, stage func(*regenRaceStore, func())) {
+	g := newRegenRig(t, inner)
+	first := loginSessionCookie(t, g.r)
+	second := loginSessionCookie(t, g.r)
+	code := g.code()
+	stage(g.store, func() {
+		if got := g.challenge(first, code); got != http.StatusOK {
+			t.Errorf("first challenge = %d, want 200", got)
 		}
-		t.Run(name+"/disable after the read", func(t *testing.T) {
-			g := newRegenRig(t, mk(t))
-			g.store.gets, g.store.getAt = 0, handlerRead
-			g.store.onGet = func() {
-				if w := g.post("/auth/2fa/disable", "", g.main); w.Code != http.StatusOK {
-					t.Errorf("disable = %d %s", w.Code, w.Body.String())
-				}
-			}
-			w := g.post("/auth/2fa/backup-codes", "", g.main)
-			g.store.mustHaveFired(t)
-			if st := g.state(); st != nil {
-				t.Fatalf("regeneration resurrected a disabled enrollment (answered %d, enabled=%v)", w.Code, st.Enabled)
-			}
-			if w.Code == http.StatusOK {
-				t.Fatal("regeneration answered 200 with codes for a disabled factor")
-			}
-		})
-		t.Run(name+"/re-enroll after the read", func(t *testing.T) {
-			g := newRegenRig(t, mk(t))
-			g.store.gets, g.store.getAt = 0, handlerRead
-			g.store.onGet = func() {
-				if w := g.post("/auth/2fa/disable", "", g.main); w.Code != http.StatusOK {
-					t.Errorf("disable = %d %s", w.Code, w.Body.String())
-				}
-				if w := g.post("/auth/2fa/enroll", "", g.main); w.Code != http.StatusOK {
-					t.Errorf("re-enroll = %d %s", w.Code, w.Body.String())
-				}
-			}
-			pending := g.state // read after the hook ran
-			w := g.post("/auth/2fa/backup-codes", "", g.main)
-			g.store.mustHaveFired(t)
-			if w.Code == http.StatusOK {
-				t.Fatal("codes asked for under the old secret landed on the new enrollment")
-			}
-			if st := pending(); st == nil || st.Enabled || len(st.BackupCodes) != 0 {
-				t.Fatalf("the pending re-enrollment changed under the regeneration: %v", st != nil && st.Enabled)
-			}
-		})
+	})
+	w := g.post("/auth/2fa/backup-codes", "", g.main)
+	g.store.mustHaveFired(t)
+	if w.Code != http.StatusOK {
+		t.Fatalf("regenerate = %d %s, want 200", w.Code, w.Body.String())
+	}
+	if st := g.state(); st == nil || st.LastUsedStep == 0 {
+		t.Fatal("regeneration rolled back the consumed TOTP step")
+	}
+	if got := g.challenge(second, code); got == http.StatusOK {
+		t.Fatal("one TOTP code stepped up a second session after the regeneration")
+	}
+	var resp struct {
+		Codes []string `json:"backup_codes"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil || len(resp.Codes) == 0 {
+		t.Fatalf("regenerate answer: %s", w.Body.String())
+	}
+	if got := g.challenge(second, resp.Codes[0]); got != http.StatusOK {
+		t.Fatalf("a regenerated backup code = %d, want 200", got)
+	}
+}
+
+// regenAcrossDisable disables 2FA after the regeneration's read: the
+// enrollment must stay gone and the regeneration must not answer codes.
+func regenAcrossDisable(t *testing.T, inner TwoFAStore) {
+	g := newRegenRig(t, inner)
+	g.store.afterHandlerRead(func() {
+		if w := g.post("/auth/2fa/disable", "", g.main); w.Code != http.StatusOK {
+			t.Errorf("disable = %d %s", w.Code, w.Body.String())
+		}
+	})
+	w := g.post("/auth/2fa/backup-codes", "", g.main)
+	g.store.mustHaveFired(t)
+	if st := g.state(); st != nil {
+		t.Fatalf("regeneration resurrected a disabled enrollment (answered %d, enabled=%v)", w.Code, st.Enabled)
+	}
+	if w.Code == http.StatusOK {
+		t.Fatal("regeneration answered 200 with codes for a disabled factor")
+	}
+}
+
+// regenAcrossReenroll disables and re-enrolls after the regeneration's
+// read: codes asked for under the old secret must not land on the
+// pending re-enrollment.
+func regenAcrossReenroll(t *testing.T, inner TwoFAStore) {
+	g := newRegenRig(t, inner)
+	g.store.afterHandlerRead(func() {
+		if w := g.post("/auth/2fa/disable", "", g.main); w.Code != http.StatusOK {
+			t.Errorf("disable = %d %s", w.Code, w.Body.String())
+		}
+		if w := g.post("/auth/2fa/enroll", "", g.main); w.Code != http.StatusOK {
+			t.Errorf("re-enroll = %d %s", w.Code, w.Body.String())
+		}
+	})
+	pending := g.state // read after the hook ran
+	w := g.post("/auth/2fa/backup-codes", "", g.main)
+	g.store.mustHaveFired(t)
+	if w.Code == http.StatusOK {
+		t.Fatal("codes asked for under the old secret landed on the new enrollment")
+	}
+	if st := pending(); st == nil || st.Enabled || len(st.BackupCodes) != 0 {
+		t.Fatalf("the pending re-enrollment changed under the regeneration: %v", st != nil && st.Enabled)
 	}
 }

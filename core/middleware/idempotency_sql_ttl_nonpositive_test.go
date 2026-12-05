@@ -2,8 +2,8 @@ package middleware
 
 import (
 	"context"
-	"database/sql"
 	"errors"
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 	"net/http"
 	"testing"
 	"time"
@@ -47,12 +47,7 @@ func TestSQLIdempotencyNonPositiveTTLKeepsDefault(t *testing.T) {
 
 func openSQLIdemStoreOpts(t *testing.T, opts ...SQLIdempotencyOption) *SQLIdempotencyStore {
 	t.Helper()
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Fatalf("open: %v", err)
-	}
-	db.SetMaxOpenConns(1)
-	t.Cleanup(func() { db.Close() })
+	db := sqltest.OpenMemory(t)
 	s, err := NewSQLIdempotencyStore(db, opts...)
 	if err != nil {
 		t.Fatalf("new: %v", err)

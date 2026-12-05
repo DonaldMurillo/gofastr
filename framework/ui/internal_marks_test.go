@@ -719,7 +719,9 @@ var kitComponents = []kitComponent{
 	{name: "JSONViewer", fn: JSONViewer},
 	// Without path locales on Ctx the switcher renders nothing.
 	{name: "LanguageMenu", fn: LanguageMenu, prep: prepSet("Ctx", languageMenuCtx("es", "/pricing"))},
-	{name: "LineChart", fn: LineChart},
+	{name: "LineChart", fn: LineChart, prep: prepSet(
+		"Series", []LineSeries{{Name: "a", Values: []float64{1, 2}}, {Name: "b", Values: []float64{2, 1}}},
+		"Labels", []string{"x", "y"}, "ShowLegend", true, "Color", "")},
 	{name: "Link", fn: Link},
 	{name: "LinkButton", fn: LinkButton},
 	{name: "ListDetail", fn: ListDetail, prep: prepSet("MobileSinglePane", true)},
@@ -749,7 +751,8 @@ var kitComponents = []kitComponent{
 	{name: "PaneHost", fn: PaneHost, required: []string{"Primary"}},
 	{name: "OneTimeCode", fn: OneTimeCode},
 	{name: "PasswordInput", fn: PasswordInput},
-	{name: "PieChart", fn: PieChart},
+	{name: "PieChart", fn: PieChart, prep: prepSet(
+		"Slices", []PieSlice{{Label: "a", Value: 1}, {Label: "b", Value: 2}}, "InnerRadius", 0.5)},
 	{name: "PipelineImage", fn: PipelineImage},
 	{name: "PollingIndicator", fn: PollingIndicator},
 	{name: "PricingCard", fn: PricingCard},
@@ -798,7 +801,7 @@ var kitComponents = []kitComponent{
 	{name: "SortableList", fn: SortableList},
 	{name: "SortableListItems", fn: SortableListItems},
 	{name: "Spacer", fn: Spacer},
-	{name: "Sparkline", fn: Sparkline},
+	{name: "Sparkline", fn: Sparkline, prep: prepSet("Values", []float64{1, 3, 2}, "Shape", SparklineArea)},
 	{name: "Spinner", fn: Spinner},
 	{name: "Stack", fn: Stack},
 	{name: "StatCard", fn: StatCard},

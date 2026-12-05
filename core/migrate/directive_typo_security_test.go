@@ -8,6 +8,7 @@ import (
 
 	migrate "github.com/DonaldMurillo/gofastr/core/migrate"
 	"github.com/DonaldMurillo/gofastr/internal/pgtest"
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 	_ "github.com/DonaldMurillo/gofastr/sqlite/stdlib"
 )
 
@@ -36,12 +37,7 @@ func TestMisspelledDirectiveRefused(t *testing.T) {
 	}
 	dbs := map[string]func(t *testing.T) (*sql.DB, migrate.Dialect){
 		"sqlite": func(t *testing.T) (*sql.DB, migrate.Dialect) {
-			db, err := sql.Open("sqlite3", ":memory:")
-			if err != nil {
-				t.Fatal(err)
-			}
-			db.SetMaxOpenConns(1)
-			t.Cleanup(func() { db.Close() })
+			db := sqltest.OpenMemory(t)
 			return db, migrate.DialectSQLite
 		},
 		"postgres": func(t *testing.T) (*sql.DB, migrate.Dialect) {
@@ -52,30 +48,45 @@ func TestMisspelledDirectiveRefused(t *testing.T) {
 		for engine, open := range dbs {
 			t.Run(engine+"/"+typo, func(t *testing.T) {
 				db, d := open(t)
-				m := migrate.New(db, migrate.WithDialect(d))
-				if err := m.Register(migrate.Migration{Version: 1, Name: "settings",
-					Up:   "CREATE TABLE settings (k TEXT PRIMARY KEY, v TEXT); INSERT INTO settings (k, v) VALUES ('site', 'up')",
-					Down: "DROP TABLE settings"}); err != nil {
-					t.Fatal(err)
-				}
-				regErr := m.RegisterFromReader(strings.NewReader(typoFile(typo)))
-				if regErr != nil {
-					if !strings.Contains(regErr.Error(), "directive") {
-						t.Fatalf("refusal does not name the directive: %v", regErr)
-					}
-					return
-				}
-				if err := m.Up(context.Background()); err != nil {
-					t.Fatalf("Up: %v", err)
-				}
-				var n int
-				if err := db.QueryRow("SELECT COUNT(*) FROM settings").Scan(&n); err != nil {
-					t.Fatal(err)
-				}
-				t.Fatalf("a %q line was taken for no directive: the Down statements ran inside Up and settings holds %d of its 2 rows", typo, n)
+				assertTypoRefused(t, db, d, typo)
 			})
 		}
 	}
+}
+
+// settingsMigrator registers version 1, which creates settings and
+// inserts its first row.
+func settingsMigrator(t *testing.T, db *sql.DB, d migrate.Dialect) *migrate.Migrator {
+	t.Helper()
+	m := migrate.New(db, migrate.WithDialect(d))
+	if err := m.Register(migrate.Migration{Version: 1, Name: "settings",
+		Up:   "CREATE TABLE settings (k TEXT PRIMARY KEY, v TEXT); INSERT INTO settings (k, v) VALUES ('site', 'up')",
+		Down: "DROP TABLE settings"}); err != nil {
+		t.Fatal(err)
+	}
+	return m
+}
+
+// assertTypoRefused registers typoFile(typo) after version 1 and fails
+// unless the registration is refused naming the directive.
+func assertTypoRefused(t *testing.T, db *sql.DB, d migrate.Dialect, typo string) {
+	t.Helper()
+	m := settingsMigrator(t, db, d)
+	regErr := m.RegisterFromReader(strings.NewReader(typoFile(typo)))
+	if regErr != nil {
+		if !strings.Contains(regErr.Error(), "directive") {
+			t.Fatalf("refusal does not name the directive: %v", regErr)
+		}
+		return
+	}
+	if err := m.Up(context.Background()); err != nil {
+		t.Fatalf("Up: %v", err)
+	}
+	var n int
+	if err := db.QueryRow("SELECT COUNT(*) FROM settings").Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	t.Fatalf("a %q line was taken for no directive: the Down statements ran inside Up and settings holds %d of its 2 rows", typo, n)
 }
 
 // The directives the runner reads still parse, with their spacing.

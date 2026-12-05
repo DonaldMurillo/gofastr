@@ -68,19 +68,7 @@ func Sparkline(cfg SparklineConfig) render.HTML {
 	}
 	min, max, finiteN := finiteRange(cfg.Values)
 	if finiteN < 2 {
-		attrs := html.SafeExtraAttrs(cfg.ExtraAttrs, "aria-label")
-		if attrs == nil {
-			attrs = html.Attrs{}
-		}
-		attrs["data-cui-comp"] = "ui-sparkline"
-		attrs["aria-label"] = i18nui.SparklineNoData.Text(ctx)
-		if cfg.Class != "" {
-			attrs["class"] = cfg.Class
-		}
-		if cfg.ID != "" {
-			attrs["id"] = cfg.ID
-		}
-		return render.Tag("span", attrs, render.Text("—"))
+		return sparklineEmpty(cfg, ctx)
 	}
 	switch cfg.Shape {
 	case SparklineLine, SparklineArea:
@@ -111,28 +99,47 @@ func Sparkline(cfg SparklineConfig) render.HTML {
 		cls += " " + cfg.Class
 	}
 
+	var sb strings.Builder
+	chartRoot{w: w, h: h, class: cls, id: cfg.ID, labelledBy: cfg.LabelledBy, comp: "ui-sparkline",
+		extra: html.SafeExtraAttrs(cfg.ExtraAttrs, chartRootKeys...), fullWidth: cfg.FullWidth}.write(&sb)
+	sb.WriteString(sparklinePaths(pts, firstX, lastX, h, cfg.Shape))
+	sb.WriteString(`</svg>`)
+	return sparklineStyle.WrapHTML(render.HTML(sb.String()))
+}
+
+// sparklineEmpty is the dash a sparkline shows with fewer than two finite
+// values.
+func sparklineEmpty(cfg SparklineConfig, ctx context.Context) render.HTML {
+	attrs := html.SafeExtraAttrs(cfg.ExtraAttrs, "aria-label")
+	if attrs == nil {
+		attrs = html.Attrs{}
+	}
+	attrs["data-cui-comp"] = "ui-sparkline"
+	attrs["aria-label"] = i18nui.SparklineNoData.Text(ctx)
+	if cfg.Class != "" {
+		attrs["class"] = cfg.Class
+	}
+	if cfg.ID != "" {
+		attrs["id"] = cfg.ID
+	}
+	return render.Tag("span", attrs, render.Text("—"))
+}
+
+// sparklinePaths draws the line through pts, with the area under it for
+// SparklineArea.
+func sparklinePaths(pts []string, firstX, lastX float64, h int, shape SparklineShape) string {
 	var pathD strings.Builder
 	pathD.WriteString("M" + pts[0])
 	for i := 1; i < len(pts); i++ {
 		pathD.WriteString(" L" + pts[i])
 	}
+	line := `<path d="` + pathD.String() + `" class="fui-sparkline__line" data-cui-internal=""/>`
+	if shape != SparklineArea {
+		return line
+	}
 	areaD := pathD.String() + " L" + ftoa(lastX) + "," + ftoa(float64(h)) +
 		" L" + ftoa(firstX) + "," + ftoa(float64(h)) + " Z"
-
-	var body string
-	if cfg.Shape == SparklineArea {
-		body = `<path d="` + areaD + `" class="fui-sparkline__area"/><path d="` +
-			pathD.String() + `" class="fui-sparkline__line"/>`
-	} else {
-		body = `<path d="` + pathD.String() + `" class="fui-sparkline__line"/>`
-	}
-
-	var sb strings.Builder
-	chartRoot{w: w, h: h, class: cls, id: cfg.ID, labelledBy: cfg.LabelledBy, comp: "ui-sparkline",
-		extra: html.SafeExtraAttrs(cfg.ExtraAttrs, chartRootKeys...), fullWidth: cfg.FullWidth}.write(&sb)
-	sb.WriteString(body)
-	sb.WriteString(`</svg>`)
-	return sparklineStyle.WrapHTML(render.HTML(sb.String()))
+	return `<path d="` + areaD + `" class="fui-sparkline__area" data-cui-internal=""/>` + line
 }
 
 // chartNumber writes a value a reader sees in the reader's locale, to two

@@ -2,7 +2,6 @@ package generatecmd
 
 import (
 	"encoding/json"
-	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -55,30 +54,12 @@ func TestGenerateScreenFromA11yErrors(t *testing.T) {
 // kept when the command exits.
 func a11yRun(t *testing.T, args ...string) (code int, stdout, stderr string) {
 	t.Helper()
-	outF, err := os.CreateTemp(t.TempDir(), "out-*")
-	if err != nil {
-		t.Fatal(err)
-	}
-	errF, err := os.CreateTemp(t.TempDir(), "err-*")
-	if err != nil {
-		t.Fatal(err)
-	}
-	oldOut, oldErr := os.Stdout, os.Stderr
-	os.Stdout, os.Stderr = outF, errF
-	code = clitest.CovT_capExit(t, func() { RunGenerate(args) })
-	os.Stdout, os.Stderr = oldOut, oldErr
-	read := func(f *os.File) string {
-		if _, err := f.Seek(0, io.SeekStart); err != nil {
-			t.Fatal(err)
-		}
-		b, err := io.ReadAll(f)
-		if err != nil {
-			t.Fatal(err)
-		}
-		f.Close()
-		return string(b)
-	}
-	return code, read(outF), read(errF)
+	stdout = clitest.CovT_capStdout(t, func() {
+		stderr = clitest.CovT_capStderr(t, func() {
+			code = clitest.CovT_capExit(t, func() { RunGenerate(args) })
+		})
+	})
+	return code, stdout, stderr
 }
 
 func TestFromA11yJSONStaysParseable(t *testing.T) {

@@ -8,10 +8,11 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/DonaldMurillo/gofastr/internal/outputtest"
 )
 
 // memSink is a concurrency-safe in-memory sink for tests.
@@ -174,17 +175,7 @@ func TestFanoutStderrFallbackOnSinkError(t *testing.T) {
 	h := newFanoutHandler([]Sink{sink}, nil)
 	logger := slog.New(h)
 
-	origStderr := os.Stderr
-	r, w, _ := os.Pipe()
-	os.Stderr = w
-	defer func() { os.Stderr = origStderr }()
-
-	logger.Info("hello", "k", "v")
-
-	w.Close()
-	var buf bytes.Buffer
-	_, _ = buf.ReadFrom(r)
-	got := buf.String()
+	got := outputtest.Stderr(t, func() { logger.Info("hello", "k", "v") })
 	if !strings.Contains(got, "disk on fire") || !strings.Contains(got, "preview") {
 		t.Fatalf("stderr did not capture sink error fallback; got=%q", got)
 	}

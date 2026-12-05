@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/DonaldMurillo/gofastr/core/schema"
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 )
 
 // TestRunSeeds_PicksUpSeedFromNonRepresentative (F11): a Seed declared only on
@@ -16,11 +17,7 @@ import (
 // invisible: hasSeed stayed false, RunSeeds returned success, and the seed
 // silently never ran.
 func TestRunSeeds_PicksUpSeedFromNonRepresentative(t *testing.T) {
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Skip("sqlite3 driver not available")
-	}
-	t.Cleanup(func() { db.Close() })
+	db := sqltest.OpenMemory(t)
 
 	if _, err := db.Exec("CREATE TABLE posts (id TEXT PRIMARY KEY, title TEXT)"); err != nil {
 		t.Fatalf("create table: %v", err)

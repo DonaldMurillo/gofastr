@@ -9,6 +9,7 @@ import (
 	"weak"
 
 	fdb "github.com/DonaldMurillo/gofastr/framework/db"
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 	_ "github.com/DonaldMurillo/gofastr/sqlite/stdlib"
 )
 
@@ -27,11 +28,7 @@ func (c *countingQueryer) QueryRowContext(ctx context.Context, q string, args ..
 // reached it ran a failing query. An answer that is not certain (here a
 // cancelled context) is not remembered.
 func TestDialectProbeRunsOncePerDatabase(t *testing.T) {
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
+	db := sqltest.OpenMemory(t)
 	q := &countingQueryer{db: db}
 
 	cancelled, cancel := context.WithCancel(context.Background())
@@ -62,6 +59,7 @@ func TestDialectProbeRunsOncePerDatabase(t *testing.T) {
 // on, or every write would probe again. And what is remembered does not
 // keep a closed database alive.
 func TestDialectIsRememberedThroughATransaction(t *testing.T) {
+	// Not sqltest.OpenMemory: the probe runs on db while tx holds a connection.
 	db, err := sql.Open("sqlite3", ":memory:")
 	if err != nil {
 		t.Fatal(err)

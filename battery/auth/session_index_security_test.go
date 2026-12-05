@@ -2,11 +2,11 @@ package auth
 
 import (
 	"context"
-	"database/sql"
 	"strings"
 	"testing"
 
 	"github.com/DonaldMurillo/gofastr/framework"
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 	_ "github.com/DonaldMurillo/gofastr/sqlite/stdlib"
 )
 
@@ -17,12 +17,7 @@ import (
 // lookup, a random one included, scanned the whole table.
 func TestSessionTableIndexedUnderDocumentedWiring(t *testing.T) {
 	ctx := context.Background()
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Fatal(err)
-	}
-	db.SetMaxOpenConns(1)
-	t.Cleanup(func() { _ = db.Close() })
+	db := sqltest.OpenMemory(t)
 	app := framework.NewApp(framework.WithDB(db), framework.WithoutDefaultMiddleware())
 	app.Entity("users", UserEntityConfig())
 	app.Entity("sessions", SessionEntityConfig())
@@ -69,12 +64,7 @@ func TestSessionTableIndexedUnderDocumentedWiring(t *testing.T) {
 func TestSessionTableHasOneTokenIndex(t *testing.T) {
 	for _, viaAutoMigrate := range []bool{false, true} {
 		ctx := context.Background()
-		db, err := sql.Open("sqlite3", ":memory:")
-		if err != nil {
-			t.Fatal(err)
-		}
-		db.SetMaxOpenConns(1)
-		t.Cleanup(func() { _ = db.Close() })
+		db := sqltest.OpenMemory(t)
 		if viaAutoMigrate {
 			app := framework.NewApp(framework.WithDB(db), framework.WithoutDefaultMiddleware())
 			app.Entity("sessions", SessionEntityConfig())

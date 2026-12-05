@@ -1,7 +1,6 @@
 package crud_test
 
 import (
-	"database/sql"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -21,6 +20,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/filter"
 	"github.com/DonaldMurillo/gofastr/framework/pagination"
 	"github.com/DonaldMurillo/gofastr/internal/pgtest"
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 )
 
 type timestampPage struct {
@@ -36,12 +36,7 @@ type timestampPage struct {
 // value, ids m1, m2, ….
 func legacyTimestampHandler(t *testing.T, columnType string, stored []string) *crud.CrudHandler {
 	t.Helper()
-	database, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Fatal(err)
-	}
-	database.SetMaxOpenConns(1)
-	t.Cleanup(func() { database.Close() })
+	database := sqltest.OpenMemory(t)
 	if _, err := database.Exec(`CREATE TABLE logs (id TEXT PRIMARY KEY, at ` + columnType + ` NOT NULL)`); err != nil {
 		t.Fatal(err)
 	}

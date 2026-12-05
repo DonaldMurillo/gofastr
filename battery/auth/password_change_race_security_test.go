@@ -2,12 +2,12 @@ package auth
 
 import (
 	"context"
-	"database/sql"
 	"net/http"
 	"testing"
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/core/router"
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 )
 
 // memRaceStore runs a hook once, right after the change handler reads the
@@ -72,12 +72,7 @@ func raceChange(t *testing.T, store UserStore, userID string, arm func(reset fun
 // requires the hash it verified to still be stored.
 func TestPasswordChangeLosesToReset(t *testing.T) {
 	t.Run("entity store", func(t *testing.T) {
-		db, err := sql.Open("sqlite3", ":memory:")
-		if err != nil {
-			t.Fatal(err)
-		}
-		db.SetMaxOpenConns(1)
-		t.Cleanup(func() { _ = db.Close() })
+		db := sqltest.OpenMemory(t)
 		users := NewEntityUserStore(db, "users")
 		if err := users.EnsureSchema(context.Background()); err != nil {
 			t.Fatalf("EnsureSchema: %v", err)

@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/DonaldMurillo/gofastr/core/upload"
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/app"
 	"github.com/DonaldMurillo/gofastr/core/handler"
@@ -152,14 +153,9 @@ func newTestUIExt(t testing.TB, ents map[string]entity.EntityConfig, rows map[st
 // newTestHost builds the host half: database, entities, rows, options.
 func newTestHost(t testing.TB, ents map[string]entity.EntityConfig, rows map[string][]map[string]any, opts ...testUIOption) *testUI {
 	t.Helper()
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Skip("sqlite3 driver not available")
-	}
+	db := sqltest.OpenMemory(t)
 	// Every :memory: connection is its own empty database: a second
 	// pooled connection reported "no such table".
-	db.SetMaxOpenConns(1)
-	t.Cleanup(func() { db.Close() })
 	reg := &testRegistry{ents: map[string]*entity.Entity{}}
 	for name, cfg := range ents {
 		cfg.Name = name

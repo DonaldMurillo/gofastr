@@ -2,10 +2,10 @@ package auth
 
 import (
 	"context"
-	"database/sql"
 	"testing"
 	"time"
 
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 	_ "github.com/DonaldMurillo/gofastr/sqlite/stdlib"
 )
 
@@ -40,11 +40,7 @@ import (
 // grammar); RedeemToken/PeekToken then key on the digest/sealed value.
 
 func TestMagicLinkRedStoredOpaque(t *testing.T) {
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Skip("sqlite3 driver unavailable")
-	}
-	t.Cleanup(func() { db.Close() })
+	db := sqltest.OpenMemory(t)
 	s, err := NewSQLMagicLinkTokenStore(db)
 	if err != nil {
 		t.Fatalf("setup broken: NewSQLMagicLinkTokenStore: %v", err)
@@ -116,11 +112,7 @@ func TestMagicLinkRedStoredOpaque(t *testing.T) {
 // on the digest (the APIToken grammar; the token is 256 random bytes).
 
 func TestSessionRedStoredOpaque(t *testing.T) {
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Skip("sqlite3 driver unavailable")
-	}
-	t.Cleanup(func() { db.Close() })
+	db := sqltest.OpenMemory(t)
 	ctx := context.Background()
 
 	store := NewEntitySessionStore(db, "auth_sessions")

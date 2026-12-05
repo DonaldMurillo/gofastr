@@ -2,11 +2,11 @@ package softdelete
 
 import (
 	"context"
-	"database/sql"
 	"testing"
 	"time"
 
 	fwdb "github.com/DonaldMurillo/gofastr/framework/db"
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 )
 
 // The helpers run on the transaction ctx carries, so a rollback undoes
@@ -14,12 +14,7 @@ import (
 // caller's rollback, and on a one-connection pool waited on the
 // transaction until the deadline.
 func TestHelpersJoinAmbientTx(t *testing.T) {
-	conn, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { conn.Close() })
-	conn.SetMaxOpenConns(1)
+	conn := sqltest.OpenMemory(t)
 	if _, err := conn.Exec(`CREATE TABLE notes (id TEXT PRIMARY KEY, deleted_at TIMESTAMP)`); err != nil {
 		t.Fatal(err)
 	}

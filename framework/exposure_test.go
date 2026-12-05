@@ -1,22 +1,18 @@
 package framework
 
 import (
-	"database/sql"
 	"strings"
 	"testing"
 
 	"github.com/DonaldMurillo/gofastr/core/schema"
 	"github.com/DonaldMurillo/gofastr/framework/entity"
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 )
 
 // The grouped Exposure sub-config is documented authoritative, so route/MCP
 // wiring must read the normalized config, not the raw flat fields.
 func TestExposureCRUDFalseSkipsRoutes(t *testing.T) {
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
+	db := sqltest.OpenMemory(t)
 
 	crud := false
 	app := NewApp(WithDB(db), WithoutDefaultMiddleware())
@@ -33,11 +29,7 @@ func TestExposureCRUDFalseSkipsRoutes(t *testing.T) {
 }
 
 func TestExposureCRUDFalseSkipsGroupRoutes(t *testing.T) {
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
+	db := sqltest.OpenMemory(t)
 
 	crud := false
 	app := NewApp(WithDB(db), WithoutDefaultMiddleware())
@@ -55,15 +47,11 @@ func TestExposureCRUDFalseSkipsGroupRoutes(t *testing.T) {
 }
 
 func TestExposureMCPWithoutCRUDRejected(t *testing.T) {
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
+	db := sqltest.OpenMemory(t)
 
 	crud := false
 	app := NewApp(WithDB(db), WithoutDefaultMiddleware())
-	err = app.TryEntity("gadgets", entity.EntityConfig{
+	err := app.TryEntity("gadgets", entity.EntityConfig{
 		Fields:   []schema.Field{{Name: "name", Type: schema.String}},
 		Exposure: &entity.ExposureConfig{MCP: true, CRUD: &crud},
 	}.WithTimestamps(false))

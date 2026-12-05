@@ -1,7 +1,6 @@
 package main
 
 import (
-	"database/sql"
 	"fmt"
 	"slices"
 	"strings"
@@ -11,6 +10,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework"
 	"github.com/DonaldMurillo/gofastr/framework/entity"
 	"github.com/DonaldMurillo/gofastr/framework/entityui"
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 
 	"github.com/DonaldMurillo/gofastr/examples/meridian/entities"
 )
@@ -20,11 +20,7 @@ import (
 // database, and returns what it panicked with (nil for a clean boot).
 func bootFigures(t *testing.T) (r any) {
 	t.Helper()
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
+	db := sqltest.OpenMemory(t)
 	fwApp := framework.NewApp(framework.WithDB(db))
 	entities.RegisterAll(fwApp)
 	saved := appUI
@@ -96,11 +92,7 @@ func TestBrokenFigureStopsBoot(t *testing.T) {
 // which both the Active customers card and the chart read, stops the
 // mount naming the screen, the card and the column.
 func TestDashboardStatCheckedAtBoot(t *testing.T) {
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
+	db := sqltest.OpenMemory(t)
 	fwApp := framework.NewApp(framework.WithDB(db))
 	text := func(names ...string) []schema.Field {
 		out := make([]schema.Field, len(names))

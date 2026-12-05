@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"testing"
 
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 	_ "github.com/DonaldMurillo/gofastr/sqlite/stdlib"
 )
 
@@ -13,12 +14,7 @@ import (
 func atomicStore(t *testing.T) (*sql.DB, *GrantStore, *RolePolicy) {
 	t.Helper()
 	ctx := context.Background()
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Fatal(err)
-	}
-	db.SetMaxOpenConns(1)
-	t.Cleanup(func() { _ = db.Close() })
+	db := sqltest.OpenMemory(t)
 	policy := NewRolePolicy()
 	store := NewGrantStore(db, policy)
 	if err := store.EnsureSchema(ctx); err != nil {
