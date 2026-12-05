@@ -21,7 +21,7 @@ invariants:
     enforced_by:
       - test: cmd/repolint.TestCognitGateMakesAnEditedFunctionSimpler
   - id: the-hook-runs-the-gate
-    rule: .githooks/pre-commit runs scripts/gocognit.sh with no arguments, with no skip variable, and stops the commit when the gate fails; nothing after it runs. The test runs the hook itself against a gate that fails, so any wrapper, early exit, heredoc or skip around the line fails it however it is written.
+    rule: .githooks/pre-commit runs scripts/gocognit.sh with no arguments and no skip variable, and stops the commit when the gate fails, so no later step runs.
     enforced_by:
       - test: cmd/repolint.TestPreCommitHookRunsTheCognitGate
       - test: cmd/repolint.TestHookStopsAtGateSeesWrappers
