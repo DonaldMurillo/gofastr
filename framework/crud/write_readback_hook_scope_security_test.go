@@ -2,7 +2,6 @@ package crud
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -12,6 +11,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/schema"
 	"github.com/DonaldMurillo/gofastr/framework/entity"
 	"github.com/DonaldMurillo/gofastr/framework/hook"
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 )
 
 // hookScopedNotes is the notes handler with a BeforeGet hook scoping
@@ -122,12 +122,7 @@ func TestWriteResponseHookErrorHidesRow(t *testing.T) {
 // a row hidden before the move now answers 404 instead
 // (TestHiddenRowTransitionAnswers404).
 func TestTransitionResponseRunsBeforeGetScope(t *testing.T) {
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Skip("sqlite3 driver not available")
-	}
-	t.Cleanup(func() { db.Close() })
-	db.SetMaxOpenConns(1)
+	db := sqltest.OpenMemory(t)
 	if _, err := db.Exec(`CREATE TABLE tickets (id TEXT PRIMARY KEY, team_id TEXT, body TEXT, status TEXT NOT NULL DEFAULT 'draft')`); err != nil {
 		t.Fatal(err)
 	}

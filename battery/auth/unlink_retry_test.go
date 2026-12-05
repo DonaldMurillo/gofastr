@@ -2,7 +2,6 @@ package auth
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"net/http"
 	"sync/atomic"
@@ -10,6 +9,7 @@ import (
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/core/router"
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 )
 
 // failFirstDelete fails its first Delete, the transient error that
@@ -30,12 +30,7 @@ func (s *failFirstDelete) Delete(ctx context.Context, userID, provider string) e
 // the retry finds nothing linked. It must still drop the stored
 // refresh token, or no path ever removes it.
 func TestUnlinkRetryDropsStrandedToken(t *testing.T) {
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
-	db.SetMaxOpenConns(1)
+	db := sqltest.OpenMemory(t)
 
 	ctx := context.Background()
 	users := NewEntityUserStore(db, "users")

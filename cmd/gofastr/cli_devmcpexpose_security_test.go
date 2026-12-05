@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -17,6 +16,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/schema"
 	"github.com/DonaldMurillo/gofastr/framework"
 	"github.com/DonaldMurillo/gofastr/framework/entity"
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 	_ "github.com/DonaldMurillo/gofastr/sqlite/stdlib"
 )
 
@@ -25,12 +25,7 @@ import (
 // and battery/log for the dev-implied log tools.
 func devMCPApp(t *testing.T) *framework.App {
 	t.Helper()
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Fatalf("open sqlite: %v", err)
-	}
-	db.SetMaxOpenConns(1) // modernc :memory: is per-connection; keep one
-	t.Cleanup(func() { _ = db.Close() })
+	db := sqltest.OpenMemory(t)
 	app := framework.NewApp(framework.WithConfig(framework.AppConfig{Name: "devmcp-red"}), framework.WithDB(db))
 	crudTrue := true
 	app.Entity("notes", entity.EntityConfig{

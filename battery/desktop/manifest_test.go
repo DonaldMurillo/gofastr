@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"log/slog"
 	"os"
 	"strings"
@@ -17,35 +16,8 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework"
 	"github.com/DonaldMurillo/gofastr/framework/uihost"
+	"github.com/DonaldMurillo/gofastr/internal/outputtest"
 )
-
-// captureStdout swaps os.Stdout for a pipe, runs fn, and returns what
-// fn printed. The pipe is closed and drained BEFORE the buffer is read,
-// and the read goroutine exists because a pipe of a few KB can fill and
-// deadlock the writer otherwise.
-func captureStdout(t *testing.T, fn func()) string {
-	t.Helper()
-	old := os.Stdout
-	r, w, err := os.Pipe()
-	if err != nil {
-		t.Fatal(err)
-	}
-	os.Stdout = w
-	var buf strings.Builder
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		_, _ = io.Copy(&buf, r)
-	}()
-	func() {
-		defer func() { os.Stdout = old }()
-		fn()
-		w.Close()
-	}()
-	<-done
-	r.Close()
-	return buf.String()
-}
 
 // manifestScreen is a one-screen site so Init finds a UIHost.
 type manifestScreen struct{ component.ContextOnly }
@@ -73,7 +45,7 @@ func TestRunManifestModePrintsManifestWithoutWindow(t *testing.T) {
 
 	var out string
 	captureExitFree(t, func() {
-		out = captureStdout(t, func() {
+		out = outputtest.Stdout(t, func() {
 			if err := b.Run(app); err != nil {
 				t.Errorf("Run in manifest mode: %v", err)
 			}
@@ -132,7 +104,7 @@ func TestManifestModeIncludesPluginCapabilities(t *testing.T) {
 	app.RegisterPlugin(capPlugin{b})
 	var out string
 	captureExitFree(t, func() {
-		out = captureStdout(t, func() {
+		out = outputtest.Stdout(t, func() {
 			if err := b.Run(app); err != nil {
 				t.Errorf("Run in manifest mode: %v", err)
 			}

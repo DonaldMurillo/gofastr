@@ -4,8 +4,9 @@ import (
 	"bytes"
 	"errors"
 	"log/slog"
-	"os"
 	"testing"
+
+	"github.com/DonaldMurillo/gofastr/internal/outputtest"
 )
 
 // Pins: no invisible/bidi/C1 codepoint reaches a terminal sink in live form (round 5, fixed).
@@ -29,20 +30,9 @@ func TestFanoutRedStderrPreviewScrubbed(t *testing.T) {
 	h := newFanoutHandler([]Sink{sink}, nil)
 	logger := slog.New(h)
 
-	origStderr := os.Stderr
-	r, w, perr := os.Pipe()
-	if perr != nil {
-		t.Fatalf("setup broken: pipe: %v", perr)
-	}
-	os.Stderr = w
-	defer func() { os.Stderr = origStderr }()
-
-	logger.Info("order.created", "email", "alice\u202Eevil@example.com", "note", "x\u009B31m")
-
-	w.Close()
-	var buf bytes.Buffer
-	_, _ = buf.ReadFrom(r)
-	got := buf.Bytes()
+	got := []byte(outputtest.Stderr(t, func() {
+		logger.Info("order.created", "email", "alice\u202Eevil@example.com", "note", "x\u009B31m")
+	}))
 
 	// Positive controls: the fallback itself stays pinned — the sink error
 	// and the preview marker must still reach stderr.

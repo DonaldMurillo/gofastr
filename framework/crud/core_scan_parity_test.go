@@ -1,21 +1,17 @@
 package crud
 
 import (
-	"database/sql"
 	"reflect"
 	"testing"
 
 	"github.com/DonaldMurillo/gofastr/core/schema"
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 )
 
 // The pooled scanner List uses on its hook-free path and the buffered one
 // every other read uses give the same wire-keyed rows, bools typed.
 func TestPooledAndBufferedScannersAgree(t *testing.T) {
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
+	db := sqltest.OpenMemory(t)
 	if _, err := db.Exec(`CREATE TABLE t (id INTEGER, name TEXT, done INTEGER, blob BLOB)`); err != nil {
 		t.Fatal(err)
 	}

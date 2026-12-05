@@ -10,18 +10,13 @@ import (
 
 	"golang.org/x/crypto/bcrypt"
 
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 	_ "github.com/DonaldMurillo/gofastr/sqlite/stdlib"
 )
 
 func contractDB(t *testing.T) *sql.DB {
 	t.Helper()
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Fatal(err)
-	}
-	db.SetMaxOpenConns(1)
-	t.Cleanup(func() { _ = db.Close() })
-	return db
+	return sqltest.OpenMemory(t)
 }
 
 func TestSessionStoreContract(t *testing.T) {

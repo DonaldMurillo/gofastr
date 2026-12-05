@@ -1,13 +1,12 @@
 package harnesscmd
 
 import (
-	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
-	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/cli"
+	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/clitest"
 )
 
 // Pins the repo-public default credstore passphrase, found by the
@@ -56,8 +55,6 @@ func TestCredsKeyEnvRefusesPublicDefault(t *testing.T) {
 	}
 }
 
-type credpassExitSentinel struct{ code int }
-
 // Pins `gofastr harness mcp` booting on the repo-public constant
 // silently, found by the 2026-09-04 red-probe round; fixed in
 // runHarnessMCP refusing to boot (exit 1, noCredstoreKeyHelp) when
@@ -94,42 +91,11 @@ func TestHarnessMCPRefusesPublicCredstorePass(t *testing.T) {
 	defer func() { os.Stdin = stdinSave }()
 
 	// Capture stderr and the exit request.
-	stderrSave := os.Stderr
-	sr, sw, err := os.Pipe()
-	if err != nil {
-		t.Fatal(err)
-	}
-	os.Stderr = sw
-	defer func() { os.Stderr = stderrSave }()
-
-	exitSave := cli.OsExit
 	var exitCode int
-	var exited bool
-	cli.OsExit = func(c int) { exitCode, exited = c, true; panic(credpassExitSentinel{c}) }
-	defer func() { cli.OsExit = exitSave }()
-
-	var stderrText strings.Builder
-	done := make(chan struct{})
-	go func() {
-		_, _ = io.Copy(&stderrText, sr)
-		close(done)
-	}()
-
-	func() {
-		defer func() {
-			if rec := recover(); rec != nil {
-				if _, ok := rec.(credpassExitSentinel); !ok {
-					panic(rec)
-				}
-			}
-		}()
-		runHarnessMCP(nil)
-	}()
-
-	_ = sw.Close()
-	<-done
-	_ = sr.Close()
-	out := stderrText.String()
+	out := clitest.CovT_capStderr(t, func() {
+		exitCode = clitest.CovT_capExit(t, func() { runHarnessMCP(nil) })
+	})
+	exited := exitCode != -1
 
 	if !exited {
 		t.Fatalf("SECURITY: [credstore-public-pass] `gofastr harness mcp` booted a working harness with no GOFASTR_HARNESS_PASSPHRASE and no machine key: the credential store is keyed by the repo-public default passphrase. It must refuse to boot (fail closed like credstore.DirKey) instead. stderr so far: %q", out)

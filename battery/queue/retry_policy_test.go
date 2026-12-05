@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 	"math"
 	"strings"
 	"sync"
@@ -499,13 +500,7 @@ func TestWorkerLoopHonorsPolicyErrors(t *testing.T) {
 // connection, as openDBQueue does.
 func openSQLiteDB(t *testing.T) *sql.DB {
 	t.Helper()
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Fatalf("open sqlite: %v", err)
-	}
-	db.SetMaxOpenConns(1)
-	t.Cleanup(func() { db.Close() })
-	return db
+	return sqltest.OpenMemory(t)
 }
 
 // TestSequenceReplayCrashRecovers: replaying an older job while a newer

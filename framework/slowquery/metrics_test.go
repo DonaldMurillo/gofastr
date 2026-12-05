@@ -3,22 +3,18 @@ package slowquery
 import (
 	"bytes"
 	"context"
-	"database/sql"
 	"fmt"
 	"log/slog"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 	_ "github.com/DonaldMurillo/gofastr/sqlite/stdlib" // registers the "sqlite3" driver
 )
 
 func TestSlowQueryRowLogsItsExecutionError(t *testing.T) {
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
+	db := sqltest.OpenMemory(t)
 	var logs bytes.Buffer
 	logger := slog.New(slog.NewTextHandler(&logs, nil))
 	wrapped := NewSlowQueryLogger(db, time.Nanosecond, logger)
@@ -35,11 +31,7 @@ func TestSlowQueryRowLogsItsExecutionError(t *testing.T) {
 // exercised end to end; the threshold is a nanosecond, so the single seeded
 // query is guaranteed to cross it.
 func TestSlowQueryMetricsCollector(t *testing.T) {
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Fatalf("open sqlite: %v", err)
-	}
-	defer db.Close()
+	db := sqltest.OpenMemory(t)
 	// Guard the "sqlite unavailable in the env" case: if the pure-Go driver
 	// can't serve a connection here, skip rather than fail the suite.
 	if err := db.Ping(); err != nil {

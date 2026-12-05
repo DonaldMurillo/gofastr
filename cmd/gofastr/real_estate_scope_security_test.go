@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -13,6 +12,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/handler"
 	"github.com/DonaldMurillo/gofastr/framework"
 	"github.com/DonaldMurillo/gofastr/framework/access"
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 	_ "github.com/DonaldMurillo/gofastr/sqlite/stdlib"
 )
 
@@ -22,11 +22,7 @@ func TestPublicListingsOnlyActive(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	database, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = database.Close() })
+	database := sqltest.OpenMemory(t)
 	app := framework.NewApp(framework.WithDB(database))
 	for _, declaration := range spec.Entities {
 		config, err := declaration.Config()

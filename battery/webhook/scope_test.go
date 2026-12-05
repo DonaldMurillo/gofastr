@@ -10,6 +10,7 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/framework/event"
 	"github.com/DonaldMurillo/gofastr/internal/pgtest"
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 )
 
 // eachScopedStore runs body against the memory, sqlite and postgres stores,
@@ -47,13 +48,7 @@ func openScopedSQLite(t *testing.T) *SQLStore {
 
 func scopeTestDB(t *testing.T) *sql.DB {
 	t.Helper()
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Fatal(err)
-	}
-	db.SetMaxOpenConns(1)
-	t.Cleanup(func() { _ = db.Close() })
-	return db
+	return sqltest.OpenMemory(t)
 }
 
 var scopeMatrix = []Scope{

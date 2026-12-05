@@ -3,7 +3,6 @@ package middleware_test
 import (
 	"bufio"
 	"context"
-	"database/sql"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -13,6 +12,7 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/core/middleware"
 	"github.com/DonaldMurillo/gofastr/framework"
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 	_ "github.com/DonaldMurillo/gofastr/sqlite/stdlib"
 )
 
@@ -20,12 +20,7 @@ import (
 // for them and keeps everyone else's (S28). A data export carries the
 // table under its configured name.
 func TestEraseRemovesCachedReplays(t *testing.T) {
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Fatal(err)
-	}
-	db.SetMaxOpenConns(1)
-	t.Cleanup(func() { _ = db.Close() })
+	db := sqltest.OpenMemory(t)
 	store, err := middleware.NewSQLIdempotencyStore(db, middleware.WithSQLIdempotencyTable("replays"))
 	if err != nil {
 		t.Fatal(err)
@@ -92,12 +87,7 @@ func TestEraseRemovesCachedReplays(t *testing.T) {
 // A table an earlier release created gains the principal column, and
 // opening the store again over it does not fail.
 func TestIdemStoreAddsPrincipalColumn(t *testing.T) {
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Fatal(err)
-	}
-	db.SetMaxOpenConns(1)
-	t.Cleanup(func() { _ = db.Close() })
+	db := sqltest.OpenMemory(t)
 	if _, err := db.Exec(`CREATE TABLE idempotency_keys (key TEXT PRIMARY KEY, fingerprint TEXT NOT NULL,
 		status INTEGER, headers TEXT, body BLOB, expires_at DATETIME NOT NULL, created_at DATETIME NOT NULL)`); err != nil {
 		t.Fatal(err)

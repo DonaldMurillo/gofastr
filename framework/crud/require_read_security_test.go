@@ -2,12 +2,12 @@ package crud
 
 import (
 	"context"
-	"database/sql"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 	_ "github.com/DonaldMurillo/gofastr/sqlite/stdlib"
 
 	"github.com/DonaldMurillo/gofastr/core/schema"
@@ -86,11 +86,7 @@ func TestRequireReadRefusesAsListRoute(t *testing.T) {
 // the entity config.
 func thingsHandler(t *testing.T, cfg entity.EntityConfig) *CrudHandler {
 	t.Helper()
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Skip("sqlite3 driver not available")
-	}
-	t.Cleanup(func() { db.Close() })
+	db := sqltest.OpenMemory(t)
 	if _, err := db.Exec(`CREATE TABLE things (id TEXT PRIMARY KEY, owner_id TEXT, tenant_id TEXT, title TEXT)`); err != nil {
 		t.Fatal(err)
 	}

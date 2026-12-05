@@ -4,7 +4,7 @@ import (
 	"os"
 	"testing"
 
-	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/cli"
+	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/clitest"
 )
 
 // Pins: a credential accepted for encrypted at-rest storage never sits in process argv (ps/procfs world-readable).
@@ -47,22 +47,9 @@ func TestHarnessCredsRedStdinSecret(t *testing.T) {
 	os.Stdin = r
 	defer func() { os.Stdin = stdinSave }()
 
-	// runHarnessCredsAdd exits via osExit on failure; keep a sentinel
-	// panic from escaping the call (same pattern as
-	// TestHarnessMCPRefusesPublicCredstorePass).
-	exitSave := cli.OsExit
-	cli.OsExit = func(c int) { panic(credpassExitSentinel{c}) }
-	defer func() { cli.OsExit = exitSave }()
-	func() {
-		defer func() {
-			if rec := recover(); rec != nil {
-				if _, ok := rec.(credpassExitSentinel); !ok {
-					panic(rec)
-				}
-			}
-		}()
-		runHarnessCredsAdd([]string{"redprov", "redacct", "-"})
-	}()
+	// runHarnessCredsAdd exits via osExit on failure; the store read below
+	// is what this test judges, so the exit code is not checked.
+	clitest.CovT_capExit(t, func() { runHarnessCredsAdd([]string{"redprov", "redacct", "-"}) })
 
 	// Read the stored value back through the same store the command
 	// writes, and require the stdin secret — not the argv marker.

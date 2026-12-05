@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"testing"
 
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 	_ "github.com/DonaldMurillo/gofastr/sqlite/stdlib"
 
 	"github.com/DonaldMurillo/gofastr/core/schema"
@@ -19,11 +20,7 @@ import (
 // the Where/Fields surface has every refusal shape to hand.
 func setupInvoiceWorld(t *testing.T) (*CrudHandler, *sql.DB) {
 	t.Helper()
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Skip("sqlite3 driver not available")
-	}
-	t.Cleanup(func() { db.Close() })
+	db := sqltest.OpenMemory(t)
 	if _, err := db.Exec(`CREATE TABLE invoices (
 		id TEXT PRIMARY KEY,
 		user_id TEXT NOT NULL,
@@ -327,11 +324,7 @@ func TestListAllRefusesLikeOnIntFilter(t *testing.T) {
 // A hand-built filter may name a field by its WireName, the spelling
 // ?field= accepts; the SQL names the column, so the list resolves it.
 func TestListAllFilterResolvesWireName(t *testing.T) {
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Skip("sqlite3 driver not available")
-	}
-	t.Cleanup(func() { db.Close() })
+	db := sqltest.OpenMemory(t)
 	if _, err := db.Exec(`CREATE TABLE items (id TEXT PRIMARY KEY, amount INTEGER)`); err != nil {
 		t.Fatal(err)
 	}

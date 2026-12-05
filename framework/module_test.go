@@ -2,7 +2,6 @@ package framework
 
 import (
 	"context"
-	"database/sql"
 	"net/http"
 	"net/http/httptest"
 	"sync/atomic"
@@ -11,6 +10,7 @@ import (
 	_ "github.com/DonaldMurillo/gofastr/sqlite/stdlib"
 
 	"github.com/DonaldMurillo/gofastr/framework/cron"
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 )
 
 // modStub is a minimal Module for testing.
@@ -361,12 +361,7 @@ func TestDisabledModuleCronSkips(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func TestSQLModuleStoreRoundTrip(t *testing.T) {
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Fatalf("open sqlite: %v", err)
-	}
-	defer db.Close()
-	db.SetMaxOpenConns(1)
+	db := sqltest.OpenMemory(t)
 
 	store, err := NewSQLModuleStore(db)
 	if err != nil {
@@ -401,12 +396,7 @@ func TestSQLModuleStoreRoundTrip(t *testing.T) {
 }
 
 func TestModuleManagerWithSQLStore(t *testing.T) {
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Fatalf("open sqlite: %v", err)
-	}
-	defer db.Close()
-	db.SetMaxOpenConns(1)
+	db := sqltest.OpenMemory(t)
 
 	app := NewApp(WithDB(db))
 	app.RegisterModule(&modStub{name: "m1", manifest: ModuleManifest{}, init: noopInit})

@@ -1,7 +1,6 @@
 package appspec
 
 import (
-	"database/sql"
 	"net/http"
 	"strings"
 	"testing"
@@ -13,6 +12,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/entity"
 	"github.com/DonaldMurillo/gofastr/framework/entityui"
 	"github.com/DonaldMurillo/gofastr/framework/uihost"
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 )
 
 // No generated-app builds: each case calls the runtime owner reached by
@@ -22,11 +22,7 @@ func TestBootRefusalParity(t *testing.T) {
 		return AppSpec{App: AppSpecApp{Name: "Demo", APIPrefix: "api"}, Entities: []framework.EntityDeclaration{{Name: "tickets", Fields: []framework.FieldDeclaration{{Name: "title", Type: "string"}}}}}
 	}
 	bootEntities := func(t *testing.T, bp AppSpec) {
-		db, err := sql.Open("sqlite3", ":memory:")
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { db.Close() })
+		db := sqltest.OpenMemory(t)
 		a := framework.NewApp(framework.WithDB(db), framework.WithAPIPrefix(bp.App.APIPrefix), framework.WithoutDefaultMiddleware())
 		for _, d := range bp.Entities {
 			cfg, err := d.Config()

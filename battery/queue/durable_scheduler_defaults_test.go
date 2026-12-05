@@ -1,19 +1,15 @@
 package queue
 
 import (
-	"database/sql"
 	"testing"
 	"time"
 
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 	_ "github.com/DonaldMurillo/gofastr/sqlite/stdlib"
 )
 
 func TestDurableSchedulerHardeningDefaults(t *testing.T) {
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
+	db := sqltest.OpenMemory(t)
 
 	q, err := NewDBQueue(db)
 	if err != nil {

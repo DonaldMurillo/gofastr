@@ -2,11 +2,11 @@ package auth
 
 import (
 	"context"
-	"database/sql"
 	"testing"
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/framework"
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 )
 
 // Found in review of the emailed-code plugin: two ways an erasure missed the
@@ -18,19 +18,17 @@ import (
 func TestEraseReachesEmailKeyedTokensFromLegacyRow(t *testing.T) {
 	for _, store := range []string{"sql", "memory"} {
 		t.Run(store, func(t *testing.T) {
-			db, err := sql.Open("sqlite3", ":memory:")
-			if err != nil {
-				t.Fatalf("open sqlite: %v", err)
-			}
-			t.Cleanup(func() { _ = db.Close() })
+			db := sqltest.OpenMemory(t)
 			ctx := context.Background()
 
 			users := NewEntityUserStore(db, "users")
 			var tokens MagicLinkTokenStore = NewMemoryMagicLinkTokenStore()
 			if store == "sql" {
-				if tokens, err = NewSQLMagicLinkTokenStore(db); err != nil {
+				sqlTokens, err := NewSQLMagicLinkTokenStore(db)
+				if err != nil {
 					t.Fatalf("token store: %v", err)
 				}
+				tokens = sqlTokens
 			}
 			mgr := New(AuthConfig{
 				JWTSecret: "erase-email-tokens", SessionCookie: "session_id", SessionTTL: time.Hour,

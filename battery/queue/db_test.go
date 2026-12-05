@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 	_ "github.com/DonaldMurillo/gofastr/sqlite/stdlib"
 )
 
@@ -17,14 +18,7 @@ import (
 // framework-level e2e exercises the Postgres path.
 func openDBQueue(t *testing.T, workers int) (*sql.DB, *DBQueue) {
 	t.Helper()
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Fatalf("open sqlite: %v", err)
-	}
-	// SQLite ":memory:" with the default pool size races against itself,
-	// limit to 1 conn so writers serialise on the single in-memory page.
-	db.SetMaxOpenConns(1)
-	t.Cleanup(func() { db.Close() })
+	db := sqltest.OpenMemory(t)
 
 	q, err := NewDBQueue(db, WithWorkers(workers))
 	if err != nil {

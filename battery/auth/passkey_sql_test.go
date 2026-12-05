@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/framework/migrate"
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 )
 
 // passkeyStoreContract is the behaviour every PasskeyStore owes the
@@ -107,12 +108,7 @@ func sqlPasskeyStore(t *testing.T, db *sql.DB) *SQLPasskeyStore {
 }
 
 func TestSQLitePasskeyStoreContract(t *testing.T) {
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Fatal(err)
-	}
-	db.SetMaxOpenConns(1)
-	t.Cleanup(func() { _ = db.Close() })
+	db := sqltest.OpenMemory(t)
 	passkeyStoreContract(t, sqlPasskeyStore(t, db))
 }
 
@@ -129,12 +125,7 @@ func TestSQLPasskeyStoreRefusesBadTable(t *testing.T) {
 // A table an older build created, without the transports and aaguid
 // columns, gains them at EnsureSchema and keeps its rows.
 func TestSQLitePasskeyStoreUpgradesOldTable(t *testing.T) {
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Fatal(err)
-	}
-	db.SetMaxOpenConns(1)
-	t.Cleanup(func() { _ = db.Close() })
+	db := sqltest.OpenMemory(t)
 	if _, err := db.Exec(`CREATE TABLE auth_passkeys (id TEXT PRIMARY KEY NOT NULL, user_id TEXT NOT NULL, public_key TEXT NOT NULL, alg BIGINT NOT NULL, sign_count BIGINT NOT NULL DEFAULT 0, name TEXT NOT NULL DEFAULT '', backup_eligible INTEGER NOT NULL DEFAULT 0, backed_up INTEGER NOT NULL DEFAULT 0, created_at BIGINT NOT NULL, last_used_at BIGINT NOT NULL DEFAULT 0)`); err != nil {
 		t.Fatal(err)
 	}
@@ -151,12 +142,7 @@ func TestSQLitePasskeyStoreUpgradesOldTable(t *testing.T) {
 // Two processes upgrading one SQLite file race between the column check
 // and the ALTER; the loser finds the column there and boots.
 func TestAddColumnIfMissingToleratesALostRace(t *testing.T) {
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Fatal(err)
-	}
-	db.SetMaxOpenConns(1)
-	t.Cleanup(func() { _ = db.Close() })
+	db := sqltest.OpenMemory(t)
 	if _, err := db.Exec(`CREATE TABLE t (id TEXT)`); err != nil {
 		t.Fatal(err)
 	}
@@ -176,12 +162,7 @@ func TestAddColumnIfMissingToleratesALostRace(t *testing.T) {
 // A failed ALTER that is not a lost race (here: a NOT NULL column with no
 // default) is reported, and the column stays absent.
 func TestAddColumnAfterCheckReportsARealFailure(t *testing.T) {
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Fatal(err)
-	}
-	db.SetMaxOpenConns(1)
-	t.Cleanup(func() { _ = db.Close() })
+	db := sqltest.OpenMemory(t)
 	ctx := context.Background()
 	if _, err := db.Exec(`CREATE TABLE t (id TEXT); INSERT INTO t VALUES ('a')`); err != nil {
 		t.Fatal(err)
@@ -197,12 +178,7 @@ func TestAddColumnAfterCheckReportsARealFailure(t *testing.T) {
 // SQLite folds only ASCII letters in identifiers: a column spelled with
 // U+017F is not the ASCII one, and an upper-case spelling is.
 func TestSQLiteColumnCheckFoldsASCIIOnly(t *testing.T) {
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Fatal(err)
-	}
-	db.SetMaxOpenConns(1)
-	t.Cleanup(func() { _ = db.Close() })
+	db := sqltest.OpenMemory(t)
 	ctx := context.Background()
 	if _, err := db.Exec(`CREATE TABLE t (id TEXT, "refresh_leaſe_ms" BIGINT, "Display_Name" TEXT)`); err != nil {
 		t.Fatal(err)

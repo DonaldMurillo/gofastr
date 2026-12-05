@@ -2,7 +2,6 @@ package auth
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -12,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 	_ "github.com/DonaldMurillo/gofastr/sqlite/stdlib"
 
 	"github.com/DonaldMurillo/gofastr/core/router"
@@ -584,11 +584,7 @@ func TestAudit_NoSecretsLeak(t *testing.T) {
 // ─── SQL sink against SQLite ───────────────────────────────────────────
 
 func TestSQLAuditSink_WritesRow(t *testing.T) {
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Fatalf("open sqlite: %v", err)
-	}
-	t.Cleanup(func() { db.Close() })
+	db := sqltest.OpenMemory(t)
 
 	sink, err := NewSQLAuditSink(db, "")
 	if err != nil {
@@ -635,11 +631,7 @@ func TestSQLAuditSink_WritesRow(t *testing.T) {
 }
 
 func TestSQLAuditSink_EmptyUserIDRecordDash(t *testing.T) {
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Fatalf("open sqlite: %v", err)
-	}
-	t.Cleanup(func() { db.Close() })
+	db := sqltest.OpenMemory(t)
 	sink, err := NewSQLAuditSink(db, "audit_log")
 	if err != nil {
 		t.Fatalf("NewSQLAuditSink: %v", err)

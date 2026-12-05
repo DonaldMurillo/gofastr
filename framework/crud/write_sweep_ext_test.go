@@ -1,24 +1,19 @@
 package crud_test
 
 import (
-	"database/sql"
 	"testing"
 
 	"github.com/DonaldMurillo/gofastr/core/schema"
 	"github.com/DonaldMurillo/gofastr/framework/crud"
 	"github.com/DonaldMurillo/gofastr/framework/entity"
 	"github.com/DonaldMurillo/gofastr/framework/filter"
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 )
 
 // ListAll and CountAll build their scopes in two places; each refuses what
 // the other refuses, so a page count never accepts a list call's refusal.
 func TestCountAllRefusesWhatListAllRefuses(t *testing.T) {
-	database, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Fatal(err)
-	}
-	database.SetMaxOpenConns(1)
-	t.Cleanup(func() { database.Close() })
+	database := sqltest.OpenMemory(t)
 	if _, err := database.Exec(`CREATE TABLE gauges (id TEXT PRIMARY KEY, at TEXT NOT NULL, n INTEGER, secret TEXT)`); err != nil {
 		t.Fatal(err)
 	}

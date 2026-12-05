@@ -20,7 +20,6 @@ package auth
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -28,6 +27,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 	_ "github.com/DonaldMurillo/gofastr/sqlite/stdlib"
 )
 
@@ -82,12 +82,7 @@ func (s *lateGrantStore) injectNewerGrant(ctx context.Context, userID, provider 
 }
 
 func TestOAuthRedRefreshClobberWindow(t *testing.T) {
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Skip("sqlite3 driver unavailable")
-	}
-	t.Cleanup(func() { db.Close() })
-	db.SetMaxOpenConns(1) // :memory: is per-connection; one conn shares the DB
+	db := sqltest.OpenMemory(t)
 	store, err := NewSQLOAuthTokenStore(db, SQLOAuthTokenStoreConfig{
 		EncryptionKey: []byte("test-oauth-token-store-key-0123456789"),
 	})

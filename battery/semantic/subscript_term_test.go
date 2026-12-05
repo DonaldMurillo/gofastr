@@ -2,11 +2,11 @@ package semantic
 
 import (
 	"context"
-	"database/sql"
 	"strings"
 	"testing"
 
 	"github.com/DonaldMurillo/gofastr/battery/search"
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 	_ "github.com/DonaldMurillo/gofastr/sqlite/stdlib"
 )
 
@@ -19,12 +19,7 @@ func TestHybridFindsSubscriptTerm(t *testing.T) {
 	backends := map[string]func(t *testing.T) KeywordBackend{
 		"memory": func(*testing.T) KeywordBackend { return NewMemoryKeyword() },
 		"sqlite": func(t *testing.T) KeywordBackend {
-			db, err := sql.Open("sqlite3", ":memory:")
-			if err != nil {
-				t.Fatal(err)
-			}
-			db.SetMaxOpenConns(1)
-			t.Cleanup(func() { _ = db.Close() })
+			db := sqltest.OpenMemory(t)
 			fts, err := search.NewSQLiteFTS(db, search.SQLiteFTSConfig{})
 			if err != nil {
 				t.Fatal(err)

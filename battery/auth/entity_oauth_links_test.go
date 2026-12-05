@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/DonaldMurillo/gofastr/internal/pgtest"
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 	"strings"
 	"sync"
 	"testing"
@@ -477,12 +478,7 @@ func TestUnlinkNullPasswordParity(t *testing.T) {
 		}
 	}
 	t.Run("sqlite", func(t *testing.T) {
-		db, err := sql.Open("sqlite3", ":memory:")
-		if err != nil {
-			t.Fatal(err)
-		}
-		db.SetMaxOpenConns(1)
-		t.Cleanup(func() { db.Close() })
+		db := sqltest.OpenMemory(t)
 		check(t, db)
 	})
 	t.Run("postgres", func(t *testing.T) { check(t, pgtest.DB(t)) })

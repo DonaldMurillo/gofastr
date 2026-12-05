@@ -2,13 +2,13 @@ package framework
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 	_ "github.com/DonaldMurillo/gofastr/sqlite/stdlib"
 
 	"github.com/DonaldMurillo/gofastr/core/schema"
@@ -24,11 +24,7 @@ import (
 
 func newIncludeHookApp(t *testing.T) *App {
 	t.Helper()
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Skip("sqlite3 driver not available")
-	}
-	t.Cleanup(func() { db.Close() })
+	db := sqltest.OpenMemory(t)
 	if _, err := db.Exec(`
 		CREATE TABLE ih_authors (id TEXT PRIMARY KEY, name TEXT, card_number TEXT);
 		CREATE TABLE ih_posts (id TEXT PRIMARY KEY, title TEXT, author_id TEXT);
@@ -140,11 +136,7 @@ func TestIncludeHookSeesJSONCasedKeys(t *testing.T) {
 // hook a synthetic request made role- or header-based masking silently
 // inactive one relation hop away.
 func TestIncludeHookSeesRealRequest(t *testing.T) {
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Skip("sqlite3 driver not available")
-	}
-	t.Cleanup(func() { db.Close() })
+	db := sqltest.OpenMemory(t)
 	if _, err := db.Exec(`
 		CREATE TABLE rr_authors (id TEXT PRIMARY KEY, secret TEXT);
 		CREATE TABLE rr_posts (id TEXT PRIMARY KEY, author_id TEXT);
@@ -202,11 +194,7 @@ func TestIncludeHookSeesRealRequest(t *testing.T) {
 // documents alongside in-place mutation.
 func newProjectionHookApp(t *testing.T, replace bool, drop bool) *App {
 	t.Helper()
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Skip("sqlite3 driver not available")
-	}
-	t.Cleanup(func() { db.Close() })
+	db := sqltest.OpenMemory(t)
 	if _, err := db.Exec(`
 		CREATE TABLE pj_authors (id TEXT PRIMARY KEY, card_number TEXT);
 		CREATE TABLE pj_posts (id TEXT PRIMARY KEY, author_id TEXT);

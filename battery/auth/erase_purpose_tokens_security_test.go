@@ -2,11 +2,11 @@ package auth
 
 import (
 	"context"
-	"database/sql"
 	"testing"
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/framework"
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 )
 
 // The token table stores each payload tagged with its flow
@@ -16,11 +16,7 @@ import (
 // and verification link of the erased user survived it. The earlier tests
 // seeded bare emails, a row shape the battery never writes.
 func TestEraseReachesTaggedTokens(t *testing.T) {
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Fatalf("open sqlite: %v", err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
+	db := sqltest.OpenMemory(t)
 	ctx := context.Background()
 
 	users := NewEntityUserStore(db, "users")

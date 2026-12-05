@@ -2,7 +2,6 @@ package packcmd
 
 import (
 	"fmt"
-	"os"
 	"strings"
 	"testing"
 	"unicode"
@@ -99,23 +98,11 @@ func TestPackOutputCarriesNoTerminalControls(t *testing.T) {
 			Unrecovered: []packFileNote{{Path: hostile[4] + ".go", Note: "differs"}},
 		}
 		clean(t, clitest.CovT_capStdout(t, func() { reportPackCheck(c, false) }))
-		errF, err := os.CreateTemp(t.TempDir(), "stderr-*")
-		if err != nil {
-			t.Fatal(err)
-		}
-		old := os.Stderr
-		os.Stderr = errF
-		reportPackCheck(c, true)
-		os.Stderr = old
-		got, err := os.ReadFile(errF.Name())
-		_ = errF.Close()
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !strings.Contains(string(got), "entities/x") {
+		got := clitest.CovT_capStderr(t, func() { reportPackCheck(c, true) })
+		if !strings.Contains(got, "entities/x") {
 			t.Fatalf("setup broken: the notes never printed: %q", got)
 		}
-		clean(t, string(got))
+		clean(t, got)
 	})
 	t.Run("map key", func(t *testing.T) {
 		for _, k := range hostile {

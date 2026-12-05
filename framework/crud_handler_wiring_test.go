@@ -1,12 +1,12 @@
 package framework
 
 import (
-	"database/sql"
 	"reflect"
 	"testing"
 
 	"github.com/DonaldMurillo/gofastr/core/schema"
 	"github.com/DonaldMurillo/gofastr/framework/entity"
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 )
 
 // CrudHandlerForEntity said it was wired like CrudHandler(name) and set
@@ -16,11 +16,7 @@ import (
 // without child hooks (2026-10-27 S5, S21). Every field but BasePath,
 // which each sets for its own mount, must match.
 func TestCrudHandlerForEntityWiredLikeCrudHandler(t *testing.T) {
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
+	db := sqltest.OpenMemory(t)
 	app := NewApp(WithDB(db), WithoutDefaultMiddleware(),
 		WithImagePipeline(stubDeriver{"all"}),
 		WithImagePipelineFor("posts", "cover", stubDeriver{"cover"}),

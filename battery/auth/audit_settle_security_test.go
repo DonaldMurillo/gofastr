@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 	_ "github.com/DonaldMurillo/gofastr/sqlite/stdlib"
 )
 
@@ -30,12 +31,7 @@ func (c cancelAfterRoles) UpdateRoles(ctx context.Context, id string, roles []st
 // session could change roles or disable 2FA and leave no trace.
 func TestAuditRowSurvivesCancelledRequest(t *testing.T) {
 	ctx := context.Background()
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Fatal(err)
-	}
-	db.SetMaxOpenConns(1)
-	t.Cleanup(func() { _ = db.Close() })
+	db := sqltest.OpenMemory(t)
 	users := NewEntityUserStore(db, "users")
 	if err := users.EnsureSchema(ctx); err != nil {
 		t.Fatal(err)
@@ -66,12 +62,7 @@ func TestAuditRowSurvivesCancelledRequest(t *testing.T) {
 // address; a row with an actor keeps it (erasure scrubs that one).
 func TestAuditActorlessRowHoldsNoAddress(t *testing.T) {
 	ctx := context.Background()
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Fatal(err)
-	}
-	db.SetMaxOpenConns(1)
-	t.Cleanup(func() { _ = db.Close() })
+	db := sqltest.OpenMemory(t)
 	sink, err := NewSQLAuditSink(db, "")
 	if err != nil {
 		t.Fatal(err)
@@ -157,12 +148,7 @@ func TestTokenAuditGoesThroughDeliverAudit(t *testing.T) {
 // email_hash is taken over the canonical address, so spellings of one
 // address correlate.
 func TestAuditEmailHashIsCanonical(t *testing.T) {
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Fatal(err)
-	}
-	db.SetMaxOpenConns(1)
-	t.Cleanup(func() { _ = db.Close() })
+	db := sqltest.OpenMemory(t)
 	sink, err := NewSQLAuditSink(db, "")
 	if err != nil {
 		t.Fatal(err)
@@ -208,11 +194,7 @@ func TestAuditDigestFollowsTheManagersFold(t *testing.T) {
 		"manager's fold kept":      {func(s AuditSink) AuditSink { return s }, "Mixed@Example.com"},
 		"rewritten by the wrapper": {func(s AuditSink) AuditSink { return rewritingSink{s} }, "support@example.com"},
 	} {
-		db, err := sql.Open("sqlite3", ":memory:")
-		if err != nil {
-			t.Fatal(err)
-		}
-		db.SetMaxOpenConns(1)
+		db := sqltest.OpenMemory(t)
 		sink, err := NewSQLAuditSink(db, "")
 		if err != nil {
 			t.Fatal(err)

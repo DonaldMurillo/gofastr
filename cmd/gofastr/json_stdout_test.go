@@ -216,21 +216,16 @@ entities:
 
 func runJSONParity(t *testing.T, args []string, wantCode int) string {
 	t.Helper()
-	stderr, err := os.CreateTemp(t.TempDir(), "stderr-*")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer stderr.Close()
-	originalStderr := os.Stderr
-	os.Stderr = stderr
-	defer func() { os.Stderr = originalStderr }()
 	var code int
+	var stderr string
 	output := clitest.CovT_capStdout(t, func() {
-		stdout := os.Stdout
-		code = clitest.CovT_capExit(t, func() { dispatch(args) })
-		if os.Stdout != stdout {
-			t.Fatal("dispatch did not restore stdout after returning or exiting")
-		}
+		stderr = clitest.CovT_capStderr(t, func() {
+			stdout := os.Stdout
+			code = clitest.CovT_capExit(t, func() { dispatch(args) })
+			if os.Stdout != stdout {
+				t.Fatal("dispatch did not restore stdout after returning or exiting")
+			}
+		})
 	})
 	if code == -1 {
 		code = 0
@@ -239,11 +234,7 @@ func runJSONParity(t *testing.T, args []string, wantCode int) string {
 		t.Errorf("%q: exit = %d, want %d; stdout = %q", args, code, wantCode, output)
 	}
 	assertOneJSON(t, output)
-	data, err := os.ReadFile(stderr.Name())
-	if err != nil {
-		t.Fatal(err)
-	}
-	return string(data)
+	return stderr
 }
 
 func TestJSONHelpIsUsage(t *testing.T) {
@@ -271,10 +262,7 @@ func TestJSONHelpIsUsage(t *testing.T) {
 		t.Run(strings.Join(args, "_"), func(t *testing.T) {
 			jsonParitySandbox(t)
 			var stdout string
-			originalStderr := os.Stderr
-			stderr := clitest.CovT_capStdout(t, func() {
-				os.Stderr = os.Stdout
-				defer func() { os.Stderr = originalStderr }()
+			stderr := clitest.CovT_capStderr(t, func() {
 				stdout = clitest.CovT_capStdout(t, func() {
 					code := clitest.CovT_capExit(t, func() { dispatch(args) })
 					if code != -1 && code != 0 {

@@ -7,19 +7,14 @@ import (
 	"testing"
 
 	"github.com/DonaldMurillo/gofastr/framework/access"
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 
 	_ "github.com/DonaldMurillo/gofastr/sqlite/stdlib"
 )
 
 func newGrantDB(t *testing.T) *sql.DB {
 	t.Helper()
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Fatalf("open: %v", err)
-	}
-	db.SetMaxOpenConns(1)
-	t.Cleanup(func() { _ = db.Close() })
-	return db
+	return sqltest.OpenMemory(t)
 }
 
 func TestGrantStore_EnsureSchemaIdempotent(t *testing.T) {

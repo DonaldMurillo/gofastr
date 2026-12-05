@@ -12,6 +12,7 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/clitest"
 	"github.com/DonaldMurillo/gofastr/core/migrate"
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 	_ "github.com/DonaldMurillo/gofastr/sqlite/stdlib"
 )
 
@@ -55,11 +56,7 @@ func TestLoadMigrationFilesRegistersInOrder(t *testing.T) {
 	writeMigration(t, migrationsDir, "002_second.sql", 2, "second")
 	writeMigration(t, migrationsDir, "001_first.sql", 1, "first")
 
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
+	db := sqltest.OpenMemory(t)
 	m := migrate.New(db, migrate.WithDialect(migrate.DialectSQLite))
 	if err := loadMigrationFiles(m, migrationsDir); err != nil {
 		t.Fatalf("loadMigrationFiles: %v", err)

@@ -2,13 +2,13 @@ package queue
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/internal/pgtest"
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 )
 
 // uniqueDBQueues returns the dialects the DBQueue uniqueness contract runs
@@ -176,12 +176,7 @@ func TestDBUniqueKeyLongTableName(t *testing.T) {
 
 // A table created before unique_key existed gains the column and the index.
 func TestDBUniqueKeyMigratesOldTable(t *testing.T) {
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Fatal(err)
-	}
-	db.SetMaxOpenConns(1)
-	t.Cleanup(func() { db.Close() })
+	db := sqltest.OpenMemory(t)
 	if _, err := db.Exec(`CREATE TABLE queue_jobs (
 		id TEXT PRIMARY KEY, type TEXT NOT NULL, payload TEXT,
 		priority INTEGER NOT NULL DEFAULT 0, attempts INTEGER NOT NULL DEFAULT 0,

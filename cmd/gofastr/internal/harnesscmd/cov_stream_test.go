@@ -1,7 +1,6 @@
 package harnesscmd
 
 import (
-	"os"
 	"strings"
 	"testing"
 	"time"
@@ -37,7 +36,7 @@ func TestStreamOneTurnErrorEvent(t *testing.T) {
 	ch <- covT_env(t, control.TextDelta{Text: "after-error"})
 	close(ch)
 	var out string
-	errOut := covT_capStderr(t, func() {
+	errOut := clitest.CovT_capStderr(t, func() {
 		out = clitest.CovT_capStdout(t, func() { streamOneTurn(ch) })
 	})
 	if !strings.Contains(errOut, "[error]") || !strings.Contains(errOut, "bad") {
@@ -46,21 +45,4 @@ func TestStreamOneTurnErrorEvent(t *testing.T) {
 	if strings.Contains(out, "after-error") {
 		t.Fatalf("the turn should end at the error, but kept streaming: %q", out)
 	}
-}
-
-func covT_capStderr(t *testing.T, fn func()) string {
-	t.Helper()
-	f, err := os.CreateTemp(t.TempDir(), "stderr-*")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer f.Close()
-	old := os.Stderr
-	os.Stderr = f
-	func() { defer func() { os.Stderr = old }(); fn() }()
-	b, err := os.ReadFile(f.Name())
-	if err != nil {
-		t.Fatal(err)
-	}
-	return string(b)
 }

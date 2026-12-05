@@ -2,12 +2,12 @@ package queue
 
 import (
 	"bytes"
-	"database/sql"
 	"log/slog"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 	_ "github.com/DonaldMurillo/gofastr/sqlite/stdlib"
 )
 
@@ -21,12 +21,7 @@ import (
 // the pairing, and SetLeaseTimeout keeps the lease it had.
 func TestHandlerBudgetMustFitInsideLease(t *testing.T) {
 	open := func(opts ...DBQueueOption) (*DBQueue, error) {
-		db, err := sql.Open("sqlite3", ":memory:")
-		if err != nil {
-			t.Fatal(err)
-		}
-		db.SetMaxOpenConns(1)
-		t.Cleanup(func() { _ = db.Close() })
+		db := sqltest.OpenMemory(t)
 		return NewDBQueue(db, opts...)
 	}
 	for _, tc := range []struct {

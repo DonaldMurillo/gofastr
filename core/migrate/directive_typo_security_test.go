@@ -8,6 +8,7 @@ import (
 
 	migrate "github.com/DonaldMurillo/gofastr/core/migrate"
 	"github.com/DonaldMurillo/gofastr/internal/pgtest"
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 	_ "github.com/DonaldMurillo/gofastr/sqlite/stdlib"
 )
 
@@ -36,12 +37,7 @@ func TestMisspelledDirectiveRefused(t *testing.T) {
 	}
 	dbs := map[string]func(t *testing.T) (*sql.DB, migrate.Dialect){
 		"sqlite": func(t *testing.T) (*sql.DB, migrate.Dialect) {
-			db, err := sql.Open("sqlite3", ":memory:")
-			if err != nil {
-				t.Fatal(err)
-			}
-			db.SetMaxOpenConns(1)
-			t.Cleanup(func() { db.Close() })
+			db := sqltest.OpenMemory(t)
 			return db, migrate.DialectSQLite
 		},
 		"postgres": func(t *testing.T) (*sql.DB, migrate.Dialect) {

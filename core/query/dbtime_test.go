@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"github.com/DATA-DOG/go-sqlmock"
+
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 	_ "github.com/DonaldMurillo/gofastr/sqlite/stdlib"
 )
 
@@ -48,11 +50,7 @@ func TestParseDBTimeRejectsUnsupported(t *testing.T) {
 }
 
 func TestProbeSQLiteBindLayout(t *testing.T) {
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
+	db := sqltest.OpenMemory(t)
 	layout := ProbeSQLiteBindLayout(context.Background(), db)
 	ref := time.Date(2001, 2, 3, 4, 5, 6, 789012345, time.UTC)
 	var got string
@@ -71,11 +69,7 @@ func TestProbeSQLiteBindLayout(t *testing.T) {
 }
 
 func TestIsPostgres(t *testing.T) {
-	lite, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer lite.Close()
+	lite := sqltest.OpenMemory(t)
 	if IsPostgres(lite) {
 		t.Fatal("sqlite reported as Postgres")
 	}

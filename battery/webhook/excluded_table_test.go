@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/internal/pgtest"
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 )
 
 // A subscribers table named excluded collides with the EXCLUDED pseudo-row
@@ -19,13 +20,7 @@ func TestSubscribersTableNamedExcluded(t *testing.T) {
 		db   func(t *testing.T) *sql.DB
 	}{
 		{"sqlite", func(t *testing.T) *sql.DB {
-			db, err := sql.Open("sqlite3", ":memory:")
-			if err != nil {
-				t.Fatalf("open: %v", err)
-			}
-			db.SetMaxOpenConns(1)
-			t.Cleanup(func() { db.Close() })
-			return db
+			return sqltest.OpenMemory(t)
 		}},
 		{"postgres", pgtest.DB},
 	} {

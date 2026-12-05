@@ -1,13 +1,14 @@
 package live_test
 
 import (
-	"database/sql"
-	_ "github.com/DonaldMurillo/gofastr/sqlite/stdlib"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
+	_ "github.com/DonaldMurillo/gofastr/sqlite/stdlib"
 
 	"github.com/DonaldMurillo/gofastr/framework"
 	"github.com/DonaldMurillo/gofastr/kiln/journal"
@@ -110,11 +111,7 @@ func TestNewSurvivesPoisonRouteJournal(t *testing.T) {
 		t.Fatalf("append poison entry: %v", err)
 	}
 
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
+	db := sqltest.OpenMemory(t)
 	factory := func() *framework.App { return framework.NewApp(framework.WithDB(db)) }
 
 	var (
@@ -230,11 +227,7 @@ func TestNewSurvivesPoisonPageJournal(t *testing.T) {
 		t.Fatalf("append poison entry: %v", err)
 	}
 
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
+	db := sqltest.OpenMemory(t)
 	factory := func() *framework.App { return framework.NewApp(framework.WithDB(db)) }
 
 	var (
@@ -292,11 +285,7 @@ func TestNewSurvivesCollisionJournal(t *testing.T) {
 		t.Fatalf("append page entry: %v", err)
 	}
 
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
+	db := sqltest.OpenMemory(t)
 	factory := func() *framework.App { return framework.NewApp(framework.WithDB(db)) }
 
 	var (

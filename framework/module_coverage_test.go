@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/DonaldMurillo/gofastr/core/fanout"
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 )
 
 // ---------------------------------------------------------------------------
@@ -293,12 +294,7 @@ func TestInMemoryStoreLoadNonEmpty(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func TestSQLModuleStoreLoadCoverage(t *testing.T) {
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	db.SetMaxOpenConns(1)
+	db := sqltest.OpenMemory(t)
 
 	store, err := NewSQLModuleStore(db)
 	if err != nil {

@@ -8,6 +8,7 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/core/datexport"
 	"github.com/DonaldMurillo/gofastr/framework"
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 	_ "github.com/DonaldMurillo/gofastr/sqlite/stdlib"
 )
 
@@ -127,12 +128,7 @@ func TestAuthErasersCoverMagicLinkTokens(t *testing.T) {
 // and returns the db plus both user ids.
 func newEraseE2EDB(t *testing.T) (*sql.DB, string, string) {
 	t.Helper()
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Fatalf("open sqlite: %v", err)
-	}
-	db.SetMaxOpenConns(1)
-	t.Cleanup(func() { _ = db.Close() })
+	db := sqltest.OpenMemory(t)
 	ctx := context.Background()
 
 	users := NewEntityUserStore(db, "auth_users")
@@ -295,11 +291,7 @@ func TestAuthEraseIdempotentSecondRun(t *testing.T) {
 // names, so the init()-time auth_* spellings don't leave the user row,
 // sessions, or magic-link tokens behind as absent-table skips.
 func TestEraseCoversConfiguredStoreTables(t *testing.T) {
-	db, err := sql.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Fatalf("open sqlite: %v", err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
+	db := sqltest.OpenMemory(t)
 	ctx := context.Background()
 
 	users := NewEntityUserStore(db, "users")

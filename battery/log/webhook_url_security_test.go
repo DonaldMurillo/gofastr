@@ -1,12 +1,12 @@
 package log
 
 import (
-	"io"
 	"net"
-	"os"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/DonaldMurillo/gofastr/internal/outputtest"
 )
 
 // TestWebhookGiveUpWarningHidesURLCredential pins that the stderr line a
@@ -29,32 +29,23 @@ func TestWebhookGiveUpWarningHidesURLCredential(t *testing.T) {
 	const querySecret = "XXquerySecretXX"
 	url := "http://" + addr + "/services/T000/B000/" + pathSecret + "?token=" + querySecret
 
-	r, w, err := os.Pipe()
-	if err != nil {
-		t.Fatal(err)
-	}
-	orig := os.Stderr
-	os.Stderr = w
-	t.Cleanup(func() { os.Stderr = orig })
-
-	s := WebhookSink(url, WebhookOpts{
-		BatchSize:     1,
-		BatchInterval: 10 * time.Millisecond,
-		MaxRetries:    1,
-		Timeout:       time.Second,
+	var s Sink
+	got := outputtest.Stderr(t, func() {
+		s = WebhookSink(url, WebhookOpts{
+			BatchSize:     1,
+			BatchInterval: 10 * time.Millisecond,
+			MaxRetries:    1,
+			Timeout:       time.Second,
+		})
+		if err := s.Write([]byte(`{"msg":"x"}`)); err != nil {
+			t.Fatal(err)
+		}
+		deadline := time.Now().Add(5 * time.Second)
+		for s.(*webhookSink).GaveUp() == 0 && time.Now().Before(deadline) {
+			time.Sleep(10 * time.Millisecond)
+		}
+		_ = s.Close()
 	})
-	if err := s.Write([]byte(`{"msg":"x"}`)); err != nil {
-		t.Fatal(err)
-	}
-	deadline := time.Now().Add(5 * time.Second)
-	for s.(*webhookSink).GaveUp() == 0 && time.Now().Before(deadline) {
-		time.Sleep(10 * time.Millisecond)
-	}
-	_ = s.Close()
-	os.Stderr = orig
-	_ = w.Close()
-	out, _ := io.ReadAll(r)
-	got := string(out)
 
 	if s.(*webhookSink).GaveUp() == 0 {
 		t.Fatalf("sink never gave up; stderr: %q", got)
