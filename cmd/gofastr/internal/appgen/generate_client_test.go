@@ -744,13 +744,24 @@ func TestGoClientDecodesIncludedRelation(t *testing.T) {
 			{Name: "author_id", Type: "relation", To: "authors"},
 		}},
 	}
+	runGeneratedClientTest(t, decls, "relation_test.go", relationDecodeTest)
+}
+
+// runGeneratedClientTest renders the Go client for decls into a fresh
+// module beside src, saved as name, and runs its tests; env replaces the
+// process environment when given.
+func runGeneratedClientTest(t *testing.T, decls []framework.EntityDeclaration, name, src string, env ...string) {
+	t.Helper()
+	if env == nil {
+		env = os.Environ()
+	}
 	dir := t.TempDir()
 	clitest.WriteTestFile(t, filepath.Join(dir, "go.mod"), "module example.com/client\n\ngo 1.21\n")
 	clitest.WriteTestFile(t, filepath.Join(dir, "client.go"), renderClient(decls))
-	clitest.WriteTestFile(t, filepath.Join(dir, "relation_test.go"), relationDecodeTest)
+	clitest.WriteTestFile(t, filepath.Join(dir, name), src)
 	cmd := exec.Command("go", "test", "-count=1", ".")
 	cmd.Dir = dir
-	cmd.Env = append(os.Environ(), "GOFLAGS=-mod=mod", "GOTOOLCHAIN=local")
+	cmd.Env = append(env, "GOFLAGS=-mod=mod", "GOTOOLCHAIN=local")
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("generated client: %v\n%s", err, out)
 	}
