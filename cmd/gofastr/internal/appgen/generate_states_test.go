@@ -99,7 +99,7 @@ func TestTypedClientRendersTransitionMethods(t *testing.T) {
 	for _, want := range []string{
 		"func (c *Client) PayInvoices(ctx context.Context, id string) (Invoices, error) {",
 		`path := "/invoices/"+url.PathEscape(id)+"/transitions/"+url.PathEscape("pay")`,
-		"c.doSingleJSON(ctx, http.MethodPost, path, moveBody, &out)",
+		"return singleAs[Invoices](ctx, c, http.MethodPost, path, moveBody)",
 		"func (c *Client) VoidInvoices(ctx context.Context, id string) (Invoices, error) {",
 		"func (c *Client) IssueInvoices(ctx context.Context, id string) (Invoices, error) {",
 	} {
