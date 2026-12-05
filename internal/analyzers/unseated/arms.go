@@ -362,7 +362,7 @@ func (a *arms) resolverCall(call *ast.CallExpr) bool {
 	if !ok || !identityFuncField[strings.ToLower(name)] {
 		return false
 	}
-	if v, isVar := a.pass.TypesInfo.Uses[sel.Sel].(*types.Var); !isVar || !v.IsField() {
+	if astx.FieldOf(a.pass, sel) == nil {
 		return false
 	}
 	for _, arg := range call.Args {

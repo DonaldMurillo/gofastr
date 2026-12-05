@@ -1147,8 +1147,8 @@ func isBuilder(t types.Type) bool {
 }
 
 func (st *fnState) hostCallbackTaint(call *ast.CallExpr, sel *ast.SelectorExpr) (taint, bool) {
-	fv, ok := st.c.pass.TypesInfo.Uses[sel.Sel].(*types.Var)
-	if !ok || !fv.IsField() {
+	fv := astx.FieldOf(st.c.pass, sel)
+	if fv == nil {
 		return taint{}, false
 	}
 	if _, ok := fv.Type().Underlying().(*types.Signature); !ok {
