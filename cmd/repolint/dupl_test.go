@@ -5,7 +5,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
-	"strconv"
 	"strings"
 	"testing"
 )
@@ -92,43 +91,9 @@ func TestDuplGateAcceptsOnlyTheListedGroups(t *testing.T) {
 	if testing.Short() {
 		t.Skip("runs dupl through go run")
 	}
-	if _, err := exec.LookPath("bash"); err != nil {
-		t.Skip("bash not on PATH")
-	}
-	src, err := os.ReadFile(filepath.Join("..", "..", "scripts", "dupl.sh"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	dir := t.TempDir()
-	writeTestFile(t, dir, "scripts/dupl.sh", string(src))
-	var env []string
-	for _, kv := range os.Environ() {
-		if !strings.HasPrefix(kv, "GOWORK=") && !strings.HasPrefix(kv, "GOFLAGS=") {
-			env = append(env, kv)
-		}
-	}
-	env = append(env, "GOWORK=off", "GOFLAGS=")
-	run := func(args ...string) (string, error) {
-		t.Helper()
-		add := exec.Command("git", "add", "-A")
-		add.Dir = dir
-		if out, err := add.CombinedOutput(); err != nil {
-			t.Fatalf("git add: %v\n%s", err, out)
-		}
-		cmd := exec.Command("bash", append([]string{"scripts/dupl.sh"}, args...)...)
-		cmd.Dir = dir
-		cmd.Env = env
-		out, err := cmd.CombinedOutput()
-		return string(out), err
-	}
-	baseline := func() string {
-		t.Helper()
-		b, err := os.ReadFile(filepath.Join(dir, "scripts", "dupl-baseline.txt"))
-		if err != nil {
-			t.Fatal(err)
-		}
-		return string(b)
-	}
+	g := newGateRepo(t, "dupl.sh")
+	dir, env, run, mustFail := g.dir, g.env, g.run, g.mustFail
+	baseline := func() string { return g.read("scripts/dupl-baseline.txt") }
 	// accept rebaselines and gives every UNREVIEWED line the reason.
 	accept := func(reason string) {
 		t.Helper()
@@ -139,17 +104,6 @@ func TestDuplGateAcceptsOnlyTheListedGroups(t *testing.T) {
 		if out, err := run(); err != nil {
 			t.Fatalf("the accepted tree failed the gate: %v\n%s", err, out)
 		}
-	}
-	mustFail := func(why, want string) string {
-		t.Helper()
-		out, err := run()
-		if err == nil || !strings.Contains(out, want) {
-			t.Fatalf("%s passed, or its failure lacks %q: %v\n%s", why, want, err, out)
-		}
-		return out
-	}
-	if out, err := exec.Command("git", "init", "-q", dir).CombinedOutput(); err != nil {
-		t.Fatalf("git init: %v\n%s", err, out)
 	}
 	writeTestFile(t, dir, "a/a.go", duplSource("A"))
 	writeTestFile(t, dir, "b/b.go", duplSource("B"))
@@ -272,25 +226,5 @@ func TestDuplGateAcceptsOnlyTheListedGroups(t *testing.T) {
 //gofastr:test-reads /scripts/dupl.sh
 func TestDuplThresholdOnlyGoesDown(t *testing.T) {
 	const highest = 80 // Lower this with the script's THRESHOLD; never raise it.
-	src, err := os.ReadFile(filepath.Join("..", "..", "scripts", "dupl.sh"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	// THRESHOLD is written once, as THRESHOLD=<n>: every other mention reads it.
-	if n := len(regexp.MustCompile(`(^|[^$A-Za-z0-9_{])THRESHOLD\b`).FindAllString(string(src), -1)); n != 1 {
-		t.Fatalf("scripts/dupl.sh writes THRESHOLD %d times, want once", n)
-	}
-	// dupl runs once, and its only threshold flag is -t "$THRESHOLD".
-	calls := regexp.MustCompile(`(?m)^.*"\$tmp/dupl" (.*)$`).FindAllStringSubmatch(string(src), -1)
-	flag := regexp.MustCompile(`(^|\s)-{1,2}t(hreshold)?(\s|=|$)`)
-	if len(calls) != 1 || len(flag.FindAllStringIndex(calls[0][1], -1)) != 1 || !strings.HasPrefix(calls[0][1], `-t "$THRESHOLD" `) {
-		t.Fatalf("scripts/dupl.sh must run dupl once, with -t \"$THRESHOLD\" as its only threshold: %q", calls)
-	}
-	m := regexp.MustCompile(`(?m)^THRESHOLD=([0-9]+)$`).FindSubmatch(src)
-	if m == nil {
-		t.Fatal("scripts/dupl.sh sets no THRESHOLD=<n> line")
-	}
-	if n, _ := strconv.Atoi(string(m[1])); n > highest {
-		t.Fatalf("scripts/dupl.sh THRESHOLD=%d is above %d: the gate only tightens", n, highest)
-	}
+	checkThresholdOnlyGoesDown(t, "dupl.sh", "dupl", "-t", regexp.MustCompile(`(^|\s)-{1,2}t(hreshold)?(\s|=|$)`), highest)
 }

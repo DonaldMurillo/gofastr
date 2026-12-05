@@ -1,0 +1,42 @@
+primitive: tools.gocognit
+summary: The cognitive-complexity gate - scripts/gocognit.sh scores every function with gocognit and fails unless each one over the threshold is listed in scripts/gocognit-baseline.txt at a score no lower than the code's, and listed no higher.
+code:
+  - scripts/gocognit.sh
+  - scripts/gocognit-baseline.txt
+docs:
+  - docs/contributing.md
+on_change:
+  - A function that crosses the threshold, or a listed one that grows, is split into smaller functions that each do a job of their own, or flattened with early returns. A merge of copies (tools.dupl/merge-by-composition) that would raise a score is a merge its callers steer; keep the copies apart instead.
+  - A listed function that moved to another file or was renamed keeps its old score, edited into its line by hand, so the change shows in review; --rebaseline never adds a line or raises a score.
+  - Lowering THRESHOLD lowers the highest value TestCognitThresholdOnlyGoesDown allows in the same change, and the functions it newly finds are added to the baseline by hand in that change.
+invariants:
+  - id: scores-only-fall
+    rule: The gate fails on a function over the threshold that the baseline does not list, on a listed function whose score rose, and on a listed line whose function now scores lower, is under the threshold or is gone, keying each line by file and function name and pairing lines of one key (several init) by score.
+    enforced_by:
+      - test: cmd/repolint.TestCognitGateOnlyLetsScoresFall
+  - id: rebaseline-only-lowers
+    rule: With a baseline present, --rebaseline lowers lines to the code's scores and drops lines whose function is gone or under the threshold, writes no new or grown function, and fails naming each one it left out; only a missing baseline is written whole.
+    enforced_by:
+      - test: cmd/repolint.TestCognitGateOnlyLetsScoresFall
+  - id: every-file-is-scored
+    rule: The gate builds gocognit apart from running it, passes it every tracked Go file outside the trees scripts/dupl.sh excludes, and fails when gocognit reports anything on stderr other than its note on under-counted recursion, or when the run exits other than 0 or the 123 xargs reports for a listing.
+    enforced_by:
+      - test: cmd/repolint.TestCognitGateOnlyLetsScoresFall
+  - id: threshold-only-goes-down
+    rule: The script writes THRESHOLD once, as THRESHOLD=<n>, runs gocognit once with -over "$THRESHOLD" as its only threshold flag, and the value is at most the highest TestCognitThresholdOnlyGoesDown names.
+    enforced_by:
+      - test: cmd/repolint.TestCognitThresholdOnlyGoesDown
+decisions:
+  - id: a-ratchet-at-30
+    date: 2026-12-05
+    status: accepted
+    decision: The gate lists every function over 30, test files included, at its score, and lets each score only fall; the 1093 functions over 30 on 2026-12-05 are the first baseline.
+    rejected:
+      - option: Sonar's threshold of 15.
+        why: 3843 functions score over 15, most of them table tests and command dispatchers that read top to bottom; a list that long is read by no one.
+      - option: A total or a count that may not grow.
+        why: Lowering one function would leave room to raise another unseen, the hole a-list-not-a-count closed for dupl.
+      - option: A written reason on every line, as dupl's baseline has.
+        why: 1093 reasons written at once would be boilerplate. A line added later shows in review as the one new line in the file.
+    revisit_if: Lines are added by hand faster than they fall, or a bug traces to a function listed here.
+    upholds: [scores-only-fall, threshold-only-goes-down]

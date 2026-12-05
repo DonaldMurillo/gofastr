@@ -1,0 +1,179 @@
+#!/bin/bash
+# Cognitive-complexity gate. Runs gocognit over the repo's Go source (test
+# files included) and compares every function that scores over the
+# threshold with scripts/gocognit-baseline.txt, one line per function:
+# "<score> <file> <function>". A listed function may only get simpler;
+# a function that is not listed may not cross the threshold. Rules:
+# primitives/tools/gocognit/primitive.yml.
+#
+# Excluded from the scan: the same trees as scripts/dupl.sh.
+#
+# Usage:
+#   ./scripts/gocognit.sh               # gate: fail on any difference
+#   ./scripts/gocognit.sh --rebaseline  # write lowered and dropped lines only
+set -euo pipefail
+
+cd "$(dirname "$0")/.."
+
+GOCOGNIT_VERSION=v1.3.0
+BASELINE_FILE=scripts/gocognit-baseline.txt
+# Only goes down: TestCognitThresholdOnlyGoesDown pins the highest value.
+THRESHOLD=30
+
+rebaseline=0
+case "${1:-}" in
+  "") ;;
+  --rebaseline) rebaseline=1 ;;
+  *) echo "usage: $0 [--rebaseline]" >&2; exit 2 ;;
+esac
+
+files=$(git -c core.quotePath=false ls-files -z '*.go' | tr '\0' '\n' |
+  grep -Ev '^(examples|evals|dist|vendor|\.claude)/|(^|/)testdata/|\.gen\.go$' |
+  LC_ALL=C sort || true)
+if [ -z "$files" ]; then
+  echo "gocognit: no Go files to scan" >&2
+  exit 1
+fi
+if printf '%s\n' "$files" | grep -q '[[:space:]]'; then
+  echo "gocognit: a Go file name holds white space, which the baseline cannot key:" >&2
+  printf '%s\n' "$files" | grep '[[:space:]]' | sed 's/^/  /' >&2
+  exit 1
+fi
+
+nfiles=$(printf '%s\n' "$files" | wc -l | tr -d ' ')
+echo "==> gocognit -over $THRESHOLD over $nfiles Go files"
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+# Built apart from the run, so go's own messages (a module download on a
+# cold cache) are not read as gocognit failing to read a file.
+if ! GOBIN="$tmp" go install github.com/uudashr/gocognit/cmd/gocognit@"$GOCOGNIT_VERSION" >"$tmp/build.log" 2>&1; then
+  echo "gocognit: could not build gocognit@$GOCOGNIT_VERSION:" >&2
+  cat "$tmp/build.log" >&2
+  exit 1
+fi
+errf="$tmp/gocognit.err"
+# xargs may split the list over several runs; each prints its own lines.
+# gocognit exits 1 whenever it lists a function, which xargs reports as
+# 123, so the status only tells a crash apart; stderr tells the rest.
+rc=0
+printf '%s\n' "$files" | xargs "$tmp/gocognit" -over "$THRESHOLD" \
+  -f '{{.Complexity}} {{.Pos.Filename}} {{.FuncName}}' >"$tmp/found.raw" 2>"$errf" || rc=$?
+if [ "$rc" != 0 ] && [ "$rc" != 123 ]; then
+  echo "gocognit: the run failed (exit $rc):" >&2
+  cat "$errf" >&2
+  exit 1
+fi
+# A note that recursion may be under-counted is expected; anything else
+# means a file went unscored.
+if grep -v '^gocognit: note: ' "$errf" | grep -q .; then
+  echo "gocognit: could not score every file:" >&2
+  grep -v '^gocognit: note: ' "$errf" >&2
+  exit 1
+fi
+
+# One line per function: "<file> <function>\t<score>", sorted by key and
+# then by score, highest first, so repeated keys (several init) pair up.
+norm() { awk '{ s = $1; $1 = ""; sub(/^ /, ""); print $0 "\t" s }' | LC_ALL=C sort -t "$(printf '\t')" -k1,1 -k2,2nr; }
+found=$(norm <"$tmp/found.raw")
+
+if [ ! -f "$BASELINE_FILE" ] && [ "$rebaseline" = "0" ]; then
+  echo "gocognit: missing baseline $BASELINE_FILE" >&2
+  exit 1
+fi
+baseline_in="$BASELINE_FILE"
+[ -f "$baseline_in" ] || baseline_in=/dev/null
+malformed=$( { grep -v '^#' "$baseline_in" || true; } | tr -d '\r' | sed '/^[[:space:]]*$/d' |
+  grep -Ev '^[1-9][0-9]* [^ ]+ [^ ]+$' || true)
+if [ -n "$malformed" ]; then
+  echo "FAIL: $BASELINE_FILE has lines that are not \"<score> <file> <function>\":" >&2
+  printf '%s\n' "$malformed" | sed 's/^/  /' >&2
+  exit 1
+fi
+listed=$( { grep -v '^#' "$baseline_in" || true; } | tr -d '\r' | sed '/^[[:space:]]*$/d' | norm)
+
+# Pairs each found function with the listed one of the same key, in score
+# order, and prints one line per difference: NEW, GREW, LOWER or GONE,
+# then the key, the listed score and the found score.
+diffs=$( { printf '%s\n' "$listed" | sed '/^$/d; s/^/L\t/'; printf '%s\n' "$found" | sed '/^$/d; s/^/F\t/'; } | awk -F'\t' '
+  $1 == "L" { nl[$2]++; ls[$2, nl[$2]] = $3; keys[$2] = 1; next }
+  $1 == "F" { nf[$2]++; fs[$2, nf[$2]] = $3; keys[$2] = 1; next }
+  END {
+    for (k in keys) {
+      n = nl[k] > nf[k] ? nl[k] : nf[k]
+      for (i = 1; i <= n; i++) {
+        if (i > nl[k]) print "NEW\t" k "\t-\t" fs[k, i]
+        else if (i > nf[k]) print "GONE\t" k "\t" ls[k, i] "\t-"
+        else if (fs[k, i] + 0 > ls[k, i] + 0) print "GREW\t" k "\t" ls[k, i] "\t" fs[k, i]
+        else if (fs[k, i] + 0 < ls[k, i] + 0) print "LOWER\t" k "\t" ls[k, i] "\t" fs[k, i]
+      }
+    }
+  }' | LC_ALL=C sort)
+pick() { printf '%s\n' "$diffs" | awk -F'\t' -v w="$1" '$1 == w'; }
+new=$(pick NEW)
+grew=$(pick GREW)
+
+header() {
+  echo "# Functions over the cognitive-complexity threshold, read by scripts/gocognit.sh."
+  echo "# One line per function: \"<score> <file> <function>\". A score may only go"
+  echo "# down; see primitives/tools/gocognit/primitive.yml before adding a line."
+}
+
+if [ "$rebaseline" = "1" ] && [ ! -f "$BASELINE_FILE" ]; then
+  # The first baseline lists every function found.
+  { header; printf '%s\n' "$found" | sed '/^$/d' | awk -F'\t' '{ print $2 " " $1 }'; } >"$BASELINE_FILE"
+  echo "gocognit: baseline written: $(printf '%s\n' "$found" | sed '/^$/d' | wc -l | tr -d ' ') functions ($BASELINE_FILE)"
+  exit 0
+fi
+if [ "$rebaseline" = "1" ]; then
+  # Lowers and drops lines only. A new or grown function is not written:
+  # simplify it, or, where it is a listed function moved or renamed, edit
+  # its line by hand so the change shows in review.
+  kept=$( { printf '%s\n' "$listed" | sed '/^$/d; s/^/L\t/'; printf '%s\n' "$found" | sed '/^$/d; s/^/F\t/'; } | awk -F'\t' '
+    $1 == "L" { nl[$2]++; ls[$2, nl[$2]] = $3; next }
+    $1 == "F" { nf[$2]++; fs[$2, nf[$2]] = $3; next }
+    END {
+      for (k in nl) for (i = 1; i <= nl[k] && i <= nf[k]; i++) {
+        s = fs[k, i] + 0 < ls[k, i] + 0 ? fs[k, i] : ls[k, i]
+        print s " " k
+      }
+    }' | LC_ALL=C sort -k2,2 -k3,3 -k1,1nr)
+  { header; printf '%s\n' "$kept" | sed '/^$/d'; } >"$BASELINE_FILE"
+  echo "gocognit: baseline written: $(printf '%s\n' "$kept" | sed '/^$/d' | wc -l | tr -d ' ') functions ($BASELINE_FILE)"
+  if [ -n "$new$grew" ]; then
+    echo "gocognit: not written, because a score may not rise:" >&2
+    printf '%s\n' "$new" "$grew" | sed '/^$/d' | awk -F'\t' '{ print "  " $4 " " $2 " (listed: " $3 ")" }' >&2
+    exit 1
+  fi
+  exit 0
+fi
+
+status=0
+if [ -n "$new" ]; then
+  status=1
+  echo "FAIL: these functions score over $THRESHOLD and $BASELINE_FILE does not list them:" >&2
+  printf '%s\n' "$new" | awk -F'\t' '{ print "  " $4 " " $2 }' >&2
+fi
+if [ -n "$grew" ]; then
+  status=1
+  echo "FAIL: these listed functions got more complex:" >&2
+  printf '%s\n' "$grew" | awk -F'\t' '{ print "  " $4 " " $2 " (listed: " $3 ")" }' >&2
+fi
+if [ -n "$new$grew" ]; then
+  cat >&2 <<EOF
+
+Split the function into smaller ones that each do a job of their own, or
+return early instead of nesting. Where a listed function only moved or was
+renamed, edit its line in $BASELINE_FILE by hand, at its old score.
+EOF
+fi
+stale=$(printf '%s\n' "$diffs" | awk -F'\t' '$1 == "LOWER" || $1 == "GONE"')
+if [ -n "$stale" ]; then
+  status=1
+  echo "FAIL: $BASELINE_FILE lists scores higher than the code's:" >&2
+  printf '%s\n' "$stale" | awk -F'\t' '{ print "  " $2 ": listed " $3 ", now " ($4 == "-" ? "at or under the threshold, or gone" : $4) }' >&2
+  echo "Run scripts/gocognit.sh --rebaseline and commit the lower list, so the room cannot be reused." >&2
+fi
+if [ "$status" = 0 ]; then
+  echo "gocognit: $(printf '%s\n' "$found" | sed '/^$/d' | wc -l | tr -d ' ') functions over $THRESHOLD, all listed at their scores"
+fi
+exit "$status"

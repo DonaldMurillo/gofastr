@@ -574,6 +574,13 @@ jobs:
         # ~7s on an M-series laptop, dominated by parsing, no services.
         run: make dupl
 
+      - name: Cognitive complexity (gocognit, baseline-gated)
+        # make gocognit fails when a function crosses the threshold
+        # (scripts/gocognit.sh sets it) without a line in
+        # scripts/gocognit-baseline.txt, or a listed function's score
+        # changes; a lower score needs --rebaseline. ~2s, no services.
+        run: make gocognit
+
       - name: Linux desktop (CGO-free runtime and CLI)
         # The normal job uses runtime/cgo. Exercise the assembly runtime
         # shim separately so neither build mode can hide a link regression.
