@@ -154,6 +154,27 @@ func (c *Client) doSingleJSON(ctx context.Context, method, path string, body, ou
 	return decodeExact(envelope["data"], out)
 }
 
+// decodeAs runs send with a fresh T to decode into and returns it, or T's
+// zero value when send fails.
+func decodeAs[T any](send func(out any) error) (T, error) {
+	var out T
+	if err := send(&out); err != nil {
+		var zero T
+		return zero, err
+	}
+	return out, nil
+}
+
+// jsonAs is doJSON decoding the response into a T.
+func jsonAs[T any](ctx context.Context, c *Client, method, path string, body any) (T, error) {
+	return decodeAs[T](func(out any) error { return c.doJSON(ctx, method, path, body, out) })
+}
+
+// singleAs is doSingleJSON decoding the record into a T.
+func singleAs[T any](ctx context.Context, c *Client, method, path string, body any) (T, error) {
+	return decodeAs[T](func(out any) error { return c.doSingleJSON(ctx, method, path, body, out) })
+}
+
 // Do is the raw escape hatch under the typed methods: it sends method+path
 // with an optional JSON body and decodes the 2xx response into out, applying
 // the same base URL, auth header, and error handling. Reach for it when the
@@ -588,66 +609,46 @@ func renderClientEntity(decl framework.EntityDeclaration, decls []framework.Enti
 
 	sb.WriteString(fmt.Sprintf(`// List%s fetches a page of %s. Pass nil for params to use server defaults.
 func (c *Client) List%s(ctx context.Context, params url.Values) (%sListResponse, error) {
-	var out %sListResponse
 	path := "/%s"
 	if params != nil {
 		path += "?" + params.Encode()
 	}
-	if err := c.doJSON(ctx, http.MethodGet, path, nil, &out); err != nil {
-		return %sListResponse{}, err
-	}
-	return out, nil
+	return jsonAs[%sListResponse](ctx, c, http.MethodGet, path, nil)
 }
 
-`, pluralStruct, goCommentSafe(table), pluralStruct, struct_, struct_, route, struct_))
+`, pluralStruct, goCommentSafe(table), pluralStruct, struct_, route, struct_))
 
 	keyParams, keyPath := goKeyParams(decl), goKeyPath(decl, route)
 	sb.WriteString(fmt.Sprintf(`// Get%s fetches a single record by %s. Returns *APIError with 404 when missing.
 func (c *Client) Get%s(ctx context.Context, %s) (%s, error) {
-	var out %s
-	if err := c.doSingleJSON(ctx, http.MethodGet, %s, nil, &out); err != nil {
-		return %s{}, err
-	}
-	return out, nil
+	return singleAs[%s](ctx, c, http.MethodGet, %s, nil)
 }
 
-`, struct_, keyDoc(decl), struct_, keyParams, struct_, struct_, keyPath, struct_))
+`, struct_, keyDoc(decl), struct_, keyParams, struct_, struct_, keyPath))
 
 	sb.WriteString(fmt.Sprintf(`// Create%s posts a new record and returns the server-canonical row.
 func (c *Client) Create%s(ctx context.Context, body %sInput) (%s, error) {
-	var out %s
-	if err := c.doSingleJSON(ctx, http.MethodPost, "/%s", body, &out); err != nil {
-		return %s{}, err
-	}
-	return out, nil
+	return singleAs[%s](ctx, c, http.MethodPost, "/%s", body)
 }
 
-`, struct_, struct_, struct_, struct_, struct_, route, struct_))
+`, struct_, struct_, struct_, struct_, struct_, route))
 
 	sb.WriteString(fmt.Sprintf(`// Update%s updates the record at %s with the partial body.
 func (c *Client) Update%s(ctx context.Context, %s, body %sInput) (%s, error) {
-	var out %s
-	if err := c.doSingleJSON(ctx, http.MethodPut, %s, body, &out); err != nil {
-		return %s{}, err
-	}
-	return out, nil
+	return singleAs[%s](ctx, c, http.MethodPut, %s, body)
 }
 
-`, struct_, keyDoc(decl), struct_, keyParams, struct_, struct_, struct_, keyPath, struct_))
+`, struct_, keyDoc(decl), struct_, keyParams, struct_, struct_, struct_, keyPath))
 
 	sb.WriteString(fmt.Sprintf(`// Patch%s updates exactly the fields whose pointers in body are non-nil.
 // A nil field is omitted (the server leaves it untouched); a non-nil pointer
 // sets the field, including to a zero value (false, 0, ""), which a value
 // payload cannot express. Pass an empty %sPatch to no-op.
 func (c *Client) Patch%s(ctx context.Context, %s, body %sPatch) (%s, error) {
-	var out %s
-	if err := c.doSingleJSON(ctx, http.MethodPatch, %s, body, &out); err != nil {
-		return %s{}, err
-	}
-	return out, nil
+	return singleAs[%s](ctx, c, http.MethodPatch, %s, body)
 }
 
-`, struct_, struct_, struct_, keyParams, struct_, struct_, struct_, keyPath, struct_))
+`, struct_, struct_, struct_, keyParams, struct_, struct_, struct_, keyPath))
 
 	sb.WriteString(fmt.Sprintf(`// Delete%s removes the record at %s.
 func (c *Client) Delete%s(ctx context.Context, %s) error {
@@ -725,12 +726,8 @@ func (c *Client) Watch%s(ctx context.Context, fn func(event string, data []byte)
 // The server writes the state and any stamp; the request sends an empty
 // JSON body (the route requires the content type).
 func (c *Client) %[1]s%[2]s(ctx context.Context, %[6]s) (%[2]s, error) {
-	var out %[2]s
 	path := %[5]s+"/transitions/"+url.PathEscape(%[3]q)
-	if err := c.doSingleJSON(ctx, http.MethodPost, path, moveBody, &out); err != nil {
-		return %[2]s{}, err
-	}
-	return out, nil
+	return singleAs[%[2]s](ctx, c, http.MethodPost, path, moveBody)
 }
 
 `, appspec.ToCamelCase(t.Key), struct_, t.Key, what, keyPath, keyParams, keyDoc(decl))

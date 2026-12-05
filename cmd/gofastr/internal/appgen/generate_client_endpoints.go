@@ -108,12 +108,11 @@ func renderClientEndpoint(ep framework.Endpoint, route string) string {
 	}
 
 	entityName, list := endpointReturnsList(ep)
-	result, zero := "", ""
+	result := ""
 	if entityName != "" {
 		result = appspec.ToCamelCase(entityName)
-		zero = result + "{}"
 		if list {
-			result, zero = "[]"+result, "nil"
+			result = "[]" + result
 		}
 	}
 
@@ -125,7 +124,7 @@ func renderClientEndpoint(ep framework.Endpoint, route string) string {
 	if result == "" {
 		fmt.Fprintf(&sb, "func (c *Client) %s(%s) error {\n", method, strings.Join(args, ", "))
 	} else {
-		fmt.Fprintf(&sb, "func (c *Client) %s(%s) (%s, error) {\n\tvar out %s\n", method, strings.Join(args, ", "), result, result)
+		fmt.Fprintf(&sb, "func (c *Client) %s(%s) (%s, error) {\n", method, strings.Join(args, ", "), result)
 	}
 	fmt.Fprintf(&sb, "\tpath := %s\n", pathExpr)
 	body := "nil"
@@ -150,7 +149,7 @@ func renderClientEndpoint(ep framework.Endpoint, route string) string {
 		fmt.Fprintf(&sb, "\treturn c.doJSON(ctx, %q, path, %s, nil)\n}\n\n", ep.Method, body)
 		return sb.String()
 	}
-	fmt.Fprintf(&sb, "\tif err := c.doJSON(ctx, %q, path, %s, &out); err != nil {\n\t\treturn %s, err\n\t}\n\treturn out, nil\n}\n\n", ep.Method, body, zero)
+	fmt.Fprintf(&sb, "\treturn jsonAs[%s](ctx, c, %q, path, %s)\n}\n\n", result, ep.Method, body)
 	return sb.String()
 }
 
