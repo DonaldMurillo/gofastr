@@ -21,10 +21,10 @@ invariants:
     enforced_by:
       - test: cmd/repolint.TestCognitGateMakesAnEditedFunctionSimpler
   - id: the-hook-runs-the-gate
-    rule: .githooks/pre-commit runs scripts/gocognit.sh with no arguments on a line of its own outside any if, loop, case, group, subshell or function, with no skip variable, and fails the commit when the gate fails. A wrapper counts whether its opening line holds only the opener or more text after it. A heredoc around the line, an exit before it or a false && on the line before are out of the test's reach, which reads lines rather than running the hook.
+    rule: .githooks/pre-commit runs scripts/gocognit.sh with no arguments, with no skip variable, and stops the commit when the gate fails; nothing after it runs. The test runs the hook itself against a gate that fails, so any wrapper, early exit, heredoc or skip around the line fails it however it is written.
     enforced_by:
       - test: cmd/repolint.TestPreCommitHookRunsTheCognitGate
-      - test: cmd/repolint.TestHookRunsAtTopLevelSeesWrappers
+      - test: cmd/repolint.TestHookStopsAtGateSeesWrappers
   - id: rebaseline-only-lowers
     rule: With a baseline present, --rebaseline lowers lines to the code's scores and drops lines whose function is gone or under the threshold, writes no new or grown function, and fails naming each one it left out; only a missing baseline is written whole.
     enforced_by:

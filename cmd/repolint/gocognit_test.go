@@ -1,11 +1,15 @@
 package main
 
 import (
+	"context"
+	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 )
 
 // cognitBody scores 36 under gocognit: each nested if adds its depth.
@@ -298,85 +302,132 @@ func TestCognitThresholdOnlyGoesDown(t *testing.T) {
 	checkThresholdOnlyGoesDown(t, "gocognit.sh", "gocognit", "-over", regexp.MustCompile(`(^|\s)-{1,2}(over|top)(\s|=|$)`), highest)
 }
 
-// The pre-commit hook runs the gate unconditionally and fails the commit
-// when it fails: a line of its own outside any if, loop, case, group,
-// subshell or function, with nothing after the call but the hook's
-// fail-and-exit.
+// The pre-commit hook runs the gate and stops the commit when it fails,
+// whatever skip variable is set. The hook itself is run, so a wrapper,
+// an early exit or a heredoc around the line fails this however it is
+// written.
 //
 //gofastr:test-reads /.githooks/pre-commit
+//gofastr:test-reads /internal/hookenv/strip-git-path.sh
 func TestPreCommitHookRunsTheCognitGate(t *testing.T) {
 	body, err := os.ReadFile("../../.githooks/pre-commit")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !hookRunsAtTopLevel(string(body), regexp.MustCompile(`^\./scripts/gocognit\.sh \|\| \{ fail "[^"]*"; exit 1; \}$`)) {
-		t.Fatal(".githooks/pre-commit has no top-level line running ./scripts/gocognit.sh || { fail \"...\"; exit 1; }")
+	if err := hookStopsAtGate(t, string(body)); err != nil {
+		t.Fatal(".githooks/pre-commit: ", err)
 	}
 }
 
-// hookRunsAtTopLevel reports whether a line of the sh script matches call
-// while nothing it opened is still open: an if, for, while, until or case,
-// or a group, subshell or function body, whether the line opening it
-// starts with { or (, ends with { or (, or starts a function body,
-// unless it also closes on that line. A line starting with } or ) closes one.
-func hookRunsAtTopLevel(script string, call *regexp.Regexp) bool {
-	open := regexp.MustCompile(`^(if|for|while|until|case)\s|[{(]$|^[({]|^(function\s+\w+|\w+\s*\(\))\s*\{`)
-	shut := regexp.MustCompile(`^((fi|done|esac)\b|[})])`)
-	oneLine := regexp.MustCompile(`;\s*(fi|done|esac)\b|^[({].*[)}]\s*&?$|\(\)\s*\{.*\}$`)
-	depth := 0
-	for _, line := range strings.Split(script, "\n") {
-		line = strings.TrimSpace(line)
-		switch {
-		case strings.HasPrefix(line, "#"):
-		case depth == 0 && call.MatchString(line):
-			return true
-		case open.MatchString(line) && !oneLine.MatchString(line):
-			depth++
-		case shut.MatchString(line):
-			depth--
-		}
+// Every way to keep the gate line but stop it failing the commit is
+// caught: each case below rewrites only the gate line of the real hook.
+//
+//gofastr:test-reads /.githooks/pre-commit
+//gofastr:test-reads /internal/hookenv/strip-git-path.sh
+func TestHookStopsAtGateSeesWrappers(t *testing.T) {
+	body, err := os.ReadFile("../../.githooks/pre-commit")
+	if err != nil {
+		t.Fatal(err)
 	}
-	return false
-}
-
-// A gate line the hook would not stop on is not top-level: wrapped in a
-// block, a subshell, a background group or an uncalled function, however
-// the opening line is written. A heredoc, an exit before the line or a
-// false && on the line before are out of a line scanner's reach.
-func TestHookRunsAtTopLevelSeesWrappers(t *testing.T) {
-	const gate = `./scripts/gocognit.sh || { fail "gate"; exit 1; }`
-	call := regexp.MustCompile(`^\./scripts/gocognit\.sh \|\| \{ fail "[^"]*"; exit 1; \}$`)
-	for _, c := range []struct {
-		name, script string
-		want         bool
-	}{
-		{"at top level", gate, true},
-		{"after a function", "fail() {\n  echo \"$1\"\n}\n" + gate, true},
-		{"after a one-line function", "fail() { echo \"$1\"; }\n" + gate, true},
-		{"after a one-line group", "{ echo hi; } &\n" + gate, true},
-		{"after a one-line subshell", "(cd . && true)\n" + gate, true},
-		{"in an if", "if true; then\n  " + gate + "\nfi", false},
-		{"in a loop", "for x in a; do\n" + gate + "\ndone", false},
-		{"commented out", "# " + gate, false},
-		{"in a subshell", "(\n" + gate + "\n)", false},
-		{"in a background group", "{\n" + gate + "\n} &", false},
-		{"in an uncalled function", "gate() {\n" + gate + "\n}", false},
-		{"in a subshell opened with a comment", "( # run the gate\n" + gate + "\n)", false},
-		{"in a group opened with a comment", "{ # run the gate\n" + gate + "\n} &", false},
-		{"in a function opened with a comment", "gate() { # never called\n" + gate + "\n}", false},
-		{"in a subshell opened with a command", "(cd . &&\n" + gate + "\n)", false},
-		{"in a group opened with a command", "{ :\n" + gate + "\n} &", false},
-		{"in a function opened with a command", "gate() { :\n" + gate + "\n}", false},
-		{"in a function keyword body", "function gate {\n" + gate + "\n}", false},
-		{"in a function with its brace below", "gate()\n{\n" + gate + "\n}", false},
-		{"in a keyword function opened with a command", "function gate { :\n" + gate + "\n}", false},
-		{"after a function with its brace below", "fail()\n{\n  echo \"$1\"\n}\n" + gate, true},
+	line := regexp.MustCompile(`(?m)^\./scripts/gocognit\.sh \|\| \{ fail "[^"]*"; exit 1; \}$`)
+	gate := line.FindString(string(body))
+	if gate == "" {
+		t.Fatal(".githooks/pre-commit has no ./scripts/gocognit.sh || { fail ...; exit 1; } line to rewrite")
+	}
+	for name, wrap := range map[string]string{
+		"or true instead of exit":                        "./scripts/gocognit.sh || true",
+		"backgrounded":                                   gate + " &",
+		"in a background group":                          "{\n" + gate + "\n} &",
+		"in a group opened with a comment, backgrounded": "{ # (run it)\n" + gate + "\n} &",
+		"in an uncalled function":                        "gate() {\n" + gate + "\n}",
+		"in an uncalled keyword function":                "function gate() { # (never called)\n" + gate + "\n}",
+		"in an if that is false":                         "if false; then # ) }\n" + gate + "\nfi",
+		"in a heredoc":                                   ": <<'EOF'\n" + gate + "\nEOF",
+		"after an exit":                                  "exit 0\n" + gate,
+		"after false and":                                "false &&\n" + gate,
+		"behind a skip variable":                         "[ -n \"$GOFASTR_SKIP_COGNIT\" ] || " + gate,
+		"with an argument":                               strings.Replace(gate, "gocognit.sh", "gocognit.sh --base HEAD", 1),
+		"commented out":                                  "# " + gate,
 	} {
-		if got := hookRunsAtTopLevel(c.script, call); got != c.want {
-			t.Errorf("%s: hookRunsAtTopLevel = %v, want %v", c.name, got, c.want)
+		err := hookStopsAtGate(t, strings.Replace(string(body), gate, wrap, 1))
+		if err == nil {
+			t.Errorf("%s: the hook still counts as stopping at the gate", name)
 		}
+		t.Logf("%s: %v", name, firstLine(err))
 	}
 }
+
+// hookStopsAtGate runs hook in a scratch checkout where go and gofmt do
+// nothing, scripts/gocognit.sh records its arguments and exits 1, and
+// every GOFASTR_ variable the hook names is set to 1. It returns nil only
+// when the hook ran the gate with no arguments, exited non-zero, and ran
+// go no more after it.
+func hookStopsAtGate(t *testing.T, hook string) error {
+	t.Helper()
+	dir := t.TempDir()
+	strip, err := os.ReadFile("../../internal/hookenv/strip-git-path.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := filepath.Join(dir, "goroot")
+	files := map[string]string{
+		".githooks/pre-commit":               hook,
+		"internal/hookenv/strip-git-path.sh": string(strip),
+		"scripts/gocognit.sh":                "#!/bin/sh\necho \"$#\" >\"$(dirname \"$0\")/../gate.ran\"\nexit 1\n",
+		"bin/go": "#!/bin/sh\n[ ! -f " + shQuote(filepath.Join(dir, "gate.ran")) + " ] || echo \"$*\" >>" +
+			shQuote(filepath.Join(dir, "after.log")) + "\n[ \"$1 $2\" != \"env GOROOT\" ] || echo " + shQuote(root) + "\n",
+		"goroot/bin/gofmt": "#!/bin/sh\n",
+	}
+	for name, body := range files {
+		path := filepath.Join(dir, name)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(body), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if out, err := exec.Command("git", "-C", dir, "init", "-q").CombinedOutput(); err != nil {
+		t.Fatalf("git init: %v\n%s", err, out)
+	}
+	env := []string{"PATH=" + filepath.Join(dir, "bin") + string(os.PathListSeparator) + os.Getenv("PATH")}
+	for _, kv := range os.Environ() {
+		if !strings.HasPrefix(kv, "PATH=") && !strings.HasPrefix(kv, "GIT_") && !strings.HasPrefix(kv, "GOFASTR_") {
+			env = append(env, kv)
+		}
+	}
+	for _, name := range regexp.MustCompile(`GOFASTR_[A-Z0-9_]+`).FindAllString(hook, -1) {
+		env = append(env, name+"=1")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "sh", ".githooks/pre-commit")
+	cmd.Dir, cmd.Env = dir, env
+	out, runErr := cmd.CombinedOutput()
+	ran, err := os.ReadFile(filepath.Join(dir, "gate.ran"))
+	switch {
+	case err != nil:
+		return fmt.Errorf("the hook never ran scripts/gocognit.sh:\n%s", out)
+	case strings.TrimSpace(string(ran)) != "0":
+		return fmt.Errorf("the hook ran scripts/gocognit.sh with %s arguments, want none", strings.TrimSpace(string(ran)))
+	case runErr == nil:
+		return fmt.Errorf("the hook exited 0 after scripts/gocognit.sh failed:\n%s", out)
+	}
+	if after, err := os.ReadFile(filepath.Join(dir, "after.log")); err == nil {
+		return fmt.Errorf("the hook went on after scripts/gocognit.sh failed and ran go %s", strings.TrimSpace(string(after)))
+	}
+	return nil
+}
+
+func firstLine(err error) string {
+	if err == nil {
+		return "<nil>"
+	}
+	first, _, _ := strings.Cut(err.Error(), "\n")
+	return first
+}
+
+func shQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
 
 // The gate builds gocognit with go's checksum checks on, so a tampered
 // zip in the module cache fails the build instead of running in every
