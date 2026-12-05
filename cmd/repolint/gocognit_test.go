@@ -171,7 +171,9 @@ func TestCognitGateMakesAnEditedFunctionSimpler(t *testing.T) {
 		}
 		return strings.TrimSpace(string(out))
 	}
-	src := "package p\n\n// A is listed.\nfunc A" + cognitBody + "\nfunc Small() int {\n\treturn 1\n}\n"
+	// A's raw string holds a line that is a lone closing brace, which must
+	// not end A's span early.
+	src := "package p\n\n// A is listed.\nfunc A" + strings.Replace(cognitBody, " int {\n", " int {\n\t_ = `\n}\n`\n", 1) + "\nfunc Small() int {\n\treturn 1\n}\n"
 	writeTestFile(t, g.dir, "a/a.go", src)
 	g.mustPass("--rebaseline", "--rebaseline")
 	git("add", "-A")
