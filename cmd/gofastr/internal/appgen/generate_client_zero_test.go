@@ -1,12 +1,8 @@
 package appgen
 
 import (
-	"os"
-	"os/exec"
-	"path/filepath"
 	"testing"
 
-	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/clitest"
 	"github.com/DonaldMurillo/gofastr/core/schema"
 	"github.com/DonaldMurillo/gofastr/framework"
 )
@@ -65,16 +61,7 @@ func TestFailedDecodeReturnsZero(t *testing.T) {
 // A typed method that fails to decode returns its type's zero value with
 // the error, not the fields decoded before the failure.
 func TestClientFailedDecodeReturnsZero(t *testing.T) {
-	dir := t.TempDir()
-	clitest.WriteTestFile(t, filepath.Join(dir, "go.mod"), "module example.com/client\n\ngo 1.21\n")
-	clitest.WriteTestFile(t, filepath.Join(dir, "client.go"), renderClient(clientZeroDecls()))
-	clitest.WriteTestFile(t, filepath.Join(dir, "zero_test.go"), clientZeroTest)
-	cmd := exec.Command("go", "test", "-count=1", ".")
-	cmd.Dir = dir
-	cmd.Env = append(os.Environ(), "GOFLAGS=-mod=mod", "GOTOOLCHAIN=local")
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("generated client: %v\n%s", err, out)
-	}
+	runGeneratedClientTest(t, clientZeroDecls(), "zero_test.go", clientZeroTest)
 }
 
 // clientZeroDecls is one entity with a file field, a state move and an
