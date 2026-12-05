@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -354,6 +355,8 @@ func TestHookStopsAtGateSeesWrappers(t *testing.T) {
 		"with the base set on the line":                  "GOFASTR_AFFECTED_BASE=HEAD " + gate,
 		"with the base exported before it":               "export GOFASTR_AFFECTED_BASE=HEAD\n" + gate,
 		"in an if on a variable being 1":                 "if [ \"${RUN_COGNIT:-}\" = 1 ]; then\n" + gate + "\nfi",
+		"behind a skip that another variable turns off":  "{ [ -n \"${SKIP_COG:-}\" ] && [ -z \"${CI:-}\" ]; } || " + gate,
+		"behind a skip on a variable's length":           "[ ${#SKIPLEN} -gt 0 ] || " + gate,
 	} {
 		err := hookStopsAtGate(t, strings.Replace(string(body), gate, wrap, 1))
 		if err == nil {
@@ -385,14 +388,49 @@ func hookStopsAtGate(t *testing.T, hook string) error {
 	return hookStopsAtGateWithin(t, hook, time.Minute)
 }
 
+// hookStopsAtGateWithin runs hook with every variable it names set to 1,
+// with all of them unset, and with each one alone set to 1, so a gate that
+// runs only under one of those fails. It returns nil only when every run
+// stops at the gate.
 func hookStopsAtGateWithin(t *testing.T, hook string, timeout time.Duration) error {
 	t.Helper()
-	for set, label := range map[bool]string{true: "set to 1", false: "unset"} {
-		if err := hookRunStopsAtGate(t, hook, set, timeout); err != nil {
-			return fmt.Errorf("with the hook's variables %s: %w", label, err)
+	type run struct {
+		label string
+		set   func(string) bool
+	}
+	runs := []run{
+		{"every variable it names set to 1", func(string) bool { return true }},
+		{"every variable it names unset", func(string) bool { return false }},
+	}
+	for _, name := range hookVars(hook) {
+		runs = append(runs, run{"only " + name + " set to 1", func(n string) bool { return n == name }})
+	}
+	for _, r := range runs {
+		if err := hookRunStopsAtGate(t, hook, r.set, timeout); err != nil {
+			return fmt.Errorf("with %s: %w", r.label, err)
 		}
 	}
 	return nil
+}
+
+// hookVars lists, sorted, the variables hook names as $X, ${X…} or ${#X},
+// except the ones the shell, git or the gate's base use.
+func hookVars(hook string) []string {
+	named := map[string]bool{}
+	for _, m := range regexp.MustCompile(`\$\{?#?([A-Za-z_][A-Za-z0-9_]*)`).FindAllStringSubmatch(hook, -1) {
+		switch name := m[1]; {
+		case name == "PATH", name == "HOME", name == "TMPDIR", name == "PWD", name == "IFS",
+			name == "GOFASTR_AFFECTED_BASE", strings.HasPrefix(name, "GIT_"):
+		default:
+			named[name] = true
+		}
+	}
+	names := make([]string, 0, len(named))
+	for name := range named {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return names
 }
 
 // hookRunStopsAtGate runs hook in a scratch checkout where go and gofmt do
@@ -400,7 +438,7 @@ func hookStopsAtGateWithin(t *testing.T, hook string, timeout time.Duration) err
 // reads from the environment and exits 1. It returns nil only when the
 // hook ran the gate with no arguments and no base, exited non-zero within
 // timeout, and ran go no more after it.
-func hookRunStopsAtGate(t *testing.T, hook string, set bool, timeout time.Duration) error {
+func hookRunStopsAtGate(t *testing.T, hook string, set func(string) bool, timeout time.Duration) error {
 	t.Helper()
 	dir := t.TempDir()
 	strip, err := os.ReadFile("../../internal/hookenv/strip-git-path.sh")
@@ -454,18 +492,12 @@ func hookRunStopsAtGate(t *testing.T, hook string, set bool, timeout time.Durati
 }
 
 // hookEnv is the environment hookRunStopsAtGate runs the hook in: bin
-// first on PATH, no inherited GIT_ or GOFASTR_ variable, and every variable
-// the hook names, except the ones the shell, git or the gate's base use,
-// set to 1 when set is true and left out of the environment otherwise.
-func hookEnv(dir, hook string, set bool) []string {
+// first on PATH, no inherited GIT_ or GOFASTR_ variable, and each variable
+// hookVars lists set to 1 when set says so and left out otherwise.
+func hookEnv(dir, hook string, set func(string) bool) []string {
 	named := map[string]bool{}
-	for _, m := range regexp.MustCompile(`\$\{?([A-Za-z_][A-Za-z0-9_]*)`).FindAllStringSubmatch(hook, -1) {
-		switch name := m[1]; {
-		case name == "PATH", name == "HOME", name == "TMPDIR", name == "PWD", name == "IFS",
-			name == "GOFASTR_AFFECTED_BASE", strings.HasPrefix(name, "GIT_"):
-		default:
-			named[name] = true
-		}
+	for _, name := range hookVars(hook) {
+		named[name] = true
 	}
 	env := []string{"PATH=" + filepath.Join(dir, "bin") + string(os.PathListSeparator) + os.Getenv("PATH")}
 	for _, kv := range os.Environ() {
@@ -475,7 +507,7 @@ func hookEnv(dir, hook string, set bool) []string {
 		}
 	}
 	for name := range named {
-		if set {
+		if set(name) {
 			env = append(env, name+"=1")
 		}
 	}
