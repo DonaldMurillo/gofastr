@@ -120,7 +120,7 @@ func PieChart(cfg PieChartConfig) render.HTML {
 			}
 			sb.WriteString(`" class="`)
 			sb.WriteString(cls)
-			sb.WriteString(`"`)
+			sb.WriteString(`" data-cui-internal=""`)
 		} else if ir > 0 {
 			rin := r * ir
 			ix1 := cx + rin*math.Cos(start)
@@ -157,7 +157,7 @@ func PieChart(cfg PieChartConfig) render.HTML {
 			sb.WriteString(ftoa(iy1))
 			sb.WriteString(` Z" class="`)
 			sb.WriteString(cls)
-			sb.WriteString(`"`)
+			sb.WriteString(`" data-cui-internal=""`)
 		} else {
 			sb.WriteString(`<path d="M`)
 			sb.WriteString(ftoa(cx))
@@ -179,7 +179,7 @@ func PieChart(cfg PieChartConfig) render.HTML {
 			sb.WriteString(ftoa(y2))
 			sb.WriteString(` Z" class="`)
 			sb.WriteString(cls)
-			sb.WriteString(`"`)
+			sb.WriteString(`" data-cui-internal=""`)
 		}
 		if tone.fill != "" {
 			sb.WriteString(` fill="`)
@@ -202,7 +202,7 @@ func PieChart(cfg PieChartConfig) render.HTML {
 		sb.WriteString(ftoa(cx))
 		sb.WriteString(`" y="`)
 		sb.WriteString(ftoa(cy))
-		sb.WriteString(`" class="fui-pie-chart__center-label" text-anchor="middle" dominant-baseline="central">`)
+		sb.WriteString(`" class="fui-pie-chart__center-label" data-cui-internal="" text-anchor="middle" dominant-baseline="central">`)
 		sb.WriteString(render.Escape(cfg.CenterLabel))
 		sb.WriteString(`</text>`)
 		if cfg.CenterSubtext != "" {
@@ -210,7 +210,7 @@ func PieChart(cfg PieChartConfig) render.HTML {
 			sb.WriteString(ftoa(cx))
 			sb.WriteString(`" y="`)
 			sb.WriteString(ftoa(cy + 16))
-			sb.WriteString(`" class="fui-pie-chart__center-sub" text-anchor="middle" dominant-baseline="central">`)
+			sb.WriteString(`" class="fui-pie-chart__center-sub" data-cui-internal="" text-anchor="middle" dominant-baseline="central">`)
 			sb.WriteString(render.Escape(cfg.CenterSubtext))
 			sb.WriteString(`</text>`)
 		}

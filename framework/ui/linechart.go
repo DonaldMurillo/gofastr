@@ -155,7 +155,7 @@ func LineChart(cfg LineChartConfig) render.HTML {
 			sb.WriteString(areaD)
 			sb.WriteString(`" class="`)
 			sb.WriteString(areaCls)
-			sb.WriteString(`"`)
+			sb.WriteString(`" data-cui-internal=""`)
 			if tone.fill != "" {
 				sb.WriteString(` fill="`)
 				sb.WriteString(render.Escape(tone.fill))
@@ -168,7 +168,7 @@ func LineChart(cfg LineChartConfig) render.HTML {
 		sb.WriteString(pathD.String())
 		sb.WriteString(`" class="`)
 		sb.WriteString(seriesCls)
-		sb.WriteString(`"`)
+		sb.WriteString(`" data-cui-internal=""`)
 		if tone.fill != "" {
 			sb.WriteString(` stroke="`)
 			sb.WriteString(render.Escape(tone.fill))
@@ -193,15 +193,7 @@ func LineChart(cfg LineChartConfig) render.HTML {
 			case longest - 1:
 				anchor = "end"
 			}
-			sb.WriteString(`<text x="`)
-			sb.WriteString(ftoa(x))
-			sb.WriteString(`" y="`)
-			sb.WriteString(ftoa(ny))
-			sb.WriteString(`" class="fui-line-chart__label" text-anchor="`)
-			sb.WriteString(anchor)
-			sb.WriteString(`">`)
-			sb.WriteString(render.Escape(lbl))
-			sb.WriteString(`</text>`)
+			writeChartText(&sb, x, ny, anchor, "fui-line-chart__label", lbl)
 		}
 	}
 
@@ -220,20 +212,14 @@ func LineChart(cfg LineChartConfig) render.HTML {
 			sb.WriteString(ftoa(legY))
 			sb.WriteString(`" r="4" class="`)
 			sb.WriteString(swatchCls)
-			sb.WriteString(`"`)
+			sb.WriteString(`" data-cui-internal=""`)
 			if tone.fill != "" {
 				sb.WriteString(` fill="`)
 				sb.WriteString(render.Escape(tone.fill))
 				sb.WriteString(`"`)
 			}
 			sb.WriteString(`/>`)
-			sb.WriteString(`<text x="`)
-			sb.WriteString(ftoa(x + 12))
-			sb.WriteString(`" y="`)
-			sb.WriteString(ftoa(legY + 4))
-			sb.WriteString(`" class="fui-line-chart__legend">`)
-			sb.WriteString(render.Escape(s.Name))
-			sb.WriteString(`</text>`)
+			writeChartText(&sb, x+12, legY+4, "start", "fui-line-chart__legend", s.Name)
 		}
 	}
 

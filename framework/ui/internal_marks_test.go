@@ -719,7 +719,9 @@ var kitComponents = []kitComponent{
 	{name: "JSONViewer", fn: JSONViewer},
 	// Without path locales on Ctx the switcher renders nothing.
 	{name: "LanguageMenu", fn: LanguageMenu, prep: prepSet("Ctx", languageMenuCtx("es", "/pricing"))},
-	{name: "LineChart", fn: LineChart},
+	{name: "LineChart", fn: LineChart, prep: prepSet(
+		"Series", []LineSeries{{Name: "a", Values: []float64{1, 2}}, {Name: "b", Values: []float64{2, 1}}},
+		"Labels", []string{"x", "y"}, "ShowLegend", true, "Color", "")},
 	{name: "Link", fn: Link},
 	{name: "LinkButton", fn: LinkButton},
 	{name: "ListDetail", fn: ListDetail, prep: prepSet("MobileSinglePane", true)},
@@ -749,7 +751,8 @@ var kitComponents = []kitComponent{
 	{name: "PaneHost", fn: PaneHost, required: []string{"Primary"}},
 	{name: "OneTimeCode", fn: OneTimeCode},
 	{name: "PasswordInput", fn: PasswordInput},
-	{name: "PieChart", fn: PieChart},
+	{name: "PieChart", fn: PieChart, prep: prepSet(
+		"Slices", []PieSlice{{Label: "a", Value: 1}, {Label: "b", Value: 2}}, "InnerRadius", 0.5)},
 	{name: "PipelineImage", fn: PipelineImage},
 	{name: "PollingIndicator", fn: PollingIndicator},
 	{name: "PricingCard", fn: PricingCard},

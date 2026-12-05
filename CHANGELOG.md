@@ -503,6 +503,13 @@ few lines, and link the PR or the docs page for the rest.
   v5 leaves dotfiles out.
 
 ### Fixed
+
+- **`ui.LineChart` and `ui.PieChart` mark their insides internal.** Their
+  lines, areas, slices, axis and legend labels, legend swatches and a
+  donut's center text now carry `data-cui-internal`, as the other charts'
+  do, so a page's owned styles stop at them. The kit-marks check rendered
+  both charts only empty before, so it never saw them; it now renders
+  them with data.
 - **A deep link that opened or reached a desktop app could lose its
   `deep_link` event.** Delivery waited only for the core runtime's
   `navigate`, but the event goes through the desktop module, which
