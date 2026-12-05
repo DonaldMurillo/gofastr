@@ -37,7 +37,16 @@ func TestCrudHandlerForEntityWiredLikeCrudHandler(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a, b := reflect.ValueOf(byName).Elem(), reflect.ValueOf(byEnt).Elem()
+	exportedFieldsMatch(t, reflect.ValueOf(byName).Elem(), reflect.ValueOf(byEnt).Elem())
+	if byEnt.ImageDeriver == nil || byEnt.FieldImageDerivers["cover"] == nil || !byEnt.StripUploadMetadata || byEnt.ChildHooks == nil {
+		t.Error("CrudHandlerForEntity left the image pipeline, metadata strip or child hooks unset")
+	}
+}
+
+// exportedFieldsMatch compares every exported field of the two handlers
+// but BasePath; a func field must be set on both or on neither.
+func exportedFieldsMatch(t *testing.T, a, b reflect.Value) {
+	t.Helper()
 	for i := range a.NumField() {
 		f := a.Type().Field(i)
 		if !f.IsExported() || f.Name == "BasePath" {
@@ -53,8 +62,5 @@ func TestCrudHandlerForEntityWiredLikeCrudHandler(t *testing.T) {
 		if !reflect.DeepEqual(x.Interface(), y.Interface()) {
 			t.Errorf("%s differs: CrudHandler %v, CrudHandlerForEntity %v", f.Name, x.Interface(), y.Interface())
 		}
-	}
-	if byEnt.ImageDeriver == nil || byEnt.FieldImageDerivers["cover"] == nil || !byEnt.StripUploadMetadata || byEnt.ChildHooks == nil {
-		t.Error("CrudHandlerForEntity left the image pipeline, metadata strip or child hooks unset")
 	}
 }

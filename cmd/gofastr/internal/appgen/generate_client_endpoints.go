@@ -80,41 +80,15 @@ func renderClientEndpoint(ep framework.Endpoint, route string) string {
 	var sb strings.Builder
 	request := method + "Request"
 	if len(rest) > 0 {
-		fmt.Fprintf(&sb, "// %s is the input of %s.\ntype %s struct {\n", request, method, request)
-		for _, f := range rest {
-			if f.Required {
-				fmt.Fprintf(&sb, "\t%s %s `json:%q`\n", appspec.ToCamelCase(f.Name), goEndpointType(f.Type), f.Name)
-			} else {
-				fmt.Fprintf(&sb, "\t%s *%s `json:%q`\n", appspec.ToCamelCase(f.Name), goEndpointType(f.Type), f.Name+",omitempty")
-			}
-		}
-		sb.WriteString("}\n\n")
+		writeClientEndpointRequest(&sb, method, rest)
 	}
 
-	args := []string{"ctx context.Context"}
-	pathExpr := `"/` + route
-	for _, seg := range strings.Split(ep.Path, "/") {
-		if !strings.HasPrefix(seg, "{") {
-			pathExpr += "/" + seg
-			continue
-		}
-		arg := goEndpointArg(strings.Trim(seg, "{}"))
-		args = append(args, arg+" string")
-		pathExpr += `/"+url.PathEscape(` + arg + `)+"`
-	}
-	pathExpr = strings.TrimSuffix(pathExpr+`"`, `+""`)
+	pathExpr, pathArgs := goEndpointPath(ep.Path, route)
+	args := append([]string{"ctx context.Context"}, pathArgs...)
 	if len(rest) > 0 {
 		args = append(args, "in "+request)
 	}
-
-	entityName, list := endpointReturnsList(ep)
-	result := ""
-	if entityName != "" {
-		result = appspec.ToCamelCase(entityName)
-		if list {
-			result = "[]" + result
-		}
-	}
+	result := goEndpointResult(ep)
 
 	what := "calls " + ep.Method + " /" + goCommentSafe(route) + "/" + goCommentSafe(ep.Path)
 	if ep.Description != "" {
@@ -130,16 +104,7 @@ func renderClientEndpoint(ep framework.Endpoint, route string) string {
 	body := "nil"
 	switch {
 	case inQuery && len(rest) > 0:
-		sb.WriteString("\tq := url.Values{}\n")
-		for _, f := range rest {
-			field := appspec.ToCamelCase(f.Name)
-			if f.Required {
-				fmt.Fprintf(&sb, "\tq.Set(%q, fmt.Sprint(in.%s))\n", f.Name, field)
-			} else {
-				fmt.Fprintf(&sb, "\tif in.%s != nil {\n\t\tq.Set(%q, fmt.Sprint(*in.%s))\n\t}\n", field, f.Name, field)
-			}
-		}
-		sb.WriteString("\tif len(q) > 0 {\n\t\tpath += \"?\" + q.Encode()\n\t}\n")
+		writeClientEndpointQuery(&sb, rest)
 	case !inQuery && len(rest) > 0:
 		body = "in"
 	case !inQuery:
@@ -151,6 +116,58 @@ func renderClientEndpoint(ep framework.Endpoint, route string) string {
 	}
 	fmt.Fprintf(&sb, "\treturn jsonAs[%s](ctx, c, %q, path, %s)\n}\n\n", result, ep.Method, body)
 	return sb.String()
+}
+
+func writeClientEndpointRequest(sb *strings.Builder, method string, rest []schema.Field) {
+	request := method + "Request"
+	fmt.Fprintf(sb, "// %s is the input of %s.\ntype %s struct {\n", request, method, request)
+	for _, f := range rest {
+		if f.Required {
+			fmt.Fprintf(sb, "\t%s %s `json:%q`\n", appspec.ToCamelCase(f.Name), goEndpointType(f.Type), f.Name)
+		} else {
+			fmt.Fprintf(sb, "\t%s *%s `json:%q`\n", appspec.ToCamelCase(f.Name), goEndpointType(f.Type), f.Name+",omitempty")
+		}
+	}
+	sb.WriteString("}\n\n")
+}
+
+func goEndpointPath(path, route string) (expr string, args []string) {
+	expr = `"/` + route
+	for _, seg := range strings.Split(path, "/") {
+		if !strings.HasPrefix(seg, "{") {
+			expr += "/" + seg
+			continue
+		}
+		arg := goEndpointArg(strings.Trim(seg, "{}"))
+		args = append(args, arg+" string")
+		expr += `/"+url.PathEscape(` + arg + `)+"`
+	}
+	return strings.TrimSuffix(expr+`"`, `+""`), args
+}
+
+func goEndpointResult(ep framework.Endpoint) string {
+	entityName, list := endpointReturnsList(ep)
+	if entityName == "" {
+		return ""
+	}
+	result := appspec.ToCamelCase(entityName)
+	if list {
+		result = "[]" + result
+	}
+	return result
+}
+
+func writeClientEndpointQuery(sb *strings.Builder, rest []schema.Field) {
+	sb.WriteString("\tq := url.Values{}\n")
+	for _, f := range rest {
+		field := appspec.ToCamelCase(f.Name)
+		if f.Required {
+			fmt.Fprintf(sb, "\tq.Set(%q, fmt.Sprint(in.%s))\n", f.Name, field)
+		} else {
+			fmt.Fprintf(sb, "\tif in.%s != nil {\n\t\tq.Set(%q, fmt.Sprint(*in.%s))\n\t}\n", field, f.Name, field)
+		}
+	}
+	sb.WriteString("\tif len(q) > 0 {\n\t\tpath += \"?\" + q.Encode()\n\t}\n")
 }
 
 func endpointRoute(decl framework.EntityDeclaration) string {

@@ -74,7 +74,8 @@ dupl:
 	@./scripts/dupl.sh
 
 # Cognitive-complexity gate: every function over the threshold is listed in
-# scripts/gocognit-baseline.txt, and a listed score only falls. Rules:
+# scripts/gocognit-baseline.txt, a listed score only falls, and a change that
+# edits a listed function brings it under. Rules:
 # primitives/tools/gocognit/primitive.yml.
 gocognit:
 	@./scripts/gocognit.sh

@@ -3,14 +3,20 @@
 # files included) and compares every function that scores over the
 # threshold with scripts/gocognit-baseline.txt, one line per function:
 # "<score> <file> <function>". A listed function may only get simpler;
-# a function that is not listed may not cross the threshold. Rules:
+# a function that is not listed may not cross the threshold; and a change
+# that edits a function over the threshold must bring it under. Rules:
 # primitives/tools/gocognit/primitive.yml.
 #
 # Excluded from the scan: the same trees as scripts/dupl.sh.
 #
+# The change is the working tree against a base: --base <rev>, else
+# $GOFASTR_AFFECTED_BASE (CI's pull request base), else the merge-base of
+# HEAD (MERGE_HEAD during a merge) with origin/main or main. The
+# pre-commit hook runs it with that default.
+#
 # Usage:
-#   ./scripts/gocognit.sh               # gate: fail on any difference
-#   ./scripts/gocognit.sh --rebaseline  # write lowered and dropped lines only
+#   ./scripts/gocognit.sh [--base <rev>]  # gate: fail on any difference
+#   ./scripts/gocognit.sh --rebaseline    # write lowered and dropped lines only
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -18,14 +24,17 @@ cd "$(dirname "$0")/.."
 GOCOGNIT_VERSION=v1.3.0
 BASELINE_FILE=scripts/gocognit-baseline.txt
 # Only goes down: TestCognitThresholdOnlyGoesDown pins the highest value.
-THRESHOLD=30
+THRESHOLD=15
 
 rebaseline=0
-case "${1:-}" in
-  "") ;;
-  --rebaseline) rebaseline=1 ;;
-  *) echo "usage: $0 [--rebaseline]" >&2; exit 2 ;;
-esac
+base="${GOFASTR_AFFECTED_BASE:-}"
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --rebaseline) rebaseline=1; shift ;;
+    --base) [ $# -ge 2 ] || { echo "usage: $0 [--base <rev>] [--rebaseline]" >&2; exit 2; }; base=$2; shift 2 ;;
+    *) echo "usage: $0 [--base <rev>] [--rebaseline]" >&2; exit 2 ;;
+  esac
+done
 
 files=$(git -c core.quotePath=false ls-files -z '*.go' | tr '\0' '\n' |
   grep -Ev '^(examples|evals|dist|vendor|\.claude)/|(^|/)testdata/|\.gen\.go$' |
@@ -57,7 +66,7 @@ errf="$tmp/gocognit.err"
 # 123, so the status only tells a crash apart; stderr tells the rest.
 rc=0
 printf '%s\n' "$files" | xargs "$tmp/gocognit" -over "$THRESHOLD" \
-  -f '{{.Complexity}} {{.Pos.Filename}} {{.FuncName}}' >"$tmp/found.raw" 2>"$errf" || rc=$?
+  -f '{{.Complexity}} {{.Pos.Filename}} {{.Pos.Line}} {{.FuncName}}' >"$tmp/found.raw" 2>"$errf" || rc=$?
 if [ "$rc" != 0 ] && [ "$rc" != 123 ]; then
   echo "gocognit: the run failed (exit $rc):" >&2
   cat "$errf" >&2
@@ -73,8 +82,8 @@ fi
 
 # One line per function: "<file> <function>\t<score>", sorted by key and
 # then by score, highest first, so repeated keys (several init) pair up.
-norm() { awk '{ s = $1; $1 = ""; sub(/^ /, ""); print $0 "\t" s }' | LC_ALL=C sort -t "$(printf '\t')" -k1,1 -k2,2nr; }
-found=$(norm <"$tmp/found.raw")
+norm() { awk '{ print $2 " " $3 "\t" $1 }' | LC_ALL=C sort -t "$(printf '\t')" -k1,1 -k2,2nr; }
+found=$(awk '{ print $1, $2, $4 }' "$tmp/found.raw" | norm)
 
 if [ ! -f "$BASELINE_FILE" ] && [ "$rebaseline" = "0" ]; then
   echo "gocognit: missing baseline $BASELINE_FILE" >&2
@@ -148,6 +157,74 @@ if [ "$rebaseline" = "1" ]; then
 fi
 
 status=0
+
+# Functions over the threshold that the change edits: a changed or added
+# line inside one, or a deletion between two of its lines. A function ends
+# at the first line after its start that is a lone "}", as gofmt writes a
+# top-level closing brace.
+if [ -n "$base" ]; then
+  if ! git rev-parse -q --verify "$base^{commit}" >/dev/null; then
+    echo "gocognit: the base $base is not a commit in this clone; fetch it" >&2
+    exit 1
+  fi
+else
+  # While a merge is being committed, HEAD is still the branch's old tip,
+  # so its merge-base would count what the merge brings in as edits; the
+  # merged side's merge-base leaves only this branch's own.
+  from=HEAD
+  if git rev-parse -q --verify MERGE_HEAD >/dev/null; then from=MERGE_HEAD; fi
+  for ref in origin/main main; do
+    if git rev-parse -q --verify "$ref^{commit}" >/dev/null; then
+      base=$(git merge-base "$from" "$ref" || true)
+      break
+    fi
+  done
+fi
+edited=""
+if [ -z "$base" ]; then
+  echo "gocognit: no base to compare with (no --base, origin/main or main); edited functions not checked"
+else
+  edited=$(git -c core.quotePath=false diff -U0 --no-color --no-ext-diff "$base" -- '*.go' | awk -v found="$tmp/found.raw" '
+    /^\+\+\+ / { f = substr($0, 5); if (f == "/dev/null") f = ""; else sub(/^b\//, "", f); next }
+    /^@@ / && f != "" {
+      if (!match($0, /\+[0-9]+(,[0-9]+)?/)) next
+      h = substr($0, RSTART + 1, RLENGTH - 1); c = index(h, ",")
+      start = c ? substr(h, 1, c - 1) + 0 : h + 0; n = c ? substr(h, c + 1) + 0 : 1
+      if (n == 0) gap[f, start] = 1
+      for (l = start; l < start + n; l++) changed[f, l] = 1
+      touched[f] = 1
+      next
+    }
+    function load(file,   x, k) {
+      if (file in loaded) return
+      loaded[file] = 1; k = 0
+      while ((getline x < file) > 0) { k++; if (x == "}") closer[file, k] = 1; if (x ~ /}[[:space:]]*$/) endsbrace[file, k] = 1 }
+      close(file); lines[file] = k
+    }
+    END {
+      while ((getline row < found) > 0) {
+        split(row, a, " "); file = a[2]; first = a[3] + 0
+        if (!(file in touched)) continue
+        load(file)
+        last = first
+        if (!endsbrace[file, first]) for (last = first + 1; last < lines[file] && !closer[file, last]; last++) ;
+        hit = 0
+        for (l = first; l <= last && !hit; l++) if (changed[file, l] || (gap[file, l] && l < last)) hit = 1
+        if (hit) print a[1] " " file " " a[4]
+      }
+    }' | LC_ALL=C sort -k2,2 -k3,3)
+fi
+if [ -n "$edited" ]; then
+  status=1
+  echo "FAIL: this change edits functions that score over $THRESHOLD; bring each to $THRESHOLD or below:" >&2
+  printf '%s\n' "$edited" | sed 's/^/  /' >&2
+  cat >&2 <<EOF
+
+A function you change is a function you simplify: split it into smaller
+functions that each do a job of their own, or return early instead of
+nesting, then run scripts/gocognit.sh --rebaseline to drop its line.
+EOF
+fi
 if [ -n "$new" ]; then
   status=1
   echo "FAIL: these functions score over $THRESHOLD and $BASELINE_FILE does not list them:" >&2

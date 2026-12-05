@@ -3,6 +3,7 @@ package middleware_test
 import (
 	"bufio"
 	"context"
+	"database/sql"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -21,26 +22,9 @@ import (
 // table under its configured name.
 func TestEraseRemovesCachedReplays(t *testing.T) {
 	db := sqltest.OpenMemory(t)
-	store, err := middleware.NewSQLIdempotencyStore(db, middleware.WithSQLIdempotencyTable("replays"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	mw := middleware.Idempotency(middleware.IdempotencyConfig{
-		Store:     store,
-		Principal: func(r *http.Request) string { return r.Header.Get("X-User") },
-	})
-	h := mw(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write([]byte("order for " + r.Header.Get("X-User")))
-	}))
+	h := replayingOrderHandler(t, db)
 	for _, user := range []string{"victim", "bystander"} {
-		req := httptest.NewRequest(http.MethodPost, "/orders", strings.NewReader("{}"))
-		req.Header.Set("Idempotency-Key", "k1")
-		req.Header.Set("X-User", user)
-		rec := httptest.NewRecorder()
-		h.ServeHTTP(rec, req)
-		if rec.Code != http.StatusOK {
-			t.Fatalf("%s: status %d", user, rec.Code)
-		}
+		postOrderAs(t, h, user)
 	}
 	ctx := context.Background()
 	app := framework.NewApp(framework.WithDB(db))
@@ -63,6 +47,43 @@ func TestEraseRemovesCachedReplays(t *testing.T) {
 	if _, err := app.EraseUserData(ctx, "victim"); err != nil {
 		t.Fatalf("EraseUserData: %v", err)
 	}
+	bodies := replayBodies(t, db)
+	if len(bodies) != 1 || bodies[0] != "order for bystander" {
+		t.Errorf("replays after erase = %q, want only the bystander's", bodies)
+	}
+}
+
+// replayingOrderHandler answers each order with the caller's name, behind
+// the idempotency middleware storing replays per X-User in table replays.
+func replayingOrderHandler(t *testing.T, db *sql.DB) http.Handler {
+	t.Helper()
+	store, err := middleware.NewSQLIdempotencyStore(db, middleware.WithSQLIdempotencyTable("replays"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	mw := middleware.Idempotency(middleware.IdempotencyConfig{
+		Store:     store,
+		Principal: func(r *http.Request) string { return r.Header.Get("X-User") },
+	})
+	return mw(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte("order for " + r.Header.Get("X-User")))
+	}))
+}
+
+func postOrderAs(t *testing.T, h http.Handler, user string) {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodPost, "/orders", strings.NewReader("{}"))
+	req.Header.Set("Idempotency-Key", "k1")
+	req.Header.Set("X-User", user)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("%s: status %d", user, rec.Code)
+	}
+}
+
+func replayBodies(t *testing.T, db *sql.DB) []string {
+	t.Helper()
 	var bodies []string
 	rows, err := db.Query(`SELECT body FROM replays`)
 	if err != nil {
@@ -79,9 +100,7 @@ func TestEraseRemovesCachedReplays(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = rows.Close()
-	if len(bodies) != 1 || bodies[0] != "order for bystander" {
-		t.Errorf("replays after erase = %q, want only the bystander's", bodies)
-	}
+	return bodies
 }
 
 // A table an earlier release created gains the principal column, and

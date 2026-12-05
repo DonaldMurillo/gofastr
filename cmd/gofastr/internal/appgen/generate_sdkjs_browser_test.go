@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/chromedp/chromedp"
+
 	"github.com/DonaldMurillo/gofastr/core/handler"
 	"github.com/DonaldMurillo/gofastr/core/i18n"
 	"github.com/DonaldMurillo/gofastr/core/schema"
@@ -17,7 +19,6 @@ import (
 	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 	_ "github.com/DonaldMurillo/gofastr/sqlite/stdlib"
-	"github.com/chromedp/chromedp"
 )
 
 // TestGeneratedJSSDK_BrowserRoundTrip executes the generated client.js in a
@@ -41,6 +42,17 @@ func TestGeneratedJSSDK_BrowserRoundTrip(t *testing.T) {
 			{Name: "published", Type: "bool"},
 		},
 	}}
+	clientJS := renderBrowserClientJS(t, decls)
+	base, followed := serveBrowserRoundTrip(t, clientJS)
+	r := runBrowserRoundTripScenario(t, base)
+	checkBrowserRoundTripRecords(t, r)
+	checkBrowserRoundTripErrors(t, r, followed)
+}
+
+// renderBrowserClientJS renders the JS SDK for decls and returns its
+// client.js.
+func renderBrowserClientJS(t *testing.T, decls []framework.EntityDeclaration) string {
+	t.Helper()
 	opts := SdkOptions{name: "browser", sdkVersion: "0.0.1"}
 	spec, err := buildSDKSpec(decls, &opts)
 	if err != nil {
@@ -59,7 +71,14 @@ func TestGeneratedJSSDK_BrowserRoundTrip(t *testing.T) {
 	if clientJS == "" {
 		t.Fatal("client.js not rendered")
 	}
+	return clientJS
+}
 
+// serveBrowserRoundTrip serves clientJS, a harness page, a redirect probe
+// and the posts app on one origin, and returns that origin and the count
+// of requests that followed the redirect.
+func serveBrowserRoundTrip(t *testing.T, clientJS string) (string, *atomic.Int32) {
+	t.Helper()
 	db := sqltest.OpenMemory(t)
 	app := framework.NewApp(
 		framework.WithDB(db),
@@ -112,19 +131,14 @@ func TestGeneratedJSSDK_BrowserRoundTrip(t *testing.T) {
 	}
 	srv := &http.Server{Handler: mux}
 	go srv.Serve(ln)
-	defer srv.Close()
-	base := "http://" + ln.Addr().String()
+	t.Cleanup(func() { srv.Close() })
+	return "http://" + ln.Addr().String(), &followed
 
-	ctx := chromedptest.Context(t, chromedptest.Timeout(120*time.Second))
+}
 
-	if err := chromedp.Run(ctx,
-		chromedp.Navigate(base+"/harness"),
-		chromedp.WaitReady("body", chromedp.ByQuery),
-	); err != nil {
-		t.Fatalf("navigate: %v", err)
-	}
-
-	scenario := `(async () => {
+// browserRoundTripScenario drives the generated client in the page and
+// leaves what it saw in window.__result.
+const browserRoundTripScenario = `(async () => {
   const { Client, ApiError, postsFields } = await import('/client.js');
   const api = new Client({ baseURL: location.origin });
   const r = {};
@@ -188,7 +202,19 @@ func TestGeneratedJSSDK_BrowserRoundTrip(t *testing.T) {
 })().catch((e) => { window.__result = { fatal: String((e && e.stack) || e) }; });
 true`
 
-	if err := chromedp.Run(ctx, chromedp.Evaluate(scenario, nil)); err != nil {
+// runBrowserRoundTripScenario runs browserRoundTripScenario in Chrome
+// against base and returns window.__result.
+func runBrowserRoundTripScenario(t *testing.T, base string) map[string]any {
+	t.Helper()
+	ctx := chromedptest.Context(t, chromedptest.Timeout(120*time.Second))
+
+	if err := chromedp.Run(ctx,
+		chromedp.Navigate(base+"/harness"),
+		chromedp.WaitReady("body", chromedp.ByQuery),
+	); err != nil {
+		t.Fatalf("navigate: %v", err)
+	}
+	if err := chromedp.Run(ctx, chromedp.Evaluate(browserRoundTripScenario, nil)); err != nil {
 		t.Fatalf("start scenario: %v", err)
 	}
 	deadline := time.Now().Add(60 * time.Second)
@@ -212,7 +238,14 @@ true`
 	if fatal, ok := r["fatal"]; ok {
 		t.Fatalf("scenario failed in browser: %v", fatal)
 	}
+	return r
+}
 
+// checkBrowserRoundTripRecords checks the record round trip: camelCase
+// responses, snake_case filter params, presence-faithful PATCH, batch
+// rollback surfaced as a result, the SSE watch, and delete.
+func checkBrowserRoundTripRecords(t *testing.T, r map[string]any) {
+	t.Helper()
 	if r["createdTitle"] != "hello" || r["createdAuthor"] != "ada" {
 		t.Errorf("create/camelCase response broken: %+v", r)
 	}
@@ -221,15 +254,6 @@ true`
 	}
 	if r["patchedViews"] != float64(0) || r["patchedTitle"] != "hello" {
 		t.Errorf("presence-faithful patch broken: %+v", r)
-	}
-	if r["valIsApiError"] != true || r["valStatus"] != float64(400) {
-		t.Errorf("validation error shape broken: %+v", r)
-	}
-	if fields, _ := r["valFields"].(string); !strings.Contains(fields, "authorName") {
-		t.Errorf("validation fields must use wire keys, got %v", r["valFields"])
-	}
-	if r["valReason"] != "validation_failed" || r["valFieldReasons"] != "required" {
-		t.Errorf("ApiError must carry the codes: reason=%v fieldReasons=%v", r["valReason"], r["valFieldReasons"])
 	}
 	if r["rbFieldReasons"] != "required" {
 		t.Errorf("batch result must carry field_reasons: %v", r["rbFieldReasons"])
@@ -240,12 +264,27 @@ true`
 	if r["watchEvent"] != "entity.created" {
 		t.Errorf("watch/SSE broken: %v", r["watchEvent"])
 	}
+	if r["getAfterDelete"] != float64(404) {
+		t.Errorf("delete/get-after broken: %v", r["getAfterDelete"])
+	}
+}
+
+// checkBrowserRoundTripErrors checks that a validation failure, a 3xx and
+// a declared endpoint's refusal each reach the caller as an ApiError.
+func checkBrowserRoundTripErrors(t *testing.T, r map[string]any, followed *atomic.Int32) {
+	t.Helper()
+	if r["valIsApiError"] != true || r["valStatus"] != float64(400) {
+		t.Errorf("validation error shape broken: %+v", r)
+	}
+	if fields, _ := r["valFields"].(string); !strings.Contains(fields, "authorName") {
+		t.Errorf("validation fields must use wire keys, got %v", r["valFields"])
+	}
+	if r["valReason"] != "validation_failed" || r["valFieldReasons"] != "required" {
+		t.Errorf("ApiError must carry the codes: reason=%v fieldReasons=%v", r["valReason"], r["valFieldReasons"])
+	}
 	// The token rides every request, so a 3xx is an ApiError, never followed.
 	if red, _ := r["redirect"].([]any); len(red) != 2 || red[0] != true || red[1] != float64(0) || followed.Load() != 0 {
 		t.Errorf("a redirect answered %v and was followed %d times, want ApiError status 0 and none", r["redirect"], followed.Load())
-	}
-	if r["getAfterDelete"] != float64(404) {
-		t.Errorf("delete/get-after broken: %v", r["getAfterDelete"])
 	}
 	// The gate's and a typed handler's refusals parse like a CRUD one:
 	// a nested {"error": {...}} read as "api: 401: [object Object]" with

@@ -1,6 +1,7 @@
 package crud
 
 import (
+	"database/sql"
 	"fmt"
 	"testing"
 
@@ -214,18 +215,7 @@ func TestScanRowsPooled_NoAliasingAcrossRows(t *testing.T) {
 		}
 	}
 
-	rows, err := db.Query("SELECT id, name FROM t ORDER BY id")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer rows.Close()
-
-	result, err := scanRowsPooled(rows, []string{"id", "name"}, func(s string) string { return s })
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer returnRowSlice(result)
-
+	result := scanIDNamePooled(t, db)
 	if len(*result) != N {
 		t.Fatalf("expected %d rows, got %d", N, len(*result))
 	}
@@ -243,16 +233,7 @@ func TestScanRowsPooled_NoAliasingAcrossRows(t *testing.T) {
 
 	// Drive the pool through two full cycles, by now any aliasing bug
 	// would also surface as a stale value leaking into a fresh scan.
-	rows2, err := db.Query("SELECT id, name FROM t ORDER BY id")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer rows2.Close()
-	result2, err := scanRowsPooled(rows2, []string{"id", "name"}, func(s string) string { return s })
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer returnRowSlice(result2)
+	result2 := scanIDNamePooled(t, db)
 	if len(*result2) != N {
 		t.Fatalf("second scan: expected %d rows, got %d", N, len(*result2))
 	}
@@ -262,4 +243,21 @@ func TestScanRowsPooled_NoAliasingAcrossRows(t *testing.T) {
 			t.Fatalf("second scan row %d name = %q, want %q", i, gotName, want)
 		}
 	}
+}
+
+// scanIDNamePooled scans table t's id and name columns through the pool;
+// the rows close and the slice returns to the pool when the test ends.
+func scanIDNamePooled(t *testing.T, db *sql.DB) *[]map[string]any {
+	t.Helper()
+	rows, err := db.Query("SELECT id, name FROM t ORDER BY id")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { rows.Close() })
+	result, err := scanRowsPooled(rows, []string{"id", "name"}, func(s string) string { return s })
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { returnRowSlice(result) })
+	return result
 }

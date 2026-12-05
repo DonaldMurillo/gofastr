@@ -3,6 +3,7 @@ package featureflag_test
 import (
 	"bufio"
 	"context"
+	"database/sql"
 	"os"
 	"path/filepath"
 	"slices"
@@ -19,18 +20,7 @@ import (
 // the flag table under its configured name.
 func TestEraseRemovesFlagCohortMember(t *testing.T) {
 	db := sqltest.OpenMemory(t)
-	s, err := featureflag.NewSQLStore(db, featureflag.WithSQLTable("rollouts"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, f := range []featureflag.Flag{
-		{Key: "beta", Enabled: true, Users: []string{"victim", "bystander"}},
-		{Key: "solo", Enabled: true, Users: []string{"victim"}},
-	} {
-		if err := s.Set(f); err != nil {
-			t.Fatal(err)
-		}
-	}
+	s := seedCohortFlags(t, db)
 	ctx := context.Background()
 	app := framework.NewApp(framework.WithDB(db))
 	dir := t.TempDir()
@@ -62,6 +52,25 @@ func TestEraseRemovesFlagCohortMember(t *testing.T) {
 			t.Errorf("%s users = %v, want %v", key, got.Users, want)
 		}
 	}
+}
+
+// seedCohortFlags stores, in table rollouts, flag beta for victim and
+// bystander and flag solo for victim alone.
+func seedCohortFlags(t *testing.T, db *sql.DB) *featureflag.SQLStore {
+	t.Helper()
+	s, err := featureflag.NewSQLStore(db, featureflag.WithSQLTable("rollouts"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range []featureflag.Flag{
+		{Key: "beta", Enabled: true, Users: []string{"victim", "bystander"}},
+		{Key: "solo", Enabled: true, Users: []string{"victim"}},
+	} {
+		if err := s.Set(f); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return s
 }
 
 // A user listed in a tenant's spelling ("acme:victim", ":victim") is

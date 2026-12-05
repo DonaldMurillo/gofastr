@@ -92,135 +92,152 @@ func TestDuplGateAcceptsOnlyTheListedGroups(t *testing.T) {
 		t.Skip("runs dupl through go run")
 	}
 	g := newGateRepo(t, "dupl.sh")
-	dir, env, run, mustFail := g.dir, g.env, g.run, g.mustFail
-	baseline := func() string { return g.read("scripts/dupl-baseline.txt") }
-	// accept rebaselines and gives every UNREVIEWED line the reason.
-	accept := func(reason string) {
-		t.Helper()
-		if out, err := run("--rebaseline"); err != nil {
-			t.Fatalf("--rebaseline: %v\n%s", err, out)
-		}
-		writeTestFile(t, dir, "scripts/dupl-baseline.txt", regexp.MustCompile(`UNREVIEWED.*`).ReplaceAllString(baseline(), reason))
-		if out, err := run(); err != nil {
-			t.Fatalf("the accepted tree failed the gate: %v\n%s", err, out)
-		}
+	key := duplGateReasonsAreRequired(g)
+	duplGateSurvivesAColdCache(g)
+	duplGateRefusesChangedClones(g, key)
+	duplGateListsAKeyOnce(g, key)
+	duplGateKeepsReasonsAsWritten(g)
+	duplGateReadsEveryFile(g, key)
+}
+
+func duplBaseline(g *gateRepo) string { return g.read("scripts/dupl-baseline.txt") }
+
+// duplAccept rebaselines and gives every UNREVIEWED line the reason.
+func duplAccept(g *gateRepo, reason string) {
+	g.t.Helper()
+	g.mustPass("--rebaseline", "--rebaseline")
+	g.write("scripts/dupl-baseline.txt", regexp.MustCompile(`UNREVIEWED.*`).ReplaceAllString(duplBaseline(g), reason))
+	g.mustPass("the accepted tree")
+}
+
+// duplGateReasonsAreRequired: a group needs a line with a reason, and an
+// empty or malformed baseline accepts nothing. It returns the group's key.
+func duplGateReasonsAreRequired(g *gateRepo) string {
+	g.t.Helper()
+	g.write("a/a.go", duplSource("A"))
+	g.write("b/b.go", duplSource("B"))
+	g.write("c/c.go", "package c\n\nfunc C() int { return 1 }\n")
+	if out := g.mustPass("--rebaseline", "--rebaseline"); !strings.Contains(out, "1 groups are marked UNREVIEWED") {
+		g.t.Fatalf("--rebaseline did not mark the group UNREVIEWED:\n%s", out)
 	}
-	writeTestFile(t, dir, "a/a.go", duplSource("A"))
-	writeTestFile(t, dir, "b/b.go", duplSource("B"))
-	writeTestFile(t, dir, "c/c.go", "package c\n\nfunc C() int { return 1 }\n")
-	if out, err := run("--rebaseline"); err != nil || !strings.Contains(out, "1 groups are marked UNREVIEWED") {
-		t.Fatalf("--rebaseline: %v\n%s", err, out)
-	}
-	mustFail("a group marked UNREVIEWED", "with no reason")
-	key := strings.TrimSuffix(regexp.MustCompile(`(?m)^(a/a\.go:\d+ b/b\.go:\d+) # `).FindString(baseline()), " # ")
+	g.mustFail("a group marked UNREVIEWED", "with no reason")
+	key := strings.TrimSuffix(regexp.MustCompile(`(?m)^(a/a\.go:\d+ b/b\.go:\d+) # `).FindString(duplBaseline(g)), " # ")
 	if key == "" {
-		t.Fatalf("the baseline keys no group by its files and clone lengths:\n%s", baseline())
+		g.t.Fatalf("the baseline keys no group by its files and clone lengths:\n%s", duplBaseline(g))
 	}
-	writeTestFile(t, dir, "scripts/dupl-baseline.txt", key+"\n")
-	mustFail("a group with no reason", "with no reason")
-	// An empty or malformed baseline accepts nothing.
-	writeTestFile(t, dir, "scripts/dupl-baseline.txt", "# only a comment\n\n")
-	mustFail("a group against an empty baseline", "does not accept")
-	writeTestFile(t, dir, "scripts/dupl-baseline.txt", "abc\n-3 # x\n")
-	mustFail("a group against a malformed baseline", "does not accept")
-	accept("fixture")
+	g.write("scripts/dupl-baseline.txt", key+"\n")
+	g.mustFail("a group with no reason", "with no reason")
+	g.write("scripts/dupl-baseline.txt", "# only a comment\n\n")
+	g.mustFail("a group against an empty baseline", "does not accept")
+	g.write("scripts/dupl-baseline.txt", "abc\n-3 # x\n")
+	g.mustFail("a group against a malformed baseline", "does not accept")
+	duplAccept(g, "fixture")
+	return key
+}
 
-	// On a cold module cache, go's download message is not read as dupl
-	// failing to read a file.
-	if strings.TrimSpace(goEnv(t, "GOPROXY")) != "off" {
-		cold := append(env[:len(env):len(env)], "GOMODCACHE="+t.TempDir(), "GOFLAGS=-modcacherw")
-		cmd := exec.Command("bash", "scripts/dupl.sh")
-		cmd.Dir, cmd.Env = dir, cold
-		if out, err := cmd.CombinedOutput(); err != nil {
-			t.Fatalf("the gate failed on a cold module cache: %v\n%s", err, out)
-		}
+// duplGateSurvivesAColdCache: on a cold module cache, go's download
+// message is not read as dupl failing to read a file.
+func duplGateSurvivesAColdCache(g *gateRepo) {
+	g.t.Helper()
+	if strings.TrimSpace(goEnv(g.t, "GOPROXY")) == "off" {
+		return
 	}
+	cold := append(g.env[:len(g.env):len(g.env)], "GOMODCACHE="+g.t.TempDir(), "GOFLAGS=-modcacherw")
+	cmd := exec.Command("bash", "scripts/dupl.sh")
+	cmd.Dir, cmd.Env = g.dir, cold
+	if out, err := cmd.CombinedOutput(); err != nil {
+		g.t.Fatalf("the gate failed on a cold module cache: %v\n%s", err, out)
+	}
+}
 
-	// One clone moved to another file keeps the count and still fails.
-	writeTestFile(t, dir, "b/b.go", "package p\n\nfunc B() int { return 2 }\n")
-	writeTestFile(t, dir, "c/c.go", duplSource("C"))
-	out := mustFail("a swapped clone", "does not accept")
+// duplGateRefusesChangedClones: one clone moved to another file keeps the
+// count and still fails; between files accepted together, a clone swapped
+// for one of another length, or grown, is new, and --rebaseline marks the
+// grown one UNREVIEWED.
+func duplGateRefusesChangedClones(g *gateRepo, key string) {
+	g.t.Helper()
+	g.write("b/b.go", "package p\n\nfunc B() int { return 2 }\n")
+	g.write("c/c.go", duplSource("C"))
+	out := g.mustFail("a swapped clone", "does not accept")
 	if !strings.Contains(out, "c/c.go:") || !strings.Contains(out, "no longer finds") || !strings.Contains(out, key) {
-		t.Fatalf("the swap's new and gone groups were not both named:\n%s", out)
+		g.t.Fatalf("the swap's new and gone groups were not both named:\n%s", out)
 	}
+	g.write("b/b.go", duplSource("B"))
+	g.write("c/c.go", "package c\n\nfunc C() int { return 1 }\n")
+	g.write("scripts/dupl-baseline.txt", key+" # fixture\n")
+	g.write("a/a.go", "package p\n\nfunc A"+duplOther)
+	g.write("b/b.go", "package p\n\nfunc B"+duplOther)
+	g.mustFail("a clone swapped within its accepted files", "does not accept")
+	g.write("a/a.go", duplSource("A")+"\nfunc A2"+duplBody)
+	g.write("b/b.go", duplSource("B")+"\nfunc B2"+duplBody)
+	g.mustFail("a grown clone", "does not accept")
+	g.mustPass("--rebaseline", "--rebaseline")
+	if !strings.Contains(duplBaseline(g), " # UNREVIEWED (was: fixture)\n") {
+		g.t.Fatalf("--rebaseline accepted a grown clone, or dropped its old reason:\n%s", duplBaseline(g))
+	}
+	g.mustFail("a grown clone after --rebaseline", "with no reason")
+}
 
-	// Between files accepted together, a clone swapped for one of another
-	// length, or grown, is new; --rebaseline marks the grown one UNREVIEWED.
-	writeTestFile(t, dir, "b/b.go", duplSource("B"))
-	writeTestFile(t, dir, "c/c.go", "package c\n\nfunc C() int { return 1 }\n")
-	writeTestFile(t, dir, "scripts/dupl-baseline.txt", key+" # fixture\n")
-	writeTestFile(t, dir, "a/a.go", "package p\n\nfunc A"+duplOther)
-	writeTestFile(t, dir, "b/b.go", "package p\n\nfunc B"+duplOther)
-	mustFail("a clone swapped within its accepted files", "does not accept")
-	writeTestFile(t, dir, "a/a.go", duplSource("A")+"\nfunc A2"+duplBody)
-	writeTestFile(t, dir, "b/b.go", duplSource("B")+"\nfunc B2"+duplBody)
-	mustFail("a grown clone", "does not accept")
-	if out, err := run("--rebaseline"); err != nil {
-		t.Fatalf("--rebaseline: %v\n%s", err, out)
-	}
-	if !strings.Contains(baseline(), " # UNREVIEWED (was: fixture)\n") {
-		t.Fatalf("--rebaseline accepted a grown clone, or dropped its old reason:\n%s", baseline())
-	}
-	mustFail("a grown clone after --rebaseline", "with no reason")
-
-	// A second group between files already accepted together, with the
-	// same clone lengths and so the same key, is new: the baseline lists
-	// that key once. The failure names both groups' clones.
-	writeTestFile(t, dir, "a/a.go", duplSource("A"))
-	writeTestFile(t, dir, "b/b.go", duplSource("B"))
-	writeTestFile(t, dir, "scripts/dupl-baseline.txt", key+" # fixture\n")
-	if out, err := run(); err != nil {
-		t.Fatalf("the restored tree failed: %v\n%s", err, out)
-	}
+// duplGateListsAKeyOnce: a second group between files already accepted
+// together, with the same clone lengths and so the same key, is new: the
+// baseline lists that key once. The failure names both groups' clones.
+func duplGateListsAKeyOnce(g *gateRepo, key string) {
+	g.t.Helper()
+	g.write("a/a.go", duplSource("A"))
+	g.write("b/b.go", duplSource("B"))
+	g.write("scripts/dupl-baseline.txt", key+" # fixture\n")
+	g.mustPass("the restored tree")
 	// A different function between the two keeps dupl from joining them into one group.
-	writeTestFile(t, dir, "a/a.go", duplSource("A")+"\nfunc Sep() int { return 1 }\n\nfunc A2"+duplOtherEven)
-	writeTestFile(t, dir, "b/b.go", duplSource("B")+"\nfunc Sep(s []string) []string { return append(s, s...) }\n\nfunc B2"+duplOtherEven)
-	if out, err := run("--rebaseline"); err != nil {
-		t.Fatalf("--rebaseline: %v\n%s", err, out)
-	}
-	keys := regexp.MustCompile(`(?m)^(a/a\.go:\d+ b/b\.go:\d+) # `).FindAllStringSubmatch(baseline(), -1)
+	g.write("a/a.go", duplSource("A")+"\nfunc Sep() int { return 1 }\n\nfunc A2"+duplOtherEven)
+	g.write("b/b.go", duplSource("B")+"\nfunc Sep(s []string) []string { return append(s, s...) }\n\nfunc B2"+duplOtherEven)
+	g.mustPass("--rebaseline", "--rebaseline")
+	keys := regexp.MustCompile(`(?m)^(a/a\.go:\d+ b/b\.go:\d+) # `).FindAllStringSubmatch(duplBaseline(g), -1)
 	if len(keys) != 2 || keys[0][1] != keys[1][1] {
-		t.Fatalf("the fixture needs two groups with one key:\n%s", baseline())
+		g.t.Fatalf("the fixture needs two groups with one key:\n%s", duplBaseline(g))
 	}
-	writeTestFile(t, dir, "scripts/dupl-baseline.txt", keys[0][1]+" # fixture\n")
-	out = mustFail("a second group with an accepted key", "does not accept")
+	g.write("scripts/dupl-baseline.txt", keys[0][1]+" # fixture\n")
+	out := g.mustFail("a second group with an accepted key", "does not accept")
 	if starts := regexp.MustCompile(`a/a\.go:(\d+),\d+ b/b\.go`).FindAllStringSubmatch(out, -1); len(starts) != 2 {
-		t.Fatalf("the failure did not name both groups that share the key:\n%s", out)
+		g.t.Fatalf("the failure did not name both groups that share the key:\n%s", out)
 	}
+}
 
-	// Reasons survive --rebaseline byte for byte, backslashes included.
+// duplGateKeepsReasonsAsWritten: reasons survive --rebaseline byte for
+// byte, backslashes included.
+func duplGateKeepsReasonsAsWritten(g *gateRepo) {
+	g.t.Helper()
 	reason := `kept: \n and \t are text`
-	accept("first")
-	lines := strings.SplitAfter(strings.TrimSpace(baseline()), "\n")
-	writeTestFile(t, dir, "scripts/dupl-baseline.txt", strings.Join(lines[:len(lines)-1], "")+strings.Replace(lines[len(lines)-1], "first", reason, 1)+"\n")
-	if out, err := run("--rebaseline"); err != nil {
-		t.Fatalf("--rebaseline: %v\n%s", err, out)
+	duplAccept(g, "first")
+	lines := strings.SplitAfter(strings.TrimSpace(duplBaseline(g)), "\n")
+	g.write("scripts/dupl-baseline.txt", strings.Join(lines[:len(lines)-1], "")+strings.Replace(lines[len(lines)-1], "first", reason, 1)+"\n")
+	g.mustPass("--rebaseline", "--rebaseline")
+	if !strings.Contains(duplBaseline(g), " # "+reason+"\n") || !strings.Contains(duplBaseline(g), " # fixture\n") {
+		g.t.Fatalf("--rebaseline did not keep both reasons as written:\n%s", duplBaseline(g))
 	}
-	if !strings.Contains(baseline(), " # "+reason+"\n") || !strings.Contains(baseline(), " # fixture\n") {
-		t.Fatalf("--rebaseline did not keep both reasons as written:\n%s", baseline())
-	}
+}
 
-	// A clone in a file whose name is not ASCII is read, not skipped.
-	writeTestFile(t, dir, "a/a.go", duplSource("A"))
-	writeTestFile(t, dir, "b/b.go", duplSource("B"))
-	writeTestFile(t, dir, "scripts/dupl-baseline.txt", key+" # fixture\n")
-	writeTestFile(t, dir, "c/café.go", duplSource("Cafe"))
-	mustFail("a clone in café.go", "c/café.go:")
-	if err := os.Remove(filepath.Join(dir, "c", "café.go")); err != nil {
-		t.Fatal(err)
+// duplGateReadsEveryFile: a clone in a file whose name is not ASCII is
+// read, a file dupl cannot parse fails the gate rather than hiding its
+// clones, and a clone that is gone must leave the list, so its slot
+// cannot be reused.
+func duplGateReadsEveryFile(g *gateRepo, key string) {
+	g.t.Helper()
+	g.write("a/a.go", duplSource("A"))
+	g.write("b/b.go", duplSource("B"))
+	g.write("scripts/dupl-baseline.txt", key+" # fixture\n")
+	g.write("c/café.go", duplSource("Cafe"))
+	g.mustFail("a clone in café.go", "c/café.go:")
+	if err := os.Remove(filepath.Join(g.dir, "c", "café.go")); err != nil {
+		g.t.Fatal(err)
 	}
-
-	// A file dupl cannot parse would hide its clones, so it fails the gate.
-	writeTestFile(t, dir, "c/broken.go", "package c\n\nfunc (\n")
-	mustFail("a file dupl cannot parse", "could not read every file")
-	if err := os.Remove(filepath.Join(dir, "c", "broken.go")); err != nil {
-		t.Fatal(err)
+	g.write("c/broken.go", "package c\n\nfunc (\n")
+	g.mustFail("a file dupl cannot parse", "could not read every file")
+	if err := os.Remove(filepath.Join(g.dir, "c", "broken.go")); err != nil {
+		g.t.Fatal(err)
 	}
-
-	// A clone that is gone must leave the list, so its slot cannot be reused.
-	writeTestFile(t, dir, "a/a.go", "package p\n\nfunc A() int { return 3 }\n")
-	writeTestFile(t, dir, "b/b.go", "package p\n\nfunc B() int { return 2 }\n")
-	mustFail("a stale accepted group", "no longer finds")
+	g.write("a/a.go", "package p\n\nfunc A() int { return 3 }\n")
+	g.write("b/b.go", "package p\n\nfunc B() int { return 2 }\n")
+	g.mustFail("a stale accepted group", "no longer finds")
 }
 
 //gofastr:test-reads /scripts/dupl.sh

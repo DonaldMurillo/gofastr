@@ -238,6 +238,16 @@ func runJSONParity(t *testing.T, args []string, wantCode int) string {
 }
 
 func TestJSONHelpIsUsage(t *testing.T) {
+	for _, args := range jsonHelpCases() {
+		t.Run(strings.Join(args, "_"), func(t *testing.T) {
+			checkJSONHelpIsUsage(t, args)
+		})
+	}
+}
+
+// jsonHelpCases lists every --json command line that also asks for help:
+// the fixed ones, each generator, and each generate alias under --watch.
+func jsonHelpCases() [][]string {
 	cases := [][]string{
 		{"generate", "--json", "--help"},
 		{"gen", "--json", "-h"},
@@ -248,35 +258,39 @@ func TestJSONHelpIsUsage(t *testing.T) {
 		{"plugin", "list", "--json", "--help"},
 		{"plugin", "doctor", "--json", "-h"},
 	}
+	helps := []string{"--help", "-h"}
 	for _, generator := range appgen.Generators {
-		for _, help := range []string{"--help", "-h"} {
+		for _, help := range helps {
 			cases = append(cases, []string{"generate", generator.Name, "--json", help})
 		}
 	}
 	for _, alias := range findCommand("generate").names {
-		for _, help := range []string{"--help", "-h"} {
+		for _, help := range helps {
 			cases = append(cases, []string{alias, "--watch", "--json", help})
 		}
 	}
-	for _, args := range cases {
-		t.Run(strings.Join(args, "_"), func(t *testing.T) {
-			jsonParitySandbox(t)
-			var stdout string
-			stderr := clitest.CovT_capStderr(t, func() {
-				stdout = clitest.CovT_capStdout(t, func() {
-					code := clitest.CovT_capExit(t, func() { dispatch(args) })
-					if code != -1 && code != 0 {
-						t.Errorf("help exit = %d, want 0", code)
-					}
-				})
-			})
-			if stdout != "" || !strings.Contains(stderr, "Usage") {
-				t.Fatalf("stdout = %q, stderr = %q; want only stderr usage", stdout, stderr)
-			}
-			if len(args) > 1 && args[1] == "sdk" && !strings.Contains(stderr, "--sdk-version=<semver>") {
-				t.Fatalf("SDK help missing its own flags: %q", stderr)
+	return cases
+}
+
+// checkJSONHelpIsUsage asserts help exits 0 and prints usage only to
+// stderr, and that SDK help names its own flags.
+func checkJSONHelpIsUsage(t *testing.T, args []string) {
+	t.Helper()
+	jsonParitySandbox(t)
+	var stdout string
+	stderr := clitest.CovT_capStderr(t, func() {
+		stdout = clitest.CovT_capStdout(t, func() {
+			code := clitest.CovT_capExit(t, func() { dispatch(args) })
+			if code != -1 && code != 0 {
+				t.Errorf("help exit = %d, want 0", code)
 			}
 		})
+	})
+	if stdout != "" || !strings.Contains(stderr, "Usage") {
+		t.Fatalf("stdout = %q, stderr = %q; want only stderr usage", stdout, stderr)
+	}
+	if len(args) > 1 && args[1] == "sdk" && !strings.Contains(stderr, "--sdk-version=<semver>") {
+		t.Fatalf("SDK help missing its own flags: %q", stderr)
 	}
 }
 

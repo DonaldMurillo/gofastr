@@ -15,6 +15,25 @@ import (
 )
 
 func TestSQLiteRelatedCRUDGraph(t *testing.T) {
+	userCRUD, commentCRUD, postCRUD := sqliteGraphHandlers(t)
+
+	ctx := context.Background()
+	alice, err := userCRUD.CreateOne(ctx, map[string]any{"name": "alice"})
+	if err != nil {
+		t.Fatalf("create author: %v", err)
+	}
+	authorID := alice["id"].(string)
+
+	firstID := sqliteGraphWriteFirstPost(t, postCRUD, commentCRUD, authorID)
+	batchIDs := sqliteGraphBatchWrite(t, postCRUD, authorID)
+	sqliteGraphCheckEager(t, postCRUD, firstID)
+	sqliteGraphCheckNested(t, postCRUD)
+	sqliteGraphCheckCursorPages(t, postCRUD, authorID)
+	sqliteGraphDeleteAll(t, postCRUD, firstID, batchIDs)
+}
+
+func sqliteGraphHandlers(t *testing.T) (userCRUD, commentCRUD, postCRUD *CrudHandler) {
+	t.Helper()
 	db := sqltest.OpenMemory(t)
 	for _, ddl := range []string{
 		`CREATE TABLE users (id TEXT PRIMARY KEY, name TEXT NOT NULL)`,
@@ -52,18 +71,18 @@ func TestSQLiteRelatedCRUDGraph(t *testing.T) {
 	registry := stubRegistry{byName: map[string]*entity.Entity{
 		"users": users, "comments": comments, "posts": posts,
 	}}
-	userCRUD := NewCrudHandler(users, db).WithJSONCase(CaseSnake)
-	commentCRUD := NewCrudHandler(comments, db).WithJSONCase(CaseSnake)
-	postCRUD := NewCrudHandler(posts, db).WithJSONCase(CaseSnake)
+	userCRUD = NewCrudHandler(users, db).WithJSONCase(CaseSnake)
+	commentCRUD = NewCrudHandler(comments, db).WithJSONCase(CaseSnake)
+	postCRUD = NewCrudHandler(posts, db).WithJSONCase(CaseSnake)
 	postCRUD.Registry = registry
+	return userCRUD, commentCRUD, postCRUD
+}
 
+// sqliteGraphWriteFirstPost creates a post with one comment, then updates
+// and upserts its title, and returns the post's id.
+func sqliteGraphWriteFirstPost(t *testing.T, postCRUD, commentCRUD *CrudHandler, authorID string) string {
+	t.Helper()
 	ctx := context.Background()
-	alice, err := userCRUD.CreateOne(ctx, map[string]any{"name": "alice"})
-	if err != nil {
-		t.Fatalf("create author: %v", err)
-	}
-	authorID := alice["id"].(string)
-
 	first, err := postCRUD.CreateOne(ctx, map[string]any{"title": "alpha", "author_id": authorID})
 	if err != nil {
 		t.Fatalf("create post: %v", err)
@@ -90,7 +109,12 @@ func TestSQLiteRelatedCRUDGraph(t *testing.T) {
 	if upserted["title"] != "alpha-upserted" {
 		t.Fatalf("upserted title = %v", upserted["title"])
 	}
+	return firstID
+}
 
+func sqliteGraphBatchWrite(t *testing.T, postCRUD *CrudHandler, authorID string) []string {
+	t.Helper()
+	ctx := context.Background()
 	batch, err := postCRUD.BatchCreateMany(ctx, []map[string]any{
 		{"title": "beta", "author_id": authorID},
 		{"title": "gamma", "author_id": authorID},
@@ -109,8 +133,12 @@ func TestSQLiteRelatedCRUDGraph(t *testing.T) {
 	if batch[1]["title"] != "gamma-updated" {
 		t.Fatalf("batch update result = %v", batch[1])
 	}
+	return batchIDs
+}
 
-	graph, err := postCRUD.GetOne(ctx, firstID, []string{"author", "comments"})
+func sqliteGraphCheckEager(t *testing.T, postCRUD *CrudHandler, firstID string) {
+	t.Helper()
+	graph, err := postCRUD.GetOne(context.Background(), firstID, []string{"author", "comments"})
 	if err != nil {
 		t.Fatalf("eager graph: %v", err)
 	}
@@ -122,7 +150,11 @@ func TestSQLiteRelatedCRUDGraph(t *testing.T) {
 	if len(children) != 1 || children[0]["body"] != "excellent" {
 		t.Fatalf("eager comments = %v", graph["comments"])
 	}
+}
 
+func sqliteGraphCheckNested(t *testing.T, postCRUD *CrudHandler) {
+	t.Helper()
+	ctx := context.Background()
 	nested, err := postCRUD.ListAll(ctx, ListOptions{
 		NestedFilters: []NestedFilter{
 			{Relation: "author", Field: "name", Op: filter.OpEq, Value: "alice"},
@@ -141,7 +173,10 @@ func TestSQLiteRelatedCRUDGraph(t *testing.T) {
 	}); err == nil {
 		t.Fatal("unknown related field was not rejected")
 	}
+}
 
+func sqliteGraphCheckCursorPages(t *testing.T, postCRUD *CrudHandler, authorID string) {
+	t.Helper()
 	firstPage := httptest.NewRecorder()
 	firstRequest := withTestUser(httptest.NewRequest(http.MethodGet, "/posts?cursor=&limit=2", nil), authorID)
 	postCRUD.List()(firstPage, firstRequest)
@@ -165,7 +200,11 @@ func TestSQLiteRelatedCRUDGraph(t *testing.T) {
 	if nextPage.Code != http.StatusOK {
 		t.Fatalf("cursor next page status = %d, body=%s", nextPage.Code, nextPage.Body.String())
 	}
+}
 
+func sqliteGraphDeleteAll(t *testing.T, postCRUD *CrudHandler, firstID string, batchIDs []string) {
+	t.Helper()
+	ctx := context.Background()
 	deleted, err := postCRUD.BatchDeleteMany(ctx, batchIDs)
 	if err != nil {
 		t.Fatalf("batch delete: %v", err)

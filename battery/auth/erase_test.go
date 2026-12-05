@@ -132,21 +132,14 @@ func newEraseE2EDB(t *testing.T) (*sql.DB, string, string) {
 	ctx := context.Background()
 
 	users := NewEntityUserStore(db, "auth_users")
-	if err := users.EnsureSchema(ctx); err != nil {
-		t.Fatalf("users EnsureSchema: %v", err)
-	}
 	sessions := NewEntitySessionStore(db, "auth_sessions")
-	if err := sessions.EnsureSchema(ctx); err != nil {
-		t.Fatalf("sessions EnsureSchema: %v", err)
-	}
 	twofa, err := NewEntityTwoFAStore(db, "auth_twofa", testTwoFAStoreConfig())
 	if err != nil {
 		t.Fatalf("NewEntityTwoFAStore: %v", err)
 	}
-	if err := twofa.EnsureSchema(ctx); err != nil {
-		t.Fatalf("twofa EnsureSchema: %v", err)
-	}
-	if _, err := NewSQLMagicLinkTokenStore(db); err != nil {
+	ensureSchemas(t, users, sessions, twofa)
+	ml, err := NewSQLMagicLinkTokenStore(db)
+	if err != nil {
 		t.Fatalf("magic-link store: %v", err)
 	}
 	// The canonical OAuth link table ("users_oauth_links" is derived from
@@ -159,48 +152,137 @@ func newEraseE2EDB(t *testing.T) (*sql.DB, string, string) {
 		t.Fatalf("oauth links table: %v", err)
 	}
 
-	mk := func(email string) string {
-		t.Helper()
-		u, err := users.CreateUser(ctx, email, "hash", []string{"user"})
-		if err != nil {
-			t.Fatalf("CreateUser(%s): %v", email, err)
+	victim := seedUser(t, users, "victim@erased.example", "hash").GetID()
+	keeper := seedUser(t, users, "keeper@keep.example", "hash").GetID()
+	for _, u := range []struct{ id, email, secret, code, oauthID string }{
+		{victim, "victim@erased.example", "S1", "h1", "g-victim"},
+		{keeper, "keeper@keep.example", "S2", "h2", "g-keeper"},
+	} {
+		if _, err := sessions.Create(ctx, u.id, time.Hour); err != nil {
+			t.Fatal(err)
 		}
-		return u.GetID()
-	}
-	victim := mk("victim@erased.example")
-	keeper := mk("keeper@keep.example")
-
-	seed := func(stmt string, args ...any) {
-		t.Helper()
-		if _, err := db.ExecContext(ctx, stmt, args...); err != nil {
-			t.Fatalf("seed %q: %v", stmt, err)
+		if err := twofa.SetTwoFA(ctx, u.id, &TwoFAState{Enabled: true, Secret: u.secret, BackupCodes: []string{u.code}, Verified: true}); err != nil {
+			t.Fatal(err)
 		}
-	}
-	if _, err := sessions.Create(ctx, victim, time.Hour); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := sessions.Create(ctx, keeper, time.Hour); err != nil {
-		t.Fatal(err)
-	}
-	if err := twofa.SetTwoFA(ctx, victim, &TwoFAState{Enabled: true, Secret: "S1", BackupCodes: []string{"h1"}, Verified: true}); err != nil {
-		t.Fatal(err)
-	}
-	if err := twofa.SetTwoFA(ctx, keeper, &TwoFAState{Enabled: true, Secret: "S2", BackupCodes: []string{"h2"}, Verified: true}); err != nil {
-		t.Fatal(err)
-	}
-	seed(`INSERT INTO users_oauth_links (provider, provider_id, user_id, email) VALUES ('google', 'g-victim', $1, 'victim@erased.example')`, victim)
-	seed(`INSERT INTO users_oauth_links (provider, provider_id, user_id, email) VALUES ('google', 'g-keeper', $1, 'keeper@keep.example')`, keeper)
-	ml, err := NewSQLMagicLinkTokenStore(db)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := createPurposeToken(ctx, ml, purposeMagicLink, "victim@erased.example", time.Hour); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := createPurposeToken(ctx, ml, purposeMagicLink, "keeper@keep.example", time.Hour); err != nil {
-		t.Fatal(err)
+		if _, err := db.ExecContext(ctx, `INSERT INTO users_oauth_links (provider, provider_id, user_id, email) VALUES ('google', $1, $2, $3)`, u.oauthID, u.id, u.email); err != nil {
+			t.Fatalf("seed oauth link %s: %v", u.oauthID, err)
+		}
+		mintPurposeTokens(t, ml, u.email, purposeMagicLink)
 	}
 	return db, victim, keeper
+}
+
+// eraseRig is a SQLite database with the battery's entity user and
+// session stores under the documented default names "users" and
+// "sessions", the wiring the erasure tests run against.
+type eraseRig struct {
+	db       *sql.DB
+	users    *EntityUserStore
+	sessions *EntitySessionStore
+}
+
+func newEraseRig(t *testing.T) *eraseRig {
+	t.Helper()
+	db := sqltest.OpenMemory(t)
+	return &eraseRig{db: db, users: NewEntityUserStore(db, "users"), sessions: NewEntitySessionStore(db, "sessions")}
+}
+
+// config is a manager config over the rig's user and session stores.
+func (r *eraseRig) config() AuthConfig {
+	return AuthConfig{
+		JWTSecret:     "erase-test", // not-a-secret: test fixture
+		SessionCookie: "session_id",
+		SessionTTL:    time.Hour,
+		UserStore:     r.users,
+		SessionStore:  r.sessions,
+	}
+}
+
+// erase runs App.EraseUserData for userID over the rig's database.
+func (r *eraseRig) erase(t *testing.T, userID string) framework.EraseReport {
+	t.Helper()
+	rep, err := framework.NewApp(framework.WithDB(r.db)).EraseUserData(context.Background(), userID)
+	if err != nil {
+		t.Fatalf("EraseUserData: %v (report=%+v)", err, rep)
+	}
+	return rep
+}
+
+// initAuthManager builds a manager from cfg, installs plugins in order
+// and runs Init.
+func initAuthManager(t *testing.T, cfg AuthConfig, plugins ...AuthPlugin) *AuthManager {
+	t.Helper()
+	mgr := New(cfg)
+	for _, p := range plugins {
+		mgr.Use(p)
+	}
+	if err := mgr.Init(nil); err != nil {
+		t.Fatalf("Init: %v", err)
+	}
+	return mgr
+}
+
+// ensureSchemas creates each store's tables.
+func ensureSchemas(t *testing.T, stores ...interface{ EnsureSchema(context.Context) error }) {
+	t.Helper()
+	for _, s := range stores {
+		if err := s.EnsureSchema(context.Background()); err != nil {
+			t.Fatalf("%T EnsureSchema: %v", s, err)
+		}
+	}
+}
+
+// mintPurposeTokens stores one live token per purpose for payload.
+func mintPurposeTokens(t *testing.T, store MagicLinkTokenStore, payload string, purposes ...tokenPurpose) {
+	t.Helper()
+	for _, p := range purposes {
+		if _, err := createPurposeToken(context.Background(), store, p, payload, time.Hour); err != nil {
+			t.Fatalf("mint %s token for %q: %v", p, payload, err)
+		}
+	}
+}
+
+// newConfiguredPasskeys makes a passkey store and its challenge store
+// under the non-canonical names "passkeys" and "passkey_challenges", so
+// only the configured-store wiring reaches them, and the plugin over both.
+func newConfiguredPasskeys(t *testing.T, db *sql.DB) (*SQLPasskeyStore, *SQLMagicLinkTokenStore, *PasskeyPlugin) {
+	t.Helper()
+	passkeys, err := NewSQLPasskeyStore(db, "passkeys")
+	if err != nil {
+		t.Fatalf("NewSQLPasskeyStore: %v", err)
+	}
+	challenges, err := NewSQLMagicLinkTokenStore(db, "passkey_challenges")
+	if err != nil {
+		t.Fatalf("challenge store: %v", err)
+	}
+	plugin := NewPasskeyPlugin(PasskeyConfig{NoAddedNotice: true,
+		RPID: "example.com", Origins: []string{"https://example.com"},
+		Store: passkeys, ChallengeStore: challenges, TwoFactorURL: "/2fa",
+	})
+	return passkeys, challenges, plugin
+}
+
+// seedAccountRows gives userID a session, a google OAuth link per
+// provider id, a verified 2FA enrollment and a passkey.
+func seedAccountRows(t *testing.T, users *EntityUserStore, sessions SessionStore, twofa TwoFAStore, passkeys *SQLPasskeyStore, userID string, oauthIDs ...string) {
+	t.Helper()
+	ctx := context.Background()
+	if _, err := sessions.Create(ctx, userID, time.Hour); err != nil {
+		t.Fatalf("session Create: %v", err)
+	}
+	for _, pid := range oauthIDs {
+		if err := users.LinkOAuth(ctx, userID, "google", pid); err != nil {
+			t.Fatalf("LinkOAuth %s: %v", pid, err)
+		}
+	}
+	if err := twofa.SetTwoFA(ctx, userID, &TwoFAState{Enabled: true, Secret: GenerateSecret(), Verified: true}); err != nil {
+		t.Fatalf("SetTwoFA: %v", err)
+	}
+	if err := passkeys.AddPasskey(ctx, PasskeyCredential{
+		ID: []byte("cred-1"), UserID: userID, PublicKey: []byte{1}, Algorithm: coseAlgES256, CreatedAt: time.Now(),
+	}, 20); err != nil {
+		t.Fatalf("AddPasskey: %v", err)
+	}
 }
 
 func countRows(t *testing.T, db *sql.DB, where string, args ...any) int {
@@ -291,100 +373,37 @@ func TestAuthEraseIdempotentSecondRun(t *testing.T) {
 // names, so the init()-time auth_* spellings don't leave the user row,
 // sessions, or magic-link tokens behind as absent-table skips.
 func TestEraseCoversConfiguredStoreTables(t *testing.T) {
-	db := sqltest.OpenMemory(t)
-	ctx := context.Background()
-
-	users := NewEntityUserStore(db, "users")
-	sessions := NewEntitySessionStore(db, "sessions")
-	twofaRows, err := NewEntityTwoFAStore(db, "auth_twofa", testTwoFAStoreConfig())
+	rig := newEraseRig(t)
+	twofaRows, err := NewEntityTwoFAStore(rig.db, "auth_twofa", testTwoFAStoreConfig())
 	if err != nil {
 		t.Fatalf("NewEntityTwoFAStore: %v", err)
 	}
-	if err := users.EnsureSchema(ctx); err != nil { // also creates users_oauth_links
-		t.Fatalf("users EnsureSchema: %v", err)
-	}
-	if err := sessions.EnsureSchema(ctx); err != nil {
-		t.Fatalf("sessions EnsureSchema: %v", err)
-	}
-	if err := twofaRows.EnsureSchema(ctx); err != nil {
-		t.Fatalf("auth_twofa EnsureSchema: %v", err)
-	}
-	magicLinks, err := NewSQLMagicLinkTokenStore(db)
+	ensureSchemas(t, rig.users, rig.sessions, twofaRows) // users also creates users_oauth_links
+	magicLinks, err := NewSQLMagicLinkTokenStore(rig.db)
 	if err != nil {
 		t.Fatalf("NewSQLMagicLinkTokenStore: %v", err)
 	}
+	passkeys, challenges, passkeyPlugin := newConfiguredPasskeys(t, rig.db)
 
 	// The manager Init is what binds the erasure registrations to the
 	// configured stores' live table names (resolveEraseTables).
-	mgr := New(AuthConfig{
-		JWTSecret:           "erase-wiring",
-		AllowInMemoryStores: false,
-		SessionCookie:       "session_id",
-		SessionTTL:          time.Hour,
-		UserStore:           users,
-		SessionStore:        sessions,
-	})
-	mgr.Use(NewCorePlugin().WithTwoFactorURL("/login/2fa"))
-	mgr.Use(NewTwoFAPlugin(TwoFAConfig{Store: twofaRows}))
-	mgr.Use(NewMagicLinkPlugin(MagicLinkConfig{TokenStore: magicLinks, DevMode: true, TwoFactorURL: "/login/2fa"}))
-	// Non-canonical names, so only the configured-store wiring reaches them.
-	passkeys, err := NewSQLPasskeyStore(db, "passkeys")
-	if err != nil {
-		t.Fatalf("NewSQLPasskeyStore: %v", err)
-	}
-	challenges, err := NewSQLMagicLinkTokenStore(db, "passkey_challenges")
-	if err != nil {
-		t.Fatalf("challenge store: %v", err)
-	}
-	mgr.Use(NewPasskeyPlugin(PasskeyConfig{NoAddedNotice: true,
-		RPID: "example.com", Origins: []string{"https://example.com"},
-		Store: passkeys, ChallengeStore: challenges, TwoFactorURL: "/2fa",
-	}))
-	if err := mgr.Init(nil); err != nil {
-		t.Fatalf("Init: %v", err)
-	}
+	initAuthManager(t, rig.config(),
+		NewCorePlugin().WithTwoFactorURL("/login/2fa"),
+		NewTwoFAPlugin(TwoFAConfig{Store: twofaRows}),
+		NewMagicLinkPlugin(MagicLinkConfig{TokenStore: magicLinks, DevMode: true, TwoFactorURL: "/login/2fa"}),
+		passkeyPlugin,
+	)
 
 	// One user's worth of rows in every table.
 	email := "erase-wiring@example.com"
-	hash, err := HashPassword("password123")
-	if err != nil {
-		t.Fatalf("HashPassword: %v", err)
-	}
-	u, err := users.CreateUser(ctx, email, hash, []string{"user"})
-	if err != nil {
-		t.Fatalf("CreateUser: %v", err)
-	}
-	userID := u.GetID()
-	if _, err := sessions.Create(ctx, userID, time.Hour); err != nil {
-		t.Fatalf("session Create: %v", err)
-	}
-	if err := users.LinkOAuth(ctx, userID, "google", "ew-1"); err != nil {
-		t.Fatalf("LinkOAuth: %v", err)
-	}
-	if err := twofaRows.SetTwoFA(ctx, userID, &TwoFAState{Enabled: true, Secret: GenerateSecret(), Verified: true}); err != nil {
-		t.Fatalf("SetTwoFA: %v", err)
-	}
-	if _, err := createPurposeToken(ctx, magicLinks, purposeMagicLink, email, time.Hour); err != nil {
-		t.Fatalf("CreateToken: %v", err)
-	}
-	for _, p := range []tokenPurpose{purposePasskeyRegister, purposePasskeyRegisterQuiet, purposePasskeyReauth} {
-		if _, err := createPurposeToken(ctx, challenges, p, userID, time.Hour); err != nil {
-			t.Fatalf("passkey %s token: %v", p, err)
-		}
-	}
-	if err := passkeys.AddPasskey(ctx, PasskeyCredential{
-		ID: []byte("cred-1"), UserID: userID, PublicKey: []byte{1}, Algorithm: coseAlgES256, CreatedAt: time.Now(),
-	}, 20); err != nil {
-		t.Fatalf("AddPasskey: %v", err)
-	}
+	userID := seedUser(t, rig.users, email, "password123").GetID()
+	seedAccountRows(t, rig.users, rig.sessions, twofaRows, passkeys, userID, "ew-1")
+	mintPurposeTokens(t, magicLinks, email, purposeMagicLink)
+	mintPurposeTokens(t, challenges, userID, purposePasskeyRegister, purposePasskeyRegisterQuiet, purposePasskeyReauth)
 
 	rowsFor := func(table, col, val string) int {
 		t.Helper()
-		var n int
-		if err := db.QueryRow(`SELECT COUNT(*) FROM "`+table+`" WHERE "`+col+`" = ?`, val).Scan(&n); err != nil {
-			t.Fatalf("count %s.%s: %v", table, col, err)
-		}
-		return n
+		return countRows(t, rig.db, `"`+table+`" WHERE "`+col+`" = ?`, val)
 	}
 	tables := map[string]struct{ col, val string }{
 		"users":              {"id", userID},
@@ -402,10 +421,7 @@ func TestEraseCoversConfiguredStoreTables(t *testing.T) {
 	}
 
 	// The erasure entry point battery/auth's registrations target.
-	app := framework.NewApp(framework.WithDB(db))
-	if _, err := app.EraseUserData(ctx, userID); err != nil {
-		t.Fatalf("EraseUserData: %v", err)
-	}
+	rig.erase(t, userID)
 
 	for table, m := range tables {
 		if n := rowsFor(table, m.col, m.val); n != 0 {
