@@ -316,12 +316,13 @@ func TestPreCommitHookRunsTheCognitGate(t *testing.T) {
 
 // hookRunsAtTopLevel reports whether a line of the sh script matches call
 // while nothing it opened is still open: an if, for, while, until or case,
-// or a line ending in { or ( (a group, a subshell, a function body),
-// closed by a line starting with } or ).
+// or a group, subshell or function body, whether the line opening it
+// starts with { or (, ends with { or (, or starts a function body,
+// unless it also closes on that line. A line starting with } or ) closes one.
 func hookRunsAtTopLevel(script string, call *regexp.Regexp) bool {
-	open := regexp.MustCompile(`^(if|for|while|until|case)\s|[{(]$`)
+	open := regexp.MustCompile(`^(if|for|while|until|case)\s|[{(]$|^[({]|^(function\s+\w+|\w+\s*\(\))\s*\{`)
 	shut := regexp.MustCompile(`^((fi|done|esac)\b|[})])`)
-	oneLine := regexp.MustCompile(`;\s*(fi|done|esac)\b`)
+	oneLine := regexp.MustCompile(`;\s*(fi|done|esac)\b|^[({].*[)}]\s*&?$|\(\)\s*\{.*\}$`)
 	depth := 0
 	for _, line := range strings.Split(script, "\n") {
 		line = strings.TrimSpace(line)
@@ -339,35 +340,40 @@ func hookRunsAtTopLevel(script string, call *regexp.Regexp) bool {
 }
 
 // A gate line the hook would not stop on is not top-level: wrapped in a
-// block, a subshell, a background group or an uncalled function. A
-// heredoc, an exit before the line or a false && on the line before are
-// out of a line scanner's reach.
+// block, a subshell, a background group or an uncalled function, however
+// the opening line is written. A heredoc, an exit before the line or a
+// false && on the line before are out of a line scanner's reach.
 func TestHookRunsAtTopLevelSeesWrappers(t *testing.T) {
 	const gate = `./scripts/gocognit.sh || { fail "gate"; exit 1; }`
 	call := regexp.MustCompile(`^\./scripts/gocognit\.sh \|\| \{ fail "[^"]*"; exit 1; \}$`)
-	cases := map[string]bool{
-		"at top level":            true,
-		"after a function":        true,
-		"in an if":                false,
-		"in a subshell":           false,
-		"in a background group":   false,
-		"in an uncalled function": false,
-		"in a loop":               false,
-		"commented out":           false,
-	}
-	scripts := map[string]string{
-		"at top level":            gate,
-		"after a function":        "fail() {\n  echo \"$1\"\n}\n" + gate,
-		"in an if":                "if true; then\n  " + gate + "\nfi",
-		"in a subshell":           "(\n" + gate + "\n)",
-		"in a background group":   "{\n" + gate + "\n} &",
-		"in an uncalled function": "gate() {\n" + gate + "\n}",
-		"in a loop":               "for x in a; do\n" + gate + "\ndone",
-		"commented out":           "# " + gate,
-	}
-	for name, want := range cases {
-		if got := hookRunsAtTopLevel(scripts[name], call); got != want {
-			t.Errorf("%s: hookRunsAtTopLevel = %v, want %v", name, got, want)
+	for _, c := range []struct {
+		name, script string
+		want         bool
+	}{
+		{"at top level", gate, true},
+		{"after a function", "fail() {\n  echo \"$1\"\n}\n" + gate, true},
+		{"after a one-line function", "fail() { echo \"$1\"; }\n" + gate, true},
+		{"after a one-line group", "{ echo hi; } &\n" + gate, true},
+		{"after a one-line subshell", "(cd . && true)\n" + gate, true},
+		{"in an if", "if true; then\n  " + gate + "\nfi", false},
+		{"in a loop", "for x in a; do\n" + gate + "\ndone", false},
+		{"commented out", "# " + gate, false},
+		{"in a subshell", "(\n" + gate + "\n)", false},
+		{"in a background group", "{\n" + gate + "\n} &", false},
+		{"in an uncalled function", "gate() {\n" + gate + "\n}", false},
+		{"in a subshell opened with a comment", "( # run the gate\n" + gate + "\n)", false},
+		{"in a group opened with a comment", "{ # run the gate\n" + gate + "\n} &", false},
+		{"in a function opened with a comment", "gate() { # never called\n" + gate + "\n}", false},
+		{"in a subshell opened with a command", "(cd . &&\n" + gate + "\n)", false},
+		{"in a group opened with a command", "{ :\n" + gate + "\n} &", false},
+		{"in a function opened with a command", "gate() { :\n" + gate + "\n}", false},
+		{"in a function keyword body", "function gate {\n" + gate + "\n}", false},
+		{"in a function with its brace below", "gate()\n{\n" + gate + "\n}", false},
+		{"in a keyword function opened with a command", "function gate { :\n" + gate + "\n}", false},
+		{"after a function with its brace below", "fail()\n{\n  echo \"$1\"\n}\n" + gate, true},
+	} {
+		if got := hookRunsAtTopLevel(c.script, call); got != c.want {
+			t.Errorf("%s: hookRunsAtTopLevel = %v, want %v", c.name, got, c.want)
 		}
 	}
 }
@@ -382,7 +388,7 @@ func TestCognitGateKeepsChecksumsOn(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	off := regexp.MustCompile(`GOSUMDB=off|GONOSUMDB|GONOSUMCHECK|GOINSECURE|GOFLAGS=[^ ]*-insecure|GOPRIVATE`)
+	off := regexp.MustCompile(`GOSUMDB=["']?off|GONOSUMDB|GONOSUMCHECK|GOINSECURE|GOFLAGS=[^ ]*-insecure|GOPRIVATE`)
 	for i, line := range strings.Split(string(body), "\n") {
 		if m := off.FindString(line); m != "" && !strings.HasPrefix(strings.TrimSpace(line), "#") {
 			t.Errorf("scripts/gocognit.sh:%d sets %s, which turns off checksum checks for the gocognit build", i+1, m)
