@@ -361,16 +361,20 @@ func TestHookStopsAtGateSeesWrappers(t *testing.T) {
 		}
 		t.Logf("%s: %v", name, firstLine(err))
 	}
-	held := strings.Replace(string(body), gate, gate+" &\nsleep 30", 1)
-	start := time.Now()
-	err = hookStopsAtGateWithin(t, held, 2*time.Second)
-	if took := time.Since(start); took > 15*time.Second {
-		t.Errorf("backgrounded with a process that holds the output: the run took %s, past its 2s timeout", took.Round(time.Second))
+	for name, wrap := range map[string]string{
+		"backgrounded with a process that holds the output":              gate + " &\nsleep 30",
+		"backgrounded, exiting 0 while a process still holds the output": gate + " &\nsleep 30 &\nexit 0",
+	} {
+		start := time.Now()
+		err := hookStopsAtGateWithin(t, strings.Replace(string(body), gate, wrap, 1), 2*time.Second)
+		if took := time.Since(start); took > 15*time.Second {
+			t.Errorf("%s: the run took %s, past its 2s timeout", name, took.Round(time.Second))
+		}
+		if err == nil {
+			t.Errorf("%s: the hook still counts as stopping at the gate", name)
+		}
+		t.Logf("%s: %v", name, firstLine(err))
 	}
-	if err == nil {
-		t.Error("backgrounded with a process that holds the output: the hook still counts as stopping at the gate")
-	}
-	t.Logf("backgrounded with a process that holds the output: %v", firstLine(err))
 }
 
 // hookStopsAtGate runs hook twice, once with every variable it names set
@@ -431,7 +435,7 @@ func hookRunStopsAtGate(t *testing.T, hook string, set bool, timeout time.Durati
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "sh", ".githooks/pre-commit")
 	cmd.Dir, cmd.Env, cmd.WaitDelay = dir, env, time.Second
-	out, runErr := cmd.CombinedOutput()
+	out, _ := cmd.CombinedOutput()
 	ran, err := os.ReadFile(filepath.Join(dir, "gate.ran"))
 	switch {
 	case err != nil:
@@ -440,7 +444,7 @@ func hookRunStopsAtGate(t *testing.T, hook string, set bool, timeout time.Durati
 		return fmt.Errorf("the hook ran scripts/gocognit.sh with %q (arguments, then GOFASTR_AFFECTED_BASE), want \"0 unset\"", strings.TrimSpace(string(ran)))
 	case ctx.Err() != nil:
 		return fmt.Errorf("the hook was still running %s after it started, past the gate that failed:\n%s", timeout, out)
-	case runErr == nil:
+	case cmd.ProcessState != nil && cmd.ProcessState.Success():
 		return fmt.Errorf("the hook exited 0 after scripts/gocognit.sh failed:\n%s", out)
 	}
 	if after, err := os.ReadFile(filepath.Join(dir, "after.log")); err == nil {
