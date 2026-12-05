@@ -9,7 +9,6 @@ import (
 	"testing"
 
 	"github.com/DonaldMurillo/gofastr/core/schema"
-	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 	_ "github.com/DonaldMurillo/gofastr/sqlite/stdlib"
 )
 
@@ -36,7 +35,7 @@ func BenchmarkT8_ColdStart_Minimal(b *testing.B) {
 	b.ReportAllocs()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		db := sqltest.OpenMemory(b)
+		db := openColdStartDB(b)
 		if _, err := db.Exec(`CREATE TABLE worlds (id TEXT PRIMARY KEY, random_number INTEGER)`); err != nil {
 			b.Fatalf("ddl: %v", err)
 		}
@@ -65,7 +64,7 @@ func BenchmarkT8_ColdStart_TenEntities(b *testing.B) {
 	b.ReportAllocs()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		db := sqltest.OpenMemory(b)
+		db := openColdStartDB(b)
 		for j := range 10 {
 			if _, err := db.Exec(fmt.Sprintf(
 				`CREATE TABLE ent_%d (id TEXT PRIMARY KEY, name TEXT, val INTEGER)`, j)); err != nil {
@@ -174,4 +173,18 @@ func BenchmarkT8_GoroutinesAfterLoad(b *testing.B) {
 		b.ReportMetric(float64(after), "gor_after")
 		b.ReportMetric(float64(after-before), "gor_delta")
 	})
+}
+
+// openColdStartDB opens an in-memory SQLite database on one connection for
+// one benchmark iteration, which closes it. Not sqltest.OpenMemory: its
+// cleanup would keep every iteration's database alive until the benchmark
+// ends and count it in the allocations.
+func openColdStartDB(b *testing.B) *sql.DB {
+	b.Helper()
+	db, err := sql.Open("sqlite3", ":memory:")
+	if err != nil {
+		b.Fatalf("open: %v", err)
+	}
+	db.SetMaxOpenConns(1)
+	return db
 }

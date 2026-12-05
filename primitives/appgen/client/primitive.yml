@@ -32,7 +32,7 @@ invariants:
       - test: cmd/gofastr/internal/appgen.TestSDKNeverEmitsHiddenFields
       - test: cmd/gofastr/internal/appgen.TestHiddenRelationSurvivesGeneration
   - id: typed-calls-share-one-decode
-    rule: Every typed entity, upload, state-move and endpoint method that returns a value decodes through the client's one decodeAs helper (by way of jsonAs, singleAs or withFilesAs), which returns the type's zero value, never a half-decoded one, beside any error.
+    rule: Every typed entity, upload, state-move and endpoint method that returns a record or a page decodes through the client's one decodeAs helper (by way of jsonAs, singleAs or withFilesAs), which returns the type's zero value, never a half-decoded one, beside any error. Batch methods are not among them; they return doBatch's BatchResponse.
     enforced_by:
       - test: cmd/gofastr/internal/appgen.TestClientFailedDecodeReturnsZero
       - test: cmd/gofastr/internal/appgen.TestTypedClientRendersTransitionMethods

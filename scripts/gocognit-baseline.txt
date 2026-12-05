@@ -2983,7 +2983,6 @@
 20 framework/ui/segmentedlinks.go SegmentedLinks
 17 framework/ui/sidebar.go (sidebarComponent).render
 19 framework/ui/sidebar_drawer_breakpoint_chromium_test.go TestDrawerBreakpointLGMovesTheSwitch
-17 framework/ui/sparkline.go Sparkline
 19 framework/ui/styles_ring_vars_test.go TestSheetVarsNameDeclaredTokens
 17 framework/ui/sweep_charts_test.go TestSweepChartsSVGRootParity
 17 framework/ui/tabnav.go TabNav

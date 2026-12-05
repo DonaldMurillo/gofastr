@@ -47,7 +47,7 @@ func TestEraseRemovesCachedReplays(t *testing.T) {
 	if _, err := app.EraseUserData(ctx, "victim"); err != nil {
 		t.Fatalf("EraseUserData: %v", err)
 	}
-	bodies := replayBodies(t, db)
+	bodies := sqltest.Column(t, db, `SELECT body FROM replays`)
 	if len(bodies) != 1 || bodies[0] != "order for bystander" {
 		t.Errorf("replays after erase = %q, want only the bystander's", bodies)
 	}
@@ -80,27 +80,6 @@ func postOrderAs(t *testing.T, h http.Handler, user string) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("%s: status %d", user, rec.Code)
 	}
-}
-
-func replayBodies(t *testing.T, db *sql.DB) []string {
-	t.Helper()
-	var bodies []string
-	rows, err := db.Query(`SELECT body FROM replays`)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for rows.Next() {
-		var b []byte
-		if err := rows.Scan(&b); err != nil {
-			t.Fatal(err)
-		}
-		bodies = append(bodies, string(b))
-	}
-	if err := rows.Err(); err != nil {
-		t.Fatal(err)
-	}
-	_ = rows.Close()
-	return bodies
 }
 
 // A table an earlier release created gains the principal column, and

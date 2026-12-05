@@ -17,7 +17,7 @@ invariants:
     enforced_by:
       - test: cmd/repolint.TestCognitGateOnlyLetsScoresFall
   - id: edited-functions-come-under
-    rule: The gate fails naming each function over the threshold in which the change, the working tree against --base, else $GOFASTR_AFFECTED_BASE, else the merge-base with origin/main or main of HEAD, or of MERGE_HEAD while a merge is being committed so the merge's incoming side is not counted, changed, added or deleted a line; a function runs from its func line to its last line as go/parser reads it, so a raw string holding a lone closing brace does not end it early. A base that is not a commit fails the gate; with no base at all the rule is skipped and says so.
+    rule: The gate fails naming each function over the threshold in which the change, the working tree against --base, else $GOFASTR_AFFECTED_BASE, else the merge-base with origin/main or main of HEAD, or of MERGE_HEAD while a merge is being committed so the merge's incoming side is not counted, changed, added or deleted a line; a function runs from its func line to its last line as go/parser reads it in the file's own numbering, so a raw string holding a lone closing brace or a //line directive does not end it early, and the diff's file names do not depend on the user's git config such as diff.noprefix. A base that is not a commit fails the gate; with no base at all the rule is skipped and says so.
     enforced_by:
       - test: cmd/repolint.TestCognitGateMakesAnEditedFunctionSimpler
   - id: the-hook-runs-the-gate
@@ -29,9 +29,10 @@ invariants:
     enforced_by:
       - test: cmd/repolint.TestCognitGateOnlyLetsScoresFall
   - id: every-file-is-scored
-    rule: The gate builds gocognit apart from running it, passes it every tracked Go file outside the trees scripts/dupl.sh excludes, and fails when gocognit reports anything on stderr other than its note on under-counted recursion, or when the run exits other than 0 or the 123 xargs reports for a listing.
+    rule: The gate builds gocognit apart from running it, from the module cache first so a warm cache builds it with no proxy, then through the configured proxy; passes it every tracked Go file outside the trees scripts/dupl.sh excludes, and fails when gocognit reports anything on stderr other than its note on under-counted recursion, or when the run exits other than 0 or the 1 or 123 BSD or GNU xargs reports for a listing.
     enforced_by:
       - test: cmd/repolint.TestCognitGateOnlyLetsScoresFall
+      - test: cmd/repolint.TestCognitGateMakesAnEditedFunctionSimpler
   - id: threshold-only-goes-down
     rule: The script writes THRESHOLD once, as THRESHOLD=<n>, runs gocognit once with -over "$THRESHOLD" as its only threshold flag, and the value is at most the highest TestCognitThresholdOnlyGoesDown names.
     enforced_by:
@@ -44,7 +45,7 @@ decisions:
     decision: The gate lists every function over 30, test files included, at its score, and lets each score only fall; the 1093 functions over 30 on 2026-12-05 are the first baseline.
     rejected:
       - option: Sonar's threshold of 15.
-        why: 3843 functions score over 15, most of them table tests and command dispatchers that read top to bottom; a list that long is read by no one.
+        why: 3844 functions score over 15, most of them table tests and command dispatchers that read top to bottom; a list that long is read by no one.
       - option: A total or a count that may not grow.
         why: Lowering one function would leave room to raise another unseen, the hole a-list-not-a-count closed for dupl.
       - option: A written reason on every line, as dupl's baseline has.
@@ -57,9 +58,9 @@ decisions:
     decision: The threshold is 15, test files included, and a change that edits a function over 15 brings it to 15 or below in that change. The 3844 functions over 15 on 2026-12-05 are the baseline, less the 43 this branch had edited, which it brought under, leaving 3801.
     rejected:
       - option: Keep 30.
-        why: In this repository's history (evals/complexity/results/2026-12-05.md) the odds that a change to a non-test function is a fix sit between 1.4 and 2.2 times the 0-5 band's all the way from 11 to 50, so 30 marks nothing; they first clearly rise at 11-15.
+        why: In this repository's history (evals/complexity/results/2026-12-05.md) the odds that a change to a non-test function is a fix rise from 6 on with no single knee, and sit between about 1.3 and 2 times the 0-5 band's all the way from 11 to 50, so 30 marks nothing. 15 is a judgment, not a measured knee - 11-15 is the first band near 1.6, and 15 holds 38% of the fix weight while listing a tenth of the non-test functions; 10 would list a fifth.
       - option: Leave test files out of the gate.
-        why: The same study found no relation between a test's score and its fixes, but a test is held to the bar of the code it checks, so one rule covers both.
+        why: The same study found no rise in a test's odds of a fix with its score, but a test is held to the bar of the code it checks, so one rule covers both.
       - option: Make a change that touches a file bring every listed function in that file under.
         why: In the three months before 2026-12-05 that would have hit 64% of commits with a median of 4 and up to 19 rewrites each; holding the edited functions hits 46% with a median of 1, and puts each rewrite in the code being changed.
     revisit_if: Rewrites forced by edits start to cause bugs of their own, or a rerun of the study moves the first rise.

@@ -236,11 +236,11 @@ few lines, and link the PR or the docs page for the rest.
 ### Changed
 
 - **The generated Go client is shorter.** `gofastr generate client` (and
-  the Go SDK's client) now emits three small generic helpers, `jsonAs`,
-  `singleAs` and `withFilesAs`, and each entity's list, get, create,
-  update, patch, upload, state-move and endpoint method is one call to
-  one of them, so an app's `entities/client/client.go` loses six lines per
-  method. The methods' names, signatures and behaviour are unchanged: a
+  the Go SDK's client) now emits small generic helpers, `jsonAs` and
+  `singleAs`, plus `withFilesAs` when an entity has a file or image
+  field, and each entity's list, get, create, update, patch, upload,
+  state-move and endpoint method is one call to one of them, so an app's
+  `entities/client/client.go` loses a few lines per method. The methods' names, signatures and behaviour are unchanged: a
   call that fails still returns its type's zero value with the error. Run
   `gofastr generate` to refresh an existing client.
 

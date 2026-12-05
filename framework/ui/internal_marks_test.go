@@ -801,7 +801,7 @@ var kitComponents = []kitComponent{
 	{name: "SortableList", fn: SortableList},
 	{name: "SortableListItems", fn: SortableListItems},
 	{name: "Spacer", fn: Spacer},
-	{name: "Sparkline", fn: Sparkline},
+	{name: "Sparkline", fn: Sparkline, prep: prepSet("Values", []float64{1, 3, 2}, "Shape", SparklineArea)},
 	{name: "Spinner", fn: Spinner},
 	{name: "Stack", fn: Stack},
 	{name: "StatCard", fn: StatCard},

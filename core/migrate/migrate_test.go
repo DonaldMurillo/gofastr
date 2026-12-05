@@ -532,7 +532,7 @@ func TestSQLiteIntegration(t *testing.T) {
 	}
 
 	// Verify the users table has the email column.
-	columns := queryStrings(t, db, "pragma_table_info", "SELECT name FROM pragma_table_info('users') ORDER BY cid")
+	columns := sqltest.Column(t, db, "SELECT name FROM pragma_table_info('users') ORDER BY cid")
 	assertColumnSet(t, columns, "id", "name", "email")
 
 	// Verify status.
