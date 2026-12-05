@@ -21,18 +21,20 @@ invariants:
     enforced_by:
       - test: cmd/repolint.TestCognitGateMakesAnEditedFunctionSimpler
   - id: the-hook-runs-the-gate
-    rule: .githooks/pre-commit runs scripts/gocognit.sh with no arguments on a top-level line of its own, with no skip variable, and fails the commit when the gate fails.
+    rule: .githooks/pre-commit runs scripts/gocognit.sh with no arguments on a line of its own outside any if, loop, case, group, subshell or function, with no skip variable, and fails the commit when the gate fails. A heredoc around the line, an exit before it or a false && on the line before are out of the test's reach, which reads lines rather than running the hook.
     enforced_by:
       - test: cmd/repolint.TestPreCommitHookRunsTheCognitGate
+      - test: cmd/repolint.TestHookRunsAtTopLevelSeesWrappers
   - id: rebaseline-only-lowers
     rule: With a baseline present, --rebaseline lowers lines to the code's scores and drops lines whose function is gone or under the threshold, writes no new or grown function, and fails naming each one it left out; only a missing baseline is written whole.
     enforced_by:
       - test: cmd/repolint.TestCognitGateOnlyLetsScoresFall
   - id: every-file-is-scored
-    rule: The gate builds gocognit apart from running it, from the module cache first so a warm cache builds it with no proxy, then through the configured proxy; passes it every tracked Go file outside the trees scripts/dupl.sh excludes, and fails when gocognit reports anything on stderr other than its note on under-counted recursion, or when the run exits other than 0 or the 1 or 123 BSD or GNU xargs reports for a listing.
+    rule: The gate builds gocognit apart from running it, from the module cache first so a warm cache builds it with no proxy, then through the configured proxy, with go's checksum checks on both times; passes it every tracked Go file outside the trees scripts/dupl.sh excludes, and fails when gocognit reports anything on stderr other than its note on under-counted recursion, or when the run exits other than 0 or the 1 or 123 BSD or GNU xargs reports for a listing.
     enforced_by:
       - test: cmd/repolint.TestCognitGateOnlyLetsScoresFall
       - test: cmd/repolint.TestCognitGateMakesAnEditedFunctionSimpler
+      - test: cmd/repolint.TestCognitGateKeepsChecksumsOn
   - id: threshold-only-goes-down
     rule: The script writes THRESHOLD once, as THRESHOLD=<n>, runs gocognit once with -over "$THRESHOLD" as its only threshold flag, and the value is at most the highest TestCognitThresholdOnlyGoesDown names.
     enforced_by:
@@ -58,7 +60,7 @@ decisions:
     decision: The threshold is 15, test files included, and a change that edits a function over 15 brings it to 15 or below in that change. The 3844 functions over 15 on 2026-12-05 are the baseline, less the 44 this branch had edited, which it brought under, leaving 3800.
     rejected:
       - option: Keep 30.
-        why: In this repository's history (evals/complexity/results/2026-12-05.md) the odds that a change to a non-test function is a fix rise from 6 on with no single knee, and sit between about 1.3 and 2 times the 0-5 band's all the way from 11 to 50, so 30 marks nothing. 15 is a judgment, not a measured knee - 11-15 is the first band near 1.6, and 15 holds 38% of the fix weight while listing a tenth of the non-test functions; 10 would list a fifth.
+        why: In this repository's history (evals/complexity/results/2026-12-05.md) the odds that a change to a non-test function is a fix rise from 6 on with no single knee, and sit between about 1.3 and 2 times the 0-5 band's all the way from 11 to 50, so 30 marks nothing. 15 is a judgment, not a measured knee - 11-15 is the first band near 1.6, and 15 holds 38% of the fix weight while listing a tenth of the non-test functions; 10 would list about a sixth.
       - option: Leave test files out of the gate.
         why: The same study found no rise in a test's odds of a fix with its score, but a test is held to the bar of the code it checks, so one rule covers both.
       - option: Make a change that touches a file bring every listed function in that file under.

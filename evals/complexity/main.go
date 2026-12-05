@@ -186,10 +186,10 @@ func main() {
 
 	// Every option that a user's git config could change in the output is
 	// set here: path quoting, a/ and b/ prefixes, colour, external diff
-	// tools, signatures and the diff algorithm.
+	// tools, signatures, the diff algorithm and rename detection.
 	cmd := exec.Command("git", "-C", repo, "-c", "core.quotePath=false", "log", "--no-merges",
 		"-p", "-U0", "--no-color", "--no-ext-diff", "--src-prefix=a/", "--dst-prefix=b/",
-		"--no-show-signature", "--diff-algorithm=myers", "--format=COMMIT %H %P", rev, "--", "*.go")
+		"--no-show-signature", "--diff-algorithm=myers", "-M", "--format=COMMIT %H %P", rev, "--", "*.go")
 	out, err := cmd.StdoutPipe()
 	if err != nil {
 		fail(err)
