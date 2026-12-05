@@ -159,9 +159,9 @@ fi
 status=0
 
 # Functions over the threshold that the change edits: a changed or added
-# line inside one, or a deletion between two of its lines. A function ends
-# at the first line after its start that is a lone "}", as gofmt writes a
-# top-level closing brace.
+# line inside one, or a deletion between two of its lines. go/parser gives
+# each function's last line, so a raw string or a nested func cannot end
+# its span early or late.
 if [ -n "$base" ]; then
   if ! git rev-parse -q --verify "$base^{commit}" >/dev/null; then
     echo "gocognit: the base $base is not a commit in this clone; fetch it" >&2
@@ -184,7 +184,71 @@ edited=""
 if [ -z "$base" ]; then
   echo "gocognit: no base to compare with (no --base, origin/main or main); edited functions not checked"
 else
-  edited=$(git -c core.quotePath=false diff -U0 --no-color --no-ext-diff "$base" -- '*.go' | awk -v found="$tmp/found.raw" '
+  git -c core.quotePath=false diff -U0 --no-color --no-ext-diff "$base" -- '*.go' >"$tmp/change.diff"
+  # Reads "<file> <line>" lines and prints "<file> <line> <last line>" for
+  # the function declared at that line.
+  mkdir "$tmp/span"
+  cat >"$tmp/span/main.go" <<'GO'
+package main
+
+import (
+	"bufio"
+	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"os"
+)
+
+func main() {
+	fset := token.NewFileSet()
+	parsed := map[string]*ast.File{}
+	in := bufio.NewScanner(os.Stdin)
+	for in.Scan() {
+		var file string
+		var line int
+		if _, err := fmt.Sscan(in.Text(), &file, &line); err != nil {
+			die(err)
+		}
+		f, ok := parsed[file]
+		if !ok {
+			var err error
+			if f, err = parser.ParseFile(fset, file, nil, parser.SkipObjectResolution); err != nil {
+				die(err)
+			}
+			parsed[file] = f
+		}
+		fmt.Println(file, line, lastLine(fset, f, line))
+	}
+	if err := in.Err(); err != nil {
+		die(err)
+	}
+}
+
+func lastLine(fset *token.FileSet, f *ast.File, line int) int {
+	for _, d := range f.Decls {
+		if fn, ok := d.(*ast.FuncDecl); ok && fset.Position(fn.Pos()).Line == line {
+			return fset.Position(fn.End()).Line
+		}
+	}
+	die(fmt.Errorf("%s: no function declared at line %d", fset.File(f.Pos()).Name(), line))
+	return 0
+}
+
+func die(err error) {
+	fmt.Fprintln(os.Stderr, "gocognit span:", err)
+	os.Exit(1)
+}
+GO
+  touched=$(sed -n 's/^+++ b\///p' "$tmp/change.diff")
+  awk -v t="$touched" 'BEGIN { n = split(t, a, "\n"); for (i = 1; i <= n; i++) keep[a[i]] = 1 } keep[$2] { print $2, $3 }' "$tmp/found.raw" >"$tmp/spans.in"
+  : >"$tmp/spans"
+  if [ -s "$tmp/spans.in" ]; then
+    (cd "$tmp/span" && GOWORK=off GOFLAGS= GO111MODULE=on go mod init span >/dev/null 2>&1 && go build -o span . ) ||
+      { echo "gocognit: could not build the span reader" >&2; exit 1; }
+    "$tmp/span/span" <"$tmp/spans.in" >"$tmp/spans" || exit 1
+  fi
+  edited=$(awk -v found="$tmp/found.raw" -v spans="$tmp/spans" '
     /^\+\+\+ / { f = substr($0, 5); if (f == "/dev/null") f = ""; else sub(/^b\//, "", f); next }
     /^@@ / && f != "" {
       if (!match($0, /\+[0-9]+(,[0-9]+)?/)) next
@@ -192,27 +256,18 @@ else
       start = c ? substr(h, 1, c - 1) + 0 : h + 0; n = c ? substr(h, c + 1) + 0 : 1
       if (n == 0) gap[f, start] = 1
       for (l = start; l < start + n; l++) changed[f, l] = 1
-      touched[f] = 1
       next
     }
-    function load(file,   x, k) {
-      if (file in loaded) return
-      loaded[file] = 1; k = 0
-      while ((getline x < file) > 0) { k++; if (x == "}") closer[file, k] = 1; if (x ~ /}[[:space:]]*$/) endsbrace[file, k] = 1 }
-      close(file); lines[file] = k
-    }
     END {
+      while ((getline row < spans) > 0) { split(row, s, " "); last[s[1], s[2]] = s[3] + 0 }
       while ((getline row < found) > 0) {
         split(row, a, " "); file = a[2]; first = a[3] + 0
-        if (!(file in touched)) continue
-        load(file)
-        last = first
-        if (!endsbrace[file, first]) for (last = first + 1; last < lines[file] && !closer[file, last]; last++) ;
+        if (!((file, first) in last)) continue
         hit = 0
-        for (l = first; l <= last && !hit; l++) if (changed[file, l] || (gap[file, l] && l < last)) hit = 1
+        for (l = first; l <= last[file, first] && !hit; l++) if (changed[file, l] || (gap[file, l] && l < last[file, first])) hit = 1
         if (hit) print a[1] " " file " " a[4]
       }
-    }' | LC_ALL=C sort -k2,2 -k3,3)
+    }' "$tmp/change.diff" | LC_ALL=C sort -k2,2 -k3,3)
 fi
 if [ -n "$edited" ]; then
   status=1

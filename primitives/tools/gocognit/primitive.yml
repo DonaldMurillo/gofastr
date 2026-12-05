@@ -17,7 +17,7 @@ invariants:
     enforced_by:
       - test: cmd/repolint.TestCognitGateOnlyLetsScoresFall
   - id: edited-functions-come-under
-    rule: The gate fails naming each function over the threshold in which the change, the working tree against --base, else $GOFASTR_AFFECTED_BASE, else the merge-base with origin/main or main of HEAD, or of MERGE_HEAD while a merge is being committed so the merge's incoming side is not counted, changed, added or deleted a line; a function runs from its func line to the next line that is a lone closing brace. A base that is not a commit fails the gate; with no base at all the rule is skipped and says so.
+    rule: The gate fails naming each function over the threshold in which the change, the working tree against --base, else $GOFASTR_AFFECTED_BASE, else the merge-base with origin/main or main of HEAD, or of MERGE_HEAD while a merge is being committed so the merge's incoming side is not counted, changed, added or deleted a line; a function runs from its func line to its last line as go/parser reads it, so a raw string holding a lone closing brace does not end it early. A base that is not a commit fails the gate; with no base at all the rule is skipped and says so.
     enforced_by:
       - test: cmd/repolint.TestCognitGateMakesAnEditedFunctionSimpler
   - id: the-hook-runs-the-gate
