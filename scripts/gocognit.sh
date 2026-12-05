@@ -55,19 +55,26 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 # Built apart from the run, so go's own messages (a module download on a
 # cold cache) are not read as gocognit failing to read a file.
-if ! GOBIN="$tmp" go install github.com/uudashr/gocognit/cmd/gocognit@"$GOCOGNIT_VERSION" >"$tmp/build.log" 2>&1; then
+# The module cache first, so a machine with a warm cache builds it offline
+# (go install asks the proxy about deprecations even for a cached module),
+# then the configured proxy.
+gocognit_pkg=github.com/uudashr/gocognit/cmd/gocognit@"$GOCOGNIT_VERSION"
+if ! GOBIN="$tmp" GOPROXY="file://$(go env GOMODCACHE)/cache/download" GOSUMDB=off \
+    go install "$gocognit_pkg" >"$tmp/build.log" 2>&1 &&
+  ! GOBIN="$tmp" go install "$gocognit_pkg" >>"$tmp/build.log" 2>&1; then
   echo "gocognit: could not build gocognit@$GOCOGNIT_VERSION:" >&2
   cat "$tmp/build.log" >&2
   exit 1
 fi
 errf="$tmp/gocognit.err"
 # xargs may split the list over several runs; each prints its own lines.
-# gocognit exits 1 whenever it lists a function, which xargs reports as
-# 123, so the status only tells a crash apart; stderr tells the rest.
+# gocognit exits 1 whenever it lists a function, which GNU xargs reports
+# as 123 and BSD xargs as 1, so the status only tells a crash apart;
+# stderr tells the rest.
 rc=0
 printf '%s\n' "$files" | xargs "$tmp/gocognit" -over "$THRESHOLD" \
   -f '{{.Complexity}} {{.Pos.Filename}} {{.Pos.Line}} {{.FuncName}}' >"$tmp/found.raw" 2>"$errf" || rc=$?
-if [ "$rc" != 0 ] && [ "$rc" != 123 ]; then
+if [ "$rc" != 0 ] && [ "$rc" != 1 ] && [ "$rc" != 123 ]; then
   echo "gocognit: the run failed (exit $rc):" >&2
   cat "$errf" >&2
   exit 1
@@ -184,9 +191,9 @@ edited=""
 if [ -z "$base" ]; then
   echo "gocognit: no base to compare with (no --base, origin/main or main); edited functions not checked"
 else
-  git -c core.quotePath=false diff -U0 --no-color --no-ext-diff "$base" -- '*.go' >"$tmp/change.diff"
-  # Reads "<file> <line>" lines and prints "<file> <line> <last line>" for
-  # the function declared at that line.
+  git -c core.quotePath=false diff -U0 --no-color --no-ext-diff --src-prefix=a/ --dst-prefix=b/ "$base" -- '*.go' >"$tmp/change.diff"
+  # Reads "<file> <line>" lines and prints "<file> <line> <first> <last>"
+  # for the function gocognit reported at that line.
   mkdir "$tmp/span"
   cat >"$tmp/span/main.go" <<'GO'
 package main
@@ -218,21 +225,25 @@ func main() {
 			}
 			parsed[file] = f
 		}
-		fmt.Println(file, line, lastLine(fset, f, line))
+		first, last := span(fset, f, line)
+		fmt.Println(file, line, first, last)
 	}
 	if err := in.Err(); err != nil {
 		die(err)
 	}
 }
 
-func lastLine(fset *token.FileSet, f *ast.File, line int) int {
+// span finds the function gocognit reported at line, a line //line
+// directives may have moved, and returns its first and last lines in the
+// file as the diff numbers them.
+func span(fset *token.FileSet, f *ast.File, line int) (int, int) {
 	for _, d := range f.Decls {
 		if fn, ok := d.(*ast.FuncDecl); ok && fset.Position(fn.Pos()).Line == line {
-			return fset.Position(fn.End()).Line
+			return fset.PositionFor(fn.Pos(), false).Line, fset.PositionFor(fn.End(), false).Line
 		}
 	}
 	die(fmt.Errorf("%s: no function declared at line %d", fset.File(f.Pos()).Name(), line))
-	return 0
+	return 0, 0
 }
 
 func die(err error) {
@@ -259,12 +270,13 @@ GO
       next
     }
     END {
-      while ((getline row < spans) > 0) { split(row, s, " "); last[s[1], s[2]] = s[3] + 0 }
+      while ((getline row < spans) > 0) { split(row, s, " "); fbeg[s[1], s[2]] = s[3] + 0; fend[s[1], s[2]] = s[4] + 0 }
       while ((getline row < found) > 0) {
-        split(row, a, " "); file = a[2]; first = a[3] + 0
-        if (!((file, first) in last)) continue
+        split(row, a, " "); file = a[2]; at = a[3] + 0
+        if (!((file, at) in fend)) continue
+        first = fbeg[file, at]; end = fend[file, at]
         hit = 0
-        for (l = first; l <= last[file, first] && !hit; l++) if (changed[file, l] || (gap[file, l] && l < last[file, first])) hit = 1
+        for (l = first; l <= end && !hit; l++) if (changed[file, l] || (gap[file, l] && l < end)) hit = 1
         if (hit) print a[1] " " file " " a[4]
       }
     }' "$tmp/change.diff" | LC_ALL=C sort -k2,2 -k3,3)

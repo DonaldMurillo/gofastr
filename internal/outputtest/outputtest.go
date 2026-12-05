@@ -1,4 +1,7 @@
 // Package outputtest captures what a test's code writes to stdout or stderr.
+// It swaps the process-wide os.Stdout or os.Stderr while fn runs, so it sees
+// only writes that read the variable then (not a log.Logger made earlier),
+// and a test that uses it must not run in parallel with one that writes there.
 package outputtest
 
 import (

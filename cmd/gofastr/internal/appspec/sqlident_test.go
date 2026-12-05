@@ -140,6 +140,7 @@ func TestSQLKeywordsWorkAsNames(t *testing.T) {
 // probeSQLKeywordNames checks a plain table and column work on db, then
 // tries every keyword as a table name and as a column name.
 func probeSQLKeywordNames(t *testing.T, db *sql.DB) {
+	t.Helper()
 	if err := sqlNameWorks(t, db, "widgets", "label"); err != nil {
 		t.Fatalf("a plain table and column do not work; the probe is broken: %v", err)
 	}
@@ -157,6 +158,7 @@ func probeSQLKeywordNames(t *testing.T, db *sql.DB) {
 // column migrates on db and then takes a create and a list: a word can
 // pass the DDL and still break every query (SQLite's raise).
 func sqlNameWorks(t *testing.T, db *sql.DB, table, column string) error {
+	t.Helper()
 	app := framework.NewApp(framework.WithDB(db), framework.WithoutDefaultMiddleware())
 	cfg, err := framework.EntityDeclaration{Name: table, Fields: []framework.FieldDeclaration{{Name: column, Type: "string"}}}.Config()
 	if err != nil {

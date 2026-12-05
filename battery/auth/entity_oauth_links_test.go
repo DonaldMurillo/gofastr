@@ -453,6 +453,7 @@ func TestUnlinkNullPasswordParity(t *testing.T) {
 }
 
 func checkUnlinkNullPassword(t *testing.T, db *sql.DB) {
+	t.Helper()
 	ctx := context.Background()
 	if _, err := db.Exec(`CREATE TABLE users (
 		id TEXT PRIMARY KEY, email TEXT NOT NULL, password_hash TEXT NOT NULL, password_set BOOLEAN

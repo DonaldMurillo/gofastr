@@ -3,13 +3,14 @@ package webhook
 import (
 	"context"
 	"encoding/base64"
-	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 )
 
 // deliverOnce subscribes sub on a fresh MemoryStore manager, publishes

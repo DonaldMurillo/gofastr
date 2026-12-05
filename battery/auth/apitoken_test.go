@@ -20,7 +20,7 @@ import (
 // ─── test fixtures ──────────────────────────────────────────────────────────
 
 // newTokenTestDB opens an in-memory sqlite DB and returns both SQL stores
-// with their schemas ensured. Skips when the sqlite3 driver is absent.
+// with their schemas ensured, failing t when the database cannot be opened.
 func newTokenTestDB(t *testing.T) (*sql.DB, *SQLAPITokenStore, *SQLServiceAccountStore) {
 	t.Helper()
 	db := sqltest.OpenMemory(t)

@@ -9,6 +9,7 @@ invariants:
     rule: FieldOf returns the struct field a selector names, through any parentheses, and nil for a package-qualified variable, a method value or anything that is not a selector; growmap, optzero, statusrange, textbind, unseated and wrapwriter's latch read fields through it rather than a copy of their own.
     enforced_by:
       - test: internal/analyzers/internal/astx.TestFieldOfNamesOnlyStructFields
+    judge: Does growmap, optzero, statusrange, textbind, unseated or wrapwriter's latch find the struct field a selector names some other way than astx.FieldOf?
   - id: callers-unwrap-explicitly
     rule: IsNamed and NamedOf do not see through a type alias and CalleeFunc does not strip parentheses, so a caller that accepts those spellings unwraps them itself.
     enforced_by:

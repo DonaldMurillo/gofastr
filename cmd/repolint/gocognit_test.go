@@ -160,74 +160,128 @@ func TestCognitGateMakesAnEditedFunctionSimpler(t *testing.T) {
 	if testing.Short() {
 		t.Skip("builds gocognit through go install")
 	}
-	g := newGateRepo(t, "gocognit.sh")
-	git := func(args ...string) string {
-		t.Helper()
-		cmd := exec.Command("git", append([]string{"-c", "user.name=t", "-c", "user.email=t@example.com"}, args...)...)
-		cmd.Dir = g.dir
-		out, err := cmd.CombinedOutput()
-		if err != nil {
-			t.Fatalf("git %v: %v\n%s", args, err, out)
-		}
-		return strings.TrimSpace(string(out))
-	}
-	// A's raw string holds a line that is a lone closing brace, which must
-	// not end A's span early.
-	src := "package p\n\n// A is listed.\nfunc A" + strings.Replace(cognitBody, " int {\n", " int {\n\t_ = `\n}\n`\n", 1) + "\nfunc Small() int {\n\treturn 1\n}\n"
-	writeTestFile(t, g.dir, "a/a.go", src)
-	g.mustPass("--rebaseline", "--rebaseline")
-	git("add", "-A")
-	git("commit", "-q", "-m", "base")
-	base := git("rev-parse", "HEAD")
-	pass := g.mustPass
-	fail := func(why string, args ...string) {
-		t.Helper()
-		out, err := g.run(args...)
-		if err == nil || !strings.Contains(out, "edits functions that score over") || !strings.Contains(out, "36 a/a.go A") {
-			t.Fatalf("%s passed, or did not name A: %v\n%s", why, err, out)
-		}
-	}
-	pass("an unchanged tree", "--base", base)
-
-	// Edits outside the listed function pass.
-	writeTestFile(t, g.dir, "a/a.go", strings.Replace(src, "\treturn 1\n}\n", "\treturn 2\n}\n", 1))
-	pass("an edit to a small function beside a listed one", "--base", base)
-	writeTestFile(t, g.dir, "a/a.go", strings.Replace(src, "// A is listed.", "// A is still listed.", 1))
-	pass("an edit to a listed function's doc comment", "--base", base)
-
-	// A changed, added or deleted line inside it fails.
-	writeTestFile(t, g.dir, "a/a.go", strings.Replace(src, "\treturn 0\n", "\treturn 2\n", 1))
-	fail("a changed line in a listed function", "--base", base)
-	writeTestFile(t, g.dir, "a/a.go", strings.Replace(src, "\tif a > 0 {\n", "\t// note\n\tif a > 0 {\n", 1))
-	fail("an added line in a listed function", "--base", base)
-	writeTestFile(t, g.dir, "a/a.go", strings.Replace(src, "\treturn 0\n", "", 1))
-	fail("a deleted line in a listed function", "--base", base)
-
-	// CI's pull request base, and the merge-base with main, are used too.
-	writeTestFile(t, g.dir, "a/a.go", strings.Replace(src, "\treturn 0\n", "\treturn 2\n", 1))
-	g.env = append(g.env, "GOFASTR_AFFECTED_BASE="+base)
-	fail("an edit against GOFASTR_AFFECTED_BASE")
-	g.env = g.env[:len(g.env)-1]
-	git("checkout", "-q", "-b", "work")
-	git("branch", "-f", "main", base)
-	fail("an edit against the merge-base with main")
-
-	// A merge does not count what it brings in from main as an edit.
-	writeTestFile(t, g.dir, "a/a.go", src)
-	git("checkout", "-q", "main")
-	writeTestFile(t, g.dir, "a/a.go", strings.Replace(src, "\treturn 0\n", "\treturn 2\n", 1))
-	git("commit", "-q", "-am", "main edits A")
-	git("checkout", "-q", "work")
-	git("merge", "-q", "--no-ff", "--no-commit", "main")
-	pass("a merge of main's edit to a listed function")
-	git("merge", "--abort")
-
-	g.mustFail("an unknown base", "is not a commit", "--base", "no-such-rev")
+	r := newCognitEditRepo(t)
+	r.pass("an unchanged tree", "--base", r.base)
+	cognitEditsOutsideAListedFunctionPass(r)
+	cognitEditsInsideAListedFunctionFail(r)
+	cognitEditsAreFoundFromEveryBase(r)
+	cognitAMergeCountsOnlyTheBranch(r)
+	r.mustFail("an unknown base", "is not a commit", "--base", "no-such-rev")
 
 	// Brought under the threshold, it passes once its line is dropped.
-	writeTestFile(t, g.dir, "a/a.go", "package p\n\n// A is listed.\nfunc A"+cognitSimple+"\nfunc Small() int {\n\treturn 1\n}\n")
-	pass("--rebaseline", "--rebaseline")
-	pass("a listed function brought under the threshold")
+	r.write("a/a.go", "package p\n\n// A is listed.\nfunc A"+cognitSimple+"\nfunc Small() int {\n\treturn 1\n}\n")
+	r.pass("--rebaseline", "--rebaseline")
+	r.pass("a listed function brought under the threshold")
+}
+
+// cognitEditRepo is a gate repository whose first commit, base, holds
+// src: A, listed at 36, beside Small.
+type cognitEditRepo struct {
+	*gateRepo
+	src, base string
+}
+
+func newCognitEditRepo(t *testing.T) *cognitEditRepo {
+	t.Helper()
+	// A's raw string holds a line that is a lone closing brace, and a
+	// //line directive renumbers the lines after it; neither may end A's
+	// span early.
+	body := strings.Replace(cognitBody, " int {\n", " int {\n\t_ = `\n}\n`\n//line elsewhere.go:1\n", 1)
+	r := &cognitEditRepo{gateRepo: newGateRepo(t, "gocognit.sh")}
+	r.src = "package p\n\n// A is listed.\nfunc A" + body + "\nfunc Small() int {\n\treturn 1\n}\n"
+	r.write("a/a.go", r.src)
+	r.pass("--rebaseline", "--rebaseline")
+	r.git("add", "-A")
+	r.git("commit", "-q", "-m", "base")
+	r.base = r.git("rev-parse", "HEAD")
+	return r
+}
+
+func (r *cognitEditRepo) pass(why string, args ...string) { r.t.Helper(); r.mustPass(why, args...) }
+
+func (r *cognitEditRepo) git(args ...string) string {
+	r.t.Helper()
+	cmd := exec.Command("git", append([]string{"-c", "user.name=t", "-c", "user.email=t@example.com"}, args...)...)
+	cmd.Dir = r.dir
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		r.t.Fatalf("git %v: %v\n%s", args, err, out)
+	}
+	return strings.TrimSpace(string(out))
+}
+
+// edit writes src with old replaced by new.
+func (r *cognitEditRepo) edit(old, new string) {
+	r.t.Helper()
+	r.write("a/a.go", strings.Replace(r.src, old, new, 1))
+}
+
+// fail runs the gate and fails the test unless it names A as edited.
+func (r *cognitEditRepo) fail(why string, args ...string) {
+	r.t.Helper()
+	out, err := r.run(args...)
+	if err == nil || !strings.Contains(out, "edits functions that score over") || !strings.Contains(out, "36 a/a.go A") {
+		r.t.Fatalf("%s passed, or did not name A: %v\n%s", why, err, out)
+	}
+}
+
+func cognitEditsOutsideAListedFunctionPass(r *cognitEditRepo) {
+	r.t.Helper()
+	r.edit("\treturn 1\n}\n", "\treturn 2\n}\n")
+	r.pass("an edit to a small function beside a listed one", "--base", r.base)
+	r.edit("// A is listed.", "// A is still listed.")
+	r.pass("an edit to a listed function's doc comment", "--base", r.base)
+}
+
+// A changed, added or deleted line inside a listed function fails,
+// including one after its raw string and its //line directive.
+func cognitEditsInsideAListedFunctionFail(r *cognitEditRepo) {
+	r.t.Helper()
+	r.edit("\treturn 0\n", "\treturn 2\n")
+	r.fail("a changed line in a listed function", "--base", r.base)
+	r.edit("\tif a > 0 {\n", "\t// note\n\tif a > 0 {\n")
+	r.fail("an added line in a listed function", "--base", r.base)
+	r.edit("\treturn 0\n", "")
+	r.fail("a deleted line in a listed function", "--base", r.base)
+}
+
+// CI's pull request base and the merge-base with main are used too; git's
+// diff.noprefix does not hide the edit; and the gate builds gocognit from
+// a warm module cache with no proxy.
+func cognitEditsAreFoundFromEveryBase(r *cognitEditRepo) {
+	r.t.Helper()
+	r.edit("\treturn 0\n", "\treturn 2\n")
+	env := r.env
+	r.env = append(env[:len(env):len(env)], "GOFASTR_AFFECTED_BASE="+r.base)
+	r.fail("an edit against GOFASTR_AFFECTED_BASE")
+	r.env = append(env[:len(env):len(env)], "GOPROXY=off")
+	r.fail("an edit with no module proxy", "--base", r.base)
+	r.env = env
+	r.git("config", "diff.noprefix", "true")
+	r.fail("an edit with diff.noprefix set", "--base", r.base)
+	r.git("config", "--unset", "diff.noprefix")
+	r.git("checkout", "-q", "-b", "work")
+	r.git("branch", "-f", "main", r.base)
+	r.fail("an edit against the merge-base with main")
+	r.write("a/a.go", r.src)
+}
+
+// A merge does not count what it brings in from main as an edit, and
+// still counts the branch's own.
+func cognitAMergeCountsOnlyTheBranch(r *cognitEditRepo) {
+	r.t.Helper()
+	r.git("checkout", "-q", "main")
+	r.edit("\treturn 0\n", "\treturn 2\n")
+	r.git("commit", "-q", "-am", "main edits A")
+	r.git("checkout", "-q", "work")
+	r.git("merge", "-q", "--no-ff", "--no-commit", "main")
+	r.pass("a merge of main's edit to a listed function")
+	r.git("merge", "--abort")
+	r.edit("\tif a > 0 {\n", "\t// note\n\tif a > 0 {\n")
+	r.git("commit", "-q", "-am", "work edits A")
+	r.git("merge", "-q", "--no-ff", "--no-commit", "main")
+	r.fail("a merge over the branch's own edit to a listed function")
+	r.git("merge", "--abort")
 }
 
 // cognitInit turns a cognitBody-shaped function into an init body.
@@ -244,8 +298,9 @@ func TestCognitThresholdOnlyGoesDown(t *testing.T) {
 	checkThresholdOnlyGoesDown(t, "gocognit.sh", "gocognit", "-over", regexp.MustCompile(`(^|\s)-{1,2}(over|top)(\s|=|$)`), highest)
 }
 
-// The pre-commit hook runs the gate unconditionally: a line of its own at
-// the top level of the script, outside any if or skip variable.
+// The pre-commit hook runs the gate unconditionally and fails the commit
+// when it fails: a line of its own outside any if, loop or case, with
+// nothing after the call but the hook's fail-and-exit.
 //
 //gofastr:test-reads /.githooks/pre-commit
 func TestPreCommitHookRunsTheCognitGate(t *testing.T) {
@@ -253,11 +308,27 @@ func TestPreCommitHookRunsTheCognitGate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	call := regexp.MustCompile(`^(\./|bash |sh )?scripts/gocognit\.sh( \|\||$)`)
-	for _, line := range strings.Split(string(body), "\n") {
-		if call.MatchString(line) {
-			return
+	if !hookRunsAtTopLevel(string(body), regexp.MustCompile(`^\./scripts/gocognit\.sh \|\| \{ fail "[^"]*"; exit 1; \}$`)) {
+		t.Fatal(".githooks/pre-commit has no top-level line running ./scripts/gocognit.sh || { fail \"...\"; exit 1; }")
+	}
+}
+
+// hookRunsAtTopLevel reports whether a line of the sh script matches call
+// while no if, for, while, until or case it opened is still open.
+func hookRunsAtTopLevel(script string, call *regexp.Regexp) bool {
+	open := regexp.MustCompile(`^\s*(if|for|while|until|case)\s`)
+	shut := regexp.MustCompile(`^\s*(fi|done|esac)\b`)
+	depth := 0
+	for _, line := range strings.Split(script, "\n") {
+		switch {
+		case strings.HasPrefix(strings.TrimSpace(line), "#"):
+		case depth == 0 && call.MatchString(line):
+			return true
+		case open.MatchString(line) && !regexp.MustCompile(`;\s*(fi|done|esac)\b`).MatchString(line):
+			depth++
+		case shut.MatchString(line):
+			depth--
 		}
 	}
-	t.Fatal(".githooks/pre-commit has no top-level line running scripts/gocognit.sh with no arguments")
+	return false
 }
