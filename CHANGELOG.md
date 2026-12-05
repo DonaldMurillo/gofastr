@@ -27,13 +27,14 @@ few lines, and link the PR or the docs page for the rest.
 ### Added
 
 - **A cognitive-complexity gate** (`scripts/gocognit.sh`, `make gocognit`,
-  CI and the pre-commit hook). It runs gocognit v1.3.0 over the same
-  Go files as `scripts/dupl.sh`, test files included. `scripts/gocognit-baseline.txt` lists each function that scores
-  over 15, at its score, and a listed score may only fall. A commit that
-  edits a line inside a function over 15 fails until that function is at
-  15 or below. The hook runs the gate on every commit with no skip
-  variable; gocognit is built from the module cache when it is there, so
-  the hook works offline. Why 15: `evals/complexity/results/2026-12-05.md`.
+  CI and the pre-commit hook). It runs gocognit v1.3.0 over the same Go
+  files as `scripts/dupl.sh`, test files included.
+  `scripts/gocognit-baseline.txt` lists each function that scores over
+  15, at its score, and a listed score may only fall. A commit that edits
+  a line inside a function over 15 fails until that function is at 15 or
+  below. The hook runs the gate on every commit with no skip variable;
+  gocognit is built from the module cache when it is there, so the hook
+  works offline. Why 15: `evals/complexity/results/2026-12-05.md`.
 - **`upload.LocalOption`, `upload.WithPermissions`, `upload.WithTempDir`
   and `upload.LocalStorage.BaseDir`.** `upload.NewLocalStorage` takes
   `battery/storage`'s options, because `storage.LocalStorage` is now
