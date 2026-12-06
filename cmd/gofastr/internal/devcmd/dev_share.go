@@ -209,7 +209,7 @@ func (s *devShare) announceAppReady(ctx context.Context, urls []string) bool {
 
 func (s *devShare) appReadinessError() error {
 	if s.gateway != nil {
-		return fmt.Errorf("preview app did not become ready at %s: use a loopback GoFastr HTTP host with first-run setup complete", s.addr)
+		return fmt.Errorf("preview app did not become ready at %s within %s: use a loopback GoFastr HTTP host. If the app is waiting for first-run setup, finish it under plain gofastr dev, then restart with --share", s.addr, shareStartupTimeout)
 	}
 	return fmt.Errorf("no reachable LAN URL at %s: check the private interface and the app's bind address", s.addr)
 }
@@ -257,7 +257,7 @@ func (s *devShare) report(urls []string, expires time.Time) {
 		result.ExpiresAt = &expires
 	}
 	if s.opts.json {
-		if err := cli.EmitJSON(result); err != nil {
+		if err := emitDevJSON(result); err != nil {
 			s.fail(err)
 		}
 	}

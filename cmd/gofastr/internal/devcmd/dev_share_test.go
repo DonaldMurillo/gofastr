@@ -152,3 +152,49 @@ func TestPreviewLANReportsRegistryErrors(t *testing.T) {
 		t.Fatalf("unavailable registry gave %v", err)
 	}
 }
+
+func TestPreviewStaleProbeCannotAnnounceReadiness(t *testing.T) {
+	s := &devShare{ctx: t.Context(), firstReady: make(chan []string, 1)}
+	stale, cancel := context.WithCancel(s.ctx)
+	defer cancel()
+	s.appCancel = cancel
+	s.pause()
+	if s.announceAppReady(stale, []string{"http://stale"}) || s.appReady.Load() || len(s.firstReady) != 0 {
+		t.Fatal("a probe that pause cancelled announced readiness")
+	}
+	active, stop := context.WithCancel(s.ctx)
+	defer stop()
+	if !s.announceAppReady(active, []string{"http://current"}) || !s.appReady.Load() {
+		t.Fatal("the current probe could not announce readiness")
+	}
+	if urls := <-s.firstReady; !slices.Equal(urls, []string{"http://current"}) {
+		t.Fatalf("queued %v, want the current probe's URLs", urls)
+	}
+}
+
+func TestPreviewJSONFailureAfterReadinessAddsNoDocument(t *testing.T) {
+	share := &devShare{opts: devShareOptions{mode: "lan", json: true}}
+	stdout := clitest.CovT_capStdout(t, func() {
+		_ = clitest.CovT_capStderr(t, func() {
+			end := cli.BeginJSON()
+			defer end()
+			share.report([]string{"http://192.168.1.2:8080"}, time.Time{})
+			failDev("the app stopped")
+		})
+	})
+	decoder := json.NewDecoder(strings.NewReader(stdout))
+	var status map[string]any
+	if err := decoder.Decode(&status); err != nil || status["status"] != "ready" {
+		t.Fatalf("stdout does not start with the readiness document: %q", stdout)
+	}
+	if decoder.More() {
+		t.Fatalf("a failure after readiness wrote a second document: %q", stdout)
+	}
+}
+
+func TestPreviewReadinessErrorNamesTheSetupRestart(t *testing.T) {
+	s := &devShare{addr: "127.0.0.1:8080", gateway: &previewGateway{}}
+	if msg := s.appReadinessError().Error(); !strings.Contains(msg, "first-run setup") || !strings.Contains(msg, "restart") {
+		t.Fatalf("readiness error leaves the setup restart implicit: %s", msg)
+	}
+}

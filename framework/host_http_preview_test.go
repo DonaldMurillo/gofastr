@@ -67,3 +67,24 @@ func TestHTTPHostAnswersThePreviewHopOnlyOnALoopbackBind(t *testing.T) {
 		})
 	}
 }
+
+func TestHTTPHostAnswersThePreviewHopOnceSetupCompletes(t *testing.T) {
+	t.Setenv(devpreview.OriginKeyEnv, "test-origin")
+	t.Setenv("GOFASTR_SETUP", "")
+	t.Setenv("GOFASTR_ROLE", "")
+	app := NewApp(WithoutDefaultMiddleware(), WithSetup(&mockSetupRunnerSwappable{incomplete: true}))
+	addr, stop := startOnRandomPort(t, app)
+	defer stop()
+	_, port, _ := net.SplitHostPort(addr)
+	if got, status := answersPreviewHop(t, port); got {
+		t.Fatalf("the preview hop reached an app still in setup (status %d)", status)
+	}
+	resp, err := http.Post("http://"+addr+"/setup", "application/x-www-form-urlencoded", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if got, status := answersPreviewHop(t, port); !got {
+		t.Fatalf("the preview hop stayed closed after setup completed (status %d)", status)
+	}
+}

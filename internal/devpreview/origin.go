@@ -18,7 +18,8 @@ const (
 
 // Origin preserves the app's middleware and represents preview requests as
 // external HTTPS requests, with no forwarded client address or TLS identity.
-func Origin(next http.Handler, setup bool) http.Handler {
+// setupPending, when not nil, reports whether first-run setup still owns the app.
+func Origin(next http.Handler, setupPending func() bool) http.Handler {
 	key := os.Getenv(OriginKeyEnv)
 	if key == "" {
 		return next
@@ -30,7 +31,7 @@ func Origin(next http.Handler, setup bool) http.Handler {
 			return
 		}
 		host, _, _ := net.SplitHostPort(r.RemoteAddr)
-		if setup || !net.ParseIP(host).IsLoopback() || len(keys) != 1 ||
+		if setupPending != nil && setupPending() || !net.ParseIP(host).IsLoopback() || len(keys) != 1 ||
 			subtle.ConstantTimeCompare([]byte(keys[0]), []byte(key)) != 1 {
 			http.NotFound(w, r)
 			return

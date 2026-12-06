@@ -68,7 +68,10 @@ without an account or domain.
 gofastr dev --share=cloudflare --share-routes='/login,/assets/*'
 ```
 
-Use an HTTP GoFastr app on loopback with initial setup complete.
+Use an HTTP GoFastr app on loopback with initial setup complete. If
+the app opens its first-run setup, the preview stays closed until setup
+finishes. The command exits if the app is not ready within 45 seconds;
+finish setup under plain `gofastr dev`, then restart with `--share`.
 Cloudflare terminates HTTPS and carries traffic to a separate local
 preview gateway. GoFastr prints the public URL after an HTTPS probe
 reaches that gateway. Visitors open the URL and enter the pairing code
@@ -78,7 +81,9 @@ revoke access immediately. Rebuilds keep the URL and sessions and
 temporarily return an unavailable response while the app is down.
 If `cloudflared` exits, restart the command for a new URL and code.
 
-The gateway permits `/` and the core GoFastr JavaScript and CSS assets.
+The gateway permits `/`, the core GoFastr JavaScript and CSS assets,
+and the runtime modules components load on demand
+(`/__gofastr/runtime/<name>.js`, GET and HEAD only).
 Add the specific app routes and asset directories visitors need with
 `--share-routes`. Review each path, especially custom admin or credential
 handlers, before adding it. The gateway blocks framework dev routes,
@@ -104,6 +109,10 @@ Named tunnels have a separate setup in Cloudflare.
 Add `--share-qr` in either mode to render a URL-only QR using an
 installed `qrencode`. Add `--json` for one readiness document on
 stdout with `status`, `mode`, `urls` and, for Cloudflare, `expires_at`.
+If the command fails before that, for example because `cloudflared` is
+missing, stdout gets one `{"error": "..."}` document instead and the
+command exits non-zero. A failure after readiness writes nothing more
+to stdout.
 Logs and pairing-file instructions go to stderr in JSON mode. Both
 modes run without prompts.
 

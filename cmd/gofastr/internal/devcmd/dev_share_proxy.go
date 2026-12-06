@@ -97,7 +97,7 @@ func (g *previewGateway) allows(r *http.Request) bool {
 	if r.URL.RawPath != "" || !cleanPreviewPath(p) || strings.ContainsAny(p, `\%;`) {
 		return false
 	}
-	if p == "/" || slices.Contains(previewAssets, p) && (r.Method == http.MethodGet || r.Method == http.MethodHead) {
+	if p == "/" || (slices.Contains(previewAssets, p) || previewRuntimeModule(p)) && (r.Method == http.MethodGet || r.Method == http.MethodHead) {
 		return true
 	}
 	if reservedPreviewPath(p) {
@@ -110,6 +110,14 @@ func (g *previewGateway) allows(r *http.Request) bool {
 		}
 	}
 	return false
+}
+
+// previewRuntimeModule matches /__gofastr/runtime/<name>.js with the name
+// shape the client loader accepts (boot.js), so lazy component modules load.
+func previewRuntimeModule(p string) bool {
+	name, ok := strings.CutPrefix(p, "/__gofastr/runtime/")
+	name, js := strings.CutSuffix(name, ".js")
+	return ok && js && name != "" && strings.Trim(name, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-") == ""
 }
 
 var previewAssets = []string{

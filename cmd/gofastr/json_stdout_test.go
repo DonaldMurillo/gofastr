@@ -10,6 +10,7 @@ import (
 	"go/token"
 	"io"
 	"io/fs"
+	"net"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -62,7 +63,7 @@ func TestJSONStdoutParity(t *testing.T) {
 		},
 	}
 	skipped := map[string]string{
-		"dev": "dev stays alive after emitting readiness; devcmd.TestPreviewJSONReadiness covers its output",
+		"dev": "dev stays alive after emitting readiness; devcmd.TestPreviewJSONReadiness covers its output and TestDevJSONStartupFailure its failures",
 	}
 	seen := map[string]bool{}
 	for index := range commands {
@@ -84,6 +85,34 @@ func TestJSONStdoutParity(t *testing.T) {
 	}
 	checkJSONParityFixtures(t, seen, fixtures, skipped)
 	t.Run("generators", testJSONGeneratorParity)
+}
+
+func TestDevJSONStartupFailure(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	free := ln.Addr().String()
+	ln.Close()
+	for _, tc := range []struct {
+		name, want string
+		args       []string
+		code       int
+	}{
+		{"unknown mode", "unknown --share mode", []string{"--json", "--share=bogus"}, 2},
+		{"cloudflare port 0", "fixed host:port", []string{"--json", "--share=cloudflare", "--addr=127.0.0.1:0"}, 2},
+		{"cloudflared missing", "install cloudflared", []string{"--json", "--share=cloudflare", "--addr=" + free}, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			jsonParitySandbox(t)
+			t.Setenv("PATH", t.TempDir())
+			stdout, _ := runJSONDocument(t, append([]string{"dev"}, tc.args...), tc.code)
+			var document map[string]string
+			if err := json.Unmarshal([]byte(stdout), &document); err != nil || !strings.Contains(document["error"], tc.want) || len(document) != 1 {
+				t.Fatalf("stdout is not one {\"error\": ...} document: %q", stdout)
+			}
+		})
+	}
 }
 
 func checkJSONParityFixtures(t *testing.T, seen map[string]bool, fixtures map[string][]jsonParityCase, skipped map[string]string) {
@@ -246,6 +275,14 @@ entities:
 
 func runJSONParity(t *testing.T, args []string, wantCode int) string {
 	t.Helper()
+	_, stderr := runJSONDocument(t, args, wantCode)
+	return stderr
+}
+
+// runJSONDocument dispatches args, checks the exit code and that stdout is
+// one JSON document, and returns stdout and stderr.
+func runJSONDocument(t *testing.T, args []string, wantCode int) (string, string) {
+	t.Helper()
 	var code int
 	var stderr string
 	output := clitest.CovT_capStdout(t, func() {
@@ -264,7 +301,7 @@ func runJSONParity(t *testing.T, args []string, wantCode int) string {
 		t.Errorf("%q: exit = %d, want %d; stdout = %q", args, code, wantCode, output)
 	}
 	assertOneJSON(t, output)
-	return stderr
+	return output, stderr
 }
 
 func TestJSONHelpIsUsage(t *testing.T) {
