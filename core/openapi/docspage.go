@@ -125,27 +125,7 @@ func renderDocsPage(ctx context.Context, view *Spec, specHref, specText string) 
 	version, _ := info["version"].(string)
 	description, _ := info["description"].(string)
 
-	groups := map[string][]docsRow{}
 	paths, _ := doc["paths"].(map[string]map[string]any)
-	for _, p := range slices.Sorted(maps.Keys(paths)) {
-		ops := paths[p]
-		for _, m := range methodOrder {
-			raw, present := ops[m]
-			if !present {
-				continue
-			}
-			op, isOp := raw.(map[string]any)
-			if !isOp {
-				continue
-			}
-			tag := ""
-			if tags, ok := op["tags"].([]string); ok && len(tags) > 0 {
-				tag = tags[0]
-			}
-			summary, _ := op["summary"].(string)
-			groups[tag] = append(groups[tag], docsRow{method: strings.ToUpper(m), path: p, summary: summary})
-		}
-	}
 
 	lang := i18n.DocLang(ctx)
 	var b strings.Builder
@@ -167,9 +147,44 @@ func renderDocsPage(ctx context.Context, view *Spec, specHref, specText string) 
 		}
 	}
 	fmt.Fprintf(&b, "<p><a href=\"%s\">%s</a> <code>%s</code></p>\n", specHref, esc(phraseDocsSpec.Text(ctx)), specText)
+	writeDocsOperationGroups(ctx, &b, groupDocsOperations(paths))
+	b.WriteString("</main>\n</body>\n</html>\n")
+	return b.String()
+}
 
+func groupDocsOperations(paths map[string]map[string]any) map[string][]docsRow {
+	groups := map[string][]docsRow{}
+	for _, path := range slices.Sorted(maps.Keys(paths)) {
+		item := paths[path]
+		fallbacks, _ := item[catchAllOperationsKey].(map[string]map[string]any)
+		for _, method := range methodOrder {
+			appendDocsOperation(groups, method, path, item[method])
+			if fallback := fallbacks[method]; fallback != nil {
+				template, _ := fallback["path"].(string)
+				appendDocsOperation(groups, method, template, fallback["operation"])
+			}
+		}
+	}
+	return groups
+}
+
+func appendDocsOperation(groups map[string][]docsRow, method, path string, raw any) {
+	op, ok := raw.(map[string]any)
+	if !ok {
+		return
+	}
+	tag := ""
+	if tags, ok := op["tags"].([]string); ok && len(tags) > 0 {
+		tag = tags[0]
+	}
+	summary, _ := op["summary"].(string)
+	groups[tag] = append(groups[tag], docsRow{method: strings.ToUpper(method), path: path, summary: summary})
+}
+
+func writeDocsOperationGroups(ctx context.Context, b *strings.Builder, groups map[string][]docsRow) {
+	esc := html.EscapeString
 	if len(groups) == 0 {
-		fmt.Fprintf(&b, "<p>%s</p>\n", esc(phraseDocsNoneShown.Text(ctx)))
+		fmt.Fprintf(b, "<p>%s</p>\n", esc(phraseDocsNoneShown.Text(ctx)))
 	}
 	tags := slices.Sorted(maps.Keys(groups))
 	if len(tags) > 0 && tags[0] == "" {
@@ -180,15 +195,13 @@ func renderDocsPage(ctx context.Context, view *Spec, specHref, specText string) 
 		if heading == "" {
 			heading = phraseDocsUntagged.Text(ctx)
 		}
-		fmt.Fprintf(&b, "<section aria-labelledby=\"ops-%d\">\n<h2 id=\"ops-%d\">%s</h2>\n<table>\n", i, i, esc(heading))
-		fmt.Fprintf(&b, "<thead><tr><th scope=\"col\">%s</th><th scope=\"col\">%s</th><th scope=\"col\">%s</th></tr></thead>\n<tbody>\n",
+		fmt.Fprintf(b, "<section aria-labelledby=\"ops-%d\">\n<h2 id=\"ops-%d\">%s</h2>\n<table>\n", i, i, esc(heading))
+		fmt.Fprintf(b, "<thead><tr><th scope=\"col\">%s</th><th scope=\"col\">%s</th><th scope=\"col\">%s</th></tr></thead>\n<tbody>\n",
 			esc(phraseDocsMethod.Text(ctx)), esc(phraseDocsPath.Text(ctx)), esc(phraseDocsSummary.Text(ctx)))
 		for _, row := range groups[tag] {
-			fmt.Fprintf(&b, "<tr><td><code>%s</code></td><td><code>%s</code></td><td>%s</td></tr>\n",
+			fmt.Fprintf(b, "<tr><td><code>%s</code></td><td><code>%s</code></td><td>%s</td></tr>\n",
 				esc(row.method), esc(row.path), esc(row.summary))
 		}
 		b.WriteString("</tbody>\n</table>\n</section>\n")
 	}
-	b.WriteString("</main>\n</body>\n</html>\n")
-	return b.String()
 }

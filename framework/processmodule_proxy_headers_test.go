@@ -31,28 +31,53 @@ func TestProxyPreservesListHeaderLines(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
 		headers http.Header
+		want    http.Header
 	}{
-		{"combined", combined},
-		{"split", split},
+		{"combined", combined, combined},
+		{"split", split, combined},
+		{
+			"empty-lines",
+			http.Header{
+				"Accept":          {"text/plain", "", "application/json"},
+				"Accept-Language": {"", "fr"},
+				"Accept-Encoding": {"gzip", ""},
+			},
+			http.Header{
+				"Accept":          {"text/plain, application/json"},
+				"Accept-Language": {"fr"},
+				"Accept-Encoding": {"gzip"},
+			},
+		},
+		{"all-empty", http.Header{"Accept-Language": {"", ""}}, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			req := httptest.NewRequest(http.MethodGet, "/r", nil)
-			req.Header = tc.headers
-			rec := httptest.NewRecorder()
-			proxy.ServeHTTP(rec, req)
-			if rec.Code != http.StatusOK {
-				t.Fatalf("status = %d, want 200 (%q)", rec.Code, rec.Body.String())
-			}
-			var got map[string]string
-			if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
-				t.Fatal(err)
-			}
-			for name, values := range combined {
-				if got[name] != values[0] {
-					t.Errorf("child %s = %q, want %q", name, got[name], values[0])
-				}
-			}
+			checkProxyRequestHeaders(t, proxy, tc.headers, tc.want)
 		})
+	}
+}
+
+func checkProxyRequestHeaders(t *testing.T, proxy http.Handler, headers, want http.Header) {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodGet, "/r", nil)
+	req.Header = headers
+	rec := httptest.NewRecorder()
+	proxy.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200 (%q)", rec.Code, rec.Body.String())
+	}
+	var got map[string]string
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	for name, values := range want {
+		if got[name] != values[0] {
+			t.Errorf("child %s = %q, want %q", name, got[name], values[0])
+		}
+	}
+	for name, value := range got {
+		if _, ok := want[name]; !ok {
+			t.Errorf("child unexpectedly received %s = %q", name, value)
+		}
 	}
 }
 
