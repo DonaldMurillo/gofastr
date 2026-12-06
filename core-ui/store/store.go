@@ -54,7 +54,7 @@ func Computed[T any](s *Store, name, reducer string, deps ...string) *Slice[T] {
 	for _, dep := range deps {
 		validateDep(dep)
 	}
-	registerComputed(full, deps)
+	registerComputed(full, reducer, deps)
 	var zero T
 	return &Slice[T]{name: full, scope: ScopePage, def: zero, comp: &computedCfg{reducer: reducer, deps: deps}}
 }
@@ -64,6 +64,7 @@ type decl struct {
 	scope    Scope
 	def      any
 	computed bool
+	reducer  string
 	deps     []string
 }
 
@@ -94,16 +95,19 @@ func register(name string, scope Scope, def any) {
 	declRegistry[name] = &decl{name: name, scope: scope, def: def}
 }
 
-func registerComputed(name string, deps []string) {
+func registerComputed(name, reducer string, deps []string) {
 	regMu.Lock()
 	defer regMu.Unlock()
 	if d, ok := declRegistry[name]; ok {
 		if !d.computed {
 			panic(fmt.Sprintf("store: %q is already a value slice; cannot redeclare as computed", name))
 		}
+		if d.reducer != reducer || !slices.Equal(d.deps, deps) {
+			panic(fmt.Sprintf("store: computed %q re-declared with a different reducer or dependencies (%q %q vs %q %q)", name, d.reducer, d.deps, reducer, deps))
+		}
 		return
 	}
-	declRegistry[name] = &decl{name: name, scope: ScopePage, def: nil, computed: true, deps: deps}
+	declRegistry[name] = &decl{name: name, scope: ScopePage, def: nil, computed: true, reducer: reducer, deps: deps}
 	if path := computedCycle(name); path != nil {
 		delete(declRegistry, name)
 		panic(fmt.Sprintf("store: computed %q has a dependency cycle: %s", name, strings.Join(path, " -> ")))

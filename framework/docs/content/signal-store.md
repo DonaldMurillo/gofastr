@@ -71,6 +71,8 @@ greetEl := Greeting.Bind(ctx, "h1", nil)
 
 If you pass dependencies as `deps...`, later edits to that slice do not change
 which dependencies the binding uses.
+Redeclaring the same computed name panics if the reducer or the ordered list
+of dependencies differs from the first declaration.
 
 Register the reducer as a real JS function (**no `eval`, CSP-safe**) via `WithExtraScripts` so it loads **after** `runtime.js`:
 

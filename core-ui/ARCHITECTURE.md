@@ -1545,9 +1545,10 @@ client-side with no per-consumer round-trip.
   restores the values that page arrived with.
 - **Computed.** `store.Computed` derives a value client-side from dependency
   slices via a host-registered JS reducer (CSP-safe, no `eval`). The store
-  validates and renders from a snapshot of the declared dependencies. Register
-  reducers on `window.__gofastr._reducers` from a script loaded **after**
-  `runtime.js` (e.g. via `WithExtraScripts`). The runtime is now composed
+  validates and renders from a snapshot of the declared dependencies.
+  Redeclaring a computed name with a different reducer or dependency list
+  panics. Register reducers on `window.__gofastr._reducers` from a script
+  loaded **after** `runtime.js` (e.g. via `WithExtraScripts`). The runtime is now composed
   from fragments (`core-ui/runtime/frag/*.js`, see [§ Fragments](#fragments-runtime-composition)):
   the `kernel` fragment assigns `window.__gofastr` as a fresh object during
   boot, and `rpc`/`signals`/`nav` extend it via `Object.assign`. A
