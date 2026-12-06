@@ -76,9 +76,10 @@ invariants:
       - test: core/static.TestLargeDiskFileETagLandsAfterQuickAnswers
       - test: core/static.TestSweepBackgroundHashPanicCostsOnlyTheETag
   - id: preconditions-in-rfc-order
-    rule: If-Match (strong) and If-Unmodified-Since answer 412 before If-None-Match (weak) and If-Modified-Since answer 304, dates compared at one-second precision, and an empty ETag matches only *.
+    rule: If-Match (strong) and If-Unmodified-Since answer 412 before If-None-Match (weak) and If-Modified-Since answer 304 (412 for unsafe methods), reading every field line of If-Match and If-None-Match across both PreconditionStatus and http.ServeContent, dates compared at one-second precision, and an empty ETag matches only *.
     enforced_by:
       - test: core/static.TestPreconditionOrder
+      - test: core/static.TestSplitETagPreconditionHeaders
       - test: core/static.Test304ForMatchingIfNoneMatch
       - test: core/static.Test304ForWildcardIfNoneMatch
       - test: core/static.TestRangeWithMatchingETagIs304

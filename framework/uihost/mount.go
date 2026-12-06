@@ -21,6 +21,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core-ui/widget"
 	"github.com/DonaldMurillo/gofastr/core/handler"
 	"github.com/DonaldMurillo/gofastr/core/router"
+	corestatic "github.com/DonaldMurillo/gofastr/core/static"
 	"github.com/DonaldMurillo/gofastr/framework/access"
 	"github.com/DonaldMurillo/gofastr/framework/dev"
 	"github.com/DonaldMurillo/gofastr/internal/credheader"
@@ -248,45 +249,10 @@ func (ds *UIHost) serveOrRender(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}
-	if rp := routePath(r); rp != "/" && !strings.HasSuffix(rp, "/") {
-		if _, _, ok := ds.App.Router.Resolve(rp); !ok {
-			if _, _, ok := ds.App.Router.Resolve(rp + "/"); ok {
-				target := app.EscapeRoutePath(rp) + "/"
-				if r.URL.RawQuery != "" {
-					target += "?" + r.URL.RawQuery
-				}
-				http.Redirect(w, r, scrubCtl(target), http.StatusMovedPermanently)
-				return
-			}
-		}
+	if ds.redirectTrailingSlash(w, r) {
+		return
 	}
-	if rel, info, ok := ds.staticRootFile(path); ok {
-		if f, openErr := ds.staticRootOf().Open(filepath.FromSlash(rel)); openErr == nil {
-			devStaticNoStore(w)
-			ds.markVersionedStatic(w, r, assetKey{rel: rel}, f)
-			http.ServeContent(w, r, path, info.ModTime(), f)
-			_ = f.Close()
-			return
-		}
-	}
-	if f, cleanPath, ok := ds.staticFSFile(path); ok {
-		devStaticNoStore(w)
-		if rs, seekable := f.(io.ReadSeeker); seekable && wantsVersion(r) {
-			if info, err := f.Stat(); err == nil && !info.IsDir() {
-				ds.markVersionedStatic(w, r, assetKey{fromFS: true, rel: cleanPath}, f)
-				http.ServeContent(w, r, path, info.ModTime(), rs)
-				_ = f.Close()
-				return
-			}
-		} else if !seekable && !strings.HasSuffix(path, "/index.html") {
-			if info, err := f.Stat(); err == nil && info.Mode().IsRegular() {
-				serveStaticStream(w, r, cleanPath, f, info.Size(), info.ModTime())
-				_ = f.Close()
-				return
-			}
-		}
-		_ = f.Close()
-		http.ServeFileFS(w, r, ds.staticFS, cleanPath)
+	if ds.serveStaticRoot(w, r, path) || ds.serveStaticFS(w, r, path) {
 		return
 	}
 	if ds.faviconURL != "" && path == ds.faviconURL {
@@ -301,6 +267,67 @@ func (ds *UIHost) serveOrRender(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ds.handlePage(w, r)
+}
+
+func (ds *UIHost) redirectTrailingSlash(w http.ResponseWriter, r *http.Request) bool {
+	rp := routePath(r)
+	if rp == "/" || strings.HasSuffix(rp, "/") {
+		return false
+	}
+	if _, _, ok := ds.App.Router.Resolve(rp); ok {
+		return false
+	}
+	if _, _, ok := ds.App.Router.Resolve(rp + "/"); !ok {
+		return false
+	}
+	target := app.EscapeRoutePath(rp) + "/"
+	if r.URL.RawQuery != "" {
+		target += "?" + r.URL.RawQuery
+	}
+	http.Redirect(w, r, scrubCtl(target), http.StatusMovedPermanently)
+	return true
+}
+
+func (ds *UIHost) serveStaticRoot(w http.ResponseWriter, r *http.Request, path string) bool {
+	rel, info, ok := ds.staticRootFile(path)
+	if !ok {
+		return false
+	}
+	f, err := ds.staticRootOf().Open(filepath.FromSlash(rel))
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	devStaticNoStore(w)
+	ds.markVersionedStatic(w, r, assetKey{rel: rel}, f)
+	http.ServeContent(w, corestatic.NormalizeETagPreconditions(r), path, info.ModTime(), f)
+	return true
+}
+
+func (ds *UIHost) serveStaticFS(w http.ResponseWriter, r *http.Request, path string) bool {
+	f, cleanPath, ok := ds.staticFSFile(path)
+	if !ok {
+		return false
+	}
+	devStaticNoStore(w)
+	rs, seekable := f.(io.ReadSeeker)
+	if seekable && wantsVersion(r) {
+		if info, err := f.Stat(); err == nil && !info.IsDir() {
+			ds.markVersionedStatic(w, r, assetKey{fromFS: true, rel: cleanPath}, f)
+			http.ServeContent(w, corestatic.NormalizeETagPreconditions(r), path, info.ModTime(), rs)
+			_ = f.Close()
+			return true
+		}
+	} else if !seekable && !strings.HasSuffix(path, "/index.html") {
+		if info, err := f.Stat(); err == nil && info.Mode().IsRegular() {
+			serveStaticStream(w, r, cleanPath, f, info.Size(), info.ModTime())
+			_ = f.Close()
+			return true
+		}
+	}
+	_ = f.Close()
+	http.ServeFileFS(w, corestatic.NormalizeETagPreconditions(r), ds.staticFS, cleanPath)
+	return true
 }
 
 func (ds *UIHost) serveDynamicPageLLMMD(w http.ResponseWriter, r *http.Request, path string) bool {
