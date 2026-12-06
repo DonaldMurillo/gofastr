@@ -85,8 +85,8 @@ func TestMigrateHelperFlags(t *testing.T) {
 	if getMigrateDriver(nil) != "sqlite3" {
 		t.Fatal("driver default")
 	}
-	if getMigrateDBURL([]string{"--db-url=abc"}) != "abc" {
-		t.Fatal("dburl override")
+	if got, err := getMigrateDBURL([]string{"--db-url=abc"}); err != nil || got != "abc" {
+		t.Fatalf("dburl override: got=%q err=%v", got, err)
 	}
 }
 
@@ -168,8 +168,8 @@ func TestGetMigrateDBURLFromEnvFile(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, ".env"), []byte("DATABASE_URL=fromenv\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if got := getMigrateDBURL(nil); got != "fromenv" {
-		t.Fatalf("got %q", got)
+	if got, err := getMigrateDBURL(nil); err != nil || got != "fromenv" {
+		t.Fatalf("got %q, err %v", got, err)
 	}
 }
 
@@ -267,17 +267,17 @@ func TestGetMigrateDBURLFromProcessEnv(t *testing.T) {
 	dir := t.TempDir()
 	clitest.CovT_chdir(t, dir)
 	t.Setenv("DATABASE_URL", "from-process-env")
-	if got := getMigrateDBURL(nil); got != "from-process-env" {
-		t.Fatalf("exported DATABASE_URL ignored, got %q", got)
+	if got, err := getMigrateDBURL(nil); err != nil || got != "from-process-env" {
+		t.Fatalf("exported DATABASE_URL ignored, got %q err %v", got, err)
 	}
 	if err := os.WriteFile(filepath.Join(dir, ".env"), []byte("DATABASE_URL=from-file\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if got := getMigrateDBURL(nil); got != "from-process-env" {
-		t.Fatalf("process env must beat the .env file, got %q", got)
+	if got, err := getMigrateDBURL(nil); err != nil || got != "from-process-env" {
+		t.Fatalf("process env must beat the .env file, got %q err %v", got, err)
 	}
-	if got := getMigrateDBURL([]string{"--db-url=from-flag"}); got != "from-flag" {
-		t.Fatalf("flag must beat everything, got %q", got)
+	if got, err := getMigrateDBURL([]string{"--db-url=from-flag"}); err != nil || got != "from-flag" {
+		t.Fatalf("flag must beat everything, got %q err %v", got, err)
 	}
 }
 
@@ -296,9 +296,9 @@ func TestGetMigrateDBURLPrefersEnvLocal(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, ".env.local"), []byte("DATABASE_URL=from-dot-env-local\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if got := getMigrateDBURL(nil); got != "from-dot-env-local" {
-		t.Fatalf("getMigrateDBURL() = %q, want from-dot-env-local — .env.local outranks .env, "+
-			"so the CLI would migrate a different database than the app opens", got)
+	if got, err := getMigrateDBURL(nil); err != nil || got != "from-dot-env-local" {
+		t.Fatalf("getMigrateDBURL() = %q (err=%v), want from-dot-env-local — .env.local outranks .env, "+
+			"so the CLI would migrate a different database than the app opens", got, err)
 	}
 }
 
@@ -315,7 +315,7 @@ func TestGetMigrateDBURLHonoursAppEnvFile(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, ".env.staging"), []byte("DATABASE_URL=from-staging\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if got := getMigrateDBURL(nil); got != "from-staging" {
-		t.Fatalf("getMigrateDBURL() = %q, want from-staging — .env.<APP_ENV> outranks .env", got)
+	if got, err := getMigrateDBURL(nil); err != nil || got != "from-staging" {
+		t.Fatalf("getMigrateDBURL() = %q (err=%v), want from-staging — .env.<APP_ENV> outranks .env", got, err)
 	}
 }
