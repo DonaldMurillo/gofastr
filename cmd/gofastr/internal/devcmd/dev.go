@@ -158,7 +158,8 @@ func printDevBanner(dir, pkg, addr, resolvedAddr string, runtimeIsolation *isola
 	if mode != "" {
 		label = "Dev server with " + mode + " preview"
 	}
-	fmt.Printf("\n  %s %s\n\n", cli.Bold("GoFastr"), label)
+	fmt.Printf("\n  %s ", cli.Bold("GoFastr"))
+	cli.Printf("%s\n\n", label)
 	cli.Info("Watching %s for changes (.go, .js, .css, .html, .md)...", dir)
 	if pkg != "." {
 		cli.Info("Building %s", pkg)

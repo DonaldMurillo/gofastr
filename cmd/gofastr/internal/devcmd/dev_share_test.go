@@ -2,9 +2,16 @@ package devcmd
 
 import (
 	"context"
+	"encoding/json"
 	"net"
 	"net/url"
+	"slices"
+	"strings"
 	"testing"
+	"time"
+
+	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/cli"
+	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/clitest"
 )
 
 func TestPreviewFlagsAndBinds(t *testing.T) {
@@ -94,5 +101,39 @@ func TestPreviewDisablesHoldReload(t *testing.T) {
 	defer hold.release()
 	if hold.liveReload {
 		t.Fatal("a sharing hold kept live reload")
+	}
+}
+
+func TestPreviewJSONReadiness(t *testing.T) {
+	urls := []string{"https://example.trycloudflare.com"}
+	expires := time.Now().UTC().Truncate(time.Second)
+	share := &devShare{
+		opts:    devShareOptions{mode: "cloudflare", json: true},
+		gateway: &previewGateway{code: "test-pair", session: "test-session"},
+	}
+	stdout := clitest.CovT_capStdout(t, func() {
+		stderr := clitest.CovT_capStderr(t, func() {
+			end := cli.BeginJSON()
+			defer end()
+			share.report(urls, expires)
+		})
+		if !strings.Contains(stderr, urls[0]) {
+			t.Error("human preview URL was not sent to stderr")
+		}
+	})
+	var status struct {
+		Status  string    `json:"status"`
+		Mode    string    `json:"mode"`
+		URLs    []string  `json:"urls"`
+		Expires time.Time `json:"expires_at"`
+	}
+	if err := json.Unmarshal([]byte(stdout), &status); err != nil {
+		t.Fatalf("stdout was not a single JSON readiness document: %v", err)
+	}
+	if status.Status != "ready" || status.Mode != "cloudflare" || !slices.Equal(status.URLs, urls) || !status.Expires.Equal(expires) {
+		t.Fatalf("unexpected preview status %s", stdout)
+	}
+	if strings.Contains(stdout, share.gateway.code) || strings.Contains(stdout, share.gateway.session) {
+		t.Fatal("preview credentials reached JSON output")
 	}
 }

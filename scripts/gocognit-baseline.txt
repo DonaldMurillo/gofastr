@@ -1071,7 +1071,6 @@
 17 cmd/gofastr/internal/verifycmd/verify.go runGoVet
 27 cmd/gofastr/internal/verifycmd/verify_test.go TestParseVerifyArgs
 32 cmd/gofastr/json_stdout_test.go TestJSONFlagOwnersRegistered
-73 cmd/gofastr/json_stdout_test.go TestJSONStdoutParity
 52 cmd/gofastr/lms_lessons_security_test.go TestLmsLessonsRedCreateGated
 47 cmd/gofastr/lms_records_security_test.go TestLmsGatesStudentRecords
 56 cmd/gofastr/main.go dispatch

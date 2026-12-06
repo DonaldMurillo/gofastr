@@ -61,7 +61,9 @@ func TestJSONStdoutParity(t *testing.T) {
 			{name: "doctor-missing", args: []string{"doctor", "missing-plugin", "--json"}, code: 1},
 		},
 	}
-	skipped := map[string]string{}
+	skipped := map[string]string{
+		"dev": "dev stays alive after emitting readiness; devcmd.TestPreviewJSONReadiness covers its output",
+	}
 	seen := map[string]bool{}
 	for index := range commands {
 		command := &commands[index]
@@ -77,50 +79,15 @@ func TestJSONStdoutParity(t *testing.T) {
 				}
 				t.Skip(reason)
 			}
-			cases := fixtures[name]
-			if len(cases) == 0 {
-				t.Fatal("new JSON command needs failure and success fixtures, or a skip reason")
-			}
-			var success, failure bool
-			for _, fixture := range cases {
-				success = success || fixture.code == 0
-				failure = failure || fixture.code != 0
-			}
-			if !success || !failure {
-				t.Fatal("JSON command fixtures must cover both success and failure")
-			}
-			for _, alias := range command.names {
-				for _, fixture := range cases {
-					t.Run(alias+"/"+fixture.name, func(t *testing.T) {
-						jsonParitySandbox(t)
-						if fixture.setup != nil {
-							fixture.setup(t)
-						}
-						if !command.json(fixture.args) {
-							t.Fatalf("JSON decision rejected fixture %q", fixture.args)
-						}
-						runJSONParity(t, append([]string{alias}, fixture.args...), fixture.code)
-					})
-				}
-			}
-			t.Run("prose-is-stderr", func(t *testing.T) {
-				jsonParitySandbox(t)
-				original := command.run
-				command.run = func(args []string) {
-					fmt.Print("raw progress from a command\n")
-					cli.Success("helper progress from a command")
-					original(args)
-				}
-				defer func() { command.run = original }()
-				stderr := runJSONParity(t, append([]string{name}, cases[0].args...), cases[0].code)
-				for _, prose := range []string{"raw progress from a command", "helper progress from a command"} {
-					if !strings.Contains(stderr, prose) {
-						t.Errorf("stderr missing %q: %q", prose, stderr)
-					}
-				}
-			})
+			testJSONCommandParity(t, command, fixtures[name])
 		})
 	}
+	checkJSONParityFixtures(t, seen, fixtures, skipped)
+	t.Run("generators", testJSONGeneratorParity)
+}
+
+func checkJSONParityFixtures(t *testing.T, seen map[string]bool, fixtures map[string][]jsonParityCase, skipped map[string]string) {
+	t.Helper()
 	for name := range fixtures {
 		if !seen[name] {
 			t.Errorf("stale JSON command fixtures: %s", name)
@@ -131,46 +98,109 @@ func TestJSONStdoutParity(t *testing.T) {
 			t.Errorf("stale JSON command skip: %s", name)
 		}
 	}
-	t.Run("generators", func(t *testing.T) {
-		successArgs := map[string][]string{
-			"app":    {"gofastr.yml", "--force"},
-			"entity": {"comments"},
-			"screen": {"about"},
-		}
-		noJSONSuccess := map[string]string{
-			"package": "package intentionally refuses --json; its refusal is covered",
-			"styles":  "styles intentionally refuses --json; its refusal is covered",
-		}
-		generatorSeen := map[string]bool{}
-		for _, generator := range appgen.Generators {
-			generatorSeen[generator.Name] = true
-			t.Run(generator.Name, func(t *testing.T) {
-				t.Run("failure", func(t *testing.T) {
-					jsonParitySandbox(t)
-					runJSONParity(t, []string{"generate", generator.Name, "--json", "--unknown-json-parity"}, 2)
-				})
-				t.Run("success", func(t *testing.T) {
-					if reason, ok := noJSONSuccess[generator.Name]; ok {
-						t.Skip(reason)
-					}
-					jsonParitySandbox(t)
-					jsonParityProject(t)
-					args := append([]string{"generate", generator.Name}, successArgs[generator.Name]...)
-					args = append(args, "--json", "--dry-run")
-					runJSONParity(t, args, 0)
-				})
+}
+
+func testJSONCommandParity(t *testing.T, command *commandSpec, cases []jsonParityCase) {
+	t.Helper()
+	if len(cases) == 0 {
+		t.Fatal("new JSON command needs failure and success fixtures, or a skip reason")
+	}
+	var success, failure bool
+	for _, fixture := range cases {
+		success = success || fixture.code == 0
+		failure = failure || fixture.code != 0
+	}
+	if !success || !failure {
+		t.Fatal("JSON command fixtures must cover both success and failure")
+	}
+	for _, alias := range command.names {
+		for _, fixture := range cases {
+			t.Run(alias+"/"+fixture.name, func(t *testing.T) {
+				testJSONCommandFixture(t, command, alias, fixture)
 			})
 		}
-		for name := range noJSONSuccess {
-			if !generatorSeen[name] {
-				t.Errorf("stale generator skip: %s", name)
-			}
+	}
+	t.Run("prose-is-stderr", func(t *testing.T) {
+		testJSONProgressStderr(t, command, cases[0])
+	})
+}
+
+func testJSONCommandFixture(t *testing.T, command *commandSpec, alias string, fixture jsonParityCase) {
+	t.Helper()
+	jsonParitySandbox(t)
+	if fixture.setup != nil {
+		fixture.setup(t)
+	}
+	if !command.json(fixture.args) {
+		t.Fatalf("JSON decision rejected fixture %q", fixture.args)
+	}
+	runJSONParity(t, append([]string{alias}, fixture.args...), fixture.code)
+}
+
+func testJSONProgressStderr(t *testing.T, command *commandSpec, fixture jsonParityCase) {
+	t.Helper()
+	jsonParitySandbox(t)
+	original := command.run
+	command.run = func(args []string) {
+		fmt.Print("raw progress from a command\n")
+		cli.Success("helper progress from a command")
+		original(args)
+	}
+	defer func() { command.run = original }()
+	stderr := runJSONParity(t, append([]string{command.names[0]}, fixture.args...), fixture.code)
+	for _, prose := range []string{"raw progress from a command", "helper progress from a command"} {
+		if !strings.Contains(stderr, prose) {
+			t.Errorf("stderr missing %q: %q", prose, stderr)
 		}
-		for name := range successArgs {
-			if !generatorSeen[name] {
-				t.Errorf("stale generator fixture: %s", name)
-			}
+	}
+}
+
+func testJSONGeneratorParity(t *testing.T) {
+	t.Helper()
+	successArgs := map[string][]string{
+		"app":    {"gofastr.yml", "--force"},
+		"entity": {"comments"},
+		"screen": {"about"},
+	}
+	noJSONSuccess := map[string]string{
+		"package": "package intentionally refuses --json; its refusal is covered",
+		"styles":  "styles intentionally refuses --json; its refusal is covered",
+	}
+	generatorSeen := map[string]bool{}
+	for _, generator := range appgen.Generators {
+		name := generator.Name
+		generatorSeen[name] = true
+		t.Run(name, func(t *testing.T) {
+			testJSONGenerator(t, name, successArgs[name], noJSONSuccess[name])
+		})
+	}
+	for name := range noJSONSuccess {
+		if !generatorSeen[name] {
+			t.Errorf("stale generator skip: %s", name)
 		}
+	}
+	for name := range successArgs {
+		if !generatorSeen[name] {
+			t.Errorf("stale generator fixture: %s", name)
+		}
+	}
+}
+
+func testJSONGenerator(t *testing.T, name string, successArgs []string, skipReason string) {
+	t.Helper()
+	t.Run("failure", func(t *testing.T) {
+		jsonParitySandbox(t)
+		runJSONParity(t, []string{"generate", name, "--json", "--unknown-json-parity"}, 2)
+	})
+	t.Run("success", func(t *testing.T) {
+		if skipReason != "" {
+			t.Skip(skipReason)
+		}
+		jsonParitySandbox(t)
+		jsonParityProject(t)
+		args := append([]string{"generate", name}, successArgs...)
+		args = append(args, "--json", "--dry-run")
+		runJSONParity(t, args, 0)
 	})
 }
 
