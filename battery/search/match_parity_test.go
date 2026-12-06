@@ -22,9 +22,10 @@ func TestSearchMatchParity(t *testing.T) {
 		{ID: "3", Type: "page", Text: "fast pages", Fields: map[string]any{"tenant": "a"}},
 		{ID: "4", Type: "note", Text: "foo bar"},
 		{ID: "5", Type: "note", Text: "foo barn"},
+		{ID: "6", Type: "note", Text: "bar food"},
 	}
 	cases := []matchCase{
-		{"empty matches all", Query{}, []string{"1", "2", "3", "4", "5"}},
+		{"empty matches all", Query{}, []string{"1", "2", "3", "4", "5", "6"}},
 		{"punctuation matches none", Query{Text: "!!! ..."}, nil},
 		{"one term", Query{Text: "gofastr"}, []string{"1", "2"}},
 		{"every term", Query{Text: "gofastr fast"}, []string{"1"}},

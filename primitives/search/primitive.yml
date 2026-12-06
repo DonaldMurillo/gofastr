@@ -23,7 +23,7 @@ invariants:
       - test: battery/search.TestBuildFts5QueryBounded
       - test: battery/search.TestSearchQueryTermsBounded
   - id: final-query-term-is-the-prefix-term
-    rule: queryTerms drops repeated terms but always ends with the query's final term, the one every backend prefix-matches, even when that term repeats an earlier one.
+    rule: Within the maxQueryTerms budget, queryTerms drops repeated terms but ends with the query's final term, the one every backend prefix-matches, even when that term repeats an earlier one; the earlier copy stays an exact term.
     enforced_by:
       - test: battery/search.TestSearchMatchParity
 twins:
