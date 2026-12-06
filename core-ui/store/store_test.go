@@ -350,3 +350,22 @@ func TestGlobalNamesOnlyGlobalScope(t *testing.T) {
 		t.Fatalf("GlobalNames = %v, want [a.glob]", names)
 	}
 }
+
+func TestJSONRedeclareAfterEditSharesFirstSnapshot(t *testing.T) {
+	resetForTest()
+	s := New("")
+	m := map[string]string{"theme": "original"}
+	h1 := JSON(s, "edited", m)
+	m["theme"] = "edited"
+	h2 := JSON(s, "edited", m)
+	ctx := context.Background()
+	seed := ResolveSeed(ctx, []string{"edited"})["edited"]
+	for name, got := range map[string]map[string]string{
+		"h1.Default": h1.Default(), "h2.Default": h2.Default(),
+		"h2.Value": h2.Value(ctx), "seed": seed.(map[string]string),
+	} {
+		if got["theme"] != "original" {
+			t.Errorf("%s theme = %q, want the first snapshot's %q", name, got["theme"], "original")
+		}
+	}
+}

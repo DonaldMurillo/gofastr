@@ -46,10 +46,11 @@ invariants:
       - test: core-ui/store.TestComputedRefusesCycles
       - test: core-ui/store.TestRace_ConcurrentIdenticalRegistration
   - id: json-defaults-are-snapshots
-    rule: JSON takes a typed declaration-time snapshot and copies it for Default, the Value fallback and seed resolution, preserving map key identity and requiring callers to keep state reachable only through keys, unexported fields, a pointer-embedded unexported struct or custom marshalers immutable.
+    rule: JSON takes a typed declaration-time snapshot, which an accepted redeclaration reuses, and copies it for Default, the Value fallback and seed resolution, preserving map key identity and requiring callers to keep state reachable only through keys, unexported fields, a pointer-embedded unexported struct or custom marshalers immutable.
     enforced_by:
       - test: core-ui/store.TestJSONDefaultSnapshot
       - test: core-ui/store.TestJSONDefaultPreservesGoValues
+      - test: core-ui/store.TestJSONRedeclareAfterEditSharesFirstSnapshot
   - id: stamp-equals-seed
     rule: Bind, BindAttr, BindHTML and Value stamp the request's seeded value, else the default, written as the runtime would paint it (ECMAScript number spelling, JSON.stringify with unescaped <>& and its key order, null as empty), so the server markup and the seeded client store agree.
     enforced_by:

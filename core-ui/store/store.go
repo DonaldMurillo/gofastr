@@ -91,20 +91,25 @@ func declare[T any](s *Store, name string, def T, declared any) *Slice[T] {
 		full = s.ns + "." + name
 	}
 	validateName(full)
-	register(full, ScopePage, any(def), declared)
+	if stored, ok := register(full, ScopePage, any(def), declared).(T); ok {
+		def = stored
+	}
 	return &Slice[T]{name: full, scope: ScopePage, def: def}
 }
 
-func register(name string, scope Scope, def, declared any) {
+// register returns the default the name was first declared with, so an
+// accepted redeclaration shares the first snapshot and its seed.
+func register(name string, scope Scope, def, declared any) any {
 	regMu.Lock()
 	defer regMu.Unlock()
 	if d, ok := declRegistry[name]; ok {
 		if !reflect.DeepEqual(d.declared, declared) {
 			panic(fmt.Sprintf("store: slice %q re-declared with a different default (%T vs %T)", name, d.declared, declared))
 		}
-		return
+		return d.def
 	}
 	declRegistry[name] = &decl{name: name, scope: scope, def: def, declared: declared}
+	return def
 }
 
 func registerComputed(name, reducer string, deps []string) {
