@@ -149,6 +149,11 @@ invariants:
       - test: core/mcp.TestTemplatesAdvertiseResources
       - test: core/mcp.TestResourcesCapability_OnlyWhenRegistered
       - test: core/mcp.TestInitializeOmitsPromptsWhenEmpty
+  - id: registered-extensions-advertised
+    rule: Both discovery and initialization advertise only explicitly registered extension capabilities without exposing mutable registry values or changing standard capabilities.
+    enforced_by:
+      - test: core/mcp.TestExtensionCapabilities
+      - test: core/mcp.TestExtensionRejectsInvalidRegistration
   - id: cursor-is-unforgeable
     rule: A list cursor carries only its method and resume offset under an HMAC keyed by a per-server random secret, and a cursor that is malformed, tampered, minted for another list method or holds a negative offset answers -32602 "invalid cursor".
     enforced_by:
