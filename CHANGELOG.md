@@ -514,6 +514,12 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- **BREAKING:** `gofastr harness` reads `export KEY=value` and decodes
+  double-quoted escapes in `.harness-secrets/env`. An unclosed quote or
+  a trailing backslash inside double quotes now rejects the file. Use
+  single quotes when escapes should stay literal
+  <!-- PR link pending -->.
+
 - **`live.Live.ServeHTTP` preserves app route streaming with Kiln's HTML
   fallback enabled.** Non-404 responses pass through as the handler writes and
   flushes. App headers such as CSP replace matching Kiln headers instead of

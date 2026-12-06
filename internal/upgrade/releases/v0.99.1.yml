@@ -1,6 +1,10 @@
 version: v0.99.1
 title: SQL builder and config bounds validation, JSON cursor refusal, nullable SDK results and export checks
 notes:
+  - change: "BREAKING - harness repository secrets follow dotenv quoting"
+    breaking: true
+    nodetect: "Repository secrets files are local to each checkout and may not be present in source control."
+    guidance: "Check .harness-secrets/env for unclosed quotes, trailing backslashes inside double quotes, and escapes meant to stay literal. Close quotes around complete values and use single quotes when the value must be read as written. The harness still does not expand variable references."
   - change: "BREAKING - harness control.Client gains Principal()"
     breaking: true
     hits: review

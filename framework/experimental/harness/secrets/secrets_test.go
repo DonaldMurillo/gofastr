@@ -9,7 +9,71 @@ import (
 	"strings"
 	"testing"
 	"testing/iotest"
+
+	"github.com/DonaldMurillo/gofastr/core/dotenv"
 )
+
+func TestRepoSecretsMatchesDotenvSyntax(t *testing.T) {
+	const key = "HARNESS_DOTENV_SYNTAX_API_KEY"
+	for _, tc := range []struct {
+		name, input, want, problem string
+	}{
+		{"export space", "export " + key + "=fixture", "fixture", ""},
+		{"export tab", "export\t" + key + "=fixture\r\n", "fixture", ""},
+		{"unquoted", key + "=fixture # literal", "fixture # literal", ""},
+		{"single quoted", key + "='a\\nb'", "a\\nb", ""},
+		{"double quoted", key + "=\"a\\nb\\t\\r\\\"\\\\\\$\\q\"", "a\nb\t\r\"\\$\\q", ""},
+		{"unterminated single quote", key + "='sensitive fixture", "", "unterminated single-quoted value"},
+		{"unterminated double quote", key + "=\"sensitive fixture", "", "unterminated double-quoted value"},
+		{"trailing backslash", key + "=\"sensitive fixture\\\"", "", "trailing backslash in double-quoted value"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			unset(t, key)
+			input := "# fixture\n" + tc.input
+			ref, refErr := dotenv.Parse(strings.NewReader(input))
+			repo := writeRepo(t, input)
+			path, err := LoadFrom(repo)
+			if tc.problem != "" {
+				assertDotenvSyntaxError(t, key, path, tc.problem, refErr, err)
+				return
+			}
+			if refErr != nil || err != nil {
+				t.Fatalf("dotenv error = %v; harness error = %v", refErr, err)
+			}
+			if got := os.Getenv(key); got != ref[key] || got != tc.want {
+				t.Errorf("harness = %q, dotenv = %q, want %q", got, ref[key], tc.want)
+			}
+		})
+	}
+}
+
+func assertDotenvSyntaxError(t *testing.T, key, path, problem string, dotenvErr, harnessErr error) {
+	t.Helper()
+	if _, set := os.LookupEnv(key); set {
+		t.Error("a malformed secrets file loaded a key")
+	}
+	ref := "dotenv: line 2: " + problem
+	if dotenvErr == nil || dotenvErr.Error() != ref {
+		t.Errorf("dotenv error = %v, want %q", dotenvErr, ref)
+	}
+	want := "secrets: " + path + ":2: " + problem
+	if harnessErr == nil || harnessErr.Error() != want {
+		t.Errorf("harness error = %v, want %q", harnessErr, want)
+	}
+}
+
+func TestRepoSecretsDoesNotExpandReferences(t *testing.T) {
+	const key = "HARNESS_DOTENV_LITERAL_API_KEY"
+	unset(t, key)
+	t.Setenv("HARNESS_DOTENV_SOURCE", "shell")
+	repo := writeRepo(t, "HARNESS_DOTENV_SOURCE=file\n"+key+"=\"${HARNESS_DOTENV_SOURCE}\"\n")
+	if _, err := LoadFrom(repo); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := os.Getenv(key), "${HARNESS_DOTENV_SOURCE}"; got != want {
+		t.Errorf("harness = %q, want the literal reference %q", got, want)
+	}
+}
 
 func TestReadPendingDiscardsKeysOnReadError(t *testing.T) {
 	const key = "HARNESS_PARTIAL_READ_TEST_API_KEY"
@@ -22,6 +86,21 @@ func TestReadPendingDiscardsKeysOnReadError(t *testing.T) {
 	pending, err := readPending(r, "env")
 	if !errors.Is(err, io.ErrUnexpectedEOF) || len(pending) != 0 {
 		t.Fatalf("readPending returned %d pending keys, error %v; want no keys and unexpected EOF", len(pending), err)
+	}
+	if want := "secrets: env: unexpected EOF"; err.Error() != want {
+		t.Errorf("readPending error = %q, want %q", err, want)
+	}
+}
+
+func TestReadPendingStripsLeadingBOM(t *testing.T) {
+	const key = "HARNESS_DOTENV_BOM_API_KEY"
+	unset(t, key)
+	repo := writeRepo(t, "\ufeff"+key+"=fixture")
+	if _, err := LoadFrom(repo); err != nil {
+		t.Fatal(err)
+	}
+	if got := os.Getenv(key); got != "fixture" {
+		t.Errorf("harness = %q, want fixture", got)
 	}
 }
 
