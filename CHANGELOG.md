@@ -528,6 +528,9 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- **`ProcessModuleSupervisor.ProxyHandler`** preserves every field line of
+  `Accept`, `Accept-Language`, and `Accept-Encoding` in the request sent
+  to the child. See [Process modules](framework/docs/content/process-modules.md). ([#1021](https://github.com/DonaldMurillo/gofastr/pull/1021))
 - **`search.Backend.Search` keeps prefix-matching the final query term when it
   repeats an earlier one.** `foo bar foo` no longer prefix-matches `bar` and
   returns `foo barn` on the Memory, SQLite FTS5 and Postgres backends
