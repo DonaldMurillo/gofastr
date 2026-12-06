@@ -514,10 +514,11 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
-- **`auth.RequireSession(auth.WithRedirectOnFail(...))` and Kiln
-  `live.Live` HTML fallback honor split `Accept` headers.** A supported
-  HTML type on a later field line now works the same as on one
-  comma-separated line. ([#1013](https://github.com/DonaldMurillo/gofastr/pull/1013))
+- **Session redirects, Kiln's HTML fallback, and the `gofastr dev` hold
+  page honor split `Accept` headers.** `auth.RequireSession(auth.WithRedirectOnFail(...))`,
+  Kiln's `live.Live` fallback, and the hold page now recognize HTML on a
+  later field line just as they do on one comma-separated line.
+  ([#1013](https://github.com/DonaldMurillo/gofastr/pull/1013))
 - **`ui.LineChart`, `ui.PieChart` and `ui.Sparkline` mark their insides
   internal.** Their lines, areas, slices, axis and legend labels, legend
   swatches and a donut's center text now carry `data-cui-internal`, as
