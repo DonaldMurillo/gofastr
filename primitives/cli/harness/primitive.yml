@@ -35,7 +35,7 @@ invariants:
       - test: cmd/gofastr/internal/harnesscmd.TestRepoSecretsPromptAndRefusalCarryNoLiveEscapes
       - test: cmd/gofastr/internal/harnesscmd.TestRepoSecretsHostileKeyNameStoppedAtSource
   - id: repo-secrets-error-is-not-prefixed-with-path
-    rule: For an error other than a consent refusal, the CLI prints only the error after the gofastr harness prefix, without adding the result path.
+    rule: For a malformed line in the repository secrets file, the CLI prints the parser error directly after the gofastr harness prefix, with no extra path separator.
     enforced_by:
       - test: cmd/gofastr/internal/harnesscmd.TestHarnessMCPReportsRepoSecretsErrorOnce
   - id: mcp-never-prompts
