@@ -166,6 +166,65 @@ func TestConnectionHeader(t *testing.T) {
 	}
 }
 
+func TestSSEWriterPreservesPresetHeaders(t *testing.T) {
+	for _, first := range []struct {
+		name string
+		send func(*testing.T, *SSEWriter)
+	}{
+		{"write", func(t *testing.T, sse *SSEWriter) {
+			if err := sse.WriteData("ready"); err != nil {
+				t.Fatalf("WriteData: %v", err)
+			}
+		}},
+		{"flush", func(_ *testing.T, sse *SSEWriter) { sse.Flush() }},
+	} {
+		t.Run(first.name, func(t *testing.T) {
+			for _, tc := range []struct {
+				name  string
+				key   string
+				value string
+			}{
+				{name: "defaults"},
+				{name: "content-type", key: "Content-Type", value: "text/event-stream; charset=utf-8"},
+				{name: "cache-control", key: "Cache-Control", value: "no-store"},
+				{name: "connection", key: "Connection", value: "close"},
+				{name: "empty-cache-control", key: "Cache-Control"},
+			} {
+				t.Run(tc.name, func(t *testing.T) {
+					checkSSEWriterPresetHeaders(t, first.send, tc.key, tc.value)
+				})
+			}
+		})
+	}
+}
+
+func checkSSEWriterPresetHeaders(t *testing.T, send func(*testing.T, *SSEWriter), presetKey, presetValue string) {
+	t.Helper()
+	rec := httptest.NewRecorder()
+	if presetKey != "" {
+		rec.Header().Set(presetKey, presetValue)
+	}
+	send(t, NewSSEWriter(rec))
+	if !rec.Flushed {
+		t.Fatal("response was not flushed")
+	}
+
+	res := rec.Result()
+	defer res.Body.Close()
+	for key, want := range map[string]string{
+		"Content-Type":  "text/event-stream",
+		"Cache-Control": "no-cache",
+		"Connection":    "keep-alive",
+	} {
+		if key == presetKey {
+			want = presetValue
+		}
+		if values := res.Header.Values(key); len(values) != 1 || values[0] != want {
+			t.Errorf("committed %s = %q, want [%q]", key, values, want)
+		}
+	}
+}
+
 func TestHeadersNotSetBeforeFirstWrite(t *testing.T) {
 	rec := newFlushRecorder()
 	_ = NewSSEWriter(rec)
