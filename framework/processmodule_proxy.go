@@ -155,7 +155,11 @@ func buildHTTPRequestParams(r *http.Request, moduleName, routeID, requestID, del
 	for k, listValued := range moduleProxyAllowedHeaders {
 		var v string
 		if listValued {
-			v = strings.Join(r.Header.Values(k), ", ")
+			lines := r.Header.Values(k)
+			if slices.Contains(lines, "") {
+				lines = slices.DeleteFunc(slices.Clone(lines), func(line string) bool { return line == "" })
+			}
+			v = strings.Join(lines, ", ")
 		} else {
 			v = r.Header.Get(k)
 		}
