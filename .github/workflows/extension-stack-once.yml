@@ -1,0 +1,20 @@
+name: Register remaining extension PRs
+on:
+  push:
+    branches: [chore/1029-stack-finalize]
+    paths: [.github/workflows/extension-stack-once.yml]
+permissions:
+  contents: read
+  pull-requests: write
+jobs:
+  stack:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Append four PRs to existing native stack
+        run: |
+          gh api -X POST repos/DonaldMurillo/gofastr/stacks/1034/add -H 'X-GitHub-Api-Version: 2026-03-10' --input - <<'JSON'
+          {"pull_requests":[1036,1037,1038,1039]}
+          JSON
+          gh api 'repos/DonaldMurillo/gofastr/stacks?pull_request=1039' -H 'X-GitHub-Api-Version: 2026-03-10'
