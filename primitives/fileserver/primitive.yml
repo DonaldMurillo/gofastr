@@ -85,6 +85,10 @@ invariants:
       - test: core/static.Test304ForMatchingIfNoneMatch
       - test: core/static.Test304ForWildcardIfNoneMatch
       - test: core/static.TestRangeWithMatchingETagIs304
+  - id: blank-etag-preconditions-fall-back-to-dates
+    rule: An If-Match or If-None-Match consisting only of empty or space-and-tab-only field lines is absent for precondition evaluation, including in http.ServeContent and http.ServeFileFS, so the corresponding date precondition can run.
+    enforced_by:
+      - test: core/static.TestBlankETagPreconditionsFallBackToDates
   - id: ranges-and-unseekable
     rule: A seekable file goes through http.ServeContent for Range, multi-range and If-Range, a HEAD ignores Range, and a handle that cannot seek gets the whole body with a Content-Length, reopened when the ETag read consumed it.
     enforced_by:
