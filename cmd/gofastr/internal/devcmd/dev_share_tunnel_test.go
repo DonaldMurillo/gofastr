@@ -153,3 +153,42 @@ func TestQuickTunnelReadinessChecksGatewayProof(t *testing.T) {
 		t.Fatal("rejected the gateway readiness response")
 	}
 }
+
+func TestQuickTunnelReadinessNeedsNoContent(t *testing.T) {
+	for _, tc := range []struct {
+		status int
+		ready  bool
+	}{{http.StatusNoContent, true}, {http.StatusOK, false}} {
+		edge := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("X-Gofastr-Preview-Ready", "gateway-proof")
+			w.WriteHeader(tc.status)
+		}))
+		got := tunnelEdgeReady(t.Context(), edge.Client(), edge.URL, "gateway-proof")
+		edge.Close()
+		if got != tc.ready {
+			t.Errorf("status %d with the right proof: ready = %v, want %v", tc.status, got, tc.ready)
+		}
+	}
+}
+
+func TestQuickTunnelWaitsForTheGatewayProof(t *testing.T) {
+	g := testPreview(t, "", http.NotFoundHandler())
+	g.public.Store(&previewPublic{host: testPreviewHost, probe: "gateway-proof", expires: time.Now().Add(time.Hour)})
+	edge := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r.Host = testPreviewHost
+		r.Header.Set("X-Forwarded-Proto", "https")
+		g.ServeHTTP(w, r)
+	}))
+	defer edge.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), 1500*time.Millisecond)
+	defer cancel()
+	if err := waitForTunnelEdge(ctx, edge.URL, "wrong-proof", make(chan struct{})); err == nil ||
+		!strings.Contains(err.Error(), "not ready") {
+		t.Fatalf("an edge with the wrong proof was accepted: %v", err)
+	}
+	ctx, cancel = context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	if err := waitForTunnelEdge(ctx, edge.URL, "gateway-proof", make(chan struct{})); err != nil {
+		t.Fatalf("the gateway's own proof was refused: %v", err)
+	}
+}

@@ -9,6 +9,7 @@ import (
 	"os/signal"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"syscall"
 
 	"github.com/DonaldMurillo/gofastr/internal/devpreview"
@@ -187,11 +188,14 @@ func (h *httpHost) handler(s *Session) http.Handler {
 	a := h.app
 	realHandler := a.roleHandler()
 	serveHandler := realHandler
+	var setupPending atomic.Bool
 	if s.setupInteractive {
+		setupPending.Store(true)
 		var swapOnce sync.Once
 		swap := func() {
 			swapOnce.Do(func() {
 				a.handlerCell.Store(&servingHandler{h: realHandler})
+				setupPending.Store(false)
 				a.startDeferred()
 			})
 		}
@@ -215,7 +219,7 @@ func (h *httpHost) handler(s *Session) http.Handler {
 	serveHandler = a.serveLocale(serveHandler)
 	serveHandler = a.endStreamsOnShutdown(serveHandler)
 	if tcpNetwork(h.network) && bindIsLoopback(h.addr) {
-		return devpreview.Origin(serveHandler, s.setupInteractive)
+		return devpreview.Origin(serveHandler, setupPending.Load)
 	}
 	return serveHandler
 }

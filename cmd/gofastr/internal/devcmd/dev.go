@@ -49,26 +49,27 @@ func RunDev(args []string) {
 	}
 	addr, dir, pkg, noA11y, err := parseDevFlags(args, &sharing)
 	if err != nil {
-		cli.Fail("%v", err)
+		failDev("%v", err)
 		printDevUsage()
 		cli.OsExit(2)
 		return
 	}
 
 	if err := checkDevDir(dir); err != nil {
-		cli.Fail("%v", err)
+		failDev("%v", err)
 		cli.OsExit(1)
 		return
 	}
 
 	runtimeIsolation, resolvedAddr, err := resolveDevIsolation(dir, addr)
 	if err != nil {
-		cli.Fail("Isolation failed: %v", err)
+		failDev("Isolation failed: %v", err)
 		cli.OsExit(1)
 		return
 	}
 	if err := sharing.validateBind(resolvedAddr); err != nil {
-		cli.UsageFail("%v", err)
+		failDev("%v", err)
+		cli.OsExit(2)
 		return
 	}
 	if !runDevLoop(dir, pkg, addr, resolvedAddr, runtimeIsolation, noA11y, sharing) {
@@ -81,7 +82,7 @@ func runDevLoop(dir, pkg, addr, resolvedAddr string, runtimeIsolation *isolation
 
 	hold, err := holdDevAddr(resolvedAddr, sharing.mode != "")
 	if err != nil {
-		cli.Fail("%v", err)
+		failDev("%v", err)
 		return false
 	}
 	defer hold.release()
@@ -107,7 +108,7 @@ func runDevLoop(dir, pkg, addr, resolvedAddr string, runtimeIsolation *isolation
 
 	share, err := newDevShare(watchCtx, sharing, resolvedAddr)
 	if err != nil {
-		cli.Fail("%v", err)
+		failDev("%v", err)
 		return false
 	}
 	defer share.close()
@@ -133,7 +134,7 @@ func runDevLoop(dir, pkg, addr, resolvedAddr string, runtimeIsolation *isolation
 			close(stop)
 			return true
 		case err := <-share.failure():
-			cli.Fail("%v", err)
+			failDev("%v", err)
 			close(stop)
 			return false
 		case <-reload:
@@ -151,6 +152,25 @@ func runDevLoop(dir, pkg, addr, resolvedAddr string, runtimeIsolation *isolation
 			}
 		}
 	}
+}
+
+var devJSONMu sync.Mutex
+
+// emitDevJSON writes v as the --json document. The share worker and the
+// loop both call it, so it holds the lock the session's state needs.
+func emitDevJSON(v any) error {
+	devJSONMu.Lock()
+	defer devJSONMu.Unlock()
+	return cli.EmitJSON(v)
+}
+
+// failDev reports a failure as Fail does and, under --json before the
+// readiness document, as the one {"error": ...} document on stdout.
+func failDev(format string, args ...any) {
+	if cli.InJSONSession() {
+		_ = emitDevJSON(map[string]string{"error": fmt.Sprintf(format, args...)})
+	}
+	cli.Fail(format, args...)
 }
 
 func printDevBanner(dir, pkg, addr, resolvedAddr string, runtimeIsolation *isolation.Runtime, mode string) {

@@ -18,17 +18,43 @@ invariants:
     rule: Pairing never permits protected routes, spoofed Host authorities, cross-origin writes or a loopback request without a pairing cookie.
     enforced_by:
       - test: cmd/gofastr/internal/devcmd.TestPreviewGatewayRejectsProtectedRequests
+      - test: cmd/gofastr/internal/devcmd.TestPreviewGatewayAllowsOnlyNormalizedPaths
+  - id: preview-serves-runtime-modules
+    rule: "The gateway forwards GET and HEAD for /__gofastr/runtime/<name>.js when name is one or more letters, digits, _ or -, the shape the client loader requests, and answers 404 to any other method, any other name and every other /__gofastr path outside the core assets."
+    enforced_by:
+      - test: cmd/gofastr/internal/devcmd.TestPreviewGatewayServesRuntimeModules
   - id: origin-does-not-inherit-loopback-trust
     rule: The app HTTP host acknowledges only the private loopback hop and presents the preview request to handlers as external HTTPS.
     enforced_by:
       - test: internal/devpreview.TestOriginTreatsPreviewAsExternal
       - test: internal/devpreview.TestOriginRejectsDuplicateKeys
       - test: framework.TestHTTPHostAnswersThePreviewHopOnlyOnALoopbackBind
+  - id: origin-opens-when-setup-completes
+    rule: The app's preview hop answers 404 while interactive first-run setup is pending and answers as soon as setup completes in the same process, and the readiness timeout says to finish setup under plain gofastr dev and restart.
+    enforced_by:
+      - test: framework.TestHTTPHostAnswersThePreviewHopOnceSetupCompletes
+      - test: cmd/gofastr/internal/devcmd.TestPreviewReadinessErrorNamesTheSetupRestart
   - id: cloudflare-url-must-be-reachable
-    rule: The URL becomes ready only when a public HTTPS probe reaches the preview gateway, and cancellation closes the gateway and reaps the tunnel.
+    rule: The URL becomes ready only when a public HTTPS probe gets 204 with this run's gateway proof, and cancellation closes the gateway and reaps the tunnel.
     enforced_by:
       - test: cmd/gofastr/internal/devcmd.TestQuickTunnelProcessLifecycle
       - test: cmd/gofastr/internal/devcmd.TestQuickTunnelReadinessChecksGatewayProof
+      - test: cmd/gofastr/internal/devcmd.TestQuickTunnelReadinessNeedsNoContent
+      - test: cmd/gofastr/internal/devcmd.TestQuickTunnelWaitsForTheGatewayProof
+  - id: stale-probe-cannot-announce
+    rule: A readiness probe that pause cancelled cannot mark the app ready or queue the first readiness report; the current probe can.
+    enforced_by:
+      - test: cmd/gofastr/internal/devcmd.TestPreviewStaleProbeCannotAnnounceReadiness
+  - id: json-is-one-document
+    rule: "Under --json, stdout gets the readiness document or, for a failure before it, one {\"error\": ...} document, and a failure after readiness writes nothing more to stdout."
+    enforced_by:
+      - test: cmd/gofastr.TestDevJSONStartupFailure
+      - test: cmd/gofastr/internal/devcmd.TestPreviewJSONReadiness
+      - test: cmd/gofastr/internal/devcmd.TestPreviewJSONFailureAfterReadinessAddsNoDocument
+  - id: pairing-page-policy-hashes-its-style
+    rule: The pairing page's Content-Security-Policy allows its one <style> block by the SHA-256 of that block's exact bytes.
+    enforced_by:
+      - test: cmd/gofastr/internal/devcmd.TestPreviewLoginPolicyHashesItsStyle
   - id: pairing-code-must-match
     rule: "The pairing POST sets the session cookie only when the first code value in a form body of at most 1024 bytes equals the pairing code exactly; an HTTPS same-origin attempt with any other code gets 401, a POST without the preview's single https Origin gets 403, a request without exactly one https X-Forwarded-Proto gets 404, and none of them sets a cookie."
     enforced_by:

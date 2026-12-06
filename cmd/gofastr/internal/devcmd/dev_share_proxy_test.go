@@ -1,6 +1,8 @@
 package devcmd
 
 import (
+	"crypto/sha256"
+	"encoding/base64"
 	"fmt"
 	"io"
 	"net/http"
@@ -19,7 +21,7 @@ const testPreviewHost = "example-preview.trycloudflare.com"
 func testPreview(t *testing.T, routes string, app http.Handler) *previewGateway {
 	t.Helper()
 	t.Setenv(devpreview.OriginKeyEnv, "test-origin")
-	origin := httptest.NewServer(devpreview.Origin(app, false))
+	origin := httptest.NewServer(devpreview.Origin(app, nil))
 	t.Cleanup(origin.Close)
 	ready := &atomic.Bool{}
 	ready.Store(true)
@@ -224,5 +226,80 @@ func TestPreviewGatewayExpiresAndRevokes(t *testing.T) {
 	restarted.session = "new-session"
 	if w := previewResponse(restarted, r); w.Code != http.StatusUnauthorized {
 		t.Fatalf("previous run's session accepted: %d", w.Code)
+	}
+}
+
+// previewReaches reports the status of a paired GET or HEAD for path and
+// whether the request reached the app.
+func previewReaches(t *testing.T, g *previewGateway, c *http.Cookie, called *atomic.Int32, method, path string) (int, bool) {
+	t.Helper()
+	before := called.Load()
+	r := previewRequest(method, path)
+	r.AddCookie(c)
+	w := previewResponse(g, r)
+	return w.Code, called.Load() != before
+}
+
+func countingApp(called *atomic.Int32) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		called.Add(1)
+		_, _ = fmt.Fprint(w, r.URL.Path)
+	})
+}
+
+func TestPreviewGatewayAllowsOnlyNormalizedPaths(t *testing.T) {
+	var called atomic.Int32
+	g := testPreview(t, "/assets/*", countingApp(&called))
+	c := pairPreview(t, g)
+	if code, reached := previewReaches(t, g, c, &called, http.MethodGet, "/assets/logo.png"); code != http.StatusOK || !reached {
+		t.Fatalf("/assets/logo.png: got %d (reached app %v), want 200 from the app", code, reached)
+	}
+	for _, path := range []string{"/assets//logo.png", "/assets/./logo.png"} {
+		if code, reached := previewReaches(t, g, c, &called, http.MethodGet, path); code != http.StatusNotFound || reached {
+			t.Errorf("%s: got %d (reached app %v), want 404 before the app", path, code, reached)
+		}
+	}
+}
+
+func TestPreviewGatewayServesRuntimeModules(t *testing.T) {
+	var called atomic.Int32
+	g := testPreview(t, "", countingApp(&called))
+	c := pairPreview(t, g)
+	for _, method := range []string{http.MethodGet, http.MethodHead} {
+		for _, path := range []string{"/__gofastr/runtime/headless-menu.js", "/__gofastr/runtime/rpc.js", "/__gofastr/runtime/site_ping.js"} {
+			if code, reached := previewReaches(t, g, c, &called, method, path); code != http.StatusOK || !reached {
+				t.Errorf("%s %s: got %d (reached app %v), want 200 from the app", method, path, code, reached)
+			}
+		}
+	}
+	for _, path := range []string{"/__gofastr/runtime/", "/__gofastr/runtime/.js", "/__gofastr/runtime/menu.css",
+		"/__gofastr/runtime/a.b.js", "/__gofastr/runtime/x/y.js", "/__gofastr/runtime/../admin.js",
+		"/__gofastr/runtime/%2e%2e.js", "/__gofastr/runtime/menu.js/", "/__gofastr/runtimeX/menu.js",
+		"/__gofastr/action", "/__gofastr/session", "/__gofastr/sse"} {
+		if code, reached := previewReaches(t, g, c, &called, http.MethodGet, path); code != http.StatusNotFound || reached {
+			t.Errorf("%s: got %d (reached app %v), want 404 before the app", path, code, reached)
+		}
+	}
+	r := previewRequest(http.MethodPost, "/__gofastr/runtime/headless-menu.js")
+	r.AddCookie(c)
+	r.Header.Set("Origin", "https://"+testPreviewHost)
+	before := called.Load()
+	if w := previewResponse(g, r); w.Code != http.StatusNotFound || called.Load() != before {
+		t.Fatalf("POST to a runtime module: got %d, want 404 before the app", w.Code)
+	}
+}
+
+func TestPreviewLoginPolicyHashesItsStyle(t *testing.T) {
+	for i, page := range previewLoginPages() {
+		_, rest, _ := strings.Cut(page.markup, "<style>")
+		css, _, closed := strings.Cut(rest, "</style>")
+		if !closed || strings.Count(page.markup, "<style") != 1 || css == "" {
+			t.Fatalf("page %d: want exactly one non-empty <style> block", i)
+		}
+		sum := sha256.Sum256([]byte(css))
+		want := "style-src 'sha256-" + base64.StdEncoding.EncodeToString(sum[:]) + "';"
+		if !strings.Contains(page.policy, want) {
+			t.Errorf("page %d: policy %q does not allow its <style> bytes (%s)", i, page.policy, want)
+		}
 	}
 }

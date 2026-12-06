@@ -20,7 +20,7 @@ func TestOriginTreatsPreviewAsExternal(t *testing.T) {
 		{"interactive setup", "test-origin", "127.0.0.1:1234", true, false, 404},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			h := Origin(expectPreviewIdentity(t, tc.proxied), tc.setup)
+			h := Origin(expectPreviewIdentity(t, tc.proxied), func() bool { return tc.setup })
 			r := httptest.NewRequest(http.MethodGet, "/", nil)
 			r.RemoteAddr = tc.addr
 			if tc.key != "" {
@@ -53,7 +53,7 @@ func TestOriginRejectsDuplicateKeys(t *testing.T) {
 	t.Setenv(OriginKeyEnv, "test-origin")
 	h := Origin(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
 		t.Error("duplicate preview keys reached the app")
-	}), false)
+	}), nil)
 	r := httptest.NewRequest(http.MethodGet, "/", nil)
 	r.RemoteAddr = "127.0.0.1:1234"
 	r.Header.Add(OriginKeyHeader, "test-origin")
