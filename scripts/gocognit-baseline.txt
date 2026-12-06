@@ -1543,8 +1543,6 @@
 20 core/config/scope_regression_test.go TestContradictoryBounds
 19 core/config/scope_regression_test.go TestRepeatedBounds
 19 core/dotenv/dotenv.go isValidKey
-22 core/dotenv/dotenv.go parse
-29 core/dotenv/expand.go (*expander).expand
 24 core/fanout/subscriber_queue.go dropOldestQueue
 19 core/featureflag/sweep_featureflag_test.go TestSweepFeatureflagStoreParity
 22 core/handler/bind.go Bind
