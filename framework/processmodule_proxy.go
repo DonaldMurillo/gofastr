@@ -13,7 +13,6 @@ import (
 	"net/textproto"
 	"slices"
 	"strconv"
-	"strings"
 	"sync/atomic"
 	"time"
 
@@ -24,6 +23,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/router"
 	"github.com/DonaldMurillo/gofastr/framework/tenant"
 	"github.com/DonaldMurillo/gofastr/framework/uihost/uinoderender"
+	"github.com/DonaldMurillo/gofastr/internal/headerlist"
 )
 
 const proxyRetryAfter = "1"
@@ -155,11 +155,7 @@ func buildHTTPRequestParams(r *http.Request, moduleName, routeID, requestID, del
 	for k, listValued := range moduleProxyAllowedHeaders {
 		var v string
 		if listValued {
-			lines := r.Header.Values(k)
-			if slices.Contains(lines, "") {
-				lines = slices.DeleteFunc(slices.Clone(lines), func(line string) bool { return line == "" })
-			}
-			v = strings.Join(lines, ", ")
+			v = headerlist.Combined(r.Header, k)
 		} else {
 			v = r.Header.Get(k)
 		}
