@@ -1,6 +1,13 @@
 version: v0.99.1
 title: SQL builder and config bounds validation, JSON cursor refusal, nullable SDK results and export checks
 notes:
+  - change: "BREAKING - store.Computed refuses conflicting redeclarations"
+    breaking: true
+    hits: review
+    guidance: "For each fully qualified computed name, use the same reducer and dependencies in the same order at every declaration. If two computed values need different reducers or dependencies, give them different names."
+    find:
+      uses:
+        - gofastr/core-ui/store.Computed
   - change: "BREAKING - harness repository secrets follow dotenv quoting"
     breaking: true
     nodetect: "Repository secrets files are local to each checkout and may not be present in source control."
