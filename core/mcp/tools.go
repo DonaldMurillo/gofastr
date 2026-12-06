@@ -20,6 +20,8 @@ type toolsCallParams struct {
 	Name      string          `json:"name"`
 	Arguments json.RawMessage `json:"arguments,omitempty"`
 	Meta      json.RawMessage `json:"_meta,omitempty"`
+	InputResponses json.RawMessage `json:"inputResponses,omitempty"`
+	RequestState string `json:"requestState,omitempty"`
 }
 
 type toolsCallResult struct {
@@ -80,6 +82,9 @@ func (s *Server) handleToolsCall(ctx context.Context, req Request) Response {
 		return newErrorResponse(req.ID, ErrInvalidParams, "invalid params: "+err.Error())
 	}
 	ctx = context.WithValue(ctx, requestMetaKey{}, meta)
+	if isModern(ctx) {
+		ctx = context.WithValue(ctx, formCallKey{}, formCall{params.Name, args, params.Meta, params.InputResponses, params.RequestState})
+	}
 
 	result, err := s.callTool(ctx, params.Name, args)
 	if err != nil {
@@ -100,6 +105,9 @@ func (s *Server) handleToolsCall(ctx context.Context, req Request) Response {
 		return newErrorResponse(req.ID, ErrInternalError, "internal tool error")
 	}
 
+	if pending, ok := result.(formPending); ok && isModern(ctx) {
+		return newSuccessResponse(req.ID, pending)
+	}
 	out, err := normalizeToolResult(result)
 	if err != nil {
 		return newErrorResponse(req.ID, ErrInternalError, "internal tool error")
