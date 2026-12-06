@@ -70,7 +70,7 @@ Run `gofastr help` for an overview or `gofastr <command> --help` for every flag.
 - **`gofastr generate client`**: rebuild `entities/client/client.go` from `entities/*.go` (`--force`, `--dry-run`, `--json`).
 - **`gofastr generate sdk`**: generate a Go module and JS/TS client from your entities or `--from-openapi <path|url>` ([sdk](sdk.md)).
 - **`gofastr generate cli`**: generate a branded customer terminal client with scoped API-token auth ([app-cli](app-cli.md)).
-- **`gofastr pack [app-dir]`**: export a best-effort, lossy `gofastr.yml` snapshot of an app's declarable shape.
+- **`gofastr pack [app-dir]`**: export a best-effort, lossy `gofastr.yml` snapshot of an app's declarable shape (reads secrets back from `.env` when present, and fails if `.env` is malformed or unreadable).
 - **`gofastr unmount <package>`** / **`gofastr remount <package>`**: copy a GoFastr package into your repo to customize it, or switch back ([unmount](unmount.md)).
 
 ## Database & shipping
