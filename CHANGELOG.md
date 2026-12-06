@@ -26,6 +26,12 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Added
 
+- **`dotenv.SplitAssignment`, `dotenv.ParseLiteralValue` and
+  `dotenv.ValidateLine`.** Split an assignment with an optional `export`
+  prefix, read its quotes and escapes without expanding variable references,
+  or check a line for NUL bytes
+  ([#1018](https://github.com/DonaldMurillo/gofastr/pull/1018)).
+
 - **Apps on a local network** ([local-network](framework/docs/content/local-network.md)).
   `framework.TLSConfig.LocalCA` serves HTTPS from a private certificate
   authority limited to local names and private addresses; install its
@@ -522,6 +528,15 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- **BREAKING:** `gofastr harness` reads `export KEY=value` and decodes
+  double-quoted escapes in `.harness-secrets/env`. A provider-key line
+  with an unclosed quote, a trailing backslash inside double quotes, or
+  any text after the closing quote, including a comment, now rejects the
+  file. Move comments to their own lines and use single quotes when
+  escapes should stay literal. A newly read `export` key can change the
+  set of keys the harness asks you to approve. The harness also rejects
+  NUL bytes before asking for consent
+  ([#1018](https://github.com/DonaldMurillo/gofastr/pull/1018)).
 - **`i18n.Negotiate`** now honors every `Accept-Language` header line, so
   a higher-quality locale on a later line can win. ([#1014](https://github.com/DonaldMurillo/gofastr/pull/1014))
 - **Static ETag preconditions now read every `If-Match` and `If-None-Match`
