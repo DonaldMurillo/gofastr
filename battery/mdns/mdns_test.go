@@ -516,23 +516,35 @@ func TestProbesAskForMulticastAnswers(t *testing.T) {
 	}
 }
 
-// A responder that cannot send a single probe does not claim the name.
+// A responder claims the name only when every one of the three probe
+// rounds got a probe out, not when the network fails part way.
 func TestNoClaimWithoutAProbe(t *testing.T) {
-	c := &failingConn{fakeConn: newFakeConn()}
-	r := newResponder("shop.local.", []conn{c}, ourAddrs, quiet())
-	r.interval = time.Millisecond
-	if err := r.start(context.Background()); !errors.Is(err, errNoProbe) {
-		t.Errorf("start = %v, want errNoProbe", err)
+	for ok := range probes {
+		c := &failingConn{fakeConn: newFakeConn()}
+		c.sends.Store(int64(ok))
+		r := newResponder("shop.local.", []conn{c}, ourAddrs, quiet())
+		r.interval = time.Millisecond
+		if err := r.start(context.Background()); !errors.Is(err, errNoProbe) {
+			t.Errorf("with %d probes sent: start = %v, want errNoProbe", ok, err)
+			r.stop()
+		}
 	}
 }
 
-// failingConn sends nothing and fails every read until it is closed.
+// failingConn sends only its first sends packets, and fails every read
+// until it is closed.
 type failingConn struct {
 	*fakeConn
 	reads atomic.Int64
+	sends atomic.Int64
 }
 
-func (f *failingConn) send([]byte, int, *net.UDPAddr) error { return errors.New("network is down") }
+func (f *failingConn) send(b []byte, ifIndex int, dst *net.UDPAddr) error {
+	if f.sends.Add(-1) < 0 {
+		return errors.New("network is down")
+	}
+	return f.fakeConn.send(b, ifIndex, dst)
+}
 
 func (f *failingConn) read([]byte) (int, int, *net.UDPAddr, error) {
 	f.reads.Add(1)

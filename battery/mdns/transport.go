@@ -84,6 +84,7 @@ type mconn struct {
 	udp    *net.UDPConn
 	ctl    control
 	recv   recvFunc
+	write  writeFunc
 	grp    *net.UDPAddr
 	ifaces []net.Interface
 	mu     sync.Mutex
@@ -93,11 +94,18 @@ type mconn struct {
 // 0 where the platform does not say.
 type recvFunc func(b []byte) (n, ifIndex int, src net.Addr, err error)
 
+// writeFunc sends b to dst out of interface ifIndex (0: the one the
+// routing table picks). The index goes in the packet's control message,
+// which also steers a unicast reply where the platform honours it;
+// IP_MULTICAST_IF steers only multicast.
+type writeFunc func(b []byte, ifIndex int, dst net.Addr) error
+
 // family is what openGroup needs from ipv4 or ipv6.
 type family struct {
 	ctl     control
 	setHops func(int) error
 	recv    recvFunc
+	write   writeFunc
 }
 
 func open4(ifaces []net.Interface) (*mconn, error) { return openGroup("udp4", group4, ifaces) }
@@ -110,11 +118,28 @@ func wrap(u *net.UDPConn, network string) family {
 	if network == "udp6" {
 		pc := ipv6.NewPacketConn(u)
 		_ = pc.SetControlMessage(ipv6.FlagInterface, true)
-		return family{pc, pc.SetMulticastHopLimit, recvWith(pc.ReadFrom, func(cm *ipv6.ControlMessage) int { return cm.IfIndex })}
+		return family{pc, pc.SetMulticastHopLimit,
+			recvWith(pc.ReadFrom, func(cm *ipv6.ControlMessage) int { return cm.IfIndex }),
+			writeWith(pc.WriteTo, func(i int) *ipv6.ControlMessage { return &ipv6.ControlMessage{IfIndex: i} })}
 	}
 	pc := ipv4.NewPacketConn(u)
 	_ = pc.SetControlMessage(ipv4.FlagInterface, true)
-	return family{pc, pc.SetMulticastTTL, recvWith(pc.ReadFrom, func(cm *ipv4.ControlMessage) int { return cm.IfIndex })}
+	return family{pc, pc.SetMulticastTTL,
+		recvWith(pc.ReadFrom, func(cm *ipv4.ControlMessage) int { return cm.IfIndex }),
+		writeWith(pc.WriteTo, func(i int) *ipv4.ControlMessage { return &ipv4.ControlMessage{IfIndex: i} })}
+}
+
+// writeWith adapts an ipv4 or ipv6 PacketConn's WriteTo, naming the
+// outgoing interface in the control message when there is one.
+func writeWith[M any](write func([]byte, *M, net.Addr) (int, error), cm func(int) *M) writeFunc {
+	return func(b []byte, ifIndex int, dst net.Addr) error {
+		var m *M
+		if ifIndex != 0 {
+			m = cm(ifIndex)
+		}
+		_, err := write(b, m, dst)
+		return err
+	}
 }
 
 // recvWith adapts an ipv4 or ipv6 PacketConn's ReadFrom, whose control
@@ -140,7 +165,7 @@ func openGroup(network string, grp *net.UDPAddr, ifaces []net.Interface) (*mconn
 	f := wrap(udp, network)
 	_ = f.setHops(255)
 	_ = f.ctl.SetMulticastLoopback(true)
-	c := &mconn{udp: udp, ctl: f.ctl, recv: f.recv, grp: grp, ifaces: ifaces[first : first+1 : first+1]}
+	c := &mconn{udp: udp, ctl: f.ctl, recv: f.recv, write: f.write, grp: grp, ifaces: ifaces[first : first+1 : first+1]}
 	for _, ifc := range ifaces[first+1:] {
 		if f.ctl.JoinGroup(&ifc, grp) == nil {
 			c.ifaces = append(c.ifaces, ifc)
@@ -180,8 +205,7 @@ func (c *mconn) send(b []byte, ifIndex int, dst *net.UDPAddr) error {
 			return err
 		}
 	}
-	_, err := c.udp.WriteTo(b, dst)
-	return err
+	return c.write(b, ifIndex, dst)
 }
 
 func (c *mconn) group() *net.UDPAddr     { return c.grp }

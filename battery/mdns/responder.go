@@ -29,8 +29,8 @@ const (
 // the name while it is being probed.
 var ErrNameTaken = errors.New("mdns: another device on the network already answers for this name")
 
-// errNoProbe is start's error when no probe could be sent at all.
-var errNoProbe = errors.New("mdns: no probe could be sent, so a device that already holds the name could not be noticed")
+// errNoProbe is start's error when a round of probing sent nothing.
+var errNoProbe = errors.New("mdns: a probe could not be sent, so a device that already holds the name might not be noticed")
 
 // responder answers for one name on a set of multicast sockets.
 type responder struct {
@@ -115,10 +115,13 @@ func (r *responder) whileClaimed(send func()) {
 	}
 }
 
+// probe sends the three probes, failing with errNoProbe when one round
+// gets no probe out on any interface.
 func (r *responder) probe(ctx context.Context) error {
-	sent := 0
 	for range probes {
-		sent += r.sendProbes()
+		if r.sendProbes() == 0 {
+			return errNoProbe
+		}
 		select {
 		case <-r.conflict:
 			return ErrNameTaken
@@ -126,9 +129,6 @@ func (r *responder) probe(ctx context.Context) error {
 			return ctx.Err()
 		case <-time.After(r.interval):
 		}
-	}
-	if sent == 0 {
-		return errNoProbe
 	}
 	select {
 	case <-r.conflict:
