@@ -522,6 +522,8 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- **`i18n.Negotiate`** now honors every `Accept-Language` header line, so
+  a higher-quality locale on a later line can win. ([#1014](https://github.com/DonaldMurillo/gofastr/pull/1014))
 - **Session redirects, Kiln's HTML fallback, and the `gofastr dev` hold
   page honor split `Accept` headers.** `auth.RequireSession(auth.WithRedirectOnFail(...))`,
   Kiln's `live.Live` fallback, and the hold page now recognize HTML on a
