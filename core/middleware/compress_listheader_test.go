@@ -76,6 +76,22 @@ func TestCompressReadsEveryIfMatchLine(t *testing.T) {
 	}
 }
 
+func TestCompressSkipsBlankETagLines(t *testing.T) {
+	h := Compress()(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		for _, name := range []string{"If-Match", "If-None-Match"} {
+			if got := r.Header.Get(name); got != `"abc"` {
+				t.Errorf("handler %s = %q, want %q", name, got, `"abc"`)
+			}
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	req := gzipReq("/a.js")
+	for _, name := range []string{"If-Match", "If-None-Match"} {
+		req.Header[name] = []string{" \t", `"abc-gzip"`, " "}
+	}
+	h.ServeHTTP(httptest.NewRecorder(), req)
+}
+
 // TestCompressHoldsImmutableOnSecondLine: an immutable directive on a
 // second Cache-Control line is as immutable as one on the first; the
 // writer read only the first line, so such a body was streamed rather

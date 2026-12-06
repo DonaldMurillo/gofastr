@@ -4,9 +4,16 @@ code:
   - internal/headerlist/
 invariants:
   - id: field-lines-join-as-one-list
-    rule: Combined returns "" for no field line, the only line unchanged for one, and the non-empty lines joined with ", " for more, so a quoted token cut short on one line cannot run into the next line's.
+    rule: Combined joins the retained field lines in order with ", ", preserving their bytes, so a quoted token cut short on one line cannot run into the next line's.
     enforced_by:
       - test: internal/headerlist.TestCombinedJoinsEveryFieldLine
+  - id: ows-only-field-lines-are-absent
+    rule: Combined discards empty lines and lines containing only HTTP optional whitespace (space or horizontal tab), returning the empty string when no line remains.
+    enforced_by:
+      - test: internal/headerlist.TestCombinedJoinsEveryFieldLine
+      - test: core/static.TestBlankETagPreconditionsFallBackToDates
+      - test: core/middleware.TestCompressSkipsBlankETagLines
+      - test: framework.TestProxyPreservesListHeaderLines
   - id: one-field-line-joiner
     rule: core/static's If-Match and If-None-Match reads, NormalizeETagPreconditions, Compress's gzip ETag rewrite and the process-module proxy's list-valued request headers join field lines through headerlist.Combined and keep no joiner of their own.
     enforced_by:
