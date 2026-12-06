@@ -1619,7 +1619,6 @@
 21 core/mediatype/accept.go acceptRanges
 22 core/middleware/compress.go (*compressWriter).Write
 21 core/middleware/compress.go (*compressWriter).finish
-28 core/middleware/compress.go Compress
 20 core/middleware/compress.go acceptsGzip
 46 core/middleware/compress_readfrom_test.go TestCompressCopyKeepsFinalReadError
 34 core/middleware/compress_readfrom_test.go TestCompressEmptyCopyKeepsStatus
@@ -1699,14 +1698,12 @@
 23 core/settings/unmounted.go setSection
 23 core/settings/unmounted.go withoutSection
 27 core/settings/unmounted_crlf_test.go TestUnmountedHeaderLineEndings
-16 core/static/cache.go preconditionStatus
 16 core/static/dir_redirect_test.go TestDirectoryWithoutSlashRedirects
 18 core/static/mount_test.go TestMountWithPrefixServes
 17 core/static/range_test.go TestHeadIgnoresRange
 28 core/static/range_test.go TestRangeAnswers206
 23 core/static/spa_extension_test.go TestSPAFallbackOnlyForExtensionlessPaths
 45 core/static/static.go Handler
-35 core/static/static.go serveFile
 16 core/static/sweep_static_test.go TestSweepBackgroundHashPanicCostsOnlyTheETag
 20 core/stream/closehook_panic_security_test.go TestWSCloseHookRedPanicScrubbed
 19 core/stream/connset_test.go TestConnSetUnregisterEndsEachWatcher
@@ -3033,7 +3030,6 @@
 16 framework/uihost/manifestjs.go (*UIHost).manifestFor
 29 framework/uihost/mount.go (*UIHost).Mount
 25 framework/uihost/mount.go (*UIHost).mountPageLLMMD
-34 framework/uihost/mount.go (*UIHost).serveOrRender
 20 framework/uihost/nav_csp_e2e_test.go TestCrossShellNavigationRaisesNoPolicyViolation
 34 framework/uihost/notfound_effective_title_test.go TestNotFoundEffectiveTitles
 18 framework/uihost/notfound_route_meta_test.go TestNotFoundOutcomeCarriesNoRouteMeta

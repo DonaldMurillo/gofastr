@@ -514,13 +514,20 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- **Static ETag preconditions now read every `If-Match` and `If-None-Match`
+  header line.** `core/static` (`static.PreconditionStatus`,
+  `static.NormalizeETagPreconditions`, `static.IfNoneMatch`),
+  `framework/uihost` (`StaticFS`, `StaticDir`, and versioned assets), and
+  `core/middleware` (`Compress`) now read all field lines instead of only
+  `Header.Get`, preventing false `412`s and missed `304`s on split header
+  lists across seekable and non-seekable paths
+  ([#1016](https://github.com/DonaldMurillo/gofastr/pull/1016)).
 - **`live.Live.ServeHTTP` preserves app route streaming with Kiln's HTML
   fallback enabled.** Non-404 responses pass through as the handler writes and
   flushes. App headers such as CSP replace matching Kiln headers instead of
   being appended, just as without the fallback. Eligible HTML `GET` and
   `HEAD` requests that return 404 still receive the widget host page
   ([#1010](https://github.com/DonaldMurillo/gofastr/pull/1010)).
-
 - **`ui.LineChart`, `ui.PieChart` and `ui.Sparkline` mark their insides
   internal.** Their lines, areas, slices, axis and legend labels, legend
   swatches and a donut's center text now carry `data-cui-internal`, as
