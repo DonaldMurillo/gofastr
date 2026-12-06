@@ -553,6 +553,15 @@ few lines, and link the PR or the docs page for the rest.
   dependencies for that name, or give the other computed value a new name.
   Later edits to the caller's dependency slice no longer change the rendered
   list. ([#1024](https://github.com/DonaldMurillo/gofastr/pull/1024))
+- **`framework.EntityOpenAPI` and `openapi.Spec.AddPath`** document
+  catch-all routes with one required path parameter instead of adding a
+  separate `path...` parameter. A catch-all that shares a path item with a
+  same-method single-segment operation, or whose template differs from the
+  path item's, is listed under `x-gofastr-catch-all-operations`; the
+  single-segment operation keeps its standard method key in either
+  registration order.
+  Regenerate external clients from the updated OpenAPI document.
+  ([#1025](https://github.com/DonaldMurillo/gofastr/pull/1025))
 - **`i18n.Negotiate`** now honors every `Accept-Language` header line, so
   a higher-quality locale on a later line can win. ([#1014](https://github.com/DonaldMurillo/gofastr/pull/1014))
 - **Static ETag preconditions now read every `If-Match` and `If-None-Match`

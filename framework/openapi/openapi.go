@@ -15,6 +15,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/entity"
 	"github.com/DonaldMurillo/gofastr/framework/filter"
 	"github.com/DonaldMurillo/gofastr/internal/casing"
+	"github.com/DonaldMurillo/gofastr/internal/routepattern"
 )
 
 // EntityOpenAPI builds the spec for every registered entity, with an
@@ -980,28 +981,8 @@ func addCustomEndpoints(s *openapi.Spec, ent *entity.Entity, schemaName, tagName
 		customOp.OperationID = DefaultEndpointToolName(schemaName, method, EntityEndpointPath(ent, endpoint.Path))
 		customOp.Tags = []string{tagName}
 
-		pathParams := map[string]bool{}
-		for seg := range strings.SplitSeq(EntityEndpointPath(ent, endpoint.Path), "/") {
-			if strings.HasPrefix(seg, "{") && strings.HasSuffix(seg, "}") {
-				pathParams[seg[1:len(seg)-1]] = true
-			}
-		}
-		inQuery := endpoint.SDK && (method == "GET" || method == "DELETE")
-		var body []schema.Field
-		for _, f := range endpoint.InputSchema {
-			switch {
-			case pathParams[f.Name]:
-				customOp.AddParameter(f.Name, "path", "", true, openapi.FieldToSchema(f))
-			case inQuery:
-				customOp.AddParameter(f.Name, "query", "", f.Required, openapi.FieldToSchema(f))
-			default:
-				body = append(body, f)
-			}
-		}
-		if len(body) > 0 && method != "GET" && method != "HEAD" {
-			customOp.SetRequestBody("application/json", openapi.FieldsToSchema(body), true)
-		}
-
+		path := EntityEndpointRoutePath(ent, endpoint.Path, apiPrefix)
+		addCustomEndpointInputs(customOp, endpoint, method, path)
 		if !endpoint.Public {
 			customOp.AddSecurity("bearerAuth", nil)
 			customOp.AddSecurity("cookieAuth", nil)
@@ -1014,18 +995,44 @@ func addCustomEndpoints(s *openapi.Spec, ent *entity.Entity, schemaName, tagName
 		default:
 			customOp.AddResponse(403, "A cross-site form post", errorRef)
 		}
-		out := EndpointOutputSchema(endpoint)
-		if len(endpoint.OutputSchema) == 0 {
-			name, list := strings.CutPrefix(endpoint.Returns, "[]")
-			if components[name] {
-				out = map[string]any{"$ref": "#/components/schemas/" + name}
-				if list {
-					out = map[string]any{"type": "array", "items": out}
-				}
-			}
-		}
-		customOp.AddResponse(200, "OK", out)
-		s.AddPath(method, EntityEndpointRoutePath(ent, endpoint.Path, apiPrefix), *customOp)
+		customOp.AddResponse(200, "OK", customEndpointResult(endpoint, components))
+		s.AddPath(method, path, *customOp)
 	}
 	return gated
+}
+
+func addCustomEndpointInputs(op *openapi.Operation, endpoint entity.Endpoint, method, path string) {
+	pathParams := map[string]bool{}
+	for seg := range strings.SplitSeq(path, "/") {
+		if name, _, ok := routepattern.Wildcard(seg); ok {
+			pathParams[name] = true
+		}
+	}
+	inQuery := endpoint.SDK && (method == http.MethodGet || method == http.MethodDelete)
+	var body []schema.Field
+	for _, f := range endpoint.InputSchema {
+		switch {
+		case pathParams[f.Name]:
+			op.AddParameter(f.Name, "path", "", true, openapi.FieldToSchema(f))
+		case inQuery:
+			op.AddParameter(f.Name, "query", "", f.Required, openapi.FieldToSchema(f))
+		default:
+			body = append(body, f)
+		}
+	}
+	if len(body) > 0 && method != http.MethodGet && method != http.MethodHead {
+		op.SetRequestBody("application/json", openapi.FieldsToSchema(body), true)
+	}
+}
+
+func customEndpointResult(endpoint entity.Endpoint, components map[string]bool) map[string]any {
+	name, list := strings.CutPrefix(endpoint.Returns, "[]")
+	if len(endpoint.OutputSchema) != 0 || !components[name] {
+		return EndpointOutputSchema(endpoint)
+	}
+	out := map[string]any{"$ref": "#/components/schemas/" + name}
+	if list {
+		return map[string]any{"type": "array", "items": out}
+	}
+	return out
 }
