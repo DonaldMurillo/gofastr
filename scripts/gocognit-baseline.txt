@@ -1561,9 +1561,7 @@
 36 core/handler/tool.go bindToolParams
 28 core/i18n/check.go CheckCatalog
 35 core/i18n/date.go (cldrMatch).dateField
-27 core/i18n/i18n.go Negotiate
 19 core/i18n/i18n.go flatten
-37 core/i18n/i18n.go parseAcceptLanguage
 24 core/i18n/internal/cldrgen/main.go (*supplemental).periodsFor
 25 core/i18n/internal/cldrgen/main.go load
 27 core/i18n/internal/cldrgen/main.go loadSupplemental
