@@ -1,39 +1,60 @@
 package live
 
 import (
-	"bytes"
+	"io"
 	"net/http"
 )
 
-// capturingRecorder buffers a response so we can inspect status before
-// committing bytes to the real ResponseWriter. Used by serveApp's
-// fallback path: if the wrapped router returns 404 and the client wants
-// HTML, we discard the buffered 404 and emit the host page instead.
-type capturingRecorder struct {
-	header http.Header
-	body   bytes.Buffer
-	code   int
+type fallbackWriter struct {
+	http.ResponseWriter
+	code int
 }
 
-func newCapturingRecorder() *capturingRecorder {
-	return &capturingRecorder{header: http.Header{}, code: http.StatusOK}
-}
-
-func (r *capturingRecorder) Header() http.Header { return r.header }
-
-func (r *capturingRecorder) Write(b []byte) (int, error) { return r.body.Write(b) }
-
-func (r *capturingRecorder) WriteHeader(code int) { r.code = code }
-
-// flushTo writes the captured response to a real ResponseWriter.
-func (r *capturingRecorder) flushTo(w http.ResponseWriter) {
-	for k, vs := range r.header {
-		for _, v := range vs {
-			w.Header().Add(k, v)
-		}
+func (w *fallbackWriter) WriteHeader(code int) {
+	if w.code != 0 {
+		return
 	}
-	if r.code != http.StatusOK {
-		w.WriteHeader(r.code)
+	if code != http.StatusNotFound {
+		//gofastr:allow(statusrange) forwards a handler's status unchanged; net/http validates it
+		w.ResponseWriter.WriteHeader(code)
 	}
-	_, _ = w.Write(r.body.Bytes())
+	if code >= 200 || code == http.StatusSwitchingProtocols {
+		w.code = code
+	}
 }
+
+func (w *fallbackWriter) Write(b []byte) (int, error) {
+	if w.code == http.StatusNotFound {
+		return len(b), nil
+	}
+	if w.code == 0 {
+		w.code = http.StatusOK
+	}
+	return w.ResponseWriter.Write(b)
+}
+
+func (w *fallbackWriter) ReadFrom(src io.Reader) (int64, error) {
+	if w.code == http.StatusNotFound {
+		return io.Copy(io.Discard, src)
+	}
+	n, err := io.Copy(w.ResponseWriter, src)
+	if n > 0 && w.code == 0 {
+		w.code = http.StatusOK
+	}
+	return n, err
+}
+
+func (w *fallbackWriter) FlushError() error {
+	if w.code == http.StatusNotFound {
+		return http.ErrNotSupported
+	}
+	err := http.NewResponseController(w.ResponseWriter).Flush()
+	if err == nil && w.code == 0 {
+		w.code = http.StatusOK
+	}
+	return err
+}
+
+func (w *fallbackWriter) Flush() { _ = w.FlushError() }
+
+func (w *fallbackWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
