@@ -8,7 +8,7 @@ on_change:
   - A new Config field or a new record type goes in local-network.md and battery/mdns/agents.md.
 invariants:
   - id: probe-before-claim
-    rule: The responder sends three probes, with the QU bit clear so a defender answers by multicast, before claiming the name; a response that gives the name an address this machine does not hold while it probes makes start return ErrNameTaken, close the sockets and announce nothing; records with this machine's own addresses, its own packets looped back among them, and TTL 0 goodbyes are no conflict; and when no probe could be sent at all, start fails without claiming.
+    rule: The responder sends three probes, with the QU bit clear so a defender answers by multicast, before claiming the name; a response that gives the name an address this machine does not hold while it probes makes start return ErrNameTaken, close the sockets and announce nothing; records with this machine's own addresses, its own packets looped back among them, and TTL 0 goodbyes are no conflict; and when one of the three rounds gets no probe out on any interface, start fails without claiming.
     enforced_by:
       - test: battery/mdns.TestResponderBacksOffATakenName
       - test: battery/mdns.TestResponderProbesAnnouncesAnswersAndSaysGoodbye
@@ -22,7 +22,8 @@ invariants:
       - test: battery/mdns.TestArrival
   - id: goodbye-goes-last
     rule: Claiming the name, every send that asserts it (announcements and replies) and the TTL 0 goodbye run under one lock, and a send runs only while the name is claimed, so nothing asserting the name leaves after the goodbye.
-    judge: Can this change let an announcement or reply for the name be sent after stop has sent the TTL 0 goodbye?
+    enforced_by:
+      - test: battery/mdns.TestGoodbyeGoesLast
   - id: simultaneous-probes-tie-break
     rule: A probe from another device for the name while the responder probes is compared as RFC 6762 section 8.2 says, sorted addresses A before AAAA and then by bytes, and the responder whose list compares lower fails with ErrNameTaken.
     enforced_by:
@@ -63,10 +64,11 @@ invariants:
     enforced_by:
       - test: battery/mdns.TestOpenSkipsAnInterfaceThatCannotJoin
   - id: answers-from-the-arrival-interface
-    rule: A reply carries the addresses of the interface the query came in on, as the platform names it, else the one joined interface whose link holds the sender (an IPv6 sender's zone or a subnet), and only the bound address when the app listens on one.
+    rule: A reply carries the addresses of the interface the query came in on, as the platform names it, else the one joined interface whose link holds the sender (an IPv6 sender's zone or a subnet), and only the bound address when the app listens on one. Every packet, a unicast reply included, names that interface in its write's control message, since IP_MULTICAST_IF steers only multicast.
     enforced_by:
       - test: battery/mdns.TestArrival
       - test: battery/mdns.TestBoundAddr
+      - test: battery/mdns.TestSendsNameTheOutgoingInterface
   - id: name-is-one-label
     rule: New accepts only one label of letters, digits and hyphens up to 63 bytes, with or without a trailing .local, and lowercases it.
     enforced_by:
