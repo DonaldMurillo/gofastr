@@ -1,5 +1,5 @@
 // Package secrets loads provider API keys from a repository's .harness-secrets/env file
-// (KEY=VALUE lines, # comments, optional quotes) into environment variables not already set.
+// into environment variables not already set.
 package secrets
 
 import (
@@ -9,6 +9,9 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/DonaldMurillo/gofastr/core/dotenv"
+	"github.com/DonaldMurillo/gofastr/internal/bom"
 )
 
 // LoadRepo is LoadFrom the working directory.
@@ -89,28 +92,32 @@ func readPending(r io.Reader, path string) ([]pair, error) {
 		return nil, fmt.Errorf("secrets: %s: file exceeds %d-byte limit", path, maxSecretsFileBytes)
 	}
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("secrets: %s: %w", path, err)
 	}
+	return parsePending(bom.Trim(string(body)), path)
+}
 
+func parsePending(body, path string) ([]pair, error) {
 	var pending []pair
 	lineNo := 0
-	for raw := range strings.Lines(string(body)) {
+	for raw := range strings.Lines(body) {
 		lineNo++
 		line := strings.TrimSpace(raw)
 		if line == "" || strings.HasPrefix(line, "#") {
 			continue
 		}
-		before, after, ok := strings.Cut(line, "=")
+		key, valRaw, ok := dotenv.SplitAssignment(line)
 		if !ok {
 			return nil, fmt.Errorf("secrets: %s:%d: missing '='", path, lineNo)
 		}
-		key := strings.TrimSpace(before)
-		val := strings.TrimSpace(after)
-		val = trimQuotes(val)
-		if val == "" {
+		if !isProviderCredentialKey(key) {
 			continue
 		}
-		if !isProviderCredentialKey(key) {
+		val, err := dotenv.ParseLiteralValue(valRaw)
+		if err != nil {
+			return nil, fmt.Errorf("secrets: %s:%d: %w", path, lineNo, err)
+		}
+		if val == "" {
 			continue
 		}
 		if _, present := os.LookupEnv(key); present {
@@ -142,16 +149,6 @@ func isEnvVarName(k string) bool {
 		}
 	}
 	return true
-}
-
-func trimQuotes(s string) string {
-	if len(s) >= 2 {
-		first, last := s[0], s[len(s)-1]
-		if (first == '"' && last == '"') || (first == '\'' && last == '\'') {
-			return s[1 : len(s)-1]
-		}
-	}
-	return s
 }
 
 // ErrInvalid reports a malformed secrets file.
