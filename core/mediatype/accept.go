@@ -3,6 +3,7 @@ package mediatype
 
 import (
 	"iter"
+	"net/http"
 	"slices"
 	"strings"
 )
@@ -17,6 +18,21 @@ func AcceptsAny(field string, types ...string) bool {
 		}
 	}
 	return false
+}
+
+// AcceptsAnyHeader applies AcceptsAny to every nonblank Accept field line.
+// present reports whether the header contains a nonblank Accept field line.
+func AcceptsAnyHeader(header http.Header, types ...string) (matches, present bool) {
+	for _, field := range header.Values("Accept") {
+		if strings.TrimSpace(field) == "" {
+			continue
+		}
+		present = true
+		if AcceptsAny(field, types...) {
+			return true, true
+		}
+	}
+	return false, present
 }
 
 // AcceptRanges splits an Accept field on commas outside quoted parameters.

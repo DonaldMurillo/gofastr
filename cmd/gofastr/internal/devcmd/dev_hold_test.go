@@ -27,7 +27,7 @@ func newTestHold(t *testing.T) *devHold {
 	return h
 }
 
-func holdGet(t *testing.T, addr, accept string) (*http.Response, string) {
+func holdGet(t *testing.T, addr, accept string, moreAccept ...string) (*http.Response, string) {
 	t.Helper()
 	req, err := http.NewRequest("GET", "http://"+addr+"/some/page", nil)
 	if err != nil {
@@ -35,6 +35,9 @@ func holdGet(t *testing.T, addr, accept string) (*http.Response, string) {
 	}
 	if accept != "" {
 		req.Header.Set("Accept", accept)
+	}
+	for _, line := range moreAccept {
+		req.Header.Add("Accept", line)
 	}
 	res, err := (&http.Client{Timeout: 5 * time.Second}).Do(req)
 	if err != nil {
@@ -93,6 +96,12 @@ func TestDevHoldMixedCaseHTML(t *testing.T) {
 			t.Errorf("Accept %q: HTML = %v, want %v", tc.accept, got, tc.want)
 		}
 	}
+	t.Run("split", func(t *testing.T) {
+		res, _ := holdGet(t, h.addr, "application/json", "Text/HTML charset=utf-8")
+		if got := res.Header.Get("Content-Type"); !strings.HasPrefix(got, "text/html") {
+			t.Errorf("split Accept: Content-Type = %q, want text/html", got)
+		}
+	})
 }
 
 func TestDevHoldReleaseFreesThePort(t *testing.T) {
