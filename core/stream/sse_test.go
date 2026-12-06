@@ -114,6 +114,34 @@ func TestContentTypeHeader(t *testing.T) {
 	}
 }
 
+func TestSSEWriterInitialFlushCommitsHeaders(t *testing.T) {
+	rec := httptest.NewRecorder()
+	sse := NewSSEWriter(rec)
+
+	sse.Flush()
+	if !rec.Flushed || rec.Body.Len() != 0 {
+		t.Fatalf("initial Flush: flushed = %t, body = %q; want a header-only flush", rec.Flushed, rec.Body.String())
+	}
+	if err := sse.WriteData("ready"); err != nil {
+		t.Fatalf("WriteData: %v", err)
+	}
+
+	res := rec.Result()
+	defer res.Body.Close()
+	for name, want := range map[string]string{
+		"Content-Type":  "text/event-stream",
+		"Cache-Control": "no-cache",
+		"Connection":    "keep-alive",
+	} {
+		if got := res.Header.Get(name); got != want {
+			t.Errorf("committed %s = %q, want %q", name, got, want)
+		}
+	}
+	if got, want := rec.Body.String(), "data: ready\n\n"; got != want {
+		t.Errorf("body = %q, want %q", got, want)
+	}
+}
+
 func TestCacheControlHeader(t *testing.T) {
 	rec := newFlushRecorder()
 	sse := NewSSEWriter(rec)
