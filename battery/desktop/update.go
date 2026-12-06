@@ -15,6 +15,7 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/battery/desktop/internal/update"
 	"github.com/DonaldMurillo/gofastr/internal/filelock"
+	"github.com/DonaldMurillo/gofastr/internal/textcut"
 )
 
 // UpdateConfig enables the auto-updater.
@@ -184,13 +185,6 @@ func (b *Battery) CheckForUpdates(ctx context.Context) (Update, error) {
 		return Update{}, ErrCancelled
 	}
 	return b.updaterFor().check(ctx)
-}
-
-func clipNotes(notes string) string {
-	if len(notes) <= updateNotesLimit {
-		return notes
-	}
-	return notes[:updateNotesLimit]
 }
 
 type resolved struct {
@@ -578,7 +572,7 @@ func (u *updater) check(ctx context.Context) (Update, error) {
 	if err != nil {
 		return Update{}, err
 	}
-	return Update{Available: r.newer, Version: r.release.Version, Notes: clipNotes(r.release.Notes)}, nil
+	return Update{Available: r.newer, Version: r.release.Version, Notes: textcut.Prefix(r.release.Notes, updateNotesLimit)}, nil
 }
 
 func (u *updater) notifyOnce(res Update) {

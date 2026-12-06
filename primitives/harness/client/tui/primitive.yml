@@ -56,9 +56,10 @@ invariants:
       - test: framework/experimental/harness/client/tui.TestCtrlOExpandsInPlaceAfterTheScrollbackCapTrims
       - test: framework/experimental/harness/client/tui.TestThinkingCollapsesWholeAfterTheScrollbackCapTrims
   - id: truncate-keeps-utf8
-    rule: truncate cuts on a rune boundary, so a truncated tool progress line or status line is valid UTF-8.
+    rule: truncate and summarizeArgs cut on rune boundaries, so truncating valid UTF-8 tool progress, status text or tool arguments does not split a character.
     enforced_by:
       - test: framework/experimental/harness/client/tui.TestProgressTruncationKeepsUTF8Whole
+      - test: framework/experimental/harness/client/tui.TestToolCallArgsRuneBoundary
   - id: local-slash-commands
     rule: The slash commands the client claims (clear, help, tasks, web, quit, profile, cost, health, model, compact) are answered without SendInput, and any other slash line is sent to the engine as SendInput.
     enforced_by:

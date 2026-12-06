@@ -8,9 +8,17 @@ func Ellipsis(s string, max int) string {
 	if len(s) <= max {
 		return s
 	}
+	return Prefix(s, max) + "…"
+}
+
+// Prefix returns at most max bytes of s, cut back to a rune boundary.
+func Prefix(s string, max int) string {
+	if len(s) <= max {
+		return s
+	}
 	cut := max
 	for cut > 0 && !utf8.RuneStart(s[cut]) {
 		cut--
 	}
-	return s[:cut] + "…"
+	return s[:cut]
 }

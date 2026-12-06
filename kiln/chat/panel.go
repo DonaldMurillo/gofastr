@@ -17,6 +17,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/core/router"
 	"github.com/DonaldMurillo/gofastr/internal/jsonexact"
+	"github.com/DonaldMurillo/gofastr/internal/textcut"
 	"github.com/DonaldMurillo/gofastr/kiln/journal"
 	"github.com/DonaldMurillo/gofastr/kiln/live"
 	"github.com/DonaldMurillo/gofastr/kiln/protocol"
@@ -1126,11 +1127,7 @@ func summarizeArgs(args map[string]any) string {
 	if err := enc.Encode(args); err != nil {
 		return "args=?"
 	}
-	s := strings.TrimSpace(buf.String())
-	if len(s) > 80 {
-		s = s[:80] + "…"
-	}
-	return s
+	return textcut.Ellipsis(strings.TrimSpace(buf.String()), 80)
 }
 
 func summarizeWorldEdit(payload json.RawMessage) string {

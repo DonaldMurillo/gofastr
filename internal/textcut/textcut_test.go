@@ -26,3 +26,20 @@ func TestEllipsisKeepsStringsAtOrUnderMax(t *testing.T) {
 		}
 	}
 }
+
+func TestPrefixCutsOnARuneBoundaryWithoutMarker(t *testing.T) {
+	for _, tc := range []struct {
+		max  int
+		want string
+	}{
+		{0, ""},
+		{2, "é"},
+		{3, "é"},
+		{5, "é本"},
+		{6, "é本a"},
+	} {
+		if got := Prefix("é本a", tc.max); got != tc.want {
+			t.Errorf("Prefix with a %d-byte budget = %q, want %q", tc.max, got, tc.want)
+		}
+	}
+}

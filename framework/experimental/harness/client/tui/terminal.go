@@ -21,6 +21,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/control/inproc"
 	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/engine"
 	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/ids"
+	"github.com/DonaldMurillo/gofastr/internal/textcut"
 )
 
 // TUI is the bundled terminal client: it attaches to an engine through inproc and renders to stdout in raw mode.
@@ -831,7 +832,7 @@ func (t *TUI) capScrollback() {
 func summarizeArgs(raw []byte) string {
 	s := string(raw)
 	if len(s) > 80 {
-		s = s[:77] + "…"
+		return textcut.Ellipsis(s, 77)
 	}
 	return s
 }
