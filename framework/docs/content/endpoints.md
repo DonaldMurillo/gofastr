@@ -31,6 +31,27 @@ Key behaviors:
 - **Independent of `Exposure.CRUD`:** setting `CRUD: false` disables only generated CRUD routes; declared `Endpoints` still mount, and an endpoint with `MCP: true` still registers its MCP tool regardless of `Exposure.MCP`.
 - **Reserved EntityUI paths:** if you use `framework/entityui`, custom entity endpoints cannot claim `POST _bulk`, `GET _export.csv`, or `POST _pick` — registration rejects collisions in either order.
 
+## Catch-all routes in OpenAPI
+
+A Go endpoint ending in `{path...}` appears in OpenAPI as `{path}`, with one
+required path parameter named `path`. Its description notes that the value may
+contain slashes. OpenAPI has no standard way to express a wildcard that spans
+multiple segments, so generated clients may not handle slash-containing values
+as intended.
+
+OpenAPI does not allow separate path items that differ only in wildcard names,
+such as `/files/{file}` and `/files/{path}`. When a catch-all would create
+such a path item or would repeat a method on the same path item, it goes under
+`x-gofastr-catch-all-operations` instead. The single-segment operation, if
+present, keeps its standard method key. A catch-all stays under a standard
+method key when its normalized template matches the path item's template and
+no single-segment operation of the same method uses that template shape.
+
+The extension uses lowercase method keys (such as `get`). Each entry contains
+`path` (the catch-all's OpenAPI template) and `operation` (the complete OpenAPI
+operation). GoFastr's API reference page lists these catch-all operations.
+Clients that ignore extensions do not see them.
+
 ## Auth and `MCPGate`
 
 Both the HTTP route and its MCP tool require a signed-in caller by default unless `Public: true` is set. The catch is that arbitrary HTTP route middleware (such as custom role or rate-limit wrappers) does **not** run on the MCP path—set `Endpoint.MCPGate` (or check permissions inside `MCPHandler`) whenever an endpoint needs authorization beyond being signed in.

@@ -531,13 +531,21 @@ few lines, and link the PR or the docs page for the rest.
 - **`stream.SSEWriter`** preserves caller-set `Cache-Control`, `Connection`, and
   valid `text/event-stream` content types, replacing missing or invalid-for-SSE
   content types with `text/event-stream`. ([#1033](https://github.com/DonaldMurillo/gofastr/pull/1033))
+- **`static.Handler` and `middleware.Compress`** skip space-and-tab-only lines
+  when combining ETag precondition headers.
+  For static files, a wholly blank `If-Match` or `If-None-Match` is treated
+  as absent, so the corresponding date precondition can apply. This also
+  applies to `framework/uihost` static assets and direct callers of
+  `static.PreconditionStatus` and `static.NormalizeETagPreconditions`.
+  ([#1035](https://github.com/DonaldMurillo/gofastr/pull/1035))
 - **`stream.SSEWriter.Flush`** now sends the SSE headers even when called
   before the first event. ([#1023](https://github.com/DonaldMurillo/gofastr/pull/1023))
-- **`ProcessModuleSupervisor.ProxyHandler`** joins all non-empty field lines of
-  `Accept`, `Accept-Language`, and `Accept-Encoding` in request order before
-  forwarding them to the child. A header with only empty lines is omitted.
+- **`ProcessModuleSupervisor.ProxyHandler`** joins `Accept`, `Accept-Language`,
+  and `Accept-Encoding` field lines in request order before forwarding them to
+  the child. It skips empty lines and lines containing only spaces or tabs,
+  and omits a header if no lines remain.
   See [Process modules](framework/docs/content/process-modules.md).
-  ([#1021](https://github.com/DonaldMurillo/gofastr/pull/1021), [#1028](https://github.com/DonaldMurillo/gofastr/pull/1028))
+  ([#1021](https://github.com/DonaldMurillo/gofastr/pull/1021), [#1028](https://github.com/DonaldMurillo/gofastr/pull/1028), [#1035](https://github.com/DonaldMurillo/gofastr/pull/1035))
 - **`search.Backend.Search` keeps prefix-matching the final query term when it
   repeats an earlier one.** `foo bar foo` no longer prefix-matches `bar` and
   returns `foo barn` on the Memory, SQLite FTS5 and Postgres backends
@@ -556,6 +564,15 @@ few lines, and link the PR or the docs page for the rest.
   dependencies for that name, or give the other computed value a new name.
   Later edits to the caller's dependency slice no longer change the rendered
   list. ([#1024](https://github.com/DonaldMurillo/gofastr/pull/1024))
+- **`framework.EntityOpenAPI` and `openapi.Spec.AddPath`** document
+  catch-all routes with one required path parameter instead of adding a
+  separate `path...` parameter. A catch-all that shares a path item with a
+  same-method single-segment operation, or whose template differs from the
+  path item's, is listed under `x-gofastr-catch-all-operations`; the
+  single-segment operation keeps its standard method key in either
+  registration order.
+  Regenerate external clients from the updated OpenAPI document.
+  ([#1025](https://github.com/DonaldMurillo/gofastr/pull/1025))
 - **`i18n.Negotiate`** now honors every `Accept-Language` header line, so
   a higher-quality locale on a later line can win. ([#1014](https://github.com/DonaldMurillo/gofastr/pull/1014))
 - **Static ETag preconditions now read every `If-Match` and `If-None-Match`
