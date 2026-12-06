@@ -522,6 +522,10 @@ few lines, and link the PR or the docs page for the rest.
   `Header.Get`, preventing false `412`s and missed `304`s on split header
   lists across seekable and non-seekable paths
   ([#1016](https://github.com/DonaldMurillo/gofastr/pull/1016)).
+- **`gofastr harness` and `gofastr harness mcp` read the first key from a
+  UTF-8 BOM-prefixed `.harness-secrets/env`.** Read errors now include the
+  secrets file path
+  ([#1011](https://github.com/DonaldMurillo/gofastr/pull/1011)).
 - **`live.Live.ServeHTTP` preserves app route streaming with Kiln's HTML
   fallback enabled.** Non-404 responses pass through as the handler writes and
   flushes. App headers such as CSP replace matching Kiln headers instead of
