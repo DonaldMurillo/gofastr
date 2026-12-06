@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -127,6 +128,17 @@ func TestPreviewRefusesEventStreams(t *testing.T) {
 	}
 }
 
+// setChildGOFASTREnv resolves env as exec.Cmd does, which keeps the last
+// value of a duplicate, and sets each GOFASTR_ entry for this test.
+func setChildGOFASTREnv(t *testing.T, env []string) {
+	t.Helper()
+	for _, kv := range (&exec.Cmd{Env: env}).Environ() {
+		if k, v, _ := strings.Cut(kv, "="); strings.HasPrefix(k, "GOFASTR_") {
+			t.Setenv(k, v)
+		}
+	}
+}
+
 func TestPreviewChildEnvDisablesDevSurfaces(t *testing.T) {
 	parent := []string{"GOFASTR_ENV=", "GOFASTR_DEV_MCP=1", "GOFASTR_DEV_MCP_EXPOSE=1",
 		"GOFASTR_DEV_LIVERELOAD=1", "GOFASTR_DEV_LIVERELOAD_EXPOSE=1", "GOFASTR_DEV_LAYOUT=1"}
@@ -139,12 +151,7 @@ func TestPreviewChildEnvDisablesDevSurfaces(t *testing.T) {
 		{"cloudflare", &devShare{opts: devShareOptions{mode: "cloudflare"}, gateway: &previewGateway{originKey: "test-origin"}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			child := &exec.Cmd{Env: tc.share.childEnv(BuildDevChildEnv(parent, "0.0.0.0:8080"))}
-			for _, kv := range child.Environ() { // the duplicate exec.Cmd keeps
-				if k, v, _ := strings.Cut(kv, "="); strings.HasPrefix(k, "GOFASTR_") {
-					t.Setenv(k, v)
-				}
-			}
+			setChildGOFASTREnv(t, tc.share.childEnv(BuildDevChildEnv(parent, "0.0.0.0:8080")))
 			if !dev.Enabled() {
 				t.Fatal("child is not in dev mode")
 			}
@@ -162,14 +169,53 @@ func TestPreviewChildEnvDisablesDevSurfaces(t *testing.T) {
 
 var errStopTunnel = errors.New("stop after recording")
 
-func TestQuickTunnelScrubsEnvironmentAndConfig(t *testing.T) {
-	record, home := t.TempDir(), t.TempDir()
+// leakyCloudflaredHome gives this test a HOME whose ~/.cloudflared/config.yml
+// names a tunnel, and TUNNEL_ variables that would name one too.
+func leakyCloudflaredHome(t *testing.T) string {
+	t.Helper()
+	home := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(home, ".cloudflared"), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(home, ".cloudflared", "config.yml"), []byte("tunnel: leak-named\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	for _, kv := range []string{"HOME=" + home, "USERPROFILE=" + home, "XDG_CONFIG_HOME=" + home,
+		"TUNNEL_TOKEN=leak-token", "TUNNEL_ORIGIN_CERT=" + filepath.Join(home, "cert.pem"), "TUNNEL_HOSTNAME=leak.example.com"} {
+		k, v, _ := strings.Cut(kv, "=")
+		t.Setenv(k, v)
+	}
+	return home
+}
+
+// recordedTunnelArgs reads the argv the fake cloudflared recorded and the
+// contents of the file its --config names.
+func recordedTunnelArgs(record string) (args []string, config []byte) {
+	raw, err := os.ReadFile(filepath.Join(record, "args"))
+	args = strings.Split(strings.TrimSpace(string(raw)), "\n")
+	if i := slices.Index(args, "--config"); err == nil && i >= 0 && i+1 < len(args) {
+		config, _ = os.ReadFile(args[i+1])
+	}
+	return args, config
+}
+
+// assertScrubbedCloudflaredEnv checks an environment the fake cloudflared
+// recorded holds PATH and nothing from the leaky HOME or TUNNEL_ variables.
+func assertScrubbedCloudflaredEnv(t *testing.T, file, path, home string) {
+	t.Helper()
+	env, err := os.ReadFile(file)
+	if err != nil || !strings.Contains(string(env), path) {
+		t.Fatalf("%s not recorded with PATH: %v", filepath.Base(file), err)
+	}
+	for _, leak := range []string{"TUNNEL_", "leak-", home} {
+		if strings.Contains(string(env), leak) {
+			t.Errorf("cloudflared %s holds %q", filepath.Base(file), leak)
+		}
+	}
+}
+
+func TestQuickTunnelScrubsEnvironmentAndConfig(t *testing.T) {
+	record := t.TempDir()
 	bin := fakeCloudflared(t, fmt.Sprintf(`
 if [ "$1" = --version ]; then export -p > '%[1]s/version-env'; printf 'cloudflared version 2026.9.2\n'; exit 0; fi
 printf '%%s\n' "$@" > '%[1]s/args'
@@ -177,11 +223,7 @@ export -p > '%[1]s/env'
 printf '%%s\n' 'INF | https://example-preview.trycloudflare.com |' >&2
 exec /bin/sleep 60
 `, record))
-	for _, kv := range []string{"HOME=" + home, "USERPROFILE=" + home, "XDG_CONFIG_HOME=" + home,
-		"TUNNEL_TOKEN=leak-token", "TUNNEL_ORIGIN_CERT=" + filepath.Join(home, "cert.pem"), "TUNNEL_HOSTNAME=leak.example.com"} {
-		k, v, _ := strings.Cut(kv, "=")
-		t.Setenv(k, v)
-	}
+	home := leakyCloudflaredHome(t)
 	if _, err := findCloudflared(t.Context()); err != nil {
 		t.Fatal(err)
 	}
@@ -192,11 +234,7 @@ exec /bin/sleep 60
 	var args []string
 	var config []byte
 	err := s.runQuickTunnel(func(context.Context, string, string, <-chan struct{}) error {
-		raw, err := os.ReadFile(filepath.Join(record, "args"))
-		args = strings.Split(strings.TrimSpace(string(raw)), "\n")
-		if i := slices.Index(args, "--config"); err == nil && i >= 0 && i+1 < len(args) {
-			config, _ = os.ReadFile(args[i+1])
-		}
+		args, config = recordedTunnelArgs(record)
 		return errStopTunnel
 	})
 	if !errors.Is(err, errStopTunnel) {
@@ -206,15 +244,7 @@ exec /bin/sleep 60
 		t.Errorf("cloudflared was not given an empty --config: args %q, config %q", args, config)
 	}
 	for _, name := range []string{"version-env", "env"} {
-		env, err := os.ReadFile(filepath.Join(record, name))
-		if err != nil || !strings.Contains(string(env), filepath.Dir(bin)) {
-			t.Fatalf("%s not recorded with PATH: %v", name, err)
-		}
-		for _, leak := range []string{"TUNNEL_", "leak-", home} {
-			if strings.Contains(string(env), leak) {
-				t.Errorf("cloudflared %s holds %q", name, leak)
-			}
-		}
+		assertScrubbedCloudflaredEnv(t, filepath.Join(record, name), filepath.Dir(bin), home)
 	}
 }
 
@@ -247,5 +277,23 @@ func TestPreviewLANAddressesAreLocalCAAddresses(t *testing.T) {
 	}
 	if !slices.Equal(slices.Sorted(slices.Values(got)), slices.Sorted(slices.Values(want))) {
 		t.Errorf("wildcard bind listed %v, localca.InterfaceAddrs has %v", got, want)
+	}
+}
+
+func TestPreviewLANAddressesFilterByBind(t *testing.T) {
+	addrs := []netip.Addr{netip.MustParseAddr("192.168.1.2"), netip.MustParseAddr("fd00::2"), netip.MustParseAddr("10.0.0.5")}
+	for _, tc := range []struct {
+		bind string
+		want []string
+	}{
+		{"0.0.0.0", []string{"192.168.1.2", "10.0.0.5"}},
+		{"::", []string{"192.168.1.2", "fd00::2", "10.0.0.5"}},
+		{"", []string{"192.168.1.2", "fd00::2", "10.0.0.5"}},
+		{"10.9.8.7", []string{"10.9.8.7"}},
+		{"fd00::9", []string{"fd00::9"}},
+	} {
+		if got := lanIPsFrom(tc.bind, addrs); !slices.Equal(got, tc.want) {
+			t.Errorf("bind %q listed %v, want %v", tc.bind, got, tc.want)
+		}
 	}
 }
