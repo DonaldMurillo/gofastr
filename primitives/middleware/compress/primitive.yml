@@ -18,12 +18,14 @@ invariants:
       - test: core/middleware.TestCompressSkipsSmallBody
       - test: core/middleware.TestCompressLeavesEncodedBodies
   - id: gzip-has-its-own-etag
-    rule: The gzip representation's ETag is the handler's with -gzip added, and an If-None-Match or If-Match naming it is turned back into the handler's tag before the handler runs.
+    rule: The gzip representation's ETag is the handler's with -gzip added, and an If-None-Match or If-Match naming it on any field line is turned back into the handler's tag before the handler runs.
     enforced_by:
       - test: core/middleware.TestCompressGivesGzipItsOwnETag
       - test: core/middleware.TestCompressRevalidatesGzipETag
       - test: core/middleware.TestCompressIfMatchGzipTag
       - test: core/middleware.TestCompressSuffixesGzipLookingETag
+      - test: core/middleware.TestCompressReadsEveryIfNoneMatchLine
+      - test: core/middleware.TestCompressReadsEveryIfMatchLine
   - id: flushed-strong-tag-turns-weak
     rule: A body under a strong ETag is held and compressed in one pass, and if the handler flushes it the tag turns weak.
     enforced_by:
