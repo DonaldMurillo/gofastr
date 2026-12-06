@@ -1,7 +1,9 @@
 package deploycmd
 
 import (
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -26,4 +28,46 @@ func TestHealthCheckOfAnHTTPSApp(t *testing.T) {
 			t.Errorf("%s over HTTPS passed: %v\n%s", path, err, out)
 		}
 	}
+}
+
+// On a server without curl an HTTPS app cannot be checked: the release
+// fails, and the output says once what to install.
+func TestHealthCheckOfAnHTTPSAppWithoutCurl(t *testing.T) {
+	s := newServer(t)
+	s.tlsApp = true
+	s.path = pathWithout(t, "curl")
+	out, err := s.run(t0, "deploy@example.com", "--name", "shop", "--wait", "5")
+	if err == nil {
+		t.Fatalf("an HTTPS app passed its health check without curl: %v\n%s", err, out)
+	}
+	if said := out + err.Error(); strings.Count(said, "install curl") != 1 {
+		t.Errorf("want one line that says to install curl:\n%s", said)
+	}
+}
+
+// pathWithout is this machine's PATH with every directory that holds name
+// swapped for one that links all its other commands.
+func pathWithout(t *testing.T, name string) string {
+	t.Helper()
+	var dirs []string
+	for _, d := range filepath.SplitList(os.Getenv("PATH")) {
+		if _, err := os.Stat(filepath.Join(d, name)); err != nil {
+			dirs = append(dirs, d)
+			continue
+		}
+		dirs = append(dirs, linkAllBut(t, d, name))
+	}
+	return strings.Join(dirs, string(filepath.ListSeparator))
+}
+
+func linkAllBut(t *testing.T, dir, name string) string {
+	t.Helper()
+	shadow := t.TempDir()
+	entries, _ := os.ReadDir(dir)
+	for _, e := range entries {
+		if e.Name() != name {
+			_ = os.Symlink(filepath.Join(dir, e.Name()), filepath.Join(shadow, e.Name()))
+		}
+	}
+	return shadow
 }

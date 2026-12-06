@@ -88,6 +88,8 @@ type server struct {
 	socketApp bool
 	// tlsApp makes the built app serve HTTPS on its port.
 	tlsApp bool
+	// path replaces the server's PATH after the stubs, when set.
+	path string
 }
 
 func newServer(t *testing.T) *server {
@@ -198,7 +200,11 @@ func (s *server) ssh(_ context.Context, o *options, command string, stdin io.Rea
 		return s.arch + "\n" + dir + "\n", "", 0, nil
 	}
 	cmd := exec.Command("bash", "-c", strings.ReplaceAll(command, "sudo -n bash -s", "bash -s"))
-	cmd.Env = append(os.Environ(), "PATH="+s.stubs+":"+os.Getenv("PATH"))
+	path := os.Getenv("PATH")
+	if s.path != "" {
+		path = s.path
+	}
+	cmd.Env = append(os.Environ(), "PATH="+s.stubs+":"+path)
 	cmd.Stdin = stdin
 	var out, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &stderr

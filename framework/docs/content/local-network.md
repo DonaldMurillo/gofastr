@@ -58,14 +58,22 @@ log.Fatal(app.Start("0.0.0.0:8080"))
 - The battery starts once the app listens. On a loopback address it
   logs a warning and announces nothing.
 - Before it answers, it asks the network three times whether another
-  device holds the name. If one does, it logs an error and announces
-  nothing. Pick another `Name`; the battery does not rename itself.
+  device holds the name. If one does, or one starts claiming it later,
+  it logs an error and stops answering for it. Pick another `Name`; the
+  battery does not rename itself.
 - It answers A and AAAA queries for the name with the addresses of the
   interface the query came in on, or with the one address the app
   listens on. When the app shuts down it tells the network to forget
   the name.
 - It shares UDP port 5353 with the OS's own responder (Avahi,
   mDNSResponder). A firewall that drops UDP 5353 hides the name.
+- It ignores packets from senders that are not on the same network as
+  the interface they came in on, so a machine with a public address
+  does not answer the internet.
+
+| `mdns.Config` field | Meaning |
+|---|---|
+| `Name` | Required. One label of letters, digits and hyphens, up to 63 characters, with or without `.local`. `"shop"` answers `shop.local`. |
 
 macOS, iOS, Windows 10 and later, and Linux desktops with Avahi resolve
 `.local` names. Some Android versions and some guest Wi-Fi networks do
@@ -86,9 +94,16 @@ stmt: _ = app
 -->
 ```go
 app := framework.NewApp(framework.WithTLS(framework.TLSConfig{
-	LocalCA: &framework.LocalCAConfig{Dir: "/var/lib/shop/ca"},
+	// Relative to the working directory: ./ca under go run, and
+	// /var/lib/<name>/ca under gofastr deploy.
+	LocalCA: &framework.LocalCAConfig{Dir: "ca"},
 }))
 ```
+
+| `LocalCAConfig` field | Meaning |
+|---|---|
+| `Dir` | Required. Where the authority lives; created owner-only if missing. Keep it between restarts, and writable only by the app's user: whoever can write there can swap in an authority of their own. |
+| `Hosts` | Extra names and addresses for the app's certificate, such as `nas.home.arpa`. Each must be under a permitted suffix or in a permitted range (below), or `Start` fails. |
 
 What it does:
 
@@ -96,22 +111,29 @@ What it does:
   authority's certificate and private key (owner-only), and `ca.crt`,
   the certificate alone.
 - The app's certificate covers `localhost`, `127.0.0.1`, `::1`, the
-  machine's name under `.local`, and every private address of the
-  machine. Add more with `Hosts`, such as `nas.home.arpa`. A
+  machine's name under `.local` (`nas.local` for a machine named
+  `nas.home.arpa`), and every private address of the machine. Add more with `Hosts`, such as `nas.home.arpa`. A
   `battery/mdns` name is added for you.
 - The certificate lasts 90 days and lives only in memory. The app
-  issues a new one at start, after 60 days, and on the first connection
-  after the machine gets a new address (it looks at most once a
-  minute).
+  issues a new one at start and after 60 days. It looks at the
+  machine's addresses at most once a minute, on a connection, so in the
+  minute after the machine gets a new address a device may still get
+  the old certificate; it gets the new one if it tries again after that
+  minute. If the app cannot read the network interfaces, it keeps the
+  certificate it has.
 - The authority can only vouch for names under `localhost`, `local`,
   `lan`, `home`, `home.arpa` and `internal`, and for loopback, private
   (`10/8`, `172.16/12`, `192.168/16`, `fc00::/7`), shared (`100.64/10`)
-  and link-local addresses. These limits are written into `ca.crt` as
-  X.509 name constraints. A device that trusts `ca.crt` still refuses a
-  certificate for `bank.example.com` signed with a stolen `ca.pem`.
+  and link-local addresses, and only for HTTPS servers: never for email,
+  client sign-in or code signing. These limits are written into
+  `ca.crt`. A device that trusts `ca.crt` still refuses a certificate
+  for `bank.example.com`, a signed email or a signed program made with a
+  stolen `ca.pem`. The app refuses a `ca.pem` without these limits.
   `Hosts` entries outside the list fail `Start`. The list is fixed when
   the authority is made: a later GoFastr release that changes it
   changes only authorities made after it.
+- The authority lasts ten years. After that `Start` fails and says to
+  delete `ca.pem` and `ca.crt` so a new one is made.
 - HTTPS takes over the app's port. A plain `http://` request to it gets
   `400`.
 
@@ -147,10 +169,12 @@ An app other people open needs accounts: use `battery/auth`
 on that computer: the session cookie comes from `<app> service open` on
 that machine. `Config.BindAddress` (such as `"0.0.0.0"`) makes the
 daemon listen beyond loopback, `Config.AllowHosts` accepts extra `Host`
-names (such as `"shop.local:8080"`), and `Config.OpenPrefixes` lets
+names (such as `"shop.local:8080"`; any other name gets `403`), and `Config.OpenPrefixes` lets
 requests without that cookie reach the paths it lists, which the app
 must then authenticate itself. Everything else, `/__gofastr/` included,
-still answers `401` to other devices. To serve a household or an
+still answers `401` to other devices, except the sign-in endpoint
+`/__gofastr/service/login`, which takes only the one-time token
+`service open` makes. To serve a household or an
 office, run the app as a normal server instead.
 
 ## Common mistakes
@@ -159,6 +183,10 @@ office, run the app as a normal server instead.
   Listen on `0.0.0.0` or the machine's LAN address.
 - **Guest Wi-Fi or "AP isolation".** Many routers stop devices on the
   guest network from reaching each other. Put both on the main network.
+- **Running a deployed app's `Dir` from a path the app cannot write.**
+  An absolute `Dir` such as `/var/lib/shop/ca` needs that directory to
+  exist and belong to the app's user; a relative `Dir` lands in
+  `/var/lib/<name>` under `gofastr deploy`, which it can write.
 - **Moving `Dir` to a temporary directory.** A new authority on every
   boot means reinstalling `ca.crt` on every device.
 - **Using `LocalCA` for a name the internet can reach.** It refuses

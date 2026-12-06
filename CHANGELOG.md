@@ -28,16 +28,9 @@ few lines, and link the PR or the docs page for the rest.
 
 - **Apps on a local network** ([local-network](framework/docs/content/local-network.md)).
   `framework.TLSConfig.LocalCA` serves HTTPS from a private certificate
-  authority kept in `LocalCAConfig.Dir` (`framework/localca`): the CA is
-  name-constrained to local names and private addresses, the app's
-  certificate covers localhost, the machine's `.local` name and its
-  private addresses and renews itself, and `/__gofastr/local-ca.crt`
-  serves the CA certificate for devices to install. `battery/mdns`
-  answers multicast DNS for one `.local` name while the app listens on
-  the network. `gofastr deploy` now builds for 32-bit ARM servers
-  (`armv6l`, `armv7l`, `armv8l`), and its health check passes an app
-  that serves HTTPS on its port: on a plain-HTTP `400` it asks again
-  over HTTPS with `curl` on the server.
+  authority limited to local names and private addresses; install its
+  `ca.crt` once on each device. `battery/mdns` answers multicast DNS for
+  one `.local` name.
 - **A cognitive-complexity gate** (`scripts/gocognit.sh`, `make gocognit`,
   CI and the pre-commit hook). It runs gocognit v1.3.0 over the same Go
   files as `scripts/dupl.sh`, test files included.
@@ -256,6 +249,9 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Changed
 
+- **`gofastr deploy` builds for 32-bit ARM servers** (`armv6l`,
+  `armv7l`, `armv8l`), so it covers every Raspberry Pi
+  ([deploy](framework/docs/content/deploy.md)).
 - **The generated Go client is shorter.** `gofastr generate client` (and
   the Go SDK's client) now emits small generic helpers, `jsonAs` and
   `singleAs`, plus `withFilesAs` when an entity has a file or image
@@ -526,6 +522,10 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- **`gofastr deploy` no longer rolls back an app that serves HTTPS on
+  its port.** When the plain-HTTP health probe gets `400`, it asks again
+  over HTTPS with `curl` on the server; a server without `curl` fails the
+  check and says to install it.
 - **`ui.LineChart`, `ui.PieChart` and `ui.Sparkline` mark their insides
   internal.** Their lines, areas, slices, axis and legend labels, legend
   swatches and a donut's center text now carry `data-cui-internal`, as

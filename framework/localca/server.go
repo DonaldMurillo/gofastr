@@ -20,9 +20,10 @@ type Server struct {
 	extra  []string
 	logger *slog.Logger
 
-	// now and scan are seams for tests.
+	// now and scan are seams for tests. scan's error means it could not
+	// look at every interface.
 	now  func() time.Time
-	scan func() []string
+	scan func() ([]string, error)
 
 	mu      sync.Mutex
 	cert    *tls.Certificate
@@ -33,12 +34,12 @@ type Server struct {
 // NewServer checks hosts and issues the first certificate, for hosts plus
 // DefaultHosts. A nil logger discards renewal failures.
 func NewServer(ca *CA, hosts []string, logger *slog.Logger) (*Server, error) {
-	return newServer(ca, hosts, logger, time.Now, DefaultHosts)
+	return newServer(ca, hosts, logger, time.Now, defaultHosts)
 }
 
-func newServer(ca *CA, hosts []string, logger *slog.Logger, now func() time.Time, scan func() []string) (*Server, error) {
+func newServer(ca *CA, hosts []string, logger *slog.Logger, now func() time.Time, scan func() ([]string, error)) (*Server, error) {
 	for _, h := range hosts {
-		if err := CheckHost(h); err != nil {
+		if _, _, err := ca.check(h); err != nil {
 			return nil, err
 		}
 	}
@@ -47,7 +48,11 @@ func newServer(ca *CA, hosts []string, logger *slog.Logger, now func() time.Time
 	}
 	s := &Server{ca: ca, extra: Dedupe(hosts), logger: logger, now: now, scan: scan}
 	t := now()
-	if err := s.issue(s.want(), t); err != nil {
+	hosts, err := s.want()
+	if err != nil {
+		logger.Warn("localca: could not read every network interface; the certificate may miss some of the machine's addresses", "error", err)
+	}
+	if err := s.issue(hosts, t); err != nil {
 		return nil, err
 	}
 	s.scanned = t
@@ -68,7 +73,12 @@ func (s *Server) GetCertificate(*tls.ClientHelloInfo) (*tls.Certificate, error) 
 	t := s.now()
 	hosts := s.covered
 	if t.Sub(s.scanned) >= rescanEvery {
-		hosts, s.scanned = s.want(), t
+		s.scanned = t
+		if found, err := s.want(); err == nil {
+			hosts = found
+		} else {
+			s.logger.Warn("localca: could not read every network interface; keeping the certificate's addresses", "error", err)
+		}
 	}
 	if !slices.Equal(hosts, s.covered) || s.aging(t) {
 		if err := s.issue(hosts, t); err != nil {
@@ -78,8 +88,16 @@ func (s *Server) GetCertificate(*tls.ClientHelloInfo) (*tls.Certificate, error) 
 	return s.cert, nil
 }
 
-func (s *Server) want() []string {
-	return Dedupe(append(slices.Clone(s.extra), s.scan()...))
+// want is the configured hosts and the scanned ones the CA can vouch for:
+// a CA minted by an older release may not cover every address the machine
+// has now.
+func (s *Server) want() ([]string, error) {
+	scanned, err := s.scan()
+	found := slices.DeleteFunc(scanned, func(h string) bool {
+		_, _, err := s.ca.check(h)
+		return err != nil
+	})
+	return Dedupe(append(slices.Clone(s.extra), found...)), err
 }
 
 func (s *Server) aging(t time.Time) bool {
