@@ -16,7 +16,7 @@ The agent-host surface is what a chat host (Claude, ChatGPT) talks to when it re
 
 ## Authoring a widget
 
-Use `mcp.WidgetDocument` so the widget client (`window.__gofastrMcpApp`) is inlined automatically. Chat hosts render widgets in a sandboxed iframe on a different origin from the host, under a CSP that blocks every external origin `AppCSP` does not list, so a `<script src>` link to your server fails silently unless you list its origin.
+Use `mcp.WidgetDocument` so the widget client (`window.__gofastrMcpApp`) is inlined automatically. Chat hosts render widgets in a sandboxed iframe on a different origin from the host, under a CSP that blocks every external origin `AppCSP` does not list. A relative `<script src>` resolves against the frame, not your server, and an absolute one is blocked unless `AppCSP.ResourceDomains` lists its origin and the host enforces it. Inline the script instead.
 
 <!-- gofastr:compile
 import (
