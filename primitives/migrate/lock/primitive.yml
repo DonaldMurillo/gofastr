@@ -24,12 +24,12 @@ invariants:
       - test: core/migrate.TestWithAdvisoryLock_PostgresCtxCancelWhileWaiting
       - test: core/migrate.TestPG_AdvisoryLockCtxCancelWhileWaiting
   - id: sqlite-process-lock-wait-honors-ctx
-    rule: 'SQLite migrations are serialized within the process, but a caller whose context ends while waiting for the process lock returns "migrate lock: waiting for SQLite process lock:" followed by the wrapped context error, without running its callback or waiting for the holder to finish.'
+    rule: 'SQLite migrations are serialized within the process, but a caller whose context ends while waiting for the process lock returns "migrate lock: waiting for SQLite process lock:" followed by the wrapped context error, without running its callback or waiting for the holder to finish. If it acquired the process lock before observing cancellation, it releases the lock before returning.'
     enforced_by:
       - test: core/migrate.TestWithAdvisoryLock_SQLiteContextDoneWhileWaiting
       - test: core/migrate.TestWithAdvisoryLock_SQLiteAlreadyCanceledWithFreeGate
   - id: sqlite-seed-process-lock-wait-honors-ctx
-    rule: 'SQLite seeds are serialized within the process, but a caller whose context ends while waiting for the process lock returns "seed: waiting for SQLite process lock:" followed by the wrapped context error, without running its Seed or waiting for the holder to finish.'
+    rule: 'SQLite seeds are serialized within the process, but a caller whose context ends while waiting for the process lock returns "seed: waiting for SQLite process lock:" followed by the wrapped context error, without running its Seed or waiting for the holder to finish. If it acquired the process lock before observing cancellation, it releases the lock before returning.'
     enforced_by:
       - test: framework/migrate.TestRunSeeds_SQLiteDeadlineWhileWaiting
       - test: framework/migrate.TestRunSeeds_SQLiteCancelWhileWaiting

@@ -123,6 +123,9 @@ func TestWithAdvisoryLock_SQLiteAlreadyCanceledWithFreeGate(t *testing.T) {
 			t.Fatalf("iteration %d: WithAdvisoryLock = %v, ran=%t, want %q wrapping context.Canceled", i, err, ran, want)
 		}
 	}
+	if held := len(sqliteMigrateGate); held != 0 {
+		t.Fatalf("sqliteMigrateGate still held after canceled waits: len=%d", held)
+	}
 }
 
 func TestWithAdvisoryLock_NilDBStillRunsFn(t *testing.T) {
