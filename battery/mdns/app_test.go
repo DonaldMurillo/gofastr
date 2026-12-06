@@ -74,49 +74,62 @@ func TestBatteryNameJoinsTheLocalCACertificate(t *testing.T) {
 // On a LAN address the battery claims the name once the app is up and
 // gives it up when the app shuts down; on loopback it stays silent.
 func TestBatteryFollowsTheAppLifecycle(t *testing.T) {
-	for _, tc := range []struct {
-		addr     string
-		announce bool
-	}{{"0.0.0.0:0", true}, {"127.0.0.1:0", false}} {
-		c := newFakeConn()
-		b, err := New(Config{Name: "shop"})
-		if err != nil {
-			t.Fatal(err)
-		}
-		b.open = func() ([]conn, error) { return []conn{c}, nil }
-		b.addrs = func(netip.Addr) func(int) []netip.Addr { return ourAddrs }
-		app := framework.NewApp()
-		app.RegisterBattery(b)
-		startApp(t, app, tc.addr)
-		wait := 5 * time.Second
-		if !tc.announce {
-			wait = 1500 * time.Millisecond
-		}
-		claimed := false
-		for deadline := time.Now().Add(wait); time.Now().Before(deadline) && !claimed; time.Sleep(20 * time.Millisecond) {
-			for _, p := range c.take() {
-				claimed = claimed || parse(t, p.b).hdr.Response
-			}
-		}
-		if claimed != tc.announce {
-			t.Errorf("%s: announced %v, want %v", tc.addr, claimed, tc.announce)
-			continue
-		}
-		if !tc.announce {
-			continue
+	t.Run("lan", func(t *testing.T) {
+		c, app := fakeBatteryApp(t, "0.0.0.0:0")
+		if !claimedWithin(t, c, 5*time.Second) {
+			t.Fatal("the name was not announced")
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
 		if err := app.Shutdown(ctx); err != nil {
 			t.Fatal(err)
 		}
-		cancel()
-		goodbye := false
-		for _, p := range c.take() {
-			m := parse(t, p.b)
-			goodbye = goodbye || (m.hdr.Response && len(m.answers) > 0 && m.answers[0].Header.TTL == 0)
+		if !sawGoodbye(t, c.take()) {
+			t.Error("no goodbye at shutdown")
 		}
-		if !goodbye {
-			t.Errorf("%s: no goodbye at shutdown", tc.addr)
+	})
+	t.Run("loopback", func(t *testing.T) {
+		c, _ := fakeBatteryApp(t, "127.0.0.1:0")
+		if claimedWithin(t, c, 1500*time.Millisecond) {
+			t.Error("announced a name for an app on loopback")
+		}
+	})
+}
+
+func fakeBatteryApp(t *testing.T, addr string) (*fakeConn, *framework.App) {
+	t.Helper()
+	c := newFakeConn()
+	b, err := New(Config{Name: "shop"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.open = func() ([]conn, error) { return []conn{c}, nil }
+	b.addrs = func(netip.Addr) func(int) []netip.Addr { return ourAddrs }
+	app := framework.NewApp()
+	app.RegisterBattery(b)
+	startApp(t, app, addr)
+	return c, app
+}
+
+func claimedWithin(t *testing.T, c *fakeConn, wait time.Duration) bool {
+	t.Helper()
+	for deadline := time.Now().Add(wait); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+		for _, p := range c.take() {
+			if parse(t, p.b).hdr.Response {
+				return true
+			}
 		}
 	}
+	return false
+}
+
+func sawGoodbye(t *testing.T, sent []packet) bool {
+	t.Helper()
+	for _, p := range sent {
+		m := parse(t, p.b)
+		if m.hdr.Response && len(m.answers) > 0 && m.answers[0].Header.TTL == 0 {
+			return true
+		}
+	}
+	return false
 }

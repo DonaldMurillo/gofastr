@@ -10,7 +10,7 @@ HTTPS.
 
 | Machine | Use | Starts on boot |
 |---|---|---|
-| A spare Linux box: Raspberry Pi, NAS, mini PC | `gofastr deploy user@192.168.1.50` ([Deployment](deploy.md#one-server-over-ssh-gofastr-deploy)) | yes, as a systemd service |
+| A spare Linux box: Raspberry Pi, NAS, mini PC | `gofastr deploy user@192.168.1.50` ([Deployment](deploy.md#one-server-over-ssh-gofastr-deploy)); with HTTPS, the box needs `curl` for the health check | yes, as a systemd service |
 | Your own computer, for yourself | `battery/service` ([Services](service.md)) | at login |
 | A quick try from a phone | `go run .` with the app listening on `0.0.0.0` | no |
 
@@ -109,7 +109,9 @@ What it does:
   and link-local addresses. These limits are written into `ca.crt` as
   X.509 name constraints. A device that trusts `ca.crt` still refuses a
   certificate for `bank.example.com` signed with a stolen `ca.pem`.
-  `Hosts` entries outside the list fail `Start`.
+  `Hosts` entries outside the list fail `Start`. The list is fixed when
+  the authority is made: a later GoFastr release that changes it
+  changes only authorities made after it.
 - HTTPS takes over the app's port. A plain `http://` request to it gets
   `400`.
 

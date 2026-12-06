@@ -43,9 +43,33 @@ func pool(ca *CA) *x509.CertPool {
 // same CA.
 func TestOpenMintsOnceAndKeepsTheKeyPrivate(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "ca")
+	fps := openRacing(t, dir, 8)
+	again, err := Open(dir)
+	if err != nil || again.Fingerprint() != fps[0] {
+		t.Fatalf("reopen: %v, %s", err, again.Fingerprint())
+	}
+	pub, _ := os.ReadFile(filepath.Join(dir, CertFile))
+	if strings.Contains(string(pub), "PRIVATE KEY") || string(pub) != string(again.CertPEM()) {
+		t.Errorf("%s is not the certificate alone:\n%s", CertFile, pub)
+	}
+	if runtime.GOOS == "windows" {
+		return
+	}
+	for name, want := range map[string]os.FileMode{".": 0o700, KeyFile: 0o600, CertFile: 0o644} {
+		fi, err := os.Stat(filepath.Join(dir, name))
+		if err != nil || fi.Mode().Perm() != want {
+			t.Errorf("%s: %v mode %v, want %v", name, err, fi.Mode().Perm(), want)
+		}
+	}
+}
+
+// openRacing opens a new dir from n goroutines at once and fails unless
+// they all read one CA; it returns the fingerprints.
+func openRacing(t *testing.T, dir string, n int) []string {
+	t.Helper()
 	var wg sync.WaitGroup
-	fps := make([]string, 8)
-	errs := make([]error, 8)
+	fps := make([]string, n)
+	errs := make([]error, n)
 	for i := range fps {
 		wg.Go(func() {
 			ca, err := Open(dir)
@@ -61,23 +85,7 @@ func TestOpenMintsOnceAndKeepsTheKeyPrivate(t *testing.T) {
 			t.Fatalf("open %d: %v, fingerprint %s, want %s", i, errs[i], fps[i], fps[0])
 		}
 	}
-	again, err := Open(dir)
-	if err != nil || again.Fingerprint() != fps[0] {
-		t.Fatalf("reopen: %v, %s", err, again.Fingerprint())
-	}
-	if runtime.GOOS == "windows" {
-		return
-	}
-	for name, want := range map[string]os.FileMode{".": 0o700, KeyFile: 0o600, CertFile: 0o644} {
-		fi, err := os.Stat(filepath.Join(dir, name))
-		if err != nil || fi.Mode().Perm() != want {
-			t.Errorf("%s: %v mode %v, want %v", name, err, fi.Mode().Perm(), want)
-		}
-	}
-	pub, _ := os.ReadFile(filepath.Join(dir, CertFile))
-	if strings.Contains(string(pub), "PRIVATE KEY") || string(pub) != string(again.CertPEM()) {
-		t.Errorf("%s is not the certificate alone:\n%s", CertFile, pub)
-	}
+	return fps
 }
 
 // A damaged or symlinked key file is refused, never replaced: a new CA
@@ -131,9 +139,7 @@ func TestIssuedCertificateVerifies(t *testing.T) {
 	}
 }
 
-// The CA refuses to vouch for public names and addresses, and its name
-// constraints make a certificate its key signs for one fail verification
-// even when Issue is bypassed.
+// The CA refuses to vouch for public names and addresses.
 func TestCANeverVouchesForAPublicName(t *testing.T) {
 	ca, _ := openCA(t)
 	for _, h := range []string{"example.com", "local.example.com", "8.8.8.8", "2001:db8::1", "shop..local", "*.shop.local", "fe80::1%eth0"} {
@@ -149,29 +155,44 @@ func TestCANeverVouchesForAPublicName(t *testing.T) {
 			t.Errorf("CheckHost(%q): %v", h, err)
 		}
 	}
-	key, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+}
+
+// The CA's name constraints make a certificate its key signs for a public
+// name or address fail verification, even when Issue is bypassed.
+func TestStolenCAKeyCannotImpersonateAPublicSite(t *testing.T) {
+	ca, _ := openCA(t)
 	for _, forged := range []*x509.Certificate{
 		{DNSNames: []string{"bank.example.com"}},
 		{IPAddresses: []net.IP{net.ParseIP("8.8.8.8")}},
 	} {
-		forged.SerialNumber = serial()
-		forged.Subject = pkix.Name{CommonName: "forged"}
-		forged.NotBefore, forged.NotAfter = time.Now().Add(-time.Hour), time.Now().Add(time.Hour)
-		forged.ExtKeyUsage = []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}
-		der, err := x509.CreateCertificate(rand.Reader, forged, ca.cert, key.Public(), ca.key)
-		if err != nil {
-			t.Fatal(err)
-		}
-		leaf, _ := x509.ParseCertificate(der)
 		name := "bank.example.com"
 		if len(forged.IPAddresses) > 0 {
 			name = "8.8.8.8"
 		}
 		var cerr x509.CertificateInvalidError
-		if _, err := leaf.Verify(x509.VerifyOptions{DNSName: name, Roots: pool(ca)}); !errors.As(err, &cerr) || cerr.Reason != x509.CANotAuthorizedForThisName {
+		if _, err := forge(t, ca, forged).Verify(x509.VerifyOptions{DNSName: name, Roots: pool(ca)}); !errors.As(err, &cerr) || cerr.Reason != x509.CANotAuthorizedForThisName {
 			t.Errorf("forged %s: %v, want CANotAuthorizedForThisName", name, err)
 		}
 	}
+}
+
+// forge signs tmpl with the CA's key directly, skipping Issue's checks.
+func forge(t *testing.T, ca *CA, tmpl *x509.Certificate) *x509.Certificate {
+	t.Helper()
+	key, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	tmpl.SerialNumber = serial()
+	tmpl.Subject = pkix.Name{CommonName: "forged"}
+	tmpl.NotBefore, tmpl.NotAfter = time.Now().Add(-time.Hour), time.Now().Add(time.Hour)
+	tmpl.ExtKeyUsage = []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, ca.cert, key.Public(), ca.key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	leaf, err := x509.ParseCertificate(der)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return leaf
 }
 
 // A real HTTPS client that trusts only the CA reaches the app by its

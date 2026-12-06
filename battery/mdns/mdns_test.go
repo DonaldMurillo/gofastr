@@ -189,21 +189,7 @@ func TestResponderProbesAnnouncesAnswersAndSaysGoodbye(t *testing.T) {
 	if err := r.start(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	sent := c.take()
-	if len(sent) != probes+1 {
-		t.Fatalf("sent %d packets, want %d probes and an announcement", len(sent), probes)
-	}
-	for _, p := range sent[:probes] {
-		if m := parse(t, p.b); m.hdr.Response || len(m.questions) != 1 || m.questions[0].Type != dnsmessage.TypeALL {
-			t.Errorf("probe %+v", m)
-		}
-	}
-	if m := parse(t, sent[probes].b); !m.hdr.Response || len(m.answers) != 2 || m.answers[0].Header.TTL != hostTTL {
-		t.Errorf("announcement %+v", m)
-	}
-	if sent[probes].ifIndex != testIface.Index || sent[probes].addr != group4 {
-		t.Errorf("announced on interface %d to %v", sent[probes].ifIndex, sent[probes].addr)
-	}
+	checkProbesThenAnnouncement(t, c.take())
 	time.Sleep(r.interval * (announceGap / probeInterval) * 2)
 	if again := c.take(); len(again) != 1 || !parse(t, again[0].b).hdr.Response {
 		t.Errorf("second announcement: %d packets", len(again))
@@ -212,29 +198,48 @@ func TestResponderProbesAnnouncesAnswersAndSaysGoodbye(t *testing.T) {
 	c.in <- packet{b: query(t, 0, "shop.local.", dnsmessage.TypeA, dnsmessage.ClassINET), ifIndex: testIface.Index, addr: peer}
 	legacy := &net.UDPAddr{IP: peer.IP, Port: 40000}
 	c.in <- packet{b: query(t, 7, "shop.local.", dnsmessage.TypeA, dnsmessage.ClassINET), ifIndex: testIface.Index, addr: legacy}
-	var replies []packet
-	for deadline := time.Now().Add(2 * time.Second); len(replies) < 2 && time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
-		replies = append(replies, c.take()...)
-	}
+	replies := awaitSent(c, 2)
 	if len(replies) != 2 || replies[0].addr != group4 || replies[1].addr.String() != legacy.String() || parse(t, replies[1].b).hdr.ID != 7 {
 		t.Fatalf("replies %+v", replies)
 	}
 
 	r.stop()
-	bye := c.take()
-	if len(bye) != 1 {
-		t.Fatalf("goodbye: %d packets", len(bye))
-	}
-	for _, a := range parse(t, bye[0].b).answers {
-		if a.Header.TTL != 0 {
-			t.Errorf("goodbye TTL %d", a.Header.TTL)
-		}
+	if bye := c.take(); len(bye) != 1 || !sawGoodbye(t, bye) {
+		t.Errorf("goodbye: %+v", bye)
 	}
 	select {
 	case <-c.closed:
 	default:
 		t.Error("stop left the socket open")
 	}
+}
+
+func checkProbesThenAnnouncement(t *testing.T, sent []packet) {
+	t.Helper()
+	if len(sent) != probes+1 {
+		t.Fatalf("sent %d packets, want %d probes and an announcement", len(sent), probes)
+	}
+	for _, p := range sent[:probes] {
+		if m := parse(t, p.b); m.hdr.Response || len(m.questions) != 1 || m.questions[0].Type != dnsmessage.TypeALL {
+			t.Errorf("probe %+v", m)
+		}
+	}
+	ann := sent[probes]
+	if m := parse(t, ann.b); !m.hdr.Response || len(m.answers) != 2 || m.answers[0].Header.TTL != hostTTL {
+		t.Errorf("announcement %+v", m)
+	}
+	if ann.ifIndex != testIface.Index || ann.addr != group4 {
+		t.Errorf("announced on interface %d to %v", ann.ifIndex, ann.addr)
+	}
+}
+
+// awaitSent collects what c sends until it has n packets or two seconds pass.
+func awaitSent(c *fakeConn, n int) []packet {
+	var out []packet
+	for deadline := time.Now().Add(2 * time.Second); len(out) < n && time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
+		out = append(out, c.take()...)
+	}
+	return out
 }
 
 // A response that claims the name while it is being probed makes start
@@ -336,5 +341,36 @@ func TestPanicInOnePacketKeepsServing(t *testing.T) {
 	}
 	if len(sent) != 1 {
 		t.Errorf("answered %d packets after a panic, want 1", len(sent))
+	}
+}
+
+// A packet's interface is the zone of an IPv6 link-local sender, else the
+// interface whose subnet holds the sender, else 0.
+func TestArrivalIndex(t *testing.T) {
+	ifaces, _ := net.Interfaces()
+	var lo net.Interface
+	for _, ifc := range ifaces {
+		if ifc.Flags&net.FlagLoopback != 0 {
+			lo = ifc
+		}
+	}
+	zoned := net.Interface{Index: 42, Name: "wlan9"}
+	list := []net.Interface{zoned, lo}
+	for _, tc := range []struct {
+		src  *net.UDPAddr
+		want int
+	}{
+		{&net.UDPAddr{IP: net.ParseIP("fe80::1"), Zone: "wlan9", Port: port}, 42},
+		{&net.UDPAddr{IP: net.ParseIP("203.0.113.9"), Port: port}, 0},
+		{nil, 0},
+	} {
+		if got := arrivalIndex(tc.src, list); got != tc.want {
+			t.Errorf("arrivalIndex(%v) = %d, want %d", tc.src, got, tc.want)
+		}
+	}
+	if lo.Index != 0 {
+		if got := arrivalIndex(&net.UDPAddr{IP: net.ParseIP("127.0.0.1"), Port: port}, list); got != lo.Index {
+			t.Errorf("a loopback sender came in on %d, want %d", got, lo.Index)
+		}
 	}
 }

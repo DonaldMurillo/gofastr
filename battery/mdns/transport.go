@@ -71,76 +71,69 @@ func openConns() ([]conn, error) {
 	return out, nil
 }
 
-// mconn is a multicast UDP socket with the ipv4 or ipv6 controls that pick
-// its outgoing interface and report a packet's incoming one.
+// control is what ipv4.PacketConn and ipv6.PacketConn both offer.
+type control interface {
+	JoinGroup(ifi *net.Interface, group net.Addr) error
+	SetMulticastInterface(ifi *net.Interface) error
+	SetMulticastLoopback(on bool) error
+}
+
+// mconn is a multicast UDP socket and the control that picks its
+// outgoing interface.
 type mconn struct {
 	udp    *net.UDPConn
+	ctl    control
 	grp    *net.UDPAddr
 	ifaces []net.Interface
-	setIf  func(*net.Interface) error
-	readCM func(b []byte) (n, ifIndex int, src net.Addr, err error)
 	mu     sync.Mutex
 }
 
 func open4(ifaces []net.Interface) (*mconn, error) {
-	udp, err := net.ListenMulticastUDP("udp4", &ifaces[0], group4)
-	if err != nil {
-		return nil, err
-	}
-	pc := ipv4.NewPacketConn(udp)
-	_ = pc.SetControlMessage(ipv4.FlagInterface, true)
-	_ = pc.SetMulticastTTL(255)
-	_ = pc.SetMulticastLoopback(true)
-	return joinRest(&mconn{udp: udp, grp: group4, setIf: pc.SetMulticastInterface, readCM: func(b []byte) (int, int, net.Addr, error) {
-		n, cm, src, err := pc.ReadFrom(b)
-		if cm == nil {
-			return n, 0, src, err
-		}
-		return n, cm.IfIndex, src, err
-	}}, ifaces, func(ifc *net.Interface) error { return pc.JoinGroup(ifc, group4) }), nil
+	return openGroup("udp4", group4, ifaces, func(u *net.UDPConn) (control, func(int) error) {
+		pc := ipv4.NewPacketConn(u)
+		return pc, pc.SetMulticastTTL
+	})
 }
 
 func open6(ifaces []net.Interface) (*mconn, error) {
-	udp, err := net.ListenMulticastUDP("udp6", &ifaces[0], group6)
+	return openGroup("udp6", group6, ifaces, func(u *net.UDPConn) (control, func(int) error) {
+		pc := ipv6.NewPacketConn(u)
+		return pc, pc.SetMulticastHopLimit
+	})
+}
+
+// openGroup listens on grp, joined on ifaces[0] by ListenMulticastUDP and
+// on every other interface that lets it, with the hop limit RFC 6762 asks.
+func openGroup(network string, grp *net.UDPAddr, ifaces []net.Interface, wrap func(*net.UDPConn) (control, func(int) error)) (*mconn, error) {
+	udp, err := net.ListenMulticastUDP(network, &ifaces[0], grp)
 	if err != nil {
 		return nil, err
 	}
-	pc := ipv6.NewPacketConn(udp)
-	_ = pc.SetControlMessage(ipv6.FlagInterface, true)
-	_ = pc.SetMulticastHopLimit(255)
-	_ = pc.SetMulticastLoopback(true)
-	return joinRest(&mconn{udp: udp, grp: group6, setIf: pc.SetMulticastInterface, readCM: func(b []byte) (int, int, net.Addr, error) {
-		n, cm, src, err := pc.ReadFrom(b)
-		if cm == nil {
-			return n, 0, src, err
-		}
-		return n, cm.IfIndex, src, err
-	}}, ifaces, func(ifc *net.Interface) error { return pc.JoinGroup(ifc, group6) }), nil
-}
-
-// joinRest records ifaces[0], which ListenMulticastUDP joined, and joins
-// the group on every other interface that lets it.
-func joinRest(c *mconn, ifaces []net.Interface, join func(*net.Interface) error) *mconn {
-	c.ifaces = ifaces[:1:1]
+	ctl, setHops := wrap(udp)
+	_ = setHops(255)
+	_ = ctl.SetMulticastLoopback(true)
+	c := &mconn{udp: udp, ctl: ctl, grp: grp, ifaces: ifaces[:1:1]}
 	for _, ifc := range ifaces[1:] {
-		if join(&ifc) == nil {
+		if ctl.JoinGroup(&ifc, grp) == nil {
 			c.ifaces = append(c.ifaces, ifc)
 		}
 	}
-	return c
+	return c, nil
 }
 
 func (c *mconn) read(b []byte) (int, int, *net.UDPAddr, error) {
-	n, idx, src, err := c.readCM(b)
-	u, _ := src.(*net.UDPAddr)
-	return n, idx, u, err
+	n, src, err := c.udp.ReadFromUDP(b)
+	if err != nil {
+		return n, 0, src, err
+	}
+	return n, arrivalIndex(src, c.ifaces), src, nil
 }
 
 func (c *mconn) send(b []byte, ifIndex int, dst *net.UDPAddr) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if ifc := byIndex(c.ifaces, ifIndex); ifc != nil {
-		if err := c.setIf(ifc); err != nil {
+		if err := c.ctl.SetMulticastInterface(ifc); err != nil {
 			return err
 		}
 	}
@@ -151,6 +144,34 @@ func (c *mconn) send(b []byte, ifIndex int, dst *net.UDPAddr) error {
 func (c *mconn) group() *net.UDPAddr     { return c.grp }
 func (c *mconn) joined() []net.Interface { return c.ifaces }
 func (c *mconn) close() error            { return c.udp.Close() }
+
+// arrivalIndex is the interface a packet from src came in on: the zone of
+// an IPv6 link-local sender, else the interface whose subnet holds src,
+// else 0 (unknown).
+func arrivalIndex(src *net.UDPAddr, ifaces []net.Interface) int {
+	if src == nil {
+		return 0
+	}
+	for _, ifc := range ifaces {
+		if src.Zone != "" && src.Zone == ifc.Name || src.Zone == "" && onLink(ifc, src.IP) {
+			return ifc.Index
+		}
+	}
+	return 0
+}
+
+func onLink(ifc net.Interface, ip net.IP) bool {
+	addrs, err := ifc.Addrs()
+	if err != nil {
+		return false
+	}
+	for _, a := range addrs {
+		if n, ok := a.(*net.IPNet); ok && n.Contains(ip) {
+			return true
+		}
+	}
+	return false
+}
 
 func byIndex(ifaces []net.Interface, idx int) *net.Interface {
 	for i := range ifaces {
