@@ -3,9 +3,17 @@ package mcp
 import (
 	"encoding/json"
 	"fmt"
-	"strings"
-	"unicode"
-	"unicode/utf8"
+	"regexp"
+)
+
+var extensionName = regexp.MustCompile(`^[A-Za-z]([A-Za-z0-9-]*[A-Za-z0-9])?(\.[A-Za-z]([A-Za-z0-9-]*[A-Za-z0-9])?)*/[A-Za-z0-9]([A-Za-z0-9_.-]*[A-Za-z0-9])?package mcp
+
+import (
+	"encoding/json"
+	"fmt"
+	"regexp"
+)
+
 )
 
 // RegisterExtension advertises a named extension capability in discovery and
@@ -13,7 +21,7 @@ import (
 // silently replacing an existing contract. Capabilities are public metadata,
 // not authorization or a way to register RPC methods.
 func (s *Server) RegisterExtension(name string, capability map[string]any) error {
-	if name == "" || len(name) > 256 || !utf8.ValidString(name) || strings.IndexFunc(name, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) >= 0 || capability == nil {
+	if len(name) > 256 || !extensionName.MatchString(name) || capability == nil {
 		return fmt.Errorf("mcp: invalid extension capability")
 	}
 	raw, err := json.Marshal(capability)
