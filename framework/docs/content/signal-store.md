@@ -61,8 +61,11 @@ Read the resolved per-request value in custom components with `slice.Value(ctx)`
 `store.JSON` snapshots its default at declaration without changing its Go type.
 `Default()`, the default fallback of `Value(ctx)`, and seed resolution each
 copy that snapshot. The copy follows maps, slices, arrays, pointers, interfaces
-and exported struct fields. Map keys retain their identity; keep any state
-reachable only through keys, unexported fields or custom marshalers immutable.
+and exported struct fields, including fields promoted from an embedded
+unexported struct. A struct embedded by pointer (`*inner`) stays shared with
+the original when its type is unexported. Map keys retain their identity; keep
+any state reachable only through keys, unexported fields, an unexported struct
+embedded by pointer or custom marshalers immutable.
 To set a value for a request, use `Seed(ctx, value)` instead of editing the default.
 
 For `BindAttr`: boolean HTML attributes (`disabled`, `hidden`, `checked`, `open`, `selected`) are omitted/removed for falsy values (`false`, `null`, `""`, `0`, `"false"`) and set with live DOM property sync for `checked`, `selected`, and `value`. URL-bearing attributes enforce `javascript:`/`data:` scheme blocking.

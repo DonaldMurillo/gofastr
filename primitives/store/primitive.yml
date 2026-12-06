@@ -46,7 +46,7 @@ invariants:
       - test: core-ui/store.TestComputedRefusesCycles
       - test: core-ui/store.TestRace_ConcurrentIdenticalRegistration
   - id: json-defaults-are-snapshots
-    rule: JSON takes a typed declaration-time snapshot for redeclaration checks and copies it for Default, the Value fallback and seed resolution, preserving map key identity and requiring callers to keep state reachable only through keys, unexported fields or custom marshalers immutable.
+    rule: JSON takes a typed declaration-time snapshot for redeclaration checks and copies it for Default, the Value fallback and seed resolution, preserving map key identity and requiring callers to keep state reachable only through keys, unexported fields, a pointer-embedded unexported struct or custom marshalers immutable.
     enforced_by:
       - test: core-ui/store.TestJSONDefaultSnapshot
       - test: core-ui/store.TestJSONRedeclareChecksOriginalDefault

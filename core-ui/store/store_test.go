@@ -165,6 +165,13 @@ func TestJSONRedeclareChecksOriginalDefault(t *testing.T) {
 	}
 }
 
+type inner struct{ Tags []string }
+
+type withEmbed struct {
+	inner
+	Name string
+}
+
 func TestJSONDefaultPreservesGoValues(t *testing.T) {
 	resetForTest()
 	type config struct {
@@ -180,6 +187,12 @@ func TestJSONDefaultPreservesGoValues(t *testing.T) {
 	got, ok := sl.Default().(*config)
 	if !ok || got == original || got.Count != count || got.Items[0].([]string)[0] != "original" {
 		t.Fatalf("Default = %#v, want a detached *config preserving the exact int64 and nested slice", got)
+	}
+
+	embedded := JSON(s, "embedded", withEmbed{inner: inner{Tags: []string{"a"}}, Name: "n"})
+	embedded.Default().Tags[0] = "edited"
+	if got := embedded.Default().Tags[0]; got != "a" {
+		t.Fatalf("Default promoted Tags after mutation = %q, want a", got)
 	}
 
 	cycle := map[string]any{}
