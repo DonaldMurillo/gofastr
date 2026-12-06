@@ -89,8 +89,8 @@ func labAnnotations(title string) *mcp.Annotations {
 }
 
 func validateNote(_ context.Context, args map[string]any) (any, error) {
-	note, ok := args["note"].(string)
-	if !ok || len(args) != 1 || !utf8.ValidString(note) || utf8.RuneCountInString(note) > 240 {
+	note, _ := args["note"].(string)
+	if !utf8.ValidString(note) || utf8.RuneCountInString(note) > 240 {
 		return nil, &mcp.RPCError{Code: mcp.ErrInvalidParams, Message: "note must be a valid string of at most 240 characters"}
 	}
 	return noteResult(strings.TrimSpace(note)), nil

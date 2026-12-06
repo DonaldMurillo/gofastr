@@ -182,3 +182,13 @@ decisions:
     rejected:
       - option: Load Archivo from a font CDN.
         why: The strict CSP blocks font CDNs, so an app that wants the face self-hosts it.
+  - id: chat-widget-css-in-host-variables
+    date: 2026-12-06
+    status: accepted
+    decision: "An MCP Apps chat widget (mcp.WidgetDocument, such as examples/extension-lab/widget.html) may carry its own <style> block, the one CSS outside this surface, provided every value the MCP Apps host variables cover (colours, radii, border width, font sizes, focus ring) is written as var(--host-variable, fallback)."
+    rejected:
+      - option: Ship the design system's sheets or an owned style sheet into the widget.
+        why: The chat host owns the widget's design (mcp.apps/structure-only-document, agent-host.md), and the widget renders in a sandboxed srcdoc frame on the host's origin that framework/ui and core-ui sheets cannot reach.
+      - option: Ship the widget with no CSS.
+        why: WidgetDocument emits structure only, so without author CSS the widget loses its 16px input floor, 44px targets and focus ring in every host.
+    revisit_if: WidgetDocument or the MCP Apps spec starts supplying a base widget sheet.
