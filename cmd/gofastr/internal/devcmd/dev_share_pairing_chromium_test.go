@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -33,9 +34,43 @@ func TestPreviewNativeBrowserPairing(t *testing.T) {
 		chromedp.Flag("ignore-certificate-errors", true),
 	))
 
-	assertBrowserPreviewForm(t, ctx, edge.URL, "code", "test-invalid", http.StatusUnauthorized, "GoFastr preview")
+	assertMobilePreviewForm(t, ctx, edge.URL)
+	assertBrowserPreviewForm(t, ctx, edge.URL, "code", "test-invalid", http.StatusUnauthorized, "That code didn’t match.")
 	assertBrowserPreviewForm(t, ctx, edge.URL, "code", "test-pair", http.StatusOK, "Local preview app reached")
 	assertPreviewAppSignIn(t, ctx, edge.URL)
+}
+
+func assertMobilePreviewForm(t *testing.T, ctx context.Context, address string) {
+	t.Helper()
+	var got struct {
+		FontSize      float64
+		InputHeight   float64
+		PageWidth     int
+		ViewportWidth int
+	}
+	if err := chromedp.Run(ctx,
+		chromedp.EmulateViewport(390, 844, chromedp.EmulateMobile),
+		chromedp.Navigate(address),
+		chromedp.WaitVisible("input[name=code]"),
+		chromedp.Evaluate(`(() => { const field = document.querySelector('input[name=code]');
+    return {FontSize:parseFloat(getComputedStyle(field).fontSize),
+       InputHeight:field.getBoundingClientRect().height, PageWidth:document.documentElement.scrollWidth,
+       ViewportWidth:document.documentElement.clientWidth}; })()`, &got)); err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("phone viewport: %+v", got)
+	if got.FontSize < 16 || got.InputHeight < 44 || got.PageWidth > got.ViewportWidth {
+		t.Fatalf("pairing form is too small or overflows: %+v", got)
+	}
+	if file := os.Getenv("GOFASTR_PREVIEW_TEST_SCREENSHOT"); file != "" {
+		var png []byte
+		if err := chromedp.Run(ctx, chromedp.CaptureScreenshot(&png)); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(file, png, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
 }
 
 func browserPreviewApp(w http.ResponseWriter, r *http.Request) {
