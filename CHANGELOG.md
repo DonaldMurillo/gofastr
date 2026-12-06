@@ -523,7 +523,7 @@ few lines, and link the PR or the docs page for the rest.
 ### Fixed
 
 - **`stream.SSEWriter.Flush`** now sends the SSE headers even when called
-  before the first event. (#TBD)
+  before the first event. ([#1023](https://github.com/DonaldMurillo/gofastr/pull/1023))
 - **`i18n.Negotiate`** now honors every `Accept-Language` header line, so
   a higher-quality locale on a later line can win. ([#1014](https://github.com/DonaldMurillo/gofastr/pull/1014))
 - **Session redirects, Kiln's HTML fallback, and the `gofastr dev` hold
