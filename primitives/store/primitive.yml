@@ -71,10 +71,11 @@ invariants:
     enforced_by:
       - test: core-ui/store.TestRouteFamilyRefusesBindHTML
   - id: computed-binds-wire-the-module
-    rule: Every bind of a Computed slice stamps data-cui-computed with its reducer and data-cui-computed-deps with its dependencies comma-joined, and a computed slice is never seeded while its dependencies are.
+    rule: Every bind of a Computed slice stamps data-cui-computed with its reducer and data-cui-computed-deps with its validated dependency snapshot comma-joined, unaffected by later caller changes. A computed slice is never seeded while its dependencies are.
     enforced_by:
       - test: core-ui/store.TestComputedEmitsWiringAttrs
       - test: core-ui/store.TestComputedMultipleDeps
+      - test: core-ui/store.TestComputedSnapshotsDeps
       - test: core-ui/store.TestComputedAttrAndHTMLBindsWire
       - test: core-ui/store.TestComputedExcludedFromSeedButDepsSeeded
   - id: publish-sets-the-signal
