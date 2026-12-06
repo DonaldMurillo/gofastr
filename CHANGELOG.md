@@ -528,11 +528,9 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
-- **BREAKING:** `store.Computed` panics if the same name is redeclared with a
-  different reducer or ordered dependency list. Use the same reducer and
-  dependencies for that name, or give the other computed value a new name.
-  Later edits to the caller's dependency slice no longer change the rendered
-  list. ([#1024](https://github.com/DonaldMurillo/gofastr/pull/1024))
+- **`ProcessModuleSupervisor.ProxyHandler`** preserves every field line of
+  `Accept`, `Accept-Language`, and `Accept-Encoding` in the request sent
+  to the child. See [Process modules](framework/docs/content/process-modules.md). ([#1021](https://github.com/DonaldMurillo/gofastr/pull/1021))
 - **`search.Backend.Search` keeps prefix-matching the final query term when it
   repeats an earlier one.** `foo bar foo` no longer prefix-matches `bar` and
   returns `foo barn` on the Memory, SQLite FTS5 and Postgres backends
@@ -546,6 +544,11 @@ few lines, and link the PR or the docs page for the rest.
   set of keys the harness asks you to approve. The harness also rejects
   NUL bytes before asking for consent
   ([#1018](https://github.com/DonaldMurillo/gofastr/pull/1018)).
+- **BREAKING:** `store.Computed` panics if the same name is redeclared with a
+  different reducer or ordered dependency list. Use the same reducer and
+  dependencies for that name, or give the other computed value a new name.
+  Later edits to the caller's dependency slice no longer change the rendered
+  list. ([#1024](https://github.com/DonaldMurillo/gofastr/pull/1024))
 - **`i18n.Negotiate`** now honors every `Accept-Language` header line, so
   a higher-quality locale on a later line can win. ([#1014](https://github.com/DonaldMurillo/gofastr/pull/1014))
 - **Static ETag preconditions now read every `If-Match` and `If-None-Match`
