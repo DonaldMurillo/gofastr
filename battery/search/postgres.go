@@ -507,19 +507,24 @@ func queryTerms(text string) []string {
 	parts := strings.FieldsFunc(text, func(r rune) bool { return !termRune(r) })
 	seen := make(map[string]struct{}, len(parts))
 	terms := make([]string, 0, len(parts))
+	final := ""
 	for _, part := range parts {
 		t := sanitizeTsTerm(part)
 		if t == "" {
 			continue
 		}
+		final = t
 		if _, ok := seen[t]; ok {
 			continue
 		}
 		seen[t] = struct{}{}
 		terms = append(terms, t)
 		if len(terms) >= maxQueryTerms {
-			break
+			return terms
 		}
+	}
+	if final != "" && final != terms[len(terms)-1] {
+		terms = append(terms, final)
 	}
 	return terms
 }
