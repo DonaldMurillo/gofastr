@@ -248,6 +248,7 @@ func TestStaticFSPreconditionParity(t *testing.T) {
 }
 
 func TestStaticPreconditionSplitHeadersParity(t *testing.T) {
+	t.Setenv("GOFASTR_DEV", "0")
 	modified := time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC)
 	const body = "body{margin:0}"
 	fsys := fstest.MapFS{"app.css": {Data: []byte(body), ModTime: modified}}
