@@ -37,6 +37,22 @@ few lines, and link the PR or the docs page for the rest.
   authority limited to local names and private addresses; install its
   `ca.crt` once on each device. `battery/mdns` answers multicast DNS for
   one `.local` name.
+- **Open a `gofastr dev` app from another device with `--share`**
+  ([local-network](framework/docs/content/local-network.md),
+  [#1022](https://github.com/DonaldMurillo/gofastr/pull/1022)).
+  `--share=lan` with an explicit `--addr`, such as `0.0.0.0:8080`, prints
+  the app's addresses on your private network; set up app sign-in
+  (`battery/auth` or your own) before you open the listener to other
+  devices. `--share=cloudflare` opens
+  a one-hour Cloudflare Quick Tunnel (it needs `cloudflared` on PATH);
+  each device enters a pairing code, read from the file named on stderr,
+  and reaches only `/`, the core assets, the runtime modules components
+  load and the paths you list in `--share-routes`. `--share-qr` prints a
+  QR code (it needs `qrencode`), and `--json` writes one readiness
+  document to stdout, or one `{"error": ...}` document if the command
+  fails before it is ready. Both modes turn
+  off live reload, the dev MCP and the layout overlay, so refresh by hand.
+  Plain `gofastr dev` shares nothing.
 - **A cognitive-complexity gate** (`scripts/gocognit.sh`, `make gocognit`,
   CI and the pre-commit hook). It runs gocognit v1.3.0 over the same Go
   files as `scripts/dupl.sh`, test files included.
@@ -531,13 +547,24 @@ few lines, and link the PR or the docs page for the rest.
 - **`store.JSON` defaults** are snapshotted at declaration. Editing the
   input or a returned default no longer changes later seeds or redeclaration
   checks. ([#N](url))
+- **`stream.SSEWriter`** preserves caller-set `Cache-Control`, `Connection`, and
+  valid `text/event-stream` content types, replacing missing or invalid-for-SSE
+  content types with `text/event-stream`. ([#1033](https://github.com/DonaldMurillo/gofastr/pull/1033))
+- **`static.Handler` and `middleware.Compress`** skip space-and-tab-only lines
+  when combining ETag precondition headers.
+  For static files, a wholly blank `If-Match` or `If-None-Match` is treated
+  as absent, so the corresponding date precondition can apply. This also
+  applies to `framework/uihost` static assets and direct callers of
+  `static.PreconditionStatus` and `static.NormalizeETagPreconditions`.
+  ([#1035](https://github.com/DonaldMurillo/gofastr/pull/1035))
 - **`stream.SSEWriter.Flush`** now sends the SSE headers even when called
   before the first event. ([#1023](https://github.com/DonaldMurillo/gofastr/pull/1023))
-- **`ProcessModuleSupervisor.ProxyHandler`** joins all non-empty field lines of
-  `Accept`, `Accept-Language`, and `Accept-Encoding` in request order before
-  forwarding them to the child. A header with only empty lines is omitted.
+- **`ProcessModuleSupervisor.ProxyHandler`** joins `Accept`, `Accept-Language`,
+  and `Accept-Encoding` field lines in request order before forwarding them to
+  the child. It skips empty lines and lines containing only spaces or tabs,
+  and omits a header if no lines remain.
   See [Process modules](framework/docs/content/process-modules.md).
-  ([#1021](https://github.com/DonaldMurillo/gofastr/pull/1021), [#1028](https://github.com/DonaldMurillo/gofastr/pull/1028))
+  ([#1021](https://github.com/DonaldMurillo/gofastr/pull/1021), [#1028](https://github.com/DonaldMurillo/gofastr/pull/1028), [#1035](https://github.com/DonaldMurillo/gofastr/pull/1035))
 - **`search.Backend.Search` keeps prefix-matching the final query term when it
   repeats an earlier one.** `foo bar foo` no longer prefix-matches `bar` and
   returns `foo barn` on the Memory, SQLite FTS5 and Postgres backends
@@ -556,6 +583,15 @@ few lines, and link the PR or the docs page for the rest.
   dependencies for that name, or give the other computed value a new name.
   Later edits to the caller's dependency slice no longer change the rendered
   list. ([#1024](https://github.com/DonaldMurillo/gofastr/pull/1024))
+- **`framework.EntityOpenAPI` and `openapi.Spec.AddPath`** document
+  catch-all routes with one required path parameter instead of adding a
+  separate `path...` parameter. A catch-all that shares a path item with a
+  same-method single-segment operation, or whose template differs from the
+  path item's, is listed under `x-gofastr-catch-all-operations`; the
+  single-segment operation keeps its standard method key in either
+  registration order.
+  Regenerate external clients from the updated OpenAPI document.
+  ([#1025](https://github.com/DonaldMurillo/gofastr/pull/1025))
 - **`i18n.Negotiate`** now honors every `Accept-Language` header line, so
   a higher-quality locale on a later line can win. ([#1014](https://github.com/DonaldMurillo/gofastr/pull/1014))
 - **Static ETag preconditions now read every `If-Match` and `If-None-Match`

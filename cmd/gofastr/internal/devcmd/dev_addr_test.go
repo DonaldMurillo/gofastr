@@ -19,7 +19,7 @@ func TestParseDevFlagsRefusesBadAddr(t *testing.T) {
 		{"--addr", "70000"},
 		{"--addr="},
 	} {
-		if addr, _, _, _, err := parseDevFlags(args); err == nil {
+		if addr, _, _, _, err := parseDevFlags(args, &devShareOptions{}); err == nil {
 			t.Errorf("parseDevFlags(%q) accepted addr %q", args, addr)
 		}
 	}
@@ -31,7 +31,7 @@ func TestParseDevFlagsRefusesBadAddr(t *testing.T) {
 		{"--addr", "[::1]:9000"},
 		{"--addr", "127.0.0.1:9000"},
 	} {
-		if _, _, _, _, err := parseDevFlags(args); err != nil {
+		if _, _, _, _, err := parseDevFlags(args, &devShareOptions{}); err != nil {
 			t.Errorf("parseDevFlags(%q): %v", args, err)
 		}
 	}
