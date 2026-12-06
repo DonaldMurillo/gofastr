@@ -2,31 +2,27 @@ package devcmd
 
 import (
 	"crypto/sha256"
-	_ "embed"
 	"encoding/base64"
 	"fmt"
 	"net/http"
-	"strings"
 	"sync"
 
+	"github.com/DonaldMurillo/gofastr/core-ui/app"
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
-	"github.com/DonaldMurillo/gofastr/core-ui/registry"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/headless"
 	"github.com/DonaldMurillo/gofastr/framework/ui"
 	"github.com/DonaldMurillo/gofastr/framework/ui/theme"
+	"github.com/DonaldMurillo/gofastr/framework/uihost"
 )
-
-//go:embed dev_share_pairing_page.css
-var previewPairingLayout string
 
 type previewLoginPage struct {
 	markup string
 	policy string
 }
 
-// These documents include only the built-in theme and CSS for their rendered
-// components. No runtime, app assets or user-supplied styles reach the gate.
+// These documents include only the built-in app.css floor and the CSS of their
+// rendered components. No runtime, app assets or user-supplied styles reach the gate.
 var previewLoginPages = sync.OnceValue(func() [2]previewLoginPage {
 	return [2]previewLoginPage{buildPreviewLoginPage(""), buildPreviewLoginPage("That code didn’t match. Check it and try again.")}
 })
@@ -55,26 +51,29 @@ func buildPreviewLoginPage(fieldError string) previewLoginPage {
 	sum := sha256.Sum256([]byte(css))
 	policy := "default-src 'none'; style-src 'sha256-" + base64.StdEncoding.EncodeToString(sum[:]) +
 		"'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
-	return previewLoginPage{
-		markup: `<!doctype html><html lang="en"><head><meta charset="utf-8">` +
-			`<meta name="viewport" content="width=device-width, initial-scale=1"><title>GoFastr preview</title><style>` +
-			css + "</style></head><body>" + string(body) + "</body></html>",
-		policy: policy,
-	}
+	doc := render.Tag("html", map[string]string{"lang": "en"},
+		render.Tag("head", nil,
+			render.VoidTag("meta", map[string]string{"charset": "utf-8"}),
+			html.Meta("viewport", "width=device-width, initial-scale=1"),
+			render.Tag("title", nil, render.Text("GoFastr preview")),
+			render.Tag("style", nil, render.HTML(css)),
+		),
+		render.Tag("body", nil, body),
+	)
+	return previewLoginPage{markup: "<!doctype html>" + string(doc), policy: policy}
 }
 
 func previewLoginBody(fieldError string) render.HTML {
-	brand := html.Paragraph(html.TextConfig{Class: "preview-brand"}, render.Text("GoFastr Dev"))
-	intro := html.Paragraph(html.TextConfig{Class: "preview-intro"}, render.Text("Enter the pairing code from the person who shared this preview."))
-	//gofastr:allow(GOFASTR1402) pairing POSTs require the exact public HTTPS Origin before checking the code.
+	brand := ui.Center(ui.CenterConfig{}, ui.Muted(render.Text("GoFastr Dev")))
+	intro := html.Paragraph(html.TextConfig{}, ui.Muted(render.Text("Enter the pairing code from the person who shared this preview.")))
 	form := ui.Form(ui.FormConfig{Action: previewPairPath, SubmitLabel: "Open preview", SubmitFullWidth: true}, previewLoginField(fieldError))
-	footer := render.Text("Access is temporary. The app may still ask you to sign in.")
 	card := ui.AuthCard(ui.AuthCardConfig{
 		Title:  "Open preview",
-		Body:   render.Join(intro, form),
-		Footer: footer,
+		Body:   ui.Stack(ui.StackConfig{Gap: ui.GapLG, TrimMargins: true}, intro, form),
+		Footer: ui.Muted(render.Text("Access is temporary. The app may still ask you to sign in.")),
 	})
-	return html.Main(html.MainConfig{Class: "preview-shell"}, html.Div(html.DivConfig{Class: "preview-content"}, brand, card))
+	return html.Main(html.MainConfig{}, ui.Center(ui.CenterConfig{MinHeight: "screen"},
+		ui.Container(ui.ContainerConfig{Width: ui.ContainerNarrow, Pad: ui.ContainerPadPage}, brand, card)))
 }
 
 func previewLoginField(fieldError string) render.HTML {
@@ -91,14 +90,5 @@ func previewLoginField(fieldError string) render.HTML {
 
 func previewLoginCSS(body render.HTML) string {
 	t := theme.Default()
-	var css strings.Builder
-	css.WriteString(t.CSSCustomProperties())
-	for _, name := range registry.Scan(string(body)) {
-		entry, ok := registry.Lookup(name)
-		if ok {
-			css.WriteString(entry.CSSFor(t))
-		}
-	}
-	css.WriteString(previewPairingLayout)
-	return css.String()
+	return uihost.New(app.NewApp("gofastr-preview")).AppCSSFor(t) + ui.ComponentCSS(body, t)
 }
