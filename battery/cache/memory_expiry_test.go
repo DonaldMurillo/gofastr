@@ -2,10 +2,58 @@ package cache
 
 import (
 	"context"
+	"strconv"
 	"testing"
 	"testing/synctest"
 	"time"
 )
+
+func TestMemoryCacheSetAtCapacityBoundsExpiryChecks(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		expired int
+		inserts int
+	}{
+		{name: "live", inserts: 8},
+		{name: "with-expired", expired: 3, inserts: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			checkSetAtCapacityExpiryBudget(t, tc.expired, tc.inserts)
+		})
+	}
+}
+
+func checkSetAtCapacityExpiryBudget(t *testing.T, expired, inserts int) {
+	t.Helper()
+	synctest.Test(t, func(t *testing.T) {
+		const capacity = 10_000
+		c := NewMemoryCache(WithMaxEntries(capacity), WithTTL(time.Hour), WithCleanupInterval(0))
+		defer c.Close()
+		set := func(i int, ttl time.Duration) {
+			t.Helper()
+			if err := c.Set(t.Context(), strconv.Itoa(i), i, ttl); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for i := range capacity {
+			ttl := time.Duration(0)
+			if i >= capacity-expired {
+				ttl = time.Second
+			}
+			set(i, ttl)
+		}
+		time.Sleep(2 * time.Second)
+
+		checks := 0
+		c.expiryChecks = &checks
+		for i := range inserts {
+			set(capacity+i, 0)
+		}
+		if limit := expired + inserts; checks == 0 || checks > limit {
+			t.Fatalf("expiry checks for %d at-capacity Set calls = %d, want 1..%d", inserts, checks, limit)
+		}
+	})
+}
 
 func TestMemoryCachePopsExpiredHeapEntriesAtCapacity(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
