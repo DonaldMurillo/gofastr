@@ -33,8 +33,12 @@ func RegisterMentions(s *mcp.Server, cfg MentionsConfig) error {
 		return fmt.Errorf("openai: invalid mentions registration")
 	}
 	input := objectSchema(map[string]any{"query": map[string]any{"type": "string", "maxLength": 512}}, "query")
-	item := map[string]any{"type": "object", "required": []string{"type", "uri", "name"}}
-	output := objectSchema(map[string]any{"items": map[string]any{"type": "array", "items": item}}, "items")
+	item := objectSchema(map[string]any{
+		"type": map[string]any{"type": "string", "enum": []string{"resource_link"}},
+		"uri": map[string]any{"type": "string"}, "name": map[string]any{"type": "string"},
+		"title": map[string]any{"type": "string"}, "description": map[string]any{"type": "string"}, "mimeType": map[string]any{"type": "string"},
+	}, "type", "uri", "name")
+	output := objectSchema(map[string]any{"items": map[string]any{"type": "array", "items": item, "maxItems": 100}}, "items")
 	meta := map[string]any{"ui": map[string]any{"visibility": []string{"app"}}}
 	err := s.RegisterTool(cfg.SearchTool, "Search resources for composer mentions", input,
 		mentionsHandler(cfg), mcp.WithToolGate(cfg.Gate), mcp.WithToolMeta(meta),
