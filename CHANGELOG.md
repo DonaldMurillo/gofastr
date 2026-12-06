@@ -541,7 +541,7 @@ few lines, and link the PR or the docs page for the rest.
   catch-all routes with one required path parameter instead of adding a
   separate `path...` parameter. A same-method single-segment operation
   keeps its standard slot; the catch-all is preserved in an OpenAPI
-  extension. ([#PR](https://github.com/DonaldMurillo/gofastr/pull/PR))
+  extension. ([#1025](https://github.com/DonaldMurillo/gofastr/pull/1025))
 - **`i18n.Negotiate`** now honors every `Accept-Language` header line, so
   a higher-quality locale on a later line can win. ([#1014](https://github.com/DonaldMurillo/gofastr/pull/1014))
 - **Session redirects, Kiln's HTML fallback, and the `gofastr dev` hold
