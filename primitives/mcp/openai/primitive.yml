@@ -27,3 +27,13 @@ invariants:
     enforced_by:
       - test: core/mcp/openai.TestMentionsWireAndGate
       - test: core/mcp/openai.TestMentionRejectsInvalidLinks
+
+  - id: host-file-opaque
+    rule: File entrypoint input stays opaque, and host writes use the exact file URI, an explicit confirmation, and a writable version; conflicts invalidate the version.
+    enforced_by:
+      - test: core/mcp/openai.TestFileInputOpaque
+      - test: core/mcp.TestOpenAIFileBridgeGuards
+  - id: webmcp-via-bridge
+    rule: The optional widget WebMCP adapter exposes an explicit read-only allowlist through tools/call and aborts registrations on disposal.
+    enforced_by:
+      - test: core/mcp.TestOpenAIFileBridgeGuards
