@@ -33,7 +33,7 @@ items := store.JSON[[]Item](s, "items", nil) // generic free function
 count.Global() // preserve across SPA navigations
 ```
 
-- Names allow letters, digits, `.`, `_`, `-`. Re-declaring a name with a different default panics; identical re-declaration is idempotent, and two funcs in a default count as identical when they run the same code.
+- Names allow letters, digits, `.`, `_`, `-`. Re-declaring a name with a different default panics; identical re-declaration is idempotent. The check is `reflect.DeepEqual` between the value you pass and the value first passed (not the `store.JSON` snapshot): passing the same pointer, map or slice again always matches, while two separate non-nil funcs never do, even closures over the same data. An edit made to the first value after declaration is not seen by the check.
 - **Page-scoped (default):** Seeded only on pages that reference the slice; resets on navigation and restores on Back/Forward.
 - **App-global (`.Global()`):** Seeded on every page and preserved across client-side navigations (for cart counts, org name, UI state).
 

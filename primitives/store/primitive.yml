@@ -36,21 +36,19 @@ invariants:
       - test: core-ui/store.TestStoreRefusesRoutePrefix
       - test: core-ui/store.TestComputedValidatesDeps
   - id: one-declaration-per-name
-    rule: Re-declaring a value slice with the same default (deep equality where two funcs are the same when they run the same code) or a computed slice with the same reducer and ordered dependency list returns quietly, while changing any of those, declaring a computed over a value slice, or declaring a computed with a dependency cycle panics and leaves the registry unchanged.
+    rule: Re-declaring a value slice with a default that reflect.DeepEqual finds equal to the value first passed, or a computed slice with the same reducer and ordered dependency list returns quietly, while changing any of those, declaring a computed over a value slice, or declaring a computed with a dependency cycle panics and leaves the registry unchanged.
     enforced_by:
       - test: core-ui/store.TestDuplicateSameDefaultIsIdempotent
       - test: core-ui/store.TestDuplicateConflictingDefaultPanics
-      - test: core-ui/store.TestJSONRedeclareChecksOriginalDefault
-      - test: core-ui/store.TestJSONRedeclareComparesFuncsByCode
+      - test: core-ui/store.TestJSONRedeclareComparesDeclaredValues
       - test: core-ui/store.TestComputedNameConflictPanics
       - test: core-ui/store.TestComputedRedeclareDifferentDepsPanics
       - test: core-ui/store.TestComputedRefusesCycles
       - test: core-ui/store.TestRace_ConcurrentIdenticalRegistration
   - id: json-defaults-are-snapshots
-    rule: JSON takes a typed declaration-time snapshot for redeclaration checks and copies it for Default, the Value fallback and seed resolution, preserving map key identity and requiring callers to keep state reachable only through keys, unexported fields, a pointer-embedded unexported struct or custom marshalers immutable.
+    rule: JSON takes a typed declaration-time snapshot and copies it for Default, the Value fallback and seed resolution, preserving map key identity and requiring callers to keep state reachable only through keys, unexported fields, a pointer-embedded unexported struct or custom marshalers immutable.
     enforced_by:
       - test: core-ui/store.TestJSONDefaultSnapshot
-      - test: core-ui/store.TestJSONRedeclareChecksOriginalDefault
       - test: core-ui/store.TestJSONDefaultPreservesGoValues
   - id: stamp-equals-seed
     rule: Bind, BindAttr, BindHTML and Value stamp the request's seeded value, else the default, written as the runtime would paint it (ECMAScript number spelling, JSON.stringify with unescaped <>& and its key order, null as empty), so the server markup and the seeded client store agree.
@@ -97,17 +95,18 @@ invariants:
     enforced_by:
       - test: core-ui/store.TestIslandSeedSettlesWithoutPage
 decisions:
-  - id: redeclare-compares-funcs-by-code
+  - id: redeclare-compares-declared-values
     date: 2026-12-06
     status: accepted
-    decision: Redeclaration compares the new default's copy with the stored snapshot by reflect.DeepEqual's rules, except that two funcs are equal when reflect reports the same code pointer.
+    decision: Redeclaration compares the value passed with the value first passed, not with the JSON snapshot, using reflect.DeepEqual, so it behaves as it did before snapshots; the same pointer, map or slice always matches, funcs and NaN included, and separate funcs never do.
     rejected:
-      - option: reflect.DeepEqual.
-        why: It never equates two non-nil funcs, and once JSON copied defaults its same-pointer shortcut no longer applied, so redeclaring the very same pointer whose data held a callback panicked.
-      - option: Accept a redeclaration that passes the same pointer, map or slice as the first.
-        why: The caller may have edited it in between, and the snapshot would then hide a changed default.
+      - option: Compare a copy of the new value with the stored snapshot by reflect.DeepEqual.
+        why: Copies lose DeepEqual's same-pointer shortcut, so passing the very same pointer again panicked when its data held a func or a NaN.
+      - option: Compare copies, counting two funcs as equal when they share a code pointer.
+        why: Two closures from one func literal, or two method values on different receivers, share a code pointer, so a default holding other captured data passed as the same and was dropped without a panic.
       - option: Compare JSON encodings.
         why: Unexported fields and json:"-" fields would drop out of the check, and a value that cannot be encoded would need a second rule.
+    revisit_if: Callers need an edit made to the first value after declaration to make a later identical redeclaration panic; this check does not see that edit, as before snapshots.
     upholds: [one-declaration-per-name]
   - id: declaration-global-value-per-request
     date: 2026-11-20
