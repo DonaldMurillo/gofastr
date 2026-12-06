@@ -162,7 +162,7 @@ func TestReplyToLegacyQuery(t *testing.T) {
 	q, _ := b.Finish()
 	out, unicast := reply(q, true, rec)
 	m := parse(t, out)
-	if !unicast || m.hdr.ID != 4242 || len(m.questions) != 2 || m.questions[1].Name.String() != "shop.local." {
+	if !unicast || m.hdr.ID != 4242 || len(m.questions) != 2 || m.questions[0].Name.String() != "printer.local." || m.questions[1].Name.String() != "shop.local." {
 		t.Errorf("unicast %v header %+v questions %v", unicast, m.hdr, m.questions)
 	}
 	if len(m.answers) != 1 || m.answers[0].Header.TTL != legacyTTL || m.answers[0].Header.Class != dnsmessage.ClassINET {
@@ -469,6 +469,8 @@ func TestArrival(t *testing.T) {
 		{&net.UDPAddr{IP: net.ParseIP("fe80::1"), Zone: "wlan9", Port: port}, 0, 42},
 		{&net.UDPAddr{IP: net.ParseIP("fe80::1"), Zone: "42", Port: port}, 42, 42},
 		{&net.UDPAddr{IP: net.ParseIP("fe80::1"), Port: port}, 0, 0},
+		{&net.UDPAddr{IP: net.ParseIP("fe80::1"), Port: port}, 42, 42},
+		{&net.UDPAddr{IP: net.ParseIP("fe80::1"), Port: port}, 7, 0},
 		{&net.UDPAddr{IP: net.ParseIP("203.0.113.9"), Port: port}, 0, 0},
 		{&net.UDPAddr{IP: net.ParseIP("203.0.113.9"), Port: port}, 42, 0},
 		{nil, 0, 0},

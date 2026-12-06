@@ -11,6 +11,7 @@ import (
 	"encoding/asn1"
 	"errors"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -197,6 +198,10 @@ func TestStolenCAKeyCannotSignAnythingElse(t *testing.T) {
 		"mail":         {&x509.Certificate{EmailAddresses: []string{"ceo@bank.example.com"}, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageEmailProtection}}, x509.ExtKeyUsageEmailProtection},
 		"client":       {&x509.Certificate{URIs: []*url.URL{{Scheme: "https", Host: "bank.example.com"}}, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}}, x509.ExtKeyUsageClientAuth},
 		"code signing": {&x509.Certificate{ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageCodeSigning}}, x509.ExtKeyUsageCodeSigning},
+		// Server certificates, which the CA's EKU allows, still fail on the
+		// email and URI constraints alone.
+		"server with an email": {&x509.Certificate{DNSNames: []string{"shop.local"}, EmailAddresses: []string{"ceo@bank.example.com"}}, x509.ExtKeyUsageServerAuth},
+		"server with a URI":    {&x509.Certificate{DNSNames: []string{"shop.local"}, URIs: []*url.URL{{Scheme: "https", Host: "bank.example.com"}}}, x509.ExtKeyUsageServerAuth},
 	} {
 		if _, err := forge(t, ca, tc.forged).Verify(x509.VerifyOptions{Roots: pool(ca), KeyUsages: []x509.ExtKeyUsage{tc.usage}}); err == nil {
 			t.Errorf("a forged %s certificate verified", name)
@@ -450,6 +455,7 @@ func TestExpiredCAIssuesNothing(t *testing.T) {
 // out a machine address it cannot cover instead of failing.
 func TestCAKeepsTheListsItWasMintedWith(t *testing.T) {
 	domains, ranges := PermittedDomains, PermittedRanges
+	t.Cleanup(func() { PermittedDomains, PermittedRanges = domains, ranges })
 	PermittedDomains, PermittedRanges = []string{"local", "localhost"}, PermittedRanges[:1]
 	ca, _ := openCA(t)
 	PermittedDomains, PermittedRanges = domains, ranges
@@ -464,11 +470,15 @@ func TestCAKeepsTheListsItWasMintedWith(t *testing.T) {
 			t.Errorf("NewServer took %s", h)
 		}
 	}
-	s, err := newServer(ca, []string{"shop.local"}, nil, time.Now, func() ([]string, error) { return []string{"127.0.0.1", "192.168.1.20"}, nil })
+	var log strings.Builder
+	s, err := newServer(ca, []string{"shop.local"}, slog.New(slog.NewTextHandler(&log, nil)), time.Now, func() ([]string, error) { return []string{"127.0.0.1", "192.168.1.20"}, nil })
 	if err != nil {
 		t.Fatal(err)
 	}
 	if got := strings.Join(s.Hosts(), ","); got != "shop.local,127.0.0.1" {
 		t.Errorf("hosts %s", got)
+	}
+	if !strings.Contains(log.String(), "leaves out") || !strings.Contains(log.String(), "192.168.1.20") {
+		t.Errorf("nothing said why 192.168.1.20 is left out: %q", log.String())
 	}
 }

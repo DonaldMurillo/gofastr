@@ -186,9 +186,11 @@ office, run the app as a normal server instead.
 - **Guest Wi-Fi or "AP isolation".** Many routers stop devices on the
   guest network from reaching each other. Put both on the main network.
 - **Running a deployed app's `Dir` from a path the app cannot write.**
-  An absolute `Dir` such as `/var/lib/shop/ca` needs that directory to
-  exist and belong to the app's user; a relative `Dir` lands in
-  `/var/lib/<name>` under `gofastr deploy`, which it can write.
+  An absolute `Dir` such as `/var/lib/shop/ca` is created if missing, so
+  the app's user must be able to write the nearest folder on that path
+  that exists (under `/var/lib`, usually only root can). A relative `Dir`
+  such as `ca` lands in `/var/lib/<name>/ca` under `gofastr deploy`,
+  which the app can write.
 - **Moving `Dir` to a temporary directory.** A new authority on every
   boot means reinstalling `ca.crt` on every device.
 - **Using `LocalCA` for a name the internet can reach.** It refuses

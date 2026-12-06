@@ -71,19 +71,24 @@ func firstTTL(t *testing.T, p packet) uint32 {
 	return m.answers[0].Header.TTL
 }
 
-// Every packet names its outgoing interface in the write's control
-// message, so a unicast reply leaves by the interface its query came in
-// on: IP_MULTICAST_IF steers only multicast.
+// On Linux a unicast reply names the interface its query came in on in
+// the write's control message, since IP_MULTICAST_IF steers only
+// multicast; multicast, and every send elsewhere, carries none.
 func TestSendsNameTheOutgoingInterface(t *testing.T) {
 	var got []int
 	c := &mconn{ctl: nopControl{}, ifaces: []net.Interface{testIface}, write: func(_ []byte, ifIndex int, _ net.Addr) error {
 		got = append(got, ifIndex)
 		return nil
 	}}
+	steer := steerUnicast
+	t.Cleanup(func() { steerUnicast = steer })
+	steerUnicast = true
 	_ = c.send([]byte{0}, testIface.Index, peer)
 	_ = c.send([]byte{0}, testIface.Index, group4)
-	if !slices.Equal(got, []int{testIface.Index, testIface.Index}) {
-		t.Errorf("writes named interfaces %v", got)
+	steerUnicast = false
+	_ = c.send([]byte{0}, testIface.Index, peer)
+	if !slices.Equal(got, []int{testIface.Index, 0, 0}) {
+		t.Errorf("writes named interfaces %v, want %v", got, []int{testIface.Index, 0, 0})
 	}
 
 	var cm *ipv4.ControlMessage

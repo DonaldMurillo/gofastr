@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"runtime"
 	"strconv"
 	"sync"
 
@@ -94,11 +95,16 @@ type mconn struct {
 // 0 where the platform does not say.
 type recvFunc func(b []byte) (n, ifIndex int, src net.Addr, err error)
 
-// writeFunc sends b to dst out of interface ifIndex (0: the one the
-// routing table picks). The index goes in the packet's control message,
-// which also steers a unicast reply where the platform honours it;
-// IP_MULTICAST_IF steers only multicast.
+// writeFunc sends b to dst, naming interface ifIndex (0: none) in the
+// packet's control message.
 type writeFunc func(b []byte, ifIndex int, dst net.Addr) error
+
+// steerUnicast is whether a unicast reply names its outgoing interface in
+// the control message, which IP_PKTINFO and IPV6_PKTINFO honour on Linux.
+// Elsewhere none is sent (XNU before macOS 26 is reported to rebind a
+// socket sent IP_PKTINFO without a source address) and the routing table
+// picks; multicast is steered by IP_MULTICAST_IF everywhere.
+var steerUnicast = runtime.GOOS == "linux"
 
 // family is what openGroup needs from ipv4 or ipv6.
 type family struct {
@@ -205,6 +211,9 @@ func (c *mconn) send(b []byte, ifIndex int, dst *net.UDPAddr) error {
 			return err
 		}
 	}
+	if !steerUnicast || dst.IP.IsMulticast() {
+		ifIndex = 0
+	}
 	return c.write(b, ifIndex, dst)
 }
 
@@ -221,7 +230,9 @@ func arrival(src *net.UDPAddr, idx int, ifaces []net.Interface) int {
 		return 0
 	}
 	if idx != 0 {
-		if ifc := byIndex(ifaces, idx); ifc != nil && onLinkFrom(*ifc, src) {
+		// A link-local sender cannot be routed in, so the platform's index
+		// places it even when the address carries no zone.
+		if ifc := byIndex(ifaces, idx); ifc != nil && (onLinkFrom(*ifc, src) || src.Zone == "" && isLinkLocal6(src.IP)) {
 			return idx
 		}
 		return 0
@@ -246,8 +257,10 @@ func onLinkFrom(ifc net.Interface, src *net.UDPAddr) bool {
 		return src.Zone == ifc.Name || src.Zone == strconv.Itoa(ifc.Index)
 	}
 	// An IPv6 link-local sender without a zone cannot be placed.
-	return (src.IP.To4() != nil || !src.IP.IsLinkLocalUnicast()) && onLink(ifc, src.IP)
+	return !isLinkLocal6(src.IP) && onLink(ifc, src.IP)
 }
+
+func isLinkLocal6(ip net.IP) bool { return ip.To4() == nil && ip.IsLinkLocalUnicast() }
 
 func onLink(ifc net.Interface, ip net.IP) bool {
 	addrs, err := ifc.Addrs()

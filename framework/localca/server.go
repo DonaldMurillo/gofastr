@@ -29,6 +29,9 @@ type Server struct {
 	cert    *tls.Certificate
 	covered []string
 	scanned time.Time
+	// left is the scanned addresses the CA cannot vouch for, as last
+	// logged.
+	left []string
 }
 
 // NewServer checks hosts and issues the first certificate, for hosts plus
@@ -90,13 +93,23 @@ func (s *Server) GetCertificate(*tls.ClientHelloInfo) (*tls.Certificate, error) 
 
 // want is the configured hosts and the scanned ones the CA can vouch for:
 // a CA minted by an older release may not cover every address the machine
-// has now.
+// has now. It warns when the addresses it leaves out change.
 func (s *Server) want() ([]string, error) {
 	scanned, err := s.scan()
-	found := slices.DeleteFunc(scanned, func(h string) bool {
-		_, _, err := s.ca.check(h)
-		return err != nil
-	})
+	var found, left []string
+	for _, h := range scanned {
+		if _, _, cerr := s.ca.check(h); cerr != nil {
+			left = append(left, h)
+		} else {
+			found = append(found, h)
+		}
+	}
+	if !slices.Equal(left, s.left) {
+		s.left = left
+		if len(left) > 0 {
+			s.logger.Warn("localca: the certificate leaves out addresses this CA was not minted for; to cover them, delete the CA's "+KeyFile+" and "+CertFile+" and install the new "+CertFile+" on every device", "addresses", left)
+		}
+	}
 	return Dedupe(append(slices.Clone(s.extra), found...)), err
 }
 

@@ -17,7 +17,7 @@ invariants:
       - test: battery/mdns.TestNoClaimWithoutAProbe
       - test: battery/mdns.TestBoundAddr
   - id: on-link-only
-    rule: A packet whose sender is not on the link of the joined interface it came in on, or whose interface cannot be told, is neither answered nor taken as a conflict, while probing or after.
+    rule: A packet whose sender is not on the link of the joined interface it came in on, or whose interface cannot be told, is neither answered nor taken as a conflict, while probing or after; an IPv6 link-local sender is on the link of the interface the platform names, zone or not.
     enforced_by:
       - test: battery/mdns.TestOffLinkPacketsAreIgnored
       - test: battery/mdns.TestArrival
@@ -65,7 +65,7 @@ invariants:
     enforced_by:
       - test: battery/mdns.TestOpenSkipsAnInterfaceThatCannotJoin
   - id: answers-from-the-arrival-interface
-    rule: A reply carries the addresses of the interface the query came in on, as the platform names it, else the one joined interface whose link holds the sender (an IPv6 sender's zone or a subnet), and only the bound address, its zone dropped, when the app listens on one. Every packet, a unicast reply included, names that interface in its write's control message, since IP_MULTICAST_IF steers only multicast.
+    rule: A reply carries the addresses of the interface the query came in on, as the platform names it, else the one joined interface whose link holds the sender (an IPv6 sender's zone or a subnet), and only the bound address, its zone dropped, when the app listens on one. On Linux a unicast reply names that interface in its write's control message, since IP_MULTICAST_IF steers only multicast; multicast, and any send elsewhere, carries no control message.
     enforced_by:
       - test: battery/mdns.TestArrival
       - test: battery/mdns.TestBoundAddr

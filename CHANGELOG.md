@@ -523,7 +523,7 @@ few lines, and link the PR or the docs page for the rest.
 ### Fixed
 
 - **`gofastr deploy` no longer rolls back an app that serves HTTPS on
-  its port.** When the plain-HTTP health probe gets `400`, it asks again
+  its port, on a server with `curl`.** When the plain-HTTP health probe gets `400`, it asks again
   over HTTPS with `curl` on the server; a server without `curl` fails the
   check and says to install it.
 - **`ui.LineChart`, `ui.PieChart` and `ui.Sparkline` mark their insides
