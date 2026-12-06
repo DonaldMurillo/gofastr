@@ -39,10 +39,28 @@ func TestMain(m *testing.M) {
 		mux.HandleFunc("/env", func(w http.ResponseWriter, _ *http.Request) { fmt.Fprint(w, os.Getenv("SECRET")) })
 		mux.HandleFunc("/sick", func(w http.ResponseWriter, _ *http.Request) { http.Error(w, "no", http.StatusServiceUnavailable) })
 		mux.HandleFunc("/redirect", func(w http.ResponseWriter, r *http.Request) { http.Redirect(w, r, "/healthz", http.StatusFound) })
-		_ = http.ListenAndServe("127.0.0.1:"+port, mux)
+		serveFakeApp(port, mux)
 		os.Exit(1)
 	}
 	os.Exit(m.Run())
+}
+
+// serveFakeApp serves mux on port, over TLS with httptest's certificate
+// when GOFASTR_DEPLOY_TEST_TLS is set, as an app with framework.WithTLS
+// would, plain HTTP on the same port then getting 400.
+func serveFakeApp(port string, mux *http.ServeMux) {
+	if os.Getenv("GOFASTR_DEPLOY_TEST_TLS") == "" {
+		_ = http.ListenAndServe("127.0.0.1:"+port, mux)
+		return
+	}
+	ln, err := net.Listen("tcp", "127.0.0.1:"+port)
+	if err != nil {
+		return
+	}
+	srv := httptest.NewUnstartedServer(mux)
+	srv.Listener = ln
+	srv.StartTLS()
+	select {}
 }
 
 // server is a stand-in for the machine being deployed to: a directory
@@ -68,6 +86,8 @@ type server struct {
 	// socketApp makes the next build produce a binary that can take a
 	// socket from systemd, as an app on this framework version is.
 	socketApp bool
+	// tlsApp makes the built app serve HTTPS on its port.
+	tlsApp bool
 }
 
 func newServer(t *testing.T) *server {
@@ -209,6 +229,9 @@ func (s *server) build(_ context.Context, pkg string, target goTarget, out strin
 	broken := ""
 	if s.broken {
 		broken = "GOFASTR_DEPLOY_TEST_BROKEN=1 "
+	}
+	if s.tlsApp {
+		broken += "GOFASTR_DEPLOY_TEST_TLS=1 "
 	}
 	mark := ""
 	if s.socketApp {

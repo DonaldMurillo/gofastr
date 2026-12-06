@@ -35,7 +35,9 @@ few lines, and link the PR or the docs page for the rest.
   serves the CA certificate for devices to install. `battery/mdns`
   answers multicast DNS for one `.local` name while the app listens on
   the network. `gofastr deploy` now builds for 32-bit ARM servers
-  (`armv6l`, `armv7l`, `armv8l`).
+  (`armv6l`, `armv7l`, `armv8l`), and its health check passes an app
+  that serves HTTPS on its port: on a plain-HTTP `400` it asks again
+  over HTTPS with `curl` on the server.
 - **A cognitive-complexity gate** (`scripts/gocognit.sh`, `make gocognit`,
   CI and the pre-commit hook). It runs gocognit v1.3.0 over the same Go
   files as `scripts/dupl.sh`, test files included.

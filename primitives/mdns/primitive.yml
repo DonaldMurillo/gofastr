@@ -37,6 +37,11 @@ invariants:
     enforced_by:
       - test: battery/mdns.TestPanicInOnePacketKeepsServing
       - analyzer: recovercallback
+  - id: answers-from-the-arrival-interface
+    rule: A reply carries the addresses of the interface the query came in on, found from an IPv6 sender's zone or the subnet that holds the sender, or every interface's when that is unknown, and only the bound address when the app listens on one.
+    enforced_by:
+      - test: battery/mdns.TestArrivalIndex
+      - test: battery/mdns.TestBoundAddr
   - id: name-is-one-label
     rule: New accepts only one label of letters, digits and hyphens up to 63 bytes, with or without a trailing .local, and lowercases it.
     enforced_by:

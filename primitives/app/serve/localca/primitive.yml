@@ -17,6 +17,7 @@ invariants:
     rule: The CA certificate carries critical name constraints permitting only PermittedDomains and PermittedRanges, and Issue and NewServer refuse any other host, so a certificate its key signs for a public name fails verification.
     enforced_by:
       - test: framework/localca.TestCANeverVouchesForAPublicName
+      - test: framework/localca.TestStolenCAKeyCannotImpersonateAPublicSite
       - test: framework/localca.TestNewServerRefusesAPublicHost
   - id: issued-cert-verifies
     rule: An issued certificate chains to the CA and verifies for each name and address it was issued for and no other, over a real TLS handshake.

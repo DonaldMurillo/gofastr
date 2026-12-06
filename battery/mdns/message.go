@@ -47,11 +47,27 @@ func reply(query []byte, legacy bool, rec records) []byte {
 	if err != nil {
 		return nil
 	}
+	asked, want := ours(qs, rec.name)
+	answers, extra := split(rec, want)
+	if len(answers) == 0 {
+		return nil
+	}
+	hdr := dnsmessage.Header{Response: true, Authoritative: true}
+	if legacy {
+		hdr.ID = h.ID
+		return build(hdr, asked, rec.name, answers, extra, nil, legacyTTL, dnsmessage.ClassINET)
+	}
+	return build(hdr, nil, rec.name, answers, extra, nil, hostTTL, dnsmessage.ClassINET|cacheFlush)
+}
+
+// ours keeps the questions that ask for name's addresses, and the address
+// types they ask for.
+func ours(qs []dnsmessage.Question, name string) ([]dnsmessage.Question, map[dnsmessage.Type]bool) {
 	var asked []dnsmessage.Question
 	want := map[dnsmessage.Type]bool{}
 	for _, q := range qs {
 		class := q.Class &^ unicastResponse
-		if !sameName(q.Name.String(), rec.name) || (class != dnsmessage.ClassINET && class != dnsmessage.ClassANY) {
+		if !sameName(q.Name.String(), name) || (class != dnsmessage.ClassINET && class != dnsmessage.ClassANY) {
 			continue
 		}
 		switch q.Type {
@@ -64,7 +80,12 @@ func reply(query []byte, legacy bool, rec records) []byte {
 		}
 		asked = append(asked, q)
 	}
-	var answers, extra []netip.Addr
+	return asked, want
+}
+
+// split puts the asked-for address types in answers and the rest in the
+// additional section.
+func split(rec records, want map[dnsmessage.Type]bool) (answers, extra []netip.Addr) {
 	for _, t := range []dnsmessage.Type{dnsmessage.TypeA, dnsmessage.TypeAAAA} {
 		if want[t] {
 			answers = append(answers, rec.of(t)...)
@@ -72,17 +93,7 @@ func reply(query []byte, legacy bool, rec records) []byte {
 			extra = append(extra, rec.of(t)...)
 		}
 	}
-	if len(answers) == 0 {
-		return nil
-	}
-	hdr := dnsmessage.Header{Response: true, Authoritative: true}
-	ttl, class := uint32(hostTTL), dnsmessage.ClassINET|cacheFlush
-	if legacy {
-		hdr.ID, ttl, class = h.ID, legacyTTL, dnsmessage.ClassINET
-	} else {
-		asked = nil
-	}
-	return build(hdr, asked, rec.name, answers, extra, nil, ttl, class)
+	return answers, extra
 }
 
 // announcement is the unsolicited response that claims name for addr, or
@@ -106,10 +117,7 @@ func probe(rec records) []byte {
 func claims(msg []byte, name string) bool {
 	var p dnsmessage.Parser
 	h, err := p.Start(msg)
-	if err != nil || !h.Response {
-		return false
-	}
-	if err := p.SkipAllQuestions(); err != nil {
+	if err != nil || !h.Response || p.SkipAllQuestions() != nil {
 		return false
 	}
 	sections := []struct {
@@ -117,20 +125,29 @@ func claims(msg []byte, name string) bool {
 		skip   func() error
 	}{{p.AnswerHeader, p.SkipAnswer}, {p.AuthorityHeader, p.SkipAuthority}, {p.AdditionalHeader, p.SkipAdditional}}
 	for _, sec := range sections {
-		for {
-			rh, err := sec.header()
-			if err != nil {
-				break
-			}
-			if sameName(rh.Name.String(), name) && (rh.Type == dnsmessage.TypeA || rh.Type == dnsmessage.TypeAAAA) {
-				return true
-			}
-			if err := sec.skip(); err != nil {
-				return false
-			}
+		found, ok := sectionClaims(sec.header, sec.skip, name)
+		if found || !ok {
+			return found
 		}
 	}
 	return false
+}
+
+// sectionClaims walks one section; ok is false when a record would not
+// parse.
+func sectionClaims(header func() (dnsmessage.ResourceHeader, error), skip func() error, name string) (found, ok bool) {
+	for {
+		rh, err := header()
+		if err != nil {
+			return false, true
+		}
+		if sameName(rh.Name.String(), name) && (rh.Type == dnsmessage.TypeA || rh.Type == dnsmessage.TypeAAAA) {
+			return true, true
+		}
+		if skip() != nil {
+			return false, false
+		}
+	}
 }
 
 func build(h dnsmessage.Header, qs []dnsmessage.Question, owner string, answers, extra, authority []netip.Addr, ttl uint32, class dnsmessage.Class) []byte {
