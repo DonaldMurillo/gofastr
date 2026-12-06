@@ -531,6 +531,7 @@ few lines, and link the PR or the docs page for the rest.
 - **`ProcessModuleSupervisor.ProxyHandler`** skips empty `Accept`,
   `Accept-Language`, and `Accept-Encoding` field lines when forwarding
   requests to the child. A header with only empty lines is omitted.
+  ([#1028](https://github.com/DonaldMurillo/gofastr/pull/1028))
 - **`ProcessModuleSupervisor.ProxyHandler`** preserves every field line of
   `Accept`, `Accept-Language`, and `Accept-Encoding` in the request sent
   to the child. See [Process modules](framework/docs/content/process-modules.md). ([#1021](https://github.com/DonaldMurillo/gofastr/pull/1021))
