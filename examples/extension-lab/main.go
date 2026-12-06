@@ -42,11 +42,15 @@ func newLab() (*mcp.Server, error) {
 	srv := mcp.NewServer()
 	srv.SetServerInfo("gofastr-extension-lab", "0.1.0")
 	srv.SetInstructions("Open Extension Lab to test interactive MCP widgets. Use synthetic notes only; no data is stored on the server.")
-	html, err := (mcp.WidgetDocument{Title: "Extension Lab", Body: widgetBody, Script: widgetScript}).HTML()
+	html, err := (mcp.WidgetDocument{Title: "Extension Lab", Body: widgetBody, Script: openai.BridgeJS() + "\n" + widgetScript}).HTML()
 	if err != nil {
 		return nil, err
 	}
 	meta, err := openai.Entrypoints(openai.Global(), openai.Thread())
+	if err != nil {
+		return nil, err
+	}
+	resourceMeta, err := openai.DisplayMetadata([]openai.DisplayMode{openai.Inline, openai.Fullscreen}, openai.Inline)
 	if err != nil {
 		return nil, err
 	}
@@ -59,7 +63,8 @@ func newLab() (*mcp.Server, error) {
 		},
 		ResourceURI: resourceURI,
 		HTML:        html,
-		ToolMeta:    meta,
+		ToolMeta:     meta,
+		ResourceMeta: resourceMeta,
 		Annotations: labAnnotations("Extension Lab"),
 	}); err != nil {
 		return nil, err
