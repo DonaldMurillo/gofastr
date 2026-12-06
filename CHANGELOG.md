@@ -26,9 +26,10 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Added
 
-- **`dotenv.SplitAssignment` and `dotenv.ParseLiteralValue`.** Split an
-  assignment with an optional `export` prefix, and read its quotes and escapes
-  without expanding variable references
+- **`dotenv.SplitAssignment`, `dotenv.ParseLiteralValue` and
+  `dotenv.ValidateLine`.** Split an assignment with an optional `export`
+  prefix, read its quotes and escapes without expanding variable references,
+  or check a line for NUL bytes
   ([#1018](https://github.com/DonaldMurillo/gofastr/pull/1018)).
 
 - **Apps on a local network** ([local-network](framework/docs/content/local-network.md)).
@@ -528,9 +529,13 @@ few lines, and link the PR or the docs page for the rest.
 ### Fixed
 
 - **BREAKING:** `gofastr harness` reads `export KEY=value` and decodes
-  double-quoted escapes in `.harness-secrets/env`. An unclosed quote or
-  a trailing backslash inside double quotes now rejects the file. Use
-  single quotes when escapes should stay literal
+  double-quoted escapes in `.harness-secrets/env`. A provider-key line
+  with an unclosed quote, a trailing backslash inside double quotes, or
+  a comment after the closing quote now rejects the file. Move comments
+  to their own lines and use single quotes when escapes should stay
+  literal. A newly read `export` key can change the set of keys the
+  harness asks you to approve. The harness also rejects NUL bytes before
+  asking for consent
   ([#1018](https://github.com/DonaldMurillo/gofastr/pull/1018)).
 
 - **`gofastr migrate` and `gofastr pack` surface `.env` parse and open errors.**

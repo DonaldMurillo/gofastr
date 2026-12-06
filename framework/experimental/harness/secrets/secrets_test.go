@@ -26,15 +26,23 @@ func TestRepoSecretsMatchesDotenvSyntax(t *testing.T) {
 		{"unterminated single quote", key + "='sensitive fixture", "", "unterminated single-quoted value"},
 		{"unterminated double quote", key + "=\"sensitive fixture", "", "unterminated double-quoted value"},
 		{"trailing backslash", key + "=\"sensitive fixture\\\"", "", "trailing backslash in double-quoted value"},
+		{"comment after quote", key + "=\"sensitive fixture\" # note", "", "unterminated double-quoted value"},
+		{"NUL in value", key + "=sensitive\x00fixture", "", "NUL bytes cannot be stored in the process environment"},
+		{"NUL in comment", "# sensitive\x00fixture", "", "NUL bytes cannot be stored in the process environment"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			unset(t, key)
 			input := "# fixture\n" + tc.input
 			ref, refErr := dotenv.Parse(strings.NewReader(input))
 			repo := writeRepo(t, input)
-			path, err := LoadFrom(repo)
+			path := filepath.Join(repo, ".harness-secrets", "env")
+			calls := 0
+			_, err := LoadWithConsent(repo, filepath.Join(t.TempDir(), ApprovalsFile), false, func(Request) (bool, error) {
+				calls++
+				return true, nil
+			})
 			if tc.problem != "" {
-				assertDotenvSyntaxError(t, key, path, tc.problem, refErr, err)
+				assertDotenvSyntaxError(t, key, path, tc.problem, refErr, err, calls)
 				return
 			}
 			if refErr != nil || err != nil {
@@ -47,8 +55,11 @@ func TestRepoSecretsMatchesDotenvSyntax(t *testing.T) {
 	}
 }
 
-func assertDotenvSyntaxError(t *testing.T, key, path, problem string, dotenvErr, harnessErr error) {
+func assertDotenvSyntaxError(t *testing.T, key, path, problem string, dotenvErr, harnessErr error, calls int) {
 	t.Helper()
+	if calls != 0 {
+		t.Errorf("asked for consent %d time(s) for a malformed file", calls)
+	}
 	if _, set := os.LookupEnv(key); set {
 		t.Error("a malformed secrets file loaded a key")
 	}

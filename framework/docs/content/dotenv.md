@@ -40,8 +40,9 @@ DSN="postgres://u:${PW}@h/db"
 ```
 
 For readers that apply their own key rules, `dotenv.SplitAssignment` splits
-one trimmed assignment and `dotenv.ParseLiteralValue` reads the value with
-the same quotes and escapes, without expanding variable references.
+one trimmed assignment, `dotenv.ParseLiteralValue` reads the value with the
+same quotes and escapes without expanding variable references, and
+`dotenv.ValidateLine` rejects NUL bytes.
 
 ## Reading env vars before `NewApp`
 

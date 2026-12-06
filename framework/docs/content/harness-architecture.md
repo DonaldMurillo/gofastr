@@ -2226,10 +2226,11 @@ no keys from it.
 
 Write one assignment per line as `KEY=value` or `export KEY=value`.
 Single quotes keep the contents as written. Double quotes read escapes
-such as `\n` and `\\`, but do not expand variable references. An
-unclosed quote or a trailing backslash inside double quotes in a
-provider value rejects the file. The error names the file and line
-number without printing the value.
+such as `\n` and `\\`, but do not expand variable references. Keep
+comments on their own lines, not after a closing quote. A malformed
+quoted provider value or a NUL byte anywhere in the file rejects the
+file before the harness asks for consent. The error names the file and
+line number without printing the value.
 
 ### Config
 

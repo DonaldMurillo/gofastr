@@ -102,30 +102,38 @@ func parsePending(body, path string) ([]pair, error) {
 	lineNo := 0
 	for raw := range strings.Lines(body) {
 		lineNo++
-		line := strings.TrimSpace(raw)
-		if line == "" || strings.HasPrefix(line, "#") {
-			continue
-		}
-		key, valRaw, ok := dotenv.SplitAssignment(line)
-		if !ok {
-			return nil, fmt.Errorf("secrets: %s:%d: missing '='", path, lineNo)
-		}
-		if !isProviderCredentialKey(key) {
-			continue
-		}
-		val, err := dotenv.ParseLiteralValue(valRaw)
+		p, err := parseCredential(raw)
 		if err != nil {
 			return nil, fmt.Errorf("secrets: %s:%d: %w", path, lineNo, err)
 		}
-		if val == "" {
+		if p.val == "" {
 			continue
 		}
-		if _, present := os.LookupEnv(key); present {
+		if _, present := os.LookupEnv(p.key); present {
 			continue
 		}
-		pending = append(pending, pair{key, val})
+		pending = append(pending, p)
 	}
 	return pending, nil
+}
+
+func parseCredential(raw string) (pair, error) {
+	if err := dotenv.ValidateLine(raw); err != nil {
+		return pair{}, err
+	}
+	line := strings.TrimSpace(raw)
+	if line == "" || strings.HasPrefix(line, "#") {
+		return pair{}, nil
+	}
+	key, valRaw, ok := dotenv.SplitAssignment(line)
+	if !ok {
+		return pair{}, errors.New("missing '='")
+	}
+	if !isProviderCredentialKey(key) {
+		return pair{}, nil
+	}
+	val, err := dotenv.ParseLiteralValue(valRaw)
+	return pair{key, val}, err
 }
 
 func isProviderCredentialKey(key string) bool {
