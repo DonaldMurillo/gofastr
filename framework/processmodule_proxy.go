@@ -28,14 +28,14 @@ import (
 
 const proxyRetryAfter = "1"
 
-var moduleProxyAllowedHeaders = map[string]struct{}{
-	"Content-Type":     {},
-	"Accept":           {},
-	"Accept-Language":  {},
-	"Accept-Encoding":  {},
-	"User-Agent":       {},
-	"X-Request-ID":     {},
-	"X-Correlation-ID": {},
+var moduleProxyAllowedHeaders = map[string]bool{
+	"Content-Type":     false,
+	"Accept":           true,
+	"Accept-Language":  true,
+	"Accept-Encoding":  true,
+	"User-Agent":       false,
+	"X-Request-ID":     false,
+	"X-Correlation-ID": false,
 }
 
 var moduleResponseHeaders = map[string]struct{}{
@@ -152,12 +152,11 @@ func buildHTTPRequestParams(r *http.Request, moduleName, routeID, requestID, del
 		return moduleproto.HTTPRequestParams{}, errModuleBodyTooLarge
 	}
 	headers := make(map[string]string, len(moduleProxyAllowedHeaders))
-	for k := range moduleProxyAllowedHeaders {
+	for k, listValued := range moduleProxyAllowedHeaders {
 		var v string
-		switch k {
-		case "Accept", "Accept-Language", "Accept-Encoding":
+		if listValued {
 			v = strings.Join(r.Header.Values(k), ", ")
-		default:
+		} else {
 			v = r.Header.Get(k)
 		}
 		if v != "" {
