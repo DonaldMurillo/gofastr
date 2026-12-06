@@ -538,6 +538,11 @@ few lines, and link the PR or the docs page for the rest.
   asking for consent
   ([#1018](https://github.com/DonaldMurillo/gofastr/pull/1018)).
 
+- **Session redirects, Kiln's HTML fallback, and the `gofastr dev` hold
+  page honor split `Accept` headers.** `auth.RequireSession(auth.WithRedirectOnFail(...))`,
+  Kiln's `live.Live` fallback, and the hold page now recognize HTML on a
+  later field line just as they do on one comma-separated line.
+  ([#1013](https://github.com/DonaldMurillo/gofastr/pull/1013))
 - **`gofastr migrate` and `gofastr pack` surface `.env` parse and open errors.**
   Malformed or unreadable dotenv files (`.env.local`, `.env.<APP_ENV>`, `.env`
   in `migrate`; `.env` in `pack`) now fail with the parse or open error instead
