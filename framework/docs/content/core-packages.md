@@ -34,6 +34,7 @@ Most apps touch only `handler`, `router`, `render`, and `config` directly; `fram
 - **Use:** Direct when adding custom SSE/WebSocket endpoints; `battery/rtc` builds on `StateChannel`. Start at `core/stream/sse_broker.go` (`SSEBroker`). A custom stream that caps streams per caller seats them with `AdmitSeat`, or with `AdmitSeatFunc` when evicting the oldest stream must do more than close a channel; `SeatCap` gives the cap either applies (16 for 0, none when negative).
 - Call `SSEWriter.Flush` to send the SSE headers and open the stream before the first event is ready.
 - **Key contracts:**
+  - `SSEWriter` defaults `Cache-Control` and `Connection` only when absent. It preserves a valid `text/event-stream` content type, including any parameters, and sets `Content-Type: text/event-stream` otherwise.
   - `WebSocketConn` validates UTF-8 on both reads (`1007`) and text writes (`Write`/`WriteString` return `stream.ErrInvalidUTF8`; use `WriteBinary` / `Hub.BroadcastBinary` for arbitrary bytes), enforces `ReadLimit` (`1009`) and `MaxControlFramesPerSecond` (`1008`), drains queued writes on `Close`, and supports `CloseWithStatus(code, reason)`. A negative `WSConfig.PongTimeout` disables pong expiry and checks activity every quarter of `ReadIdleTimeout` (10ms floor).
   - `StateChannel` hydrates reconnecting clients with a role-filtered snapshot (`SnapshotFor` + `FilterEvent`) and strictly monotonic sequences paired with `__gofastr.createSequencedReducer`.
 

@@ -528,6 +528,9 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- **`stream.SSEWriter`** preserves caller-set `Cache-Control`, `Connection`, and
+  valid `text/event-stream` content types, replacing missing or invalid-for-SSE
+  content types with `text/event-stream`. ([#1033](https://github.com/DonaldMurillo/gofastr/pull/1033))
 - **`static.Handler` and `middleware.Compress`** skip space-and-tab-only lines
   when combining ETag precondition headers.
   For static files, a wholly blank `If-Match` or `If-None-Match` is treated
