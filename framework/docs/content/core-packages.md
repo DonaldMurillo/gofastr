@@ -25,7 +25,7 @@ Most apps touch only `handler`, `router`, `render`, and `config` directly; `fram
 ### `core/mediatype`
 - **What:** Case-insensitive media-type checks for HTTP headers.
 - **Use:** Direct when checking an `Accept` or `Content-Type` header. `Fold` lowercases the value without validating it or removing parameters.
-- **Key contracts:** `AcceptsAny` compares an `Accept` field to lowercase media types without ranking parameters or honoring quoted commas. `AcceptRanges` splits the field on commas outside quoted parameters.
+- **Key contracts:** `AcceptsAny` compares an `Accept` field to lowercase media types without ranking parameters or honoring quoted commas. `AcceptsAnyHeader` applies that same check to every nonblank `Accept` field line and reports both whether a type matched and whether any nonblank line was present. Auth session redirects and Kiln's live HTML fallback use this check. `AcceptRanges` splits the field on commas outside quoted parameters.
 
 ## Real-time
 
