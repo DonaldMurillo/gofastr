@@ -37,7 +37,7 @@ func ParseFileInput(args map[string]any) (FileInput, error) {
 }
 
 func validFileName(name string) bool {
-	return nonblank(name) && len(name) <= 1024 && utf8.ValidString(name) &&
+	return name != "" && len(name) <= 1024 && utf8.ValidString(name) &&
 		name != "." && name != ".." && !strings.ContainsAny(name, "/\\") &&
 		strings.IndexFunc(name, unicode.IsControl) < 0
 }
