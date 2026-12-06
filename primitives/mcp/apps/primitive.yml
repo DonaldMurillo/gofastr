@@ -19,6 +19,11 @@ invariants:
       - test: core/mcp.TestRegisterApp_ToolMetaPreservesUILinkage
       - test: core/mcp.TestRegisterApp_DoesNotMutateCallerMeta
       - test: core/mcp.TestRegisterApp_ZeroCSPOmitsKey
+  - id: resource-metadata-policy
+    rule: App resource metadata preserves extension keys but rejects raw ui csp or permissions in favor of the dedicated configuration fields.
+    enforced_by:
+      - test: core/mcp.TestAppResourceMetadata
+      - test: core/mcp.TestAppResourceMetadataRefusesReservedPolicy
   - id: inline-script-hazards-refused
     rule: WidgetDocument.HTML refuses a Script, or a widget client, holding "<!--" or "</script" in any ASCII case.
     enforced_by:
