@@ -6,11 +6,13 @@ code:
   - core/openapi/operation.go
 docs:
   - framework/docs/content/api-versioning.md
+  - framework/docs/content/endpoints.md
 invariants:
   - id: one-operation-per-method-and-path
-    rule: AddPath panics when its method and path are already registered, and AddSchema panics on a component name already registered, instead of overwriting either.
+    rule: AddPath panics on a duplicate operation (a single-segment operation is distinct from its catch-all overlap), and AddSchema panics on a component name already registered, instead of overwriting either.
     enforced_by:
       - test: core/openapi.TestAddPathPanicsOnDuplicateMethod
+      - test: core/openapi.TestAddPathPanicsOnDuplicateCatchAll
       - test: core/openapi.TestAddSchemaPanicsOnDuplicateName
   - id: path-params-declared-once
     rule: AddPath writes each :name segment as {name} and declares a path parameter for every segment op does not already declare in the path, a query parameter of the same name not counting.
@@ -18,6 +20,12 @@ invariants:
       - test: core/openapi.TestPathParamConversion
       - test: core/openapi.TestMixedPathParamStyles
       - test: framework/openapi.TestCompositeKeyRecordPaths
+  - id: catch-all-template-and-overlap
+    rule: AddPath writes {name...} as {name} with one required path parameter that notes slashes, moving a catch-all that would share a method with a single-segment operation or create an equivalent template into x-gofastr-catch-all-operations without displacing single-segment operations.
+    enforced_by:
+      - test: core/openapi.TestAddPathCatchAll
+      - test: core/openapi.TestAddPathCatchAllOverlap
+      - test: core/openapi.TestAddPathCatchAllOverlapAcrossMethods
   - id: first-parameter-declaration-wins
     rule: AddParameter ignores a parameter whose name and location the operation already declares, so a list operation's fixed controls are never declared twice by a field filter of the same name.
     enforced_by:
