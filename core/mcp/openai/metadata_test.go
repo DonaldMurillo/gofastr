@@ -24,6 +24,9 @@ func TestEntrypointsWire(t *testing.T) {
 		t.Fatal(err)
 	}
 	exts[0] = ".changed"
+	if file.Extensions[0] != ".json" {
+		t.Fatal("File aliases its input")
+	}
 	file.Extensions[0] = ".changed"
 	assertJSON(t, meta, `{"openai/ui":{"entrypoints":[{"type":"global"},{"type":"thread"},{"type":"file","extensions":[".json",".tar.gz"]}]}}`)
 }
