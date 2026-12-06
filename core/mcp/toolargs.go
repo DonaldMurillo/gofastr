@@ -13,6 +13,12 @@ import (
 	"strings"
 )
 
+// ValidateToolArguments checks a value using the same schema subset as tools/call.
+// Applications remain responsible for constraints outside that subset.
+func ValidateToolArguments(schema map[string]any, args map[string]any) error {
+	return validateToolArgs(schema, args)
+}
+
 func validateToolArgs(schema map[string]any, args map[string]any) error {
 	if len(schema) == 0 {
 		return nil
