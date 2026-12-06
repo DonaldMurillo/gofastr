@@ -522,6 +522,13 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- **`live.Live.ServeHTTP` preserves app route streaming with Kiln's HTML
+  fallback enabled.** Non-404 responses pass through as the handler writes and
+  flushes. App headers such as CSP replace matching Kiln headers instead of
+  being appended, just as without the fallback. Eligible HTML `GET` and
+  `HEAD` requests that return 404 still receive the widget host page
+  ([#1010](https://github.com/DonaldMurillo/gofastr/pull/1010)).
+
 - **`gofastr deploy` no longer rolls back an app that serves HTTPS on
   its port, on a server with `curl`.** When the plain-HTTP health probe gets `400`, it asks again
   over HTTPS with `curl` on the server; a server without `curl` fails the
