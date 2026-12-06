@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 )
 
 // RegisterExtension advertises a named extension capability in discovery and
@@ -11,7 +13,7 @@ import (
 // silently replacing an existing contract. Capabilities are public metadata,
 // not authorization or a way to register RPC methods.
 func (s *Server) RegisterExtension(name string, capability map[string]any) error {
-	if name == "" || len(name) > 256 || strings.TrimSpace(name) != name || capability == nil {
+	if name == "" || len(name) > 256 || !utf8.ValidString(name) || strings.IndexFunc(name, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) >= 0 || capability == nil {
 		return fmt.Errorf("mcp: invalid extension capability")
 	}
 	raw, err := json.Marshal(capability)
