@@ -2716,7 +2716,6 @@
 27 framework/openapi/hidden_fields_security_test.go TestHiddenFieldAbsentFromEverySurface
 22 framework/openapi/hidden_fields_security_test.go forEachOpPayload
 41 framework/openapi/hidden_fields_security_test.go schemaPropertyNames
-35 framework/openapi/openapi.go addCustomEndpoints
 166 framework/openapi/openapi.go entityOpenAPI
 23 framework/openapi/openapi.go excludeFieldsByBehavior
 21 framework/openapi/openapi.go readSchema
