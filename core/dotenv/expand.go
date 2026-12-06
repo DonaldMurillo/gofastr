@@ -16,7 +16,7 @@ func Expand(s string, local map[string]string, envFn func(string) (string, bool)
 var errTrailingBackslash = errors.New("trailing backslash in double-quoted value")
 
 func expandDouble(s string, src *sources, limit int) (out string, ok bool, err error) {
-	e := &expander{local: src.local, limit: limit, quoted: true, src: src}
+	e := &expander{limit: limit, quoted: true, src: src}
 	e.expand(s)
 	if e.err != nil {
 		return "", true, e.err
@@ -50,61 +50,66 @@ func (e *expander) write(s string) {
 }
 
 func (e *expander) expand(s string) {
+	references := e.src != nil || !e.quoted
 	i, lit := 0, 0
 	for i < len(s) && !e.over {
-		if s[i] == '\\' && e.quoted {
+		if e.isEscape(s[i:]) {
 			if i+1 == len(s) {
 				e.err = errTrailingBackslash
 				return
 			}
 			e.write(s[lit:i])
-			switch nxt := s[i+1]; nxt {
-			case 'n':
-				e.write("\n")
-			case 't':
-				e.write("\t")
-			case 'r':
-				e.write("\r")
-			case '"', '\\', '$':
-				e.write(string(nxt))
-			default:
-				e.write(s[i : i+2])
-			}
+			e.write(quotedEscape(s[i : i+2]))
 			i += 2
 			lit = i
 			continue
 		}
-		if i+1 < len(s) && s[i] == '\\' && s[i+1] == '$' {
-			e.write(s[lit:i])
-			e.write("$")
-			i += 2
-			lit = i
-			continue
-		}
-		if i+1 < len(s) && s[i] == '$' && s[i+1] == '{' {
-			end := strings.IndexByte(s[i+2:], '}')
-			if end < 0 {
-				if !e.quoted {
-					break
-				}
-				i++
+		if references && strings.HasPrefix(s[i:], "${") {
+			switch end := e.writeReference(s, lit, i); {
+			case end >= 0:
+				i, lit = end, end
 				continue
+			case !e.quoted:
+				e.write(s[lit:])
+				return
 			}
-			e.write(s[lit:i])
-			name := s[i+2 : i+2+end]
-			if name == "" {
-				e.write("${}")
-			} else {
-				e.lookup(name)
-			}
-			i = i + 2 + end + 1
-			lit = i
-			continue
 		}
 		i++
 	}
-	if e.err == nil {
-		e.write(s[lit:])
+	e.write(s[lit:])
+}
+
+func (e *expander) isEscape(s string) bool {
+	return s[0] == '\\' && (e.quoted || strings.HasPrefix(s, "\\$"))
+}
+
+func (e *expander) writeReference(s string, lit, start int) int {
+	end := strings.IndexByte(s[start+2:], '}')
+	if end < 0 {
+		return -1
+	}
+	e.write(s[lit:start])
+	name := s[start+2 : start+2+end]
+	if name == "" {
+		e.write("${}")
+	} else {
+		e.lookup(name)
+	}
+	return start + 2 + end + 1
+}
+
+func quotedEscape(s string) string {
+	switch s[1] {
+	case 'n':
+		return "\n"
+	case 't':
+		return "\t"
+	case 'r':
+		return "\r"
+	case '"', '\\', '$':
+		return s[1:]
+	default:
+		return s
 	}
 }
 

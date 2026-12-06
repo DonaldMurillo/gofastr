@@ -31,31 +31,17 @@ func parse(r io.Reader, shadow map[string]string, envFn func(string) (string, bo
 		if lineNum == 1 {
 			raw = strings.TrimPrefix(raw, "\ufeff")
 		}
-		if strings.ContainsRune(raw, '\x00') {
-			return nil, fmt.Errorf("dotenv: line %d: NUL bytes cannot be stored in the process environment", lineNum)
-		}
 		consumed += len(raw) + 1
-		trimmed := strings.TrimSpace(raw)
-		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
+		key, valRaw, err := validatedAssignment(raw)
+		if err != nil {
+			return nil, fmt.Errorf("dotenv: line %d: %w", lineNum, err)
+		}
+		if key == "" {
 			continue
 		}
-		if rest, ok := strings.CutPrefix(trimmed, "export "); ok {
-			trimmed = strings.TrimSpace(rest)
-		} else if rest, ok := strings.CutPrefix(trimmed, "export\t"); ok {
-			trimmed = strings.TrimSpace(rest)
-		}
-		eq := strings.IndexByte(trimmed, '=')
-		if eq < 0 {
-			return nil, fmt.Errorf("dotenv: line %d: missing '='", lineNum)
-		}
-		key := strings.TrimSpace(trimmed[:eq])
-		if !isValidKey(key) {
-			return nil, fmt.Errorf("dotenv: line %d: invalid key (want [A-Za-z_][A-Za-z0-9_]*)", lineNum)
-		}
-		valRaw := strings.TrimSpace(trimmed[eq+1:])
 		src := &sources{local: out, shadow: shadow, envFn: envFn, external: external}
 		budget := expansionFactor*consumed - expanded
-		val, err := parseValue(valRaw, src, budget)
+		val, err := parseValue(valRaw, src, max(budget, 0))
 		consumed += src.credited
 		budget += expansionFactor * src.credited
 		if errors.Is(err, errExpansionBudget) || err == nil && len(val) > budget {
@@ -72,6 +58,44 @@ func parse(r io.Reader, shadow map[string]string, envFn func(string) (string, bo
 		return nil, fmt.Errorf("dotenv: scanner: %w", err)
 	}
 	return out, nil
+}
+
+// ValidateLine rejects a line containing a NUL byte without quoting its contents.
+func ValidateLine(line string) error {
+	if strings.ContainsRune(line, '\x00') {
+		return errors.New("NUL bytes cannot be stored in the process environment")
+	}
+	return nil
+}
+
+func validatedAssignment(raw string) (string, string, error) {
+	if err := ValidateLine(raw); err != nil {
+		return "", "", err
+	}
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" || strings.HasPrefix(trimmed, "#") {
+		return "", "", nil
+	}
+	key, val, ok := SplitAssignment(trimmed)
+	if !ok {
+		return "", "", errors.New("missing '='")
+	}
+	if !isValidKey(key) {
+		return "", "", errors.New("invalid key (want [A-Za-z_][A-Za-z0-9_]*)")
+	}
+	return key, val, nil
+}
+
+// SplitAssignment splits a trimmed, non-comment line on the first '=' after
+// removing an optional export prefix. It does not validate the key.
+func SplitAssignment(line string) (key, value string, ok bool) {
+	if rest, found := strings.CutPrefix(line, "export "); found {
+		line = rest
+	} else if rest, found := strings.CutPrefix(line, "export\t"); found {
+		line = rest
+	}
+	key, value, ok = strings.Cut(line, "=")
+	return strings.TrimSpace(key), strings.TrimSpace(value), ok
 }
 
 func isValidKey(k string) bool {
@@ -100,6 +124,12 @@ type sources struct {
 	credited int
 }
 
+// ParseLiteralValue parses a trimmed assignment value with dotenv quoting and
+// escapes but leaves variable references as written.
+func ParseLiteralValue(value string) (string, error) {
+	return parseValue(value, nil, -1)
+}
+
 func parseValue(v string, src *sources, budget int) (string, error) {
 	if v == "" {
 		return "", nil
@@ -109,7 +139,7 @@ func parseValue(v string, src *sources, budget int) (string, error) {
 		if len(v) < 2 || v[len(v)-1] != '"' {
 			return "", fmt.Errorf("unterminated double-quoted value")
 		}
-		out, ok, err := expandDouble(v[1:len(v)-1], src, max(budget, 0))
+		out, ok, err := expandDouble(v[1:len(v)-1], src, budget)
 		if err != nil {
 			return "", err
 		}

@@ -5,7 +5,26 @@ code:
   - core/dotenv/expand.go
 docs:
   - framework/docs/content/dotenv.md
+twins:
+  - job: Read dotenv-style assignments from a file.
+    status: apart
+    why: The readers share assignment and value syntax, but the harness caps the whole file, accepts only provider keys, keeps the first nonempty duplicate, and does not expand references.
+    parity:
+      - framework/experimental/harness/secrets.TestRepoSecretsMatchesDotenvSyntax
+    sites:
+      - path: core/dotenv/dotenv.go
+        note: Parse reads dotenv files.
+      - path: framework/experimental/harness/secrets/secrets.go
+        note: parsePending reads repository secrets before consent.
 invariants:
+  - id: split-assignment
+    rule: SplitAssignment trims the key and value and splits at the first equals sign after removing an optional export prefix followed by a space or tab.
+    enforced_by:
+      - test: core/dotenv.TestSplitAssignment
+  - id: parse-literal-value
+    rule: ParseLiteralValue applies dotenv quoting and escapes without expanding variable references.
+    enforced_by:
+      - test: core/dotenv.TestParseLiteralValue
   - id: errors-echo-no-content
     rule: A Parse error names the line number and the shape of the problem but never the line's text, the key or an expanded value.
     enforced_by:
@@ -19,7 +38,7 @@ invariants:
       - test: core/dotenv.TestKeysFollowASCIIGrammar
       - test: core/dotenv.TestParse_ExportTabPrefix
   - id: bom-and-nul
-    rule: Parse drops a UTF-8 BOM at the start of the first line and refuses a line holding a NUL byte, which the process environment cannot store.
+    rule: Parse drops a UTF-8 BOM at the start of the first line and uses ValidateLine to refuse any line holding a NUL byte, which the process environment cannot store.
     enforced_by:
       - test: core/dotenv.TestParseStripsLeadingBOM
       - test: core/dotenv.TestParserRejectsNULValues
