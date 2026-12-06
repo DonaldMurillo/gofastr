@@ -49,6 +49,18 @@ func TestProxyPreservesListHeaderLines(t *testing.T) {
 			},
 		},
 		{"all-empty", http.Header{"Accept-Language": {"", ""}}, nil},
+		{
+			"OWS-only lines",
+			http.Header{
+				"Accept":          {"text/plain", "\t", "application/json"},
+				"Accept-Language": {"  ", "fr"},
+				"Accept-Encoding": {" \t"},
+			},
+			http.Header{
+				"Accept":          {"text/plain, application/json"},
+				"Accept-Language": {"fr"},
+			},
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			checkProxyRequestHeaders(t, proxy, tc.headers, tc.want)

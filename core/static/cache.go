@@ -158,7 +158,7 @@ func setCacheHeaders(w http.ResponseWriter, etag string, modTime time.Time, maxA
 
 // PreconditionStatus evaluates r's If-Match, If-Unmodified-Since,
 // If-None-Match and If-Modified-Since preconditions against etag and
-// modTime in RFC 9110 order, reading every field line of list-valued
+// modTime in RFC 9110 order, reading every non-blank field line of list-valued
 // ETag headers. It returns 412, 304, or 0 when the request may proceed.
 func PreconditionStatus(r *http.Request, etag string, modTime time.Time) int {
 	known := isKnownModTime(modTime)
@@ -197,27 +197,35 @@ func preconditionNotModified(r *http.Request, etag string, modTime time.Time, kn
 	return err == nil && !modTime.Truncate(time.Second).After(t)
 }
 
-// NormalizeETagPreconditions returns r with any multi-line If-Match or
-// If-None-Match header collapsed into one comma-separated field line so
-// http.ServeContent and http.ServeFileFS evaluate every line. When neither
-// header spans multiple lines, r is returned unchanged.
+// NormalizeETagPreconditions combines non-blank If-Match and If-None-Match
+// field lines for http.ServeContent and http.ServeFileFS. It returns r
+// unchanged if no normalization is needed.
 func NormalizeETagPreconditions(r *http.Request) *http.Request {
-	imVals := r.Header.Values("If-Match")
-	inmVals := r.Header.Values("If-None-Match")
-	if len(imVals) <= 1 && len(inmVals) <= 1 {
+	im, normalizeIM := combinedETagHeader(r.Header, "If-Match")
+	inm, normalizeINM := combinedETagHeader(r.Header, "If-None-Match")
+	if !normalizeIM && !normalizeINM {
 		return r
 	}
 	r2 := r.Clone(r.Context())
-	normalizeHeaderList(r2.Header, "If-Match")
-	normalizeHeaderList(r2.Header, "If-None-Match")
+	if normalizeIM {
+		setETagHeader(r2.Header, "If-Match", im)
+	}
+	if normalizeINM {
+		setETagHeader(r2.Header, "If-None-Match", inm)
+	}
 	return r2
 }
 
-func normalizeHeaderList(h http.Header, name string) {
-	if len(h.Values(name)) <= 1 {
-		return
+func combinedETagHeader(h http.Header, name string) (string, bool) {
+	vals := h.Values(name)
+	if len(vals) == 0 {
+		return "", false
 	}
 	joined := headerlist.Combined(h, name)
+	return joined, len(vals) > 1 || joined != vals[0]
+}
+
+func setETagHeader(h http.Header, name, joined string) {
 	if joined == "" {
 		h.Del(name)
 		return

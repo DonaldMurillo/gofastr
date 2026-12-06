@@ -506,6 +506,29 @@ func TestSplitETagPreconditionHeaders(t *testing.T) {
 	})
 }
 
+func TestBlankETagPreconditionsFallBackToDates(t *testing.T) {
+	for name, h := range conditionalHandlers(t) {
+		t.Run(name, func(t *testing.T) {
+			lastMod := serveWith(h, http.MethodGet, "/clip.mp4", nil).Header().Get("Last-Modified")
+			for _, tc := range []struct {
+				name string
+				hdr  http.Header
+				want int
+			}{
+				{"single blank If-Match", http.Header{"If-Match": {" \t"}}, http.StatusOK},
+				{"blank If-Match with current date", http.Header{"If-Match": {" \t", " "}, "If-Unmodified-Since": {lastMod}}, http.StatusOK},
+				{"blank If-Match with stale date", http.Header{"If-Match": {" \t"}, "If-Unmodified-Since": {"Mon, 02 Jan 2006 15:04:05 GMT"}}, http.StatusPreconditionFailed},
+				{"single blank If-None-Match", http.Header{"If-None-Match": {" \t"}, "If-Modified-Since": {lastMod}}, http.StatusNotModified},
+				{"multiple blank If-None-Match", http.Header{"If-None-Match": {" \t", " "}, "If-Modified-Since": {lastMod}}, http.StatusNotModified},
+			} {
+				if got := serveWithMulti(h, http.MethodGet, "/clip.mp4", tc.hdr).Code; got != tc.want {
+					t.Errorf("%s: status %d, want %d", tc.name, got, tc.want)
+				}
+			}
+		})
+	}
+}
+
 func runSplitPreconditionCases(t *testing.T, h http.Handler, etag, lastMod, past string, seekable bool) {
 	t.Helper()
 	cases := []struct {

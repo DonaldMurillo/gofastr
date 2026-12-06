@@ -6,19 +6,19 @@ import (
 	"strings"
 )
 
-// Combined returns h's field lines for name as one value: "" for none, the
-// line as is for one, and the non-empty lines joined with ", " for more.
+// Combined joins h's field lines for name with ", ", skipping lines made
+// up only of HTTP optional whitespace (space and tab). Other lines are unchanged.
 func Combined(h http.Header, name string) string {
 	vals := h.Values(name)
-	switch len(vals) {
-	case 0:
-		return ""
-	case 1:
+	if len(vals) == 1 {
+		if strings.Trim(vals[0], " \t") == "" {
+			return ""
+		}
 		return vals[0]
 	}
 	var b strings.Builder
 	for _, v := range vals {
-		if v == "" {
+		if strings.Trim(v, " \t") == "" {
 			continue
 		}
 		if b.Len() > 0 {
