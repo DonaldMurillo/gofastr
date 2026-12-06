@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -82,6 +83,7 @@ type Server struct {
 	tools map[string]Tool
 
 	resources map[string]Resource
+	extensions map[string]json.RawMessage
 
 	name         string
 	version      string
