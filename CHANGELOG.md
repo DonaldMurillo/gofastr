@@ -26,6 +26,16 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Added
 
+- **Apps on a local network** ([local-network](framework/docs/content/local-network.md)).
+  `framework.TLSConfig.LocalCA` serves HTTPS from a private certificate
+  authority kept in `LocalCAConfig.Dir` (`framework/localca`): the CA is
+  name-constrained to local names and private addresses, the app's
+  certificate covers localhost, the machine's `.local` name and its
+  private addresses and renews itself, and `/__gofastr/local-ca.crt`
+  serves the CA certificate for devices to install. `battery/mdns`
+  answers multicast DNS for one `.local` name while the app listens on
+  the network. `gofastr deploy` now builds for 32-bit ARM servers
+  (`armv6l`, `armv7l`, `armv8l`).
 - **A cognitive-complexity gate** (`scripts/gocognit.sh`, `make gocognit`,
   CI and the pre-commit hook). It runs gocognit v1.3.0 over the same Go
   files as `scripts/dupl.sh`, test files included.

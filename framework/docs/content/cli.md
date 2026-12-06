@@ -77,7 +77,7 @@ Run `gofastr help` for an overview or `gofastr <command> --help` for every flag.
 
 - **`gofastr migrate up|down|status|generate|force|repair`**: manage versioned SQL migrations with checksum and dirty-state guards ([migrations](migrations.md)); `repair` fixes legacy SQLite owner keys ([SQLite driver](sqlite-driver.md)).
 - **`gofastr export [--base /sub] [--pkg ./cmd/web] <dir>`**: render every route to static HTML + assets (and site search index if mounted) ([static export](static-export.md)).
-- **`gofastr deploy <user@host>`**: cross-build for Linux, copy over SSH, install/restart a systemd unit, and verify `/healthz` with automatic rollback on failure ([deploy](deploy.md)).
+- **`gofastr deploy <user@host>`**: cross-build for the server's Linux CPU (x86_64, aarch64, 32-bit ARM), copy over SSH, install/restart a systemd unit, and verify `/healthz` with automatic rollback on failure ([deploy](deploy.md)).
   - Subcommands: `deploy rollback <user@host>`, `deploy status <user@host>`.
   - Flags: `--name`, `--pkg`, `--bin`, `--env-file`, `--port`, `--health`, `--wait`, `--keep`, `--ssh-port`, `-i`.
 - **`gofastr release --version=<semver> [--pkg <pkg>] [--url <https-url>]`**: cross-build macOS/Linux/Windows archives, `checksums.txt`, and `install.sh` / `install.ps1` installers (`--service` wires OS service install) ([release](release.md)).

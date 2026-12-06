@@ -1,0 +1,63 @@
+primitive: mdns
+summary: The mdns battery, a multicast DNS responder (RFC 6762) that probes for one .local name once the app listens, announces it, answers A and AAAA queries for it and gives it up at shutdown.
+code:
+  - battery/mdns/
+docs:
+  - framework/docs/content/local-network.md
+on_change:
+  - A new Config field or a new record type goes in local-network.md and battery/mdns/agents.md.
+invariants:
+  - id: probe-before-claim
+    rule: The responder sends three probes before claiming the name, and a response that holds an address record for the name while it probes makes start return ErrNameTaken, close the sockets and announce nothing.
+    enforced_by:
+      - test: battery/mdns.TestResponderBacksOffATakenName
+      - test: battery/mdns.TestResponderProbesAnnouncesAnswersAndSaysGoodbye
+  - id: answers-only-what-it-owns
+    rule: A reply carries address records only for a query that asks for the name by A, AAAA or ANY in class IN or ANY, and the responder answers only while it holds the name.
+    enforced_by:
+      - test: battery/mdns.TestNoReplyToWhatWeDoNotOwn
+      - test: battery/mdns.TestNoAnswerWithoutTheName
+  - id: reply-shape
+    rule: A multicast reply has ID 0, no questions, a 120-second TTL and the cache-flush bit; a reply to a querier not on port 5353 goes to it alone with its ID and questions, a TTL of 10 seconds and no cache-flush bit.
+    enforced_by:
+      - test: battery/mdns.TestReplyToMulticastQuery
+      - test: battery/mdns.TestReplyToLegacyQuery
+      - test: battery/mdns.TestRealMulticastQuery
+  - id: follows-the-app
+    rule: The battery starts once the app listens on a non-loopback address, stays silent on loopback, and on stop sends a TTL 0 goodbye and closes its sockets.
+    enforced_by:
+      - test: battery/mdns.TestBatteryFollowsTheAppLifecycle
+      - test: battery/mdns.TestResponderProbesAnnouncesAnswersAndSaysGoodbye
+  - id: name-joins-local-ca
+    rule: Init adds the battery's host to a TLSConfig.LocalCA's Hosts through copies of the TLS and LocalCA configs, never the caller's structs.
+    enforced_by:
+      - test: battery/mdns.TestBatteryNameJoinsTheLocalCACertificate
+  - id: panics-stay-in-the-battery
+    rule: A panic while handling one packet is recovered and logged through textsafe.Recovered and the read loop serves the next packet, and the start, read and re-announce goroutines each recover their own panics.
+    enforced_by:
+      - test: battery/mdns.TestPanicInOnePacketKeepsServing
+      - analyzer: recovercallback
+  - id: name-is-one-label
+    rule: New accepts only one label of letters, digits and hyphens up to 63 bytes, with or without a trailing .local, and lowercases it.
+    enforced_by:
+      - test: battery/mdns.TestNewValidatesTheName
+decisions:
+  - id: own-responder
+    date: 2026-12-06
+    status: accepted
+    decision: The battery runs its own small responder on golang.org/x/net beside the OS's, answering for an app-chosen name.
+    rejected:
+      - option: Register through Avahi or mDNSResponder.
+        why: Each platform needs its own client (D-Bus, dns_sd), and a Raspberry Pi image may run neither.
+      - option: Tell users to type the machine's own hostname.local.
+        why: The app gets no name of its own, and the machine name is often something like raspberrypi.
+    revisit_if: The battery needs service discovery records (DNS-SD) that the OS responder already publishes better.
+    upholds: [probe-before-claim]
+  - id: no-auto-rename
+    date: 2026-12-06
+    status: accepted
+    decision: A taken name is logged as an error and not announced; the battery never picks shop-2.local itself.
+    rejected:
+      - option: Rename on conflict as RFC 6762 section 9 allows.
+        why: Users would be told one name and the app would answer another.
+    upholds: [probe-before-claim]

@@ -197,8 +197,8 @@ func (s *server) root() string { return s.dir }
 
 // build writes the "binary": a script that runs this test binary as the
 // app, on the server's port.
-func (s *server) build(_ context.Context, pkg, arch, out string) error {
-	s.built = append(s.built, pkg+" "+arch)
+func (s *server) build(_ context.Context, pkg string, target goTarget, out string) error {
+	s.built = append(s.built, pkg+" "+string(target))
 	if s.buildErr != nil {
 		return s.buildErr
 	}
@@ -635,15 +635,22 @@ func TestDeployCleansFailedUploads(t *testing.T) {
 // deploy before anything is built or sent.
 func TestServersThatCannotBeDeployedTo(t *testing.T) {
 	s := newServer(t)
-	for _, arch := range []string{"riscv64", "i686", "armv7l"} {
+	for _, arch := range []string{"riscv64", "i686", "armv5tel"} {
 		s.arch = arch
 		if _, err := s.run(t0, "deploy@example.com", "--name", "shop"); err == nil || !strings.Contains(err.Error(), arch) || len(s.built) != 0 {
 			t.Errorf("a %s server: %v, built %v", arch, err, s.built)
 		}
 	}
-	s.arch = "aarch64"
-	if _, err := s.run(t0, "deploy@example.com", "--name", "shop"); err != nil || s.built[0] != ". arm64" {
-		t.Errorf("an aarch64 server: %v, built %v", err, s.built)
+	for i, tc := range []struct{ uname, want string }{
+		{"aarch64", ". arm64"},
+		{"armv8l", ". arm/v7"},
+		{"armv7l", ". arm/v7"},
+		{"armv6l", ". arm/v6"},
+	} {
+		s.arch = tc.uname
+		if _, err := s.run(t0.Add(time.Duration(i)*time.Second), "deploy@example.com", "--name", "shop"); err != nil || s.built[len(s.built)-1] != tc.want {
+			t.Errorf("an %s server: %v, built %v, want %q", tc.uname, err, s.built, tc.want)
+		}
 	}
 	s.unreachable = true
 	if _, err := s.run(t0.Add(time.Minute), "deploy@example.com", "--name", "shop"); err == nil || !strings.Contains(err.Error(), "could not reach") {
@@ -1384,7 +1391,7 @@ func TestDeployAndRollbackWaitForTheAppLock(t *testing.T) {
 func (s *server) uploadPlan(release string) plan {
 	s.t.Helper()
 	upload := s.t.TempDir()
-	if err := s.build(context.Background(), ".", s.arch, filepath.Join(upload, "bin")); err != nil {
+	if err := s.build(context.Background(), ".", linuxTargets[s.arch], filepath.Join(upload, "bin")); err != nil {
 		s.t.Fatal(err)
 	}
 	return plan{root: s.dir, name: "shop", release: release, upload: upload, port: s.port, health: "/healthz", wait: 5, keep: 2}
