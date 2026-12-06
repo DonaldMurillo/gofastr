@@ -26,7 +26,7 @@ twins:
       - path: core/middleware/idempotency.go
         note: memoryIdempotencyStore.reapLocked counts expiry checks through checkExpiry.
       - path: battery/cache/memory.go
-        note: MemoryCache.evictExpiredLocked uses the heap when capped; PR 1009 pins the Set expiry-check budget.
+        note: MemoryCache.evictExpiredLocked uses the heap when capped; battery/cache.TestMemoryCacheSetAtCapacityBoundsExpiryChecks pins the Set expiry-check budget.
 invariants:
   - id: one-expiry-heap
     rule: The memory idempotency store and the memory cache keep their deadlines in internal/expiryheap's Heap, which orders entries earliest first, keeps each entry's slot equal to its position and sets it to -1 once the entry leaves.
@@ -35,7 +35,7 @@ invariants:
       - test: core/middleware.TestMemoryIdempotencyExpiryIndexFollowsEntryRemoval
       - test: battery/cache.TestMemoryCacheExpiryHeapTracksEntryChanges
   - id: expired-idempotency-entries-leave-both-stores
-    rule: An idempotency entry past its TTL no longer answers a Begin on either store. Both stores schedule a periodic reap at most once per idemReapEvery, and the memory store reaps without scanning live entries for expiration.
+    rule: An idempotency entry past its TTL no longer answers a Begin on either store; both stores schedule a periodic reap at most once per idemReapEvery; the memory store reaps without scanning live entries for expiration.
     enforced_by:
       - test: core/middleware.TestMemoryIdempotencyReapsExpired
       - test: core/middleware.TestMemoryIdempotencyBeginBoundsReapExpiryChecks
