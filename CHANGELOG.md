@@ -26,6 +26,11 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Added
 
+- **`dotenv.SplitAssignment` and `dotenv.ParseLiteralValue`.** Split an
+  assignment with an optional `export` prefix, and read its quotes and escapes
+  without expanding variable references
+  ([#1018](https://github.com/DonaldMurillo/gofastr/pull/1018)).
+
 - **A cognitive-complexity gate** (`scripts/gocognit.sh`, `make gocognit`,
   CI and the pre-commit hook). It runs gocognit v1.3.0 over the same Go
   files as `scripts/dupl.sh`, test files included.
@@ -518,7 +523,7 @@ few lines, and link the PR or the docs page for the rest.
   double-quoted escapes in `.harness-secrets/env`. An unclosed quote or
   a trailing backslash inside double quotes now rejects the file. Use
   single quotes when escapes should stay literal
-  <!-- PR link pending -->.
+  ([#1018](https://github.com/DonaldMurillo/gofastr/pull/1018)).
 
 - **`gofastr harness` and `gofastr harness mcp` read the first key from a
   UTF-8 BOM-prefixed `.harness-secrets/env`.** Read errors now include the
