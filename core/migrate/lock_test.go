@@ -5,10 +5,12 @@ import (
 	"database/sql"
 	"errors"
 	"regexp"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/DATA-DOG/go-sqlmock"
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 )
 
 // expectSQLiteLease registers the two statements the SQLite lease issues
@@ -47,6 +49,82 @@ func TestWithAdvisoryLock_SQLiteRunsFn(t *testing.T) {
 	}
 	if err := mock.ExpectationsWereMet(); err != nil {
 		t.Fatalf("unmet: %v", err)
+	}
+}
+
+func TestWithAdvisoryLock_SQLiteContextDoneWhileWaiting(t *testing.T) {
+	holder := sqltest.OpenMemory(t)
+	waiter := sqltest.OpenMemory(t)
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	holderErr := make(chan error, 1)
+	var workers sync.WaitGroup
+	t.Cleanup(func() {
+		close(release)
+		workers.Wait()
+	})
+	workers.Go(func() {
+		holderErr <- WithAdvisoryLock(t.Context(), holder, DialectSQLite, func(*sql.Conn) error {
+			close(entered)
+			<-release
+			return nil
+		})
+	})
+	select {
+	case <-entered:
+	case err := <-holderErr:
+		t.Fatalf("SQLite lock holder did not enter its callback: %v", err)
+	}
+
+	for _, tc := range []struct {
+		name string
+		want error
+	}{
+		{"deadline", context.DeadlineExceeded},
+		{"already_canceled", context.Canceled},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+			defer cancel()
+			if tc.want == context.Canceled {
+				cancel()
+			}
+			result := make(chan error, 1)
+			workers.Go(func() {
+				result <- WithAdvisoryLock(ctx, waiter, DialectSQLite, func(*sql.Conn) error {
+					return errors.New("SQLite lock waiter ran its callback")
+				})
+			})
+			select {
+			case err := <-result:
+				want := "migrate lock: waiting for SQLite process lock: " + tc.want.Error()
+				if !errors.Is(err, tc.want) || err.Error() != want {
+					t.Fatalf("WithAdvisoryLock = %v, want %q wrapping %v", err, want, tc.want)
+				}
+			case <-time.After(time.Second):
+				t.Fatal("SQLite lock waiter did not return before the holder released the lock")
+			}
+		})
+	}
+}
+
+func TestWithAdvisoryLock_SQLiteAlreadyCanceledWithFreeGate(t *testing.T) {
+	db := sqltest.OpenMemory(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	ran := false
+	for i := range 100 {
+		err := WithAdvisoryLock(ctx, db, DialectSQLite, func(*sql.Conn) error {
+			ran = true
+			return nil
+		})
+		const want = "migrate lock: waiting for SQLite process lock: context canceled"
+		if ran || !errors.Is(err, context.Canceled) || err.Error() != want {
+			t.Fatalf("iteration %d: WithAdvisoryLock = %v, ran=%t, want %q wrapping context.Canceled", i, err, ran, want)
+		}
+	}
+	if held := len(sqliteMigrateGate); held != 0 {
+		t.Fatalf("sqliteMigrateGate still held after canceled waits: len=%d", held)
 	}
 }
 

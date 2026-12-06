@@ -22,7 +22,8 @@ const AdvisoryLockKey int64 = 6724469554113028193
 const SeedAdvisoryLockKey int64 = 7583194026157293042
 
 // WithAdvisoryLock runs fn on one pinned connection while holding the
-// migration lock across processes; a nil db runs fn(nil).
+// migration lock across processes. Waiting for the lock honors ctx; a nil db
+// runs fn(nil).
 func WithAdvisoryLock(ctx context.Context, db *sql.DB, dialect Dialect, fn func(conn *sql.Conn) error) error {
 	return WithAdvisoryLockKey(ctx, db, dialect, AdvisoryLockKey, fn)
 }
@@ -44,8 +45,16 @@ func withLeasedLock(ctx context.Context, db *sql.DB, dialect Dialect, key int64,
 	}
 
 	if dialect == DialectSQLite {
-		sqliteMigrateMu.Lock()
-		defer sqliteMigrateMu.Unlock()
+		const waitError = "migrate lock: waiting for SQLite process lock: %w"
+		select {
+		case sqliteMigrateGate <- struct{}{}:
+			defer func() { <-sqliteMigrateGate }()
+		case <-ctx.Done():
+			return fmt.Errorf(waitError, ctx.Err())
+		}
+		if err := ctx.Err(); err != nil {
+			return fmt.Errorf(waitError, err)
+		}
 	}
 
 	conn, err := db.Conn(ctx)
@@ -65,7 +74,10 @@ func withLeasedLock(ctx context.Context, db *sql.DB, dialect Dialect, key int64,
 	if dialect != DialectPostgres {
 		return fn(conn, noKeep)
 	}
+	return withPostgresAdvisoryLock(ctx, conn, key, func() error { return fn(conn, noKeep) })
+}
 
+func withPostgresAdvisoryLock(ctx context.Context, conn *sql.Conn, key int64, fn func() error) error {
 	for {
 		var got bool
 		if err := conn.QueryRowContext(ctx, "SELECT pg_try_advisory_lock($1)", key).Scan(&got); err != nil {
@@ -90,10 +102,10 @@ func withLeasedLock(ctx context.Context, db *sql.DB, dialect Dialect, key int64,
 		}
 	}()
 
-	return fn(conn, noKeep)
+	return fn()
 }
 
-var sqliteMigrateMu sync.Mutex
+var sqliteMigrateGate = make(chan struct{}, 1)
 
 var migrateLease = 60 * time.Second
 
