@@ -16,6 +16,17 @@ twins:
         note: memoryIdempotencyStore.Begin and reapLocked.
       - path: core/middleware/idempotency_sql.go
         note: SQLIdempotencyStore.Begin, its rate-limited reap and Finish.
+  - job: Reap expired in-memory entries from the expiry heap without scanning live entries.
+    why: The heap is shared, but the idempotency store expires a claim at its deadline while MemoryCache keeps it live at equality and treats a zero deadline as immortal.
+    status: apart
+    parity:
+      - core/middleware.TestMemoryIdempotencyEvictsExpiredBeforeLive
+      - battery/cache.TestMemoryCachePopsExpiredHeapEntriesAtCapacity
+    sites:
+      - path: core/middleware/idempotency.go
+        note: memoryIdempotencyStore.reapLocked counts expiry checks through checkExpiry.
+      - path: battery/cache/memory.go
+        note: MemoryCache.evictExpiredLocked uses the heap when capped; battery/cache.TestMemoryCacheSetAtCapacityBoundsExpiryChecks pins the Set expiry-check budget.
 invariants:
   - id: one-expiry-heap
     rule: The memory idempotency store and the memory cache keep their deadlines in internal/expiryheap's Heap, which orders entries earliest first, keeps each entry's slot equal to its position and sets it to -1 once the entry leaves.
@@ -24,9 +35,10 @@ invariants:
       - test: core/middleware.TestMemoryIdempotencyExpiryIndexFollowsEntryRemoval
       - test: battery/cache.TestMemoryCacheExpiryHeapTracksEntryChanges
   - id: expired-idempotency-entries-leave-both-stores
-    rule: An idempotency entry past its TTL no longer answers a Begin on the memory store or the SQL store, and the memory store schedules its periodic reap at most once per idemReapEvery, as the SQL store does.
+    rule: An idempotency entry past its TTL no longer answers a Begin on either store; both stores schedule a periodic reap at most once per idemReapEvery; the memory store reaps without scanning live entries for expiration.
     enforced_by:
       - test: core/middleware.TestMemoryIdempotencyReapsExpired
+      - test: core/middleware.TestMemoryIdempotencyBeginBoundsReapExpiryChecks
       - test: core/middleware.TestMemoryStore_TTLExpiry
       - test: core/middleware.TestSQLIdempotency_ExpiryAllowsFreshClaim
   - id: sql-idempotency-expiry-binds-utc
@@ -97,6 +109,7 @@ invariants:
     enforced_by:
       - test: core/middleware.TestMemoryIdempotencyEvictsExpiredBeforeLive
       - test: core/middleware.TestMemoryIdempotencyEvictsExpiredCompletionBeforeLive
+      - test: core/middleware.TestMemoryIdempotencyBeginBoundsReapExpiryChecks
     judge: Does the expiry check at capacity scan live entries instead of using the expiry index?
   - id: memory-store-expiry-index-is-bounded
     rule: The memory expiry index tracks exactly one deadline per resident entry, including after a claim is replaced, released, discarded, or evicted.
