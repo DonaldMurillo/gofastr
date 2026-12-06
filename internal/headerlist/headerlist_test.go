@@ -1,0 +1,33 @@
+package headerlist
+
+import (
+	"net/http"
+	"testing"
+)
+
+func TestCombinedJoinsEveryFieldLine(t *testing.T) {
+	cases := []struct {
+		name  string
+		lines []string
+		want  string
+	}{
+		{"absent", nil, ""},
+		{"one line as is", []string{` "a" , W/"b" `}, ` "a" , W/"b" `},
+		{"one empty line", []string{""}, ""},
+		{"two lines", []string{`"a"`, `"b"`}, `"a", "b"`},
+		{"three lines", []string{`"a", "b"`, `W/"c"`, `*`}, `"a", "b", W/"c", *`},
+		{"empty lines dropped", []string{"", `"a"`, "", `"b"`, ""}, `"a", "b"`},
+		{"all empty", []string{"", ""}, ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			h := http.Header{}
+			for _, l := range tc.lines {
+				h.Add("If-None-Match", l)
+			}
+			if got := Combined(h, "if-none-match"); got != tc.want {
+				t.Errorf("Combined(%q) = %q, want %q", tc.lines, got, tc.want)
+			}
+		})
+	}
+}
