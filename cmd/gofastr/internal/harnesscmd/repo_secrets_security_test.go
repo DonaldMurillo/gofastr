@@ -53,6 +53,17 @@ func TestHarnessMCPReportsRepoSecretsErrorOnce(t *testing.T) {
 	}
 }
 
+func TestHarnessMCPReadsExportedRepoSecret(t *testing.T) {
+	repo, xdg := clonedRepo(t)
+	const want = "fixture-key"
+	writeRepoEnv(t, repo, "export OPENROUTER_API_KEY="+want+"\n")
+
+	code, stderr := runHarnessMCPWithRepoSecrets(t, xdg)
+	if code != -1 || os.Getenv("OPENROUTER_API_KEY") != want {
+		t.Fatalf("harness mcp exit = %d; want normal exit with the exported fixture key loaded, stderr:\n%.500s", code, stderr)
+	}
+}
+
 func runHarnessMCPWithRepoSecrets(t *testing.T, xdg string) (int, string) {
 	t.Helper()
 	home := t.TempDir()

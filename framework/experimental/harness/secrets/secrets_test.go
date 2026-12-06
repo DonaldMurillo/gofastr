@@ -9,7 +9,83 @@ import (
 	"strings"
 	"testing"
 	"testing/iotest"
+
+	"github.com/DonaldMurillo/gofastr/core/dotenv"
 )
+
+func TestRepoSecretsMatchesDotenvSyntax(t *testing.T) {
+	const key = "HARNESS_DOTENV_SYNTAX_API_KEY"
+	for _, tc := range []struct {
+		name, input, want, problem string
+	}{
+		{"export space", "export " + key + "=fixture", "fixture", ""},
+		{"export tab", "export\t" + key + "=fixture\r\n", "fixture", ""},
+		{"unquoted", key + "=fixture # literal", "fixture # literal", ""},
+		{"single quoted", key + "='a\\nb'", "a\\nb", ""},
+		{"double quoted", key + "=\"a\\nb\\t\\r\\\"\\\\\\$\\q\"", "a\nb\t\r\"\\$\\q", ""},
+		{"unterminated single quote", key + "='sensitive fixture", "", "unterminated single-quoted value"},
+		{"unterminated double quote", key + "=\"sensitive fixture", "", "unterminated double-quoted value"},
+		{"trailing backslash", key + "=\"sensitive fixture\\\"", "", "trailing backslash in double-quoted value"},
+		{"comment after quote", key + "=\"sensitive fixture\" # note", "", "unterminated double-quoted value"},
+		{"NUL in value", key + "=sensitive\x00fixture", "", "NUL bytes cannot be stored in the process environment"},
+		{"NUL in comment", "# sensitive\x00fixture", "", "NUL bytes cannot be stored in the process environment"},
+		{"NUL in non-provider assignment", "OTHER_SETTING=sensitive\x00fixture", "", "NUL bytes cannot be stored in the process environment"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			unset(t, key)
+			input := "# fixture\n" + tc.input
+			ref, refErr := dotenv.Parse(strings.NewReader(input))
+			repo := writeRepo(t, input)
+			path := filepath.Join(repo, ".harness-secrets", "env")
+			calls := 0
+			_, err := LoadWithConsent(repo, filepath.Join(t.TempDir(), ApprovalsFile), false, func(Request) (bool, error) {
+				calls++
+				return true, nil
+			})
+			if tc.problem != "" {
+				assertDotenvSyntaxError(t, key, path, tc.problem, refErr, err, calls)
+				return
+			}
+			if refErr != nil || err != nil {
+				t.Fatalf("dotenv error = %v; harness error = %v", refErr, err)
+			}
+			if got := os.Getenv(key); got != ref[key] || got != tc.want {
+				t.Errorf("harness = %q, dotenv = %q, want %q", got, ref[key], tc.want)
+			}
+		})
+	}
+}
+
+func assertDotenvSyntaxError(t *testing.T, key, path, problem string, dotenvErr, harnessErr error, calls int) {
+	t.Helper()
+	if calls != 0 {
+		t.Errorf("asked for consent %d time(s) for a malformed file", calls)
+	}
+	if _, set := os.LookupEnv(key); set {
+		t.Error("a malformed secrets file loaded a key")
+	}
+	ref := "dotenv: line 2: " + problem
+	if dotenvErr == nil || dotenvErr.Error() != ref {
+		t.Errorf("dotenv error = %v, want %q", dotenvErr, ref)
+	}
+	want := "secrets: " + path + ":2: " + problem
+	if harnessErr == nil || harnessErr.Error() != want {
+		t.Errorf("harness error = %v, want %q", harnessErr, want)
+	}
+}
+
+func TestRepoSecretsDoesNotExpandReferences(t *testing.T) {
+	const key = "HARNESS_DOTENV_LITERAL_API_KEY"
+	unset(t, key)
+	t.Setenv("HARNESS_DOTENV_SOURCE", "shell")
+	repo := writeRepo(t, "HARNESS_DOTENV_SOURCE=file\n"+key+"=\"${HARNESS_DOTENV_SOURCE}\"\n")
+	if _, err := LoadFrom(repo); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := os.Getenv(key), "${HARNESS_DOTENV_SOURCE}"; got != want {
+		t.Errorf("harness = %q, want the literal reference %q", got, want)
+	}
+}
 
 func TestReadPendingDiscardsKeysOnReadError(t *testing.T) {
 	const key = "HARNESS_PARTIAL_READ_TEST_API_KEY"

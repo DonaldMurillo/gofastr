@@ -39,6 +39,11 @@ PW='a${b}c'
 DSN="postgres://u:${PW}@h/db"
 ```
 
+For readers that apply their own key rules, `dotenv.SplitAssignment` splits
+one trimmed assignment, `dotenv.ParseLiteralValue` reads the value with the
+same quotes and escapes without expanding variable references, and
+`dotenv.ValidateLine` rejects NUL bytes.
+
 ## Reading env vars before `NewApp`
 
 If `main.go` opens a database before calling `framework.NewApp`, load the exact same file list first using `framework.DefaultDotEnvPaths()` and check the error:
