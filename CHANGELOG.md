@@ -31,6 +31,11 @@ few lines, and link the PR or the docs page for the rest.
   without expanding variable references
   ([#1018](https://github.com/DonaldMurillo/gofastr/pull/1018)).
 
+- **Apps on a local network** ([local-network](framework/docs/content/local-network.md)).
+  `framework.TLSConfig.LocalCA` serves HTTPS from a private certificate
+  authority limited to local names and private addresses; install its
+  `ca.crt` once on each device. `battery/mdns` answers multicast DNS for
+  one `.local` name.
 - **A cognitive-complexity gate** (`scripts/gocognit.sh`, `make gocognit`,
   CI and the pre-commit hook). It runs gocognit v1.3.0 over the same Go
   files as `scripts/dupl.sh`, test files included.
@@ -249,6 +254,9 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Changed
 
+- **`gofastr deploy` builds for 32-bit ARM servers** (`armv6l`,
+  `armv7l`, `armv8l`), so it covers every Raspberry Pi
+  ([deploy](framework/docs/content/deploy.md)).
 - **The generated Go client is shorter.** `gofastr generate client` (and
   the Go SDK's client) now emits small generic helpers, `jsonAs` and
   `singleAs`, plus `withFilesAs` when an entity has a file or image
@@ -525,6 +533,13 @@ few lines, and link the PR or the docs page for the rest.
   single quotes when escapes should stay literal
   ([#1018](https://github.com/DonaldMurillo/gofastr/pull/1018)).
 
+- **`gofastr migrate` and `gofastr pack` surface `.env` parse and open errors.**
+  Malformed or unreadable dotenv files (`.env.local`, `.env.<APP_ENV>`, `.env`
+  in `migrate`; `.env` in `pack`) now fail with the parse or open error instead
+  of reporting `"database URL is required"` or packing with empty secrets.
+  Missing dotenv files are still skipped, and `--db-url` / `DATABASE_URL`
+  precedence in `migrate` is unchanged
+  ([#1012](https://github.com/DonaldMurillo/gofastr/pull/1012)).
 - **`gofastr harness` and `gofastr harness mcp` read the first key from a
   UTF-8 BOM-prefixed `.harness-secrets/env`.** Read errors now include the
   secrets file path
@@ -535,6 +550,10 @@ few lines, and link the PR or the docs page for the rest.
   being appended, just as without the fallback. Eligible HTML `GET` and
   `HEAD` requests that return 404 still receive the widget host page
   ([#1010](https://github.com/DonaldMurillo/gofastr/pull/1010)).
+- **`gofastr deploy` no longer rolls back an app that serves HTTPS on
+  its port, on a server with `curl`.** When the plain-HTTP health probe gets `400`, it asks again
+  over HTTPS with `curl` on the server; a server without `curl` fails the
+  check and says to install it.
 - **`ui.LineChart`, `ui.PieChart` and `ui.Sparkline` mark their insides
   internal.** Their lines, areas, slices, axis and legend labels, legend
   swatches and a donut's center text now carry `data-cui-internal`, as

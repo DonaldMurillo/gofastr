@@ -5,6 +5,7 @@ code:
   - cmd/gofastr/internal/deploycmd/deploy_test.go
   - cmd/gofastr/internal/deploycmd/deploy_rules_test.go
   - cmd/gofastr/internal/deploycmd/usage_error_test.go
+  - cmd/gofastr/internal/deploycmd/build_target_test.go
 docs:
   - framework/docs/content/deploy.md
 on_change:
@@ -20,10 +21,14 @@ invariants:
       - test: cmd/gofastr/internal/deploycmd.TestRunDeployUsageErrorExitsTwoOnStderr
       - test: cmd/gofastr/internal/deploycmd.TestRunDeployMissingServerExitsTwo
   - id: server-answer-is-checked
-    rule: The deploy goes on only when the server answers uname -m with x86_64, aarch64 or arm64 and mktemp -d with a path uploadRe accepts, and stops before the build otherwise.
+    rule: The deploy goes on only when the server answers uname -m with a machine linuxTargets lists (x86_64, aarch64, arm64, armv8l, armv7l, armv6l) and mktemp -d with a path uploadRe accepts, and stops before the build otherwise.
     enforced_by:
       - test: cmd/gofastr/internal/deploycmd.TestServersThatCannotBeDeployedTo
       - test: cmd/gofastr/internal/deploycmd.TestOddUploadDirectoryIsRefused
+  - id: build-matches-the-server
+    rule: execRunner builds with CGO_ENABLED=0, GOOS=linux and the GOARCH and GOARM of the server's linuxTargets entry, so a GOARM in the caller's environment never reaches the build.
+    enforced_by:
+      - test: cmd/gofastr/internal/deploycmd.TestExecRunnerBuildsForTheTarget
   - id: uploads-are-private
     rule: The upload directory is made under umask 077 and every file is copied through ssh's stdin under umask 077, and a deploy that stops before the install script removed it removes the upload directory.
     enforced_by:
