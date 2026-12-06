@@ -65,3 +65,10 @@ invariants:
       - battery/auth/session_middleware.go
       - framework/uihost/agentready.go
       - kiln/live/live.go
+  - id: auth-and-kiln-match-all-accept-lines
+    rule: Auth session redirects and Kiln's live HTML fallback match every nonblank Accept field line as if the lines were combined, using one permissive matcher that ignores quality parameters.
+    enforced_by:
+      - test: kiln/live.TestHTMLAcceptFieldLineParity
+    applies:
+      - battery/auth/session_middleware.go
+      - kiln/live/live.go

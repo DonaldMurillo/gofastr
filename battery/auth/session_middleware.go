@@ -213,10 +213,12 @@ func RequireSession(opts ...RequireSessionOption) middleware.Middleware {
 				next.ServeHTTP(w, r)
 				return
 			}
-			if o.failHTMLPath != "" && mediatype.AcceptsAny(r.Header.Get("Accept"), "text/html", "application/xhtml+xml") {
-				handler.NoteSessionRefusal(r.Context())
-				http.Redirect(w, r, o.failHTMLPath, http.StatusSeeOther)
-				return
+			if o.failHTMLPath != "" {
+				if matches, _ := mediatype.AcceptsAnyHeader(r.Header, "text/html", "application/xhtml+xml"); matches {
+					handler.NoteSessionRefusal(r.Context())
+					http.Redirect(w, r, o.failHTMLPath, http.StatusSeeOther)
+					return
+				}
 			}
 			handler.WriteError(w, r, handler.Fail(http.StatusUnauthorized, reasonLoginRequired))
 		})

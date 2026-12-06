@@ -514,6 +514,10 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- **`auth.RequireSession(auth.WithRedirectOnFail(...))` and Kiln
+  `live.Live` HTML fallback honor split `Accept` headers.** A supported
+  HTML type on a later field line now works the same as on one
+  comma-separated line. ([#PR](https://github.com/DonaldMurillo/gofastr/pull/PR))
 - **`ui.LineChart`, `ui.PieChart` and `ui.Sparkline` mark their insides
   internal.** Their lines, areas, slices, axis and legend labels, legend
   swatches and a donut's center text now carry `data-cui-internal`, as
