@@ -26,10 +26,6 @@ func TestCompressReadsEveryAcceptEncodingLine(t *testing.T) {
 	}
 }
 
-// TestCompressHoldsImmutableOnSecondLine: an immutable directive on a
-// second Cache-Control line is as immutable as one on the first; the
-// writer read only the first line, so such a body was streamed rather
-// than held whole for the compressed-copy cache.
 // TestCompressReadsEveryIfNoneMatchLine: Compress rewrote only
 // Header.Get("If-None-Match"), so a gzip tag on a later field line
 // never mapped back to the handler's tag and a 304 never carried the
@@ -80,6 +76,10 @@ func TestCompressReadsEveryIfMatchLine(t *testing.T) {
 	}
 }
 
+// TestCompressHoldsImmutableOnSecondLine: an immutable directive on a
+// second Cache-Control line is as immutable as one on the first; the
+// writer read only the first line, so such a body was streamed rather
+// than held whole for the compressed-copy cache.
 func TestCompressHoldsImmutableOnSecondLine(t *testing.T) {
 	rec := httptest.NewRecorder()
 	rec.Header()["Cache-Control"] = []string{"public", "max-age=31536000, immutable"}
