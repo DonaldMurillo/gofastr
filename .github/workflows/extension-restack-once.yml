@@ -1,0 +1,56 @@
+name: Restack and format extension PRs
+on:
+  push:
+    branches: [chore/1029-stack-finalize]
+    paths: [.github/workflows/extension-restack-once.yml]
+permissions:
+  contents: write
+jobs:
+  restack:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with:
+          go-version-file: go.mod
+      - name: Propagate parent fixes without rewriting history
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          branches=(lab metadata capabilities settings files elicitation release)
+          parent=main
+          for suffix in "${branches[@]}"; do
+            branch="feat/1029-extension-$suffix"
+            git fetch origin "$parent" "$branch"
+            git switch -C "$branch" "origin/$branch"
+            if ! git merge --no-edit "origin/$parent"; then
+              # The only expected overlapping edit is two appended invariants
+              # in the same primitive registry. Preserve both entries.
+              while IFS= read -r path; do
+                case "$path" in
+                  primitives/mcp/openai/primitive.yml)
+                    git show ":1:$path" > /tmp/extension-base
+                    git show ":2:$path" > /tmp/extension-ours
+                    git show ":3:$path" > /tmp/extension-theirs
+                    git merge-file --union -p /tmp/extension-ours /tmp/extension-base /tmp/extension-theirs > "$path"
+                    git add "$path"
+                    ;;
+                  *) echo "::error::Unexpected conflict in $branch: $path"; exit 1 ;;
+                esac
+              done < <(git diff --name-only --diff-filter=U)
+              git commit --no-edit
+            fi
+            git diff --name-only -z --diff-filter=ACM "origin/$parent"...HEAD -- '*.go' | xargs -0 -r gofmt -w
+            if ! git diff --quiet; then
+              git add -u
+              git commit -m 'style: gofmt extension changes'
+            fi
+            git push origin "HEAD:refs/heads/$branch"
+            parent="$branch"
+          done
+      - name: Compile and test the top of the stack
+        run: go test ./core/mcp/... ./examples/extension-lab
