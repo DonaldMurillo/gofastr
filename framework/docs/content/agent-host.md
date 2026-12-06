@@ -78,3 +78,11 @@ Use `openai.DisplayMetadata([]openai.DisplayMode{openai.Inline, openai.Fullscree
 - **Shipping your app's brand palette into a chat widget:** breaks dark-mode chat hosts. Consume the host's `HostContext` CSS variables with fallbacks.
 - **Adding a bespoke HTTP endpoint "just for the widget":** bypasses `/mcp` gating, auth, and owner scoping. Route all widget actions through MCP tools.
 - **Storing widget session state in server RAM:** keep every `tools/call` stateless so it works across replicas.
+
+### Native settings and composer mentions
+
+`openai.RegisterSettings(server, openai.SettingsConfig{...})` advertises native settings and installs read/update tools with input/output schemas and mandatory per-caller gates. Declare primitive fields using `openai.Setting` (boolean, string, number or integer, plus string enums). The read callback returns all effective values; the update callback applies the validated patch atomically and returns all effective values. Store settings in the application's own caller-scoped durable storage, never in widget state or a global shared map. The adapter currently exposes the primitive schema subset, not optional layout groups, numeric bounds, or pattern constraints. Enforce additional business constraints in the update callback before writing.
+
+`openai.RegisterMentions(server, openai.MentionsConfig{...})` advertises a read-only app-visible typeahead tool. Its search callback returns bounded `openai.Mention` resource links; the application must scope the search and subsequent resource access to the authenticated caller. The gates are required for registration; extension capability metadata alone is not authorization.
+
+Both helpers install tools during server setup and refuse duplicate registration. Native UI availability depends on the host. Use ordinary MCP tools or a widget on hosts that lack the extensions.
