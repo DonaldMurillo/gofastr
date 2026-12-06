@@ -16,7 +16,7 @@ The agent-host surface is what a chat host (Claude, ChatGPT) talks to when it re
 
 ## Authoring a widget
 
-Use `mcp.WidgetDocument` so the widget client (`window.__gofastrMcpApp`) is inlined automatically. Chat hosts render widgets in a sandboxed iframe on the host's origin, so a `<script src>` link would resolve against the host and silently fail.
+Use `mcp.WidgetDocument` so the widget client (`window.__gofastrMcpApp`) is inlined automatically. Chat hosts render widgets in a sandboxed iframe on a different origin from the host, under a CSP that blocks every external origin `AppCSP` does not list, so a `<script src>` link to your server fails silently unless you list its origin.
 
 <!-- gofastr:compile
 import (
@@ -63,6 +63,10 @@ _ = fwApp
 ## Following the host's theme
 
 On `connect()` and `ui/notifications/host-context-changed`, the inlined widget client automatically applies `hostContext.theme` (`data-theme` + `color-scheme`), `hostContext.styles.variables` (CSS custom properties on `:root`), and `hostContext.styles.css.fonts`. Write your widget CSS against those standard variables with `light-dark()` fallbacks so it fits naturally into light and dark chat hosts.
+
+## Example: Extension Lab
+
+`examples/extension-lab` is a bare `core/mcp` server with one MCP Apps widget, used to check by hand how chat hosts open it from global and thread entrypoints (`openai/ui` tool metadata). It listens only on loopback (`127.0.0.1:8089/mcp`), has no OAuth, and keeps no data on the server. Its widget carries its own `<style>` block written in the host's CSS variables with fallbacks. No chat host has been verified against it yet; its README holds the test matrix.
 
 ## Common mistakes
 
