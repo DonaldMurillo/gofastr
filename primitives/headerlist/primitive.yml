@@ -1,0 +1,32 @@
+primitive: headerlist
+summary: Reading a list-valued HTTP header across all its field lines as one comma-separated value, shared by core/static and core/middleware's Compress, in internal/headerlist.
+code:
+  - internal/headerlist/
+invariants:
+  - id: field-lines-join-as-one-list
+    rule: Combined returns "" for no field line, the only line unchanged for one, and the non-empty lines joined with ", " for more, so a quoted token cut short on one line cannot run into the next line's.
+    enforced_by:
+      - test: internal/headerlist.TestCombinedJoinsEveryFieldLine
+  - id: one-field-line-joiner
+    rule: core/static's If-Match and If-None-Match reads, NormalizeETagPreconditions and Compress's gzip ETag rewrite join field lines through headerlist.Combined and keep no joiner of their own.
+    enforced_by:
+      - test: core/static.TestSplitETagPreconditionHeaders
+      - test: framework/uihost.TestAssetRevalidatesETagList
+      - test: framework/uihost.TestStaticPreconditionSplitHeadersParity
+      - test: core/middleware.TestCompressReadsEveryIfNoneMatchLine
+      - test: core/middleware.TestCompressReadsEveryIfMatchLine
+    judge: Does a change add a second loop that joins a header's field lines with ", " instead of calling headerlist.Combined?
+    applies:
+      - core/static/cache.go
+      - core/middleware/compress.go
+decisions:
+  - id: joiner-lives-under-internal
+    date: 2026-12-06
+    status: accepted
+    decision: The field-line joiner is internal/headerlist.Combined, a stdlib-only leaf both core/static and core/middleware import.
+    rejected:
+      - option: Keep headerList in core/static and headerFieldList in core/middleware.
+        why: They were the same code written twice, a twin.
+      - option: Export the joiner from core/middleware for core/static to call.
+        why: It would add public API to core/middleware for a helper that has nothing to do with middleware.
+    upholds: [one-field-line-joiner]

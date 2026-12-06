@@ -247,6 +247,87 @@ func TestStaticFSPreconditionParity(t *testing.T) {
 	}
 }
 
+func TestStaticPreconditionSplitHeadersParity(t *testing.T) {
+	t.Setenv("GOFASTR_DEV", "0")
+	modified := time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC)
+	const body = "body{margin:0}"
+	fsys := fstest.MapFS{"app.css": {Data: []byte(body), ModTime: modified}}
+
+	dir := t.TempDir()
+	diskPath := filepath.Join(dir, "app.css")
+	if err := os.WriteFile(diskPath, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(diskPath, modified, modified); err != nil {
+		t.Fatal(err)
+	}
+
+	makeFS := func(f fs.FS) *UIHost {
+		ds := New(app.NewApp("static-split-precondition-test"))
+		ds.SetStaticFS(f)
+		return ds
+	}
+	dirHost := New(app.NewApp("static-split-dir-test"), WithStaticDir(dir))
+	targets := []struct {
+		label  string
+		ds     *UIHost
+		target string
+	}{
+		{"fs-seekable", makeFS(fsys), "/app.css"},
+		{"fs-seekable-versioned", makeFS(fsys), "/app.css?v=abc"},
+		{"fs-stream", makeFS(nonSeekingStaticFS{fsys}), "/app.css"},
+		{"dir", dirHost, "/app.css"},
+	}
+
+	before := modified.Add(-24 * time.Hour).Format(http.TimeFormat)
+	cases := []struct {
+		name, method string
+		headers      http.Header
+		want         int
+		etag         string
+	}{
+		{"if-match split match", http.MethodGet, http.Header{"If-Match": {`"other"`, `"v1"`}}, http.StatusOK, `"v1"`},
+		{"if-match blank then stale", http.MethodGet, http.Header{"If-Match": {"", `"stale"`}}, http.StatusPreconditionFailed, `"v1"`},
+		{"if-match split wildcard", http.MethodGet, http.Header{"If-Match": {`"a"`, "*"}}, http.StatusOK, ""},
+		{"if-match malformed then wildcard", http.MethodGet, http.Header{"If-Match": {"junk", "*"}}, http.StatusPreconditionFailed, ""},
+		{"if-match split beats unmodified-since", http.MethodGet, http.Header{"If-Match": {`"other"`, `"v1"`}, "If-Unmodified-Since": {before}}, http.StatusOK, `"v1"`},
+		{"if-match all blank", http.MethodGet, http.Header{"If-Match": {"", ""}}, http.StatusOK, `"v1"`},
+		{"if-none-match split match", http.MethodGet, http.Header{"If-None-Match": {`"other"`, `"v1"`}}, http.StatusNotModified, `"v1"`},
+		{"if-none-match split weak match", http.MethodGet, http.Header{"If-None-Match": {`"other"`, `W/"v1"`}}, http.StatusNotModified, `"v1"`},
+		{"if-none-match blank then match", http.MethodGet, http.Header{"If-None-Match": {"", `"v1"`}}, http.StatusNotModified, `"v1"`},
+		{"if-none-match split wildcard", http.MethodGet, http.Header{"If-None-Match": {`"a"`, "*"}}, http.StatusNotModified, ""},
+		{"post if-none-match split match", http.MethodPost, http.Header{"If-None-Match": {`"other"`, `"v1"`}}, http.StatusPreconditionFailed, `"v1"`},
+		{"post if-none-match split wildcard", http.MethodPost, http.Header{"If-None-Match": {`"a"`, "*"}}, http.StatusPreconditionFailed, ""},
+		{"if-none-match all blank", http.MethodGet, http.Header{"If-None-Match": {"", ""}}, http.StatusOK, `"v1"`},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, tgt := range targets {
+				rec := serveMultiHeader(tgt.ds, tc.method, tgt.target, tc.headers, tc.etag)
+				if rec.Code != tc.want {
+					t.Errorf("%s: status = %d, want %d", tgt.label, rec.Code, tc.want)
+				}
+			}
+		})
+	}
+}
+
+func serveMultiHeader(ds *UIHost, method, target string, headers http.Header, etag string) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(method, target, nil)
+	for k, vals := range headers {
+		for _, v := range vals {
+			req.Header.Add(k, v)
+		}
+	}
+	rec := httptest.NewRecorder()
+	if etag != "" {
+		rec.Header().Set("ETag", etag)
+	}
+	ds.ServeHTTP(rec, req)
+	return rec
+}
+
 func TestProdStaticSetsNoCacheControl(t *testing.T) {
 	server := newStaticDirHost(t)
 
