@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net/http"
 	"slices"
 	"sync"
@@ -639,15 +640,17 @@ func (l *Live) serveApp(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if fallback != "" && wantsHTML(r) {
-		rec := newCapturingRecorder()
-		app.Router().ServeHTTP(rec, r)
-		if rec.code == http.StatusNotFound {
-			w.Header().Set("Content-Type", "text/html; charset=utf-8")
-			w.Header().Set("Cache-Control", "no-store")
+		headers := w.Header().Clone()
+		fw := &fallbackWriter{ResponseWriter: w}
+		app.Router().ServeHTTP(fw, r)
+		if fw.code == http.StatusNotFound {
+			h := w.Header()
+			clear(h)
+			maps.Copy(h, headers)
+			h.Set("Content-Type", "text/html; charset=utf-8")
+			h.Set("Cache-Control", "no-store")
 			fmt.Fprint(w, fallback)
-			return
 		}
-		rec.flushTo(w)
 		return
 	}
 	app.Router().ServeHTTP(w, r)
