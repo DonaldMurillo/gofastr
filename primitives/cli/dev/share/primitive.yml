@@ -23,8 +23,48 @@ invariants:
     enforced_by:
       - test: internal/devpreview.TestOriginTreatsPreviewAsExternal
       - test: internal/devpreview.TestOriginRejectsDuplicateKeys
+      - test: framework.TestHTTPHostAnswersThePreviewHopOnlyOnALoopbackBind
   - id: cloudflare-url-must-be-reachable
     rule: The URL becomes ready only when a public HTTPS probe reaches the preview gateway, and cancellation closes the gateway and reaps the tunnel.
     enforced_by:
       - test: cmd/gofastr/internal/devcmd.TestQuickTunnelProcessLifecycle
       - test: cmd/gofastr/internal/devcmd.TestQuickTunnelReadinessChecksGatewayProof
+  - id: pairing-code-must-match
+    rule: The pairing POST sets the session cookie only when the first code value in a form body of at most 1024 bytes equals the pairing code exactly, and every other attempt gets 401 with no cookie.
+    enforced_by:
+      - test: cmd/gofastr/internal/devcmd.TestPreviewPairingCodeMustMatchExactly
+      - test: cmd/gofastr/internal/devcmd.TestPreviewPairingRejectsInvalidCode
+  - id: shared-child-has-no-dev-surfaces
+    rule: In both share modes the app gets GOFASTR_DEV_LIVERELOAD=0, GOFASTR_DEV_MCP=0 and GOFASTR_DEV_LAYOUT=0 after the parent's values, so dev MCP, live reload and the layout overlay stay off even when the parent set GOFASTR_DEV_MCP_EXPOSE=1.
+    enforced_by:
+      - test: cmd/gofastr/internal/devcmd.TestPreviewChildEnvDisablesDevSurfaces
+  - id: gateway-forwards-only-the-wrapped-origin
+    rule: The gateway answers 503 instead of forwarding a response without the origin-ready header, such as the dev hold page or another process on the app's port.
+    enforced_by:
+      - test: cmd/gofastr/internal/devcmd.TestPreviewForwardsOnlyTheWrappedOrigin
+  - id: preview-requires-one-https-proto
+    rule: The gateway answers 404, and pairs no one, unless the request carries exactly one X-Forwarded-Proto header whose value is https.
+    enforced_by:
+      - test: cmd/gofastr/internal/devcmd.TestPreviewRequiresOneHTTPSForwardedProto
+  - id: preview-refuses-event-streams
+    rule: The gateway answers 503 instead of forwarding a text/event-stream response.
+    enforced_by:
+      - test: cmd/gofastr/internal/devcmd.TestPreviewRefusesEventStreams
+  - id: cloudflared-runs-scrubbed
+    rule: "cloudflared runs, for --version and for the tunnel, with only PATH, SYSTEMROOT, WINDIR, TEMP, TMP, TMPDIR, SSL_CERT_FILE and SSL_CERT_DIR from the environment, and the tunnel's --config names an empty file, so no TUNNEL_ variable, HOME or ~/.cloudflared/config.yml can turn the Quick Tunnel into a named tunnel."
+    enforced_by:
+      - test: cmd/gofastr/internal/devcmd.TestQuickTunnelScrubsEnvironmentAndConfig
+  - id: lan-addresses-are-localca-addresses
+    rule: A wildcard LAN bind lists the addresses of localca.InterfaceAddrs (IPv4 only for 0.0.0.0), and a specific bind counts as LAN only when localca.CheckHost accepts it and it is neither loopback nor link-local.
+    enforced_by:
+      - test: cmd/gofastr/internal/devcmd.TestPreviewLANAddressesAreLocalCAAddresses
+      - test: cmd/gofastr/internal/devcmd.TestPreviewLANAddresses
+decisions:
+  - id: one-lan-address-rule
+    date: 2026-12-06
+    status: accepted
+    decision: The LAN preview takes its addresses from framework/localca, the rule the local CA certifies, instead of an interface walk of its own.
+    rejected:
+      - option: Keep devcmd's own walk (appendLANIPs) and its private-or-100.64/10 check (sharedCarrierNet), which were removed.
+        why: It was a second rule for which interface addresses count as LAN, free to drift from the addresses a LocalCA app serves a certificate for.
+    upholds: [lan-addresses-are-localca-addresses]
