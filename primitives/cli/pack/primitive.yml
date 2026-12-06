@@ -52,9 +52,11 @@ invariants:
       - test: cmd/gofastr/internal/packcmd.TestPack_SeedRecipeRoundTrips
       - test: cmd/gofastr/internal/packcmd.TestPack_SeedRecipeHandEditKeptAsRows
   - id: env-read-as-the-app-reads-it
-    rule: The secrets kept in the generated .env are read back with core/dotenv, the parser the app boots with.
+    rule: The secrets kept in the generated .env are read back with core/dotenv, the parser the app boots with; a missing .env is skipped, while a malformed or unreadable .env surfaces its parse or open error instead of packing an empty map.
     enforced_by:
       - test: cmd/gofastr/internal/packcmd.TestEnvValuesRoundTrip
+      - test: cmd/gofastr/internal/packcmd.TestPackSurfacesDotEnvParseError
+      - test: cmd/gofastr/internal/packcmd.TestPackSurfacesDotEnvOpenError
   - id: secret-output-is-owner-only
     rule: pack -o replaces the output file whole at owner-only permissions, also over an existing file, and warns when the spec carries a JWT secret, a seed password or a DSN dsnredact calls secret, keyword DSNs included.
     enforced_by:

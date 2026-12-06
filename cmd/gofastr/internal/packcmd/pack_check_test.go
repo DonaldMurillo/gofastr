@@ -485,3 +485,64 @@ func TestPackNamesMissingSeedPassword(t *testing.T) {
 		t.Fatalf("pack did not name the missing seed password:\n%s", out)
 	}
 }
+
+func TestPackSurfacesDotEnvParseError(t *testing.T) {
+	bp := packCheckFixture()
+	bp.App.Auth.Enabled = true
+	bp.App.Admin = appspec.AppSpecAdmin{SeedEmail: "admin@example.com", SeedPassword: "change-me-now-123"} // not-a-secret: test fixture
+	dir := materializeAppSpec(t, bp)
+	envPath := filepath.Join(dir, ".env")
+	clitest.WriteTestFile(t, envPath, "JWT_SECRET=s3cret\nADMIN_SEED_PASSWORD=pw\nBAD_LINE\n")
+
+	outFile := filepath.Join(t.TempDir(), "out.yml")
+	var code int
+	out := clitest.CovT_capOutput(t, func() {
+		code = clitest.CovT_capExit(t, func() { RunPack([]string{"-o", outFile, dir}) })
+	})
+	wantErr := "dotenv: parse " + envPath + ": dotenv: line 3: missing '='"
+	if code != 1 {
+		t.Fatalf("pack with malformed .env exited %d, want 1:\n%s", code, out)
+	}
+	if !strings.Contains(out, wantErr) {
+		t.Fatalf("pack output = %q, want %q", out, wantErr)
+	}
+	if strings.Contains(out, "holds no ADMIN_SEED_PASSWORD") {
+		t.Fatalf("pack blamed missing ADMIN_SEED_PASSWORD instead of parse error:\n%s", out)
+	}
+	if _, err := os.Stat(outFile); !os.IsNotExist(err) {
+		t.Fatalf("pack wrote %s despite malformed .env", outFile)
+	}
+}
+
+func TestPackSurfacesDotEnvOpenError(t *testing.T) {
+	bp := packCheckFixture()
+	bp.App.Auth.Enabled = true
+	bp.App.Admin = appspec.AppSpecAdmin{SeedEmail: "admin@example.com", SeedPassword: "change-me-now-123"} // not-a-secret: test fixture
+	dir := materializeAppSpec(t, bp)
+	envPath := filepath.Join(dir, ".env")
+	if err := os.Remove(envPath); err != nil {
+		t.Fatalf("remove .env: %v", err)
+	}
+	if err := os.Symlink(".env", envPath); err != nil {
+		t.Skipf("symlink unavailable: %v", err)
+	}
+
+	outFile := filepath.Join(t.TempDir(), "out.yml")
+	var code int
+	out := clitest.CovT_capOutput(t, func() {
+		code = clitest.CovT_capExit(t, func() { RunPack([]string{"-o", outFile, dir}) })
+	})
+	wantErr := "dotenv: open " + envPath + ":"
+	if code != 1 {
+		t.Fatalf("pack with unreadable .env exited %d, want 1:\n%s", code, out)
+	}
+	if !strings.Contains(out, wantErr) {
+		t.Fatalf("pack output = %q, want %q", out, wantErr)
+	}
+	if strings.Contains(out, "holds no ADMIN_SEED_PASSWORD") {
+		t.Fatalf("pack blamed missing ADMIN_SEED_PASSWORD instead of open error:\n%s", out)
+	}
+	if _, err := os.Stat(outFile); !os.IsNotExist(err) {
+		t.Fatalf("pack wrote %s despite unreadable .env", outFile)
+	}
+}
