@@ -48,8 +48,8 @@ parameter names and distinct methods stay under standard method keys.
 
 The extension uses lowercase method keys (such as `get`). Each entry contains
 `path` (the catch-all's OpenAPI template) and `operation` (the complete OpenAPI
-operation). Clients that ignore extensions do not see these catch-all
-operations.
+operation). GoFastr's API reference page lists these catch-all operations.
+Clients that ignore extensions do not see them.
 
 ## Auth and `MCPGate`
 
