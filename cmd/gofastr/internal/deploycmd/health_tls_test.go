@@ -63,6 +63,9 @@ func pathWithout(t *testing.T, name string) string {
 func linkAllBut(t *testing.T, dir, name string) string {
 	t.Helper()
 	shadow := t.TempDir()
+	if abs, err := filepath.Abs(dir); err == nil {
+		dir = abs
+	}
 	entries, _ := os.ReadDir(dir)
 	for _, e := range entries {
 		if e.Name() != name {

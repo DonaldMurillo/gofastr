@@ -42,7 +42,7 @@ What it configures on the host:
 
 If you omit `--env-file`, the new release copies the current release's env file. If that file is absent, it copies the legacy `/etc/<name>/env` if present or starts with an empty env file.
 
-After starting a release, `gofastr deploy` waits up to 30 seconds for `/healthz` to return 2xx. An app that serves HTTPS on its port (`framework.WithTLS`) is checked over HTTPS with `curl` on the server, without verifying its certificate or using a proxy; a server without `curl` fails that check and the deploy says to install it (`sudo apt install curl`). On failure, it rolls back to the previous release, prints the failing app logs, and exits non-zero.
+After starting a release, `gofastr deploy` waits up to 30 seconds for `/healthz` to return 2xx. An app that serves HTTPS on its port (`framework.WithTLS`) is checked over HTTPS with `curl` on the server, without verifying its certificate or using a proxy; a server without `curl` fails that check and the deploy says to install it with the server's package manager. On failure, it rolls back to the previous release, prints the failing app logs, and exits non-zero.
 
 ### Zero-refusal restarts via socket activation
 

@@ -14,7 +14,7 @@ invariants:
       - test: framework/localca.TestOpenMintsOnceAndKeepsTheKeyPrivate
       - test: framework/localca.TestOpenRefusesADamagedOrLinkedKeyFile
   - id: ca-name-constrained
-    rule: The CA certificate carries critical name constraints permitting only PermittedDomains, PermittedRanges and no email address or URI, and server authentication as its only extended key usage; Issue and NewServer refuse any other host; so a certificate its key signs for a public name, for email, for client authentication or for code signing fails verification. Open refuses a ca.pem whose CA lacks these limits or permits any name, range, email address or URI beyond them.
+    rule: The CA certificate carries critical name constraints permitting only PermittedDomains, PermittedRanges and no email address or URI, and server authentication as its only extended key usage; Issue and NewServer refuse any other host; and Open refuses a ca.pem whose CA lacks these limits or permits any name, range, email address or URI beyond them; so a certificate its key signs for a public name, for email, for client authentication or for code signing fails verification.
     enforced_by:
       - test: framework/localca.TestCANeverVouchesForAPublicName
       - test: framework/localca.TestStolenCAKeyCannotImpersonateAPublicSite
@@ -23,7 +23,7 @@ invariants:
       - test: framework/localca.TestOpenRefusesAnUnlimitedCA
       - test: framework/localca.TestNewServerRefusesAPublicHost
   - id: ca-keeps-its-own-lists
-    rule: Issue and NewServer also hold every host to the name constraints in the CA certificate itself, so a CA minted with shorter lists refuses a configured host outside them, and Server leaves out a machine address outside them instead of failing.
+    rule: Issue and NewServer also hold every host to the name constraints in the CA certificate itself, so a CA minted with shorter lists refuses a configured host outside them, and Server leaves out a machine address outside them instead of failing, with a warning naming it.
     enforced_by:
       - test: framework/localca.TestCAKeepsTheListsItWasMintedWith
   - id: expired-ca-issues-nothing
