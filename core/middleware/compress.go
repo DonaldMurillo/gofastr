@@ -14,6 +14,8 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+
+	"github.com/DonaldMurillo/gofastr/internal/headerlist"
 )
 
 const compressMinBytes = 1024
@@ -31,40 +33,51 @@ func Compress() Middleware {
 				next.ServeHTTP(w, r)
 				return
 			}
-			accepts := acceptsGzip(strings.Join(r.Header.Values("Accept-Encoding"), ","))
-			revalidatingGzip := false
-			if accepts {
-				if inm := r.Header.Get("If-None-Match"); strings.Contains(inm, gzipETagSuffix) {
-					revalidatingGzip = true
-					//gofastr:allow(controlbytes) rewrites the inbound request's own header, already CTL-checked by net/http; it never reaches a response or a log.
-					r.Header.Set("If-None-Match", stripGzipETags(inm))
-				}
-				if im := r.Header.Get("If-Match"); strings.Contains(im, gzipETagSuffix) {
-					//gofastr:allow(controlbytes) rewrites the inbound request's own header, already CTL-checked by net/http; it never reaches a response or a log.
-					r.Header.Set("If-Match", stripGzipETags(im))
-				}
-			}
-			cw := &compressWriter{rw: w, accepts: accepts, revalidatingGzip: revalidatingGzip, status: http.StatusOK}
-			returned := false
-			defer func() {
-				if returned {
-					return
-				}
-				if cw.abort() {
-					switch v := recover(); v {
-					case nil:
-					case http.ErrAbortHandler:
-						panic(v)
-					default:
-						panic(abortedStream{v})
-					}
-				}
-			}()
-			next.ServeHTTP(cw, r)
-			returned = true
-			cw.finish()
+			serveCompressed(next, w, r)
 		})
 	}
+}
+
+func serveCompressed(next http.Handler, w http.ResponseWriter, r *http.Request) {
+	accepts := acceptsGzip(strings.Join(r.Header.Values("Accept-Encoding"), ","))
+	cw := &compressWriter{
+		rw:               w,
+		accepts:          accepts,
+		revalidatingGzip: rewriteGzipPreconditions(r.Header, accepts),
+		status:           http.StatusOK,
+	}
+	runCompressNext(next, cw, r)
+	cw.finish()
+}
+
+func rewriteGzipPreconditions(h http.Header, accepts bool) bool {
+	if !accepts {
+		return false
+	}
+	rewrote := rewriteGzipETagList(h, "If-None-Match")
+	rewriteGzipETagList(h, "If-Match")
+	return rewrote
+}
+
+func runCompressNext(next http.Handler, cw *compressWriter, r *http.Request) {
+	returned := false
+	defer func() {
+		if returned {
+			return
+		}
+		if !cw.abort() {
+			return
+		}
+		switch v := recover(); v {
+		case nil:
+		case http.ErrAbortHandler:
+			panic(v)
+		default:
+			panic(abortedStream{v})
+		}
+	}()
+	next.ServeHTTP(cw, r)
+	returned = true
 }
 
 const gzipETagSuffix = `-gzip"`
@@ -105,6 +118,16 @@ func acceptsGzip(header string) bool {
 
 func stripGzipETags(inm string) string {
 	return strings.ReplaceAll(inm, gzipETagSuffix, `"`)
+}
+
+func rewriteGzipETagList(h http.Header, name string) bool {
+	list := headerlist.Combined(h, name)
+	if !strings.Contains(list, gzipETagSuffix) {
+		return false
+	}
+	//gofastr:allow(controlbytes) rewrites the inbound request's own header, already CTL-checked by net/http; it never reaches a response or a log.
+	h.Set(name, stripGzipETags(list))
+	return true
 }
 
 func gzipETag(etag string) string {
