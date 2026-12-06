@@ -1,0 +1,112 @@
+primitive: mdns
+summary: The mdns battery, a multicast DNS responder (RFC 6762) that probes for one .local name once the app listens, announces it, answers A and AAAA queries for it and gives it up at shutdown.
+code:
+  - battery/mdns/
+docs:
+  - framework/docs/content/local-network.md
+on_change:
+  - A new Config field or a new record type goes in local-network.md and battery/mdns/agents.md.
+invariants:
+  - id: probe-before-claim
+    rule: The responder sends three probes, with the QU bit clear so a defender answers by multicast, before claiming the name; a response that gives the name an address this machine does not hold while it probes makes start return ErrNameTaken, close the sockets and announce nothing; records with this machine's own addresses, its own packets looped back among them (a link-local bind included), and TTL 0 goodbyes are no conflict; and when one of the three rounds gets no probe out on any interface, start fails without claiming.
+    enforced_by:
+      - test: battery/mdns.TestResponderBacksOffATakenName
+      - test: battery/mdns.TestResponderProbesAnnouncesAnswersAndSaysGoodbye
+      - test: battery/mdns.TestGoodbyeIsNoClaim
+      - test: battery/mdns.TestProbesAskForMulticastAnswers
+      - test: battery/mdns.TestNoClaimWithoutAProbe
+      - test: battery/mdns.TestBoundAddr
+  - id: on-link-only
+    rule: A packet whose sender is not on the link of the joined interface it came in on, or whose interface cannot be told, is neither answered nor taken as a conflict, while probing or after; an IPv6 link-local sender is on the link of the interface the platform names, zone or not.
+    enforced_by:
+      - test: battery/mdns.TestOffLinkPacketsAreIgnored
+      - test: battery/mdns.TestArrival
+  - id: goodbye-goes-last
+    rule: Claiming the name, every send that asserts it (announcements and replies) and the TTL 0 goodbye run under one lock, and a send runs only while the name is claimed, so nothing asserting the name leaves after the goodbye.
+    enforced_by:
+      - test: battery/mdns.TestGoodbyeGoesLast
+  - id: simultaneous-probes-tie-break
+    rule: A probe from another device for the name while the responder probes is compared as RFC 6762 section 8.2 says, sorted addresses A before AAAA and then by bytes, and the responder whose list compares lower fails with ErrNameTaken.
+    enforced_by:
+      - test: battery/mdns.TestSimultaneousProbesBreakTheTie
+  - id: gives-up-a-name-taken-later
+    rule: A response that gives the claimed name an address this machine does not hold makes the responder stop answering for it and log an error, with no goodbye that would flush the other device's records.
+    enforced_by:
+      - test: battery/mdns.TestResponderGivesUpANameTakenLater
+  - id: answers-only-what-it-owns
+    rule: A reply carries address records only for a query that asks for the name by A, AAAA or ANY in class IN or ANY, and the responder answers only while it holds the name.
+    enforced_by:
+      - test: battery/mdns.TestNoReplyToWhatWeDoNotOwn
+      - test: battery/mdns.TestNoAnswerWithoutTheName
+  - id: reply-shape
+    rule: A reply answers only a query, never a response, even one that repeats a question. A multicast reply has ID 0, no questions, a 120-second TTL and the cache-flush bit; a reply to a querier not on port 5353 goes to it alone with its ID and every question, a TTL of 10 seconds and no cache-flush bit; a query whose questions for the name all set the QU bit is answered to the querier alone when the records were multicast within the last quarter of their TTL.
+    enforced_by:
+      - test: battery/mdns.TestReplyToMulticastQuery
+      - test: battery/mdns.TestReplyToLegacyQuery
+      - test: battery/mdns.TestRealMulticastQuery
+  - id: follows-the-app
+    rule: The battery starts once the app listens on a non-loopback address, stays silent on loopback, starts nothing when the app began stopping first, and on stop sends a TTL 0 goodbye and closes its sockets.
+    enforced_by:
+      - test: battery/mdns.TestBatteryFollowsTheAppLifecycle
+      - test: battery/mdns.TestResponderProbesAnnouncesAnswersAndSaysGoodbye
+      - test: battery/mdns.TestReadyAfterStopStartsNothing
+  - id: name-joins-local-ca
+    rule: Init adds the battery's host to a TLSConfig.LocalCA's Hosts through copies of the TLS and LocalCA configs, never the caller's structs.
+    enforced_by:
+      - test: battery/mdns.TestBatteryNameJoinsTheLocalCACertificate
+  - id: panics-stay-in-the-battery
+    rule: A panic while handling one packet is recovered and logged through textsafe.Recovered and the read loop serves the next packet, the start, read and re-announce goroutines each recover their own panics, and a socket that keeps failing is read again only after a pause.
+    enforced_by:
+      - test: battery/mdns.TestPanicInOnePacketKeepsServing
+      - test: battery/mdns.TestReadErrorsDoNotSpin
+      - analyzer: recovercallback
+  - id: one-interface-cannot-stop-a-socket
+    rule: Each socket joins the group on the first interface that lets it and then on every later one that lets it, so one interface that cannot join stops neither IPv4 nor IPv6, and a family that fails to open is logged as a warning while the other serves.
+    enforced_by:
+      - test: battery/mdns.TestOpenSkipsAnInterfaceThatCannotJoin
+  - id: answers-from-the-arrival-interface
+    rule: A reply carries the addresses of the interface the query came in on, as the platform names it, else the one joined interface whose link holds the sender (an IPv6 sender's zone or a subnet), and only the bound address, its zone dropped, when the app listens on one. On Linux a unicast reply names that interface in its write's control message, since IP_MULTICAST_IF steers only multicast; multicast, and any send elsewhere, carries no control message.
+    enforced_by:
+      - test: battery/mdns.TestArrival
+      - test: battery/mdns.TestBoundAddr
+      - test: battery/mdns.TestSendsNameTheOutgoingInterface
+  - id: name-is-one-label
+    rule: New accepts only one label of letters, digits and hyphens up to 63 bytes, with or without a trailing .local, and lowercases it.
+    enforced_by:
+      - test: battery/mdns.TestNewValidatesTheName
+decisions:
+  - id: own-responder
+    date: 2026-12-06
+    status: accepted
+    decision: The battery runs its own small responder on golang.org/x/net beside the OS's, answering for an app-chosen name.
+    rejected:
+      - option: Register through Avahi or mDNSResponder.
+        why: Each platform needs its own client (D-Bus, dns_sd), and a Raspberry Pi image may run neither.
+      - option: Tell users to type the machine's own hostname.local.
+        why: The app gets no name of its own, and the machine name is often something like raspberrypi.
+    revisit_if: The battery needs service discovery records (DNS-SD) that the OS responder already publishes better.
+    upholds: [probe-before-claim]
+  - id: no-auto-rename
+    date: 2026-12-06
+    status: accepted
+    decision: A taken name is logged as an error and not announced; the battery never picks shop-2.local itself.
+    rejected:
+      - option: Rename on conflict as RFC 6762 section 9 allows.
+        why: Users would be told one name and the app would answer another.
+    upholds: [probe-before-claim, gives-up-a-name-taken-later]
+  - id: probes-ask-for-multicast
+    date: 2026-12-06
+    status: accepted
+    decision: Probes leave the QU bit clear.
+    rejected:
+      - option: Set the QU bit, as RFC 6762 section 8.1 suggests.
+        why: The socket shares port 5353 with the OS's responder, and the kernel can hand a unicast answer to that socket alone, so a defending device's answer would never reach the probe.
+    upholds: [probe-before-claim]
+  - id: losing-a-tie-is-final
+    date: 2026-12-06
+    status: accepted
+    decision: A responder that loses the simultaneous-probe tie-break fails with ErrNameTaken at once, and one that sees the name taken after claiming it stops answering, rather than waiting and probing again.
+    rejected:
+      - option: Wait a second and probe again, as RFC 6762 sections 8.2 and 9 describe.
+        why: The winner claims the name in that second, so the second probe meets its answer and fails the same way; with no renaming there is nothing a retry could win.
+    upholds: [simultaneous-probes-tie-break, gives-up-a-name-taken-later]

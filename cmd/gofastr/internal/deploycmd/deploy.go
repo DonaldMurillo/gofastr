@@ -119,8 +119,27 @@ func (o *options) validate() error {
 
 type runner interface {
 	ssh(ctx context.Context, o *options, command string, stdin io.Reader) (stdout, stderr string, code int, err error)
-	build(ctx context.Context, pkg, arch, out string) error
+	build(ctx context.Context, pkg string, target goTarget, out string) error
 	root() string
+}
+
+// goTarget is the GOARCH a server's CPU needs, with "/v" and the GOARM
+// after it for 32-bit ARM: "amd64", "arm/v7".
+type goTarget string
+
+func (t goTarget) env() []string {
+	arch, arm, _ := strings.Cut(string(t), "/v")
+	return []string{"GOARCH=" + arch, "GOARM=" + arm}
+}
+
+// linuxTargets maps what `uname -m` prints to the build that runs there.
+var linuxTargets = map[string]goTarget{
+	"x86_64":  "amd64",
+	"aarch64": "arm64",
+	"arm64":   "arm64",
+	"armv8l":  "arm/v7",
+	"armv7l":  "arm/v7",
+	"armv6l":  "arm/v6",
 }
 
 // Run executes one `gofastr deploy` command line, writing to w. A
@@ -196,61 +215,111 @@ func Run(w io.Writer, args []string, now time.Time, r runner) error {
 const asRoot = `if [ "$(id -u)" = 0 ]; then bash -s; else sudo -n bash -s; fi`
 
 func deploy(ctx context.Context, w io.Writer, o *options, p plan, now time.Time, r runner) error {
-	var env *os.File
-	if o.envFile != "" {
-		f, err := os.Open(o.envFile)
-		if err != nil {
-			return err
-		}
-		defer f.Close()
-		info, err := f.Stat()
-		if err != nil {
-			return err
-		}
-		if info.IsDir() {
-			return fmt.Errorf("open %s: is a directory", o.envFile)
-		}
-		env = f
-	}
-	out, stderr, code, err := r.ssh(ctx, o, `uname -m && umask 077 && mktemp -d`, nil)
+	env, err := openEnvFile(o.envFile)
 	if err != nil {
 		return err
 	}
-	lines := strings.Fields(out)
-	if code != 0 || len(lines) != 2 {
-		return fmt.Errorf("the server did not answer as a Linux machine would (exit %d): %s", code, strings.TrimSpace(out+"\n"+stderr))
+	if env != nil {
+		defer env.Close()
 	}
-	p.upload = lines[1]
-	if !uploadRe.MatchString(p.upload) {
-		return fmt.Errorf("the server named an upload directory this will not use: %q", p.upload)
+	machine, upload, err := probeServer(ctx, o, r)
+	if err != nil {
+		return err
 	}
+	p.upload = upload
 	removeUpload := true
 	defer func() {
 		if removeUpload {
-			ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
-			defer cancel()
-			_, _, _, _ = r.ssh(ctx, o, "rm -rf -- "+shellQuote(p.upload), nil)
+			removeUploadDir(ctx, o, r, p.upload)
 		}
 	}()
-	arch, ok := map[string]string{"x86_64": "amd64", "aarch64": "arm64", "arm64": "arm64"}[lines[0]]
+	target, ok := linuxTargets[machine]
 	if !ok {
-		return fmt.Errorf("the server is a %s machine; this builds for x86_64 and aarch64", lines[0])
+		return fmt.Errorf("the server is a %s machine; this builds for x86_64, aarch64 and 32-bit ARM (armv6l, armv7l, armv8l)", machine)
 	}
 	p.release = fmt.Sprintf("%s-%09d-%s", now.UTC().Format("20060102T150405Z"), now.Nanosecond(), rand.Text())
-
-	bin := o.bin
-	if bin == "" {
-		tmp, err := os.MkdirTemp("", "gofastr-deploy-")
-		if err != nil {
-			return err
-		}
-		defer os.RemoveAll(tmp)
-		bin = filepath.Join(tmp, o.name)
-		fmt.Fprintf(w, "  building %s for linux/%s\n", o.pkg, arch)
-		if err := r.build(ctx, o.pkg, arch, bin); err != nil {
-			return err
-		}
+	bin, cleanup, err := binaryFor(ctx, w, o, target, r)
+	if err != nil {
+		return err
 	}
+	defer cleanup()
+	if err := sendRelease(ctx, w, o, r, &p, bin, env); err != nil {
+		return err
+	}
+	fmt.Fprintf(w, "  starting release %s on %s\n", p.release, o.target)
+	out, stderr, code, err := r.ssh(ctx, o, asRoot, strings.NewReader(p.install()))
+	if err != nil {
+		return err
+	}
+	removeUpload = code != 0 && code != exitRolledBack && code != exitDown
+	return report(w, o, out, stderr, code)
+}
+
+// openEnvFile opens --env-file, or returns nil when none was given.
+func openEnvFile(path string) (*os.File, error) {
+	if path == "" {
+		return nil, nil
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	info, err := f.Stat()
+	if err == nil && info.IsDir() {
+		err = fmt.Errorf("open %s: is a directory", path)
+	}
+	if err != nil {
+		f.Close()
+		return nil, err
+	}
+	return f, nil
+}
+
+// probeServer asks the server for its CPU and a private upload directory.
+func probeServer(ctx context.Context, o *options, r runner) (machine, upload string, err error) {
+	out, stderr, code, err := r.ssh(ctx, o, `uname -m && umask 077 && mktemp -d`, nil)
+	if err != nil {
+		return "", "", err
+	}
+	lines := strings.Fields(out)
+	if code != 0 || len(lines) != 2 {
+		return "", "", fmt.Errorf("the server did not answer as a Linux machine would (exit %d): %s", code, strings.TrimSpace(out+"\n"+stderr))
+	}
+	if !uploadRe.MatchString(lines[1]) {
+		return "", "", fmt.Errorf("the server named an upload directory this will not use: %q", lines[1])
+	}
+	return lines[0], lines[1], nil
+}
+
+func removeUploadDir(ctx context.Context, o *options, r runner, upload string) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
+	defer cancel()
+	_, _, _, _ = r.ssh(ctx, o, "rm -rf -- "+shellQuote(upload), nil)
+}
+
+// binaryFor returns --bin, or builds the app for target into a temporary
+// directory that cleanup removes.
+func binaryFor(ctx context.Context, w io.Writer, o *options, target goTarget, r runner) (bin string, cleanup func(), err error) {
+	if o.bin != "" {
+		return o.bin, func() {}, nil
+	}
+	tmp, err := os.MkdirTemp("", "gofastr-deploy-")
+	if err != nil {
+		return "", nil, err
+	}
+	bin = filepath.Join(tmp, o.name)
+	fmt.Fprintf(w, "  building %s for linux/%s\n", o.pkg, target)
+	if err := r.build(ctx, o.pkg, target, bin); err != nil {
+		os.RemoveAll(tmp)
+		return "", nil, err
+	}
+	return bin, func() { os.RemoveAll(tmp) }, nil
+}
+
+// sendRelease copies the binary, and the env file when there is one, into
+// the upload directory.
+func sendRelease(ctx context.Context, w io.Writer, o *options, r runner, p *plan, bin string, env *os.File) error {
+	var err error
 	if p.socket, err = takesSocket(bin); err != nil {
 		return err
 	}
@@ -265,19 +334,14 @@ func deploy(ctx context.Context, w io.Writer, o *options, p plan, now time.Time,
 	if err := send(ctx, o, r, f, p.upload+"/bin"); err != nil {
 		return err
 	}
-	if env != nil {
-		if err := send(ctx, o, r, env, p.upload+"/env"); err != nil {
-			return err
-		}
-		p.hasEnv = true
+	if env == nil {
+		return nil
 	}
-	fmt.Fprintf(w, "  starting release %s on %s\n", p.release, o.target)
-	out, stderr, code, err = r.ssh(ctx, o, asRoot, strings.NewReader(p.install()))
-	if err != nil {
+	if err := send(ctx, o, r, env, p.upload+"/env"); err != nil {
 		return err
 	}
-	removeUpload = code != 0 && code != exitRolledBack && code != exitDown
-	return report(w, o, out, stderr, code)
+	p.hasEnv = true
+	return nil
 }
 
 func takesSocket(path string) (bool, error) {
@@ -382,9 +446,9 @@ func (execRunner) ssh(ctx context.Context, o *options, command string, stdin io.
 
 func (execRunner) root() string { return "" }
 
-func (execRunner) build(ctx context.Context, pkg, arch, out string) error {
+func (execRunner) build(ctx context.Context, pkg string, target goTarget, out string) error {
 	cmd := exec.CommandContext(ctx, "go", "build", "-trimpath", "-ldflags", "-s -w", "-o", out, pkg)
-	cmd.Env = append(os.Environ(), "GOOS=linux", "GOARCH="+arch, "CGO_ENABLED=0")
+	cmd.Env = append(append(os.Environ(), "GOOS=linux", "CGO_ENABLED=0"), target.env()...)
 	var buf bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &buf, &buf
 	cmd.WaitDelay = 10 * time.Second
