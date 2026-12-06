@@ -199,27 +199,6 @@ func (g *previewGateway) pair(w http.ResponseWriter, r *http.Request, expires ti
 	http.Redirect(w, r, "/", http.StatusSeeOther)
 }
 
-func previewLogin(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodGet && r.URL.Path != previewPairPath {
-		http.Error(w, "Preview access required", http.StatusUnauthorized)
-		return
-	}
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.Header().Set("Content-Security-Policy", "default-src 'none'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
-	// no-referrer makes Chromium send Origin: null on the native form POST.
-	// Keep referrers off other origins without disabling the same-origin check.
-	w.Header().Set("Referrer-Policy", "same-origin")
-	w.Header().Set("X-Content-Type-Options", "nosniff")
-	w.WriteHeader(http.StatusUnauthorized)
-	//gofastr:allow(GOFASTR1402) the gateway requires the exact HTTPS Origin on pairing POSTs
-	const form = `<h1>GoFastr preview</h1><form method="post" action="` + previewPairPath + `">`
-	_, _ = fmt.Fprint(w, `<!doctype html><html lang="en"><meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1"><title>GoFastr preview</title>
-`+form+`
-<label>Pairing code <input name="code" type="password" autocomplete="off" required></label>
-<button>Open preview</button></form></html>`)
-}
-
 func (g *previewGateway) rewrite(req *httputil.ProxyRequest) {
 	req.SetURL(g.target)
 	req.Out.Host = req.In.Host
