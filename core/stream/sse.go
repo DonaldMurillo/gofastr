@@ -48,11 +48,13 @@ func (s *SSEWriter) ensureHeaders() {
 	s.w.Header().Set("Connection", "keep-alive")
 }
 
-// Flush sends any buffered data to the client immediately.
+// Flush sends any buffered data to the client immediately, opening the
+// stream with SSE headers if no event has been written yet.
 func (s *SSEWriter) Flush() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.armDeadline() == nil {
+		s.ensureHeaders()
 		s.flush.Flush()
 		s.clearDeadline()
 	}

@@ -36,11 +36,12 @@ invariants:
       - test: core-ui/store.TestStoreRefusesRoutePrefix
       - test: core-ui/store.TestComputedValidatesDeps
   - id: one-declaration-per-name
-    rule: Re-declaring a slice with the same default returns quietly, with another default panics, as a computed over a value slice panics, and a computed whose dependencies lead back to it through computed slices panics and is not registered.
+    rule: Re-declaring a value slice with the same default or a computed slice with the same reducer and ordered dependency list returns quietly, while changing any of those, declaring a computed over a value slice, or declaring a computed with a dependency cycle panics and leaves the registry unchanged.
     enforced_by:
       - test: core-ui/store.TestDuplicateSameDefaultIsIdempotent
       - test: core-ui/store.TestDuplicateConflictingDefaultPanics
       - test: core-ui/store.TestComputedNameConflictPanics
+      - test: core-ui/store.TestComputedRedeclareDifferentDepsPanics
       - test: core-ui/store.TestComputedRefusesCycles
       - test: core-ui/store.TestRace_ConcurrentIdenticalRegistration
   - id: stamp-equals-seed
@@ -71,10 +72,12 @@ invariants:
     enforced_by:
       - test: core-ui/store.TestRouteFamilyRefusesBindHTML
   - id: computed-binds-wire-the-module
-    rule: Every bind of a Computed slice stamps data-cui-computed with its reducer and data-cui-computed-deps with its dependencies comma-joined, and a computed slice is never seeded while its dependencies are.
+    rule: Every bind of a Computed slice stamps data-cui-computed with its reducer and data-cui-computed-deps with its validated dependency snapshot comma-joined, unaffected by later caller changes, and a computed slice is never seeded while its dependencies are.
     enforced_by:
       - test: core-ui/store.TestComputedEmitsWiringAttrs
       - test: core-ui/store.TestComputedMultipleDeps
+      - test: core-ui/store.TestComputedSnapshotsDeps
+      - test: core-ui/store.TestComputedRedeclareDifferentDepsPanics
       - test: core-ui/store.TestComputedAttrAndHTMLBindsWire
       - test: core-ui/store.TestComputedExcludedFromSeedButDepsSeeded
   - id: publish-sets-the-signal

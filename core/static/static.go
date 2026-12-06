@@ -265,51 +265,14 @@ func (w *notFoundWriter) Write(b []byte) (int, error) {
 }
 
 func serveFile(w http.ResponseWriter, r *http.Request, config Config, name string) bool {
-	if strings.IndexByte(name, 0) >= 0 {
-		return false
-	}
-	if pre, err := config.stat(name); err == nil && !pre.Mode().IsRegular() && !pre.IsDir() {
-		http.NotFound(w, r)
-		return true
-	}
-	var f fs.File
-	var err error
-	if config.root != nil {
-		f, err = config.root.Open(filepath.FromSlash(name))
-	} else {
-		//gofastr:allow(rootread) caller-supplied fs.FS: embed.FS carries no symlinks and os.DirFS is re-rooted through os.OpenRoot at install time; the *os.File branch above already goes through os.Root
-		f, err = config.FS.Open(name)
-	}
-	if err != nil {
-		if errors.Is(err, fs.ErrNotExist) || errors.Is(err, fs.ErrInvalid) {
-			return false
-		}
-		i18n.HTTPError(w, r, http.StatusInternalServerError, i18n.StatusPhrase(http.StatusInternalServerError))
-		return true
+	f, stat, handled := openStaticFile(w, r, config, name)
+	if f == nil {
+		return handled
 	}
 	defer f.Close()
 
-	if config.root == nil && !config.fileInRoot(f) {
-		http.NotFound(w, r)
-		return true
-	}
-
-	stat, err := f.Stat()
-	if err != nil {
-		i18n.HTTPError(w, r, http.StatusInternalServerError, i18n.StatusPhrase(http.StatusInternalServerError))
-		return true
-	}
-
 	if stat.IsDir() {
-		indexPath := path.Join(name, config.IndexFile)
-		if config.dirRequest != "" && name == config.dirRequest {
-			if !config.hasFile(indexPath) {
-				return false
-			}
-			redirectToDir(w, r)
-			return true
-		}
-		return serveFile(w, r, config, indexPath)
+		return serveStaticDir(w, r, config, name)
 	}
 
 	etag, consumed, err := fileETag(config.digests, f, stat, name, func() (fs.File, error) {
@@ -321,53 +284,110 @@ func serveFile(w http.ResponseWriter, r *http.Request, config Config, name strin
 	}
 
 	modTime := stat.ModTime()
-
 	setCacheHeaders(w, etag, modTime, config.MaxAge)
-
-	if code := preconditionStatus(r, etag, modTime); code != 0 {
+	if code := PreconditionStatus(r, etag, modTime); code != 0 {
 		w.WriteHeader(code)
 		return true
 	}
 
-	contentType := DetectFromName(name)
-	w.Header().Set("Content-Type", contentType)
+	w.Header().Set("Content-Type", DetectFromName(name))
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 
 	if rs, ok := f.(io.ReadSeeker); ok {
-		if _, err := rs.Seek(0, io.SeekEnd); err == nil {
-			if r.Method == http.MethodHead && r.Header.Get("Range") != "" {
-				r = r.Clone(r.Context())
-				r.Header.Del("Range")
-			}
-			http.ServeContent(w, r, name, modTime, rs)
+		if serveSeekable(w, r, name, modTime, rs) {
 			return true
 		}
 		consumed = true
 	}
 
-	w.Header().Set("Content-Length", strconv.FormatInt(stat.Size(), 10))
+	serveNonSeekable(w, r, config, name, stat.Size(), consumed, f)
+	return true
+}
 
-	if r.Method == http.MethodHead {
-		w.WriteHeader(http.StatusOK)
+func openStaticFile(w http.ResponseWriter, r *http.Request, config Config, name string) (fs.File, fs.FileInfo, bool) {
+	if strings.IndexByte(name, 0) >= 0 {
+		return nil, nil, false
+	}
+	if pre, err := config.stat(name); err == nil && !pre.Mode().IsRegular() && !pre.IsDir() {
+		http.NotFound(w, r)
+		return nil, nil, true
+	}
+	f, err := openFromConfig(config, name)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) || errors.Is(err, fs.ErrInvalid) {
+			return nil, nil, false
+		}
+		i18n.HTTPError(w, r, http.StatusInternalServerError, i18n.StatusPhrase(http.StatusInternalServerError))
+		return nil, nil, true
+	}
+	if config.root == nil && !config.fileInRoot(f) {
+		f.Close()
+		http.NotFound(w, r)
+		return nil, nil, true
+	}
+	stat, err := f.Stat()
+	if err != nil {
+		f.Close()
+		i18n.HTTPError(w, r, http.StatusInternalServerError, i18n.StatusPhrase(http.StatusInternalServerError))
+		return nil, nil, true
+	}
+	return f, stat, true
+}
+
+func openFromConfig(config Config, name string) (fs.File, error) {
+	if config.root != nil {
+		return config.root.Open(filepath.FromSlash(name))
+	}
+	//gofastr:allow(rootread) caller-supplied fs.FS: embed.FS carries no symlinks and os.DirFS is re-rooted through os.OpenRoot at install time; the *os.File branch above already goes through os.Root
+	return config.FS.Open(name)
+}
+
+func serveStaticDir(w http.ResponseWriter, r *http.Request, config Config, name string) bool {
+	indexPath := path.Join(name, config.IndexFile)
+	if config.dirRequest != "" && name == config.dirRequest {
+		if !config.hasFile(indexPath) {
+			return false
+		}
+		redirectToDir(w, r)
 		return true
 	}
+	return serveFile(w, r, config, indexPath)
+}
 
+func serveSeekable(w http.ResponseWriter, r *http.Request, name string, modTime time.Time, rs io.ReadSeeker) bool {
+	if _, err := rs.Seek(0, io.SeekEnd); err != nil {
+		return false
+	}
+	r = NormalizeETagPreconditions(r)
+	if r.Method == http.MethodHead && r.Header.Get("Range") != "" {
+		r = r.Clone(r.Context())
+		r.Header.Del("Range")
+	}
+	http.ServeContent(w, r, name, modTime, rs)
+	return true
+}
+
+func serveNonSeekable(w http.ResponseWriter, r *http.Request, config Config, name string, size int64, consumed bool, f fs.File) {
+	w.Header().Set("Content-Length", strconv.FormatInt(size, 10))
+	if r.Method == http.MethodHead {
+		w.WriteHeader(http.StatusOK)
+		return
+	}
 	if consumed {
 		reopened, err := config.reopen(name)
 		if errors.Is(err, errOutsideRoot) {
 			w.Header().Del("Content-Length")
 			http.NotFound(w, r)
-			return true
+			return
 		}
 		if err != nil {
 			i18n.HTTPError(w, r, http.StatusInternalServerError, i18n.StatusPhrase(http.StatusInternalServerError))
-			return true
+			return
 		}
 		defer reopened.Close()
 		f = reopened
 	}
 	_, _ = io.Copy(w, f)
-	return true
 }
 
 func (c Config) hasFile(name string) bool {
