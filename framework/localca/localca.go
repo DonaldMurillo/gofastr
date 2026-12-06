@@ -154,12 +154,9 @@ func parse(b []byte) (*CA, error) {
 	return &CA{cert: cert, certPEM: pemBlock("CERTIFICATE", certDER), key: key}, nil
 }
 
-func mint(path string) (*CA, error) {
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	if err != nil {
-		return nil, fmt.Errorf("localca: %w", err)
-	}
-	now := time.Now()
+// caTemplate is the CA certificate mint signs: the limits that limited
+// checks on every Open.
+func caTemplate(now time.Time) *x509.Certificate {
 	tmpl := &x509.Certificate{
 		SerialNumber:                serial(),
 		Subject:                     pkix.Name{Organization: []string{"GoFastr local CA"}, CommonName: "GoFastr local CA " + machineName()},
@@ -181,6 +178,15 @@ func mint(path string) (*CA, error) {
 	for _, p := range PermittedRanges {
 		tmpl.PermittedIPRanges = append(tmpl.PermittedIPRanges, ipNet(p))
 	}
+	return tmpl
+}
+
+func mint(path string) (*CA, error) {
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		return nil, fmt.Errorf("localca: %w", err)
+	}
+	tmpl := caTemplate(time.Now())
 	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, key.Public(), key)
 	if err != nil {
 		return nil, fmt.Errorf("localca: %w", err)
@@ -202,12 +208,32 @@ func mint(path string) (*CA, error) {
 }
 
 // limited reports whether cert carries the limits mint gives a CA:
-// critical name constraints on names, addresses, email and URIs, and
-// server authentication as its only use.
+// critical name constraints that permit only names under PermittedDomains,
+// only ranges inside PermittedRanges, and no email address or URI, and
+// server authentication as its only use. A ca.pem swapped for one with
+// wider lists is refused, so it is never served for devices to install.
 func limited(cert *x509.Certificate) bool {
-	return cert.PermittedDNSDomainsCritical && len(cert.PermittedDNSDomains) > 0 && len(cert.PermittedIPRanges) > 0 &&
-		len(cert.PermittedEmailAddresses) > 0 && len(cert.PermittedURIDomains) > 0 &&
-		slices.Equal(cert.ExtKeyUsage, []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth})
+	invalidOnly := []string{"invalid"}
+	return cert.PermittedDNSDomainsCritical &&
+		len(cert.PermittedDNSDomains) > 0 && all(cert.PermittedDNSDomains, permittedName) &&
+		len(cert.PermittedIPRanges) > 0 && all(cert.PermittedIPRanges, permittedRange) &&
+		slices.Equal(cert.PermittedEmailAddresses, invalidOnly) && slices.Equal(cert.PermittedURIDomains, invalidOnly) &&
+		slices.Equal(cert.ExtKeyUsage, []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}) && len(cert.UnknownExtKeyUsage) == 0
+}
+
+func all[T any](s []T, ok func(T) bool) bool {
+	return !slices.ContainsFunc(s, func(v T) bool { return !ok(v) })
+}
+
+// permittedRange reports whether n lies inside one of PermittedRanges.
+func permittedRange(n *net.IPNet) bool {
+	ip, ok := netip.AddrFromSlice(n.IP)
+	ones, bits := n.Mask.Size()
+	if !ok || bits != ip.BitLen() {
+		return false
+	}
+	p := netip.PrefixFrom(ip, ones).Masked()
+	return slices.ContainsFunc(PermittedRanges, func(r netip.Prefix) bool { return r.Bits() <= p.Bits() && r.Contains(p.Addr()) })
 }
 
 func (c *CA) writeCert(path string) error {

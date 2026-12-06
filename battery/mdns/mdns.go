@@ -166,7 +166,9 @@ func (b *Battery) logStartFailure(err error) {
 }
 
 // boundAddr splits a listen address; an unspecified host is returned as
-// the zero Addr.
+// the zero Addr. The zone of a link-local bind is dropped: a record never
+// carries one, so a zoned address would never match the battery's own
+// records read back off the wire.
 func boundAddr(addr string) (netip.Addr, string, bool) {
 	host, port, err := net.SplitHostPort(addr)
 	if err != nil {
@@ -182,7 +184,7 @@ func boundAddr(addr string) (netip.Addr, string, bool) {
 	if err != nil {
 		return netip.Addr{}, "", false
 	}
-	ip = ip.Unmap()
+	ip = ip.Unmap().WithZone("")
 	if ip.IsUnspecified() {
 		return netip.Addr{}, port, true
 	}

@@ -18,6 +18,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -224,20 +225,63 @@ func TestNameConstraintsAreCritical(t *testing.T) {
 
 // A ca.pem that holds a CA without those limits is refused, not used.
 func TestOpenRefusesAnUnlimitedCA(t *testing.T) {
-	dir := filepath.Join(t.TempDir(), "ca")
+	cidr := func(s string) *net.IPNet { _, n, _ := net.ParseCIDR(s); return n }
+	for name, widen := range map[string]func(*x509.Certificate){
+		"as minted": nil,
+		"no constraints": func(c *x509.Certificate) {
+			*c = x509.Certificate{SerialNumber: c.SerialNumber, NotBefore: c.NotBefore, NotAfter: c.NotAfter, IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign}
+		},
+		"not critical": func(c *x509.Certificate) { c.PermittedDNSDomainsCritical = false },
+		"a public domain": func(c *x509.Certificate) {
+			c.PermittedDNSDomains = slices.Concat(c.PermittedDNSDomains, []string{"com"})
+		},
+		"every IPv4 address": func(c *x509.Certificate) {
+			c.PermittedIPRanges = append(slices.Clone(c.PermittedIPRanges), cidr("0.0.0.0/0"))
+		},
+		"a wider IPv6 range": func(c *x509.Certificate) {
+			c.PermittedIPRanges = append(slices.Clone(c.PermittedIPRanges), cidr("fc00::/6"))
+		},
+		"a public subnet": func(c *x509.Certificate) {
+			c.PermittedIPRanges = append(slices.Clone(c.PermittedIPRanges), cidr("8.8.8.0/24"))
+		},
+		"real email": func(c *x509.Certificate) { c.PermittedEmailAddresses = []string{"example.com"} },
+		"real URIs":  func(c *x509.Certificate) { c.PermittedURIDomains = []string{"example.com"} },
+		"client auth too": func(c *x509.Certificate) {
+			c.ExtKeyUsage = append(slices.Clone(c.ExtKeyUsage), x509.ExtKeyUsageClientAuth)
+		},
+		"no extended use": func(c *x509.Certificate) { c.ExtKeyUsage = nil },
+	} {
+		dir := filepath.Join(t.TempDir(), "ca")
+		tmpl := caTemplate(time.Now())
+		if widen != nil {
+			widen(tmpl)
+		}
+		writeCA(t, dir, tmpl)
+		_, err := Open(dir)
+		if widen == nil {
+			if err != nil {
+				t.Errorf("%s: Open = %v", name, err)
+			}
+		} else if err == nil || !strings.Contains(err.Error(), "not limited") {
+			t.Errorf("%s: Open = %v, want refused as not limited", name, err)
+		}
+	}
+}
+
+// writeCA self-signs tmpl and stores it with its key as dir's ca.pem.
+func writeCA(t *testing.T, dir string, tmpl *x509.Certificate) {
+	t.Helper()
 	key, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	tmpl := &x509.Certificate{SerialNumber: serial(), Subject: pkix.Name{CommonName: "loose"}, NotBefore: time.Now(), NotAfter: time.Now().Add(time.Hour),
-		IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign}
-	der, _ := x509.CreateCertificate(rand.Reader, tmpl, tmpl, key.Public(), key)
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, key.Public(), key)
+	if err != nil {
+		t.Fatal(err)
+	}
 	keyDER, _ := x509.MarshalPKCS8PrivateKey(key)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(dir, KeyFile), append(pemBlock("CERTIFICATE", der), pemBlock("PRIVATE KEY", keyDER)...), 0o600); err != nil {
 		t.Fatal(err)
-	}
-	if _, err := Open(dir); err == nil || !strings.Contains(err.Error(), "not limited") {
-		t.Errorf("Open of an unlimited CA: %v", err)
 	}
 }
 

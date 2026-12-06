@@ -14,7 +14,7 @@ invariants:
       - test: framework/localca.TestOpenMintsOnceAndKeepsTheKeyPrivate
       - test: framework/localca.TestOpenRefusesADamagedOrLinkedKeyFile
   - id: ca-name-constrained
-    rule: The CA certificate carries critical name constraints permitting only PermittedDomains, PermittedRanges and no email address or URI, and server authentication as its only extended key usage; Issue and NewServer refuse any other host; so a certificate its key signs for a public name, for email, for client authentication or for code signing fails verification. Open refuses a ca.pem whose CA lacks these limits.
+    rule: The CA certificate carries critical name constraints permitting only PermittedDomains, PermittedRanges and no email address or URI, and server authentication as its only extended key usage; Issue and NewServer refuse any other host; so a certificate its key signs for a public name, for email, for client authentication or for code signing fails verification. Open refuses a ca.pem whose CA lacks these limits or permits any name, range, email address or URI beyond them.
     enforced_by:
       - test: framework/localca.TestCANeverVouchesForAPublicName
       - test: framework/localca.TestStolenCAKeyCannotImpersonateAPublicSite
