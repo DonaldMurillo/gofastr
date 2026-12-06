@@ -16,7 +16,7 @@ GOFASTR_DEV=1 is injected so the app wires livereload.
 --no-a11y           skip the accessibility gate (.ui.go sandbox gate still runs)
 --share=lan         print LAN preview URLs from an explicit non-loopback --addr
 --share=cloudflare  opt in to a paired Cloudflare Quick Tunnel on a loopback app
---share-routes      comma-separated Cloudflare app paths or /directory/* entries
+--share-routes=<paths>  comma-separated Cloudflare app paths or /directory/* entries
 --share-qr          render the first ready URL using qrencode on PATH
 --json              emit one preview readiness document on stdout
 

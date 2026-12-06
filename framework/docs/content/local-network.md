@@ -40,6 +40,9 @@ layout overlay for the app. Refresh the browser manually.
 
 ### Preview on your LAN
 
+Set up app authentication with `battery/auth` or an equivalent mechanism
+before opening the listener to other devices.
+
 ```sh
 gofastr dev --share=lan --addr=0.0.0.0:8080
 ```

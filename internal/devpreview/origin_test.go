@@ -28,7 +28,8 @@ func TestOriginTreatsPreviewAsExternal(t *testing.T) {
 			}
 			w := httptest.NewRecorder()
 			h.ServeHTTP(w, r)
-			if w.Code != tc.status || (w.Header().Get(OriginReadyHeader) == "1") != tc.proxied {
+			if w.Code != tc.status || (w.Header().Get(OriginReadyHeader) == "1") != tc.proxied ||
+				(w.Header().Get("X-Test-App-Called") == "1") != (tc.status == http.StatusOK) {
 				t.Fatalf("response %d %v", w.Code, w.Header())
 			}
 		})
@@ -38,11 +39,28 @@ func TestOriginTreatsPreviewAsExternal(t *testing.T) {
 func expectPreviewIdentity(t *testing.T, proxied bool) http.HandlerFunc {
 	t.Helper()
 	return func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Test-App-Called", "1")
 		if r.Header.Get(OriginKeyHeader) != "" || (r.TLS != nil) != proxied {
 			t.Error("unexpected origin key or TLS state")
 		}
 		if proxied && r.RemoteAddr != "192.0.2.1:0" {
 			t.Errorf("preview kept loopback identity: %s", r.RemoteAddr)
 		}
+	}
+}
+
+func TestOriginRejectsDuplicateKeys(t *testing.T) {
+	t.Setenv(OriginKeyEnv, "test-origin")
+	h := Origin(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		t.Error("duplicate preview keys reached the app")
+	}), false)
+	r := httptest.NewRequest(http.MethodGet, "/", nil)
+	r.RemoteAddr = "127.0.0.1:1234"
+	r.Header.Add(OriginKeyHeader, "test-origin")
+	r.Header.Add(OriginKeyHeader, "test-origin")
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	if w.Code != http.StatusNotFound {
+		t.Fatalf("got %d for duplicate origin keys", w.Code)
 	}
 }
