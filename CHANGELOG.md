@@ -531,7 +531,9 @@ few lines, and link the PR or the docs page for the rest.
 - **`static.Handler` and `middleware.Compress`** skip space-and-tab-only lines
   when combining ETag precondition headers.
   For static files, a wholly blank `If-Match` or `If-None-Match` is treated
-  as absent, so the corresponding date precondition can apply.
+  as absent, so the corresponding date precondition can apply. This also
+  applies to `framework/uihost` static assets and direct callers of
+  `static.PreconditionStatus` and `static.NormalizeETagPreconditions`.
   ([#1035](https://github.com/DonaldMurillo/gofastr/pull/1035))
 - **`stream.SSEWriter.Flush`** now sends the SSE headers even when called
   before the first event. ([#1023](https://github.com/DonaldMurillo/gofastr/pull/1023))
