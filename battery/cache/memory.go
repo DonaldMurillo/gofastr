@@ -36,6 +36,8 @@ type MemoryCache struct {
 	stopOnce sync.Once
 	lruList  *list.List
 	expiries expiryheap.Heap[*memoryEntry]
+
+	expiryChecks *int
 }
 
 // NewMemoryCache creates a new in-memory cache.
@@ -91,7 +93,7 @@ func (mc *MemoryCache) evictExpiredLocked() {
 			return
 		}
 		now := time.Now()
-		for entry, ok := mc.expiries.Min(); ok && now.After(entry.expiresAt); entry, ok = mc.expiries.Min() {
+		for entry, ok := mc.expiries.Min(); ok && mc.checkExpiry(entry, now); entry, ok = mc.expiries.Min() {
 			mc.removeLocked(entry.lru.Value.(string), entry)
 		}
 		return
@@ -99,10 +101,17 @@ func (mc *MemoryCache) evictExpiredLocked() {
 
 	now := time.Now()
 	for k, v := range mc.items {
-		if !v.expiresAt.IsZero() && now.After(v.expiresAt) {
+		if mc.checkExpiry(v, now) {
 			mc.removeLocked(k, v)
 		}
 	}
+}
+
+func (mc *MemoryCache) checkExpiry(entry *memoryEntry, now time.Time) bool {
+	if mc.expiryChecks != nil {
+		(*mc.expiryChecks)++
+	}
+	return !entry.expiresAt.IsZero() && now.After(entry.expiresAt)
 }
 
 // Len reports the number of live entries currently held.
