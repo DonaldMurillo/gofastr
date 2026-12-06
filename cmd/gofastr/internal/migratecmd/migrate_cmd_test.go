@@ -182,6 +182,87 @@ func TestMigratorFromArgsMissingDirExplainsBothSystems(t *testing.T) {
 	}
 }
 
+func assertMigrateDotEnvError(t *testing.T, args []string, wantErr string) {
+	t.Helper()
+	out, code := repairT_run(t, args...)
+	if code != 1 {
+		t.Fatalf("migrate %v exited %d, want 1:\n%s", args, code, out)
+	}
+	if !strings.Contains(out, wantErr) {
+		t.Fatalf("migrate %v output = %q, want %q", args, out, wantErr)
+	}
+	if strings.Contains(out, "database URL is required") {
+		t.Fatalf("migrate %v blamed missing database URL instead of parse error:\n%s", args, out)
+	}
+}
+
+func TestMigrateSurfacesDotEnvParseError(t *testing.T) {
+	dir := covT_migrationsDir(t)
+	covT_isolateEnvResolution(t)
+	bp := filepath.Join(dir, "gofastr.yml")
+	clitest.WriteFileAll(t, bp, "app:\n  name: testapp\nentities:\n  - name: tasks\n    table: tasks\n    owner_field: user_id\n    fields:\n      - name: title\n        type: string\n")
+	clitest.WriteFileAll(t, filepath.Join(dir, ".env"), "DATABASE_URL=file:app.db\nBAD_LINE\n")
+
+	const wantErr = "dotenv: parse .env: dotenv: line 2: missing '='"
+	for _, tc := range []struct {
+		name string
+		args []string
+	}{
+		{"status", []string{"status"}},
+		{"up", []string{"up"}},
+		{"up-create-db", []string{"up", "--create-db"}},
+		{"down", []string{"down"}},
+		{"force", []string{"force", "1"}},
+		{"repair", []string{"repair", "--from=" + bp}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			assertMigrateDotEnvError(t, tc.args, wantErr)
+		})
+	}
+
+	dbPath := filepath.Join(dir, "ok.db")
+	t.Run("flag-precedence-unaffected", func(t *testing.T) {
+		out, code := repairT_run(t, "status", "--db-url="+dbPath)
+		if code != -1 || !strings.Contains(out, "Pending: 1") {
+			t.Fatalf("--db-url should bypass malformed .env; exit=%d out=%q", code, out)
+		}
+	})
+	t.Run("env-precedence-unaffected", func(t *testing.T) {
+		t.Setenv("DATABASE_URL", dbPath)
+		out, code := repairT_run(t, "status")
+		if code != -1 || !strings.Contains(out, "Pending: 1") {
+			t.Fatalf("DATABASE_URL should bypass malformed .env; exit=%d out=%q", code, out)
+		}
+	})
+}
+
+func TestMigrateSurfacesDotEnvLayeredParseError(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		appEnv  string
+		badFile string
+	}{
+		{"env-local", "", ".env.local"},
+		{"app-env", "staging", ".env.staging"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := covT_migrationsDir(t)
+			covT_isolateEnvResolution(t)
+			if tc.appEnv != "" {
+				t.Setenv("APP_ENV", tc.appEnv)
+			}
+			clitest.WriteFileAll(t, filepath.Join(dir, ".env"), "DATABASE_URL=file:app.db\n")
+			clitest.WriteFileAll(t, filepath.Join(dir, tc.badFile), "DATABASE_URL=file:override.db\nBAD_LINE\n")
+
+			out, code := repairT_run(t, "status")
+			wantErr := "dotenv: parse " + tc.badFile + ": dotenv: line 2: missing '='"
+			if code != 1 || !strings.Contains(out, wantErr) {
+				t.Fatalf("migrate status with malformed %s: exit=%d out=%q, want %q", tc.badFile, code, out, wantErr)
+			}
+		})
+	}
+}
+
 func writeMigration(t *testing.T, dir, name string, version int, migrationName string) {
 	t.Helper()
 	content := `-- +migrate Version ` + strconv.Itoa(version) + `

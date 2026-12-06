@@ -70,14 +70,14 @@ Run `gofastr help` for an overview or `gofastr <command> --help` for every flag.
 - **`gofastr generate client`**: rebuild `entities/client/client.go` from `entities/*.go` (`--force`, `--dry-run`, `--json`).
 - **`gofastr generate sdk`**: generate a Go module and JS/TS client from your entities or `--from-openapi <path|url>` ([sdk](sdk.md)).
 - **`gofastr generate cli`**: generate a branded customer terminal client with scoped API-token auth ([app-cli](app-cli.md)).
-- **`gofastr pack [app-dir]`**: export a best-effort, lossy `gofastr.yml` snapshot of an app's declarable shape.
+- **`gofastr pack [app-dir]`**: export a best-effort, lossy `gofastr.yml` snapshot of an app's declarable shape (reads secrets back from `.env` when present, and fails if `.env` is malformed or unreadable).
 - **`gofastr unmount <package>`** / **`gofastr remount <package>`**: copy a GoFastr package into your repo to customize it, or switch back ([unmount](unmount.md)).
 
 ## Database & shipping
 
 - **`gofastr migrate up|down|status|generate|force|repair`**: manage versioned SQL migrations with checksum and dirty-state guards ([migrations](migrations.md)); `repair` fixes legacy SQLite owner keys ([SQLite driver](sqlite-driver.md)).
 - **`gofastr export [--base /sub] [--pkg ./cmd/web] <dir>`**: render every route to static HTML + assets (and site search index if mounted) ([static export](static-export.md)).
-- **`gofastr deploy <user@host>`**: cross-build for Linux, copy over SSH, install/restart a systemd unit, and verify `/healthz` with automatic rollback on failure ([deploy](deploy.md)).
+- **`gofastr deploy <user@host>`**: cross-build for the server's Linux CPU (x86_64, aarch64, 32-bit ARM), copy over SSH, install/restart a systemd unit, and verify `/healthz` with automatic rollback on failure ([deploy](deploy.md)).
   - Subcommands: `deploy rollback <user@host>`, `deploy status <user@host>`.
   - Flags: `--name`, `--pkg`, `--bin`, `--env-file`, `--port`, `--health`, `--wait`, `--keep`, `--ssh-port`, `-i`.
 - **`gofastr release --version=<semver> [--pkg <pkg>] [--url <https-url>]`**: cross-build macOS/Linux/Windows archives, `checksums.txt`, and `install.sh` / `install.ps1` installers (`--service` wires OS service install) ([release](release.md)).

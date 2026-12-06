@@ -17,6 +17,7 @@ docs:
   - framework/docs/content/first-run.md
   - framework/docs/content/static-export.md
   - framework/docs/content/local-runs.md
+  - framework/docs/content/local-network.md
 on_change:
   - "A change to start or shutdown order is a change to what every battery sees at boot: run the battery start and stop tests, not only this package's."
 invariants:
@@ -154,14 +155,19 @@ invariants:
       - test: framework.TestFailedHijackKeepsStream
       - test: framework.TestClosedWebSocketLeavesSet
   - id: tls-config-validated
-    rule: Start fails unless AppConfig.TLS sets exactly one source, with both files, AutoCert with Domains and a CacheDir, or a Config that supplies a certificate and no MinVersion below TLS 1.2.
+    rule: Start fails unless AppConfig.TLS sets exactly one source, with both files, AutoCert with Domains and a CacheDir, LocalCA with a Dir and only local hosts, or a Config that supplies a certificate and no MinVersion below TLS 1.2.
     enforced_by:
       - test: framework.TestTLSConfigRefused
+  - id: local-ca-cert-served
+    rule: With TLSConfig.LocalCA the app serves HTTPS from the CA's certificate and serves the CA certificate alone, never its key, at LocalCACertPath.
+    enforced_by:
+      - test: framework.TestTLSLocalCA
   - id: tls-floor-everywhere
     rule: Every TLS source serves no version below TLS 1.2, including a config a GetConfigForClient callback returns.
     enforced_by:
       - test: framework.TestTLSCallbackConfigKeepsMinimum
       - test: framework.TestSweepServeTLSFilesSourceSetsFloor
+      - test: framework.TestTLSLocalCASetsFloor
   - id: tls-files-reload
     rule: A certificate pair is read again on the next handshake after either file changes, and a pair that does not load keeps the last good one serving.
     enforced_by:
