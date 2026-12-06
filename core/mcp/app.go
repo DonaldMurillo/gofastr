@@ -1,6 +1,7 @@
 package mcp
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -152,7 +153,9 @@ func copyResourceMeta(input map[string]any) (map[string]any, error) {
 	if err != nil {
 		return nil, fmt.Errorf("mcp: invalid resource metadata: %w", err)
 	}
-	if err := json.Unmarshal(raw, &meta); err != nil {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	if err := dec.Decode(&meta); err != nil {
 		return nil, fmt.Errorf("mcp: invalid resource metadata: %w", err)
 	}
 	for _, key := range []string{"openai/widgetCSP", "openai/widgetDomain"} {
