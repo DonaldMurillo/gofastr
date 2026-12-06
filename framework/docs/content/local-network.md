@@ -128,7 +128,10 @@ What it does:
   client sign-in or code signing. These limits are written into
   `ca.crt`. A device that trusts `ca.crt` still refuses a certificate
   for `bank.example.com`, a signed email or a signed program made with a
-  stolen `ca.pem`. The app refuses a `ca.pem` without these limits, or
+  stolen `ca.pem`. Inside those limits it can still sign for any local
+  name or private address, such as `router.local` or `192.168.1.1`, so
+  guard `Dir` like a password, and remove the CA from every device if
+  `ca.pem` leaks. The app refuses a `ca.pem` without these limits, or
   with wider ones, so it never serves such a `ca.crt` to devices.
   `Hosts` entries outside the list fail `Start`. The list is fixed when
   the authority is made: a later GoFastr release that changes it

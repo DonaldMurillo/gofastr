@@ -254,6 +254,9 @@ func TestOpenRefusesAnUnlimitedCA(t *testing.T) {
 		"client auth too": func(c *x509.Certificate) {
 			c.ExtKeyUsage = append(slices.Clone(c.ExtKeyUsage), x509.ExtKeyUsageClientAuth)
 		},
+		"an unknown use too": func(c *x509.Certificate) {
+			c.UnknownExtKeyUsage = []asn1.ObjectIdentifier{{1, 3, 6, 1, 4, 1, 99999, 1}}
+		},
 		"no extended use": func(c *x509.Certificate) { c.ExtKeyUsage = nil },
 	} {
 		dir := filepath.Join(t.TempDir(), "ca")

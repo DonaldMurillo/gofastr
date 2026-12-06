@@ -53,6 +53,15 @@ decisions:
         why: Every device that installs it would trust whoever copies ca.pem for every site on the internet.
     revisit_if: A widely used client stops honouring name constraints on a user-installed root.
     upholds: [ca-name-constrained]
+  - id: local-ranges-not-exact-hosts
+    date: 2026-12-06
+    status: accepted
+    decision: The CA permits every name under the local suffixes and every private, shared and link-local range, not only the hosts the app serves, and local-network.md tells the reader that a leaked ca.pem can sign for other local services.
+    rejected:
+      - option: Constrain the CA to the app's configured names and the machine's current addresses.
+        why: A DHCP change or a new name would need a new CA and the certificate installed again on every device, and the key still could sign for those same names.
+    revisit_if: A deployment needs a CA whose key cannot vouch for other services on the network.
+    upholds: [ca-name-constrained]
   - id: leaf-in-memory
     date: 2026-12-06
     status: accepted
