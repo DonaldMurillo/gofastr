@@ -50,11 +50,17 @@ invariants:
       - test: core/i18n.TestTagBoundRunsAfterNormalising
       - test: core/i18n.TestLocaleTagsRejectEmptySegments
   - id: accept-language-work-bounded
-    rule: Accept-Language is scanned in place, examining at most 512 segments, keeping at most 32 entries and reading at most 8 parameters per entry.
+    rule: Accept-Language is scanned in place, examining at most 512 segments and keeping at most 32 entries across all fields, and reading at most 8 parameters per entry.
     enforced_by:
       - test: core/i18n.TestAcceptLanguageBounded
       - test: core/i18n.TestAcceptLangWorkIsBounded
       - test: core/i18n.TestSweepI18nAcceptLanguageSegmentsCapped
+      - test: core/i18n.TestNegotiate_AcceptLanguageFieldLineBudgets
+  - id: accept-language-reads-all-fields
+    rule: Negotiate treats nonblank Accept-Language field lines as one ordered list, with or without a translator.
+    enforced_by:
+      - test: core/i18n.TestNegotiate_AcceptLanguageFieldLines
+      - test: core/i18n.TestNegotiate_AcceptLanguageFieldLineBudgets
   - id: negotiation-order
     rule: Negotiate answers the URL's locale, then a resolver value the catalog has, then X-Locale, then the highest-q Accept-Language range the catalog has, then the fallback.
     enforced_by:
@@ -63,6 +69,7 @@ invariants:
       - test: core/i18n.TestNegotiate_ResolverUnknownValueFallsThrough
       - test: core/i18n.TestNegotiate_XLocaleHeaderWins
       - test: core/i18n.TestNegotiate_PicksHighestQMatchingLocale
+      - test: core/i18n.TestNegotiate_AcceptLanguageFieldLines
   - id: q-zero-refuses
     rule: A range with q=0 refuses that locale and its canonical alias for truncation and for *, and a range whose q is not a number in [0, 1] is dropped.
     enforced_by:

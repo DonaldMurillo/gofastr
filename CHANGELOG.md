@@ -514,6 +514,8 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- **`i18n.Negotiate`** now honors every `Accept-Language` header line, so
+  a higher-quality locale on a later line can win. ([#1014](https://github.com/DonaldMurillo/gofastr/pull/1014))
 - **`gofastr harness` and `gofastr harness mcp` read the first key from a
   UTF-8 BOM-prefixed `.harness-secrets/env`.** Read errors now include the
   secrets file path
