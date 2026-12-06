@@ -539,9 +539,10 @@ few lines, and link the PR or the docs page for the rest.
   ([#1018](https://github.com/DonaldMurillo/gofastr/pull/1018)).
 - **`framework.EntityOpenAPI` and `openapi.Spec.AddPath`** document
   catch-all routes with one required path parameter instead of adding a
-  separate `path...` parameter. A same-method single-segment operation
-  keeps its standard slot; the catch-all is preserved in an OpenAPI
-  extension. ([#1025](https://github.com/DonaldMurillo/gofastr/pull/1025))
+  separate `path...` parameter. Catch-alls that would duplicate a method
+  or path template appear under `x-gofastr-catch-all-operations`.
+  Regenerate external clients from the updated OpenAPI document.
+  ([#1025](https://github.com/DonaldMurillo/gofastr/pull/1025))
 - **`i18n.Negotiate`** now honors every `Accept-Language` header line, so
   a higher-quality locale on a later line can win. ([#1014](https://github.com/DonaldMurillo/gofastr/pull/1014))
 - **Session redirects, Kiln's HTML fallback, and the `gofastr dev` hold
