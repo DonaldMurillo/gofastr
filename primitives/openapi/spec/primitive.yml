@@ -20,10 +20,11 @@ invariants:
       - test: core/openapi.TestMixedPathParamStyles
       - test: framework/openapi.TestCompositeKeyRecordPaths
   - id: catch-all-template-and-overlap
-    rule: AddPath writes {name...} as {name}, with one required path parameter whose description says it may contain slashes. If a single-segment operation has the same method and template shape, it remains the standard operation and the catch-all is preserved in the path item's x-gofastr-catch-all-operations extension, regardless of registration order.
+    rule: AddPath writes {name...} as {name}, with one required path parameter whose description says it may contain slashes. If the catch-all would repeat a method or create an equivalent path template, it goes in the path item's x-gofastr-catch-all-operations extension. Single-segment operations keep their standard method keys regardless of registration order.
     enforced_by:
       - test: core/openapi.TestAddPathCatchAll
       - test: core/openapi.TestAddPathCatchAllOverlap
+      - test: core/openapi.TestAddPathCatchAllOverlapAcrossMethods
   - id: first-parameter-declaration-wins
     rule: AddParameter ignores a parameter whose name and location the operation already declares, so a list operation's fixed controls are never declared twice by a field filter of the same name.
     enforced_by:

@@ -188,6 +188,57 @@ func checkCatchAllOverlap(t *testing.T, spec *Spec, single string) {
 	}
 }
 
+func TestAddPathCatchAllOverlapAcrossMethods(t *testing.T) {
+	for _, tc := range []struct {
+		name, single  string
+		catchAllFirst bool
+	}{
+		{name: "single first", single: "/files/{file}"},
+		{name: "catch-all first", single: "/files/{file}", catchAllFirst: true},
+		{name: "matching parameter names", single: "/files/{path}", catchAllFirst: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			spec := NewSpec("API", "1")
+			single := Operation{OperationID: "single"}
+			catchAll := Operation{OperationID: "catchAll"}
+			const route = "/files/{path...}"
+			if tc.catchAllFirst {
+				spec.AddPath(http.MethodPost, route, catchAll)
+				spec.AddPath(http.MethodGet, tc.single, single)
+			} else {
+				spec.AddPath(http.MethodGet, tc.single, single)
+				spec.AddPath(http.MethodPost, route, catchAll)
+			}
+			checkCatchAllOverlapAcrossMethods(t, spec, tc.single)
+		})
+	}
+}
+
+func checkCatchAllOverlapAcrossMethods(t *testing.T, spec *Spec, single string) {
+	t.Helper()
+	const greedy = "/files/{path}"
+	paths := spec.Build()["paths"].(map[string]map[string]any)
+	item := paths[single]
+	if len(paths) != 1 || item == nil {
+		t.Fatalf("path keys = %v, want only %s", keys(paths), single)
+	}
+	if op, _ := item["get"].(map[string]any); op["operationId"] != "single" {
+		t.Fatalf("standard GET = %v, want single-segment operation", op)
+	}
+	fallbacks, _ := item[catchAllOperationsKey].(map[string]map[string]any)
+	if single == greedy {
+		if op, _ := item["post"].(map[string]any); op["operationId"] != "catchAll" || fallbacks["post"] != nil {
+			t.Fatalf("path item = %v, want catch-all POST only as a standard operation", item)
+		}
+		return
+	}
+	fallback := fallbacks["post"]
+	op, _ := fallback["operation"].(map[string]any)
+	if fallback["path"] != greedy || op["operationId"] != "catchAll" || item["post"] != nil {
+		t.Fatalf("path item = %v, want POST only in the extension with the catch-all template", item)
+	}
+}
+
 func TestMultiplePathParams(t *testing.T) {
 	s := NewSpec("API", "1.0.0")
 	op := NewOperation()
