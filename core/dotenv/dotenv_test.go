@@ -7,6 +7,34 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/dotenv"
 )
 
+func TestSplitAssignment(t *testing.T) {
+	for _, line := range []string{"KEY = a=b", "export KEY = a=b", "export\tKEY = a=b"} {
+		key, value, ok := dotenv.SplitAssignment(line)
+		if !ok || key != "KEY" || value != "a=b" {
+			t.Errorf("SplitAssignment(%q) = (%q, %q, %t), want (KEY, a=b, true)", line, key, value, ok)
+		}
+	}
+	if _, _, ok := dotenv.SplitAssignment("export KEY"); ok {
+		t.Error("SplitAssignment accepted a line without '='")
+	}
+}
+
+func TestParseLiteralValue(t *testing.T) {
+	t.Setenv("DOTENV_LITERAL_TEST", "environment value")
+	got, err := dotenv.ParseLiteralValue(`"\n${DOTENV_LITERAL_TEST}"`)
+	mustOK(t, err)
+	mustEq(t, got, "\n${DOTENV_LITERAL_TEST}")
+
+	got, err = dotenv.ParseLiteralValue(`'\n${DOTENV_LITERAL_TEST}'`)
+	mustOK(t, err)
+	mustEq(t, got, `\n${DOTENV_LITERAL_TEST}`)
+
+	_, err = dotenv.ParseLiteralValue(`"fixture`)
+	if err == nil || err.Error() != "unterminated double-quoted value" {
+		t.Errorf("ParseLiteralValue error = %v, want unterminated double-quoted value", err)
+	}
+}
+
 func TestParse_BasicKV(t *testing.T) {
 	got, err := dotenv.Parse(strings.NewReader("FOO=bar\nBAZ=qux\n"))
 	mustOK(t, err)
