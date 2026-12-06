@@ -45,11 +45,15 @@ func withLeasedLock(ctx context.Context, db *sql.DB, dialect Dialect, key int64,
 	}
 
 	if dialect == DialectSQLite {
+		const waitError = "migrate lock: waiting for SQLite process lock: %w"
 		select {
 		case sqliteMigrateGate <- struct{}{}:
 			defer func() { <-sqliteMigrateGate }()
 		case <-ctx.Done():
-			return fmt.Errorf("migrate lock: waiting for SQLite process lock: %w", ctx.Err())
+			return fmt.Errorf(waitError, ctx.Err())
+		}
+		if err := ctx.Err(); err != nil {
+			return fmt.Errorf(waitError, err)
 		}
 	}
 

@@ -170,6 +170,26 @@ func TestRunSeeds_SQLiteCancelWhileWaiting(t *testing.T) {
 	assertSQLiteSeedWaitHonorsCtx(t, waiter, ctx, context.Canceled)
 }
 
+func TestRunSQLiteSeeds_AlreadyCanceledWithFreeGate(t *testing.T) {
+	db := sqltest.OpenMemory(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	ran := false
+	ent := rawEnt("seeded", "seeded", nil, nil, "id")
+	ent.Config.Seed = func(context.Context, *sql.DB) error {
+		ran = true
+		return nil
+	}
+	merged := map[string]*entity.Entity{"seeded": ent}
+	for i := range 100 {
+		err := runSQLiteSeeds(ctx, db, merged)
+		const want = "seed: waiting for SQLite process lock: context canceled"
+		if ran || !errors.Is(err, context.Canceled) || err.Error() != want {
+			t.Fatalf("iteration %d: runSQLiteSeeds = %v, ran=%t, want %q wrapping context.Canceled", i, err, ran, want)
+		}
+	}
+}
+
 func assertSQLiteSeedWaitHonorsCtx(t *testing.T, waiter *sql.DB, ctx context.Context, want error) {
 	t.Helper()
 	var ran atomic.Bool
