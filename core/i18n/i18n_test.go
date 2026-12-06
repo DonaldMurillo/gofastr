@@ -233,6 +233,56 @@ func TestNegotiate_PicksHighestQMatchingLocale(t *testing.T) {
 	}
 }
 
+func TestNegotiate_AcceptLanguageFieldLines(t *testing.T) {
+	c := NewMapCatalog()
+	c.Set("en", "k", Message{Text: "en"})
+	c.Set("fr", "k", Message{Text: "fr"})
+	for _, mode := range []struct {
+		name string
+		tr   *Translator
+	}{
+		{"catalog", NewTranslator(c, "en")},
+		{"no-translator", nil},
+	} {
+		t.Run(mode.name, func(t *testing.T) {
+			r := httptest.NewRequest(http.MethodGet, "/", nil)
+			r.Header.Add("Accept-Language", "en;q=0.1")
+			r.Header.Add("Accept-Language", "fr;q=1")
+			if got := Negotiate(mode.tr, r); got.Tag != "fr" {
+				t.Fatalf("Negotiate() = %q, want fr", got.Tag)
+			}
+		})
+	}
+}
+
+func TestNegotiate_AcceptLanguageFieldLineBudgets(t *testing.T) {
+	const header = "Accept-Language"
+	const low = "en;q=0.1"
+	const high = "fr;q=1"
+	for _, tc := range []struct {
+		name  string
+		first string
+		last  string
+		want  string
+	}{
+		{"blank fields", "", high, "fr"},
+		{"segment cap", low + strings.Repeat(",", maxAcceptLanguageSegments/2-1), strings.Repeat(",", maxAcceptLanguageSegments/2) + high, "en"},
+		{"entry cap", strings.Repeat(low+",", maxAcceptLanguageEntries/2-1) + low, strings.Repeat(low+",", maxAcceptLanguageEntries/2) + high, "en"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := httptest.NewRequest(http.MethodGet, "/", nil)
+			r.Header.Add(header, tc.first)
+			for range maxAcceptLanguageSegments {
+				r.Header.Add(header, " \t")
+			}
+			r.Header.Add(header, tc.last)
+			if got := Negotiate(nil, r).Tag; got != tc.want {
+				t.Fatalf("Negotiate() = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestNegotiate_XLocaleHeaderWins(t *testing.T) {
 	tr := NewTranslator(NewMapCatalog(), "en")
 	r := httptest.NewRequest(http.MethodGet, "/", nil)
