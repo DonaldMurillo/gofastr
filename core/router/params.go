@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+
+	"github.com/DonaldMurillo/gofastr/internal/routepattern"
 )
 
 // Param returns path parameter name, truncated as SanitizePathParam does; it panics when the matched route declares no such wildcard.
@@ -35,10 +37,9 @@ func wildcards(pattern string) map[string]bool {
 		if end == -1 {
 			return out
 		}
-		name := pattern[start+1 : start+end]
+		name, catchAll, _ := routepattern.Wildcard(pattern[start : start+end+1])
 		pattern = pattern[start+end+1:]
-		catchAll := strings.HasSuffix(name, "...")
-		if name = strings.TrimSuffix(name, "..."); name != "$" {
+		if name != "$" {
 			out[name] = catchAll
 		}
 	}

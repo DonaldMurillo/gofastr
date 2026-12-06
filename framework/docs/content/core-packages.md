@@ -76,7 +76,7 @@ Most apps touch only `handler`, `router`, `render`, and `config` directly; `fram
 
 ### `core/static`
 - **What:** Hardened `fs.FS` / `embed.FS` file server (`Handler`, `Mount`): content-hash ETags (background-hashed over 16 MiB), `Range`/`206` support on seekable files, `Cache-Control`, `SPA` fallback (returns `404` for missing asset extensions instead of HTML), `NotFoundFile`, symlink escape refusal on `os.DirFS`, and cross-OS traversal/dotfile/Windows 8.3/backslash and multi-line ETag precondition checks (`Refuses`, `RefusesIn`, `IfNoneMatch`, `PreconditionStatus`, `NormalizeETagPreconditions`).
-- **Use:** Direct for static assets. Start at `core/static/static.go` (`Handler`).
+- **Use:** Direct for static assets. Start at `core/static/static.go` (`Handler`). An `If-Match` or `If-None-Match` made entirely of blank field lines (empty or only spaces and tabs) is treated as absent, so `If-Unmodified-Since` or `If-Modified-Since`, respectively, can still apply.
 
 ## App plumbing
 
