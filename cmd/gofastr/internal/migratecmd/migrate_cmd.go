@@ -443,14 +443,6 @@ func resolveMigrateTarget(args []string) (dbURL, driver string, err error) {
 	return dbURL, driver, nil
 }
 
-func migrateArgsError(args []string) error {
-	if err := migrateDirError(); err != nil {
-		return err
-	}
-	_, _, err := resolveMigrateTarget(args)
-	return err
-}
-
 func hasMigrationDialect(driver string) bool {
 	switch driver {
 	case "sqlite", "sqlite3", "postgres", "pgx":
@@ -551,30 +543,12 @@ func hasFlag(args []string, flag string) bool {
 	return false
 }
 
-func migrateDriverFlagValue(args []string) (string, bool) {
+func migrateDriverForURL(args []string, dbURL string) string {
 	for _, a := range args {
 		if v, ok := migrateDriverFlag(a); ok {
-			return project.CanonicalDBDriver(v), true
+			return project.CanonicalDBDriver(v)
 		}
 	}
-	return "", false
-}
-
-func migrateDriverForURL(args []string, dbURL string) string {
-	if v, ok := migrateDriverFlagValue(args); ok {
-		return v
-	}
-	if isPostgresURL(dbURL) {
-		return "postgres"
-	}
-	return "sqlite3"
-}
-
-func getMigrateDriver(args []string) string {
-	if v, ok := migrateDriverFlagValue(args); ok {
-		return v
-	}
-	dbURL, _ := getMigrateDBURL(args)
 	if isPostgresURL(dbURL) {
 		return "postgres"
 	}

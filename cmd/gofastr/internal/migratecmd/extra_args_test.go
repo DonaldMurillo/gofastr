@@ -56,19 +56,36 @@ func TestMigrateDriverFollowsPostgresURL(t *testing.T) {
 	clitest.CovT_chdir(t, t.TempDir())
 	for _, url := range []string{"postgres://u@h/db", "postgresql://u@h/db", "POSTGRES://u@h/db"} {
 		t.Setenv("DATABASE_URL", url)
-		if got := getMigrateDriver(nil); got != "postgres" {
+		dbURL, err := getMigrateDBURL(nil)
+		if err != nil {
+			t.Fatalf("getMigrateDBURL(nil) for %s: %v", url, err)
+		}
+		if got := migrateDriverForURL(nil, dbURL); got != "postgres" {
 			t.Errorf("DATABASE_URL=%s: driver %q, want postgres", url, got)
 		}
-		if got := getMigrateDriver([]string{"--db-url=" + url}); got != "postgres" {
+		flagArgs := []string{"--db-url=" + url}
+		flagURL, err := getMigrateDBURL(flagArgs)
+		if err != nil {
+			t.Fatalf("getMigrateDBURL(%v): %v", flagArgs, err)
+		}
+		if got := migrateDriverForURL(flagArgs, flagURL); got != "postgres" {
 			t.Errorf("--db-url=%s: driver %q, want postgres", url, got)
 		}
 	}
 	t.Setenv("DATABASE_URL", "postgres://u@h/db")
-	if got := getMigrateDriver([]string{"--db=sqlite"}); got != "sqlite3" {
+	dbURL, err := getMigrateDBURL([]string{"--db=sqlite"})
+	if err != nil {
+		t.Fatalf("getMigrateDBURL(--db=sqlite): %v", err)
+	}
+	if got := migrateDriverForURL([]string{"--db=sqlite"}, dbURL); got != "sqlite3" {
 		t.Errorf("an explicit --db=sqlite must win, got %q", got)
 	}
 	t.Setenv("DATABASE_URL", "./app.db")
-	if got := getMigrateDriver(nil); got != "sqlite3" {
+	dbURL, err = getMigrateDBURL(nil)
+	if err != nil {
+		t.Fatalf("getMigrateDBURL(nil): %v", err)
+	}
+	if got := migrateDriverForURL(nil, dbURL); got != "sqlite3" {
 		t.Errorf("a file path keeps the sqlite3 default, got %q", got)
 	}
 }

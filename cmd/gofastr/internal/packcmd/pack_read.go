@@ -6,6 +6,7 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -416,7 +417,10 @@ func packReadApp(dir string) (appspec.AppSpecApp, error) {
 		app.OutputDir = packOutputDir(mainFile, app.Module)
 	}
 
-	env := packReadDotEnv(filepath.Join(dir, ".env"))
+	env, err := packReadDotEnv(filepath.Join(dir, ".env"))
+	if err != nil {
+		return appspec.AppSpecApp{APIPrefix: "api"}, err
+	}
 	if v := env["JWT_SECRET"]; v != "" {
 		app.Auth.JWTSecret = v
 	}
@@ -429,17 +433,20 @@ func packReadApp(dir string) (appspec.AppSpecApp, error) {
 	return app, nil
 }
 
-func packReadDotEnv(path string) map[string]string {
+func packReadDotEnv(path string) (map[string]string, error) {
 	f, err := os.Open(path)
 	if err != nil {
-		return map[string]string{}
+		if errors.Is(err, fs.ErrNotExist) {
+			return map[string]string{}, nil
+		}
+		return nil, fmt.Errorf("dotenv: open %s: %w", path, err)
 	}
 	defer f.Close()
 	out, err := dotenv.Parse(f)
 	if err != nil {
-		return map[string]string{}
+		return nil, fmt.Errorf("dotenv: parse %s: %w", path, err)
 	}
-	return out
+	return out, nil
 }
 
 func packReadTheme(file *ast.File) (map[string]string, map[string]string) {
