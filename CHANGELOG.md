@@ -531,11 +531,11 @@ few lines, and link the PR or the docs page for the rest.
 - **BREAKING:** `gofastr harness` reads `export KEY=value` and decodes
   double-quoted escapes in `.harness-secrets/env`. A provider-key line
   with an unclosed quote, a trailing backslash inside double quotes, or
-  a comment after the closing quote now rejects the file. Move comments
-  to their own lines and use single quotes when escapes should stay
-  literal. A newly read `export` key can change the set of keys the
-  harness asks you to approve. The harness also rejects NUL bytes before
-  asking for consent
+  any text after the closing quote, including a comment, now rejects the
+  file. Move comments to their own lines and use single quotes when
+  escapes should stay literal. A newly read `export` key can change the
+  set of keys the harness asks you to approve. The harness also rejects
+  NUL bytes before asking for consent
   ([#1018](https://github.com/DonaldMurillo/gofastr/pull/1018)).
 
 - **Session redirects, Kiln's HTML fallback, and the `gofastr dev` hold

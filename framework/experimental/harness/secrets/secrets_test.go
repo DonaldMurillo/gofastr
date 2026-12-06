@@ -29,6 +29,7 @@ func TestRepoSecretsMatchesDotenvSyntax(t *testing.T) {
 		{"comment after quote", key + "=\"sensitive fixture\" # note", "", "unterminated double-quoted value"},
 		{"NUL in value", key + "=sensitive\x00fixture", "", "NUL bytes cannot be stored in the process environment"},
 		{"NUL in comment", "# sensitive\x00fixture", "", "NUL bytes cannot be stored in the process environment"},
+		{"NUL in non-provider assignment", "OTHER_SETTING=sensitive\x00fixture", "", "NUL bytes cannot be stored in the process environment"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			unset(t, key)
