@@ -174,8 +174,9 @@ on that computer: the session cookie comes from `<app> service open` on
 that machine. `Config.BindAddress` (such as `"0.0.0.0"`) makes the
 daemon listen beyond loopback, `Config.AllowHosts` accepts extra `Host`
 names (such as `"shop.local:8080"`; besides those, only `localhost`,
-`127.0.0.1` and a specific `BindAddress`, each with the daemon's port,
-pass, and any other `Host` gets `403`), and `Config.OpenPrefixes` lets
+`127.0.0.1`, `[::1]` when `BindAddress` is `"::"`, and a specific
+`BindAddress`, each with the daemon's port, pass, and any other `Host`
+gets `403`), and `Config.OpenPrefixes` lets
 requests without that cookie reach the paths it lists, which the app
 must then authenticate itself. Everything else, `/__gofastr/` included,
 still answers `401` to other devices, except the sign-in endpoint
