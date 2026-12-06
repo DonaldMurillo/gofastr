@@ -206,7 +206,9 @@ func previewLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Content-Security-Policy", "default-src 'none'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
-	w.Header().Set("Referrer-Policy", "no-referrer")
+	// no-referrer makes Chromium send Origin: null on the native form POST.
+	// Keep referrers off other origins without disabling the same-origin check.
+	w.Header().Set("Referrer-Policy", "same-origin")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.WriteHeader(http.StatusUnauthorized)
 	//gofastr:allow(GOFASTR1402) the gateway requires the exact HTTPS Origin on pairing POSTs

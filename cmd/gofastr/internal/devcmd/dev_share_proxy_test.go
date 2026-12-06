@@ -2,6 +2,7 @@ package devcmd
 
 import (
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -174,7 +175,7 @@ func TestPreviewGatewayRejectsProtectedRequests(t *testing.T) {
 
 func TestPreviewPairingRefusesCrossOrigin(t *testing.T) {
 	g := testPreview(t, "", http.NotFoundHandler())
-	for _, origin := range []string{"", "http://" + testPreviewHost, "https://other.trycloudflare.com"} {
+	for _, origin := range []string{"", "null", "http://" + testPreviewHost, "https://other.trycloudflare.com"} {
 		r := httptest.NewRequest(http.MethodPost, previewPairPath, strings.NewReader("code=test-pair"))
 		r.Host = testPreviewHost
 		r.Header.Set("X-Forwarded-Proto", "https")
@@ -184,6 +185,20 @@ func TestPreviewPairingRefusesCrossOrigin(t *testing.T) {
 		}
 		if w := previewResponse(g, r); w.Code != http.StatusForbidden || w.Header().Get("Set-Cookie") != "" {
 			t.Errorf("pairing accepted origin %q: %d", origin, w.Code)
+		}
+	}
+}
+
+func TestPreviewPairingRejectsInvalidCode(t *testing.T) {
+	g := testPreview(t, "", http.NotFoundHandler())
+	for _, code := range []string{"", "test-invalid"} {
+		r := previewRequest(http.MethodPost, previewPairPath)
+		r.Body = io.NopCloser(strings.NewReader(url.Values{"code": {code}}.Encode()))
+		r.Header.Set("Origin", "https://"+testPreviewHost)
+		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		w := previewResponse(g, r)
+		if w.Code != http.StatusUnauthorized || w.Header().Get("Set-Cookie") != "" {
+			t.Errorf("invalid pairing code was not rejected: status %d", w.Code)
 		}
 	}
 }
