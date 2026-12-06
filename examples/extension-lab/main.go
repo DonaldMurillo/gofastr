@@ -61,11 +61,11 @@ func newLab() (*mcp.Server, error) {
 		Handler: func(_ context.Context, _ map[string]any) (any, error) {
 			return noteResult(""), nil
 		},
-		ResourceURI: resourceURI,
-		HTML:        html,
+		ResourceURI:  resourceURI,
+		HTML:         html,
 		ToolMeta:     meta,
 		ResourceMeta: resourceMeta,
-		Annotations: labAnnotations("Extension Lab"),
+		Annotations:  labAnnotations("Extension Lab"),
 	}); err != nil {
 		return nil, err
 	}
