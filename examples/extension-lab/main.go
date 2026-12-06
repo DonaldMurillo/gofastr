@@ -11,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/DonaldMurillo/gofastr/core/mcp"
+	"github.com/DonaldMurillo/gofastr/core/mcp/openai"
 )
 
 //go:embed widget.html
@@ -45,6 +46,10 @@ func newLab() (*mcp.Server, error) {
 	if err != nil {
 		return nil, err
 	}
+	meta, err := openai.Entrypoints(openai.Global(), openai.Thread())
+	if err != nil {
+		return nil, err
+	}
 	if err := srv.RegisterApp(mcp.AppConfig{
 		Name:        "lab_open",
 		Description: "Open the Extension Lab with an empty synthetic note.",
@@ -54,11 +59,7 @@ func newLab() (*mcp.Server, error) {
 		},
 		ResourceURI: resourceURI,
 		HTML:        html,
-		ToolMeta: map[string]any{
-			"openai/ui": map[string]any{
-				"entrypoints": []map[string]any{{"type": "global"}, {"type": "thread"}},
-			},
-		},
+		ToolMeta:    meta,
 		Annotations: labAnnotations("Extension Lab"),
 	}); err != nil {
 		return nil, err
