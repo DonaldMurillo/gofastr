@@ -32,6 +32,75 @@ listens.
 off, because both would be open to the network
 ([dev live reload](dev-livereload.md)).
 
+## Development previews
+
+Run from your app's project root. Sharing is off by default. Both modes
+keep rebuilding on save and disable dev MCP, live reload and the dev
+layout overlay for the app. Refresh the browser manually.
+
+### Preview on your LAN
+
+```sh
+gofastr dev --share=lan --addr=0.0.0.0:8080
+```
+
+Use a specific private IP in `--addr` to limit the listener to that
+interface. The CLI prints private IP URLs once the GoFastr app is
+listening. It uses the app's HTTP or HTTPS scheme and the bound port.
+If the app registers `battery/mdns`, its startup log also reports the
+configured `.local` URL. Try the IP URL if the name fails to resolve.
+If neither opens from a phone on the same Wi-Fi, check the app port in
+the host firewall and whether the Wi-Fi network isolates clients.
+For HTTPS with `LocalCA`, follow the per-device trust steps below.
+LAN access uses your app's normal authentication.
+
+### Preview remotely with Cloudflare
+
+Install [cloudflared](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/downloads/)
+and put it on `PATH`. Running this command opts in to a temporary
+[Quick Tunnel](https://developers.cloudflare.com/tunnel/get-started/quick-tunnels/)
+without an account or domain.
+
+```sh
+gofastr dev --share=cloudflare --share-routes='/login,/assets/*'
+```
+
+Use an HTTP GoFastr app on loopback with initial setup complete.
+Cloudflare terminates HTTPS and carries traffic to a separate local
+preview gateway. GoFastr prints the public URL after an HTTPS probe
+reaches that gateway. Visitors open the URL and enter the pairing code
+from the private file named in the terminal. Share the code privately.
+The code and browser access expire after one hour. Stop the command to
+revoke access immediately. Rebuilds keep the URL and sessions and
+temporarily return an unavailable response while the app is down.
+If `cloudflared` exits, restart the command for a new URL and code.
+
+The gateway permits `/` and the core GoFastr JavaScript and CSS assets.
+Add the specific app routes and asset directories visitors need with
+`--share-routes`. Review each path, especially custom admin or credential
+handlers, before adding it. The gateway blocks framework dev routes,
+MCP, setup, debug routes and common administrative paths. It checks
+same-origin writes and preserves app login, cookies and middleware.
+Relative redirects and host-only app cookies work with the preview
+hostname. Configure app host and origin allowlists for that hostname
+where required. External auth callbacks, cookies bound to another
+domain and localhost-specific checks may require app changes.
+
+Quick Tunnels have no uptime guarantee, allow up to 200 in-flight
+requests, and do not support SSE. The preview gateway also rejects
+WebSocket upgrades and service workers. Framework runtime endpoints
+such as server actions and island sessions are outside the allowed
+assets, so use this mode for pages and routes that work without them. Cloud sandboxes need outbound
+HTTPS and DNS plus TCP port 7844 to
+[Cloudflare Tunnel endpoints](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/configure-tunnels/tunnel-with-firewall/).
+Named tunnels have a separate setup in Cloudflare.
+
+Add `--share-qr` in either mode to render a URL-only QR using an
+installed `qrencode`. Add `--json` for one readiness document on
+stdout with `status`, `mode`, `urls` and, for Cloudflare, `expires_at`.
+Logs and pairing-file instructions go to stderr in JSON mode. Both
+modes run without prompts.
+
 ## A name instead of an IP address: `battery/mdns`
 
 `battery/mdns` answers multicast DNS for one `.local` name, so devices

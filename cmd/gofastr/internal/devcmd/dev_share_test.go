@@ -1,0 +1,98 @@
+package devcmd
+
+import (
+	"context"
+	"net"
+	"net/url"
+	"testing"
+)
+
+func TestPreviewFlagsAndBinds(t *testing.T) {
+	s, err := newDevShare(t.Context(), devShareOptions{}, "localhost:8080")
+	if err != nil || s != nil {
+		t.Fatalf("ordinary dev started sharing: %v", err)
+	}
+	for _, tc := range []struct {
+		name  string
+		args  []string
+		valid bool
+	}{
+		{"lan with explicit IPv4", []string{"--share", "lan", "--addr=0.0.0.0:8080", "--json"}, true},
+		{"lan with explicit IPv6", []string{"--share=lan", "--addr=[fd00::1]:8080"}, true},
+		{"lan without bind", []string{"--share=lan"}, false},
+		{"lan with loopback", []string{"--share=lan", "--addr=127.0.0.1:8080"}, false},
+		{"lan with public IP", []string{"--share=lan", "--addr=8.8.8.8:8080"}, false},
+		{"cloudflare with default bind", []string{"--share=cloudflare", "--share-routes=/app,/assets/*"}, true},
+		{"cloudflare wildcard bind", []string{"--share=cloudflare", "--addr=:8080"}, false},
+		{"cloudflare zero port", []string{"--share=cloudflare", "-p", "0"}, false},
+		{"cloudflare wildcard route", []string{"--share=cloudflare", "--share-routes=/*"}, false},
+		{"cloudflare internal route", []string{"--share=cloudflare", "--share-routes=/__gofastr/*"}, false},
+		{"cloudflare admin route", []string{"--share=cloudflare", "--share-routes=/app/admin"}, false},
+		{"QR without a mode", []string{"--share-qr"}, false},
+		{"JSON without a mode", []string{"--json"}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var opts devShareOptions
+			addr, _, _, _, err := parseDevFlags(tc.args, &opts)
+			if err == nil {
+				err = opts.validateBind(addr)
+			}
+			if (err == nil) != tc.valid {
+				t.Fatalf("flags %v, got error %v", tc.args, err)
+			}
+		})
+	}
+}
+
+func TestPreviewLANAddresses(t *testing.T) {
+	for _, ip := range []string{"192.168.1.2", "fd00::2", "100.64.0.3"} {
+		got := lanIPs(ip)
+		if len(got) != 1 || got[0] != ip {
+			t.Fatalf("specific bind %s produced %v", ip, got)
+		}
+	}
+	for _, ip := range []string{"127.0.0.1", "169.254.6.1", "fe80::1", "8.8.8.8"} {
+		if usableLANIP(net.ParseIP(ip)) {
+			t.Errorf("%s is not a private LAN URL", ip)
+		}
+	}
+	for _, ip := range lanIPs("0.0.0.0") {
+		if net.ParseIP(ip).To4() == nil {
+			t.Errorf("IPv4-only bind yielded %s", ip)
+		}
+	}
+}
+
+func TestPreviewLANUsesAppSchemeAndPort(t *testing.T) {
+	for _, ip := range lanIPs("0.0.0.0") {
+		addr := net.JoinHostPort(ip, "0")
+		ln, err := net.Listen("tcp4", addr)
+		if err != nil {
+			continue
+		}
+		defer ln.Close()
+		addr = ln.Addr().String()
+		origin := (&url.URL{Scheme: "https", Host: addr}).String()
+		got := urlsForLANRecord(context.Background(), addr, origin)
+		if len(got) != 1 || got[0] != origin {
+			t.Fatalf("got %v for %s", got, origin)
+		}
+		return
+	}
+	t.Skip("no available private IPv4 interface")
+}
+
+func TestPreviewDisablesHoldReload(t *testing.T) {
+	t.Setenv("GOFASTR_DEV", "1")
+	t.Setenv("GOFASTR_ENV", "")
+	t.Setenv("GOFASTR_DEV_LIVERELOAD_EXPOSE", "1")
+	t.Setenv("GOFASTR_DEV_LIVERELOAD", "1")
+	hold, err := newDevHold("0.0.0.0:0", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer hold.release()
+	if hold.liveReload {
+		t.Fatal("a sharing hold kept live reload")
+	}
+}
