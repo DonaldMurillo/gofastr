@@ -108,6 +108,23 @@ func TestWithAdvisoryLock_SQLiteContextDoneWhileWaiting(t *testing.T) {
 	}
 }
 
+func TestWithAdvisoryLock_SQLiteAlreadyCanceledWithFreeGate(t *testing.T) {
+	db := sqltest.OpenMemory(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	ran := false
+	for i := range 100 {
+		err := WithAdvisoryLock(ctx, db, DialectSQLite, func(*sql.Conn) error {
+			ran = true
+			return nil
+		})
+		const want = "migrate lock: waiting for SQLite process lock: context canceled"
+		if ran || !errors.Is(err, context.Canceled) || err.Error() != want {
+			t.Fatalf("iteration %d: WithAdvisoryLock = %v, ran=%t, want %q wrapping context.Canceled", i, err, ran, want)
+		}
+	}
+}
+
 func TestWithAdvisoryLock_NilDBStillRunsFn(t *testing.T) {
 	ran := false
 	err := WithAdvisoryLock(context.Background(), nil, DialectPostgres, func(_ *sql.Conn) error {
