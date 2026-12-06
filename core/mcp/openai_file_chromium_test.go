@@ -20,7 +20,7 @@ func TestOpenAIFileBridgeGuards(t *testing.T) {
 	alloc, cancelAlloc := chromedp.NewExecAllocator(context.Background(),
 		append(chromedp.DefaultExecAllocatorOptions[:], chromedp.ExecPath(path), chromedp.NoSandbox, chromedp.WSURLReadTimeout(90*time.Second))...)
 	defer cancelAlloc()
-	tab, cancelTab := chromedp.NewContext(alloc)
+	tab, cancelTab := chromedp.NewContext(alloc, chromedp.WithBrowserOption(chromedp.WithDialTimeout(90*time.Second)))
 	defer cancelTab()
 	ctx, cancel := context.WithTimeout(tab, 60*time.Second)
 	defer cancel()
