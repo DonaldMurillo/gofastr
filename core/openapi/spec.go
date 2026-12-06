@@ -2,19 +2,24 @@ package openapi
 
 import (
 	"fmt"
+	"maps"
 	"net/http"
+	"slices"
 	"strings"
+
+	"github.com/DonaldMurillo/gofastr/internal/routepattern"
 )
 
 // Spec is a builder for an OpenAPI 3.1 specification.
 type Spec struct {
-	info     map[string]any
-	servers  []map[string]any
-	paths    map[string]map[string]any
-	schemas  map[string]map[string]any
-	tags     []map[string]any
-	security []map[string][]string
-	schemes  map[string]map[string]any
+	info       map[string]any
+	servers    []map[string]any
+	paths      map[string]map[string]any
+	schemas    map[string]map[string]any
+	tags       []map[string]any
+	security   []map[string][]string
+	schemes    map[string]map[string]any
+	pathGroups map[string]*pathGroup
 
 	// RequestView, when set, returns the spec the gated handlers serve to
 	// one request; PublicHandler ignores it.
@@ -28,9 +33,10 @@ func NewSpec(title, version string) *Spec {
 			"title":   title,
 			"version": version,
 		},
-		paths:   make(map[string]map[string]any),
-		schemas: make(map[string]map[string]any),
-		schemes: make(map[string]map[string]any),
+		paths:      make(map[string]map[string]any),
+		pathGroups: make(map[string]*pathGroup),
+		schemas:    make(map[string]map[string]any),
+		schemes:    make(map[string]map[string]any),
 	}
 }
 
@@ -106,34 +112,103 @@ func isSafeServerURL(u string) bool {
 	return true
 }
 
-// AddPath registers op at method and path, writing :id segments as {id}
-// and declaring each path parameter op lacks. It panics when the method
-// and path are already registered.
+// AddPath registers op at method and path, writing :id and {id...} as {id}
+// and declaring each path parameter op lacks. When a catch-all would repeat
+// a method or create an equivalent path template, it goes in the path item's
+// x-gofastr-catch-all-operations extension.
+// AddPath panics on duplicate registrations.
 func (s *Spec) AddPath(method, path string, op Operation) {
-	openapiPath := toOpenAPIPath(path)
-	pathParams := extractPathParams(path)
+	template, shape, params := openAPIPath(path)
+	op.Parameters = declarePathParameters(op.Parameters, params)
+	catchAll := slices.ContainsFunc(params, func(p pathParameter) bool { return p.catchAll })
+	s.registerPathOperation(strings.ToLower(method), template, shape, catchAll, op.ToMap())
+}
 
-	existing := pathParamNames(op.Parameters)
-	for _, p := range pathParams {
-		if _, found := existing[p]; !found {
-			op.Parameters = append(op.Parameters, map[string]any{
-				"name":     p,
-				"in":       "path",
-				"required": true,
-				"schema":   map[string]any{"type": "string"},
-			})
+const catchAllOperationsKey = "x-gofastr-catch-all-operations"
+
+type pathGroup struct {
+	primary     string
+	singlePaths map[string]string
+	catchAlls   map[string]catchAllOperation
+}
+
+type catchAllOperation struct {
+	template string
+	op       map[string]any
+}
+
+func (s *Spec) registerPathOperation(method, template, shape string, catchAll bool, op map[string]any) {
+	if shape != "" {
+		group := s.pathGroups[shape]
+		if group == nil {
+			group = &pathGroup{primary: template, singlePaths: make(map[string]string), catchAlls: make(map[string]catchAllOperation)}
+			s.pathGroups[shape] = group
+		}
+		if catchAll {
+			if _, exists := group.catchAlls[method]; exists {
+				duplicateOperation(method, template)
+			}
+			group.catchAlls[method] = catchAllOperation{template, op}
+			return
+		}
+		if len(group.singlePaths) == 0 {
+			group.primary = template
+		}
+		if group.singlePaths[method] == "" {
+			group.singlePaths[method] = template
 		}
 	}
+	item := pathItem(s.paths, template)
+	if _, exists := item[method]; exists {
+		duplicateOperation(method, template)
+	}
+	item[method] = op
+}
 
-	method = strings.ToLower(method)
-	if s.paths[openapiPath] == nil {
-		s.paths[openapiPath] = make(map[string]any)
+func (s *Spec) buildPaths() map[string]map[string]any {
+	paths := maps.Clone(s.paths)
+	for _, group := range s.pathGroups {
+		for method, catchAll := range group.catchAlls {
+			target := group.primary
+			single := group.singlePaths[method]
+			if single != "" {
+				target = single
+			} else if s.paths[catchAll.template] != nil {
+				target = catchAll.template
+			}
+			item := maps.Clone(pathItem(paths, target))
+			paths[target] = item
+			if target == catchAll.template && single == "" {
+				item[method] = catchAll.op
+			} else {
+				addCatchAllOperation(item, method, catchAll)
+			}
+		}
 	}
-	if _, exists := s.paths[openapiPath][method]; exists {
-		panic(fmt.Sprintf("openapi: AddPath: %s %s is already registered — two entities or endpoints resolve to the same operation; use distinct paths or versions",
-			strings.ToUpper(method), openapiPath))
+	return paths
+}
+
+func pathItem(paths map[string]map[string]any, template string) map[string]any {
+	item := paths[template]
+	if item == nil {
+		item = make(map[string]any)
+		paths[template] = item
 	}
-	s.paths[openapiPath][method] = op.ToMap()
+	return item
+}
+
+func addCatchAllOperation(item map[string]any, method string, catchAll catchAllOperation) {
+	fallbacks, _ := item[catchAllOperationsKey].(map[string]map[string]any)
+	if fallbacks == nil {
+		fallbacks = make(map[string]map[string]any)
+		item[catchAllOperationsKey] = fallbacks
+	}
+	fallbacks[method] = map[string]any{"path": catchAll.template, "operation": catchAll.op}
+}
+
+func duplicateOperation(method, template string) {
+	panic(fmt.Sprintf("openapi: AddPath: %s %s is already registered — two entities or endpoints resolve to the same operation; use distinct paths or versions",
+		strings.ToUpper(method), template))
 }
 
 // AddSchema registers a reusable schema component and panics on a name
@@ -175,7 +250,7 @@ func (s *Spec) Build() map[string]any {
 		doc["servers"] = s.servers
 	}
 
-	doc["paths"] = s.paths
+	doc["paths"] = s.buildPaths()
 
 	components := map[string]any{}
 	if len(s.schemas) > 0 {
@@ -199,37 +274,68 @@ func (s *Spec) Build() map[string]any {
 	return doc
 }
 
-func toOpenAPIPath(p string) string {
-	parts := strings.Split(p, "/")
+type pathParameter struct {
+	name     string
+	catchAll bool
+}
+
+func openAPIPath(path string) (template, shape string, params []pathParameter) {
+	parts := strings.Split(path, "/")
 	for i, part := range parts {
-		if strings.HasPrefix(part, ":") {
-			parts[i] = "{" + part[1:] + "}"
+		name, catchAll, ok := routepattern.Wildcard(part)
+		if !ok {
+			name, ok = strings.CutPrefix(part, ":")
+		}
+		if ok {
+			parts[i] = "{" + name + "}"
+			params = append(params, pathParameter{name, catchAll})
 		}
 	}
-	return strings.Join(parts, "/")
+	template = strings.Join(parts, "/")
+	if len(params) > 0 {
+		for i, part := range parts {
+			if name, _, ok := routepattern.Wildcard(part); ok && name != "$" {
+				parts[i] = "{}"
+			}
+		}
+		shape = strings.Join(parts, "/")
+	}
+	return template, shape, params
 }
 
-func extractPathParams(path string) []string {
-	var params []string
-	for part := range strings.SplitSeq(path, "/") {
-		if strings.HasPrefix(part, ":") {
-			params = append(params, part[1:])
-		} else if strings.HasPrefix(part, "{") && strings.HasSuffix(part, "}") {
-			params = append(params, part[1:len(part)-1])
+const catchAllDescription = "This catch-all path parameter may contain slashes."
+
+func declarePathParameters(parameters []map[string]any, route []pathParameter) []map[string]any {
+	if len(route) == 0 {
+		return parameters
+	}
+	parameters = slices.Clone(parameters)
+	existing := make(map[string]int, len(parameters))
+	for i, param := range parameters {
+		if name, ok := param["name"].(string); ok && param["in"] == "path" {
+			existing[name] = i
 		}
 	}
-	return params
-}
-
-func pathParamNames(params []map[string]any) map[string]struct{} {
-	names := make(map[string]struct{}, len(params))
-	for _, p := range params {
-		if p["in"] != "path" {
+	for _, p := range route {
+		i, found := existing[p.name]
+		if !found {
+			i = len(parameters)
+			parameters = append(parameters, map[string]any{
+				"name": p.name, "in": "path", "required": true,
+				"schema": map[string]any{"type": "string"},
+			})
+			existing[p.name] = i
+		} else if p.catchAll {
+			parameters[i] = maps.Clone(parameters[i])
+		}
+		if !p.catchAll {
 			continue
 		}
-		if name, ok := p["name"].(string); ok {
-			names[name] = struct{}{}
+		desc, _ := parameters[i]["description"].(string)
+		if desc != "" {
+			desc += " "
 		}
+		parameters[i]["description"] = desc + catchAllDescription
 	}
-	return names
+	return parameters
 }
