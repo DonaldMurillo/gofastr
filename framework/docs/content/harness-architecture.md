@@ -2224,6 +2224,15 @@ a UTF-8 byte order mark. If the harness encounters a read error or the
 file is larger than 1 MiB, it reports an error naming the file and loads
 no keys from it.
 
+Write one assignment per line as `KEY=value` or `export KEY=value`.
+Single quotes keep the contents as written. Double quotes read escapes
+such as `\n` and `\\`, but do not expand variable references. A quoted
+provider value with any text after the closing quote, including a
+comment, rejects the file. Keep comments on their own lines. Other
+malformed quoted provider values and NUL bytes anywhere in the file also
+reject it before the harness asks for consent. The error names the file
+and line number without printing the value.
+
 ### Config
 
 XDG layout. `gofastr harness`, `gofastr harness mcp` and
