@@ -15,3 +15,15 @@ invariants:
     enforced_by:
       - test: core/mcp/openai.TestDisplayMetadataWire
       - test: core/mcp/openai.TestDisplayMetadataValidation
+
+  - id: settings-authorized
+    rule: Native settings tools require caller-specific gates and return complete effective values, rejecting invalid updates and rolling back duplicate capability registration.
+    enforced_by:
+      - test: core/mcp/openai.TestSettingsWire
+      - test: core/mcp/openai.TestSettingsAuthorizationAndRegistration
+      - test: core/mcp/openai.TestSettingsRejectsIncompleteValues
+  - id: mentions-authorized
+    rule: Composer mention searches require caller-specific gates, expose an app-visible read-only tool, and refuse invalid resource links or oversized results.
+    enforced_by:
+      - test: core/mcp/openai.TestMentionsWireAndGate
+      - test: core/mcp/openai.TestMentionRejectsInvalidLinks
