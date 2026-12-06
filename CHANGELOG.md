@@ -514,6 +514,11 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- **Session redirects, Kiln's HTML fallback, and the `gofastr dev` hold
+  page honor split `Accept` headers.** `auth.RequireSession(auth.WithRedirectOnFail(...))`,
+  Kiln's `live.Live` fallback, and the hold page now recognize HTML on a
+  later field line just as they do on one comma-separated line.
+  ([#1013](https://github.com/DonaldMurillo/gofastr/pull/1013))
 - **`live.Live.ServeHTTP` preserves app route streaming with Kiln's HTML
   fallback enabled.** Non-404 responses pass through as the handler writes and
   flushes. App headers such as CSP replace matching Kiln headers instead of

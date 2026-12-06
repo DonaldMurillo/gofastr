@@ -65,3 +65,13 @@ invariants:
       - battery/auth/session_middleware.go
       - framework/uihost/agentready.go
       - kiln/live/live.go
+  - id: html-checks-honor-split-accept
+    rule: Auth session redirects, Kiln's live HTML fallback and the dev hold page treat split Accept field lines the same as one comma-separated line when deciding whether to serve HTML.
+    enforced_by:
+      - test: battery/auth.TestRequireSessionRedirectsForSplitAccept
+      - test: cmd/gofastr/internal/devcmd.TestDevHoldMixedCaseHTML
+      - test: kiln/live.TestHTMLAcceptFieldLineParity
+    applies:
+      - battery/auth/session_middleware.go
+      - cmd/gofastr/internal/devcmd/dev_hold.go
+      - kiln/live/live.go
