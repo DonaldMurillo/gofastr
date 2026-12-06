@@ -47,6 +47,10 @@ invariants:
     rule: The page lists operations grouped by first tag with untagged operations last, and shows the description as one paragraph per blank-line-separated block.
     enforced_by:
       - test: core/openapi.TestDocsPageListsOperations
+  - id: docs-page-lists-catch-all-operations
+    rule: The API reference page lists catch-all operations from x-gofastr-catch-all-operations alongside standard operations, using each catch-all's own path template.
+    enforced_by:
+      - test: core/openapi.TestDocsPageListsCatchAllOperations
 decisions:
   - id: public-spec-ignores-the-view
     date: 2026-11-19

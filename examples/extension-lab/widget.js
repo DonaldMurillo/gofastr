@@ -43,16 +43,26 @@
   });
   document.getElementById("clear").addEventListener("click", function () { submit(""); });
 
+  document.getElementById("save").addEventListener("click", function () { submit(note.value); });
+  note.addEventListener("keydown", function (event) {
+    if (event.key === "Enter" && (event.ctrlKey || event.metaKey) && !event.isComposing) {
+      event.preventDefault();
+      submit(note.value);
+    }
+  });
+
   app.connect({availableDisplayModes: ["inline", "fullscreen"]}).then(function (result) {
     const info = result.hostInfo || {};
     host.textContent = (info.name || "Unknown host") + " · " + (info.version || "unknown version");
     status.textContent = "Connected. Enter a synthetic note to test the bridge.";
     enable(true);
+    observeSize();
   }).catch(function () {
     status.textContent = "MCP host unavailable. Open this widget in a compatible client.";
   });
 
-  if (typeof ResizeObserver === "function") {
+  function observeSize() {
+    if (typeof ResizeObserver !== "function") return;
     const observer = new ResizeObserver(function () {
       app.sizeChanged({height: document.documentElement.scrollHeight});
     });
