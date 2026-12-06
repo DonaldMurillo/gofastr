@@ -514,6 +514,9 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- **`gofastr harness` and `gofastr harness mcp` read the first key from a
+  UTF-8 BOM-prefixed `.harness-secrets/env`.** Read errors now include the
+  secrets file path. <!-- PR link pending -->
 - **`ui.LineChart`, `ui.PieChart` and `ui.Sparkline` mark their insides
   internal.** Their lines, areas, slices, axis and legend labels, legend
   swatches and a donut's center text now carry `data-cui-internal`, as
