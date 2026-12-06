@@ -22,6 +22,10 @@ invariants:
       - test: battery/search.TestBuildTsQueryBounded
       - test: battery/search.TestBuildFts5QueryBounded
       - test: battery/search.TestSearchQueryTermsBounded
+  - id: final-query-term-is-the-prefix-term
+    rule: queryTerms drops repeated terms but always ends with the query's final term, the one every backend prefix-matches, even when that term repeats an earlier one.
+    enforced_by:
+      - test: battery/search.TestSearchMatchParity
 twins:
   - job: Match a sanitized query against indexed documents with Type and FieldEquals filters, the empty query matching all and a punctuation-only one none.
     why: Each backend matches in its own engine (a Go word scan, a Postgres tsvector query and an SQLite FTS5 MATCH), so the matching cannot be one function; only queryTerms is shared, and Postgres's language config still drops stop words the other two keep.
