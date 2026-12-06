@@ -663,9 +663,6 @@ func wantsHTML(r *http.Request) bool {
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		return false
 	}
-	accept := r.Header.Get("Accept")
-	if accept == "" {
-		return true // no header → browser-style default
-	}
-	return mediatype.AcceptsAny(accept, "text/html", "*/*")
+	matches, present := mediatype.AcceptsAnyHeader(r.Header, "text/html", "*/*")
+	return matches || !present
 }
