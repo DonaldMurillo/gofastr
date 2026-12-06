@@ -915,7 +915,6 @@
 18 cmd/gofastr/internal/desktopcmd/desktop_verbs_test.go TestDesktopFeedWritesVerifiedPair
 28 cmd/gofastr/internal/desktopcmd/desktop_zip.go zipAppBundle
 28 cmd/gofastr/internal/desktopcmd/desktop_zip_test.go TestZipBundleRoundTripModes
-21 cmd/gofastr/internal/devcmd/dev.go RunDev
 16 cmd/gofastr/internal/devcmd/dev_examples_e2e_test.go TestE2E_DevLoop_Examples
 20 cmd/gofastr/internal/devcmd/dev_examples_e2e_test.go waitForDevServe
 25 cmd/gofastr/internal/devcmd/dev_hold_test.go TestLoopbackHoldWithholdsBuildOutputFromAForeignHost

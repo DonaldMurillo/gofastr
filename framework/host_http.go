@@ -3,7 +3,6 @@ package framework
 import (
 	"context"
 	"fmt"
-	"github.com/DonaldMurillo/gofastr/internal/sdlisten"
 	"net"
 	"net/http"
 	"os"
@@ -11,6 +10,9 @@ import (
 	"slices"
 	"sync"
 	"syscall"
+
+	"github.com/DonaldMurillo/gofastr/internal/devpreview"
+	"github.com/DonaldMurillo/gofastr/internal/sdlisten"
 )
 
 // httpHost is the built-in HTTP host behind Start and Serve.
@@ -211,7 +213,11 @@ func (h *httpHost) handler(s *Session) http.Handler {
 		serveHandler = wrappers[i](serveHandler)
 	}
 	serveHandler = a.serveLocale(serveHandler)
-	return a.endStreamsOnShutdown(serveHandler)
+	serveHandler = a.endStreamsOnShutdown(serveHandler)
+	if tcpNetwork(h.network) && bindIsLoopback(h.addr) {
+		return devpreview.Origin(serveHandler, s.setupInteractive)
+	}
+	return serveHandler
 }
 
 func (h *httpHost) Stop(ctx context.Context) error {

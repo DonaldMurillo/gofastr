@@ -74,7 +74,7 @@ func TestParseDevFlagsAcceptsEqualsAndSpaceForms(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			addr, dir, pkg, noA11y, err := parseDevFlags(tc.args)
+			addr, dir, pkg, noA11y, err := parseDevFlags(tc.args, &devShareOptions{})
 			if err != nil {
 				t.Fatalf("parseDevFlags(%v): %v", tc.args, err)
 			}
@@ -97,7 +97,7 @@ func TestParseDevFlagsRefusesTypos(t *testing.T) {
 		{"--no-a11y=false"},
 		{"--addr=:9000", "-p", "9001"},
 	} {
-		if _, _, _, _, err := parseDevFlags(args); err == nil {
+		if _, _, _, _, err := parseDevFlags(args, &devShareOptions{}); err == nil {
 			t.Errorf("parseDevFlags(%q) accepted", args)
 		}
 	}

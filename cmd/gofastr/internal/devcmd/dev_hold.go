@@ -45,7 +45,7 @@ type devHold struct {
 	listenMu sync.Mutex
 }
 
-func newDevHold(addr string) (*devHold, error) {
+func newDevHold(addr string, noReload ...bool) (*devHold, error) {
 	ln, err := net.Listen("tcp", addr)
 	if err != nil {
 		return nil, err
@@ -57,7 +57,7 @@ func newDevHold(addr string) (*devHold, error) {
 		addr:       ln.Addr().String(),
 		idPrefix:   fmt.Sprintf("gofastr-dev-hold-%d-", time.Now().UnixNano()),
 		exposed:    exposed,
-		liveReload: dev.LiveReloadKept(!exposed),
+		liveReload: (len(noReload) == 0 || !noReload[0]) && dev.LiveReloadKept(!exposed),
 		phase:      holdBuilding,
 		changed:    make(chan struct{}),
 	}

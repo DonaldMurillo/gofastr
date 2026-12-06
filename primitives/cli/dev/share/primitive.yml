@@ -1,0 +1,28 @@
+primitive: cli.dev.share
+summary: Opt-in LAN URLs and an authenticated, route-scoped Cloudflare Quick Tunnel.
+code:
+  - cmd/gofastr/internal/devcmd/dev_share*.go
+  - internal/devpreview/
+docs:
+  - framework/docs/content/local-network.md
+invariants:
+  - id: sharing-requires-an-explicit-mode
+    rule: Default dev has no share worker and LAN requires an explicit LAN bind while Cloudflare requires loopback.
+    enforced_by:
+      - test: cmd/gofastr/internal/devcmd.TestPreviewFlagsAndBinds
+  - id: preview-pairing-precedes-app-auth
+    rule: The gateway requires a live pairing cookie and preserves application authentication while withholding the pairing and origin credentials from handlers.
+    enforced_by:
+      - test: cmd/gofastr/internal/devcmd.TestPreviewGatewayPairingAndAppAuth
+  - id: preview-denies-protected-routes
+    rule: Pairing never permits protected routes, spoofed Host authorities, cross-origin writes or a loopback request without a pairing cookie.
+    enforced_by:
+      - test: cmd/gofastr/internal/devcmd.TestPreviewGatewayRejectsProtectedRequests
+  - id: origin-does-not-inherit-loopback-trust
+    rule: The app HTTP host acknowledges only the private loopback hop and presents the preview request to handlers as external HTTPS.
+    enforced_by:
+      - test: internal/devpreview.TestOriginTreatsPreviewAsExternal
+  - id: cloudflare-url-must-be-reachable
+    rule: The URL becomes ready only when a public HTTPS probe reaches the preview gateway, and cancellation closes the gateway and reaps the tunnel.
+    enforced_by:
+      - test: cmd/gofastr/internal/devcmd.TestQuickTunnelProcessLifecycle
