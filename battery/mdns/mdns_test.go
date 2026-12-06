@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -128,9 +129,9 @@ func TestReplyToMulticastQuery(t *testing.T) {
 		typ          dnsmessage.Type
 		answer, more netip.Addr
 	}{{dnsmessage.TypeA, lanIP, lanIP6}, {dnsmessage.TypeAAAA, lanIP6, lanIP}} {
-		out := reply(query(t, 99, "SHOP.local.", tc.typ, dnsmessage.ClassINET|unicastResponse), false, rec)
-		if out == nil {
-			t.Fatalf("%v: no reply", tc.typ)
+		out, unicast := reply(query(t, 99, "SHOP.local.", tc.typ, dnsmessage.ClassINET|unicastResponse), false, rec)
+		if out == nil || !unicast {
+			t.Fatalf("%v: reply %x, unicast %v", tc.typ, out, unicast)
 		}
 		m := parse(t, out)
 		if !m.hdr.Response || !m.hdr.Authoritative || m.hdr.ID != 0 || len(m.questions) != 0 {
@@ -143,19 +144,26 @@ func TestReplyToMulticastQuery(t *testing.T) {
 			t.Errorf("%v: answer header %+v", tc.typ, a)
 		}
 	}
-	any := parse(t, reply(query(t, 0, "shop.local.", dnsmessage.TypeALL, dnsmessage.ClassINET), false, rec))
-	if len(any.answers) != 2 {
-		t.Errorf("ANY: answers %v", any.answers)
+	out, unicast := reply(query(t, 0, "shop.local.", dnsmessage.TypeALL, dnsmessage.ClassINET), false, rec)
+	if any := parse(t, out); len(any.answers) != 2 || unicast {
+		t.Errorf("ANY: answers %v, unicast %v", any.answers, unicast)
 	}
 }
 
-// A one-shot querier (not on port 5353) gets its ID and question back,
-// a TTL of at most 10s and no cache-flush bit.
+// A one-shot querier (not on port 5353) gets its ID and every question
+// back, a TTL of at most 10s and no cache-flush bit.
 func TestReplyToLegacyQuery(t *testing.T) {
 	rec := records{name: "shop.local.", addr: []netip.Addr{lanIP}}
-	m := parse(t, reply(query(t, 4242, "shop.local.", dnsmessage.TypeA, dnsmessage.ClassINET), true, rec))
-	if m.hdr.ID != 4242 || len(m.questions) != 1 || m.questions[0].Name.String() != "shop.local." {
-		t.Errorf("header %+v questions %v", m.hdr, m.questions)
+	b := dnsmessage.NewBuilder(nil, dnsmessage.Header{ID: 4242})
+	_ = b.StartQuestions()
+	for _, name := range []string{"printer.local.", "shop.local."} {
+		_ = b.Question(dnsmessage.Question{Name: dnsmessage.MustNewName(name), Type: dnsmessage.TypeA, Class: dnsmessage.ClassINET})
+	}
+	q, _ := b.Finish()
+	out, unicast := reply(q, true, rec)
+	m := parse(t, out)
+	if !unicast || m.hdr.ID != 4242 || len(m.questions) != 2 || m.questions[1].Name.String() != "shop.local." {
+		t.Errorf("unicast %v header %+v questions %v", unicast, m.hdr, m.questions)
 	}
 	if len(m.answers) != 1 || m.answers[0].Header.TTL != legacyTTL || m.answers[0].Header.Class != dnsmessage.ClassINET {
 		t.Errorf("answers %v", m.answers)
@@ -167,13 +175,20 @@ func TestReplyToLegacyQuery(t *testing.T) {
 func TestNoReplyToWhatWeDoNotOwn(t *testing.T) {
 	rec := records{name: "shop.local.", addr: []netip.Addr{lanIP}}
 	for name, msg := range map[string][]byte{
-		"other name":   query(t, 0, "printer.local.", dnsmessage.TypeA, dnsmessage.ClassINET),
-		"no AAAA":      query(t, 0, "shop.local.", dnsmessage.TypeAAAA, dnsmessage.ClassINET),
-		"TXT":          query(t, 0, "shop.local.", dnsmessage.TypeTXT, dnsmessage.ClassINET),
-		"a response":   announcement(rec, hostTTL),
+		"other name": query(t, 0, "printer.local.", dnsmessage.TypeA, dnsmessage.ClassINET),
+		"no AAAA":    query(t, 0, "shop.local.", dnsmessage.TypeAAAA, dnsmessage.ClassINET),
+		"TXT":        query(t, 0, "shop.local.", dnsmessage.TypeTXT, dnsmessage.ClassINET),
+		"a response": announcement(rec, hostTTL),
+		"a response that repeats the question": func() []byte {
+			b := dnsmessage.NewBuilder(nil, dnsmessage.Header{Response: true})
+			_ = b.StartQuestions()
+			_ = b.Question(dnsmessage.Question{Name: dnsmessage.MustNewName("shop.local."), Type: dnsmessage.TypeA, Class: dnsmessage.ClassINET})
+			msg, _ := b.Finish()
+			return msg
+		}(),
 		"not a packet": []byte("hello"),
 	} {
-		if out := reply(msg, false, rec); out != nil {
+		if out, _ := reply(msg, false, rec); out != nil {
 			t.Errorf("%s: replied %x", name, out)
 		}
 	}
@@ -198,8 +213,11 @@ func TestResponderProbesAnnouncesAnswersAndSaysGoodbye(t *testing.T) {
 	c.in <- packet{b: query(t, 0, "shop.local.", dnsmessage.TypeA, dnsmessage.ClassINET), ifIndex: testIface.Index, addr: peer}
 	legacy := &net.UDPAddr{IP: peer.IP, Port: 40000}
 	c.in <- packet{b: query(t, 7, "shop.local.", dnsmessage.TypeA, dnsmessage.ClassINET), ifIndex: testIface.Index, addr: legacy}
-	replies := awaitSent(c, 2)
-	if len(replies) != 2 || replies[0].addr != group4 || replies[1].addr.String() != legacy.String() || parse(t, replies[1].b).hdr.ID != 7 {
+	// A QU question so soon after the announcement is answered to the
+	// querier alone.
+	c.in <- packet{b: query(t, 0, "shop.local.", dnsmessage.TypeA, dnsmessage.ClassINET|unicastResponse), ifIndex: testIface.Index, addr: peer}
+	replies := awaitSent(c, 3)
+	if len(replies) != 3 || replies[0].addr != group4 || replies[1].addr.String() != legacy.String() || parse(t, replies[1].b).hdr.ID != 7 || replies[2].addr != peer {
 		t.Fatalf("replies %+v", replies)
 	}
 
@@ -242,19 +260,74 @@ func awaitSent(c *fakeConn, n int) []packet {
 	return out
 }
 
-// A response that claims the name while it is being probed makes start
-// fail with ErrNameTaken, announce nothing and close the sockets; a
-// response for another name does not.
+// A response that gives the name other addresses while it is being
+// probed makes start fail with ErrNameTaken, announce nothing and close
+// the sockets; a response for another name, or one that gives the name
+// this machine's own addresses, does not.
 func TestResponderBacksOffATakenName(t *testing.T) {
+	other := announcement(records{name: "printer.local.", addr: []netip.Addr{netip.MustParseAddr("192.168.1.9")}}, hostTTL)
+	same := announcement(records{name: "SHOP.local.", addr: []netip.Addr{lanIP}}, hostTTL)
+	theirs := announcement(records{name: "Shop.local.", addr: []netip.Addr{netip.MustParseAddr("192.168.1.9")}}, hostTTL)
+	if err := probeAgainst(t, other, same); err != nil {
+		t.Fatalf("start = %v beside another name and its own addresses", err)
+	}
+	if err := probeAgainst(t, other, theirs); !errors.Is(err, ErrNameTaken) {
+		t.Fatalf("start = %v, want ErrNameTaken", err)
+	}
+}
+
+// Two devices probing for one name at once: the one whose sorted
+// addresses compare lower gives way (RFC 6762 section 8.2), and a copy of
+// this machine's own probe is no rival.
+func TestSimultaneousProbesBreakTheTie(t *testing.T) {
+	rival := func(a string) []byte {
+		return probe(records{name: "shop.local.", addr: []netip.Addr{netip.MustParseAddr(a)}})
+	}
+	if err := probeAgainst(t, rival("192.168.1.10")); err != nil {
+		t.Errorf("lost to a lower probe: %v", err)
+	}
+	if err := probeAgainst(t, rival("192.168.1.30")); !errors.Is(err, ErrNameTaken) {
+		t.Errorf("start = %v against a higher probe, want ErrNameTaken", err)
+	}
+	if err := probeAgainst(t, probe(records{name: "shop.local.", addr: ourAddrs(0)})); err != nil {
+		t.Errorf("lost to its own probe: %v", err)
+	}
+	for _, tc := range []struct {
+		ours, theirs []string
+		want         int
+	}{
+		{[]string{"fd00::1", "10.0.0.9"}, []string{"10.0.0.9", "fd00::1"}, 0},
+		{[]string{"10.0.0.9"}, []string{"fd00::1"}, -1},
+		{[]string{"10.0.0.9"}, []string{"10.0.0.9", "fd00::1"}, -1},
+	} {
+		if got := rank(addrs(tc.ours...), addrs(tc.theirs...)); got != tc.want {
+			t.Errorf("rank(%v, %v) = %d, want %d", tc.ours, tc.theirs, got, tc.want)
+		}
+	}
+}
+
+func addrs(s ...string) []netip.Addr {
+	var out []netip.Addr
+	for _, a := range s {
+		out = append(out, netip.MustParseAddr(a))
+	}
+	return out
+}
+
+// probeAgainst starts a responder that hears msgs while it probes, and
+// checks that one that fails announced nothing and closed its sockets.
+func probeAgainst(t *testing.T, msgs ...[]byte) error {
+	t.Helper()
 	c := newFakeConn()
 	r := newResponder("shop.local.", []conn{c}, ourAddrs, quiet())
 	r.interval = 20 * time.Millisecond
-	other := announcement(records{name: "printer.local.", addr: []netip.Addr{netip.MustParseAddr("192.168.1.9")}}, hostTTL)
-	theirs := announcement(records{name: "Shop.local.", addr: []netip.Addr{netip.MustParseAddr("192.168.1.9")}}, hostTTL)
-	c.in <- packet{b: other, addr: peer}
-	c.in <- packet{b: theirs, addr: peer}
-	if err := r.start(context.Background()); !errors.Is(err, ErrNameTaken) {
-		t.Fatalf("start = %v, want ErrNameTaken", err)
+	for _, m := range msgs {
+		c.in <- packet{b: m, ifIndex: testIface.Index, addr: peer}
+	}
+	err := r.start(context.Background())
+	defer r.stop()
+	if err == nil {
+		return nil
 	}
 	for _, p := range c.take() {
 		if parse(t, p.b).hdr.Response {
@@ -265,6 +338,26 @@ func TestResponderBacksOffATakenName(t *testing.T) {
 	case <-c.closed:
 	default:
 		t.Error("the sockets were left open")
+	}
+	return err
+}
+
+// A device that announces the name with other addresses after it was
+// claimed takes it over: the responder stops answering, and sends no
+// goodbye that would flush the other device's records.
+func TestResponderGivesUpANameTakenLater(t *testing.T) {
+	c := newFakeConn()
+	r := newResponder("shop.local.", []conn{c}, ourAddrs, quiet())
+	r.claimed.Store(true)
+	r.handle(c, announcement(records{name: "shop.local.", addr: ourAddrs(0)}, hostTTL), testIface.Index, peer)
+	if !r.claimed.Load() {
+		t.Fatal("its own announcement, looped back, took the name away")
+	}
+	r.handle(c, announcement(records{name: "shop.local.", addr: addrs("192.168.1.9")}, hostTTL), testIface.Index, peer)
+	r.handle(c, query(t, 0, "shop.local.", dnsmessage.TypeA, dnsmessage.ClassINET), testIface.Index, peer)
+	r.stop()
+	if sent := c.take(); r.claimed.Load() || len(sent) != 0 {
+		t.Errorf("still claimed %v, sent %d packets after another device took the name", r.claimed.Load(), len(sent))
 	}
 }
 
@@ -344,9 +437,10 @@ func TestPanicInOnePacketKeepsServing(t *testing.T) {
 	}
 }
 
-// A packet's interface is the zone of an IPv6 link-local sender, else the
-// interface whose subnet holds the sender, else 0.
-func TestArrivalIndex(t *testing.T) {
+// A packet's interface is the one the platform names when the sender is
+// on its link, else the one interface whose link holds the sender; a
+// sender on no joined link, or on several, gets 0.
+func TestArrival(t *testing.T) {
 	ifaces, _ := net.Interfaces()
 	var lo net.Interface
 	for _, ifc := range ifaces {
@@ -358,19 +452,129 @@ func TestArrivalIndex(t *testing.T) {
 	list := []net.Interface{zoned, lo}
 	for _, tc := range []struct {
 		src  *net.UDPAddr
+		idx  int
 		want int
 	}{
-		{&net.UDPAddr{IP: net.ParseIP("fe80::1"), Zone: "wlan9", Port: port}, 42},
-		{&net.UDPAddr{IP: net.ParseIP("203.0.113.9"), Port: port}, 0},
-		{nil, 0},
+		{&net.UDPAddr{IP: net.ParseIP("fe80::1"), Zone: "wlan9", Port: port}, 0, 42},
+		{&net.UDPAddr{IP: net.ParseIP("fe80::1"), Zone: "42", Port: port}, 42, 42},
+		{&net.UDPAddr{IP: net.ParseIP("fe80::1"), Port: port}, 0, 0},
+		{&net.UDPAddr{IP: net.ParseIP("203.0.113.9"), Port: port}, 0, 0},
+		{&net.UDPAddr{IP: net.ParseIP("203.0.113.9"), Port: port}, 42, 0},
+		{nil, 0, 0},
 	} {
-		if got := arrivalIndex(tc.src, list); got != tc.want {
-			t.Errorf("arrivalIndex(%v) = %d, want %d", tc.src, got, tc.want)
+		if got := arrival(tc.src, tc.idx, list); got != tc.want {
+			t.Errorf("arrival(%v, %d) = %d, want %d", tc.src, tc.idx, got, tc.want)
 		}
 	}
-	if lo.Index != 0 {
-		if got := arrivalIndex(&net.UDPAddr{IP: net.ParseIP("127.0.0.1"), Port: port}, list); got != lo.Index {
-			t.Errorf("a loopback sender came in on %d, want %d", got, lo.Index)
-		}
+	if lo.Index == 0 {
+		return
+	}
+	local := &net.UDPAddr{IP: net.ParseIP("127.0.0.1"), Port: port}
+	if got := arrival(local, 0, list); got != lo.Index {
+		t.Errorf("a loopback sender came in on %d, want %d", got, lo.Index)
+	}
+	if got := arrival(local, 0, []net.Interface{lo, lo}); got != 0 {
+		t.Errorf("a sender on two joined links came in on %d, want 0", got)
+	}
+}
+
+// A packet from a sender on no joined link (ifIndex 0) is ignored: no
+// answer to reflect, and no conflict that could keep the name.
+func TestOffLinkPacketsAreIgnored(t *testing.T) {
+	far := &net.UDPAddr{IP: net.ParseIP("203.0.113.9"), Port: 40000}
+	c := newFakeConn()
+	r := newResponder("shop.local.", []conn{c}, ourAddrs, quiet())
+	r.claimed.Store(true)
+	r.handle(c, query(t, 7, "shop.local.", dnsmessage.TypeA, dnsmessage.ClassINET), 0, far)
+	r.handle(c, announcement(records{name: "shop.local.", addr: addrs("203.0.113.9")}, hostTTL), 0, far)
+	if sent := c.take(); len(sent) != 0 || !r.claimed.Load() {
+		t.Errorf("an off-link sender got %d replies, claimed %v", len(sent), r.claimed.Load())
+	}
+	c2 := newFakeConn()
+	r2 := newResponder("shop.local.", []conn{c2}, ourAddrs, quiet())
+	r2.interval = 10 * time.Millisecond
+	c2.in <- packet{b: announcement(records{name: "shop.local.", addr: addrs("203.0.113.9")}, hostTTL), addr: far}
+	if err := r2.start(context.Background()); err != nil {
+		t.Errorf("an off-link claim kept the name: %v", err)
+	}
+	r2.stop()
+}
+
+// A TTL 0 goodbye for the name gives it up: it is no conflict.
+func TestGoodbyeIsNoClaim(t *testing.T) {
+	if err := probeAgainst(t, announcement(records{name: "shop.local.", addr: addrs("192.168.1.9")}, 0)); err != nil {
+		t.Errorf("a goodbye kept the name: %v", err)
+	}
+}
+
+// Probes leave the QU bit clear, so a device that holds the name answers
+// by multicast, which reaches this responder even beside the OS's.
+func TestProbesAskForMulticastAnswers(t *testing.T) {
+	m := parse(t, probe(records{name: "shop.local.", addr: []netip.Addr{lanIP}}))
+	if len(m.questions) != 1 || m.questions[0].Class != dnsmessage.ClassINET {
+		t.Errorf("probe questions %+v", m.questions)
+	}
+}
+
+// A responder that cannot send a single probe does not claim the name.
+func TestNoClaimWithoutAProbe(t *testing.T) {
+	c := &failingConn{fakeConn: newFakeConn()}
+	r := newResponder("shop.local.", []conn{c}, ourAddrs, quiet())
+	r.interval = time.Millisecond
+	if err := r.start(context.Background()); !errors.Is(err, errNoProbe) {
+		t.Errorf("start = %v, want errNoProbe", err)
+	}
+}
+
+// failingConn sends nothing and fails every read until it is closed.
+type failingConn struct {
+	*fakeConn
+	reads atomic.Int64
+}
+
+func (f *failingConn) send([]byte, int, *net.UDPAddr) error { return errors.New("network is down") }
+
+func (f *failingConn) read([]byte) (int, int, *net.UDPAddr, error) {
+	f.reads.Add(1)
+	select {
+	case <-f.closed:
+		return 0, 0, nil, net.ErrClosed
+	default:
+		return 0, 0, nil, errors.New("network is down")
+	}
+}
+
+// A socket that keeps failing is read again only after a pause.
+func TestReadErrorsDoNotSpin(t *testing.T) {
+	c := &failingConn{fakeConn: newFakeConn()}
+	r := newResponder("shop.local.", []conn{c}, ourAddrs, quiet())
+	r.wg.Go(func() { r.serve(c) })
+	time.Sleep(3 * readBackoff)
+	r.stop()
+	if n := c.reads.Load(); n > 10 {
+		t.Errorf("%d reads of a failing socket in %s", n, 3*readBackoff)
+	}
+}
+
+// A ready hook that runs after OnStop starts nothing.
+func TestReadyAfterStopStartsNothing(t *testing.T) {
+	b, err := New(Config{Name: "shop"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.logger = quiet()
+	opened := make(chan struct{}, 1)
+	b.open = func() ([]conn, error) {
+		opened <- struct{}{}
+		return []conn{newFakeConn()}, nil
+	}
+	if err := b.OnStop(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	b.ready("192.168.1.20:8080")
+	select {
+	case <-opened:
+		t.Error("the responder started after the app stopped")
+	case <-time.After(100 * time.Millisecond):
 	}
 }

@@ -167,6 +167,7 @@ invariants:
     enforced_by:
       - test: framework.TestTLSCallbackConfigKeepsMinimum
       - test: framework.TestSweepServeTLSFilesSourceSetsFloor
+      - test: framework.TestTLSLocalCASetsFloor
   - id: tls-files-reload
     rule: A certificate pair is read again on the next handshake after either file changes, and a pair that does not load keeps the last good one serving.
     enforced_by:

@@ -17,15 +17,17 @@ if err != nil {
     log.Fatal(err)
 }
 app.RegisterBattery(names)
-app.Start("0.0.0.0:8080") // a loopback bind announces nothing
+if err := app.Start("0.0.0.0:8080"); err != nil { // a loopback bind announces nothing
+    log.Fatal(err)
+}
 ```
 
 **Rules that will bite you if ignored:**
 - The app must listen on `0.0.0.0` or a LAN address. On loopback the
   battery logs a warning and stays silent.
 - It probes before claiming the name. If another device answers for it,
-  the battery logs an error and announces nothing: pick another `Name`.
-  It never renames itself.
+  then or later, the battery logs an error and stops answering: pick
+  another `Name`. It never renames itself.
 - With `framework.TLSConfig.LocalCA`, the battery adds its name to the
   certificate's hosts; do not list it twice.
 - It answers A and AAAA only (no DNS-SD service records), on UDP 5353

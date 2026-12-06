@@ -32,6 +32,7 @@ func startApp(t *testing.T, app *framework.App, addr string) string {
 	case a := <-ready:
 		return a
 	case err := <-done:
+		done <- err // for the cleanup, which waits on done
 		t.Fatalf("Start: %v", err)
 	case <-time.After(10 * time.Second):
 		t.Fatal("app did not start")

@@ -148,6 +148,9 @@ func parse(b []byte) (*CA, error) {
 	if !ok || !key.PublicKey.Equal(cert.PublicKey) || !cert.IsCA {
 		return nil, errors.New("the key does not match the CA certificate")
 	}
+	if !limited(cert) {
+		return nil, errors.New("the CA certificate is not limited to local names and server authentication")
+	}
 	return &CA{cert: cert, certPEM: pemBlock("CERTIFICATE", certDER), key: key}, nil
 }
 
@@ -168,6 +171,12 @@ func mint(path string) (*CA, error) {
 		MaxPathLenZero:              true,
 		PermittedDNSDomainsCritical: true,
 		PermittedDNSDomains:         PermittedDomains,
+		// Server authentication only, and no email address or URI at all:
+		// a device that trusts ca.crt for every purpose still refuses
+		// mail, client or code-signing certificates its key signs.
+		ExtKeyUsage:             []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+		PermittedEmailAddresses: []string{"invalid"},
+		PermittedURIDomains:     []string{"invalid"},
 	}
 	for _, p := range PermittedRanges {
 		tmpl.PermittedIPRanges = append(tmpl.PermittedIPRanges, ipNet(p))
@@ -190,6 +199,15 @@ func mint(path string) (*CA, error) {
 		return nil, fmt.Errorf("localca: write %s: %w", path, err)
 	}
 	return parse(data)
+}
+
+// limited reports whether cert carries the limits mint gives a CA:
+// critical name constraints on names, addresses, email and URIs, and
+// server authentication as its only use.
+func limited(cert *x509.Certificate) bool {
+	return cert.PermittedDNSDomainsCritical && len(cert.PermittedDNSDomains) > 0 && len(cert.PermittedIPRanges) > 0 &&
+		len(cert.PermittedEmailAddresses) > 0 && len(cert.PermittedURIDomains) > 0 &&
+		slices.Equal(cert.ExtKeyUsage, []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth})
 }
 
 func (c *CA) writeCert(path string) error {
@@ -217,11 +235,15 @@ func (c *CA) Fingerprint() string {
 	return strings.Join(parts, ":")
 }
 
-// Issue signs a server certificate for hosts, valid from now for 90 days.
-// Every host must pass CheckHost.
+// Issue signs a server certificate for hosts, valid from now for 90 days
+// or until the CA expires. Every host must pass CheckHost and the CA's own
+// name constraints.
 func (c *CA) Issue(hosts []string, now time.Time) (*tls.Certificate, error) {
 	if len(hosts) == 0 {
 		return nil, errors.New("localca: no hosts to issue for")
+	}
+	if !now.Before(c.cert.NotAfter) {
+		return nil, fmt.Errorf("localca: the CA expired on %s; delete its %s and %s to mint a new one, then install the new %s on every device", c.cert.NotAfter.Format(time.DateOnly), KeyFile, CertFile, CertFile)
 	}
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
@@ -239,7 +261,7 @@ func (c *CA) Issue(hosts []string, now time.Time) (*tls.Certificate, error) {
 		tmpl.NotAfter = c.cert.NotAfter
 	}
 	for _, h := range hosts {
-		name, ip, err := checkHost(h)
+		name, ip, err := c.check(h)
 		if err != nil {
 			return nil, err
 		}
@@ -271,6 +293,23 @@ func CheckHost(h string) error {
 	return err
 }
 
+// check is checkHost and then the CA certificate's own name constraints,
+// which hold the lists as they were when the CA was minted.
+func (c *CA) check(h string) (string, netip.Addr, error) {
+	name, ip, err := checkHost(h)
+	if err != nil || c.vouches(name, ip) {
+		return name, ip, err
+	}
+	return "", netip.Addr{}, fmt.Errorf("localca: %s is outside the names and addresses this CA was minted for; delete its %s and %s to mint one with the current list, then install the new %s on every device", h, KeyFile, CertFile, CertFile)
+}
+
+func (c *CA) vouches(name string, ip netip.Addr) bool {
+	if ip.IsValid() {
+		return slices.ContainsFunc(c.cert.PermittedIPRanges, func(n *net.IPNet) bool { return n.Contains(ip.AsSlice()) })
+	}
+	return slices.ContainsFunc(c.cert.PermittedDNSDomains, func(d string) bool { return inDomain(name, d) })
+}
+
 func checkHost(h string) (string, netip.Addr, error) {
 	if ip, err := netip.ParseAddr(h); err == nil {
 		ip = ip.Unmap()
@@ -299,12 +338,11 @@ func permittedIP(ip netip.Addr) bool {
 }
 
 func permittedName(name string) bool {
-	for _, d := range PermittedDomains {
-		if name == d || strings.HasSuffix(name, "."+d) {
-			return true
-		}
-	}
-	return false
+	return slices.ContainsFunc(PermittedDomains, func(d string) bool { return inDomain(name, d) })
+}
+
+func inDomain(name, domain string) bool {
+	return name == domain || strings.HasSuffix(name, "."+domain)
 }
 
 func validName(name string) bool {
@@ -328,47 +366,73 @@ func validName(name string) bool {
 // being asked: localhost, the loopback addresses, this machine's name
 // under .local, and every private address of an interface that is up.
 func DefaultHosts() []string {
+	hosts, _ := defaultHosts()
+	return hosts
+}
+
+// defaultHosts is DefaultHosts and the error that kept it from reading
+// every interface's addresses.
+func defaultHosts() ([]string, error) {
 	hosts := []string{"localhost", "127.0.0.1", "::1"}
 	if n := localName(machineName()); n != "" {
 		hosts = append(hosts, n)
 	}
-	for _, ip := range InterfaceAddrs() {
+	if h := machineName(); strings.Contains(h, ".") && CheckHost(h) == nil {
+		hosts = append(hosts, h)
+	}
+	ips, err := interfaceAddrs()
+	for _, ip := range ips {
 		hosts = append(hosts, ip.String())
 	}
-	return Dedupe(hosts)
+	return Dedupe(hosts), err
 }
 
 // InterfaceAddrs lists the addresses of up interfaces that the CA may
 // vouch for, link-local ones left out (a certificate cannot name their
 // zone).
 func InterfaceAddrs() []netip.Addr {
+	out, _ := interfaceAddrs()
+	return out
+}
+
+// interfaceAddrs is InterfaceAddrs and an error naming each interface it
+// could not read, so a failed look is not taken for addresses gone.
+func interfaceAddrs() ([]netip.Addr, error) {
 	ifaces, err := net.Interfaces()
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	var out []netip.Addr
+	var errs []error
 	for _, ifc := range ifaces {
 		if ifc.Flags&net.FlagUp == 0 {
 			continue
 		}
 		addrs, err := ifc.Addrs()
 		if err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", ifc.Name, err))
 			continue
 		}
-		for _, a := range addrs {
-			pfx, err := netip.ParsePrefix(a.String())
-			if err != nil {
-				continue
-			}
-			ip := pfx.Addr().Unmap()
-			if ip.IsLinkLocalUnicast() || ip.IsLoopback() || !permittedIP(ip) {
-				continue
-			}
-			out = append(out, ip)
-		}
+		out = append(out, permittedAddrs(addrs)...)
 	}
 	slices.SortFunc(out, func(a, b netip.Addr) int { return a.Compare(b) })
-	return slices.Compact(out)
+	return slices.Compact(out), errors.Join(errs...)
+}
+
+func permittedAddrs(addrs []net.Addr) []netip.Addr {
+	var out []netip.Addr
+	for _, a := range addrs {
+		pfx, err := netip.ParsePrefix(a.String())
+		if err != nil {
+			continue
+		}
+		ip := pfx.Addr().Unmap()
+		if ip.IsLinkLocalUnicast() || ip.IsLoopback() || !permittedIP(ip) {
+			continue
+		}
+		out = append(out, ip)
+	}
+	return out
 }
 
 // Dedupe lowercases names, drops trailing dots and repeats, and keeps the
@@ -390,13 +454,12 @@ func Dedupe(hosts []string) []string {
 	return out
 }
 
-// localName is host as a .local name, or "" when it is not a usable name.
+// localName is the first label of host under .local, the name mDNS
+// responders give a machine, or "" when it is not a usable name.
 func localName(host string) string {
-	name := strings.TrimSuffix(strings.ToLower(host), ".")
-	if !strings.Contains(name, ".") {
-		name += ".local"
-	}
-	if !validName(name) || !permittedName(name) {
+	label, _, _ := strings.Cut(strings.ToLower(host), ".")
+	name := label + ".local"
+	if label == "" || !validName(name) {
 		return ""
 	}
 	return name

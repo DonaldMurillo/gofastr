@@ -68,9 +68,12 @@ The daemon listens on `127.0.0.1` unless `Config` says otherwise:
 | `OpenPrefixes` | Paths (`"/api"`) a request without the session cookie may reach. The app authenticates those requests itself. `/__gofastr/` paths cannot be listed. |
 | `InsecureTokenInURL` | Lets `service open --print` print a one-shot sign-in URL, for a headless machine reached over an SSH tunnel. |
 
-Other devices still get `401` on every path outside `OpenPrefixes`: the
-session cookie comes only from `service open`. To serve other people on
-the network, run the app as a normal server; see
+A request whose `Host` is neither loopback nor in `AllowHosts` gets
+`403` before anything else. Past that, other devices still get `401` on
+every path outside `OpenPrefixes` except the sign-in endpoint,
+`/__gofastr/service/login`, which trades the one-time token
+`service open` makes for the session cookie. To serve
+other people on the network, run the app as a normal server; see
 [Local network](local-network.md).
 
 ## Agents over MCP

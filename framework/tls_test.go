@@ -20,6 +20,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/DonaldMurillo/gofastr/core/router"
 	"github.com/DonaldMurillo/gofastr/framework/localrun"
 )
 
@@ -261,16 +262,7 @@ func TestTLSLocalCA(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	pool := x509.NewCertPool()
-	if !pool.AppendCertsFromPEM(caPEM) {
-		t.Fatalf("ca.crt holds no certificate:\n%s", caPEM)
-	}
-	client := &http.Client{Timeout: 5 * time.Second, Transport: &http.Transport{
-		TLSClientConfig: &tls.Config{RootCAs: pool},
-		DialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
-			return (&net.Dialer{}).DialContext(ctx, network, addr)
-		},
-	}}
+	client := trustingClient(t, caPEM, addr)
 	_, port, _ := net.SplitHostPort(addr)
 	for _, host := range []string{"127.0.0.1", "localhost", "shop.local"} {
 		resp, err := client.Get("https://" + net.JoinHostPort(host, port) + "/healthz")
@@ -294,6 +286,52 @@ func TestTLSLocalCA(t *testing.T) {
 	}
 	if strings.Contains(string(body), "PRIVATE") {
 		t.Error("the download carries the private key")
+	}
+}
+
+// LocalCA serves no version below TLS 1.2.
+func TestTLSLocalCASetsFloor(t *testing.T) {
+	app := NewApp(WithTLS(TLSConfig{LocalCA: &LocalCAConfig{Dir: filepath.Join(t.TempDir(), "ca")}}))
+	cfg, err := app.serverTLSConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.MinVersion != tls.VersionTLS12 {
+		t.Fatalf("MinVersion = %#x, want TLS 1.2 (%#x)", cfg.MinVersion, tls.VersionTLS12)
+	}
+}
+
+// trustingClient trusts only caPEM and dials addr whatever the URL's host.
+func trustingClient(t *testing.T, caPEM []byte, addr string) *http.Client {
+	t.Helper()
+	pool := x509.NewCertPool()
+	if !pool.AppendCertsFromPEM(caPEM) {
+		t.Fatalf("ca.crt holds no certificate:\n%s", caPEM)
+	}
+	return &http.Client{Timeout: 5 * time.Second, Transport: &http.Transport{
+		TLSClientConfig: &tls.Config{RootCAs: pool},
+		DialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
+			return (&net.Dialer{}).DialContext(ctx, network, addr)
+		},
+	}}
+}
+
+// The certificate download stays at LocalCACertPath, the path the startup
+// log names, when the app's router carries a prefix.
+func TestLocalCACertPathIgnoresTheRouterPrefix(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "ca")
+	addr, _ := serveOn(t, NewApp(WithRouter(router.New().Group("/app")), WithTLS(TLSConfig{LocalCA: &LocalCAConfig{Dir: dir}})))
+	caPEM, err := os.ReadFile(filepath.Join(dir, "ca.crt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := trustingClient(t, caPEM, addr).Get("https://" + addr + LocalCACertPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Errorf("%s under a prefixed router: status %d", LocalCACertPath, resp.StatusCode)
 	}
 }
 
@@ -323,6 +361,8 @@ func TestTLSConfigRefused(t *testing.T) {
 		"config no cert":        {TLSConfig{Config: &tls.Config{}}, "no certificate"},
 		"missing cert file":     {TLSConfig{CertFile: filepath.Join(dir, "nope.pem"), KeyFile: keyFile}, "TLS certificate"},
 		"files and local ca":    {TLSConfig{CertFile: certFile, KeyFile: keyFile, LocalCA: &LocalCAConfig{Dir: dir}}, "exactly one"},
+		"autocert and local ca": {TLSConfig{AutoCert: &AutoCertConfig{Domains: []string{"example.com"}, CacheDir: dir}, LocalCA: &LocalCAConfig{Dir: dir}}, "exactly one"},
+		"config and local ca":   {TLSConfig{Config: &tls.Config{Certificates: certs}, LocalCA: &LocalCAConfig{Dir: dir}}, "exactly one"},
 		"local ca no dir":       {TLSConfig{LocalCA: &LocalCAConfig{}}, "needs Dir"},
 		"local ca public host":  {TLSConfig{LocalCA: &LocalCAConfig{Dir: filepath.Join(dir, "ca"), Hosts: []string{"shop.example.com"}}}, "public authority"},
 	} {

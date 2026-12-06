@@ -38,6 +38,7 @@ type Battery struct {
 	cancel  context.CancelFunc
 	started chan struct{}
 	resp    *responder
+	stopped bool
 
 	// open and addrs are seams for tests.
 	open  func() ([]conn, error)
@@ -82,6 +83,7 @@ func (b *Battery) OnStart(context.Context) error { return nil }
 // other devices forget it at once.
 func (b *Battery) OnStop(context.Context) error {
 	b.mu.Lock()
+	b.stopped = true
 	cancel, started := b.cancel, b.started
 	b.mu.Unlock()
 	if cancel == nil {
@@ -111,6 +113,12 @@ func (b *Battery) ready(addr string) {
 	ctx, cancel := context.WithCancel(context.Background())
 	started := make(chan struct{})
 	b.mu.Lock()
+	if b.stopped {
+		// The app began shutting down while it became ready.
+		b.mu.Unlock()
+		cancel()
+		return
+	}
 	b.cancel, b.started = cancel, started
 	b.mu.Unlock()
 	go func() {
@@ -126,15 +134,16 @@ func (b *Battery) run(ctx context.Context, bound netip.Addr, port string) {
 		}
 	}()
 	conns, err := b.open()
-	if err != nil {
+	if len(conns) == 0 {
 		b.logger.Error("mdns: cannot listen for multicast DNS; not announcing", "name", b.host, "error", err)
 		return
 	}
+	if err != nil {
+		b.logger.Warn("mdns: announcing over one IP version only", "name", b.host, "error", err)
+	}
 	r := newResponder(b.host+".", conns, b.addrs(bound), b.logger)
 	if err := r.start(ctx); err != nil {
-		if errors.Is(err, ErrNameTaken) {
-			b.logger.Error("mdns: another device already answers for this name; pick another Config.Name", "name", b.host)
-		}
+		b.logStartFailure(err)
 		return
 	}
 	b.mu.Lock()
@@ -145,6 +154,15 @@ func (b *Battery) run(ctx context.Context, bound netip.Addr, port string) {
 		scheme = "https"
 	}
 	b.logger.Info("mdns: announcing the app on the local network", "url", scheme+"://"+net.JoinHostPort(b.host, port))
+}
+
+func (b *Battery) logStartFailure(err error) {
+	switch {
+	case errors.Is(err, ErrNameTaken):
+		b.logger.Error("mdns: another device already answers for this name; pick another Config.Name", "name", b.host)
+	case !errors.Is(err, context.Canceled):
+		b.logger.Error("mdns: not announcing", "name", b.host, "error", err)
+	}
 }
 
 // boundAddr splits a listen address; an unspecified host is returned as

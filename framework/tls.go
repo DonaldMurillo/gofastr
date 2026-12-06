@@ -192,7 +192,7 @@ func (a *App) tlsFromLocalCA(lc *LocalCAConfig) (*tls.Config, error) {
 	if err != nil {
 		return nil, fmt.Errorf("framework: TLS LocalCA: %w", err)
 	}
-	a.localCAOnce.Do(func() { a.router.Get(LocalCACertPath, localCACertHandler(ca.CertPEM())) })
+	a.localCAOnce.Do(func() { a.router.HandleAbsolute(http.MethodGet, LocalCACertPath, localCACertHandler(ca.CertPEM())) })
 	a.Logger().Info("serving HTTPS from a local certificate authority; install its certificate on each device that opens the app",
 		"ca_cert", filepath.Join(lc.Dir, localca.CertFile),
 		"download", LocalCACertPath,

@@ -1,7 +1,10 @@
 package mdns
 
 import (
+	"cmp"
+	"errors"
 	"net/netip"
+	"slices"
 	"strings"
 
 	"golang.org/x/net/dns/dnsmessage"
@@ -34,37 +37,39 @@ func (r records) of(t dnsmessage.Type) []netip.Addr {
 	return out
 }
 
-// reply answers query when it asks for name, or returns nil. A legacy
-// querier (one not on port 5353) gets its ID and questions back and short
-// TTLs without the cache-flush bit, as RFC 6762 section 6.7 asks.
-func reply(query []byte, legacy bool, rec records) []byte {
+// reply answers query when it asks for name, or returns nil. unicast is
+// true when the querier asked for a unicast answer: a legacy querier (one
+// not on port 5353), which gets its ID and questions back and short TTLs
+// without the cache-flush bit (RFC 6762 section 6.7), or a query whose
+// questions all set the QU bit (section 5.4).
+func reply(query []byte, legacy bool, rec records) (msg []byte, unicast bool) {
 	var p dnsmessage.Parser
 	h, err := p.Start(query)
 	if err != nil || h.Response || h.OpCode != 0 {
-		return nil
+		return nil, false
 	}
 	qs, err := p.AllQuestions()
 	if err != nil {
-		return nil
+		return nil, false
 	}
-	asked, want := ours(qs, rec.name)
+	want, qu := ours(qs, rec.name)
 	answers, extra := split(rec, want)
 	if len(answers) == 0 {
-		return nil
+		return nil, false
 	}
 	hdr := dnsmessage.Header{Response: true, Authoritative: true}
 	if legacy {
 		hdr.ID = h.ID
-		return build(hdr, asked, rec.name, answers, extra, nil, legacyTTL, dnsmessage.ClassINET)
+		return build(hdr, qs, rec.name, answers, extra, nil, legacyTTL, dnsmessage.ClassINET), true
 	}
-	return build(hdr, nil, rec.name, answers, extra, nil, hostTTL, dnsmessage.ClassINET|cacheFlush)
+	return build(hdr, nil, rec.name, answers, extra, nil, hostTTL, dnsmessage.ClassINET|cacheFlush), qu
 }
 
-// ours keeps the questions that ask for name's addresses, and the address
-// types they ask for.
-func ours(qs []dnsmessage.Question, name string) ([]dnsmessage.Question, map[dnsmessage.Type]bool) {
-	var asked []dnsmessage.Question
-	want := map[dnsmessage.Type]bool{}
+// ours is the address types the questions ask of name, and whether every
+// such question sets the QU bit.
+func ours(qs []dnsmessage.Question, name string) (want map[dnsmessage.Type]bool, qu bool) {
+	want = map[dnsmessage.Type]bool{}
+	qu = true
 	for _, q := range qs {
 		class := q.Class &^ unicastResponse
 		if !sameName(q.Name.String(), name) || (class != dnsmessage.ClassINET && class != dnsmessage.ClassANY) {
@@ -78,9 +83,9 @@ func ours(qs []dnsmessage.Question, name string) ([]dnsmessage.Question, map[dns
 		default:
 			continue
 		}
-		asked = append(asked, q)
+		qu = qu && q.Class&unicastResponse != 0
 	}
-	return asked, want
+	return want, qu && len(want) > 0
 }
 
 // split puts the asked-for address types in answers and the rest in the
@@ -103,51 +108,103 @@ func announcement(rec records, ttl uint32) []byte {
 }
 
 // probe asks whether anyone holds name, proposing addr in the authority
-// section (RFC 6762 section 8.1).
+// section (RFC 6762 section 8.1). It leaves the QU bit clear, so a device
+// that holds the name answers by multicast: a unicast answer to port 5353
+// can be handed to the OS's responder on the same port and never reach
+// this one.
 func probe(rec records) []byte {
 	name, err := dnsmessage.NewName(rec.name)
 	if err != nil {
 		return nil
 	}
-	q := []dnsmessage.Question{{Name: name, Type: dnsmessage.TypeALL, Class: dnsmessage.ClassINET | unicastResponse}}
+	q := []dnsmessage.Question{{Name: name, Type: dnsmessage.TypeALL, Class: dnsmessage.ClassINET}}
 	return build(dnsmessage.Header{}, q, rec.name, nil, nil, rec.addr, hostTTL, dnsmessage.ClassINET)
 }
 
-// claims reports whether msg is a response that holds a record for name.
-func claims(msg []byte, name string) bool {
-	var p dnsmessage.Parser
-	h, err := p.Start(msg)
-	if err != nil || !h.Response || p.SkipAllQuestions() != nil {
-		return false
-	}
-	sections := []struct {
-		header func() (dnsmessage.ResourceHeader, error)
-		skip   func() error
-	}{{p.AnswerHeader, p.SkipAnswer}, {p.AuthorityHeader, p.SkipAuthority}, {p.AdditionalHeader, p.SkipAdditional}}
-	for _, sec := range sections {
-		found, ok := sectionClaims(sec.header, sec.skip, name)
-		if found || !ok {
-			return found
-		}
-	}
-	return false
+// heard is what one message says about a name's addresses.
+type heard struct {
+	response bool
+	// claimed are the addresses a response gives the name, in any section.
+	claimed []netip.Addr
+	// proposed are the addresses a probe proposes for the name in its
+	// authority section.
+	proposed []netip.Addr
 }
 
-// sectionClaims walks one section; ok is false when a record would not
-// parse.
-func sectionClaims(header func() (dnsmessage.ResourceHeader, error), skip func() error, name string) (found, ok bool) {
+// hear reads what msg says about name; ok is false when it does not parse.
+func hear(msg []byte, name string) (h heard, ok bool) {
+	var p dnsmessage.Parser
+	hdr, err := p.Start(msg)
+	if err != nil || p.SkipAllQuestions() != nil {
+		return heard{}, false
+	}
+	h.response = hdr.Response
+	sections := []struct {
+		header    func() (dnsmessage.ResourceHeader, error)
+		skip      func() error
+		authority bool
+	}{{p.AnswerHeader, p.SkipAnswer, false}, {p.AuthorityHeader, p.SkipAuthority, true}, {p.AdditionalHeader, p.SkipAdditional, false}}
+	for _, sec := range sections {
+		addrs, ok := sectionAddrs(&p, sec.header, sec.skip, name)
+		if !ok {
+			return h, false
+		}
+		if h.response {
+			h.claimed = append(h.claimed, addrs...)
+		} else if sec.authority {
+			h.proposed = addrs
+		}
+	}
+	return h, true
+}
+
+// sectionAddrs reads one section's A and AAAA records for name, leaving
+// out TTL 0 goodbyes, which give a name up; ok is false when a record does
+// not parse.
+func sectionAddrs(p *dnsmessage.Parser, header func() (dnsmessage.ResourceHeader, error), skip func() error, name string) (out []netip.Addr, ok bool) {
 	for {
 		rh, err := header()
 		if err != nil {
-			return false, true
+			return out, errors.Is(err, dnsmessage.ErrSectionDone)
 		}
-		if sameName(rh.Name.String(), name) && (rh.Type == dnsmessage.TypeA || rh.Type == dnsmessage.TypeAAAA) {
-			return true, true
+		if !sameName(rh.Name.String(), name) || (rh.Type != dnsmessage.TypeA && rh.Type != dnsmessage.TypeAAAA) {
+			if skip() != nil {
+				return out, false
+			}
+			continue
 		}
-		if skip() != nil {
-			return false, false
+		a, err := addrBody(p, rh.Type)
+		if err != nil {
+			return out, false
+		}
+		if rh.TTL > 0 {
+			out = append(out, a)
 		}
 	}
+}
+
+func addrBody(p *dnsmessage.Parser, t dnsmessage.Type) (netip.Addr, error) {
+	if t == dnsmessage.TypeA {
+		r, err := p.AResource()
+		return netip.AddrFrom4(r.A), err
+	}
+	r, err := p.AAAAResource()
+	return netip.AddrFrom16(r.AAAA).Unmap(), err
+}
+
+// rank compares two probes' proposals for one name the way RFC 6762
+// section 8.2 breaks a tie: each sorted, A before AAAA and then by
+// address bytes, the first difference decides and a list that runs out
+// first is the lower. Below zero, ours loses.
+func rank(ours, theirs []netip.Addr) int {
+	a := slices.SortedFunc(slices.Values(ours), netip.Addr.Compare)
+	b := slices.SortedFunc(slices.Values(theirs), netip.Addr.Compare)
+	for i := 0; i < len(a) && i < len(b); i++ {
+		if c := a[i].Compare(b[i]); c != 0 {
+			return c
+		}
+	}
+	return cmp.Compare(len(a), len(b))
 }
 
 func build(h dnsmessage.Header, qs []dnsmessage.Question, owner string, answers, extra, authority []netip.Addr, ttl uint32, class dnsmessage.Class) []byte {

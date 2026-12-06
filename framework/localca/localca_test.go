@@ -8,11 +8,13 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/asn1"
 	"errors"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -43,22 +45,47 @@ func pool(ca *CA) *x509.CertPool {
 // same CA.
 func TestOpenMintsOnceAndKeepsTheKeyPrivate(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "ca")
-	fps := openRacing(t, dir, 8)
+	first, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Before any later Open could tighten them.
+	checkModes(t, dir)
+	fps := openRacing(t, filepath.Join(t.TempDir(), "racing"), 8)
+	if len(fps) == 0 {
+		t.Fatal("no racing opens")
+	}
+	if runtime.GOOS != "windows" {
+		// A ca.pem loosened since is tightened on the next Open.
+		if err := os.Chmod(filepath.Join(dir, KeyFile), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
 	again, err := Open(dir)
-	if err != nil || again.Fingerprint() != fps[0] {
-		t.Fatalf("reopen: %v, %s", err, again.Fingerprint())
+	if err != nil {
+		t.Fatalf("reopen: %v", err)
+	}
+	if again.Fingerprint() != first.Fingerprint() {
+		t.Fatalf("reopen read another CA: %s, want %s", again.Fingerprint(), first.Fingerprint())
 	}
 	pub, _ := os.ReadFile(filepath.Join(dir, CertFile))
 	if strings.Contains(string(pub), "PRIVATE KEY") || string(pub) != string(again.CertPEM()) {
 		t.Errorf("%s is not the certificate alone:\n%s", CertFile, pub)
 	}
+	checkModes(t, dir)
+}
+
+func checkModes(t *testing.T, dir string) {
+	t.Helper()
 	if runtime.GOOS == "windows" {
 		return
 	}
 	for name, want := range map[string]os.FileMode{".": 0o700, KeyFile: 0o600, CertFile: 0o644} {
 		fi, err := os.Stat(filepath.Join(dir, name))
-		if err != nil || fi.Mode().Perm() != want {
-			t.Errorf("%s: %v mode %v, want %v", name, err, fi.Mode().Perm(), want)
+		if err != nil {
+			t.Errorf("%s: %v", name, err)
+		} else if fi.Mode().Perm() != want {
+			t.Errorf("%s: mode %v, want %v", name, fi.Mode().Perm(), want)
 		}
 	}
 }
@@ -157,6 +184,63 @@ func TestCANeverVouchesForAPublicName(t *testing.T) {
 	}
 }
 
+// The CA's limits make a certificate its key signs for anything but a
+// local TLS server fail verification, even when Issue is bypassed: mail,
+// client and code-signing certificates included.
+func TestStolenCAKeyCannotSignAnythingElse(t *testing.T) {
+	ca, _ := openCA(t)
+	for name, tc := range map[string]struct {
+		forged *x509.Certificate
+		usage  x509.ExtKeyUsage
+	}{
+		"mail":         {&x509.Certificate{EmailAddresses: []string{"ceo@bank.example.com"}, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageEmailProtection}}, x509.ExtKeyUsageEmailProtection},
+		"client":       {&x509.Certificate{URIs: []*url.URL{{Scheme: "https", Host: "bank.example.com"}}, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}}, x509.ExtKeyUsageClientAuth},
+		"code signing": {&x509.Certificate{ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageCodeSigning}}, x509.ExtKeyUsageCodeSigning},
+	} {
+		if _, err := forge(t, ca, tc.forged).Verify(x509.VerifyOptions{Roots: pool(ca), KeyUsages: []x509.ExtKeyUsage{tc.usage}}); err == nil {
+			t.Errorf("a forged %s certificate verified", name)
+		}
+	}
+	if len(ca.cert.PermittedEmailAddresses) == 0 || len(ca.cert.PermittedURIDomains) == 0 {
+		t.Errorf("the CA permits any email address or URI: %v %v", ca.cert.PermittedEmailAddresses, ca.cert.PermittedURIDomains)
+	}
+}
+
+// The name constraints extension is critical, so a client that does not
+// understand it refuses the CA instead of ignoring the limits.
+func TestNameConstraintsAreCritical(t *testing.T) {
+	ca, _ := openCA(t)
+	oid := asn1.ObjectIdentifier{2, 5, 29, 30}
+	for _, ext := range ca.cert.Extensions {
+		if ext.Id.Equal(oid) {
+			if !ext.Critical {
+				t.Error("the name constraints extension is not critical")
+			}
+			return
+		}
+	}
+	t.Error("the CA has no name constraints extension")
+}
+
+// A ca.pem that holds a CA without those limits is refused, not used.
+func TestOpenRefusesAnUnlimitedCA(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "ca")
+	key, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	tmpl := &x509.Certificate{SerialNumber: serial(), Subject: pkix.Name{CommonName: "loose"}, NotBefore: time.Now(), NotAfter: time.Now().Add(time.Hour),
+		IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign}
+	der, _ := x509.CreateCertificate(rand.Reader, tmpl, tmpl, key.Public(), key)
+	keyDER, _ := x509.MarshalPKCS8PrivateKey(key)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, KeyFile), append(pemBlock("CERTIFICATE", der), pemBlock("PRIVATE KEY", keyDER)...), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Open(dir); err == nil || !strings.Contains(err.Error(), "not limited") {
+		t.Errorf("Open of an unlimited CA: %v", err)
+	}
+}
+
 // The CA's name constraints make a certificate its key signs for a public
 // name or address fail verification, even when Issue is bypassed.
 func TestStolenCAKeyCannotImpersonateAPublicSite(t *testing.T) {
@@ -183,7 +267,9 @@ func forge(t *testing.T, ca *CA, tmpl *x509.Certificate) *x509.Certificate {
 	tmpl.SerialNumber = serial()
 	tmpl.Subject = pkix.Name{CommonName: "forged"}
 	tmpl.NotBefore, tmpl.NotAfter = time.Now().Add(-time.Hour), time.Now().Add(time.Hour)
-	tmpl.ExtKeyUsage = []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}
+	if tmpl.ExtKeyUsage == nil {
+		tmpl.ExtKeyUsage = []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}
+	}
 	der, err := x509.CreateCertificate(rand.Reader, tmpl, ca.cert, key.Public(), ca.key)
 	if err != nil {
 		t.Fatal(err)
@@ -238,7 +324,8 @@ func TestServerRenews(t *testing.T) {
 	ca, _ := openCA(t)
 	now := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
 	addrs := []string{"192.168.1.20"}
-	s, err := newServer(ca, []string{"shop.local"}, nil, func() time.Time { return now }, func() []string { return addrs })
+	var scanErr error
+	s, err := newServer(ca, []string{"shop.local"}, nil, func() time.Time { return now }, func() ([]string, error) { return addrs, scanErr })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -256,6 +343,12 @@ func TestServerRenews(t *testing.T) {
 	if moved == first || moved.Leaf.IPAddresses[0].String() != "192.168.1.21" {
 		t.Errorf("did not follow the new address: %v", moved.Leaf.IPAddresses)
 	}
+	addrs, scanErr = nil, errors.New("interfaces unreadable")
+	now = now.Add(time.Minute)
+	if c, _ := s.GetCertificate(nil); c != moved {
+		t.Error("a failed look at the interfaces dropped the machine's addresses")
+	}
+	addrs, scanErr = []string{"192.168.1.21"}, nil
 	now = now.Add(leafLifetime / 2)
 	if c, _ := s.GetCertificate(nil); c != moved {
 		t.Error("reissued at half its life")
@@ -289,9 +382,49 @@ func TestDefaultHostsArePermitted(t *testing.T) {
 	if got := localName("My-Mac"); got != "my-mac.local" {
 		t.Errorf("localName(My-Mac) = %q", got)
 	}
-	for _, h := range []string{"box.example.com", "under_score", ""} {
-		if got := localName(h); got != "" {
-			t.Errorf("localName(%q) = %q", h, got)
+	for h, want := range map[string]string{"box.example.com": "box.local", "NAS.home.arpa.": "nas.local", "shop.local": "shop.local", "under_score": "", "": ""} {
+		if got := localName(h); got != want {
+			t.Errorf("localName(%q) = %q, want %q", h, got, want)
 		}
+	}
+}
+
+// A CA past its end issues nothing, rather than a certificate that ended
+// before it began.
+func TestExpiredCAIssuesNothing(t *testing.T) {
+	ca, _ := openCA(t)
+	if _, err := ca.Issue([]string{"shop.local"}, ca.cert.NotAfter.Add(-time.Hour)); err != nil {
+		t.Errorf("an hour before the CA ends: %v", err)
+	}
+	if _, err := ca.Issue([]string{"shop.local"}, ca.cert.NotAfter); err == nil || !strings.Contains(err.Error(), "expired") {
+		t.Errorf("at the CA's end: %v", err)
+	}
+}
+
+// A CA minted when the lists were shorter refuses a configured host its
+// own constraints leave out, which a device would refuse too, and leaves
+// out a machine address it cannot cover instead of failing.
+func TestCAKeepsTheListsItWasMintedWith(t *testing.T) {
+	domains, ranges := PermittedDomains, PermittedRanges
+	PermittedDomains, PermittedRanges = []string{"local", "localhost"}, PermittedRanges[:1]
+	ca, _ := openCA(t)
+	PermittedDomains, PermittedRanges = domains, ranges
+	if _, err := ca.Issue([]string{"shop.local", "127.0.0.1"}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	for _, h := range []string{"nas.home.arpa", "192.168.1.20"} {
+		if _, err := ca.Issue([]string{"shop.local", h}, time.Now()); err == nil {
+			t.Errorf("issued for %s, outside the CA's own constraints", h)
+		}
+		if _, err := NewServer(ca, []string{h}, nil); err == nil {
+			t.Errorf("NewServer took %s", h)
+		}
+	}
+	s, err := newServer(ca, []string{"shop.local"}, nil, time.Now, func() ([]string, error) { return []string{"127.0.0.1", "192.168.1.20"}, nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(s.Hosts(), ","); got != "shop.local,127.0.0.1" {
+		t.Errorf("hosts %s", got)
 	}
 }
