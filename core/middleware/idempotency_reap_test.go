@@ -3,7 +3,10 @@ package middleware
 import (
 	"context"
 	"errors"
+	"net/http"
+	"strconv"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -34,6 +37,51 @@ func TestMemoryIdempotencyReapsExpired(t *testing.T) {
 			t.Errorf("live claim %q was reaped", k)
 		}
 	}
+}
+
+func TestMemoryIdempotencyBeginBoundsReapExpiryChecks(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		expired int
+		spare   int
+		wait    time.Duration
+	}{
+		{name: "at-capacity-live", wait: idemReapEvery / 2},
+		{name: "at-capacity-with-expired", expired: 3, wait: idemReapEvery / 2},
+		{name: "periodic-with-expired", expired: 3, spare: 1, wait: 2 * idemReapEvery},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			checkBeginReapExpiryBudget(t, tc.expired, tc.spare, tc.wait)
+		})
+	}
+}
+
+func checkBeginReapExpiryBudget(t *testing.T, expired, spare int, wait time.Duration) {
+	t.Helper()
+	synctest.Test(t, func(t *testing.T) {
+		const entries = defaultMaxIdemEntries / 10
+		s := NewMemoryIdempotencyStore(idemReapEvery/4,
+			WithMemoryStoreMaxEntries(entries+spare),
+			WithMemoryIdempotencyInFlightTTL(3*idemReapEvery)).(*memoryIdempotencyStore)
+		resp := &IdempotentResponse{Status: http.StatusCreated}
+		for i := range entries {
+			key := strconv.Itoa(i)
+			claimIdempotencyKey(t, s, key)
+			if i < expired {
+				if err := s.Finish(t.Context(), key, "fp", resp); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		time.Sleep(wait)
+
+		checks := 0
+		s.expiryChecks = &checks
+		claimIdempotencyKey(t, s, "new")
+		if limit := expired + 1; checks == 0 || checks > limit {
+			t.Fatalf("expiry checks for Begin = %d, want 1..%d", checks, limit)
+		}
+	})
 }
 
 // SQLite compares expires_at as text, so the store binds UTC: a local
