@@ -43,8 +43,9 @@ OpenAPI does not allow separate path items that differ only in wildcard names,
 such as `/files/{file}` and `/files/{path}`. When a catch-all would create
 such a path item or would repeat a method on the same path item, it goes under
 `x-gofastr-catch-all-operations` instead. The single-segment operation, if
-present, keeps its standard method key. Catch-all routes with matching
-parameter names and distinct methods stay under standard method keys.
+present, keeps its standard method key. A catch-all stays under a standard
+method key when its normalized template matches the path item's template and
+no single-segment operation of the same method uses that template shape.
 
 The extension uses lowercase method keys (such as `get`). Each entry contains
 `path` (the catch-all's OpenAPI template) and `operation` (the complete OpenAPI
