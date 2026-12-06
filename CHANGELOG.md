@@ -529,7 +529,7 @@ few lines, and link the PR or the docs page for the rest.
 ### Fixed
 
 - **`store.Computed`** snapshots its dependencies at declaration, so later changes
-  to the caller's slice cannot alter the rendered dependency list. ([#N](url))
+  to the caller's slice cannot alter the rendered dependency list. ([#1024](https://github.com/DonaldMurillo/gofastr/pull/1024))
 - **BREAKING:** `gofastr harness` reads `export KEY=value` and decodes
   double-quoted escapes in `.harness-secrets/env`. A provider-key line
   with an unclosed quote, a trailing backslash inside double quotes, or
