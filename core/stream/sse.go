@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"mime"
 	"net/http"
 	"strings"
 	"sync"
@@ -44,7 +45,7 @@ func (s *SSEWriter) ensureHeaders() {
 	}
 	s.init = true
 	h := s.w.Header()
-	if _, ok := h["Content-Type"]; !ok {
+	if mediaType, _, err := mime.ParseMediaType(h.Get("Content-Type")); err != nil || mediaType != "text/event-stream" {
 		h.Set("Content-Type", "text/event-stream")
 	}
 	if _, ok := h["Cache-Control"]; !ok {
