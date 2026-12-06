@@ -4,9 +4,11 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/DonaldMurillo/gofastr/core/handler"
+	"github.com/DonaldMurillo/gofastr/core/router"
 	"github.com/DonaldMurillo/gofastr/core/schema"
 )
 
@@ -89,6 +91,151 @@ func TestPathParamConversion(t *testing.T) {
 	}
 	if !found {
 		t.Fatal("missing path parameter 'id'")
+	}
+}
+
+func TestAddPathCatchAll(t *testing.T) {
+	for _, tc := range []struct {
+		name, pattern string
+		declared      bool
+		wantType      string
+	}{
+		{name: "synthesized", pattern: "/files/{path...}", wantType: "string"},
+		{name: "declared", pattern: "/files/{path...}", declared: true, wantType: "integer"},
+		{name: "single-segment control", pattern: "/files/{path}", wantType: "string"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			checkCatchAllParameter(t, tc.pattern, tc.wantType, tc.declared)
+		})
+	}
+}
+
+func checkCatchAllParameter(t *testing.T, pattern, wantType string, declared bool) {
+	t.Helper()
+	spec := NewSpec("API", "1")
+	op := NewOperation()
+	if declared {
+		op.AddParameter("path", "path", "A file.", true, map[string]any{"type": wantType})
+	}
+	spec.AddPath(http.MethodGet, pattern, *op)
+	paths := spec.Build()["paths"].(map[string]map[string]any)
+	item, found := paths["/files/{path}"]
+	if !found {
+		t.Fatalf("paths = %v, want /files/{path}", paths)
+	}
+	params := item["get"].(map[string]any)["parameters"].([]map[string]any)
+	if len(params) != 1 || params[0]["name"] != "path" || params[0]["in"] != "path" || params[0]["required"] != true {
+		t.Fatalf("parameters = %v, want exactly one required path parameter named path", params)
+	}
+	if got := params[0]["schema"].(map[string]any)["type"]; got != wantType {
+		t.Errorf("parameter type = %v, want %q", got, wantType)
+	}
+	desc, _ := params[0]["description"].(string)
+	if strings.Contains(desc, catchAllDescription) != router.IsCatchAllParam(pattern, "path") {
+		t.Errorf("parameter description = %q, does not match router catch-all status for %q", desc, pattern)
+	}
+	if declared && (!strings.HasPrefix(desc, "A file.") || op.Parameters[0]["description"] != "A file.") {
+		t.Errorf("parameter description = %q, original = %q, want to preserve the declared description", desc, op.Parameters[0]["description"])
+	}
+}
+
+func TestAddPathCatchAllOverlap(t *testing.T) {
+	for _, tc := range []struct {
+		name, single  string
+		catchAllFirst bool
+	}{
+		{name: "single first", single: "/files/{path}"},
+		{name: "catch-all first", single: "/files/{path}", catchAllFirst: true},
+		{name: "different parameter names", single: "/files/{file}", catchAllFirst: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			spec := NewSpec("API", "1")
+			single := Operation{OperationID: "single"}
+			catchAll := Operation{OperationID: "catchAll"}
+			const route = "/files/{path...}"
+			if tc.catchAllFirst {
+				spec.AddPath(http.MethodGet, route, catchAll)
+				spec.AddPath(http.MethodGet, tc.single, single)
+			} else {
+				spec.AddPath(http.MethodGet, tc.single, single)
+				spec.AddPath(http.MethodGet, route, catchAll)
+			}
+			spec.AddPath(http.MethodPost, tc.single, single)
+
+			checkCatchAllOverlap(t, spec, tc.single)
+		})
+	}
+}
+
+func checkCatchAllOverlap(t *testing.T, spec *Spec, single string) {
+	t.Helper()
+	paths := spec.Build()["paths"].(map[string]map[string]any)
+	if len(paths) != 1 || paths[single] == nil {
+		t.Fatalf("path keys = %v, want only %s", keys(paths), single)
+	}
+	item := paths[single]
+	if get, _ := item["get"].(map[string]any); get["operationId"] != "single" {
+		t.Fatalf("standard GET = %v, want single-segment operation", get)
+	}
+	fallbacks, _ := item[catchAllOperationsKey].(map[string]map[string]any)
+	fallback := fallbacks["get"]
+	op, _ := fallback["operation"].(map[string]any)
+	if fallback["path"] != "/files/{path}" || op["operationId"] != "catchAll" {
+		t.Fatalf("overlapping GET = %v, want catch-all operation and its template", fallback)
+	}
+	if _, found := fallbacks["post"]; found || item["post"] == nil {
+		t.Errorf("uncontested POST should stay a standard operation: %v", item)
+	}
+}
+
+func TestAddPathCatchAllOverlapAcrossMethods(t *testing.T) {
+	for _, tc := range []struct {
+		name, single  string
+		catchAllFirst bool
+	}{
+		{name: "single first", single: "/files/{file}"},
+		{name: "catch-all first", single: "/files/{file}", catchAllFirst: true},
+		{name: "matching parameter names", single: "/files/{path}", catchAllFirst: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			spec := NewSpec("API", "1")
+			single := Operation{OperationID: "single"}
+			catchAll := Operation{OperationID: "catchAll"}
+			const route = "/files/{path...}"
+			if tc.catchAllFirst {
+				spec.AddPath(http.MethodPost, route, catchAll)
+				spec.AddPath(http.MethodGet, tc.single, single)
+			} else {
+				spec.AddPath(http.MethodGet, tc.single, single)
+				spec.AddPath(http.MethodPost, route, catchAll)
+			}
+			checkCatchAllOverlapAcrossMethods(t, spec, tc.single)
+		})
+	}
+}
+
+func checkCatchAllOverlapAcrossMethods(t *testing.T, spec *Spec, single string) {
+	t.Helper()
+	const greedy = "/files/{path}"
+	paths := spec.Build()["paths"].(map[string]map[string]any)
+	item := paths[single]
+	if len(paths) != 1 || item == nil {
+		t.Fatalf("path keys = %v, want only %s", keys(paths), single)
+	}
+	if op, _ := item["get"].(map[string]any); op["operationId"] != "single" {
+		t.Fatalf("standard GET = %v, want single-segment operation", op)
+	}
+	fallbacks, _ := item[catchAllOperationsKey].(map[string]map[string]any)
+	if single == greedy {
+		if op, _ := item["post"].(map[string]any); op["operationId"] != "catchAll" || fallbacks["post"] != nil {
+			t.Fatalf("path item = %v, want catch-all POST only as a standard operation", item)
+		}
+		return
+	}
+	fallback := fallbacks["post"]
+	op, _ := fallback["operation"].(map[string]any)
+	if fallback["path"] != greedy || op["operationId"] != "catchAll" || item["post"] != nil {
+		t.Fatalf("path item = %v, want POST only in the extension with the catch-all template", item)
 	}
 }
 
