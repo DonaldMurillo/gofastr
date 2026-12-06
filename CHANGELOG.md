@@ -529,7 +529,7 @@ few lines, and link the PR or the docs page for the rest.
 ### Fixed
 
 - **`stream.SSEWriter`** preserves response headers already set by the caller,
-  such as `Cache-Control: no-store`. (#TBD)
+  such as `Cache-Control: no-store`. ([#1033](https://github.com/DonaldMurillo/gofastr/pull/1033))
 - **`stream.SSEWriter.Flush`** now sends the SSE headers even when called
   before the first event. ([#1023](https://github.com/DonaldMurillo/gofastr/pull/1023))
 - **`ProcessModuleSupervisor.ProxyHandler`** joins all non-empty field lines of
