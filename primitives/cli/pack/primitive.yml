@@ -56,6 +56,7 @@ invariants:
     enforced_by:
       - test: cmd/gofastr/internal/packcmd.TestEnvValuesRoundTrip
       - test: cmd/gofastr/internal/packcmd.TestPackSurfacesDotEnvParseError
+      - test: cmd/gofastr/internal/packcmd.TestPackSurfacesDotEnvOpenError
   - id: secret-output-is-owner-only
     rule: pack -o replaces the output file whole at owner-only permissions, also over an existing file, and warns when the spec carries a JWT secret, a seed password or a DSN dsnredact calls secret, keyword DSNs included.
     enforced_by:
