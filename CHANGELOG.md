@@ -517,7 +517,7 @@ few lines, and link the PR or the docs page for the rest.
 - **`live.Live.ServeHTTP` preserves app route streaming with Kiln's HTML
   fallback enabled.** Non-404 responses pass through as the handler writes and
   flushes; HTML requests that return 404 still receive the widget host page
-  ([#PR](https://github.com/DonaldMurillo/gofastr/pull/PR)).
+  ([#1010](https://github.com/DonaldMurillo/gofastr/pull/1010)).
 
 - **`ui.LineChart`, `ui.PieChart` and `ui.Sparkline` mark their insides
   internal.** Their lines, areas, slices, axis and legend labels, legend
