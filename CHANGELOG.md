@@ -528,6 +528,10 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- **`static.Handler`, `middleware.Compress`, and `ProcessModuleSupervisor.ProxyHandler`**
+  skip space-and-tab-only lines when combining list-valued request headers.
+  For static files, a wholly blank `If-Match` or `If-None-Match` is treated
+  as absent, so the corresponding date precondition can apply.
 - **`stream.SSEWriter.Flush`** now sends the SSE headers even when called
   before the first event. ([#1023](https://github.com/DonaldMurillo/gofastr/pull/1023))
 - **`ProcessModuleSupervisor.ProxyHandler`** joins all non-empty field lines of
