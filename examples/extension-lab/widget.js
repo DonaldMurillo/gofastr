@@ -50,7 +50,8 @@
 
   document.getElementById("save").addEventListener("click", function () { submit(note.value); });
   note.addEventListener("keydown", function (event) {
-    if (event.key === "Enter" && (event.ctrlKey || event.metaKey) && !event.isComposing) {
+    if (event.isComposing || event.keyCode === 229) return;
+    if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
       event.preventDefault();
       submit(note.value);
     }
