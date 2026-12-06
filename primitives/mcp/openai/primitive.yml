@@ -1,0 +1,17 @@
+primitive: mcp.openai
+summary: Opt-in OpenAI MCP Extensions metadata helpers.
+code:
+  - core/mcp/openai/
+docs:
+  - framework/docs/content/agent-host.md
+invariants:
+  - id: entrypoints-validated
+    rule: Entrypoints returns fresh metadata and rejects unknown or repeated entrypoint types and invalid file extensions.
+    enforced_by:
+      - test: core/mcp/openai.TestEntrypointsWire
+      - test: core/mcp/openai.TestInvalidEntrypoints
+  - id: display-modes-validated
+    rule: DisplayMetadata returns fresh metadata with supported modes and rejects invalid or incompatible declarations.
+    enforced_by:
+      - test: core/mcp/openai.TestDisplayMetadataWire
+      - test: core/mcp/openai.TestDisplayMetadataValidation
