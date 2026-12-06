@@ -64,6 +64,12 @@ _ = fwApp
 
 On `connect()` and `ui/notifications/host-context-changed`, the inlined widget client automatically applies `hostContext.theme` (`data-theme` + `color-scheme`), `hostContext.styles.variables` (CSS custom properties on `:root`), and `hostContext.styles.css.fonts`. Write your widget CSS against those standard variables with `light-dark()` fallbacks so it fits naturally into light and dark chat hosts.
 
+## OpenAI extension metadata
+
+The optional `core/mcp/openai` package builds metadata for OpenAI's MCP Extensions on top of the standard MCP Apps registration. It has no runtime or SDK dependency. Use `openai.Entrypoints(openai.Global(), openai.Thread())` to construct `mcp.AppConfig.ToolMeta`; check the returned error before registering. Global and thread entrypoint handlers must accept empty arguments. `openai.File(".json")` declares a file entrypoint; only use it with a handler that accepts the upstream file input schema. File URIs are host-owned and must not be interpreted as server filesystem paths. Each entrypoint type may appear at most once.
+
+Use `openai.DisplayMetadata([]openai.DisplayMode{openai.Inline, openai.Fullscreen}, openai.Inline)` to construct resource metadata for `mcp.WithResourceMeta` when registering a UI resource directly. `WithMCPApp` does not yet expose general resource metadata; this helper does not change that API. Display mode metadata belongs on the resource content, not the tool. The helpers validate declarations, not host compatibility or plugin installation. See the [upstream specification](https://github.com/openai/mcp-extensions/blob/main/docs/spec.md) and the `examples/extension-lab` probe.
+
 ## Common mistakes
 
 - **Loading the widget client with `<script src>`:** fails silently inside the chat host's sandboxed iframe. Always use `mcp.WidgetDocument` or inline `mcp.WidgetClientJS()`.
