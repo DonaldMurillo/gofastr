@@ -382,6 +382,7 @@ func TestBoundAddr(t *testing.T) {
 		":8080":               "invalid IP",
 		"192.168.1.20:8080":   "192.168.1.20",
 		"[::ffff:10.0.0.5]:1": "10.0.0.5",
+		"[fe80::1%lan0]:8080": "fe80::1",
 	} {
 		ip, _, ok := boundAddr(addr)
 		if !ok || ip.String() != want {
@@ -390,6 +391,16 @@ func TestBoundAddr(t *testing.T) {
 	}
 	if ip := addrsFor(lanIP)(3); len(ip) != 1 || ip[0] != lanIP {
 		t.Errorf("bound to one address, answered %v", ip)
+	}
+	// Bound to a link-local address, the battery's own records, read back
+	// off the wire without a zone, are still its own.
+	ll, _, _ := boundAddr("[fe80::1%lan0]:8080")
+	r := newResponder("shop.local.", nil, addrsFor(ll), quiet())
+	r.probing.Store(true)
+	own := []netip.Addr{netip.MustParseAddr("fe80::1")}
+	if r.contested(announcement(records{name: "shop.local.", addr: own}, hostTTL), testIface.Index) ||
+		r.contested(probe(records{name: "shop.local.", addr: own}), testIface.Index) {
+		t.Error("a responder bound to a link-local address took its own records for another device's")
 	}
 }
 
