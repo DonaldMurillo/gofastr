@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/DonaldMurillo/gofastr/core/textsafe"
+	"github.com/DonaldMurillo/gofastr/internal/textcut"
 )
 
 // TextOptions tunes the human report.
@@ -200,7 +201,7 @@ func truncate(s string, n int) string {
 	if len(s) <= n {
 		return s
 	}
-	return s[:n-1] + "…"
+	return textcut.Ellipsis(s, n-1)
 }
 
 func wrap(s string, width int, indent string) string {

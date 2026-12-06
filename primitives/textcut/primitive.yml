@@ -1,5 +1,5 @@
 primitive: textcut
-summary: Cutting a string to a byte budget on a rune boundary with an ellipsis, for framework/docs, gofastr docs and framework/slowquery, in internal/textcut.
+summary: Cutting a string to a byte budget on a rune boundary, with or without an ellipsis, in internal/textcut.
 code:
   - internal/textcut/
 invariants:
@@ -8,3 +8,28 @@ invariants:
     enforced_by:
       - test: internal/textcut.TestEllipsisCutsOnARuneBoundary
       - test: internal/textcut.TestEllipsisKeepsStringsAtOrUnderMax
+  - id: prefix-without-marker
+    rule: Prefix returns a string of at most max bytes unchanged, or its first max bytes cut back to a rune boundary without a marker; desktop CheckForUpdates uses it for release notes.
+    enforced_by:
+      - test: internal/textcut.TestPrefixCutsOnARuneBoundaryWithoutMarker
+      - test: battery/desktop.TestUpdateNotesRuneBoundary
+    applies:
+      - battery/desktop/update.go
+  - id: previews-cut-on-a-rune-boundary
+    rule: Kiln chat tool arguments, harness TUI tool arguments, verify snippets, hook TrimOutput, SQLite session first messages, harness HTTP session labels and ui.node.v1 validation previews cut through Ellipsis at their respective byte budgets and keep their display markers.
+    enforced_by:
+      - test: kiln/chat.TestToolCallPreviewRuneBoundary
+      - test: framework/experimental/harness/client/tui.TestToolCallArgsRuneBoundary
+      - test: framework/contracts.TestFindingSnippetRuneBoundary
+      - test: framework/experimental/harness/hook.TestTrimOutputRuneBoundary
+      - test: framework/experimental/harness/session/sqlite.TestFirstMessageRuneBoundary
+      - test: cmd/gofastr/internal/harnesscmd.TestSessionLabelRuneBoundary
+      - test: core-ui/uinodev1.TestValidationPreviewRuneBoundary
+    applies:
+      - kiln/chat/panel.go
+      - framework/experimental/harness/client/tui/terminal.go
+      - framework/contracts/format_text.go
+      - framework/experimental/harness/hook/hook.go
+      - framework/experimental/harness/session/sqlite/sqlite.go
+      - cmd/gofastr/internal/harnesscmd/harness_http.go
+      - core-ui/uinodev1/errors.go

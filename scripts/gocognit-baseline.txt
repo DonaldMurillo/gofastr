@@ -2376,7 +2376,6 @@
 18 framework/experimental/harness/session/sqlite/export_paging_test.go TestExportHoldsEveryEvent
 17 framework/experimental/harness/session/sqlite/redact_security_test.go TestProviderKeyRedaction
 17 framework/experimental/harness/session/sqlite/sessions_mode_security_test.go TestSessionsDBRedOwnerOnly
-17 framework/experimental/harness/session/sqlite/sqlite.go (*Store).ListPastSessions
 19 framework/experimental/harness/skill/registry.go (*Registry).Load
 16 framework/experimental/harness/skill/registry.go (*Registry).MatchesTrigger
 16 framework/experimental/harness/skill/registry_symlink_security_test.go TestSkillTreeSymlinkEscapeRefused

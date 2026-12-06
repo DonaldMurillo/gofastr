@@ -98,11 +98,16 @@ func newUpdateFeedServer(t *testing.T, version string) *updateFeedServer {
 // expiry.
 func newUpdateFeedServerExpiring(t *testing.T, version string, expires time.Time) *updateFeedServer {
 	t.Helper()
+	return newUpdateFeedServerWithNotes(t, version, expires, "What changed")
+}
+
+func newUpdateFeedServerWithNotes(t *testing.T, version string, expires time.Time, notes string) *updateFeedServer {
+	t.Helper()
 	pub, priv, _ := ed25519.GenerateKey(nil)
 	f := update.Feed{
 		Expires: expires.UTC().Format(time.RFC3339),
 		Version: version,
-		Notes:   "What changed",
+		Notes:   notes,
 		Platforms: map[string]update.PlatformEntry{
 			update.PlatformKey(): {URL: "https://example.com/Notes.zip", SHA256: strings.Repeat("0", 64), Size: 1},
 		},
@@ -142,6 +147,20 @@ func updateTestBattery(t *testing.T, feedURL, pubHex, version, bundleName, bundl
 	fp := &fakeUpdatePlatform{version: version, name: bundleName, dir: bundleDir}
 	b.updaterFor().platform = fp
 	return b, fp
+}
+
+func TestUpdateNotesRuneBoundary(t *testing.T) {
+	prefix := strings.Repeat("a", updateNotesLimit-3) + "é"
+	feed := newUpdateFeedServerWithNotes(t, "1.2.0", time.Now().Add(time.Hour), prefix+"本語tail")
+	b, _ := updateTestBattery(t, feed.srv.URL+"/manifest.json", feed.pubHex, "1.0.0", "Notes.app", t.TempDir())
+
+	got, err := b.CheckForUpdates(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Notes != prefix {
+		t.Errorf("update notes length = %d, want %d whole-rune bytes", len(got.Notes), len(prefix))
+	}
 }
 
 func TestUpdateConfigValidation(t *testing.T) {

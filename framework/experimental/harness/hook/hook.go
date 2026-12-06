@@ -8,6 +8,8 @@ import (
 	"os/exec"
 	"sync"
 	"time"
+
+	"github.com/DonaldMurillo/gofastr/internal/textcut"
 )
 
 // Event names a point in a session where hooks run.
@@ -193,10 +195,7 @@ func (r Result) Summary() string {
 	return fmt.Sprintf("hook %s ok in %s", r.Event, r.Duration)
 }
 
-// TrimOutput returns the first n bytes of Output, ellipsizing if cut.
+// TrimOutput returns Output, or its first n bytes cut back to a rune boundary and followed by an ellipsis.
 func (r Result) TrimOutput(n int) string {
-	if len(r.Output) <= n {
-		return r.Output
-	}
-	return r.Output[:n] + "…"
+	return textcut.Ellipsis(r.Output, n)
 }

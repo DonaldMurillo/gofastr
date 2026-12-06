@@ -528,6 +528,11 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- **Text previews cut on a UTF-8 character boundary.** Kiln chat, harness
+  terminal tool calls and browser session labels, SQLite session previews,
+  `hook.Result.TrimOutput`, desktop `CheckForUpdates`, `gofastr verify` snippets
+  and `uinodev1.Validate` errors retain complete characters at their byte limits.
+
 - **`stream.SSEWriter.Flush`** now sends the SSE headers even when called
   before the first event. ([#1023](https://github.com/DonaldMurillo/gofastr/pull/1023))
 - **`ProcessModuleSupervisor.ProxyHandler`** joins all non-empty field lines of

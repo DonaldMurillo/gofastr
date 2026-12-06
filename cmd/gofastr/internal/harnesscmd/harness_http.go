@@ -22,6 +22,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/control/rest"
 	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/control/ws"
 	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/ids"
+	"github.com/DonaldMurillo/gofastr/internal/textcut"
 )
 
 // startHTTPListener serves the REST API, the WebSocket and the chat page on a
@@ -120,10 +121,7 @@ func DeriveListenerSecret() []byte {
 }
 
 func shortSessionLabel(s string) string {
-	if len(s) <= 14 {
-		return s
-	}
-	return s[:14] + "…"
+	return textcut.Ellipsis(s, 14)
 }
 
 func chatPage(w http.ResponseWriter, r *http.Request, sess ids.SessionID, token string) {

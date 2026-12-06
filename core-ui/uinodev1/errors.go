@@ -1,12 +1,17 @@
 package uinodev1
 
-import "fmt"
+import (
+	"fmt"
+	"strings"
+
+	"github.com/DonaldMurillo/gofastr/internal/textcut"
+)
 
 func truncateErrInput(s string) string {
 	if len(s) <= maxErrInputLen {
 		return s
 	}
-	return s[:maxErrInputLen] + "...(truncated)"
+	return strings.TrimSuffix(textcut.Ellipsis(s, maxErrInputLen), "…") + "...(truncated)"
 }
 
 type validationErr struct {

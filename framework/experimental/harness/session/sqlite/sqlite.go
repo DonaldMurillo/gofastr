@@ -19,6 +19,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/internal/secretpat"
 	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/session"
 	"github.com/DonaldMurillo/gofastr/internal/fileperm"
+	"github.com/DonaldMurillo/gofastr/internal/textcut"
 
 	_ "github.com/DonaldMurillo/gofastr/sqlite/stdlib"
 )
@@ -243,12 +244,7 @@ func (s *Store) ListPastSessions(ctx context.Context, limit int, only []ids.Sess
 		if err != nil {
 			continue
 		}
-		if text := extractFirstText(payload); text != "" {
-			if len(text) > 80 {
-				text = text[:80] + "…"
-			}
-			out[i].FirstMessage = text
-		}
+		out[i].FirstMessage = textcut.Ellipsis(extractFirstText(payload), 80)
 	}
 	return out, nil
 }
