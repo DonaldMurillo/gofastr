@@ -4,7 +4,7 @@ notes:
   - change: "BREAKING - harness repository secrets follow dotenv quoting"
     breaking: true
     nodetect: "Repository secrets files are local to each checkout and may not be present in source control."
-    guidance: "Check .harness-secrets/env for unclosed quotes, trailing backslashes inside double quotes, and escapes meant to stay literal. Close quotes around complete values and use single quotes when the value must be read as written. The harness still does not expand variable references."
+    guidance: "Check provider-key lines in .harness-secrets/env for unclosed quotes, trailing backslashes inside double quotes, and comments after the closing quote. Close quotes, move comments to their own lines, and use single quotes when escapes must stay literal. A newly read export key can change the key set and cause the harness to ask for consent again. Remove NUL bytes anywhere in the file. The harness still does not expand variable references."
   - change: "BREAKING - harness control.Client gains Principal()"
     breaking: true
     hits: review

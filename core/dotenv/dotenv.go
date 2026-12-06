@@ -60,9 +60,17 @@ func parse(r io.Reader, shadow map[string]string, envFn func(string) (string, bo
 	return out, nil
 }
 
+// ValidateLine rejects a line containing a NUL byte without quoting its contents.
+func ValidateLine(line string) error {
+	if strings.ContainsRune(line, '\x00') {
+		return errors.New("NUL bytes cannot be stored in the process environment")
+	}
+	return nil
+}
+
 func validatedAssignment(raw string) (string, string, error) {
-	if strings.ContainsRune(raw, '\x00') {
-		return "", "", errors.New("NUL bytes cannot be stored in the process environment")
+	if err := ValidateLine(raw); err != nil {
+		return "", "", err
 	}
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" || strings.HasPrefix(trimmed, "#") {
