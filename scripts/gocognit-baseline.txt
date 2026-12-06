@@ -1619,7 +1619,6 @@
 21 core/mediatype/accept.go acceptRanges
 22 core/middleware/compress.go (*compressWriter).Write
 21 core/middleware/compress.go (*compressWriter).finish
-28 core/middleware/compress.go Compress
 20 core/middleware/compress.go acceptsGzip
 46 core/middleware/compress_readfrom_test.go TestCompressCopyKeepsFinalReadError
 34 core/middleware/compress_readfrom_test.go TestCompressEmptyCopyKeepsStatus
