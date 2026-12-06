@@ -3,12 +3,15 @@ package migrate
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"path/filepath"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/framework/entity"
+	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 	_ "github.com/DonaldMurillo/gofastr/sqlite/stdlib"
 )
 
@@ -24,7 +27,7 @@ import (
 // dialect the runner supports; the ledger read → run → record sequence is not
 // a mutual exclusion by itself.
 // Surfaces: framework/migrate/seed.go::RunSeeds (SQLite arm takes
-// sqliteSeedMu then the leased lock row before runSeedsBody),
+// sqliteSeedGate then the leased lock row before runSeedsBody),
 // core/migrate's AcquireSQLiteLease (atomic upsert that
 // steals only an expired lease; heartbeat renewal; DELETE release),
 // framework/migrate/seed.go::runSeedsBody (read-ledger → run-body →
@@ -118,5 +121,95 @@ func TestRunSeedsSqliteSeedRunsOnce(t *testing.T) {
 		t.Fatalf("SECURITY: [seed] the Seed body ran %d times across two concurrent RunSeeds on SQLite "+
 			"(want exactly 1, as the Postgres advisory-lock twin pins): the ledger read → run → record "+
 			"sequence must run under a real lock on SQLite, not bare", got)
+	}
+}
+
+func holdSQLiteSeedProcess(t *testing.T) *sql.DB {
+	t.Helper()
+	holder := sqltest.OpenMemory(t)
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	holderErr := make(chan error, 1)
+	var workers sync.WaitGroup
+	t.Cleanup(func() {
+		close(release)
+		workers.Wait()
+	})
+	holderEnt := rawEnt("seeded", "seeded", nil, nil, "id")
+	holderEnt.Config.Seed = func(context.Context, *sql.DB) error {
+		close(entered)
+		<-release
+		return nil
+	}
+	workers.Go(func() {
+		holderErr <- RunSeeds(t.Context(), holder, secSeedReg{"seeded": holderEnt})
+	})
+	select {
+	case <-entered:
+	case err := <-holderErr:
+		t.Fatalf("SQLite seed holder did not enter its Seed: %v", err)
+	}
+	return sqltest.OpenMemory(t)
+}
+
+func TestRunSeeds_SQLiteDeadlineWhileWaiting(t *testing.T) {
+	waiter := holdSQLiteSeedProcess(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	defer cancel()
+	assertSQLiteSeedWaitHonorsCtx(t, waiter, ctx, context.DeadlineExceeded)
+}
+
+func TestRunSeeds_SQLiteCancelWhileWaiting(t *testing.T) {
+	waiter := holdSQLiteSeedProcess(t)
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	go func() {
+		time.Sleep(20 * time.Millisecond)
+		cancel()
+	}()
+	assertSQLiteSeedWaitHonorsCtx(t, waiter, ctx, context.Canceled)
+}
+
+func TestRunSQLiteSeeds_AlreadyCanceledWithFreeGate(t *testing.T) {
+	db := sqltest.OpenMemory(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	ran := false
+	ent := rawEnt("seeded", "seeded", nil, nil, "id")
+	ent.Config.Seed = func(context.Context, *sql.DB) error {
+		ran = true
+		return nil
+	}
+	merged := map[string]*entity.Entity{"seeded": ent}
+	for i := range 100 {
+		err := runSQLiteSeeds(ctx, db, merged)
+		const want = "seed: waiting for SQLite process lock: context canceled"
+		if ran || !errors.Is(err, context.Canceled) || err.Error() != want {
+			t.Fatalf("iteration %d: runSQLiteSeeds = %v, ran=%t, want %q wrapping context.Canceled", i, err, ran, want)
+		}
+	}
+	if held := len(sqliteSeedGate); held != 0 {
+		t.Fatalf("sqliteSeedGate still held after canceled waits: len=%d", held)
+	}
+}
+
+func assertSQLiteSeedWaitHonorsCtx(t *testing.T, waiter *sql.DB, ctx context.Context, want error) {
+	t.Helper()
+	var ran atomic.Bool
+	ent := rawEnt("seeded", "seeded", nil, nil, "id")
+	ent.Config.Seed = func(context.Context, *sql.DB) error {
+		ran.Store(true)
+		return errors.New("SQLite seed waiter ran its Seed")
+	}
+	result := make(chan error, 1)
+	go func() { result <- RunSeeds(ctx, waiter, secSeedReg{"seeded": ent}) }()
+	select {
+	case err := <-result:
+		msg := "seed: waiting for SQLite process lock: " + want.Error()
+		if ran.Load() || !errors.Is(err, want) || err.Error() != msg {
+			t.Fatalf("RunSeeds = %v ran=%t, want %q wrapping %v", err, ran.Load(), msg, want)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("SQLite seed waiter did not return before the holder released the lock")
 	}
 }

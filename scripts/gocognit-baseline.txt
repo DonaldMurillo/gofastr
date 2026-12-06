@@ -1652,7 +1652,6 @@
 28 core/middleware/tracing.go Tracing
 26 core/middleware/tracing_security_test.go TestTracing_InjectedHeadersNoCtrlBytes
 57 core/migrate/emptydown_test.go TestDownRefusesMigrationWithoutDown
-17 core/migrate/lock.go withLeasedLock
 38 core/migrate/migrate.go parseMigration
 27 core/migrate/migrate_security_test.go TestForceClearsDirtyOnBothShapes
 37 core/migrate/migrate_security_test.go TestForceDoesNotRefreshDriftedChecksum
