@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"mime"
 	"net/http"
 	"strings"
 	"sync"
@@ -43,9 +44,16 @@ func (s *SSEWriter) ensureHeaders() {
 		return
 	}
 	s.init = true
-	s.w.Header().Set("Content-Type", "text/event-stream")
-	s.w.Header().Set("Cache-Control", "no-cache")
-	s.w.Header().Set("Connection", "keep-alive")
+	h := s.w.Header()
+	if mediaType, _, err := mime.ParseMediaType(h.Get("Content-Type")); err != nil || mediaType != "text/event-stream" {
+		h.Set("Content-Type", "text/event-stream")
+	}
+	if _, ok := h["Cache-Control"]; !ok {
+		h.Set("Cache-Control", "no-cache")
+	}
+	if _, ok := h["Connection"]; !ok {
+		h.Set("Connection", "keep-alive")
+	}
 }
 
 // Flush sends any buffered data to the client immediately, opening the

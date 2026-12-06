@@ -7,11 +7,16 @@ docs:
   - framework/docs/content/api-versioning.md
 invariants:
   - id: path-keys-are-mounted-paths
-    rule: Every generated CRUD path key and every relative custom-endpoint path carries the API prefix, an absolute custom path (/health) is kept as written, the single server entry is "/", and the group prefix of an entity registered through GroupEntity (the root group's empty prefix included) replaces the API prefix rather than nesting under it.
+    rule: Every generated CRUD path key and every relative custom-endpoint path carries the API prefix, an absolute custom path (/health) has no extra prefix, the single server entry is "/", and the group prefix of an entity registered through GroupEntity (the root group's empty prefix included) replaces the API prefix rather than nesting under it.
     enforced_by:
       - test: framework.TestRootGroupEntityIgnoresAPIPrefix
       - test: framework.TestAPIPrefix_OpenAPIPathsMatchLiveRoutes
       - test: framework/openapi.TestVersionedSpecDoubleAPIPrefix
+  - id: catch-all-input-is-a-path-parameter
+    rule: A custom endpoint's typed input matching a {name...} wildcard is documented once, as a required path parameter named name with the declared schema, never as query or body input.
+    enforced_by:
+      - test: framework/openapi.TestCatchAllInputStaysInPath
+      - test: framework.TestE2E_OpenAPI_CatchAllInput
   - id: crud-paths-only-when-mounted
     rule: CRUD paths appear only for an entity CRUDMounted reports (Exposure.CRUD when nil); an unmounted entity keeps its schema component and its declared Endpoints.
     enforced_by:

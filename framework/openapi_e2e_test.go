@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/DonaldMurillo/gofastr/core/openapi"
@@ -294,6 +295,37 @@ func TestE2E_OpenAPI_CRUDPaths(t *testing.T) {
 		if _, ok := deleteResponses[code]; !ok {
 			t.Errorf("delete should have %s response", code)
 		}
+	}
+}
+
+func TestE2E_OpenAPI_CatchAllInput(t *testing.T) {
+	app := NewApp()
+	app.Registry.Register(entity.Define("posts", entity.EntityConfig{
+		Fields: []schema.Field{{Name: "title", Type: schema.String}},
+		Endpoints: []entity.Endpoint{{
+			Method: http.MethodGet, Path: "files/{path...}", Public: true, SDK: true,
+			InputSchema: []schema.Field{{Name: "path", Type: schema.String, Required: true}},
+		}},
+	}))
+
+	paths := getNestedMap(buildDocAsAny(EntityOpenAPI(app.Registry, "Test", "1")), "paths")
+	const template, route = "/posts/files/{path}", "/posts/files/{path...}"
+	if _, found := paths[route]; found {
+		t.Errorf("route syntax appeared in OpenAPI: %v", paths[route])
+	}
+	op := getNestedMap(getNestedMap(paths, template), "get")
+	params := getNestedSlice(op, "parameters")
+	if len(params) != 1 {
+		t.Fatalf("%s parameters = %v, want exactly one", template, params)
+	}
+	param := params[0].(map[string]any)
+	assertEqual(t, "parameter name", "path", param["name"])
+	assertEqual(t, "parameter location", "path", param["in"])
+	assertEqual(t, "parameter required", true, param["required"])
+	assertEqual(t, "parameter type", "string", getNestedMap(param, "schema")["type"])
+	description, _ := param["description"].(string)
+	if !strings.Contains(description, "may contain slashes") {
+		t.Errorf("catch-all parameter description = %q, want slash guidance", description)
 	}
 }
 

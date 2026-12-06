@@ -1,12 +1,33 @@
 package openapi
 
 import (
+	"net/http"
 	"reflect"
 	"testing"
 
 	"github.com/DonaldMurillo/gofastr/core/schema"
 	"github.com/DonaldMurillo/gofastr/framework/entity"
 )
+
+func TestCatchAllInputStaysInPath(t *testing.T) {
+	const pattern = `^[a-z/]+$`
+	definition := entity.Define("posts", entity.EntityConfig{
+		Fields: []schema.Field{{Name: "title", Type: schema.String}},
+		Endpoints: []entity.Endpoint{{
+			Method: http.MethodGet, Path: "files/{path...}", Public: true, SDK: true,
+			InputSchema: []schema.Field{{Name: "path", Type: schema.String, Pattern: pattern, Required: true}},
+		}},
+	})
+	paths := getMap(t, EntityOpenAPI(reg(definition), "test", "1", nil).Build(), "paths")
+	operation := getMap(t, getMap(t, paths, "/posts/files/{path}"), "get")
+	params, _ := operation["parameters"].([]map[string]any)
+	if len(params) != 1 || params[0]["name"] != "path" || params[0]["in"] != "path" || params[0]["required"] != true {
+		t.Fatalf("parameters = %v, want exactly one required path parameter named path", params)
+	}
+	if got := getMap(t, params[0], "schema")["pattern"]; got != pattern {
+		t.Errorf("parameter schema pattern = %v, want %q", got, pattern)
+	}
+}
 
 func TestColonInputStaysInPath(t *testing.T) {
 	definition := entity.Define("posts", entity.EntityConfig{

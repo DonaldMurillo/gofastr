@@ -34,6 +34,7 @@ Most apps touch only `handler`, `router`, `render`, and `config` directly; `fram
 - **Use:** Direct when adding custom SSE/WebSocket endpoints; `battery/rtc` builds on `StateChannel`. Start at `core/stream/sse_broker.go` (`SSEBroker`). A custom stream that caps streams per caller seats them with `AdmitSeat`, or with `AdmitSeatFunc` when evicting the oldest stream must do more than close a channel; `SeatCap` gives the cap either applies (16 for 0, none when negative).
 - Call `SSEWriter.Flush` to send the SSE headers and open the stream before the first event is ready.
 - **Key contracts:**
+  - `SSEWriter` defaults `Cache-Control` and `Connection` only when absent. It preserves a valid `text/event-stream` content type, including any parameters, and sets `Content-Type: text/event-stream` otherwise.
   - `WebSocketConn` validates UTF-8 on both reads (`1007`) and text writes (`Write`/`WriteString` return `stream.ErrInvalidUTF8`; use `WriteBinary` / `Hub.BroadcastBinary` for arbitrary bytes), enforces `ReadLimit` (`1009`) and `MaxControlFramesPerSecond` (`1008`), drains queued writes on `Close`, and supports `CloseWithStatus(code, reason)`. A negative `WSConfig.PongTimeout` disables pong expiry and checks activity every quarter of `ReadIdleTimeout` (10ms floor).
   - `StateChannel` hydrates reconnecting clients with a role-filtered snapshot (`SnapshotFor` + `FilterEvent`) and strictly monotonic sequences paired with `__gofastr.createSequencedReducer`.
 
@@ -75,7 +76,7 @@ Most apps touch only `handler`, `router`, `render`, and `config` directly; `fram
 
 ### `core/static`
 - **What:** Hardened `fs.FS` / `embed.FS` file server (`Handler`, `Mount`): content-hash ETags (background-hashed over 16 MiB), `Range`/`206` support on seekable files, `Cache-Control`, `SPA` fallback (returns `404` for missing asset extensions instead of HTML), `NotFoundFile`, symlink escape refusal on `os.DirFS`, and cross-OS traversal/dotfile/Windows 8.3/backslash and multi-line ETag precondition checks (`Refuses`, `RefusesIn`, `IfNoneMatch`, `PreconditionStatus`, `NormalizeETagPreconditions`).
-- **Use:** Direct for static assets. Start at `core/static/static.go` (`Handler`).
+- **Use:** Direct for static assets. Start at `core/static/static.go` (`Handler`). An `If-Match` or `If-None-Match` made entirely of blank field lines (empty or only spaces and tabs) is treated as absent, so `If-Unmodified-Since` or `If-Modified-Since`, respectively, can still apply.
 
 ## App plumbing
 

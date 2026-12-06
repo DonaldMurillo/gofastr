@@ -18,6 +18,10 @@ func TestCombinedJoinsEveryFieldLine(t *testing.T) {
 		{"three lines", []string{`"a", "b"`, `W/"c"`, `*`}, `"a", "b", W/"c", *`},
 		{"empty lines dropped", []string{"", `"a"`, "", `"b"`, ""}, `"a", "b"`},
 		{"all empty", []string{"", ""}, ""},
+		{"one OWS-only line", []string{" \t "}, ""},
+		{"all OWS-only", []string{" \t", "", "\t"}, ""},
+		{"OWS-only lines dropped", []string{"  ", ` "a" `, "\t", `"b"`, " "}, ` "a" , "b"`},
+		{"non-OWS kept", []string{"\u00a0"}, "\u00a0"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
