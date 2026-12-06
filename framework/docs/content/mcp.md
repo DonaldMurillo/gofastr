@@ -385,3 +385,7 @@ Inside the iframe, `window.__gofastrMcpApp` speaks ext-apps `2026-01-26` JSON-RP
 - **Trusting `RequestMeta` (`openai/subject`) for authorization.** `_meta` is unauthenticated client input; authorize using your auth middleware.
 - **Leaving annotation hints `nil` expecting `false`.** Unset hints are omitted from `tools/list`, and MCP clients default a missing `destructiveHint` to `true`. Set hints explicitly with `mcp.Bool`.
 - **Assuming cursors or SSE notifications cross replicas.** Both are process-local; use sticky sessions for `/mcp` or tolerate reconnect/re-list.
+
+### Extension capability advertisement
+
+`Server.RegisterExtension(name, capability)` registers public, JSON-object capability metadata before serving. It appears under `capabilities.extensions` in both `initialize` and `server/discover`. The server copies the JSON value, rejects duplicates and invalid declarations, and omits the field when no extensions are registered. Advertisement does not register methods, authorize calls or assert host support. Do not include credentials or private data in discovery metadata.
