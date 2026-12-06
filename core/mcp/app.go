@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"maps"
 )
@@ -109,8 +110,10 @@ func (s *Server) RegisterApp(cfg AppConfig) error {
 
 // appResourceOptions keeps the sandbox policy in its dedicated configuration.
 func appResourceOptions(cfg AppConfig) ([]ResourceOption, error) {
-	meta := map[string]any{}
-	maps.Copy(meta, cfg.ResourceMeta)
+	meta, err := copyResourceMeta(cfg.ResourceMeta)
+	if err != nil {
+		return nil, err
+	}
 	ui := map[string]any{}
 	if raw, exists := meta["ui"]; exists {
 		existing, ok := raw.(map[string]any)
@@ -138,4 +141,24 @@ func appResourceOptions(cfg AppConfig) ([]ResourceOption, error) {
 		return nil, nil
 	}
 	return []ResourceOption{WithResourceMeta(meta)}, nil
+}
+
+func copyResourceMeta(input map[string]any) (map[string]any, error) {
+	meta := map[string]any{}
+	if input == nil {
+		return meta, nil
+	}
+	raw, err := json.Marshal(input)
+	if err != nil {
+		return nil, fmt.Errorf("mcp: invalid resource metadata: %w", err)
+	}
+	if err := json.Unmarshal(raw, &meta); err != nil {
+		return nil, fmt.Errorf("mcp: invalid resource metadata: %w", err)
+	}
+	for _, key := range []string{"openai/widgetCSP", "openai/widgetDomain"} {
+		if _, exists := meta[key]; exists {
+			return nil, fmt.Errorf("mcp: reserved resource metadata %q", key)
+		}
+	}
+	return meta, nil
 }
