@@ -528,6 +528,8 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- **`stream.SSEWriter.Flush`** now sends the SSE headers even when called
+  before the first event. ([#1023](https://github.com/DonaldMurillo/gofastr/pull/1023))
 - **`ProcessModuleSupervisor.ProxyHandler`** preserves every field line of
   `Accept`, `Accept-Language`, and `Accept-Encoding` in the request sent
   to the child. See [Process modules](framework/docs/content/process-modules.md). ([#1021](https://github.com/DonaldMurillo/gofastr/pull/1021))
