@@ -2226,11 +2226,12 @@ no keys from it.
 
 Write one assignment per line as `KEY=value` or `export KEY=value`.
 Single quotes keep the contents as written. Double quotes read escapes
-such as `\n` and `\\`, but do not expand variable references. Keep
-comments on their own lines, not after a closing quote. A malformed
-quoted provider value or a NUL byte anywhere in the file rejects the
-file before the harness asks for consent. The error names the file and
-line number without printing the value.
+such as `\n` and `\\`, but do not expand variable references. A quoted
+provider value with any text after the closing quote, including a
+comment, rejects the file. Keep comments on their own lines. Other
+malformed quoted provider values and NUL bytes anywhere in the file also
+reject it before the harness asks for consent. The error names the file
+and line number without printing the value.
 
 ### Config
 
