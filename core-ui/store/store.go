@@ -4,7 +4,6 @@ package store
 
 import (
 	"fmt"
-	"reflect"
 	"slices"
 	"sort"
 	"strings"
@@ -98,7 +97,7 @@ func register(name string, scope Scope, def any) {
 	regMu.Lock()
 	defer regMu.Unlock()
 	if d, ok := declRegistry[name]; ok {
-		if !reflect.DeepEqual(d.def, def) {
+		if !sameDefault(d.def, def) {
 			panic(fmt.Sprintf("store: slice %q re-declared with a different default (%v vs %v)", name, d.def, def))
 		}
 		return

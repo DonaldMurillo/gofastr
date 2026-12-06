@@ -36,11 +36,12 @@ invariants:
       - test: core-ui/store.TestStoreRefusesRoutePrefix
       - test: core-ui/store.TestComputedValidatesDeps
   - id: one-declaration-per-name
-    rule: Re-declaring a value slice with the same default or a computed slice with the same reducer and ordered dependency list returns quietly, while changing any of those, declaring a computed over a value slice, or declaring a computed with a dependency cycle panics and leaves the registry unchanged.
+    rule: Re-declaring a value slice with the same default (deep equality where two funcs are the same when they run the same code) or a computed slice with the same reducer and ordered dependency list returns quietly, while changing any of those, declaring a computed over a value slice, or declaring a computed with a dependency cycle panics and leaves the registry unchanged.
     enforced_by:
       - test: core-ui/store.TestDuplicateSameDefaultIsIdempotent
       - test: core-ui/store.TestDuplicateConflictingDefaultPanics
       - test: core-ui/store.TestJSONRedeclareChecksOriginalDefault
+      - test: core-ui/store.TestJSONRedeclareComparesFuncsByCode
       - test: core-ui/store.TestComputedNameConflictPanics
       - test: core-ui/store.TestComputedRedeclareDifferentDepsPanics
       - test: core-ui/store.TestComputedRefusesCycles
@@ -96,6 +97,18 @@ invariants:
     enforced_by:
       - test: core-ui/store.TestIslandSeedSettlesWithoutPage
 decisions:
+  - id: redeclare-compares-funcs-by-code
+    date: 2026-12-06
+    status: accepted
+    decision: Redeclaration compares the new default's copy with the stored snapshot by reflect.DeepEqual's rules, except that two funcs are equal when reflect reports the same code pointer.
+    rejected:
+      - option: reflect.DeepEqual.
+        why: It never equates two non-nil funcs, and once JSON copied defaults its same-pointer shortcut no longer applied, so redeclaring the very same pointer whose data held a callback panicked.
+      - option: Accept a redeclaration that passes the same pointer, map or slice as the first.
+        why: The caller may have edited it in between, and the snapshot would then hide a changed default.
+      - option: Compare JSON encodings.
+        why: Unexported fields and json:"-" fields would drop out of the check, and a value that cannot be encoded would need a second rule.
+    upholds: [one-declaration-per-name]
   - id: declaration-global-value-per-request
     date: 2026-11-20
     status: accepted
