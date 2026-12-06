@@ -514,10 +514,11 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
-- **`migrate.WithAdvisoryLock` and `migrate.WithAdvisoryLockKey` honor SQLite
-  lock-wait cancellation.** `Migrator.Up`, `Down`, and `Force` can now
-  return on context cancellation or deadline while another SQLite migration
-  still holds the process-wide lock. ([#1015](https://github.com/DonaldMurillo/gofastr/pull/1015))
+- **`migrate.WithAdvisoryLock`, `migrate.WithAdvisoryLockKey`, and
+  `migrate.RunSeeds` honor SQLite lock-wait cancellation.** `Migrator.Up`,
+  `Down`, `Force`, and `RunSeeds` can now return on context cancellation or
+  deadline while another SQLite migration or seed still holds the
+  process-wide lock. ([#1015](https://github.com/DonaldMurillo/gofastr/pull/1015))
 - **`ui.LineChart`, `ui.PieChart` and `ui.Sparkline` mark their insides
   internal.** Their lines, areas, slices, axis and legend labels, legend
   swatches and a donut's center text now carry `data-cui-internal`, as
