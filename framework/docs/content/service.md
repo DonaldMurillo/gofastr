@@ -57,6 +57,29 @@ Like `battery/desktop`, `battery/service` opens an owner-only state directory (`
 
 Distribute service binaries with `gofastr release --service` so the generated `install.sh` / `install.ps1` automatically run `<app> service install` (see [Release](release.md)).
 
+## Listening beyond loopback
+
+The daemon listens on `127.0.0.1` unless `Config` says otherwise:
+
+| Field | Effect |
+| --- | --- |
+| `BindAddress` | The IP the daemon and the dev run listen on, such as `"0.0.0.0"` or `"192.168.1.20"`. A non-loopback address logs a warning at start. |
+| `AllowHosts` | Extra `Host` header values the gate accepts, such as `"shop.local:8080"` or a reverse proxy's name. |
+| `OpenPrefixes` | Paths (`"/api"`) a request without the session cookie may reach. The app authenticates those requests itself. `/__gofastr/` paths cannot be listed. |
+| `InsecureTokenInURL` | Lets `service open --print` print a one-shot sign-in URL, for a headless machine reached over an SSH tunnel. |
+
+A request gets `403` before anything else unless its `Host` is
+`localhost:<port>` or `127.0.0.1:<port>` (and `[::1]:<port>` when
+`BindAddress` is `"::"`), is in `AllowHosts`, or is a specific
+`BindAddress` with the daemon's port (`192.168.1.20:47811` when
+`BindAddress` is `"192.168.1.20"`). Other loopback names, such as
+`127.0.0.2`, are refused too. Past that, other devices still get `401` on
+every path outside `OpenPrefixes` except the sign-in endpoint,
+`/__gofastr/service/login`, which trades the one-time token
+`service open` makes for the session cookie. To serve
+other people on the network, run the app as a normal server; see
+[Local network](local-network.md).
+
 ## Agents over MCP
 
 Because the daemon's HTTP `/mcp` route sits behind its browser session gate, dialing the loopback URL directly returns `401`. Instead, `battery/service` records `mcp_command` (`<exe> service mcp --state-dir <dir>`) in the local run registry (`framework/localrun`):

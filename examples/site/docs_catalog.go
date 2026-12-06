@@ -196,6 +196,7 @@ var docIntents = []docIntent{
 		Path: []string{"Deployment", "Horizontal scaling", "Testkit"},
 		Docs: []docEntry{
 			{"deploy", "Deployment", "Single-binary SSH deploys with systemd and automatic health rollback."},
+			{"local-network", "Local network", "Serve an app on a home or office network: a .local name over mDNS and HTTPS from a local certificate authority."},
 			{"scaling", "Horizontal scaling", "Stateless defaults, shared secrets, and multi-replica fanout."},
 			{"log", "Logging", "Structured JSON logs with file/webhook sinks and MCP query tools."},
 			{"observability", "Observability", "Prometheus metrics and OpenTelemetry tracing hooks."},

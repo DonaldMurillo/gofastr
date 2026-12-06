@@ -2,6 +2,7 @@ primitive: cli.deploy.server
 summary: The bash scripts and systemd units gofastr deploy sends a server - install, rollback and status under one per-app lock, the release order, the health probe, recovery to the release before, and the app and socket units.
 code:
   - cmd/gofastr/internal/deploycmd/script.go
+  - cmd/gofastr/internal/deploycmd/health_tls_test.go
 docs:
   - framework/docs/content/deploy.md
 on_change:
@@ -12,9 +13,11 @@ invariants:
     enforced_by:
       - test: cmd/gofastr/internal/deploycmd.TestUnitKeepsTheAppUpAndInProduction
   - id: health-is-a-2xx-answer
-    rule: A release passes only when systemd reports it active and it answers the health path with a 2xx status within --wait seconds, each probe cut off after two seconds.
+    rule: A release passes only when systemd reports it active and it answers the health path with a 2xx status within --wait seconds, each probe cut off after two seconds. The probe sends plain HTTP; when the port answers 400, as a TLS port does, it asks again over HTTPS with curl on loopback without verifying the certificate, and on a server without curl it fails and says once to install curl.
     enforced_by:
       - test: cmd/gofastr/internal/deploycmd.TestHealthCheckReadsTheAnswer
+      - test: cmd/gofastr/internal/deploycmd.TestHealthCheckOfAnHTTPSApp
+      - test: cmd/gofastr/internal/deploycmd.TestHealthCheckOfAnHTTPSAppWithoutCurl
       - test: cmd/gofastr/internal/deploycmd.TestProbeDoesNotWaitForEver
       - test: cmd/gofastr/internal/deploycmd.TestWaitIsElapsedSeconds
   - id: failed-release-recovers
@@ -76,6 +79,16 @@ decisions:
       - option: Leave the environment to the env file.
         why: An env file copied from a laptop often carries GOFASTR_DEV, which would turn on the ungated MCP tools and livereload on a public server.
     upholds: [unit-keeps-the-app-up]
+  - id: https-health-through-curl
+    date: 2026-12-06
+    status: accepted
+    decision: An app that answers the plain probe 400 is checked again over HTTPS with curl, and a server without curl fails the check with a line saying to install it.
+    rejected:
+      - option: Pass a port that answers 400 when curl is missing.
+        why: The probe would no longer see the health path's status, so a release that serves 503 would pass.
+      - option: openssl s_client.
+        why: It is no more often installed than curl, and reading the status line through it takes more script than the check it adds.
+    upholds: [health-is-a-2xx-answer]
   - id: home-is-the-state-directory
     date: 2026-11-28
     status: accepted
