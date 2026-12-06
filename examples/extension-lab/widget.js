@@ -7,6 +7,20 @@
   const host = document.getElementById("host");
   const controls = [note, document.getElementById("save"), document.getElementById("clear")];
   let busy = false;
+  let extension;
+  function showDeepLink() {
+    document.getElementById("deep-link").textContent = extension && extension.deepLink() || "No deep link.";
+  }
+  function hostAction(id, action) {
+    document.getElementById(id).addEventListener("click", async function () {
+      try { await action(); status.textContent = "Host action acknowledged."; }
+      catch (error) { status.textContent = error && error.message ? error.message : "Host action failed."; }
+    });
+  }
+  hostAction("draft", function () { return extension.draft("Review this synthetic Extension Lab example.", "new"); });
+  hostAction("context", function () { return extension.context("Synthetic Extension Lab selection.", "Lab sample"); });
+  hostAction("detach", function () { return extension.context(""); });
+  app.onHostContextChanged(showDeepLink);
 
   function enable(enabled) {
     controls.forEach(function (control) { control.disabled = !enabled; });
@@ -44,6 +58,13 @@
   document.getElementById("clear").addEventListener("click", function () { submit(""); });
 
   app.connect({availableDisplayModes: ["inline", "fullscreen"]}).then(function (result) {
+    extension = window.__gofastrOpenAI(app, result);
+    const caps = result.hostCapabilities || {};
+    document.getElementById("draft").disabled = !(extension.supports("openai/message") && caps.message && caps.message.text);
+    const contextEnabled = !!(extension.supports("openai/modelContext") && caps.updateModelContext && caps.updateModelContext.text);
+    document.getElementById("context").disabled = !contextEnabled;
+    document.getElementById("detach").disabled = !contextEnabled;
+    showDeepLink();
     const info = result.hostInfo || {};
     host.textContent = (info.name || "Unknown host") + " · " + (info.version || "unknown version");
     status.textContent = "Connected. Enter a synthetic note to test the bridge.";
