@@ -1,0 +1,39 @@
+name: Disposable GoFastr phone preview
+on:
+  push:
+    branches: [dot-preview-1022-phone-20261206]
+permissions:
+  contents: read
+jobs:
+  preview:
+    if: github.repository == 'DonaldMurillo/gofastr'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Build and verify disposable preview
+        shell: bash
+        run: bash .github/preview-phone/run.sh
+      - name: Upload encrypted preview receipt
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: encrypted-preview-receipt
+          path: ${{ runner.temp }}/phone-preview/receipt.enc
+          if-no-files-found: error
+          retention-days: 1
+      - name: Keep the verified demo open for phone testing
+        shell: bash
+        run: |
+          r="$RUNNER_TEMP/phone-preview"
+          pid=$(cat "$r/preview.pid")
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          for i in $(seq 1 216); do
+            kill -0 "$pid" 2>/dev/null || exit 1
+            sleep 5
+          done
