@@ -23,6 +23,8 @@ func TestMentionsWireAndGate(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx := context.WithValue(context.Background(), testCaller{}, "alice")
+	discovery := wire(t, s, ctx, "server/discover", map[string]any{})
+	assertJSON(t, discovery["capabilities"].(map[string]any)["extensions"].(map[string]any)["openai/mentions"], `{"searchTool":"parts.mentions"}`)
 	got := call(t, s, ctx, cfg.SearchTool, map[string]any{"query": ""})
 	assertJSON(t, got["structuredContent"], `{"items":[{"name":"Bolt","title":"Hex bolt","type":"resource_link","uri":"parts://item/bolt"}]}`)
 	got = call(t, s, ctx, cfg.SearchTool, map[string]any{"query": "empty"})
