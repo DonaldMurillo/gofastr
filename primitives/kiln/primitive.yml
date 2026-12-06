@@ -9,6 +9,13 @@ code:
 docs:
   - framework/docs/content/kiln.md
 invariants:
+  - id: html-fallback-does-not-buffer-matched-streams
+    rule: For requests eligible for the HTML fallback, Live passes through non-404 writes, copies and flushes but replaces a final 404 with the host page and only the outer response headers and fallback headers.
+    enforced_by:
+      - test: kiln/live.TestHTMLFallbackStreamsAppRoute
+      - test: kiln/live.TestHTMLFallbackReplacesMatched404
+      - test: kiln/live.TestHTMLFallbackReplaces404AfterEarlyHints
+      - test: kiln/live.TestHTMLFallbackResponseController
   - id: preview-docs-debug-retain-framework-gates
     rule: Live mounts enabled aggregate Markdown and debug routes through the framework's shared mounting helper on startup, rebuild and reload; anonymous callers get 401, signed-in callers can read Markdown, and debug requires admin. Disabled routes stay unmounted and aggregate Markdown requires entities.
     enforced_by:
