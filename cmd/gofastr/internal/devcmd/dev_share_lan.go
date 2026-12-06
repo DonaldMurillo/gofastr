@@ -19,16 +19,21 @@ func usableLANIP(ip net.IP) bool {
 	return ok && !addr.IsLoopback() && !addr.IsLinkLocalUnicast() && localca.CheckHost(addr.String()) == nil
 }
 
-func lanIPs(bind string) []string {
+func lanIPsFrom(bind string, addrs []netip.Addr) []string {
 	if ip := net.ParseIP(bind); usableLANIP(ip) {
 		return []string{bind}
 	}
 	var ips []string
-	for _, addr := range localca.InterfaceAddrs() {
+	for _, addr := range addrs {
 		if bind != "0.0.0.0" || addr.Is4() {
 			ips = append(ips, addr.String())
 		}
 	}
+	return ips
+}
+
+func lanIPs(bind string) []string {
+	ips := lanIPsFrom(bind, localca.InterfaceAddrs())
 	// Prefer the address selected by the route table so a wildcard bind's
 	// first URL (and QR) usually lands on the connected network.
 	if i := slices.Index(ips, defaultLANIP()); i > 0 {

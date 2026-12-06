@@ -30,10 +30,12 @@ invariants:
       - test: cmd/gofastr/internal/devcmd.TestQuickTunnelProcessLifecycle
       - test: cmd/gofastr/internal/devcmd.TestQuickTunnelReadinessChecksGatewayProof
   - id: pairing-code-must-match
-    rule: The pairing POST sets the session cookie only when the first code value in a form body of at most 1024 bytes equals the pairing code exactly, and every other attempt gets 401 with no cookie.
+    rule: "The pairing POST sets the session cookie only when the first code value in a form body of at most 1024 bytes equals the pairing code exactly; an HTTPS same-origin attempt with any other code gets 401, a POST without the preview's single https Origin gets 403, a request without exactly one https X-Forwarded-Proto gets 404, and none of them sets a cookie."
     enforced_by:
       - test: cmd/gofastr/internal/devcmd.TestPreviewPairingCodeMustMatchExactly
       - test: cmd/gofastr/internal/devcmd.TestPreviewPairingRejectsInvalidCode
+      - test: cmd/gofastr/internal/devcmd.TestPreviewPairingRefusesCrossOrigin
+      - test: cmd/gofastr/internal/devcmd.TestPreviewRequiresOneHTTPSForwardedProto
   - id: shared-child-has-no-dev-surfaces
     rule: In both share modes the app gets GOFASTR_DEV_LIVERELOAD=0, GOFASTR_DEV_MCP=0 and GOFASTR_DEV_LAYOUT=0 after the parent's values, so dev MCP, live reload and the layout overlay stay off even when the parent set GOFASTR_DEV_MCP_EXPOSE=1.
     enforced_by:
@@ -51,12 +53,13 @@ invariants:
     enforced_by:
       - test: cmd/gofastr/internal/devcmd.TestPreviewRefusesEventStreams
   - id: cloudflared-runs-scrubbed
-    rule: "cloudflared runs, for --version and for the tunnel, with only PATH, SYSTEMROOT, WINDIR, TEMP, TMP, TMPDIR, SSL_CERT_FILE and SSL_CERT_DIR from the environment, and the tunnel's --config names an empty file, so no TUNNEL_ variable, HOME or ~/.cloudflared/config.yml can turn the Quick Tunnel into a named tunnel."
+    rule: "cloudflared runs, for --version and for the tunnel, with only PATH, SYSTEMROOT, WINDIR, TEMP, TMP, TMPDIR, SSL_CERT_FILE and SSL_CERT_DIR from the environment, and the tunnel's --config names a file holding only {}, an empty YAML map, so no TUNNEL_ variable, HOME or ~/.cloudflared/config.yml can turn the Quick Tunnel into a named tunnel."
     enforced_by:
       - test: cmd/gofastr/internal/devcmd.TestQuickTunnelScrubsEnvironmentAndConfig
   - id: lan-addresses-are-localca-addresses
-    rule: A wildcard LAN bind lists the addresses of localca.InterfaceAddrs (IPv4 only for 0.0.0.0), and a specific bind counts as LAN only when localca.CheckHost accepts it and it is neither loopback nor link-local.
+    rule: "A wildcard LAN bind lists the addresses of localca.InterfaceAddrs, only the IPv4 ones for 0.0.0.0 and all of them for [::] or an empty host, and a specific bind that localca.CheckHost accepts and that is neither loopback nor link-local lists only itself."
     enforced_by:
+      - test: cmd/gofastr/internal/devcmd.TestPreviewLANAddressesFilterByBind
       - test: cmd/gofastr/internal/devcmd.TestPreviewLANAddressesAreLocalCAAddresses
       - test: cmd/gofastr/internal/devcmd.TestPreviewLANAddresses
 decisions:
