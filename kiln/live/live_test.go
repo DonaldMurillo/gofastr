@@ -170,6 +170,33 @@ func (r *fallbackResponseRecorder) WriteHeader(code int) {
 	r.ResponseRecorder.WriteHeader(code)
 }
 
+func TestHTMLFallbackReplaces404AfterEarlyHints(t *testing.T) {
+	l, _ := newTestLive(t, journal.NewMemory(), framework.WithoutDefaultMiddleware())
+	const fallback = "<p>fallback</p>"
+	l.SetFallbackHTML(fallback)
+	l.App().Router().Get("/missing-data", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusEarlyHints)
+		w.Header().Set("X-App-Only", "discard me")
+		http.NotFound(w, r)
+	}))
+
+	req := httptest.NewRequest(http.MethodGet, "/missing-data", nil)
+	req = req.WithContext(retired.ProductionContext(t, req.Context()))
+	req.Header.Set("Accept", "text/html")
+	rec := &fallbackResponseRecorder{ResponseRecorder: httptest.NewRecorder()}
+	l.ServeHTTP(rec, req)
+	if len(rec.hints) != 1 || rec.hints[0] != http.StatusEarlyHints {
+		t.Errorf("interim statuses = %v, want [%d]", rec.hints, http.StatusEarlyHints)
+	}
+	res := rec.Result()
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusOK || rec.Body.String() != fallback ||
+		res.Header.Get("Content-Type") != "text/html; charset=utf-8" ||
+		res.Header.Get("Cache-Control") != "no-store" || res.Header.Get("X-App-Only") != "" {
+		t.Errorf("fallback after 103: status = %d, headers = %v, body = %q", res.StatusCode, res.Header, rec.Body.String())
+	}
+}
+
 func TestHTMLFallbackResponseController(t *testing.T) {
 	l, _ := newTestLive(t, journal.NewMemory(), framework.WithoutDefaultMiddleware())
 	l.SetFallbackHTML("<p>fallback</p>")

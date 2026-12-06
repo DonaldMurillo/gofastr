@@ -21,9 +21,11 @@ Default bind: `127.0.0.1:8765` (loopback-only). Important routes:
 - `POST/GET /mcp/app` — the rebuilt preview app's own entity MCP tools
 - `GET /.kiln/events` — journal/rebuild SSE stream
 
-For HTML requests, Kiln serves the widget host page if the preview app returns
-404, including from a matched route. The fallback does not buffer other route
-responses or delay their flushes.
+When an HTML fallback is configured, Kiln serves the widget host page for
+`GET` and `HEAD` requests if the preview app returns 404, including from a
+matched route. The request must have no `Accept` header or list `text/html`
+or `*/*`. The fallback does not buffer other route responses or delay their
+flushes.
 
 ## Authoring tools and safety gates
 
