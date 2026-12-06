@@ -522,6 +522,10 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- **`search.Backend.Search` keeps prefix-matching the final query term when it
+  repeats an earlier one.** `foo bar foo` no longer prefix-matches `bar` and
+  returns `foo barn` on the Memory, SQLite FTS5 and Postgres backends
+  ([#1020](https://github.com/DonaldMurillo/gofastr/pull/1020)).
 - **`i18n.Negotiate`** now honors every `Accept-Language` header line, so
   a higher-quality locale on a later line can win. ([#1014](https://github.com/DonaldMurillo/gofastr/pull/1014))
 - **Session redirects, Kiln's HTML fallback, and the `gofastr dev` hold
