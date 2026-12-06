@@ -1,0 +1,59 @@
+primitive: app.serve.localca
+summary: The private certificate authority behind TLSConfig.LocalCA - Open keeps its key and certificate in one owner-only file, and Server issues and renews the app's certificate for local names and private addresses.
+code:
+  - framework/localca/
+docs:
+  - framework/docs/content/local-network.md
+  - framework/docs/content/deploy.md
+on_change:
+  - A new permitted domain or IP range changes what every device that trusts an existing CA accepts only for CAs minted after the change; say so in local-network.md.
+invariants:
+  - id: ca-minted-once
+    rule: Open mints the CA only when ca.pem is absent, publishes it with an exclusive hard link so racing first opens agree on one CA, keeps ca.pem owner-only beside a ca.crt holding the certificate alone, and refuses a damaged or symlinked ca.pem instead of replacing it.
+    enforced_by:
+      - test: framework/localca.TestOpenMintsOnceAndKeepsTheKeyPrivate
+      - test: framework/localca.TestOpenRefusesADamagedOrLinkedKeyFile
+  - id: ca-name-constrained
+    rule: The CA certificate carries critical name constraints permitting only PermittedDomains and PermittedRanges, and Issue and NewServer refuse any other host, so a certificate its key signs for a public name fails verification.
+    enforced_by:
+      - test: framework/localca.TestCANeverVouchesForAPublicName
+      - test: framework/localca.TestNewServerRefusesAPublicHost
+  - id: issued-cert-verifies
+    rule: An issued certificate chains to the CA and verifies for each name and address it was issued for and no other, over a real TLS handshake.
+    enforced_by:
+      - test: framework/localca.TestIssuedCertificateVerifies
+      - test: framework/localca.TestHTTPSClientTrustingTheCA
+  - id: server-renews
+    rule: Server issues a new certificate on the first handshake after two thirds of the current one's life, or after a rescan (at most once a minute) finds the machine's private addresses changed, and serves the previous one when issuing fails.
+    enforced_by:
+      - test: framework/localca.TestServerRenews
+  - id: default-hosts-permitted
+    rule: DefaultHosts holds localhost, both loopback addresses, the machine name under .local when it is a valid label, and the non-link-local private addresses of up interfaces, every one of them accepted by CheckHost.
+    enforced_by:
+      - test: framework/localca.TestDefaultHostsArePermitted
+decisions:
+  - id: name-constrained-ca
+    date: 2026-12-06
+    status: accepted
+    decision: The CA is limited by X.509 name constraints to local suffixes and private address ranges.
+    rejected:
+      - option: An unconstrained CA, as mkcert makes.
+        why: Every device that installs it would trust whoever copies ca.pem for every site on the internet.
+    revisit_if: A widely used client stops honouring name constraints on a user-installed root.
+    upholds: [ca-name-constrained]
+  - id: leaf-in-memory
+    date: 2026-12-06
+    status: accepted
+    decision: The server certificate lives only in memory, lasts 90 days and is reissued at start, at two thirds of its life and when the machine's addresses change.
+    rejected:
+      - option: Persist the issued certificate next to the CA.
+        why: A file would go stale when DHCP hands out a new address, and reissuing costs one key generation.
+    upholds: [server-renews]
+  - id: key-and-cert-in-one-file
+    date: 2026-12-06
+    status: accepted
+    decision: ca.pem holds the CA certificate and key together, and ca.crt is a copy rewritten from it on every Open.
+    rejected:
+      - option: Separate ca.key and ca.crt files minted in two steps.
+        why: Two processes racing the first start could publish one's key beside the other's certificate.
+    upholds: [ca-minted-once]

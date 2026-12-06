@@ -23,7 +23,7 @@ gofastr build --pkg ./cmd/server
 
 ## One server over SSH: `gofastr deploy`
 
-For a single Linux server (with `sshd`, `systemd`, `bash`, and root or passwordless sudo), `gofastr deploy` cross-compiles the binary, uploads it, and manages it as a systemd service—no agent or container runtime required:
+For a single Linux server (with `sshd`, `systemd`, `bash`, and root or passwordless sudo), `gofastr deploy` cross-compiles the binary for the server's CPU (`x86_64`, `aarch64`, or 32-bit ARM: `armv6l`, `armv7l`, `armv8l`, so any Raspberry Pi), uploads it, and manages it as a systemd service—no agent or container runtime required:
 
 ```bash
 gofastr deploy deploy@203.0.113.7 --name shop --env-file prod.env --port 8080
@@ -135,6 +135,8 @@ framework.WithTLS(framework.TLSConfig{AutoCert: &framework.AutoCertConfig{
     Email:    "ops@example.com",
 }})
 ```
+
+For an app on a home or office network, `framework.TLSConfig{LocalCA: &framework.LocalCAConfig{Dir: "/var/lib/myapp/ca"}}` issues the certificate from a private certificate authority that each device installs once; see [Local network](local-network.md#https-on-the-network-tlsconfiglocalca).
 
 You can also pass a custom `*tls.Config` via `TLSConfig.Config` (TLS 1.2 minimum enforced). `AutoCert` refuses handshakes for unlisted hostnames; set `DirectoryURL` to Let's Encrypt staging while testing. Plain HTTP on the TLS port returns 400—run a separate `:80` listener or proxy if you need HTTP→HTTPS redirects.
 
