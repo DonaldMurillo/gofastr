@@ -14,6 +14,8 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+
+	"github.com/DonaldMurillo/gofastr/internal/headerlist"
 )
 
 const compressMinBytes = 1024
@@ -119,35 +121,13 @@ func stripGzipETags(inm string) string {
 }
 
 func rewriteGzipETagList(h http.Header, name string) bool {
-	list := headerFieldList(h, name)
+	list := headerlist.Combined(h, name)
 	if !strings.Contains(list, gzipETagSuffix) {
 		return false
 	}
 	//gofastr:allow(controlbytes) rewrites the inbound request's own header, already CTL-checked by net/http; it never reaches a response or a log.
 	h.Set(name, stripGzipETags(list))
 	return true
-}
-
-func headerFieldList(h http.Header, name string) string {
-	vals := h.Values(name)
-	switch len(vals) {
-	case 0:
-		return ""
-	case 1:
-		return vals[0]
-	default:
-		var b strings.Builder
-		for _, v := range vals {
-			if v == "" {
-				continue
-			}
-			if b.Len() > 0 {
-				b.WriteString(", ")
-			}
-			b.WriteString(v)
-		}
-		return b.String()
-	}
 }
 
 func gzipETag(etag string) string {

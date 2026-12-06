@@ -12,6 +12,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/DonaldMurillo/gofastr/internal/headerlist"
 )
 
 type digestKey struct {
@@ -174,7 +176,7 @@ func PreconditionStatus(r *http.Request, etag string, modTime time.Time) int {
 }
 
 func preconditionFailed(r *http.Request, etag string, modTime time.Time, known bool) bool {
-	if im := headerList(r.Header, "If-Match"); im != "" {
+	if im := headerlist.Combined(r.Header, "If-Match"); im != "" {
 		return !etagListMatch(im, etag, false)
 	}
 	if !known {
@@ -185,7 +187,7 @@ func preconditionFailed(r *http.Request, etag string, modTime time.Time, known b
 }
 
 func preconditionNotModified(r *http.Request, etag string, modTime time.Time, known, safe bool) bool {
-	if inm := headerList(r.Header, "If-None-Match"); inm != "" {
+	if inm := headerlist.Combined(r.Header, "If-None-Match"); inm != "" {
 		return etagListMatch(inm, etag, true)
 	}
 	if !safe || !known {
@@ -206,16 +208,16 @@ func NormalizeETagPreconditions(r *http.Request) *http.Request {
 		return r
 	}
 	r2 := r.Clone(r.Context())
-	normalizeHeaderList(r2.Header, "If-Match", imVals)
-	normalizeHeaderList(r2.Header, "If-None-Match", inmVals)
+	normalizeHeaderList(r2.Header, "If-Match")
+	normalizeHeaderList(r2.Header, "If-None-Match")
 	return r2
 }
 
-func normalizeHeaderList(h http.Header, name string, vals []string) {
-	if len(vals) <= 1 {
+func normalizeHeaderList(h http.Header, name string) {
+	if len(h.Values(name)) <= 1 {
 		return
 	}
-	joined := joinNonEmpty(vals)
+	joined := headerlist.Combined(h, name)
 	if joined == "" {
 		h.Del(name)
 		return
@@ -224,36 +226,10 @@ func normalizeHeaderList(h http.Header, name string, vals []string) {
 	h.Set(name, joined)
 }
 
-func headerList(h http.Header, name string) string {
-	vals := h.Values(name)
-	switch len(vals) {
-	case 0:
-		return ""
-	case 1:
-		return vals[0]
-	default:
-		return joinNonEmpty(vals)
-	}
-}
-
-func joinNonEmpty(vals []string) string {
-	var b strings.Builder
-	for _, v := range vals {
-		if v == "" {
-			continue
-		}
-		if b.Len() > 0 {
-			b.WriteString(", ")
-		}
-		b.WriteString(v)
-	}
-	return b.String()
-}
-
 // IfNoneMatch reports whether r's If-None-Match header lines name etag
 // or "*", comparing weakly.
 func IfNoneMatch(r *http.Request, etag string) bool {
-	return etagListMatch(headerList(r.Header, "If-None-Match"), etag, true)
+	return etagListMatch(headerlist.Combined(r.Header, "If-None-Match"), etag, true)
 }
 
 func etagListMatch(list, etag string, weak bool) bool {
