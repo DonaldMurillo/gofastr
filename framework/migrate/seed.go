@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"sync"
 	"time"
 
 	coremig "github.com/DonaldMurillo/gofastr/core/migrate"
@@ -112,15 +111,28 @@ func RunSeeds(ctx context.Context, db *sql.DB, registry entity.Registry) error {
 		slog.Default().Warn("seed advisory lock skipped: Postgres pool has MaxOpenConns(1), so startup seeds are NOT serialized across replicas: raise MaxOpenConns above 1 to enable cross-replica seed coordination")
 	}
 	if dialect == DialectSQLite {
-		sqliteSeedMu.Lock()
-		defer sqliteSeedMu.Unlock()
-		release, err := coremig.AcquireSQLiteLease(ctx, db, "_gofastr_seed_lock", seedLease, "seed")
-		if err != nil {
-			return fmt.Errorf("seed: acquire sqlite seed lock: %w", err)
-		}
-		defer release()
+		return runSQLiteSeeds(ctx, db, merged)
 	}
 	return runSeedsBody(ctx, db, dialect, merged)
+}
+
+func runSQLiteSeeds(ctx context.Context, db *sql.DB, merged map[string]*entity.Entity) error {
+	const waitError = "seed: waiting for SQLite process lock: %w"
+	select {
+	case sqliteSeedGate <- struct{}{}:
+		defer func() { <-sqliteSeedGate }()
+	case <-ctx.Done():
+		return fmt.Errorf(waitError, ctx.Err())
+	}
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf(waitError, err)
+	}
+	release, err := coremig.AcquireSQLiteLease(ctx, db, "_gofastr_seed_lock", seedLease, "seed")
+	if err != nil {
+		return fmt.Errorf("seed: acquire sqlite seed lock: %w", err)
+	}
+	defer release()
+	return runSeedsBody(ctx, db, DialectSQLite, merged)
 }
 
 func runSeedsBody(ctx context.Context, db *sql.DB, dialect Dialect, all map[string]*entity.Entity) error {
@@ -175,6 +187,6 @@ func runSeedsBody(ctx context.Context, db *sql.DB, dialect Dialect, all map[stri
 
 const seedRecordTimeout = 10 * time.Second
 
-var sqliteSeedMu sync.Mutex
+var sqliteSeedGate = make(chan struct{}, 1)
 
 const seedLease = 60 * time.Second
