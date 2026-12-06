@@ -40,6 +40,19 @@ func TestRequireSession_RedirectOnlyForHTML(t *testing.T) {
 	}
 }
 
+func TestRequireSessionRedirectsForSplitAccept(t *testing.T) {
+	const login = "/login"
+	h := RequireSession(WithRedirectOnFail(login))(http.NotFoundHandler())
+	req := httptest.NewRequest(http.MethodGet, "/x", nil)
+	req.Header.Add("Accept", "application/json")
+	req.Header.Add("Accept", "text/html")
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if location := rec.Header().Get("Location"); rec.Code != http.StatusSeeOther || location != login {
+		t.Errorf("split Accept: got %d %q, want %d %q", rec.Code, location, http.StatusSeeOther, login)
+	}
+}
+
 func TestRequestSessionPrefersRequestedKind(t *testing.T) {
 	mgr := New(AuthConfig{JWTSecret: "s", DevMode: true})
 	st := mgr.SessionStore().(*MemorySessionStore)
