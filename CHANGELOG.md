@@ -514,6 +514,13 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- **`gofastr migrate` and `gofastr pack` surface `.env` parse and open errors.**
+  Malformed or unreadable dotenv files (`.env.local`, `.env.<APP_ENV>`, `.env`
+  in `migrate`; `.env` in `pack`) now fail with the parse or open error instead
+  of reporting `"database URL is required"` or packing with empty secrets.
+  Missing dotenv files are still skipped, and `--db-url` / `DATABASE_URL`
+  precedence in `migrate` is unchanged
+  ([#1012](https://github.com/DonaldMurillo/gofastr/pull/1012)).
 - **`gofastr harness` and `gofastr harness mcp` read the first key from a
   UTF-8 BOM-prefixed `.harness-secrets/env`.** Read errors now include the
   secrets file path

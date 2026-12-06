@@ -953,7 +953,6 @@
 23 cmd/gofastr/internal/initcmd/init_windows_regression_test.go TestInitGoDirectives
 18 cmd/gofastr/internal/initcmd/init_windows_regression_test.go TestInitKeepsHigherExistingGoRequirements
 22 cmd/gofastr/internal/migratecmd/generate_security_test.go TestGenerateRejectsInvalidEntities
-18 cmd/gofastr/internal/migratecmd/migrate_cmd.go runMigrateRepair
 26 cmd/gofastr/internal/migratecmd/migrate_cmd.go runMigrateStatus
 22 cmd/gofastr/internal/migratecmd/migrate_generate.go runMigrateGenerate
 46 cmd/gofastr/internal/migratecmd/migrate_generate.go walkSQL
