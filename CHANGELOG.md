@@ -528,6 +528,10 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- **`search.Backend.Search` keeps prefix-matching the final query term when it
+  repeats an earlier one.** `foo bar foo` no longer prefix-matches `bar` and
+  returns `foo barn` on the Memory, SQLite FTS5 and Postgres backends
+  ([#1020](https://github.com/DonaldMurillo/gofastr/pull/1020)).
 - **BREAKING:** `gofastr harness` reads `export KEY=value` and decodes
   double-quoted escapes in `.harness-secrets/env`. A provider-key line
   with an unclosed quote, a trailing backslash inside double quotes, or

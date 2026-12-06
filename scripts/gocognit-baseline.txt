@@ -433,7 +433,6 @@
 17 battery/rtc/turn.go validEndpointPort
 23 battery/rtc/turn.go validICEURLs
 28 battery/rtc/wsclient_test.go (*wsClient).recv
-23 battery/search/match_parity_test.go TestSearchMatchParity
 23 battery/search/memory.go (*Memory).Search
 18 battery/search/memory_words_test.go TestMemoryMatchesWholeWords
 21 battery/search/postgres.go (*PostgresSearch).ensurePrefixColumn
