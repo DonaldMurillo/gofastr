@@ -14,6 +14,7 @@ When registered on `framework.App`, the host manages the child process lifecycle
 - Starts the binary with an allowlisted environment (no ambient `GOFASTR_SECRET`, `DATABASE_URL`, or cloud credentials).
 - Places each child in its own OS process group so `App.Shutdown` drains and terminates the entire child tree cleanly without leaving orphaned background processes.
 - Enforces per-call deadlines, message size caps, and restart backoff on crash. A request whose `module.http` frame would pass `max_frame_bytes` is answered `413` before it is sent; the proxy and the codec both measure with `moduleproto.EncodeFrame`, which returns `*moduleproto.OvercapError` past the cap.
+- Forwards only allowlisted request headers to the child. All field lines of `Accept`, `Accept-Language`, and `Accept-Encoding` are joined in request order into one comma-separated string per header.
 - Exposes module routes/tools behind the same module enable/disable gate as in-process modules (see [Modules](modules.md)).
 
 ## macOS sandbox posture
