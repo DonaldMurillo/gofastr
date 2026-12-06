@@ -514,6 +514,12 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- **`gofastr migrate` surfaces `.env` parse and open errors.** `getMigrateDBURL`
+  previously discarded the error from `dotenv.Load`, causing `up`,
+  `up --create-db`, `down`, `status`, `force`, and `repair` to report
+  `"database URL is required"` when `.env`, `.env.local`, or `.env.<APP_ENV>`
+  was malformed. `--db-url` and process `DATABASE_URL` precedence is unchanged
+  ([#1012](https://github.com/DonaldMurillo/gofastr/pull/1012)).
 - **`ui.LineChart`, `ui.PieChart` and `ui.Sparkline` mark their insides
   internal.** Their lines, areas, slices, axis and legend labels, legend
   swatches and a donut's center text now carry `data-cui-internal`, as
