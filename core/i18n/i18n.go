@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"iter"
 	"maps"
 	"net/http"
 	"path"
@@ -439,7 +440,7 @@ func Middleware(tr *Translator, opts ...NegotiateOption) func(http.Handler) http
 }
 
 // Negotiate picks the request's locale: the URL's, then a resolver's, then
-// X-Locale, then the best Accept-Language match, then the fallback.
+// X-Locale, then the best match across all Accept-Language lines, then the fallback.
 func Negotiate(tr *Translator, r *http.Request, opts ...NegotiateOption) Locale {
 	cfg := negotiateConfig{}
 	for _, o := range opts {
@@ -471,8 +472,12 @@ func Negotiate(tr *Translator, r *http.Request, opts ...NegotiateOption) Locale 
 		return Locale{Tag: forced}
 	}
 
+	tags, refused := parseAcceptLanguage(r.Header.Values("Accept-Language")...)
+	return negotiateAcceptedLocale(tr, available, tags, refused)
+}
+
+func negotiateAcceptedLocale(tr *Translator, available map[string]struct{}, tags, refused []string) Locale {
 	if tr == nil {
-		tags, _ := parseAcceptLanguage(r.Header.Get("Accept-Language"))
 		for _, want := range tags {
 			if want != "*" {
 				return Locale{Tag: want}
@@ -480,7 +485,6 @@ func Negotiate(tr *Translator, r *http.Request, opts ...NegotiateOption) Locale 
 		}
 		return Locale{}
 	}
-	tags, refused := parseAcceptLanguage(r.Header.Get("Accept-Language"))
 	for _, want := range tags {
 		if want == "*" {
 			if hit := wildcardMatch(tr.fallback, available, refused); hit != "" {
@@ -493,10 +497,7 @@ func Negotiate(tr *Translator, r *http.Request, opts ...NegotiateOption) Locale 
 		}
 	}
 
-	if tr.fallback != "" {
-		return Locale{Tag: tr.fallback}
-	}
-	return Locale{}
+	return Locale{Tag: tr.fallback}
 }
 
 func wildcardMatch(fallback string, available map[string]struct{}, refused []string) string {
@@ -515,67 +516,35 @@ func wildcardMatch(fallback string, available map[string]struct{}, refused []str
 	return ""
 }
 
-func parseAcceptLanguage(header string) (tags, refused []string) {
-	if header == "" {
-		return nil, nil
-	}
+const (
+	maxAcceptLanguageEntries  = 32
+	maxAcceptLanguageSegments = 512
+	maxAcceptLanguageParams   = 8
+)
+
+func parseAcceptLanguage(lines ...string) (tags, refused []string) {
 	type entry struct {
 		tag string
 		q   float64
 	}
-	const (
-		maxEntries  = 32
-		maxSegments = 512
-		maxParams   = 8
-	)
 	var out []entry
-	rest := header
-	for segments := 0; rest != "" && len(out)+len(refused) < maxEntries && segments < maxSegments; segments++ {
-		part := rest
-		if i := strings.IndexByte(rest, ','); i >= 0 {
-			part, rest = rest[:i], rest[i+1:]
-		} else {
-			rest = ""
-		}
-		seg := strings.TrimSpace(part)
-		if seg == "" {
-			continue
-		}
-		tag, q, valid := seg, 1.0, true
-		if before, after, ok := strings.Cut(seg, ";"); ok {
-			tag = strings.TrimSpace(before)
-			params := after
-			for n := 0; params != "" && n < maxParams; n++ {
-				kv := params
-				if j := strings.IndexByte(params, ';'); j >= 0 {
-					kv, params = params[:j], params[j+1:]
-				} else {
-					params = ""
-				}
-				kv = strings.TrimSpace(kv)
-				if strings.HasPrefix(kv, "q=") {
-					f, err := strconv.ParseFloat(kv[2:], 64)
-					valid = err == nil && f >= 0 && f <= 1
-					q = f
-				}
-			}
-		}
-		if !valid {
-			continue
-		}
-		if tag = normalize(tag); tag != "*" {
-			if tag = sanitizeTag(tag); tag == "" {
-				continue
-			}
-		}
-		if q == 0 {
+	segments := 0
+	for part := range acceptLanguageSegments(lines) {
+		tag, q := parseLanguageRange(part)
+		switch {
+		case tag == "":
+		case q == 0:
 			refused = append(refused, tag)
 			if alias := canonicalAlias(tag, baseOf(tag)); alias != "" {
 				refused = append(refused, alias)
 			}
-			continue
+		default:
+			out = append(out, entry{tag: tag, q: q})
 		}
-		out = append(out, entry{tag: tag, q: q})
+		segments++
+		if segments >= maxAcceptLanguageSegments || len(out)+len(refused) >= maxAcceptLanguageEntries {
+			break
+		}
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].q > out[j].q })
 	tags = make([]string, 0, len(out))
@@ -583,6 +552,42 @@ func parseAcceptLanguage(header string) (tags, refused []string) {
 		tags = append(tags, e.tag)
 	}
 	return tags, refused
+}
+
+func acceptLanguageSegments(lines []string) iter.Seq[string] {
+	return func(yield func(string) bool) {
+		for _, line := range lines {
+			if strings.TrimSpace(line) == "" {
+				continue
+			}
+			for part := range strings.SplitSeq(line, ",") {
+				if !yield(part) {
+					return
+				}
+			}
+		}
+	}
+}
+
+func parseLanguageRange(part string) (string, float64) {
+	tag, params, _ := strings.Cut(strings.TrimSpace(part), ";")
+	q, valid := 1.0, true
+	for n := 0; params != "" && n < maxAcceptLanguageParams; n++ {
+		var kv string
+		kv, params, _ = strings.Cut(params, ";")
+		if value, ok := strings.CutPrefix(strings.TrimSpace(kv), "q="); ok {
+			f, err := strconv.ParseFloat(value, 64)
+			valid = err == nil && f >= 0 && f <= 1
+			q = f
+		}
+	}
+	if !valid {
+		return "", 0
+	}
+	if tag = normalize(tag); tag != "*" {
+		tag = sanitizeTag(tag)
+	}
+	return tag, q
 }
 
 func tagFallbacks(tag string) []string {

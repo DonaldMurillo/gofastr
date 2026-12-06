@@ -1561,9 +1561,7 @@
 36 core/handler/tool.go bindToolParams
 28 core/i18n/check.go CheckCatalog
 35 core/i18n/date.go (cldrMatch).dateField
-27 core/i18n/i18n.go Negotiate
 19 core/i18n/i18n.go flatten
-37 core/i18n/i18n.go parseAcceptLanguage
 24 core/i18n/internal/cldrgen/main.go (*supplemental).periodsFor
 25 core/i18n/internal/cldrgen/main.go load
 27 core/i18n/internal/cldrgen/main.go loadSupplemental
@@ -1651,7 +1649,6 @@
 28 core/middleware/tracing.go Tracing
 26 core/middleware/tracing_security_test.go TestTracing_InjectedHeadersNoCtrlBytes
 57 core/migrate/emptydown_test.go TestDownRefusesMigrationWithoutDown
-17 core/migrate/lock.go withLeasedLock
 38 core/migrate/migrate.go parseMigration
 27 core/migrate/migrate_security_test.go TestForceClearsDirtyOnBothShapes
 37 core/migrate/migrate_security_test.go TestForceDoesNotRefreshDriftedChecksum
