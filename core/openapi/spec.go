@@ -12,14 +12,14 @@ import (
 
 // Spec is a builder for an OpenAPI 3.1 specification.
 type Spec struct {
-	info           map[string]any
-	servers        []map[string]any
-	paths          map[string]map[string]any
-	schemas        map[string]map[string]any
-	tags           []map[string]any
-	security       []map[string][]string
-	schemes        map[string]map[string]any
-	pathOperations map[operationShape]primaryPath
+	info       map[string]any
+	servers    []map[string]any
+	paths      map[string]map[string]any
+	schemas    map[string]map[string]any
+	tags       []map[string]any
+	security   []map[string][]string
+	schemes    map[string]map[string]any
+	pathGroups map[string]*pathGroup
 
 	// RequestView, when set, returns the spec the gated handlers serve to
 	// one request; PublicHandler ignores it.
@@ -33,10 +33,10 @@ func NewSpec(title, version string) *Spec {
 			"title":   title,
 			"version": version,
 		},
-		paths:          make(map[string]map[string]any),
-		pathOperations: make(map[operationShape]primaryPath),
-		schemas:        make(map[string]map[string]any),
-		schemes:        make(map[string]map[string]any),
+		paths:      make(map[string]map[string]any),
+		pathGroups: make(map[string]*pathGroup),
+		schemas:    make(map[string]map[string]any),
+		schemes:    make(map[string]map[string]any),
 	}
 }
 
@@ -113,9 +113,9 @@ func isSafeServerURL(u string) bool {
 }
 
 // AddPath registers op at method and path, writing :id and {id...} as {id}
-// and declaring each path parameter op lacks. When a single-segment
-// operation shares the method and template shape, the catch-all operation
-// goes in the path item's x-gofastr-catch-all-operations extension.
+// and declaring each path parameter op lacks. When a catch-all would repeat
+// a method or create an equivalent path template, it goes in the path item's
+// x-gofastr-catch-all-operations extension.
 // AddPath panics on duplicate registrations.
 func (s *Spec) AddPath(method, path string, op Operation) {
 	template, shape, params := openAPIPath(path)
@@ -126,66 +126,84 @@ func (s *Spec) AddPath(method, path string, op Operation) {
 
 const catchAllOperationsKey = "x-gofastr-catch-all-operations"
 
-type operationShape struct{ method, shape string }
-type primaryPath struct {
+type pathGroup struct {
+	primary     string
+	singlePaths map[string]string
+	catchAlls   map[string]catchAllOperation
+}
+
+type catchAllOperation struct {
 	template string
-	catchAll bool
+	op       map[string]any
 }
 
 func (s *Spec) registerPathOperation(method, template, shape string, catchAll bool, op map[string]any) {
-	if shape != "" && s.placeOverlappingOperation(operationShape{method, shape}, template, catchAll, op) {
-		return
+	if shape != "" {
+		group := s.pathGroups[shape]
+		if group == nil {
+			group = &pathGroup{primary: template, singlePaths: make(map[string]string), catchAlls: make(map[string]catchAllOperation)}
+			s.pathGroups[shape] = group
+		}
+		if catchAll {
+			if _, exists := group.catchAlls[method]; exists {
+				duplicateOperation(method, template)
+			}
+			group.catchAlls[method] = catchAllOperation{template, op}
+			return
+		}
+		if len(group.singlePaths) == 0 {
+			group.primary = template
+		}
+		if group.singlePaths[method] == "" {
+			group.singlePaths[method] = template
+		}
 	}
-	item := s.pathItem(template)
+	item := pathItem(s.paths, template)
 	if _, exists := item[method]; exists {
 		duplicateOperation(method, template)
 	}
 	item[method] = op
 }
 
-func (s *Spec) placeOverlappingOperation(key operationShape, template string, catchAll bool, op map[string]any) bool {
-	primary, found := s.pathOperations[key]
-	switch {
-	case !found:
-		s.pathOperations[key] = primaryPath{template, catchAll}
-	case catchAll && primary.catchAll:
-		duplicateOperation(key.method, template)
-	case catchAll:
-		s.addCatchAllOperation(primary.template, key.method, template, op)
-		return true
-	case primary.catchAll:
-		old := s.paths[primary.template]
-		greedy := old[key.method]
-		delete(old, key.method)
-		if len(old) == 0 {
-			delete(s.paths, primary.template)
+func (s *Spec) buildPaths() map[string]map[string]any {
+	paths := maps.Clone(s.paths)
+	for _, group := range s.pathGroups {
+		for method, catchAll := range group.catchAlls {
+			target := group.primary
+			single := group.singlePaths[method]
+			if single != "" {
+				target = single
+			} else if s.paths[catchAll.template] != nil {
+				target = catchAll.template
+			}
+			item := maps.Clone(pathItem(paths, target))
+			paths[target] = item
+			if target == catchAll.template && single == "" {
+				item[method] = catchAll.op
+			} else {
+				addCatchAllOperation(item, method, catchAll)
+			}
 		}
-		s.addCatchAllOperation(template, key.method, primary.template, greedy)
-		s.pathOperations[key] = primaryPath{template, false}
 	}
-	return false
+	return paths
 }
 
-func (s *Spec) pathItem(template string) map[string]any {
-	item := s.paths[template]
+func pathItem(paths map[string]map[string]any, template string) map[string]any {
+	item := paths[template]
 	if item == nil {
 		item = make(map[string]any)
-		s.paths[template] = item
+		paths[template] = item
 	}
 	return item
 }
 
-func (s *Spec) addCatchAllOperation(primary, method, template string, op any) {
-	item := s.pathItem(primary)
+func addCatchAllOperation(item map[string]any, method string, catchAll catchAllOperation) {
 	fallbacks, _ := item[catchAllOperationsKey].(map[string]map[string]any)
 	if fallbacks == nil {
 		fallbacks = make(map[string]map[string]any)
 		item[catchAllOperationsKey] = fallbacks
 	}
-	if _, exists := fallbacks[method]; exists {
-		duplicateOperation(method, template)
-	}
-	fallbacks[method] = map[string]any{"path": template, "operation": op}
+	fallbacks[method] = map[string]any{"path": catchAll.template, "operation": catchAll.op}
 }
 
 func duplicateOperation(method, template string) {
@@ -232,7 +250,7 @@ func (s *Spec) Build() map[string]any {
 		doc["servers"] = s.servers
 	}
 
-	doc["paths"] = s.paths
+	doc["paths"] = s.buildPaths()
 
 	components := map[string]any{}
 	if len(s.schemas) > 0 {

@@ -39,13 +39,17 @@ contain slashes. OpenAPI has no standard way to express a wildcard that spans
 multiple segments, so generated clients may not handle slash-containing values
 as intended.
 
-When a single-segment route and a catch-all share an HTTP method and template
-shape, OpenAPI lists the single-segment operation under the standard method
-key. The same path item carries the catch-all under
-`x-gofastr-catch-all-operations`, keyed by lowercase method (such as `get`).
-Each entry contains `path` (the catch-all's OpenAPI template) and `operation`
-(the complete OpenAPI operation). Clients that ignore extensions see only the
-single-segment operation in this case.
+OpenAPI does not allow separate path items that differ only in wildcard names,
+such as `/files/{file}` and `/files/{path}`. When a catch-all would create
+such a path item or would repeat a method on the same path item, it goes under
+`x-gofastr-catch-all-operations` instead. The single-segment operation, if
+present, keeps its standard method key. Catch-all routes with matching
+parameter names and distinct methods stay under standard method keys.
+
+The extension uses lowercase method keys (such as `get`). Each entry contains
+`path` (the catch-all's OpenAPI template) and `operation` (the complete OpenAPI
+operation). Clients that ignore extensions do not see these catch-all
+operations.
 
 ## Auth and `MCPGate`
 
