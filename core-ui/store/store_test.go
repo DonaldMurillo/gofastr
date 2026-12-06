@@ -165,6 +165,51 @@ func TestJSONRedeclareChecksOriginalDefault(t *testing.T) {
 	}
 }
 
+type withCallback struct {
+	Theme    string
+	Callback func() string `json:"-"`
+	hook     func() string
+}
+
+func callbackA() string { return "a" }
+func callbackB() string { return "b" }
+
+func TestJSONRedeclareComparesFuncsByCode(t *testing.T) {
+	shared := &withCallback{Theme: "dark", Callback: callbackA, hook: callbackA}
+	cyclic := map[string]any{"cb": callbackA}
+	cyclic["self"] = cyclic
+	for _, tt := range []struct {
+		name        string
+		first, next any
+		panics      bool
+	}{
+		{"same pointer", shared, shared, false},
+		{"equal pointer", shared, &withCallback{Theme: "dark", Callback: callbackA, hook: callbackA}, false},
+		{"equal slice", []withCallback{*shared}, []withCallback{*shared}, false},
+		{"cyclic map", cyclic, cyclic, false},
+		{"other callback", shared, &withCallback{Theme: "dark", Callback: callbackB, hook: callbackA}, true},
+		{"other hook", shared, &withCallback{Theme: "dark", Callback: callbackA, hook: callbackB}, true},
+		{"nil callback", shared, &withCallback{Theme: "dark", hook: callbackA}, true},
+		{"other theme", shared, &withCallback{Theme: "light", Callback: callbackA, hook: callbackA}, true},
+		{"nil slice vs empty", []string(nil), []string{}, true},
+		{"other length", []string{"a"}, []string{"a", "b"}, true},
+		{"other key", map[string]int{"a": 1}, map[string]int{"b": 1}, true},
+		{"nil vs value", nil, map[string]int{}, true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			resetForTest()
+			s := New("prefs")
+			JSON(s, "cb", tt.first)
+			defer func() {
+				if got := recover() != nil; got != tt.panics {
+					t.Fatalf("redeclare panicked = %v, want %v", got, tt.panics)
+				}
+			}()
+			JSON(s, "cb", tt.next)
+		})
+	}
+}
+
 type inner struct{ Tags []string }
 
 type withEmbed struct {

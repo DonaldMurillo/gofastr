@@ -33,7 +33,7 @@ items := store.JSON[[]Item](s, "items", nil) // generic free function
 count.Global() // preserve across SPA navigations
 ```
 
-- Names allow letters, digits, `.`, `_`, `-`. Re-declaring a name with a different default panics; identical re-declaration is idempotent.
+- Names allow letters, digits, `.`, `_`, `-`. Re-declaring a name with a different default panics; identical re-declaration is idempotent, and two funcs in a default count as identical when they run the same code.
 - **Page-scoped (default):** Seeded only on pages that reference the slice; resets on navigation and restores on Back/Forward.
 - **App-global (`.Global()`):** Seeded on every page and preserved across client-side navigations (for cart counts, org name, UI state).
 
@@ -66,6 +66,9 @@ unexported struct. A struct embedded by pointer (`*inner`) stays shared with
 the original when its type is unexported. Map keys retain their identity; keep
 any state reachable only through keys, unexported fields, an unexported struct
 embedded by pointer or custom marshalers immutable.
+A copied slice keeps its length but not its spare capacity, so a custom
+`MarshalJSON` that reads past `len` may encode differently; give such a value
+to each request with `Seed(ctx, value)`.
 To set a value for a request, use `Seed(ctx, value)` instead of editing the default.
 
 For `BindAttr`: boolean HTML attributes (`disabled`, `hidden`, `checked`, `open`, `selected`) are omitted/removed for falsy values (`false`, `null`, `""`, `0`, `"false"`) and set with live DOM property sync for `checked`, `selected`, and `value`. URL-bearing attributes enforce `javascript:`/`data:` scheme blocking.
