@@ -13,6 +13,7 @@ import (
 	"net/textproto"
 	"slices"
 	"strconv"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -152,7 +153,14 @@ func buildHTTPRequestParams(r *http.Request, moduleName, routeID, requestID, del
 	}
 	headers := make(map[string]string, len(moduleProxyAllowedHeaders))
 	for k := range moduleProxyAllowedHeaders {
-		if v := r.Header.Get(k); v != "" {
+		var v string
+		switch k {
+		case "Accept", "Accept-Language", "Accept-Encoding":
+			v = strings.Join(r.Header.Values(k), ", ")
+		default:
+			v = r.Header.Get(k)
+		}
+		if v != "" {
 			headers[k] = v
 		}
 	}
