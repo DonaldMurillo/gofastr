@@ -40,6 +40,6 @@ func loadRepoSecrets(xdgConfig string, allow, interactive bool, in io.Reader, ou
 			"Approve them in an interactive `gofastr harness` run, or pass --allow-repo-secrets for this run.\n",
 			strings.Join(res.Keys, ", "), res.Path)
 	case err != nil:
-		cli.Fprintf(out, "gofastr harness: %s: %v\n", res.Path, err)
+		cli.Fprintf(out, "gofastr harness: %v\n", err)
 	}
 }

@@ -37,6 +37,22 @@ func TestHarnessMCPReadsRepoSecretsWithBOM(t *testing.T) {
 	}
 }
 
+func TestHarnessMCPReportsRepoSecretsErrorOnce(t *testing.T) {
+	repo, xdg := clonedRepo(t)
+	writeRepoEnv(t, repo, "no equals sign\n")
+	wd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	code, stderr := runHarnessMCPWithRepoSecrets(t, xdg)
+	path := filepath.Join(wd, ".harness-secrets", "env")
+	want := "gofastr harness: secrets: " + path + ":1: missing '='\n"
+	if code != -1 || stderr != want {
+		t.Fatalf("harness mcp exit = %d, stderr = %q; want normal exit and %q", code, stderr, want)
+	}
+}
+
 func runHarnessMCPWithRepoSecrets(t *testing.T, xdg string) (int, string) {
 	t.Helper()
 	home := t.TempDir()
