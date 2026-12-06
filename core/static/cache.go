@@ -134,6 +134,10 @@ func sameRevision(f fs.File, key digestKey) bool {
 	return err == nil && keyOf(key.name, st) == key
 }
 
+func isKnownModTime(t time.Time) bool {
+	return !t.IsZero() && !t.Equal(time.Unix(0, 0))
+}
+
 func setCacheHeaders(w http.ResponseWriter, etag string, modTime time.Time, maxAge time.Duration) {
 	if maxAge > 0 {
 		w.Header().Set("Cache-Control", fmt.Sprintf("public, max-age=%d", int(maxAge.Seconds())))
@@ -145,7 +149,7 @@ func setCacheHeaders(w http.ResponseWriter, etag string, modTime time.Time, maxA
 		w.Header().Set("ETag", etag)
 	}
 
-	if !modTime.IsZero() {
+	if isKnownModTime(modTime) {
 		w.Header().Set("Last-Modified", modTime.UTC().Format(http.TimeFormat))
 	}
 }
@@ -155,7 +159,7 @@ func setCacheHeaders(w http.ResponseWriter, etag string, modTime time.Time, maxA
 // modTime in RFC 9110 order, reading every field line of list-valued
 // ETag headers. It returns 412, 304, or 0 when the request may proceed.
 func PreconditionStatus(r *http.Request, etag string, modTime time.Time) int {
-	known := !modTime.IsZero() && !modTime.Equal(time.Unix(0, 0))
+	known := isKnownModTime(modTime)
 	if preconditionFailed(r, etag, modTime, known) {
 		return http.StatusPreconditionFailed
 	}
