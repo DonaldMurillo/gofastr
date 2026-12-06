@@ -46,13 +46,13 @@ func TestMigrateGenerateRefusesUnknownDriver(t *testing.T) {
 // is refused by name instead.
 func TestMigrateRefusesDriverWithoutDialect(t *testing.T) {
 	covT_migrationsDir(t)
-	err := migrateArgsError([]string{"--db=mysql", "--db-url=mysql://x"})
+	_, _, err := resolveMigrateTarget([]string{"--db=mysql", "--db-url=mysql://x"})
 	if err == nil || !strings.Contains(err.Error(), "SQLite and Postgres") {
-		t.Fatalf("migrateArgsError(--db=mysql) = %v, want the SQLite and Postgres refusal", err)
+		t.Fatalf("resolveMigrateTarget(--db=mysql) = %v, want the SQLite and Postgres refusal", err)
 	}
 	for _, d := range []string{"--db=sqlite", "--db=postgres"} {
-		if err := migrateArgsError([]string{d, "--db-url=x"}); err != nil {
-			t.Errorf("migrateArgsError(%s) = %v", d, err)
+		if _, _, err := resolveMigrateTarget([]string{d, "--db-url=x"}); err != nil {
+			t.Errorf("resolveMigrateTarget(%s) = %v", d, err)
 		}
 	}
 }

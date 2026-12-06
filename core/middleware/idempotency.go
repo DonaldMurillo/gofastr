@@ -385,6 +385,7 @@ type memoryIdempotencyStore struct {
 	entries       map[string]*idemEntry
 	expiries      expiryheap.Heap[*idemEntry]
 	lastReap      time.Time
+	expiryChecks  *int
 }
 
 type idemEntry struct {
@@ -558,9 +559,16 @@ func responseBytes(resp *IdempotentResponse) int {
 const idemReapEvery = time.Minute
 
 func (s *memoryIdempotencyStore) reapLocked(now time.Time) {
-	for e, ok := s.expiries.Min(); ok && !now.Before(e.expires); e, ok = s.expiries.Min() {
+	for e, ok := s.expiries.Min(); ok && s.checkExpiry(e, now); e, ok = s.expiries.Min() {
 		s.removeLocked(e)
 	}
+}
+
+func (s *memoryIdempotencyStore) checkExpiry(e *idemEntry, now time.Time) bool {
+	if s.expiryChecks != nil {
+		(*s.expiryChecks)++
+	}
+	return !now.Before(e.expires)
 }
 
 func printableASCII(s string) bool {
