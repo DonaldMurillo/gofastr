@@ -242,8 +242,17 @@ func (g *previewGateway) modifyResponse(res *http.Response) error {
 		return errors.New("preview origin unavailable")
 	}
 	res.Header.Del(devpreview.OriginReadyHeader)
-	if strings.EqualFold(strings.TrimSpace(strings.SplitN(res.Header.Get("Content-Type"), ";", 2)[0]), "text/event-stream") {
+	mediaType, _, _ := strings.Cut(res.Header.Get("Content-Type"), ";")
+	mediaType = strings.TrimSpace(mediaType)
+	if strings.EqualFold(mediaType, "text/event-stream") {
 		return errors.New("event streams are unavailable in Quick Tunnels")
+	}
+	// Stock apps send no-referrer. Chromium then omits the real Origin on
+	// native form submits, which this preview must reject. Keep cross-origin
+	// referrers off while preserving Origin on same-origin preview forms.
+	if values := res.Header.Values("Referrer-Policy"); strings.EqualFold(mediaType, "text/html") &&
+		len(values) == 1 && strings.EqualFold(strings.TrimSpace(values[0]), "no-referrer") {
+		res.Header.Set("Referrer-Policy", "same-origin")
 	}
 	noPreviewCache(res.Header)
 	res.Header.Add("Content-Security-Policy", "worker-src 'none'; frame-ancestors 'none'")

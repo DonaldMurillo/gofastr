@@ -84,6 +84,9 @@ Add the specific app routes and asset directories visitors need with
 handlers, before adding it. The gateway blocks framework dev routes,
 MCP, setup, debug routes and common administrative paths. It checks
 same-origin writes and preserves app login, cookies and middleware.
+For HTML served through the preview, the gateway maps a single
+`no-referrer` policy to `same-origin` so native forms keep working
+in Chromium without sending referrers to other sites.
 Relative redirects and host-only app cookies work with the preview
 hostname. Configure app host and origin allowlists for that hostname
 where required. External auth callbacks, cookies bound to another
