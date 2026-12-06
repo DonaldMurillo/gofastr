@@ -532,6 +532,7 @@ few lines, and link the PR or the docs page for the rest.
   skip space-and-tab-only lines when combining list-valued request headers.
   For static files, a wholly blank `If-Match` or `If-None-Match` is treated
   as absent, so the corresponding date precondition can apply.
+  ([#1035](https://github.com/DonaldMurillo/gofastr/pull/1035))
 - **`stream.SSEWriter.Flush`** now sends the SSE headers even when called
   before the first event. ([#1023](https://github.com/DonaldMurillo/gofastr/pull/1023))
 - **`ProcessModuleSupervisor.ProxyHandler`** joins all non-empty field lines of
