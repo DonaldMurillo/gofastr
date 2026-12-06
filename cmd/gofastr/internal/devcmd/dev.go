@@ -42,85 +42,85 @@ func BuildDevChildEnv(parent []string, addr string) []string {
 }
 
 func RunDev(args []string) {
+	var sharing devShareOptions
 	if cli.HasHelpFlag(args) {
 		printDevUsage()
 		return
 	}
-	addr, dir, pkg, noA11y, err := parseDevFlags(args)
+	addr, dir, pkg, noA11y, err := parseDevFlags(args, &sharing)
 	if err != nil {
-		cli.Fail("%v", err)
+		failDev("%v", err)
 		printDevUsage()
 		cli.OsExit(2)
 		return
 	}
 
 	if err := checkDevDir(dir); err != nil {
-		cli.Fail("%v", err)
+		failDev("%v", err)
 		cli.OsExit(1)
 		return
 	}
 
 	runtimeIsolation, resolvedAddr, err := resolveDevIsolation(dir, addr)
 	if err != nil {
-		cli.Fail("Isolation failed: %v", err)
+		failDev("Isolation failed: %v", err)
+		cli.OsExit(1)
+		return
+	}
+	if err := sharing.validateBind(resolvedAddr); err != nil {
+		failDev("%v", err)
+		cli.OsExit(2)
+		return
+	}
+	if !runDevLoop(dir, pkg, addr, resolvedAddr, runtimeIsolation, noA11y, sharing) {
 		cli.OsExit(1)
 	}
+}
 
-	fmt.Printf("\n  %s Dev server with hot reload\n\n", cli.Bold("GoFastr"))
-	cli.Info("Watching %s for changes (.go, .js, .css, .html, .md)...", dir)
-	if pkg != "." {
-		cli.Info("Building %s", pkg)
-	}
-	if runtimeIsolation.Active() && resolvedAddr != addr {
-		cli.Info("Isolation %s remapped http://%s -> http://%s", runtimeIsolation.ID(), addr, resolvedAddr)
-	} else {
-		cli.Info("Server at http://%s", resolvedAddr)
-	}
-	fmt.Println()
+func runDevLoop(dir, pkg, addr, resolvedAddr string, runtimeIsolation *isolation.Runtime, noA11y bool, sharing devShareOptions) bool {
+	printDevBanner(dir, pkg, addr, resolvedAddr, runtimeIsolation, sharing.mode)
 
-	hold, err := holdDevAddr(resolvedAddr)
+	hold, err := holdDevAddr(resolvedAddr, sharing.mode != "")
 	if err != nil {
-		cli.Fail("%v", err)
-		cli.OsExit(1)
+		failDev("%v", err)
+		return false
 	}
+	defer hold.release()
 
 	var (
-		mu       sync.Mutex
-		server   *exec.Cmd
-		stop     = make(chan struct{})
-		reload   = make(chan struct{}, 1)
-		signals  = make(chan os.Signal, 1)
-		shutdown = make(chan struct{})
+		mu     sync.Mutex
+		server *exec.Cmd
+		stop   = make(chan struct{})
+		reload = make(chan struct{}, 1)
 	)
 
-	watchCtx, endWatch := context.WithCancel(context.Background())
+	watchCtx, shutdown, endWatch := devShutdown()
 	defer endWatch()
-	signal.Notify(signals, ShutdownSignals...)
-	go func() {
-		<-signals
-		close(shutdown)
-		endWatch()
-	}()
 
-	exit := func() {
+	defer func() {
 		fmt.Println()
 		cli.Info("Shutting down...")
 		KillServer(&mu, &server)
-		hold.release()
 		if dir := DevServerBinDir(); dir != "" {
 			_ = os.RemoveAll(dir)
 		}
+	}()
+
+	share, err := newDevShare(watchCtx, sharing, resolvedAddr)
+	if err != nil {
+		failDev("%v", err)
+		return false
 	}
+	defer share.close()
 
 	since := time.Now()
 	before := ScanModTimes(dir)
 
-	if !buildAndServe(dir, pkg, resolvedAddr, runtimeIsolation, &mu, &server, noA11y, hold, shutdown) && !closed(shutdown) {
+	if !buildAndServe(dir, pkg, resolvedAddr, runtimeIsolation, &mu, &server, noA11y, hold, shutdown, share) && !closed(shutdown) {
 		cli.Fail("Initial build failed. Fixing and saving will retry")
 	}
 	if closed(shutdown) {
-		exit()
-		return
+		return true
 	}
 
 	watch := NewWatch(watchCtx, dir, pkg, nil)
@@ -131,15 +131,19 @@ func RunDev(args []string) {
 	for {
 		select {
 		case <-shutdown:
-			exit()
 			close(stop)
-			return
+			return true
+		case err := <-share.failure():
+			failDev("%v", err)
+			close(stop)
+			return false
 		case <-reload:
 			fmt.Println()
 			cli.Info("Change detected; rebuilding...")
+			share.pause()
 			KillServer(&mu, &server)
 			hold.show(holdBuilding, "")
-			if buildAndServe(dir, pkg, resolvedAddr, runtimeIsolation, &mu, &server, noA11y, hold, shutdown) {
+			if buildAndServe(dir, pkg, resolvedAddr, runtimeIsolation, &mu, &server, noA11y, hold, shutdown, share) {
 				cli.Success("Reloaded!")
 				go watch.Refresh()
 				contractWatch.Run()
@@ -147,6 +151,63 @@ func RunDev(args []string) {
 				cli.Fail("Build failed. Fixing and saving will retry")
 			}
 		}
+	}
+}
+
+var devJSONMu sync.Mutex
+
+// emitDevJSON writes v as the --json document. The share worker and the
+// loop both call it, so it holds the lock the session's state needs.
+func emitDevJSON(v any) error {
+	devJSONMu.Lock()
+	defer devJSONMu.Unlock()
+	return cli.EmitJSON(v)
+}
+
+// failDev reports a failure as Fail does and, under --json before the
+// readiness document, as the one {"error": ...} document on stdout.
+func failDev(format string, args ...any) {
+	if cli.InJSONSession() {
+		_ = emitDevJSON(map[string]string{"error": fmt.Sprintf(format, args...)})
+	}
+	cli.Fail(format, args...)
+}
+
+func printDevBanner(dir, pkg, addr, resolvedAddr string, runtimeIsolation *isolation.Runtime, mode string) {
+	label := "Dev server with hot reload"
+	if mode != "" {
+		label = "Dev server with " + mode + " preview"
+	}
+	fmt.Printf("\n  %s ", cli.Bold("GoFastr"))
+	cli.Printf("%s\n\n", label)
+	cli.Info("Watching %s for changes (.go, .js, .css, .html, .md)...", dir)
+	if pkg != "." {
+		cli.Info("Building %s", pkg)
+	}
+	if runtimeIsolation.Active() && resolvedAddr != addr && mode == "" {
+		cli.Info("Isolation %s remapped http://%s -> http://%s", runtimeIsolation.ID(), addr, resolvedAddr)
+	} else if mode == "" {
+		cli.Info("Server at http://%s", resolvedAddr)
+	}
+	fmt.Println()
+}
+
+func devShutdown() (context.Context, <-chan struct{}, func()) {
+	ctx, cancel := context.WithCancel(context.Background())
+	signals := make(chan os.Signal, 1)
+	shutdown := make(chan struct{})
+	signal.Notify(signals, ShutdownSignals...)
+	go func() {
+		select {
+		case <-signals:
+			close(shutdown)
+			cancel()
+		case <-ctx.Done():
+		}
+	}()
+	return ctx, shutdown, func() {
+		signal.Stop(signals)
+		cancel()
 	}
 }
 
@@ -162,12 +223,13 @@ func closed(ch <-chan struct{}) bool {
 	}
 }
 
-func parseDevFlags(args []string) (addr, dir, pkg string, noA11y bool, err error) {
+func parseDevFlags(args []string, share *devShareOptions) (addr, dir, pkg string, noA11y bool, err error) {
 	addr, dir, pkg = "localhost:8080", ".", "."
 	var port string
 	seen, err := cli.ParseFlags(args,
-		map[string]*string{"--addr": &addr, "-p": &port, "--dir": &dir, "--pkg": &pkg},
-		map[string]*bool{"--no-a11y": &noA11y})
+		map[string]*string{"--addr": &addr, "-p": &port, "--dir": &dir, "--pkg": &pkg,
+			"--share": &share.mode, "--share-routes": &share.routes},
+		map[string]*bool{"--no-a11y": &noA11y, "--share-qr": &share.qr, "--json": &share.json})
 	if err != nil {
 		return addr, dir, pkg, noA11y, err
 	}
@@ -180,7 +242,7 @@ func parseDevFlags(args []string) (addr, dir, pkg string, noA11y bool, err error
 	if err := checkDevAddr(addr); err != nil {
 		return addr, dir, pkg, noA11y, err
 	}
-	return addr, dir, pkg, noA11y, nil
+	return addr, dir, pkg, noA11y, share.validateFlags(seen)
 }
 
 func checkDevAddr(addr string) error {
@@ -223,11 +285,11 @@ func resolveDevIsolation(dir, addr string) (*isolation.Runtime, string, error) {
 	return runtimeIsolation, resolvedAddr, nil
 }
 
-func holdDevAddr(addr string) (*devHold, error) {
+func holdDevAddr(addr string, noReload ...bool) (*devHold, error) {
 	if _, port, err := net.SplitHostPort(addr); err != nil || port == "0" {
 		return nil, nil
 	}
-	hold, err := newDevHold(addr)
+	hold, err := newDevHold(addr, noReload...)
 	if addrInUse(err) {
 		return nil, fmt.Errorf("%s is already in use. If another gofastr dev serves it, use that one: it rebuilds on every save. Otherwise stop what holds the port or pass --addr", addr)
 	}
@@ -256,7 +318,7 @@ func devA11yGate(dir string, noA11y bool, out io.Writer) bool {
 	return true
 }
 
-func buildAndServe(dir, pkg, addr string, runtimeIsolation *isolation.Runtime, mu *sync.Mutex, cmd **exec.Cmd, noA11y bool, hold *devHold, interrupt <-chan struct{}) bool {
+func buildAndServe(dir, pkg, addr string, runtimeIsolation *isolation.Runtime, mu *sync.Mutex, cmd **exec.Cmd, noA11y bool, hold *devHold, interrupt <-chan struct{}, sharing ...*devShare) bool {
 	out := &holdOutput{}
 	if !buildGatesAndBinary(dir, pkg, runtimeIsolation, mu, cmd, noA11y, out, interrupt) {
 		hold.show(holdBuildFailed, out.String())
@@ -269,7 +331,11 @@ func buildAndServe(dir, pkg, addr string, runtimeIsolation *isolation.Runtime, m
 	runCmd.Dir = dir
 	runCmd.Stdout = os.Stdout
 	runCmd.Stderr = os.Stderr
-	runCmd.Env = childEnv
+	var share *devShare
+	if len(sharing) != 0 {
+		share = sharing[0]
+	}
+	runCmd.Env = share.childEnv(childEnv)
 	TieToParent(runCmd)
 
 	mu.Lock()
@@ -290,6 +356,7 @@ func buildAndServe(dir, pkg, addr string, runtimeIsolation *isolation.Runtime, m
 		return false
 	}
 
+	share.appStarted(runCmd.Process.Pid)
 	go func(stdout *os.File) {
 		err := runCmd.Wait()
 		if err != nil {
@@ -298,6 +365,7 @@ func buildAndServe(dir, pkg, addr string, runtimeIsolation *isolation.Runtime, m
 		mu.Lock()
 		defer mu.Unlock()
 		if *cmd == runCmd {
+			share.pause()
 			status := "the app exited"
 			if err != nil {
 				status = err.Error()

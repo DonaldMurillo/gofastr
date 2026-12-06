@@ -203,7 +203,9 @@ var commands = []commandSpec{
 	{names: []string{"pack"}, run: packcmd.RunPack, ownsHelp: true, versionChecked: true},
 	{names: []string{"validate"}, run: validatecmd.RunValidate, ownsHelp: true, versionChecked: true},
 	{names: []string{"build"}, run: buildcmd.RunBuild, ownsHelp: true, versionChecked: true},
-	{names: []string{"dev"}, run: devcmd.RunDev, ownsHelp: true, versionChecked: true},
+	{names: []string{"dev"}, run: devcmd.RunDev, ownsHelp: true, versionChecked: true, json: func(args []string) bool {
+		return cli.HasFlagBeforeTerminator(args, "--json")
+	}},
 	{names: []string{"export"}, run: exportcmd.RunExport, ownsHelp: true, versionChecked: true},
 	{names: []string{"migrate", "m"}, run: migratecmd.RunMigrate, ownsHelp: true, versionChecked: true},
 	{names: []string{"test", "t"}, run: testcmd.RunTest, ownsHelp: true, versionChecked: true},

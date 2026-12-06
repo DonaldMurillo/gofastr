@@ -37,6 +37,22 @@ few lines, and link the PR or the docs page for the rest.
   authority limited to local names and private addresses; install its
   `ca.crt` once on each device. `battery/mdns` answers multicast DNS for
   one `.local` name.
+- **Open a `gofastr dev` app from another device with `--share`**
+  ([local-network](framework/docs/content/local-network.md),
+  [#1022](https://github.com/DonaldMurillo/gofastr/pull/1022)).
+  `--share=lan` with an explicit `--addr`, such as `0.0.0.0:8080`, prints
+  the app's addresses on your private network; set up app sign-in
+  (`battery/auth` or your own) before you open the listener to other
+  devices. `--share=cloudflare` opens
+  a one-hour Cloudflare Quick Tunnel (it needs `cloudflared` on PATH);
+  each device enters a pairing code, read from the file named on stderr,
+  and reaches only `/`, the core assets, the runtime modules components
+  load and the paths you list in `--share-routes`. `--share-qr` prints a
+  QR code (it needs `qrencode`), and `--json` writes one readiness
+  document to stdout, or one `{"error": ...}` document if the command
+  fails before it is ready. Both modes turn
+  off live reload, the dev MCP and the layout overlay, so refresh by hand.
+  Plain `gofastr dev` shares nothing.
 - **A cognitive-complexity gate** (`scripts/gocognit.sh`, `make gocognit`,
   CI and the pre-commit hook). It runs gocognit v1.3.0 over the same Go
   files as `scripts/dupl.sh`, test files included.
