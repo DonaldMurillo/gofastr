@@ -83,6 +83,7 @@ func TestSettingsWire(t *testing.T) {
 	update := call(t, s, ctx, cfg.UpdateTool, map[string]any{"set": map[string]any{"grid": true}})
 	assertJSON(t, update["structuredContent"], `{"values":{"grid":true,"units":"mm"}}`)
 	for _, args := range []map[string]any{
+		{"set": map[string]any{}},
 		{"set": map[string]any{"units": "cm"}},
 		{"set": map[string]any{"unknown": true}},
 		{"set": map[string]any{"grid": "yes"}},
@@ -101,6 +102,10 @@ func TestSettingsAuthorizationAndRegistration(t *testing.T) {
 		t.Fatal("missing gate accepted")
 	}
 	cfg = settingsFixture()
+	cfg.UpdateGate = nil
+	if RegisterSettings(s, cfg) == nil { t.Fatal("missing update gate accepted") }
+	cfg = settingsFixture()
+	cfg.UpdateGate = func(context.Context) error { return errors.New("read only caller") }
 	if err := RegisterSettings(s, cfg); err != nil {
 		t.Fatal(err)
 	}
@@ -110,6 +115,12 @@ func TestSettingsAuthorizationAndRegistration(t *testing.T) {
 	if _, err := s.CallToolFor(context.Background(), cfg.UpdateTool, map[string]any{"set": map[string]any{"grid": true}}); err == nil {
 		t.Fatal("unauthorized update")
 	}
+	alice := context.WithValue(context.Background(), testCaller{}, "alice")
+	if _, err := s.CallToolFor(alice, cfg.ReadTool, map[string]any{}); err != nil { t.Fatal(err) }
+	if _, err := s.CallToolFor(alice, cfg.UpdateTool, map[string]any{"set":map[string]any{"grid":true}}); err == nil { t.Fatal("read-only caller could update") }
+	collision := settingsFixture()
+	collision.ReadTool = "collision.read"
+	if RegisterSettings(s, collision) == nil || s.HasTool(collision.ReadTool) || !s.HasTool(cfg.UpdateTool) { t.Fatal("update name collision failed rollback") }
 	duplicate := settingsFixture()
 	duplicate.ReadTool, duplicate.UpdateTool = "other.read", "other.update"
 	if RegisterSettings(s, duplicate) == nil || s.HasTool(duplicate.ReadTool) || s.HasTool(duplicate.UpdateTool) {
