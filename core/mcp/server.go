@@ -82,7 +82,7 @@ type Server struct {
 	mu    sync.RWMutex
 	tools map[string]Tool
 
-	resources map[string]Resource
+	resources  map[string]Resource
 	extensions map[string]json.RawMessage
 
 	name         string
