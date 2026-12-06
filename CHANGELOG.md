@@ -514,13 +514,16 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- **`gofastr harness` and `gofastr harness mcp` read the first key from a
+  UTF-8 BOM-prefixed `.harness-secrets/env`.** Read errors now include the
+  secrets file path
+  ([#1011](https://github.com/DonaldMurillo/gofastr/pull/1011)).
 - **`live.Live.ServeHTTP` preserves app route streaming with Kiln's HTML
   fallback enabled.** Non-404 responses pass through as the handler writes and
   flushes. App headers such as CSP replace matching Kiln headers instead of
   being appended, just as without the fallback. Eligible HTML `GET` and
   `HEAD` requests that return 404 still receive the widget host page
   ([#1010](https://github.com/DonaldMurillo/gofastr/pull/1010)).
-
 - **`ui.LineChart`, `ui.PieChart` and `ui.Sparkline` mark their insides
   internal.** Their lines, areas, slices, axis and legend labels, legend
   swatches and a donut's center text now carry `data-cui-internal`, as
