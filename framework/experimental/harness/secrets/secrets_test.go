@@ -19,9 +19,31 @@ func TestReadPendingDiscardsKeysOnReadError(t *testing.T) {
 	}
 	valid := strings.NewReader(key + "=fixture\n")
 	r := io.MultiReader(valid, iotest.ErrReader(io.ErrUnexpectedEOF))
-	pending, err := readPending(r, "env")
+	path := filepath.Join(".harness-secrets", "env")
+	pending, err := readPending(r, path)
 	if !errors.Is(err, io.ErrUnexpectedEOF) || len(pending) != 0 {
 		t.Fatalf("readPending returned %d pending keys, error %v; want no keys and unexpected EOF", len(pending), err)
+	}
+	want := "secrets: " + path + ": unexpected EOF"
+	if err.Error() != want {
+		t.Fatalf("readPending error = %q, want %q", err, want)
+	}
+}
+
+func TestPendingFromFileWrapsReadError(t *testing.T) {
+	path := filepath.Join(t.TempDir(), ".harness-secrets", "env")
+	if err := os.MkdirAll(path, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	_, readErr := os.ReadFile(path)
+	var pathErr *os.PathError
+	if !errors.As(readErr, &pathErr) || pathErr.Op != "read" {
+		t.Fatalf("fixture must fail on read, got %v", readErr)
+	}
+	pending, err := pendingFromFile(path)
+	want := "secrets: " + path + ": " + readErr.Error()
+	if !errors.Is(err, pathErr.Err) || err.Error() != want || len(pending) != 0 {
+		t.Fatalf("pendingFromFile returned %d keys and error %q, want no keys and %q", len(pending), err, want)
 	}
 }
 

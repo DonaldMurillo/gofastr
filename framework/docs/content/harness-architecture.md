@@ -2219,8 +2219,10 @@ file. Even the provider keys are used only with your consent: asked
 once per repository and key set on a terminal, refused otherwise unless
 remembered or `--allow-repo-secrets` is passed (§ Threat model,
 "Repository-supplied provider keys").
-The file can contain long lines, including comments. If the file is
-larger than 1 MiB, the harness reports an error and loads no keys from it.
+The file can contain long lines, including comments, and may start with
+a UTF-8 byte order mark. If the harness encounters a read error or the
+file is larger than 1 MiB, it reports an error naming the file and loads
+no keys from it.
 
 ### Config
 
