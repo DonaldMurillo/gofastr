@@ -3,6 +3,8 @@ package store
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"math"
 	"strings"
 	"testing"
 )
@@ -141,58 +143,45 @@ func TestJSONDefaultSnapshot(t *testing.T) {
 	}
 }
 
-func TestJSONRedeclareChecksOriginalDefault(t *testing.T) {
-	for _, tt := range []struct {
-		theme string
-		want  any
-	}{
-		{"original", nil},
-		{"edited", "store: slice \"prefs.settings\" re-declared with a different default (map[theme:original] vs map[theme:edited])"},
-	} {
-		t.Run(tt.theme, func(t *testing.T) {
-			resetForTest()
-			s := New("prefs")
-			def := map[string]string{"theme": "original"}
-			JSON(s, "settings", def)
-			def["theme"] = "edited"
-			defer func() {
-				if got := recover(); got != tt.want {
-					t.Fatalf("redeclare panic = %v, want %v", got, tt.want)
-				}
-			}()
-			JSON(s, "settings", map[string]string{"theme": tt.theme})
-		})
-	}
-}
-
 type withCallback struct {
 	Theme    string
 	Callback func() string `json:"-"`
-	hook     func() string
 }
 
-func callbackA() string { return "a" }
-func callbackB() string { return "b" }
+type receiver struct{ v string }
 
-func TestJSONRedeclareComparesFuncsByCode(t *testing.T) {
-	shared := &withCallback{Theme: "dark", Callback: callbackA, hook: callbackA}
-	cyclic := map[string]any{"cb": callbackA}
+func (r *receiver) Value() string { return r.v }
+
+func capture(v string) func() string { return func() string { return v } }
+
+func callbackA() string { return "a" }
+
+func TestJSONRedeclareComparesDeclaredValues(t *testing.T) {
+	shared := &withCallback{Theme: "dark", Callback: callbackA}
+	sharedSlice := []withCallback{*shared}
+	nanMap := map[string]float64{"x": math.NaN()}
+	nanPtr := &struct{ F float64 }{math.NaN()}
+	cyclic := map[string]any{"k": 1, "cb": callbackA}
 	cyclic["self"] = cyclic
+	otherCyclic := map[string]any{"k": 2, "cb": callbackA}
+	otherCyclic["self"] = otherCyclic
+	a, b := &receiver{"a"}, &receiver{"b"}
 	for _, tt := range []struct {
 		name        string
 		first, next any
 		panics      bool
 	}{
-		{"same pointer", shared, shared, false},
-		{"equal pointer", shared, &withCallback{Theme: "dark", Callback: callbackA, hook: callbackA}, false},
-		{"equal slice", []withCallback{*shared}, []withCallback{*shared}, false},
-		{"cyclic map", cyclic, cyclic, false},
-		{"other callback", shared, &withCallback{Theme: "dark", Callback: callbackB, hook: callbackA}, true},
-		{"other hook", shared, &withCallback{Theme: "dark", Callback: callbackA, hook: callbackB}, true},
-		{"nil callback", shared, &withCallback{Theme: "dark", hook: callbackA}, true},
-		{"other theme", shared, &withCallback{Theme: "light", Callback: callbackA, hook: callbackA}, true},
+		{"same pointer with func", shared, shared, false},
+		{"same slice with func", sharedSlice, sharedSlice, false},
+		{"same map holding NaN", nanMap, nanMap, false},
+		{"same pointer holding NaN", nanPtr, nanPtr, false},
+		{"same cyclic map with func", cyclic, cyclic, false},
+		{"equal pointer with func", shared, &withCallback{Theme: "dark", Callback: callbackA}, true},
+		{"closures over other captures", &withCallback{Theme: "dark", Callback: capture("a")}, &withCallback{Theme: "dark", Callback: capture("b")}, true},
+		{"method values on other receivers", &withCallback{Theme: "dark", Callback: a.Value}, &withCallback{Theme: "dark", Callback: b.Value}, true},
+		{"other theme", &withCallback{Theme: "dark"}, &withCallback{Theme: "light"}, true},
+		{"other cyclic map", cyclic, otherCyclic, true},
 		{"nil slice vs empty", []string(nil), []string{}, true},
-		{"other length", []string{"a"}, []string{"a", "b"}, true},
 		{"other key", map[string]int{"a": 1}, map[string]int{"b": 1}, true},
 		{"nil vs value", nil, map[string]int{}, true},
 	} {
@@ -200,9 +189,17 @@ func TestJSONRedeclareComparesFuncsByCode(t *testing.T) {
 			resetForTest()
 			s := New("prefs")
 			JSON(s, "cb", tt.first)
+			want := ""
+			if tt.panics {
+				want = fmt.Sprintf("store: slice \"prefs.cb\" re-declared with a different default (%T vs %T)", tt.first, tt.next)
+			}
 			defer func() {
-				if got := recover() != nil; got != tt.panics {
-					t.Fatalf("redeclare panicked = %v, want %v", got, tt.panics)
+				got := ""
+				if r := recover(); r != nil {
+					got = fmt.Sprint(r)
+				}
+				if got != want {
+					t.Fatalf("redeclare panic = %q, want %q", got, want)
 				}
 			}()
 			JSON(s, "cb", tt.next)

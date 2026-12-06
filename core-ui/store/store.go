@@ -4,6 +4,7 @@ package store
 
 import (
 	"fmt"
+	"reflect"
 	"slices"
 	"sort"
 	"strings"
@@ -30,18 +31,18 @@ type Store struct{ ns string }
 func New(namespace string) *Store { return &Store{ns: namespace} }
 
 // String declares a string-typed slice.
-func (s *Store) String(name, def string) *Slice[string] { return declare(s, name, def) }
+func (s *Store) String(name, def string) *Slice[string] { return declare(s, name, def, def) }
 
 // Int declares an int-typed slice.
-func (s *Store) Int(name string, def int) *Slice[int] { return declare(s, name, def) }
+func (s *Store) Int(name string, def int) *Slice[int] { return declare(s, name, def, def) }
 
 // Bool declares a bool-typed slice.
-func (s *Store) Bool(name string, def bool) *Slice[bool] { return declare(s, name, def) }
+func (s *Store) Bool(name string, def bool) *Slice[bool] { return declare(s, name, def, def) }
 
 // JSON declares a slice of a JSON-serialisable type and snapshots its default.
 // State hidden in unexported fields or custom marshalers must stay immutable.
 func JSON[T any](s *Store, name string, def T) *Slice[T] {
-	return declare(s, name, copyDefault(def))
+	return declare(s, name, copyDefault(def), def)
 }
 
 func copyDefault[T any](def T) T {
@@ -73,6 +74,7 @@ type decl struct {
 	name     string
 	scope    Scope
 	def      any
+	declared any
 	computed bool
 	reducer  string
 	deps     []string
@@ -83,26 +85,26 @@ var (
 	declRegistry = map[string]*decl{}
 )
 
-func declare[T any](s *Store, name string, def T) *Slice[T] {
+func declare[T any](s *Store, name string, def T, declared any) *Slice[T] {
 	full := name
 	if s.ns != "" {
 		full = s.ns + "." + name
 	}
 	validateName(full)
-	register(full, ScopePage, any(def))
+	register(full, ScopePage, any(def), declared)
 	return &Slice[T]{name: full, scope: ScopePage, def: def}
 }
 
-func register(name string, scope Scope, def any) {
+func register(name string, scope Scope, def, declared any) {
 	regMu.Lock()
 	defer regMu.Unlock()
 	if d, ok := declRegistry[name]; ok {
-		if !sameDefault(d.def, def) {
-			panic(fmt.Sprintf("store: slice %q re-declared with a different default (%v vs %v)", name, d.def, def))
+		if !reflect.DeepEqual(d.declared, declared) {
+			panic(fmt.Sprintf("store: slice %q re-declared with a different default (%T vs %T)", name, d.declared, declared))
 		}
 		return
 	}
-	declRegistry[name] = &decl{name: name, scope: scope, def: def}
+	declRegistry[name] = &decl{name: name, scope: scope, def: def, declared: declared}
 }
 
 func registerComputed(name, reducer string, deps []string) {
@@ -207,7 +209,7 @@ func resetForTest() {
 	regMu.Lock()
 	declRegistry = map[string]*decl{}
 	for _, n := range RouteNames() {
-		declRegistry[n] = &decl{name: n, scope: ScopePage, def: ""}
+		declRegistry[n] = &decl{name: n, scope: ScopePage, def: "", declared: ""}
 	}
 	regMu.Unlock()
 }
