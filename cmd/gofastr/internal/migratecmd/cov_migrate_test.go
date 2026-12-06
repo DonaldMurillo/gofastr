@@ -79,10 +79,10 @@ func TestMigrateHelperFlags(t *testing.T) {
 	if hasFlag([]string{"x"}, "--create-db") {
 		t.Fatal("hasFlag false")
 	}
-	if getMigrateDriver([]string{"--driver=postgres"}) != "postgres" {
+	if migrateDriverForURL([]string{"--driver=postgres"}, "") != "postgres" {
 		t.Fatal("driver override")
 	}
-	if getMigrateDriver(nil) != "sqlite3" {
+	if migrateDriverForURL(nil, "") != "sqlite3" {
 		t.Fatal("driver default")
 	}
 	if got, err := getMigrateDBURL([]string{"--db-url=abc"}); err != nil || got != "abc" {
@@ -101,8 +101,8 @@ func TestMigrateAcceptsDBFlag(t *testing.T) {
 		"--db=mysql":          "mysql",
 		"--driver=postgresql": "postgres",
 	} {
-		if got := getMigrateDriver([]string{in}); got != want {
-			t.Errorf("getMigrateDriver(%s) = %q, want %q", in, got, want)
+		if got := migrateDriverForURL([]string{in}, ""); got != want {
+			t.Errorf("migrateDriverForURL(%s) = %q, want %q", in, got, want)
 		}
 		if got := parseMigrateGenOptions([]string{"n", in}).driver; got != want {
 			t.Errorf("migrate generate %s: driver = %q, want %q", in, got, want)

@@ -514,11 +514,12 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
-- **`gofastr migrate` surfaces `.env` parse and open errors.** `getMigrateDBURL`
-  previously discarded the error from `dotenv.Load`, causing `up`,
-  `up --create-db`, `down`, `status`, `force`, and `repair` to report
-  `"database URL is required"` when `.env`, `.env.local`, or `.env.<APP_ENV>`
-  was malformed. `--db-url` and process `DATABASE_URL` precedence is unchanged
+- **`gofastr migrate` and `gofastr pack` surface `.env` parse and open errors.**
+  Malformed or unreadable dotenv files (`.env.local`, `.env.<APP_ENV>`, `.env`
+  in `migrate`; `.env` in `pack`) now fail with the parse or open error instead
+  of reporting `"database URL is required"` or packing with empty secrets.
+  Missing dotenv files are still skipped, and `--db-url` / `DATABASE_URL`
+  precedence in `migrate` is unchanged
   ([#1012](https://github.com/DonaldMurillo/gofastr/pull/1012)).
 - **`ui.LineChart`, `ui.PieChart` and `ui.Sparkline` mark their insides
   internal.** Their lines, areas, slices, axis and legend labels, legend
