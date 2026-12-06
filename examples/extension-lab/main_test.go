@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/DonaldMurillo/gofastr/core/mcp"
@@ -71,9 +72,29 @@ func TestLabRoundTrip(t *testing.T) {
 }
 
 func TestLabRejectsInvalidInput(t *testing.T) {
-	for _, args := range []map[string]any{nil, {"note": 12}, {"note": "valid", "extra": true}} {
-		if _, err := validateNote(context.Background(), args); err == nil {
+	srv, err := newLab()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range []map[string]any{{}, {"note": 12}, {"note": "valid", "extra": true}} {
+		got := request(t, srv, "tools/call", map[string]any{"name": "lab_validate_note", "arguments": args})
+		if got["isError"] != true {
 			t.Fatalf("accepted invalid note: %v", args)
 		}
+	}
+}
+
+func TestLabOversizedNote(t *testing.T) {
+	srv, err := newLab()
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := json.Marshal(map[string]any{"name": "lab_validate_note", "arguments": map[string]any{"note": strings.Repeat("é", 241)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp := srv.HandleRequest(context.Background(), mcp.Request{JSONRPC: "2.0", ID: 1, Method: "tools/call", Params: raw})
+	if resp.Error == nil || resp.Error.Code != mcp.ErrInvalidParams || !strings.Contains(resp.Error.Message, "240") {
+		t.Fatalf("expected caller-facing length error, got %v", resp.Error)
 	}
 }
