@@ -515,7 +515,7 @@ few lines, and link the PR or the docs page for the rest.
 ### Fixed
 
 - **`i18n.Negotiate`** now honors every `Accept-Language` header line, so
-  a higher-quality locale on a later line can win. ([#N](URL))
+  a higher-quality locale on a later line can win. ([#1014](https://github.com/DonaldMurillo/gofastr/pull/1014))
 - **`ui.LineChart`, `ui.PieChart` and `ui.Sparkline` mark their insides
   internal.** Their lines, areas, slices, axis and legend labels, legend
   swatches and a donut's center text now carry `data-cui-internal`, as
