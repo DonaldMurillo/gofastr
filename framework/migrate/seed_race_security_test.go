@@ -188,6 +188,9 @@ func TestRunSQLiteSeeds_AlreadyCanceledWithFreeGate(t *testing.T) {
 			t.Fatalf("iteration %d: runSQLiteSeeds = %v, ran=%t, want %q wrapping context.Canceled", i, err, ran, want)
 		}
 	}
+	if held := len(sqliteSeedGate); held != 0 {
+		t.Fatalf("sqliteSeedGate still held after canceled waits: len=%d", held)
+	}
 }
 
 func assertSQLiteSeedWaitHonorsCtx(t *testing.T, waiter *sql.DB, ctx context.Context, want error) {
