@@ -1,4 +1,4 @@
-# Extension Lab (draft compatibility probe)
+# Extension Lab (compatibility probe)
 
 Tracks #1029. Uses the existing `core/mcp` package directly; no new frontend framework or dependencies. The host owns styling and each note operation returns a structured MCP result. This deliberately uses synthetic client-held state, not a shared in-memory server store or persisted CRUD.
 
@@ -29,3 +29,5 @@ The upstream entrypoint specification is https://github.com/openai/mcp-extension
 ## Draft gates
 
 Before ready-for-review: run the repository's primitives lookup, UI survey/host-style review, gofmt, affected test/analyzer gates, and real host smoke test. This draft was prepared through GitHub's API; the required Go toolchain and full checkout were unavailable. No claims of passing checks or real-client support.
+
+For packaging, upgrade guidance and the actual-host release checklist, see [HOST-VERIFICATION.md](HOST-VERIFICATION.md).
