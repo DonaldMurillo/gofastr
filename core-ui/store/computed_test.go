@@ -48,6 +48,22 @@ func TestComputedMultipleDeps(t *testing.T) {
 	}
 }
 
+func TestComputedSnapshotsDeps(t *testing.T) {
+	resetForTest()
+	cart := New("cart")
+	a := cart.Int("a", 1)
+	b := cart.Int("b", 2)
+	deps := []string{a.Name(), b.Name()}
+	total := Computed[int](cart, "total", "sum", deps...)
+
+	deps[0] = total.Name()
+
+	html := string(total.Bind(context.Background(), "span", nil))
+	if !strings.Contains(html, `data-cui-computed-deps="cart.a,cart.b"`) {
+		t.Fatalf("computed bind changed after caller mutated deps: %s", html)
+	}
+}
+
 func TestComputedNameConflictPanics(t *testing.T) {
 	resetForTest()
 	_ = New("x").String("v", "1") // value slice
@@ -57,6 +73,32 @@ func TestComputedNameConflictPanics(t *testing.T) {
 		}
 	}()
 	_ = Computed[string](New("x"), "v", "r")
+}
+
+func TestComputedRedeclareDifferentDepsPanics(t *testing.T) {
+	for _, tt := range []struct {
+		name    string
+		reducer string
+		dep     string
+		want    any
+	}{
+		{"different deps", "sum", "cart.total", `store: computed "cart.total" re-declared with a different reducer or dependencies ("sum" ["cart.a"] vs "sum" ["cart.total"])`},
+		{"different reducer", "other", "cart.a", `store: computed "cart.total" re-declared with a different reducer or dependencies ("sum" ["cart.a"] vs "other" ["cart.a"])`},
+		{"identical", "sum", "cart.a", nil},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			resetForTest()
+			cart := New("cart")
+			_ = cart.Int("a", 1)
+			_ = Computed[int](cart, "total", "sum", "cart.a")
+			defer func() {
+				if got := recover(); got != tt.want {
+					t.Fatalf("panic = %v, want %v", got, tt.want)
+				}
+			}()
+			_ = Computed[int](cart, "total", tt.reducer, tt.dep)
+		})
+	}
 }
 
 // A cycle between computed slices recursed in the runtime until the
