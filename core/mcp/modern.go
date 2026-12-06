@@ -187,7 +187,11 @@ func (s *Server) decorateModern(method string, resp Response) Response {
 	if dec.Decode(&result) != nil || result == nil {
 		result = map[string]any{}
 	}
-	result["resultType"] = "complete"
+	if _, pending := resp.Result.(formPending); pending {
+		result["resultType"] = "input_required"
+	} else {
+		result["resultType"] = "complete"
+	}
 	meta, _ := result["_meta"].(map[string]any)
 	if meta == nil {
 		meta = map[string]any{}
