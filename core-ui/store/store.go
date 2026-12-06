@@ -50,6 +50,7 @@ func Computed[T any](s *Store, name, reducer string, deps ...string) *Slice[T] {
 	}
 	validateName(full)
 	validateName(reducer)
+	deps = slices.Clone(deps)
 	for _, dep := range deps {
 		validateDep(dep)
 	}
@@ -102,7 +103,7 @@ func registerComputed(name string, deps []string) {
 		}
 		return
 	}
-	declRegistry[name] = &decl{name: name, scope: ScopePage, def: nil, computed: true, deps: slices.Clone(deps)}
+	declRegistry[name] = &decl{name: name, scope: ScopePage, def: nil, computed: true, deps: deps}
 	if path := computedCycle(name); path != nil {
 		delete(declRegistry, name)
 		panic(fmt.Sprintf("store: computed %q has a dependency cycle: %s", name, strings.Join(path, " -> ")))

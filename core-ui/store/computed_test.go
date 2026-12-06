@@ -48,6 +48,22 @@ func TestComputedMultipleDeps(t *testing.T) {
 	}
 }
 
+func TestComputedSnapshotsDeps(t *testing.T) {
+	resetForTest()
+	cart := New("cart")
+	a := cart.Int("a", 1)
+	b := cart.Int("b", 2)
+	deps := []string{a.Name(), b.Name()}
+	total := Computed[int](cart, "total", "sum", deps...)
+
+	deps[0] = total.Name()
+
+	html := string(total.Bind(context.Background(), "span", nil))
+	if !strings.Contains(html, `data-cui-computed-deps="cart.a,cart.b"`) {
+		t.Fatalf("computed bind changed after caller mutated deps: %s", html)
+	}
+}
+
 func TestComputedNameConflictPanics(t *testing.T) {
 	resetForTest()
 	_ = New("x").String("v", "1") // value slice

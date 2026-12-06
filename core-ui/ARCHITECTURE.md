@@ -1544,7 +1544,8 @@ client-side with no per-consumer round-trip.
   arrived with, so a cached Back or Forward on either navigator
   restores the values that page arrived with.
 - **Computed.** `store.Computed` derives a value client-side from dependency
-  slices via a host-registered JS reducer (CSP-safe, no `eval`). Register
+  slices via a host-registered JS reducer (CSP-safe, no `eval`). The store
+  validates and renders from a snapshot of the declared dependencies. Register
   reducers on `window.__gofastr._reducers` from a script loaded **after**
   `runtime.js` (e.g. via `WithExtraScripts`). The runtime is now composed
   from fragments (`core-ui/runtime/frag/*.js`, see [§ Fragments](#fragments-runtime-composition)):

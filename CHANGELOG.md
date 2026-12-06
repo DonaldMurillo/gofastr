@@ -522,6 +522,8 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- **`store.Computed`** snapshots its dependencies at declaration, so later changes
+  to the caller's slice cannot alter the rendered dependency list. ([#N](url))
 - **`i18n.Negotiate`** now honors every `Accept-Language` header line, so
   a higher-quality locale on a later line can win. ([#1014](https://github.com/DonaldMurillo/gofastr/pull/1014))
 - **Session redirects, Kiln's HTML fallback, and the `gofastr dev` hold

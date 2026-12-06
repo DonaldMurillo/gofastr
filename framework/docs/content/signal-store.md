@@ -69,6 +69,9 @@ var Greeting = store.Computed[string](Org, "greeting", "greet", "org.companyName
 greetEl := Greeting.Bind(ctx, "h1", nil)
 ```
 
+If you pass dependencies as `deps...`, later edits to that slice do not change
+which dependencies the binding uses.
+
 Register the reducer as a real JS function (**no `eval`, CSP-safe**) via `WithExtraScripts` so it loads **after** `runtime.js`:
 
 ```js
