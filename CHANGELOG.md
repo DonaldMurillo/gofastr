@@ -546,7 +546,7 @@ few lines, and link the PR or the docs page for the rest.
 
 - **`store.JSON` defaults** are snapshotted at declaration. Editing the
   input or a returned default no longer changes later seeds or redeclaration
-  checks. ([#N](url))
+  checks. ([#1026](https://github.com/DonaldMurillo/gofastr/issues/1026), [#1040](https://github.com/DonaldMurillo/gofastr/pull/1040))
 - **`stream.SSEWriter`** preserves caller-set `Cache-Control`, `Connection`, and
   valid `text/event-stream` content types, replacing missing or invalid-for-SSE
   content types with `text/event-stream`. ([#1033](https://github.com/DonaldMurillo/gofastr/pull/1033))

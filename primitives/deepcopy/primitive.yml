@@ -25,8 +25,9 @@ invariants:
       - test: internal/deepcopy.TestValuePreservesNilMapSliceSlots
       - test: internal/deepcopy.TestDeepCopyHandlesNilContainersAndScalars
   - id: exported-data-can-be-detached
-    rule: Exported follows pointers, interfaces and exported struct fields as well as container values, preserving concrete types and cycles, while map keys keep their identity and state reachable only through unexported fields or custom marshalers stays opaque and must be immutable.
+    rule: Exported follows pointers, interfaces and exported struct fields, including those promoted through a value-embedded unexported struct as encoding/json sees them, as well as container values, preserving concrete types and cycles, while map keys keep their identity and state reachable only through unexported fields, a pointer-embedded unexported struct or custom marshalers stays opaque and must be immutable.
     enforced_by:
+      - test: internal/deepcopy.TestExportedDetachesFieldsPromotedThroughValueEmbeds
       - test: core-ui/store.TestJSONDefaultPreservesGoValues
 decisions:
   - id: reflective-fallback
@@ -47,3 +48,11 @@ decisions:
       - option: Leave every pointer aliased.
         why: A *map[string]any is still the record's data, and aliasing it reproduced the concurrent map write.
     upholds: [structs-stay-opaque, every-container-rebuilt]
+  - id: pointer-embeds-stay-shared
+    date: 2026-12-06
+    status: accepted
+    decision: Exported copies the exported fields promoted through a value-embedded unexported struct in place, but leaves a pointer-embedded unexported struct (*inner) pointing at the original.
+    rejected:
+      - option: Copy the pointee of a pointer-embedded unexported struct.
+        why: reflect cannot set the unexported pointer field without unsafe, and writing the promoted fields through the shared pointer would edit the original.
+    upholds: [exported-data-can-be-detached]

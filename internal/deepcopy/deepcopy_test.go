@@ -377,3 +377,40 @@ func TestValuePreservesDefinedPointerTypes(t *testing.T) {
 		t.Fatal("copied pointer shares its map with the source")
 	}
 }
+
+type promotedLeaf struct {
+	Tags []string
+}
+
+type promoted struct {
+	promotedLeaf
+	Meta map[string]int
+}
+
+type pointerLeaf struct {
+	Labels []string
+}
+
+type withPromoted struct {
+	promoted
+	*pointerLeaf
+	Name string
+}
+
+func TestExportedDetachesFieldsPromotedThroughValueEmbeds(t *testing.T) {
+	shared := &pointerLeaf{Labels: []string{"shared"}}
+	src := withPromoted{
+		promoted:    promoted{promotedLeaf: promotedLeaf{Tags: []string{"a"}}, Meta: map[string]int{"n": 1}},
+		pointerLeaf: shared,
+		Name:        "n",
+	}
+	cp := Exported(src).(withPromoted)
+	cp.Tags[0] = "EDIT"
+	cp.Meta["n"] = 2
+	if src.Tags[0] != "a" || src.Meta["n"] != 1 {
+		t.Fatalf("promoted fields still shared: Tags=%v Meta=%v", src.Tags, src.Meta)
+	}
+	if cp.Name != "n" || cp.pointerLeaf != shared || shared.Labels[0] != "shared" {
+		t.Fatalf("pointer embed = %p %v, want the original pointer, untouched", cp.pointerLeaf, shared.Labels)
+	}
+}

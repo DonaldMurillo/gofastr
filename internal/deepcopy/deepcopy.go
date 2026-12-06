@@ -131,12 +131,21 @@ func (c *copier) copy(v reflect.Value) reflect.Value {
 func (c *copier) copyStruct(v reflect.Value) reflect.Value {
 	out := reflect.New(v.Type()).Elem()
 	out.Set(v)
+	c.copyFields(out, v)
+	return out
+}
+
+// copyFields copies the fields encoding/json sees, including those promoted
+// through a value-embedded unexported struct.
+func (c *copier) copyFields(out, v reflect.Value) {
 	for i := 0; i < v.NumField(); i++ {
-		if field := out.Field(i); field.CanSet() {
+		field := out.Field(i)
+		if field.CanSet() {
 			field.Set(c.copy(v.Field(i)))
+		} else if v.Type().Field(i).Anonymous && field.Kind() == reflect.Struct {
+			c.copyFields(field, v.Field(i))
 		}
 	}
-	return out
 }
 
 func (c *copier) copyReference(v reflect.Value) reflect.Value {
