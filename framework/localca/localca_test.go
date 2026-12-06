@@ -236,7 +236,9 @@ func TestOpenRefusesAnUnlimitedCA(t *testing.T) {
 		"no constraints": func(c *x509.Certificate) {
 			*c = x509.Certificate{SerialNumber: c.SerialNumber, NotBefore: c.NotBefore, NotAfter: c.NotAfter, IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign}
 		},
-		"not critical": func(c *x509.Certificate) { c.PermittedDNSDomainsCritical = false },
+		"not critical":          func(c *x509.Certificate) { c.PermittedDNSDomainsCritical = false },
+		"no name constraint":    func(c *x509.Certificate) { c.PermittedDNSDomains = nil },
+		"no address constraint": func(c *x509.Certificate) { c.PermittedIPRanges = nil },
 		"a public domain": func(c *x509.Certificate) {
 			c.PermittedDNSDomains = slices.Concat(c.PermittedDNSDomains, []string{"com"})
 		},
@@ -483,5 +485,13 @@ func TestCAKeepsTheListsItWasMintedWith(t *testing.T) {
 	}
 	if !strings.Contains(log.String(), "leaves out") || !strings.Contains(log.String(), "192.168.1.20") {
 		t.Errorf("nothing said why 192.168.1.20 is left out: %q", log.String())
+	}
+	// A failed scan changes nothing: the warning is not repeated after it.
+	s.scan = func() ([]string, error) { return []string{"127.0.0.1"}, errors.New("no interfaces") }
+	_, _ = s.want()
+	s.scan = func() ([]string, error) { return []string{"127.0.0.1", "192.168.1.20"}, nil }
+	_, _ = s.want()
+	if n := strings.Count(log.String(), "leaves out"); n != 1 {
+		t.Errorf("warned %d times about one unchanged address, across a failed scan:\n%s", n, log.String())
 	}
 }

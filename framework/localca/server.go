@@ -93,7 +93,7 @@ func (s *Server) GetCertificate(*tls.ClientHelloInfo) (*tls.Certificate, error) 
 
 // want is the configured hosts and the scanned ones the CA can vouch for:
 // a CA minted by an older release may not cover every address the machine
-// has now. It warns when the addresses it leaves out change.
+// has now. It warns when the addresses a complete scan leaves out change.
 func (s *Server) want() ([]string, error) {
 	scanned, err := s.scan()
 	var found, left []string
@@ -104,10 +104,10 @@ func (s *Server) want() ([]string, error) {
 			found = append(found, h)
 		}
 	}
-	if !slices.Equal(left, s.left) {
+	if err == nil && !slices.Equal(left, s.left) {
 		s.left = left
 		if len(left) > 0 {
-			s.logger.Warn("localca: the certificate leaves out addresses this CA was not minted for; to cover them, delete the CA's "+KeyFile+" and "+CertFile+" and install the new "+CertFile+" on every device", "addresses", left)
+			s.logger.Warn("localca: the certificate leaves out addresses this CA was not minted for; to cover them, delete the CA's "+KeyFile+" and "+CertFile+", restart the app, and install the new "+CertFile+" on every device", "addresses", left)
 		}
 	}
 	return Dedupe(append(slices.Clone(s.extra), found...)), err
