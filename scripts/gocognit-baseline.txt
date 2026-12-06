@@ -1669,7 +1669,6 @@
 21 core/moduleproto/peer_test.go TestInterleavedBidirectional
 37 core/netguard/netguard_test.go TestIsInternal
 20 core/openapi/docspage.go DocsHandlerWith
-26 core/openapi/docspage.go renderDocsPage
 18 core/openapi/sweep_openapi_test.go TestSweepOpenAPIFieldSchemaAgreesWithJSONSchema
 25 core/query/casekept_pg_test.go TestRefuseCaseKeptTables
 30 core/query/orwhere_scope_security_test.go TestWhereChainsMatchALeftFoldOnSQLite

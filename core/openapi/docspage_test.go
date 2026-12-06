@@ -78,6 +78,23 @@ func TestDocsPageListsOperations(t *testing.T) {
 	}
 }
 
+func TestDocsPageListsCatchAllOperations(t *testing.T) {
+	s := NewSpec("Files", "1")
+	s.AddPath(http.MethodGet, "/files/{file}", Operation{Summary: "Read one file"})
+	s.AddPath(http.MethodGet, "/files/{path...}", Operation{Summary: "Read a nested file"})
+	s.AddPath(http.MethodPost, "/files/{path...}", Operation{Summary: "Write a nested <file>"})
+	body := serveDocs(DocsHandler(s, "/docs", true), "/docs/", false).Body.String()
+	for _, want := range []string{
+		"<code>GET</code></td><td><code>/files/{file}</code></td><td>Read one file</td>",
+		"<code>GET</code></td><td><code>/files/{path}</code></td><td>Read a nested file</td>",
+		"<code>POST</code></td><td><code>/files/{path}</code></td><td>Write a nested &lt;file&gt;</td>",
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("page lacks %q", want)
+		}
+	}
+}
+
 // The page needs nothing inline, so it renders under the default
 // Content-Security-Policy: no <script>, no <style>, no style attribute,
 // and its own policy allows no inline source.
