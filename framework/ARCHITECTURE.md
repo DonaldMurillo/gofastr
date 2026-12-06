@@ -283,6 +283,10 @@ framework/
 │                    SQLite app.db, session secret and per-installation
 │                    identity, minted owner-only on first run, plus the
 │                    fallback owner extractor (desktop, service, mobile)
+├── localca/         Private certificate authority for TLSConfig.LocalCA:
+│                    Open keeps ca.pem owner-only beside ca.crt, the CA is
+│                    name-constrained to local names and private ranges,
+│                    and Server issues and renews the app's certificate
 ├── localentity/     Records kept in the visitor's browser: Define over a
 │                    core-ui/localdb store, Form/List/Count helpers that
 │                    wrap ui components, and the `localentity` (lists)
@@ -412,7 +416,8 @@ L3  hook, event, file, cron, access, db,    (leaf packages, no framework-
     pagination, filter, owner, agentsinv,    internal imports at all)
     axecov, fanout, i18nui,
     image, lifecycle, ratelimit, semcov,
-    docs, dev, routegroup, headless, localrun
+    docs, dev, routegroup, headless, localrun,
+    localca
     dsl, tenant, softdelete, migrate, sdk    (each imports entity)
     slowquery, outbox, embed, imagefield,    (intra-L3 edges, listed
     contracts, localapp                       below)
