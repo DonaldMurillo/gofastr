@@ -1,6 +1,8 @@
 package bom_test
 
 import (
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -9,6 +11,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/dotenv"
 	"github.com/DonaldMurillo/gofastr/core/markdown"
 	"github.com/DonaldMurillo/gofastr/core/yaml"
+	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/secrets"
 	"github.com/DonaldMurillo/gofastr/framework/migrate"
 	"github.com/DonaldMurillo/gofastr/internal/bom"
 )
@@ -27,6 +30,7 @@ func TestReadersIgnoreBOM(t *testing.T) {
 		{"dotenv", "KEY=value\nOTHER=2\n", func(s string) (any, error) {
 			return dotenv.Parse(strings.NewReader(s))
 		}},
+		{"harness-secrets", harnessSecretsFixtureKey + "=fixture\n", newHarnessSecretsReader(t)},
 		{"yaml", "name: shop\nport: 8080\n", func(s string) (any, error) {
 			n, err := yaml.Parse(s)
 			if err != nil {
@@ -60,5 +64,27 @@ func TestReadersIgnoreBOM(t *testing.T) {
 				t.Errorf("a leading BOM changed the result:\nplain  %#v\nmarked %#v", plain, marked)
 			}
 		})
+	}
+}
+
+const harnessSecretsFixtureKey = "HARNESS_BOM_PARITY_TEST_API_KEY"
+
+func newHarnessSecretsReader(t *testing.T) func(string) (any, error) {
+	t.Helper()
+	repo := t.TempDir()
+	dir := filepath.Join(repo, ".harness-secrets")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(harnessSecretsFixtureKey, "")
+	return func(s string) (any, error) {
+		if err := os.Unsetenv(harnessSecretsFixtureKey); err != nil {
+			return nil, err
+		}
+		if err := os.WriteFile(filepath.Join(dir, "env"), []byte(s), 0o600); err != nil {
+			return nil, err
+		}
+		_, err := secrets.LoadWithConsent(repo, "", true, nil)
+		return os.Getenv(harnessSecretsFixtureKey), err
 	}
 }

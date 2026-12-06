@@ -9,6 +9,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/DonaldMurillo/gofastr/internal/bom"
 )
 
 // LoadRepo is LoadFrom the working directory.
@@ -89,12 +91,12 @@ func readPending(r io.Reader, path string) ([]pair, error) {
 		return nil, fmt.Errorf("secrets: %s: file exceeds %d-byte limit", path, maxSecretsFileBytes)
 	}
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("secrets: %s: %w", path, err)
 	}
 
 	var pending []pair
 	lineNo := 0
-	for raw := range strings.Lines(string(body)) {
+	for raw := range strings.Lines(bom.Trim(string(body))) {
 		lineNo++
 		line := strings.TrimSpace(raw)
 		if line == "" || strings.HasPrefix(line, "#") {

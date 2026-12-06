@@ -521,6 +521,10 @@ few lines, and link the PR or the docs page for the rest.
   Missing dotenv files are still skipped, and `--db-url` / `DATABASE_URL`
   precedence in `migrate` is unchanged
   ([#1012](https://github.com/DonaldMurillo/gofastr/pull/1012)).
+- **`gofastr harness` and `gofastr harness mcp` read the first key from a
+  UTF-8 BOM-prefixed `.harness-secrets/env`.** Read errors now include the
+  secrets file path
+  ([#1011](https://github.com/DonaldMurillo/gofastr/pull/1011)).
 - **`live.Live.ServeHTTP` preserves app route streaming with Kiln's HTML
   fallback enabled.** Non-404 responses pass through as the handler writes and
   flushes. App headers such as CSP replace matching Kiln headers instead of
