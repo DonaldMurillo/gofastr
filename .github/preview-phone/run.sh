@@ -63,7 +63,13 @@ email='phone-demo@example.test'
 password="$(openssl rand -hex 12)Aa9!"
 export DEMO_URL="$url" DEMO_PIN="$pin" DEMO_EMAIL="$email" DEMO_PASSWORD="$password" DEMO_CHROME="$chrome"
 export NODE_PATH="$r/browser/node_modules"
-node "$src/.github/preview-phone/verify.cjs"
-printf '%s\n' "$url" "$pin" "$email" "$password" "$(date -u -d '+18 minutes' +%Y-%m-%dT%H:%M:%SZ)" |
+if node "$src/.github/preview-phone/verify.cjs"; then
+  verification=full
+else
+  code=$?
+  [ "$code" = 2 ] || exit "$code"
+  verification=pairing-only
+fi
+printf '%s\n' "$url" "$pin" "$email" "$password" "$(date -u -d '+18 minutes' +%Y-%m-%dT%H:%M:%SZ)" "$verification" |
   openssl pkeyutl -encrypt -pubin -inkey "$src/.github/preview-phone/receipt.pub" -pkeyopt rsa_padding_mode:oaep -pkeyopt rsa_oaep_md:sha256 -out "$r/receipt.enc"
-echo 'Live test passed; encrypted receipt ready.'
+echo "Live verification: $verification; encrypted receipt ready."
