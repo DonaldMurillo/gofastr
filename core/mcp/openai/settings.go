@@ -111,10 +111,10 @@ func settingsUpdateHandler(cfg SettingsConfig, patchSchema, completeSchema map[s
 	return func(ctx context.Context, args map[string]any) (any, error) {
 		patch, ok := args["set"].(map[string]any)
 		if !ok || len(patch) == 0 {
-			return nil, &mcp.RPCError{Code: mcp.ErrInvalidParams, Message: "settings patch must not be empty"}
+			return mcp.ToolResult{IsError: true, Content: []mcp.Content{mcp.TextContent("settings patch must not be empty")}}, nil
 		}
 		if err := mcp.ValidateToolArguments(patchSchema, patch); err != nil {
-			return nil, &mcp.RPCError{Code: mcp.ErrInvalidParams, Message: "invalid settings patch"}
+			return mcp.ToolResult{IsError: true, Content: []mcp.Content{mcp.TextContent("invalid settings patch")}}, nil
 		}
 		values, err := cfg.Update(ctx, patch)
 		if err != nil {
