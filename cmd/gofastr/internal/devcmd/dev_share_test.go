@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"net"
 	"net/url"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -12,6 +14,7 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/cli"
 	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/clitest"
+	"github.com/DonaldMurillo/gofastr/framework/localrun"
 )
 
 func TestPreviewFlagsAndBinds(t *testing.T) {
@@ -135,5 +138,17 @@ func TestPreviewJSONReadiness(t *testing.T) {
 	}
 	if strings.Contains(stdout, share.gateway.code) || strings.Contains(stdout, share.gateway.session) {
 		t.Fatal("preview credentials reached JSON output")
+	}
+}
+
+func TestPreviewLANReportsRegistryErrors(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "not-a-registry-directory")
+	if err := os.WriteFile(path, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(localrun.EnvDir, path)
+	if _, err := lanURLs(t.Context(), "0.0.0.0:8080", os.Getpid()); err == nil ||
+		!strings.Contains(err.Error(), "local run registry") {
+		t.Fatalf("unavailable registry gave %v", err)
 	}
 }

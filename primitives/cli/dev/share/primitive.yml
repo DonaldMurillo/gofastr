@@ -22,7 +22,9 @@ invariants:
     rule: The app HTTP host acknowledges only the private loopback hop and presents the preview request to handlers as external HTTPS.
     enforced_by:
       - test: internal/devpreview.TestOriginTreatsPreviewAsExternal
+      - test: internal/devpreview.TestOriginRejectsDuplicateKeys
   - id: cloudflare-url-must-be-reachable
     rule: The URL becomes ready only when a public HTTPS probe reaches the preview gateway, and cancellation closes the gateway and reaps the tunnel.
     enforced_by:
       - test: cmd/gofastr/internal/devcmd.TestQuickTunnelProcessLifecycle
+      - test: cmd/gofastr/internal/devcmd.TestQuickTunnelReadinessChecksGatewayProof

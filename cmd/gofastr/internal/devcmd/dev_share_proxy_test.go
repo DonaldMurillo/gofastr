@@ -86,7 +86,7 @@ func checkPreviewAppHeaders(t *testing.T, r *http.Request) {
 	if _, err := r.Cookie(previewCookie); err == nil || r.Header.Get(devpreview.OriginKeyHeader) != "" {
 		t.Error("preview credential reached app")
 	}
-	for _, header := range []string{"X-Forwarded-For", "X-Forwarded-Proto", "X-Forwarded-Host", "Forwarded", "Cf-Connecting-Ip", "X-Original-Url"} {
+	for _, header := range []string{"X-Forwarded-For", "X-Forwarded-Proto", "X-Forwarded-Host", "Forwarded", "Cf-Connecting-Ip", "X-Original-Url", "X-Original-Proto", "X-Original-Host", "X-Client-Ip"} {
 		if r.Header.Get(header) != "" {
 			t.Errorf("untrusted header reached app: %s", header)
 		}
@@ -110,6 +110,9 @@ func TestPreviewGatewayPairingAndAppAuth(t *testing.T) {
 	r.Header.Set("Forwarded", "for=127.0.0.1;proto=http")
 	r.Header.Set("Cf-Connecting-Ip", "127.0.0.1")
 	r.Header.Set("X-Original-Url", "/mcp")
+	r.Header.Set("X-Original-Proto", "http")
+	r.Header.Set("X-Original-Host", "localhost")
+	r.Header.Set("X-Client-IP", "127.0.0.1")
 	w := previewResponse(g, r)
 	if w.Code != http.StatusSeeOther || w.Header().Get("Location") != "/assets/logo.png" ||
 		len(w.Result().Cookies()) != 1 || w.Result().Cookies()[0].Name != "app-auth" ||

@@ -172,18 +172,16 @@ func (s *devShare) waitForApp(ctx context.Context, pid int) {
 	tick := time.NewTicker(200 * time.Millisecond)
 	defer tick.Stop()
 	for {
-		urls, ready := s.probe(ctx, pid)
-		s.mu.Lock()
-		if ready && ctx.Err() == nil {
-			s.appReady.Store(true)
-			select {
-			case s.firstReady <- urls:
-			default:
+		urls, ready, err := s.probe(ctx, pid)
+		if err != nil {
+			if ctx.Err() == nil {
+				s.fail(err)
 			}
-			s.mu.Unlock()
 			return
 		}
-		s.mu.Unlock()
+		if ready && s.announceAppReady(ctx, urls) {
+			return
+		}
 		select {
 		case <-tick.C:
 		case <-ctx.Done():
@@ -195,6 +193,20 @@ func (s *devShare) waitForApp(ctx context.Context, pid int) {
 	}
 }
 
+func (s *devShare) announceAppReady(ctx context.Context, urls []string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if ctx.Err() != nil {
+		return false
+	}
+	s.appReady.Store(true)
+	select {
+	case s.firstReady <- urls:
+	default:
+	}
+	return true
+}
+
 func (s *devShare) appReadinessError() error {
 	if s.gateway != nil {
 		return fmt.Errorf("preview app did not become ready at %s: use a loopback GoFastr HTTP host with first-run setup complete", s.addr)
@@ -202,12 +214,12 @@ func (s *devShare) appReadinessError() error {
 	return fmt.Errorf("no reachable LAN URL at %s: check the private interface and the app's bind address", s.addr)
 }
 
-func (s *devShare) probe(ctx context.Context, pid int) ([]string, bool) {
+func (s *devShare) probe(ctx context.Context, pid int) ([]string, bool, error) {
 	if s.gateway != nil {
-		return nil, s.gateway.originReady(ctx)
+		return nil, s.gateway.originReady(ctx), nil
 	}
-	urls := lanURLs(ctx, s.addr, pid)
-	return urls, len(urls) > 0
+	urls, err := lanURLs(ctx, s.addr, pid)
+	return urls, len(urls) > 0, err
 }
 
 func (s *devShare) fail(err error) {
@@ -273,7 +285,12 @@ func (s *devShare) printQR(u string) {
 
 func previewForwardedHeader(name string) bool {
 	name = strings.ToLower(name)
-	return name == "forwarded" || name == "via" || name == "true-client-ip" || name == "x-real-ip" ||
-		strings.HasPrefix(name, "x-forwarded-") || strings.HasPrefix(name, "cf-") ||
-		strings.HasPrefix(name, "x-gofastr-preview-") || name == "x-original-url" || name == "x-rewrite-url"
+	switch name {
+	case "forwarded", "via", "true-client-ip", "client-ip", "x-real-ip", "x-client-ip",
+		"x-cluster-client-ip", "x-envoy-external-address", "fastly-client-ip", "x-proxyuser-ip",
+		"x-remote-ip", "x-remote-addr", "x-rewrite-url", "cdn-loop":
+		return true
+	}
+	return strings.HasPrefix(name, "x-forwarded-") || strings.HasPrefix(name, "cf-") ||
+		strings.HasPrefix(name, "x-gofastr-preview-") || strings.HasPrefix(name, "x-original-")
 }

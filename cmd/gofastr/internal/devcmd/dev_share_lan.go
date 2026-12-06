@@ -2,6 +2,7 @@ package devcmd
 
 import (
 	"context"
+	"fmt"
 	"net"
 	"net/netip"
 	"net/url"
@@ -69,14 +70,17 @@ func defaultLANIP() string {
 	return conn.LocalAddr().(*net.UDPAddr).IP.String()
 }
 
-func lanURLs(ctx context.Context, addr string, pid int) []string {
-	records, _ := localrun.List()
+func lanURLs(ctx context.Context, addr string, pid int) ([]string, error) {
+	records, err := localrun.List()
+	if err != nil {
+		return nil, fmt.Errorf("read the LAN app's local run registry: %w", err)
+	}
 	for _, record := range records {
 		if record.PID == pid {
-			return urlsForLANRecord(ctx, addr, record.URL)
+			return urlsForLANRecord(ctx, addr, record.URL), nil
 		}
 	}
-	return nil
+	return nil, nil
 }
 
 func urlsForLANRecord(ctx context.Context, addr, origin string) []string {
