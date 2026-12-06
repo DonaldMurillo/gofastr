@@ -183,22 +183,26 @@ func TestSSEWriterPreservesPresetHeaders(t *testing.T) {
 				name  string
 				key   string
 				value string
+				want  string
 			}{
 				{name: "defaults"},
-				{name: "content-type", key: "Content-Type", value: "text/event-stream; charset=utf-8"},
-				{name: "cache-control", key: "Cache-Control", value: "no-store"},
-				{name: "connection", key: "Connection", value: "close"},
+				{name: "content-type", key: "Content-Type", value: "text/event-stream; charset=utf-8", want: "text/event-stream; charset=utf-8"},
+				{name: "html-content-type", key: "Content-Type", value: "text/html", want: "text/event-stream"},
+				{name: "json-content-type", key: "Content-Type", value: "application/json", want: "text/event-stream"},
+				{name: "malformed-content-type", key: "Content-Type", value: "text/event-stream; charset", want: "text/event-stream"},
+				{name: "cache-control", key: "Cache-Control", value: "no-store", want: "no-store"},
+				{name: "connection", key: "Connection", value: "upgrade", want: "upgrade"},
 				{name: "empty-cache-control", key: "Cache-Control"},
 			} {
 				t.Run(tc.name, func(t *testing.T) {
-					checkSSEWriterPresetHeaders(t, first.send, tc.key, tc.value)
+					checkSSEWriterPresetHeaders(t, first.send, tc.key, tc.value, tc.want)
 				})
 			}
 		})
 	}
 }
 
-func checkSSEWriterPresetHeaders(t *testing.T, send func(*testing.T, *SSEWriter), presetKey, presetValue string) {
+func checkSSEWriterPresetHeaders(t *testing.T, send func(*testing.T, *SSEWriter), presetKey, presetValue, wantPreset string) {
 	t.Helper()
 	rec := httptest.NewRecorder()
 	if presetKey != "" {
@@ -217,7 +221,7 @@ func checkSSEWriterPresetHeaders(t *testing.T, send func(*testing.T, *SSEWriter)
 		"Connection":    "keep-alive",
 	} {
 		if key == presetKey {
-			want = presetValue
+			want = wantPreset
 		}
 		if values := res.Header.Values(key); len(values) != 1 || values[0] != want {
 			t.Errorf("committed %s = %q, want [%q]", key, values, want)

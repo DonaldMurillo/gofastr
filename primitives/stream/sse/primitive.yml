@@ -40,11 +40,11 @@ invariants:
     enforced_by:
       - test: core/stream.TestSSE_ControlOnlyIDEmitsNoIDField
   - id: initial-flush-commits-sse-headers
-    rule: SSEWriter.Flush before the first event commits the response without writing an event, supplying the default SSE headers if the caller did not set them.
+    rule: SSEWriter.Flush before the first event commits the response with the SSE headers without writing an event.
     enforced_by:
       - test: core/stream.TestSSEWriterInitialFlushCommitsHeaders
-  - id: sse-headers-default-only-when-absent
-    rule: SSEWriter sets each of Content-Type, Cache-Control and Connection only when that header is absent from the response.
+  - id: sse-headers-preserve-valid-presets
+    rule: SSEWriter defaults Cache-Control and Connection only when absent and sets Content-Type to text/event-stream unless the caller set a valid Content-Type with that media type.
     enforced_by:
       - test: core/stream.TestSSEWriterPreservesPresetHeaders
   - id: each-write-has-its-own-deadline
