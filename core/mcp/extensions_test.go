@@ -39,7 +39,7 @@ func TestExtensionCapabilities(t *testing.T) {
 
 func TestExtensionRejectsInvalidRegistration(t *testing.T) {
 	s := NewServer()
-	for _, name := range []string{"", " leading", "trailing ", "test/\x00", "test/\xff", strings.Repeat("x", 257)} {
+	for _, name := range []string{"", " leading", "trailing ", "unprefixed", "bad-.prefix/name", "bad_prefix/name", "test/name with space", "test/name\u00a0space", "test/-name", "test/name-", "test/\x00", "test/\xff", strings.Repeat("x", 257)} {
 		if err := s.RegisterExtension(name, map[string]any{}); err == nil {
 			t.Fatalf("accepted %q", name)
 		}
