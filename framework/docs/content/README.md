@@ -63,6 +63,7 @@ If you are new to GoFastr, start with the [Overview](overview.md), then jump to 
 - [Audit log](audit-log.md), [Server logs](log.md), and [Observability](observability.md): audit trails, JSON logs, and metrics.
 - [Health checks](health-checks.md) and [First-run setup](first-run.md): probes and initial-boot onboarding.
 - [Deployment](deploy.md), [Scaling](scaling.md), and [Backups](backups.md): single-binary deploys, multi-replica fanout, and backups.
+- [Local network](local-network.md): serve an app to phones and laptops on a home or office network, with a `.local` name (`battery/mdns`) and HTTPS from a local certificate authority (`TLSConfig.LocalCA`).
 - [Data export & erasure](data-export.md): user data portability and deletion helpers.
 - [Project settings](settings.md), [Env / .env](dotenv.md), and [Worktree isolation](isolation.md): local config and parallel agent worktrees.
 
