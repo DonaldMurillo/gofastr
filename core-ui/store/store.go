@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/DonaldMurillo/gofastr/internal/deepcopy"
 	"github.com/DonaldMurillo/gofastr/internal/reservedkey"
 )
 
@@ -38,8 +39,18 @@ func (s *Store) Int(name string, def int) *Slice[int] { return declare(s, name, 
 // Bool declares a bool-typed slice.
 func (s *Store) Bool(name string, def bool) *Slice[bool] { return declare(s, name, def) }
 
-// JSON declares a slice of a JSON-serialisable type.
-func JSON[T any](s *Store, name string, def T) *Slice[T] { return declare(s, name, def) }
+// JSON declares a slice of a JSON-serialisable type and snapshots its default.
+// State hidden in unexported fields or custom marshalers must stay immutable.
+func JSON[T any](s *Store, name string, def T) *Slice[T] {
+	return declare(s, name, copyDefault(def))
+}
+
+func copyDefault[T any](def T) T {
+	if copied := deepcopy.Exported(def); copied != nil {
+		return copied.(T)
+	}
+	return def
+}
 
 // Computed declares a slice the runtime derives on the client by running the
 // registered reducer over deps; it is never seeded.

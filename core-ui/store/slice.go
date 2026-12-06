@@ -34,8 +34,8 @@ type computedCfg struct {
 // Name returns the fully-qualified slice name (the client signal key).
 func (sl *Slice[T]) Name() string { return sl.name }
 
-// Default returns the declared default value.
-func (sl *Slice[T]) Default() T { return sl.def }
+// Default returns a copy of the declared default value.
+func (sl *Slice[T]) Default() T { return copyDefault(sl.def) }
 
 // Scope returns the slice's seeding scope.
 func (sl *Slice[T]) Scope() Scope { return sl.scope }
@@ -75,7 +75,7 @@ func (sl *Slice[T]) resolve(ctx context.Context) T {
 			}
 		}
 	}
-	return sl.def
+	return copyDefault(sl.def)
 }
 
 // Bind renders tag bound to the slice in text mode, with the value as its text.

@@ -24,6 +24,10 @@ invariants:
       - test: internal/deepcopy.TestValuePreservesNilnessOnTypedPaths
       - test: internal/deepcopy.TestValuePreservesNilMapSliceSlots
       - test: internal/deepcopy.TestDeepCopyHandlesNilContainersAndScalars
+  - id: exported-data-can-be-detached
+    rule: Exported follows pointers, interfaces and exported struct fields as well as container values, preserving concrete types and cycles, while map keys keep their identity and state reachable only through unexported fields or custom marshalers stays opaque and must be immutable.
+    enforced_by:
+      - test: core-ui/store.TestJSONDefaultPreservesGoValues
 decisions:
   - id: reflective-fallback
     date: 2026-11-29
@@ -36,7 +40,7 @@ decisions:
   - id: no-struct-traversal
     date: 2026-11-29
     status: accepted
-    decision: Structs are not traversed, but a pointer to a map, slice or array is, the pointee copied behind a fresh pointer.
+    decision: Value and Map do not traverse structs, but a pointer to a map, slice or array is copied behind a fresh pointer; Exported opts into struct and pointer traversal in the same walker for typed signal defaults.
     rejected:
       - option: Copy structs field by field.
         why: A struct may embed a mutex, a file handle or a driver connection, and this package cannot know which a hook put in the record.
