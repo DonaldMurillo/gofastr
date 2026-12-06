@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/DonaldMurillo/gofastr/core/openapi"
@@ -322,6 +323,10 @@ func TestE2E_OpenAPI_CatchAllInput(t *testing.T) {
 	assertEqual(t, "parameter location", "path", param["in"])
 	assertEqual(t, "parameter required", true, param["required"])
 	assertEqual(t, "parameter type", "string", getNestedMap(param, "schema")["type"])
+	description, _ := param["description"].(string)
+	if !strings.Contains(description, "may contain slashes") {
+		t.Errorf("catch-all parameter description = %q, want slash guidance", description)
+	}
 }
 
 func TestE2E_OpenAPI_ResponseSchemaReferences(t *testing.T) {

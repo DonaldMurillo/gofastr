@@ -21,7 +21,7 @@ invariants:
       - test: core/openapi.TestMixedPathParamStyles
       - test: framework/openapi.TestCompositeKeyRecordPaths
   - id: catch-all-template-and-overlap
-    rule: AddPath writes {name...} as {name} with one required path parameter that notes slashes, moving a catch-all that would repeat a method or create an equivalent template into x-gofastr-catch-all-operations without displacing single-segment operations.
+    rule: AddPath writes {name...} as {name} with one required path parameter that notes slashes, moving a catch-all that would share a method with a single-segment operation or create an equivalent template into x-gofastr-catch-all-operations without displacing single-segment operations.
     enforced_by:
       - test: core/openapi.TestAddPathCatchAll
       - test: core/openapi.TestAddPathCatchAllOverlap
