@@ -101,9 +101,29 @@ probe() {
     { exec 3<>"/dev/tcp/127.0.0.1/$1"; } 2>/dev/null || exit 1
     printf "GET %s HTTP/1.0\r\nHost: localhost\r\n\r\n" "$2" >&3 || exit 1
     IFS= read -r line <&3 || exit 1
-    case "$line" in "HTTP/"*" 2"[0-9][0-9]*) exit 0 ;; esac
+    case "$line" in
+      "HTTP/"*" 2"[0-9][0-9]*) exit 0 ;;
+      "HTTP/"*" 400"*) exit 2 ;;
+    esac
     exit 1
   ' bash "$1" "$2"
+  local plain=$?
+  [ "$plain" = 0 ] && return 0
+  # An app that serves HTTPS on its port answers the plain request 400.
+  # -q: no ~/.curlrc; --noproxy: never through a proxy; -k: this checks
+  # that the app is up on loopback, not who it is.
+  [ "$plain" = 2 ] || return 1
+  if ! command -v curl >/dev/null 2>&1; then
+    if [ -z "${NO_CURL_SAID:-}" ]; then
+      echo "health check: port $1 answers HTTPS, and checking it needs curl; install curl on the server" >&2
+      NO_CURL_SAID=1
+    fi
+    return 1
+  fi
+  local code
+  code=$(curl -q -sk --noproxy '*' --max-time 2 -o /dev/null -w '%{http_code}' "https://127.0.0.1:$1$2") || return 1
+  case "$code" in 2[0-9][0-9]) return 0 ;; esac
+  return 1
 }
 healthy() {
   export -f probe
