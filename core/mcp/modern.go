@@ -164,6 +164,7 @@ func (s *Server) modernCapabilities(ctx context.Context) map[string]any {
 	if s.hasPrompts() {
 		capabilities["prompts"] = feature("listChanged")
 	}
+	s.appendExtensionCapabilities(capabilities)
 	return capabilities
 }
 
