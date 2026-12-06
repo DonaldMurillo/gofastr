@@ -33,6 +33,10 @@ invariants:
     enforced_by:
       - test: framework.TestSweepPMHostProxyNeverForwardsCredentials
       - test: framework.TestBuildHTTPRequestParams_carriesQueryAndBody
+  - id: request-list-header-lines-are-preserved
+    rule: The proxy joins all Accept, Accept-Language and Accept-Encoding field lines in request order with a comma and space for the child's scalar header map.
+    enforced_by:
+      - test: framework.TestProxyPreservesListHeaderLines
   - id: response-headers-allow-listed
     rule: Only the headers in moduleResponseHeaders cross from the child, Vary adds to the host's value, Content-Type is always the body kind's with nosniff, and a status outside 200 to 599 answers the buffered 503.
     enforced_by:
