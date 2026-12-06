@@ -537,7 +537,8 @@ few lines, and link the PR or the docs page for the rest.
   set of keys the harness asks you to approve. The harness also rejects
   NUL bytes before asking for consent
   ([#1018](https://github.com/DonaldMurillo/gofastr/pull/1018)).
-
+- **`i18n.Negotiate`** now honors every `Accept-Language` header line, so
+  a higher-quality locale on a later line can win. ([#1014](https://github.com/DonaldMurillo/gofastr/pull/1014))
 - **Session redirects, Kiln's HTML fallback, and the `gofastr dev` hold
   page honor split `Accept` headers.** `auth.RequireSession(auth.WithRedirectOnFail(...))`,
   Kiln's `live.Live` fallback, and the hold page now recognize HTML on a
@@ -560,6 +561,11 @@ few lines, and link the PR or the docs page for the rest.
   being appended, just as without the fallback. Eligible HTML `GET` and
   `HEAD` requests that return 404 still receive the widget host page
   ([#1010](https://github.com/DonaldMurillo/gofastr/pull/1010)).
+- **`migrate.WithAdvisoryLock`, `migrate.WithAdvisoryLockKey`, and
+  `migrate.RunSeeds` honor SQLite lock-wait cancellation.** `Migrator.Up`,
+  `Down`, `Force`, and `RunSeeds` can now return on context cancellation or
+  deadline while waiting for a process-wide lock. Migrations and `RunSeeds`
+  each wait on their own process-wide lock. ([#1015](https://github.com/DonaldMurillo/gofastr/pull/1015))
 - **`gofastr deploy` no longer rolls back an app that serves HTTPS on
   its port, on a server with `curl`.** When the plain-HTTP health probe gets `400`, it asks again
   over HTTPS with `curl` on the server; a server without `curl` fails the
