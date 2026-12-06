@@ -90,6 +90,8 @@ type server struct {
 	tlsApp bool
 	// path replaces the server's PATH after the stubs, when set.
 	path string
+	// env is added to the server's environment, after this machine's.
+	env []string
 }
 
 func newServer(t *testing.T) *server {
@@ -204,7 +206,7 @@ func (s *server) ssh(_ context.Context, o *options, command string, stdin io.Rea
 	if s.path != "" {
 		path = s.path
 	}
-	cmd.Env = append(os.Environ(), "PATH="+s.stubs+":"+path)
+	cmd.Env = append(append(os.Environ(), s.env...), "PATH="+s.stubs+":"+path)
 	cmd.Stdin = stdin
 	var out, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &stderr
