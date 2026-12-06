@@ -539,6 +539,19 @@ few lines, and link the PR or the docs page for the rest.
   ([#1018](https://github.com/DonaldMurillo/gofastr/pull/1018)).
 - **`i18n.Negotiate`** now honors every `Accept-Language` header line, so
   a higher-quality locale on a later line can win. ([#1014](https://github.com/DonaldMurillo/gofastr/pull/1014))
+- **Static ETag preconditions now read every `If-Match` and `If-None-Match`
+  header line.** `core/static` (`static.PreconditionStatus`,
+  `static.NormalizeETagPreconditions`, `static.IfNoneMatch`),
+  `framework/uihost` (`StaticFS`, `StaticDir`, and versioned assets), and
+  `core/middleware` (`middleware.Compress`) now read all field lines instead of only
+  `Header.Get`, preventing false `412`s and missed `304`s on split header
+  lists across seekable and non-seekable paths. Two changes reach
+  single-line requests too, both as net/http does it: a malformed entry
+  ends the list, so `If-None-Match: junk, "<etag>"` is a `200` and
+  `If-Match: junk, "<etag>"` a `412`; and a Unix-epoch modtime counts as
+  unknown, so no `Last-Modified` is sent and the date preconditions are
+  skipped
+  ([#1016](https://github.com/DonaldMurillo/gofastr/pull/1016)).
 - **Session redirects, Kiln's HTML fallback, and the `gofastr dev` hold
   page honor split `Accept` headers.** `auth.RequireSession(auth.WithRedirectOnFail(...))`,
   Kiln's `live.Live` fallback, and the hold page now recognize HTML on a

@@ -7,10 +7,13 @@ import (
 	"io"
 	"io/fs"
 	"net/http"
+	"net/textproto"
 	"path"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/DonaldMurillo/gofastr/internal/headerlist"
 )
 
 type digestKey struct {
@@ -133,6 +136,10 @@ func sameRevision(f fs.File, key digestKey) bool {
 	return err == nil && keyOf(key.name, st) == key
 }
 
+func isKnownModTime(t time.Time) bool {
+	return !t.IsZero() && !t.Equal(time.Unix(0, 0))
+}
+
 func setCacheHeaders(w http.ResponseWriter, etag string, modTime time.Time, maxAge time.Duration) {
 	if maxAge > 0 {
 		w.Header().Set("Cache-Control", fmt.Sprintf("public, max-age=%d", int(maxAge.Seconds())))
@@ -144,59 +151,135 @@ func setCacheHeaders(w http.ResponseWriter, etag string, modTime time.Time, maxA
 		w.Header().Set("ETag", etag)
 	}
 
-	if !modTime.IsZero() {
+	if isKnownModTime(modTime) {
 		w.Header().Set("Last-Modified", modTime.UTC().Format(http.TimeFormat))
 	}
 }
 
-func preconditionStatus(r *http.Request, etag string, modTime time.Time) int {
-	if im := r.Header.Get("If-Match"); im != "" {
-		if !etagListMatch(im, etag, false) {
-			return http.StatusPreconditionFailed
-		}
-	} else if ius := r.Header.Get("If-Unmodified-Since"); ius != "" && !modTime.IsZero() {
-		if t, err := http.ParseTime(ius); err == nil && modTime.Truncate(time.Second).After(t) {
-			return http.StatusPreconditionFailed
-		}
+// PreconditionStatus evaluates r's If-Match, If-Unmodified-Since,
+// If-None-Match and If-Modified-Since preconditions against etag and
+// modTime in RFC 9110 order, reading every field line of list-valued
+// ETag headers. It returns 412, 304, or 0 when the request may proceed.
+func PreconditionStatus(r *http.Request, etag string, modTime time.Time) int {
+	known := isKnownModTime(modTime)
+	if preconditionFailed(r, etag, modTime, known) {
+		return http.StatusPreconditionFailed
 	}
-	if inm := r.Header.Get("If-None-Match"); inm != "" {
-		if etagListMatch(inm, etag, true) {
-			return http.StatusNotModified
-		}
+	safe := r.Method == http.MethodGet || r.Method == http.MethodHead
+	if !preconditionNotModified(r, etag, modTime, known, safe) {
 		return 0
 	}
-	if ims := r.Header.Get("If-Modified-Since"); ims != "" && !modTime.IsZero() {
-		if t, err := http.ParseTime(ims); err == nil && !modTime.Truncate(time.Second).After(t) {
-			return http.StatusNotModified
-		}
+	if !safe {
+		return http.StatusPreconditionFailed
 	}
-	return 0
+	return http.StatusNotModified
 }
 
-// IfNoneMatch reports whether r's If-None-Match list names etag or "*",
-// comparing weakly.
+func preconditionFailed(r *http.Request, etag string, modTime time.Time, known bool) bool {
+	if im := headerlist.Combined(r.Header, "If-Match"); im != "" {
+		return !etagListMatch(im, etag, false)
+	}
+	if !known {
+		return false
+	}
+	t, err := http.ParseTime(r.Header.Get("If-Unmodified-Since"))
+	return err == nil && modTime.Truncate(time.Second).After(t)
+}
+
+func preconditionNotModified(r *http.Request, etag string, modTime time.Time, known, safe bool) bool {
+	if inm := headerlist.Combined(r.Header, "If-None-Match"); inm != "" {
+		return etagListMatch(inm, etag, true)
+	}
+	if !safe || !known {
+		return false
+	}
+	t, err := http.ParseTime(r.Header.Get("If-Modified-Since"))
+	return err == nil && !modTime.Truncate(time.Second).After(t)
+}
+
+// NormalizeETagPreconditions returns r with any multi-line If-Match or
+// If-None-Match header collapsed into one comma-separated field line so
+// http.ServeContent and http.ServeFileFS evaluate every line. When neither
+// header spans multiple lines, r is returned unchanged.
+func NormalizeETagPreconditions(r *http.Request) *http.Request {
+	imVals := r.Header.Values("If-Match")
+	inmVals := r.Header.Values("If-None-Match")
+	if len(imVals) <= 1 && len(inmVals) <= 1 {
+		return r
+	}
+	r2 := r.Clone(r.Context())
+	normalizeHeaderList(r2.Header, "If-Match")
+	normalizeHeaderList(r2.Header, "If-None-Match")
+	return r2
+}
+
+func normalizeHeaderList(h http.Header, name string) {
+	if len(h.Values(name)) <= 1 {
+		return
+	}
+	joined := headerlist.Combined(h, name)
+	if joined == "" {
+		h.Del(name)
+		return
+	}
+	//gofastr:allow(controlbytes) rewrites the inbound request's own header, already CTL-checked by net/http; it never reaches a response or a log.
+	h.Set(name, joined)
+}
+
+// IfNoneMatch reports whether r's If-None-Match header lines name etag
+// or "*", comparing weakly.
 func IfNoneMatch(r *http.Request, etag string) bool {
-	return etagListMatch(r.Header.Get("If-None-Match"), etag, true)
+	return etagListMatch(headerlist.Combined(r.Header, "If-None-Match"), etag, true)
 }
 
 func etagListMatch(list, etag string, weak bool) bool {
-	for _, tag := range strings.Split(list, ",") {
-		tag = strings.TrimSpace(tag)
-		if tag == "*" {
+	for {
+		list = textproto.TrimString(list)
+		switch {
+		case list == "":
+			return false
+		case list[0] == ',':
+			list = list[1:]
+		case list[0] == '*':
 			return true
-		}
-		if etag == "" || tag == "" {
-			continue
-		}
-		if weak {
-			if strings.TrimPrefix(tag, "W/") == strings.TrimPrefix(etag, "W/") {
+		default:
+			tag, rest, ok := scanETag(list)
+			if !ok {
+				return false
+			}
+			if etagMatches(tag, etag, weak) {
 				return true
 			}
-		} else if !strings.HasPrefix(tag, "W/") && tag == etag {
-			return true
+			list = rest
 		}
 	}
-	return false
+}
+
+func etagMatches(tag, current string, weak bool) bool {
+	if current == "" {
+		return false
+	}
+	if weak {
+		return strings.TrimPrefix(tag, "W/") == strings.TrimPrefix(current, "W/")
+	}
+	return tag == current && tag[0] == '"'
+}
+
+func scanETag(s string) (tag, rest string, ok bool) {
+	start := len(s) - len(strings.TrimPrefix(s, "W/"))
+	if len(s) < start+2 || s[start] != '"' {
+		return "", "", false
+	}
+	for i := start + 1; i < len(s); i++ {
+		switch c := s[i]; {
+		case c == '"':
+			return s[:i+1], s[i+1:], true
+		case c == 0x21 || c >= 0x23 && c <= 0x7E || c >= 0x80:
+		default:
+			return "", "", false
+		}
+	}
+	return "", "", false
 }
 
 // FingerprintURL inserts hash before filePath's extension:
