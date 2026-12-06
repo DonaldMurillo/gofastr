@@ -528,6 +528,9 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- **`store.JSON` defaults** are snapshotted at declaration. Editing the
+  input or a returned default no longer changes later seeds or redeclaration
+  checks. ([#N](url))
 - **`stream.SSEWriter.Flush`** now sends the SSE headers even when called
   before the first event. ([#1023](https://github.com/DonaldMurillo/gofastr/pull/1023))
 - **`ProcessModuleSupervisor.ProxyHandler`** preserves every field line of

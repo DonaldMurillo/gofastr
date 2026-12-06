@@ -10,6 +10,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/render"
 
 	"github.com/DonaldMurillo/gofastr/internal/attrscan"
+	"github.com/DonaldMurillo/gofastr/internal/deepcopy"
 )
 
 var refAttrs = []string{"signal-set", "signal-inc", "signal-toggle", "signal", "computed"}
@@ -41,15 +42,16 @@ func ResolveSeed(ctx context.Context, names []string) map[string]any {
 		if !ok || d.computed {
 			continue
 		}
-		val := d.def
 		if bag != nil {
 			bag.mu.Lock()
-			if rv, ok := bag.m[n]; ok {
-				val = rv
-			}
+			rv, ok := bag.m[n]
 			bag.mu.Unlock()
+			if ok {
+				out[n] = settleSeed(ctx, rv)
+				continue
+			}
 		}
-		out[n] = settleSeed(ctx, val)
+		out[n] = settleSeed(ctx, deepcopy.Exported(d.def))
 	}
 	return out
 }

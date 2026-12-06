@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"encoding/json"
 	"strings"
 	"testing"
 )
@@ -104,6 +105,111 @@ func TestDuplicateConflictingDefaultPanics(t *testing.T) {
 		}
 	}()
 	New("a").String("b", "DIFFERENT")
+}
+
+func TestJSONDefaultSnapshot(t *testing.T) {
+	for _, source := range []string{"caller", "Default", "Value", "ResolveSeed"} {
+		t.Run(source, func(t *testing.T) {
+			resetForTest()
+			def := map[string][]string{"theme": {"original"}}
+			sl := JSON(New("prefs"), "settings", def)
+			ctx := context.Background()
+			readSeed := func() map[string][]string {
+				v := ResolveSeed(ctx, []string{sl.Name()})[sl.Name()]
+				m, ok := v.(map[string][]string)
+				if !ok {
+					t.Fatalf("seed has type %T, want map[string][]string", v)
+				}
+				return m
+			}
+			switch source {
+			case "Default":
+				def = sl.Default()
+			case "Value":
+				def = sl.Value(ctx)
+			case "ResolveSeed":
+				def = readSeed()
+			}
+			def["theme"][0] = "edited"
+			if got := sl.Default()["theme"][0]; got != "original" {
+				t.Errorf("Default theme after %s mutation = %q, want original", source, got)
+			}
+			if got := readSeed()["theme"][0]; got != "original" {
+				t.Errorf("seed theme after %s mutation = %q, want original", source, got)
+			}
+		})
+	}
+}
+
+func TestJSONRedeclareChecksOriginalDefault(t *testing.T) {
+	for _, tt := range []struct {
+		theme string
+		want  any
+	}{
+		{"original", nil},
+		{"edited", "store: slice \"prefs.settings\" re-declared with a different default (map[theme:original] vs map[theme:edited])"},
+	} {
+		t.Run(tt.theme, func(t *testing.T) {
+			resetForTest()
+			s := New("prefs")
+			def := map[string]string{"theme": "original"}
+			JSON(s, "settings", def)
+			def["theme"] = "edited"
+			defer func() {
+				if got := recover(); got != tt.want {
+					t.Fatalf("redeclare panic = %v, want %v", got, tt.want)
+				}
+			}()
+			JSON(s, "settings", map[string]string{"theme": tt.theme})
+		})
+	}
+}
+
+func TestJSONDefaultPreservesGoValues(t *testing.T) {
+	resetForTest()
+	type config struct {
+		Items [1]any
+		Count int64
+	}
+	const count int64 = 1<<53 + 1
+	items := []string{"original"}
+	original := &config{Items: [1]any{items}, Count: count}
+	s := New("prefs")
+	sl := JSON[any](s, "config", original)
+	items[0] = "edited"
+	got, ok := sl.Default().(*config)
+	if !ok || got == original || got.Count != count || got.Items[0].([]string)[0] != "original" {
+		t.Fatalf("Default = %#v, want a detached *config preserving the exact int64 and nested slice", got)
+	}
+
+	cycle := map[string]any{}
+	cycle["self"] = cycle
+	cyclic := JSON(s, "cyclic", cycle)
+	copied := cyclic.Default()
+	copied["self"].(map[string]any)["marker"] = true
+	if copied["marker"] != true || cycle["marker"] != nil || cyclic.Default()["marker"] != nil {
+		t.Fatal("copy did not preserve and detach the cycle")
+	}
+}
+
+func BenchmarkResolveJSONDefault(b *testing.B) {
+	resetForTest()
+	b.Cleanup(resetForTest)
+	st := New("prefs")
+	sl := JSON(st, "settings", map[string][]string{"themes": {"light", "dark"}, "languages": {"en-US", "es-MX"}})
+	count := st.Int("count", 7)
+	ctx := WithValues(context.Background())
+	for _, name := range []string{sl.Name(), count.Name()} {
+		b.Run(name, func(b *testing.B) {
+			names := []string{name}
+			b.ReportAllocs()
+			for b.Loop() {
+				if _, err := json.Marshal(ResolveSeed(ctx, names)); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
+	}
 }
 
 func TestInvalidNamePanics(t *testing.T) {
