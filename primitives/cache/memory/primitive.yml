@@ -24,6 +24,7 @@ invariants:
     enforced_by:
       - test: battery/cache.TestMemoryCacheExpiryHeapTracksEntryChanges
       - test: battery/cache.TestMemoryCachePopsExpiredHeapEntriesAtCapacity
+      - test: battery/cache.TestMemoryCacheSetAtCapacityBoundsExpiryChecks
   - id: battery-stop-ends-cleanup
     rule: The battery's OnStop calls MemoryCache's Close, ending its cleanup goroutine.
     enforced_by:
