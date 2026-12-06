@@ -514,6 +514,14 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- **Static ETag preconditions now read every `If-Match` and `If-None-Match`
+  header line.** `core/static` (`static.PreconditionStatus`,
+  `static.NormalizeETagPreconditions`, `static.IfNoneMatch`) and
+  `framework/uihost` (`StaticFS`, `StaticDir`, and versioned assets) now
+  share one precondition rule that joins all field lines instead of reading
+  only `Header.Get`, preventing false `412`s and missed `304`s on split
+  header lists across seekable and non-seekable paths
+  ([#1016](https://github.com/DonaldMurillo/gofastr/pull/1016)).
 - **`ui.LineChart`, `ui.PieChart` and `ui.Sparkline` mark their insides
   internal.** Their lines, areas, slices, axis and legend labels, legend
   swatches and a donut's center text now carry `data-cui-internal`, as
