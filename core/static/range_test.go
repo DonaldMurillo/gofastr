@@ -638,3 +638,23 @@ func TestDigestRevisionSettled(t *testing.T) {
 		})
 	}
 }
+
+func TestEpochModTimeOmitsLastModified(t *testing.T) {
+	fsys := fstest.MapFS{
+		"epoch.txt": {Data: []byte("epoch"), ModTime: time.Unix(0, 0)},
+	}
+	h := Handler(Config{FS: fsys})
+	rec := serveWith(h, http.MethodGet, "/epoch.txt", nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status %d, want 200", rec.Code)
+	}
+	if got := rec.Header().Get("Last-Modified"); got != "" {
+		t.Errorf("Last-Modified = %q for Unix epoch modtime, want empty", got)
+	}
+	ims := serveWith(h, http.MethodGet, "/epoch.txt", map[string]string{
+		"If-Modified-Since": time.Unix(0, 0).UTC().Format(http.TimeFormat),
+	})
+	if ims.Code != http.StatusOK {
+		t.Errorf("If-Modified-Since on Unix epoch modtime: status %d, want 200", ims.Code)
+	}
+}
