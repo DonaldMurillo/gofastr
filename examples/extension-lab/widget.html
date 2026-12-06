@@ -14,7 +14,7 @@
   button:disabled { opacity: .55; cursor: default; }
   :focus-visible { outline: 2px solid var(--color-text-primary, currentColor); outline-offset: 2px; }
   .actions { display: flex; flex-wrap: wrap; gap: .5rem; }
-  #saved-note, #host { overflow-wrap: anywhere; white-space: pre-wrap; }
+  #saved-note, #host, #deep-link { overflow-wrap: anywhere; white-space: pre-wrap; }
 </style>
 <main>
   <header>
@@ -42,7 +42,7 @@
   <section aria-labelledby="host-title">
     <h2 id="host-title">Host diagnostics</h2>
     <p id="host" class="muted">Waiting for handshake.</p>
-    <p id="deep-link" class="muted"></p>
+    <p id="deep-link" class="muted" role="status" aria-live="polite"></p>
     <div class="actions"><button id="draft" type="button" disabled>Open sample draft</button><button id="context" type="button" disabled>Attach synthetic context</button><button id="detach" type="button" disabled>Clear context</button></div>
   </section>
 </main>
