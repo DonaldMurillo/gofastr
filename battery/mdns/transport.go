@@ -256,8 +256,7 @@ func onLinkFrom(ifc net.Interface, src *net.UDPAddr) bool {
 	if src.Zone != "" {
 		return src.Zone == ifc.Name || src.Zone == strconv.Itoa(ifc.Index)
 	}
-	// An IPv6 link-local sender without a zone cannot be placed.
-	return !isLinkLocal6(src.IP) && onLink(ifc, src.IP)
+	return onLink(ifc, src.IP)
 }
 
 func isLinkLocal6(ip net.IP) bool { return ip.To4() == nil && ip.IsLinkLocalUnicast() }

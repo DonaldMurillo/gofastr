@@ -11,13 +11,21 @@ import (
 
 // An app that serves HTTPS on its port (framework.WithTLS, LocalCA
 // included) passes the health check through curl, and over HTTPS too a
-// path that answers 503 or a redirect does not.
+// path that answers 503 or a redirect does not. The server's proxy
+// variables point at a dead port and its ~/.curlrc follows redirects, so
+// the check passes only if curl ignores both.
 func TestHealthCheckOfAnHTTPSApp(t *testing.T) {
 	if _, err := exec.LookPath("curl"); err != nil {
 		t.Skip("no curl here")
 	}
 	s := newServer(t)
 	s.tlsApp = true
+	home := t.TempDir()
+	if err := os.WriteFile(filepath.Join(home, ".curlrc"), []byte("location\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	dead := "http://127.0.0.1:9"
+	s.env = []string{"HOME=" + home, "https_proxy=" + dead, "HTTPS_PROXY=" + dead, "all_proxy=" + dead, "ALL_PROXY=" + dead, "no_proxy=", "NO_PROXY="}
 	if out, err := s.run(t0, "deploy@example.com", "--name", "shop"); err != nil || s.current() == "" {
 		t.Fatalf("an HTTPS app failed its health check: %v\n%s", err, out)
 	}
