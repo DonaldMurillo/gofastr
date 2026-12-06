@@ -539,8 +539,11 @@ few lines, and link the PR or the docs page for the rest.
   ([#1018](https://github.com/DonaldMurillo/gofastr/pull/1018)).
 - **`framework.EntityOpenAPI` and `openapi.Spec.AddPath`** document
   catch-all routes with one required path parameter instead of adding a
-  separate `path...` parameter. Catch-alls that would duplicate a method
-  or path template appear under `x-gofastr-catch-all-operations`.
+  separate `path...` parameter. A catch-all that shares a path item with a
+  same-method single-segment operation, or whose template differs from the
+  path item's, is listed under `x-gofastr-catch-all-operations`; the
+  single-segment operation keeps its standard method key in either
+  registration order.
   Regenerate external clients from the updated OpenAPI document.
   ([#1025](https://github.com/DonaldMurillo/gofastr/pull/1025))
 - **`i18n.Negotiate`** now honors every `Accept-Language` header line, so

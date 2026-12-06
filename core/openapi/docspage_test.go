@@ -60,11 +60,14 @@ func TestDocsHandlerWithCustomPaths(t *testing.T) {
 // The page lists the operations, grouped by tag with untagged last,
 // with every spec value escaped.
 func TestDocsPageListsOperations(t *testing.T) {
-	body := serveDocs(DocsHandlerWith(docsSpec(), DocsConfig{BasePath: "/docs", Public: true}), "/docs/", false).Body.String()
+	s := docsSpec()
+	s.AddPath(http.MethodGet, "/status<detail", Operation{})
+	body := serveDocs(DocsHandlerWith(s, DocsConfig{BasePath: "/docs", Public: true}), "/docs/", false).Body.String()
 	for _, want := range []string{
 		"<h1>Orders — API reference</h1>", "Version 2.1.0", "<p>Order intake.</p>", "<p>Second paragraph.</p>",
 		`<h2 id="ops-0">orders</h2>`, "<code>GET</code></td><td><code>/orders</code></td><td>List orders</td>",
 		"Create &lt;script&gt;alert(1)&lt;/script&gt;", `<h2 id="ops-1">Other operations</h2>`, "<code>/ping</code>",
+		"<code>/status&lt;detail</code>",
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("page lacks %q", want)
