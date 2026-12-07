@@ -58,7 +58,7 @@ invariants:
       - test: core/mcp/openai.TestFileInputOpaque
       - test: core/mcp.TestOpenAIFileBridgeGuards
   - id: host-file-writes-versioned
-    rule: The file adapter runs one read or save at a time, writes only the exact file URI with an explicit confirmation and ifMatch set to the writable version from the last read, and drops that version before every write, on a conflict or too-large outcome, on an update notification for that URI, and when an update lands during a read (the read fails) or a save (the saved etag is not kept); an unknown outcome or a saved outcome without an etag fails.
+    rule: The file adapter runs one read or save at a time, writes only the exact file URI with an explicit confirmation and ifMatch set to the writable version from the last read, and drops that version before every write, on a conflict or too-large outcome and, once the widget has called onUpdated, on an update notification for that URI and when an update lands during a read (the read fails) or a save (the saved etag is not kept); an unknown outcome or a saved outcome without an etag fails.
     enforced_by:
       - test: core/mcp.TestOpenAIFileBridgeGuards
   - id: webmcp-via-bridge
