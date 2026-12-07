@@ -237,48 +237,52 @@ func TestFragmentArrivalThenAnchorJumpKeepsPage(t *testing.T) {
 		envelope bool
 	}{{"core", false}, {"envelope", true}} {
 		for _, a := range arrivals {
-			t.Run(nav.name+"/"+a.name, func(t *testing.T) {
-				srv, fetchesB := fragmentSite(t, nav.envelope)
-				ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
-				var typed, href, current, arrived string
-				var loaded bool
-				var arrivedY, fragY float64
-				if err := chromedp.Do(ctx,
-					chromedp.Navigate(srv.URL+"/a"),
-					chromedp.WaitVisible(chromedp.ID(`screen-a`)),
-					a.arrive,
-					chromedp.WaitVisible(chromedp.ID(`screen-b`)),
-					// The arrival's own scroll to #frag settles first.
-					chromedp.Poll[chromedp.Void](`Math.abs(document.getElementById('frag').getBoundingClientRect().top) < 2`, chromedp.WithPollingTimeout(5*time.Second)),
-					chromedptest.EvalInto(`window.scrollY`, &arrivedY),
-					chromedptest.EvalInto(`document.getElementById('frag').getBoundingClientRect().top + window.scrollY`, &fragY),
-					chromedptest.EvalInto(`location.pathname + location.search + location.hash`, &arrived),
-					chromedptest.EvalInto(`window.__gofastr.currentPath`, &current),
-					chromedptest.EvalInto(`!!window.__gofastr._navHooks.envelope`, &loaded),
-					chromedp.Evaluate[chromedp.Void](`document.getElementById('typed').value = 'draft'; true`),
-					chromedp.Evaluate[chromedp.Void](`document.getElementById('jump').click(); true`),
-					chromedp.Poll[chromedp.Void](`location.hash === '#other'`),
-					// Room for a (wrong) re-fetch and swap to land.
-					chromedp.Sleep(700*time.Millisecond),
-					chromedptest.EvalInto(`(document.getElementById('typed') || {}).value || ''`, &typed),
-					chromedptest.EvalInto(`location.pathname + location.search + location.hash`, &href),
-				); err != nil {
-					t.Fatalf("chromedp: %v (arrived at %q, current path %q)", err, arrived, current)
-				}
-				if loaded != nav.envelope {
-					t.Fatalf("envelope module loaded = %v, want %v", loaded, nav.envelope)
-				}
-				if got := fetchesB.Load(); got != 1 || typed != "draft" {
-					t.Fatalf("an in-page #other jump on /b: /b fetched %d times (want 1), typed value %q (want \"draft\"), url %s, router path on arrival %q", got, typed, href, current)
-				}
-				if href != a.url {
-					t.Errorf("after the jump the URL is %s, want %s", href, a.url)
-				}
-				if d := arrivedY - fragY; arrivedY < 1000 || d < -2 || d > 2 {
-					t.Errorf("the arrival at %s left scrollY = %v, want #frag's offset %v", arrived, arrivedY, fragY)
-				}
-			})
+			t.Run(nav.name+"/"+a.name, func(t *testing.T) { fragmentArrivalThenJump(t, nav.envelope, a.arrive, a.url) })
 		}
+	}
+}
+
+// fragmentArrivalThenJump arrives at /b#frag through arrive, jumps to
+// #other in the page, and checks the page stayed and the URL is url.
+func fragmentArrivalThenJump(t *testing.T, envelope bool, arrive chromedp.Action[chromedp.Void], url string) {
+	srv, fetchesB := fragmentSite(t, envelope)
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	var typed, href, current, arrived string
+	var loaded bool
+	var arrivedY, fragY float64
+	if err := chromedp.Do(ctx,
+		chromedp.Navigate(srv.URL+"/a"),
+		chromedp.WaitVisible(chromedp.ID(`screen-a`)),
+		arrive,
+		chromedp.WaitVisible(chromedp.ID(`screen-b`)),
+		// The arrival's own scroll to #frag settles first.
+		chromedp.Poll[chromedp.Void](`Math.abs(document.getElementById('frag').getBoundingClientRect().top) < 2`, chromedp.WithPollingTimeout(5*time.Second)),
+		chromedptest.EvalInto(`window.scrollY`, &arrivedY),
+		chromedptest.EvalInto(`document.getElementById('frag').getBoundingClientRect().top + window.scrollY`, &fragY),
+		chromedptest.EvalInto(`location.pathname + location.search + location.hash`, &arrived),
+		chromedptest.EvalInto(`window.__gofastr.currentPath`, &current),
+		chromedptest.EvalInto(`!!window.__gofastr._navHooks.envelope`, &loaded),
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('typed').value = 'draft'; true`),
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('jump').click(); true`),
+		chromedp.Poll[chromedp.Void](`location.hash === '#other'`),
+		// Room for a (wrong) re-fetch and swap to land.
+		chromedp.Sleep(700*time.Millisecond),
+		chromedptest.EvalInto(`(document.getElementById('typed') || {}).value || ''`, &typed),
+		chromedptest.EvalInto(`location.pathname + location.search + location.hash`, &href),
+	); err != nil {
+		t.Fatalf("chromedp: %v (arrived at %q, current path %q)", err, arrived, current)
+	}
+	if loaded != envelope {
+		t.Fatalf("envelope module loaded = %v, want %v", loaded, envelope)
+	}
+	if got := fetchesB.Load(); got != 1 || typed != "draft" {
+		t.Fatalf("an in-page #other jump on /b: /b fetched %d times (want 1), typed value %q (want \"draft\"), url %s, router path on arrival %q", got, typed, href, current)
+	}
+	if href != url {
+		t.Errorf("after the jump the URL is %s, want %s", href, url)
+	}
+	if d := arrivedY - fragY; arrivedY < 1000 || d < -2 || d > 2 {
+		t.Errorf("the arrival at %s left scrollY = %v, want #frag's offset %v", arrived, arrivedY, fragY)
 	}
 }
 
@@ -292,74 +296,82 @@ func TestRedirectLocationOffOriginLoadsNothing(t *testing.T) {
 		name     string
 		envelope bool
 	}{{"core", false}, {"envelope", true}} {
-		t.Run(nav.name, func(t *testing.T) {
-			js, err := RuntimeJS()
-			if err != nil {
-				t.Fatal(err)
-			}
-			var fetchesB atomic.Int32
-			mux := http.NewServeMux()
-			handleRuntimeModules(t, mux)
-			mux.HandleFunc("/__gofastr/runtime.js", func(w http.ResponseWriter, _ *http.Request) {
-				w.Header().Set("Content-Type", "application/javascript")
-				fmt.Fprint(w, js)
-			})
-			outlet := ""
-			if nav.envelope {
-				outlet = `<div data-cui-outlet="l:site#side">SIDE</div>`
-			}
-			mux.HandleFunc("/a", func(w http.ResponseWriter, r *http.Request) {
-				w.Header().Set("Content-Type", "text/html; charset=utf-8")
-				fmt.Fprint(w, `<!doctype html><html><head><title>t</title>`+
-					`<script type="application/json" id="gofastr-routes">`+
-					`[{"path":"/a","layouts":["l:site"]},{"path":"/old","layouts":["l:site"]},{"path":"/b","layouts":["l:site"]}]</script>`+
-					`</head><body><div data-cui-layout="site" data-cui-layout-key="l:site">`+outlet+
-					`<main role="main" tabindex="-1" data-cui-layout-slot="l:site"><h1 id="screen-a">A</h1><a id="to-old" href="/old">old</a>`+
-					`</main></div><script src="/__gofastr/runtime.js"></script></body></html>`)
-			})
-			var asked atomic.Int32
-			mux.HandleFunc("/old", func(w http.ResponseWriter, r *http.Request) {
-				asked.Add(1)
-				// A closed port on another origin: nothing answers there.
-				w.Header().Set("X-Gofastr-Location", "http://127.0.0.1:1/b#frag")
-				w.Header().Set("Content-Type", "text/html; charset=utf-8")
-			})
-			mux.HandleFunc("/b", func(w http.ResponseWriter, r *http.Request) {
-				fetchesB.Add(1)
-				w.Header().Set("Content-Type", "text/html; charset=utf-8")
-				w.Header().Set("X-Gofastr-Partial", "true")
-				w.Header().Set("X-Gofastr-Swap", "l:site")
-				fmt.Fprint(w, `<h1 id="screen-b">B</h1>`)
-			})
-			srv := httptest.NewServer(mux)
-			t.Cleanup(srv.Close)
-
-			ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
-			var shownA bool
-			if err := chromedp.Do(ctx,
-				chromedp.Navigate(srv.URL+"/a"),
-				chromedp.WaitVisible(chromedp.ID(`screen-a`)),
-				chromedp.Click(chromedp.ID(`to-old`)),
-				chromedp.Func(func(context.Context, *chromedp.Target) error {
-					for i := 0; i < 100 && asked.Load() == 0; i++ {
-						time.Sleep(50 * time.Millisecond)
-					}
-					return nil
-				}),
-				// Room for a (wrong) load of this origin's /b to land.
-				chromedp.Sleep(700*time.Millisecond),
-				chromedptest.EvalInto(`!!document.getElementById('screen-a') && !document.getElementById('screen-b')`, &shownA),
-			); err != nil {
-				t.Fatal(err)
-			}
-			if asked.Load() == 0 {
-				t.Fatal("setup: the link never requested /old")
-			}
-			if got := fetchesB.Load(); got != 0 || !shownA {
-				t.Fatalf("an off-origin X-Gofastr-Location: this origin's /b fetched %d times (want 0), page A still shown = %v (want true)", got, shownA)
-			}
-		})
+		t.Run(nav.name, func(t *testing.T) { offOriginRedirectLoadsNothing(t, nav.envelope) })
 	}
+}
+
+func offOriginRedirectLoadsNothing(t *testing.T, envelope bool) {
+	srv, asked, fetchesB := offOriginRedirectServer(t, envelope)
+
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	var shownA bool
+	mustDo(t, ctx,
+		chromedp.Navigate(srv.URL+"/a"),
+		chromedp.WaitVisible(chromedp.ID(`screen-a`)),
+		chromedp.Click(chromedp.ID(`to-old`)),
+		chromedp.Func(func(context.Context, *chromedp.Target) error {
+			for i := 0; i < 100 && asked.Load() == 0; i++ {
+				time.Sleep(50 * time.Millisecond)
+			}
+			return nil
+		}),
+		// Room for a (wrong) load of this origin's /b to land.
+		chromedp.Sleep(700*time.Millisecond),
+		chromedptest.EvalInto(`!!document.getElementById('screen-a') && !document.getElementById('screen-b')`, &shownA),
+	)
+	if asked.Load() == 0 {
+		t.Fatal("setup: the link never requested /old")
+	}
+	if got := fetchesB.Load(); got != 0 || !shownA {
+		t.Fatalf("an off-origin X-Gofastr-Location: this origin's /b fetched %d times (want 0), page A still shown = %v (want true)", got, shownA)
+	}
+}
+
+// offOriginRedirectServer serves /a, whose link to /old answers an
+// X-Gofastr-Location on a closed port of another origin, counting the
+// requests for /old in asked and for this origin's /b in fetchesB.
+func offOriginRedirectServer(t *testing.T, envelope bool) (*httptest.Server, *atomic.Int32, *atomic.Int32) {
+	t.Helper()
+	js, err := RuntimeJS()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fetchesB, asked atomic.Int32
+	mux := http.NewServeMux()
+	handleRuntimeModules(t, mux)
+	mux.HandleFunc("/__gofastr/runtime.js", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/javascript")
+		fmt.Fprint(w, js)
+	})
+	outlet := ""
+	if envelope {
+		outlet = `<div data-cui-outlet="l:site#side">SIDE</div>`
+	}
+	mux.HandleFunc("/a", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		fmt.Fprint(w, `<!doctype html><html><head><title>t</title>`+
+			`<script type="application/json" id="gofastr-routes">`+
+			`[{"path":"/a","layouts":["l:site"]},{"path":"/old","layouts":["l:site"]},{"path":"/b","layouts":["l:site"]}]</script>`+
+			`</head><body><div data-cui-layout="site" data-cui-layout-key="l:site">`+outlet+
+			`<main role="main" tabindex="-1" data-cui-layout-slot="l:site"><h1 id="screen-a">A</h1><a id="to-old" href="/old">old</a>`+
+			`</main></div><script src="/__gofastr/runtime.js"></script></body></html>`)
+	})
+	mux.HandleFunc("/old", func(w http.ResponseWriter, r *http.Request) {
+		asked.Add(1)
+		// A closed port on another origin: nothing answers there.
+		w.Header().Set("X-Gofastr-Location", "http://127.0.0.1:1/b#frag")
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	})
+	mux.HandleFunc("/b", func(w http.ResponseWriter, r *http.Request) {
+		fetchesB.Add(1)
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Header().Set("X-Gofastr-Partial", "true")
+		w.Header().Set("X-Gofastr-Swap", "l:site")
+		fmt.Fprint(w, `<h1 id="screen-b">B</h1>`)
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	return srv, &asked, &fetchesB
 }
 
 // TestNavigateRelativeQueryStaysSoftUnderLocalePrefix: navigate('?p=2')

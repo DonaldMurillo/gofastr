@@ -42,12 +42,22 @@ func navRollbackContent(base, id string) string {
 // loads and E fails: the rollback names D, so the chain's starting page
 // is not kept past the navigation that ended it.
 func TestFailedNavRollsBackToTheShownPage(t *testing.T) {
+	hold := make(chan struct{})
+	t.Cleanup(func() { close(hold) })
+	srv := navRollbackServer(t, hold)
+	for _, base := range []string{"/p", "/o"} {
+		failedNavRollsBack(t, srv, base)
+	}
+}
+
+// navRollbackServer serves pages a and d under /p and /o, b that never
+// answers before hold closes, and c and e that fail.
+func navRollbackServer(t *testing.T, hold <-chan struct{}) *httptest.Server {
+	t.Helper()
 	js, err := RuntimeJS()
 	if err != nil {
 		t.Fatal(err)
 	}
-	hold := make(chan struct{})
-	t.Cleanup(func() { close(hold) })
 	mux := http.NewServeMux()
 	handleRuntimeModules(t, mux)
 	mux.HandleFunc("/__gofastr/runtime.js", func(w http.ResponseWriter, _ *http.Request) {
@@ -87,39 +97,42 @@ func TestFailedNavRollsBackToTheShownPage(t *testing.T) {
 	}
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
+	return srv
+}
 
-	for _, base := range []string{"/p", "/o"} {
-		ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
-		id := base[1:]
-		settled := func(path string) chromedp.Action[chromedp.Void] {
-			return chromedp.Poll[chromedp.Void](`location.pathname !== '` + base + path + `' && !document.documentElement.hasAttribute('aria-busy')`)
-		}
-		shown := func(page string) string {
-			return `location.pathname + ' ' + __gofastr.currentPath + ' ' + !!document.getElementById('` + id + `-` + page + `')`
-		}
-		var got, again string
-		if err := chromedp.Do(ctx,
-			chromedp.Navigate(srv.URL+base+"/a"),
-			chromedp.WaitVisible(chromedp.ID(`#`+id+`-a`)),
-			chromedp.Evaluate[chromedp.Void](`__gofastr.navigate('`+base+`/b')`),
-			chromedp.Poll[chromedp.Void](`location.pathname === '`+base+`/b'`),
-			chromedp.Evaluate[chromedp.Void](`__gofastr.navigate('`+base+`/c')`),
-			// C's failure clears the busy flag once it has rolled back.
-			settled("/c"),
-			chromedptest.EvalInto(shown("a"), &got),
-			chromedp.Evaluate[chromedp.Void](`__gofastr.navigate('`+base+`/d')`),
-			chromedp.WaitVisible(chromedp.ID(`#`+id+`-d`)),
-			chromedp.Evaluate[chromedp.Void](`__gofastr.navigate('`+base+`/e')`),
-			settled("/e"),
-			chromedptest.EvalInto(shown("d"), &again),
-		); err != nil {
-			t.Fatalf("%s: chromedp: %v", base, err)
-		}
-		if want := base + "/a " + base + "/a true"; got != want {
-			t.Errorf("%s: after B pending then C failing, location, router path, A shown = %q, want %q", base, got, want)
-		}
-		if want := base + "/d " + base + "/d true"; again != want {
-			t.Errorf("%s: after D loaded then E failing, location, router path, D shown = %q, want %q", base, again, want)
-		}
+// failedNavRollsBack checks, under base, a failed navigation rolls back
+// to the page shown, past a superseded one and after a loaded one.
+func failedNavRollsBack(t *testing.T, srv *httptest.Server, base string) {
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	id := base[1:]
+	settled := func(path string) chromedp.Action[chromedp.Void] {
+		return chromedp.Poll[chromedp.Void](`location.pathname !== '` + base + path + `' && !document.documentElement.hasAttribute('aria-busy')`)
+	}
+	shown := func(page string) string {
+		return `location.pathname + ' ' + __gofastr.currentPath + ' ' + !!document.getElementById('` + id + `-` + page + `')`
+	}
+	var got, again string
+	if err := chromedp.Do(ctx,
+		chromedp.Navigate(srv.URL+base+"/a"),
+		chromedp.WaitVisible(chromedp.ID(`#`+id+`-a`)),
+		chromedp.Evaluate[chromedp.Void](`__gofastr.navigate('`+base+`/b')`),
+		chromedp.Poll[chromedp.Void](`location.pathname === '`+base+`/b'`),
+		chromedp.Evaluate[chromedp.Void](`__gofastr.navigate('`+base+`/c')`),
+		// C's failure clears the busy flag once it has rolled back.
+		settled("/c"),
+		chromedptest.EvalInto(shown("a"), &got),
+		chromedp.Evaluate[chromedp.Void](`__gofastr.navigate('`+base+`/d')`),
+		chromedp.WaitVisible(chromedp.ID(`#`+id+`-d`)),
+		chromedp.Evaluate[chromedp.Void](`__gofastr.navigate('`+base+`/e')`),
+		settled("/e"),
+		chromedptest.EvalInto(shown("d"), &again),
+	); err != nil {
+		t.Fatalf("%s: chromedp: %v", base, err)
+	}
+	if want := base + "/a " + base + "/a true"; got != want {
+		t.Errorf("%s: after B pending then C failing, location, router path, A shown = %q, want %q", base, got, want)
+	}
+	if want := base + "/d " + base + "/d true"; again != want {
+		t.Errorf("%s: after D loaded then E failing, location, router path, D shown = %q, want %q", base, again, want)
 	}
 }

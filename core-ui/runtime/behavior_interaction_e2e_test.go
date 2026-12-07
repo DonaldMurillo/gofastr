@@ -233,54 +233,26 @@ func TestBehaviorInteractionKeydownScopeGatesRetention(t *testing.T) {
 	head := inlineBehaviorsBlock(t)
 
 	t.Run("armed while the scope exists", func(t *testing.T) {
-		s := startIAServer(t, head, `
+		s, ctx, prevented := iaPressEnter(t, head, `
 <p data-ia>probe target</p>
-<div data-ia-scope><input id="in" type="text"></div>`, iaKeyObserver)
-		ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
-		iaGoto(t, ctx, s.srv.URL+"/")
-		iaWaitRequested(t, s)
-
-		var prevented bool
-		if err := chromedp.Do(ctx,
-			chromedp.Evaluate[chromedp.Void](`document.getElementById('in').focus(); document.getElementById('in').dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', bubbles: true, cancelable: true}))`),
-			chromedptest.EvalInto(`window.__keyPrevented`, &prevented),
-		); err != nil {
-			t.Fatalf("chromedp cold-cache keydown: %v", err)
-		}
+<div data-ia-scope><input id="in" type="text"></div>`, "", "cold-cache keydown")
 		if !prevented {
 			t.Fatal("the keydown was not prevented while the scope matched and the module was fetching")
 		}
-		s.release()
-		if !pollTrue(ctx, iaLoadedExpr) {
-			t.Fatal("the registered module never loaded after the gate opened")
-		}
+		iaReleaseLoads(t, ctx, s)
 		if !pollTrue(ctx, `window.__iaKeys && window.__iaKeys.join(',') === 'Enter'`) {
 			t.Fatal("the retained keydown was not replayed through the module's own handler")
 		}
 	})
 
 	t.Run("inert while the scope does not", func(t *testing.T) {
-		s := startIAServer(t, head, `
+		s, ctx, prevented := iaPressEnter(t, head, `
 <p data-ia>probe target</p>
-<input id="in" type="text">`, iaKeyObserver)
-		ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
-		iaGoto(t, ctx, s.srv.URL+"/")
-		iaWaitRequested(t, s)
-
-		var prevented bool
-		if err := chromedp.Do(ctx,
-			chromedp.Evaluate[chromedp.Void](`document.getElementById('in').focus(); document.getElementById('in').dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', bubbles: true, cancelable: true}))`),
-			chromedptest.EvalInto(`window.__keyPrevented`, &prevented),
-		); err != nil {
-			t.Fatalf("chromedp scopeless keydown: %v", err)
-		}
+<input id="in" type="text">`, "", "scopeless keydown")
 		if prevented {
 			t.Fatal("the keydown was prevented although the scope selector matched nothing")
 		}
-		s.release()
-		if !pollTrue(ctx, iaLoadedExpr) {
-			t.Fatal("the registered module never loaded after the gate opened")
-		}
+		iaReleaseLoads(t, ctx, s)
 		// Nothing was retained, so nothing replays: the module's own
 		// keydown handler never fires.
 		if pollTrue(ctx, `window.__iaKeys !== undefined`) {
@@ -293,31 +265,44 @@ func TestBehaviorInteractionKeydownScopeGatesRetention(t *testing.T) {
 	// behaviour's key: the bridge leaves it alone while the scope exists.
 	for _, mod := range []string{"altKey", "ctrlKey", "metaKey", "shiftKey"} {
 		t.Run("modified key passes "+mod, func(t *testing.T) {
-			s := startIAServer(t, head, `
+			s, ctx, prevented := iaPressEnter(t, head, `
 <p data-ia>probe target</p>
-<div data-ia-scope><input id="in" type="text"></div>`, iaKeyObserver)
-			ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
-			iaGoto(t, ctx, s.srv.URL+"/")
-			iaWaitRequested(t, s)
-
-			var prevented bool
-			if err := chromedp.Do(ctx,
-				chromedp.Evaluate[chromedp.Void](`document.getElementById('in').focus(); document.getElementById('in').dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', `+mod+`: true, bubbles: true, cancelable: true}))`),
-				chromedptest.EvalInto(`window.__keyPrevented`, &prevented),
-			); err != nil {
-				t.Fatalf("chromedp modified keydown: %v", err)
-			}
+<div data-ia-scope><input id="in" type="text"></div>`, mod+`: true, `, "modified keydown")
 			if prevented {
 				t.Fatalf("the bridge prevented Enter with %s held", mod)
 			}
-			s.release()
-			if !pollTrue(ctx, iaLoadedExpr) {
-				t.Fatal("the registered module never loaded after the gate opened")
-			}
+			iaReleaseLoads(t, ctx, s)
 			if pollTrue(ctx, `window.__iaKeys !== undefined`) {
 				t.Fatalf("Enter with %s held was replayed", mod)
 			}
 		})
+	}
+}
+
+// iaPressEnter loads body with the probe module held, dispatches Enter
+// on #in with the extra KeyboardEvent init fields in init, and reports
+// whether it arrived prevented; what names the step in a failure.
+func iaPressEnter(t *testing.T, head, body, init, what string) (*iaServer, context.Context, bool) {
+	t.Helper()
+	s := startIAServer(t, head, body, iaKeyObserver)
+	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
+	iaGoto(t, ctx, s.srv.URL+"/")
+	iaWaitRequested(t, s)
+
+	var prevented bool
+	mustDof(t, ctx, "chromedp "+what,
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('in').focus(); document.getElementById('in').dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', `+init+`bubbles: true, cancelable: true}))`),
+		chromedptest.EvalInto(`window.__keyPrevented`, &prevented),
+	)
+	return s, ctx, prevented
+}
+
+// iaReleaseLoads opens the module gate and waits for the module to load.
+func iaReleaseLoads(t *testing.T, ctx context.Context, s *iaServer) {
+	t.Helper()
+	s.release()
+	if !pollTrue(ctx, iaLoadedExpr) {
+		t.Fatal("the registered module never loaded after the gate opened")
 	}
 }
 

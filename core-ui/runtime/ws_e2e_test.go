@@ -225,21 +225,7 @@ func TestWSReconnectFreshEventNotDiscarded(t *testing.T) {
 
 	mux := http.NewServeMux()
 	handleRuntimeModules(t, mux)
-	mux.HandleFunc("/ws", func(w http.ResponseWriter, r *http.Request) {
-		conn, err := wsHandshake(w, r)
-		if err != nil {
-			return
-		}
-		switch conns.Add(1) {
-		case 1:
-			_, _ = conn.Write(wsText(`{"type":"operator-ready","sequence":5,"payload":{"id":"pulse-1"}}`))
-			_ = conn.Close() // abrupt: no close frame → abnormal close
-		default:
-			_, _ = conn.Write(wsText(`{"type":"snapshot","sequence":10,"payload":{"banner":null}}`))
-			_, _ = conn.Write(wsText(`{"type":"operator-ready","sequence":11,"payload":{"id":"pulse-1"}}`))
-			<-hold // keep generation 2 open for the rest of the test
-		}
-	})
+	mux.HandleFunc("/ws", wsPulseThenResync(&conns, hold))
 
 	script := wsConsoleTap + `
     __gofastr.loadModule('ws').then(() => {
@@ -304,18 +290,14 @@ func TestWSReconnectFreshEventNotDiscarded(t *testing.T) {
 	base := wsTestPage(t, mux, script)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 
-	if err := chromedp.Do(ctx,
+	mustDof(t, ctx, "chromedp",
 		wsBooted(base),
 		// Generation 1 gets its pulse and dies; the module reconnects
 		// (first retry ~1s) and generation 2 delivers snapshot + pulse.
 		chromedp.Poll[chromedp.Void](`window.__probe && window.__probe().protocol.acceptedReady.length === 2 && window.__probe().status.phase === 'resynced'`, chromedp.WithPollingTimeout(20*time.Second), chromedp.WithPollingInterval(250*time.Millisecond)),
-	); err != nil {
-		t.Fatalf("chromedp: %v", err)
-	}
+	)
 	var raw string
-	if err := chromedp.Do(ctx, chromedptest.EvalInto(`JSON.stringify(window.__probe())`, &raw)); err != nil {
-		t.Fatalf("probe: %v", err)
-	}
+	mustDof(t, ctx, "probe", chromedptest.EvalInto(`JSON.stringify(window.__probe())`, &raw))
 	var p wsProbe
 	if err := json.Unmarshal([]byte(raw), &p); err != nil {
 		t.Fatalf("decode probe: %v", err)
@@ -358,6 +340,27 @@ func TestWSReconnectFreshEventNotDiscarded(t *testing.T) {
 	for _, want := range []string{"start:1:0", "hydrated:2:10", "end:1:error", "start:2:5"} {
 		if !strings.Contains(joined, want) {
 			t.Fatalf("lifecycle missing %q in %v", want, p.Seen)
+		}
+	}
+}
+
+// wsPulseThenResync sends the first connection a pulse and drops it, and
+// sends every later one a snapshot and the same pulse, holding it open
+// until hold closes.
+func wsPulseThenResync(conns *atomic.Int32, hold <-chan struct{}) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		conn, err := wsHandshake(w, r)
+		if err != nil {
+			return
+		}
+		switch conns.Add(1) {
+		case 1:
+			_, _ = conn.Write(wsText(`{"type":"operator-ready","sequence":5,"payload":{"id":"pulse-1"}}`))
+			_ = conn.Close() // abrupt: no close frame → abnormal close
+		default:
+			_, _ = conn.Write(wsText(`{"type":"snapshot","sequence":10,"payload":{"banner":null}}`))
+			_, _ = conn.Write(wsText(`{"type":"operator-ready","sequence":11,"payload":{"id":"pulse-1"}}`))
+			<-hold // keep generation 2 open for the rest of the test
 		}
 	}
 }

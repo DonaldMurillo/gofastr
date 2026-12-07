@@ -364,13 +364,11 @@ func TestPartsAreSeparateRequestsWithBodies(t *testing.T) {
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
 	nl := newNetLog(ctx, t)
 
-	if err := chromedp.Do(ctx,
+	mustDof(t, ctx, "navigate",
 		chromedp.Navigate(s.srv.URL+"/"),
 		chromedptest.Send(network.Enable, network.EnableParams{}),
 		chromedp.WaitVisible(chromedp.ID(`goA`)),
-	); err != nil {
-		t.Fatalf("navigate: %v", err)
-	}
+	)
 	jsClick(t, ctx, `#goA`)
 	waitContains(t, ctx, `#aside`, "PART-A-ASIDE")
 	waitContains(t, ctx, `#rail`, "PART-A-RAIL")
@@ -381,36 +379,46 @@ func TestPartsAreSeparateRequestsWithBodies(t *testing.T) {
 	}
 	var bodies []string
 	for id, r := range reqs {
-		if !r.finished {
-			t.Errorf("part %s did not reach loadingFinished (failed=%q)", r.partAddr, r.failed)
+		if body, ok := checkPartRequest(t, ctx, id, r); ok {
+			bodies = append(bodies, r.partAddr+":"+body)
 		}
-		if r.failed != "" {
-			t.Errorf("part %s loadingFailed: %s (a text() read must finish cleanly)", r.partAddr, r.failed)
-			continue
-		}
-		if strings.Contains(r.priority, "High") {
-			t.Errorf("part %s resource priority = %q; the parts must not contend with the page's High", r.partAddr, r.priority)
-		}
-		var body string
-		if err := chromedp.Do(ctx, chromedp.Func(func(c context.Context, _ *chromedp.Target) error {
-			raw, err := chromedp.Call(c, network.GetResponseBody, network.GetResponseBodyParams{RequestID: network.RequestID(id)})
-			if err != nil {
-				return err
-			}
-			body = string(raw.Body)
-			return nil
-		})); err != nil {
-			t.Errorf("part %s: Network.getResponseBody: %v (the DevTools body must survive)", r.partAddr, err)
-			continue
-		}
-		if !strings.Contains(body, `data-cui-fill="l:site#`+r.partAddr+`"`) {
-			t.Errorf("part %s body = %q, want its fill template", r.partAddr, body)
-		}
-		bodies = append(bodies, r.partAddr+":"+body)
 	}
 	if len(bodies) != 2 {
 		t.Fatalf("read %d/2 part bodies through CDP", len(bodies))
 	}
+}
+
+// checkPartRequest checks the part request id the CDP log saw finished
+// cleanly below High priority, and returns its body when DevTools still
+// holds it.
+func checkPartRequest(t *testing.T, ctx context.Context, id string, r *netReq) (string, bool) {
+	t.Helper()
+	if !r.finished {
+		t.Errorf("part %s did not reach loadingFinished (failed=%q)", r.partAddr, r.failed)
+	}
+	if r.failed != "" {
+		t.Errorf("part %s loadingFailed: %s (a text() read must finish cleanly)", r.partAddr, r.failed)
+		return "", false
+	}
+	if strings.Contains(r.priority, "High") {
+		t.Errorf("part %s resource priority = %q; the parts must not contend with the page's High", r.partAddr, r.priority)
+	}
+	var body string
+	if err := chromedp.Do(ctx, chromedp.Func(func(c context.Context, _ *chromedp.Target) error {
+		raw, err := chromedp.Call(c, network.GetResponseBody, network.GetResponseBodyParams{RequestID: network.RequestID(id)})
+		if err != nil {
+			return err
+		}
+		body = string(raw.Body)
+		return nil
+	})); err != nil {
+		t.Errorf("part %s: Network.getResponseBody: %v (the DevTools body must survive)", r.partAddr, err)
+		return "", false
+	}
+	if !strings.Contains(body, `data-cui-fill="l:site#`+r.partAddr+`"`) {
+		t.Errorf("part %s body = %q, want its fill template", r.partAddr, body)
+	}
+	return body, true
 }
 
 // TestPartLandsBeforePageHeldUntilCommit: a fast part landing while
@@ -873,66 +881,71 @@ func TestCacheClearedOnSessionChange(t *testing.T) {
 // it; a page answering an error page (the resolver 500 in the tracker)
 // discards its parts, so no reload replaces the error page.
 func TestPartResetWaitsForThePage(t *testing.T) {
-	errorPage := func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		w.Header().Set("X-Gofastr-Partial", "true")
-		w.Header().Set("X-Gofastr-Title", "Error")
-		w.Header().Set("X-Gofastr-Swap", "l:site")
-		w.Header().Set("X-Gofastr-Envelope", "2")
-		w.WriteHeader(http.StatusInternalServerError)
-		fmt.Fprint(w, `<template data-cui-fill="l:site">ERROR-PAGE</template>`)
-	}
-	reset := func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("X-Gofastr-Part-Reset", "1")
-		w.WriteHeader(http.StatusConflict)
-	}
-	run := func(t *testing.T, ok bool) *partsSite {
-		s := newPartsSite(t, 10000)
-		if !ok {
-			s.setPageResp("/a", errorPage)
-		}
-		release := s.gatePage(t, "/a")
-		s.setPartResp("/a|aside", reset)
-		s.setPartResp("/a|rail", reset)
-		ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
-		if err := chromedp.Do(ctx,
-			chromedp.Navigate(s.srv.URL+"/"),
-			chromedp.WaitVisible(chromedp.ID(`goA`)),
-		); err != nil {
-			t.Fatalf("navigate: %v", err)
-		}
-		jsClick(t, ctx, `#goA`)
-		// Both resets land while the page is held.
-		deadline := time.Now().Add(10 * time.Second)
-		for s.count("part", "/a|aside") == 0 || s.count("part", "/a|rail") == 0 {
-			if time.Now().After(deadline) {
-				t.Fatal("the parts were never requested")
-			}
-			time.Sleep(20 * time.Millisecond)
-		}
-		time.Sleep(300 * time.Millisecond)
-		if n := s.count("doc", "/a"); n != 0 {
-			t.Fatalf("document loads of /a before the page answered = %d, want 0 (a reset waits for the page)", n)
-		}
-		release()
-		if !ok {
-			waitContains(t, ctx, `#main`, "ERROR-PAGE")
-		}
-		time.Sleep(700 * time.Millisecond)
-		return s
-	}
 	t.Run("error page keeps its page", func(t *testing.T) {
-		s := run(t, false)
+		s := runPartReset(t, false)
 		if n := s.count("doc", "/a"); n != 0 {
 			t.Errorf("document loads of /a after an error page = %d, want 0 (its parts die with it)", n)
 		}
 	})
 	t.Run("ok page reloads once", func(t *testing.T) {
-		s := run(t, true)
+		s := runPartReset(t, true)
 		if n := s.count("doc", "/a"); n != 1 {
 			t.Errorf("document loads of /a after an OK page = %d, want 1", n)
 		}
 	})
+}
+
+// partErrorPage answers a navigation with a 500 error page.
+func partErrorPage(w http.ResponseWriter, _ *http.Request) {
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("X-Gofastr-Partial", "true")
+	w.Header().Set("X-Gofastr-Title", "Error")
+	w.Header().Set("X-Gofastr-Swap", "l:site")
+	w.Header().Set("X-Gofastr-Envelope", "2")
+	w.WriteHeader(http.StatusInternalServerError)
+	fmt.Fprint(w, `<template data-cui-fill="l:site">ERROR-PAGE</template>`)
+}
+
+// partResetAnswer answers a part request with a reset.
+func partResetAnswer(w http.ResponseWriter, _ *http.Request) {
+	w.Header().Set("X-Gofastr-Part-Reset", "1")
+	w.WriteHeader(http.StatusConflict)
+}
+
+// runPartReset navigates to /a, whose parts both answer a reset while
+// the page is held, then releases the page, an error page unless ok.
+func runPartReset(t *testing.T, ok bool) *partsSite {
+	s := newPartsSite(t, 10000)
+	if !ok {
+		s.setPageResp("/a", partErrorPage)
+	}
+	release := s.gatePage(t, "/a")
+	s.setPartResp("/a|aside", partResetAnswer)
+	s.setPartResp("/a|rail", partResetAnswer)
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	mustDof(t, ctx, "navigate",
+		chromedp.Navigate(s.srv.URL+"/"),
+		chromedp.WaitVisible(chromedp.ID(`goA`)),
+	)
+	jsClick(t, ctx, `#goA`)
+	// Both resets land while the page is held.
+	deadline := time.Now().Add(10 * time.Second)
+	for s.count("part", "/a|aside") == 0 || s.count("part", "/a|rail") == 0 {
+		if time.Now().After(deadline) {
+			t.Fatal("the parts were never requested")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	time.Sleep(300 * time.Millisecond)
+	if n := s.count("doc", "/a"); n != 0 {
+		t.Fatalf("document loads of /a before the page answered = %d, want 0 (a reset waits for the page)", n)
+	}
+	release()
+	if !ok {
+		waitContains(t, ctx, `#main`, "ERROR-PAGE")
+	}
+	time.Sleep(700 * time.Millisecond)
+	return s
 }
 
 // A deferred part's seed adds to the page's seed; it never replaces it.

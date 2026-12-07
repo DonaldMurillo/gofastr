@@ -33,20 +33,16 @@ func TestSupersededNavKeepsPark(t *testing.T) {
 			r := newGapRig(t, tpl, "", "/d")
 			ctx := chromedptest.Context(t, chromedptest.Timeout(120*time.Second))
 			warmModule(t, ctx, r)
-			if err := chromedp.Do(ctx,
+			mustDo(t, ctx,
 				chromedp.Evaluate[chromedp.Void](`document.getElementById('main').firstChild.__orig = true`),
-			); err != nil {
-				t.Fatal(err)
-			}
+			)
 			r.hold("/x3")
 			r.hold("/d")
-			if err := chromedp.Do(ctx,
+			mustDo(t, ctx,
 				chromedp.Click(chromedp.ID(`goX3`)),
 				chromedptest.PollInto(`document.getElementById('skeleton') !== null`, new(bool), chromedp.WithPollingTimeout(5*time.Second)),
 				chromedp.Click(chromedp.ID(`goD`)),
-			); err != nil {
-				t.Fatal(err)
-			}
+			)
 			if c.winnerShows {
 				_ = chromedp.Do(ctx, chromedp.Sleep(600*time.Millisecond))
 			}
@@ -54,13 +50,11 @@ func TestSupersededNavKeepsPark(t *testing.T) {
 			_ = chromedp.Do(ctx, chromedp.Sleep(600*time.Millisecond))
 			r.release("/d")
 			var orig, skeleton bool
-			if err := chromedp.Do(ctx,
+			mustDo(t, ctx,
 				chromedp.Sleep(600*time.Millisecond),
 				chromedptest.EvalInto(`document.getElementById('main').firstChild?.__orig === true`, &orig),
 				chromedptest.EvalInto(`document.getElementById('skeleton') !== null`, &skeleton),
-			); err != nil {
-				t.Fatal(err)
-			}
+			)
 			if skeleton {
 				t.Error("the failed winner left the region on the superseded navigation's skeleton")
 			}
