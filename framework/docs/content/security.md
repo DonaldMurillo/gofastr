@@ -40,7 +40,7 @@ app := framework.NewApp(framework.WithConfig(framework.AppConfig{
 _ = app
 ```
 
-`Compress` gzips HTML, CSS, JS, JSON, XML, SVG, and plain text responses ≥1 KB when `Accept-Encoding` allows gzip, and adds `Vary: Accept-Encoding`. It skips `HEAD`, `Range`, `text/event-stream`, pre-encoded bodies, `204`/`206`/`304`, and hijacked connections. Strong `ETag` values gain a `-gzip` suffix and still revalidate cleanly (`If-None-Match` and `If-Match`, skipping empty and space-or-tab-only field lines when rewriting gzip tags). Responses marked `immutable` (hashed static assets, `runtime.js`, `manifest.js`) are compressed at best level and cached by content hash after their second request.
+`Compress` gzips HTML, CSS, JS, JSON, XML, SVG, and plain text responses ≥1 KB when `Accept-Encoding` allows gzip, and adds `Vary: Accept-Encoding`. It skips `HEAD`, `Range`, `text/event-stream`, pre-encoded bodies, `204`/`206`/`304`, and hijacked connections. Strong `ETag` values gain a `-gzip` suffix and still revalidate cleanly (`If-None-Match` and `If-Match`, skipping empty and space-or-tab-only field lines when rewriting gzip tags). A `304` carries the `-gzip` tag only when the tag it matched was a gzip tag the client sent. Responses marked `immutable` (hashed static assets, `runtime.js`, `manifest.js`) are compressed at best level and cached by content hash after their second request.
 
 **BREACH note:** Compressing a page that reflects attacker input next to a secret leaks the secret via response size. GoFastr masks CSRF tokens automatically (see [Masked tokens](#masked-tokens)); avoid rendering raw app secrets (API keys, invite tokens) beside reflected input.
 

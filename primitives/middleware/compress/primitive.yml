@@ -26,6 +26,11 @@ invariants:
       - test: core/middleware.TestCompressSuffixesGzipLookingETag
       - test: core/middleware.TestCompressReadsEveryIfNoneMatchLine
       - test: core/middleware.TestCompressReadsEveryIfMatchLine
+  - id: 304-relabels-only-a-matched-gzip-tag
+    rule: A 304's ETag gets -gzip added only when it weakly matches a gzip tag the request's If-None-Match named, so a 304 for the handler's own tag keeps that tag even when the list also holds an unrelated gzip tag.
+    enforced_by:
+      - test: core/middleware.TestCompressRelabels304OnlyForAMatchedGzipTag
+      - test: core/middleware.TestCompressRevalidatesGzipETag
   - id: flushed-strong-tag-turns-weak
     rule: A body under a strong ETag is held and compressed in one pass, and if the handler flushes it the tag turns weak.
     enforced_by:
