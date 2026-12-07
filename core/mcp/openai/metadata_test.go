@@ -24,6 +24,9 @@ func TestEntrypointsWire(t *testing.T) {
 		t.Fatal(err)
 	}
 	exts[0] = ".changed"
+	if file.Extensions[0] != ".json" {
+		t.Fatal("File aliases its input")
+	}
 	file.Extensions[0] = ".changed"
 	assertJSON(t, meta, `{"openai/ui":{"entrypoints":[{"type":"global"},{"type":"thread"},{"type":"file","extensions":[".json",".tar.gz"]}]}}`)
 }
@@ -39,6 +42,24 @@ func TestInvalidEntrypoints(t *testing.T) {
 		if meta, err := Entrypoints(entries...); err == nil || meta != nil {
 			t.Fatalf("accepted invalid entries: %v", entries)
 		}
+	}
+}
+
+func TestFileExtensionCharacters(t *testing.T) {
+	cases := []struct{ name, ext string }{
+		{"no leading dot", "json"},
+		{"backslash", `.a\b`},
+		{"asterisk", ".a*"},
+		{"question mark", ".a?"},
+		{"control", ".a\x00b"},
+	}
+	for _, c := range cases {
+		if meta, err := Entrypoints(File(c.ext)); err == nil || meta != nil {
+			t.Errorf("%s: accepted file extension %q", c.name, c.ext)
+		}
+	}
+	if _, err := Entrypoints(File(".json", ".tar.gz", ".Ab9_-")); err != nil {
+		t.Fatalf("refused valid extensions: %v", err)
 	}
 }
 

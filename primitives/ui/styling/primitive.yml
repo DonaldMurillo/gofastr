@@ -14,7 +14,7 @@ invariants:
       - test: core-ui/ownstyle.TestStandaloneWaiverSkipsCSSComments
       - test: core-ui/ownstyle.TestSuppressedUsesSharedMarkerGrammarAndScope
   - id: one-styling-surface
-    rule: All CSS lives in the design system (component sheets, layouts, theme tokens) or in an app's owned style sheet, scoped to its own markup and written in tokens; generators and apps ship no other CSS.
+    rule: All CSS lives in the design system (component sheets, layouts, theme tokens) or in an app's owned style sheet, scoped to its own markup and written in tokens; generators and apps ship no other CSS, except an MCP Apps chat widget's own <style> block that writes what host variables cover as var(--host-variable, fallback) (decision chat-widget-css-in-host-variables).
     enforced_by:
       - test: cmd/gofastr/internal/appgen.TestScaffoldCSSUsesOwnedSheets
       - contract: GOFASTR1801
@@ -24,7 +24,7 @@ invariants:
       - contract: GOFASTR1810
       - contract: GOFASTR1817
       - contract: GOFASTR1823
-    judge: Does this change add CSS, an inline style or an invented class outside the design system and the owned style sheet, or set a value where a var(--*) token belongs?
+    judge: Does this change add CSS, an inline style or an invented class outside the design system, the owned style sheet and an MCP Apps chat widget's own <style> block, or set a value where a var(--*) token (in a chat widget, var(--host-variable, fallback)) belongs?
     applies:
       - framework/gallery/
       - framework/i18nui/
@@ -182,3 +182,14 @@ decisions:
     rejected:
       - option: Load Archivo from a font CDN.
         why: The strict CSP blocks font CDNs, so an app that wants the face self-hosts it.
+  - id: chat-widget-css-in-host-variables
+    date: 2026-12-06
+    status: accepted
+    decision: "An MCP Apps chat widget (mcp.WidgetDocument, such as examples/extension-lab/widget.html) may carry its own <style> block, the one CSS outside this surface, provided every value the MCP Apps host variables cover (colours, radii, border width, font sizes, focus ring) is written as var(--host-variable, fallback)."
+    upholds: [one-styling-surface]
+    rejected:
+      - option: Ship the design system's sheets or an owned style sheet into the widget.
+        why: The chat host owns the widget's design (mcp.apps/structure-only-document, agent-host.md), and the widget runs in a sandboxed iframe on a different origin from the host, which framework/ui and core-ui sheets do not reach; it reads the CSS variables the host passes in and falls back to its own values.
+      - option: Ship the widget with no CSS.
+        why: WidgetDocument emits structure only, so without author CSS the widget loses its 16px input floor, 44px targets and focus ring in every host.
+    revisit_if: WidgetDocument or the MCP Apps spec starts supplying a base widget sheet.
