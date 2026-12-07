@@ -1,4 +1,4 @@
-//gofastr:generated generator=app kind=scaffold version=dev sum=c4b12928233f2d65
+//gofastr:generated generator=app kind=scaffold version=dev sum=7cea45bdd347d83d
 
 package main
 
@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"log"
-	"net/http"
 	"os"
 	"sort"
 	"strings"
@@ -48,9 +47,6 @@ func main() {
 	db, err := openDB(runtimeIsolation)
 	if err != nil {
 		log.Fatal(err)
-	}
-	if db != nil {
-		defer db.Close()
 	}
 
 	options := []framework.AppOption{
@@ -99,36 +95,7 @@ func main() {
 	fwApp.HookRegistry("order_items").RegisterHook(framework.AfterDelete, recomputeOrderFromItemDeleteHook)
 	site := uiapp.NewApp(appName)
 	RegisterGenerated(fwApp, site, db)
-	fwApp.WithSeed(func(ctx context.Context) error {
-		ctx = framework.WithStateOverride(ctx, "seed")
-		// Resolve the bootstrap admin (created by the earlier-registered
-		// admin seed hook) so the demo rows are owned by them; a fresh
-		// signup then starts with an empty workspace and adds its own.
-		// CreateOne stamps the owner column from this user.
-		if u, _, err := auth.NewEntityUserStore(db, "auth_users").FindByEmail(ctx, "admin@shop.example"); err == nil && u != nil {
-			ctx = handler.SetUser(ctx, u)
-		}
-		for _, s := range seedData() {
-			ch, err := fwApp.CrudHandler(s.Entity)
-			if err != nil {
-				return fmt.Errorf("seed %s: no handler: %w", s.Entity, err)
-			}
-			n, err := ch.CountAll(ctx, framework.ListOptions{})
-			if err != nil {
-				return fmt.Errorf("seed %s: count: %w", s.Entity, err)
-			}
-			if n > 0 {
-				continue
-			}
-			for i, row := range s.Rows {
-				resolveSeedRefs(ctx, fwApp, row)
-				if _, err := ch.CreateOne(ctx, row); err != nil {
-					return seedCreateError(s.Entity, i+1, err)
-				}
-			}
-		}
-		return nil
-	})
+	fwApp.WithSeed(func(ctx context.Context) error { return seedDemoData(ctx, fwApp, db) })
 	// Add app styles in owned .style.css sheets with gofastr gen styles.
 	fwApp.Mount(uihost.New(site, uihost.WithCustomCSS(fontFaceCSS), uihost.WithDescription("ShopFront: manage categories, products, orders, order_items, and reviews."), uihost.WithAppIcon(appIconPNG()), uihost.WithSitemap(uihost.SitemapConfig{BaseURL: appBaseURL()}), uihost.WithRobots(uihost.RobotsConfig{Disallow: []string{"/__gofastr/"}}), uihost.WithStrict()))
 	addr, err := runtimeIsolation.Addr(getEnv("PORT", "localhost:8080"))
@@ -136,14 +103,15 @@ func main() {
 		log.Fatal(err)
 	}
 	// Banner fires via OnReady: only after auto-migrate, hooks, and the
-	// port bind all succeeded. Printing before Start would announce a
+	// port bind all succeeded. Printing before Main would announce a
 	// server that may never come up.
 	fwApp.OnReady(func(boundAddr string) {
 		fmt.Printf("Server running at http://%s\n", boundAddr)
 	})
-	if err := fwApp.Start(addr); err != nil && err != http.ErrServerClosed {
-		log.Fatal(err)
-	}
+	// framework.Main serves at addr. `./<binary> migrate` instead applies
+	// the schema (auto-migrate and seeds) and exits without serving, for a
+	// platform's pre-deploy step. Main exits the process when it returns.
+	framework.Main(fwApp, addr)
 }
 
 func openDB(runtimeIsolation *isolation.Runtime) (*sql.DB, error) {
@@ -202,6 +170,47 @@ func appBaseURL() string {
 // devBaseURL is the local dev origin appBaseURL falls back to; the app
 // spec sets no app.base_url.
 const devBaseURL = "http://localhost:8080"
+
+// seedDemoData writes the app spec's seed rows into tables that are still
+// empty, entity by entity in declared order.
+func seedDemoData(ctx context.Context, fwApp *framework.App, db *sql.DB) error {
+	ctx = framework.WithStateOverride(ctx, "seed")
+	// Resolve the bootstrap admin (created by the earlier-registered
+	// admin seed hook) so the demo rows are owned by them; a fresh
+	// signup then starts with an empty workspace and adds its own.
+	// CreateOne stamps the owner column from this user.
+	if u, _, err := auth.NewEntityUserStore(db, "auth_users").FindByEmail(ctx, "admin@shop.example"); err == nil && u != nil {
+		ctx = handler.SetUser(ctx, u)
+	}
+	for _, s := range seedData() {
+		if err := seedEntityRows(ctx, fwApp, s); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// seedEntityRows creates one entity's seed rows when its table is empty.
+func seedEntityRows(ctx context.Context, fwApp *framework.App, s seedEntity) error {
+	ch, err := fwApp.CrudHandler(s.Entity)
+	if err != nil {
+		return fmt.Errorf("seed %s: no handler: %w", s.Entity, err)
+	}
+	n, err := ch.CountAll(ctx, framework.ListOptions{})
+	if err != nil {
+		return fmt.Errorf("seed %s: count: %w", s.Entity, err)
+	}
+	if n > 0 {
+		return nil
+	}
+	for i, row := range s.Rows {
+		resolveSeedRefs(ctx, fwApp, row)
+		if _, err := ch.CreateOne(ctx, row); err != nil {
+			return seedCreateError(s.Entity, i+1, err)
+		}
+	}
+	return nil
+}
 
 // resolveSeedRefs rewrites "@entity.field=value" reference strings in a
 // seed row into the resolved primary-key id of the matching row. This lets

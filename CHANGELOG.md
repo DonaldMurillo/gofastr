@@ -351,6 +351,12 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Changed
 
+- **`gofastr generate app` writes `main.go` ending with `framework.Main`.**
+  The built binary now runs `./app migrate` (auto-migrate and seeds, then
+  exit without serving), like a `gofastr init` project. A generated
+  `main.go` from an earlier release keeps calling `Start` until it is
+  regenerated or edited by hand.
+
 - **`gofastr deploy` builds for 32-bit ARM servers** (`armv6l`,
   `armv7l`, `armv8l`), so it covers every Raspberry Pi
   ([deploy](framework/docs/content/deploy.md)).
