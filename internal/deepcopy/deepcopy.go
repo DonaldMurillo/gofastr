@@ -62,65 +62,134 @@ func Value(v any) any {
 }
 
 func reflectCopy(v any) any {
+	return (&copier{}).copy(reflect.ValueOf(v)).Interface()
+}
+
+// Exported copies ordinary Go data, including through pointers and exported
+// struct fields. Map keys retain their identity and private fields stay opaque.
+func Exported(v any) any {
+	if v == nil {
+		return nil
+	}
 	rv := reflect.ValueOf(v)
 	switch rv.Kind() {
-	case reflect.Pointer:
-		if rv.IsNil() {
-			return v
-		}
-		switch rv.Type().Elem().Kind() {
-		case reflect.Map, reflect.Slice, reflect.Array:
-		default:
-			return v
-		}
-		cp := reflect.ValueOf(Value(rv.Elem().Interface()))
-		if !cp.IsValid() || !cp.Type().AssignableTo(rv.Type().Elem()) {
-			return v
-		}
-		out := reflect.New(rv.Type().Elem())
-		out.Elem().Set(cp)
-		return out.Convert(rv.Type()).Interface()
-	case reflect.Map:
-		if rv.IsNil() {
-			return v
-		}
-		out := reflect.MakeMapWithSize(rv.Type(), rv.Len())
-		iter := rv.MapRange()
-		for iter.Next() {
-			out.SetMapIndex(iter.Key(), reflectValue(iter.Value()))
-		}
-		return out.Interface()
-	case reflect.Slice:
-		if rv.IsNil() {
-			return v
-		}
-		out := reflect.MakeSlice(rv.Type(), rv.Len(), rv.Len())
-		for i := 0; i < rv.Len(); i++ {
-			out.Index(i).Set(reflectValue(rv.Index(i)))
-		}
-		return out.Interface()
-	case reflect.Array:
-		out := reflect.New(rv.Type()).Elem()
-		for i := 0; i < rv.Len(); i++ {
-			out.Index(i).Set(reflectValue(rv.Index(i)))
-		}
-		return out.Interface()
+	case reflect.Map, reflect.Slice, reflect.Pointer, reflect.Array, reflect.Struct:
+		return (&copier{exported: true}).copy(rv).Interface()
 	default:
 		return v
 	}
 }
 
-func reflectValue(elem reflect.Value) reflect.Value {
-	switch elem.Kind() {
+type reference struct {
+	typ reflect.Type
+	ptr uintptr
+	len int
+}
+
+type copier struct {
+	exported bool
+	seen     map[reference]reflect.Value
+}
+
+func (c *copier) copy(v reflect.Value) reflect.Value {
+	switch v.Kind() {
 	case reflect.Interface:
-		if elem.IsNil() {
-			return elem
+		if v.IsNil() {
+			return v
 		}
-		return reflect.ValueOf(Value(elem.Interface())).Convert(elem.Type())
-	case reflect.Map, reflect.Slice, reflect.Array, reflect.Pointer:
-		cp := reflectCopy(elem.Interface())
-		return reflect.ValueOf(cp)
+		return c.copy(v.Elem())
+	case reflect.Pointer:
+		if !c.exported {
+			switch v.Type().Elem().Kind() {
+			case reflect.Map, reflect.Slice, reflect.Array:
+			default:
+				return v
+			}
+		}
+		fallthrough
+	case reflect.Map, reflect.Slice:
+		if v.IsNil() {
+			return v
+		}
+		return c.copyReference(v)
+	case reflect.Array:
+		out := reflect.New(v.Type()).Elem()
+		for i := 0; i < v.Len(); i++ {
+			out.Index(i).Set(c.copy(v.Index(i)))
+		}
+		return out
+	case reflect.Struct:
+		if c.exported {
+			return c.copyStruct(v)
+		}
+		return v
 	default:
-		return elem
+		return v
+	}
+}
+
+func (c *copier) copyStruct(v reflect.Value) reflect.Value {
+	out := reflect.New(v.Type()).Elem()
+	out.Set(v)
+	c.copyFields(out, v)
+	return out
+}
+
+// copyFields copies the fields encoding/json sees, including those promoted
+// through a value-embedded unexported struct.
+func (c *copier) copyFields(out, v reflect.Value) {
+	for i := 0; i < v.NumField(); i++ {
+		field := out.Field(i)
+		if field.CanSet() {
+			field.Set(c.copy(v.Field(i)))
+		} else if v.Type().Field(i).Anonymous && field.Kind() == reflect.Struct {
+			c.copyFields(field, v.Field(i))
+		}
+	}
+}
+
+func (c *copier) copyReference(v reflect.Value) reflect.Value {
+	if !c.exported {
+		return c.buildReference(v, reference{})
+	}
+	key := reference{typ: v.Type(), ptr: v.Pointer()}
+	if v.Kind() == reflect.Slice {
+		key.len = v.Len()
+	}
+	if out, ok := c.seen[key]; ok {
+		return out
+	}
+	if c.seen == nil {
+		c.seen = make(map[reference]reflect.Value)
+	}
+	return c.buildReference(v, key)
+}
+
+func (c *copier) remember(key reference, v reflect.Value) reflect.Value {
+	if c.seen != nil {
+		c.seen[key] = v
+	}
+	return v
+}
+
+func (c *copier) buildReference(v reflect.Value, key reference) reflect.Value {
+	switch v.Kind() {
+	case reflect.Pointer:
+		out := c.remember(key, reflect.New(v.Type().Elem()).Convert(v.Type()))
+		out.Elem().Set(c.copy(v.Elem()))
+		return out
+	case reflect.Map:
+		out := c.remember(key, reflect.MakeMapWithSize(v.Type(), v.Len()))
+		iter := v.MapRange()
+		for iter.Next() {
+			out.SetMapIndex(iter.Key(), c.copy(iter.Value()))
+		}
+		return out
+	default: // slice
+		out := c.remember(key, reflect.MakeSlice(v.Type(), v.Len(), v.Len()))
+		for i := 0; i < v.Len(); i++ {
+			out.Index(i).Set(c.copy(v.Index(i)))
+		}
+		return out
 	}
 }

@@ -3523,7 +3523,6 @@
 23 internal/chromedptest/boot_gate_test.go TestHandBootedChromeKeepsLaunchAllowance
 32 internal/chromedptest/chromedptest_test.go TestDeadChromeIsReplaced
 17 internal/deepcopy/deepcopy.go Value
-19 internal/deepcopy/deepcopy.go reflectCopy
 16 internal/deepcopy/deepcopy_test.go TestValuePreservesNilnessOnTypedPaths
 21 internal/dsnredact/dsnredact.go HasSecret
 27 internal/dsnredact/dsnredact.go Redact

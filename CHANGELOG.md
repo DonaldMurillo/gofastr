@@ -544,6 +544,14 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- **`store.JSON` defaults** are snapshotted at declaration. Editing the
+  input or a returned default no longer changes later defaults or seeds,
+  except through an unexported struct embedded by pointer, which stays
+  shared ([Signal store](framework/docs/content/signal-store.md)).
+  Redeclaring a name still compares the value passed with the first value
+  passed, as it is now, using `reflect.DeepEqual`, as before; keep a
+  declared default unchanged.
+  ([#1026](https://github.com/DonaldMurillo/gofastr/issues/1026), [#1040](https://github.com/DonaldMurillo/gofastr/pull/1040))
 - **`stream.SSEWriter`** preserves caller-set `Cache-Control`, `Connection`, and
   valid `text/event-stream` content types, replacing missing or invalid-for-SSE
   content types with `text/event-stream`. ([#1033](https://github.com/DonaldMurillo/gofastr/pull/1033))
