@@ -43,78 +43,81 @@ func TestComboboxPickWritesHistoryOnce(t *testing.T) {
 	for _, rows := range []string{"ssr", "island", "search"} {
 		for _, method := range []string{"click", "keyboard"} {
 			t.Run(rows+"/"+method, func(t *testing.T) {
-				server := comboboxLinkSite(t, rows, "", "")
-				ctx := comboboxLinkPage(t, server, rows, "")
-				recordComboboxHistory(t, ctx)
-				const option = `#links-listbox a[href="/birch?view=tree#leaves"]`
-				var label string
-				if err := chromedp.Do(ctx, chromedptest.EvalInto(`document.querySelector('`+option+`').getAttribute('data-value')`, &label)); err != nil {
-					t.Fatal(err)
-				}
-				if method == "click" {
-					if err := chromedp.Do(ctx, chromedp.Click(option+` span`)); err != nil {
-						t.Fatal(err)
-					}
-				} else {
-					if err := chromedp.Do(ctx, chromedp.Click(`#links`)); err != nil {
-						t.Fatal(err)
-					}
-					var active bool
-					for attempts := 0; attempts < 6; attempts++ {
-						if err := chromedp.Do(ctx, chromedptest.EvalInto(`document.getElementById('links').getAttribute('aria-activedescendant') === document.querySelector('`+option+`').id`, &active)); err != nil {
-							t.Fatal(err)
-						}
-						if active {
-							break
-						}
-						if err := chromedp.Do(ctx, chromedp.KeyEvent(kb.ArrowDown)); err != nil {
-							t.Fatal(err)
-						}
-					}
-					if !active {
-						t.Fatal("keyboard did not reach the destination option")
-					}
-					if err := chromedp.Do(ctx, rawEnter()); err != nil {
-						t.Fatal(err)
-					}
-				}
-				var pushes int
-				var programmatic int
-				var picked bool
-				if err := chromedp.Do(ctx,
-					chromedp.Poll[chromedp.Void](`window.navEvents > 0 && location.pathname + location.search + location.hash === '/birch?view=tree#leaves' && !!document.getElementById('leaves')`),
-					chromedptest.EvalInto(`window.historyPushes`, &pushes),
-					chromedptest.EvalInto(`window.programmaticPicks`, &programmatic),
-					chromedptest.EvalInto(fmt.Sprintf(`window.pickedInput.value === %q && window.pickedList.hidden && window.pickedInput.getAttribute('aria-expanded') === 'false'`, label), &picked),
-				); err != nil {
-					t.Fatal(err)
-				}
-				if pushes != 1 {
-					t.Errorf("one pick wrote %d history entries, want 1", pushes)
-				}
-				wantProgrammatic := 0
-				if method == "keyboard" {
-					wantProgrammatic = 1
-				}
-				if programmatic != wantProgrammatic {
-					t.Errorf("pick invoked the programmatic navigator %d times, want %d", programmatic, wantProgrammatic)
-				}
-				if !picked {
-					t.Error("pick did not fill the input and close the list")
-				}
-				var destination string
-				if err := chromedp.Do(ctx,
-					chromedp.NavigateBack(),
-					chromedp.Poll[chromedp.Void](`window.historyPops === 1`),
-					chromedptest.EvalInto(`location.pathname + location.search + location.hash`, &destination),
-				); err != nil {
-					t.Fatal(err)
-				}
-				if destination != "/" {
-					t.Errorf("one Back landed on %q, want /", destination)
-				}
+				comboboxPickWritesHistoryOnce(t, rows, method)
 			})
 		}
+	}
+}
+
+func comboboxPickWritesHistoryOnce(t *testing.T, rows, method string) {
+	server := comboboxLinkSite(t, rows, "", "")
+	ctx := comboboxLinkPage(t, server, rows, "")
+	recordComboboxHistory(t, ctx)
+	const option = `#links-listbox a[href="/birch?view=tree#leaves"]`
+	var label string
+	run(t, ctx, chromedptest.EvalInto(`document.querySelector('`+option+`').getAttribute('data-value')`, &label))
+	if method == "click" {
+		run(t, ctx, chromedp.Click(option+` span`))
+	} else {
+		pickComboboxOptionByKeyboard(t, ctx, option)
+	}
+	checkComboboxPick(t, ctx, method, label)
+	var destination string
+	run(t, ctx,
+		chromedp.NavigateBack(),
+		chromedp.Poll[chromedp.Void](`window.historyPops === 1`),
+		chromedptest.EvalInto(`location.pathname + location.search + location.hash`, &destination),
+	)
+	if destination != "/" {
+		t.Errorf("one Back landed on %q, want /", destination)
+	}
+}
+
+// pickComboboxOptionByKeyboard opens the combobox, arrows down to option
+// and presses Enter on it.
+func pickComboboxOptionByKeyboard(t *testing.T, ctx context.Context, option string) {
+	t.Helper()
+	run(t, ctx, chromedp.Click(`#links`))
+	var active bool
+	for attempts := 0; attempts < 6; attempts++ {
+		run(t, ctx, chromedptest.EvalInto(`document.getElementById('links').getAttribute('aria-activedescendant') === document.querySelector('`+option+`').id`, &active))
+		if active {
+			break
+		}
+		run(t, ctx, chromedp.KeyEvent(kb.ArrowDown))
+	}
+	if !active {
+		t.Fatal("keyboard did not reach the destination option")
+	}
+	run(t, ctx, rawEnter())
+}
+
+// checkComboboxPick checks that the pick of label by method navigated
+// once, through the programmatic navigator only for the keyboard, and
+// filled the input and closed the list.
+func checkComboboxPick(t *testing.T, ctx context.Context, method, label string) {
+	t.Helper()
+	var pushes int
+	var programmatic int
+	var picked bool
+	run(t, ctx,
+		chromedp.Poll[chromedp.Void](`window.navEvents > 0 && location.pathname + location.search + location.hash === '/birch?view=tree#leaves' && !!document.getElementById('leaves')`),
+		chromedptest.EvalInto(`window.historyPushes`, &pushes),
+		chromedptest.EvalInto(`window.programmaticPicks`, &programmatic),
+		chromedptest.EvalInto(fmt.Sprintf(`window.pickedInput.value === %q && window.pickedList.hidden && window.pickedInput.getAttribute('aria-expanded') === 'false'`, label), &picked),
+	)
+	if pushes != 1 {
+		t.Errorf("one pick wrote %d history entries, want 1", pushes)
+	}
+	wantProgrammatic := 0
+	if method == "keyboard" {
+		wantProgrammatic = 1
+	}
+	if programmatic != wantProgrammatic {
+		t.Errorf("pick invoked the programmatic navigator %d times, want %d", programmatic, wantProgrammatic)
+	}
+	if !picked {
+		t.Error("pick did not fill the input and close the list")
 	}
 }
 

@@ -459,6 +459,13 @@ func TestPopupPanelTheBrowserWillNotRaiseStillDraws(t *testing.T) {
 // sat where the trigger had been before the scroll: a click aimed at it
 // in between hit the page under it and closed the popup (the icon
 
+// popupCase is a popup's markup, the selector of its details and the
+// class of its panel.
+type popupCase struct {
+	html           render.HTML
+	details, panel string
+}
+
 // A dropdown or menu hangs from its trigger as soon as the click that
 // opens it returns, even in the task of a scroll. Placed on the toggle
 // event, a task later, the panel was drawn in its flow in between; and
@@ -471,10 +478,7 @@ func TestPopupHangsFromItsTriggerAsSoonAsItOpens(t *testing.T) {
 	if testing.Short() {
 		t.Skip("browser E2E disabled in short mode")
 	}
-	popups := map[string]struct {
-		html           render.HTML
-		details, panel string
-	}{
+	popups := map[string]popupCase{
 		"dropdown": {ui.Dropdown(ui.DropdownConfig{ID: "dd", Label: "Filters", Content: render.HTML(`<div style="height: 160px">Filter fields</div>`)}),
 			`#dd`, `.fui-dropmenu__panel`},
 		"menu": {ui.Menu(ui.MenuConfig{ID: "mm", Label: "Actions", Items: popupItems()}),
@@ -482,53 +486,57 @@ func TestPopupHangsFromItsTriggerAsSoonAsItOpens(t *testing.T) {
 	}
 	for name, c := range popups {
 		t.Run(name, func(t *testing.T) {
-			// No open animation: its transform moves the panel off the
-			// spot the test reads.
-			body := `<style>` + c.panel + ` { animation: none !important }</style>` +
-				`<div style="height: 400px"></div><div style="position: sticky; top: 40px; padding: 8px; background: Canvas">` + string(c.html) + `</div>` +
-				`<div style="height: 3000px"></div>`
-			srv := themeTestPageWithHead(t, kitHead(t, true), body)
-			// In front, so the page draws frames: the stale offset is the
-			// one the last frame drew.
-			ctx := moduleTestCtxURL(t, srv.URL, chromedptest.Send(page.BringToFront, cdp.Empty{}), chromedp.EmulateViewport(900, 600))
-			if !pollJS(ctx, moduleLoaded("headless-disclosure")) {
-				t.Fatal("headless-disclosure did not load")
-			}
-			// The read waits only for the microtasks the click queued, so
-			// it runs before the toggle event; reading the panel's size
-			// first lays it out in its flow, as any script reading the
-			// opened panel does.
-			evalJS(t, ctx, `requestAnimationFrame(() => requestAnimationFrame(() => {
-				const d = document.querySelector('`+c.details+`');
-				const p = d.querySelector(':scope > `+c.panel+`'), s = d.querySelector(':scope > summary');
-				let toggled = false;
-				d.addEventListener('toggle', () => { toggled = true; }, {once: true});
-				window.scrollTo(0, 1400);
-				s.click();
-				p.offsetWidth;
-				queueMicrotask(() => {
-					const r = p.getBoundingClientRect(), a = s.getBoundingClientRect();
-					window.__opened = {Top: r.top, Left: r.left, TriggerBottom: a.bottom, TriggerLeft: a.left, Raised: p.matches(':popover-open'), Toggled: toggled};
-				});
-			}))`, nil)
-			if !pollJS(ctx, `!!window.__opened`) {
-				t.Fatal("the popup did not open")
-			}
-			var got struct {
-				Top, Left, TriggerBottom, TriggerLeft float64
-				Raised, Toggled                       bool
-			}
-			evalJS(t, ctx, `window.__opened`, &got)
-			if got.Toggled {
-				t.Fatal("the toggle event came before the read; the test needs the moment between them")
-			}
-			if !got.Raised {
-				t.Fatal("the popup's panel was not raised into the top layer when the click returned")
-			}
-			if !near(got.Top, got.TriggerBottom+4) || !near(got.Left, got.TriggerLeft) {
-				t.Fatalf("right after opening the panel's corner is at (%v, %v), want it 4px under the trigger at (%v, %v)", got.Left, got.Top, got.TriggerLeft, got.TriggerBottom)
-			}
+			popupHangsFromItsTrigger(t, c)
 		})
+	}
+}
+
+func popupHangsFromItsTrigger(t *testing.T, c popupCase) {
+	// No open animation: its transform moves the panel off the
+	// spot the test reads.
+	body := `<style>` + c.panel + ` { animation: none !important }</style>` +
+		`<div style="height: 400px"></div><div style="position: sticky; top: 40px; padding: 8px; background: Canvas">` + string(c.html) + `</div>` +
+		`<div style="height: 3000px"></div>`
+	srv := themeTestPageWithHead(t, kitHead(t, true), body)
+	// In front, so the page draws frames: the stale offset is the
+	// one the last frame drew.
+	ctx := moduleTestCtxURL(t, srv.URL, chromedptest.Send(page.BringToFront, cdp.Empty{}), chromedp.EmulateViewport(900, 600))
+	if !pollJS(ctx, moduleLoaded("headless-disclosure")) {
+		t.Fatal("headless-disclosure did not load")
+	}
+	// The read waits only for the microtasks the click queued, so
+	// it runs before the toggle event; reading the panel's size
+	// first lays it out in its flow, as any script reading the
+	// opened panel does.
+	evalJS(t, ctx, `requestAnimationFrame(() => requestAnimationFrame(() => {
+		const d = document.querySelector('`+c.details+`');
+		const p = d.querySelector(':scope > `+c.panel+`'), s = d.querySelector(':scope > summary');
+		let toggled = false;
+		d.addEventListener('toggle', () => { toggled = true; }, {once: true});
+		window.scrollTo(0, 1400);
+		s.click();
+		p.offsetWidth;
+		queueMicrotask(() => {
+			const r = p.getBoundingClientRect(), a = s.getBoundingClientRect();
+			window.__opened = {Top: r.top, Left: r.left, TriggerBottom: a.bottom, TriggerLeft: a.left, Raised: p.matches(':popover-open'), Toggled: toggled};
+		});
+	}))`, nil)
+	if !pollJS(ctx, `!!window.__opened`) {
+		t.Fatal("the popup did not open")
+	}
+	var got struct {
+		Top, Left, TriggerBottom, TriggerLeft float64
+		Raised, Toggled                       bool
+	}
+	evalJS(t, ctx, `window.__opened`, &got)
+	if got.Toggled {
+		t.Fatal("the toggle event came before the read; the test needs the moment between them")
+	}
+	if !got.Raised {
+		t.Fatal("the popup's panel was not raised into the top layer when the click returned")
+	}
+	if !near(got.Top, got.TriggerBottom+4) || !near(got.Left, got.TriggerLeft) {
+		t.Fatalf("right after opening the panel's corner is at (%v, %v), want it 4px under the trigger at (%v, %v)", got.Left, got.Top, got.TriggerLeft, got.TriggerBottom)
 	}
 }
 
