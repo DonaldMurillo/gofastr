@@ -28,7 +28,7 @@ invariants:
     enforced_by:
       - test: cmd/primitives.TestProvePlanPicksTheChangedGuardsAndTheirNamedTests
   - id: tests-testdata-and-nested-modules-are-skipped
-    rule: prove picks no guard in a _test.go file, under a testdata directory or in a nested module.
+    rule: prove picks no guard in a _test.go file, under a testdata directory, in a nested module or in a file the build constraints leave out on this platform.
     enforced_by:
       - test: cmd/primitives.TestProvePlanPicksTheChangedGuardsAndTheirNamedTests
   - id: runs-only-the-named-tests-of-the-package

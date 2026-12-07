@@ -2,6 +2,7 @@ package main
 
 import (
 	"flag"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -55,7 +56,17 @@ func checkFilterRun(t *testing.T, filter, output string, err error) {
 		}
 		return
 	}
-	if err == nil || !strings.Contains(output, "no guards matched") || !strings.Contains(output, "300") && !strings.Contains(output, "uard") {
-		t.Fatalf("empty filter selection: %v\n%s; want a refusal naming the filter", err, output)
+	file, lines := "", ""
+	fields := strings.Fields(filter)
+	for i := 0; i+1 < len(fields); i += 2 {
+		if fields[i] == "-file" {
+			file = fields[i+1]
+		} else {
+			lines = fields[i+1]
+		}
+	}
+	want := fmt.Sprintf("no guards matched -file=%q -line=%s", file, lines)
+	if err == nil || !strings.Contains(output, want) {
+		t.Fatalf("empty filter selection: %v\n%s; want a refusal %q", err, output, want)
 	}
 }

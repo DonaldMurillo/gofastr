@@ -58,6 +58,7 @@ func TestProvePlanPicksTheChangedGuardsAndTheirNamedTests(t *testing.T) {
 		"a/inner/go.mod":             "module example.test/inner\n",
 		"a/inner/i.go":               strings.Replace(proveSource, "package a", "package inner", 1),
 		"c/c.go":                     strings.Replace(proveSource, "package a", "package c", 1),
+		"a/ignored.go":               "//go:build ignore\n\n" + proveSource,
 		"primitives/x/primitive.yml": proveRegistry,
 	})
 	c, findings, err := primitives.Load(root)
@@ -71,6 +72,7 @@ func TestProvePlanPicksTheChangedGuardsAndTheirNamedTests(t *testing.T) {
 		"a/testdata/x.go": nil,
 		"a/inner/i.go":    nil,
 		"c/c.go":          {2, 3},
+		"a/ignored.go":    nil,
 	})
 	if err != nil {
 		t.Fatal(err)

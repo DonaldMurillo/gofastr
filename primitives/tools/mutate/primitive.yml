@@ -93,7 +93,7 @@ invariants:
     enforced_by:
       - test: cmd/mutate.TestFilterNeedsGuard
   - id: line-filter-is-a-list
-    rule: -line takes a comma-separated list and selects the guards on any line in it.
+    rule: -line takes a comma-separated list, repeated flags adding to it, and selects each guard whose condition starts, ends or runs across a line in it.
     enforced_by:
       - test: cmd/mutate.TestFilterNeedsGuard
       - test: cmd/mutate.TestLineFilterTakesOnlyPositiveLineNumbers

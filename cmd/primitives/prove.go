@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"fmt"
+	"go/build"
 	"io"
 	"maps"
 	"os"
@@ -161,7 +162,12 @@ func provable(root, file string) bool {
 	if !strings.HasSuffix(file, ".go") || strings.HasSuffix(file, "_test.go") || testdataPath(file) {
 		return false
 	}
-	return enclosingModule(root, filepath.Join(root, filepath.FromSlash(path.Dir(file)))) == root
+	dir := filepath.Join(root, filepath.FromSlash(path.Dir(file)))
+	if enclosingModule(root, dir) != root {
+		return false
+	}
+	match, err := build.Default.MatchFile(dir, path.Base(file))
+	return err == nil && match
 }
 
 func changedGuards(root, file string, changed []int) ([]int, error) {

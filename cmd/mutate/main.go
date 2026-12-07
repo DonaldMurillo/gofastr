@@ -48,7 +48,7 @@ type tally struct{ caught, survived, broken int }
 func run() int {
 	var opts options
 	flag.StringVar(&opts.file, "file", "", "only mutate guards in the file with this base name")
-	flag.Var(&opts.lines, "line", "only mutate the guards on these lines (comma-separated)")
+	flag.Var(&opts.lines, "line", "only mutate the guards whose condition covers one of these lines (comma-separated; may repeat)")
 	flag.StringVar(&opts.run, "run", "", "pass -run to go test (narrows the suite per mutant)")
 	flag.BoolVar(&opts.err, "err", false, "also mutate `if err != nil` guards (noisy: error paths are rarely asserted)")
 	flag.DurationVar(&opts.timeout, "timeout", 10*time.Minute, "per-mutant test timeout")
@@ -119,7 +119,7 @@ func mutateFile(path, name, pkg, root string, opts options, restoreAll *restoreS
 		return err
 	}
 	for _, g := range guards {
-		if !opts.lines.selects(g.Line) {
+		if !opts.lines.selects(g.Line, g.EndLine) {
 			continue
 		}
 		status, err := runMutant(path, original, g, pkg, opts.run, root, opts.timeout, restoreAll)
@@ -182,7 +182,9 @@ func (l *lineSet) Set(v string) error {
 	return nil
 }
 
-func (l lineSet) selects(line int) bool { return len(l) == 0 || slices.Contains(l, line) }
+func (l lineSet) selects(from, to int) bool {
+	return len(l) == 0 || slices.ContainsFunc(l, func(n int) bool { return n >= from && n <= to })
+}
 
 type status int
 
