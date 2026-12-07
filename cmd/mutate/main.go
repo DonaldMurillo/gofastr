@@ -66,7 +66,7 @@ func run() int {
 	restoreAll := newRestoreSet()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	sigs := make(chan os.Signal, 1)
+	sigs := make(chan os.Signal, 2)
 	signal.Notify(sigs, stopSignals...)
 	defer signal.Stop(sigs)
 	var caught atomic.Value
