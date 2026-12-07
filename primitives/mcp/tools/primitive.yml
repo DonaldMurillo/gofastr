@@ -25,6 +25,10 @@ invariants:
     enforced_by:
       - test: core/mcp.TestToolCallArgsMatchInputSchema
       - test: core/mcp.TestToolCallArgsInProcessChokepoint
+  - id: exported-validator-is-the-call-validator
+    rule: ValidateToolArguments runs the validator tools/call runs, so it refuses and accepts the same arguments, and like tools/call it enforces no keyword outside type, enum, properties, required, additionalProperties and items (maxLength, maxItems and minProperties pass).
+    enforced_by:
+      - test: core/mcp.TestValidateToolArgumentsMatchesToolsCall
   - id: additional-properties-semantics
     rule: additionalProperties false refuses an undeclared argument, a subschema validates undeclared arguments, and an absent additionalProperties allows them.
     enforced_by:

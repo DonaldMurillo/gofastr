@@ -17,11 +17,11 @@ type toolsListResult struct {
 }
 
 type toolsCallParams struct {
-	Name      string          `json:"name"`
-	Arguments json.RawMessage `json:"arguments,omitempty"`
-	Meta      json.RawMessage `json:"_meta,omitempty"`
+	Name           string          `json:"name"`
+	Arguments      json.RawMessage `json:"arguments,omitempty"`
+	Meta           json.RawMessage `json:"_meta,omitempty"`
 	InputResponses json.RawMessage `json:"inputResponses,omitempty"`
-	RequestState string `json:"requestState,omitempty"`
+	RequestState   string          `json:"requestState,omitempty"`
 }
 
 type toolsCallResult struct {
@@ -83,7 +83,7 @@ func (s *Server) handleToolsCall(ctx context.Context, req Request) Response {
 	}
 	ctx = context.WithValue(ctx, requestMetaKey{}, meta)
 	if isModern(ctx) {
-		ctx = context.WithValue(ctx, formCallKey{}, formCall{params.Name, args, params.Meta, params.InputResponses, params.RequestState})
+		ctx = context.WithValue(ctx, formCallKey{}, formCall{name: params.Name, args: args, meta: params.Meta, responses: params.InputResponses, state: params.RequestState})
 	}
 
 	result, err := s.callTool(ctx, params.Name, args)

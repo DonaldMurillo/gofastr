@@ -10,9 +10,19 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 const extendedFormCapability = "openai/elicitation"
+
+const (
+	minFormSecret    = 32
+	maxFormKey       = 128
+	maxFormResponses = 64 << 10
+	minFormTTL       = time.Second
+	maxFormTTL       = 15 * time.Minute
+	defaultFormTTL   = 5 * time.Minute
+)
 
 // FormConfig describes one form requested during a modern tools/call.
 // Principal must come from authenticated server context, never client metadata.
@@ -20,33 +30,49 @@ const extendedFormCapability = "openai/elicitation"
 // not implemented by ValidateToolArguments. Do not request secrets in forms.
 type FormConfig struct {
 	Key, Message string
-	Schema map[string]any
-	Extended bool
-	Secret []byte
-	Principal string
-	TTL time.Duration
-	Validate func(map[string]any) error
+	Schema       map[string]any
+	Extended     bool
+	Secret       []byte
+	Principal    string
+	TTL          time.Duration
+	Validate     func(map[string]any) error
 }
 
 // FormAnswer is untrusted user input, not evidence of authorization.
 type FormAnswer struct {
-	Action string
+	Action  string
 	Content map[string]any
 }
 
 type formCallKey struct{}
 type formCall struct {
-	name string
-	args map[string]any
-	meta json.RawMessage
+	name      string
+	args      map[string]any
+	meta      json.RawMessage
 	responses json.RawMessage
-	state string
+	state     string
+	depth     int
+}
+
+// enterTool counts the tool handlers ctx is inside; ElicitForm serves only the top-level one.
+func enterTool(ctx context.Context) context.Context {
+	call, ok := ctx.Value(formCallKey{}).(formCall)
+	if !ok {
+		return ctx
+	}
+	call.depth++
+	return context.WithValue(ctx, formCallKey{}, call)
+}
+
+func nestedForm(ctx context.Context) bool {
+	call, ok := ctx.Value(formCallKey{}).(formCall)
+	return ok && call.depth > 1
 }
 
 type formPending struct {
-	ResultType string `json:"resultType"`
+	ResultType    string         `json:"resultType"`
 	InputRequests map[string]any `json:"inputRequests"`
-	RequestState string `json:"requestState"`
+	RequestState  string         `json:"requestState"`
 }
 
 func invalidForm(message string) error {
@@ -57,16 +83,15 @@ func invalidForm(message string) error {
 // The legacy server-initiated transport is deliberately not emulated.
 func SupportsForm(ctx context.Context, extended bool) bool {
 	call, ok := ctx.Value(formCallKey{}).(formCall)
-	if !ok || !isModern(ctx) {
+	if !ok || !isModern(ctx) || call.depth > 1 {
 		return false
 	}
-	var meta map[string]any
-	if json.Unmarshal(call.meta, &meta) != nil {
+	meta, err := decodeRequestMeta(call.meta)
+	if err != nil {
 		return false
 	}
 	caps, _ := meta[MetaClientCapabilities].(map[string]any)
-	elicitation, _ := caps["elicitation"].(map[string]any)
-	if _, ok := elicitation["form"].(map[string]any); !ok {
+	if !declaresForm(caps) {
 		return false
 	}
 	if !extended {
@@ -78,6 +103,46 @@ func SupportsForm(ctx context.Context, extended bool) bool {
 	return ok
 }
 
+func declaresForm(caps map[string]any) bool {
+	elicitation, ok := caps["elicitation"].(map[string]any)
+	if !ok {
+		return false
+	}
+	if len(elicitation) == 0 {
+		return true
+	}
+	_, ok = elicitation["form"].(map[string]any)
+	return ok
+}
+
+func missingFormCapability(extended bool) error {
+	required := map[string]any{"elicitation": map[string]any{"form": map[string]any{}}}
+	if extended {
+		required["extensions"] = map[string]any{extendedFormCapability: map[string]any{"form": map[string]any{}}}
+	}
+	return &RPCError{
+		Code:    ErrMissingRequiredClientCapability,
+		Message: "form elicitation is unavailable; use the application form",
+		Data:    map[string]any{"requiredCapabilities": required},
+	}
+}
+
+func checkFormConfig(cfg *FormConfig) error {
+	if cfg.Key == "" || len(cfg.Key) > maxFormKey || strings.TrimSpace(cfg.Message) == "" || cfg.Principal == "" || !utf8.ValidString(cfg.Principal) || len(cfg.Secret) < minFormSecret || cfg.Validate == nil {
+		return fmt.Errorf("mcp: invalid form configuration")
+	}
+	if cfg.Schema["type"] != "object" {
+		return fmt.Errorf("mcp: form schema must be an object")
+	}
+	if cfg.TTL == 0 {
+		cfg.TTL = defaultFormTTL
+	}
+	if cfg.TTL < minFormTTL || cfg.TTL > maxFormTTL {
+		return fmt.Errorf("mcp: form TTL outside supported range")
+	}
+	return nil
+}
+
 // ElicitForm returns either a terminal answer or a pending result to return
 // directly from the tool handler. The caller must do no consequential work
 // until a validated answer is received. Continuations are authenticated and
@@ -86,20 +151,14 @@ func ElicitForm(ctx context.Context, cfg FormConfig) (*FormAnswer, any, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, nil, err
 	}
+	if nestedForm(ctx) {
+		return nil, nil, &RPCError{Code: ErrInternalError, Message: "form elicitation is refused in a nested tool call"}
+	}
 	if !SupportsForm(ctx, cfg.Extended) {
-		return nil, nil, &RPCError{Code: ErrMissingRequiredClientCapability, Message: "form elicitation is unavailable; use the application form"}
+		return nil, nil, missingFormCapability(cfg.Extended)
 	}
-	if cfg.Key == "" || len(cfg.Key) > 128 || strings.TrimSpace(cfg.Message) == "" || cfg.Principal == "" || len(cfg.Secret) < 32 || cfg.Validate == nil {
-		return nil, nil, fmt.Errorf("mcp: invalid form configuration")
-	}
-	if cfg.Schema["type"] != "object" {
-		return nil, nil, fmt.Errorf("mcp: form schema must be an object")
-	}
-	if cfg.TTL == 0 {
-		cfg.TTL = 5 * time.Minute
-	}
-	if cfg.TTL < time.Second || cfg.TTL > 15*time.Minute {
-		return nil, nil, fmt.Errorf("mcp: form TTL outside supported range")
+	if err := checkFormConfig(&cfg); err != nil {
+		return nil, nil, err
 	}
 	call := ctx.Value(formCallKey{}).(formCall)
 	binding, err := json.Marshal([]any{cfg.Principal, call.name, call.args, cfg.Key, cfg.Message, cfg.Schema, cfg.Extended})
@@ -116,11 +175,11 @@ func ElicitForm(ctx context.Context, cfg FormConfig) (*FormAnswer, any, error) {
 	if !verifyForm(cfg.Secret, binding, call.state, time.Now().Unix()) {
 		return nil, nil, invalidForm("invalid or expired form request state")
 	}
-	if len(call.responses) == 0 {
-		return nil, pendingForm(cfg, call.state), nil
-	}
 	answer, err := decodeFormAnswer(call.responses, cfg)
-	return answer, nil, err
+	if err != nil || answer != nil {
+		return answer, nil, err
+	}
+	return nil, pendingForm(cfg, call.state), nil
 }
 
 func pendingForm(cfg FormConfig, state string) formPending {
@@ -130,9 +189,9 @@ func pendingForm(cfg FormConfig, state string) formPending {
 		params["_meta"] = map[string]any{extendedFormCapability: map[string]any{"requestedSchema": cfg.Schema}}
 	}
 	return formPending{
-		ResultType: "input_required",
+		ResultType:    "input_required",
 		InputRequests: map[string]any{cfg.Key: map[string]any{"method": "elicitation/create", "params": params}},
-		RequestState: state,
+		RequestState:  state,
 	}
 }
 
@@ -144,31 +203,38 @@ func signForm(secret, binding []byte, expires int64) string {
 	return exp + "." + base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
 }
 
-func verifyForm(secret, binding []byte, state string, now int64) bool {
-	exp, _, ok := strings.Cut(state, ".")
-	if !ok || len(state) > 128 {
+func verifyForm(secret, binding []byte, stateToken string, now int64) bool {
+	exp, _, ok := strings.Cut(stateToken, ".")
+	if !ok {
 		return false
 	}
 	expires, err := strconv.ParseInt(exp, 10, 64)
 	if err != nil || expires <= now {
 		return false
 	}
-	return hmac.Equal([]byte(state), []byte(signForm(secret, binding, expires)))
+	wantToken := signForm(secret, binding, expires)
+	return hmac.Equal([]byte(stateToken), []byte(wantToken))
 }
 
+// decodeFormAnswer returns nil, nil when the responses hold no answer under
+// cfg.Key, so the caller asks again.
 func decodeFormAnswer(raw json.RawMessage, cfg FormConfig) (*FormAnswer, error) {
-	if len(raw) > 65536 {
+	if len(raw) > maxFormResponses {
 		return nil, invalidForm("form answer too large")
 	}
 	var responses map[string]json.RawMessage
-	if json.Unmarshal(raw, &responses) != nil || len(responses) != 1 {
+	if len(raw) != 0 && json.Unmarshal(raw, &responses) != nil {
 		return nil, invalidForm("invalid form responses")
 	}
+	own, ok := responses[cfg.Key]
+	if !ok {
+		return nil, nil
+	}
 	var answer struct {
-		Action string `json:"action"`
+		Action  string          `json:"action"`
 		Content json.RawMessage `json:"content"`
 	}
-	if json.Unmarshal(responses[cfg.Key], &answer) != nil {
+	if json.Unmarshal(own, &answer) != nil {
 		return nil, invalidForm("missing or invalid form answer")
 	}
 	switch answer.Action {

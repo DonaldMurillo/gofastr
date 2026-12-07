@@ -33,3 +33,22 @@ func TestAddPathPanicsOnDuplicateMethod(t *testing.T) {
 	}()
 	s.AddPath("GET", "/posts", *NewOperation())
 }
+
+func TestAddPathPanicsOnDuplicateCatchAll(t *testing.T) {
+	for _, tc := range []struct{ name, first, second, template string }{
+		{"same name", "/files/{path...}", "/files/{path...}", "/files/{path}"},
+		{"different names", "/files/{a...}", "/files/{b...}", "/files/{b}"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := NewSpec("T", "1")
+			s.AddPath("GET", tc.first, *NewOperation())
+			want := "openapi: AddPath: GET " + tc.template + " is already registered — two entities or endpoints resolve to the same operation; use distinct paths or versions"
+			defer func() {
+				if got := recover(); got != want {
+					t.Fatalf("AddPath panic = %v, want %q", got, want)
+				}
+			}()
+			s.AddPath("GET", tc.second, *NewOperation())
+		})
+	}
+}
