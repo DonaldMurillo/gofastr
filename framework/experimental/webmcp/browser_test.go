@@ -268,6 +268,28 @@ func TestBridgeRegistersAndExecutesTools(t *testing.T) {
 	}
 	assertToolResult(t, instr, false, `{"instructions":"Probe the scene before mutating it."}`)
 
+	bridgeEchoCarriesTheSession(t, ctx, ws)
+	bridgeSearchFoldsIntoTheQuery(t, ctx, ws)
+
+	// Non-2xx endpoint: the agent sees isError, not a throw.
+	var res string
+	if err := evalAwait(ctx, execToolExpr("broken", `{}`), &res); err != nil {
+		t.Fatalf("execute broken: %v", err)
+	}
+	assertToolResult(t, res, true, "boom")
+
+	// The debug state's last invocation status reflects the failing
+	// call without echoing any input.
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(
+		`window.__gofastrWebMCP.lastStatus`, &dbg)); err != nil {
+		t.Fatalf("debug lastStatus: %v", err)
+	}
+	if dbg != "http_500" {
+		t.Fatalf("debug lastStatus = %q, want http_500", dbg)
+	}
+}
+
+func bridgeEchoCarriesTheSession(t *testing.T, ctx context.Context, ws *webmcpServer) {
 	// POST tool: input arrives as a JSON body, session cookie and the
 	// WebMCP marker header ride along, result text is the endpoint body.
 	var res string
@@ -291,7 +313,10 @@ func TestBridgeRegistersAndExecutesTools(t *testing.T) {
 		t.Fatal("bridge sent no X-CSRF-Token; the CSRF middleware should have 403'd")
 	}
 	ws.mu.Unlock()
+}
 
+func bridgeSearchFoldsIntoTheQuery(t *testing.T, ctx context.Context, ws *webmcpServer) {
+	var res string
 	// GET tool: input folds into the query string, and an input key
 	// overrides the path's baked-in param of the same name.
 	if err := evalAwait(ctx, execToolExpr("search", `{q:"gopher", source:"agent"}`), &res); err != nil {
@@ -318,86 +343,82 @@ func TestBridgeRegistersAndExecutesTools(t *testing.T) {
 		t.Fatalf("null input value was not skipped; server saw source=%q", ws.searchSource)
 	}
 	ws.mu.Unlock()
-
-	// Non-2xx endpoint: the agent sees isError, not a throw.
-	if err := evalAwait(ctx, execToolExpr("broken", `{}`), &res); err != nil {
-		t.Fatalf("execute broken: %v", err)
-	}
-	assertToolResult(t, res, true, "boom")
-
-	// The debug state's last invocation status reflects the failing
-	// call without echoing any input.
-	if err := chromedp.Do(ctx, chromedptest.EvalInto(
-		`window.__gofastrWebMCP.lastStatus`, &dbg)); err != nil {
-		t.Fatalf("debug lastStatus: %v", err)
-	}
-	if dbg != "http_500" {
-		t.Fatalf("debug lastStatus = %q, want http_500", dbg)
-	}
 }
 
 func TestStandalonePolyfill(t *testing.T) {
-	for _, tc := range []struct {
-		name   string
-		native bool
-		opts   []MountOption
-	}{
+	for _, tc := range []polyfillCase{
 		{name: "disabled"},
 		{name: "polyfilled", opts: []MountOption{WithPolyfill()}},
 		{name: "preserves_native", native: true, opts: []MountOption{WithPolyfill()}},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			ws := newWebmcpServer(t, tc.opts...)
-			ctx := webmcpBrowserCtx(t, tc.native)
-			if err := chromedp.Do(ctx, chromedp.Func(func(ctx context.Context, _ *chromedp.Target) error {
-				_, err := chromedp.Call(ctx, page.AddScriptToEvaluateOnNewDocument, page.AddScriptToEvaluateOnNewDocumentParams{Source: `
-					window.beforeBridge = document.modelContext || navigator.modelContext;
-				`})
-				return err
-			}), chromedp.Navigate(ws.srv.URL+"/")); err != nil {
-				t.Fatal(err)
-			}
-			var state struct{ Before, After, Same bool }
-			if err := chromedp.Do(ctx, chromedptest.EvalInto(`(() => {
-				const context = document.modelContext || navigator.modelContext;
-				return {before: !!window.beforeBridge, after: !!context, same: window.beforeBridge === context};
-			})()`, &state)); err != nil {
-				t.Fatal(err)
-			}
-			if tc.native && !state.Before {
-				t.Skip("Chromium build does not expose native WebMCP")
-			}
-			if state.Before != tc.native || state.After != (len(tc.opts) > 0) || (tc.native && !state.Same) {
-				t.Fatalf("unexpected context before and after loading bridge: %+v", state)
-			}
-			if len(tc.opts) == 0 {
-				return
-			}
-			waitForTools(t, ctx, "broken,echo_upper,get_app_instructions,grouped_probe,proto_probe,search")
-			if !tc.native {
-				var hints struct{ ReadOnlyHint, UntrustedContentHint, ConsequentialHint, Debugging bool }
-				if err := chromedp.Do(ctx, chromedptest.EvalInto(`(async () =>
-					(await document.modelContext.getTools()).find(tool => tool.name === "search").annotations
-				)()`, &hints, chromedp.EvalAwaitPromise)); err != nil {
-					t.Fatal(err)
-				}
-				if !hints.ReadOnlyHint || !hints.UntrustedContentHint || !hints.ConsequentialHint || !hints.Debugging {
-					t.Fatalf("tool annotations lost: %+v", hints)
-				}
-			}
-			var result string
-			if err := evalAwait(ctx, execToolExpr("echo_upper", `{msg:"fallback"}`), &result); err != nil {
-				t.Fatal(err)
-			}
-			assertToolResult(t, result, false, `{"msg":"FALLBACK"}`)
-			ws.mu.Lock()
-			header := ws.echoHdr
-			ws.mu.Unlock()
-			if !strings.Contains(header.Get("Cookie"), "session=user-42") ||
-				header.Get("X-CSRF-Token") == "" || header.Get(MarkerHeader) != "1" {
-				t.Fatal("tool call lost its session cookie, CSRF token, or invocation marker")
-			}
-		})
+		t.Run(tc.name, func(t *testing.T) { standalonePolyfill(t, tc) })
+	}
+}
+
+// polyfillCase is a mount with or without the polyfill, in a browser
+// with or without native WebMCP.
+type polyfillCase struct {
+	name   string
+	native bool
+	opts   []MountOption
+}
+
+func standalonePolyfill(t *testing.T, tc polyfillCase) {
+	ws := newWebmcpServer(t, tc.opts...)
+	ctx := webmcpBrowserCtx(t, tc.native)
+	if err := chromedp.Do(ctx, chromedp.Func(func(ctx context.Context, _ *chromedp.Target) error {
+		_, err := chromedp.Call(ctx, page.AddScriptToEvaluateOnNewDocument, page.AddScriptToEvaluateOnNewDocumentParams{Source: `
+			window.beforeBridge = document.modelContext || navigator.modelContext;
+		`})
+		return err
+	}), chromedp.Navigate(ws.srv.URL+"/")); err != nil {
+		t.Fatal(err)
+	}
+	var state struct{ Before, After, Same bool }
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(`(() => {
+		const context = document.modelContext || navigator.modelContext;
+		return {before: !!window.beforeBridge, after: !!context, same: window.beforeBridge === context};
+	})()`, &state)); err != nil {
+		t.Fatal(err)
+	}
+	if tc.native && !state.Before {
+		t.Skip("Chromium build does not expose native WebMCP")
+	}
+	if state.Before != tc.native || state.After != (len(tc.opts) > 0) || (tc.native && !state.Same) {
+		t.Fatalf("unexpected context before and after loading bridge: %+v", state)
+	}
+	if len(tc.opts) == 0 {
+		return
+	}
+	waitForTools(t, ctx, "broken,echo_upper,get_app_instructions,grouped_probe,proto_probe,search")
+	if !tc.native {
+		polyfillKeepsSearchHints(t, ctx)
+	}
+	var result string
+	if err := evalAwait(ctx, execToolExpr("echo_upper", `{msg:"fallback"}`), &result); err != nil {
+		t.Fatal(err)
+	}
+	assertToolResult(t, result, false, `{"msg":"FALLBACK"}`)
+	ws.mu.Lock()
+	header := ws.echoHdr
+	ws.mu.Unlock()
+	if !strings.Contains(header.Get("Cookie"), "session=user-42") ||
+		header.Get("X-CSRF-Token") == "" || header.Get(MarkerHeader) != "1" {
+		t.Fatal("tool call lost its session cookie, CSRF token, or invocation marker")
+	}
+}
+
+// polyfillKeepsSearchHints checks the polyfill kept the search tool's
+// annotations.
+func polyfillKeepsSearchHints(t *testing.T, ctx context.Context) {
+	var hints struct{ ReadOnlyHint, UntrustedContentHint, ConsequentialHint, Debugging bool }
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(`(async () =>
+		(await document.modelContext.getTools()).find(tool => tool.name === "search").annotations
+	)()`, &hints, chromedp.EvalAwaitPromise)); err != nil {
+		t.Fatal(err)
+	}
+	if !hints.ReadOnlyHint || !hints.UntrustedContentHint || !hints.ConsequentialHint || !hints.Debugging {
+		t.Fatalf("tool annotations lost: %+v", hints)
 	}
 }
 

@@ -93,18 +93,14 @@ func TestViewTransitionWrapperE2E(t *testing.T) {
 	tctx, tcancel := context.WithTimeout(ctx, 120*time.Second)
 	t.Cleanup(tcancel)
 
-	if err := chromedp.Do(tctx, chromedp.Navigate(base+"/settings")); err != nil {
-		t.Fatalf("navigate: %v", err)
-	}
+	labDo(t, tctx, "navigate", chromedp.Navigate(base+"/settings"))
 	labVTArm(t, tctx)
 
 	wait := chromedp.Sleep(200 * time.Millisecond)
 
 	// Forward: click nav to /inbox.
 	labClickNav(t, tctx, "/inbox")
-	if err := chromedp.Do(tctx, chromedp.WaitVisible(chromedp.CSS(`#lab-SCREEN-INBOX`)), wait); err != nil {
-		t.Fatalf("inbox: %v", err)
-	}
+	labDo(t, tctx, "inbox", chromedp.WaitVisible(chromedp.CSS(`#lab-SCREEN-INBOX`)), wait)
 	if got := labVTActive(t, tctx); got != "forward" {
 		t.Errorf("after click nav: activeViewTransition.types = %q, want %q", got, "forward")
 	}
@@ -118,9 +114,7 @@ func TestViewTransitionWrapperE2E(t *testing.T) {
 	// Back: popstate to /settings carries the 'back' type (the running
 	// forward transition is skipped, not awaited).
 	labBack(t, tctx)
-	if err := chromedp.Do(tctx, chromedp.WaitVisible(chromedp.CSS(`#lab-SCREEN-SETTINGS`)), wait); err != nil {
-		t.Fatalf("settings: %v", err)
-	}
+	labDo(t, tctx, "settings", chromedp.WaitVisible(chromedp.CSS(`#lab-SCREEN-SETTINGS`)), wait)
 	if got := labVTActive(t, tctx); got != "back" {
 		t.Errorf("after Back: activeViewTransition.types = %q, want %q", got, "back")
 	}
@@ -130,12 +124,8 @@ func TestViewTransitionWrapperE2E(t *testing.T) {
 	}
 
 	// reload: refresh() re-renders the current screen.
-	if err := chromedp.Do(tctx, chromedptest.Send(page.BringToFront, cdp.Empty{}), chromedp.Evaluate[chromedp.Void](`window.__gofastr.refresh()`), wait); err != nil {
-		t.Fatalf("refresh: %v", err)
-	}
-	if err := chromedp.Do(tctx, chromedp.WaitVisible(chromedp.CSS(`#lab-SCREEN-SETTINGS`))); err != nil {
-		t.Fatalf("refresh settings: %v", err)
-	}
+	labDo(t, tctx, "refresh", chromedptest.Send(page.BringToFront, cdp.Empty{}), chromedp.Evaluate[chromedp.Void](`window.__gofastr.refresh()`), wait)
+	labDo(t, tctx, "refresh settings", chromedp.WaitVisible(chromedp.CSS(`#lab-SCREEN-SETTINGS`)))
 	if got := labVTActive(t, tctx); got != "reload" {
 		t.Errorf("after refresh(): activeViewTransition.types = %q, want %q", got, "reload")
 	}
@@ -147,26 +137,18 @@ func TestViewTransitionWrapperE2E(t *testing.T) {
 	// (elementFromPoint at a link returns <html>), so a coordinate
 	// click would be eaten by the platform. That platform behavior is
 	// itself part of the P11 measurement (see the report).
-	if err := chromedp.Do(tctx,
+	labDo(t, tctx, "arm cancel",
 		chromedp.Evaluate[chromedp.Void](`document.addEventListener('gofastr:transition', (e) => e.preventDefault(), { once: true }); true`),
-	); err != nil {
-		t.Fatalf("arm cancel: %v", err)
-	}
-	if err := chromedp.Do(tctx, chromedp.Evaluate[chromedp.Void](`document.querySelector('a[data-nav="/inbox"]').click(); true`)); err != nil {
-		t.Fatalf("click inbox: %v", err)
-	}
-	if err := chromedp.Do(tctx, chromedp.WaitVisible(chromedp.CSS(`#lab-SCREEN-INBOX`)), wait); err != nil {
-		t.Fatalf("inbox (cancelled): %v", err)
-	}
+	)
+	labDo(t, tctx, "click inbox", chromedp.Evaluate[chromedp.Void](`document.querySelector('a[data-nav="/inbox"]').click(); true`))
+	labDo(t, tctx, "inbox (cancelled)", chromedp.WaitVisible(chromedp.CSS(`#lab-SCREEN-INBOX`)), wait)
 	// No NEW transition: the refresh() reload transition is still
 	// active (30s-armed), so "no active transition" cannot be asserted
 	// directly — assert the active one is still that SAME object and
 	// not a transition this navigation started.
 	var same string
-	if err := chromedp.Do(tctx, chromedptest.EvalInto(
-		`(() => { const vt = document.activeViewTransition; return vt && vt.types && vt.types.has ? (vt.types.has('reload') ? 'reload-still' : 'new:' + [...vt.types].join(',')) : 'none'; })()`, &same)); err != nil {
-		t.Fatalf("same check: %v", err)
-	}
+	labDo(t, tctx, "same check", chromedptest.EvalInto(
+		`(() => { const vt = document.activeViewTransition; return vt && vt.types && vt.types.has ? (vt.types.has('reload') ? 'reload-still' : 'new:' + [...vt.types].join(',')) : 'none'; })()`, &same))
 	if same != "reload-still" {
 		t.Errorf("a cancelled transition must not start one; activeViewTransition reads %q", same)
 	}

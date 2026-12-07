@@ -126,21 +126,8 @@ func TestSweepScanRecordsCoverageUnlessDisabled(t *testing.T) {
 	t.Setenv("GOFASTR_AXE_COVERAGE", "1")
 	url, _ := schemeFixture(t, "dark", "")
 	browser := NewBrowser(t)
-	scan := func(t *testing.T) string {
-		dir := t.TempDir()
-		t.Setenv("GOFASTR_AXE_COVERAGE_DIR", dir)
-		ctx, cancel := NewTab(t, browser)
-		defer cancel()
-		if err := chromedp.Do(ctx, chromedp.Navigate(url), WaitReady(), Prepare("light")); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := Scan(ctx, "light", nil); err != nil {
-			t.Fatal(err)
-		}
-		return dir
-	}
 	t.Run("recorded", func(t *testing.T) {
-		m, err := axecov.Read(scan(t))
+		m, err := axecov.Read(scanLightIntoTempDir(t, browser, url))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -148,23 +135,41 @@ func TestSweepScanRecordsCoverageUnlessDisabled(t *testing.T) {
 			t.Errorf("manifest pages = %v, want / scanned under light", m.Pages)
 		}
 	})
-	t.Run("unwritable", func(t *testing.T) {
-		ctx, cancel := NewTab(t, browser)
-		defer cancel()
-		t.Setenv("GOFASTR_AXE_COVERAGE_DIR", "/dev/null/axe")
-		if err := chromedp.Do(ctx, chromedp.Navigate(url), WaitReady(), Prepare("light")); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := Scan(ctx, "light", nil); err != nil {
-			t.Errorf("a coverage directory that cannot be written failed the scan: %v", err)
-		}
-	})
+	t.Run("unwritable", func(t *testing.T) { scanSurvivesUnwritableCoverage(t, browser, url) })
 	t.Run("disabled", func(t *testing.T) {
 		t.Setenv("GOFASTR_AXE_COVERAGE", "0")
-		if _, err := axecov.Read(scan(t)); !errors.Is(err, fs.ErrNotExist) {
+		if _, err := axecov.Read(scanLightIntoTempDir(t, browser, url)); !errors.Is(err, fs.ErrNotExist) {
 			t.Errorf("GOFASTR_AXE_COVERAGE=0 still wrote a manifest (err %v)", err)
 		}
 	})
+}
+
+// scanLightIntoTempDir scans url under light with the coverage
+// directory set to a fresh temp dir, and returns that dir.
+func scanLightIntoTempDir(t *testing.T, browser context.Context, url string) string {
+	dir := t.TempDir()
+	t.Setenv("GOFASTR_AXE_COVERAGE_DIR", dir)
+	ctx, cancel := NewTab(t, browser)
+	defer cancel()
+	if err := chromedp.Do(ctx, chromedp.Navigate(url), WaitReady(), Prepare("light")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Scan(ctx, "light", nil); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+func scanSurvivesUnwritableCoverage(t *testing.T, browser context.Context, url string) {
+	ctx, cancel := NewTab(t, browser)
+	defer cancel()
+	t.Setenv("GOFASTR_AXE_COVERAGE_DIR", "/dev/null/axe")
+	if err := chromedp.Do(ctx, chromedp.Navigate(url), WaitReady(), Prepare("light")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Scan(ctx, "light", nil); err != nil {
+		t.Errorf("a coverage directory that cannot be written failed the scan: %v", err)
+	}
 }
 
 func TestSweepPrepareFreezesTransitionsUnderCSP(t *testing.T) {

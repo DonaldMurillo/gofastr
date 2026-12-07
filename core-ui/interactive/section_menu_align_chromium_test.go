@@ -252,45 +252,59 @@ func TestSectionMenuGroupHeaderPins(t *testing.T) {
 // the viewport; InlineTrigger keeps it in flow.
 func TestSectionMenuPillFloats(t *testing.T) {
 	for _, inline := range []bool{false, true} {
-		cfg := sampleMenu()
-		cfg.InlineTrigger = inline
-		url := menuPage(t, `<p style="height:60px;margin:0">top</p>`+string(SectionMenu(cfg))+
-			`<div style="height:1500px"></div><p id="end" style="margin:0">end</p>`, false)
-		ctx := chromedptest.Context(t, chromedptest.WindowSize(600, 800))
-		var m map[string]float64
-		if err := chromedp.Do(ctx,
-			chromedp.Navigate(url),
-			chromedptest.EvalInto(`(() => {
-				const r = document.querySelector('.cui-sheet-pill').getBoundingClientRect();
-				document.documentElement.dir = 'rtl';
-				const rr = document.querySelector('.cui-sheet-pill').getBoundingClientRect();
-				const rtl = rr.left + rr.width / 2 - innerWidth / 2;
-				document.documentElement.dir = '';
-				const pad = parseFloat(getComputedStyle(document.body).paddingBottom);
-				scrollTo(0, document.documentElement.scrollHeight);
-				const end = document.getElementById('end').getBoundingClientRect().bottom;
-				const pill = document.querySelector('.cui-sheet-pill').getBoundingClientRect().top;
-				return {top: r.top, bottom: innerHeight - r.bottom, centre: r.left + r.width / 2 - innerWidth / 2, rtl: rtl, pad: pad, clear: pill - end};
-			})()`, &m),
-		); err != nil {
-			t.Fatal(err)
-		}
+		m := measureSectionMenuPill(t, inline)
 		if inline {
 			if m["top"] != 60 || m["pad"] != 0 {
 				t.Errorf("inline trigger sits at %.1fpx, page padded %.1fpx; want 60px, in flow under the paragraph, no padding", m["top"], m["pad"])
 			}
 			continue
 		}
-		if m["bottom"] < 15.5 || m["bottom"] > 16.5 || m["centre"] < -1 || m["centre"] > 1 {
-			t.Errorf("pill sits %.1fpx above the bottom, %.1fpx off centre; want 16px, centred", m["bottom"], m["centre"])
-		}
-		if m["rtl"] < -1 || m["rtl"] > 1 {
-			t.Errorf("right-to-left pill sits %.1fpx off centre; want centred", m["rtl"])
-		}
-		// Scrolled to the end, the page's last line clears the pill.
-		if m["clear"] < 8 {
-			t.Errorf("at the page end the last line sits %.1fpx above the pill; want it clear by 8px or more", m["clear"])
-		}
+		checkFloatingSectionMenuPill(t, m)
+	}
+}
+
+// measureSectionMenuPill lays a section menu out under a paragraph on a
+// long page and measures its pill, left to right and right to left,
+// and against the page's last line once scrolled to the end.
+func measureSectionMenuPill(t *testing.T, inline bool) map[string]float64 {
+	cfg := sampleMenu()
+	cfg.InlineTrigger = inline
+	url := menuPage(t, `<p style="height:60px;margin:0">top</p>`+string(SectionMenu(cfg))+
+		`<div style="height:1500px"></div><p id="end" style="margin:0">end</p>`, false)
+	ctx := chromedptest.Context(t, chromedptest.WindowSize(600, 800))
+	var m map[string]float64
+	if err := chromedp.Do(ctx,
+		chromedp.Navigate(url),
+		chromedptest.EvalInto(`(() => {
+			const r = document.querySelector('.cui-sheet-pill').getBoundingClientRect();
+			document.documentElement.dir = 'rtl';
+			const rr = document.querySelector('.cui-sheet-pill').getBoundingClientRect();
+			const rtl = rr.left + rr.width / 2 - innerWidth / 2;
+			document.documentElement.dir = '';
+			const pad = parseFloat(getComputedStyle(document.body).paddingBottom);
+			scrollTo(0, document.documentElement.scrollHeight);
+			const end = document.getElementById('end').getBoundingClientRect().bottom;
+			const pill = document.querySelector('.cui-sheet-pill').getBoundingClientRect().top;
+			return {top: r.top, bottom: innerHeight - r.bottom, centre: r.left + r.width / 2 - innerWidth / 2, rtl: rtl, pad: pad, clear: pill - end};
+		})()`, &m),
+	); err != nil {
+		t.Fatal(err)
+	}
+	return m
+}
+
+// checkFloatingSectionMenuPill holds the floating pill to 16px above the
+// bottom, centred both ways, and clear of the page's last line.
+func checkFloatingSectionMenuPill(t *testing.T, m map[string]float64) {
+	if m["bottom"] < 15.5 || m["bottom"] > 16.5 || m["centre"] < -1 || m["centre"] > 1 {
+		t.Errorf("pill sits %.1fpx above the bottom, %.1fpx off centre; want 16px, centred", m["bottom"], m["centre"])
+	}
+	if m["rtl"] < -1 || m["rtl"] > 1 {
+		t.Errorf("right-to-left pill sits %.1fpx off centre; want centred", m["rtl"])
+	}
+	// Scrolled to the end, the page's last line clears the pill.
+	if m["clear"] < 8 {
+		t.Errorf("at the page end the last line sits %.1fpx above the pill; want it clear by 8px or more", m["clear"])
 	}
 }
 

@@ -105,32 +105,24 @@ func TestScrollRestoreBackE2E(t *testing.T) {
 
 	// scrollRestoration stays manual (the runtime's own contract).
 	var sr string
-	if err := chromedp.Do(tctx,
+	labDo(t, tctx, "navigate",
 		chromedp.Navigate(base+"/items"),
 		chromedp.WaitVisible(chromedp.CSS(`#lab-SCREEN-ITEMS`)),
 		chromedptest.EvalInto(`history.scrollRestoration`, &sr),
-	); err != nil {
-		t.Fatalf("navigate: %v", err)
-	}
+	)
 	if sr != "manual" {
 		t.Errorf("history.scrollRestoration = %q, want manual (the browser's own restore fires before the swapped content exists)", sr)
 	}
 
 	// Scroll the pane, leave, come Back (cached replay).
-	if err := chromedp.Do(tctx, chromedp.Evaluate[chromedp.Void](`document.querySelector('nav:has(> #lab-list)').scrollTop = 300; true`), chromedp.Sleep(100*time.Millisecond)); err != nil {
-		t.Fatalf("scroll pane: %v", err)
-	}
+	labDo(t, tctx, "scroll pane", chromedp.Evaluate[chromedp.Void](`document.querySelector('nav:has(> #lab-list)').scrollTop = 300; true`), chromedp.Sleep(100*time.Millisecond))
 	labClickNavNoScroll(t, tctx, "/settings")
-	if err := chromedp.Do(tctx, chromedp.WaitVisible(chromedp.CSS(`#lab-SCREEN-SETTINGS`)), chromedp.Sleep(labSettle)); err != nil {
-		t.Fatalf("settings: %v", err)
-	}
+	labDo(t, tctx, "settings", chromedp.WaitVisible(chromedp.CSS(`#lab-SCREEN-SETTINGS`)), chromedp.Sleep(labSettle))
 	if got := labPaneScroll(t, tctx); got > 0 {
 		t.Fatalf("pane scrollTop after leaving /items = %v, want none (the settings page has no pane)", got)
 	}
 	labBack(t, tctx)
-	if err := chromedp.Do(tctx, chromedp.WaitVisible(chromedp.CSS(`#lab-SCREEN-ITEMS`)), chromedp.Sleep(labSettle)); err != nil {
-		t.Fatalf("back to items: %v", err)
-	}
+	labDo(t, tctx, "back to items", chromedp.WaitVisible(chromedp.CSS(`#lab-SCREEN-ITEMS`)), chromedp.Sleep(labSettle))
 	if got := labPaneScroll(t, tctx); got < 290 || got > 310 {
 		t.Errorf("after cached Back: pane scrollTop = %v, want ~300 (the re-applied fill lands at 0; the runtime must restore the recorded pane position)", got)
 	}
@@ -140,13 +132,9 @@ func TestScrollRestoreBackE2E(t *testing.T) {
 	// the row into view INSIDE the pane (that reveal scroll is a real
 	// user action too — it just is not this assertion's subject).
 	labSkipVT(t, tctx)
-	if err := chromedp.Do(tctx, chromedptest.Send(page.BringToFront, cdp.Empty{}), chromedp.Evaluate[chromedp.Void](
-		`document.querySelector('a[data-row="7"]').click(); true`)); err != nil {
-		t.Fatalf("click row 7: %v", err)
-	}
-	if err := chromedp.Do(tctx, chromedp.WaitVisible(chromedp.CSS(`#lab-SCREEN-DETAIL-7`)), chromedp.Sleep(labSettle)); err != nil {
-		t.Fatalf("detail 7: %v", err)
-	}
+	labDo(t, tctx, "click row 7", chromedptest.Send(page.BringToFront, cdp.Empty{}), chromedp.Evaluate[chromedp.Void](
+		`document.querySelector('a[data-row="7"]').click(); true`))
+	labDo(t, tctx, "detail 7", chromedp.WaitVisible(chromedp.CSS(`#lab-SCREEN-DETAIL-7`)), chromedp.Sleep(labSettle))
 	if got := labPaneScroll(t, tctx); got < 290 || got > 310 {
 		t.Errorf("after kept-layer nav to /items/7: pane scrollTop = %v, want ~300 (the layer keeps its DOM)", got)
 	}
@@ -157,21 +145,13 @@ func TestScrollRestoreBackE2E(t *testing.T) {
 
 	// Leave for /settings and Back with the cache EVICTED: the pane
 	// re-renders from a fresh fetch and must still restore.
-	if err := chromedp.Do(tctx, chromedp.Evaluate[chromedp.Void](`window.scrollTo(0, 200); document.querySelector('nav:has(> #lab-list)').scrollTop = 260; true`), chromedp.Sleep(100*time.Millisecond)); err != nil {
-		t.Fatalf("scroll: %v", err)
-	}
+	labDo(t, tctx, "scroll", chromedp.Evaluate[chromedp.Void](`window.scrollTo(0, 200); document.querySelector('nav:has(> #lab-list)').scrollTop = 260; true`), chromedp.Sleep(100*time.Millisecond))
 	w0, _ := labSample(t, tctx)
 	labClickNavNoScroll(t, tctx, "/settings")
-	if err := chromedp.Do(tctx, chromedp.WaitVisible(chromedp.CSS(`#lab-SCREEN-SETTINGS`)), chromedp.Sleep(labSettle)); err != nil {
-		t.Fatalf("settings 2: %v", err)
-	}
-	if err := chromedp.Do(tctx, chromedp.Evaluate[chromedp.Void](`window.__gofastr.invalidate('*'); true`)); err != nil {
-		t.Fatalf("invalidate: %v", err)
-	}
+	labDo(t, tctx, "settings 2", chromedp.WaitVisible(chromedp.CSS(`#lab-SCREEN-SETTINGS`)), chromedp.Sleep(labSettle))
+	labDo(t, tctx, "invalidate", chromedp.Evaluate[chromedp.Void](`window.__gofastr.invalidate('*'); true`))
 	labBack(t, tctx)
-	if err := chromedp.Do(tctx, chromedp.WaitVisible(chromedp.CSS(`#lab-SCREEN-DETAIL-7`)), chromedp.Sleep(labSettle)); err != nil {
-		t.Fatalf("back to detail 7 (refetched): %v", err)
-	}
+	labDo(t, tctx, "back to detail 7 (refetched)", chromedp.WaitVisible(chromedp.CSS(`#lab-SCREEN-DETAIL-7`)), chromedp.Sleep(labSettle))
 	w1, p1 := labSample(t, tctx)
 	if w1 < w0-10 || w1 > w0+10 {
 		t.Errorf("after refetched Back: window scrollY = %v, want ~%v", w1, w0)
