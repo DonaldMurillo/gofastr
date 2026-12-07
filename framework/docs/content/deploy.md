@@ -229,10 +229,12 @@ Because `WriteTimeout` bounds an entire response, SSE streams reconnect when it 
 Hosts differ in three ways that change how an app must be set up: how many copies of the app run at once, whether the disk keeps its files across a redeploy, and whether the host stops the app when no requests come. Tell the app with environment variables:
 
 ```bash
-GOFASTR_REPLICAS=2          # copies that run at once
-GOFASTR_DISK=ephemeral      # or persistent: a server's disk or a mounted volume
-GOFASTR_SCALE_TO_ZERO=true  # the host stops the app while it is idle
+export GOFASTR_REPLICAS=2          # copies that run at once
+export GOFASTR_DISK=ephemeral      # or persistent: a server's disk or a mounted volume
+export GOFASTR_SCALE_TO_ZERO=true  # the host stops the app while it is idle
 ```
+
+On a platform, set them in its environment settings or `.env`.
 
 `GOFASTR_REPLICAS=0` or unset leaves the count undeclared. Each process declares the count of its own kind: a single `GOFASTR_ROLE=worker` process next to 3 serve replicas sets `GOFASTR_REPLICAS=1`, or its cron is refused.
 
@@ -248,7 +250,7 @@ app := framework.NewApp(
 framework.Main(app, ":8080")
 ```
 
-The app compares its setup with the shape twice at boot: before migrations, and again after every plugin and battery `Init`, which can add cron jobs or pick stores. A refusal stops the boot with an error that names each problem and its fix, so `./app migrate` in a pre-deploy step fails before the new release goes live. A warning is logged and the boot goes on. An app that declares no shape is not checked.
+The app checks its database against the shape before migrations, and the rest of its setup after every plugin and battery `Init`, which can add cron jobs or replace stores. A refusal stops the boot with an error that names each problem and its fix, so `./app migrate` in a pre-deploy step fails before the new release goes live. A warning is logged and the boot goes on. An app that declares no shape is not checked.
 
 | Setup | Shape | Result |
 | --- | --- | --- |

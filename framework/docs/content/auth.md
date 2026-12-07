@@ -44,7 +44,7 @@ mgr.RegisterRoutes(app.Router())
 - **Production (`DevMode: false`, default):**
   - `JWTSecret` is **mandatory**—`Init` fails closed if empty.
   - Durable stores are **mandatory**—in-memory session, 2FA, passkey, and token stores fail `Init` unless `AuthConfig.AllowInMemoryStores: true` is explicitly set.
-  - With a declared deploy shape of more than one replica (`GOFASTR_REPLICAS=2`, see [deploy](deploy.md)), the boot refuses every in-memory auth store even with `AllowInMemoryStores`: the session store, and the 2FA, passkey, magic-link, email-code, verification and reset stores. A session, enrollment or link made on one replica is unknown on the others. `Init(app)` adds the manager to the check, so it runs whether or not auth is registered as a battery.
+  - With a declared deploy shape of more than one replica (`GOFASTR_REPLICAS=2`, see [deploy](deploy.md)), the boot refuses every in-memory auth store even with `AllowInMemoryStores`: the session store, and the 2FA, passkey, magic-link, email-code, verification and reset stores. A session, enrollment or link made on one replica is unknown on the others. `Init(app)` or `app.RegisterBattery(mgr)` adds the manager to the check. With `Init(nil)`, as in the quickstart above, call `app.AddDeployShapeChecker(mgr)`.
   - Session cookie defaults to `__Host-session` (`Secure`, `HttpOnly`, `SameSite=Strict`, `Path=/`, 7-day `SessionTTL`).
 - **Development (`DevMode: true`):**
   - Empty `JWTSecret` auto-mints an ephemeral per-process key with a warning.

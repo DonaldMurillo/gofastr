@@ -150,8 +150,7 @@ type DeployFinding struct {
 
 // DeployShapeChecker is implemented by a plugin or battery whose setup
 // depends on the deploy shape. When the shape is declared, the app calls
-// CheckDeployShape twice: before migrations, when Init has not run yet,
-// and again after every plugin and battery Init.
+// CheckDeployShape once, after every plugin and battery Init.
 type DeployShapeChecker interface {
 	CheckDeployShape(DeployShape) []DeployFinding
 }
@@ -164,16 +163,19 @@ func (a *App) AddDeployShapeChecker(c DeployShapeChecker) {
 }
 
 // checkDeployShape refuses the boot when the app's setup does not fit the
-// declared shape. The final pass, after Init, also logs each finding that
-// only degrades the app.
+// declared shape. The early pass, before migrations, judges only the
+// database, which Init cannot change; the final pass, after Init, judges
+// everything and logs each finding that only degrades the app.
 func (a *App) checkDeployShape(ctx context.Context, final bool) error {
 	s, err := resolveDeployShape(a.deployShapeOpt, a.deployShapeSet)
 	if err != nil || !s.Declared() {
 		return err
 	}
-	findings, err := a.deployShapeFindings(ctx, s)
-	if err != nil {
-		return err
+	findings := a.sqliteShapeFindings(ctx, s)
+	if final {
+		if findings, err = a.deployShapeFindings(ctx, s); err != nil {
+			return err
+		}
 	}
 	var refused []string
 	for _, f := range findings {
