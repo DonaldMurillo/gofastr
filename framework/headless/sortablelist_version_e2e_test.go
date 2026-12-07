@@ -153,15 +153,21 @@ func domOrder(t *testing.T, ctx context.Context, col string) string {
 	})()`, col))
 }
 
+// lateRefreshCase is a first move that conflicts, a next move made
+// while the conflict refresh is held, the next move's status, whether
+// it crosses into a second list, the order shown while it is pending
+// ("" when the refresh is released first) and the order at the end.
+type lateRefreshCase struct {
+	name        string
+	first, next chromedp.Action[chromedp.Void]
+	nextStatus  int
+	cross       bool
+	pending     string
+	want        string
+}
+
 func TestSortableIgnoresLateConflictRefresh(t *testing.T) {
-	for _, tc := range []struct {
-		name        string
-		first, next chromedp.Action[chromedp.Void]
-		nextStatus  int
-		cross       bool
-		pending     string
-		want        string
-	}{
+	for _, tc := range []lateRefreshCase{
 		{"keyboard conflict", kbReorder("a"), dispatchDrag("a", "c"), http.StatusNoContent, false, "", "b,c,a@v2"},
 		{"pointer conflict", dispatchDrag("a", "b"), kbReorder("a"), http.StatusNoContent, false, "", "b,c,a@v2"},
 		{"pending move fails", kbReorder("a"), dispatchDrag("a", "c"), http.StatusInternalServerError, false, "b,c,a@v1", "c,b,a@v7"},
@@ -170,97 +176,115 @@ func TestSortableIgnoresLateConflictRefresh(t *testing.T) {
 		{"pending cross-list move fails", kbReorder("a"), kbCrossMove("a"), http.StatusInternalServerError, true, "b,c@v1", "c,b,a@v7"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			board := &versionBoard{cols: map[string][]string{"a": {"a", "b", "c"}}, version: 1}
-			page := sortableLayout + board.list("a", true, tc.cross)
-			if tc.cross {
-				board.cols["b"] = []string{"d"}
-				page += board.list("b", true, true)
-			}
-			if tc.nextStatus == http.StatusInternalServerError {
-				board.cols["a"], board.version = []string{"c", "b", "a"}, 7
-			}
-			refreshed := SortableItems(SortableListProps{Items: board.rows("a")}, nil)
-			refreshStarted, releaseRefresh := make(chan struct{}), make(chan struct{})
-			releaseNext := make(chan struct{})
-			release := sync.OnceFunc(func() { close(releaseRefresh) })
-			finishNext := sync.OnceFunc(func() { close(releaseNext) })
-			server := startBehaviorServer(t, page, func(mux *http.ServeMux) {
-				mux.HandleFunc("/move", func(w http.ResponseWriter, r *http.Request) {
-					if r.FormValue("version") != "v1" {
-						http.Error(w, "unexpected version", http.StatusBadRequest)
-						return
-					}
-					switch r.FormValue("order") {
-					case "b,a,c":
-						w.WriteHeader(http.StatusConflict)
-					case "b,c,a", "d,a":
-						<-releaseNext
-						if tc.nextStatus == http.StatusNoContent {
-							RenewSortableVersion(w, "v2")
-						}
-						w.WriteHeader(tc.nextStatus)
-					default:
-						http.Error(w, "unexpected order", http.StatusBadRequest)
-					}
-				})
-				mux.HandleFunc("/conflict", func(w http.ResponseWriter, r *http.Request) {
-					close(refreshStarted)
-					<-releaseRefresh
-					RenewSortableVersion(w, board.token())
-					fmt.Fprint(w, refreshed)
-				})
-			})
-			defer release()
-			defer finishNext()
-			ctx := behaviorPage(t, server)
-			if !pollTrue(ctx, sortableLoaded) {
-				t.Fatal("sortable module never loaded")
-			}
-			if err := chromedp.Do(ctx, tc.first); err != nil {
-				t.Fatal(err)
-			}
-			select {
-			case <-refreshStarted:
-			case <-time.After(4 * time.Second):
-				t.Fatal("conflict refresh never reached the server")
-			}
-			if err := chromedp.Do(ctx, tc.next); err != nil {
-				t.Fatal(err)
-			}
-			if tc.pending != "" {
-				release()
-			} else {
-				finishNext()
-			}
-			if !pollTrue(ctx, `document.querySelector('[data-hui-sortable]').__huiN === 1`) {
-				t.Fatal("the first response did not settle while the other was pending")
-			}
-			if tc.pending != "" {
-				if got := domOrder(t, ctx, "a"); got != tc.pending {
-					t.Fatalf("while the newer move is pending the list shows %q, want %s", got, tc.pending)
-				}
-			}
-			release()
-			finishNext()
-			if !pollTrue(ctx, `document.querySelector('[data-hui-sortable]').__huiN === 0`) {
-				t.Fatal("conflict refresh never settled")
-			}
-			if got := domOrder(t, ctx, "a"); got != tc.want {
-				t.Fatalf("after both responses the list shows %q, want %s", got, tc.want)
-			}
-			if tc.cross {
-				if got := domOrder(t, ctx, "b"); got != "d@v1" {
-					t.Fatalf("after the failed cross-list move its destination shows %q, want d@v1", got)
-				}
-			}
-			if tc.nextStatus == http.StatusInternalServerError && !pollTrue(ctx, `(() => {
-				const list = document.querySelector('[data-hui-sortable]');
-				return document.getElementById('hui-sortable-live').textContent ===
-					list.getAttribute('data-hui-sortable-s-conflict-refreshed');
-			})()`) {
-				t.Fatal("the applied conflict refresh was not announced")
-			}
+			sortableIgnoresLateConflictRefresh(t, tc)
 		})
+	}
+}
+
+func sortableIgnoresLateConflictRefresh(t *testing.T, tc lateRefreshCase) {
+	board, page := lateRefreshBoard(tc)
+	refreshed := SortableItems(SortableListProps{Items: board.rows("a")}, nil)
+	refreshStarted, releaseRefresh := make(chan struct{}), make(chan struct{})
+	releaseNext := make(chan struct{})
+	release := sync.OnceFunc(func() { close(releaseRefresh) })
+	finishNext := sync.OnceFunc(func() { close(releaseNext) })
+	server := startBehaviorServer(t, page, func(mux *http.ServeMux) {
+		mux.HandleFunc("/move", lateRefreshMove(releaseNext, tc.nextStatus))
+		mux.HandleFunc("/conflict", func(w http.ResponseWriter, r *http.Request) {
+			close(refreshStarted)
+			<-releaseRefresh
+			RenewSortableVersion(w, board.token())
+			fmt.Fprint(w, refreshed)
+		})
+	})
+	defer release()
+	defer finishNext()
+	ctx := behaviorPage(t, server)
+	if !pollTrue(ctx, sortableLoaded) {
+		t.Fatal("sortable module never loaded")
+	}
+	run(t, ctx, tc.first)
+	waitSignal(t, refreshStarted, 4*time.Second, "conflict refresh never reached the server")
+	run(t, ctx, tc.next)
+	if tc.pending != "" {
+		release()
+	} else {
+		finishNext()
+	}
+	if !pollTrue(ctx, `document.querySelector('[data-hui-sortable]').__huiN === 1`) {
+		t.Fatal("the first response did not settle while the other was pending")
+	}
+	if tc.pending != "" {
+		if got := domOrder(t, ctx, "a"); got != tc.pending {
+			t.Fatalf("while the newer move is pending the list shows %q, want %s", got, tc.pending)
+		}
+	}
+	release()
+	finishNext()
+	checkLateRefreshSettled(t, ctx, tc)
+}
+
+// lateRefreshBoard is tc's board at v1, a second linked column when
+// tc crosses, and the page that shows it; when tc's next move fails,
+// the server's rows have already moved on to v7.
+func lateRefreshBoard(tc lateRefreshCase) (*versionBoard, string) {
+	board := &versionBoard{cols: map[string][]string{"a": {"a", "b", "c"}}, version: 1}
+	page := sortableLayout + board.list("a", true, tc.cross)
+	if tc.cross {
+		board.cols["b"] = []string{"d"}
+		page += board.list("b", true, true)
+	}
+	if tc.nextStatus == http.StatusInternalServerError {
+		board.cols["a"], board.version = []string{"c", "b", "a"}, 7
+	}
+	return board, page
+}
+
+// lateRefreshMove answers the first move with a conflict and the next
+// one with nextStatus once releaseNext closes.
+func lateRefreshMove(releaseNext <-chan struct{}, nextStatus int) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if r.FormValue("version") != "v1" {
+			http.Error(w, "unexpected version", http.StatusBadRequest)
+			return
+		}
+		switch r.FormValue("order") {
+		case "b,a,c":
+			w.WriteHeader(http.StatusConflict)
+		case "b,c,a", "d,a":
+			<-releaseNext
+			if nextStatus == http.StatusNoContent {
+				RenewSortableVersion(w, "v2")
+			}
+			w.WriteHeader(nextStatus)
+		default:
+			http.Error(w, "unexpected order", http.StatusBadRequest)
+		}
+	}
+}
+
+// checkLateRefreshSettled checks the lists once both responses have
+// landed: tc's final order, an untouched destination for a failed
+// cross-list move, and the refresh announced when it applied.
+func checkLateRefreshSettled(t *testing.T, ctx context.Context, tc lateRefreshCase) {
+	t.Helper()
+	if !pollTrue(ctx, `document.querySelector('[data-hui-sortable]').__huiN === 0`) {
+		t.Fatal("conflict refresh never settled")
+	}
+	if got := domOrder(t, ctx, "a"); got != tc.want {
+		t.Fatalf("after both responses the list shows %q, want %s", got, tc.want)
+	}
+	if tc.cross {
+		if got := domOrder(t, ctx, "b"); got != "d@v1" {
+			t.Fatalf("after the failed cross-list move its destination shows %q, want d@v1", got)
+		}
+	}
+	if tc.nextStatus == http.StatusInternalServerError && !pollTrue(ctx, `(() => {
+		const list = document.querySelector('[data-hui-sortable]');
+		return document.getElementById('hui-sortable-live').textContent ===
+			list.getAttribute('data-hui-sortable-s-conflict-refreshed');
+	})()`) {
+		t.Fatal("the applied conflict refresh was not announced")
 	}
 }
 

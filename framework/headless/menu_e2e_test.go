@@ -13,6 +13,7 @@ package headless
 // registered modules. Same harness as behavior_e2e_test.go.
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"testing"
@@ -94,111 +95,122 @@ func TestE2E_MenuSubmenuKeyboardContract(t *testing.T) {
 
 	var label string
 	open := `document.querySelector('details[data-hui-menu="um"] > summary').click()`
-	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](open)); err != nil {
-		t.Fatal(err)
-	}
+	run(t, ctx, chromedp.Evaluate[chromedp.Void](open))
 	if !pollTrue(ctx, `document.activeElement && document.activeElement.getAttribute('role') === 'menuitem'`) {
 		t.Fatal("opening the menu did not focus the first row")
 	}
-	if err := chromedp.Do(ctx, menuFocusLabel(&label)); err != nil {
-		t.Fatal(err)
-	}
+	run(t, ctx, menuFocusLabel(&label))
 	if label != "Profile" {
 		t.Fatalf("focus after open = %q, want Profile", label)
 	}
+	checkMenuRovingSkipsSubmenu(t, ctx)
+	checkMenuArrowsOpenAndCloseSubmenu(t, ctx)
+	checkMenuEscapeAndTabClose(t, ctx)
+}
 
+// menuSteps presses keys, in order, on the focused menu row.
+func menuSteps(t *testing.T, ctx context.Context, keys ...string) {
+	t.Helper()
+	for _, k := range keys {
+		run(t, ctx, menuKey(k))
+	}
+}
+
+// menuFocused reads the focused menu row's label.
+func menuFocused(t *testing.T, ctx context.Context) string {
+	t.Helper()
+	var label string
+	run(t, ctx, menuFocusLabel(&label))
+	return label
+}
+
+// checkMenuRovingSkipsSubmenu checks, from Profile, that ArrowDown
+// skips the submenu's rows and that End and Home jump.
+func checkMenuRovingSkipsSubmenu(t *testing.T, ctx context.Context) {
+	t.Helper()
 	// ArrowDown walks Profile → Palette; a second ArrowDown must skip
 	// the whole submenu subtree (Density, never Light).
-	steps := func(keys ...string) {
-		t.Helper()
-		for _, k := range keys {
-			if err := chromedp.Do(ctx, menuKey(k)); err != nil {
-				t.Fatal(err)
-			}
-		}
-	}
-	read := func() string {
-		t.Helper()
-		if err := chromedp.Do(ctx, menuFocusLabel(&label)); err != nil {
-			t.Fatal(err)
-		}
-		return label
-	}
-	steps("ArrowDown")
-	if got := read(); got != "Palette" {
+	menuSteps(t, ctx, "ArrowDown")
+	if got := menuFocused(t, ctx); got != "Palette" {
 		t.Fatalf("ArrowDown from Profile = %q, want Palette", got)
 	}
-	steps("ArrowDown")
-	if got := read(); got != "Density" {
+	menuSteps(t, ctx, "ArrowDown")
+	if got := menuFocused(t, ctx); got != "Density" {
 		t.Fatalf("ArrowDown from Palette = %q, want Density — submenu rows leaked into the parent rotation", got)
 	}
-	steps("End")
-	if got := read(); got != "Sign out" {
+	menuSteps(t, ctx, "End")
+	if got := menuFocused(t, ctx); got != "Sign out" {
 		t.Fatalf("End = %q, want Sign out (disabled rows and separators are skipped)", got)
 	}
-	steps("Home")
-	if got := read(); got != "Profile" {
+	menuSteps(t, ctx, "Home")
+	if got := menuFocused(t, ctx); got != "Profile" {
 		t.Fatalf("Home = %q, want Profile", got)
 	}
+}
 
+// checkMenuArrowsOpenAndCloseSubmenu checks, from Profile, that
+// ArrowRight opens the submenu and moves focus in, that the rotation
+// wraps inside it, and that ArrowLeft closes it and returns focus.
+func checkMenuArrowsOpenAndCloseSubmenu(t *testing.T, ctx context.Context) {
+	t.Helper()
 	// ArrowRight opens the submenu and moves focus into it; ArrowLeft
 	// closes it and returns focus to the parent row.
-	steps("ArrowDown", "ArrowRight")
+	menuSteps(t, ctx, "ArrowDown", "ArrowRight")
 	var subOpen bool
-	if err := chromedp.Do(ctx, chromedptest.EvalInto(
-		`document.querySelector('details[data-hui-menu="um-panel-sub-1"]').open`, &subOpen)); err != nil {
-		t.Fatal(err)
-	}
+	run(t, ctx, chromedptest.EvalInto(
+		`document.querySelector('details[data-hui-menu="um-panel-sub-1"]').open`, &subOpen))
 	if !subOpen {
 		t.Fatal("ArrowRight did not open the submenu")
 	}
-	if got := read(); got != "Light" {
+	if got := menuFocused(t, ctx); got != "Light" {
 		t.Fatalf("focus after ArrowRight = %q, want Light", got)
 	}
 	// Roving wraps within the submenu: ArrowUp from Light wraps to Dark.
-	steps("ArrowUp")
-	if got := read(); got != "Dark" {
+	menuSteps(t, ctx, "ArrowUp")
+	if got := menuFocused(t, ctx); got != "Dark" {
 		t.Fatalf("ArrowUp from Light = %q, want Dark (the rotation wraps within the own panel)", got)
 	}
-	steps("ArrowLeft")
-	if err := chromedp.Do(ctx, chromedptest.EvalInto(
-		`document.querySelector('details[data-hui-menu="um-panel-sub-1"]').open`, &subOpen)); err != nil {
-		t.Fatal(err)
-	}
+	menuSteps(t, ctx, "ArrowLeft")
+	run(t, ctx, chromedptest.EvalInto(
+		`document.querySelector('details[data-hui-menu="um-panel-sub-1"]').open`, &subOpen))
 	if subOpen {
 		t.Fatal("ArrowLeft did not close the submenu")
 	}
-	if got := read(); got != "Palette" {
+	if got := menuFocused(t, ctx); got != "Palette" {
 		t.Fatalf("focus after ArrowLeft = %q, want Palette (focus returns to the parent row)", got)
 	}
+}
 
-	// Escape closes one level at a time: inside the submenu it closes
-	// the submenu, not the whole menu.
-	steps("ArrowRight")
-	steps("Escape")
-	if err := chromedp.Do(ctx, chromedptest.EvalInto(
+// menuChainOpen reads whether the menu and its submenu are open.
+func menuChainOpen(t *testing.T, ctx context.Context) []bool {
+	t.Helper()
+	var label string
+	run(t, ctx, chromedptest.EvalInto(
 		`JSON.stringify([document.querySelector('details[data-hui-menu="um"]').open,
-		  document.querySelector('details[data-hui-menu="um-panel-sub-1"]').open])`, &label)); err != nil {
-		t.Fatal(err)
-	}
+		  document.querySelector('details[data-hui-menu="um-panel-sub-1"]').open])`, &label))
 	var pair []bool
 	if err := json.Unmarshal([]byte(label), &pair); err != nil {
 		t.Fatal(err)
 	}
+	return pair
+}
+
+// checkMenuEscapeAndTabClose checks, from Palette, that Escape inside
+// the submenu closes one level and that Tab closes the whole chain.
+func checkMenuEscapeAndTabClose(t *testing.T, ctx context.Context) {
+	t.Helper()
+	// Escape closes one level at a time: inside the submenu it closes
+	// the submenu, not the whole menu.
+	menuSteps(t, ctx, "ArrowRight")
+	menuSteps(t, ctx, "Escape")
+	pair := menuChainOpen(t, ctx)
 	if !pair[0] || pair[1] {
 		t.Fatalf("Escape inside the submenu closed [%v,%v], want [true,false] (one level per press)", pair[0], pair[1])
 	}
 
 	// Tab closes the whole chain and lets focus escape.
-	steps("ArrowRight", "Tab")
-	if err := chromedp.Do(ctx, chromedptest.EvalInto(
-		`JSON.stringify([document.querySelector('details[data-hui-menu="um"]').open,
-		  document.querySelector('details[data-hui-menu="um-panel-sub-1"]').open])`, &label)); err != nil {
-		t.Fatal(err)
-	}
-	if err := json.Unmarshal([]byte(label), &pair); err != nil {
-		t.Fatal(err)
-	}
+	menuSteps(t, ctx, "ArrowRight", "Tab")
+	pair = menuChainOpen(t, ctx)
 	if pair[0] || pair[1] {
 		t.Fatalf("Tab closed [%v,%v], want [false,false] (the whole chain)", pair[0], pair[1])
 	}
@@ -732,12 +744,10 @@ func TestE2E_MenuCallerOwnedTriggerKeyboard(t *testing.T) {
 	// SendKeys here.
 	open := func() {
 		t.Helper()
-		if err := chromedp.Do(ctx,
+		run(t, ctx,
 			chromedp.Focus(chromedp.CSS(`#tk-trigger`)),
 			chromedp.SendKeys(chromedp.CSS(`#tk-trigger`), "\r"),
-		); err != nil {
-			t.Fatal(err)
-		}
+		)
 	}
 	open()
 	if !pollTrue(ctx, `document.querySelector('details[data-hui-menu="tk"]').open &&
@@ -745,69 +755,53 @@ func TestE2E_MenuCallerOwnedTriggerKeyboard(t *testing.T) {
 		t.Fatal("Enter on the button trigger did not open the panel and focus the first row")
 	}
 	// Tab from inside the panel closes the chain.
-	if err := chromedp.Do(ctx, menuKey("Tab")); err != nil {
-		t.Fatal(err)
-	}
+	run(t, ctx, menuKey("Tab"))
 	if !pollTrue(ctx, `!document.querySelector('details[data-hui-menu="tk"]').open`) {
 		t.Fatal("Tab from inside the panel did not close the menu")
 	}
 	// Space opens too (a real keypress, for the same reason).
-	if err := chromedp.Do(ctx,
+	run(t, ctx,
 		chromedp.Focus(chromedp.CSS(`#tk-trigger`)),
 		chromedp.SendKeys(chromedp.CSS(`#tk-trigger`), " "),
-	); err != nil {
-		t.Fatal(err)
-	}
+	)
 	if !pollTrue(ctx, `document.querySelector('details[data-hui-menu="tk"]').open`) {
 		t.Fatal("Space on the button trigger did not open the panel")
 	}
 	// Tab ON the trigger closes an open menu before focus moves on.
-	if err := chromedp.Do(ctx,
+	run(t, ctx,
 		chromedp.Evaluate[chromedp.Void](`document.getElementById('tk-trigger').focus()`),
 		menuKey("Tab"),
-	); err != nil {
-		t.Fatal(err)
-	}
+	)
 	if !pollTrue(ctx, `!document.querySelector('details[data-hui-menu="tk"]').open`) {
 		t.Fatal("Tab on the trigger did not close the open menu")
 	}
 	// Open, walk into the submenu, then Tab: the whole chain closes.
-	if err := chromedp.Do(ctx,
+	run(t, ctx,
 		chromedp.Evaluate[chromedp.Void](`document.getElementById('tk-trigger').click()`),
-	); err != nil {
-		t.Fatal(err)
-	}
+	)
 	if !pollTrue(ctx, `document.activeElement && document.activeElement.textContent.trim() === 'Row one'`) {
 		t.Fatal("the click did not focus the first row")
 	}
-	if err := chromedp.Do(ctx, menuKey("ArrowDown"), menuKey("ArrowRight")); err != nil {
-		t.Fatal(err)
-	}
+	run(t, ctx, menuKey("ArrowDown"), menuKey("ArrowRight"))
 	if !pollTrue(ctx, `document.querySelector('details[data-hui-menu="tk-panel-sub-1"]').open`) {
 		t.Fatal("ArrowRight did not open the submenu")
 	}
-	if err := chromedp.Do(ctx, menuKey("Tab")); err != nil {
-		t.Fatal(err)
-	}
+	run(t, ctx, menuKey("Tab"))
 	if !pollTrue(ctx, `!document.querySelector('details[data-hui-menu="tk"]').open &&
 		!document.querySelector('details[data-hui-menu="tk-panel-sub-1"]').open`) {
 		t.Fatal("Tab inside the submenu did not close the whole chain")
 	}
 	// Escape from a submenu row closes ONE level and focuses that
 	// submenu's summary.
-	if err := chromedp.Do(ctx,
+	run(t, ctx,
 		chromedp.Evaluate[chromedp.Void](`document.getElementById('tk-trigger').click()`),
 		menuKey("ArrowDown"),
 		menuKey("ArrowRight"),
-	); err != nil {
-		t.Fatal(err)
-	}
+	)
 	if !pollTrue(ctx, `document.activeElement && document.activeElement.textContent.trim() === 'Inner'`) {
 		t.Fatal("ArrowRight did not focus the submenu's first row")
 	}
-	if err := chromedp.Do(ctx, menuKey("Escape")); err != nil {
-		t.Fatal(err)
-	}
+	run(t, ctx, menuKey("Escape"))
 	if !pollTrue(ctx, `document.querySelector('details[data-hui-menu="tk"]').open &&
 		!document.querySelector('details[data-hui-menu="tk-panel-sub-1"]').open &&
 		document.activeElement && document.activeElement.getAttribute('role') === 'menuitem'`) {
