@@ -83,38 +83,42 @@ func nonHTMLServer(t *testing.T, envelope bool) *httptest.Server {
 
 func TestNavAcceptsMixedCaseHTMLAnswer(t *testing.T) {
 	for _, envelope := range []bool{false, true} {
-		t.Run(fmt.Sprintf("envelope=%v", envelope), func(t *testing.T) {
-			srv := nonHTMLServer(t, envelope)
-			ctx := chromedptest.Context(t, chromedptest.Timeout(30*time.Second))
-			if err := chromedp.Do(ctx, chromedp.Navigate(srv.URL+"/"), chromedp.WaitVisible(chromedp.CSS("#screen-home"))); err != nil {
-				t.Fatal(err)
-			}
-			if envelope {
-				if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`void window.__gofastr.loadModule('envelope')`)); err != nil {
-					t.Fatal(err)
-				}
-			}
-			hook := fmt.Sprintf("!!window.__gofastr?._navHooks?.envelope?.nav === %t", envelope)
-			if err := chromedptest.Poll(ctx, hook, 10*time.Second); err != nil {
-				t.Fatalf("waiting for navigator mode: %v", err)
-			}
-			if err := chromedp.Do(ctx,
-				chromedp.Evaluate[chromedp.Void](`window.__softMark = 1`),
-				chromedp.Click(chromedp.CSS("#goMixed")),
-			); err != nil {
-				t.Fatal(err)
-			}
-			if err := chromedptest.Poll(ctx, `location.pathname === '/mixed' && !!document.getElementById('screen-mixed')`, 10*time.Second); err != nil {
-				t.Fatalf("mixed-case HTML response did not swap in: %v", err)
-			}
-			var soft bool
-			if err := chromedp.Do(ctx, chromedptest.EvalInto(`window.__softMark === 1`, &soft)); err != nil {
-				t.Fatal(err)
-			}
-			if !soft {
-				t.Fatal("the navigation reloaded the document")
-			}
-		})
+		t.Run(fmt.Sprintf("envelope=%v", envelope), func(t *testing.T) { navAcceptsMixedCaseHTML(t, envelope) })
+	}
+}
+
+// navAcceptsMixedCaseHTML checks a Text/HTML answer swaps in softly,
+// through the envelope navigator when envelope.
+func navAcceptsMixedCaseHTML(t *testing.T, envelope bool) {
+	srv := nonHTMLServer(t, envelope)
+	ctx := chromedptest.Context(t, chromedptest.Timeout(30*time.Second))
+	if err := chromedp.Do(ctx, chromedp.Navigate(srv.URL+"/"), chromedp.WaitVisible(chromedp.CSS("#screen-home"))); err != nil {
+		t.Fatal(err)
+	}
+	if envelope {
+		if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`void window.__gofastr.loadModule('envelope')`)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	hook := fmt.Sprintf("!!window.__gofastr?._navHooks?.envelope?.nav === %t", envelope)
+	if err := chromedptest.Poll(ctx, hook, 10*time.Second); err != nil {
+		t.Fatalf("waiting for navigator mode: %v", err)
+	}
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](`window.__softMark = 1`),
+		chromedp.Click(chromedp.CSS("#goMixed")),
+	); err != nil {
+		t.Fatal(err)
+	}
+	if err := chromedptest.Poll(ctx, `location.pathname === '/mixed' && !!document.getElementById('screen-mixed')`, 10*time.Second); err != nil {
+		t.Fatalf("mixed-case HTML response did not swap in: %v", err)
+	}
+	var soft bool
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(`window.__softMark === 1`, &soft)); err != nil {
+		t.Fatal(err)
+	}
+	if !soft {
+		t.Fatal("the navigation reloaded the document")
 	}
 }
 
@@ -124,7 +128,7 @@ func TestNavAcceptsMixedCaseHTMLAnswer(t *testing.T) {
 // stays. The navigator swapped the parsed text's missing <main> in as ”
 // and cached the blank screen.
 func TestNavRefusesNonHTMLAnswer(t *testing.T) {
-	cases := []struct{ via, link, keep, text, at string }{
+	cases := []nonHTMLCase{
 		{"", "#goRaw", "screen-home", "HOME", "/"},
 		{"", "#goRawX", "screen-home", "HOME", "/"},
 		{"#goPlain", "#goRawP", "screen-plain", "PLAIN", "/plain"},
@@ -132,35 +136,41 @@ func TestNavRefusesNonHTMLAnswer(t *testing.T) {
 	for _, envelope := range []bool{false, true} {
 		srv := nonHTMLServer(t, envelope)
 		for _, c := range cases {
-			t.Run(fmt.Sprintf("envelope=%v/%s%s", envelope, c.via, c.link), func(t *testing.T) {
-				ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
-				acts := []chromedp.Action[chromedp.Void]{
-					chromedp.Navigate(srv.URL + "/"),
-					chromedp.WaitVisible(chromedp.ID(`screen-home`)),
-				}
-				if c.via != "" {
-					acts = append(acts, chromedp.Click(chromedp.CSS(c.via)), chromedp.WaitVisible(chromedp.ID(`#`+c.keep)))
-				}
-				var kept, path string
-				var soft bool
-				acts = append(acts,
-					chromedp.Evaluate[chromedp.Void](`window.__softMark = 1; true`),
-					chromedp.Click(chromedp.CSS(c.link)),
-					chromedp.Sleep(1500*time.Millisecond),
-					chromedptest.EvalInto(`(document.getElementById('`+c.keep+`') || {}).textContent || ''`, &kept),
-					chromedptest.EvalInto(`location.pathname`, &path),
-					chromedptest.EvalInto(`window.__softMark === 1`, &soft),
-				)
-				if err := chromedp.Do(ctx, acts...); err != nil {
-					t.Fatalf("chromedp: %v", err)
-				}
-				if !soft {
-					t.Fatal("the navigation reloaded the document")
-				}
-				if kept != c.text || path != c.at {
-					t.Fatalf("after a text/markdown answer: %s %q at %s, want the page kept at %s", c.keep, kept, path, c.at)
-				}
-			})
+			t.Run(fmt.Sprintf("envelope=%v/%s%s", envelope, c.via, c.link), func(t *testing.T) { navRefusesNonHTML(t, srv, c) })
 		}
+	}
+}
+
+// nonHTMLCase follows link, after via when set, and wants the keep
+// element still showing text at the path at.
+type nonHTMLCase struct{ via, link, keep, text, at string }
+
+func navRefusesNonHTML(t *testing.T, srv *httptest.Server, c nonHTMLCase) {
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	acts := []chromedp.Action[chromedp.Void]{
+		chromedp.Navigate(srv.URL + "/"),
+		chromedp.WaitVisible(chromedp.ID(`screen-home`)),
+	}
+	if c.via != "" {
+		acts = append(acts, chromedp.Click(chromedp.CSS(c.via)), chromedp.WaitVisible(chromedp.ID(`#`+c.keep)))
+	}
+	var kept, path string
+	var soft bool
+	acts = append(acts,
+		chromedp.Evaluate[chromedp.Void](`window.__softMark = 1; true`),
+		chromedp.Click(chromedp.CSS(c.link)),
+		chromedp.Sleep(1500*time.Millisecond),
+		chromedptest.EvalInto(`(document.getElementById('`+c.keep+`') || {}).textContent || ''`, &kept),
+		chromedptest.EvalInto(`location.pathname`, &path),
+		chromedptest.EvalInto(`window.__softMark === 1`, &soft),
+	)
+	if err := chromedp.Do(ctx, acts...); err != nil {
+		t.Fatalf("chromedp: %v", err)
+	}
+	if !soft {
+		t.Fatal("the navigation reloaded the document")
+	}
+	if kept != c.text || path != c.at {
+		t.Fatalf("after a text/markdown answer: %s %q at %s, want the page kept at %s", c.keep, kept, path, c.at)
 	}
 }

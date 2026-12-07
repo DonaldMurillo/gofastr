@@ -18,61 +18,71 @@ import (
 
 func TestRPCRequestContentTypes(t *testing.T) {
 	for _, method := range []string{"POST", "PUT", "PATCH", "DELETE", "GET", "HEAD", "multipart"} {
-		t.Run(method, func(t *testing.T) {
-			var received atomic.Pointer[formRequest]
-			mux := http.NewServeMux()
-			mux.HandleFunc("/__gofastr/runtime.js", func(w http.ResponseWriter, _ *http.Request) {
-				w.Header().Set("Content-Type", "application/javascript")
-				fmt.Fprint(w, MustRuntimeJS())
-			})
-			handleRuntimeModules(t, mux)
-			mux.HandleFunc("/rpc", func(w http.ResponseWriter, r *http.Request) {
-				body, err := io.ReadAll(r.Body)
-				if err != nil {
-					http.Error(w, err.Error(), 500)
-					return
-				}
-				received.Store(&formRequest{method: r.Method, contentType: r.Header.Get("Content-Type"), jsonBody: string(body)})
-				w.WriteHeader(http.StatusNoContent)
-			})
-			mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {
-				w.Header().Set("Content-Type", "text/html")
-				trigger := fmt.Sprintf(`<button id="go" data-cui-rpc="/rpc" data-cui-rpc-method="%s" data-cui-rpc-after-text="Done">Go</button>`, method)
-				if method == "multipart" {
-					trigger = `<form data-cui-rpc="/rpc" enctype="multipart/form-data" data-cui-rpc-after-text="Done"><input name="title" value="First deal"><button id="go" type="submit">Go</button></form>`
-				}
-				fmt.Fprint(w, `<!doctype html><html><body>`+trigger+`<script src="/__gofastr/runtime.js"></script></body></html>`)
-			})
-			srv := httptest.NewServer(mux)
-			t.Cleanup(srv.Close)
-			ctx := chromedptest.Context(t)
-			if err := chromedp.Do(ctx,
-				chromedp.Navigate(srv.URL),
-				chromedp.Click(chromedp.ID(`go`)),
-				chromedp.Poll[chromedp.Void](`document.body.textContent.includes('Done')`, chromedp.WithPollingTimeout(5*time.Second)),
-			); err != nil {
-				t.Fatal(err)
-			}
-			r := received.Load()
-			if r == nil {
-				t.Fatal("RPC was not received")
-			}
-			switch method {
-			case "GET", "HEAD":
-				if r.contentType != "" || r.jsonBody != "" {
-					t.Fatalf("bodyless read received content type %q and body %q", r.contentType, r.jsonBody)
-				}
-			case "multipart":
-				if !strings.HasPrefix(r.contentType, "multipart/form-data; boundary=") || !strings.Contains(r.jsonBody, "First deal") {
-					t.Fatalf("multipart request lost its boundary or form data: %+v", r)
-				}
-			default:
-				if r.contentType != "application/json" || r.jsonBody != "" {
-					t.Fatalf("bodyless write received content type %q and body %q", r.contentType, r.jsonBody)
-				}
-			}
-		})
+		t.Run(method, func(t *testing.T) { rpcRequestContentType(t, method) })
 	}
+}
+
+// rpcRequestContentType clicks an RPC trigger for method, or a multipart
+// form, and checks the request's content type and body.
+func rpcRequestContentType(t *testing.T, method string) {
+	var received atomic.Pointer[formRequest]
+	srv := rpcContentTypeServer(t, method, &received)
+	ctx := chromedptest.Context(t)
+	mustDo(t, ctx,
+		chromedp.Navigate(srv.URL),
+		chromedp.Click(chromedp.ID(`go`)),
+		chromedp.Poll[chromedp.Void](`document.body.textContent.includes('Done')`, chromedp.WithPollingTimeout(5*time.Second)),
+	)
+	r := received.Load()
+	if r == nil {
+		t.Fatal("RPC was not received")
+	}
+	switch method {
+	case "GET", "HEAD":
+		if r.contentType != "" || r.jsonBody != "" {
+			t.Fatalf("bodyless read received content type %q and body %q", r.contentType, r.jsonBody)
+		}
+	case "multipart":
+		if !strings.HasPrefix(r.contentType, "multipart/form-data; boundary=") || !strings.Contains(r.jsonBody, "First deal") {
+			t.Fatalf("multipart request lost its boundary or form data: %+v", r)
+		}
+	default:
+		if r.contentType != "application/json" || r.jsonBody != "" {
+			t.Fatalf("bodyless write received content type %q and body %q", r.contentType, r.jsonBody)
+		}
+	}
+}
+
+// rpcContentTypeServer serves an RPC trigger for method, or a multipart
+// form, and stores the request /rpc receives in received.
+func rpcContentTypeServer(t *testing.T, method string, received *atomic.Pointer[formRequest]) *httptest.Server {
+	t.Helper()
+	mux := http.NewServeMux()
+	mux.HandleFunc("/__gofastr/runtime.js", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/javascript")
+		fmt.Fprint(w, MustRuntimeJS())
+	})
+	handleRuntimeModules(t, mux)
+	mux.HandleFunc("/rpc", func(w http.ResponseWriter, r *http.Request) {
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			http.Error(w, err.Error(), 500)
+			return
+		}
+		received.Store(&formRequest{method: r.Method, contentType: r.Header.Get("Content-Type"), jsonBody: string(body)})
+		w.WriteHeader(http.StatusNoContent)
+	})
+	mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		trigger := fmt.Sprintf(`<button id="go" data-cui-rpc="/rpc" data-cui-rpc-method="%s" data-cui-rpc-after-text="Done">Go</button>`, method)
+		if method == "multipart" {
+			trigger = `<form data-cui-rpc="/rpc" enctype="multipart/form-data" data-cui-rpc-after-text="Done"><input name="title" value="First deal"><button id="go" type="submit">Go</button></form>`
+		}
+		fmt.Fprint(w, `<!doctype html><html><body>`+trigger+`<script src="/__gofastr/runtime.js"></script></body></html>`)
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	return srv
 }
 
 func TestRPCMixedCaseJSONResponse(t *testing.T) {

@@ -871,66 +871,74 @@ func nhStack(t *testing.T, noAPI bool, mode string) context.Context {
 // and the history whole.
 func TestNavGuardHistoryStack(t *testing.T) {
 	nhModes(t, func(t *testing.T, noAPI bool) {
-		t.Run("pop", func(t *testing.T) {
-			ctx := nhStack(t, noAPI, "hold")
-			before := ngReadLayer(t, ctx)
-			h0 := nhHist(t, ctx)
-			ngEval(t, ctx, `history.back(); true`, nil)
-			ngWait(t, ctx, `!!__ng.held[0]`, "Back's decision")
-			ngWait(t, ctx, nhKeyJS+` === '`+before.Key+`'`, "the stack's undo")
-			ngEval(t, ctx, `__ng.held[0].r(false); true`, nil)
-			ngWait(t, ctx, `__ng.blocked.length === 1`, "the denial")
-			time.Sleep(300 * time.Millisecond)
-			if l := ngReadLayer(t, ctx); l.Layers != 1 || l.Note == nil || *l.Note != "draft" || l.Key != before.Key || nhHist(t, ctx) != h0 {
-				t.Errorf("denied Back in the stack: %+v %s (was %s)", l, nhHist(t, ctx), h0)
-			}
-			ngMode(t, ctx, "later")
-			ngEval(t, ctx, `history.back(); true`, nil)
-			ngWait(t, ctx, `!document.getElementById('cui-intercept')?.children.length && location.pathname === '/list'`, "the allowed Back")
-			time.Sleep(300 * time.Millisecond)
-			if h := nhHist(t, ctx); h != "about:blank /list@ /rec/a" || nhInt(t, ctx, `__ng.calls.length`) != 2 {
-				t.Errorf("allowed Back in the stack: %s, calls %d", h, nhInt(t, ctx, `__ng.calls.length`))
-			}
-		})
-		t.Run("afield", func(t *testing.T) {
-			srv := ngStackServer(t)
-			ctx := nhCtx(t, noAPI)
-			nhLoad(t, ctx, srv.URL+"/pre", noAPI)
-			kPre := nhKey(t, ctx)
-			ngInstall(t, ctx, "allow")
-			ngEval(t, ctx, `__gofastr.navigate('/list')`, nil)
-			ngWait(t, ctx, `!!document.getElementById('to-a') && location.pathname === '/list'`, "the list")
-			ngRun(t, ctx, chromedp.Click(chromedp.ID(`to-a`)))
-			ngWait(t, ctx, `!!document.getElementById('rec-note') && location.pathname === '/rec/a'`, "the record layer")
-			ngRun(t, ctx, chromedp.Focus(chromedp.ID(`rec-note`)), chromedp.SendKeys(chromedp.ID(`rec-note`), "draft"))
-			ngEval(t, ctx, `__ng.calls.length = 0; __ngMode = 'hold'; true`, nil)
-			before := ngReadLayer(t, ctx)
-			h0 := nhHist(t, ctx)
-			if h0 != "about:blank /pre /list /rec/a@" {
-				t.Fatalf("setup history %s", h0)
-			}
-			ngEval(t, ctx, `history.go(-2); true`, nil)
-			ngWait(t, ctx, `!!__ng.held[0]`, "the decision")
-			ngWait(t, ctx, nhKeyJS+` === '`+before.Key+`'`, "the undo onto the layer's own entry")
-			c := ngJSON[[]ngStackCall](t, ctx, `__ng.calls`)
-			if len(c) != 1 || c[0].Intent != "traverse" || c[0].To != "/pre" || strp(c[0].ToEntry) != kPre || intp(c[0].Delta) != "-2" || strp(c[0].FromEntry) != before.Key || !c[0].AffectsNote {
-				t.Errorf("a move off the stack = %+v, want a whole-page traverse by -2 from %q to %q", c, before.Key, kPre)
-			}
-			ngEval(t, ctx, `__ng.held[0].r(false); true`, nil)
-			ngWait(t, ctx, `__ng.blocked.length === 1`, "the denial")
-			time.Sleep(300 * time.Millisecond)
-			if l := ngReadLayer(t, ctx); l.Layers != 1 || l.Note == nil || *l.Note != "draft" || l.Key != before.Key || nhHist(t, ctx) != h0 {
-				t.Errorf("denied move off the stack: %+v %s (was %s)", l, nhHist(t, ctx), h0)
-			}
-			ngMode(t, ctx, "later")
-			ngEval(t, ctx, `history.go(-2); true`, nil)
-			ngWait(t, ctx, `!document.getElementById('cui-intercept')?.children.length && location.pathname === '/pre' && /FULL \/pre|plain \/pre/.test(document.querySelector('main').textContent)`, "the allowed move")
-			time.Sleep(300 * time.Millisecond)
-			if h := nhHist(t, ctx); h != "about:blank /pre@ /list /rec/a" || nhKey(t, ctx) != kPre || nhInt(t, ctx, `__ng.calls.length`) != 2 {
-				t.Errorf("allowed move off the stack: %s key %q, calls %d", h, nhKey(t, ctx), nhInt(t, ctx, `__ng.calls.length`))
-			}
-		})
+		t.Run("pop", func(t *testing.T) { nhStackPop(t, noAPI) })
+		t.Run("afield", func(t *testing.T) { nhStackAfield(t, noAPI) })
 	})
+}
+
+// nhStackAfield denies, then allows, a history.go(-2) from a layer to
+// the page before the stack.
+func nhStackAfield(t *testing.T, noAPI bool) {
+	srv := ngStackServer(t)
+	ctx := nhCtx(t, noAPI)
+	nhLoad(t, ctx, srv.URL+"/pre", noAPI)
+	kPre := nhKey(t, ctx)
+	ngInstall(t, ctx, "allow")
+	ngEval(t, ctx, `__gofastr.navigate('/list')`, nil)
+	ngWait(t, ctx, `!!document.getElementById('to-a') && location.pathname === '/list'`, "the list")
+	ngRun(t, ctx, chromedp.Click(chromedp.ID(`to-a`)))
+	ngWait(t, ctx, `!!document.getElementById('rec-note') && location.pathname === '/rec/a'`, "the record layer")
+	ngRun(t, ctx, chromedp.Focus(chromedp.ID(`rec-note`)), chromedp.SendKeys(chromedp.ID(`rec-note`), "draft"))
+	ngEval(t, ctx, `__ng.calls.length = 0; __ngMode = 'hold'; true`, nil)
+	before := ngReadLayer(t, ctx)
+	h0 := nhHist(t, ctx)
+	if h0 != "about:blank /pre /list /rec/a@" {
+		t.Fatalf("setup history %s", h0)
+	}
+	ngEval(t, ctx, `history.go(-2); true`, nil)
+	ngWait(t, ctx, `!!__ng.held[0]`, "the decision")
+	ngWait(t, ctx, nhKeyJS+` === '`+before.Key+`'`, "the undo onto the layer's own entry")
+	c := ngJSON[[]ngStackCall](t, ctx, `__ng.calls`)
+	if len(c) != 1 || c[0].Intent != "traverse" || c[0].To != "/pre" || strp(c[0].ToEntry) != kPre || intp(c[0].Delta) != "-2" || strp(c[0].FromEntry) != before.Key || !c[0].AffectsNote {
+		t.Errorf("a move off the stack = %+v, want a whole-page traverse by -2 from %q to %q", c, before.Key, kPre)
+	}
+	ngEval(t, ctx, `__ng.held[0].r(false); true`, nil)
+	ngWait(t, ctx, `__ng.blocked.length === 1`, "the denial")
+	time.Sleep(300 * time.Millisecond)
+	if l := ngReadLayer(t, ctx); l.Layers != 1 || l.Note == nil || *l.Note != "draft" || l.Key != before.Key || nhHist(t, ctx) != h0 {
+		t.Errorf("denied move off the stack: %+v %s (was %s)", l, nhHist(t, ctx), h0)
+	}
+	ngMode(t, ctx, "later")
+	ngEval(t, ctx, `history.go(-2); true`, nil)
+	ngWait(t, ctx, `!document.getElementById('cui-intercept')?.children.length && location.pathname === '/pre' && /FULL \/pre|plain \/pre/.test(document.querySelector('main').textContent)`, "the allowed move")
+	time.Sleep(300 * time.Millisecond)
+	if h := nhHist(t, ctx); h != "about:blank /pre@ /list /rec/a" || nhKey(t, ctx) != kPre || nhInt(t, ctx, `__ng.calls.length`) != 2 {
+		t.Errorf("allowed move off the stack: %s key %q, calls %d", h, nhKey(t, ctx), nhInt(t, ctx, `__ng.calls.length`))
+	}
+}
+
+// nhStackPop denies, then allows, a Back that pops a held intercept
+// layer.
+func nhStackPop(t *testing.T, noAPI bool) {
+	ctx := nhStack(t, noAPI, "hold")
+	before := ngReadLayer(t, ctx)
+	h0 := nhHist(t, ctx)
+	ngEval(t, ctx, `history.back(); true`, nil)
+	ngWait(t, ctx, `!!__ng.held[0]`, "Back's decision")
+	ngWait(t, ctx, nhKeyJS+` === '`+before.Key+`'`, "the stack's undo")
+	ngEval(t, ctx, `__ng.held[0].r(false); true`, nil)
+	ngWait(t, ctx, `__ng.blocked.length === 1`, "the denial")
+	time.Sleep(300 * time.Millisecond)
+	if l := ngReadLayer(t, ctx); l.Layers != 1 || l.Note == nil || *l.Note != "draft" || l.Key != before.Key || nhHist(t, ctx) != h0 {
+		t.Errorf("denied Back in the stack: %+v %s (was %s)", l, nhHist(t, ctx), h0)
+	}
+	ngMode(t, ctx, "later")
+	ngEval(t, ctx, `history.back(); true`, nil)
+	ngWait(t, ctx, `!document.getElementById('cui-intercept')?.children.length && location.pathname === '/list'`, "the allowed Back")
+	time.Sleep(300 * time.Millisecond)
+	if h := nhHist(t, ctx); h != "about:blank /list@ /rec/a" || nhInt(t, ctx, `__ng.calls.length`) != 2 {
+		t.Errorf("allowed Back in the stack: %s, calls %d", h, nhInt(t, ctx, `__ng.calls.length`))
+	}
 }
 
 // nhM8b: a move off the stack while the record layer shows. A
@@ -1223,20 +1231,7 @@ func TestNavGuardHistoryRPCNavigation(t *testing.T) {
 		ngEval(t, ctx, `__ng.calls.length = 0; true`, nil)
 		check := func(what string, writes *atomic.Int32, to string) {
 			t.Helper()
-			ngWait(t, ctx, `__ng.blocked.length === 1`, what+"'s denial")
-			time.Sleep(500 * time.Millisecond)
-			c := ngCalls(t, ctx)
-			if len(c) != 1 || c[0].Intent != "push" || c[0].To != to {
-				t.Errorf("%s: attempts %+v, want one push to %s", what, c, to)
-			}
-			if n := writes.Load(); n != 1 {
-				t.Errorf("%s: the write was sent %d times", what, n)
-			}
-			if s := ngRead(t, ctx); s.URL != "/b" || s.Page != "page-b" || nhHist(t, ctx) != h0 || nhInt(t, ctx, `__cf`) != 0 {
-				t.Errorf("%s denied: %+v %s, confirms %d", what, s, nhHist(t, ctx), nhInt(t, ctx, `__cf`))
-			}
-			ngEval(t, ctx, `__ng.calls.length = 0; __ng.blocked.length = 0; true`, nil)
-			writes.Store(0)
+			nhCheckDeniedWrite(t, ctx, h0, what, writes, to)
 		}
 		ngRun(t, ctx, chromedp.Click(chromedp.ID(`save`)))
 		check("data-cui-rpc-navigate", &r.saves, "/c")
@@ -1263,6 +1258,27 @@ func TestNavGuardHistoryRPCNavigation(t *testing.T) {
 	})
 }
 
+// nhCheckDeniedWrite checks a denied RPC navigation named what: one push
+// attempt to to, its write sent once, and the page, history and
+// confirms left as h0 had them; then it clears the record.
+func nhCheckDeniedWrite(t *testing.T, ctx context.Context, h0, what string, writes *atomic.Int32, to string) {
+	t.Helper()
+	ngWait(t, ctx, `__ng.blocked.length === 1`, what+"'s denial")
+	time.Sleep(500 * time.Millisecond)
+	c := ngCalls(t, ctx)
+	if len(c) != 1 || c[0].Intent != "push" || c[0].To != to {
+		t.Errorf("%s: attempts %+v, want one push to %s", what, c, to)
+	}
+	if n := writes.Load(); n != 1 {
+		t.Errorf("%s: the write was sent %d times", what, n)
+	}
+	if s := ngRead(t, ctx); s.URL != "/b" || s.Page != "page-b" || nhHist(t, ctx) != h0 || nhInt(t, ctx, `__cf`) != 0 {
+		t.Errorf("%s denied: %+v %s, confirms %d", what, s, nhHist(t, ctx), nhInt(t, ctx, `__cf`))
+	}
+	ngEval(t, ctx, `__ng.calls.length = 0; __ng.blocked.length = 0; true`, nil)
+	writes.Store(0)
+}
+
 // --- replaceURL ---
 
 // TestNavGuardHistoryReplaceURL: __gofastr.replaceURL rewrites the URL
@@ -1275,44 +1291,77 @@ func TestNavGuardHistoryRPCNavigation(t *testing.T) {
 // outside the app's base, and, while a guarded traversal is unresolved,
 // anything at all.
 func TestNavGuardHistoryReplaceURL(t *testing.T) {
-	nhModes(t, func(t *testing.T, noAPI bool) {
-		r := newNGRig(t, false)
-		ctx := nhCtx(t, noAPI)
-		ngRun(t, ctx, chromedptest.Send(emulation.SetEmulatedMedia, emulation.SetEmulatedMediaParams{Features: []*emulation.MediaFeature{{Name: "prefers-reduced-motion", Value: "no-preference"}}}))
-		nhLoad(t, ctx, r.srv.URL+"/a", noAPI)
-		ngWait(t, ctx, `!!window.__gofastr?.loadedModules?.transition`, "the transition module")
-		ngInstall(t, ctx, "allow")
-		ngGo(t, ctx, "/b")
-		ngType(t, ctx, "draft")
-		ngEval(t, ctx, `scrollTo(0, 500); history.replaceState({ ...history.state, mine: 7 }, ''); true`, nil)
-		time.Sleep(200 * time.Millisecond)
-		k0, h0 := nhKey(t, ctx), nhHist(t, ctx)
-		state0 := ngJSON[map[string]any](t, ctx, `history.state`)
-		mark := len(r.events())
-		ngEval(t, ctx, `__ng.calls.length = 0; window.__navs = 0; addEventListener('gofastr:navigate', () => __navs++); true`, nil)
+	nhModes(t, nhReplaceURL)
+}
 
-		var ok bool
-		ngEval(t, ctx, `__gofastr.replaceURL('/b?tab=2')`, &ok)
-		time.Sleep(400 * time.Millisecond)
-		var cp string
-		ngEval(t, ctx, `__gofastr.currentPath`, &cp)
-		state1 := ngJSON[map[string]any](t, ctx, `history.state`)
-		s := ngRead(t, ctx)
-		if !ok || s.URL != "/b?tab=2" || cp != "/b?tab=2" || nhKey(t, ctx) != k0 || fmt.Sprint(state1) != fmt.Sprint(state0) {
-			t.Errorf("replaceURL: ok %v, %+v, currentPath %q, key %q (was %q), state %v (was %v)", ok, s, cp, nhKey(t, ctx), k0, state1, state0)
-		}
-		if s.Page != "page-b" || s.Note != "draft" || s.Focus != "note-b" || s.ScrollY < 480 || s.Stamp != "alive" {
-			t.Errorf("replaceURL must leave the page alone: %+v", s)
-		}
-		if h := nhHist(t, ctx); h != strings.Replace(h0, "/b@", "/b?tab=2@", 1) {
-			t.Errorf("replaceURL history: %s -> %s", h0, h)
-		}
-		if e := nhPageLoads(r.events()[mark:]); len(e) != 0 || nhInt(t, ctx, `__navs`) != 0 || nhInt(t, ctx, `__ng.calls.length`) != 0 {
-			t.Errorf("replaceURL fetched %v, navigated %d times, asked %d", e, nhInt(t, ctx, `__navs`), nhInt(t, ctx, `__ng.calls.length`))
-		}
+func nhReplaceURL(t *testing.T, noAPI bool) {
+	r := newNGRig(t, false)
+	ctx := nhCtx(t, noAPI)
+	ngRun(t, ctx, chromedptest.Send(emulation.SetEmulatedMedia, emulation.SetEmulatedMediaParams{Features: []*emulation.MediaFeature{{Name: "prefers-reduced-motion", Value: "no-preference"}}}))
+	nhLoad(t, ctx, r.srv.URL+"/a", noAPI)
+	ngWait(t, ctx, `!!window.__gofastr?.loadedModules?.transition`, "the transition module")
+	ngInstall(t, ctx, "allow")
+	ngGo(t, ctx, "/b")
+	ngType(t, ctx, "draft")
+	ngEval(t, ctx, `scrollTo(0, 500); history.replaceState({ ...history.state, mine: 7 }, ''); true`, nil)
+	time.Sleep(200 * time.Millisecond)
+	k0, h0 := nhKey(t, ctx), nhHist(t, ctx)
+	state0 := ngJSON[map[string]any](t, ctx, `history.state`)
+	mark := len(r.events())
+	ngEval(t, ctx, `__ng.calls.length = 0; window.__navs = 0; addEventListener('gofastr:navigate', () => __navs++); true`, nil)
 
-		var cross string
-		ngEval(t, ctx, `[
+	nhCheckReplaceURL(t, ctx, r, k0, h0, state0, mark)
+	nhCheckReplaceURLRefusals(t, ctx)
+
+	readTypes := captureTypes(ctx)
+	ngEval(t, ctx, `history.back(); true`, nil)
+	nhOn(t, ctx, "/a")
+	c := ngCalls(t, ctx)
+	if len(c) != 1 || c[0].From != "/b" || intp(c[0].Delta) != "-1" || strp(c[0].FromEntry) != k0 {
+		t.Errorf("Back after replaceURL = %+v, want -1 from the rewritten entry %q", c, k0)
+	}
+	ngWait(t, ctx, `(window.__vtTypes || []).length === 1`, "the view transition")
+	if ty := readTypes(); len(ty) != 1 || ty[0][0] != "back" {
+		t.Errorf("the Back after replaceURL animates as %v, want back", ty)
+	}
+
+	nhCheckReplaceURLDuringTraversal(t, ctx, noAPI)
+}
+
+// nhCheckReplaceURL rewrites /b to /b?tab=2 and checks the URL, key,
+// state and history changed only there, with no fetch, navigation or
+// guard call; k0, h0 and state0 are the entry before, mark the rig's
+// event count.
+func nhCheckReplaceURL(t *testing.T, ctx context.Context, r *ngRig, k0, h0 string, state0 map[string]any, mark int) {
+	t.Helper()
+	var ok bool
+	ngEval(t, ctx, `__gofastr.replaceURL('/b?tab=2')`, &ok)
+	time.Sleep(400 * time.Millisecond)
+	var cp string
+	ngEval(t, ctx, `__gofastr.currentPath`, &cp)
+	state1 := ngJSON[map[string]any](t, ctx, `history.state`)
+	s := ngRead(t, ctx)
+	if !ok || s.URL != "/b?tab=2" || cp != "/b?tab=2" || nhKey(t, ctx) != k0 || fmt.Sprint(state1) != fmt.Sprint(state0) {
+		t.Errorf("replaceURL: ok %v, %+v, currentPath %q, key %q (was %q), state %v (was %v)", ok, s, cp, nhKey(t, ctx), k0, state1, state0)
+	}
+	if s.Page != "page-b" || s.Note != "draft" || s.Focus != "note-b" || s.ScrollY < 480 || s.Stamp != "alive" {
+		t.Errorf("replaceURL must leave the page alone: %+v", s)
+	}
+	if h := nhHist(t, ctx); h != strings.Replace(h0, "/b@", "/b?tab=2@", 1) {
+		t.Errorf("replaceURL history: %s -> %s", h0, h)
+	}
+	if e := nhPageLoads(r.events()[mark:]); len(e) != 0 || nhInt(t, ctx, `__navs`) != 0 || nhInt(t, ctx, `__ng.calls.length`) != 0 {
+		t.Errorf("replaceURL fetched %v, navigated %d times, asked %d", e, nhInt(t, ctx, `__navs`), nhInt(t, ctx, `__ng.calls.length`))
+	}
+}
+
+// nhCheckReplaceURLRefusals checks replaceURL refuses another origin, a
+// script URL, another document, a path outside the base and a write the
+// browser refused.
+func nhCheckReplaceURLRefusals(t *testing.T, ctx context.Context) {
+	t.Helper()
+	var cross string
+	ngEval(t, ctx, `[
   __gofastr.replaceURL('https://example.com/b'),
   __gofastr.replaceURL('javascript:alert(1)'),
   __gofastr.replaceURL('/doc'),
@@ -1320,42 +1369,33 @@ func TestNavGuardHistoryReplaceURL(t *testing.T) {
   `+nhRefusedWrite(`__gofastr.replaceURL('/b?tab=4')`)+`,
   __gofastr.currentPath,
 ].join()`, &cross)
-		if cross != "false,false,false,false,false,/b?tab=2" || ngRead(t, ctx).URL != "/b?tab=2" {
-			t.Errorf("replaceURL must refuse another origin, a script URL, another document, outside the base, and report a write the browser refused: %s, at %s", cross, ngRead(t, ctx).URL)
-		}
+	if cross != "false,false,false,false,false,/b?tab=2" || ngRead(t, ctx).URL != "/b?tab=2" {
+		t.Errorf("replaceURL must refuse another origin, a script URL, another document, outside the base, and report a write the browser refused: %s, at %s", cross, ngRead(t, ctx).URL)
+	}
+}
 
-		readTypes := captureTypes(ctx)
-		ngEval(t, ctx, `history.back(); true`, nil)
-		nhOn(t, ctx, "/a")
-		c := ngCalls(t, ctx)
-		if len(c) != 1 || c[0].From != "/b" || intp(c[0].Delta) != "-1" || strp(c[0].FromEntry) != k0 {
-			t.Errorf("Back after replaceURL = %+v, want -1 from the rewritten entry %q", c, k0)
-		}
-		ngWait(t, ctx, `(window.__vtTypes || []).length === 1`, "the view transition")
-		if ty := readTypes(); len(ty) != 1 || ty[0][0] != "back" {
-			t.Errorf("the Back after replaceURL animates as %v, want back", ty)
-		}
-
-		// Refused while a guarded traversal is unresolved.
-		ngEval(t, ctx, `history.forward(); true`, nil)
-		nhOn(t, ctx, "/b")
-		if noAPI {
-			// The browser waits on a landing no router wrote.
-			ngEval(t, ctx, `history.pushState(null, '', '/c'); true`, nil)
-			ngGo(t, ctx, "/d")
-		} else {
-			// The engine's own traversal never commits.
-			ngEval(t, ctx, `navigation.traverseTo = () => ({ committed: new Promise(() => {}), finished: new Promise(() => {}) }); true`, nil)
-		}
-		ngMode(t, ctx, "hold")
-		ngEval(t, ctx, `history.back(); true`, nil)
-		ngWait(t, ctx, `!!__ng.held[0]`, "the held Back")
-		var during string
-		ngEval(t, ctx, `[__gofastr.replaceURL('?while=1'), location.search].join()`, &during)
-		if during != "false," {
-			t.Errorf("replaceURL during an unresolved traversal = %s, want false and nothing written", during)
-		}
-	})
+// nhCheckReplaceURLDuringTraversal checks replaceURL refuses while a
+// guarded traversal is unresolved.
+func nhCheckReplaceURLDuringTraversal(t *testing.T, ctx context.Context, noAPI bool) {
+	t.Helper()
+	ngEval(t, ctx, `history.forward(); true`, nil)
+	nhOn(t, ctx, "/b")
+	if noAPI {
+		// The browser waits on a landing no router wrote.
+		ngEval(t, ctx, `history.pushState(null, '', '/c'); true`, nil)
+		ngGo(t, ctx, "/d")
+	} else {
+		// The engine's own traversal never commits.
+		ngEval(t, ctx, `navigation.traverseTo = () => ({ committed: new Promise(() => {}), finished: new Promise(() => {}) }); true`, nil)
+	}
+	ngMode(t, ctx, "hold")
+	ngEval(t, ctx, `history.back(); true`, nil)
+	ngWait(t, ctx, `!!__ng.held[0]`, "the held Back")
+	var during string
+	ngEval(t, ctx, `[__gofastr.replaceURL('?while=1'), location.search].join()`, &during)
+	if during != "false," {
+		t.Errorf("replaceURL during an unresolved traversal = %s, want false and nothing written", during)
+	}
 }
 
 // nhRefusedWrite runs call while history.replaceState throws as a

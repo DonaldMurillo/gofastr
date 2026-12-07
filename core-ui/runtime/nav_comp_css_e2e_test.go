@@ -222,22 +222,18 @@ func TestPrefetchedNavWaitsForSheet(t *testing.T) {
 		t.Run(fmt.Sprintf("outlet=%v", outlet), func(t *testing.T) {
 			srv, fetches := navCSSSite{aChain: true, bChain: true, partial: true, preload: true, outlet: outlet, envelope: outlet}.serve(t)
 			ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
-			if err := chromedp.Do(ctx,
+			mustDo(t, ctx,
 				chromedp.Navigate(srv.URL+"/a"),
 				chromedp.WaitVisible(chromedp.ID(`ready`)),
 				chromedp.Evaluate[chromedp.Void](`document.getElementById('go').dispatchEvent(new PointerEvent('pointerover', { bubbles: true })); true`),
-			); err != nil {
-				t.Fatal(err)
-			}
+			)
 			for deadline := time.Now().Add(5 * time.Second); fetches.Load() == 0 && time.Now().Before(deadline); {
 				time.Sleep(10 * time.Millisecond)
 			}
 			// The prefetch answered; give the entry a moment to land.
 			var warmed bool
-			if err := chromedp.Do(ctx, chromedp.Sleep(100*time.Millisecond),
-				chromedptest.EvalInto(`!!document.querySelector('link[data-cui-style="slow-probe"]')`, &warmed)); err != nil {
-				t.Fatal(err)
-			}
+			mustDo(t, ctx, chromedp.Sleep(100*time.Millisecond),
+				chromedptest.EvalInto(`!!document.querySelector('link[data-cui-style="slow-probe"]')`, &warmed))
 			if w := probeWidth(t, ctx); w != 7 {
 				t.Fatalf("the prefetched page entered the DOM %vpx wide, want 7", w)
 			}

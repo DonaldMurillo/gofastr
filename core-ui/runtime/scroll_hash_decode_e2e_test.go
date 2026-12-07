@@ -101,7 +101,7 @@ func TestEncodedHashScrollsToTarget(t *testing.T) {
 			ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
 			var y float64
 			var errs []string
-			if err := chromedp.Do(ctx,
+			mustDof(t, ctx, "chromedp",
 				chromedp.Navigate(srv.URL+"/a"),
 				chromedp.WaitVisible(chromedp.ID(`screen-a`)),
 				chromedp.Click(chromedp.ID(`to-bad`)),
@@ -109,9 +109,7 @@ func TestEncodedHashScrollsToTarget(t *testing.T) {
 				chromedp.Sleep(800*time.Millisecond),
 				chromedptest.EvalInto(`scrollY`, &y),
 				chromedptest.EvalInto(`window.__errs`, &errs),
-			); err != nil {
-				t.Fatalf("chromedp: %v", err)
-			}
+			)
 			if y != 0 || len(errs) != 0 {
 				t.Errorf("#to-bad: scrollY = %v, errors %q, want 0 and none", y, errs)
 			}

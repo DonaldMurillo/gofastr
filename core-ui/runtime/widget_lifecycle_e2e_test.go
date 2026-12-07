@@ -148,7 +148,7 @@ func TestAppwideWidgetRootsSurviveShellSwap(t *testing.T) {
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 
 	var panelHydrated map[string]any
-	if err := chromedp.Do(ctx,
+	mustDof(t, ctx, "chromedp",
 		chromedp.Navigate(site.srv.URL+"/one/a"),
 		chromedp.WaitVisible(chromedp.ID(`screen-one-a`)),
 		chromedp.Poll[chromedp.Void](`!!(window.__gofastr&&window.__gofastr._widgets&&window.__gofastr._widgets['appwide-panel'])`, widgetPollOpts),
@@ -160,16 +160,14 @@ var root=document.getElementById('panel-root');
 return o.length===1&&o[0].root===root&&o[0].hydrated===true&&o[0].reinserted===false&&
   root.isConnected&&!!root.closest('[data-cui-layout-key]')?
   {ok:true,rootIsBodyChild:false}:o;})()`, &panelHydrated),
-	); err != nil {
-		t.Fatalf("chromedp: %v", err)
-	}
+	)
 	if ok, _ := panelHydrated["ok"].(bool); !ok {
 		t.Errorf("panel hydrate/open event wrong on /one/a: %+v", panelHydrated)
 	}
 
 	// Open the drawer: fetched chrome, root on <body>.
 	var drawerOpen bool
-	if err := chromedp.Do(ctx,
+	mustDof(t, ctx, "chromedp",
 		chromedp.Click(chromedp.ID(`open-drawer`)),
 		chromedp.Poll[chromedp.Void](`!!document.querySelector('[data-cui-widget="appwide-drawer"]')`, widgetPollOpts),
 		chromedptest.EvalInto(`(function(){
@@ -178,9 +176,7 @@ var root=document.querySelector('[data-cui-widget="appwide-drawer"]');
 return o.length===1&&o[0].root===root&&o[0].hydrated===false&&o[0].reinserted===false&&
   root.parentElement===document.body&&
   !!document.querySelector('[data-cui-backdrop="appwide-drawer"]');})()`, &drawerOpen),
-	); err != nil {
-		t.Fatalf("chromedp: %v", err)
-	}
+	)
 	if !drawerOpen {
 		t.Error("drawer open event must carry the fetched [data-cui-widget] root appended to <body>")
 	}
@@ -191,7 +187,7 @@ return o.length===1&&o[0].root===root&&o[0].hydrated===false&&o[0].reinserted===
 	// In-chain navigation: the open drawer (modal) is closed and its
 	// root dropped; the panel above the swap slot is untouched.
 	var inChain map[string]any
-	if err := chromedp.Do(ctx,
+	mustDof(t, ctx, "chromedp",
 		chromedp.Click(chromedp.ID(`to-b`)),
 		chromedp.WaitVisible(chromedp.ID(`screen-one-b`)),
 		chromedp.Sleep(200*time.Millisecond),
@@ -207,9 +203,7 @@ return {
  panelUntouched:panelEvents.length===1&&document.getElementById('panel-root').isConnected&&
    !!document.getElementById('panel-root').closest('[data-cui-layout-key]'),
 };})()`, &inChain),
-	); err != nil {
-		t.Fatalf("chromedp: %v", err)
-	}
+	)
 	for k, v := range inChain {
 		if ok, _ := v.(bool); !ok {
 			t.Errorf("in-chain nav /one/a -> /one/b: %s failed (state %+v)", k, inChain)
@@ -219,13 +213,11 @@ return {
 	// Reopen on /one/b: the navigate cleared the chrome cache, so this
 	// re-fetches (the documented drawer lifetime) and fires open again.
 	var reopened bool
-	if err := chromedp.Do(ctx,
+	mustDof(t, ctx, "chromedp",
 		chromedp.Click(chromedp.ID(`open-drawer`)),
 		chromedp.Poll[chromedp.Void](`!!document.querySelector('[data-cui-widget="appwide-drawer"]')`, widgetPollOpts),
 		chromedptest.EvalInto(`window.__wopens.filter(function(d){return d.name==='appwide-drawer';}).length===2`, &reopened),
-	); err != nil {
-		t.Fatalf("chromedp: %v", err)
-	}
+	)
 	if !reopened {
 		t.Error("reopening the drawer after close must announce fui:widget-open again")
 	}
@@ -237,7 +229,7 @@ return {
 	// closes again; the panel root, torn out with the old shell, must be
 	// re-appended to <body> and re-announced with reinserted: true.
 	var crossChain map[string]any
-	if err := chromedp.Do(ctx,
+	mustDof(t, ctx, "chromedp",
 		chromedp.Click(chromedp.ID(`to-two`)),
 		chromedp.WaitVisible(chromedp.ID(`screen-two`)),
 		chromedp.Sleep(200*time.Millisecond),
@@ -250,9 +242,7 @@ return {
  drawerClosed:window.__wcloses.filter(function(d){return d.name==='appwide-drawer';}).length===2,
  drawerGone:!document.querySelector('[data-cui-widget="appwide-drawer"]'),
 };})()`, &crossChain),
-	); err != nil {
-		t.Fatalf("chromedp: %v", err)
-	}
+	)
 	for k, v := range crossChain {
 		if ok, _ := v.(bool); !ok {
 			t.Errorf("cross-chain nav /one/b -> /two: %s failed (state %+v)", k, crossChain)
@@ -262,7 +252,7 @@ return {
 	// In-chain on the new chain: the reattached root sits on <body>,
 	// outside the swapped slot, so it stays put with no new event.
 	var settled bool
-	if err := chromedp.Do(ctx,
+	mustDof(t, ctx, "chromedp",
 		chromedp.Click(chromedp.ID(`to-two-b`)),
 		chromedp.WaitVisible(chromedp.ID(`screen-two-b`)),
 		chromedp.Sleep(200*time.Millisecond),
@@ -270,9 +260,7 @@ return {
 var n=window.__wopens.filter(function(d){return d.name==='appwide-panel';}).length;
 var root=document.getElementById('panel-root');
 return n===2&&root.isConnected&&root.parentElement===document.body;})()`, &settled),
-	); err != nil {
-		t.Fatalf("chromedp: %v", err)
-	}
+	)
 	if !settled {
 		t.Error("reattached panel root must stay on <body> across in-chain swaps with no new open event")
 	}

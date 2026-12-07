@@ -18,34 +18,38 @@ import (
 
 func TestFormIntercept_SubmitterPostOverrides(t *testing.T) {
 	for _, encoding := range []string{"application/json", "multipart/form-data", "text/plain"} {
-		t.Run(encoding, func(t *testing.T) {
-			var recv atomic.Pointer[formRequest]
-			base := startFormE2EServer(t, &recv)
-			ctx := chromedptest.Context(t)
-			if err := chromedp.Do(ctx,
-				chromedp.Navigate(base+"/?spa=1"), chromedp.WaitVisible(chromedp.ID(`go`)),
-				chromedp.Evaluate[chromedp.Void](fmt.Sprintf(`(() => {
-					const form = document.getElementById('f'); form.method = 'get'; form.action = '/wrong';
-					const button = document.getElementById('go'); button.name = 'format'; button.value = 'selected';
-					button.setAttribute('formmethod', 'post'); button.setAttribute('formaction', '/submit');
-					button.setAttribute('formenctype', %q);
-				})()`, encoding)),
-				chromedp.Click(chromedp.ID(`go`)), chromedp.WaitVisible(chromedp.ID(`landed`)),
-			); err != nil {
-				t.Fatal(err)
-			}
-			got := recv.Load()
-			if got == nil || got.method != "POST" || !strings.HasPrefix(got.contentType, encoding) {
-				t.Fatalf("submitter overrides were lost: %+v", got)
-			}
-			if encoding == "multipart/form-data" {
-				if got.formValues["format"] != "selected" {
-					t.Fatalf("multipart omitted the selected submitter: %+v", got)
-				}
-			} else if !strings.Contains(got.jsonBody, "selected") {
-				t.Fatalf("%s omitted the selected submitter: %+v", encoding, got)
-			}
-		})
+		t.Run(encoding, func(t *testing.T) { submitterPostOverrides(t, encoding) })
+	}
+}
+
+// submitterPostOverrides submits a GET form through a button whose
+// form* attributes ask for a POST with encoding.
+func submitterPostOverrides(t *testing.T, encoding string) {
+	var recv atomic.Pointer[formRequest]
+	base := startFormE2EServer(t, &recv)
+	ctx := chromedptest.Context(t)
+	if err := chromedp.Do(ctx,
+		chromedp.Navigate(base+"/?spa=1"), chromedp.WaitVisible(chromedp.ID(`go`)),
+		chromedp.Evaluate[chromedp.Void](fmt.Sprintf(`(() => {
+			const form = document.getElementById('f'); form.method = 'get'; form.action = '/wrong';
+			const button = document.getElementById('go'); button.name = 'format'; button.value = 'selected';
+			button.setAttribute('formmethod', 'post'); button.setAttribute('formaction', '/submit');
+			button.setAttribute('formenctype', %q);
+		})()`, encoding)),
+		chromedp.Click(chromedp.ID(`go`)), chromedp.WaitVisible(chromedp.ID(`landed`)),
+	); err != nil {
+		t.Fatal(err)
+	}
+	got := recv.Load()
+	if got == nil || got.method != "POST" || !strings.HasPrefix(got.contentType, encoding) {
+		t.Fatalf("submitter overrides were lost: %+v", got)
+	}
+	if encoding == "multipart/form-data" {
+		if got.formValues["format"] != "selected" {
+			t.Fatalf("multipart omitted the selected submitter: %+v", got)
+		}
+	} else if !strings.Contains(got.jsonBody, "selected") {
+		t.Fatalf("%s omitted the selected submitter: %+v", encoding, got)
 	}
 }
 
