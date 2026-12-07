@@ -10,57 +10,57 @@ import (
 	"github.com/chromedp/chromedp"
 )
 
+// toastFocusCase is where focus starts before a toast is dismissed:
+// on an origin button with tabIndex, with a neighbor toast or not.
+type toastFocusCase struct {
+	name     string
+	neighbor bool
+	tabIndex string
+}
+
 func TestToastDismissRestoresFocus(t *testing.T) {
 	for _, control := range []string{"dismiss", "action"} {
-		for _, testCase := range []struct {
-			name     string
-			neighbor bool
-			tabIndex string
-		}{{"external", false, "0"}, {"next", true, "0"}, {"programmatic", false, "-1"}} {
+		for _, testCase := range []toastFocusCase{{"external", false, "0"}, {"next", true, "0"}, {"programmatic", false, "-1"}} {
 			t.Run(control+"/"+testCase.name, func(t *testing.T) {
-				ctx := behaviorPage(t, startBehaviorServer(t, `<button id="origin" tabindex="`+testCase.tabIndex+`">Origin</button>`+toastStackWithTemplate(), func(mux *http.ServeMux) {
-					mux.HandleFunc("/undo", func(w http.ResponseWriter, request *http.Request) {
-						w.WriteHeader(http.StatusNoContent)
-					})
-				}))
-				if err := chromedp.Do(ctx, chromedptest.Send(emulation.SetFocusEmulationEnabled, emulation.SetFocusEmulationEnabledParams{Enabled: true})); err != nil {
-					t.Fatal(err)
-				}
-				if !pollTrue(ctx, controlsLoadedExpr(FeedbackBehaviorName)) {
-					t.Fatal("feedback did not load")
-				}
-				if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`document.getElementById('origin').focus();
-					window.__firstToast = window.__gofastr.toast({title:'First', ttl:60000, action:{label:'Undo', attrs:{'data-cui-rpc':'/undo'}}});
-					window.__firstRow = document.querySelector('[data-hui-toast-id="' + window.__firstToast + '"]');
-					window.__firstTimer = window.__gofastr._toastTimers.get(window.__firstToast);`)); err != nil {
-					t.Fatal(err)
-				}
-				if testCase.neighbor {
-					if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`window.__nextToast = window.__gofastr.toast({title:'Next'});`)); err != nil {
-						t.Fatal(err)
-					}
-				}
-				if err := chromedp.Do(ctx,
-					chromedp.Evaluate[chromedp.Void](`window.__firstRow.querySelector('[data-hui-toast-`+control+`]').focus()`),
-					chromedp.KeyEvent("\r"),
-				); err != nil {
-					t.Fatal(err)
-				}
-				if !pollTrue(ctx, `!window.__firstRow.isConnected`) {
-					t.Fatal("toast did not leave after keyboard activation")
-				}
-				expected := `document.activeElement === document.getElementById('origin')`
-				if testCase.neighbor {
-					expected = `document.activeElement === document.querySelector('[data-hui-toast-id="' + window.__nextToast + '"] [data-hui-toast-dismiss]')`
-				}
-				if !pollTrue(ctx, expected) {
-					t.Fatalf("toast dismissal dropped focus instead of returning it: %s", evalString(t, ctx, `document.activeElement.tagName`))
-				}
-				if !pollTrue(ctx, `window.__firstTimer.timer === 0 && !window.__gofastr._toastTimers.has(window.__firstToast)`) {
-					t.Fatal("returning focus rearmed a leaving toast's timer")
-				}
+				toastDismissRestoresFocus(t, control, testCase)
 			})
 		}
+	}
+}
+
+func toastDismissRestoresFocus(t *testing.T, control string, testCase toastFocusCase) {
+	ctx := behaviorPage(t, startBehaviorServer(t, `<button id="origin" tabindex="`+testCase.tabIndex+`">Origin</button>`+toastStackWithTemplate(), func(mux *http.ServeMux) {
+		mux.HandleFunc("/undo", func(w http.ResponseWriter, request *http.Request) {
+			w.WriteHeader(http.StatusNoContent)
+		})
+	}))
+	run(t, ctx, chromedptest.Send(emulation.SetFocusEmulationEnabled, emulation.SetFocusEmulationEnabledParams{Enabled: true}))
+	if !pollTrue(ctx, controlsLoadedExpr(FeedbackBehaviorName)) {
+		t.Fatal("feedback did not load")
+	}
+	run(t, ctx, chromedp.Evaluate[chromedp.Void](`document.getElementById('origin').focus();
+		window.__firstToast = window.__gofastr.toast({title:'First', ttl:60000, action:{label:'Undo', attrs:{'data-cui-rpc':'/undo'}}});
+		window.__firstRow = document.querySelector('[data-hui-toast-id="' + window.__firstToast + '"]');
+		window.__firstTimer = window.__gofastr._toastTimers.get(window.__firstToast);`))
+	if testCase.neighbor {
+		run(t, ctx, chromedp.Evaluate[chromedp.Void](`window.__nextToast = window.__gofastr.toast({title:'Next'});`))
+	}
+	run(t, ctx,
+		chromedp.Evaluate[chromedp.Void](`window.__firstRow.querySelector('[data-hui-toast-`+control+`]').focus()`),
+		chromedp.KeyEvent("\r"),
+	)
+	if !pollTrue(ctx, `!window.__firstRow.isConnected`) {
+		t.Fatal("toast did not leave after keyboard activation")
+	}
+	expected := `document.activeElement === document.getElementById('origin')`
+	if testCase.neighbor {
+		expected = `document.activeElement === document.querySelector('[data-hui-toast-id="' + window.__nextToast + '"] [data-hui-toast-dismiss]')`
+	}
+	if !pollTrue(ctx, expected) {
+		t.Fatalf("toast dismissal dropped focus instead of returning it: %s", evalString(t, ctx, `document.activeElement.tagName`))
+	}
+	if !pollTrue(ctx, `window.__firstTimer.timer === 0 && !window.__gofastr._toastTimers.has(window.__firstToast)`) {
+		t.Fatal("returning focus rearmed a leaving toast's timer")
 	}
 }
 

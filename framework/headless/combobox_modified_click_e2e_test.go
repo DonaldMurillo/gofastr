@@ -25,48 +25,18 @@ func TestComboboxMiddleClickOpensTab(t *testing.T) {
 		t.Fatal("combobox module did not load")
 	}
 	var point struct{ X, Y float64 }
-	if err := chromedp.Do(ctx,
+	run(t, ctx,
 		chromedp.Click(chromedp.ID(`links`)),
 		chromedp.Evaluate[chromedp.Void](`window.picks = 0; window.__gofastr.navigate = () => window.picks++;`),
 		chromedptest.EvalInto(`(() => { const box = document.querySelector('#links-listbox [role="option"] span').getBoundingClientRect(); return {X: box.x + box.width / 2, Y: box.y + box.height / 2}; })()`, &point),
-	); err != nil {
-		t.Fatal(err)
-	}
-	if directory := os.Getenv("GOFASTR_SCREENSHOT_DIR"); directory != "" {
-		var image []byte
-		if err := chromedp.Do(ctx, chromedptest.Into(&image, chromedp.FullScreenshot(90))); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(filepath.Join(directory, "combobox-links.png"), image, 0600); err != nil {
-			t.Fatal(err)
-		}
-	}
+	)
+	screenshotComboboxLinks(t, ctx)
 	waitCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
-	opened := make(chan target.ID, 1)
-	chromedp.ListenBrowser(waitCtx, func(event any) {
-		var info *target.Info
-		switch event := event.(type) {
-		case *target.EventTargetCreated:
-			info = event.TargetInfo
-		case *target.EventTargetInfoChanged:
-			info = event.TargetInfo
-		}
-		if info != nil && info.URL == server.srv.URL+"/birch?view=tree#leaves" {
-			select {
-			case opened <- info.TargetID:
-			default:
-			}
-		}
-	})
-	if err := chromedp.Do(ctx, chromedp.Func(func(ctx context.Context, _ *chromedp.Target) error {
-		if err := chromedp.Do(ctx, chromedptest.Send(input.DispatchMouseEvent, input.DispatchMouseEventParams{Type: input.DispatchMouseEventTypeMousePressed, X: point.X, Y: point.Y, Button: input.MouseButtonMiddle, ClickCount: 1})); err != nil {
-			return err
-		}
-		return chromedp.Do(ctx, chromedptest.Send(input.DispatchMouseEvent, input.DispatchMouseEventParams{Type: input.DispatchMouseEventTypeMouseReleased, X: point.X, Y: point.Y, Button: input.MouseButtonMiddle, ClickCount: 1}))
-	})); err != nil {
-		t.Fatal(err)
-	}
+	opened := watchOpenedTarget(waitCtx, server.srv.URL+"/birch?view=tree#leaves")
+	run(t, ctx, chromedp.Func(func(ctx context.Context, _ *chromedp.Target) error {
+		return middleClickAt(ctx, point.X, point.Y)
+	}))
 	select {
 	case targetID := <-opened:
 		if targetID == "" {
@@ -80,15 +50,56 @@ func TestComboboxMiddleClickOpensTab(t *testing.T) {
 		t.Fatal("middle-click did not open the option destination")
 	}
 	var untouched bool
-	if err := chromedp.Do(ctx, chromedptest.EvalInto(`window.picks === 0 && document.getElementById('links').value === '' && document.activeElement.id === 'links' && document.querySelector('#links-listbox a[role="option"]').tabIndex === -1`, &untouched)); err != nil {
-		t.Fatal(err)
-	}
+	run(t, ctx, chromedptest.EvalInto(`window.picks === 0 && document.getElementById('links').value === '' && document.activeElement.id === 'links' && document.querySelector('#links-listbox a[role="option"]').tabIndex === -1`, &untouched))
 	if !untouched {
 		t.Fatal("native navigation picked a value or moved combobox focus")
 	}
-	if err := chromedp.Do(ctx, chromedp.KeyEvent(kb.ArrowDown), chromedp.KeyEvent(kb.Enter), chromedp.Poll[chromedp.Void](`window.picks === 1 && document.getElementById('links').value === 'Birch'`)); err != nil {
+	run(t, ctx, chromedp.KeyEvent(kb.ArrowDown), chromedp.KeyEvent(kb.Enter), chromedp.Poll[chromedp.Void](`window.picks === 1 && document.getElementById('links').value === 'Birch'`))
+}
+
+// screenshotComboboxLinks saves the page as combobox-links.png in
+// $GOFASTR_SCREENSHOT_DIR when that is set.
+func screenshotComboboxLinks(t *testing.T, ctx context.Context) {
+	t.Helper()
+	directory := os.Getenv("GOFASTR_SCREENSHOT_DIR")
+	if directory == "" {
+		return
+	}
+	var image []byte
+	run(t, ctx, chromedptest.Into(&image, chromedp.FullScreenshot(90)))
+	if err := os.WriteFile(filepath.Join(directory, "combobox-links.png"), image, 0600); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// watchOpenedTarget reports, until ctx ends, the first browser target
+// created or changed to url.
+func watchOpenedTarget(ctx context.Context, url string) <-chan target.ID {
+	opened := make(chan target.ID, 1)
+	chromedp.ListenBrowser(ctx, func(event any) {
+		var info *target.Info
+		switch event := event.(type) {
+		case *target.EventTargetCreated:
+			info = event.TargetInfo
+		case *target.EventTargetInfoChanged:
+			info = event.TargetInfo
+		}
+		if info != nil && info.URL == url {
+			select {
+			case opened <- info.TargetID:
+			default:
+			}
+		}
+	})
+	return opened
+}
+
+// middleClickAt presses and releases the middle mouse button at x, y.
+func middleClickAt(ctx context.Context, x, y float64) error {
+	if err := chromedp.Do(ctx, chromedptest.Send(input.DispatchMouseEvent, input.DispatchMouseEventParams{Type: input.DispatchMouseEventTypeMousePressed, X: x, Y: y, Button: input.MouseButtonMiddle, ClickCount: 1})); err != nil {
+		return err
+	}
+	return chromedp.Do(ctx, chromedptest.Send(input.DispatchMouseEvent, input.DispatchMouseEventParams{Type: input.DispatchMouseEventTypeMouseReleased, X: x, Y: y, Button: input.MouseButtonMiddle, ClickCount: 1}))
 }
 
 func TestComboboxKeepsModifiedLinks(t *testing.T) {

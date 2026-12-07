@@ -121,12 +121,10 @@ func TestInterceptDrawersStackOverlapped(t *testing.T) {
 	const probe = interceptStackProbe
 	var got interceptStackBoxes
 	var shot []byte
-	if err := chromedp.Do(ctx,
+	run(t, ctx,
 		chromedptest.EvalInto(probe, &got),
 		chromedptest.Into(&shot, chromedp.CaptureScreenshot()),
-	); err != nil {
-		t.Fatal(err)
-	}
+	)
 	if len(got.Layers) != 4 {
 		t.Fatalf("want 4 layers, got %d", len(got.Layers))
 	}
@@ -142,6 +140,23 @@ func TestInterceptDrawersStackOverlapped(t *testing.T) {
 		t.Errorf("the bottom drawer is %.0fpx wide, want the %.0fpx default", got.Layers[0].W, want)
 	}
 
+	checkStackDimming(t, shot, got)
+	interceptStackShots(t, ctx, "")
+
+	run(t, ctx, chromedp.EmulateViewport(390, 844), chromedptest.EvalInto(probe, &got))
+	for i, l := range got.Layers {
+		if l.L != 0 || l.W != got.VW || l.B != got.VH {
+			t.Errorf("phone layer %d is not a full-width sheet at the bottom edge: %+v (viewport %.0fx%.0f)", i+1, l, got.VW, got.VH)
+		}
+	}
+	interceptStackShots(t, ctx, "-mobile")
+}
+
+// checkStackDimming checks, in the screenshot shot of the stack got
+// describes, that each layer's visible strip is darker than the one
+// above it.
+func checkStackDimming(t *testing.T, shot []byte, got interceptStackBoxes) {
+	t.Helper()
 	// Pixels: sample each layer's visible strip (between its own inline
 	// start and the next layer's) low in the drawer, below any text, and
 	// the top layer's surface. Deeper is darker, one step per layer.
@@ -163,17 +178,6 @@ func TestInterceptDrawersStackOverlapped(t *testing.T) {
 			t.Errorf("layer %d's strip (luma %d) is not darker than layer %d's (luma %d): every layer must dim the layers under it", i, lum[i-1], i+1, lum[i])
 		}
 	}
-	interceptStackShots(t, ctx, "")
-
-	if err := chromedp.Do(ctx, chromedp.EmulateViewport(390, 844), chromedptest.EvalInto(probe, &got)); err != nil {
-		t.Fatal(err)
-	}
-	for i, l := range got.Layers {
-		if l.L != 0 || l.W != got.VW || l.B != got.VH {
-			t.Errorf("phone layer %d is not a full-width sheet at the bottom edge: %+v (viewport %.0fx%.0f)", i+1, l, got.VW, got.VH)
-		}
-	}
-	interceptStackShots(t, ctx, "-mobile")
 }
 
 // interceptStackShots saves light and dark screenshots when
