@@ -3,6 +3,7 @@ package auth
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/DonaldMurillo/gofastr/framework"
 )
@@ -25,3 +26,41 @@ func TestCheckDeployShapeRefusesMemorySessionsOnReplicas(t *testing.T) {
 // stubDurableSessions stands for a shared store: any SessionStore that is
 // not the in-memory one.
 type stubDurableSessions struct{ SessionStore }
+
+func TestCheckDeployShapeNamesEveryMemoryStore(t *testing.T) {
+	m := New(AuthConfig{JWTSecret: "test-secret-0123456789abcdef0123", AllowInMemoryStores: true})
+	m.SetSessionStore(stubDurableSessions{m.SessionStore()})
+	m.Use(NewTwoFAPlugin(TwoFAConfig{}))
+	m.Use(NewMagicLinkPlugin(MagicLinkConfig{}))
+	got := m.CheckDeployShape(framework.DeployShape{Replicas: 2, ScaleToZero: true})
+	if len(got) != 2 || !got[0].Refuse || got[1].Refuse {
+		t.Fatalf("want a refusal and a warning: %+v", got)
+	}
+	for _, store := range []string{"2FA enrollments", "magic-link tokens"} {
+		if !strings.Contains(got[0].Problem, store) || !strings.Contains(got[1].Problem, store) {
+			t.Fatalf("%s not named: %+v", store, got)
+		}
+	}
+}
+
+// A manager set up with Init(app), never registered as a battery, is how
+// generated apps and the auth quickstart wire auth; the boot still asks it.
+func TestInitAppChecksTheDeployShape(t *testing.T) {
+	app := framework.NewApp(framework.WithoutDefaultMiddleware(),
+		framework.WithSecret("0123456789abcdef0123456789abcdef"),
+		framework.WithDeployShape(framework.DeployShape{Replicas: 2}))
+	m := New(AuthConfig{JWTSecret: "test-secret-0123456789abcdef0123", AllowInMemoryStores: true})
+	if err := m.Init(app); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- app.Start("127.0.0.1:0") }()
+	select {
+	case err := <-done:
+		if err == nil || !strings.Contains(err.Error(), "auth keeps sessions in memory") {
+			t.Fatalf("boot with memory sessions on 2 replicas: %v", err)
+		}
+	case <-time.After(30 * time.Second):
+		t.Fatal("the app served memory sessions on 2 replicas")
+	}
+}

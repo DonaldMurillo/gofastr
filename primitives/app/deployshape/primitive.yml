@@ -7,7 +7,7 @@ docs:
   - framework/docs/content/scaling.md
 invariants:
   - id: shape-option-wins-and-bad-values-fail-the-boot
-    rule: WithDeployShape wins over GOFASTR_REPLICAS, GOFASTR_DISK (read case-insensitively) and GOFASTR_SCALE_TO_ZERO, and the boot fails, before migrations, on a replica count that is not a whole number, a negative one, an unknown disk or a scale-to-zero value that is not a boolean.
+    rule: Each field WithDeployShape sets wins over its variable, and a field it leaves at the zero value is read from GOFASTR_REPLICAS, GOFASTR_DISK (read case-insensitively) or GOFASTR_SCALE_TO_ZERO, each trimmed of spaces; the boot fails, before migrations, on a replica count that is not a whole number, a negative one, an unknown disk or a scale-to-zero value that is not a boolean.
     enforced_by:
       - test: framework.TestDeployShapeFromEnv
       - test: framework.TestDeployShapeRefusesBadValues
@@ -19,6 +19,10 @@ invariants:
     rule: The check runs at the start of the boot's schema step, before versioned migrations and auto-migrate, so a refused shape leaves the database untouched and fails ./app migrate too.
     enforced_by:
       - test: framework.TestDeployShapeRefusesSQLiteOnReplicasBeforeMigrating
+  - id: check-runs-again-after-init
+    rule: The check runs a second time after InitPlugins (and the auto-migrate it may need), so a cron job, store or checker that a plugin or battery adds in Init is checked; only this final pass logs warnings, so each is logged once.
+    enforced_by:
+      - test: framework.TestDeployShapeChecksAgainAfterInit
   - id: refusals-stop-warnings-log
     rule: Every refusing finding is listed in one boot error with its fix, and every other finding is logged as a warning while the boot goes on.
     enforced_by:
@@ -26,17 +30,23 @@ invariants:
       - test: framework.TestDeployShapeWarnsWithoutFanout
       - test: framework.TestDeployShapeAllowsSQLiteOnOnePersistentReplica
   - id: core-findings
-    rule: SQLite (a file or in memory, confirmed by PRAGMA database_list) is refused on more than one replica and on an ephemeral disk; more than one replica without an app secret is refused, and without a fanout is warned; an AddCron scheduler without leader election in a process that runs workers is refused on more than one replica, and any AddCron scheduler is warned on a host that scales to zero.
+    rule: SQLite (a file or in memory, confirmed by PRAGMA database_list) is refused on more than one replica and on an ephemeral disk, and in-memory SQLite is warned on a host that scales to zero; more than one replica without an app secret is refused when a mounted host signs sessions with it (SetSessionKey or SetSessionKeys), and without a fanout is warned; an AddCron scheduler without leader election in a process that runs workers is refused on more than one replica, and any AddCron scheduler is warned on a host that scales to zero.
     enforced_by:
       - test: framework.TestDeployShapeRefusesSQLiteOnReplicasBeforeMigrating
       - test: framework.TestDeployShapeRefusesSQLiteOnEphemeralDisk
       - test: framework.TestDeployShapeReplicasNeedASecret
       - test: framework.TestDeployShapeWarnsWithoutFanout
       - test: framework.TestDeployShapeCron
+      - test: framework.TestDeployShapeWarnsInMemorySQLiteScaledToZero
   - id: plugins-and-batteries-are-asked
-    rule: Every registered plugin and battery that implements DeployShapeChecker is asked, batteries in registration order since the check runs before InitPlugins sorts them.
+    rule: Every registered plugin and battery that implements DeployShapeChecker is asked, batteries in registration order since the first pass runs before InitPlugins sorts them, then every checker added with AddDeployShapeChecker; a checker both registered and added is asked once per pass.
     enforced_by:
       - test: framework.TestDeployShapeAsksPluginsAndBatteries
+      - test: framework.TestDeployShapeAddedCheckerIsAskedOnce
+  - id: checker-panic-fails-the-boot
+    rule: A checker that panics fails the boot with an error naming its type, through callModuleSafe, as a panicking Init does.
+    enforced_by:
+      - test: framework.TestDeployShapeCheckerPanicFailsTheBoot
 decisions:
   - id: declare-the-shape-not-the-platform
     date: 2026-12-07

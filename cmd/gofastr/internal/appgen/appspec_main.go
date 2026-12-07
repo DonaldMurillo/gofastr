@@ -180,7 +180,7 @@ func writeAppSpecMainFunc(sb *strings.Builder, bp appspec.AppSpec, p appSpecMain
 	}
 	writeAppSpecMainMount(sb, bp, p)
 	writeAppSpecMainAdmin(sb, bp)
-	writeAppSpecMainStart(sb)
+	writeAppSpecMainStart(sb, p)
 	sb.WriteString("}\n\n")
 }
 
@@ -386,16 +386,20 @@ func writeAppSpecMainAdmin(sb *strings.Builder, bp appspec.AppSpec) {
 	sb.WriteString("\tfwApp.RegisterBattery(admin.New(adminCfg))\n")
 }
 
-func writeAppSpecMainStart(sb *strings.Builder) {
+func writeAppSpecMainStart(sb *strings.Builder, p appSpecMainPlan) {
 	sb.WriteString("\taddr, err := runtimeIsolation.Addr(getEnv(\"PORT\", \"localhost:8080\"))\n")
 	sb.WriteString("\tif err != nil {\n\t\tlog.Fatal(err)\n\t}\n")
 	sb.WriteString("\t// Banner fires via OnReady: only after auto-migrate, hooks, and the\n")
 	sb.WriteString("\t// port bind all succeeded. Printing before Main would announce a\n")
 	sb.WriteString("\t// server that may never come up.\n")
 	sb.WriteString("\tfwApp.OnReady(func(boundAddr string) {\n\t\tfmt.Printf(\"Server running at http://%s\\n\", boundAddr)\n\t})\n")
-	sb.WriteString("\t// framework.Main serves at addr. `./<binary> migrate` instead applies\n")
-	sb.WriteString("\t// the schema (auto-migrate and seeds) and exits without serving, for a\n")
-	sb.WriteString("\t// platform's pre-deploy step. Main exits the process when it returns.\n")
+	if p.driver == "" && p.dbURL == "" {
+		sb.WriteString("\t// framework.Main serves at addr and exits the process when it returns.\n")
+	} else {
+		sb.WriteString("\t// framework.Main serves at addr. `./<binary> migrate` instead applies\n")
+		sb.WriteString("\t// the schema (auto-migrate and seeds) and exits without serving, for a\n")
+		sb.WriteString("\t// platform's pre-deploy step. Main exits the process when it returns.\n")
+	}
 	sb.WriteString("\tframework.Main(fwApp, addr)\n")
 }
 
@@ -490,7 +494,7 @@ func writeAppSpecSeedHelpers(sb *strings.Builder) {
 	sb.WriteString("// information. Unwrap, print every field message (sorted, so the output\n")
 	sb.WriteString("// is stable), and name the row by its one-based position in the\n")
 	sb.WriteString("// app spec's seed: block. The position, never a row value, is the\n")
-	sb.WriteString("// label: this error aborts boot through log.Fatal, so its text lands\n")
+	sb.WriteString("// label: this error aborts the boot and Main prints it, so its text lands\n")
 	sb.WriteString("// in application logs, and seed rows carry admin emails and passwords.\n")
 	sb.WriteString("func seedCreateError(entity string, index int, err error) error {\n")
 	sb.WriteString("\tvar ve *crud.ValidationError\n")

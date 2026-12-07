@@ -44,22 +44,33 @@ func unionMigrateApplies(t *testing.T, dir string) {
 		}
 		return string(out), 0
 	}
-	for range 2 {
+	for i := range 2 {
 		out, code := run("migrate")
 		if code != 0 || !strings.Contains(out, "migrate: schema is up to date") || strings.Contains(out, "Server running at") {
 			t.Fatalf("the generated app's migrate exited %d:\n%s", code, out)
+		}
+		if n := unionMigrateCount(t, dbPath, `SELECT count(*) FROM currencies`); n != 1 {
+			t.Fatalf("after migrate run %d the seeded currencies table holds %d rows, want 1", i+1, n)
 		}
 	}
 	if out, code := run("migrate", "down"); code != 2 {
 		t.Fatalf("migrate down exited %d, want 2:\n%s", code, out)
 	}
+	if n := unionMigrateCount(t, dbPath, `SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'authors'`); n != 1 {
+		t.Fatalf("migrate did not create the authors table (count %d)", n)
+	}
+}
+
+func unionMigrateCount(t *testing.T, dbPath, query string) int {
+	t.Helper()
 	db, err := sql.Open("sqlite3", dbPath)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer db.Close()
 	var n int
-	if err := db.QueryRow(`SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'authors'`).Scan(&n); err != nil || n != 1 {
-		t.Fatalf("migrate did not create the authors table (count %d, err %v)", n, err)
+	if err := db.QueryRow(query).Scan(&n); err != nil {
+		t.Fatalf("%s: %v", query, err)
 	}
+	return n
 }

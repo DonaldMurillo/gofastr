@@ -79,7 +79,6 @@
 17 battery/auth/magiclink.go (*MagicLinkPlugin).sendHandler
 21 battery/auth/magiclink_reset_race_security_test.go TestMagicLinkLosesRaceToReset
 39 battery/auth/mailbox_signin.go (*AuthManager).signInMailboxOwner
-21 battery/auth/manager.go (*AuthManager).Init
 26 battery/auth/memory_erase.go registerMemoryStoreEraser
 36 battery/auth/memory_erase_security_test.go TestMemoryStoresReachedByErasure
 22 battery/auth/middleware.go RequireAuth
