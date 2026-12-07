@@ -624,6 +624,13 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- **`cmd/mutate` stops its `go test` on Ctrl-C or SIGTERM.** It used to
+  restore the file and exit while the test binary ran on to its
+  `-timeout`. On Unix it now kills that run's whole process group and
+  exits 130 within seconds; on Windows it kills only the `go` command.
+  Signal handling also starts before the package lock is taken, so a
+  signal can no longer leave a stale `.mutate.lock`, and a signal during
+  the `go list` calls stops them too.
 - **`store.JSON` defaults** are snapshotted at declaration. Editing the
   input or a returned default no longer changes later defaults or seeds,
   except through an unexported struct embedded by pointer, which stays

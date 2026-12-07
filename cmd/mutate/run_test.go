@@ -106,8 +106,8 @@ func TestBaselineAndMutantRunsGoThroughTheBoundedSeam(t *testing.T) {
 	if err != nil || len(guards) == 0 {
 		t.Fatalf("no guard in the fixture: %v", err)
 	}
-	_ = checkBaseline("./guards/", "TestX", dir, time.Minute)
-	_, _ = runMutant(path, original, guards[0], "./guards/", "TestX", dir, time.Minute, newRestoreSet())
+	_ = checkBaseline(context.Background(), "./guards/", "TestX", dir, time.Minute)
+	_, _ = runMutant(context.Background(), path, original, guards[0], "./guards/", "TestX", dir, time.Minute, newRestoreSet())
 	if len(calls) != 2 {
 		t.Fatalf("%d go test runs went through newGoTest, want 2 (the baseline and the mutant): a call site builds its own command", len(calls))
 	}
@@ -155,7 +155,7 @@ func TestPackageFilesRefusesAPackageWithOnlyTests(t *testing.T) {
 		}
 	}
 	t.Chdir(dir)
-	if _, files, err := packageFiles("."); err == nil {
+	if _, files, err := packageFiles(context.Background(), "."); err == nil {
 		t.Fatalf("a package with no source file resolved to %q: the run would test nothing and exit green", files)
 	}
 }
