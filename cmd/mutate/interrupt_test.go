@@ -3,6 +3,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"flag"
 	"os"
@@ -258,5 +259,81 @@ func TestSignalRightAfterTheLockLeavesNoLock(t *testing.T) {
 	}
 	if strings.Contains(output.String(), "did not finish") {
 		t.Errorf("the cancelled baseline was reported as one that ran too long:\n%s", output.String())
+	}
+}
+
+// hangingGo puts a go on PATH that marks the given file and sleeps when
+// its arguments contain hang, and runs the real go otherwise; the sleep is
+// a child, so it holds the output pipe after the script is killed.
+func hangingGo(t *testing.T, hang, marker string) {
+	t.Helper()
+	real, err := exec.LookPath("go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	script := "#!/bin/sh\ncase \"$*\" in *'" + hang + "'*) ;; *) exec '" + real + "' \"$@\" ;; esac\n" +
+		"echo started > '" + marker + "'\nsleep 60\n"
+	if err := os.WriteFile(filepath.Join(dir, "go"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+}
+
+func TestASignalStopsARunningGoList(t *testing.T) {
+	calls := map[string]func(context.Context) error{
+		"packageFiles": func(ctx context.Context) error { _, _, err := packageFiles(ctx, "."); return err },
+		"moduleDir":    func(ctx context.Context) error { _, err := moduleDir(ctx); return err },
+	}
+	for name, call := range calls {
+		marker := filepath.Join(t.TempDir(), "started")
+		hangingGo(t, "list", marker)
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan error, 1)
+		go func() { done <- call(ctx) }()
+		waitForMarker(t, marker)
+		cancel()
+		select {
+		case err := <-done:
+			if err == nil {
+				t.Errorf("%s cancelled mid go list returned no error", name)
+			}
+		case <-time.After(20 * time.Second):
+			t.Fatalf("%s did not return within 20s of a signal while go list ran", name)
+		}
+	}
+}
+
+func waitForMarker(t *testing.T, marker string) {
+	t.Helper()
+	for deadline := time.Now().Add(30 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+		if _, err := os.Stat(marker); err == nil {
+			return
+		}
+	}
+	t.Fatalf("the fake go list never started (%s)", marker)
+}
+
+func TestASignalDuringModuleDirLeavesNoLock(t *testing.T) {
+	if os.Getenv("GOFASTR_MUTATE_TEST_LISTSIG") != "" {
+		flag.CommandLine = flag.NewFlagSet("mutate", flag.ExitOnError)
+		os.Args = []string{"mutate", "."}
+		os.Exit(run())
+	}
+	fixture := writeGuardFixture(t, interruptGuardTest)
+	marker := filepath.Join(t.TempDir(), "started")
+	hangingGo(t, "list -m", marker)
+	command, output := startMutateIn(t, fixture, "TestASignalDuringModuleDirLeavesNoLock", "GOFASTR_MUTATE_TEST_LISTSIG")
+	waitForMarker(t, marker)
+	if err := command.Process.Signal(syscall.SIGTERM); err != nil {
+		t.Fatal(err)
+	}
+	err := waitExited(t, command, output, 20*time.Second)
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) || exit.ExitCode() != 130 {
+		t.Fatalf("run signalled during go list -m ended with %v, want exit 130\n%s", err, output.String())
+	}
+	if _, err := os.Stat(filepath.Join(fixture, ".mutate.lock")); err == nil {
+		t.Errorf("a signal during go list -m left the lock behind\n%s", output.String())
 	}
 }

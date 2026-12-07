@@ -80,9 +80,10 @@ invariants:
       - test: cmd/mutate.TestInterruptStopsTheRunningGoTest
       - test: cmd/mutate.TestSignalRightAfterTheLockLeavesNoLock
   - id: a-signal-stops-go-list
-    rule: The go list calls that find the package and the module root run under the same context as the go test runs, so a signal that lands during either one ends the run instead of waiting for go list.
+    rule: The go list calls that find the package and the module root run under the run's context with a WaitDelay, so a signal that lands while either one runs ends the run within seconds and releases the lock instead of waiting for go list.
     enforced_by:
-      - test: cmd/mutate.TestASignalStopsTheGoListCalls
+      - test: cmd/mutate.TestASignalStopsARunningGoList
+      - test: cmd/mutate.TestASignalDuringModuleDirLeavesNoLock
   - id: signals-are-handled-before-the-lock
     rule: Signal handling starts before the package lock is taken, so a signal that arrives once the lock exists ends the run through its unlock and never leaves .mutate.lock behind.
     enforced_by:
