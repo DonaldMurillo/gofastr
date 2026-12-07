@@ -79,7 +79,6 @@
 17 battery/auth/magiclink.go (*MagicLinkPlugin).sendHandler
 21 battery/auth/magiclink_reset_race_security_test.go TestMagicLinkLosesRaceToReset
 39 battery/auth/mailbox_signin.go (*AuthManager).signInMailboxOwner
-21 battery/auth/manager.go (*AuthManager).Init
 26 battery/auth/memory_erase.go registerMemoryStoreEraser
 36 battery/auth/memory_erase_security_test.go TestMemoryStoresReachedByErasure
 22 battery/auth/middleware.go RequireAuth
@@ -656,7 +655,6 @@
 19 cmd/gofastr/internal/appgen/appspec_forms.go appSpecEntityFormExpr
 18 cmd/gofastr/internal/appgen/appspec_layout_blocks_test.go TestHTMLImportIgnoresCopy
 24 cmd/gofastr/internal/appgen/appspec_login_synth_test.go TestAppSpecSynthesizesLoginScreenWhenAuthHasNone
-54 cmd/gofastr/internal/appgen/appspec_main.go RenderAppSpecMain
 20 cmd/gofastr/internal/appgen/appspec_screens.go appSpecEntityListExpr
 21 cmd/gofastr/internal/appgen/appspec_screens.go appSpecScreenBody
 19 cmd/gofastr/internal/appgen/appspec_screens.go appSpecScreenInvalidation
@@ -786,7 +784,6 @@
 21 cmd/gofastr/internal/appgen/relation_hidden_security_test.go TestHiddenRelationSurvivesGeneration
 45 cmd/gofastr/internal/appgen/sdk_wire_shape_test.go TestSDKShapesMatchCRUDResponse
 16 cmd/gofastr/internal/appgen/sdk_wire_shape_test.go goStructTags
-37 cmd/gofastr/internal/appgen/union_app_test.go TestUnionApp
 30 cmd/gofastr/internal/appgen/unmount.go BuildUnmountCopy
 17 cmd/gofastr/internal/appgen/view_stubs_impl.go fillViewStubs
 29 cmd/gofastr/internal/appgen/view_stubs_test.go TestViewStubsAddFiles
@@ -3619,7 +3616,6 @@
 25 internal/testapps/ecommerce/app/entities/client/client.go encodeMultipart
 21 internal/testapps/ecommerce/app/entities/client/client.go sseLineSplitter
 32 internal/testapps/ecommerce/app/entities/order_totals_hooks.go registerOrderTotalsHooks
-28 internal/testapps/ecommerce/app/main.go main
 16 internal/testapps/ecommerce/app/main.go resolveSeedRefs
 33 internal/testapps/ecommerce/app/order_prices_security_test.go TestOrderPricesComeFromProducts
 34 internal/testapps/ecommerce/app/orderitem_relwrite_security_test.go TestOrderItemRelOwnTargetOnly

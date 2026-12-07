@@ -85,6 +85,7 @@ GoFastr reads config from real process environment variables. `NewApp` also load
 | `APP_ENV` | Adds `.env.<APP_ENV>` to the dotenv load order whenever set. |
 | `GOFASTR_SECRET` | HMAC signing key (≥32 chars) for `uihost` session tokens. Set it (or `framework.WithSecret`) before running multiple replicas; required with `WithFanout`. |
 | `GOFASTR_SECRET_PREVIOUS` | Comma-separated previous `GOFASTR_SECRET` values for zero-downtime key rotation. |
+| `GOFASTR_REPLICAS`, `GOFASTR_DISK`, `GOFASTR_SCALE_TO_ZERO` | The [deploy shape](#deploy-shape-check-the-setup-against-the-host) the boot checks the setup against. |
 | `AuthConfig.JWTSecret` | Required in production (`DevMode=false`) when using `battery/auth`; `Init` fails closed if empty. |
 
 ### Rotating secrets without logging everyone out
@@ -107,7 +108,7 @@ Pass versioned migrations to the app with `framework.WithMigrations` and end `ma
 ./app migrate     # apply the schema and exit without serving (same as: ./app migrate up)
 ```
 
-`./app migrate` runs the same database steps as a boot: versioned migrations, then auto-migrate, seeds and the schema batteries add in `Init`. It exits `0` when the schema is current, `1` when a step fails, the app has no database or a signal stops it first, and `2` on any other `migrate` argument or when `migrate` is not the first argument. It needs no `gofastr` CLI and no shell, so it works as a platform's pre-deploy or release command in the distroless image above. `gofastr init` scaffolds `main.go` this way. See [Migrations](migrations.md#versioned-migrations-in-the-app-binary) for the code.
+`./app migrate` runs the same database steps as a boot: versioned migrations, then auto-migrate, seeds and the schema batteries add in `Init`. It exits `0` when the schema is current, `1` when a step fails, the app has no database or a signal stops it first, and `2` on any other `migrate` argument or when `migrate` is not the first argument. It needs no `gofastr` CLI and no shell, so it works as a platform's pre-deploy or release command in the distroless image above. `gofastr init` and `gofastr generate app` both end `main.go` with `framework.Main`. A generated app passes no `WithMigrations`, so its `./app migrate` applies auto-migrate and seeds only; add `WithMigrations` to `main.go` to apply files from `gofastr migrate generate` too. What `main` does before `framework.Main` (open the database, `WithAuditLog`, `authMgr.Init`) runs for every argument, and a panic there exits `2` like a bad argument. See [Migrations](migrations.md#versioned-migrations-in-the-app-binary) for the code.
 
 Run it before the new release starts serving. Postgres takes an advisory lock and SQLite a lease row, so replicas that boot at the same time still apply each migration once.
 
@@ -223,6 +224,65 @@ Note that `WriteTimeout` still caps the whole response, so a route budget above 
 
 Because `WriteTimeout` bounds an entire response, SSE streams reconnect when it lapses. On `/__gofastr/sse`, `EventSource` reconnects automatically, so the 60s default works out of the box. For long-lived presence streams where you want fewer reconnects, raise `WriteTimeout` or set it to `0`. Flushing responses already bypass the per-request `Timeout` middleware (see [Reactivity](reactivity.md)).
 
+## Deploy shape: check the setup against the host
+
+Hosts differ in three ways that change how an app must be set up: how many copies of the app run at once, whether the disk keeps its files across a redeploy, and whether the host stops the app when no requests come. Tell the app with environment variables:
+
+```bash
+export GOFASTR_REPLICAS=2          # copies that run at once
+export GOFASTR_DISK=ephemeral      # or persistent: a server's disk or a mounted volume
+export GOFASTR_SCALE_TO_ZERO=true  # the host stops the app while it is idle
+```
+
+On a platform, set them in its environment settings or `.env`.
+
+`GOFASTR_REPLICAS=0` or unset leaves the count undeclared. Each process declares the count of its own kind: a single `GOFASTR_ROLE=worker` process next to 3 serve replicas sets `GOFASTR_REPLICAS=1`, or its cron is refused.
+
+Or declare it in code. A field set in `WithDeployShape` overrides its variable; a field left at its zero value is read from the variable:
+
+<!-- gofastr:compile
+import "github.com/DonaldMurillo/gofastr/framework"
+-->
+```go
+app := framework.NewApp(
+	framework.WithDeployShape(framework.DeployShape{Replicas: 2, Disk: framework.DiskEphemeral}),
+)
+framework.Main(app, ":8080")
+```
+
+The app checks its database against the shape before migrations, and the rest of its setup after every plugin and battery `Init`, which can add cron jobs or replace stores. A refusal stops the boot with an error that names each problem and its fix, so `./app migrate` in a pre-deploy step fails before the new release goes live. A warning is logged and the boot goes on. An app that declares no shape is not checked.
+
+| Setup | Shape | Result |
+| --- | --- | --- |
+| SQLite database (file or in-memory) | more than 1 replica | refused: each copy has its own data |
+| SQLite database | ephemeral disk | refused: the data is lost on redeploy |
+| In-memory SQLite database | scales to zero | warning: the data is lost at each stop |
+| A mounted UI host (`uihost`) with no `GOFASTR_SECRET` or `WithSecret` | more than 1 replica | refused: sessions signed on one replica fail on the others |
+| `AddCron` scheduler without `WithLeaderElection`, in a process that runs workers | more than 1 replica | refused: each job runs once per replica |
+| `battery/auth` with any in-memory store (sessions, 2FA, passkeys, link and code tokens), `AllowInMemoryStores` or not | more than 1 replica | refused: users are signed out, lose 2FA or get invalid links on another replica |
+| `battery/auth` with any in-memory store | scales to zero | warning: the stores are emptied at each stop |
+| No `WithFanout` | more than 1 replica | warning: SSE push reaches only the browsers on the replica that sent it |
+| `AddCron` scheduler | scales to zero | warning: jobs do not fire while the app is stopped |
+
+A plugin or battery adds its own checks by implementing `framework.DeployShapeChecker`. A component the app sets up without registering it, as `authMgr.Init(app)` does, is added with `app.AddDeployShapeChecker(c)`. A checker that panics fails the boot with an error that names it.
+
+<!-- gofastr:compile
+import "github.com/DonaldMurillo/gofastr/framework"
+type uploads struct{ local bool }
+-->
+```go
+func (u *uploads) CheckDeployShape(s framework.DeployShape) []framework.DeployFinding {
+	if !u.local || s.Disk != framework.DiskEphemeral {
+		return nil
+	}
+	return []framework.DeployFinding{{
+		Refuse:  true,
+		Problem: "Uploads on the local disk are lost on every redeploy.",
+		Fix:     "Store uploads in S3-compatible storage.",
+	}}
+}
+```
+
 ## Multi-replica deployments, health & metrics
 
 - **Scaling out:** Sessions, rate limits, cron, in-memory queues, and SSE push are process-local by default. See [Horizontal scaling](scaling.md) before running more than one replica.
@@ -234,6 +294,7 @@ Because `WriteTimeout` bounds an entire response, SSE streams reconnect when it 
 - [ ] `CGO_ENABLED` matches your DB driver (`0` for `pgx`/`modernc`, `1` for `go-sqlite3`).
 - [ ] `AuthConfig.JWTSecret` set from env (not dev fallback).
 - [ ] `GOFASTR_SECRET` set before running multiple replicas (required with `WithFanout`).
+- [ ] `GOFASTR_REPLICAS` and `GOFASTR_DISK` set to what the host gives the app, so the boot refuses a setup that does not fit it ([deploy shape](#deploy-shape-check-the-setup-against-the-host)).
 - [ ] Migrations run as a deploy step (`./app migrate` or `gofastr migrate up`), or additive auto-migrate accepted for a single replica.
 - [ ] `/healthz` and `/readyz` wired in your orchestrator; `/metrics` restricted to internal network.
 - [ ] TLS terminated at ingress or configured via `framework.WithTLS`.
