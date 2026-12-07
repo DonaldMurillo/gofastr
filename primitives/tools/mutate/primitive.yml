@@ -78,7 +78,7 @@ invariants:
     rule: On Unix every go test run starts in a process group of its own and is killed as a group when cancelled, so after SIGINT or SIGTERM no test binary runs on and the run exits within seconds (elsewhere only the go command is killed); a run cut short that way is never reported as a harness problem or as a baseline that ran too long.
     enforced_by:
       - test: cmd/mutate.TestInterruptStopsTheRunningGoTest
-      - test: cmd/mutate.TestSignalRightAfterTheLockLeavesNoLock
+      - test: cmd/mutate.TestInterruptStopsTheBaselineGoTest
   - id: a-signal-stops-go-list
     rule: The go list calls that find the package and the module root run under the run's context with a WaitDelay, so a signal that lands while either one runs ends the run within seconds and releases the lock instead of waiting for go list.
     enforced_by:
