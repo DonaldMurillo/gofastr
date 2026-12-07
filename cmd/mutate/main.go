@@ -89,7 +89,7 @@ func run() int {
 // ctx, which kills the go test in flight, and the run returns through
 // the deferred unlock like any other.
 func runPackage(ctx context.Context, pkg string, opts options, restoreAll *restoreSet) int {
-	dir, files, err := packageFiles(pkg)
+	dir, files, err := packageFiles(ctx, pkg)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
@@ -103,7 +103,7 @@ func runPackage(ctx context.Context, pkg string, opts options, restoreAll *resto
 	defer unlock()
 	lockTaken()
 
-	root, err := moduleDir()
+	root, err := moduleDir(ctx)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
@@ -297,6 +297,12 @@ func goTest(ctx context.Context, moduleRoot string, args []string) *exec.Cmd {
 	return cmd
 }
 
+func goList(ctx context.Context, args ...string) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, "go", append([]string{"list"}, args...)...)
+	cmd.WaitDelay = 5 * time.Second
+	return cmd
+}
+
 func checkBaseline(parent context.Context, pkg, run, moduleRoot string, timeout time.Duration) error {
 	ctx, cancel := context.WithTimeout(parent, timeout+baselineBuildGrace)
 	defer cancel()
@@ -440,8 +446,8 @@ func restore(path string, original []byte) {
 	}
 }
 
-func moduleDir() (string, error) {
-	out, err := exec.Command("go", "list", "-m", "-f", "{{.Dir}}").Output()
+func moduleDir(ctx context.Context) (string, error) {
+	out, err := goList(ctx, "-m", "-f", "{{.Dir}}").Output()
 	if err != nil {
 		return "", fmt.Errorf("locate module root: %w", err)
 	}
@@ -456,8 +462,8 @@ func truncate(s string) string {
 	return s
 }
 
-func packageFiles(pkg string) (string, []string, error) {
-	out, err := exec.Command("go", "list", "-json", pkg).Output()
+func packageFiles(ctx context.Context, pkg string) (string, []string, error) {
+	out, err := goList(ctx, "-json", pkg).Output()
 	if err != nil {
 		return "", nil, fmt.Errorf("go list %s: %w", pkg, err)
 	}

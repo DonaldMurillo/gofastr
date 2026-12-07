@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -340,7 +341,7 @@ func TestRestoreSetIsSafeUnderConcurrentUse(t *testing.T) {
 // it broke. This tool rewrites source files in place, so a mis-parsed file set
 // is the one failure it must refuse before doing any work.
 func TestPackageFilesRejectsAMultiPackagePattern(t *testing.T) {
-	_, _, err := packageFiles("github.com/DonaldMurillo/gofastr/cmd/...")
+	_, _, err := packageFiles(context.Background(), "github.com/DonaldMurillo/gofastr/cmd/...")
 	if err == nil {
 		t.Fatal("a wildcard matching several packages must be refused, not parsed")
 	}
@@ -354,7 +355,7 @@ func TestPackageFilesRejectsAMultiPackagePattern(t *testing.T) {
 // The single-package path still resolves, and the directory it returns is a
 // directory rather than the first source file.
 func TestPackageFilesResolvesOnePackage(t *testing.T) {
-	dir, files, err := packageFiles("github.com/DonaldMurillo/gofastr/cmd/mutate")
+	dir, files, err := packageFiles(context.Background(), "github.com/DonaldMurillo/gofastr/cmd/mutate")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -404,7 +405,7 @@ func TestPackageFilesHandlesANewlineInAFilename(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = os.Chdir(cwd) })
 
-	gotDir, files, err := packageFiles(".")
+	gotDir, files, err := packageFiles(context.Background(), ".")
 	if err != nil {
 		t.Fatalf("packageFiles: %v", err)
 	}

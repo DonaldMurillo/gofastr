@@ -75,10 +75,14 @@ invariants:
       - test: cmd/mutate.TestRestoreSetRefusesNewMutantsOnceStopping
       - test: cmd/mutate.TestRestoreSetIsSafeUnderConcurrentUse
   - id: interrupt-kills-the-go-test
-    rule: Every go test run starts in a process group of its own where the OS has them and is killed as a group when cancelled, so after SIGINT or SIGTERM no test binary runs on and the run exits within seconds; a run cut short that way is never reported as a harness problem or as a baseline that ran too long.
+    rule: On Unix every go test run starts in a process group of its own and is killed as a group when cancelled, so after SIGINT or SIGTERM no test binary runs on and the run exits within seconds (elsewhere only the go command is killed); a run cut short that way is never reported as a harness problem or as a baseline that ran too long.
     enforced_by:
       - test: cmd/mutate.TestInterruptStopsTheRunningGoTest
       - test: cmd/mutate.TestSignalRightAfterTheLockLeavesNoLock
+  - id: a-signal-stops-go-list
+    rule: The go list calls that find the package and the module root run under the same context as the go test runs, so a signal that lands during either one ends the run instead of waiting for go list.
+    enforced_by:
+      - test: cmd/mutate.TestASignalStopsTheGoListCalls
   - id: signals-are-handled-before-the-lock
     rule: Signal handling starts before the package lock is taken, so a signal that arrives once the lock exists ends the run through its unlock and never leaves .mutate.lock behind.
     enforced_by:
