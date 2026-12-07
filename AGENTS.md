@@ -51,3 +51,9 @@ it, is its registry entry.
 14. One implementation per job; a copy stays only where code cannot be shared: `tools.primitives.registry/no-twin-waits-to-be-merged`, `tools.dupl/only-listed-groups-pass`.
 
 Rules 10 to 13, and 7 to 9 at length, are in `docs/contributing.md`.
+
+## Code Review Rules
+
+For automatic and requested GitHub pull request reviews, Codex must read
+[the GoFastr Codex review guide](docs/codex-code-review.md) and apply the
+checks relevant to the changed files.

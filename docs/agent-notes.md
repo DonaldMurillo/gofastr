@@ -1,5 +1,14 @@
 # Implementation regression notes
 
+## 2026-12-07 - Ground Codex review rules in past findings
+
+- **Scope** — GoFastr GitHub pull request reviews.
+- **Trigger** — Repeated review fixes prompted a repository-specific checklist.
+- **Approach** — Sampled 47 merged PRs with GitHub GraphQL, using review threads, review bodies, author dispositions, and fix commits. The sample emphasized recent changes and known review follow-ups.
+- **Evidence** — The [Codex review guide](codex-code-review.md) links to examples for each check.
+- **Next time** — Verify a linked-file rule with a representative PR whose finding depends on a check stated only in the linked guide.
+- **Status** — Active.
+
 ## 2026-11-20 - Recheck the lease recovery handshake in isolation
 
 - Scope: framework process-module supervisor.
