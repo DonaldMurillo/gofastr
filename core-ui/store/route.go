@@ -10,7 +10,7 @@ import (
 func declareRoute(name string) *Slice[string] {
 	full := "route." + name
 	validateNameChars(full)
-	register(full, ScopePage, "")
+	register(full, ScopePage, "", "")
 	return &Slice[string]{name: full, scope: ScopePage, def: ""}
 }
 
