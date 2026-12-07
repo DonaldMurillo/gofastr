@@ -1581,7 +1581,6 @@
 41 core/markdown/parser.go renderList
 18 core/markdown/xss_security_test.go TestMarkdown_TableAlignClassFixedSet
 16 core/markdown/xss_security_test.go TestMarkdown_TableCellsEscapeInline
-16 core/mcp/app.go (*Server).RegisterApp
 38 core/mcp/callback_error_parity_test.go TestCallbackErrorAnswersAlikeOnEveryMethod
 20 core/mcp/callback_log_security_test.go TestCallbackPanicsAreLogged
 25 core/mcp/gate_oracle_security_test.go TestGatedItemAnswersAsUnknown

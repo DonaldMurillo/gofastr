@@ -35,6 +35,69 @@ few lines, and link the PR or the docs page for the rest.
   `gofastr init` scaffolds both. See
   [Migrations](framework/docs/content/migrations.md#versioned-migrations-in-the-app-binary),
   [#1041](https://github.com/DonaldMurillo/gofastr/pull/1041).
+
+- **`core/mcp/openai`: OpenAI MCP Extensions metadata**
+  ([agent-host](framework/docs/content/agent-host.md)).
+  `openai.Entrypoints(openai.Global(), openai.Thread(), openai.File(".json"))`
+  builds `AppConfig.ToolMeta`, and `openai.DisplayMetadata` builds
+  `openai/ui` display modes (`openai.Inline`, `openai.Fullscreen`) for
+  `mcp.WithResourceMeta`. Both return an error for a declaration the spec
+  or the package refuses. `core/mcp` never imports the package
+  ([#1031](https://github.com/DonaldMurillo/gofastr/pull/1031)).
+
+- **MCP extension capabilities and the OpenAI host bridge**
+  ([mcp](framework/docs/content/mcp.md),
+  [agent-host](framework/docs/content/agent-host.md)).
+  `Server.RegisterExtension(name, capability)` advertises a capability under
+  `capabilities.extensions` in `initialize` and `server/discover`; nothing is
+  advertised until one is registered. `mcp.AppConfig.ResourceMeta` adds UI
+  resource metadata, such as `openai.DisplayMetadata`, through `RegisterApp`
+  and `WithMCPApp`; CSP and permissions stay in their own fields.
+  `openai.BridgeJS()` is an opt-in widget script for drafts that never send,
+  labeled model context and app-relative deep links, and it refuses any
+  action the host does not advertise
+  ([#1032](https://github.com/DonaldMurillo/gofastr/pull/1032)).
+
+- **OpenAI native settings and composer mentions**
+  ([agent-host](framework/docs/content/agent-host.md),
+  [mcp](framework/docs/content/mcp.md)).
+  `openai.RegisterSettings(server, openai.SettingsConfig{...})` installs a
+  read tool and an update tool for `openai.Setting` fields and advertises
+  `openai/settings`; `openai.RegisterMentions(server, openai.MentionsConfig{...})`
+  installs a read-only, app-visible search tool that returns `openai.Mention`
+  resource links and advertises `openai/mentions`. Every gate is required.
+  `mcp.ValidateToolArguments` checks a value against the schema subset
+  `tools/call` enforces
+  ([#1036](https://github.com/DonaldMurillo/gofastr/pull/1036)).
+
+- **OpenAI file entrypoints and widget WebMCP**
+  ([agent-host](framework/docs/content/agent-host.md)).
+  `openai.FileInputSchema()` describes a file entrypoint's arguments and
+  `openai.ParseFileInput(args)` returns its `openai.FileInput` (a display
+  name and an opaque host `resourceUri`) without resolving it; a name with a
+  path separator, `.` or `..`, or a URI that is a local path or a `file:` URL
+  is refused. `openai.FileBridgeJS()` adds two opt-in widget globals:
+  `window.__gofastrOpenAIFile` reads and saves the host file by its exact URI,
+  only after an explicit confirmation and against the version last read, and
+  `window.__gofastrOpenAIWebMCP` lists an explicit set of read-only tools on
+  `document.modelContext`, each run through `app.callTool`
+  ([#1037](https://github.com/DonaldMurillo/gofastr/pull/1037)).
+
+- **Form elicitation for 2026-07-28 tool calls**
+  ([agent-host](framework/docs/content/agent-host.md#modern-form-elicitation)).
+  `mcp.ElicitForm(ctx, mcp.FormConfig{...})` lets a tool handler ask the user
+  to fill in a form: the first call returns a pending result with
+  `resultType: input_required`, and the client's retry returns a validated
+  `mcp.FormAnswer` (`accept`, `decline` or `cancel`).
+  `mcp.SupportsForm(ctx, extended)` says whether the client declared form
+  elicitation (and, with `extended`, `openai/elicitation`); without it
+  `ElicitForm` answers -32021. The request state is a signed, expiring token
+  bound to the caller, tool, arguments and form. It can be replayed until it
+  expires, so make side effects idempotent. Only the tool the client called
+  can ask a form: a tool run through `CallTool` from another tool's handler
+  gets -32603
+  ([#1038](https://github.com/DonaldMurillo/gofastr/pull/1038)).
+
 - **`dotenv.SplitAssignment`, `dotenv.ParseLiteralValue` and
   `dotenv.ValidateLine`.** Split an assignment with an optional `export`
   prefix, read its quotes and escapes without expanding variable references,
