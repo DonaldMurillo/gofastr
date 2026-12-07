@@ -42,6 +42,55 @@ func TestHandBootedChromeKeepsLaunchAllowance(t *testing.T) {
 	}
 }
 
+// TestLibraryChromeStartIsBounded: library code that boots Chrome bounds
+// the start with StartWithin, or is listed in startUnderDeadline. Over the pipe transport chromedp waits for Chrome's first answer with
+// no limit, so a Chrome that starts and never answers would hang the a11y
+// audit or the eval runner forever.
+//
+//gofastr:test-reads *.go importers:github.com/chromedp/chromedp
+func TestLibraryChromeStartIsBounded(t *testing.T) {
+	root := filepath.Join("..", "..")
+	var bad []string
+	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			return skipUnscannedDir(root, path, d.Name())
+		}
+		if !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+			return nil
+		}
+		if _, ok := startUnderDeadline[filepath.ToSlash(path)]; ok {
+			return nil
+		}
+		src, err := os.ReadFile(path)
+		if err == nil && lacksStartBound(string(src)) {
+			bad = append(bad, path)
+		}
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range bad {
+		t.Errorf("%s starts Chrome with no limit on the wait: start it with chromedptest.StartWithin", p)
+	}
+}
+
+// startUnderDeadline lists library files whose Chrome lives entirely
+// under a context deadline, which kills Chrome with it, so a hung start
+// ends there. Keys are paths from this package's directory.
+var startUnderDeadline = map[string]string{
+	"../../battery/print/chromepdf/chromepdf.go": "each render, start included, runs under opts.Timeout and Chrome exits with it",
+}
+
+// lacksStartBound reports whether a file boots Chrome more times than it
+// starts one through StartWithin.
+func lacksStartBound(src string) bool {
+	return strings.Count(src, "chromedp.NewExecAllocator(") > strings.Count(src, "StartWithin(")
+}
+
 // skipUnscannedDir answers filepath.SkipDir for a directory the gate
 // does not read, and nil for one it walks into.
 func skipUnscannedDir(root, path, name string) error {

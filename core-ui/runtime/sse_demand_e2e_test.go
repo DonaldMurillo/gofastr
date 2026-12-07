@@ -26,7 +26,7 @@ import (
 // sseNetLog records every /__gofastr/sse request the page makes and
 // which of them the browser reported finished (loadingFinished or
 // loadingFailed — the latter is how a client-closed EventSource shows
-// up). Attach with chromedp.ListenTarget BEFORE the navigate.
+// up). Attach with chromedp.Listen BEFORE the navigate.
 type sseNetLog struct {
 	mu       sync.Mutex
 	opened   []string          // request URLs, in order

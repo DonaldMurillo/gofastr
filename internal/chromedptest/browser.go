@@ -12,7 +12,6 @@ import (
 	"slices"
 	"strconv"
 	"sync"
-	"time"
 
 	"github.com/chromedp/chromedp"
 )
@@ -121,13 +120,7 @@ func launch(cfg config, key string, reap bool) (*browser, error) {
 	ctx, cancel := chromedp.NewContext(allocCtx)
 	b := &browser{key: key, ctx: ctx, cancel: cancel, allocCancel: allocCancel, dataDir: dir}
 
-	started := make(chan error, 1)
-	go func() { started <- chromedp.Do(ctx) }()
-	select {
-	case err = <-started:
-	case <-time.After(cfg.startTimeout):
-		err = fmt.Errorf("no answer within %v", cfg.startTimeout)
-	}
+	err = StartWithin(ctx, cfg.startTimeout)
 	if err == nil && reap {
 		err = b.startReaper()
 	}
