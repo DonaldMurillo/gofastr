@@ -26,6 +26,23 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Added
 
+- **Deploy shape: the boot refuses a setup the host breaks.** Set
+  `GOFASTR_REPLICAS`, `GOFASTR_DISK` (`persistent` or `ephemeral`) and
+  `GOFASTR_SCALE_TO_ZERO`, or `framework.WithDeployShape`, and the app
+  checks its own setup at boot, before migrations and again after every
+  plugin and battery `Init`: SQLite on more than one replica or on an
+  ephemeral disk, a UI host on more than one replica without an app
+  secret, an `AddCron` scheduler without leader election on more than one
+  replica, and any `battery/auth` in-memory store (sessions, 2FA,
+  passkeys, link and code tokens) on more than one replica stop the boot
+  with the fix; no fanout across replicas, and cron, in-memory SQLite or
+  in-memory auth stores on a host that scales to zero log a warning. A
+  plugin or battery adds checks with `framework.DeployShapeChecker`, and
+  a component set up without registering adds itself with
+  `App.AddDeployShapeChecker`. An app that declares no shape is not
+  checked. See
+  [Deploy shape](framework/docs/content/deploy.md#deploy-shape-check-the-setup-against-the-host).
+
 - **`framework.WithMigrations` and `framework.Main`: the app binary runs
   its own migrations.** `WithMigrations(register)` gives the app its
   versioned migrations; `Start` applies them before auto-migrate.
@@ -350,6 +367,12 @@ few lines, and link the PR or the docs page for the rest.
   ([#992](https://github.com/DonaldMurillo/gofastr/pull/992)).
 
 ### Changed
+
+- **`gofastr generate app` writes `main.go` ending with `framework.Main`.**
+  The built binary now runs `./app migrate` (auto-migrate and seeds, then
+  exit without serving), like a `gofastr init` project. A generated
+  `main.go` from an earlier release keeps calling `Start` until it is
+  regenerated or edited by hand.
 
 - **`gofastr deploy` builds for 32-bit ARM servers** (`armv6l`,
   `armv7l`, `armv8l`), so it covers every Raspberry Pi

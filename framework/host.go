@@ -165,6 +165,9 @@ func (a *App) bootSchema(web *httpHost) (stop bool, err error) {
 		web.prepare()
 	}
 
+	if err := a.checkDeployShape(a.appCtx, false); err != nil {
+		return true, err
+	}
 	if err := a.runVersionedMigrations(); err != nil {
 		return true, err
 	}
@@ -189,6 +192,9 @@ func (a *App) bootSchema(web *httpHost) (stop bool, err error) {
 		if err := a.migrateAndSeed(); err != nil {
 			return true, fmt.Errorf("after init plugins: %w", err)
 		}
+	}
+	if err := a.checkDeployShape(a.appCtx, true); err != nil {
+		return true, err
 	}
 	if web == nil {
 		if err := a.refuseReadyHooks(); err != nil {

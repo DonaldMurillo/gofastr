@@ -1,6 +1,9 @@
 package appgen
 
 import (
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"strings"
 	"testing"
 
@@ -106,6 +109,34 @@ func TestFontsBootCheckEmitted(t *testing.T) {
 	if !strings.Contains(main, "static/fonts/test-sans.woff2") || !strings.Contains(main, "os.Stat(fontFile)") {
 		t.Fatalf("main.go should boot-check the font file:\n%s", main)
 	}
+	if !mainFuncCalls(t, main, "warnMissingWebfonts") {
+		t.Fatalf("main() never calls warnMissingWebfonts, so the font check does not run at boot:\n%s", main)
+	}
+}
+
+// mainFuncCalls reports whether the body of func main in src calls name.
+func mainFuncCalls(t *testing.T, src, name string) bool {
+	t.Helper()
+	f, err := parser.ParseFile(token.NewFileSet(), "main.go", src, 0)
+	if err != nil {
+		t.Fatalf("parse main.go: %v", err)
+	}
+	found := false
+	for _, d := range f.Decls {
+		fn, ok := d.(*ast.FuncDecl)
+		if !ok || fn.Name.Name != "main" || fn.Recv != nil {
+			continue
+		}
+		ast.Inspect(fn.Body, func(n ast.Node) bool {
+			if call, ok := n.(*ast.CallExpr); ok {
+				if id, ok := call.Fun.(*ast.Ident); ok && id.Name == name {
+					found = true
+				}
+			}
+			return !found
+		})
+	}
+	return found
 }
 
 var errStubOffline = &stubErr{"offline"}

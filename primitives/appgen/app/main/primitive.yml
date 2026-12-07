@@ -5,6 +5,11 @@ code:
 docs:
   - framework/docs/content/app-spec.md
 invariants:
+  - id: main-ends-with-framework-main
+    rule: main.go ends with framework.Main, not Start, so the built binary applies its auto-migrate schema and seeds with "migrate" (once, however often it runs) and exits without serving, and serves otherwise. What main does before Main (opening the database, WithAuditLog, auth's Init) runs for every argument, migrate included.
+    enforced_by:
+      - test: cmd/gofastr/internal/appgen.TestUnionApp
+      - test: cmd/gofastr/internal/appgen.TestMainBannerAfterBind
   - id: owner-scoped-seed-runs-as-the-admin
     rule: When an entity declares owner_field and the spec seeds an admin, the generated data seed looks the admin up and runs as that user, so the demo rows are the admin's and a fresh signup starts empty.
     enforced_by:
