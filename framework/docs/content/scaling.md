@@ -18,7 +18,7 @@ A single GoFastr replica works out of the box with zero external services becaus
 | Runtime RBAC grants | In-memory `RolePolicy` | `framework.WithGrantStore(store)` + `framework.WithFanout(...)` |
 | Idempotency keys | `NewMemoryIdempotencyStore` | `middleware.NewSQLIdempotencyStore(db, middleware.WithSQLIdempotencyInFlightTTL(45*time.Second))` ([Idempotency](idempotency.md)) |
 
-Set `GOFASTR_REPLICAS` (or `framework.WithDeployShape`) to the number of replicas, and the boot refuses the setups in this table that break across replicas: SQLite, no app secret, cron without a lease, and auth's in-memory sessions ([deploy shape](deploy.md#deploy-shape-check-the-setup-against-the-host)).
+Set `GOFASTR_REPLICAS` (or `framework.WithDeployShape`) to the number of replicas, and the boot refuses the setups that break across replicas: SQLite, a mounted UI host with no app secret, an `AddCron` scheduler without a lease, and auth's in-memory stores ([deploy shape](deploy.md#deploy-shape-check-the-setup-against-the-host)).
 
 In production (`DevMode: false`), `battery/auth` refuses to boot with in-memory session/2FA/token stores unless you explicitly acknowledge a single-node deploy with `AuthConfig.AllowInMemoryStores: true`.
 

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/DonaldMurillo/gofastr/core/router"
 	"github.com/DonaldMurillo/gofastr/core/schema"
 	"github.com/DonaldMurillo/gofastr/framework/cron"
 	"github.com/DonaldMurillo/gofastr/framework/entity"
@@ -47,8 +48,15 @@ func sqliteFileDB(t *testing.T) *sql.DB {
 	return db
 }
 
+func clearShapeEnv(t *testing.T) {
+	t.Helper()
+	for _, k := range []string{"GOFASTR_REPLICAS", "GOFASTR_DISK", "GOFASTR_SCALE_TO_ZERO"} {
+		t.Setenv(k, "")
+	}
+}
+
 func TestDeployShapeUndeclaredChecksNothing(t *testing.T) {
-	t.Setenv("GOFASTR_REPLICAS", "")
+	clearShapeEnv(t)
 	var logs bytes.Buffer
 	db := sqliteFileDB(t)
 	app := shapeApp(t, db, &logs)
@@ -61,8 +69,8 @@ func TestDeployShapeUndeclaredChecksNothing(t *testing.T) {
 }
 
 func TestDeployShapeFromEnv(t *testing.T) {
-	t.Setenv("GOFASTR_REPLICAS", "3")
-	t.Setenv("GOFASTR_DISK", "Ephemeral")
+	t.Setenv("GOFASTR_REPLICAS", " 3 ")
+	t.Setenv("GOFASTR_DISK", "Ephemeral\n")
 	t.Setenv("GOFASTR_SCALE_TO_ZERO", "true")
 	got := NewApp(WithoutDefaultMiddleware()).DeployShape()
 	want := DeployShape{Replicas: 3, Disk: DiskEphemeral, ScaleToZero: true}
@@ -70,8 +78,13 @@ func TestDeployShapeFromEnv(t *testing.T) {
 		t.Fatalf("shape %+v, want %+v", got, want)
 	}
 	opt := DeployShape{Replicas: 1, Disk: DiskPersistent}
-	if got := NewApp(WithoutDefaultMiddleware(), WithDeployShape(opt)).DeployShape(); got != opt {
-		t.Fatalf("WithDeployShape did not override the env: %+v", got)
+	want = DeployShape{Replicas: 1, Disk: DiskPersistent, ScaleToZero: true}
+	if got := NewApp(WithoutDefaultMiddleware(), WithDeployShape(opt)).DeployShape(); got != want {
+		t.Fatalf("WithDeployShape fields did not override the env: %+v", got)
+	}
+	want = DeployShape{Replicas: 3, Disk: DiskEphemeral, ScaleToZero: true}
+	if got := NewApp(WithoutDefaultMiddleware(), WithDeployShape(DeployShape{})).DeployShape(); got != want {
+		t.Fatalf("an empty WithDeployShape dropped the env: %+v", got)
 	}
 }
 
@@ -134,24 +147,36 @@ func TestDeployShapeAllowsSQLiteOnOnePersistentReplica(t *testing.T) {
 	}
 }
 
+type shapeSessionHost struct{}
+
+func (shapeSessionHost) Mount(*router.Router) {}
+func (shapeSessionHost) SetSessionKey([]byte) {}
+
 func TestDeployShapeReplicasNeedASecret(t *testing.T) {
 	t.Setenv("GOFASTR_SECRET", "")
 	var logs bytes.Buffer
-	app := shapeApp(t, nil, &logs, WithDeployShape(DeployShape{Replicas: 2}))
-	err := app.checkDeployShape(context.Background())
+	shape := WithDeployShape(DeployShape{Replicas: 2})
+	app := shapeApp(t, nil, &logs, shape)
+	app.Mount(shapeSessionHost{})
+	err := app.checkDeployShape(context.Background(), true)
 	if err == nil || !strings.Contains(err.Error(), "GOFASTR_SECRET") {
-		t.Fatalf("replicas without a secret: %v", err)
+		t.Fatalf("a session host on replicas without a secret: %v", err)
 	}
-	with := shapeApp(t, nil, &logs, WithSecret(shapeTestSecret), WithDeployShape(DeployShape{Replicas: 2}))
-	if err := with.checkDeployShape(context.Background()); err != nil {
+	with := shapeApp(t, nil, &logs, WithSecret(shapeTestSecret), shape)
+	with.Mount(shapeSessionHost{})
+	if err := with.checkDeployShape(context.Background(), true); err != nil {
 		t.Fatalf("replicas with a secret: %v", err)
+	}
+	api := shapeApp(t, nil, &logs, shape)
+	if err := api.checkDeployShape(context.Background(), true); err != nil {
+		t.Fatalf("an app that signs nothing with the secret was refused: %v", err)
 	}
 }
 
 func TestDeployShapeWarnsWithoutFanout(t *testing.T) {
 	var logs bytes.Buffer
 	app := shapeApp(t, nil, &logs, WithSecret(shapeTestSecret), WithDeployShape(DeployShape{Replicas: 2}))
-	if err := app.checkDeployShape(context.Background()); err != nil {
+	if err := app.checkDeployShape(context.Background(), true); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(logs.String(), "reach only the browsers connected to the replica") {
@@ -168,7 +193,7 @@ func TestDeployShapeCron(t *testing.T) {
 	var logs bytes.Buffer
 	app := shapeApp(t, nil, &logs, WithSecret(shapeTestSecret), shape)
 	app.AddCron(cron.NewScheduler())
-	if err := app.checkDeployShape(context.Background()); err == nil || !strings.Contains(err.Error(), "each job runs 2 times") {
+	if err := app.checkDeployShape(context.Background(), true); err == nil || !strings.Contains(err.Error(), "each job runs 2 times") {
 		t.Fatalf("cron on 2 replicas without a lease: %v", err)
 	}
 
@@ -176,20 +201,20 @@ func TestDeployShapeCron(t *testing.T) {
 	s := cron.NewScheduler()
 	s.WithLeaderElection(heldLease{})
 	leased.AddCron(s)
-	if err := leased.checkDeployShape(context.Background()); err != nil {
+	if err := leased.checkDeployShape(context.Background(), true); err != nil {
 		t.Fatalf("cron with a lease: %v", err)
 	}
 
 	served := shapeApp(t, nil, &logs, WithSecret(shapeTestSecret), shape, WithRole(RoleServe))
 	served.AddCron(cron.NewScheduler())
-	if err := served.checkDeployShape(context.Background()); err != nil {
+	if err := served.checkDeployShape(context.Background(), true); err != nil {
 		t.Fatalf("cron on serve replicas, which do not run it: %v", err)
 	}
 
 	logs.Reset()
 	asleep := shapeApp(t, nil, &logs, WithDeployShape(DeployShape{Replicas: 1, ScaleToZero: true}))
 	asleep.AddCron(cron.NewScheduler())
-	if err := asleep.checkDeployShape(context.Background()); err != nil {
+	if err := asleep.checkDeployShape(context.Background(), true); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(logs.String(), "Cron jobs do not fire while the host has the app stopped") {
@@ -218,11 +243,107 @@ func TestDeployShapeAsksPluginsAndBatteries(t *testing.T) {
 	app := shapeApp(t, nil, &logs, WithDeployShape(DeployShape{Replicas: 1}))
 	app.RegisterPlugin(shapeWarningPlugin{})
 	app.RegisterBattery(shapeRefusingBattery{})
-	err := app.checkDeployShape(context.Background())
+	err := app.checkDeployShape(context.Background(), true)
 	if err == nil || !strings.Contains(err.Error(), "the battery refuses 1 replica.") {
 		t.Fatalf("battery finding: %v", err)
 	}
 	if !strings.Contains(logs.String(), "the plugin warns.") {
 		t.Fatalf("plugin finding not logged:\n%s", logs.String())
+	}
+}
+
+type shapeCronPlugin struct{}
+
+func (shapeCronPlugin) Name() string { return "shape-cron" }
+func (shapeCronPlugin) Init(app *App) error {
+	app.AddCron(cron.NewScheduler())
+	return nil
+}
+
+func TestDeployShapeChecksWhatInitAdds(t *testing.T) {
+	var logs bytes.Buffer
+	app := shapeApp(t, openTestDB(t, DialectPostgres), &logs, WithSecret(shapeTestSecret), WithDeployShape(DeployShape{Replicas: 2}))
+	app.RegisterPlugin(shapeCronPlugin{})
+	code, stderr := shapeMigrate(t, app)
+	if code != 1 || !strings.Contains(stderr, "each job runs 2 times") {
+		t.Fatalf("a scheduler added in plugin Init was not checked: exit %d, stderr %q", code, stderr)
+	}
+}
+
+type shapeLateCheckerPlugin struct{}
+
+func (shapeLateCheckerPlugin) Name() string { return "shape-late" }
+func (shapeLateCheckerPlugin) Init(app *App) error {
+	app.AddDeployShapeChecker(shapeRefusingBattery{})
+	return nil
+}
+
+func TestDeployShapeChecksAgainAfterInit(t *testing.T) {
+	var logs bytes.Buffer
+	db := sqliteFileDB(t)
+	app := shapeApp(t, db, &logs, WithDeployShape(DeployShape{Replicas: 1, Disk: DiskPersistent}))
+	app.RegisterPlugin(shapeLateCheckerPlugin{})
+	code, stderr := shapeMigrate(t, app)
+	if code != 1 || !strings.Contains(stderr, "the battery refuses") {
+		t.Fatalf("a checker added in plugin Init was not asked: exit %d, stderr %q", code, stderr)
+	}
+}
+
+type countingChecker struct{ calls *int }
+
+func (c *countingChecker) Name() string    { return "counting" }
+func (c *countingChecker) Init(*App) error { return nil }
+func (c *countingChecker) CheckDeployShape(DeployShape) []DeployFinding {
+	*c.calls++
+	return []DeployFinding{{Problem: "the added checker warns.", Fix: "Look."}}
+}
+
+func TestDeployShapeAddedCheckerIsAskedOnce(t *testing.T) {
+	var logs bytes.Buffer
+	calls := 0
+	c := &countingChecker{calls: &calls}
+	app := shapeApp(t, nil, &logs, WithDeployShape(DeployShape{Replicas: 1}))
+	app.AddDeployShapeChecker(c)
+	if err := app.checkDeployShape(context.Background(), true); err != nil {
+		t.Fatal(err)
+	}
+	if calls != 1 || !strings.Contains(logs.String(), "the added checker warns.") {
+		t.Fatalf("added checker: %d calls, logs:\n%s", calls, logs.String())
+	}
+	app.RegisterBattery(c)
+	if err := app.checkDeployShape(context.Background(), true); err != nil {
+		t.Fatal(err)
+	}
+	if calls != 2 {
+		t.Fatalf("a checker both added and registered was asked %d times in one pass", calls-1)
+	}
+}
+
+type panickingChecker struct{}
+
+func (panickingChecker) Name() string    { return "panicker" }
+func (panickingChecker) Init(*App) error { return nil }
+func (panickingChecker) CheckDeployShape(DeployShape) []DeployFinding {
+	panic("boom")
+}
+
+func TestDeployShapeCheckerPanicFailsTheBoot(t *testing.T) {
+	var logs bytes.Buffer
+	app := shapeApp(t, nil, &logs, WithDeployShape(DeployShape{Replicas: 1}))
+	app.RegisterBattery(panickingChecker{})
+	err := app.checkDeployShape(context.Background(), true)
+	if err == nil || !strings.Contains(err.Error(), "panickingChecker") {
+		t.Fatalf("a panicking checker: %v", err)
+	}
+}
+
+func TestDeployShapeWarnsInMemorySQLiteScaledToZero(t *testing.T) {
+	var logs bytes.Buffer
+	app := shapeApp(t, openTestDB(t, DialectSQLite), &logs, WithDeployShape(DeployShape{Replicas: 1, ScaleToZero: true}))
+	if err := app.checkDeployShape(context.Background(), true); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(logs.String(), "lost each time the host stops the idle app") {
+		t.Fatalf("no in-memory SQLite warning:\n%s", logs.String())
 	}
 }

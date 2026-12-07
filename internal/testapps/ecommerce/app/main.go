@@ -1,4 +1,4 @@
-//gofastr:generated generator=app kind=scaffold version=dev sum=7cea45bdd347d83d
+//gofastr:generated generator=app kind=scaffold version=dev sum=584e0d17329fc005
 
 package main
 
@@ -255,7 +255,7 @@ func resolveSeedRefs(ctx context.Context, fwApp *framework.App, row map[string]a
 // information. Unwrap, print every field message (sorted, so the output
 // is stable), and name the row by its one-based position in the
 // app spec's seed: block. The position, never a row value, is the
-// label: this error aborts boot through log.Fatal, so its text lands
+// label: this error aborts the boot and Main prints it, so its text lands
 // in application logs, and seed rows carry admin emails and passwords.
 func seedCreateError(entity string, index int, err error) error {
 	var ve *crud.ValidationError

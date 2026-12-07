@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -38,9 +39,10 @@ const (
 	DiskEphemeral Disk = "ephemeral"
 )
 
-// WithDeployShape declares the deploy shape, overriding GOFASTR_REPLICAS,
-// GOFASTR_DISK and GOFASTR_SCALE_TO_ZERO. The boot fails on a negative
-// replica count or an unknown disk.
+// WithDeployShape declares the deploy shape. Each field it sets overrides
+// its variable (GOFASTR_REPLICAS, GOFASTR_DISK, GOFASTR_SCALE_TO_ZERO); a
+// field left at its zero value is read from the variable. The boot fails on
+// a negative replica count or an unknown disk.
 func WithDeployShape(s DeployShape) AppOption {
 	return func(a *App) {
 		a.deployShapeOpt = s
@@ -97,24 +99,36 @@ func (s DeployShape) validate() error {
 }
 
 func resolveDeployShape(opt DeployShape, optSet bool) (DeployShape, error) {
-	if optSet {
-		return opt, opt.validate()
+	s, err := deployShapeFromEnv()
+	if err != nil || !optSet {
+		return s, err
 	}
+	if opt.Replicas != 0 {
+		s.Replicas = opt.Replicas
+	}
+	if opt.Disk != "" {
+		s.Disk = opt.Disk
+	}
+	s.ScaleToZero = s.ScaleToZero || opt.ScaleToZero
+	return s, s.validate()
+}
+
+func deployShapeFromEnv() (DeployShape, error) {
 	var s DeployShape
-	if v := os.Getenv("GOFASTR_REPLICAS"); v != "" {
+	if v := strings.TrimSpace(os.Getenv("GOFASTR_REPLICAS")); v != "" {
 		n, err := strconv.Atoi(v)
 		if err != nil || n < 0 {
 			return s, fmt.Errorf("framework: invalid GOFASTR_REPLICAS %q (want a whole number)", v)
 		}
 		s.Replicas = n
 	}
-	if v := os.Getenv("GOFASTR_DISK"); v != "" {
+	if v := strings.TrimSpace(os.Getenv("GOFASTR_DISK")); v != "" {
 		s.Disk = Disk(strings.ToLower(v))
 		if err := s.validate(); err != nil {
 			return s, fmt.Errorf("framework: invalid GOFASTR_DISK %q (want persistent or ephemeral)", v)
 		}
 	}
-	if v := os.Getenv("GOFASTR_SCALE_TO_ZERO"); v != "" {
+	if v := strings.TrimSpace(os.Getenv("GOFASTR_SCALE_TO_ZERO")); v != "" {
 		on, err := strconv.ParseBool(v)
 		if err != nil {
 			return s, fmt.Errorf("framework: invalid GOFASTR_SCALE_TO_ZERO %q (want true or false)", v)
@@ -135,52 +149,92 @@ type DeployFinding struct {
 }
 
 // DeployShapeChecker is implemented by a plugin or battery whose setup
-// depends on the deploy shape. The app calls CheckDeployShape at boot,
-// before migrations, when the shape is declared.
+// depends on the deploy shape. When the shape is declared, the app calls
+// CheckDeployShape twice: before migrations, when Init has not run yet,
+// and again after every plugin and battery Init.
 type DeployShapeChecker interface {
 	CheckDeployShape(DeployShape) []DeployFinding
 }
 
+// AddDeployShapeChecker asks c at boot as it asks a registered plugin or
+// battery, for a component the app sets up without registering it. A
+// checker that is also registered is asked once.
+func (a *App) AddDeployShapeChecker(c DeployShapeChecker) {
+	a.shapeCheckers = append(a.shapeCheckers, c)
+}
+
 // checkDeployShape refuses the boot when the app's setup does not fit the
-// declared shape, and logs each finding that only degrades it.
-func (a *App) checkDeployShape(ctx context.Context) error {
+// declared shape. The final pass, after Init, also logs each finding that
+// only degrades the app.
+func (a *App) checkDeployShape(ctx context.Context, final bool) error {
 	s, err := resolveDeployShape(a.deployShapeOpt, a.deployShapeSet)
+	if err != nil || !s.Declared() {
+		return err
+	}
+	findings, err := a.deployShapeFindings(ctx, s)
 	if err != nil {
 		return err
 	}
-	if !s.Declared() {
-		return nil
-	}
-	findings := a.deployShapeFindings(ctx, s)
 	var refused []string
 	for _, f := range findings {
 		if f.Refuse {
 			refused = append(refused, "- "+f.Problem+" "+f.Fix)
-			continue
+		} else if final {
+			a.Logger().Warn("deploy shape: "+f.Problem, "fix", f.Fix, "shape", s.String())
 		}
-		a.Logger().Warn("deploy shape: "+f.Problem, "fix", f.Fix, "shape", s.String())
 	}
 	if len(refused) > 0 {
 		return fmt.Errorf("the app does not fit its deploy shape (%s):\n%s", s, strings.Join(refused, "\n"))
 	}
-	a.Logger().Info("deploy shape checked", "shape", s.String(), "warnings", len(findings))
+	if final {
+		a.Logger().Info("deploy shape checked", "shape", s.String(), "warnings", len(findings))
+	}
 	return nil
 }
 
-func (a *App) deployShapeFindings(ctx context.Context, s DeployShape) []DeployFinding {
+func (a *App) deployShapeFindings(ctx context.Context, s DeployShape) ([]DeployFinding, error) {
 	var out []DeployFinding
 	out = append(out, a.sqliteShapeFindings(ctx, s)...)
 	out = append(out, a.replicaShapeFindings(s)...)
 	out = append(out, a.cronShapeFindings(s)...)
-	for _, p := range a.Plugins.All() {
-		if c, ok := p.(DeployShapeChecker); ok {
-			out = append(out, c.CheckDeployShape(s)...)
+	for _, c := range a.deployShapeCheckers() {
+		var got []DeployFinding
+		err := callModuleSafe(a.Logger(), "deploy shape checker", fmt.Sprintf("%T", c), "check", func() error {
+			got = c.CheckDeployShape(s)
+			return nil
+		})
+		if err != nil {
+			return nil, err
 		}
+		out = append(out, got...)
+	}
+	return out, nil
+}
+
+// deployShapeCheckers lists the registered plugins and batteries that check
+// the shape, then the added checkers, each once.
+func (a *App) deployShapeCheckers() []DeployShapeChecker {
+	var out []DeployShapeChecker
+	add := func(v any) {
+		c, ok := v.(DeployShapeChecker)
+		if !ok {
+			return
+		}
+		if reflect.TypeOf(c).Comparable() && slices.ContainsFunc(out, func(o DeployShapeChecker) bool {
+			return reflect.TypeOf(o) == reflect.TypeOf(c) && o == c
+		}) {
+			return
+		}
+		out = append(out, c)
+	}
+	for _, p := range a.Plugins.All() {
+		add(p)
 	}
 	for _, b := range a.Batteries.registered() {
-		if c, ok := b.(DeployShapeChecker); ok {
-			out = append(out, c.CheckDeployShape(s)...)
-		}
+		add(b)
+	}
+	for _, c := range a.shapeCheckers {
+		add(c)
 	}
 	return out
 }
@@ -224,6 +278,12 @@ func (a *App) sqliteShapeFindings(ctx context.Context, s DeployShape) []DeployFi
 			Fix:     "Use Postgres, or put the file on a persistent volume and declare the disk persistent.",
 		})
 	}
+	if file == "" && s.ScaleToZero {
+		out = append(out, DeployFinding{
+			Problem: "The data in an in-memory SQLite database is lost each time the host stops the idle app.",
+			Fix:     "Use Postgres, or a SQLite file on a persistent volume.",
+		})
+	}
 	return out
 }
 
@@ -232,10 +292,10 @@ func (a *App) replicaShapeFindings(s DeployShape) []DeployFinding {
 		return nil
 	}
 	var out []DeployFinding
-	if len(a.secret) == 0 {
+	if len(a.secret) == 0 && a.mountsSessionHost() {
 		out = append(out, DeployFinding{
 			Refuse:  true,
-			Problem: "Without an app secret each replica signs sessions with its own boot key, so a session from one replica fails on the next.",
+			Problem: "Without an app secret each replica signs UI sessions with its own boot key, so a session from one replica fails on the next.",
 			Fix:     "Set GOFASTR_SECRET (or WithSecret) to the same random value of 32 characters or more on every replica.",
 		})
 	}
@@ -248,6 +308,20 @@ func (a *App) replicaShapeFindings(s DeployShape) []DeployFinding {
 	return out
 }
 
+// mountsSessionHost reports whether a mounted host signs sessions with a
+// key derived from the app secret.
+func (a *App) mountsSessionHost() bool {
+	return slices.ContainsFunc(a.Mountables(), func(m Mountable) bool {
+		switch m.(type) {
+		case interface {
+			SetSessionKeys(current []byte, previous ...[]byte)
+		}, interface{ SetSessionKey([]byte) }:
+			return true
+		}
+		return false
+	})
+}
+
 func (a *App) cronShapeFindings(s DeployShape) []DeployFinding {
 	if len(a.crons) == 0 {
 		return nil
@@ -257,7 +331,7 @@ func (a *App) cronShapeFindings(s DeployShape) []DeployFinding {
 		out = append(out, DeployFinding{
 			Refuse:  true,
 			Problem: fmt.Sprintf("Each of the %d replicas fires every cron job, so each job runs %d times.", s.Replicas, s.Replicas),
-			Fix:     "Run cron in one GOFASTR_ROLE=worker process and the replicas as GOFASTR_ROLE=serve, or give the scheduler WithLeaderElection.",
+			Fix:     "Run cron in one GOFASTR_ROLE=worker process that declares GOFASTR_REPLICAS=1, and the replicas as GOFASTR_ROLE=serve, or give the scheduler WithLeaderElection.",
 		})
 	}
 	if s.ScaleToZero {

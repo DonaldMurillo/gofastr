@@ -446,29 +446,9 @@ func (m *AuthManager) Init(app *framework.App) error {
 		return fmt.Errorf("auth: AuthConfig.JWTExpiry is negative (%v): set a positive duration, or leave it zero for the 1-hour default", m.config.JWTExpiry)
 	}
 
-	if m.config.JWTSecret != "" {
-		expiry := m.config.JWTExpiry
-		if expiry == 0 {
-			expiry = time.Hour
-		}
-		if m.jwtAuth == nil {
-			m.jwtAuth = NewJWTAuth(m.config.JWTSecret, expiry)
-			m.jwtAuth.onResolve = m.markResolving
-		}
-		m.jwtAuth.Secret = m.config.JWTSecret
-		m.jwtAuth.Expiry = expiry
-		m.jwtAuth.PreviousSecrets = m.config.JWTPreviousSecrets
-		m.jwtAuth.SetUserStore(m.userStore)
-	}
-	ctx := context.Background()
-	for _, st := range []any{m.userStore, m.sessionStore} {
-		if se, ok := st.(interface {
-			EnsureSchema(context.Context) error
-		}); ok {
-			if err := se.EnsureSchema(ctx); err != nil {
-				return fmt.Errorf("auth: ensure schema: %w", err)
-			}
-		}
+	m.initJWT()
+	if err := m.ensureStoreSchemas(context.Background()); err != nil {
+		return err
 	}
 
 	if err := m.initPlugins(); err != nil {
@@ -487,14 +467,53 @@ func (m *AuthManager) Init(app *framework.App) error {
 	resolveExportTables(m)
 
 	if app != nil {
-		m.RegisterRoutes(app.Router())
-		m.mu.Lock()
-		m.app = app
-		m.mu.Unlock()
-		m.noteIfWired()
+		m.attach(app)
 	}
 
 	return nil
+}
+
+func (m *AuthManager) initJWT() {
+	if m.config.JWTSecret == "" {
+		return
+	}
+	expiry := m.config.JWTExpiry
+	if expiry == 0 {
+		expiry = time.Hour
+	}
+	if m.jwtAuth == nil {
+		m.jwtAuth = NewJWTAuth(m.config.JWTSecret, expiry)
+		m.jwtAuth.onResolve = m.markResolving
+	}
+	m.jwtAuth.Secret = m.config.JWTSecret
+	m.jwtAuth.Expiry = expiry
+	m.jwtAuth.PreviousSecrets = m.config.JWTPreviousSecrets
+	m.jwtAuth.SetUserStore(m.userStore)
+}
+
+func (m *AuthManager) ensureStoreSchemas(ctx context.Context) error {
+	for _, st := range []any{m.userStore, m.sessionStore} {
+		if se, ok := st.(interface {
+			EnsureSchema(context.Context) error
+		}); ok {
+			if err := se.EnsureSchema(ctx); err != nil {
+				return fmt.Errorf("auth: ensure schema: %w", err)
+			}
+		}
+	}
+	return nil
+}
+
+// attach mounts the routes on app and asks app to check the manager
+// against the deploy shape, which a manager set up with Init(app) and
+// never registered as a battery would otherwise skip.
+func (m *AuthManager) attach(app *framework.App) {
+	m.RegisterRoutes(app.Router())
+	m.mu.Lock()
+	m.app = app
+	m.mu.Unlock()
+	m.noteIfWired()
+	app.AddDeployShapeChecker(m)
 }
 
 // OnStart starts plugins that implement AuthPluginOnStart.

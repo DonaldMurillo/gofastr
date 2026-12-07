@@ -334,6 +334,7 @@ type App struct {
 	deployShapeOpt DeployShape
 	deployShapeSet bool
 	crons          []*cron.Scheduler
+	shapeCheckers  []DeployShapeChecker
 
 	configDiscards []string
 
