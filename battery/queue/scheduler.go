@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/DonaldMurillo/gofastr/core/deploy"
 	"log/slog"
 	"slices"
 	"sync"
@@ -372,4 +373,24 @@ func nextIntervalRun(prev time.Time, interval time.Duration, now time.Time) time
 		next = next.Add(now.Sub(next)/interval*interval + interval)
 	}
 	return next
+}
+
+// CheckDeployShape refuses replicas, where each replica fires every
+// schedule, and warns on a host that stops the app, where none fire.
+func (s *Scheduler) CheckDeployShape(shape deploy.Shape) []deploy.Finding {
+	var out []deploy.Finding
+	if shape.Replicated() {
+		out = append(out, deploy.Finding{
+			Refuse:  true,
+			Problem: fmt.Sprintf("Each of the %d replicas fires every queue.Scheduler schedule, so each job is queued %d times.", shape.Replicas, shape.Replicas),
+			Fix:     "Use queue.NewDurableScheduler, which holds a lease, or run the scheduler in one GOFASTR_ROLE=worker process.",
+		})
+	}
+	if shape.ScaleToZero {
+		out = append(out, deploy.Finding{
+			Problem: "Schedules do not fire while the host has the app stopped.",
+			Fix:     "Keep one copy running, or trigger the jobs from the host's own scheduler.",
+		})
+	}
+	return out
 }

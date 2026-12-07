@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/DonaldMurillo/gofastr/core/deploy"
 	"io"
 	"log"
 	"net/http"
@@ -1180,4 +1181,9 @@ func newID() string {
 		panic(fmt.Sprintf("webhook: crypto/rand failed: %v", err))
 	}
 	return hex.EncodeToString(b[:])
+}
+
+// CheckDeployShape asks the manager's delivery store and inbound store.
+func (m *Manager) CheckDeployShape(shape deploy.Shape) []deploy.Finding {
+	return append(deploy.Ask(m.store, shape), deploy.Ask(m.opts.InboundStore, shape)...)
 }

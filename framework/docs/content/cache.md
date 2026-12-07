@@ -71,6 +71,8 @@ Conservative shared-cache rules:
 - Honors `s-maxage`/`max-age` caps, `Vary` headers (including `WithI18n` and `WithLocalePrefixes`), and evicts a URL's cached `GET` on unsafe requests (`POST`/`PUT`/`PATCH`/`DELETE`).
 - Sets `X-Cache: HIT`, `MISS`, or `BYPASS`.
 
+`MemoryCache` keeps entries per process: a `Delete` on one replica leaves the old value on the others until it expires. A declared [deploy shape](deploy.md#deploy-shape-check-the-setup-against-the-host) of more than 1 replica warns when the app holds one, through `cache.NewBattery` or `app.AddDeployShapeChecker`.
+
 ## Common mistakes
 
 - **Forgetting `Close()` on `MemoryCache`:** leaks the cleanup goroutine. Register it with `cache.NewBattery(c)`.

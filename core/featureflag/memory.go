@@ -2,6 +2,7 @@ package featureflag
 
 import (
 	"context"
+	"github.com/DonaldMurillo/gofastr/core/deploy"
 	"slices"
 	"sync"
 )
@@ -65,4 +66,16 @@ func (m *MemoryStore) All() []Flag {
 		out = append(out, cloneFlag(f))
 	}
 	return out
+}
+
+// CheckDeployShape warns on replicas: a flag changed while the app runs
+// changes on one replica only.
+func (m *MemoryStore) CheckDeployShape(shape deploy.Shape) []deploy.Finding {
+	if !shape.Replicated() {
+		return nil
+	}
+	return []deploy.Finding{{
+		Problem: "Flags in the in-memory flag store that change while the app runs change on one replica only.",
+		Fix:     "Back the flags with featureflag.NewSQLStore (App.SetFlagStore).",
+	}}
 }

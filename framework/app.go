@@ -271,6 +271,7 @@ type App struct {
 	health *healthState
 
 	flagEval     *featureflag.Evaluator
+	flagStore    featureflag.Store
 	flagMu       sync.Mutex
 	flagAccessed bool
 
@@ -313,6 +314,7 @@ type App struct {
 	mcpInstructions            string
 	openAIAppsChallenge        string
 	a2aCfg                     *A2AConfig
+	a2aStore                   a2a.Store
 	a2a                        *a2a.Server
 	a2aPath                    string
 	oauthResource              *OAuthProtectedResourceConfig
@@ -334,6 +336,7 @@ type App struct {
 	deployShapeOpt DeployShape
 	deployShapeSet bool
 	crons          []*cron.Scheduler
+	queues         []schedulerStartStop
 	shapeCheckers  []DeployShapeChecker
 
 	configDiscards []string
@@ -1144,12 +1147,43 @@ func defaultDotEnvPaths() []string {
 // NewApp loads DefaultDotEnvPaths unless GOFASTR_DOTENV=off, then creates an App.
 // It panics if dotenv loading fails or options are invalid.
 func NewApp(opts ...AppOption) *App {
+	loadDefaultDotEnv()
+	a := newAppShell()
+	for _, opt := range opts {
+		opt(a)
+	}
+	a.trustedProxies = clientip.ParseProxies(a.Config.TrustedProxies)
+	a.configureMCP()
+	a.loadSecrets()
+	a.applyRole()
+	a.ensureLogger()
+	a.warnDiscardedConfig()
+	a.buildOutbox()
+	a.attachEventFanout()
+	a.wireModules()
+	a.attachAccessFanout()
+	a.prepareIdempotency()
+	a.warnLocalModuleToggles()
+	a.checkCustomChainOptions()
+	a.installMiddleware()
+	if a.DB != nil {
+		a.Registry.SetDB(a.DB)
+	}
+	dev.MaybeRegisterLiveReload(a.router)
+	dev.MaybeRegisterLayoutLayer(a.router)
+	a.applyDevMCP()
+	return a
+}
+
+func loadDefaultDotEnv() {
 	if os.Getenv("GOFASTR_DOTENV") != "off" {
 		if err := dotenv.LoadAndApply(defaultDotEnvPaths()...); err != nil {
 			panic("framework: " + err.Error())
 		}
 	}
+}
 
+func newAppShell() *App {
 	a := &App{
 		health:        &healthState{},
 		Registry:      NewRegistry(),
@@ -1165,11 +1199,10 @@ func NewApp(opts ...AppOption) *App {
 	}
 	a.Registry.handlerFor = a.CrudHandlerForEntity
 	a.Batteries.logger = a.Logger
+	return a
+}
 
-	for _, opt := range opts {
-		opt(a)
-	}
-	a.trustedProxies = clientip.ParseProxies(a.Config.TrustedProxies)
+func (a *App) configureMCP() {
 	if a.mcpGate != nil && a.MCP != nil {
 		a.MCP.SetGate(a.mcpGate)
 	}
@@ -1179,28 +1212,23 @@ func NewApp(opts ...AppOption) *App {
 	if dev.Enabled() && a.MCP != nil {
 		a.MCP.SetAnnotationWarnings(true)
 	}
-	if a.secret == nil {
-		if env := os.Getenv("GOFASTR_SECRET"); env != "" {
-			a.secret = []byte(validateSecret(env))
-		}
-	}
-	if !a.secretOptionSet {
-		if env := os.Getenv("GOFASTR_SECRET_PREVIOUS"); env != "" {
-			for _, p := range splitSecretList(env) {
-				a.previousSecrets = append(a.previousSecrets, []byte(validateSecret(p)))
-			}
-		}
-	}
+}
+
+func (a *App) applyRole() {
 	role, err := resolveRole(a.roleOpt, a.roleSet)
 	if err != nil {
 		panic(err.Error())
 	}
 	a.role = role
+}
 
+func (a *App) ensureLogger() {
 	if a.logger.Load() == nil {
 		a.logger.Store(slog.New(slog.NewJSONHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelInfo})))
 	}
+}
 
+func (a *App) warnDiscardedConfig() {
 	if len(a.configDiscards) > 0 {
 		final := reflect.ValueOf(a.Config)
 		seen := make(map[string]bool, len(a.configDiscards))
@@ -1220,7 +1248,9 @@ func NewApp(opts ...AppOption) *App {
 		}
 		a.configDiscards = nil
 	}
+}
 
+func (a *App) buildOutbox() {
 	if len(a.outboxConsumers) > 0 && !a.outboxEnabled {
 		panic("framework: WithOutboxConsumer requires WithOutbox: enable the outbox for durable delivery")
 	}
@@ -1238,7 +1268,9 @@ func NewApp(opts ...AppOption) *App {
 		a.outbox = ob
 		a.outboxConsumers = nil
 	}
+}
 
+func (a *App) attachEventFanout() {
 	if a.fanout != nil {
 		stopBridge, err := event.AttachFanout(a.events, a.fanout)
 		if err != nil {
@@ -1251,7 +1283,9 @@ func NewApp(opts ...AppOption) *App {
 			}, "event bridge stop abandoned after the drain deadline")
 		}))
 	}
+}
 
+func (a *App) wireModules() {
 	a.modules = NewModuleManager(a.DB, a.fanout)
 	a.router.SetRegisterHook(func(method, pattern string) {
 		a.modules.recordRoute(method, pattern)
@@ -1271,6 +1305,16 @@ func NewApp(opts ...AppOption) *App {
 			panic("framework: module fanout subscribe: " + err.Error())
 		}
 	}
+}
+
+func (a *App) warnLocalModuleToggles() {
+	if a.fanout != nil && a.DB == nil {
+		a.Logger().Warn("framework: module toggles remain local with WithFanout but no WithDB: " +
+			"refresh messages re-read each replica's in-memory store; use WithDB against a shared database to propagate toggles")
+	}
+}
+
+func (a *App) attachAccessFanout() {
 	if a.fanout != nil && a.access != nil {
 		stop, err := a.access.SetFanout(a.fanout)
 		if err != nil {
@@ -1283,7 +1327,9 @@ func NewApp(opts ...AppOption) *App {
 			}, "access store fanout stop abandoned after the drain deadline")
 		}))
 	}
+}
 
+func (a *App) prepareIdempotency() {
 	if a.idempotency != nil && a.idempotency.Store == nil && a.fanout != nil {
 		a.Logger().Warn("framework: WithIdempotency keeps its keys in this process's memory, but WithFanout runs the app on several replicas: " +
 			"a retry that reaches another replica runs the handler again; set IdempotencyConfig.Store to a shared store (middleware.NewSQLIdempotencyStore)")
@@ -1298,10 +1344,11 @@ func NewApp(opts ...AppOption) *App {
 		}
 		a.idempotency.Store = middleware.NewMemoryIdempotencyStore(a.idempotency.TTL, opts...)
 	}
-	if a.fanout != nil && a.DB == nil {
-		a.Logger().Warn("framework: module toggles remain local with WithFanout but no WithDB: " +
-			"refresh messages re-read each replica's in-memory store; use WithDB against a shared database to propagate toggles")
-	}
+}
+
+// checkCustomChainOptions panics on an option that needs the default
+// middleware chain when WithoutDefaultMiddleware dropped it.
+func (a *App) checkCustomChainOptions() {
 	if a.noDefaults && a.translator != nil {
 		panic("framework: WithI18n is incompatible with WithoutDefaultMiddleware: " +
 			"the i18n middleware lives in the default chain; mount it explicitly via " +
@@ -1322,7 +1369,9 @@ func NewApp(opts ...AppOption) *App {
 		panic("framework: WithTracing is incompatible with WithoutDefaultMiddleware: " +
 			"mount middleware.Tracing() in your custom chain instead")
 	}
+}
 
+func (a *App) installMiddleware() {
 	if !a.noDefaults {
 		a.router.Use(DefaultMiddleware(a)...)
 	}
@@ -1343,14 +1392,9 @@ func NewApp(opts ...AppOption) *App {
 	}
 
 	a.router.Use(retired.Middleware(dev.Enabled))
+}
 
-	if a.DB != nil {
-		a.Registry.SetDB(a.DB)
-	}
-
-	dev.MaybeRegisterLiveReload(a.router)
-	dev.MaybeRegisterLayoutLayer(a.router)
-
+func (a *App) applyDevMCP() {
 	if dev.DevMCPEnabled() {
 		if !a.mcpAutoMount {
 			a.mcpAutoMount, a.mcpMountDevImplied = true, true
@@ -1365,8 +1409,6 @@ func NewApp(opts ...AppOption) *App {
 			a.mcpControl, a.mcpControlDevImplied = true, true
 		}
 	}
-
-	return a
 }
 
 // NewUIHostApp is NewApp(opts...).Mount(host).
@@ -2169,6 +2211,7 @@ func (a *App) AddQueue(q schedulerStartStop) *App {
 	if !a.runsWorkers() {
 		return a
 	}
+	a.queues = append(a.queues, q)
 	if mod := a.modules.currentModule(); mod != "" {
 		if g, ok := q.(interface{ SetGate(func(string) bool) }); ok {
 			g.SetGate(a.modules.queueGate(mod))
@@ -2459,41 +2502,61 @@ func (a *App) resolveListenAddr(addrp *string) error {
 	return nil
 }
 
-func (a *App) bootSetup(web bool) (interactive bool, err error) {
+type setupPlan int
+
+const (
+	setupNothing setupPlan = iota
+	setupHeadless
+	setupWizard
+)
+
+// planSetup decides what the boot does about setup: nothing, run the steps
+// headless, or serve the interactive wizard.
+func (a *App) planSetup(ctx context.Context) (setupPlan, error) {
 	if a.setup == nil {
-		return false, nil
+		return setupNothing, nil
 	}
 	mode, err := resolveSetupEnv()
 	if err != nil {
-		return false, fmt.Errorf("setup: %w", err)
+		return setupNothing, fmt.Errorf("setup: %w", err)
 	}
 	if mode == setupOff {
-		return false, nil
+		return setupNothing, nil
 	}
-	incomplete, err := a.setup.Incomplete(a.appCtx)
+	incomplete, err := a.setup.Incomplete(ctx)
 	if err != nil {
-		return false, fmt.Errorf("setup: %w", err)
+		return setupNothing, fmt.Errorf("setup: %w", err)
 	}
 	if mode != setupForce && !incomplete {
-		return false, nil
+		return setupNothing, nil
 	}
 	if a.role == RoleWorker {
-		return false, fmt.Errorf("setup incomplete: run a serve/all process to complete setup first")
+		return setupNothing, fmt.Errorf("setup incomplete: run a serve/all process to complete setup first")
 	}
-	canHeadless, err := a.setup.CanRunHeadless(a.appCtx)
+	canHeadless, err := a.setup.CanRunHeadless(ctx)
 	if err != nil {
-		return false, fmt.Errorf("setup: %w", err)
+		return setupNothing, fmt.Errorf("setup: %w", err)
 	}
 	if canHeadless {
+		return setupHeadless, nil
+	}
+	return setupWizard, nil
+}
+
+func (a *App) bootSetup(web bool) (interactive bool, err error) {
+	plan, err := a.planSetup(a.appCtx)
+	switch {
+	case err != nil:
+		return false, err
+	case plan == setupHeadless:
 		if err := a.setup.RunSteps(a.appCtx); err != nil {
 			return false, fmt.Errorf("setup: %w", err)
 		}
 		return false, nil
-	}
-	if !web {
+	case plan == setupWizard && !web:
 		return false, errors.New("setup incomplete: the interactive setup wizard needs an HTTP host; supply every required setup value so setup runs headless, or complete setup through Start once")
 	}
-	return true, nil
+	return plan == setupWizard, nil
 }
 
 // MountLLMMDAndDebugRoutes mounts the configured /api/llm.md and /.debug/*

@@ -10,6 +10,10 @@ docs:
 on_change:
   - A backend change here has a twin in core/upload, which ships its own local backend; make the same change there or say why not.
 invariants:
+  - id: memory-storage-judges-the-deploy-shape
+    rule: MemoryStorage refuses more than one replica and a host that scales to zero.
+    enforced_by:
+      - test: battery/storage.TestMemoryStorageDeployShape
   - id: object-key-has-one-spelling
     rule: checkObjectKey refuses with upload.ErrInvalidKey an empty key, any "..", a control byte or DEL, a leading slash and a key that is not its own path.Clean form, so no object is reachable under a second spelling.
     enforced_by:

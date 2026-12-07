@@ -2,6 +2,7 @@ package cache
 
 import (
 	"context"
+	"github.com/DonaldMurillo/gofastr/core/deploy"
 	"io"
 
 	"github.com/DonaldMurillo/gofastr/framework"
@@ -46,3 +47,8 @@ var (
 	_ framework.Battery          = (*Battery)(nil)
 	_ framework.BatteryLifecycle = (*Battery)(nil)
 )
+
+// CheckDeployShape asks the wrapped cache.
+func (b *Battery) CheckDeployShape(shape deploy.Shape) []deploy.Finding {
+	return deploy.Ask(b.c, shape)
+}

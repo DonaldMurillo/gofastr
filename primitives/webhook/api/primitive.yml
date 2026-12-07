@@ -5,6 +5,10 @@ code:
 docs:
   - framework/docs/content/webhooks.md
 invariants:
+  - id: api-asks-its-manager
+    rule: The webhook API battery answers its Manager's deploy shape findings.
+    enforced_by:
+      - test: battery/webhook/webhookapi.TestAPIAsksItsManagerAboutTheDeployShape
   - id: scope-comes-from-the-session
     rule: Every route takes the owner from owner.Get and the tenant from tenant.GetTenantID, and a body naming any field the route does not read, an owner, tenant, id or secret included, is refused with 400 and stores nothing.
     enforced_by:

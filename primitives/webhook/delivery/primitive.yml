@@ -11,6 +11,10 @@ code:
 docs:
   - framework/docs/content/webhooks.md
 invariants:
+  - id: manager-asks-its-stores
+    rule: Manager.CheckDeployShape answers the findings of its delivery store and its InboundStore.
+    enforced_by:
+      - test: battery/webhook.TestManagerAsksItsStoresAboutTheDeployShape
   - id: subscribe-refuses-what-cannot-be-sent
     rule: Subscribe refuses an unstorable or empty secret or id, a malformed credential, a credential on an http URL without AllowPlaintextAuth or on a header the signature writes, an internal or userinfo URL, and an event pattern holding any textsafe unsafe rune.
     enforced_by:

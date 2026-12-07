@@ -10,6 +10,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"github.com/DonaldMurillo/gofastr/core/deploy"
 	"net/http"
 	"net/url"
 	"slices"
@@ -311,4 +312,9 @@ func newSecret() (string, error) {
 		return "", err
 	}
 	return "whsec_" + base64.RawURLEncoding.EncodeToString(b), nil
+}
+
+// CheckDeployShape asks the webhook manager.
+func (a *API) CheckDeployShape(shape deploy.Shape) []deploy.Finding {
+	return a.cfg.Manager.CheckDeployShape(shape)
 }

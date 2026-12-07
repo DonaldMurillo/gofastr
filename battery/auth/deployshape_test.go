@@ -15,14 +15,26 @@ func TestCheckDeployShapeRefusesMemorySessionsOnReplicas(t *testing.T) {
 	if got := m.CheckDeployShape(framework.DeployShape{Replicas: 1}); len(got) != 0 {
 		t.Fatalf("1 replica on memory sessions: %+v", got)
 	}
-	got := m.CheckDeployShape(framework.DeployShape{Replicas: 3})
+	got := storeFindings(m.CheckDeployShape(framework.DeployShape{Replicas: 3}))
 	if len(got) != 1 || !got[0].Refuse || !strings.Contains(got[0].Problem, "3 replicas") {
 		t.Fatalf("3 replicas on memory sessions, AllowInMemoryStores set: %+v", got)
 	}
 	m.SetSessionStore(stubDurableSessions{m.SessionStore()})
-	if got := m.CheckDeployShape(framework.DeployShape{Replicas: 3}); len(got) != 0 {
+	if got := storeFindings(m.CheckDeployShape(framework.DeployShape{Replicas: 3})); len(got) != 0 {
 		t.Fatalf("3 replicas on a durable store: %+v", got)
 	}
+}
+
+// storeFindings drops the rate limiter findings, which every manager on
+// default limits has.
+func storeFindings(got []framework.DeployFinding) []framework.DeployFinding {
+	var out []framework.DeployFinding
+	for _, f := range got {
+		if !strings.Contains(f.Problem, "rate limiters") {
+			out = append(out, f)
+		}
+	}
+	return out
 }
 
 // stubDurableSessions stands for a shared store: any SessionStore that is
@@ -34,7 +46,7 @@ func TestCheckDeployShapeNamesEveryMemoryStore(t *testing.T) {
 	m.SetSessionStore(stubDurableSessions{m.SessionStore()})
 	m.Use(NewTwoFAPlugin(TwoFAConfig{}))
 	m.Use(NewMagicLinkPlugin(MagicLinkConfig{}))
-	got := m.CheckDeployShape(framework.DeployShape{Replicas: 2, ScaleToZero: true})
+	got := storeFindings(m.CheckDeployShape(framework.DeployShape{Replicas: 2, ScaleToZero: true}))
 	if len(got) != 2 || !got[0].Refuse || got[1].Refuse {
 		t.Fatalf("want a refusal and a warning: %+v", got)
 	}

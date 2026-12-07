@@ -85,23 +85,37 @@ func (a *App) A2ASkills() []uihost.AgentSkill {
 	return out
 }
 
+// resolveA2AStore returns the configured A2A store, else an SQL store on
+// the app's database, else an in-memory one, building it once so the
+// deploy shape check judges the store that serves.
+func (a *App) resolveA2AStore() (a2a.Store, error) {
+	if a.a2aStore != nil {
+		return a.a2aStore, nil
+	}
+	switch {
+	case a.a2aCfg.Store != nil:
+		a.a2aStore = a.a2aCfg.Store
+	case a.DB != nil:
+		s, err := a2a.NewSQLStore(a.DB)
+		if err != nil {
+			return nil, fmt.Errorf("framework: WithA2A store: %w", err)
+		}
+		a.a2aStore = s
+	default:
+		a.a2aStore = a2a.NewMemoryStore()
+	}
+	return a.a2aStore, nil
+}
+
 func (a *App) mountA2A() error {
 	cfg := *a.a2aCfg
 	path := cfg.Path
 	if path == "" {
 		path = "/a2a"
 	}
-	store := cfg.Store
-	if store == nil {
-		if a.DB != nil {
-			s, err := a2a.NewSQLStore(a.DB)
-			if err != nil {
-				return fmt.Errorf("framework: WithA2A store: %w", err)
-			}
-			store = s
-		} else {
-			store = a2a.NewMemoryStore()
-		}
+	store, err := a.resolveA2AStore()
+	if err != nil {
+		return err
 	}
 	srv, err := a2a.NewServer(a2a.Config{
 		Skills:         a.a2aSkills(),

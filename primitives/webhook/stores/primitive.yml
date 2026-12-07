@@ -23,6 +23,10 @@ twins:
       - path: battery/webhook/sql.go
         note: SQLStore.UpdateDelivery, claimPostgres, claimSqlite, releaseClaim, ResetDelivery and ReapTerminalBefore.
 invariants:
+  - id: memory-store-judges-the-deploy-shape
+    rule: MemoryStore refuses more than one replica and a host that scales to zero.
+    enforced_by:
+      - test: battery/webhook.TestManagerAsksItsStoresAboutTheDeployShape
   - id: pause-is-reported-once
     rule: RecordOutcome on every store zeroes the run on a success, extends an active subscriber's run on a dead delivery and pauses it at the threshold in the same write, so a racing success cannot land between the two, leaves a paused subscriber's run and revision alone on a success or a dead delivery, and reports a pause only to the call that turned an active subscriber inactive; UpdateDeliveryApplied reports a delivery write fenced as stale as not applied (a retry or dead settle onto a delivered row, or a settle from a claim another worker has since taken over).
     enforced_by:

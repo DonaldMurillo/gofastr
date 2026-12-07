@@ -91,6 +91,7 @@ type OAuth2Plugin struct {
 	mgr          *AuthManager
 	providers    map[string]OAuth2Provider
 	stateKey     []byte
+	randomKey    bool
 	tokenStore   OAuthTokenStore
 	twoFactorURL string
 
@@ -128,6 +129,7 @@ func NewOAuth2Plugin(cfg OAuth2Config) *OAuth2Plugin {
 			panic("oauth2: failed to generate state key: " + err.Error())
 		}
 		p.stateKey = key
+		p.randomKey = true
 	}
 
 	return p

@@ -44,6 +44,8 @@ gofastr telemetry request <trace-id>
 - **MCP debug tools:** set `EnableMCP: true` (auto-enabled on loopback under `gofastr dev`) to expose `telemetry_requests`, `telemetry_request`, and `telemetry_logs`, gated behind `framework.MCPRequireRole("admin")` by default (override with `Config.MCPGate`).
 - **Combining with external OTLP export:** `battery/telemetry` installs its own OTel `TracerProvider` by default. If you also configure an external OTLP `TracerProvider` (e.g., Grafana/Honeycomb/Jaeger), set `ExternalTracerProvider: true` and attach the plugin's `SpanProcessor` to your provider.
 
+A declared [deploy shape](deploy.md#deploy-shape-check-the-setup-against-the-host) warns about telemetry on an ephemeral disk (history is lost on redeploy), on more than 1 replica with alerts on (each replica alerts on its own share of traffic), and on a host that scales to zero with a `Heartbeat` (the monitor reports an outage while the app is stopped).
+
 ## Common mistakes
 
 - **Calling `app.RegisterBattery(telemetry.New(...))`:** `battery/telemetry` is a plugin — register it with `app.RegisterPlugin(...)`.

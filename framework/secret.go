@@ -4,12 +4,15 @@ import (
 	"crypto/hkdf"
 	"crypto/sha256"
 	"errors"
+	"os"
 	"strings"
 )
 
 const minSecretLen = 32
 
 const uihostSessionPurpose = "gofastr/uihost/session/v1"
+
+const mcpCursorPurpose = "gofastr/mcp/cursor/v1"
 
 const (
 	embedNoncePurpose = "gofastr/embed/nonce/v1"
@@ -25,6 +28,24 @@ func WithSecret(secret string) AppOption {
 		a.secret = []byte(validated)
 		a.previousSecrets = nil
 		a.secretOptionSet = true
+	}
+}
+
+// loadSecrets reads GOFASTR_SECRET and GOFASTR_SECRET_PREVIOUS where no
+// option set a secret, then keys what the secret signs.
+func (a *App) loadSecrets() {
+	if a.secret == nil {
+		if env := os.Getenv("GOFASTR_SECRET"); env != "" {
+			a.secret = []byte(validateSecret(env))
+		}
+	}
+	if !a.secretOptionSet {
+		for _, p := range splitSecretList(os.Getenv("GOFASTR_SECRET_PREVIOUS")) {
+			a.previousSecrets = append(a.previousSecrets, []byte(validateSecret(p)))
+		}
+	}
+	if len(a.secret) > 0 && a.MCP != nil {
+		a.MCP.SetCursorSecret(deriveKey(a.secret, mcpCursorPurpose))
 	}
 }
 

@@ -58,6 +58,7 @@ Register sample payloads in `Config.EmailPreviews` so operators and developers c
 ## Common mistakes
 
 - **Calling `app.EntityUI(...)` twice (once for app screens and once for admin):** `App.EntityUI` panics on a second call. Build it once and pass it into `admin.Config.UI`.
+- **A `queue.MemoryQueue` behind `Config.Queue` or `Config.BulkJobs` on a host that scales to zero:** queued jobs are lost when the host stops the app. With a declared [deploy shape](deploy.md#deploy-shape-check-the-setup-against-the-host), the battery asks both queues (once when they are the same queue), so boot refuses this and warns on more than 1 replica. Use a durable queue.
 - **Forgetting `Entities` / `AllEntities` or `UI`:** by default `Entities` is empty, so no entity panels appear until you opt in and pass `UI: app.EntityUI(...)`.
 - **Forgetting to mount auth middleware or `LoginPath`:** without session/auth middleware wired, every admin request sees an anonymous caller and refuses access; set `LoginPath` if you want browser visits redirected to `/login`.
 - **Expecting `/admin/flags` to edit flags when using a read-only `Store`:** editing requires a `featureflag.MutableStore` (`MemoryStore` or `NewSQLStore`).

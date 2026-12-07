@@ -114,6 +114,7 @@ func NewEmailCodePlugin(config EmailCodeConfig) *EmailCodePlugin {
 		verifyLimit: newScopedRateLimiter(*config.VerifyRateLimit, "emailcode_verify"),
 		challenge: newScopedRateLimiter(RateLimiterConfig{
 			MaxAttempts: emailCodeChallengeGuesses, Window: config.CodeTTL, BlockDuration: config.CodeTTL,
+			Store: config.VerifyRateLimit.Store,
 		}, "emailcode_challenge"),
 		address: newScopedRateLimiter(*config.AddressGuessLimit, "emailcode_address"),
 	}

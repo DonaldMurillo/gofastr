@@ -17,6 +17,10 @@ twins:
       - path: core/a2a/store_sql.go
         note: SQLStore.
 invariants:
+  - id: memory-store-judges-the-deploy-shape
+    rule: MemoryStore refuses more than one replica and warns on a host that scales to zero.
+    enforced_by:
+      - test: core/a2a.TestMemoryStoreDeployShape
   - id: owner-scoped
     rule: No Store call returns or touches another owner's rows, and another owner's task reads exactly as an unknown id.
     enforced_by:
