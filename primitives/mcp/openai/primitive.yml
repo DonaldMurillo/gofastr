@@ -37,7 +37,7 @@ decisions:
     decision: A file extension must start with a dot and must not hold a slash, backslash, comma, asterisk, question mark, whitespace or control character, and duplicates compare case-insensitively.
     rejected:
       - option: Require only the leading dot, which is all the spec and HTML accept state.
-        why: A MIME type, a comma-joined list, a glob or a path would pass and then match nothing or something unintended on the host; file extensions match case-insensitively on the hosts that read them, so ".TXT" beside ".txt" is a duplicate.
+        why: A MIME type, a comma-joined list, a glob or a path would pass and then match nothing or something unintended on the host; we assume hosts match extensions case-insensitively, as an HTML accept attribute does, so ".TXT" beside ".txt" is treated as a duplicate; no host has been checked yet.
     revisit_if: The upstream spec or a real host defines extensions that need one of these characters or that match case-sensitively.
     upholds: [entrypoints-validated]
   - id: preferred-mode-in-available
@@ -55,5 +55,5 @@ decisions:
     decision: "DisplayMetadata reaches a resource only through WithResourceMeta on a direct RegisterResource in this layer; AppConfig gains a ResourceMeta field, merged under RegisterApp's ui.csp and ui.permissions, in the next layer of the #1029 stack (#1032)."
     rejected:
       - option: Add AppConfig.ResourceMeta here.
-        why: "#1032 already adds it with the CSP and permissions refusal, and the stack merges all or nothing, so a second copy here would only conflict."
+        why: "#1032 already adds it with the CSP and permissions refusal, so a second copy here would conflict with it; until then a directly registered resource can carry it through WithResourceMeta."
     revisit_if: "#1032 leaves the stack or this layer merges without it."
