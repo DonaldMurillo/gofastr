@@ -240,7 +240,9 @@ func runMutant(parent context.Context, path string, original []byte, g guardmut.
 
 	ctx, cancel := context.WithTimeout(parent, timeout+baselineBuildGrace)
 	defer cancel()
-	out, testErr := newGoTest(ctx, moduleRoot, testArgs(pkg, run, timeout)).CombinedOutput()
+	cmd := newGoTest(ctx, moduleRoot, testArgs(pkg, run, timeout))
+	out, testErr := cmd.CombinedOutput()
+	sweepIfCancelled(ctx, cmd)
 	if parent.Err() != nil {
 		return 0, fmt.Errorf("%s: %w", g, parent.Err())
 	}
@@ -309,6 +311,15 @@ func goTest(ctx context.Context, moduleRoot string, args []string) *exec.Cmd {
 	return cmd
 }
 
+// sweepIfCancelled runs after a go test's Wait and, when ctx ended the
+// run, kills what is left of its process group: a process the test
+// started that outlived go.
+func sweepIfCancelled(ctx context.Context, cmd *exec.Cmd) {
+	if ctx.Err() != nil {
+		sweepGroup(cmd)
+	}
+}
+
 func goList(ctx context.Context, args ...string) *exec.Cmd {
 	cmd := exec.CommandContext(ctx, "go", append([]string{"list"}, args...)...)
 	cmd.WaitDelay = 5 * time.Second
@@ -318,7 +329,9 @@ func goList(ctx context.Context, args ...string) *exec.Cmd {
 func checkBaseline(parent context.Context, pkg, run, moduleRoot string, timeout time.Duration) error {
 	ctx, cancel := context.WithTimeout(parent, timeout+baselineBuildGrace)
 	defer cancel()
-	out, err := newGoTest(ctx, moduleRoot, testArgs(pkg, run, timeout)).CombinedOutput()
+	cmd := newGoTest(ctx, moduleRoot, testArgs(pkg, run, timeout))
+	out, err := cmd.CombinedOutput()
+	sweepIfCancelled(ctx, cmd)
 	if parent.Err() != nil {
 		return parent.Err()
 	}

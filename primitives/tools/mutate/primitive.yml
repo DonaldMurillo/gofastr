@@ -92,9 +92,13 @@ invariants:
     enforced_by:
       - test: cmd/mutate.TestInterruptStopsTheRunningGoTest
       - test: cmd/mutate.TestInterruptStopsTheBaselineGoTest
-  - id: group-kill-only-while-go-is-unreaped
-    rule: The delayed SIGKILL goes to the go test's group only while its go has not been reaped, so it can never reach a group whose id was given to another process.
-    judge: Does this change let the delayed group kill run after cmd.Wait has reaped the go process, or without checking that it has not?
+  - id: interrupt-kills-what-the-test-started
+    rule: Once a cancelled go test's go has exited, the run kills what is left of its process group, so a process the test started that ignores SIGINT does not outlive the run.
+    enforced_by:
+      - test: cmd/mutate.TestInterruptKillsWhatTheTestStarted
+  - id: group-kill-never-outlives-the-group
+    rule: The delayed SIGKILL goes to the go test's group only while its go has not been reaped, and the sweep only in the same goroutine straight after cmd.Wait reaps it, so a group id is signalled only while that group holds it or within moments of its last member leaving.
+    judge: Does this change let a group kill run after cmd.Wait has reaped the go process other than the sweep straight after it, or let the delayed kill skip its check that go is unreaped?
   - id: a-signal-stops-go-list
     rule: The go list calls that find the package and the module root run under the run's context with a WaitDelay, so a signal that lands while either one runs ends the run within seconds and releases the lock instead of waiting for go list.
     enforced_by:
