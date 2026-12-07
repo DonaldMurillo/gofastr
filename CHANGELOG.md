@@ -26,6 +26,15 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Added
 
+- **`core/mcp/openai`: OpenAI MCP Extensions metadata**
+  ([agent-host](framework/docs/content/agent-host.md)).
+  `openai.Entrypoints(openai.Global(), openai.Thread(), openai.File(".json"))`
+  builds `AppConfig.ToolMeta`, and `openai.DisplayMetadata` builds
+  `openai/ui` display modes (`openai.Inline`, `openai.Fullscreen`) for
+  `mcp.WithResourceMeta`. Both return an error for a declaration the spec
+  or the package refuses. `core/mcp` never imports the package
+  ([#1031](https://github.com/DonaldMurillo/gofastr/pull/1031)).
+
 - **`dotenv.SplitAssignment`, `dotenv.ParseLiteralValue` and
   `dotenv.ValidateLine`.** Split an assignment with an optional `export`
   prefix, read its quotes and escapes without expanding variable references,
@@ -530,9 +539,11 @@ few lines, and link the PR or the docs page for the rest.
 
 - **`stream.SSEWriter.Flush`** now sends the SSE headers even when called
   before the first event. ([#1023](https://github.com/DonaldMurillo/gofastr/pull/1023))
-- **`ProcessModuleSupervisor.ProxyHandler`** preserves every field line of
-  `Accept`, `Accept-Language`, and `Accept-Encoding` in the request sent
-  to the child. See [Process modules](framework/docs/content/process-modules.md). ([#1021](https://github.com/DonaldMurillo/gofastr/pull/1021))
+- **`ProcessModuleSupervisor.ProxyHandler`** joins all non-empty field lines of
+  `Accept`, `Accept-Language`, and `Accept-Encoding` in request order before
+  forwarding them to the child. A header with only empty lines is omitted.
+  See [Process modules](framework/docs/content/process-modules.md).
+  ([#1021](https://github.com/DonaldMurillo/gofastr/pull/1021), [#1028](https://github.com/DonaldMurillo/gofastr/pull/1028))
 - **`search.Backend.Search` keeps prefix-matching the final query term when it
   repeats an earlier one.** `foo bar foo` no longer prefix-matches `bar` and
   returns `foo barn` on the Memory, SQLite FTS5 and Postgres backends
@@ -551,6 +562,15 @@ few lines, and link the PR or the docs page for the rest.
   dependencies for that name, or give the other computed value a new name.
   Later edits to the caller's dependency slice no longer change the rendered
   list. ([#1024](https://github.com/DonaldMurillo/gofastr/pull/1024))
+- **`framework.EntityOpenAPI` and `openapi.Spec.AddPath`** document
+  catch-all routes with one required path parameter instead of adding a
+  separate `path...` parameter. A catch-all that shares a path item with a
+  same-method single-segment operation, or whose template differs from the
+  path item's, is listed under `x-gofastr-catch-all-operations`; the
+  single-segment operation keeps its standard method key in either
+  registration order.
+  Regenerate external clients from the updated OpenAPI document.
+  ([#1025](https://github.com/DonaldMurillo/gofastr/pull/1025))
 - **`i18n.Negotiate`** now honors every `Accept-Language` header line, so
   a higher-quality locale on a later line can win. ([#1014](https://github.com/DonaldMurillo/gofastr/pull/1014))
 - **Static ETag preconditions now read every `If-Match` and `If-None-Match`
