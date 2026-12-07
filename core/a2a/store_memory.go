@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/DonaldMurillo/gofastr/core/deploy"
 	"sort"
 	"sync"
 	"time"
@@ -320,3 +321,23 @@ var (
 	_ RetentionTrimmer = (*MemoryStore)(nil)
 	_ RetentionTrimmer = (*SQLStore)(nil)
 )
+
+// CheckDeployShape refuses replicas, which each hold their own tasks, and
+// warns on a host that stops the app, which loses them.
+func (m *MemoryStore) CheckDeployShape(shape deploy.Shape) []deploy.Finding {
+	var out []deploy.Finding
+	if shape.Replicated() {
+		out = append(out, deploy.Finding{
+			Refuse:  true,
+			Problem: "The in-memory A2A store keeps tasks in one process, so a task started on one replica is unknown on the others.",
+			Fix:     "Give the app a database (WithDB), which WithA2A then uses, or set A2AConfig.Store to a2a.NewSQLStore.",
+		})
+	}
+	if shape.ScaleToZero {
+		out = append(out, deploy.Finding{
+			Problem: "The in-memory A2A store loses every task each time the host stops the idle app.",
+			Fix:     "Give the app a database (WithDB), which WithA2A then uses.",
+		})
+	}
+	return out
+}

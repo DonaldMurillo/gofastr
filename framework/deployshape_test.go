@@ -388,7 +388,11 @@ func TestDeployShapeCheckersWithUncomparableValues(t *testing.T) {
 	app := shapeApp(t, nil, &logs, WithDeployShape(DeployShape{Replicas: 1}))
 	app.AddDeployShapeChecker(sliceChecker{v: []int{1}})
 	app.AddDeployShapeChecker(sliceChecker{v: []int{1}})
-	if got := len(app.deployShapeCheckers()); got != 2 {
+	checkers, err := app.deployShapeCheckers()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := len(checkers); got != 2 {
 		t.Fatalf("%d checkers, want 2", got)
 	}
 }

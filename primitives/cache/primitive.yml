@@ -10,6 +10,10 @@ docs:
 on_change:
   - A change to what Set does with a TTL lands in MemoryCache and RedisCache together, and in cache.md's interface section.
 invariants:
+  - id: battery-asks-its-cache
+    rule: The cache Battery answers its cache's deploy shape findings.
+    enforced_by:
+      - test: battery/cache.TestMemoryCacheDeployShape
   - id: one-ttl-rule
     rule: MemoryCache.Set and RedisCache.Set take the TTL they store under from one function, config.ttlFor, where zero means the default and a negative result means already expired, so the key is dropped and nothing is stored.
     enforced_by:

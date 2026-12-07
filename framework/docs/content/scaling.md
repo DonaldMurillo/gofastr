@@ -9,16 +9,41 @@ A single GoFastr replica works out of the box with zero external services becaus
 | Auth sessions | `MemorySessionStore` | `auth.NewEntitySessionStore(db, "sessions")` |
 | 2FA enrollment | `MemoryTwoFAStore` | `auth.NewEntityTwoFAStore(db, "auth_twofa", ...)` |
 | Magic-link / reset / verify tokens | In-memory token store | `auth.NewSQLMagicLinkTokenStore(db)` |
-| Rate limits | In-process `RateLimiter` | `auth.NewSQLRateLimitStore(db, "auth_rate_limits")` |
+| Rate limits | In-process `RateLimiter` | `auth.NewSQLRateLimitStore(db, "auth_rate_limits")` in each `RateLimiterConfig.Store` |
+| OAuth2 sign-in state | Random key per process | `OAuth2Config.StateSecret`, the same on every replica |
 | Cron scheduler | Ticks on every replica | `GOFASTR_ROLE=worker`, `WithLeaderElection`, or `queue.DurableScheduler` ([Cron](cron.md)) |
 | Job queue | `MemoryQueue` | `queue.DBQueue` (`FOR UPDATE SKIP LOCKED`) |
+| Job schedules | `queue.Scheduler` | `queue.NewDurableScheduler` |
 | SSE / island push / presence | In-process `EventBus` | `framework.WithFanout(fanout.NewPostgres(dsn, db))` or `core/fanout.NewRedis`, OR poll with `data-cui-poll` |
+| WebRTC rooms | In-process rooms | `framework.WithFanout(...)` |
 | Cache | `MemoryCache` | `cache.NewRedisCache(client)` (or accept per-replica cache for derived data) |
-| File uploads | `storage.NewLocalStorage` | `storage.NewS3Storage(...)` or shared volume |
+| File uploads | `storage.NewLocalStorage` | `storage.NewS3Storage(...)`, or one volume on every replica with `GOFASTR_DISK=shared` |
 | Runtime RBAC grants | In-memory `RolePolicy` | `framework.WithGrantStore(store)` + `framework.WithFanout(...)` |
+| Module toggles | In-memory store without `WithDB` | `WithDB` + `WithFanout` |
 | Idempotency keys | `NewMemoryIdempotencyStore` | `middleware.NewSQLIdempotencyStore(db, middleware.WithSQLIdempotencyInFlightTTL(45*time.Second))` ([Idempotency](idempotency.md)) |
+| Feature flags changed at runtime | `featureflag.MemoryStore` | `featureflag.NewSQLStore` through `app.SetFlagStore` |
+| A2A tasks | `a2a.MemoryStore` when the app has no database | `WithDB`, which `WithA2A` then uses |
+| Embed nonces | `embed.NewMemoryBurnStore` | `embed.NewSQLBurnStore` |
+| Webhook subscribers, deliveries and inbound envelopes | `webhook.NewMemoryStore`, `webhook.NewMemoryInboundStore` | `webhook.NewSQLStore`, `webhook.NewSQLInboundStore` |
+| Semantic index | In-memory or on-disk flat store | `semantic.NewPgVector` |
+| MCP list cursors | Random key per process | An app secret (`GOFASTR_SECRET`), which signs them |
 
-Set `GOFASTR_REPLICAS` (or `framework.WithDeployShape`) to the number of replicas, and the boot refuses the setups that break across replicas: SQLite, a mounted UI host with no app secret, an `AddCron` scheduler without a lease, and auth's in-memory stores ([deploy shape](deploy.md#deploy-shape-check-the-setup-against-the-host)).
+Set `GOFASTR_REPLICAS` (or `framework.WithDeployShape`) to the number of replicas, and the boot checks every row above that the app can see: it refuses the setups that break across replicas and warns about the ones that only work worse ([deploy shape](deploy.md#deploy-shape-check-the-setup-against-the-host) lists each).
+
+### Not checked at boot
+
+The boot check cannot see these, because the app does not hold them or nothing replica-safe exists yet. Check them by hand:
+
+- `auth.CSRF()` with no `auth.WithCSRFSecret`: each process picks a random key, so a form rendered by one replica gets 403 on another. Pass the same key to every replica.
+- `core/middleware.RateLimit`: its token buckets are per process, so the limit is N times looser. Use `framework/ratelimit` with a `Store` where the limit matters.
+- The per-caller caps on SSE, MCP and A2A streams are per replica.
+- `auth` sends password-reset and notice emails from an in-process queue. A graceful stop drains it; a hard kill loses what is queued.
+- `auth.OAuth2Plugin` remembers used sign-in states per process, so a state can be replayed once on each other replica within its 10-minute life.
+- Entity events sent with `EmitAsync` (and the webhook deliveries they queue) are lost if the process dies mid-send. Use `WithOutbox` for events that must arrive.
+- With `WithFanout`, a `bus.Subscribe` handler runs on every replica. Check `event.IsRemote(ctx)` in a handler that must run once.
+- `stream.StateChannel` and MCP `Notify*` reach only the connections on the replica that sent them.
+- `semantic.Watcher` run on every replica scans the same files on each.
+- A component you wire by hand in `OnStart` (a `MemoryQueue`, a `webhook.Manager`) is checked only after `app.AddDeployShapeChecker(c)`.
 
 In production (`DevMode: false`), `battery/auth` refuses to boot with in-memory session/2FA/token stores unless you explicitly acknowledge a single-node deploy with `AuthConfig.AllowInMemoryStores: true`.
 

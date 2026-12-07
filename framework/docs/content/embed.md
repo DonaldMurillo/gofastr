@@ -25,6 +25,8 @@ Embedding a live app into a third-party site creates clickjacking and session-le
 - The embed loader negotiates frame height automatically via `postMessage` so embedded panels don't show awkward double scrollbars.
 - Embeds inherit your app's `framework/ui` theme tokens and can opt into light/dark appearance matching the host page.
 
+`NewMemoryBurnStore` records spent nonces in one process. A declared [deploy shape](deploy.md#deploy-shape-check-the-setup-against-the-host) of more than 1 replica refuses a mounted host on it; use `NewSQLBurnStore`.
+
 ## Common mistakes
 
 - **Caching the host page that renders an embed nonce:** a shared CDN/proxy cache hands the same nonce to multiple visitors, letting them all mint the same subject's grant. Mint a fresh nonce per viewer render on a `no-store` page.

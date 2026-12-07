@@ -14,7 +14,8 @@ func (a *App) Flags() *featureflag.Evaluator {
 	a.flagMu.Lock()
 	defer a.flagMu.Unlock()
 	if a.flagEval == nil {
-		a.flagEval = featureflag.NewEvaluator(featureflag.NewMemoryStore())
+		a.flagStore = featureflag.NewMemoryStore()
+		a.flagEval = featureflag.NewEvaluator(a.flagStore)
 		featureflag.SetDefault(a.flagEval)
 	}
 	a.flagAccessed = true
@@ -31,6 +32,7 @@ func (a *App) SetFlagStore(s featureflag.Store) *App {
 			"wire your store before any handler / startup hook calls Flags() or IsEnabled, " +
 			"otherwise stale evaluator references will linger in goroutines")
 	}
+	a.flagStore = s
 	a.flagEval = featureflag.NewEvaluator(s)
 	featureflag.SetDefault(a.flagEval)
 	a.flagAccessed = true

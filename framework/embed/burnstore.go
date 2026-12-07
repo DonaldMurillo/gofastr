@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/DonaldMurillo/gofastr/core/deploy"
 	"strings"
 	"sync"
 	"time"
@@ -250,4 +251,17 @@ func (s *SQLBurnStore) Prune(ctx context.Context, now time.Time) error {
 		return fmt.Errorf("embed: prune burned nonces: %w", err)
 	}
 	return nil
+}
+
+// CheckDeployShape refuses replicas: a nonce spent on one replica is
+// unspent on the others, so it can be exchanged again there.
+func (s *MemoryBurnStore) CheckDeployShape(shape deploy.Shape) []deploy.Finding {
+	if !shape.Replicated() {
+		return nil
+	}
+	return []deploy.Finding{{
+		Refuse:  true,
+		Problem: "The in-memory embed burn store records spent nonces in one process, so a nonce spent on one replica can be exchanged again on another.",
+		Fix:     "Set embed.Config.BurnStore to embed.NewSQLBurnStore.",
+	}}
 }

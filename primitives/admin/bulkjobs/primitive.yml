@@ -5,6 +5,10 @@ code:
 docs:
   - framework/docs/content/admin.md
 invariants:
+  - id: bulk-jobs-ask-their-queue
+    rule: BulkJobs answers its queue's deploy shape findings.
+    enforced_by:
+      - test: battery/admin.TestBatteryAsksItsQueuesOnce
   - id: runner-needs-queue-and-principal
     rule: NewBulkJobs errors without a queue or a PrincipalFunc, and Enqueue and a queued run before Bind answer errBulkJobsUnbound and leave the job for ResumeBulkJobs.
     enforced_by:

@@ -9,6 +9,10 @@ docs:
 on_change:
   - battery/storage's LocalStorage is this type; run battery/storage's tests too.
 invariants:
+  - id: local-storage-judges-the-deploy-shape
+    rule: LocalStorage refuses more than one replica unless the disk is declared shared, and an ephemeral disk.
+    enforced_by:
+      - test: core/upload.TestLocalStorageDeployShape
   - id: keys-are-clean-and-contained
     rule: Every operation refuses with ErrInvalidKey a key that is empty, holds .. or a NUL byte, is absolute or volume-qualified, or is not its own clean slash form, and ResolveUnderRoot refuses a chain, leaf or missing tail included, whose resolved path leaves the base.
     enforced_by:

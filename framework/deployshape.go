@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/DonaldMurillo/gofastr/core/deploy"
 	"github.com/DonaldMurillo/gofastr/framework/cron"
 )
 
@@ -16,27 +17,20 @@ import (
 // once, whether the disk outlives a deploy, and whether the host stops the
 // process when it is idle. The zero value declares nothing, and an app
 // that declares nothing gets no deploy shape checks.
-type DeployShape struct {
-	// Replicas is the number of copies of this process that run at once.
-	// 0 leaves it undeclared.
-	Replicas int
-	// Disk says whether files the app writes survive a redeploy. Empty
-	// leaves it undeclared.
-	Disk Disk
-	// ScaleToZero says the host stops the process while no request comes.
-	ScaleToZero bool
-}
+type DeployShape = deploy.Shape
 
 // Disk is the lifetime of the disk the app writes to.
-type Disk string
+type Disk = deploy.Disk
 
 const (
-	// DiskPersistent survives restarts and redeploys: a server's own disk
-	// or a mounted volume.
-	DiskPersistent Disk = "persistent"
+	// DiskPersistent survives restarts and redeploys, and each replica has
+	// its own: a server's own disk or a volume mounted on one replica.
+	DiskPersistent = deploy.Persistent
+	// DiskShared is persistent and the same volume on every replica.
+	DiskShared = deploy.Shared
 	// DiskEphemeral is wiped on a redeploy, and on some hosts on every
 	// restart: a container's own filesystem.
-	DiskEphemeral Disk = "ephemeral"
+	DiskEphemeral = deploy.Ephemeral
 )
 
 // WithDeployShape declares the deploy shape. Each field it sets overrides
@@ -61,41 +55,15 @@ func (a *App) DeployShape() DeployShape {
 	return s
 }
 
-// Declared reports whether s declares anything.
-func (s DeployShape) Declared() bool {
-	return s.Replicas != 0 || s.Disk != "" || s.ScaleToZero
-}
-
-// String describes s in words, for logs and errors.
-func (s DeployShape) String() string {
-	var parts []string
-	switch {
-	case s.Replicas == 1:
-		parts = append(parts, "1 replica")
-	case s.Replicas > 1:
-		parts = append(parts, fmt.Sprintf("%d replicas", s.Replicas))
-	}
-	if s.Disk != "" {
-		parts = append(parts, string(s.Disk)+" disk")
-	}
-	if s.ScaleToZero {
-		parts = append(parts, "scales to zero")
-	}
-	if len(parts) == 0 {
-		return "undeclared"
-	}
-	return strings.Join(parts, ", ")
-}
-
-func (s DeployShape) validate() error {
+func validateShape(s DeployShape) error {
 	if s.Replicas < 0 {
 		return fmt.Errorf("framework: deploy shape replicas %d is negative", s.Replicas)
 	}
 	switch s.Disk {
-	case "", DiskPersistent, DiskEphemeral:
+	case "", DiskPersistent, DiskShared, DiskEphemeral:
 		return nil
 	}
-	return fmt.Errorf("framework: deploy shape disk %q (want persistent or ephemeral)", s.Disk)
+	return fmt.Errorf("framework: deploy shape disk %q (want persistent, shared or ephemeral)", s.Disk)
 }
 
 func resolveDeployShape(opt DeployShape, optSet bool) (DeployShape, error) {
@@ -113,7 +81,7 @@ func resolveDeployShape(opt DeployShape, optSet bool) (DeployShape, error) {
 		s.Disk = opt.Disk
 	}
 	s.ScaleToZero = s.ScaleToZero || opt.ScaleToZero
-	return s, s.validate()
+	return s, validateShape(s)
 }
 
 // deployShapeFromEnv reads each variable whose field the option leaves at
@@ -130,8 +98,8 @@ func deployShapeFromEnv(opt DeployShape) (DeployShape, error) {
 	}
 	if v := strings.TrimSpace(os.Getenv("GOFASTR_DISK")); v != "" && opt.Disk == "" {
 		s.Disk = Disk(strings.ToLower(v))
-		if err := s.validate(); err != nil {
-			return s, fmt.Errorf("framework: invalid GOFASTR_DISK %q (want persistent or ephemeral)", v)
+		if err := validateShape(s); err != nil {
+			return s, fmt.Errorf("framework: invalid GOFASTR_DISK %q (want persistent, shared or ephemeral)", v)
 		}
 	}
 	if v := strings.TrimSpace(os.Getenv("GOFASTR_SCALE_TO_ZERO")); v != "" && !opt.ScaleToZero {
@@ -145,21 +113,12 @@ func deployShapeFromEnv(opt DeployShape) (DeployShape, error) {
 }
 
 // DeployFinding is one way the app's setup does not fit its deploy shape.
-type DeployFinding struct {
-	// Refuse stops the boot; otherwise the finding is logged as a warning.
-	Refuse bool
-	// Problem says what goes wrong on this shape.
-	Problem string
-	// Fix names the change that makes the setup fit.
-	Fix string
-}
+type DeployFinding = deploy.Finding
 
-// DeployShapeChecker is implemented by a plugin or battery whose setup
-// depends on the deploy shape. When the shape is declared, the app calls
-// CheckDeployShape once, after every plugin and battery Init.
-type DeployShapeChecker interface {
-	CheckDeployShape(DeployShape) []DeployFinding
-}
+// DeployShapeChecker is implemented by a component whose setup depends on
+// the deploy shape. When the shape is declared, the app asks each checker
+// it holds once, after every plugin and battery Init.
+type DeployShapeChecker = deploy.Checker
 
 // AddDeployShapeChecker asks c at boot as it asks a registered plugin or
 // battery, for a component the app sets up without registering it. A
@@ -205,7 +164,18 @@ func (a *App) deployShapeFindings(ctx context.Context, s DeployShape) ([]DeployF
 	out = append(out, a.sqliteShapeFindings(ctx, s)...)
 	out = append(out, a.replicaShapeFindings(s)...)
 	out = append(out, a.cronShapeFindings(s)...)
-	for _, c := range a.deployShapeCheckers() {
+	out = append(out, a.sharedStateShapeFindings(s)...)
+	out = append(out, a.tlsShapeFindings(s)...)
+	setup, err := a.setupShapeFindings(ctx, s)
+	if err != nil {
+		return nil, err
+	}
+	out = append(out, setup...)
+	checkers, err := a.deployShapeCheckers()
+	if err != nil {
+		return nil, err
+	}
+	for _, c := range checkers {
 		var got []DeployFinding
 		err := callModuleSafe(a.Logger(), "deploy shape checker", fmt.Sprintf("%T", c), "check", func() error {
 			got = c.CheckDeployShape(s)
@@ -220,15 +190,16 @@ func (a *App) deployShapeFindings(ctx context.Context, s DeployShape) ([]DeployF
 }
 
 // deployShapeCheckers lists the registered plugins and batteries that check
-// the shape, then the added checkers, each once.
-func (a *App) deployShapeCheckers() []DeployShapeChecker {
+// the shape, then the values the app holds, then the added checkers, each
+// once.
+func (a *App) deployShapeCheckers() ([]DeployShapeChecker, error) {
 	var out []DeployShapeChecker
 	add := func(v any) {
 		c, ok := v.(DeployShapeChecker)
-		if !ok {
+		if !ok || isNilPointer(c) {
 			return
 		}
-		if slices.ContainsFunc(out, func(o DeployShapeChecker) bool { return sameChecker(o, c) }) {
+		if slices.ContainsFunc(out, func(o DeployShapeChecker) bool { return deploy.Same(o, c) }) {
 			return
 		}
 		out = append(out, c)
@@ -239,10 +210,43 @@ func (a *App) deployShapeCheckers() []DeployShapeChecker {
 	for _, b := range a.Batteries.registered() {
 		add(b)
 	}
+	held, err := a.heldShapeValues()
+	if err != nil {
+		return nil, err
+	}
+	for _, v := range held {
+		add(v)
+	}
 	for _, c := range a.shapeCheckers {
 		add(c)
 	}
-	return out
+	return out, nil
+}
+
+// heldShapeValues lists the stores and workers the app itself holds:
+// file storage, the idempotency and flag stores, the A2A store, the
+// queues it runs and the embed host.
+func (a *App) heldShapeValues() ([]any, error) {
+	held := []any{a.Storage, a.flagStore, a.embedHost}
+	if a.idempotency != nil {
+		held = append(held, a.idempotency.Store)
+	}
+	if a.a2aCfg != nil {
+		store, err := a.resolveA2AStore()
+		if err != nil {
+			return nil, err
+		}
+		held = append(held, store)
+	}
+	for _, q := range a.queues {
+		held = append(held, q)
+	}
+	return held, nil
+}
+
+func isNilPointer(v any) bool {
+	rv := reflect.ValueOf(v)
+	return rv.Kind() == reflect.Pointer && rv.IsNil()
 }
 
 // sqliteFile reports whether the app's database is SQLite and, when it is
@@ -291,18 +295,6 @@ func (a *App) sqliteShapeFindings(ctx context.Context, s DeployShape) []DeployFi
 		})
 	}
 	return out
-}
-
-// sameChecker reports whether x and y are the same checker. A comparable
-// type can still hold a value == panics on, such as a slice in an
-// interface field; such a pair counts as different.
-func sameChecker(x, y DeployShapeChecker) (same bool) {
-	defer func() {
-		if recover() != nil {
-			same = false
-		}
-	}()
-	return reflect.TypeOf(x) == reflect.TypeOf(y) && reflect.TypeOf(x).Comparable() && x == y
 }
 
 func (a *App) replicaShapeFindings(s DeployShape) []DeployFinding {
@@ -359,4 +351,98 @@ func (a *App) cronShapeFindings(s DeployShape) []DeployFinding {
 		})
 	}
 	return out
+}
+
+// sharedStateShapeFindings judges state the app keeps per process unless a
+// fanout or database carries it: RBAC grants, module toggles and MCP list
+// cursors.
+func (a *App) sharedStateShapeFindings(s DeployShape) []DeployFinding {
+	if !s.Replicated() {
+		return nil
+	}
+	var out []DeployFinding
+	if a.access != nil && a.fanout == nil {
+		out = append(out, DeployFinding{
+			Refuse:  true,
+			Problem: "Without a fanout a Grant or Revoke reaches only the replica that made it, so a revoked permission stays live on the others until they restart.",
+			Fix:     "Attach WithFanout (fanout.NewPostgres or core/fanout.NewRedis).",
+		})
+	}
+	if len(a.modules.order) > 0 {
+		switch {
+		case a.DB == nil:
+			out = append(out, DeployFinding{
+				Refuse:  true,
+				Problem: "Without a database each replica keeps its own module toggles, so enabling a module turns it on in one replica only.",
+				Fix:     "Give the app a shared database (WithDB) and a fanout (WithFanout).",
+			})
+		case a.fanout == nil:
+			out = append(out, DeployFinding{
+				Problem: "Without a fanout a module enabled or disabled on one replica changes on the others only when they restart.",
+				Fix:     "Attach WithFanout (fanout.NewPostgres or core/fanout.NewRedis).",
+			})
+		}
+	}
+	if len(a.secret) == 0 && a.mcpAutoMount {
+		out = append(out, DeployFinding{
+			Problem: "Without an app secret each replica signs MCP list cursors with its own key, so a page after the first fails when it reaches another replica.",
+			Fix:     "Set GOFASTR_SECRET (or WithSecret) to the same random value of 32 characters or more on every replica.",
+		})
+	}
+	return out
+}
+
+func (a *App) tlsShapeFindings(s DeployShape) []DeployFinding {
+	tc := a.Config.TLS
+	if tc == nil {
+		return nil
+	}
+	var out []DeployFinding
+	if tc.AutoCert != nil {
+		if s.Replicated() {
+			out = append(out, DeployFinding{
+				Refuse:  true,
+				Problem: "With TLS AutoCert each replica orders its own certificate, and an ACME challenge the load balancer sends to another replica fails.",
+				Fix:     "Terminate TLS at the load balancer, or give every replica the same certificate through TLSConfig.Config.",
+			})
+		}
+		if s.Disk == DiskEphemeral {
+			out = append(out, DeployFinding{
+				Refuse:  true,
+				Problem: "TLS AutoCert keeps certificates in " + tc.AutoCert.CacheDir + ", which an ephemeral disk loses, so every redeploy orders new ones and soon hits the issuer's rate limit.",
+				Fix:     "Put CacheDir on a persistent volume and declare the disk persistent, or terminate TLS at the host.",
+			})
+		}
+	}
+	if tc.LocalCA != nil && (s.Replicated() || s.Disk == DiskEphemeral) {
+		out = append(out, DeployFinding{
+			Problem: "TLS LocalCA creates its certificate authority in " + tc.LocalCA.Dir + ", so each replica, and each redeploy of an ephemeral disk, has a new one every device must trust again.",
+			Fix:     "Use LocalCA on one machine with a persistent disk, or a certificate from a public issuer.",
+		})
+	}
+	return out
+}
+
+// setupShapeFindings refuses an unfinished setup wizard on replicas: its
+// token and progress live in the process that printed the token.
+func (a *App) setupShapeFindings(ctx context.Context, s DeployShape) ([]DeployFinding, error) {
+	plan, err := a.planSetup(ctx)
+	if err != nil || plan != setupWizard {
+		return nil, err
+	}
+	var out []DeployFinding
+	if s.Replicated() {
+		out = append(out, DeployFinding{
+			Refuse:  true,
+			Problem: "The setup wizard keeps its token and progress in one process, so a step that reaches another replica is refused.",
+			Fix:     "Finish setup on 1 replica first, or set every required setup value so setup runs headless.",
+		})
+	}
+	if s.ScaleToZero {
+		out = append(out, DeployFinding{
+			Problem: "The setup wizard loses its token and progress if the host stops the idle app before setup is finished.",
+			Fix:     "Set every required setup value so setup runs headless.",
+		})
+	}
+	return out, nil
 }

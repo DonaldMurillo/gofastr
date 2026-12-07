@@ -103,6 +103,8 @@ queue.ErrPermanent           // Dead-letter immediately, no retry
 queue.ErrRedisEmpty          // Empty Redis list (adapters map driver nil here)
 ```
 
+A declared [deploy shape](deploy.md#deploy-shape-check-the-setup-against-the-host) judges the queues the app holds: a `queue.Scheduler` given to `AddQueue` is refused on more than 1 replica (use `NewDurableScheduler`) and warned on a host that scales to zero; a `MemoryQueue` is refused on a host that scales to zero and warned on more than 1 replica. A `MemoryQueue` started by hand in `OnStart` is checked after `app.AddDeployShapeChecker(q)`; the admin battery asks its queues itself.
+
 ## Common mistakes
 
 - **Using `MemoryQueue` in a multi-replica deployment:** jobs vanish on restart and cannot be shared across replicas. Switch to `DBQueue`.

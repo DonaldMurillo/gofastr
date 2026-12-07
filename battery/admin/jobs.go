@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/DonaldMurillo/gofastr/core/deploy"
 	"sync"
 	"time"
 
@@ -183,4 +184,9 @@ func AuthPrincipal(am *auth.AuthManager, member TenantMember) PrincipalFunc {
 		}
 		return c, nil
 	}
+}
+
+// CheckDeployShape asks the queue the bulk jobs run on.
+func (b *BulkJobs) CheckDeployShape(shape deploy.Shape) []deploy.Finding {
+	return deploy.Ask(b.q, shape)
 }

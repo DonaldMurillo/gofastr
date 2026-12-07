@@ -385,7 +385,7 @@ Inside the iframe, `window.__gofastrMcpApp` speaks ext-apps `2026-01-26` JSON-RP
 - **Loading the widget client via `<script src>`.** Sandboxed MCP App iframes resolve relative URLs against the chat host, not your server. Always inline `mcp.WidgetClientJS()` or use `mcp.WidgetDocument`.
 - **Trusting `RequestMeta` (`openai/subject`) for authorization.** `_meta` is unauthenticated client input; authorize using your auth middleware.
 - **Leaving annotation hints `nil` expecting `false`.** Unset hints are omitted from `tools/list`, and MCP clients default a missing `destructiveHint` to `true`. Set hints explicitly with `mcp.Bool`.
-- **Assuming cursors or SSE notifications cross replicas.** Both are process-local; use sticky sessions for `/mcp` or tolerate reconnect/re-list.
+- **Running replicas without an app secret.** With `GOFASTR_SECRET` set, every replica signs list cursors with the same key, so page two can reach any replica; without it each replica picks its own key, and a declared shape of more than 1 replica logs a warning. SSE notifications stay process-local: use sticky sessions for `/mcp` or tolerate reconnect/re-list.
 
 ### Extension capability advertisement
 

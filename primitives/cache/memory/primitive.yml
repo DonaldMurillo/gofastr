@@ -5,6 +5,10 @@ code:
 docs:
   - framework/docs/content/cache.md
 invariants:
+  - id: memory-cache-judges-the-deploy-shape
+    rule: MemoryCache warns on more than one replica.
+    enforced_by:
+      - test: battery/cache.TestMemoryCacheDeployShape
   - id: negative-ttl-drops-the-entry
     rule: Set with a negative effective TTL stores nothing and removes any entry under the key.
     enforced_by:

@@ -5,6 +5,10 @@ code:
 docs:
   - framework/docs/content/rtc.md
 invariants:
+  - id: signaler-needs-a-fanout-on-replicas
+    rule: A Signaler with no fanout refuses more than one replica; one with a fanout fits.
+    enforced_by:
+      - test: battery/rtc.TestSignalerNeedsAFanoutOnReplicas
   - id: remote-entries-are-bounded
     rule: A remote roster entry is applied only when its id, role, user, display name and status pass the same bounds a local Join and status do.
     enforced_by:

@@ -40,6 +40,8 @@ A2A v1.0 organizes asynchronous agent work around JSON-RPC methods `SendMessage`
 - **Fail-closed task isolation:** every A2A task is bound by owner scoping to the caller's owner ID (and tenant ID when multi-tenant). One caller cannot read (`GetTask`), subscribe to, or cancel (`CancelTask`) another caller's task ID — foreign task IDs return not-found.
 - **Scoped tokens:** restrict service-to-service agent callers with scoped API tokens rather than admin credentials.
 
+With no `WithDB` and no `A2AConfig.Store`, tasks live in an in-memory store. A declared [deploy shape](deploy.md#deploy-shape-check-the-setup-against-the-host) of more than 1 replica refuses it, and one that scales to zero warns.
+
 ## Common mistakes
 
 - **Configuring `Name`/`Description`/`URL` on `framework.A2AConfig`:** Agent Card metadata belongs on `uihost.WithAgentCard` (or `uihost.WithAgentReady`), not `A2AConfig`.

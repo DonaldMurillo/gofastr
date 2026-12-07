@@ -4,6 +4,7 @@ import (
 	"container/list"
 	"context"
 	"encoding/json"
+	"github.com/DonaldMurillo/gofastr/core/deploy"
 	"log/slog"
 	"sync"
 	"time"
@@ -298,4 +299,16 @@ func (mc *MemoryCache) prefixedKey(key string) string {
 		return key
 	}
 	return mc.cfg.prefix + ":" + key
+}
+
+// CheckDeployShape warns on replicas: each holds its own entries, and a
+// Delete clears the key on one replica only.
+func (c *MemoryCache) CheckDeployShape(shape deploy.Shape) []deploy.Finding {
+	if !shape.Replicated() {
+		return nil
+	}
+	return []deploy.Finding{{
+		Problem: "MemoryCache keeps entries per replica, so a Delete or a new Set reaches one replica and the others serve the old value until it expires.",
+		Fix:     "Use cache.NewRedisCache, or keep TTLs short enough that a stale value is acceptable.",
+	}}
 }

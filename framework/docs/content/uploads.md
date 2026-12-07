@@ -72,6 +72,6 @@ For small-to-medium uploads (avatars, invoices, attachments), multipart through 
 ## Common mistakes
 
 - **Using `schema.File` / `schema.Image` without calling `framework.WithFileStorage`:** upload routes have nowhere to persist bytes and reject uploads.
-- **Storing uploads in `LocalStorage` across multiple replicas:** a file uploaded to replica A returns 404 from replica B. Switch to `S3Storage` or a shared volume before scaling out.
+- **Storing uploads in `LocalStorage` across multiple replicas:** a file uploaded to replica A returns 404 from replica B. Switch to `S3Storage` or a shared volume before scaling out. A declared [deploy shape](deploy.md#deploy-shape-check-the-setup-against-the-host) refuses this at boot unless the disk is declared shared (`GOFASTR_DISK=shared`).
 - **Accepting arbitrary `Content-Type` headers from the client:** always rely on GoFastr's byte-level sniffing rather than trusting `multipart.FileHeader.Header`.
 - **Serving user-uploaded HTML or SVG inline on your app's origin:** causes stored XSS. Keep `nosniff` and `Content-Disposition: attachment` (or serve from a separate sandboxed origin).

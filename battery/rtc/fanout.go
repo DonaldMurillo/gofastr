@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/DonaldMurillo/gofastr/core/deploy"
 	"maps"
 	"net/http"
 	"slices"
@@ -555,4 +556,20 @@ func (s *Signaler) sweepExpiredRemoteLocked(now time.Time) {
 			delete(s.remote, roomName)
 		}
 	}
+}
+
+// CheckDeployShape refuses replicas without a fanout: peers that join the
+// same room on different replicas never see each other.
+func (s *Signaler) CheckDeployShape(shape deploy.Shape) []deploy.Finding {
+	s.mu.Lock()
+	wired := s.fanout != nil
+	s.mu.Unlock()
+	if !shape.Replicated() || wired {
+		return nil
+	}
+	return []deploy.Finding{{
+		Refuse:  true,
+		Problem: "Without a fanout each replica keeps its own RTC rooms, so two peers that join one room on different replicas never meet.",
+		Fix:     "Attach WithFanout (fanout.NewPostgres or core/fanout.NewRedis), which the signaler then uses.",
+	}}
 }

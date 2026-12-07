@@ -39,7 +39,7 @@ Key methods: `NewLimiter`, `Allow`, `AllowContext`, `Admit` (distinguishes store
 
 ## Shared store for multiple replicas
 
-Without `Config.Store`, limits live in process memory (per replica). Share one budget across replicas using `auth.NewSQLRateLimitStore` (or any custom `ratelimit.Store` backed by Redis/Postgres), namespaced by `Config.Scope`:
+Without `Config.Store`, limits live in process memory (per replica). Share one budget across replicas using `auth.NewSQLRateLimitStore` (or any custom `ratelimit.Store` backed by Redis/Postgres), namespaced by `Config.Scope`. `Limiter.Shared()` reports whether a limiter has a `Store` (or `DevMode`), and `Limiter.Scope()` returns its scope. A limiter without a store warns on a declared [deploy shape](deploy.md#deploy-shape-check-the-setup-against-the-host) of more than 1 replica or one that scales to zero; register one you build yourself with `app.AddDeployShapeChecker(limiter)`:
 
 <!-- gofastr:compile
 import "github.com/DonaldMurillo/gofastr/battery/auth"

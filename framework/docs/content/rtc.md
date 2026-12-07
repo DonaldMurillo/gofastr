@@ -35,5 +35,5 @@ rooms := rtc.New(rtc.Config{
 - **Mounting `battery/rtc` without setting `Config.Authorize`:** `Mount` and `ServeHTTP` require `Authorize` to decide room membership and peer identity.
 - **Expecting GoFastr to act as a media SFU:** `battery/rtc` handles signaling only. For large group calls beyond small peer-to-peer meshes, point clients at LiveKit, Pion SFU, or a TURN server.
 - **Shipping static TURN passwords to the browser:** always use `Config.TURN` to mint short-lived time-limited TURN credentials per peer.
-- **Skipping `framework.WithFanout` in a multi-replica deployment:** peers connected to different replicas won't receive each other's offers/ICE candidates without shared fanout.
+- **Skipping `framework.WithFanout` in a multi-replica deployment:** peers connected to different replicas won't receive each other's offers/ICE candidates without shared fanout. A declared [deploy shape](deploy.md#deploy-shape-check-the-setup-against-the-host) of more than 1 replica refuses a signaler with no fanout.
 - **Using WebRTC signaling for ordinary live dashboards:** stick to `data-cui-poll` or `/__gofastr/sse` island push (see [Reactivity](reactivity.md)).

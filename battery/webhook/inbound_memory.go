@@ -2,6 +2,7 @@ package webhook
 
 import (
 	"context"
+	"github.com/DonaldMurillo/gofastr/core/deploy"
 	"maps"
 	"sort"
 	"sync"
@@ -146,3 +147,25 @@ func cloneEnvelope(e InboundEnvelope) InboundEnvelope {
 }
 
 var _ InboundStore = (*MemoryInboundStore)(nil)
+
+// CheckDeployShape refuses replicas, where a provider's retry that reaches
+// another replica is not deduplicated, and a host that stops the app,
+// which loses unprocessed envelopes.
+func (m *MemoryInboundStore) CheckDeployShape(shape deploy.Shape) []deploy.Finding {
+	var out []deploy.Finding
+	if shape.Replicated() {
+		out = append(out, deploy.Finding{
+			Refuse:  true,
+			Problem: "The in-memory inbound webhook store keeps envelopes in one process, so a provider's retry that reaches another replica is processed twice.",
+			Fix:     "Use webhook.NewSQLInboundStore.",
+		})
+	}
+	if shape.ScaleToZero {
+		out = append(out, deploy.Finding{
+			Refuse:  true,
+			Problem: "The in-memory inbound webhook store loses unprocessed envelopes each time the host stops the idle app.",
+			Fix:     "Use webhook.NewSQLInboundStore.",
+		})
+	}
+	return out
+}

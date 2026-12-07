@@ -7,6 +7,10 @@ code:
 docs:
   - framework/docs/content/semantic-search.md
 invariants:
+  - id: plugin-asks-its-index
+    rule: The Plugin answers its index's deploy shape findings.
+    enforced_by:
+      - test: battery/semantic.TestIndexDeployShapeWarnings
   - id: unconfigured-auth-fails-closed
     rule: With no token and no insecure opt-in every route answers 401, an empty or any bearer included, and with a token the bearer must match it.
     enforced_by:

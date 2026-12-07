@@ -5,6 +5,10 @@ code:
 docs:
   - framework/docs/content/queue.md
 invariants:
+  - id: memory-queue-judges-the-deploy-shape
+    rule: MemoryQueue refuses a host that scales to zero and warns on more than one replica.
+    enforced_by:
+      - test: battery/queue.TestMemoryQueueDeployShape
   - id: memory-follows-the-retry-policy
     rule: A failing job on MemoryQueue dead-letters at once on ErrPermanent, waits a RetryAfterError's delay, and dead-letters past CreatedAt+MaxAge on the worker and Nack paths alike.
     enforced_by:

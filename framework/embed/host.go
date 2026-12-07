@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/DonaldMurillo/gofastr/core/deploy"
 	"slices"
 	"sort"
 	"strings"
@@ -530,4 +531,9 @@ func segAdmits(seg, v string) bool {
 		seg = ":" + seg[1:len(seg)-1]
 	}
 	return v != "" && routeseg.ConstraintOK(seg, v)
+}
+
+// CheckDeployShape asks the host's burn store.
+func (h *Host) CheckDeployShape(shape deploy.Shape) []deploy.Finding {
+	return deploy.Ask(h.store, shape)
 }

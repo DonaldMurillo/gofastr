@@ -57,6 +57,7 @@ func TestMagicLinkVerifyCapsBody(t *testing.T) {
 func TestMailQueueRecoversSenderPanic(t *testing.T) {
 	logs := captureDefaultLogger(t)
 	q := newMailQueue("test")
+	q.workers = 1 // in order: stop must not cancel the panicking send before it runs
 	ran := make(chan struct{})
 	q.enqueue(context.Background(), "a@example.com", func(context.Context) {
 		panic("sender exploded on https://app.example/auth/reset?token=takeover-secret-xyz")
