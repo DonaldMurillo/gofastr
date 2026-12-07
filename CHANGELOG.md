@@ -26,6 +26,15 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Added
 
+- **`core/mcp/openai`: OpenAI MCP Extensions metadata**
+  ([agent-host](framework/docs/content/agent-host.md)).
+  `openai.Entrypoints(openai.Global(), openai.Thread(), openai.File(".json"))`
+  builds `AppConfig.ToolMeta`, and `openai.DisplayMetadata` builds
+  `openai/ui` display modes (`openai.Inline`, `openai.Fullscreen`) for
+  `mcp.WithResourceMeta`. Both return an error for a declaration the spec
+  or the package refuses. `core/mcp` never imports the package
+  ([#1031](https://github.com/DonaldMurillo/gofastr/pull/1031)).
+
 - **`dotenv.SplitAssignment`, `dotenv.ParseLiteralValue` and
   `dotenv.ValidateLine`.** Split an assignment with an optional `export`
   prefix, read its quotes and escapes without expanding variable references,
