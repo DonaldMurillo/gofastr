@@ -17,9 +17,11 @@ type toolsListResult struct {
 }
 
 type toolsCallParams struct {
-	Name      string          `json:"name"`
-	Arguments json.RawMessage `json:"arguments,omitempty"`
-	Meta      json.RawMessage `json:"_meta,omitempty"`
+	Name           string          `json:"name"`
+	Arguments      json.RawMessage `json:"arguments,omitempty"`
+	Meta           json.RawMessage `json:"_meta,omitempty"`
+	InputResponses json.RawMessage `json:"inputResponses,omitempty"`
+	RequestState   string          `json:"requestState,omitempty"`
 }
 
 type toolsCallResult struct {
@@ -56,6 +58,19 @@ func (s *Server) handleToolsList(ctx context.Context, req Request) Response {
 	return newSuccessResponse(req.ID, toolsListResult{Tools: requiredArray(page), NextCursor: next})
 }
 
+// withFormCall records a modern call's form context, binding a snapshot of
+// the arguments taken before the handler can change them.
+func withFormCall(ctx context.Context, params toolsCallParams, args map[string]any) (context.Context, error) {
+	if !isModern(ctx) {
+		return ctx, nil
+	}
+	snapshot, err := json.Marshal(args)
+	if err != nil {
+		return ctx, err
+	}
+	return context.WithValue(ctx, formCallKey{}, formCall{name: params.Name, args: snapshot, meta: params.Meta, responses: params.InputResponses, state: params.RequestState}), nil
+}
+
 func (s *Server) handleToolsCall(ctx context.Context, req Request) Response {
 	if req.Params == nil {
 		return newErrorResponse(req.ID, ErrInvalidParams, "missing params")
@@ -80,6 +95,10 @@ func (s *Server) handleToolsCall(ctx context.Context, req Request) Response {
 		return newErrorResponse(req.ID, ErrInvalidParams, "invalid params: "+err.Error())
 	}
 	ctx = context.WithValue(ctx, requestMetaKey{}, meta)
+	ctx, err = withFormCall(ctx, params, args)
+	if err != nil {
+		return newErrorResponse(req.ID, ErrInvalidParams, "invalid form arguments")
+	}
 
 	result, err := s.callTool(ctx, params.Name, args)
 	if err != nil {
@@ -100,6 +119,9 @@ func (s *Server) handleToolsCall(ctx context.Context, req Request) Response {
 		return newErrorResponse(req.ID, ErrInternalError, "internal tool error")
 	}
 
+	if pending, ok := result.(formPending); ok && isModern(ctx) {
+		return newSuccessResponse(req.ID, pending)
+	}
 	out, err := normalizeToolResult(result)
 	if err != nil {
 		return newErrorResponse(req.ID, ErrInternalError, "internal tool error")
