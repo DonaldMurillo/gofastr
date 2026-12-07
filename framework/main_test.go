@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
+	"os"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -30,12 +32,15 @@ func migratedTable(t *testing.T, db *sql.DB, table string) bool {
 	return err == nil
 }
 
-func migrateTestApp(db *sql.DB, ready *bool) *App {
+// migrateTestApp sets *hooked when an OnStart or OnReady hook runs, which
+// migrate must not do.
+func migrateTestApp(db *sql.DB, hooked *bool) *App {
 	app := NewApp(WithoutDefaultMiddleware(), WithDB(db), WithMigrations(registerWidgets))
 	app.Entity("posts", entity.EntityConfig{
 		Fields: []schema.Field{{Name: "title", Type: schema.String}},
 	})
-	app.OnReady(func(string) { *ready = true })
+	app.OnStart(func(context.Context) error { *hooked = true; return nil })
+	app.OnReady(func(string) { *hooked = true })
 	return app
 }
 
@@ -58,7 +63,7 @@ func TestMainMigrateAppliesSchemaWithoutServing(t *testing.T) {
 			t.Fatal("migrate kept running: it served instead of exiting")
 		}
 		if ready {
-			t.Fatal("migrate served: an OnReady hook fired")
+			t.Fatal("migrate ran an OnStart or OnReady hook")
 		}
 		if !migratedTable(t, db, "widgets") {
 			t.Fatal("the versioned migration did not run")
@@ -205,5 +210,59 @@ func TestMainMigrateHelpPrintsUsage(t *testing.T) {
 	}
 	if !strings.Contains(stdout.String(), "usage: app migrate [up]") || migratedTable(t, db, "widgets") {
 		t.Fatalf("stdout %q, or help touched the database", stdout.String())
+	}
+}
+
+func TestMainRefusesMigrateAfterAnotherArgument(t *testing.T) {
+	db := openTestDB(t, DialectSQLite)
+	hooked := false
+	app := migrateTestApp(db, &hooked)
+	var stdout, stderr bytes.Buffer
+	exit := make(chan int, 1)
+	go func() { exit <- runMain(app, []string{"app", "-v", "migrate"}, "127.0.0.1:0", &stdout, &stderr) }()
+	select {
+	case code := <-exit:
+		if code != 2 {
+			t.Fatalf("exit %d, want 2", code)
+		}
+	case <-time.After(10 * time.Second):
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = app.Shutdown(ctx)
+		t.Fatal("the app served instead of refusing the command")
+	}
+	if !strings.Contains(stderr.String(), "migrate must be the first argument") {
+		t.Fatalf("stderr %q", stderr.String())
+	}
+	if hooked || migratedTable(t, db, "widgets") || migratedTable(t, db, "posts") {
+		t.Fatal("a refused command served or touched the database")
+	}
+}
+
+func TestMainMigrateSignalStopsTheRun(t *testing.T) {
+	sigs := make(chan os.Signal, 1)
+	prev := migrateSignals
+	migrateSignals = func() (<-chan os.Signal, func()) { return sigs, func() {} }
+	t.Cleanup(func() { migrateSignals = prev })
+
+	db := openTestDB(t, DialectSQLite)
+	var app *App
+	app = NewApp(WithoutDefaultMiddleware(), WithDB(db), WithMigrations(func(m *coremig.Migrator) {
+		sigs <- syscall.SIGTERM
+		deadline := time.Now().Add(5 * time.Second)
+		for !app.stopRequestedNow() && time.Now().Before(deadline) {
+			time.Sleep(10 * time.Millisecond)
+		}
+		registerWidgets(m)
+	}))
+	var stdout, stderr bytes.Buffer
+	if code := runMain(app, []string{"app", "migrate"}, "127.0.0.1:0", &stdout, &stderr); code != 1 {
+		t.Fatalf("exit %d, want 1; stdout %q", code, stdout.String())
+	}
+	if !strings.Contains(stderr.String(), "app migrate:") {
+		t.Fatalf("stderr %q", stderr.String())
+	}
+	if migratedTable(t, db, "widgets") {
+		t.Fatal("the migration ran after the signal")
 	}
 }

@@ -175,7 +175,7 @@ invariants:
       - test: framework.TestTLSReloadsRenewedCert
       - test: framework.TestSweepServeTLSKeepsLastGoodPair
   - id: main-migrate-exits-without-serving
-    rule: Main with "migrate" or "migrate up" runs the boot's database steps (versioned migrations, auto-migrate, seeds, plugin schema) and exits 0 without binding or firing OnReady; other migrate arguments exit 2 before the database is touched, help exits 0, and a failed step, a panicking register function, a missing database or a stop before the schema is applied exits 1.
+    rule: Main with "migrate" or "migrate up" as the first arguments runs the boot's database steps (versioned migrations, auto-migrate, seeds, plugin schema) and exits 0 without binding or firing OnStart or OnReady; other migrate arguments, or migrate anywhere but first, exit 2 before the database is touched; help exits 0; and a failed step, a panicking register function, a missing database, SIGINT or SIGTERM, or any other stop before the schema is applied exits 1.
     enforced_by:
       - test: framework.TestMainMigrateAppliesSchemaWithoutServing
       - test: framework.TestMainMigrateRefusesUnknownArguments
@@ -184,6 +184,8 @@ invariants:
       - test: framework.TestMainMigrateRegisterPanicExitsOne
       - test: framework.TestMainMigrateStoppedBeforeTheSchemaExitsOne
       - test: framework.TestMainMigrateHelpPrintsUsage
+      - test: framework.TestMainRefusesMigrateAfterAnotherArgument
+      - test: framework.TestMainMigrateSignalStopsTheRun
   - id: versioned-migrations-before-auto-migrate
     rule: Start applies the WithMigrations migrations before auto-migrate, and refuses to boot when WithMigrations has no database.
     enforced_by:
