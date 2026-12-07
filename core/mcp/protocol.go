@@ -226,6 +226,7 @@ func (s *Server) handleInitialize(req Request) Response {
 	if s.hasPrompts() {
 		capabilities["prompts"] = map[string]any{"listChanged": true}
 	}
+	s.appendExtensionCapabilities(capabilities)
 	result := map[string]any{
 		"protocolVersion": NegotiateProtocolVersion(req.Params),
 		"capabilities":    capabilities,

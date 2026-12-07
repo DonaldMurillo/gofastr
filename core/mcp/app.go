@@ -1,7 +1,9 @@
 package mcp
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"maps"
 )
@@ -39,6 +41,10 @@ type AppConfig struct {
 	// ToolMeta is merged into the tool's `_meta`; the ui.resourceUri linkage always wins.
 	ToolMeta map[string]any
 
+	// ResourceMeta adds UI resource metadata. CSP and Permissions must be set
+	// through their dedicated fields; raw metadata cannot override them.
+	ResourceMeta map[string]any
+
 	// Annotations are the tool's behaviour hints; see WithAnnotations.
 	Annotations *Annotations
 }
@@ -74,16 +80,9 @@ func (s *Server) RegisterApp(cfg AppConfig) error {
 		mime = AppResourceMimeType
 	}
 
-	var resOpts []ResourceOption
-	if !cfg.CSP.isZero() || cfg.Permissions != nil {
-		ui := map[string]any{}
-		if !cfg.CSP.isZero() {
-			ui["csp"] = cfg.CSP
-		}
-		if cfg.Permissions != nil {
-			ui["permissions"] = cfg.Permissions
-		}
-		resOpts = append(resOpts, WithResourceMeta(map[string]any{"ui": ui}))
+	resOpts, err := appResourceOptions(cfg)
+	if err != nil {
+		return err
 	}
 
 	html := cfg.HTML
@@ -108,4 +107,61 @@ func (s *Server) RegisterApp(cfg AppConfig) error {
 		opts = append(opts, WithAnnotations(*cfg.Annotations))
 	}
 	return s.RegisterTool(cfg.Name, cfg.Description, cfg.InputSchema, cfg.Handler, opts...)
+}
+
+// appResourceOptions keeps the sandbox policy in its dedicated configuration.
+func appResourceOptions(cfg AppConfig) ([]ResourceOption, error) {
+	meta, err := copyResourceMeta(cfg.ResourceMeta)
+	if err != nil {
+		return nil, err
+	}
+	ui := map[string]any{}
+	if raw, exists := meta["ui"]; exists {
+		existing, ok := raw.(map[string]any)
+		if !ok {
+			return nil, fmt.Errorf("mcp: resource ui metadata must be an object")
+		}
+		maps.Copy(ui, existing)
+		if _, exists := ui["csp"]; exists {
+			return nil, fmt.Errorf("mcp: set CSP through AppConfig.CSP")
+		}
+		if _, exists := ui["permissions"]; exists {
+			return nil, fmt.Errorf("mcp: set permissions through AppConfig.Permissions")
+		}
+	}
+	if !cfg.CSP.isZero() {
+		ui["csp"] = cfg.CSP
+	}
+	if cfg.Permissions != nil {
+		ui["permissions"] = cfg.Permissions
+	}
+	if len(ui) != 0 {
+		meta["ui"] = ui
+	}
+	if len(meta) == 0 {
+		return nil, nil
+	}
+	return []ResourceOption{WithResourceMeta(meta)}, nil
+}
+
+func copyResourceMeta(input map[string]any) (map[string]any, error) {
+	meta := map[string]any{}
+	if input == nil {
+		return meta, nil
+	}
+	raw, err := json.Marshal(input)
+	if err != nil {
+		return nil, fmt.Errorf("mcp: invalid resource metadata: %w", err)
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	if err := dec.Decode(&meta); err != nil {
+		return nil, fmt.Errorf("mcp: invalid resource metadata: %w", err)
+	}
+	for _, key := range []string{"openai/widgetCSP", "openai/widgetDomain"} {
+		if _, exists := meta[key]; exists {
+			return nil, fmt.Errorf("mcp: reserved resource metadata %q", key)
+		}
+	}
+	return meta, nil
 }

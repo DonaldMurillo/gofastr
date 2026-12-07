@@ -98,9 +98,39 @@ invariants:
       - test: core/mcp.TestModernUnsupportedVersion
       - test: core/mcp.TestModernOverStdio
   - id: modern-result-fields
-    rule: Every successful modern result carries resultType complete and _meta io.modelcontextprotocol/serverInfo, and the results of server/discover, tools/list, prompts/list, resources/list, resources/templates/list and resources/read also carry ttlMs 0 and cacheScope private; a request served under an initialize-negotiated revision gets none of these fields.
+    rule: Every successful modern result carries resultType complete, except a tools/call whose handler returns ElicitForm's pending form, which carries resultType input_required with inputRequests and requestState, and every one carries _meta io.modelcontextprotocol/serverInfo, and the results of server/discover, tools/list, prompts/list, resources/list, resources/templates/list and resources/read also carry ttlMs 0 and cacheScope private; a request served under an initialize-negotiated revision gets none of these fields.
     enforced_by:
       - test: core/mcp.TestModernResultFields
+      - test: core/mcp.TestFormContinuation
+      - test: core/mcp.TestExtendedFormCapabilityAndWire
+  - id: form-needs-declared-capability
+    rule: ElicitForm answers -32021 with data.requiredCapabilities, and SupportsForm reports false, unless the modern request's _meta clientCapabilities declares elicitation.form as an object or an empty elicitation object and, for an extended form, extensions openai/elicitation form as an object; a request under an initialize-negotiated revision never gets a form.
+    enforced_by:
+      - test: core/mcp.TestFormRefusesClientWithoutFormCapability
+      - test: core/mcp.TestExtendedFormCapabilityAndWire
+  - id: form-config-checked
+    rule: ElicitForm refuses, as an internal tool error, a FormConfig without a Secret of at least 32 bytes, a Principal that is valid UTF-8, a Validate, a Schema whose type is object, a Key of 1 to 128 bytes, a non-blank Message, or a TTL from 1s to 15m, and a zero TTL means 5m.
+    enforced_by:
+      - test: core/mcp.TestFormConfigRefused
+      - test: core/mcp.TestFormStateExpiry
+  - id: form-only-at-top-level
+    rule: A tool handler that another tool's handler runs through CallTool or CallToolFor during a modern tools/call cannot ask a form; there SupportsForm reports false and ElicitForm answers -32603 before signing or reading any state, so one answer cannot be spent by several nested calls, while a nested call that asks no form runs as before.
+    enforced_by:
+      - test: core/mcp.TestNestedCallCannotAskForm
+  - id: form-state-binds-the-call
+    rule: "A form's requestState is the expiry in Unix seconds, a dot and an HMAC-SHA256 under FormConfig.Secret over a domain prefix, the expiry and a JSON array of the principal, tool name, arguments, key, message, schema and extended flag; it is compared with hmac.Equal, and a state that is tampered, non-canonical, at or past its expiry, or minted for any other value of one of those fields answers -32602."
+    enforced_by:
+      - test: core/mcp.TestFormStateBindsEveryField
+      - test: core/mcp.TestFormContinuation
+      - test: core/mcp.TestFormStateExpiry
+      - analyzer: secretcompare
+  - id: form-answer-validated
+    rule: ElicitForm returns an accept only when its content is a JSON object that passes ValidateToolArguments against the form's Schema and then Validate; decline or cancel carrying content, an unknown or missing action, an accept without object content, inputResponses over 64 KiB, and inputResponses without requestState answer -32602, while a retry under a valid state with no answer under the form's Key asks again with the same state and other keys are ignored.
+    enforced_by:
+      - test: core/mcp.TestFormAnswerValidatedAgainstSchema
+      - test: core/mcp.TestFormAnswerShapeRefused
+      - test: core/mcp.TestFormAsksAgainWithoutItsAnswer
+      - test: core/mcp.TestFormContinuation
   - id: server-discover
     rule: server/discover answers, with or without _meta, supportedVersions (SupportedProtocolVersions), the modern capabilities (tools always, resources and prompts when registered, with listChanged and resources subscribe only when the request arrived on ServeSSE's POST), instructions when set, and the modern result fields.
     enforced_by:
@@ -149,6 +179,14 @@ invariants:
       - test: core/mcp.TestTemplatesAdvertiseResources
       - test: core/mcp.TestResourcesCapability_OnlyWhenRegistered
       - test: core/mcp.TestInitializeOmitsPromptsWhenEmpty
+  - id: registered-extensions-advertised
+    rule: Both discovery and initialization advertise only explicitly registered extension capabilities without exposing mutable registry values or changing standard capabilities.
+    enforced_by:
+      - test: core/mcp.TestExtensionCapabilities
+  - id: extension-registration-validated
+    rule: RegisterExtension refuses a name longer than 256 bytes or outside the MCP _meta key grammar (dot-separated prefix labels, a slash, then a name that starts and ends alphanumeric), a nil capability, one that does not marshal to JSON or marshals to more than 64 KiB, and a name already registered.
+    enforced_by:
+      - test: core/mcp.TestExtensionRejectsInvalidRegistration
   - id: cursor-is-unforgeable
     rule: A list cursor carries only its method and resume offset under an HMAC keyed by a per-server random secret, and a cursor that is malformed, tampered, minted for another list method or holds a negative offset answers -32602 "invalid cursor".
     enforced_by:
@@ -290,6 +328,38 @@ decisions:
       - option: A secret that survives restarts.
         why: A restart only makes the client restart the walk from page 1, which the spec's repeat-until-absent loop handles.
     upholds: [cursor-is-unforgeable]
+  - id: stateless-signed-form-state
+    date: 2026-12-07
+    status: accepted
+    decision: A pending form's requestState is a stateless token, the expiry and an HMAC-SHA256 under an app-supplied secret of at least 32 bytes over the expiry and a JSON array binding the caller, tool, arguments and form, so the server keeps nothing between rounds.
+    rejected:
+      - option: Keep pending forms in server memory or a store keyed by a random id.
+        why: Server state lives in the DB or the client, never in server RAM, and a retry can land on another replica.
+      - option: A per-process random secret, as list cursors use.
+        why: A restart or another replica would refuse a form the user is filling in.
+      - option: Concatenate the bound fields with a separator.
+        why: A field holding the separator could make two different calls sign the same bytes; JSON array encoding escapes every string and keeps each field's boundary.
+      - option: Allow clock skew past the expiry.
+        why: The same server mints and checks the state, so only clock drift between replicas matters, and an allowance would only lengthen the replay window.
+      - option: Encrypt the state.
+        why: It carries only the expiry and the MAC; the bound fields are not in it.
+      - option: Support several forms per call by chaining keys in one state.
+        why: One form per call covers the use; a second form with another key, message, schema or mode in one call is refused as an invalid state.
+      - option: Let a nested tool call ask a form under the top-level call's state.
+        why: The state binds the top-level tool and arguments, so every nested call asking the same form would accept the one answer, and a batch tool could run two deletes on one confirmation.
+      - option: Bind the nested call chain into the state so each nested call gets its own form.
+        why: The client answers one round under one state, so the second nested form would fail after the first nested call had already acted; refusing every nested form fails before any work.
+    revisit_if: Key rotation is needed without voiding open forms, or the spec requires a server to keep continuation state.
+    upholds: [form-state-binds-the-call, form-config-checked, form-only-at-top-level]
+  - id: replayable-form-state
+    date: 2026-12-07
+    status: accepted
+    decision: A form's requestState and its answer can be replayed until the state expires, with the TTL capped at 15 minutes, and handlers must make side effects idempotent.
+    rejected:
+      - option: Single-use states through a store of spent nonces.
+        why: It needs shared server state across replicas, and the spec says its anti-replay measures do not by themselves guarantee single use.
+    revisit_if: core/mcp gains a shared store that every replica reads, or the spec makes request state single-use.
+    upholds: [form-state-binds-the-call]
   - id: page-size-one-hundred
     date: 2026-11-18
     status: accepted
