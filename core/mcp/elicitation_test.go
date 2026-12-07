@@ -474,3 +474,52 @@ func TestNestedCallCannotAskForm(t *testing.T) {
 		t.Fatalf("direct form: %q, deleted %v", got, deleted)
 	}
 }
+
+func TestElicitFormCanceledContext(t *testing.T) {
+	meta, err := json.Marshal(map[string]any{MetaClientCapabilities: formCaps})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.WithValue(context.Background(), modernKey{}, true)
+	ctx = context.WithValue(ctx, formCallKey{}, formCall{name: "form", args: json.RawMessage("{}"), meta: meta, depth: 1})
+	if !SupportsForm(ctx, false) {
+		t.Fatal("test context does not support forms")
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	cancel()
+	answer, pending, err := ElicitForm(ctx, formFixture(false))
+	if !errors.Is(err, context.Canceled) || answer != nil || pending != nil {
+		t.Fatalf("canceled form: answer=%v pending=%v err=%v", answer, pending, err)
+	}
+}
+
+func TestFormStateBindsArgumentsBeforeHandlerMutation(t *testing.T) {
+	cfg := formFixture(false)
+	s := NewServer()
+	err := s.RegisterTool("form", "form", map[string]any{"type": "object"}, func(ctx context.Context, args map[string]any) (any, error) {
+		delete(args, "project")
+		args["nested"].(map[string]any)["items"].([]any)[0] = "normalized"
+		answer, pending, err := ElicitForm(ctx, cfg)
+		if err != nil || pending != nil {
+			return pending, err
+		}
+		return ToolResult{Content: []Content{TextContent(answer.Action)}}, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	arguments := func(project, item string) map[string]any {
+		return map[string]any{"project": project, "nested": map[string]any{"items": []any{item}}}
+	}
+	original := arguments("a", "x")
+	state := formState(t, formRequest(t, s, formCaps, "", nil, original))
+	answer := formAccept(cfg.Key, map[string]any{"code": "demo"})
+	if got := formText(t, formRequest(t, s, formCaps, state, answer, original)); got != "accept" {
+		t.Fatalf("unchanged original arguments refused: %q", got)
+	}
+	for _, args := range []map[string]any{arguments("b", "x"), arguments("a", "y")} {
+		if out := formRequest(t, s, formCaps, state, answer, args); errCode(out) != ErrInvalidParams {
+			t.Fatalf("state accepted for different original arguments: %v", out)
+		}
+	}
+}
