@@ -16,7 +16,7 @@ The agent-host surface is what a chat host (Claude, ChatGPT) talks to when it re
 
 ## Authoring a widget
 
-Use `mcp.WidgetDocument` so the widget client (`window.__gofastrMcpApp`) is inlined automatically. Chat hosts render widgets in a sandboxed iframe on the host's origin, so a `<script src>` link would resolve against the host and silently fail.
+Use `mcp.WidgetDocument` so the widget client (`window.__gofastrMcpApp`) is inlined automatically. Chat hosts render widgets in a sandboxed iframe on a different origin from the host, under a CSP that blocks every external origin `AppCSP` does not list. A relative `<script src>` resolves against the frame, not your server, and an absolute one is blocked unless `AppCSP.ResourceDomains` lists its origin and the host enforces it. Inline the script instead.
 
 <!-- gofastr:compile
 import (
@@ -69,6 +69,10 @@ On `connect()` and `ui/notifications/host-context-changed`, the inlined widget c
 The optional `core/mcp/openai` package builds metadata for OpenAI's MCP Extensions on top of the standard MCP Apps registration. It has no runtime or SDK dependency. Use `openai.Entrypoints(openai.Global(), openai.Thread())` to construct `mcp.AppConfig.ToolMeta`; check the returned error before registering. Global and thread entrypoint handlers must accept empty arguments. `openai.File(".json")` declares a file entrypoint; only use it with a handler that accepts the upstream file input schema. File URIs are host-owned and must not be interpreted as server filesystem paths. Each entrypoint type may appear at most once.
 
 Use `openai.DisplayMetadata([]openai.DisplayMode{openai.Inline, openai.Fullscreen}, openai.Inline)` to construct resource metadata for `mcp.WithResourceMeta` when registering a UI resource directly. `WithMCPApp` does not yet expose general resource metadata; this helper does not change that API. Display mode metadata belongs on the resource content, not the tool. The helpers validate declarations, not host compatibility or plugin installation. See the [upstream specification](https://github.com/openai/mcp-extensions/blob/main/docs/spec.md) and the `examples/extension-lab` probe.
+
+## Example: Extension Lab
+
+`examples/extension-lab` is a bare `core/mcp` server with one MCP Apps widget, used to check by hand how chat hosts open it from global and thread entrypoints (`openai/ui` tool metadata). It listens only on loopback (`127.0.0.1:8089/mcp`), has no OAuth, and keeps no data on the server. Its widget carries its own `<style>` block written in the host's CSS variables with fallbacks. No chat host has been verified against it yet; its README holds the test matrix.
 
 ## Common mistakes
 
