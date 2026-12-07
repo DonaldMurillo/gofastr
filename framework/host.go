@@ -165,6 +165,9 @@ func (a *App) bootSchema(web *httpHost) (stop bool, err error) {
 		web.prepare()
 	}
 
+	if err := a.checkDeployShape(a.appCtx); err != nil {
+		return true, err
+	}
 	if err := a.runVersionedMigrations(); err != nil {
 		return true, err
 	}

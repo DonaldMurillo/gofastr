@@ -44,6 +44,7 @@ mgr.RegisterRoutes(app.Router())
 - **Production (`DevMode: false`, default):**
   - `JWTSecret` is **mandatory**—`Init` fails closed if empty.
   - Durable stores are **mandatory**—in-memory session, 2FA, passkey, and token stores fail `Init` unless `AuthConfig.AllowInMemoryStores: true` is explicitly set.
+  - With a declared deploy shape of more than one replica (`GOFASTR_REPLICAS=2`, see [deploy](deploy.md)), the boot refuses `MemorySessionStore` even with `AllowInMemoryStores`: a session signed in on one replica is unknown on the others. Use `auth.NewEntitySessionStore(db, "sessions")`.
   - Session cookie defaults to `__Host-session` (`Secure`, `HttpOnly`, `SameSite=Strict`, `Path=/`, 7-day `SessionTTL`).
 - **Development (`DevMode: true`):**
   - Empty `JWTSecret` auto-mints an ephemeral per-process key with a warning.
