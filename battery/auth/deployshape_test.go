@@ -126,3 +126,14 @@ func TestInitAppChecksTheDeployShape(t *testing.T) {
 		t.Fatalf("boot with memory sessions on 2 replicas: %v", err)
 	}
 }
+
+func TestCheckDeployShapeSkipsWorkers(t *testing.T) {
+	app := framework.NewApp(framework.WithoutDefaultMiddleware(), framework.WithRole(framework.RoleWorker))
+	m := New(AuthConfig{JWTSecret: "test-secret-0123456789abcdef0123", AllowInMemoryStores: true})
+	if err := m.Init(app); err != nil {
+		t.Fatal(err)
+	}
+	if got := m.CheckDeployShape(framework.DeployShape{Replicas: 3}); len(got) != 0 {
+		t.Fatalf("worker replicas, which resolve no sessions, got findings: %+v", got)
+	}
+}

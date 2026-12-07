@@ -99,7 +99,10 @@ func (s DeployShape) validate() error {
 }
 
 func resolveDeployShape(opt DeployShape, optSet bool) (DeployShape, error) {
-	s, err := deployShapeFromEnv()
+	if !optSet {
+		opt = DeployShape{}
+	}
+	s, err := deployShapeFromEnv(opt)
 	if err != nil || !optSet {
 		return s, err
 	}
@@ -113,22 +116,25 @@ func resolveDeployShape(opt DeployShape, optSet bool) (DeployShape, error) {
 	return s, s.validate()
 }
 
-func deployShapeFromEnv() (DeployShape, error) {
+// deployShapeFromEnv reads each variable whose field the option leaves at
+// its zero value, so a bad value in a variable the option overrides is
+// ignored.
+func deployShapeFromEnv(opt DeployShape) (DeployShape, error) {
 	var s DeployShape
-	if v := strings.TrimSpace(os.Getenv("GOFASTR_REPLICAS")); v != "" {
+	if v := strings.TrimSpace(os.Getenv("GOFASTR_REPLICAS")); v != "" && opt.Replicas == 0 {
 		n, err := strconv.Atoi(v)
 		if err != nil || n < 0 {
 			return s, fmt.Errorf("framework: invalid GOFASTR_REPLICAS %q (want a whole number)", v)
 		}
 		s.Replicas = n
 	}
-	if v := strings.TrimSpace(os.Getenv("GOFASTR_DISK")); v != "" {
+	if v := strings.TrimSpace(os.Getenv("GOFASTR_DISK")); v != "" && opt.Disk == "" {
 		s.Disk = Disk(strings.ToLower(v))
 		if err := s.validate(); err != nil {
 			return s, fmt.Errorf("framework: invalid GOFASTR_DISK %q (want persistent or ephemeral)", v)
 		}
 	}
-	if v := strings.TrimSpace(os.Getenv("GOFASTR_SCALE_TO_ZERO")); v != "" {
+	if v := strings.TrimSpace(os.Getenv("GOFASTR_SCALE_TO_ZERO")); v != "" && !opt.ScaleToZero {
 		on, err := strconv.ParseBool(v)
 		if err != nil {
 			return s, fmt.Errorf("framework: invalid GOFASTR_SCALE_TO_ZERO %q (want true or false)", v)
@@ -222,9 +228,7 @@ func (a *App) deployShapeCheckers() []DeployShapeChecker {
 		if !ok {
 			return
 		}
-		if reflect.TypeOf(c).Comparable() && slices.ContainsFunc(out, func(o DeployShapeChecker) bool {
-			return reflect.TypeOf(o) == reflect.TypeOf(c) && o == c
-		}) {
+		if slices.ContainsFunc(out, func(o DeployShapeChecker) bool { return sameChecker(o, c) }) {
 			return
 		}
 		out = append(out, c)
@@ -289,12 +293,24 @@ func (a *App) sqliteShapeFindings(ctx context.Context, s DeployShape) []DeployFi
 	return out
 }
 
+// sameChecker reports whether x and y are the same checker. A comparable
+// type can still hold a value == panics on, such as a slice in an
+// interface field; such a pair counts as different.
+func sameChecker(x, y DeployShapeChecker) (same bool) {
+	defer func() {
+		if recover() != nil {
+			same = false
+		}
+	}()
+	return reflect.TypeOf(x) == reflect.TypeOf(y) && reflect.TypeOf(x).Comparable() && x == y
+}
+
 func (a *App) replicaShapeFindings(s DeployShape) []DeployFinding {
 	if s.Replicas <= 1 {
 		return nil
 	}
 	var out []DeployFinding
-	if len(a.secret) == 0 && a.mountsSessionHost() {
+	if len(a.secret) == 0 && a.role != RoleWorker && a.mountsSessionHost() {
 		out = append(out, DeployFinding{
 			Refuse:  true,
 			Problem: "Without an app secret each replica signs UI sessions with its own boot key, so a session from one replica fails on the next.",
