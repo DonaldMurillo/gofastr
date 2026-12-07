@@ -245,6 +245,10 @@ type App struct {
 
 	noAutoMigrate bool
 
+	versionedMigrations []func(*coremig.Migrator)
+	migrateOnly         bool
+	migrateDone         bool
+
 	logger atomic.Pointer[slog.Logger]
 
 	initialized atomic.Bool

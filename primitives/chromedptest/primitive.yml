@@ -11,6 +11,10 @@ invariants:
     enforced_by:
       - test: internal/chromedptest.TestContextsAreIsolated
       - test: internal/chromedptest.TestChildTabSharesTheTestsState
+  - id: window-size-is-the-viewport
+    rule: The page in a Context window lays out at exactly the requested size, through a device-metrics override that keeps the browser's own pixel ratio, even where the Chrome build gives a window's page less room than the window; a test's own later viewport emulation replaces it.
+    enforced_by:
+      - test: internal/chromedptest.TestWindowSizeIsTheViewport
   - id: one-chrome-per-option-set
     rule: Context calls with the same allocator options share one running Chrome, and an option holding a func, writer or other reference gets a private Chrome that closes with its window.
     enforced_by:

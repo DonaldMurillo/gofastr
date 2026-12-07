@@ -411,7 +411,7 @@ func runMigrateStatus(args []string) {
 func migrateDirError() error {
 	if _, err := os.Stat("migrations"); os.IsNotExist(err) {
 		return fmt.Errorf("directory 'migrations/' not found.\n" +
-			"This subcommand reads file-based migrations (migrations/*.sql), but apps scaffolded by `gofastr init` register migrations inline in Go (entities/entities.go → RegisterMigrations) and apply them at boot: there may be nothing on disk to read.\n" +
+			"This subcommand reads file-based migrations (migrations/*.sql), but apps scaffolded by `gofastr init` register migrations inline in Go (entities/entities.go → RegisterMigrations) and apply them at boot or with `./<app binary> migrate`: there may be nothing on disk to read.\n" +
 			"Review inline migrations in your entities package; to adopt file-based migrations, generate one with `gofastr migrate generate <name> --from=<gofastr.yml>` (see `gofastr docs migrations`).")
 	}
 	return nil

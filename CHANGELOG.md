@@ -26,6 +26,16 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Added
 
+- **`framework.WithMigrations` and `framework.Main`: the app binary runs
+  its own migrations.** `WithMigrations(register)` gives the app its
+  versioned migrations; `Start` applies them before auto-migrate.
+  `framework.Main(app, addr)` replaces `app.Start(addr)` and adds
+  `./app migrate`, which applies the schema and exits without serving, so
+  a platform's pre-deploy step can run it in a distroless image.
+  `gofastr init` scaffolds both. See
+  [Migrations](framework/docs/content/migrations.md#versioned-migrations-in-the-app-binary),
+  [#1041](https://github.com/DonaldMurillo/gofastr/pull/1041).
+
 - **`core/mcp/openai`: OpenAI MCP Extensions metadata**
   ([agent-host](framework/docs/content/agent-host.md)).
   `openai.Entrypoints(openai.Global(), openai.Thread(), openai.File(".json"))`

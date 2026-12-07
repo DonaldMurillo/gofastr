@@ -1,17 +1,14 @@
 package main
 
 import (
-	"context"
 	"database/sql"
 	"fmt"
 	"log"
-	"net/http"
 	"os"
 
 	"github.com/DonaldMurillo/gofastr/battery/auth"
 	"github.com/DonaldMurillo/gofastr/core-ui/app"
 	"github.com/DonaldMurillo/gofastr/core/dotenv"
-	"github.com/DonaldMurillo/gofastr/core/migrate"
 	"github.com/DonaldMurillo/gofastr/framework"
 	"github.com/DonaldMurillo/gofastr/framework/dev"
 	"github.com/DonaldMurillo/gofastr/framework/docs/mcptools"
@@ -51,7 +48,6 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	defer db.Close()
 
 	fwApp := framework.NewApp(
 		// WithConfig replaces the whole AppConfig, so it goes FIRST: a
@@ -60,6 +56,12 @@ func main() {
 		// discard it (the framework warns at boot if that happens).
 		framework.WithConfig(framework.AppConfig{Name: "%[2]s"}),
 		framework.WithDB(db),
+		// Versioned migrations from entities/entities.go. Start applies
+		// the pending ones before auto-migrate, and `./<binary> migrate`
+		// applies them without serving, for a deploy's pre-deploy step.
+		// A migration that cannot apply fails the boot: the server must not
+		// report ready over a schema the committed migrations never reached.
+		framework.WithMigrations(entities.RegisterMigrations),
 		// Entity CRUD lives under /api (/api/posts), so a screen can own
 		// /posts without colliding with the JSON route.
 		framework.WithAPIPrefix("/api"),
@@ -116,26 +118,16 @@ func main() {
 
 	fwApp.Mount(uihost.New(site))
 
-	// Run migrations
-	migrator := migrate.New(db, migrate.WithTableName("_migrations"), migrate.WithDialect(%[6]s))
-	entities.RegisterMigrations(migrator)
-	// A migration that cannot apply is a failed deploy, not a warning: the
-	// server must not report ready over a schema the committed migrations
-	// never reached.
-	if err := migrator.Up(context.Background()); err != nil {
-		log.Fatalf("migrations: %%v", err)
-	}
-
 	addr, err := runtimeIsolation.Addr(getEnv("PORT", "localhost:8080"))
 	if err != nil {
 		log.Fatal(err)
 	}
 	// Banner fires via OnReady: only after migrations, hooks, and the
-	// port bind all succeeded.
+	// port bind all succeeded (never under `migrate`).
 	fwApp.OnReady(func(boundAddr string) {
 		fmt.Printf("  %%s Server running at http://%%s\n", "✓", boundAddr)
 	})
-	if err := fwApp.Start(addr); err != nil && err != http.ErrServerClosed {
-		log.Fatal(err)
-	}
+	// Main serves on addr, or with `migrate` as the first argument applies
+	// the schema and exits.
+	framework.Main(fwApp, addr)
 }
