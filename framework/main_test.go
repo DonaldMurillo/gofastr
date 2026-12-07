@@ -48,6 +48,8 @@ func TestMainMigrateAppliesSchemaWithoutServing(t *testing.T) {
 	forEachDialect(t, func(t *testing.T, db *sql.DB, _ Dialect) {
 		ready := false
 		app := migrateTestApp(db, &ready)
+		stopped := false
+		app.OnStop(func() error { stopped = true; return nil })
 		var stdout, stderr bytes.Buffer
 		exit := make(chan int, 1)
 		go func() { exit <- runMain(app, []string{"/srv/shop", "migrate", "up"}, "127.0.0.1:0", &stdout, &stderr) }()
@@ -64,6 +66,9 @@ func TestMainMigrateAppliesSchemaWithoutServing(t *testing.T) {
 		}
 		if ready {
 			t.Fatal("migrate ran an OnStart or OnReady hook")
+		}
+		if !stopped {
+			t.Fatal("migrate exited without running the OnStop hooks")
 		}
 		if !migratedTable(t, db, "widgets") {
 			t.Fatal("the versioned migration did not run")
