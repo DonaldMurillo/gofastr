@@ -74,7 +74,7 @@ Use `openai.DisplayMetadata([]openai.DisplayMode{openai.Inline, openai.Fullscree
 
 ## Example: Extension Lab
 
-`examples/extension-lab` is a bare `core/mcp` server with one MCP Apps widget, used to check by hand how chat hosts open it from global and thread entrypoints (`openai/ui` tool metadata). It listens only on loopback (`127.0.0.1:8089/mcp`), has no OAuth, and keeps no data on the server. Its widget carries its own `<style>` block written in the host's CSS variables with fallbacks. No chat host has been verified against it yet; its README holds the test matrix.
+`examples/extension-lab` is a bare `core/mcp` server with one MCP Apps widget, used to check by hand how chat hosts open it from global and thread entrypoints (`openai/ui` tool metadata). It listens only on loopback (`127.0.0.1:8089/mcp`), has no OAuth, and keeps no data on the server. Its widget carries its own `<style>` block written in the host's CSS variables with fallbacks. No chat host has been verified against it yet. Its `HOST-VERIFICATION.md` has curl checks for the lab, the host checklist and results table, and the upgrade notes. Every extension helper is opt-in: a server that calls none of them advertises no extensions and sends no new metadata.
 
 ## Common mistakes
 

@@ -15,7 +15,7 @@ The endpoint is http://127.0.0.1:8089/mcp. Connect a compatible local MCP host a
 
 ## Manual test matrix
 
-For each platform, record app version, connection method and evidence: ChatGPT desktop, Work web, iOS, Android, and Codex conversation/cloud where applicable. All results initially **unverified**.
+For each platform, record app version, connection method and evidence: ChatGPT desktop, Work web, iOS, Android, and Codex conversation/cloud where applicable. Write results in the host results table in [HOST-VERIFICATION.md](HOST-VERIFICATION.md#host-results); every row is **unverified** today.
 
 - Open lab_open as a normal MCP App. Confirm light/dark theme, form labels, 16px inputs, keyboard focus.
 - Verify global sidebar discovery and thread entrypoint discovery separately; open each without model invocation.
@@ -26,8 +26,8 @@ For each platform, record app version, connection method and evidence: ChatGPT d
 
 The upstream entrypoint specification is https://github.com/openai/mcp-extensions/blob/main/docs/spec.md#mcp-app-entrypoints.
 
-## Draft gates
+## Checks
 
-Before ready-for-review: run the repository's primitives lookup, UI survey/host-style review, gofmt, affected test/analyzer gates, and real host smoke test. This draft was prepared through GitHub's API; the required Go toolchain and full checkout were unavailable. No claims of passing checks or real-client support.
+`go test ./examples/extension-lab` passes in CI. No chat host has been checked yet.
 
-For packaging, upgrade guidance and the actual-host release checklist, see [HOST-VERIFICATION.md](HOST-VERIFICATION.md).
+[HOST-VERIFICATION.md](HOST-VERIFICATION.md) has curl commands that check the lab without a host, the host checklist, the results table, and the release and upgrade notes.
