@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"os"
@@ -9,6 +10,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/DonaldMurillo/gofastr/cmd/mutate/guardmut"
 )
 
 // classify is the part of this tool that was wrong first: the original read
@@ -414,6 +417,45 @@ func TestPackageFilesHandlesANewlineInAFilename(t *testing.T) {
 	for _, f := range files {
 		if _, err := os.Stat(filepath.Join(gotDir, f)); err != nil {
 			t.Errorf("returned file %q does not exist under %q: the tool would act on a path outside the package", f, gotDir)
+		}
+	}
+}
+
+func TestLineFilterTakesOnlyPositiveLineNumbers(t *testing.T) {
+	var lines lineSet
+	if err := lines.Set("3, 12"); err != nil || lines.String() != "3,12" || !lines.selects(12, 12) || lines.selects(4, 4) || !lines.selects(10, 13) || !lines.selects(2, 3) || lines.selects(4, 11) || lines.selects(13, 20) {
+		t.Fatalf("Set(\"3, 12\") = %v, lines %v", err, lines)
+	}
+	for _, bad := range []string{"0", "-2", "x", "3,", ""} {
+		var l lineSet
+		if err := l.Set(bad); err == nil {
+			t.Errorf("Set(%q) accepted %v; want a refusal", bad, l)
+		}
+	}
+}
+
+func TestReportPrintsEveryVerdictAndFailsOnAnyMiss(t *testing.T) {
+	g := guardmut.Guard{File: "a.go", Line: 3, Kind: guardmut.Never, Cond: "x > 0"}
+	for _, tc := range []struct {
+		name    string
+		st      status
+		verbose bool
+		line    string
+		code    int
+	}{
+		{"caught quiet", caughtStatus, false, "", 0},
+		{"caught verbose", caughtStatus, true, "  caught    a.go:3 never(x > 0)\n", 0},
+		{"survived", survivedStatus, false, "  SURVIVED  a.go:3 never(x > 0)\n", 1},
+		{"broken", brokenStatus, false, "  BROKEN    a.go:3 never(x > 0): mutant did not compile; nothing was proven\n", 1},
+	} {
+		var tl tally
+		var out, errOut bytes.Buffer
+		tl.record(&out, tc.st, g, tc.verbose)
+		if out.String() != tc.line {
+			t.Errorf("%s: record printed %q, want %q", tc.name, out.String(), tc.line)
+		}
+		if code := report(&out, &errOut, tl, options{}); code != tc.code {
+			t.Errorf("%s: report exit %d, want %d\n%s", tc.name, code, tc.code, out.String())
 		}
 	}
 }

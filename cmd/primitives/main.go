@@ -12,6 +12,9 @@
 //	                            packages it changed fail vet or their tests
 //	primitives judge [--base <ref>] [--json]
 //	                            list the judged questions that apply to the changed files
+//	primitives prove [--base <ref>] [--plan]
+//	                            break each guard the change adds or edits and run the tests
+//	                            the registry names for its file against it
 package main
 
 import (
@@ -81,57 +84,19 @@ func run(root string, args []string, stdin io.Reader, stdout, stderr io.Writer) 
 		fmt.Fprintln(stderr, "primitives: the registry does not parse; fix the findings above")
 		return 1
 	}
+	return dispatch(c, findings, cmd, args, stdin, stdout, stderr)
+}
+
+func dispatch(c *primitives.Registry, findings []primitives.Finding, cmd string, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	switch cmd {
 	case "list":
-		for _, p := range c.Children("") {
-			fmt.Fprintf(stdout, "%s: %s\n", p.ID, p.Summary)
-		}
-		fmt.Fprintln(stdout, "\nNext: primitives show <id>, or primitives for <path>")
+		return list(c, stdout)
 	case "for":
-		if len(args) == 0 {
-			fmt.Fprintln(stderr, "usage: primitives for <path>...")
-			return 2
-		}
-		for i, arg := range args {
-			if i > 0 {
-				fmt.Fprintln(stdout)
-			}
-			printFor(c, stdout, relPath(root, arg))
-		}
+		return forPaths(c, args, stdout, stderr)
 	case "show":
-		if len(args) != 1 || c.Primitive(args[0]) == nil {
-			fmt.Fprintln(stderr, "usage: primitives show <id>   (primitives lists the top-level ids)")
-			return 2
-		}
-		printPrimitive(c, stdout, c.Primitive(args[0]), true)
+		return show(c, args, stdout, stderr)
 	case "lint":
-		findings = append(findings, c.Lint()...)
-		for _, f := range findings {
-			fmt.Fprintln(stderr, f)
-		}
-		if len(findings) > 0 {
-			fmt.Fprintf(stderr, "primitives: %d finding(s)\n", len(findings))
-			return 1
-		}
-		invariants, judged, decisions, twins, apart := 0, 0, 0, 0, 0
-		for _, p := range c.Primitives {
-			decisions += len(p.Decisions)
-			for _, twin := range p.Twins {
-				if twin.Apart() {
-					apart++
-				} else {
-					twins++
-				}
-			}
-			for _, inv := range p.Invariants {
-				invariants++
-				if len(inv.EnforcedBy) == 0 {
-					judged++
-				}
-			}
-		}
-		fmt.Fprintf(stdout, "primitives: %d primitives, %d invariants (%d judged only), %d decisions, %d twins left to merge, %d kept apart: clean\n",
-			len(c.Primitives), invariants, judged, decisions, twins, apart)
+		return lint(c, findings, stdout, stderr)
 	case "gen":
 		return gen(c, args, stdout, stderr)
 	case "hook":
@@ -140,11 +105,79 @@ func run(root string, args []string, stdin io.Reader, stdout, stderr io.Writer) 
 		return stop(c, findings, stdin, stdout, stderr)
 	case "judge":
 		return judge(c, args, stdout, stderr)
-	default:
-		fmt.Fprintf(stderr, "primitives: unknown command %q (list, for, show, lint, gen, hook, stop, judge)\n", cmd)
+	case "prove":
+		return prove(c, args, stdout, stderr)
+	}
+	fmt.Fprintf(stderr, "primitives: unknown command %q (list, for, show, lint, gen, hook, stop, judge, prove)\n", cmd)
+	return 2
+}
+
+func list(c *primitives.Registry, stdout io.Writer) int {
+	for _, p := range c.Children("") {
+		fmt.Fprintf(stdout, "%s: %s\n", p.ID, p.Summary)
+	}
+	fmt.Fprintln(stdout, "\nNext: primitives show <id>, or primitives for <path>")
+	return 0
+}
+
+func forPaths(c *primitives.Registry, args []string, stdout, stderr io.Writer) int {
+	if len(args) == 0 {
+		fmt.Fprintln(stderr, "usage: primitives for <path>...")
 		return 2
 	}
+	for i, arg := range args {
+		if i > 0 {
+			fmt.Fprintln(stdout)
+		}
+		printFor(c, stdout, relPath(c.Root, arg))
+	}
 	return 0
+}
+
+func show(c *primitives.Registry, args []string, stdout, stderr io.Writer) int {
+	if len(args) != 1 || c.Primitive(args[0]) == nil {
+		fmt.Fprintln(stderr, "usage: primitives show <id>   (primitives lists the top-level ids)")
+		return 2
+	}
+	printPrimitive(c, stdout, c.Primitive(args[0]), true)
+	return 0
+}
+
+func lint(c *primitives.Registry, findings []primitives.Finding, stdout, stderr io.Writer) int {
+	findings = append(findings, c.Lint()...)
+	for _, f := range findings {
+		fmt.Fprintln(stderr, f)
+	}
+	if len(findings) > 0 {
+		fmt.Fprintf(stderr, "primitives: %d finding(s)\n", len(findings))
+		return 1
+	}
+	var n registryCounts
+	for _, p := range c.Primitives {
+		n.add(p)
+	}
+	fmt.Fprintf(stdout, "primitives: %d primitives, %d invariants (%d judged only), %d decisions, %d twins left to merge, %d kept apart: clean\n",
+		len(c.Primitives), n.invariants, n.judged, n.decisions, n.twins, n.apart)
+	return 0
+}
+
+type registryCounts struct{ invariants, judged, decisions, twins, apart int }
+
+func (n *registryCounts) add(p *primitives.Primitive) {
+	n.decisions += len(p.Decisions)
+	for _, twin := range p.Twins {
+		if twin.Apart() {
+			n.apart++
+		} else {
+			n.twins++
+		}
+	}
+	for _, inv := range p.Invariants {
+		n.invariants++
+		if len(inv.EnforcedBy) == 0 {
+			n.judged++
+		}
+	}
 }
 
 func relPath(root, arg string) string {

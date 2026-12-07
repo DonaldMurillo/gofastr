@@ -20,9 +20,11 @@ import (
 type flakyPasskeyStore struct {
 	PasskeyStore
 	armed atomic.Bool
+	reads atomic.Int32
 }
 
 func (s *flakyPasskeyStore) GetPasskey(ctx context.Context, id []byte) (PasskeyCredential, error) {
+	s.reads.Add(1)
 	if s.armed.CompareAndSwap(true, false) {
 		return PasskeyCredential{}, errors.New("transient: connection reset")
 	}
@@ -55,6 +57,12 @@ func TestReauthLookupErrorFailsClosed(t *testing.T) {
 	}
 	if w.Code != http.StatusInternalServerError || strings.Contains(w.Body.String(), `"proof"`) {
 		t.Fatalf("a passkey registered in this session after one lookup error: %d %s, want 500 with no proof", w.Code, w.Body)
+	}
+	// A step-up reads its passkey once and judges eligibility on that read.
+	rch = challengeOf(t, f.do(t, "POST", "/passkey/reauth/options", alice, nil))
+	flaky.reads.Store(0)
+	if w := f.do(t, "POST", "/passkey/reauth", alice, loginBody(fresh, rch, "u-alice")); w.Code != http.StatusForbidden || flaky.reads.Load() != 1 {
+		t.Fatalf("step-up with a too-new passkey: %d after %d passkey reads, want 403 after 1", w.Code, flaky.reads.Load())
 	}
 }
 

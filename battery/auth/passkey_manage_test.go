@@ -335,14 +335,19 @@ func TestPasskeyRegisterOptionsToleratesOtherBodies(t *testing.T) {
 // any session the test mints next.
 func (f *passkeyFixture) age(t *testing.T, a *fakeAuthenticator) {
 	t.Helper()
+	f.backdate(t, a, 2*time.Hour)
+}
+
+func (f *passkeyFixture) backdate(t *testing.T, a *fakeAuthenticator, d time.Duration) {
+	t.Helper()
 	ms := f.pk.store.(*MemoryPasskeyStore)
 	ms.mu.Lock()
 	defer ms.mu.Unlock()
 	c, ok := ms.creds[string(a.credID)]
 	if !ok {
-		t.Fatal("age: no such passkey")
+		t.Fatal("backdate: no such passkey")
 	}
-	c.CreatedAt = c.CreatedAt.Add(-2 * time.Hour)
+	c.CreatedAt = c.CreatedAt.Add(-d)
 	ms.creds[string(a.credID)] = c
 }
 
@@ -360,7 +365,44 @@ func TestPasskeyReauthRefusesNewPasskeys(t *testing.T) {
 	if w := f.do(t, "POST", "/passkey/register", alice, registerBody(fresh, ch)); w.Code != http.StatusCreated {
 		t.Fatalf("register: %d", w.Code)
 	}
-	w := f.do(t, "POST", "/passkey/reauth/options", alice, nil)
+	offersOnly(t, f.do(t, "POST", "/passkey/reauth/options", alice, nil), old, "a passkey registered in this session")
+	refusedTooNew(t, f.reauth(t, alice, fresh, "u-alice"), "step-up with a passkey registered in this session")
+	// Signed in again a few seconds after registering, the passkey
+	// predates the session by whole seconds but is still within
+	// ReauthMinAge, so only the age rule refuses it.
+	f.backdate(t, fresh, 5*time.Second)
+	later := f.session(t, "u-alice")
+	offersOnly(t, f.do(t, "POST", "/passkey/reauth/options", later, nil), old, "a passkey younger than ReauthMinAge")
+	refusedTooNew(t, f.reauth(t, later, fresh, "u-alice"), "step-up with a passkey younger than ReauthMinAge")
+	// The refusal comes before the signature check: a garbled signature
+	// on a too-new passkey still answers passkey_too_new, not a sign-in
+	// failure.
+	ch = challengeOf(t, f.do(t, "POST", "/passkey/reauth/options", later, nil))
+	body := loginBody(fresh, ch, "u-alice")
+	body["signature"] = b64url.EncodeToString([]byte("not a signature"))
+	refusedTooNew(t, f.do(t, "POST", "/passkey/reauth", later, body), "too-new passkey with a bad signature")
+	if w := f.reauth(t, later, old, "u-alice"); w.Code != http.StatusOK {
+		t.Fatalf("step-up with the old passkey: %d %s", w.Code, w.Body)
+	}
+}
+
+// Only new passkeys on the account: the options call refuses with the
+// age reason, while an account with no passkey at all gets 404.
+func TestPasskeyReauthOptionsTellTooNewFromNone(t *testing.T) {
+	f := newPasskeyFixture(t)
+	// Its passkey predates the session by seconds, so only the age rule
+	// refuses it.
+	f.backdate(t, f.enrol(t, "u-bob"), 5*time.Second)
+	refusedTooNew(t, f.do(t, "POST", "/passkey/reauth/options", f.session(t, "u-bob"), nil), "options with only a new passkey")
+	if w := f.do(t, "POST", "/passkey/reauth/options", f.session(t, "u-carol"), nil); w.Code != http.StatusNotFound || !strings.Contains(w.Body.String(), `"reason":"passkey_not_found"`) {
+		t.Fatalf("options with no passkey: %d %s", w.Code, w.Body)
+	}
+}
+
+// offersOnly fails unless the step-up options list want's credential and
+// nothing else.
+func offersOnly(t *testing.T, w *httptest.ResponseRecorder, want *fakeAuthenticator, what string) {
+	t.Helper()
 	var opts struct {
 		PublicKey struct {
 			Allow []struct {
@@ -369,26 +411,15 @@ func TestPasskeyReauthRefusesNewPasskeys(t *testing.T) {
 		} `json:"publicKey"`
 	}
 	_ = json.Unmarshal(w.Body.Bytes(), &opts)
-	if len(opts.PublicKey.Allow) != 1 || opts.PublicKey.Allow[0].ID != b64url.EncodeToString(old.credID) {
-		t.Fatalf("allowCredentials offered the new passkey: %s", w.Body)
+	if len(opts.PublicKey.Allow) != 1 || opts.PublicKey.Allow[0].ID != b64url.EncodeToString(want.credID) {
+		t.Fatalf("allowCredentials offered %s: %s", what, w.Body)
 	}
-	if w := f.reauth(t, alice, fresh, "u-alice"); w.Code != http.StatusForbidden {
-		t.Fatalf("step-up with a passkey registered in this session: %d %s", w.Code, w.Body)
-	}
-	// Signed in again after registering, the passkey predates the session
-	// but is still within ReauthMinAge.
-	later := f.session(t, "u-alice")
-	if w := f.reauth(t, later, fresh, "u-alice"); w.Code != http.StatusForbidden {
-		t.Fatalf("step-up with a passkey younger than ReauthMinAge: %d", w.Code)
-	}
-	if w := f.reauth(t, later, old, "u-alice"); w.Code != http.StatusOK {
-		t.Fatalf("step-up with the old passkey: %d %s", w.Code, w.Body)
-	}
-	// Only new passkeys on the account: the options call refuses.
-	f2 := newPasskeyFixture(t)
-	f2.enrol(t, "u-bob")
-	if w := f2.do(t, "POST", "/passkey/reauth/options", f2.session(t, "u-bob"), nil); w.Code != http.StatusForbidden {
-		t.Fatalf("options with only a new passkey: %d", w.Code)
+}
+
+func refusedTooNew(t *testing.T, w *httptest.ResponseRecorder, what string) {
+	t.Helper()
+	if w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), `"reason":"passkey_too_new"`) {
+		t.Fatalf("%s: %d %s", what, w.Code, w.Body)
 	}
 }
 
@@ -426,6 +457,20 @@ func TestPasskeyReauthNeedsAPasskeyOlderThanTheSession(t *testing.T) {
 	f.age(t, fresh)
 	if w := f.reauth(t, f.session(t, "u-alice"), fresh, "u-alice"); w.Code != http.StatusOK {
 		t.Fatalf("a later session with the age rule off: %d %s", w.Code, w.Body)
+	}
+}
+
+func TestPasskeyWithNoCreationTimeNeverConfirmsAStepUp(t *testing.T) {
+	f := newPasskeyFixture(t)
+	a := f.enrol(t, "u-alice")
+	ms := f.pk.store.(*MemoryPasskeyStore)
+	ms.mu.Lock()
+	c := ms.creds[string(a.credID)]
+	c.CreatedAt = time.Time{}
+	ms.creds[string(a.credID)] = c
+	ms.mu.Unlock()
+	if w := f.do(t, "POST", "/passkey/reauth/options", f.session(t, "u-alice"), nil); w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), `"reason":"passkey_too_new"`) {
+		t.Fatalf("options with only a passkey of unknown age: %d %s", w.Code, w.Body)
 	}
 }
 
