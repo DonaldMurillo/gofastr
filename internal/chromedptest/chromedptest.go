@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/chromedp/cdproto/cdp"
+	"github.com/chromedp/cdproto/emulation"
 	"github.com/chromedp/cdproto/target"
 	"github.com/chromedp/chromedp"
 )
@@ -35,7 +36,7 @@ type config struct {
 // Option customizes Context's browser allocation and deadline.
 type Option func(*config)
 
-// WindowSize overrides the default 1024x768 window.
+// WindowSize overrides the default 1024x768 window and page viewport.
 func WindowSize(w, h int) Option {
 	return func(c *config) { c.windowW, c.windowH = w, h }
 }
@@ -141,6 +142,9 @@ func openWindow(t testing.TB, b *browser, cfg config) (context.Context, error) {
 	case <-time.After(cfg.startTimeout):
 		err = fmt.Errorf("window did not attach within %v", cfg.startTimeout)
 	}
+	if err == nil {
+		err = fitViewport(tab, cfg)
+	}
 	if err != nil {
 		tabCancel()
 		_ = dispose()
@@ -162,6 +166,18 @@ func openWindow(t testing.TB, b *browser, cfg config) (context.Context, error) {
 	ctx, cancel := context.WithTimeout(tab, cfg.timeout)
 	t.Cleanup(cancel)
 	return ctx, nil
+}
+
+// fitViewport gives the page the requested size: some Chrome builds lay
+// a window's page out smaller than the window.
+func fitViewport(tab context.Context, cfg config) error {
+	ctx, cancel := context.WithTimeout(tab, cfg.startTimeout)
+	defer cancel()
+	override := emulation.SetDeviceMetricsOverride(int64(cfg.windowW), int64(cfg.windowH), 0, false)
+	if err := chromedp.Run(ctx, override); err != nil {
+		return fmt.Errorf("set viewport: %w", err)
+	}
+	return nil
 }
 
 func (b *browser) command(parent context.Context, d time.Duration) (context.Context, context.CancelFunc) {
