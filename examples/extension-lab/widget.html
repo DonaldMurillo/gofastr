@@ -1,0 +1,49 @@
+<style>
+  :root { font-family: var(--font-sans, system-ui, sans-serif); color: var(--color-text-primary, light-dark(#202020, #f4f4f4)); }
+  body { margin: 0; }
+  main { max-width: 42rem; margin: auto; padding: 1rem; display: grid; gap: 1rem; }
+  h1, h2, p { margin: 0; }
+  h1 { font-size: var(--font-heading-lg-size, 1.5rem); }
+  h2 { font-size: var(--font-heading-sm-size, 1rem); }
+  .muted { color: var(--color-text-secondary, light-dark(#555, #bbb)); font-size: var(--font-text-sm-size, .875rem); }
+  section { border: var(--border-width-regular, 1px) solid var(--color-border-primary, light-dark(#ddd, #555)); border-radius: var(--border-radius-lg, .75rem); padding: 1rem; display: grid; gap: .75rem; min-width: 0; }
+  form { display: grid; gap: .75rem; }
+  textarea, button { font: inherit; font-size: max(16px, var(--font-text-md-size, 16px)); color: inherit; border: var(--border-width-regular, 1px) solid var(--color-border-primary, light-dark(#aaa, #777)); border-radius: var(--border-radius-md, .5rem); padding: .75rem; }
+  textarea { resize: vertical; min-height: 5rem; background: var(--color-background-primary, transparent); box-sizing: border-box; width: 100%; }
+  button { cursor: pointer; background: var(--color-background-secondary, light-dark(#eee, #303030)); min-height: 44px; }
+  button:disabled { opacity: .55; cursor: default; }
+  :focus-visible { outline: 2px solid var(--color-ring-primary, currentColor); outline-offset: 2px; }
+  #status[data-error] { color: var(--color-text-danger, light-dark(#b42318, #ff8a80)); }
+  .actions { display: flex; flex-wrap: wrap; gap: .5rem; }
+  #saved-note, #host, #deep-link { overflow-wrap: anywhere; white-space: pre-wrap; }
+</style>
+<main>
+  <header>
+    <p class="muted">GoFastr · MCP Apps</p>
+    <h1>Extension Lab</h1>
+    <p class="muted">Interactive host compatibility probe. Use synthetic data only.</p>
+  </header>
+  <section aria-labelledby="editor-title">
+    <h2 id="editor-title">Note editor</h2>
+    <form id="note-form">
+      <label for="note">Synthetic note (up to 240 characters)</label>
+      <textarea id="note" rows="4" disabled></textarea>
+      <div class="actions">
+        <button id="save" type="button" disabled>Save note</button>
+        <button id="clear" type="button" disabled>Clear note</button>
+      </div>
+    </form>
+    <p id="status" role="status" aria-live="polite">Connecting to host…</p>
+  </section>
+  <section aria-labelledby="result-title">
+    <h2 id="result-title">Validated result</h2>
+    <p id="saved-note">No note yet.</p>
+    <p class="muted">Only this widget holds the result; it is not persisted.</p>
+  </section>
+  <section aria-labelledby="host-title">
+    <h2 id="host-title">Host diagnostics</h2>
+    <p id="host" class="muted">Waiting for handshake.</p>
+    <p id="deep-link" class="muted" role="status" aria-live="polite"></p>
+    <div class="actions"><button id="draft" type="button" disabled>Open sample draft</button><button id="context" type="button" disabled>Attach synthetic context</button><button id="detach" type="button" disabled>Clear context</button></div>
+  </section>
+</main>
