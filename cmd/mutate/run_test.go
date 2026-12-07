@@ -72,7 +72,11 @@ func TestEveryGoTestRunIsBounded(t *testing.T) {
 			t.Errorf("go %v lacks %q", args, want)
 		}
 	}
-	cmd := goTest(context.Background(), "/module/root", args)
+	cmd, err := goTest(context.Background(), "/module/root", args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cmd.finish(context.Background())
 	if cmd.Dir != "/module/root" {
 		t.Errorf("go test runs in %q, want the module root, where a ./pkg/ pattern resolves", cmd.Dir)
 	}
@@ -89,7 +93,7 @@ func TestBaselineAndMutantRunsGoThroughTheBoundedSeam(t *testing.T) {
 	}
 	var calls []call
 	saved := newGoTest
-	newGoTest = func(ctx context.Context, moduleRoot string, args []string) *exec.Cmd {
+	newGoTest = func(ctx context.Context, moduleRoot string, args []string) (*goTestCmd, error) {
 		d, ok := ctx.Deadline()
 		calls = append(calls, call{args: args, deadline: ok, left: time.Until(d)})
 		return goTest(ctx, moduleRoot, []string{"version"})

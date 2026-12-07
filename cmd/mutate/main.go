@@ -25,7 +25,6 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
-	"syscall"
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/cmd/mutate/guardmut"
@@ -67,15 +66,11 @@ func run() int {
 	restoreAll := newRestoreSet()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	sigs := make(chan os.Signal, 1)
-	signal.Notify(sigs, os.Interrupt, syscall.SIGTERM)
+	sigs := make(chan os.Signal, 2)
+	signal.Notify(sigs, stopSignals...)
 	defer signal.Stop(sigs)
 	var caught atomic.Value
-	go func() {
-		caught.Store(<-sigs)
-		restoreAll.stop()
-		cancel()
-	}()
+	go watchSignals(sigs, &caught, restoreAll, cancel)
 	code := runPackage(ctx, pkg, opts, restoreAll)
 	if restoreAll.stopped() {
 		restoreAll.interrupt()
@@ -85,33 +80,51 @@ func run() int {
 	return code
 }
 
+// killGrace is how long a cancelled go test has to stop on SIGINT, and so
+// remove its work directory, before its process group is killed.
+var killGrace = 2 * time.Second
+
+// hurry is closed by a second stop signal, so a cancelled go test is
+// killed at once instead of after killGrace.
+var hurry = make(chan struct{})
+
+func watchSignals(sigs <-chan os.Signal, caught *atomic.Value, restoreAll *restoreSet, cancel func()) {
+	caught.Store(<-sigs)
+	restoreAll.stop()
+	cancel()
+	<-sigs
+	close(hurry)
+}
+
 // runPackage holds the package lock for the whole run; a signal cancels
 // ctx, which kills the go test in flight, and the run returns through
 // the deferred unlock like any other.
 func runPackage(ctx context.Context, pkg string, opts options, restoreAll *restoreSet) int {
+	fail := func(err error) int {
+		if ctx.Err() == nil {
+			fmt.Fprintln(os.Stderr, err)
+		}
+		return 1
+	}
 	dir, files, err := packageFiles(ctx, pkg)
 	if err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		return 1
+		return fail(err)
 	}
 
 	unlock, err := lockPackage(dir)
 	if err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		return 1
+		return fail(err)
 	}
 	defer unlock()
 	lockTaken()
 
 	root, err := moduleDir(ctx)
 	if err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		return 1
+		return fail(err)
 	}
 
 	if err := checkBaseline(ctx, pkg, opts.run, root, opts.timeout); err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		return 1
+		return fail(err)
 	}
 
 	var t tally
@@ -120,8 +133,7 @@ func runPackage(ctx context.Context, pkg string, opts options, restoreAll *resto
 			continue
 		}
 		if err := mutateFile(ctx, filepath.Join(dir, name), name, pkg, root, opts, restoreAll, &t); err != nil {
-			fmt.Fprintln(os.Stderr, err)
-			return 1
+			return fail(err)
 		}
 	}
 	return report(os.Stdout, os.Stderr, t, opts)
@@ -228,7 +240,12 @@ func runMutant(parent context.Context, path string, original []byte, g guardmut.
 
 	ctx, cancel := context.WithTimeout(parent, timeout+baselineBuildGrace)
 	defer cancel()
-	out, testErr := newGoTest(ctx, moduleRoot, testArgs(pkg, run, timeout)).CombinedOutput()
+	cmd, err := newGoTest(ctx, moduleRoot, testArgs(pkg, run, timeout))
+	if err != nil {
+		return 0, fmt.Errorf("%s: %w", g, err)
+	}
+	out, testErr := cmd.CombinedOutput()
+	cmd.finish(ctx)
 	if parent.Err() != nil {
 		return 0, fmt.Errorf("%s: %w", g, parent.Err())
 	}
@@ -289,12 +306,29 @@ var newGoTest = goTest
 // signal the run inside that window.
 var lockTaken = func() {}
 
-func goTest(ctx context.Context, moduleRoot string, args []string) *exec.Cmd {
+// goTestCmd is a go test command and the process group it runs in.
+type goTestCmd struct {
+	*exec.Cmd
+	group *processGroup
+}
+
+func goTest(ctx context.Context, moduleRoot string, args []string) (*goTestCmd, error) {
+	group, err := newProcessGroup()
+	if err != nil {
+		return nil, err
+	}
 	cmd := exec.CommandContext(ctx, "go", args...)
 	cmd.Dir = moduleRoot
-	cmd.WaitDelay = 5 * time.Second
-	killTreeOnCancel(cmd)
-	return cmd
+	cmd.WaitDelay = killGrace + 3*time.Second
+	group.adopt(cmd)
+	return &goTestCmd{Cmd: cmd, group: group}, nil
+}
+
+// finish runs after the go test's Wait and releases its process group,
+// killing what is left of it when ctx ended the run: a process the test
+// started that outlived go.
+func (c *goTestCmd) finish(ctx context.Context) {
+	c.group.release(ctx.Err() != nil)
 }
 
 func goList(ctx context.Context, args ...string) *exec.Cmd {
@@ -306,7 +340,12 @@ func goList(ctx context.Context, args ...string) *exec.Cmd {
 func checkBaseline(parent context.Context, pkg, run, moduleRoot string, timeout time.Duration) error {
 	ctx, cancel := context.WithTimeout(parent, timeout+baselineBuildGrace)
 	defer cancel()
-	out, err := newGoTest(ctx, moduleRoot, testArgs(pkg, run, timeout)).CombinedOutput()
+	cmd, err := newGoTest(ctx, moduleRoot, testArgs(pkg, run, timeout))
+	if err != nil {
+		return err
+	}
+	out, err := cmd.CombinedOutput()
+	cmd.finish(ctx)
 	if parent.Err() != nil {
 		return parent.Err()
 	}
