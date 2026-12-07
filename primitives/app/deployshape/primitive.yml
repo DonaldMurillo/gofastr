@@ -16,11 +16,12 @@ invariants:
     enforced_by:
       - test: framework.TestDeployShapeUndeclaredChecksNothing
   - id: check-runs-before-migrations
-    rule: The check runs at the start of the boot's schema step, before versioned migrations and auto-migrate, so a refused shape leaves the database untouched and fails ./app migrate too.
+    rule: The database findings run at the start of the boot's schema step, before versioned migrations and auto-migrate, so a refused database is left untouched and ./app migrate fails too; the early pass judges nothing else, since plugin and battery Init can still change it.
     enforced_by:
       - test: framework.TestDeployShapeRefusesSQLiteOnReplicasBeforeMigrating
+      - test: framework.TestDeployShapeEarlyPassChecksOnlyTheDatabase
   - id: check-runs-again-after-init
-    rule: The check runs a second time after InitPlugins (and the auto-migrate it may need), so a cron job, store or checker that a plugin or battery adds in Init is checked; only this final pass logs warnings, so each is logged once.
+    rule: Every finding runs after InitPlugins (and the auto-migrate it may need), so a cron job, store or checker that a plugin or battery adds or replaces in Init is judged as it serves; only this pass logs warnings, so each is logged once.
     enforced_by:
       - test: framework.TestDeployShapeChecksAgainAfterInit
   - id: refusals-stop-warnings-log
@@ -39,7 +40,7 @@ invariants:
       - test: framework.TestDeployShapeCron
       - test: framework.TestDeployShapeWarnsInMemorySQLiteScaledToZero
   - id: plugins-and-batteries-are-asked
-    rule: Every registered plugin and battery that implements DeployShapeChecker is asked, batteries in registration order since the first pass runs before InitPlugins sorts them, then every checker added with AddDeployShapeChecker; a checker both registered and added is asked once per pass.
+    rule: Every registered plugin and battery that implements DeployShapeChecker is asked after Init, in registration order, then every checker added with AddDeployShapeChecker; a checker both registered and added is asked once.
     enforced_by:
       - test: framework.TestDeployShapeAsksPluginsAndBatteries
       - test: framework.TestDeployShapeAddedCheckerIsAskedOnce

@@ -43,6 +43,44 @@ func TestCheckDeployShapeNamesEveryMemoryStore(t *testing.T) {
 	}
 }
 
+// memorySessionsPlugin swaps a durable session store for the in-memory one
+// in its Init, after the manager was built with the durable one.
+type memorySessionsPlugin struct{}
+
+func (memorySessionsPlugin) Name() string { return "memory-sessions" }
+func (memorySessionsPlugin) Init(m *AuthManager) error {
+	m.SetSessionStore(NewMemorySessionStore())
+	return nil
+}
+
+func TestDeployShapeSeesASessionStoreSwappedInInit(t *testing.T) {
+	app := framework.NewApp(framework.WithoutDefaultMiddleware(),
+		framework.WithSecret("0123456789abcdef0123456789abcdef"),
+		framework.WithDeployShape(framework.DeployShape{Replicas: 2}))
+	m := New(AuthConfig{JWTSecret: "test-secret-0123456789abcdef0123", AllowInMemoryStores: true})
+	m.SetSessionStore(stubDurableSessions{m.SessionStore()})
+	m.Use(memorySessionsPlugin{})
+	app.RegisterBattery(m)
+	if err := bootErr(t, app); err == nil || !strings.Contains(err.Error(), "auth keeps sessions in memory") {
+		t.Fatalf("an auth plugin swapped in memory sessions on 2 replicas: %v", err)
+	}
+}
+
+// bootErr starts app and returns the error that ends its boot; an app that
+// serves instead fails the test.
+func bootErr(t *testing.T, app *framework.App) error {
+	t.Helper()
+	done := make(chan error, 1)
+	go func() { done <- app.Start("127.0.0.1:0") }()
+	select {
+	case err := <-done:
+		return err
+	case <-time.After(30 * time.Second):
+		t.Fatal("the app served instead of refusing its deploy shape")
+		return nil
+	}
+}
+
 // A manager set up with Init(app), never registered as a battery, is how
 // generated apps and the auth quickstart wire auth; the boot still asks it.
 func TestInitAppChecksTheDeployShape(t *testing.T) {
@@ -53,14 +91,7 @@ func TestInitAppChecksTheDeployShape(t *testing.T) {
 	if err := m.Init(app); err != nil {
 		t.Fatal(err)
 	}
-	done := make(chan error, 1)
-	go func() { done <- app.Start("127.0.0.1:0") }()
-	select {
-	case err := <-done:
-		if err == nil || !strings.Contains(err.Error(), "auth keeps sessions in memory") {
-			t.Fatalf("boot with memory sessions on 2 replicas: %v", err)
-		}
-	case <-time.After(30 * time.Second):
-		t.Fatal("the app served memory sessions on 2 replicas")
+	if err := bootErr(t, app); err == nil || !strings.Contains(err.Error(), "auth keeps sessions in memory") {
+		t.Fatalf("boot with memory sessions on 2 replicas: %v", err)
 	}
 }

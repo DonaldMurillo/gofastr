@@ -347,3 +347,29 @@ func TestDeployShapeWarnsInMemorySQLiteScaledToZero(t *testing.T) {
 		t.Fatalf("no in-memory SQLite warning:\n%s", logs.String())
 	}
 }
+
+// shapeStoreBattery refuses until its Init has run, as a battery whose
+// store a plugin replaces in Init does.
+type shapeStoreBattery struct{ ready *bool }
+
+func (shapeStoreBattery) Name() string { return "shape-store" }
+func (b shapeStoreBattery) Init(*App) error {
+	*b.ready = true
+	return nil
+}
+func (b shapeStoreBattery) CheckDeployShape(DeployShape) []DeployFinding {
+	if *b.ready {
+		return nil
+	}
+	return []DeployFinding{{Refuse: true, Problem: "the store is not set up yet.", Fix: "Wait for Init."}}
+}
+
+func TestDeployShapeEarlyPassChecksOnlyTheDatabase(t *testing.T) {
+	var logs bytes.Buffer
+	ready := false
+	app := shapeApp(t, sqliteFileDB(t), &logs, WithDeployShape(DeployShape{Replicas: 1, Disk: DiskPersistent}))
+	app.RegisterBattery(shapeStoreBattery{ready: &ready})
+	if code, stderr := shapeMigrate(t, app); code != 0 {
+		t.Fatalf("the early pass judged a battery before its Init: exit %d, stderr %q", code, stderr)
+	}
+}
