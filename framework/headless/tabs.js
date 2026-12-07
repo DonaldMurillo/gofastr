@@ -32,6 +32,10 @@
     });
   }
 
+  function hasTab(wrapper, index) {
+    return own(wrapper, '[role="tab"]').some((tab) => tab.getAttribute('data-cui-tab-index') === index);
+  }
+
   const wired = new WeakSet();   // strips with an observer installed
   const live = new WeakMap();    // panel -> DocumentFragment of its vacated live nodes
   const parsed = new WeakMap();  // stash script -> decoded {index: html}
@@ -92,6 +96,8 @@
   }
 
   function apply(wrapper) {
+    const active = wrapper.getAttribute('data-active');
+    if (active !== '0' && !hasTab(wrapper, active)) selectIndex(wrapper, '0');
     const idx = parseInt(wrapper.getAttribute('data-active') || '0', 10);
     syncTabs(wrapper);
     syncPanels(wrapper);
@@ -144,10 +150,9 @@
     if (!name || typeof NS.getSignal !== 'function' || typeof NS.setSignal !== 'function') return;
     const v = NS.getSignal(name);
     if (v === undefined || v === null) return;
-    const n = Number(v);
-    const count = own(w, '[role="tab"]').length;
-    if (String(v).trim() !== '' && Number.isInteger(n) && n >= 0 && n < count) return;
-    NS.setSignal(name, parseInt(w.getAttribute('data-active') || '0', 10) || 0);
+    if (hasTab(w, String(v))) return;
+    const painted = w.getAttribute('data-active');
+    selectIndex(w, hasTab(w, painted) ? painted : '0');
   }
 
   // adoptRevealed selects the panel the browser revealed before this

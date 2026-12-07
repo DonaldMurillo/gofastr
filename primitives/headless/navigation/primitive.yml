@@ -11,6 +11,8 @@ code:
   - framework/headless/rail.go
   - framework/headless/rail_behavior.go
   - framework/headless/tabs.go
+  - framework/headless/tabs.js
+  - framework/headless/tabs_active_range_e2e_test.go
   - framework/headless/tabs_behavior.go
   - framework/headless/toc.go
   - framework/headless/toc_behavior.go
@@ -182,6 +184,11 @@ invariants:
     rule: Tabs refuses more than TabsMaxPanels tabs, and an Active out of range selects tab 0.
     enforced_by:
       - test: framework/headless.TestTabsRefusesBrokenConfiguration
+  - id: tabs-signal-selects-an-existing-tab
+    rule: An invalid seed settles to the painted tab when the module wires a strip, an invalid live index selects tab 0 and writes 0 back to the signal, and a disabled tab remains valid for explicit signal selection.
+    enforced_by:
+      - test: framework/headless.TestE2E_TabsOutOfRangeSeedSettlesToPaintedTab
+      - test: framework/headless.TestE2E_TabsLiveIndexSettlesToExistingTab
   - id: tabs-roving-tabindex
     rule: Only the active tab has tabindex 0; every other tab has -1.
     enforced_by:
