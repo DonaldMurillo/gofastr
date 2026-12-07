@@ -54,6 +54,56 @@ Key flags (valued flags use `--name=<value>`):
 - `--group=<name>`: Repeatable filter for `up`/`down`/`status`/`force`/`generate`.
 - `--from=<gofastr.yml>`, `--migrations=<dir>` (default `migrations`), `--snapshot=<path>` (default `migrations/schema.snapshot.json`).
 
+## Versioned migrations in the app binary
+
+`framework.WithMigrations(register)` gives the app its versioned migrations. `register` adds them to a `*migrate.Migrator` (`core/migrate`) on the app's database, in the `_migrations` table, with the dialect read from the database. `Start` applies the pending ones before auto-migrate, and fails the boot if one does not apply. Call `WithMigrations` more than once to add several register functions. With no `WithDB`, `Start` refuses to boot.
+
+`framework.Main(app, addr)` replaces `app.Start(addr)` at the end of `main`. With `migrate` or `migrate up` as the first arguments it applies the schema and exits; with any other command line it calls `Start(addr)`:
+
+<!-- gofastr:compile
+import "database/sql"
+import "io/fs"
+import "github.com/DonaldMurillo/gofastr/core/migrate"
+import "github.com/DonaldMurillo/gofastr/framework"
+var db *sql.DB
+var migrationFiles fs.FS // an embed.FS holding migrations/*.sql
+-->
+```go
+func registerMigrations(m *migrate.Migrator) {
+    paths, _ := fs.Glob(migrationFiles, "migrations/*.sql") // sorted
+    for _, path := range paths {
+        f, err := migrationFiles.Open(path)
+        if err != nil {
+            panic(err)
+        }
+        if err := m.RegisterFromReader(f); err != nil {
+            panic(path + ": " + err.Error())
+        }
+        f.Close()
+    }
+}
+
+func main() {
+    app := framework.NewApp(
+        framework.WithDB(db),
+        framework.WithMigrations(registerMigrations),
+    )
+    framework.Main(app, ":8080")
+}
+```
+
+Declare `migrationFiles` with `//go:embed migrations/*.sql` as an `embed.FS`, so the `.sql` files ship inside the binary. A panic in a register function fails `Start` and `migrate` like a failed migration does.
+
+A register function can also call `m.Register(migrate.Migration{...})` directly. The RegisterMigrations function `gofastr init` writes in `entities/entities.go` does that.
+
+| Command | What it does | Exit code |
+|---|---|---|
+| `./app` | `Start(addr)`: applies pending migrations, auto-migrates, seeds, serves | `0` after a clean shutdown, `1` if `Start` fails |
+| `./app migrate`, `./app migrate up` | The same database steps (versioned migrations, auto-migrate, seeds, schema a battery declares in `Init`), then exits without binding a port or running `OnStart` or `OnReady` hooks | `0` when done, `1` when a step fails, the app has no database, or a signal stops it first |
+| `./app migrate <anything else>` | Prints usage and touches nothing | `2` (`-h`, `--help` and `help` print usage and exit `0`) |
+
+`Main` reads only the first argument `migrate`. An app with its own commands checks them before calling `Main`, as in the example below. The binary has no `down`, `status` or `force`: run those with the `gofastr migrate` CLI against the same database.
+
 ## Declarative migration generation
 
 `gofastr migrate generate <name> --from=gofastr.yml` diffs your app spec entities offline against `migrations/schema.snapshot.json`, writes the next numbered `.sql` file, and updates the snapshot. Commit both files, review the SQL, then run `gofastr migrate up`.
@@ -102,7 +152,7 @@ func main() {
         return
     }
 
-    if err := app.Start(":8080"); err != nil { log.Fatal(err) }
+    framework.Main(app, ":8080") // serves, or applies the schema for `migrate`
 }
 ```
 
