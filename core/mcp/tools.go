@@ -83,7 +83,7 @@ func (s *Server) handleToolsCall(ctx context.Context, req Request) Response {
 	}
 	ctx = context.WithValue(ctx, requestMetaKey{}, meta)
 	if isModern(ctx) {
-		ctx = context.WithValue(ctx, formCallKey{}, formCall{params.Name, args, params.Meta, params.InputResponses, params.RequestState})
+		ctx = context.WithValue(ctx, formCallKey{}, formCall{name: params.Name, args: args, meta: params.Meta, responses: params.InputResponses, state: params.RequestState})
 	}
 
 	result, err := s.callTool(ctx, params.Name, args)

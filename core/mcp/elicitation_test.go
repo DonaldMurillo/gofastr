@@ -285,12 +285,14 @@ func TestFormStateBindsEveryField(t *testing.T) {
 	}
 }
 
-// ElicitForm refuses a configuration without a 32-byte secret, a principal, a validator, an object schema, a key of
-// 1 to 128 bytes, a message, or a TTL from 1s to 15m, and accepts each bound itself.
+// ElicitForm refuses a configuration without a 32-byte secret, a valid UTF-8 principal (JSON would sign "alice\xff"
+// and "alice\xfe" alike), a validator, an object schema, a key of 1 to 128 bytes, a message, or a TTL from 1s to
+// 15m, and accepts each bound itself.
 func TestFormConfigRefused(t *testing.T) {
 	for name, edit := range map[string]func(*FormConfig){
 		"short secret":  func(c *FormConfig) { c.Secret = c.Secret[:31] },
 		"no principal":  func(c *FormConfig) { c.Principal = "" },
+		"bad principal": func(c *FormConfig) { c.Principal = "alice\xff" },
 		"no validator":  func(c *FormConfig) { c.Validate = nil },
 		"array schema":  func(c *FormConfig) { c.Schema = map[string]any{"type": "array"} },
 		"no schema":     func(c *FormConfig) { c.Schema = nil },
@@ -402,5 +404,73 @@ func TestFormAnswerShapeRefused(t *testing.T) {
 	decline := answer(map[string]any{"action": "decline"})
 	if got := formText(t, formRequest(t, s, formCaps, token, decline, formArgs)); got != "decline" {
 		t.Fatalf("decline: %q", got)
+	}
+}
+
+// nestedFormServer serves delete, which asks cfg's form and records the id it deletes, echo, which asks nothing,
+// and batch and batchEcho, which run delete or echo for ids 1 and 2 through CallTool.
+func nestedFormServer(t *testing.T, cfg FormConfig, deleted *[]any, nestedSupports *bool) *Server {
+	t.Helper()
+	s := NewServer()
+	register := func(name string, h func(context.Context, map[string]any) (any, error)) {
+		if err := s.RegisterTool(name, name, map[string]any{"type": "object"}, h); err != nil {
+			t.Fatal(err)
+		}
+	}
+	register("delete", func(ctx context.Context, args map[string]any) (any, error) {
+		*nestedSupports = *nestedSupports || SupportsForm(ctx, false)
+		answer, pending, err := ElicitForm(ctx, cfg)
+		if err != nil || pending != nil {
+			return pending, err
+		}
+		*deleted = append(*deleted, args["id"])
+		return ToolResult{Content: []Content{TextContent(answer.Action)}}, nil
+	})
+	register("echo", func(context.Context, map[string]any) (any, error) {
+		return ToolResult{Content: []Content{TextContent("echo")}}, nil
+	})
+	batch := func(tool string) func(context.Context, map[string]any) (any, error) {
+		return func(ctx context.Context, _ map[string]any) (any, error) {
+			var last any
+			for _, id := range []float64{1, 2} {
+				out, err := s.CallTool(ctx, tool, map[string]any{"id": id})
+				if _, pending := out.(formPending); err != nil || pending {
+					return out, err
+				}
+				last = out
+			}
+			return last, nil
+		}
+	}
+	register("batch", batch("delete"))
+	register("batchEcho", batch("echo"))
+	return s
+}
+
+// A tool that runs other tools through CallTool cannot let them ask forms: the nested ElicitForm refuses with -32603
+// before any work, SupportsForm reports false there, so one answer can never be spent by two nested deletes, while a
+// nested call that asks no form still runs and the same tool asked directly still gets its form.
+func TestNestedCallCannotAskForm(t *testing.T) {
+	cfg := formFixture(false)
+	var deleted []any
+	var nestedSupports bool
+	s := nestedFormServer(t, cfg, &deleted, &nestedSupports)
+	answer, none := formAccept(cfg.Key, map[string]any{"code": "demo"}), map[string]any{}
+	first := formCallOn(t, s, "batch", formCaps, "", nil, none)
+	if r, ok := first["result"].(map[string]any); ok && r["resultType"] == "input_required" {
+		state, _ := r["requestState"].(string)
+		formCallOn(t, s, "batch", formCaps, state, answer, none)
+		t.Fatalf("a nested call asked a form, and one answer ran deletes %v", deleted)
+	}
+	if errCode(first) != ErrInternalError || len(deleted) != 0 || nestedSupports {
+		t.Fatalf("nested form: %v, deleted %v, SupportsForm %v", first, deleted, nestedSupports)
+	}
+	if got := formText(t, formCallOn(t, s, "batchEcho", formCaps, "", nil, none)); got != "echo" {
+		t.Fatalf("nested call without a form: %q", got)
+	}
+	direct := map[string]any{"id": float64(1)}
+	state := formState(t, formCallOn(t, s, "delete", formCaps, "", nil, direct))
+	if got := formText(t, formCallOn(t, s, "delete", formCaps, state, answer, direct)); got != "accept" || len(deleted) != 1 {
+		t.Fatalf("direct form: %q, deleted %v", got, deleted)
 	}
 }

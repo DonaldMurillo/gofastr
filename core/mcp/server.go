@@ -566,6 +566,7 @@ func callerFacingError(ctx context.Context, err error) (*RPCError, bool) {
 }
 
 func (s *Server) invokeHandler(ctx context.Context, t Tool, params map[string]any) (result any, err error) {
+	ctx = enterTool(ctx)
 	h := t.Handler
 	if t.callHandler != nil {
 		h = t.callHandler
