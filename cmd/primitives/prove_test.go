@@ -60,6 +60,8 @@ func TestParseZeroContextDiffKeepsNewSideLines(t *testing.T) {
 		`+++ "b/q\"t/\303\251.go"`,
 		"@@ -0,0 +4 @@",
 		"+z",
+		"+++ b/nohunk.go",
+		"@@ not a hunk header",
 	}, "\n")
 	got, err := parseZeroContextDiff([]byte(diff))
 	want := map[string][]int{"a/a.go": {12, 13, 14, 44}, "a/cut.go": {}, "b/new.go": {1, 2}, "sp ace/s.go": {3}, "q\"t/é.go": {4}}
@@ -223,6 +225,36 @@ func TestProvePlanReadsNothingOutsideTheRepo(t *testing.T) {
 	}
 	if got, err := provePlan(c, map[string][]int{"a/y.go": nil}); err == nil {
 		t.Fatalf("provePlan judged a build tag through a symlink out of the repo: %+v", got)
+	}
+}
+
+func TestProvePlanRefusesAFileThatDoesNotParse(t *testing.T) {
+	root := proveFixture(t)
+	if err := os.WriteFile(filepath.Join(root, "a/broken.go"), []byte("package a\n\nfunc {\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c, findings, err := primitives.Load(root)
+	if err != nil || len(findings) > 0 {
+		t.Fatalf("load: %v %v", err, findings)
+	}
+	if got, err := provePlan(c, map[string][]int{"a/broken.go": nil}); err == nil {
+		t.Fatalf("provePlan over a file that does not parse = %+v, want an error", got)
+	}
+}
+
+func TestBuildsJudgesTheBytesItIsGiven(t *testing.T) {
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, "a"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "a/f.go"), []byte("package a\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if builds(root, "a/f.go", []byte("//go:build ignore\n\npackage a\n")) {
+		t.Fatal("builds judged the file on disk, not the bytes read through the root")
+	}
+	if !builds(root, "a/f.go", []byte("package a\n")) {
+		t.Fatal("builds left out a file with no constraint")
 	}
 }
 

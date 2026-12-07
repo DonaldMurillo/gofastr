@@ -29,6 +29,7 @@ invariants:
     rule: prove reads a changed file through an os.Root on the repository, and judges its build constraints on the bytes read that way, so a path through a symlink out of the repository is an error, not a read.
     enforced_by:
       - test: cmd/primitives.TestProvePlanReadsNothingOutsideTheRepo
+      - test: cmd/primitives.TestBuildsJudgesTheBytesItIsGiven
   - id: hunk-body-is-not-a-header
     rule: A line inside a hunk's body is never read as a file or hunk header, even when its text starts with +++ or @@, and a "\ No newline" marker counts as no body line.
     enforced_by:
@@ -44,6 +45,10 @@ invariants:
       - test: cmd/primitives.TestProveStopsOnASignal
       - test: cmd/primitives.TestWaitForwardingPassesTheSignalToMutate
       - test: cmd/primitives.TestRunMutateReportsAnInterrupt
+  - id: unparsable-file-is-an-error
+    rule: A changed Go file that does not parse makes prove exit 2 naming it, instead of being dropped from the run.
+    enforced_by:
+      - test: cmd/primitives.TestProvePlanRefusesAFileThatDoesNotParse
   - id: deletion-adds-no-line
     rule: A hunk that only deletes lines, and a deleted file, add no changed line.
     enforced_by:
@@ -87,6 +92,15 @@ invariants:
     enforced_by:
       - test: cmd/primitives.TestProveReportsTheGuardItsNamedTestsMiss
 decisions:
+  - id: forward-signals-without-a-death-signal
+    date: 2026-12-07
+    status: accepted
+    decision: prove passes SIGINT and SIGTERM to the running mutate and waits for it, and sets no parent-death signal on the child, so a SIGKILL to prove alone leaves mutate running until its own run ends and restores the file.
+    rejected:
+      - option: Set SysProcAttr.Pdeathsig on Linux so the child gets SIGTERM when prove dies.
+        why: Linux sends it when the thread that started the child exits, not the process, so a Go runtime thread change could stop a healthy run; it is Linux-only and no test here can kill prove and watch the child.
+    revisit_if: A SIGKILLed prove leaves a mutant that its orphaned mutate never restores.
+    upholds: [a-signal-restores-before-exit]
   - id: key-on-guards-not-invariants
     date: 2026-12-07
     status: accepted
