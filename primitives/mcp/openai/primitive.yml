@@ -4,30 +4,43 @@ code:
   - core/mcp/openai/
 docs:
   - framework/docs/content/agent-host.md
+imports:
+  - deny: core/mcp/openai
+    from: [core/mcp]
+    why: Standard MCP core carries no vendor extension code (#1029), so an app that never opts into OpenAI's extensions links none of it.
+    instead: Build the extension metadata in core/mcp/openai and pass it to core/mcp as plain maps (AppConfig.ToolMeta, WithResourceMeta).
 invariants:
   - id: entrypoints-validated
-    rule: Entrypoints returns fresh metadata and rejects unknown or repeated entrypoint types and invalid file extensions.
+    rule: Entrypoints returns fresh metadata and rejects an empty list, unknown or repeated entrypoint types, extensions on a global or thread entrypoint, and a file extension that is shorter than two bytes, lacks a leading dot, repeats another case-insensitively, or holds a slash, backslash, comma, asterisk, question mark, whitespace or control character.
     enforced_by:
       - test: core/mcp/openai.TestEntrypointsWire
       - test: core/mcp/openai.TestInvalidEntrypoints
+      - test: core/mcp/openai.TestFileExtensionCharacters
   - id: display-modes-validated
     rule: DisplayMetadata returns fresh metadata with supported modes and rejects invalid or incompatible declarations.
     enforced_by:
       - test: core/mcp/openai.TestDisplayMetadataWire
       - test: core/mcp/openai.TestDisplayMetadataValidation
-
+  - id: host-bridge-fails-closed
+    rule: The OpenAI bridge refuses draft and context actions unless the host advertises the extension as a non-array object and the matching text capability, refuses non-string or blank drafts, draft targets other than active or new, and non-string context, and accepts only app-relative deep links, and every draft explicitly requests send false.
+    enforced_by:
+      - test: core/mcp.TestOpenAIBridgeHostGuards
   - id: settings-authorized
-    rule: Native settings tools require caller-specific gates and return complete effective values, rejecting invalid updates and rolling back duplicate capability registration.
+    rule: RegisterSettings returns an error, registering nothing, for a nil read or update gate, a nil callback, blank or padded tool names, one name for both tools, fewer than 1 or more than 100 fields, a blank or padded field name, a blank title, a type other than boolean, string, number or integer, or an enum on a non-string type; it rolls back its tools when the update name or the openai/settings capability is taken, gates reads and updates separately, refuses an empty or invalid patch, and refuses a read or update result that misses an effective value.
     enforced_by:
       - test: core/mcp/openai.TestSettingsWire
       - test: core/mcp/openai.TestSettingsAuthorizationAndRegistration
       - test: core/mcp/openai.TestSettingsRejectsIncompleteValues
+      - test: core/mcp/openai.TestSettingsRefusesInvalidRegistration
+      - test: core/mcp/openai.TestSettingsRefusesOneToolForReadAndUpdate
   - id: mentions-authorized
-    rule: Composer mention searches require caller-specific gates, expose an app-visible read-only tool, and refuse invalid resource links or oversized results.
+    rule: RegisterMentions returns an error, registering nothing, for a nil gate or search callback or a blank or padded tool name, and unregisters its search tool when the openai/mentions capability is taken; the tool is read-only and app-visible, refuses a query over 512 runes, and refuses more than 100 results or any result whose URI is not absolute or uses a javascript, vbscript, data, blob, file, search-ms or ms-* scheme, or whose name is blank or padded.
     enforced_by:
       - test: core/mcp/openai.TestMentionsWireAndGate
       - test: core/mcp/openai.TestMentionRejectsInvalidLinks
-
+      - test: core/mcp/openai.TestMentionsRefuseInvalidRegistration
+      - test: core/mcp/openai.TestMentionsRollBackOnDuplicateCapability
+      - test: core/mcp/openai.TestMentionResultBounds
   - id: host-file-opaque
     rule: File entrypoint input stays opaque, and host writes use the exact file URI, an explicit confirmation, and a writable version; conflicts invalidate the version.
     enforced_by:
@@ -37,3 +50,49 @@ invariants:
     rule: The optional widget WebMCP adapter exposes an explicit read-only allowlist through tools/call and aborts registrations on disposal.
     enforced_by:
       - test: core/mcp.TestOpenAIFileBridgeGuards
+decisions:
+  - id: entrypoint-types-unique
+    date: 2026-12-07
+    status: accepted
+    decision: Entrypoints refuses a second entrypoint of the same type, so a declaration holds at most one each of global, thread and file.
+    rejected:
+      - option: Accept up to three entrypoints of any type, as the spec's "up to three entrypoints" reads literally.
+        why: The spec names three kinds and gives a repeated kind no meaning; two file entrypoints would split one handler's extension list for no gain.
+    revisit_if: The upstream spec or a real host accepts or gives meaning to two entrypoints of one type.
+    upholds: [entrypoints-validated]
+  - id: file-extensions-stricter-than-accept
+    date: 2026-12-07
+    status: accepted
+    decision: A file extension must start with a dot and must not hold a slash, backslash, comma, asterisk, question mark, whitespace or control character, and duplicates compare case-insensitively.
+    rejected:
+      - option: Require only the leading dot, which is all the spec and HTML accept state.
+        why: A MIME type, a comma-joined list, a glob or a path would pass and then match nothing or something unintended on the host; we assume hosts match extensions case-insensitively, as an HTML accept attribute does, so ".TXT" beside ".txt" is treated as a duplicate; no host has been checked yet.
+    revisit_if: The upstream spec or a real host defines extensions that need one of these characters or that match case-sensitively.
+    upholds: [entrypoints-validated]
+  - id: preferred-mode-in-available
+    date: 2026-12-07
+    status: accepted
+    decision: DisplayMetadata refuses a preferred display mode that is not in a non-empty available list.
+    rejected:
+      - option: Pass both fields through and let the host reconcile them.
+        why: The spec does not say what a host does with a preferred mode it was told is unavailable, so the declaration would mean whatever each host guesses.
+    revisit_if: The upstream spec or a real host defines a preferred mode outside the available list.
+    upholds: [display-modes-validated]
+  - id: display-meta-via-resource-meta
+    date: 2026-12-07
+    status: superseded
+    superseded_by: display-meta-via-app-config
+    decision: "DisplayMetadata reaches a resource only through WithResourceMeta on a direct RegisterResource in this layer; AppConfig gains a ResourceMeta field, merged under RegisterApp's ui.csp and ui.permissions, in the next layer of the #1029 stack (#1032)."
+    rejected:
+      - option: Add AppConfig.ResourceMeta here.
+        why: "#1032 already adds it with the CSP and permissions refusal, so a second copy here would conflict with it; until then a directly registered resource can carry it through WithResourceMeta."
+    revisit_if: "#1032 leaves the stack or this layer merges without it."
+  - id: display-meta-via-app-config
+    date: 2026-12-07
+    status: accepted
+    decision: "DisplayMetadata reaches an app resource through AppConfig.ResourceMeta, so RegisterApp and WithMCPApp carry it; the map is deep-copied and merged under the dedicated CSP and Permissions fields, and it may not set ui.csp, ui.permissions, openai/widgetCSP or openai/widgetDomain."
+    rejected:
+      - option: Keep WithResourceMeta on a direct RegisterResource as the only route.
+        why: An app built with WithMCPApp could not declare display modes without dropping to RegisterResource and rebuilding the linkage RegisterApp already keeps.
+    revisit_if: The upstream spec moves display modes off the resource, or AppConfig gains a dedicated display field.
+    upholds: [display-modes-validated, mcp.apps/resource-metadata-policy]
