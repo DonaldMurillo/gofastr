@@ -1,4 +1,4 @@
-//go:build !windows
+//go:build unix
 
 package main
 
@@ -116,12 +116,66 @@ func TestInterruptStopsBeforeItRestores(t *testing.T) {
 	}
 }
 
-// Against a mutant the fixture's test records its pid, renaming it into
-// place so the reader never sees an empty file, and sleeps far past the
-// interrupt, so only a run that stops its go test child ends it.
-const sleeperGuardTest = "package guards\n\nimport (\n\t\"os\"\n\t\"strconv\"\n\t\"testing\"\n\t\"time\"\n)\n\n" +
-	"func TestChoose(t *testing.T) {\n\tif choose(1) != 1 || choose(-1) != 0 {\n" +
-	"\t\t_ = os.WriteFile(\"testpid.tmp\", []byte(strconv.Itoa(os.Getpid())), 0o600)\n\t\t_ = os.Rename(\"testpid.tmp\", \"testpid\")\n\t\ttime.Sleep(2 * time.Minute)\n\t\tt.Fatal(\"wrong branch\")\n\t}\n}\n"
+// sleeperFixture is a test for the guard fixture that, when condition
+// holds, runs first, records its pid, renaming it into place so the reader
+// never sees an empty file, and sleeps far past the interrupt, so only a
+// run that stops its go test ends it; imports are added for first.
+func sleeperFixture(condition, imports, first string) string {
+	return "package guards\n\nimport (\n\t\"os\"\n" + imports + "\t\"strconv\"\n\t\"testing\"\n\t\"time\"\n)\n\n" +
+		"func TestChoose(t *testing.T) {\n\tif " + condition + " {\n" + first +
+		"\t\t_ = os.WriteFile(\"testpid.tmp\", []byte(strconv.Itoa(os.Getpid())), 0o600)\n" +
+		"\t\t_ = os.Rename(\"testpid.tmp\", \"testpid\")\n\t\ttime.Sleep(2 * time.Minute)\n\t}\n}\n"
+}
+
+// ignoreSIGINT makes the fixture's sleeping test ignore SIGINT, as a test
+// of signal handling might; startAChild makes it start a shell running
+// script, record that shell's pid in childpid, and wait until the shell
+// writes childready, which childTrapsINT does once it ignores SIGINT, so
+// the interrupt never lands before the trap. Both run only in the run
+// that sleeps, so a run that passes leaves nothing behind.
+const (
+	ignoreSIGINTImports = "\t\"os/signal\"\n"
+	ignoreSIGINT        = "\t\tsignal.Ignore(os.Interrupt)\n"
+	startAChildImports  = "\t\"os/exec\"\n"
+	childTrapsINT       = "trap '' INT; : > childready; exec sleep 120"
+)
+
+func startAChild(script string) string {
+	return "\t\tchild := exec.Command(\"sh\", \"-c\", \"" + script + "\")\n" +
+		"\t\tif child.Start() == nil {\n\t\t\t_ = os.WriteFile(\"childpid\", []byte(strconv.Itoa(child.Process.Pid)), 0o600)\n\t\t}\n" +
+		"\t\tfor i := 0; ; i++ {\n\t\t\tif _, err := os.Stat(\"childready\"); err == nil {\n\t\t\t\tbreak\n\t\t\t}\n" +
+		"\t\t\tif i == 500 {\n\t\t\t\t_ = os.WriteFile(\"testpid.tmp\", []byte(\"" + childNotReady + "\"), 0o600)\n" +
+		"\t\t\t\t_ = os.Rename(\"testpid.tmp\", \"testpid\")\n\t\t\t\tt.Fatal(\"" + childNotReady + "\")\n\t\t\t}\n" +
+		"\t\t\ttime.Sleep(10 * time.Millisecond)\n\t\t}\n"
+}
+
+// childNotReady is what the fixture writes in place of its pid when the
+// child never sets its trap, so the harness fails rather than interrupting
+// a child that SIGINT alone would end.
+const childNotReady = "the child shell never set its INT trap"
+
+func TestTheChildFixtureFailsWhenTheChildNeverSetsItsTrap(t *testing.T) {
+	fixture := writeGuardFixture(t, sleeperFixture("true", startAChildImports, startAChild("exec sleep 120")))
+	command := exec.Command("go", "test", "-count=1", "-timeout=60s", ".")
+	command.Dir = fixture
+	command.Env = append(os.Environ(), "GOWORK=off")
+	output, err := command.CombinedOutput()
+	if raw, _ := os.ReadFile(filepath.Join(fixture, "childpid")); len(raw) > 0 {
+		if child, convErr := strconv.Atoi(string(raw)); convErr == nil {
+			_ = syscall.Kill(child, syscall.SIGKILL)
+		}
+	}
+	raw, _ := os.ReadFile(filepath.Join(fixture, "testpid"))
+	if err == nil || string(raw) != childNotReady {
+		t.Errorf("a child that never set its trap left testpid %q and go test %v, want %q and a failure\n%s", raw, err, childNotReady, output)
+	}
+}
+
+const (
+	onAMutant     = "choose(1) != 1 || choose(-1) != 0"
+	onTheBaseline = "choose(1) == 1"
+	sleeperEnv    = "GOFASTR_MUTATE_TEST_SLEEPER"
+)
 
 func writeGuardFixture(t *testing.T, test string) string {
 	t.Helper()
@@ -140,7 +194,7 @@ func writeGuardFixture(t *testing.T, test string) string {
 	return fixture
 }
 
-func startMutateIn(t *testing.T, fixture, test, env string) (*exec.Cmd, *strings.Builder) {
+func startMutateIn(t *testing.T, fixture, test string, env ...string) (*exec.Cmd, *strings.Builder) {
 	t.Helper()
 	binary, err := os.Executable()
 	if err != nil {
@@ -148,7 +202,7 @@ func startMutateIn(t *testing.T, fixture, test, env string) (*exec.Cmd, *strings
 	}
 	command := exec.Command(binary, "-test.run=^"+test+"$")
 	command.Dir = fixture
-	command.Env = append(os.Environ(), "GOWORK=off", env+"=1")
+	command.Env = append(append(os.Environ(), "GOWORK=off"), env...)
 	var output strings.Builder
 	command.Stdout, command.Stderr = &output, &output
 	if err := command.Start(); err != nil {
@@ -157,41 +211,120 @@ func startMutateIn(t *testing.T, fixture, test, env string) (*exec.Cmd, *strings
 	return command, &output
 }
 
-// baselineSleeperTest sleeps on the unmutated source, so an interrupt
-// lands while the baseline runs.
-const baselineSleeperTest = "package guards\n\nimport (\n\t\"os\"\n\t\"strconv\"\n\t\"testing\"\n\t\"time\"\n)\n\n" +
-	"func TestChoose(t *testing.T) {\n\tif choose(1) == 1 {\n" +
-	"\t\t_ = os.WriteFile(\"testpid.tmp\", []byte(strconv.Itoa(os.Getpid())), 0o600)\n\t\t_ = os.Rename(\"testpid.tmp\", \"testpid\")\n\t\ttime.Sleep(2 * time.Minute)\n\t}\n}\n"
+// runMutateOnTheFixture is the subprocess side of the interrupt tests.
+func runMutateOnTheFixture() {
+	flag.CommandLine = flag.NewFlagSet("mutate", flag.ExitOnError)
+	os.Args = []string{"mutate", "."}
+	os.Exit(run())
+}
 
 func TestInterruptStopsTheRunningGoTest(t *testing.T) {
-	if os.Getenv("GOFASTR_MUTATE_TEST_SLEEPER") != "" {
-		flag.CommandLine = flag.NewFlagSet("mutate", flag.ExitOnError)
-		os.Args = []string{"mutate", "."}
-		os.Exit(run())
+	if os.Getenv(sleeperEnv) != "" {
+		runMutateOnTheFixture()
 	}
-	interruptTheRunningTest(t, sleeperGuardTest, "TestInterruptStopsTheRunningGoTest")
+	run := interruptTheRunningTest(t, sleeperFixture(onAMutant, "", ""), "TestInterruptStopsTheRunningGoTest", syscall.SIGTERM)
+	noWorkDirLeft(t, run.gotmp)
 }
 
 func TestInterruptStopsTheBaselineGoTest(t *testing.T) {
-	if os.Getenv("GOFASTR_MUTATE_TEST_SLEEPER") != "" {
-		flag.CommandLine = flag.NewFlagSet("mutate", flag.ExitOnError)
-		os.Args = []string{"mutate", "."}
-		os.Exit(run())
+	if os.Getenv(sleeperEnv) != "" {
+		runMutateOnTheFixture()
 	}
-	interruptTheRunningTest(t, baselineSleeperTest, "TestInterruptStopsTheBaselineGoTest")
+	run := interruptTheRunningTest(t, sleeperFixture(onTheBaseline, "", ""), "TestInterruptStopsTheBaselineGoTest", syscall.SIGTERM)
+	noWorkDirLeft(t, run.gotmp)
 }
 
-// interruptTheRunningTest signals mutate once the fixture's test binary
-// is running, then checks the run ended as an interrupt and nothing else.
-func interruptTheRunningTest(t *testing.T, fixtureTest, name string) {
-	t.Helper()
-	fixture := writeGuardFixture(t, fixtureTest)
-	command, output := startMutateIn(t, fixture, name, "GOFASTR_MUTATE_TEST_SLEEPER")
-	pid := testBinaryPid(t, command, output, fixture)
-	if err := command.Process.Signal(syscall.SIGTERM); err != nil {
-		t.Fatal(err)
+func TestHangupAndQuitEndTheRunLikeAnInterrupt(t *testing.T) {
+	if os.Getenv(sleeperEnv) != "" {
+		runMutateOnTheFixture()
 	}
+	for _, sig := range []syscall.Signal{syscall.SIGHUP, syscall.SIGQUIT} {
+		t.Run(sig.String(), func(t *testing.T) {
+			interruptTheRunningTest(t, sleeperFixture(onAMutant, "", ""), "TestHangupAndQuitEndTheRunLikeAnInterrupt", sig)
+		})
+	}
+}
+
+func TestInterruptKillsATestThatIgnoresSIGINT(t *testing.T) {
+	if os.Getenv(sleeperEnv) != "" {
+		killGrace = 200 * time.Millisecond
+		runMutateOnTheFixture()
+	}
+	run := interruptTheRunningTest(t, sleeperFixture(onTheBaseline, ignoreSIGINTImports, ignoreSIGINT), "TestInterruptKillsATestThatIgnoresSIGINT", syscall.SIGTERM)
+	// The run sets killGrace to 200ms; without the delayed kill the stop
+	// waits for the WaitDelay, killGrace+3s, before the sweep.
+	if run.took > 2*time.Second {
+		t.Errorf("mutate took %s to stop a test that ignores SIGINT, want about killGrace (200ms)", run.took)
+	}
+}
+
+func TestInterruptKillsWhatTheTestStarted(t *testing.T) {
+	if os.Getenv(sleeperEnv) != "" {
+		runMutateOnTheFixture()
+	}
+	for run, condition := range map[string]string{"baseline": onTheBaseline, "mutant": onAMutant} {
+		t.Run(run, func(t *testing.T) {
+			fixture := writeGuardFixture(t, sleeperFixture(condition, startAChildImports, startAChild(childTrapsINT)))
+			interruptTheFixture(t, fixture, "TestInterruptKillsWhatTheTestStarted", syscall.SIGTERM)
+			childIsGone(t, fixture)
+		})
+	}
+}
+
+func childIsGone(t *testing.T, fixture string) {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join(fixture, "childpid"))
+	child, convErr := strconv.Atoi(string(raw))
+	if err != nil || convErr != nil {
+		t.Fatalf("the fixture's child recorded no pid: %v %v", err, convErr)
+	}
+	for end := time.Now().Add(10 * time.Second); processAlive(child); time.Sleep(50 * time.Millisecond) {
+		if time.Now().After(end) {
+			_ = syscall.Kill(child, syscall.SIGKILL)
+			t.Fatalf("a process the test started, which ignores SIGINT, (pid %d) still runs after mutate exited", child)
+		}
+	}
+}
+
+func TestASecondSignalKillsTheGoTestAtOnce(t *testing.T) {
+	if os.Getenv(sleeperEnv) != "" {
+		killGrace = time.Minute
+		runMutateOnTheFixture()
+	}
+	interruptTheRunningTest(t, sleeperFixture(onTheBaseline, ignoreSIGINTImports, ignoreSIGINT), "TestASecondSignalKillsTheGoTestAtOnce", syscall.SIGTERM, syscall.SIGTERM)
+}
+
+// interrupted is what interruptTheFixture saw: the GOTMPDIR the go test
+// ran under, and how long mutate took to exit after the last signal.
+type interrupted struct {
+	gotmp string
+	took  time.Duration
+}
+
+// interruptTheRunningTest writes the fixture, sends mutate each signal,
+// 300ms apart, once the fixture's test binary is running, and checks the
+// run ended as an interrupt and nothing else.
+func interruptTheRunningTest(t *testing.T, fixtureTest, name string, sigs ...syscall.Signal) interrupted {
+	t.Helper()
+	return interruptTheFixture(t, writeGuardFixture(t, fixtureTest), name, sigs...)
+}
+
+func interruptTheFixture(t *testing.T, fixture, name string, sigs ...syscall.Signal) interrupted {
+	t.Helper()
+	gotmp := t.TempDir()
+	command, output := startMutateIn(t, fixture, name, sleeperEnv+"=1", "GOTMPDIR="+gotmp)
+	pid := testBinaryPid(t, command, output, fixture)
+	for i, sig := range sigs {
+		if i > 0 {
+			time.Sleep(300 * time.Millisecond)
+		}
+		if err := command.Process.Signal(sig); err != nil {
+			t.Fatal(err)
+		}
+	}
+	signalled := time.Now()
 	err := waitExited(t, command, output, 30*time.Second)
+	took := time.Since(signalled)
 	var exit *exec.ExitError
 	if !errors.As(err, &exit) || exit.ExitCode() != 130 {
 		t.Fatalf("interrupted run ended with %v, want exit 130\n%s", err, output.String())
@@ -201,13 +334,28 @@ func interruptTheRunningTest(t *testing.T, fixtureTest, name string) {
 			t.Fatalf("the test binary (pid %d) is still running after mutate exited\n%s", pid, output.String())
 		}
 	}
+	interruptedCleanly(t, fixture, output.String())
+	return interrupted{gotmp: gotmp, took: took}
+}
+
+func interruptedCleanly(t *testing.T, fixture, output string) {
+	t.Helper()
 	if b, _ := os.ReadFile(filepath.Join(fixture, "guard.go")); string(b) != interruptGuard {
 		t.Errorf("the interrupt left the mutant on disk:\n%s", b)
 	}
-	for _, wrong := range []string{"harness problem", "did not finish", "not green"} {
-		if strings.Contains(output.String(), wrong) {
-			t.Errorf("the killed run was reported as %q:\n%s", wrong, output.String())
+	for _, wrong := range []string{"harness problem", "did not finish", "not green", "context canceled", "signal: "} {
+		if strings.Contains(output, wrong) {
+			t.Errorf("the interrupted run printed %q:\n%s", wrong, output)
 		}
+	}
+}
+
+// noWorkDirLeft checks go test removed its work directory, which it does
+// only when it is stopped with SIGINT rather than killed.
+func noWorkDirLeft(t *testing.T, gotmp string) {
+	t.Helper()
+	if left, _ := os.ReadDir(gotmp); len(left) > 0 {
+		t.Errorf("go test left %d entries in its GOTMPDIR, e.g. %s", len(left), left[0].Name())
 	}
 }
 
@@ -220,7 +368,9 @@ func testBinaryPid(t *testing.T, command *exec.Cmd, output *strings.Builder, fix
 	raw, _ := os.ReadFile(pidFile)
 	pid, err := strconv.Atoi(string(raw))
 	if err != nil {
-		t.Fatalf("pid file %q: %v", raw, err)
+		_ = command.Process.Kill()
+		_ = command.Wait()
+		t.Fatalf("pid file %q: %v\n%s", raw, err, output.String())
 	}
 	t.Cleanup(func() {
 		if t.Failed() && processAlive(pid) {
@@ -284,7 +434,7 @@ func TestSignalRightAfterTheLockLeavesNoLock(t *testing.T) {
 		os.Exit(run())
 	}
 	fixture := writeGuardFixture(t, interruptGuardTest)
-	command, output := startMutateIn(t, fixture, "TestSignalRightAfterTheLockLeavesNoLock", "GOFASTR_MUTATE_TEST_LOCKSIG")
+	command, output := startMutateIn(t, fixture, "TestSignalRightAfterTheLockLeavesNoLock", "GOFASTR_MUTATE_TEST_LOCKSIG=1")
 	err := command.Wait()
 	var exit *exec.ExitError
 	if !errors.As(err, &exit) || exit.ExitCode() != 130 {
@@ -373,7 +523,7 @@ func TestASignalDuringModuleDirLeavesNoLock(t *testing.T) {
 	}
 	fixture := writeGuardFixture(t, interruptGuardTest)
 	marker := hangingGo(t, "list -m")
-	command, output := startMutateIn(t, fixture, "TestASignalDuringModuleDirLeavesNoLock", "GOFASTR_MUTATE_TEST_LISTSIG")
+	command, output := startMutateIn(t, fixture, "TestASignalDuringModuleDirLeavesNoLock", "GOFASTR_MUTATE_TEST_LISTSIG=1")
 	waitForMarker(t, marker)
 	if err := command.Process.Signal(syscall.SIGTERM); err != nil {
 		t.Fatal(err)

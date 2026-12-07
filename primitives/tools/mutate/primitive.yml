@@ -67,18 +67,39 @@ invariants:
     enforced_by:
       - test: cmd/mutate.TestRestoreReturnsTheFileExactly
   - id: no-mutant-after-interrupt
-    rule: On SIGINT or SIGTERM the run marks itself stopping and cancels its go test; once that run has ended it restores every file holding a mutant, releases the lock and exits 130; addAndWrite refuses once stopping and writes under the same mutex, so no mutant lands after the restore.
+    rule: On a stop signal (SIGINT or SIGTERM, and on Unix SIGHUP or SIGQUIT) the run marks itself stopping and cancels its go test; once that run has ended it restores every file holding a mutant, releases the lock and exits 130; addAndWrite refuses once stopping and writes under the same mutex, so no mutant lands after the restore.
     enforced_by:
       - test: cmd/mutate.TestInterruptRestoresAndRefusesFurtherMutants
       - test: cmd/mutate.TestInterruptMidRunRestoresTheSourceAndExits130
       - test: cmd/mutate.TestInterruptStopsBeforeItRestores
       - test: cmd/mutate.TestRestoreSetRefusesNewMutantsOnceStopping
       - test: cmd/mutate.TestRestoreSetIsSafeUnderConcurrentUse
+      - test: cmd/mutate.TestHangupAndQuitEndTheRunLikeAnInterrupt
   - id: interrupt-kills-the-go-test
-    rule: On Unix every go test run starts in a process group of its own and is killed as a group when cancelled, so after SIGINT or SIGTERM no test binary runs on and the run exits within seconds (elsewhere only the go command is killed); a run cut short that way is never reported as a harness problem or as a baseline that ran too long.
+    rule: On Unix every go test run starts in a process group of its own, and a cancelled run's group gets SIGINT and then SIGKILL after killGrace or at a second stop signal, so no test binary runs on, even one that ignores SIGINT, and the run exits within seconds (elsewhere only the go command is killed).
     enforced_by:
       - test: cmd/mutate.TestInterruptStopsTheRunningGoTest
       - test: cmd/mutate.TestInterruptStopsTheBaselineGoTest
+      - test: cmd/mutate.TestInterruptKillsATestThatIgnoresSIGINT
+      - test: cmd/mutate.TestASecondSignalKillsTheGoTestAtOnce
+  - id: interrupt-leaves-no-go-work-dir
+    rule: A cancelled go test is first sent SIGINT, on which go waits for its test binary and removes its work directory, so an interrupted run whose test stops on SIGINT leaves nothing under GOTMPDIR.
+    enforced_by:
+      - test: cmd/mutate.TestInterruptStopsTheRunningGoTest
+      - test: cmd/mutate.TestInterruptStopsTheBaselineGoTest
+  - id: interrupted-run-reports-only-the-interrupt
+    rule: An interrupted run prints no error from the work it cut short, no harness problem, no baseline that ran too long or failed, no context canceled and no signal exit, only the line saying it was interrupted and restored.
+    enforced_by:
+      - test: cmd/mutate.TestInterruptStopsTheRunningGoTest
+      - test: cmd/mutate.TestInterruptStopsTheBaselineGoTest
+  - id: interrupt-kills-what-the-test-started
+    rule: Once a cancelled go test's go has exited, the run kills what is left of its process group, so a process the test started that ignores SIGINT does not outlive the run.
+    enforced_by:
+      - test: cmd/mutate.TestInterruptKillsWhatTheTestStarted
+  - id: group-kill-never-outlives-the-group
+    rule: A holder process leads each go test's group and is reaped only by release, after the run's last kill, so the group id cannot be reused while mutate may still signal it, and a kill sent after release goes nowhere.
+    enforced_by:
+      - test: cmd/mutate.TestAGoTestsGroupIdIsHeldUntilRelease
   - id: a-signal-stops-go-list
     rule: The go list calls that find the package and the module root run under the run's context with a WaitDelay, so a signal that lands while either one runs ends the run within seconds and releases the lock instead of waiting for go list.
     enforced_by:
@@ -177,6 +198,28 @@ decisions:
       - option: An advisory lock released by the kernel when the process dies.
         why: A killed run may have left a mutant in the source; a stale lock is what stops the next run from adopting that mutant as the original.
     upholds: [one-run-per-package]
+  - id: stop-signals-include-hangup-and-quit
+    date: 2026-12-07
+    status: accepted
+    decision: SIGHUP and SIGQUIT stop a run like SIGINT, because go test runs in a group of its own and no longer receives the terminal's signals itself; an uncatchable kill of mutate leaves its go test bounded only by -timeout.
+    rejected:
+      - option: Pdeathsig on the go test command.
+        why: It signals only the go command; tried on Linux, go either dies at once and leaves its test binary running, or on SIGINT waits for a binary that never got the signal.
+      - option: Leaving SIGQUIT to the runtime's goroutine dump.
+        why: The dump ends mutate without restoring the source, leaving a mutant on disk.
+    upholds: [no-mutant-after-interrupt, interrupt-kills-the-go-test]
+  - id: a-holder-process-keeps-the-group-id
+    date: 2026-12-07
+    status: accepted
+    decision: Each go test runs in a group led by a holder process, a shell reading its stdin, which mutate reaps only after the last kill, because a group id is freed once its last member is reaped and a later kill to that id could reach an unrelated group.
+    rejected:
+      - option: Letting go lead its own group and checking that go is unreaped before the delayed kill.
+        why: The check and the kill race with cmd.Wait reaping go, and the sweep after Wait signals an id that may already be free.
+      - option: Waiting for go with waitid and WNOWAIT, so go stays a zombie holding the id until the last kill.
+        why: Only Linux has it; darwin and the BSDs would keep the window.
+      - option: Re-running mutate's own executable as the holder.
+        why: It needs a hook in init that runs in every test binary too, and a missed hook starts a full test run as the holder.
+    upholds: [group-kill-never-outlives-the-group, interrupt-kills-what-the-test-started]
   - id: hung-mutant-is-caught
     date: 2026-11-26
     status: accepted
