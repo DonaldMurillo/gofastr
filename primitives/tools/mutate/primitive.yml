@@ -76,7 +76,7 @@ invariants:
       - test: cmd/mutate.TestRestoreSetIsSafeUnderConcurrentUse
       - test: cmd/mutate.TestHangupAndQuitEndTheRunLikeAnInterrupt
   - id: interrupt-kills-the-go-test
-    rule: On Unix every go test run starts in a process group of its own, and a cancelled run's group gets SIGINT and then SIGKILL if its go still runs after killGrace or at a second stop signal, so no test binary runs on, even one that ignores SIGINT, and the run exits within seconds (elsewhere only the go command is killed).
+    rule: On Unix every go test run starts in a process group of its own, and a cancelled run's group gets SIGINT and then SIGKILL after killGrace or at a second stop signal, so no test binary runs on, even one that ignores SIGINT, and the run exits within seconds (elsewhere only the go command is killed).
     enforced_by:
       - test: cmd/mutate.TestInterruptStopsTheRunningGoTest
       - test: cmd/mutate.TestInterruptStopsTheBaselineGoTest
@@ -97,8 +97,9 @@ invariants:
     enforced_by:
       - test: cmd/mutate.TestInterruptKillsWhatTheTestStarted
   - id: group-kill-never-outlives-the-group
-    rule: The delayed SIGKILL goes to the go test's group only while its go has not been reaped, and the sweep only in the same goroutine straight after cmd.Wait reaps it, so a group id is signalled only while that group holds it or within moments of its last member leaving.
-    judge: Does this change let a group kill run after cmd.Wait has reaped the go process other than the sweep straight after it, or let the delayed kill skip its check that go is unreaped?
+    rule: A holder process leads each go test's group and is reaped only by release, after the run's last kill, so the group id cannot be reused while mutate may still signal it, and a kill sent after release goes nowhere.
+    enforced_by:
+      - test: cmd/mutate.TestAGoTestsGroupIdIsHeldUntilRelease
   - id: a-signal-stops-go-list
     rule: The go list calls that find the package and the module root run under the run's context with a WaitDelay, so a signal that lands while either one runs ends the run within seconds and releases the lock instead of waiting for go list.
     enforced_by:
@@ -207,6 +208,18 @@ decisions:
       - option: Leaving SIGQUIT to the runtime's goroutine dump.
         why: The dump ends mutate without restoring the source, leaving a mutant on disk.
     upholds: [no-mutant-after-interrupt, interrupt-kills-the-go-test]
+  - id: a-holder-process-keeps-the-group-id
+    date: 2026-12-07
+    status: accepted
+    decision: Each go test runs in a group led by a holder process, a shell reading its stdin, which mutate reaps only after the last kill, because a group id is freed once its last member is reaped and a later kill to that id could reach an unrelated group.
+    rejected:
+      - option: Letting go lead its own group and checking that go is unreaped before the delayed kill.
+        why: The check and the kill race with cmd.Wait reaping go, and the sweep after Wait signals an id that may already be free.
+      - option: Waiting for go with waitid and WNOWAIT, so go stays a zombie holding the id until the last kill.
+        why: Only Linux has it; darwin and the BSDs would keep the window.
+      - option: Re-running mutate's own executable as the holder.
+        why: It needs a hook in init that runs in every test binary too, and a missed hook starts a full test run as the holder.
+    upholds: [group-kill-never-outlives-the-group, interrupt-kills-what-the-test-started]
   - id: hung-mutant-is-caught
     date: 2026-11-26
     status: accepted

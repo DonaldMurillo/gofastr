@@ -129,14 +129,17 @@ func sleeperFixture(condition, imports, first string) string {
 
 // ignoreSIGINT makes the fixture's sleeping test ignore SIGINT, as a test
 // of signal handling might; startAChild makes it start a shell that
-// ignores SIGINT and record that shell's pid in childpid. Both run only
-// in the run that sleeps, so a run that passes leaves nothing behind.
+// ignores SIGINT, record that shell's pid in childpid, and wait until the
+// shell has set its trap, so the interrupt never lands before it. Both run
+// only in the run that sleeps, so a run that passes leaves nothing behind.
 const (
 	ignoreSIGINTImports = "\t\"os/signal\"\n"
 	ignoreSIGINT        = "\t\tsignal.Ignore(os.Interrupt)\n"
 	startAChildImports  = "\t\"os/exec\"\n"
-	startAChild         = "\t\tchild := exec.Command(\"sh\", \"-c\", \"trap '' INT; exec sleep 120\")\n" +
-		"\t\tif child.Start() == nil {\n\t\t\t_ = os.WriteFile(\"childpid\", []byte(strconv.Itoa(child.Process.Pid)), 0o600)\n\t\t}\n"
+	startAChild         = "\t\tchild := exec.Command(\"sh\", \"-c\", \"trap '' INT; : > childready; exec sleep 120\")\n" +
+		"\t\tif child.Start() == nil {\n\t\t\t_ = os.WriteFile(\"childpid\", []byte(strconv.Itoa(child.Process.Pid)), 0o600)\n\t\t}\n" +
+		"\t\tfor i := 0; i < 500; i++ {\n\t\t\tif _, err := os.Stat(\"childready\"); err == nil {\n\t\t\t\tbreak\n\t\t\t}\n" +
+		"\t\t\ttime.Sleep(10 * time.Millisecond)\n\t\t}\n"
 )
 
 const (

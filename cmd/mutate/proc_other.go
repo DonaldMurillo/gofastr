@@ -10,6 +10,10 @@ import (
 
 var stopSignals = []os.Signal{os.Interrupt, syscall.SIGTERM}
 
-func killTreeOnCancel(*exec.Cmd) {}
+type processGroup struct{}
 
-func sweepGroup(*exec.Cmd) {}
+func newProcessGroup() (*processGroup, error) { return &processGroup{}, nil }
+
+func (*processGroup) adopt(*exec.Cmd) {}
+
+func (*processGroup) release(bool) {}
