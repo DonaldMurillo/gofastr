@@ -403,6 +403,10 @@ func appSpecScreenFiles(bp appspec.AppSpec, screenOrderOffset int) []GeneratedFi
 }
 
 func renderAppSpecStandaloneScreenFile(screen appspec.AppSpecScreen, bp appspec.AppSpec, entityMap map[string]framework.EntityDeclaration, apiBase string, order int) GeneratedFile {
+	return renderAppSpecScreenSource(screen, bp, entityMap, apiBase, order, true)
+}
+
+func renderAppSpecScreenSource(screen appspec.AppSpecScreen, bp appspec.AppSpec, entityMap map[string]framework.EntityDeclaration, apiBase string, order int, withMount bool) GeneratedFile {
 	if !screenGoIdentifiers(screen.Name) {
 		return GeneratedFile{Name: appspec.ScreenFileName(screen.Name), Content: "package main\n"}
 	}
@@ -410,12 +414,18 @@ func renderAppSpecStandaloneScreenFile(screen appspec.AppSpecScreen, bp appspec.
 	sb.WriteString("package main\n\n")
 	bp.SetPhraseCollector(appSpecScreenPhrases(bp.PhraseApp(), screen.Name, appSpecScreenScope(bp, screen.Name)))
 	body := appSpecScreenBody(bp, screen, entityMap, apiBase)
-	mount := appSpecScreenInvalidation(screen, bp) + appSpecSourceChecks(screen) + AppSpecScreenMountStmt(screen, bp)
+	mount := ""
+	if withMount {
+		mount = appSpecScreenInvalidation(screen, bp) + appSpecSourceChecks(screen) + AppSpecScreenMountStmt(screen, bp)
+	}
 	needs := appSpecScreensImportNeeds(bp, []appspec.AppSpecScreen{screen}, entityMap, apiBase)
 	needs.readCode(body+mount, bp.PhraseCollector())
-	writeScreenImportBlock(&sb, needs, true, true)
+	writeScreenImportBlock(&sb, needs, withMount, true)
 	sb.WriteString(bp.PhraseCollector().Block())
 	sb.WriteString(body)
+	if !withMount {
+		return GeneratedFile{Name: appspec.ScreenFileName(screen.Name), Content: sb.String()}
+	}
 	mountName := "mount" + appspec.ToCamelCase(screen.Name) + "Screen"
 	sb.WriteString(fmt.Sprintf("// %s mounts the %s screen with site.\nfunc %s(fwApp *framework.App, site *app.App, db *sql.DB) {\n%s\n}\n\n", mountName, screen.Name, mountName, mount))
 	sb.WriteString(fmt.Sprintf("func init() {\n\tscreenRegistrars = append(screenRegistrars, screenRegistrar{order: %d, fn: %s})\n}\n", order, mountName))

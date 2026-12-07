@@ -90,6 +90,13 @@ func GenerateScaffoldScreen(args []string) {
 			Body:  body,
 		}},
 	}
+	if handled, err := generateStarterScreen(bp, opts); handled {
+		if err != nil {
+			failGenerate(opts.json, err)
+			cli.OsExit(1)
+		}
+		return
+	}
 	opts.add = true
 	generateAppSpec(bp, opts)
 	if !opts.dryRun && !opts.json {
@@ -702,7 +709,7 @@ func generateAppSpec(bp appspec.AppSpec, options GenerateOptions) {
 		if packHasAggregatedScreens(writeRoot) {
 			serr := fmt.Errorf("screens use the pre-per-screen aggregated layout (screens.go), which --add cannot extend. Recover your app spec with `gofastr pack`, merge the new pieces into it, and regenerate with `gofastr generate app <spec.yml> --force`")
 			if !fileExistsUnder(writeRoot, "app.go") {
-				serr = fmt.Errorf("this project uses the `gofastr init` layout (screens.go, main.go, entities/entities.go), which --add and `generate entity|screen` cannot extend; they extend apps made by `gofastr generate app <spec.yml>`. Add an entity with another app.Entity call in entities/entities.go's RegisterAll, and a screen with a type in screens.go plus a site.Register call in main.go")
+				serr = fmt.Errorf("this project uses the `gofastr init` layout (screens.go, main.go, entities/entities.go), which `generate app --add` and `generate entity` cannot extend. Use `gofastr generate screen <name>` for screens, or add an entity with another app.Entity call in entities/entities.go's RegisterAll")
 			}
 			failGenerate(options.json, serr)
 			cli.OsExit(1)

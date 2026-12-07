@@ -293,6 +293,15 @@ gofastr generate entity invoices
 gofastr generate screen reports
 ```
 
+`generate screen` also works after `gofastr init`, with or without the sample
+entity. It creates `screen_<name>.go` and inserts one `site.Register` call
+before the starter's UI host mount in `main.go`. If you changed the mount
+layout and it cannot locate it, the CLI generates the screen and prints the
+registration line for you to place. Existing screen files and registered
+routes are not overwritten. Use `--dry-run` to see which files would change.
+Add navigation links separately. `generate entity` and `generate app --add`
+still use the app-spec layout.
+
 ## Common mistakes
 
 - **Using inline YAML maps (`{name: title, type: string}`):** `core/yaml` rejects flow maps. Write indented `key: value` blocks instead.
