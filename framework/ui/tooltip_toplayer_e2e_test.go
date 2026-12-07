@@ -29,7 +29,7 @@ import (
 // tooltipPage serves a tooltip on a button inside a short box that clips
 // its overflow, at the top of the viewport, so the preferred top side has
 // no room; a second tooltip sits inside a dialog.
-func tooltipPage(t *testing.T, anchorPositioning bool, pre ...chromedp.Action) context.Context {
+func tooltipPage(t *testing.T, anchorPositioning bool, pre ...chromedp.Action[chromedp.Void]) context.Context {
 	t.Helper()
 	url := tooltipServer(t, anchorPositioning, nil)
 	return moduleTestCtxURL(t, url, append(pre, emulateFocus(), chromedp.EmulateViewport(900, 600))...)
@@ -37,9 +37,9 @@ func tooltipPage(t *testing.T, anchorPositioning bool, pre ...chromedp.Action) c
 
 // A headless page has no focus of its own, so the browser fires no
 // focus events until focus is emulated.
-func emulateFocus() chromedp.Action {
-	return chromedp.ActionFunc(func(ctx context.Context) error {
-		return emulation.SetFocusEmulationEnabled(true).Do(ctx)
+func emulateFocus() chromedp.Action[chromedp.Void] {
+	return chromedp.Func(func(ctx context.Context, _ *chromedp.Target) error {
+		return chromedp.Do(ctx, chromedptest.Send(emulation.SetFocusEmulationEnabled, emulation.SetFocusEmulationEnabledParams{Enabled: true}))
 	})
 }
 
@@ -118,7 +118,7 @@ type tipRect struct {
 func rectOf(t *testing.T, ctx context.Context, id string) tipRect {
 	t.Helper()
 	var r tipRect
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`(() => { const r = document.getElementById('`+id+`').getBoundingClientRect(); return {Top: r.top, Bottom: r.bottom, Left: r.left, Right: r.right}; })()`, &r)); err != nil {
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(`(() => { const r = document.getElementById('`+id+`').getBoundingClientRect(); return {Top: r.top, Bottom: r.bottom, Left: r.left, Right: r.right}; })()`, &r)); err != nil {
 		t.Fatal(err)
 	}
 	return r
@@ -126,8 +126,8 @@ func rectOf(t *testing.T, ctx context.Context, id string) tipRect {
 
 func movePointer(t *testing.T, ctx context.Context, x, y float64) {
 	t.Helper()
-	if err := chromedp.Run(ctx, chromedp.ActionFunc(func(ctx context.Context) error {
-		return input.DispatchMouseEvent(input.MouseMoved, x, y).Do(ctx)
+	if err := chromedp.Do(ctx, chromedp.Func(func(ctx context.Context, _ *chromedp.Target) error {
+		return chromedp.Do(ctx, chromedptest.Send(input.DispatchMouseEvent, input.DispatchMouseEventParams{Type: input.DispatchMouseEventTypeMouseMoved, X: x, Y: y}))
 	})); err != nil {
 		t.Fatal(err)
 	}
@@ -141,13 +141,13 @@ func hoverID(t *testing.T, ctx context.Context, id string) {
 
 func tipOpen(ctx context.Context, id string) bool {
 	var open bool
-	_ = chromedp.Run(ctx, chromedp.Evaluate(`document.getElementById('`+id+`').matches(':popover-open')`, &open))
+	_ = chromedp.Do(ctx, chromedptest.EvalInto(`document.getElementById('`+id+`').matches(':popover-open')`, &open))
 	return open
 }
 
 func pressEscape(t *testing.T, ctx context.Context) {
 	t.Helper()
-	if err := chromedp.Run(ctx, chromedp.KeyEvent("\x1b")); err != nil {
+	if err := chromedp.Do(ctx, chromedp.KeyEvent("\x1b")); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -175,7 +175,7 @@ func TestTooltipRisesIntoTheTopLayerOutOfAClippingBox(t *testing.T) {
 		t.Fatalf("the pop (bottom %v) does not reach past the clipping box (bottom %v), so the test proves nothing", pop.Bottom, clip.Bottom)
 	}
 	var hit string
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`(() => { const r = document.getElementById('tip').getBoundingClientRect(); const el = document.elementFromPoint((r.left + r.right) / 2, r.bottom - 2); return el ? el.id : ''; })()`, &hit)); err != nil {
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(`(() => { const r = document.getElementById('tip').getBoundingClientRect(); const el = document.elementFromPoint((r.left + r.right) / 2, r.bottom - 2); return el ? el.id : ''; })()`, &hit)); err != nil {
 		t.Fatal(err)
 	}
 	if hit != "tip" {
@@ -236,7 +236,7 @@ func TestTooltipEscapeDismissesWithoutMovingThePointer(t *testing.T) {
 		t.Fatal("the dismissed pop came back while the pointer stayed on the trigger")
 	}
 	var shown bool
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`getComputedStyle(document.getElementById('tip')).display !== 'none'`, &shown)); err != nil {
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(`getComputedStyle(document.getElementById('tip')).display !== 'none'`, &shown)); err != nil {
 		t.Fatal(err)
 	}
 	if shown {
@@ -256,13 +256,13 @@ func TestTooltipFollowsFocus(t *testing.T) {
 	if !pollJS(ctx, moduleLoaded("headless-tooltip")) {
 		t.Fatal("headless-tooltip did not load")
 	}
-	if err := chromedp.Run(ctx, chromedp.Focus(`#trigger`, chromedp.ByQuery)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Focus(chromedp.CSS(`#trigger`))); err != nil {
 		t.Fatal(err)
 	}
 	if !pollJS(ctx, `document.getElementById('tip').matches(':popover-open')`) {
 		t.Fatal("focusing the trigger did not open the pop")
 	}
-	if err := chromedp.Run(ctx, chromedp.Focus(`#elsewhere`, chromedp.ByQuery)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Focus(chromedp.CSS(`#elsewhere`))); err != nil {
 		t.Fatal(err)
 	}
 	settle()
@@ -275,13 +275,13 @@ func TestTooltipFollowsFocus(t *testing.T) {
 // until the next Escape.
 func TestTooltipEscapeLeavesTheDialogOpen(t *testing.T) {
 	ctx := tooltipPage(t, true)
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`document.getElementById('dlg').showModal()`, nil)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`document.getElementById('dlg').showModal()`)); err != nil {
 		t.Fatal(err)
 	}
 	if !pollJS(ctx, moduleLoaded("headless-tooltip")) {
 		t.Fatal("headless-tooltip did not load")
 	}
-	if err := chromedp.Run(ctx, chromedp.Focus(`#dialog-trigger`, chromedp.ByQuery)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Focus(chromedp.CSS(`#dialog-trigger`))); err != nil {
 		t.Fatal(err)
 	}
 	if !pollJS(ctx, `document.getElementById('tip-dialog').matches(':popover-open')`) {
@@ -290,7 +290,7 @@ func TestTooltipEscapeLeavesTheDialogOpen(t *testing.T) {
 	pressEscape(t, ctx)
 	settle()
 	var dialogOpen bool
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`document.getElementById('dlg').open`, &dialogOpen)); err != nil {
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(`document.getElementById('dlg').open`, &dialogOpen)); err != nil {
 		t.Fatal(err)
 	}
 	if tipOpen(ctx, "tip-dialog") || !dialogOpen {
@@ -298,7 +298,7 @@ func TestTooltipEscapeLeavesTheDialogOpen(t *testing.T) {
 	}
 	pressEscape(t, ctx)
 	settle()
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`document.getElementById('dlg').open`, &dialogOpen)); err != nil {
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(`document.getElementById('dlg').open`, &dialogOpen)); err != nil {
 		t.Fatal(err)
 	}
 	if dialogOpen {
@@ -309,8 +309,8 @@ func TestTooltipEscapeLeavesTheDialogOpen(t *testing.T) {
 // A browser without anchor positioning: the module places the pop, on
 // the opposite side when the preferred one has no room.
 func TestTooltipPlacesItselfWithoutAnchorPositioning(t *testing.T) {
-	noAnchor := chromedp.ActionFunc(func(ctx context.Context) error {
-		_, err := page.AddScriptToEvaluateOnNewDocument(`(() => { const s = CSS.supports.bind(CSS); CSS.supports = (...a) => /anchor|position-area/.test(a.join(':')) ? false : s(...a); })()`).Do(ctx)
+	noAnchor := chromedp.Func(func(ctx context.Context, _ *chromedp.Target) error {
+		_, err := chromedp.Call(ctx, page.AddScriptToEvaluateOnNewDocument, page.AddScriptToEvaluateOnNewDocumentParams{Source: `(() => { const s = CSS.supports.bind(CSS); CSS.supports = (...a) => /anchor|position-area/.test(a.join(':')) ? false : s(...a); })()`})
 		return err
 	})
 	ctx := tooltipPage(t, false, noAnchor)
@@ -322,7 +322,7 @@ func TestTooltipPlacesItselfWithoutAnchorPositioning(t *testing.T) {
 		t.Fatal("hover did not open the pop")
 	}
 	var placed string
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`document.getElementById('tip').style.top`, &placed)); err != nil {
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(`document.getElementById('tip').style.top`, &placed)); err != nil {
 		t.Fatal(err)
 	}
 	if placed == "" {
@@ -346,7 +346,7 @@ func TestTooltipEscapeIsConsumed(t *testing.T) {
 	}
 	// One listener bubbles; the other captures on document, the target
 	// the module listens on, registered after it.
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`window.__escSeen = 0; document.addEventListener('keydown', e => { if (e.key === 'Escape') window.__escSeen++; }); document.addEventListener('keydown', e => { if (e.key === 'Escape') window.__escSeen++; }, true)`, nil)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`window.__escSeen = 0; document.addEventListener('keydown', e => { if (e.key === 'Escape') window.__escSeen++; }); document.addEventListener('keydown', e => { if (e.key === 'Escape') window.__escSeen++; }, true)`)); err != nil {
 		t.Fatal(err)
 	}
 	hoverID(t, ctx, "trigger")
@@ -356,14 +356,14 @@ func TestTooltipEscapeIsConsumed(t *testing.T) {
 	pressEscape(t, ctx)
 	settle()
 	var seen int
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`window.__escSeen`, &seen)); err != nil {
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(`window.__escSeen`, &seen)); err != nil {
 		t.Fatal(err)
 	}
 	if seen != 0 {
 		t.Fatalf("the page saw %d Escape presses that closed a tooltip", seen)
 	}
 	pressEscape(t, ctx)
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`window.__escSeen`, &seen)); err != nil {
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(`window.__escSeen`, &seen)); err != nil {
 		t.Fatal(err)
 	}
 	if seen != 2 {
@@ -380,7 +380,7 @@ func TestTooltipFocusAndDismissalOutlastThePointer(t *testing.T) {
 		t.Fatal("headless-tooltip did not load")
 	}
 	hoverID(t, ctx, "trigger")
-	if err := chromedp.Run(ctx, chromedp.Focus(`#trigger`, chromedp.ByQuery)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Focus(chromedp.CSS(`#trigger`))); err != nil {
 		t.Fatal(err)
 	}
 	if !pollJS(ctx, `document.getElementById('tip').matches(':popover-open')`) {
@@ -447,12 +447,12 @@ func TestTooltipOpensForATriggerUsedBeforeTheModuleLoads(t *testing.T) {
 			// The held module holds back the load event, so navigate
 			// without waiting for it.
 			ctx := chromedptest.Context(t)
-			if err := chromedp.Run(ctx, emulateFocus(), chromedp.EmulateViewport(900, 600),
-				chromedp.ActionFunc(func(ctx context.Context) error {
-					_, _, _, _, err := page.Navigate(url).Do(ctx)
+			if err := chromedp.Do(ctx, emulateFocus(), chromedp.EmulateViewport(900, 600),
+				chromedp.Func(func(ctx context.Context, _ *chromedp.Target) error {
+					_, err := chromedp.Call(ctx, page.Navigate, page.NavigateParams{URL: url})
 					return err
 				}),
-				chromedp.WaitVisible(`#ready`, chromedp.ByID),
+				chromedp.WaitVisible(chromedp.ID(`ready`)),
 			); err != nil {
 				t.Fatal(err)
 			}
@@ -462,7 +462,7 @@ func TestTooltipOpensForATriggerUsedBeforeTheModuleLoads(t *testing.T) {
 				t.Fatal("the page never asked for headless-tooltip")
 			}
 			if how == "focus here, hover there" {
-				if err := chromedp.Run(ctx, chromedp.Evaluate(cloneTooltip, nil)); err != nil {
+				if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](cloneTooltip)); err != nil {
 					t.Fatal(err)
 				}
 				hoverID(t, ctx, "trigger2")
@@ -470,7 +470,7 @@ func TestTooltipOpensForATriggerUsedBeforeTheModuleLoads(t *testing.T) {
 				hoverID(t, ctx, "trigger")
 			}
 			if how != "hover" {
-				if err := chromedp.Run(ctx, chromedp.Focus(`#trigger`, chromedp.ByQuery)); err != nil {
+				if err := chromedp.Do(ctx, chromedp.Focus(chromedp.CSS(`#trigger`))); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -486,7 +486,7 @@ func TestTooltipOpensForATriggerUsedBeforeTheModuleLoads(t *testing.T) {
 			}
 			if how == "focus here, hover there" {
 				var drawn bool
-				if err := chromedp.Run(ctx, chromedp.Evaluate(`(() => { const s = getComputedStyle(document.getElementById('tip2')); return s.display !== 'none' && s.visibility === 'visible' && parseFloat(s.opacity) > 0; })()`, &drawn)); err != nil {
+				if err := chromedp.Do(ctx, chromedptest.EvalInto(`(() => { const s = getComputedStyle(document.getElementById('tip2')); return s.display !== 'none' && s.visibility === 'visible' && parseFloat(s.opacity) > 0; })()`, &drawn)); err != nil {
 					t.Fatal(err)
 				}
 				if drawn {
@@ -494,7 +494,7 @@ func TestTooltipOpensForATriggerUsedBeforeTheModuleLoads(t *testing.T) {
 				}
 			}
 			if how == "focus and hover" {
-				if err := chromedp.Run(ctx, chromedp.Focus(`#elsewhere`, chromedp.ByQuery)); err != nil {
+				if err := chromedp.Do(ctx, chromedp.Focus(chromedp.CSS(`#elsewhere`))); err != nil {
 					t.Fatal(err)
 				}
 				settle()
@@ -517,12 +517,12 @@ func TestTooltipEscapePassesWhenItsTooltipIsGone(t *testing.T) {
 	if !pollJS(ctx, `document.getElementById('tip').matches(':popover-open')`) {
 		t.Fatal("hover did not open the pop")
 	}
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`window.__escSeen = 0; document.addEventListener('keydown', e => { if (e.key === 'Escape') window.__escSeen++; }); document.getElementById('clip').replaceChildren()`, nil)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`window.__escSeen = 0; document.addEventListener('keydown', e => { if (e.key === 'Escape') window.__escSeen++; }); document.getElementById('clip').replaceChildren()`)); err != nil {
 		t.Fatal(err)
 	}
 	pressEscape(t, ctx)
 	var seen int
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`window.__escSeen`, &seen)); err != nil {
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(`window.__escSeen`, &seen)); err != nil {
 		t.Fatal(err)
 	}
 	if seen != 1 {
@@ -535,13 +535,13 @@ func TestTooltipEscapePassesWhenItsTooltipIsGone(t *testing.T) {
 func TestTooltipDismissedOneLetsTheOpenOneClose(t *testing.T) {
 	ctx := tooltipPage(t, true)
 	// A second tooltip, cloned before either is upgraded.
-	if err := chromedp.Run(ctx, chromedp.Evaluate(cloneTooltip, nil)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](cloneTooltip)); err != nil {
 		t.Fatal(err)
 	}
 	if !pollJS(ctx, moduleLoaded("headless-tooltip")) {
 		t.Fatal("headless-tooltip did not load")
 	}
-	if err := chromedp.Run(ctx, chromedp.Focus(`#trigger`, chromedp.ByQuery)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Focus(chromedp.CSS(`#trigger`))); err != nil {
 		t.Fatal(err)
 	}
 	if !pollJS(ctx, `document.getElementById('tip').matches(':popover-open')`) {

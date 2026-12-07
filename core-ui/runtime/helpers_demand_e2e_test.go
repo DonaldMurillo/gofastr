@@ -41,18 +41,18 @@ func TestHelpersLoadWithoutWidgets(t *testing.T) {
 				}
 				url := widgetHelpersServer(t, body)
 				ctx := chromedptest.Context(t)
-				if err := chromedp.Run(ctx,
+				if err := chromedp.Do(ctx,
 					chromedp.Navigate(url),
-					chromedp.Poll(`typeof window.__gofastr?.loadModule === 'function'`, nil),
+					chromedp.Poll[chromedp.Void](`typeof window.__gofastr?.loadModule === 'function'`),
 				); err != nil {
 					t.Fatal(err)
 				}
 				if inserted {
 					var loaded bool
 					encoded, _ := json.Marshal(markup)
-					if err := chromedp.Run(ctx,
-						chromedp.Evaluate(`!!window.__gofastr.loadedModules?.widgethelpers`, &loaded),
-						chromedp.Evaluate(`document.querySelector('main').insertAdjacentHTML('beforeend', `+string(encoded)+`)`, nil),
+					if err := chromedp.Do(ctx,
+						chromedptest.EvalInto(`!!window.__gofastr.loadedModules?.widgethelpers`, &loaded),
+						chromedp.Evaluate[chromedp.Void](`document.querySelector('main').insertAdjacentHTML('beforeend', `+string(encoded)+`)`),
 					); err != nil {
 						t.Fatal(err)
 					}
@@ -60,27 +60,27 @@ func TestHelpersLoadWithoutWidgets(t *testing.T) {
 						t.Fatal("helpers loaded without any helper marker")
 					}
 				}
-				if err := chromedp.Run(ctx, chromedp.Poll(`!!window.__gofastr.loadedModules?.widgethelpers`, nil,
+				if err := chromedp.Do(ctx, chromedp.Poll[chromedp.Void](`!!window.__gofastr.loadedModules?.widgethelpers`,
 					chromedp.WithPollingTimeout(2*time.Second))); err != nil {
 					t.Fatalf("%s did not demand-load helpers: %v", markup, err)
 				}
 				if strings.HasPrefix(name, "invalid") {
 					if name == "invalid-button" {
 						var disabled bool
-						if err := chromedp.Run(ctx, chromedp.Evaluate(`document.querySelectorAll('button')[1].disabled`, &disabled)); err != nil || disabled {
+						if err := chromedp.Do(ctx, chromedptest.EvalInto(`document.querySelectorAll('button')[1].disabled`, &disabled)); err != nil || disabled {
 							t.Fatalf("unmarked sibling disabled=%v, err=%v", disabled, err)
 						}
 					}
-					if err := chromedp.Run(ctx,
-						chromedp.Poll(`document.querySelector('button,input[type="image"]').disabled`, nil, chromedp.WithPollingTimeout(2*time.Second)),
-						chromedp.Evaluate(`(() => { const field = document.querySelector('input:not([type="image"])'); field.value = 'valid'; field.dispatchEvent(new Event('input', {bubbles:true})); })()`, nil),
-						chromedp.Poll(`!document.querySelector('button,input[type="image"]').disabled`, nil, chromedp.WithPollingTimeout(2*time.Second)),
-						chromedp.Evaluate(`(() => { const field = document.querySelector('input:not([type="image"])'); field.value = ''; field.dispatchEvent(new Event('change', {bubbles:true})); })()`, nil),
-						chromedp.Poll(`document.querySelector('button,input[type="image"]').disabled`, nil, chromedp.WithPollingTimeout(2*time.Second)),
-						chromedp.Evaluate(`(() => { const field = document.querySelector('input:not([type="image"])'); field.value = 'valid'; field.dispatchEvent(new Event('change', {bubbles:true})); })()`, nil),
-						chromedp.Poll(`!document.querySelector('button,input[type="image"]').disabled`, nil, chromedp.WithPollingTimeout(2*time.Second)),
-						chromedp.Evaluate(`document.querySelector('form').reset()`, nil),
-						chromedp.Poll(`document.querySelector('button,input[type="image"]').disabled`, nil, chromedp.WithPollingTimeout(2*time.Second)),
+					if err := chromedp.Do(ctx,
+						chromedp.Poll[chromedp.Void](`document.querySelector('button,input[type="image"]').disabled`, chromedp.WithPollingTimeout(2*time.Second)),
+						chromedp.Evaluate[chromedp.Void](`(() => { const field = document.querySelector('input:not([type="image"])'); field.value = 'valid'; field.dispatchEvent(new Event('input', {bubbles:true})); })()`),
+						chromedp.Poll[chromedp.Void](`!document.querySelector('button,input[type="image"]').disabled`, chromedp.WithPollingTimeout(2*time.Second)),
+						chromedp.Evaluate[chromedp.Void](`(() => { const field = document.querySelector('input:not([type="image"])'); field.value = ''; field.dispatchEvent(new Event('change', {bubbles:true})); })()`),
+						chromedp.Poll[chromedp.Void](`document.querySelector('button,input[type="image"]').disabled`, chromedp.WithPollingTimeout(2*time.Second)),
+						chromedp.Evaluate[chromedp.Void](`(() => { const field = document.querySelector('input:not([type="image"])'); field.value = 'valid'; field.dispatchEvent(new Event('change', {bubbles:true})); })()`),
+						chromedp.Poll[chromedp.Void](`!document.querySelector('button,input[type="image"]').disabled`, chromedp.WithPollingTimeout(2*time.Second)),
+						chromedp.Evaluate[chromedp.Void](`document.querySelector('form').reset()`),
+						chromedp.Poll[chromedp.Void](`document.querySelector('button,input[type="image"]').disabled`, chromedp.WithPollingTimeout(2*time.Second)),
 					); err != nil {
 						t.Fatalf("invalid-state helper did not follow form validity: %v", err)
 					}
@@ -103,12 +103,12 @@ func TestValidityTracksInsertedControls(t *testing.T) {
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
 			ctx := chromedptest.Context(t)
-			if err := chromedp.Run(ctx,
+			if err := chromedp.Do(ctx,
 				chromedp.Navigate(widgetHelpersServer(t, tc.body)),
-				chromedp.Poll(`!!window.__gofastr?.loadedModules?.widgethelpers`, nil, chromedp.WithPollingTimeout(2*time.Second)),
+				chromedp.Poll[chromedp.Void](`!!window.__gofastr?.loadedModules?.widgethelpers`, chromedp.WithPollingTimeout(2*time.Second)),
 				chromedp.Sleep(100*time.Millisecond),
-				chromedp.Evaluate(tc.insert, nil),
-				chromedp.Poll(tc.want, nil, chromedp.WithPollingTimeout(2*time.Second)),
+				chromedp.Evaluate[chromedp.Void](tc.insert),
+				chromedp.Poll[chromedp.Void](tc.want, chromedp.WithPollingTimeout(2*time.Second)),
 			); err != nil {
 				t.Fatalf("inserted control did not follow form validity: %v", err)
 			}

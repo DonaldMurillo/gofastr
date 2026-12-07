@@ -37,10 +37,10 @@ func TestWSQuickCloseBacksOff(t *testing.T) {
   `
 	base := wsTestPage(t, mux, script)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/"),
-		chromedp.Poll(`window.__ready === true`, nil, chromedp.WithPollingTimeout(10*time.Second)),
-		chromedp.Poll(`window.__ws.status.generation >= 3`, nil, chromedp.WithPollingTimeout(15*time.Second), chromedp.WithPollingInterval(100*time.Millisecond)),
+		chromedp.Poll[chromedp.Void](`window.__ready === true`, chromedp.WithPollingTimeout(10*time.Second)),
+		chromedp.Poll[chromedp.Void](`window.__ws.status.generation >= 3`, chromedp.WithPollingTimeout(15*time.Second), chromedp.WithPollingInterval(100*time.Millisecond)),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}

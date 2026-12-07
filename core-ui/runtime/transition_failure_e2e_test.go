@@ -46,7 +46,7 @@ func TestTransitionFailureRestoresURL(t *testing.T) {
 			server := httptest.NewServer(mux)
 			t.Cleanup(server.Close)
 			ctx := chromedptest.Context(t)
-			if err := chromedp.Run(ctx, chromedp.Navigate(server.URL)); err != nil {
+			if err := chromedp.Do(ctx, chromedp.Navigate(server.URL)); err != nil {
 				t.Fatal(err)
 			}
 			if !pollTrue(ctx, `!!window.__gofastr.loadedModules?.transition`) {
@@ -56,21 +56,21 @@ func TestTransitionFailureRestoresURL(t *testing.T) {
 			if navigator == "envelope after primary" {
 				failureTarget = "aside"
 			}
-			if err := chromedp.Run(ctx, chromedp.Evaluate(fmt.Sprintf(`(() => {
+			if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](fmt.Sprintf(`(() => {
 				if (!document.startViewTransition) throw new Error('view transitions unavailable');
 				const descriptor = Object.getOwnPropertyDescriptor(Element.prototype, 'innerHTML');
 				Object.defineProperty(document.getElementById(%q), 'innerHTML', {
 					get() { return descriptor.get.call(this); },
 					set() { window.__applyThrew = true; throw new Error('apply failed'); }
 				});
-			})()`, failureTarget), nil), chromedp.Click(`#go`, chromedp.ByID), chromedp.Poll(`window.__applyThrew === true`, nil, chromedp.WithPollingTimeout(3*time.Second))); err != nil {
+			})()`, failureTarget)), chromedp.Click(chromedp.ID(`go`)), chromedp.Poll[chromedp.Void](`window.__applyThrew === true`, chromedp.WithPollingTimeout(3*time.Second))); err != nil {
 				t.Fatal(err)
 			}
-			if err := chromedp.Run(ctx, chromedp.Poll(`location.pathname === '/' && !!document.getElementById('cui-nav-toast') && !document.documentElement.hasAttribute('aria-busy')`, nil, chromedp.WithPollingTimeout(3*time.Second))); err != nil {
+			if err := chromedp.Do(ctx, chromedp.Poll[chromedp.Void](`location.pathname === '/' && !!document.getElementById('cui-nav-toast') && !document.documentElement.hasAttribute('aria-busy')`, chromedp.WithPollingTimeout(3*time.Second))); err != nil {
 				t.Fatalf("failed transition did not restore URL and show failure: %v", err)
 			}
 			var displayed string
-			if err := chromedp.Run(ctx, chromedp.Evaluate(`document.getElementById('main').textContent`, &displayed)); err != nil {
+			if err := chromedp.Do(ctx, chromedptest.EvalInto(`document.getElementById('main').textContent`, &displayed)); err != nil {
 				t.Fatal(err)
 			}
 			want := "HOME"

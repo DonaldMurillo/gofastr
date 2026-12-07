@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"testing"
 
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 	"github.com/chromedp/chromedp"
 )
 
@@ -21,7 +22,7 @@ func TestCancelledComboboxLinkStaysPut(t *testing.T) {
 					}
 					const option = `#links-listbox a[href="/birch?view=tree#leaves"]`
 					var label string
-					if err := chromedp.Run(ctx, chromedp.Evaluate(fmt.Sprintf(`
+					if err := chromedp.Do(ctx, chromedptest.EvalInto(fmt.Sprintf(`
 						const option = document.querySelector('%s');
 						option.setAttribute('href', %q);
 						option.setAttribute('data-cui-push-state', %q);
@@ -43,9 +44,9 @@ func TestCancelledComboboxLinkStaysPut(t *testing.T) {
 						Observed     bool
 						Picked       bool
 					}
-					if err := chromedp.Run(ctx,
+					if err := chromedp.Do(ctx,
 						chromedp.Click(`#links-listbox a[href="`+destination+`"] span`),
-						chromedp.Evaluate(fmt.Sprintf(`({
+						chromedptest.EvalInto(fmt.Sprintf(`({
 							Path: location.pathname + location.search + location.hash,
 							Pushes: historyPushes, Replaces: historyReplaces, Navigations: navEvents,
 							Programmatic: programmaticPicks, Observed: cancelledClickObserved,

@@ -24,7 +24,7 @@ func TestPrefetchPriorityFollowsIntent(t *testing.T) {
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 	var mu sync.Mutex
 	prio := map[string]string{}
-	chromedp.ListenTarget(ctx, func(ev any) {
+	chromedp.Listen(ctx, func(ev any) {
 		e, ok := ev.(*network.EventRequestWillBeSent)
 		if !ok {
 			return
@@ -40,8 +40,8 @@ func TestPrefetchPriorityFollowsIntent(t *testing.T) {
 		prio[u.Path] = string(e.Request.InitialPriority)
 		mu.Unlock()
 	})
-	seen := func(path string) chromedp.Action {
-		return chromedp.ActionFunc(func(ctx context.Context) error {
+	seen := func(path string) chromedp.Action[chromedp.Void] {
+		return chromedp.Func(func(ctx context.Context, _ *chromedp.Target) error {
 			for {
 				mu.Lock()
 				_, ok := prio[path]
@@ -57,13 +57,13 @@ func TestPrefetchPriorityFollowsIntent(t *testing.T) {
 			}
 		})
 	}
-	if err := chromedp.Run(ctx,
-		network.Enable(),
+	if err := chromedp.Do(ctx,
+		chromedptest.Send(network.Enable, network.EnableParams{}),
 		chromedp.Navigate(srv.URL+"/hub"),
-		chromedp.WaitVisible(`#hub-screen`, chromedp.ByID),
+		chromedp.WaitVisible(chromedp.ID(`hub-screen`)),
 		seen("/eager"),
-		chromedp.Poll(`!!window.__gofastr?.loadedModules?.preload`, nil),
-		chromedp.Evaluate(`document.getElementById('to-detail').dispatchEvent(new PointerEvent('pointerover', {bubbles: true}))`, nil),
+		chromedp.Poll[chromedp.Void](`!!window.__gofastr?.loadedModules?.preload`),
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('to-detail').dispatchEvent(new PointerEvent('pointerover', {bubbles: true}))`),
 		seen("/detail"),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
@@ -94,17 +94,17 @@ func TestPollFetchIsLowPriority(t *testing.T) {
 	ctx := chromedptest.Context(t)
 	var mu sync.Mutex
 	var got string
-	chromedp.ListenTarget(ctx, func(ev any) {
+	chromedp.Listen(ctx, func(ev any) {
 		if e, ok := ev.(*network.EventRequestWillBeSent); ok && strings.HasSuffix(e.Request.URL, "/fresh") {
 			mu.Lock()
 			got = string(e.Request.InitialPriority)
 			mu.Unlock()
 		}
 	})
-	if err := chromedp.Run(ctx,
-		network.Enable(),
+	if err := chromedp.Do(ctx,
+		chromedptest.Send(network.Enable, network.EnableParams{}),
 		chromedp.Navigate(base+"/"),
-		chromedp.Poll(`document.getElementById('region').textContent === 'fresh'`, nil,
+		chromedp.Poll[chromedp.Void](`document.getElementById('region').textContent === 'fresh'`,
 			chromedp.WithPollingInterval(200*time.Millisecond)),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
@@ -145,17 +145,17 @@ func TestWidgetPollFetchIsLowPriority(t *testing.T) {
 	ctx := chromedptest.Context(t)
 	var mu sync.Mutex
 	var prios []string
-	chromedp.ListenTarget(ctx, func(ev any) {
+	chromedp.Listen(ctx, func(ev any) {
 		if e, ok := ev.(*network.EventRequestWillBeSent); ok && strings.HasSuffix(e.Request.URL, "/poller/state") {
 			mu.Lock()
 			prios = append(prios, string(e.Request.InitialPriority))
 			mu.Unlock()
 		}
 	})
-	if err := chromedp.Run(ctx,
-		network.Enable(),
+	if err := chromedp.Do(ctx,
+		chromedptest.Send(network.Enable, network.EnableParams{}),
 		chromedp.Navigate(base+"/"),
-		chromedp.ActionFunc(func(ctx context.Context) error {
+		chromedp.Func(func(ctx context.Context, _ *chromedp.Target) error {
 			for {
 				mu.Lock()
 				n := len(prios)
@@ -183,9 +183,9 @@ func TestWidgetPollFetchIsLowPriority(t *testing.T) {
 	}
 
 	// pollNow is the refresh after the user's own write: it must not yield.
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`window.__gofastr._widgets.poller.pollNow()`, nil),
-		chromedp.ActionFunc(func(ctx context.Context) error {
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](`window.__gofastr._widgets.poller.pollNow()`),
+		chromedp.Func(func(ctx context.Context, _ *chromedp.Target) error {
 			for {
 				mu.Lock()
 				n := len(prios)

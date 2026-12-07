@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 	"github.com/chromedp/chromedp"
 )
 
@@ -47,11 +48,11 @@ func TestGuardStopsPendingPaneMount(t *testing.T) {
 			if !pollTrue(ctx, `!!window.__gofastr.loadedModules.intercept`) {
 				t.Fatal("intercept module did not load")
 			}
-			if err := chromedp.Run(ctx, chromedp.Click(`#open`, chromedp.ByID), leaveGuardEdit(`#gf-name`, "edited"), chromedp.Evaluate(`
+			if err := chromedp.Do(ctx, chromedp.Click(chromedp.ID(`open`)), leaveGuardEdit(`#gf-name`, "edited"), chromedp.Evaluate[chromedp.Void](`
 				document.getElementById('gf-name').dispatchEvent(new Event('input',{bubbles:true}));
 				const original = window.__gofastr.fetch;
 				window.__gofastr.fetch = async (...args) => { const response = await original(...args); if(args[0] === '/new') window.__overlayAnswered = true; return response; };
-				document.getElementById('new').click();`, nil)); err != nil {
+				document.getElementById('new').click();`)); err != nil {
 				t.Fatal(err)
 			}
 			select {
@@ -59,7 +60,7 @@ func TestGuardStopsPendingPaneMount(t *testing.T) {
 			case <-time.After(4 * time.Second):
 				t.Fatal("pending pane request never started")
 			}
-			if err := chromedp.Run(ctx, chromedp.Click(`#page`, chromedp.ByID)); err != nil {
+			if err := chromedp.Do(ctx, chromedp.Click(chromedp.ID(`page`))); err != nil {
 				t.Fatal(err)
 			}
 			if !pollTrue(ctx, `!!document.querySelector('body > dialog[open]')`) {
@@ -70,7 +71,7 @@ func TestGuardStopsPendingPaneMount(t *testing.T) {
 				t.Fatal("pending pane response never arrived")
 			}
 			var mounted bool
-			if err := chromedp.Run(ctx, chromedp.Sleep(150*time.Millisecond), chromedp.Evaluate(`!!document.getElementById('pending-pane')`, &mounted)); err != nil {
+			if err := chromedp.Do(ctx, chromedp.Sleep(150*time.Millisecond), chromedptest.EvalInto(`!!document.getElementById('pending-pane')`, &mounted)); err != nil {
 				t.Fatal(err)
 			}
 			if mounted {
@@ -80,7 +81,7 @@ func TestGuardStopsPendingPaneMount(t *testing.T) {
 			if accept {
 				part, want = "accept-danger", `location.search === '?page=2' && !!document.getElementById('next-page') && document.querySelectorAll('#cui-intercept > *').length === 1`
 			}
-			if err := chromedp.Run(ctx, leaveDialogClick(part)); err != nil {
+			if err := chromedp.Do(ctx, leaveDialogClick(part)); err != nil {
 				t.Fatal(err)
 			}
 			if !pollTrue(ctx, want) {

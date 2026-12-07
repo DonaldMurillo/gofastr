@@ -72,14 +72,13 @@ func TestSSE_IslandSwapLoadsComponentCSS(t *testing.T) {
 
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 	var hasLink, swapped bool
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/"),
-		chromedp.WaitVisible(`#ready`, chromedp.ByID),
+		chromedp.WaitVisible(chromedp.ID(`ready`)),
 		// Wait for the island swap to land (the new content appears).
-		chromedp.Poll(`document.querySelector('#live') && document.querySelector('#live').textContent.indexOf('arrived') >= 0`,
-			nil, chromedp.WithPollingTimeout(15*time.Second), chromedp.WithPollingInterval(150*time.Millisecond)),
-		chromedp.Evaluate(`!!document.querySelector('link[data-cui-style="sse-probe"]')`, &hasLink),
-		chromedp.Evaluate(`document.querySelector('#live').textContent.indexOf('arrived') >= 0`, &swapped),
+		chromedp.Poll[chromedp.Void](`document.querySelector('#live') && document.querySelector('#live').textContent.indexOf('arrived') >= 0`, chromedp.WithPollingTimeout(15*time.Second), chromedp.WithPollingInterval(150*time.Millisecond)),
+		chromedptest.EvalInto(`!!document.querySelector('link[data-cui-style="sse-probe"]')`, &hasLink),
+		chromedptest.EvalInto(`document.querySelector('#live').textContent.indexOf('arrived') >= 0`, &swapped),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}

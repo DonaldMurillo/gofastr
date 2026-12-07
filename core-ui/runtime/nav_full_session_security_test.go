@@ -27,32 +27,32 @@ func TestFullNavSessionClearsCache(t *testing.T) {
 					"/b":      {stream: newStream, inner: okPage(`<p id="new-page">New identity</p>`)},
 				})
 				ctx := chromedptest.Context(t)
-				if err := chromedp.Run(ctx,
+				if err := chromedp.Do(ctx,
 					chromedp.Navigate(site.srv.URL+"/"),
-					chromedp.Poll(`!!window.__gofastr?.navigate`, nil),
+					chromedp.Poll[chromedp.Void](`!!window.__gofastr?.navigate`),
 				); err != nil {
 					t.Fatal(err)
 				}
 				if marker != "" {
-					if err := chromedp.Run(ctx,
-						chromedp.Evaluate(`window.__gofastr.loadModule('envelope')`, nil),
-						chromedp.Poll(`!!window.__gofastr.loadedModules.envelope`, nil),
+					if err := chromedp.Do(ctx,
+						chromedp.Evaluate[chromedp.Void](`window.__gofastr.loadModule('envelope')`),
+						chromedp.Poll[chromedp.Void](`!!window.__gofastr.loadedModules.envelope`),
 					); err != nil {
 						t.Fatal(err)
 					}
 				}
 				var stream string
-				if err := chromedp.Run(ctx,
-					chromedp.Evaluate(`document.getElementById('to-a').click()`, nil),
-					chromedp.WaitVisible(`#to-bridge`, chromedp.ByID),
-					chromedp.Evaluate(`document.getElementById('to-bridge').click()`, nil),
-					chromedp.WaitVisible(`#to-b`, chromedp.ByID),
-					chromedp.Evaluate(`document.getElementById('to-b').click()`, nil),
-					chromedp.WaitVisible(`#new-page`, chromedp.ByID),
-					chromedp.Evaluate(`document.querySelector('meta[name="gofastr-sse"]').content`, &stream),
-					chromedp.Evaluate(`history.go(-2)`, nil),
-					chromedp.WaitVisible(`#to-bridge`, chromedp.ByID),
-					chromedp.Poll(`location.pathname === '/a'`, nil, chromedp.WithPollingTimeout(5*time.Second)),
+				if err := chromedp.Do(ctx,
+					chromedp.Evaluate[chromedp.Void](`document.getElementById('to-a').click()`),
+					chromedp.WaitVisible(chromedp.ID(`to-bridge`)),
+					chromedp.Evaluate[chromedp.Void](`document.getElementById('to-bridge').click()`),
+					chromedp.WaitVisible(chromedp.ID(`to-b`)),
+					chromedp.Evaluate[chromedp.Void](`document.getElementById('to-b').click()`),
+					chromedp.WaitVisible(chromedp.ID(`new-page`)),
+					chromedptest.EvalInto(`document.querySelector('meta[name="gofastr-sse"]').content`, &stream),
+					chromedp.Evaluate[chromedp.Void](`history.go(-2)`),
+					chromedp.WaitVisible(chromedp.ID(`to-bridge`)),
+					chromedp.Poll[chromedp.Void](`location.pathname === '/a'`, chromedp.WithPollingTimeout(5*time.Second)),
 				); err != nil {
 					t.Fatal(err)
 				}

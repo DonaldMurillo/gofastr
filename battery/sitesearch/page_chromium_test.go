@@ -23,8 +23,8 @@ const (
 )
 
 // typeQuery sets the page's input as a reader would and fires input.
-func typeQuery(q string) chromedp.Action {
-	return chromedp.Evaluate(pageInput+`.value = `+jsString(q)+`; `+pageInput+`.dispatchEvent(new Event('input', {bubbles: true}))`, nil)
+func typeQuery(q string) chromedp.Action[chromedp.Void] {
+	return chromedp.Evaluate[chromedp.Void](pageInput + `.value = ` + jsString(q) + `; ` + pageInput + `.dispatchEvent(new Event('input', {bubbles: true}))`)
 }
 
 // On a live server, typing updates the status, the list and the pager
@@ -40,17 +40,17 @@ func TestPageUpdatesInPlace(t *testing.T) {
 
 	var search string
 	var kept, sameInput, histKept bool
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/search?q=walrus"),
-		chromedp.Poll(`!!(window.__gofastr && window.__gofastr.loadedModules && window.__gofastr.loadedModules['sitesearch-page'])`, nil,
+		chromedp.Poll[chromedp.Void](`!!(window.__gofastr && window.__gofastr.loadedModules && window.__gofastr.loadedModules['sitesearch-page'])`,
 			chromedp.WithPollingTimeout(10*time.Second)),
-		chromedp.Evaluate(`window.kept = 1; `+pageInput+`.kept = 1; window.hist = history.length`, nil),
+		chromedp.Evaluate[chromedp.Void](`window.kept = 1; `+pageInput+`.kept = 1; window.hist = history.length`),
 		typeQuery("valid"),
-		chromedp.Poll(pageStatus+` === '1 result for “valid”'`, nil, chromedp.WithPollingTimeout(5*time.Second)),
-		chromedp.Evaluate(`location.search`, &search),
-		chromedp.Evaluate(`window.kept === 1 && !document.querySelector('[data-search-page-pager]')`, &kept),
-		chromedp.Evaluate(pageInput+`.kept === 1`, &sameInput),
-		chromedp.Evaluate(`history.length === window.hist`, &histKept),
+		chromedp.Poll[chromedp.Void](pageStatus+` === '1 result for “valid”'`, chromedp.WithPollingTimeout(5*time.Second)),
+		chromedptest.EvalInto(`location.search`, &search),
+		chromedptest.EvalInto(`window.kept === 1 && !document.querySelector('[data-search-page-pager]')`, &kept),
+		chromedptest.EvalInto(pageInput+`.kept === 1`, &sameInput),
+		chromedptest.EvalInto(`history.length === window.hist`, &histKept),
 	); err != nil {
 		t.Fatalf("typing: %v", err)
 	}
@@ -68,16 +68,16 @@ func TestPageUpdatesInPlace(t *testing.T) {
 	}
 
 	var titles string
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(pageInput+`.value = 'walrus'`, nil),
-		chromedp.SendKeys(`[data-search-page-input]`, "\r", chromedp.ByQuery),
-		chromedp.Poll(pageStatus+` === '25 results for “walrus”' && !!document.querySelector('[data-search-page-pager] a[href*="page=2"]')`, nil,
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](pageInput+`.value = 'walrus'`),
+		chromedp.SendKeys(chromedp.CSS(`[data-search-page-input]`), "\r"),
+		chromedp.Poll[chromedp.Void](pageStatus+` === '25 results for “walrus”' && !!document.querySelector('[data-search-page-pager] a[href*="page=2"]')`,
 			chromedp.WithPollingTimeout(5*time.Second)),
-		chromedp.Click(`[data-search-page-pager] a[href*="page=2"]`, chromedp.ByQuery),
-		chromedp.Poll(`location.search.includes('page=2') && document.querySelectorAll('[data-search-page-list] > li').length === 5`, nil,
+		chromedp.Click(chromedp.CSS(`[data-search-page-pager] a[href*="page=2"]`)),
+		chromedp.Poll[chromedp.Void](`location.search.includes('page=2') && document.querySelectorAll('[data-search-page-list] > li').length === 5`,
 			chromedp.WithPollingTimeout(5*time.Second)),
-		chromedp.Evaluate(`window.kept === 1`, &kept),
-		chromedp.Evaluate(pageTitles, &titles),
+		chromedptest.EvalInto(`window.kept === 1`, &kept),
+		chromedptest.EvalInto(pageTitles, &titles),
 	); err != nil {
 		t.Fatalf("submit and page: %v", err)
 	}
@@ -102,16 +102,16 @@ func TestPageDropsStaleAnswer(t *testing.T) {
 	t.Cleanup(srv.Close)
 	ctx := chromedptest.Context(t)
 	var status string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/search"),
-		chromedp.Poll(`!!(window.__gofastr && window.__gofastr.loadedModules && window.__gofastr.loadedModules['sitesearch-page'])`, nil,
+		chromedp.Poll[chromedp.Void](`!!(window.__gofastr && window.__gofastr.loadedModules && window.__gofastr.loadedModules['sitesearch-page'])`,
 			chromedp.WithPollingTimeout(10*time.Second)),
 		typeQuery("val"),
 		chromedp.Sleep(300*time.Millisecond),
 		typeQuery("valid"),
-		chromedp.Poll(pageStatus+` === '1 result for “valid”'`, nil, chromedp.WithPollingTimeout(5*time.Second)),
+		chromedp.Poll[chromedp.Void](pageStatus+` === '1 result for “valid”'`, chromedp.WithPollingTimeout(5*time.Second)),
 		chromedp.Sleep(1200*time.Millisecond),
-		chromedp.Evaluate(pageStatus, &status),
+		chromedptest.EvalInto(pageStatus, &status),
 	); err != nil {
 		t.Fatalf("queries: %v", err)
 	}
@@ -174,12 +174,12 @@ func TestPageRanksOnExport(t *testing.T) {
 	srv := staticPage(t, "/search", 20)
 	ctx := chromedptest.Context(t)
 	var value, titles, href string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/search?q=server+errors"),
-		chromedp.Poll(pageTitles+` !== ''`, nil, chromedp.WithPollingTimeout(5*time.Second)),
-		chromedp.Evaluate(pageInput+`.value`, &value),
-		chromedp.Evaluate(pageTitles, &titles),
-		chromedp.Evaluate(`document.querySelector('[data-search-page-list] .fui-search-results__section').getAttribute('href')`, &href),
+		chromedp.Poll[chromedp.Void](pageTitles+` !== ''`, chromedp.WithPollingTimeout(5*time.Second)),
+		chromedptest.EvalInto(pageInput+`.value`, &value),
+		chromedptest.EvalInto(pageTitles, &titles),
+		chromedptest.EvalInto(`document.querySelector('[data-search-page-list] .fui-search-results__section').getAttribute('href')`, &href),
 	); err != nil {
 		t.Fatalf("load: %v", err)
 	}
@@ -201,14 +201,14 @@ func TestPageShowsMoreOnExport(t *testing.T) {
 	ctx := chromedptest.Context(t)
 	var before, after int
 	var status string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/search?q=form"),
-		chromedp.Poll(`!!document.querySelector('[data-search-page-pager] button')`, nil, chromedp.WithPollingTimeout(5*time.Second)),
-		chromedp.Evaluate(`document.querySelectorAll('[data-search-page-list] > li').length`, &before),
-		chromedp.Evaluate(pageStatus, &status),
-		chromedp.Click(`[data-search-page-pager] button`, chromedp.ByQuery),
-		chromedp.Poll(`document.querySelectorAll('[data-search-page-list] > li').length > 1`, nil, chromedp.WithPollingTimeout(5*time.Second)),
-		chromedp.Evaluate(`document.querySelectorAll('[data-search-page-list] > li').length`, &after),
+		chromedp.Poll[chromedp.Void](`!!document.querySelector('[data-search-page-pager] button')`, chromedp.WithPollingTimeout(5*time.Second)),
+		chromedptest.EvalInto(`document.querySelectorAll('[data-search-page-list] > li').length`, &before),
+		chromedptest.EvalInto(pageStatus, &status),
+		chromedp.Click(chromedp.CSS(`[data-search-page-pager] button`)),
+		chromedp.Poll[chromedp.Void](`document.querySelectorAll('[data-search-page-list] > li').length > 1`, chromedp.WithPollingTimeout(5*time.Second)),
+		chromedptest.EvalInto(`document.querySelectorAll('[data-search-page-list] > li').length`, &after),
 	); err != nil {
 		t.Fatalf("more: %v", err)
 	}
@@ -223,12 +223,12 @@ func TestPageShowsMoreOnExport(t *testing.T) {
 	// result it revealed. A translation naming {{q}} or {{n}} twice gets
 	// both filled.
 	var focused bool
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`document.activeElement === document.querySelectorAll('[data-search-page-list] > li')[1].querySelector('a')`, &focused),
-		chromedp.Evaluate(`document.querySelector('[data-search-page]').setAttribute('data-search-page-count', '{{n}} ({{n}}) for {{q}}, {{q}}')`, nil),
-		chromedp.Click(`[data-search-page-pager] button`, chromedp.ByQuery),
-		chromedp.Poll(`document.querySelectorAll('[data-search-page-list] > li').length > 2`, nil, chromedp.WithPollingTimeout(5*time.Second)),
-		chromedp.Evaluate(pageStatus, &status),
+	if err := chromedp.Do(ctx,
+		chromedptest.EvalInto(`document.activeElement === document.querySelectorAll('[data-search-page-list] > li')[1].querySelector('a')`, &focused),
+		chromedp.Evaluate[chromedp.Void](`document.querySelector('[data-search-page]').setAttribute('data-search-page-count', '{{n}} ({{n}}) for {{q}}, {{q}}')`),
+		chromedp.Click(chromedp.CSS(`[data-search-page-pager] button`)),
+		chromedp.Poll[chromedp.Void](`document.querySelectorAll('[data-search-page-list] > li').length > 2`, chromedp.WithPollingTimeout(5*time.Second)),
+		chromedptest.EvalInto(pageStatus, &status),
 	); err != nil {
 		t.Fatalf("focus: %v", err)
 	}
@@ -258,15 +258,15 @@ func TestPageLeavingDropsPendingQuery(t *testing.T) {
 	t.Cleanup(srv.Close)
 	ctx := chromedptest.Context(t)
 	var addr string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/search"),
-		chromedp.Poll(`!!(window.__gofastr && window.__gofastr.loadedModules && window.__gofastr.loadedModules['sitesearch-page'])`, nil,
+		chromedp.Poll[chromedp.Void](`!!(window.__gofastr && window.__gofastr.loadedModules && window.__gofastr.loadedModules['sitesearch-page'])`,
 			chromedp.WithPollingTimeout(10*time.Second)),
 		typeQuery("valid"),
-		chromedp.Evaluate(`window.__gofastr.navigate('/walrus/0')`, nil),
-		chromedp.Poll(`location.pathname === '/walrus/0' && !document.querySelector('[data-search-page]')`, nil, chromedp.WithPollingTimeout(5*time.Second)),
+		chromedp.Evaluate[chromedp.Void](`window.__gofastr.navigate('/walrus/0')`),
+		chromedp.Poll[chromedp.Void](`location.pathname === '/walrus/0' && !document.querySelector('[data-search-page]')`, chromedp.WithPollingTimeout(5*time.Second)),
 		chromedp.Sleep(600*time.Millisecond),
-		chromedp.Evaluate(`location.pathname + location.search`, &addr),
+		chromedptest.EvalInto(`location.pathname + location.search`, &addr),
 	); err != nil {
 		t.Fatalf("leave: %v", err)
 	}
@@ -274,15 +274,15 @@ func TestPageLeavingDropsPendingQuery(t *testing.T) {
 		t.Errorf("address = %q: the pending query wrote it", addr)
 	}
 
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/search"),
-		chromedp.Poll(`!!(window.__gofastr && window.__gofastr.loadedModules && window.__gofastr.loadedModules['sitesearch-page'])`, nil,
+		chromedp.Poll[chromedp.Void](`!!(window.__gofastr && window.__gofastr.loadedModules && window.__gofastr.loadedModules['sitesearch-page'])`,
 			chromedp.WithPollingTimeout(10*time.Second)),
 		typeQuery("slow"),
 		chromedp.Sleep(400*time.Millisecond),
-		chromedp.Evaluate(`window.__gofastr.navigate('/walrus/0')`, nil),
+		chromedp.Evaluate[chromedp.Void](`window.__gofastr.navigate('/walrus/0')`),
 		chromedp.Sleep(1500*time.Millisecond),
-		chromedp.Evaluate(`location.pathname + location.search`, &addr),
+		chromedptest.EvalInto(`location.pathname + location.search`, &addr),
 	); err != nil {
 		t.Fatalf("leave in flight: %v", err)
 	}
@@ -308,14 +308,14 @@ func TestPageFollowsRouterHeaders(t *testing.T) {
 	t.Cleanup(srv.Close)
 	ctx := chromedptest.Context(t)
 	var meta string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/search"),
-		chromedp.Poll(`!!(window.__gofastr && window.__gofastr.loadedModules && window.__gofastr.loadedModules['sitesearch-page'])`, nil,
+		chromedp.Poll[chromedp.Void](`!!(window.__gofastr && window.__gofastr.loadedModules && window.__gofastr.loadedModules['sitesearch-page'])`,
 			chromedp.WithPollingTimeout(10*time.Second)),
-		chromedp.Evaluate(`(document.querySelector('meta[name="gofastr-sse"]') || document.head.appendChild(Object.assign(document.createElement('meta'), {name: 'gofastr-sse'}))).setAttribute('content', '/__gofastr/sse?session=old')`, nil),
+		chromedp.Evaluate[chromedp.Void](`(document.querySelector('meta[name="gofastr-sse"]') || document.head.appendChild(Object.assign(document.createElement('meta'), {name: 'gofastr-sse'}))).setAttribute('content', '/__gofastr/sse?session=old')`),
 		typeQuery("gone"),
-		chromedp.Poll(`location.search === '?q=walrus' && `+pageStatus+` === '3 results for “walrus”'`, nil, chromedp.WithPollingTimeout(5*time.Second)),
-		chromedp.Evaluate(`document.querySelector('meta[name="gofastr-sse"]').getAttribute('content')`, &meta),
+		chromedp.Poll[chromedp.Void](`location.search === '?q=walrus' && `+pageStatus+` === '3 results for “walrus”'`, chromedp.WithPollingTimeout(5*time.Second)),
+		chromedptest.EvalInto(`document.querySelector('meta[name="gofastr-sse"]').getAttribute('content')`, &meta),
 	); err != nil {
 		t.Fatalf("redirect: %v", err)
 	}
@@ -330,12 +330,12 @@ func TestPageLeavesOtherPagesAlone(t *testing.T) {
 	srv := staticPage(t, "/components/searchresults", 20)
 	ctx := chromedptest.Context(t)
 	var value, titles string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/components/searchresults?q=form"),
-		chromedp.Poll(`!!(window.__gofastr && window.__gofastr._sitesearch)`, nil),
+		chromedp.Poll[chromedp.Void](`!!(window.__gofastr && window.__gofastr._sitesearch)`),
 		chromedp.Sleep(500*time.Millisecond),
-		chromedp.Evaluate(pageInput+`.value`, &value),
-		chromedp.Evaluate(pageTitles, &titles),
+		chromedptest.EvalInto(pageInput+`.value`, &value),
+		chromedptest.EvalInto(pageTitles, &titles),
 	); err != nil {
 		t.Fatalf("load: %v", err)
 	}

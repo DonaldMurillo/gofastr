@@ -1,10 +1,9 @@
 package hosttest
 
 import (
-	"context"
 	"testing"
 
-	"github.com/chromedp/cdproto/input"
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 	"github.com/chromedp/chromedp"
 	"github.com/chromedp/chromedp/kb"
 )
@@ -25,21 +24,16 @@ func TestCancelledEnterKeepsCombobox(t *testing.T) {
 				}
 				ctx := comboboxLinkPage(t, server, rows, "", beforeBoot...)
 				recordComboboxHistory(t, ctx)
-				enter := chromedp.ActionFunc(func(ctx context.Context) error {
-					if err := input.DispatchKeyEvent(input.KeyRawDown).WithKey("Enter").WithCode("Enter").WithWindowsVirtualKeyCode(13).Do(ctx); err != nil {
-						return err
-					}
-					return input.DispatchKeyEvent(input.KeyUp).WithKey("Enter").WithCode("Enter").WithWindowsVirtualKeyCode(13).Do(ctx)
-				})
+				enter := rawEnter()
 				if listener == "input" {
-					if err := chromedp.Run(ctx, chromedp.Evaluate(`pickedInput.addEventListener('keydown', `+cancel+`);`, nil)); err != nil {
+					if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`pickedInput.addEventListener('keydown', `+cancel+`);`)); err != nil {
 						t.Fatal(err)
 					}
 				}
-				if err := chromedp.Run(ctx,
+				if err := chromedp.Do(ctx,
 					chromedp.KeyEvent(kb.Home),
-					chromedp.Evaluate(`window.enterInputValue = pickedInput.value; window.enterActiveOption = pickedInput.getAttribute('aria-activedescendant')`, nil),
-					chromedp.Poll(`!!enterActiveOption && !!document.getElementById(enterActiveOption).getAttribute('href')`, nil),
+					chromedp.Evaluate[chromedp.Void](`window.enterInputValue = pickedInput.value; window.enterActiveOption = pickedInput.getAttribute('aria-activedescendant')`),
+					chromedp.Poll[chromedp.Void](`!!enterActiveOption && !!document.getElementById(enterActiveOption).getAttribute('href')`),
 					enter,
 				); err != nil {
 					t.Fatal(err)
@@ -49,7 +43,7 @@ func TestCancelledEnterKeepsCombobox(t *testing.T) {
 					Pushes, Replaces, Navigations, Programmatic int
 					Trusted, Unchanged                          bool
 				}
-				if err := chromedp.Run(ctx, chromedp.Evaluate(`({
+				if err := chromedp.Do(ctx, chromedptest.EvalInto(`({
 					Path: location.pathname + location.search + location.hash,
 					Pushes: historyPushes, Replaces: historyReplaces, Navigations: navEvents,
 					Programmatic: programmaticPicks, Trusted: cancelledEnterTrusted,
@@ -61,10 +55,10 @@ func TestCancelledEnterKeepsCombobox(t *testing.T) {
 				if state.Path != "/" || state.Pushes != 0 || state.Replaces != 0 || state.Navigations != 0 || state.Programmatic != 0 || !state.Trusted || !state.Unchanged {
 					t.Fatalf("cancelled Enter changed the combobox or navigated: %+v", state)
 				}
-				if err := chromedp.Run(ctx,
-					chromedp.Evaluate(`window.cancelComboboxEnter = false`, nil),
+				if err := chromedp.Do(ctx,
+					chromedp.Evaluate[chromedp.Void](`window.cancelComboboxEnter = false`),
 					enter,
-					chromedp.Poll(`programmaticPicks === 1 && historyPushes === 1 && navEvents === 1`, nil),
+					chromedp.Poll[chromedp.Void](`programmaticPicks === 1 && historyPushes === 1 && navEvents === 1`),
 				); err != nil {
 					t.Fatalf("uncancelled Enter did not navigate once: %v", err)
 				}

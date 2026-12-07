@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/DonaldMurillo/gofastr/core/render"
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 	"github.com/chromedp/chromedp"
 	"github.com/chromedp/chromedp/kb"
 )
@@ -32,7 +33,7 @@ func TestComboboxIMEKeepsSurfaces(t *testing.T) {
 					})
 					ctx := behaviorPage(t, server)
 					if surface == "drawer" {
-						if err := chromedp.Run(ctx, chromedp.Click(`#open-drawer`), chromedp.WaitVisible(`#surface`)); err != nil {
+						if err := chromedp.Do(ctx, chromedp.Click(`#open-drawer`), chromedp.WaitVisible(`#surface`)); err != nil {
 							t.Fatal(err)
 						}
 					}
@@ -43,9 +44,9 @@ func TestComboboxIMEKeepsSurfaces(t *testing.T) {
 						t.Fatal("disclosure module did not load")
 					}
 					var intact bool
-					if err := chromedp.Run(ctx,
+					if err := chromedp.Do(ctx,
 						chromedp.Focus(`#ime`),
-						chromedp.Evaluate(fmt.Sprintf(`(() => {
+						chromedptest.EvalInto(fmt.Sprintf(`(() => {
 							const input = document.getElementById('ime'), list = document.getElementById('ime-listbox');
 							input.value = 'しらかば'; input.setAttribute('aria-expanded', '%t'); list.hidden = !%t;
 							const event = new KeyboardEvent('keydown', {key: 'Escape', bubbles: true, cancelable: true, %s});
@@ -59,12 +60,12 @@ func TestComboboxIMEKeepsSurfaces(t *testing.T) {
 					if !intact {
 						t.Fatal("IME Escape closed the enclosing surface or changed the combobox")
 					}
-					if err := chromedp.Run(ctx,
-						chromedp.Evaluate(`document.getElementById('ime').value = ''; document.getElementById('ime').focus();`, nil),
+					if err := chromedp.Do(ctx,
+						chromedp.Evaluate[chromedp.Void](`document.getElementById('ime').value = ''; document.getElementById('ime').focus();`),
 						chromedp.KeyEvent(kb.ArrowDown), chromedp.KeyEvent(kb.Escape),
-						chromedp.Poll(`document.getElementById('ime').getAttribute('aria-expanded') === 'false' && !!document.getElementById('surface')`, nil),
+						chromedp.Poll[chromedp.Void](`document.getElementById('ime').getAttribute('aria-expanded') === 'false' && !!document.getElementById('surface')`),
 						chromedp.KeyEvent(kb.Escape),
-						chromedp.Poll(`!document.getElementById('surface') || document.getElementById('surface').open === false`, nil),
+						chromedp.Poll[chromedp.Void](`!document.getElementById('surface') || document.getElementById('surface').open === false`),
 					); err != nil {
 						t.Fatal(err)
 					}

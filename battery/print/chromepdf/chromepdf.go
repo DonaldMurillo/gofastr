@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/battery/print"
+	"github.com/chromedp/cdproto/cdp"
 	"github.com/chromedp/cdproto/page"
 	"github.com/chromedp/chromedp"
 )
@@ -62,32 +63,32 @@ func (rd *renderer) RenderPDF(ctx context.Context, html string, p print.PageConf
 	defer cancel()
 	actx, acancel := chromedp.NewExecAllocator(ctx, allocOpts...)
 	defer acancel()
-	bctx, bcancel := chromedp.NewContext(actx,
-		chromedp.WithBrowserOption(chromedp.WithDialTimeout(rd.opts.Timeout)))
+	bctx, bcancel := chromedp.NewContext(actx)
 	defer bcancel()
 
 	w, h := paperInches(p)
 
 	var pdf []byte
-	err := chromedp.Run(bctx,
+	err := chromedp.Do(bctx,
 		chromedp.Navigate("about:blank"),
-		chromedp.ActionFunc(func(ctx context.Context) error {
+		chromedp.Func(func(ctx context.Context, _ *chromedp.Target) error {
 			return setContentAndWaitLoad(ctx, html)
 		}),
-		chromedp.ActionFunc(func(ctx context.Context) error {
-			var e error
-			pdf, _, e = page.PrintToPDF().
-				WithPrintBackground(true).
-				WithPreferCSSPageSize(true).
-				WithPaperWidth(w).
-				WithPaperHeight(h).
-				WithMarginTop(0).
-				WithMarginRight(0).
-				WithMarginBottom(0).
-				WithMarginLeft(0).
-				WithScale(rd.opts.Scale).
-				Do(ctx)
-			return e
+		chromedp.Func(func(ctx context.Context, t *chromedp.Target) error {
+			res, err := cdp.Call(ctx, t, page.PrintToPDF, page.PrintToPDFParams{
+				PrintBackground:   new(true),
+				PreferCSSPageSize: new(true),
+				PaperWidth:        w,
+				PaperHeight:       h,
+				MarginTop:         new(0.0),
+				MarginRight:       new(0.0),
+				MarginBottom:      new(0.0),
+				MarginLeft:        new(0.0),
+				Scale:             rd.opts.Scale,
+				GenerateTaggedPDF: new(false),
+			})
+			pdf = res.Data
+			return err
 		}),
 	)
 	if err != nil {
@@ -97,7 +98,7 @@ func (rd *renderer) RenderPDF(ctx context.Context, html string, p print.PageConf
 }
 
 func setContentAndWaitLoad(ctx context.Context, html string) error {
-	tree, err := page.GetFrameTree().Do(ctx)
+	tree, err := chromedp.Call(ctx, page.GetFrameTree, cdp.Empty{})
 	if err != nil {
 		return err
 	}
@@ -105,12 +106,14 @@ func setContentAndWaitLoad(ctx context.Context, html string) error {
 	defer stop()
 	loaded := make(chan struct{})
 	var once sync.Once
-	chromedp.ListenTarget(lctx, func(ev any) {
+	if err := chromedp.Listen(lctx, func(ev any) {
 		if _, ok := ev.(*page.EventLoadEventFired); ok {
 			once.Do(func() { close(loaded) })
 		}
-	})
-	if err := page.SetDocumentContent(tree.Frame.ID, html).Do(ctx); err != nil {
+	}); err != nil {
+		return err
+	}
+	if _, err := chromedp.Call(ctx, page.SetDocumentContent, page.SetDocumentContentParams{FrameID: tree.FrameTree.Frame.ID, HTML: html}); err != nil {
 		return err
 	}
 	select {

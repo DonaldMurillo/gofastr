@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 	"github.com/chromedp/chromedp"
 )
 
@@ -73,7 +74,7 @@ func TestE2E_GalleryDeeplinkRoundTripsThroughDecodeURIComponent(t *testing.T) {
 	b := startBehaviorServer(t, `<span id="dl">`+html.EscapeString(raw)+`</span>`)
 	ctx := behaviorPage(t, b)
 	var got map[string]string
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`(() => {
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(`(() => {
 		const out = {};
 		for (const pair of document.getElementById('dl').textContent.split('&')) {
 			const eq = pair.indexOf('=');

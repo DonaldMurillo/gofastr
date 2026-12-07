@@ -109,9 +109,9 @@ func TestPrefetchedBarePageLeavesShell(t *testing.T) {
 				"/bare": {inner: okPage(`<p id="bare">BARE</p>`)},
 			})
 			ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
-			if err := chromedp.Run(ctx,
+			if err := chromedp.Do(ctx,
 				chromedp.Navigate(s.srv.URL+"/hub"),
-				chromedp.WaitVisible(`#hub`, chromedp.ByID),
+				chromedp.WaitVisible(chromedp.ID(`hub`)),
 			); err != nil {
 				t.Fatal(err)
 			}
@@ -124,11 +124,11 @@ func TestPrefetchedBarePageLeavesShell(t *testing.T) {
 			}
 			time.Sleep(200 * time.Millisecond)
 			var shells int
-			if err := chromedp.Run(ctx,
-				chromedp.Evaluate(`document.getElementById('to-bare').click()`, nil),
-				chromedp.WaitVisible(`#bare`, chromedp.ByID),
+			if err := chromedp.Do(ctx,
+				chromedp.Evaluate[chromedp.Void](`document.getElementById('to-bare').click()`),
+				chromedp.WaitVisible(chromedp.ID(`bare`)),
 				chromedp.Sleep(300*time.Millisecond),
-				chromedp.Evaluate(`document.querySelectorAll('[data-cui-layout-key]').length`, &shells),
+				chromedptest.EvalInto(`document.querySelectorAll('[data-cui-layout-key]').length`, &shells),
 			); err != nil {
 				t.Fatal(err)
 			}
@@ -155,17 +155,17 @@ func TestCrossChainErrorPageNotCached(t *testing.T) {
 	})
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
 	var text string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(s.srv.URL+"/hub"),
-		chromedp.WaitVisible(`#hub`, chromedp.ByID),
-		chromedp.Evaluate(`document.getElementById('to-oops').click()`, nil),
-		chromedp.WaitVisible(`#to-other`, chromedp.ByID),
-		chromedp.Evaluate(`document.getElementById('to-other').click()`, nil),
-		chromedp.WaitNotPresent(`#to-other`, chromedp.ByID),
-		chromedp.Evaluate(`history.back()`, nil),
-		chromedp.WaitVisible(`#to-other`, chromedp.ByID),
+		chromedp.WaitVisible(chromedp.ID(`hub`)),
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('to-oops').click()`),
+		chromedp.WaitVisible(chromedp.ID(`to-other`)),
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('to-other').click()`),
+		chromedp.WaitNotPresent(chromedp.ID(`to-other`)),
+		chromedp.Evaluate[chromedp.Void](`history.back()`),
+		chromedp.WaitVisible(chromedp.ID(`to-other`)),
 		chromedp.Sleep(300*time.Millisecond),
-		chromedp.Text(`#m`, &text, chromedp.ByID),
+		chromedptest.Into(&text, chromedp.Text(chromedp.ID(`m`))),
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -184,15 +184,15 @@ func TestNavSessionChangeClearsCache(t *testing.T) {
 		"/b": {inner: okPage(`<p id="m">PAGE-B</p>`), header: http.Header{"X-Gofastr-Session": {"fresh-id"}}},
 	})
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(s.srv.URL+"/"),
-		chromedp.WaitVisible(`#to-a`, chromedp.ByID),
-		chromedp.Evaluate(`document.getElementById('to-a').click()`, nil),
-		chromedp.WaitVisible(`#to-b`, chromedp.ByID),
-		chromedp.Evaluate(`document.getElementById('to-b').click()`, nil),
-		chromedp.WaitNotPresent(`#to-b`, chromedp.ByID),
-		chromedp.Evaluate(`history.back()`, nil),
-		chromedp.WaitVisible(`#to-b`, chromedp.ByID),
+		chromedp.WaitVisible(chromedp.ID(`to-a`)),
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('to-a').click()`),
+		chromedp.WaitVisible(chromedp.ID(`to-b`)),
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('to-b').click()`),
+		chromedp.WaitNotPresent(chromedp.ID(`to-b`)),
+		chromedp.Evaluate[chromedp.Void](`history.back()`),
+		chromedp.WaitVisible(chromedp.ID(`to-b`)),
 		chromedp.Sleep(300*time.Millisecond),
 	); err != nil {
 		t.Fatal(err)

@@ -17,18 +17,18 @@ func testFailedPanel(t *testing.T, envelope bool) {
 	t.Helper()
 	server := startInterceptStackServer(t)
 	ctx := chromedptest.Context(t)
-	if err := chromedp.Run(ctx, chromedp.Navigate(server.srv.URL+"/rec/a")); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Navigate(server.srv.URL+"/rec/a")); err != nil {
 		t.Fatal(err)
 	}
 	if !pollTrue(ctx, `!!window.__gofastr?.loadedModules?.intercept`) {
 		t.Fatal("intercept did not load")
 	}
 	if envelope {
-		if err := chromedp.Run(ctx, chromedp.Evaluate(`document.querySelector('main').insertAdjacentHTML('beforeend', '<aside data-cui-outlet="site#aside"></aside>')`, nil)); err != nil {
+		if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`document.querySelector('main').insertAdjacentHTML('beforeend', '<aside data-cui-outlet="site#aside"></aside>')`)); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`(() => {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`(() => {
 		const original = window.fetch;
 		let fail = true;
 		window.__panelFetches = 0;
@@ -40,20 +40,20 @@ func testFailedPanel(t *testing.T, envelope bool) {
 			}
 			return original.apply(this, arguments);
 		};
-	})()`, nil), chromedp.Click(`#to-panel`, chromedp.ByID)); err != nil {
+	})()`), chromedp.Click(chromedp.ID(`to-panel`))); err != nil {
 		t.Fatal(err)
 	}
 	if !pollTrue(ctx, `!!document.getElementById('cui-nav-toast') && location.pathname === '/rec/a'`) {
 		t.Fatal("failed list navigation did not restore the record page")
 	}
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`window.__gofastr.navigate('/list'); true`, nil)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`window.__gofastr.navigate('/list'); true`)); err != nil {
 		t.Fatal(err)
 	}
 	if !pollTrue(ctx, `!!document.getElementById('plain-screen')`) {
 		t.Fatal("ordinary list navigation did not land")
 	}
 	var fetches int
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`window.__panelFetches`, &fetches)); err != nil {
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(`window.__panelFetches`, &fetches)); err != nil {
 		t.Fatal(err)
 	}
 	if fetches != 0 {

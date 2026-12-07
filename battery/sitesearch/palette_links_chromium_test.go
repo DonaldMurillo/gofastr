@@ -13,7 +13,6 @@ import (
 	"github.com/DonaldMurillo/gofastr/core-ui/runtime"
 	_ "github.com/DonaldMurillo/gofastr/framework/headless"
 	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
-	"github.com/chromedp/cdproto/cdp"
 	"github.com/chromedp/cdproto/input"
 	"github.com/chromedp/cdproto/target"
 	"github.com/chromedp/chromedp"
@@ -48,13 +47,13 @@ func TestPaletteMiddleClickOpensTab(t *testing.T) {
 	server := httptest.NewServer(mux)
 	t.Cleanup(server.Close)
 	ctx := chromedptest.Context(t)
-	if err := chromedp.Run(ctx, chromedp.Navigate(server.URL), chromedp.Poll(`!!window.__gofastr._sitesearch`, nil),
-		chromedp.SendKeys(`#q`, "birch"), chromedp.Poll(`document.querySelectorAll('#lb [role="option"]').length === 3`, nil)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Navigate(server.URL), chromedp.Poll[chromedp.Void](`!!window.__gofastr._sitesearch`),
+		chromedp.SendKeys(`#q`, "birch"), chromedp.Poll[chromedp.Void](`document.querySelectorAll('#lb [role="option"]').length === 3`)); err != nil {
 		t.Fatal(err)
 	}
 	for index, path := range []string{"/birch", "/birch#leaves", "/search?q=birch"} {
 		var point []float64
-		if err := chromedp.Run(ctx, chromedp.Evaluate(fmt.Sprintf(`(() => { const row = document.querySelectorAll('#lb [role="option"]')[%d]; const rect = row.firstElementChild.getBoundingClientRect(); return [rect.x + rect.width / 2, rect.y + rect.height / 2]; })()`, index), &point)); err != nil {
+		if err := chromedp.Do(ctx, chromedptest.EvalInto(fmt.Sprintf(`(() => { const row = document.querySelectorAll('#lb [role="option"]')[%d]; const rect = row.firstElementChild.getBoundingClientRect(); return [rect.x + rect.width / 2, rect.y + rect.height / 2]; })()`, index), &point)); err != nil {
 			t.Fatal(err)
 		}
 		waitCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
@@ -67,9 +66,9 @@ func TestPaletteMiddleClickOpensTab(t *testing.T) {
 				}
 			}
 		})
-		err := chromedp.Run(ctx, chromedp.ActionFunc(func(ctx context.Context) error {
-			for _, eventType := range []input.MouseType{input.MousePressed, input.MouseReleased} {
-				if err := input.DispatchMouseEvent(eventType, point[0], point[1]).WithButton(input.Middle).WithClickCount(1).Do(ctx); err != nil {
+		err := chromedp.Do(ctx, chromedp.Func(func(ctx context.Context, _ *chromedp.Target) error {
+			for _, eventType := range []input.DispatchMouseEventType{input.DispatchMouseEventTypeMousePressed, input.DispatchMouseEventTypeMouseReleased} {
+				if err := chromedp.Do(ctx, chromedptest.Send(input.DispatchMouseEvent, input.DispatchMouseEventParams{Type: eventType, X: point[0], Y: point[1], Button: input.MouseButtonMiddle, ClickCount: 1})); err != nil {
 					return err
 				}
 			}
@@ -83,7 +82,7 @@ func TestPaletteMiddleClickOpensTab(t *testing.T) {
 		case targetID := <-opened:
 			if targetID == "" {
 				t.Errorf("middle-click did not open %s", path)
-			} else if err := target.CloseTarget(targetID).Do(cdp.WithExecutor(ctx, chromedp.FromContext(ctx).Browser)); err != nil {
+			} else if _, err := chromedp.CallBrowser(ctx, target.CloseTarget, target.CloseTargetParams{TargetID: targetID}); err != nil {
 				t.Error(err)
 			}
 		case <-waitCtx.Done():
@@ -92,13 +91,13 @@ func TestPaletteMiddleClickOpensTab(t *testing.T) {
 		cancel()
 	}
 	var intact bool
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`window.picks.length === 0 && document.getElementById('q').value === 'birch' && [...document.querySelectorAll('#lb [role="option"]')].every(row => row.matches('a[href][tabindex="-1"]') && row.parentElement.matches('li[role="none"]'))`, &intact)); err != nil {
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(`window.picks.length === 0 && document.getElementById('q').value === 'birch' && [...document.querySelectorAll('#lb [role="option"]')].every(row => row.matches('a[href][tabindex="-1"]') && row.parentElement.matches('li[role="none"]'))`, &intact)); err != nil {
 		t.Fatal(err)
 	}
 	if !intact {
 		t.Error("result links changed the picker or lost native option semantics")
 	}
-	if err := chromedp.Run(ctx, chromedp.Click(`#lb [role="option"] span`), chromedp.Poll(`window.picks.length === 1 && window.picks[0] === '/birch'`, nil)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Click(`#lb [role="option"] span`), chromedp.Poll[chromedp.Void](`window.picks.length === 1 && window.picks[0] === '/birch'`)); err != nil {
 		t.Fatal(err)
 	}
 }

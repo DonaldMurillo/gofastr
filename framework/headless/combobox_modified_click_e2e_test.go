@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/chromedp/cdproto/cdp"
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 	"github.com/chromedp/cdproto/input"
 	"github.com/chromedp/cdproto/target"
 	"github.com/chromedp/chromedp"
@@ -25,16 +25,16 @@ func TestComboboxMiddleClickOpensTab(t *testing.T) {
 		t.Fatal("combobox module did not load")
 	}
 	var point struct{ X, Y float64 }
-	if err := chromedp.Run(ctx,
-		chromedp.Click(`#links`, chromedp.ByID),
-		chromedp.Evaluate(`window.picks = 0; window.__gofastr.navigate = () => window.picks++;`, nil),
-		chromedp.Evaluate(`(() => { const box = document.querySelector('#links-listbox [role="option"] span').getBoundingClientRect(); return {X: box.x + box.width / 2, Y: box.y + box.height / 2}; })()`, &point),
+	if err := chromedp.Do(ctx,
+		chromedp.Click(chromedp.ID(`links`)),
+		chromedp.Evaluate[chromedp.Void](`window.picks = 0; window.__gofastr.navigate = () => window.picks++;`),
+		chromedptest.EvalInto(`(() => { const box = document.querySelector('#links-listbox [role="option"] span').getBoundingClientRect(); return {X: box.x + box.width / 2, Y: box.y + box.height / 2}; })()`, &point),
 	); err != nil {
 		t.Fatal(err)
 	}
 	if directory := os.Getenv("GOFASTR_SCREENSHOT_DIR"); directory != "" {
 		var image []byte
-		if err := chromedp.Run(ctx, chromedp.FullScreenshot(&image, 90)); err != nil {
+		if err := chromedp.Do(ctx, chromedptest.Into(&image, chromedp.FullScreenshot(90))); err != nil {
 			t.Fatal(err)
 		}
 		if err := os.WriteFile(filepath.Join(directory, "combobox-links.png"), image, 0600); err != nil {
@@ -59,11 +59,11 @@ func TestComboboxMiddleClickOpensTab(t *testing.T) {
 			}
 		}
 	})
-	if err := chromedp.Run(ctx, chromedp.ActionFunc(func(ctx context.Context) error {
-		if err := input.DispatchMouseEvent(input.MousePressed, point.X, point.Y).WithButton(input.Middle).WithClickCount(1).Do(ctx); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Func(func(ctx context.Context, _ *chromedp.Target) error {
+		if err := chromedp.Do(ctx, chromedptest.Send(input.DispatchMouseEvent, input.DispatchMouseEventParams{Type: input.DispatchMouseEventTypeMousePressed, X: point.X, Y: point.Y, Button: input.MouseButtonMiddle, ClickCount: 1})); err != nil {
 			return err
 		}
-		return input.DispatchMouseEvent(input.MouseReleased, point.X, point.Y).WithButton(input.Middle).WithClickCount(1).Do(ctx)
+		return chromedp.Do(ctx, chromedptest.Send(input.DispatchMouseEvent, input.DispatchMouseEventParams{Type: input.DispatchMouseEventTypeMouseReleased, X: point.X, Y: point.Y, Button: input.MouseButtonMiddle, ClickCount: 1}))
 	})); err != nil {
 		t.Fatal(err)
 	}
@@ -72,20 +72,21 @@ func TestComboboxMiddleClickOpensTab(t *testing.T) {
 		if targetID == "" {
 			t.Fatal("middle-click did not open the option destination")
 		}
-		defer chromedp.Run(ctx, chromedp.ActionFunc(func(ctx context.Context) error {
-			return target.CloseTarget(targetID).Do(cdp.WithExecutor(ctx, chromedp.FromContext(ctx).Browser))
+		defer chromedp.Do(ctx, chromedp.Func(func(ctx context.Context, _ *chromedp.Target) error {
+			_, err := chromedp.CallBrowser(ctx, target.CloseTarget, target.CloseTargetParams{TargetID: targetID})
+			return err
 		}))
 	case <-waitCtx.Done():
 		t.Fatal("middle-click did not open the option destination")
 	}
 	var untouched bool
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`window.picks === 0 && document.getElementById('links').value === '' && document.activeElement.id === 'links' && document.querySelector('#links-listbox a[role="option"]').tabIndex === -1`, &untouched)); err != nil {
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(`window.picks === 0 && document.getElementById('links').value === '' && document.activeElement.id === 'links' && document.querySelector('#links-listbox a[role="option"]').tabIndex === -1`, &untouched)); err != nil {
 		t.Fatal(err)
 	}
 	if !untouched {
 		t.Fatal("native navigation picked a value or moved combobox focus")
 	}
-	if err := chromedp.Run(ctx, chromedp.KeyEvent(kb.ArrowDown), chromedp.KeyEvent(kb.Enter), chromedp.Poll(`window.picks === 1 && document.getElementById('links').value === 'Birch'`, nil)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.KeyEvent(kb.ArrowDown), chromedp.KeyEvent(kb.Enter), chromedp.Poll[chromedp.Void](`window.picks === 1 && document.getElementById('links').value === 'Birch'`)); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -98,12 +99,12 @@ func TestComboboxKeepsModifiedLinks(t *testing.T) {
 	if !pollTrue(ctx, comboboxLoaded) {
 		t.Fatal("combobox module did not load")
 	}
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`window.picks = 0; window.__gofastr.navigate = () => window.picks++;`, nil)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`window.picks = 0; window.__gofastr.navigate = () => window.picks++;`)); err != nil {
 		t.Fatal(err)
 	}
 	for _, modifiers := range []string{`metaKey: true`, `ctrlKey: true`, `shiftKey: true`, `altKey: true`, `button: 1`, `button: 2`} {
 		var preserved bool
-		if err := chromedp.Run(ctx, chromedp.Evaluate(`(() => {
+		if err := chromedp.Do(ctx, chromedptest.EvalInto(`(() => {
 			const event = new MouseEvent('click', {bubbles: true, cancelable: true, `+modifiers+`});
 			let prevented;
 			window.addEventListener('click', e => { prevented = e.defaultPrevented; e.preventDefault(); }, {once: true});
@@ -117,7 +118,7 @@ func TestComboboxKeepsModifiedLinks(t *testing.T) {
 		}
 	}
 	var picked bool
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`(() => {
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(`(() => {
 		const event = new MouseEvent('click', {bubbles: true, cancelable: true});
 		document.querySelector('#links-listbox [role="option"]').dispatchEvent(event);
 		return event.defaultPrevented && window.picks === 1 && document.getElementById('links').value === 'Cedar';

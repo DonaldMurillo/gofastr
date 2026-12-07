@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 	"github.com/chromedp/cdproto/emulation"
-	"github.com/chromedp/cdproto/input"
 	"github.com/chromedp/chromedp"
 	"github.com/chromedp/chromedp/kb"
 )
@@ -24,13 +24,13 @@ func TestDateRangeUsesGregorian(t *testing.T) {
 					Range:  &DateRange{StartName: "arrival", EndName: "departure", Start: "2026-05-03"},
 					Island: Island{Endpoint: "/island/cal", Signal: "stay-cal"}}
 			})
-			dpRun(t, ctx, chromedp.Evaluate(fmt.Sprintf(`document.documentElement.lang = %q`, language), nil),
-				chromedp.Click(`[data-hui-date="2026-11-12"]`, chromedp.ByQuery))
+			dpRun(t, ctx, chromedp.Evaluate[chromedp.Void](fmt.Sprintf(`document.documentElement.lang = %q`, language)),
+				chromedp.Click(chromedp.CSS(`[data-hui-date="2026-11-12"]`)))
 			if !pollTrue(ctx, `document.getElementById('stay-status').textContent.includes(
 				document.documentElement.lang ? new Date('2026-05-03T00:00:00Z').toLocaleDateString(
 				  document.documentElement.lang, {dateStyle:'full', timeZone:'UTC', calendar:'gregory'}) : '2026-05-03')`) {
 				var status string
-				dpRun(t, ctx, chromedp.Text(`#stay-status`, &status, chromedp.ByQuery))
+				dpRun(t, ctx, chromedptest.Into(&status, chromedp.Text(chromedp.CSS(`#stay-status`))))
 				t.Fatalf("range announcement uses another calendar or host locale: %q", status)
 			}
 		})
@@ -79,20 +79,20 @@ func datePickerServerWith(t *testing.T, props func(month string) DatePickerProps
 	return ctx
 }
 
-func dpRun(t *testing.T, ctx context.Context, actions ...chromedp.Action) {
+func dpRun(t *testing.T, ctx context.Context, actions ...chromedp.Action[chromedp.Void]) {
 	t.Helper()
-	if err := chromedp.Run(ctx, actions...); err != nil {
+	if err := chromedp.Do(ctx, actions...); err != nil {
 		t.Fatal(err)
 	}
 }
 
-func dpKey(key string) chromedp.Action {
+func dpKey(key string) chromedp.Action[chromedp.Void] {
 	return chromedp.KeyEvent(key)
 }
 
 // dpShiftKey sends key with Shift held, the year jump's chord.
-func dpShiftKey(key string) chromedp.Action {
-	return chromedp.KeyEvent(key, chromedp.KeyModifiers(input.ModifierShift))
+func dpShiftKey(key string) chromedp.Action[chromedp.Void] {
+	return chromedp.KeyEvent(key, chromedp.KeyModifiers(chromedp.ModifierShift))
 }
 
 // The issue's bar: selecting a day round-trips. A click writes the day
@@ -108,7 +108,7 @@ func TestE2E_DatePickerSelectingADayRoundTrips(t *testing.T) {
 			Island: Island{Endpoint: "/island/cal", Signal: "due-cal"}}
 	})
 
-	dpRun(t, ctx, chromedp.Click(`[data-hui-date="2026-11-12"]`, chromedp.ByQuery))
+	dpRun(t, ctx, chromedp.Click(chromedp.CSS(`[data-hui-date="2026-11-12"]`)))
 	if !pollTrue(ctx, `document.getElementById('due').value === '2026-11-12' &&
 		document.querySelector('[data-hui-date="2026-11-12"]').closest('td').getAttribute('aria-selected') === 'true' &&
 		document.querySelector('[data-hui-date="2026-11-02"]').closest('td').getAttribute('aria-selected') === 'false'`) {
@@ -119,13 +119,13 @@ func TestE2E_DatePickerSelectingADayRoundTrips(t *testing.T) {
 	}
 
 	// A refused day stays reachable but picks nothing.
-	dpRun(t, ctx, chromedp.Click(`[data-hui-date="2026-11-20"]`, chromedp.ByQuery))
+	dpRun(t, ctx, chromedp.Click(chromedp.CSS(`[data-hui-date="2026-11-20"]`)))
 	if !pollTrue(ctx, `document.getElementById('due').value === '2026-11-12'`) {
 		t.Fatal("a disabled day was picked")
 	}
 
 	// Arrows move focus a day and a week, and the tab stop follows.
-	dpRun(t, ctx, chromedp.Focus(`[data-hui-date="2026-11-12"]`, chromedp.ByQuery), dpKey(kb.ArrowRight), dpKey(kb.ArrowDown))
+	dpRun(t, ctx, chromedp.Focus(chromedp.CSS(`[data-hui-date="2026-11-12"]`)), dpKey(kb.ArrowRight), dpKey(kb.ArrowDown))
 	if !pollTrue(ctx, `document.activeElement.getAttribute('data-hui-date') === '2026-11-20' &&
 		document.activeElement.getAttribute('tabindex') === '0' &&
 		document.querySelectorAll('#due-calendar [tabindex="0"]').length === 1`) {
@@ -170,7 +170,7 @@ func TestE2E_DatePickerSelectingADayRoundTrips(t *testing.T) {
 	}
 
 	// A mouse on the nav anchor keeps focus on it across the swap.
-	dpRun(t, ctx, chromedp.Click(`[data-hui-datepicker-nav="next-year"]`, chromedp.ByQuery))
+	dpRun(t, ctx, chromedp.Click(chromedp.CSS(`[data-hui-datepicker-nav="next-year"]`)))
 	if !pollTrue(ctx, `document.getElementById('due-caption').textContent === 'December 2026' &&
 		document.activeElement.getAttribute('data-hui-datepicker-nav') === 'next-year' &&
 		document.querySelector('[data-hui-date="2026-12-19"]').closest('td').getAttribute('aria-selected') === 'true'`) {
@@ -178,7 +178,7 @@ func TestE2E_DatePickerSelectingADayRoundTrips(t *testing.T) {
 	}
 
 	// Typing a date in the native input moves the mark with it.
-	dpRun(t, ctx, chromedp.Evaluate(`(() => { const i = document.getElementById('due'); i.value = '2026-12-03'; i.dispatchEvent(new Event('input', {bubbles: true})); })()`, nil))
+	dpRun(t, ctx, chromedp.Evaluate[chromedp.Void](`(() => { const i = document.getElementById('due'); i.value = '2026-12-03'; i.dispatchEvent(new Event('input', {bubbles: true})); })()`))
 	if !pollTrue(ctx, `document.querySelector('[data-hui-date="2026-12-03"]').closest('td').getAttribute('aria-selected') === 'true' &&
 		document.querySelector('[data-hui-date="2026-12-19"]').closest('td').getAttribute('aria-selected') === 'false'`) {
 		t.Fatal("a typed date did not move the grid's mark")
@@ -187,14 +187,14 @@ func TestE2E_DatePickerSelectingADayRoundTrips(t *testing.T) {
 	// The round trip: the host form posts the native input's value.
 	// The announcement lands in the unstyled status region and moves
 	// what is under it, so the click on Save waits for it.
-	dpRun(t, ctx, chromedp.Click(`[data-hui-date="2026-12-24"]`, chromedp.ByQuery))
+	dpRun(t, ctx, chromedp.Click(chromedp.CSS(`[data-hui-date="2026-12-24"]`)))
 	if !pollTrue(ctx, `document.getElementById('due-status').textContent === 'Thursday, December 24, 2026 selected.'`) {
 		t.Fatal("the last pick was not announced")
 	}
-	dpRun(t, ctx, chromedp.Click(`#save`, chromedp.ByID))
+	dpRun(t, ctx, chromedp.Click(chromedp.ID(`save`)))
 	if !pollTrue(ctx, `!!document.getElementById('got') && document.getElementById('got').textContent === 'due_on=2026-12-24'`) {
 		var got string
-		_ = chromedp.Run(ctx, chromedp.Evaluate(`document.body ? document.body.innerText : ''`, &got))
+		_ = chromedp.Do(ctx, chromedptest.EvalInto(`document.body ? document.body.innerText : ''`, &got))
 		t.Fatalf("the form did not post the picked date; the page says %q", got)
 	}
 }
@@ -209,12 +209,12 @@ func TestE2E_DatePickerPicksARange(t *testing.T) {
 			Month:  orDefault(month, "2026-11"),
 			Island: Island{Endpoint: "/island/cal", Signal: "stay-cal"}}
 	})
-	dpRun(t, ctx, chromedp.Click(`[data-hui-date="2026-11-10"]`, chromedp.ByQuery))
+	dpRun(t, ctx, chromedp.Click(chromedp.CSS(`[data-hui-date="2026-11-10"]`)))
 	if !pollTrue(ctx, `document.getElementById('stay-start').value === '2026-11-10' && document.getElementById('stay-end').value === '' &&
 		document.getElementById('stay-status').textContent === 'Tuesday, November 10, 2026 selected. Choose the end date.'`) {
 		t.Fatal("the first pick did not set the start and ask for the end")
 	}
-	dpRun(t, ctx, chromedp.Click(`[data-hui-date="2026-11-13"]`, chromedp.ByQuery))
+	dpRun(t, ctx, chromedp.Click(chromedp.CSS(`[data-hui-date="2026-11-13"]`)))
 	if !pollTrue(ctx, `document.getElementById('stay-end').value === '2026-11-13' &&
 		document.querySelector('[data-hui-date="2026-11-11"]').closest('td').getAttribute('data-hui-datepicker-range') === 'inside' &&
 		document.querySelector('[data-hui-date="2026-11-13"]').closest('td').getAttribute('data-hui-datepicker-range') === 'end' &&
@@ -222,23 +222,23 @@ func TestE2E_DatePickerPicksARange(t *testing.T) {
 		document.getElementById('stay-status').textContent === 'Tuesday, November 10, 2026 to Friday, November 13, 2026 selected.'`) {
 		t.Fatal("the second pick did not set the end and mark the range")
 	}
-	dpRun(t, ctx, chromedp.Click(`[data-hui-date="2026-11-05"]`, chromedp.ByQuery))
+	dpRun(t, ctx, chromedp.Click(chromedp.CSS(`[data-hui-date="2026-11-05"]`)))
 	if !pollTrue(ctx, `document.getElementById('stay-start').value === '2026-11-05' && document.getElementById('stay-end').value === '' &&
 		document.querySelectorAll('#stay-calendar td[aria-selected="true"]').length === 1`) {
 		t.Fatal("a pick after a whole range did not restart it")
 	}
 	// The end in the next month: the range crosses the swap.
-	dpRun(t, ctx, chromedp.Click(`[data-hui-datepicker-nav="next-month"]`, chromedp.ByQuery))
+	dpRun(t, ctx, chromedp.Click(chromedp.CSS(`[data-hui-datepicker-nav="next-month"]`)))
 	if !pollTrue(ctx, `document.getElementById('stay-caption').textContent === 'December 2026'`) {
 		t.Fatal("the next-month anchor did not swap December in")
 	}
-	dpRun(t, ctx, chromedp.Click(`[data-hui-date="2026-12-02"]`, chromedp.ByQuery))
+	dpRun(t, ctx, chromedp.Click(chromedp.CSS(`[data-hui-date="2026-12-02"]`)))
 	if !pollTrue(ctx, `document.getElementById('stay-end').value === '2026-12-02' &&
 		document.querySelector('[data-hui-date="2026-12-01"]').closest('td').getAttribute('data-hui-datepicker-range') === 'inside' &&
 		document.getElementById('stay-status').textContent === 'Thursday, November 5, 2026 to Wednesday, December 2, 2026 selected.'`) {
 		t.Fatal("an end in the next month did not mark the days before it")
 	}
-	dpRun(t, ctx, chromedp.Click(`#save`, chromedp.ByID))
+	dpRun(t, ctx, chromedp.Click(chromedp.ID(`save`)))
 	if !pollTrue(ctx, `!!document.getElementById('got') && document.getElementById('got').textContent === 'check_in=2026-11-05&check_out=2026-12-02'`) {
 		t.Fatal("the form did not post the range")
 	}
@@ -258,7 +258,7 @@ func TestE2E_DatePickerKeysFollowTheDirection(t *testing.T) {
 	at := func(want string) bool {
 		return pollTrue(ctx, `document.activeElement.getAttribute('data-hui-date') === '`+want+`'`)
 	}
-	dpRun(t, ctx, chromedp.Focus(`[data-hui-date="2026-11-11"]`, chromedp.ByQuery), dpKey(kb.ArrowLeft))
+	dpRun(t, ctx, chromedp.Focus(chromedp.CSS(`[data-hui-date="2026-11-11"]`)), dpKey(kb.ArrowLeft))
 	if !at("2026-11-12") {
 		t.Fatal("ArrowLeft on a right-to-left page did not move to the next day")
 	}
@@ -287,7 +287,7 @@ func TestE2E_DatePickerKeepsUpWithTheReader(t *testing.T) {
 			Month: orDefault(month, "2026-11"), Max: "2027-03-31",
 			Island: Island{Endpoint: "/island/cal", Signal: "due-cal"}}
 	}, 400*time.Millisecond, "")
-	dpRun(t, ctx, chromedp.Focus(`[data-hui-date="2026-11-15"]`, chromedp.ByQuery),
+	dpRun(t, ctx, chromedp.Focus(chromedp.CSS(`[data-hui-date="2026-11-15"]`)),
 		dpKey(kb.PageDown), dpKey(kb.PageDown), dpKey(kb.PageDown))
 	if !pollTrue(ctx, `document.getElementById('due-caption').textContent === 'February 2027' &&
 		document.activeElement.getAttribute('data-hui-date') === '2027-02-15'`) {
@@ -306,18 +306,18 @@ func TestE2E_DatePickerKeepsUpWithTheReader(t *testing.T) {
 		t.Fatal("a key toward a month past Max moved the calendar or lost focus")
 	}
 	// ArrowRight from the month's last day crosses into the next.
-	dpRun(t, ctx, chromedp.Focus(`[data-hui-date="2027-03-31"]`, chromedp.ByQuery), dpKey(kb.ArrowUp), dpKey(kb.PageUp))
+	dpRun(t, ctx, chromedp.Focus(chromedp.CSS(`[data-hui-date="2027-03-31"]`)), dpKey(kb.ArrowUp), dpKey(kb.PageUp))
 	if !pollTrue(ctx, `document.activeElement.getAttribute('data-hui-date') === '2027-02-24'`) {
 		t.Fatal("ArrowUp then PageUp did not land on February 24")
 	}
-	dpRun(t, ctx, chromedp.Focus(`[data-hui-date="2027-02-28"]`, chromedp.ByQuery), dpKey(kb.ArrowRight))
+	dpRun(t, ctx, chromedp.Focus(chromedp.CSS(`[data-hui-date="2027-02-28"]`)), dpKey(kb.ArrowRight))
 	if !pollTrue(ctx, `document.getElementById('due-caption').textContent === 'March 2027' &&
 		document.activeElement.getAttribute('data-hui-date') === '2027-03-01'`) {
 		t.Fatal("ArrowRight from February 28 did not cross into March 1")
 	}
 	// The reader leaves for the input while a month loads.
-	dpRun(t, ctx, chromedp.Focus(`[data-hui-date="2027-03-01"]`, chromedp.ByQuery), dpKey(kb.PageUp),
-		chromedp.Focus(`#due`, chromedp.ByID))
+	dpRun(t, ctx, chromedp.Focus(chromedp.CSS(`[data-hui-date="2027-03-01"]`)), dpKey(kb.PageUp),
+		chromedp.Focus(chromedp.ID(`due`)))
 	if !pollTrue(ctx, `document.getElementById('due-caption').textContent === 'February 2027'`) {
 		t.Fatal("PageUp did not load February")
 	}
@@ -336,14 +336,14 @@ func TestE2E_DatePickerSaysAFailedMonth(t *testing.T) {
 			Month:  orDefault(month, "2026-11"),
 			Island: Island{Endpoint: "/island/cal", Signal: "due-cal"}}
 	}, 0, "2026-12")
-	dpRun(t, ctx, chromedp.Focus(`[data-hui-date="2026-11-15"]`, chromedp.ByQuery), dpKey(kb.PageDown))
+	dpRun(t, ctx, chromedp.Focus(chromedp.CSS(`[data-hui-date="2026-11-15"]`)), dpKey(kb.PageDown))
 	if !pollTrue(ctx, `document.body.innerText.includes('The month could not be loaded.')`) {
 		t.Fatal("a failed month was not said")
 	}
 	if !pollTrue(ctx, `document.getElementById('due-caption').textContent === 'November 2026'`) {
 		t.Fatal("a failed month changed the calendar")
 	}
-	dpRun(t, ctx, chromedp.Focus(`[data-hui-date="2026-11-15"]`, chromedp.ByQuery), dpKey(kb.PageUp))
+	dpRun(t, ctx, chromedp.Focus(chromedp.CSS(`[data-hui-date="2026-11-15"]`)), dpKey(kb.PageUp))
 	if !pollTrue(ctx, `document.getElementById('due-caption').textContent === 'October 2026'`) {
 		t.Fatal("the keys stopped working after a failed month")
 	}
@@ -366,9 +366,9 @@ func TestE2E_DatePickerChangesMonthWithoutScript(t *testing.T) {
 		})
 	})
 	ctx := behaviorBrowserCtx(t)
-	dpRun(t, ctx, emulation.SetScriptExecutionDisabled(true),
-		chromedp.Navigate(b.srv.URL+"/book"), chromedp.WaitVisible(`#ready`, chromedp.ByID),
-		chromedp.Click(`[data-hui-datepicker-nav="next-month"]`, chromedp.ByQuery))
+	dpRun(t, ctx, chromedptest.Send(emulation.SetScriptExecutionDisabled, emulation.SetScriptExecutionDisabledParams{Value: true}),
+		chromedp.Navigate(b.srv.URL+"/book"), chromedp.WaitVisible(chromedp.ID(`ready`)),
+		chromedp.Click(chromedp.CSS(`[data-hui-datepicker-nav="next-month"]`)))
 	if !pollTrue(ctx, `location.pathname + location.search === '/book?month=2026-12' &&
 		document.getElementById('due-caption').textContent === 'December 2026'`) {
 		t.Fatal("without script, the next-month anchor did not load December")

@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"testing"
 
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 	"github.com/chromedp/cdproto/emulation"
 	"github.com/chromedp/chromedp"
 )
@@ -22,25 +23,25 @@ func TestToastDismissRestoresFocus(t *testing.T) {
 						w.WriteHeader(http.StatusNoContent)
 					})
 				}))
-				if err := chromedp.Run(ctx, emulation.SetFocusEmulationEnabled(true)); err != nil {
+				if err := chromedp.Do(ctx, chromedptest.Send(emulation.SetFocusEmulationEnabled, emulation.SetFocusEmulationEnabledParams{Enabled: true})); err != nil {
 					t.Fatal(err)
 				}
 				if !pollTrue(ctx, controlsLoadedExpr(FeedbackBehaviorName)) {
 					t.Fatal("feedback did not load")
 				}
-				if err := chromedp.Run(ctx, chromedp.Evaluate(`document.getElementById('origin').focus();
+				if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`document.getElementById('origin').focus();
 					window.__firstToast = window.__gofastr.toast({title:'First', ttl:60000, action:{label:'Undo', attrs:{'data-cui-rpc':'/undo'}}});
 					window.__firstRow = document.querySelector('[data-hui-toast-id="' + window.__firstToast + '"]');
-					window.__firstTimer = window.__gofastr._toastTimers.get(window.__firstToast);`, nil)); err != nil {
+					window.__firstTimer = window.__gofastr._toastTimers.get(window.__firstToast);`)); err != nil {
 					t.Fatal(err)
 				}
 				if testCase.neighbor {
-					if err := chromedp.Run(ctx, chromedp.Evaluate(`window.__nextToast = window.__gofastr.toast({title:'Next'});`, nil)); err != nil {
+					if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`window.__nextToast = window.__gofastr.toast({title:'Next'});`)); err != nil {
 						t.Fatal(err)
 					}
 				}
-				if err := chromedp.Run(ctx,
-					chromedp.Evaluate(`window.__firstRow.querySelector('[data-hui-toast-`+control+`]').focus()`, nil),
+				if err := chromedp.Do(ctx,
+					chromedp.Evaluate[chromedp.Void](`window.__firstRow.querySelector('[data-hui-toast-`+control+`]').focus()`),
 					chromedp.KeyEvent("\r"),
 				); err != nil {
 					t.Fatal(err)
@@ -69,7 +70,7 @@ func TestToastDismissRestoresFocus(t *testing.T) {
 func focusEmulatedToastPage(t *testing.T, body string) context.Context {
 	t.Helper()
 	ctx := behaviorPage(t, startBehaviorServer(t, body))
-	if err := chromedp.Run(ctx, emulation.SetFocusEmulationEnabled(true)); err != nil {
+	if err := chromedp.Do(ctx, chromedptest.Send(emulation.SetFocusEmulationEnabled, emulation.SetFocusEmulationEnabledParams{Enabled: true})); err != nil {
 		t.Fatal(err)
 	}
 	if !pollTrue(ctx, controlsLoadedExpr(FeedbackBehaviorName)) {
@@ -80,14 +81,14 @@ func focusEmulatedToastPage(t *testing.T, body string) context.Context {
 
 func TestToastFocusSkipsUnavailableRows(t *testing.T) {
 	ctx := focusEmulatedToastPage(t, toastStackWithTemplate())
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`(() => {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`(() => {
 		window.__previous = window.__gofastr.toast({title:'Previous'});
 		const current = window.__gofastr.toast({title:'Current'});
 		const next = window.__gofastr.toast({title:'Unavailable'});
 		document.querySelector('[data-hui-toast-id="' + next + '"] button').disabled = true;
 		const control = document.querySelector('[data-hui-toast-id="' + current + '"] [data-hui-toast-dismiss]');
 		control.focus(); control.click();
-	})()`, nil)); err != nil {
+	})()`)); err != nil {
 		t.Fatal(err)
 	}
 	if !pollTrue(ctx, `document.activeElement === document.querySelector('[data-hui-toast-id="' + window.__previous + '"] [data-hui-toast-dismiss]')`) {
@@ -97,18 +98,18 @@ func TestToastFocusSkipsUnavailableRows(t *testing.T) {
 
 func TestToastRemovalRespectsNewFocus(t *testing.T) {
 	ctx := focusEmulatedToastPage(t, `<button id="origin">Origin</button><button id="other">Other</button>`+toastStackWithTemplate())
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`(() => { document.getElementById('origin').focus();
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`(() => { document.getElementById('origin').focus();
 		const id = window.__gofastr.toast({title:'Leaving'});
 		window.__row = document.querySelector('[data-hui-toast-id="' + id + '"]');
 		const dismiss = window.__row.querySelector('[data-hui-toast-dismiss]');
-		dismiss.focus(); dismiss.click(); document.getElementById('other').focus(); })()`, nil)); err != nil {
+		dismiss.focus(); dismiss.click(); document.getElementById('other').focus(); })()`)); err != nil {
 		t.Fatal(err)
 	}
 	if !pollTrue(ctx, `!window.__row.isConnected && document.activeElement.id === 'other'`) {
 		t.Fatal("dismissal stole focus moved outside during the exit")
 	}
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`(() => { const id = window.__gofastr.toast({title:'Timed', ttl:50});
-		window.__timed = document.querySelector('[data-hui-toast-id="' + id + '"]'); })()`, nil)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`(() => { const id = window.__gofastr.toast({title:'Timed', ttl:50});
+		window.__timed = document.querySelector('[data-hui-toast-id="' + id + '"]'); })()`)); err != nil {
 		t.Fatal(err)
 	}
 	if !pollTrue(ctx, `!window.__timed.isConnected && document.activeElement.id === 'other'`) {
@@ -118,10 +119,10 @@ func TestToastRemovalRespectsNewFocus(t *testing.T) {
 
 func TestToastCapacityPreservesFocus(t *testing.T) {
 	ctx := focusEmulatedToastPage(t, toastStackWithTemplate())
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`document.querySelector('[data-cui-toast-stack]').setAttribute('data-hui-toast-max', '1');
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`document.querySelector('[data-cui-toast-stack]').setAttribute('data-hui-toast-max', '1');
 		const id = window.__gofastr.toast({title:'First'});
 		document.querySelector('[data-hui-toast-id="' + id + '"] [data-hui-toast-dismiss]').focus();
-		window.__latest = window.__gofastr.toast({title:'Second'});`, nil)); err != nil {
+		window.__latest = window.__gofastr.toast({title:'Second'});`)); err != nil {
 		t.Fatal(err)
 	}
 	if !pollTrue(ctx, `document.activeElement === document.querySelector('[data-hui-toast-id="' + window.__latest + '"] [data-hui-toast-dismiss]')`) {

@@ -3,6 +3,7 @@ package headless
 import (
 	"testing"
 
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 	"github.com/chromedp/chromedp"
 )
 
@@ -18,7 +19,7 @@ func TestRuntimeToastUsesRoleOnly(t *testing.T) {
 				t.Fatal("feedback did not load")
 			}
 			var correct bool
-			if err := chromedp.Run(ctx, chromedp.Evaluate(`['info', 'success', 'warning', 'danger'].every(variant => {
+			if err := chromedp.Do(ctx, chromedptest.EvalInto(`['info', 'success', 'warning', 'danger'].every(variant => {
 				const id = window.__gofastr.toast({variant, title: variant});
 				const item = document.querySelector('[data-hui-toast-id="' + id + '"]');
 				const row = item.querySelector('[data-hui-toast]') || item;
@@ -40,10 +41,10 @@ func TestSortableLiveUsesRoleOnly(t *testing.T) {
 		t.Fatal("sortable behavior did not load")
 	}
 	var correct bool
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`document.querySelector('[data-hui-sort-key="a"]').focus()`, nil),
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](`document.querySelector('[data-hui-sort-key="a"]').focus()`),
 		sortKey(" "),
-		chromedp.Evaluate(`(() => { const live = document.getElementById('hui-sortable-live'); return live?.getAttribute('role') === 'status' && !live.hasAttribute('aria-live'); })()`, &correct),
+		chromedptest.EvalInto(`(() => { const live = document.getElementById('hui-sortable-live'); return live?.getAttribute('role') === 'status' && !live.hasAttribute('aria-live'); })()`, &correct),
 	); err != nil {
 		t.Fatal(err)
 	}

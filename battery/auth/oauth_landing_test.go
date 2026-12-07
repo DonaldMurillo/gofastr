@@ -151,13 +151,13 @@ func TestOAuthSignInLandsSignedIn(t *testing.T) {
 	ctx, cancel := context.WithTimeout(ctx, 40*time.Second)
 	defer cancel()
 	var landed string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate("http://localhost:"+appPort+"/"),
-		chromedp.Click(`#login`, chromedp.ByID),
-		chromedp.WaitVisible(`#approve`, chromedp.ByID),
-		chromedp.Click(`#approve`, chromedp.ByID),
-		chromedp.WaitVisible(`#who`, chromedp.ByID),
-		chromedp.Text(`#who`, &landed, chromedp.ByID),
+		chromedp.Click(chromedp.ID(`login`)),
+		chromedp.WaitVisible(chromedp.ID(`approve`)),
+		chromedp.Click(chromedp.ID(`approve`)),
+		chromedp.WaitVisible(chromedp.ID(`who`)),
+		chromedptest.Into(&landed, chromedp.Text(chromedp.ID(`who`))),
 	); err != nil {
 		t.Fatalf("the sign-in never reached the home page: %v", err)
 	}

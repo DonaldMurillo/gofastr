@@ -64,7 +64,7 @@ func TestDataTablePanelsEscapeTheScrollBox(t *testing.T) {
 				t.Fatal("headless-disclosure never loaded")
 			}
 			open := `(() => { const d = (document.getElementById("` + tc.id + `") || document.getElementById("` + tc.id + `-panel")).closest("details"); d.scrollIntoView({block: "nearest"}); d.querySelector(":scope > summary").click(); return true; })()`
-			if err := chromedp.Run(ctx, chromedp.Evaluate(open, nil)); err != nil {
+			if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](open)); err != nil {
 				t.Fatal(err)
 			}
 			settled := `(() => {
@@ -90,7 +90,7 @@ func TestDataTablePanelsEscapeTheScrollBox(t *testing.T) {
 				t.Fatal("the panel never opened")
 			}
 			// Past the open animation, whose scale shrinks the panel.
-			if err := chromedp.Run(ctx, chromedp.Sleep(300*time.Millisecond)); err != nil {
+			if err := chromedp.Do(ctx, chromedp.Sleep(300*time.Millisecond)); err != nil {
 				t.Fatal(err)
 			}
 			got = evalString(ctx, settled)
@@ -127,7 +127,7 @@ func TestDataTablePanelsEscapeTheScrollBox(t *testing.T) {
 				d.querySelector(":scope > summary").click();
 				return true;
 			})()`
-			if err := chromedp.Run(ctx, chromedp.Evaluate(closeJS, nil)); err != nil {
+			if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](closeJS)); err != nil {
 				t.Fatal(err)
 			}
 			cleared := `(() => {

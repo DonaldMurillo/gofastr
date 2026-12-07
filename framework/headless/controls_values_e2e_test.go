@@ -45,7 +45,7 @@ window.requestAnimationFrame = callback => window.__counterFrames.push({callback
 			}
 			t.Log("module loaded: shows|holds 10|10; first animation frame queued, not run")
 			if testCase.firstFrame {
-				if err := chromedp.Run(ctx, chromedp.Evaluate(`window.__counterFrames.splice(0).forEach(frame => frame.callback(frame.requested))`, nil)); err != nil {
+				if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`window.__counterFrames.splice(0).forEach(frame => frame.callback(frame.requested))`)); err != nil {
 					t.Fatal(err)
 				}
 				if got := evalString(t, ctx, read); got != "0|10" {
@@ -53,7 +53,7 @@ window.requestAnimationFrame = callback => window.__counterFrames.push({callback
 				}
 				t.Log("first animation frame: shows|holds 0|10")
 			}
-			if err := chromedp.Run(ctx, chromedp.Evaluate(`window.__gofastr.setSignal('seats', `+testCase.liveValue+`)`, nil)); err != nil {
+			if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`window.__gofastr.setSignal('seats', `+testCase.liveValue+`)`)); err != nil {
 				t.Fatal(err)
 			}
 			want := testCase.liveValue + "|" + testCase.liveValue
@@ -61,13 +61,13 @@ window.requestAnimationFrame = callback => window.__counterFrames.push({callback
 				t.Fatalf("the live write shows|holds %q, want %s", got, want)
 			}
 			t.Logf("live write before queued frame: shows|holds %s", want)
-			if err := chromedp.Run(ctx, chromedp.Evaluate(`window.__counterFrames.splice(0).forEach(frame => frame.callback(frame.requested + 1200))`, nil)); err != nil {
+			if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`window.__counterFrames.splice(0).forEach(frame => frame.callback(frame.requested + 1200))`)); err != nil {
 				t.Fatal(err)
 			}
 			if got := evalString(t, ctx, read); got != want {
 				t.Fatalf("after the queued frame the counter shows|holds %q, want %s", got, want)
 			}
-			if err := chromedp.Run(ctx, chromedp.Evaluate(`window.__gofastr._moduleScanners['headless-controls'](document)`, nil)); err != nil {
+			if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`window.__gofastr._moduleScanners['headless-controls'](document)`)); err != nil {
 				t.Fatal(err)
 			}
 			if got := evalString(t, ctx, queued); got != "0" {

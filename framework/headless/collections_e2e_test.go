@@ -13,6 +13,7 @@ import (
 	"github.com/chromedp/chromedp/kb"
 
 	"github.com/DonaldMurillo/gofastr/core/render"
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 )
 
 // Enter and comma commit the draft as a chip AND a hidden input; a
@@ -28,8 +29,8 @@ func TestE2E_TagInputCommitsRemovesAndAnnounces(t *testing.T) {
 	}
 
 	// Commit "css" with Enter.
-	if err := chromedp.Run(ctx, chromedp.Evaluate(
-		`(function(){const f=document.querySelector('[data-hui-tag-input-field]');f.value='css';f.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}));})()`, nil)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](
+		`(function(){const f=document.querySelector('[data-hui-tag-input-field]');f.value='css';f.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}));})()`)); err != nil {
 		t.Fatal(err)
 	}
 	if !pollTrue(ctx, `document.querySelectorAll('[data-hui-tag-input-remove]').length === 2`) {
@@ -43,8 +44,8 @@ func TestE2E_TagInputCommitsRemovesAndAnnounces(t *testing.T) {
 	}
 
 	// A duplicate is refused and the draft clears.
-	if err := chromedp.Run(ctx, chromedp.Evaluate(
-		`(function(){const f=document.querySelector('[data-hui-tag-input-field]');f.value='css';f.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}));})()`, nil)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](
+		`(function(){const f=document.querySelector('[data-hui-tag-input-field]');f.value='css';f.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}));})()`)); err != nil {
 		t.Fatal(err)
 	}
 	if !pollTrue(ctx, `document.querySelectorAll('[data-hui-tag-input-remove]').length === 2 &&
@@ -53,8 +54,8 @@ func TestE2E_TagInputCommitsRemovesAndAnnounces(t *testing.T) {
 	}
 
 	// Backspace on an empty draft removes the last chip.
-	if err := chromedp.Run(ctx, chromedp.Evaluate(
-		`(function(){const f=document.querySelector('[data-hui-tag-input-field]');f.dispatchEvent(new KeyboardEvent('keydown',{key:'Backspace',bubbles:true,cancelable:true}));})()`, nil)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](
+		`(function(){const f=document.querySelector('[data-hui-tag-input-field]');f.dispatchEvent(new KeyboardEvent('keydown',{key:'Backspace',bubbles:true,cancelable:true}));})()`)); err != nil {
 		t.Fatal(err)
 	}
 	if !pollTrue(ctx, `document.querySelectorAll('[data-hui-tag-input-remove]').length === 1 &&
@@ -63,8 +64,8 @@ func TestE2E_TagInputCommitsRemovesAndAnnounces(t *testing.T) {
 	}
 
 	// The × removes its own chip and focus returns to the field.
-	if err := chromedp.Run(ctx, chromedp.Evaluate(
-		`document.activeElement.blur(); document.querySelector('[data-hui-tag-input-remove] button').click()`, nil)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](
+		`document.activeElement.blur(); document.querySelector('[data-hui-tag-input-remove] button').click()`)); err != nil {
 		t.Fatal(err)
 	}
 	if !pollTrue(ctx, `document.querySelectorAll('[data-hui-tag-input-remove]').length === 0 &&
@@ -115,8 +116,8 @@ func TestE2E_RepeaterIslandSwapRestoresFocus(t *testing.T) {
 	if !pollTrue(ctx, controlsLoadedExpr("rpc")) {
 		t.Fatal("the rpc kernel module never loaded for the island buttons")
 	}
-	if err := chromedp.Run(ctx, chromedp.Evaluate(
-		`document.querySelector('[data-hui-repeater-action="add"]').click()`, nil)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](
+		`document.querySelector('[data-hui-repeater-action="add"]').click()`)); err != nil {
 		t.Fatal(err)
 	}
 	if !pollTrue(ctx, `document.querySelectorAll('[data-hui-repeater-item]').length === 2`) {
@@ -153,7 +154,7 @@ func TestE2E_TagInputEnterDuringCompositionDoesNotCommit(t *testing.T) {
 		t.Fatal("the tag field marker never loaded headless-collections")
 	}
 	var composingEcho string
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`(function(){
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(`(function(){
 		var seen = null;
 		var f = document.querySelector('[data-hui-tag-input-field]');
 		f.addEventListener('keydown', function(e){ seen = e.isComposing; });
@@ -166,14 +167,14 @@ func TestE2E_TagInputEnterDuringCompositionDoesNotCommit(t *testing.T) {
 		t.Skipf("this browser drops isComposing from the init dict (%q), so the fixture cannot prove the guard", composingEcho)
 	}
 	var chips int
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`(function(){
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](`(function(){
 			var f = document.querySelector('[data-hui-tag-input-field]');
 			f.dispatchEvent(new CompositionEvent('compositionstart', {bubbles:true}));
 			f.value = 'にほんご';
 			f.dispatchEvent(new KeyboardEvent('keydown', {key:'Enter', bubbles:true, isComposing:true}));
-		})()`, nil),
-		chromedp.Evaluate(`document.querySelectorAll('[data-hui-tag-input-remove]').length`, &chips),
+		})()`),
+		chromedptest.EvalInto(`document.querySelectorAll('[data-hui-tag-input-remove]').length`, &chips),
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -182,13 +183,13 @@ func TestE2E_TagInputEnterDuringCompositionDoesNotCommit(t *testing.T) {
 	}
 	// Outside composition the same Enter commits.
 	var after int
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`(function(){
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](`(function(){
 			var f = document.querySelector('[data-hui-tag-input-field]');
 			f.value = 'rust';
 			f.dispatchEvent(new KeyboardEvent('keydown', {key:'Enter', bubbles:true, isComposing:false}));
-		})()`, nil),
-		chromedp.Evaluate(`document.querySelectorAll('[data-hui-tag-input-remove]').length`, &after),
+		})()`),
+		chromedptest.EvalInto(`document.querySelectorAll('[data-hui-tag-input-remove]').length`, &after),
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -209,22 +210,22 @@ func TestE2E_TagInputEnterCommitsWithoutSubmittingTheForm(t *testing.T) {
 	if !pollTrue(ctx, controlsLoadedExpr(CollectionsBehaviorName)) {
 		t.Fatal("the tag field marker never loaded headless-collections")
 	}
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`window.__huiSubmits = 0;
-			document.getElementById('tagsform').addEventListener('submit', () => window.__huiSubmits++);`, nil),
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](`window.__huiSubmits = 0;
+			document.getElementById('tagsform').addEventListener('submit', () => window.__huiSubmits++);`),
 		chromedp.Focus(`[data-hui-tag-input-field]`),
 	); err != nil {
 		t.Fatal(err)
 	}
 	// A trusted Enter, the kind that triggers implicit submission.
-	if err := chromedp.Run(ctx, chromedp.KeyEvent(kb.Enter)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.KeyEvent(kb.Enter)); err != nil {
 		t.Fatal(err)
 	}
 	var submits int
 	var chips int
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`window.__huiSubmits`, &submits),
-		chromedp.Evaluate(`document.querySelectorAll('[data-hui-tag-input-remove]').length`, &chips),
+	if err := chromedp.Do(ctx,
+		chromedptest.EvalInto(`window.__huiSubmits`, &submits),
+		chromedptest.EvalInto(`document.querySelectorAll('[data-hui-tag-input-remove]').length`, &chips),
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -248,8 +249,8 @@ func TestE2E_TagInputDollarValueIsLiteral(t *testing.T) {
 		t.Fatal("the tag field marker never loaded headless-collections")
 	}
 	const v = `a$&b$$c`
-	if err := chromedp.Run(ctx, chromedp.Evaluate(
-		`(function(){const f=document.querySelector('[data-hui-tag-input-field]');f.value='a$&b$$c';f.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}));})()`, nil)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](
+		`(function(){const f=document.querySelector('[data-hui-tag-input-field]');f.value='a$&b$$c';f.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}));})()`)); err != nil {
 		t.Fatal(err)
 	}
 	if !pollTrue(ctx, `document.querySelectorAll('[data-hui-tag-input-remove]').length === 1 &&
@@ -259,7 +260,7 @@ func TestE2E_TagInputDollarValueIsLiteral(t *testing.T) {
 	var got struct {
 		Chip, Button, Status string
 	}
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`({
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(`({
 		Chip: document.querySelector('li[data-hui-tag-input-remove]').getAttribute('aria-label'),
 		Button: document.querySelector('li[data-hui-tag-input-remove] button').getAttribute('aria-label'),
 		Status: document.querySelector('[data-hui-tag-input-status]').textContent,
@@ -285,14 +286,14 @@ func TestE2E_TagInputRemovalSaysTheValue(t *testing.T) {
 	if !pollTrue(ctx, controlsLoadedExpr(CollectionsBehaviorName)) {
 		t.Fatal("the tag field marker never loaded headless-collections")
 	}
-	if err := chromedp.Run(ctx, chromedp.Evaluate(
-		`document.querySelector('[data-hui-tag-input-remove] button').click()`, nil)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](
+		`document.querySelector('[data-hui-tag-input-remove] button').click()`)); err != nil {
 		t.Fatal(err)
 	}
 	const said = `document.querySelector('[data-hui-tag-input-status]').textContent`
 	if !pollTrue(ctx, said+` === '3×5 removed'`) {
 		var got string
-		_ = chromedp.Run(ctx, chromedp.Evaluate(said, &got))
+		_ = chromedp.Do(ctx, chromedptest.EvalInto(said, &got))
 		t.Fatalf("the removal said %q, want %q", got, "3×5 removed")
 	}
 }
@@ -308,13 +309,13 @@ func TestE2E_TagInputCapsBeforeDedup(t *testing.T) {
 		t.Fatal("the tag field marker never loaded headless-collections")
 	}
 	var vals []string
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`(function(){
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](`(function(){
 			var f = document.querySelector('[data-hui-tag-input-field]');
 			f.value = 'abcdef';
 			f.dispatchEvent(new KeyboardEvent('keydown', {key:'Enter', bubbles:true, cancelable:true}));
-		})()`, nil),
-		chromedp.Evaluate(`[...document.querySelectorAll('[data-hui-tag-input] input[type=hidden]')].map(function(h){return h.value})`, &vals),
+		})()`),
+		chromedptest.EvalInto(`[...document.querySelectorAll('[data-hui-tag-input] input[type=hidden]')].map(function(h){return h.value})`, &vals),
 	); err != nil {
 		t.Fatal(err)
 	}

@@ -6,6 +6,7 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/ui"
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 	"github.com/chromedp/chromedp"
 )
 
@@ -38,14 +39,14 @@ func TestFilterToolbarScopesControlIDs(t *testing.T) {
 			server := themeTestPageWithHead(t, "", string(render.Join(toolbars...)))
 			browser := moduleTestCtxURL(t, server.URL)
 			var duplicates []string
-			if err := chromedp.Run(browser, chromedp.Evaluate(`(() => { const seen = new Set(); return [...document.querySelectorAll('[id]')].map(node => node.id).filter(id => seen.has(id) || !seen.add(id)); })()`, &duplicates)); err != nil {
+			if err := chromedp.Do(browser, chromedptest.EvalInto(`(() => { const seen = new Set(); return [...document.querySelectorAll('[id]')].map(node => node.id).filter(id => seen.has(id) || !seen.add(id)); })()`, &duplicates)); err != nil {
 				t.Fatal(err)
 			}
 			if len(duplicates) > 0 {
 				t.Fatalf("toolbar controls share IDs: %q", duplicates)
 			}
 			var labelFocus, submitted bool
-			if err := chromedp.Run(browser, chromedp.Evaluate(`(() => { const form = document.querySelectorAll('form')[1]; const input = form.querySelector('input[type="search"]'); form.querySelector('label[for="' + input.id + '"]').click(); return document.activeElement === input; })()`, &labelFocus), chromedp.Evaluate(`(() => { const data = new FormData(document.querySelectorAll('form')[1]); return data.get('q') === 'client' && data.get('status') === 'open' && data.get('plan') === 'pro' && data.get('sort') === 'newest'; })()`, &submitted), chromedp.Evaluate(`document.activeElement.blur()`, nil), chromedp.KeyEvent("/")); err != nil {
+			if err := chromedp.Do(browser, chromedptest.EvalInto(`(() => { const form = document.querySelectorAll('form')[1]; const input = form.querySelector('input[type="search"]'); form.querySelector('label[for="' + input.id + '"]').click(); return document.activeElement === input; })()`, &labelFocus), chromedptest.EvalInto(`(() => { const data = new FormData(document.querySelectorAll('form')[1]); return data.get('q') === 'client' && data.get('status') === 'open' && data.get('plan') === 'pro' && data.get('sort') === 'newest'; })()`, &submitted), chromedp.Evaluate[chromedp.Void](`document.activeElement.blur()`), chromedp.KeyEvent("/")); err != nil {
 				t.Fatal(err)
 			}
 			if !labelFocus || !submitted {

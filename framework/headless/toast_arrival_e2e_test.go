@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"testing"
 
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 	"github.com/chromedp/chromedp"
 )
 
@@ -19,14 +20,14 @@ func TestServerToastArrivalHasLiveRole(t *testing.T) {
 		})
 	})
 	ctx := behaviorPage(t, server)
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`fetch('/news').then(response => response.text()).then(markup => document.getElementById('news').insertAdjacentHTML('beforeend', markup))`, nil)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`fetch('/news').then(response => response.text()).then(markup => document.getElementById('news').insertAdjacentHTML('beforeend', markup))`)); err != nil {
 		t.Fatal(err)
 	}
 	if !pollTrue(ctx, `document.querySelectorAll('#news [data-hui-toast]').length === 3`) {
 		t.Fatal("server toast rows did not arrive")
 	}
 	var correct bool
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`['default', 'polite', 'assertive'].every(id => {
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(`['default', 'polite', 'assertive'].every(id => {
 		const row = document.getElementById(id);
 		return row.getAttribute('role') === (id === 'assertive' ? 'alert' : 'status') && !row.hasAttribute('aria-live');
 	}) && !document.getElementById('news').hasAttribute('aria-live')`, &correct)); err != nil {

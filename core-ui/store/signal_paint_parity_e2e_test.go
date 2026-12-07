@@ -82,11 +82,11 @@ func TestSignalPaintMatchesSSRStamp(t *testing.T) {
 		return JSON.stringify({ssr: window.__ssr, client: (%s)(seeds.length)}); })()`, seedJSON, read)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
 	var out string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/"),
-		chromedp.WaitVisible(`#ready`, chromedp.ByID),
-		chromedp.Poll(`!!window.__gofastr && typeof window.__gofastr.setSignal === 'function'`, nil, chromedp.WithPollingTimeout(10*time.Second)),
-		chromedp.Evaluate(paint, &out),
+		chromedp.WaitVisible(chromedp.ID(`ready`)),
+		chromedp.Poll[chromedp.Void](`!!window.__gofastr && typeof window.__gofastr.setSignal === 'function'`, chromedp.WithPollingTimeout(10*time.Second)),
+		chromedptest.EvalInto(paint, &out),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}

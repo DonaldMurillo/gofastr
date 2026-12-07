@@ -23,14 +23,14 @@ func TestComputedKeepsUntrustedFromDeps(t *testing.T) {
 	var evil bool
 	var text string
 	var trusted bool
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(url),
-		chromedp.WaitVisible(`#ready`, chromedp.ByID),
-		chromedp.Poll(`!!(window.__gofastr.loadedModules || {}).computed && !!window.__gofastr._reducers.echo`, nil, chromedp.WithPollingTimeout(10*time.Second)),
-		chromedp.Evaluate(`window.__gofastr.setSignal('page.q', '<img id="evil" src="x">', {untrusted: true}); true`, nil),
-		chromedp.Evaluate(`!!document.getElementById('evil')`, &evil),
-		chromedp.Evaluate(`document.getElementById('out').textContent`, &text),
-		chromedp.Evaluate(`window.__gofastr.setSignal('page.q', '<b id="fine">ok</b>'); !!document.getElementById('fine')`, &trusted),
+		chromedp.WaitVisible(chromedp.ID(`ready`)),
+		chromedp.Poll[chromedp.Void](`!!(window.__gofastr.loadedModules || {}).computed && !!window.__gofastr._reducers.echo`, chromedp.WithPollingTimeout(10*time.Second)),
+		chromedp.Evaluate[chromedp.Void](`window.__gofastr.setSignal('page.q', '<img id="evil" src="x">', {untrusted: true}); true`),
+		chromedptest.EvalInto(`!!document.getElementById('evil')`, &evil),
+		chromedptest.EvalInto(`document.getElementById('out').textContent`, &text),
+		chromedptest.EvalInto(`window.__gofastr.setSignal('page.q', '<b id="fine">ok</b>'); !!document.getElementById('fine')`, &trusted),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}

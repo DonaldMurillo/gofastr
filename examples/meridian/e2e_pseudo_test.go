@@ -123,13 +123,13 @@ func TestE2E_AdminPseudoLocaleOverflow(t *testing.T) {
 	// The admin's own screens, from its sidebar, plus one record.
 	var paths []string
 	var record string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/admin"),
-		chromedp.WaitVisible(`main`, chromedp.ByQuery),
-		chromedp.Evaluate(`[...new Set([...document.querySelectorAll('nav a[href^="/admin"]')].map(a => a.getAttribute('href')))]`, &paths),
+		chromedp.WaitVisible(chromedp.CSS(`main`)),
+		chromedptest.EvalInto(`[...new Set([...document.querySelectorAll('nav a[href^="/admin"]')].map(a => a.getAttribute('href')))]`, &paths),
 		chromedp.Navigate(base+"/admin/entities/customers"),
-		chromedp.WaitVisible(`main`, chromedp.ByQuery),
-		chromedp.Evaluate(`(document.querySelector('tbody a[href^="/admin/entities/customers/"]') || {}).getAttribute?.('href') || ''`, &record),
+		chromedp.WaitVisible(chromedp.CSS(`main`)),
+		chromedptest.EvalInto(`(document.querySelector('tbody a[href^="/admin/entities/customers/"]') || {}).getAttribute?.('href') || ''`, &record),
 	); err != nil {
 		t.Fatalf("collect admin screens: %v", err)
 	}
@@ -156,10 +156,10 @@ func checkLocaleOverflow(t *testing.T, ctx context.Context, base, tag, dashboard
 	prefix := "/" + strings.ToLower(tag)
 	// The locale took: the dashboard heading is in it.
 	var heading string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.EmulateViewport(1280, 800),
 		chromedp.Navigate(base+prefix+"/admin"),
-		chromedp.Text(`h1`, &heading, chromedp.ByQuery),
+		chromedptest.Into(&heading, chromedp.Text(chromedp.CSS(`h1`))),
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -173,12 +173,12 @@ func checkLocaleOverflow(t *testing.T, ctx context.Context, base, tag, dashboard
 	}{{"desktop", 1280, 800}, {"phone", 375, 812}} {
 		for _, path := range paths {
 			var problems []string
-			if err := chromedp.Run(ctx,
+			if err := chromedp.Do(ctx,
 				chromedp.EmulateViewport(size.w, size.h),
 				chromedp.Navigate(base+prefix+path),
-				chromedp.WaitVisible(`main`, chromedp.ByQuery),
+				chromedp.WaitVisible(chromedp.CSS(`main`)),
 				chromedp.Sleep(300*time.Millisecond),
-				chromedp.Evaluate(overflowProbe, &problems),
+				chromedptest.EvalInto(overflowProbe, &problems),
 			); err != nil {
 				t.Fatalf("%s %s %s: %v", tag, size.name, path, err)
 			}

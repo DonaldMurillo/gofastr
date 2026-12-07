@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"testing"
 
-	"github.com/chromedp/cdproto/input"
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 	"github.com/chromedp/chromedp"
 	"github.com/chromedp/chromedp/kb"
 )
@@ -19,7 +19,7 @@ func TestTrapWorksWithoutCheckVisibility(t *testing.T) {
 		t.Run(surface, func(t *testing.T) {
 			server := comboboxLinkSite(t, "ssr", surface, "")
 			ctx := comboboxLinkPage(t, server, "ssr", surface)
-			if err := chromedp.Run(ctx, chromedp.Evaluate(`
+			if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`
 				delete Element.prototype.checkVisibility;
 				window.trapRoot = document.getElementById('links').closest('[data-cui-widget],[data-hui-disclosure],[data-hui-pane]') || document.getElementById('cui-intercept').lastElementChild;
 				trapRoot.querySelectorAll(__gofastr._focusSel).forEach(control => control.tabIndex = -1);
@@ -27,19 +27,19 @@ func TestTrapWorksWithoutCheckVisibility(t *testing.T) {
 				const last = document.createElement('button'); last.id = 'outer-last'; last.textContent = 'Last'; last.style.cssText = 'position:fixed;bottom:0;right:0'; trapRoot.append(last);
 				const hidden = document.createElement('button'); hidden.id = 'hidden-last'; hidden.hidden = true; trapRoot.append(hidden);
 				const outside = document.createElement('button'); outside.id = 'outside-afterend'; trapRoot.insertAdjacentElement('afterend', outside);
-			`, nil)); err != nil {
+			`)); err != nil {
 				t.Fatal(err)
 			}
 			for _, reverse := range []bool{false, true} {
-				start, want, modifiers := "outer-last", "outer-first", input.ModifierNone
+				start, want, modifiers := "outer-last", "outer-first", chromedp.ModifierNone
 				if reverse {
-					start, want, modifiers = "outer-first", "outer-last", input.ModifierShift
+					start, want, modifiers = "outer-first", "outer-last", chromedp.ModifierShift
 				}
 				var focused string
-				if err := chromedp.Run(ctx,
-					chromedp.Evaluate(fmt.Sprintf(`document.getElementById(%q).focus()`, start), nil),
+				if err := chromedp.Do(ctx,
+					chromedp.Evaluate[chromedp.Void](fmt.Sprintf(`document.getElementById(%q).focus()`, start)),
 					chromedp.KeyEvent(kb.Tab, chromedp.KeyModifiers(modifiers)),
-					chromedp.Evaluate(`document.activeElement.id || document.activeElement.tagName`, &focused),
+					chromedptest.EvalInto(`document.activeElement.id || document.activeElement.tagName`, &focused),
 				); err != nil {
 					t.Fatal(err)
 				}

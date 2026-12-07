@@ -12,12 +12,14 @@ import (
 	"strconv"
 	"testing"
 
+	"github.com/chromedp/cdproto/cdp"
 	"github.com/chromedp/cdproto/page"
 	"github.com/chromedp/chromedp"
 
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/headless"
 	"github.com/DonaldMurillo/gofastr/framework/ui"
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 )
 
 func popupItems() []ui.MenuItem {
@@ -121,7 +123,7 @@ func TestMenuPanelFlipsAboveNearTheBottom(t *testing.T) {
 	ctx := popupPage(t, true)
 	const panel = `[data-hui-menu="mb"] > .fui-menu__panel`
 	evalJS(t, ctx, `document.querySelector('[data-hui-menu="mb"] > summary').focus()`, nil)
-	if err := chromedp.Run(ctx, chromedp.KeyEvent("\r")); err != nil {
+	if err := chromedp.Do(ctx, chromedp.KeyEvent("\r")); err != nil {
 		t.Fatal(err)
 	}
 	if !pollJS(ctx, `document.querySelector('`+panel+`').matches(':popover-open') && document.querySelector('`+panel+`').contains(document.activeElement)`) {
@@ -488,7 +490,7 @@ func TestPopupHangsFromItsTriggerAsSoonAsItOpens(t *testing.T) {
 			srv := themeTestPageWithHead(t, kitHead(t, true), body)
 			// In front, so the page draws frames: the stale offset is the
 			// one the last frame drew.
-			ctx := moduleTestCtxURL(t, srv.URL, page.BringToFront(), chromedp.EmulateViewport(900, 600))
+			ctx := moduleTestCtxURL(t, srv.URL, chromedptest.Send(page.BringToFront, cdp.Empty{}), chromedp.EmulateViewport(900, 600))
 			if !pollJS(ctx, moduleLoaded("headless-disclosure")) {
 				t.Fatal("headless-disclosure did not load")
 			}
@@ -544,7 +546,7 @@ func TestPopupOpenInItsFlowHangsFromItsTriggerWhenRaised(t *testing.T) {
 	body := `<style>.fui-dropmenu__panel { animation: none !important }</style>` +
 		`<div style="height: 1000px"></div>` + string(dd) + `<div style="height: 3000px"></div>`
 	srv := themeTestPageWithHead(t, kitHead(t, true), body)
-	ctx := moduleTestCtxURL(t, srv.URL, page.BringToFront(), chromedp.EmulateViewport(900, 600))
+	ctx := moduleTestCtxURL(t, srv.URL, chromedptest.Send(page.BringToFront, cdp.Empty{}), chromedp.EmulateViewport(900, 600))
 	const panel = `#dd > .fui-dropmenu__panel`
 	if !pollJS(ctx, moduleLoaded("headless-disclosure")) || !pollJS(ctx, `document.querySelector('`+panel+`').matches(':popover-open')`) {
 		t.Fatal("headless-disclosure did not raise the dropdown rendered open")

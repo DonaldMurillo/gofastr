@@ -19,6 +19,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/headless"
 	"github.com/DonaldMurillo/gofastr/framework/ui"
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 )
 
 // tipMode is how a page places its tooltips.
@@ -36,16 +37,16 @@ func (m tipMode) String() string {
 
 // noAnchorPositioning makes the page's CSS.supports deny anchor
 // positioning, as a browser without it does.
-func noAnchorPositioning() chromedp.Action {
-	return chromedp.ActionFunc(func(ctx context.Context) error {
-		_, err := page.AddScriptToEvaluateOnNewDocument(`(() => { const s = CSS.supports.bind(CSS); CSS.supports = (...a) => /anchor|position-area/.test(a.join(':')) ? false : s(...a); })()`).Do(ctx)
+func noAnchorPositioning() chromedp.Action[chromedp.Void] {
+	return chromedp.Func(func(ctx context.Context, _ *chromedp.Target) error {
+		_, err := chromedp.Call(ctx, page.AddScriptToEvaluateOnNewDocument, page.AddScriptToEvaluateOnNewDocumentParams{Source: `(() => { const s = CSS.supports.bind(CSS); CSS.supports = (...a) => /anchor|position-area/.test(a.join(':')) ? false : s(...a); })()`})
 		return err
 	})
 }
 
 // tooltipBodyPage serves body in the given mode at a w×h viewport and
 // waits for headless-tooltip.
-func tooltipBodyPage(t *testing.T, mode tipMode, body string, w, h int64, pre ...chromedp.Action) context.Context {
+func tooltipBodyPage(t *testing.T, mode tipMode, body string, w, h int64, pre ...chromedp.Action[chromedp.Void]) context.Context {
 	t.Helper()
 	if testing.Short() {
 		t.Skip("browser E2E disabled in short mode")
@@ -76,14 +77,14 @@ func waitOpen(t *testing.T, ctx context.Context, id, why string) {
 
 func focusID(t *testing.T, ctx context.Context, id string) {
 	t.Helper()
-	if err := chromedp.Run(ctx, chromedp.Focus(`#`+id, chromedp.ByQuery)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Focus(chromedp.CSS(`#`+id))); err != nil {
 		t.Fatal(err)
 	}
 }
 
 func evalJS(t *testing.T, ctx context.Context, js string, out any) {
 	t.Helper()
-	if err := chromedp.Run(ctx, chromedp.Evaluate(js, out)); err != nil {
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(js, out)); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -296,11 +297,11 @@ func TestTooltipStaysAfterATap(t *testing.T) {
 	ctx := tooltipBodyPage(t, anchoredKit, `<div style="padding: 150px 200px">`+string(tip)+`</div>`, 600, 500)
 	tap := func(x, y float64) {
 		t.Helper()
-		if err := chromedp.Run(ctx, chromedp.ActionFunc(func(ctx context.Context) error {
-			if err := input.DispatchTouchEvent(input.TouchStart, []*input.TouchPoint{{X: x, Y: y}}).Do(ctx); err != nil {
+		if err := chromedp.Do(ctx, chromedp.Func(func(ctx context.Context, _ *chromedp.Target) error {
+			if err := chromedp.Do(ctx, chromedptest.Send(input.DispatchTouchEvent, input.DispatchTouchEventParams{Type: input.DispatchTouchEventTypeTouchStart, TouchPoints: []*input.TouchPoint{{X: x, Y: y}}})); err != nil {
 				return err
 			}
-			return input.DispatchTouchEvent(input.TouchEnd, []*input.TouchPoint{}).Do(ctx)
+			return chromedp.Do(ctx, chromedptest.Send(input.DispatchTouchEvent, input.DispatchTouchEventParams{Type: input.DispatchTouchEventTypeTouchEnd, TouchPoints: []*input.TouchPoint{}}))
 		})); err != nil {
 			t.Fatal(err)
 		}
@@ -329,7 +330,7 @@ func TestTooltipClickOnThePopStaysOnThePop(t *testing.T) {
 	pop := rectOf(t, ctx, "tip")
 	x, y := (pop.Left+pop.Right)/2, (pop.Top+pop.Bottom)/2
 	movePointer(t, ctx, x, y)
-	if err := chromedp.Run(ctx, chromedp.MouseClickXY(x, y)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.MouseClickXY(x, y)); err != nil {
 		t.Fatal(err)
 	}
 	settle()
@@ -367,8 +368,8 @@ func TestTooltipNestedLetsGoOfTheOuter(t *testing.T) {
 // An Escape another handler has already taken (preventDefault) is not
 // the tooltip's: the open pop stays.
 func TestTooltipLeavesAnEscapeAlreadyTaken(t *testing.T) {
-	taker := chromedp.ActionFunc(func(ctx context.Context) error {
-		_, err := page.AddScriptToEvaluateOnNewDocument(`document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && window.__takeEscape) e.preventDefault(); }, true)`).Do(ctx)
+	taker := chromedp.Func(func(ctx context.Context, _ *chromedp.Target) error {
+		_, err := chromedp.Call(ctx, page.AddScriptToEvaluateOnNewDocument, page.AddScriptToEvaluateOnNewDocumentParams{Source: `document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && window.__takeEscape) e.preventDefault(); }, true)`})
 		return err
 	})
 	ctx := tooltipPage(t, true, taker)
@@ -423,14 +424,14 @@ func TestTooltipClickOnThePopGetsItOutOfTheWay(t *testing.T) {
 	if !tipOpen(ctx, "tip2") {
 		t.Fatal("the pop closed when the pointer moved onto it")
 	}
-	if err := chromedp.Run(ctx, chromedp.MouseClickXY(x, y)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.MouseClickXY(x, y)); err != nil {
 		t.Fatal(err)
 	}
 	settle()
 	if tipOpen(ctx, "tip2") {
 		t.Fatal("a click on the pop left it open over the control beneath")
 	}
-	if err := chromedp.Run(ctx, chromedp.MouseClickXY(x, y)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.MouseClickXY(x, y)); err != nil {
 		t.Fatal(err)
 	}
 	settle()
@@ -444,7 +445,7 @@ func TestTooltipClickOnThePopGetsItOutOfTheWay(t *testing.T) {
 // With forced colours the pop keeps a visible edge: the background turns
 // to Canvas, so without a border the text would float loose.
 func TestTooltipKeepsAnEdgeInForcedColours(t *testing.T) {
-	forced := emulation.SetEmulatedMedia().WithFeatures([]*emulation.MediaFeature{{Name: "forced-colors", Value: "active"}})
+	forced := chromedptest.Send(emulation.SetEmulatedMedia, emulation.SetEmulatedMediaParams{Features: []*emulation.MediaFeature{{Name: "forced-colors", Value: "active"}}})
 	tip := ui.Tooltip(ui.TooltipConfig{Text: "Saves the draft", ID: "tip"},
 		render.HTML(`<button id="trigger" type="button">Save</button>`))
 	ctx := tooltipBodyPage(t, anchoredKit, `<div style="padding: 200px; text-align: center">`+string(tip)+`</div>`, 900, 600, forced)

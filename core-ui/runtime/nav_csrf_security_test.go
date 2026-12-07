@@ -82,25 +82,25 @@ func TestNavigationRefreshesCSRFToken(t *testing.T) {
 					})
 				})
 			ctx := chromedptest.Context(t)
-			if err := chromedp.Run(ctx, chromedp.Navigate(base), chromedp.WaitVisible(`#go`),
-				chromedp.Evaluate(`window.stamp=1;window.naved='';
+			if err := chromedp.Do(ctx, chromedp.Navigate(base), chromedp.WaitVisible(`#go`),
+				chromedp.Evaluate[chromedp.Void](`window.stamp=1;window.naved='';
 window.addEventListener('gofastr:navigate',event=>{
   window.naved=location.pathname;
   window.wasCached=event.detail.cached;
   document.querySelector('#f').requestSubmit();
 });
-document.addEventListener('gofastr:formresult',event=>window.writeOK=event.detail.ok)`, nil)); err != nil {
+document.addEventListener('gofastr:formresult',event=>window.writeOK=event.detail.ok)`)); err != nil {
 				t.Fatal(err)
 			}
 			rotated.Store(true)
 			var backgroundIsolated bool
-			if err := chromedp.Run(ctx,
-				chromedp.Evaluate(`window.backgroundCheck=null;
+			if err := chromedp.Do(ctx,
+				chromedp.Evaluate[chromedp.Void](`window.backgroundCheck=null;
 const before=document.cookie;
 Promise.all(['/favicon.ico','/__gofastr/widgets'].map(path=>fetch(path).then(response=>response.status)))
-  .then(statuses=>{window.backgroundCheck=statuses.every(status=>status===404)&&document.cookie===before})`, nil),
-				chromedp.Poll(`window.backgroundCheck!==null`, nil),
-				chromedp.Evaluate(`window.backgroundCheck`, &backgroundIsolated)); err != nil || !backgroundIsolated {
+  .then(statuses=>{window.backgroundCheck=statuses.every(status=>status===404)&&document.cookie===before})`),
+				chromedp.Poll[chromedp.Void](`window.backgroundCheck!==null`),
+				chromedptest.EvalInto(`window.backgroundCheck`, &backgroundIsolated)); err != nil || !backgroundIsolated {
 				t.Fatalf("background requests changed CSRF state: isolated=%v, err=%v", backgroundIsolated, err)
 			}
 			steps := []string{"#next", "#without"}
@@ -108,25 +108,25 @@ Promise.all(['/favicon.ico','/__gofastr/widgets'].map(path=>fetch(path).then(res
 				steps = []string{"#next", "back", "forward", "#without"}
 			}
 			for _, link := range steps {
-				var navigate chromedp.Action = chromedp.Click(link)
+				var navigate chromedp.Action[chromedp.Void] = chromedp.Click(link)
 				path := "/" + strings.TrimPrefix(link, "#")
 				if link == "back" || link == "forward" {
-					navigate = chromedp.Evaluate(`history.`+link+`()`, nil)
+					navigate = chromedp.Evaluate[chromedp.Void](`history.` + link + `()`)
 					path = "/"
 					if link == "forward" {
 						path = "/next"
 					}
 				}
-				if err := chromedp.Run(ctx, chromedp.Evaluate(`window.writeOK=null`, nil), navigate,
-					chromedp.Poll(`window.naved===`+fmt.Sprintf("%q", path), nil),
-					chromedp.Poll(`window.writeOK===true && window.stamp===1`, nil, chromedp.WithPollingTimeout(3*time.Second))); err != nil {
+				if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`window.writeOK=null`), navigate,
+					chromedp.Poll[chromedp.Void](`window.naved===`+fmt.Sprintf("%q", path)),
+					chromedp.Poll[chromedp.Void](`window.writeOK===true && window.stamp===1`, chromedp.WithPollingTimeout(3*time.Second))); err != nil {
 					var state string
-					chromedp.Run(ctx, chromedp.Evaluate(`JSON.stringify({nav:window.naved,ok:window.writeOK,stamp:window.stamp})`, &state))
+					chromedp.Do(ctx, chromedptest.EvalInto(`JSON.stringify({nav:window.naved,ok:window.writeOK,stamp:window.stamp})`, &state))
 					t.Fatalf("%s: %v (%s)", link, err, state)
 				}
 				if link == "back" || link == "forward" {
 					var cached bool
-					if err := chromedp.Run(ctx, chromedp.Evaluate(`window.wasCached`, &cached)); err != nil || !cached {
+					if err := chromedp.Do(ctx, chromedptest.EvalInto(`window.wasCached`, &cached)); err != nil || !cached {
 						t.Fatalf("%s did not replay the page cache: cached=%v, err=%v", link, cached, err)
 					}
 				}
@@ -170,11 +170,11 @@ func TestPrefetchReplayKeepsRotatedCSRFToken(t *testing.T) {
 				})
 			})
 			ctx := chromedptest.Context(t)
-			if err := chromedp.Run(ctx,
+			if err := chromedp.Do(ctx,
 				chromedp.Navigate(base), chromedp.WaitVisible(`#next`),
-				chromedp.Evaluate(`document.querySelector('[data-cui-outlet]') && window.__gofastr.loadModule('envelope')`, nil),
-				chromedp.Poll(fmt.Sprintf(`window.__gofastr.loadedModules?.preload && Boolean(window.__gofastr._navHooks?.envelope) === %t`, navigator == "envelope"), nil),
-				chromedp.Evaluate(`(() => {
+				chromedp.Evaluate[chromedp.Void](`document.querySelector('[data-cui-outlet]') && window.__gofastr.loadModule('envelope')`),
+				chromedp.Poll[chromedp.Void](fmt.Sprintf(`window.__gofastr.loadedModules?.preload && Boolean(window.__gofastr._navHooks?.envelope) === %t`, navigator == "envelope")),
+				chromedp.Evaluate[chromedp.Void](`(() => {
 const runtime = window.__gofastr;
 const scan = runtime.scanAndLoadCSS;
 runtime.scanAndLoadCSS = root => {
@@ -185,11 +185,11 @@ window.addEventListener('gofastr:navigate', event => {
   window.prefetchNavigation = {cached:event.detail.cached, token:document.querySelector('meta[name="csrf-token"]').content};
 });
 document.querySelector('#next').dispatchEvent(new PointerEvent('pointerover', {bubbles:true}));
-})()`, nil),
-				chromedp.Poll(`window.prefetchReady === true`, nil),
-				chromedp.Evaluate(`document.querySelector('meta[name="csrf-token"]').content = 'rotated-token'`, nil),
+})()`),
+				chromedp.Poll[chromedp.Void](`window.prefetchReady === true`),
+				chromedp.Evaluate[chromedp.Void](`document.querySelector('meta[name="csrf-token"]').content = 'rotated-token'`),
 				chromedp.Click(`#next`), chromedp.WaitVisible(`#prefetched-screen`),
-				chromedp.Poll(`window.prefetchNavigation !== undefined`, nil)); err != nil {
+				chromedp.Poll[chromedp.Void](`window.prefetchNavigation !== undefined`)); err != nil {
 				t.Fatal(err)
 			}
 			var state struct {
@@ -198,7 +198,7 @@ document.querySelector('#next').dispatchEvent(new PointerEvent('pointerover', {b
 				Description string `json:"description"`
 				Cached      bool   `json:"cached"`
 			}
-			if err := chromedp.Run(ctx, chromedp.Evaluate(`({token:document.querySelector('meta[name="csrf-token"]').content, atNavigate:window.prefetchNavigation.token, cached:window.prefetchNavigation.cached, description:document.querySelector('meta[name="description"]')?.content})`, &state)); err != nil {
+			if err := chromedp.Do(ctx, chromedptest.EvalInto(`({token:document.querySelector('meta[name="csrf-token"]').content, atNavigate:window.prefetchNavigation.token, cached:window.prefetchNavigation.cached, description:document.querySelector('meta[name="description"]')?.content})`, &state)); err != nil {
 				t.Fatal(err)
 			}
 			if state.Token != "rotated-token" || state.AtNavigate != "rotated-token" {

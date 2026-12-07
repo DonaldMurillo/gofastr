@@ -4,7 +4,6 @@ import (
 	"testing"
 
 	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
-	"github.com/chromedp/cdproto/runtime"
 	"github.com/chromedp/chromedp"
 )
 
@@ -40,9 +39,7 @@ func TestConfirmTeardownRunsInTheClosingTask(t *testing.T) {
 	ctx := chromedptest.Context(t)
 	for _, c := range cases {
 		var got map[string]any
-		if err := chromedp.Run(ctx, chromedp.Navigate(base+"/"), chromedp.WaitVisible(`#b`, chromedp.ByID), chromedp.Evaluate(probe(c.close), &got, func(p *runtime.EvaluateParams) *runtime.EvaluateParams {
-			return p.WithAwaitPromise(true)
-		})); err != nil {
+		if err := chromedp.Do(ctx, chromedp.Navigate(base+"/"), chromedp.WaitVisible(chromedp.ID(`b`)), chromedptest.EvalInto(probe(c.close), &got, chromedp.EvalAwaitPromise)); err != nil {
 			t.Fatalf("%s: %v", c.name, err)
 		}
 		if got["open"] != false || got["attached"] != false || got["answer"] != c.answer {

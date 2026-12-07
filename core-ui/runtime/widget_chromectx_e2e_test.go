@@ -184,11 +184,11 @@ func toastStackHTML() string {
 }
 
 // closeWidget dismisses the open dialog and waits for its removal.
-func closeWidget() chromedp.Action {
-	return chromedp.Tasks{
-		chromedp.Click(`#closer`, chromedp.ByID),
+func closeWidget() chromedp.Action[chromedp.Void] {
+	return chromedp.Steps(
+		chromedp.Click(chromedp.ID(`closer`)),
 		chromedp.WaitNotPresent(`[data-cui-widget="dlg"]`),
-	}
+	)
 }
 
 // TestWidgetChromeCtx_DistinctPerCtxAndCachedPerCtx pins #321: two open
@@ -204,21 +204,21 @@ func TestWidgetChromeCtx_DistinctPerCtxAndCachedPerCtx(t *testing.T) {
 	ctx := chromedptest.Context(t, chromedptest.Timeout(120*time.Second))
 
 	var a1, b, a2 string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(c.Srv.URL+"/"),
-		chromedp.WaitVisible(`#ready`, chromedp.ByID),
+		chromedp.WaitVisible(chromedp.ID(`ready`)),
 		chromedp.Sleep(200*time.Millisecond),
-		chromedp.Click(`#open-a`, chromedp.ByID),
-		chromedp.WaitVisible(`#ctxmark`, chromedp.ByQuery),
-		chromedp.Text(`#ctxmark`, &a1, chromedp.ByQuery),
+		chromedp.Click(chromedp.ID(`open-a`)),
+		chromedp.WaitVisible(chromedp.CSS(`#ctxmark`)),
+		chromedptest.Into(&a1, chromedp.Text(chromedp.CSS(`#ctxmark`))),
 		closeWidget(),
-		chromedp.Click(`#open-b`, chromedp.ByID),
-		chromedp.WaitVisible(`#ctxmark`, chromedp.ByQuery),
-		chromedp.Text(`#ctxmark`, &b, chromedp.ByQuery),
+		chromedp.Click(chromedp.ID(`open-b`)),
+		chromedp.WaitVisible(chromedp.CSS(`#ctxmark`)),
+		chromedptest.Into(&b, chromedp.Text(chromedp.CSS(`#ctxmark`))),
 		closeWidget(),
-		chromedp.Click(`#open-a`, chromedp.ByID),
-		chromedp.WaitVisible(`#ctxmark`, chromedp.ByQuery),
-		chromedp.Text(`#ctxmark`, &a2, chromedp.ByQuery),
+		chromedp.Click(chromedp.ID(`open-a`)),
+		chromedp.WaitVisible(chromedp.CSS(`#ctxmark`)),
+		chromedptest.Into(&a2, chromedp.Text(chromedp.CSS(`#ctxmark`))),
 		closeWidget(),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
@@ -261,19 +261,19 @@ func TestWidgetChromeCacheClearedOnPrincipalChange(t *testing.T) {
 	ctx := chromedptest.Context(t, chromedptest.Timeout(120*time.Second))
 
 	var before, after, path string
-	step := func(name string, acts ...chromedp.Action) {
+	step := func(name string, acts ...chromedp.Action[chromedp.Void]) {
 		t.Helper()
-		if err := chromedp.Run(ctx, acts...); err != nil {
+		if err := chromedp.Do(ctx, acts...); err != nil {
 			t.Fatalf("step %s: %v", name, err)
 		}
 		t.Logf("step %s ok", name)
 	}
-	step("nav0", chromedp.Navigate(c.Srv.URL+"/"), chromedp.WaitVisible(`#ready`, chromedp.ByID), chromedp.Sleep(200*time.Millisecond))
-	step("open1", chromedp.Click(`#open1`, chromedp.ByID), chromedp.WaitVisible(`#ctxmark`, chromedp.ByQuery), chromedp.Text(`#ctxmark`, &before, chromedp.ByQuery))
+	step("nav0", chromedp.Navigate(c.Srv.URL+"/"), chromedp.WaitVisible(chromedp.ID(`ready`)), chromedp.Sleep(200*time.Millisecond))
+	step("open1", chromedp.Click(chromedp.ID(`open1`)), chromedp.WaitVisible(chromedp.CSS(`#ctxmark`)), chromedptest.Into(&before, chromedp.Text(chromedp.CSS(`#ctxmark`))))
 	step("close1", closeWidget())
-	step("signout-nav", chromedp.Click(`#nav-out`, chromedp.ByID))
-	step("after-visible", chromedp.WaitVisible(`#after-mark`, chromedp.ByID), chromedp.Sleep(300*time.Millisecond), chromedp.Evaluate(`location.pathname`, &path))
-	step("open2", chromedp.Click(`#open2`, chromedp.ByID), chromedp.WaitVisible(`#ctxmark`, chromedp.ByQuery), chromedp.Text(`#ctxmark`, &after, chromedp.ByQuery))
+	step("signout-nav", chromedp.Click(chromedp.ID(`nav-out`)))
+	step("after-visible", chromedp.WaitVisible(chromedp.ID(`after-mark`)), chromedp.Sleep(300*time.Millisecond), chromedptest.EvalInto(`location.pathname`, &path))
+	step("open2", chromedp.Click(chromedp.ID(`open2`)), chromedp.WaitVisible(chromedp.CSS(`#ctxmark`)), chromedptest.Into(&after, chromedp.Text(chromedp.CSS(`#ctxmark`))))
 	step("close2", closeWidget())
 
 	if path != "/after" {
@@ -304,26 +304,26 @@ func TestWidgetChromeCtx_CacheCapped(t *testing.T) {
 	c := startChromeCtxServer(t, body.String())
 	ctx := chromedptest.Context(t, chromedptest.Timeout(120*time.Second))
 
-	acts := []chromedp.Action{
+	acts := []chromedp.Action[chromedp.Void]{
 		chromedp.Navigate(c.Srv.URL + "/"),
-		chromedp.WaitVisible(`#ready`, chromedp.ByID),
+		chromedp.WaitVisible(chromedp.ID(`ready`)),
 		chromedp.Sleep(200 * time.Millisecond),
 	}
 	for i := range 34 {
 		acts = append(acts,
-			chromedp.Click(fmt.Sprintf(`#open-%d`, i), chromedp.ByID),
-			chromedp.WaitVisible(`#ctxmark`, chromedp.ByQuery),
+			chromedp.Click(chromedp.ID(fmt.Sprintf(`#open-%d`, i))),
+			chromedp.WaitVisible(chromedp.CSS(`#ctxmark`)),
 			closeWidget(),
 		)
 	}
 	// Re-open the first: evicted twice over (c0 dropped at insert 33, c2
 	// dropped at the re-open insert), so it must refetch.
 	acts = append(acts,
-		chromedp.Click(`#open-0`, chromedp.ByID),
-		chromedp.WaitVisible(`#ctxmark`, chromedp.ByQuery),
+		chromedp.Click(chromedp.ID(`open-0`)),
+		chromedp.WaitVisible(chromedp.CSS(`#ctxmark`)),
 		closeWidget(),
 	)
-	if err := chromedp.Run(ctx, acts...); err != nil {
+	if err := chromedp.Do(ctx, acts...); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
 
@@ -353,22 +353,22 @@ func TestWidgetChromeCtx_FailedFetchAfterNavKeepsNewCache(t *testing.T) {
 	ctx := chromedptest.Context(t, chromedptest.Timeout(120*time.Second))
 
 	var mark string
-	step := func(name string, acts ...chromedp.Action) {
+	step := func(name string, acts ...chromedp.Action[chromedp.Void]) {
 		t.Helper()
-		if err := chromedp.Run(ctx, acts...); err != nil {
+		if err := chromedp.Do(ctx, acts...); err != nil {
 			t.Fatalf("step %s: %v", name, err)
 		}
 		t.Logf("step %s ok", name)
 	}
 
-	step("nav0", chromedp.Navigate(c.Srv.URL+"/"), chromedp.WaitVisible(`#ready`, chromedp.ByID), chromedp.Sleep(200*time.Millisecond))
+	step("nav0", chromedp.Navigate(c.Srv.URL+"/"), chromedp.WaitVisible(chromedp.ID(`ready`)), chromedp.Sleep(200*time.Millisecond))
 	// Open with the gated ctx: the chrome fetch blocks server-side, so
 	// it is provably in flight (and cached) before the navigation runs.
-	step("open-slow", chromedp.Click(`#open-slow`, chromedp.ByID))
+	step("open-slow", chromedp.Click(chromedp.ID(`open-slow`)))
 	c.waitSlowArrived(t)
 	// SPA-navigate: gofastr:navigate replaces the cache object.
-	step("nav-after", chromedp.Click(`#nav-out`, chromedp.ByID),
-		chromedp.WaitVisible(`#after-mark`, chromedp.ByID),
+	step("nav-after", chromedp.Click(chromedp.ID(`nav-out`)),
+		chromedp.WaitVisible(chromedp.ID(`after-mark`)),
 		chromedp.Sleep(300*time.Millisecond))
 	// Open the same ctx on the new page: fresh cache, new fetch, mounts.
 	// The held pre-navigation fetch is still open on the same URL. The
@@ -377,9 +377,9 @@ func TestWidgetChromeCtx_FailedFetchAfterNavKeepsNewCache(t *testing.T) {
 	// chrome fetch that goes through the HTTP cache stalls this open; the
 	// runtime fetches chrome with cache: 'no-store', which skips that lock.
 	opened := time.Now()
-	step("open-after", chromedp.Click(`#open-ctx`, chromedp.ByID),
-		chromedp.WaitVisible(`#ctxmark`, chromedp.ByQuery),
-		chromedp.Text(`#ctxmark`, &mark, chromedp.ByQuery))
+	step("open-after", chromedp.Click(chromedp.ID(`open-ctx`)),
+		chromedp.WaitVisible(chromedp.CSS(`#ctxmark`)),
+		chromedptest.Into(&mark, chromedp.Text(chromedp.CSS(`#ctxmark`))))
 	if d := time.Since(opened); d > 5*time.Second {
 		t.Errorf("the post-navigation open took %v behind the held fetch for the same URL; the chrome fetch must skip the HTTP cache (cache: 'no-store')", d.Round(time.Millisecond))
 	}
@@ -393,7 +393,7 @@ func TestWidgetChromeCtx_FailedFetchAfterNavKeepsNewCache(t *testing.T) {
 	// them "Could not open that panel." about a panel that is open.
 	var staleToasts int
 	step("no-stale-toast",
-		chromedp.Evaluate(`document.querySelectorAll('[data-cui-toast-id]').length`, &staleToasts))
+		chromedptest.EvalInto(`document.querySelectorAll('[data-cui-toast-id]').length`, &staleToasts))
 	step("close-after", closeWidget())
 	if staleToasts != 0 {
 		t.Errorf("a pre-navigation fetch failure raised %d toast(s) on the page the user moved to; the panel it names is open", staleToasts)
@@ -401,8 +401,8 @@ func TestWidgetChromeCtx_FailedFetchAfterNavKeepsNewCache(t *testing.T) {
 	// Re-open on the new page: served from the new cache (2 fetches
 	// total), not refetched because the failed old fetch deleted the
 	// new cache's entry (3).
-	step("reopen-after", chromedp.Click(`#open-ctx`, chromedp.ByID),
-		chromedp.WaitVisible(`#ctxmark`, chromedp.ByQuery))
+	step("reopen-after", chromedp.Click(chromedp.ID(`open-ctx`)),
+		chromedp.WaitVisible(chromedp.CSS(`#ctxmark`)))
 
 	if mark != "ctx=slowfail|user=anon" {
 		t.Errorf("post-nav chrome mark = %q, want ctx=slowfail|user=anon", mark)
@@ -432,16 +432,16 @@ func TestWidgetChromeCtx_LRURecency(t *testing.T) {
 	c := startChromeCtxServer(t, body.String())
 	ctx := chromedptest.Context(t, chromedptest.Timeout(120*time.Second))
 
-	click := func(id string) chromedp.Action {
-		return chromedp.Tasks{
-			chromedp.Click(id, chromedp.ByID),
-			chromedp.WaitVisible(`#ctxmark`, chromedp.ByQuery),
+	click := func(id string) chromedp.Action[chromedp.Void] {
+		return chromedp.Steps(
+			chromedp.Click(chromedp.ID(id)),
+			chromedp.WaitVisible(chromedp.CSS(`#ctxmark`)),
 			closeWidget(),
-		}
+		)
 	}
-	acts := []chromedp.Action{
+	acts := []chromedp.Action[chromedp.Void]{
 		chromedp.Navigate(c.Srv.URL + "/"),
-		chromedp.WaitVisible(`#ready`, chromedp.ByID),
+		chromedp.WaitVisible(chromedp.ID(`ready`)),
 		chromedp.Sleep(200 * time.Millisecond),
 	}
 	for i := range 32 { // fill: c0..c31, exactly the cap, no eviction
@@ -453,7 +453,7 @@ func TestWidgetChromeCtx_LRURecency(t *testing.T) {
 		click(`#open-0`),  // c0 survived the eviction → served from cache
 		click(`#open-1`),  // c1 was the eviction victim → refetches
 	)
-	if err := chromedp.Run(ctx, acts...); err != nil {
+	if err := chromedp.Do(ctx, acts...); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
 
@@ -492,41 +492,41 @@ func TestWidgetChromeCtx_FailedFetchSurfacesToast(t *testing.T) {
 
 	var okMark, toastTitle string
 	var happyToasts, failToasts, dlgNodes int
-	step := func(name string, acts ...chromedp.Action) {
+	step := func(name string, acts ...chromedp.Action[chromedp.Void]) {
 		t.Helper()
-		if err := chromedp.Run(ctx, acts...); err != nil {
+		if err := chromedp.Do(ctx, acts...); err != nil {
 			t.Fatalf("step %s: %v", name, err)
 		}
 		t.Logf("step %s ok", name)
 	}
 
-	step("nav", chromedp.Navigate(c.Srv.URL+"/"), chromedp.WaitVisible(`#ready`, chromedp.ByID), chromedp.Sleep(200*time.Millisecond))
+	step("nav", chromedp.Navigate(c.Srv.URL+"/"), chromedp.WaitVisible(chromedp.ID(`ready`)), chromedp.Sleep(200*time.Millisecond))
 	// Success first, while no toast could exist yet: a healthy ctx open
 	// drops the SSR node, fetches fresh chrome, mounts — and stays quiet.
-	step("open-ok", chromedp.Click(`#open-ok`, chromedp.ByID),
-		chromedp.WaitVisible(`#ctxmark`, chromedp.ByQuery),
-		chromedp.Text(`#ctxmark`, &okMark, chromedp.ByQuery),
-		chromedp.Evaluate(`document.querySelectorAll('[data-hui-toast-id]').length`, &happyToasts))
+	step("open-ok", chromedp.Click(chromedp.ID(`open-ok`)),
+		chromedp.WaitVisible(chromedp.CSS(`#ctxmark`)),
+		chromedptest.Into(&okMark, chromedp.Text(chromedp.CSS(`#ctxmark`))),
+		chromedptest.EvalInto(`document.querySelectorAll('[data-hui-toast-id]').length`, &happyToasts))
 	step("close-ok", closeWidget())
 	// Failure: the SSR node is gone (open-ok dropped it), so this open is
 	// a pure chrome fetch — the gated one, released into a 500.
-	step("open-slow", chromedp.Click(`#open-slow`, chromedp.ByID))
+	step("open-slow", chromedp.Click(chromedp.ID(`open-slow`)))
 	c.waitSlowArrived(t)
 	// #347: click again while the first fetch is still in flight. Both
 	// clicks await the SAME cached promise, so the request dedups — and
 	// the REPORTING has to dedup with it. Reporting from each awaiter's
 	// catch gave two toasts for one failed request.
-	step("open-slow-again", chromedp.Click(`#open-slow`, chromedp.ByID))
+	step("open-slow-again", chromedp.Click(chromedp.ID(`open-slow`)))
 	c.releaseSlow()
 	// The styled toast module (headless-feedback) is linked into this
 	// binary's registry and served by the test server's module route,
 	// so the failed open surfaces through the module's own stack —
 	// the same path production pages take.
-	step("toast-visible", chromedp.WaitVisible(`[data-hui-toast-id]`, chromedp.ByQuery),
+	step("toast-visible", chromedp.WaitVisible(chromedp.CSS(`[data-hui-toast-id]`)),
 		chromedp.Sleep(400*time.Millisecond),
-		chromedp.Text(`.fui-notification__title`, &toastTitle, chromedp.ByQuery),
-		chromedp.Evaluate(`document.querySelectorAll('[data-hui-toast-id]').length`, &failToasts),
-		chromedp.Evaluate(`document.querySelectorAll('[data-cui-widget="dlg"]').length`, &dlgNodes))
+		chromedptest.Into(&toastTitle, chromedp.Text(chromedp.CSS(`.fui-notification__title`))),
+		chromedptest.EvalInto(`document.querySelectorAll('[data-hui-toast-id]').length`, &failToasts),
+		chromedptest.EvalInto(`document.querySelectorAll('[data-cui-widget="dlg"]').length`, &dlgNodes))
 
 	if okMark != "ctx=okctx|user=alice" {
 		t.Errorf("healthy open mark = %q, want ctx=okctx|user=alice", okMark)

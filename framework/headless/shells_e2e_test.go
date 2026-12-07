@@ -13,6 +13,7 @@ import (
 	"github.com/chromedp/chromedp"
 
 	"github.com/DonaldMurillo/gofastr/core/render"
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 )
 
 const paneHostLoaded = `!!(window.__gofastr && window.__gofastr.loadedModules && window.__gofastr.loadedModules['headless-panehost'])`
@@ -34,8 +35,8 @@ func TestE2E_PaneHostLifecycleAndFocus(t *testing.T) {
 		t.Fatal("the host marker never loaded headless-panehost")
 	}
 	// Open: hidden removed, focus inside the pane.
-	if err := chromedp.Run(ctx, chromedp.Evaluate(
-		`document.getElementById('open-btn').click()`, nil)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](
+		`document.getElementById('open-btn').click()`)); err != nil {
 		t.Fatal(err)
 	}
 	if !pollTrue(ctx, `!document.querySelector('[data-hui-pane="secondary"]').hasAttribute('hidden') &&
@@ -43,9 +44,9 @@ func TestE2E_PaneHostLifecycleAndFocus(t *testing.T) {
 		t.Fatal("opening the pane did not reveal it and hand focus to its first tabbable")
 	}
 	// Close: hidden back, focus on the trigger.
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`document.getElementById('in-pane').focus()`, nil),
-		chromedp.Evaluate(`document.getElementById('close-btn').click()`, nil),
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('in-pane').focus()`),
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('close-btn').click()`),
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -58,12 +59,12 @@ func TestE2E_PaneHostLifecycleAndFocus(t *testing.T) {
 	// first (the module's shared matchMedia listener clears overlay
 	// mode on the change). The overlay-drawer Escape is pinned by
 	// framework/ui's chromium suite, which owns the stylesheet.
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.EmulateViewport(1280, 800),
 		chromedp.Sleep(200*1e6),
-		chromedp.Evaluate(`document.getElementById('open-btn').click()`, nil),
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('open-btn').click()`),
 		chromedp.Sleep(100*1e6),
-		chromedp.Evaluate(`document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}))`, nil),
+		chromedp.Evaluate[chromedp.Void](`document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}))`),
 		chromedp.Sleep(100*1e6),
 	); err != nil {
 		t.Fatal(err)
@@ -91,8 +92,8 @@ func TestE2E_SidebarStorageContract(t *testing.T) {
 	}
 	// Toggle the keyed sidebar: data-collapsed flips and the store
 	// gains exactly the namespaced key.
-	if err := chromedp.Run(ctx, chromedp.Evaluate(
-		`document.querySelector('[data-hui-sidebar-storage] [data-hui-sidebar-toggle]').click()`, nil)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](
+		`document.querySelector('[data-hui-sidebar-storage] [data-hui-sidebar-toggle]').click()`)); err != nil {
 		t.Fatal(err)
 	}
 	if !pollTrue(ctx, `document.querySelector('[data-hui-sidebar-storage]').getAttribute('data-collapsed') === 'true' &&
@@ -101,8 +102,8 @@ func TestE2E_SidebarStorageContract(t *testing.T) {
 		t.Fatal("the keyed sidebar did not persist its collapse under the namespaced key")
 	}
 	// Toggle the keyless one: state flips, nothing written.
-	if err := chromedp.Run(ctx, chromedp.Evaluate(
-		`(() => { const roots = document.querySelectorAll('[data-hui-sidebar]'); const bare = Array.from(roots).find(r => !r.hasAttribute('data-hui-sidebar-storage')); bare.querySelector('[data-hui-sidebar-toggle]').click(); return true; })()`, nil)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](
+		`(() => { const roots = document.querySelectorAll('[data-hui-sidebar]'); const bare = Array.from(roots).find(r => !r.hasAttribute('data-hui-sidebar-storage')); bare.querySelector('[data-hui-sidebar-toggle]').click(); return true; })()`)); err != nil {
 		t.Fatal(err)
 	}
 	if !pollTrue(ctx, `(() => { const roots = document.querySelectorAll('[data-hui-sidebar]'); const bare = Array.from(roots).find(r => !r.hasAttribute('data-hui-sidebar-storage')); return bare.getAttribute('data-collapsed') === 'true'; })() &&
@@ -126,9 +127,9 @@ func TestSidebarMissingLabelUsesNav(t *testing.T) {
 		}
 		for _, want := range []string{wantCollapsed, wantExpanded, wantCollapsed} {
 			var label string
-			if err := chromedp.Run(ctx,
-				chromedp.Evaluate(`document.querySelector('[data-hui-sidebar-toggle]').click()`, nil),
-				chromedp.Evaluate(`document.querySelector('[data-hui-sidebar-toggle]').getAttribute('aria-label')`, &label),
+			if err := chromedp.Do(ctx,
+				chromedp.Evaluate[chromedp.Void](`document.querySelector('[data-hui-sidebar-toggle]').click()`),
+				chromedptest.EvalInto(`document.querySelector('[data-hui-sidebar-toggle]').getAttribute('aria-label')`, &label),
 			); err != nil {
 				t.Fatal(err)
 			}

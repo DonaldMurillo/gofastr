@@ -81,16 +81,16 @@ func TestRouteLookupDecodesSegment(t *testing.T) {
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
 	var sameAfterEnc, sameAfterBad bool
 	var errs string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/orders/12"),
-		chromedp.WaitVisible(`#screen-12`, chromedp.ByID),
-		chromedp.Poll(`window.__cap === true`, nil, chromedp.WithPollingTimeout(10*time.Second)),
-		chromedp.Evaluate(`window.__sameDoc = true; window.__errs = []; window.addEventListener('error', function (e) { window.__errs.push(String(e.message)); }); true`, nil),
+		chromedp.WaitVisible(chromedp.ID(`screen-12`)),
+		chromedp.Poll[chromedp.Void](`window.__cap === true`, chromedp.WithPollingTimeout(10*time.Second)),
+		chromedp.Evaluate[chromedp.Void](`window.__sameDoc = true; window.__errs = []; window.addEventListener('error', function (e) { window.__errs.push(String(e.message)); }); true`),
 		// %33%34 is 34: the int route, same scripts, a partial swap.
-		chromedp.Click(`#to-enc`, chromedp.ByID),
-		chromedp.WaitVisible(`#screen-34`, chromedp.ByID),
-		chromedp.Evaluate(`window.__sameDoc === true`, &sameAfterEnc),
-		chromedp.Evaluate(`(window.__errs || []).join('; ')`, &errs),
+		chromedp.Click(chromedp.ID(`to-enc`)),
+		chromedp.WaitVisible(chromedp.ID(`screen-34`)),
+		chromedptest.EvalInto(`window.__sameDoc === true`, &sameAfterEnc),
+		chromedptest.EvalInto(`(window.__errs || []).join('; ')`, &errs),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
@@ -103,15 +103,15 @@ func TestRouteLookupDecodesSegment(t *testing.T) {
 	if errs != "" {
 		t.Fatalf("navigation threw: %s", errs)
 	}
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/things/1"),
-		chromedp.WaitVisible(`#screen-1`, chromedp.ByID),
-		chromedp.Poll(`!!(window.__gofastr && window.__gofastr.loadModule)`, nil, chromedp.WithPollingTimeout(10*time.Second)),
-		chromedp.Evaluate(`window.__sameDoc = true`, nil),
+		chromedp.WaitVisible(chromedp.ID(`screen-1`)),
+		chromedp.Poll[chromedp.Void](`!!(window.__gofastr && window.__gofastr.loadModule)`, chromedp.WithPollingTimeout(10*time.Second)),
+		chromedp.Evaluate[chromedp.Void](`window.__sameDoc = true`),
 		// x%E0%A4 does not decode: the slug route, the same document.
-		chromedp.Click(`#to-bad`, chromedp.ByID),
-		chromedp.WaitVisible(`#screen-slug`, chromedp.ByID),
-		chromedp.Evaluate(`window.__sameDoc === true`, &sameAfterBad),
+		chromedp.Click(chromedp.ID(`to-bad`)),
+		chromedp.WaitVisible(chromedp.ID(`screen-slug`)),
+		chromedptest.EvalInto(`window.__sameDoc === true`, &sameAfterBad),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}

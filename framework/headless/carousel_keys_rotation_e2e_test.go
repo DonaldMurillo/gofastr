@@ -13,6 +13,7 @@ import (
 	"github.com/chromedp/chromedp/kb"
 
 	"github.com/DonaldMurillo/gofastr/core/render"
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 )
 
 // currentSlide reads the carousel's aria-current slide index.
@@ -34,9 +35,9 @@ func TestE2E_CarouselArrowsInAFieldInsideASlide(t *testing.T) {
 	if !pollTrue(ctx, carouselLoaded) {
 		t.Fatal("module never loaded")
 	}
-	if err := chromedp.Run(ctx,
-		chromedp.Focus(`#ci`, chromedp.ByID),
-		chromedp.Evaluate(`document.getElementById('ci').setSelectionRange(1,1)`, nil),
+	if err := chromedp.Do(ctx,
+		chromedp.Focus(chromedp.ID(`ci`)),
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('ci').setSelectionRange(1,1)`),
 		chromedp.KeyEvent(kb.ArrowRight),
 		chromedp.KeyEvent(kb.End),
 	); err != nil {
@@ -48,18 +49,18 @@ func TestE2E_CarouselArrowsInAFieldInsideASlide(t *testing.T) {
 		t.Fatalf("ArrowRight then End in a slide's text field gave [caret, current slide] = %s, want [3,0]: the carousel took the caret keys", got)
 	}
 	// A chord on the track is the browser's too; a plain arrow steps.
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`(() => {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`(() => {
 		const tr = document.querySelector('#pc [data-hui-carousel-track]');
 		tr.setAttribute('tabindex', '-1'); tr.focus();
 		tr.dispatchEvent(new KeyboardEvent('keydown', {key: 'ArrowRight', shiftKey: true, bubbles: true, cancelable: true}));
-	})()`, nil)); err != nil {
+	})()`)); err != nil {
 		t.Fatal(err)
 	}
 	time.Sleep(200 * time.Millisecond)
 	if got := evalString(t, ctx, `String(`+currentSlide("pc")+`)`); got != "0" {
 		t.Fatalf("Shift+ArrowRight on the track moved the carousel to slide %s", got)
 	}
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`document.querySelector('#pc [data-hui-carousel-track]').dispatchEvent(new KeyboardEvent('keydown', {key: 'ArrowRight', bubbles: true, cancelable: true}))`, nil)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`document.querySelector('#pc [data-hui-carousel-track]').dispatchEvent(new KeyboardEvent('keydown', {key: 'ArrowRight', bubbles: true, cancelable: true}))`)); err != nil {
 		t.Fatal(err)
 	}
 	if !pollTrue(ctx, currentSlide("pc")+` === 1`) {
@@ -82,20 +83,20 @@ func TestE2E_CarouselInKeptChromeKeepsRotating(t *testing.T) {
 		})
 	})
 	ctx := behaviorBrowserCtx(t)
-	if err := chromedp.Run(ctx, chromedp.Navigate(b.srv.URL+"/p1"), chromedp.WaitVisible(`#ready`, chromedp.ByID)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Navigate(b.srv.URL+"/p1"), chromedp.WaitVisible(chromedp.ID(`ready`))); err != nil {
 		t.Fatal(err)
 	}
 	if !pollTrue(ctx, carouselLoaded) {
 		t.Fatal("module never loaded")
 	}
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`window.__stay = 1; window.__rc = document.getElementById('rc')`, nil), chromedp.Click(`#go`, chromedp.ByID)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`window.__stay = 1; window.__rc = document.getElementById('rc')`), chromedp.Click(chromedp.ID(`go`))); err != nil {
 		t.Fatal(err)
 	}
 	if !pollTrue(ctx, `!!document.getElementById('arrived') && window.__stay === 1 && document.getElementById('rc') === window.__rc`) {
 		t.Fatal("the client navigation never landed with the chrome carousel kept")
 	}
 	var first int
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`document.activeElement && document.activeElement.blur && document.activeElement.blur(); `+currentSlide("rc"), &first)); err != nil {
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(`document.activeElement && document.activeElement.blur && document.activeElement.blur(); `+currentSlide("rc"), &first)); err != nil {
 		t.Fatal(err)
 	}
 	if !pollTrue(ctx, currentSlide("rc")+` !== `+fmt.Sprint(first)) {

@@ -81,24 +81,24 @@ func TestPlainBackKeepsSharedNestedLayout(t *testing.T) {
 	var screen, typed, desc, qtyB, qtyBack string
 	var same, soft bool
 	var layers int
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/g/a"),
-		chromedp.WaitVisible(`#gq`, chromedp.ByID),
-		chromedp.Evaluate(`window.__softMark = 1; document.getElementById('gwrap').__mark = 1; document.getElementById('gq').value = 'kept'; true`, nil),
-		chromedp.Click(`#goB`, chromedp.ByID),
+		chromedp.WaitVisible(chromedp.ID(`gq`)),
+		chromedp.Evaluate[chromedp.Void](`window.__softMark = 1; document.getElementById('gwrap').__mark = 1; document.getElementById('gq').value = 'kept'; true`),
+		chromedp.Click(chromedp.ID(`goB`)),
 		chromedp.WaitVisible(`//p[@id="screen" and text()="B"]`),
 		chromedp.Sleep(200*time.Millisecond),
-		chromedp.Evaluate(`String(__gofastr.getSignal('quantity'))`, &qtyB),
-		chromedp.Evaluate(`history.back(); true`, nil),
+		chromedptest.EvalInto(`String(__gofastr.getSignal('quantity'))`, &qtyB),
+		chromedp.Evaluate[chromedp.Void](`history.back(); true`),
 		chromedp.WaitVisible(`//p[@id="screen" and text()="A"]`),
 		chromedp.Sleep(300*time.Millisecond),
-		chromedp.Evaluate(`document.getElementById('screen').textContent`, &screen),
-		chromedp.Evaluate(`document.getElementById('gwrap').__mark === 1`, &same),
-		chromedp.Evaluate(`document.querySelectorAll('[data-cui-layout-key="l:g"]').length`, &layers),
-		chromedp.Evaluate(`document.getElementById('gq').value`, &typed),
-		chromedp.Evaluate(`window.__softMark === 1`, &soft),
-		chromedp.Evaluate(`document.querySelector('meta[name="description"]').content`, &desc),
-		chromedp.Evaluate(`String(__gofastr.getSignal('quantity'))`, &qtyBack),
+		chromedptest.EvalInto(`document.getElementById('screen').textContent`, &screen),
+		chromedptest.EvalInto(`document.getElementById('gwrap').__mark === 1`, &same),
+		chromedptest.EvalInto(`document.querySelectorAll('[data-cui-layout-key="l:g"]').length`, &layers),
+		chromedptest.EvalInto(`document.getElementById('gq').value`, &typed),
+		chromedptest.EvalInto(`window.__softMark === 1`, &soft),
+		chromedptest.EvalInto(`document.querySelector('meta[name="description"]').content`, &desc),
+		chromedptest.EvalInto(`String(__gofastr.getSignal('quantity'))`, &qtyBack),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}

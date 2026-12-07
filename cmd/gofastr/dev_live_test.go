@@ -454,10 +454,10 @@ window.__readyCount = 0;
 	ctx := chromedptest.Context(t)
 
 	// Load page.
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/"),
-		chromedp.WaitReady("h1", chromedp.ByQuery),
-		chromedp.Evaluate(`window.__sameBuildDocument = true`, nil),
+		chromedp.WaitReady(chromedp.CSS("h1")),
+		chromedp.Evaluate[chromedp.Void](`window.__sameBuildDocument = true`),
 	); err != nil {
 		t.Fatalf("navigate: %v", err)
 	}

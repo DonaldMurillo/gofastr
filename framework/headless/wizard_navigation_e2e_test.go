@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/chromedp/cdproto/runtime"
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 	"github.com/chromedp/chromedp"
 )
 
@@ -37,14 +37,14 @@ func TestWizardNavDropsPendingFocus(t *testing.T) {
 			if !pollTrue(ctx, controlsLoadedExpr(WizardBehaviorName)) || !pollTrue(ctx, controlsLoadedExpr("rpc")) {
 				t.Fatal("wizard or RPC module did not load")
 			}
-			if err := chromedp.Run(ctx, chromedp.Evaluate(`Promise.all(['rpc', 'headless-wizard'].map(name => window.__gofastr.loadModule(name)))`, nil, func(params *runtime.EvaluateParams) *runtime.EvaluateParams { return params.WithAwaitPromise(true) })); err != nil {
+			if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`Promise.all(['rpc', 'headless-wizard'].map(name => window.__gofastr.loadModule(name)))`, chromedp.EvalAwaitPromise)); err != nil {
 				t.Fatal(err)
 			}
-			if err := chromedp.Run(ctx, chromedp.Evaluate(`
+			if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`
 				window.__answered = false;
 				const send = window.__gofastr.fetch;
 				window.__gofastr.fetch = (...args) => send(...args).finally(() => { window.__answered = true; });
-				document.querySelector('[data-hui-step-wizard-action="next"]').click();`, nil)); err != nil {
+				document.querySelector('[data-hui-step-wizard-action="next"]').click();`)); err != nil {
 				t.Fatal(err)
 			}
 			select {
@@ -55,15 +55,15 @@ func TestWizardNavDropsPendingFocus(t *testing.T) {
 			if !pending && !pollTrue(ctx, `window.__answered`) {
 				t.Fatal("failed request did not finish")
 			}
-			if err := chromedp.Run(ctx,
-				chromedp.Evaluate(`window.__gofastr.navigate('/other')`, nil),
-				chromedp.Poll(`location.pathname === '/other' && document.getElementById('other') !== null`, nil),
-				chromedp.Evaluate(`new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))`, nil, func(params *runtime.EvaluateParams) *runtime.EvaluateParams { return params.WithAwaitPromise(true) }),
+			if err := chromedp.Do(ctx,
+				chromedp.Evaluate[chromedp.Void](`window.__gofastr.navigate('/other')`),
+				chromedp.Poll[chromedp.Void](`location.pathname === '/other' && document.getElementById('other') !== null`),
+				chromedp.Evaluate[chromedp.Void](`new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))`, chromedp.EvalAwaitPromise),
 			); err != nil {
 				t.Fatal(err)
 			}
 			var focused bool
-			if err := chromedp.Run(ctx, chromedp.Evaluate(`document.activeElement.matches('h2')`, &focused)); err != nil {
+			if err := chromedp.Do(ctx, chromedptest.EvalInto(`document.activeElement.matches('h2')`, &focused)); err != nil {
 				t.Fatal(err)
 			}
 			if focused {

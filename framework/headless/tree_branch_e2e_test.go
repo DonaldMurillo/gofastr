@@ -3,6 +3,7 @@ package headless
 import (
 	"testing"
 
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 	"github.com/chromedp/chromedp"
 )
 
@@ -21,22 +22,22 @@ func TestTreeBranchEnterFollowsLink(t *testing.T) {
 		}
 		var followed int
 		var expanded bool
-		if err := chromedp.Run(ctx,
-			chromedp.Evaluate(`window.__followed = 0; document.querySelector('#docs a').addEventListener('click', event => { event.preventDefault(); window.__followed++; });`, nil),
-			chromedp.Focus(`#docs`, chromedp.ByID),
+		if err := chromedp.Do(ctx,
+			chromedp.Evaluate[chromedp.Void](`window.__followed = 0; document.querySelector('#docs a').addEventListener('click', event => { event.preventDefault(); window.__followed++; });`),
+			chromedp.Focus(chromedp.ID(`docs`)),
 			chromedp.KeyEvent("\r"),
-			chromedp.Evaluate(`window.__followed`, &followed),
-			chromedp.Evaluate(`document.getElementById('docs').getAttribute('aria-expanded') === 'true'`, &expanded),
+			chromedptest.EvalInto(`window.__followed`, &followed),
+			chromedptest.EvalInto(`document.getElementById('docs').getAttribute('aria-expanded') === 'true'`, &expanded),
 		); err != nil {
 			t.Fatal(err)
 		}
 		if followed != 1 || expanded {
 			t.Fatalf("lazy=%v: Enter followed=%d expanded=%v, want 1/false", lazy, followed, expanded)
 		}
-		if err := chromedp.Run(ctx,
+		if err := chromedp.Do(ctx,
 			chromedp.KeyEvent(" "),
-			chromedp.Evaluate(`window.__followed`, &followed),
-			chromedp.Evaluate(`document.getElementById('docs').getAttribute('aria-expanded') === 'true'`, &expanded),
+			chromedptest.EvalInto(`window.__followed`, &followed),
+			chromedptest.EvalInto(`document.getElementById('docs').getAttribute('aria-expanded') === 'true'`, &expanded),
 		); err != nil {
 			t.Fatal(err)
 		}

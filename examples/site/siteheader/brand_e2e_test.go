@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
-	"github.com/chromedp/cdproto/runtime"
 	"github.com/chromedp/chromedp"
 )
 
@@ -15,7 +14,7 @@ func TestBrandAcrossThemesAndViewports(t *testing.T) {
 	for _, width := range []int{390, 1280} {
 		t.Run(fmt.Sprintf("width-%d", width), func(t *testing.T) {
 			ctx := chromedptest.Context(t, chromedptest.WindowSize(width, 800), chromedptest.Timeout(60*time.Second))
-			if err := chromedp.Run(ctx, chromedp.Navigate(server.URL), chromedp.WaitVisible("header .brand-mark svg", chromedp.ByQuery)); err != nil {
+			if err := chromedp.Do(ctx, chromedp.Navigate(server.URL), chromedp.WaitVisible(chromedp.CSS("header .brand-mark svg"))); err != nil {
 				t.Fatal(err)
 			}
 			colors := make(map[string]string)
@@ -58,9 +57,7 @@ func TestBrandAcrossThemesAndViewports(t *testing.T) {
                         color
                     };
                 })()`, scheme)
-				if err := chromedp.Run(ctx, chromedp.Evaluate(script, &result, func(parameters *runtime.EvaluateParams) *runtime.EvaluateParams {
-					return parameters.WithAwaitPromise(true)
-				})); err != nil {
+				if err := chromedp.Do(ctx, chromedptest.EvalInto(script, &result, chromedp.EvalAwaitPromise)); err != nil {
 					t.Fatal(err)
 				}
 				if !result.Visible || !result.Named || !result.Outlined || !result.Inherits || !result.Contrasts || !result.NoOverflow {

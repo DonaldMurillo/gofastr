@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/runtime"
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 	"github.com/chromedp/cdproto/network"
 	"github.com/chromedp/chromedp"
 )
@@ -43,8 +44,8 @@ func fetchedModuleURL(urls *sync.Map) string {
 // waitModuleFetched polls the recorded runtime-module fetch URLs until
 // the site-ping module shows up, failing after waitForTimeout with the
 // URLs that were observed.
-func waitModuleFetched(urls *sync.Map) chromedp.Action {
-	return chromedp.ActionFunc(func(ctx context.Context) error {
+func waitModuleFetched(urls *sync.Map) chromedp.Action[chromedp.Void] {
+	return chromedp.Func(func(ctx context.Context, _ *chromedp.Target) error {
 		deadline := time.Now().Add(waitForTimeout)
 		for time.Now().Before(deadline) {
 			if fetchedModuleURL(urls) != "" {
@@ -83,8 +84,8 @@ func TestE2E_BehaviorRegistry_NoMarkerNoFetch(t *testing.T) {
 	urls, cancel := collectRuntimeModuleURLs(ctx)
 	defer cancel()
 
-	if err := chromedp.Run(ctx,
-		network.Enable(),
+	if err := chromedp.Do(ctx,
+		chromedptest.Send(network.Enable, network.EnableParams{}),
 		chromedp.Navigate(base+"/"),
 		pageReady(),
 		chromedp.Sleep(500*time.Millisecond), // negative window: the site-ping module must not be fetched
@@ -110,16 +111,16 @@ func TestE2E_BehaviorRegistry_MarkerLoadsAndAttaches(t *testing.T) {
 	defer cancel()
 
 	var attached, pressed string
-	if err := chromedp.Run(ctx,
-		network.Enable(),
+	if err := chromedp.Do(ctx,
+		chromedptest.Send(network.Enable, network.EnableParams{}),
 		chromedp.Navigate(base+pingDemoPath),
-		chromedp.WaitVisible(`#site-ping-btn`, chromedp.ByID),
+		chromedp.WaitVisible(chromedp.ID(`site-ping-btn`)),
 		waitFor(`document.getElementById('site-ping-btn').getAttribute('data-site-pinged') === '1'`),
-		chromedp.Evaluate(`document.getElementById('site-ping-btn').getAttribute('data-site-pinged') || ''`, &attached),
+		chromedptest.EvalInto(`document.getElementById('site-ping-btn').getAttribute('data-site-pinged') || ''`, &attached),
 		// The attached module must own the click: aria-pressed flips.
-		chromedp.Click(`#site-ping-btn`, chromedp.ByID),
+		chromedp.Click(chromedp.ID(`site-ping-btn`)),
 		waitFor(`document.getElementById('site-ping-btn').getAttribute('aria-pressed') === 'true'`),
-		chromedp.Evaluate(`document.getElementById('site-ping-btn').getAttribute('aria-pressed') || ''`, &pressed),
+		chromedptest.EvalInto(`document.getElementById('site-ping-btn').getAttribute('aria-pressed') || ''`, &pressed),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
@@ -149,15 +150,15 @@ func TestE2E_BehaviorRegistry_ContentAddressed(t *testing.T) {
 	defer cancel()
 
 	var manifestV, hasBehaviors string
-	if err := chromedp.Run(ctx,
-		network.Enable(),
+	if err := chromedp.Do(ctx,
+		chromedptest.Send(network.Enable, network.EnableParams{}),
 		chromedp.Navigate(base+pingDemoPath),
-		chromedp.WaitVisible(`#site-ping-btn`, chromedp.ByID),
+		chromedp.WaitVisible(chromedp.ID(`site-ping-btn`)),
 		pageReady(),
 		waitModuleFetched(urls),
 		waitFor(`document.getElementById('site-ping-btn').getAttribute('data-site-pinged') === '1'`),
-		chromedp.Evaluate(`(window.__gofastr_runtime_modules && window.__gofastr_runtime_modules['site-ping']) || ''`, &manifestV),
-		chromedp.Evaluate(`!!(window.__gofastr_behaviors && window.__gofastr_behaviors['site-ping'] && window.__gofastr_behaviors['site-ping'].s.indexOf('[data-site-ping]') >= 0) ? 'yes' : 'no'`, &hasBehaviors),
+		chromedptest.EvalInto(`(window.__gofastr_runtime_modules && window.__gofastr_runtime_modules['site-ping']) || ''`, &manifestV),
+		chromedptest.EvalInto(`!!(window.__gofastr_behaviors && window.__gofastr_behaviors['site-ping'] && window.__gofastr_behaviors['site-ping'].s.indexOf('[data-site-ping]') >= 0) ? 'yes' : 'no'`, &hasBehaviors),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
@@ -196,23 +197,23 @@ func TestE2E_BehaviorRegistry_SPANavLoadsBehavior(t *testing.T) {
 	defer cancel()
 
 	var attached string
-	if err := chromedp.Run(ctx,
-		network.Enable(),
+	if err := chromedp.Do(ctx,
+		chromedptest.Send(network.Enable, network.EnableParams{}),
 		// Home: no marker, module must not be loaded yet (cold cache).
 		chromedp.Navigate(base+"/"),
 		pageReady(),
 		// Real client navigation: the runtime intercepts the anchor
 		// click, swaps <main>, and dispatches gofastr:navigate.
-		chromedp.Evaluate(`(() => {
+		chromedp.Evaluate[chromedp.Void](`(() => {
             const a = document.createElement('a');
             a.href = '`+pingDemoPath+`';
             a.textContent = 'nav to demo';
             document.body.appendChild(a);
             a.click();
-        })()`, nil),
-		chromedp.WaitVisible(`#site-ping-btn`, chromedp.ByID),
+        })()`),
+		chromedp.WaitVisible(chromedp.ID(`site-ping-btn`)),
 		waitFor(`document.getElementById('site-ping-btn').getAttribute('data-site-pinged') === '1'`),
-		chromedp.Evaluate(`document.getElementById('site-ping-btn').getAttribute('data-site-pinged') || ''`, &attached),
+		chromedptest.EvalInto(`document.getElementById('site-ping-btn').getAttribute('data-site-pinged') || ''`, &attached),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
@@ -238,17 +239,17 @@ func TestE2E_BehaviorRegistry_HoverPrefetch(t *testing.T) {
 	urls, cancel := collectRuntimeModuleURLs(ctx)
 	defer cancel()
 
-	if err := chromedp.Run(ctx,
-		network.Enable(),
+	if err := chromedp.Do(ctx,
+		chromedptest.Send(network.Enable, network.EnableParams{}),
 		chromedp.Navigate(base+"/"),
 		pageReady(),
-		chromedp.Evaluate(`(() => {
+		chromedp.Evaluate[chromedp.Void](`(() => {
             const btn = document.createElement('button');
             btn.setAttribute('data-cui-prefetch', 'site-ping');
             btn.textContent = 'prefetch site-ping';
             document.body.appendChild(btn);
             btn.dispatchEvent(new PointerEvent('pointerover', { bubbles: true }));
-        })()`, nil),
+        })()`),
 		waitModuleFetched(urls),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)

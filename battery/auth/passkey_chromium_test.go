@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/chromedp/cdproto/cdp"
 	"github.com/chromedp/cdproto/network"
 	"github.com/chromedp/chromedp"
 
@@ -90,19 +91,19 @@ window.__gofastr = {navigate: function (p) { window.navs.push(p); }, invalidate:
 	ctx := chromedptest.Context(t)
 	enableVirtualAuthenticator(t, ctx)
 
-	wait := func(expr string) chromedp.Action {
-		return chromedp.Poll(expr, nil, chromedp.WithPollingTimeout(10*time.Second))
+	wait := func(expr string) chromedp.Action[chromedp.Void] {
+		return chromedp.Poll[chromedp.Void](expr, chromedp.WithPollingTimeout(10*time.Second))
 	}
 	var shown, evilHidden bool
 	var toasts []string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(origin+"/?as=alice"),
 		wait(`!!window.__gofastr.loadedModules.passkey`),
-		chromedp.Evaluate(`!document.getElementById('add').hidden && !document.getElementById('in').hidden`, &shown),
-		chromedp.Evaluate(`document.getElementById('evil').hidden`, &evilHidden),
-		chromedp.Click(`#add`, chromedp.ByQuery),
+		chromedptest.EvalInto(`!document.getElementById('add').hidden && !document.getElementById('in').hidden`, &shown),
+		chromedptest.EvalInto(`document.getElementById('evil').hidden`, &evilHidden),
+		chromedp.Click(chromedp.CSS(`#add`)),
 		wait(`window.navs.length === 1`),
-		chromedp.Evaluate(`window.toasts`, &toasts),
+		chromedptest.EvalInto(`window.toasts`, &toasts),
 	); err != nil {
 		t.Fatalf("register: %v (toasts %v)", err, toasts)
 	}
@@ -118,14 +119,14 @@ window.__gofastr = {navigate: function (p) { window.navs.push(p); }, invalidate:
 	}
 
 	var navs []string
-	if err := chromedp.Run(ctx,
-		network.ClearBrowserCookies(),
+	if err := chromedp.Do(ctx,
+		chromedptest.Send(network.ClearBrowserCookies, cdp.Empty{}),
 		chromedp.Navigate(origin+"/"),
 		wait(`!!window.__gofastr.loadedModules.passkey`),
-		chromedp.Click(`#in`, chromedp.ByQuery),
+		chromedp.Click(chromedp.CSS(`#in`)),
 		wait(`window.navs.length === 1`),
-		chromedp.Evaluate(`window.navs`, &navs),
-		chromedp.Evaluate(`window.toasts`, &toasts),
+		chromedptest.EvalInto(`window.navs`, &navs),
+		chromedptest.EvalInto(`window.toasts`, &toasts),
 	); err != nil {
 		t.Fatalf("sign in: %v (toasts %v)", err, toasts)
 	}
@@ -142,12 +143,12 @@ window.__gofastr = {navigate: function (p) { window.navs.push(p); }, invalidate:
 		t.Errorf("no passkey login.succeeded for u-alice; events %+v", f.sink.snapshot())
 	}
 
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(origin+"/?as=alice"),
 		wait(`!!window.__gofastr.loadedModules.passkey && !document.getElementById('del').hidden`),
-		chromedp.Click(`#del`, chromedp.ByQuery),
+		chromedp.Click(chromedp.CSS(`#del`)),
 		wait(`window.navs.length === 1`),
-		chromedp.Evaluate(`window.toasts`, &toasts),
+		chromedptest.EvalInto(`window.toasts`, &toasts),
 	); err != nil {
 		t.Fatalf("delete: %v (toasts %v)", err, toasts)
 	}

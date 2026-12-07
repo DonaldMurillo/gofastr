@@ -143,9 +143,9 @@ func (r *dcRig) hold(path string) {
 func TestDoubleClickAppliesWinnerOutlets(t *testing.T) {
 	r := newDoubleClickRig(t, false)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(r.srv.URL+"/"),
-		chromedp.WaitVisible(`#goA`, chromedp.ByID),
+		chromedp.WaitVisible(chromedp.ID(`goA`)),
 	); err != nil {
 		t.Fatalf("navigate: %v", err)
 	}
@@ -154,31 +154,31 @@ func TestDoubleClickAppliesWinnerOutlets(t *testing.T) {
 	// the WINNER first and let the loser's response arrive last.
 	r.hold("/a")
 	r.hold("/b")
-	if err := chromedp.Run(ctx,
-		chromedp.Click(`#goA`, chromedp.ByID),
-		chromedp.Click(`#goB`, chromedp.ByID),
+	if err := chromedp.Do(ctx,
+		chromedp.Click(chromedp.ID(`goA`)),
+		chromedp.Click(chromedp.ID(`goB`)),
 	); err != nil {
 		t.Fatalf("double click: %v", err)
 	}
 	r.release("/b")
-	if err := chromedp.Run(ctx,
-		chromedp.Poll(`document.getElementById('main').textContent.includes('MAIN-B')`, new(bool), chromedp.WithPollingTimeout(10*time.Second)),
+	if err := chromedp.Do(ctx,
+		chromedptest.PollInto(`document.getElementById('main').textContent.includes('MAIN-B')`, new(bool), chromedp.WithPollingTimeout(10*time.Second)),
 	); err != nil {
 		t.Fatalf("winner never applied: %v", err)
 	}
 	// The loser's response arrives now — one full second to settle,
 	// far past any commit deferral.
 	r.release("/a")
-	if err := chromedp.Run(ctx, chromedp.Sleep(time.Second)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Sleep(time.Second)); err != nil {
 		t.Fatal(err)
 	}
 
 	var main, aside, url, live string
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`document.getElementById('main').textContent`, &main),
-		chromedp.Evaluate(`document.getElementById('aside').textContent`, &aside),
-		chromedp.Evaluate(`location.pathname`, &url),
-		chromedp.Evaluate(`String(window.__gofastr.currentPath)`, &live),
+	if err := chromedp.Do(ctx,
+		chromedptest.EvalInto(`document.getElementById('main').textContent`, &main),
+		chromedptest.EvalInto(`document.getElementById('aside').textContent`, &aside),
+		chromedptest.EvalInto(`location.pathname`, &url),
+		chromedptest.EvalInto(`String(window.__gofastr.currentPath)`, &live),
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -203,32 +203,32 @@ func TestDoubleClickAppliesWinnerOutlets(t *testing.T) {
 func TestDoubleClickCacheHoldsWinner(t *testing.T) {
 	r := newDoubleClickRig(t, false)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(r.srv.URL+"/"),
-		chromedp.WaitVisible(`#goA`, chromedp.ByID),
+		chromedp.WaitVisible(chromedp.ID(`goA`)),
 		// Warm the module first: with it cold, the stand-down ROLLS THE
 		// LOSER'S URL BACK (its navigation never ran, so Back cannot
 		// reach it — the winner contract holds, the history shape
 		// differs). Warmed, both clicks are module navigations and the
 		// loser's entry exists in history.
-		chromedp.Click(`#goB`, chromedp.ByID),
-		chromedp.Poll(`window.__gofastr.loadedModules && !!window.__gofastr.loadedModules["envelope"] && document.getElementById('main').textContent.includes('MAIN-B')`, new(bool), chromedp.WithPollingTimeout(10*time.Second)),
-		chromedp.Evaluate(`window.__gofastr.navigate('/', {force: true})`, nil),
-		chromedp.Poll(`location.pathname === '/' && document.getElementById('main').textContent.includes('HOME')`, new(bool), chromedp.WithPollingTimeout(10*time.Second)),
+		chromedp.Click(chromedp.ID(`goB`)),
+		chromedptest.PollInto(`window.__gofastr.loadedModules && !!window.__gofastr.loadedModules["envelope"] && document.getElementById('main').textContent.includes('MAIN-B')`, new(bool), chromedp.WithPollingTimeout(10*time.Second)),
+		chromedp.Evaluate[chromedp.Void](`window.__gofastr.navigate('/', {force: true})`),
+		chromedptest.PollInto(`location.pathname === '/' && document.getElementById('main').textContent.includes('HOME')`, new(bool), chromedp.WithPollingTimeout(10*time.Second)),
 	); err != nil {
 		t.Fatalf("navigate/warm: %v", err)
 	}
 	r.hold("/a")
 	r.hold("/b")
-	if err := chromedp.Run(ctx,
-		chromedp.Click(`#goA`, chromedp.ByID),
-		chromedp.Click(`#goB`, chromedp.ByID),
+	if err := chromedp.Do(ctx,
+		chromedp.Click(chromedp.ID(`goA`)),
+		chromedp.Click(chromedp.ID(`goB`)),
 	); err != nil {
 		t.Fatalf("double click: %v", err)
 	}
 	r.release("/b")
-	if err := chromedp.Run(ctx,
-		chromedp.Poll(`document.getElementById('main').textContent.includes('MAIN-B')`, new(bool), chromedp.WithPollingTimeout(10*time.Second)),
+	if err := chromedp.Do(ctx,
+		chromedptest.PollInto(`document.getElementById('main').textContent.includes('MAIN-B')`, new(bool), chromedp.WithPollingTimeout(10*time.Second)),
 	); err != nil {
 		t.Fatalf("winner never applied: %v", err)
 	}
@@ -236,15 +236,15 @@ func TestDoubleClickCacheHoldsWinner(t *testing.T) {
 	// Back to the loser's entry: whatever the cache holds for /a, the
 	// DOM after Back is the loser's page (replayed or refetched — both
 	// legitimate), never a mix with the winner's bytes.
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Sleep(300*time.Millisecond),
-		chromedp.Evaluate(`history.back()`, nil),
-		chromedp.Poll(`document.getElementById('main').textContent.includes('MAIN-A')`, new(bool), chromedp.WithPollingTimeout(10*time.Second)),
+		chromedp.Evaluate[chromedp.Void](`history.back()`),
+		chromedptest.PollInto(`document.getElementById('main').textContent.includes('MAIN-A')`, new(bool), chromedp.WithPollingTimeout(10*time.Second)),
 	); err != nil {
 		t.Fatalf("Back to the loser: %v", err)
 	}
 	var aside string
-	_ = chromedp.Run(ctx, chromedp.Evaluate(`document.getElementById('aside').textContent`, &aside))
+	_ = chromedp.Do(ctx, chromedptest.EvalInto(`document.getElementById('aside').textContent`, &aside))
 	if aside != "ASIDE-A" {
 		t.Errorf("outlet after Back = %q, want ASIDE-A (a replayed entry carries its own fills, never the winner's)", aside)
 	}
@@ -260,33 +260,33 @@ func TestDoubleClickCacheHoldsWinner(t *testing.T) {
 func TestDoubleClickWithTransitionCommit(t *testing.T) {
 	r := newDoubleClickRig(t, true)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(r.srv.URL+"/"),
-		chromedp.WaitVisible(`#goA`, chromedp.ByID),
-		chromedp.Poll(`window.__gofastr && window.__gofastr.loadedModules && !!window.__gofastr.loadedModules["transition"]`, new(bool), chromedp.WithPollingTimeout(10*time.Second)),
+		chromedp.WaitVisible(chromedp.ID(`goA`)),
+		chromedptest.PollInto(`window.__gofastr && window.__gofastr.loadedModules && !!window.__gofastr.loadedModules["transition"]`, new(bool), chromedp.WithPollingTimeout(10*time.Second)),
 	); err != nil {
 		t.Fatalf("navigate (transition module): %v", err)
 	}
 	r.hold("/a")
 	r.hold("/b")
-	if err := chromedp.Run(ctx,
-		chromedp.Click(`#goA`, chromedp.ByID),
-		chromedp.Click(`#goB`, chromedp.ByID),
+	if err := chromedp.Do(ctx,
+		chromedp.Click(chromedp.ID(`goA`)),
+		chromedp.Click(chromedp.ID(`goB`)),
 	); err != nil {
 		t.Fatalf("double click: %v", err)
 	}
 	r.release("/b")
-	if err := chromedp.Run(ctx,
-		chromedp.Poll(`document.getElementById('main').textContent.includes('MAIN-B')`, new(bool), chromedp.WithPollingTimeout(10*time.Second)),
+	if err := chromedp.Do(ctx,
+		chromedptest.PollInto(`document.getElementById('main').textContent.includes('MAIN-B')`, new(bool), chromedp.WithPollingTimeout(10*time.Second)),
 	); err != nil {
 		t.Fatalf("winner never applied: %v", err)
 	}
 	r.release("/a")
-	if err := chromedp.Run(ctx, chromedp.Sleep(time.Second)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Sleep(time.Second)); err != nil {
 		t.Fatal(err)
 	}
 	var main string
-	_ = chromedp.Run(ctx, chromedp.Evaluate(`document.getElementById('main').textContent`, &main))
+	_ = chromedp.Do(ctx, chromedptest.EvalInto(`document.getElementById('main').textContent`, &main))
 	if !strings.Contains(main, "MAIN-B") {
 		t.Errorf("main = %q after the loser's commit inside a view transition — the transition module's guard let a superseded swap run", main)
 	}
@@ -302,26 +302,26 @@ func TestDoubleClickWithTransitionCommit(t *testing.T) {
 func TestHandoffFirstNavNotPoisoned(t *testing.T) {
 	r := newDoubleClickRig(t, false)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(r.srv.URL+"/"),
-		chromedp.WaitVisible(`#goA`, chromedp.ByID),
+		chromedp.WaitVisible(chromedp.ID(`goA`)),
 	); err != nil {
 		t.Fatalf("navigate: %v", err)
 	}
 	r.hold("/a")
-	if err := chromedp.Run(ctx,
-		chromedp.Click(`#goA`, chromedp.ByID),
+	if err := chromedp.Do(ctx,
+		chromedp.Click(chromedp.ID(`goA`)),
 	); err != nil {
 		t.Fatal(err)
 	}
 	r.release("/a")
-	if err := chromedp.Run(ctx,
-		chromedp.Poll(`document.getElementById('main').textContent.includes('MAIN-A')`, new(bool), chromedp.WithPollingTimeout(10*time.Second)),
+	if err := chromedp.Do(ctx,
+		chromedptest.PollInto(`document.getElementById('main').textContent.includes('MAIN-A')`, new(bool), chromedp.WithPollingTimeout(10*time.Second)),
 	); err != nil {
 		t.Fatalf("the first hand-off navigation never fetched: %v", err)
 	}
 	var main string
-	_ = chromedp.Run(ctx, chromedp.Evaluate(`document.getElementById('main').textContent`, &main))
+	_ = chromedp.Do(ctx, chromedptest.EvalInto(`document.getElementById('main').textContent`, &main))
 	if !strings.Contains(main, "MAIN-A") {
 		t.Errorf("main = %q after the first hand-off navigation, want MAIN-A (never the served page's bytes)", main)
 	}
@@ -339,29 +339,29 @@ func TestReturnToPendingPathWins(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			r := newDoubleClickRig(t, false, plain)
 			ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
-			if err := chromedp.Run(ctx,
+			if err := chromedp.Do(ctx,
 				chromedp.Navigate(r.srv.URL+"/"),
-				chromedp.WaitVisible(`#goA`, chromedp.ByID),
+				chromedp.WaitVisible(chromedp.ID(`goA`)),
 			); err != nil {
 				t.Fatalf("navigate: %v", err)
 			}
 			r.hold("/a")
 			r.hold("/b")
-			if err := chromedp.Run(ctx,
-				chromedp.Click(`#goA`, chromedp.ByID),
-				chromedp.Click(`#goB`, chromedp.ByID),
-				chromedp.Click(`#goA`, chromedp.ByID),
+			if err := chromedp.Do(ctx,
+				chromedp.Click(chromedp.ID(`goA`)),
+				chromedp.Click(chromedp.ID(`goB`)),
+				chromedp.Click(chromedp.ID(`goA`)),
 			); err != nil {
 				t.Fatalf("clicks: %v", err)
 			}
 			r.release("/b")
 			r.release("/a")
 			var main, url string
-			if err := chromedp.Run(ctx,
-				chromedp.Poll(`document.getElementById('main').textContent.includes('MAIN-')`, new(bool), chromedp.WithPollingTimeout(10*time.Second)),
+			if err := chromedp.Do(ctx,
+				chromedptest.PollInto(`document.getElementById('main').textContent.includes('MAIN-')`, new(bool), chromedp.WithPollingTimeout(10*time.Second)),
 				chromedp.Sleep(time.Second),
-				chromedp.Evaluate(`document.getElementById('main').textContent`, &main),
-				chromedp.Evaluate(`location.pathname`, &url),
+				chromedptest.EvalInto(`document.getElementById('main').textContent`, &main),
+				chromedptest.EvalInto(`location.pathname`, &url),
 			); err != nil {
 				t.Fatal(err)
 			}
@@ -382,20 +382,20 @@ func TestRepeatNavFetchesOnce(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			r := newDoubleClickRig(t, false, plain)
 			ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
-			if err := chromedp.Run(ctx,
+			if err := chromedp.Do(ctx,
 				chromedp.Navigate(r.srv.URL+"/"),
-				chromedp.WaitVisible(`#goA`, chromedp.ByID),
+				chromedp.WaitVisible(chromedp.ID(`goA`)),
 			); err != nil {
 				t.Fatalf("navigate: %v", err)
 			}
 			r.hold("/a")
-			if err := chromedp.Run(ctx, chromedp.Evaluate(`for (let i = 0; i < 4; i++) window.__gofastr.navigate('/a', { force: true }); true`, nil)); err != nil {
+			if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`for (let i = 0; i < 4; i++) window.__gofastr.navigate('/a', { force: true }); true`)); err != nil {
 				t.Fatalf("navigate: %v", err)
 			}
 			time.Sleep(300 * time.Millisecond)
 			r.release("/a")
-			if err := chromedp.Run(ctx,
-				chromedp.Poll(`document.getElementById('main').textContent.includes('MAIN-A')`, new(bool), chromedp.WithPollingTimeout(10*time.Second)),
+			if err := chromedp.Do(ctx,
+				chromedptest.PollInto(`document.getElementById('main').textContent.includes('MAIN-A')`, new(bool), chromedp.WithPollingTimeout(10*time.Second)),
 			); err != nil {
 				t.Fatal(err)
 			}
@@ -421,14 +421,14 @@ func TestStaleNavKeepsDedup(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			r := newDoubleClickRig(t, false, plain)
 			ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
-			if err := chromedp.Run(ctx,
+			if err := chromedp.Do(ctx,
 				chromedp.Navigate(r.srv.URL+"/"),
-				chromedp.WaitVisible(`#goA`, chromedp.ByID),
+				chromedp.WaitVisible(chromedp.ID(`goA`)),
 			); err != nil {
 				t.Fatalf("navigate: %v", err)
 			}
-			hitsA := func(n int) chromedp.Action {
-				return chromedp.ActionFunc(func(context.Context) error {
+			hitsA := func(n int) chromedp.Action[chromedp.Void] {
+				return chromedp.Func(func(context.Context, *chromedp.Target) error {
 					for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
 						r.mu.Lock()
 						got := r.hits["/a"]
@@ -448,25 +448,25 @@ func TestStaleNavKeepsDedup(t *testing.T) {
 			var once sync.Once
 			freeFirst := func() { once.Do(func() { close(first) }) }
 			t.Cleanup(func() { freeFirst(); r.release("/a"); r.release("/b") })
-			if err := chromedp.Run(ctx,
-				chromedp.Click(`#goA`, chromedp.ByID),
+			if err := chromedp.Do(ctx,
+				chromedp.Click(chromedp.ID(`goA`)),
 				hitsA(1),
-				chromedp.Click(`#goB`, chromedp.ByID),
-				chromedp.ActionFunc(func(context.Context) error { r.hold("/a"); return nil }),
-				chromedp.Click(`#goA`, chromedp.ByID),
-				chromedp.ActionFunc(func(context.Context) error { freeFirst(); return nil }),
+				chromedp.Click(chromedp.ID(`goB`)),
+				chromedp.Func(func(context.Context, *chromedp.Target) error { r.hold("/a"); return nil }),
+				chromedp.Click(chromedp.ID(`goA`)),
+				chromedp.Func(func(context.Context, *chromedp.Target) error { freeFirst(); return nil }),
 				hitsA(2),
 				// The first A's answer is in and stale; its cleanup has run.
 				chromedp.Sleep(300*time.Millisecond),
-				chromedp.Evaluate(`window.__gofastr.navigate('/a', { force: true }); true`, nil),
+				chromedp.Evaluate[chromedp.Void](`window.__gofastr.navigate('/a', { force: true }); true`),
 				chromedp.Sleep(300*time.Millisecond),
 			); err != nil {
 				t.Fatalf("navigations: %v", err)
 			}
 			r.release("/a")
 			r.release("/b")
-			if err := chromedp.Run(ctx,
-				chromedp.Poll(`document.getElementById('main').textContent.includes('MAIN-A')`, new(bool), chromedp.WithPollingTimeout(10*time.Second)),
+			if err := chromedp.Do(ctx,
+				chromedptest.PollInto(`document.getElementById('main').textContent.includes('MAIN-A')`, new(bool), chromedp.WithPollingTimeout(10*time.Second)),
 				chromedp.Sleep(500*time.Millisecond),
 			); err != nil {
 				t.Fatal(err)

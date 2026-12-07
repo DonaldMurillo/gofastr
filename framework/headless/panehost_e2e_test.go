@@ -15,6 +15,7 @@ import (
 	"github.com/chromedp/chromedp"
 
 	"github.com/DonaldMurillo/gofastr/core/render"
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 )
 
 func TestE2E_PaneHostCraftedValueNoOp(t *testing.T) {
@@ -31,7 +32,7 @@ func TestE2E_PaneHostCraftedValueNoOp(t *testing.T) {
 		t.Fatal("the host marker never loaded headless-panehost")
 	}
 	var raw string
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`(function () {
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(`(function () {
 			window.__paneErr = '';
 			window.addEventListener('error', function (e) { window.__paneErr = e.message || String(e); });
 			var host = document.querySelector('[data-hui-panehost]');
@@ -86,31 +87,31 @@ func TestE2E_PaneHostDeepLinkRoundTrip(t *testing.T) {
 	var afterKeyed, afterUnkeyed, afterCloseTer, afterBack, afterFwd string
 	var secAfterKeyed, terAfterUnkeyed, terAfterClose, secAfterBack, secAfterFwd bool
 	var lenAfterKeyed, lenAfterFwd, clicks int
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`window.__clicks = 0; document.getElementById('keyed').addEventListener('click', function () { window.__clicks++; });`, nil),
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](`window.__clicks = 0; document.getElementById('keyed').addEventListener('click', function () { window.__clicks++; });`),
 		chromedp.Click(`#keyed`),
 		chromedp.Sleep(300*time.Millisecond),
-		chromedp.Evaluate(param, &afterKeyed),
-		chromedp.Evaluate(secOpen, &secAfterKeyed),
-		chromedp.Evaluate(`history.length`, &lenAfterKeyed),
+		chromedptest.EvalInto(param, &afterKeyed),
+		chromedptest.EvalInto(secOpen, &secAfterKeyed),
+		chromedptest.EvalInto(`history.length`, &lenAfterKeyed),
 		chromedp.Click(`#unkeyed`),
 		chromedp.Sleep(300*time.Millisecond),
-		chromedp.Evaluate(param, &afterUnkeyed),
-		chromedp.Evaluate(terOpen, &terAfterUnkeyed),
+		chromedptest.EvalInto(param, &afterUnkeyed),
+		chromedptest.EvalInto(terOpen, &terAfterUnkeyed),
 		chromedp.Click(`#close-ter`),
 		chromedp.Sleep(300*time.Millisecond),
-		chromedp.Evaluate(param, &afterCloseTer),
-		chromedp.Evaluate(terOpen, &terAfterClose),
-		chromedp.Evaluate(`history.back()`, nil),
+		chromedptest.EvalInto(param, &afterCloseTer),
+		chromedptest.EvalInto(terOpen, &terAfterClose),
+		chromedp.Evaluate[chromedp.Void](`history.back()`),
 		chromedp.Sleep(time.Second),
-		chromedp.Evaluate(param, &afterBack),
-		chromedp.Evaluate(secOpen, &secAfterBack),
-		chromedp.Evaluate(`history.forward()`, nil),
+		chromedptest.EvalInto(param, &afterBack),
+		chromedptest.EvalInto(secOpen, &secAfterBack),
+		chromedp.Evaluate[chromedp.Void](`history.forward()`),
 		chromedp.Sleep(time.Second),
-		chromedp.Evaluate(param, &afterFwd),
-		chromedp.Evaluate(secOpen, &secAfterFwd),
-		chromedp.Evaluate(`history.length`, &lenAfterFwd),
-		chromedp.Evaluate(`window.__clicks`, &clicks),
+		chromedptest.EvalInto(param, &afterFwd),
+		chromedptest.EvalInto(secOpen, &secAfterFwd),
+		chromedptest.EvalInto(`history.length`, &lenAfterFwd),
+		chromedptest.EvalInto(`window.__clicks`, &clicks),
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -158,14 +159,14 @@ func TestE2E_PaneHostSwapIsOneHistoryEntry(t *testing.T) {
 	}
 	var before, after int
 	var param string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Click(`#sec`),
 		chromedp.Sleep(300*time.Millisecond),
-		chromedp.Evaluate(`history.length`, &before),
+		chromedptest.EvalInto(`history.length`, &before),
 		chromedp.Click(`#swap`),
 		chromedp.Sleep(300*time.Millisecond),
-		chromedp.Evaluate(`history.length`, &after),
-		chromedp.Evaluate(`new URL(location.href).searchParams.get('pane')`, &param),
+		chromedptest.EvalInto(`history.length`, &after),
+		chromedptest.EvalInto(`new URL(location.href).searchParams.get('pane')`, &param),
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -197,14 +198,14 @@ func TestE2E_PaneHostBareCloseClosesTopmost(t *testing.T) {
 		t.Fatal("the host marker never loaded headless-panehost")
 	}
 	var secOpen, terHidden bool
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`document.getElementById('open-sec').click()`, nil),
-		chromedp.Evaluate(`document.getElementById('open-ter').click()`, nil),
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('open-sec').click()`),
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('open-ter').click()`),
 		chromedp.Sleep(300*time.Millisecond),
-		chromedp.Evaluate(`document.getElementById('bare').click()`, nil),
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('bare').click()`),
 		chromedp.Sleep(300*time.Millisecond),
-		chromedp.Evaluate(`!document.querySelector('[data-hui-pane="secondary"]').hasAttribute('hidden')`, &secOpen),
-		chromedp.Evaluate(`document.querySelector('[data-hui-pane="tertiary"]').hasAttribute('hidden')`, &terHidden),
+		chromedptest.EvalInto(`!document.querySelector('[data-hui-pane="secondary"]').hasAttribute('hidden')`, &secOpen),
+		chromedptest.EvalInto(`document.querySelector('[data-hui-pane="tertiary"]').hasAttribute('hidden')`, &terHidden),
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -233,14 +234,14 @@ document.addEventListener('pane-host:close', function (e) { window.__evts.push([
 	}
 	var open, closed bool
 	var raw string
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`__gofastr.openPane('host-a', 'secondary')`, nil),
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](`__gofastr.openPane('host-a', 'secondary')`),
 		chromedp.Sleep(200*time.Millisecond),
-		chromedp.Evaluate(`!document.querySelector('[data-hui-pane="secondary"]').hasAttribute('hidden')`, &open),
-		chromedp.Evaluate(`__gofastr.closePane('host-a', 'secondary')`, nil),
+		chromedptest.EvalInto(`!document.querySelector('[data-hui-pane="secondary"]').hasAttribute('hidden')`, &open),
+		chromedp.Evaluate[chromedp.Void](`__gofastr.closePane('host-a', 'secondary')`),
 		chromedp.Sleep(200*time.Millisecond),
-		chromedp.Evaluate(`document.querySelector('[data-hui-pane="secondary"]').hasAttribute('hidden')`, &closed),
-		chromedp.Evaluate(`JSON.stringify(window.__evts)`, &raw),
+		chromedptest.EvalInto(`document.querySelector('[data-hui-pane="secondary"]').hasAttribute('hidden')`, &closed),
+		chromedptest.EvalInto(`JSON.stringify(window.__evts)`, &raw),
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -271,11 +272,11 @@ func TestE2E_PaneHostOutsideTriggerTarget(t *testing.T) {
 		t.Fatal("the host marker never loaded headless-panehost")
 	}
 	var firstClosed, secondOpen bool
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`document.getElementById('outside').click()`, nil),
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('outside').click()`),
 		chromedp.Sleep(300*time.Millisecond),
-		chromedp.Evaluate(`document.getElementById('first').querySelector('[data-hui-pane="secondary"]').hasAttribute('hidden')`, &firstClosed),
-		chromedp.Evaluate(`!document.getElementById('second').querySelector('[data-hui-pane="secondary"]').hasAttribute('hidden')`, &secondOpen),
+		chromedptest.EvalInto(`document.getElementById('first').querySelector('[data-hui-pane="secondary"]').hasAttribute('hidden')`, &firstClosed),
+		chromedptest.EvalInto(`!document.getElementById('second').querySelector('[data-hui-pane="secondary"]').hasAttribute('hidden')`, &secondOpen),
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -309,18 +310,18 @@ func TestE2E_PaneLockFreedWhenHostSwappedOut(t *testing.T) {
 	if !pollTrue(ctx, paneHostLoaded) {
 		t.Fatal("the host marker never loaded headless-panehost")
 	}
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.EmulateViewport(390, 800),
-		chromedp.Evaluate(`document.getElementById('open-a').click()`, nil),
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('open-a').click()`),
 	); err != nil {
 		t.Fatal(err)
 	}
 	if !pollTrue(ctx, pageScrollLocked) {
 		t.Fatal("the overlay drawer never took the scroll lock")
 	}
-	if err := chromedp.Run(ctx, chromedp.Evaluate(
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](
 		`document.querySelector('[data-test-host="a"]').remove();`+
-			`window.dispatchEvent(new CustomEvent('gofastr:navigate'))`, nil)); err != nil {
+			`window.dispatchEvent(new CustomEvent('gofastr:navigate'))`)); err != nil {
 		t.Fatal(err)
 	}
 	if !pollTrue(ctx, `document.documentElement.style.overflow === ''`) {
@@ -336,9 +337,9 @@ func TestE2E_PaneLocksAreOwnedPerHost(t *testing.T) {
 	if !pollTrue(ctx, paneHostLoaded) {
 		t.Fatal("the host marker never loaded headless-panehost")
 	}
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.EmulateViewport(390, 800),
-		chromedp.Evaluate(`document.getElementById('open-a').click(); document.getElementById('open-b').click()`, nil),
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('open-a').click(); document.getElementById('open-b').click()`),
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -346,10 +347,10 @@ func TestE2E_PaneLocksAreOwnedPerHost(t *testing.T) {
 		t.Fatal("both drawers should be overlays holding the lock")
 	}
 	var locked bool
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`document.getElementById('close-a').click()`, nil),
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('close-a').click()`),
 		chromedp.Sleep(100*time.Millisecond),
-		chromedp.Evaluate(pageScrollLocked, &locked),
+		chromedptest.EvalInto(pageScrollLocked, &locked),
 	); err != nil {
 		t.Fatal(err)
 	}

@@ -44,13 +44,10 @@ func TestEmbedContentPaintsStyled(t *testing.T) {
 	s := newRASite(t, raFullJS(t), `<!doctype html><html><body><iframe id="fr" src="/frame" style="width:600px"></iframe></body></html>`, routes)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
 	var w float64
-	if err := chromedp.Run(ctx,
-		chromedp.Navigate(s.srv.URL+"/"),
-		chromedp.Poll(`(() => { const d = document.getElementById('fr').contentDocument; return !!d && !!d.getElementById('gofastr-embed-root') && !!d.defaultView.__gofastr; })()`, nil,
-			chromedp.WithPollingTimeout(10*time.Second)),
-		chromedp.Evaluate(`document.getElementById('fr').contentWindow.postMessage({ proto: 'gofastr-embed/1', type: 'token', token: 'nonce' }, '*')`, nil),
-		chromedp.Poll(`document.getElementById('fr').contentWindow.__probeW !== undefined`, nil, chromedp.WithPollingTimeout(20*time.Second)),
-		chromedp.Evaluate(`document.getElementById('fr').contentWindow.__probeW`, &w),
+	if err := chromedp.Do(ctx,
+		embedTokenGiven(s.srv.URL),
+		chromedp.Poll[chromedp.Void](`document.getElementById('fr').contentWindow.__probeW !== undefined`, chromedp.WithPollingTimeout(20*time.Second)),
+		chromedptest.EvalInto(`document.getElementById('fr').contentWindow.__probeW`, &w),
 	); err != nil {
 		t.Fatal(err)
 	}

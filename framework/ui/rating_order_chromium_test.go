@@ -54,7 +54,7 @@ func TestRatingInputFillAndOrderFollowReadingOrder(t *testing.T) {
 			return {X: ls.map(l => { const r = l.getBoundingClientRect(); return r.x + r.width / 2; }),
 				Lit: ls.map(l => getComputedStyle(l).color !== off)};
 		})()`
-		if err := chromedp.Run(ctx, chromedp.Evaluate(js, &out)); err != nil {
+		if err := chromedp.Do(ctx, chromedptest.EvalInto(js, &out)); err != nil {
 			t.Fatal(err)
 		}
 		return out.X, out.Lit
@@ -68,7 +68,7 @@ func TestRatingInputFillAndOrderFollowReadingOrder(t *testing.T) {
 			}
 		}
 	}
-	if err := chromedp.Run(ctx, chromedp.Navigate(srv.URL)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Navigate(srv.URL)); err != nil {
 		t.Fatal(err)
 	}
 
@@ -92,26 +92,26 @@ func TestRatingInputFillAndOrderFollowReadingOrder(t *testing.T) {
 	wantLit("RTL checked 2", rlit, 2)
 
 	// Hover star 4 over a checked 2: stars 1..4 light.
-	if err := chromedp.Run(ctx, chromedp.ActionFunc(func(ctx context.Context) error {
-		return input.DispatchMouseEvent(input.MouseMoved, xs[3], ltrRowY(ctx, t)).Do(ctx)
+	if err := chromedp.Do(ctx, chromedp.Func(func(ctx context.Context, _ *chromedp.Target) error {
+		return chromedp.Do(ctx, chromedptest.Send(input.DispatchMouseEvent, input.DispatchMouseEventParams{Type: input.DispatchMouseEventTypeMouseMoved, X: xs[3], Y: ltrRowY(ctx, t)}))
 	})); err != nil {
 		t.Fatal(err)
 	}
 	_, lit = state("ltr")
 	wantLit("LTR hover 4 over checked 2", lit, 4)
-	if err := chromedp.Run(ctx, chromedp.ActionFunc(func(ctx context.Context) error {
-		return input.DispatchMouseEvent(input.MouseMoved, 1, 1).Do(ctx)
+	if err := chromedp.Do(ctx, chromedp.Func(func(ctx context.Context, _ *chromedp.Target) error {
+		return chromedp.Do(ctx, chromedptest.Send(input.DispatchMouseEvent, input.DispatchMouseEventParams{Type: input.DispatchMouseEventTypeMouseMoved, X: 1, Y: 1}))
 	})); err != nil {
 		t.Fatal(err)
 	}
 
 	// ArrowRight from the checked star moves to the star drawn to its
 	// right, and the fill follows.
-	if err := chromedp.Run(ctx, chromedp.Focus(`#ltr-2`, chromedp.ByQuery), chromedp.KeyEvent(kb.ArrowRight)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Focus(chromedp.CSS(`#ltr-2`)), chromedp.KeyEvent(kb.ArrowRight)); err != nil {
 		t.Fatal(err)
 	}
 	var now string
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`document.querySelector('input[name=ltr]:checked').value`, &now)); err != nil {
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(`document.querySelector('input[name=ltr]:checked').value`, &now)); err != nil {
 		t.Fatal(err)
 	}
 	if now != "3" {
@@ -125,7 +125,7 @@ func TestRatingInputFillAndOrderFollowReadingOrder(t *testing.T) {
 func ltrRowY(ctx context.Context, t *testing.T) float64 {
 	t.Helper()
 	var y float64
-	if err := chromedp.Evaluate(`(() => { const r = document.querySelector('label[for=ltr-1]').getBoundingClientRect(); return r.y + r.height / 2; })()`, &y).Do(ctx); err != nil {
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(`(() => { const r = document.querySelector('label[for=ltr-1]').getBoundingClientRect(); return r.y + r.height / 2; })()`, &y)); err != nil {
 		t.Fatal(err)
 	}
 	return y

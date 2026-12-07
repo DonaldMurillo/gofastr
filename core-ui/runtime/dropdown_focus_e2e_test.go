@@ -56,15 +56,15 @@ func TestDropdownEscapeRestoresPanelFocusWithoutStealingOtherDismissals(t *testi
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 
 	var result map[string]any
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/"),
-		chromedp.WaitVisible(`#nested-two`, chromedp.ByID),
+		chromedp.WaitVisible(chromedp.ID(`nested-two`)),
 		chromedp.Sleep(300*time.Millisecond),
 		// A modal owns Escape while it is active, so the dropdown remains open.
-		chromedp.Evaluate(`window.__gofastr._modalStack = ['modal']; document.getElementById('nested-two').focus()`, nil),
+		chromedp.Evaluate[chromedp.Void](`window.__gofastr._modalStack = ['modal']; document.getElementById('nested-two').focus()`),
 		chromedp.KeyEvent("\x1b"),
 		chromedp.Sleep(50*time.Millisecond),
-		chromedp.Evaluate(`({
+		chromedptest.EvalInto(`({
 			twoOpenDuringModal: !document.getElementById('panel-two').hidden,
 			focusDuringModal: document.activeElement.id
 		})`, &result),
@@ -75,13 +75,13 @@ func TestDropdownEscapeRestoresPanelFocusWithoutStealingOtherDismissals(t *testi
 		t.Fatalf("modal must retain Escape precedence, got %#v", result)
 	}
 
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		// With no modal, Escape closes only the focused/topmost dropdown and
 		// restores focus to its own trigger. The other dropdown stays open.
-		chromedp.Evaluate(`window.__gofastr._modalStack = []`, nil),
+		chromedp.Evaluate[chromedp.Void](`window.__gofastr._modalStack = []`),
 		chromedp.KeyEvent("\x1b"),
 		chromedp.Sleep(50*time.Millisecond),
-		chromedp.Evaluate(`({
+		chromedptest.EvalInto(`({
 			oneOpen: !document.getElementById('panel-one').hidden,
 			twoHidden: document.getElementById('panel-two').hidden,
 			twoExpanded: document.getElementById('trigger-two').getAttribute('aria-expanded'),
@@ -95,11 +95,11 @@ func TestDropdownEscapeRestoresPanelFocusWithoutStealingOtherDismissals(t *testi
 		t.Fatalf("Escape must close one dropdown and restore its trigger, got %#v", result)
 	}
 
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		// Outside-click closes without stealing focus.
-		chromedp.Click(`#outside`, chromedp.ByID),
+		chromedp.Click(chromedp.ID(`outside`)),
 		chromedp.Sleep(50*time.Millisecond),
-		chromedp.Evaluate(`({
+		chromedptest.EvalInto(`({
 			oneHidden: document.getElementById('panel-one').hidden,
 			active: document.activeElement.id
 		})`, &result),
@@ -110,16 +110,16 @@ func TestDropdownEscapeRestoresPanelFocusWithoutStealingOtherDismissals(t *testi
 		t.Fatalf("outside dismissal must not move focus, got %#v", result)
 	}
 
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		// Reopen, move focus outside, and dismiss through SPA navigation.
-		chromedp.Click(`#trigger-one`, chromedp.ByID),
+		chromedp.Click(chromedp.ID(`trigger-one`)),
 		// window, not document, that is where nav.js dispatches the
 		// real event (a document dispatch would never reach the
 		// module's window listener).
-		chromedp.Evaluate(`document.getElementById('outside').focus();
-			window.dispatchEvent(new CustomEvent('gofastr:navigate'))`, nil),
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('outside').focus();
+			window.dispatchEvent(new CustomEvent('gofastr:navigate'))`),
 		chromedp.Sleep(100*time.Millisecond),
-		chromedp.Evaluate(`({
+		chromedptest.EvalInto(`({
 			oneHidden: document.getElementById('panel-one').hidden,
 			oneExpanded: document.getElementById('trigger-one').getAttribute('aria-expanded'),
 			active: document.activeElement.id

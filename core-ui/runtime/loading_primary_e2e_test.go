@@ -52,21 +52,21 @@ func TestBarePrimaryLoading(t *testing.T) {
 			})
 			t.Cleanup(release)
 			ctx := chromedptest.Context(t, chromedptest.Timeout(30*time.Second))
-			if err := chromedp.Run(ctx,
+			if err := chromedp.Do(ctx,
 				chromedp.Navigate(base),
-				chromedp.Poll(`!!window.__gofastr?.navigate`, nil),
-				chromedp.Evaluate(`window.__originalPrimary = document.getElementById('original')`, nil),
+				chromedp.Poll[chromedp.Void](`!!window.__gofastr?.navigate`),
+				chromedp.Evaluate[chromedp.Void](`window.__originalPrimary = document.getElementById('original')`),
 			); err != nil {
 				t.Fatal(err)
 			}
 			var bootModules bool
-			if err := chromedp.Run(ctx, chromedp.Evaluate(`!!window.__gofastr.loadedModules.envelope || !!window.__gofastr.loadedModules.loading`, &bootModules)); err != nil {
+			if err := chromedp.Do(ctx, chromedptest.EvalInto(`!!window.__gofastr.loadedModules.envelope || !!window.__gofastr.loadedModules.loading`, &bootModules)); err != nil {
 				t.Fatal(err)
 			}
 			if bootModules {
 				t.Fatal("bare-primary layout fetched navigation modules before navigation")
 			}
-			if err := chromedp.Run(ctx, chromedp.Click(`#slow`, chromedp.ByID)); err != nil {
+			if err := chromedp.Do(ctx, chromedp.Click(chromedp.ID(`slow`))); err != nil {
 				t.Fatal(err)
 			}
 			select {
@@ -75,15 +75,15 @@ func TestBarePrimaryLoading(t *testing.T) {
 				t.Fatal("navigation never reached its held request")
 			}
 			if scenario != "no-loading" {
-				if err := chromedp.Run(ctx,
-					chromedp.Poll(`document.getElementById('primary-loading') !== null`, nil, chromedp.WithPollingTimeout(3*time.Second)),
-					chromedp.WaitVisible(`#primary-loading`, chromedp.ByID),
+				if err := chromedp.Do(ctx,
+					chromedp.Poll[chromedp.Void](`document.getElementById('primary-loading') !== null`, chromedp.WithPollingTimeout(3*time.Second)),
+					chromedp.WaitVisible(chromedp.ID(`primary-loading`)),
 				); err != nil {
 					t.Fatalf("held bare-primary navigation never showed its loading content: %v", err)
 				}
 				if directory := os.Getenv("GOFASTR_PRIMARY_VISUAL_DIR"); directory != "" {
 					var screenshot []byte
-					if err := chromedp.Run(ctx, chromedp.FullScreenshot(&screenshot, 90)); err != nil {
+					if err := chromedp.Do(ctx, chromedptest.Into(&screenshot, chromedp.FullScreenshot(90))); err != nil {
 						t.Fatal(err)
 					}
 					if err := os.WriteFile(filepath.Join(directory, "primary-"+scenario+".png"), screenshot, 0o600); err != nil {
@@ -94,15 +94,15 @@ func TestBarePrimaryLoading(t *testing.T) {
 			winner := "slow-result"
 			if scenario == "supersede" {
 				winner = "fast-result"
-				if err := chromedp.Run(ctx, chromedp.Click(`#fast`, chromedp.ByID)); err != nil {
+				if err := chromedp.Do(ctx, chromedp.Click(chromedp.ID(`fast`))); err != nil {
 					t.Fatal(err)
 				}
 			} else {
 				release()
 			}
-			if err := chromedp.Run(ctx,
-				chromedp.WaitVisible(`#`+winner, chromedp.ByID),
-				chromedp.Poll(`!document.getElementById('primary-loading') && !document.querySelector('[data-cui-loadstate],[aria-busy="true"]') && !window.__originalPrimary.isConnected`, nil),
+			if err := chromedp.Do(ctx,
+				chromedp.WaitVisible(chromedp.ID(`#`+winner)),
+				chromedp.Poll[chromedp.Void](`!document.getElementById('primary-loading') && !document.querySelector('[data-cui-loadstate],[aria-busy="true"]') && !window.__originalPrimary.isConnected`),
 			); err != nil {
 				t.Fatalf("navigation did not replace loading content and discard its park: %v", err)
 			}
@@ -112,16 +112,16 @@ func TestBarePrimaryLoading(t *testing.T) {
 			case <-ctx.Done():
 				t.Fatal("held response did not finish")
 			}
-			if err := chromedp.Run(ctx,
-				chromedp.Poll(`!document.documentElement.hasAttribute('aria-busy')`, nil),
+			if err := chromedp.Do(ctx,
+				chromedp.Poll[chromedp.Void](`!document.documentElement.hasAttribute('aria-busy')`),
 				chromedp.Sleep(100*time.Millisecond),
-				chromedp.WaitVisible(`#`+winner, chromedp.ByID),
+				chromedp.WaitVisible(chromedp.ID(`#`+winner)),
 			); err != nil {
 				t.Fatalf("the superseded response changed the winning page: %v", err)
 			}
 			if scenario == "no-loading" {
 				var fetched bool
-				if err := chromedp.Run(ctx, chromedp.Evaluate(`performance.getEntriesByType('resource').some(entry => /\/runtime\/(loading|envelope)\.js(?:\?|$)/.test(entry.name)) || !!document.querySelector('script[src*="/runtime/loading.js"],script[src*="/runtime/envelope.js"]')`, &fetched)); err != nil {
+				if err := chromedp.Do(ctx, chromedptest.EvalInto(`performance.getEntriesByType('resource').some(entry => /\/runtime\/(loading|envelope)\.js(?:\?|$)/.test(entry.name)) || !!document.querySelector('script[src*="/runtime/loading.js"],script[src*="/runtime/envelope.js"]')`, &fetched)); err != nil {
 					t.Fatal(err)
 				}
 				if fetched {

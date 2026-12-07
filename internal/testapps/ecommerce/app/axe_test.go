@@ -1,4 +1,4 @@
-//gofastr:generated generator=app kind=scaffold version=dev sum=52a2ea1a45d1c9ac
+//gofastr:generated generator=app kind=scaffold version=dev sum=b08c8b41b985e2f0
 
 package main
 
@@ -153,12 +153,14 @@ func axeScanOne(t *testing.T, browser context.Context, base, page, scheme string
 	t.Helper()
 	tab, done := axetest.NewTab(t, browser)
 	defer done()
-	var loc string
-	if err := chromedp.Run(tab,
+	if err := chromedp.Do(tab,
 		chromedp.Navigate(base+page),
 		chromedp.Sleep(400*time.Millisecond), // hydration settle
-		chromedp.Location(&loc),
 	); err != nil {
+		t.Fatalf("navigate %s (%s): %v", page, scheme, err)
+	}
+	loc, err := chromedp.Run(tab, chromedp.Location())
+	if err != nil {
 		t.Fatalf("navigate %s (%s): %v", page, scheme, err)
 	}
 	// A redirect means axe would audit, and the coverage manifest would
@@ -169,7 +171,7 @@ func axeScanOne(t *testing.T, browser context.Context, base, page, scheme string
 		t.Errorf("%s redirected to %s: page not scanned", page, loc)
 		return
 	}
-	if err := chromedp.Run(tab, axetest.Prepare(scheme)); err != nil {
+	if err := chromedp.Do(tab, axetest.Prepare(scheme)); err != nil {
 		t.Fatalf("prepare %s (%s): %v", page, scheme, err)
 	}
 	violations, err := axetest.Scan(tab, scheme, nil)
@@ -246,21 +248,19 @@ func axeLogin(t *testing.T, browser context.Context, base, email, password strin
 	tab, done := axetest.NewTab(t, browser)
 	defer done()
 	// Cookies attach to an origin; open it once before setting them.
-	if err := chromedp.Run(tab, chromedp.Navigate(base+"/")); err != nil {
+	if err := chromedp.Do(tab, chromedp.Navigate(base+"/")); err != nil {
 		t.Fatalf("login: open origin: %v", err)
 	}
 	for _, c := range cookies {
 		ck := c
-		action := network.SetCookie(ck.Name, ck.Value).WithURL(base).WithPath("/")
+		params := network.SetCookieParams{Name: ck.Name, Value: ck.Value, URL: base, Path: "/"}
 		if strings.HasPrefix(ck.Name, "__Host-") || strings.HasPrefix(ck.Name, "__Secure-") {
 			// The cookie jar strips attributes; the prefix itself is the
 			// contract (Secure + host-only + Path=/). localhost counts as
 			// a secure context, so Secure cookies work over http there.
-			action = action.WithSecure(true)
+			params.Secure = new(true)
 		}
-		if err := chromedp.Run(tab, chromedp.ActionFunc(func(ctx context.Context) error {
-			return action.Do(ctx)
-		})); err != nil {
+		if _, err := chromedp.Call(tab, network.SetCookie, params); err != nil {
 			t.Fatalf("login: set cookie %s: %v", ck.Name, err)
 		}
 	}

@@ -3,6 +3,7 @@ package headless
 import (
 	"testing"
 
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 	"github.com/chromedp/chromedp"
 )
 
@@ -19,10 +20,10 @@ func TestE2E_TreeIsOneTabStop(t *testing.T) {
 		t.Fatal("module never loaded")
 	}
 	var got string
-	if err := chromedp.Run(ctx,
-		chromedp.Focus(`#a`, chromedp.ByID),
+	if err := chromedp.Do(ctx,
+		chromedp.Focus(chromedp.ID(`a`)),
 		chromedp.KeyEvent("\t"),
-		chromedp.Evaluate(`document.activeElement.id || document.activeElement.outerHTML.slice(0, 60)`, &got),
+		chromedptest.EvalInto(`document.activeElement.id || document.activeElement.outerHTML.slice(0, 60)`, &got),
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -31,9 +32,9 @@ func TestE2E_TreeIsOneTabStop(t *testing.T) {
 	}
 	// Enter on the treeitem still follows its link (the module clicks
 	// it), so the link out of the tab order is not a dead link.
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`document.querySelector('#a a').addEventListener('click', (e) => { e.preventDefault(); window.__followed = true; })`, nil),
-		chromedp.Focus(`#a`, chromedp.ByID),
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](`document.querySelector('#a a').addEventListener('click', (e) => { e.preventDefault(); window.__followed = true; })`),
+		chromedp.Focus(chromedp.ID(`a`)),
 		chromedp.KeyEvent("\r"),
 	); err != nil {
 		t.Fatal(err)

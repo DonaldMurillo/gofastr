@@ -64,11 +64,11 @@ func TestLegacyStringFormSave(t *testing.T) {
 			ctx := chromedptest.Context(t)
 			cookie := harness.SessionCookie()
 			var displayed string
-			if err := chromedp.Run(ctx,
-				network.SetCookie(cookie.Name, cookie.Value).WithURL(harness.URL("/")).WithHTTPOnly(true),
+			if err := chromedp.Do(ctx,
+				chromedptest.Send(network.SetCookie, network.SetCookieParams{Name: cookie.Name, Value: cookie.Value, URL: harness.URL("/"), HTTPOnly: new(true)}),
 				chromedp.Navigate(harness.URL("/settings")),
 				chromedp.WaitVisible(`#f-export_folder`),
-				chromedp.Value(`#f-export_folder`, &displayed),
+				chromedptest.Into(&displayed, chromedp.Value(`#f-export_folder`)),
 				chromedp.SetValue(`#f-work_minutes`, "40"),
 				chromedp.Click(`form button[type="submit"]`),
 			); err != nil {
@@ -83,14 +83,14 @@ func TestLegacyStringFormSave(t *testing.T) {
 			}
 			var message string
 			var screenshot []byte
-			if err := chromedp.Run(ctx,
-				chromedp.Poll(`document.getElementById('f-work_minutes').getAttribute('value') === '40'`, nil),
+			if err := chromedp.Do(ctx,
+				chromedp.Poll[chromedp.Void](`document.getElementById('f-work_minutes').getAttribute('value') === '40'`),
 				chromedp.SetValue(`#f-export_folder`, "replacement"),
 				chromedp.SetValue(`#f-work_minutes`, "55"),
 				chromedp.Click(`form button[type="submit"]`),
-				chromedp.Poll(`document.getElementById('f-export_folder').getAttribute('aria-invalid') === 'true'`, nil, chromedp.WithPollingTimeout(5*time.Second)),
-				chromedp.Text(`#f-export_folder-error`, &message),
-				chromedp.FullScreenshot(&screenshot, 90),
+				chromedp.Poll[chromedp.Void](`document.getElementById('f-export_folder').getAttribute('aria-invalid') === 'true'`, chromedp.WithPollingTimeout(5*time.Second)),
+				chromedptest.Into(&message, chromedp.Text(`#f-export_folder-error`)),
+				chromedptest.Into(&screenshot, chromedp.FullScreenshot(90)),
 			); err != nil {
 				t.Fatal(err)
 			}

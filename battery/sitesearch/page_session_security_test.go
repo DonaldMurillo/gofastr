@@ -49,31 +49,31 @@ func TestPageKeepsFreshSession(t *testing.T) {
 			if withMeta {
 				metaSetup += `document.head.appendChild(Object.assign(document.createElement('meta'), {name: 'gofastr-sse', content: '/__gofastr/sse?session=initial'}));`
 			}
-			if err := chromedp.Run(ctx,
+			if err := chromedp.Do(ctx,
 				chromedp.Navigate(server.URL+"/search"),
-				chromedp.Poll(`!!window.__gofastr?.loadedModules?.['sitesearch-page']`, nil, chromedp.WithPollingTimeout(10*time.Second)),
-				chromedp.Evaluate(metaSetup+`window.invalidations = []; window.sent = []; window.received = [];
+				chromedp.Poll[chromedp.Void](`!!window.__gofastr?.loadedModules?.['sitesearch-page']`, chromedp.WithPollingTimeout(10*time.Second)),
+				chromedp.Evaluate[chromedp.Void](metaSetup+`window.invalidations = []; window.sent = []; window.received = [];
 const invalidate = window.__gofastr.invalidate;
 window.__gofastr.invalidate = function (path) { window.invalidations.push(path); return invalidate.call(this, path); };
 const fetchPage = window.__gofastr.fetch;
 window.__gofastr.fetch = async function (url, options) {
   const q = new URL(url, location.href).searchParams.get('q'); window.sent.push(q);
   const response = await fetchPage.call(this, url, options); window.received.push(q); return response;
-};`, nil),
+};`),
 				typeQuery("val"),
-				chromedp.Poll(`window.sent.includes('val')`, nil),
+				chromedp.Poll[chromedp.Void](`window.sent.includes('val')`),
 				typeQuery("valid"),
-				chromedp.Poll(pageStatus+` === '1 result for “valid”'`, nil),
+				chromedp.Poll[chromedp.Void](pageStatus+` === '1 result for “valid”'`),
 			); err != nil {
 				t.Fatal(err)
 			}
 			unblock()
 			var token string
 			var invalidations []string
-			if err := chromedp.Run(ctx,
-				chromedp.Poll(`window.received.includes('val')`, nil),
-				chromedp.Evaluate(`document.querySelector('meta[name="gofastr-sse"]')?.content || ''`, &token),
-				chromedp.Evaluate(`window.invalidations`, &invalidations),
+			if err := chromedp.Do(ctx,
+				chromedp.Poll[chromedp.Void](`window.received.includes('val')`),
+				chromedptest.EvalInto(`document.querySelector('meta[name="gofastr-sse"]')?.content || ''`, &token),
+				chromedptest.EvalInto(`window.invalidations`, &invalidations),
 			); err != nil {
 				t.Fatal(err)
 			}

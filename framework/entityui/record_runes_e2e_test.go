@@ -27,14 +27,14 @@ func TestRecordInputsKeepRuneSizedText(t *testing.T) {
 	}))
 	defer server.Close()
 	ctx := chromedptest.Context(t)
-	if err := chromedp.Run(ctx, chromedp.Navigate(server.URL)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Navigate(server.URL)); err != nil {
 		t.Fatal(err)
 	}
 	for _, name := range []string{"title", "body", "markdown", "code"} {
 		var value string
-		if err := chromedp.Run(ctx,
-			chromedp.SendKeys(`[name="`+name+`"]`, "🙂🙂", chromedp.ByQuery),
-			chromedp.Evaluate(`document.querySelector('[name="`+name+`"]').value`, &value),
+		if err := chromedp.Do(ctx,
+			chromedp.SendKeys(chromedp.CSS(`[name="`+name+`"]`), "🙂🙂"),
+			chromedptest.EvalInto(`document.querySelector('[name="`+name+`"]').value`, &value),
 		); err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}

@@ -12,11 +12,13 @@ package headless
 import (
 	"context"
 	"fmt"
-	"github.com/DonaldMurillo/gofastr/core-ui/runtime"
-	"github.com/DonaldMurillo/gofastr/core/i18n"
 	"net/http"
 	"testing"
 	"time"
+
+	"github.com/DonaldMurillo/gofastr/core-ui/runtime"
+	"github.com/DonaldMurillo/gofastr/core/i18n"
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 
 	"github.com/chromedp/chromedp"
 )
@@ -28,11 +30,11 @@ window.confirm = function (msg) { window.__confirms.push(String(msg)); return !!
 
 // These scenarios exercise an armed guard. Layer HTML can arrive before
 // its marker-loaded module, so await both before sending the edit.
-func leaveGuardEdit(selector, value string) chromedp.Action {
-	return chromedp.Tasks{
-		chromedp.Poll(fmt.Sprintf(`!!document.querySelector(%q) && typeof window.__gofastr?._leaveGuard?.ok === 'function'`, selector), nil, chromedp.WithPollingTimeout(4*time.Second)),
-		chromedp.SetValue(selector, value, chromedp.ByID),
-	}
+func leaveGuardEdit(selector, value string) chromedp.Action[chromedp.Void] {
+	return chromedp.Steps(
+		chromedp.Poll[chromedp.Void](fmt.Sprintf(`!!document.querySelector(%q) && typeof window.__gofastr?._leaveGuard?.ok === 'function'`, selector), chromedp.WithPollingTimeout(4*time.Second)),
+		chromedp.SetValue(chromedp.ID(selector), value),
+	)
 }
 
 // leaveGuardRoutes lets the router intercept the away link, so
@@ -59,19 +61,19 @@ func TestLeaveGuardDirtyLinkAsksAndStays(t *testing.T) {
 	var path string
 	var confirms string
 	var lenAfterReset int
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(leaveGuardStub+`window.__confirmRet = false;`, nil),
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](leaveGuardStub+`window.__confirmRet = false;`),
 		leaveGuardEdit(`#gf-name`, "typed"),
-		chromedp.Click(`#go`, chromedp.ByID),
+		chromedp.Click(chromedp.ID(`go`)),
 		chromedp.Sleep(400*time.Millisecond),
-		chromedp.Evaluate(`location.pathname`, &path),
-		chromedp.Evaluate(`JSON.stringify(window.__confirms)`, &confirms),
-		chromedp.Click(`#gf-reset`, chromedp.ByID),
-		chromedp.Evaluate(leaveGuardStub+`window.__confirmRet = true;`, nil),
-		chromedp.Click(`#go`, chromedp.ByID),
+		chromedptest.EvalInto(`location.pathname`, &path),
+		chromedptest.EvalInto(`JSON.stringify(window.__confirms)`, &confirms),
+		chromedp.Click(chromedp.ID(`gf-reset`)),
+		chromedp.Evaluate[chromedp.Void](leaveGuardStub+`window.__confirmRet = true;`),
+		chromedp.Click(chromedp.ID(`go`)),
 		chromedp.Sleep(700*time.Millisecond),
-		chromedp.Evaluate(`location.pathname`, &path),
-		chromedp.Evaluate(`window.__confirms.length`, &lenAfterReset),
+		chromedptest.EvalInto(`location.pathname`, &path),
+		chromedptest.EvalInto(`window.__confirms.length`, &lenAfterReset),
 	); err != nil {
 		t.Fatalf("run: %v", err)
 	}
@@ -103,26 +105,26 @@ func TestLeaveGuardSubmitClearsFailedRPCRedirties(t *testing.T) {
 	}
 	var asks int
 	var path string
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(leaveGuardStub+`window.__confirmRet = false;`, nil),
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](leaveGuardStub+`window.__confirmRet = false;`),
 		// The refused save: still dirty afterwards, the away link asks.
-		chromedp.SetValue(`#bf-name`, "typed", chromedp.ByID),
-		chromedp.Click(`#bf-save`, chromedp.ByID),
+		chromedp.SetValue(chromedp.ID(`bf-name`), "typed"),
+		chromedp.Click(chromedp.ID(`bf-save`)),
 		chromedp.Sleep(400*time.Millisecond),
-		chromedp.Click(`#go`, chromedp.ByID),
+		chromedp.Click(chromedp.ID(`go`)),
 		chromedp.Sleep(400*time.Millisecond),
-		chromedp.Evaluate(`window.__confirms.length`, &asks),
+		chromedptest.EvalInto(`window.__confirms.length`, &asks),
 		// The accepted save: clean, the away link goes without asking.
 		// (bf stays dirty from its refusal, so it is reset out of the
 		// way first — its ask is phase 1's assertion, not phase 2's.)
-		chromedp.Evaluate(`document.getElementById('bf').reset()`, nil),
-		chromedp.Evaluate(leaveGuardStub+`window.__confirmRet = false;`, nil),
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('bf').reset()`),
+		chromedp.Evaluate[chromedp.Void](leaveGuardStub+`window.__confirmRet = false;`),
 		leaveGuardEdit(`#gf-name`, "typed"),
-		chromedp.Click(`#gf-save`, chromedp.ByID),
+		chromedp.Click(chromedp.ID(`gf-save`)),
 		chromedp.Sleep(400*time.Millisecond),
-		chromedp.Click(`#go`, chromedp.ByID),
+		chromedp.Click(chromedp.ID(`go`)),
 		chromedp.Sleep(700*time.Millisecond),
-		chromedp.Evaluate(`location.pathname`, &path),
+		chromedptest.EvalInto(`location.pathname`, &path),
 	); err != nil {
 		t.Fatalf("run: %v", err)
 	}
@@ -150,14 +152,14 @@ func TestLeaveGuardReflectsDirty(t *testing.T) {
 	}
 	const probe = `['gf','out-save'].map(id => document.getElementById(id).hasAttribute('data-hui-dirty')).join()`
 	var clean, typed, saved string
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(probe, &clean),
+	if err := chromedp.Do(ctx,
+		chromedptest.EvalInto(probe, &clean),
 		leaveGuardEdit(`#gf-name`, "typed"),
-		chromedp.Evaluate(`document.getElementById('gf-name').dispatchEvent(new Event('input', {bubbles: true}))`, nil),
-		chromedp.Evaluate(probe, &typed),
-		chromedp.Click(`#out-save`, chromedp.ByID),
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('gf-name').dispatchEvent(new Event('input', {bubbles: true}))`),
+		chromedptest.EvalInto(probe, &typed),
+		chromedp.Click(chromedp.ID(`out-save`)),
 		chromedp.Sleep(500*time.Millisecond),
-		chromedp.Evaluate(probe, &saved),
+		chromedptest.EvalInto(probe, &saved),
 	); err != nil {
 		t.Fatalf("run: %v", err)
 	}
@@ -183,12 +185,12 @@ func TestLeaveGuardBeforeunloadFollowsDirty(t *testing.T) {
 		t.Fatal("the guard marker never loaded headless-leaveguard")
 	}
 	var cleanPrevented, dirtyPrevented, recleanedPrevented string
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`(function(){var e=new Event('beforeunload',{cancelable:true});window.dispatchEvent(e);return String(e.defaultPrevented);})()`, &cleanPrevented),
+	if err := chromedp.Do(ctx,
+		chromedptest.EvalInto(`(function(){var e=new Event('beforeunload',{cancelable:true});window.dispatchEvent(e);return String(e.defaultPrevented);})()`, &cleanPrevented),
 		leaveGuardEdit(`#gf-name`, "typed"),
-		chromedp.Evaluate(`(function(){var e=new Event('beforeunload',{cancelable:true});window.dispatchEvent(e);return String(e.defaultPrevented);})()`, &dirtyPrevented),
-		chromedp.Evaluate(`document.getElementById('gf').reset()`, nil),
-		chromedp.Evaluate(`(function(){var e=new Event('beforeunload',{cancelable:true});window.dispatchEvent(e);return String(e.defaultPrevented);})()`, &recleanedPrevented),
+		chromedptest.EvalInto(`(function(){var e=new Event('beforeunload',{cancelable:true});window.dispatchEvent(e);return String(e.defaultPrevented);})()`, &dirtyPrevented),
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('gf').reset()`),
+		chromedptest.EvalInto(`(function(){var e=new Event('beforeunload',{cancelable:true});window.dispatchEvent(e);return String(e.defaultPrevented);})()`, &recleanedPrevented),
 	); err != nil {
 		t.Fatalf("run: %v", err)
 	}
@@ -241,21 +243,21 @@ func TestLeaveGuardInterceptCloseAsksFirst(t *testing.T) {
 	}
 	var url string
 	var asks int
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(leaveGuardStub+`window.__confirmRet = false;`, nil),
-		chromedp.Click(`#open`, chromedp.ByID),
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](leaveGuardStub+`window.__confirmRet = false;`),
+		chromedp.Click(chromedp.ID(`open`)),
 		chromedp.Sleep(500*time.Millisecond),
 		leaveGuardEdit(`#gf-name`, "edited"),
 		// Esc, declined: the layer stays.
-		chromedp.Evaluate(`document.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true}))`, nil),
+		chromedp.Evaluate[chromedp.Void](`document.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true}))`),
 		chromedp.Sleep(300*time.Millisecond),
-		chromedp.Evaluate(`location.pathname + ':' + (document.getElementById('cui-intercept') ? 'open' : 'closed')`, &url),
+		chromedptest.EvalInto(`location.pathname + ':' + (document.getElementById('cui-intercept') ? 'open' : 'closed')`, &url),
 		// The close control, accepted: the layer closes.
-		chromedp.Evaluate(leaveGuardStub+`window.__confirmRet = true;`, nil),
-		chromedp.Click(`#layer-close`, chromedp.ByID),
+		chromedp.Evaluate[chromedp.Void](leaveGuardStub+`window.__confirmRet = true;`),
+		chromedp.Click(chromedp.ID(`layer-close`)),
 		chromedp.Sleep(700*time.Millisecond),
-		chromedp.Evaluate(`location.pathname + ':' + (document.getElementById('cui-intercept') ? 'open' : 'closed')`, &url),
-		chromedp.Evaluate(`window.__confirms.length`, &asks),
+		chromedptest.EvalInto(`location.pathname + ':' + (document.getElementById('cui-intercept') ? 'open' : 'closed')`, &url),
+		chromedptest.EvalInto(`window.__confirms.length`, &asks),
 	); err != nil {
 		t.Fatalf("run: %v", err)
 	}
@@ -278,16 +280,16 @@ func TestLeaveGuardBackDeclineRepairsHistory(t *testing.T) {
 	}
 	var url string
 	var lenBefore, lenAfter int
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(leaveGuardStub+`window.__confirmRet = false;`, nil),
-		chromedp.Click(`#open`, chromedp.ByID),
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](leaveGuardStub+`window.__confirmRet = false;`),
+		chromedp.Click(chromedp.ID(`open`)),
 		chromedp.Sleep(500*time.Millisecond),
 		leaveGuardEdit(`#gf-name`, "edited"),
-		chromedp.Evaluate(`history.length`, &lenBefore),
-		chromedp.Evaluate(`history.back()`, nil),
+		chromedptest.EvalInto(`history.length`, &lenBefore),
+		chromedp.Evaluate[chromedp.Void](`history.back()`),
 		chromedp.Sleep(700*time.Millisecond),
-		chromedp.Evaluate(`location.pathname + ':' + (document.getElementById('cui-intercept') ? 'open' : 'closed')`, &url),
-		chromedp.Evaluate(`history.length`, &lenAfter),
+		chromedptest.EvalInto(`location.pathname + ':' + (document.getElementById('cui-intercept') ? 'open' : 'closed')`, &url),
+		chromedptest.EvalInto(`history.length`, &lenAfter),
 	); err != nil {
 		t.Fatalf("run: %v", err)
 	}
@@ -327,15 +329,15 @@ func TestLeaveGuardQueryChangeInPaneAsks(t *testing.T) {
 	}
 	var content string
 	var asks int
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(leaveGuardStub+`window.__confirmRet = false;`, nil),
-		chromedp.Click(`#open`, chromedp.ByID),
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](leaveGuardStub+`window.__confirmRet = false;`),
+		chromedp.Click(chromedp.ID(`open`)),
 		chromedp.Sleep(500*time.Millisecond),
 		leaveGuardEdit(`#gf-name`, "edited"),
-		chromedp.Click(`#sort`, chromedp.ByID),
+		chromedp.Click(chromedp.ID(`sort`)),
 		chromedp.Sleep(500*time.Millisecond),
-		chromedp.Evaluate(`(document.getElementById('rec-sorted') ? 'sorted' : 'kept')`, &content),
-		chromedp.Evaluate(`window.__confirms.length`, &asks),
+		chromedptest.EvalInto(`(document.getElementById('rec-sorted') ? 'sorted' : 'kept')`, &content),
+		chromedptest.EvalInto(`window.__confirms.length`, &asks),
 	); err != nil {
 		t.Fatalf("run: %v", err)
 	}
@@ -389,18 +391,18 @@ func TestLeaveGuardStackOpenKeepsEdits(t *testing.T) {
 	if !pollTrue(ctx, `!!(window.__gofastr.loadedModules.intercept)`) {
 		t.Fatal("the intercept route never loaded the intercept module")
 	}
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(leaveGuardStub+`window.__confirmRet = false;`, nil),
-		chromedp.Click(`#open`, chromedp.ByID),
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](leaveGuardStub+`window.__confirmRet = false;`),
+		chromedp.Click(chromedp.ID(`open`)),
 	); err != nil {
 		t.Fatalf("open: %v", err)
 	}
 	if !pollTrue(ctx, `!!document.getElementById('gf-name')`) {
 		t.Fatal("the record layer never mounted")
 	}
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		leaveGuardEdit(`#gf-name`, "edited"),
-		chromedp.Click(`#rel`, chromedp.ByID),
+		chromedp.Click(chromedp.ID(`rel`)),
 	); err != nil {
 		t.Fatalf("stack: %v", err)
 	}
@@ -409,9 +411,9 @@ func TestLeaveGuardStackOpenKeepsEdits(t *testing.T) {
 	}
 	var asks int
 	var note string
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`window.__confirms.length`, &asks),
-		chromedp.Evaluate(`document.getElementById('gf-name').value`, &note),
+	if err := chromedp.Do(ctx,
+		chromedptest.EvalInto(`window.__confirms.length`, &asks),
+		chromedptest.EvalInto(`document.getElementById('gf-name').value`, &note),
 	); err != nil {
 		t.Fatalf("read: %v", err)
 	}
@@ -431,24 +433,24 @@ func TestLeaveGuardPaneQueryIgnoresPageDirt(t *testing.T) {
 	if !pollTrue(ctx, `!!(window.__gofastr.loadedModules.intercept)`) {
 		t.Fatal("the intercept route never loaded the intercept module")
 	}
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(leaveGuardStub+`window.__confirmRet = false;`, nil),
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](leaveGuardStub+`window.__confirmRet = false;`),
 		leaveGuardEdit(`#pf-name`, "edited"),
-		chromedp.Click(`#open`, chromedp.ByID),
+		chromedp.Click(chromedp.ID(`open`)),
 	); err != nil {
 		t.Fatalf("open: %v", err)
 	}
 	if !pollTrue(ctx, `!!document.getElementById('tab')`) {
 		t.Fatal("the record layer never mounted over the dirty page")
 	}
-	if err := chromedp.Run(ctx, chromedp.Click(`#tab`, chromedp.ByID)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Click(chromedp.ID(`tab`))); err != nil {
 		t.Fatalf("tab: %v", err)
 	}
 	if !pollTrue(ctx, `!!document.getElementById('rec-history')`) {
 		t.Fatal("the clean pane's query move never re-rendered it")
 	}
 	var asks int
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`window.__confirms.length`, &asks)); err != nil {
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(`window.__confirms.length`, &asks)); err != nil {
 		t.Fatalf("read: %v", err)
 	}
 	if asks != 0 {
@@ -466,9 +468,9 @@ func TestLeaveGuardPageBackAsks(t *testing.T) {
 	if !pollTrue(ctx, `!!window.__gofastr.loadedModules['headless-leaveguard']`) {
 		t.Fatal("the guard marker never loaded headless-leaveguard")
 	}
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`window.__navs = 0; window.addEventListener("gofastr:navigate", function () { window.__navs++; })`, nil),
-		chromedp.Click(`#go`, chromedp.ByID),
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](`window.__navs = 0; window.addEventListener("gofastr:navigate", function () { window.__navs++; })`),
+		chromedp.Click(chromedp.ID(`go`)),
 	); err != nil {
 		t.Fatalf("go: %v", err)
 	}
@@ -477,15 +479,15 @@ func TestLeaveGuardPageBackAsks(t *testing.T) {
 	}
 	var path, note string
 	var asks int
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(leaveGuardStub+`window.__confirmRet = false;`, nil),
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](leaveGuardStub+`window.__confirmRet = false;`),
 		leaveGuardEdit(`#gf-name`, "typed"),
-		chromedp.Evaluate(`document.getElementById('gf-name').dispatchEvent(new Event('input', {bubbles: true}))`, nil),
-		chromedp.Evaluate(`history.back()`, nil),
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('gf-name').dispatchEvent(new Event('input', {bubbles: true}))`),
+		chromedp.Evaluate[chromedp.Void](`history.back()`),
 		chromedp.Sleep(700*time.Millisecond),
-		chromedp.Evaluate(`location.pathname`, &path),
-		chromedp.Evaluate(`document.getElementById('gf-name').value`, &note),
-		chromedp.Evaluate(`window.__confirms.length`, &asks),
+		chromedptest.EvalInto(`location.pathname`, &path),
+		chromedptest.EvalInto(`document.getElementById('gf-name').value`, &note),
+		chromedptest.EvalInto(`window.__confirms.length`, &asks),
 	); err != nil {
 		t.Fatalf("run: %v", err)
 	}
@@ -518,19 +520,19 @@ func TestLeaveGuardStackBackPastPageAsks(t *testing.T) {
 	if !pollTrue(ctx, `!!(window.__gofastr.loadedModules.intercept)`) {
 		t.Fatal("the intercept route never loaded the intercept module")
 	}
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`window.__navs = 0; window.addEventListener("gofastr:navigate", function () { window.__navs++; })`, nil),
-		chromedp.Click(`#go`, chromedp.ByID),
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](`window.__navs = 0; window.addEventListener("gofastr:navigate", function () { window.__navs++; })`),
+		chromedp.Click(chromedp.ID(`go`)),
 	); err != nil {
 		t.Fatalf("go: %v", err)
 	}
 	if !pollTrue(ctx, `window.__navs > 0 && location.pathname === '/away'`) {
 		t.Fatal("the clean page never navigated to /away")
 	}
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(leaveGuardStub+`window.__confirmRet = false;`, nil),
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](leaveGuardStub+`window.__confirmRet = false;`),
 		leaveGuardEdit(`#pf-name`, "typed"),
-		chromedp.Click(`#open`, chromedp.ByID),
+		chromedp.Click(chromedp.ID(`open`)),
 	); err != nil {
 		t.Fatalf("open: %v", err)
 	}
@@ -539,11 +541,11 @@ func TestLeaveGuardStackBackPastPageAsks(t *testing.T) {
 	}
 	var url string
 	var asks int
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`history.go(-2)`, nil),
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](`history.go(-2)`),
 		chromedp.Sleep(700*time.Millisecond),
-		chromedp.Evaluate(`location.pathname + ':' + (document.getElementById('cui-intercept') ? 'open' : 'closed')`, &url),
-		chromedp.Evaluate(`window.__confirms.length`, &asks),
+		chromedptest.EvalInto(`location.pathname + ':' + (document.getElementById('cui-intercept') ? 'open' : 'closed')`, &url),
+		chromedptest.EvalInto(`window.__confirms.length`, &asks),
 	); err != nil {
 		t.Fatalf("run: %v", err)
 	}
@@ -570,14 +572,14 @@ func TestLeaveGuardConfirmCancelKeepsDirty(t *testing.T) {
 		t.Fatal("the guard marker never loaded headless-leaveguard")
 	}
 	var prevented, confirms string
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(leaveGuardStub+`window.__confirmRet = false;`, nil),
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](leaveGuardStub+`window.__confirmRet = false;`),
 		leaveGuardEdit(`#gf-name`, "typed"),
-		chromedp.Evaluate(`document.getElementById('gf-name').dispatchEvent(new Event('input', {bubbles: true}))`, nil),
-		chromedp.Click(`#gf-save`, chromedp.ByID),
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('gf-name').dispatchEvent(new Event('input', {bubbles: true}))`),
+		chromedp.Click(chromedp.ID(`gf-save`)),
 		chromedp.Sleep(400*time.Millisecond),
-		chromedp.Evaluate(`JSON.stringify(window.__confirms)`, &confirms),
-		chromedp.Evaluate(unloadPrevented, &prevented),
+		chromedptest.EvalInto(`JSON.stringify(window.__confirms)`, &confirms),
+		chromedptest.EvalInto(unloadPrevented, &prevented),
 	); err != nil {
 		t.Fatalf("run: %v", err)
 	}
@@ -598,27 +600,27 @@ func TestLeaveGuardClosedLayerReleasesUnload(t *testing.T) {
 		t.Fatal("the intercept route never loaded the intercept module")
 	}
 	var dirty, closed string
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(leaveGuardStub+`window.__confirmRet = true;`, nil),
-		chromedp.Click(`#open`, chromedp.ByID),
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](leaveGuardStub+`window.__confirmRet = true;`),
+		chromedp.Click(chromedp.ID(`open`)),
 	); err != nil {
 		t.Fatalf("open: %v", err)
 	}
 	if !pollTrue(ctx, `!!document.getElementById('gf-name')`) {
 		t.Fatal("the record layer never mounted")
 	}
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		leaveGuardEdit(`#gf-name`, "edited"),
-		chromedp.Evaluate(`document.getElementById('gf-name').dispatchEvent(new Event('input', {bubbles: true}))`, nil),
-		chromedp.Evaluate(unloadPrevented, &dirty),
-		chromedp.Click(`#layer-close`, chromedp.ByID),
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('gf-name').dispatchEvent(new Event('input', {bubbles: true}))`),
+		chromedptest.EvalInto(unloadPrevented, &dirty),
+		chromedp.Click(chromedp.ID(`layer-close`)),
 	); err != nil {
 		t.Fatalf("close: %v", err)
 	}
 	if !pollTrue(ctx, `!document.getElementById('cui-intercept') && location.pathname === '/'`) {
 		t.Fatal("the accepted close never closed the layer")
 	}
-	if err := chromedp.Run(ctx, chromedp.Evaluate(unloadPrevented, &closed)); err != nil {
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(unloadPrevented, &closed)); err != nil {
 		t.Fatalf("read: %v", err)
 	}
 	if dirty != "true" {
@@ -641,16 +643,16 @@ func TestLeaveGuardBackAfterPushURLAsks(t *testing.T) {
 	}
 	var path, note string
 	var asks int
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(leaveGuardStub+`window.__confirmRet = false;`, nil),
-		chromedp.Evaluate(`window.__gofastr._pushURL('/?tab=2')`, nil),
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](leaveGuardStub+`window.__confirmRet = false;`),
+		chromedp.Evaluate[chromedp.Void](`window.__gofastr._pushURL('/?tab=2')`),
 		leaveGuardEdit(`#gf-name`, "typed"),
-		chromedp.Evaluate(`document.getElementById('gf-name').dispatchEvent(new Event('input', {bubbles: true}))`, nil),
-		chromedp.Evaluate(`history.back()`, nil),
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('gf-name').dispatchEvent(new Event('input', {bubbles: true}))`),
+		chromedp.Evaluate[chromedp.Void](`history.back()`),
 		chromedp.Sleep(700*time.Millisecond),
-		chromedp.Evaluate(`location.pathname + location.search`, &path),
-		chromedp.Evaluate(`document.getElementById('gf-name').value`, &note),
-		chromedp.Evaluate(`window.__confirms.length`, &asks),
+		chromedptest.EvalInto(`location.pathname + location.search`, &path),
+		chromedptest.EvalInto(`document.getElementById('gf-name').value`, &note),
+		chromedptest.EvalInto(`window.__confirms.length`, &asks),
 	); err != nil {
 		t.Fatalf("run: %v", err)
 	}
@@ -674,20 +676,20 @@ func TestLeaveGuardDeclinedBackKeepsForward(t *testing.T) {
 	}
 	var lenBefore, lenAfter, asks int
 	var path string
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(leaveGuardStub+`window.__confirmRet = false;`, nil),
-		chromedp.Evaluate(`window.__gofastr._pushURL('/?tab=2')`, nil),
-		chromedp.Evaluate(`window.__gofastr._pushURL('/?tab=3')`, nil),
-		chromedp.Evaluate(`history.back()`, nil),
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](leaveGuardStub+`window.__confirmRet = false;`),
+		chromedp.Evaluate[chromedp.Void](`window.__gofastr._pushURL('/?tab=2')`),
+		chromedp.Evaluate[chromedp.Void](`window.__gofastr._pushURL('/?tab=3')`),
+		chromedp.Evaluate[chromedp.Void](`history.back()`),
 		chromedp.Sleep(500*time.Millisecond),
 		leaveGuardEdit(`#gf-name`, "typed"),
-		chromedp.Evaluate(`document.getElementById('gf-name').dispatchEvent(new Event('input', {bubbles: true}))`, nil),
-		chromedp.Evaluate(`history.length`, &lenBefore),
-		chromedp.Evaluate(`history.back()`, nil),
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('gf-name').dispatchEvent(new Event('input', {bubbles: true}))`),
+		chromedptest.EvalInto(`history.length`, &lenBefore),
+		chromedp.Evaluate[chromedp.Void](`history.back()`),
 		chromedp.Sleep(700*time.Millisecond),
-		chromedp.Evaluate(`location.pathname + location.search`, &path),
-		chromedp.Evaluate(`history.length`, &lenAfter),
-		chromedp.Evaluate(`window.__confirms.length`, &asks),
+		chromedptest.EvalInto(`location.pathname + location.search`, &path),
+		chromedptest.EvalInto(`history.length`, &lenAfter),
+		chromedptest.EvalInto(`window.__confirms.length`, &asks),
 	); err != nil {
 		t.Fatalf("run: %v", err)
 	}
@@ -697,8 +699,8 @@ func TestLeaveGuardDeclinedBackKeepsForward(t *testing.T) {
 	if lenAfter != lenBefore {
 		t.Errorf("a declined Back must leave history.length alone (before %d, after %d)", lenBefore, lenAfter)
 	}
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`window.__confirmRet = true; history.forward()`, nil),
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](`window.__confirmRet = true; history.forward()`),
 	); err != nil {
 		t.Fatalf("forward: %v", err)
 	}
@@ -716,22 +718,22 @@ func TestLeaveGuardDeclinedForwardKeepsHistory(t *testing.T) {
 	if !pollTrue(ctx, `!!(window.__gofastr.loadedModules.intercept)`) {
 		t.Fatal("the intercept route never loaded the intercept module")
 	}
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(leaveGuardStub+`window.__confirmRet = false;`, nil),
-		chromedp.Click(`#open`, chromedp.ByID),
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](leaveGuardStub+`window.__confirmRet = false;`),
+		chromedp.Click(chromedp.ID(`open`)),
 	); err != nil {
 		t.Fatalf("open: %v", err)
 	}
 	if !pollTrue(ctx, `!!document.getElementById('tab')`) {
 		t.Fatal("the record layer never mounted")
 	}
-	if err := chromedp.Run(ctx, chromedp.Click(`#tab`, chromedp.ByID)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Click(chromedp.ID(`tab`))); err != nil {
 		t.Fatalf("tab: %v", err)
 	}
 	if !pollTrue(ctx, `!!document.getElementById('rec-history')`) {
 		t.Fatal("the tab never re-rendered the pane")
 	}
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`history.back()`, nil)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`history.back()`)); err != nil {
 		t.Fatalf("back: %v", err)
 	}
 	if !pollTrue(ctx, `!!document.getElementById('gf-name') && location.search === ''`) {
@@ -739,16 +741,16 @@ func TestLeaveGuardDeclinedForwardKeepsHistory(t *testing.T) {
 	}
 	var lenBefore, lenAfter, asks int
 	var url, note string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		leaveGuardEdit(`#gf-name`, "edited"),
-		chromedp.Evaluate(`document.getElementById('gf-name').dispatchEvent(new Event('input', {bubbles: true}))`, nil),
-		chromedp.Evaluate(`history.length`, &lenBefore),
-		chromedp.Evaluate(`history.forward()`, nil),
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('gf-name').dispatchEvent(new Event('input', {bubbles: true}))`),
+		chromedptest.EvalInto(`history.length`, &lenBefore),
+		chromedp.Evaluate[chromedp.Void](`history.forward()`),
 		chromedp.Sleep(900*time.Millisecond),
-		chromedp.Evaluate(`location.pathname + location.search`, &url),
-		chromedp.Evaluate(`history.length`, &lenAfter),
-		chromedp.Evaluate(`document.getElementById('gf-name').value`, &note),
-		chromedp.Evaluate(`window.__confirms.length`, &asks),
+		chromedptest.EvalInto(`location.pathname + location.search`, &url),
+		chromedptest.EvalInto(`history.length`, &lenAfter),
+		chromedptest.EvalInto(`document.getElementById('gf-name').value`, &note),
+		chromedptest.EvalInto(`window.__confirms.length`, &asks),
 	); err != nil {
 		t.Fatalf("run: %v", err)
 	}
@@ -772,19 +774,19 @@ func TestLeaveGuardDeclinedBackTwoKeepsStack(t *testing.T) {
 	if !pollTrue(ctx, `!!(window.__gofastr.loadedModules.intercept)`) {
 		t.Fatal("the intercept route never loaded the intercept module")
 	}
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(leaveGuardStub+`window.__confirmRet = false;`, nil),
-		chromedp.Click(`#open`, chromedp.ByID),
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](leaveGuardStub+`window.__confirmRet = false;`),
+		chromedp.Click(chromedp.ID(`open`)),
 	); err != nil {
 		t.Fatalf("open: %v", err)
 	}
 	if !pollTrue(ctx, `!!document.getElementById('gf-name')`) {
 		t.Fatal("the record layer never mounted")
 	}
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		leaveGuardEdit(`#gf-name`, "edited"),
-		chromedp.Evaluate(`document.getElementById('gf-name').dispatchEvent(new Event('input', {bubbles: true}))`, nil),
-		chromedp.Click(`#rel`, chromedp.ByID),
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('gf-name').dispatchEvent(new Event('input', {bubbles: true}))`),
+		chromedp.Click(chromedp.ID(`rel`)),
 	); err != nil {
 		t.Fatalf("stack: %v", err)
 	}
@@ -793,14 +795,14 @@ func TestLeaveGuardDeclinedBackTwoKeepsStack(t *testing.T) {
 	}
 	var lenBefore, lenAfter, asks, layers int
 	var url string
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`history.length`, &lenBefore),
-		chromedp.Evaluate(`history.go(-2)`, nil),
+	if err := chromedp.Do(ctx,
+		chromedptest.EvalInto(`history.length`, &lenBefore),
+		chromedp.Evaluate[chromedp.Void](`history.go(-2)`),
 		chromedp.Sleep(900*time.Millisecond),
-		chromedp.Evaluate(`location.pathname`, &url),
-		chromedp.Evaluate(`history.length`, &lenAfter),
-		chromedp.Evaluate(`document.querySelectorAll('#cui-intercept > *').length`, &layers),
-		chromedp.Evaluate(`window.__confirms.length`, &asks),
+		chromedptest.EvalInto(`location.pathname`, &url),
+		chromedptest.EvalInto(`history.length`, &lenAfter),
+		chromedptest.EvalInto(`document.querySelectorAll('#cui-intercept > *').length`, &layers),
+		chromedptest.EvalInto(`window.__confirms.length`, &asks),
 	); err != nil {
 		t.Fatalf("run: %v", err)
 	}
@@ -813,7 +815,7 @@ func TestLeaveGuardDeclinedBackTwoKeepsStack(t *testing.T) {
 	if lenAfter != lenBefore {
 		t.Errorf("a declined Back must leave history.length alone (before %d, after %d)", lenBefore, lenAfter)
 	}
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`history.back()`, nil)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`history.back()`)); err != nil {
 		t.Fatalf("back: %v", err)
 	}
 	if !pollTrue(ctx, `location.pathname === '/rec/1' && document.querySelectorAll('#cui-intercept > *').length === 1`) {
@@ -829,10 +831,10 @@ func TestLeaveGuardUsesRuntimePhrase(t *testing.T) {
 		leaveGuardBody(`<form id="gf" data-hui-leave-guard><input id="gf-name" name="name"></form>`)
 	ctx := behaviorPage(t, startBehaviorServer(t, body))
 	var got string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		leaveGuardEdit(`#gf-name`, "changed"),
-		chromedp.Evaluate(leaveGuardStub+`window.__gofastr._leaveGuard.ok(document); window.__asked = window.__confirms[0];`, nil),
-		chromedp.Evaluate(`window.__asked`, &got),
+		chromedp.Evaluate[chromedp.Void](leaveGuardStub+`window.__gofastr._leaveGuard.ok(document); window.__asked = window.__confirms[0];`),
+		chromedptest.EvalInto(`window.__asked`, &got),
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -845,7 +847,7 @@ func TestLeaveDialogUsesRuntimePhrase(t *testing.T) {
 	body := `<script type="application/json" id="gofastr-strings">{"headless.leave_guard":"Cambios sin guardar."}</script>` +
 		leaveGuardBody(`<form id="gf" data-hui-leave-guard><input id="gf-name" name="name"></form>`) + leaveDialogTemplate
 	ctx := behaviorPage(t, startBehaviorServer(t, body))
-	if err := chromedp.Run(ctx, leaveGuardEdit(`#gf-name`, "changed"), chromedp.Click(`#go`, chromedp.ByID)); err != nil {
+	if err := chromedp.Do(ctx, leaveGuardEdit(`#gf-name`, "changed"), chromedp.Click(chromedp.ID(`go`))); err != nil {
 		t.Fatal(err)
 	}
 	if !pollTrue(ctx, `document.querySelector('body > dialog[open] [data-cui-confirm-part="message"]')?.textContent === 'Cambios sin guardar.'`) {

@@ -86,14 +86,14 @@ func TestThemeToggleIconVariantCyclesScheme(t *testing.T) {
 	ctx := chromedptest.Context(t)
 
 	var before, after string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		prefersScheme("light"),
 		chromedp.Navigate(srv.URL),
-		chromedp.WaitVisible(`#tt-icon`, chromedp.ByID),
-		chromedp.Evaluate(`String(document.documentElement.getAttribute('data-color-scheme'))`, &before),
-		chromedp.Click(`#tt-icon`, chromedp.ByID),
+		chromedp.WaitVisible(chromedp.ID(`tt-icon`)),
+		chromedptest.EvalInto(`String(document.documentElement.getAttribute('data-color-scheme'))`, &before),
+		chromedp.Click(chromedp.ID(`tt-icon`)),
 		chromedp.Sleep(300*time.Millisecond),
-		chromedp.Evaluate(`String(document.documentElement.getAttribute('data-color-scheme'))`, &after),
+		chromedptest.EvalInto(`String(document.documentElement.getAttribute('data-color-scheme'))`, &after),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}

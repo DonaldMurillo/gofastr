@@ -15,6 +15,7 @@ import (
 	"github.com/chromedp/chromedp"
 
 	"github.com/DonaldMurillo/gofastr/framework/axecov"
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 )
 
 func TestSweepAxeRulesJSKeepsDefaultsAndForcesOverrides(t *testing.T) {
@@ -72,14 +73,14 @@ func sweepServe(t *testing.T, csp string, pages map[string]string) string {
 	return srv.URL
 }
 
-func sweepLoad(t *testing.T, url string) (ctxDone func(), run func(...chromedp.Action) error) {
+func sweepLoad(t *testing.T, url string) (ctxDone func(), run func(...chromedp.Action[chromedp.Void]) error) {
 	t.Helper()
 	ctx, cancel := NewTab(t, NewBrowser(t))
-	if err := chromedp.Run(ctx, chromedp.Navigate(url), WaitReady()); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Navigate(url), WaitReady()); err != nil {
 		cancel()
 		t.Fatalf("load %s: %v", url, err)
 	}
-	return cancel, func(a ...chromedp.Action) error { return chromedp.Run(ctx, a...) }
+	return cancel, func(a ...chromedp.Action[chromedp.Void]) error { return chromedp.Do(ctx, a...) }
 }
 
 func TestSweepScanRefusesABlankPage(t *testing.T) {
@@ -89,7 +90,7 @@ func TestSweepScanRefusesABlankPage(t *testing.T) {
 	base := sweepServe(t, "", map[string]string{"/": `<!doctype html><html lang="en"><head><title>blank</title></head><body><p>x</p></body></html>`})
 	ctx, cancel := NewTab(t, NewBrowser(t))
 	defer cancel()
-	if err := chromedp.Run(ctx, chromedp.Navigate(base+"/"), WaitReady()); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Navigate(base+"/"), WaitReady()); err != nil {
 		t.Fatal(err)
 	}
 	if vs, err := Scan(ctx, "light", nil); err == nil || !strings.Contains(err.Error(), "vacuous") {
@@ -104,7 +105,7 @@ func TestSweepScanDropsAllowlistedViolations(t *testing.T) {
 	url, _ := schemeFixture(t, "dark", "")
 	ctx, cancel := NewTab(t, NewBrowser(t))
 	defer cancel()
-	if err := chromedp.Run(ctx, chromedp.Navigate(url), WaitReady()); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Navigate(url), WaitReady()); err != nil {
 		t.Fatal(err)
 	}
 	vs, err := ScanSchemes(ctx, Schemes, map[string]string{"color-contrast": "fixture"})
@@ -130,7 +131,7 @@ func TestSweepScanRecordsCoverageUnlessDisabled(t *testing.T) {
 		t.Setenv("GOFASTR_AXE_COVERAGE_DIR", dir)
 		ctx, cancel := NewTab(t, browser)
 		defer cancel()
-		if err := chromedp.Run(ctx, chromedp.Navigate(url), WaitReady(), Prepare("light")); err != nil {
+		if err := chromedp.Do(ctx, chromedp.Navigate(url), WaitReady(), Prepare("light")); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := Scan(ctx, "light", nil); err != nil {
@@ -151,7 +152,7 @@ func TestSweepScanRecordsCoverageUnlessDisabled(t *testing.T) {
 		ctx, cancel := NewTab(t, browser)
 		defer cancel()
 		t.Setenv("GOFASTR_AXE_COVERAGE_DIR", "/dev/null/axe")
-		if err := chromedp.Run(ctx, chromedp.Navigate(url), WaitReady(), Prepare("light")); err != nil {
+		if err := chromedp.Do(ctx, chromedp.Navigate(url), WaitReady(), Prepare("light")); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := Scan(ctx, "light", nil); err != nil {
@@ -180,7 +181,7 @@ func TestSweepPrepareFreezesTransitionsUnderCSP(t *testing.T) {
 		Duration string `json:"duration"`
 		Meta     string `json:"meta"`
 	}
-	if err := run(Prepare("dark"), chromedp.Evaluate(`({
+	if err := run(Prepare("dark"), chromedptest.EvalInto(`({
 		duration: getComputedStyle(document.body).transitionDuration,
 		meta: (document.querySelector('meta[name="color-scheme"]') || {content: ''}).content
 	})`, &got)); err != nil {
@@ -208,7 +209,7 @@ func TestSweepPreparePrefersTheSchemeBootstrap(t *testing.T) {
 	done, run := sweepLoad(t, base+"/")
 	defer done()
 	var calls int
-	if err := run(Prepare("dark"), chromedp.Evaluate(`window.__setCalls || 0`, &calls)); err != nil {
+	if err := run(Prepare("dark"), chromedptest.EvalInto(`window.__setCalls || 0`, &calls)); err != nil {
 		t.Fatal(err)
 	}
 	if calls != 1 {

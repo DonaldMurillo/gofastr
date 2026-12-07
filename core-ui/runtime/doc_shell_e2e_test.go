@@ -195,16 +195,16 @@ func TestKeyedShellSwapSyncsDocLangAndSkip(t *testing.T) {
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 
 	var lang, skip, result string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(site.srv.URL+"/en/x"),
-		chromedp.WaitVisible(`#en-screen`, chromedp.ByID),
-		chromedp.Evaluate(`window.__survived = true;
+		chromedp.WaitVisible(chromedp.ID(`en-screen`)),
+		chromedptest.EvalInto(`window.__survived = true;
 			document.querySelector('[data-cui-layout-key]').dataset.stamp = 'old';
 			document.documentElement.lang`, &lang),
-		chromedp.Evaluate(`document.querySelector('[data-skip-link]').textContent`, &skip),
-		chromedp.Click(`#to-es`, chromedp.ByID),
-		chromedp.WaitVisible(`#es-screen`, chromedp.ByID),
-		chromedp.Evaluate(`[
+		chromedptest.EvalInto(`document.querySelector('[data-skip-link]').textContent`, &skip),
+		chromedp.Click(chromedp.ID(`to-es`)),
+		chromedp.WaitVisible(chromedp.ID(`es-screen`)),
+		chromedptest.EvalInto(`[
 			document.documentElement.lang,
 			document.querySelector('[data-skip-link]').textContent,
 			window.__survived === true,
@@ -247,13 +247,13 @@ func TestSharedShellKeepsNodeSyncsDocLang(t *testing.T) {
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 
 	var result string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(site.srv.URL+"/g/en/x"),
-		chromedp.WaitVisible(`#g-en-screen`, chromedp.ByID),
-		chromedp.Evaluate(`document.getElementById('site-header').dataset.stamp = 'kept'`, nil),
-		chromedp.Click(`#g-to-es`, chromedp.ByID),
-		chromedp.WaitVisible(`#g-es-screen`, chromedp.ByID),
-		chromedp.Evaluate(`[
+		chromedp.WaitVisible(chromedp.ID(`g-en-screen`)),
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('site-header').dataset.stamp = 'kept'`),
+		chromedp.Click(chromedp.ID(`g-to-es`)),
+		chromedp.WaitVisible(chromedp.ID(`g-es-screen`)),
+		chromedptest.EvalInto(`[
 			document.documentElement.lang,
 			document.querySelector('[data-skip-link]').textContent,
 			document.getElementById('site-header').dataset.stamp === 'kept',
@@ -294,13 +294,13 @@ func TestLayoutlessLangSwitchFetchesFullPage(t *testing.T) {
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 
 	var result string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(site.srv.URL+"/p/en"),
-		chromedp.WaitVisible(`#p-en-screen`, chromedp.ByID),
-		chromedp.Evaluate(`window.__stay = 1`, nil),
-		chromedp.Click(`#p-to-es`, chromedp.ByID),
-		chromedp.WaitVisible(`#p-es-screen`, chromedp.ByID),
-		chromedp.Evaluate(`[
+		chromedp.WaitVisible(chromedp.ID(`p-en-screen`)),
+		chromedp.Evaluate[chromedp.Void](`window.__stay = 1`),
+		chromedp.Click(chromedp.ID(`p-to-es`)),
+		chromedp.WaitVisible(chromedp.ID(`p-es-screen`)),
+		chromedptest.EvalInto(`[
 			document.documentElement.lang,
 			document.querySelector('[data-skip-link]').textContent,
 			window.__stay === 1,

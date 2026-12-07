@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/core/render"
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 	"github.com/chromedp/cdproto/emulation"
 	"github.com/chromedp/chromedp"
 )
@@ -43,14 +44,14 @@ func TestIslandToastReturnsFocus(t *testing.T) {
 			})
 			t.Cleanup(func() { close(release) })
 			ctx := behaviorPage(t, server)
-			if err := chromedp.Run(ctx, emulation.SetFocusEmulationEnabled(true)); err != nil {
+			if err := chromedp.Do(ctx, chromedptest.Send(emulation.SetFocusEmulationEnabled, emulation.SetFocusEmulationEnabledParams{Enabled: true})); err != nil {
 				t.Fatal(err)
 			}
 			if !pollTrue(ctx, controlsLoadedExpr(FeedbackBehaviorName)) {
 				t.Fatal("feedback did not load")
 			}
-			if err := chromedp.Run(ctx,
-				chromedp.Evaluate(`document.getElementById('origin').focus(); document.querySelector('#server-toast [data-hui-toast-dismiss]').focus()`, nil),
+			if err := chromedp.Do(ctx,
+				chromedp.Evaluate[chromedp.Void](`document.getElementById('origin').focus(); document.querySelector('#server-toast [data-hui-toast-dismiss]').focus()`),
 				chromedp.KeyEvent("\r"),
 			); err != nil {
 				t.Fatal(err)
@@ -63,7 +64,7 @@ func TestIslandToastReturnsFocus(t *testing.T) {
 			want := "origin"
 			if test.moveFocus {
 				want = "other"
-				if err := chromedp.Run(ctx, chromedp.Evaluate(`document.getElementById('other').focus()`, nil)); err != nil {
+				if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`document.getElementById('other').focus()`)); err != nil {
 					t.Fatal(err)
 				}
 			}

@@ -12,11 +12,12 @@ import (
 	"strconv"
 	"testing"
 
+	"github.com/chromedp/cdproto/cdp"
 	"github.com/chromedp/cdproto/heapprofiler"
-	"github.com/chromedp/cdproto/runtime"
 	"github.com/chromedp/chromedp"
 
 	"github.com/DonaldMurillo/gofastr/core/render"
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 )
 
 // jsString quotes a Go string as a JavaScript string literal.
@@ -59,8 +60,8 @@ func TestE2E_RailMarksTheAnchorWhoseSectionIsInView(t *testing.T) {
 	if !pollTrue(ctx, railActiveExpr("[data-hui-rail]", "one")) {
 		t.Fatal("the bootstrap pass did not mark the first section's anchor")
 	}
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`document.getElementById('two').scrollIntoView()`, nil),
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('two').scrollIntoView()`),
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -70,7 +71,7 @@ func TestE2E_RailMarksTheAnchorWhoseSectionIsInView(t *testing.T) {
 	// Exactly one anchor carries the state: the mark moved, it did not
 	// accumulate.
 	var marked int
-	if err := chromedp.Run(ctx, chromedp.Evaluate(
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(
 		`document.querySelectorAll('[data-hui-rail] a[aria-current]').length`, &marked)); err != nil {
 		t.Fatal(err)
 	}
@@ -131,8 +132,8 @@ func TestE2E_TOCListIsServerRenderedAndActiveStateMoves(t *testing.T) {
 	if !pollTrue(ctx, railActiveExpr("[data-hui-toc]", "one")) {
 		t.Fatal("the toc's active entry never moved to the first heading")
 	}
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`document.getElementById('two').scrollIntoView()`, nil),
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('two').scrollIntoView()`),
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -164,9 +165,9 @@ func TestE2E_RailSkipsSectionUnderStickyHeader(t *testing.T) {
 			if !pollTrue(ctx, railActiveExpr("[data-hui-toc]", "one")) {
 				t.Fatal("the bootstrap pass did not mark the first entry")
 			}
-			if err := chromedp.Run(ctx,
-				chromedp.Evaluate(`(() => { const one = document.getElementById('one');
-					scrollTo(0, one.offsetTop + one.offsetHeight - 50); })()`, nil),
+			if err := chromedp.Do(ctx,
+				chromedp.Evaluate[chromedp.Void](`(() => { const one = document.getElementById('one');
+					scrollTo(0, one.offsetTop + one.offsetHeight - 50); })()`),
 			); err != nil {
 				t.Fatal(err)
 			}
@@ -187,16 +188,16 @@ func TestE2E_RailBandFollowsResize(t *testing.T) {
 	}, nil)
 	b := startBehaviorServer(t, `<style>@media (max-width: 600px) { :root { --ui-sheet-bar-offset: 100px } }</style>`+railPage(t, nav))
 	ctx := behaviorPage(t, b)
-	if err := chromedp.Run(ctx, chromedp.EmulateViewport(1280, 800)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.EmulateViewport(1280, 800)); err != nil {
 		t.Fatal(err)
 	}
 	if !pollTrue(ctx, railActiveExpr("[data-hui-toc]", "one")) {
 		t.Fatal("the bootstrap pass did not mark the first entry")
 	}
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.EmulateViewport(390, 800),
-		chromedp.Evaluate(`(() => { const one = document.getElementById('one');
-			scrollTo(0, one.offsetTop + one.offsetHeight - 50); })()`, nil),
+		chromedp.Evaluate[chromedp.Void](`(() => { const one = document.getElementById('one');
+			scrollTo(0, one.offsetTop + one.offsetHeight - 50); })()`),
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -219,19 +220,19 @@ func TestE2E_RailReleasesRemovedNav(t *testing.T) {
 	if !pollTrue(ctx, railActiveExpr("[data-hui-toc]", "one")) {
 		t.Fatal("the bootstrap pass did not mark the first entry")
 	}
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`(() => { const nav = document.querySelector('[data-hui-toc]');
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](`(() => { const nav = document.querySelector('[data-hui-toc]');
 			window.__navRef = new WeakRef(nav); nav.remove();
-			window.__gofastr._moduleScanners['headless-rail'](document); })()`, nil),
+			window.__gofastr._moduleScanners['headless-rail'](document); })()`),
 	); err != nil {
 		t.Fatal(err)
 	}
 	var released bool
 	for range 5 {
-		if err := chromedp.Run(ctx,
-			chromedp.Evaluate(`new Promise((done) => requestAnimationFrame(() => done()))`, nil, func(p *runtime.EvaluateParams) *runtime.EvaluateParams { return p.WithAwaitPromise(true) }),
-			heapprofiler.CollectGarbage(),
-			chromedp.Evaluate(`window.__navRef.deref() === undefined`, &released),
+		if err := chromedp.Do(ctx,
+			chromedp.Evaluate[chromedp.Void](`new Promise((done) => requestAnimationFrame(() => done()))`, chromedp.EvalAwaitPromise),
+			chromedptest.Send(heapprofiler.CollectGarbage, cdp.Empty{}),
+			chromedptest.EvalInto(`window.__navRef.deref() === undefined`, &released),
 		); err != nil {
 			t.Fatal(err)
 		}
@@ -262,14 +263,14 @@ func TestE2E_RailIgnoresSliverInBand(t *testing.T) {
 			if !pollTrue(ctx, railActiveExpr("[data-hui-toc]", "one")) {
 				t.Fatal("the bootstrap pass did not mark the first entry")
 			}
-			if err := chromedp.Run(ctx,
-				chromedp.Evaluate(`document.getElementById('two').scrollIntoView()`, nil),
+			if err := chromedp.Do(ctx,
+				chromedp.Evaluate[chromedp.Void](`document.getElementById('two').scrollIntoView()`),
 			); err != nil {
 				t.Fatal(err)
 			}
 			if !pollTrue(ctx, railActiveExpr("[data-hui-toc]", "two")) {
 				var at float64
-				_ = chromedp.Run(ctx, chromedp.Evaluate(`document.getElementById('one').getBoundingClientRect().bottom`, &at))
+				_ = chromedp.Do(ctx, chromedptest.EvalInto(`document.getElementById('one').getBoundingClientRect().bottom`, &at))
 				t.Fatalf("section one (bottom at %vpx) kept the active entry", at)
 			}
 		})
@@ -292,8 +293,8 @@ func TestE2E_RailArmsInsertedMarkupWithoutDoubleBinding(t *testing.T) {
 	second := string(Rail(RailProps{Label: "Second", ObserveSelector: "#region", ID: "late-rail", Items: []RailItem{
 		{Anchor: "one", Text: "One"},
 	}}, nil))
-	if err := chromedp.Run(ctx, chromedp.Evaluate(
-		`const d = document.createElement('div'); d.innerHTML = `+jsString(second)+`; document.body.appendChild(d.firstElementChild)`, nil)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](
+		`const d = document.createElement('div'); d.innerHTML = `+jsString(second)+`; document.body.appendChild(d.firstElementChild)`)); err != nil {
 		t.Fatal(err)
 	}
 	if !pollTrue(ctx, railActiveExpr("#late-rail", "one")) {
@@ -302,7 +303,7 @@ func TestE2E_RailArmsInsertedMarkupWithoutDoubleBinding(t *testing.T) {
 	// Both rails hold exactly one marked anchor each: the insertion
 	// armed the new one without double-binding the old one.
 	var marks int
-	if err := chromedp.Run(ctx, chromedp.Evaluate(
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(
 		`document.querySelectorAll('a[aria-current="true"]').length`, &marks)); err != nil {
 		t.Fatal(err)
 	}
@@ -335,8 +336,8 @@ func TestE2E_RailMarksLastPassedAfterJump(t *testing.T) {
 	if !pollTrue(ctx, railActiveExpr("[data-hui-rail]", "one")) {
 		t.Fatal("the bootstrap pass did not mark the first section's anchor")
 	}
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`window.scrollTo(0, document.documentElement.scrollHeight)`, nil),
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](`window.scrollTo(0, document.documentElement.scrollHeight)`),
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -366,15 +367,15 @@ func TestE2E_RailFollowsASwappedRegion(t *testing.T) {
 	if !pollTrue(ctx, railActiveExpr("[data-hui-rail]", "one")) {
 		t.Fatal("the bootstrap pass did not mark the first section's anchor")
 	}
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`(function(){
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](`(function(){
 			var r = document.getElementById('region');
 			r.innerHTML = ['one','two','three'].map(function(id){
 				return '<section id="' + id + '" style="min-height:120vh">Swapped ' + id + '</section>';
 			}).join('');
-		})()`, nil),
+		})()`),
 		chromedp.Sleep(200*1e6),
-		chromedp.Evaluate(`document.getElementById('two').scrollIntoView()`, nil),
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('two').scrollIntoView()`),
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -399,7 +400,7 @@ func TestE2E_RailScrollsToAndMarksAnEncodedFragment(t *testing.T) {
 	if !pollTrue(ctx, railActiveExpr("[data-hui-rail]", "start")) {
 		t.Fatal("the observer did not mark the start")
 	}
-	if err := chromedp.Run(ctx, chromedp.Click(`[data-hui-rail] a[href="#chapter%2520one"]`, chromedp.ByQuery)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Click(chromedp.CSS(`[data-hui-rail] a[href="#chapter%2520one"]`))); err != nil {
 		t.Fatal(err)
 	}
 	if !pollTrue(ctx, railActiveExpr("[data-hui-rail]", "chapter%2520one")) {

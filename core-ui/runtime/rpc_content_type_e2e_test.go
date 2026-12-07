@@ -46,10 +46,10 @@ func TestRPCRequestContentTypes(t *testing.T) {
 			srv := httptest.NewServer(mux)
 			t.Cleanup(srv.Close)
 			ctx := chromedptest.Context(t)
-			if err := chromedp.Run(ctx,
+			if err := chromedp.Do(ctx,
 				chromedp.Navigate(srv.URL),
-				chromedp.Click(`#go`, chromedp.ByID),
-				chromedp.Poll(`document.body.textContent.includes('Done')`, nil, chromedp.WithPollingTimeout(5*time.Second)),
+				chromedp.Click(chromedp.ID(`go`)),
+				chromedp.Poll[chromedp.Void](`document.body.textContent.includes('Done')`, chromedp.WithPollingTimeout(5*time.Second)),
 			); err != nil {
 				t.Fatal(err)
 			}
@@ -100,11 +100,11 @@ func TestRPCMixedCaseJSONResponse(t *testing.T) {
 			want = "object"
 		}
 		var got string
-		if err := chromedp.Run(ctx,
+		if err := chromedp.Do(ctx,
 			chromedp.Navigate(srv.URL+"/?"+url.Values{"ct": {ct}}.Encode()),
-			chromedp.Click("#go", chromedp.ByID),
-			chromedp.Poll(`window.__gofastr._signals.result?.value !== undefined`, nil, chromedp.WithPollingTimeout(5*time.Second)),
-			chromedp.Evaluate(`typeof window.__gofastr._signals.result.value`, &got),
+			chromedp.Click(chromedp.ID("go")),
+			chromedp.Poll[chromedp.Void](`window.__gofastr._signals.result?.value !== undefined`, chromedp.WithPollingTimeout(5*time.Second)),
+			chromedptest.EvalInto(`typeof window.__gofastr._signals.result.value`, &got),
 		); err != nil {
 			t.Fatalf("Content-Type %q: %v", ct, err)
 		}

@@ -45,16 +45,16 @@ func TestComputed_RecomputesOnDepChange(t *testing.T) {
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 
 	var initial, afterRename string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(url),
-		chromedp.WaitVisible(`#ready`, chromedp.ByID),
+		chromedp.WaitVisible(chromedp.ID(`ready`)),
 		// Initial compute on boot fills the empty computed node.
-		chromedp.Poll(`document.getElementById('greeting').textContent === 'Hello Acme'`, nil),
-		chromedp.Text(`#greeting`, &initial, chromedp.ByID),
+		chromedp.Poll[chromedp.Void](`document.getElementById('greeting').textContent === 'Hello Acme'`),
+		chromedptest.Into(&initial, chromedp.Text(chromedp.ID(`greeting`))),
 		// Mutate the dependency client-side → recompute fans out.
-		chromedp.Click(`#rename`, chromedp.ByID),
-		chromedp.Poll(`document.getElementById('greeting').textContent === 'Hello Globex'`, nil),
-		chromedp.Text(`#greeting`, &afterRename, chromedp.ByID),
+		chromedp.Click(chromedp.ID(`rename`)),
+		chromedp.Poll[chromedp.Void](`document.getElementById('greeting').textContent === 'Hello Globex'`),
+		chromedptest.Into(&afterRename, chromedp.Text(chromedp.ID(`greeting`))),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
@@ -126,16 +126,16 @@ R.rb = (v) => String(v['c.a']) + 'b';`)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 	var before, after int
 	var a, b string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(url),
-		chromedp.WaitVisible(`#ready`, chromedp.ByID),
-		chromedp.Poll(`document.getElementById('b').textContent === '0ab'`, nil),
-		chromedp.Evaluate(`window.__raCalls`, &before),
-		chromedp.Click(`#bump`, chromedp.ByID),
-		chromedp.Poll(`document.getElementById('b').textContent === '1ab'`, nil),
-		chromedp.Evaluate(`window.__raCalls`, &after),
-		chromedp.Text(`#a`, &a, chromedp.ByID),
-		chromedp.Text(`#b`, &b, chromedp.ByID),
+		chromedp.WaitVisible(chromedp.ID(`ready`)),
+		chromedp.Poll[chromedp.Void](`document.getElementById('b').textContent === '0ab'`),
+		chromedptest.EvalInto(`window.__raCalls`, &before),
+		chromedp.Click(chromedp.ID(`bump`)),
+		chromedp.Poll[chromedp.Void](`document.getElementById('b').textContent === '1ab'`),
+		chromedptest.EvalInto(`window.__raCalls`, &after),
+		chromedptest.Into(&a, chromedp.Text(chromedp.ID(`a`))),
+		chromedptest.Into(&b, chromedp.Text(chromedp.ID(`b`))),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}

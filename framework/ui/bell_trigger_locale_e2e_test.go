@@ -36,7 +36,7 @@ func TestBellRequestLocaleLiveCount(t *testing.T) {
 				t.Fatalf("SSR label = %q, want %q", got, want)
 			}
 			for _, count := range []int{23, 0, 7} {
-				if err := chromedp.Run(browser, chromedp.Evaluate(fmt.Sprintf(`window.__gofastr.setSignal('inbox.unread', %d)`, count), nil)); err != nil {
+				if err := chromedp.Do(browser, chromedp.Evaluate[chromedp.Void](fmt.Sprintf(`window.__gofastr.setSignal('inbox.unread', %d)`, count))); err != nil {
 					t.Fatal(err)
 				}
 				want := fmt.Sprintf("Inbox {{n}} & news: %d %s", count, request.suffix)

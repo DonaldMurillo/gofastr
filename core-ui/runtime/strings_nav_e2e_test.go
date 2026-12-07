@@ -129,21 +129,21 @@ func TestNavSwapsRuntimeStrings(t *testing.T) {
 		ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 		var en1, es, en2, esBack, errEN, errES string
 		id := base[1:]
-		if err := chromedp.Run(ctx,
+		if err := chromedp.Do(ctx,
 			chromedp.Navigate(srv.URL+base+"/en"),
-			chromedp.WaitVisible(`#`+id+`-en`, chromedp.ByID),
-			chromedp.Evaluate(probe, &en1),
-			chromedp.Evaluate(rpcErrProbe, &errEN),
-			chromedp.Click(`#go-`+id+`-en`, chromedp.ByID),
-			chromedp.WaitVisible(`#`+id+`-es`, chromedp.ByID),
-			chromedp.Evaluate(probe, &es),
-			chromedp.Evaluate(rpcErrProbe, &errES),
-			chromedp.Click(`#go-`+id+`-es`, chromedp.ByID),
-			chromedp.WaitVisible(`#`+id+`-en`, chromedp.ByID),
-			chromedp.Evaluate(probe, &en2),
+			chromedp.WaitVisible(chromedp.ID(`#`+id+`-en`)),
+			chromedptest.EvalInto(probe, &en1),
+			chromedptest.EvalInto(rpcErrProbe, &errEN),
+			chromedp.Click(chromedp.ID(`#go-`+id+`-en`)),
+			chromedp.WaitVisible(chromedp.ID(`#`+id+`-es`)),
+			chromedptest.EvalInto(probe, &es),
+			chromedptest.EvalInto(rpcErrProbe, &errES),
+			chromedp.Click(chromedp.ID(`#go-`+id+`-es`)),
+			chromedp.WaitVisible(chromedp.ID(`#`+id+`-en`)),
+			chromedptest.EvalInto(probe, &en2),
 			chromedp.NavigateBack(),
-			chromedp.WaitVisible(`#`+id+`-es`, chromedp.ByID),
-			chromedp.Evaluate(probe, &esBack),
+			chromedp.WaitVisible(chromedp.ID(`#`+id+`-es`)),
+			chromedptest.EvalInto(probe, &esBack),
 		); err != nil {
 			t.Fatalf("%s: chromedp: %v", base, err)
 		}
@@ -157,18 +157,18 @@ func TestNavSwapsRuntimeStrings(t *testing.T) {
 	for _, base := range []string{"/g", "/h"} {
 		ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 		id := base[1:]
-		step := func(path, want string, out *string) chromedp.Action {
-			return chromedp.Tasks{
-				chromedp.Evaluate(`__gofastr.navigate('`+base+path+`')`, nil),
-				chromedp.WaitVisible(`#`+id+want, chromedp.ByID),
-				chromedp.Evaluate(probe, out),
-			}
+		step := func(path, want string, out *string) chromedp.Action[chromedp.Void] {
+			return chromedp.Steps(
+				chromedp.Evaluate[chromedp.Void](`__gofastr.navigate('`+base+path+`')`),
+				chromedp.WaitVisible(chromedp.ID(`#`+id+want)),
+				chromedptest.EvalInto(probe, out),
+			)
 		}
 		var en1, es, enMid, en2, esAgain string
-		if err := chromedp.Run(ctx,
+		if err := chromedp.Do(ctx,
 			chromedp.Navigate(srv.URL+base+"/en"),
-			chromedp.WaitVisible(`#`+id+`-en`, chromedp.ByID),
-			chromedp.Evaluate(probe, &en1),
+			chromedp.WaitVisible(chromedp.ID(`#`+id+`-en`)),
+			chromedptest.EvalInto(probe, &en1),
 			step("/es", "-es", &es),
 			step("/en", "-en", &enMid),
 			step("/en2", "-en2", &en2),

@@ -75,13 +75,13 @@ func TestContentRowDenseOnFinePointer(t *testing.T) {
 	// (Blink's pointer type 4 is fine, hover type 2 is hover).
 	mouseBrowser := []chromedptest.Option{chromedptest.AllocatorOptions(chromedp.Flag("blink-settings",
 		"primaryPointerType=4,availablePointerTypes=4,primaryHoverType=2,availableHoverTypes=2"))}
-	measure := func(url string, browser []chromedptest.Option, opts ...chromedp.Action) sizes {
+	measure := func(url string, browser []chromedptest.Option, opts ...chromedp.Action[chromedp.Void]) sizes {
 		t.Helper()
 		var got sizes
 		ctx := chromedptest.Context(t, browser...)
-		acts := append(append([]chromedp.Action{}, opts...),
-			chromedp.Navigate(url), chromedp.WaitVisible(`#ready`, chromedp.ByID), chromedp.Evaluate(probe, &got))
-		if err := chromedp.Run(ctx, acts...); err != nil {
+		acts := append(append([]chromedp.Action[chromedp.Void]{}, opts...),
+			chromedp.Navigate(url), chromedp.WaitVisible(chromedp.ID(`ready`)), chromedptest.EvalInto(probe, &got))
+		if err := chromedp.Do(ctx, acts...); err != nil {
 			t.Fatalf("probe: %v", err)
 		}
 		return got
@@ -99,7 +99,7 @@ func TestContentRowDenseOnFinePointer(t *testing.T) {
 	if want := (sizes{Fine: true, Row: 52, Head: 44, Button: 44, Search: 44, Overlay: 44, CompactRow: 44, CompactHead: 36}); got != want {
 		t.Errorf("a plain page = %+v, want rows 52 and 44px controls, and the compact frame at its own height", got)
 	}
-	got = measure(dense.URL, nil, chromedp.EmulateViewport(390, 800), emulation.SetTouchEmulationEnabled(true).WithMaxTouchPoints(5))
+	got = measure(dense.URL, nil, chromedp.EmulateViewport(390, 800), chromedptest.Send(emulation.SetTouchEmulationEnabled, emulation.SetTouchEmulationEnabledParams{Enabled: true, MaxTouchPoints: 5}))
 	if got.Fine {
 		t.Fatalf("touch emulation still reports a fine pointer: %+v", got)
 	}

@@ -22,7 +22,6 @@ import (
 	"github.com/chromedp/cdproto/emulation"
 	"github.com/chromedp/cdproto/fetch"
 	"github.com/chromedp/cdproto/network"
-	cdpruntime "github.com/chromedp/cdproto/runtime"
 	"github.com/chromedp/cdproto/target"
 	"github.com/chromedp/chromedp"
 	"github.com/chromedp/chromedp/device"
@@ -97,29 +96,23 @@ func (g *candidateNetworkGuard) blockedURLs() []string {
 }
 
 func installCandidateNetworkGuard(ctx context.Context, guard *candidateNetworkGuard) error {
-	if err := chromedp.Run(ctx, fetch.Enable().WithPatterns([]*fetch.RequestPattern{{URLPattern: "*"}})); err != nil {
+	if _, err := chromedp.Call(ctx, fetch.Enable, fetch.EnableParams{Patterns: []*fetch.RequestPattern{{URLPattern: "*"}}}); err != nil {
 		return err
 	}
-	chromedp.ListenTarget(ctx, func(event any) {
+	return chromedp.Listen(ctx, func(event any) {
 		paused, ok := event.(*fetch.EventRequestPaused)
 		if !ok || paused.Request == nil {
 			return
 		}
 		go func() {
-			target := chromedp.FromContext(ctx)
-			if target == nil || target.Target == nil {
-				return
-			}
-			executorCtx := cdp.WithExecutor(ctx, target.Target)
 			if guard.allows(paused.Request.URL) {
-				_ = fetch.ContinueRequest(paused.RequestID).Do(executorCtx)
+				_, _ = chromedp.Call(ctx, fetch.ContinueRequest, fetch.ContinueRequestParams{RequestID: paused.RequestID})
 				return
 			}
 			guard.record(paused.Request.URL)
-			_ = fetch.FailRequest(paused.RequestID, network.ErrorReasonBlockedByClient).Do(executorCtx)
+			_, _ = chromedp.Call(ctx, fetch.FailRequest, fetch.FailRequestParams{RequestID: paused.RequestID, ErrorReason: network.ErrorReasonBlockedByClient})
 		}()
 	})
-	return nil
 }
 
 func uniqueSorted(values []string) []string {
@@ -142,11 +135,6 @@ func assetFailureList(value string) []string {
 		return nil
 	}
 	return strings.Split(value, "\n")
-}
-
-func awaitEvaluationPromise(params *cdpruntime.EvaluateParams) *cdpruntime.EvaluateParams {
-	params.AwaitPromise = true
-	return params
 }
 
 const browserLayoutAuditJS = `(() => {
@@ -346,8 +334,8 @@ const hydrateFullPageAssetsJS = `(async () => {
 	return Array.from(new Set(failures)).join("\n");
 })()`
 
-// browserStartBudget bounds startBrowser's wait. The URL read and the dial
-// have 90s of their own; this also covers the target attach after them.
+// browserStartBudget bounds startBrowser's wait: the Chrome start over the
+// DevTools pipe, which has no wait of its own, and the target attach after it.
 const browserStartBudget = 150 * time.Second
 
 // startBrowser starts the Chrome behind browser and waits up to budget for
@@ -357,7 +345,7 @@ const browserStartBudget = 150 * time.Second
 // Chrome.
 func startBrowser(browser context.Context, budget time.Duration) error {
 	started := make(chan error, 1)
-	go func() { started <- chromedp.Run(browser) }()
+	go func() { started <- chromedp.Do(browser) }()
 	select {
 	case err := <-started:
 		return err
@@ -374,23 +362,23 @@ func startBrowser(browser context.Context, budget time.Duration) error {
 // closes it and disposes of its browser context.
 func openShotWindow(browser context.Context) (_ context.Context, closeWindow func(), _ error) {
 	c := chromedp.FromContext(browser)
-	opCtx, opCancel := context.WithTimeout(cdp.WithExecutor(browser, c.Browser), 30*time.Second)
+	opCtx, opCancel := context.WithTimeout(browser, 30*time.Second)
 	defer opCancel()
-	bcID, err := target.CreateBrowserContext().Do(opCtx)
+	bc, err := cdp.Call(opCtx, c.Browser, target.CreateBrowserContext, target.CreateBrowserContextParams{})
 	if err != nil {
 		return nil, nil, fmt.Errorf("create browser context: %w", err)
 	}
 	dispose := func() {
-		ctx, cancel := context.WithTimeout(cdp.WithExecutor(context.WithoutCancel(browser), c.Browser), 10*time.Second)
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(browser), 10*time.Second)
 		defer cancel()
-		_ = target.DisposeBrowserContext(bcID).Do(ctx)
+		_, _ = cdp.Call(ctx, c.Browser, target.DisposeBrowserContext, target.DisposeBrowserContextParams{BrowserContextID: bc.BrowserContextID})
 	}
-	targetID, err := target.CreateTarget("about:blank").WithBrowserContextID(bcID).WithNewWindow(true).Do(opCtx)
+	created, err := cdp.Call(opCtx, c.Browser, target.CreateTarget, target.CreateTargetParams{URL: "about:blank", BrowserContextID: bc.BrowserContextID, NewWindow: new(true), Focus: new(false)})
 	if err != nil {
 		dispose()
 		return nil, nil, fmt.Errorf("create window: %w", err)
 	}
-	window, cancel := chromedp.NewContext(browser, chromedp.WithTargetID(targetID))
+	window, cancel := chromedp.NewContext(browser, chromedp.WithTargetID(created.TargetID))
 	return window, func() { cancel(); dispose() }, nil
 }
 
@@ -409,8 +397,7 @@ func captureCandidate(ctx context.Context, baseURL, blindDir string, scenario Sc
 	)
 	alloc, allocCancel := chromedp.NewExecAllocator(ctx, opts...)
 	defer allocCancel()
-	browser, browserCancel := chromedp.NewContext(alloc,
-		chromedp.WithBrowserOption(chromedp.WithDialTimeout(90*time.Second)))
+	browser, browserCancel := chromedp.NewContext(alloc)
 	defer browserCancel()
 	// Start Chrome now, on the root context. A tab made from a root that
 	// has never run starts a Chrome of its own, so without this every shot
@@ -456,12 +443,15 @@ func captureCandidate(ctx context.Context, baseURL, blindDir string, scenario Sc
 					page.Name, vp.ID, budgetUsed.Round(time.Millisecond), budget, guardErr))
 				continue
 			}
-			emulationActions := []chromedp.Action{chromedp.EmulateReset()}
+			emulationActions := []chromedp.Action[chromedp.Void]{chromedp.EmulateReset()}
 			expectedScale := 1.0
 			if isMobileViewport(vp) {
 				expectedScale = 3
 				emulationActions = append(emulationActions,
-					emulation.SetUserAgentOverride(device.IPhone13.Device().UserAgent),
+					chromedp.Func(func(ctx context.Context, t *chromedp.Target) error {
+						_, err := cdp.Call(ctx, t, emulation.SetUserAgentOverride, emulation.SetUserAgentOverrideParams{UserAgent: device.IPhone13.Device().UserAgent})
+						return err
+					}),
 					chromedp.EmulateViewport(vp.Width, vp.Height, chromedp.EmulateScale(expectedScale), chromedp.EmulateMobile, chromedp.EmulateTouch, chromedp.EmulatePortrait),
 				)
 			} else {
@@ -469,17 +459,27 @@ func captureCandidate(ctx context.Context, baseURL, blindDir string, scenario Sc
 			}
 			actions := append(emulationActions,
 				chromedp.Navigate(url),
-				chromedp.WaitVisible(page.ReadySelector, chromedp.ByQuery),
+				chromedp.WaitVisible(chromedp.CSS(page.ReadySelector)),
 				axetest.Prepare(vp.Scheme),
-				chromedp.Evaluate(initialAssetSettlingJS, &initialAssetFailures, awaitEvaluationPromise),
-				chromedp.CaptureScreenshot(&viewportPNG),
-				chromedp.Evaluate(hydrateFullPageAssetsJS, &fullPageAssetFailures, awaitEvaluationPromise),
-				chromedp.Evaluate(browserLayoutAuditJS, &audit),
+			)
+			err = chromedp.Do(captureCtx, actions...)
+			if err == nil {
+				initialAssetFailures, err = chromedp.Run(captureCtx, chromedp.Evaluate[string](initialAssetSettlingJS, chromedp.EvalAwaitPromise))
+			}
+			if err == nil {
+				viewportPNG, err = chromedp.Run(captureCtx, chromedp.CaptureScreenshot())
+			}
+			if err == nil {
+				fullPageAssetFailures, err = chromedp.Run(captureCtx, chromedp.Evaluate[string](hydrateFullPageAssetsJS, chromedp.EvalAwaitPromise))
+			}
+			if err == nil {
+				audit, err = chromedp.Run(captureCtx, chromedp.Evaluate[browserLayoutAudit](browserLayoutAuditJS))
+			}
+			if err == nil {
 				// Quality 100 is the chromedp contract for PNG. Any lower value
 				// produces JPEG bytes, regardless of the destination filename.
-				chromedp.FullScreenshot(&fullPagePNG, 100),
-			)
-			err = chromedp.Run(captureCtx, actions...)
+				fullPagePNG, err = chromedp.Run(captureCtx, chromedp.FullScreenshot(100))
+			}
 			blockedURLs := networkGuard.blockedURLs()
 			cancel()
 			closeTab()

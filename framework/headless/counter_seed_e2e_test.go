@@ -20,8 +20,8 @@ func TestE2E_CounterStepsFromItsOwnValue(t *testing.T) {
 	// The module that hands the runtime the counter's value loads on
 	// the counter's own marker; wait for it, then judge by the number.
 	pollTrue(ctx, controlsLoadedExpr("headless-controls"))
-	if err := chromedp.Run(ctx, chromedp.Evaluate(
-		`document.querySelector('[data-cui-signal-inc="qty"]').click(); document.querySelector('[data-cui-signal-inc="seats"]').click()`, nil)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](
+		`document.querySelector('[data-cui-signal-inc="qty"]').click(); document.querySelector('[data-cui-signal-inc="seats"]').click()`)); err != nil {
 		t.Fatal(err)
 	}
 	if !pollTrue(ctx, `window.__gofastr.getSignal('qty') === 5 && document.querySelector('[data-cui-signal="qty"]').textContent === '5'`) {
@@ -46,7 +46,7 @@ func TestE2E_CounterIslandSwapTakesTheServersValue(t *testing.T) {
 	ctx := behaviorPage(t, b)
 	pollTrue(ctx, controlsLoadedExpr("headless-controls"))
 	inc := `document.querySelector('[data-cui-signal-inc="qty"]').click()`
-	if err := chromedp.Run(ctx, chromedp.Evaluate(inc+`; `+inc, nil)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](inc+`; `+inc)); err != nil {
 		t.Fatal(err)
 	}
 	if !pollTrue(ctx, `window.__gofastr.getSignal('qty') === 6`) {
@@ -55,20 +55,20 @@ func TestE2E_CounterIslandSwapTakesTheServersValue(t *testing.T) {
 	// A rescan of the same markup (the pass a navigation that kept this
 	// counter runs over the document) is not an arrival: the stepped
 	// count stays.
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`window.__gofastr._moduleScanners['headless-controls'](document)`, nil)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`window.__gofastr._moduleScanners['headless-controls'](document)`)); err != nil {
 		t.Fatal(err)
 	}
 	time.Sleep(200 * time.Millisecond)
 	if got := evalString(t, ctx, `document.querySelector('[data-cui-signal="qty"]').textContent + '|' + window.__gofastr.getSignal('qty')`); got != "6|6" {
 		t.Fatalf("a rescan of the same counter re-seeded it: shows|holds %q, want 6|6", got)
 	}
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`document.getElementById('isl').innerHTML = document.getElementById('next').innerHTML`, nil)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`document.getElementById('isl').innerHTML = document.getElementById('next').innerHTML`)); err != nil {
 		t.Fatal(err)
 	}
 	if !pollTrue(ctx, `window.__gofastr.getSignal('qty') === 9`) {
 		t.Fatalf("after the swap rendered 9 the signal holds %s", evalString(t, ctx, `String(window.__gofastr.getSignal('qty'))`))
 	}
-	if err := chromedp.Run(ctx, chromedp.Evaluate(inc, nil)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](inc)); err != nil {
 		t.Fatal(err)
 	}
 	if !pollTrue(ctx, `document.querySelector('[data-cui-signal="qty"]').textContent === '10'`) {

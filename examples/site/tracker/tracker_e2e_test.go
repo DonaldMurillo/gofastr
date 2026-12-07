@@ -14,6 +14,8 @@ import (
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/framework/testkit/axetest"
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
+	"github.com/chromedp/cdproto/cdp"
 	"github.com/chromedp/cdproto/page"
 	"github.com/chromedp/chromedp"
 	"github.com/chromedp/chromedp/kb"
@@ -67,14 +69,14 @@ func trackerBrowser(t *testing.T, width, height int) context.Context {
 	)
 	allocCtx, allocCancel := chromedp.NewExecAllocator(context.Background(), opts...)
 	t.Cleanup(allocCancel)
-	root, cancel := chromedp.NewContext(allocCtx, chromedp.WithBrowserOption(chromedp.WithDialTimeout(90*time.Second)))
+	root, cancel := chromedp.NewContext(allocCtx)
 	t.Cleanup(cancel)
-	if err := chromedp.Run(root); err != nil {
+	if err := chromedp.Do(root); err != nil {
 		t.Fatalf("browser failed to start: %v", err)
 	}
 	// EmulateViewport pins the layout viewport exactly; WindowSize
 	// alone leaves the inner width at the browser's whim.
-	if err := chromedp.Run(root, chromedp.EmulateViewport(int64(width), int64(height))); err != nil {
+	if err := chromedp.Do(root, chromedp.EmulateViewport(int64(width), int64(height))); err != nil {
 		t.Fatalf("viewport: %v", err)
 	}
 	return root
@@ -96,7 +98,7 @@ func readText(t *testing.T, ctx context.Context, sel string) string {
 	var out string
 	expr := `(() => { const el = document.querySelector('` + sel + `'); ` +
 		`return el ? el.textContent.trim() : '!missing'; })()`
-	if err := chromedp.Run(ctx, chromedp.Evaluate(expr, &out)); err != nil {
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(expr, &out)); err != nil {
 		t.Fatalf("read %s: %v", sel, err)
 	}
 	return out
@@ -105,10 +107,10 @@ func readText(t *testing.T, ctx context.Context, sel string) string {
 // waitText waits until sel's text contains want.
 func waitText(t *testing.T, ctx context.Context, sel, want string) {
 	t.Helper()
-	if err := chromedp.Run(ctx,
-		chromedp.WaitVisible(sel, chromedp.ByQuery),
-		chromedp.Poll(fmt.Sprintf(
-			`document.querySelector(%q).textContent.includes(%q)`, sel, want), nil),
+	if err := chromedp.Do(ctx,
+		chromedp.WaitVisible(chromedp.CSS(sel)),
+		chromedp.Poll[chromedp.Void](fmt.Sprintf(
+			`document.querySelector(%q).textContent.includes(%q)`, sel, want)),
 	); err != nil {
 		t.Fatalf("wait %s ~ %q: %v", sel, want, err)
 	}
@@ -156,9 +158,9 @@ func TestTrackerRoutesE2E(t *testing.T) {
 	ctx, _ := trackerTab(t, trackerBrowser(t, 1280, 800), 120*time.Second)
 
 	for _, h := range headings {
-		if err := chromedp.Run(ctx,
+		if err := chromedp.Do(ctx,
 			chromedp.Navigate(base+h.path),
-			chromedp.WaitVisible(h.sel, chromedp.ByQuery),
+			chromedp.WaitVisible(chromedp.CSS(h.sel)),
 		); err != nil {
 			t.Fatalf("%s: navigate: %v", h.path, err)
 		}
@@ -180,21 +182,21 @@ func TestTrackerIssueFlowE2E(t *testing.T) {
 	base := trackerServe(t)
 	ctx, _ := trackerTab(t, trackerBrowser(t, 1280, 800), 120*time.Second)
 
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/projects/billing"),
-		chromedp.WaitVisible(filterSel, chromedp.ByQuery),
+		chromedp.WaitVisible(chromedp.CSS(filterSel)),
 	); err != nil {
 		t.Fatalf("navigate project: %v", err)
 	}
 
 	// Apply the server-side GET filter; only matching rows are rendered.
-	if err := chromedp.Run(ctx, chromedp.SendKeys(filterSel, "retry"),
-		chromedp.Click(`[data-cui-comp="ui-filter-toolbar"] button[type="submit"]`, chromedp.ByQuery),
-		chromedp.WaitVisible(`#filter-search-filter[value="retry"]`, chromedp.ByQuery)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.SendKeys(filterSel, "retry"),
+		chromedp.Click(chromedp.CSS(`[data-cui-comp="ui-filter-toolbar"] button[type="submit"]`)),
+		chromedp.WaitVisible(chromedp.CSS(`#filter-search-filter[value="retry"]`))); err != nil {
 		t.Fatalf("filter: %v", err)
 	}
 	var visibleRows int
-	if err := chromedp.Run(ctx, chromedp.Evaluate(
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(
 		`Array.from(document.querySelectorAll('.fui-card[data-key]')).filter(r => r.offsetParent !== null).length`,
 		&visibleRows)); err != nil {
 		t.Fatalf("count rows: %v", err)
@@ -202,9 +204,9 @@ func TestTrackerIssueFlowE2E(t *testing.T) {
 	if visibleRows != 1 {
 		t.Fatalf("retry filter rendered %d rows, want one", visibleRows)
 	}
-	if err := chromedp.Run(ctx,
-		chromedp.Click(`a.fui-card[data-key][data-key="BIL-42"]`, chromedp.ByQuery),
-		chromedp.WaitVisible(`#issue-detail h2`, chromedp.ByQuery),
+	if err := chromedp.Do(ctx,
+		chromedp.Click(chromedp.CSS(`a.fui-card[data-key][data-key="BIL-42"]`)),
+		chromedp.WaitVisible(chromedp.CSS(`#issue-detail h2`)),
 	); err != nil {
 		t.Fatalf("open BIL-42: %v", err)
 	}
@@ -213,7 +215,7 @@ func TestTrackerIssueFlowE2E(t *testing.T) {
 	// sheet owns the reset; the shell's sheet no longer keys on the
 	// pane's class).
 	var detailPad string
-	if err := chromedp.Run(ctx, chromedp.Evaluate(
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(
 		`getComputedStyle(document.querySelector('.fui-list-detail__detail > .layout-content')).paddingTop`,
 		&detailPad)); err != nil {
 		t.Fatalf("read detail cell padding: %v", err)
@@ -226,7 +228,7 @@ func TestTrackerIssueFlowE2E(t *testing.T) {
 	// The filter input survived the navigation with its value: the
 	// list pane is KEPT chrome inside the project layer.
 	var filterVal string
-	if err := chromedp.Run(ctx, chromedp.Evaluate(
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(
 		`document.getElementById('filter-search-filter').value`, &filterVal)); err != nil {
 		t.Fatalf("read filter: %v", err)
 	}
@@ -242,25 +244,25 @@ func TestTrackerIssueFlowE2E(t *testing.T) {
 	waitText(t, ctx, asideSel, "Otis Vance")
 
 	// Clear and submit the filter, then open two issues from the full list.
-	if err := chromedp.Run(ctx, chromedp.Evaluate(
-		`(() => { const f = document.getElementById('filter-search-filter'); f.value = ''; f.form.requestSubmit(); })()`, nil),
-		chromedp.WaitVisible(`a[data-key="BIL-57"]`, chromedp.ByQuery),
-		chromedp.Click(`a[data-key="BIL-42"]`, chromedp.ByQuery),
-		chromedp.Poll(`location.pathname === '/projects/billing/issues/42'`, nil)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](
+		`(() => { const f = document.getElementById('filter-search-filter'); f.value = ''; f.form.requestSubmit(); })()`),
+		chromedp.WaitVisible(chromedp.CSS(`a[data-key="BIL-57"]`)),
+		chromedp.Click(chromedp.CSS(`a[data-key="BIL-42"]`)),
+		chromedp.Poll[chromedp.Void](`location.pathname === '/projects/billing/issues/42'`)); err != nil {
 		t.Fatalf("clear filter: %v", err)
 	}
 	// The list is a route area, re-rendered by that navigation: wait for
 	// its commit before picking the next row out of it.
 	waitText(t, ctx, crumbsSel, "BIL-42")
-	if err := chromedp.Run(ctx,
-		chromedp.Click(`a.fui-card[data-key][data-key="BIL-57"]`, chromedp.ByQuery)); err != nil {
+	if err := chromedp.Do(ctx,
+		chromedp.Click(chromedp.CSS(`a.fui-card[data-key][data-key="BIL-57"]`))); err != nil {
 		t.Fatalf("open BIL-57: %v", err)
 	}
 	waitText(t, ctx, crumbsSel, "BIL-57")
 	waitText(t, ctx, asideSel, "Theo Ito commented")
 
 	// Back: the previous issue is restored with its own crumbs.
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`history.back()`, nil)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`history.back()`)); err != nil {
 		t.Fatalf("back: %v", err)
 	}
 	waitText(t, ctx, crumbsSel, "BIL-42")
@@ -277,9 +279,9 @@ func TestTrackerLegacyAsideE2E(t *testing.T) {
 	base := trackerServe(t)
 	ctx, _ := trackerTab(t, trackerBrowser(t, 1280, 800), 60*time.Second)
 
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/projects/legacy/issues/33"),
-		chromedp.WaitVisible(`#issue-detail h2`, chromedp.ByQuery),
+		chromedp.WaitVisible(chromedp.CSS(`#issue-detail h2`)),
 	); err != nil {
 		t.Fatalf("navigate legacy issue: %v", err)
 	}
@@ -298,14 +300,14 @@ func TestTrackerMobileE2E(t *testing.T) {
 	ctx, _ := trackerTab(t, trackerBrowser(t, 390, 844), 120*time.Second)
 
 	for _, path := range []string{"/", "/projects/billing", "/projects/billing/issues/42"} {
-		if err := chromedp.Run(ctx,
+		if err := chromedp.Do(ctx,
 			chromedp.Navigate(base+path),
-			chromedp.WaitVisible("main", chromedp.ByQuery),
+			chromedp.WaitVisible(chromedp.CSS("main")),
 		); err != nil {
 			t.Fatalf("%s: navigate: %v", path, err)
 		}
 		var scrollW float64
-		if err := chromedp.Run(ctx, chromedp.Evaluate(
+		if err := chromedp.Do(ctx, chromedptest.EvalInto(
 			`document.documentElement.scrollWidth`, &scrollW)); err != nil {
 			t.Fatalf("%s: scrollWidth: %v", path, err)
 		}
@@ -315,14 +317,14 @@ func TestTrackerMobileE2E(t *testing.T) {
 	}
 
 	// Tracker opts into a single phone pane, with a visible way back.
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/projects/billing/issues/42"),
-		chromedp.WaitVisible(`#issue-detail h2`, chromedp.ByQuery),
+		chromedp.WaitVisible(chromedp.CSS(`#issue-detail h2`)),
 	); err != nil {
 		t.Fatalf("navigate issue: %v", err)
 	}
 	var panes map[string]any
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`(() => {
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(`(() => {
 		return {listHidden: document.querySelector('.fui-list-detail__list').offsetParent === null,
 			backVisible: document.querySelector('.fui-list-detail__detail a.fui-button').offsetParent !== null};
 	})()`, &panes)); err != nil {
@@ -397,9 +399,9 @@ func TestTrackerSidebarCurrentAfterNavE2E(t *testing.T) {
 	base := trackerServe(t)
 	ctx, _ := trackerTab(t, trackerBrowser(t, 1280, 800), 120*time.Second)
 
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/projects/billing"),
-		chromedp.WaitVisible(filterSel, chromedp.ByQuery),
+		chromedp.WaitVisible(chromedp.CSS(filterSel)),
 	); err != nil {
 		t.Fatalf("navigate project: %v", err)
 	}
@@ -408,7 +410,7 @@ func TestTrackerSidebarCurrentAfterNavE2E(t *testing.T) {
 	// at load; navigating away then clears what it stamped). Wait for
 	// it, the way a user who reads the page for a beat does.
 	var armed bool
-	if err := chromedp.Run(ctx, chromedp.Poll(
+	if err := chromedp.Do(ctx, chromedptest.PollInto(
 		`!!(window.__gofastr && window.__gofastr.loadedModules && window.__gofastr.loadedModules.activelink)`,
 		&armed, chromedp.WithPollingTimeout(15*time.Second))); err != nil || !armed {
 		t.Fatalf("activelink module never idle-loaded (armed=%v): %v", armed, err)
@@ -417,17 +419,17 @@ func TestTrackerSidebarCurrentAfterNavE2E(t *testing.T) {
 	// gofastr:navigate fires at stream end, after the slow activity
 	// fill), so gate the read on the event, not on the DOM swap.
 	var navd bool
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`(() => { window.__navCount = 0; window.addEventListener('gofastr:navigate', () => window.__navCount++); })()`, nil),
-		chromedp.Click(`a.fui-card[data-key][data-key="BIL-42"]`, chromedp.ByQuery),
-		chromedp.Poll(`window.__navCount >= 1`, &navd, chromedp.WithPollingTimeout(15*time.Second)),
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](`(() => { window.__navCount = 0; window.addEventListener('gofastr:navigate', () => window.__navCount++); })()`),
+		chromedp.Click(chromedp.CSS(`a.fui-card[data-key][data-key="BIL-42"]`)),
+		chromedptest.PollInto(`window.__navCount >= 1`, &navd, chromedp.WithPollingTimeout(15*time.Second)),
 	); err != nil || !navd {
 		t.Fatalf("navigation event never fired (navd=%v): %v", navd, err)
 	}
 	waitText(t, ctx, `#issue-detail h2`, "Retry card updates")
 
 	var cur string
-	if err := chromedp.Run(ctx, chromedp.Evaluate(
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(
 		`document.querySelector('.fui-content-row__nav nav a[href="/projects/billing"]').getAttribute('aria-current')`, &cur)); err != nil {
 		t.Fatalf("read billing link: %v", err)
 	}
@@ -448,16 +450,16 @@ func TestTrackerSwapFocusRingE2E(t *testing.T) {
 
 	// Pointer: click into an issue; the swapped project-layer cell is
 	// focused but shows no ring.
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/projects/billing"),
-		chromedp.WaitVisible(filterSel, chromedp.ByQuery),
-		chromedp.Click(`a.fui-card[data-key][data-key="BIL-42"]`, chromedp.ByQuery),
-		chromedp.WaitVisible(`#issue-detail h2`, chromedp.ByQuery),
+		chromedp.WaitVisible(chromedp.CSS(filterSel)),
+		chromedp.Click(chromedp.CSS(`a.fui-card[data-key][data-key="BIL-42"]`)),
+		chromedp.WaitVisible(chromedp.CSS(`#issue-detail h2`)),
 	); err != nil {
 		t.Fatalf("pointer navigation: %v", err)
 	}
 	var clickOutline, clickFocused string
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`(() => {
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(`(() => {
 		const cell = document.querySelector('.fui-list-detail [data-cui-layout-slot]');
 		const cs = getComputedStyle(cell);
 		return JSON.stringify({
@@ -465,7 +467,7 @@ func TestTrackerSwapFocusRingE2E(t *testing.T) {
 			focused: document.activeElement === cell,
 			visible: String(cell.matches(':focus-visible')),
 		});
-	})()`, &clickOutline), chromedp.Evaluate(`document.activeElement && document.activeElement.tagName`, &clickFocused)); err != nil {
+	})()`, &clickOutline), chromedptest.EvalInto(`document.activeElement && document.activeElement.tagName`, &clickFocused)); err != nil {
 		t.Fatalf("read focus state after click: %v", err)
 	}
 	_ = clickFocused
@@ -487,8 +489,8 @@ func TestTrackerSwapFocusRingE2E(t *testing.T) {
 	// Keyboard: focus a row link, activate with Enter (a trusted key
 	// event synthesizes the activation click with detail 0). The newly
 	// swapped cell must now carry the visible ring.
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`document.querySelector('a.fui-card[data-key][data-key="BIL-57"]').focus()`, nil),
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](`document.querySelector('a.fui-card[data-key][data-key="BIL-57"]').focus()`),
 		chromedp.Sleep(100*time.Millisecond),
 		chromedp.KeyEvent(kb.Enter),
 		chromedp.Sleep(600*time.Millisecond),
@@ -501,7 +503,7 @@ func TestTrackerSwapFocusRingE2E(t *testing.T) {
 		Focused bool   `json:"focused"`
 	}
 	var raw string
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`(() => {
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(`(() => {
 		const cell = document.querySelector('.fui-list-detail [data-cui-layout-slot]');
 		return JSON.stringify({style: getComputedStyle(cell).outlineStyle, focused: document.activeElement === cell});
 	})()`, &raw)); err != nil {
@@ -530,20 +532,20 @@ func TestTrackerPartFillEventE2E(t *testing.T) {
 	base := trackerServe(t)
 	ctx, _ := trackerTab(t, trackerBrowser(t, 1280, 800), 120*time.Second)
 
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/inbox"),
-		chromedp.WaitVisible("main", chromedp.ByQuery),
-		chromedp.Evaluate(`(() => {
+		chromedp.WaitVisible(chromedp.CSS("main")),
+		chromedp.Evaluate[chromedp.Void](`(() => {
 			window.__fillEvents = [];
 			window.addEventListener('gofastr:fill', (e) => {
 				window.__fillEvents.push(e.detail || {});
 			});
-		})()`, nil),
+		})()`),
 	); err != nil {
 		t.Fatalf("arm recorder: %v", err)
 	}
-	if err := chromedp.Run(ctx,
-		chromedp.Click(`[data-cui-scope="appbar"] a.brand`, chromedp.ByQuery),
+	if err := chromedp.Do(ctx,
+		chromedp.Click(chromedp.CSS(`[data-cui-scope="appbar"] a.brand`)),
 	); err != nil {
 		t.Fatalf("click brand: %v", err)
 	}
@@ -552,7 +554,7 @@ func TestTrackerPartFillEventE2E(t *testing.T) {
 	// moment past the card heading.
 	chromedp.Sleep(1500 * time.Millisecond)
 	var events []map[string]any
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`window.__fillEvents`, &events)); err != nil {
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(`window.__fillEvents`, &events)); err != nil {
 		t.Fatalf("read events: %v", err)
 	}
 	var aside int
@@ -577,8 +579,8 @@ func TestTrackerPartFillEventE2E(t *testing.T) {
 // chromedp.Click's stability waits flaky mid-animation, and a JS click
 // is exactly what the delegated handlers receive.
 func jsClick(ctx context.Context, sel string) error {
-	return chromedp.Run(ctx, chromedp.Evaluate(
-		`document.querySelector(`+"`"+sel+"`"+`).click()`, nil))
+	return chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](
+		`document.querySelector(`+"`"+sel+"`"+`).click()`))
 }
 
 // waitForPolls until expr is true (string form "true") or the timeout.
@@ -588,7 +590,7 @@ func waitForExpr(t *testing.T, ctx context.Context, expr string, timeout time.Du
 	var got bool
 	for time.Now().Before(deadline) {
 		got = false
-		if err := chromedp.Run(ctx, chromedp.Evaluate(expr, &got)); err != nil {
+		if err := chromedp.Do(ctx, chromedptest.EvalInto(expr, &got)); err != nil {
 			t.Fatalf("poll %s: %v", expr, err)
 		}
 		if got {
@@ -611,9 +613,9 @@ func TestTrackerBellPopoverE2E(t *testing.T) {
 
 	// Reach an issue page through a CLIENT navigation (the shell and
 	// the bell survive the swap — the wiring must too).
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/projects/billing"),
-		chromedp.WaitVisible("main", chromedp.ByQuery),
+		chromedp.WaitVisible(chromedp.CSS("main")),
 	); err != nil {
 		t.Fatalf("navigate: %v", err)
 	}
@@ -633,9 +635,9 @@ func TestTrackerBellPopoverE2E(t *testing.T) {
 		{"home page (full load)", "/"},
 	} {
 		if tc.path == "/" {
-			if err := chromedp.Run(ctx,
+			if err := chromedp.Do(ctx,
 				chromedp.Navigate(base+"/"),
-				chromedp.WaitVisible("main", chromedp.ByQuery),
+				chromedp.WaitVisible(chromedp.CSS("main")),
 				chromedp.Sleep(300*time.Millisecond),
 			); err != nil {
 				t.Fatalf("navigate home: %v", err)
@@ -645,7 +647,7 @@ func TestTrackerBellPopoverE2E(t *testing.T) {
 		// The icon paints: a non-empty bounding box and a stroke that
 		// resolves to something visible (not none/transparent).
 		var icon map[string]any
-		if err := chromedp.Run(ctx, chromedp.Evaluate(`(() => {
+		if err := chromedp.Do(ctx, chromedptest.EvalInto(`(() => {
 			const b = document.querySelector('[data-hui-notification-bell]');
 			const svg = b.querySelector('svg');
 			const path = svg.querySelector('path');
@@ -672,7 +674,7 @@ func TestTrackerBellPopoverE2E(t *testing.T) {
 		})()`, 10*time.Second)
 
 		var geo map[string]any
-		if err := chromedp.Run(ctx, chromedp.Evaluate(`(() => {
+		if err := chromedp.Do(ctx, chromedptest.EvalInto(`(() => {
 			const w = document.querySelector('[data-cui-widget="tracker-bell"]');
 			const b = document.querySelector('[data-hui-notification-bell]');
 			const r = w.getBoundingClientRect();
@@ -705,11 +707,11 @@ func TestTrackerBellPopoverE2E(t *testing.T) {
 		// for every module the page requested — and for the client
 		// navigation the first case's bell click may have landed
 		// during — before pressing it.
-		if err := chromedp.Run(ctx,
+		if err := chromedp.Do(ctx,
 			axetest.WaitReady(),
 			chromedp.KeyEvent(kb.Escape),
 			chromedp.Sleep(200*time.Millisecond),
-			chromedp.Evaluate(`(() => {
+			chromedptest.EvalInto(`(() => {
 				const w = document.querySelector('[data-cui-widget="tracker-bell"]');
 				const b = document.querySelector('[data-hui-notification-bell]');
 				return { open: !!w && !w.hasAttribute('hidden'),
@@ -737,9 +739,9 @@ func TestTrackerBellPopoverE2E(t *testing.T) {
 			t.Fatalf("%s: outside click: %v", tc.name, err)
 		}
 		var open bool
-		if err := chromedp.Run(ctx,
+		if err := chromedp.Do(ctx,
 			chromedp.Sleep(200*time.Millisecond),
-			chromedp.Evaluate(`(() => {
+			chromedptest.EvalInto(`(() => {
 				const w = document.querySelector('[data-cui-widget="tracker-bell"]');
 				return !!w && !w.hasAttribute('hidden');
 			})()`, &open),
@@ -761,12 +763,12 @@ func TestTrackerViewportFitE2E(t *testing.T) {
 
 	var m map[string]any
 	for _, path := range []string{"/", "/projects/billing/issues/104"} {
-		if err := chromedp.Run(ctx,
+		if err := chromedp.Do(ctx,
 			chromedp.Navigate(base+path),
-			chromedp.WaitVisible("main", chromedp.ByQuery),
+			chromedp.WaitVisible(chromedp.CSS("main")),
 			// Let the streamed fills land so their height counts.
 			chromedp.Sleep(1500*time.Millisecond),
-			chromedp.Evaluate(`(() => ({
+			chromedptest.EvalInto(`(() => ({
 				path: location.pathname,
 				scrollH: document.documentElement.scrollHeight,
 				innerH: innerHeight,
@@ -782,11 +784,11 @@ func TestTrackerViewportFitE2E(t *testing.T) {
 
 	// The issue's last paragraph can scroll fully into view.
 	var last map[string]any
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/projects/billing/issues/104"),
-		chromedp.WaitVisible(`#issue-detail`, chromedp.ByQuery),
+		chromedp.WaitVisible(chromedp.CSS(`#issue-detail`)),
 		chromedp.Sleep(1200*time.Millisecond),
-		chromedp.Evaluate(`(() => {
+		chromedptest.EvalInto(`(() => {
 			const main = document.querySelector('.fui-content-row__workspace > main');
 			main.scrollTop = main.scrollHeight;
 			const paras = main.querySelectorAll('.fui-list-detail__detail p');
@@ -809,9 +811,9 @@ func TestTrackerBackTimingE2E(t *testing.T) {
 	base := trackerServe(t)
 	ctx, _ := trackerTab(t, trackerBrowser(t, 1280, 860), 120*time.Second)
 
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/projects/billing"),
-		chromedp.WaitVisible("main", chromedp.ByQuery),
+		chromedp.WaitVisible(chromedp.CSS("main")),
 	); err != nil {
 		t.Fatalf("navigate: %v", err)
 	}
@@ -821,13 +823,13 @@ func TestTrackerBackTimingE2E(t *testing.T) {
 		if err := jsClick(ctx, issue); err != nil {
 			t.Fatalf("click %s: %v", issue, err)
 		}
-		if err := chromedp.Run(ctx, chromedp.Sleep(1100*time.Millisecond)); err != nil {
+		if err := chromedp.Do(ctx, chromedp.Sleep(1100*time.Millisecond)); err != nil {
 			t.Fatalf("settle: %v", err)
 		}
 	}
 	var ms float64
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`(() => {
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](`(() => {
 			window.__backMs = -1;
 			window.addEventListener('popstate', () => {
 				const start = performance.now();
@@ -836,9 +838,9 @@ func TestTrackerBackTimingE2E(t *testing.T) {
 				}, {once:true});
 			}, {once:true});
 			history.back();
-		})()`, nil),
-		chromedp.Poll(`window.__backMs >= 0`, nil),
-		chromedp.Evaluate(`window.__backMs`, &ms),
+		})()`),
+		chromedp.Poll[chromedp.Void](`window.__backMs >= 0`),
+		chromedptest.EvalInto(`window.__backMs`, &ms),
 	); err != nil {
 		t.Fatalf("back: %v", err)
 	}
@@ -860,11 +862,11 @@ func TestTrackerAsideCollapseE2E(t *testing.T) {
 	var wideMain float64
 	for _, path := range []string{"/settings", "/inbox"} {
 		var m map[string]any
-		if err := chromedp.Run(ctx,
+		if err := chromedp.Do(ctx,
 			chromedp.Navigate(base+path),
-			chromedp.WaitVisible("main", chromedp.ByQuery),
+			chromedp.WaitVisible(chromedp.CSS("main")),
 			chromedp.Sleep(300*time.Millisecond),
-			chromedp.Evaluate(`(() => {
+			chromedptest.EvalInto(`(() => {
 				const a = document.querySelector('.fui-content-row__aside');
 				const m = document.querySelector('.fui-content-row__workspace > main');
 				return {display: getComputedStyle(a).display,
@@ -883,11 +885,11 @@ func TestTrackerAsideCollapseE2E(t *testing.T) {
 	// The freed column goes to the content: a filled page's main is
 	// ~320px (the aside's basis) narrower than the empty-aside pages.
 	var filledMain float64
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/projects/billing"),
-		chromedp.WaitVisible("main", chromedp.ByQuery),
+		chromedp.WaitVisible(chromedp.CSS("main")),
 		chromedp.Sleep(300*time.Millisecond),
-		chromedp.Evaluate(`Math.round(document.querySelector('.fui-content-row__workspace > main').getBoundingClientRect().width)`, &filledMain),
+		chromedptest.EvalInto(`Math.round(document.querySelector('.fui-content-row__workspace > main').getBoundingClientRect().width)`, &filledMain),
 	); err != nil {
 		t.Fatalf("filled page: %v", err)
 	}
@@ -898,23 +900,23 @@ func TestTrackerAsideCollapseE2E(t *testing.T) {
 
 	// Navigation to a slow, empty-aside page must release the column once
 	// its response arrives; no application script predicts route contents.
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/projects/billing"),
-		chromedp.WaitVisible("main", chromedp.ByQuery),
+		chromedp.WaitVisible(chromedp.CSS("main")),
 	); err != nil {
 		t.Fatalf("navigate: %v", err)
 	}
 	waitForExpr(t, ctx, `!!(window.__gofastr && __gofastr.navigate)`, 10*time.Second)
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Sleep(300*time.Millisecond),
-		chromedp.Evaluate(`document.querySelector('.fui-content-row__nav a[href="/reports"], a[href="/reports"]').click()`, nil),
+		chromedp.Evaluate[chromedp.Void](`document.querySelector('.fui-content-row__nav a[href="/reports"], a[href="/reports"]').click()`),
 	); err != nil {
 		t.Fatalf("click reports: %v", err)
 	}
 	var mid map[string]any
-	if err := chromedp.Run(ctx,
-		chromedp.Poll(`location.pathname === '/reports' && document.querySelector('[data-cui-outlet$=":shell#aside"]').textContent === ''`, nil),
-		chromedp.Evaluate(`(() => {
+	if err := chromedp.Do(ctx,
+		chromedp.Poll[chromedp.Void](`location.pathname === '/reports' && document.querySelector('[data-cui-outlet$=":shell#aside"]').textContent === ''`),
+		chromedptest.EvalInto(`(() => {
 			const a = document.querySelector('.fui-content-row__aside');
 			return {display: getComputedStyle(a).display};
 		})()`, &mid),
@@ -927,7 +929,7 @@ func TestTrackerAsideCollapseE2E(t *testing.T) {
 	// And the reports charts hug their bars (R4): the fitted svg is
 	// shorter than the old fixed 200 and no band pads above the caps.
 	var chart map[string]any
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`(() => {
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(`(() => {
 		const svg = document.querySelector('#tracker-report-billing.fui-card svg.fui-bar-chart, #tracker-report-billing svg');
 		const h = parseFloat(svg.getAttribute('height'));
 		let topBar = Infinity, firstLabel = Infinity;
@@ -950,11 +952,11 @@ func TestTrackerMobileFactsTwoUpE2E(t *testing.T) {
 	ctx, _ := trackerTab(t, trackerBrowser(t, 390, 844), 120*time.Second)
 
 	var m map[string]any
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/"),
-		chromedp.WaitVisible("main", chromedp.ByQuery),
+		chromedp.WaitVisible(chromedp.CSS("main")),
 		chromedp.Sleep(2000*time.Millisecond),
-		chromedp.Evaluate(`(() => {
+		chromedptest.EvalInto(`(() => {
 			const boxes = document.querySelectorAll('.fui-metric-band__item');
 			const rows = new Set();
 			for (const b of boxes) rows.add(Math.round(b.getBoundingClientRect().y));
@@ -979,11 +981,11 @@ func TestTrackerPhoneCrumbsSeparatorE2E(t *testing.T) {
 	ctx, _ := trackerTab(t, trackerBrowser(t, 390, 844), 120*time.Second)
 
 	var m map[string]any
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/projects/billing/issues/42"),
-		chromedp.WaitVisible("main", chromedp.ByQuery),
+		chromedp.WaitVisible(chromedp.CSS("main")),
 		chromedp.Sleep(500*time.Millisecond),
-		chromedp.Evaluate(`(() => {
+		chromedptest.EvalInto(`(() => {
 			const items = document.querySelectorAll('[data-cui-area$=":shell~crumbs"] .fui-breadcrumbs__item');
 			let firstVisible = null, visibleCount = 0;
 			for (const it of items) {
@@ -1020,15 +1022,15 @@ func TestTrackerSlideTransitionSequentialE2E(t *testing.T) {
 	base := trackerServe(t)
 	ctx, _ := trackerTab(t, trackerBrowser(t, 1280, 800), 120*time.Second)
 
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/projects/billing"),
-		chromedp.WaitVisible(filterSel, chromedp.ByQuery),
+		chromedp.WaitVisible(chromedp.CSS(filterSel)),
 		// Wait for the runtime so the click is a client navigation.
-		chromedp.Poll(`!!(window.__gofastr && __gofastr.navigate)`, nil,
+		chromedp.Poll[chromedp.Void](`!!(window.__gofastr && __gofastr.navigate)`,
 			chromedp.WithPollingTimeout(15*time.Second)),
 		// Stretch every snapshot animation to 30s (the lab's labVTArm
 		// trick). Constructable stylesheets are CSSOM, not inline style.
-		chromedp.Evaluate(`(() => {
+		chromedp.Evaluate[chromedp.Void](`(() => {
 			const sheet = new CSSStyleSheet();
 			// !important is load-bearing: a named ::view-transition-old(<name>)
 			// selector carries pseudo-class specificity and beats a bare (*)
@@ -1036,12 +1038,12 @@ func TestTrackerSlideTransitionSequentialE2E(t *testing.T) {
 			// 150-220ms and are over before any read lands.
 			sheet.replaceSync('::view-transition-group(*), ::view-transition-image-pair(*), ::view-transition-old(*), ::view-transition-new(*) { animation-duration: 30s !important; }');
 			document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
-		})()`, nil),
+		})()`),
 		// Real mouse click on the first issue (BIL-31).
-		chromedp.Click(`a.fui-card[data-key][data-key="BIL-31"]`, chromedp.ByQuery),
-		chromedp.WaitVisible(`#issue-detail h2`, chromedp.ByQuery),
+		chromedp.Click(chromedp.CSS(`a.fui-card[data-key][data-key="BIL-31"]`)),
+		chromedp.WaitVisible(chromedp.CSS(`#issue-detail h2`)),
 		// A second issue: the project layer's primary slides.
-		chromedp.Click(`a.fui-card[data-key][data-key="BIL-42"]`, chromedp.ByQuery),
+		chromedp.Click(chromedp.CSS(`a.fui-card[data-key][data-key="BIL-42"]`)),
 	); err != nil {
 		t.Fatalf("navigate: %v", err)
 	}
@@ -1051,16 +1053,16 @@ func TestTrackerSlideTransitionSequentialE2E(t *testing.T) {
 	// with the pseudo's ANIMATION NAME (vt-…-in / -out) and an empty
 	// pseudoElement field, so the legs are matched by name.
 	var frames map[string]any
-	if err := chromedp.Run(ctx,
-		chromedp.Poll(`(() => {
+	if err := chromedp.Do(ctx,
+		chromedp.Poll[chromedp.Void](`(() => {
 			const vt = document.querySelector('.fui-list-detail [data-cui-vt]');
 			if (!vt) return false;
 			const name = vt.getAttribute('data-cui-vt');
 			const anims = document.getAnimations().filter((a) =>
 				a.animationName === name + '-in' || a.animationName === name + '-out');
 			return anims.length === 2;
-		})()`, nil, chromedp.WithPollingTimeout(15*time.Second)),
-		chromedp.Evaluate(`(() => {
+		})()`, chromedp.WithPollingTimeout(15*time.Second)),
+		chromedptest.EvalInto(`(() => {
 			const name = document.querySelector('.fui-list-detail [data-cui-vt]').getAttribute('data-cui-vt');
 			const out = {};
 			for (const a of document.getAnimations()) {
@@ -1110,7 +1112,7 @@ func TestTrackerSlideTransitionSequentialE2E(t *testing.T) {
 	// 24px translate (the unit test pins the token; this proves the
 	// slide leg still animates a transform at all).
 	var hasTransform bool
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`(() => {
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(`(() => {
 		const name = document.querySelector('.fui-list-detail [data-cui-vt]').getAttribute('data-cui-vt');
 		for (const a of document.getAnimations()) {
 			if (a.animationName !== name + '-in') continue;
@@ -1136,17 +1138,16 @@ func TestTrackerActiveLinkMarksAtCommitE2E(t *testing.T) {
 	base := trackerServe(t)
 	ctx, _ := trackerTab(t, trackerBrowser(t, 1280, 800), 120*time.Second)
 
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/projects/billing/issues/31"),
-		chromedp.WaitVisible(`#issue-detail h2`, chromedp.ByQuery),
+		chromedp.WaitVisible(chromedp.CSS(`#issue-detail h2`)),
 		// The idle module owns the sweep; wait for it so the test
 		// cannot pass vacuously through a not-yet-loaded module.
-		chromedp.Poll(`!!(window.__gofastr && window.__gofastr.loadedModules && window.__gofastr.loadedModules.activelink)`,
-			nil, chromedp.WithPollingTimeout(15*time.Second)),
+		chromedp.Poll[chromedp.Void](`!!(window.__gofastr && window.__gofastr.loadedModules && window.__gofastr.loadedModules.activelink)`, chromedp.WithPollingTimeout(15*time.Second)),
 		// At the first fill for the deferred aside PART (it lands
 		// after the commit, the "activity arrived later" case),
 		// snapshot which list row carries aria-current.
-		chromedp.Evaluate(`(() => {
+		chromedp.Evaluate[chromedp.Void](`(() => {
 			window.__marks = [];
 			window.addEventListener('gofastr:fill', (e) => {
 				if (!window.__marks.length && e.detail && e.detail.addr === 'g:/:shell#aside') {
@@ -1154,15 +1155,15 @@ func TestTrackerActiveLinkMarksAtCommitE2E(t *testing.T) {
 						.map((a) => a.getAttribute('href'));
 				}
 			});
-		})()`, nil),
-		chromedp.Click(`a.fui-card[data-key][data-key="BIL-42"]`, chromedp.ByQuery),
-		chromedp.Poll(`window.__marks.length > 0`, nil, chromedp.WithPollingTimeout(15*time.Second)),
+		})()`),
+		chromedp.Click(chromedp.CSS(`a.fui-card[data-key][data-key="BIL-42"]`)),
+		chromedp.Poll[chromedp.Void](`window.__marks.length > 0`, chromedp.WithPollingTimeout(15*time.Second)),
 	); err != nil {
 		t.Fatalf("navigate: %v", err)
 	}
 
 	var marks []string
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`window.__marks`, &marks)); err != nil {
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(`window.__marks`, &marks)); err != nil {
 		t.Fatalf("read marks: %v", err)
 	}
 	if len(marks) != 1 || marks[0] != "/projects/billing/issues/42" {
@@ -1184,12 +1185,12 @@ func TestTrackerDrawerHeaderE2E(t *testing.T) {
 		drawerSel  = `[data-cui-widget="tracker-nav-drawer"]`
 		closeSel   = drawerSel + ` .fui-sidebar__drawer-close`
 	)
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/"),
-		chromedp.WaitVisible("main", chromedp.ByQuery),
+		chromedp.WaitVisible(chromedp.CSS("main")),
 		// Open with a real click on the header's menu button.
-		chromedp.Click(triggerSel, chromedp.ByQuery),
-		chromedp.WaitVisible(drawerSel, chromedp.ByQuery),
+		chromedp.Click(chromedp.CSS(triggerSel)),
+		chromedp.WaitVisible(chromedp.CSS(drawerSel)),
 	); err != nil {
 		t.Fatalf("open drawer: %v", err)
 	}
@@ -1199,7 +1200,7 @@ func TestTrackerDrawerHeaderE2E(t *testing.T) {
 	// row's icon (U4: the header used to start 16px from the edge
 	// while the rows' icons start at 8px).
 	var head map[string]any
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`(() => {
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(`(() => {
 		const drawer = document.querySelector('`+drawerSel+`');
 		const brand = drawer.querySelector('.fui-sidebar__drawer-brand');
 		const close = drawer.querySelector('.fui-sidebar__drawer-close');
@@ -1234,12 +1235,12 @@ func TestTrackerDrawerHeaderE2E(t *testing.T) {
 	// The close button closes the drawer and returns focus to the
 	// trigger. A real click, so the trigger held focus at open.
 	var afterClose map[string]any
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		// Let the drawer's enter animation settle before the click.
 		chromedp.Sleep(400*time.Millisecond),
-		chromedp.Click(closeSel, chromedp.ByQuery),
+		chromedp.Click(chromedp.CSS(closeSel)),
 		chromedp.Sleep(300*time.Millisecond),
-		chromedp.Evaluate(`(() => {
+		chromedptest.EvalInto(`(() => {
 			const drawer = document.querySelector('`+drawerSel+`');
 			const trigger = document.querySelector('`+triggerSel+`');
 			return {open: !!drawer && !drawer.hasAttribute('hidden'),
@@ -1256,12 +1257,12 @@ func TestTrackerDrawerHeaderE2E(t *testing.T) {
 	}
 
 	// Escape closes it too, with the same focus return.
-	if err := chromedp.Run(ctx,
-		chromedp.Click(triggerSel, chromedp.ByQuery),
-		chromedp.WaitVisible(drawerSel, chromedp.ByQuery),
+	if err := chromedp.Do(ctx,
+		chromedp.Click(chromedp.CSS(triggerSel)),
+		chromedp.WaitVisible(chromedp.CSS(drawerSel)),
 		chromedp.KeyEvent(kb.Escape),
 		chromedp.Sleep(250*time.Millisecond),
-		chromedp.Evaluate(`(() => {
+		chromedptest.EvalInto(`(() => {
 			const drawer = document.querySelector('`+drawerSel+`');
 			const trigger = document.querySelector('`+triggerSel+`');
 			return {open: !!drawer && !drawer.hasAttribute('hidden'),
@@ -1290,11 +1291,11 @@ func TestTrackerPhonePageFitE2E(t *testing.T) {
 
 	for _, path := range []string{"/settings", "/nope"} {
 		var m map[string]any
-		if err := chromedp.Run(ctx,
+		if err := chromedp.Do(ctx,
 			chromedp.Navigate(base+path),
-			chromedp.WaitVisible("main", chromedp.ByQuery),
+			chromedp.WaitVisible(chromedp.CSS("main")),
 			chromedp.Sleep(400*time.Millisecond),
-			chromedp.Evaluate(`(() => ({
+			chromedptest.EvalInto(`(() => ({
 				path: location.pathname,
 				scrollH: document.documentElement.scrollHeight,
 				innerH: innerHeight,
@@ -1311,11 +1312,11 @@ func TestTrackerPhonePageFitE2E(t *testing.T) {
 	// A long page still scrolls, and its last card lands fully above
 	// the fixed bar once scrolled to the end.
 	var m map[string]any
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/reports"),
-		chromedp.WaitVisible("main h1", chromedp.ByQuery),
+		chromedp.WaitVisible(chromedp.CSS("main h1")),
 		chromedp.Sleep(2200*time.Millisecond), // the slow reports Load (~1.2s)
-		chromedp.Evaluate(`(() => {
+		chromedptest.EvalInto(`(() => {
 			const doc = document.documentElement;
 			const scrolls = doc.scrollHeight > innerHeight;
 			window.scrollTo(0, doc.scrollHeight);
@@ -1367,10 +1368,10 @@ func TestTrackerMobilePaneSlideE2E(t *testing.T) {
 	// the breakpoint, the placed cell does not. (Pre-fix the cell carried
 	// the name at 390 — this read fails there.)
 	var place map[string]any
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/projects/billing"),
-		chromedp.WaitVisible(filterSel, chromedp.ByQuery),
-		chromedp.Evaluate(`(() => {
+		chromedp.WaitVisible(chromedp.CSS(filterSel)),
+		chromedptest.EvalInto(`(() => {
 			const region = document.querySelector('.fui-list-detail');
 			const cell = document.querySelector('.fui-list-detail [data-cui-layout-slot]');
 			return {region: getComputedStyle(region).viewTransitionName,
@@ -1390,10 +1391,10 @@ func TestTrackerMobilePaneSlideE2E(t *testing.T) {
 	// Mid-transition: stretch every snapshot animation to 30s, tap the
 	// first issue with a real click, and read the RUNNING pair.
 	var mid map[string]any
-	if err := chromedp.Run(ctx,
-		chromedp.Poll(`!!(window.__gofastr && __gofastr.navigate)`, nil,
+	if err := chromedp.Do(ctx,
+		chromedp.Poll[chromedp.Void](`!!(window.__gofastr && __gofastr.navigate)`,
 			chromedp.WithPollingTimeout(15*time.Second)),
-		chromedp.Evaluate(`(() => {
+		chromedp.Evaluate[chromedp.Void](`(() => {
 			const sheet = new CSSStyleSheet();
 			// !important is load-bearing: a named ::view-transition-old(<name>)
 			// selector carries pseudo-class specificity and beats a bare (*)
@@ -1401,18 +1402,18 @@ func TestTrackerMobilePaneSlideE2E(t *testing.T) {
 			// 150-220ms and are over before any read lands.
 			sheet.replaceSync('::view-transition-group(*), ::view-transition-image-pair(*), ::view-transition-old(*), ::view-transition-new(*) { animation-duration: 30s !important; }');
 			document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
-		})()`, nil),
-		chromedp.Click(`a.fui-card[data-key][data-key="BIL-31"]`, chromedp.ByQuery),
-		chromedp.Poll(`(() => {
+		})()`),
+		chromedp.Click(chromedp.CSS(`a.fui-card[data-key][data-key="BIL-31"]`)),
+		chromedp.Poll[chromedp.Void](`(() => {
 			const r = `+vtSnapshotOpacities+`('vt-project-primary-slide');
 			return !Number.isNaN(r.old) && !Number.isNaN(r.fresh);
-		})()`, nil, chromedp.WithPollingTimeout(15*time.Second)),
+		})()`, chromedp.WithPollingTimeout(15*time.Second)),
 		// Sample at ~40% progress (12s of the 30s stretch), where a
 		// simultaneous crossfade has BOTH legs near half opacity while
 		// a sequential handover still holds the new leg at 0 — reading
 		// at the first frame would pass vacuously.
 		chromedp.Sleep(12*time.Second),
-		chromedp.Evaluate(`(() => {
+		chromedptest.EvalInto(`(() => {
 			// Every framework-GENERATED transition must hand over
 			// sequentially: while one leg of a pair is legible (>0.2)
 			// the other must not be. Scoped to names with running
@@ -1475,29 +1476,29 @@ func TestTrackerCrumbsFadeThroughE2E(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			base := trackerServe(t)
 			ctx, _ := trackerTab(t, trackerBrowser(t, tc.width, tc.height), 120*time.Second)
-			if err := chromedp.Run(ctx,
+			if err := chromedp.Do(ctx,
 				chromedp.Navigate(base+"/projects/billing"),
-				chromedp.WaitVisible(crumbsSel, chromedp.ByQuery),
-				chromedp.Poll(`!!(window.__gofastr && __gofastr.navigate)`, nil,
+				chromedp.WaitVisible(chromedp.CSS(crumbsSel)),
+				chromedp.Poll[chromedp.Void](`!!(window.__gofastr && __gofastr.navigate)`,
 					chromedp.WithPollingTimeout(15*time.Second)),
-				chromedp.Evaluate(`(() => {
+				chromedp.Evaluate[chromedp.Void](`(() => {
 					const sheet = new CSSStyleSheet();
 					sheet.replaceSync('::view-transition-group(*), ::view-transition-image-pair(*), ::view-transition-old(*), ::view-transition-new(*) { animation-duration: 30s; }');
 					document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
-				})()`, nil),
+				})()`),
 				// A real click on the first issue changes the trail
 				// (…/Billing → …/Billing / BIL-31).
-				chromedp.Click(`a.fui-card[data-key][data-key="BIL-31"]`, chromedp.ByQuery),
-				chromedp.Poll(`(() => {
+				chromedp.Click(chromedp.CSS(`a.fui-card[data-key][data-key="BIL-31"]`)),
+				chromedp.Poll[chromedp.Void](`(() => {
 					const anims = document.getAnimations().filter((a) =>
 						a.animationName === 'vt-shell-crumbs-in' || a.animationName === 'vt-shell-crumbs-out');
 					return anims.length === 2;
-				})()`, nil, chromedp.WithPollingTimeout(15*time.Second)),
+				})()`, chromedp.WithPollingTimeout(15*time.Second)),
 			); err != nil {
 				t.Fatalf("navigate/click: %v", err)
 			}
 			var frames map[string]any
-			if err := chromedp.Run(ctx, chromedp.Evaluate(`(() => {
+			if err := chromedp.Do(ctx, chromedptest.EvalInto(`(() => {
 				const out = {};
 				for (const a of document.getAnimations()) {
 					if (a.animationName !== 'vt-shell-crumbs-in' && a.animationName !== 'vt-shell-crumbs-out') continue;
@@ -1553,10 +1554,10 @@ func TestTrackerPhoneOnePaneE2E(t *testing.T) {
 	ctx, _ := trackerTab(t, trackerBrowser(t, 390, 844), 120*time.Second)
 
 	var idx map[string]any
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/projects/billing"),
-		chromedp.WaitVisible(filterSel, chromedp.ByQuery),
-		chromedp.Evaluate(`(() => {
+		chromedp.WaitVisible(chromedp.CSS(filterSel)),
+		chromedptest.EvalInto(`(() => {
 			const panes = document.querySelector('.fui-list-detail');
 			const cell = document.querySelector('.fui-list-detail__detail');
 			const list = document.querySelector('.fui-list-detail__list');
@@ -1575,12 +1576,12 @@ func TestTrackerPhoneOnePaneE2E(t *testing.T) {
 
 	// An open issue hides the list; the back link is the way out.
 	var issue map[string]any
-	if err := chromedp.Run(ctx,
-		chromedp.Poll(`!!(window.__gofastr && __gofastr.navigate)`, nil,
+	if err := chromedp.Do(ctx,
+		chromedp.Poll[chromedp.Void](`!!(window.__gofastr && __gofastr.navigate)`,
 			chromedp.WithPollingTimeout(15*time.Second)),
-		chromedp.Click(`a.fui-card[data-key][data-key="BIL-31"]`, chromedp.ByQuery),
-		chromedp.WaitVisible(`#issue-detail h2`, chromedp.ByQuery),
-		chromedp.Evaluate(`(() => {
+		chromedp.Click(chromedp.CSS(`a.fui-card[data-key][data-key="BIL-31"]`)),
+		chromedp.WaitVisible(chromedp.CSS(`#issue-detail h2`)),
+		chromedptest.EvalInto(`(() => {
 			const list = document.querySelector('.fui-list-detail__list');
 			const back = document.querySelector('.fui-list-detail__detail a.fui-button');
 			return {listHidden: list.offsetParent === null,
@@ -1598,11 +1599,11 @@ func TestTrackerPhoneOnePaneE2E(t *testing.T) {
 
 	// An unknown issue id still shows its pane.
 	var missing map[string]any
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/projects/billing/issues/999"),
-		chromedp.WaitVisible(`.fui-list-detail`, chromedp.ByQuery),
+		chromedp.WaitVisible(chromedp.CSS(`.fui-list-detail`)),
 		chromedp.Sleep(300*time.Millisecond),
-		chromedp.Evaluate(`(() => {
+		chromedptest.EvalInto(`(() => {
 			const list = document.querySelector('.fui-list-detail__list');
 			const cell = document.querySelector('.fui-list-detail__detail');
 			return {listHidden: list.offsetParent === null,
@@ -1619,10 +1620,10 @@ func TestTrackerPhoneOnePaneE2E(t *testing.T) {
 	// Desktop keeps the empty detail beside the list.
 	dctx, _ := trackerTab(t, trackerBrowser(t, 1280, 800), 120*time.Second)
 	var desk map[string]any
-	if err := chromedp.Run(dctx,
+	if err := chromedp.Do(dctx,
 		chromedp.Navigate(base+"/projects/billing"),
-		chromedp.WaitVisible(filterSel, chromedp.ByQuery),
-		chromedp.Evaluate(`(() => {
+		chromedp.WaitVisible(chromedp.CSS(filterSel)),
+		chromedptest.EvalInto(`(() => {
 			const cell = document.querySelector('.fui-list-detail__detail');
 			return {cellVisible: cell !== null && cell.offsetParent !== null,
 				listVisible: document.querySelector('.fui-list-detail__list').offsetParent !== null};
@@ -1637,10 +1638,10 @@ func TestTrackerPhoneOnePaneE2E(t *testing.T) {
 		t.Error("at 1280 the issue list must be visible")
 	}
 	var desktopBack bool
-	if err := chromedp.Run(dctx,
+	if err := chromedp.Do(dctx,
 		chromedp.Navigate(base+"/projects/billing/issues/31"),
-		chromedp.WaitVisible("#issue-detail", chromedp.ByQuery),
-		chromedp.Evaluate(`document.querySelector('.fui-list-detail__back a.fui-button').getBoundingClientRect().height > 0`, &desktopBack),
+		chromedp.WaitVisible(chromedp.CSS("#issue-detail")),
+		chromedptest.EvalInto(`document.querySelector('.fui-list-detail__back a.fui-button').getBoundingClientRect().height > 0`, &desktopBack),
 	); err != nil {
 		t.Fatalf("desktop issue: %v", err)
 	}
@@ -1654,7 +1655,7 @@ func TestTrackerPhoneOnePaneE2E(t *testing.T) {
 func crumbsProbe(t *testing.T, ctx context.Context) (state string, skeleton bool, text string) {
 	t.Helper()
 	var out string
-	if err := chromedp.Run(ctx, chromedp.Evaluate(fmt.Sprintf(`(() => {
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(fmt.Sprintf(`(() => {
 		const el = document.querySelector(%q);
 		return JSON.stringify({
 			s: el.getAttribute('data-cui-loadstate') || '',
@@ -1684,18 +1685,18 @@ func TestTrackerCrumbSkeletonE2E(t *testing.T) {
 	base := trackerServe(t)
 	ctx, _ := trackerTab(t, trackerBrowser(t, 1280, 800), 120*time.Second)
 
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/"),
-		chromedp.WaitVisible(`main h1`, chromedp.ByQuery),
+		chromedp.WaitVisible(chromedp.CSS(`main h1`)),
 	); err != nil {
 		t.Fatalf("navigate home: %v", err)
 	}
 
 	// Slow leg: mid-flight (600ms of the 1.2s Load) the trail is the
 	// skeleton line, the region is marked shown.
-	if err := chromedp.Run(ctx,
-		page.BringToFront(),
-		chromedp.Evaluate(`window.__gofastr.navigate('/reports')`, nil),
+	if err := chromedp.Do(ctx,
+		chromedptest.Send(page.BringToFront, cdp.Empty{}),
+		chromedp.Evaluate[chromedp.Void](`window.__gofastr.navigate('/reports')`),
 		chromedp.Sleep(600*time.Millisecond),
 	); err != nil {
 		t.Fatalf("navigate reports: %v", err)
@@ -1709,8 +1710,8 @@ func TestTrackerCrumbSkeletonE2E(t *testing.T) {
 	}
 
 	// Settle: the fresh trail replaces the skeleton, the mark clears.
-	if err := chromedp.Run(ctx,
-		chromedp.Poll(`document.querySelector('main h1') && document.querySelector('main h1').textContent.includes('Reports')`, nil),
+	if err := chromedp.Do(ctx,
+		chromedp.Poll[chromedp.Void](`document.querySelector('main h1') && document.querySelector('main h1').textContent.includes('Reports')`),
 		chromedp.Sleep(250*time.Millisecond),
 	); err != nil {
 		t.Fatalf("settle reports: %v", err)
@@ -1728,8 +1729,8 @@ func TestTrackerCrumbSkeletonE2E(t *testing.T) {
 	// must see ZERO frames with the crumbs area showing loading
 	// content. (The deferred aside's own loadstate mark is out of
 	// scope: its placeholder travels inside the applied page.)
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(fmt.Sprintf(`(() => {
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](fmt.Sprintf(`(() => {
 			window.__cs = { shown: 0, frames: 0, done: false };
 			const tick = () => {
 				const el = document.querySelector(%q);
@@ -1739,12 +1740,12 @@ func TestTrackerCrumbSkeletonE2E(t *testing.T) {
 			};
 			requestAnimationFrame(tick);
 			return true;
-		})()`, crumbsSel), nil),
-		chromedp.Evaluate(`window.__gofastr.navigate('/settings')`, nil),
-		chromedp.Poll(`document.querySelector('main h1') && document.querySelector('main h1').textContent.includes('Settings')`, nil),
+		})()`, crumbsSel)),
+		chromedp.Evaluate[chromedp.Void](`window.__gofastr.navigate('/settings')`),
+		chromedp.Poll[chromedp.Void](`document.querySelector('main h1') && document.querySelector('main h1').textContent.includes('Settings')`),
 		chromedp.Sleep(400*time.Millisecond),
-		chromedp.Evaluate(`window.__cs.done = true`, nil),
-		chromedp.Evaluate(`JSON.stringify(window.__cs)`, &out2),
+		chromedp.Evaluate[chromedp.Void](`window.__cs.done = true`),
+		chromedptest.EvalInto(`JSON.stringify(window.__cs)`, &out2),
 	); err != nil {
 		t.Fatalf("fast nav: %v", err)
 	}

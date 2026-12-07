@@ -23,6 +23,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
+	"github.com/chromedp/cdproto/cdp"
 	cdplog "github.com/chromedp/cdproto/log"
 	"github.com/chromedp/cdproto/runtime"
 	"github.com/chromedp/chromedp"
@@ -31,28 +33,28 @@ import (
 // countIslandSwaps installs a MutationObserver on each island slot that
 // counts runtime swaps into window.__ldSwaps[id]: sse.js assigns the
 // slot's innerHTML on every push, one observer callback per swap.
-func countIslandSwaps(ids ...string) chromedp.Action {
+func countIslandSwaps(ids ...string) chromedp.Action[chromedp.Void] {
 	js := `window.__ldSwaps={};`
 	for _, id := range ids {
 		q := strconv.Quote(id)
 		js += `window.__ldSwaps[` + q + `]=0;new MutationObserver(()=>window.__ldSwaps[` + q + `]++).observe(document.querySelector('[data-island=` + q + `]'),{childList:true});`
 	}
-	return chromedp.Evaluate(js+`true`, nil)
+	return chromedp.Evaluate[chromedp.Void](js + `true`)
 }
 
 // waitIslandSwaps waits until every island countIslandSwaps watches has
 // been swapped at least n times.
-func waitIslandSwaps(n int) chromedp.Action {
+func waitIslandSwaps(n int) chromedp.Action[chromedp.Void] {
 	return waitFor(`!!window.__ldSwaps&&Object.values(window.__ldSwaps).every(c=>c>=` + strconv.Itoa(n) + `)`)
 }
 
 // liveDashConnected waits for the SSE module to register and its stream
 // to open, so a push from the ticker can land.
-func liveDashConnected() chromedp.Action {
-	return chromedp.Tasks{
+func liveDashConnected() chromedp.Action[chromedp.Void] {
+	return chromedp.Steps(
 		waitModule("window.__gofastr && window.__gofastr.loadedModules && window.__gofastr.loadedModules.sse === true"),
-		chromedp.Poll("window.__gofastr && window.__gofastr.sseStatus && window.__gofastr.sseStatus.connected === true", nil, chromedp.WithPollingInterval(100*1e6)),
-	}
+		chromedp.Poll[chromedp.Void]("window.__gofastr && window.__gofastr.sseStatus && window.__gofastr.sseStatus.connected === true", chromedp.WithPollingInterval(100*1e6)),
+	)
 }
 
 // TestE2E_LiveDashboard_NoConsoleErrors is the keystone CSP guard for
@@ -68,9 +70,9 @@ func TestE2E_LiveDashboard_NoConsoleErrors(t *testing.T) {
 	sink := &consoleErrSink{}
 	sink.listen(ctx)
 
-	if err := chromedp.Run(ctx,
-		runtime.Enable(),
-		cdplog.Enable(),
+	if err := chromedp.Do(ctx,
+		chromedptest.Send(runtime.Enable, cdp.Empty{}),
+		chromedptest.Send(cdplog.Enable, cdp.Empty{}),
 		// The screen declares the SSE topic, so the demo ticker's pushes
 		// reach this session.
 		chromedp.Navigate(base+"/examples/live-dashboard"),
@@ -104,20 +106,20 @@ func TestE2E_LiveDashboard_IslandUpdatesViaSSE(t *testing.T) {
 	// The stats island's throughput random-walks ±200 per tick, so its
 	// innerHTML changes between captures. Read it twice with a gap.
 	var initialHTML, laterHTML string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/examples/live-dashboard"),
-		chromedp.WaitReady("body", chromedp.ByQuery),
+		chromedp.WaitReady(chromedp.CSS("body")),
 		// Make sure the SSE module is up and the stream open before
 		// capturing, otherwise the initial read could race a hydration
 		// swap.
 		liveDashConnected(),
 		// Initial capture: prove SSR painted metric StatCards. The page
 		// keeps it too, so the wait below can poll for the change.
-		chromedp.Evaluate(`window.__ldInitial=document.querySelector('[data-island="`+liveDashStatsID+`"]').innerHTML`, &initialHTML),
+		chromedptest.EvalInto(`window.__ldInitial=document.querySelector('[data-island="`+liveDashStatsID+`"]').innerHTML`, &initialHTML),
 		// Wait for a ticker frame to change the slot.
 		waitFor(`document.querySelector('[data-island="`+liveDashStatsID+`"]').innerHTML!==window.__ldInitial`),
 		// Second capture.
-		chromedp.InnerHTML(`[data-island="`+liveDashStatsID+`"]`, &laterHTML, chromedp.ByQuery),
+		chromedptest.Into(&laterHTML, chromedp.InnerHTML(chromedp.CSS(`[data-island="`+liveDashStatsID+`"]`))),
 	); err != nil {
 		t.Fatalf("live-dashboard island update run: %v", err)
 	}
@@ -155,13 +157,13 @@ func TestE2E_LiveDashboard_FeedIslandRenders(t *testing.T) {
 
 	var feedHTML string
 	var feedParentRole string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/examples/live-dashboard"),
-		chromedp.WaitReady("body", chromedp.ByQuery),
-		chromedp.InnerHTML(`[data-island="`+liveDashFeedID+`"]`, &feedHTML, chromedp.ByQuery),
+		chromedp.WaitReady(chromedp.CSS("body")),
+		chromedptest.Into(&feedHTML, chromedp.InnerHTML(chromedp.CSS(`[data-island="`+liveDashFeedID+`"]`))),
 		// Read the role attribute off the data-island parent itself,
 		// it must be "status" (implicit polite aria-live).
-		chromedp.AttributeValue(`[data-island="`+liveDashFeedID+`"]`, "role", &feedParentRole, nil, chromedp.ByQuery),
+		chromedptest.AttrInto(&feedParentRole, chromedp.AttributeValue(chromedp.CSS(`[data-island="`+liveDashFeedID+`"]`), "role")),
 	); err != nil {
 		t.Fatalf("live-dashboard feed render: %v", err)
 	}
@@ -195,17 +197,16 @@ func TestE2E_LiveDashboard_ComputedStatusPill(t *testing.T) {
 	ctx := siteBrowserCtx(t)
 
 	var reducerIsFn string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/examples/live-dashboard"),
-		chromedp.WaitReady("body", chromedp.ByQuery),
+		chromedp.WaitReady(chromedp.CSS("body")),
 		// Ensure runtime.js has assigned __gofastr and the reducer
 		// script (loaded via WithExtraScripts AFTER runtime.js) has
 		// registered the dash.status reducer.
-		chromedp.Poll(
+		chromedp.Poll[chromedp.Void](
 			`window.__gofastr && window.__gofastr._reducers && `+
-				`typeof window.__gofastr._reducers['dash.status'] === 'function'`,
-			nil, chromedp.WithPollingInterval(100*1e6)),
-		chromedp.Evaluate(
+				`typeof window.__gofastr._reducers['dash.status'] === 'function'`, chromedp.WithPollingInterval(100*1e6)),
+		chromedptest.EvalInto(
 			`typeof window.__gofastr._reducers['dash.status']`, &reducerIsFn),
 	); err != nil {
 		t.Fatalf("live-dashboard computed pill run: %v", err)
@@ -219,7 +220,7 @@ func TestE2E_LiveDashboard_ComputedStatusPill(t *testing.T) {
 	for open := 0; open <= 3; open++ {
 		var got string
 		js := `window.__gofastr._reducers['dash.status']({'dash.incidentsOpen': ` + strconv.Itoa(open) + `})`
-		if err := chromedp.Run(ctx, chromedp.Evaluate(js, &got)); err != nil {
+		if err := chromedp.Do(ctx, chromedptest.EvalInto(js, &got)); err != nil {
 			t.Fatalf("dash.status(%d): %v", open, err)
 		}
 		if want := dashStatusLabel(open, 0); got != want {
@@ -252,22 +253,22 @@ func TestE2E_LiveDashboard_RegionHeadingsSurviveSSEPush(t *testing.T) {
 	// h2 fails if the h2 is missing OR if it ended up inside the slot
 	// (the el.contains check).
 	var feedTitle, jobsTitle string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/examples/live-dashboard"),
-		chromedp.WaitReady("body", chromedp.ByQuery),
+		chromedp.WaitReady(chromedp.CSS("body")),
 		// Confirm SSE actually connected, otherwise no push lands
 		// and the test would pass against a non-live page.
 		liveDashConnected(),
 		// Let every slot be swapped by at least one ticker frame.
 		countIslandSwaps(liveDashFeedID, liveDashJobsID),
 		waitIslandSwaps(1),
-		chromedp.Evaluate(`(() => {
+		chromedptest.EvalInto(`(() => {
 			const el = document.querySelector('[data-island="`+liveDashFeedID+`"]');
 			const wrap = el ? el.closest('[data-cui-comp="ui-card"]') : null;
 			const h = wrap ? wrap.querySelector('h2') : null;
 			return h && !el.contains(h) ? h.textContent.trim() : '';
 		})()`, &feedTitle),
-		chromedp.Evaluate(`(() => {
+		chromedptest.EvalInto(`(() => {
 			const el = document.querySelector('[data-island="`+liveDashJobsID+`"]');
 			const wrap = el ? el.closest('[data-cui-comp="ui-card"]') : null;
 			const h = wrap ? wrap.querySelector('h2') : null;
@@ -311,33 +312,33 @@ func TestE2E_LiveDashboard_AcknowledgeButtonBumpsCount(t *testing.T) {
 	const ackCountSel = `[data-cui-signal="dash.incidentsAckd"]`
 
 	var before, after, ackAria string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/examples/live-dashboard"),
-		chromedp.WaitReady("body", chromedp.ByQuery),
+		chromedp.WaitReady(chromedp.CSS("body")),
 		// #281: the distinct AriaLabel reaches the rendered button
 		// instead of the visible "Acknowledge".
-		chromedp.AttributeValue(ackBtnSel, "aria-label", &ackAria, nil, chromedp.ByQuery),
+		chromedptest.AttrInto(&ackAria, chromedp.AttributeValue(chromedp.CSS(ackBtnSel), "aria-label")),
 		// The data-cui-signal-inc click delegator lives in core
 		// runtime.js (not a separate module). Wait for the runtime
 		// to be reachable before relying on it.
-		chromedp.Poll(`typeof (window.__gofastr || {}).setSignal === 'function'`, nil, chromedp.WithPollingInterval(50*1e6)),
+		chromedp.Poll[chromedp.Void](`typeof (window.__gofastr || {}).setSignal === 'function'`, chromedp.WithPollingInterval(50*1e6)),
 		// Confirm the bound count span is in the DOM with the SSR
 		// initial value of "0", guards against the bind regressing
 		// back to static text (no data-cui-signal attr).
-		chromedp.WaitVisible(ackCountSel, chromedp.ByQuery),
-		chromedp.Text(ackCountSel, &before, chromedp.ByQuery),
+		chromedp.WaitVisible(chromedp.CSS(ackCountSel)),
+		chromedptest.Into(&before, chromedp.Text(chromedp.CSS(ackCountSel))),
 		// Click (NOT Submit, see AGENTS.md). data-cui-signal-inc is
 		// a click delegator; no form submission is involved.
-		chromedp.Click(ackBtnSel, chromedp.ByQuery),
+		chromedp.Click(chromedp.CSS(ackBtnSel)),
 		// Poll for the DOM to reflect the new signal value. The
 		// runtime applies the inc synchronously and re-texts the
 		// bound span on the same tick, but a brief poll keeps the
 		// test tolerant of scheduling on slow CI runners.
-		chromedp.Poll(`(() => {
+		chromedp.Poll[chromedp.Void](`(() => {
 			const el = document.querySelector('[data-cui-signal="dash.incidentsAckd"]');
 			return el && el.textContent === '1';
-		})()`, nil, chromedp.WithPollingInterval(50*1e6)),
-		chromedp.Text(ackCountSel, &after, chromedp.ByQuery),
+		})()`, chromedp.WithPollingInterval(50*1e6)),
+		chromedptest.Into(&after, chromedp.Text(chromedp.CSS(ackCountSel))),
 	); err != nil {
 		t.Fatalf("live-dashboard ack click run: %v", err)
 	}

@@ -20,18 +20,18 @@ func TestScrollAnchorsEvictOldest(t *testing.T) {
 	seed := `(() => { const o = {'/': {a: null, e: {}}}; for (let i = 0; i < 49; i++) o['/z' + String(i).padStart(2, '0')] = {a: null, e: {}};
 		sessionStorage.setItem('gofastr:anchors', JSON.stringify(o)); return true; })()`
 	var kept string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/"),
-		chromedp.WaitVisible(`#rb`, chromedp.ByID),
-		chromedp.Evaluate(seed, nil),
+		chromedp.WaitVisible(chromedp.ID(`rb`)),
+		chromedp.Evaluate[chromedp.Void](seed),
 		chromedp.Reload(),
-		chromedp.WaitVisible(`#rb`, chromedp.ByID),
-		chromedp.Click(`#goA`, chromedp.ByID),
-		chromedp.WaitVisible(`#screen-a`, chromedp.ByID),
-		chromedp.Evaluate(`history.back()`, nil),
-		chromedp.WaitVisible(`#rb`, chromedp.ByID),
+		chromedp.WaitVisible(chromedp.ID(`rb`)),
+		chromedp.Click(chromedp.ID(`goA`)),
+		chromedp.WaitVisible(chromedp.ID(`screen-a`)),
+		chromedp.Evaluate[chromedp.Void](`history.back()`),
+		chromedp.WaitVisible(chromedp.ID(`rb`)),
 		chromedp.Sleep(200*time.Millisecond),
-		chromedp.Evaluate(`(() => { const o = JSON.parse(sessionStorage.getItem('gofastr:anchors') || '{}');
+		chromedptest.EvalInto(`(() => { const o = JSON.parse(sessionStorage.getItem('gofastr:anchors') || '{}');
 			return JSON.stringify({n: Object.keys(o).length, home: '/' in o, a: '/a' in o, z00: '/z00' in o}); })()`, &kept),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)

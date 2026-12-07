@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 	"github.com/chromedp/chromedp"
 )
 
@@ -24,11 +25,11 @@ func TestE2E_Card_HeadingInsideTheCard(t *testing.T) {
 	ctx := newE2EBrowserCtx(t)
 
 	var headingText, role string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/components/card"),
 		pageReady(),
-		chromedp.Evaluate(`document.querySelector('[data-cui-comp="ui-card"] h3')?.textContent.trim() || ''`, &headingText),
-		chromedp.Evaluate(`document.querySelector('[data-cui-comp="ui-card"]')?.getAttribute('role') || ''`, &role),
+		chromedptest.EvalInto(`document.querySelector('[data-cui-comp="ui-card"] h3')?.textContent.trim() || ''`, &headingText),
+		chromedptest.EvalInto(`document.querySelector('[data-cui-comp="ui-card"]')?.getAttribute('role') || ''`, &role),
 	); err != nil {
 		t.Fatalf("card: %v", err)
 	}
@@ -45,11 +46,11 @@ func TestE2E_Card_InteractiveIsAnchor(t *testing.T) {
 	ctx := newE2EBrowserCtx(t)
 
 	var tag, href string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/components/card"),
 		pageReady(),
-		chromedp.Evaluate(`document.querySelector('a[data-cui-comp="ui-card"]')?.tagName || ''`, &tag),
-		chromedp.Evaluate(`document.querySelector('a[data-cui-comp="ui-card"]')?.getAttribute('href') || ''`, &href),
+		chromedptest.EvalInto(`document.querySelector('a[data-cui-comp="ui-card"]')?.tagName || ''`, &tag),
+		chromedptest.EvalInto(`document.querySelector('a[data-cui-comp="ui-card"]')?.getAttribute('href') || ''`, &href),
 	); err != nil {
 		t.Fatalf("card interactive: %v", err)
 	}
@@ -68,13 +69,13 @@ func TestE2E_OptimizedImage_HasWidthHeightAndLazyLoading(t *testing.T) {
 	ctx := newE2EBrowserCtx(t)
 
 	var w, h, loading, decoding string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/components/image"),
 		pageReady(),
-		chromedp.Evaluate(`document.querySelector('.fui-image__img')?.getAttribute('width') || ''`, &w),
-		chromedp.Evaluate(`document.querySelector('.fui-image__img')?.getAttribute('height') || ''`, &h),
-		chromedp.Evaluate(`document.querySelector('.fui-image__img')?.getAttribute('loading') || ''`, &loading),
-		chromedp.Evaluate(`document.querySelector('.fui-image__img')?.getAttribute('decoding') || ''`, &decoding),
+		chromedptest.EvalInto(`document.querySelector('.fui-image__img')?.getAttribute('width') || ''`, &w),
+		chromedptest.EvalInto(`document.querySelector('.fui-image__img')?.getAttribute('height') || ''`, &h),
+		chromedptest.EvalInto(`document.querySelector('.fui-image__img')?.getAttribute('loading') || ''`, &loading),
+		chromedptest.EvalInto(`document.querySelector('.fui-image__img')?.getAttribute('decoding') || ''`, &decoding),
 	); err != nil {
 		t.Fatalf("image: %v", err)
 	}
@@ -96,11 +97,11 @@ func TestE2E_Tooltip_TriggerHasAriaDescribedBy(t *testing.T) {
 	ctx := newE2EBrowserCtx(t)
 
 	var describedBy, popRole string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/components/tooltip"),
 		pageReady(),
-		chromedp.Evaluate(`document.querySelector('[data-cui-comp="ui-tooltip"] button')?.getAttribute('aria-describedby') || ''`, &describedBy),
-		chromedp.Evaluate(`document.querySelector('.fui-tooltip__pop')?.getAttribute('role') || ''`, &popRole),
+		chromedptest.EvalInto(`document.querySelector('[data-cui-comp="ui-tooltip"] button')?.getAttribute('aria-describedby') || ''`, &describedBy),
+		chromedptest.EvalInto(`document.querySelector('.fui-tooltip__pop')?.getAttribute('role') || ''`, &popRole),
 	); err != nil {
 		t.Fatalf("tooltip: %v", err)
 	}
@@ -119,11 +120,11 @@ func TestE2E_Tag_DismissButtonHasAccessibleLabel(t *testing.T) {
 	ctx := newE2EBrowserCtx(t)
 
 	var ariaLabel, rpcPath string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/components/tag"),
 		pageReady(),
-		chromedp.Evaluate(`document.querySelector('a.fui-tag__dismiss')?.getAttribute('aria-label') || ''`, &ariaLabel),
-		chromedp.Evaluate(`document.querySelector('a.fui-tag__dismiss')?.getAttribute('href') || ''`, &rpcPath),
+		chromedptest.EvalInto(`document.querySelector('a.fui-tag__dismiss')?.getAttribute('aria-label') || ''`, &ariaLabel),
+		chromedptest.EvalInto(`document.querySelector('a.fui-tag__dismiss')?.getAttribute('href') || ''`, &rpcPath),
 	); err != nil {
 		t.Fatalf("tag: %v", err)
 	}
@@ -142,11 +143,11 @@ func TestE2E_Spinner_HasStatusRoleAndAriaBusy(t *testing.T) {
 	ctx := newE2EBrowserCtx(t)
 
 	var role, hiddenLabel string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/components/spinner"),
 		pageReady(),
-		chromedp.Evaluate(`document.querySelector('[data-cui-comp="ui-spinner"]')?.getAttribute('role') || ''`, &role),
-		chromedp.Evaluate(`document.querySelector('[data-cui-comp="ui-spinner"] .fui-visually-hidden')?.textContent || ''`, &hiddenLabel),
+		chromedptest.EvalInto(`document.querySelector('[data-cui-comp="ui-spinner"]')?.getAttribute('role') || ''`, &role),
+		chromedptest.EvalInto(`document.querySelector('[data-cui-comp="ui-spinner"] .fui-visually-hidden')?.textContent || ''`, &hiddenLabel),
 	); err != nil {
 		t.Fatalf("spinner: %v", err)
 	}
@@ -168,10 +169,10 @@ func TestE2E_Divider_PlainUsesHR(t *testing.T) {
 	ctx := newE2EBrowserCtx(t)
 
 	var tag string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/components/divider"),
 		pageReady(),
-		chromedp.Evaluate(`document.querySelector('hr[data-cui-comp="ui-divider"]')?.tagName || ''`, &tag),
+		chromedptest.EvalInto(`document.querySelector('hr[data-cui-comp="ui-divider"]')?.tagName || ''`, &tag),
 	); err != nil {
 		t.Fatalf("divider: %v", err)
 	}
@@ -188,13 +189,13 @@ func TestE2E_FileUpload_NativeInputAndDropZone(t *testing.T) {
 
 	var inputType, accept string
 	var hasDropZone bool
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/components/fileupload"),
 		pageReady(),
 		// Site demo: name="avatar", accept="image/*"
-		chromedp.Evaluate(`document.querySelector('input[name="avatar"]')?.getAttribute('type') || ''`, &inputType),
-		chromedp.Evaluate(`document.querySelector('input[name="avatar"]')?.getAttribute('accept') || ''`, &accept),
-		chromedp.Evaluate(`document.querySelector('[data-hui-drop]') !== null`, &hasDropZone),
+		chromedptest.EvalInto(`document.querySelector('input[name="avatar"]')?.getAttribute('type') || ''`, &inputType),
+		chromedptest.EvalInto(`document.querySelector('input[name="avatar"]')?.getAttribute('accept') || ''`, &accept),
+		chromedptest.EvalInto(`document.querySelector('[data-hui-drop]') !== null`, &hasDropZone),
 	); err != nil {
 		t.Fatalf("fileupload: %v", err)
 	}
@@ -214,10 +215,10 @@ func TestE2E_FileUpload_PreviewShowsFilename(t *testing.T) {
 	ctx := newE2EBrowserCtx(t)
 
 	var preview string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/components/fileupload"),
 		pageReady(),
-		chromedp.Evaluate(`(function(){
+		chromedp.Evaluate[chromedp.Void](`(function(){
 			const input = document.querySelector('input[name="avatar"]');
 			if (!input) return '';
 			const dt = new DataTransfer();
@@ -226,9 +227,9 @@ func TestE2E_FileUpload_PreviewShowsFilename(t *testing.T) {
 			input.dispatchEvent(new Event('change', {bubbles: true}));
 			// Give the runtime a tick to update the preview.
 			return '';
-		})()`, nil),
+		})()`),
 		waitFor(`(document.querySelector('[data-cui-comp="ui-fileupload"] [data-hui-drop-list]')?.textContent || '').includes('photo.jpg')`),
-		chromedp.Evaluate(`document.querySelector('[data-cui-comp="ui-fileupload"] [data-hui-drop-list]')?.textContent || ''`, &preview),
+		chromedptest.EvalInto(`document.querySelector('[data-cui-comp="ui-fileupload"] [data-hui-drop-list]')?.textContent || ''`, &preview),
 	); err != nil {
 		t.Fatalf("fileupload preview: %v", err)
 	}

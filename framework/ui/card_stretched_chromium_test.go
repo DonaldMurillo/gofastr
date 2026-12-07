@@ -10,6 +10,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/ui"
 	"github.com/DonaldMurillo/gofastr/framework/ui/theme"
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 )
 
 // A stretched card's body is the heading link's hit area, while its
@@ -43,7 +44,7 @@ func TestCardHeadingHrefCoversTheCardButNotItsControls(t *testing.T) {
 		return {body: at(document.getElementById('body')), share: at(share),
 			rb: at(document.getElementById('rb')), ce: at(document.getElementById('ce')), ti: at(document.getElementById('ti'))};
 	})()`
-	if err := chromedp.Run(ctx, chromedp.Evaluate(probe, &got)); err != nil {
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(probe, &got)); err != nil {
 		t.Fatalf("probe: %v", err)
 	}
 	if got["body"] != "fui-card__heading-link" {
@@ -82,7 +83,7 @@ func TestCardHeadingHrefNestedCardKeepsItsOwnLink(t *testing.T) {
 	srv := themeTestPageWithHead(t, head, `<div style="width: 480px; padding: 16px">`+string(outer)+`</div>`)
 	ctx := moduleTestCtxURL(t, srv.URL, chromedp.EmulateViewport(800, 600))
 	var got map[string]string
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`(() => {
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(`(() => {
 		const at = id => { const r = document.getElementById(id).getBoundingClientRect();
 			const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
 			const a = hit && hit.closest('a');
@@ -118,7 +119,7 @@ func TestCardHeadingHrefKeepsImageMapRegions(t *testing.T) {
 	srv := themeTestPageWithHead(t, head, `<div style="width: 480px; padding: 16px">`+string(card)+`</div>`)
 	ctx := moduleTestCtxURL(t, srv.URL, chromedp.EmulateViewport(800, 600))
 	var got map[string]string
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`(() => {
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(`(() => {
 		const at = id => { const r = document.getElementById(id).getBoundingClientRect();
 			const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
 			const a = hit && hit.closest('a, area');

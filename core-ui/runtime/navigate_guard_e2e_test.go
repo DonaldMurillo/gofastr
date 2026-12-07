@@ -58,21 +58,21 @@ func TestRpcNavigateRefusesJavascriptScheme(t *testing.T) {
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 
 	var joined string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/"),
-		chromedp.WaitVisible(`#ready`, chromedp.ByID),
+		chromedp.WaitVisible(chromedp.ID(`ready`)),
 		// Spy on pushState/replaceState BEFORE the click so any URL the
 		// navigate path hands to history is recorded.
-		chromedp.Evaluate(`(function(){
+		chromedp.Evaluate[chromedp.Void](`(function(){
 			window.__navCalls=[];
 			var ps=history.pushState.bind(history);
 			var rs=history.replaceState.bind(history);
 			history.pushState=function(s,t,u){window.__navCalls.push('P'+String(u));try{return ps(s,t,u)}catch(e){}};
 			history.replaceState=function(s,t,u){window.__navCalls.push('R'+String(u));try{return rs(s,t,u)}catch(e){}};
-		})();`, nil),
-		chromedp.Click(`#mut`, chromedp.ByID),
+		})();`),
+		chromedp.Click(chromedp.ID(`mut`)),
 		chromedp.Sleep(700*time.Millisecond),
-		chromedp.Evaluate(`(window.__navCalls||[]).join('\n')`, &joined),
+		chromedptest.EvalInto(`(window.__navCalls||[]).join('\n')`, &joined),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}

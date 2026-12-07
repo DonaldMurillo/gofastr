@@ -59,10 +59,10 @@ func TestJSSDKRefusesCommaInList(t *testing.T) {
 		Refused string `json:"refused"`
 		Sent    int    `json:"sent"`
 	}
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/"),
-		chromedp.WaitReady("body", chromedp.ByQuery),
-		chromedp.Evaluate(`(async () => {
+		chromedp.WaitReady(chromedp.CSS("body")),
+		chromedp.Evaluate[chromedp.Void](`(async () => {
 			const { Client } = await import('/client.js');
 			const r = { joined: '', refused: '', sent: 0 };
 			window.fetch = async (url) => {
@@ -78,9 +78,9 @@ func TestJSSDKRefusesCommaInList(t *testing.T) {
 				r.refused = String(e.message);
 			}
 			window.__result = r;
-		})().catch((e) => { window.__result = { refused: 'fatal: ' + String(e) }; }); true`, nil),
-		chromedp.Poll(`!!window.__result`, nil, chromedp.WithPollingTimeout(10*time.Second)),
-		chromedp.Evaluate(`window.__result`, &got),
+		})().catch((e) => { window.__result = { refused: 'fatal: ' + String(e) }; }); true`),
+		chromedp.Poll[chromedp.Void](`!!window.__result`, chromedp.WithPollingTimeout(10*time.Second)),
+		chromedptest.EvalInto(`window.__result`, &got),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
@@ -139,10 +139,10 @@ func TestJSSDKRefusesArrayOnBareKey(t *testing.T) {
 		Queries []string `json:"queries"`
 		Refused []string `json:"refused"`
 	}
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/"),
-		chromedp.WaitReady("body", chromedp.ByQuery),
-		chromedp.Evaluate(`(async () => {
+		chromedp.WaitReady(chromedp.CSS("body")),
+		chromedp.Evaluate[chromedp.Void](`(async () => {
 			const { Client } = await import('/client.js');
 			const r = { queries: [], refused: [] };
 			window.fetch = async (url) => {
@@ -163,9 +163,9 @@ func TestJSSDKRefusesArrayOnBareKey(t *testing.T) {
 				}
 			}
 			window.__result = r;
-		})().catch((e) => { window.__result = { refused: ['fatal: ' + String(e)] }; }); true`, nil),
-		chromedp.Poll(`!!window.__result`, nil, chromedp.WithPollingTimeout(10*time.Second)),
-		chromedp.Evaluate(`window.__result`, &got),
+		})().catch((e) => { window.__result = { refused: ['fatal: ' + String(e)] }; }); true`),
+		chromedp.Poll[chromedp.Void](`!!window.__result`, chromedp.WithPollingTimeout(10*time.Second)),
+		chromedptest.EvalInto(`window.__result`, &got),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}

@@ -3,6 +3,7 @@ package headless
 import (
 	"testing"
 
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 	"github.com/chromedp/chromedp"
 )
 
@@ -19,7 +20,7 @@ func TestE2E_TagInputSafariCompositionEnterDoesNotCommit(t *testing.T) {
 		t.Fatal("the tag field marker never loaded headless-collections")
 	}
 	var got string
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`(function(){
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(`(function(){
 		var f = document.querySelector('[data-hui-tag-input-field]');
 		var chips = function () { return document.querySelectorAll('[data-hui-tag-input-remove]').length; };
 		f.value = '日本語';

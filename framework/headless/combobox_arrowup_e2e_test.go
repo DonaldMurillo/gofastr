@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"testing"
 
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 	"github.com/chromedp/chromedp"
 )
 
@@ -22,10 +23,10 @@ func TestComboboxUpStartsAtLast(t *testing.T) {
 				t.Fatal("combobox module did not load")
 			}
 			var active string
-			if err := chromedp.Run(ctx,
-				chromedp.Click(`#up`, chromedp.ByID),
-				chromedp.Evaluate(`document.getElementById('up').dispatchEvent(new KeyboardEvent('keydown', {key: 'ArrowUp', bubbles: true, cancelable: true}))`, nil),
-				chromedp.Evaluate(`document.getElementById('up').getAttribute('aria-activedescendant')`, &active),
+			if err := chromedp.Do(ctx,
+				chromedp.Click(chromedp.ID(`up`)),
+				chromedp.Evaluate[chromedp.Void](`document.getElementById('up').dispatchEvent(new KeyboardEvent('keydown', {key: 'ArrowUp', bubbles: true, cancelable: true}))`),
+				chromedptest.EvalInto(`document.getElementById('up').getAttribute('aria-activedescendant')`, &active),
 			); err != nil {
 				t.Fatal(err)
 			}

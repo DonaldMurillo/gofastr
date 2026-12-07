@@ -211,33 +211,34 @@ func appSpecE2ECreateBody(decl framework.EntityDeclaration) (createJSON, updateJ
 	return createJSON, updateJSON, probe
 }
 
-func renderAppSpecAxeTest(bp appspec.AppSpec) string {
-	_, gatedAll := appSpecE2EScreenRoutes(bp)
-	var gated, gatedPatterns []string
+// axeGoSlice renders ss as a Go []string literal.
+func axeGoSlice(ss []string) string {
+	if len(ss) == 0 {
+		return "[]string{}"
+	}
+	q := make([]string, len(ss))
+	for i, v := range ss {
+		q[i] = fmt.Sprintf("%q", v)
+	}
+	return "[]string{" + strings.Join(q, ", ") + "}"
+}
+
+// splitAxeGated splits the gated screen routes into static routes and
+// dynamic route patterns.
+func splitAxeGated(gatedAll []string) (gated, patterns []string) {
 	for _, r := range gatedAll {
 		if isAppSpecDynamicRoute(r) {
-			gatedPatterns = append(gatedPatterns, r)
+			patterns = append(patterns, r)
 		} else {
 			gated = append(gated, r)
 		}
 	}
-	login := bp.App.Auth.Enabled && bp.App.Admin.SeedEmail != "" && bp.App.Admin.SeedPassword != ""
-	authBase := appSpecAuthBase(bp)
-	dbDriver := strings.ToLower(strings.TrimSpace(bp.App.DBDriver))
-	isPostgres := dbDriver == "postgres" || dbDriver == "postgresql"
+	return gated, patterns
+}
 
-	goSlice := func(ss []string) string {
-		if len(ss) == 0 {
-			return "[]string{}"
-		}
-		q := make([]string, len(ss))
-		for i, v := range ss {
-			q[i] = fmt.Sprintf("%q", v)
-		}
-		return "[]string{" + strings.Join(q, ", ") + "}"
-	}
-
-	var b strings.Builder
+// writeAxeTestHeader writes the generated axe_test.go's package clause and
+// imports; login adds the ones the authenticated pass needs.
+func writeAxeTestHeader(b *strings.Builder, login bool) {
 	b.WriteString("package main\n\n")
 	b.WriteString("import (\n")
 	imports := []string{"context", "io", "net/url", "os", "os/exec", "path/filepath", "regexp", "runtime", "strings", "testing", "time"}
@@ -261,6 +262,18 @@ func renderAppSpecAxeTest(bp appspec.AppSpec) string {
 	}
 	b.WriteString("\t\"github.com/DonaldMurillo/gofastr/framework/testkit/axetest\"\n")
 	b.WriteString(")\n\n")
+}
+
+func renderAppSpecAxeTest(bp appspec.AppSpec) string {
+	_, gatedAll := appSpecE2EScreenRoutes(bp)
+	gated, gatedPatterns := splitAxeGated(gatedAll)
+	login := bp.App.Auth.Enabled && bp.App.Admin.SeedEmail != "" && bp.App.Admin.SeedPassword != ""
+	authBase := appSpecAuthBase(bp)
+	dbDriver := strings.ToLower(strings.TrimSpace(bp.App.DBDriver))
+	isPostgres := dbDriver == "postgres" || dbDriver == "postgresql"
+
+	var b strings.Builder
+	writeAxeTestHeader(&b, login)
 
 	b.WriteString("// axeExtraPages lists concrete URLs the sitemap cannot discover:\n")
 	b.WriteString("// instances of dynamic routes (\"/orders/42\"). Owned: append entries as\n")
@@ -270,11 +283,11 @@ func renderAppSpecAxeTest(bp appspec.AppSpec) string {
 	b.WriteString("// axeGatedPages are the access-gated static screen routes; they are\n")
 	b.WriteString("// scanned with an authenticated browser: an anonymous scan would\n")
 	b.WriteString("// only ever cover the login redirect, never the real screen.\n")
-	b.WriteString("var axeGatedPages = " + goSlice(gated) + "\n\n")
+	b.WriteString("var axeGatedPages = " + axeGoSlice(gated) + "\n\n")
 	b.WriteString("// axeGatedPatterns are the access-gated DYNAMIC route patterns; any\n")
 	b.WriteString("// concrete sitemap page matching one (via StaticPaths expansion) is\n")
 	b.WriteString("// routed through the authenticated pass instead of bouncing.\n")
-	b.WriteString("var axeGatedPatterns = " + goSlice(gatedPatterns) + "\n\n")
+	b.WriteString("var axeGatedPatterns = " + axeGoSlice(gatedPatterns) + "\n\n")
 
 	b.WriteString("// TestAxeEveryScreen is the runtime accessibility gate AND the strict-mode\n")
 	b.WriteString("// axe-coverage source: every page it scans is recorded into the\n")
@@ -383,12 +396,12 @@ func renderAppSpecAxeTest(bp appspec.AppSpec) string {
 	b.WriteString("\tt.Helper()\n")
 	b.WriteString("\ttab, done := axetest.NewTab(t, browser)\n")
 	b.WriteString("\tdefer done()\n")
-	b.WriteString("\tvar loc string\n")
-	b.WriteString("\tif err := chromedp.Run(tab,\n")
+	b.WriteString("\tif err := chromedp.Do(tab,\n")
 	b.WriteString("\t\tchromedp.Navigate(base+page),\n")
 	b.WriteString("\t\tchromedp.Sleep(400*time.Millisecond), // hydration settle\n")
-	b.WriteString("\t\tchromedp.Location(&loc),\n")
 	b.WriteString("\t); err != nil {\n\t\tt.Fatalf(\"navigate %s (%s): %v\", page, scheme, err)\n\t}\n")
+	b.WriteString("\tloc, err := chromedp.Run(tab, chromedp.Location())\n")
+	b.WriteString("\tif err != nil {\n\t\tt.Fatalf(\"navigate %s (%s): %v\", page, scheme, err)\n\t}\n")
 	b.WriteString("\t// A redirect means axe would audit, and the coverage manifest would\n")
 	b.WriteString("\t// record, a DIFFERENT screen. Fail loudly instead of silently\n")
 	b.WriteString("\t// covering the wrong page: the page either needs the authenticated\n")
@@ -397,7 +410,7 @@ func renderAppSpecAxeTest(bp appspec.AppSpec) string {
 	b.WriteString("\t\tt.Errorf(\"%s redirected to %s: page not scanned\", page, loc)\n")
 	b.WriteString("\t\treturn\n")
 	b.WriteString("\t}\n")
-	b.WriteString("\tif err := chromedp.Run(tab, axetest.Prepare(scheme)); err != nil {\n")
+	b.WriteString("\tif err := chromedp.Do(tab, axetest.Prepare(scheme)); err != nil {\n")
 	b.WriteString("\t\tt.Fatalf(\"prepare %s (%s): %v\", page, scheme, err)\n\t}\n")
 	b.WriteString("\tviolations, err := axetest.Scan(tab, scheme, nil)\n")
 	b.WriteString("\tif err != nil {\n\t\tt.Fatalf(\"axe scan %s (%s): %v\", page, scheme, err)\n\t}\n")
@@ -455,20 +468,18 @@ func renderAppSpecAxeTest(bp appspec.AppSpec) string {
 		b.WriteString("\ttab, done := axetest.NewTab(t, browser)\n")
 		b.WriteString("\tdefer done()\n")
 		b.WriteString("\t// Cookies attach to an origin; open it once before setting them.\n")
-		b.WriteString("\tif err := chromedp.Run(tab, chromedp.Navigate(base+\"/\")); err != nil {\n")
+		b.WriteString("\tif err := chromedp.Do(tab, chromedp.Navigate(base+\"/\")); err != nil {\n")
 		b.WriteString("\t\tt.Fatalf(\"login: open origin: %v\", err)\n\t}\n")
 		b.WriteString("\tfor _, c := range cookies {\n")
 		b.WriteString("\t\tck := c\n")
-		b.WriteString("\t\taction := network.SetCookie(ck.Name, ck.Value).WithURL(base).WithPath(\"/\")\n")
+		b.WriteString("\t\tparams := network.SetCookieParams{Name: ck.Name, Value: ck.Value, URL: base, Path: \"/\"}\n")
 		b.WriteString("\t\tif strings.HasPrefix(ck.Name, \"__Host-\") || strings.HasPrefix(ck.Name, \"__Secure-\") {\n")
 		b.WriteString("\t\t\t// The cookie jar strips attributes; the prefix itself is the\n")
 		b.WriteString("\t\t\t// contract (Secure + host-only + Path=/). localhost counts as\n")
 		b.WriteString("\t\t\t// a secure context, so Secure cookies work over http there.\n")
-		b.WriteString("\t\t\taction = action.WithSecure(true)\n")
+		b.WriteString("\t\t\tparams.Secure = new(true)\n")
 		b.WriteString("\t\t}\n")
-		b.WriteString("\t\tif err := chromedp.Run(tab, chromedp.ActionFunc(func(ctx context.Context) error {\n")
-		b.WriteString("\t\t\treturn action.Do(ctx)\n")
-		b.WriteString("\t\t})); err != nil {\n")
+		b.WriteString("\t\tif _, err := chromedp.Call(tab, network.SetCookie, params); err != nil {\n")
 		b.WriteString("\t\t\tt.Fatalf(\"login: set cookie %s: %v\", ck.Name, err)\n")
 		b.WriteString("\t\t}\n")
 		b.WriteString("\t}\n")

@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"testing"
 
-	"github.com/chromedp/cdproto/input"
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 	"github.com/chromedp/chromedp"
 	"github.com/chromedp/chromedp/kb"
 )
@@ -16,14 +16,14 @@ func TestTrapKeepsProgrammaticFocus(t *testing.T) {
 			ctx := comboboxLinkPage(t, server, "ssr", surface)
 			if surface == "widget" {
 				var initial string
-				if err := chromedp.Run(ctx, chromedp.Evaluate(`trapInitialFocus`, &initial)); err != nil {
+				if err := chromedp.Do(ctx, chromedptest.EvalInto(`trapInitialFocus`, &initial)); err != nil {
 					t.Fatal(err)
 				}
 				if initial != "BUTTON" {
 					t.Errorf("autofocus target was not selected on open: %q", initial)
 				}
 			}
-			if err := chromedp.Run(ctx, chromedp.Evaluate(`
+			if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`
 				window.trapRoot = document.getElementById('links').closest('[data-cui-widget],[data-hui-disclosure],[data-hui-pane]') || document.getElementById('cui-intercept').lastElementChild;
 				window.trapTarget = trapRoot.querySelector('[autofocus]');
 				window.trapFirst = document.createElement('input'); trapFirst.id = 'trap-first';
@@ -33,27 +33,27 @@ func TestTrapKeepsProgrammaticFocus(t *testing.T) {
 					const outside = document.createElement('button'); outside.id = 'outside-' + position;
 					trapRoot.insertAdjacentElement(position, outside);
 				}
-			`, nil)); err != nil {
+			`)); err != nil {
 				t.Fatal(err)
 			}
 			for _, tabindex := range []string{"-1", "-7", " -12 "} {
 				for _, position := range []string{"before", "middle", "after"} {
 					for _, reverse := range []bool{true, false} {
 						var focused string
-						modifiers := input.ModifierNone
+						modifiers := chromedp.ModifierNone
 						if reverse {
-							modifiers = input.ModifierShift
+							modifiers = chromedp.ModifierShift
 						}
-						if err := chromedp.Run(ctx,
-							chromedp.Evaluate(fmt.Sprintf(`
+						if err := chromedp.Do(ctx,
+							chromedp.Evaluate[chromedp.Void](fmt.Sprintf(`
 								trapTarget.setAttribute('tabindex', %q);
 								if (%q === 'before') trapFirst.before(trapTarget);
 								else if (%q === 'after') trapLast.after(trapTarget);
 								else trapFirst.after(trapTarget);
 								trapTarget.focus();
-							`, tabindex, position, position), nil),
+							`, tabindex, position, position)),
 							chromedp.KeyEvent(kb.Tab, chromedp.KeyModifiers(modifiers)),
-							chromedp.Evaluate(`document.activeElement.id || document.activeElement.tagName`, &focused),
+							chromedptest.EvalInto(`document.activeElement.id || document.activeElement.tagName`, &focused),
 						); err != nil {
 							t.Fatal(err)
 						}
@@ -70,15 +70,15 @@ func TestTrapKeepsProgrammaticFocus(t *testing.T) {
 				}
 			}
 			for _, reverse := range []bool{true, false} {
-				modifiers := input.ModifierNone
+				modifiers := chromedp.ModifierNone
 				if reverse {
-					modifiers = input.ModifierShift
+					modifiers = chromedp.ModifierShift
 				}
 				var retained bool
-				if err := chromedp.Run(ctx,
-					chromedp.Evaluate(`trapRoot.querySelectorAll(__gofastr._focusSel).forEach(control => control.tabIndex = -1); trapTarget.focus()`, nil),
+				if err := chromedp.Do(ctx,
+					chromedp.Evaluate[chromedp.Void](`trapRoot.querySelectorAll(__gofastr._focusSel).forEach(control => control.tabIndex = -1); trapTarget.focus()`),
 					chromedp.KeyEvent(kb.Tab, chromedp.KeyModifiers(modifiers)),
-					chromedp.Evaluate(`document.activeElement === trapTarget`, &retained),
+					chromedptest.EvalInto(`document.activeElement === trapTarget`, &retained),
 				); err != nil {
 					t.Fatal(err)
 				}

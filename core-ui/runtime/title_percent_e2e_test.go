@@ -49,20 +49,20 @@ func TestNavKeepsPercentTitle(t *testing.T) {
 	t.Cleanup(srv.Close)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
 	var path, stamp, title, rawPath, rawStamp, rawTitle string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/"),
-		chromedp.WaitVisible(`#ready`, chromedp.ByID),
-		chromedp.Evaluate(`window.__stamp = 'alive'`, nil),
-		chromedp.Click(`#go`, chromedp.ByID),
-		chromedp.WaitVisible(`#other`, chromedp.ByID),
-		chromedp.Evaluate(`location.pathname`, &path),
-		chromedp.Evaluate(`window.__stamp || 'gone'`, &stamp),
-		chromedp.Evaluate(`document.title`, &title),
-		chromedp.Click(`#go-raw`, chromedp.ByID),
-		chromedp.WaitVisible(`#raw`, chromedp.ByID),
-		chromedp.Evaluate(`location.pathname`, &rawPath),
-		chromedp.Evaluate(`window.__stamp || 'gone'`, &rawStamp),
-		chromedp.Evaluate(`document.title`, &rawTitle),
+		chromedp.WaitVisible(chromedp.ID(`ready`)),
+		chromedp.Evaluate[chromedp.Void](`window.__stamp = 'alive'`),
+		chromedp.Click(chromedp.ID(`go`)),
+		chromedp.WaitVisible(chromedp.ID(`other`)),
+		chromedptest.EvalInto(`location.pathname`, &path),
+		chromedptest.EvalInto(`window.__stamp || 'gone'`, &stamp),
+		chromedptest.EvalInto(`document.title`, &title),
+		chromedp.Click(chromedp.ID(`go-raw`)),
+		chromedp.WaitVisible(chromedp.ID(`raw`)),
+		chromedptest.EvalInto(`location.pathname`, &rawPath),
+		chromedptest.EvalInto(`window.__stamp || 'gone'`, &rawStamp),
+		chromedptest.EvalInto(`document.title`, &rawTitle),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}

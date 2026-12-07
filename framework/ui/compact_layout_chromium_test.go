@@ -120,12 +120,12 @@ func TestCompactLayoutGeometry(t *testing.T) {
 		pageCtx, cancel := chromedp.NewContext(ctx)
 		defer cancel()
 		var result string
-		if err := chromedp.Run(pageCtx,
+		if err := chromedp.Do(pageCtx,
 			chromedp.EmulateViewport(width, 800),
 			chromedp.Navigate(srv.URL+path),
-			chromedp.WaitReady("main", chromedp.ByQuery),
-			chromedp.Poll(`!!window.__gofastr`, nil),
-			chromedp.Evaluate(`(()=>{const q=s=>document.querySelector(s), r=e=>e.getBoundingClientRect();`+js+`;return ""})()`, &result),
+			chromedp.WaitReady(chromedp.CSS("main")),
+			chromedp.Poll[chromedp.Void](`!!window.__gofastr`),
+			chromedptest.EvalInto(`(()=>{const q=s=>document.querySelector(s), r=e=>e.getBoundingClientRect();`+js+`;return ""})()`, &result),
 		); err != nil {
 			t.Fatal(err)
 		}

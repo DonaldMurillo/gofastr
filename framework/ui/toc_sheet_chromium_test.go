@@ -7,7 +7,6 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/chromedp/cdproto/runtime"
 	"github.com/chromedp/chromedp"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/app"
@@ -244,10 +243,10 @@ func tocPage(t *testing.T, page render.HTML, module string) func(t *testing.T, w
 	return func(t *testing.T, width int64, js string) {
 		t.Helper()
 		var result string
-		if err := chromedp.Run(ctx, chromedp.EmulateViewport(width, 800), chromedp.Navigate(srv.URL+"/"),
-			chromedp.Poll(ready, nil),
-			chromedp.Evaluate(`(async()=>{const q=s=>document.querySelector(s), r=e=>e.getBoundingClientRect(), wait=ms=>new Promise(f=>setTimeout(f,ms));`+js+`;return ""})()`,
-				&result, func(p *runtime.EvaluateParams) *runtime.EvaluateParams { return p.WithAwaitPromise(true) })); err != nil {
+		if err := chromedp.Do(ctx, chromedp.EmulateViewport(width, 800), chromedp.Navigate(srv.URL+"/"),
+			chromedp.Poll[chromedp.Void](ready),
+			chromedptest.EvalInto(`(async()=>{const q=s=>document.querySelector(s), r=e=>e.getBoundingClientRect(), wait=ms=>new Promise(f=>setTimeout(f,ms));`+js+`;return ""})()`,
+				&result, chromedp.EvalAwaitPromise)); err != nil {
 			t.Fatal(err)
 		}
 		if result != "" {

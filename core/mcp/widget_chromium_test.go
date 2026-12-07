@@ -49,6 +49,7 @@ import (
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/internal/browserpath"
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 	"github.com/chromedp/cdproto/log"
 	"github.com/chromedp/cdproto/runtime"
 	"github.com/chromedp/chromedp"
@@ -331,7 +332,7 @@ func startWidgetE2E(t *testing.T, clientMode string) *widgetE2EEnv {
 	t.Cleanup(host.Close)
 
 	env.ctx, env.console = widgetE2EChrome(t)
-	if err := chromedp.Run(env.ctx, chromedp.Navigate(host.URL+"/host")); err != nil {
+	if err := chromedp.Do(env.ctx, chromedp.Navigate(host.URL+"/host")); err != nil {
 		t.Fatalf("navigate host shim: %v", err)
 	}
 
@@ -343,8 +344,8 @@ func startWidgetE2E(t *testing.T, clientMode string) *widgetE2EEnv {
 	// under test; only the parent's own boot failure ("host boot: …")
 	// keeps __widgetHTML unset and trips this gate by timeout.
 	var armed bool
-	if err := chromedp.Run(env.ctx,
-		chromedp.Poll(`!!(window.__widgetHTML && document.querySelector("iframe[sandbox]"))`,
+	if err := chromedp.Do(env.ctx,
+		chromedptest.PollInto(`!!(window.__widgetHTML && document.querySelector("iframe[sandbox]"))`,
 			&armed, chromedp.WithPollingInterval(50*time.Millisecond), chromedp.WithPollingTimeout(10*time.Second)),
 	); err != nil || !armed {
 		env.dump(t)
@@ -397,11 +398,11 @@ func widgetE2EChrome(t *testing.T) (context.Context, *widgetE2EConsole) {
 			chromedp.ExecPath(path),
 		)...)
 	t.Cleanup(cancelAlloc)
-	browserCtx, cancelBrowser := chromedp.NewContext(allocCtx, chromedp.WithBrowserOption(chromedp.WithDialTimeout(90*time.Second)))
+	browserCtx, cancelBrowser := chromedp.NewContext(allocCtx)
 	t.Cleanup(cancelBrowser)
 
 	con := &widgetE2EConsole{}
-	chromedp.ListenTarget(browserCtx, con.listen)
+	chromedp.Listen(browserCtx, con.listen)
 
 	ctx, cancel := context.WithTimeout(browserCtx, 60*time.Second)
 	t.Cleanup(cancel)
@@ -467,7 +468,7 @@ func (e *widgetE2EEnv) dump(t *testing.T) {
 func (e *widgetE2EEnv) eval(t *testing.T, expr string) string {
 	t.Helper()
 	var out string
-	if err := chromedp.Run(e.ctx, chromedp.Evaluate(expr, &out)); err != nil {
+	if err := chromedp.Do(e.ctx, chromedptest.EvalInto(expr, &out)); err != nil {
 		t.Fatalf("evaluate %q: %v", expr, err)
 	}
 	return out
@@ -539,8 +540,8 @@ func TestWidgetClientE2E(t *testing.T) {
 		// Bounded wait (≤20s) for the flow to complete: the widget's
 		// final ui/message carrying the echo result.
 		var done string
-		if err := chromedp.Run(env.ctx,
-			chromedp.Poll(`(function () {
+		if err := chromedp.Do(env.ctx,
+			chromedptest.PollInto(`(function () {
 				var msgs = window.__log.filter(function (m) { return m.method === "ui/message"; });
 				for (var i = 0; i < msgs.length; i++) {
 					var t = msgs[i].params && msgs[i].params.content && msgs[i].params.content[0] && msgs[i].params.content[0].text;
@@ -665,8 +666,8 @@ func TestWidgetClientE2E(t *testing.T) {
 		env := startWidgetE2E(t, widgetE2EClientHotLink)
 
 		var arrived string
-		err := chromedp.Run(env.ctx,
-			chromedp.Poll(`window.__log.some(function (m) { return m.method === "ui/initialize"; }) ? "arrived" : ""`,
+		err := chromedp.Do(env.ctx,
+			chromedptest.PollInto(`window.__log.some(function (m) { return m.method === "ui/initialize"; }) ? "arrived" : ""`,
 				&arrived, chromedp.WithPollingInterval(50*time.Millisecond), chromedp.WithPollingTimeout(3*time.Second)),
 		)
 		if err == nil || arrived == "arrived" {

@@ -50,7 +50,7 @@ func TestStartBrowserGivesUpOnSilentChrome(t *testing.T) {
 	}
 	alloc, allocCancel := chromedp.NewExecAllocator(context.Background(), chromedp.ExecPath(fake), chromedp.WSURLReadTimeout(90*time.Second))
 	defer allocCancel()
-	browser, browserCancel := chromedp.NewContext(alloc, chromedp.WithBrowserOption(chromedp.WithDialTimeout(90*time.Second)))
+	browser, browserCancel := chromedp.NewContext(alloc)
 	defer browserCancel()
 
 	done := make(chan error, 1)

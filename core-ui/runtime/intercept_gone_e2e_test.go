@@ -30,17 +30,17 @@ func TestInterceptGoneRefetchWithHash(t *testing.T) {
 	if !interceptWait(ctx, `!!document.getElementById('rec-a')`) {
 		t.Fatalf("the drawer never opened: %+v", readStack(ctx))
 	}
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`history.replaceState(history.state, '', '/rec/a#details'); true`, nil)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`history.replaceState(history.state, '', '/rec/a#details'); true`)); err != nil {
 		t.Fatal(err)
 	}
-	if err := chromedp.Run(ctx, chromedp.Click(`#pg-2`, chromedp.ByID)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Click(chromedp.ID(`pg-2`))); err != nil {
 		t.Fatal(err)
 	}
 	if !interceptWait(ctx, `!!document.getElementById('rec-a-page-2')`) {
 		t.Fatalf("the pane's page 2 never rendered: %+v", readStack(ctx))
 	}
 	s.gone.Store(true)
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`history.back(); true`, nil)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`history.back(); true`)); err != nil {
 		t.Fatal(err)
 	}
 	assertGonePage(t, ctx)
@@ -52,16 +52,16 @@ func cachedRecordRig(t *testing.T) (*interceptStackServer, context.Context) {
 	t.Helper()
 	s := startInterceptStackServer(t)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
-	if err := chromedp.Run(ctx, chromedp.Navigate(s.srv.URL+"/list"), chromedp.WaitVisible(`#ready`, chromedp.ByID)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Navigate(s.srv.URL+"/list"), chromedp.WaitVisible(chromedp.ID(`ready`))); err != nil {
 		t.Fatal(err)
 	}
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`window.__gofastr.navigate('/rec/a'); true`, nil)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`window.__gofastr.navigate('/rec/a'); true`)); err != nil {
 		t.Fatal(err)
 	}
 	if !interceptWait(ctx, `!!document.getElementById('plain-screen') && location.pathname === '/rec/a'`) {
 		t.Fatalf("the record page never rendered: %+v", readStack(ctx))
 	}
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`window.__gofastr.navigate('/list'); true`, nil)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`window.__gofastr.navigate('/list'); true`)); err != nil {
 		t.Fatal(err)
 	}
 	if !interceptWait(ctx, `location.pathname === '/list' && !!document.getElementById('to-a')`) {
@@ -79,7 +79,7 @@ func assertGonePage(t *testing.T, ctx context.Context) {
 	}
 	time.Sleep(300 * time.Millisecond)
 	var gone bool
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`!!document.getElementById('gone') && !document.getElementById('plain-screen')`, &gone)); err != nil {
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(`!!document.getElementById('gone') && !document.getElementById('plain-screen')`, &gone)); err != nil {
 		t.Fatal(err)
 	}
 	if st := readStack(ctx); pathOnly(st.URL) != "/rec/a" || len(st.Layers) != 0 || !gone {

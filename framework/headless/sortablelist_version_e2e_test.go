@@ -119,20 +119,20 @@ func (board *versionBoard) routes(mux *http.ServeMux) {
 func versionMove(t *testing.T, ctx context.Context, board *versionBoard, key, arrow string) {
 	t.Helper()
 	before := len(board.log())
-	if err := chromedp.Run(ctx, chromedp.Evaluate(fmt.Sprintf(`(function(){
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](fmt.Sprintf(`(function(){
 		var item = document.querySelector('[data-hui-sort-key=%q]');
 		item.focus();
 		[' ', %q, ' '].forEach(function (key) {
 			item.dispatchEvent(new KeyboardEvent('keydown', {key: key, bubbles: true, cancelable: true}));
 		});
-	})()`, key, arrow), nil)); err != nil {
+	})()`, key, arrow))); err != nil {
 		t.Fatal(err)
 	}
 	for range 40 {
 		if len(board.log()) > before {
 			break
 		}
-		if err := chromedp.Run(ctx, chromedp.Sleep(50*time.Millisecond)); err != nil {
+		if err := chromedp.Do(ctx, chromedp.Sleep(50*time.Millisecond)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -156,7 +156,7 @@ func domOrder(t *testing.T, ctx context.Context, col string) string {
 func TestSortableIgnoresLateConflictRefresh(t *testing.T) {
 	for _, tc := range []struct {
 		name        string
-		first, next chromedp.Action
+		first, next chromedp.Action[chromedp.Void]
 		nextStatus  int
 		cross       bool
 		pending     string
@@ -216,7 +216,7 @@ func TestSortableIgnoresLateConflictRefresh(t *testing.T) {
 			if !pollTrue(ctx, sortableLoaded) {
 				t.Fatal("sortable module never loaded")
 			}
-			if err := chromedp.Run(ctx, tc.first); err != nil {
+			if err := chromedp.Do(ctx, tc.first); err != nil {
 				t.Fatal(err)
 			}
 			select {
@@ -224,7 +224,7 @@ func TestSortableIgnoresLateConflictRefresh(t *testing.T) {
 			case <-time.After(4 * time.Second):
 				t.Fatal("conflict refresh never reached the server")
 			}
-			if err := chromedp.Run(ctx, tc.next); err != nil {
+			if err := chromedp.Do(ctx, tc.next); err != nil {
 				t.Fatal(err)
 			}
 			if tc.pending != "" {

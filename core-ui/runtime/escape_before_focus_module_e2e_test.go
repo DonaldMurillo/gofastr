@@ -73,18 +73,18 @@ func TestEscapeBeforeFocusModuleLoadsClosesModal(t *testing.T) {
 	url, free := heldFocusServer(t, "["+modalCfg("dlg")+"]")
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
 	var loadedAtEsc, open bool
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(url+"/"),
-		chromedp.WaitVisible(`#ready`, chromedp.ByID),
-		chromedp.Evaluate(`window.__gofastr.openWidget('dlg')`, nil, chromedp.EvalAsValue),
-		chromedp.WaitVisible(`[data-cui-widget="dlg"] button`, chromedp.ByQuery),
-		chromedp.Poll(`document.activeElement === document.querySelector('[data-cui-widget="dlg"] button')`, nil, chromedp.WithPollingTimeout(10*time.Second)),
-		chromedp.Evaluate(`!!window.__gofastr.loadedModules.widgetfocus`, &loadedAtEsc),
+		chromedp.WaitVisible(chromedp.ID(`ready`)),
+		chromedp.Evaluate[chromedp.Void](`window.__gofastr.openWidget('dlg')`, chromedp.EvalAsValue),
+		chromedp.WaitVisible(chromedp.CSS(`[data-cui-widget="dlg"] button`)),
+		chromedp.Poll[chromedp.Void](`document.activeElement === document.querySelector('[data-cui-widget="dlg"] button')`, chromedp.WithPollingTimeout(10*time.Second)),
+		chromedptest.EvalInto(`!!window.__gofastr.loadedModules.widgetfocus`, &loadedAtEsc),
 		chromedp.KeyEvent(kb.Escape),
-		chromedp.ActionFunc(func(context.Context) error { free(); return nil }),
-		chromedp.Poll(`!!window.__gofastr.loadedModules.widgetfocus`, nil, chromedp.WithPollingTimeout(10*time.Second)),
+		chromedp.Func(func(context.Context, *chromedp.Target) error { free(); return nil }),
+		chromedp.Poll[chromedp.Void](`!!window.__gofastr.loadedModules.widgetfocus`, chromedp.WithPollingTimeout(10*time.Second)),
 		chromedp.Sleep(300*time.Millisecond),
-		chromedp.Evaluate(`!!document.querySelector('[data-cui-widget="dlg"]:not([hidden])')`, &open),
+		chromedptest.EvalInto(`!!document.querySelector('[data-cui-widget="dlg"]:not([hidden])')`, &open),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
@@ -101,21 +101,21 @@ func TestHeldEscapeSkipsALaterLayer(t *testing.T) {
 	url, free := heldFocusServer(t, "["+modalCfg("a")+","+modalCfg("b")+"]")
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
 	var loadedAtEsc, open bool
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(url+"/"),
-		chromedp.WaitVisible(`#ready`, chromedp.ByID),
-		chromedp.Evaluate(`window.__gofastr.openWidget('a')`, nil, chromedp.EvalAsValue),
-		chromedp.WaitVisible(`[data-cui-widget="a"] button`, chromedp.ByQuery),
-		chromedp.Poll(`document.activeElement === document.querySelector('[data-cui-widget="a"] button')`, nil, chromedp.WithPollingTimeout(10*time.Second)),
-		chromedp.Evaluate(`!!window.__gofastr.loadedModules.widgetfocus`, &loadedAtEsc),
+		chromedp.WaitVisible(chromedp.ID(`ready`)),
+		chromedp.Evaluate[chromedp.Void](`window.__gofastr.openWidget('a')`, chromedp.EvalAsValue),
+		chromedp.WaitVisible(chromedp.CSS(`[data-cui-widget="a"] button`)),
+		chromedp.Poll[chromedp.Void](`document.activeElement === document.querySelector('[data-cui-widget="a"] button')`, chromedp.WithPollingTimeout(10*time.Second)),
+		chromedptest.EvalInto(`!!window.__gofastr.loadedModules.widgetfocus`, &loadedAtEsc),
 		chromedp.KeyEvent(kb.Escape),
-		chromedp.Evaluate(`window.__gofastr.closeWidget('a')`, nil, chromedp.EvalAsValue),
-		chromedp.Evaluate(`window.__gofastr.openWidget('b')`, nil, chromedp.EvalAsValue),
-		chromedp.WaitVisible(`[data-cui-widget="b"] button`, chromedp.ByQuery),
-		chromedp.ActionFunc(func(context.Context) error { free(); return nil }),
-		chromedp.Poll(`!!window.__gofastr.loadedModules.widgetfocus`, nil, chromedp.WithPollingTimeout(10*time.Second)),
+		chromedp.Evaluate[chromedp.Void](`window.__gofastr.closeWidget('a')`, chromedp.EvalAsValue),
+		chromedp.Evaluate[chromedp.Void](`window.__gofastr.openWidget('b')`, chromedp.EvalAsValue),
+		chromedp.WaitVisible(chromedp.CSS(`[data-cui-widget="b"] button`)),
+		chromedp.Func(func(context.Context, *chromedp.Target) error { free(); return nil }),
+		chromedp.Poll[chromedp.Void](`!!window.__gofastr.loadedModules.widgetfocus`, chromedp.WithPollingTimeout(10*time.Second)),
 		chromedp.Sleep(300*time.Millisecond),
-		chromedp.Evaluate(`!!document.querySelector('[data-cui-widget="b"]:not([hidden])')`, &open),
+		chromedptest.EvalInto(`!!document.querySelector('[data-cui-widget="b"]:not([hidden])')`, &open),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}

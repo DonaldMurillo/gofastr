@@ -13,6 +13,7 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/core-ui/component"
 	"github.com/DonaldMurillo/gofastr/framework/ui/theme"
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 )
 
 // DrawerBreakpoint lg moves the sidebar's collapse switch from below md
@@ -55,7 +56,7 @@ func TestDrawerBreakpointLGMovesTheSwitch(t *testing.T) {
 			chromedp.WSURLReadTimeout(90*time.Second),
 			chromedp.NoSandbox)...)
 	defer cancelAlloc()
-	ctx, cancel := chromedp.NewContext(allocCtx, chromedp.WithBrowserOption(chromedp.WithDialTimeout(90*time.Second)))
+	ctx, cancel := chromedp.NewContext(allocCtx)
 	defer cancel()
 	ctx, cancelTimeout := context.WithTimeout(ctx, 90*time.Second)
 	defer cancelTimeout()
@@ -63,13 +64,13 @@ func TestDrawerBreakpointLGMovesTheSwitch(t *testing.T) {
 	// posture returns the computed display of the inline column and the
 	// drawer trigger at the emulated width, on the named page.
 	posture := func(bp string, width int64) (inline, trigger string) {
-		if err := chromedp.Run(ctx,
+		if err := chromedp.Do(ctx,
 			chromedp.EmulateViewport(width, 800),
 			chromedp.Navigate(srv.URL+"/?bp="+bp),
-			chromedp.Poll(`!!document.querySelector('.fui-sidebar__inline a')`, nil,
+			chromedp.Poll[chromedp.Void](`!!document.querySelector('.fui-sidebar__inline a')`,
 				chromedp.WithPollingTimeout(15*time.Second), chromedp.WithPollingInterval(50*time.Millisecond)),
-			chromedp.Evaluate(`getComputedStyle(document.querySelector('.fui-sidebar__inline')).display`, &inline),
-			chromedp.Evaluate(`getComputedStyle(document.querySelector('.fui-sidebar__hamburger')).display`, &trigger),
+			chromedptest.EvalInto(`getComputedStyle(document.querySelector('.fui-sidebar__inline')).display`, &inline),
+			chromedptest.EvalInto(`getComputedStyle(document.querySelector('.fui-sidebar__hamburger')).display`, &trigger),
 		); err != nil {
 			t.Fatalf("chromedp (%s at %d): %v", bp, width, err)
 		}

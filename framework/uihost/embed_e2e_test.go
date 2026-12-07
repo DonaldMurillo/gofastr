@@ -146,23 +146,23 @@ func TestEmbedEndToEndInABrowser(t *testing.T) {
 	var frameCount int
 	var height float64
 	var events []string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(customer.URL+"/"),
-		chromedp.WaitVisible(`#host-page`, chromedp.ByID),
+		chromedp.WaitVisible(chromedp.ID(`host-page`)),
 		// The handshake is: frame says ready → parent hands the nonce → frame
 		// exchanges it → frame fetches content → frame reports height.
 		// Wait on the frame EXISTING and reporting any height at all. The
 		// later assertions are what judge the value. An earlier version
 		// polled for "height > 200" and then asserted "height > 200", so a
 		// genuine failure aborted in Run and the assertion was unreachable.
-		chromedp.Poll(`(() => {
+		chromedp.Poll[chromedp.Void](`(() => {
 			const f = document.querySelector('#reports iframe');
 			return !!f && f.getBoundingClientRect().height > 0
 				&& f.getAttribute('style').indexOf('height: 150px') < 0;
-		})()`, nil, chromedp.WithPollingTimeout(15*time.Second)),
-		chromedp.Evaluate(`document.querySelectorAll('#reports iframe').length`, &frameCount),
-		chromedp.Evaluate(`document.querySelector('#reports iframe').getBoundingClientRect().height`, &height),
-		chromedp.Evaluate(`window.__embedEvents`, &events),
+		})()`, chromedp.WithPollingTimeout(15*time.Second)),
+		chromedptest.EvalInto(`document.querySelectorAll('#reports iframe').length`, &frameCount),
+		chromedptest.EvalInto(`document.querySelector('#reports iframe').getBoundingClientRect().height`, &height),
+		chromedptest.EvalInto(`window.__embedEvents`, &events),
 	); err != nil {
 		t.Fatalf("chromedp: %v (exchange=%d content=%d)", err,
 			atomic.LoadInt32(&exchangeHits), atomic.LoadInt32(&contentHits))
@@ -198,7 +198,7 @@ func TestEmbedEndToEndInABrowser(t *testing.T) {
 	// optimistic action and an infinite scroll each assemble their own headers,
 	// and inside a frame there is no cookie to fall back on. An anonymous poll
 	// silently replaces authenticated content with a logged-out render.
-	if err := chromedp.Run(ctx, chromedp.Sleep(7*time.Second)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Sleep(7*time.Second)); err != nil {
 		t.Fatalf("chromedp (poll window): %v", err)
 	}
 	polls := atomic.LoadInt32(&pollHits)
@@ -223,11 +223,10 @@ func TestEmbedRefusesToRenderUnframed(t *testing.T) {
 
 	ctx := chromedptest.Context(t)
 	var state string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/__gofastr/embed/reports"),
-		chromedp.Poll(`document.getElementById('gofastr-embed-root').getAttribute('data-cui-embed-state') === 'error'`,
-			nil, chromedp.WithPollingTimeout(10*time.Second)),
-		chromedp.Evaluate(`document.getElementById('gofastr-embed-root').getAttribute('data-cui-embed-state')`, &state),
+		chromedp.Poll[chromedp.Void](`document.getElementById('gofastr-embed-root').getAttribute('data-cui-embed-state') === 'error'`, chromedp.WithPollingTimeout(10*time.Second)),
+		chromedptest.EvalInto(`document.getElementById('gofastr-embed-root').getAttribute('data-cui-embed-state')`, &state),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}

@@ -21,6 +21,7 @@ import (
 	"github.com/chromedp/chromedp"
 
 	"github.com/DonaldMurillo/gofastr/core/render"
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 )
 
 // menuE2EItems is the row set the contract tests exercise: plain rows,
@@ -57,13 +58,13 @@ func menuPage(t *testing.T, menu render.HTML) string {
 // menuKey dispatches a keydown on the focused element: the module's
 // listeners are document-level and read e.target, so a bubbling
 // synthetic event exercises them.
-func menuKey(key string) chromedp.Action {
-	return chromedp.Evaluate("document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'"+key+"',bubbles:true,cancelable:true}))", nil)
+func menuKey(key string) chromedp.Action[chromedp.Void] {
+	return chromedp.Evaluate[chromedp.Void]("document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'" + key + "',bubbles:true,cancelable:true}))")
 }
 
 // menuFocusLabel reads the focused row's label span.
-func menuFocusLabel(dst *string) chromedp.Action {
-	return chromedp.Evaluate(`(() => {
+func menuFocusLabel(dst *string) chromedp.Action[chromedp.Void] {
+	return chromedptest.EvalInto(`(() => {
 		const el = document.activeElement;
 		if (!el) return '';
 		const l = el.querySelector(':scope > span:last-of-type');
@@ -93,13 +94,13 @@ func TestE2E_MenuSubmenuKeyboardContract(t *testing.T) {
 
 	var label string
 	open := `document.querySelector('details[data-hui-menu="um"] > summary').click()`
-	if err := chromedp.Run(ctx, chromedp.Evaluate(open, nil)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](open)); err != nil {
 		t.Fatal(err)
 	}
 	if !pollTrue(ctx, `document.activeElement && document.activeElement.getAttribute('role') === 'menuitem'`) {
 		t.Fatal("opening the menu did not focus the first row")
 	}
-	if err := chromedp.Run(ctx, menuFocusLabel(&label)); err != nil {
+	if err := chromedp.Do(ctx, menuFocusLabel(&label)); err != nil {
 		t.Fatal(err)
 	}
 	if label != "Profile" {
@@ -111,14 +112,14 @@ func TestE2E_MenuSubmenuKeyboardContract(t *testing.T) {
 	steps := func(keys ...string) {
 		t.Helper()
 		for _, k := range keys {
-			if err := chromedp.Run(ctx, menuKey(k)); err != nil {
+			if err := chromedp.Do(ctx, menuKey(k)); err != nil {
 				t.Fatal(err)
 			}
 		}
 	}
 	read := func() string {
 		t.Helper()
-		if err := chromedp.Run(ctx, menuFocusLabel(&label)); err != nil {
+		if err := chromedp.Do(ctx, menuFocusLabel(&label)); err != nil {
 			t.Fatal(err)
 		}
 		return label
@@ -144,7 +145,7 @@ func TestE2E_MenuSubmenuKeyboardContract(t *testing.T) {
 	// closes it and returns focus to the parent row.
 	steps("ArrowDown", "ArrowRight")
 	var subOpen bool
-	if err := chromedp.Run(ctx, chromedp.Evaluate(
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(
 		`document.querySelector('details[data-hui-menu="um-panel-sub-1"]').open`, &subOpen)); err != nil {
 		t.Fatal(err)
 	}
@@ -160,7 +161,7 @@ func TestE2E_MenuSubmenuKeyboardContract(t *testing.T) {
 		t.Fatalf("ArrowUp from Light = %q, want Dark (the rotation wraps within the own panel)", got)
 	}
 	steps("ArrowLeft")
-	if err := chromedp.Run(ctx, chromedp.Evaluate(
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(
 		`document.querySelector('details[data-hui-menu="um-panel-sub-1"]').open`, &subOpen)); err != nil {
 		t.Fatal(err)
 	}
@@ -175,7 +176,7 @@ func TestE2E_MenuSubmenuKeyboardContract(t *testing.T) {
 	// the submenu, not the whole menu.
 	steps("ArrowRight")
 	steps("Escape")
-	if err := chromedp.Run(ctx, chromedp.Evaluate(
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(
 		`JSON.stringify([document.querySelector('details[data-hui-menu="um"]').open,
 		  document.querySelector('details[data-hui-menu="um-panel-sub-1"]').open])`, &label)); err != nil {
 		t.Fatal(err)
@@ -190,7 +191,7 @@ func TestE2E_MenuSubmenuKeyboardContract(t *testing.T) {
 
 	// Tab closes the whole chain and lets focus escape.
 	steps("ArrowRight", "Tab")
-	if err := chromedp.Run(ctx, chromedp.Evaluate(
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(
 		`JSON.stringify([document.querySelector('details[data-hui-menu="um"]').open,
 		  document.querySelector('details[data-hui-menu="um-panel-sub-1"]').open])`, &label)); err != nil {
 		t.Fatal(err)
@@ -219,8 +220,8 @@ func TestE2E_MenuTypeAheadMatchesLabelsOnly(t *testing.T) {
 	if !pollTrue(ctx, menuLoaded) {
 		t.Fatal("the module never loaded")
 	}
-	if err := chromedp.Run(ctx, chromedp.Evaluate(
-		`document.querySelector('details[data-hui-menu="ta"] > summary').click()`, nil)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](
+		`document.querySelector('details[data-hui-menu="ta"] > summary').click()`)); err != nil {
 		t.Fatal(err)
 	}
 	if !pollTrue(ctx, `document.activeElement && document.activeElement.textContent.includes('Profile')`) {
@@ -229,11 +230,11 @@ func TestE2E_MenuTypeAheadMatchesLabelsOnly(t *testing.T) {
 	var label string
 	// "pa" jumps to Palette, skipping Profile.
 	for _, k := range []string{"p", "a"} {
-		if err := chromedp.Run(ctx, menuKey(k)); err != nil {
+		if err := chromedp.Do(ctx, menuKey(k)); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if err := chromedp.Run(ctx, menuFocusLabel(&label)); err != nil {
+	if err := chromedp.Do(ctx, menuFocusLabel(&label)); err != nil {
 		t.Fatal(err)
 	}
 	if label != "Palette" {
@@ -268,7 +269,7 @@ func TestE2E_MenuRadioArbitrationSpansSubmenus(t *testing.T) {
 	// submenu) unchecks, both density rows (other group) and the
 	// ungrouped row are untouched.
 	click := `Array.from(document.querySelectorAll('[role="menuitemradio"]')).find(r => r.textContent.trim() === 'Light').click()`
-	if err := chromedp.Run(ctx, chromedp.Evaluate(click, nil)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](click)); err != nil {
 		t.Fatal(err)
 	}
 	got := read()
@@ -293,19 +294,19 @@ func TestE2E_MenuDisabledParentUnreachable(t *testing.T) {
 	if !pollTrue(ctx, menuLoaded) {
 		t.Fatal("the module never loaded")
 	}
-	if err := chromedp.Run(ctx, chromedp.Evaluate(
-		`document.querySelector('details[data-hui-menu="dp"] > summary').click()`, nil)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](
+		`document.querySelector('details[data-hui-menu="dp"] > summary').click()`)); err != nil {
 		t.Fatal(err)
 	}
 	if !pollTrue(ctx, `document.activeElement && document.activeElement.textContent.trim() === 'First'`) {
 		t.Fatal("the menu never focused its first row")
 	}
 	// End must land on Last, skipping Locked.
-	if err := chromedp.Run(ctx, menuKey("End")); err != nil {
+	if err := chromedp.Do(ctx, menuKey("End")); err != nil {
 		t.Fatal(err)
 	}
 	var label string
-	if err := chromedp.Run(ctx, menuFocusLabel(&label)); err != nil {
+	if err := chromedp.Do(ctx, menuFocusLabel(&label)); err != nil {
 		t.Fatal(err)
 	}
 	if label != "Last" {
@@ -327,15 +328,15 @@ func TestE2E_MenuLazyPanelInflatesOnOpen(t *testing.T) {
 		t.Fatal("the module never loaded")
 	}
 	var visible int
-	if err := chromedp.Run(ctx, chromedp.Evaluate(
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(
 		`document.querySelectorAll('[data-hui-menu="lz"] [role="menuitem"]').length`, &visible)); err != nil {
 		t.Fatal(err)
 	}
 	if visible != 0 {
 		t.Fatalf("%d rows are live-DOM visible while the lazy menu is closed, want 0", visible)
 	}
-	if err := chromedp.Run(ctx, chromedp.Evaluate(
-		`document.querySelector('details[data-hui-menu="lz"] > summary').click()`, nil)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](
+		`document.querySelector('details[data-hui-menu="lz"] > summary').click()`)); err != nil {
 		t.Fatal(err)
 	}
 	if !pollTrue(ctx, `document.querySelectorAll('[data-hui-menu="lz"] [role="menuitem"]').length === 2`) {
@@ -346,10 +347,10 @@ func TestE2E_MenuLazyPanelInflatesOnOpen(t *testing.T) {
 	}
 	// Close and open again: the inflation is idempotent — the row count
 	// stays 2, no duplicate rows, no template back.
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`document.querySelector('details[data-hui-menu="lz"] > summary').click()`, nil),
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](`document.querySelector('details[data-hui-menu="lz"] > summary').click()`),
 		chromedp.Sleep(100*1e6),
-		chromedp.Evaluate(`document.querySelector('details[data-hui-menu="lz"] > summary').click()`, nil),
+		chromedp.Evaluate[chromedp.Void](`document.querySelector('details[data-hui-menu="lz"] > summary').click()`),
 		chromedp.Sleep(100*1e6),
 	); err != nil {
 		t.Fatal(err)
@@ -360,7 +361,7 @@ func TestE2E_MenuLazyPanelInflatesOnOpen(t *testing.T) {
 	}
 	// ArrowDown moves focus across the mounted rows: the keyboard
 	// contract applies to rows that arrived from a template.
-	if err := chromedp.Run(ctx, menuKey("ArrowDown")); err != nil {
+	if err := chromedp.Do(ctx, menuKey("ArrowDown")); err != nil {
 		t.Fatal(err)
 	}
 	if !pollTrue(ctx, `document.activeElement && document.activeElement.textContent.trim() === 'Row two'`) {
@@ -387,8 +388,8 @@ func TestE2E_MenuLazyRowsLoadTheirSheets(t *testing.T) {
 	if !pollTrue(ctx, menuLoaded) {
 		t.Fatal("the module never loaded")
 	}
-	if err := chromedp.Run(ctx, chromedp.Evaluate(
-		`document.querySelector('details[data-hui-menu="lzs"] > summary').click()`, nil)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](
+		`document.querySelector('details[data-hui-menu="lzs"] > summary').click()`)); err != nil {
 		t.Fatal(err)
 	}
 	if !pollTrue(ctx, `!!document.getElementById('lz-icon') && getComputedStyle(document.getElementById('lz-icon')).outlineWidth === '5px'`) {
@@ -410,8 +411,8 @@ func TestE2E_MenuLazyTriggerPathAndPreloadedOpen(t *testing.T) {
 	if !pollTrue(ctx, menuLoaded) {
 		t.Fatal("the module never loaded")
 	}
-	if err := chromedp.Run(ctx, chromedp.Evaluate(
-		`document.getElementById('lz-trigger').click()`, nil)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](
+		`document.getElementById('lz-trigger').click()`)); err != nil {
 		t.Fatal(err)
 	}
 	if !pollTrue(ctx, `document.querySelectorAll('[data-hui-menu="lzt"] [role="menuitem"]').length === 1 &&
@@ -473,7 +474,7 @@ func TestE2E_MenuCallerOwnedTriggerWiring(t *testing.T) {
 		t.Fatal("the module never loaded")
 	}
 	var wired string
-	if err := chromedp.Run(ctx, chromedp.Evaluate(
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(
 		`JSON.stringify([''+document.getElementById('my-trigger').getAttribute('aria-haspopup'),
 		 ''+document.getElementById('my-trigger').getAttribute('aria-controls'),
 		 ''+document.getElementById('my-trigger').getAttribute('aria-expanded')])`, &wired)); err != nil {
@@ -486,15 +487,15 @@ func TestE2E_MenuCallerOwnedTriggerWiring(t *testing.T) {
 	if trio[0] != "menu" || trio[1] != "tg-panel" || trio[2] != "false" {
 		t.Fatalf("trigger aria wiring = %v, want [menu tg-panel false]", trio)
 	}
-	if err := chromedp.Run(ctx, chromedp.Evaluate(
-		`document.getElementById('my-trigger').click()`, nil)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](
+		`document.getElementById('my-trigger').click()`)); err != nil {
 		t.Fatal(err)
 	}
 	if !pollTrue(ctx, `document.activeElement && document.activeElement.textContent.trim() === 'Row'`) {
 		t.Fatal("the trigger click did not open the panel and focus its first row")
 	}
 	// Escape returns focus to the caller's trigger.
-	if err := chromedp.Run(ctx, menuKey("Escape")); err != nil {
+	if err := chromedp.Do(ctx, menuKey("Escape")); err != nil {
 		t.Fatal(err)
 	}
 	if !pollTrue(ctx, `document.activeElement === document.getElementById('my-trigger')`) {
@@ -515,7 +516,7 @@ func TestE2E_DisclosureMirrorEscapeAndTrap(t *testing.T) {
 		t.Fatal("the disclosure marker never loaded headless-disclosure")
 	}
 	var expanded string
-	if err := chromedp.Run(ctx, chromedp.Evaluate(
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(
 		`document.querySelector('details[data-hui-disclosure] > summary').getAttribute('aria-expanded')`, &expanded)); err != nil {
 		t.Fatal(err)
 	}
@@ -523,10 +524,10 @@ func TestE2E_DisclosureMirrorEscapeAndTrap(t *testing.T) {
 		t.Fatalf("the closed disclosure's summary reports aria-expanded=%q, want false (the mirror)", expanded)
 	}
 	// Open, focus inside: Tab wraps within the drawer (the trap).
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`document.querySelector('details[data-hui-disclosure] > summary').click()`, nil),
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](`document.querySelector('details[data-hui-disclosure] > summary').click()`),
 		chromedp.Sleep(100*time.Millisecond),
-		chromedp.Evaluate(`document.getElementById('in-drawer').focus()`, nil),
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('in-drawer').focus()`),
 		menuKey("Tab"),
 	); err != nil {
 		t.Fatal(err)
@@ -536,8 +537,8 @@ func TestE2E_DisclosureMirrorEscapeAndTrap(t *testing.T) {
 		t.Fatal("Tab escaped the trap disclosure")
 	}
 	// Escape with focus inside closes it and returns focus to the summary.
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`document.getElementById('in-drawer').focus()`, nil),
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('in-drawer').focus()`),
 		menuKey("Escape"),
 	); err != nil {
 		t.Fatal(err)
@@ -552,8 +553,8 @@ func TestE2E_DisclosureMirrorEscapeAndTrap(t *testing.T) {
 	// focused the disclosure's first tabbable instead. (A synthetic
 	// keydown cannot move focus itself; the assertion is about the
 	// redirection, which is the module's to make.)
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`document.getElementById('outside').focus()`, nil),
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('outside').focus()`),
 		menuKey("Tab"),
 	); err != nil {
 		t.Fatal(err)
@@ -580,9 +581,9 @@ func TestE2E_DisclosureNavigateClosesAndRestores(t *testing.T) {
 	}
 	// The reader opens the persistent one and closes the ordinary one —
 	// the store records the persistent group's state.
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`document.querySelector('details[data-hui-disclosure-persist] > summary').click()`, nil),
-		chromedp.Evaluate(`document.querySelector('details:not([data-hui-disclosure-persist]) > summary').click()`, nil),
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](`document.querySelector('details[data-hui-disclosure-persist] > summary').click()`),
+		chromedp.Evaluate[chromedp.Void](`document.querySelector('details:not([data-hui-disclosure-persist]) > summary').click()`),
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -593,8 +594,8 @@ func TestE2E_DisclosureNavigateClosesAndRestores(t *testing.T) {
 	// A client-side navigation: the ordinary one is closed (it already
 	// is), and a re-arrival restores the persistent one's recorded
 	// state even after the DOM was re-marked closed.
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`window.dispatchEvent(new Event('gofastr:navigate'))`, nil),
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](`window.dispatchEvent(new Event('gofastr:navigate'))`),
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -603,9 +604,9 @@ func TestE2E_DisclosureNavigateClosesAndRestores(t *testing.T) {
 	}
 	// An ordinary disclosure that is open when the navigation lands is
 	// closed by it.
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`document.querySelector('details:not([data-hui-disclosure-persist]) > summary').click()`, nil),
-		chromedp.Evaluate(`window.dispatchEvent(new Event('gofastr:navigate'))`, nil),
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](`document.querySelector('details:not([data-hui-disclosure-persist]) > summary').click()`),
+		chromedp.Evaluate[chromedp.Void](`window.dispatchEvent(new Event('gofastr:navigate'))`),
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -628,8 +629,8 @@ func TestE2E_DisclosureKeepsWidgetLinkOpen(t *testing.T) {
 	// Same-page hrefs, so neither click leaves the test page and the
 	// widget link's click arrives uncancelled: it is data-cui-open that
 	// keeps the popup open.
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`document.getElementById('w').click()`, nil),
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('w').click()`),
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -637,7 +638,7 @@ func TestE2E_DisclosureKeepsWidgetLinkOpen(t *testing.T) {
 	if !pollTrue(ctx, `document.querySelector('details[data-hui-disclosure]').open`) {
 		t.Fatal("a widget trigger link closed the disclosure")
 	}
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`document.getElementById('o').click()`, nil)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`document.getElementById('o').click()`)); err != nil {
 		t.Fatal(err)
 	}
 	if !pollTrue(ctx, `!document.querySelector('details[data-hui-disclosure]').open`) {
@@ -665,9 +666,9 @@ func TestE2E_TrapInertContainmentAndReleaseOnDetach(t *testing.T) {
 	const sibling = `document.querySelector('body > script')`
 	var inert bool
 	open := `document.getElementById('the-drawer').setAttribute('open','')`
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(open, nil),
-		chromedp.Evaluate(sibling+`.hasAttribute('inert')`, &inert),
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](open),
+		chromedptest.EvalInto(sibling+`.hasAttribute('inert')`, &inert),
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -675,10 +676,10 @@ func TestE2E_TrapInertContainmentAndReleaseOnDetach(t *testing.T) {
 		t.Fatal("opening the trapped drawer did not inert its body-level siblings — the AT tree can still walk out")
 	}
 	// Close: released, exactly what was toggled.
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`document.getElementById('the-drawer').removeAttribute('open')`, nil),
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('the-drawer').removeAttribute('open')`),
 		chromedp.Sleep(50*1e6),
-		chromedp.Evaluate(sibling+`.hasAttribute('inert')`, &inert),
+		chromedptest.EvalInto(sibling+`.hasAttribute('inert')`, &inert),
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -687,17 +688,17 @@ func TestE2E_TrapInertContainmentAndReleaseOnDetach(t *testing.T) {
 	}
 	// Open again, then detach the details outright: a detached element
 	// fires no toggle, so the release must come from the watcher.
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(open, nil),
-		chromedp.Evaluate(sibling+`.hasAttribute('inert')`, &inert),
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](open),
+		chromedptest.EvalInto(sibling+`.hasAttribute('inert')`, &inert),
 	); err != nil {
 		t.Fatal(err)
 	}
 	if !inert {
 		t.Fatal("the second open did not re-engage the inert containment")
 	}
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`document.getElementById('the-drawer').remove()`, nil),
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('the-drawer').remove()`),
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -731,9 +732,9 @@ func TestE2E_MenuCallerOwnedTriggerKeyboard(t *testing.T) {
 	// SendKeys here.
 	open := func() {
 		t.Helper()
-		if err := chromedp.Run(ctx,
-			chromedp.Focus(`#tk-trigger`, chromedp.ByQuery),
-			chromedp.SendKeys(`#tk-trigger`, "\r", chromedp.ByQuery),
+		if err := chromedp.Do(ctx,
+			chromedp.Focus(chromedp.CSS(`#tk-trigger`)),
+			chromedp.SendKeys(chromedp.CSS(`#tk-trigger`), "\r"),
 		); err != nil {
 			t.Fatal(err)
 		}
@@ -744,16 +745,16 @@ func TestE2E_MenuCallerOwnedTriggerKeyboard(t *testing.T) {
 		t.Fatal("Enter on the button trigger did not open the panel and focus the first row")
 	}
 	// Tab from inside the panel closes the chain.
-	if err := chromedp.Run(ctx, menuKey("Tab")); err != nil {
+	if err := chromedp.Do(ctx, menuKey("Tab")); err != nil {
 		t.Fatal(err)
 	}
 	if !pollTrue(ctx, `!document.querySelector('details[data-hui-menu="tk"]').open`) {
 		t.Fatal("Tab from inside the panel did not close the menu")
 	}
 	// Space opens too (a real keypress, for the same reason).
-	if err := chromedp.Run(ctx,
-		chromedp.Focus(`#tk-trigger`, chromedp.ByQuery),
-		chromedp.SendKeys(`#tk-trigger`, " ", chromedp.ByQuery),
+	if err := chromedp.Do(ctx,
+		chromedp.Focus(chromedp.CSS(`#tk-trigger`)),
+		chromedp.SendKeys(chromedp.CSS(`#tk-trigger`), " "),
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -761,8 +762,8 @@ func TestE2E_MenuCallerOwnedTriggerKeyboard(t *testing.T) {
 		t.Fatal("Space on the button trigger did not open the panel")
 	}
 	// Tab ON the trigger closes an open menu before focus moves on.
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`document.getElementById('tk-trigger').focus()`, nil),
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('tk-trigger').focus()`),
 		menuKey("Tab"),
 	); err != nil {
 		t.Fatal(err)
@@ -771,21 +772,21 @@ func TestE2E_MenuCallerOwnedTriggerKeyboard(t *testing.T) {
 		t.Fatal("Tab on the trigger did not close the open menu")
 	}
 	// Open, walk into the submenu, then Tab: the whole chain closes.
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`document.getElementById('tk-trigger').click()`, nil),
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('tk-trigger').click()`),
 	); err != nil {
 		t.Fatal(err)
 	}
 	if !pollTrue(ctx, `document.activeElement && document.activeElement.textContent.trim() === 'Row one'`) {
 		t.Fatal("the click did not focus the first row")
 	}
-	if err := chromedp.Run(ctx, menuKey("ArrowDown"), menuKey("ArrowRight")); err != nil {
+	if err := chromedp.Do(ctx, menuKey("ArrowDown"), menuKey("ArrowRight")); err != nil {
 		t.Fatal(err)
 	}
 	if !pollTrue(ctx, `document.querySelector('details[data-hui-menu="tk-panel-sub-1"]').open`) {
 		t.Fatal("ArrowRight did not open the submenu")
 	}
-	if err := chromedp.Run(ctx, menuKey("Tab")); err != nil {
+	if err := chromedp.Do(ctx, menuKey("Tab")); err != nil {
 		t.Fatal(err)
 	}
 	if !pollTrue(ctx, `!document.querySelector('details[data-hui-menu="tk"]').open &&
@@ -794,8 +795,8 @@ func TestE2E_MenuCallerOwnedTriggerKeyboard(t *testing.T) {
 	}
 	// Escape from a submenu row closes ONE level and focuses that
 	// submenu's summary.
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`document.getElementById('tk-trigger').click()`, nil),
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('tk-trigger').click()`),
 		menuKey("ArrowDown"),
 		menuKey("ArrowRight"),
 	); err != nil {
@@ -804,7 +805,7 @@ func TestE2E_MenuCallerOwnedTriggerKeyboard(t *testing.T) {
 	if !pollTrue(ctx, `document.activeElement && document.activeElement.textContent.trim() === 'Inner'`) {
 		t.Fatal("ArrowRight did not focus the submenu's first row")
 	}
-	if err := chromedp.Run(ctx, menuKey("Escape")); err != nil {
+	if err := chromedp.Do(ctx, menuKey("Escape")); err != nil {
 		t.Fatal(err)
 	}
 	if !pollTrue(ctx, `document.querySelector('details[data-hui-menu="tk"]').open &&
@@ -826,8 +827,8 @@ func TestE2E_MenuAnchorTriggerOpensOnSpace(t *testing.T) {
 	if !pollTrue(ctx, menuLoaded) {
 		t.Fatal("the module never loaded")
 	}
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`document.getElementById('at-trigger').focus()`, nil),
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('at-trigger').focus()`),
 		menuKey(" "),
 	); err != nil {
 		t.Fatal(err)
@@ -838,7 +839,7 @@ func TestE2E_MenuAnchorTriggerOpensOnSpace(t *testing.T) {
 	}
 	// And the anchor did not navigate: the hash never changed.
 	var hash string
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`location.hash`, &hash)); err != nil {
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(`location.hash`, &hash)); err != nil {
 		t.Fatal(err)
 	}
 	if hash != "" {
@@ -862,15 +863,15 @@ func TestE2E_MenuSubmenuArrowKeysSwapInRTL(t *testing.T) {
 	if !pollTrue(ctx, menuLoaded) {
 		t.Fatal("the module never loaded")
 	}
-	if err := chromedp.Run(ctx, chromedp.Evaluate(
-		`document.querySelector('details[data-hui-menu="rtl"] > summary').click()`, nil)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](
+		`document.querySelector('details[data-hui-menu="rtl"] > summary').click()`)); err != nil {
 		t.Fatal(err)
 	}
 	if !pollTrue(ctx, `document.activeElement && document.activeElement.textContent.trim() === 'Profile'`) {
 		t.Fatal("the menu never focused its first row")
 	}
 	// ArrowDown to Palette, then ArrowLeft opens the submenu in RTL.
-	if err := chromedp.Run(ctx, menuKey("ArrowDown"), menuKey("ArrowLeft")); err != nil {
+	if err := chromedp.Do(ctx, menuKey("ArrowDown"), menuKey("ArrowLeft")); err != nil {
 		t.Fatal(err)
 	}
 	if !pollTrue(ctx, `document.querySelector('details[data-hui-menu="rtl-panel-sub-1"]').open &&
@@ -878,7 +879,7 @@ func TestE2E_MenuSubmenuArrowKeysSwapInRTL(t *testing.T) {
 		t.Fatal("ArrowLeft (RTL) did not open the submenu and focus its first row")
 	}
 	// ArrowRight closes it and returns focus to the parent row.
-	if err := chromedp.Run(ctx, menuKey("ArrowRight")); err != nil {
+	if err := chromedp.Do(ctx, menuKey("ArrowRight")); err != nil {
 		t.Fatal(err)
 	}
 	if !pollTrue(ctx, `!document.querySelector('details[data-hui-menu="rtl-panel-sub-1"]').open &&
@@ -906,8 +907,8 @@ func TestE2E_MenuFocusOnOpenFirstRowIsSubmenu(t *testing.T) {
 	if !pollTrue(ctx, menuLoaded) {
 		t.Fatal("the module never loaded")
 	}
-	if err := chromedp.Run(ctx, chromedp.Evaluate(
-		`document.querySelector('details[data-hui-menu="fs"] > summary').click()`, nil)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](
+		`document.querySelector('details[data-hui-menu="fs"] > summary').click()`)); err != nil {
 		t.Fatal(err)
 	}
 	if !pollTrue(ctx, `document.activeElement === document.querySelector('details[data-hui-menu="fs-panel-sub-0"] > summary')`) {
@@ -944,8 +945,8 @@ func TestE2E_MenuUngroupedRadioSelfChecks(t *testing.T) {
 	}
 	clickRow := func(label string) {
 		t.Helper()
-		if err := chromedp.Run(ctx, chromedp.Evaluate(
-			`Array.from(document.querySelectorAll('#ug-panel [role="menuitemradio"]')).find(r => r.textContent.trim() === '`+label+`').click()`, nil)); err != nil {
+		if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](
+			`Array.from(document.querySelectorAll('#ug-panel [role="menuitemradio"]')).find(r => r.textContent.trim() === '`+label+`').click()`)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -975,8 +976,8 @@ func TestE2E_MenuNestedTriggerButtonRealClick(t *testing.T) {
 	if !pollTrue(ctx, disclosureLoaded) {
 		t.Fatal("the disclosure module never loaded")
 	}
-	if err := chromedp.Run(ctx,
-		chromedp.Click(`#nested-btn`, chromedp.ByQuery),
+	if err := chromedp.Do(ctx,
+		chromedp.Click(chromedp.CSS(`#nested-btn`)),
 		chromedp.Sleep(150*1e6),
 	); err != nil {
 		t.Fatal(err)
@@ -986,8 +987,8 @@ func TestE2E_MenuNestedTriggerButtonRealClick(t *testing.T) {
 		t.Fatal("a real click on the nested trigger button did not open the menu and focus the first row")
 	}
 	// A second real click closes it (no double-toggle).
-	if err := chromedp.Run(ctx,
-		chromedp.Click(`#nested-btn`, chromedp.ByQuery),
+	if err := chromedp.Do(ctx,
+		chromedp.Click(chromedp.CSS(`#nested-btn`)),
 		chromedp.Sleep(150*1e6),
 	); err != nil {
 		t.Fatal(err)
@@ -1015,7 +1016,7 @@ func TestE2E_MenuCommandRowCloses(t *testing.T) {
 	const root = `document.querySelector('details[data-hui-menu="cr"]')`
 	run := func(js string) {
 		t.Helper()
-		if err := chromedp.Run(ctx, chromedp.Evaluate(js, nil)); err != nil {
+		if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](js)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -1053,7 +1054,7 @@ func TestE2E_MenuCommandRowCloses(t *testing.T) {
 	run(row("Compact") + `.click()`)
 	time.Sleep(200 * time.Millisecond)
 	var still bool
-	if err := chromedp.Run(ctx, chromedp.Evaluate(root+`.open`, &still)); err != nil {
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(root+`.open`, &still)); err != nil {
 		t.Fatal(err)
 	}
 	if !still {

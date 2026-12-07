@@ -13,6 +13,7 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/core/mcp/openai"
 	"github.com/DonaldMurillo/gofastr/internal/browserpath"
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 	"github.com/chromedp/chromedp"
 )
 
@@ -40,18 +41,18 @@ func TestOpenAIFileBridgeGuards(t *testing.T) {
 	alloc, cancelAlloc := chromedp.NewExecAllocator(context.Background(),
 		append(chromedp.DefaultExecAllocatorOptions[:], chromedp.ExecPath(path), chromedp.NoSandbox, chromedp.WSURLReadTimeout(90*time.Second))...)
 	defer cancelAlloc()
-	tab, cancelTab := chromedp.NewContext(alloc, chromedp.WithBrowserOption(chromedp.WithDialTimeout(90*time.Second)))
+	tab, cancelTab := chromedp.NewContext(alloc)
 	defer cancelTab()
 	ctx, cancel := context.WithTimeout(tab, 60*time.Second)
 	defer cancel()
 	var outcome string
 	var verdicts []bool
-	if err := chromedp.Run(ctx, chromedp.Navigate("about:blank"),
-		chromedp.Evaluate(openai.BridgeJS()+"\n"+openai.FileBridgeJS(), nil),
-		chromedp.Evaluate("window.__fileCases = "+string(raw), nil),
-		chromedp.Evaluate(fileBridgeAssertions, nil),
-		chromedp.Poll("window.__fileOutcome || false", &outcome),
-		chromedp.Evaluate("window.__fileVerdicts", &verdicts)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Navigate("about:blank"),
+		chromedp.Evaluate[chromedp.Void](openai.BridgeJS()+"\n"+openai.FileBridgeJS()),
+		chromedp.Evaluate[chromedp.Void]("window.__fileCases = "+string(raw)),
+		chromedp.Evaluate[chromedp.Void](fileBridgeAssertions),
+		chromedptest.PollInto("window.__fileOutcome || false", &outcome),
+		chromedptest.EvalInto("window.__fileVerdicts", &verdicts)); err != nil {
 		t.Fatal(err)
 	}
 	if outcome != "ok" {

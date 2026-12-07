@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
-	cdpruntime "github.com/chromedp/cdproto/runtime"
 	"github.com/chromedp/chromedp"
 )
 
@@ -61,20 +60,20 @@ func TestNavigateRelativeQueryKeysByPage(t *testing.T) {
 
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
 	var got, current string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/a"),
-		chromedp.WaitVisible(`#screen[data-page="a"]`, chromedp.ByQuery),
+		chromedp.WaitVisible(chromedp.CSS(`#screen[data-page="a"]`)),
 		// On /a: the page's own second page.
-		chromedp.Evaluate(`window.__gofastr.navigate('?p=2'); true`, nil),
-		chromedp.WaitVisible(`#screen[data-page="a"][data-q="p=2"]`, chromedp.ByQuery),
-		chromedp.Click(`#to-b`, chromedp.ByID),
-		chromedp.WaitVisible(`#screen[data-page="b"]`, chromedp.ByQuery),
+		chromedp.Evaluate[chromedp.Void](`window.__gofastr.navigate('?p=2'); true`),
+		chromedp.WaitVisible(chromedp.CSS(`#screen[data-page="a"][data-q="p=2"]`)),
+		chromedp.Click(chromedp.ID(`to-b`)),
+		chromedp.WaitVisible(chromedp.CSS(`#screen[data-page="b"]`)),
 		// On /b: its own second page, by the same relative spelling.
-		chromedp.Evaluate(`window.__gofastr.navigate('?p=2'); true`, nil),
-		chromedp.Poll(`location.pathname + location.search === '/b?p=2'`, nil),
-		chromedp.WaitVisible(`#screen[data-q="p=2"]`, chromedp.ByQuery),
-		chromedp.Evaluate(`location.pathname + location.search + ' shows page ' + document.getElementById('screen').getAttribute('data-page')`, &got),
-		chromedp.Evaluate(`window.__gofastr.currentPath`, &current),
+		chromedp.Evaluate[chromedp.Void](`window.__gofastr.navigate('?p=2'); true`),
+		chromedp.Poll[chromedp.Void](`location.pathname + location.search === '/b?p=2'`),
+		chromedp.WaitVisible(chromedp.CSS(`#screen[data-q="p=2"]`)),
+		chromedptest.EvalInto(`location.pathname + location.search + ' shows page ' + document.getElementById('screen').getAttribute('data-page')`, &got),
+		chromedptest.EvalInto(`window.__gofastr.currentPath`, &current),
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -124,19 +123,17 @@ func TestNavigateFragmentKeepsPageScopedWidgets(t *testing.T) {
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
 	var synced, navPath, hash string
 	var inCatalog bool
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/a"),
-		chromedp.WaitVisible(`#screen-a`, chromedp.ByID),
-		chromedp.Evaluate(`window.__synced = new Promise((done) => addEventListener('gofastr:widgets-synced', (e) => { if (e.detail.path !== '/a') done(e.detail.path); }));
-			addEventListener('gofastr:navigate', (e) => { window.__navPath = e.detail.path; }); true`, nil),
-		chromedp.Evaluate(`window.__gofastr.navigate('/b#frag'); true`, nil),
-		chromedp.WaitVisible(`#screen-b`, chromedp.ByID),
-		chromedp.Evaluate(`window.__synced`, &synced, func(p *cdpruntime.EvaluateParams) *cdpruntime.EvaluateParams {
-			return p.WithAwaitPromise(true)
-		}),
-		chromedp.Evaluate(`!!(window.__gofastr._widgetCatalog && window.__gofastr._widgetCatalog.scoped)`, &inCatalog),
-		chromedp.Evaluate(`window.__navPath`, &navPath),
-		chromedp.Evaluate(`location.hash`, &hash),
+		chromedp.WaitVisible(chromedp.ID(`screen-a`)),
+		chromedp.Evaluate[chromedp.Void](`window.__synced = new Promise((done) => addEventListener('gofastr:widgets-synced', (e) => { if (e.detail.path !== '/a') done(e.detail.path); }));
+			addEventListener('gofastr:navigate', (e) => { window.__navPath = e.detail.path; }); true`),
+		chromedp.Evaluate[chromedp.Void](`window.__gofastr.navigate('/b#frag'); true`),
+		chromedp.WaitVisible(chromedp.ID(`screen-b`)),
+		chromedptest.EvalInto(`window.__synced`, &synced, chromedp.EvalAwaitPromise),
+		chromedptest.EvalInto(`!!(window.__gofastr._widgetCatalog && window.__gofastr._widgetCatalog.scoped)`, &inCatalog),
+		chromedptest.EvalInto(`window.__navPath`, &navPath),
+		chromedptest.EvalInto(`location.hash`, &hash),
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -228,12 +225,12 @@ func fragmentSite(t *testing.T, envelope bool) (*httptest.Server, *atomic.Int32)
 func TestFragmentArrivalThenAnchorJumpKeepsPage(t *testing.T) {
 	arrivals := []struct {
 		name   string
-		arrive chromedp.Action
+		arrive chromedp.Action[chromedp.Void]
 		url    string // after the jump
 	}{
-		{"navigate", chromedp.Evaluate(`window.__gofastr.navigate('/b#frag'); true`, nil), "/b#other"},
-		{"spa-get-form", chromedp.Click(`#go`, chromedp.ByID), "/b?q=x#other"},
-		{"redirect-location", chromedp.Click(`#to-old`, chromedp.ByID), "/b#other"},
+		{"navigate", chromedp.Evaluate[chromedp.Void](`window.__gofastr.navigate('/b#frag'); true`), "/b#other"},
+		{"spa-get-form", chromedp.Click(chromedp.ID(`go`)), "/b?q=x#other"},
+		{"redirect-location", chromedp.Click(chromedp.ID(`to-old`)), "/b#other"},
 	}
 	for _, nav := range []struct {
 		name     string
@@ -246,25 +243,25 @@ func TestFragmentArrivalThenAnchorJumpKeepsPage(t *testing.T) {
 				var typed, href, current, arrived string
 				var loaded bool
 				var arrivedY, fragY float64
-				if err := chromedp.Run(ctx,
+				if err := chromedp.Do(ctx,
 					chromedp.Navigate(srv.URL+"/a"),
-					chromedp.WaitVisible(`#screen-a`, chromedp.ByID),
+					chromedp.WaitVisible(chromedp.ID(`screen-a`)),
 					a.arrive,
-					chromedp.WaitVisible(`#screen-b`, chromedp.ByID),
+					chromedp.WaitVisible(chromedp.ID(`screen-b`)),
 					// The arrival's own scroll to #frag settles first.
-					chromedp.Poll(`Math.abs(document.getElementById('frag').getBoundingClientRect().top) < 2`, nil, chromedp.WithPollingTimeout(5*time.Second)),
-					chromedp.Evaluate(`window.scrollY`, &arrivedY),
-					chromedp.Evaluate(`document.getElementById('frag').getBoundingClientRect().top + window.scrollY`, &fragY),
-					chromedp.Evaluate(`location.pathname + location.search + location.hash`, &arrived),
-					chromedp.Evaluate(`window.__gofastr.currentPath`, &current),
-					chromedp.Evaluate(`!!window.__gofastr._navHooks.envelope`, &loaded),
-					chromedp.Evaluate(`document.getElementById('typed').value = 'draft'; true`, nil),
-					chromedp.Evaluate(`document.getElementById('jump').click(); true`, nil),
-					chromedp.Poll(`location.hash === '#other'`, nil),
+					chromedp.Poll[chromedp.Void](`Math.abs(document.getElementById('frag').getBoundingClientRect().top) < 2`, chromedp.WithPollingTimeout(5*time.Second)),
+					chromedptest.EvalInto(`window.scrollY`, &arrivedY),
+					chromedptest.EvalInto(`document.getElementById('frag').getBoundingClientRect().top + window.scrollY`, &fragY),
+					chromedptest.EvalInto(`location.pathname + location.search + location.hash`, &arrived),
+					chromedptest.EvalInto(`window.__gofastr.currentPath`, &current),
+					chromedptest.EvalInto(`!!window.__gofastr._navHooks.envelope`, &loaded),
+					chromedp.Evaluate[chromedp.Void](`document.getElementById('typed').value = 'draft'; true`),
+					chromedp.Evaluate[chromedp.Void](`document.getElementById('jump').click(); true`),
+					chromedp.Poll[chromedp.Void](`location.hash === '#other'`),
 					// Room for a (wrong) re-fetch and swap to land.
 					chromedp.Sleep(700*time.Millisecond),
-					chromedp.Evaluate(`(document.getElementById('typed') || {}).value || ''`, &typed),
-					chromedp.Evaluate(`location.pathname + location.search + location.hash`, &href),
+					chromedptest.EvalInto(`(document.getElementById('typed') || {}).value || ''`, &typed),
+					chromedptest.EvalInto(`location.pathname + location.search + location.hash`, &href),
 				); err != nil {
 					t.Fatalf("chromedp: %v (arrived at %q, current path %q)", err, arrived, current)
 				}
@@ -339,11 +336,11 @@ func TestRedirectLocationOffOriginLoadsNothing(t *testing.T) {
 
 			ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
 			var shownA bool
-			if err := chromedp.Run(ctx,
+			if err := chromedp.Do(ctx,
 				chromedp.Navigate(srv.URL+"/a"),
-				chromedp.WaitVisible(`#screen-a`, chromedp.ByID),
-				chromedp.Click(`#to-old`, chromedp.ByID),
-				chromedp.ActionFunc(func(context.Context) error {
+				chromedp.WaitVisible(chromedp.ID(`screen-a`)),
+				chromedp.Click(chromedp.ID(`to-old`)),
+				chromedp.Func(func(context.Context, *chromedp.Target) error {
 					for i := 0; i < 100 && asked.Load() == 0; i++ {
 						time.Sleep(50 * time.Millisecond)
 					}
@@ -351,7 +348,7 @@ func TestRedirectLocationOffOriginLoadsNothing(t *testing.T) {
 				}),
 				// Room for a (wrong) load of this origin's /b to land.
 				chromedp.Sleep(700*time.Millisecond),
-				chromedp.Evaluate(`!!document.getElementById('screen-a') && !document.getElementById('screen-b')`, &shownA),
+				chromedptest.EvalInto(`!!document.getElementById('screen-a') && !document.getElementById('screen-b')`, &shownA),
 			); err != nil {
 				t.Fatal(err)
 			}
@@ -401,13 +398,13 @@ func TestNavigateRelativeQueryStaysSoftUnderLocalePrefix(t *testing.T) {
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
 	var sameDoc bool
 	var at string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/es/list"),
-		chromedp.WaitVisible(`#screen`, chromedp.ByID),
-		chromedp.Evaluate(`window.__stamp = 1; window.__gofastr.navigate('?p=2'); true`, nil),
-		chromedp.WaitVisible(`#screen[data-q="p=2"]`, chromedp.ByQuery),
-		chromedp.Evaluate(`window.__stamp === 1`, &sameDoc),
-		chromedp.Evaluate(`location.pathname + location.search`, &at),
+		chromedp.WaitVisible(chromedp.ID(`screen`)),
+		chromedp.Evaluate[chromedp.Void](`window.__stamp = 1; window.__gofastr.navigate('?p=2'); true`),
+		chromedp.WaitVisible(chromedp.CSS(`#screen[data-q="p=2"]`)),
+		chromedptest.EvalInto(`window.__stamp === 1`, &sameDoc),
+		chromedptest.EvalInto(`location.pathname + location.search`, &at),
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -458,13 +455,13 @@ func TestNavigateRelativePathResolvesOnce(t *testing.T) {
 
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
 	var at, current string
-	err = chromedp.Run(ctx,
+	err = chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/dir/a"),
-		chromedp.WaitVisible(`#screen`, chromedp.ByID),
-		chromedp.Evaluate(`window.__gofastr.navigate('sub/b'); true`, nil),
-		chromedp.Poll(`document.querySelector('#screen[data-path="/dir/sub/b"]') !== null`, nil, chromedp.WithPollingTimeout(5*time.Second)),
-		chromedp.Evaluate(`location.pathname`, &at),
-		chromedp.Evaluate(`window.__gofastr.currentPath`, &current),
+		chromedp.WaitVisible(chromedp.ID(`screen`)),
+		chromedp.Evaluate[chromedp.Void](`window.__gofastr.navigate('sub/b'); true`),
+		chromedp.Poll[chromedp.Void](`document.querySelector('#screen[data-path="/dir/sub/b"]') !== null`, chromedp.WithPollingTimeout(5*time.Second)),
+		chromedptest.EvalInto(`location.pathname`, &at),
+		chromedptest.EvalInto(`window.__gofastr.currentPath`, &current),
 	)
 	mu.Lock()
 	defer mu.Unlock()

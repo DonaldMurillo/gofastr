@@ -13,7 +13,7 @@ import (
 // focusAfterRefusal loads body under the runtime, answers every
 // /rpc/save with a 422 carrying fields, runs act, waits for the error
 // node with id waitErr and returns the id of the focused element.
-func focusAfterRefusal(t *testing.T, body, fields, waitErr string, hold <-chan struct{}, act ...chromedp.Action) string {
+func focusAfterRefusal(t *testing.T, body, fields, waitErr string, hold <-chan struct{}, act ...chromedp.Action[chromedp.Void]) string {
 	t.Helper()
 	page := `<!doctype html><html><head><title>focus</title></head><body>` + body +
 		`<script src="/__gofastr/runtime.js"></script></body></html>`
@@ -32,18 +32,18 @@ func focusAfterRefusal(t *testing.T, body, fields, waitErr string, hold <-chan s
 	t.Cleanup(func() { close(done) })
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
 	var focused string
-	steps := append([]chromedp.Action{chromedp.Navigate(srv.URL + "/")}, act...)
+	steps := append([]chromedp.Action[chromedp.Void]{chromedp.Navigate(srv.URL + "/")}, act...)
 	steps = append(steps,
-		chromedp.Poll(`!!document.getElementById('`+waitErr+`')`, nil, chromedp.WithPollingTimeout(10*time.Second)),
-		chromedp.Evaluate(`document.activeElement && document.activeElement.id`, &focused))
-	if err := chromedp.Run(ctx, steps...); err != nil {
+		chromedp.Poll[chromedp.Void](`!!document.getElementById('`+waitErr+`')`, chromedp.WithPollingTimeout(10*time.Second)),
+		chromedptest.EvalInto(`document.activeElement && document.activeElement.id`, &focused))
+	if err := chromedp.Do(ctx, steps...); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
 	return focused
 }
 
-func clickSave() chromedp.Action {
-	return chromedp.Tasks{chromedp.WaitVisible(`#go`, chromedp.ByID), chromedp.Click(`#go`, chromedp.ByID)}
+func clickSave() chromedp.Action[chromedp.Void] {
+	return chromedp.Steps(chromedp.WaitVisible(chromedp.ID(`go`)), chromedp.Click(chromedp.ID(`go`)))
 }
 
 // A refused submit moves focus to the first refused control in the
@@ -68,7 +68,7 @@ func TestRefusedInputDispatchKeepsFocus(t *testing.T) {
   <div data-hui-field=""><label for="email">Email</label><input id="email" name="email" value=""></div>
   <div data-hui-field=""><label for="city">City</label><input id="city" name="city" value=""></div>
 </form>`, `{"email":["is required"]}`, "email-error", nil,
-		chromedp.WaitVisible(`#city`, chromedp.ByID), chromedp.SendKeys(`#city`, "Lisbon", chromedp.ByID))
+		chromedp.WaitVisible(chromedp.ID(`city`)), chromedp.SendKeys(chromedp.ID(`city`), "Lisbon"))
 	if got != "city" {
 		t.Errorf("focus after an as-you-type refusal is on %q, want it left on %q", got, "city")
 	}
@@ -97,8 +97,8 @@ func TestLateRefusalLeavesFocusOutsideTheForm(t *testing.T) {
   <button type="submit" id="go">Save</button>
 </form>`, `{"email":["is required"]}`, "email-error", release,
 		clickSave(),
-		chromedp.Focus(`#search`, chromedp.ByID),
-		chromedp.ActionFunc(func(context.Context) error { close(release); return nil }))
+		chromedp.Focus(chromedp.ID(`search`)),
+		chromedp.Func(func(context.Context, *chromedp.Target) error { close(release); return nil }))
 	if got != "search" {
 		t.Errorf("focus after a late refusal is on %q, want it left on %q", got, "search")
 	}
@@ -111,7 +111,7 @@ func TestRefusedClickDispatchKeepsFocus(t *testing.T) {
   <div data-hui-field=""><label for="email">Email</label><input id="email" name="email" value=""></div>
   <button type="button" id="plan" data-cui-rpc="/rpc/save" name="plan" value="pro">Pro</button>
 </form>`, `{"email":["is required"]}`, "email-error", nil,
-		chromedp.WaitVisible(`#plan`, chromedp.ByID), chromedp.Click(`#plan`, chromedp.ByID))
+		chromedp.WaitVisible(chromedp.ID(`plan`)), chromedp.Click(chromedp.ID(`plan`)))
 	if got == "email" {
 		t.Errorf("a click-dispatched refusal moved focus to the refused field %q", got)
 	}
@@ -182,14 +182,14 @@ func TestRetryClearsAnExternalControlsError(t *testing.T) {
 			})
 			ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
 			var focused, codeState string
-			if err := chromedp.Run(ctx,
+			if err := chromedp.Do(ctx,
 				chromedp.Navigate(srv.URL+"/"),
 				clickSave(),
-				chromedp.Poll(`!!document.getElementById('code-error')`, nil, chromedp.WithPollingTimeout(10*time.Second)),
-				chromedp.Click(`#go`, chromedp.ByID),
-				chromedp.Poll(`!!document.getElementById('email-error')`, nil, chromedp.WithPollingTimeout(10*time.Second)),
-				chromedp.Evaluate(`document.activeElement && document.activeElement.id`, &focused),
-				chromedp.Evaluate(`const c = document.getElementById('code'); (c.getAttribute('aria-invalid') || '') + '|' + !!document.getElementById('code-error') + '|' + (c.getAttribute('aria-describedby') || '')`, &codeState),
+				chromedp.Poll[chromedp.Void](`!!document.getElementById('code-error')`, chromedp.WithPollingTimeout(10*time.Second)),
+				chromedp.Click(chromedp.ID(`go`)),
+				chromedp.Poll[chromedp.Void](`!!document.getElementById('email-error')`, chromedp.WithPollingTimeout(10*time.Second)),
+				chromedptest.EvalInto(`document.activeElement && document.activeElement.id`, &focused),
+				chromedptest.EvalInto(`const c = document.getElementById('code'); (c.getAttribute('aria-invalid') || '') + '|' + !!document.getElementById('code-error') + '|' + (c.getAttribute('aria-describedby') || '')`, &codeState),
 			); err != nil {
 				t.Fatalf("chromedp: %v", err)
 			}

@@ -97,11 +97,11 @@ func TestEmbedDynamicPathInABrowser(t *testing.T) {
 	ctx := chromedptest.Context(t)
 	var srcs []string
 	grown := `(() => [...document.querySelectorAll('iframe')].filter(f => f.getBoundingClientRect().height > 200).length)()`
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(customer.URL+"/"),
-		chromedp.WaitVisible(`#host-page`, chromedp.ByID),
-		chromedp.Poll(grown+` === 2`, nil, chromedp.WithPollingTimeout(15*time.Second)),
-		chromedp.Evaluate(`[...document.querySelectorAll('iframe')].map(f => new URL(f.src).pathname)`, &srcs),
+		chromedp.WaitVisible(chromedp.ID(`host-page`)),
+		chromedp.Poll[chromedp.Void](grown+` === 2`, chromedp.WithPollingTimeout(15*time.Second)),
+		chromedptest.EvalInto(`[...document.querySelectorAll('iframe')].map(f => new URL(f.src).pathname)`, &srcs),
 	); err != nil {
 		mu.Lock()
 		defer mu.Unlock()

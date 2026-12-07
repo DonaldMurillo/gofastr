@@ -17,8 +17,10 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/ui"
 	"github.com/DonaldMurillo/gofastr/framework/ui/theme"
 	"github.com/DonaldMurillo/gofastr/framework/uihost"
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 
 	"github.com/DonaldMurillo/gofastr/cmd/gofastr/packages/sitefooter"
+	"github.com/chromedp/cdproto/cdp"
 	"github.com/chromedp/cdproto/page"
 	"github.com/chromedp/chromedp"
 )
@@ -26,7 +28,7 @@ import (
 // front is the first action every measurement tab runs: axetest tabs
 // are background targets (visibilityState hidden), and a hidden tab
 // throttles the page clock, which starves polls and settles.
-var front = page.BringToFront()
+var front = chromedptest.Send(page.BringToFront, cdp.Empty{})
 
 // geometry is what the page JS reports, in CSS pixels.
 type geometry struct {
@@ -89,23 +91,23 @@ Col1:r(f+' .columns > div:nth-child(1)'),Col2:r(f+' .columns > div:nth-child(2)'
 Column:r('main p'),Border:(()=>{const s=getComputedStyle(document.querySelector(f));return s.borderTopColor})(),BorderW:parseFloat(getComputedStyle(document.querySelector(f)).borderTopWidth)})})()`
 	// at opens a fresh tab and measures the page at the given width,
 	// optionally under a forced colour scheme (axetest.Prepare).
-	at := func(width int64, scheme string, act ...chromedp.Action) geometry {
+	at := func(width int64, scheme string, act ...chromedp.Action[chromedp.Void]) geometry {
 		t.Helper()
 		ctx, cancel := axetest.NewTab(t, browser)
 		defer cancel()
-		actions := []chromedp.Action{
+		actions := []chromedp.Action[chromedp.Void]{
 			front,
 			chromedp.EmulateViewport(width, 800),
 			chromedp.Navigate(srv.URL + "/"),
-			chromedp.Poll(`!!window.__gofastr`, nil),
+			chromedp.Poll[chromedp.Void](`!!window.__gofastr`),
 		}
 		if scheme != "" {
 			actions = append(actions, axetest.Prepare(scheme))
 		}
 		actions = append(actions, act...)
 		var raw string
-		actions = append(actions, chromedp.Evaluate(measure, &raw))
-		if err := chromedp.Run(ctx, actions...); err != nil {
+		actions = append(actions, chromedptest.EvalInto(measure, &raw))
+		if err := chromedp.Do(ctx, actions...); err != nil {
 			t.Fatalf("chromedp at %d: %v", width, err)
 		}
 		var g geometry

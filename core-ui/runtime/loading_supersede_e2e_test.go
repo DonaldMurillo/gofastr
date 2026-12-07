@@ -33,31 +33,31 @@ func TestSupersededNavKeepsPark(t *testing.T) {
 			r := newGapRig(t, tpl, "", "/d")
 			ctx := chromedptest.Context(t, chromedptest.Timeout(120*time.Second))
 			warmModule(t, ctx, r)
-			if err := chromedp.Run(ctx,
-				chromedp.Evaluate(`document.getElementById('main').firstChild.__orig = true`, nil),
+			if err := chromedp.Do(ctx,
+				chromedp.Evaluate[chromedp.Void](`document.getElementById('main').firstChild.__orig = true`),
 			); err != nil {
 				t.Fatal(err)
 			}
 			r.hold("/x3")
 			r.hold("/d")
-			if err := chromedp.Run(ctx,
-				chromedp.Click(`#goX3`, chromedp.ByID),
-				chromedp.Poll(`document.getElementById('skeleton') !== null`, new(bool), chromedp.WithPollingTimeout(5*time.Second)),
-				chromedp.Click(`#goD`, chromedp.ByID),
+			if err := chromedp.Do(ctx,
+				chromedp.Click(chromedp.ID(`goX3`)),
+				chromedptest.PollInto(`document.getElementById('skeleton') !== null`, new(bool), chromedp.WithPollingTimeout(5*time.Second)),
+				chromedp.Click(chromedp.ID(`goD`)),
 			); err != nil {
 				t.Fatal(err)
 			}
 			if c.winnerShows {
-				_ = chromedp.Run(ctx, chromedp.Sleep(600*time.Millisecond))
+				_ = chromedp.Do(ctx, chromedp.Sleep(600*time.Millisecond))
 			}
 			r.release("/x3")
-			_ = chromedp.Run(ctx, chromedp.Sleep(600*time.Millisecond))
+			_ = chromedp.Do(ctx, chromedp.Sleep(600*time.Millisecond))
 			r.release("/d")
 			var orig, skeleton bool
-			if err := chromedp.Run(ctx,
+			if err := chromedp.Do(ctx,
 				chromedp.Sleep(600*time.Millisecond),
-				chromedp.Evaluate(`document.getElementById('main').firstChild?.__orig === true`, &orig),
-				chromedp.Evaluate(`document.getElementById('skeleton') !== null`, &skeleton),
+				chromedptest.EvalInto(`document.getElementById('main').firstChild?.__orig === true`, &orig),
+				chromedptest.EvalInto(`document.getElementById('skeleton') !== null`, &skeleton),
 			); err != nil {
 				t.Fatal(err)
 			}
@@ -84,27 +84,27 @@ func TestSweepRestoresUnfilledRegion(t *testing.T) {
 	ctx := chromedptest.Context(t, chromedptest.Timeout(120*time.Second))
 	warmModule(t, ctx, r)
 	var before string
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`document.getElementById('aside').firstChild.__orig = true; document.getElementById('aside').textContent`, &before),
+	if err := chromedp.Do(ctx,
+		chromedptest.EvalInto(`document.getElementById('aside').firstChild.__orig = true; document.getElementById('aside').textContent`, &before),
 	); err != nil {
 		t.Fatal(err)
 	}
 	r.hold("/x3")
-	if err := chromedp.Run(ctx,
-		chromedp.Click(`#goX3`, chromedp.ByID),
-		chromedp.Poll(`document.getElementById('sk-aside') !== null`, new(bool), chromedp.WithPollingTimeout(5*time.Second)),
-		chromedp.Click(`#goD`, chromedp.ByID),
-		chromedp.Poll(`document.getElementById('main').textContent.includes('MAIN-D')`, new(bool), chromedp.WithPollingTimeout(5*time.Second)),
+	if err := chromedp.Do(ctx,
+		chromedp.Click(chromedp.ID(`goX3`)),
+		chromedptest.PollInto(`document.getElementById('sk-aside') !== null`, new(bool), chromedp.WithPollingTimeout(5*time.Second)),
+		chromedp.Click(chromedp.ID(`goD`)),
+		chromedptest.PollInto(`document.getElementById('main').textContent.includes('MAIN-D')`, new(bool), chromedp.WithPollingTimeout(5*time.Second)),
 	); err != nil {
 		t.Fatal(err)
 	}
 	var orig, skeleton bool
 	var aside string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Sleep(500*time.Millisecond),
-		chromedp.Evaluate(`document.getElementById('sk-aside') !== null`, &skeleton),
-		chromedp.Evaluate(`document.getElementById('aside').firstChild?.__orig === true`, &orig),
-		chromedp.Evaluate(`document.getElementById('aside').textContent`, &aside),
+		chromedptest.EvalInto(`document.getElementById('sk-aside') !== null`, &skeleton),
+		chromedptest.EvalInto(`document.getElementById('aside').firstChild?.__orig === true`, &orig),
+		chromedptest.EvalInto(`document.getElementById('aside').textContent`, &aside),
 	); err != nil {
 		t.Fatal(err)
 	}

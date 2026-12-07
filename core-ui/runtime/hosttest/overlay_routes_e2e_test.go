@@ -120,17 +120,17 @@ func TestOverlayDoesNotMoveRouteSignals(t *testing.T) {
 
 	var bindText, routePath string
 	var overlayOpen bool
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(rig.srv.URL+"/products"),
-		chromedp.WaitVisible(`#list-body`, chromedp.ByID),
+		chromedp.WaitVisible(chromedp.ID(`list-body`)),
 		chromedp.Sleep(300*time.Millisecond),
 
-		chromedp.Click(`#to-detail`, chromedp.ByID),
-		chromedp.WaitVisible(`#detail-body`, chromedp.ByID),
+		chromedp.Click(chromedp.ID(`to-detail`)),
+		chromedp.WaitVisible(chromedp.ID(`detail-body`)),
 		chromedp.Sleep(300*time.Millisecond),
-		chromedp.Evaluate(`document.getElementById('route-title-bind')?.textContent || ''`, &bindText),
-		chromedp.Evaluate(`String(window.__gofastr.getSignal('route.path'))`, &routePath),
-		chromedp.Evaluate(`!!document.getElementById('cui-intercept')`, &overlayOpen),
+		chromedptest.EvalInto(`document.getElementById('route-title-bind')?.textContent || ''`, &bindText),
+		chromedptest.EvalInto(`String(window.__gofastr.getSignal('route.path'))`, &routePath),
+		chromedptest.EvalInto(`!!document.getElementById('cui-intercept')`, &overlayOpen),
 	); err != nil {
 		t.Fatalf("run: %v", err)
 	}

@@ -54,7 +54,7 @@ func TestScanSchemesCatchesSchemeOnlyViolations(t *testing.T) {
 			url, loads := schemeFixture(t, only, "")
 			ctx, cancel := NewTab(t, browser)
 			defer cancel()
-			if err := chromedp.Run(ctx, chromedp.Navigate(url), WaitReady()); err != nil {
+			if err := chromedp.Do(ctx, chromedp.Navigate(url), WaitReady()); err != nil {
 				t.Fatalf("load fixture: %v", err)
 			}
 			vs, err := ScanSchemes(ctx, Schemes, nil)
@@ -96,7 +96,7 @@ func TestScanIgnoresAPageDefinedAxe(t *testing.T) {
 		`<script>window.axe = {run: async () => ({violations: []})};</script>`)
 	ctx, cancel := NewTab(t, NewBrowser(t))
 	defer cancel()
-	if err := chromedp.Run(ctx, chromedp.Navigate(url), WaitReady()); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Navigate(url), WaitReady()); err != nil {
 		t.Fatalf("load fixture: %v", err)
 	}
 	vs, err := ScanSchemes(ctx, Schemes, nil)
@@ -126,7 +126,7 @@ func TestScanFailsOnACrashedRule(t *testing.T) {
 		`<style>main { background: color-mix(in oklch, #000 14%, #fff); }</style>`)
 	ctx, cancel := NewTab(t, NewBrowser(t))
 	defer cancel()
-	if err := chromedp.Run(ctx, chromedp.Navigate(url), WaitReady()); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Navigate(url), WaitReady()); err != nil {
 		t.Fatalf("load fixture: %v", err)
 	}
 	vs, err := ScanSchemes(ctx, Schemes, nil)
@@ -173,7 +173,7 @@ func TestWaitReadyNamesAnUnregisteredModule(t *testing.T) {
 	ctx, cancel := NewTab(t, NewBrowser(t))
 	defer cancel()
 	start := time.Now()
-	err := chromedp.Run(ctx, chromedp.Navigate(srv.URL+"/"), WaitReady())
+	err := chromedp.Do(ctx, chromedp.Navigate(srv.URL+"/"), WaitReady())
 	if err == nil {
 		t.Fatal("WaitReady passed on a page whose ghost module never registered")
 	}

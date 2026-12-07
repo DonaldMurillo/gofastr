@@ -42,7 +42,7 @@ func TestAxeAllPagesClean(t *testing.T) {
 	browser := axetest.NewBrowser(t)
 	for _, page := range pages {
 		tab, done := axetest.NewTab(t, browser)
-		if err := chromedp.Run(tab, chromedp.Navigate(base+page), axetest.WaitReady()); err != nil {
+		if err := chromedp.Do(tab, chromedp.Navigate(base+page), axetest.WaitReady()); err != nil {
 			done()
 			t.Fatalf("load %s: %v", page, err)
 		}

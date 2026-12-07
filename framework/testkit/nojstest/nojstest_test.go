@@ -133,7 +133,7 @@ func TestScriptRanIsReported(t *testing.T) {
 	base := serve(t)
 	tab, cancel := chromedp.NewContext(chromedptest.Context(t))
 	defer cancel()
-	if err := chromedp.Run(tab, chromedp.Navigate(base+"/clean")); err != nil {
+	if err := chromedp.Do(tab, chromedp.Navigate(base+"/clean")); err != nil {
 		t.Fatal(err)
 	}
 	ps, err := Inspect(tab)

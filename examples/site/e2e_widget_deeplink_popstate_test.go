@@ -3,6 +3,7 @@ package main
 import (
 	"testing"
 
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 	"github.com/chromedp/chromedp"
 )
 
@@ -34,23 +35,23 @@ func TestE2E_Modal_DeepLinkPopstateCloses(t *testing.T) {
 
 	var urlAfterOpen, urlAfterBack string
 	var openAfterOpen, openAfterBack bool
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/components/modal"),
 		pageReady(),
 		chromedp.WaitVisible(`button[data-cui-open="site-demo-modal"][data-cui-deeplink]`),
 
 		// The deep-linked trigger opens the modal AND records it.
-		chromedp.Evaluate(`document.querySelector('button[data-cui-open="site-demo-modal"][data-cui-deeplink]').click()`, nil),
+		chromedp.Evaluate[chromedp.Void](`document.querySelector('button[data-cui-open="site-demo-modal"][data-cui-deeplink]').click()`),
 		waitFor(`location.search !== '' && `+modal),
-		chromedp.Evaluate(`location.search`, &urlAfterOpen),
-		chromedp.Evaluate(modal, &openAfterOpen),
+		chromedptest.EvalInto(`location.search`, &urlAfterOpen),
+		chromedptest.EvalInto(modal, &openAfterOpen),
 
 		// Back closes it.
-		chromedp.Evaluate(`window.__searchOpen = location.search; history.back()`, nil),
+		chromedp.Evaluate[chromedp.Void](`window.__searchOpen = location.search; history.back()`),
 		waitFor(`location.search !== window.__searchOpen && !`+modal),
 		pageReady(),
-		chromedp.Evaluate(`location.search`, &urlAfterBack),
-		chromedp.Evaluate(modal, &openAfterBack),
+		chromedptest.EvalInto(`location.search`, &urlAfterBack),
+		chromedptest.EvalInto(modal, &openAfterBack),
 	); err != nil {
 		t.Fatal(err)
 	}

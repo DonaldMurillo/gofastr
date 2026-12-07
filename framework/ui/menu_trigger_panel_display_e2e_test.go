@@ -8,6 +8,7 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/framework/testkit/axetest"
 	"github.com/DonaldMurillo/gofastr/framework/ui"
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 )
 
 // This suite pins the COMPUTED display of real menu panels under the
@@ -25,14 +26,14 @@ import (
 
 // menuPanelDisplay reads the computed display of the panel with the
 // given id.
-func menuPanelDisplay(dst *string, id string) chromedp.Action {
-	return chromedp.Evaluate(`getComputedStyle(document.querySelector('#`+id+`')).display`, dst)
+func menuPanelDisplay(dst *string, id string) chromedp.Action[chromedp.Void] {
+	return chromedptest.EvalInto(`getComputedStyle(document.querySelector('#`+id+`')).display`, dst)
 }
 
 // menuPanelDetailsOpen reports the open state of the details carrying
 // the given data-hui-menu value.
-func menuPanelDetailsOpen(dst *string, menu string) chromedp.Action {
-	return chromedp.Evaluate(`String(document.querySelector('details[data-hui-menu="`+menu+`"]').open)`, dst)
+func menuPanelDetailsOpen(dst *string, menu string) chromedp.Action[chromedp.Void] {
+	return chromedptest.EvalInto(`String(document.querySelector('details[data-hui-menu="`+menu+`"]').open)`, dst)
 }
 
 // renderSummaryMenu renders a live summary-path Menu (no
@@ -64,9 +65,9 @@ func TestMenuTriggerPanelDisplay(t *testing.T) {
 	browser := axetest.NewBrowser(t)
 	ctx, cancel := axetest.NewTab(t, browser)
 	defer cancel()
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/"),
-		chromedp.WaitVisible(`#ready`, chromedp.ByID),
+		chromedp.WaitVisible(chromedp.ID(`ready`)),
 		// Hydration + the runtime's scanAndLoadCSS fetch of
 		// /__gofastr/comp/fui-menu.css must both finish before any
 		// computed display is meaningful.
@@ -78,7 +79,7 @@ func TestMenuTriggerPanelDisplay(t *testing.T) {
 	// Trigger path, closed: the summary-less details child carries the
 	// hiding (details[data-hui-menu]:not([open]) rule).
 	var disp string
-	if err := chromedp.Run(ctx, menuPanelDisplay(&disp, "um-panel")); err != nil {
+	if err := chromedp.Do(ctx, menuPanelDisplay(&disp, "um-panel")); err != nil {
 		t.Fatal(err)
 	}
 	if disp != "none" {
@@ -86,7 +87,7 @@ func TestMenuTriggerPanelDisplay(t *testing.T) {
 	}
 
 	// Summary path, closed: the details root carries the hiding.
-	if err := chromedp.Run(ctx, menuPanelDisplay(&disp, "sm-panel")); err != nil {
+	if err := chromedp.Do(ctx, menuPanelDisplay(&disp, "sm-panel")); err != nil {
 		t.Fatal(err)
 	}
 	if disp != "none" {
@@ -98,8 +99,8 @@ func TestMenuTriggerPanelDisplay(t *testing.T) {
 	// summary-less details. The root div never carries [open], so no
 	// closed-panel rule may still match the panel: computed display
 	// must leave "none" (the .ffui-menu__panel rule sets grid).
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`document.querySelector('[data-hui-menu-trigger="um"] button').click()`, nil),
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](`document.querySelector('[data-hui-menu-trigger="um"] button').click()`),
 		chromedp.Sleep(250*time.Millisecond),
 		menuPanelDetailsOpen(&disp, "um"),
 	); err != nil {
@@ -108,7 +109,7 @@ func TestMenuTriggerPanelDisplay(t *testing.T) {
 	if disp != "true" {
 		t.Fatalf("trigger menu open state = %q, want %q (click did not open the details)", disp, "true")
 	}
-	if err := chromedp.Run(ctx, menuPanelDisplay(&disp, "um-panel")); err != nil {
+	if err := chromedp.Do(ctx, menuPanelDisplay(&disp, "um-panel")); err != nil {
 		t.Fatal(err)
 	}
 	if disp == "none" {
@@ -116,8 +117,8 @@ func TestMenuTriggerPanelDisplay(t *testing.T) {
 	}
 
 	// Summary path, open: same contract through the summary toggle.
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`document.querySelector('details[data-hui-menu="sm"] > summary.fui-menu__trigger').click()`, nil),
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](`document.querySelector('details[data-hui-menu="sm"] > summary.fui-menu__trigger').click()`),
 		chromedp.Sleep(250*time.Millisecond),
 		menuPanelDetailsOpen(&disp, "sm"),
 	); err != nil {
@@ -126,7 +127,7 @@ func TestMenuTriggerPanelDisplay(t *testing.T) {
 	if disp != "true" {
 		t.Fatalf("summary menu open state = %q, want %q (click did not open the details)", disp, "true")
 	}
-	if err := chromedp.Run(ctx, menuPanelDisplay(&disp, "sm-panel")); err != nil {
+	if err := chromedp.Do(ctx, menuPanelDisplay(&disp, "sm-panel")); err != nil {
 		t.Fatal(err)
 	}
 	if disp == "none" {
@@ -137,8 +138,8 @@ func TestMenuTriggerPanelDisplay(t *testing.T) {
 // menuPanelVisible reports the browser's own visibility verdict for
 // the panel with the given id (checkVisibility: false for
 // display:none, a content-visibility-hidden ancestor, etc).
-func menuPanelVisible(dst *string, id string) chromedp.Action {
-	return chromedp.Evaluate(`String(document.querySelector('#`+id+`').checkVisibility())`, dst)
+func menuPanelVisible(dst *string, id string) chromedp.Action[chromedp.Void] {
+	return chromedptest.EvalInto(`String(document.querySelector('#`+id+`').checkVisibility())`, dst)
 }
 
 // TestMenuTriggerPanelSubmenuDisplay pins the nested contract: inside an
@@ -159,17 +160,17 @@ func TestMenuTriggerPanelSubmenuDisplay(t *testing.T) {
 	browser := axetest.NewBrowser(t)
 	ctx, cancel := axetest.NewTab(t, browser)
 	defer cancel()
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/"),
-		chromedp.WaitVisible(`#ready`, chromedp.ByID),
+		chromedp.WaitVisible(chromedp.ID(`ready`)),
 		chromedp.Sleep(700*time.Millisecond),
-		chromedp.Evaluate(`document.querySelector('[data-hui-menu-trigger="um"] button').click()`, nil),
+		chromedp.Evaluate[chromedp.Void](`document.querySelector('[data-hui-menu-trigger="um"] button').click()`),
 		chromedp.Sleep(250*time.Millisecond),
 	); err != nil {
 		t.Fatal(err)
 	}
 	var open string
-	if err := chromedp.Run(ctx, menuPanelDetailsOpen(&open, "um")); err != nil {
+	if err := chromedp.Do(ctx, menuPanelDetailsOpen(&open, "um")); err != nil {
 		t.Fatal(err)
 	}
 	if open != "true" {
@@ -180,9 +181,9 @@ func TestMenuTriggerPanelSubmenuDisplay(t *testing.T) {
 	// browser's own verdict — display:none OR the UA sheet's
 	// content-visibility hiding), and its rows are not visible either.
 	var vis, rowVis string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		menuPanelVisible(&vis, "um-panel-sub-1-panel"),
-		chromedp.Evaluate(`String(document.querySelector('#um-panel-sub-1-panel [role="menuitemradio"]').checkVisibility())`, &rowVis),
+		chromedptest.EvalInto(`String(document.querySelector('#um-panel-sub-1-panel [role="menuitemradio"]').checkVisibility())`, &rowVis),
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -194,8 +195,8 @@ func TestMenuTriggerPanelSubmenuDisplay(t *testing.T) {
 	}
 
 	// Open the submenu through its own summary row.
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`document.querySelector('details[data-hui-menu="um-panel-sub-1"] > summary').click()`, nil),
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](`document.querySelector('details[data-hui-menu="um-panel-sub-1"] > summary').click()`),
 		chromedp.Sleep(250*time.Millisecond),
 		menuPanelDetailsOpen(&open, "um-panel-sub-1"),
 	); err != nil {
@@ -205,7 +206,7 @@ func TestMenuTriggerPanelSubmenuDisplay(t *testing.T) {
 		t.Fatalf("submenu open state = %q, want %q (click did not open the submenu)", open, "true")
 	}
 	var disp string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		menuPanelDisplay(&disp, "um-panel-sub-1-panel"),
 		menuPanelVisible(&vis, "um-panel-sub-1-panel"),
 	); err != nil {

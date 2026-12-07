@@ -13,7 +13,6 @@ import (
 	"github.com/DonaldMurillo/gofastr/core-ui/widget"
 	"github.com/DonaldMurillo/gofastr/core/router"
 	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
-	"github.com/chromedp/cdproto/runtime"
 	"github.com/chromedp/chromedp"
 )
 
@@ -88,12 +87,12 @@ func TestSectionMenuRailShowsCollapsedGroups(t *testing.T) {
 		return document.elementFromPoint(r.left + 30, r.top + r.height / 2) === a;
 	})()`
 	var shown, shownAfterClick bool
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL),
-		chromedp.Evaluate(painted, &shown),
+		chromedptest.EvalInto(painted, &shown),
 		// Clicking the rail group's header changes nothing.
-		chromedp.Click(`.cui-section-menu__rail .cui-section-menu__group:last-child > .cui-section-menu__group-summary`, chromedp.ByQuery),
-		chromedp.Evaluate(painted, &shownAfterClick),
+		chromedp.Click(chromedp.CSS(`.cui-section-menu__rail .cui-section-menu__group:last-child > .cui-section-menu__group-summary`)),
+		chromedptest.EvalInto(painted, &shownAfterClick),
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -133,9 +132,9 @@ func TestSectionMenuSwapAtMatchesRow(t *testing.T) {
 		}))
 		ctx := chromedptest.Context(t, chromedptest.WindowSize(int(tc.width), 800))
 		var got map[string]bool
-		if err := chromedp.Run(ctx,
+		if err := chromedp.Do(ctx,
 			chromedp.Navigate(srv.URL),
-			chromedp.Evaluate(`(() => {
+			chromedptest.EvalInto(`(() => {
 				const shown = sel => getComputedStyle(document.querySelector(sel)).display !== 'none';
 				return {rail: shown('.cui-section-menu__rail'), trigger: shown('.cui-sheet-pill')};
 			})()`, &got),
@@ -162,9 +161,9 @@ func TestSectionMenuRailInsetsHeadsAndLinks(t *testing.T) {
 		url := menuPage(t, string(SectionMenu(cfg)), false)
 		ctx := chromedptest.Context(t, chromedptest.WindowSize(1280, 800))
 		var m map[string]float64
-		if err := chromedp.Run(ctx,
+		if err := chromedp.Do(ctx,
 			chromedp.Navigate(url),
-			chromedp.Evaluate(`(() => {
+			chromedptest.EvalInto(`(() => {
 				const rail = document.querySelector('.cui-section-menu__rail');
 				const edge = rail.getBoundingClientRect().left;
 				const left = sel => {
@@ -199,9 +198,9 @@ func TestSectionMenuDotFollowsRTL(t *testing.T) {
 	url := menuPage(t, `<div dir="rtl" style="width:280px">`+string(SectionMenu(sampleMenu()))+`</div>`, false)
 	ctx := chromedptest.Context(t, chromedptest.WindowSize(1280, 800))
 	var m map[string]float64
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(url),
-		chromedp.Evaluate(`(() => {
+		chromedptest.EvalInto(`(() => {
 			const a = document.querySelector('.cui-section-menu__rail [aria-current="page"]');
 			const s = getComputedStyle(a, '::before');
 			return {right: parseFloat(s.right), left: parseFloat(s.left), w: parseFloat(s.width)};
@@ -222,9 +221,9 @@ func TestSectionMenuGroupHeaderPins(t *testing.T) {
 	url := menuPage(t, `<div style="height:420px;display:flex;flex-direction:column">`+string(SectionMenu(cfg))+`</div>`, false)
 	ctx := chromedptest.Context(t, chromedptest.WindowSize(1280, 800))
 	var m map[string]float64
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(url),
-		chromedp.Evaluate(`(() => {
+		chromedptest.EvalInto(`(() => {
 			const body = document.querySelector('.cui-section-menu__rail > .cui-section-menu__body');
 			const groups = body.querySelectorAll('.cui-section-menu__group');
 			body.scrollTop = groups[1].offsetTop - body.offsetTop + 200;
@@ -259,9 +258,9 @@ func TestSectionMenuPillFloats(t *testing.T) {
 			`<div style="height:1500px"></div><p id="end" style="margin:0">end</p>`, false)
 		ctx := chromedptest.Context(t, chromedptest.WindowSize(600, 800))
 		var m map[string]float64
-		if err := chromedp.Run(ctx,
+		if err := chromedp.Do(ctx,
 			chromedp.Navigate(url),
-			chromedp.Evaluate(`(() => {
+			chromedptest.EvalInto(`(() => {
 				const r = document.querySelector('.cui-sheet-pill').getBoundingClientRect();
 				document.documentElement.dir = 'rtl';
 				const rr = document.querySelector('.cui-sheet-pill').getBoundingClientRect();
@@ -319,15 +318,15 @@ func TestSectionMenuFilterHidesNonMatches(t *testing.T) {
 		Empty                        bool
 	}
 	var typed, none, cleared view
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(url),
-		chromedp.SendKeys(`.cui-section-menu__rail .cui-section-menu__filter-input`, "dsl", chromedp.ByQuery),
-		chromedp.Evaluate(state, &typed),
-		chromedp.Evaluate(`(() => { const i = document.querySelector('.cui-section-menu__rail .cui-section-menu__filter-input'); i.value = ''; i.dispatchEvent(new Event('input')); })()`, nil),
-		chromedp.SendKeys(`.cui-section-menu__rail .cui-section-menu__filter-input`, "zzz", chromedp.ByQuery),
-		chromedp.Evaluate(state, &none),
+		chromedp.SendKeys(chromedp.CSS(`.cui-section-menu__rail .cui-section-menu__filter-input`), "dsl"),
+		chromedptest.EvalInto(state, &typed),
+		chromedp.Evaluate[chromedp.Void](`(() => { const i = document.querySelector('.cui-section-menu__rail .cui-section-menu__filter-input'); i.value = ''; i.dispatchEvent(new Event('input')); })()`),
+		chromedp.SendKeys(chromedp.CSS(`.cui-section-menu__rail .cui-section-menu__filter-input`), "zzz"),
+		chromedptest.EvalInto(state, &none),
 		chromedp.KeyEvent("\x1b"),
-		chromedp.Evaluate(state, &cleared),
+		chromedptest.EvalInto(state, &cleared),
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -354,14 +353,14 @@ func TestSectionMenuPillFollowsNavigation(t *testing.T) {
 		return b.querySelector('.cui-sheet-pill__label').textContent + '|' + b.querySelector('.cui-sheet-pill__detail').textContent;
 	})`
 	var first, http, off, fresh string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(url),
-		chromedp.Evaluate(nav+`('/docs/dsl')`, &first),
-		chromedp.Evaluate(nav+`('/docs/http')`, &http),
-		chromedp.Evaluate(nav+`('/elsewhere')`, &off),
+		chromedptest.EvalInto(nav+`('/docs/dsl')`, &first),
+		chromedptest.EvalInto(nav+`('/docs/http')`, &http),
+		chromedptest.EvalInto(nav+`('/elsewhere')`, &off),
 		// A menu the navigation swapped in carries the server's mark
 		// (Entities, Active on a URL its href does not spell).
-		chromedp.Evaluate(nav+`('/docs/entities/42', true)`, &fresh),
+		chromedptest.EvalInto(nav+`('/docs/entities/42', true)`, &fresh),
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -389,10 +388,10 @@ func TestSectionMenuRetainedPillUsesNormalizedCurrentLink(t *testing.T) {
 	t.Cleanup(srv.Close)
 	ctx := chromedptest.Context(t, chromedptest.WindowSize(600, 800))
 	var got struct{ Current, Pill string }
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL),
-		chromedp.Poll(`window.__gofastr?.loadedModules?.sectionmenu && window.__gofastr?.loadedModules?.activelink === true`, nil),
-		chromedp.Evaluate(`(() => {
+		chromedp.Poll[chromedp.Void](`window.__gofastr?.loadedModules?.sectionmenu && window.__gofastr?.loadedModules?.activelink === true`),
+		chromedptest.EvalInto(`(() => {
 			const menu = document.querySelector('.cui-section-menu');
 			history.pushState({}, '', '/gu%C3%ADa');
 			window.dispatchEvent(new CustomEvent('gofastr:navigate', {detail: {path: location.pathname}}));
@@ -418,10 +417,10 @@ func TestSectionMenuCacheRestoreClearsFilter(t *testing.T) {
 	url := menuPage(t, `<div id="slot">`+string(SectionMenu(cfg))+`</div>`, true)
 	ctx := chromedptest.Context(t, chromedptest.WindowSize(1280, 800))
 	var got map[string]string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(url),
-		chromedp.SendKeys(`.cui-section-menu__filter-input`, "dsl", chromedp.ByQuery),
-		chromedp.Evaluate(`(() => {
+		chromedp.SendKeys(chromedp.CSS(`.cui-section-menu__filter-input`), "dsl"),
+		chromedptest.EvalInto(`(() => {
 			const slot = document.getElementById('slot');
 			slot.innerHTML = slot.innerHTML;
 			window.__gofastr._moduleScanners.sectionmenu(slot);
@@ -460,17 +459,17 @@ func TestSectionMenuSheetFilterRestoresGroups(t *testing.T) {
 	const open = `[...document.querySelectorAll('details.cui-section-menu__group')].map(d => d.open ? 'open' : 'shut').join('|')`
 	var before, typed, cleared string
 	var first, second int
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(url),
-		chromedp.Evaluate(`window.__gofastr._moduleScanners.sectionmenu(document.body)`, nil),
-		chromedp.Evaluate(open, &before),
-		chromedp.SendKeys(`.cui-section-menu__filter-input`, "http", chromedp.ByQuery),
-		chromedp.Evaluate(open, &typed),
+		chromedp.Evaluate[chromedp.Void](`window.__gofastr._moduleScanners.sectionmenu(document.body)`),
+		chromedptest.EvalInto(open, &before),
+		chromedp.SendKeys(chromedp.CSS(`.cui-section-menu__filter-input`), "http"),
+		chromedptest.EvalInto(open, &typed),
 		chromedp.KeyEvent(""),
-		chromedp.Evaluate(open, &cleared),
-		chromedp.Evaluate(`window.escapes`, &first),
+		chromedptest.EvalInto(open, &cleared),
+		chromedptest.EvalInto(`window.escapes`, &first),
 		chromedp.KeyEvent(""),
-		chromedp.Evaluate(`window.escapes`, &second),
+		chromedptest.EvalInto(`window.escapes`, &second),
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -494,9 +493,9 @@ func TestSectionMenuSheetRevealsBelowChrome(t *testing.T) {
 	url := menuPage(t, `<div id="box" style="height:320px;overflow:visible">`+string(sectionMenuDrawerSlot{cfg: cfg}.Render())+`</div>`, true)
 	ctx := chromedptest.Context(t, chromedptest.WindowSize(390, 800))
 	var m map[string]float64
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(url+"/here"),
-		chromedp.Evaluate(`new Promise(done => {
+		chromedptest.EvalInto(`new Promise(done => {
 			const box = document.getElementById('box');
 			document.dispatchEvent(new CustomEvent('fui:widget-open', {detail: {root: box}}));
 			let n = 0;
@@ -509,7 +508,7 @@ func TestSectionMenuSheetRevealsBelowChrome(t *testing.T) {
 				done({scrolled: box.scrollTop, gap: a.top - Math.max(bar.bottom, head.bottom), below: box.getBoundingClientRect().bottom - a.bottom});
 			};
 			requestAnimationFrame(tick);
-		})`, &m, func(p *runtime.EvaluateParams) *runtime.EvaluateParams { return p.WithAwaitPromise(true) }),
+		})`, &m, chromedp.EvalAwaitPromise),
 	); err != nil {
 		t.Fatal(err)
 	}

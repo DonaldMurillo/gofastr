@@ -353,12 +353,12 @@ func TestOpenAPISDKJSWireBrowser(t *testing.T) {
 
 	ctx := chromedptest.Context(t)
 	var got string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/"),
-		chromedp.WaitReady("body", chromedp.ByQuery),
-		chromedp.Evaluate(oaJSWireProbe, nil),
-		chromedp.Poll(`!!window.__result`, nil, chromedp.WithPollingTimeout(15*time.Second)),
-		chromedp.Evaluate(`window.__result`, &got),
+		chromedp.WaitReady(chromedp.CSS("body")),
+		chromedp.Evaluate[chromedp.Void](oaJSWireProbe),
+		chromedp.Poll[chromedp.Void](`!!window.__result`, chromedp.WithPollingTimeout(15*time.Second)),
+		chromedptest.EvalInto(`window.__result`, &got),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}

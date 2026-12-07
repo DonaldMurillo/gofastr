@@ -55,10 +55,10 @@ func TestJSSDKKeepsBigIntegers(t *testing.T) {
 		`"s":"x 9007199254740993 \"q\\\" 1","t":"a\"9007199254740993","arr":[9007199254740993, 1,{"k":18446744073709551615}]}`
 	ctx := chromedptest.Context(t)
 	var got string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/"),
-		chromedp.WaitReady("body", chromedp.ByQuery),
-		chromedp.Evaluate(`(async () => {
+		chromedp.WaitReady(chromedp.CSS("body")),
+		chromedp.Evaluate[chromedp.Void](`(async () => {
 			const { Client } = await import('/client.js');
 			window.fetch = async () => new Response(`+fmt.Sprintf("%q", body)+`, { status: 200, headers: { 'Content-Type': 'application/json' } });
 			const api = new Client({ baseURL: location.origin });
@@ -66,9 +66,9 @@ func TestJSSDKKeepsBigIntegers(t *testing.T) {
 			window.__result = JSON.stringify([
 				r.id, r.views, r.neg, r.edge, r.f, r.e, Object.is(r.z, -0), r.big, r.s, r.t, r.arr[0], r.arr[1], r.arr[2].k,
 			].map((v) => typeof v + ':' + String(v)));
-		})().catch((e) => { window.__result = 'fatal: ' + String(e); }); true`, nil),
-		chromedp.Poll(`!!window.__result`, nil, chromedp.WithPollingTimeout(10*time.Second)),
-		chromedp.Evaluate(`window.__result`, &got),
+		})().catch((e) => { window.__result = 'fatal: ' + String(e); }); true`),
+		chromedp.Poll[chromedp.Void](`!!window.__result`, chromedp.WithPollingTimeout(10*time.Second)),
+		chromedptest.EvalInto(`window.__result`, &got),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}

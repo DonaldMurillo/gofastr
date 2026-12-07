@@ -55,9 +55,9 @@ func TestPartFailureRetriesThenErrors(t *testing.T) {
 				release = s.gatePart(t, "/a|aside")
 			}
 			ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
-			if err := chromedp.Run(ctx,
+			if err := chromedp.Do(ctx,
 				chromedp.Navigate(s.srv.URL+"/"),
-				chromedp.WaitVisible(`#goA`, chromedp.ByID),
+				chromedp.WaitVisible(chromedp.ID(`goA`)),
 			); err != nil {
 				t.Fatalf("navigate: %v", err)
 			}
@@ -77,7 +77,7 @@ func TestPartFailureRetriesThenErrors(t *testing.T) {
 			waitContains(t, ctx, `#aside`, tc.want)
 			waitContains(t, ctx, `#rail`, "PART-A-RAIL")
 			var state string
-			if err := chromedp.Run(ctx, chromedp.Evaluate(`document.getElementById('aside').getAttribute('data-cui-loadstate') || ''`, &state)); err != nil {
+			if err := chromedp.Do(ctx, chromedptest.EvalInto(`document.getElementById('aside').getAttribute('data-cui-loadstate') || ''`, &state)); err != nil {
 				t.Fatal(err)
 			}
 			if state != tc.wantState {
@@ -95,7 +95,7 @@ func TestPartFailureRetriesThenErrors(t *testing.T) {
 			// The next navigation that refills the region drops the state.
 			jsClick(t, ctx, `#goB`)
 			waitContains(t, ctx, `#aside`, "PART-B-ASIDE")
-			if err := chromedp.Run(ctx, chromedp.Evaluate(`document.getElementById('aside').getAttribute('data-cui-loadstate') || ''`, &state)); err != nil {
+			if err := chromedp.Do(ctx, chromedptest.EvalInto(`document.getElementById('aside').getAttribute('data-cui-loadstate') || ''`, &state)); err != nil {
 				t.Fatal(err)
 			}
 			if state != "" {

@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 	"github.com/chromedp/chromedp"
 )
 
@@ -45,31 +46,31 @@ func TestE2E_ComboboxPickInsideAForm(t *testing.T) {
 	}
 	formJS := `JSON.stringify(Object.fromEntries(new FormData(document.getElementById('host'))))`
 	var form string
-	if err := chromedp.Run(ctx, chromedp.Evaluate(formJS, &form)); err != nil {
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(formJS, &form)); err != nil {
 		t.Fatal(err)
 	}
 	if form != `{"customer_id":"c1"}` {
 		t.Fatalf("the host form submits %s, want only the hidden value", form)
 	}
-	if err := chromedp.Run(ctx,
-		chromedp.Click(`#pc`, chromedp.ByQuery),
-		chromedp.SendKeys(`#pc`, "gr", chromedp.ByQuery),
+	if err := chromedp.Do(ctx,
+		chromedp.Click(chromedp.CSS(`#pc`)),
+		chromedp.SendKeys(chromedp.CSS(`#pc`), "gr"),
 	); err != nil {
 		t.Fatal(err)
 	}
 	if !pollTrue(ctx, `document.querySelector('#pc-listbox [data-value="c2"]') !== null && document.querySelector('#pc-listbox [data-value="c1"]') === null`) {
 		t.Fatal("the search never swapped the server's rows in")
 	}
-	if err := chromedp.Run(ctx, chromedp.Click(`#pc-listbox [data-value="c2"]`, chromedp.ByQuery)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Click(chromedp.CSS(`#pc-listbox [data-value="c2"]`))); err != nil {
 		t.Fatal(err)
 	}
 	if !pollTrue(ctx, `document.querySelector('[data-hui-combobox-value]').value === 'c2' && document.getElementById('pc').value === 'Grace'`) {
 		t.Fatal("a click did not pick Grace")
 	}
 	// Typing that is not a pick goes back on blur.
-	if err := chromedp.Run(ctx,
-		chromedp.SendKeys(`#pc`, "zz", chromedp.ByQuery),
-		chromedp.Evaluate(`document.getElementById('pc').blur()`, nil),
+	if err := chromedp.Do(ctx,
+		chromedp.SendKeys(chromedp.CSS(`#pc`), "zz"),
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('pc').blur()`),
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -77,8 +78,8 @@ func TestE2E_ComboboxPickInsideAForm(t *testing.T) {
 		t.Fatal("unpicked typing did not go back to the picked label")
 	}
 	// Emptying the input clears the value.
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`(() => { const i = document.getElementById('pc'); i.focus(); i.value = ''; i.blur(); })()`, nil),
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](`(() => { const i = document.getElementById('pc'); i.focus(); i.value = ''; i.blur(); })()`),
 	); err != nil {
 		t.Fatal(err)
 	}

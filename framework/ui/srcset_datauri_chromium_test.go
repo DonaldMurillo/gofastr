@@ -41,11 +41,11 @@ func TestSrcsetDataURICommaInBrowser(t *testing.T) {
 
 	var currentSrc string
 	var naturalWidth int
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL),
-		chromedp.WaitVisible("#a", chromedp.ByID),
-		chromedp.Evaluate(`document.getElementById('a').currentSrc`, &currentSrc),
-		chromedp.Evaluate(`document.getElementById('a').naturalWidth`, &naturalWidth),
+		chromedp.WaitVisible(chromedp.ID("a")),
+		chromedptest.EvalInto(`document.getElementById('a').currentSrc`, &currentSrc),
+		chromedptest.EvalInto(`document.getElementById('a').naturalWidth`, &naturalWidth),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
@@ -80,10 +80,10 @@ func TestSrcsetDataURIPayloadIsNotASecondCandidate(t *testing.T) {
 	ctx := chromedptest.Context(t)
 
 	var currentSrc string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL),
-		chromedp.WaitReady("#a", chromedp.ByID),
-		chromedp.Evaluate(`document.getElementById('a').currentSrc`, &currentSrc),
+		chromedp.WaitReady(chromedp.ID("a")),
+		chromedptest.EvalInto(`document.getElementById('a').currentSrc`, &currentSrc),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}

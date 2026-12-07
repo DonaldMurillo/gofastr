@@ -99,16 +99,16 @@ func startIslandSrv(t *testing.T, method string) *islandSrv {
 
 // leaveAndReturn follows the link to /b and presses Back, then reports
 // how many notes /a shows and whether the document survived.
-func leaveAndReturn(shown *int, sameDoc *bool) chromedp.Tasks {
-	return chromedp.Tasks{
-		chromedp.Click(`#to-b`, chromedp.ByID),
-		chromedp.WaitVisible(`#screen-b`, chromedp.ByID),
-		chromedp.Evaluate(`history.back(); true`, nil),
-		chromedp.WaitVisible(`#screen-a`, chromedp.ByID),
-		chromedp.Sleep(500 * time.Millisecond),
-		chromedp.Evaluate(`document.querySelectorAll('#list .note').length`, shown),
-		chromedp.Evaluate(`window.__stamp === 1`, sameDoc),
-	}
+func leaveAndReturn(shown *int, sameDoc *bool) chromedp.Action[chromedp.Void] {
+	return chromedp.Steps(
+		chromedp.Click(chromedp.ID(`to-b`)),
+		chromedp.WaitVisible(chromedp.ID(`screen-b`)),
+		chromedp.Evaluate[chromedp.Void](`history.back(); true`),
+		chromedp.WaitVisible(chromedp.ID(`screen-a`)),
+		chromedp.Sleep(500*time.Millisecond),
+		chromedptest.EvalInto(`document.querySelectorAll('#list .note').length`, shown),
+		chromedptest.EvalInto(`window.__stamp === 1`, sameDoc),
+	)
 }
 
 // TestBackAfterIslandMutationShowsServerState: a POST island RPC adds a
@@ -125,12 +125,12 @@ func TestBackAfterIslandMutationShowsServerState(t *testing.T) {
 			ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
 			var shown int
 			var sameDoc bool
-			if err := chromedp.Run(ctx,
+			if err := chromedp.Do(ctx,
 				chromedp.Navigate(s.srv.URL+"/a"),
-				chromedp.WaitVisible(`#screen-a`, chromedp.ByID),
-				chromedp.Evaluate(`window.__stamp = 1; true`, nil),
-				chromedp.Click(`#add`, chromedp.ByID),
-				chromedp.Poll(`document.querySelectorAll('#list .note').length === 1`, nil),
+				chromedp.WaitVisible(chromedp.ID(`screen-a`)),
+				chromedp.Evaluate[chromedp.Void](`window.__stamp = 1; true`),
+				chromedp.Click(chromedp.ID(`add`)),
+				chromedp.Poll[chromedp.Void](`document.querySelectorAll('#list .note').length === 1`),
 				leaveAndReturn(&shown, &sameDoc),
 			); err != nil {
 				t.Fatal(err)
@@ -160,13 +160,13 @@ func TestBackAfterActionShowsServerState(t *testing.T) {
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
 	var shown int
 	var sameDoc bool
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(s.srv.URL+"/a"),
-		chromedp.WaitVisible(`#screen-a`, chromedp.ByID),
-		chromedp.Evaluate(`window.__stamp = 1; window.__gofastr.loadModule('action').then(() => { window.__gofastr.action.bind(document.getElementById('pin'), { endpoint: '/rpc/pin' }); window.__armed = true; }); true`, nil),
-		chromedp.Poll(`window.__armed === true`, nil),
-		chromedp.Click(`#pin`, chromedp.ByID),
-		chromedp.Poll(`document.getElementById('pin').getAttribute('data-state') === 'committed'`, nil),
+		chromedp.WaitVisible(chromedp.ID(`screen-a`)),
+		chromedp.Evaluate[chromedp.Void](`window.__stamp = 1; window.__gofastr.loadModule('action').then(() => { window.__gofastr.action.bind(document.getElementById('pin'), { endpoint: '/rpc/pin' }); window.__armed = true; }); true`),
+		chromedp.Poll[chromedp.Void](`window.__armed === true`),
+		chromedp.Click(chromedp.ID(`pin`)),
+		chromedp.Poll[chromedp.Void](`document.getElementById('pin').getAttribute('data-state') === 'committed'`),
 		leaveAndReturn(&shown, &sameDoc),
 	); err != nil {
 		t.Fatal(err)

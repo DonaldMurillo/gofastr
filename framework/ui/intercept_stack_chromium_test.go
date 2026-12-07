@@ -20,6 +20,7 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/core-ui/app"
 	"github.com/DonaldMurillo/gofastr/framework/ui/theme"
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 )
 
 // interceptStackPage draws the markup the intercept module mounts for
@@ -100,15 +101,13 @@ func interceptStackBrowser(t *testing.T, as ...string) context.Context {
 			chromedp.WSURLReadTimeout(90*time.Second),
 			chromedp.NoSandbox, chromedp.WindowSize(1280, 800))...)
 	t.Cleanup(cancelAlloc)
-	ctx, cancel := chromedp.NewContext(allocCtx, chromedp.WithBrowserOption(chromedp.WithDialTimeout(90*time.Second)))
+	ctx, cancel := chromedp.NewContext(allocCtx)
 	t.Cleanup(cancel)
 	ctx, cancelTimeout := context.WithTimeout(ctx, 60*time.Second)
 	t.Cleanup(cancelTimeout)
-	if err := chromedp.Run(ctx,
-		chromedp.ActionFunc(func(ctx context.Context) error {
-			return emulation.SetEmulatedMedia().
-				WithFeatures([]*emulation.MediaFeature{{Name: "prefers-reduced-motion", Value: "reduce"}}).
-				Do(ctx)
+	if err := chromedp.Do(ctx,
+		chromedp.Func(func(ctx context.Context, _ *chromedp.Target) error {
+			return chromedp.Do(ctx, chromedptest.Send(emulation.SetEmulatedMedia, emulation.SetEmulatedMediaParams{Features: []*emulation.MediaFeature{{Name: "prefers-reduced-motion", Value: "reduce"}}}))
 		}),
 		chromedp.Navigate(srv.URL),
 	); err != nil {
@@ -122,9 +121,9 @@ func TestInterceptDrawersStackOverlapped(t *testing.T) {
 	const probe = interceptStackProbe
 	var got interceptStackBoxes
 	var shot []byte
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(probe, &got),
-		chromedp.CaptureScreenshot(&shot),
+	if err := chromedp.Do(ctx,
+		chromedptest.EvalInto(probe, &got),
+		chromedptest.Into(&shot, chromedp.CaptureScreenshot()),
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -166,7 +165,7 @@ func TestInterceptDrawersStackOverlapped(t *testing.T) {
 	}
 	interceptStackShots(t, ctx, "")
 
-	if err := chromedp.Run(ctx, chromedp.EmulateViewport(390, 844), chromedp.Evaluate(probe, &got)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.EmulateViewport(390, 844), chromedptest.EvalInto(probe, &got)); err != nil {
 		t.Fatal(err)
 	}
 	for i, l := range got.Layers {
@@ -191,9 +190,9 @@ func interceptStackShots(t *testing.T, ctx context.Context, suffix string) {
 	}
 	for _, scheme := range []string{"light", "dark"} {
 		var buf []byte
-		if err := chromedp.Run(ctx,
-			chromedp.Evaluate(`document.documentElement.setAttribute('data-color-scheme', '`+scheme+`')`, nil),
-			chromedp.CaptureScreenshot(&buf),
+		if err := chromedp.Do(ctx,
+			chromedp.Evaluate[chromedp.Void](`document.documentElement.setAttribute('data-color-scheme', '`+scheme+`')`),
+			chromedptest.Into(&buf, chromedp.CaptureScreenshot()),
 		); err != nil {
 			t.Fatal(err)
 		}
@@ -203,7 +202,7 @@ func interceptStackShots(t *testing.T, ctx context.Context, suffix string) {
 		}
 		t.Logf("screenshot: %s", name)
 	}
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`document.documentElement.setAttribute('data-color-scheme', 'light')`, nil)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`document.documentElement.setAttribute('data-color-scheme', 'light')`)); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -214,7 +213,7 @@ func interceptStackShots(t *testing.T, ctx context.Context, suffix string) {
 func TestInterceptMixedStackDocksEachLayer(t *testing.T) {
 	ctx := interceptStackBrowser(t, "drawer", "sheet", "sheet")
 	var got interceptStackBoxes
-	if err := chromedp.Run(ctx, chromedp.Evaluate(interceptStackProbe, &got)); err != nil {
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(interceptStackProbe, &got)); err != nil {
 		t.Fatal(err)
 	}
 	if len(got.Layers) != 3 {

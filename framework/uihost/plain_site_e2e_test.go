@@ -116,11 +116,11 @@ func TestPlainSiteShipsCoreOnly(t *testing.T) {
 		chromedptest.Timeout(60*time.Second),
 		chromedptest.AllocatorOptions(chromedp.ExecPath(execPath)),
 	)
-	_ = chromedp.Run(ctx, network.Enable())
+	_ = chromedp.Do(ctx, chromedptest.Send(network.Enable, network.EnableParams{}))
 
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(obs.URL+"/"),
-		chromedp.WaitVisible(`#goAbout`, chromedp.ByID),
+		chromedp.WaitVisible(chromedp.ID(`goAbout`)),
 	); err != nil {
 		t.Fatalf("navigate home: %v", err)
 	}
@@ -131,14 +131,14 @@ func TestPlainSiteShipsCoreOnly(t *testing.T) {
 	// gofastr:transition event is counted. The runtime once wrapped
 	// every swap in a view transition unconditionally; this is the
 	// guard against that returning.
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`(() => {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`(() => {
 		window.__vtEvents = 0;
 		document.addEventListener('gofastr:transition', () => window.__vtEvents++);
 		window.__svtCalls = 0;
 		const orig = document.startViewTransition;
 		if (orig) document.startViewTransition = function (cb) { window.__svtCalls++; return orig.call(this, cb); };
 		return true;
-	})()`, nil)); err != nil {
+	})()`)); err != nil {
 		t.Fatalf("arm view-transition probes: %v", err)
 	}
 	// Click between the two plain pages, then into and out of the
@@ -150,16 +150,16 @@ func TestPlainSiteShipsCoreOnly(t *testing.T) {
 		{"#goHome2", "HOME"},
 	} {
 		var ok bool
-		if err := chromedp.Run(ctx,
-			chromedp.Click(step.link, chromedp.ByID),
-			chromedp.Poll(`document.getElementById('mk-`+step.marker+`') !== null`, &ok, chromedp.WithPollingTimeout(15*time.Second)),
+		if err := chromedp.Do(ctx,
+			chromedp.Click(chromedp.ID(step.link)),
+			chromedptest.PollInto(`document.getElementById('mk-`+step.marker+`') !== null`, &ok, chromedp.WithPollingTimeout(15*time.Second)),
 		); err != nil {
 			t.Fatalf("click %s: %v", step.link, err)
 		}
 	}
 
 	var vtCounts []float64
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`[window.__vtEvents, window.__svtCalls]`, &vtCounts)); err != nil {
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(`[window.__vtEvents, window.__svtCalls]`, &vtCounts)); err != nil {
 		t.Fatalf("read view-transition probes: %v", err)
 	}
 	if len(vtCounts) != 2 || vtCounts[0] != 0 || vtCounts[1] != 0 {

@@ -1227,18 +1227,18 @@ Stop after world_get confirms the app config, both entities, the home page, and 
 	ctx := chromedptest.Context(t)
 	var shot []byte
 	var renderedBody string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.EmulateViewport(1280, 900),
 		chromedp.Navigate(srv.URL+"/"),
-		chromedp.WaitVisible(`h1`, chromedp.ByQuery),
+		chromedp.WaitVisible(chromedp.CSS(`h1`)),
 		// Widget chrome is SSR-inlined from the server's initial empty world;
 		// hydration must replace it with the current journal/snapshot state.
-		chromedp.WaitVisible(`.kiln-msg-user`, chromedp.ByQuery),
-		chromedp.Poll(`document.querySelector('.kiln-panel-snapshot')?.textContent.includes('2 entities')`, nil,
+		chromedp.WaitVisible(chromedp.CSS(`.kiln-msg-user`)),
+		chromedp.Poll[chromedp.Void](`document.querySelector('.kiln-panel-snapshot')?.textContent.includes('2 entities')`,
 			chromedp.WithPollingInterval(100*time.Millisecond)),
-		chromedp.Text(`body`, &renderedBody, chromedp.ByQuery),
-		chromedp.Evaluate(`window.scrollTo(0, 0)`, nil),
-		chromedp.FullScreenshot(&shot, 90),
+		chromedptest.Into(&renderedBody, chromedp.Text(chromedp.CSS(`body`))),
+		chromedp.Evaluate[chromedp.Void](`window.scrollTo(0, 0)`),
+		chromedptest.Into(&shot, chromedp.FullScreenshot(90)),
 	); err != nil {
 		t.Fatalf("render OMP-built page: %v", err)
 	}

@@ -15,6 +15,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/examples/site/sitefooter"
 	"github.com/DonaldMurillo/gofastr/framework/ui/theme"
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 )
 
 // TestSiteFooterLinkTargetsAt390 pins #257: at a phone viewport, every
@@ -73,10 +74,10 @@ func TestSiteFooterLinkTargetsAt390(t *testing.T) {
 	ctx := siteBrowserCtx(t)
 	var heights []float64
 	measure := `Array.from(document.querySelectorAll("li a")).map(a => a.getBoundingClientRect().height)`
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.EmulateViewport(390, 844),
 		chromedp.Navigate("file://"+file),
-		chromedp.Evaluate(measure, &heights),
+		chromedptest.EvalInto(measure, &heights),
 	); err != nil {
 		t.Fatal(err)
 	}

@@ -57,21 +57,21 @@ func TestDispatchRPC_ConfirmCancelDoesNotAbortInFlight(t *testing.T) {
 
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 	var sigVal any
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/"),
-		chromedp.WaitVisible(`#b`, chromedp.ByID),
+		chromedp.WaitVisible(chromedp.ID(`b`)),
 		// Click 1: confirm=true → slow RPC enters flight. The ask is
 		// async (the confirm module loads first), so wait until click 1
 		// has asked before swapping the answer.
-		chromedp.Evaluate(`window.confirm=function(){window.__asked=1;return true;};`, nil),
-		chromedp.Click(`#b`, chromedp.ByID),
-		chromedp.Poll(`window.__asked === 1`, nil),
+		chromedp.Evaluate[chromedp.Void](`window.confirm=function(){window.__asked=1;return true;};`),
+		chromedp.Click(chromedp.ID(`b`)),
+		chromedp.Poll[chromedp.Void](`window.__asked === 1`),
 		// Click 2 while click 1 is still in flight: confirm=false → cancel.
-		chromedp.Evaluate(`window.confirm=function(){return false;};`, nil),
-		chromedp.Click(`#b`, chromedp.ByID),
+		chromedp.Evaluate[chromedp.Void](`window.confirm=function(){return false;};`),
+		chromedp.Click(chromedp.ID(`b`)),
 		// Let the slow /rpc/slow finish.
 		chromedp.Sleep(1500*time.Millisecond),
-		chromedp.Evaluate(`window.__gofastr?._signals?.["sig"]?.value`, &sigVal),
+		chromedptest.EvalInto(`window.__gofastr?._signals?.["sig"]?.value`, &sigVal),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}

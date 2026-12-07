@@ -81,17 +81,17 @@ func TestNativeForm_UnadornedFormSubmitsNatively(t *testing.T) {
 	var url string
 	var cookies string
 	var beforeShot, afterShot []byte
-	err := chromedp.Run(chCtx,
+	err := chromedp.Do(chCtx,
 		chromedp.Navigate(srv.URL+"/"),
-		chromedp.WaitVisible(`#go`, chromedp.ByID),
-		chromedp.SendKeys(`#email`, "alice@example.com", chromedp.ByID),
-		chromedp.SendKeys(`#password`, "hunter22", chromedp.ByID),
-		chromedp.FullScreenshot(&beforeShot, 90),
-		chromedp.Click(`#go`, chromedp.ByID),
-		chromedp.WaitVisible(`#landed`, chromedp.ByID),
-		chromedp.Evaluate(`window.location.pathname`, &url),
-		chromedp.Evaluate(`document.cookie`, &cookies),
-		chromedp.FullScreenshot(&afterShot, 90),
+		chromedp.WaitVisible(chromedp.ID(`go`)),
+		chromedp.SendKeys(chromedp.ID(`email`), "alice@example.com"),
+		chromedp.SendKeys(chromedp.ID(`password`), "hunter22"),
+		chromedptest.Into(&beforeShot, chromedp.FullScreenshot(90)),
+		chromedp.Click(chromedp.ID(`go`)),
+		chromedp.WaitVisible(chromedp.ID(`landed`)),
+		chromedptest.EvalInto(`window.location.pathname`, &url),
+		chromedptest.EvalInto(`document.cookie`, &cookies),
+		chromedptest.Into(&afterShot, chromedp.FullScreenshot(90)),
 	)
 	if err != nil {
 		t.Fatalf("chromedp: %v", err)

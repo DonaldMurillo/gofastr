@@ -58,24 +58,24 @@ local: () => {window.localClicks++;}});</script></body></html>`)
 			ctx := chromedptest.Context(t, chromedptest.Timeout(45*time.Second))
 			var mounts, localClicks int
 			var notice bool
-			if err := chromedp.Run(ctx,
+			if err := chromedp.Do(ctx,
 				chromedp.Navigate(srv.URL),
-				chromedp.Poll(`document.readyState === 'complete' && !!window.__gofastr.loadedModules.actionloader`, nil),
+				chromedp.Poll[chromedp.Void](`document.readyState === 'complete' && !!window.__gofastr.loadedModules.actionloader`),
 				chromedp.Click("#save"),
-				chromedp.Poll(`window.saved === true`, nil),
-				chromedp.Evaluate(`document.body.innerText.includes('Needs the Go server.')`, &notice),
+				chromedp.Poll[chromedp.Void](`window.saved === true`),
+				chromedptest.EvalInto(`document.body.innerText.includes('Needs the Go server.')`, &notice),
 				chromedp.Click("#local"),
-				chromedp.Evaluate(`window.localClicks`, &localClicks),
+				chromedptest.EvalInto(`window.localClicks`, &localClicks),
 				// The URL moves before the swap does. Inserting on the URL
 				// alone landed in the page being replaced about one run in
 				// five, and the swap took the late component with it (its
 				// module loaded, its mount never ran). gofastr:navigate is
 				// the runtime's word that the new page is in.
-				chromedp.Evaluate(`window.addEventListener('gofastr:navigate', () => { window.naved = true; }, {once: true})`, nil),
+				chromedp.Evaluate[chromedp.Void](`window.addEventListener('gofastr:navigate', () => { window.naved = true; }, {once: true})`),
 				chromedp.Click("#next"),
-				chromedp.Poll(`window.naved === true && location.pathname === '/next'`, nil),
-				chromedp.Evaluate(`document.getElementById('insert').innerHTML = '<div data-component="late-comp"><i data-action-mount="mount"></i></div>'`, nil),
-				chromedp.Poll(`window.lateLoaded === true`, nil),
+				chromedp.Poll[chromedp.Void](`window.naved === true && location.pathname === '/next'`),
+				chromedp.Evaluate[chromedp.Void](`document.getElementById('insert').innerHTML = '<div data-component="late-comp"><i data-action-mount="mount"></i></div>'`),
+				chromedp.Poll[chromedp.Void](`window.lateLoaded === true`),
 			); err != nil {
 				t.Fatal(err)
 			}
@@ -85,13 +85,13 @@ local: () => {window.localClicks++;}});</script></body></html>`)
 			wantMounts, wantPosts := int32(3), int32(4)
 			if static {
 				wantMounts, wantPosts = 0, 0
-				if err := chromedp.Run(ctx, chromedp.Sleep(150*time.Millisecond)); err != nil {
+				if err := chromedp.Do(ctx, chromedp.Sleep(150*time.Millisecond)); err != nil {
 					t.Fatal(err)
 				}
 			}
 			deadline := time.Now().Add(10 * time.Second)
 			for {
-				if err := chromedp.Run(ctx, chromedp.Evaluate(`window.mounts`, &mounts)); err != nil {
+				if err := chromedp.Do(ctx, chromedptest.EvalInto(`window.mounts`, &mounts)); err != nil {
 					t.Fatal(err)
 				}
 				if static || (int32(mounts) >= wantMounts && posts.Load() >= wantPosts) || time.Now().After(deadline) {

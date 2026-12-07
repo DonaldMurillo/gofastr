@@ -141,15 +141,15 @@ func TestHoverPrefetchServesClick(t *testing.T) {
 	srv, requests := newPreloadSite(t)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/hub"),
-		chromedp.WaitVisible(`#hub-screen`, chromedp.ByID),
+		chromedp.WaitVisible(chromedp.ID(`hub-screen`)),
 		chromedp.Sleep(500*time.Millisecond), // module load + eager idle pass
 		// Hover the detail link, give the prefetch a beat, then click.
-		chromedp.Evaluate(`document.getElementById('to-detail').dispatchEvent(new PointerEvent('pointerover', {bubbles: true}))`, nil),
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('to-detail').dispatchEvent(new PointerEvent('pointerover', {bubbles: true}))`),
 		chromedp.Sleep(400*time.Millisecond),
-		chromedp.Click(`#to-detail`, chromedp.ByID),
-		chromedp.WaitVisible(`#detail-screen`, chromedp.ByID),
+		chromedp.Click(chromedp.ID(`to-detail`)),
+		chromedp.WaitVisible(chromedp.ID(`detail-screen`)),
 		// Hover the intercepting route's link too, must NOT prefetch.
 		chromedp.Sleep(200*time.Millisecond),
 	); err != nil {
@@ -179,15 +179,15 @@ func TestPrefetchedRedirectNotCached(t *testing.T) {
 	srv, requests := newPreloadSite(t)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 	var path string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/hub"),
-		chromedp.WaitVisible(`#hub-screen`, chromedp.ByID),
+		chromedp.WaitVisible(chromedp.ID(`hub-screen`)),
 		chromedp.Sleep(400*time.Millisecond),
-		chromedp.Evaluate(`document.getElementById('to-moved').dispatchEvent(new PointerEvent('pointerover', {bubbles: true}))`, nil),
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('to-moved').dispatchEvent(new PointerEvent('pointerover', {bubbles: true}))`),
 		chromedp.Sleep(400*time.Millisecond),
-		chromedp.Click(`#to-moved`, chromedp.ByID),
-		chromedp.WaitVisible(`#detail-screen`, chromedp.ByID),
-		chromedp.Evaluate(`location.pathname`, &path),
+		chromedp.Click(chromedp.ID(`to-moved`)),
+		chromedp.WaitVisible(chromedp.ID(`detail-screen`)),
+		chromedptest.EvalInto(`location.pathname`, &path),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
@@ -203,11 +203,11 @@ func TestInterceptedRouteNeverPrefetched(t *testing.T) {
 	srv, requests := newPreloadSite(t)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/hub"),
-		chromedp.WaitVisible(`#hub-screen`, chromedp.ByID),
+		chromedp.WaitVisible(chromedp.ID(`hub-screen`)),
 		chromedp.Sleep(400*time.Millisecond),
-		chromedp.Evaluate(`document.getElementById('to-pop').dispatchEvent(new PointerEvent('pointerover', {bubbles: true}))`, nil),
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('to-pop').dispatchEvent(new PointerEvent('pointerover', {bubbles: true}))`),
 		chromedp.Sleep(400*time.Millisecond),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
@@ -224,15 +224,15 @@ func TestPrefetchTTLExpiryRefetches(t *testing.T) {
 	srv, requests := newPreloadSite(t)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/hub"),
-		chromedp.WaitVisible(`#hub-screen`, chromedp.ByID),
+		chromedp.WaitVisible(chromedp.ID(`hub-screen`)),
 		chromedp.Sleep(400*time.Millisecond),
-		chromedp.Evaluate(`__gofastr._preloadTTLms = 50`, nil),
-		chromedp.Evaluate(`document.getElementById('to-detail').dispatchEvent(new PointerEvent('pointerover', {bubbles: true}))`, nil),
+		chromedp.Evaluate[chromedp.Void](`__gofastr._preloadTTLms = 50`),
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('to-detail').dispatchEvent(new PointerEvent('pointerover', {bubbles: true}))`),
 		chromedp.Sleep(500*time.Millisecond), // > TTL
-		chromedp.Click(`#to-detail`, chromedp.ByID),
-		chromedp.WaitVisible(`#detail-screen`, chromedp.ByID),
+		chromedp.Click(chromedp.ID(`to-detail`)),
+		chromedp.WaitVisible(chromedp.ID(`detail-screen`)),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
@@ -248,15 +248,15 @@ func TestInvalidateEvictsPrefetched(t *testing.T) {
 	srv, requests := newPreloadSite(t)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/hub"),
-		chromedp.WaitVisible(`#hub-screen`, chromedp.ByID),
+		chromedp.WaitVisible(chromedp.ID(`hub-screen`)),
 		chromedp.Sleep(400*time.Millisecond),
-		chromedp.Evaluate(`document.getElementById('to-detail').dispatchEvent(new PointerEvent('pointerover', {bubbles: true}))`, nil),
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('to-detail').dispatchEvent(new PointerEvent('pointerover', {bubbles: true}))`),
 		chromedp.Sleep(400*time.Millisecond),
-		chromedp.Evaluate(`__gofastr.invalidate('/detail')`, nil),
-		chromedp.Click(`#to-detail`, chromedp.ByID),
-		chromedp.WaitVisible(`#detail-screen`, chromedp.ByID),
+		chromedp.Evaluate[chromedp.Void](`__gofastr.invalidate('/detail')`),
+		chromedp.Click(chromedp.ID(`to-detail`)),
+		chromedp.WaitVisible(chromedp.ID(`detail-screen`)),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}

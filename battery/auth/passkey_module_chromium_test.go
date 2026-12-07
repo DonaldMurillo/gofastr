@@ -11,7 +11,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/chromedp/cdproto/runtime"
 	"github.com/chromedp/chromedp"
 
 	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
@@ -147,21 +146,21 @@ func TestPasskeyModuleRules(t *testing.T) {
 	go func() { _ = srv.Serve(ln) }()
 	t.Cleanup(func() { _ = srv.Close() })
 	ctx := chromedptest.Context(t)
-	wait := func(expr string) chromedp.Action {
-		return chromedp.Poll(expr, nil, chromedp.WithPollingTimeout(10*time.Second))
+	wait := func(expr string) chromedp.Action[chromedp.Void] {
+		return chromedp.Poll[chromedp.Void](expr, chromedp.WithPollingTimeout(10*time.Second))
 	}
 
 	// A button sign-in withdraws the waiting autofill request, and once it
 	// signed in the request is not started again on the page it leaves.
 	var options, aborts int
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(origin+"/signin"),
 		wait(`window.calls.filter(c => c.endsWith('/login/options')).length === 1 && !document.getElementById('in').hidden`),
-		chromedp.Click(`#in`, chromedp.ByQuery),
+		chromedp.Click(chromedp.CSS(`#in`)),
 		wait(`window.navs.length === 1`),
 		chromedp.Sleep(300*time.Millisecond),
-		chromedp.Evaluate(`window.calls.filter(c => c.endsWith('/login/options')).length`, &options),
-		chromedp.Evaluate(`window.aborts`, &aborts),
+		chromedptest.EvalInto(`window.calls.filter(c => c.endsWith('/login/options')).length`, &options),
+		chromedptest.EvalInto(`window.aborts`, &aborts),
 	); err != nil {
 		t.Fatalf("sign-in: %v", err)
 	}
@@ -175,17 +174,17 @@ func TestPasskeyModuleRules(t *testing.T) {
 	// The silent create runs once per tab session, not on every load, and
 	// once it saved a passkey the password manager gets the fresh list.
 	var registers int
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(origin+"/upgrade"),
 		wait(`window.calls.includes('/auth/passkey/register')`),
 		wait(`window.accepted.includes(1)`),
 		chromedp.Reload(),
 		wait(`!!window.__gofastr.loadedModules && window.__gofastr.loadedModules.passkey`),
 		chromedp.Sleep(300*time.Millisecond),
-		chromedp.Evaluate(`window.calls.filter(c => c.endsWith('/register/options')).length`, &registers),
+		chromedptest.EvalInto(`window.calls.filter(c => c.endsWith('/register/options')).length`, &registers),
 	); err != nil {
 		var calls []string
-		_ = chromedp.Run(ctx, chromedp.Evaluate(`window.calls`, &calls))
+		_ = chromedp.Do(ctx, chromedptest.EvalInto(`window.calls`, &calls))
 		t.Fatalf("upgrade: %v (calls %v)", err, calls)
 	}
 	if registers != 0 {
@@ -195,13 +194,13 @@ func TestPasskeyModuleRules(t *testing.T) {
 	// InvalidStateError means an excluded credential only for a create;
 	// a step-up that hits it shows the browser's own message.
 	var toasts []string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(origin+"/reauth"),
 		wait(`!document.getElementById('re').hidden`),
-		chromedp.Evaluate(`window.getError = 'InvalidStateError'`, nil),
-		chromedp.Click(`#re`, chromedp.ByQuery),
+		chromedp.Evaluate[chromedp.Void](`window.getError = 'InvalidStateError'`),
+		chromedp.Click(chromedp.CSS(`#re`)),
 		wait(`window.toasts.length === 1`),
-		chromedp.Evaluate(`window.toasts`, &toasts),
+		chromedptest.EvalInto(`window.toasts`, &toasts),
 	); err != nil {
 		t.Fatalf("reauth: %v", err)
 	}
@@ -211,12 +210,12 @@ func TestPasskeyModuleRules(t *testing.T) {
 
 	// Autofill's options say so, and the button's do not.
 	var bodies []string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(origin+"/signin"),
 		wait(`window.calls.filter(c => c.endsWith('/login/options')).length === 1 && !document.getElementById('in').hidden`),
-		chromedp.Click(`#in`, chromedp.ByQuery),
+		chromedp.Click(chromedp.CSS(`#in`)),
 		wait(`window.navs.length === 1`),
-		chromedp.Evaluate(`window.bodies.filter(b => b.startsWith('/auth/passkey/login/options'))`, &bodies),
+		chromedptest.EvalInto(`window.bodies.filter(b => b.startsWith('/auth/passkey/login/options'))`, &bodies),
 	); err != nil {
 		t.Fatalf("options bodies: %v", err)
 	}
@@ -226,10 +225,10 @@ func TestPasskeyModuleRules(t *testing.T) {
 
 	// The waiting autofill request is renewed before its challenge expires.
 	var renewals int
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(origin+"/renew"),
 		wait(`window.calls.filter(c => c.endsWith('/login/options')).length >= 3`),
-		chromedp.Evaluate(`window.calls.filter(c => c.endsWith('/login/options')).length`, &renewals),
+		chromedptest.EvalInto(`window.calls.filter(c => c.endsWith('/login/options')).length`, &renewals),
 	); err != nil {
 		t.Fatalf("renew: %v (requests %d)", err, renewals)
 	}
@@ -237,11 +236,11 @@ func TestPasskeyModuleRules(t *testing.T) {
 	// A device that reports no platform authenticator and no hybrid
 	// transport may still hold a security key: the add button shows.
 	var addShown bool
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(origin+"/add"),
 		wait(`!!window.__gofastr.loadedModules && window.__gofastr.loadedModules.passkey`),
 		chromedp.Sleep(200*time.Millisecond),
-		chromedp.Evaluate(`!document.getElementById('add').hidden`, &addShown),
+		chromedptest.EvalInto(`!document.getElementById('add').hidden`, &addShown),
 	); err != nil {
 		t.Fatalf("add: %v", err)
 	}
@@ -253,14 +252,14 @@ func TestPasskeyModuleRules(t *testing.T) {
 	// password manager; another 404 leaves it.
 	for reason, want := range map[string]int{"passkey_unknown_credential": 1, "not_found": 0} {
 		var signals int
-		if err := chromedp.Run(ctx,
+		if err := chromedp.Do(ctx,
 			chromedp.Navigate(origin+"/unknown"),
 			wait(`!document.getElementById('in').hidden`),
-			chromedp.Evaluate(`window.loginReason = `+fmt.Sprintf("%q", reason), nil),
-			chromedp.Click(`#in`, chromedp.ByQuery),
+			chromedp.Evaluate[chromedp.Void](`window.loginReason = `+fmt.Sprintf("%q", reason)),
+			chromedp.Click(chromedp.CSS(`#in`)),
 			wait(`window.toasts.length === 1`),
 			chromedp.Sleep(100*time.Millisecond),
-			chromedp.Evaluate(`window.signals.length`, &signals),
+			chromedptest.EvalInto(`window.signals.length`, &signals),
 		); err != nil {
 			t.Fatalf("404 %s: %v", reason, err)
 		}
@@ -271,14 +270,14 @@ func TestPasskeyModuleRules(t *testing.T) {
 
 	// Asked for a step-up, adding a passkey runs one and sends its proof.
 	var seq []string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(origin+"/guarded"),
 		wait(`!document.getElementById('add').hidden`),
-		chromedp.Click(`#add`, chromedp.ByQuery),
+		chromedp.Click(chromedp.CSS(`#add`)),
 		// The add is done once it re-renders the page.
 		wait(`window.navs.length === 1`),
 		chromedp.Sleep(200*time.Millisecond),
-		chromedp.Evaluate(`window.bodies.filter(b => !b.startsWith('/auth/passkey/list')).map(b => b.split(' ')[0] + (b.includes('"proof":"p"') ? '+proof' : '') + (b.includes('"binding":"B"') ? '+binding' : ''))`, &seq),
+		chromedptest.EvalInto(`window.bodies.filter(b => !b.startsWith('/auth/passkey/list')).map(b => b.split(' ')[0] + (b.includes('"proof":"p"') ? '+proof' : '') + (b.includes('"binding":"B"') ? '+binding' : ''))`, &seq),
 	); err != nil {
 		t.Fatalf("guarded add: %v", err)
 	}
@@ -288,16 +287,16 @@ func TestPasskeyModuleRules(t *testing.T) {
 	}
 
 	// num evaluates expr on a page once the module has run.
-	num := func(page, setup, expr string, acts ...chromedp.Action) int {
+	num := func(page, setup, expr string, acts ...chromedp.Action[chromedp.Void]) int {
 		t.Helper()
 		var n int
-		run := []chromedp.Action{chromedp.Navigate(origin + page), wait(`!!window.__gofastr.loadedModules && window.__gofastr.loadedModules.passkey`)}
+		run := []chromedp.Action[chromedp.Void]{chromedp.Navigate(origin + page), wait(`!!window.__gofastr.loadedModules && window.__gofastr.loadedModules.passkey`)}
 		if setup != "" {
-			run = append(run, chromedp.Evaluate(setup, nil))
+			run = append(run, chromedp.Evaluate[chromedp.Void](setup))
 		}
 		run = append(run, acts...)
-		run = append(run, chromedp.Evaluate(expr, &n))
-		if err := chromedp.Run(ctx, run...); err != nil {
+		run = append(run, chromedptest.EvalInto(expr, &n))
+		if err := chromedp.Do(ctx, run...); err != nil {
 			t.Fatalf("%s: %v", page, err)
 		}
 		return n
@@ -308,7 +307,7 @@ func TestPasskeyModuleRules(t *testing.T) {
 	// and its own 404 drops the passkey.
 	if n := num("/unknownauto", `window.loginReason = 'passkey_unknown_credential'`, `window.aborts * 10 + window.signals.length`,
 		wait(`window.condGets === 1 && !document.getElementById('in').hidden`),
-		chromedp.Click(`#in`, chromedp.ByQuery), wait(`window.signals.length === 1`)); n != 11 {
+		chromedp.Click(chromedp.CSS(`#in`)), wait(`window.signals.length === 1`)); n != 11 {
 		t.Errorf("button sign-in over a pending autofill: aborts*10+signals = %d, want 11", n)
 	}
 
@@ -321,7 +320,7 @@ func TestPasskeyModuleRules(t *testing.T) {
 	// leaves it alone.
 	if n := num("/late", "", `window.calls.filter(c => c.endsWith('/login/options')).length * 10 + window.condGets`,
 		wait(`window.condGets === 1`),
-		chromedp.Evaluate(`const b = document.createElement('input'); b.setAttribute('data-passkey-autofill', '/auth'); document.body.appendChild(b); window.__gofastr._moduleScanners.passkey(document)`, nil),
+		chromedp.Evaluate[chromedp.Void](`const b = document.createElement('input'); b.setAttribute('data-passkey-autofill', '/auth'); document.body.appendChild(b); window.__gofastr._moduleScanners.passkey(document)`),
 		chromedp.Sleep(500*time.Millisecond)); n != 11 {
 		t.Errorf("a late second autofill field: options*10+gets = %d, want 11", n)
 	}
@@ -341,14 +340,14 @@ func TestPasskeyModuleRules(t *testing.T) {
 	// one sign-in POST, one navigation.
 	if n := num("/racepick", "", `window.calls.filter(c => c === '/auth/passkey/login').length * 10 + window.navs.length`,
 		wait(`window.calls.includes('/auth/passkey/login') && !document.getElementById('in').hidden`),
-		chromedp.Click(`#in`, chromedp.ByQuery), chromedp.Sleep(1200*time.Millisecond)); n != 11 {
+		chromedp.Click(chromedp.CSS(`#in`)), chromedp.Sleep(1200*time.Millisecond)); n != 11 {
 		t.Errorf("button during an autofill sign-in: logins*10+navs = %d, want 11", n)
 	}
 
 	// A step-up waiting on the authenticator holds a second ceremony back.
 	if n := num("/serial", "", `(window.overlap ? 100 : 0) + window.creates`,
 		wait(`!document.getElementById('re').hidden && !document.getElementById('add').hidden`),
-		chromedp.Click(`#re`, chromedp.ByQuery), chromedp.Click(`#add`, chromedp.ByQuery),
+		chromedp.Click(chromedp.CSS(`#re`)), chromedp.Click(chromedp.CSS(`#add`)),
 		wait(`window.creates === 1`)); n != 1 {
 		t.Errorf("an add during a pending step-up: overlap/creates = %d, want 1 (no overlap)", n)
 	}
@@ -356,7 +355,7 @@ func TestPasskeyModuleRules(t *testing.T) {
 	// A list read that began before an add never signals its older list.
 	if n := num("/stale", "", `window.accepted.filter(l => l === 0).length * 10 + window.accepted.length`,
 		wait(`!document.getElementById('add').hidden`),
-		chromedp.Click(`#add`, chromedp.ByQuery), chromedp.Sleep(1500*time.Millisecond)); n != 1 {
+		chromedp.Click(chromedp.CSS(`#add`)), chromedp.Sleep(1500*time.Millisecond)); n != 1 {
 		t.Errorf("stale list signals: empty*10+total = %d, want only the fresh one (1)", n)
 	}
 
@@ -364,20 +363,20 @@ func TestPasskeyModuleRules(t *testing.T) {
 	// with the list from before the add, never signals.
 	// Gated: the list mounts while the authenticator holds the add, so it
 	// reads the old list; its answer arrives before the add settles.
-	mountList := chromedp.Evaluate(`const l = document.createElement('div'); l.setAttribute('data-passkey-list', '/auth'); document.getElementById('host').appendChild(l); window.__gofastr._moduleScanners['passkey-manage'](document)`, nil)
+	mountList := chromedp.Evaluate[chromedp.Void](`const l = document.createElement('div'); l.setAttribute('data-passkey-list', '/auth'); document.getElementById('host').appendChild(l); window.__gofastr._moduleScanners['passkey-manage'](document)`)
 	var during []int
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(origin+"/during"),
 		wait(`!!window.__gofastr.loadedModules && !document.getElementById('add').hidden`),
-		chromedp.Click(`#add`, chromedp.ByQuery),
+		chromedp.Click(chromedp.CSS(`#add`)),
 		wait(`!!window.releaseCreate`),
 		mountList,
 		wait(`window.calls.filter(c => c.endsWith('/passkey/list')).length === 1`),
 		chromedp.Sleep(100*time.Millisecond),
-		chromedp.Evaluate(`window.releaseCreate()`, nil),
+		chromedp.Evaluate[chromedp.Void](`window.releaseCreate()`),
 		wait(`!!window.releaseRegister`),
 		chromedp.Sleep(100*time.Millisecond),
-		chromedp.Evaluate(`window.accepted.slice()`, &during),
+		chromedptest.EvalInto(`window.accepted.slice()`, &during),
 	); err != nil {
 		t.Fatalf("during: %v", err)
 	}
@@ -385,11 +384,11 @@ func TestPasskeyModuleRules(t *testing.T) {
 		t.Errorf("a list read overlapping an add signalled %v before the add settled", during)
 	}
 	var after []int
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`window.releaseRegister()`, nil),
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](`window.releaseRegister()`),
 		wait(`window.navs.length === 1`),
 		chromedp.Sleep(100*time.Millisecond),
-		chromedp.Evaluate(`window.accepted`, &after),
+		chromedptest.EvalInto(`window.accepted`, &after),
 	); err != nil {
 		t.Fatalf("during, after release: %v", err)
 	}
@@ -403,20 +402,20 @@ func TestPasskeyModuleRules(t *testing.T) {
 	for _, answerFirst := range []bool{true, false} {
 		var calls int
 		var signals []int
-		steps := []chromedp.Action{
+		steps := []chromedp.Action[chromedp.Void]{
 			chromedp.Navigate(origin + "/cancel"),
 			wait(`!!window.__gofastr.loadedModules && !document.getElementById('add').hidden`),
-			chromedp.Click(`#add`, chromedp.ByQuery),
+			chromedp.Click(chromedp.CSS(`#add`)),
 			wait(`!!window.releaseCreate`),
 			mountList,
 			wait(`(window.listGates || []).length === 1`),
 		}
-		release := chromedp.Evaluate(`window.listGates.shift()()`, nil)
-		cancel := chromedp.Evaluate(`window.releaseCreate('NotAllowedError')`, nil)
+		release := chromedp.Evaluate[chromedp.Void](`window.listGates.shift()()`)
+		cancel := chromedp.Evaluate[chromedp.Void](`window.releaseCreate('NotAllowedError')`)
 		if answerFirst {
 			steps = append(steps, release, chromedp.Sleep(100*time.Millisecond))
 			var early []int
-			steps = append(steps, chromedp.Evaluate(`window.accepted.slice()`, &early), chromedp.ActionFunc(func(context.Context) error {
+			steps = append(steps, chromedptest.EvalInto(`window.accepted.slice()`, &early), chromedp.Func(func(context.Context, *chromedp.Target) error {
 				if len(early) != 0 {
 					return fmt.Errorf("the list answer during the add signalled %v", early)
 				}
@@ -427,13 +426,13 @@ func TestPasskeyModuleRules(t *testing.T) {
 		}
 		steps = append(steps,
 			wait(`window.calls.filter(c => c.endsWith('/passkey/list')).length === 2 && (window.listGates || []).length === 1`),
-			chromedp.Evaluate(`window.listGates.shift()()`, nil),
+			chromedp.Evaluate[chromedp.Void](`window.listGates.shift()()`),
 			wait(`window.accepted.length === 1`),
 			chromedp.Sleep(100*time.Millisecond),
-			chromedp.Evaluate(`window.calls.filter(c => c.endsWith('/passkey/list')).length`, &calls),
-			chromedp.Evaluate(`window.accepted`, &signals),
+			chromedptest.EvalInto(`window.calls.filter(c => c.endsWith('/passkey/list')).length`, &calls),
+			chromedptest.EvalInto(`window.accepted`, &signals),
 		)
-		if err := chromedp.Run(ctx, steps...); err != nil {
+		if err := chromedp.Do(ctx, steps...); err != nil {
 			t.Fatalf("cancel (answer first %v): %v", answerFirst, err)
 		}
 		if calls != 2 || !slices.Equal(signals, []int{0}) {
@@ -443,12 +442,12 @@ func TestPasskeyModuleRules(t *testing.T) {
 
 	// The proof goes as the button would have submitted it.
 	var submitted []string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(origin+"/submitter"),
 		wait(`!document.getElementById('re').hidden`),
-		chromedp.Click(`#re`, chromedp.ByQuery),
+		chromedp.Click(chromedp.CSS(`#re`)),
 		wait(`window.submitted.length === 1`),
-		chromedp.Evaluate(`window.submitted`, &submitted),
+		chromedptest.EvalInto(`window.submitted`, &submitted),
 	); err != nil {
 		t.Fatalf("submitter: %v", err)
 	}
@@ -463,11 +462,11 @@ func TestPasskeyModuleRules(t *testing.T) {
 
 	// The transport refuses another origin before the host fetch sees it.
 	var refused string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(origin+"/send"),
 		wait(`!!window.__gofastr._passkey`),
-		chromedp.Evaluate(`window.__gofastr._passkey.send('https://evil.example/passkey/list', {}).then(() => 'sent', (e) => e.message + '|' + window.calls.length)`, &refused,
-			func(p *runtime.EvaluateParams) *runtime.EvaluateParams { return p.WithAwaitPromise(true) }),
+		chromedptest.EvalInto(`window.__gofastr._passkey.send('https://evil.example/passkey/list', {}).then(() => 'sent', (e) => e.message + '|' + window.calls.length)`, &refused,
+			chromedp.EvalAwaitPromise),
 	); err != nil {
 		t.Fatalf("send: %v", err)
 	}

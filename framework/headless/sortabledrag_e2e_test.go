@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 	"github.com/chromedp/cdproto/input"
 	"github.com/chromedp/chromedp"
 )
@@ -50,16 +51,16 @@ type point struct{ X, Y float64 }
 
 // pointerPress presses a real pointer ("mouse" or "touch") at from and
 // moves it to to in steps, leaving it held.
-func pointerPress(kind, from, to string) chromedp.Action {
-	return chromedp.ActionFunc(func(ctx context.Context) error {
-		if err := chromedp.Poll(sortableDragLoaded, nil, chromedp.WithPollingTimeout(5*time.Second)).Do(ctx); err != nil {
+func pointerPress(kind, from, to string) chromedp.Action[chromedp.Void] {
+	return chromedp.Func(func(ctx context.Context, _ *chromedp.Target) error {
+		if err := chromedp.Do(ctx, chromedp.Poll[chromedp.Void](sortableDragLoaded, chromedp.WithPollingTimeout(5*time.Second))); err != nil {
 			return fmt.Errorf("headless-sortabledrag never loaded: %w", err)
 		}
 		var a, b point
-		if err := chromedp.Evaluate(from, &a).Do(ctx); err != nil {
+		if err := chromedp.Do(ctx, chromedptest.EvalInto(from, &a)); err != nil {
 			return err
 		}
-		if err := chromedp.Evaluate(to, &b).Do(ctx); err != nil {
+		if err := chromedp.Do(ctx, chromedptest.EvalInto(to, &b)); err != nil {
 			return err
 		}
 		if err := pointerAt(ctx, kind, "down", a); err != nil {
@@ -77,10 +78,10 @@ func pointerPress(kind, from, to string) chromedp.Action {
 }
 
 // pointerRelease lifts the held pointer at the JS point at.
-func pointerRelease(kind, at string) chromedp.Action {
-	return chromedp.ActionFunc(func(ctx context.Context) error {
+func pointerRelease(kind, at string) chromedp.Action[chromedp.Void] {
+	return chromedp.Func(func(ctx context.Context, _ *chromedp.Target) error {
 		var p point
-		if err := chromedp.Evaluate(at, &p).Do(ctx); err != nil {
+		if err := chromedp.Do(ctx, chromedptest.EvalInto(at, &p)); err != nil {
 			return err
 		}
 		return pointerAt(ctx, kind, "up", p)
@@ -89,27 +90,27 @@ func pointerRelease(kind, at string) chromedp.Action {
 
 func pointerAt(ctx context.Context, kind, phase string, p point) error {
 	if kind == "touch" {
-		typ := map[string]input.TouchType{"down": input.TouchStart, "move": input.TouchMove, "up": input.TouchEnd}[phase]
+		typ := map[string]input.DispatchTouchEventType{"down": input.DispatchTouchEventTypeTouchStart, "move": input.DispatchTouchEventTypeTouchMove, "up": input.DispatchTouchEventTypeTouchEnd}[phase]
 		pts := []*input.TouchPoint{{X: p.X, Y: p.Y}}
 		if phase == "up" {
 			pts = []*input.TouchPoint{}
 		}
-		return input.DispatchTouchEvent(typ, pts).Do(ctx)
+		return chromedp.Do(ctx, chromedptest.Send(input.DispatchTouchEvent, input.DispatchTouchEventParams{Type: typ, TouchPoints: pts}))
 	}
-	typ := map[string]input.MouseType{"down": input.MousePressed, "move": input.MouseMoved, "up": input.MouseReleased}[phase]
-	ev := input.DispatchMouseEvent(typ, p.X, p.Y).WithButton(input.Left).WithButtons(1)
+	typ := map[string]input.DispatchMouseEventType{"down": input.DispatchMouseEventTypeMousePressed, "move": input.DispatchMouseEventTypeMouseMoved, "up": input.DispatchMouseEventTypeMouseReleased}[phase]
+	ev := input.DispatchMouseEventParams{Type: typ, X: p.X, Y: p.Y, Button: input.MouseButtonLeft, Buttons: 1}
 	if phase == "up" {
-		ev = ev.WithButtons(0)
+		ev.Buttons = 0
 	}
 	if phase != "move" {
-		ev = ev.WithClickCount(1)
+		ev.ClickCount = 1
 	}
-	return ev.Do(ctx)
+	return chromedp.Do(ctx, chromedptest.Send(input.DispatchMouseEvent, ev))
 }
 
 // pointerDrag drags srcKey's grip to the JS point to and releases it there.
-func pointerDrag(kind, srcKey, to string) chromedp.Action {
-	return chromedp.Tasks{pointerPress(kind, gripOf(srcKey), to), pointerRelease(kind, to)}
+func pointerDrag(kind, srcKey, to string) chromedp.Action[chromedp.Void] {
+	return chromedp.Steps(pointerPress(kind, gripOf(srcKey), to), pointerRelease(kind, to))
 }
 
 // A mouse and a touch drag each leave the row in place while the
@@ -125,11 +126,11 @@ func TestE2E_SortablePointerDragMovesOnRelease(t *testing.T) {
 			), false)
 			ctx := behaviorPage(t, b)
 			var mid, marks, dragging string
-			if err := chromedp.Run(ctx,
+			if err := chromedp.Do(ctx,
 				pointerPress(kind, gripOf("a"), lowerHalfOf("b")),
-				chromedp.Evaluate(sortOrder, &mid),
-				chromedp.Evaluate(`Array.from(document.querySelectorAll('.is-drop-before,.is-drop-after,.is-drop-target')).map(function(e){return (e.getAttribute('data-hui-sort-key')||'list')+':'+e.className;}).join(' ')`, &marks),
-				chromedp.Evaluate(`document.querySelector('[data-hui-sort-key="a"]').className`, &dragging),
+				chromedptest.EvalInto(sortOrder, &mid),
+				chromedptest.EvalInto(`Array.from(document.querySelectorAll('.is-drop-before,.is-drop-after,.is-drop-target')).map(function(e){return (e.getAttribute('data-hui-sort-key')||'list')+':'+e.className;}).join(' ')`, &marks),
+				chromedptest.EvalInto(`document.querySelector('[data-hui-sort-key="a"]').className`, &dragging),
 			); err != nil {
 				t.Fatal(err)
 			}
@@ -143,10 +144,10 @@ func TestE2E_SortablePointerDragMovesOnRelease(t *testing.T) {
 				t.Fatalf("the dragged row's class reads %q, want is-dragging", dragging)
 			}
 			var after, left string
-			if err := chromedp.Run(ctx,
+			if err := chromedp.Do(ctx,
 				pointerRelease(kind, lowerHalfOf("b")),
-				chromedp.Evaluate(sortOrder, &after),
-				chromedp.Evaluate(`document.querySelectorAll('.is-drop-before,.is-drop-after,.is-drop-target,.is-dragging').length + ''`, &left),
+				chromedptest.EvalInto(sortOrder, &after),
+				chromedptest.EvalInto(`document.querySelectorAll('.is-drop-before,.is-drop-after,.is-drop-target,.is-dragging').length + ''`, &left),
 			); err != nil {
 				t.Fatal(err)
 			}
@@ -174,7 +175,7 @@ func TestE2E_SortablePointerDragUpperHalfLandsBefore(t *testing.T) {
 		SortableItem{Key: "c", Label: "Gamma"},
 	), false)
 	ctx := behaviorPage(t, b)
-	if err := chromedp.Run(ctx, pointerDrag("mouse", "c", upperHalfOf("b"))); err != nil {
+	if err := chromedp.Do(ctx, pointerDrag("mouse", "c", upperHalfOf("b"))); err != nil {
 		t.Fatal(err)
 	}
 	if got := evalString(t, ctx, sortOrder); got != "a,c,b" {
@@ -184,7 +185,7 @@ func TestE2E_SortablePointerDragUpperHalfLandsBefore(t *testing.T) {
 		if len(commits.get()) > 0 {
 			break
 		}
-		chromedp.Run(ctx, chromedp.Sleep(100*time.Millisecond))
+		chromedp.Do(ctx, chromedp.Sleep(100*time.Millisecond))
 	}
 	if len(commits.get()) != 1 || (commits.get())[0] != "a,c,b" {
 		t.Fatalf("the drop committed %q, want exactly [a,c,b]", commits.get())
@@ -197,17 +198,17 @@ func TestE2E_SortablePointerDragUpperHalfLandsBefore(t *testing.T) {
 func TestE2E_SortablePointerDragCancels(t *testing.T) {
 	for _, c := range []struct {
 		name string
-		end  chromedp.Action
+		end  chromedp.Action[chromedp.Void]
 	}{
 		{"released off the list", pointerRelease("mouse", `({x: 5, y: window.innerHeight - 5})`)},
-		{"escape", chromedp.Tasks{
-			chromedp.Evaluate(`document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}))`, nil),
+		{"escape", chromedp.Steps(
+			chromedp.Evaluate[chromedp.Void](`document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}))`),
 			pointerRelease("mouse", lowerHalfOf("b")),
-		}},
-		{"capture lost", chromedp.Tasks{
-			chromedp.Evaluate(`(function(){var g=document.querySelector('[data-hui-sort-key="a"] [data-hui-sortable-grip]');g.dispatchEvent(new PointerEvent('lostpointercapture',{bubbles:true}));})()`, nil),
+		)},
+		{"capture lost", chromedp.Steps(
+			chromedp.Evaluate[chromedp.Void](`(function(){var g=document.querySelector('[data-hui-sort-key="a"] [data-hui-sortable-grip]');g.dispatchEvent(new PointerEvent('lostpointercapture',{bubbles:true}));})()`),
 			pointerRelease("mouse", lowerHalfOf("b")),
-		}},
+		)},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			b, commits := sortableServer(t, sortableLayout+sortablePage(
@@ -216,12 +217,12 @@ func TestE2E_SortablePointerDragCancels(t *testing.T) {
 			), false)
 			ctx := behaviorPage(t, b)
 			var order, left string
-			if err := chromedp.Run(ctx,
+			if err := chromedp.Do(ctx,
 				pointerPress("mouse", gripOf("a"), lowerHalfOf("b")),
 				c.end,
 				chromedp.Sleep(300*time.Millisecond),
-				chromedp.Evaluate(sortOrder, &order),
-				chromedp.Evaluate(`document.querySelectorAll('.is-drop-before,.is-drop-after,.is-drop-target,.is-dragging').length + ''`, &left),
+				chromedptest.EvalInto(sortOrder, &order),
+				chromedptest.EvalInto(`document.querySelectorAll('.is-drop-before,.is-drop-after,.is-drop-target,.is-dragging').length + ''`, &left),
 			); err != nil {
 				t.Fatal(err)
 			}
@@ -251,12 +252,12 @@ func TestE2E_SortableTouchOutsideTheGripIsNoDrag(t *testing.T) {
 	label := `(function(){var r=document.querySelector('[data-hui-sort-key="a"] span:not([data-hui-sortable-grip])').getBoundingClientRect();return {x:r.left+r.width/2,y:r.top+r.height/2};})()`
 	below := `(function(){var l=document.querySelector('[data-hui-sort-key="a"] span:not([data-hui-sortable-grip])').getBoundingClientRect(),r=document.querySelector('[data-hui-sort-key="b"]').getBoundingClientRect();return {x:l.left+l.width/2,y:r.bottom-3};})()`
 	var order, dragging string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		pointerPress("touch", label, below),
-		chromedp.Evaluate(`document.querySelectorAll('.is-dragging').length + ''`, &dragging),
+		chromedptest.EvalInto(`document.querySelectorAll('.is-dragging').length + ''`, &dragging),
 		pointerRelease("touch", below),
 		chromedp.Sleep(300*time.Millisecond),
-		chromedp.Evaluate(sortOrder, &order),
+		chromedptest.EvalInto(sortOrder, &order),
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -277,9 +278,9 @@ func TestE2E_SortablePointerDropOnItselfIsNoMove(t *testing.T) {
 	), false)
 	ctx := behaviorPage(t, b)
 	var marks string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		pointerPress("mouse", gripOf("a"), lowerHalfOf("a")),
-		chromedp.Evaluate(`document.querySelectorAll('.is-drop-before,.is-drop-after,.is-drop-target').length + ''`, &marks),
+		chromedptest.EvalInto(`document.querySelectorAll('.is-drop-before,.is-drop-after,.is-drop-target').length + ''`, &marks),
 		pointerRelease("mouse", lowerHalfOf("a")),
 		chromedp.Sleep(300*time.Millisecond),
 	); err != nil {
@@ -321,7 +322,7 @@ func TestE2E_SortablePointerDragInAGapLandsByPosition(t *testing.T) {
 				SortableItem{Key: "d", Label: "Delta"},
 			), false)
 			ctx := behaviorPage(t, b)
-			if err := chromedp.Run(ctx, pointerDrag("mouse", "a", c.to), chromedp.Sleep(300*time.Millisecond)); err != nil {
+			if err := chromedp.Do(ctx, pointerDrag("mouse", "a", c.to), chromedp.Sleep(300*time.Millisecond)); err != nil {
 				t.Fatal(err)
 			}
 			if got := evalString(t, ctx, sortOrder); got != c.want {
@@ -331,7 +332,7 @@ func TestE2E_SortablePointerDragInAGapLandsByPosition(t *testing.T) {
 				if len(commits.get()) > 0 || !c.commit {
 					break
 				}
-				chromedp.Run(ctx, chromedp.Sleep(100*time.Millisecond))
+				chromedp.Do(ctx, chromedp.Sleep(100*time.Millisecond))
 			}
 			if c.commit && (len(commits.get()) != 1 || (commits.get())[0] != c.want) {
 				t.Fatalf("the drop committed %q, want exactly [%s]", commits.get(), c.want)
@@ -364,14 +365,14 @@ func TestE2E_SortablePointerDragEndsWhenTheListIsReRendered(t *testing.T) {
 			b, commits := sortableServer(t, sortableLayout+`<div id="board">`+c.body+`</div>`, false)
 			ctx := behaviorPage(t, b)
 			var keys string
-			if err := chromedp.Run(ctx,
+			if err := chromedp.Do(ctx,
 				pointerPress("mouse", gripOf("a"), c.to),
 				// The server's fresh rows: the same markup without the drag's classes.
-				chromedp.Evaluate(`(function(){var l=document.getElementById('board');l.innerHTML=l.innerHTML;
-					var c=['is-dragging','is-drop-before','is-drop-after','is-drop-target'];l.querySelectorAll('.'+c.join(',.')).forEach(function(e){e.classList.remove.apply(e.classList,c);});})()`, nil),
+				chromedp.Evaluate[chromedp.Void](`(function(){var l=document.getElementById('board');l.innerHTML=l.innerHTML;
+					var c=['is-dragging','is-drop-before','is-drop-after','is-drop-target'];l.querySelectorAll('.'+c.join(',.')).forEach(function(e){e.classList.remove.apply(e.classList,c);});})()`),
 				pointerRelease("mouse", c.to),
 				chromedp.Sleep(300*time.Millisecond),
-				chromedp.Evaluate(`Array.from(document.querySelectorAll('[data-hui-sort-key]')).map(function(r){return r.getAttribute('data-hui-sort-key')}).join(',')`, &keys),
+				chromedptest.EvalInto(`Array.from(document.querySelectorAll('[data-hui-sort-key]')).map(function(r){return r.getAttribute('data-hui-sort-key')}).join(',')`, &keys),
 			); err != nil {
 				t.Fatal(err)
 			}
@@ -383,8 +384,8 @@ func TestE2E_SortablePointerDragEndsWhenTheListIsReRendered(t *testing.T) {
 			}
 			// The drag is over: a fresh one on the new rows works.
 			var left string
-			if err := chromedp.Run(ctx,
-				chromedp.Evaluate(`document.querySelectorAll('.is-dragging,.is-drop-before,.is-drop-after,.is-drop-target').length + ''`, &left),
+			if err := chromedp.Do(ctx,
+				chromedptest.EvalInto(`document.querySelectorAll('.is-dragging,.is-drop-before,.is-drop-after,.is-drop-target').length + ''`, &left),
 				pointerDrag("mouse", "b", lowerHalfOf("c")),
 				chromedp.Sleep(300*time.Millisecond),
 			); err != nil {
@@ -397,7 +398,7 @@ func TestE2E_SortablePointerDragEndsWhenTheListIsReRendered(t *testing.T) {
 				if len(commits.get()) > 0 {
 					break
 				}
-				chromedp.Run(ctx, chromedp.Sleep(100*time.Millisecond))
+				chromedp.Do(ctx, chromedp.Sleep(100*time.Millisecond))
 			}
 			if len(commits.get()) != 1 {
 				t.Fatalf("a drag after the re-render committed %q; the first drag never ended", commits.get())
@@ -416,11 +417,11 @@ func TestE2E_SortableKeyboardGrabWaitsOutAPointerDrag(t *testing.T) {
 		SortableItem{Key: "c", Label: "Gamma"},
 	), false)
 	ctx := behaviorPage(t, b)
-	key := func(k string) chromedp.Action {
-		return chromedp.Evaluate(`(function(){var r=document.querySelector('[data-hui-sort-key="a"]');r.focus();
-			r.dispatchEvent(new KeyboardEvent('keydown',{key:'`+k+`',bubbles:true,cancelable:true}));})()`, nil)
+	key := func(k string) chromedp.Action[chromedp.Void] {
+		return chromedp.Evaluate[chromedp.Void](`(function(){var r=document.querySelector('[data-hui-sort-key="a"]');r.focus();
+			r.dispatchEvent(new KeyboardEvent('keydown',{key:'` + k + `',bubbles:true,cancelable:true}));})()`)
 	}
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		pointerPress("mouse", gripOf("b"), lowerHalfOf("c")),
 		key(" "),
 		pointerRelease("mouse", lowerHalfOf("c")),
@@ -434,7 +435,7 @@ func TestE2E_SortableKeyboardGrabWaitsOutAPointerDrag(t *testing.T) {
 		if len(commits.get()) > 0 {
 			break
 		}
-		chromedp.Run(ctx, chromedp.Sleep(100*time.Millisecond))
+		chromedp.Do(ctx, chromedp.Sleep(100*time.Millisecond))
 	}
 	got := commits.get()
 	if order := evalString(t, ctx, sortOrder); len(got) != 1 || got[0] != "a,c,b" || order != "a,c,b" {
@@ -460,7 +461,7 @@ func TestE2E_SortableDropOnANestedListStaysInIt(t *testing.T) {
 	b, commits := sortableServer(t, sortableLayout+style+outer, false)
 	ctx := behaviorPage(t, b)
 	padding := `(function(){var r=document.querySelector('.inner [data-hui-sortable]').getBoundingClientRect();return {x:r.left+r.width/2,y:r.bottom-10};})()`
-	if err := chromedp.Run(ctx, pointerDrag("mouse", "i1", padding), chromedp.Sleep(300*time.Millisecond)); err != nil {
+	if err := chromedp.Do(ctx, pointerDrag("mouse", "i1", padding), chromedp.Sleep(300*time.Millisecond)); err != nil {
 		t.Fatal(err)
 	}
 	inOrder := evalString(t, ctx, `Array.from(document.querySelectorAll('.inner [data-hui-sort-key]')).map(function(r){return r.getAttribute('data-hui-sort-key')}).join(',')`)
@@ -472,7 +473,7 @@ func TestE2E_SortableDropOnANestedListStaysInIt(t *testing.T) {
 		if len(commits.get()) > 0 {
 			break
 		}
-		chromedp.Run(ctx, chromedp.Sleep(100*time.Millisecond))
+		chromedp.Do(ctx, chromedp.Sleep(100*time.Millisecond))
 	}
 	if got := commits.get(); len(got) != 1 || got[0] != "i2,i1" {
 		t.Fatalf("the nested drop committed %q, want exactly [i2,i1]", got)
@@ -496,15 +497,15 @@ func TestSortableSkipsListsInsideMovingRow(t *testing.T) {
 			if !pollTrue(ctx, sortableLoaded) {
 				t.Fatal("sortable module never loaded")
 			}
-			if err := chromedp.Run(ctx, chromedp.Evaluate(`window.sortError = ''; addEventListener('error', event => { window.sortError = event.error.name; });`, nil)); err != nil {
+			if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`window.sortError = ''; addEventListener('error', event => { window.sortError = event.error.name; });`)); err != nil {
 				t.Fatal(err)
 			}
 			want := "parent"
 			if input == "pointer" {
 				var marked bool
-				if err := chromedp.Run(ctx,
+				if err := chromedp.Do(ctx,
 					pointerPress("mouse", gripOf("moving"), lowerHalfOf("inside")),
-					chromedp.Evaluate(`!!document.querySelector('#child .is-drop-before, #child .is-drop-after, #child.is-drop-target')`, &marked),
+					chromedptest.EvalInto(`!!document.querySelector('#child .is-drop-before, #child .is-drop-after, #child.is-drop-target')`, &marked),
 					pointerRelease("mouse", lowerHalfOf("inside")),
 				); err != nil {
 					t.Fatal(err)
@@ -514,7 +515,7 @@ func TestSortableSkipsListsInsideMovingRow(t *testing.T) {
 				}
 			} else {
 				want = "peer"
-				if err := chromedp.Run(ctx, kbCrossMove("moving")); err != nil {
+				if err := chromedp.Do(ctx, kbCrossMove("moving")); err != nil {
 					t.Fatal(err)
 				}
 			}

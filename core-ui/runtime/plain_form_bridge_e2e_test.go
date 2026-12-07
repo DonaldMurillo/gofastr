@@ -45,18 +45,18 @@ func plainFormPage(t *testing.T, head, form string, submit http.Handler, wrap fu
 }
 
 // submitPlainForm clicks #go and waits for the bridge's formresult.
-func submitPlainForm(t *testing.T, url string, after ...chromedp.Action) {
+func submitPlainForm(t *testing.T, url string, after ...chromedp.Action[chromedp.Void]) {
 	t.Helper()
 	ctx := chromedptest.Context(t)
-	actions := []chromedp.Action{
+	actions := []chromedp.Action[chromedp.Void]{
 		chromedp.Navigate(url + "/"),
-		chromedp.WaitVisible(`#go`, chromedp.ByID),
-		chromedp.Poll(`typeof __gofastr.loadModule === 'function'`, nil),
-		chromedp.Evaluate(`window.__seen = []; document.getElementById('f').addEventListener('gofastr:formresult', e => window.__seen.push(e.detail.ok));`, nil),
-		chromedp.Click(`#go`, chromedp.ByID),
-		chromedp.Poll(`window.__seen.length > 0`, nil, chromedp.WithPollingTimeout(5*time.Second)),
+		chromedp.WaitVisible(chromedp.ID(`go`)),
+		chromedp.Poll[chromedp.Void](`typeof __gofastr.loadModule === 'function'`),
+		chromedp.Evaluate[chromedp.Void](`window.__seen = []; document.getElementById('f').addEventListener('gofastr:formresult', e => window.__seen.push(e.detail.ok));`),
+		chromedp.Click(chromedp.ID(`go`)),
+		chromedp.Poll[chromedp.Void](`window.__seen.length > 0`, chromedp.WithPollingTimeout(5*time.Second)),
 	}
-	if err := chromedp.Run(ctx, append(actions, after...)...); err != nil {
+	if err := chromedp.Do(ctx, append(actions, after...)...); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -109,8 +109,8 @@ func TestSPAFormShowsFieldErrors(t *testing.T) {
 		}), nil)
 	var msg string
 	submitPlainForm(t, url,
-		chromedp.Poll(`document.getElementById('email').getAttribute('aria-invalid') === 'true'`, nil, chromedp.WithPollingTimeout(5*time.Second)),
-		chromedp.Text(`[data-hui-field-error]`, &msg, chromedp.ByQuery),
+		chromedp.Poll[chromedp.Void](`document.getElementById('email').getAttribute('aria-invalid') === 'true'`, chromedp.WithPollingTimeout(5*time.Second)),
+		chromedptest.Into(&msg, chromedp.Text(chromedp.CSS(`[data-hui-field-error]`))),
 	)
 	if msg != "already taken" {
 		t.Fatalf("field error = %q, want %q", msg, "already taken")
@@ -131,8 +131,8 @@ func TestSPAFormDeliversToastHeader(t *testing.T) {
 		}), nil)
 	var title string
 	submitPlainForm(t, url,
-		chromedp.Poll(`!!document.querySelector('[data-cui-toast-fallback] strong')`, nil, chromedp.WithPollingTimeout(5*time.Second)),
-		chromedp.Text(`[data-cui-toast-fallback] strong`, &title, chromedp.ByQuery),
+		chromedp.Poll[chromedp.Void](`!!document.querySelector('[data-cui-toast-fallback] strong')`, chromedp.WithPollingTimeout(5*time.Second)),
+		chromedptest.Into(&title, chromedp.Text(chromedp.CSS(`[data-cui-toast-fallback] strong`))),
 	)
 	if title != "Saved" {
 		t.Fatalf("toast title = %q, want Saved", title)

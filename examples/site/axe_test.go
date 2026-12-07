@@ -110,12 +110,12 @@ func runAxeIn(t *testing.T, browser context.Context, base, path, viewport string
 	t.Helper()
 	ctx, cancel := axetest.NewTab(t, browser)
 	defer cancel()
-	var actions []chromedp.Action
+	var actions []chromedp.Action[chromedp.Void]
 	if w > 0 {
 		actions = append(actions, chromedp.EmulateViewport(w, h))
 	}
 	actions = append(actions, chromedp.Navigate(base+path), axetest.WaitReady())
-	if err := chromedp.Run(ctx, actions...); err != nil {
+	if err := chromedp.Do(ctx, actions...); err != nil {
 		t.Errorf("axe setup on %s (%s): %v", path, viewport, err)
 		return nil
 	}
@@ -247,7 +247,7 @@ func TestAxe_AllPagesAreClean(t *testing.T) {
 	browser := axetest.NewBrowser(t)
 	// Start Chrome on the LONG-LIVED browser context (a short-lived timeout
 	// child would kill the browser when it expires → later pages cancel).
-	if err := chromedp.Run(browser, chromedp.Navigate("about:blank")); err != nil {
+	if err := chromedp.Do(browser, chromedp.Navigate("about:blank")); err != nil {
 		t.Fatalf("chrome warm-up failed: %v", err)
 	}
 	// The work list is built in full, in a deterministic order, before any

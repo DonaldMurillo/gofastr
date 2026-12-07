@@ -76,17 +76,17 @@ Panel:r(h+' details[open] > summary + *'),PanelToggle:r(h+' details[open] .panel
 BarToggle:r(h+' .bar-actions [data-cui-comp="ui-theme-toggle"]'),Persistent:r(h+' .end a[href="/login"]'),
 Brand:r(h+' .brand'),Column:r('main p'),
 PanelSignIn:r(h+' details[open] a[href="/login"]')})})()`
-	at := func(width int64, act ...chromedp.Action) geometry {
+	at := func(width int64, act ...chromedp.Action[chromedp.Void]) geometry {
 		t.Helper()
-		actions := []chromedp.Action{
+		actions := []chromedp.Action[chromedp.Void]{
 			chromedp.EmulateViewport(width, 800),
 			chromedp.Navigate(srv.URL + "/"),
-			chromedp.Poll(`!!window.__gofastr`, nil),
+			chromedp.Poll[chromedp.Void](`!!window.__gofastr`),
 		}
 		actions = append(actions, act...)
 		var raw string
-		actions = append(actions, chromedp.Evaluate(measure, &raw))
-		if err := chromedp.Run(ctx, actions...); err != nil {
+		actions = append(actions, chromedptest.EvalInto(measure, &raw))
+		if err := chromedp.Do(ctx, actions...); err != nil {
 			t.Fatalf("chromedp at %d: %v", width, err)
 		}
 		var g geometry
@@ -147,9 +147,9 @@ PanelSignIn:r(h+' details[open] a[href="/login"]')})})()`
 
 	t.Run("phone-menu-open", func(t *testing.T) {
 		g := at(390, chromedp.Click(`[data-cui-scope="meridian-siteheader"] summary`, chromedp.NodeVisible),
-			chromedp.Poll(`!!document.querySelector('[data-cui-scope="meridian-siteheader"] details[open]')`, nil),
+			chromedp.Poll[chromedp.Void](`!!document.querySelector('[data-cui-scope="meridian-siteheader"] details[open]')`),
 			// The panel slides in; measure where it settles.
-			chromedp.Poll(`document.getAnimations().every(a => a.playState === 'finished')`, nil))
+			chromedp.Poll[chromedp.Void](`document.getAnimations().every(a => a.playState === 'finished')`))
 		if !shown(g.Panel) {
 			t.Fatalf("the open menu draws no panel")
 		}
@@ -179,26 +179,26 @@ const as=p.getAnimations({subtree:true});
 return JSON.stringify({Longest:Math.max(0,...as.map(a=>{const t=a.effect.getComputedTiming();return t.delay+t.duration})),
 Props:as.filter(a=>a.effect.target===p).map(a=>a.transitionProperty),Drawn:p.getBoundingClientRect().height>0})})()`
 	toggle := chromedp.Click(`[data-cui-scope="meridian-siteheader"] summary`, chromedp.NodeVisible)
-	settled := chromedp.Poll(`document.getAnimations().every(a => a.playState === 'finished')`, nil)
+	settled := chromedp.Poll[chromedp.Void](`document.getAnimations().every(a => a.playState === 'finished')`)
 	run := func(reduce, closing bool) motion {
 		t.Helper()
 		pref := "no-preference"
 		if reduce {
 			pref = "reduce"
 		}
-		actions := []chromedp.Action{
+		actions := []chromedp.Action[chromedp.Void]{
 			chromedp.EmulateViewport(390, 800),
-			emulation.SetEmulatedMedia().WithFeatures([]*emulation.MediaFeature{{Name: "prefers-reduced-motion", Value: pref}}),
+			chromedptest.Send(emulation.SetEmulatedMedia, emulation.SetEmulatedMediaParams{Features: []*emulation.MediaFeature{{Name: "prefers-reduced-motion", Value: pref}}}),
 			chromedp.Navigate(srv.URL + "/"),
-			chromedp.Poll(`!!window.__gofastr`, nil),
+			chromedp.Poll[chromedp.Void](`!!window.__gofastr`),
 			toggle,
 		}
 		if closing {
 			actions = append(actions, settled, toggle)
 		}
 		var raw string
-		actions = append(actions, chromedp.Evaluate(probe, &raw))
-		if err := chromedp.Run(ctx, actions...); err != nil {
+		actions = append(actions, chromedptest.EvalInto(probe, &raw))
+		if err := chromedp.Do(ctx, actions...); err != nil {
 			t.Fatalf("chromedp: %v", err)
 		}
 		var m motion
@@ -238,7 +238,7 @@ Props:as.filter(a=>a.effect.target===p).map(a=>a.transitionProperty),Drawn:p.get
 	})
 
 	t.Run("pinned", func(t *testing.T) {
-		g := at(1280, chromedp.Evaluate(`window.scrollTo(0, 1200)`, nil), chromedp.Poll(`scrollY >= 1200`, nil))
+		g := at(1280, chromedp.Evaluate[chromedp.Void](`window.scrollTo(0, 1200)`), chromedp.Poll[chromedp.Void](`scrollY >= 1200`))
 		if !near(g.Header[1], 0) {
 			t.Errorf("the bar should stay at the top after scrolling 1200px, it is at y=%v", g.Header[1])
 		}

@@ -40,11 +40,11 @@ func TestRenderAlt_AnonSeesAltAtSameURL(t *testing.T) {
 	chCtx := chromedptest.Context(t, chromedptest.AllocatorOptions(chromedp.ExecPath(chromedptest.BrowserPath(t))))
 	var body string
 	var shot []byte
-	err := chromedp.Run(chCtx,
+	err := chromedp.Do(chCtx,
 		chromedp.Navigate(srv.URL+"/"),
-		chromedp.WaitVisible(`[data-text="anon-landing"]`, chromedp.ByQuery),
-		chromedp.Evaluate(`document.body.innerText`, &body),
-		chromedp.FullScreenshot(&shot, 90),
+		chromedp.WaitVisible(chromedp.CSS(`[data-text="anon-landing"]`)),
+		chromedptest.EvalInto(`document.body.innerText`, &body),
+		chromedptest.Into(&shot, chromedp.FullScreenshot(90)),
 	)
 	if err != nil {
 		t.Fatalf("chromedp: %v", err)

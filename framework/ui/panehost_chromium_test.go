@@ -89,36 +89,36 @@ func TestPaneHostOverlayDrawerChromium(t *testing.T) {
 	var closedScrim, modeBefore, openAttr bool
 	var overflowWhileOpen, overflowAfterClose string
 	var scrimWhileOpen, activeAfterTab, paneHiddenAfterBackdrop, modeAfterClose bool
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL),
-		chromedp.Poll(paneHostDrawerLoaded, nil, chromedp.WithPollingTimeout(15*time.Second)),
+		chromedp.Poll[chromedp.Void](paneHostDrawerLoaded, chromedp.WithPollingTimeout(15*time.Second)),
 		// Under the breakpoint, with no pane open.
 		chromedp.EmulateViewport(390, 844),
 		chromedp.Sleep(200*time.Millisecond),
-		chromedp.Evaluate(`!document.querySelector('[data-hui-panehost]').hasAttribute('data-hui-pane-mode')`, &modeBefore),
-		chromedp.Evaluate(`(function () { var c = getComputedStyle(document.querySelector('[data-hui-panehost]'), '::before').content; return c === 'none' || c === 'normal'; })()`, &closedScrim),
+		chromedptest.EvalInto(`!document.querySelector('[data-hui-panehost]').hasAttribute('data-hui-pane-mode')`, &modeBefore),
+		chromedptest.EvalInto(`(function () { var c = getComputedStyle(document.querySelector('[data-hui-panehost]'), '::before').content; return c === 'none' || c === 'normal'; })()`, &closedScrim),
 		// Open: overlay mode, scrim painted, scroll locked.
-		chromedp.Click(`#open`, chromedp.ByID),
+		chromedp.Click(chromedp.ID(`open`)),
 		chromedp.Sleep(200*time.Millisecond),
-		chromedp.Evaluate(`document.querySelector('[data-hui-panehost]').getAttribute('data-hui-pane-mode') === 'overlay'`, &openAttr),
-		chromedp.Evaluate(`getComputedStyle(document.documentElement).overflow`, &overflowWhileOpen),
-		chromedp.Evaluate(`(function () { var c = getComputedStyle(document.querySelector('[data-hui-panehost]'), '::before').content; return c !== 'none' && c !== 'normal'; })()`, &scrimWhileOpen),
+		chromedptest.EvalInto(`document.querySelector('[data-hui-panehost]').getAttribute('data-hui-pane-mode') === 'overlay'`, &openAttr),
+		chromedptest.EvalInto(`getComputedStyle(document.documentElement).overflow`, &overflowWhileOpen),
+		chromedptest.EvalInto(`(function () { var c = getComputedStyle(document.querySelector('[data-hui-panehost]'), '::before').content; return c !== 'none' && c !== 'normal'; })()`, &scrimWhileOpen),
 		// Tab from the pane's LAST focusable lands on its first.
-		chromedp.Evaluate(`document.getElementById('p-last').focus()`, nil),
-		chromedp.Evaluate(`document.dispatchEvent(new KeyboardEvent('keydown', {key: 'Tab', bubbles: true, cancelable: true}))`, nil),
-		chromedp.Evaluate(`document.activeElement === document.getElementById('p-first')`, &activeAfterTab),
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('p-last').focus()`),
+		chromedp.Evaluate[chromedp.Void](`document.dispatchEvent(new KeyboardEvent('keydown', {key: 'Tab', bubbles: true, cancelable: true}))`),
+		chromedptest.EvalInto(`document.activeElement === document.getElementById('p-first')`, &activeAfterTab),
 		// Escape in overlay mode closes.
-		chromedp.Evaluate(`document.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true, cancelable: true}))`, nil),
+		chromedp.Evaluate[chromedp.Void](`document.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true, cancelable: true}))`),
 		chromedp.Sleep(150*time.Millisecond),
 		// Re-open, then a click on the host itself (the scrim lands
 		// there) closes the topmost pane and releases the lock.
-		chromedp.Click(`#open`, chromedp.ByID),
+		chromedp.Click(chromedp.ID(`open`)),
 		chromedp.Sleep(150*time.Millisecond),
-		chromedp.Evaluate(`document.querySelector('[data-hui-panehost]').click()`, nil),
+		chromedp.Evaluate[chromedp.Void](`document.querySelector('[data-hui-panehost]').click()`),
 		chromedp.Sleep(150*time.Millisecond),
-		chromedp.Evaluate(`document.querySelector('[data-hui-pane="secondary"]').hasAttribute('hidden')`, &paneHiddenAfterBackdrop),
-		chromedp.Evaluate(`!document.querySelector('[data-hui-panehost]').hasAttribute('data-hui-pane-mode')`, &modeAfterClose),
-		chromedp.Evaluate(`getComputedStyle(document.documentElement).overflow`, &overflowAfterClose),
+		chromedptest.EvalInto(`document.querySelector('[data-hui-pane="secondary"]').hasAttribute('hidden')`, &paneHiddenAfterBackdrop),
+		chromedptest.EvalInto(`!document.querySelector('[data-hui-panehost]').hasAttribute('data-hui-pane-mode')`, &modeAfterClose),
+		chromedptest.EvalInto(`getComputedStyle(document.documentElement).overflow`, &overflowAfterClose),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
@@ -158,16 +158,16 @@ func TestPaneHostClientOpenChangesGridColumns(t *testing.T) {
 	srv := paneHostTestPage(t, string(paneHostDrawerBody()))
 	ctx := chromedptest.Context(t)
 	var before, after string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL),
-		chromedp.Poll(paneHostDrawerLoaded, nil, chromedp.WithPollingTimeout(15*time.Second)),
+		chromedp.Poll[chromedp.Void](paneHostDrawerLoaded, chromedp.WithPollingTimeout(15*time.Second)),
 		// Desktop width: the open pane is an inline column.
 		chromedp.EmulateViewport(1280, 800),
 		chromedp.Sleep(200*time.Millisecond),
-		chromedp.Evaluate(`getComputedStyle(document.querySelector('[data-hui-panehost]')).gridTemplateColumns`, &before),
-		chromedp.Click(`#open`, chromedp.ByID),
+		chromedptest.EvalInto(`getComputedStyle(document.querySelector('[data-hui-panehost]')).gridTemplateColumns`, &before),
+		chromedp.Click(chromedp.ID(`open`)),
 		chromedp.Sleep(200*time.Millisecond),
-		chromedp.Evaluate(`getComputedStyle(document.querySelector('[data-hui-panehost]')).gridTemplateColumns`, &after),
+		chromedptest.EvalInto(`getComputedStyle(document.querySelector('[data-hui-panehost]')).gridTemplateColumns`, &after),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
@@ -188,17 +188,17 @@ func TestPaneHostEscapeDoesNotCloseAtWideViewport(t *testing.T) {
 	srv := paneHostTestPage(t, string(paneHostDrawerBody()))
 	ctx := chromedptest.Context(t)
 	var stillOpen, noMode bool
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL),
-		chromedp.Poll(paneHostDrawerLoaded, nil, chromedp.WithPollingTimeout(15*time.Second)),
+		chromedp.Poll[chromedp.Void](paneHostDrawerLoaded, chromedp.WithPollingTimeout(15*time.Second)),
 		chromedp.EmulateViewport(1280, 800),
 		chromedp.Sleep(200*time.Millisecond),
-		chromedp.Click(`#open`, chromedp.ByID),
+		chromedp.Click(chromedp.ID(`open`)),
 		chromedp.Sleep(150*time.Millisecond),
-		chromedp.Evaluate(`document.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true, cancelable: true}))`, nil),
+		chromedp.Evaluate[chromedp.Void](`document.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true, cancelable: true}))`),
 		chromedp.Sleep(300*time.Millisecond),
-		chromedp.Evaluate(`!document.querySelector('[data-hui-pane="secondary"]').hasAttribute('hidden')`, &stillOpen),
-		chromedp.Evaluate(`!document.querySelector('[data-hui-panehost]').hasAttribute('data-hui-pane-mode')`, &noMode),
+		chromedptest.EvalInto(`!document.querySelector('[data-hui-pane="secondary"]').hasAttribute('hidden')`, &stillOpen),
+		chromedptest.EvalInto(`!document.querySelector('[data-hui-panehost]').hasAttribute('data-hui-pane-mode')`, &noMode),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
@@ -228,19 +228,19 @@ func TestPaneHostKeysFollowFocusedHost(t *testing.T) {
 	ctx := chromedptest.Context(t)
 	const hosts = `document.querySelectorAll('[data-hui-panehost]')`
 	var bothOverlay, tabWrapped, aOpen, bClosed bool
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.EmulateViewport(390, 844),
 		chromedp.Navigate(srv.URL),
-		chromedp.Poll(paneHostDrawerLoaded, nil, chromedp.WithPollingTimeout(15*time.Second)),
+		chromedp.Poll[chromedp.Void](paneHostDrawerLoaded, chromedp.WithPollingTimeout(15*time.Second)),
 		chromedp.Sleep(200*time.Millisecond),
-		chromedp.Evaluate(`Array.prototype.every.call(`+hosts+`, function (h) { return h.getAttribute('data-hui-pane-mode') === 'overlay'; })`, &bothOverlay),
-		chromedp.Evaluate(`document.getElementById('b-last').focus()`, nil),
-		chromedp.Evaluate(`document.dispatchEvent(new KeyboardEvent('keydown', {key: 'Tab', bubbles: true, cancelable: true}))`, nil),
-		chromedp.Evaluate(`document.activeElement === document.getElementById('b-first')`, &tabWrapped),
-		chromedp.Evaluate(`document.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true, cancelable: true}))`, nil),
+		chromedptest.EvalInto(`Array.prototype.every.call(`+hosts+`, function (h) { return h.getAttribute('data-hui-pane-mode') === 'overlay'; })`, &bothOverlay),
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('b-last').focus()`),
+		chromedp.Evaluate[chromedp.Void](`document.dispatchEvent(new KeyboardEvent('keydown', {key: 'Tab', bubbles: true, cancelable: true}))`),
+		chromedptest.EvalInto(`document.activeElement === document.getElementById('b-first')`, &tabWrapped),
+		chromedp.Evaluate[chromedp.Void](`document.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true, cancelable: true}))`),
 		chromedp.Sleep(150*time.Millisecond),
-		chromedp.Evaluate(`!`+hosts+`[0].querySelector('[data-hui-pane="secondary"]').hasAttribute('hidden')`, &aOpen),
-		chromedp.Evaluate(hosts+`[1].querySelector('[data-hui-pane="secondary"]').hasAttribute('hidden')`, &bClosed),
+		chromedptest.EvalInto(`!`+hosts+`[0].querySelector('[data-hui-pane="secondary"]').hasAttribute('hidden')`, &aOpen),
+		chromedptest.EvalInto(hosts+`[1].querySelector('[data-hui-pane="secondary"]').hasAttribute('hidden')`, &bClosed),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}

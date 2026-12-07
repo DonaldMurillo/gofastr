@@ -5,7 +5,6 @@ import (
 	"testing"
 
 	"github.com/DonaldMurillo/gofastr/core/render"
-	"github.com/chromedp/cdproto/input"
 	"github.com/chromedp/chromedp"
 	"github.com/chromedp/chromedp/kb"
 )
@@ -54,8 +53,8 @@ func TestMenuTabClosesFromEveryTrigger(t *testing.T) {
 				if tc.trigger != "" {
 					trigger = `#cmds-trigger`
 				}
-				if err := chromedp.Run(ctx,
-					chromedp.Focus(trigger, chromedp.ByQuery),
+				if err := chromedp.Do(ctx,
+					chromedp.Focus(chromedp.CSS(trigger)),
 					chromedp.KeyEvent(kb.Enter),
 				); err != nil {
 					t.Fatal(err)
@@ -74,9 +73,9 @@ func TestMenuTabClosesFromEveryTrigger(t *testing.T) {
 				}
 				tab := chromedp.KeyEvent(kb.Tab)
 				if back {
-					tab = chromedp.KeyEvent(kb.Tab, chromedp.KeyModifiers(input.ModifierShift))
+					tab = chromedp.KeyEvent(kb.Tab, chromedp.KeyModifiers(chromedp.ModifierShift))
 				}
-				if err := chromedp.Run(ctx, tab); err != nil {
+				if err := chromedp.Do(ctx, tab); err != nil {
 					t.Fatal(err)
 				}
 				if !pollTrue(ctx, `!document.querySelector('details[data-hui-menu="cmds"]').open`) {

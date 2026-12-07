@@ -112,14 +112,14 @@ func TestSegmentedControl_RPCPostsSelectedValue(t *testing.T) {
 
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 	var echo string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/"),
-		chromedp.WaitVisible(`#ready`, chromedp.ByID),
+		chromedp.WaitVisible(chromedp.ID(`ready`)),
 		// Click the "Unlimited machines" radio. The browser checks it before
 		// the click event fires, so new FormData(radio.form) carries plan=unlimited.
-		chromedp.Click(`#plan--unlimited`, chromedp.ByID),
+		chromedp.Click(chromedp.ID(`plan--unlimited`)),
 		chromedp.Sleep(800*time.Millisecond),
-		chromedp.Text(`#echo`, &echo, chromedp.ByID),
+		chromedptest.Into(&echo, chromedp.Text(chromedp.ID(`echo`))),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
@@ -172,10 +172,10 @@ func TestSegmentedControl_RPCExplicitBodyWins(t *testing.T) {
 	t.Cleanup(srv.Close)
 
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/"),
-		chromedp.WaitVisible(`#ready`, chromedp.ByID),
-		chromedp.Click(`#plan--unlimited`, chromedp.ByID),
+		chromedp.WaitVisible(chromedp.ID(`ready`)),
+		chromedp.Click(chromedp.ID(`plan--unlimited`)),
 		chromedp.Sleep(800*time.Millisecond),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
@@ -240,12 +240,12 @@ func TestSegmentedControl_RPCNoFormDoesNotError(t *testing.T) {
 
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 	var pageErrs []string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/"),
-		chromedp.WaitVisible(`#ready`, chromedp.ByID),
-		chromedp.Click(`#plan--unlimited`, chromedp.ByID),
+		chromedp.WaitVisible(chromedp.ID(`ready`)),
+		chromedp.Click(chromedp.ID(`plan--unlimited`)),
 		chromedp.Sleep(700*time.Millisecond),
-		chromedp.Evaluate(`window.__pageErrors`, &pageErrs),
+		chromedptest.EvalInto(`window.__pageErrors`, &pageErrs),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
@@ -323,10 +323,10 @@ func TestKiln_RPCFormControlCarriesValue(t *testing.T) {
 	t.Cleanup(srv.Close)
 
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/"),
-		chromedp.WaitVisible(`#ready`, chromedp.ByID),
-		chromedp.Click(`#plan--unlimited`, chromedp.ByID),
+		chromedp.WaitVisible(chromedp.ID(`ready`)),
+		chromedp.Click(chromedp.ID(`plan--unlimited`)),
 		chromedp.Sleep(700*time.Millisecond),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)

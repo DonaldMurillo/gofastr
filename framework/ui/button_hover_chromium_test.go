@@ -17,6 +17,7 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/ui/theme"
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 )
 
 // Hard rule 9: primary and danger hover mixed the treatment's own
@@ -58,7 +59,7 @@ func hoverPixels(t *testing.T, css string, page render.HTML) (before, after [4]u
 			chromedp.WSURLReadTimeout(90*time.Second),
 			chromedp.NoSandbox, chromedp.WindowSize(800, 400))...)
 	defer cancelAlloc()
-	ctx, cancel := chromedp.NewContext(allocCtx, chromedp.WithBrowserOption(chromedp.WithDialTimeout(90*time.Second)))
+	ctx, cancel := chromedp.NewContext(allocCtx)
 	defer cancel()
 	ctx, cancelTimeout := context.WithTimeout(ctx, 60*time.Second)
 	defer cancelTimeout()
@@ -74,16 +75,16 @@ func hoverPixels(t *testing.T, css string, page render.HTML) (before, after [4]u
 	}
 	var rest, hover []byte
 	var box map[string]float64
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL),
-		chromedp.Evaluate(`(() => { const b = document.querySelector('.fui-button').getBoundingClientRect(); return {x: b.x + b.width/2, y: b.y + b.height/2}; })()`, &box),
+		chromedptest.EvalInto(`(() => { const b = document.querySelector('.fui-button').getBoundingClientRect(); return {x: b.x + b.width/2, y: b.y + b.height/2}; })()`, &box),
 		// Disable transitions so the hovered frame is the settled one.
-		chromedp.Evaluate(`document.head.insertAdjacentHTML('beforeend', '<style>*{transition:none!important}</style>')`, nil),
-		chromedp.Screenshot(`.fui-button`, &rest, chromedp.ByQuery),
-		chromedp.ActionFunc(func(ctx context.Context) error {
-			return input.DispatchMouseEvent(input.MouseMoved, box["x"], box["y"]).Do(ctx)
+		chromedp.Evaluate[chromedp.Void](`document.head.insertAdjacentHTML('beforeend', '<style>*{transition:none!important}</style>')`),
+		chromedptest.Into(&rest, chromedp.Screenshot(chromedp.CSS(`.fui-button`))),
+		chromedp.Func(func(ctx context.Context, _ *chromedp.Target) error {
+			return chromedp.Do(ctx, chromedptest.Send(input.DispatchMouseEvent, input.DispatchMouseEventParams{Type: input.DispatchMouseEventTypeMouseMoved, X: box["x"], Y: box["y"]}))
 		}),
-		chromedp.Screenshot(`.fui-button`, &hover, chromedp.ByQuery),
+		chromedptest.Into(&hover, chromedp.Screenshot(chromedp.CSS(`.fui-button`))),
 	); err != nil {
 		t.Fatal(err)
 	}

@@ -109,21 +109,21 @@ func TestOfflineToastIsStyled(t *testing.T) {
 			ctx := chromedptest.Context(t)
 			var display string
 			var subset, linkedApp bool
-			if err := chromedp.Run(ctx,
-				network.Enable(),
-				network.SetBlockedURLs().WithURLPatterns([]*network.BlockPattern{{URLPattern: srv.URL + "/__gofastr/comp-bundle.css*", Block: true}}),
+			if err := chromedp.Do(ctx,
+				chromedptest.Send(network.Enable, network.EnableParams{}),
+				chromedptest.Send(network.SetBlockedURLs, network.SetBlockedURLsParams{URLPatterns: []*network.BlockPattern{{URLPattern: srv.URL + "/__gofastr/comp-bundle.css*", Block: true}}}),
 				chromedp.Navigate(srv.URL+"/"),
-				chromedp.WaitReady("main", chromedp.ByQuery),
-				chromedp.Poll(`!!window.__gofastr`, nil),
-				chromedp.Evaluate(`!!document.querySelector('style[data-cui-bundle]')`, &subset),
-				chromedp.Evaluate(`!!document.querySelector('link#cui-app-css')`, &linkedApp),
-				chromedp.ActionFunc(func(ctx context.Context) error {
-					_, err := network.EmulateNetworkConditionsByRule(true, []*network.Conditions{{URLPattern: ""}}).Do(ctx)
+				chromedp.WaitReady(chromedp.CSS("main")),
+				chromedp.Poll[chromedp.Void](`!!window.__gofastr`),
+				chromedptest.EvalInto(`!!document.querySelector('style[data-cui-bundle]')`, &subset),
+				chromedptest.EvalInto(`!!document.querySelector('link#cui-app-css')`, &linkedApp),
+				chromedp.Func(func(ctx context.Context, _ *chromedp.Target) error {
+					_, err := chromedp.Call(ctx, network.EmulateNetworkConditionsByRule, network.EmulateNetworkConditionsByRuleParams{MatchedNetworkConditions: []*network.Conditions{{URLPattern: "", Offline: true}}})
 					return err
 				}),
-				chromedp.Evaluate(`window.__gofastr._toastOrFallback({variant: 'error', title: 'Request failed', ttl: 60000}); true`, nil),
-				chromedp.Poll(`!!document.querySelector('[data-cui-toast-stack] [data-cui-comp="ui-notification"]')`, nil),
-				chromedp.Evaluate(`getComputedStyle(document.querySelector('[data-cui-toast-stack] [data-cui-comp="ui-notification"]')).display`, &display),
+				chromedp.Evaluate[chromedp.Void](`window.__gofastr._toastOrFallback({variant: 'error', title: 'Request failed', ttl: 60000}); true`),
+				chromedp.Poll[chromedp.Void](`!!document.querySelector('[data-cui-toast-stack] [data-cui-comp="ui-notification"]')`),
+				chromedptest.EvalInto(`getComputedStyle(document.querySelector('[data-cui-toast-stack] [data-cui-comp="ui-notification"]')).display`, &display),
 			); err != nil {
 				t.Fatal(err)
 			}

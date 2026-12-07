@@ -32,12 +32,12 @@ func TestPlainFormPOSTResubmitInFlightSendsOnce(t *testing.T) {
 			srv, hits, hold := busyRig(t, `<form id="f" action="/rpc" `+tc.attrs+`><input id="title" name="title" value="x"><button type="submit">Save</button></form>`)
 			ctx := chromedptest.Context(t)
 			var busy bool
-			if err := chromedp.Run(ctx,
+			if err := chromedp.Do(ctx,
 				chromedp.Navigate(srv.URL),
-				chromedp.WaitReady(`#f`, chromedp.ByQuery),
-				chromedp.Evaluate(thrice, nil),
+				chromedp.WaitReady(chromedp.CSS(`#f`)),
+				chromedp.Evaluate[chromedp.Void](thrice),
 				chromedp.Sleep(500*time.Millisecond),
-				chromedp.Evaluate(`document.getElementById('f').getAttribute('aria-busy') === 'true'`, &busy),
+				chromedptest.EvalInto(`document.getElementById('f').getAttribute('aria-busy') === 'true'`, &busy),
 			); err != nil {
 				t.Fatal(err)
 			}
@@ -52,8 +52,8 @@ func TestPlainFormPOSTResubmitInFlightSendsOnce(t *testing.T) {
 			}
 			// A different payload while the first is out: queued, sent
 			// when the first settles.
-			if err := chromedp.Run(ctx,
-				chromedp.Evaluate(`(() => { const f = document.getElementById('f'); document.getElementById('title').value = 'y'; f.requestSubmit(); })()`, nil),
+			if err := chromedp.Do(ctx,
+				chromedp.Evaluate[chromedp.Void](`(() => { const f = document.getElementById('f'); document.getElementById('title').value = 'y'; f.requestSubmit(); })()`),
 				chromedp.Sleep(300*time.Millisecond),
 			); err != nil {
 				t.Fatal(err)
@@ -62,8 +62,8 @@ func TestPlainFormPOSTResubmitInFlightSendsOnce(t *testing.T) {
 				t.Fatalf("a changed submit while the first is in flight: %d requests, want it held behind the first", n)
 			}
 			close(hold)
-			if err := chromedp.Run(ctx,
-				chromedp.Poll(`!document.getElementById('f').hasAttribute('aria-busy')`, nil, chromedp.WithPollingTimeout(5*time.Second)),
+			if err := chromedp.Do(ctx,
+				chromedp.Poll[chromedp.Void](`!document.getElementById('f').hasAttribute('aria-busy')`, chromedp.WithPollingTimeout(5*time.Second)),
 				chromedp.Sleep(200*time.Millisecond),
 			); err != nil {
 				t.Fatal(err)
@@ -71,8 +71,8 @@ func TestPlainFormPOSTResubmitInFlightSendsOnce(t *testing.T) {
 			if n := hits.Load(); n != 2 {
 				t.Fatalf("after the first POST settled: %d requests in total, want 2 (the first and the changed one)", n)
 			}
-			if err := chromedp.Run(ctx,
-				chromedp.Evaluate(`document.getElementById('f').requestSubmit()`, nil),
+			if err := chromedp.Do(ctx,
+				chromedp.Evaluate[chromedp.Void](`document.getElementById('f').requestSubmit()`),
 				chromedp.Sleep(300*time.Millisecond),
 			); err != nil {
 				t.Fatal(err)

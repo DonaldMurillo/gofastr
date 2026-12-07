@@ -144,12 +144,12 @@ func TestPoll_SwapsRegion(t *testing.T) {
 
 	ctx := chromedptest.Context(t)
 	var content string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/"),
 		// First poll tick lands at ~4.5s earliest (5s clamp − 10% jitter).
-		chromedp.Poll(`/fresh-/.test(document.getElementById('region').textContent)`, nil,
+		chromedp.Poll[chromedp.Void](`/fresh-/.test(document.getElementById('region').textContent)`,
 			chromedp.WithPollingInterval(200*time.Millisecond)),
-		chromedp.Text(`#region`, &content, chromedp.ByQuery),
+		chromedptest.Into(&content, chromedp.Text(chromedp.CSS(`#region`))),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
@@ -175,23 +175,23 @@ func TestPoll_ClampsIntervalToFiveSeconds(t *testing.T) {
 
 	var underFloor, atFloor, aboveFloor, raised float64
 	var bad string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/"),
-		chromedp.Poll(`window.__gofastr && window.__gofastr.loadModule`, nil,
+		chromedp.Poll[chromedp.Void](`window.__gofastr && window.__gofastr.loadModule`,
 			chromedp.WithPollingInterval(100*time.Millisecond)),
 		// Explicitly load the poll module, no [data-cui-poll] marker
 		// on this page means the scanner wouldn't trigger it. Same
 		// loadModule path _scanForModules takes internally.
-		chromedp.Evaluate(`window.__gofastr.loadModule('poll')`, nil),
-		chromedp.Poll(`window.__gofastr._pollClampedMs`, nil,
+		chromedp.Evaluate[chromedp.Void](`window.__gofastr.loadModule('poll')`),
+		chromedp.Poll[chromedp.Void](`window.__gofastr._pollClampedMs`,
 			chromedp.WithPollingInterval(100*time.Millisecond)),
-		chromedp.Evaluate(`window.__gofastr._pollClampedMs("1s")`, &underFloor),
-		chromedp.Evaluate(`window.__gofastr._pollClampedMs("5s")`, &atFloor),
-		chromedp.Evaluate(`window.__gofastr._pollClampedMs("30s")`, &aboveFloor),
-		chromedp.Evaluate(`window.__gofastr._pollClampedMs("500ms")`, &raised),
+		chromedptest.EvalInto(`window.__gofastr._pollClampedMs("1s")`, &underFloor),
+		chromedptest.EvalInto(`window.__gofastr._pollClampedMs("5s")`, &atFloor),
+		chromedptest.EvalInto(`window.__gofastr._pollClampedMs("30s")`, &aboveFloor),
+		chromedptest.EvalInto(`window.__gofastr._pollClampedMs("500ms")`, &raised),
 		// NaN serializes as JSON null, which chromedp can't decode
 		// into a float64, wrap in String() so we capture "NaN".
-		chromedp.Evaluate(`String(window.__gofastr._pollClampedMs("garbage"))`, &bad),
+		chromedptest.EvalInto(`String(window.__gofastr._pollClampedMs("garbage"))`, &bad),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
@@ -244,7 +244,7 @@ func TestPoll_ClampsIntervalToFiveSeconds(t *testing.T) {
 		t.Run(tt.raw, func(t *testing.T) {
 			raw, _ := json.Marshal(tt.raw)
 			var got string
-			if err := chromedp.Run(ctx, chromedp.Evaluate(`String(window.__gofastr._pollClampedMs(`+string(raw)+`))`, &got)); err != nil {
+			if err := chromedp.Do(ctx, chromedptest.EvalInto(`String(window.__gofastr._pollClampedMs(`+string(raw)+`))`, &got)); err != nil {
 				t.Fatal(err)
 			}
 			if got != tt.want {
@@ -275,14 +275,14 @@ func TestPoll_TeardownOnRemoval(t *testing.T) {
 	})
 
 	ctx := chromedptest.Context(t)
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/"),
 		// Wait for first tick (clamp ~5s), proves the poll armed.
-		chromedp.Poll(`/fresh-/.test(document.getElementById('region').textContent)`, nil,
+		chromedp.Poll[chromedp.Void](`/fresh-/.test(document.getElementById('region').textContent)`,
 			chromedp.WithPollingInterval(200*time.Millisecond)),
 		// Remove the polled element. The next tick must self-teardown
 		// via the isConnected check, no further /fresh hit.
-		chromedp.Evaluate(`document.getElementById('host').innerHTML = ''`, nil),
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('host').innerHTML = ''`),
 		// Sleep one full clamped interval. If the timer leaked,
 		// /fresh would be hit again in this window.
 		chromedp.Sleep(6*time.Second),
@@ -353,13 +353,13 @@ func TestWidgetPoll_OverwritesSignalsAndStopsOnDismiss(t *testing.T) {
 	// chromedp.Poll because Poll's internal default timeout races
 	// with the 1s poll cadence, a Sleep is deterministic.
 	var snapshot string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/"),
 		// Confirm the widgets module actually loaded + mounted.
-		chromedp.Poll(`window.__gofastr?._widgets?.["poller"]`, nil,
+		chromedp.Poll[chromedp.Void](`window.__gofastr?._widgets?.["poller"]`,
 			chromedp.WithPollingInterval(100*time.Millisecond)),
 		chromedp.Sleep(3*time.Second),
-		chromedp.Evaluate(`JSON.stringify({
+		chromedptest.EvalInto(`JSON.stringify({
 			val: document.querySelector('[data-cui-signal="count"]')?.textContent,
 			sig: window.__gofastr?._signals?.["count"]?.value,
 			hasPollStop: typeof window.__gofastr?._widgets?.["poller"]?.pollStop === 'function',
@@ -373,10 +373,10 @@ func TestWidgetPoll_OverwritesSignalsAndStopsOnDismiss(t *testing.T) {
 
 	// Phase 2: dismiss + wait for leaked ticks.
 	var postDismiss string
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`window.__gofastr.closeWidget('poller')`, nil),
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](`window.__gofastr.closeWidget('poller')`),
 		chromedp.Sleep(2500*time.Millisecond),
-		chromedp.Evaluate(`JSON.stringify({
+		chromedptest.EvalInto(`JSON.stringify({
 			widgetGone: window.__gofastr?._widgets?.["poller"] === undefined,
 		})`, &postDismiss),
 	); err != nil {
@@ -454,11 +454,11 @@ func TestWidgetPollNow_RefreshesAfterRPC(t *testing.T) {
 	})
 
 	ctx := chromedptest.Context(t)
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/"),
 		// Widget mounted AND the demand-loaded poll module has armed
 		// pollNow on its entry (loadModule('poll') is async).
-		chromedp.Poll(`typeof window.__gofastr?._widgets?.["bumper"]?.pollNow === 'function'`, nil,
+		chromedp.Poll[chromedp.Void](`typeof window.__gofastr?._widgets?.["bumper"]?.pollNow === 'function'`,
 			chromedp.WithPollingInterval(100*time.Millisecond)),
 	); err != nil {
 		t.Fatalf("mount: %v", err)
@@ -468,10 +468,10 @@ func TestWidgetPollNow_RefreshesAfterRPC(t *testing.T) {
 	mu.Unlock()
 
 	var sig int
-	if err := chromedp.Run(ctx,
-		chromedp.Click(`[data-cui-rpc="/rpc/bump"]`, chromedp.ByQuery),
+	if err := chromedp.Do(ctx,
+		chromedp.Click(chromedp.CSS(`[data-cui-rpc="/rpc/bump"]`)),
 		chromedp.Sleep(1200*time.Millisecond),
-		chromedp.Evaluate(`Number(window.__gofastr?._signals?.["count"]?.value ?? 0)`, &sig),
+		chromedptest.EvalInto(`Number(window.__gofastr?._signals?.["count"]?.value ?? 0)`, &sig),
 	); err != nil {
 		t.Fatalf("rpc click: %v", err)
 	}
@@ -516,9 +516,9 @@ func TestWidgetPollLargeIntervalNoOverflow(t *testing.T) {
 	})
 
 	ctx := chromedptest.Context(t)
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/"),
-		chromedp.Poll(`typeof window.__gofastr?._widgets?.["slow"]?.pollStop === 'function'`, nil,
+		chromedp.Poll[chromedp.Void](`typeof window.__gofastr?._widgets?.["slow"]?.pollStop === 'function'`,
 			chromedp.WithPollingInterval(100*time.Millisecond)),
 		chromedp.Sleep(2500*time.Millisecond), // ~1250 ticks if it collapsed to 100ms
 	); err != nil {
@@ -566,17 +566,17 @@ func TestPoll_StopsOnTerminalHeader(t *testing.T) {
 
 	ctx := chromedptest.Context(t)
 	var finalText string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/"),
 		// Wait for the terminal body to land (tick 2, ~10s at the 5s
 		// clamp), proves the poll armed, ticked at least once, and
 		// applied the terminal response body.
-		chromedp.Poll(`/completed-/.test(document.getElementById('region').textContent)`, nil,
+		chromedp.Poll[chromedp.Void](`/completed-/.test(document.getElementById('region').textContent)`,
 			chromedp.WithPollingInterval(200*time.Millisecond)),
 		// Sleep one full clamped interval. A leaked timer would fire
 		// /fresh a 3rd time in this window.
 		chromedp.Sleep(6*time.Second),
-		chromedp.Evaluate(`document.getElementById('region').textContent`, &finalText),
+		chromedptest.EvalInto(`document.getElementById('region').textContent`, &finalText),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
@@ -646,13 +646,13 @@ func TestWidgetPoll_StopsOnTerminalHeader(t *testing.T) {
 	// Phase 1: wait for the terminal signal to land, proves ≥2 poll
 	// ticks fired after mount hydration and the terminal body applied.
 	var snapshot string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/"),
-		chromedp.Poll(`window.__gofastr?._widgets?.["jobpoll"]`, nil,
+		chromedp.Poll[chromedp.Void](`window.__gofastr?._widgets?.["jobpoll"]`,
 			chromedp.WithPollingInterval(100*time.Millisecond)),
-		chromedp.Poll(`document.querySelector('[data-cui-signal="status"]')?.textContent === 'completed'`, nil,
+		chromedp.Poll[chromedp.Void](`document.querySelector('[data-cui-signal="status"]')?.textContent === 'completed'`,
 			chromedp.WithPollingInterval(100*time.Millisecond)),
-		chromedp.Evaluate(`JSON.stringify({
+		chromedptest.EvalInto(`JSON.stringify({
 			val: document.querySelector('[data-cui-signal="status"]')?.textContent,
 			hasPollStop: typeof window.__gofastr?._widgets?.["jobpoll"]?.pollStop === 'function',
 		})`, &snapshot),
@@ -665,7 +665,7 @@ func TestWidgetPoll_StopsOnTerminalHeader(t *testing.T) {
 
 	// Phase 2: sleep well past 3 cadences, a leaked timer would have
 	// fired /state several more times in this window.
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Sleep(3500*time.Millisecond),
 	); err != nil {
 		t.Fatalf("chromedp phase 2: %v", err)
@@ -728,20 +728,20 @@ func TestPoll_LeavesAnUnchangedRegionAlone(t *testing.T) {
 	})
 
 	ctx := chromedptest.Context(t)
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/"),
-		chromedp.Poll(`!!document.getElementById('b')`, nil,
+		chromedp.Poll[chromedp.Void](`!!document.getElementById('b')`,
 			chromedp.WithPollingInterval(200*time.Millisecond)),
 		// A property, not an attribute: the node is the same one only if
 		// the property is still there, and the markup is untouched.
-		chromedp.Evaluate(`document.getElementById('b').__mark = 'kept'; true`, nil),
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('b').__mark = 'kept'; true`),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
 	waitHits(t, &hits, 3)
 	var mark string
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`document.getElementById('b').__mark || ''`, &mark),
+	if err := chromedp.Do(ctx,
+		chromedptest.EvalInto(`document.getElementById('b').__mark || ''`, &mark),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
@@ -776,15 +776,15 @@ func TestPoll_WaitsWhileFocusIsInside(t *testing.T) {
 
 	ctx := chromedptest.Context(t)
 	var first string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/"),
-		chromedp.Poll(`!!document.getElementById('b')`, nil,
+		chromedp.Poll[chromedp.Void](`!!document.getElementById('b')`,
 			chromedp.WithPollingInterval(200*time.Millisecond)),
 		// Tab, as a keyboard user arrives: focus set by a script or left
 		// by a mouse click is not someone working in the region.
 		chromedp.KeyEvent("\t"),
 		chromedp.KeyEvent("\t"),
-		chromedp.Evaluate(`document.getElementById('b').textContent`, &first),
+		chromedptest.EvalInto(`document.getElementById('b').textContent`, &first),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
@@ -792,18 +792,18 @@ func TestPoll_WaitsWhileFocusIsInside(t *testing.T) {
 		t.Fatalf("Tab did not reach the button in the region (focus on %q)", on)
 	}
 	var ticksBefore, ticksAfter int
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`window.__gofastr.pollStatus.ticks`, &ticksBefore)); err != nil {
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(`window.__gofastr.pollStatus.ticks`, &ticksBefore)); err != nil {
 		t.Fatal(err)
 	}
 	seen := hits.Load()
 	waitHits(t, &hits, seen+2)
 	var held, active string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		// A held tick is still a tick: the poll is alive, and whatever
 		// reads its liveness must not see it as dead.
-		chromedp.Evaluate(`window.__gofastr.pollStatus.ticks`, &ticksAfter),
-		chromedp.Evaluate(`document.getElementById('b').textContent`, &held),
-		chromedp.Evaluate(`document.activeElement ? document.activeElement.id : ''`, &active),
+		chromedptest.EvalInto(`window.__gofastr.pollStatus.ticks`, &ticksAfter),
+		chromedptest.EvalInto(`document.getElementById('b').textContent`, &held),
+		chromedptest.EvalInto(`document.activeElement ? document.activeElement.id : ''`, &active),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
@@ -816,11 +816,11 @@ func TestPoll_WaitsWhileFocusIsInside(t *testing.T) {
 
 	// Focus leaves: the next tick applies what was held back.
 	var after string
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`document.getElementById('outside').focus(); true`, nil),
-		chromedp.Poll(fmt.Sprintf(`document.getElementById('b').textContent !== %q`, first), nil,
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('outside').focus(); true`),
+		chromedp.Poll[chromedp.Void](fmt.Sprintf(`document.getElementById('b').textContent !== %q`, first),
 			chromedp.WithPollingInterval(200*time.Millisecond)),
-		chromedp.Evaluate(`document.getElementById('b').textContent`, &after),
+		chromedptest.EvalInto(`document.getElementById('b').textContent`, &after),
 		chromedp.KeyEvent("\t"),
 	); err != nil {
 		t.Fatalf("chromedp after blur: %v", err)
@@ -834,8 +834,8 @@ func TestPoll_WaitsWhileFocusIsInside(t *testing.T) {
 
 	// Focus is inside again; the terminal body still lands.
 	terminal.Store(true)
-	if err := chromedp.Run(ctx,
-		chromedp.Poll(`document.getElementById('b').textContent === 'done'`, nil,
+	if err := chromedp.Do(ctx,
+		chromedp.Poll[chromedp.Void](`document.getElementById('b').textContent === 'done'`,
 			chromedp.WithPollingInterval(200*time.Millisecond),
 			chromedp.WithPollingTimeout(30*time.Second)),
 	); err != nil {
@@ -848,7 +848,7 @@ func TestPoll_WaitsWhileFocusIsInside(t *testing.T) {
 func tabStop(t *testing.T, ctx context.Context) string {
 	t.Helper()
 	var id string
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`(function(){var a=document.activeElement; return a && a.matches(':focus-visible') ? a.id : 'not keyboard focus: '+(a ? a.id : '');})()`, &id)); err != nil {
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(`(function(){var a=document.activeElement; return a && a.matches(':focus-visible') ? a.id : 'not keyboard focus: '+(a ? a.id : '');})()`, &id)); err != nil {
 		t.Fatal(err)
 	}
 	return id
@@ -871,11 +871,11 @@ func TestPoll_AMouseClickDoesNotFreezeTheRegion(t *testing.T) {
 	})
 	ctx := chromedptest.Context(t)
 	var first string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/"),
-		chromedp.Poll(`!!document.getElementById('b')`, nil, chromedp.WithPollingInterval(200*time.Millisecond)),
-		chromedp.Click(`#b`, chromedp.ByQuery),
-		chromedp.Evaluate(`document.getElementById('b').textContent`, &first),
+		chromedp.Poll[chromedp.Void](`!!document.getElementById('b')`, chromedp.WithPollingInterval(200*time.Millisecond)),
+		chromedp.Click(chromedp.CSS(`#b`)),
+		chromedptest.EvalInto(`document.getElementById('b').textContent`, &first),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
@@ -883,10 +883,10 @@ func TestPoll_AMouseClickDoesNotFreezeTheRegion(t *testing.T) {
 	waitHits(t, &hits, seen+2)
 	var now, active string
 	var ticks int
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`document.getElementById('b').textContent`, &now),
-		chromedp.Evaluate(`document.activeElement ? document.activeElement.id : ''`, &active),
-		chromedp.Evaluate(`window.__gofastr.pollStatus.ticks`, &ticks),
+	if err := chromedp.Do(ctx,
+		chromedptest.EvalInto(`document.getElementById('b').textContent`, &now),
+		chromedptest.EvalInto(`document.activeElement ? document.activeElement.id : ''`, &active),
+		chromedptest.EvalInto(`window.__gofastr.pollStatus.ticks`, &ticks),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
@@ -917,20 +917,20 @@ func TestPoll_ResyncsARegionSomethingElseChanged(t *testing.T) {
 		},
 	})
 	ctx := chromedptest.Context(t)
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/"),
-		chromedp.Poll(`!!document.getElementById('s')`, nil, chromedp.WithPollingInterval(200*time.Millisecond)),
+		chromedp.Poll[chromedp.Void](`!!document.getElementById('s')`, chromedp.WithPollingInterval(200*time.Millisecond)),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
 	// One unchanged tick first, so the redraw lands on a settled region.
 	waitHits(t, &hits, hits.Load()+1)
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`document.getElementById('region').innerHTML = '<span id="s">Paused: yes</span>'; true`, nil)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`document.getElementById('region').innerHTML = '<span id="s">Paused: yes</span>'; true`)); err != nil {
 		t.Fatal(err)
 	}
 	waitHits(t, &hits, hits.Load()+2)
 	var text string
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`document.getElementById('s').textContent`, &text)); err != nil {
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(`document.getElementById('s').textContent`, &text)); err != nil {
 		t.Fatal(err)
 	}
 	if text != "Paused: no" {
@@ -954,18 +954,18 @@ func TestPoll_AHoldEnds(t *testing.T) {
 	})
 	ctx := chromedptest.Context(t)
 	var first string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/"),
-		chromedp.Poll(`!!document.getElementById('f')`, nil, chromedp.WithPollingInterval(200*time.Millisecond)),
+		chromedp.Poll[chromedp.Void](`!!document.getElementById('f')`, chromedp.WithPollingInterval(200*time.Millisecond)),
 		// A caret in a field holds the region however it got there.
-		chromedp.Evaluate(`document.getElementById('f').focus(); document.getElementById('v').textContent`, &first),
+		chromedptest.EvalInto(`document.getElementById('f').focus(); document.getElementById('v').textContent`, &first),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
 	seen := hits.Load()
 	waitHits(t, &hits, seen+3)
 	var held string
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`document.getElementById('v').textContent`, &held)); err != nil {
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(`document.getElementById('v').textContent`, &held)); err != nil {
 		t.Fatal(err)
 	}
 	if held != first {
@@ -974,9 +974,9 @@ func TestPoll_AHoldEnds(t *testing.T) {
 	// Six held ticks, then the seventh applies.
 	waitHits(t, &hits, seen+7)
 	var after, active string
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`document.getElementById('v').textContent`, &after),
-		chromedp.Evaluate(`document.activeElement ? document.activeElement.id : ''`, &active),
+	if err := chromedp.Do(ctx,
+		chromedptest.EvalInto(`document.getElementById('v').textContent`, &after),
+		chromedptest.EvalInto(`document.activeElement ? document.activeElement.id : ''`, &active),
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -1006,9 +1006,9 @@ func TestPoll_PausesOffScreen(t *testing.T) {
 	})
 
 	ctx := chromedptest.Context(t)
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/"),
-		chromedp.Poll(`!!(window.__gofastr && window.__gofastr.loadedModules && window.__gofastr.loadedModules.poll)`, nil,
+		chromedp.Poll[chromedp.Void](`!!(window.__gofastr && window.__gofastr.loadedModules && window.__gofastr.loadedModules.poll)`,
 			chromedp.WithPollingInterval(100*time.Millisecond)),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
@@ -1019,8 +1019,8 @@ func TestPoll_PausesOffScreen(t *testing.T) {
 		t.Fatalf("an off-screen region was fetched %d times", n)
 	}
 	start := time.Now()
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`document.getElementById('region').scrollIntoView(); true`, nil),
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('region').scrollIntoView(); true`),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}

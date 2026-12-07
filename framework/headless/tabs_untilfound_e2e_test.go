@@ -12,6 +12,7 @@ import (
 	"github.com/chromedp/chromedp"
 
 	"github.com/DonaldMurillo/gofastr/core/render"
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 )
 
 func TestE2E_TabsPanelsFollowSelection(t *testing.T) {
@@ -24,7 +25,7 @@ func TestE2E_TabsPanelsFollowSelection(t *testing.T) {
 	if !pollTrue(ctx, tabsLoaded) {
 		t.Fatal("the strip marker never loaded headless-tabs")
 	}
-	if err := chromedp.Run(ctx, chromedp.Click(`#pf-tab-1`, chromedp.ByID)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Click(chromedp.ID(`pf-tab-1`))); err != nil {
 		t.Fatal(err)
 	}
 	if !pollTrue(ctx, `(() => {
@@ -34,7 +35,7 @@ func TestE2E_TabsPanelsFollowSelection(t *testing.T) {
 			p(2).getAttribute('hidden') === '';
 	})()`) {
 		var state string
-		_ = chromedp.Run(ctx, chromedp.Evaluate(`[0,1,2].map(i => { const p = document.getElementById('pf-panel-' + i);
+		_ = chromedp.Do(ctx, chromedptest.EvalInto(`[0,1,2].map(i => { const p = document.getElementById('pf-panel-' + i);
 			return i + ':' + p.getAttribute('hidden') + ':' + p.tabIndex + ':' + p.getAttribute('aria-hidden') }).join(' ')`, &state))
 		t.Fatalf("the panels did not follow the selection: %s", state)
 	}
@@ -52,7 +53,7 @@ func TestE2E_TabsFoundPanelSelectsItsTab(t *testing.T) {
 	}
 	// A fragment link into the hidden panel: the browser fires
 	// beforematch on it and drops hidden, as find-in-page does.
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`location.hash = '#needle'`, nil)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`location.hash = '#needle'`)); err != nil {
 		t.Fatal(err)
 	}
 	if !pollTrue(ctx, `document.querySelector('#fs-tab-1').getAttribute('aria-selected') === 'true' &&
@@ -63,11 +64,11 @@ func TestE2E_TabsFoundPanelSelectsItsTab(t *testing.T) {
 	}
 	// The disabled tab's panel is plainly hidden, so the same link
 	// cannot open it.
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`location.hash = '#locked'`, nil)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`location.hash = '#locked'`)); err != nil {
 		t.Fatal(err)
 	}
 	var stillHidden bool
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`!document.querySelector('#locked').checkVisibility() &&
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(`!document.querySelector('#locked').checkVisibility() &&
 		document.querySelector('#fs-tab-1').getAttribute('aria-selected') === 'true'`, &stillHidden)); err != nil {
 		t.Fatal(err)
 	}
@@ -96,9 +97,9 @@ func TestE2E_TabsFragmentOnLoadSelectsItsTab(t *testing.T) {
 			}}, nil)
 			b := startBehaviorServer(t, string(strip))
 			ctx := behaviorBrowserCtx(t)
-			if err := chromedp.Run(ctx,
+			if err := chromedp.Do(ctx,
 				chromedp.Navigate(b.srv.URL+"/"+tc.frag),
-				chromedp.WaitVisible(`#ready`, chromedp.ByID),
+				chromedp.WaitVisible(chromedp.ID(`ready`)),
 			); err != nil {
 				t.Fatal(err)
 			}
@@ -111,7 +112,7 @@ func TestE2E_TabsFragmentOnLoadSelectsItsTab(t *testing.T) {
 				!!document.querySelector('#needle') && document.querySelector('#needle').checkVisibility() &&
 				document.querySelector('#ld-panel-0').getAttribute('hidden') === 'until-found'`) {
 				var state string
-				_ = chromedp.Run(ctx, chromedp.Evaluate(`JSON.stringify({active: document.querySelector('[data-hui-tabs]').getAttribute('data-active'),
+				_ = chromedp.Do(ctx, chromedptest.EvalInto(`JSON.stringify({active: document.querySelector('[data-hui-tabs]').getAttribute('data-active'),
 					p1: document.querySelector('#ld-panel-1').getAttribute('hidden'), needle: !!document.querySelector('#needle')})`, &state))
 				t.Fatalf("loading onto %s did not select the second tab: %s", tc.frag, state)
 			}
@@ -147,12 +148,12 @@ func TestE2E_TabsEarlyClickIsNotTakenForAReveal(t *testing.T) {
 		{Label: "One", Panel: render.Text("one")},
 		{Label: "Two", Panel: render.Text("two")},
 	}}, nil))
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`(() => {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`(() => {
 		const d = document.createElement('div');
 		d.innerHTML = `+"`"+strip+"`"+`;
 		d.firstElementChild.setAttribute('data-active', '1');
 		document.body.appendChild(d.firstElementChild);
-	})()`, nil)); err != nil {
+	})()`)); err != nil {
 		t.Fatal(err)
 	}
 	if !pollTrue(ctx, `(() => { const w = document.querySelector('[data-cui-signal="early"]');

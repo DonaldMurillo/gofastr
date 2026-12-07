@@ -41,6 +41,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
+	"github.com/chromedp/cdproto/cdp"
 	cdplog "github.com/chromedp/cdproto/log"
 	"github.com/chromedp/cdproto/network"
 	"github.com/chromedp/cdproto/runtime"
@@ -219,7 +221,7 @@ type netRecorder struct {
 }
 
 func (n *netRecorder) listen(ctx context.Context) {
-	chromedp.ListenTarget(ctx, func(ev any) {
+	chromedp.Listen(ctx, func(ev any) {
 		switch e := ev.(type) {
 		case *network.EventRequestWillBeSent:
 			n.mu.Lock()
@@ -371,11 +373,11 @@ func TestE2E_Analytics_InitialLoad(t *testing.T) {
 	// Keystone precondition: the strict default CSP is active on the page.
 	assertDefaultCSP(t, base+"/")
 
-	if err := chromedp.Run(ctx,
-		runtime.Enable(),
-		cdplog.Enable(),
+	if err := chromedp.Do(ctx,
+		chromedptest.Send(runtime.Enable, cdp.Empty{}),
+		chromedptest.Send(cdplog.Enable, cdp.Empty{}),
 		chromedp.Navigate(base+"/"),
-		chromedp.WaitReady("body", chromedp.ByQuery),
+		chromedp.WaitReady(chromedp.CSS("body")),
 	); err != nil {
 		t.Fatalf("navigate: %v", err)
 	}
@@ -428,11 +430,11 @@ func TestE2E_Analytics_SPANav(t *testing.T) {
 	sink := &consoleErrSink{}
 	sink.listen(ctx)
 
-	if err := chromedp.Run(ctx,
-		runtime.Enable(),
-		cdplog.Enable(),
+	if err := chromedp.Do(ctx,
+		chromedptest.Send(runtime.Enable, cdp.Empty{}),
+		chromedptest.Send(cdplog.Enable, cdp.Empty{}),
 		chromedp.Navigate(base+"/"),
-		chromedp.WaitReady("body", chromedp.ByQuery),
+		chromedp.WaitReady(chromedp.CSS("body")),
 	); err != nil {
 		t.Fatalf("navigate: %v", err)
 	}
@@ -445,15 +447,15 @@ func TestE2E_Analytics_SPANav(t *testing.T) {
 	// router intercepts it, swaps the page content client-side, and fires
 	// gofastr:navigate; the destination hub hero is the "DOM appeared"
 	// marker.
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`document.querySelector('[data-cui-scope="docsite-header"] .links a[href="/primitives"]').click()`, nil),
-		chromedp.WaitVisible(`section[data-cui-comp="ui-hero"][aria-label="Primitives"]`, chromedp.ByQuery),
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](`document.querySelector('[data-cui-scope="docsite-header"] .links a[href="/primitives"]').click()`),
+		chromedp.WaitVisible(chromedp.CSS(`section[data-cui-comp="ui-hero"][aria-label="Primitives"]`)),
 	); err != nil {
 		t.Fatalf("SPA nav to /primitives: %v", err)
 	}
 
 	var pathname string
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`location.pathname`, &pathname)); err != nil {
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(`location.pathname`, &pathname)); err != nil {
 		t.Fatal(err)
 	}
 	if pathname != "/primitives" {
@@ -465,7 +467,7 @@ func TestE2E_Analytics_SPANav(t *testing.T) {
 	})
 	// Bounded stray window: a double-fire (navigate listener + something
 	// else) would land here and fail the exact-count check below.
-	if err := chromedp.Run(ctx, chromedp.Sleep(800*time.Millisecond)); err != nil { // negative window: no second $pageview (double-fire) may land
+	if err := chromedp.Do(ctx, chromedp.Sleep(800*time.Millisecond)); err != nil { // negative window: no second $pageview (double-fire) may land
 		t.Fatal(err)
 	}
 
@@ -501,22 +503,22 @@ func TestE2E_Analytics_CancelledNav(t *testing.T) {
 	sink := &consoleErrSink{}
 	sink.listen(ctx)
 
-	if err := chromedp.Run(ctx,
-		runtime.Enable(),
-		cdplog.Enable(),
+	if err := chromedp.Do(ctx,
+		chromedptest.Send(runtime.Enable, cdp.Empty{}),
+		chromedptest.Send(cdplog.Enable, cdp.Empty{}),
 		chromedp.Navigate(base+"/"),
-		chromedp.WaitReady("body", chromedp.ByQuery),
+		chromedp.WaitReady(chromedp.CSS("body")),
 		// Cancel exactly one link's navigation. __bnCancelled is the
 		// non-vacuity probe: the router only fires beforenavigate for
 		// clicks it is about to intercept.
-		chromedp.Evaluate(`window.__bnCancelled = false;
+		chromedp.Evaluate[chromedp.Void](`window.__bnCancelled = false;
 			document.addEventListener('gofastr:beforenavigate', function (e) {
 				var a = e.target && e.target.closest ? e.target.closest('a') : null;
 				if (a && a.getAttribute('href') === '/framework') {
 					e.preventDefault();
 					window.__bnCancelled = true;
 				}
-			});`, nil),
+			});`),
 	); err != nil {
 		t.Fatalf("navigate + inject cancel listener: %v", err)
 	}
@@ -525,8 +527,8 @@ func TestE2E_Analytics_CancelledNav(t *testing.T) {
 	})
 	before := len(upstream.pageviews())
 
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`document.querySelector('[data-cui-scope="docsite-header"] .links a[href="/framework"]').click()`, nil),
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](`document.querySelector('[data-cui-scope="docsite-header"] .links a[href="/framework"]').click()`),
 		// Bounded settle: a pageview that should not exist cannot be
 		// waited for, so give the (suppressed) nav room to misfire.
 		chromedp.Sleep(1200*time.Millisecond), // negative window: the cancelled nav must fire no pageview and move no URL
@@ -535,9 +537,9 @@ func TestE2E_Analytics_CancelledNav(t *testing.T) {
 	}
 
 	var pathname, cancelled string
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`location.pathname`, &pathname),
-		chromedp.Evaluate(`String(window.__bnCancelled)`, &cancelled),
+	if err := chromedp.Do(ctx,
+		chromedptest.EvalInto(`location.pathname`, &pathname),
+		chromedptest.EvalInto(`String(window.__bnCancelled)`, &cancelled),
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -569,17 +571,17 @@ func TestE2E_Analytics_CredentialStripping(t *testing.T) {
 	net := &netRecorder{origin: base}
 	net.listen(ctx)
 
-	if err := chromedp.Run(ctx,
-		runtime.Enable(),
-		cdplog.Enable(),
+	if err := chromedp.Do(ctx,
+		chromedptest.Send(runtime.Enable, cdp.Empty{}),
+		chromedptest.Send(cdplog.Enable, cdp.Empty{}),
 		// Hold a credential on the app origin BEFORE any beacon fires.
 		// Plain cookie (no __Host- prefix / Secure flag): the e2e origin
 		// is plain http, which Chrome rejects Secure-marked cookies on.
-		chromedp.ActionFunc(func(ctx context.Context) error {
-			return network.SetCookie("e2e_cred", "secret-token").WithURL(base).WithPath("/").Do(ctx)
+		chromedp.Func(func(ctx context.Context, _ *chromedp.Target) error {
+			return chromedp.Do(ctx, chromedptest.Send(network.SetCookie, network.SetCookieParams{Name: "e2e_cred", Value: "secret-token", URL: base, Path: "/"}))
 		}),
 		chromedp.Navigate(base+"/"),
-		chromedp.WaitReady("body", chromedp.ByQuery),
+		chromedp.WaitReady(chromedp.CSS("body")),
 	); err != nil {
 		t.Fatalf("set cookie + navigate: %v", err)
 	}
@@ -618,7 +620,7 @@ func TestE2E_Analytics_CredentialStripping(t *testing.T) {
 		t.Errorf("relayed beacon response carried Set-Cookie %q to the browser", resp.Header.Get("Set-Cookie"))
 	}
 	var docCookie string
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`document.cookie`, &docCookie)); err != nil {
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(`document.cookie`, &docCookie)); err != nil {
 		t.Fatal(err)
 	}
 	if strings.Contains(docCookie, "vendor_sid") {

@@ -23,7 +23,6 @@ import (
 	"time"
 
 	"github.com/chromedp/cdproto/page"
-	cdpruntime "github.com/chromedp/cdproto/runtime"
 	"github.com/chromedp/chromedp"
 
 	"github.com/DonaldMurillo/gofastr/core/middleware"
@@ -192,7 +191,7 @@ func webmcpBrowserCtx(t *testing.T, native bool) context.Context {
 	opts = append(opts, chromedp.Flag(feature, "WebMCP"))
 	allocCtx, allocCancel := chromedp.NewExecAllocator(context.Background(), opts...)
 	t.Cleanup(allocCancel)
-	ctx, cancel := chromedp.NewContext(allocCtx, chromedp.WithBrowserOption(chromedp.WithDialTimeout(90*time.Second)))
+	ctx, cancel := chromedp.NewContext(allocCtx)
 	t.Cleanup(cancel)
 	ctx, tcancel := context.WithTimeout(ctx, 90*time.Second)
 	t.Cleanup(tcancel)
@@ -225,22 +224,20 @@ func waitForTools(t *testing.T, ctx context.Context, want string) {
 // evalAwait evaluates a promise-returning expression and decodes its
 // JSON-string resolution into out.
 func evalAwait(ctx context.Context, expr string, out *string) error {
-	return chromedp.Run(ctx, chromedp.Evaluate(expr, out,
-		func(p *cdpruntime.EvaluateParams) *cdpruntime.EvaluateParams {
-			return p.WithAwaitPromise(true)
-		}))
+	return chromedp.Do(ctx, chromedptest.EvalInto(expr, out,
+		chromedp.EvalAwaitPromise))
 }
 
 func TestBridgeRegistersAndExecutesTools(t *testing.T) {
 	ws := newWebmcpServer(t)
 	ctx := webmcpBrowserCtx(t, true)
 
-	if err := chromedp.Run(ctx, chromedp.Navigate(ws.srv.URL+"/")); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Navigate(ws.srv.URL+"/")); err != nil {
 		t.Fatalf("navigate: %v", err)
 	}
 
 	var has bool
-	if err := chromedp.Run(ctx, chromedp.Evaluate(
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(
 		`("modelContext" in document) || ("modelContext" in navigator)`, &has)); err != nil {
 		t.Fatalf("feature probe: %v", err)
 	}
@@ -254,7 +251,7 @@ func TestBridgeRegistersAndExecutesTools(t *testing.T) {
 	// attempted, every tool registered, nothing failed, no invocation
 	// yet.
 	var dbg string
-	if err := chromedp.Run(ctx, chromedp.Evaluate(
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(
 		`JSON.stringify(window.__gofastrWebMCP)`, &dbg)); err != nil {
 		t.Fatalf("debug state: %v", err)
 	}
@@ -330,7 +327,7 @@ func TestBridgeRegistersAndExecutesTools(t *testing.T) {
 
 	// The debug state's last invocation status reflects the failing
 	// call without echoing any input.
-	if err := chromedp.Run(ctx, chromedp.Evaluate(
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(
 		`window.__gofastrWebMCP.lastStatus`, &dbg)); err != nil {
 		t.Fatalf("debug lastStatus: %v", err)
 	}
@@ -352,16 +349,16 @@ func TestStandalonePolyfill(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			ws := newWebmcpServer(t, tc.opts...)
 			ctx := webmcpBrowserCtx(t, tc.native)
-			if err := chromedp.Run(ctx, chromedp.ActionFunc(func(ctx context.Context) error {
-				_, err := page.AddScriptToEvaluateOnNewDocument(`
+			if err := chromedp.Do(ctx, chromedp.Func(func(ctx context.Context, _ *chromedp.Target) error {
+				_, err := chromedp.Call(ctx, page.AddScriptToEvaluateOnNewDocument, page.AddScriptToEvaluateOnNewDocumentParams{Source: `
 					window.beforeBridge = document.modelContext || navigator.modelContext;
-				`).Do(ctx)
+				`})
 				return err
 			}), chromedp.Navigate(ws.srv.URL+"/")); err != nil {
 				t.Fatal(err)
 			}
 			var state struct{ Before, After, Same bool }
-			if err := chromedp.Run(ctx, chromedp.Evaluate(`(() => {
+			if err := chromedp.Do(ctx, chromedptest.EvalInto(`(() => {
 				const context = document.modelContext || navigator.modelContext;
 				return {before: !!window.beforeBridge, after: !!context, same: window.beforeBridge === context};
 			})()`, &state)); err != nil {
@@ -379,11 +376,9 @@ func TestStandalonePolyfill(t *testing.T) {
 			waitForTools(t, ctx, "broken,echo_upper,get_app_instructions,grouped_probe,proto_probe,search")
 			if !tc.native {
 				var hints struct{ ReadOnlyHint, UntrustedContentHint, ConsequentialHint, Debugging bool }
-				if err := chromedp.Run(ctx, chromedp.Evaluate(`(async () =>
+				if err := chromedp.Do(ctx, chromedptest.EvalInto(`(async () =>
 					(await document.modelContext.getTools()).find(tool => tool.name === "search").annotations
-				)()`, &hints, func(p *cdpruntime.EvaluateParams) *cdpruntime.EvaluateParams {
-					return p.WithAwaitPromise(true)
-				})); err != nil {
+				)()`, &hints, chromedp.EvalAwaitPromise)); err != nil {
 					t.Fatal(err)
 				}
 				if !hints.ReadOnlyHint || !hints.UntrustedContentHint || !hints.ConsequentialHint || !hints.Debugging {
@@ -409,18 +404,18 @@ func TestStandalonePolyfill(t *testing.T) {
 func TestPolyfillCancelsInFlightRequest(t *testing.T) {
 	ws := newWebmcpServer(t, WithPolyfill())
 	ctx := webmcpBrowserCtx(t, false)
-	if err := chromedp.Run(ctx, chromedp.Navigate(ws.srv.URL+"/")); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Navigate(ws.srv.URL+"/")); err != nil {
 		t.Fatal(err)
 	}
 	waitForTools(t, ctx, "broken,echo_upper,get_app_instructions,grouped_probe,proto_probe,search")
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`(() => {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`(() => {
 		const context = document.modelContext;
 		window.toolAbort = new AbortController();
 		window.toolInvocation = context.getTools().then(tools => {
 			const tool = tools.find(tool => tool.name === 'echo_upper');
 			return context.executeTool(tool, {msg: 'wait-for-abort'}, {signal: window.toolAbort.signal});
 		}).then(() => 'resolved', err => err.name);
-	})()`, nil)); err != nil {
+	})()`)); err != nil {
 		t.Fatal(err)
 	}
 	select {
@@ -451,11 +446,11 @@ func TestBridgeReadsCSRFMetaAtDispatchTime(t *testing.T) {
 	ws := newWebmcpServer(t)
 	ctx := webmcpBrowserCtx(t, true)
 
-	if err := chromedp.Run(ctx, chromedp.Navigate(ws.srv.URL+"/")); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Navigate(ws.srv.URL+"/")); err != nil {
 		t.Fatalf("navigate: %v", err)
 	}
 	var has bool
-	if err := chromedp.Run(ctx, chromedp.Evaluate(
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(
 		`("modelContext" in document) || ("modelContext" in navigator)`, &has)); err != nil {
 		t.Fatalf("feature probe: %v", err)
 	}
@@ -466,7 +461,7 @@ func TestBridgeReadsCSRFMetaAtDispatchTime(t *testing.T) {
 
 	// Stash the token, then remove the meta tag entirely.
 	var token string
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`(() => {
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(`(() => {
 		const m = document.querySelector('meta[name="csrf-token"]');
 		const v = m.content;
 		m.remove();
@@ -485,7 +480,7 @@ func TestBridgeReadsCSRFMetaAtDispatchTime(t *testing.T) {
 	assertToolResult(t, res, true, "csrf")
 
 	// Restore the meta tag; the very next dispatch picks it up.
-	if err := chromedp.Run(ctx, chromedp.Evaluate(fmt.Sprintf(`(() => {
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(fmt.Sprintf(`(() => {
 		const m = document.createElement('meta');
 		m.name = 'csrf-token';
 		m.content = %q;

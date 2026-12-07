@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 	"github.com/chromedp/chromedp"
 )
 
@@ -40,10 +41,10 @@ func TestE2E_Pagination_FirstPagePrevDisabled(t *testing.T) {
 	// disabled boundary is the anchor itself saying aria-disabled,
 	// not a span inside an .is-disabled item.
 	var disabledCount int
-	err := chromedp.Run(ctx,
+	err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/components/pagination"),
 		pageReady(),
-		chromedp.Evaluate(`document.querySelectorAll('.pagination a[aria-disabled="true"]').length`, &disabledCount),
+		chromedptest.EvalInto(`document.querySelectorAll('.pagination a[aria-disabled="true"]').length`, &disabledCount),
 	)
 	if err != nil {
 		t.Fatalf("chromedp: %v", err)
@@ -59,10 +60,10 @@ func TestE2E_Pagination_PageLinkPointsAtCorrectURL(t *testing.T) {
 
 	// The demo's typed config: ui.PaginationConfig{PageParam: "page"}.
 	var hrefs []string
-	err := chromedp.Run(ctx,
+	err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/components/pagination"),
 		pageReady(),
-		chromedp.Evaluate(`Array.from(document.querySelectorAll('.pagination a[aria-current="page"]')).map(a => a.getAttribute('href'))`, &hrefs),
+		chromedptest.EvalInto(`Array.from(document.querySelectorAll('.pagination a[aria-current="page"]')).map(a => a.getAttribute('href'))`, &hrefs),
 	)
 	if err != nil {
 		t.Fatalf("chromedp: %v", err)
@@ -83,10 +84,10 @@ func TestE2E_Breadcrumbs_AriaCurrentIsExactlyOne(t *testing.T) {
 	// stage. The contract under test is per trail: every breadcrumb
 	// landmark marks exactly one step aria-current="page".
 	var perTrail []int
-	err := chromedp.Run(ctx,
+	err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/components/breadcrumbs"),
 		pageReady(),
-		chromedp.Evaluate(`Array.from(document.querySelectorAll('[data-cui-comp="ui-breadcrumbs"]')).map(trail => trail.querySelectorAll('.fui-breadcrumbs__link[aria-current="page"]').length)`, &perTrail),
+		chromedptest.EvalInto(`Array.from(document.querySelectorAll('[data-cui-comp="ui-breadcrumbs"]')).map(trail => trail.querySelectorAll('.fui-breadcrumbs__link[aria-current="page"]').length)`, &perTrail),
 	)
 	if err != nil {
 		t.Fatalf("chromedp: %v", err)

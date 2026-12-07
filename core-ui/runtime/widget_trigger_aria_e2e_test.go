@@ -11,12 +11,12 @@ import (
 func TestWidgetLifecycleUpdatesTriggerARIA(t *testing.T) {
 	site := startWidgetLifecycleServer(t)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(45*time.Second))
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(site.srv.URL+"/one/a"),
-		chromedp.Click(`#open-drawer`, chromedp.ByID),
-		chromedp.Poll(`document.getElementById('open-drawer').getAttribute('aria-expanded') === 'true' && document.getElementById('open-drawer').getAttribute('aria-controls') === 'drawer-root'`, nil, widgetPollOpts),
+		chromedp.Click(chromedp.ID(`open-drawer`)),
+		chromedp.Poll[chromedp.Void](`document.getElementById('open-drawer').getAttribute('aria-expanded') === 'true' && document.getElementById('open-drawer').getAttribute('aria-controls') === 'drawer-root'`, widgetPollOpts),
 		chromedp.Click(`[data-cui-widget="appwide-drawer"] [data-cui-action="close"]`),
-		chromedp.Poll(`document.getElementById('open-drawer').getAttribute('aria-expanded') === 'false'`, nil, widgetPollOpts),
+		chromedp.Poll[chromedp.Void](`document.getElementById('open-drawer').getAttribute('aria-expanded') === 'false'`, widgetPollOpts),
 	); err != nil {
 		t.Fatal(err)
 	}
