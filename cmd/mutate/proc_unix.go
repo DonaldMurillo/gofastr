@@ -3,8 +3,10 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
+	"sync"
 	"syscall"
 	"time"
 )
@@ -14,32 +16,66 @@ import (
 // of its own, so mutate has to stop it.
 var stopSignals = []os.Signal{os.Interrupt, syscall.SIGTERM, syscall.SIGHUP, syscall.SIGQUIT}
 
-// killTreeOnCancel starts go test in a process group of its own. On
-// cancel the group gets SIGINT, on which go waits for its test binary and
-// removes its work directory; a group whose go is still running after
-// killGrace, or at a second stop signal, is killed.
-func killTreeOnCancel(cmd *exec.Cmd) {
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+// processGroup is the process group one go test runs in. A holder process
+// leads it and only release reaps the holder, so the group id cannot be
+// reused before release, and signal sends nothing after it.
+type processGroup struct {
+	holder   *exec.Cmd
+	mu       sync.Mutex
+	released bool
+}
+
+func newProcessGroup() (*processGroup, error) {
+	holder := exec.Command("sh", "-c", "read line")
+	holder.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	// The holder reads its stdin until mutate closes it, so it also ends
+	// when mutate dies without a release.
+	if _, err := holder.StdinPipe(); err != nil {
+		return nil, fmt.Errorf("start the go test's process group: %w", err)
+	}
+	if err := holder.Start(); err != nil {
+		return nil, fmt.Errorf("start the go test's process group: %w", err)
+	}
+	return &processGroup{holder: holder}, nil
+}
+
+// adopt starts cmd in the group. On cancel the group gets SIGINT, on
+// which go waits for its test binary and removes its work directory; the
+// group is killed after killGrace, or at a second stop signal.
+func (g *processGroup) adopt(cmd *exec.Cmd) {
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true, Pgid: g.holder.Process.Pid}
 	cmd.Cancel = func() error {
-		group := -cmd.Process.Pid
 		go func() {
 			select {
 			case <-time.After(killGrace):
 			case <-hurry:
 			}
-			if cmd.Process.Signal(syscall.Signal(0)) == nil {
-				_ = syscall.Kill(group, syscall.SIGKILL)
-			}
+			_ = g.signal(syscall.SIGKILL)
 		}()
-		return syscall.Kill(group, syscall.SIGINT)
+		return g.signal(syscall.SIGINT)
 	}
 }
 
-// sweepGroup kills what is left of a cancelled go test's group right after
-// cmd.Wait has reaped its go: a process the test started that ignores
-// SIGINT outlives go, and holds the group id while it runs.
-func sweepGroup(cmd *exec.Cmd) {
-	if cmd.Process != nil && cmd.SysProcAttr != nil && cmd.SysProcAttr.Setpgid {
-		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+func (g *processGroup) signal(sig syscall.Signal) error {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.released {
+		return nil
 	}
+	return syscall.Kill(-g.holder.Process.Pid, sig)
+}
+
+// release runs once the go test's Wait has returned. With sweep it kills
+// what is left of the group, such as a process the test started that
+// ignores SIGINT; then it reaps the holder.
+func (g *processGroup) release(sweep bool) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if sweep {
+		_ = syscall.Kill(-g.holder.Process.Pid, syscall.SIGKILL)
+	} else {
+		_ = g.holder.Process.Kill()
+	}
+	_ = g.holder.Wait()
+	g.released = true
 }

@@ -240,9 +240,12 @@ func runMutant(parent context.Context, path string, original []byte, g guardmut.
 
 	ctx, cancel := context.WithTimeout(parent, timeout+baselineBuildGrace)
 	defer cancel()
-	cmd := newGoTest(ctx, moduleRoot, testArgs(pkg, run, timeout))
+	cmd, err := newGoTest(ctx, moduleRoot, testArgs(pkg, run, timeout))
+	if err != nil {
+		return 0, fmt.Errorf("%s: %w", g, err)
+	}
 	out, testErr := cmd.CombinedOutput()
-	sweepIfCancelled(ctx, cmd)
+	cmd.finish(ctx)
 	if parent.Err() != nil {
 		return 0, fmt.Errorf("%s: %w", g, parent.Err())
 	}
@@ -303,21 +306,29 @@ var newGoTest = goTest
 // signal the run inside that window.
 var lockTaken = func() {}
 
-func goTest(ctx context.Context, moduleRoot string, args []string) *exec.Cmd {
+// goTestCmd is a go test command and the process group it runs in.
+type goTestCmd struct {
+	*exec.Cmd
+	group *processGroup
+}
+
+func goTest(ctx context.Context, moduleRoot string, args []string) (*goTestCmd, error) {
+	group, err := newProcessGroup()
+	if err != nil {
+		return nil, err
+	}
 	cmd := exec.CommandContext(ctx, "go", args...)
 	cmd.Dir = moduleRoot
 	cmd.WaitDelay = killGrace + 3*time.Second
-	killTreeOnCancel(cmd)
-	return cmd
+	group.adopt(cmd)
+	return &goTestCmd{Cmd: cmd, group: group}, nil
 }
 
-// sweepIfCancelled runs after a go test's Wait and, when ctx ended the
-// run, kills what is left of its process group: a process the test
+// finish runs after the go test's Wait and releases its process group,
+// killing what is left of it when ctx ended the run: a process the test
 // started that outlived go.
-func sweepIfCancelled(ctx context.Context, cmd *exec.Cmd) {
-	if ctx.Err() != nil {
-		sweepGroup(cmd)
-	}
+func (c *goTestCmd) finish(ctx context.Context) {
+	c.group.release(ctx.Err() != nil)
 }
 
 func goList(ctx context.Context, args ...string) *exec.Cmd {
@@ -329,9 +340,12 @@ func goList(ctx context.Context, args ...string) *exec.Cmd {
 func checkBaseline(parent context.Context, pkg, run, moduleRoot string, timeout time.Duration) error {
 	ctx, cancel := context.WithTimeout(parent, timeout+baselineBuildGrace)
 	defer cancel()
-	cmd := newGoTest(ctx, moduleRoot, testArgs(pkg, run, timeout))
+	cmd, err := newGoTest(ctx, moduleRoot, testArgs(pkg, run, timeout))
+	if err != nil {
+		return err
+	}
 	out, err := cmd.CombinedOutput()
-	sweepIfCancelled(ctx, cmd)
+	cmd.finish(ctx)
 	if parent.Err() != nil {
 		return parent.Err()
 	}

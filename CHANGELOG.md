@@ -635,7 +635,9 @@ few lines, and link the PR or the docs page for the rest.
   the test's process group now gets SIGINT first, so `go` removes its
   `/tmp/go-build*` work directory; the group is killed after two seconds,
   or at once on a second Ctrl-C, if `go` is still running, and anything
-  the test started that outlives `go` is killed with it. A hangup or
+  the test started that outlives `go` is killed with it. A holder
+  process keeps the group's id until the last kill, so a kill never
+  reaches another group that reused the id. A hangup or
   Ctrl-\ now restores the source and stops the test like Ctrl-C, and an
   interrupted run no longer prints a stray `context canceled` line.
 - **`store.JSON` defaults** are snapshotted at declaration. Editing the
