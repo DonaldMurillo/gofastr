@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/framework/testkit/axetest"
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 	"github.com/chromedp/cdproto/cdp"
 	"github.com/chromedp/cdproto/emulation"
 	"github.com/chromedp/cdproto/fetch"
@@ -334,25 +335,9 @@ const hydrateFullPageAssetsJS = `(async () => {
 	return Array.from(new Set(failures)).join("\n");
 })()`
 
-// browserStartBudget bounds startBrowser's wait: the Chrome start over the
+// browserStartBudget bounds the wait for Chrome to start: the Chrome start over the
 // DevTools pipe, which has no wait of its own, and the target attach after it.
 const browserStartBudget = 150 * time.Second
-
-// startBrowser starts the Chrome behind browser and waits up to budget for
-// it. The start runs on browser itself, since a deadline on the context
-// that starts Chrome would kill it when it fired, so the watchdog bounds
-// only the wait; on a timeout the caller's cancel kills the half-started
-// Chrome.
-func startBrowser(browser context.Context, budget time.Duration) error {
-	started := make(chan error, 1)
-	go func() { started <- chromedp.Do(browser) }()
-	select {
-	case err := <-started:
-		return err
-	case <-time.After(budget):
-		return fmt.Errorf("no answer within %v", budget)
-	}
-}
 
 // openShotWindow opens a window on browser's running Chrome in a browser
 // context of its own, so no cookie, storage or cache entry from one shot
@@ -403,7 +388,7 @@ func captureCandidate(ctx context.Context, baseURL, blindDir string, scenario Sc
 	// has never run starts a Chrome of its own, so without this every shot
 	// launched a fresh browser and paid its startup inside the shot's
 	// budget.
-	if err := startBrowser(browser, browserStartBudget); err != nil {
+	if err := chromedptest.StartWithin(browser, browserStartBudget); err != nil {
 		return nil, []string{fmt.Sprintf("start browser: %v", err)}
 	}
 

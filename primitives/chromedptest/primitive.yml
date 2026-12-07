@@ -55,6 +55,11 @@ invariants:
       - test: internal/chromedptest.TestSlowStartWithinStartTimeout
       - test: internal/chromedptest.TestHandBootedChromeKeepsLaunchAllowance
       - test: internal/chromedptest.TestLaunchAllowanceCountsEachAllocator
+  - id: library-start-is-bounded
+    rule: Library code that boots Chrome starts it through StartWithin, which gives up after its budget on a Chrome that never answers, since the pipe transport waits for Chrome's first answer with no limit; only a file whose Chrome lives under a context deadline is exempt, by name.
+    enforced_by:
+      - test: internal/chromedptest.TestStartWithinGivesUpOnSilentChrome
+      - test: internal/chromedptest.TestLibraryChromeStartIsBounded
   - id: steps-keep-v015-reads
     rule: The step helpers run inside one chromedp.Do list and store their action's value, AttrInto only when the attribute exists, Send runs its command, and EvalInto decodes as chromedp.Evaluate does except that a JavaScript null leaves a destination that cannot be nil unchanged, as chromedp v0.15 did.
     enforced_by:

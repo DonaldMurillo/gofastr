@@ -16,6 +16,7 @@ import (
 	"github.com/chromedp/chromedp"
 
 	"github.com/DonaldMurillo/gofastr/framework/axecov"
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 )
 
 //go:embed testdata/axe.min.js
@@ -56,6 +57,9 @@ func NewBrowser(t *testing.T) context.Context {
 	return browserCtx
 }
 
+// browserStartBudget bounds how long NewBrowserContext waits for Chrome to answer.
+const browserStartBudget = 90 * time.Second
+
 // NewBrowserContext starts a headless browser, or errors; call cancel.
 func NewBrowserContext(parent context.Context) (context.Context, context.CancelFunc, error) {
 	opts := append(chromedp.DefaultExecAllocatorOptions[:],
@@ -63,13 +67,13 @@ func NewBrowserContext(parent context.Context) (context.Context, context.CancelF
 		chromedp.Flag("disable-gpu", true),
 		chromedp.Flag("no-sandbox", true),
 		chromedp.Flag("disable-dev-shm-usage", true),
-		chromedp.WSURLReadTimeout(90*time.Second),
+		chromedp.WSURLReadTimeout(browserStartBudget),
 		chromedp.WindowSize(1280, 800),
 	)
 	allocCtx, allocCancel := chromedp.NewExecAllocator(parent, opts...)
 	browserCtx, browserCancel := chromedp.NewContext(allocCtx, chromedp.WithErrorf(filteredErrorf))
 	cancel := func() { browserCancel(); allocCancel() }
-	if err := chromedp.Do(browserCtx); err != nil {
+	if err := chromedptest.StartWithin(browserCtx, browserStartBudget); err != nil {
 		cancel()
 		return nil, nil, fmt.Errorf("start headless browser: %w", err)
 	}

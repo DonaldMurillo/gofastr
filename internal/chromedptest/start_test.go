@@ -1,4 +1,4 @@
-package evalrunner
+package chromedptest
 
 import (
 	"bufio"
@@ -19,13 +19,13 @@ import (
 	"github.com/chromedp/chromedp"
 )
 
-// TestStartBrowserGivesUpOnSilentChrome: a Chrome that completes the
+// TestStartWithinGivesUpOnSilentChrome: a Chrome that completes the
 // websocket handshake and then never answers a CDP command must not hang
-// the capture run. The URL read and dial deadlines are behind it by then,
-// and the CLI hands captureCandidate a context with no deadline, so only
-// startBrowser's watchdog ends the wait. The fake Chrome's listener
-// upgrades every connection and then stays silent.
-func TestStartBrowserGivesUpOnSilentChrome(t *testing.T) {
+// its caller. The URL read deadline is behind it by then, and callers such
+// as the a11y audit and the eval runner start Chrome on a context with no
+// deadline, so only StartWithin's watchdog ends the wait. The fake
+// Chrome's listener upgrades every connection and then stays silent.
+func TestStartWithinGivesUpOnSilentChrome(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("the fake Chrome is a shell script")
 	}
@@ -54,14 +54,14 @@ func TestStartBrowserGivesUpOnSilentChrome(t *testing.T) {
 	defer browserCancel()
 
 	done := make(chan error, 1)
-	go func() { done <- startBrowser(browser, 2*time.Second) }()
+	go func() { done <- StartWithin(browser, 2*time.Second) }()
 	select {
 	case err := <-done:
 		if err == nil || !strings.Contains(err.Error(), "no answer within") {
-			t.Fatalf("startBrowser = %v, want the watchdog's no-answer error", err)
+			t.Fatalf("StartWithin = %v, want the watchdog's no-answer error", err)
 		}
 	case <-time.After(30 * time.Second):
-		t.Fatal("startBrowser still waiting on a silent Chrome after 30s")
+		t.Fatal("StartWithin still waiting on a silent Chrome after 30s")
 	}
 }
 
