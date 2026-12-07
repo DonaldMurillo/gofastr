@@ -2,6 +2,12 @@
 
 package main
 
-import "os/exec"
+import (
+	"os"
+	"os/exec"
+	"syscall"
+)
+
+var stopSignals = []os.Signal{os.Interrupt, syscall.SIGTERM}
 
 func killTreeOnCancel(*exec.Cmd) {}
