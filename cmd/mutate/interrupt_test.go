@@ -8,8 +8,10 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -110,5 +112,150 @@ func TestInterruptStopsBeforeItRestores(t *testing.T) {
 		if b, _ := os.ReadFile(path); string(b) != string(original) {
 			t.Fatalf("round %d: a mutant written while the interrupt ran stayed on disk", round)
 		}
+	}
+}
+
+// Against a mutant the fixture's test records its pid and sleeps far past
+// the interrupt, so only a run that stops its go test child ends it.
+const sleeperGuardTest = "package guards\n\nimport (\n\t\"os\"\n\t\"strconv\"\n\t\"testing\"\n\t\"time\"\n)\n\n" +
+	"func TestChoose(t *testing.T) {\n\tif choose(1) != 1 || choose(-1) != 0 {\n" +
+	"\t\t_ = os.WriteFile(\"testpid\", []byte(strconv.Itoa(os.Getpid())), 0o600)\n\t\ttime.Sleep(2 * time.Minute)\n\t\tt.Fatal(\"wrong branch\")\n\t}\n}\n"
+
+func writeGuardFixture(t *testing.T, test string) string {
+	t.Helper()
+	fixture := t.TempDir()
+	for name, content := range map[string]string{
+		"go.mod":        "module example.com/guards\n\ngo 1.27\n",
+		"guard.go":      interruptGuard,
+		"guard_test.go": test,
+	} {
+		if err := os.WriteFile(filepath.Join(fixture, name), []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	guardPath := filepath.Join(fixture, "guard.go")
+	t.Cleanup(func() { _ = os.WriteFile(guardPath, []byte(interruptGuard), 0o600) })
+	return fixture
+}
+
+func startMutateIn(t *testing.T, fixture, test, env string) (*exec.Cmd, *strings.Builder) {
+	t.Helper()
+	binary, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	command := exec.Command(binary, "-test.run=^"+test+"$")
+	command.Dir = fixture
+	command.Env = append(os.Environ(), "GOWORK=off", env+"=1")
+	var output strings.Builder
+	command.Stdout, command.Stderr = &output, &output
+	if err := command.Start(); err != nil {
+		t.Fatal(err)
+	}
+	return command, &output
+}
+
+func TestInterruptStopsTheRunningGoTest(t *testing.T) {
+	if os.Getenv("GOFASTR_MUTATE_TEST_SLEEPER") != "" {
+		flag.CommandLine = flag.NewFlagSet("mutate", flag.ExitOnError)
+		os.Args = []string{"mutate", "."}
+		os.Exit(run())
+	}
+	fixture := writeGuardFixture(t, sleeperGuardTest)
+	pidFile := filepath.Join(fixture, "testpid")
+	command, output := startMutateIn(t, fixture, "TestInterruptStopsTheRunningGoTest", "GOFASTR_MUTATE_TEST_SLEEPER")
+	waitForFile(t, command, output, pidFile)
+	raw, _ := os.ReadFile(pidFile)
+	pid, err := strconv.Atoi(string(raw))
+	if err != nil {
+		t.Fatalf("pid file %q: %v", raw, err)
+	}
+	t.Cleanup(func() { _ = syscall.Kill(pid, syscall.SIGKILL) })
+	if err := command.Process.Signal(syscall.SIGTERM); err != nil {
+		t.Fatal(err)
+	}
+	err = waitExited(t, command, output, 30*time.Second)
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) || exit.ExitCode() != 130 {
+		t.Fatalf("interrupted run ended with %v, want exit 130\n%s", err, output.String())
+	}
+	for end := time.Now().Add(10 * time.Second); processAlive(pid); time.Sleep(50 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatalf("the mutant's test binary (pid %d) is still running after mutate exited\n%s", pid, output.String())
+		}
+	}
+	if b, _ := os.ReadFile(filepath.Join(fixture, "guard.go")); string(b) != interruptGuard {
+		t.Errorf("the interrupt left the mutant on disk:\n%s", b)
+	}
+	if strings.Contains(output.String(), "harness problem") {
+		t.Errorf("the killed run was reported as a harness problem:\n%s", output.String())
+	}
+}
+
+func waitForFile(t *testing.T, command *exec.Cmd, output *strings.Builder, path string) {
+	t.Helper()
+	for deadline := time.Now().Add(5 * time.Minute); ; time.Sleep(20 * time.Millisecond) {
+		if _, err := os.Stat(path); err == nil {
+			return
+		}
+		if time.Now().After(deadline) {
+			_ = command.Process.Kill()
+			_ = command.Wait()
+			t.Fatalf("the mutant's test never started\n%s", output.String())
+		}
+	}
+}
+
+func waitExited(t *testing.T, command *exec.Cmd, output *strings.Builder, limit time.Duration) error {
+	t.Helper()
+	exited := make(chan error, 1)
+	go func() { exited <- command.Wait() }()
+	select {
+	case err := <-exited:
+		return err
+	case <-time.After(limit):
+		_ = command.Process.Kill()
+		<-exited
+		t.Fatalf("mutate was still running %s after SIGTERM: it waited for its go test instead of stopping it\n%s", limit, output.String())
+		return nil
+	}
+}
+
+// processAlive treats a zombie as gone: once killed, a test binary whose
+// parent died waits for whoever adopts it to reap it.
+func processAlive(pid int) bool {
+	if syscall.Kill(pid, 0) != nil {
+		return false
+	}
+	stat, err := os.ReadFile(filepath.Join("/proc", strconv.Itoa(pid), "stat"))
+	if err != nil {
+		return true
+	}
+	fields := strings.Fields(string(stat[strings.LastIndexByte(string(stat), ')')+1:]))
+	return len(fields) == 0 || fields[0] != "Z"
+}
+
+func TestSignalRightAfterTheLockLeavesNoLock(t *testing.T) {
+	if os.Getenv("GOFASTR_MUTATE_TEST_LOCKSIG") != "" {
+		lockTaken = func() {
+			_ = syscall.Kill(os.Getpid(), syscall.SIGTERM)
+			time.Sleep(time.Second)
+		}
+		flag.CommandLine = flag.NewFlagSet("mutate", flag.ExitOnError)
+		os.Args = []string{"mutate", "."}
+		os.Exit(run())
+	}
+	fixture := writeGuardFixture(t, interruptGuardTest)
+	command, output := startMutateIn(t, fixture, "TestSignalRightAfterTheLockLeavesNoLock", "GOFASTR_MUTATE_TEST_LOCKSIG")
+	err := command.Wait()
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) || exit.ExitCode() != 130 {
+		t.Fatalf("run signalled right after locking ended with %v, want exit 130\n%s", err, output.String())
+	}
+	if _, err := os.Stat(filepath.Join(fixture, ".mutate.lock")); err == nil {
+		t.Errorf("a signal right after the lock was taken left it behind\n%s", output.String())
+	}
+	if strings.Contains(output.String(), "did not finish") {
+		t.Errorf("the cancelled baseline was reported as one that ran too long:\n%s", output.String())
 	}
 }

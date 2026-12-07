@@ -67,13 +67,22 @@ invariants:
     enforced_by:
       - test: cmd/mutate.TestRestoreReturnsTheFileExactly
   - id: no-mutant-after-interrupt
-    rule: On SIGINT or SIGTERM the run marks itself stopping, restores every file holding a mutant, releases the lock and exits 130; addAndWrite refuses once stopping and writes under the same mutex, so no mutant lands after the restore.
+    rule: On SIGINT or SIGTERM the run marks itself stopping and cancels its go test; once that run has ended it restores every file holding a mutant, releases the lock and exits 130; addAndWrite refuses once stopping and writes under the same mutex, so no mutant lands after the restore.
     enforced_by:
       - test: cmd/mutate.TestInterruptRestoresAndRefusesFurtherMutants
       - test: cmd/mutate.TestInterruptMidRunRestoresTheSourceAndExits130
       - test: cmd/mutate.TestInterruptStopsBeforeItRestores
       - test: cmd/mutate.TestRestoreSetRefusesNewMutantsOnceStopping
       - test: cmd/mutate.TestRestoreSetIsSafeUnderConcurrentUse
+  - id: interrupt-kills-the-go-test
+    rule: Every go test run starts in a process group of its own where the OS has them and is killed as a group when cancelled, so after SIGINT or SIGTERM no test binary runs on and the run exits within seconds; a run cut short that way is never reported as a harness problem or as a baseline that ran too long.
+    enforced_by:
+      - test: cmd/mutate.TestInterruptStopsTheRunningGoTest
+      - test: cmd/mutate.TestSignalRightAfterTheLockLeavesNoLock
+  - id: signals-are-handled-before-the-lock
+    rule: Signal handling starts before the package lock is taken, so a signal that arrives once the lock exists ends the run through its unlock and never leaves .mutate.lock behind.
+    enforced_by:
+      - test: cmd/mutate.TestSignalRightAfterTheLockLeavesNoLock
   - id: one-package-per-run
     rule: packageFiles refuses a pattern that matches more than one package, naming the packages, and a package with no non-test Go file.
     enforced_by:
