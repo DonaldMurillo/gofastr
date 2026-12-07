@@ -128,25 +128,48 @@ func sleeperFixture(condition, imports, first string) string {
 }
 
 // ignoreSIGINT makes the fixture's sleeping test ignore SIGINT, as a test
-// of signal handling might; startAChild makes it start a shell that
-// ignores SIGINT, record that shell's pid in childpid, and wait until the
-// shell has set its trap, so the interrupt never lands before it. Both run
-// only in the run that sleeps, so a run that passes leaves nothing behind.
+// of signal handling might; startAChild makes it start a shell running
+// script, record that shell's pid in childpid, and wait until the shell
+// writes childready, which childTrapsINT does once it ignores SIGINT, so
+// the interrupt never lands before the trap. Both run only in the run
+// that sleeps, so a run that passes leaves nothing behind.
 const (
 	ignoreSIGINTImports = "\t\"os/signal\"\n"
 	ignoreSIGINT        = "\t\tsignal.Ignore(os.Interrupt)\n"
 	startAChildImports  = "\t\"os/exec\"\n"
-	startAChild         = "\t\tchild := exec.Command(\"sh\", \"-c\", \"trap '' INT; : > childready; exec sleep 120\")\n" +
+	childTrapsINT       = "trap '' INT; : > childready; exec sleep 120"
+)
+
+func startAChild(script string) string {
+	return "\t\tchild := exec.Command(\"sh\", \"-c\", \"" + script + "\")\n" +
 		"\t\tif child.Start() == nil {\n\t\t\t_ = os.WriteFile(\"childpid\", []byte(strconv.Itoa(child.Process.Pid)), 0o600)\n\t\t}\n" +
 		"\t\tfor i := 0; ; i++ {\n\t\t\tif _, err := os.Stat(\"childready\"); err == nil {\n\t\t\t\tbreak\n\t\t\t}\n" +
 		"\t\t\tif i == 500 {\n\t\t\t\t_ = os.WriteFile(\"testpid.tmp\", []byte(\"" + childNotReady + "\"), 0o600)\n" +
 		"\t\t\t\t_ = os.Rename(\"testpid.tmp\", \"testpid\")\n\t\t\t\tt.Fatal(\"" + childNotReady + "\")\n\t\t\t}\n" +
 		"\t\t\ttime.Sleep(10 * time.Millisecond)\n\t\t}\n"
-	// childNotReady is what the fixture writes in place of its pid when
-	// the child never sets its trap, so the harness fails rather than
-	// interrupting a child that SIGINT alone would end.
-	childNotReady = "the child shell never set its INT trap"
-)
+}
+
+// childNotReady is what the fixture writes in place of its pid when the
+// child never sets its trap, so the harness fails rather than interrupting
+// a child that SIGINT alone would end.
+const childNotReady = "the child shell never set its INT trap"
+
+func TestTheChildFixtureFailsWhenTheChildNeverSetsItsTrap(t *testing.T) {
+	fixture := writeGuardFixture(t, sleeperFixture("true", startAChildImports, startAChild("exec sleep 120")))
+	command := exec.Command("go", "test", "-count=1", "-timeout=60s", ".")
+	command.Dir = fixture
+	command.Env = append(os.Environ(), "GOWORK=off")
+	output, err := command.CombinedOutput()
+	if raw, _ := os.ReadFile(filepath.Join(fixture, "childpid")); len(raw) > 0 {
+		if child, convErr := strconv.Atoi(string(raw)); convErr == nil {
+			_ = syscall.Kill(child, syscall.SIGKILL)
+		}
+	}
+	raw, _ := os.ReadFile(filepath.Join(fixture, "testpid"))
+	if err == nil || string(raw) != childNotReady {
+		t.Errorf("a child that never set its trap left testpid %q and go test %v, want %q and a failure\n%s", raw, err, childNotReady, output)
+	}
+}
 
 const (
 	onAMutant     = "choose(1) != 1 || choose(-1) != 0"
@@ -241,7 +264,7 @@ func TestInterruptKillsWhatTheTestStarted(t *testing.T) {
 	}
 	for run, condition := range map[string]string{"baseline": onTheBaseline, "mutant": onAMutant} {
 		t.Run(run, func(t *testing.T) {
-			fixture := writeGuardFixture(t, sleeperFixture(condition, startAChildImports, startAChild))
+			fixture := writeGuardFixture(t, sleeperFixture(condition, startAChildImports, startAChild(childTrapsINT)))
 			interruptTheFixture(t, fixture, "TestInterruptKillsWhatTheTestStarted", syscall.SIGTERM)
 			childIsGone(t, fixture)
 		})
