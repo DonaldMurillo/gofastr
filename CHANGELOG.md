@@ -73,6 +73,19 @@ few lines, and link the PR or the docs page for the rest.
   `document.modelContext`, each run through `app.callTool`
   ([#1037](https://github.com/DonaldMurillo/gofastr/pull/1037)).
 
+- **Form elicitation for 2026-07-28 tool calls**
+  ([agent-host](framework/docs/content/agent-host.md#modern-form-elicitation)).
+  `mcp.ElicitForm(ctx, mcp.FormConfig{...})` lets a tool handler ask the user
+  to fill in a form: the first call returns a pending result with
+  `resultType: input_required`, and the client's retry returns a validated
+  `mcp.FormAnswer` (`accept`, `decline` or `cancel`).
+  `mcp.SupportsForm(ctx, extended)` says whether the client declared form
+  elicitation (and, with `extended`, `openai/elicitation`); without it
+  `ElicitForm` answers -32021. The request state is a signed, expiring token
+  bound to the caller, tool, arguments and form. It can be replayed until it
+  expires, so make side effects idempotent
+  ([#1038](https://github.com/DonaldMurillo/gofastr/pull/1038)).
+
 - **`dotenv.SplitAssignment`, `dotenv.ParseLiteralValue` and
   `dotenv.ValidateLine`.** Split an assignment with an optional `export`
   prefix, read its quotes and escapes without expanding variable references,
