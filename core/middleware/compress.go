@@ -41,22 +41,24 @@ func Compress() Middleware {
 func serveCompressed(next http.Handler, w http.ResponseWriter, r *http.Request) {
 	accepts := acceptsGzip(strings.Join(r.Header.Values("Accept-Encoding"), ","))
 	cw := &compressWriter{
-		rw:               w,
-		accepts:          accepts,
-		revalidatingGzip: rewriteGzipPreconditions(r.Header, accepts),
-		status:           http.StatusOK,
+		rw:             w,
+		accepts:        accepts,
+		gzipValidators: rewriteGzipPreconditions(r.Header, accepts),
+		status:         http.StatusOK,
 	}
 	runCompressNext(next, cw, r)
 	cw.finish()
 }
 
-func rewriteGzipPreconditions(h http.Header, accepts bool) bool {
+// rewriteGzipPreconditions strips -gzip from If-None-Match and If-Match tags
+// and returns the stripped If-None-Match ones for decide to match a 304 against.
+func rewriteGzipPreconditions(h http.Header, accepts bool) string {
 	if !accepts {
-		return false
+		return ""
 	}
-	rewrote := rewriteGzipETagList(h, "If-None-Match")
+	validators := rewriteGzipETagList(h, "If-None-Match")
 	rewriteGzipETagList(h, "If-Match")
-	return rewrote
+	return validators
 }
 
 func runCompressNext(next http.Handler, cw *compressWriter, r *http.Request) {
@@ -120,14 +122,20 @@ func stripGzipETags(inm string) string {
 	return strings.ReplaceAll(inm, gzipETagSuffix, `"`)
 }
 
-func rewriteGzipETagList(h http.Header, name string) bool {
+func rewriteGzipETagList(h http.Header, name string) string {
 	list := headerlist.Combined(h, name)
 	if !strings.Contains(list, gzipETagSuffix) {
-		return false
+		return ""
+	}
+	var rewritten []string
+	for tag := range headerlist.ETags(list) {
+		if strings.HasSuffix(tag, gzipETagSuffix) {
+			rewritten = append(rewritten, stripGzipETags(tag))
+		}
 	}
 	//gofastr:allow(controlbytes) rewrites the inbound request's own header, already CTL-checked by net/http; it never reaches a response or a log.
 	h.Set(name, stripGzipETags(list))
-	return true
+	return strings.Join(rewritten, ", ")
 }
 
 func gzipETag(etag string) string {
@@ -165,9 +173,9 @@ var gzipWriters = sync.Pool{New: func() any {
 }}
 
 type compressWriter struct {
-	rw               http.ResponseWriter
-	accepts          bool
-	revalidatingGzip bool
+	rw             http.ResponseWriter
+	accepts        bool
+	gzipValidators string
 
 	status      int
 	wroteHeader bool
@@ -353,8 +361,8 @@ func (w *compressWriter) decide(compress bool) error {
 	if compressibleType(h.Get("Content-Type")) {
 		addVary(h, "Accept-Encoding")
 	}
-	if w.status == http.StatusNotModified && w.revalidatingGzip {
-		if et := h.Get("ETag"); et != "" {
+	if w.status == http.StatusNotModified {
+		if et := h.Get("ETag"); headerlist.ETagListMatch(w.gzipValidators, et, true) {
 			h.Set("ETag", gzipETag(et))
 		}
 	}
