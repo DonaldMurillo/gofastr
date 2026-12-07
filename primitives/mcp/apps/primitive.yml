@@ -20,10 +20,11 @@ invariants:
       - test: core/mcp.TestRegisterApp_DoesNotMutateCallerMeta
       - test: core/mcp.TestRegisterApp_ZeroCSPOmitsKey
   - id: resource-metadata-policy
-    rule: App resource metadata preserves extension keys but rejects raw ui csp or permissions in favor of the dedicated configuration fields.
+    rule: App resource metadata is deep-copied through JSON with numbers kept exact, preserves extension keys, refuses a ui value that is not an object, and refuses raw ui csp or permissions and the legacy openai/widgetCSP and openai/widgetDomain keys in favor of the dedicated configuration fields.
     enforced_by:
       - test: core/mcp.TestAppResourceMetadata
       - test: core/mcp.TestAppResourceMetadataRefusesReservedPolicy
+      - test: core/mcp.TestAppResourceMetadataJSONObjects
   - id: inline-script-hazards-refused
     rule: WidgetDocument.HTML refuses a Script, or a widget client, holding "<!--" or "</script" in any ASCII case.
     enforced_by:

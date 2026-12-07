@@ -13,7 +13,7 @@ func TestAppResourceMetadata(t *testing.T) {
 	meta := map[string]any{"ui": ui, "openai/ui": map[string]any{"preferredDisplayMode": "inline"}}
 	cfg := AppConfig{
 		Name: "metadata", ResourceURI: "ui://lab/meta", HTML: "<p>ok</p>",
-		Handler: func(context.Context, map[string]any) (any, error) { return "ok", nil },
+		Handler:      func(context.Context, map[string]any) (any, error) { return "ok", nil },
 		ResourceMeta: meta, CSP: AppCSP{ConnectDomains: []string{"https://example.com"}},
 		Permissions: map[string]any{"clipboardWrite": map[string]any{}},
 	}
@@ -48,7 +48,7 @@ func TestAppResourceMetadataRefusesReservedPolicy(t *testing.T) {
 		s := NewServer()
 		cfg := AppConfig{
 			Name: "metadata", ResourceURI: "ui://lab/meta", HTML: "<p>ok</p>",
-			Handler: func(context.Context, map[string]any) (any, error) { return "ok", nil },
+			Handler:      func(context.Context, map[string]any) (any, error) { return "ok", nil },
 			ResourceMeta: map[string]any{"ui": map[string]any{key: map[string]any{}}},
 		}
 		if err := s.RegisterApp(cfg); err == nil {
@@ -73,5 +73,12 @@ func TestAppResourceMetadataJSONObjects(t *testing.T) {
 		if _, err := appResourceOptions(AppConfig{ResourceMeta: map[string]any{key: map[string]any{}}}); err == nil {
 			t.Fatalf("accepted reserved legacy metadata: %s", key)
 		}
+	}
+	meta, err := copyResourceMeta(map[string]any{"n": int64(1<<53 + 1)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if meta["n"] != json.Number("9007199254740993") {
+		t.Fatalf("large integer lost precision: %#v", meta["n"])
 	}
 }

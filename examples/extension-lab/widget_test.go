@@ -5,6 +5,8 @@ import (
 	"os/exec"
 	"strings"
 	"testing"
+
+	"github.com/DonaldMurillo/gofastr/core/mcp/openai"
 )
 
 func TestWidgetKeepsLastNoteOnBadResult(t *testing.T) {
@@ -31,9 +33,9 @@ global.document = {getElementById: el, documentElement: {scrollHeight: 0}};
 global.window = {__gofastrMcpApp: {
   connect: () => Promise.resolve({hostInfo: {}}),
   callTool: () => Promise.resolve(results.shift()),
-  sizeChanged() {}, onResourceTeardown() {},
+  sizeChanged() {}, onResourceTeardown() {}, onHostContextChanged() {}, hostContext: () => ({}),
 }};
-` + widgetScript + `
+` + openai.BridgeJS() + "\n" + widgetScript + `
 const tick = () => new Promise((r) => setTimeout(r, 0));
 (async () => {
   await tick();

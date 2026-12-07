@@ -70,6 +70,12 @@ void (async function () {
   check(calls[2].content[0]._meta["openai/title"] === "label", "context title");
   await bridge.context("");
   check(calls[3].content.length === 0, "context clear");
+  await bridge.context("hello", "  ");
+  check(!calls[4].content[0]._meta, "blank context title sent");
+  await rejects(() => bridge.context(42));
+  await rejects(() => bridge.draft(42, "new"));
+  await rejects(() => bridge.draft("  ", "new"));
+  await rejects(() => make({extensions:{"openai/message":[]}, message:{text:{}}}).draft("hello", "new"));
   for (const url of ["//host", "/\\x", "javascript:alert(1)", "https://x", "/a#b", "/a\nb", "/a\u0000"]) {
     link = {url};
     check(bridge.deepLink() === null, "accepted unsafe deep link " + url);
