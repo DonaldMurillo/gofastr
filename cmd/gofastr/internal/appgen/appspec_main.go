@@ -74,44 +74,70 @@ func appSpecHasStatesEntity(bp appspec.AppSpec) bool {
 	return false
 }
 
-func RenderAppSpecMain(bp appspec.AppSpec) string {
-	name := bp.App.Name
-	if name == "" {
-		name = "GoFastr"
-	}
-	staticDir := appSpecEffectiveStaticDir(bp)
-	dbURL := bp.App.DBURL
-	if dbURL == "" && len(bp.Entities) > 0 {
-		dbURL = "file:gofastr.db"
-	}
-	driver := bp.App.DBDriver
-	if driver == "" && (len(bp.Entities) > 0 || dbURL != "") {
-		driver = "sqlite"
-	}
-	baseImport := appSpecImportBase(bp)
+// appSpecMainPlan is what RenderAppSpecMain derives from the app spec
+// before writing main.go.
+type appSpecMainPlan struct {
+	staticDir  string
+	dbURL      string
+	driver     string
+	baseImport string
+	hasSeed    bool
+	ownerSeed  bool
+}
 
-	hasSeed := len(bp.Seed) > 0
-	ownerSeed := hasSeed && bp.App.Auth.Enabled && bp.App.Admin.SeedEmail != "" &&
+func newAppSpecMainPlan(bp appspec.AppSpec) appSpecMainPlan {
+	p := appSpecMainPlan{
+		staticDir:  appSpecEffectiveStaticDir(bp),
+		dbURL:      bp.App.DBURL,
+		driver:     bp.App.DBDriver,
+		baseImport: appSpecImportBase(bp),
+		hasSeed:    len(bp.Seed) > 0,
+	}
+	if p.dbURL == "" && len(bp.Entities) > 0 {
+		p.dbURL = "file:gofastr.db"
+	}
+	if p.driver == "" && (len(bp.Entities) > 0 || p.dbURL != "") {
+		p.driver = "sqlite"
+	}
+	p.ownerSeed = p.hasSeed && bp.App.Auth.Enabled && bp.App.Admin.SeedEmail != "" &&
 		bp.App.Admin.SeedPassword != "" && appSpecHasOwnerScopedEntity(bp)
+	return p
+}
+
+func RenderAppSpecMain(bp appspec.AppSpec) string {
+	p := newAppSpecMainPlan(bp)
 	var sb strings.Builder
+	writeAppSpecMainImports(&sb, bp, p)
+	writeAppSpecMainFunc(&sb, bp, p)
+	writeAppSpecOpenDB(&sb, p)
+	writeAppSpecWebfontCheck(&sb, bp, p)
+	sb.WriteString(project.GetEnvSource + "\n")
+	writeAppSpecIconAndBaseURL(&sb, bp)
+	if p.hasSeed {
+		writeAppSpecSeedFuncs(&sb, bp, p)
+		writeAppSpecSeedHelpers(&sb)
+	}
+	return sb.String()
+}
+
+func writeAppSpecMainImports(sb *strings.Builder, bp appspec.AppSpec, p appSpecMainPlan) {
 	sb.WriteString("package main\n\n")
 	sb.WriteString("import (\n")
-	if hasSeed {
+	if p.hasSeed {
 		sb.WriteString("\t\"context\"\n")
 		sb.WriteString("\t\"errors\"\n")
 	}
 	sb.WriteString("\t\"database/sql\"\n")
 	sb.WriteString("\t\"fmt\"\n")
 	sb.WriteString("\t\"log\"\n")
-	sb.WriteString("\t\"net/http\"\n")
 	sb.WriteString("\t\"os\"\n")
-	if hasSeed {
+	if p.hasSeed {
 		sb.WriteString("\t\"sort\"\n")
 		sb.WriteString("\t\"strings\"\n")
 	}
 	sb.WriteString("\n")
 	sb.WriteString("\tuiapp \"github.com/DonaldMurillo/gofastr/core-ui/app\"\n")
-	if ownerSeed {
+	if p.ownerSeed {
 		sb.WriteString("\t\"github.com/DonaldMurillo/gofastr/battery/auth\"\n")
 	}
 	if bp.App.Admin.Enabled {
@@ -119,11 +145,11 @@ func RenderAppSpecMain(bp appspec.AppSpec) string {
 	}
 	sb.WriteString("\tgflog \"github.com/DonaldMurillo/gofastr/battery/log\"\n")
 	sb.WriteString("\t\"github.com/DonaldMurillo/gofastr/core/dotenv\"\n")
-	if ownerSeed {
+	if p.ownerSeed {
 		sb.WriteString("\t\"github.com/DonaldMurillo/gofastr/core/handler\"\n")
 	}
 	sb.WriteString("\t\"github.com/DonaldMurillo/gofastr/framework\"\n")
-	if hasSeed {
+	if p.hasSeed {
 		sb.WriteString("\t\"github.com/DonaldMurillo/gofastr/framework/crud\"\n")
 		sb.WriteString("\t\"github.com/DonaldMurillo/gofastr/framework/filter\"\n")
 	}
@@ -131,16 +157,34 @@ func RenderAppSpecMain(bp appspec.AppSpec) string {
 	sb.WriteString("\tfwimage \"github.com/DonaldMurillo/gofastr/framework/image\"\n")
 	sb.WriteString("\t\"github.com/DonaldMurillo/gofastr/framework/isolation\"\n")
 	sb.WriteString("\t\"github.com/DonaldMurillo/gofastr/framework/uihost\"\n")
-	if driver != "" || dbURL != "" {
-		for _, imp := range appSpecDriverImports(driver) {
+	if p.driver != "" || p.dbURL != "" {
+		for _, imp := range appSpecDriverImports(p.driver) {
 			sb.WriteString(fmt.Sprintf("\t_ %q\n", imp))
 		}
 	}
 	sb.WriteString("\n")
-	sb.WriteString(fmt.Sprintf("\t%q\n", baseImport+"/entities"))
+	sb.WriteString(fmt.Sprintf("\t%q\n", p.baseImport+"/entities"))
 	sb.WriteString(")\n\n")
+}
 
+func writeAppSpecMainFunc(sb *strings.Builder, bp appspec.AppSpec, p appSpecMainPlan) {
 	sb.WriteString("func main() {\n")
+	writeAppSpecMainPrelude(sb)
+	writeAppSpecMainOptions(sb, bp)
+	writeAppSpecMainLogAndFonts(sb, bp)
+	writeAppSpecMainAuditAndHooks(sb, bp, p)
+	sb.WriteString("\tsite := uiapp.NewApp(appName)\n")
+	sb.WriteString("\tRegisterGenerated(fwApp, site, db)\n")
+	if p.hasSeed {
+		writeAppSpecMainSeed(sb)
+	}
+	writeAppSpecMainMount(sb, bp, p)
+	writeAppSpecMainAdmin(sb, bp)
+	writeAppSpecMainStart(sb, p)
+	sb.WriteString("}\n\n")
+}
+
+func writeAppSpecMainPrelude(sb *strings.Builder) {
 	sb.WriteString("\t// Load .env before anything reads the environment: the DB (and\n")
 	sb.WriteString("\t// its DATABASE_URL) opens before NewApp's own dotenv auto-load\n")
 	sb.WriteString("\t// would run. Existing process env always wins over the files.\n")
@@ -153,12 +197,14 @@ func RenderAppSpecMain(bp appspec.AppSpec) string {
 	sb.WriteString("\truntimeIsolation, err := isolation.Resolve(\".\")\n")
 	sb.WriteString("\tif err != nil {\n\t\tlog.Fatal(err)\n\t}\n")
 	sb.WriteString("\tdb, err := openDB(runtimeIsolation)\n")
-	sb.WriteString("\tif err != nil {\n\t\tlog.Fatal(err)\n\t}\n")
-	sb.WriteString("\tif db != nil {\n\t\tdefer db.Close()\n\t}\n\n")
+	sb.WriteString("\tif err != nil {\n\t\tlog.Fatal(err)\n\t}\n\n")
+}
+
+func writeAppSpecMainOptions(sb *strings.Builder, bp appspec.AppSpec) {
 	sb.WriteString("\toptions := []framework.AppOption{\n")
 	sb.WriteString("\t\tframework.WithConfig(framework.AppConfig{Name: appName, APIPrefix: apiPrefix")
 	if bp.App.EntityLLMMD != nil {
-		fmt.Fprintf(&sb, ", NoLLMMD: %t", !*bp.App.EntityLLMMD)
+		fmt.Fprintf(sb, ", NoLLMMD: %t", !*bp.App.EntityLLMMD)
 	}
 	sb.WriteString("}),\n")
 	sb.WriteString("\t\t// The app's translations (i18n.go): locales/<tag>.json, picked\n")
@@ -191,6 +237,9 @@ func RenderAppSpecMain(bp appspec.AppSpec) string {
 	sb.WriteString("\t}\n")
 	sb.WriteString("\tif db != nil {\n\t\toptions = append(options, framework.WithDB(db))\n\t}\n")
 	sb.WriteString("\tfwApp := framework.NewApp(options...)\n")
+}
+
+func writeAppSpecMainLogAndFonts(sb *strings.Builder, bp appspec.AppSpec) {
 	sb.WriteString("\t// Structured logging (battery/log zero-value canon): per-app file\n")
 	sb.WriteString("\t// sink, access log, panic recovery, colorized dev console. Under\n")
 	sb.WriteString("\t// `gofastr dev` its MCP debug tools (log_recent, log_filter,\n")
@@ -199,20 +248,35 @@ func RenderAppSpecMain(bp appspec.AppSpec) string {
 	sb.WriteString("\t// access logs carry client IPs. Set EnableMCP: true here only when\n")
 	sb.WriteString("\t// a production /mcp is reachable solely by trusted callers.\n")
 	sb.WriteString("\tfwApp.RegisterPlugin(gflog.New(gflog.Config{}))\n")
-	if fams := appSpecConfiguredFontFamilies(bp.App.Theme); len(fams) > 0 {
-		sb.WriteString("\tfor _, fontFile := range []string{\n")
-		for _, fam := range fams {
-			sb.WriteString(fmt.Sprintf("\t\t%q,\n", appSpecFontRelPath(staticDir, fam)))
-		}
-		sb.WriteString("\t} {\n")
-		sb.WriteString("\t\tif _, statErr := os.Stat(fontFile); statErr != nil {\n")
-		sb.WriteString("\t\t\tlog.Printf(\"gofastr: webfont %s is missing, falling back to system fonts. Add the .woff2 there (the strict CSP blocks the Google CDN, so fonts must be self-hosted). See `gofastr docs app-spec`.\", fontFile)\n")
-		sb.WriteString("\t\t}\n")
-		sb.WriteString("\t}\n")
+	if len(appSpecConfiguredFontFamilies(bp.App.Theme)) > 0 {
+		sb.WriteString("\twarnMissingWebfonts()\n")
 	}
+}
+
+func writeAppSpecWebfontCheck(sb *strings.Builder, bp appspec.AppSpec, p appSpecMainPlan) {
+	fams := appSpecConfiguredFontFamilies(bp.App.Theme)
+	if len(fams) == 0 {
+		return
+	}
+	sb.WriteString("// warnMissingWebfonts logs each theme webfont that is not under the\n")
+	sb.WriteString("// static dir; the page then falls back to system fonts.\n")
+	sb.WriteString("func warnMissingWebfonts() {\n")
+	sb.WriteString("\tfor _, fontFile := range []string{\n")
+	for _, fam := range fams {
+		sb.WriteString(fmt.Sprintf("\t\t%q,\n", appSpecFontRelPath(p.staticDir, fam)))
+	}
+	sb.WriteString("\t} {\n")
+	sb.WriteString("\t\tif _, statErr := os.Stat(fontFile); statErr != nil {\n")
+	sb.WriteString("\t\t\tlog.Printf(\"gofastr: webfont %s is missing, falling back to system fonts. Add the .woff2 there (the strict CSP blocks the Google CDN, so fonts must be self-hosted). See `gofastr docs app-spec`.\", fontFile)\n")
+	sb.WriteString("\t\t}\n")
+	sb.WriteString("\t}\n")
+	sb.WriteString("}\n\n")
+}
+
+func writeAppSpecMainAuditAndHooks(sb *strings.Builder, bp appspec.AppSpec, p appSpecMainPlan) {
 	sb.WriteString("\tentities.RegisterAll(fwApp)\n")
 	switch {
-	case hasSeed && appSpecHasStatesEntity(bp):
+	case p.hasSeed && appSpecHasStatesEntity(bp):
 		sb.WriteString("\t// An entity declares states and the seed writes rows: seeded rows may\n")
 		sb.WriteString("\t// start at any state under the audited state override below, and an\n")
 		sb.WriteString("\t// override is refused on an entity with no audit log, so enable it\n")
@@ -232,36 +296,49 @@ func RenderAppSpecMain(bp appspec.AppSpec) string {
 		}
 		sb.WriteString(fmt.Sprintf("\tfwApp.HookRegistry(%q).RegisterHook(%s, %s)\n", hook.Entity, lifecycle, handler))
 	}
-	sb.WriteString("\tsite := uiapp.NewApp(appName)\n")
-	sb.WriteString("\tRegisterGenerated(fwApp, site, db)\n")
-	if hasSeed {
-		sb.WriteString("\tfwApp.WithSeed(func(ctx context.Context) error {\n")
-		sb.WriteString("\t\tctx = framework.WithStateOverride(ctx, \"seed\")\n")
-		if ownerSeed {
-			sb.WriteString("\t\t// Resolve the bootstrap admin (created by the earlier-registered\n")
-			sb.WriteString("\t\t// admin seed hook) so the demo rows are owned by them; a fresh\n")
-			sb.WriteString("\t\t// signup then starts with an empty workspace and adds its own.\n")
-			sb.WriteString("\t\t// CreateOne stamps the owner column from this user.\n")
-			sb.WriteString(fmt.Sprintf("\t\tif u, _, err := auth.NewEntityUserStore(db, \"auth_users\").FindByEmail(ctx, %q); err == nil && u != nil {\n", bp.App.Admin.SeedEmail))
-			sb.WriteString("\t\t\tctx = handler.SetUser(ctx, u)\n")
-			sb.WriteString("\t\t}\n")
-		}
-		sb.WriteString("\t\tfor _, s := range seedData() {\n")
-		sb.WriteString("\t\t\tch, err := fwApp.CrudHandler(s.Entity)\n")
-		sb.WriteString("\t\t\tif err != nil {\n\t\t\t\treturn fmt.Errorf(\"seed %s: no handler: %w\", s.Entity, err)\n\t\t\t}\n")
-		sb.WriteString("\t\t\tn, err := ch.CountAll(ctx, framework.ListOptions{})\n")
-		sb.WriteString("\t\t\tif err != nil {\n\t\t\t\treturn fmt.Errorf(\"seed %s: count: %w\", s.Entity, err)\n\t\t\t}\n")
-		sb.WriteString("\t\t\tif n > 0 {\n\t\t\t\tcontinue\n\t\t\t}\n")
-		sb.WriteString("\t\t\tfor i, row := range s.Rows {\n")
-		sb.WriteString("\t\t\t\tresolveSeedRefs(ctx, fwApp, row)\n")
-		sb.WriteString("\t\t\t\tif _, err := ch.CreateOne(ctx, row); err != nil {\n")
-		sb.WriteString("\t\t\t\t\treturn seedCreateError(s.Entity, i+1, err)\n")
-		sb.WriteString("\t\t\t\t}\n")
-		sb.WriteString("\t\t\t}\n")
-		sb.WriteString("\t\t}\n")
-		sb.WriteString("\t\treturn nil\n")
-		sb.WriteString("\t})\n")
+}
+
+func writeAppSpecMainSeed(sb *strings.Builder) {
+	sb.WriteString("\tfwApp.WithSeed(func(ctx context.Context) error { return seedDemoData(ctx, fwApp, db) })\n")
+}
+
+func writeAppSpecSeedFuncs(sb *strings.Builder, bp appspec.AppSpec, p appSpecMainPlan) {
+	sb.WriteString("\n// seedDemoData writes the app spec's seed rows into tables that are still\n")
+	sb.WriteString("// empty, entity by entity in declared order.\n")
+	sb.WriteString("func seedDemoData(ctx context.Context, fwApp *framework.App, db *sql.DB) error {\n")
+	sb.WriteString("\tctx = framework.WithStateOverride(ctx, \"seed\")\n")
+	if p.ownerSeed {
+		sb.WriteString("\t// Resolve the bootstrap admin (created by the earlier-registered\n")
+		sb.WriteString("\t// admin seed hook) so the demo rows are owned by them; a fresh\n")
+		sb.WriteString("\t// signup then starts with an empty workspace and adds its own.\n")
+		sb.WriteString("\t// CreateOne stamps the owner column from this user.\n")
+		sb.WriteString(fmt.Sprintf("\tif u, _, err := auth.NewEntityUserStore(db, \"auth_users\").FindByEmail(ctx, %q); err == nil && u != nil {\n", bp.App.Admin.SeedEmail))
+		sb.WriteString("\t\tctx = handler.SetUser(ctx, u)\n")
+		sb.WriteString("\t}\n")
 	}
+	sb.WriteString("\tfor _, s := range seedData() {\n")
+	sb.WriteString("\t\tif err := seedEntityRows(ctx, fwApp, s); err != nil {\n\t\t\treturn err\n\t\t}\n")
+	sb.WriteString("\t}\n")
+	sb.WriteString("\treturn nil\n")
+	sb.WriteString("}\n")
+	sb.WriteString("\n// seedEntityRows creates one entity's seed rows when its table is empty.\n")
+	sb.WriteString("func seedEntityRows(ctx context.Context, fwApp *framework.App, s seedEntity) error {\n")
+	sb.WriteString("\tch, err := fwApp.CrudHandler(s.Entity)\n")
+	sb.WriteString("\tif err != nil {\n\t\treturn fmt.Errorf(\"seed %s: no handler: %w\", s.Entity, err)\n\t}\n")
+	sb.WriteString("\tn, err := ch.CountAll(ctx, framework.ListOptions{})\n")
+	sb.WriteString("\tif err != nil {\n\t\treturn fmt.Errorf(\"seed %s: count: %w\", s.Entity, err)\n\t}\n")
+	sb.WriteString("\tif n > 0 {\n\t\treturn nil\n\t}\n")
+	sb.WriteString("\tfor i, row := range s.Rows {\n")
+	sb.WriteString("\t\tresolveSeedRefs(ctx, fwApp, row)\n")
+	sb.WriteString("\t\tif _, err := ch.CreateOne(ctx, row); err != nil {\n")
+	sb.WriteString("\t\t\treturn seedCreateError(s.Entity, i+1, err)\n")
+	sb.WriteString("\t\t}\n")
+	sb.WriteString("\t}\n")
+	sb.WriteString("\treturn nil\n")
+	sb.WriteString("}\n")
+}
+
+func writeAppSpecMainMount(sb *strings.Builder, bp appspec.AppSpec, p appSpecMainPlan) {
 	extraUIOpts := fmt.Sprintf(", uihost.WithDescription(%q)", AppSpecSiteDescription(bp))
 	extraUIOpts += ", uihost.WithAppIcon(appIconPNG())"
 	sitemapExclude := ""
@@ -284,59 +361,77 @@ func RenderAppSpecMain(bp appspec.AppSpec) string {
 	}
 	extraUIOpts += ", uihost.WithStrict()"
 	staticOpt := ""
-	if staticDir != "" {
-		staticOpt = fmt.Sprintf("uihost.WithStaticDir(%q), ", staticDir)
+	if p.staticDir != "" {
+		staticOpt = fmt.Sprintf("uihost.WithStaticDir(%q), ", p.staticDir)
 	}
 	sb.WriteString("\t// Add app styles in owned .style.css sheets with gofastr gen styles.\n")
-	fmt.Fprintf(&sb, "\tfwApp.Mount(uihost.New(site, %suihost.WithCustomCSS(fontFaceCSS)%s))\n", staticOpt, extraUIOpts)
-	if bp.App.Admin.Enabled {
-		adminPath := bp.App.Admin.Path
-		if adminPath == "" {
-			adminPath = "/admin"
-		}
-		adminRole := bp.App.Admin.Role
-		if adminRole == "" {
-			adminRole = "admin"
-		}
-		sb.WriteString(fmt.Sprintf("\tadminCfg := admin.Config{PathPrefix: %q, Title: appName, AdminRole: %q, LoginPath: %q, UI: appUI, DB: db, AuditTable: \"audit_log\", AllEntities: true, SavedViews: true}\n",
-			adminPath, adminRole, bp.App.Admin.LoginPath))
-		sb.WriteString("\tapplyAdminBatteryConfigurators(&adminCfg)\n")
-		sb.WriteString("\tfwApp.RegisterBattery(admin.New(adminCfg))\n")
+	fmt.Fprintf(sb, "\tfwApp.Mount(uihost.New(site, %suihost.WithCustomCSS(fontFaceCSS)%s))\n", staticOpt, extraUIOpts)
+}
+
+func writeAppSpecMainAdmin(sb *strings.Builder, bp appspec.AppSpec) {
+	if !bp.App.Admin.Enabled {
+		return
 	}
+	adminPath := bp.App.Admin.Path
+	if adminPath == "" {
+		adminPath = "/admin"
+	}
+	adminRole := bp.App.Admin.Role
+	if adminRole == "" {
+		adminRole = "admin"
+	}
+	sb.WriteString(fmt.Sprintf("\tadminCfg := admin.Config{PathPrefix: %q, Title: appName, AdminRole: %q, LoginPath: %q, UI: appUI, DB: db, AuditTable: \"audit_log\", AllEntities: true, SavedViews: true}\n",
+		adminPath, adminRole, bp.App.Admin.LoginPath))
+	sb.WriteString("\tapplyAdminBatteryConfigurators(&adminCfg)\n")
+	sb.WriteString("\tfwApp.RegisterBattery(admin.New(adminCfg))\n")
+}
+
+func writeAppSpecMainStart(sb *strings.Builder, p appSpecMainPlan) {
 	sb.WriteString("\taddr, err := runtimeIsolation.Addr(getEnv(\"PORT\", \"localhost:8080\"))\n")
 	sb.WriteString("\tif err != nil {\n\t\tlog.Fatal(err)\n\t}\n")
 	sb.WriteString("\t// Banner fires via OnReady: only after auto-migrate, hooks, and the\n")
-	sb.WriteString("\t// port bind all succeeded. Printing before Start would announce a\n")
+	sb.WriteString("\t// port bind all succeeded. Printing before Main would announce a\n")
 	sb.WriteString("\t// server that may never come up.\n")
 	sb.WriteString("\tfwApp.OnReady(func(boundAddr string) {\n\t\tfmt.Printf(\"Server running at http://%s\\n\", boundAddr)\n\t})\n")
-	sb.WriteString("\tif err := fwApp.Start(addr); err != nil && err != http.ErrServerClosed {\n\t\tlog.Fatal(err)\n\t}\n")
-	sb.WriteString("}\n\n")
-
-	sb.WriteString("func openDB(runtimeIsolation *isolation.Runtime) (*sql.DB, error) {\n")
-	if driver == "" && dbURL == "" {
-		sb.WriteString("\treturn nil, nil\n")
+	if p.driver == "" && p.dbURL == "" {
+		sb.WriteString("\t// framework.Main serves at addr and exits the process when it returns.\n")
 	} else {
-		sb.WriteString(fmt.Sprintf("\tdriver := getEnv(\"DB_DRIVER\", %q)\n", driver))
-		fallbackDSN := dbURL
-		if dsnredact.HasSecret(dbURL) || isSelfEnvRef("DATABASE_URL", dbURL) {
-			fallbackDSN = ""
-		}
-		sb.WriteString(fmt.Sprintf("\tdsn := getEnv(\"DATABASE_URL\", %q)\n", fallbackDSN))
-		if fallbackDSN == "" {
-			sb.WriteString("\tif dsn == \"\" {\n\t\treturn nil, fmt.Errorf(\"DATABASE_URL is not set: the generated .env supplies it; copy it next to the binary or export the variable\")\n\t}\n")
-		}
-		sb.WriteString("\tresolvedDriver, resolvedDSN, err := runtimeIsolation.Database(driver, dsn)\n")
-		sb.WriteString("\tif err != nil {\n\t\treturn nil, err\n\t}\n")
-		sb.WriteString("\tdriver, dsn = resolvedDriver, resolvedDSN\n")
-		sb.WriteString("\tswitch driver {\n")
-		sb.WriteString("\tcase \"\", \"none\":\n\t\treturn nil, nil\n")
-		sb.WriteString("\tcase \"sqlite\", \"sqlite3\":\n\t\treturn sql.Open(\"sqlite3\", dsn)\n")
-		sb.WriteString("\tcase \"postgres\", \"postgresql\":\n\t\treturn sql.Open(\"postgres\", dsn)\n")
-		sb.WriteString("\tdefault:\n\t\treturn nil, fmt.Errorf(\"unsupported db driver %q\", driver)\n")
-		sb.WriteString("\t}\n")
+		sb.WriteString("\t// framework.Main serves at addr. `./<binary> migrate` instead applies\n")
+		sb.WriteString("\t// the schema (auto-migrate and seeds) and exits without serving, for a\n")
+		sb.WriteString("\t// platform's pre-deploy step. Main exits the process when it returns.\n")
 	}
+	sb.WriteString("\tframework.Main(fwApp, addr)\n")
+}
+
+func writeAppSpecOpenDB(sb *strings.Builder, p appSpecMainPlan) {
+	sb.WriteString("func openDB(runtimeIsolation *isolation.Runtime) (*sql.DB, error) {\n")
+	if p.driver == "" && p.dbURL == "" {
+		sb.WriteString("\treturn nil, nil\n")
+		sb.WriteString("}\n\n")
+		return
+	}
+	sb.WriteString(fmt.Sprintf("\tdriver := getEnv(\"DB_DRIVER\", %q)\n", p.driver))
+	fallbackDSN := p.dbURL
+	if dsnredact.HasSecret(p.dbURL) || isSelfEnvRef("DATABASE_URL", p.dbURL) {
+		fallbackDSN = ""
+	}
+	sb.WriteString(fmt.Sprintf("\tdsn := getEnv(\"DATABASE_URL\", %q)\n", fallbackDSN))
+	if fallbackDSN == "" {
+		sb.WriteString("\tif dsn == \"\" {\n\t\treturn nil, fmt.Errorf(\"DATABASE_URL is not set: the generated .env supplies it; copy it next to the binary or export the variable\")\n\t}\n")
+	}
+	sb.WriteString("\tresolvedDriver, resolvedDSN, err := runtimeIsolation.Database(driver, dsn)\n")
+	sb.WriteString("\tif err != nil {\n\t\treturn nil, err\n\t}\n")
+	sb.WriteString("\tdriver, dsn = resolvedDriver, resolvedDSN\n")
+	sb.WriteString("\tswitch driver {\n")
+	sb.WriteString("\tcase \"\", \"none\":\n\t\treturn nil, nil\n")
+	sb.WriteString("\tcase \"sqlite\", \"sqlite3\":\n\t\treturn sql.Open(\"sqlite3\", dsn)\n")
+	sb.WriteString("\tcase \"postgres\", \"postgresql\":\n\t\treturn sql.Open(\"postgres\", dsn)\n")
+	sb.WriteString("\tdefault:\n\t\treturn nil, fmt.Errorf(\"unsupported db driver %q\", driver)\n")
+	sb.WriteString("\t}\n")
 	sb.WriteString("}\n\n")
-	sb.WriteString(project.GetEnvSource + "\n")
+}
+
+func writeAppSpecIconAndBaseURL(sb *strings.Builder, bp appspec.AppSpec) {
 	iconFrom, iconTo := appSpecIconStops(bp)
 	sb.WriteString("// appIconPNG generates the app's icon source at startup: a diagonal\n")
 	sb.WriteString("// gradient in the app spec's primary color. uihost.WithAppIcon derives\n")
@@ -359,67 +454,67 @@ func RenderAppSpecMain(bp appspec.AppSpec) string {
 	if fallbackBase := strings.TrimRight(bp.App.BaseURL, "/"); fallbackBase != "" {
 		sb.WriteString(fmt.Sprintf("\treturn getEnv(\"APP_BASE_URL\", %q)\n", fallbackBase))
 		sb.WriteString("}\n")
-	} else {
-		sb.WriteString("\treturn getEnv(\"APP_BASE_URL\", devBaseURL)\n")
-		sb.WriteString("}\n\n")
-		sb.WriteString("// devBaseURL is the local dev origin appBaseURL falls back to; the app\n")
-		sb.WriteString("// spec sets no app.base_url.\n")
-		sb.WriteString(fmt.Sprintf("const devBaseURL = %q\n", appspec.DevBaseURL))
+		return
 	}
-	if hasSeed {
-		sb.WriteString("\n// resolveSeedRefs rewrites \"@entity.field=value\" reference strings in a\n")
-		sb.WriteString("// seed row into the resolved primary-key id of the matching row. This lets\n")
-		sb.WriteString("// relational seed data point at rows created earlier in the same pass\n")
-		sb.WriteString("// (e.g. a subscription's customer_id: \"@customers.email=ada@acme.io\").\n")
-		sb.WriteString("// Unresolvable references are left as-is so the create fails loudly.\n")
-		sb.WriteString("func resolveSeedRefs(ctx context.Context, fwApp *framework.App, row map[string]any) {\n")
-		sb.WriteString("\tfor k, v := range row {\n")
-		sb.WriteString("\t\ts, ok := v.(string)\n")
-		sb.WriteString("\t\tif !ok || !strings.HasPrefix(s, \"@\") {\n\t\t\tcontinue\n\t\t}\n")
-		sb.WriteString("\t\trest := s[1:]\n")
-		sb.WriteString("\t\tdot := strings.IndexByte(rest, '.')\n")
-		sb.WriteString("\t\teq := strings.IndexByte(rest, '=')\n")
-		sb.WriteString("\t\tif dot < 1 || eq <= dot+1 {\n\t\t\tcontinue\n\t\t}\n")
-		sb.WriteString("\t\tent, field, val := rest[:dot], rest[dot+1:eq], rest[eq+1:]\n")
-		sb.WriteString("\t\tch, err := fwApp.CrudHandler(ent)\n")
-		sb.WriteString("\t\tif err != nil {\n\t\t\tcontinue\n\t\t}\n")
-		sb.WriteString("\t\trows, err := ch.ListAll(ctx, framework.ListOptions{Filters: []filter.ParsedFilter{{Field: field, Op: filter.OpEq, Value: val}}, Limit: 1})\n")
-		sb.WriteString("\t\tif err != nil || len(rows) == 0 {\n\t\t\tcontinue\n\t\t}\n")
-		sb.WriteString("\t\tpk, err := ch.Entity.KeyColumn()\n")
-		sb.WriteString("\t\tif err != nil {\n\t\t\tcontinue\n\t\t}\n")
-		sb.WriteString("\t\tif id, ok := rows[0][ch.WireKey(pk)]; ok {\n\t\t\trow[k] = id\n\t\t}\n")
-		sb.WriteString("\t}\n")
-		sb.WriteString("}\n")
-		sb.WriteString("\n// seedCreateError renders a failed seed insert with the per-field detail\n")
-		sb.WriteString("// the CRUD validator already computed. ValidationError.Error() is the\n")
-		sb.WriteString("// bare string \"validation failed\": the messages worth reading live in\n")
-		sb.WriteString("// Fields(), so a plain %w would abort the boot with zero actionable\n")
-		sb.WriteString("// information. Unwrap, print every field message (sorted, so the output\n")
-		sb.WriteString("// is stable), and name the row by its one-based position in the\n")
-		sb.WriteString("// app spec's seed: block. The position, never a row value, is the\n")
-		sb.WriteString("// label: this error aborts boot through log.Fatal, so its text lands\n")
-		sb.WriteString("// in application logs, and seed rows carry admin emails and passwords.\n")
-		sb.WriteString("func seedCreateError(entity string, index int, err error) error {\n")
-		sb.WriteString("\tvar ve *crud.ValidationError\n")
-		sb.WriteString("\tif !errors.As(err, &ve) || len(ve.Fields()) == 0 {\n")
-		sb.WriteString("\t\treturn fmt.Errorf(\"seed %s: %w\", entity, err)\n")
-		sb.WriteString("\t}\n")
-		sb.WriteString("\tnames := make([]string, 0, len(ve.Fields()))\n")
-		sb.WriteString("\tfor name := range ve.Fields() {\n")
-		sb.WriteString("\t\tnames = append(names, name)\n")
-		sb.WriteString("\t}\n")
-		sb.WriteString("\tsort.Strings(names)\n")
-		sb.WriteString("\tvar b strings.Builder\n")
-		sb.WriteString("\tfmt.Fprintf(&b, \"seed %s row %d failed validation:\", entity, index)\n")
-		sb.WriteString("\tfor _, name := range names {\n")
-		sb.WriteString("\t\tfor _, msg := range ve.Fields()[name] {\n")
-		sb.WriteString("\t\t\tfmt.Fprintf(&b, \"\\n  - %s: %s\", name, msg)\n")
-		sb.WriteString("\t\t}\n")
-		sb.WriteString("\t}\n")
-		sb.WriteString("\treturn fmt.Errorf(\"%s\\ncause: %w\", b.String(), err)\n")
-		sb.WriteString("}\n")
-	}
-	return sb.String()
+	sb.WriteString("\treturn getEnv(\"APP_BASE_URL\", devBaseURL)\n")
+	sb.WriteString("}\n\n")
+	sb.WriteString("// devBaseURL is the local dev origin appBaseURL falls back to; the app\n")
+	sb.WriteString("// spec sets no app.base_url.\n")
+	sb.WriteString(fmt.Sprintf("const devBaseURL = %q\n", appspec.DevBaseURL))
+}
+
+func writeAppSpecSeedHelpers(sb *strings.Builder) {
+	sb.WriteString("\n// resolveSeedRefs rewrites \"@entity.field=value\" reference strings in a\n")
+	sb.WriteString("// seed row into the resolved primary-key id of the matching row. This lets\n")
+	sb.WriteString("// relational seed data point at rows created earlier in the same pass\n")
+	sb.WriteString("// (e.g. a subscription's customer_id: \"@customers.email=ada@acme.io\").\n")
+	sb.WriteString("// Unresolvable references are left as-is so the create fails loudly.\n")
+	sb.WriteString("func resolveSeedRefs(ctx context.Context, fwApp *framework.App, row map[string]any) {\n")
+	sb.WriteString("\tfor k, v := range row {\n")
+	sb.WriteString("\t\ts, ok := v.(string)\n")
+	sb.WriteString("\t\tif !ok || !strings.HasPrefix(s, \"@\") {\n\t\t\tcontinue\n\t\t}\n")
+	sb.WriteString("\t\trest := s[1:]\n")
+	sb.WriteString("\t\tdot := strings.IndexByte(rest, '.')\n")
+	sb.WriteString("\t\teq := strings.IndexByte(rest, '=')\n")
+	sb.WriteString("\t\tif dot < 1 || eq <= dot+1 {\n\t\t\tcontinue\n\t\t}\n")
+	sb.WriteString("\t\tent, field, val := rest[:dot], rest[dot+1:eq], rest[eq+1:]\n")
+	sb.WriteString("\t\tch, err := fwApp.CrudHandler(ent)\n")
+	sb.WriteString("\t\tif err != nil {\n\t\t\tcontinue\n\t\t}\n")
+	sb.WriteString("\t\trows, err := ch.ListAll(ctx, framework.ListOptions{Filters: []filter.ParsedFilter{{Field: field, Op: filter.OpEq, Value: val}}, Limit: 1})\n")
+	sb.WriteString("\t\tif err != nil || len(rows) == 0 {\n\t\t\tcontinue\n\t\t}\n")
+	sb.WriteString("\t\tpk, err := ch.Entity.KeyColumn()\n")
+	sb.WriteString("\t\tif err != nil {\n\t\t\tcontinue\n\t\t}\n")
+	sb.WriteString("\t\tif id, ok := rows[0][ch.WireKey(pk)]; ok {\n\t\t\trow[k] = id\n\t\t}\n")
+	sb.WriteString("\t}\n")
+	sb.WriteString("}\n")
+	sb.WriteString("\n// seedCreateError renders a failed seed insert with the per-field detail\n")
+	sb.WriteString("// the CRUD validator already computed. ValidationError.Error() is the\n")
+	sb.WriteString("// bare string \"validation failed\": the messages worth reading live in\n")
+	sb.WriteString("// Fields(), so a plain %w would abort the boot with zero actionable\n")
+	sb.WriteString("// information. Unwrap, print every field message (sorted, so the output\n")
+	sb.WriteString("// is stable), and name the row by its one-based position in the\n")
+	sb.WriteString("// app spec's seed: block. The position, never a row value, is the\n")
+	sb.WriteString("// label: this error aborts the boot and Main prints it, so its text lands\n")
+	sb.WriteString("// in application logs, and seed rows carry admin emails and passwords.\n")
+	sb.WriteString("func seedCreateError(entity string, index int, err error) error {\n")
+	sb.WriteString("\tvar ve *crud.ValidationError\n")
+	sb.WriteString("\tif !errors.As(err, &ve) || len(ve.Fields()) == 0 {\n")
+	sb.WriteString("\t\treturn fmt.Errorf(\"seed %s: %w\", entity, err)\n")
+	sb.WriteString("\t}\n")
+	sb.WriteString("\tnames := make([]string, 0, len(ve.Fields()))\n")
+	sb.WriteString("\tfor name := range ve.Fields() {\n")
+	sb.WriteString("\t\tnames = append(names, name)\n")
+	sb.WriteString("\t}\n")
+	sb.WriteString("\tsort.Strings(names)\n")
+	sb.WriteString("\tvar b strings.Builder\n")
+	sb.WriteString("\tfmt.Fprintf(&b, \"seed %s row %d failed validation:\", entity, index)\n")
+	sb.WriteString("\tfor _, name := range names {\n")
+	sb.WriteString("\t\tfor _, msg := range ve.Fields()[name] {\n")
+	sb.WriteString("\t\t\tfmt.Fprintf(&b, \"\\n  - %s: %s\", name, msg)\n")
+	sb.WriteString("\t\t}\n")
+	sb.WriteString("\t}\n")
+	sb.WriteString("\treturn fmt.Errorf(\"%s\\ncause: %w\", b.String(), err)\n")
+	sb.WriteString("}\n")
 }
 
 func appSpecIconStops(bp appspec.AppSpec) (string, string) {

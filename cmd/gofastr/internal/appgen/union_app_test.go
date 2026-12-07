@@ -49,6 +49,22 @@ func TestUnionApp(t *testing.T) {
 	if testing.Short() {
 		t.Skip("generates, vets and boots the union app; skipped under -short")
 	}
+	dir := unionAppGenerate(t)
+	unionAppHasFeatures(t, dir)
+	if t.Failed() {
+		return
+	}
+	unionAppAddProbes(t, dir)
+	unionAppVets(t, dir)
+	unionAppRunsTests(t, dir)
+	unionMigrateApplies(t, dir)
+}
+
+// unionAppGenerate generates the union app the way `gofastr generate app`
+// and `gofastr generate` do, in a module that replaces gofastr with this
+// checkout, and returns its directory.
+func unionAppGenerate(t *testing.T) string {
+	t.Helper()
 	repoRoot, err := filepath.Abs(filepath.Join("..", "..", "..", ".."))
 	if err != nil {
 		t.Fatal(err)
@@ -72,18 +88,16 @@ func TestUnionApp(t *testing.T) {
 	t.Chdir(dir)
 	RunGenerateApp([]string{"gofastr.yml"})
 	GenerateProject(nil)
+	return dir
+}
 
-	var src strings.Builder
-	matches, _ := filepath.Glob(filepath.Join(dir, "*.go"))
-	for _, m := range matches {
-		b, err := os.ReadFile(m)
-		if err != nil {
-			t.Fatal(err)
-		}
-		src.Write(b)
-	}
+// unionAppHasFeatures checks the generated source for what the union
+// spec asks of each generator.
+func unionAppHasFeatures(t *testing.T, dir string) {
+	t.Helper()
+	src := unionAppRootSource(t, dir)
 	for _, want := range compositeScreenWants("bookings") {
-		if !strings.Contains(src.String(), want) {
+		if !strings.Contains(src, want) {
 			t.Errorf("generated app lacks %s", want)
 		}
 	}
@@ -107,16 +121,38 @@ func TestUnionApp(t *testing.T) {
 	} else if !strings.Contains(strings.Join(strings.Fields(string(b)), " "), `Title: "Clear a post's cache", ReadOnlyHint: mcp.Bool(false), DestructiveHint: mcp.Bool(false), IdempotentHint: mcp.Bool(true), OpenWorldHint: mcp.Bool(false),`) {
 		t.Errorf("clear_cache's hints: block did not reach its MCPAnnotations:\n%s", b)
 	}
-	if t.Failed() {
-		return
-	}
+}
 
+// unionAppRootSource is every Go file at the union app's root, joined.
+func unionAppRootSource(t *testing.T, dir string) string {
+	t.Helper()
+	var src strings.Builder
+	matches, _ := filepath.Glob(filepath.Join(dir, "*.go"))
+	for _, m := range matches {
+		b, err := os.ReadFile(m)
+		if err != nil {
+			t.Fatal(err)
+		}
+		src.Write(b)
+	}
+	return src.String()
+}
+
+// unionAppAddProbes writes the catalog and the probe tests the union
+// app's own test run includes.
+func unionAppAddProbes(t *testing.T, dir string) {
+	t.Helper()
 	clitest.WriteTestFile(t, filepath.Join(dir, "locales", "es.json"), unionCatalog)
 	clitest.WriteTestFile(t, filepath.Join(dir, "owned_join_test.go"), ownedJoinProbe)
 	clitest.WriteTestFile(t, filepath.Join(dir, "edit_save_test.go"), editSaveTest("bookings"))
 	clitest.WriteTestFile(t, filepath.Join(dir, "int_id_test.go"), intIDProbe)
 	clitest.WriteTestFile(t, filepath.Join(dir, "stat_check_test.go"), statCheckProbe)
+}
 
+// unionAppVets runs go vet and the repo's vettool over the app, and the
+// tests and vettool over its generated SDKs.
+func unionAppVets(t *testing.T, dir string) {
+	t.Helper()
 	vettool, err := clitest.RepoVettool()
 	if err != nil {
 		t.Fatal(err)
@@ -139,7 +175,12 @@ func TestUnionApp(t *testing.T) {
 			}
 		}
 	}
+}
 
+// unionAppRunsTests runs the union app's E2E test and the probes, and
+// fails when one of them did not run.
+func unionAppRunsTests(t *testing.T, dir string) {
+	t.Helper()
 	tests := []string{"TestE2E", "TestCatalogsMatchPhrases", "TestOwnedJoinRecord", "TestEditSavesToRecord", "TestIntIDRepo", "TestStatCardCheckedAtBoot", "TestChartCheckedAtBoot", "TestFrameworkColumnStatBoots"}
 	cmd := exec.Command("go", "test", "-run", "^("+strings.Join(tests, "|")+")$", "-count=1", "-v", ".")
 	cmd.Dir = dir

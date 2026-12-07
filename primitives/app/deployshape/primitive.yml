@@ -1,0 +1,80 @@
+primitive: app.deployshape
+summary: The deploy shape an app declares (replicas, disk lifetime, scale to zero) and the boot check that refuses a setup the shape breaks.
+code:
+  - framework/deployshape.go
+docs:
+  - framework/docs/content/deploy.md
+  - framework/docs/content/scaling.md
+invariants:
+  - id: shape-option-wins-and-bad-values-fail-the-boot
+    rule: Each field WithDeployShape sets wins over its variable, and a field it leaves at the zero value is read from GOFASTR_REPLICAS, GOFASTR_DISK (read case-insensitively) or GOFASTR_SCALE_TO_ZERO, each trimmed of spaces, and a variable whose field the option sets is not read; the boot fails, before migrations, on a replica count that is not a whole number, a negative one, an unknown disk or a scale-to-zero value that is not a boolean.
+    enforced_by:
+      - test: framework.TestDeployShapeFromEnv
+      - test: framework.TestDeployShapeRefusesBadValues
+      - test: framework.TestDeployShapeOptionHidesABadVariable
+  - id: undeclared-shape-checks-nothing
+    rule: An app whose shape declares nothing runs no deploy shape check and logs nothing about it.
+    enforced_by:
+      - test: framework.TestDeployShapeUndeclaredChecksNothing
+  - id: check-runs-before-migrations
+    rule: The database findings run at the start of the boot's schema step, before versioned migrations and auto-migrate, so a refused database is left untouched and ./app migrate fails too; the early pass judges nothing else, since plugin and battery Init can still change it.
+    enforced_by:
+      - test: framework.TestDeployShapeRefusesSQLiteOnReplicasBeforeMigrating
+      - test: framework.TestDeployShapeEarlyPassChecksOnlyTheDatabase
+  - id: check-runs-again-after-init
+    rule: Every finding runs after InitPlugins (and the auto-migrate it may need), so a cron job, store or checker that a plugin or battery adds or replaces in Init is judged as it serves; only this pass logs warnings, so each is logged once.
+    enforced_by:
+      - test: framework.TestDeployShapeChecksAgainAfterInit
+  - id: refusals-stop-warnings-log
+    rule: Every refusing finding is listed in one boot error with its fix, and every other finding is logged as a warning while the boot goes on.
+    enforced_by:
+      - test: framework.TestDeployShapeRefusesSQLiteOnEphemeralDisk
+      - test: framework.TestDeployShapeWarnsWithoutFanout
+      - test: framework.TestDeployShapeAllowsSQLiteOnOnePersistentReplica
+  - id: core-findings
+    rule: SQLite (a file or in memory, confirmed by PRAGMA database_list) is refused on more than one replica and on an ephemeral disk, and in-memory SQLite is warned on a host that scales to zero; more than one replica without an app secret is refused when a mounted host signs sessions with it (SetSessionKey or SetSessionKeys), except in a GOFASTR_ROLE=worker process, which serves no sessions, and without a fanout is warned; an AddCron scheduler without leader election in a process that runs workers is refused on more than one replica, and any AddCron scheduler is warned on a host that scales to zero.
+    enforced_by:
+      - test: framework.TestDeployShapeRefusesSQLiteOnReplicasBeforeMigrating
+      - test: framework.TestDeployShapeRefusesSQLiteOnEphemeralDisk
+      - test: framework.TestDeployShapeReplicasNeedASecret
+      - test: framework.TestDeployShapeWarnsWithoutFanout
+      - test: framework.TestDeployShapeCron
+      - test: framework.TestDeployShapeWarnsInMemorySQLiteScaledToZero
+  - id: plugins-and-batteries-are-asked
+    rule: Every registered plugin and battery that implements DeployShapeChecker is asked after Init, in registration order, then every checker added with AddDeployShapeChecker; a checker both registered and added is asked once, and two checkers whose == would panic count as different.
+    enforced_by:
+      - test: framework.TestDeployShapeAsksPluginsAndBatteries
+      - test: framework.TestDeployShapeAddedCheckerIsAskedOnce
+      - test: framework.TestDeployShapeCheckersWithUncomparableValues
+  - id: checker-panic-fails-the-boot
+    rule: A checker that panics fails the boot with an error naming its type, through callModuleSafe, as a panicking Init does.
+    enforced_by:
+      - test: framework.TestDeployShapeCheckerPanicFailsTheBoot
+decisions:
+  - id: declare-the-shape-not-the-platform
+    date: 2026-12-07
+    status: accepted
+    decision: The app declares three facts about its host (replicas, disk lifetime, scale to zero) and checks its own setup against them at boot, so the check works on any host, and a named platform can later be a saved set of these facts.
+    rejected:
+      - option: Name platforms (railway, do-app, cloudflare) in the framework.
+        why: Their limits change without notice and a host the framework does not know would get no check.
+      - option: Check only in a gofastr deploy check CLI command.
+        why: A check inside the app runs wherever the binary runs, including a platform's pre-deploy step through ./app migrate, with no CLI in the image.
+  - id: opt-in-by-declaring
+    date: 2026-12-07
+    status: accepted
+    decision: An undeclared shape runs no check, so an existing app boots as before; declaring GOFASTR_REPLICAS or GOFASTR_DISK is the opt-in.
+    rejected:
+      - option: Assume one replica on a persistent disk when nothing is declared.
+        why: That guess would refuse nothing and warn about nothing that is true of every app, while logging a shape the operator never stated.
+  - id: sqlite-probe-not-dialect
+    date: 2026-12-07
+    status: accepted
+    decision: The check knows a database is SQLite only when PRAGMA database_list answers, because the dialect probe falls back to SQLite when it cannot reach the database and would refuse a Postgres app on a bad network.
+  - id: shape-resolves-at-boot
+    date: 2026-12-07
+    status: accepted
+    decision: The shape is read when the boot checks it, not in NewApp, so a bad GOFASTR_ variable fails the boot (and ./app migrate) with exit 1 and a message, rather than panicking in NewApp.
+    rejected:
+      - option: Resolve it in NewApp beside GOFASTR_ROLE.
+        why: NewApp is over the cognitive complexity limit, and a panic gives a stack trace where a message naming the variable is enough.
