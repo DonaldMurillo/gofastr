@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"os"
 	"os/exec"
@@ -155,7 +156,18 @@ func TestPackageFilesRefusesAPackageWithOnlyTests(t *testing.T) {
 		}
 	}
 	t.Chdir(dir)
-	if _, files, err := packageFiles("."); err == nil {
+	if _, files, err := packageFiles(context.Background(), "."); err == nil {
 		t.Fatalf("a package with no source file resolved to %q: the run would test nothing and exit green", files)
+	}
+}
+
+func TestASignalStopsTheGoListCalls(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, _, err := packageFiles(ctx, "."); !errors.Is(err, context.Canceled) {
+		t.Errorf("packageFiles after a signal: want context.Canceled, got %v", err)
+	}
+	if _, err := moduleDir(ctx); !errors.Is(err, context.Canceled) {
+		t.Errorf("moduleDir after a signal: want context.Canceled, got %v", err)
 	}
 }
