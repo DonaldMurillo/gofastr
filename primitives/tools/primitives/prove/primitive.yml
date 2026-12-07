@@ -1,0 +1,65 @@
+primitive: tools.primitives.prove
+summary: The primitives prove command - it breaks each if-guard a change adds or edits, through cmd/mutate, and runs against it only the tests the registry names for the guard's file.
+code:
+  - cmd/primitives/prove.go
+  - cmd/primitives/prove_test.go
+docs:
+  - primitives/README.md
+invariants:
+  - id: changed-lines-are-the-new-side
+    rule: The changed lines are the new-side lines of a zero-context diff of the working tree against the merge base of --base and HEAD.
+    enforced_by:
+      - test: cmd/primitives.TestParseZeroContextDiffKeepsNewSideLines
+      - test: cmd/primitives.TestProveReportsTheGuardItsNamedTestsMiss
+  - id: deletion-adds-no-line
+    rule: A hunk that only deletes lines, and a deleted file, add no changed line.
+    enforced_by:
+      - test: cmd/primitives.TestParseZeroContextDiffKeepsNewSideLines
+  - id: guard-is-picked-by-any-line-of-its-condition
+    rule: prove picks a guard when a changed line falls on any line of its condition, and every guard of an untracked file.
+    enforced_by:
+      - test: cmd/primitives.TestProvePlanPicksTheChangedGuardsAndTheirNamedTests
+  - id: tests-testdata-and-nested-modules-are-skipped
+    rule: prove picks no guard in a _test.go file, under a testdata directory or in a nested module.
+    enforced_by:
+      - test: cmd/primitives.TestProvePlanPicksTheChangedGuardsAndTheirNamedTests
+  - id: runs-only-the-named-tests-of-the-package
+    rule: mutate runs with -run matching exactly the tests that invariants on the file's owner chain, or applied to it, name in the file's own package.
+    enforced_by:
+      - test: cmd/primitives.TestProvePlanPicksTheChangedGuardsAndTheirNamedTests
+      - test: cmd/primitives.TestProveReportsTheGuardItsNamedTestsMiss
+  - id: no-named-test-is-unproven
+    rule: A file with a changed guard and no named test in its package is reported UNPROVEN, makes prove exit 1 and runs no mutant.
+    enforced_by:
+      - test: cmd/primitives.TestProveRefusesAGuardNoNamedTestCanReach
+  - id: a-survivor-fails-the-run
+    rule: A mutant the named tests do not catch is printed as SURVIVED and makes prove exit 1.
+    enforced_by:
+      - test: cmd/primitives.TestProveReportsTheGuardItsNamedTestsMiss
+decisions:
+  - id: key-on-guards-not-invariants
+    date: 2026-12-07
+    status: accepted
+    decision: prove breaks the guards a change touches and runs every test the registry names for their file, rather than mapping each invariant to the guards it covers.
+    rejected:
+      - option: Record each invariant's guard locations in the registry and break those.
+        why: Line numbers move with every edit, and an invariant's code is rarely one guard, so the mapping would be stale or wrong more often than right.
+    revisit_if: A survivor turns out to be covered by a test the registry names for another file.
+    upholds: [runs-only-the-named-tests-of-the-package]
+  - id: same-package-tests-only
+    date: 2026-12-07
+    status: accepted
+    decision: prove runs only the named tests in the guard's own package and lists those named in other packages without running them.
+    rejected:
+      - option: Run every named test, whatever its package, against each mutant.
+        why: cmd/mutate takes one package per run, and a mutant tested across packages would cost a build of each for every guard.
+    revisit_if: Files whose only named tests live in another package, such as an example app's, show up often as UNPROVEN.
+    upholds: [runs-only-the-named-tests-of-the-package, no-named-test-is-unproven]
+  - id: not-in-the-stop-hook
+    date: 2026-12-07
+    status: accepted
+    decision: prove is run by hand before a pull request, not by the stop hook.
+    rejected:
+      - option: Run prove in primitives stop.
+        why: Each guard costs two test runs, so a change of a few dozen guards takes minutes, past the stop hook's budget.
+    revisit_if: A change ships a guard no named test catches after prove was available to the author.

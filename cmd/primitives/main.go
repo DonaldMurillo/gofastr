@@ -12,6 +12,9 @@
 //	                            packages it changed fail vet or their tests
 //	primitives judge [--base <ref>] [--json]
 //	                            list the judged questions that apply to the changed files
+//	primitives prove [--base <ref>] [--plan]
+//	                            break each guard the change adds or edits and run the tests
+//	                            the registry names for its file against it
 package main
 
 import (
@@ -140,8 +143,10 @@ func run(root string, args []string, stdin io.Reader, stdout, stderr io.Writer) 
 		return stop(c, findings, stdin, stdout, stderr)
 	case "judge":
 		return judge(c, args, stdout, stderr)
+	case "prove":
+		return prove(c, args, stdout, stderr)
 	default:
-		fmt.Fprintf(stderr, "primitives: unknown command %q (list, for, show, lint, gen, hook, stop, judge)\n", cmd)
+		fmt.Fprintf(stderr, "primitives: unknown command %q (list, for, show, lint, gen, hook, stop, judge, prove)\n", cmd)
 		return 2
 	}
 	return 0
