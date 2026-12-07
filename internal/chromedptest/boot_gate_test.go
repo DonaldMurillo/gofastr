@@ -49,27 +49,7 @@ func TestHandBootedChromeKeepsLaunchAllowance(t *testing.T) {
 //
 //gofastr:test-reads importers:github.com/chromedp/chromedp
 func TestLibraryChromeStartIsBounded(t *testing.T) {
-	root := filepath.Join("..", "..")
-	var bad []string
-	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if d.IsDir() {
-			return skipUnscannedDir(root, path, d.Name())
-		}
-		if !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
-			return nil
-		}
-		if _, ok := startUnderDeadline[filepath.ToSlash(path)]; ok {
-			return nil
-		}
-		src, err := os.ReadFile(path)
-		if err == nil && lacksStartBound(string(src)) {
-			bad = append(bad, path)
-		}
-		return err
-	})
+	bad, err := libraryFilesWithUnboundedStart(filepath.Join("..", ".."))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -81,6 +61,42 @@ func TestLibraryChromeStartIsBounded(t *testing.T) {
 			t.Errorf("startUnderDeadline lists %s, which is gone: %v", p, err)
 		}
 	}
+}
+
+// libraryFilesWithUnboundedStart walks root for non-test Go files, outside
+// startUnderDeadline, that boot Chrome without StartWithin.
+func libraryFilesWithUnboundedStart(root string) ([]string, error) {
+	var bad []string
+	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			return skipUnscannedDir(root, path, d.Name())
+		}
+		lacks, err := libraryFileLacksStartBound(path)
+		if lacks {
+			bad = append(bad, path)
+		}
+		return err
+	})
+	return bad, err
+}
+
+// libraryFileLacksStartBound reports whether path is a non-test Go file,
+// not listed in startUnderDeadline, that boots Chrome without StartWithin.
+func libraryFileLacksStartBound(path string) (bool, error) {
+	if !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+		return false, nil
+	}
+	if _, ok := startUnderDeadline[filepath.ToSlash(path)]; ok {
+		return false, nil
+	}
+	src, err := os.ReadFile(path)
+	if err != nil {
+		return false, err
+	}
+	return lacksStartBound(string(src)), nil
 }
 
 // startUnderDeadline lists library files whose Chrome lives entirely
