@@ -11,8 +11,13 @@ updates:
     commit-message:
       prefix: "chore(deps)"
     groups:
+      # chromedp and cdproto are pre-1.0 and move together; a minor bump can
+      # break the API every e2e test uses, so they get a PR of their own.
+      chromedp:
+        patterns: ["github.com/chromedp/*"]
       go-deps:
         patterns: ["*"]
+        exclude-patterns: ["github.com/chromedp/*"]
   - package-ecosystem: github-actions
     directory: "/"
     schedule:
