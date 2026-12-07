@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"errors"
 	"io"
@@ -9,8 +10,11 @@ import (
 	"path"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 
 	"github.com/DonaldMurillo/gofastr/internal/primitives"
 )
@@ -21,24 +25,41 @@ func TestParseZeroContextDiffKeepsNewSideLines(t *testing.T) {
 		"--- a/a/a.go",
 		"+++ b/a/a.go",
 		"@@ -10,2 +12,3 @@ func f() {",
+		"-old1",
+		"-old2",
+		"+new1",
+		"+++ b/fake.go",
+		"+new3",
 		"@@ -40 +44 @@",
+		"-x",
+		"\\ No newline at end of file",
+		"+++ x2",
 		"@@ not a hunk header",
 		"diff --git a/a/gone.go b/a/gone.go",
 		"--- a/a/gone.go",
 		"+++ /dev/null",
 		"@@ -1,3 +0,0 @@",
+		"-a",
+		"-+++ b/trick.go",
+		"-c",
 		"diff --git a/a/cut.go b/a/cut.go",
 		"--- a/a/cut.go",
 		"+++ b/a/cut.go",
 		"@@ -7,2 +6,0 @@",
+		"-p",
+		"-q",
 		"diff --git a/b/new.go b/b/new.go",
 		"--- /dev/null",
 		"+++ b/b/new.go",
 		"@@ -0,0 +1,2 @@",
+		"+package b",
+		"+++ x",
 		"+++ b/sp ace/s.go\t",
 		"@@ -0,0 +3 @@",
+		"+s",
 		`+++ "b/q\"t/\303\251.go"`,
 		"@@ -0,0 +4 @@",
+		"+z",
 	}, "\n")
 	got, err := parseZeroContextDiff([]byte(diff))
 	want := map[string][]int{"a/a.go": {12, 13, 14, 44}, "a/cut.go": {}, "b/new.go": {1, 2}, "sp ace/s.go": {3}, "q\"t/é.go": {4}}
@@ -86,7 +107,10 @@ func TestProvePlanPicksTheChangedGuardsAndTheirNamedTests(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []proveTarget{{File: "a/a.go", Lines: []int{7}, Guards: 1, Tests: []string{"TestPick"}, Elsewhere: []string{"b.TestFar"}}}
+	want := []proveTarget{
+		{File: "a/a.go", Lines: []int{7}, Guards: 1, Tests: []string{"TestPick"}, Elsewhere: []string{"b.TestFar"}},
+		{File: "a/ignored.go", Lines: []int{6, 9}, Guards: 2, Excluded: true},
+	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("plan for an edit to a condition's second line = %+v, want %+v", got, want)
 	}
@@ -103,7 +127,10 @@ func TestProvePlanPicksTheChangedGuardsAndTheirNamedTests(t *testing.T) {
 	}
 }
 
-type proveStubs struct{ built, ran []string }
+type proveStubs struct {
+	built, ran  []string
+	interruptOn string
+}
 
 func stubProve(t *testing.T, fail bool) *proveStubs {
 	t.Helper()
@@ -117,8 +144,11 @@ func stubProve(t *testing.T, fail bool) *proveStubs {
 		}
 		return filepath.Join(dir, "mutate"), nil
 	}
-	runMutate = func(bin, root string, target proveTarget, stdout, stderr io.Writer) error {
+	runMutate = func(bin, root string, target proveTarget, sigs <-chan os.Signal, stdout, stderr io.Writer) error {
 		got.ran = append(got.ran, target.File)
+		if got.interruptOn == target.File {
+			return errProveInterrupted
+		}
 		return nil
 	}
 	return got
@@ -182,6 +212,110 @@ func TestProvePlanReadsNothingOutsideTheRepo(t *testing.T) {
 	}
 	if got, err := provePlan(c, map[string][]int{"a/out/x.go": nil}); err == nil {
 		t.Fatalf("provePlan read a file through a symlink out of the repo: %+v", got)
+	}
+	// A leaf symlink to a file the build constraints leave out: its build
+	// tag is read only through the repository, so this is an error too.
+	if err := os.WriteFile(filepath.Join(outside, "y.go"), []byte("//go:build ignore\n\n"+proveSource), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(outside, "y.go"), filepath.Join(root, "a", "y.go")); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := provePlan(c, map[string][]int{"a/y.go": nil}); err == nil {
+		t.Fatalf("provePlan judged a build tag through a symlink out of the repo: %+v", got)
+	}
+}
+
+func TestProveListsFilesTheBuildConstraintsLeaveOut(t *testing.T) {
+	root := proveFixture(t)
+	if err := os.WriteFile(filepath.Join(root, "a/only.go"), []byte("//go:build ignore\n\n"+proveSource), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	stubs := stubProve(t, false)
+	code, out := proveRun(t, root)
+	if code != 0 || len(stubs.built)+len(stubs.ran) > 0 || !strings.Contains(out, "a/only.go: 2 guard(s)") ||
+		!strings.Contains(out, "  SKIPPED  the build constraints leave this file out") || !strings.Contains(out, ", 1 left out by build constraints\n") {
+		t.Fatalf("prove over a file the build leaves out: exit %d, built %v, ran %v\n%s", code, stubs.built, stubs.ran, out)
+	}
+}
+
+func TestProveStopsOnASignal(t *testing.T) {
+	root := proveFixture(t)
+	writeGuarded(t, root, "a/a.go")
+	writeGuarded(t, root, "a/b.go")
+	stubs := stubProve(t, false)
+	var tmp string
+	build := buildMutate
+	buildMutate = func(root, dir string) (string, error) { tmp = dir; return build(root, dir) }
+	stubs.interruptOn = "a/a.go"
+	code, out := proveRun(t, root)
+	if code != 130 || !reflect.DeepEqual(stubs.ran, []string{"a/a.go"}) || !strings.Contains(out, "interrupted") {
+		t.Fatalf("prove after mutate was interrupted: exit %d, ran %v\n%s", code, stubs.ran, out)
+	}
+	if _, err := os.Stat(tmp); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("prove left its build directory %s: %v", tmp, err)
+	}
+	// A signal that comes while mutate builds stops the run before any
+	// mutant is made.
+	defer func(old func() (<-chan os.Signal, func())) { notifySignals = old }(notifySignals)
+	notifySignals = func() (<-chan os.Signal, func()) {
+		sigs := make(chan os.Signal, 1)
+		sigs <- os.Interrupt
+		return sigs, func() {}
+	}
+	stubs.ran, stubs.interruptOn = nil, ""
+	if code, out := proveRun(t, root); code != 130 || len(stubs.ran) > 0 {
+		t.Fatalf("prove with a signal before its first run: exit %d, ran %v\n%s", code, stubs.ran, out)
+	}
+}
+
+func TestRunMutateReportsAnInterrupt(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("no SIGTERM to pass on Windows")
+	}
+	bin := filepath.Join(t.TempDir(), "mutate")
+	if err := os.WriteFile(bin, []byte("#!/bin/sh\nexec sleep 30\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	sigs := make(chan os.Signal, 1)
+	sigs <- syscall.SIGTERM
+	if err := runMutate(bin, t.TempDir(), proveTarget{File: "a/a.go", Lines: []int{1}, Tests: []string{"TestX"}}, sigs, io.Discard, io.Discard); !errors.Is(err, errProveInterrupted) {
+		t.Fatalf("runMutate after a signal = %v, want errProveInterrupted", err)
+	}
+}
+
+func TestWaitForwardingPassesTheSignalToMutate(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("no SIGTERM to pass on Windows")
+	}
+	mark := filepath.Join(t.TempDir(), "got")
+	cmd := exec.Command("sh", "-c", `trap 'echo restored > "$0"; exit 0' TERM; echo ready; while :; do sleep 0.05; done`, mark)
+	ready, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := bufio.NewReader(ready).ReadString('\n'); err != nil {
+		t.Fatal(err)
+	}
+	sigs := make(chan os.Signal, 1)
+	sigs <- syscall.SIGTERM
+	type result struct {
+		got os.Signal
+		err error
+	}
+	done := make(chan result, 1)
+	go func() { got, err := waitForwarding(cmd, sigs); done <- result{got, err} }()
+	select {
+	case r := <-done:
+		if body, _ := os.ReadFile(mark); r.got != syscall.SIGTERM || r.err != nil || string(body) != "restored\n" {
+			t.Fatalf("waitForwarding = %v, %v; child wrote %q", r.got, r.err, body)
+		}
+	case <-time.After(10 * time.Second):
+		_ = cmd.Process.Kill()
+		t.Fatal("waitForwarding did not pass SIGTERM on: the child is still running")
 	}
 }
 

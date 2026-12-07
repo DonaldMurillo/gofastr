@@ -231,8 +231,12 @@ does, name the test that already does, or delete the guard. `UNPROVEN`
 means no named test was shown to catch the file's guards: its package
 holds no named test, or `cmd/mutate` failed on it (a survivor, a mutant
 that does not build, or a red baseline). Either makes it exit 1, and a
-`--base` that shares no commit with HEAD makes it exit 2. `--plan` lists
-the guards and tests without running anything.
+`--base` that shares no commit with HEAD makes it exit 2. A file the
+build constraints leave out on this machine (`_windows.go`,
+`//go:build integration`) is listed as `SKIPPED`, not proven: run prove
+where it builds. `--plan` lists the guards and tests without running
+anything. Stopping prove with Ctrl-C or SIGTERM passes the signal to
+`cmd/mutate`, which puts the file back before prove exits.
 Each guard costs two test runs, so the stop hook does not run it; run it
 before opening a pull request. It proves guards only: a rule that claims
 more inputs than its tests try still needs a reviewer.
