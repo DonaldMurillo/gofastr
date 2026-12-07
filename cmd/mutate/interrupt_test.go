@@ -157,41 +157,77 @@ func startMutateIn(t *testing.T, fixture, test, env string) (*exec.Cmd, *strings
 	return command, &output
 }
 
+// baselineSleeperTest sleeps on the unmutated source, so an interrupt
+// lands while the baseline runs.
+const baselineSleeperTest = "package guards\n\nimport (\n\t\"os\"\n\t\"strconv\"\n\t\"testing\"\n\t\"time\"\n)\n\n" +
+	"func TestChoose(t *testing.T) {\n\tif choose(1) == 1 {\n" +
+	"\t\t_ = os.WriteFile(\"testpid.tmp\", []byte(strconv.Itoa(os.Getpid())), 0o600)\n\t\t_ = os.Rename(\"testpid.tmp\", \"testpid\")\n\t\ttime.Sleep(2 * time.Minute)\n\t}\n}\n"
+
 func TestInterruptStopsTheRunningGoTest(t *testing.T) {
 	if os.Getenv("GOFASTR_MUTATE_TEST_SLEEPER") != "" {
 		flag.CommandLine = flag.NewFlagSet("mutate", flag.ExitOnError)
 		os.Args = []string{"mutate", "."}
 		os.Exit(run())
 	}
-	fixture := writeGuardFixture(t, sleeperGuardTest)
-	pidFile := filepath.Join(fixture, "testpid")
-	command, output := startMutateIn(t, fixture, "TestInterruptStopsTheRunningGoTest", "GOFASTR_MUTATE_TEST_SLEEPER")
-	waitForFile(t, command, output, pidFile)
-	raw, _ := os.ReadFile(pidFile)
-	pid, err := strconv.Atoi(string(raw))
-	if err != nil {
-		t.Fatalf("pid file %q: %v", raw, err)
+	interruptTheRunningTest(t, sleeperGuardTest, "TestInterruptStopsTheRunningGoTest")
+}
+
+func TestInterruptStopsTheBaselineGoTest(t *testing.T) {
+	if os.Getenv("GOFASTR_MUTATE_TEST_SLEEPER") != "" {
+		flag.CommandLine = flag.NewFlagSet("mutate", flag.ExitOnError)
+		os.Args = []string{"mutate", "."}
+		os.Exit(run())
 	}
-	t.Cleanup(func() { _ = syscall.Kill(pid, syscall.SIGKILL) })
+	interruptTheRunningTest(t, baselineSleeperTest, "TestInterruptStopsTheBaselineGoTest")
+}
+
+// interruptTheRunningTest signals mutate once the fixture's test binary
+// is running, then checks the run ended as an interrupt and nothing else.
+func interruptTheRunningTest(t *testing.T, fixtureTest, name string) {
+	t.Helper()
+	fixture := writeGuardFixture(t, fixtureTest)
+	command, output := startMutateIn(t, fixture, name, "GOFASTR_MUTATE_TEST_SLEEPER")
+	pid := testBinaryPid(t, command, output, fixture)
 	if err := command.Process.Signal(syscall.SIGTERM); err != nil {
 		t.Fatal(err)
 	}
-	err = waitExited(t, command, output, 30*time.Second)
+	err := waitExited(t, command, output, 30*time.Second)
 	var exit *exec.ExitError
 	if !errors.As(err, &exit) || exit.ExitCode() != 130 {
 		t.Fatalf("interrupted run ended with %v, want exit 130\n%s", err, output.String())
 	}
 	for end := time.Now().Add(10 * time.Second); processAlive(pid); time.Sleep(50 * time.Millisecond) {
 		if time.Now().After(end) {
-			t.Fatalf("the mutant's test binary (pid %d) is still running after mutate exited\n%s", pid, output.String())
+			t.Fatalf("the test binary (pid %d) is still running after mutate exited\n%s", pid, output.String())
 		}
 	}
 	if b, _ := os.ReadFile(filepath.Join(fixture, "guard.go")); string(b) != interruptGuard {
 		t.Errorf("the interrupt left the mutant on disk:\n%s", b)
 	}
-	if strings.Contains(output.String(), "harness problem") {
-		t.Errorf("the killed run was reported as a harness problem:\n%s", output.String())
+	for _, wrong := range []string{"harness problem", "did not finish", "not green"} {
+		if strings.Contains(output.String(), wrong) {
+			t.Errorf("the killed run was reported as %q:\n%s", wrong, output.String())
+		}
 	}
+}
+
+// testBinaryPid waits for the fixture's test binary to write its pid; a
+// failed test kills it if it still runs, a passing one has seen it exit.
+func testBinaryPid(t *testing.T, command *exec.Cmd, output *strings.Builder, fixture string) int {
+	t.Helper()
+	pidFile := filepath.Join(fixture, "testpid")
+	waitForFile(t, command, output, pidFile)
+	raw, _ := os.ReadFile(pidFile)
+	pid, err := strconv.Atoi(string(raw))
+	if err != nil {
+		t.Fatalf("pid file %q: %v", raw, err)
+	}
+	t.Cleanup(func() {
+		if t.Failed() && processAlive(pid) {
+			_ = syscall.Kill(pid, syscall.SIGKILL)
+		}
+	})
+	return pid
 }
 
 func waitForFile(t *testing.T, command *exec.Cmd, output *strings.Builder, path string) {
@@ -262,23 +298,37 @@ func TestSignalRightAfterTheLockLeavesNoLock(t *testing.T) {
 	}
 }
 
-// hangingGo puts a go on PATH that marks the given file and sleeps when
-// its arguments contain hang, and runs the real go otherwise; the sleep is
-// a child, started before the marker is written, so it holds the output
-// pipe whenever the test cancels and after the script is killed.
-func hangingGo(t *testing.T, hang, marker string) {
+// hangingGo puts a go on PATH that, when its arguments start with hang,
+// starts a sleep child, writes the sleep's pid to the returned marker and
+// waits, and runs the real go otherwise; the child holds the output pipe
+// whenever the test cancels, and is killed when the test ends.
+func hangingGo(t *testing.T, hang string) string {
 	t.Helper()
 	real, err := exec.LookPath("go")
 	if err != nil {
 		t.Fatal(err)
 	}
 	dir := t.TempDir()
-	script := "#!/bin/sh\ncase \"$*\" in *'" + hang + "'*) ;; *) exec '" + real + "' \"$@\" ;; esac\n" +
+	marker := filepath.Join(dir, "started")
+	script := "#!/bin/sh\ncase \"$*\" in '" + hang + "'*) ;; *) exec '" + real + "' \"$@\" ;; esac\n" +
 		"sleep 60 &\necho \"$!\" > '" + marker + "'\nwait\n"
 	if err := os.WriteFile(filepath.Join(dir, "go"), []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Cleanup(func() { killMarked(marker) })
+	return marker
+}
+
+// killMarked kills the sleep whose pid the fake go wrote and removes the
+// marker, so the next call waits for a fresh one.
+func killMarked(marker string) {
+	if raw, err := os.ReadFile(marker); err == nil {
+		if pid, err := strconv.Atoi(strings.TrimSpace(string(raw))); err == nil {
+			_ = syscall.Kill(pid, syscall.SIGKILL)
+		}
+	}
+	_ = os.Remove(marker)
 }
 
 func TestASignalStopsARunningGoList(t *testing.T) {
@@ -286,9 +336,8 @@ func TestASignalStopsARunningGoList(t *testing.T) {
 		"packageFiles": func(ctx context.Context) error { _, _, err := packageFiles(ctx, "."); return err },
 		"moduleDir":    func(ctx context.Context) error { _, err := moduleDir(ctx); return err },
 	}
+	marker := hangingGo(t, "list")
 	for name, call := range calls {
-		marker := filepath.Join(t.TempDir(), "started")
-		hangingGo(t, "list", marker)
 		ctx, cancel := context.WithCancel(context.Background())
 		done := make(chan error, 1)
 		go func() { done <- call(ctx) }()
@@ -302,6 +351,7 @@ func TestASignalStopsARunningGoList(t *testing.T) {
 		case <-time.After(20 * time.Second):
 			t.Fatalf("%s did not return within 20s of a signal while go list ran", name)
 		}
+		killMarked(marker)
 	}
 }
 
@@ -322,8 +372,7 @@ func TestASignalDuringModuleDirLeavesNoLock(t *testing.T) {
 		os.Exit(run())
 	}
 	fixture := writeGuardFixture(t, interruptGuardTest)
-	marker := filepath.Join(t.TempDir(), "started")
-	hangingGo(t, "list -m", marker)
+	marker := hangingGo(t, "list -m")
 	command, output := startMutateIn(t, fixture, "TestASignalDuringModuleDirLeavesNoLock", "GOFASTR_MUTATE_TEST_LISTSIG")
 	waitForMarker(t, marker)
 	if err := command.Process.Signal(syscall.SIGTERM); err != nil {
