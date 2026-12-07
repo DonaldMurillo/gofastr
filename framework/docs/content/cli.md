@@ -64,7 +64,7 @@ Run `gofastr help` for an overview or `gofastr <command> --help` for every flag.
 ## Generators & packages
 
 - **`gofastr validate <gofastr.yml>`**: validate an app spec (including unscoped-PII checks) without writing files.
-- **`gofastr generate app <gofastr.yml>`**: one-shot scaffold of a full app as plain Go you own ([app spec tutorial](tutorial-app-spec.md)). Use `--add`, `generate entity <name>`, or `generate screen <name>` (`--from-a11y=<file>`) to add new files without touching existing ones.
+- **`gofastr generate app <gofastr.yml>`**: one-shot scaffold of a full app as plain Go you own ([app spec tutorial](tutorial-app-spec.md)). Use `--add`, `generate entity <name>`, or `generate screen <name>` (`--from-a11y=<file>`) to add to an app-spec project. In an `init` starter, `generate screen` creates one new file and adds just the registration to `main.go` when the starter mount is recognizable.
 - **`gofastr generate [--config <file>] [--watch]`**: run configured generators from `gofastr.settings.yml` ([codegen](codegen.md)).
 - **`gofastr generate styles [patterns]`**: check `*.tokens.css` and `*.style.css` files against theme tokens, emit typed `*_tokens.gen.go` / `*_style.gen.go` bindings, and write `.gofastr/tokens.css` for editor completion ([theming](theming.md#app-tokens-in-css-nametokenscss)).
 - **`gofastr generate package [<name>]`**: copy a canonical chrome package (`siteheader`, `sitefooter`, `docpage`) into your module as owned code (`--out`, `--dry-run`).
