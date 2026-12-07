@@ -24,6 +24,7 @@ func TestCommands(t *testing.T) {
 		{[]string{"for", "framework/crud/nested_filter.go"}, 0, "crud.relations.nested-filter: "},
 		{[]string{"for", "core/a2a/store_memory.go"}, 0, "Probe related inputs against the shared rule"},
 		{[]string{"for", "go.mod"}, 0, "no primitive owns this path yet"},
+		{[]string{"for"}, 2, "usage: primitives for"},
 		{[]string{"show", "crud"}, 0, "child crud.scope: "},
 		{[]string{"show", "crud.read-hooks"}, 0, "rejected Match by position: "},
 		{[]string{"show", "nope"}, 2, "usage: primitives show"},
@@ -37,6 +38,29 @@ func TestCommands(t *testing.T) {
 		if code != tc.code || !strings.Contains(out, tc.want) {
 			t.Errorf("primitives %v: exit %d, want %d and output containing %q, got:\n%s", tc.args, code, tc.code, tc.want, out)
 		}
+	}
+}
+
+func TestForSeparatesPathsWithOneBlankLine(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	code := run("../..", []string{"for", "go.mod", "go.sum"}, strings.NewReader(""), &stdout, &stderr)
+	if want := "go.mod: no primitive owns this path yet\n\ngo.sum: no primitive owns this path yet\n"; code != 0 || stdout.String() != want {
+		t.Fatalf("for over two paths: exit %d, stdout %q, want %q", code, stdout.String(), want)
+	}
+}
+
+func TestLintCountsJudgedOnlyInvariants(t *testing.T) {
+	root := fixtureRepo(t, map[string]string{
+		"go.mod":      "module example.test/m\n",
+		"a/a.go":      "package a\n",
+		"a/a_test.go": "package a\n\nimport \"testing\"\n\nfunc TestA(t *testing.T) {}\n",
+		"primitives/x/primitive.yml": "primitive: x\nsummary: Does x.\ncode:\n  - a/\ninvariants:\n" +
+			"  - id: tested\n    rule: A is tested.\n    enforced_by:\n      - test: a.TestA\n" +
+			"  - id: judged\n    rule: A is judged.\n    judge: Is A wrong?\n",
+	})
+	var stdout, stderr bytes.Buffer
+	if code := run(root, []string{"lint"}, strings.NewReader(""), &stdout, &stderr); code != 0 || !strings.Contains(stdout.String(), "2 invariants (1 judged only)") {
+		t.Fatalf("lint: exit %d\n%s%s", code, stdout.String(), stderr.String())
 	}
 }
 

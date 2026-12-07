@@ -2,9 +2,11 @@ package main
 
 import (
 	"bytes"
+	"errors"
 	"io"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -20,6 +22,7 @@ func TestParseZeroContextDiffKeepsNewSideLines(t *testing.T) {
 		"+++ b/a/a.go",
 		"@@ -10,2 +12,3 @@ func f() {",
 		"@@ -40 +44 @@",
+		"@@ not a hunk header",
 		"diff --git a/a/gone.go b/a/gone.go",
 		"--- a/a/gone.go",
 		"+++ /dev/null",
@@ -40,7 +43,9 @@ func TestParseZeroContextDiffKeepsNewSideLines(t *testing.T) {
 	}
 }
 
-const proveRegistry = "primitive: x\nsummary: Does x.\ncode:\n  - a/\ninvariants:\n  - id: picks\n    rule: Pick answers by band.\n    enforced_by:\n      - test: a.TestPick\n      - test: b.TestFar\n"
+const proveRegistry = "primitive: x\nsummary: Does x.\ncode:\n  - a/\ninvariants:\n  - id: picks\n    rule: Pick answers by band.\n    enforced_by:\n      - test: a.TestPick\n      - test: b.TestFar\n      - analyzer: a.lyzer\n      - test: TestNoDir\n  - id: again\n    rule: Pick answers again.\n    enforced_by:\n      - test: a.TestPick\n      - test: b.TestFar\n"
+
+const farRegistry = "primitive: z\nsummary: Does z.\ncode:\n  - z/\ninvariants:\n  - id: far\n    rule: Z is tested from b.\n    enforced_by:\n      - test: b.TestZ\n"
 
 const proveSource = "package a\n\nfunc Pick(v int) int {\n\tif v > 10 {\n\t\treturn 2\n\t}\n\tif v < -10 &&\n\t\tv != -99 {\n\t\treturn 1\n\t}\n\treturn 0\n}\n"
 
@@ -87,23 +92,134 @@ func TestProvePlanPicksTheChangedGuardsAndTheirNamedTests(t *testing.T) {
 	}
 }
 
-func TestProveRefusesAGuardNoNamedTestCanReach(t *testing.T) {
+type proveStubs struct{ built, ran []string }
+
+func stubProve(t *testing.T, fail bool) *proveStubs {
+	t.Helper()
+	got := &proveStubs{}
+	oldRun, oldBuild := runMutate, buildMutate
+	t.Cleanup(func() { runMutate, buildMutate = oldRun, oldBuild })
+	buildMutate = func(root, dir string) (string, error) {
+		got.built = append(got.built, root)
+		if fail {
+			return "", errors.New("no compiler")
+		}
+		return filepath.Join(dir, "mutate"), nil
+	}
+	runMutate = func(bin, root string, target proveTarget, stdout, stderr io.Writer) error {
+		got.ran = append(got.ran, target.File)
+		return nil
+	}
+	return got
+}
+
+func proveFixture(t *testing.T) string {
+	t.Helper()
 	root := fixtureRepo(t, map[string]string{
 		"go.mod":                     "module example.test/m\n",
 		"a/a.go":                     "package a\n",
 		"c/c.go":                     "package c\n",
+		"z/z.go":                     "package z\n",
 		"primitives/x/primitive.yml": proveRegistry,
+		"primitives/z/primitive.yml": farRegistry,
 	})
-	if err := os.WriteFile(filepath.Join(root, "c/c.go"), []byte(strings.Replace(proveSource, "package a", "package c", 1)), 0o600); err != nil {
+	return root
+}
+
+func writeGuarded(t *testing.T, root, file string) {
+	t.Helper()
+	pkg := path.Base(path.Dir(file))
+	if err := os.WriteFile(filepath.Join(root, file), []byte(strings.Replace(proveSource, "package a", "package "+pkg, 1)), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	called := false
-	defer func(old func(string, proveTarget, io.Writer, io.Writer) error) { runMutate = old }(runMutate)
-	runMutate = func(string, proveTarget, io.Writer, io.Writer) error { called = true; return nil }
+}
+
+func proveRun(t *testing.T, root string, args ...string) (int, string) {
+	t.Helper()
 	var stdout, stderr bytes.Buffer
-	code := run(root, []string{"prove", "--base", "HEAD"}, strings.NewReader(""), &stdout, &stderr)
-	if code != 1 || called || !strings.Contains(stdout.String(), "UNPROVEN  no test the registry names for this file runs in ./c/") {
-		t.Fatalf("prove over an unowned guard: exit %d, mutate called %v\n%s%s", code, called, stdout.String(), stderr.String())
+	code := run(root, append([]string{"prove", "--base", "HEAD"}, args...), strings.NewReader(""), &stdout, &stderr)
+	return code, stdout.String() + stderr.String()
+}
+
+func TestProveRefusesAGuardNoNamedTestCanReach(t *testing.T) {
+	root := proveFixture(t)
+	writeGuarded(t, root, "c/c.go")
+	stubs := stubProve(t, false)
+	code, out := proveRun(t, root)
+	if code != 1 || len(stubs.built)+len(stubs.ran) > 0 || !strings.Contains(out, "UNPROVEN  no test the registry names for this file runs in ./c/") || strings.Contains(out, "named in other packages") {
+		t.Fatalf("prove over an unowned guard: exit %d, built %v, ran %v\n%s", code, stubs.built, stubs.ran, out)
+	}
+	writeGuarded(t, root, "z/z.go")
+	code, out = proveRun(t, root)
+	if code != 1 || !strings.Contains(out, "named in other packages, which mutate does not run: b.TestZ") {
+		t.Fatalf("prove over a guard named only from another package: exit %d\n%s", code, out)
+	}
+}
+
+func TestProveRefusesAnUnknownArgument(t *testing.T) {
+	root := proveFixture(t)
+	writeGuarded(t, root, "a/a.go")
+	stubs := stubProve(t, false)
+	for _, args := range [][]string{{"--bogus"}, {"--base"}} {
+		var stdout, stderr bytes.Buffer
+		code := run(root, append([]string{"prove"}, args...), strings.NewReader(""), &stdout, &stderr)
+		if code != 2 || !strings.Contains(stderr.String(), "usage: primitives prove") || len(stubs.built)+len(stubs.ran) > 0 {
+			t.Fatalf("prove %v: exit %d, built %v, ran %v\n%s%s", args, code, stubs.built, stubs.ran, stdout.String(), stderr.String())
+		}
+	}
+}
+
+func TestProvePlanRunsNothing(t *testing.T) {
+	root := proveFixture(t)
+	writeGuarded(t, root, "a/a.go")
+	stubs := stubProve(t, false)
+	code, out := proveRun(t, root, "--plan")
+	if code != 0 || len(stubs.built)+len(stubs.ran) > 0 || !strings.Contains(out, "  tests: TestPick\n") || !strings.Contains(out, "(plan only)") {
+		t.Fatalf("plan over a named guard: exit %d, built %v, ran %v\n%s", code, stubs.built, stubs.ran, out)
+	}
+	writeGuarded(t, root, "c/c.go")
+	if code, out := proveRun(t, root, "--plan"); code != 1 || len(stubs.built)+len(stubs.ran) > 0 {
+		t.Fatalf("plan over an unnamed guard: exit %d\n%s", code, out)
+	}
+}
+
+func TestProvePassesWhenEveryRunPasses(t *testing.T) {
+	root := proveFixture(t)
+	writeGuarded(t, root, "a/a.go")
+	stubs := stubProve(t, false)
+	code, out := proveRun(t, root)
+	if code != 0 || len(stubs.built) != 1 || !reflect.DeepEqual(stubs.ran, []string{"a/a.go"}) || !strings.Contains(out, "1 proven, 0 with") {
+		t.Fatalf("prove with every run passing: exit %d, built %v, ran %v\n%s", code, stubs.built, stubs.ran, out)
+	}
+	stubs = stubProve(t, true)
+	if code, out := proveRun(t, root); code != 2 || !strings.Contains(out, "no compiler") || len(stubs.ran) > 0 {
+		t.Fatalf("prove when mutate does not build: exit %d, ran %v\n%s", code, stubs.ran, out)
+	}
+}
+
+func TestChangedLinesSeesEditsCommitsAndNewFiles(t *testing.T) {
+	root := proveFixture(t)
+	start := strings.TrimSpace(gitOut(t, root, "rev-parse", "HEAD"))
+	if err := os.WriteFile(filepath.Join(root, "a/a.go"), []byte("package a\n\nvar A = 1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	gitOut(t, root, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "-am", "edit a")
+	if err := os.WriteFile(filepath.Join(root, "c/c.go"), []byte("package c\n\nvar C = 1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "c/new.go"), []byte("package c\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "c/notes.txt"), []byte("x\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got, err := changedLines(root, start)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string][]int{"a/a.go": {2, 3}, "c/c.go": {2, 3}, "c/new.go": nil}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("changedLines = %#v, want %#v", got, want)
 	}
 }
 
@@ -112,8 +228,8 @@ func TestProveReportsTheGuardItsNamedTestsMiss(t *testing.T) {
 	if out, err := exec.Command("go", "build", "-o", bin, "../mutate").CombinedOutput(); err != nil {
 		t.Fatalf("build mutate: %v\n%s", err, out)
 	}
-	defer func(old []string) { mutateCommand = old }(mutateCommand)
-	mutateCommand = []string{bin}
+	defer func(old func(string, string) (string, error)) { buildMutate = old }(buildMutate)
+	buildMutate = func(string, string) (string, error) { return bin, nil }
 	t.Setenv("GOWORK", "off")
 	root := fixtureRepo(t, map[string]string{
 		"go.mod":                     "module example.test/m\n\ngo 1.21\n",

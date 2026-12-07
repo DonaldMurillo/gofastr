@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"path"
@@ -26,101 +27,126 @@ type proveTarget struct {
 	Elsewhere []string
 }
 
-var mutateCommand = []string{"go", "run", "./cmd/mutate"}
+type proveArgs struct {
+	base     string
+	planOnly bool
+}
 
-func prove(c *primitives.Registry, args []string, stdout, stderr io.Writer) int {
-	base, planOnly := "origin/main", false
+type proveTally struct{ proven, unproven, unnamed int }
+
+func parseProveArgs(args []string) (proveArgs, bool) {
+	a := proveArgs{base: "origin/main"}
 	for i := 0; i < len(args); i++ {
 		switch {
 		case args[i] == "--plan":
-			planOnly = true
+			a.planOnly = true
 		case args[i] == "--base" && i+1 < len(args):
 			i++
-			base = args[i]
+			a.base = args[i]
 		default:
-			fmt.Fprintln(stderr, "usage: primitives prove [--base <ref>] [--plan]")
+			return a, false
+		}
+	}
+	return a, true
+}
+
+func prove(c *primitives.Registry, args []string, stdout, stderr io.Writer) int {
+	a, ok := parseProveArgs(args)
+	if !ok {
+		fmt.Fprintln(stderr, "usage: primitives prove [--base <ref>] [--plan]")
+		return 2
+	}
+	targets, err := proveTargets(c, a.base)
+	if err != nil {
+		fmt.Fprintf(stderr, "primitives: %v\n", err)
+		return 2
+	}
+	bin := ""
+	if !a.planOnly && slices.ContainsFunc(targets, func(t proveTarget) bool { return len(t.Tests) > 0 }) {
+		tmp, err := os.MkdirTemp("", "primitives-prove-")
+		if err != nil {
+			fmt.Fprintf(stderr, "primitives: %v\n", err)
+			return 2
+		}
+		defer os.RemoveAll(tmp)
+		if bin, err = buildMutate(c.Root, tmp); err != nil {
+			fmt.Fprintf(stderr, "primitives: %v\n", err)
 			return 2
 		}
 	}
-	changed, err := changedLines(c.Root, base)
-	if err != nil {
-		fmt.Fprintf(stderr, "primitives: %v\n", err)
-		return 2
-	}
-	targets, err := provePlan(c, changed)
-	if err != nil {
-		fmt.Fprintf(stderr, "primitives: %v\n", err)
-		return 2
-	}
-	var proven, unproven, unnamed int
+	var n proveTally
 	for _, t := range targets {
-		fmt.Fprintf(stdout, "%s: %d guard(s) on changed lines %s\n", t.File, t.Guards, joinInts(t.Lines))
-		if len(t.Tests) == 0 {
-			fmt.Fprintf(stdout, "  UNPROVEN  no test the registry names for this file runs in ./%s/\n", path.Dir(t.File))
-			if len(t.Elsewhere) > 0 {
-				fmt.Fprintf(stdout, "  named in other packages, which mutate does not run: %s\n", strings.Join(t.Elsewhere, ", "))
-			}
-			unnamed++
-			continue
-		}
-		fmt.Fprintf(stdout, "  tests: %s\n", strings.Join(t.Tests, ", "))
-		if planOnly {
-			continue
-		}
-		if err := runMutate(c.Root, t, stdout, stderr); err != nil {
-			fmt.Fprintf(stdout, "  UNPROVEN  %v\n", err)
-			unproven++
-			continue
-		}
-		proven++
+		n.add(proveOne(c.Root, bin, t, a.planOnly, stdout, stderr))
 	}
-	if planOnly {
-		fmt.Fprintf(stdout, "primitives prove: %d file(s) with changed guards against %s (plan only)\n", len(targets), base)
-		if unnamed > 0 {
-			return 1
-		}
-		return 0
+	if a.planOnly {
+		fmt.Fprintf(stdout, "primitives prove: %d file(s) with changed guards against %s (plan only)\n", len(targets), a.base)
+	} else {
+		fmt.Fprintf(stdout, "primitives prove: %d file(s) with changed guards against %s: %d proven, %d with a guard no named test catches, %d with no named test in the package\n",
+			len(targets), a.base, n.proven, n.unproven, n.unnamed)
 	}
-	fmt.Fprintf(stdout, "primitives prove: %d file(s) with changed guards against %s: %d proven, %d with a guard no named test catches, %d with no named test in the package\n",
-		len(targets), base, proven, unproven, unnamed)
-	if unproven > 0 || unnamed > 0 {
+	if n.unproven+n.unnamed > 0 {
 		return 1
 	}
 	return 0
 }
 
+func proveTargets(c *primitives.Registry, base string) ([]proveTarget, error) {
+	changed, err := changedLines(c.Root, base)
+	if err != nil {
+		return nil, err
+	}
+	return provePlan(c, changed)
+}
+
+type proveOutcome int
+
+const (
+	outcomePlanned proveOutcome = iota
+	outcomeProven
+	outcomeUnproven
+	outcomeUnnamed
+)
+
+func (n *proveTally) add(o proveOutcome) {
+	switch o {
+	case outcomeProven:
+		n.proven++
+	case outcomeUnproven:
+		n.unproven++
+	case outcomeUnnamed:
+		n.unnamed++
+	}
+}
+
+func proveOne(root, bin string, t proveTarget, planOnly bool, stdout, stderr io.Writer) proveOutcome {
+	fmt.Fprintf(stdout, "%s: %d guard(s) on changed lines %s\n", t.File, t.Guards, joinInts(t.Lines))
+	if len(t.Tests) == 0 {
+		fmt.Fprintf(stdout, "  UNPROVEN  no test the registry names for this file runs in ./%s/\n", path.Dir(t.File))
+		if len(t.Elsewhere) > 0 {
+			fmt.Fprintf(stdout, "  named in other packages, which mutate does not run: %s\n", strings.Join(t.Elsewhere, ", "))
+		}
+		return outcomeUnnamed
+	}
+	fmt.Fprintf(stdout, "  tests: %s\n", strings.Join(t.Tests, ", "))
+	if planOnly {
+		return outcomePlanned
+	}
+	if err := runMutate(bin, root, t, stdout, stderr); err != nil {
+		fmt.Fprintf(stdout, "  UNPROVEN  %v\n", err)
+		return outcomeUnproven
+	}
+	return outcomeProven
+}
+
 func provePlan(c *primitives.Registry, changed map[string][]int) ([]proveTarget, error) {
 	var out []proveTarget
-	for _, file := range slices.Sorted(func(yield func(string) bool) {
-		for f := range changed {
-			if !yield(f) {
-				return
-			}
-		}
-	}) {
-		if !strings.HasSuffix(file, ".go") || strings.HasSuffix(file, "_test.go") || testdataPath(file) {
+	for _, file := range slices.Sorted(maps.Keys(changed)) {
+		if !provable(c.Root, file) {
 			continue
 		}
-		dir := filepath.Join(c.Root, filepath.FromSlash(path.Dir(file)))
-		if enclosingModule(c.Root, dir) != c.Root {
-			continue
-		}
-		src, err := os.ReadFile(filepath.Join(c.Root, filepath.FromSlash(file)))
-		if err != nil {
-			if os.IsNotExist(err) {
-				continue
-			}
-			return nil, err
-		}
-		guards, err := guardmut.Find(file, src, guardmut.Options{SkipErrNil: true})
+		picked, err := changedGuards(c.Root, file, changed[file])
 		if err != nil {
 			return nil, err
-		}
-		var picked []int
-		for _, g := range guards {
-			if g.Kind == guardmut.Never && touches(changed[file], g.Line, g.EndLine) {
-				picked = append(picked, g.Line)
-			}
 		}
 		if len(picked) == 0 {
 			continue
@@ -129,6 +155,31 @@ func provePlan(c *primitives.Registry, changed map[string][]int) ([]proveTarget,
 		out = append(out, proveTarget{File: file, Lines: slices.Compact(picked), Guards: len(picked), Tests: tests, Elsewhere: elsewhere})
 	}
 	return out, nil
+}
+
+func provable(root, file string) bool {
+	if !strings.HasSuffix(file, ".go") || strings.HasSuffix(file, "_test.go") || testdataPath(file) {
+		return false
+	}
+	return enclosingModule(root, filepath.Join(root, filepath.FromSlash(path.Dir(file)))) == root
+}
+
+func changedGuards(root, file string, changed []int) ([]int, error) {
+	src, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(file)))
+	if err != nil {
+		return nil, err
+	}
+	guards, err := guardmut.Find(file, src, guardmut.Options{SkipErrNil: true})
+	if err != nil {
+		return nil, err
+	}
+	var picked []int
+	for _, g := range guards {
+		if g.Kind == guardmut.Never && touches(changed, g.Line, g.EndLine) {
+			picked = append(picked, g.Line)
+		}
+	}
+	return picked, nil
 }
 
 func touches(changed []int, from, to int) bool {
@@ -149,36 +200,39 @@ func namedTests(c *primitives.Registry, file string) (here, elsewhere []string) 
 	dir := path.Dir(file)
 	for _, inv := range invariants {
 		for _, e := range inv.EnforcedBy {
-			if e.Kind != primitives.KindTest {
-				continue
-			}
 			i := strings.LastIndex(e.Ref, ".")
-			if i < 0 {
+			if e.Kind != primitives.KindTest || i < 0 {
 				continue
 			}
 			if e.Ref[:i] == dir {
-				if !slices.Contains(here, e.Ref[i+1:]) {
-					here = append(here, e.Ref[i+1:])
-				}
-			} else if !slices.Contains(elsewhere, e.Ref) {
+				here = append(here, e.Ref[i+1:])
+			} else {
 				elsewhere = append(elsewhere, e.Ref)
 			}
 		}
 	}
 	slices.Sort(here)
 	slices.Sort(elsewhere)
-	return here, elsewhere
+	return slices.Compact(here), slices.Compact(elsewhere)
 }
 
-var runMutate = func(root string, t proveTarget, stdout, stderr io.Writer) error {
+var buildMutate = func(root, dir string) (string, error) {
+	bin := filepath.Join(dir, "mutate")
+	cmd := exec.Command("go", "build", "-o", bin, "./cmd/mutate")
+	cmd.Dir = root
+	if out, err := cmd.CombinedOutput(); err != nil {
+		return "", fmt.Errorf("build cmd/mutate: %w\n%s", err, out)
+	}
+	return bin, nil
+}
+
+var runMutate = func(bin, root string, t proveTarget, stdout, stderr io.Writer) error {
 	quoted := make([]string, len(t.Tests))
 	for i, name := range t.Tests {
 		quoted[i] = regexp.QuoteMeta(name)
 	}
-	args := append(slices.Clone(mutateCommand[1:]),
-		"-file", path.Base(t.File), "-line", joinInts(t.Lines),
+	cmd := exec.Command(bin, "-file", path.Base(t.File), "-line", joinInts(t.Lines),
 		"-run", "^("+strings.Join(quoted, "|")+")$", "./"+path.Dir(t.File)+"/")
-	cmd := exec.Command(mutateCommand[0], args...)
 	cmd.Dir = root
 	cmd.Stdout, cmd.Stderr = stdout, stderr
 	if err := cmd.Run(); err != nil {
@@ -230,33 +284,45 @@ func parseZeroContextDiff(diff []byte) map[string][]int {
 	sc.Buffer(make([]byte, 0, 64*1024), 16*1024*1024)
 	for sc.Scan() {
 		line := sc.Text()
-		switch {
-		case strings.HasPrefix(line, "+++ "):
-			file = ""
-			if name, ok := strings.CutPrefix(line, "+++ b/"); ok {
-				file = name
-			}
-		case strings.HasPrefix(line, "@@ ") && file != "":
-			m := hunkHeader.FindStringSubmatch(line)
-			if m == nil {
-				continue
-			}
-			start, _ := strconv.Atoi(m[1])
-			count := 1
-			if m[2] != "" {
-				count, _ = strconv.Atoi(m[2])
-			}
-			lines := out[file]
-			for l := start; l < start+count; l++ {
-				lines = append(lines, l)
-			}
-			if lines == nil {
-				lines = []int{}
-			}
-			out[file] = lines
+		if strings.HasPrefix(line, "+++ ") {
+			file = newSideName(line)
+			continue
 		}
+		lines, ok := hunkLines(line)
+		if !ok || file == "" {
+			continue
+		}
+		if _, seen := out[file]; !seen {
+			out[file] = []int{}
+		}
+		out[file] = append(out[file], lines...)
 	}
 	return out
+}
+
+func newSideName(line string) string {
+	name, ok := strings.CutPrefix(line, "+++ b/")
+	if !ok {
+		return ""
+	}
+	return name
+}
+
+func hunkLines(line string) ([]int, bool) {
+	m := hunkHeader.FindStringSubmatch(line)
+	if m == nil {
+		return nil, false
+	}
+	start, _ := strconv.Atoi(m[1])
+	count := 1
+	if m[2] != "" {
+		count, _ = strconv.Atoi(m[2])
+	}
+	var lines []int
+	for l := start; l < start+count; l++ {
+		lines = append(lines, l)
+	}
+	return lines, true
 }
 
 func joinInts(ns []int) string {

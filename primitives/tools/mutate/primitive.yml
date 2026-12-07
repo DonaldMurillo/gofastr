@@ -96,6 +96,15 @@ invariants:
     rule: -line takes a comma-separated list and selects the guards on any line in it.
     enforced_by:
       - test: cmd/mutate.TestFilterNeedsGuard
+      - test: cmd/mutate.TestLineFilterTakesOnlyPositiveLineNumbers
+  - id: any-miss-fails-the-run
+    rule: The run exits 1 when any mutant survived or did not compile, prints each such mutant, and with -v prints each caught one too.
+    enforced_by:
+      - test: cmd/mutate.TestReportPrintsEveryVerdictAndFailsOnAnyMiss
+  - id: line-filter-refuses-what-is-not-a-line
+    rule: -line refuses an entry that is not a positive whole number.
+    enforced_by:
+      - test: cmd/mutate.TestLineFilterTakesOnlyPositiveLineNumbers
   - id: guard-spans-its-condition
     rule: Find gives each guard the line its condition starts on and the line it ends on.
     enforced_by:

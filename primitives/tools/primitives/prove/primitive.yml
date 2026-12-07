@@ -6,6 +6,10 @@ code:
 docs:
   - primitives/README.md
 invariants:
+  - id: unknown-argument-is-refused
+    rule: prove refuses an argument other than --plan and --base <ref> with exit 2 and its usage, and builds and runs nothing.
+    enforced_by:
+      - test: cmd/primitives.TestProveRefusesAnUnknownArgument
   - id: changed-lines-are-the-new-side
     rule: The changed lines are the new-side lines of a zero-context diff of the working tree against the merge base of --base and HEAD.
     enforced_by:
@@ -15,6 +19,10 @@ invariants:
     rule: A hunk that only deletes lines, and a deleted file, add no changed line.
     enforced_by:
       - test: cmd/primitives.TestParseZeroContextDiffKeepsNewSideLines
+  - id: committed-edited-and-new-go-files-count
+    rule: The changed files are the Go files committed since the merge base, edited in the working tree, or new and untracked, and every line of an untracked file counts.
+    enforced_by:
+      - test: cmd/primitives.TestChangedLinesSeesEditsCommitsAndNewFiles
   - id: guard-is-picked-by-any-line-of-its-condition
     rule: prove picks a guard when a changed line falls on any line of its condition, and every guard of an untracked file.
     enforced_by:
@@ -24,7 +32,7 @@ invariants:
     enforced_by:
       - test: cmd/primitives.TestProvePlanPicksTheChangedGuardsAndTheirNamedTests
   - id: runs-only-the-named-tests-of-the-package
-    rule: mutate runs with -run matching exactly the tests that invariants on the file's owner chain, or applied to it, name in the file's own package.
+    rule: mutate runs with -run matching exactly the tests that invariants on the file's owner chain, or applied to it, name in the file's own package, each once, and no analyzer or contract.
     enforced_by:
       - test: cmd/primitives.TestProvePlanPicksTheChangedGuardsAndTheirNamedTests
       - test: cmd/primitives.TestProveReportsTheGuardItsNamedTestsMiss
@@ -32,6 +40,18 @@ invariants:
     rule: A file with a changed guard and no named test in its package is reported UNPROVEN, makes prove exit 1 and runs no mutant.
     enforced_by:
       - test: cmd/primitives.TestProveRefusesAGuardNoNamedTestCanReach
+  - id: other-package-tests-are-listed
+    rule: For such a file prove lists the tests named for it in other packages, and prints no such line when there are none.
+    enforced_by:
+      - test: cmd/primitives.TestProveRefusesAGuardNoNamedTestCanReach
+  - id: plan-runs-nothing
+    rule: --plan builds and runs no mutant and exits 1 only when a file has no named test in its package.
+    enforced_by:
+      - test: cmd/primitives.TestProvePlanRunsNothing
+  - id: clean-run-passes
+    rule: prove builds cmd/mutate once, exits 0 when every mutate run passes, and exits 2 without running any when the build fails.
+    enforced_by:
+      - test: cmd/primitives.TestProvePassesWhenEveryRunPasses
   - id: a-survivor-fails-the-run
     rule: A mutant the named tests do not catch is printed as SURVIVED and makes prove exit 1.
     enforced_by:
@@ -55,6 +75,14 @@ decisions:
         why: cmd/mutate takes one package per run, and a mutant tested across packages would cost a build of each for every guard.
     revisit_if: Files whose only named tests live in another package, such as an example app's, show up often as UNPROVEN.
     upholds: [runs-only-the-named-tests-of-the-package, no-named-test-is-unproven]
+  - id: tests-never-prove-the-real-tree
+    date: 2026-12-07
+    status: accepted
+    decision: Every test that reaches prove's run path does so in a fixture repository with buildMutate and runMutate stubbed, or with a mutate built from this tree, never against the repository itself.
+    rejected:
+      - option: Check prove's argument refusal through TestCommands, which runs against the repository root.
+        why: A mutant that disabled the refusal made that case start a real prove over the repository, whose orphaned mutate kept writing mutants into cmd/mutate after the test ended.
+    upholds: [unknown-argument-is-refused]
   - id: not-in-the-stop-hook
     date: 2026-12-07
     status: accepted
