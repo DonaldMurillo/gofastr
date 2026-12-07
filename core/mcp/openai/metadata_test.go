@@ -45,6 +45,24 @@ func TestInvalidEntrypoints(t *testing.T) {
 	}
 }
 
+func TestFileExtensionCharacters(t *testing.T) {
+	cases := []struct{ name, ext string }{
+		{"no leading dot", "json"},
+		{"backslash", `.a\b`},
+		{"asterisk", ".a*"},
+		{"question mark", ".a?"},
+		{"control", ".a\x00b"},
+	}
+	for _, c := range cases {
+		if meta, err := Entrypoints(File(c.ext)); err == nil || meta != nil {
+			t.Errorf("%s: accepted file extension %q", c.name, c.ext)
+		}
+	}
+	if _, err := Entrypoints(File(".json", ".tar.gz", ".Ab9_-")); err != nil {
+		t.Fatalf("refused valid extensions: %v", err)
+	}
+}
+
 func TestDisplayMetadataWire(t *testing.T) {
 	modes := []DisplayMode{Inline, Fullscreen}
 	meta, err := DisplayMetadata(modes, Inline)
