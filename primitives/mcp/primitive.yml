@@ -153,6 +153,9 @@ invariants:
     rule: Both discovery and initialization advertise only explicitly registered extension capabilities without exposing mutable registry values or changing standard capabilities.
     enforced_by:
       - test: core/mcp.TestExtensionCapabilities
+  - id: extension-registration-validated
+    rule: RegisterExtension refuses a name longer than 256 bytes or outside the MCP _meta key grammar (dot-separated prefix labels, a slash, then a name that starts and ends alphanumeric), a nil capability, one that does not marshal to JSON or marshals to more than 64 KiB, and a name already registered.
+    enforced_by:
       - test: core/mcp.TestExtensionRejectsInvalidRegistration
   - id: cursor-is-unforgeable
     rule: A list cursor carries only its method and resume offset under an HMAC keyed by a per-server random secret, and a cursor that is malformed, tampered, minted for another list method or holds a negative offset answers -32602 "invalid cursor".

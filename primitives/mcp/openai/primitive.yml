@@ -22,7 +22,7 @@ invariants:
       - test: core/mcp/openai.TestDisplayMetadataWire
       - test: core/mcp/openai.TestDisplayMetadataValidation
   - id: host-bridge-fails-closed
-    rule: The OpenAI bridge refuses unsupported draft and context actions and accepts only app-relative deep links, and every draft explicitly requests send false.
+    rule: The OpenAI bridge refuses draft and context actions unless the host advertises the extension as a non-array object and the matching text capability, refuses non-string or blank drafts, draft targets other than active or new, and non-string context, and accepts only app-relative deep links, and every draft explicitly requests send false.
     enforced_by:
       - test: core/mcp.TestOpenAIBridgeHostGuards
 decisions:

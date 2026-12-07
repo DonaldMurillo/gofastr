@@ -35,6 +35,19 @@ few lines, and link the PR or the docs page for the rest.
   or the package refuses. `core/mcp` never imports the package
   ([#1031](https://github.com/DonaldMurillo/gofastr/pull/1031)).
 
+- **MCP extension capabilities and the OpenAI host bridge**
+  ([mcp](framework/docs/content/mcp.md),
+  [agent-host](framework/docs/content/agent-host.md)).
+  `Server.RegisterExtension(name, capability)` advertises a capability under
+  `capabilities.extensions` in `initialize` and `server/discover`; nothing is
+  advertised until one is registered. `mcp.AppConfig.ResourceMeta` adds UI
+  resource metadata, such as `openai.DisplayMetadata`, through `RegisterApp`
+  and `WithMCPApp`; CSP and permissions stay in their own fields.
+  `openai.BridgeJS()` is an opt-in widget script for drafts that never send,
+  labeled model context and app-relative deep links, and it refuses any
+  action the host does not advertise
+  ([#1032](https://github.com/DonaldMurillo/gofastr/pull/1032)).
+
 - **`dotenv.SplitAssignment`, `dotenv.ParseLiteralValue` and
   `dotenv.ValidateLine`.** Split an assignment with an optional `export`
   prefix, read its quotes and escapes without expanding variable references,
