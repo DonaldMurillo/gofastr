@@ -20,6 +20,9 @@ type memoryStoreHolder interface {
 // deployment only. On a host that scales to zero it warns that they are
 // lost at each stop.
 func (m *AuthManager) CheckDeployShape(s framework.DeployShape) []framework.DeployFinding {
+	if m.onWorker() {
+		return nil
+	}
 	stores := m.memoryStores()
 	if len(stores) == 0 {
 		return nil
@@ -40,6 +43,15 @@ func (m *AuthManager) CheckDeployShape(s framework.DeployShape) []framework.Depl
 		})
 	}
 	return out
+}
+
+// onWorker reports whether the manager's app runs as GOFASTR_ROLE=worker,
+// which serves no requests and so resolves no sessions.
+func (m *AuthManager) onWorker() bool {
+	m.mu.RLock()
+	app := m.app
+	m.mu.RUnlock()
+	return app != nil && app.Role() == framework.RoleWorker
 }
 
 func (m *AuthManager) memoryStores() []string {
