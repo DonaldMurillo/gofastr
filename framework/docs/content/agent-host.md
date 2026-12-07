@@ -103,4 +103,29 @@ On hosts exposing `document.modelContext`, call `window.__gofastrOpenAIWebMCP(ap
 
 ## Modern form elicitation
 
-Tool handlers can opt into `mcp.ElicitForm` for the 2026-07-28 multi-round-trip form protocol. Use `mcp.SupportsForm(ctx, extended)` to select this path; otherwise return the normal MCP App form or an explicit unsupported result. Pass the authenticated caller identity, a stable private secret of at least 32 bytes, an object schema, and a mandatory application validator. Return the pending result unchanged; only process a terminal `accept` after validation. `decline` and `cancel` terminate without applying changes. The extended variant requires both advertised capabilities and uses an empty standard form plus the OpenAI schema metadata. Do not use forms for secrets. Request state binds tool, arguments, caller, schema and expiry but is replayable: consequential operations require application idempotency and independent authorization. Legacy server-initiated elicitation, URL-mode forms, and prompts/resources continuations are not implemented. See https://modelcontextprotocol.io/specification/2026-07-28/basic/patterns/mrtr.
+Tool handlers can opt into `mcp.ElicitForm` for the 2026-07-28 multi-round-trip form protocol. Use `mcp.SupportsForm(ctx, extended)` to select this path; otherwise return the normal MCP App form or an explicit unsupported result. A client supports forms when its request `_meta` declares `elicitation.form` or an empty `elicitation` object; without that, `ElicitForm` answers -32021 with `data.requiredCapabilities`. Requests negotiated through `initialize` never get a form.
+
+```go
+answer, pending, err := mcp.ElicitForm(ctx, mcp.FormConfig{
+	Key: "details", Message: "Enter a project code",
+	Schema:    schema, // {"type": "object", ...}
+	Secret:    formSecret, // at least 32 bytes, the same on every replica
+	Principal: userID,     // from your auth, never from the request
+	Validate:  checkDetails,
+})
+if err != nil || pending != nil {
+	return pending, err
+}
+```
+
+`FormConfig` fields:
+
+- `Key` (1 to 128 bytes) names the form in `inputRequests` and `inputResponses`; `Message` is the non-blank text shown to the user.
+- `Schema` must have `"type": "object"`. The server checks an accepted answer against it with `mcp.ValidateToolArguments`, then calls `Validate`, which is required and must enforce every keyword that validator skips and every business rule.
+- `Secret` signs the request state. Keep it private and stable; rotating it voids every open form.
+- `Principal` is the authenticated caller. `TTL` is how long the state lives, from 1 second to 15 minutes, 5 minutes when zero.
+- `Extended` asks for the OpenAI variant. It needs both advertised capabilities and sends an empty standard form with the real schema in `_meta["openai/elicitation"]`.
+
+An invalid configuration fails the call as an internal error. Return the pending result unchanged. Process a terminal `accept` only after validation; `decline` and `cancel` end the form without changes. An answer with the wrong shape (content on a decline or cancel, an unknown action, an accept without object content, responses over 64 KiB, or responses without a state) answers -32602. A retry that has a valid state but no answer under `Key` asks again with the same state, and keys other than `Key` are ignored.
+
+The request state is `<expiry>.<HMAC-SHA256>` and the server keeps nothing. It binds the caller, the tool name, the arguments, and the form's key, message, schema and mode, so a state minted for one of them is refused for another, as is a tampered or expired one. It can be replayed until it expires: make consequential operations idempotent and authorize them on their own. A handler can ask one form per call, because the state is bound to the first key. Do not use forms for secrets. Legacy server-initiated elicitation, URL-mode forms, and prompts/resources continuations are not implemented. See https://modelcontextprotocol.io/specification/2026-07-28/basic/patterns/mrtr.
