@@ -50,6 +50,10 @@ invariants:
       - test: battery/auth.TestSQLPasskeyKeepsPredateOrder
       - test: battery/auth.TestReauthOptionsLeaveTheStoresSliceAlone
       - test: battery/auth.TestPasskeyReauthProof
+  - id: unknown-age-never-confirms-a-step-up
+    rule: A passkey with no creation time is never eligible to confirm a step-up.
+    enforced_by:
+      - test: battery/auth.TestPasskeyWithNoCreationTimeNeverConfirmsAStepUp
   - id: registration-is-the-asking-sessions
     rule: register/options answers, beside the challenge, a binding token whose payload digests the challenge and the asking session, and register completes only with that binding, redeemed by the same session; the challenge's own payload stays the bare user id erasure finds.
     enforced_by:
