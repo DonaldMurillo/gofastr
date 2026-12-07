@@ -22,7 +22,6 @@ import (
 	"time"
 
 	"github.com/chromedp/cdproto/emulation"
-	cdpruntime "github.com/chromedp/cdproto/runtime"
 	"github.com/chromedp/chromedp"
 
 	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
@@ -270,18 +269,16 @@ type ngBlocked struct {
 	Error  string `json:"error"`
 }
 
-func ngRun(t *testing.T, ctx context.Context, actions ...chromedp.Action) {
+func ngRun(t *testing.T, ctx context.Context, actions ...chromedp.Action[chromedp.Void]) {
 	t.Helper()
-	if err := chromedp.Run(ctx, actions...); err != nil {
+	if err := chromedp.Do(ctx, actions...); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
 }
 
 func ngEval(t *testing.T, ctx context.Context, js string, out any) {
 	t.Helper()
-	ngRun(t, ctx, chromedp.Evaluate(js, out, func(p *cdpruntime.EvaluateParams) *cdpruntime.EvaluateParams {
-		return p.WithAwaitPromise(true)
-	}))
+	ngRun(t, ctx, chromedptest.EvalInto(js, out, chromedp.EvalAwaitPromise))
 }
 
 func ngJSON[T any](t *testing.T, ctx context.Context, js string) T {
@@ -323,7 +320,7 @@ func ngWait(t *testing.T, ctx context.Context, js, what string) {
 	deadline := time.Now().Add(6 * time.Second)
 	for time.Now().Before(deadline) {
 		var ok bool
-		if err := chromedp.Run(ctx, chromedp.Evaluate(js, &ok)); err == nil && ok {
+		if err := chromedp.Do(ctx, chromedptest.EvalInto(js, &ok)); err == nil && ok {
 			return
 		}
 		time.Sleep(40 * time.Millisecond)
@@ -345,7 +342,7 @@ func ngOpen(t *testing.T, r *ngRig, mode string) context.Context {
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 	ngRun(t, ctx,
 		chromedp.Navigate(r.srv.URL+"/a"),
-		chromedp.WaitVisible(`#ready`, chromedp.ByID),
+		chromedp.WaitVisible(chromedp.ID(`ready`)),
 	)
 	ngInstall(t, ctx, mode)
 	return ctx
@@ -376,7 +373,7 @@ func ngGo(t *testing.T, ctx context.Context, path string) {
 
 func ngType(t *testing.T, ctx context.Context, text string) {
 	t.Helper()
-	ngRun(t, ctx, chromedp.Focus(`main input[aria-label^="note"]`, chromedp.ByQuery), chromedp.SendKeys(`main input[aria-label^="note"]`, text, chromedp.ByQuery))
+	ngRun(t, ctx, chromedp.Focus(chromedp.CSS(`main input[aria-label^="note"]`)), chromedp.SendKeys(chromedp.CSS(`main input[aria-label^="note"]`), text))
 }
 
 func ngKey(t *testing.T, ctx context.Context) string {
@@ -567,7 +564,7 @@ func TestNavGuardDenialKeepsTheEditor(t *testing.T) {
 				t.Errorf("blocked = %+v, want one %q (error %q)", b, tc.reason, tc.err)
 			}
 			// Still an editor.
-			ngRun(t, ctx, chromedp.Focus(`#note-b`, chromedp.ByID), chromedp.SendKeys(`#note-b`, "x", chromedp.ByID))
+			ngRun(t, ctx, chromedp.Focus(chromedp.ID(`note-b`)), chromedp.SendKeys(chromedp.ID(`note-b`), "x"))
 			if s := ngRead(t, ctx); s.Note != "draftx" {
 				t.Errorf("the editor is not usable after the denial: note %q", s.Note)
 			}
@@ -596,9 +593,9 @@ func TestNavGuardSupersededDecisionCannotAuthorize(t *testing.T) {
 	t.Run("link", func(t *testing.T) {
 		r := newNGRig(t, false)
 		ctx := ngOpen(t, r, "hold")
-		ngRun(t, ctx, chromedp.Click(`#toC`, chromedp.ByID))
+		ngRun(t, ctx, chromedp.Click(chromedp.ID(`toC`)))
 		ngWait(t, ctx, `!!__ng.held[0]`, "the first decision")
-		ngRun(t, ctx, chromedp.Click(`#toD`, chromedp.ByID))
+		ngRun(t, ctx, chromedp.Click(chromedp.ID(`toD`)))
 		ngWait(t, ctx, `!!__ng.held[1]`, "the second decision")
 		var aborted string
 		ngEval(t, ctx, `__ng.held[0].nav.signal.aborted + ':' + __ng.held[0].nav.signal.reason + ':' + __ng.held[1].nav.signal.aborted`, &aborted)
@@ -886,14 +883,14 @@ func TestNavGuardNoGuardCompatibility(t *testing.T) {
 func TestNavGuardFormsAndRedirects(t *testing.T) {
 	r := newNGRig(t, false)
 	ctx := ngOpen(t, r, "later")
-	ngRun(t, ctx, chromedp.Click(`#find-go`, chromedp.ByID))
+	ngRun(t, ctx, chromedp.Click(chromedp.ID(`find-go`)))
 	ngWait(t, ctx, `location.pathname === '/result'`, "the GET form's navigation")
 	ngQuiet(t, ctx)
 	calls := ngCalls(t, ctx)
 	if len(calls) != 1 || calls[0].Intent != "push" || calls[0].To != "/result?q=files" {
 		t.Fatalf("GET form attempts = %+v, want one push to /result?q=files", calls)
 	}
-	ngRun(t, ctx, chromedp.Click(`#toMoved`, chromedp.ByID))
+	ngRun(t, ctx, chromedp.Click(chromedp.ID(`toMoved`)))
 	ngWait(t, ctx, `location.pathname === '/b'`, "the redirected link")
 	ngQuiet(t, ctx)
 	calls = ngCalls(t, ctx)
@@ -902,7 +899,7 @@ func TestNavGuardFormsAndRedirects(t *testing.T) {
 	}
 	ngMode(t, ctx, "deny")
 	ngEval(t, ctx, `sessionStorage.setItem('ngCalls', '0'); __gofastr.guardNavigation(() => { sessionStorage.setItem('ngCalls', String(+sessionStorage.getItem('ngCalls') + 1)); return true; }); true`, nil)
-	ngRun(t, ctx, chromedp.Click(`#post-go`, chromedp.ByID))
+	ngRun(t, ctx, chromedp.Click(chromedp.ID(`post-go`)))
 	ngWait(t, ctx, `location.pathname === '/c' && !window.__ng`, "the POST redirect's document load")
 	var n string
 	ngEval(t, ctx, `sessionStorage.getItem('ngCalls')`, &n)
@@ -931,7 +928,7 @@ func TestNavGuardLimits(t *testing.T) {
 		return n
 	}
 	ngEval(t, ctx, count, nil)
-	ngRun(t, ctx, chromedp.Reload(), chromedp.WaitVisible(`#ready`, chromedp.ByID))
+	ngRun(t, ctx, chromedp.Reload(), chromedp.WaitVisible(chromedp.ID(`ready`)))
 	if n := calls(); n != "0" {
 		t.Errorf("a reload is a hard unload the guards do not see: %s calls", n)
 	}
@@ -944,7 +941,7 @@ func TestNavGuardLimits(t *testing.T) {
 		t.Fatalf("Back onto a pre-reload entry (same document: %v) is asked and denied in place: %+v", same, s)
 	}
 	ngEval(t, ctx, count, nil)
-	ngRun(t, ctx, chromedp.Click(`#toOff`, chromedp.ByID))
+	ngRun(t, ctx, chromedp.Click(chromedp.ID(`toOff`)))
 	ngWait(t, ctx, `location.pathname === '/c' && !window.__doc && document.readyState === 'complete' && !!document.getElementById('ready')`, "the full load")
 	if n := calls(); n != "0" {
 		t.Errorf("a link the router does not take is not asked about: %s calls", n)
@@ -960,7 +957,7 @@ func TestNavGuardLimits(t *testing.T) {
 		t.Errorf("Back onto another document's entry (same document: %v) is a document load the guards do not see: %s calls", same, n)
 	}
 	// A write around the router, in a fresh document.
-	ngRun(t, ctx, chromedp.Navigate(r.srv.URL+"/b"), chromedp.WaitVisible(`#ready`, chromedp.ByID))
+	ngRun(t, ctx, chromedp.Navigate(r.srv.URL+"/b"), chromedp.WaitVisible(chromedp.ID(`ready`)))
 	ngInstall(t, ctx, "deny")
 	ngEval(t, ctx, `history.pushState(null, '', '/d'); true`, nil)
 	if c := ngCalls(t, ctx); len(c) != 0 {
@@ -999,10 +996,10 @@ func TestNavGuardTransitionAndScroll(t *testing.T) {
 			}
 			ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 			ngRun(t, ctx,
-				emulation.SetEmulatedMedia().WithFeatures([]*emulation.MediaFeature{{Name: "prefers-reduced-motion", Value: pref}}),
+				chromedptest.Send(emulation.SetEmulatedMedia, emulation.SetEmulatedMediaParams{Features: []*emulation.MediaFeature{{Name: "prefers-reduced-motion", Value: pref}}}),
 				chromedp.Navigate(r.srv.URL+"/a"),
-				chromedp.WaitVisible(`#ready`, chromedp.ByID),
-				chromedp.Poll(`!!window.__gofastr?.loadedModules?.transition`, nil),
+				chromedp.WaitVisible(chromedp.ID(`ready`)),
+				chromedp.Poll[chromedp.Void](`!!window.__gofastr?.loadedModules?.transition`),
 			)
 			ngInstall(t, ctx, "allow")
 			ngEval(t, ctx, `scrollTo(0, 800); true`, nil)
@@ -1078,15 +1075,15 @@ func ngStack(t *testing.T, mode string) context.Context {
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 	ngRun(t, ctx,
 		chromedp.Navigate(srv.URL+"/list"),
-		chromedp.WaitVisible(`#ready`, chromedp.ByID),
+		chromedp.WaitVisible(chromedp.ID(`ready`)),
 	)
 	ngInstall(t, ctx, mode)
-	ngRun(t, ctx, chromedp.Click(`#to-a`, chromedp.ByID))
+	ngRun(t, ctx, chromedp.Click(chromedp.ID(`to-a`)))
 	ngWait(t, ctx, `!!document.getElementById('rec-note') && location.pathname === '/rec/a'`, "the record layer")
 	if c := ngCalls(t, ctx); len(c) != 0 {
 		t.Fatalf("opening a layer discards nothing and is not asked: %+v", c)
 	}
-	ngRun(t, ctx, chromedp.Focus(`#rec-note`, chromedp.ByID), chromedp.SendKeys(`#rec-note`, "draft", chromedp.ByID))
+	ngRun(t, ctx, chromedp.Focus(chromedp.ID(`rec-note`)), chromedp.SendKeys(chromedp.ID(`rec-note`), "draft"))
 	return ctx
 }
 
@@ -1191,7 +1188,7 @@ func TestNavGuardOverlayDepartures(t *testing.T) {
 	})
 	t.Run("page-link", func(t *testing.T) {
 		ctx := ngStack(t, "later")
-		ngRun(t, ctx, chromedp.Click(`#a-page`, chromedp.ByID))
+		ngRun(t, ctx, chromedp.Click(chromedp.ID(`a-page`)))
 		ngWait(t, ctx, `!!document.getElementById('plain-screen') && location.pathname === '/rec/a'`, "the record as a page")
 		time.Sleep(200 * time.Millisecond)
 		c := ngJSON[[]ngStackCall](t, ctx, `__ng.calls`)
@@ -1207,14 +1204,14 @@ func TestNavGuardOverlayDepartures(t *testing.T) {
 		ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 		ngRun(t, ctx,
 			chromedp.Navigate(srv.URL+"/pre"),
-			chromedp.WaitVisible(`#ready`, chromedp.ByID),
+			chromedp.WaitVisible(chromedp.ID(`ready`)),
 		)
 		ngInstall(t, ctx, "allow")
 		ngEval(t, ctx, `__gofastr.navigate('/list')`, nil)
 		ngWait(t, ctx, `!!document.getElementById('to-a') && location.pathname === '/list'`, "the list")
-		ngRun(t, ctx, chromedp.Click(`#to-a`, chromedp.ByID))
+		ngRun(t, ctx, chromedp.Click(chromedp.ID(`to-a`)))
 		ngWait(t, ctx, `!!document.getElementById('rec-note') && location.pathname === '/rec/a'`, "the record layer")
-		ngRun(t, ctx, chromedp.Focus(`#rec-note`, chromedp.ByID), chromedp.SendKeys(`#rec-note`, "draft", chromedp.ByID))
+		ngRun(t, ctx, chromedp.Focus(chromedp.ID(`rec-note`)), chromedp.SendKeys(chromedp.ID(`rec-note`), "draft"))
 		ngEval(t, ctx, `__ng.calls.length = 0; __ngMode = 'hold'`, nil)
 		before := ngReadLayer(t, ctx)
 		entries := `navigation.entries().map((e) => e.key).join()`
@@ -1253,7 +1250,7 @@ func TestNavGuardOverlayDepartures(t *testing.T) {
 	})
 	t.Run("pane-query", func(t *testing.T) {
 		ctx := ngStack(t, "deny")
-		ngRun(t, ctx, chromedp.Click(`#pg-2`, chromedp.ByID))
+		ngRun(t, ctx, chromedp.Click(chromedp.ID(`pg-2`)))
 		ngWait(t, ctx, `__ng.blocked.length === 1`, "the denied query move")
 		c := ngJSON[[]ngStackCall](t, ctx, `__ng.calls`)
 		if len(c) != 1 || c[0].Intent != "overlay" || c[0].To != "/rec/a?page=2" || !c[0].AffectsNote || c[0].AffectsList {

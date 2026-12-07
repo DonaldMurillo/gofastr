@@ -70,12 +70,12 @@ func runActionMount(t *testing.T, attr string) {
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 
 	var out string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/"),
 		// The mount action must fire on load with no user interaction, and
 		// data-param-* values must reach the handler's params object.
-		chromedp.Poll(`document.getElementById('out').textContent === 'mounted:ok'`, nil),
-		chromedp.Text(`#out`, &out, chromedp.ByID),
+		chromedp.Poll[chromedp.Void](`document.getElementById('out').textContent === 'mounted:ok'`),
+		chromedptest.Into(&out, chromedp.Text(chromedp.ID(`out`))),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}

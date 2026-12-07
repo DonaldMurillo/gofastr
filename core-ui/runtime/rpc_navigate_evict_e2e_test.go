@@ -96,32 +96,31 @@ func TestUnsafeRPCEvictsItsPage(t *testing.T) {
 		t.Run("prefix="+prefix, func(t *testing.T) {
 			srv := evictSrv(t)
 			ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
-			back := chromedp.Evaluate(`history.back()`, nil)
-			if err := chromedp.Run(ctx,
+			back := chromedp.Evaluate[chromedp.Void](`history.back()`)
+			if err := chromedp.Do(ctx,
 				chromedp.Navigate(srv.URL+prefix+"/"),
-				chromedp.WaitVisible(`#ready`, chromedp.ByID),
-				chromedp.Poll(`window.__gofastr && typeof window.__gofastr.navigate === 'function'`,
-					nil, chromedp.WithPollingTimeout(8*time.Second), chromedp.WithPollingInterval(100*time.Millisecond)),
+				chromedp.WaitVisible(chromedp.ID(`ready`)),
+				chromedp.Poll[chromedp.Void](`window.__gofastr && typeof window.__gofastr.navigate === 'function'`, chromedp.WithPollingTimeout(8*time.Second), chromedp.WithPollingInterval(100*time.Millisecond)),
 			); err != nil {
 				t.Fatal(err)
 			}
 			steps := []struct {
 				name string
-				act  chromedp.Action
+				act  chromedp.Action[chromedp.Void]
 				want string
 			}{
-				{"open the record", chromedp.Click("#rec", chromedp.ByID), "rec 1"},
-				{"GET RPC, then navigate", chromedp.Click("#peek", chromedp.ByID), "list 1"},
+				{"open the record", chromedp.Click(chromedp.ID("rec")), "rec 1"},
+				{"GET RPC, then navigate", chromedp.Click(chromedp.ID("peek")), "list 1"},
 				{"Back after the GET", back, "rec 1"},
-				{"DELETE RPC, then navigate", chromedp.Click("#del", chromedp.ByID), "list 2"},
+				{"DELETE RPC, then navigate", chromedp.Click(chromedp.ID("del")), "list 2"},
 				{"Back after the DELETE", back, "rec 2"},
 			}
 			for _, s := range steps {
-				if err := chromedp.Run(ctx, s.act, waitText("#v", s.want)); err != nil {
+				if err := chromedp.Do(ctx, s.act, waitText("#v", s.want)); err != nil {
 					var got, at string
-					_ = chromedp.Run(ctx,
-						chromedp.Evaluate(`document.querySelector('#v')?.textContent`, &got),
-						chromedp.Evaluate(`location.pathname + location.search`, &at))
+					_ = chromedp.Do(ctx,
+						chromedptest.EvalInto(`document.querySelector('#v')?.textContent`, &got),
+						chromedptest.EvalInto(`location.pathname + location.search`, &at))
 					t.Fatalf("%s: screen = %q at %s, want %q: %v", s.name, got, at, s.want, err)
 				}
 			}

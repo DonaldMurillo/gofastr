@@ -3,6 +3,7 @@ package headless
 import (
 	"testing"
 
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 	"github.com/chromedp/chromedp"
 )
 
@@ -24,7 +25,7 @@ func TestE2E_TextareaJSONCheck(t *testing.T) {
 	set := func(v string) state {
 		t.Helper()
 		var s state
-		if err := chromedp.Run(ctx, chromedp.Evaluate(`(() => {
+		if err := chromedp.Do(ctx, chromedptest.EvalInto(`(() => {
 			const el = document.getElementById('meta');
 			el.value = `+"`"+v+"`"+`;
 			el.dispatchEvent(new Event('input', {bubbles: true}));

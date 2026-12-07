@@ -171,20 +171,19 @@ func invalidationSrv(t *testing.T) *httptest.Server {
 
 // waitText polls until sel's textContent equals want, tolerating
 // swap latency without fixed sleeps.
-func waitText(sel, want string) chromedp.Action {
-	return chromedp.Poll(
-		fmt.Sprintf(`document.querySelector(%q)?.textContent === %q`, sel, want),
-		nil, chromedp.WithPollingTimeout(8*time.Second), chromedp.WithPollingInterval(100*time.Millisecond))
+func waitText(sel, want string) chromedp.Action[chromedp.Void] {
+	return chromedp.Poll[chromedp.Void](
+		fmt.Sprintf(`document.querySelector(%q)?.textContent === %q`, sel, want), chromedp.WithPollingTimeout(8*time.Second), chromedp.WithPollingInterval(100*time.Millisecond))
 }
 
 // visit clicks the home-page link `id` and asserts the screen shows
 // `want`, then returns home.
-func visit(id, want string) []chromedp.Action {
-	return []chromedp.Action{
-		chromedp.Click("#"+id, chromedp.ByID),
+func visit(id, want string) []chromedp.Action[chromedp.Void] {
+	return []chromedp.Action[chromedp.Void]{
+		chromedp.Click(chromedp.ID("#" + id)),
 		waitText("#v", want),
-		chromedp.Click("#home", chromedp.ByID),
-		chromedp.WaitVisible("#mut-items", chromedp.ByID),
+		chromedp.Click(chromedp.ID("home")),
+		chromedp.WaitVisible(chromedp.ID("mut-items")),
 	}
 }
 
@@ -197,21 +196,20 @@ func TestInvalidateHeaderEviction(t *testing.T) {
 	// signal AFTER processing response headers, so once the marker
 	// shows, X-Gofastr-Invalidate has been applied, a deterministic
 	// barrier where a fixed sleep flaked on slow CI runners.
-	mutate := func(id, marker string) []chromedp.Action {
-		return []chromedp.Action{
-			chromedp.Click("#"+id, chromedp.ByID),
+	mutate := func(id, marker string) []chromedp.Action[chromedp.Void] {
+		return []chromedp.Action[chromedp.Void]{
+			chromedp.Click(chromedp.ID("#" + id)),
 			waitText("#mutsig", marker),
 		}
 	}
 
-	steps := []chromedp.Action{
+	steps := []chromedp.Action[chromedp.Void]{
 		chromedp.Navigate(srv.URL + "/"),
-		chromedp.WaitVisible(`#ready`, chromedp.ByID),
+		chromedp.WaitVisible(chromedp.ID(`ready`)),
 		// #ready proves the DOM, not the runtime, on a slow runner the
 		// first click can beat hydration and fall back to a hard load,
 		// desyncing the fetch counters. Wait for the router to exist.
-		chromedp.Poll(`window.__gofastr && typeof window.__gofastr.navigate === 'function'`,
-			nil, chromedp.WithPollingTimeout(8*time.Second), chromedp.WithPollingInterval(100*time.Millisecond)),
+		chromedp.Poll[chromedp.Void](`window.__gofastr && typeof window.__gofastr.navigate === 'function'`, chromedp.WithPollingTimeout(8*time.Second), chromedp.WithPollingInterval(100*time.Millisecond)),
 	}
 	// Seed the cache with three screens.
 	steps = append(steps, visit("open", "items-open 1")...)
@@ -238,31 +236,29 @@ func TestInvalidateHeaderEviction(t *testing.T) {
 	// the signal, so waiting for the marker to leave "did-all" is the
 	// barrier.
 	steps = append(steps,
-		chromedp.Click("#mut-fail", chromedp.ByID),
-		chromedp.Poll(`document.querySelector('#mutsig')?.textContent !== 'did-all'`,
-			nil, chromedp.WithPollingTimeout(8*time.Second), chromedp.WithPollingInterval(100*time.Millisecond)),
+		chromedp.Click(chromedp.ID("mut-fail")),
+		chromedp.Poll[chromedp.Void](`document.querySelector('#mutsig')?.textContent !== 'did-all'`, chromedp.WithPollingTimeout(8*time.Second), chromedp.WithPollingInterval(100*time.Millisecond)),
 	)
 	steps = append(steps, visit("detail", "detail 2")...)
 	// Redirect + invalidate on one response: eviction happens before
 	// the X-Gofastr-Location chase, so the redirect target re-fetches
 	// (a plain nav would otherwise serve the cached copy).
 	steps = append(steps,
-		chromedp.Click("#redir", chromedp.ByID),
+		chromedp.Click(chromedp.ID("redir")),
 		waitText("#v", "items-open 4"),
-		chromedp.Click("#home", chromedp.ByID),
-		chromedp.WaitVisible("#tog", chromedp.ByID),
+		chromedp.Click(chromedp.ID("home")),
+		chromedp.WaitVisible(chromedp.ID("tog")),
 	)
 	// ToggleAction is a mutation surface too, its commit consumes the
 	// header before setState('committed'), so data-state flipping is
 	// the barrier.
 	steps = append(steps,
-		chromedp.Click("#tog", chromedp.ByID),
-		chromedp.Poll(`document.querySelector('#tog')?.getAttribute('data-state') === 'committed'`,
-			nil, chromedp.WithPollingTimeout(8*time.Second), chromedp.WithPollingInterval(100*time.Millisecond)),
+		chromedp.Click(chromedp.ID("tog")),
+		chromedp.Poll[chromedp.Void](`document.querySelector('#tog')?.getAttribute('data-state') === 'committed'`, chromedp.WithPollingTimeout(8*time.Second), chromedp.WithPollingInterval(100*time.Millisecond)),
 	)
 	steps = append(steps, visit("open", "items-open 5")...)
 
-	if err := chromedp.Run(ctx, steps...); err != nil {
+	if err := chromedp.Do(ctx, steps...); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
 }
@@ -273,30 +269,29 @@ func TestInvalidateJSAndRefresh(t *testing.T) {
 
 	var n int
 	var search string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		// Land directly on a query-bearing URL, the initial screen must
 		// be cached under pathname+search.
 		chromedp.Navigate(srv.URL+"/entry?x=1"),
-		chromedp.WaitVisible(`#ready`, chromedp.ByID),
-		chromedp.Poll(`window.__gofastr && typeof window.__gofastr.navigate === 'function'`,
-			nil, chromedp.WithPollingTimeout(8*time.Second), chromedp.WithPollingInterval(100*time.Millisecond)),
+		chromedp.WaitVisible(chromedp.ID(`ready`)),
+		chromedp.Poll[chromedp.Void](`window.__gofastr && typeof window.__gofastr.navigate === 'function'`, chromedp.WithPollingTimeout(8*time.Second), chromedp.WithPollingInterval(100*time.Millisecond)),
 		waitText("#v", "entry 1"),
 		// Away and back: cache hit proves the initial-page keying.
-		chromedp.Click("#home", chromedp.ByID),
-		chromedp.WaitVisible("#toentry", chromedp.ByID),
-		chromedp.Click("#toentry", chromedp.ByID),
+		chromedp.Click(chromedp.ID("home")),
+		chromedp.WaitVisible(chromedp.ID("toentry")),
+		chromedp.Click(chromedp.ID("toentry")),
 		waitText("#v", "entry 1"),
 		// Exact-selector JS eviction, then back and forth: re-fetch.
-		chromedp.Click("#home", chromedp.ByID),
-		chromedp.WaitVisible("#toentry", chromedp.ByID),
-		chromedp.Evaluate(`(window.__gofastr.invalidate('/entry?x=1'), 1)`, &n),
-		chromedp.Click("#toentry", chromedp.ByID),
+		chromedp.Click(chromedp.ID("home")),
+		chromedp.WaitVisible(chromedp.ID("toentry")),
+		chromedptest.EvalInto(`(window.__gofastr.invalidate('/entry?x=1'), 1)`, &n),
+		chromedp.Click(chromedp.ID("toentry")),
 		waitText("#v", "entry 2"),
 		// refresh(): re-render the current screen in place, the URL,
 		// including a #fragment, must survive untouched.
-		chromedp.Evaluate(`(location.hash = '#keep', window.__gofastr.refresh(), 1)`, &n),
+		chromedptest.EvalInto(`(location.hash = '#keep', window.__gofastr.refresh(), 1)`, &n),
 		waitText("#v", "entry 3"),
-		chromedp.Evaluate(`location.pathname + location.search + location.hash`, &search),
+		chromedptest.EvalInto(`location.pathname + location.search + location.hash`, &search),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}

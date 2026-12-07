@@ -65,15 +65,15 @@ func TestPrefetchRetriesAfterFailedFetch(t *testing.T) {
 	ctx := chromedptest.Context(t)
 
 	var loaded bool
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/"),
-		chromedp.WaitVisible(`#wrap`, chromedp.ByID),
+		chromedp.WaitVisible(chromedp.ID(`wrap`)),
 		// First hover: fetch #1 fails, the module must NOT load.
-		chromedp.Evaluate(`document.getElementById('wrap').dispatchEvent(
-			new PointerEvent('pointerover', {bubbles: true}))`, nil),
-		chromedp.Poll(`fetch('/hits').then(r => r.json()).then(j => j.hits >= 1)`,
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('wrap').dispatchEvent(
+			new PointerEvent('pointerover', {bubbles: true}))`),
+		chromedptest.PollInto(`fetch('/hits').then(r => r.json()).then(j => j.hits >= 1)`,
 			&ok, chromedp.WithPollingInterval(50*time.Millisecond)),
-		chromedp.Evaluate(`!!(window.__gofastr.loadedModules && window.__gofastr.loadedModules.widgetfocus)`, &loaded),
+		chromedptest.EvalInto(`!!(window.__gofastr.loadedModules && window.__gofastr.loadedModules.widgetfocus)`, &loaded),
 	); err != nil || !ok || loaded {
 		t.Fatalf("setup: first fetch must fail without loading the module (fetched ok=%v, loaded=%v, err=%v)", ok, loaded, err)
 	}
@@ -82,10 +82,10 @@ func TestPrefetchRetriesAfterFailedFetch(t *testing.T) {
 	}
 
 	// Second hover on the SAME element: the bridge must retry.
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`document.getElementById('wrap').dispatchEvent(
-			new PointerEvent('pointerover', {bubbles: true}))`, nil),
-		chromedp.Poll(`!!(window.__gofastr.loadedModules && window.__gofastr.loadedModules.widgetfocus)`,
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('wrap').dispatchEvent(
+			new PointerEvent('pointerover', {bubbles: true}))`),
+		chromedptest.PollInto(`!!(window.__gofastr.loadedModules && window.__gofastr.loadedModules.widgetfocus)`,
 			&ok, chromedp.WithPollingInterval(50*time.Millisecond)),
 	); err != nil || !ok {
 		t.Fatalf("a failed prefetch must be retried on the next hover of the same element (ok=%v, err=%v)", ok, err)

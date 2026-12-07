@@ -11,6 +11,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/ui"
 	"github.com/DonaldMurillo/gofastr/framework/ui/theme"
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 )
 
 type railPrepend struct{ html render.HTML }
@@ -63,7 +64,7 @@ func TestCollapsedRailKeepsBrandTile(t *testing.T) {
 			rule: parseFloat(getComputedStyle(group).borderTopWidth),
 		};
 	})()`
-	if err := chromedp.Run(ctx, chromedp.Evaluate(probe, &got)); err != nil {
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(probe, &got)); err != nil {
 		t.Fatalf("probe: %v", err)
 	}
 	if w, _ := got["tileW"].(float64); w < 20 || got["tileIn"] != true {

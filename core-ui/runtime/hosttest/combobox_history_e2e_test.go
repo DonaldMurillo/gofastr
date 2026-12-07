@@ -5,14 +5,23 @@ import (
 	"fmt"
 	"testing"
 
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 	"github.com/chromedp/cdproto/input"
 	"github.com/chromedp/chromedp"
 	"github.com/chromedp/chromedp/kb"
 )
 
+// rawEnter presses and releases Enter as raw key events.
+func rawEnter() chromedp.Action[chromedp.Void] {
+	key := input.DispatchKeyEventParams{Type: input.DispatchKeyEventTypeRawKeyDown, Key: "Enter", Code: "Enter", WindowsVirtualKeyCode: 13}
+	up := key
+	up.Type = input.DispatchKeyEventTypeKeyUp
+	return chromedp.Steps(chromedptest.Send(input.DispatchKeyEvent, key), chromedptest.Send(input.DispatchKeyEvent, up))
+}
+
 func recordComboboxHistory(t *testing.T, ctx context.Context) {
 	t.Helper()
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`
 		window.historyPushes = 0; window.historyReplaces = 0; window.historyPops = 0; window.navEvents = 0;
 		window.programmaticPicks = 0;
 		const originalNavigate = __gofastr.navigate;
@@ -25,7 +34,7 @@ func recordComboboxHistory(t *testing.T, ctx context.Context) {
 		addEventListener('gofastr:navigate', () => window.navEvents++);
 		window.pickedInput = document.getElementById('links');
 		window.pickedList = document.getElementById('links-listbox');
-	`, nil)); err != nil {
+	`)); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -39,49 +48,44 @@ func TestComboboxPickWritesHistoryOnce(t *testing.T) {
 				recordComboboxHistory(t, ctx)
 				const option = `#links-listbox a[href="/birch?view=tree#leaves"]`
 				var label string
-				if err := chromedp.Run(ctx, chromedp.Evaluate(`document.querySelector('`+option+`').getAttribute('data-value')`, &label)); err != nil {
+				if err := chromedp.Do(ctx, chromedptest.EvalInto(`document.querySelector('`+option+`').getAttribute('data-value')`, &label)); err != nil {
 					t.Fatal(err)
 				}
 				if method == "click" {
-					if err := chromedp.Run(ctx, chromedp.Click(option+` span`)); err != nil {
+					if err := chromedp.Do(ctx, chromedp.Click(option+` span`)); err != nil {
 						t.Fatal(err)
 					}
 				} else {
-					if err := chromedp.Run(ctx, chromedp.Click(`#links`)); err != nil {
+					if err := chromedp.Do(ctx, chromedp.Click(`#links`)); err != nil {
 						t.Fatal(err)
 					}
 					var active bool
 					for attempts := 0; attempts < 6; attempts++ {
-						if err := chromedp.Run(ctx, chromedp.Evaluate(`document.getElementById('links').getAttribute('aria-activedescendant') === document.querySelector('`+option+`').id`, &active)); err != nil {
+						if err := chromedp.Do(ctx, chromedptest.EvalInto(`document.getElementById('links').getAttribute('aria-activedescendant') === document.querySelector('`+option+`').id`, &active)); err != nil {
 							t.Fatal(err)
 						}
 						if active {
 							break
 						}
-						if err := chromedp.Run(ctx, chromedp.KeyEvent(kb.ArrowDown)); err != nil {
+						if err := chromedp.Do(ctx, chromedp.KeyEvent(kb.ArrowDown)); err != nil {
 							t.Fatal(err)
 						}
 					}
 					if !active {
 						t.Fatal("keyboard did not reach the destination option")
 					}
-					if err := chromedp.Run(ctx, chromedp.ActionFunc(func(ctx context.Context) error {
-						if err := input.DispatchKeyEvent(input.KeyRawDown).WithKey("Enter").WithCode("Enter").WithWindowsVirtualKeyCode(13).Do(ctx); err != nil {
-							return err
-						}
-						return input.DispatchKeyEvent(input.KeyUp).WithKey("Enter").WithCode("Enter").WithWindowsVirtualKeyCode(13).Do(ctx)
-					})); err != nil {
+					if err := chromedp.Do(ctx, rawEnter()); err != nil {
 						t.Fatal(err)
 					}
 				}
 				var pushes int
 				var programmatic int
 				var picked bool
-				if err := chromedp.Run(ctx,
-					chromedp.Poll(`window.navEvents > 0 && location.pathname + location.search + location.hash === '/birch?view=tree#leaves' && !!document.getElementById('leaves')`, nil),
-					chromedp.Evaluate(`window.historyPushes`, &pushes),
-					chromedp.Evaluate(`window.programmaticPicks`, &programmatic),
-					chromedp.Evaluate(fmt.Sprintf(`window.pickedInput.value === %q && window.pickedList.hidden && window.pickedInput.getAttribute('aria-expanded') === 'false'`, label), &picked),
+				if err := chromedp.Do(ctx,
+					chromedp.Poll[chromedp.Void](`window.navEvents > 0 && location.pathname + location.search + location.hash === '/birch?view=tree#leaves' && !!document.getElementById('leaves')`),
+					chromedptest.EvalInto(`window.historyPushes`, &pushes),
+					chromedptest.EvalInto(`window.programmaticPicks`, &programmatic),
+					chromedptest.EvalInto(fmt.Sprintf(`window.pickedInput.value === %q && window.pickedList.hidden && window.pickedInput.getAttribute('aria-expanded') === 'false'`, label), &picked),
 				); err != nil {
 					t.Fatal(err)
 				}
@@ -99,10 +103,10 @@ func TestComboboxPickWritesHistoryOnce(t *testing.T) {
 					t.Error("pick did not fill the input and close the list")
 				}
 				var destination string
-				if err := chromedp.Run(ctx,
+				if err := chromedp.Do(ctx,
 					chromedp.NavigateBack(),
-					chromedp.Poll(`window.historyPops === 1`, nil),
-					chromedp.Evaluate(`location.pathname + location.search + location.hash`, &destination),
+					chromedp.Poll[chromedp.Void](`window.historyPops === 1`),
+					chromedptest.EvalInto(`location.pathname + location.search + location.hash`, &destination),
 				); err != nil {
 					t.Fatal(err)
 				}
@@ -119,10 +123,10 @@ func TestClaimedComboboxLinkStaysClaimed(t *testing.T) {
 	ctx := comboboxLinkPage(t, server, "ssr", "")
 	recordComboboxHistory(t, ctx)
 	var preserved bool
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`window.beforeNavigations = 0; document.addEventListener('gofastr:beforenavigate', event => { window.beforeNavigations++; event.preventDefault(); })`, nil),
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](`window.beforeNavigations = 0; document.addEventListener('gofastr:beforenavigate', event => { window.beforeNavigations++; event.preventDefault(); })`),
 		chromedp.Click(`#links-listbox a span`),
-		chromedp.Evaluate(`historyPushes === 0 && programmaticPicks === 0 && beforeNavigations === 1 && location.pathname === '/' && pickedInput.value === 'Birch' && pickedList.hidden`, &preserved),
+		chromedptest.EvalInto(`historyPushes === 0 && programmaticPicks === 0 && beforeNavigations === 1 && location.pathname === '/' && pickedInput.value === 'Birch' && pickedList.hidden`, &preserved),
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -135,7 +139,7 @@ func TestNavigateComparesFullDestination(t *testing.T) {
 	server := comboboxLinkSite(t, "ssr", "", "")
 	ctx := comboboxLinkPage(t, server, "ssr", "")
 	recordComboboxHistory(t, ctx)
-	if err := chromedp.Run(ctx, chromedp.Click(`#plain-link`), chromedp.Poll(`window.navEvents === 1 && !!document.getElementById('leaves')`, nil)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Click(`#plain-link`), chromedp.Poll[chromedp.Void](`window.navEvents === 1 && !!document.getElementById('leaves')`)); err != nil {
 		t.Fatal(err)
 	}
 	for _, step := range []struct {
@@ -157,12 +161,12 @@ func TestNavigateComparesFullDestination(t *testing.T) {
 		var pushes int
 		var replaces int
 		var destination string
-		if err := chromedp.Run(ctx,
-			chromedp.Evaluate(fmt.Sprintf(`__gofastr.navigate(%q, {force: %t})`, step.path, step.force), nil),
-			chromedp.Poll(fmt.Sprintf(`window.navEvents >= %d && !!document.getElementById('leaves')`, step.events), nil),
-			chromedp.Evaluate(`location.pathname + location.search + location.hash`, &destination),
-			chromedp.Evaluate(`window.historyPushes`, &pushes),
-			chromedp.Evaluate(`window.historyReplaces`, &replaces),
+		if err := chromedp.Do(ctx,
+			chromedp.Evaluate[chromedp.Void](fmt.Sprintf(`__gofastr.navigate(%q, {force: %t})`, step.path, step.force)),
+			chromedp.Poll[chromedp.Void](fmt.Sprintf(`window.navEvents >= %d && !!document.getElementById('leaves')`, step.events)),
+			chromedptest.EvalInto(`location.pathname + location.search + location.hash`, &destination),
+			chromedptest.EvalInto(`window.historyPushes`, &pushes),
+			chromedptest.EvalInto(`window.historyReplaces`, &replaces),
 		); err != nil {
 			t.Fatal(err)
 		}

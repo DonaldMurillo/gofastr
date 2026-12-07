@@ -8,7 +8,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/chromedp/cdproto/input"
 	"github.com/chromedp/cdproto/page"
 	"github.com/chromedp/chromedp"
 	"github.com/chromedp/chromedp/kb"
@@ -89,63 +88,63 @@ func comboboxLinkPage(t *testing.T, server *httptest.Server, rows, surface strin
 	t.Helper()
 	ctx := chromedptest.Context(t, chromedptest.Timeout(45*time.Second))
 	for _, script := range beforeBoot {
-		if err := chromedp.Run(ctx, chromedp.ActionFunc(func(ctx context.Context) error {
-			_, err := page.AddScriptToEvaluateOnNewDocument(script).Do(ctx)
+		if err := chromedp.Do(ctx, chromedp.Func(func(ctx context.Context, _ *chromedp.Target) error {
+			_, err := chromedp.Call(ctx, page.AddScriptToEvaluateOnNewDocument, page.AddScriptToEvaluateOnNewDocumentParams{Source: script})
 			return err
 		})); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if err := chromedp.Run(ctx, chromedp.EmulateViewport(390, 844), chromedp.Navigate(server.URL)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.EmulateViewport(390, 844), chromedp.Navigate(server.URL)); err != nil {
 		t.Fatal(err)
 	}
 	if surface == "intercept" {
-		if err := chromedp.Run(ctx, chromedp.Poll(`!!window.__gofastr?.loadedModules?.intercept`, nil), chromedp.Click(`#open-surface`), chromedp.WaitVisible(`#links`)); err != nil {
+		if err := chromedp.Do(ctx, chromedp.Poll[chromedp.Void](`!!window.__gofastr?.loadedModules?.intercept`), chromedp.Click(`#open-surface`), chromedp.WaitVisible(`#links`)); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if err := chromedp.Run(ctx, chromedp.Poll(`!!window.__gofastr?.loadedModules?.['headless-combobox']`, nil)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Poll[chromedp.Void](`!!window.__gofastr?.loadedModules?.['headless-combobox']`)); err != nil {
 		t.Fatal(err)
 	}
 	if surface == "widget" {
-		if err := chromedp.Run(ctx,
-			chromedp.Evaluate(`__gofastr.loadModule('widgets').then(() => __gofastr.mountWidget({name:'link-trap', backdrop:true, stylePath:'/trap.css'}, null, document.getElementById('link-surface')))`, nil),
-			chromedp.Poll(`!!__gofastr.loadedModules.widgetfocus`, nil),
+		if err := chromedp.Do(ctx,
+			chromedp.Evaluate[chromedp.Void](`__gofastr.loadModule('widgets').then(() => __gofastr.mountWidget({name:'link-trap', backdrop:true, stylePath:'/trap.css'}, null, document.getElementById('link-surface')))`),
+			chromedp.Poll[chromedp.Void](`!!__gofastr.loadedModules.widgetfocus`),
 		); err != nil {
 			t.Fatal(err)
 		}
 	}
 	if surface == "panehost" {
-		if err := chromedp.Run(ctx, chromedp.Poll(`!!__gofastr.loadedModules['headless-panehost']`, nil)); err != nil {
+		if err := chromedp.Do(ctx, chromedp.Poll[chromedp.Void](`!!__gofastr.loadedModules['headless-panehost']`)); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`
 		window.trapInitialFocus = document.activeElement.id || document.activeElement.tagName;
 		document.addEventListener('keydown', event => {
 			if (event.key === 'Tab') window.trapReverse = event.shiftKey;
 		}, true);
-	`, nil)); err != nil {
+	`)); err != nil {
 		t.Fatal(err)
 	}
-	if err := chromedp.Run(ctx, chromedp.Click(`#links`)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Click(`#links`)); err != nil {
 		t.Fatal(err)
 	}
 	if rows == "search" {
-		if err := chromedp.Run(ctx, chromedp.Poll(`!!__gofastr.loadedModules.sitesearch`, nil)); err != nil {
+		if err := chromedp.Do(ctx, chromedp.Poll[chromedp.Void](`!!__gofastr.loadedModules.sitesearch`)); err != nil {
 			t.Fatal(err)
 		}
 	}
 	if rows != "ssr" {
-		if err := chromedp.Run(ctx, chromedp.SendKeys(`#links`, "bir")); err != nil {
+		if err := chromedp.Do(ctx, chromedp.SendKeys(`#links`, "bir")); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if err := chromedp.Run(ctx, chromedp.Poll(`document.querySelector('#links-listbox a[role="option"]') && !document.getElementById('links-listbox').hidden`, nil)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Poll[chromedp.Void](`document.querySelector('#links-listbox a[role="option"]') && !document.getElementById('links-listbox').hidden`)); err != nil {
 		t.Fatal(err)
 	}
 	if rows == "search" {
-		if err := chromedp.Run(ctx, chromedp.Poll(`!!document.querySelector('#links-listbox [data-search-result]')`, nil)); err != nil {
+		if err := chromedp.Do(ctx, chromedp.Poll[chromedp.Void](`!!document.querySelector('#links-listbox [data-search-result]')`)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -162,16 +161,16 @@ func TestComboboxLinksStayOutOfTrap(t *testing.T) {
 					for _, reverse := range []bool{true, false} {
 						var focused string
 						var observedReverse bool
-						modifiers := input.ModifierNone
+						modifiers := chromedp.ModifierNone
 						if reverse {
-							modifiers = input.ModifierShift
+							modifiers = chromedp.ModifierShift
 						}
-						if err := chromedp.Run(ctx,
+						if err := chromedp.Do(ctx,
 							chromedp.Click(`#links`),
-							chromedp.Evaluate(fmt.Sprintf(`document.querySelectorAll('#links-listbox a').forEach(option => option.setAttribute('tabindex', %q))`, tabindex), nil),
+							chromedp.Evaluate[chromedp.Void](fmt.Sprintf(`document.querySelectorAll('#links-listbox a').forEach(option => option.setAttribute('tabindex', %q))`, tabindex)),
 							chromedp.KeyEvent(kb.Tab, chromedp.KeyModifiers(modifiers)),
-							chromedp.Evaluate(`window.trapReverse`, &observedReverse),
-							chromedp.Evaluate(`document.activeElement.id || document.activeElement.tagName`, &focused),
+							chromedptest.EvalInto(`window.trapReverse`, &observedReverse),
+							chromedptest.EvalInto(`document.activeElement.id || document.activeElement.tagName`, &focused),
 						); err != nil {
 							t.Fatal(err)
 						}
@@ -196,7 +195,7 @@ func TestTrapSkipsNegativeControls(t *testing.T) {
 			ctx := comboboxLinkPage(t, server, "ssr", surface)
 			if surface != "disclosure" {
 				var initial string
-				if err := chromedp.Run(ctx, chromedp.Evaluate(`window.trapInitialFocus`, &initial)); err != nil {
+				if err := chromedp.Do(ctx, chromedptest.EvalInto(`window.trapInitialFocus`, &initial)); err != nil {
 					t.Fatal(err)
 				}
 				if initial != "links" {
@@ -206,15 +205,15 @@ func TestTrapSkipsNegativeControls(t *testing.T) {
 			for _, reverse := range []bool{true, false} {
 				var focused string
 				var observedReverse bool
-				modifiers := input.ModifierNone
+				modifiers := chromedp.ModifierNone
 				if reverse {
-					modifiers = input.ModifierShift
+					modifiers = chromedp.ModifierShift
 				}
-				if err := chromedp.Run(ctx,
-					chromedp.Evaluate(fmt.Sprintf(`(() => { const targets = document.querySelectorAll('button[tabindex="-2"]'); targets[%t ? 0 : targets.length - 1].focus(); })()`, reverse), nil),
+				if err := chromedp.Do(ctx,
+					chromedp.Evaluate[chromedp.Void](fmt.Sprintf(`(() => { const targets = document.querySelectorAll('button[tabindex="-2"]'); targets[%t ? 0 : targets.length - 1].focus(); })()`, reverse)),
 					chromedp.KeyEvent(kb.Tab, chromedp.KeyModifiers(modifiers)),
-					chromedp.Evaluate(`window.trapReverse`, &observedReverse),
-					chromedp.Evaluate(`document.activeElement.id || document.activeElement.tagName`, &focused),
+					chromedptest.EvalInto(`window.trapReverse`, &observedReverse),
+					chromedptest.EvalInto(`document.activeElement.id || document.activeElement.tagName`, &focused),
 				); err != nil {
 					t.Fatal(err)
 				}

@@ -69,9 +69,9 @@ func TestFormErrorKeepsHintDescribedBy(t *testing.T) {
 	var afterReport, afterClear string
 	refuseThenRetry(t, page, `{"email":["is not an address"]}`,
 		`!!document.getElementById('email-error')`,
-		chromedp.Evaluate(`document.getElementById('email').getAttribute('aria-describedby') || ''`, &afterReport),
+		chromedptest.EvalInto(`document.getElementById('email').getAttribute('aria-describedby') || ''`, &afterReport),
 		`!document.getElementById('email-error')`,
-		chromedp.Evaluate(`document.getElementById('email').getAttribute('aria-describedby') || ''`, &afterClear))
+		chromedptest.EvalInto(`document.getElementById('email').getAttribute('aria-describedby') || ''`, &afterClear))
 	if afterReport != "email-hint email-error" {
 		t.Errorf("aria-describedby after the refused submit = %q, want %q (hint kept, error added)", afterReport, "email-hint email-error")
 	}
@@ -83,7 +83,7 @@ func TestFormErrorKeepsHintDescribedBy(t *testing.T) {
 // refuseThenRetry loads page, submits #go against a server that refuses
 // the first save with fields and accepts the second, and runs
 // onRefused once refused holds and onCleared once cleared holds.
-func refuseThenRetry(t *testing.T, page, fields, refused string, onRefused chromedp.Action, cleared string, onCleared chromedp.Action) {
+func refuseThenRetry(t *testing.T, page, fields, refused string, onRefused chromedp.Action[chromedp.Void], cleared string, onCleared chromedp.Action[chromedp.Void]) {
 	t.Helper()
 	srv := formErrorsServer(t, page, func(n int32) (int, string) {
 		if n == 1 {
@@ -92,14 +92,14 @@ func refuseThenRetry(t *testing.T, page, fields, refused string, onRefused chrom
 		return http.StatusOK, `{"ok":true}`
 	})
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/"),
-		chromedp.WaitVisible(`#go`, chromedp.ByID),
-		chromedp.Click(`#go`, chromedp.ByID),
-		chromedp.Poll(refused, nil, chromedp.WithPollingTimeout(10*time.Second)),
+		chromedp.WaitVisible(chromedp.ID(`go`)),
+		chromedp.Click(chromedp.ID(`go`)),
+		chromedp.Poll[chromedp.Void](refused, chromedp.WithPollingTimeout(10*time.Second)),
 		onRefused,
-		chromedp.Click(`#go`, chromedp.ByID),
-		chromedp.Poll(cleared, nil, chromedp.WithPollingTimeout(10*time.Second)),
+		chromedp.Click(chromedp.ID(`go`)),
+		chromedp.Poll[chromedp.Void](cleared, chromedp.WithPollingTimeout(10*time.Second)),
 		chromedp.Sleep(200*time.Millisecond),
 		onCleared,
 	); err != nil {

@@ -53,8 +53,8 @@ func TestContentRowStickyFrame(t *testing.T) {
 	check := func(t *testing.T, width int64, js string) {
 		t.Helper()
 		var result string
-		if err := chromedp.Run(ctx, chromedp.EmulateViewport(width, 800), chromedp.Navigate(srv.URL+"/"), chromedp.Poll(`!!window.__gofastr`, nil),
-			chromedp.Evaluate(`(()=>{const q=s=>document.querySelector(s), r=e=>e.getBoundingClientRect();`+js+`;return ""})()`, &result)); err != nil {
+		if err := chromedp.Do(ctx, chromedp.EmulateViewport(width, 800), chromedp.Navigate(srv.URL+"/"), chromedp.Poll[chromedp.Void](`!!window.__gofastr`),
+			chromedptest.EvalInto(`(()=>{const q=s=>document.querySelector(s), r=e=>e.getBoundingClientRect();`+js+`;return ""})()`, &result)); err != nil {
 			t.Fatal(err)
 		}
 		if result != "" {
@@ -118,8 +118,8 @@ func TestContentRowStickyPanelClearsTheToolbar(t *testing.T) {
 	defer srv.Close()
 	ctx := chromedptest.Context(t)
 	var result string
-	if err := chromedp.Run(ctx, chromedp.EmulateViewport(1280, 800), chromedp.Navigate(srv.URL+"/"), chromedp.Poll(`!!window.__gofastr`, nil),
-		chromedp.Evaluate(`(()=>{const q=s=>document.querySelector(s), r=e=>e.getBoundingClientRect();
+	if err := chromedp.Do(ctx, chromedp.EmulateViewport(1280, 800), chromedp.Navigate(srv.URL+"/"), chromedp.Poll[chromedp.Void](`!!window.__gofastr`),
+		chromedptest.EvalInto(`(()=>{const q=s=>document.querySelector(s), r=e=>e.getBoundingClientRect();
 const bar=q('.fui-content-row__toolbar'), side=q('.fui-form-frame__side');
 if(getComputedStyle(side).position!=='sticky')return 'the side panel is not sticky';
 scrollTo(0, 1500);
@@ -161,8 +161,8 @@ func TestContentRowStickySidebarFootCoversNoLink(t *testing.T) {
 	defer srv.Close()
 	ctx := chromedptest.Context(t)
 	var result string
-	if err := chromedp.Run(ctx, chromedp.EmulateViewport(1280, 800), chromedp.Navigate(srv.URL+"/"), chromedp.Poll(`!!window.__gofastr`, nil),
-		chromedp.Evaluate(`(()=>{
+	if err := chromedp.Do(ctx, chromedp.EmulateViewport(1280, 800), chromedp.Navigate(srv.URL+"/"), chromedp.Poll[chromedp.Void](`!!window.__gofastr`),
+		chromedptest.EvalInto(`(()=>{
 const foot=document.querySelector('.fui-sidebar__collapse');
 if(!foot)return 'no collapse row';
 const f=foot.getBoundingClientRect();
@@ -221,8 +221,8 @@ func TestContentRowStickyUnderHeader(t *testing.T) {
 	defer srv.Close()
 	ctx := chromedptest.Context(t)
 	var result string
-	if err := chromedp.Run(ctx, chromedp.EmulateViewport(1280, 800), chromedp.Navigate(srv.URL+"/"), chromedp.Poll(`!!window.__gofastr`, nil),
-		chromedp.Evaluate(`(()=>{const q=s=>document.querySelector(s), r=e=>e.getBoundingClientRect();
+	if err := chromedp.Do(ctx, chromedp.EmulateViewport(1280, 800), chromedp.Navigate(srv.URL+"/"), chromedp.Poll[chromedp.Void](`!!window.__gofastr`),
+		chromedptest.EvalInto(`(()=>{const q=s=>document.querySelector(s), r=e=>e.getBoundingClientRect();
 const hh=parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--size-header-height'))||56;
 const nav=q('.fui-content-row__nav'), foot=q('footer');
 if(Math.round(r(nav).height)!==Math.round(innerHeight-hh))return 'nav column is '+r(nav).height+'px, not the viewport less the '+hh+'px header';
@@ -267,8 +267,8 @@ func TestContentRowSectionMenuFillsColumn(t *testing.T) {
 	defer srv.Close()
 	ctx := chromedptest.Context(t)
 	var result string
-	if err := chromedp.Run(ctx, chromedp.EmulateViewport(1280, 800), chromedp.Navigate(srv.URL+"/"), chromedp.Poll(`!!window.__gofastr`, nil),
-		chromedp.Evaluate(`(()=>{const r=e=>e.getBoundingClientRect();
+	if err := chromedp.Do(ctx, chromedp.EmulateViewport(1280, 800), chromedp.Navigate(srv.URL+"/"), chromedp.Poll[chromedp.Void](`!!window.__gofastr`),
+		chromedptest.EvalInto(`(()=>{const r=e=>e.getBoundingClientRect();
 const nav=document.querySelector('.fui-content-row__nav'), rail=document.querySelector('.cui-section-menu__rail');
 if(Math.abs(r(nav).bottom-innerHeight)>1)return 'nav column ends at '+r(nav).bottom+', not the viewport bottom '+innerHeight;
 if(Math.abs(r(rail).bottom-r(nav).bottom)>1)return 'rail ends at '+r(rail).bottom+', short of the column bottom '+r(nav).bottom;

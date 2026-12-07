@@ -13,6 +13,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core-ui/registry"
 	"github.com/DonaldMurillo/gofastr/framework/ui"
 	"github.com/DonaldMurillo/gofastr/framework/ui/theme"
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 )
 
 func segmentedDays(n int) []ui.SegmentedOption {
@@ -57,7 +58,7 @@ func TestSegmentedPillOnAnySegment(t *testing.T) {
 			const opt = root.querySelector(".fui-segmented__input:checked").closest(".fui-segmented__option").getBoundingClientRect();
 			return {pl: pill.left, pr: pill.right, pt: pill.top, pb: pill.bottom, ol: opt.left, or: opt.right, ot: opt.top, ob: opt.bottom};
 		})()`, id)
-		if err := chromedp.Run(ctx, chromedp.Evaluate(js, &got)); err != nil {
+		if err := chromedp.Do(ctx, chromedptest.EvalInto(js, &got)); err != nil {
 			t.Fatalf("probe %s: %v", id, err)
 		}
 		return got
@@ -76,8 +77,8 @@ func TestSegmentedPillOnAnySegment(t *testing.T) {
 		onChecked(id)
 	}
 	// It slides: check segment 2 and wait out the transition.
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`document.querySelector('#seven label[for="a--1"]').click()`, nil),
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](`document.querySelector('#seven label[for="a--1"]').click()`),
 		chromedp.Sleep(600*time.Millisecond),
 	); err != nil {
 		t.Fatal(err)

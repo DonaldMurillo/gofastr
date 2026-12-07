@@ -27,17 +27,17 @@ func TestPreviewOpensGalleryWidgets(t *testing.T) {
 					&& widget.matches(':modal')
 					&& widget.getAnimations({subtree: true}).every(animation => animation.playState !== 'running');
 			})()`, name)
-			if err := chromedp.Run(ctx,
+			if err := chromedp.Do(ctx,
 				chromedp.Navigate(server.URL+"/preview"),
 				axetest.WaitReady(),
-				chromedp.Click(selector, chromedp.ByQuery),
-				chromedp.Poll(visible, nil, chromedp.WithPollingTimeout(5*time.Second)),
+				chromedp.Click(chromedp.CSS(selector)),
+				chromedp.Poll[chromedp.Void](visible, chromedp.WithPollingTimeout(5*time.Second)),
 			); err != nil {
 				t.Fatalf("gallery trigger did not open %s: %v", name, err)
 			}
 			if directory := os.Getenv("GOFASTR_VISUAL_DIR"); directory != "" {
 				var screenshot []byte
-				if err := chromedp.Run(ctx, chromedp.CaptureScreenshot(&screenshot)); err != nil {
+				if err := chromedp.Do(ctx, chromedptest.Into(&screenshot, chromedp.CaptureScreenshot())); err != nil {
 					t.Fatal(err)
 				}
 				if err := os.WriteFile(filepath.Join(directory, name+".png"), screenshot, 0o600); err != nil {

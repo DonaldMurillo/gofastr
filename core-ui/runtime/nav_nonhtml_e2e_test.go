@@ -86,11 +86,11 @@ func TestNavAcceptsMixedCaseHTMLAnswer(t *testing.T) {
 		t.Run(fmt.Sprintf("envelope=%v", envelope), func(t *testing.T) {
 			srv := nonHTMLServer(t, envelope)
 			ctx := chromedptest.Context(t, chromedptest.Timeout(30*time.Second))
-			if err := chromedp.Run(ctx, chromedp.Navigate(srv.URL+"/"), chromedp.WaitVisible("#screen-home", chromedp.ByQuery)); err != nil {
+			if err := chromedp.Do(ctx, chromedp.Navigate(srv.URL+"/"), chromedp.WaitVisible(chromedp.CSS("#screen-home"))); err != nil {
 				t.Fatal(err)
 			}
 			if envelope {
-				if err := chromedp.Run(ctx, chromedp.Evaluate(`void window.__gofastr.loadModule('envelope')`, nil)); err != nil {
+				if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`void window.__gofastr.loadModule('envelope')`)); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -98,9 +98,9 @@ func TestNavAcceptsMixedCaseHTMLAnswer(t *testing.T) {
 			if err := chromedptest.Poll(ctx, hook, 10*time.Second); err != nil {
 				t.Fatalf("waiting for navigator mode: %v", err)
 			}
-			if err := chromedp.Run(ctx,
-				chromedp.Evaluate(`window.__softMark = 1`, nil),
-				chromedp.Click("#goMixed", chromedp.ByQuery),
+			if err := chromedp.Do(ctx,
+				chromedp.Evaluate[chromedp.Void](`window.__softMark = 1`),
+				chromedp.Click(chromedp.CSS("#goMixed")),
 			); err != nil {
 				t.Fatal(err)
 			}
@@ -108,7 +108,7 @@ func TestNavAcceptsMixedCaseHTMLAnswer(t *testing.T) {
 				t.Fatalf("mixed-case HTML response did not swap in: %v", err)
 			}
 			var soft bool
-			if err := chromedp.Run(ctx, chromedp.Evaluate(`window.__softMark === 1`, &soft)); err != nil {
+			if err := chromedp.Do(ctx, chromedptest.EvalInto(`window.__softMark === 1`, &soft)); err != nil {
 				t.Fatal(err)
 			}
 			if !soft {
@@ -134,24 +134,24 @@ func TestNavRefusesNonHTMLAnswer(t *testing.T) {
 		for _, c := range cases {
 			t.Run(fmt.Sprintf("envelope=%v/%s%s", envelope, c.via, c.link), func(t *testing.T) {
 				ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
-				acts := []chromedp.Action{
+				acts := []chromedp.Action[chromedp.Void]{
 					chromedp.Navigate(srv.URL + "/"),
-					chromedp.WaitVisible(`#screen-home`, chromedp.ByID),
+					chromedp.WaitVisible(chromedp.ID(`screen-home`)),
 				}
 				if c.via != "" {
-					acts = append(acts, chromedp.Click(c.via, chromedp.ByQuery), chromedp.WaitVisible(`#`+c.keep, chromedp.ByID))
+					acts = append(acts, chromedp.Click(chromedp.CSS(c.via)), chromedp.WaitVisible(chromedp.ID(`#`+c.keep)))
 				}
 				var kept, path string
 				var soft bool
 				acts = append(acts,
-					chromedp.Evaluate(`window.__softMark = 1; true`, nil),
-					chromedp.Click(c.link, chromedp.ByQuery),
+					chromedp.Evaluate[chromedp.Void](`window.__softMark = 1; true`),
+					chromedp.Click(chromedp.CSS(c.link)),
 					chromedp.Sleep(1500*time.Millisecond),
-					chromedp.Evaluate(`(document.getElementById('`+c.keep+`') || {}).textContent || ''`, &kept),
-					chromedp.Evaluate(`location.pathname`, &path),
-					chromedp.Evaluate(`window.__softMark === 1`, &soft),
+					chromedptest.EvalInto(`(document.getElementById('`+c.keep+`') || {}).textContent || ''`, &kept),
+					chromedptest.EvalInto(`location.pathname`, &path),
+					chromedptest.EvalInto(`window.__softMark === 1`, &soft),
 				)
-				if err := chromedp.Run(ctx, acts...); err != nil {
+				if err := chromedp.Do(ctx, acts...); err != nil {
 					t.Fatalf("chromedp: %v", err)
 				}
 				if !soft {

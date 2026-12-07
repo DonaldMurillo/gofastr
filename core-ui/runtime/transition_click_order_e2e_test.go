@@ -87,14 +87,14 @@ func TestHeldClickNeverLandsAfterALaterClick(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := chromedptest.Context(t)
-			if err := chromedp.Run(ctx, chromedp.Navigate(srv.URL+"/")); err != nil {
+			if err := chromedp.Do(ctx, chromedp.Navigate(srv.URL+"/")); err != nil {
 				t.Fatal(err)
 			}
 			if !pollTrue(ctx, `!!(window.__gofastr.loadedModules && window.__gofastr.loadedModules.transition)`) {
 				t.Fatal("the transition module never loaded on a page with a [data-cui-vt] cell")
 			}
 			var armed bool
-			if err := chromedp.Run(ctx, chromedp.Evaluate(hold, &armed)); err != nil {
+			if err := chromedp.Do(ctx, chromedptest.EvalInto(hold, &armed)); err != nil {
 				t.Fatal(err)
 			}
 			if !armed {
@@ -103,9 +103,9 @@ func TestHeldClickNeverLandsAfterALaterClick(t *testing.T) {
 			if !pollTrue(ctx, `typeof window.__release === 'function'`) {
 				t.Fatal("the held transition's update never ran, so no click was held behind it")
 			}
-			if err := chromedp.Run(ctx,
-				chromedp.Evaluate(tc.between+` 1`, nil),
-				chromedp.Evaluate(`window.__release(); 1`, nil),
+			if err := chromedp.Do(ctx,
+				chromedp.Evaluate[chromedp.Void](tc.between+` 1`),
+				chromedp.Evaluate[chromedp.Void](`window.__release(); 1`),
 			); err != nil {
 				t.Fatal(err)
 			}
@@ -113,10 +113,10 @@ func TestHeldClickNeverLandsAfterALaterClick(t *testing.T) {
 			// A held click delivered late would navigate again after the
 			// page settled; give it the time to.
 			var path, text string
-			if err := chromedp.Run(ctx,
+			if err := chromedp.Do(ctx,
 				chromedp.Sleep(500*time.Millisecond),
-				chromedp.Evaluate(`window.__gofastr.currentPath`, &path),
-				chromedp.Evaluate(`document.querySelector('#main').textContent`, &text),
+				chromedptest.EvalInto(`window.__gofastr.currentPath`, &path),
+				chromedptest.EvalInto(`document.querySelector('#main').textContent`, &text),
 			); err != nil {
 				t.Fatal(err)
 			}

@@ -59,20 +59,20 @@ func TestPartialRedirect_RuntimeFollowsXGofastrLocation(t *testing.T) {
 
 	var finalURL, body string
 	var beforeShot, afterShot []byte
-	err := chromedp.Run(ctx,
+	err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/"),
-		chromedp.WaitVisible(`[data-text="landing"]`, chromedp.ByQuery),
-		chromedp.FullScreenshot(&beforeShot, 90),
+		chromedp.WaitVisible(chromedp.CSS(`[data-text="landing"]`)),
+		chromedptest.Into(&beforeShot, chromedp.FullScreenshot(90)),
 		// Trigger SPA nav to the gated path. The runtime must:
 		//  - fetch /dash with X-Gofastr-Navigate: 1
 		//  - read X-Gofastr-Location: /login from the 200 response
 		//  - call loadPage("/login")
 		//  - push /login into the URL bar
-		chromedp.Evaluate(`window.__gofastr.navigate("/dash")`, nil),
-		chromedp.WaitVisible(`[data-text="login-page"]`, chromedp.ByQuery),
-		chromedp.Evaluate(`window.location.pathname`, &finalURL),
-		chromedp.Evaluate(`document.body.innerText`, &body),
-		chromedp.FullScreenshot(&afterShot, 90),
+		chromedp.Evaluate[chromedp.Void](`window.__gofastr.navigate("/dash")`),
+		chromedp.WaitVisible(chromedp.CSS(`[data-text="login-page"]`)),
+		chromedptest.EvalInto(`window.location.pathname`, &finalURL),
+		chromedptest.EvalInto(`document.body.innerText`, &body),
+		chromedptest.Into(&afterShot, chromedp.FullScreenshot(90)),
 	)
 	if err != nil {
 		t.Fatalf("chromedp: %v", err)
@@ -112,10 +112,10 @@ func TestPartialRedirect_ExternalLoadsPage(t *testing.T) {
 	t.Cleanup(srv.Close)
 
 	ctx := chromedptest.Context(t, chromedptest.AllocatorOptions(chromedp.ExecPath(chromedptest.BrowserPath(t))))
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/"),
-		chromedp.WaitVisible(`[data-text="landing"]`, chromedp.ByQuery),
-		chromedp.Evaluate(`window.__gofastr.navigate("/away")`, nil),
+		chromedp.WaitVisible(chromedp.CSS(`[data-text="landing"]`)),
+		chromedp.Evaluate[chromedp.Void](`window.__gofastr.navigate("/away")`),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
@@ -124,7 +124,7 @@ func TestPartialRedirect_ExternalLoadsPage(t *testing.T) {
 		// One evaluation: two could straddle the page change and pair
 		// the provider's text with the URL of the page before it.
 		var got struct{ Href, Text string }
-		err := chromedp.Run(ctx, chromedp.Evaluate(
+		err := chromedp.Do(ctx, chromedptest.EvalInto(
 			`({Href: location.href, Text: document.getElementById('idp')?.textContent ?? ''})`, &got))
 		href = got.Href
 		if err == nil && got.Text == "idp login" {

@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/DonaldMurillo/gofastr/framework/ui"
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 	"github.com/chromedp/chromedp"
 )
 
@@ -14,10 +15,10 @@ func TestSegmentLabelsChooseOwnValue(t *testing.T) {
 	server := themeTestPageWithHead(t, "", body)
 	ctx := moduleTestCtxURL(t, server.URL)
 	var selected, label string
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`document.querySelector('[role="radiogroup"]').getAttribute('aria-label') || ''`, &label),
-		chromedp.Evaluate(`document.querySelectorAll('label')[1].click()`, nil),
-		chromedp.Evaluate(`new FormData(document.querySelector('form')).get('language')`, &selected),
+	if err := chromedp.Do(ctx,
+		chromedptest.EvalInto(`document.querySelector('[role="radiogroup"]').getAttribute('aria-label') || ''`, &label),
+		chromedp.Evaluate[chromedp.Void](`document.querySelectorAll('label')[1].click()`),
+		chromedptest.EvalInto(`new FormData(document.querySelector('form')).get('language')`, &selected),
 	); err != nil {
 		t.Fatal(err)
 	}

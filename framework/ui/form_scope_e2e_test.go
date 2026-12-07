@@ -9,6 +9,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/testkit/axetest"
 	"github.com/DonaldMurillo/gofastr/framework/ui"
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 )
 
 func TestFieldInstancesKeepOwnLabels(t *testing.T) {
@@ -38,7 +39,7 @@ func TestFieldInstancesKeepOwnLabels(t *testing.T) {
 			page, cancel := axetest.NewTab(t, browser)
 			defer cancel()
 			var valid bool
-			if err := chromedp.Run(page, chromedp.Navigate(server.URL+"/"), chromedp.Evaluate(`(() => {
+			if err := chromedp.Do(page, chromedp.Navigate(server.URL+"/"), chromedptest.EvalInto(`(() => {
 				const section = document.getElementById('second');
 				const control = section.querySelector('input,select');
 				section.querySelector('label').click();
@@ -63,7 +64,7 @@ func TestFormRepeatersHaveScopedIDs(t *testing.T) {
 	page, cancel := axetest.NewTab(t, browser)
 	defer cancel()
 	var unique bool
-	if err := chromedp.Run(page, chromedp.Navigate(server.URL+"/"), chromedp.Evaluate(`(() => {
+	if err := chromedp.Do(page, chromedp.Navigate(server.URL+"/"), chromedptest.EvalInto(`(() => {
 		const ids = [...document.querySelectorAll('[id]')].map(node => node.id);
 		return new Set(ids).size === ids.length;
 	})()`, &unique)); err != nil {
@@ -86,7 +87,7 @@ func TestFieldIDFamiliesStayReserved(t *testing.T) {
 	page, cancel := axetest.NewTab(t, browser)
 	defer cancel()
 	var valid bool
-	if err := chromedp.Run(page, chromedp.Navigate(server.URL+"/"), chromedp.Evaluate(`(() => {
+	if err := chromedp.Do(page, chromedp.Navigate(server.URL+"/"), chromedptest.EvalInto(`(() => {
 		const ids = [...document.querySelectorAll('[id]')].map(node => node.id);
 		return new Set(ids).size === ids.length && document.querySelector('input[name="first"]').id === 'shared' &&
 			document.querySelector('[data-hui-repeater]').id === 'rows';

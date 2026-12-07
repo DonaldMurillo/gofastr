@@ -50,15 +50,15 @@ func TestFallbackToastUsesRoleOnly(test *testing.T) {
 				HasLive bool   `json:"hasLive"`
 			}
 			var loaded bool
-			if err := chromedp.Run(ctx,
+			if err := chromedp.Do(ctx,
 				chromedp.Navigate(base),
-				chromedp.Click(`#notify`, chromedp.ByID),
-				chromedp.Poll(`document.querySelector('[data-cui-toast-fallback]')?.children.length === 6`, nil),
-				chromedp.Evaluate(`Array.from(document.querySelector('[data-cui-toast-fallback]').children, row => ({
+				chromedp.Click(chromedp.ID(`notify`)),
+				chromedp.Poll[chromedp.Void](`document.querySelector('[data-cui-toast-fallback]')?.children.length === 6`),
+				chromedptest.EvalInto(`Array.from(document.querySelector('[data-cui-toast-fallback]').children, row => ({
 					title: row.querySelector('strong').textContent,
 					role: row.getAttribute('role'), hasLive: row.hasAttribute('aria-live')
 				}))`, &rows),
-				chromedp.Evaluate(`!!window.__gofastr.loadedModules['headless-feedback']`, &loaded),
+				chromedptest.EvalInto(`!!window.__gofastr.loadedModules['headless-feedback']`, &loaded),
 			); err != nil {
 				test.Fatal(err)
 			}
@@ -96,15 +96,15 @@ func TestSignalRolesAvoidDuplicateLive(test *testing.T) {
 		<span id="html" data-cui-signal="html" data-cui-signal-mode="html">0</span>
 		</main><script src="/__gofastr/runtime.js"></script></body></html>`, nil)
 	ctx := chromedptest.Context(test)
-	if err := chromedp.Run(ctx, chromedp.Navigate(base)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Navigate(base)); err != nil {
 		test.Fatal(err)
 	}
 	for _, path := range []string{"/", "/next"} {
 		if path != "/" {
-			if err := chromedp.Run(ctx,
-				chromedp.Evaluate(`window.__signalBeforeNav = document.getElementById('plain')`, nil),
-				chromedp.Evaluate(`window.__gofastr.navigate('/next')`, nil),
-				chromedp.Poll(`location.pathname === '/next' && document.getElementById('plain') !== window.__signalBeforeNav`, nil),
+			if err := chromedp.Do(ctx,
+				chromedp.Evaluate[chromedp.Void](`window.__signalBeforeNav = document.getElementById('plain')`),
+				chromedp.Evaluate[chromedp.Void](`window.__gofastr.navigate('/next')`),
+				chromedp.Poll[chromedp.Void](`location.pathname === '/next' && document.getElementById('plain') !== window.__signalBeforeNav`),
 			); err != nil {
 				test.Fatal(err)
 			}
@@ -115,9 +115,9 @@ func TestSignalRolesAvoidDuplicateLive(test *testing.T) {
 			Live   *string `json:"live"`
 			Atomic *string `json:"atomic"`
 		}
-		if err := chromedp.Run(ctx,
-			chromedp.Poll(`document.getElementById('plain')?.getAttribute('aria-atomic') === 'true'`, nil),
-			chromedp.Evaluate(`Array.from(document.querySelectorAll('[data-cui-signal]'), node => ({
+		if err := chromedp.Do(ctx,
+			chromedp.Poll[chromedp.Void](`document.getElementById('plain')?.getAttribute('aria-atomic') === 'true'`),
+			chromedptest.EvalInto(`Array.from(document.querySelectorAll('[data-cui-signal]'), node => ({
 				id: node.id, role: node.getAttribute('role') || '',
 				live: node.getAttribute('aria-live'), atomic: node.getAttribute('aria-atomic')
 			}))`, &nodes),

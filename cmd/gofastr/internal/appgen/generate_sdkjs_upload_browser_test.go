@@ -117,11 +117,11 @@ true`, file.MaxProcessFileSize, crud.MaxMultipartBodyBytes)
 
 	ctx := chromedptest.Context(t, chromedptest.Timeout(120*time.Second))
 	var r map[string]any
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/harness"),
-		chromedp.WaitReady("body", chromedp.ByQuery),
-		chromedp.Evaluate(scenario, nil),
-		chromedp.Poll(`window.__result`, &r, chromedp.WithPollingTimeout(60*time.Second)),
+		chromedp.WaitReady(chromedp.CSS("body")),
+		chromedp.Evaluate[chromedp.Void](scenario),
+		chromedptest.PollInto(`window.__result`, &r, chromedp.WithPollingTimeout(60*time.Second)),
 	); err != nil {
 		t.Fatalf("browser: %v", err)
 	}

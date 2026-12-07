@@ -13,6 +13,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/ui"
 	"github.com/DonaldMurillo/gofastr/framework/ui/theme"
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 )
 
 // A list table's chrome: the select column fits its checkbox, a sort
@@ -69,7 +70,7 @@ func TestDataTableFitAndHeaderAlignment(t *testing.T) {
 	})()`
 	// The box transitions its fill, so the probe reads after it settles.
 	set := `document.querySelector("[data-hui-table-select-all]").indeterminate = true; document.querySelector("#sel-2").checked = true`
-	if err := chromedp.Run(ctx, chromedp.Evaluate(set, nil), chromedp.Sleep(400*time.Millisecond), chromedp.Evaluate(probe, &got)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](set), chromedp.Sleep(400*time.Millisecond), chromedptest.EvalInto(probe, &got)); err != nil {
 		t.Fatalf("probe: %v", err)
 	}
 	f := func(k string) float64 { v, _ := got[k].(float64); return v }

@@ -24,15 +24,15 @@ func TestWizardRetryKeepsPublicInput(t *testing.T) {
 	defer srv.Close()
 	ctx := chromedptest.Context(t, chromedptest.AllocatorOptions(chromedp.ExecPath(browser)))
 	var email, secret string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/setup"),
-		chromedp.WaitVisible(`#setup-field-email`, chromedp.ByID),
-		chromedp.SetValue(`#setup-field-email`, "operator@example.com", chromedp.ByID),
-		chromedp.SetValue(`#setup-field-password`, "weak", chromedp.ByID),
-		chromedp.Click(`button[type=submit]`, chromedp.ByQuery),
-		chromedp.WaitVisible(`[aria-invalid=true]`, chromedp.ByQuery),
-		chromedp.Value(`#setup-field-email`, &email, chromedp.ByID),
-		chromedp.Value(`#setup-field-password`, &secret, chromedp.ByID),
+		chromedp.WaitVisible(chromedp.ID(`setup-field-email`)),
+		chromedp.SetValue(chromedp.ID(`setup-field-email`), "operator@example.com"),
+		chromedp.SetValue(chromedp.ID(`setup-field-password`), "weak"),
+		chromedp.Click(chromedp.CSS(`button[type=submit]`)),
+		chromedp.WaitVisible(chromedp.CSS(`[aria-invalid=true]`)),
+		chromedptest.Into(&email, chromedp.Value(chromedp.ID(`setup-field-email`))),
+		chromedptest.Into(&secret, chromedp.Value(chromedp.ID(`setup-field-password`))),
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -41,7 +41,7 @@ func TestWizardRetryKeepsPublicInput(t *testing.T) {
 	}
 	if dir := os.Getenv("GOFASTR_UI_PROOF_DIR"); dir != "" {
 		var png []byte
-		if err := chromedp.Run(ctx, chromedp.FullScreenshot(&png, 90)); err != nil {
+		if err := chromedp.Do(ctx, chromedptest.Into(&png, chromedp.FullScreenshot(90))); err != nil {
 			t.Fatal(err)
 		}
 		if err := os.WriteFile(filepath.Join(dir, "setup-retry.png"), png, 0o600); err != nil {

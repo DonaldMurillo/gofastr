@@ -17,8 +17,10 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/ui"
 	"github.com/DonaldMurillo/gofastr/framework/ui/theme"
 	"github.com/DonaldMurillo/gofastr/framework/uihost"
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 
 	"github.com/DonaldMurillo/gofastr/cmd/gofastr/packages/docpage"
+	"github.com/chromedp/cdproto/cdp"
 	"github.com/chromedp/cdproto/page"
 	"github.com/chromedp/chromedp"
 )
@@ -26,7 +28,7 @@ import (
 // front is the first action every measurement tab runs: axetest tabs
 // are background targets (visibilityState hidden), and a hidden tab
 // throttles the page clock, which starves polls and settles.
-var front = page.BringToFront()
+var front = chromedptest.Send(page.BringToFront, cdp.Empty{})
 
 // geometry is what the page JS reports, in CSS pixels.
 type geometry struct {
@@ -156,15 +158,15 @@ Pager:r(d+' .pager'),PageNext:r(d+' .page.next'),ProseMeasure:prose})})()`
 		t.Helper()
 		ctx, cancel := axetest.NewTab(t, browser)
 		defer cancel()
-		actions := []chromedp.Action{
+		actions := []chromedp.Action[chromedp.Void]{
 			front,
 			chromedp.EmulateViewport(width, 800),
 			chromedp.Navigate(srv.URL + path),
-			chromedp.Poll(`!!window.__gofastr`, nil),
+			chromedp.Poll[chromedp.Void](`!!window.__gofastr`),
 		}
 		var raw string
-		actions = append(actions, chromedp.Evaluate(measure, &raw))
-		if err := chromedp.Run(ctx, actions...); err != nil {
+		actions = append(actions, chromedptest.EvalInto(measure, &raw))
+		if err := chromedp.Do(ctx, actions...); err != nil {
 			t.Fatalf("chromedp at %d %s: %v", width, path, err)
 		}
 		var g geometry

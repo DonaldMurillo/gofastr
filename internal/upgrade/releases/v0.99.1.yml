@@ -138,3 +138,18 @@ notes:
     breaking: true
     guidance: "Omit the status to use 200, or supply an integer from 200 to 999 or a string expression. A JSON number rounded to an integer during decoding counts as that integer. Saved routes still load and their statuses are checked per request."
     nodetect: "literal status values live in Kiln tool arguments"
+  - change: "BREAKING - chromedp moves to v0.24.3 and cdproto to v0.161.1, whose API is new"
+    breaking: true
+    hits: review
+    guidance: "Your module now builds with at least these versions, so every test that calls chromedp has to compile against them, a generated axe_test.go included. chromedp.Do runs a list of steps and chromedp.Run returns one action's value (Location, Text, Evaluate[T]). Selectors are typed (chromedp.CSS, chromedp.ID) instead of By options. Protocol commands go through chromedp.Call(ctx, network.SetCookie, network.SetCookieParams{...}), and ActionFunc is chromedp.Func(func(ctx context.Context, t *chromedp.Target) error). WithDialTimeout is gone, since Chrome now starts over a pipe. chromedp's docs/MIGRATION.md has the full list, and a fresh `gofastr generate app` into an empty directory shows the generated axe_test.go in the new API."
+    find:
+      imports:
+        - github.com/chromedp/chromedp
+  - change: "BREAKING - axetest.WaitReady and axetest.Prepare return chromedp.Action[chromedp.Void]"
+    breaking: true
+    hits: edit
+    guidance: "Run them with chromedp.Do(tab, ...) instead of chromedp.Run(tab, ...); they wait and prepare exactly as before."
+    find:
+      uses:
+        - gofastr/framework/testkit/axetest.WaitReady
+        - gofastr/framework/testkit/axetest.Prepare

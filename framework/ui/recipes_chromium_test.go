@@ -183,11 +183,11 @@ func TestRecipeShapesKeepTheFrameGuarantees(t *testing.T) {
 		}
 		js += `]};return JSON.stringify(out)})()`
 		var raw string
-		if err := chromedp.Run(ctx,
+		if err := chromedp.Do(ctx,
 			chromedp.EmulateViewport(width, height),
 			chromedp.Navigate(srv.URL+path),
-			chromedp.Poll(`!!window.__gofastr`, nil),
-			chromedp.Evaluate(js, &raw),
+			chromedp.Poll[chromedp.Void](`!!window.__gofastr`),
+			chromedptest.EvalInto(js, &raw),
 		); err != nil {
 			t.Fatalf("chromedp (%s at %d): %v", path, width, err)
 		}
@@ -267,11 +267,11 @@ func TestAsideReleasesEmptyOutlet(t *testing.T) {
 	defer srv.Close()
 	ctx := chromedptest.Context(t)
 	var display string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.EmulateViewport(1280, 800),
 		chromedp.Navigate(srv.URL+"/recipe"),
-		chromedp.Poll(`!!window.__gofastr`, nil),
-		chromedp.Evaluate(`getComputedStyle(document.querySelector('aside[aria-label="Context"]')).display`, &display),
+		chromedp.Poll[chromedp.Void](`!!window.__gofastr`),
+		chromedptest.EvalInto(`getComputedStyle(document.querySelector('aside[aria-label="Context"]')).display`, &display),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
@@ -313,11 +313,11 @@ func TestRowUnderHeaderHasNoDeadScroll(t *testing.T) {
 	var got struct {
 		Scroll, View, FooterTop, FooterBottom, NavBottom float64
 	}
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.EmulateViewport(1280, 800),
 		chromedp.Navigate(srv.URL+"/row"),
-		chromedp.Poll(`!!window.__gofastr`, nil),
-		chromedp.Evaluate(`(() => {
+		chromedp.Poll[chromedp.Void](`!!window.__gofastr`),
+		chromedptest.EvalInto(`(() => {
 			const f = document.querySelector('footer[role="contentinfo"]').getBoundingClientRect();
 			const n = document.querySelector('.fui-content-row__nav').getBoundingClientRect();
 			return {Scroll: document.documentElement.scrollHeight, View: document.documentElement.clientHeight,

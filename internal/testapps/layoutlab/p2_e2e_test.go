@@ -12,6 +12,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
+	"github.com/chromedp/cdproto/cdp"
 	"github.com/chromedp/cdproto/page"
 	"github.com/chromedp/chromedp"
 )
@@ -30,26 +32,26 @@ func TestFillErrorContainedToOutlet(t *testing.T) {
 
 	for _, tc := range p2Cases {
 		t.Run(tc.route, func(t *testing.T) {
-			if err := chromedp.Run(ctx,
-				page.BringToFront(),
+			if err := chromedp.Do(ctx,
+				chromedptest.Send(page.BringToFront, cdp.Empty{}),
 				chromedp.Navigate(srv.URL+"/"),
-				chromedp.WaitVisible(`#lab-SCREEN-HOME`, chromedp.ByQuery),
+				chromedp.WaitVisible(chromedp.CSS(`#lab-SCREEN-HOME`)),
 			); err != nil {
 				t.Fatalf("navigate home: %v", err)
 			}
 
-			if err := chromedp.Run(ctx,
-				page.BringToFront(),
-				chromedp.Evaluate(`if (document.activeViewTransition) document.activeViewTransition.skipTransition(); true`, nil),
-				chromedp.Click(`a[data-nav="`+tc.route+`"]`, chromedp.ByQuery),
+			if err := chromedp.Do(ctx,
+				chromedptest.Send(page.BringToFront, cdp.Empty{}),
+				chromedp.Evaluate[chromedp.Void](`if (document.activeViewTransition) document.activeViewTransition.skipTransition(); true`),
+				chromedp.Click(chromedp.CSS(`a[data-nav="`+tc.route+`"]`)),
 			); err != nil {
 				t.Fatalf("click %s: %v", tc.route, err)
 			}
 
 			// The navigation applies; the screen renders and the
 			// outlet degrades.
-			if err := chromedp.Run(ctx,
-				chromedp.WaitVisible(`#lab-`+tc.screen, chromedp.ByQuery),
+			if err := chromedp.Do(ctx,
+				chromedp.WaitVisible(chromedp.CSS(`#lab-`+tc.screen)),
 				chromedp.Sleep(150*time.Millisecond),
 			); err != nil {
 				t.Fatalf("screen %s must render: %v", tc.screen, err)
@@ -58,7 +60,7 @@ func TestFillErrorContainedToOutlet(t *testing.T) {
 				t.Errorf("aside = %q, want %q", got, tc.aside)
 			}
 			var toastVisible bool
-			if err := chromedp.Run(ctx, chromedp.Evaluate(
+			if err := chromedp.Do(ctx, chromedptest.EvalInto(
 				`!!document.querySelector('.cui-nav-toast.is-visible')`, &toastVisible)); err != nil {
 				t.Fatal(err)
 			}
@@ -66,7 +68,7 @@ func TestFillErrorContainedToOutlet(t *testing.T) {
 				t.Error("a contained fill failure must not show the failure toast")
 			}
 			var pageHTML string
-			if err := chromedp.Run(ctx, chromedp.Evaluate(
+			if err := chromedp.Do(ctx, chromedptest.EvalInto(
 				`document.documentElement.outerHTML`, &pageHTML)); err != nil {
 				t.Fatal(err)
 			}

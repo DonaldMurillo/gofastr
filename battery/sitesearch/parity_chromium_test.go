@@ -12,7 +12,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/chromedp/cdproto/runtime"
 	"github.com/chromedp/chromedp"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/registry"
@@ -164,8 +163,8 @@ func checkParity(t *testing.T, idx *Index, files map[string][]byte) {
 	t.Cleanup(srv.Close)
 
 	ctx := chromedptest.Context(t)
-	if err := chromedp.Run(ctx, chromedp.Navigate(srv.URL+"/"),
-		chromedp.Poll(`!!(window.__gofastr && window.__gofastr._sitesearch && window.__gofastr._sitesearch.staticSearch)`, nil)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Navigate(srv.URL+"/"),
+		chromedp.Poll[chromedp.Void](`!!(window.__gofastr && window.__gofastr._sitesearch && window.__gofastr._sitesearch.staticSearch)`)); err != nil {
 		t.Fatalf("load client: %v", err)
 	}
 
@@ -174,9 +173,7 @@ func checkParity(t *testing.T, idx *Index, files map[string][]byte) {
 		want := normalize(idx.Search(q, 8))
 		var raw string
 		expr := `window.__gofastr._sitesearch.staticSearch(` + jsString(q) + `, 8).then(r => JSON.stringify(r))`
-		if err := chromedp.Run(ctx, chromedp.Evaluate(expr, &raw, func(p *runtime.EvaluateParams) *runtime.EvaluateParams {
-			return p.WithAwaitPromise(true)
-		})); err != nil {
+		if err := chromedp.Do(ctx, chromedptest.EvalInto(expr, &raw, chromedp.EvalAwaitPromise)); err != nil {
 			t.Fatalf("query %q: %v", q, err)
 		}
 		var got []Result
@@ -258,18 +255,18 @@ func TestClientShowsLoadingAndEmptyRows(t *testing.T) {
 
 	rows := `[...document.querySelectorAll('#lb [data-search-result]')].map(li => li.textContent).join('|')`
 	var loading, loaded, empty string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/"),
-		chromedp.Poll(`!!(window.__gofastr && window.__gofastr._sitesearch)`, nil),
-		chromedp.SendKeys(`#q`, "slow", chromedp.ByID),
-		chromedp.Poll(rows+` === 'Loading…'`, nil, chromedp.WithPollingTimeout(5*time.Second)),
-		chromedp.Evaluate(rows, &loading),
-		chromedp.Poll(rows+`.startsWith('Slow page')`, nil, chromedp.WithPollingTimeout(5*time.Second)),
-		chromedp.Evaluate(rows, &loaded),
-		chromedp.Evaluate(`document.getElementById("q").value = ""`, nil),
-		chromedp.SendKeys(`#q`, "zzqx", chromedp.ByID),
-		chromedp.Poll(rows+` === 'No matches'`, nil, chromedp.WithPollingTimeout(5*time.Second)),
-		chromedp.Evaluate(rows, &empty),
+		chromedp.Poll[chromedp.Void](`!!(window.__gofastr && window.__gofastr._sitesearch)`),
+		chromedp.SendKeys(chromedp.ID(`q`), "slow"),
+		chromedp.Poll[chromedp.Void](rows+` === 'Loading…'`, chromedp.WithPollingTimeout(5*time.Second)),
+		chromedptest.EvalInto(rows, &loading),
+		chromedp.Poll[chromedp.Void](rows+`.startsWith('Slow page')`, chromedp.WithPollingTimeout(5*time.Second)),
+		chromedptest.EvalInto(rows, &loaded),
+		chromedp.Evaluate[chromedp.Void](`document.getElementById("q").value = ""`),
+		chromedp.SendKeys(chromedp.ID(`q`), "zzqx"),
+		chromedp.Poll[chromedp.Void](rows+` === 'No matches'`, chromedp.WithPollingTimeout(5*time.Second)),
+		chromedptest.EvalInto(rows, &empty),
 	); err != nil {
 		t.Fatalf("rows: %v (loading %q, loaded %q, empty %q)", err, loading, loaded, empty)
 	}
@@ -301,12 +298,12 @@ func TestClientCountsWithoutRuntime(t *testing.T) {
 	ctx := chromedptest.Context(t)
 	status := `document.querySelector('[data-hui-combobox-status]').textContent`
 	var got string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/"),
-		chromedp.Poll(`!!(window.__gofastr && window.__gofastr._sitesearch)`, nil),
-		chromedp.SendKeys(`#q`, "al", chromedp.ByID),
-		chromedp.Poll(status+` !== ''`, nil, chromedp.WithPollingTimeout(5*time.Second)),
-		chromedp.Evaluate(status, &got),
+		chromedp.Poll[chromedp.Void](`!!(window.__gofastr && window.__gofastr._sitesearch)`),
+		chromedp.SendKeys(chromedp.ID(`q`), "al"),
+		chromedp.Poll[chromedp.Void](status+` !== ''`, chromedp.WithPollingTimeout(5*time.Second)),
+		chromedptest.EvalInto(status, &got),
 	); err != nil {
 		t.Fatalf("count: %v (status %q)", err, got)
 	}
@@ -364,13 +361,13 @@ func TestExportedPageLoadsRanker(t *testing.T) {
 
 	rows := `[...document.querySelectorAll('#lb [data-search-result] .fui-cmd-palette__option-label')].map(s => s.textContent).join('|')`
 	var got, asked string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/"),
-		chromedp.Poll(`!!window.__gofastr._sitesearch`, nil),
-		chromedp.SendKeys(`#q`, "server errors", chromedp.ByID),
-		chromedp.Poll(rows+` !== ''`, nil, chromedp.WithPollingTimeout(5*time.Second)),
-		chromedp.Evaluate(rows, &got),
-		chromedp.Evaluate(`window.asked`, &asked),
+		chromedp.Poll[chromedp.Void](`!!window.__gofastr._sitesearch`),
+		chromedp.SendKeys(chromedp.ID(`q`), "server errors"),
+		chromedp.Poll[chromedp.Void](rows+` !== ''`, chromedp.WithPollingTimeout(5*time.Second)),
+		chromedptest.EvalInto(rows, &got),
+		chromedptest.EvalInto(`window.asked`, &asked),
 	); err != nil {
 		t.Fatalf("rows: %v (got %q)", err, got)
 	}
@@ -410,10 +407,10 @@ func TestClientAnswersEarlyQuery(t *testing.T) {
 
 	rows := `[...document.querySelectorAll('#lb [data-search-result]')].map(li => li.textContent).join('|')`
 	var got string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/"),
-		chromedp.Poll(rows+` !== ''`, nil, chromedp.WithPollingTimeout(5*time.Second)),
-		chromedp.Evaluate(rows, &got),
+		chromedp.Poll[chromedp.Void](rows+` !== ''`, chromedp.WithPollingTimeout(5*time.Second)),
+		chromedptest.EvalInto(rows, &got),
 	); err != nil {
 		t.Fatalf("the query typed before the module loaded got no rows: %v", err)
 	}
@@ -449,15 +446,15 @@ func TestClientKeepsRowsThatStay(t *testing.T) {
 
 	rows := `[...document.querySelectorAll('#lb [data-search-result]')]`
 	var kept []bool
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/"),
-		chromedp.Poll(`!!(window.__gofastr && window.__gofastr._sitesearch)`, nil),
-		chromedp.SendKeys(`#q`, "fo", chromedp.ByID),
-		chromedp.Poll(rows+`.length === 2`, nil, chromedp.WithPollingTimeout(5*time.Second)),
-		chromedp.Evaluate(rows+`.forEach(li => li.mark = true)`, nil),
-		chromedp.SendKeys(`#q`, "r", chromedp.ByID),
-		chromedp.Poll(rows+`[0].textContent === 'Forms for'`, nil, chromedp.WithPollingTimeout(5*time.Second)),
-		chromedp.Evaluate(rows+`.map(li => !!li.mark)`, &kept),
+		chromedp.Poll[chromedp.Void](`!!(window.__gofastr && window.__gofastr._sitesearch)`),
+		chromedp.SendKeys(chromedp.ID(`q`), "fo"),
+		chromedp.Poll[chromedp.Void](rows+`.length === 2`, chromedp.WithPollingTimeout(5*time.Second)),
+		chromedp.Evaluate[chromedp.Void](rows+`.forEach(li => li.mark = true)`),
+		chromedp.SendKeys(chromedp.ID(`q`), "r"),
+		chromedp.Poll[chromedp.Void](rows+`[0].textContent === 'Forms for'`, chromedp.WithPollingTimeout(5*time.Second)),
+		chromedptest.EvalInto(rows+`.map(li => !!li.mark)`, &kept),
 	); err != nil {
 		t.Fatalf("rows: %v", err)
 	}
@@ -495,16 +492,16 @@ func TestClientEndsOnSearchPage(t *testing.T) {
 
 	last := `[...document.querySelectorAll('#lb [data-search-result]')].pop()`
 	var label, dest, empty string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/"),
-		chromedp.Poll(`!!(window.__gofastr && window.__gofastr._sitesearch)`, nil),
-		chromedp.SendKeys(`#q`, "forms&more", chromedp.ByID),
-		chromedp.Poll(`document.querySelectorAll('#lb [data-search-result]').length === 2`, nil, chromedp.WithPollingTimeout(5*time.Second)),
-		chromedp.Evaluate(last+`.textContent`, &label),
-		chromedp.Evaluate(last+`.getAttribute('data-cui-push-state')`, &dest),
-		chromedp.Evaluate(`const q = document.getElementById('q'); q.value = 'zzz'; q.dispatchEvent(new Event('input', {bubbles: true}))`, nil),
-		chromedp.Poll(last+`.textContent === 'None'`, nil, chromedp.WithPollingTimeout(5*time.Second)),
-		chromedp.Evaluate(`[...document.querySelectorAll('#lb [data-search-result]')].map(li => li.textContent).join('|')`, &empty),
+		chromedp.Poll[chromedp.Void](`!!(window.__gofastr && window.__gofastr._sitesearch)`),
+		chromedp.SendKeys(chromedp.ID(`q`), "forms&more"),
+		chromedp.Poll[chromedp.Void](`document.querySelectorAll('#lb [data-search-result]').length === 2`, chromedp.WithPollingTimeout(5*time.Second)),
+		chromedptest.EvalInto(last+`.textContent`, &label),
+		chromedptest.EvalInto(last+`.getAttribute('data-cui-push-state')`, &dest),
+		chromedp.Evaluate[chromedp.Void](`const q = document.getElementById('q'); q.value = 'zzz'; q.dispatchEvent(new Event('input', {bubbles: true}))`),
+		chromedp.Poll[chromedp.Void](last+`.textContent === 'None'`, chromedp.WithPollingTimeout(5*time.Second)),
+		chromedptest.EvalInto(`[...document.querySelectorAll('#lb [data-search-result]')].map(li => li.textContent).join('|')`, &empty),
 	); err != nil {
 		t.Fatalf("rows: %v", err)
 	}

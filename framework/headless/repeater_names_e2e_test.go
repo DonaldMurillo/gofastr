@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/DonaldMurillo/gofastr/core/render"
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 	"github.com/chromedp/chromedp"
 )
 
@@ -14,7 +15,7 @@ func TestRepeaterDefaultsSubmitNames(t *testing.T) {
 	server := startBehaviorServer(t, body)
 	ctx := behaviorPage(t, server)
 	var correct bool
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`(() => {
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(`(() => {
 		const form = document.querySelector('form');
 		const add = form.querySelector('[data-hui-repeater-action="add"]');
 		const remove = form.querySelector('[data-hui-repeater-action="remove"]');

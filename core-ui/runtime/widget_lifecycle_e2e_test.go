@@ -148,13 +148,13 @@ func TestAppwideWidgetRootsSurviveShellSwap(t *testing.T) {
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 
 	var panelHydrated map[string]any
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(site.srv.URL+"/one/a"),
-		chromedp.WaitVisible(`#screen-one-a`, chromedp.ByID),
-		chromedp.Poll(`!!(window.__gofastr&&window.__gofastr._widgets&&window.__gofastr._widgets['appwide-panel'])`, nil, widgetPollOpts),
+		chromedp.WaitVisible(chromedp.ID(`screen-one-a`)),
+		chromedp.Poll[chromedp.Void](`!!(window.__gofastr&&window.__gofastr._widgets&&window.__gofastr._widgets['appwide-panel'])`, widgetPollOpts),
 		// The panel hydrated the SSR-inlined node in place (inside the
 		// shell), and the open event names that exact element.
-		chromedp.Evaluate(`(function(){
+		chromedptest.EvalInto(`(function(){
 var o=window.__wopens.filter(function(d){return d.name==='appwide-panel';});
 var root=document.getElementById('panel-root');
 return o.length===1&&o[0].root===root&&o[0].hydrated===true&&o[0].reinserted===false&&
@@ -169,10 +169,10 @@ return o.length===1&&o[0].root===root&&o[0].hydrated===true&&o[0].reinserted===f
 
 	// Open the drawer: fetched chrome, root on <body>.
 	var drawerOpen bool
-	if err := chromedp.Run(ctx,
-		chromedp.Click(`#open-drawer`, chromedp.ByID),
-		chromedp.Poll(`!!document.querySelector('[data-cui-widget="appwide-drawer"]')`, nil, widgetPollOpts),
-		chromedp.Evaluate(`(function(){
+	if err := chromedp.Do(ctx,
+		chromedp.Click(chromedp.ID(`open-drawer`)),
+		chromedp.Poll[chromedp.Void](`!!document.querySelector('[data-cui-widget="appwide-drawer"]')`, widgetPollOpts),
+		chromedptest.EvalInto(`(function(){
 var o=window.__wopens.filter(function(d){return d.name==='appwide-drawer';});
 var root=document.querySelector('[data-cui-widget="appwide-drawer"]');
 return o.length===1&&o[0].root===root&&o[0].hydrated===false&&o[0].reinserted===false&&
@@ -191,11 +191,11 @@ return o.length===1&&o[0].root===root&&o[0].hydrated===false&&o[0].reinserted===
 	// In-chain navigation: the open drawer (modal) is closed and its
 	// root dropped; the panel above the swap slot is untouched.
 	var inChain map[string]any
-	if err := chromedp.Run(ctx,
-		chromedp.Click(`#to-b`, chromedp.ByID),
-		chromedp.WaitVisible(`#screen-one-b`, chromedp.ByID),
+	if err := chromedp.Do(ctx,
+		chromedp.Click(chromedp.ID(`to-b`)),
+		chromedp.WaitVisible(chromedp.ID(`screen-one-b`)),
 		chromedp.Sleep(200*time.Millisecond),
-		chromedp.Evaluate(`(function(){
+		chromedptest.EvalInto(`(function(){
 var c=window.__wcloses.filter(function(d){return d.name==='appwide-drawer';});
 var panelEvents=window.__wopens.filter(function(d){return d.name==='appwide-panel';});
 var G=window.__gofastr;
@@ -219,10 +219,10 @@ return {
 	// Reopen on /one/b: the navigate cleared the chrome cache, so this
 	// re-fetches (the documented drawer lifetime) and fires open again.
 	var reopened bool
-	if err := chromedp.Run(ctx,
-		chromedp.Click(`#open-drawer`, chromedp.ByID),
-		chromedp.Poll(`!!document.querySelector('[data-cui-widget="appwide-drawer"]')`, nil, widgetPollOpts),
-		chromedp.Evaluate(`window.__wopens.filter(function(d){return d.name==='appwide-drawer';}).length===2`, &reopened),
+	if err := chromedp.Do(ctx,
+		chromedp.Click(chromedp.ID(`open-drawer`)),
+		chromedp.Poll[chromedp.Void](`!!document.querySelector('[data-cui-widget="appwide-drawer"]')`, widgetPollOpts),
+		chromedptest.EvalInto(`window.__wopens.filter(function(d){return d.name==='appwide-drawer';}).length===2`, &reopened),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
@@ -237,11 +237,11 @@ return {
 	// closes again; the panel root, torn out with the old shell, must be
 	// re-appended to <body> and re-announced with reinserted: true.
 	var crossChain map[string]any
-	if err := chromedp.Run(ctx,
-		chromedp.Click(`#to-two`, chromedp.ByID),
-		chromedp.WaitVisible(`#screen-two`, chromedp.ByID),
+	if err := chromedp.Do(ctx,
+		chromedp.Click(chromedp.ID(`to-two`)),
+		chromedp.WaitVisible(chromedp.ID(`screen-two`)),
 		chromedp.Sleep(200*time.Millisecond),
-		chromedp.Evaluate(`(function(){
+		chromedptest.EvalInto(`(function(){
 var re=window.__wopens.filter(function(d){return d.name==='appwide-panel'&&d.reinserted===true;});
 var root=document.getElementById('panel-root');
 return {
@@ -262,11 +262,11 @@ return {
 	// In-chain on the new chain: the reattached root sits on <body>,
 	// outside the swapped slot, so it stays put with no new event.
 	var settled bool
-	if err := chromedp.Run(ctx,
-		chromedp.Click(`#to-two-b`, chromedp.ByID),
-		chromedp.WaitVisible(`#screen-two-b`, chromedp.ByID),
+	if err := chromedp.Do(ctx,
+		chromedp.Click(chromedp.ID(`to-two-b`)),
+		chromedp.WaitVisible(chromedp.ID(`screen-two-b`)),
 		chromedp.Sleep(200*time.Millisecond),
-		chromedp.Evaluate(`(function(){
+		chromedptest.EvalInto(`(function(){
 var n=window.__wopens.filter(function(d){return d.name==='appwide-panel';}).length;
 var root=document.getElementById('panel-root');
 return n===2&&root.isConnected&&root.parentElement===document.body;})()`, &settled),
@@ -290,28 +290,28 @@ func TestSwappedSSRPanelMovesToFreshInline(t *testing.T) {
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 
 	var done map[string]any
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(site.srv.URL+"/one/a"),
-		chromedp.WaitVisible(`#screen-one-a`, chromedp.ByID),
-		chromedp.Poll(`!!(window.__gofastr&&window.__gofastr._widgets&&window.__gofastr._widgets['appwide-panel'])`, nil, widgetPollOpts),
+		chromedp.WaitVisible(chromedp.ID(`screen-one-a`)),
+		chromedp.Poll[chromedp.Void](`!!(window.__gofastr&&window.__gofastr._widgets&&window.__gofastr._widgets['appwide-panel'])`, widgetPollOpts),
 		// Stamp the live root so the two panel nodes stay identifiable
 		// once the second one arrives with the swapped-in shell.
-		chromedp.Evaluate(`document.getElementById('panel-root').dataset.stamp='old'`, nil),
-		chromedp.Click(`#to-two`, chromedp.ByID),
-		chromedp.WaitVisible(`#screen-two`, chromedp.ByID),
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('panel-root').dataset.stamp='old'`),
+		chromedp.Click(chromedp.ID(`to-two`)),
+		chromedp.WaitVisible(chromedp.ID(`screen-two`)),
 		// /two does not inline the panel: the old root is reattached.
-		chromedp.Poll(`!!document.querySelector('[data-cui-widget="appwide-panel"][data-stamp="old"]')&&document.querySelector('[data-cui-widget="appwide-panel"][data-stamp="old"]').parentElement===document.body`, nil, widgetPollOpts),
-		chromedp.Click(`#to-one-a`, chromedp.ByID),
-		chromedp.WaitVisible(`#screen-one-a`, chromedp.ByID),
+		chromedp.Poll[chromedp.Void](`!!document.querySelector('[data-cui-widget="appwide-panel"][data-stamp="old"]')&&document.querySelector('[data-cui-widget="appwide-panel"][data-stamp="old"]').parentElement===document.body`, widgetPollOpts),
+		chromedp.Click(chromedp.ID(`to-one-a`)),
+		chromedp.WaitVisible(chromedp.ID(`screen-one-a`)),
 		// The fresh /one/a shell inlines a new panel node; the runtime
 		// must trade the stale reattached instance for it.
-		chromedp.Poll(`(function(){
+		chromedp.Poll[chromedp.Void](`(function(){
 var G=window.__gofastr;
 var reg=G._widgets&&G._widgets['appwide-panel'];
 if(!reg||!reg.root||reg.root.dataset.stamp==='old')return false;
 return reg.root.isConnected&&!!reg.root.closest('[data-cui-layout-key]')&&
-  !document.querySelector('[data-cui-widget="appwide-panel"][data-stamp="old"]');})()`, nil, widgetPollOpts),
-		chromedp.Evaluate(`(function(){
+  !document.querySelector('[data-cui-widget="appwide-panel"][data-stamp="old"]');})()`, widgetPollOpts),
+		chromedptest.EvalInto(`(function(){
 var old=document.querySelector('[data-cui-widget="appwide-panel"][data-stamp="old"]');
 var G=window.__gofastr;
 var reg=G._widgets['appwide-panel'];

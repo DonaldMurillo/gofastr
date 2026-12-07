@@ -22,15 +22,15 @@ func TestFormIntercept_SubmitterPostOverrides(t *testing.T) {
 			var recv atomic.Pointer[formRequest]
 			base := startFormE2EServer(t, &recv)
 			ctx := chromedptest.Context(t)
-			if err := chromedp.Run(ctx,
-				chromedp.Navigate(base+"/?spa=1"), chromedp.WaitVisible(`#go`, chromedp.ByID),
-				chromedp.Evaluate(fmt.Sprintf(`(() => {
+			if err := chromedp.Do(ctx,
+				chromedp.Navigate(base+"/?spa=1"), chromedp.WaitVisible(chromedp.ID(`go`)),
+				chromedp.Evaluate[chromedp.Void](fmt.Sprintf(`(() => {
 					const form = document.getElementById('f'); form.method = 'get'; form.action = '/wrong';
 					const button = document.getElementById('go'); button.name = 'format'; button.value = 'selected';
 					button.setAttribute('formmethod', 'post'); button.setAttribute('formaction', '/submit');
 					button.setAttribute('formenctype', %q);
-				})()`, encoding), nil),
-				chromedp.Click(`#go`, chromedp.ByID), chromedp.WaitVisible(`#landed`, chromedp.ByID),
+				})()`, encoding)),
+				chromedp.Click(chromedp.ID(`go`)), chromedp.WaitVisible(chromedp.ID(`landed`)),
 			); err != nil {
 				t.Fatal(err)
 			}
@@ -54,16 +54,16 @@ func TestFormIntercept_SubmitterTargetRemainsNative(t *testing.T) {
 	base := startFormE2EServer(t, &recv)
 	ctx := chromedptest.Context(t)
 	var original bool
-	if err := chromedp.Run(ctx,
-		chromedp.Navigate(base+"/?spa=1"), chromedp.WaitVisible(`#go`, chromedp.ByID),
-		chromedp.Evaluate(`(() => {
+	if err := chromedp.Do(ctx,
+		chromedp.Navigate(base+"/?spa=1"), chromedp.WaitVisible(chromedp.ID(`go`)),
+		chromedp.Evaluate[chromedp.Void](`(() => {
 			window.formDocumentProbe = 'kept';
 			const frame = document.createElement('iframe'); frame.name = 'answer'; frame.id = 'answer'; document.body.append(frame);
 			const button = document.getElementById('go'); button.name = 'chosen'; button.value = 'native'; button.setAttribute('formtarget', 'answer');
-		})()`, nil),
-		chromedp.Click(`#go`, chromedp.ByID),
-		chromedp.Poll(`!!document.getElementById('answer').contentDocument?.getElementById('landed')`, nil),
-		chromedp.Evaluate(`window.formDocumentProbe === 'kept' && location.pathname === '/'`, &original),
+		})()`),
+		chromedp.Click(chromedp.ID(`go`)),
+		chromedp.Poll[chromedp.Void](`!!document.getElementById('answer').contentDocument?.getElementById('landed')`),
+		chromedptest.EvalInto(`window.formDocumentProbe === 'kept' && location.pathname === '/'`, &original),
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -88,11 +88,11 @@ func TestFormIntercept_GETBaseTargetRemainsNative(t *testing.T) {
 	})
 	ctx := chromedptest.Context(t)
 	var kept bool
-	if err := chromedp.Run(ctx,
-		chromedp.Navigate(base+"/"), chromedp.WaitVisible(`#go`, chromedp.ByID),
-		chromedp.Click(`#go`, chromedp.ByID),
-		chromedp.Poll(`!!document.getElementById('answer')?.contentDocument?.getElementById('native-result')`, nil),
-		chromedp.Evaluate(`location.pathname === '/' && !!document.getElementById('get-form') && !!document.getElementById('answer').contentDocument.getElementById('native-result')`, &kept),
+	if err := chromedp.Do(ctx,
+		chromedp.Navigate(base+"/"), chromedp.WaitVisible(chromedp.ID(`go`)),
+		chromedp.Click(chromedp.ID(`go`)),
+		chromedp.Poll[chromedp.Void](`!!document.getElementById('answer')?.contentDocument?.getElementById('native-result')`),
+		chromedptest.EvalInto(`location.pathname === '/' && !!document.getElementById('get-form') && !!document.getElementById('answer').contentDocument.getElementById('native-result')`, &kept),
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -106,17 +106,17 @@ func TestFormIntercept_GETMethodFieldDoesNotClobberMethod(t *testing.T) {
 	base := startFormE2EServer(t, &recv)
 	ctx := chromedptest.Context(t)
 	var destination string
-	if err := chromedp.Run(ctx,
-		chromedp.Navigate(base+"/?spa=1"), chromedp.WaitVisible(`#go`, chromedp.ByID),
-		chromedp.Evaluate(`(() => {
+	if err := chromedp.Do(ctx,
+		chromedp.Navigate(base+"/?spa=1"), chromedp.WaitVisible(chromedp.ID(`go`)),
+		chromedp.Evaluate[chromedp.Void](`(() => {
 			const form = document.getElementById('f');
 			form.setAttribute('method', 'get'); form.setAttribute('action', '/landing');
 			form.innerHTML = '<input name="method" value="card"><button id="go">Search</button>';
 			window.__gofastr.navigate = path => { window.methodFormDestination = path; };
-		})()`, nil),
-		chromedp.Click(`#go`, chromedp.ByID),
-		chromedp.Poll(`typeof window.methodFormDestination === 'string'`, nil),
-		chromedp.Evaluate(`window.methodFormDestination`, &destination),
+		})()`),
+		chromedp.Click(chromedp.ID(`go`)),
+		chromedp.Poll[chromedp.Void](`typeof window.methodFormDestination === 'string'`),
+		chromedptest.EvalInto(`window.methodFormDestination`, &destination),
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -139,7 +139,7 @@ func TestFormIntercept_GETMissingModulePreservesSubmitter(t *testing.T) {
 		},
 	})
 	ctx := chromedptest.Context(t)
-	if err := chromedp.Run(ctx, chromedp.Navigate(base+"/"), chromedp.WaitVisible(`#go`, chromedp.ByID), chromedp.Click(`#go`, chromedp.ByID), chromedp.WaitVisible(`#done`, chromedp.ByID)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Navigate(base+"/"), chromedp.WaitVisible(chromedp.ID(`go`)), chromedp.Click(chromedp.ID(`go`)), chromedp.WaitVisible(chromedp.ID(`done`))); err != nil {
 		t.Fatal(err)
 	}
 	if got := query.Load(); got != "notes:files" {
@@ -179,21 +179,21 @@ func TestFormIntercept_GETRespectsLeaveGuard(t *testing.T) {
 	t.Cleanup(srv.Close)
 	ctx := chromedptest.Context(t)
 	var afterCancel, afterDiscard bool
-	if err := chromedp.Run(ctx,
-		chromedp.Navigate(srv.URL+"/"), chromedp.WaitVisible(`#go`, chromedp.ByID),
-		chromedp.Poll(`typeof __gofastr._leaveGuard?.ok === 'function'`, nil),
-		chromedp.SendKeys(`#edit`, "unsaved", chromedp.ByID),
+	if err := chromedp.Do(ctx,
+		chromedp.Navigate(srv.URL+"/"), chromedp.WaitVisible(chromedp.ID(`go`)),
+		chromedp.Poll[chromedp.Void](`typeof __gofastr._leaveGuard?.ok === 'function'`),
+		chromedp.SendKeys(chromedp.ID(`edit`), "unsaved"),
 		// Even when an intercept resolver would claim this as a harmless
 		// overlay, NS.navigate replaces the page and must guard its edits.
-		chromedp.Evaluate(`window.__gofastr._interceptScope = () => null; window.confirm = () => {throw new Error('themed guard required')}`, nil),
-		chromedp.Click(`#go`, chromedp.ByID), chromedp.Poll(`!!document.querySelector('body > dialog[open]')`, nil, chromedp.WithPollingTimeout(4*time.Second)),
-		chromedp.Click(`body > dialog [data-cui-confirm-part="cancel"]`, chromedp.ByQuery),
+		chromedp.Evaluate[chromedp.Void](`window.__gofastr._interceptScope = () => null; window.confirm = () => {throw new Error('themed guard required')}`),
+		chromedp.Click(chromedp.ID(`go`)), chromedp.Poll[chromedp.Void](`!!document.querySelector('body > dialog[open]')`, chromedp.WithPollingTimeout(4*time.Second)),
+		chromedp.Click(chromedp.CSS(`body > dialog [data-cui-confirm-part="cancel"]`)),
 		chromedp.Sleep(150*time.Millisecond),
-		chromedp.Evaluate(`location.pathname === '/' && document.getElementById('edit').value === 'unsaved' && document.getElementById('dirty').hasAttribute('data-hui-dirty')`, &afterCancel),
-		chromedp.Click(`#go`, chromedp.ByID), chromedp.Poll(`!!document.querySelector('body > dialog[open]')`, nil, chromedp.WithPollingTimeout(4*time.Second)),
-		chromedp.Click(`body > dialog [data-cui-confirm-part="accept-danger"]`, chromedp.ByQuery),
-		chromedp.Poll(`location.pathname === '/away' && location.search === '?q=files' && location.hash === '#result'`, nil),
-		chromedp.Evaluate(`!document.getElementById('dirty').hasAttribute('data-hui-dirty')`, &afterDiscard),
+		chromedptest.EvalInto(`location.pathname === '/' && document.getElementById('edit').value === 'unsaved' && document.getElementById('dirty').hasAttribute('data-hui-dirty')`, &afterCancel),
+		chromedp.Click(chromedp.ID(`go`)), chromedp.Poll[chromedp.Void](`!!document.querySelector('body > dialog[open]')`, chromedp.WithPollingTimeout(4*time.Second)),
+		chromedp.Click(chromedp.CSS(`body > dialog [data-cui-confirm-part="accept-danger"]`)),
+		chromedp.Poll[chromedp.Void](`location.pathname === '/away' && location.search === '?q=files' && location.hash === '#result'`),
+		chromedptest.EvalInto(`!document.getElementById('dirty').hasAttribute('data-hui-dirty')`, &afterDiscard),
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -210,13 +210,13 @@ func TestFormIntercept_SPANonGETKeepsFetch(t *testing.T) {
 			var recv atomic.Pointer[formRequest]
 			base := startFormE2EServer(t, &recv)
 			ctx := chromedptest.Context(t)
-			if err := chromedp.Run(ctx,
-				chromedp.Navigate(base+"/?spa=1"), chromedp.WaitVisible(`#go`, chromedp.ByID),
-				chromedp.Evaluate(fmt.Sprintf(`(() => {
+			if err := chromedp.Do(ctx,
+				chromedp.Navigate(base+"/?spa=1"), chromedp.WaitVisible(chromedp.ID(`go`)),
+				chromedp.Evaluate[chromedp.Void](fmt.Sprintf(`(() => {
 					const form = document.getElementById('f');
 					if (%q) form.setAttribute('method', %q); else form.removeAttribute('method');
-				})()`, method, method), nil),
-				chromedp.Click(`#go`, chromedp.ByID), chromedp.WaitVisible(`#landed`, chromedp.ByID),
+				})()`, method, method)),
+				chromedp.Click(chromedp.ID(`go`)), chromedp.WaitVisible(chromedp.ID(`landed`)),
 			); err != nil {
 				t.Fatal(err)
 			}
@@ -239,16 +239,16 @@ func TestFormIntercept_JSONSubmitterGETNavigates(t *testing.T) {
 	base := startFormE2EServer(t, &recv)
 	ctx := chromedptest.Context(t)
 	var destination string
-	if err := chromedp.Run(ctx,
-		chromedp.Navigate(base+"/?enctype=application/json"), chromedp.WaitVisible(`#go`, chromedp.ByID),
-		chromedp.Evaluate(`(() => {
+	if err := chromedp.Do(ctx,
+		chromedp.Navigate(base+"/?enctype=application/json"), chromedp.WaitVisible(chromedp.ID(`go`)),
+		chromedp.Evaluate[chromedp.Void](`(() => {
 			const form = document.getElementById('f');
 			form.innerHTML = '<input name="q" value="files"><button id="go" formmethod="get" formaction="/landing">Search</button>';
 			window.__gofastr.navigate = path => { window.jsonFormDestination = path; };
-		})()`, nil),
-		chromedp.Click(`#go`, chromedp.ByID),
-		chromedp.Poll(`typeof window.jsonFormDestination === 'string'`, nil, chromedp.WithPollingTimeout(5*time.Second)),
-		chromedp.Evaluate(`window.jsonFormDestination`, &destination),
+		})()`),
+		chromedp.Click(chromedp.ID(`go`)),
+		chromedp.Poll[chromedp.Void](`typeof window.jsonFormDestination === 'string'`, chromedp.WithPollingTimeout(5*time.Second)),
+		chromedptest.EvalInto(`window.jsonFormDestination`, &destination),
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -279,13 +279,13 @@ func TestFormIntercept_MissingModuleKeepsNonGETPut(t *testing.T) {
 			})
 			ctx := chromedptest.Context(t)
 			var path string
-			if err := chromedp.Run(ctx,
-				chromedp.Navigate(base+"/"), chromedp.WaitVisible(`#go`, chromedp.ByID),
-				chromedp.Evaluate(`(() => { const warn = console.warn; console.warn = (...a) => { window.rpcWarned = true; warn(...a); }; })()`, nil),
-				chromedp.Click(`#go`, chromedp.ByID),
-				chromedp.Poll(`window.rpcWarned === true`, nil, chromedp.WithPollingTimeout(5*time.Second)),
+			if err := chromedp.Do(ctx,
+				chromedp.Navigate(base+"/"), chromedp.WaitVisible(chromedp.ID(`go`)),
+				chromedp.Evaluate[chromedp.Void](`(() => { const warn = console.warn; console.warn = (...a) => { window.rpcWarned = true; warn(...a); }; })()`),
+				chromedp.Click(chromedp.ID(`go`)),
+				chromedp.Poll[chromedp.Void](`window.rpcWarned === true`, chromedp.WithPollingTimeout(5*time.Second)),
 				chromedp.Sleep(300*time.Millisecond),
-				chromedp.Evaluate(`location.pathname + location.search`, &path),
+				chromedptest.EvalInto(`location.pathname + location.search`, &path),
 			); err != nil {
 				t.Fatal(err)
 			}
@@ -312,7 +312,7 @@ func TestFormIntercept_MissingModuleJSONGETReplays(t *testing.T) {
 		},
 	})
 	ctx := chromedptest.Context(t)
-	if err := chromedp.Run(ctx, chromedp.Navigate(base+"/"), chromedp.WaitVisible(`#go`, chromedp.ByID), chromedp.Click(`#go`, chromedp.ByID), chromedp.WaitVisible(`#done`, chromedp.ByID)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Navigate(base+"/"), chromedp.WaitVisible(chromedp.ID(`go`)), chromedp.Click(chromedp.ID(`go`)), chromedp.WaitVisible(chromedp.ID(`done`))); err != nil {
 		t.Fatal(err)
 	}
 	if got := query.Load(); got != "GET:notes" {

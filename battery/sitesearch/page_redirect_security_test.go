@@ -35,22 +35,22 @@ func TestPageFollowsPolicyRedirects(t *testing.T) {
 			}))
 			t.Cleanup(server.Close)
 			ctx := chromedptest.Context(t, chromedptest.Timeout(10*time.Second))
-			if err := chromedp.Run(ctx,
+			if err := chromedp.Do(ctx,
 				chromedp.Navigate(server.URL+"/search"),
-				chromedp.Poll(`!!window.__gofastr?.loadedModules?.['sitesearch-page']`, nil),
-				chromedp.Evaluate(`window.searchDocument = true`, nil),
+				chromedp.Poll[chromedp.Void](`!!window.__gofastr?.loadedModules?.['sitesearch-page']`),
+				chromedp.Evaluate[chromedp.Void](`window.searchDocument = true`),
 				typeQuery("valid"),
-				chromedp.WaitVisible(`//h1[normalize-space()='Forms']`, chromedp.BySearch),
-				chromedp.Poll(`location.pathname === '/docs/forms' && !document.querySelector('[data-search-page]')`, nil,
+				chromedp.WaitVisible(`//h1[normalize-space()='Forms']`),
+				chromedp.Poll[chromedp.Void](`location.pathname === '/docs/forms' && !document.querySelector('[data-search-page]')`,
 					chromedp.WithPollingTimeout(4*time.Second)),
 			); err != nil {
 				t.Fatalf("search policy did not navigate: %v", err)
 			}
 			var sameDocument bool
 			var query string
-			if err := chromedp.Run(ctx,
-				chromedp.Evaluate(`window.searchDocument === true`, &sameDocument),
-				chromedp.Evaluate(`location.search`, &query),
+			if err := chromedp.Do(ctx,
+				chromedptest.EvalInto(`window.searchDocument === true`, &sameDocument),
+				chromedptest.EvalInto(`location.search`, &query),
 			); err != nil {
 				t.Fatal(err)
 			}

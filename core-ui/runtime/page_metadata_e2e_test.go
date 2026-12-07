@@ -46,9 +46,9 @@ func TestPageMetadataFollowsStaticAndPartialAreaNavigation(t *testing.T) {
 			srv := httptest.NewServer(mux)
 			defer srv.Close()
 			ctx := chromedptest.Context(t, chromedptest.Timeout(45*time.Second))
-			if err := chromedp.Run(ctx, chromedp.Navigate(srv.URL+"/en"), chromedp.Evaluate(`window.stamp='kept'`, nil), chromedp.Click(`#next`),
-				chromedp.WaitVisible(`#screen-es`), chromedp.Poll(`document.documentElement.lang==='es' && document.querySelector('meta[name="description"]').content==='es' && document.querySelector('link[hreflang="en"]').getAttribute('href')==='/en' && document.querySelector('[data-skip-link]').textContent==='Saltar contenido' && window.stamp==='kept' && !window.pageHeadPoison`, nil),
-				chromedp.Click(`#next`), chromedp.WaitVisible(`#screen-en`), chromedp.Poll(`document.documentElement.lang==='en' && document.querySelector('meta[name="description"]').content==='en' && document.querySelector('link[hreflang="es"]') && document.querySelector('meta[name="global"]').content==='keep'`, nil),
+			if err := chromedp.Do(ctx, chromedp.Navigate(srv.URL+"/en"), chromedp.Evaluate[chromedp.Void](`window.stamp='kept'`), chromedp.Click(`#next`),
+				chromedp.WaitVisible(`#screen-es`), chromedp.Poll[chromedp.Void](`document.documentElement.lang==='es' && document.querySelector('meta[name="description"]').content==='es' && document.querySelector('link[hreflang="en"]').getAttribute('href')==='/en' && document.querySelector('[data-skip-link]').textContent==='Saltar contenido' && window.stamp==='kept' && !window.pageHeadPoison`),
+				chromedp.Click(`#next`), chromedp.WaitVisible(`#screen-en`), chromedp.Poll[chromedp.Void](`document.documentElement.lang==='en' && document.querySelector('meta[name="description"]').content==='en' && document.querySelector('link[hreflang="es"]') && document.querySelector('meta[name="global"]').content==='keep'`),
 			); err != nil {
 				t.Fatal(err)
 			}

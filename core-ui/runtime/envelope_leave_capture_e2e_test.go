@@ -89,17 +89,17 @@ func TestLeaveCaptureScrubsOutletRPC(t *testing.T) {
 	server := leaveCaptureServer(t, true)
 	ctx := chromedptest.Context(t)
 	var state string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(server.URL),
-		chromedp.WaitVisible(`#rb`, chromedp.ByID),
-		chromedp.Click(`#rb`, chromedp.ByID),
-		chromedp.Poll(`document.getElementById('rb').classList.contains('cui-loading')`, nil),
-		chromedp.Click(`#goA`, chromedp.ByID),
-		chromedp.WaitVisible(`#screen-a`, chromedp.ByID),
-		chromedp.Evaluate(`history.back(); true`, nil),
-		chromedp.WaitVisible(`#screen-home`, chromedp.ByID),
+		chromedp.WaitVisible(chromedp.ID(`rb`)),
+		chromedp.Click(chromedp.ID(`rb`)),
+		chromedp.Poll[chromedp.Void](`document.getElementById('rb').classList.contains('cui-loading')`),
+		chromedp.Click(chromedp.ID(`goA`)),
+		chromedp.WaitVisible(chromedp.ID(`screen-a`)),
+		chromedp.Evaluate[chromedp.Void](`history.back(); true`),
+		chromedp.WaitVisible(chromedp.ID(`screen-home`)),
 		chromedp.Sleep(2100*time.Millisecond),
-		chromedp.Evaluate(`(() => {const button=document.getElementById('rb');return JSON.stringify({disabled:button.disabled,busy:button.getAttribute('aria-busy'),loading:button.classList.contains('cui-loading')});})()`, &state),
+		chromedptest.EvalInto(`(() => {const button=document.getElementById('rb');return JSON.stringify({disabled:button.disabled,busy:button.getAttribute('aria-busy'),loading:button.classList.contains('cui-loading')});})()`, &state),
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -119,18 +119,18 @@ func TestLeaveCaptureDropsInFlightState(t *testing.T) {
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
 
 	var state string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/"),
-		chromedp.WaitVisible(`#rb`, chromedp.ByID),
+		chromedp.WaitVisible(chromedp.ID(`rb`)),
 		chromedp.Sleep(500*time.Millisecond), // the envelope module's boot capture
-		chromedp.Click(`#rb`, chromedp.ByID),
+		chromedp.Click(chromedp.ID(`rb`)),
 		chromedp.Sleep(200*time.Millisecond), // in flight: disabled + cui-loading
-		chromedp.Click(`#goA`, chromedp.ByID),
-		chromedp.WaitVisible(`#screen-a`, chromedp.ByID),
-		chromedp.Evaluate(`history.back(); true`, nil),
-		chromedp.WaitVisible(`#rb`, chromedp.ByID),
+		chromedp.Click(chromedp.ID(`goA`)),
+		chromedp.WaitVisible(chromedp.ID(`screen-a`)),
+		chromedp.Evaluate[chromedp.Void](`history.back(); true`),
+		chromedp.WaitVisible(chromedp.ID(`rb`)),
 		chromedp.Sleep(3*time.Second), // past the rpc's two seconds
-		chromedp.Evaluate(`(() => {
+		chromedptest.EvalInto(`(() => {
 			const b = document.getElementById('rb');
 			return JSON.stringify({ disabled: b.disabled, busy: b.getAttribute('aria-busy'), loading: b.classList.contains('cui-loading') });
 		})()`, &state),

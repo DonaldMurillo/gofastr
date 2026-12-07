@@ -55,21 +55,21 @@ func TestModuleLoadsForRootMarkerNode(t *testing.T) {
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 
 	var loaded bool
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/"),
-		chromedp.WaitVisible(`#ready`, chromedp.ByID),
+		chromedp.WaitVisible(chromedp.ID(`ready`)),
 		// Simulate a lazily-mounted widget: the appended node IS the
 		// widget root and carries the marker attribute itself.
-		chromedp.Evaluate(`(() => {
+		chromedp.Evaluate[chromedp.Void](`(() => {
             const el = document.createElement('div');
             el.className = 'cui-widget cui-pos-bottom';
             el.setAttribute('data-cui-widget', 'probe-sheet');
             el.setAttribute('data-cui-drag-dismiss', 'true');
             el.innerHTML = '<div class="cui-widget-drag-handle" data-cui-drag-handle="true"></div>';
             document.body.appendChild(el);
-        })()`, nil),
+        })()`),
 		chromedp.Sleep(600*time.Millisecond),
-		chromedp.Evaluate(`!!(window.__gofastr.loadedModules && window.__gofastr.loadedModules.dragdismiss)`, &loaded),
+		chromedptest.EvalInto(`!!(window.__gofastr.loadedModules && window.__gofastr.loadedModules.dragdismiss)`, &loaded),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}

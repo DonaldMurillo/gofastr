@@ -13,6 +13,7 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/ui/theme"
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 )
 
 // TestCardRowHoverTintsOnlyInteractiveRows pins the hover gate: the row
@@ -38,7 +39,7 @@ func TestCardRowHoverTintsOnlyInteractiveRows(t *testing.T) {
 			chromedp.WSURLReadTimeout(90*time.Second),
 			chromedp.NoSandbox)...)
 	t.Cleanup(cancelAlloc)
-	ctx, cancel := chromedp.NewContext(allocCtx, chromedp.WithBrowserOption(chromedp.WithDialTimeout(90*time.Second)))
+	ctx, cancel := chromedp.NewContext(allocCtx)
 	ctx, cancelTimeout := context.WithTimeout(ctx, 60*time.Second)
 	t.Cleanup(cancelTimeout)
 	t.Cleanup(cancel)
@@ -55,14 +56,14 @@ func TestCardRowHoverTintsOnlyInteractiveRows(t *testing.T) {
 })()`
 	var row map[string]any
 	// Hover the PLAIN row first: it must not pick up the tint.
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL),
 		chromedp.EmulateViewport(1280, 800),
-		chromedp.Evaluate(`(() => { const b = [...document.querySelectorAll('.fui-card--row')].find(e => e.textContent.includes('PLAIN')).getBoundingClientRect(); return {x: b.x + b.width/2, y: b.y + b.height/2}; })()`, &row),
-		chromedp.ActionFunc(func(ctx context.Context) error {
-			return input.DispatchMouseEvent(input.MouseMoved, row["x"].(float64), row["y"].(float64)).Do(ctx)
+		chromedptest.EvalInto(`(() => { const b = [...document.querySelectorAll('.fui-card--row')].find(e => e.textContent.includes('PLAIN')).getBoundingClientRect(); return {x: b.x + b.width/2, y: b.y + b.height/2}; })()`, &row),
+		chromedp.Func(func(ctx context.Context, _ *chromedp.Target) error {
+			return chromedp.Do(ctx, chromedptest.Send(input.DispatchMouseEvent, input.DispatchMouseEventParams{Type: input.DispatchMouseEventTypeMouseMoved, X: row["x"].(float64), Y: row["y"].(float64)}))
 		}),
-		chromedp.Evaluate(measure, &row),
+		chromedptest.EvalInto(measure, &row),
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -74,12 +75,12 @@ func TestCardRowHoverTintsOnlyInteractiveRows(t *testing.T) {
 		t.Errorf("plain row tints on hover (%v) — the tint must be gated on .fui-card--interactive", plainRow["bg"])
 	}
 	// Then the linked row: it keeps the tint.
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`(() => { const b = [...document.querySelectorAll('.fui-card--row')].find(e => e.textContent.includes('LINK')).getBoundingClientRect(); return {x: b.x + b.width/2, y: b.y + b.height/2}; })()`, &row),
-		chromedp.ActionFunc(func(ctx context.Context) error {
-			return input.DispatchMouseEvent(input.MouseMoved, row["x"].(float64), row["y"].(float64)).Do(ctx)
+	if err := chromedp.Do(ctx,
+		chromedptest.EvalInto(`(() => { const b = [...document.querySelectorAll('.fui-card--row')].find(e => e.textContent.includes('LINK')).getBoundingClientRect(); return {x: b.x + b.width/2, y: b.y + b.height/2}; })()`, &row),
+		chromedp.Func(func(ctx context.Context, _ *chromedp.Target) error {
+			return chromedp.Do(ctx, chromedptest.Send(input.DispatchMouseEvent, input.DispatchMouseEventParams{Type: input.DispatchMouseEventTypeMouseMoved, X: row["x"].(float64), Y: row["y"].(float64)}))
 		}),
-		chromedp.Evaluate(measure, &row),
+		chromedptest.EvalInto(measure, &row),
 	); err != nil {
 		t.Fatal(err)
 	}

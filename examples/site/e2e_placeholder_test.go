@@ -7,6 +7,7 @@ import (
 	"image/png"
 	"testing"
 
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 	"github.com/chromedp/cdproto/page"
 	"github.com/chromedp/chromedp"
 )
@@ -92,14 +93,14 @@ func TestE2EPlaceholderPaints(t *testing.T) {
 	var geo placeholderGeometry
 	var hidden bool
 	var shot []byte
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/components/pipelineimage"),
-		chromedp.WaitVisible(".fui-image__lqip", chromedp.ByQuery),
-		chromedp.Evaluate(placeholderProbe, &geo),
-		chromedp.Evaluate(hideRealImage, &hidden),
-		chromedp.ActionFunc(func(ctx context.Context) error {
-			var err error
-			shot, err = page.CaptureScreenshot().WithFromSurface(true).Do(ctx)
+		chromedp.WaitVisible(chromedp.CSS(".fui-image__lqip")),
+		chromedptest.EvalInto(placeholderProbe, &geo),
+		chromedptest.EvalInto(hideRealImage, &hidden),
+		chromedp.Func(func(ctx context.Context, _ *chromedp.Target) error {
+			res, err := chromedp.Call(ctx, page.CaptureScreenshot, page.CaptureScreenshotParams{FromSurface: new(true)})
+			shot = res.Data
 			return err
 		}),
 	); err != nil {

@@ -69,13 +69,13 @@ func TestWidgetRPC_ConfirmHonored(t *testing.T) {
 	var confirmCalls int
 
 	// --- cancel: confirm returns false → RPC MUST NOT fire ---
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/"),
-		chromedp.WaitVisible(`#del`, chromedp.ByID),
-		chromedp.Evaluate(`window.__confirmCalls=0; window.confirm=function(){window.__confirmCalls++;return false;};`, nil),
-		chromedp.Click(`#del`, chromedp.ByID),
+		chromedp.WaitVisible(chromedp.ID(`del`)),
+		chromedp.Evaluate[chromedp.Void](`window.__confirmCalls=0; window.confirm=function(){window.__confirmCalls++;return false;};`),
+		chromedp.Click(chromedp.ID(`del`)),
 		chromedp.Sleep(600*time.Millisecond),
-		chromedp.Evaluate(`window.__confirmCalls`, &confirmCalls),
+		chromedptest.EvalInto(`window.__confirmCalls`, &confirmCalls),
 	); err != nil {
 		t.Fatalf("chromedp (cancel): %v", err)
 	}
@@ -90,11 +90,11 @@ func TestWidgetRPC_ConfirmHonored(t *testing.T) {
 	}
 
 	// --- accept: confirm returns true → RPC fires ---
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`window.confirm=function(){window.__confirmCalls++;return true;};`, nil),
-		chromedp.Click(`#del`, chromedp.ByID),
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](`window.confirm=function(){window.__confirmCalls++;return true;};`),
+		chromedp.Click(chromedp.ID(`del`)),
 		chromedp.Sleep(600*time.Millisecond),
-		chromedp.Evaluate(`window.__confirmCalls`, &confirmCalls),
+		chromedptest.EvalInto(`window.__confirmCalls`, &confirmCalls),
 	); err != nil {
 		t.Fatalf("chromedp (accept): %v", err)
 	}
@@ -153,10 +153,10 @@ func TestWidgetRPC_GetFormEncodesToQuery(t *testing.T) {
 	})
 
 	ctx := chromedptest.Context(t)
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/"),
-		chromedp.WaitVisible(`#go`, chromedp.ByID),
-		chromedp.Click(`#go`, chromedp.ByID),
+		chromedp.WaitVisible(chromedp.ID(`go`)),
+		chromedp.Click(chromedp.ID(`go`)),
 		chromedp.Sleep(800*time.Millisecond),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)

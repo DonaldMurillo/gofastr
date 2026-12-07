@@ -28,18 +28,18 @@ func TestPollRegionReinsertedPollsAgain(t *testing.T) {
 		},
 	})
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/"),
-		chromedp.WaitVisible(`#ready`, chromedp.ByID),
-		chromedp.Poll(`!!(window.__gofastr.loadedModules || {}).poll`, nil, chromedp.WithPollingTimeout(10*time.Second)),
+		chromedp.WaitVisible(chromedp.ID(`ready`)),
+		chromedp.Poll[chromedp.Void](`!!(window.__gofastr.loadedModules || {}).poll`, chromedp.WithPollingTimeout(10*time.Second)),
 		// Detach, then let an unrelated insertion run the scanner's
 		// reclaim pass, which tears the detached region down.
-		chromedp.Evaluate(`window.__region = document.getElementById('region'); window.__region.remove(); true`, nil),
+		chromedp.Evaluate[chromedp.Void](`window.__region = document.getElementById('region'); window.__region.remove(); true`),
 		chromedp.Sleep(50*time.Millisecond),
-		chromedp.Evaluate(`document.body.appendChild(document.createElement('div')); true`, nil),
+		chromedp.Evaluate[chromedp.Void](`document.body.appendChild(document.createElement('div')); true`),
 		chromedp.Sleep(50*time.Millisecond),
-		chromedp.Evaluate(`document.getElementById('host').appendChild(window.__region); true`, nil),
-		chromedp.Poll(`document.getElementById('region').textContent.indexOf('fresh') === 0`, nil, chromedp.WithPollingTimeout(9*time.Second)),
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('host').appendChild(window.__region); true`),
+		chromedp.Poll[chromedp.Void](`document.getElementById('region').textContent.indexOf('fresh') === 0`, chromedp.WithPollingTimeout(9*time.Second)),
 	); err != nil {
 		t.Fatalf("the re-inserted region never polled again (%d fetches): %v", hits.Load(), err)
 	}
@@ -63,11 +63,11 @@ func TestPollStoppedRegionStaysStoppedOnRescan(t *testing.T) {
 		},
 	})
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/"),
-		chromedp.WaitVisible(`#ready`, chromedp.ByID),
-		chromedp.Poll(`document.getElementById('region').textContent === 'done 1'`, nil, chromedp.WithPollingTimeout(9*time.Second)),
-		chromedp.Evaluate(`window.__gofastr._moduleScanners.poll(document); true`, nil),
+		chromedp.WaitVisible(chromedp.ID(`ready`)),
+		chromedp.Poll[chromedp.Void](`document.getElementById('region').textContent === 'done 1'`, chromedp.WithPollingTimeout(9*time.Second)),
+		chromedp.Evaluate[chromedp.Void](`window.__gofastr._moduleScanners.poll(document); true`),
 		chromedp.Sleep(6500*time.Millisecond),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)

@@ -77,16 +77,16 @@ window.__gofastr_transport = (input, init) => {
 
 	ctx := chromedptest.Context(t, chromedptest.Timeout(45*time.Second))
 	var ok bool
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/a"),
-		chromedp.WaitVisible(`#screen-a`, chromedp.ByID),
-		chromedp.Evaluate(`window.stamp = 'kept'; window.__results = [];
-document.addEventListener('gofastr:formresult', (e) => window.__results.push(e.detail.ok));`, nil),
-		chromedp.Click(`#next`, chromedp.ByID),
-		chromedp.WaitVisible(`#screen-b`, chromedp.ByID),
-		chromedp.Evaluate(`document.getElementById('f').requestSubmit()`, nil),
-		chromedp.Poll(`window.__results.length === 1`, nil),
-		chromedp.Evaluate(`window.stamp === 'kept' && window.__results[0] === true && window.__gofastr.fetch !== undefined`, &ok),
+		chromedp.WaitVisible(chromedp.ID(`screen-a`)),
+		chromedp.Evaluate[chromedp.Void](`window.stamp = 'kept'; window.__results = [];
+document.addEventListener('gofastr:formresult', (e) => window.__results.push(e.detail.ok));`),
+		chromedp.Click(chromedp.ID(`next`)),
+		chromedp.WaitVisible(chromedp.ID(`screen-b`)),
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('f').requestSubmit()`),
+		chromedp.Poll[chromedp.Void](`window.__results.length === 1`),
+		chromedptest.EvalInto(`window.stamp === 'kept' && window.__results[0] === true && window.__gofastr.fetch !== undefined`, &ok),
 	); err != nil {
 		t.Fatal(err)
 	}

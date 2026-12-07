@@ -202,12 +202,12 @@ func TestDispatchRPC_StaleFormResponseDropped(t *testing.T) {
   %s
 })()`, script)
 			var ok bool
-			if err := chromedp.Run(ctx,
+			if err := chromedp.Do(ctx,
 				chromedp.Navigate(srv.URL+"/"),
-				chromedp.WaitVisible(`#f`, chromedp.ByID),
-				chromedp.Evaluate(submit, nil),
+				chromedp.WaitVisible(chromedp.ID(`f`)),
+				chromedp.Evaluate[chromedp.Void](submit),
 				chromedp.Sleep(tc.probeAt),
-				chromedp.Evaluate(tc.probe, &ok),
+				chromedptest.EvalInto(tc.probe, &ok),
 			); err != nil {
 				t.Fatalf("chromedp: %v", err)
 			}

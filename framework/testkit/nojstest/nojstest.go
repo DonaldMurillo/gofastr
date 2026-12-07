@@ -30,7 +30,7 @@ const checkTimeout = 30 * time.Second
 func NewTab(t *testing.T, browser context.Context) (context.Context, context.CancelFunc) {
 	t.Helper()
 	tab, cancel := chromedp.NewContext(browser)
-	if err := chromedp.Run(tab, emulation.SetScriptExecutionDisabled(true)); err != nil {
+	if _, err := chromedp.Call(tab, emulation.SetScriptExecutionDisabled, emulation.SetScriptExecutionDisabledParams{Value: true}); err != nil {
 		cancel()
 		t.Fatalf("nojstest: disable script execution: %v", err)
 	}
@@ -44,7 +44,7 @@ func Check(tab context.Context, url string) ([]Problem, error) {
 	defer done()
 	resp, err := chromedp.RunResponse(ctx, chromedp.Navigate(url))
 	if err == nil {
-		err = chromedp.Run(ctx, chromedp.WaitReady("body", chromedp.ByQuery))
+		err = chromedp.Do(ctx, chromedp.WaitReady(chromedp.CSS("body")))
 	}
 	if err != nil {
 		return nil, fmt.Errorf("load %s: %w", url, err)
@@ -60,8 +60,8 @@ func Check(tab context.Context, url string) ([]Problem, error) {
 func Inspect(tab context.Context) ([]Problem, error) {
 	ctx, done := context.WithTimeout(tab, checkTimeout)
 	defer done()
-	var raw string
-	if err := chromedp.Run(ctx, chromedp.Evaluate(probeJS, &raw)); err != nil {
+	raw, err := chromedp.Run(ctx, chromedp.Evaluate[string](probeJS))
+	if err != nil {
 		return nil, fmt.Errorf("inspect page: %w", err)
 	}
 	var out []Problem

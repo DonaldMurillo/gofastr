@@ -6,6 +6,7 @@ import (
 	"context"
 	"testing"
 
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 	"github.com/chromedp/cdproto/webauthn"
 	"github.com/chromedp/chromedp"
 )
@@ -16,12 +17,12 @@ import (
 // through. It is the shared setup of the passkey chromium suites.
 func enableVirtualAuthenticator(t *testing.T, ctx context.Context) {
 	t.Helper()
-	if err := chromedp.Run(ctx, webauthn.Enable(), chromedp.ActionFunc(func(ctx context.Context) error {
-		_, err := webauthn.AddVirtualAuthenticator(&webauthn.VirtualAuthenticatorOptions{
+	if err := chromedp.Do(ctx, chromedptest.Send(webauthn.Enable, webauthn.EnableParams{}), chromedp.Func(func(ctx context.Context, _ *chromedp.Target) error {
+		_, err := chromedp.Call(ctx, webauthn.AddVirtualAuthenticator, webauthn.AddVirtualAuthenticatorParams{Options: &webauthn.VirtualAuthenticatorOptions{
 			Protocol: webauthn.AuthenticatorProtocolCtap2, Ctap2version: webauthn.Ctap2versionCtap21,
 			Transport: webauthn.AuthenticatorTransportInternal, HasResidentKey: true,
 			HasUserVerification: true, IsUserVerified: true, AutomaticPresenceSimulation: true,
-		}).Do(ctx)
+		}})
 		return err
 	})); err != nil {
 		t.Fatalf("virtual authenticator: %v", err)

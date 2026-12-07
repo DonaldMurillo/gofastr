@@ -26,10 +26,10 @@ func TestSidebarActiveLinkContracts(t *testing.T) {
 			ctx := chromedptest.Context(t, chromedptest.Timeout(30*time.Second))
 			markup, _ := json.Marshal(tc.markup)
 			var passed bool
-			if err := chromedp.Run(ctx,
+			if err := chromedp.Do(ctx,
 				chromedp.Navigate(srv.URL+tc.path),
-				chromedp.Poll(activelinkLoaded, nil),
-				chromedp.Evaluate(`(() => {
+				chromedp.Poll[chromedp.Void](activelinkLoaded),
+				chromedptest.EvalInto(`(() => {
 					const root = document.createElement('div');
 					root.innerHTML = `+string(markup)+`;
 					document.body.appendChild(root);

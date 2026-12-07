@@ -62,14 +62,14 @@ func TestRPCSuccessToastCarriesItsAction(t *testing.T) {
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 	var label string
 	var ttl int
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/"),
-		chromedp.WaitVisible(`#del`, chromedp.ByID),
-		chromedp.Click(`#del`, chromedp.ByID),
-		chromedp.WaitVisible(`[data-hui-toast-action]`, chromedp.ByQuery),
-		chromedp.Evaluate(`document.querySelector('[data-hui-toast-action]').textContent`, &label),
-		chromedp.Evaluate(`+document.querySelector('[data-hui-toast-id]').getAttribute('data-hui-toast-ttl-ms')`, &ttl),
-		chromedp.Click(`[data-hui-toast-action]`, chromedp.ByQuery),
+		chromedp.WaitVisible(chromedp.ID(`del`)),
+		chromedp.Click(chromedp.ID(`del`)),
+		chromedp.WaitVisible(chromedp.CSS(`[data-hui-toast-action]`)),
+		chromedptest.EvalInto(`document.querySelector('[data-hui-toast-action]').textContent`, &label),
+		chromedptest.EvalInto(`+document.querySelector('[data-hui-toast-id]').getAttribute('data-hui-toast-ttl-ms')`, &ttl),
+		chromedp.Click(chromedp.CSS(`[data-hui-toast-action]`)),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
@@ -80,7 +80,7 @@ func TestRPCSuccessToastCarriesItsAction(t *testing.T) {
 		t.Errorf("an action toast lives %dms, want at least 10000", ttl)
 	}
 	var restored bool
-	if err := chromedp.Run(ctx, chromedp.Poll(`[...document.querySelectorAll('[data-hui-toast-title]')].some(e => e.textContent === 'Invoice restored')`,
+	if err := chromedp.Do(ctx, chromedptest.PollInto(`[...document.querySelectorAll('[data-hui-toast-title]')].some(e => e.textContent === 'Invoice restored')`,
 		&restored, chromedp.WithPollingTimeout(10*time.Second))); err != nil || !restored {
 		t.Fatalf("the undo's own toast never showed: %v", err)
 	}

@@ -4,12 +4,12 @@ import (
 	"fmt"
 	"testing"
 
-	"github.com/chromedp/cdproto/input"
 	"github.com/chromedp/chromedp"
 	"github.com/chromedp/chromedp/kb"
 
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/headless"
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 )
 
 func TestTrapSkipsUnfocusable(t *testing.T) {
@@ -25,7 +25,7 @@ func TestTrapSkipsUnfocusable(t *testing.T) {
 		t.Run(surface, func(t *testing.T) {
 			server := comboboxLinkSite(t, "ssr", surface, "")
 			ctx := comboboxLinkPage(t, server, "ssr", surface)
-			if err := chromedp.Run(ctx, chromedp.Evaluate(`
+			if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`
 				window.trapRoot = document.getElementById('links').closest('[data-cui-widget],[data-hui-disclosure],[data-hui-pane]') || document.getElementById('cui-intercept').lastElementChild;
 				trapRoot.querySelectorAll(__gofastr._focusSel).forEach(control => control.tabIndex = -1);
 				const first = document.createElement('input'); first.id = 'outer-first'; trapRoot.append(first);
@@ -37,14 +37,14 @@ func TestTrapSkipsUnfocusable(t *testing.T) {
 				document.addEventListener('keydown', event => {
 					if (event.key === 'Tab') window.trapTabTrusted = event.isTrusted;
 				}, true);
-			`, nil)); err != nil {
+			`)); err != nil {
 				t.Fatal(err)
 			}
 			// The native pass uses Element.checkVisibility; the fallback
 			// pass deletes it, as WebKit before Safari 17.4 has none.
 			for _, path := range []string{"native", "fallback"} {
 				if path == "fallback" {
-					if err := chromedp.Run(ctx, chromedp.Evaluate(`delete Element.prototype.checkVisibility`, nil)); err != nil {
+					if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`delete Element.prototype.checkVisibility`)); err != nil {
 						t.Fatal(err)
 					}
 				}
@@ -56,7 +56,7 @@ func TestTrapSkipsUnfocusable(t *testing.T) {
 					}
 					for _, position := range []string{"first", "last"} {
 						t.Run(path+"/"+mode+"/"+position, func(t *testing.T) {
-							if err := chromedp.Run(ctx, chromedp.Evaluate(fmt.Sprintf(`{
+							if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](fmt.Sprintf(`{
 							document.getElementById('nested')?.remove(); document.getElementById('nested-style')?.remove();
 							trapRoot.insertAdjacentHTML(%q === 'first' ? 'afterbegin' : 'beforeend', %q);
 							const nested = document.getElementById('nested'), panel = nested.querySelector('summary').nextElementSibling;
@@ -79,7 +79,7 @@ func TestTrapSkipsUnfocusable(t *testing.T) {
 								fieldset.append(...panel.children); panel.append(fieldset);
 							}
 							if (mode === 'disabled-tabindex') panel.querySelectorAll('input,button').forEach(control => { control.disabled = true; control.tabIndex = 0; });
-						}`, position, nested, mode), nil)); err != nil {
+						}`, position, nested, mode))); err != nil {
 								t.Fatal(err)
 							}
 							first, last := "outer-first", "outer-last"
@@ -98,18 +98,18 @@ func TestTrapSkipsUnfocusable(t *testing.T) {
 								}
 							}
 							for _, reverse := range []bool{true, false} {
-								start, want, modifiers := last, first, input.ModifierNone
+								start, want, modifiers := last, first, chromedp.ModifierNone
 								if reverse {
-									start, want, modifiers = first, last, input.ModifierShift
+									start, want, modifiers = first, last, chromedp.ModifierShift
 								}
 								var state struct {
 									Focused string
 									Trusted bool
 								}
-								if err := chromedp.Run(ctx,
-									chromedp.Evaluate(fmt.Sprintf(`document.getElementById(%q).focus()`, start), nil),
+								if err := chromedp.Do(ctx,
+									chromedp.Evaluate[chromedp.Void](fmt.Sprintf(`document.getElementById(%q).focus()`, start)),
 									chromedp.KeyEvent(kb.Tab, chromedp.KeyModifiers(modifiers)),
-									chromedp.Evaluate(`({Focused: document.activeElement.id || document.activeElement.tagName, Trusted: trapTabTrusted})`, &state),
+									chromedptest.EvalInto(`({Focused: document.activeElement.id || document.activeElement.tagName, Trusted: trapTabTrusted})`, &state),
 								); err != nil {
 									t.Fatal(err)
 								}

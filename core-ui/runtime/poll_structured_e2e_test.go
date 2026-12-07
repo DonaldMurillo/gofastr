@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
-	cdpruntime "github.com/chromedp/cdproto/runtime"
 	"github.com/chromedp/chromedp"
 )
 
@@ -69,11 +68,11 @@ func TestPollSkipsUnchangedObject(t *testing.T) {
 
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
 	var unchanged, after string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/"),
-		chromedp.WaitVisible(`#ready`, chromedp.ByID),
-		chromedp.Poll(`window.__ready === true && (__gofastr.pollStatus || {}).ticks >= 4`, nil, chromedp.WithPollingTimeout(10*time.Second)),
-		chromedp.Evaluate(`JSON.stringify(window.__writes)`, &unchanged),
+		chromedp.WaitVisible(chromedp.ID(`ready`)),
+		chromedp.Poll[chromedp.Void](`window.__ready === true && (__gofastr.pollStatus || {}).ticks >= 4`, chromedp.WithPollingTimeout(10*time.Second)),
+		chromedptest.EvalInto(`JSON.stringify(window.__writes)`, &unchanged),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
@@ -81,11 +80,9 @@ func TestPollSkipsUnchangedObject(t *testing.T) {
 		t.Fatalf("bound nodes written on unchanged polls = %s, want none", unchanged)
 	}
 	changed.Store(true)
-	if err := chromedp.Run(ctx,
-		chromedp.Poll(`document.getElementById('order').textContent.includes('[1,2,3]')`, nil, chromedp.WithPollingTimeout(10*time.Second)),
-		chromedp.Evaluate(`(() => { const ticks = __gofastr.pollStatus.ticks; return new Promise((done) => { const wait = () => (__gofastr.pollStatus.ticks >= ticks + 3 ? done(JSON.stringify(window.__writes)) : setTimeout(wait, 50)); wait(); }); })()`, &after, func(params *cdpruntime.EvaluateParams) *cdpruntime.EvaluateParams {
-			return params.WithAwaitPromise(true)
-		}),
+	if err := chromedp.Do(ctx,
+		chromedp.Poll[chromedp.Void](`document.getElementById('order').textContent.includes('[1,2,3]')`, chromedp.WithPollingTimeout(10*time.Second)),
+		chromedptest.EvalInto(`(() => { const ticks = __gofastr.pollStatus.ticks; return new Promise((done) => { const wait = () => (__gofastr.pollStatus.ticks >= ticks + 3 ? done(JSON.stringify(window.__writes)) : setTimeout(wait, 50)); wait(); }); })()`, &after, chromedp.EvalAwaitPromise),
 	); err != nil {
 		t.Fatalf("a changed object did not render: %v", err)
 	}

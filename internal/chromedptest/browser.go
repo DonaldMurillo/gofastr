@@ -118,12 +118,11 @@ func launch(cfg config, key string, reap bool) (*browser, error) {
 	)
 	opts = append(opts, cfg.extra...)
 	allocCtx, allocCancel := chromedp.NewExecAllocator(context.Background(), opts...)
-	ctx, cancel := chromedp.NewContext(allocCtx,
-		chromedp.WithBrowserOption(chromedp.WithDialTimeout(cfg.startTimeout)))
+	ctx, cancel := chromedp.NewContext(allocCtx)
 	b := &browser{key: key, ctx: ctx, cancel: cancel, allocCancel: allocCancel, dataDir: dir}
 
 	started := make(chan error, 1)
-	go func() { started <- chromedp.Run(ctx) }()
+	go func() { started <- chromedp.Do(ctx) }()
 	select {
 	case err = <-started:
 	case <-time.After(cfg.startTimeout):

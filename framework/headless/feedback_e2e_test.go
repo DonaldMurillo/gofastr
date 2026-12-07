@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/core/render"
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 
 	"github.com/chromedp/cdproto/emulation"
 	"github.com/chromedp/chromedp"
@@ -37,14 +38,14 @@ func TestE2E_NetworkRetry2xxHidesTheBanner(t *testing.T) {
 	}
 	// Show the banner (the module's own offline visibility follows the
 	// connection report; the manual API is the test's path to "down").
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`window.__gofastr.networkStatus.reportFailure()`, nil),
-		chromedp.Evaluate(`document.getElementById('wrap').hidden = false`, nil),
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](`window.__gofastr.networkStatus.reportFailure()`),
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('wrap').hidden = false`),
 	); err != nil {
 		t.Fatal(err)
 	}
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`document.querySelector('[data-hui-network-retry]').click()`, nil),
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](`document.querySelector('[data-hui-network-retry]').click()`),
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -64,13 +65,13 @@ func TestE2E_NetworkRetryFailedProbeLeavesItShown(t *testing.T) {
 	if !pollTrue(ctx, controlsLoadedExpr(FeedbackBehaviorName)) {
 		t.Fatal("the offline banner marker never loaded headless-feedback")
 	}
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`document.getElementById('wrap').hidden = false; document.querySelector('[data-hui-network-retry]').click()`, nil),
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('wrap').hidden = false; document.querySelector('[data-hui-network-retry]').click()`),
 	); err != nil {
 		t.Fatal(err)
 	}
 	var hidden bool
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`document.getElementById('wrap').hidden`, &hidden)); err != nil {
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(`document.getElementById('wrap').hidden`, &hidden)); err != nil {
 		t.Fatal(err)
 	}
 	if hidden {
@@ -108,8 +109,8 @@ func TestE2E_NetworkRetryMarksChecking(t *testing.T) {
 		t.Fatal("the offline banner marker never loaded headless-feedback")
 	}
 	const link = `document.querySelector('[data-hui-network-retry]')`
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`document.getElementById('wrap').hidden = false; `+link+`.click()`, nil),
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('wrap').hidden = false; `+link+`.click()`),
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -117,7 +118,7 @@ func TestE2E_NetworkRetryMarksChecking(t *testing.T) {
 		link+`.getAttribute('aria-busy') === 'true'`) {
 		t.Fatal("the banner did not say data-state=\"checking\" (and the link aria-busy) while the probe ran")
 	}
-	if err := chromedp.Run(ctx, chromedp.Evaluate(link+`.click()`, nil)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](link+`.click()`)); err != nil {
 		t.Fatal(err)
 	}
 	time.Sleep(200 * time.Millisecond)
@@ -144,8 +145,8 @@ func TestE2E_RuntimeToastSaysItsTone(t *testing.T) {
 	if !pollTrue(ctx, controlsLoadedExpr(FeedbackBehaviorName)) {
 		t.Fatal("the stack marker never loaded headless-feedback")
 	}
-	if err := chromedp.Run(ctx, chromedp.Evaluate(
-		`window.__gofastr.toast({variant:'success', title:'Saved', body:'Your changes are persisted.'})`, nil)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](
+		`window.__gofastr.toast({variant:'success', title:'Saved', body:'Your changes are persisted.'})`)); err != nil {
 		t.Fatal(err)
 	}
 	if !pollTrue(ctx, `(function(){var s=document.querySelector('[data-hui-toast-stack] [data-hui-toast-tone]');`+
@@ -182,8 +183,8 @@ func TestE2E_RuntimeToastWearsTheTemplate(t *testing.T) {
 	if !pollTrue(ctx, controlsLoadedExpr(FeedbackBehaviorName)) {
 		t.Fatal("the stack marker never loaded headless-feedback")
 	}
-	if err := chromedp.Run(ctx, chromedp.Evaluate(
-		`window.__gofastr.toast({variant:'success', title:'Saved'})`, nil)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](
+		`window.__gofastr.toast({variant:'success', title:'Saved'})`)); err != nil {
 		t.Fatal(err)
 	}
 	if !pollTrue(ctx, `(function(){var r=document.querySelector('[data-hui-toast-stack] [data-hui-toast-id] [data-hui-toast]');`+
@@ -193,7 +194,7 @@ func TestE2E_RuntimeToastWearsTheTemplate(t *testing.T) {
 		` && r.querySelector('[data-hui-toast-title]').textContent==='Saved' && r.querySelector('[data-hui-toast-body]')===null`+
 		` && !!d && d.getAttribute('aria-label')==='Dismiss: Saved';})()`) {
 		var stack string
-		_ = chromedp.Run(ctx, chromedp.Evaluate(`(document.querySelector('[data-hui-toast-stack]')||{}).outerHTML || ''`, &stack))
+		_ = chromedp.Do(ctx, chromedptest.EvalInto(`(document.querySelector('[data-hui-toast-stack]')||{}).outerHTML || ''`, &stack))
 		t.Fatalf("a runtime toast did not wear the template's classes, glyph and dismiss label; the stack holds:\n%s", stack)
 	}
 }
@@ -208,11 +209,11 @@ func TestE2E_RuntimeToastAction(t *testing.T) {
 	if !pollTrue(ctx, controlsLoadedExpr(FeedbackBehaviorName)) {
 		t.Fatal("the stack marker never loaded headless-feedback")
 	}
-	if err := chromedp.Run(ctx, chromedp.Evaluate(
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](
 		`window.__gofastr.toast({variant:'success', title:'Plain'});`+
 			`window.__gofastr.toast({variant:'success', title:'Empty', action:{label:'Broken', attrs:{'data-cui-rpc':''}}});`+
 			`window.__gofastr.toast({variant:'success', title:'Deleted', action:{label:'Undo', attrs:{`+
-			`'data-cui-rpc':'/undo', 'data-cui-rpc-method':'POST', 'data-cui-rpc-signal':'result', 'onclick':'window.__bad=1', 'data-cui-signal-set':'x', 'class':'evil'}}})`, nil)); err != nil {
+			`'data-cui-rpc':'/undo', 'data-cui-rpc-method':'POST', 'data-cui-rpc-signal':'result', 'onclick':'window.__bad=1', 'data-cui-signal-set':'x', 'class':'evil'}}})`)); err != nil {
 		t.Fatal(err)
 	}
 	if !pollTrue(ctx, `(function(){var rows=document.querySelectorAll('[data-hui-toast-stack] [data-hui-toast-id]');`+
@@ -224,11 +225,11 @@ func TestE2E_RuntimeToastAction(t *testing.T) {
 		` && a.getAttribute('data-cui-rpc')==='/undo' && a.getAttribute('data-cui-rpc-method')==='POST'`+
 		` && a.getAttribute('data-cui-rpc-signal')==='result' && !a.hasAttribute('onclick') && !a.hasAttribute('data-cui-signal-set');})()`) {
 		var stack string
-		_ = chromedp.Run(ctx, chromedp.Evaluate(`(document.querySelector('[data-hui-toast-stack]')||{}).outerHTML || ''`, &stack))
+		_ = chromedp.Do(ctx, chromedptest.EvalInto(`(document.querySelector('[data-hui-toast-stack]')||{}).outerHTML || ''`, &stack))
 		t.Fatalf("the action toast did not draw one labelled button with only its rpc wiring; the stack holds:\n%s", stack)
 	}
-	if err := chromedp.Run(ctx, chromedp.Evaluate(
-		`document.querySelector('[data-hui-toast-action]').click()`, nil)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](
+		`document.querySelector('[data-hui-toast-action]').click()`)); err != nil {
 		t.Fatal(err)
 	}
 	if !pollTrue(ctx, `document.querySelectorAll('[data-hui-toast-stack] [data-hui-toast-id]').length===2`) {
@@ -261,14 +262,14 @@ func TestE2E_ToastHoldsWhileFocused(t *testing.T) {
 	// A background headless tab has no page focus, so a scripted
 	// .focus() moves activeElement without firing focusin. Emulating
 	// focus makes it fire, the way it does in a focused window.
-	if err := chromedp.Run(ctx, emulation.SetFocusEmulationEnabled(true)); err != nil {
+	if err := chromedp.Do(ctx, chromedptest.Send(emulation.SetFocusEmulationEnabled, emulation.SetFocusEmulationEnabledParams{Enabled: true})); err != nil {
 		t.Fatal(err)
 	}
 	if !pollTrue(ctx, controlsLoadedExpr(FeedbackBehaviorName)) {
 		t.Fatal("the stack marker never loaded headless-feedback")
 	}
 	var id string
-	if err := chromedp.Run(ctx, chromedp.Evaluate(
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(
 		`window.__gofastr.toast({variant:'success', title:'Deleted', ttl:600, action:{label:'Undo', attrs:{'data-cui-rpc':'/undo'}}})`, &id)); err != nil {
 		t.Fatal(err)
 	}
@@ -280,11 +281,11 @@ func TestE2E_ToastHoldsWhileFocused(t *testing.T) {
 		{`document.querySelector('[data-hui-toast-id]').dispatchEvent(new MouseEvent('mouseleave'))`, `=== window.__t1`, "a second leave armed another timer over the first"},
 	}
 	for _, s := range steps {
-		if err := chromedp.Run(ctx, chromedp.Evaluate(s.js, nil)); err != nil {
+		if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](s.js)); err != nil {
 			t.Fatal(err)
 		}
 		var ok bool
-		if err := chromedp.Run(ctx, chromedp.Evaluate(timer+` `+s.want, &ok)); err != nil {
+		if err := chromedp.Do(ctx, chromedptest.EvalInto(timer+` `+s.want, &ok)); err != nil {
 			t.Fatal(err)
 		}
 		if !ok {

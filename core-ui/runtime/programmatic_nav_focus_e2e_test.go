@@ -28,18 +28,18 @@ func TestProgrammaticNavigationLeavesFocusRingToBrowser(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			r := newDoubleClickRig(t, false, plain)
 			ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
-			if err := chromedp.Run(ctx,
+			if err := chromedp.Do(ctx,
 				chromedp.Navigate(r.srv.URL+"/"),
-				chromedp.WaitVisible(`#goA`, chromedp.ByID),
-				chromedp.Evaluate(`(() => {
+				chromedp.WaitVisible(chromedp.ID(`goA`)),
+				chromedp.Evaluate[chromedp.Void](`(() => {
   const b = document.createElement('button');
   b.id = 'prog'; b.type = 'button'; b.textContent = 'go';
   let n = 0;
   b.addEventListener('click', () => window.__gofastr.navigate(++n === 1 ? '/a' : '/b'));
   document.body.prepend(b);
-})()`, nil),
+})()`),
 				// A real CDP mouse click.
-				chromedp.Click(`#prog`, chromedp.ByID),
+				chromedp.Click(chromedp.ID(`prog`)),
 			); err != nil {
 				t.Fatalf("mouse leg: %v", err)
 			}
@@ -56,8 +56,8 @@ func TestProgrammaticNavigationLeavesFocusRingToBrowser(t *testing.T) {
 			if ring {
 				t.Error("a mouse-started programmatic navigation painted the focus ring on the swapped region")
 			}
-			if err := chromedp.Run(ctx,
-				chromedp.Focus(`#prog`, chromedp.ByID),
+			if err := chromedp.Do(ctx,
+				chromedp.Focus(chromedp.ID(`prog`)),
 				chromedp.KeyEvent(kb.Enter),
 			); err != nil {
 				t.Fatalf("keyboard leg: %v", err)

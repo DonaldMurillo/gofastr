@@ -21,17 +21,17 @@ func TestPaneURLWritesKeepQueryInPane(t *testing.T) {
 			t.Run(fmt.Sprintf("%s/replace=%t", write.name, replace), func(t *testing.T) {
 				site := startInterceptStackServer(t)
 				ctx := chromedptest.Context(t)
-				if err := chromedp.Run(ctx, chromedp.Navigate(site.srv.URL+"/list"), chromedp.WaitVisible(`#ready`, chromedp.ByID)); err != nil {
+				if err := chromedp.Do(ctx, chromedp.Navigate(site.srv.URL+"/list"), chromedp.WaitVisible(chromedp.ID(`ready`))); err != nil {
 					t.Fatal(err)
 				}
 				stackStep(t, ctx, 0)
 				if !interceptWait(ctx, `!!document.getElementById('a-sort')`) {
 					t.Fatal("record pane did not open")
 				}
-				if err := chromedp.Run(ctx,
-					chromedp.Evaluate(fmt.Sprintf(`window.__gofastr._pushURL(%s,{replace:%t})`, write.url, replace), nil),
-					chromedp.Click("#a-sort", chromedp.ByID),
-					chromedp.Poll(`location.search==='?sort=name'`, nil),
+				if err := chromedp.Do(ctx,
+					chromedp.Evaluate[chromedp.Void](fmt.Sprintf(`window.__gofastr._pushURL(%s,{replace:%t})`, write.url, replace)),
+					chromedp.Click(chromedp.ID("a-sort")),
+					chromedp.Poll[chromedp.Void](`location.search==='?sort=name'`),
 				); err != nil {
 					t.Fatal(err)
 				}
@@ -39,7 +39,7 @@ func TestPaneURLWritesKeepQueryInPane(t *testing.T) {
 				if len(snapshot.Layers) != 1 || snapshot.Main != "list-main" || !idListHas(snapshot.Layers[0].IDs, "rec-a-sorted") {
 					t.Fatalf("resolved pane URL lost its query navigation: %+v", snapshot)
 				}
-				if err := chromedp.Run(ctx, chromedp.Evaluate(`document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))`, nil)); err != nil {
+				if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))`)); err != nil {
 					t.Fatal(err)
 				}
 				if !interceptWait(ctx, `location.pathname==='/list' && !document.getElementById('cui-intercept')`) {
@@ -55,7 +55,7 @@ func TestPaneURLWritesCloseToBase(t *testing.T) {
 		t.Run(map[bool]string{false: "single", true: "nested"}[nested], func(t *testing.T) {
 			site := startInterceptStackServer(t)
 			ctx := chromedptest.Context(t)
-			if err := chromedp.Run(ctx, chromedp.Navigate(site.srv.URL+"/list"), chromedp.WaitVisible(`#ready`, chromedp.ByID)); err != nil {
+			if err := chromedp.Do(ctx, chromedp.Navigate(site.srv.URL+"/list"), chromedp.WaitVisible(chromedp.ID(`ready`))); err != nil {
 				t.Fatal(err)
 			}
 			stackStep(t, ctx, 0)
@@ -68,7 +68,7 @@ func TestPaneURLWritesCloseToBase(t *testing.T) {
 					t.Fatal("nested pane did not open")
 				}
 			}
-			if err := chromedp.Run(ctx, chromedp.Evaluate(`window.__gofastr._pushURL(location.pathname+'?page=2');window.__gofastr._pushURL(location.pathname+'?page=3');window.__gofastr._pushURL(location.pathname+'?page=4',{replace:true});document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));true`, nil)); err != nil {
+			if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`window.__gofastr._pushURL(location.pathname+'?page=2');window.__gofastr._pushURL(location.pathname+'?page=3');window.__gofastr._pushURL(location.pathname+'?page=4',{replace:true});document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));true`)); err != nil {
 				t.Fatal(err)
 			}
 			want := `location.pathname==='/list' && !document.getElementById('rec-a')`
@@ -85,15 +85,15 @@ func TestPaneURLWritesCloseToBase(t *testing.T) {
 func TestPaneURLWriteOutsideRouteNavigatesPage(t *testing.T) {
 	site := startInterceptStackServer(t)
 	ctx := chromedptest.Context(t)
-	if err := chromedp.Run(ctx, chromedp.Navigate(site.srv.URL+"/list"), chromedp.WaitVisible("#ready", chromedp.ByID)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Navigate(site.srv.URL+"/list"), chromedp.WaitVisible(chromedp.ID("ready"))); err != nil {
 		t.Fatal(err)
 	}
 	stackStep(t, ctx, 0)
-	if err := chromedp.Run(ctx,
-		chromedp.WaitVisible("#a-sort", chromedp.ByID),
-		chromedp.Evaluate(`window.__gofastr._pushURL(location.origin+'/plain?p=2')`, nil),
-		chromedp.Click("#a-sort", chromedp.ByID),
-		chromedp.Poll(`document.getElementById('plain-screen')?.textContent==='plain /rec/a?sort=name' && !document.getElementById('cui-intercept')`, nil),
+	if err := chromedp.Do(ctx,
+		chromedp.WaitVisible(chromedp.ID("a-sort")),
+		chromedp.Evaluate[chromedp.Void](`window.__gofastr._pushURL(location.origin+'/plain?p=2')`),
+		chromedp.Click(chromedp.ID("a-sort")),
+		chromedp.Poll[chromedp.Void](`document.getElementById('plain-screen')?.textContent==='plain /rec/a?sort=name' && !document.getElementById('cui-intercept')`),
 	); err != nil {
 		t.Fatal(err)
 	}

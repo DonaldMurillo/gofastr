@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/chromedp/cdproto/cdp"
 	"github.com/chromedp/cdproto/network"
 	"github.com/chromedp/chromedp"
 
@@ -91,21 +92,21 @@ for (const k of ['signalUnknownCredential', 'signalAllAcceptedCredentials', 'sig
 
 	ctx := chromedptest.Context(t)
 	enableVirtualAuthenticator(t, ctx)
-	wait := func(expr string) chromedp.Action {
-		return chromedp.Poll(expr, nil, chromedp.WithPollingTimeout(10*time.Second))
+	wait := func(expr string) chromedp.Action[chromedp.Void] {
+		return chromedp.Poll[chromedp.Void](expr, chromedp.WithPollingTimeout(10*time.Second))
 	}
 	var toasts []string
 	fail := func(step string, err error) {
 		t.Helper()
-		_ = chromedp.Run(ctx, chromedp.Evaluate(`window.toasts`, &toasts))
+		_ = chromedp.Do(ctx, chromedptest.EvalInto(`window.toasts`, &toasts))
 		t.Fatalf("%s: %v (toasts %v)", step, err, toasts)
 	}
 
 	// Add, and the store keeps the transport Chrome reported.
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(origin+"/?as=alice"),
 		wait(`!!window.__gofastr.loadedModules.passkey && !document.getElementById('add').hidden`),
-		chromedp.Click(`#add`, chromedp.ByQuery),
+		chromedp.Click(chromedp.CSS(`#add`)),
 		wait(`window.navs.length === 1`),
 	); err != nil {
 		fail("register", err)
@@ -117,12 +118,12 @@ for (const k of ['signalUnknownCredential', 'signalAllAcceptedCredentials', 'sig
 
 	// A second add from the same authenticator matches excludeCredentials;
 	// the browser's InvalidStateError gets its own message.
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(origin+"/"),
 		wait(`!!window.__gofastr.loadedModules.passkey && !document.getElementById('add').hidden`),
-		chromedp.Click(`#add`, chromedp.ByQuery),
+		chromedp.Click(chromedp.CSS(`#add`)),
 		wait(`window.toasts.length === 1`),
-		chromedp.Evaluate(`window.toasts`, &toasts),
+		chromedptest.EvalInto(`window.toasts`, &toasts),
 	); err != nil {
 		fail("second register", err)
 	}
@@ -138,7 +139,7 @@ for (const k of ['signalUnknownCredential', 'signalAllAcceptedCredentials', 'sig
 
 	// Rename, then step up: the form posts a proof the handler spends.
 	var listSignals int
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		// Stores keep whole seconds: the new session must start in a
 		// later second than the passkey for the passkey to predate it.
 		chromedp.Sleep(1100*time.Millisecond),
@@ -146,12 +147,12 @@ for (const k of ['signalUnknownCredential', 'signalAllAcceptedCredentials', 'sig
 		wait(`!!window.__gofastr.loadedModules.passkey && !document.getElementById('ren').hidden`),
 		// The page's list told the password manager what is current.
 		wait(`window.signals.some(s => s[0] === 'signalAllAcceptedCredentials')`),
-		chromedp.Evaluate(`window.signals.filter(s => s[0] === 'signalAllAcceptedCredentials' && s[1].allAcceptedCredentialIds.length === 1).length`, &listSignals),
-		chromedp.SetValue(`[data-passkey-name]`, "Work laptop", chromedp.ByQuery),
-		chromedp.Click(`#ren`, chromedp.ByQuery),
+		chromedptest.EvalInto(`window.signals.filter(s => s[0] === 'signalAllAcceptedCredentials' && s[1].allAcceptedCredentialIds.length === 1).length`, &listSignals),
+		chromedp.SetValue(chromedp.CSS(`[data-passkey-name]`), "Work laptop"),
+		chromedp.Click(chromedp.CSS(`#ren`)),
 		wait(`window.navs.length === 1`),
-		chromedp.Click(`#re`, chromedp.ByQuery),
-		chromedp.WaitReady(`#done`, chromedp.ByQuery),
+		chromedp.Click(chromedp.CSS(`#re`)),
+		chromedp.WaitReady(chromedp.CSS(`#done`)),
 	); err != nil {
 		fail("rename and reauth", err)
 	}
@@ -175,15 +176,15 @@ for (const k of ['signalUnknownCredential', 'signalAllAcceptedCredentials', 'sig
 	}
 	var ac string
 	var unknown []any
-	if err := chromedp.Run(ctx,
-		network.ClearBrowserCookies(),
+	if err := chromedp.Do(ctx,
+		chromedptest.Send(network.ClearBrowserCookies, cdp.Empty{}),
 		chromedp.Navigate(origin+"/?autofill=1"),
 		wait(`!!window.__gofastr.loadedModules.passkey && !document.getElementById('in').hidden`),
 		wait(`document.getElementById('who').autocomplete.includes('webauthn')`),
-		chromedp.AttributeValue(`#who`, "autocomplete", &ac, nil, chromedp.ByQuery),
-		chromedp.Click(`#in`, chromedp.ByQuery),
+		chromedptest.AttrInto(&ac, chromedp.AttributeValue(chromedp.CSS(`#who`), "autocomplete")),
+		chromedp.Click(chromedp.CSS(`#in`)),
 		wait(`window.signals.some(s => s[0] === 'signalUnknownCredential')`),
-		chromedp.Evaluate(`window.signals.filter(s => s[0] === 'signalUnknownCredential').map(s => s[1].credentialId)`, &unknown),
+		chromedptest.EvalInto(`window.signals.filter(s => s[0] === 'signalUnknownCredential').map(s => s[1].credentialId)`, &unknown),
 	); err != nil {
 		fail("unknown credential", err)
 	}

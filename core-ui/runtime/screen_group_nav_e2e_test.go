@@ -58,13 +58,13 @@ func TestGroupSlashlessIndexNavPreservesShell(t *testing.T) {
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 
 	var tabsSurvived bool
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/studio"),
-		chromedp.WaitVisible(`#create-screen`, chromedp.ByID),
-		chromedp.Evaluate(`document.getElementById('grouptabs').dataset.stamp = 'kept'`, nil),
-		chromedp.Click(`#tab-read`, chromedp.ByID),
-		chromedp.WaitVisible(`#read-screen`, chromedp.ByID),
-		chromedp.Evaluate(`document.getElementById('grouptabs').dataset.stamp === 'kept'`, &tabsSurvived),
+		chromedp.WaitVisible(chromedp.ID(`create-screen`)),
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('grouptabs').dataset.stamp = 'kept'`),
+		chromedp.Click(chromedp.ID(`tab-read`)),
+		chromedp.WaitVisible(chromedp.ID(`read-screen`)),
+		chromedptest.EvalInto(`document.getElementById('grouptabs').dataset.stamp === 'kept'`, &tabsSurvived),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
@@ -119,12 +119,12 @@ func TestCrossLayoutNavCopiesSSEMeta(t *testing.T) {
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 
 	var meta string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/"),
-		chromedp.WaitVisible(`#home`, chromedp.ByID),
-		chromedp.Click(`#to-app`, chromedp.ByID),
-		chromedp.WaitVisible(`#app-screen`, chromedp.ByID),
-		chromedp.Evaluate(`document.querySelector('meta[name="gofastr-sse"]')?.getAttribute('content')`, &meta),
+		chromedp.WaitVisible(chromedp.ID(`home`)),
+		chromedp.Click(chromedp.ID(`to-app`)),
+		chromedp.WaitVisible(chromedp.ID(`app-screen`)),
+		chromedptest.EvalInto(`document.querySelector('meta[name="gofastr-sse"]')?.getAttribute('content')`, &meta),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}

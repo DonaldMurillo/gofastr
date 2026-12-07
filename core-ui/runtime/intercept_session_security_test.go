@@ -63,33 +63,33 @@ func testOverlaySession(t *testing.T, status int) {
 	if status >= http.StatusBadRequest {
 		settled = `document.getElementById('path').textContent === '/rec/a'`
 	}
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(server.URL+"/list"),
-		chromedp.Poll(`!!window.__gofastr?.loadedModules?.intercept`, nil),
-		chromedp.Evaluate(`window.__gofastr.navigate('/plain')`, nil),
-		chromedp.Poll(`document.getElementById('path').textContent === '/plain'`, nil),
-		chromedp.Evaluate(`window.__gofastr.navigate('/list')`, nil),
-		chromedp.Poll(`document.getElementById('path').textContent === '/list'`, nil),
-		chromedp.Evaluate(`(() => {
+		chromedp.Poll[chromedp.Void](`!!window.__gofastr?.loadedModules?.intercept`),
+		chromedp.Evaluate[chromedp.Void](`window.__gofastr.navigate('/plain')`),
+		chromedp.Poll[chromedp.Void](`document.getElementById('path').textContent === '/plain'`),
+		chromedp.Evaluate[chromedp.Void](`window.__gofastr.navigate('/list')`),
+		chromedp.Poll[chromedp.Void](`document.getElementById('path').textContent === '/list'`),
+		chromedp.Evaluate[chromedp.Void](`(() => {
 			const meta = document.createElement('meta');
 			meta.name = 'gofastr-sse'; meta.content = '/__gofastr/sse?session=dead-token&lane=events';
 			document.head.appendChild(meta);
-		})()`, nil),
-		chromedp.Click(`#open`, chromedp.ByID),
-		chromedp.Poll(settled, nil),
+		})()`),
+		chromedp.Click(chromedp.ID(`open`)),
+		chromedp.Poll[chromedp.Void](settled),
 	); err != nil {
 		t.Fatal(err)
 	}
 	var session string
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`document.querySelector('meta[name="gofastr-sse"]').content`, &session)); err != nil {
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(`document.querySelector('meta[name="gofastr-sse"]').content`, &session)); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(session, "session=new-token&lane=events") {
 		t.Errorf("overlay retained stale session: %s", session)
 	}
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`window.__gofastr.navigate('/plain')`, nil),
-		chromedp.Poll(`document.getElementById('path').textContent === '/plain'`, nil),
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](`window.__gofastr.navigate('/plain')`),
+		chromedp.Poll[chromedp.Void](`document.getElementById('path').textContent === '/plain'`),
 	); err != nil {
 		t.Fatal(err)
 	}

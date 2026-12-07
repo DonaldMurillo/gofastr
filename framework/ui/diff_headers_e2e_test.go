@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/DonaldMurillo/gofastr/framework/ui"
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 	"github.com/chromedp/chromedp"
 )
 
@@ -15,9 +16,9 @@ func TestDiffHeadersStayOutsideHunks(t *testing.T) {
 			ctx := moduleTestCtxURL(t, server.URL)
 			var files int
 			var code []string
-			if err := chromedp.Run(ctx,
-				chromedp.Evaluate(`document.querySelectorAll('.fui-diff-viewer__file').length`, &files),
-				chromedp.Evaluate(`[...document.querySelectorAll('.fui-diff-viewer__code')].map(node => node.textContent)`, &code),
+			if err := chromedp.Do(ctx,
+				chromedptest.EvalInto(`document.querySelectorAll('.fui-diff-viewer__file').length`, &files),
+				chromedptest.EvalInto(`[...document.querySelectorAll('.fui-diff-viewer__code')].map(node => node.textContent)`, &code),
 			); err != nil {
 				t.Fatal(err)
 			}

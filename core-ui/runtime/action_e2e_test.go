@@ -106,9 +106,9 @@ func startActionSrv(t *testing.T, body string) *actionSrv {
 func actionPage(t *testing.T, s *actionSrv) context.Context {
 	t.Helper()
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(s.srv.URL+"/"),
-		chromedp.WaitVisible(`#ready`, chromedp.ByID),
+		chromedp.WaitVisible(chromedp.ID(`ready`)),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
@@ -127,9 +127,9 @@ const actionBtn = `<button type="button" id="b" data-state="idle">
 func TestActionCommitShowsTheDonePart(t *testing.T) {
 	s := startActionSrv(t, actionBtn)
 	ctx := actionPage(t, s)
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`window.__arm('b', { endpoint: '/ok', idle: document.getElementById('idle'), done: document.getElementById('done') }); document.addEventListener('action:committed', function () { window.__committed = true; }, { once: true });`, nil),
-		chromedp.Click(`#b`, chromedp.ByID),
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](`window.__arm('b', { endpoint: '/ok', idle: document.getElementById('idle'), done: document.getElementById('done') }); document.addEventListener('action:committed', function () { window.__committed = true; }, { once: true });`),
+		chromedp.Click(chromedp.ID(`b`)),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
@@ -137,10 +137,10 @@ func TestActionCommitShowsTheDonePart(t *testing.T) {
 		t.Fatal("the button never committed")
 	}
 	var doneShown, idleHidden, committed bool
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`!document.getElementById('done').hidden`, &doneShown),
-		chromedp.Evaluate(`document.getElementById('idle').hidden`, &idleHidden),
-		chromedp.Evaluate(`!!window.__committed`, &committed),
+	if err := chromedp.Do(ctx,
+		chromedptest.EvalInto(`!document.getElementById('done').hidden`, &doneShown),
+		chromedptest.EvalInto(`document.getElementById('idle').hidden`, &idleHidden),
+		chromedptest.EvalInto(`!!window.__committed`, &committed),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
@@ -161,9 +161,9 @@ func TestActionCommitShowsTheDonePart(t *testing.T) {
 func TestActionFailureRollsBackThroughError(t *testing.T) {
 	s := startActionSrv(t, actionBtn)
 	ctx := actionPage(t, s)
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`window.__arm('b', { endpoint: '/fail', idle: document.getElementById('idle'), done: document.getElementById('done') }); document.addEventListener('action:rolled-back', function () { window.__rolled = true; }, { once: true });`, nil),
-		chromedp.Click(`#b`, chromedp.ByID),
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](`window.__arm('b', { endpoint: '/fail', idle: document.getElementById('idle'), done: document.getElementById('done') }); document.addEventListener('action:rolled-back', function () { window.__rolled = true; }, { once: true });`),
+		chromedp.Click(chromedp.ID(`b`)),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
@@ -178,9 +178,9 @@ func TestActionFailureRollsBackThroughError(t *testing.T) {
 	}
 	var busyAttr string
 	var disabled bool
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`document.getElementById('b').getAttribute('aria-busy')`, &busyAttr),
-		chromedp.Evaluate(`document.getElementById('b').disabled`, &disabled),
+	if err := chromedp.Do(ctx,
+		chromedptest.EvalInto(`document.getElementById('b').getAttribute('aria-busy')`, &busyAttr),
+		chromedptest.EvalInto(`document.getElementById('b').disabled`, &disabled),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
@@ -199,10 +199,10 @@ func TestActionGroupRevokesTheSibling(t *testing.T) {
   <span id="g2i">Pro</span><span id="g2d" hidden>Pro ✓</span>
 </button>`)
 	ctx := actionPage(t, s)
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`window.__arm('g1', { endpoint: '/ok', group: 'plan', idle: document.getElementById('g1i'), done: document.getElementById('g1d') });
-            window.__arm('g2', { endpoint: '/ok', group: 'plan', idle: document.getElementById('g2i'), done: document.getElementById('g2d') });`, nil),
-		chromedp.Click(`#g2`, chromedp.ByID),
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](`window.__arm('g1', { endpoint: '/ok', group: 'plan', idle: document.getElementById('g1i'), done: document.getElementById('g1d') });
+            window.__arm('g2', { endpoint: '/ok', group: 'plan', idle: document.getElementById('g2i'), done: document.getElementById('g2d') });`),
+		chromedp.Click(chromedp.ID(`g2`)),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
@@ -210,8 +210,8 @@ func TestActionGroupRevokesTheSibling(t *testing.T) {
 		t.Fatal("the clicked button never committed")
 	}
 	var sibling string
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`document.getElementById('g1').getAttribute('data-state')`, &sibling),
+	if err := chromedp.Do(ctx,
+		chromedptest.EvalInto(`document.getElementById('g1').getAttribute('data-state')`, &sibling),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
@@ -230,9 +230,9 @@ func TestActionUntoggleReverts(t *testing.T) {
   <span id="ti" hidden>Watch</span><span id="td">Watching</span>
 </button>`)
 	ctx := actionPage(t, s)
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`window.__arm('t', { endpoint: '/ok', untoggle: '/ok', pressed: true, idle: document.getElementById('ti'), done: document.getElementById('td') }); document.addEventListener('action:untoggle', function () { window.__untoggled = true; }, { once: true });`, nil),
-		chromedp.Click(`#t`, chromedp.ByID),
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](`window.__arm('t', { endpoint: '/ok', untoggle: '/ok', pressed: true, idle: document.getElementById('ti'), done: document.getElementById('td') }); document.addEventListener('action:untoggle', function () { window.__untoggled = true; }, { once: true });`),
+		chromedp.Click(chromedp.ID(`t`)),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
@@ -241,10 +241,10 @@ func TestActionUntoggleReverts(t *testing.T) {
 	}
 	var pressed string
 	var untoggled, idleShown bool
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`document.getElementById('t').getAttribute('aria-pressed')`, &pressed),
-		chromedp.Evaluate(`!document.getElementById('ti').hidden`, &idleShown),
-		chromedp.Evaluate(`!!window.__untoggled`, &untoggled),
+	if err := chromedp.Do(ctx,
+		chromedptest.EvalInto(`document.getElementById('t').getAttribute('aria-pressed')`, &pressed),
+		chromedptest.EvalInto(`!document.getElementById('ti').hidden`, &idleShown),
+		chromedptest.EvalInto(`!!window.__untoggled`, &untoggled),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
@@ -265,10 +265,10 @@ func TestActionUntoggleReverts(t *testing.T) {
 func TestActionDoubleBindFiresOneRequest(t *testing.T) {
 	s := startActionSrv(t, actionBtn)
 	ctx := actionPage(t, s)
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`window.__arm('b', { endpoint: '/ok', idle: document.getElementById('idle'), done: document.getElementById('done') });
-            window.__arm('b', { endpoint: '/ok', idle: document.getElementById('idle'), done: document.getElementById('done') });`, nil),
-		chromedp.Click(`#b`, chromedp.ByID),
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](`window.__arm('b', { endpoint: '/ok', idle: document.getElementById('idle'), done: document.getElementById('done') });
+            window.__arm('b', { endpoint: '/ok', idle: document.getElementById('idle'), done: document.getElementById('done') });`),
+		chromedp.Click(chromedp.ID(`b`)),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
@@ -287,9 +287,9 @@ func TestActionDoubleBindFiresOneRequest(t *testing.T) {
 func TestActionRebindAfterSwap(t *testing.T) {
 	s := startActionSrv(t, `<div id="region">`+actionBtn+`</div>`)
 	ctx := actionPage(t, s)
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`window.__arm('b', { endpoint: '/fail', idle: document.getElementById('idle'), done: document.getElementById('done') });`, nil),
-		chromedp.Click(`#b`, chromedp.ByID),
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](`window.__arm('b', { endpoint: '/fail', idle: document.getElementById('idle'), done: document.getElementById('done') });`),
+		chromedp.Click(chromedp.ID(`b`)),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
@@ -299,10 +299,10 @@ func TestActionRebindAfterSwap(t *testing.T) {
 	// Replace the whole region, bind the new button to the good
 	// endpoint, click it, and let the OLD button's 600ms timer fire
 	// after the swap: the new button must still be committed.
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`document.getElementById('region').innerHTML = '<button type="button" id="b2" data-state="idle"><span id="i2">Go</span><span id="d2" hidden>Gone</span></button>';
-            window.__arm('b2', { endpoint: '/ok', idle: document.getElementById('i2'), done: document.getElementById('d2') });`, nil),
-		chromedp.Click(`#b2`, chromedp.ByID),
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('region').innerHTML = '<button type="button" id="b2" data-state="idle"><span id="i2">Go</span><span id="d2" hidden>Gone</span></button>';
+            window.__arm('b2', { endpoint: '/ok', idle: document.getElementById('i2'), done: document.getElementById('d2') });`),
+		chromedp.Click(chromedp.ID(`b2`)),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
@@ -311,8 +311,8 @@ func TestActionRebindAfterSwap(t *testing.T) {
 	}
 	time.Sleep(700 * time.Millisecond)
 	var state string
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`document.getElementById('b2').getAttribute('data-state')`, &state),
+	if err := chromedp.Do(ctx,
+		chromedptest.EvalInto(`document.getElementById('b2').getAttribute('data-state')`, &state),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
@@ -326,9 +326,9 @@ func TestActionRebindAfterSwap(t *testing.T) {
 func TestActionRequestRefusesCrossOrigin(t *testing.T) {
 	s := startActionSrv(t, actionBtn)
 	ctx := actionPage(t, s)
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`window.__gofastr.action.request('https://elsewhere.example/mutate', 'POST')
-            .then(function (ok) { window.__cross = ok; });`, nil),
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](`window.__gofastr.action.request('https://elsewhere.example/mutate', 'POST')
+            .then(function (ok) { window.__cross = ok; });`),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
@@ -336,7 +336,7 @@ func TestActionRequestRefusesCrossOrigin(t *testing.T) {
 		t.Fatal("a cross-origin request did not resolve false")
 	}
 	var raw string
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`JSON.stringify(window.__fetches)`, &raw)); err != nil {
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(`JSON.stringify(window.__fetches)`, &raw)); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
 	if raw != "[]" {
@@ -351,9 +351,9 @@ func TestActionRequestRefusesCrossOrigin(t *testing.T) {
 func TestActionPendingIgnoresReentryAndKeepsDisabledAlone(t *testing.T) {
 	s := startActionSrv(t, actionBtn)
 	ctx := actionPage(t, s)
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`window.__arm('b', { endpoint: '/slow', idle: document.getElementById('idle'), done: document.getElementById('done') })`, nil),
-		chromedp.Click(`#b`, chromedp.ByID),
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](`window.__arm('b', { endpoint: '/slow', idle: document.getElementById('idle'), done: document.getElementById('done') })`),
+		chromedp.Click(chromedp.ID(`b`)),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
@@ -365,9 +365,9 @@ func TestActionPendingIgnoresReentryAndKeepsDisabledAlone(t *testing.T) {
 		Disabled bool   `json:"disabled"`
 		Focused  bool   `json:"focused"`
 	}
-	if err := chromedp.Run(ctx,
-		chromedp.Click(`#b`, chromedp.ByID),
-		chromedp.Evaluate(`(() => { const b = document.getElementById('b'); return { busy: b.getAttribute('aria-busy'), disabled: b.disabled, focused: document.activeElement === b }; })()`, &probe),
+	if err := chromedp.Do(ctx,
+		chromedp.Click(chromedp.ID(`b`)),
+		chromedptest.EvalInto(`(() => { const b = document.getElementById('b'); return { busy: b.getAttribute('aria-busy'), disabled: b.disabled, focused: document.activeElement === b }; })()`, &probe),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
@@ -393,16 +393,16 @@ func TestActionGroupFailureRestoresTheSibling(t *testing.T) {
   <span id="g2i">Pro</span><span id="g2d" hidden>Pro ✓</span>
 </button>`)
 	ctx := actionPage(t, s)
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`window.__arm('g1', { endpoint: '/ok', group: 'plan', idle: document.getElementById('g1i'), done: document.getElementById('g1d') });
-            window.__arm('g2', { endpoint: '/fail', group: 'plan', idle: document.getElementById('g2i'), done: document.getElementById('g2d') });`, nil),
-		chromedp.Click(`#g2`, chromedp.ByID),
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](`window.__arm('g1', { endpoint: '/ok', group: 'plan', idle: document.getElementById('g1i'), done: document.getElementById('g1d') });
+            window.__arm('g2', { endpoint: '/fail', group: 'plan', idle: document.getElementById('g2i'), done: document.getElementById('g2d') });`),
+		chromedp.Click(chromedp.ID(`g2`)),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
 	if !pollTrue(ctx, `document.getElementById('g2').getAttribute('data-state') === 'idle' && document.getElementById('g1').getAttribute('data-state') === 'committed'`) {
 		var states string
-		chromedp.Run(ctx, chromedp.Evaluate(`document.getElementById('g1').getAttribute('data-state') + '/' + document.getElementById('g2').getAttribute('data-state')`, &states))
+		chromedp.Do(ctx, chromedptest.EvalInto(`document.getElementById('g1').getAttribute('data-state') + '/' + document.getElementById('g2').getAttribute('data-state')`, &states))
 		t.Fatalf("after a failed commit the states were %s, want the sibling committed again and the clicked button idle", states)
 	}
 	if n := s.fail.Load(); n != 1 || s.ok.Load() != 0 {
@@ -426,11 +426,11 @@ func TestActionGroupConcurrentClicksConvergeOnOne(t *testing.T) {
 	ctx := actionPage(t, s)
 	// /slow holds both requests open, so the two clicks land while both
 	// buttons are pending — the race the settlement-time revoke closes.
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`window.__arm('g1', { endpoint: '/slow', group: 'plan', pressed: true, idle: document.getElementById('g1i'), done: document.getElementById('g1d') });
-            window.__arm('g2', { endpoint: '/slow', group: 'plan', pressed: true, idle: document.getElementById('g2i'), done: document.getElementById('g2d') });`, nil),
-		chromedp.Click(`#g1`, chromedp.ByID),
-		chromedp.Click(`#g2`, chromedp.ByID),
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](`window.__arm('g1', { endpoint: '/slow', group: 'plan', pressed: true, idle: document.getElementById('g1i'), done: document.getElementById('g1d') });
+            window.__arm('g2', { endpoint: '/slow', group: 'plan', pressed: true, idle: document.getElementById('g2i'), done: document.getElementById('g2d') });`),
+		chromedp.Click(chromedp.ID(`g1`)),
+		chromedp.Click(chromedp.ID(`g2`)),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
@@ -443,7 +443,7 @@ func TestActionGroupConcurrentClicksConvergeOnOne(t *testing.T) {
   return s.indexOf('pending') === -1 && s.filter(function (v) { return v === 'committed'; }).length >= 1;
 })()`) {
 		var states string
-		chromedp.Run(ctx, chromedp.Evaluate(`document.getElementById('g1').getAttribute('data-state') + '/' + document.getElementById('g2').getAttribute('data-state')`, &states))
+		chromedp.Do(ctx, chromedptest.EvalInto(`document.getElementById('g1').getAttribute('data-state') + '/' + document.getElementById('g2').getAttribute('data-state')`, &states))
 		t.Fatalf("after two concurrent commits the states were %s, want both settled with one committed", states)
 	}
 	var probe struct {
@@ -451,8 +451,8 @@ func TestActionGroupConcurrentClicksConvergeOnOne(t *testing.T) {
 		Other     string `json:"other"`
 		Pressed   int    `json:"pressed"`
 	}
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`(() => {
+	if err := chromedp.Do(ctx,
+		chromedptest.EvalInto(`(() => {
   const a = document.getElementById('g1'), b = document.getElementById('g2');
   const c = a.getAttribute('data-state') === 'committed' ? a : b;
   const o = c === a ? b : a;
@@ -483,10 +483,10 @@ func TestActionUntoggleFailureStaysCommittedQuietly(t *testing.T) {
   <span id="ti" hidden>Watch</span><span id="td">Watching</span>
 </button>`)
 	ctx := actionPage(t, s)
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`window.__arm('t', { endpoint: '/ok', untoggle: '/fail', pressed: true, idle: document.getElementById('ti'), done: document.getElementById('td') });
-            document.addEventListener('action:rolled-back', function () { window.__rolledBack = true; }, { once: true });`, nil),
-		chromedp.Click(`#t`, chromedp.ByID),
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](`window.__arm('t', { endpoint: '/ok', untoggle: '/fail', pressed: true, idle: document.getElementById('ti'), done: document.getElementById('td') });
+            document.addEventListener('action:rolled-back', function () { window.__rolledBack = true; }, { once: true });`),
+		chromedp.Click(chromedp.ID(`t`)),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
@@ -498,8 +498,8 @@ func TestActionUntoggleFailureStaysCommittedQuietly(t *testing.T) {
 		Pressed string `json:"pressed"`
 		Rolled  bool   `json:"rolled"`
 	}
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`(() => { const b = document.getElementById('t'); return { state: b.getAttribute('data-state'), pressed: b.getAttribute('aria-pressed'), rolled: !!window.__rolledBack }; })()`, &probe),
+	if err := chromedp.Do(ctx,
+		chromedptest.EvalInto(`(() => { const b = document.getElementById('t'); return { state: b.getAttribute('data-state'), pressed: b.getAttribute('aria-pressed'), rolled: !!window.__rolledBack }; })()`, &probe),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
@@ -531,14 +531,14 @@ func TestActionRefusedUntoggleStillConvergesTheGroup(t *testing.T) {
   <span id="bi">Pro</span><span id="bd" hidden>Pro ✓</span>
 </button>`)
 	ctx := actionPage(t, s)
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`window.__arm('a', { endpoint: '/ok', untoggle: '/slowfail', group: 'plan', pressed: true, idle: document.getElementById('ai'), done: document.getElementById('ad') });
-            window.__arm('b', { endpoint: '/ok', group: 'plan', pressed: true, idle: document.getElementById('bi'), done: document.getElementById('bd') });`, nil),
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](`window.__arm('a', { endpoint: '/ok', untoggle: '/slowfail', group: 'plan', pressed: true, idle: document.getElementById('ai'), done: document.getElementById('ad') });
+            window.__arm('b', { endpoint: '/ok', group: 'plan', pressed: true, idle: document.getElementById('bi'), done: document.getElementById('bd') });`),
 		// a's untoggle is in flight (pending) when b is clicked, so b's
 		// click-time and settlement revokes both skip a; then a's
 		// untoggle is refused and a returns to committed.
-		chromedp.Click(`#a`, chromedp.ByID),
-		chromedp.Click(`#b`, chromedp.ByID),
+		chromedp.Click(chromedp.ID(`a`)),
+		chromedp.Click(chromedp.ID(`b`)),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
@@ -553,7 +553,7 @@ func TestActionRefusedUntoggleStillConvergesTheGroup(t *testing.T) {
 		B       string `json:"b"`
 		Pressed int    `json:"pressed"`
 	}
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`(() => {
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(`(() => {
   const a = document.getElementById('a'), b = document.getElementById('b');
   return { a: a.getAttribute('data-state'), b: b.getAttribute('data-state'),
            pressed: (a.getAttribute('aria-pressed') === 'true') + (b.getAttribute('aria-pressed') === 'true') };
@@ -578,22 +578,22 @@ func TestActionSettlementOfADetachedMemberRevokesNothing(t *testing.T) {
   <span id="oi">Starter</span><span id="od" hidden>Starter ✓</span>
 </button></div>`)
 	ctx := actionPage(t, s)
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`window.__arm('old', { endpoint: '/slow', group: 'plan', pressed: true, idle: document.getElementById('oi'), done: document.getElementById('od') });`, nil),
-		chromedp.Click(`#old`, chromedp.ByID),
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](`window.__arm('old', { endpoint: '/slow', group: 'plan', pressed: true, idle: document.getElementById('oi'), done: document.getElementById('od') });`),
+		chromedp.Click(chromedp.ID(`old`)),
 		// The swap: the old member leaves mid-flight, a new one arrives
 		// already committed and joins the same group.
-		chromedp.Evaluate(`(() => {
+		chromedp.Evaluate[chromedp.Void](`(() => {
   document.getElementById('grp').innerHTML = '<button type="button" id="fresh" data-state="committed" aria-pressed="true"><span id="fi" hidden>Pro</span><span id="fd">Pro ✓</span></button>';
   window.__arm('fresh', { endpoint: '/ok', group: 'plan', pressed: true, idle: document.getElementById('fi'), done: document.getElementById('fd') });
-})()`, nil),
+})()`),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
 	// Past the slow route's settlement.
 	time.Sleep(1100 * time.Millisecond)
 	var state string
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`document.getElementById('fresh').getAttribute('data-state')`, &state)); err != nil {
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(`document.getElementById('fresh').getAttribute('data-state')`, &state)); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
 	if state != "committed" {
@@ -619,23 +619,23 @@ func TestActionRefusalKeepsALaterCommit(t *testing.T) {
   <span id="g3i">Team</span><span id="g3d" hidden>Team ✓</span>
 </button>`)
 	ctx := actionPage(t, s)
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`window.__arm('g1', { endpoint: '/ok', group: 'plan', idle: document.getElementById('g1i'), done: document.getElementById('g1d') });
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](`window.__arm('g1', { endpoint: '/ok', group: 'plan', idle: document.getElementById('g1i'), done: document.getElementById('g1d') });
             window.__arm('g2', { endpoint: '/slowfail', group: 'plan', idle: document.getElementById('g2i'), done: document.getElementById('g2d') });
-            window.__arm('g3', { endpoint: '/ok', group: 'plan', idle: document.getElementById('g3i'), done: document.getElementById('g3d') });`, nil),
-		chromedp.Click(`#g2`, chromedp.ByID),
-		chromedp.Click(`#g3`, chromedp.ByID),
+            window.__arm('g3', { endpoint: '/ok', group: 'plan', idle: document.getElementById('g3i'), done: document.getElementById('g3d') });`),
+		chromedp.Click(chromedp.ID(`g2`)),
+		chromedp.Click(chromedp.ID(`g3`)),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
 	const states = `['g1','g2','g3'].map(function (id) { return document.getElementById(id).getAttribute('data-state'); }).join('/')`
 	if !pollTrue(ctx, `(() => { const s = `+states+`; return s.indexOf('pending') === -1 && s.indexOf('error') === -1 && s.split('/')[1] === 'idle'; })()`) {
 		var got string
-		chromedp.Run(ctx, chromedp.Evaluate(states, &got))
+		chromedp.Do(ctx, chromedptest.EvalInto(states, &got))
 		t.Fatalf("the refused member never settled back to idle: %s", got)
 	}
 	var got string
-	if err := chromedp.Run(ctx, chromedp.Evaluate(states, &got)); err != nil {
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(states, &got)); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
 	if got != "idle/idle/committed" {

@@ -11,8 +11,8 @@ func TestPageHeadRejectsUnsafeMetadata(t *testing.T) {
 	base := widgetHelpersServer(t, `<meta name="csrf-token" content="old">`)
 	ctx := chromedptest.Context(t)
 	var safe bool
-	if err := chromedp.Run(ctx, chromedp.Navigate(base), chromedp.Poll(`!!window.__gofastr?._applyDocShell`, nil),
-		chromedp.Evaluate(`(()=>{
+	if err := chromedp.Do(ctx, chromedp.Navigate(base), chromedp.Poll[chromedp.Void](`!!window.__gofastr?._applyDocShell`),
+		chromedptest.EvalInto(`(()=>{
 const carrier=document.createElement('template');
 carrier.setAttribute('data-cui-page-head', '<meta data-cui-page-meta name="description" content="new" onclick="bad()"><meta data-cui-page-meta property="og:title" content="safe"><meta data-cui-page-meta content="unnamed"><meta data-cui-page-meta name="refresh" http-equiv="refresh" content="0;url=/bad"><link data-cui-page-meta rel="alternate" href="javascript:bad()"><link data-cui-page-meta rel="invalid" href="http://["><link data-cui-page-meta rel="canonical" href="/safe" onload="bad()"><meta name="csrf-token" content="new" onclick="bad()">');
 window.__gofastr._applyDocShell(carrier);

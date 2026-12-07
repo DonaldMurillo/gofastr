@@ -133,14 +133,14 @@ func TestGeneratedEntityFormInvalidatesScreens(t *testing.T) {
 		out, _ := os.ReadFile(filepath.Join(dir, "server.log"))
 		t.Fatalf("app not ready: %s", out)
 	}
-	if err := chromedp.Run(ctx, chromedp.Navigate(base+"/"), chromedp.Poll(`!!window.__gofastr?.navigate`, nil), chromedp.Evaluate(`window.__freshnessDocument = true`, nil)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Navigate(base+"/"), chromedp.Poll[chromedp.Void](`!!window.__gofastr?.navigate`), chromedp.Evaluate[chromedp.Void](`window.__freshnessDocument = true`)); err != nil {
 		t.Fatal(err)
 	}
 	var evictions int
-	if err := chromedp.Run(ctx,
-		chromedp.Click(`a[href="/notes/new"]`, chromedp.ByQuery),
-		chromedp.WaitVisible(`input[name="title"]`, chromedp.ByQuery),
-		chromedp.Evaluate(`(() => {
+	if err := chromedp.Do(ctx,
+		chromedp.Click(chromedp.CSS(`a[href="/notes/new"]`)),
+		chromedp.WaitVisible(chromedp.CSS(`input[name="title"]`)),
+		chromedp.Evaluate[chromedp.Void](`(() => {
 			window.__freshnessEvictions = [];
 			const invalidate = __gofastr.invalidate.bind(__gofastr);
 			__gofastr.invalidate = (...paths) => { __freshnessEvictions.push(paths); invalidate(...paths); };
@@ -148,12 +148,12 @@ func TestGeneratedEntityFormInvalidatesScreens(t *testing.T) {
 			__gofastr.fetch = (...args) => fetch(...args).then(r => { if (r.status >= 400) window.__freshnessRejected = r.status; return r; });
 			document.querySelector('form[data-entity-form="notes"]').noValidate = true;
 			document.querySelector('input[name="title"]').removeAttribute('required');
-		})()`, nil),
-		chromedp.Click(`form[data-entity-form="notes"] button[type="submit"]`, chromedp.ByQuery),
-		chromedp.Poll(`window.__freshnessRejected >= 400 && document.querySelector('form[data-entity-form="notes"]').getAttribute('aria-busy') !== 'true'`, nil),
-		chromedp.Evaluate(`__freshnessEvictions.length`, &evictions),
-		chromedp.Evaluate(`history.back()`, nil),
-		chromedp.WaitVisible(`a[href="/notes/new"]`, chromedp.ByQuery),
+		})()`),
+		chromedp.Click(chromedp.CSS(`form[data-entity-form="notes"] button[type="submit"]`)),
+		chromedp.Poll[chromedp.Void](`window.__freshnessRejected >= 400 && document.querySelector('form[data-entity-form="notes"]').getAttribute('aria-busy') !== 'true'`),
+		chromedptest.EvalInto(`__freshnessEvictions.length`, &evictions),
+		chromedp.Evaluate[chromedp.Void](`history.back()`),
+		chromedp.WaitVisible(chromedp.CSS(`a[href="/notes/new"]`)),
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -162,38 +162,38 @@ func TestGeneratedEntityFormInvalidatesScreens(t *testing.T) {
 	}
 	for i := 1; i <= 2; i++ {
 		name := fmt.Sprintf("fresh-row-%d", i)
-		err := chromedp.Run(ctx,
-			chromedp.Evaluate(`__gofastr.navigate('/mirror')`, nil),
-			chromedp.Poll(`location.pathname === '/mirror' && !document.documentElement.hasAttribute('aria-busy')`, nil),
-			chromedp.Evaluate(`__gofastr.navigate('/')`, nil),
-			chromedp.WaitVisible(`a[href="/notes/new"]`, chromedp.ByQuery),
-			chromedp.Click(`a[href="/notes/new"]`, chromedp.ByQuery),
-			chromedp.WaitVisible(`input[name="title"]`, chromedp.ByQuery),
-			chromedp.SendKeys(`input[name="title"]`, name, chromedp.ByQuery),
-			chromedp.Click(`form[data-entity-form="notes"] button[type="submit"]`, chromedp.ByQuery),
-			chromedp.Poll(`document.querySelector('input[name="title"]')?.value === '' && !document.querySelector('form[aria-busy="true"]')`, nil),
-			chromedp.Evaluate(`history.back()`, nil),
-			chromedp.WaitVisible(`a[href="/notes/new"]`, chromedp.ByQuery),
+		err := chromedp.Do(ctx,
+			chromedp.Evaluate[chromedp.Void](`__gofastr.navigate('/mirror')`),
+			chromedp.Poll[chromedp.Void](`location.pathname === '/mirror' && !document.documentElement.hasAttribute('aria-busy')`),
+			chromedp.Evaluate[chromedp.Void](`__gofastr.navigate('/')`),
+			chromedp.WaitVisible(chromedp.CSS(`a[href="/notes/new"]`)),
+			chromedp.Click(chromedp.CSS(`a[href="/notes/new"]`)),
+			chromedp.WaitVisible(chromedp.CSS(`input[name="title"]`)),
+			chromedp.SendKeys(chromedp.CSS(`input[name="title"]`), name),
+			chromedp.Click(chromedp.CSS(`form[data-entity-form="notes"] button[type="submit"]`)),
+			chromedp.Poll[chromedp.Void](`document.querySelector('input[name="title"]')?.value === '' && !document.querySelector('form[aria-busy="true"]')`),
+			chromedp.Evaluate[chromedp.Void](`history.back()`),
+			chromedp.WaitVisible(chromedp.CSS(`a[href="/notes/new"]`)),
 		)
 		if err != nil {
 			t.Fatal(err)
 		}
 		var text string
-		if err := chromedp.Run(ctx, chromedp.Text("main", &text)); err != nil {
+		if err := chromedp.Do(ctx, chromedptest.Into(&text, chromedp.Text("main"))); err != nil {
 			t.Fatal(err)
 		}
 		if !strings.Contains(text, name) {
 			t.Fatalf("home after authored create shows stale rows: missing %q in %q", name, text)
 		}
-		if err := chromedp.Run(ctx, chromedp.Evaluate(`__gofastr.navigate('/mirror')`, nil), chromedp.Poll(`location.pathname === '/mirror' && document.querySelector('main').textContent.includes(`+fmt.Sprintf("%q", name)+`)`, nil)); err != nil {
+		if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`__gofastr.navigate('/mirror')`), chromedp.Poll[chromedp.Void](`location.pathname === '/mirror' && document.querySelector('main').textContent.includes(`+fmt.Sprintf("%q", name)+`)`)); err != nil {
 			t.Fatalf("second cached screen stayed stale: %v", err)
 		}
-		if err := chromedp.Run(ctx, chromedp.Evaluate(`__gofastr.navigate('/')`, nil), chromedp.WaitVisible(`a[href="/notes/new"]`, chromedp.ByQuery)); err != nil {
+		if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`__gofastr.navigate('/')`), chromedp.WaitVisible(chromedp.CSS(`a[href="/notes/new"]`))); err != nil {
 			t.Fatal(err)
 		}
 	}
 	var sameDocument bool
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`window.__freshnessDocument === true`, &sameDocument)); err != nil || !sameDocument {
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(`window.__freshnessDocument === true`, &sameDocument)); err != nil || !sameDocument {
 		t.Fatalf("create caused a full reload: sameDocument=%v, err=%v", sameDocument, err)
 	}
 }

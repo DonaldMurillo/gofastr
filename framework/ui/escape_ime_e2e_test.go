@@ -65,14 +65,14 @@ func TestIMEKeepsEscapeConsumers(t *testing.T) {
 					width = 1280
 				}
 				var preserved bool
-				if err := chromedp.Run(ctx,
-					emulation.SetDeviceMetricsOverride(width, 844, 1, false),
+				if err := chromedp.Do(ctx,
+					chromedptest.Send(emulation.SetDeviceMetricsOverride, emulation.SetDeviceMetricsOverrideParams{Width: width, Height: 844, DeviceScaleFactor: 1, Mobile: false}),
 					chromedp.Navigate(server.URL),
-					chromedp.Evaluate(fmt.Sprintf(`window.__gofastr.loadModule(%q)`, fixture.module), nil, chromedp.EvalAsValue),
-					chromedp.Poll(fmt.Sprintf(`!!window.__gofastr.loadedModules[%q]`, fixture.module), nil),
-					chromedp.Focus(fixture.selector), chromedp.Evaluate(fixture.setup, nil),
-					chromedp.Poll(fixture.kept, nil),
-					chromedp.Evaluate(fmt.Sprintf(`(() => {
+					chromedp.Evaluate[chromedp.Void](fmt.Sprintf(`window.__gofastr.loadModule(%q)`, fixture.module), chromedp.EvalAsValue),
+					chromedp.Poll[chromedp.Void](fmt.Sprintf(`!!window.__gofastr.loadedModules[%q]`, fixture.module)),
+					chromedp.Focus(fixture.selector), chromedp.Evaluate[chromedp.Void](fixture.setup),
+					chromedp.Poll[chromedp.Void](fixture.kept),
+					chromedptest.EvalInto(fmt.Sprintf(`(() => {
 						const event = new KeyboardEvent('keydown', {key: 'Escape', bubbles: true, cancelable: true, %s});
 						document.activeElement.dispatchEvent(event);
 						return !event.defaultPrevented && (%s);
@@ -83,7 +83,7 @@ func TestIMEKeepsEscapeConsumers(t *testing.T) {
 				if !preserved {
 					t.Fatal("Escape consumer answered an IME key")
 				}
-				if err := chromedp.Run(ctx, chromedp.KeyEvent(kb.Escape), chromedp.Poll(fixture.closed, nil)); err != nil {
+				if err := chromedp.Do(ctx, chromedp.KeyEvent(kb.Escape), chromedp.Poll[chromedp.Void](fixture.closed)); err != nil {
 					t.Fatal(err)
 				}
 			})

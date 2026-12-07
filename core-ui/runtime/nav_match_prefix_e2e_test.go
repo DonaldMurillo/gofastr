@@ -76,14 +76,14 @@ func TestMatchPrefixCanonicalHrefOnDescendant(t *testing.T) {
 	ctx := chromedptest.Context(t)
 
 	var docs, blog, old, home string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/docs/getting-started"),
-		chromedp.WaitVisible(`#docs`, chromedp.ByID),
-		chromedp.Poll(`typeof window.__gofastr?._updateActiveLink === 'function'`, nil),
-		chromedp.Evaluate(`document.getElementById('docs').getAttribute('aria-current')`, &docs),
-		chromedp.Evaluate(`document.getElementById('blog').getAttribute('aria-current')`, &blog),
-		chromedp.Evaluate(`document.getElementById('docsold').getAttribute('aria-current')`, &old),
-		chromedp.Evaluate(`document.getElementById('home').getAttribute('aria-current')`, &home),
+		chromedp.WaitVisible(chromedp.ID(`docs`)),
+		chromedp.Poll[chromedp.Void](`typeof window.__gofastr?._updateActiveLink === 'function'`),
+		chromedptest.EvalInto(`document.getElementById('docs').getAttribute('aria-current')`, &docs),
+		chromedptest.EvalInto(`document.getElementById('blog').getAttribute('aria-current')`, &blog),
+		chromedptest.EvalInto(`document.getElementById('docsold').getAttribute('aria-current')`, &old),
+		chromedptest.EvalInto(`document.getElementById('home').getAttribute('aria-current')`, &home),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
@@ -109,11 +109,11 @@ func TestMatchPrefixMatchesOwnPage(t *testing.T) {
 	ctx := chromedptest.Context(t)
 
 	var docs, blog string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/docs"),
-		chromedp.WaitVisible(`#docs`, chromedp.ByID),
-		chromedp.Poll(`typeof window.__gofastr?._updateActiveLink === 'function'`, nil),
-		chromedp.Evaluate(`document.getElementById('docs').getAttribute('aria-current')`, &docs),
+		chromedp.WaitVisible(chromedp.ID(`docs`)),
+		chromedp.Poll[chromedp.Void](`typeof window.__gofastr?._updateActiveLink === 'function'`),
+		chromedptest.EvalInto(`document.getElementById('docs').getAttribute('aria-current')`, &docs),
 	); err != nil {
 		t.Fatalf("chromedp /docs: %v", err)
 	}
@@ -121,11 +121,11 @@ func TestMatchPrefixMatchesOwnPage(t *testing.T) {
 		t.Errorf(`href="/docs" must be active on /docs, got aria-current=%q`, docs)
 	}
 
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/blog"),
-		chromedp.WaitVisible(`#blog`, chromedp.ByID),
-		chromedp.Poll(`typeof window.__gofastr?._updateActiveLink === 'function'`, nil),
-		chromedp.Evaluate(`document.getElementById('blog').getAttribute('aria-current')`, &blog),
+		chromedp.WaitVisible(chromedp.ID(`blog`)),
+		chromedp.Poll[chromedp.Void](`typeof window.__gofastr?._updateActiveLink === 'function'`),
+		chromedptest.EvalInto(`document.getElementById('blog').getAttribute('aria-current')`, &blog),
 	); err != nil {
 		t.Fatalf("chromedp /blog: %v", err)
 	}
@@ -142,12 +142,12 @@ func TestMatchPrefixTrailingSlashPath(t *testing.T) {
 	ctx := chromedptest.Context(t)
 
 	var docs, old string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/docs/"),
-		chromedp.WaitVisible(`#docs`, chromedp.ByID),
-		chromedp.Poll(`typeof window.__gofastr?._updateActiveLink === 'function'`, nil),
-		chromedp.Evaluate(`document.getElementById('docs').getAttribute('aria-current')`, &docs),
-		chromedp.Evaluate(`document.getElementById('docsold').getAttribute('aria-current')`, &old),
+		chromedp.WaitVisible(chromedp.ID(`docs`)),
+		chromedp.Poll[chromedp.Void](`typeof window.__gofastr?._updateActiveLink === 'function'`),
+		chromedptest.EvalInto(`document.getElementById('docs').getAttribute('aria-current')`, &docs),
+		chromedptest.EvalInto(`document.getElementById('docsold').getAttribute('aria-current')`, &old),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
@@ -167,18 +167,18 @@ func TestMatchPrefixAfterClientNav(t *testing.T) {
 
 	var docs, path string
 	var sameDocument bool
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/"),
-		chromedp.WaitVisible(`#deep`, chromedp.ByID),
-		chromedp.Poll(`typeof window.__gofastr?._updateActiveLink === 'function'`, nil),
-		chromedp.Evaluate(`window.__prefixNavSentinel = true`, nil),
+		chromedp.WaitVisible(chromedp.ID(`deep`)),
+		chromedp.Poll[chromedp.Void](`typeof window.__gofastr?._updateActiveLink === 'function'`),
+		chromedp.Evaluate[chromedp.Void](`window.__prefixNavSentinel = true`),
 		// #deep points at a descendant of /docs and is NOT itself a nav
 		// item, so only the prefix rule can light #docs up.
-		chromedp.Click(`#deep`, chromedp.ByID),
-		chromedp.Poll(`location.pathname === '/docs/getting-started' && document.getElementById('docs')?.getAttribute('aria-current') === 'page'`, nil),
-		chromedp.Evaluate(`location.pathname`, &path),
-		chromedp.Evaluate(`document.getElementById('docs').getAttribute('aria-current')`, &docs),
-		chromedp.Evaluate(`window.__prefixNavSentinel === true`, &sameDocument),
+		chromedp.Click(chromedp.ID(`deep`)),
+		chromedp.Poll[chromedp.Void](`location.pathname === '/docs/getting-started' && document.getElementById('docs')?.getAttribute('aria-current') === 'page'`),
+		chromedptest.EvalInto(`location.pathname`, &path),
+		chromedptest.EvalInto(`document.getElementById('docs').getAttribute('aria-current')`, &docs),
+		chromedptest.EvalInto(`window.__prefixNavSentinel === true`, &sameDocument),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
@@ -201,12 +201,12 @@ func TestMatchPrefixAttributeValueWinsOverHref(t *testing.T) {
 	ctx := chromedptest.Context(t)
 
 	var state map[string]any
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/projects/billing/issues/42"),
-		chromedp.WaitVisible(`#ov`, chromedp.ByID),
+		chromedp.WaitVisible(chromedp.ID(`ov`)),
 		// The idle-loaded activelink module's initial pass.
-		chromedp.Poll(`typeof window.__gofastr?._updateActiveLink === 'function'`, nil),
-		chromedp.Evaluate(`(() => ({
+		chromedp.Poll[chromedp.Void](`typeof window.__gofastr?._updateActiveLink === 'function'`),
+		chromedptest.EvalInto(`(() => ({
 			ov: document.getElementById('ov').getAttribute('aria-current'),
 			ovActive: document.getElementById('ov').classList.contains('active'),
 			other: document.getElementById('other').getAttribute('aria-current'),

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/internal/browserpath"
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 	"github.com/chromedp/chromedp"
 )
 
@@ -56,7 +57,7 @@ func TestBrokerFollowsSwappedMarkers(t *testing.T) {
 	defer srv.Close()
 	alloc, cancelAlloc := chromedp.NewExecAllocator(context.Background(), append(chromedp.DefaultExecAllocatorOptions[:], chromedp.ExecPath(path), chromedp.NoSandbox, chromedp.WSURLReadTimeout(90*time.Second))...)
 	defer cancelAlloc()
-	browser, cancelBrowser := chromedp.NewContext(alloc, chromedp.WithBrowserOption(chromedp.WithDialTimeout(90*time.Second)))
+	browser, cancelBrowser := chromedp.NewContext(alloc)
 	defer cancelBrowser()
 
 	quick := chromedp.WithPollingTimeout(3 * time.Second)
@@ -71,30 +72,30 @@ func TestBrokerFollowsSwappedMarkers(t *testing.T) {
 			defer cancel()
 			ctx, cancelTab := chromedp.NewContext(ctx)
 			defer cancelTab()
-			step := func(what string, actions ...chromedp.Action) {
+			step := func(what string, actions ...chromedp.Action[chromedp.Void]) {
 				t.Helper()
-				if err := chromedp.Run(ctx, actions...); err != nil {
+				if err := chromedp.Do(ctx, actions...); err != nil {
 					t.Fatalf("%s: %v", what, err)
 				}
 			}
 			step("boot mounts both markers",
 				chromedp.Navigate(srv.URL+"/"+tc.query),
-				chromedp.Poll(`document.querySelectorAll("[data-fui-plugin] iframe").length === 2`, nil, quick),
-				chromedp.Evaluate(`window.keepFrame = document.querySelector("#keep iframe");
+				chromedp.Poll[chromedp.Void](`document.querySelectorAll("[data-fui-plugin] iframe").length === 2`, quick),
+				chromedp.Evaluate[chromedp.Void](`window.keepFrame = document.querySelector("#keep iframe");
 					window.gone = document.querySelector("#swap [data-fui-plugin]");
 					document.querySelector("#swap").innerHTML = '<div data-fui-plugin="test" id="fresh"></div>';
-					window.dispatchEvent(new CustomEvent("gofastr:navigate", {detail: {path: "/b"}}));`, nil),
+					window.dispatchEvent(new CustomEvent("gofastr:navigate", {detail: {path: "/b"}}));`),
 			)
 			step("a marker the navigation brought mounts",
-				chromedp.Poll(`!!document.querySelector("#fresh iframe")`, nil, quick))
+				chromedp.Poll[chromedp.Void](`!!document.querySelector("#fresh iframe")`, quick))
 			step("the marker that left the DOM is torn down",
-				chromedp.Poll(`window.gone.querySelector("iframe") === null`, nil, quick))
+				chromedp.Poll[chromedp.Void](`window.gone.querySelector("iframe") === null`, quick))
 			// Past the 200ms teardown-ack budget, so a teardown of the
 			// retained instance would have finished.
 			step("wait out the teardown budget", chromedp.Sleep(400*time.Millisecond))
 			var kept bool
 			step("read the retained marker",
-				chromedp.Evaluate(`document.querySelectorAll("#keep iframe").length === 1 &&
+				chromedptest.EvalInto(`document.querySelectorAll("#keep iframe").length === 1 &&
 					document.querySelector("#keep iframe") === window.keepFrame`, &kept))
 			if !kept {
 				t.Fatal("navigation replaced or tore down the plugin whose marker stayed in the DOM")
@@ -103,21 +104,21 @@ func TestBrokerFollowsSwappedMarkers(t *testing.T) {
 				return
 			}
 			step("an island insert mounts without a navigation",
-				chromedp.Evaluate(`document.body.insertAdjacentHTML("beforeend", '<div data-fui-plugin="test" id="island"></div>')`, nil),
-				chromedp.Poll(`!!document.querySelector("#island iframe")`, nil, quick))
+				chromedp.Evaluate[chromedp.Void](`document.body.insertAdjacentHTML("beforeend", '<div data-fui-plugin="test" id="island"></div>')`),
+				chromedp.Poll[chromedp.Void](`!!document.querySelector("#island iframe")`, quick))
 			step("an island removal tears down without a navigation",
-				chromedp.Evaluate(`window.islandMarker = document.querySelector("#island"); window.islandMarker.remove()`, nil),
-				chromedp.Poll(`window.islandMarker.querySelector("iframe") === null`, nil, quick))
+				chromedp.Evaluate[chromedp.Void](`window.islandMarker = document.querySelector("#island"); window.islandMarker.remove()`),
+				chromedp.Poll[chromedp.Void](`window.islandMarker.querySelector("iframe") === null`, quick))
 			step("the same marker mounts again when it returns",
-				chromedp.Evaluate(`document.body.appendChild(window.islandMarker)`, nil),
-				chromedp.Poll(`window.islandMarker.querySelectorAll("iframe").length === 1`, nil, quick))
+				chromedp.Evaluate[chromedp.Void](`document.body.appendChild(window.islandMarker)`),
+				chromedp.Poll[chromedp.Void](`window.islandMarker.querySelectorAll("iframe").length === 1`, quick))
 			var leaked bool
 			step("a marker added and removed in one batch stays unmounted",
-				chromedp.Evaluate(`window.blink = document.createElement("div");
+				chromedp.Evaluate[chromedp.Void](`window.blink = document.createElement("div");
 					window.blink.setAttribute("data-fui-plugin", "test");
-					document.body.appendChild(window.blink); window.blink.remove();`, nil),
+					document.body.appendChild(window.blink); window.blink.remove();`),
 				chromedp.Sleep(100*time.Millisecond),
-				chromedp.Evaluate(`window.blink.querySelector("iframe") !== null`, &leaked))
+				chromedptest.EvalInto(`window.blink.querySelector("iframe") !== null`, &leaked))
 			if leaked {
 				t.Fatal("a marker removed before the observer ran was mounted off-document")
 			}

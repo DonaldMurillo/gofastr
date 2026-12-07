@@ -10,6 +10,7 @@ import (
 	"github.com/chromedp/chromedp"
 
 	"github.com/DonaldMurillo/gofastr/core/render"
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 )
 
 // TestE2E_PaneHostDeepLinkReload pins the load half of the deep link's
@@ -34,10 +35,10 @@ func TestE2E_PaneHostDeepLinkReload(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			var before int
-			if err := chromedp.Run(ctx,
-				chromedp.Evaluate(`history.length`, &before),
+			if err := chromedp.Do(ctx,
+				chromedptest.EvalInto(`history.length`, &before),
 				chromedp.Navigate(b.srv.URL+"/?pane="+url.QueryEscape(c.value)),
-				chromedp.WaitVisible(`#ready`, chromedp.ByID),
+				chromedp.WaitVisible(chromedp.ID(`ready`)),
 			); err != nil {
 				t.Fatal(err)
 			}
@@ -49,7 +50,7 @@ func TestE2E_PaneHostDeepLinkReload(t *testing.T) {
 				t.Fatal("the deep-linked pane did not open on load")
 			}
 			var raw string
-			if err := chromedp.Run(ctx, chromedp.Evaluate(`JSON.stringify({
+			if err := chromedp.Do(ctx, chromedptest.EvalInto(`JSON.stringify({
 					clicked: (function () {
 						var m = document.querySelector('[data-hui-panehost]').__huiPaneTrigger;
 						var el = m && m.get('`+slot+`');
@@ -112,20 +113,20 @@ func TestE2E_PaneHostPopstateMatchesPane(t *testing.T) {
 	}
 	var param, clicked string
 	var terOpen bool
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Click(`#dup-sec`),
 		chromedp.Sleep(300*time.Millisecond),
 		chromedp.Click(`#close-sec`),
 		chromedp.Sleep(300*time.Millisecond),
-		chromedp.Evaluate(`delete document.querySelector('[data-hui-panehost]').__huiPaneTrigger; history.back()`, nil),
+		chromedp.Evaluate[chromedp.Void](`delete document.querySelector('[data-hui-panehost]').__huiPaneTrigger; history.back()`),
 		chromedp.Sleep(time.Second),
-		chromedp.Evaluate(`new URL(location.href).searchParams.get('pane')`, &param),
-		chromedp.Evaluate(`(function () {
+		chromedptest.EvalInto(`new URL(location.href).searchParams.get('pane')`, &param),
+		chromedptest.EvalInto(`(function () {
 				var m = document.querySelector('[data-hui-panehost]').__huiPaneTrigger;
 				var el = m && m.get('secondary');
 				return el ? el.id : '';
 			})()`, &clicked),
-		chromedp.Evaluate(`!document.querySelector('[data-hui-pane="tertiary"]').hasAttribute('hidden')`, &terOpen),
+		chromedptest.EvalInto(`!document.querySelector('[data-hui-pane="tertiary"]').hasAttribute('hidden')`, &terOpen),
 	); err != nil {
 		t.Fatal(err)
 	}

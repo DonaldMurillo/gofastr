@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 	"github.com/chromedp/cdproto/page"
 	"github.com/chromedp/chromedp"
 )
@@ -49,20 +50,20 @@ func TestCrossShellNavigationRaisesNoPolicyViolation(t *testing.T) {
 				styled: ` + probe + ` ? getComputedStyle(` + probe + `).backgroundColor : '',
 				violations: window.__v,
 			})`
-			if err := chromedp.Run(ctx,
-				chromedp.ActionFunc(func(ctx context.Context) error {
-					_, err := page.AddScriptToEvaluateOnNewDocument(`window.__v=[];document.addEventListener('securitypolicyviolation',e=>window.__v.push(e.violatedDirective+' '+e.blockedURI),true);`).Do(ctx)
+			if err := chromedp.Do(ctx,
+				chromedp.Func(func(ctx context.Context, _ *chromedp.Target) error {
+					_, err := chromedp.Call(ctx, page.AddScriptToEvaluateOnNewDocument, page.AddScriptToEvaluateOnNewDocumentParams{Source: `window.__v=[];document.addEventListener('securitypolicyviolation',e=>window.__v.push(e.violatedDirective+' '+e.blockedURI),true);`})
 					return err
 				}),
 				chromedp.Navigate(srv.URL+tc.from),
-				chromedp.WaitReady(`main`, chromedp.ByQuery),
-				chromedp.Poll(`!!(window.__gofastr && window.__gofastr.navigate) && document.readyState === 'complete'`, nil, chromedp.WithPollingTimeout(10*time.Second)),
+				chromedp.WaitReady(chromedp.CSS(`main`)),
+				chromedp.Poll[chromedp.Void](`!!(window.__gofastr && window.__gofastr.navigate) && document.readyState === 'complete'`, chromedp.WithPollingTimeout(10*time.Second)),
 				chromedp.Sleep(200*time.Millisecond),
-				chromedp.Evaluate(`window.__sameDocument = 1; window.__gofastr.navigate('`+tc.to+`')`, nil),
-				chromedp.Poll(`!!`+probe+` && getComputedStyle(`+probe+`).backgroundColor === 'rgb(0, 128, 0)'`, nil, chromedp.WithPollingTimeout(10*time.Second)),
+				chromedp.Evaluate[chromedp.Void](`window.__sameDocument = 1; window.__gofastr.navigate('`+tc.to+`')`),
+				chromedp.Poll[chromedp.Void](`!!`+probe+` && getComputedStyle(`+probe+`).backgroundColor === 'rgb(0, 128, 0)'`, chromedp.WithPollingTimeout(10*time.Second)),
 				// A report is queued as a task after the parse that raised it.
 				chromedp.Sleep(200*time.Millisecond),
-				chromedp.Evaluate(state, &got),
+				chromedptest.EvalInto(state, &got),
 			); err != nil {
 				t.Fatalf("navigate across shells: %v (state %+v)", err, got)
 			}

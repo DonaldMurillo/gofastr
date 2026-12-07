@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 	"github.com/chromedp/chromedp"
 )
 
@@ -33,12 +34,12 @@ func TestSignInPageLandsSignedIn(t *testing.T) {
 			chromedp.WSURLReadTimeout(90*time.Second),
 			chromedp.NoSandbox)...)
 	defer cancelAlloc()
-	ctx, cancel := chromedp.NewContext(allocCtx, chromedp.WithBrowserOption(chromedp.WithDialTimeout(90*time.Second)))
+	ctx, cancel := chromedp.NewContext(allocCtx)
 	defer cancel()
 	ctx, cancelTimeout := context.WithTimeout(ctx, 60*time.Second)
 	defer cancelTimeout()
 
-	if err := chromedp.Run(ctx, chromedp.Navigate("file://"+page)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Navigate("file://"+page)); err != nil {
 		t.Fatal(err)
 	}
 	// The chain navigates twice (the auto-POST, then the refresh). An
@@ -50,7 +51,7 @@ func TestSignInPageLandsSignedIn(t *testing.T) {
 	deadline := time.Now().Add(20 * time.Second)
 	for {
 		var got struct{ Href, Body string }
-		err := chromedp.Run(ctx, chromedp.Evaluate(
+		err := chromedp.Do(ctx, chromedptest.EvalInto(
 			`({Href: location.href, Body: document.body ? document.body.innerText : ""})`, &got))
 		if err == nil {
 			loc, body = got.Href, got.Body

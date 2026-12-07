@@ -93,14 +93,14 @@ func TestOpenAnchorClickOpensWidgetWithoutNavigating(t *testing.T) {
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 
 	var state string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/"),
-		chromedp.WaitVisible(`#ready`, chromedp.ByID),
-		chromedp.Evaluate(`window.__stamp = 'live'; window.__navs = 0;
-			window.addEventListener('gofastr:navigate', () => window.__navs++);`, nil),
-		chromedp.Click(`#bell`, chromedp.ByID),
+		chromedp.WaitVisible(chromedp.ID(`ready`)),
+		chromedp.Evaluate[chromedp.Void](`window.__stamp = 'live'; window.__navs = 0;
+			window.addEventListener('gofastr:navigate', () => window.__navs++);`),
+		chromedp.Click(chromedp.ID(`bell`)),
 		chromedp.Sleep(700*time.Millisecond),
-		chromedp.Evaluate(`(() => {
+		chromedptest.EvalInto(`(() => {
 			const w = document.querySelector('[data-cui-widget="notes"]');
 			const r = w.getBoundingClientRect();
 			return JSON.stringify({
@@ -166,12 +166,12 @@ func TestAnchoredPopoverAlignsToStartInRTL(t *testing.T) {
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 
 	var edges []int
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/rtl"),
-		chromedp.WaitVisible(`#ready`, chromedp.ByID),
-		chromedp.Click(`#bell`, chromedp.ByID),
+		chromedp.WaitVisible(chromedp.ID(`ready`)),
+		chromedp.Click(chromedp.ID(`bell`)),
 		chromedp.Sleep(700*time.Millisecond),
-		chromedp.Evaluate(`(() => {
+		chromedptest.EvalInto(`(() => {
 			const w = document.querySelector('[data-cui-widget="notes"]').getBoundingClientRect();
 			const b = document.getElementById('bell').getBoundingClientRect();
 			return [Math.round(w.right), Math.round(b.right), Math.round(w.left), Math.round(b.left)];

@@ -119,10 +119,10 @@ func TestRangeSliderDropsInputOutline(t *testing.T) {
 
 	ctx := chromedptest.Context(t, chromedptest.WindowSize(1000, 600))
 	var style string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL),
 		chromedp.KeyEvent("\t"),
-		chromedp.Evaluate(`(() => {
+		chromedptest.EvalInto(`(() => {
 			const el = document.activeElement;
 			return el && el.classList.contains('fui-range-slider__input') ? getComputedStyle(el).outlineStyle : 'not focused';
 		})()`, &style),
@@ -150,13 +150,13 @@ func TestCarouselCardFocusRingShows(t *testing.T) {
 	defer srv.Close()
 
 	ctx := chromedptest.Context(t, chromedptest.WindowSize(1000, 600))
-	if err := chromedp.Run(ctx, chromedp.Navigate(srv.URL)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Navigate(srv.URL)); err != nil {
 		t.Fatal(err)
 	}
 	// Tab until the first card holds focus; the track takes a stop first.
 	var ring map[string]float64
 	for range 6 {
-		if err := chromedp.Run(ctx, chromedp.KeyEvent("\t"), chromedp.Evaluate(`(() => {
+		if err := chromedp.Do(ctx, chromedp.KeyEvent("\t"), chromedptest.EvalInto(`(() => {
 			const el = document.activeElement;
 			if (!el || !el.classList.contains('fui-card')) return {focused: 0};
 			const s = getComputedStyle(el);

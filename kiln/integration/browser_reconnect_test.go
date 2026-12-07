@@ -40,13 +40,13 @@ func TestBrowser_ReconnectReloadsShell(t *testing.T) {
 	}}); !res.OK {
 		t.Fatalf("add_page: %+v", res)
 	}
-	if err := chromedp.Run(ctx,
-		chromedp.ActionFunc(func(ctx context.Context) error {
-			_, err := page.AddScriptToEvaluateOnNewDocument(captureEventSources).Do(ctx)
+	if err := chromedp.Do(ctx,
+		chromedp.Func(func(ctx context.Context, _ *chromedp.Target) error {
+			_, err := chromedp.Call(ctx, page.AddScriptToEvaluateOnNewDocument, page.AddScriptToEvaluateOnNewDocumentParams{Source: captureEventSources})
 			return err
 		}),
 		chromedp.Navigate(urlBase+"/dashboard"),
-		chromedp.WaitVisible(`h1`, chromedp.ByQuery),
+		chromedp.WaitVisible(chromedp.CSS(`h1`)),
 	); err != nil {
 		t.Fatalf("navigate: %v", err)
 	}
@@ -59,7 +59,7 @@ func TestBrowser_ReconnectReloadsShell(t *testing.T) {
 	  return true;
 	})()`
 	var dropped bool
-	if err := chromedp.Run(ctx, chromedp.Evaluate(drop, &dropped)); err != nil || !dropped {
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(drop, &dropped)); err != nil || !dropped {
 		t.Fatalf("drop the reload client's connection: dropped=%v err=%v", dropped, err)
 	}
 	waitJS(t, ctx, `document.body.classList.contains('cui-sse-down')`, "reload client did not mark the drop")
@@ -71,7 +71,7 @@ func TestBrowser_ReconnectReloadsShell(t *testing.T) {
 	deadline := time.Now().Add(12 * time.Second)
 	for time.Now().Before(deadline) {
 		var ok bool
-		if err := chromedp.Run(ctx, chromedp.Evaluate(themed, &ok)); err == nil && ok {
+		if err := chromedp.Do(ctx, chromedptest.EvalInto(themed, &ok)); err == nil && ok {
 			return
 		}
 		time.Sleep(100 * time.Millisecond)

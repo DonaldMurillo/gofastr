@@ -6,6 +6,7 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/ui"
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 	"github.com/chromedp/chromedp"
 )
 
@@ -40,7 +41,7 @@ func TestCallerLinksDisableUnsafeInBrowser(t *testing.T) {
 	server := themeTestPageWithHead(t, "", string(callerLinks("javascript:alert(1)")))
 	ctx := moduleTestCtxURL(t, server.URL)
 	var valid bool
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`(() => {
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(`(() => {
 		const controls = document.querySelectorAll('.fui-colpick__toggle,.fui-colpick__move,.fui-colpick__reset,.fui-action-list__item,.fui-seglinks__item');
 		return controls.length === 6 && [...controls].every(control => control.tagName === 'SPAN' && control.getAttribute('aria-disabled') === 'true' && !control.hasAttribute('href'));
 	})()`, &valid)); err != nil {

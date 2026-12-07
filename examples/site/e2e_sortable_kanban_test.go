@@ -3,6 +3,7 @@ package main
 import (
 	"testing"
 
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 	"github.com/chromedp/chromedp"
 )
 
@@ -20,21 +21,21 @@ func TestE2E_SortableKanbanDragPersist(t *testing.T) {
 
 	var containerBefore, containerAfter, containerAfterReload string
 
-	err := chromedp.Run(ctx,
+	err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/components/sortablelist"),
 		pageReady(),
 		// Wait for the demand-loaded sortablelist module.
 		waitModule(`!!(window.__gofastr && window.__gofastr.loadedModules && window.__gofastr.loadedModules['headless-sortablelist'])`),
 		// Verify k1 starts in the "todo" column.
-		chromedp.Evaluate(`document.querySelector('[data-hui-sort-key="k1"]').closest('[data-hui-sortable-container]').getAttribute('data-hui-sortable-container')`, &containerBefore),
+		chromedptest.EvalInto(`document.querySelector('[data-hui-sort-key="k1"]').closest('[data-hui-sortable-container]').getAttribute('data-hui-sortable-container')`, &containerBefore),
 		// Keyboard cross-column move: grab k1, ArrowRight, drop.
-		chromedp.Evaluate(`(function(){
+		chromedp.Evaluate[chromedp.Void](`(function(){
 			var item = document.querySelector('[data-hui-sort-key="k1"]');
 			item.focus();
 			item.dispatchEvent(new KeyboardEvent('keydown', {key:' ', bubbles:true, cancelable:true}));
 			item.dispatchEvent(new KeyboardEvent('keydown', {key:'ArrowRight', bubbles:true, cancelable:true}));
 			item.dispatchEvent(new KeyboardEvent('keydown', {key:' ', bubbles:true, cancelable:true}));
-		})()`, nil),
+		})()`),
 		// Wait for the async commit POST to complete: on a 2xx the
 		// module announces the destination list's "saved" copy in its
 		// live region (a failure announces "reverted" instead).
@@ -45,7 +46,7 @@ func TestE2E_SortableKanbanDragPersist(t *testing.T) {
 			return saved !== '' && !!live && live.textContent === saved.replace(/\{\{(label|list|position)\}\}/g, '');
 		})()`),
 		// Verify k1 is now in the "doing" column.
-		chromedp.Evaluate(`document.querySelector('[data-hui-sort-key="k1"]').closest('[data-hui-sortable-container]').getAttribute('data-hui-sortable-container')`, &containerAfter),
+		chromedptest.EvalInto(`document.querySelector('[data-hui-sort-key="k1"]').closest('[data-hui-sortable-container]').getAttribute('data-hui-sortable-container')`, &containerAfter),
 	)
 	if err != nil {
 		t.Fatalf("chromedp: %v", err)
@@ -60,10 +61,10 @@ func TestE2E_SortableKanbanDragPersist(t *testing.T) {
 
 	// Reload the page, the server-side board store should reflect
 	// the persisted move.
-	err = chromedp.Run(ctx,
+	err = chromedp.Do(ctx,
 		chromedp.Navigate(base+"/components/sortablelist"),
 		pageReady(),
-		chromedp.Evaluate(`document.querySelector('[data-hui-sort-key="k1"]').closest('[data-hui-sortable-container]').getAttribute('data-hui-sortable-container')`, &containerAfterReload),
+		chromedptest.EvalInto(`document.querySelector('[data-hui-sort-key="k1"]').closest('[data-hui-sortable-container]').getAttribute('data-hui-sortable-container')`, &containerAfterReload),
 	)
 	if err != nil {
 		t.Fatalf("chromedp reload: %v", err)
@@ -89,16 +90,16 @@ func TestE2E_SortableKanbanThreeMoves(t *testing.T) {
 	t.Cleanup(resetKanbanBoard)
 	base := startE2EServer(t)
 	ctx := newE2EBrowserCtx(t)
-	move := func(key, arrow string) chromedp.Action {
-		return chromedp.Evaluate(`(function(){
-			var item = document.querySelector('[data-hui-sort-key="`+key+`"]');
+	move := func(key, arrow string) chromedp.Action[chromedp.Void] {
+		return chromedp.Evaluate[chromedp.Void](`(function(){
+			var item = document.querySelector('[data-hui-sort-key="` + key + `"]');
 			item.focus();
-			[' ', '`+arrow+`', ' '].forEach(function (key) {
+			[' ', '` + arrow + `', ' '].forEach(function (key) {
 				item.dispatchEvent(new KeyboardEvent('keydown', {key: key, bubbles: true, cancelable: true}));
 			});
-		})()`, nil)
+		})()`)
 	}
-	settled := func(token string) chromedp.Action {
+	settled := func(token string) chromedp.Action[chromedp.Void] {
 		return waitFor(`Array.from(document.querySelectorAll('[data-hui-sortable]')).every(function (list) {
 			return !list.__huiN && list.getAttribute('data-hui-sortable-version') === '` + token + `';
 		})`)
@@ -107,17 +108,17 @@ func TestE2E_SortableKanbanThreeMoves(t *testing.T) {
 		return list.getAttribute('data-hui-sortable-container') + ':' + Array.from(list.querySelectorAll('[data-hui-sort-key]')).map(function (row) { return row.getAttribute('data-hui-sort-key'); }).join(',');
 	}).join(' ')`
 	var after, reloaded string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/components/sortablelist"),
 		pageReady(),
 		waitModule(`!!(window.__gofastr && window.__gofastr.loadedModules && window.__gofastr.loadedModules['headless-sortablelist'])`),
 		move("k1", "ArrowDown"), settled("v2"),
 		move("k1", "ArrowRight"), settled("v3"),
 		move("k3", "ArrowDown"), settled("v4"),
-		chromedp.Evaluate(columns, &after),
+		chromedptest.EvalInto(columns, &after),
 		chromedp.Navigate(base+"/components/sortablelist"),
 		pageReady(),
-		chromedp.Evaluate(columns, &reloaded),
+		chromedptest.EvalInto(columns, &reloaded),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}

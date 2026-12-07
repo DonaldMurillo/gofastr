@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 	"github.com/chromedp/chromedp"
 )
 
@@ -28,53 +29,53 @@ func TestTrackerFilterFollowsURLE2E(t *testing.T) {
 		var ok bool
 		var err error
 		for attempt := 0; attempt < 3 && !ok; attempt++ {
-			err = chromedp.Run(ctx, chromedp.Poll(
+			err = chromedp.Do(ctx, chromedptest.PollInto(
 				`location.search === '' && `+visibleRows+` === 8 && document.querySelector('#filter-search-filter').value === ''`,
 				&ok, chromedp.WithPollingTimeout(10*time.Second)))
 		}
 		if err != nil || !ok {
 			var rows int
 			var val, loc string
-			_ = chromedp.Run(ctx, chromedp.Evaluate(visibleRows, &rows),
-				chromedp.Evaluate(`document.querySelector('#filter-search-filter').value`, &val),
-				chromedp.Evaluate(`location.pathname + location.search`, &loc))
+			_ = chromedp.Do(ctx, chromedptest.EvalInto(visibleRows, &rows),
+				chromedptest.EvalInto(`document.querySelector('#filter-search-filter').value`, &val),
+				chromedptest.EvalInto(`location.pathname + location.search`, &loc))
 			t.Fatalf("%s: at %s the list shows %d rows with filter %q, want all 8 and an empty filter", step, loc, rows, val)
 		}
 	}
 
 	// Reset from a filtered list.
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/projects/billing?filter=BIL-42"),
-		chromedp.WaitVisible(`#filter-search-filter[value="BIL-42"]`, chromedp.ByQuery),
-		chromedp.Click(`[data-cui-comp="ui-filter-toolbar"] a[href="/projects/billing"]`, chromedp.ByQuery),
+		chromedp.WaitVisible(chromedp.CSS(`#filter-search-filter[value="BIL-42"]`)),
+		chromedp.Click(chromedp.CSS(`[data-cui-comp="ui-filter-toolbar"] a[href="/projects/billing"]`)),
 	); err != nil {
 		t.Fatalf("reset: %v", err)
 	}
 	wantAll("Reset")
 
 	// The sidebar's project link from a filtered issue.
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/projects/billing/issues/42?filter=BIL-42"),
-		chromedp.WaitVisible(`#issue-detail h2`, chromedp.ByQuery),
-		chromedp.Click(`.fui-content-row__nav nav a[href="/projects/billing"]`, chromedp.ByQuery),
+		chromedp.WaitVisible(chromedp.CSS(`#issue-detail h2`)),
+		chromedp.Click(chromedp.CSS(`.fui-content-row__nav nav a[href="/projects/billing"]`)),
 	); err != nil {
 		t.Fatalf("sidebar: %v", err)
 	}
 	wantAll("sidebar Billing")
 
 	// Moving between a filtered list's issues still keeps the filter.
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/projects/billing?filter=retry"),
-		chromedp.WaitVisible(`#filter-search-filter[value="retry"]`, chromedp.ByQuery),
-		chromedp.Click(`a.fui-card[data-key="BIL-42"]`, chromedp.ByQuery),
-		chromedp.WaitVisible(`#issue-detail h2`, chromedp.ByQuery),
+		chromedp.WaitVisible(chromedp.CSS(`#filter-search-filter[value="retry"]`)),
+		chromedp.Click(chromedp.CSS(`a.fui-card[data-key="BIL-42"]`)),
+		chromedp.WaitVisible(chromedp.CSS(`#issue-detail h2`)),
 	); err != nil {
 		t.Fatalf("filtered issue: %v", err)
 	}
 	var rows int
 	var val string
-	if err := chromedp.Run(ctx, chromedp.Evaluate(visibleRows, &rows),
-		chromedp.Evaluate(`document.querySelector('#filter-search-filter').value`, &val)); err != nil {
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(visibleRows, &rows),
+		chromedptest.EvalInto(`document.querySelector('#filter-search-filter').value`, &val)); err != nil {
 		t.Fatal(err)
 	}
 	if rows != 1 || val != "retry" {

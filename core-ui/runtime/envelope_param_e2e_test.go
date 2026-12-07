@@ -78,11 +78,11 @@ func TestDeferredParamUsesServerAddress(t *testing.T) {
 				t.Run(example.path, func(t *testing.T) {
 					ctx := chromedptest.Context(t)
 					path := example.path + "/detail"
-					if err := chromedp.Run(ctx, chromedp.Navigate(server.URL+example.path),
-						chromedp.Evaluate(`window.__gofastr.loadModule('envelope')`, nil),
-						chromedp.Poll(`!!window.__gofastr?._navHooks?.envelope`, nil, chromedp.WithPollingTimeout(5*time.Second)),
-						chromedp.Evaluate(`window.stamp=1;window.naved='';window.filled=[];window.addEventListener('gofastr:navigate',()=>window.naved=location.pathname);window.addEventListener('gofastr:fill',event=>window.filled.push(event.detail.addr))`, nil),
-						chromedp.Evaluate(`window.__gofastr.navigate(`+strconv.Quote(path)+`)`, nil)); err != nil {
+					if err := chromedp.Do(ctx, chromedp.Navigate(server.URL+example.path),
+						chromedp.Evaluate[chromedp.Void](`window.__gofastr.loadModule('envelope')`),
+						chromedp.Poll[chromedp.Void](`!!window.__gofastr?._navHooks?.envelope`, chromedp.WithPollingTimeout(5*time.Second)),
+						chromedp.Evaluate[chromedp.Void](`window.stamp=1;window.naved='';window.filled=[];window.addEventListener('gofastr:navigate',()=>window.naved=location.pathname);window.addEventListener('gofastr:fill',event=>window.filled.push(event.detail.addr))`),
+						chromedp.Evaluate[chromedp.Void](`window.__gofastr.navigate(`+strconv.Quote(path)+`)`)); err != nil {
 						t.Fatal(err)
 					}
 					want := "g:/projects/" + example.value + "/:project"
@@ -98,11 +98,11 @@ func TestDeferredParamUsesServerAddress(t *testing.T) {
 						t.Fatal("no deferred part request")
 					}
 					var address string
-					if err := chromedp.Run(ctx,
-						chromedp.Poll(fmt.Sprintf(`window.naved===%q && window.stamp===1 && window.filled.includes(%q) && [...document.querySelectorAll('[data-cui-outlet]')].some(outlet=>outlet.getAttribute('data-cui-outlet')===%q && outlet.textContent==='READY-ASIDE')`, path, want+"#aside", want+"#aside"), nil, chromedp.WithPollingTimeout(5*time.Second)),
-						chromedp.Evaluate(`document.querySelector('[data-cui-layout-key^="g:"]').getAttribute('data-cui-layout-key')`, &address)); err != nil {
+					if err := chromedp.Do(ctx,
+						chromedp.Poll[chromedp.Void](fmt.Sprintf(`window.naved===%q && window.stamp===1 && window.filled.includes(%q) && [...document.querySelectorAll('[data-cui-outlet]')].some(outlet=>outlet.getAttribute('data-cui-outlet')===%q && outlet.textContent==='READY-ASIDE')`, path, want+"#aside", want+"#aside"), chromedp.WithPollingTimeout(5*time.Second)),
+						chromedptest.EvalInto(`document.querySelector('[data-cui-layout-key^="g:"]').getAttribute('data-cui-layout-key')`, &address)); err != nil {
 						var state string
-						_ = chromedp.Run(ctx, chromedp.Evaluate(`JSON.stringify({nav:window.naved,stamp:window.stamp,path:location.pathname,outlets:[...document.querySelectorAll('[data-cui-outlet]')].map(outlet=>[outlet.getAttribute('data-cui-outlet'),outlet.textContent])})`, &state))
+						_ = chromedp.Do(ctx, chromedptest.EvalInto(`JSON.stringify({nav:window.naved,stamp:window.stamp,path:location.pathname,outlets:[...document.querySelectorAll('[data-cui-outlet]')].map(outlet=>[outlet.getAttribute('data-cui-outlet'),outlet.textContent])})`, &state))
 						t.Fatalf("%v: %s", err, state)
 					}
 					if address != want {

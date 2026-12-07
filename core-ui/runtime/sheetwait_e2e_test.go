@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
-	"github.com/chromedp/cdproto/runtime"
 	"github.com/chromedp/chromedp"
 )
 
@@ -61,11 +60,11 @@ func evalWait(t *testing.T, url, before string) float64 {
 	t.Helper()
 	ctx := chromedptest.Context(t, chromedptest.Timeout(30*time.Second))
 	var ms float64
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(url+"/"),
-		chromedp.Poll(`!!(window.__gofastr && window.__gofastr._cssReady)`, nil),
-		chromedp.Evaluate(before, nil, func(p *runtime.EvaluateParams) *runtime.EvaluateParams { return p.WithAwaitPromise(true) }),
-		chromedp.Evaluate(waitMs, &ms, func(p *runtime.EvaluateParams) *runtime.EvaluateParams { return p.WithAwaitPromise(true) }),
+		chromedp.Poll[chromedp.Void](`!!(window.__gofastr && window.__gofastr._cssReady)`),
+		chromedp.Evaluate[chromedp.Void](before, chromedp.EvalAwaitPromise),
+		chromedptest.EvalInto(waitMs, &ms, chromedp.EvalAwaitPromise),
 	); err != nil {
 		t.Fatalf("chromedp (a frozen page times out here): %v", err)
 	}

@@ -91,27 +91,27 @@ func TestFailedNavRollsBackToTheShownPage(t *testing.T) {
 	for _, base := range []string{"/p", "/o"} {
 		ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
 		id := base[1:]
-		settled := func(path string) chromedp.Action {
-			return chromedp.Poll(`location.pathname !== '`+base+path+`' && !document.documentElement.hasAttribute('aria-busy')`, nil)
+		settled := func(path string) chromedp.Action[chromedp.Void] {
+			return chromedp.Poll[chromedp.Void](`location.pathname !== '` + base + path + `' && !document.documentElement.hasAttribute('aria-busy')`)
 		}
 		shown := func(page string) string {
 			return `location.pathname + ' ' + __gofastr.currentPath + ' ' + !!document.getElementById('` + id + `-` + page + `')`
 		}
 		var got, again string
-		if err := chromedp.Run(ctx,
+		if err := chromedp.Do(ctx,
 			chromedp.Navigate(srv.URL+base+"/a"),
-			chromedp.WaitVisible(`#`+id+`-a`, chromedp.ByID),
-			chromedp.Evaluate(`__gofastr.navigate('`+base+`/b')`, nil),
-			chromedp.Poll(`location.pathname === '`+base+`/b'`, nil),
-			chromedp.Evaluate(`__gofastr.navigate('`+base+`/c')`, nil),
+			chromedp.WaitVisible(chromedp.ID(`#`+id+`-a`)),
+			chromedp.Evaluate[chromedp.Void](`__gofastr.navigate('`+base+`/b')`),
+			chromedp.Poll[chromedp.Void](`location.pathname === '`+base+`/b'`),
+			chromedp.Evaluate[chromedp.Void](`__gofastr.navigate('`+base+`/c')`),
 			// C's failure clears the busy flag once it has rolled back.
 			settled("/c"),
-			chromedp.Evaluate(shown("a"), &got),
-			chromedp.Evaluate(`__gofastr.navigate('`+base+`/d')`, nil),
-			chromedp.WaitVisible(`#`+id+`-d`, chromedp.ByID),
-			chromedp.Evaluate(`__gofastr.navigate('`+base+`/e')`, nil),
+			chromedptest.EvalInto(shown("a"), &got),
+			chromedp.Evaluate[chromedp.Void](`__gofastr.navigate('`+base+`/d')`),
+			chromedp.WaitVisible(chromedp.ID(`#`+id+`-d`)),
+			chromedp.Evaluate[chromedp.Void](`__gofastr.navigate('`+base+`/e')`),
 			settled("/e"),
-			chromedp.Evaluate(shown("d"), &again),
+			chromedptest.EvalInto(shown("d"), &again),
 		); err != nil {
 			t.Fatalf("%s: chromedp: %v", base, err)
 		}

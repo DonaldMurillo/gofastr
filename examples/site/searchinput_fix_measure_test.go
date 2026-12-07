@@ -11,6 +11,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core-ui/registry"
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/framework/ui"
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 )
 
 // TestSearchInputActionVariantPixels reproduces #239's measurement: at a
@@ -53,10 +54,10 @@ func TestSearchInputActionVariantPixels(t *testing.T) {
 		return [r("form"), r("label"), r("input")];
 	})()`
 	var widths []float64
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.EmulateViewport(1440, 900),
 		chromedp.Navigate("file://"+file),
-		chromedp.Evaluate(measure, &widths),
+		chromedptest.EvalInto(measure, &widths),
 	); err != nil {
 		t.Fatal(err)
 	}

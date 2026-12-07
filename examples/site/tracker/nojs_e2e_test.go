@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 	"github.com/chromedp/cdproto/emulation"
 	"github.com/chromedp/chromedp"
 )
@@ -20,7 +21,7 @@ import (
 func nojsPhone(t *testing.T) context.Context {
 	t.Helper()
 	root := trackerBrowser(t, 390, 844)
-	if err := chromedp.Run(root, emulation.SetScriptExecutionDisabled(true)); err != nil {
+	if err := chromedp.Do(root, chromedptest.Send(emulation.SetScriptExecutionDisabled, emulation.SetScriptExecutionDisabledParams{Value: true})); err != nil {
 		t.Fatalf("disable script execution: %v", err)
 	}
 	return root
@@ -39,7 +40,7 @@ func nojsLanded(t *testing.T, ctx context.Context, path, want string) {
 	deadline := time.Now().Add(20 * time.Second)
 	for time.Now().Before(deadline) {
 		var ok bool
-		if err := chromedp.Run(ctx, chromedp.Evaluate(expr, &ok)); err == nil && ok {
+		if err := chromedp.Do(ctx, chromedptest.EvalInto(expr, &ok)); err == nil && ok {
 			return
 		}
 		time.Sleep(150 * time.Millisecond)
@@ -74,9 +75,9 @@ func TestTrackerPhoneNavWithoutJS(t *testing.T) {
 	ctx, cancel := trackerTab(t, root, 45*time.Second)
 	defer cancel()
 
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/settings"),
-		chromedp.WaitReady("main", chromedp.ByQuery),
+		chromedp.WaitReady(chromedp.CSS("main")),
 	); err != nil {
 		t.Fatalf("load /settings: %v", err)
 	}
@@ -86,9 +87,9 @@ func TestTrackerPhoneNavWithoutJS(t *testing.T) {
 		startsClosed bool
 		triggerShown string
 	)
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`document.querySelector('.fui-sidebar-native__mobile > details').open`, &startsClosed),
-		chromedp.Evaluate(`getComputedStyle(document.querySelector('.fui-sidebar__hamburger')).display`, &triggerShown),
+	if err := chromedp.Do(ctx,
+		chromedptest.EvalInto(`document.querySelector('.fui-sidebar-native__mobile > details').open`, &startsClosed),
+		chromedptest.EvalInto(`getComputedStyle(document.querySelector('.fui-sidebar__hamburger')).display`, &triggerShown),
 	); err != nil {
 		t.Fatalf("probe the phone header: %v", err)
 	}
@@ -101,17 +102,17 @@ func TestTrackerPhoneNavWithoutJS(t *testing.T) {
 
 	// Open the menu with a real click (the platform toggles <details>),
 	// then follow the Reports link.
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Click(".fui-sidebar-native__mobile > details > summary", chromedp.NodeVisible),
-		chromedp.WaitVisible(`.fui-sidebar-native__mobile .fui-collapsible__content a[href="/reports"]`, chromedp.ByQuery),
-		chromedp.Evaluate(`document.querySelector('.fui-sidebar-native__mobile > details').open`, &startsClosed),
+		chromedp.WaitVisible(chromedp.CSS(`.fui-sidebar-native__mobile .fui-collapsible__content a[href="/reports"]`)),
+		chromedptest.EvalInto(`document.querySelector('.fui-sidebar-native__mobile > details').open`, &startsClosed),
 	); err != nil {
 		t.Fatalf("open the native menu: %v", err)
 	}
 	if !startsClosed {
 		t.Error("clicking the summary did not open the native menu")
 	}
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Click(`.fui-sidebar-native__mobile .fui-collapsible__content a[href="/reports"]`, chromedp.NodeVisible),
 	); err != nil {
 		t.Fatalf("follow the menu's Reports link: %v", err)
@@ -120,8 +121,8 @@ func TestTrackerPhoneNavWithoutJS(t *testing.T) {
 	// A full page load lands on Reports with the nav reachable again.
 	nojsLanded(t, ctx, "/reports", "Reports")
 	var menuBack bool
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`!!document.querySelector('.fui-sidebar-native__mobile > details > summary') &&
+	if err := chromedp.Do(ctx,
+		chromedptest.EvalInto(`!!document.querySelector('.fui-sidebar-native__mobile > details > summary') &&
 			getComputedStyle(document.querySelector('.fui-sidebar-native__mobile > details')).display !== 'none'`, &menuBack),
 	); err != nil {
 		t.Fatalf("probe the landed page's menu: %v", err)
@@ -142,9 +143,9 @@ func TestTrackerDirectIssueWithoutJS(t *testing.T) {
 	ctx, cancel := trackerTab(t, root, 45*time.Second)
 	defer cancel()
 
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/projects/billing/issues/42"),
-		chromedp.WaitReady("#issue-detail", chromedp.ByQuery),
+		chromedp.WaitReady(chromedp.CSS("#issue-detail")),
 	); err != nil {
 		t.Fatalf("direct load of an issue: %v", err)
 	}
@@ -154,10 +155,10 @@ func TestTrackerDirectIssueWithoutJS(t *testing.T) {
 		backHref  string
 		listShown string
 	)
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`getComputedStyle(document.querySelector('.fui-list-detail__detail a.fui-button')).display`, &backShown),
-		chromedp.Evaluate(`document.querySelector('.fui-list-detail__detail a.fui-button').getAttribute('href')`, &backHref),
-		chromedp.Evaluate(`getComputedStyle(document.querySelector('.fui-list-detail__list')).display`, &listShown),
+	if err := chromedp.Do(ctx,
+		chromedptest.EvalInto(`getComputedStyle(document.querySelector('.fui-list-detail__detail a.fui-button')).display`, &backShown),
+		chromedptest.EvalInto(`document.querySelector('.fui-list-detail__detail a.fui-button').getAttribute('href')`, &backHref),
+		chromedptest.EvalInto(`getComputedStyle(document.querySelector('.fui-list-detail__list')).display`, &listShown),
 	); err != nil {
 		t.Fatalf("probe the issue page: %v", err)
 	}
@@ -171,7 +172,7 @@ func TestTrackerDirectIssueWithoutJS(t *testing.T) {
 		t.Error("the issue list must hide when an issue is open on a phone")
 	}
 
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Click(".fui-list-detail__detail a.fui-button", chromedp.NodeVisible),
 	); err != nil {
 		t.Fatalf("follow the back link: %v", err)

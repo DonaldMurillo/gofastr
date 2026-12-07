@@ -76,21 +76,21 @@ func testHydratedWidgetReopen(t *testing.T, statePath string) {
 	hidden := `document.querySelector('[data-cui-widget="dlg"]')?.hidden === true`
 	ctx := chromedptest.Context(t)
 	var rootLeft bool
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/"),
-		chromedp.WaitVisible(`#open`, chromedp.ByID),
-		chromedp.Poll(`typeof __gofastr.loadModule === 'function'`, nil),
-		chromedp.Click(`#open`, chromedp.ByID),
-		chromedp.Poll(shown, nil, chromedp.WithPollingTimeout(5*time.Second)),
-		chromedp.Click(`#close`, chromedp.ByID),
-		chromedp.Poll(hidden, nil, chromedp.WithPollingTimeout(5*time.Second)),
-		chromedp.Click(`#open`, chromedp.ByID),
-		chromedp.Poll(shown, nil, chromedp.WithPollingTimeout(5*time.Second)),
-		chromedp.Click(`#act`, chromedp.ByID),
+		chromedp.WaitVisible(chromedp.ID(`open`)),
+		chromedp.Poll[chromedp.Void](`typeof __gofastr.loadModule === 'function'`),
+		chromedp.Click(chromedp.ID(`open`)),
+		chromedp.Poll[chromedp.Void](shown, chromedp.WithPollingTimeout(5*time.Second)),
+		chromedp.Click(chromedp.ID(`close`)),
+		chromedp.Poll[chromedp.Void](hidden, chromedp.WithPollingTimeout(5*time.Second)),
+		chromedp.Click(chromedp.ID(`open`)),
+		chromedp.Poll[chromedp.Void](shown, chromedp.WithPollingTimeout(5*time.Second)),
+		chromedp.Click(chromedp.ID(`act`)),
 		chromedp.Sleep(500*time.Millisecond),
-		chromedp.Click(`#close`, chromedp.ByID),
+		chromedp.Click(chromedp.ID(`close`)),
 		chromedp.Sleep(300*time.Millisecond),
-		chromedp.Evaluate(hidden, &rootLeft),
+		chromedptest.EvalInto(hidden, &rootLeft),
 	); err != nil {
 		t.Fatal(err)
 	}

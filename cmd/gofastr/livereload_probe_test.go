@@ -14,7 +14,7 @@ import (
 )
 
 func waitLiveReady(ctx context.Context, count int64, timeout time.Duration) error {
-	return chromedp.Run(ctx, chromedp.Poll(fmt.Sprintf(`window.__readyCount >= %d`, count), nil,
+	return chromedp.Do(ctx, chromedp.Poll[chromedp.Void](fmt.Sprintf(`window.__readyCount >= %d`, count),
 		chromedp.WithPollingTimeout(timeout)))
 }
 
@@ -22,7 +22,7 @@ func pollLiveReload(ctx context.Context, timeout time.Duration) error {
 	deadline := time.Now().Add(timeout)
 	for {
 		var reloaded bool
-		if err := chromedp.Run(ctx, chromedp.Evaluate(`window.__sameBuildDocument !== true`, &reloaded)); err != nil {
+		if err := chromedp.Do(ctx, chromedptest.EvalInto(`window.__sameBuildDocument !== true`, &reloaded)); err != nil {
 			return err
 		}
 		if reloaded {
@@ -41,9 +41,9 @@ func TestLivereloadProbesFailClosed(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 	ctx := chromedptest.Context(t)
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(server.URL),
-		chromedp.Evaluate(`window.__sameBuildDocument = true`, nil),
+		chromedp.Evaluate[chromedp.Void](`window.__sameBuildDocument = true`),
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -58,7 +58,7 @@ func TestLivereloadProbesFailClosed(t *testing.T) {
 	if err := pollLiveReload(ctx, 0); err != nil {
 		t.Fatalf("successful no-reload read failed: %v", err)
 	}
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`window.__readyCount = 3; delete window.__sameBuildDocument`, nil)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`window.__readyCount = 3; delete window.__sameBuildDocument`)); err != nil {
 		t.Fatal(err)
 	}
 	if err := waitLiveReady(ctx, 3, time.Second); err != nil {
@@ -67,8 +67,8 @@ func TestLivereloadProbesFailClosed(t *testing.T) {
 	if err := pollLiveReload(ctx, 0); err == nil {
 		t.Error("observed reload was accepted")
 	}
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`window.__sameBuildDocument = true`, nil),
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](`window.__sameBuildDocument = true`),
 		chromedp.Reload(),
 	); err != nil {
 		t.Fatal(err)

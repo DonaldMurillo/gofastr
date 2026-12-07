@@ -6,6 +6,7 @@ import (
 	"github.com/chromedp/chromedp"
 
 	"github.com/DonaldMurillo/gofastr/core/render"
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 )
 
 // TestInitialFocusSkipsHidden opens each focus-taking surface with hidden
@@ -26,7 +27,7 @@ func TestInitialFocusSkipsHidden(t *testing.T) {
 				server := comboboxLinkSite(t, "ssr", surface, hidden)
 				ctx := comboboxLinkPage(t, server, "ssr", surface, beforeBoot...)
 				var initial string
-				if err := chromedp.Run(ctx, chromedp.Evaluate(`window.trapInitialFocus`, &initial)); err != nil {
+				if err := chromedp.Do(ctx, chromedptest.EvalInto(`window.trapInitialFocus`, &initial)); err != nil {
 					t.Fatal(err)
 				}
 				if initial != "links" {

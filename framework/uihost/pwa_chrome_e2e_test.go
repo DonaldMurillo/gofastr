@@ -62,29 +62,29 @@ func TestPWAChromeE2E(t *testing.T) {
 	poll := func(expr string, timeout time.Duration) error { return chromedptest.Poll(ctx, expr, timeout) }
 
 	// ── Phase 1: registration + installability metadata ─────────────
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/"),
-		chromedp.WaitReady("body", chromedp.ByQuery),
+		chromedp.WaitReady(chromedp.CSS("body")),
 	); err != nil {
 		t.Fatalf("navigate: %v", err)
 	}
 	var hasManifestLink bool
-	if err := chromedp.Run(ctx, chromedp.Evaluate(
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(
 		`!!document.querySelector('link[rel="manifest"][href="/manifest.webmanifest"]')`, &hasManifestLink)); err != nil {
 		t.Fatal(err)
 	}
 	if !hasManifestLink {
 		t.Errorf("page should carry the manifest link")
 	}
-	if err := chromedp.Run(ctx, chromedp.Evaluate(
-		`fetch('/manifest.webmanifest').then(r => r.json()).then(m => { window.__m = m; }); true`, nil)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](
+		`fetch('/manifest.webmanifest').then(r => r.json()).then(m => { window.__m = m; }); true`)); err != nil {
 		t.Fatal(err)
 	}
 	if err := poll(`!!window.__m`, 10*time.Second); err != nil {
 		t.Fatalf("manifest fetch: %v", err)
 	}
 	var manifest map[string]any
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`window.__m`, &manifest)); err != nil {
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(`window.__m`, &manifest)); err != nil {
 		t.Fatal(err)
 	}
 	if manifest["name"] != "PWA Demo" || manifest["start_url"] != "/" ||
@@ -104,20 +104,20 @@ func TestPWAChromeE2E(t *testing.T) {
 	// fetch is not mode:"navigate", so it lands in the worker's asset
 	// branch, which must pass it to the network every time, never
 	// answer it from Cache Storage. Two fetches, two server hits.
-	if err := chromedp.Run(ctx, chromedp.Evaluate(
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](
 		`fetch('/other', {headers: {'X-Gofastr-Navigate': '1', 'X-Gofastr-Markup': '2', 'X-Gofastr-From': '/'}})
 			.then(r => { window.__p1 = r.headers.get('X-Gofastr-Partial'); })
 			.then(() => fetch('/other', {headers: {'X-Gofastr-Navigate': '1', 'X-Gofastr-Markup': '2', 'X-Gofastr-From': '/'}}))
-			.then(r => { window.__p2 = r.headers.get('X-Gofastr-Partial'); }); true`, nil)); err != nil {
+			.then(r => { window.__p2 = r.headers.get('X-Gofastr-Partial'); }); true`)); err != nil {
 		t.Fatal(err)
 	}
 	if err := poll(`!!window.__p2`, 10*time.Second); err != nil {
 		t.Fatalf("partial fetches under the worker never resolved: %v", err)
 	}
 	var p1, p2 string
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`window.__p1`, &p1),
-		chromedp.Evaluate(`window.__p2`, &p2),
+	if err := chromedp.Do(ctx,
+		chromedptest.EvalInto(`window.__p1`, &p1),
+		chromedptest.EvalInto(`window.__p2`, &p2),
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -128,18 +128,18 @@ func TestPWAChromeE2E(t *testing.T) {
 		t.Errorf("SPA partials under the worker hit the server %d times, want 2 — a cached partial would replay per-user HTML", got)
 	}
 	cacheKeys := func() []string {
-		if err := chromedp.Run(ctx, chromedp.Evaluate(
-			`caches.keys().then(k => { window.__ck = k; }); true`, nil)); err != nil {
+		if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](
+			`caches.keys().then(k => { window.__ck = k; }); true`)); err != nil {
 			t.Fatal(err)
 		}
 		if err := poll(`Array.isArray(window.__ck)`, 10*time.Second); err != nil {
 			t.Fatalf("caches.keys: %v", err)
 		}
 		var keys []string
-		if err := chromedp.Run(ctx, chromedp.Evaluate(`window.__ck`, &keys)); err != nil {
+		if err := chromedp.Do(ctx, chromedptest.EvalInto(`window.__ck`, &keys)); err != nil {
 			t.Fatal(err)
 		}
-		if err := chromedp.Run(ctx, chromedp.Evaluate(`delete window.__ck; true`, nil)); err != nil {
+		if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`delete window.__ck; true`)); err != nil {
 			t.Fatal(err)
 		}
 		return keys
@@ -154,14 +154,14 @@ func TestPWAChromeE2E(t *testing.T) {
 	if err := srv.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/other"),
-		chromedp.WaitReady("body", chromedp.ByQuery),
+		chromedp.WaitReady(chromedp.CSS("body")),
 	); err != nil {
 		t.Fatalf("offline navigation: %v", err)
 	}
 	var offlineBody string
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`document.body.innerText`, &offlineBody)); err != nil {
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(`document.body.innerText`, &offlineBody)); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(offlineBody, "You're offline") {
@@ -187,9 +187,9 @@ func TestPWAChromeE2E(t *testing.T) {
 
 	// A normal page load re-registers, which doubles as the update
 	// check; the v2 worker installs its cache and waits.
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/"),
-		chromedp.WaitReady("body", chromedp.ByQuery),
+		chromedp.WaitReady(chromedp.CSS("body")),
 	); err != nil {
 		t.Fatalf("v2 navigate: %v", err)
 	}
@@ -203,11 +203,11 @@ func TestPWAChromeE2E(t *testing.T) {
 	// v2 cache remains.
 	deadline := time.Now().Add(30 * time.Second)
 	for {
-		if err := chromedp.Run(ctx,
+		if err := chromedp.Do(ctx,
 			chromedp.Navigate("about:blank"),
 			chromedp.Sleep(500*time.Millisecond),
 			chromedp.Navigate(base+"/"),
-			chromedp.WaitReady("body", chromedp.ByQuery),
+			chromedp.WaitReady(chromedp.CSS("body")),
 		); err != nil {
 			t.Fatalf("release/return cycle: %v", err)
 		}

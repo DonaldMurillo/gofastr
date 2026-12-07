@@ -26,7 +26,7 @@ func TestE2E_ComboboxEnterDuringCompositionDoesNotPick(t *testing.T) {
 			if !pollTrue(ctx, comboboxLoaded) {
 				t.Fatal("module never loaded")
 			}
-			if err := chromedp.Run(ctx, chromedp.Click(`#ime`, chromedp.ByID)); err != nil {
+			if err := chromedp.Do(ctx, chromedp.Click(chromedp.ID(`ime`))); err != nil {
 				t.Fatal(err)
 			}
 			got := evalString(t, ctx, `(() => {

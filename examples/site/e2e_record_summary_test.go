@@ -13,6 +13,7 @@ import (
 	"github.com/chromedp/chromedp"
 
 	"github.com/DonaldMurillo/gofastr/framework/testkit/axetest"
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 )
 
 type recordSummaryViewportMetrics struct {
@@ -78,12 +79,12 @@ func TestE2ERecordSummaryResponsiveContract(t *testing.T) {
 				ctx := siteBrowserCtx(t)
 				var got recordSummaryViewportMetrics
 				var shot, fullShot []byte
-				if err := chromedp.Run(ctx,
+				if err := chromedp.Do(ctx,
 					chromedp.EmulateViewport(tc.width, tc.height),
 					chromedp.Navigate(base+"/components/recordsummary"),
-					chromedp.WaitReady("body", chromedp.ByQuery),
+					chromedp.WaitReady(chromedp.CSS("body")),
 					axetest.Prepare(scheme),
-					chromedp.Evaluate(`(() => {
+					chromedptest.EvalInto(`(() => {
   const root = document.querySelector('[data-cui-comp="ui-record-summary"]');
   const title = root.querySelector('.fui-record-summary__title');
   const actions = root.querySelector('.fui-record-summary__actions');
@@ -152,8 +153,8 @@ func TestE2ERecordSummaryResponsiveContract(t *testing.T) {
     lastMetricAlign: getComputedStyle(lastMetric).textAlign,
   };
 					})()`, &got),
-					chromedp.CaptureScreenshot(&shot),
-					chromedp.FullScreenshot(&fullShot, 100),
+					chromedptest.Into(&shot, chromedp.CaptureScreenshot()),
+					chromedptest.Into(&fullShot, chromedp.FullScreenshot(100)),
 				); err != nil {
 					t.Fatalf("chromedp: %v", err)
 				}

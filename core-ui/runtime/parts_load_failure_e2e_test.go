@@ -54,10 +54,10 @@ addEventListener('error',event=>{
 	defer server.Close()
 	ctx := chromedptest.Context(t)
 	var failures []string
-	if err := chromedp.Run(ctx, chromedp.Navigate(server.URL),
-		chromedp.Poll(`!!window.__gofastr?.loadedModules?.parts`, nil),
-		chromedp.Poll(`!!window.__failedEnvelope && !!window.__failureSettled`, nil),
-		chromedp.Evaluate(`window.__errors`, &failures)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Navigate(server.URL),
+		chromedp.Poll[chromedp.Void](`!!window.__gofastr?.loadedModules?.parts`),
+		chromedp.Poll[chromedp.Void](`!!window.__failedEnvelope && !!window.__failureSettled`),
+		chromedptest.EvalInto(`window.__errors`, &failures)); err != nil {
 		t.Fatal(err)
 	}
 	if attempts.Load() == 0 {

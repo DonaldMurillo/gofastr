@@ -62,11 +62,13 @@ func TestResolverRulesBlockIPLiteral(t *testing.T) {
 	</script></body></html>`
 
 	var title string
-	err = chromedp.Run(ctx,
+	err = chromedp.Do(ctx,
 		chromedp.Navigate("data:text/html,"+strings.ReplaceAll(doc, "#", "%23")),
 		chromedp.Sleep(3*time.Second),
-		chromedp.Title(&title),
 	)
+	if err == nil {
+		title, err = chromedp.Run(ctx, chromedp.Title())
+	}
 	if err != nil {
 		t.Skipf("chrome unavailable / navigation failed (%v) — cannot settle the question here", err)
 	}

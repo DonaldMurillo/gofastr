@@ -34,10 +34,10 @@ func TestPageUsesKernelMarkup(t *testing.T) {
 			}))
 			t.Cleanup(server.Close)
 			ctx := chromedptest.Context(t)
-			if err := chromedp.Run(ctx,
+			if err := chromedp.Do(ctx,
 				chromedp.Navigate(server.URL+"/search"),
-				chromedp.Poll(`!!window.__gofastr?.loadedModules?.['sitesearch-page']`, nil),
-				chromedp.Evaluate(`window.__gofastr._markup = `+jsString(markup)+`;`, nil),
+				chromedp.Poll[chromedp.Void](`!!window.__gofastr?.loadedModules?.['sitesearch-page']`),
+				chromedp.Evaluate[chromedp.Void](`window.__gofastr._markup = `+jsString(markup)+`;`),
 				typeQuery("valid"),
 			); err != nil {
 				t.Fatal(err)

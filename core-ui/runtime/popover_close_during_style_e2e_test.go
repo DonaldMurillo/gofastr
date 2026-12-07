@@ -53,14 +53,14 @@ func TestPopoverClosedDuringStyleLoadLeavesTriggerIdle(t *testing.T) {
 
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
 	var state string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/"),
-		chromedp.WaitVisible(`#ready`, chromedp.ByID),
-		chromedp.Click(`#bell`, chromedp.ByID),
+		chromedp.WaitVisible(chromedp.ID(`ready`)),
+		chromedp.Click(chromedp.ID(`bell`)),
 		chromedp.Sleep(400*time.Millisecond),
-		chromedp.Evaluate(`window.__gofastr.closeWidget('notes'); true`, nil),
+		chromedp.Evaluate[chromedp.Void](`window.__gofastr.closeWidget('notes'); true`),
 		chromedp.Sleep(2500*time.Millisecond),
-		chromedp.Evaluate(`(() => {
+		chromedptest.EvalInto(`(() => {
 			const b = document.getElementById('bell');
 			return JSON.stringify({
 				active: b.classList.contains('is-popover-trigger-active'),

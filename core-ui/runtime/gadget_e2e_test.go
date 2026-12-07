@@ -125,19 +125,19 @@ func TestBehaviorAttrRejectsForeignSrc(t *testing.T) {
 
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 	var pwned bool
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(g.Srv.URL+"/"),
-		chromedp.WaitVisible(`#ready`, chromedp.ByID),
+		chromedp.WaitVisible(chromedp.ID(`ready`)),
 		// Insert the element AFTER boot: hydration listeners are wired by
 		// setupMutationObserver, so this is the reachable shape, markup
 		// arriving from an island swap, an RPC innerHTML replacement, or
 		// an SPA page merge.
-		chromedp.Evaluate(`document.getElementById('host').innerHTML =
-			'<div id="w" data-widget="w1" data-behavior="/evil.js" tabindex="0">widget</div>'; true`, nil),
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('host').innerHTML =
+			'<div id="w" data-widget="w1" data-behavior="/evil.js" tabindex="0">widget</div>'; true`),
 		chromedp.Sleep(150*time.Millisecond),
-		chromedp.Evaluate(`document.getElementById('w').dispatchEvent(new Event('mouseenter')); true`, nil),
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('w').dispatchEvent(new Event('mouseenter')); true`),
 		chromedp.Sleep(400*time.Millisecond),
-		chromedp.Evaluate(`window.__pwned === true`, &pwned),
+		chromedptest.EvalInto(`window.__pwned === true`, &pwned),
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -181,11 +181,11 @@ func assertGadgetEvilFetchNotHit(t *testing.T, bodyHTML, evalJS, clickSel, failF
 	g := startGadgetServer(t, `[]`, bodyHTML)
 
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(g.Srv.URL+"/"),
-		chromedp.WaitVisible(`#ready`, chromedp.ByID),
-		chromedp.Evaluate(evalJS, nil),
-		chromedp.Click(clickSel, chromedp.ByID),
+		chromedp.WaitVisible(chromedp.ID(`ready`)),
+		chromedp.Evaluate[chromedp.Void](evalJS),
+		chromedp.Click(chromedp.ID(clickSel)),
 		chromedp.Sleep(400*time.Millisecond),
 	); err != nil {
 		t.Fatal(err)
@@ -232,13 +232,13 @@ func TestSetSignalRejectsProtoKey(t *testing.T) {
 
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 	var polluted, leaked string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(g.Srv.URL+"/"),
-		chromedp.WaitVisible(`#ready`, chromedp.ByID),
-		chromedp.Click(`#pollute`, chromedp.ByID),
+		chromedp.WaitVisible(chromedp.ID(`ready`)),
+		chromedp.Click(chromedp.ID(`pollute`)),
 		chromedp.Sleep(200*time.Millisecond),
-		chromedp.Evaluate(`String(({}).value)`, &polluted),
-		chromedp.Evaluate(`String(window.__gofastr.getSignal('never_set_anywhere'))`, &leaked),
+		chromedptest.EvalInto(`String(({}).value)`, &polluted),
+		chromedptest.EvalInto(`String(window.__gofastr.getSignal('never_set_anywhere'))`, &leaked),
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -271,14 +271,14 @@ func TestDeepLinkParamNeverReachesInnerHTML(t *testing.T) {
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 	var sink string
 	var pwned bool
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		// pane=dl is what makes _syncDeepLinks open the widget, which is
 		// the code path that seeds declared deep-link params from the URL.
 		chromedp.Navigate(g.Srv.URL+`/?pane=dl&x=%3Cimg+src%3Dx+onerror%3D%22window.__pwned%3Dtrue%22%3E`),
-		chromedp.WaitVisible(`#ready`, chromedp.ByID),
+		chromedp.WaitVisible(chromedp.ID(`ready`)),
 		chromedp.Sleep(600*time.Millisecond),
-		chromedp.Evaluate(`document.getElementById('sink').innerHTML`, &sink),
-		chromedp.Evaluate(`window.__pwned === true`, &pwned),
+		chromedptest.EvalInto(`document.getElementById('sink').innerHTML`, &sink),
+		chromedptest.EvalInto(`window.__pwned === true`, &pwned),
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -326,20 +326,20 @@ func TestPrefetchAttrRejectsForeignModule(t *testing.T) {
 
 			ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 			var pwned, other, pollLoaded bool
-			if err := chromedp.Run(ctx,
+			if err := chromedp.Do(ctx,
 				chromedp.Navigate(g.Srv.URL+"/"),
-				chromedp.WaitVisible(`#ready`, chromedp.ByID),
+				chromedp.WaitVisible(chromedp.ID(`ready`)),
 				// Insert AFTER boot, the reachable shape: markup arriving
 				// from an island swap, an RPC innerHTML replacement, or an
 				// SPA page merge.
-				chromedp.Evaluate(fmt.Sprintf(
-					`document.getElementById('host').innerHTML = '<div id="pf" data-cui-prefetch="%s" tabindex="0">pf</div>'; true`, tc.attr), nil),
+				chromedp.Evaluate[chromedp.Void](fmt.Sprintf(
+					`document.getElementById('host').innerHTML = '<div id="pf" data-cui-prefetch="%s" tabindex="0">pf</div>'; true`, tc.attr)),
 				chromedp.Sleep(150*time.Millisecond),
-				chromedp.Evaluate(`document.getElementById('pf').dispatchEvent(new Event('pointerover', {bubbles: true})); true`, nil),
+				chromedp.Evaluate[chromedp.Void](`document.getElementById('pf').dispatchEvent(new Event('pointerover', {bubbles: true})); true`),
 				chromedp.Sleep(500*time.Millisecond),
-				chromedp.Evaluate(`window.__pwned === true`, &pwned),
-				chromedp.Evaluate(`window.__other === true`, &other),
-				chromedp.Evaluate(`!!(window.__gofastr && window.__gofastr.loadedModules && window.__gofastr.loadedModules.poll)`, &pollLoaded),
+				chromedptest.EvalInto(`window.__pwned === true`, &pwned),
+				chromedptest.EvalInto(`window.__other === true`, &other),
+				chromedptest.EvalInto(`!!(window.__gofastr && window.__gofastr.loadedModules && window.__gofastr.loadedModules.poll)`, &pollLoaded),
 			); err != nil {
 				t.Fatal(err)
 			}

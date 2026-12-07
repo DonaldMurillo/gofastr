@@ -57,9 +57,9 @@ const sheetOpen = `document.getElementById('toc-sheet').matches(':popover-open')
 func TestPhoneSheetFlowsAboveSwap(t *testing.T) {
 	ctx := chromedptest.Context(t, chromedptest.WindowSize(1280, 800))
 	var got string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(sheetPage(t)),
-		chromedp.Evaluate(`(() => {
+		chromedptest.EvalInto(`(() => {
 			const col = document.getElementById('col').getBoundingClientRect();
 			const list = document.getElementById('list').getBoundingClientRect();
 			const pill = getComputedStyle(document.querySelector('.cui-sheet-pill')).display;
@@ -83,24 +83,24 @@ func TestPhoneSheetOpensAndCloses(t *testing.T) {
 	var hidden bool
 	var at string
 	var afterClose, afterLink, afterEsc bool
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(url),
-		chromedp.Evaluate(`document.getElementById('list').getClientRects().length === 0`, &hidden),
-		chromedp.Click(`.cui-sheet-pill`, chromedp.ByQuery),
+		chromedptest.EvalInto(`document.getElementById('list').getClientRects().length === 0`, &hidden),
+		chromedp.Click(chromedp.CSS(`.cui-sheet-pill`)),
 		// The sheet rises over the theme's normal duration.
 		chromedp.Sleep(500*time.Millisecond),
-		chromedp.Evaluate(`(() => {
+		chromedptest.EvalInto(`(() => {
 			const r = document.getElementById('toc-sheet').getBoundingClientRect();
 			return [`+sheetOpen+`, Math.round(r.bottom) === innerHeight, r.left === 0].join('|');
 		})()`, &at),
-		chromedp.Click(`.cui-sheet-head__close`, chromedp.ByQuery),
-		chromedp.Evaluate(sheetOpen, &afterClose),
-		chromedp.Click(`.cui-sheet-pill`, chromedp.ByQuery),
-		chromedp.Click(`#list a[href="#s0"]`, chromedp.ByQuery),
-		chromedp.Evaluate(sheetOpen, &afterLink),
-		chromedp.Click(`.cui-sheet-pill`, chromedp.ByQuery),
+		chromedp.Click(chromedp.CSS(`.cui-sheet-head__close`)),
+		chromedptest.EvalInto(sheetOpen, &afterClose),
+		chromedp.Click(chromedp.CSS(`.cui-sheet-pill`)),
+		chromedp.Click(chromedp.CSS(`#list a[href="#s0"]`)),
+		chromedptest.EvalInto(sheetOpen, &afterLink),
+		chromedp.Click(chromedp.CSS(`.cui-sheet-pill`)),
 		chromedp.KeyEvent("\x1b"),
-		chromedp.Evaluate(sheetOpen, &afterEsc),
+		chromedptest.EvalInto(sheetOpen, &afterEsc),
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -122,18 +122,18 @@ func TestPhoneSheetPillFollowsCurrent(t *testing.T) {
 	ctx := chromedptest.Context(t, chromedptest.WindowSize(390, 800))
 	const label = `document.querySelector('.cui-sheet-pill__label').textContent`
 	var before, marked, cleared, swapped string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(sheetPage(t)),
-		chromedp.Evaluate(label, &before),
-		chromedp.Evaluate(`document.querySelector('#list a[href="#s3"]').setAttribute('aria-current','true')`, nil),
+		chromedptest.EvalInto(label, &before),
+		chromedp.Evaluate[chromedp.Void](`document.querySelector('#list a[href="#s3"]').setAttribute('aria-current','true')`),
 		chromedp.Sleep(150*time.Millisecond),
-		chromedp.Evaluate(label, &marked),
-		chromedp.Evaluate(`document.querySelector('#list a[href="#s3"]').removeAttribute('aria-current')`, nil),
+		chromedptest.EvalInto(label, &marked),
+		chromedp.Evaluate[chromedp.Void](`document.querySelector('#list a[href="#s3"]').removeAttribute('aria-current')`),
 		chromedp.Sleep(150*time.Millisecond),
-		chromedp.Evaluate(label, &cleared),
-		chromedp.Evaluate(`document.querySelector('#list ol').innerHTML = '<li><a href="#s4" aria-current="true">Section 4</a></li>'`, nil),
+		chromedptest.EvalInto(label, &cleared),
+		chromedp.Evaluate[chromedp.Void](`document.querySelector('#list ol').innerHTML = '<li><a href="#s4" aria-current="true">Section 4</a></li>'`),
 		chromedp.Sleep(150*time.Millisecond),
-		chromedp.Evaluate(label, &swapped),
+		chromedptest.EvalInto(label, &swapped),
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -150,20 +150,20 @@ func TestPhoneSheetMovesFocusIn(t *testing.T) {
 	const focused = `(() => { const a = document.activeElement;
 		return a.getAttribute('href') || a.className; })()`
 	var first, current, back string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(sheetPage(t)),
-		chromedp.Focus(`.cui-sheet-pill`, chromedp.ByQuery),
+		chromedp.Focus(chromedp.CSS(`.cui-sheet-pill`)),
 		chromedp.KeyEvent("\r"),
 		chromedp.Sleep(150*time.Millisecond),
-		chromedp.Evaluate(focused, &first),
+		chromedptest.EvalInto(focused, &first),
 		chromedp.KeyEvent("\x1b"),
-		chromedp.Evaluate(`document.querySelector('#list a[href="#s3"]').setAttribute('aria-current','true')`, nil),
-		chromedp.Focus(`.cui-sheet-pill`, chromedp.ByQuery),
+		chromedp.Evaluate[chromedp.Void](`document.querySelector('#list a[href="#s3"]').setAttribute('aria-current','true')`),
+		chromedp.Focus(chromedp.CSS(`.cui-sheet-pill`)),
 		chromedp.KeyEvent("\r"),
 		chromedp.Sleep(150*time.Millisecond),
-		chromedp.Evaluate(focused, &current),
+		chromedptest.EvalInto(focused, &current),
 		chromedp.KeyEvent("\x1b"),
-		chromedp.Evaluate(focused, &back),
+		chromedptest.EvalInto(focused, &back),
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -182,10 +182,10 @@ func TestPhoneSheetScrollLockBelowSwap(t *testing.T) {
 	}{{390, "hidden"}, {1280, "visible"}} {
 		ctx := chromedptest.Context(t, chromedptest.WindowSize(c.w, 800))
 		var got string
-		if err := chromedp.Run(ctx,
+		if err := chromedp.Do(ctx,
 			chromedp.Navigate(sheetPage(t)),
-			chromedp.Evaluate(`document.getElementById('toc-sheet').showPopover()`, nil),
-			chromedp.Evaluate(lock, &got),
+			chromedp.Evaluate[chromedp.Void](`document.getElementById('toc-sheet').showPopover()`),
+			chromedptest.EvalInto(lock, &got),
 		); err != nil {
 			t.Fatal(err)
 		}
@@ -200,13 +200,13 @@ func TestPhoneSheetScrollLockBelowSwap(t *testing.T) {
 func TestPhoneSheetClosesPastSwap(t *testing.T) {
 	ctx := chromedptest.Context(t, chromedptest.WindowSize(390, 800))
 	var open, after bool
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(sheetPage(t)),
-		chromedp.Click(`.cui-sheet-pill`, chromedp.ByQuery),
-		chromedp.Evaluate(sheetOpen, &open),
-		emulation.SetDeviceMetricsOverride(1280, 800, 1, false),
+		chromedp.Click(chromedp.CSS(`.cui-sheet-pill`)),
+		chromedptest.EvalInto(sheetOpen, &open),
+		chromedptest.Send(emulation.SetDeviceMetricsOverride, emulation.SetDeviceMetricsOverrideParams{Width: 1280, Height: 800, DeviceScaleFactor: 1, Mobile: false}),
 		chromedp.Sleep(150*time.Millisecond),
-		chromedp.Evaluate(sheetOpen, &after),
+		chromedptest.EvalInto(sheetOpen, &after),
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -220,12 +220,12 @@ func TestPhoneSheetClosesPastSwap(t *testing.T) {
 func TestPhoneSheetPillSkipsLinkChips(t *testing.T) {
 	ctx := chromedptest.Context(t, chromedptest.WindowSize(390, 800))
 	var got string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(sheetPage(t)),
-		chromedp.Evaluate(`document.querySelector('#list ol').innerHTML =
-			'<li><a href="#s2" aria-current="true"><span class="cui-sheet-chip">02</span>Serving <code>HTTP</code><span class="cui-sheet-chip">13</span></a></li>'`, nil),
+		chromedp.Evaluate[chromedp.Void](`document.querySelector('#list ol').innerHTML =
+			'<li><a href="#s2" aria-current="true"><span class="cui-sheet-chip">02</span>Serving <code>HTTP</code><span class="cui-sheet-chip">13</span></a></li>'`),
 		chromedp.Sleep(150*time.Millisecond),
-		chromedp.Evaluate(`document.querySelector('.cui-sheet-pill__label').textContent`, &got),
+		chromedptest.EvalInto(`document.querySelector('.cui-sheet-pill__label').textContent`, &got),
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -265,15 +265,15 @@ func TestPhoneSheetTopBarPinsUnderHeader(t *testing.T) {
 	var scrolled, off, open, wide, covered, frames string
 	var closed bool
 	var still string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL),
-		chromedp.Evaluate(`scrollTo(0, 1000)`, nil),
+		chromedp.Evaluate[chromedp.Void](`scrollTo(0, 1000)`),
 		chromedp.Sleep(100*time.Millisecond),
-		chromedp.Evaluate(bar, &scrolled),
-		chromedp.Evaluate(offset, &off),
-		chromedp.Evaluate(`(() => { const d = document.getElementById('drop'); d.style.display = 'block';
+		chromedptest.EvalInto(bar, &scrolled),
+		chromedptest.EvalInto(offset, &off),
+		chromedptest.EvalInto(`(() => { const d = document.getElementById('drop'); d.style.display = 'block';
 			const at = document.elementFromPoint(innerWidth / 2, 78).id; d.style.display = 'none'; return at; })()`, &covered),
-		chromedp.Evaluate(`(() => {
+		chromedp.Evaluate[chromedp.Void](`(() => {
 			const sheet = document.getElementById('toc-sheet'), bar = document.querySelector('.cui-sheet-pill--bar');
 			window.__frames = { above: 0, moved: 0, clips: { open: new Set(), closed: new Set() }, n: 0 };
 			sheet.addEventListener('beforetoggle', (e) => {
@@ -289,10 +289,10 @@ func TestPhoneSheetTopBarPinsUnderHeader(t *testing.T) {
 				};
 				requestAnimationFrame(tick);
 			});
-		})()`, nil),
-		chromedp.Click(`.cui-sheet-pill--bar`, chromedp.ByQuery),
+		})()`),
+		chromedp.Click(chromedp.CSS(`.cui-sheet-pill--bar`)),
 		chromedp.Sleep(500*time.Millisecond),
-		chromedp.Evaluate(`(() => { const r = document.getElementById('toc-sheet').getBoundingClientRect();
+		chromedptest.EvalInto(`(() => { const r = document.getElementById('toc-sheet').getBoundingClientRect();
 			const bar = document.querySelector('.cui-sheet-pill--bar'), b = bar.getBoundingClientRect();
 			const lit = Math.round(parseFloat(getComputedStyle(document.getElementById('toc-sheet'), '::backdrop').top)) === Math.round(b.bottom);
 			const turned = getComputedStyle(bar.querySelector('.cui-sheet-pill__chevron')).rotate;
@@ -301,18 +301,18 @@ func TestPhoneSheetTopBarPinsUnderHeader(t *testing.T) {
 				Math.round(bar.querySelector('.cui-sheet-pill__sr').getBoundingClientRect().left);
 			return [`+sheetOpen+`, Math.round(r.top) === Math.round(b.bottom), r.bottom < innerHeight, lit, turned, head, aligned,
 				document.activeElement.getAttribute('href')].join('|'); })()`, &open),
-		chromedp.Click(`.cui-sheet-pill--bar`, chromedp.ByQuery),
+		chromedp.Click(chromedp.CSS(`.cui-sheet-pill--bar`)),
 		chromedp.Sleep(300*time.Millisecond),
 		chromedp.Sleep(300*time.Millisecond),
-		chromedp.Evaluate(`!(`+sheetOpen+`)`, &closed),
-		chromedp.Evaluate(`(() => { const f = window.__frames;
+		chromedptest.EvalInto(`!(`+sheetOpen+`)`, &closed),
+		chromedptest.EvalInto(`(() => { const f = window.__frames;
 			return 'above=' + f.above + ' moved=' + f.moved + ' animates=' + (f.clips.open.size > 2 && f.clips.closed.size > 2) + ' sampled=' + (f.n > 5); })()`, &frames),
-		emulation.SetEmulatedMedia().WithFeatures([]*emulation.MediaFeature{{Name: "prefers-reduced-motion", Value: "reduce"}}),
-		chromedp.Evaluate(`getComputedStyle(document.getElementById('toc-sheet')).transitionDuration`, &still),
-		emulation.SetEmulatedMedia().WithFeatures([]*emulation.MediaFeature{}),
-		emulation.SetDeviceMetricsOverride(1280, 800, 1, false),
+		chromedptest.Send(emulation.SetEmulatedMedia, emulation.SetEmulatedMediaParams{Features: []*emulation.MediaFeature{{Name: "prefers-reduced-motion", Value: "reduce"}}}),
+		chromedptest.EvalInto(`getComputedStyle(document.getElementById('toc-sheet')).transitionDuration`, &still),
+		chromedptest.Send(emulation.SetEmulatedMedia, emulation.SetEmulatedMediaParams{Features: []*emulation.MediaFeature{}}),
+		chromedptest.Send(emulation.SetDeviceMetricsOverride, emulation.SetDeviceMetricsOverrideParams{Width: 1280, Height: 800, DeviceScaleFactor: 1, Mobile: false}),
 		chromedp.Sleep(100*time.Millisecond),
-		chromedp.Evaluate(offset, &wide),
+		chromedptest.EvalInto(offset, &wide),
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -345,15 +345,15 @@ func TestPhoneSheetTopBarPinsUnderHeader(t *testing.T) {
 func TestPhoneSheetStaysOpenForAWidgetLink(t *testing.T) {
 	ctx := chromedptest.Context(t, chromedptest.WindowSize(390, 800))
 	var afterWidgetLink, afterLink bool
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(sheetPage(t)),
-		chromedp.Evaluate(`document.querySelector('#list ol').insertAdjacentHTML('beforeend', '<li><a id="bell" href="#s1" data-cui-open="inbox">Inbox</a></li>')`, nil),
-		chromedp.Click(`.cui-sheet-pill`, chromedp.ByQuery),
+		chromedp.Evaluate[chromedp.Void](`document.querySelector('#list ol').insertAdjacentHTML('beforeend', '<li><a id="bell" href="#s1" data-cui-open="inbox">Inbox</a></li>')`),
+		chromedp.Click(chromedp.CSS(`.cui-sheet-pill`)),
 		chromedp.Sleep(500*time.Millisecond),
-		chromedp.Click(`#bell`, chromedp.ByID),
-		chromedp.Evaluate(sheetOpen, &afterWidgetLink),
-		chromedp.Click(`#list a[href="#s0"]`, chromedp.ByQuery),
-		chromedp.Evaluate(sheetOpen, &afterLink),
+		chromedp.Click(chromedp.ID(`bell`)),
+		chromedptest.EvalInto(sheetOpen, &afterWidgetLink),
+		chromedp.Click(chromedp.CSS(`#list a[href="#s0"]`)),
+		chromedptest.EvalInto(sheetOpen, &afterLink),
 	); err != nil {
 		t.Fatal(err)
 	}

@@ -63,32 +63,32 @@ func TestPaneDeclinedLinkKeepsForwardTransition(t *testing.T) {
 	server := httptest.NewServer(mux)
 	t.Cleanup(server.Close)
 	ctx := chromedptest.Context(t)
-	if err := chromedp.Run(ctx, chromedp.ActionFunc(func(ctx context.Context) error {
-		_, _, _, _, err := page.Navigate(server.URL).Do(ctx)
+	if err := chromedp.Do(ctx, chromedp.Func(func(ctx context.Context, _ *chromedp.Target) error {
+		_, err := chromedp.Call(ctx, page.Navigate, page.NavigateParams{URL: server.URL})
 		return err
-	}), chromedp.WaitReady("main", chromedp.ByQuery), chromedp.Poll(fmt.Sprintf(`!!window.__gofastr?.loadedModules?.[%q]`, first), nil)); err != nil {
+	}), chromedp.WaitReady(chromedp.CSS("main")), chromedp.Poll[chromedp.Void](fmt.Sprintf(`!!window.__gofastr?.loadedModules?.[%q]`, first))); err != nil {
 		unblock()
 		t.Fatal(err)
 	}
 	unblock()
-	if err := chromedp.Run(ctx,
-		chromedp.Poll(`!!window.__gofastr.loadedModules.intercept && !!window.__gofastr.loadedModules.transition`, nil),
-		chromedp.Click("#to-list", chromedp.ByID),
-		chromedp.Poll(`document.getElementById('page')?.textContent === '/list' && !document.documentElement.hasAttribute('aria-busy')`, nil),
-		chromedp.Click("#to-record", chromedp.ByID),
-		chromedp.WaitVisible("#record", chromedp.ByID),
+	if err := chromedp.Do(ctx,
+		chromedp.Poll[chromedp.Void](`!!window.__gofastr.loadedModules.intercept && !!window.__gofastr.loadedModules.transition`),
+		chromedp.Click(chromedp.ID("to-list")),
+		chromedp.Poll[chromedp.Void](`document.getElementById('page')?.textContent === '/list' && !document.documentElement.hasAttribute('aria-busy')`),
+		chromedp.Click(chromedp.ID("to-record")),
+		chromedp.WaitVisible(chromedp.ID("record")),
 	); err != nil {
 		t.Fatal(err)
 	}
 	var underPath string
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`window.__gofastr._pushURL('?p=2');window.__gofastr.currentPath`, &underPath)); err != nil {
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(`window.__gofastr._pushURL('?p=2');window.__gofastr.currentPath`, &underPath)); err != nil {
 		t.Fatal(err)
 	}
 	if underPath != "/list" {
 		t.Fatalf("pane URL write changed under-page path to %q", underPath)
 	}
 	readTypes := captureTypes(ctx)
-	if err := chromedp.Run(ctx, chromedp.Click("#to-plain", chromedp.ByID), chromedp.Poll(`document.getElementById('page')?.textContent === '/plain' && !document.documentElement.hasAttribute('aria-busy')`, nil)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Click(chromedp.ID("to-plain")), chromedp.Poll[chromedp.Void](`document.getElementById('page')?.textContent === '/plain' && !document.documentElement.hasAttribute('aria-busy')`)); err != nil {
 		t.Fatal(err)
 	}
 	if types := readTypes(); len(types) != 1 || strings.Join(types[0], ",") != "forward,fade" {

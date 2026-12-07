@@ -51,9 +51,9 @@ func TestRevealReplayedSectionReveals(t *testing.T) {
 	t.Cleanup(srv.Close)
 
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/"),
-		chromedp.WaitVisible(`#ready`, chromedp.ByID),
+		chromedp.WaitVisible(chromedp.ID(`ready`)),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
@@ -63,19 +63,19 @@ func TestRevealReplayedSectionReveals(t *testing.T) {
 	// The cache round trip: capture the markup while the section is still
 	// hidden, put a copy back, and announce the navigation the way a
 	// replay does.
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`(() => {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`(() => {
   const main = document.getElementById('main');
   const html = main.innerHTML;
   main.innerHTML = '';
   main.innerHTML = html;
   window.dispatchEvent(new CustomEvent('gofastr:navigate', { detail: { root: main } }));
   document.getElementById('sec').scrollIntoView();
-})()`, nil)); err != nil {
+})()`)); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
 	if !pollTrue(ctx, `document.getElementById('sec').classList.contains('cui-revealed') && !document.getElementById('sec').classList.contains('cui-hidden')`) {
 		var cls string
-		chromedp.Run(ctx, chromedp.Evaluate(`document.getElementById('sec').className`, &cls))
+		chromedp.Do(ctx, chromedptest.EvalInto(`document.getElementById('sec').className`, &cls))
 		t.Fatalf("the replayed section never revealed after scrolling to it (class %q)", cls)
 	}
 }

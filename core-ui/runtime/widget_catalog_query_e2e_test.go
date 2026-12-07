@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
-	cdpruntime "github.com/chromedp/cdproto/runtime"
 	"github.com/chromedp/chromedp"
 )
 
@@ -51,16 +50,14 @@ func TestNavCatalogDropsTheQuery(t *testing.T) {
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
 	var synced string
 	var inCatalog bool
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/a"),
-		chromedp.WaitVisible(`#screen-a`, chromedp.ByID),
-		chromedp.Evaluate(`window.__synced = new Promise((done) => addEventListener('gofastr:widgets-synced', (e) => { if (e.detail.path !== '/a') done(e.detail.path); })); true`, nil),
-		chromedp.Evaluate(`document.getElementById('to-b').click(); true`, nil),
-		chromedp.WaitVisible(`#screen-b`, chromedp.ByID),
-		chromedp.Evaluate(`window.__synced`, &synced, func(p *cdpruntime.EvaluateParams) *cdpruntime.EvaluateParams {
-			return p.WithAwaitPromise(true)
-		}),
-		chromedp.Evaluate(`!!(window.__gofastr._widgetCatalog && window.__gofastr._widgetCatalog.scoped)`, &inCatalog),
+		chromedp.WaitVisible(chromedp.ID(`screen-a`)),
+		chromedp.Evaluate[chromedp.Void](`window.__synced = new Promise((done) => addEventListener('gofastr:widgets-synced', (e) => { if (e.detail.path !== '/a') done(e.detail.path); })); true`),
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('to-b').click(); true`),
+		chromedp.WaitVisible(chromedp.ID(`screen-b`)),
+		chromedptest.EvalInto(`window.__synced`, &synced, chromedp.EvalAwaitPromise),
+		chromedptest.EvalInto(`!!(window.__gofastr._widgetCatalog && window.__gofastr._widgetCatalog.scoped)`, &inCatalog),
 	); err != nil {
 		t.Fatal(err)
 	}

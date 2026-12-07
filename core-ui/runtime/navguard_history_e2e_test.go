@@ -25,6 +25,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/chromedp/cdproto/cdp"
 	"github.com/chromedp/cdproto/emulation"
 	"github.com/chromedp/cdproto/page"
 	"github.com/chromedp/chromedp"
@@ -43,8 +44,8 @@ func nhCtx(t *testing.T, noAPI bool) context.Context {
 	t.Helper()
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 	if noAPI {
-		ngRun(t, ctx, chromedp.ActionFunc(func(ctx context.Context) error {
-			_, err := page.AddScriptToEvaluateOnNewDocument(`Object.defineProperty(window, 'navigation', { value: undefined, configurable: true });`).Do(ctx)
+		ngRun(t, ctx, chromedp.Func(func(ctx context.Context, _ *chromedp.Target) error {
+			_, err := chromedp.Call(ctx, page.AddScriptToEvaluateOnNewDocument, page.AddScriptToEvaluateOnNewDocumentParams{Source: `Object.defineProperty(window, 'navigation', { value: undefined, configurable: true });`})
 			return err
 		}))
 	}
@@ -54,7 +55,7 @@ func nhCtx(t *testing.T, noAPI bool) context.Context {
 // nhLoad loads url and checks the API is there or not, as asked.
 func nhLoad(t *testing.T, ctx context.Context, url string, noAPI bool) {
 	t.Helper()
-	ngRun(t, ctx, chromedp.Navigate(url), chromedp.WaitVisible(`#ready`, chromedp.ByID))
+	ngRun(t, ctx, chromedp.Navigate(url), chromedp.WaitVisible(chromedp.ID(`ready`)))
 	var has bool
 	ngEval(t, ctx, `!!(window.navigation && window.navigation.currentEntry)`, &has)
 	if has == noAPI {
@@ -86,11 +87,12 @@ func nhModes(t *testing.T, fn func(t *testing.T, noAPI bool)) {
 func nhHist(t *testing.T, ctx context.Context) string {
 	t.Helper()
 	var out []string
-	ngRun(t, ctx, chromedp.ActionFunc(func(ctx context.Context) error {
-		cur, entries, err := page.GetNavigationHistory().Do(ctx)
+	ngRun(t, ctx, chromedp.Func(func(ctx context.Context, _ *chromedp.Target) error {
+		hist, err := chromedp.Call(ctx, page.GetNavigationHistory, cdp.Empty{})
 		if err != nil {
 			return err
 		}
+		cur, entries := hist.CurrentIndex, hist.Entries
 		for i, e := range entries {
 			u := e.URL
 			if k := strings.Index(u, "://"); k >= 0 && !strings.HasPrefix(u, "about:") {
@@ -122,7 +124,7 @@ func nhUntil(ctx context.Context, js string, d time.Duration) bool {
 	deadline := time.Now().Add(d)
 	for time.Now().Before(deadline) {
 		var ok bool
-		if err := chromedp.Run(ctx, chromedp.Evaluate(js, &ok)); err == nil && ok {
+		if err := chromedp.Do(ctx, chromedptest.EvalInto(js, &ok)); err == nil && ok {
 			return true
 		}
 		time.Sleep(40 * time.Millisecond)
@@ -397,7 +399,7 @@ func TestNavGuardHistoryReload(t *testing.T) {
 		kB := nhKey(t, ctx)
 		ngGo(t, ctx, "/c")
 		kC := nhKey(t, ctx)
-		ngRun(t, ctx, chromedp.Reload(), chromedp.WaitVisible(`#ready`, chromedp.ByID))
+		ngRun(t, ctx, chromedp.Reload(), chromedp.WaitVisible(chromedp.ID(`ready`)))
 		if k := nhKey(t, ctx); k != kC {
 			t.Fatalf("the reloaded entry is %q, was %q", k, kC)
 		}
@@ -812,8 +814,8 @@ func TestNavGuardHistoryOverlayLeaveScope(t *testing.T) {
 		ngInstall(t, ctx, "allow")
 		ngEval(t, ctx, nhConfirm, nil)
 		ngEval(t, ctx, `document.getElementById('list-main').insertAdjacentHTML('beforeend', '<form id="list-form" data-hui-leave-guard><input id="list-in" aria-label="filter"></form>'); true`, nil)
-		ngRun(t, ctx, chromedp.SendKeys(`#list-in`, "page draft", chromedp.ByID))
-		ngRun(t, ctx, chromedp.Click(`#to-a`, chromedp.ByID))
+		ngRun(t, ctx, chromedp.SendKeys(chromedp.ID(`list-in`), "page draft"))
+		ngRun(t, ctx, chromedp.Click(chromedp.ID(`to-a`)))
 		ngWait(t, ctx, `!!document.getElementById('rec-note') && location.pathname === '/rec/a'`, "the record layer")
 		esc := `document.getElementById('rec-a').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); true`
 		ngEval(t, ctx, esc, nil)
@@ -822,10 +824,10 @@ func TestNavGuardHistoryOverlayLeaveScope(t *testing.T) {
 		if nhInt(t, ctx, `__cf`) != 0 || len(c) != 1 || c[0].AffectsList {
 			t.Errorf("closing a layer over a dirty page form: confirms %d, attempts %+v", nhInt(t, ctx, `__cf`), c)
 		}
-		ngRun(t, ctx, chromedp.Click(`#to-a`, chromedp.ByID))
+		ngRun(t, ctx, chromedp.Click(chromedp.ID(`to-a`)))
 		ngWait(t, ctx, `!!document.getElementById('rec-note') && location.pathname === '/rec/a'`, "the record layer again")
 		ngEval(t, ctx, `document.getElementById('rec-a').insertAdjacentHTML('beforeend', '<form id="rec-form" data-hui-leave-guard><input id="rec-lg" aria-label="field"></form>'); true`, nil)
-		ngRun(t, ctx, chromedp.SendKeys(`#rec-lg`, "layer draft", chromedp.ByID))
+		ngRun(t, ctx, chromedp.SendKeys(chromedp.ID(`rec-lg`), "layer draft"))
 		before := ngReadLayer(t, ctx)
 		h0 := nhHist(t, ctx)
 		ngEval(t, ctx, esc, nil)
@@ -857,9 +859,9 @@ func nhStack(t *testing.T, noAPI bool, mode string) context.Context {
 	ctx := nhCtx(t, noAPI)
 	nhLoad(t, ctx, srv.URL+"/list", noAPI)
 	ngInstall(t, ctx, mode)
-	ngRun(t, ctx, chromedp.Click(`#to-a`, chromedp.ByID))
+	ngRun(t, ctx, chromedp.Click(chromedp.ID(`to-a`)))
 	ngWait(t, ctx, `!!document.getElementById('rec-note') && location.pathname === '/rec/a'`, "the record layer")
-	ngRun(t, ctx, chromedp.Focus(`#rec-note`, chromedp.ByID), chromedp.SendKeys(`#rec-note`, "draft", chromedp.ByID))
+	ngRun(t, ctx, chromedp.Focus(chromedp.ID(`rec-note`)), chromedp.SendKeys(chromedp.ID(`rec-note`), "draft"))
 	return ctx
 }
 
@@ -898,9 +900,9 @@ func TestNavGuardHistoryStack(t *testing.T) {
 			ngInstall(t, ctx, "allow")
 			ngEval(t, ctx, `__gofastr.navigate('/list')`, nil)
 			ngWait(t, ctx, `!!document.getElementById('to-a') && location.pathname === '/list'`, "the list")
-			ngRun(t, ctx, chromedp.Click(`#to-a`, chromedp.ByID))
+			ngRun(t, ctx, chromedp.Click(chromedp.ID(`to-a`)))
 			ngWait(t, ctx, `!!document.getElementById('rec-note') && location.pathname === '/rec/a'`, "the record layer")
-			ngRun(t, ctx, chromedp.Focus(`#rec-note`, chromedp.ByID), chromedp.SendKeys(`#rec-note`, "draft", chromedp.ByID))
+			ngRun(t, ctx, chromedp.Focus(chromedp.ID(`rec-note`)), chromedp.SendKeys(chromedp.ID(`rec-note`), "draft"))
 			ngEval(t, ctx, `__ng.calls.length = 0; __ngMode = 'hold'; true`, nil)
 			before := ngReadLayer(t, ctx)
 			h0 := nhHist(t, ctx)
@@ -943,7 +945,7 @@ func nhM8b(t *testing.T) []string {
 	ngInstall(t, ctx, "allow")
 	ngEval(t, ctx, `__gofastr.navigate('/list')`, nil)
 	ngWait(t, ctx, `!!document.getElementById('to-a') && location.pathname === '/list'`, "the list")
-	ngRun(t, ctx, chromedp.Click(`#to-a`, chromedp.ByID))
+	ngRun(t, ctx, chromedp.Click(chromedp.ID(`to-a`)))
 	ngWait(t, ctx, `!!document.getElementById('rec-note') && location.pathname === '/rec/a'`, "the record layer")
 	before := ngReadLayer(t, ctx)
 	all := ngJSON[[]string](t, ctx, `navigation.entries().map((e) => e.key)`)
@@ -1236,17 +1238,17 @@ func TestNavGuardHistoryRPCNavigation(t *testing.T) {
 			ngEval(t, ctx, `__ng.calls.length = 0; __ng.blocked.length = 0; true`, nil)
 			writes.Store(0)
 		}
-		ngRun(t, ctx, chromedp.Click(`#save`, chromedp.ByID))
+		ngRun(t, ctx, chromedp.Click(chromedp.ID(`save`)))
 		check("data-cui-rpc-navigate", &r.saves, "/c")
-		ngRun(t, ctx, chromedp.SendKeys(`#rf-in`, "record", chromedp.ByID))
-		ngRun(t, ctx, chromedp.Click(`#rf-go`, chromedp.ByID))
+		ngRun(t, ctx, chromedp.SendKeys(chromedp.ID(`rf-in`), "record"))
+		ngRun(t, ctx, chromedp.Click(chromedp.ID(`rf-go`)))
 		check("a form's data-cui-rpc-navigate after its formresult", &r.saves, "/c")
 		var dirty bool
 		ngEval(t, ctx, `document.getElementById('rf').hasAttribute('data-hui-dirty')`, &dirty)
 		if dirty {
 			t.Error("the saved form is still dirty: its formresult did not reach the leave guard")
 		}
-		ngRun(t, ctx, chromedp.Click(`#redir`, chromedp.ByID))
+		ngRun(t, ctx, chromedp.Click(chromedp.ID(`redir`)))
 		check("the RPC's followed redirect", &r.redirs, "/d")
 		// Moving on later replays no write.
 		ngMode(t, ctx, "allow")
@@ -1276,7 +1278,7 @@ func TestNavGuardHistoryReplaceURL(t *testing.T) {
 	nhModes(t, func(t *testing.T, noAPI bool) {
 		r := newNGRig(t, false)
 		ctx := nhCtx(t, noAPI)
-		ngRun(t, ctx, emulation.SetEmulatedMedia().WithFeatures([]*emulation.MediaFeature{{Name: "prefers-reduced-motion", Value: "no-preference"}}))
+		ngRun(t, ctx, chromedptest.Send(emulation.SetEmulatedMedia, emulation.SetEmulatedMediaParams{Features: []*emulation.MediaFeature{{Name: "prefers-reduced-motion", Value: "no-preference"}}}))
 		nhLoad(t, ctx, r.srv.URL+"/a", noAPI)
 		ngWait(t, ctx, `!!window.__gofastr?.loadedModules?.transition`, "the transition module")
 		ngInstall(t, ctx, "allow")

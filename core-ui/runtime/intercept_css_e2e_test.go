@@ -15,7 +15,7 @@ import (
 func TestInterceptPaneLoadsComponentCSS(t *testing.T) {
 	s := startInterceptStackServer(t)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
-	if err := chromedp.Run(ctx, chromedp.Navigate(s.srv.URL+"/list"), chromedp.WaitVisible(`#ready`, chromedp.ByID)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Navigate(s.srv.URL+"/list"), chromedp.WaitVisible(chromedp.ID(`ready`))); err != nil {
 		t.Fatal(err)
 	}
 	stackStep(t, ctx, 0)
@@ -36,10 +36,10 @@ func TestInterceptPaneWaitsForSheet(t *testing.T) {
 	s := startInterceptStackServer(t)
 	s.cssDelay.Store(700)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
-	if err := chromedp.Run(ctx, chromedp.Navigate(s.srv.URL+"/list"), chromedp.WaitVisible(`#ready`, chromedp.ByID),
-		chromedp.Evaluate(`new MutationObserver(() => { const p = document.querySelector('#rec-a [data-cui-comp="intercept-probe"]');
+	if err := chromedp.Do(ctx, chromedp.Navigate(s.srv.URL+"/list"), chromedp.WaitVisible(chromedp.ID(`ready`)),
+		chromedp.Evaluate[chromedp.Void](`new MutationObserver(() => { const p = document.querySelector('#rec-a [data-cui-comp="intercept-probe"]');
 			if (p && window.__paneW === undefined) window.__paneW = p.getBoundingClientRect().width; })
-			.observe(document.body, { childList: true, subtree: true }); true`, nil)); err != nil {
+			.observe(document.body, { childList: true, subtree: true }); true`)); err != nil {
 		t.Fatal(err)
 	}
 	stackStep(t, ctx, 0)
@@ -47,7 +47,7 @@ func TestInterceptPaneWaitsForSheet(t *testing.T) {
 		t.Fatalf("the record pane never opened: %+v", readStack(ctx))
 	}
 	var w float64
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`window.__paneW`, &w)); err != nil {
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(`window.__paneW`, &w)); err != nil {
 		t.Fatal(err)
 	}
 	if w != 7 {
@@ -63,11 +63,11 @@ func TestPlainNavDropsPendingPane(t *testing.T) {
 	s := startInterceptStackServer(t)
 	s.cssDelay.Store(700)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
-	if err := chromedp.Run(ctx, chromedp.Navigate(s.srv.URL+"/list"), chromedp.WaitVisible(`#ready`, chromedp.ByID)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Navigate(s.srv.URL+"/list"), chromedp.WaitVisible(chromedp.ID(`ready`))); err != nil {
 		t.Fatal(err)
 	}
 	stackStep(t, ctx, 0)
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`window.__gofastr.navigate('/slow-page'); true`, nil)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`window.__gofastr.navigate('/slow-page'); true`)); err != nil {
 		t.Fatal(err)
 	}
 	if !interceptWait(ctx, `!!document.getElementById('plain-screen')`) {
@@ -89,11 +89,11 @@ func TestPlainNavOutlivesMissedPane(t *testing.T) {
 			s := startInterceptStackServer(t)
 			s.overlayMiss.Store(miss)
 			ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
-			if err := chromedp.Run(ctx, chromedp.Navigate(s.srv.URL+"/list"), chromedp.WaitVisible(`#ready`, chromedp.ByID)); err != nil {
+			if err := chromedp.Do(ctx, chromedp.Navigate(s.srv.URL+"/list"), chromedp.WaitVisible(chromedp.ID(`ready`))); err != nil {
 				t.Fatal(err)
 			}
 			stackStep(t, ctx, 0)
-			if err := chromedp.Run(ctx, chromedp.Evaluate(`window.__gofastr.navigate('/slow-page'); true`, nil)); err != nil {
+			if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`window.__gofastr.navigate('/slow-page'); true`)); err != nil {
 				t.Fatal(err)
 			}
 			if !interceptWait(ctx, `!!document.getElementById('plain-screen')`) {

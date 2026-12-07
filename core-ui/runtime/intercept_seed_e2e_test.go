@@ -45,12 +45,12 @@ func TestInterceptPaneAppliesSeed(t *testing.T) {
 		Open   any  `json:"open"`
 		Script bool `json:"script"`
 	}
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/list"),
-		chromedp.WaitVisible(`#ready`, chromedp.ByID),
-		chromedp.Click(`#to-a`, chromedp.ByID),
-		chromedp.WaitVisible(`#pane`, chromedp.ByID),
-		chromedp.Evaluate(`({open: window.__gofastr.getSignal('open'), script: !!document.getElementById('gofastr-signals-partial')})`, &got),
+		chromedp.WaitVisible(chromedp.ID(`ready`)),
+		chromedp.Click(chromedp.ID(`to-a`)),
+		chromedp.WaitVisible(chromedp.ID(`pane`)),
+		chromedptest.EvalInto(`({open: window.__gofastr.getSignal('open'), script: !!document.getElementById('gofastr-signals-partial')})`, &got),
 	); err != nil {
 		t.Fatal(err)
 	}

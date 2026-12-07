@@ -10,6 +10,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/ui"
 	"github.com/DonaldMurillo/gofastr/framework/ui/theme"
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 )
 
 // A page-level container (Pad: Page or End) keeps the page gutter at
@@ -61,7 +62,7 @@ func TestPageContainerUsesPageGutter(t *testing.T) {
 			out.measure = m.getBoundingClientRect().width;
 			return out;
 		})()`
-		if err := chromedp.Run(ctx, chromedp.Evaluate(probe, &got)); err != nil {
+		if err := chromedp.Do(ctx, chromedptest.EvalInto(probe, &got)); err != nil {
 			t.Fatalf("probe: %v", err)
 		}
 		for _, id := range []string{"default", "narrow", "wide", "page", "end"} {

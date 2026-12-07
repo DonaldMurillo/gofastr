@@ -20,7 +20,6 @@ import (
 	"testing"
 	"time"
 
-	cdpruntime "github.com/chromedp/cdproto/runtime"
 	"github.com/chromedp/chromedp"
 
 	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
@@ -59,10 +58,8 @@ func newTab(t *testing.T, browser context.Context) context.Context {
 
 // evalAwait evaluates an expression, awaiting any promise it returns.
 func evalAwait(ctx context.Context, expr string, out *string) error {
-	return chromedp.Run(ctx, chromedp.Evaluate(expr, out,
-		func(p *cdpruntime.EvaluateParams) *cdpruntime.EvaluateParams {
-			return p.WithAwaitPromise(true)
-		}))
+	return chromedp.Do(ctx, chromedptest.EvalInto(expr, out,
+		chromedp.EvalAwaitPromise))
 }
 
 // execTool drives the real WebMCP API using the shared input-format helper.
@@ -120,14 +117,14 @@ func pollExpr(t *testing.T, ctx context.Context, expr, want string, timeout time
 
 func waitReady(t *testing.T, ctx context.Context, sel string) {
 	t.Helper()
-	if err := chromedp.Run(ctx, chromedp.WaitVisible(sel, chromedp.ByQuery)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.WaitVisible(chromedp.CSS(sel))); err != nil {
 		t.Fatalf("wait %s: %v", sel, err)
 	}
 }
 
 func clickSel(t *testing.T, ctx context.Context, sel string) {
 	t.Helper()
-	if err := chromedp.Run(ctx, chromedp.Click(sel, chromedp.ByQuery)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Click(chromedp.CSS(sel))); err != nil {
 		t.Fatalf("click %s: %v", sel, err)
 	}
 }
@@ -156,17 +153,17 @@ func TestRemoteAssistFlow(t *testing.T) {
 	operator := newTab(t, browser) // tab 2: operator page
 
 	// ── 1. Landing: zero tools in the document ───────────────────
-	if err := chromedp.Run(support, chromedp.Navigate(srv.URL+"/")); err != nil {
+	if err := chromedp.Do(support, chromedp.Navigate(srv.URL+"/")); err != nil {
 		t.Fatal(err)
 	}
 	pollExpr(t, support, toolNamesExpr, "", 15*time.Second)
 
 	// ── 2. Support signs in, creates a session ───────────────────
-	if err := chromedp.Run(support, chromedp.Navigate(srv.URL+"/support/login")); err != nil {
+	if err := chromedp.Do(support, chromedp.Navigate(srv.URL+"/support/login")); err != nil {
 		t.Fatal(err)
 	}
 	waitReady(t, support, `form[action="/support/login"] button[type=submit]`)
-	if err := chromedp.Run(support, chromedp.SetValue("#assist-support-key", assist.supportKey, chromedp.ByID)); err != nil {
+	if err := chromedp.Do(support, chromedp.SetValue(chromedp.ID("assist-support-key"), assist.supportKey)); err != nil {
 		t.Fatal(err)
 	}
 	clickSel(t, support, `form[action="/support/login"] button[type=submit]`)
@@ -188,7 +185,7 @@ func TestRemoteAssistFlow(t *testing.T) {
 	// ── 4. Operator joins: the link opens a confirmation page (a
 	// previewer fetching it spends nothing); the button's POST is
 	// the one-time exchange. Zero tools on the operator document.
-	if err := chromedp.Run(operator, chromedp.Navigate(joinURL)); err != nil {
+	if err := chromedp.Do(operator, chromedp.Navigate(joinURL)); err != nil {
 		t.Fatal(err)
 	}
 	waitReady(t, operator, `form[action^="/join/"] button[type=submit]`)
@@ -206,7 +203,7 @@ func TestRemoteAssistFlow(t *testing.T) {
 	pollExpr(t, support, `'' + window.__assist?.pcState`, "connected", 30*time.Second)
 	pollExpr(t, support, `'' + !!document.getElementById('assist-remote').srcObject`, "true", 15*time.Second)
 	pollExpr(t, support, `'' + !document.getElementById('assist-pill-media-on').hidden`, "true", 15*time.Second)
-	if err := chromedp.Run(support, chromedp.Reload()); err != nil {
+	if err := chromedp.Do(support, chromedp.Reload()); err != nil {
 		t.Fatal(err)
 	}
 	pollExpr(t, support, `'' + window.__assist?.phase`, "hydrated", 15*time.Second)
@@ -223,8 +220,8 @@ func TestRemoteAssistFlow(t *testing.T) {
 		})()`, "true", 15*time.Second)
 
 	// ── 6. Manual button and agent tool share one command path ────
-	if err := chromedp.Run(support, chromedp.SetValue("#assist-instruction-input",
-		"Turn the dial to three.", chromedp.ByID)); err != nil {
+	if err := chromedp.Do(support, chromedp.SetValue(chromedp.ID("assist-instruction-input"),
+		"Turn the dial to three.")); err != nil {
 		t.Fatal(err)
 	}
 	clickSel(t, support, `#assist-manual-form button[type=submit]`)
@@ -323,7 +320,7 @@ func TestRemoteAssistFlow(t *testing.T) {
 	}
 
 	// ── 9. Leaving support is a hard navigation; tools retire ────
-	if err := chromedp.Run(support, chromedp.Evaluate(`window.__marker = 'support-doc'`, nil)); err != nil {
+	if err := chromedp.Do(support, chromedp.Evaluate[chromedp.Void](`window.__marker = 'support-doc'`)); err != nil {
 		t.Fatal(err)
 	}
 	clickSel(t, support, `nav a[href="/"]`)

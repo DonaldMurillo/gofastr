@@ -86,7 +86,7 @@ func TestAppleFormPostSignInInBrowser(t *testing.T) {
 	t.Cleanup(func() { _ = srv.Close() })
 
 	ctx := chromedptest.Context(t)
-	if err := chromedp.Run(ctx, chromedp.Navigate(origin+"/auth/oauth/apple")); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Navigate(origin+"/auth/oauth/apple")); err != nil {
 		t.Fatal(err)
 	}
 	// The trip is four navigations; an evaluate that races one of them
@@ -94,15 +94,15 @@ func TestAppleFormPostSignInInBrowser(t *testing.T) {
 	var who string
 	for deadline := time.Now().Add(15 * time.Second); ; {
 		var at string
-		err := chromedp.Run(ctx,
-			chromedp.Evaluate(`location.pathname + '|' + (document.getElementById('who') ? document.getElementById('who').textContent : '')`, &at))
+		err := chromedp.Do(ctx,
+			chromedptest.EvalInto(`location.pathname + '|' + (document.getElementById('who') ? document.getElementById('who').textContent : '')`, &at))
 		if err == nil && len(at) > 2 && at[:2] == "/|" && at != "/|" {
 			who = at[2:]
 			break
 		}
 		if time.Now().After(deadline) {
 			var body string
-			_ = chromedp.Run(ctx, chromedp.Evaluate(`location.href + ' ' + document.body.innerText`, &body))
+			_ = chromedp.Do(ctx, chromedptest.EvalInto(`location.href + ' ' + document.body.innerText`, &body))
 			t.Fatalf("sign-in did not land: %v (%q)", err, body)
 		}
 		time.Sleep(100 * time.Millisecond)

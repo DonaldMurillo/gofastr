@@ -20,14 +20,14 @@ import (
 
 func pageUnavailable(t *testing.T, ctx context.Context, query, message string) {
 	t.Helper()
-	if err := chromedp.Run(ctx, chromedp.Poll(pageStatus+` === `+jsString(message), nil,
+	if err := chromedp.Do(ctx, chromedp.Poll[chromedp.Void](pageStatus+` === `+jsString(message),
 		chromedp.WithPollingTimeout(3*time.Second))); err != nil {
 		var status string
-		_ = chromedp.Run(ctx, chromedp.Evaluate(pageStatus, &status))
+		_ = chromedp.Do(ctx, chromedptest.EvalInto(pageStatus, &status))
 		t.Fatalf("failed query kept status %q instead of unavailable: %v", status, err)
 	}
 	var cleared bool
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`document.querySelector('[data-search-page-list]').children.length === 0 &&
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(`document.querySelector('[data-search-page-list]').children.length === 0 &&
 !document.querySelector('[data-search-page-pager]') &&
 document.querySelector('[data-search-page]').getAttribute('data-search-page-query') === `+jsString(query)+` &&
 `+pageInput+`.value === `+jsString(query)+` && location.search === '?q=' + encodeURIComponent(`+jsString(query)+`)`, &cleared)); err != nil {
@@ -38,7 +38,7 @@ document.querySelector('[data-search-page]').getAttribute('data-search-page-quer
 	}
 	if directory := os.Getenv("GOFASTR_SCREENSHOT_DIR"); directory != "" {
 		var image []byte
-		if err := chromedp.Run(ctx, chromedp.FullScreenshot(&image, 90)); err != nil {
+		if err := chromedp.Do(ctx, chromedptest.Into(&image, chromedp.FullScreenshot(90))); err != nil {
 			t.Fatal(err)
 		}
 		file, err := os.CreateTemp(directory, "sitesearch-error-*.png")
@@ -81,18 +81,18 @@ func TestPageClearsFailedLiveSearch(t *testing.T) {
 			}))
 			t.Cleanup(server.Close)
 			ctx := chromedptest.Context(t)
-			if err := chromedp.Run(ctx,
+			if err := chromedp.Do(ctx,
 				chromedp.Navigate(server.URL+"/search?q=walrus"),
-				chromedp.Poll(`!!window.__gofastr?.loadedModules?.['sitesearch-page'] && !!document.querySelector('[data-search-page-pager]')`, nil),
+				chromedp.Poll[chromedp.Void](`!!window.__gofastr?.loadedModules?.['sitesearch-page'] && !!document.querySelector('[data-search-page-pager]')`),
 			); err != nil {
 				t.Fatal(err)
 			}
 			if failure == "transport" {
-				if err := chromedp.Run(ctx, chromedp.Evaluate(`window.__gofastr.fetch = function () { return Promise.reject(new Error('offline')); };`, nil)); err != nil {
+				if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`window.__gofastr.fetch = function () { return Promise.reject(new Error('offline')); };`)); err != nil {
 					t.Fatal(err)
 				}
 			}
-			if err := chromedp.Run(ctx, typeQuery("valid")); err != nil {
+			if err := chromedp.Do(ctx, typeQuery("valid")); err != nil {
 				t.Fatal(err)
 			}
 			if failure == "translated" {
@@ -121,12 +121,12 @@ func TestPageReportsExportLoadFailure(t *testing.T) {
 				})
 			})
 			ctx := chromedptest.Context(t)
-			if err := chromedp.Run(ctx, chromedp.Navigate(server.URL+"/search?q=form")); err != nil {
+			if err := chromedp.Do(ctx, chromedp.Navigate(server.URL+"/search?q=form")); err != nil {
 				t.Fatal(err)
 			}
 			pageUnavailable(t, ctx, "form", reasonIndexUnavailable.English())
 			failing.Store(false)
-			if err := chromedp.Run(ctx, typeQuery("form"), chromedp.Poll(pageTitles+` !== ''`, nil)); err != nil {
+			if err := chromedp.Do(ctx, typeQuery("form"), chromedp.Poll[chromedp.Void](pageTitles+` !== ''`)); err != nil {
 				t.Fatalf("retry: %v", err)
 			}
 		})
@@ -145,12 +145,12 @@ func TestPageClearsFailedMore(t *testing.T) {
 		})
 	})
 	ctx := chromedptest.Context(t)
-	if err := chromedp.Run(ctx, chromedp.Navigate(server.URL+"/search?q=form"),
-		chromedp.Poll(`!!document.querySelector('[data-search-page-pager] button')`, nil)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Navigate(server.URL+"/search?q=form"),
+		chromedp.Poll[chromedp.Void](`!!document.querySelector('[data-search-page-pager] button')`)); err != nil {
 		t.Fatal(err)
 	}
 	failing.Store(true)
-	if err := chromedp.Run(ctx, chromedp.Click(`[data-search-page-pager] button`, chromedp.ByQuery)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Click(chromedp.CSS(`[data-search-page-pager] button`))); err != nil {
 		t.Fatal(err)
 	}
 	pageUnavailable(t, ctx, "form", reasonIndexUnavailable.English())
@@ -159,25 +159,25 @@ func TestPageClearsFailedMore(t *testing.T) {
 func TestPageDropsStaleFailure(t *testing.T) {
 	server := staticPage(t, "/search", 1)
 	ctx := chromedptest.Context(t)
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(server.URL+"/search?q=form"),
-		chromedp.Poll(pageTitles+` !== ''`, nil),
-		chromedp.Evaluate(`const find = window.__gofastr._sitesearch.staticFind;
+		chromedp.Poll[chromedp.Void](pageTitles+` !== ''`),
+		chromedp.Evaluate[chromedp.Void](`const find = window.__gofastr._sitesearch.staticFind;
 window.__gofastr._sitesearch.staticFind = function (q, limit) {
   if (q === 'cafe') return new Promise(function (_, fail) { window.failOld = fail; });
   return find(q, limit);
-};`, nil),
+};`),
 		typeQuery("cafe"),
-		chromedp.Poll(`!!window.failOld`, nil),
+		chromedp.Poll[chromedp.Void](`!!window.failOld`),
 		typeQuery("table"),
-		chromedp.Poll(pageStatus+`.includes('“table”') && `+pageTitles+` !== ''`, nil),
-		chromedp.Evaluate(`window.failOld(new Error('old query failed'));`, nil),
-		chromedp.Evaluate(`new Promise(ok => requestAnimationFrame(() => ok(true)))`, nil),
+		chromedp.Poll[chromedp.Void](pageStatus+`.includes('“table”') && `+pageTitles+` !== ''`),
+		chromedp.Evaluate[chromedp.Void](`window.failOld(new Error('old query failed'));`),
+		chromedp.Evaluate[chromedp.Void](`new Promise(ok => requestAnimationFrame(() => ok(true)))`),
 	); err != nil {
 		t.Fatal(err)
 	}
 	var kept bool
-	if err := chromedp.Run(ctx, chromedp.Evaluate(pageStatus+`.includes('“table”') && `+pageTitles+` !== '' && location.search === '?q=table'`, &kept)); err != nil {
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(pageStatus+`.includes('“table”') && `+pageTitles+` !== '' && location.search === '?q=table'`, &kept)); err != nil {
 		t.Fatal(err)
 	}
 	if !kept {

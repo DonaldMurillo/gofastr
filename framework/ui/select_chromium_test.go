@@ -13,6 +13,7 @@ import (
 	"github.com/chromedp/chromedp"
 
 	"github.com/DonaldMurillo/gofastr/framework/ui/theme"
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 )
 
 // Hard rule 9: whether two fields share the same surface is a computed
@@ -42,19 +43,19 @@ func TestSelectSharesTheFieldSurface(t *testing.T) {
 			chromedp.WSURLReadTimeout(90*time.Second),
 			chromedp.NoSandbox)...)
 	defer cancelAlloc()
-	ctx, cancel := chromedp.NewContext(allocCtx, chromedp.WithBrowserOption(chromedp.WithDialTimeout(90*time.Second)))
+	ctx, cancel := chromedp.NewContext(allocCtx)
 	defer cancel()
 	ctx, cancelTimeout := context.WithTimeout(ctx, 60*time.Second)
 	defer cancelTimeout()
 
 	for _, scheme := range []string{"light", "dark"} {
 		var m map[string]string
-		if err := chromedp.Run(ctx,
+		if err := chromedp.Do(ctx,
 			chromedp.Navigate(srv.URL),
-			chromedp.WaitVisible(".fui-select", chromedp.ByQuery),
-			chromedp.Evaluate(
-				`document.documentElement.setAttribute('data-color-scheme', '`+scheme+`')`, nil),
-			chromedp.Evaluate(`(() => {
+			chromedp.WaitVisible(chromedp.CSS(".fui-select")),
+			chromedp.Evaluate[chromedp.Void](
+				`document.documentElement.setAttribute('data-color-scheme', '`+scheme+`')`),
+			chromedptest.EvalInto(`(() => {
 				const sel = getComputedStyle(document.querySelector('.fui-select'));
 				const input = getComputedStyle(document.querySelector('.fui-input'));
 				return {selectBg: sel.backgroundColor, inputBg: input.backgroundColor,

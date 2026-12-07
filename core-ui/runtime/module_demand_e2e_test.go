@@ -190,18 +190,18 @@ func newDemandSite(t *testing.T, variant string) *demandSite {
 // flows untouched, so no continue plumbing is needed.
 func blockModule(ctx context.Context, t *testing.T, name string) {
 	t.Helper()
-	chromedp.ListenTarget(ctx, func(ev interface{}) {
+	chromedp.Listen(ctx, func(ev interface{}) {
 		fs, ok := ev.(*fetch.EventRequestPaused)
 		if !ok {
 			return
 		}
 		go func() {
-			_ = chromedp.Run(ctx, fetch.FailRequest(fs.RequestID, network.ErrorReasonConnectionFailed))
+			_ = chromedp.Do(ctx, chromedptest.Send(fetch.FailRequest, fetch.FailRequestParams{RequestID: fs.RequestID, ErrorReason: network.ErrorReasonConnectionFailed}))
 		}()
 	})
-	if err := chromedp.Run(ctx, fetch.Enable().WithPatterns([]*fetch.RequestPattern{
+	if err := chromedp.Do(ctx, chromedptest.Send(fetch.Enable, fetch.EnableParams{Patterns: []*fetch.RequestPattern{
 		{RequestStage: fetch.RequestStageRequest, URLPattern: `*__gofastr/runtime/` + name + `.js*`},
-	})); err != nil {
+	}})); err != nil {
 		t.Fatalf("fetch.enable: %v", err)
 	}
 }
@@ -224,14 +224,14 @@ func TestDemandModuleTriggers(t *testing.T) {
 		t.Run(tc.variant, func(t *testing.T) {
 			s := newDemandSite(t, tc.variant)
 			ctx := chromedptest.Context(t, chromedptest.Timeout(30*time.Second))
-			if err := chromedp.Run(ctx,
+			if err := chromedp.Do(ctx,
 				chromedp.Navigate(s.srv.URL+"/"),
-				chromedp.WaitVisible(`#goA`, chromedp.ByID),
+				chromedp.WaitVisible(chromedp.ID(`goA`)),
 			); err != nil {
 				t.Fatalf("navigate: %v", err)
 			}
-			if err := chromedp.Run(ctx,
-				chromedp.Poll(`window.__gofastr && window.__gofastr.loadedModules && !!window.__gofastr.loadedModules[`+fmt.Sprintf("%q", tc.want)+`]`, new(bool), chromedp.WithPollingTimeout(10*time.Second)),
+			if err := chromedp.Do(ctx,
+				chromedptest.PollInto(`window.__gofastr && window.__gofastr.loadedModules && !!window.__gofastr.loadedModules[`+fmt.Sprintf("%q", tc.want)+`]`, new(bool), chromedp.WithPollingTimeout(10*time.Second)),
 			); err != nil {
 				t.Fatalf("module %s never loaded (requests: %v)", tc.want, s.moduleReqs)
 			}
@@ -252,9 +252,9 @@ func TestDemandModuleTriggers(t *testing.T) {
 	t.Run("loading", func(t *testing.T) {
 		s := newDemandSite(t, "loading")
 		ctx := chromedptest.Context(t, chromedptest.Timeout(30*time.Second))
-		if err := chromedp.Run(ctx,
+		if err := chromedp.Do(ctx,
 			chromedp.Navigate(s.srv.URL+"/"),
-			chromedp.WaitVisible(`#goA`, chromedp.ByID),
+			chromedp.WaitVisible(chromedp.ID(`goA`)),
 			chromedp.Sleep(300*time.Millisecond),
 		); err != nil {
 			t.Fatalf("navigate: %v", err)
@@ -276,9 +276,9 @@ func TestDemandModuleTriggers(t *testing.T) {
 	t.Run("outlet+loading", func(t *testing.T) {
 		s := newDemandSite(t, "outlet+loading")
 		ctx := chromedptest.Context(t, chromedptest.Timeout(30*time.Second))
-		if err := chromedp.Run(ctx,
+		if err := chromedp.Do(ctx,
 			chromedp.Navigate(s.srv.URL+"/"),
-			chromedp.WaitVisible(`#goA`, chromedp.ByID),
+			chromedp.WaitVisible(chromedp.ID(`goA`)),
 			chromedp.Sleep(300*time.Millisecond),
 		); err != nil {
 			t.Fatalf("navigate: %v", err)
@@ -286,9 +286,9 @@ func TestDemandModuleTriggers(t *testing.T) {
 		if n := s.moduleCount("loading"); n != 0 {
 			t.Errorf("loading requested %d times at BOOT on a marker page, want 0 (the envelope module brings it at its evaluation)", n)
 		}
-		if err := chromedp.Run(ctx,
-			chromedp.Click(`#goA`, chromedp.ByID),
-			chromedp.Poll(`window.__gofastr.loadedModules && !!window.__gofastr.loadedModules["loading"] && !!window.__gofastr.loadedModules["envelope"]`, new(bool), chromedp.WithPollingTimeout(10*time.Second)),
+		if err := chromedp.Do(ctx,
+			chromedp.Click(chromedp.ID(`goA`)),
+			chromedptest.PollInto(`window.__gofastr.loadedModules && !!window.__gofastr.loadedModules["loading"] && !!window.__gofastr.loadedModules["envelope"]`, new(bool), chromedp.WithPollingTimeout(10*time.Second)),
 		); err != nil {
 			t.Fatalf("the first navigation loads the envelope module and, at its evaluation, the loading module: %v (requests: %v)", err, s.moduleReqs)
 		}
@@ -299,9 +299,9 @@ func TestDemandModuleTriggers(t *testing.T) {
 	t.Run("outlet", func(t *testing.T) {
 		s := newDemandSite(t, "outlet")
 		ctx := chromedptest.Context(t, chromedptest.Timeout(30*time.Second))
-		if err := chromedp.Run(ctx,
+		if err := chromedp.Do(ctx,
 			chromedp.Navigate(s.srv.URL+"/"),
-			chromedp.WaitVisible(`#goA`, chromedp.ByID),
+			chromedp.WaitVisible(chromedp.ID(`goA`)),
 		); err != nil {
 			t.Fatalf("navigate: %v", err)
 		}
@@ -311,10 +311,10 @@ func TestDemandModuleTriggers(t *testing.T) {
 		if n := s.moduleCount("envelope"); n != 0 {
 			t.Errorf("envelope requested %d times at boot on an outlet page, want 0 (the outlet costs nothing until the first navigation)", n)
 		}
-		if err := chromedp.Run(ctx,
-			chromedp.Click(`#goA`, chromedp.ByID),
-			chromedp.Poll(`window.__gofastr && window.__gofastr.loadedModules && !!window.__gofastr.loadedModules["envelope"]`, new(bool), chromedp.WithPollingTimeout(10*time.Second)),
-			chromedp.Poll(`document.getElementById('aside').textContent === 'ENVELOPE-ASIDE'`, new(bool), chromedp.WithPollingTimeout(10*time.Second)),
+		if err := chromedp.Do(ctx,
+			chromedp.Click(chromedp.ID(`goA`)),
+			chromedptest.PollInto(`window.__gofastr && window.__gofastr.loadedModules && !!window.__gofastr.loadedModules["envelope"]`, new(bool), chromedp.WithPollingTimeout(10*time.Second)),
+			chromedptest.PollInto(`document.getElementById('aside').textContent === 'ENVELOPE-ASIDE'`, new(bool), chromedp.WithPollingTimeout(10*time.Second)),
 		); err != nil {
 			t.Fatalf("first click loads the envelope module and applies the fills: %v (requests: %v)", err, s.moduleReqs)
 		}
@@ -346,11 +346,11 @@ func TestDemandModuleBeforeLoad(t *testing.T) {
 		s := newDemandSite(t, "outlet")
 		ctx := chromedptest.Context(t, chromedptest.Timeout(30*time.Second))
 		blockModule(ctx, t, "envelope")
-		if err := chromedp.Run(ctx,
+		if err := chromedp.Do(ctx,
 			chromedp.Navigate(s.srv.URL+"/"),
-			chromedp.WaitVisible(`#goA`, chromedp.ByID),
-			chromedp.Click(`#goA`, chromedp.ByID),
-			chromedp.Poll(`document.getElementById('main').textContent.includes('A-CONTENT')`, new(bool), chromedp.WithPollingTimeout(10*time.Second)),
+			chromedp.WaitVisible(chromedp.ID(`goA`)),
+			chromedp.Click(chromedp.ID(`goA`)),
+			chromedptest.PollInto(`document.getElementById('main').textContent.includes('A-CONTENT')`, new(bool), chromedp.WithPollingTimeout(10*time.Second)),
 		); err != nil {
 			t.Fatalf("whole-document fallback with envelope blocked: %v", err)
 		}
@@ -358,7 +358,7 @@ func TestDemandModuleBeforeLoad(t *testing.T) {
 			t.Errorf("%d navigation requests reached the server with the envelope module unavailable (the stand-down owns the negotiation; the fallback is a bare whole-document fetch)", len(navs))
 		}
 		var aside string
-		_ = chromedp.Run(ctx, chromedp.Evaluate(`document.getElementById('aside').textContent`, &aside))
+		_ = chromedp.Do(ctx, chromedptest.EvalInto(`document.getElementById('aside').textContent`, &aside))
 		if aside != "ENVELOPE-ASIDE" {
 			t.Errorf("outlet content = %q after the whole-document fallback, want the fresh document's ENVELOPE-ASIDE", aside)
 		}
@@ -367,11 +367,11 @@ func TestDemandModuleBeforeLoad(t *testing.T) {
 		s := newDemandSite(t, "outlet+defer")
 		ctx := chromedptest.Context(t, chromedptest.Timeout(30*time.Second))
 		blockModule(ctx, t, "parts")
-		if err := chromedp.Run(ctx,
+		if err := chromedp.Do(ctx,
 			chromedp.Navigate(s.srv.URL+"/"),
-			chromedp.WaitVisible(`#goA`, chromedp.ByID),
-			chromedp.Click(`#goA`, chromedp.ByID),
-			chromedp.Poll(`document.getElementById('main').textContent.includes('A-CONTENT')`, new(bool), chromedp.WithPollingTimeout(10*time.Second)),
+			chromedp.WaitVisible(chromedp.ID(`goA`)),
+			chromedp.Click(chromedp.ID(`goA`)),
+			chromedptest.PollInto(`document.getElementById('main').textContent.includes('A-CONTENT')`, new(bool), chromedp.WithPollingTimeout(10*time.Second)),
 		); err != nil {
 			t.Fatalf("navigation with parts blocked: %v", err)
 		}
@@ -385,9 +385,9 @@ func TestDemandModuleBeforeLoad(t *testing.T) {
 		s := newDemandSite(t, "vt")
 		ctx := chromedptest.Context(t, chromedptest.Timeout(30*time.Second))
 		blockModule(ctx, t, "transition")
-		if err := chromedp.Run(ctx,
+		if err := chromedp.Do(ctx,
 			chromedp.Navigate(s.srv.URL+"/"),
-			chromedp.WaitVisible(`#goA`, chromedp.ByID),
+			chromedp.WaitVisible(chromedp.ID(`goA`)),
 		); err != nil {
 			t.Fatalf("navigate: %v", err)
 		}
@@ -398,24 +398,24 @@ func TestDemandModuleBeforeLoad(t *testing.T) {
 		// event counter, wrap document.startViewTransition itself: a
 		// navigation on a page the module never reached must call it
 		// zero times, the pre-layout behavior.
-		if err := chromedp.Run(ctx, chromedp.Evaluate(`(() => {
+		if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`(() => {
 			window.__vtEvents = 0;
 			document.addEventListener('gofastr:transition', () => window.__vtEvents++);
 			window.__svtCalls = 0;
 			const orig = document.startViewTransition;
 			if (orig) document.startViewTransition = function (cb) { window.__svtCalls++; return orig.call(this, cb); };
 			return true;
-		})()`, nil)); err != nil {
+		})()`)); err != nil {
 			t.Fatalf("arm transition probes: %v", err)
 		}
-		if err := chromedp.Run(ctx,
-			chromedp.Click(`#goA`, chromedp.ByID),
-			chromedp.Poll(`document.getElementById('main').textContent.includes('A-CONTENT')`, new(bool), chromedp.WithPollingTimeout(10*time.Second)),
+		if err := chromedp.Do(ctx,
+			chromedp.Click(chromedp.ID(`goA`)),
+			chromedptest.PollInto(`document.getElementById('main').textContent.includes('A-CONTENT')`, new(bool), chromedp.WithPollingTimeout(10*time.Second)),
 		); err != nil {
 			t.Fatalf("navigation with transition blocked: %v", err)
 		}
 		var counts []float64
-		if err := chromedp.Run(ctx, chromedp.Evaluate(`[window.__vtEvents, window.__svtCalls]`, &counts)); err != nil {
+		if err := chromedp.Do(ctx, chromedptest.EvalInto(`[window.__vtEvents, window.__svtCalls]`, &counts)); err != nil {
 			t.Fatalf("read transition probes: %v", err)
 		}
 		if len(counts) != 2 || counts[0] != 0 {
@@ -429,9 +429,9 @@ func TestDemandModuleBeforeLoad(t *testing.T) {
 		s := newDemandSite(t, "outlet+loading")
 		ctx := chromedptest.Context(t, chromedptest.Timeout(30*time.Second))
 		blockModule(ctx, t, "loading")
-		if err := chromedp.Run(ctx,
+		if err := chromedp.Do(ctx,
 			chromedp.Navigate(s.srv.URL+"/"),
-			chromedp.WaitVisible(`#goA`, chromedp.ByID),
+			chromedp.WaitVisible(chromedp.ID(`goA`)),
 		); err != nil {
 			t.Fatalf("navigate: %v", err)
 		}
@@ -442,23 +442,23 @@ func TestDemandModuleBeforeLoad(t *testing.T) {
 		// the skeleton must not appear (the loading module owns the
 		// clone).
 		s.holdPages()
-		if err := chromedp.Run(ctx, chromedp.Click(`#goA`, chromedp.ByID)); err != nil {
+		if err := chromedp.Do(ctx, chromedp.Click(chromedp.ID(`goA`))); err != nil {
 			t.Fatalf("click: %v", err)
 		}
-		if err := chromedp.Run(ctx,
-			chromedp.Poll(`document.getElementById('aside').getAttribute('aria-busy') === 'true'`, new(bool), chromedp.WithPollingTimeout(5*time.Second)),
+		if err := chromedp.Do(ctx,
+			chromedptest.PollInto(`document.getElementById('aside').getAttribute('aria-busy') === 'true'`, new(bool), chromedp.WithPollingTimeout(5*time.Second)),
 		); err != nil {
 			s.releasePages()
 			t.Fatal("the busy dim never showed while in flight")
 		}
 		s.releasePages()
 		var skeleton string
-		if err := chromedp.Run(ctx,
-			chromedp.Poll(`document.getElementById('main').textContent.includes('A-CONTENT')`, new(bool), chromedp.WithPollingTimeout(10*time.Second)),
+		if err := chromedp.Do(ctx,
+			chromedptest.PollInto(`document.getElementById('main').textContent.includes('A-CONTENT')`, new(bool), chromedp.WithPollingTimeout(10*time.Second)),
 		); err != nil {
 			t.Fatalf("navigation never landed: %v", err)
 		}
-		_ = chromedp.Run(ctx, chromedp.Evaluate(`(document.getElementById('skeleton') !== null) ? 'SKELETON-APPEARED' : 'no-skeleton'`, &skeleton))
+		_ = chromedp.Do(ctx, chromedptest.EvalInto(`(document.getElementById('skeleton') !== null) ? 'SKELETON-APPEARED' : 'no-skeleton'`, &skeleton))
 		if skeleton != "no-skeleton" {
 			t.Errorf("loading content appeared with the loading module unavailable: %s", skeleton)
 		}
@@ -477,10 +477,10 @@ func TestDemandModuleBeforeLoad(t *testing.T) {
 func TestDeferredMarkerPageBootLoadsEnvelope(t *testing.T) {
 	s := newDemandSite(t, "outlet+defer")
 	ctx := chromedptest.Context(t, chromedptest.Timeout(30*time.Second))
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(s.srv.URL+"/"),
-		chromedp.WaitVisible(`#goA`, chromedp.ByID),
-		chromedp.Poll(`window.__gofastr && window.__gofastr.loadedModules && !!window.__gofastr.loadedModules["envelope"]`, new(bool), chromedp.WithPollingTimeout(10*time.Second)),
+		chromedp.WaitVisible(chromedp.ID(`goA`)),
+		chromedptest.PollInto(`window.__gofastr && window.__gofastr.loadedModules && !!window.__gofastr.loadedModules["envelope"]`, new(bool), chromedp.WithPollingTimeout(10*time.Second)),
 	); err != nil {
 		t.Fatalf("envelope never boot-loaded on a deferred marker page (requests: %v)", s.moduleReqs)
 	}

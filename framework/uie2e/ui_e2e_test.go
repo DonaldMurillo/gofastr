@@ -24,7 +24,6 @@ import (
 	"time"
 
 	_ "github.com/DonaldMurillo/gofastr/sqlite/stdlib"
-	cdpruntime "github.com/chromedp/cdproto/runtime"
 	"github.com/chromedp/chromedp"
 
 	"github.com/DonaldMurillo/gofastr/battery/auth"
@@ -282,35 +281,35 @@ func TestUIE2E_OwnerScope_CrossUserIsolation(t *testing.T) {
 	// ---- ALICE: register, add log via dashboard form ----
 	alice := newE2EChrome(t)
 	var aliceDashboard, aliceLogText string
-	if err := chromedp.Run(alice,
+	if err := chromedp.Do(alice,
 		chromedp.Navigate(fx.URL()+"/register?next=/dashboard"),
-		chromedp.WaitVisible(`#register-page`, chromedp.ByID),
-		chromedp.SendKeys(`#email`, "alice@example.com", chromedp.ByID),
-		chromedp.SendKeys(`#password`, "hunter22", chromedp.ByID),
-		chromedp.Click(`#submit`, chromedp.ByID),
+		chromedp.WaitVisible(chromedp.ID(`register-page`)),
+		chromedp.SendKeys(chromedp.ID(`email`), "alice@example.com"),
+		chromedp.SendKeys(chromedp.ID(`password`), "hunter22"),
+		chromedp.Click(chromedp.ID(`submit`)),
 		// Register no longer auto-logs in (uniform anti-enumeration answer,
 		// 2026-09-04): the 303 lands on /dashboard, which bounces to /login
 		// without a next; sign in with the destination carried explicitly.
-		chromedp.WaitVisible(`#login-page`, chromedp.ByID),
+		chromedp.WaitVisible(chromedp.ID(`login-page`)),
 		chromedp.Navigate(fx.URL()+"/login?next=/dashboard"),
-		chromedp.WaitVisible(`#login-page`, chromedp.ByID),
-		chromedp.SendKeys(`#email`, "alice@example.com", chromedp.ByID),
-		chromedp.SendKeys(`#password`, "hunter22", chromedp.ByID),
-		chromedp.Click(`#submit`, chromedp.ByID),
-		chromedp.WaitVisible(`#dashboard`, chromedp.ByID),
-		chromedp.Text(`#user-email`, &aliceDashboard, chromedp.ByID),
-		chromedp.SendKeys(`#notes`, "alice-secret-log", chromedp.ByID),
+		chromedp.WaitVisible(chromedp.ID(`login-page`)),
+		chromedp.SendKeys(chromedp.ID(`email`), "alice@example.com"),
+		chromedp.SendKeys(chromedp.ID(`password`), "hunter22"),
+		chromedp.Click(chromedp.ID(`submit`)),
+		chromedp.WaitVisible(chromedp.ID(`dashboard`)),
+		chromedptest.Into(&aliceDashboard, chromedp.Text(chromedp.ID(`user-email`))),
+		chromedp.SendKeys(chromedp.ID(`notes`), "alice-secret-log"),
 		// The runtime posts the application/json form to /api/logs with
 		// fetch and stays on the page, firing gofastr:formresult when the
 		// response lands. Wait for that before reloading: a reload while
 		// the POST is in flight cancels it, which a fixed sleep lost to
 		// under a loaded pre-commit sweep.
-		chromedp.Evaluate(`window.__addlog = null; document.addEventListener('gofastr:formresult', (e) => { window.__addlog = e.detail.ok; }, { once: true })`, nil),
-		chromedp.Click(`#addlog-submit`, chromedp.ByID),
-		chromedp.Poll(`window.__addlog === true`, nil, chromedp.WithPollingTimeout(10*time.Second)),
+		chromedp.Evaluate[chromedp.Void](`window.__addlog = null; document.addEventListener('gofastr:formresult', (e) => { window.__addlog = e.detail.ok; }, { once: true })`),
+		chromedp.Click(chromedp.ID(`addlog-submit`)),
+		chromedp.Poll[chromedp.Void](`window.__addlog === true`, chromedp.WithPollingTimeout(10*time.Second)),
 		chromedp.Navigate(fx.URL()+"/dashboard"),
-		chromedp.WaitVisible(`#dashboard`, chromedp.ByID),
-		chromedp.Text(`#logs`, &aliceLogText, chromedp.ByID),
+		chromedp.WaitVisible(chromedp.ID(`dashboard`)),
+		chromedptest.Into(&aliceLogText, chromedp.Text(chromedp.ID(`logs`))),
 	); err != nil {
 		t.Fatalf("alice flow: %v", err)
 	}
@@ -324,23 +323,23 @@ func TestUIE2E_OwnerScope_CrossUserIsolation(t *testing.T) {
 	// ---- BOB: register via a separate browser context (fresh cookies) ----
 	bob := newE2EChrome(t)
 	var bobLogText string
-	if err := chromedp.Run(bob,
+	if err := chromedp.Do(bob,
 		chromedp.Navigate(fx.URL()+"/register?next=/dashboard"),
-		chromedp.WaitVisible(`#register-page`, chromedp.ByID),
-		chromedp.SendKeys(`#email`, "bob@example.com", chromedp.ByID),
-		chromedp.SendKeys(`#password`, "hunter22", chromedp.ByID),
-		chromedp.Click(`#submit`, chromedp.ByID),
+		chromedp.WaitVisible(chromedp.ID(`register-page`)),
+		chromedp.SendKeys(chromedp.ID(`email`), "bob@example.com"),
+		chromedp.SendKeys(chromedp.ID(`password`), "hunter22"),
+		chromedp.Click(chromedp.ID(`submit`)),
 		// Register no longer auto-logs in (uniform anti-enumeration answer,
 		// 2026-09-04): the 303 lands on /dashboard, which bounces to /login
 		// without a next; sign in with the destination carried explicitly.
-		chromedp.WaitVisible(`#login-page`, chromedp.ByID),
+		chromedp.WaitVisible(chromedp.ID(`login-page`)),
 		chromedp.Navigate(fx.URL()+"/login?next=/dashboard"),
-		chromedp.WaitVisible(`#login-page`, chromedp.ByID),
-		chromedp.SendKeys(`#email`, "bob@example.com", chromedp.ByID),
-		chromedp.SendKeys(`#password`, "hunter22", chromedp.ByID),
-		chromedp.Click(`#submit`, chromedp.ByID),
-		chromedp.WaitVisible(`#dashboard`, chromedp.ByID),
-		chromedp.Text(`#logs`, &bobLogText, chromedp.ByID),
+		chromedp.WaitVisible(chromedp.ID(`login-page`)),
+		chromedp.SendKeys(chromedp.ID(`email`), "bob@example.com"),
+		chromedp.SendKeys(chromedp.ID(`password`), "hunter22"),
+		chromedp.Click(chromedp.ID(`submit`)),
+		chromedp.WaitVisible(chromedp.ID(`dashboard`)),
+		chromedptest.Into(&bobLogText, chromedp.Text(chromedp.ID(`logs`))),
 	); err != nil {
 		t.Fatalf("bob flow: %v", err)
 	}
@@ -368,14 +367,14 @@ func TestUIE2E_OwnerScope_AnonymousBypassRejected(t *testing.T) {
 		Status int    `json:"status"`
 		Body   string `json:"body"`
 	}
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		// Use fetch from a blank page to hit the JSON endpoint with no cookies.
 		chromedp.Navigate(fx.URL()+"/login"), // any same-origin page
-		chromedp.WaitVisible(`#login-page`, chromedp.ByID),
-		chromedp.Evaluate(`(async () => {
+		chromedp.WaitVisible(chromedp.ID(`login-page`)),
+		chromedptest.EvalInto(`(async () => {
 			const r = await fetch('/api/logs', { credentials: 'omit' });
 			return { status: r.status, body: await r.text() };
-		})()`, &result, awaitPromise),
+		})()`, &result, chromedp.EvalAwaitPromise),
 	); err != nil {
 		t.Fatalf("anonymous probe: %v", err)
 	}
@@ -385,14 +384,6 @@ func TestUIE2E_OwnerScope_AnonymousBypassRejected(t *testing.T) {
 	if strings.Contains(result.Body, "secret-bytes") {
 		t.Errorf("anonymous response leaked seeded row: %q", result.Body)
 	}
-}
-
-// awaitPromise tells chromedp.Evaluate to await the returned promise
-// before deserialising. Without this, `result` is the bare Promise
-// object and decoding fails.
-func awaitPromise(p *cdpruntime.EvaluateParams) *cdpruntime.EvaluateParams {
-	p.AwaitPromise = true
-	return p
 }
 
 // TestUIE2E_AuthForm_LoginRedirectFollowed pins the form-encoded auth
@@ -420,14 +411,14 @@ func TestUIE2E_AuthForm_LoginRedirectFollowed(t *testing.T) {
 
 	ctx := newE2EChrome(t)
 	var afterLogin string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(fx.URL()+"/login?next=/dashboard"),
-		chromedp.WaitVisible(`#login-page`, chromedp.ByID),
-		chromedp.SendKeys(`#email`, "happy@example.com", chromedp.ByID),
-		chromedp.SendKeys(`#password`, "hunter22", chromedp.ByID),
-		chromedp.Click(`#submit`, chromedp.ByID),
-		chromedp.WaitVisible(`#dashboard`, chromedp.ByID),
-		chromedp.Text(`#user-email`, &afterLogin, chromedp.ByID),
+		chromedp.WaitVisible(chromedp.ID(`login-page`)),
+		chromedp.SendKeys(chromedp.ID(`email`), "happy@example.com"),
+		chromedp.SendKeys(chromedp.ID(`password`), "hunter22"),
+		chromedp.Click(chromedp.ID(`submit`)),
+		chromedp.WaitVisible(chromedp.ID(`dashboard`)),
+		chromedptest.Into(&afterLogin, chromedp.Text(chromedp.ID(`user-email`))),
 	); err != nil {
 		t.Fatalf("login flow: %v (the runtime form interceptor's Location-follow path is broken)", err)
 	}
@@ -469,10 +460,10 @@ func TestUIE2E_AuthForm_LoginFailureShowsError(t *testing.T) {
 		FinalURL   string `json:"finalUrl"`
 		Redirected bool   `json:"redirected"`
 	}
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(fx.URL()+"/login"),
-		chromedp.WaitVisible(`#login-page`, chromedp.ByID),
-		chromedp.Evaluate(`(async () => {
+		chromedp.WaitVisible(chromedp.ID(`login-page`)),
+		chromedptest.EvalInto(`(async () => {
 			const params = new URLSearchParams();
 			params.append('email', 'victim@example.com');
 			params.append('password', 'wrong-password');
@@ -485,7 +476,7 @@ func TestUIE2E_AuthForm_LoginFailureShowsError(t *testing.T) {
 				referrerPolicy: 'no-referrer-when-downgrade', // force include Referer for HTTP same-origin
 			});
 			return { status: r.status, finalUrl: r.url, redirected: r.redirected };
-		})()`, &probe, awaitPromise),
+		})()`, &probe, chromedp.EvalAwaitPromise),
 	); err != nil {
 		t.Fatalf("login failure probe: %v", err)
 	}
@@ -519,17 +510,17 @@ func TestUIE2E_AuthForm_BackslashRedirectBlocked(t *testing.T) {
 
 	ctx := newE2EChrome(t)
 	var finalURL string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(fx.URL()+`/login?next=%2F%5Cevil.example%2Fphish`),
-		chromedp.WaitVisible(`#login-page`, chromedp.ByID),
-		chromedp.SendKeys(`#email`, "victim@example.com", chromedp.ByID),
-		chromedp.SendKeys(`#password`, "hunter22", chromedp.ByID),
-		chromedp.Click(`#submit`, chromedp.ByID),
+		chromedp.WaitVisible(chromedp.ID(`login-page`)),
+		chromedp.SendKeys(chromedp.ID(`email`), "victim@example.com"),
+		chromedp.SendKeys(chromedp.ID(`password`), "hunter22"),
+		chromedp.Click(chromedp.ID(`submit`)),
 		// Wait for navigation away from /login, the redirect should
 		// land on "/", not on the attacker URL. Sleep is a backstop;
 		// the URL check below is what proves the outcome.
 		chromedp.Sleep(800*time.Millisecond),
-		chromedp.Location(&finalURL),
+		chromedptest.Into(&finalURL, chromedp.Location()),
 	); err != nil {
 		t.Fatalf("login: %v", err)
 	}
@@ -587,21 +578,21 @@ func TestUIE2E_CSRF_FormHiddenFieldRoundtrip(t *testing.T) {
 
 	// Path 1: legitimate submit with the hidden field, must land on /csrf-ok.
 	ctx := newE2EChrome(t)
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(fx.URL()+"/csrf-form"),
-		chromedp.WaitVisible(`#csrf-page`, chromedp.ByID),
-		chromedp.Click(`#submit`, chromedp.ByID),
-		chromedp.WaitVisible(`#csrf-ok`, chromedp.ByID),
+		chromedp.WaitVisible(chromedp.ID(`csrf-page`)),
+		chromedp.Click(chromedp.ID(`submit`)),
+		chromedp.WaitVisible(chromedp.ID(`csrf-ok`)),
 	); err != nil {
 		t.Fatalf("legitimate CSRF form submit failed: %v", err)
 	}
 
 	// Path 2: strip the hidden field, submit again, must 403.
 	var status int
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(fx.URL()+"/csrf-form"),
-		chromedp.WaitVisible(`#csrf-page`, chromedp.ByID),
-		chromedp.Evaluate(`(async () => {
+		chromedp.WaitVisible(chromedp.ID(`csrf-page`)),
+		chromedptest.EvalInto(`(async () => {
 			const f = document.getElementById('csrfform');
 			const hidden = f.querySelector('input[name="_csrf"]');
 			if (hidden) hidden.remove();
@@ -615,7 +606,7 @@ func TestUIE2E_CSRF_FormHiddenFieldRoundtrip(t *testing.T) {
 				credentials: 'same-origin',
 			});
 			return r.status;
-		})()`, &status, awaitPromise),
+		})()`, &status, chromedp.EvalAwaitPromise),
 	); err != nil {
 		t.Fatalf("stripped CSRF probe: %v", err)
 	}

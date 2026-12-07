@@ -342,7 +342,6 @@
 16 battery/notify/email_channel.go (*EmailChannel).Send
 23 battery/notify/notify.go (*Notifier).Send
 25 battery/notify/notify.go interpolateValues
-25 battery/print/chromepdf/startup_test.go TestSlowStartWithinTimeout
 22 battery/print/renderlimit_security_test.go driveRenderCap
 17 battery/print/shell.go effectivePage
 74 battery/queue/backends_test.go TestWideQueueNumbersParity
@@ -648,7 +647,6 @@
 26 cmd/gofastr/internal/appgen/appspec_ctx_literals_test.go uiConfigsWithCtx
 26 cmd/gofastr/internal/appgen/appspec_e2e.go appSpecE2ECreateBody
 27 cmd/gofastr/internal/appgen/appspec_e2e.go appSpecE2EWritableTarget
-21 cmd/gofastr/internal/appgen/appspec_e2e.go renderAppSpecAxeTest
 44 cmd/gofastr/internal/appgen/appspec_e2e.go renderAppSpecE2ETest
 20 cmd/gofastr/internal/appgen/appspec_endpoints.go renderAppSpecEndpoints
 16 cmd/gofastr/internal/appgen/appspec_entityui_screens_test.go TestGeneratedListMountsNoSecondRoute
@@ -1307,8 +1305,8 @@
 53 core-ui/runtime/helpers_demand_e2e_test.go TestHelpersLoadWithoutWidgets
 32 core-ui/runtime/host_transport_e2e_test.go TestJSFetchesThroughHost
 27 core-ui/runtime/hosttest/combobox_cancelled_e2e_test.go TestCancelledComboboxLinkStaysPut
-38 core-ui/runtime/hosttest/combobox_enter_e2e_test.go TestCancelledEnterKeepsCombobox
-89 core-ui/runtime/hosttest/combobox_history_e2e_test.go TestComboboxPickWritesHistoryOnce
+33 core-ui/runtime/hosttest/combobox_enter_e2e_test.go TestCancelledEnterKeepsCombobox
+83 core-ui/runtime/hosttest/combobox_history_e2e_test.go TestComboboxPickWritesHistoryOnce
 36 core-ui/runtime/hosttest/combobox_links_e2e_test.go TestComboboxLinksStayOutOfTrap
 31 core-ui/runtime/hosttest/combobox_links_e2e_test.go TestTrapSkipsNegativeControls
 26 core-ui/runtime/hosttest/combobox_links_e2e_test.go comboboxLinkPage

@@ -30,6 +30,7 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/core/router"
 	"github.com/DonaldMurillo/gofastr/internal/browserpath"
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 	"github.com/chromedp/chromedp"
 )
 
@@ -108,7 +109,7 @@ func TestWasmTierInstantiatesInFrame(t *testing.T) {
 			chromedp.ExecPath(path),
 		)...)
 	defer cancelAlloc()
-	browserCtx, cancelBrowser := chromedp.NewContext(allocCtx, chromedp.WithBrowserOption(chromedp.WithDialTimeout(90*time.Second)))
+	browserCtx, cancelBrowser := chromedp.NewContext(allocCtx)
 	defer cancelBrowser()
 	ctx, cancel := context.WithTimeout(browserCtx, 60*time.Second)
 	defer cancel()
@@ -116,9 +117,9 @@ func TestWasmTierInstantiatesInFrame(t *testing.T) {
 	// Poll returns "" (falsy) until BOTH frames have reported, then the
 	// combined results land in one string.
 	var res string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/__wt/host.html"),
-		chromedp.Poll(`(function () {
+		chromedptest.PollInto(`(function () {
 			var a = document.getElementById('on').textContent;
 			var b = document.getElementById('off').textContent;
 			if (a === 'pending' || b === 'pending') return '';

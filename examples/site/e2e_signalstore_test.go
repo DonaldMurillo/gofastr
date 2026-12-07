@@ -15,6 +15,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
+	"github.com/chromedp/cdproto/cdp"
 	cdplog "github.com/chromedp/cdproto/log"
 	"github.com/chromedp/cdproto/runtime"
 	"github.com/chromedp/chromedp"
@@ -60,7 +62,7 @@ func (s *consoleErrSink) addEntry(source, text, url string) {
 }
 
 func (s *consoleErrSink) listen(ctx context.Context) {
-	chromedp.ListenTarget(ctx, s.record)
+	chromedp.Listen(ctx, s.record)
 }
 
 func (sink *consoleErrSink) record(event any) {
@@ -68,7 +70,7 @@ func (sink *consoleErrSink) record(event any) {
 	case *runtime.EventConsoleAPICalled:
 		if details.Type == "error" {
 			sink.add("console.error")
-		} else if details.Type == runtime.APITypeWarning {
+		} else if details.Type == runtime.ConsoleAPICalledTypeWarning {
 			var words []string
 			for _, argument := range details.Args {
 				var text string
@@ -85,8 +87,8 @@ func (sink *consoleErrSink) record(event any) {
 			sink.add("exception: " + details.ExceptionDetails.Text)
 		}
 	case *cdplog.EventEntryAdded:
-		if details.Entry != nil && (details.Entry.Level == cdplog.LevelError ||
-			details.Entry.Level == cdplog.LevelWarning && strings.HasPrefix(details.Entry.Text, "[gofastr]")) {
+		if details.Entry != nil && (details.Entry.Level == cdplog.EntryLevelError ||
+			details.Entry.Level == cdplog.EntryLevelWarning && strings.HasPrefix(details.Entry.Text, "[gofastr]")) {
 			sink.addEntry(string(details.Entry.Source), details.Entry.Text, details.Entry.URL)
 		}
 	}
@@ -109,7 +111,7 @@ func (s *consoleErrSink) errors() []string {
 // fatal; the URL/text must mention one of the paths so an UNRELATED
 // 404/500 (different URL) is not silently swallowed.
 func (e consoleErr) matchesReject(paths []string) bool {
-	if e.source != string(cdplog.SourceNetwork) {
+	if e.source != string(cdplog.EntrySourceNetwork) {
 		return false
 	}
 	for _, p := range paths {
@@ -185,9 +187,9 @@ func TestE2E_InteractiveComponents_NoConsoleErrors(t *testing.T) {
 			ctx := siteBrowserCtx(t)
 			sink := &consoleErrSink{}
 			sink.listen(ctx)
-			if err := chromedp.Run(ctx,
-				runtime.Enable(),
-				cdplog.Enable(),
+			if err := chromedp.Do(ctx,
+				chromedptest.Send(runtime.Enable, cdp.Empty{}),
+				chromedptest.Send(cdplog.Enable, cdp.Empty{}),
 				chromedp.Navigate(base+"/components/"+slug),
 				pageReady(), // demand-loaded modules registered
 				// A negative check: no console/CSP error may land. Idle-time
@@ -226,10 +228,10 @@ func TestE2E_InteractiveComponents_RenderCorrectly(t *testing.T) {
 		ctx := siteBrowserCtx(t)
 		for _, slug := range interactiveSlugs {
 			var overflow bool
-			if err := chromedp.Run(ctx,
+			if err := chromedp.Do(ctx,
 				chromedp.Navigate(base+"/components/"+slug),
-				chromedp.WaitReady("body", chromedp.ByQuery),
-				chromedp.Evaluate(`document.documentElement.scrollWidth > window.innerWidth + 1`, &overflow),
+				chromedp.WaitReady(chromedp.CSS("body")),
+				chromedptest.EvalInto(`document.documentElement.scrollWidth > window.innerWidth + 1`, &overflow),
 			); err != nil {
 				t.Fatalf("%s: %v", slug, err)
 			}
@@ -243,12 +245,12 @@ func TestE2E_InteractiveComponents_RenderCorrectly(t *testing.T) {
 		ctx := siteBrowserCtx(t)
 		var styled bool
 		var h float64
-		if err := chromedp.Run(ctx,
+		if err := chromedp.Do(ctx,
 			chromedp.Navigate(base+"/components/signal-store"),
-			chromedp.WaitReady(`button[data-cui-signal-set]`, chromedp.ByQuery),
+			chromedp.WaitReady(chromedp.CSS(`button[data-cui-signal-set]`)),
 			// a real button: sized + (filled OR bordered), not bare text
-			chromedp.Evaluate(`(()=>{const b=document.querySelector('button[data-cui-signal-set]');const c=getComputedStyle(b);return (c.backgroundColor!=='rgba(0, 0, 0, 0)'||c.borderStyle!=='none')})()`, &styled),
-			chromedp.Evaluate(`document.querySelector('button[data-cui-signal-set]').getBoundingClientRect().height`, &h),
+			chromedptest.EvalInto(`(()=>{const b=document.querySelector('button[data-cui-signal-set]');const c=getComputedStyle(b);return (c.backgroundColor!=='rgba(0, 0, 0, 0)'||c.borderStyle!=='none')})()`, &styled),
+			chromedptest.EvalInto(`document.querySelector('button[data-cui-signal-set]').getBoundingClientRect().height`, &h),
 		); err != nil {
 			t.Fatal(err)
 		}
@@ -264,16 +266,16 @@ func TestE2E_InteractiveComponents_RenderCorrectly(t *testing.T) {
 		ctx := siteBrowserCtx(t)
 		var pos, shadow, bg string
 		var triggerStyled bool
-		if err := chromedp.Run(ctx,
+		if err := chromedp.Do(ctx,
 			chromedp.Navigate(base+"/components/dropdown"),
-			chromedp.WaitReady(`[data-cui-dropdown]`, chromedp.ByQuery),
+			chromedp.WaitReady(chromedp.CSS(`[data-cui-dropdown]`)),
 			pageReady(),
-			chromedp.Evaluate(`(()=>{const c=getComputedStyle(document.querySelector('[data-cui-dropdown]'));return c.backgroundColor!=='rgba(0, 0, 0, 0)'||c.borderStyle!=='none'})()`, &triggerStyled),
-			chromedp.Click(`[data-cui-dropdown]`, chromedp.ByQuery),
+			chromedptest.EvalInto(`(()=>{const c=getComputedStyle(document.querySelector('[data-cui-dropdown]'));return c.backgroundColor!=='rgba(0, 0, 0, 0)'||c.borderStyle!=='none'})()`, &triggerStyled),
+			chromedp.Click(chromedp.CSS(`[data-cui-dropdown]`)),
 			waitFor(dropdownPanelSettled),
-			chromedp.Evaluate(`getComputedStyle(document.querySelector('[data-cui-dropdown-panel]')).position`, &pos),
-			chromedp.Evaluate(`getComputedStyle(document.querySelector('[data-cui-dropdown-panel]')).boxShadow`, &shadow),
-			chromedp.Evaluate(`getComputedStyle(document.querySelector('[data-cui-dropdown-panel]')).backgroundColor`, &bg),
+			chromedptest.EvalInto(`getComputedStyle(document.querySelector('[data-cui-dropdown-panel]')).position`, &pos),
+			chromedptest.EvalInto(`getComputedStyle(document.querySelector('[data-cui-dropdown-panel]')).boxShadow`, &shadow),
+			chromedptest.EvalInto(`getComputedStyle(document.querySelector('[data-cui-dropdown-panel]')).backgroundColor`, &bg),
 		); err != nil {
 			t.Fatal(err)
 		}
@@ -292,7 +294,7 @@ func TestE2E_InteractiveComponents_RenderCorrectly(t *testing.T) {
 		// Not clipped: the last menu item must be the topmost element at
 		// its own center (a frame with overflow:hidden would clip it).
 		var lastItemVisible bool
-		if err := chromedp.Run(ctx, chromedp.Evaluate(`(()=>{
+		if err := chromedp.Do(ctx, chromedptest.EvalInto(`(()=>{
 			const items=[...document.querySelectorAll('[data-cui-dropdown-panel] a')];
 			const el=items[items.length-1]; const r=el.getBoundingClientRect();
 			const top=document.elementFromPoint(r.left+r.width/2, r.top+r.height/2);
@@ -313,15 +315,15 @@ func TestE2E_InteractiveComponents_RenderCorrectly(t *testing.T) {
 		ctx := siteBrowserCtx(t)
 		var sameMode bool
 		var panelBg string
-		if err := chromedp.Run(ctx,
+		if err := chromedp.Do(ctx,
 			chromedp.Navigate(base+"/components/dropdown"),
-			chromedp.WaitReady(`[data-cui-dropdown]`, chromedp.ByQuery),
+			chromedp.WaitReady(chromedp.CSS(`[data-cui-dropdown]`)),
 			pageReady(),
-			chromedp.Evaluate(`document.documentElement.setAttribute('data-color-scheme','dark')`, nil),
-			chromedp.Click(`[data-cui-dropdown]`, chromedp.ByQuery),
+			chromedp.Evaluate[chromedp.Void](`document.documentElement.setAttribute('data-color-scheme','dark')`),
+			chromedp.Click(chromedp.CSS(`[data-cui-dropdown]`)),
 			waitFor(dropdownPanelSettled+`&&document.body.getAnimations().every(a=>a.playState!=='running')`),
-			chromedp.Evaluate(`getComputedStyle(document.querySelector('[data-cui-dropdown-panel]')).backgroundColor`, &panelBg),
-			chromedp.Evaluate(`(()=>{
+			chromedptest.EvalInto(`getComputedStyle(document.querySelector('[data-cui-dropdown-panel]')).backgroundColor`, &panelBg),
+			chromedptest.EvalInto(`(()=>{
 				const L=s=>{const m=/oklch\(([\d.]+)/.exec(s);if(m)return parseFloat(m[1]);
 					const n=/rgb[a]?\((\d+), (\d+), (\d+)/.exec(s);return n?(+n[1]+ +n[2]+ +n[3])/765:null;};
 				const pg=L(getComputedStyle(document.body).backgroundColor);
@@ -341,10 +343,10 @@ func TestE2E_InteractiveComponents_RenderCorrectly(t *testing.T) {
 		ctx := siteBrowserCtx(t)
 		for _, slug := range interactiveSlugs {
 			var hasCode bool
-			if err := chromedp.Run(ctx,
+			if err := chromedp.Do(ctx,
 				chromedp.Navigate(base+"/components/"+slug),
-				chromedp.WaitReady("body", chromedp.ByQuery),
-				chromedp.Evaluate(`!!document.querySelector('#example pre')`, &hasCode),
+				chromedp.WaitReady(chromedp.CSS("body")),
+				chromedptest.EvalInto(`!!document.querySelector('#example pre')`, &hasCode),
 			); err != nil {
 				t.Fatalf("%s: %v", slug, err)
 			}
@@ -357,18 +359,18 @@ func TestE2E_InteractiveComponents_RenderCorrectly(t *testing.T) {
 	t.Run("toggle-thumb-moves-on-flip", func(t *testing.T) {
 		ctx := siteBrowserCtx(t)
 		var onT, offT string
-		if err := chromedp.Run(ctx,
+		if err := chromedp.Do(ctx,
 			chromedp.Navigate(base+"/components/toggle"),
-			chromedp.WaitReady(`.fui-toggle__thumb`, chromedp.ByQuery),
+			chromedp.WaitReady(chromedp.CSS(`.fui-toggle__thumb`)),
 			pageReady(),
-			chromedp.Evaluate(`getComputedStyle(document.querySelector('.fui-toggle__thumb')).transform`, &offT),
-			chromedp.Click(`[data-cui-comp="fui-toggle"]`, chromedp.ByQuery),
+			chromedptest.EvalInto(`getComputedStyle(document.querySelector('.fui-toggle__thumb')).transform`, &offT),
+			chromedp.Click(chromedp.CSS(`[data-cui-comp="fui-toggle"]`)),
 			// The thumb has moved off its resting transform and its
 			// transition has finished.
-			chromedp.ActionFunc(func(ctx context.Context) error {
-				return waitFor(`(t=>getComputedStyle(t).transform!==` + strconv.Quote(offT) + `&&t.getAnimations().every(a=>a.playState!=='running'))(document.querySelector('.fui-toggle__thumb'))`).Do(ctx)
+			chromedp.Func(func(ctx context.Context, _ *chromedp.Target) error {
+				return chromedp.Do(ctx, waitFor(`(t=>getComputedStyle(t).transform!==`+strconv.Quote(offT)+`&&t.getAnimations().every(a=>a.playState!=='running'))(document.querySelector('.fui-toggle__thumb'))`))
 			}),
-			chromedp.Evaluate(`getComputedStyle(document.querySelector('.fui-toggle__thumb')).transform`, &onT),
+			chromedptest.EvalInto(`getComputedStyle(document.querySelector('.fui-toggle__thumb')).transform`, &onT),
 		); err != nil {
 			t.Fatal(err)
 		}
@@ -392,12 +394,12 @@ func TestE2E_BreadcrumbCategoryScrollsToSection(t *testing.T) {
 
 	var hash string
 	var scrollY, sectionTop, headerBottom, innerH float64
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/components/signal-store"),
-		chromedp.WaitReady(`[data-cui-scope="docsite-docpage"] .crumbs`, chromedp.ByQuery),
+		chromedp.WaitReady(chromedp.CSS(`[data-cui-scope="docsite-docpage"] .crumbs`)),
 		pageReady(),
 		// The category crumb is the breadcrumb link whose href has a #.
-		chromedp.Click(`[data-cui-scope="docsite-docpage"] .crumbs a[href*="#"]`, chromedp.ByQuery),
+		chromedp.Click(chromedp.CSS(`[data-cui-scope="docsite-docpage"] .crumbs a[href*="#"]`)),
 		// SPA nav + scroll + rAF re-correct: wait for the section to land
 		// in view below the sticky header.
 		waitFor(`location.hash==='#clientside-interactivity'`),
@@ -406,12 +408,12 @@ func TestE2E_BreadcrumbCategoryScrollsToSection(t *testing.T) {
 			const top=el.getBoundingClientRect().top;const h=document.querySelector('header[role="banner"]');
 			const hb=h?h.getBoundingClientRect().bottom:0;
 			return scrollY>=50&&top<innerHeight&&top>=-20&&top>=hb-2})()`),
-		chromedp.Evaluate(`location.hash`, &hash),
-		chromedp.Evaluate(`window.scrollY`, &scrollY),
-		chromedp.Evaluate(`(()=>{const el=document.getElementById(location.hash.slice(1));return el?el.getBoundingClientRect().top:-9999})()`, &sectionTop),
+		chromedptest.EvalInto(`location.hash`, &hash),
+		chromedptest.EvalInto(`window.scrollY`, &scrollY),
+		chromedptest.EvalInto(`(()=>{const el=document.getElementById(location.hash.slice(1));return el?el.getBoundingClientRect().top:-9999})()`, &sectionTop),
 		// The sticky site header that the section heading must clear.
-		chromedp.Evaluate(`(()=>{const h=document.querySelector('header[role="banner"]');return h?h.getBoundingClientRect().bottom:0})()`, &headerBottom),
-		chromedp.Evaluate(`window.innerHeight`, &innerH),
+		chromedptest.EvalInto(`(()=>{const h=document.querySelector('header[role="banner"]');return h?h.getBoundingClientRect().bottom:0})()`, &headerBottom),
+		chromedptest.EvalInto(`window.innerHeight`, &innerH),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
@@ -444,15 +446,15 @@ func TestE2E_ScrollRevealAnimates(t *testing.T) {
 
 	var hiddenOpacity, revealedOpacity string
 	var revealedClasses string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/components/scroll-reveal"),
-		chromedp.WaitReady(`[data-cui-reveal]`, chromedp.ByQuery),
+		chromedp.WaitReady(chromedp.CSS(`[data-cui-reveal]`)),
 		waitFor(`(el=>el.classList.contains('cui-hidden')&&getComputedStyle(el).opacity==='0')(document.querySelector('[data-cui-reveal]'))`), // reveal.js adds cui-hidden
-		chromedp.Evaluate(`getComputedStyle(document.querySelector('[data-cui-reveal]')).opacity`, &hiddenOpacity),
-		chromedp.Evaluate(`(()=>{document.querySelector('[data-cui-reveal]').scrollIntoView({block:'center'});return true})()`, nil),
+		chromedptest.EvalInto(`getComputedStyle(document.querySelector('[data-cui-reveal]')).opacity`, &hiddenOpacity),
+		chromedp.Evaluate[chromedp.Void](`(()=>{document.querySelector('[data-cui-reveal]').scrollIntoView({block:'center'});return true})()`),
 		waitFor(`(el=>el.classList.contains('cui-revealed')&&getComputedStyle(el).opacity==='1')(document.querySelector('[data-cui-reveal]'))`), // IntersectionObserver + transition
-		chromedp.Evaluate(`getComputedStyle(document.querySelector('[data-cui-reveal]')).opacity`, &revealedOpacity),
-		chromedp.Evaluate(`document.querySelector('[data-cui-reveal]').className`, &revealedClasses),
+		chromedptest.EvalInto(`getComputedStyle(document.querySelector('[data-cui-reveal]')).opacity`, &revealedOpacity),
+		chromedptest.EvalInto(`document.querySelector('[data-cui-reveal]').className`, &revealedClasses),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
@@ -481,17 +483,17 @@ func TestE2E_SignalAnimateExpands(t *testing.T) {
 
 	const hasOpen = `document.getElementById('demo-animate-panel').classList.contains('is-open')`
 	var before, on, off bool
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/components/signal-animate"),
-		chromedp.WaitReady(`#demo-animate-panel`, chromedp.ByQuery),
+		chromedp.WaitReady(chromedp.CSS(`#demo-animate-panel`)),
 		pageReady(),
-		chromedp.Evaluate(hasOpen, &before),
-		chromedp.Click(`[data-cui-signal-toggle="demo-anim-slide"]`, chromedp.ByQuery),
+		chromedptest.EvalInto(hasOpen, &before),
+		chromedp.Click(chromedp.CSS(`[data-cui-signal-toggle="demo-anim-slide"]`)),
 		waitFor(hasOpen),
-		chromedp.Evaluate(hasOpen, &on),
-		chromedp.Click(`[data-cui-signal-toggle="demo-anim-slide"]`, chromedp.ByQuery),
+		chromedptest.EvalInto(hasOpen, &on),
+		chromedp.Click(chromedp.CSS(`[data-cui-signal-toggle="demo-anim-slide"]`)),
 		waitFor(`!`+hasOpen),
-		chromedp.Evaluate(hasOpen, &off),
+		chromedptest.EvalInto(hasOpen, &off),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
@@ -517,19 +519,19 @@ func TestE2E_SignalStoreFanout(t *testing.T) {
 	ctx := siteBrowserCtx(t)
 
 	var seeded, h0, h1, inline1, badge1 string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/components/signal-store"),
-		chromedp.WaitReady(`#store-consumer-heading`, chromedp.ByQuery),
+		chromedp.WaitReady(chromedp.CSS(`#store-consumer-heading`)),
 		pageReady(),
 		// seeded value present before any interaction (gap #1)
-		chromedp.Evaluate(`String(window.__gofastr.getSignal('sitedemo.company'))`, &seeded),
-		chromedp.Text(`#store-consumer-heading`, &h0, chromedp.ByQuery),
+		chromedptest.EvalInto(`String(window.__gofastr.getSignal('sitedemo.company'))`, &seeded),
+		chromedptest.Into(&h0, chromedp.Text(chromedp.CSS(`#store-consumer-heading`))),
 		// producer click → fan-out
 		chromedp.Click(`//button[contains(.,'Globex')]`),
 		waitFor(`['#store-consumer-heading','#store-consumer-inline','#store-consumer-badge'].every(s=>document.querySelector(s).innerText.trim()==='Globex')`),
-		chromedp.Text(`#store-consumer-heading`, &h1, chromedp.ByQuery),
-		chromedp.Text(`#store-consumer-inline`, &inline1, chromedp.ByQuery),
-		chromedp.Text(`#store-consumer-badge`, &badge1, chromedp.ByQuery),
+		chromedptest.Into(&h1, chromedp.Text(chromedp.CSS(`#store-consumer-heading`))),
+		chromedptest.Into(&inline1, chromedp.Text(chromedp.CSS(`#store-consumer-inline`))),
+		chromedptest.Into(&badge1, chromedp.Text(chromedp.CSS(`#store-consumer-badge`))),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}

@@ -91,9 +91,9 @@ func TestTemplateSheetPrefetchIsReused(t *testing.T) {
 
 	ctx := chromedptest.Context(t)
 	var loaded bool
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/"),
-		chromedp.Poll(`!!window.__gofastr && !!window.__gofastr_catalog`, nil, chromedp.WithPollingTimeout(5*time.Second)),
+		chromedp.Poll[chromedp.Void](`!!window.__gofastr && !!window.__gofastr_catalog`, chromedp.WithPollingTimeout(5*time.Second)),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
@@ -109,9 +109,9 @@ func TestTemplateSheetPrefetchIsReused(t *testing.T) {
 		document.body.appendChild(el);
 		window.__gofastr.scanAndLoadCSS(document.body);
 	})()`
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(clone, nil),
-		chromedp.Poll(`(() => { const l = document.querySelector('link[data-cui-style="`+held.Name()+`"]'); return !!(l && l.sheet); })()`,
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](clone),
+		chromedptest.PollInto(`(() => { const l = document.querySelector('link[data-cui-style="`+held.Name()+`"]'); return !!(l && l.sheet); })()`,
 			&loaded, chromedp.WithPollingTimeout(5*time.Second)),
 	); err != nil {
 		t.Fatalf("the runtime never loaded the held sheet: %v", err)

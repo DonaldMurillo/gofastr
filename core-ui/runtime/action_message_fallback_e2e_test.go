@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
-	cdpruntime "github.com/chromedp/cdproto/runtime"
 	"github.com/chromedp/chromedp"
 )
 
@@ -59,21 +58,19 @@ func TestStringActionMessageFallsBack(t *testing.T) {
 
 			ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
 			var answer string
-			if err := chromedp.Run(ctx,
+			if err := chromedp.Do(ctx,
 				chromedp.Navigate(srv.URL+"/"),
-				chromedp.WaitVisible(`#m`, chromedp.ByID),
-				chromedp.Evaluate(`__gofastr._serverActionFor('orders', 'save').then((result) => result && result.message)`, &answer, func(params *cdpruntime.EvaluateParams) *cdpruntime.EvaluateParams {
-					return params.WithAwaitPromise(true)
-				}),
-				chromedp.Poll(`!!document.querySelector('[data-cui-toast-fallback]')`, nil, chromedp.WithPollingTimeout(10*time.Second)),
+				chromedp.WaitVisible(chromedp.ID(`m`)),
+				chromedptest.EvalInto(`__gofastr._serverActionFor('orders', 'save').then((result) => result && result.message)`, &answer, chromedp.EvalAwaitPromise),
+				chromedp.Poll[chromedp.Void](`!!document.querySelector('[data-cui-toast-fallback]')`, chromedp.WithPollingTimeout(10*time.Second)),
 			); err != nil {
 				t.Fatalf("no fallback notice for the action's string message: %v", err)
 			}
 			var text string
 			var loaded bool
-			if err := chromedp.Run(ctx,
-				chromedp.Evaluate(`document.querySelector('[data-cui-toast-fallback]').textContent`, &text),
-				chromedp.Evaluate(`!!(__gofastr.loadedModules || {})['headless-feedback']`, &loaded),
+			if err := chromedp.Do(ctx,
+				chromedptest.EvalInto(`document.querySelector('[data-cui-toast-fallback]').textContent`, &text),
+				chromedptest.EvalInto(`!!(__gofastr.loadedModules || {})['headless-feedback']`, &loaded),
 			); err != nil {
 				t.Fatal(err)
 			}

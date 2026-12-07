@@ -6,6 +6,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 	"github.com/chromedp/chromedp"
 )
 
@@ -54,19 +55,19 @@ return response;});</script>` + leaveDialogForm + `<a id="slow" href="/slow">Slo
 					}
 				})
 				ctx := behaviorPage(t, server)
-				if err := chromedp.Run(ctx,
-					chromedp.Poll(`!!window.__gofastr?.loadedModules?.['headless-leaveguard']`, nil),
-					chromedp.Evaluate(leaveGuardStub+`window.__confirmRet=false;`, nil),
-					chromedp.Click("#slow", chromedp.ByID),
-					chromedp.Poll(`window.__gofastr.currentPath==='/slow' && document.documentElement.getAttribute('aria-busy')==='true'`, nil),
+				if err := chromedp.Do(ctx,
+					chromedp.Poll[chromedp.Void](`!!window.__gofastr?.loadedModules?.['headless-leaveguard']`),
+					chromedp.Evaluate[chromedp.Void](leaveGuardStub+`window.__confirmRet=false;`),
+					chromedp.Click(chromedp.ID("slow")),
+					chromedp.Poll[chromedp.Void](`window.__gofastr.currentPath==='/slow' && document.documentElement.getAttribute('aria-busy')==='true'`),
 					leaveGuardEdit("#gf-name", "typed"),
-					chromedp.Click("#next", chromedp.ByID),
+					chromedp.Click(chromedp.ID("next")),
 				); err != nil {
 					unblock()
 					t.Fatal(err)
 				}
 				if themed {
-					if err := chromedp.Run(ctx, chromedp.Poll(`!!document.querySelector('body > dialog[open]')`, nil), leaveDialogClick("cancel")); err != nil {
+					if err := chromedp.Do(ctx, chromedp.Poll[chromedp.Void](`!!document.querySelector('body > dialog[open]')`), leaveDialogClick("cancel")); err != nil {
 						unblock()
 						t.Fatal(err)
 					}
@@ -77,7 +78,7 @@ return response;});</script>` + leaveDialogForm + `<a id="slow" href="/slow">Slo
 						Path, Current, Value string
 						Busy                 bool
 					}
-					if err := chromedp.Run(ctx, chromedp.Evaluate(`({Path:location.pathname,Current:window.__gofastr.currentPath,Value:document.getElementById('gf-name')?.value || '',Busy:!!document.querySelector('[aria-busy]')})`, &state)); err != nil {
+					if err := chromedp.Do(ctx, chromedptest.EvalInto(`({Path:location.pathname,Current:window.__gofastr.currentPath,Value:document.getElementById('gf-name')?.value || '',Busy:!!document.querySelector('[aria-busy]')})`, &state)); err != nil {
 						t.Fatal(err)
 					}
 					if state.Path != "/" || state.Current != "/" || state.Value != "typed" || state.Busy {
@@ -86,14 +87,14 @@ return response;});</script>` + leaveDialogForm + `<a id="slow" href="/slow">Slo
 				}
 				check("declined")
 				unblock()
-				if err := chromedp.Run(ctx, chromedp.Poll(`!!window.__slowSettled`, nil)); err != nil {
+				if err := chromedp.Do(ctx, chromedp.Poll[chromedp.Void](`!!window.__slowSettled`)); err != nil {
 					t.Fatal(err)
 				}
 				check("request settled")
-				if err := chromedp.Run(ctx,
-					chromedp.Evaluate(`document.getElementById('gf').reset()`, nil),
-					chromedp.Click("#next", chromedp.ByID),
-					chromedp.Poll(`document.getElementById('arrived')?.textContent==='/next' && !document.querySelector('[aria-busy]')`, nil),
+				if err := chromedp.Do(ctx,
+					chromedp.Evaluate[chromedp.Void](`document.getElementById('gf').reset()`),
+					chromedp.Click(chromedp.ID("next")),
+					chromedp.Poll[chromedp.Void](`document.getElementById('arrived')?.textContent==='/next' && !document.querySelector('[aria-busy]')`),
 				); err != nil {
 					t.Fatal(err)
 				}

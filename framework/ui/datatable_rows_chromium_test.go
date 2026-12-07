@@ -13,6 +13,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/ui"
 	"github.com/DonaldMurillo/gofastr/framework/ui/theme"
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 )
 
 // On a phone a rows-mode table is a list of two-line rows: the title
@@ -76,11 +77,11 @@ func TestDataTableRowsOnPhone(t *testing.T) {
 
 	phone := moduleTestCtxURL(t, srv.URL, chromedp.EmulateViewport(375, 812), prefersScheme("light"))
 	var png []byte
-	if err := chromedp.Run(phone, chromedp.FullScreenshot(&png, 100)); err == nil {
+	if err := chromedp.Do(phone, chromedptest.Into(&png, chromedp.FullScreenshot(100))); err == nil {
 		_ = os.WriteFile(filepath.Join(t.ArtifactDir(), "rows.png"), png, 0o600)
 	}
 	var got map[string]any
-	if err := chromedp.Run(phone, chromedp.Evaluate(geom, &got)); err != nil {
+	if err := chromedp.Do(phone, chromedptest.EvalInto(geom, &got)); err != nil {
 		t.Fatalf("geometry: %v", err)
 	}
 	f := func(k string) float64 { v, _ := got[k].(float64); return v }
@@ -113,7 +114,7 @@ func TestDataTableRowsOnPhone(t *testing.T) {
 	}
 
 	desk := moduleTestCtxURL(t, srv.URL, chromedp.EmulateViewport(1280, 800), prefersScheme("light"))
-	if err := chromedp.Run(desk, chromedp.Evaluate(geom, &got)); err != nil {
+	if err := chromedp.Do(desk, chromedptest.EvalInto(geom, &got)); err != nil {
 		t.Fatalf("geometry: %v", err)
 	}
 	if got["theadHidden"] == true || got["coShown"] != true {
@@ -144,7 +145,7 @@ func TestDataTableTruncatedColumn(t *testing.T) {
 	srv := themeTestPageWithHead(t, head, `<div id="t" style="inline-size: 900px">`+string(table)+`</div>`)
 	ctx := moduleTestCtxURL(t, srv.URL, chromedp.EmulateViewport(1280, 800), prefersScheme("light"))
 	var got map[string]any
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`(() => {
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(`(() => {
 		const td = document.querySelector("#t td.is-truncate");
 		const sc = document.querySelector("#t .fui-data-table__scroll");
 		return {w: td.getBoundingClientRect().width, cut: td.scrollWidth > td.clientWidth, h: td.getBoundingClientRect().height, wide: sc.scrollWidth - sc.clientWidth};
@@ -201,7 +202,7 @@ func TestDataTableRowsNarrowKeepTitle(t *testing.T) {
 	srv := themeTestPageWithHead(t, head, `<div id="t" style="padding-inline: 24px">`+string(table)+`</div>`)
 	ctx := moduleTestCtxURL(t, srv.URL, chromedp.EmulateViewport(320, 720), prefersScheme("light"))
 	var got map[string]any
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`(() => {
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(`(() => {
 		const cell = id => document.getElementById(id).closest("td");
 		const box = id => document.getElementById(id).getBoundingClientRect();
 		const sc = document.querySelector("#t .fui-data-table__scroll");
@@ -270,7 +271,7 @@ func TestDataTableRowsFitCellsKeepTheirContent(t *testing.T) {
 		srv := themeTestPageWithHead(t, head, `<div id="t">`+string(table)+`</div>`)
 		ctx := moduleTestCtxURL(t, srv.URL, chromedp.EmulateViewport(width, 720), prefersScheme("light"))
 		var cut []string
-		if err := chromedp.Run(ctx, chromedp.Evaluate(`["meta", "detail", "sub"].filter(id => {
+		if err := chromedp.Do(ctx, chromedptest.EvalInto(`["meta", "detail", "sub"].filter(id => {
 			const e = document.getElementById(id), td = e.closest("td");
 			return td.scrollWidth > td.clientWidth + 0.5 || td.getBoundingClientRect().width < e.scrollWidth - 0.5;
 		})`, &cut)); err != nil {

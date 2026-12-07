@@ -60,14 +60,14 @@ func TestHoverPrefetchKeepsQuery(t *testing.T) {
 
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
 	var shown string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/hub"),
-		chromedp.WaitVisible(`#hub`, chromedp.ByID),
-		chromedp.Evaluate(`document.getElementById('to-detail').dispatchEvent(new PointerEvent('pointerover', {bubbles: true}))`, nil),
+		chromedp.WaitVisible(chromedp.ID(`hub`)),
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('to-detail').dispatchEvent(new PointerEvent('pointerover', {bubbles: true}))`),
 		chromedp.Sleep(600*time.Millisecond),
-		chromedp.Click(`#to-detail`, chromedp.ByID),
-		chromedp.WaitVisible(`#detail`, chromedp.ByID),
-		chromedp.Text(`#detail`, &shown, chromedp.ByID),
+		chromedp.Click(chromedp.ID(`to-detail`)),
+		chromedp.WaitVisible(chromedp.ID(`detail`)),
+		chromedptest.Into(&shown, chromedp.Text(chromedp.ID(`detail`))),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}

@@ -169,7 +169,7 @@ func TestMenuTriggerAxeClean(t *testing.T) {
 		menuAxeScan(t, browser, srv.URL, scheme, "closed menu")
 		// Same page with the menu OPEN: panel rows are in the tree now.
 		menuAxeScan(t, browser, srv.URL, scheme, "open menu",
-			chromedp.Click(`button.rounded-full`, chromedp.ByQuery))
+			chromedp.Click(chromedp.CSS(`button.rounded-full`)))
 	}
 }
 
@@ -177,12 +177,12 @@ func TestMenuTriggerAxeClean(t *testing.T) {
 // (e.g. the trigger click that opens the panel), scans the page with axe and
 // fails on any violation that is not allowlisted. label names the state
 // ("closed menu", "open lazy menu", ...) in the failure messages.
-func menuAxeScan(t *testing.T, browser context.Context, srvURL, scheme, label string, open ...chromedp.Action) {
+func menuAxeScan(t *testing.T, browser context.Context, srvURL, scheme, label string, open ...chromedp.Action[chromedp.Void]) {
 	t.Helper()
 	ctx, cancel := axetest.NewTab(t, browser)
-	acts := []chromedp.Action{
+	acts := []chromedp.Action[chromedp.Void]{
 		chromedp.Navigate(srvURL + "/"),
-		chromedp.WaitVisible(`#ready`, chromedp.ByID),
+		chromedp.WaitVisible(chromedp.ID(`ready`)),
 		chromedp.Sleep(700 * time.Millisecond),
 		axetest.Prepare(scheme),
 	}
@@ -190,7 +190,7 @@ func menuAxeScan(t *testing.T, browser context.Context, srvURL, scheme, label st
 		acts = append(acts, open...)
 		acts = append(acts, chromedp.Sleep(250*time.Millisecond))
 	}
-	if err := chromedp.Run(ctx, acts...); err != nil {
+	if err := chromedp.Do(ctx, acts...); err != nil {
 		cancel()
 		t.Fatalf("axe setup %s (%s): %v", label, scheme, err)
 	}
@@ -224,9 +224,9 @@ func TestMenuTriggerAxeNestingControl(t *testing.T) {
 	browser := axetest.NewBrowser(t)
 	ctx, cancel := axetest.NewTab(t, browser)
 	defer cancel()
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/"),
-		chromedp.WaitVisible(`#ready`, chromedp.ByID),
+		chromedp.WaitVisible(chromedp.ID(`ready`)),
 		chromedp.Sleep(700*time.Millisecond),
 		axetest.Prepare(axetest.Schemes[0]),
 	); err != nil {
@@ -256,7 +256,7 @@ func TestMenuLazyAxeClean(t *testing.T) {
 	for _, scheme := range axetest.Schemes {
 		menuAxeScan(t, browser, srv.URL, scheme, "closed lazy menu")
 		menuAxeScan(t, browser, srv.URL, scheme, "open lazy menu",
-			chromedp.Click(`button#lz-open`, chromedp.ByQuery))
+			chromedp.Click(chromedp.CSS(`button#lz-open`)))
 	}
 }
 
@@ -299,9 +299,9 @@ func TestCarouselAxeClean(t *testing.T) {
 	browser := axetest.NewBrowser(t)
 	for _, scheme := range axetest.Schemes {
 		ctx, cancel := axetest.NewTab(t, browser)
-		if err := chromedp.Run(ctx,
+		if err := chromedp.Do(ctx,
 			chromedp.Navigate(srv.URL+"/"),
-			chromedp.WaitVisible(`#ready`, chromedp.ByID),
+			chromedp.WaitVisible(chromedp.ID(`ready`)),
 			chromedp.Sleep(700*time.Millisecond),
 			axetest.Prepare(scheme),
 		); err != nil {

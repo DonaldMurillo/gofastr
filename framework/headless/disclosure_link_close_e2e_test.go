@@ -23,7 +23,7 @@ func TestE2E_TabClickInsideDisclosureKeepsItOpen(t *testing.T) {
 	if !pollTrue(ctx, disclosureLoaded) || !pollTrue(ctx, tabsLoaded) {
 		t.Fatal("modules never loaded")
 	}
-	if err := chromedp.Run(ctx, chromedp.Click(`#acc [role="tab"][data-cui-tab-index="1"]`, chromedp.ByQuery)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Click(chromedp.CSS(`#acc [role="tab"][data-cui-tab-index="1"]`))); err != nil {
 		t.Fatal(err)
 	}
 	time.Sleep(300 * time.Millisecond)
@@ -52,7 +52,7 @@ func TestE2E_DisclosureClosesOnlyForAFollowedLink(t *testing.T) {
 	}
 	// A handler on the link that takes its click, as an island anchor's
 	// or a tab's does.
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`document.getElementById('taken').addEventListener('click', e => e.preventDefault())`, nil)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`document.getElementById('taken').addEventListener('click', e => e.preventDefault())`)); err != nil {
 		t.Fatal(err)
 	}
 	open := `String(document.getElementById('pop').open)`
@@ -62,14 +62,14 @@ func TestE2E_DisclosureClosesOnlyForAFollowedLink(t *testing.T) {
 		{"a target=_blank link", `document.getElementById('blank').click()`},
 		{"a middle click", `document.getElementById('plain').dispatchEvent(new MouseEvent('click', {bubbles: true, cancelable: true, button: 1}))`},
 	} {
-		if err := chromedp.Run(ctx, chromedp.Evaluate(c.js, nil)); err != nil {
+		if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](c.js)); err != nil {
 			t.Fatal(err)
 		}
 		if got := evalString(t, ctx, open); got != "true" {
 			t.Fatalf("%s closed the popup", c.name)
 		}
 	}
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`document.getElementById('plain').click()`, nil)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`document.getElementById('plain').click()`)); err != nil {
 		t.Fatal(err)
 	}
 	if !pollTrue(ctx, `!document.getElementById('pop').open`) {
@@ -77,7 +77,7 @@ func TestE2E_DisclosureClosesOnlyForAFollowedLink(t *testing.T) {
 	}
 	// With the popup closed (a click in the section would light-dismiss
 	// it), the reading section's own link.
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`document.getElementById('read').click()`, nil)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`document.getElementById('read').click()`)); err != nil {
 		t.Fatal(err)
 	}
 	if got := evalString(t, ctx, `String(document.getElementById('sec').open)`); got != "true" {
@@ -95,13 +95,13 @@ func TestE2E_DrawerClosesOnAFollowedLink(t *testing.T) {
 	if !pollTrue(ctx, disclosureLoaded) {
 		t.Fatal("module never loaded")
 	}
-	if err := chromedp.Run(ctx, chromedp.Click(`#drawer > summary`, chromedp.ByQuery)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Click(chromedp.CSS(`#drawer > summary`))); err != nil {
 		t.Fatal(err)
 	}
 	if !pollTrue(ctx, `document.getElementById('drawer').open`) {
 		t.Fatal("the drawer never opened")
 	}
-	if err := chromedp.Run(ctx, chromedp.Click(`#pricing`, chromedp.ByID)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Click(chromedp.ID(`pricing`))); err != nil {
 		t.Fatal(err)
 	}
 	if !pollTrue(ctx, `!document.getElementById('drawer').open && document.querySelectorAll('body > [inert]').length === 0`) {
@@ -126,9 +126,9 @@ func TestE2E_DrawerOpenAtLoadIsTrapped(t *testing.T) {
 	if !pollTrue(ctx, `document.querySelectorAll('body > [inert]').length > 0`) {
 		t.Fatal("the page under a drawer open at load is not inert")
 	}
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`window.__gofastr._moduleScanners['headless-disclosure'](document)`, nil),
-		chromedp.Click(`#drawer > summary`, chromedp.ByQuery),
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](`window.__gofastr._moduleScanners['headless-disclosure'](document)`),
+		chromedp.Click(chromedp.CSS(`#drawer > summary`)),
 	); err != nil {
 		t.Fatal(err)
 	}

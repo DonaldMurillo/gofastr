@@ -154,11 +154,11 @@ func TestBrowser_HostShowsWidget(t *testing.T) {
 	ctx := chromedptest.Context(t)
 
 	var html string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(urlBase+"/"),
-		chromedp.WaitVisible(`.kiln-widget`, chromedp.ByQuery),
-		chromedp.WaitVisible(`.kiln-panel.kiln-open`, chromedp.ByQuery),
-		chromedp.OuterHTML(`.kiln-widget`, &html, chromedp.ByQuery),
+		chromedp.WaitVisible(chromedp.CSS(`.kiln-widget`)),
+		chromedp.WaitVisible(chromedp.CSS(`.kiln-panel.kiln-open`)),
+		chromedptest.Into(&html, chromedp.OuterHTML(chromedp.CSS(`.kiln-widget`))),
 	); err != nil {
 		t.Fatalf("navigate: %v", err)
 	}
@@ -175,13 +175,13 @@ func TestBrowser_SendMessageFromWidget(t *testing.T) {
 	urlBase, tools := startKiln(t)
 	ctx := chromedptest.Context(t)
 
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(urlBase+"/"),
-		chromedp.WaitVisible(`.kiln-input`, chromedp.ByQuery),
+		chromedp.WaitVisible(chromedp.CSS(`.kiln-input`)),
 		chromedp.SendKeys(`.kiln-input`, "hello kiln"),
-		chromedp.Click(`.kiln-send`, chromedp.ByQuery),
+		chromedp.Click(chromedp.CSS(`.kiln-send`)),
 		// Server roundtrip + SSE refresh.
-		chromedp.WaitVisible(`.kiln-msg-user`, chromedp.ByQuery),
+		chromedp.WaitVisible(chromedp.CSS(`.kiln-msg-user`)),
 	); err != nil {
 		t.Fatalf("interact: %v", err)
 	}
@@ -202,9 +202,9 @@ func TestBrowser_ExternalAddEntityShowsInWidget(t *testing.T) {
 	urlBase, tools := startKiln(t)
 	ctx := chromedptest.Context(t)
 
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(urlBase+"/"),
-		chromedp.WaitVisible(`.kiln-widget`, chromedp.ByQuery),
+		chromedp.WaitVisible(chromedp.CSS(`.kiln-widget`)),
 	); err != nil {
 		t.Fatalf("navigate: %v", err)
 	}
@@ -214,12 +214,12 @@ func TestBrowser_ExternalAddEntityShowsInWidget(t *testing.T) {
 	defer pollCancel()
 	for {
 		var ready bool
-		if err := chromedp.Run(pollCtx, chromedp.Evaluate(`!!(window.__gofastr && window.__gofastr.pollStatus && window.__gofastr.pollStatus.ticks > 0)`, &ready)); err == nil && ready {
+		if err := chromedp.Do(pollCtx, chromedptest.EvalInto(`!!(window.__gofastr && window.__gofastr.pollStatus && window.__gofastr.pollStatus.ticks > 0)`, &ready)); err == nil && ready {
 			break
 		}
 		if pollCtx.Err() != nil {
 			var diag string
-			_ = chromedp.Run(ctx, chromedp.Evaluate(`(function(){
+			_ = chromedp.Do(ctx, chromedptest.EvalInto(`(function(){
 				return JSON.stringify({
 					mounted: !!window.__kilnWidgetMounted,
 					ready: !!(window.__gofastr && window.__gofastr.pollStatus && window.__gofastr.pollStatus.ticks > 0),
@@ -243,14 +243,14 @@ func TestBrowser_ExternalAddEntityShowsInWidget(t *testing.T) {
 
 	// SSE should have caused the widget to either reload (we're on host
 	// so no reload) and append a system row. Wait for the row to appear.
-	if err := chromedp.Run(ctx,
-		chromedp.WaitVisible(`.kiln-msg-tool`, chromedp.ByQuery),
+	if err := chromedp.Do(ctx,
+		chromedp.WaitVisible(chromedp.CSS(`.kiln-msg-tool`)),
 	); err != nil {
 		t.Fatalf("waiting for system row: %v", err)
 	}
 	var rowText string
-	if err := chromedp.Run(ctx,
-		chromedp.Text(`.kiln-msg-tool`, &rowText, chromedp.ByQuery),
+	if err := chromedp.Do(ctx,
+		chromedptest.Into(&rowText, chromedp.Text(chromedp.CSS(`.kiln-msg-tool`))),
 	); err != nil {
 		t.Fatalf("read row: %v", err)
 	}
@@ -268,12 +268,12 @@ func TestBrowser_AgentAddedPageRenders(t *testing.T) {
 	addHeadingPage(t, tools, "/dashboard", "Dashboard", "Dashboard", "agent built me")
 
 	var heading, body string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(urlBase+"/dashboard"),
-		chromedp.WaitVisible(`h1`, chromedp.ByQuery),
-		chromedp.Text(`h1`, &heading, chromedp.ByQuery),
-		chromedp.Text(`body`, &body, chromedp.ByQuery),
-		chromedp.WaitVisible(`.kiln-widget`, chromedp.ByQuery),
+		chromedp.WaitVisible(chromedp.CSS(`h1`)),
+		chromedptest.Into(&heading, chromedp.Text(chromedp.CSS(`h1`))),
+		chromedptest.Into(&body, chromedp.Text(chromedp.CSS(`body`))),
+		chromedp.WaitVisible(chromedp.CSS(`.kiln-widget`)),
 	); err != nil {
 		t.Fatalf("navigate dashboard: %v", err)
 	}
@@ -323,21 +323,21 @@ func TestBrowser_PrepopulatedWorldHydratesWithoutErasingScreen(t *testing.T) {
 		t.Fatal(res)
 	}
 
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(urlBase+"/"),
-		chromedp.WaitVisible(`h1`, chromedp.ByQuery),
-		chromedp.WaitVisible(`.kiln-msg-user`, chromedp.ByQuery),
-		chromedp.Poll(`document.querySelector('.kiln-panel-snapshot')?.textContent.includes('2 entities')`, nil,
+		chromedp.WaitVisible(chromedp.CSS(`h1`)),
+		chromedp.WaitVisible(chromedp.CSS(`.kiln-msg-user`)),
+		chromedp.Poll[chromedp.Void](`document.querySelector('.kiln-panel-snapshot')?.textContent.includes('2 entities')`,
 			chromedp.WithPollingInterval(100*time.Millisecond)),
 	); err != nil {
 		t.Fatalf("hydrate populated world: %v", err)
 	}
 	var heading, body string
 	var scrollY float64
-	if err := chromedp.Run(ctx,
-		chromedp.Text(`h1`, &heading, chromedp.ByQuery),
-		chromedp.Text(`body`, &body, chromedp.ByQuery),
-		chromedp.Evaluate(`window.scrollY`, &scrollY),
+	if err := chromedp.Do(ctx,
+		chromedptest.Into(&heading, chromedp.Text(chromedp.CSS(`h1`))),
+		chromedptest.Into(&body, chromedp.Text(chromedp.CSS(`body`))),
+		chromedptest.EvalInto(`window.scrollY`, &scrollY),
 	); err != nil {
 		t.Fatalf("read hydrated screen: %v", err)
 	}
@@ -372,10 +372,10 @@ func TestBrowser_ButtonToolCallFires(t *testing.T) {
 		t.Fatalf("add_page: %+v", res)
 	}
 
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(urlBase+"/build"),
-		chromedp.WaitVisible(`#fire`, chromedp.ByQuery),
-		chromedp.Click(`#fire`, chromedp.ByQuery),
+		chromedp.WaitVisible(chromedp.CSS(`#fire`)),
+		chromedp.Click(chromedp.CSS(`#fire`)),
 	); err != nil {
 		t.Fatalf("click: %v", err)
 	}
@@ -422,11 +422,11 @@ func TestBrowser_FormSubmitCreatesRow(t *testing.T) {
 		t.Fatal(r)
 	}
 
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(urlBase+"/new-note"),
-		chromedp.WaitVisible(`#txt`, chromedp.ByQuery),
+		chromedp.WaitVisible(chromedp.CSS(`#txt`)),
 		chromedp.SendKeys(`#txt`, "a brand new note"),
-		chromedp.Click(`#submit`, chromedp.ByQuery),
+		chromedp.Click(chromedp.CSS(`#submit`)),
 	); err != nil {
 		t.Fatalf("submit: %v", err)
 	}
@@ -486,9 +486,9 @@ func TestBrowser_OpenAPIServed(t *testing.T) {
 	}
 
 	var spec string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(urlBase+"/openapi.json"),
-		chromedp.Text(`body`, &spec, chromedp.ByQuery),
+		chromedptest.Into(&spec, chromedp.Text(chromedp.CSS(`body`))),
 	); err != nil {
 		t.Fatalf("navigate openapi: %v", err)
 	}
@@ -520,9 +520,9 @@ func TestBrowser_SeedRowsVisibleAfterAddSeed(t *testing.T) {
 	}
 
 	var listing string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(urlBase+"/api/tasks"),
-		chromedp.Text(`body`, &listing, chromedp.ByQuery),
+		chromedptest.Into(&listing, chromedp.Text(chromedp.CSS(`body`))),
 	); err != nil {
 		t.Fatalf("navigate /api/tasks: %v", err)
 	}
@@ -545,9 +545,9 @@ func TestBrowser_BuildBannerFlashesAndToolRowSummary(t *testing.T) {
 	ctx := chromedptest.Context(t)
 
 	// Land on the host page and wait for SSE to be live.
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(urlBase+"/"),
-		chromedp.WaitVisible(`.kiln-widget`, chromedp.ByQuery),
+		chromedp.WaitVisible(chromedp.CSS(`.kiln-widget`)),
 	); err != nil {
 		t.Fatalf("navigate: %v", err)
 	}
@@ -555,7 +555,7 @@ func TestBrowser_BuildBannerFlashesAndToolRowSummary(t *testing.T) {
 	defer pollCancel()
 	for {
 		var ready bool
-		if err := chromedp.Run(pollCtx, chromedp.Evaluate(`!!(window.__gofastr && window.__gofastr.pollStatus && window.__gofastr.pollStatus.ticks > 0)`, &ready)); err == nil && ready {
+		if err := chromedp.Do(pollCtx, chromedptest.EvalInto(`!!(window.__gofastr && window.__gofastr.pollStatus && window.__gofastr.pollStatus.ticks > 0)`, &ready)); err == nil && ready {
 			break
 		}
 		if pollCtx.Err() != nil {
@@ -566,9 +566,9 @@ func TestBrowser_BuildBannerFlashesAndToolRowSummary(t *testing.T) {
 
 	// Banner exists in DOM but starts hidden.
 	var hasBanner, bannerOn bool
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`!!document.getElementById("kiln-build-banner")`, &hasBanner),
-		chromedp.Evaluate(`!!document.querySelector("#kiln-build-label.cui-flash")`, &bannerOn),
+	if err := chromedp.Do(ctx,
+		chromedptest.EvalInto(`!!document.getElementById("kiln-build-banner")`, &hasBanner),
+		chromedptest.EvalInto(`!!document.querySelector("#kiln-build-label.cui-flash")`, &bannerOn),
 	); err != nil {
 		t.Fatalf("read initial banner state: %v", err)
 	}
@@ -597,9 +597,9 @@ func TestBrowser_BuildBannerFlashesAndToolRowSummary(t *testing.T) {
 	var label string
 	for {
 		var on bool
-		_ = chromedp.Run(flashCtx,
-			chromedp.Evaluate(`!!document.querySelector("#kiln-build-label.cui-flash")`, &on),
-			chromedp.Evaluate(`document.getElementById("kiln-build-label").textContent || ""`, &label),
+		_ = chromedp.Do(flashCtx,
+			chromedptest.EvalInto(`!!document.querySelector("#kiln-build-label.cui-flash")`, &on),
+			chromedptest.EvalInto(`document.getElementById("kiln-build-label").textContent || ""`, &label),
 		)
 		if on {
 			break
@@ -615,14 +615,14 @@ func TestBrowser_BuildBannerFlashesAndToolRowSummary(t *testing.T) {
 	}
 
 	// Tool-call row in the panel should render the summarized args, not raw JSON.
-	if err := chromedp.Run(ctx,
-		chromedp.WaitVisible(`.kiln-msg-tool`, chromedp.ByQuery),
+	if err := chromedp.Do(ctx,
+		chromedp.WaitVisible(chromedp.CSS(`.kiln-msg-tool`)),
 	); err != nil {
 		t.Fatalf("waiting for tool row: %v", err)
 	}
 	var rowText string
-	if err := chromedp.Run(ctx,
-		chromedp.Text(`.kiln-msg-tool`, &rowText, chromedp.ByQuery),
+	if err := chromedp.Do(ctx,
+		chromedptest.Into(&rowText, chromedp.Text(chromedp.CSS(`.kiln-msg-tool`))),
 	); err != nil {
 		t.Fatalf("read tool row: %v", err)
 	}
@@ -630,8 +630,8 @@ func TestBrowser_BuildBannerFlashesAndToolRowSummary(t *testing.T) {
 	// the *summarized* row is the call entry from the journal which uses
 	// summarizeArgs(args): name=tickets fields=2.
 	allRows := []string{}
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`Array.from(document.querySelectorAll(".kiln-msg-tool")).map(el=>el.textContent)`, &allRows),
+	if err := chromedp.Do(ctx,
+		chromedptest.EvalInto(`Array.from(document.querySelectorAll(".kiln-msg-tool")).map(el=>el.textContent)`, &allRows),
 	); err != nil {
 		t.Fatalf("read all tool rows: %v", err)
 	}
@@ -647,8 +647,8 @@ func TestBrowser_BuildBannerFlashesAndToolRowSummary(t *testing.T) {
 	defer clearCancel()
 	for {
 		var on bool
-		_ = chromedp.Run(clearCtx,
-			chromedp.Evaluate(`!!document.querySelector("#kiln-build-label.cui-flash")`, &on),
+		_ = chromedp.Do(clearCtx,
+			chromedptest.EvalInto(`!!document.querySelector("#kiln-build-label.cui-flash")`, &on),
 		)
 		if !on {
 			break
@@ -686,9 +686,9 @@ func TestBrowser_ApprovePlanButton(t *testing.T) {
 	}
 
 	// Open the panel and wait for the plan card.
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(urlBase+"/"),
-		chromedp.WaitVisible(`.kiln-widget`, chromedp.ByQuery),
+		chromedp.WaitVisible(chromedp.CSS(`.kiln-widget`)),
 	); err != nil {
 		t.Fatalf("navigate: %v", err)
 	}
@@ -697,8 +697,8 @@ func TestBrowser_ApprovePlanButton(t *testing.T) {
 	deadline := time.Now().Add(8 * time.Second)
 	var planText string
 	for time.Now().Before(deadline) {
-		if err := chromedp.Run(ctx,
-			chromedp.Evaluate(`(()=>{const el=document.querySelector(".kiln-msg-plan");return el?el.textContent:""})()`, &planText),
+		if err := chromedp.Do(ctx,
+			chromedptest.EvalInto(`(()=>{const el=document.querySelector(".kiln-msg-plan");return el?el.textContent:""})()`, &planText),
 		); err == nil && strings.Contains(planText, "p1") {
 			break
 		}
@@ -714,8 +714,8 @@ func TestBrowser_ApprovePlanButton(t *testing.T) {
 	}
 
 	// Click Approve.
-	if err := chromedp.Run(ctx,
-		chromedp.Click(`[data-plan-action="approve"][data-plan-id="p1"]`, chromedp.ByQuery),
+	if err := chromedp.Do(ctx,
+		chromedp.Click(chromedp.CSS(`[data-plan-action="approve"][data-plan-id="p1"]`)),
 	); err != nil {
 		t.Fatalf("click approve: %v", err)
 	}
@@ -747,8 +747,8 @@ func TestBrowser_ApprovePlanButton(t *testing.T) {
 	var statusText string
 	statusDeadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(statusDeadline) {
-		_ = chromedp.Run(ctx,
-			chromedp.Evaluate(`(()=>{const el=document.querySelector(".kiln-plan-status-approved");return el?el.textContent:""})()`, &statusText),
+		_ = chromedp.Do(ctx,
+			chromedptest.EvalInto(`(()=>{const el=document.querySelector(".kiln-plan-status-approved");return el?el.textContent:""})()`, &statusText),
 		)
 		if strings.Contains(statusText, "Approved") {
 			break
@@ -771,9 +771,9 @@ func TestBrowser_HTTPDispatchJournalsToolCallAndResult(t *testing.T) {
 	urlBase, _ := startKiln(t)
 	ctx := chromedptest.Context(t)
 
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(urlBase+"/"),
-		chromedp.WaitVisible(`.kiln-widget`, chromedp.ByQuery),
+		chromedp.WaitVisible(chromedp.CSS(`.kiln-widget`)),
 	); err != nil {
 		t.Fatalf("navigate: %v", err)
 	}
@@ -781,7 +781,7 @@ func TestBrowser_HTTPDispatchJournalsToolCallAndResult(t *testing.T) {
 	defer pollCancel()
 	for {
 		var ready bool
-		if err := chromedp.Run(pollCtx, chromedp.Evaluate(`!!(window.__gofastr && window.__gofastr.pollStatus && window.__gofastr.pollStatus.ticks > 0)`, &ready)); err == nil && ready {
+		if err := chromedp.Do(pollCtx, chromedptest.EvalInto(`!!(window.__gofastr && window.__gofastr.pollStatus && window.__gofastr.pollStatus.ticks > 0)`, &ready)); err == nil && ready {
 			break
 		}
 		if pollCtx.Err() != nil {
@@ -807,8 +807,8 @@ func TestBrowser_HTTPDispatchJournalsToolCallAndResult(t *testing.T) {
 	deadline := time.Now().Add(5 * time.Second)
 	var rows []string
 	for time.Now().Before(deadline) {
-		_ = chromedp.Run(ctx,
-			chromedp.Evaluate(`Array.from(document.querySelectorAll(".kiln-msg-tool, .kiln-msg-tool-error")).map(el=>el.textContent)`, &rows),
+		_ = chromedp.Do(ctx,
+			chromedptest.EvalInto(`Array.from(document.querySelectorAll(".kiln-msg-tool, .kiln-msg-tool-error")).map(el=>el.textContent)`, &rows),
 		)
 		if len(rows) >= 2 && containsAny(rows, "▢ add_entity") && containsAny(rows, "← ok") {
 			break
@@ -853,12 +853,12 @@ func TestBrowser_ResetSessionButton(t *testing.T) {
 
 	// Open panel, click Reset → confirmation modal opens, click the
 	// danger Reset button inside the modal to confirm.
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(urlBase+"/"),
-		chromedp.WaitVisible(`#kiln-reset`, chromedp.ByQuery),
-		chromedp.Click(`#kiln-reset`, chromedp.ByQuery),
-		chromedp.WaitVisible(`.kiln-modal-danger`, chromedp.ByQuery),
-		chromedp.Click(`.kiln-modal-danger`, chromedp.ByQuery),
+		chromedp.WaitVisible(chromedp.CSS(`#kiln-reset`)),
+		chromedp.Click(chromedp.CSS(`#kiln-reset`)),
+		chromedp.WaitVisible(chromedp.CSS(`.kiln-modal-danger`)),
+		chromedp.Click(chromedp.CSS(`.kiln-modal-danger`)),
 	); err != nil {
 		t.Fatalf("click reset: %v", err)
 	}
@@ -892,25 +892,25 @@ func TestBrowser_AgentConfigModalOpens(t *testing.T) {
 	testInFlight.Store(true)
 	ctx := chromedptest.Context(t)
 
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(urlBase+"/"),
-		chromedp.WaitVisible(`.kiln-panel-config`, chromedp.ByQuery),
+		chromedp.WaitVisible(chromedp.CSS(`.kiln-panel-config`)),
 	); err != nil {
 		t.Fatalf("navigate: %v", err)
 	}
 
-	if err := chromedp.Run(ctx,
-		chromedp.Click(`.kiln-panel-config`, chromedp.ByQuery),
-		chromedp.WaitVisible(`.kiln-modal`, chromedp.ByQuery),
-		chromedp.WaitVisible(`#kiln-agent-list .kiln-adapter-row`, chromedp.ByQuery),
+	if err := chromedp.Do(ctx,
+		chromedp.Click(chromedp.CSS(`.kiln-panel-config`)),
+		chromedp.WaitVisible(chromedp.CSS(`.kiln-modal`)),
+		chromedp.WaitVisible(chromedp.CSS(`#kiln-agent-list .kiln-adapter-row`)),
 	); err != nil {
 		t.Fatalf("open modal: %v", err)
 	}
 
 	// Inspect the modal's contents.
 	var html string
-	if err := chromedp.Run(ctx,
-		chromedp.OuterHTML(`.kiln-modal`, &html, chromedp.ByQuery),
+	if err := chromedp.Do(ctx,
+		chromedptest.Into(&html, chromedp.OuterHTML(chromedp.CSS(`.kiln-modal`))),
 	); err != nil {
 		t.Fatalf("read modal html: %v", err)
 	}
@@ -1031,19 +1031,19 @@ func TestBrowser_EmptySendDoesNotPoisonLog(t *testing.T) {
 	urlBase, _ := startKiln(t)
 	ctx := chromedptest.Context(t)
 
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(urlBase+"/"),
-		chromedp.WaitVisible(`.kiln-send`, chromedp.ByQuery),
+		chromedp.WaitVisible(chromedp.CSS(`.kiln-send`)),
 		// Click Send with an empty input, fires real submit event.
-		chromedp.Click(`.kiln-send`, chromedp.ByQuery),
+		chromedp.Click(chromedp.CSS(`.kiln-send`)),
 		chromedp.Sleep(500*time.Millisecond),
 	); err != nil {
 		t.Fatalf("empty submit: %v", err)
 	}
 
 	var logHTML string
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`document.querySelector('.kiln-log')?.innerHTML ?? ''`, &logHTML),
+	if err := chromedp.Do(ctx,
+		chromedptest.EvalInto(`document.querySelector('.kiln-log')?.innerHTML ?? ''`, &logHTML),
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -1062,11 +1062,11 @@ func TestBrowser_SendMessageUpdatesLogViaSSE(t *testing.T) {
 	urlBase, tools := startKiln(t)
 	ctx := chromedptest.Context(t)
 
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(urlBase+"/"),
-		chromedp.WaitVisible(`.kiln-input`, chromedp.ByQuery),
+		chromedp.WaitVisible(chromedp.CSS(`.kiln-input`)),
 		chromedp.SendKeys(`.kiln-input`, "hello via panel"),
-		chromedp.Click(`.kiln-send`, chromedp.ByQuery),
+		chromedp.Click(chromedp.CSS(`.kiln-send`)),
 	); err != nil {
 		t.Fatalf("submit: %v", err)
 	}
@@ -1074,8 +1074,8 @@ func TestBrowser_SendMessageUpdatesLogViaSSE(t *testing.T) {
 	deadline := time.Now().Add(2 * time.Second)
 	var logHTML string
 	for time.Now().Before(deadline) {
-		_ = chromedp.Run(ctx,
-			chromedp.Evaluate(`document.querySelector('.kiln-log')?.innerHTML ?? ''`, &logHTML),
+		_ = chromedp.Do(ctx,
+			chromedptest.EvalInto(`document.querySelector('.kiln-log')?.innerHTML ?? ''`, &logHTML),
 		)
 		if strings.Contains(logHTML, "hello via panel") {
 			break
@@ -1101,19 +1101,19 @@ func TestBrowser_GearOpenedModalIsActuallyVisible(t *testing.T) {
 	urlBase, _ := startKiln(t)
 	ctx := chromedptest.Context(t)
 
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(urlBase+"/"),
-		chromedp.WaitVisible(`.kiln-panel-config`, chromedp.ByQuery),
-		chromedp.Click(`.kiln-panel-config`, chromedp.ByQuery),
-		chromedp.WaitVisible(`[data-cui-widget="kiln-agent-settings"]`, chromedp.ByQuery),
+		chromedp.WaitVisible(chromedp.CSS(`.kiln-panel-config`)),
+		chromedp.Click(chromedp.CSS(`.kiln-panel-config`)),
+		chromedp.WaitVisible(chromedp.CSS(`[data-cui-widget="kiln-agent-settings"]`)),
 		chromedp.Sleep(300*time.Millisecond),
 	); err != nil {
 		t.Fatalf("open modal: %v", err)
 	}
 
 	var diag string
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`(()=>{
+	if err := chromedp.Do(ctx,
+		chromedptest.EvalInto(`(()=>{
 			const card = document.querySelector('[data-cui-widget="kiln-agent-settings"] .kiln-modal');
 			if (!card) return JSON.stringify({error: "modal card not in DOM"});
 			const cs = getComputedStyle(card);
@@ -1150,11 +1150,11 @@ func TestBrowser_GearOpensAgentSettingsModal(t *testing.T) {
 
 	// Modal should NOT be visible before the click.
 	var presentBefore bool
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(urlBase+"/"),
-		chromedp.WaitVisible(`.kiln-panel-config`, chromedp.ByQuery),
+		chromedp.WaitVisible(chromedp.CSS(`.kiln-panel-config`)),
 		chromedp.Sleep(500*time.Millisecond),
-		chromedp.Evaluate(
+		chromedptest.EvalInto(
 			`!!document.querySelector('[data-cui-widget="kiln-agent-settings"]')`,
 			&presentBefore,
 		),
@@ -1166,15 +1166,15 @@ func TestBrowser_GearOpensAgentSettingsModal(t *testing.T) {
 	}
 
 	// Click gear, modal mounts.
-	if err := chromedp.Run(ctx,
-		chromedp.Click(`.kiln-panel-config`, chromedp.ByQuery),
+	if err := chromedp.Do(ctx,
+		chromedp.Click(chromedp.CSS(`.kiln-panel-config`)),
 	); err != nil {
 		t.Fatalf("click gear: %v", err)
 	}
 	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
 		var present bool
-		_ = chromedp.Run(ctx, chromedp.Evaluate(
+		_ = chromedp.Do(ctx, chromedptest.EvalInto(
 			`!!document.querySelector('[data-cui-widget="kiln-agent-settings"]')`,
 			&present))
 		if present {
@@ -1193,11 +1193,11 @@ func TestBrowser_GearOpenedModalListsAgents(t *testing.T) {
 	urlBase, _ := startKiln(t)
 	ctx := chromedptest.Context(t)
 
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(urlBase+"/"),
-		chromedp.WaitVisible(`.kiln-panel-config`, chromedp.ByQuery),
-		chromedp.Click(`.kiln-panel-config`, chromedp.ByQuery),
-		chromedp.WaitVisible(`[data-cui-widget="kiln-agent-settings"]`, chromedp.ByQuery),
+		chromedp.WaitVisible(chromedp.CSS(`.kiln-panel-config`)),
+		chromedp.Click(chromedp.CSS(`.kiln-panel-config`)),
+		chromedp.WaitVisible(chromedp.CSS(`[data-cui-widget="kiln-agent-settings"]`)),
 		chromedp.Sleep(500*time.Millisecond),
 	); err != nil {
 		t.Fatalf("open modal: %v", err)
@@ -1207,7 +1207,7 @@ func TestBrowser_GearOpenedModalListsAgents(t *testing.T) {
 	deadline := time.Now().Add(3 * time.Second)
 	var diag string
 	for time.Now().Before(deadline) {
-		_ = chromedp.Run(ctx, chromedp.Evaluate(`(()=>{
+		_ = chromedp.Do(ctx, chromedptest.EvalInto(`(()=>{
 			const list = document.querySelector('#kiln-agent-list');
 			if (!list) return JSON.stringify({error:"list not in DOM"});
 			const rows = list.querySelectorAll('.kiln-adapter-row');
@@ -1239,13 +1239,13 @@ func TestBrowser_ApplyAgentActuallyPosts(t *testing.T) {
 
 	// Stub /kiln/agent to capture the POST body without going through
 	// the real adapter store.
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(urlBase+"/"),
-		chromedp.WaitVisible(`.kiln-panel-config`, chromedp.ByQuery),
-		chromedp.Click(`.kiln-panel-config`, chromedp.ByQuery),
-		chromedp.WaitVisible(`#kiln-agent-list .kiln-adapter-row`, chromedp.ByQuery),
+		chromedp.WaitVisible(chromedp.CSS(`.kiln-panel-config`)),
+		chromedp.Click(chromedp.CSS(`.kiln-panel-config`)),
+		chromedp.WaitVisible(chromedp.CSS(`#kiln-agent-list .kiln-adapter-row`)),
 		// Install a fetch interceptor that records the POST body.
-		chromedp.Evaluate(`(()=>{
+		chromedp.Evaluate[chromedp.Void](`(()=>{
 			window.__capturedAgentPost = null;
 			const orig = window.fetch;
 			window.fetch = function(input, init) {
@@ -1258,17 +1258,17 @@ func TestBrowser_ApplyAgentActuallyPosts(t *testing.T) {
 				return orig.apply(this, arguments);
 			};
 			return true;
-		})()`, nil),
-		chromedp.Click(`#kiln-agent-list input[value="claude-code"]`, chromedp.ByQuery),
-		chromedp.Click(`#kiln-agent-list .kiln-modal-apply`, chromedp.ByQuery),
+		})()`),
+		chromedp.Click(chromedp.CSS(`#kiln-agent-list input[value="claude-code"]`)),
+		chromedp.Click(chromedp.CSS(`#kiln-agent-list .kiln-modal-apply`)),
 		chromedp.Sleep(400*time.Millisecond),
 	); err != nil {
 		t.Fatalf("apply flow: %v", err)
 	}
 
 	var captured string
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`window.__capturedAgentPost || ""`, &captured),
+	if err := chromedp.Do(ctx,
+		chromedptest.EvalInto(`window.__capturedAgentPost || ""`, &captured),
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -1289,13 +1289,13 @@ func TestBrowser_ApplyAgentClosesModal(t *testing.T) {
 	urlBase, _ := startKiln(t)
 	ctx := chromedptest.Context(t)
 
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(urlBase+"/"),
-		chromedp.WaitVisible(`.kiln-panel-config`, chromedp.ByQuery),
-		chromedp.Click(`.kiln-panel-config`, chromedp.ByQuery),
-		chromedp.WaitVisible(`#kiln-agent-list .kiln-adapter-row`, chromedp.ByQuery),
-		chromedp.Click(`#kiln-agent-list input[value="claude-code"]`, chromedp.ByQuery),
-		chromedp.Click(`#kiln-agent-list .kiln-modal-apply`, chromedp.ByQuery),
+		chromedp.WaitVisible(chromedp.CSS(`.kiln-panel-config`)),
+		chromedp.Click(chromedp.CSS(`.kiln-panel-config`)),
+		chromedp.WaitVisible(chromedp.CSS(`#kiln-agent-list .kiln-adapter-row`)),
+		chromedp.Click(chromedp.CSS(`#kiln-agent-list input[value="claude-code"]`)),
+		chromedp.Click(chromedp.CSS(`#kiln-agent-list .kiln-modal-apply`)),
 	); err != nil {
 		t.Fatalf("apply flow: %v", err)
 	}
@@ -1303,7 +1303,7 @@ func TestBrowser_ApplyAgentClosesModal(t *testing.T) {
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
 		var present bool
-		_ = chromedp.Run(ctx, chromedp.Evaluate(
+		_ = chromedp.Do(ctx, chromedptest.EvalInto(
 			`!!document.querySelector('[data-cui-widget="kiln-agent-settings"]')`,
 			&present))
 		if !present {
@@ -1324,12 +1324,12 @@ func TestBrowser_SendClearsInput(t *testing.T) {
 	urlBase, _ := startKiln(t)
 	ctx := chromedptest.Context(t)
 
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(urlBase+"/"),
-		chromedp.WaitVisible(`.kiln-input`, chromedp.ByQuery),
+		chromedp.WaitVisible(chromedp.CSS(`.kiln-input`)),
 		chromedp.SendKeys(`.kiln-input`, "a one-shot prompt"),
-		chromedp.Click(`.kiln-send`, chromedp.ByQuery),
-		chromedp.WaitVisible(`.kiln-msg-user`, chromedp.ByQuery),
+		chromedp.Click(chromedp.CSS(`.kiln-send`)),
+		chromedp.WaitVisible(chromedp.CSS(`.kiln-msg-user`)),
 	); err != nil {
 		t.Fatalf("send flow: %v", err)
 	}
@@ -1337,7 +1337,7 @@ func TestBrowser_SendClearsInput(t *testing.T) {
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
 		var val string
-		_ = chromedp.Run(ctx, chromedp.Evaluate(
+		_ = chromedp.Do(ctx, chromedptest.EvalInto(
 			`document.querySelector('.kiln-input').value`, &val))
 		if val == "" {
 			return
@@ -1345,7 +1345,7 @@ func TestBrowser_SendClearsInput(t *testing.T) {
 		time.Sleep(60 * time.Millisecond)
 	}
 	var lastVal string
-	_ = chromedp.Run(ctx, chromedp.Evaluate(
+	_ = chromedp.Do(ctx, chromedptest.EvalInto(
 		`document.querySelector('.kiln-input').value`, &lastVal))
 	t.Errorf("textarea did not clear after Send — risk of accidental resubmit. value=%q", lastVal)
 }
@@ -1360,9 +1360,9 @@ func TestBrowser_AgentTurnInFlightShowsStatus(t *testing.T) {
 	urlBase, l, _ := startKilnExt(t)
 	ctx := chromedptest.Context(t)
 
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(urlBase+"/"),
-		chromedp.WaitVisible(`.kiln-panel-head`, chromedp.ByQuery),
+		chromedp.WaitVisible(chromedp.CSS(`.kiln-panel-head`)),
 	); err != nil {
 		t.Fatalf("navigate: %v", err)
 	}
@@ -1370,7 +1370,7 @@ func TestBrowser_AgentTurnInFlightShowsStatus(t *testing.T) {
 	defer pollCancel()
 	for {
 		var ready bool
-		if err := chromedp.Run(pollCtx, chromedp.Evaluate(`!!(window.__gofastr && window.__gofastr.pollStatus && window.__gofastr.pollStatus.ticks > 0)`, &ready)); err == nil && ready {
+		if err := chromedp.Do(pollCtx, chromedptest.EvalInto(`!!(window.__gofastr && window.__gofastr.pollStatus && window.__gofastr.pollStatus.ticks > 0)`, &ready)); err == nil && ready {
 			break
 		}
 		if pollCtx.Err() != nil {
@@ -1381,7 +1381,7 @@ func TestBrowser_AgentTurnInFlightShowsStatus(t *testing.T) {
 
 	// Indicator should be empty before any turn starts.
 	var pre string
-	_ = chromedp.Run(ctx, chromedp.Evaluate(`(()=>{const e=document.querySelector('.kiln-msg-thinking'); return e?e.textContent:'';})()`, &pre))
+	_ = chromedp.Do(ctx, chromedptest.EvalInto(`(()=>{const e=document.querySelector('.kiln-msg-thinking'); return e?e.textContent:'';})()`, &pre))
 	if strings.Contains(pre, "thinking") {
 		t.Fatalf("status said %q before any turn started", pre)
 	}
@@ -1394,7 +1394,7 @@ func TestBrowser_AgentTurnInFlightShowsStatus(t *testing.T) {
 	var seen string
 	for time.Now().Before(deadline) {
 		var s string
-		_ = chromedp.Run(ctx, chromedp.Evaluate(`(()=>{const e=document.querySelector('.kiln-msg-thinking'); return e?e.textContent:'';})()`, &s))
+		_ = chromedp.Do(ctx, chromedptest.EvalInto(`(()=>{const e=document.querySelector('.kiln-msg-thinking'); return e?e.textContent:'';})()`, &s))
 		if strings.Contains(s, "thinking") {
 			seen = s
 			break
@@ -1412,14 +1412,14 @@ func TestBrowser_AgentTurnInFlightShowsStatus(t *testing.T) {
 	deadline = time.Now().Add(5 * time.Second) // 2s±10% poll cadence needs headroom
 	for time.Now().Before(deadline) {
 		var s string
-		_ = chromedp.Run(ctx, chromedp.Evaluate(`(()=>{const e=document.querySelector('.kiln-msg-thinking'); return e?e.textContent:'';})()`, &s))
+		_ = chromedp.Do(ctx, chromedptest.EvalInto(`(()=>{const e=document.querySelector('.kiln-msg-thinking'); return e?e.textContent:'';})()`, &s))
 		if !strings.Contains(s, "thinking") {
 			return
 		}
 		time.Sleep(80 * time.Millisecond)
 	}
 	var last string
-	_ = chromedp.Run(ctx, chromedp.Evaluate(`(()=>{const e=document.querySelector('.kiln-msg-thinking'); return e?e.textContent:'';})()`, &last))
+	_ = chromedp.Do(ctx, chromedptest.EvalInto(`(()=>{const e=document.querySelector('.kiln-msg-thinking'); return e?e.textContent:'';})()`, &last))
 	t.Errorf("indicator did not clear after agent_turn_ended; status=%q", last)
 }
 
@@ -1434,14 +1434,14 @@ func TestBrowser_ResetClearsPanelImmediately(t *testing.T) {
 	// Seed a chat message so the log isn't empty before reset.
 	tools.Chat(context.Background(), protocol.ChatArgs{Role: "user", Text: "seeded prompt"})
 
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(urlBase+"/"),
-		chromedp.WaitVisible(`.kiln-msg-user`, chromedp.ByQuery),
-		chromedp.Poll(`typeof window.__gofastr?._widgets?.['kiln-panel']?.pollNow === 'function'`, nil),
-		chromedp.Click(`#kiln-reset`, chromedp.ByQuery),
-		chromedp.WaitVisible(`.kiln-modal-danger`, chromedp.ByQuery),
-		chromedp.Poll(`!!window.__gofastr?.loadedModules?.rpc`, nil),
-		chromedp.Click(`.kiln-modal-danger`, chromedp.ByQuery),
+		chromedp.WaitVisible(chromedp.CSS(`.kiln-msg-user`)),
+		chromedp.Poll[chromedp.Void](`typeof window.__gofastr?._widgets?.['kiln-panel']?.pollNow === 'function'`),
+		chromedp.Click(chromedp.CSS(`#kiln-reset`)),
+		chromedp.WaitVisible(chromedp.CSS(`.kiln-modal-danger`)),
+		chromedp.Poll[chromedp.Void](`!!window.__gofastr?.loadedModules?.rpc`),
+		chromedp.Click(chromedp.CSS(`.kiln-modal-danger`)),
 	); err != nil {
 		t.Fatalf("reset flow: %v", err)
 	}
@@ -1449,7 +1449,7 @@ func TestBrowser_ResetClearsPanelImmediately(t *testing.T) {
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
 		var present bool
-		_ = chromedp.Run(ctx, chromedp.Evaluate(
+		_ = chromedp.Do(ctx, chromedptest.EvalInto(
 			`!!document.querySelector('.kiln-msg-user')`, &present))
 		if !present {
 			return
@@ -1491,9 +1491,9 @@ func TestBrowser_RuntimeScrollBottomOnUpdate(t *testing.T) {
 	urlBase, _, _ := startKilnExt(t)
 	ctx := chromedptest.Context(t)
 
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(urlBase+"/"),
-		chromedp.WaitVisible(`.kiln-widget`, chromedp.ByQuery),
+		chromedp.WaitVisible(chromedp.CSS(`.kiln-widget`)),
 	); err != nil {
 		t.Fatalf("navigate: %v", err)
 	}
@@ -1501,7 +1501,7 @@ func TestBrowser_RuntimeScrollBottomOnUpdate(t *testing.T) {
 	defer pollCancel()
 	for {
 		var ok bool
-		if err := chromedp.Run(pollCtx, chromedp.Evaluate(
+		if err := chromedp.Do(pollCtx, chromedptest.EvalInto(
 			`!!(window.__gofastr && window.__gofastr.setSignal)`, &ok)); err == nil && ok {
 			break
 		}
@@ -1511,7 +1511,7 @@ func TestBrowser_RuntimeScrollBottomOnUpdate(t *testing.T) {
 		time.Sleep(60 * time.Millisecond)
 	}
 
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`
 		(function(){
 			const c = document.createElement('div');
 			c.id = 'scroll-test-container';
@@ -1523,34 +1523,34 @@ func TestBrowser_RuntimeScrollBottomOnUpdate(t *testing.T) {
 			document.body.appendChild(c);
 			c.scrollTop = 0;
 		})()
-	`, nil)); err != nil {
+	`)); err != nil {
 		t.Fatal(err)
 	}
 
 	var preTop, preHeight, preClient float64
-	_ = chromedp.Run(ctx, chromedp.Evaluate(
+	_ = chromedp.Do(ctx, chromedptest.EvalInto(
 		`document.getElementById('scroll-test-container').scrollTop`, &preTop))
-	_ = chromedp.Run(ctx, chromedp.Evaluate(
+	_ = chromedp.Do(ctx, chromedptest.EvalInto(
 		`document.getElementById('scroll-test-container').scrollHeight`, &preHeight))
-	_ = chromedp.Run(ctx, chromedp.Evaluate(
+	_ = chromedp.Do(ctx, chromedptest.EvalInto(
 		`document.getElementById('scroll-test-container').clientHeight`, &preClient))
 	if preTop != 0 || preHeight <= preClient+4 {
 		t.Fatalf("setup: container not in expected state (top=%v height=%v client=%v)", preTop, preHeight, preClient)
 	}
 
-	if err := chromedp.Run(ctx, chromedp.Evaluate(
-		`window.__gofastr.setSignal('scroll_test', '<div style="height:300px">replaced and taller</div>')`, nil)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](
+		`window.__gofastr.setSignal('scroll_test', '<div style="height:300px">replaced and taller</div>')`)); err != nil {
 		t.Fatal(err)
 	}
 
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
 		var top, height, client float64
-		_ = chromedp.Run(ctx, chromedp.Evaluate(
+		_ = chromedp.Do(ctx, chromedptest.EvalInto(
 			`document.getElementById('scroll-test-container').scrollTop`, &top))
-		_ = chromedp.Run(ctx, chromedp.Evaluate(
+		_ = chromedp.Do(ctx, chromedptest.EvalInto(
 			`document.getElementById('scroll-test-container').scrollHeight`, &height))
-		_ = chromedp.Run(ctx, chromedp.Evaluate(
+		_ = chromedp.Do(ctx, chromedptest.EvalInto(
 			`document.getElementById('scroll-test-container').clientHeight`, &client))
 		if top > 0 && top+client >= height-4 {
 			return
@@ -1558,7 +1558,7 @@ func TestBrowser_RuntimeScrollBottomOnUpdate(t *testing.T) {
 		time.Sleep(60 * time.Millisecond)
 	}
 	var dump string
-	_ = chromedp.Run(ctx, chromedp.Evaluate(
+	_ = chromedp.Do(ctx, chromedptest.EvalInto(
 		`JSON.stringify({top:document.getElementById('scroll-test-container').scrollTop,h:document.getElementById('scroll-test-container').scrollHeight,c:document.getElementById('scroll-test-container').clientHeight})`,
 		&dump))
 	t.Errorf("scroll-bottom-on-update did not pin scrollTop to bottom: %s", dump)
@@ -1589,16 +1589,16 @@ func TestBrowser_WorldSnapshotPillReflectsLiveWorldChanges(t *testing.T) {
 	urlBase, _, tools := startKilnExt(t)
 	ctx := chromedptest.Context(t)
 
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(urlBase+"/"),
-		chromedp.WaitVisible(`.kiln-panel-snapshot`, chromedp.ByQuery),
+		chromedp.WaitVisible(chromedp.CSS(`.kiln-panel-snapshot`)),
 	); err != nil {
 		t.Fatalf("navigate: %v", err)
 	}
 
 	// Initial state: empty world.
 	var initial string
-	_ = chromedp.Run(ctx, chromedp.Text(`.kiln-panel-snapshot`, &initial, chromedp.ByQuery))
+	_ = chromedp.Do(ctx, chromedptest.Into(&initial, chromedp.Text(chromedp.CSS(`.kiln-panel-snapshot`))))
 	if !strings.Contains(initial, "empty") {
 		t.Fatalf("expected 'empty world' on fresh load, got %q", initial)
 	}
@@ -1608,7 +1608,7 @@ func TestBrowser_WorldSnapshotPillReflectsLiveWorldChanges(t *testing.T) {
 	defer pollCancel()
 	for {
 		var ready bool
-		if err := chromedp.Run(pollCtx, chromedp.Evaluate(`!!(window.__gofastr && window.__gofastr.pollStatus && window.__gofastr.pollStatus.ticks > 0)`, &ready)); err == nil && ready {
+		if err := chromedp.Do(pollCtx, chromedptest.EvalInto(`!!(window.__gofastr && window.__gofastr.pollStatus && window.__gofastr.pollStatus.ticks > 0)`, &ready)); err == nil && ready {
 			break
 		}
 		if pollCtx.Err() != nil {
@@ -1630,14 +1630,14 @@ func TestBrowser_WorldSnapshotPillReflectsLiveWorldChanges(t *testing.T) {
 	deadline := time.Now().Add(5 * time.Second) // 2s±10% poll cadence needs headroom
 	for time.Now().Before(deadline) {
 		var pill string
-		_ = chromedp.Run(ctx, chromedp.Text(`.kiln-panel-snapshot`, &pill, chromedp.ByQuery))
+		_ = chromedp.Do(ctx, chromedptest.Into(&pill, chromedp.Text(chromedp.CSS(`.kiln-panel-snapshot`))))
 		if strings.Contains(pill, "1 entity") {
 			return
 		}
 		time.Sleep(80 * time.Millisecond)
 	}
 	var last string
-	_ = chromedp.Run(ctx, chromedp.Text(`.kiln-panel-snapshot`, &last, chromedp.ByQuery))
+	_ = chromedp.Do(ctx, chromedptest.Into(&last, chromedp.Text(chromedp.CSS(`.kiln-panel-snapshot`))))
 	t.Errorf("snapshot pill never updated to '1 entity' after add_entity; final=%q", last)
 }
 
@@ -1652,51 +1652,51 @@ func TestBrowser_ResetButtonAsksForConfirmation(t *testing.T) {
 	tools.Chat(context.Background(), protocol.ChatArgs{Role: "user", Text: "do not lose me"})
 
 	// Click ↺ → modal opens with Cancel + Reset buttons.
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(urlBase+"/"),
-		chromedp.WaitVisible(`.kiln-msg-user`, chromedp.ByQuery),
-		chromedp.Click(`#kiln-reset`, chromedp.ByQuery),
-		chromedp.WaitVisible(`.kiln-modal-danger`, chromedp.ByQuery),
+		chromedp.WaitVisible(chromedp.CSS(`.kiln-msg-user`)),
+		chromedp.Click(chromedp.CSS(`#kiln-reset`)),
+		chromedp.WaitVisible(chromedp.CSS(`.kiln-modal-danger`)),
 	); err != nil {
 		t.Fatalf("open confirm modal: %v", err)
 	}
 
 	// Modal must contain a clearly destructive Reset button distinct from Cancel.
 	var hasDanger, hasCancel bool
-	_ = chromedp.Run(ctx, chromedp.Evaluate(
+	_ = chromedp.Do(ctx, chromedptest.EvalInto(
 		`!!document.querySelector('.kiln-modal-danger')`, &hasDanger))
-	_ = chromedp.Run(ctx, chromedp.Evaluate(
+	_ = chromedp.Do(ctx, chromedptest.EvalInto(
 		`!!document.querySelector('.kiln-modal-cancel')`, &hasCancel))
 	if !hasDanger || !hasCancel {
 		t.Fatalf("confirm modal missing Cancel/Reset buttons: danger=%v cancel=%v", hasDanger, hasCancel)
 	}
 
 	// Cancel: chat message should still be there.
-	if err := chromedp.Run(ctx,
-		chromedp.Click(`.kiln-modal-cancel`, chromedp.ByQuery),
+	if err := chromedp.Do(ctx,
+		chromedp.Click(chromedp.CSS(`.kiln-modal-cancel`)),
 	); err != nil {
 		t.Fatalf("cancel: %v", err)
 	}
 	time.Sleep(200 * time.Millisecond)
 	var msgPresent bool
-	_ = chromedp.Run(ctx, chromedp.Evaluate(
+	_ = chromedp.Do(ctx, chromedptest.EvalInto(
 		`!!document.querySelector('.kiln-msg-user')`, &msgPresent))
 	if !msgPresent {
 		t.Errorf("chat message disappeared after Cancel — confirm modal triggered the reset anyway")
 	}
 
 	// Confirm: re-open and click the danger button → message should disappear.
-	if err := chromedp.Run(ctx,
-		chromedp.Click(`#kiln-reset`, chromedp.ByQuery),
-		chromedp.WaitVisible(`.kiln-modal-danger`, chromedp.ByQuery),
-		chromedp.Click(`.kiln-modal-danger`, chromedp.ByQuery),
+	if err := chromedp.Do(ctx,
+		chromedp.Click(chromedp.CSS(`#kiln-reset`)),
+		chromedp.WaitVisible(chromedp.CSS(`.kiln-modal-danger`)),
+		chromedp.Click(chromedp.CSS(`.kiln-modal-danger`)),
 	); err != nil {
 		t.Fatalf("confirm flow: %v", err)
 	}
 	deadline := time.Now().Add(5 * time.Second) // 2s±10% poll cadence needs headroom
 	for time.Now().Before(deadline) {
 		var present bool
-		_ = chromedp.Run(ctx, chromedp.Evaluate(
+		_ = chromedp.Do(ctx, chromedptest.EvalInto(
 			`!!document.querySelector('.kiln-msg-user')`, &present))
 		if !present {
 			return
@@ -1714,9 +1714,9 @@ func TestBrowser_SendButtonDisabledWhileInputEmpty(t *testing.T) {
 	urlBase, _, _ := startKilnExt(t)
 	ctx := chromedptest.Context(t)
 
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(urlBase+"/"),
-		chromedp.WaitVisible(`.kiln-send`, chromedp.ByQuery),
+		chromedp.WaitVisible(chromedp.CSS(`.kiln-send`)),
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -1725,41 +1725,41 @@ func TestBrowser_SendButtonDisabledWhileInputEmpty(t *testing.T) {
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
 		var disabled bool
-		_ = chromedp.Run(ctx, chromedp.Evaluate(`document.querySelector('.kiln-send').disabled`, &disabled))
+		_ = chromedp.Do(ctx, chromedptest.EvalInto(`document.querySelector('.kiln-send').disabled`, &disabled))
 		if disabled {
 			break
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
 	var initialDisabled bool
-	_ = chromedp.Run(ctx, chromedp.Evaluate(`document.querySelector('.kiln-send').disabled`, &initialDisabled))
+	_ = chromedp.Do(ctx, chromedptest.EvalInto(`document.querySelector('.kiln-send').disabled`, &initialDisabled))
 	if !initialDisabled {
 		t.Fatalf("Send button enabled with empty input — should be disabled")
 	}
 
 	// Type → button enables.
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.SendKeys(`.kiln-input`, "hello"),
 	); err != nil {
 		t.Fatal(err)
 	}
 	var afterTypeDisabled bool
-	_ = chromedp.Run(ctx, chromedp.Evaluate(`document.querySelector('.kiln-send').disabled`, &afterTypeDisabled))
+	_ = chromedp.Do(ctx, chromedptest.EvalInto(`document.querySelector('.kiln-send').disabled`, &afterTypeDisabled))
 	if afterTypeDisabled {
 		t.Errorf("Send button still disabled after typing — should be enabled")
 	}
 
 	// Send → input clears via data-cui-rpc-reset → button disables again.
-	if err := chromedp.Run(ctx,
-		chromedp.Click(`.kiln-send`, chromedp.ByQuery),
-		chromedp.WaitVisible(`.kiln-msg-user`, chromedp.ByQuery),
+	if err := chromedp.Do(ctx,
+		chromedp.Click(chromedp.CSS(`.kiln-send`)),
+		chromedp.WaitVisible(chromedp.CSS(`.kiln-msg-user`)),
 	); err != nil {
 		t.Fatal(err)
 	}
 	deadline = time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
 		var disabled bool
-		_ = chromedp.Run(ctx, chromedp.Evaluate(`document.querySelector('.kiln-send').disabled`, &disabled))
+		_ = chromedp.Do(ctx, chromedptest.EvalInto(`document.querySelector('.kiln-send').disabled`, &disabled))
 		if disabled {
 			return
 		}
@@ -1776,27 +1776,27 @@ func TestBrowser_EscClosesModals(t *testing.T) {
 	urlBase, _, _ := startKilnExt(t)
 	ctx := chromedptest.Context(t)
 
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(urlBase+"/"),
-		chromedp.WaitVisible(`.kiln-panel-config`, chromedp.ByQuery),
+		chromedp.WaitVisible(chromedp.CSS(`.kiln-panel-config`)),
 	); err != nil {
 		t.Fatal(err)
 	}
 
 	// (a) Gear modal
-	if err := chromedp.Run(ctx,
-		chromedp.Click(`.kiln-panel-config`, chromedp.ByQuery),
-		chromedp.WaitVisible(`#kiln-agent-list`, chromedp.ByQuery),
+	if err := chromedp.Do(ctx,
+		chromedp.Click(chromedp.CSS(`.kiln-panel-config`)),
+		chromedp.WaitVisible(chromedp.CSS(`#kiln-agent-list`)),
 	); err != nil {
 		t.Fatalf("open gear: %v", err)
 	}
-	if err := chromedp.Run(ctx, chromedp.KeyEvent(kb.Escape)); err != nil { // ESC
+	if err := chromedp.Do(ctx, chromedp.KeyEvent(kb.Escape)); err != nil { // ESC
 		t.Fatal(err)
 	}
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
 		var present bool
-		_ = chromedp.Run(ctx, chromedp.Evaluate(
+		_ = chromedp.Do(ctx, chromedptest.EvalInto(
 			`!!document.querySelector('[data-cui-widget="kiln-agent-settings"]')`, &present))
 		if !present {
 			break
@@ -1804,16 +1804,16 @@ func TestBrowser_EscClosesModals(t *testing.T) {
 		time.Sleep(60 * time.Millisecond)
 	}
 	var stillGear bool
-	_ = chromedp.Run(ctx, chromedp.Evaluate(
+	_ = chromedp.Do(ctx, chromedptest.EvalInto(
 		`!!document.querySelector('[data-cui-widget="kiln-agent-settings"]')`, &stillGear))
 	if stillGear {
 		t.Errorf("gear modal still present after Esc")
 	}
 
 	// (b) Reset-confirm modal
-	if err := chromedp.Run(ctx,
-		chromedp.Click(`#kiln-reset`, chromedp.ByQuery),
-		chromedp.WaitVisible(`.kiln-modal-danger`, chromedp.ByQuery),
+	if err := chromedp.Do(ctx,
+		chromedp.Click(chromedp.CSS(`#kiln-reset`)),
+		chromedp.WaitVisible(chromedp.CSS(`.kiln-modal-danger`)),
 		chromedp.KeyEvent(kb.Escape),
 	); err != nil {
 		t.Fatalf("open + esc reset: %v", err)
@@ -1821,7 +1821,7 @@ func TestBrowser_EscClosesModals(t *testing.T) {
 	deadline = time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
 		var present bool
-		_ = chromedp.Run(ctx, chromedp.Evaluate(
+		_ = chromedp.Do(ctx, chromedptest.EvalInto(
 			`!!document.querySelector('[data-cui-widget="kiln-reset-confirm"]')`, &present))
 		if !present {
 			return
@@ -1838,9 +1838,9 @@ func TestBrowser_ToolCallShowsElapsedTimeAndResultEchosName(t *testing.T) {
 	urlBase, _, _ := startKilnExt(t)
 	ctx := chromedptest.Context(t)
 
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(urlBase+"/"),
-		chromedp.WaitVisible(`.kiln-widget`, chromedp.ByQuery),
+		chromedp.WaitVisible(chromedp.CSS(`.kiln-widget`)),
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -1858,7 +1858,7 @@ func TestBrowser_ToolCallShowsElapsedTimeAndResultEchosName(t *testing.T) {
 	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
 		var rows []string
-		_ = chromedp.Run(ctx, chromedp.Evaluate(
+		_ = chromedp.Do(ctx, chromedptest.EvalInto(
 			`Array.from(document.querySelectorAll('.kiln-msg-tool, .kiln-msg-tool-error')).map(el=>el.textContent)`,
 			&rows))
 		var sawElapsed, sawNameEcho bool
@@ -1876,7 +1876,7 @@ func TestBrowser_ToolCallShowsElapsedTimeAndResultEchosName(t *testing.T) {
 		time.Sleep(80 * time.Millisecond)
 	}
 	var rows []string
-	_ = chromedp.Run(ctx, chromedp.Evaluate(
+	_ = chromedp.Do(ctx, chromedptest.EvalInto(
 		`Array.from(document.querySelectorAll('.kiln-msg-tool, .kiln-msg-tool-error')).map(el=>el.textContent)`,
 		&rows))
 	t.Errorf("missing elapsed-time and/or name-echo annotations; rows=%v", rows)
@@ -1888,13 +1888,13 @@ func TestBrowser_EnterSubmitsChat(t *testing.T) {
 	urlBase, _, _ := startKilnExt(t)
 	ctx := chromedptest.Context(t)
 
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(urlBase+"/"),
-		chromedp.WaitVisible(`.kiln-input`, chromedp.ByQuery),
+		chromedp.WaitVisible(chromedp.CSS(`.kiln-input`)),
 		chromedp.SendKeys(`.kiln-input`, "hi via enter"),
-		chromedp.Focus(`.kiln-input`, chromedp.ByQuery),
+		chromedp.Focus(chromedp.CSS(`.kiln-input`)),
 		chromedp.KeyEvent(kb.Enter),
-		chromedp.WaitVisible(`.kiln-msg-user`, chromedp.ByQuery),
+		chromedp.WaitVisible(chromedp.CSS(`.kiln-msg-user`)),
 	); err != nil {
 		t.Fatalf("enter-submit flow: %v", err)
 	}
@@ -1902,7 +1902,7 @@ func TestBrowser_EnterSubmitsChat(t *testing.T) {
 	var val string
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
-		_ = chromedp.Run(ctx, chromedp.Evaluate(`document.querySelector('.kiln-input').value`, &val))
+		_ = chromedp.Do(ctx, chromedptest.EvalInto(`document.querySelector('.kiln-input').value`, &val))
 		if val == "" {
 			break
 		}
@@ -1913,8 +1913,8 @@ func TestBrowser_EnterSubmitsChat(t *testing.T) {
 	}
 
 	// Shift+Enter must NOT submit, it inserts a newline.
-	if err := chromedp.Run(ctx,
-		chromedp.Focus(`.kiln-input`, chromedp.ByQuery),
+	if err := chromedp.Do(ctx,
+		chromedp.Focus(chromedp.CSS(`.kiln-input`)),
 		chromedp.SendKeys(`.kiln-input`, "line1"),
 		chromedp.KeyEvent(kb.Enter, chromedp.KeyModifiers(8)), // 8 = Shift per cdproto/input.Modifier
 		chromedp.SendKeys(`.kiln-input`, "line2"),
@@ -1922,7 +1922,7 @@ func TestBrowser_EnterSubmitsChat(t *testing.T) {
 		t.Fatalf("shift+enter setup: %v", err)
 	}
 	var afterShift string
-	_ = chromedp.Run(ctx, chromedp.Evaluate(`document.querySelector('.kiln-input').value`, &afterShift))
+	_ = chromedp.Do(ctx, chromedptest.EvalInto(`document.querySelector('.kiln-input').value`, &afterShift))
 	if !strings.Contains(afterShift, "line1") || !strings.Contains(afterShift, "line2") {
 		t.Errorf("Shift+Enter should have inserted a newline; textarea=%q", afterShift)
 	}
@@ -1935,9 +1935,9 @@ func TestBrowser_InFlightCountsToolCalls(t *testing.T) {
 	urlBase, l, tools := startKilnExt(t)
 	ctx := chromedptest.Context(t)
 
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(urlBase+"/"),
-		chromedp.WaitVisible(`.kiln-panel-head`, chromedp.ByQuery),
+		chromedp.WaitVisible(chromedp.CSS(`.kiln-panel-head`)),
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -1945,7 +1945,7 @@ func TestBrowser_InFlightCountsToolCalls(t *testing.T) {
 	defer pollCancel()
 	for {
 		var ready bool
-		if err := chromedp.Run(pollCtx, chromedp.Evaluate(`!!(window.__gofastr && window.__gofastr.pollStatus && window.__gofastr.pollStatus.ticks > 0)`, &ready)); err == nil && ready {
+		if err := chromedp.Do(pollCtx, chromedptest.EvalInto(`!!(window.__gofastr && window.__gofastr.pollStatus && window.__gofastr.pollStatus.ticks > 0)`, &ready)); err == nil && ready {
 			break
 		}
 		if pollCtx.Err() != nil {
@@ -1974,14 +1974,14 @@ func TestBrowser_InFlightCountsToolCalls(t *testing.T) {
 	deadline := time.Now().Add(5 * time.Second) // 2s±10% poll cadence needs headroom
 	for time.Now().Before(deadline) {
 		var status string
-		_ = chromedp.Run(ctx, chromedp.Evaluate(`(()=>{const e=document.querySelector('.kiln-msg-thinking'); return e?e.textContent:'';})()`, &status))
+		_ = chromedp.Do(ctx, chromedptest.EvalInto(`(()=>{const e=document.querySelector('.kiln-msg-thinking'); return e?e.textContent:'';})()`, &status))
 		if strings.Contains(status, "thinking") && strings.Contains(status, "2 tools") {
 			return
 		}
 		time.Sleep(80 * time.Millisecond)
 	}
 	var last string
-	_ = chromedp.Run(ctx, chromedp.Evaluate(`(()=>{const e=document.querySelector('.kiln-msg-thinking'); return e?e.textContent:'';})()`, &last))
+	_ = chromedp.Do(ctx, chromedptest.EvalInto(`(()=>{const e=document.querySelector('.kiln-msg-thinking'); return e?e.textContent:'';})()`, &last))
 	t.Errorf("status never showed '2 tools'; final=%q", last)
 }
 
@@ -1994,9 +1994,9 @@ func TestBrowser_FailedToolDispatchSurfacesDistinctRow(t *testing.T) {
 	urlBase, _, _ := startKilnExt(t)
 	ctx := chromedptest.Context(t)
 
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(urlBase+"/"),
-		chromedp.WaitVisible(`.kiln-widget`, chromedp.ByQuery),
+		chromedp.WaitVisible(chromedp.CSS(`.kiln-widget`)),
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -2012,7 +2012,7 @@ func TestBrowser_FailedToolDispatchSurfacesDistinctRow(t *testing.T) {
 	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
 		var rows []string
-		_ = chromedp.Run(ctx, chromedp.Evaluate(
+		_ = chromedp.Do(ctx, chromedptest.EvalInto(
 			`Array.from(document.querySelectorAll('.kiln-msg-tool-error')).map(el=>el.textContent)`,
 			&rows))
 		var sawErrorRow bool
@@ -2028,7 +2028,7 @@ func TestBrowser_FailedToolDispatchSurfacesDistinctRow(t *testing.T) {
 		time.Sleep(80 * time.Millisecond)
 	}
 	var allRows []string
-	_ = chromedp.Run(ctx, chromedp.Evaluate(
+	_ = chromedp.Do(ctx, chromedptest.EvalInto(
 		`Array.from(document.querySelectorAll('.kiln-msg-tool, .kiln-msg-tool-error')).map(el=>el.className+': '+el.textContent)`,
 		&allRows))
 	t.Errorf("did not find a kiln-msg-tool-error row prefixed with ✗; rows=%v", allRows)
@@ -2087,33 +2087,33 @@ func TestBrowser_TextareaAutoGrowsWithContent(t *testing.T) {
 	urlBase, _, _ := startKilnExt(t)
 	ctx := chromedptest.Context(t)
 
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(urlBase+"/"),
-		chromedp.WaitVisible(`.kiln-input`, chromedp.ByQuery),
+		chromedp.WaitVisible(chromedp.CSS(`.kiln-input`)),
 	); err != nil {
 		t.Fatal(err)
 	}
 
 	// Capture the initial rendered height (rows=2).
 	var initialHeight float64
-	_ = chromedp.Run(ctx, chromedp.Evaluate(
+	_ = chromedp.Do(ctx, chromedptest.EvalInto(
 		`document.querySelector('.kiln-input').getBoundingClientRect().height`, &initialHeight))
 
 	// Insert a long multi-line value and fire input.
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`
 		(function(){
 			const ta = document.querySelector('.kiln-input');
 			ta.value = 'line1\nline2\nline3\nline4\nline5\nline6\nline7\nline8';
 			ta.dispatchEvent(new Event('input', { bubbles: true }));
 		})()
-	`, nil)); err != nil {
+	`)); err != nil {
 		t.Fatal(err)
 	}
 
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
 		var h float64
-		_ = chromedp.Run(ctx, chromedp.Evaluate(
+		_ = chromedp.Do(ctx, chromedptest.EvalInto(
 			`document.querySelector('.kiln-input').getBoundingClientRect().height`, &h))
 		if h > initialHeight+8 {
 			return
@@ -2121,7 +2121,7 @@ func TestBrowser_TextareaAutoGrowsWithContent(t *testing.T) {
 		time.Sleep(60 * time.Millisecond)
 	}
 	var finalH float64
-	_ = chromedp.Run(ctx, chromedp.Evaluate(
+	_ = chromedp.Do(ctx, chromedptest.EvalInto(
 		`document.querySelector('.kiln-input').getBoundingClientRect().height`, &finalH))
 	t.Errorf("textarea did not grow with content: initial=%v final=%v", initialHeight, finalH)
 }
@@ -2135,9 +2135,9 @@ func TestBrowser_PagePrefixRendersAsChip(t *testing.T) {
 
 	tools.Chat(context.Background(), protocol.ChatArgs{Role: "user", Text: "[page=/dashboard] add a status field"})
 
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(urlBase+"/"),
-		chromedp.WaitVisible(`.kiln-msg-user`, chromedp.ByQuery),
+		chromedp.WaitVisible(chromedp.CSS(`.kiln-msg-user`)),
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -2145,7 +2145,7 @@ func TestBrowser_PagePrefixRendersAsChip(t *testing.T) {
 	deadline := time.Now().Add(5 * time.Second) // 2s±10% poll cadence needs headroom
 	for time.Now().Before(deadline) {
 		var chipText string
-		_ = chromedp.Run(ctx, chromedp.Evaluate(
+		_ = chromedp.Do(ctx, chromedptest.EvalInto(
 			`(function(){const e=document.querySelector('.kiln-msg-user .kiln-msg-page');return e?e.textContent:'';})()`,
 			&chipText))
 		if chipText == "/dashboard" {
@@ -2154,7 +2154,7 @@ func TestBrowser_PagePrefixRendersAsChip(t *testing.T) {
 		time.Sleep(80 * time.Millisecond)
 	}
 	var fragment string
-	_ = chromedp.Run(ctx, chromedp.Evaluate(
+	_ = chromedp.Do(ctx, chromedptest.EvalInto(
 		`document.querySelector('.kiln-msg-user').outerHTML`, &fragment))
 	t.Errorf("expected page chip '/dashboard' inside .kiln-msg-user; got: %s", fragment)
 }
@@ -2166,15 +2166,15 @@ func TestBrowser_AgentHeaderChipReflectsCurrentAndUpdates(t *testing.T) {
 	urlBase, l, _ := startKilnExt(t)
 	ctx := chromedptest.Context(t)
 
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(urlBase+"/"),
-		chromedp.WaitVisible(`.kiln-panel-agent`, chromedp.ByQuery),
+		chromedp.WaitVisible(chromedp.CSS(`.kiln-panel-agent`)),
 	); err != nil {
 		t.Fatal(err)
 	}
 
 	var initial string
-	_ = chromedp.Run(ctx, chromedp.Text(`.kiln-panel-agent`, &initial, chromedp.ByQuery))
+	_ = chromedp.Do(ctx, chromedptest.Into(&initial, chromedp.Text(chromedp.CSS(`.kiln-panel-agent`))))
 	if initial != "no agent" {
 		t.Errorf("expected initial chip 'no agent'; got %q", initial)
 	}
@@ -2184,7 +2184,7 @@ func TestBrowser_AgentHeaderChipReflectsCurrentAndUpdates(t *testing.T) {
 	defer pollCancel()
 	for {
 		var ready bool
-		if err := chromedp.Run(pollCtx, chromedp.Evaluate(`!!(window.__gofastr && window.__gofastr.pollStatus && window.__gofastr.pollStatus.ticks > 0)`, &ready)); err == nil && ready {
+		if err := chromedp.Do(pollCtx, chromedptest.EvalInto(`!!(window.__gofastr && window.__gofastr.pollStatus && window.__gofastr.pollStatus.ticks > 0)`, &ready)); err == nil && ready {
 			break
 		}
 		if pollCtx.Err() != nil {
@@ -2199,14 +2199,14 @@ func TestBrowser_AgentHeaderChipReflectsCurrentAndUpdates(t *testing.T) {
 	deadline := time.Now().Add(5 * time.Second) // 2s±10% poll cadence needs headroom
 	for time.Now().Before(deadline) {
 		var got string
-		_ = chromedp.Run(ctx, chromedp.Text(`.kiln-panel-agent`, &got, chromedp.ByQuery))
+		_ = chromedp.Do(ctx, chromedptest.Into(&got, chromedp.Text(chromedp.CSS(`.kiln-panel-agent`))))
 		if got == "claude-code" {
 			return
 		}
 		time.Sleep(80 * time.Millisecond)
 	}
 	var last string
-	_ = chromedp.Run(ctx, chromedp.Text(`.kiln-panel-agent`, &last, chromedp.ByQuery))
+	_ = chromedp.Do(ctx, chromedptest.Into(&last, chromedp.Text(chromedp.CSS(`.kiln-panel-agent`))))
 	t.Errorf("agent chip never updated to 'claude-code'; final=%q", last)
 }
 
@@ -2232,9 +2232,9 @@ func TestBrowser_PendingToolRowTicksElapsedTime(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(urlBase+"/"),
-		chromedp.WaitVisible(`.kiln-msg-tool-pending`, chromedp.ByQuery),
+		chromedp.WaitVisible(chromedp.CSS(`.kiln-msg-tool-pending`)),
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -2243,7 +2243,7 @@ func TestBrowser_PendingToolRowTicksElapsedTime(t *testing.T) {
 	deadline := time.Now().Add(2 * time.Second)
 	var t1 string
 	for time.Now().Before(deadline) {
-		_ = chromedp.Run(ctx, chromedp.Text(`[data-cui-tick-elapsed]`, &t1, chromedp.ByQuery))
+		_ = chromedp.Do(ctx, chromedptest.Into(&t1, chromedp.Text(chromedp.CSS(`[data-cui-tick-elapsed]`))))
 		if t1 != "…" && t1 != "" {
 			break
 		}
@@ -2255,7 +2255,7 @@ func TestBrowser_PendingToolRowTicksElapsedTime(t *testing.T) {
 
 	time.Sleep(700 * time.Millisecond)
 	var t2 string
-	_ = chromedp.Run(ctx, chromedp.Text(`[data-cui-tick-elapsed]`, &t2, chromedp.ByQuery))
+	_ = chromedp.Do(ctx, chromedptest.Into(&t2, chromedp.Text(chromedp.CSS(`[data-cui-tick-elapsed]`))))
 	if t1 == t2 {
 		t.Errorf("ticker did not advance over 700ms; t1=%q t2=%q", t1, t2)
 	}
@@ -2276,9 +2276,9 @@ func TestBrowser_InFlightHeaderShowsLiveElapsedTime(t *testing.T) {
 	urlBase, l, tools := startKilnExt(t)
 	ctx := chromedptest.Context(t)
 
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(urlBase+"/"),
-		chromedp.WaitVisible(`.kiln-panel-head`, chromedp.ByQuery),
+		chromedp.WaitVisible(chromedp.CSS(`.kiln-panel-head`)),
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -2286,7 +2286,7 @@ func TestBrowser_InFlightHeaderShowsLiveElapsedTime(t *testing.T) {
 	defer pollCancel()
 	for {
 		var ready bool
-		if err := chromedp.Run(pollCtx, chromedp.Evaluate(`!!(window.__gofastr && window.__gofastr.pollStatus && window.__gofastr.pollStatus.ticks > 0)`, &ready)); err == nil && ready {
+		if err := chromedp.Do(pollCtx, chromedptest.EvalInto(`!!(window.__gofastr && window.__gofastr.pollStatus && window.__gofastr.pollStatus.ticks > 0)`, &ready)); err == nil && ready {
 			break
 		}
 		if pollCtx.Err() != nil {
@@ -2305,7 +2305,7 @@ func TestBrowser_InFlightHeaderShowsLiveElapsedTime(t *testing.T) {
 	deadline := time.Now().Add(5 * time.Second) // 2s±10% poll cadence needs headroom
 	var t1 string
 	for time.Now().Before(deadline) {
-		_ = chromedp.Run(ctx, chromedp.Evaluate(`(()=>{const e=document.querySelector('.kiln-msg-thinking [data-cui-tick-elapsed]'); return e?e.textContent:'';})()`, &t1))
+		_ = chromedp.Do(ctx, chromedptest.EvalInto(`(()=>{const e=document.querySelector('.kiln-msg-thinking [data-cui-tick-elapsed]'); return e?e.textContent:'';})()`, &t1))
 		if t1 != "" && t1 != "…" {
 			break
 		}
@@ -2317,7 +2317,7 @@ func TestBrowser_InFlightHeaderShowsLiveElapsedTime(t *testing.T) {
 
 	time.Sleep(700 * time.Millisecond)
 	var t2 string
-	_ = chromedp.Run(ctx, chromedp.Evaluate(`(()=>{const e=document.querySelector('.kiln-msg-thinking [data-cui-tick-elapsed]'); return e?e.textContent:'';})()`, &t2))
+	_ = chromedp.Do(ctx, chromedptest.EvalInto(`(()=>{const e=document.querySelector('.kiln-msg-thinking [data-cui-tick-elapsed]'); return e?e.textContent:'';})()`, &t2))
 	if t1 == t2 {
 		t.Errorf("header elapsed ticker did not advance; t1=%q t2=%q", t1, t2)
 	}
@@ -2331,9 +2331,9 @@ func TestBrowser_ConnectionStatusDotReflectsSSEState(t *testing.T) {
 	urlBase, _, _ := startKilnExt(t)
 	ctx := chromedptest.Context(t)
 
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(urlBase+"/"),
-		chromedp.WaitVisible(`.kiln-panel-conn`, chromedp.ByQuery),
+		chromedp.WaitVisible(chromedp.CSS(`.kiln-panel-conn`)),
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -2341,7 +2341,7 @@ func TestBrowser_ConnectionStatusDotReflectsSSEState(t *testing.T) {
 	deadline := time.Now().Add(4 * time.Second)
 	for time.Now().Before(deadline) {
 		var up bool
-		_ = chromedp.Run(ctx, chromedp.Evaluate(
+		_ = chromedp.Do(ctx, chromedptest.EvalInto(
 			`document.body.classList.contains('cui-sse-up')`, &up))
 		if up {
 			break
@@ -2349,7 +2349,7 @@ func TestBrowser_ConnectionStatusDotReflectsSSEState(t *testing.T) {
 		time.Sleep(80 * time.Millisecond)
 	}
 	var sseUp bool
-	_ = chromedp.Run(ctx, chromedp.Evaluate(
+	_ = chromedp.Do(ctx, chromedptest.EvalInto(
 		`document.body.classList.contains('cui-sse-up')`, &sseUp))
 	if !sseUp {
 		t.Fatalf("body.cui-sse-up never set within 4s")
@@ -2357,16 +2357,16 @@ func TestBrowser_ConnectionStatusDotReflectsSSEState(t *testing.T) {
 
 	// Force the EventSources to error by killing the page's connections
 	// via JS, call .close() and dispatch a synthetic 'error'.
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`
 		(function(){
 			document.body.classList.remove('cui-sse-up');
 			document.body.classList.add('cui-sse-down');
 		})()
-	`, nil)); err != nil {
+	`)); err != nil {
 		t.Fatal(err)
 	}
 	var sseDown bool
-	_ = chromedp.Run(ctx, chromedp.Evaluate(
+	_ = chromedp.Do(ctx, chromedptest.EvalInto(
 		`document.body.classList.contains('cui-sse-down')`, &sseDown))
 	if !sseDown {
 		t.Errorf("body.cui-sse-down not set after manual flip")
@@ -2380,19 +2380,19 @@ func TestBrowser_CmdKFocusesChatInput(t *testing.T) {
 	urlBase, _, _ := startKilnExt(t)
 	ctx := chromedptest.Context(t)
 
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(urlBase+"/"),
-		chromedp.WaitVisible(`.kiln-input`, chromedp.ByQuery),
-		chromedp.Poll(`!!window.__gofastr?.loadedModules?.['headless-navigation']`, nil),
+		chromedp.WaitVisible(chromedp.CSS(`.kiln-input`)),
+		chromedp.Poll[chromedp.Void](`!!window.__gofastr?.loadedModules?.['headless-navigation']`),
 		// Move focus away from the input.
-		chromedp.Evaluate(`document.body.focus()`, nil),
+		chromedp.Evaluate[chromedp.Void](`document.body.focus()`),
 	); err != nil {
 		t.Fatal(err)
 	}
 
 	// Simulate a Cmd+K keydown via JS, chromedp.KeyEvent doesn't
 	// reliably set metaKey across platforms.
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`
 		(function(){
 			const ev = new KeyboardEvent('keydown', {
 				key: 'k', code: 'KeyK',
@@ -2401,14 +2401,14 @@ func TestBrowser_CmdKFocusesChatInput(t *testing.T) {
 			});
 			document.dispatchEvent(ev);
 		})()
-	`, nil)); err != nil {
+	`)); err != nil {
 		t.Fatal(err)
 	}
 
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
 		var focusedClass string
-		_ = chromedp.Run(ctx, chromedp.Evaluate(
+		_ = chromedp.Do(ctx, chromedptest.EvalInto(
 			`document.activeElement && document.activeElement.className`, &focusedClass))
 		if strings.Contains(focusedClass, "kiln-input") {
 			return
@@ -2416,7 +2416,7 @@ func TestBrowser_CmdKFocusesChatInput(t *testing.T) {
 		time.Sleep(60 * time.Millisecond)
 	}
 	var got string
-	_ = chromedp.Run(ctx, chromedp.Evaluate(
+	_ = chromedp.Do(ctx, chromedptest.EvalInto(
 		`document.activeElement && document.activeElement.tagName`, &got))
 	t.Errorf("Cmd+K did not focus .kiln-input; activeElement tag=%q", got)
 }
@@ -2437,16 +2437,16 @@ func TestBrowser_TurnDividersBetweenTurns(t *testing.T) {
 		Name: "second_ent", Fields: []world.Field{{Name: "y", Type: "string"}}}})
 	tools.Chat(context.Background(), protocol.ChatArgs{Role: "user", Text: "third"})
 
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(urlBase+"/"),
-		chromedp.WaitVisible(`.kiln-msg-user`, chromedp.ByQuery),
+		chromedp.WaitVisible(chromedp.CSS(`.kiln-msg-user`)),
 	); err != nil {
 		t.Fatal(err)
 	}
 	deadline := time.Now().Add(5 * time.Second) // 2s±10% poll cadence needs headroom
 	for time.Now().Before(deadline) {
 		var dividers int
-		_ = chromedp.Run(ctx, chromedp.Evaluate(
+		_ = chromedp.Do(ctx, chromedptest.EvalInto(
 			`document.querySelectorAll('.kiln-turn-divider').length`, &dividers))
 		if dividers >= 2 {
 			return
@@ -2454,7 +2454,7 @@ func TestBrowser_TurnDividersBetweenTurns(t *testing.T) {
 		time.Sleep(80 * time.Millisecond)
 	}
 	var n int
-	_ = chromedp.Run(ctx, chromedp.Evaluate(
+	_ = chromedp.Do(ctx, chromedptest.EvalInto(
 		`document.querySelectorAll('.kiln-turn-divider').length`, &n))
 	t.Errorf("expected at least 2 turn dividers across 3 user turns, got %d", n)
 }
@@ -2466,11 +2466,11 @@ func TestBrowser_NoAgentChipOpensSettings(t *testing.T) {
 	urlBase, _, _ := startKilnExt(t)
 	ctx := chromedptest.Context(t)
 
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(urlBase+"/"),
-		chromedp.WaitVisible(`.kiln-panel-agent-none`, chromedp.ByQuery),
-		chromedp.Click(`.kiln-panel-agent-none`, chromedp.ByQuery),
-		chromedp.WaitVisible(`#kiln-agent-list`, chromedp.ByQuery),
+		chromedp.WaitVisible(chromedp.CSS(`.kiln-panel-agent-none`)),
+		chromedp.Click(chromedp.CSS(`.kiln-panel-agent-none`)),
+		chromedp.WaitVisible(chromedp.CSS(`#kiln-agent-list`)),
 	); err != nil {
 		t.Fatalf("expected click on no-agent chip to open settings modal: %v", err)
 	}
@@ -2493,16 +2493,16 @@ func TestBrowser_SnapshotPillLinksToWorld(t *testing.T) {
 func attrValues(t *testing.T, urlBase, sel string, attrs ...string) []string {
 	t.Helper()
 	ctx := chromedptest.Context(t)
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(urlBase+"/"),
-		chromedp.WaitVisible(sel, chromedp.ByQuery),
+		chromedp.WaitVisible(chromedp.CSS(sel)),
 	); err != nil {
 		t.Fatal(err)
 	}
 	out := make([]string, len(attrs))
 	for i, name := range attrs {
-		_ = chromedp.Run(ctx,
-			chromedp.Evaluate(`document.querySelector('`+sel+`').getAttribute('`+name+`')`, &out[i]),
+		_ = chromedp.Do(ctx,
+			chromedptest.EvalInto(`document.querySelector('`+sel+`').getAttribute('`+name+`')`, &out[i]),
 		)
 	}
 	return out
@@ -2515,9 +2515,9 @@ func TestBrowser_InFlightShowsDoneAndRunningSplit(t *testing.T) {
 	urlBase, l, tools := startKilnExt(t)
 	ctx := chromedptest.Context(t)
 
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(urlBase+"/"),
-		chromedp.WaitVisible(`.kiln-panel-head`, chromedp.ByQuery),
+		chromedp.WaitVisible(chromedp.CSS(`.kiln-panel-head`)),
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -2525,7 +2525,7 @@ func TestBrowser_InFlightShowsDoneAndRunningSplit(t *testing.T) {
 	defer pollCancel()
 	for {
 		var ready bool
-		if err := chromedp.Run(pollCtx, chromedp.Evaluate(`!!(window.__gofastr && window.__gofastr.pollStatus && window.__gofastr.pollStatus.ticks > 0)`, &ready)); err == nil && ready {
+		if err := chromedp.Do(pollCtx, chromedptest.EvalInto(`!!(window.__gofastr && window.__gofastr.pollStatus && window.__gofastr.pollStatus.ticks > 0)`, &ready)); err == nil && ready {
 			break
 		}
 		if pollCtx.Err() != nil {
@@ -2562,14 +2562,14 @@ func TestBrowser_InFlightShowsDoneAndRunningSplit(t *testing.T) {
 	deadline := time.Now().Add(5 * time.Second) // 2s±10% poll cadence needs headroom
 	for time.Now().Before(deadline) {
 		var status string
-		_ = chromedp.Run(ctx, chromedp.Evaluate(`(()=>{const e=document.querySelector('.kiln-msg-thinking'); return e?e.textContent:'';})()`, &status))
+		_ = chromedp.Do(ctx, chromedptest.EvalInto(`(()=>{const e=document.querySelector('.kiln-msg-thinking'); return e?e.textContent:'';})()`, &status))
 		if strings.Contains(status, "1 done") && strings.Contains(status, "1 running") {
 			return
 		}
 		time.Sleep(80 * time.Millisecond)
 	}
 	var last string
-	_ = chromedp.Run(ctx, chromedp.Evaluate(`(()=>{const e=document.querySelector('.kiln-msg-thinking'); return e?e.textContent:'';})()`, &last))
+	_ = chromedp.Do(ctx, chromedptest.EvalInto(`(()=>{const e=document.querySelector('.kiln-msg-thinking'); return e?e.textContent:'';})()`, &last))
 	t.Errorf("status never showed '1 done · 1 running'; final=%q", last)
 }
 
@@ -2581,11 +2581,11 @@ func TestBrowser_QuickstartTrayOnEmptyPanel(t *testing.T) {
 	urlBase, _, tools := startKilnExt(t)
 	ctx := chromedptest.Context(t)
 
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(urlBase+"/"),
-		chromedp.WaitVisible(`.kiln-quickstart`, chromedp.ByQuery),
-		chromedp.Poll(`!!window.__gofastr?.loadedModules?.widgethelpers`, nil),
-		chromedp.Click(`.kiln-quickstart-btn`, chromedp.ByQuery),
+		chromedp.WaitVisible(chromedp.CSS(`.kiln-quickstart`)),
+		chromedp.Poll[chromedp.Void](`!!window.__gofastr?.loadedModules?.widgethelpers`),
+		chromedp.Click(chromedp.CSS(`.kiln-quickstart-btn`)),
 	); err != nil {
 		t.Fatalf("quickstart tray: %v", err)
 	}
@@ -2593,7 +2593,7 @@ func TestBrowser_QuickstartTrayOnEmptyPanel(t *testing.T) {
 	var val string
 	deadline := time.Now().Add(5 * time.Second) // 2s±10% poll cadence needs headroom
 	for time.Now().Before(deadline) {
-		_ = chromedp.Run(ctx, chromedp.Evaluate(
+		_ = chromedp.Do(ctx, chromedptest.EvalInto(
 			`document.querySelector('.kiln-input').value`, &val))
 		if val != "" {
 			break
@@ -2604,7 +2604,7 @@ func TestBrowser_QuickstartTrayOnEmptyPanel(t *testing.T) {
 		t.Fatalf("clicking quickstart did not fill input")
 	}
 	var focused string
-	_ = chromedp.Run(ctx, chromedp.Evaluate(
+	_ = chromedp.Do(ctx, chromedptest.EvalInto(
 		`document.activeElement && document.activeElement.className`, &focused))
 	if !strings.Contains(focused, "kiln-input") {
 		t.Errorf("clicking quickstart did not focus input; activeElement.class=%q", focused)
@@ -2615,7 +2615,7 @@ func TestBrowser_QuickstartTrayOnEmptyPanel(t *testing.T) {
 	deadline = time.Now().Add(5 * time.Second) // 2s±10% poll cadence needs headroom
 	for time.Now().Before(deadline) {
 		var present bool
-		_ = chromedp.Run(ctx, chromedp.Evaluate(
+		_ = chromedp.Do(ctx, chromedptest.EvalInto(
 			`!!document.querySelector('.kiln-quickstart')`, &present))
 		if !present {
 			return
@@ -2645,9 +2645,9 @@ func TestBrowser_PlanCardHighlightsDestructiveTargets(t *testing.T) {
 		},
 	})
 
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(urlBase+"/"),
-		chromedp.WaitVisible(`.kiln-plan-targets`, chromedp.ByQuery),
+		chromedp.WaitVisible(chromedp.CSS(`.kiln-plan-targets`)),
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -2655,9 +2655,9 @@ func TestBrowser_PlanCardHighlightsDestructiveTargets(t *testing.T) {
 	deadline := time.Now().Add(5 * time.Second) // 2s±10% poll cadence needs headroom
 	for time.Now().Before(deadline) {
 		var destCount, safeCount int
-		_ = chromedp.Run(ctx,
-			chromedp.Evaluate(`document.querySelectorAll('.kiln-plan-target-destructive').length`, &destCount),
-			chromedp.Evaluate(`document.querySelectorAll('.kiln-plan-target:not(.kiln-plan-target-destructive)').length`, &safeCount),
+		_ = chromedp.Do(ctx,
+			chromedptest.EvalInto(`document.querySelectorAll('.kiln-plan-target-destructive').length`, &destCount),
+			chromedptest.EvalInto(`document.querySelectorAll('.kiln-plan-target:not(.kiln-plan-target-destructive)').length`, &safeCount),
 		)
 		if destCount == 1 && safeCount == 1 {
 			return
@@ -2676,15 +2676,15 @@ func TestBrowser_ChatRowsHaveTimestampTitle(t *testing.T) {
 
 	tools.Chat(context.Background(), protocol.ChatArgs{Role: "user", Text: "ping"})
 
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(urlBase+"/"),
-		chromedp.WaitVisible(`.kiln-msg-user`, chromedp.ByQuery),
+		chromedp.WaitVisible(chromedp.CSS(`.kiln-msg-user`)),
 	); err != nil {
 		t.Fatal(err)
 	}
 
 	var title string
-	_ = chromedp.Run(ctx, chromedp.Evaluate(
+	_ = chromedp.Do(ctx, chromedptest.EvalInto(
 		`document.querySelector('.kiln-msg-user').getAttribute('title')`, &title))
 	// Format: "Mon 15:04:05.000", short check on shape.
 	if len(title) < 10 || !strings.Contains(title, ":") {
@@ -2700,9 +2700,9 @@ func TestBrowser_FlashOnUpdateSignals(t *testing.T) {
 	urlBase, _, tools := startKilnExt(t)
 	ctx := chromedptest.Context(t)
 
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(urlBase+"/"),
-		chromedp.WaitVisible(`.kiln-panel-snapshot`, chromedp.ByQuery),
+		chromedp.WaitVisible(chromedp.CSS(`.kiln-panel-snapshot`)),
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -2710,7 +2710,7 @@ func TestBrowser_FlashOnUpdateSignals(t *testing.T) {
 	defer pollCancel()
 	for {
 		var ready bool
-		if err := chromedp.Run(pollCtx, chromedp.Evaluate(`!!(window.__gofastr && window.__gofastr.pollStatus && window.__gofastr.pollStatus.ticks > 0)`, &ready)); err == nil && ready {
+		if err := chromedp.Do(pollCtx, chromedptest.EvalInto(`!!(window.__gofastr && window.__gofastr.pollStatus && window.__gofastr.pollStatus.ticks > 0)`, &ready)); err == nil && ready {
 			break
 		}
 		if pollCtx.Err() != nil {
@@ -2727,7 +2727,7 @@ func TestBrowser_FlashOnUpdateSignals(t *testing.T) {
 	deadline := time.Now().Add(5 * time.Second) // 2s±10% poll cadence needs headroom
 	for time.Now().Before(deadline) {
 		var hasClass bool
-		_ = chromedp.Run(ctx, chromedp.Evaluate(
+		_ = chromedp.Do(ctx, chromedptest.EvalInto(
 			`document.querySelector('.kiln-panel-snapshot').classList.contains('cui-flash')`, &hasClass))
 		if hasClass {
 			return
@@ -2743,9 +2743,9 @@ func TestBrowser_StopButtonCancelsInFlightTurn(t *testing.T) {
 	urlBase, l, _ := startKilnExt(t)
 	ctx := chromedptest.Context(t)
 
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(urlBase+"/"),
-		chromedp.WaitVisible(`.kiln-panel-head`, chromedp.ByQuery),
+		chromedp.WaitVisible(chromedp.CSS(`.kiln-panel-head`)),
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -2753,7 +2753,7 @@ func TestBrowser_StopButtonCancelsInFlightTurn(t *testing.T) {
 	defer pollCancel()
 	for {
 		var ready bool
-		if err := chromedp.Run(pollCtx, chromedp.Evaluate(`!!(window.__gofastr && window.__gofastr.pollStatus && window.__gofastr.pollStatus.ticks > 0)`, &ready)); err == nil && ready {
+		if err := chromedp.Do(pollCtx, chromedptest.EvalInto(`!!(window.__gofastr && window.__gofastr.pollStatus && window.__gofastr.pollStatus.ticks > 0)`, &ready)); err == nil && ready {
 			break
 		}
 		if pollCtx.Err() != nil {
@@ -2764,7 +2764,7 @@ func TestBrowser_StopButtonCancelsInFlightTurn(t *testing.T) {
 
 	// Stop button must be hidden by default.
 	var preDisplay string
-	_ = chromedp.Run(ctx, chromedp.Evaluate(
+	_ = chromedp.Do(ctx, chromedptest.EvalInto(
 		`getComputedStyle(document.querySelector('.kiln-panel-stop')).display`, &preDisplay))
 	if preDisplay != "none" {
 		t.Errorf("stop button visible before turn started; display=%q", preDisplay)
@@ -2776,7 +2776,7 @@ func TestBrowser_StopButtonCancelsInFlightTurn(t *testing.T) {
 	deadline := time.Now().Add(5 * time.Second) // 2s±10% poll cadence needs headroom
 	for time.Now().Before(deadline) {
 		var d string
-		_ = chromedp.Run(ctx, chromedp.Evaluate(
+		_ = chromedp.Do(ctx, chromedptest.EvalInto(
 			`getComputedStyle(document.querySelector('.kiln-panel-stop')).display`, &d))
 		if d != "none" {
 			break
@@ -2784,22 +2784,22 @@ func TestBrowser_StopButtonCancelsInFlightTurn(t *testing.T) {
 		time.Sleep(60 * time.Millisecond)
 	}
 	var midDisplay string
-	_ = chromedp.Run(ctx, chromedp.Evaluate(
+	_ = chromedp.Do(ctx, chromedptest.EvalInto(
 		`getComputedStyle(document.querySelector('.kiln-panel-stop')).display`, &midDisplay))
 	if midDisplay == "none" {
 		t.Fatalf("stop button never appeared while in flight; display=%q", midDisplay)
 	}
 
 	// Click → cancel → button hides again.
-	if err := chromedp.Run(ctx,
-		chromedp.Click(`.kiln-panel-stop`, chromedp.ByQuery),
+	if err := chromedp.Do(ctx,
+		chromedp.Click(chromedp.CSS(`.kiln-panel-stop`)),
 	); err != nil {
 		t.Fatal(err)
 	}
 	deadline = time.Now().Add(5 * time.Second) // RPC round-trip + immediate /state re-fetch under CI load
 	for time.Now().Before(deadline) {
 		var d string
-		_ = chromedp.Run(ctx, chromedp.Evaluate(
+		_ = chromedp.Do(ctx, chromedptest.EvalInto(
 			`getComputedStyle(document.querySelector('.kiln-panel-stop')).display`, &d))
 		if d == "none" {
 			return
@@ -2822,10 +2822,10 @@ func TestBrowser_PlanCardModifyPrefillsInput(t *testing.T) {
 		Targets: []journal.PlanTarget{{Op: "add_field", Name: "users.email"}},
 	})
 
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(urlBase+"/"),
-		chromedp.WaitVisible(`.kiln-plan-btn-modify`, chromedp.ByQuery),
-		chromedp.Click(`.kiln-plan-btn-modify`, chromedp.ByQuery),
+		chromedp.WaitVisible(chromedp.CSS(`.kiln-plan-btn-modify`)),
+		chromedp.Click(chromedp.CSS(`.kiln-plan-btn-modify`)),
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -2833,7 +2833,7 @@ func TestBrowser_PlanCardModifyPrefillsInput(t *testing.T) {
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
 		var v string
-		_ = chromedp.Run(ctx, chromedp.Evaluate(
+		_ = chromedp.Do(ctx, chromedptest.EvalInto(
 			`document.querySelector('.kiln-input').value`, &v))
 		if strings.HasPrefix(v, "Refine plan p-tweak:") {
 			return
@@ -2841,7 +2841,7 @@ func TestBrowser_PlanCardModifyPrefillsInput(t *testing.T) {
 		time.Sleep(60 * time.Millisecond)
 	}
 	var got string
-	_ = chromedp.Run(ctx, chromedp.Evaluate(
+	_ = chromedp.Do(ctx, chromedptest.EvalInto(
 		`document.querySelector('.kiln-input').value`, &got))
 	t.Errorf("Modify did not prefill input with 'Refine plan p-tweak:'; got %q", got)
 }
@@ -2864,16 +2864,16 @@ func TestBrowser_ResetModalMentionsFreezeDiff(t *testing.T) {
 	urlBase, _, _ := startKilnExt(t)
 	ctx := chromedptest.Context(t)
 
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(urlBase+"/"),
-		chromedp.WaitVisible(`#kiln-reset`, chromedp.ByQuery),
-		chromedp.Click(`#kiln-reset`, chromedp.ByQuery),
-		chromedp.WaitVisible(`.kiln-modal-tip`, chromedp.ByQuery),
+		chromedp.WaitVisible(chromedp.CSS(`#kiln-reset`)),
+		chromedp.Click(chromedp.CSS(`#kiln-reset`)),
+		chromedp.WaitVisible(chromedp.CSS(`.kiln-modal-tip`)),
 	); err != nil {
 		t.Fatal(err)
 	}
 	var tip string
-	_ = chromedp.Run(ctx, chromedp.Text(`.kiln-modal-tip`, &tip, chromedp.ByQuery))
+	_ = chromedp.Do(ctx, chromedptest.Into(&tip, chromedp.Text(chromedp.CSS(`.kiln-modal-tip`))))
 	if !strings.Contains(tip, "kiln freeze --diff") {
 		t.Errorf("reset modal tip does not mention 'kiln freeze --diff'; got %q", tip)
 	}
@@ -2901,14 +2901,14 @@ func TestBrowser_EscClearsChatInput(t *testing.T) {
 	urlBase, _, _ := startKilnExt(t)
 	ctx := chromedptest.Context(t)
 
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(urlBase+"/"),
-		chromedp.WaitVisible(`.kiln-input`, chromedp.ByQuery),
+		chromedp.WaitVisible(chromedp.CSS(`.kiln-input`)),
 		// The Esc handler is wired by a demand-loaded module; an Esc
 		// pressed before it lands reaches no listener.
-		chromedp.Poll(`!!window.__gofastr?.loadedModules?.widgethelpers`, nil),
+		chromedp.Poll[chromedp.Void](`!!window.__gofastr?.loadedModules?.widgethelpers`),
 		chromedp.SendKeys(`.kiln-input`, "abandon ship"),
-		chromedp.Focus(`.kiln-input`, chromedp.ByQuery),
+		chromedp.Focus(chromedp.CSS(`.kiln-input`)),
 		chromedp.KeyEvent(kb.Escape),
 	); err != nil {
 		t.Fatal(err)
@@ -2916,7 +2916,7 @@ func TestBrowser_EscClearsChatInput(t *testing.T) {
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
 		var v string
-		_ = chromedp.Run(ctx, chromedp.Evaluate(`document.querySelector('.kiln-input').value`, &v))
+		_ = chromedp.Do(ctx, chromedptest.EvalInto(`document.querySelector('.kiln-input').value`, &v))
 		if v == "" {
 			return
 		}
@@ -2953,14 +2953,14 @@ func TestBrowser_ErrorRowsIncludeHint(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(urlBase+"/"),
-		chromedp.WaitVisible(`.kiln-msg-tool-error`, chromedp.ByQuery),
+		chromedp.WaitVisible(chromedp.CSS(`.kiln-msg-tool-error`)),
 	); err != nil {
 		t.Fatal(err)
 	}
 	var text string
-	_ = chromedp.Run(ctx, chromedp.Text(`.kiln-msg-tool-error`, &text, chromedp.ByQuery))
+	_ = chromedp.Do(ctx, chromedptest.Into(&text, chromedp.Text(chromedp.CSS(`.kiln-msg-tool-error`))))
 	if !strings.Contains(text, "call propose_plan first") {
 		t.Errorf("expected hint in error row, got %q", text)
 	}
@@ -2976,16 +2976,16 @@ func TestBrowser_SnapshotPillNamesEntitiesWhenFew(t *testing.T) {
 	tools.AddEntity(context.Background(), protocol.AddEntityArgs{Entity: &world.Entity{
 		Name: "users", Fields: []world.Field{{Name: "y", Type: "string"}}}})
 
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(urlBase+"/"),
-		chromedp.WaitVisible(`.kiln-panel-snapshot`, chromedp.ByQuery),
+		chromedp.WaitVisible(chromedp.CSS(`.kiln-panel-snapshot`)),
 	); err != nil {
 		t.Fatal(err)
 	}
 	var pill string
 	deadline := time.Now().Add(5 * time.Second) // 2s±10% poll cadence needs headroom
 	for time.Now().Before(deadline) {
-		_ = chromedp.Run(ctx, chromedp.Text(`.kiln-panel-snapshot`, &pill, chromedp.ByQuery))
+		_ = chromedp.Do(ctx, chromedptest.Into(&pill, chromedp.Text(chromedp.CSS(`.kiln-panel-snapshot`))))
 		if strings.Contains(pill, "notes") && strings.Contains(pill, "users") {
 			return
 		}
@@ -3016,19 +3016,19 @@ func TestBrowser_ToolRowCategoryColorsApply(t *testing.T) {
 		}
 	}
 
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(urlBase+"/"),
-		chromedp.WaitVisible(`.kiln-msg-tool[data-tool="add_entity"]`, chromedp.ByQuery),
-		chromedp.WaitVisible(`.kiln-msg-tool[data-tool="propose_plan"]`, chromedp.ByQuery),
+		chromedp.WaitVisible(chromedp.CSS(`.kiln-msg-tool[data-tool="add_entity"]`)),
+		chromedp.WaitVisible(chromedp.CSS(`.kiln-msg-tool[data-tool="propose_plan"]`)),
 	); err != nil {
 		t.Fatal(err)
 	}
 	var mutBorder, planBorder string
-	_ = chromedp.Run(ctx,
-		chromedp.Evaluate(
+	_ = chromedp.Do(ctx,
+		chromedptest.EvalInto(
 			`getComputedStyle(document.querySelector('.kiln-msg-tool[data-tool="add_entity"]')).borderLeftColor`,
 			&mutBorder),
-		chromedp.Evaluate(
+		chromedptest.EvalInto(
 			`getComputedStyle(document.querySelector('.kiln-msg-tool[data-tool="propose_plan"]')).borderLeftColor`,
 			&planBorder),
 	)
@@ -3050,15 +3050,15 @@ func TestBrowser_QuickstartAdaptsToExistingWorld(t *testing.T) {
 	tools.AddEntity(context.Background(), protocol.AddEntityArgs{Entity: &world.Entity{
 		Name: "widgets", Fields: []world.Field{{Name: "label", Type: "string"}}}})
 
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(urlBase+"/"),
-		chromedp.WaitVisible(`.kiln-quickstart-btn`, chromedp.ByQuery),
-		chromedp.Poll(`Array.from(document.querySelectorAll('.kiln-quickstart-btn')).some(e => e.textContent.includes('widgets'))`, nil),
+		chromedp.WaitVisible(chromedp.CSS(`.kiln-quickstart-btn`)),
+		chromedp.Poll[chromedp.Void](`Array.from(document.querySelectorAll('.kiln-quickstart-btn')).some(e => e.textContent.includes('widgets'))`),
 	); err != nil {
 		t.Fatal(err)
 	}
 	var combined string
-	_ = chromedp.Run(ctx, chromedp.Evaluate(
+	_ = chromedp.Do(ctx, chromedptest.EvalInto(
 		`Array.from(document.querySelectorAll('.kiln-quickstart-btn')).map(e=>e.textContent).join("|")`,
 		&combined))
 	if !strings.Contains(combined, "widgets") {
@@ -3076,14 +3076,14 @@ func TestBrowser_PlanCardShowsRelativeProposeTime(t *testing.T) {
 		PlanID: "p-when",
 		Steps:  []string{"do something"},
 	})
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(urlBase+"/"),
-		chromedp.WaitVisible(`.kiln-plan-when`, chromedp.ByQuery),
+		chromedp.WaitVisible(chromedp.CSS(`.kiln-plan-when`)),
 	); err != nil {
 		t.Fatal(err)
 	}
 	var when string
-	_ = chromedp.Run(ctx, chromedp.Text(`.kiln-plan-when`, &when, chromedp.ByQuery))
+	_ = chromedp.Do(ctx, chromedptest.Into(&when, chromedp.Text(chromedp.CSS(`.kiln-plan-when`))))
 	if !strings.Contains(when, "proposed ") || !strings.Contains(when, "ago") {
 		t.Errorf("expected 'proposed Xs ago' chip; got %q", when)
 	}
@@ -3098,16 +3098,16 @@ func TestBrowser_GearModalShowsInstallHintWhenNoAdaptersInstalled(t *testing.T) 
 
 	testNoAdaptersInstalled.Store(true)
 
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(urlBase+"/"),
-		chromedp.WaitVisible(`.kiln-panel-config`, chromedp.ByQuery),
-		chromedp.Click(`.kiln-panel-config`, chromedp.ByQuery),
-		chromedp.WaitVisible(`#kiln-agent-list`, chromedp.ByQuery),
+		chromedp.WaitVisible(chromedp.CSS(`.kiln-panel-config`)),
+		chromedp.Click(chromedp.CSS(`.kiln-panel-config`)),
+		chromedp.WaitVisible(chromedp.CSS(`#kiln-agent-list`)),
 	); err != nil {
 		t.Fatal(err)
 	}
 	var hint string
-	_ = chromedp.Run(ctx, chromedp.Text(`#kiln-agent-list .kiln-modal-tip`, &hint, chromedp.ByQuery))
+	_ = chromedp.Do(ctx, chromedptest.Into(&hint, chromedp.Text(chromedp.CSS(`#kiln-agent-list .kiln-modal-tip`))))
 	if !strings.Contains(hint, "No agent CLIs detected") {
 		t.Errorf("expected install hint when no adapters installed; got %q", hint)
 	}
@@ -3124,15 +3124,15 @@ func TestBrowser_PlanCardYNApprovesAndRejects(t *testing.T) {
 	tools.ProposePlan(context.Background(), protocol.ProposePlanArgs{
 		PlanID: "p-y", Steps: []string{"do work"},
 	})
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(urlBase+"/"),
-		chromedp.WaitVisible(`.kiln-plan-btn-approve[data-hui-shortcut-click="y"]`, chromedp.ByQuery),
-		chromedp.Poll(`!!window.__gofastr?.loadedModules?.['headless-navigation']`, nil),
-		chromedp.Evaluate(`document.body.focus()`, nil),
-		chromedp.Evaluate(`(function(){
+		chromedp.WaitVisible(chromedp.CSS(`.kiln-plan-btn-approve[data-hui-shortcut-click="y"]`)),
+		chromedp.Poll[chromedp.Void](`!!window.__gofastr?.loadedModules?.['headless-navigation']`),
+		chromedp.Evaluate[chromedp.Void](`document.body.focus()`),
+		chromedp.Evaluate[chromedp.Void](`(function(){
 			document.dispatchEvent(new KeyboardEvent('keydown', {key:'y', bubbles:true, cancelable:true}));
-		})()`, nil),
-		chromedp.WaitVisible(`.kiln-plan-status-approved`, chromedp.ByQuery),
+		})()`),
+		chromedp.WaitVisible(chromedp.CSS(`.kiln-plan-status-approved`)),
 	); err != nil {
 		t.Fatalf("Y → approve: %v", err)
 	}
@@ -3141,13 +3141,13 @@ func TestBrowser_PlanCardYNApprovesAndRejects(t *testing.T) {
 	tools.ProposePlan(context.Background(), protocol.ProposePlanArgs{
 		PlanID: "p-n", Steps: []string{"do other work"},
 	})
-	if err := chromedp.Run(ctx,
-		chromedp.WaitVisible(`.kiln-plan-btn-reject[data-hui-shortcut-click="n"]`, chromedp.ByQuery),
-		chromedp.Evaluate(`document.body.focus()`, nil),
-		chromedp.Evaluate(`(function(){
+	if err := chromedp.Do(ctx,
+		chromedp.WaitVisible(chromedp.CSS(`.kiln-plan-btn-reject[data-hui-shortcut-click="n"]`)),
+		chromedp.Evaluate[chromedp.Void](`document.body.focus()`),
+		chromedp.Evaluate[chromedp.Void](`(function(){
 			document.dispatchEvent(new KeyboardEvent('keydown', {key:'n', bubbles:true, cancelable:true}));
-		})()`, nil),
-		chromedp.WaitVisible(`.kiln-plan-status-rejected`, chromedp.ByQuery),
+		})()`),
+		chromedp.WaitVisible(chromedp.CSS(`.kiln-plan-status-rejected`)),
 	); err != nil {
 		t.Fatalf("N → reject: %v", err)
 	}
@@ -3164,20 +3164,20 @@ func TestBrowser_ApprovedPlansCollapse(t *testing.T) {
 		PlanID: "p-collapse", Steps: []string{"step a", "step b", "step c"},
 	})
 	tools.ApprovePlan(context.Background(), protocol.ApprovePlanArgs{PlanID: "p-collapse"})
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(urlBase+"/"),
-		chromedp.WaitVisible(`.kiln-msg-plan-collapsed`, chromedp.ByQuery),
+		chromedp.WaitVisible(chromedp.CSS(`.kiln-msg-plan-collapsed`)),
 	); err != nil {
 		t.Fatal(err)
 	}
 	var stepsCount int
-	_ = chromedp.Run(ctx, chromedp.Evaluate(
+	_ = chromedp.Do(ctx, chromedptest.EvalInto(
 		`document.querySelectorAll('.kiln-msg-plan-collapsed .kiln-plan-steps').length`, &stepsCount))
 	if stepsCount != 0 {
 		t.Errorf("approved plan still rendered steps; want 0 got %d", stepsCount)
 	}
 	var stepCountText string
-	_ = chromedp.Run(ctx, chromedp.Text(`.kiln-plan-stepcount`, &stepCountText, chromedp.ByQuery))
+	_ = chromedp.Do(ctx, chromedptest.Into(&stepCountText, chromedp.Text(chromedp.CSS(`.kiln-plan-stepcount`))))
 	if !strings.Contains(stepCountText, "3 steps") {
 		t.Errorf("expected '(3 steps)' chip on collapsed plan; got %q", stepCountText)
 	}
@@ -3190,9 +3190,9 @@ func TestBrowser_InputCharCounterUpdatesLive(t *testing.T) {
 	urlBase, _, _ := startKilnExt(t)
 	ctx := chromedptest.Context(t)
 
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(urlBase+"/"),
-		chromedp.WaitVisible(`.kiln-input-charcount`, chromedp.ByQuery),
+		chromedp.WaitVisible(chromedp.CSS(`.kiln-input-charcount`)),
 		chromedp.SendKeys(`.kiln-input`, "hello"),
 	); err != nil {
 		t.Fatal(err)
@@ -3200,14 +3200,14 @@ func TestBrowser_InputCharCounterUpdatesLive(t *testing.T) {
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
 		var txt string
-		_ = chromedp.Run(ctx, chromedp.Text(`.kiln-input-charcount`, &txt, chromedp.ByQuery))
+		_ = chromedp.Do(ctx, chromedptest.Into(&txt, chromedp.Text(chromedp.CSS(`.kiln-input-charcount`))))
 		if txt == "5 chars" {
 			return
 		}
 		time.Sleep(60 * time.Millisecond)
 	}
 	var got string
-	_ = chromedp.Run(ctx, chromedp.Text(`.kiln-input-charcount`, &got, chromedp.ByQuery))
+	_ = chromedp.Do(ctx, chromedptest.Into(&got, chromedp.Text(chromedp.CSS(`.kiln-input-charcount`))))
 	t.Errorf("expected '5 chars'; got %q", got)
 }
 
@@ -3217,42 +3217,42 @@ func TestBrowser_DraftPromptPersistsAcrossReload(t *testing.T) {
 	urlBase, _, _ := startKilnExt(t)
 	ctx := chromedptest.Context(t)
 
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(urlBase+"/"),
-		chromedp.WaitVisible(`.kiln-input`, chromedp.ByQuery),
+		chromedp.WaitVisible(chromedp.CSS(`.kiln-input`)),
 		chromedp.SendKeys(`.kiln-input`, "draft surviving reload"),
 		// Reload, the value should persist.
 		chromedp.Reload(),
-		chromedp.WaitVisible(`.kiln-input`, chromedp.ByQuery),
+		chromedp.WaitVisible(chromedp.CSS(`.kiln-input`)),
 	); err != nil {
 		t.Fatal(err)
 	}
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
 		var v string
-		_ = chromedp.Run(ctx, chromedp.Evaluate(`document.querySelector('.kiln-input').value`, &v))
+		_ = chromedp.Do(ctx, chromedptest.EvalInto(`document.querySelector('.kiln-input').value`, &v))
 		if strings.Contains(v, "draft surviving reload") {
 			break
 		}
 		time.Sleep(80 * time.Millisecond)
 	}
 	var got string
-	_ = chromedp.Run(ctx, chromedp.Evaluate(`document.querySelector('.kiln-input').value`, &got))
+	_ = chromedp.Do(ctx, chromedptest.EvalInto(`document.querySelector('.kiln-input').value`, &got))
 	if !strings.Contains(got, "draft surviving reload") {
 		t.Fatalf("draft did not survive reload; got %q", got)
 	}
 
 	// Send the draft → form.reset clears storage → next reload starts empty.
-	if err := chromedp.Run(ctx,
-		chromedp.Click(`.kiln-send`, chromedp.ByQuery),
-		chromedp.WaitVisible(`.kiln-msg-user`, chromedp.ByQuery),
+	if err := chromedp.Do(ctx,
+		chromedp.Click(chromedp.CSS(`.kiln-send`)),
+		chromedp.WaitVisible(chromedp.CSS(`.kiln-msg-user`)),
 		chromedp.Reload(),
-		chromedp.WaitVisible(`.kiln-input`, chromedp.ByQuery),
+		chromedp.WaitVisible(chromedp.CSS(`.kiln-input`)),
 	); err != nil {
 		t.Fatal(err)
 	}
 	var afterSend string
-	_ = chromedp.Run(ctx, chromedp.Evaluate(`document.querySelector('.kiln-input').value`, &afterSend))
+	_ = chromedp.Do(ctx, chromedptest.EvalInto(`document.querySelector('.kiln-input').value`, &afterSend))
 	if afterSend != "" {
 		t.Errorf("expected empty input after send + reload; got %q", afterSend)
 	}
@@ -3268,37 +3268,37 @@ func TestBrowser_CopyTranscriptButtonFlashesCopied(t *testing.T) {
 	tools.Chat(context.Background(), protocol.ChatArgs{Role: "user", Text: "trace this"})
 
 	// Stub the clipboard so the copy succeeds even in headless without permissions.
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(urlBase+"/"),
-		chromedp.WaitVisible(`.kiln-panel-copy`, chromedp.ByQuery),
-		chromedp.Poll(`!!window.__gofastr?.loadedModules?.['headless-feedback']`, nil),
-		chromedp.Evaluate(`(function(){
+		chromedp.WaitVisible(chromedp.CSS(`.kiln-panel-copy`)),
+		chromedp.Poll[chromedp.Void](`!!window.__gofastr?.loadedModules?.['headless-feedback']`),
+		chromedp.Evaluate[chromedp.Void](`(function(){
 			window.__copied = '';
 			Object.defineProperty(navigator, 'clipboard', {
 				configurable: true,
 				value: { writeText: (t) => { window.__copied = t; return Promise.resolve(); } },
 			});
-		})()`, nil),
-		chromedp.Click(`.kiln-panel-copy`, chromedp.ByQuery),
+		})()`),
+		chromedp.Click(chromedp.CSS(`.kiln-panel-copy`)),
 	); err != nil {
 		t.Fatal(err)
 	}
 	deadline := time.Now().Add(5 * time.Second) // 2s±10% poll cadence needs headroom
 	for time.Now().Before(deadline) {
 		var copied string
-		_ = chromedp.Run(ctx, chromedp.Evaluate(`window.__copied`, &copied))
+		_ = chromedp.Do(ctx, chromedptest.EvalInto(`window.__copied`, &copied))
 		if strings.Contains(copied, "trace this") {
 			break
 		}
 		time.Sleep(60 * time.Millisecond)
 	}
 	var copied string
-	_ = chromedp.Run(ctx, chromedp.Evaluate(`window.__copied`, &copied))
+	_ = chromedp.Do(ctx, chromedptest.EvalInto(`window.__copied`, &copied))
 	if !strings.Contains(copied, "trace this") {
 		t.Errorf("clipboard did not receive transcript text; got %q", copied)
 	}
 	var hasFlash bool
-	_ = chromedp.Run(ctx, chromedp.Evaluate(
+	_ = chromedp.Do(ctx, chromedptest.EvalInto(
 		`document.querySelector('.kiln-panel-copy').closest('[data-hui-copy]').getAttribute('data-hui-copy-state') === 'done'`, &hasFlash))
 	if !hasFlash {
 		t.Errorf("expected data-hui-copy-state=\"done\" on the copy wrapper after click")
@@ -3329,25 +3329,25 @@ func TestBrowser_FailedToolRowOffersRetry(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(urlBase+"/"),
-		chromedp.WaitVisible(`.kiln-msg-retry`, chromedp.ByQuery),
-		chromedp.Poll(`!!window.__gofastr?.loadedModules?.widgethelpers`, nil),
-		chromedp.Click(`.kiln-msg-retry`, chromedp.ByQuery),
+		chromedp.WaitVisible(chromedp.CSS(`.kiln-msg-retry`)),
+		chromedp.Poll[chromedp.Void](`!!window.__gofastr?.loadedModules?.widgethelpers`),
+		chromedp.Click(chromedp.CSS(`.kiln-msg-retry`)),
 	); err != nil {
 		t.Fatal(err)
 	}
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
 		var v string
-		_ = chromedp.Run(ctx, chromedp.Evaluate(`document.querySelector('.kiln-input').value`, &v))
+		_ = chromedp.Do(ctx, chromedptest.EvalInto(`document.querySelector('.kiln-input').value`, &v))
 		if strings.HasPrefix(v, "retry the failed add_entity") {
 			return
 		}
 		time.Sleep(60 * time.Millisecond)
 	}
 	var got string
-	_ = chromedp.Run(ctx, chromedp.Evaluate(`document.querySelector('.kiln-input').value`, &got))
+	_ = chromedp.Do(ctx, chromedptest.EvalInto(`document.querySelector('.kiln-input').value`, &got))
 	t.Errorf("retry did not pre-fill input; got %q", got)
 }
 
@@ -3356,16 +3356,16 @@ func TestBrowser_HelpButtonOpensShortcutsModal(t *testing.T) {
 	urlBase, _, _ := startKilnExt(t)
 	ctx := chromedptest.Context(t)
 
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(urlBase+"/"),
-		chromedp.WaitVisible(`.kiln-panel-help`, chromedp.ByQuery),
-		chromedp.Click(`.kiln-panel-help`, chromedp.ByQuery),
-		chromedp.WaitVisible(`.kiln-help-list`, chromedp.ByQuery),
+		chromedp.WaitVisible(chromedp.CSS(`.kiln-panel-help`)),
+		chromedp.Click(chromedp.CSS(`.kiln-panel-help`)),
+		chromedp.WaitVisible(chromedp.CSS(`.kiln-help-list`)),
 	); err != nil {
 		t.Fatal(err)
 	}
 	var keys []string
-	_ = chromedp.Run(ctx, chromedp.Evaluate(
+	_ = chromedp.Do(ctx, chromedptest.EvalInto(
 		`Array.from(document.querySelectorAll('.kiln-help-list dt')).map(e=>e.textContent)`, &keys))
 	wantKeys := []string{"⌘K", "Enter", "Esc", "Y", "N", "M"}
 	for _, w := range wantKeys {
@@ -3398,9 +3398,9 @@ func TestBrowser_LongChatLogScrollsInsidePanel(t *testing.T) {
 		})
 	}
 
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(urlBase+"/"),
-		chromedp.WaitVisible(`.kiln-msg-user`, chromedp.ByQuery),
+		chromedp.WaitVisible(chromedp.CSS(`.kiln-msg-user`)),
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -3411,7 +3411,7 @@ func TestBrowser_LongChatLogScrollsInsidePanel(t *testing.T) {
 		PanelH       float64 `json:"panelH"`
 		PanelScrollH float64 `json:"panelScrollH"`
 	}
-	_ = chromedp.Run(ctx, chromedp.Evaluate(
+	_ = chromedp.Do(ctx, chromedptest.EvalInto(
 		`(function(){
 			const log = document.querySelector('.kiln-log');
 			const panel = document.querySelector('.kiln-panel');

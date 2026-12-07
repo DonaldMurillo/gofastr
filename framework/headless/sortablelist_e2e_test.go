@@ -21,14 +21,15 @@ import (
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/core/handler"
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 	"github.com/chromedp/cdproto/emulation"
 	"github.com/chromedp/chromedp"
 )
 
 const sortableLoaded = `!!(window.__gofastr && window.__gofastr.loadedModules && window.__gofastr.loadedModules['headless-sortablelist'])`
 
-func sortKey(key string) chromedp.Action {
-	return chromedp.Evaluate("document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'"+key+"',bubbles:true,cancelable:true}))", nil)
+func sortKey(key string) chromedp.Action[chromedp.Void] {
+	return chromedp.Evaluate[chromedp.Void]("document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'" + key + "',bubbles:true,cancelable:true}))")
 }
 
 // sortableServer serves a page with one list bound to a POST /commit
@@ -94,17 +95,17 @@ func TestE2E_SortableKeyboardReorderAnnouncesAndCommits(t *testing.T) {
 	}
 
 	var live, orderAfter string
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`document.querySelector('[data-hui-sort-key="a"]').focus()`, nil),
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](`document.querySelector('[data-hui-sort-key="a"]').focus()`),
 		sortKey(" "),
 		chromedp.Sleep(120*time.Millisecond),
-		chromedp.Evaluate(`document.getElementById('hui-sortable-live').textContent`, &live),
+		chromedptest.EvalInto(`document.getElementById('hui-sortable-live').textContent`, &live),
 		sortKey("ArrowDown"),
 		sortKey("ArrowDown"),
 		chromedp.Sleep(120*time.Millisecond),
-		chromedp.Evaluate(`document.getElementById('hui-sortable-live').textContent`, &live),
+		chromedptest.EvalInto(`document.getElementById('hui-sortable-live').textContent`, &live),
 		sortKey(" "),
-		chromedp.Evaluate(`Array.from(document.querySelectorAll('[data-hui-sortable-item]')).map(function (li) { return li.getAttribute('data-hui-sort-key'); }).join(',')`, &orderAfter),
+		chromedptest.EvalInto(`Array.from(document.querySelectorAll('[data-hui-sortable-item]')).map(function (li) { return li.getAttribute('data-hui-sort-key'); }).join(',')`, &orderAfter),
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -120,7 +121,7 @@ func TestE2E_SortableKeyboardReorderAnnouncesAndCommits(t *testing.T) {
 		if len(commits.get()) > 0 {
 			break
 		}
-		if err := chromedp.Run(ctx, chromedp.Sleep(100*time.Millisecond)); err != nil {
+		if err := chromedp.Do(ctx, chromedp.Sleep(100*time.Millisecond)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -144,8 +145,8 @@ func TestE2E_SortableFailedCommitReverts(t *testing.T) {
 		t.Fatal("the sortable marker never loaded headless-sortablelist")
 	}
 	var orderAfter string
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`document.querySelector('[data-hui-sort-key="a"]').focus()`, nil),
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](`document.querySelector('[data-hui-sort-key="a"]').focus()`),
 		sortKey(" "),
 		sortKey("ArrowDown"),
 		sortKey(" "),
@@ -154,8 +155,8 @@ func TestE2E_SortableFailedCommitReverts(t *testing.T) {
 	}
 	// The revert races the response; poll for it.
 	if !pollTrue(ctx, `Array.from(document.querySelectorAll('[data-hui-sortable-item]')).map(function (li) { return li.getAttribute('data-hui-sort-key'); }).join(',') === 'a,b'`) {
-		if err := chromedp.Run(ctx,
-			chromedp.Evaluate(`Array.from(document.querySelectorAll('[data-hui-sortable-item]')).map(function (li) { return li.getAttribute('data-hui-sort-key'); }).join(',')`, &orderAfter)); err != nil {
+		if err := chromedp.Do(ctx,
+			chromedptest.EvalInto(`Array.from(document.querySelectorAll('[data-hui-sortable-item]')).map(function (li) { return li.getAttribute('data-hui-sort-key'); }).join(',')`, &orderAfter)); err != nil {
 			t.Fatal(err)
 		}
 		t.Fatalf("a failed commit must revert the DOM; order is %q", orderAfter)
@@ -174,13 +175,13 @@ func TestE2E_SortableEscapeCancels(t *testing.T) {
 		t.Fatal("the sortable marker never loaded headless-sortablelist")
 	}
 	var live string
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`document.querySelector('[data-hui-sort-key="a"]').focus()`, nil),
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](`document.querySelector('[data-hui-sort-key="a"]').focus()`),
 		sortKey(" "),
 		sortKey("ArrowDown"),
 		sortKey("Escape"),
 		chromedp.Sleep(120*time.Millisecond),
-		chromedp.Evaluate(`document.getElementById('hui-sortable-live').textContent`, &live),
+		chromedptest.EvalInto(`document.getElementById('hui-sortable-live').textContent`, &live),
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -220,8 +221,8 @@ func TestE2E_SortableCrossContainerMove(t *testing.T) {
 	if !pollTrue(ctx, sortableLoaded) {
 		t.Fatal("the sortable marker never loaded headless-sortablelist")
 	}
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`document.querySelector('[data-hui-sort-key="k1"]').focus()`, nil),
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](`document.querySelector('[data-hui-sort-key="k1"]').focus()`),
 		sortKey(" "),
 		sortKey("ArrowRight"),
 		sortKey(" "),
@@ -266,8 +267,8 @@ func TestE2E_SortablePlainListWithoutScript(t *testing.T) {
 	// not, the list is an <ol> of <li> rows the server rendered.
 	ctx := behaviorPage(t, b)
 	var rows int
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`document.querySelectorAll('[data-hui-sortable] > li').length`, &rows),
+	if err := chromedp.Do(ctx,
+		chromedptest.EvalInto(`document.querySelectorAll('[data-hui-sortable] > li').length`, &rows),
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -381,7 +382,7 @@ func waitCommit(ctx context.Context, bodies *[]string) string {
 		if len(*bodies) > 0 {
 			return (*bodies)[len(*bodies)-1]
 		}
-		if err := chromedp.Run(ctx, chromedp.Sleep(100*time.Millisecond)); err != nil {
+		if err := chromedp.Do(ctx, chromedp.Sleep(100*time.Millisecond)); err != nil {
 			return ""
 		}
 	}
@@ -391,8 +392,8 @@ func waitCommit(ctx context.Context, bodies *[]string) string {
 // kbCrossMove dispatches Space (grab) → ArrowRight (cross to the
 // adjacent column of the group) → Space (drop) on the row with the
 // given key.
-func kbCrossMove(key string) chromedp.Action {
-	return chromedp.Evaluate(fmt.Sprintf(`(function(){
+func kbCrossMove(key string) chromedp.Action[chromedp.Void] {
+	return chromedp.Evaluate[chromedp.Void](fmt.Sprintf(`(function(){
 		var item = document.querySelector('[data-hui-sort-key=%q]');
 		if (!item) return 'missing';
 		item.focus();
@@ -400,13 +401,13 @@ func kbCrossMove(key string) chromedp.Action {
 		item.dispatchEvent(new KeyboardEvent('keydown', {key:'ArrowRight', bubbles:true, cancelable:true}));
 		item.dispatchEvent(new KeyboardEvent('keydown', {key:' ', bubbles:true, cancelable:true}));
 		return 'ok';
-	})()`, key), nil)
+	})()`, key))
 }
 
 // kbReorder dispatches Space (grab) → ArrowDown (swap with the next
 // sibling) → Space (drop) on the row with the given key.
-func kbReorder(key string) chromedp.Action {
-	return chromedp.Evaluate(fmt.Sprintf(`(function(){
+func kbReorder(key string) chromedp.Action[chromedp.Void] {
+	return chromedp.Evaluate[chromedp.Void](fmt.Sprintf(`(function(){
 		var item = document.querySelector('[data-hui-sort-key=%q]');
 		if (!item) return 'missing';
 		item.focus();
@@ -414,13 +415,13 @@ func kbReorder(key string) chromedp.Action {
 		item.dispatchEvent(new KeyboardEvent('keydown', {key:'ArrowDown', bubbles:true, cancelable:true}));
 		item.dispatchEvent(new KeyboardEvent('keydown', {key:' ', bubbles:true, cancelable:true}));
 		return 'ok';
-	})()`, key), nil)
+	})()`, key))
 }
 
 // dispatchDrag drags the row with srcKey by its grip with a real mouse
 // and releases it on the lower half of the row with destKey, so it
 // lands after that row.
-func dispatchDrag(srcKey, destKey string) chromedp.Action {
+func dispatchDrag(srcKey, destKey string) chromedp.Action[chromedp.Void] {
 	return pointerDrag("mouse", srcKey, lowerHalfOf(destKey))
 }
 
@@ -428,7 +429,7 @@ func dispatchDrag(srcKey, destKey string) chromedp.Action {
 // given container: with no row to hit-test, the list element itself
 // is the drop target. The page needs sortableLayout so the empty list
 // has a height to land on.
-func dispatchDragToColumn(srcKey, container string) chromedp.Action {
+func dispatchDragToColumn(srcKey, container string) chromedp.Action[chromedp.Void] {
 	return pointerDrag("mouse", srcKey, middleOfColumn(container))
 }
 
@@ -439,7 +440,7 @@ func waitLive(ctx context.Context, want string) bool {
 
 // readLive reads the live region's full text into dst.
 func readLive(ctx context.Context, dst *string) {
-	if err := chromedp.Run(ctx, chromedp.Evaluate(
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(
 		`(document.getElementById('hui-sortable-live')||{}).textContent || ''`, dst)); err != nil {
 		return
 	}
@@ -463,7 +464,7 @@ func TestE2E_Sortable409FiresConflictPath(t *testing.T) {
 		t.Fatal("the sortable marker never loaded headless-sortablelist")
 	}
 	var k1InA bool
-	if err := chromedp.Run(ctx, kbCrossMove("k1")); err != nil {
+	if err := chromedp.Do(ctx, kbCrossMove("k1")); err != nil {
 		t.Fatal(err)
 	}
 	// Establish the server round trip before measuring its browser result.
@@ -492,7 +493,7 @@ func TestE2E_Sortable409FiresConflictPath(t *testing.T) {
 	})()`) {
 		t.Fatal("the conflict refresh should reconcile column B to the server's own rows (k2 alone)")
 	}
-	if err := chromedp.Run(ctx, chromedp.Evaluate(
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(
 		`!!document.querySelector('[data-hui-sortable-container="a"] > [data-hui-sort-key="k1"]')`, &k1InA)); err != nil {
 		t.Fatal(err)
 	}
@@ -522,7 +523,7 @@ func testSortable409ConflictMessageAnnounced(t *testing.T, contentType string) {
 	if !pollTrue(ctx, sortableLoaded) {
 		t.Fatal("the sortable marker never loaded headless-sortablelist")
 	}
-	if err := chromedp.Run(ctx, kbCrossMove("k1")); err != nil {
+	if err := chromedp.Do(ctx, kbCrossMove("k1")); err != nil {
 		t.Fatal(err)
 	}
 	if !waitLive(ctx, "ORB-12") {
@@ -555,7 +556,7 @@ func TestE2E_Sortable409InvariantMessage(t *testing.T) {
 	if !pollTrue(ctx, sortableLoaded) {
 		t.Fatal("the sortable marker never loaded headless-sortablelist")
 	}
-	if err := chromedp.Run(ctx, kbCrossMove("k1")); err != nil {
+	if err := chromedp.Do(ctx, kbCrossMove("k1")); err != nil {
 		t.Fatal(err)
 	}
 	if !waitLive(ctx, "dependents") {
@@ -580,7 +581,7 @@ func TestE2E_Sortable409MalformedFallback(t *testing.T) {
 	if !pollTrue(ctx, sortableLoaded) {
 		t.Fatal("the sortable marker never loaded headless-sortablelist")
 	}
-	if err := chromedp.Run(ctx, kbCrossMove("k1")); err != nil {
+	if err := chromedp.Do(ctx, kbCrossMove("k1")); err != nil {
 		t.Fatal(err)
 	}
 	if !waitLive(ctx, "Conflict.") {
@@ -608,7 +609,7 @@ func TestE2E_Sortable409OversizedFallback(t *testing.T) {
 	if !pollTrue(ctx, sortableLoaded) {
 		t.Fatal("the sortable marker never loaded headless-sortablelist")
 	}
-	if err := chromedp.Run(ctx, kbCrossMove("k1")); err != nil {
+	if err := chromedp.Do(ctx, kbCrossMove("k1")); err != nil {
 		t.Fatal(err)
 	}
 	if !waitLive(ctx, "Conflict.") {
@@ -635,7 +636,7 @@ func TestE2E_Sortable409HTMLFallback(t *testing.T) {
 	if !pollTrue(ctx, sortableLoaded) {
 		t.Fatal("the sortable marker never loaded headless-sortablelist")
 	}
-	if err := chromedp.Run(ctx, kbCrossMove("k1")); err != nil {
+	if err := chromedp.Do(ctx, kbCrossMove("k1")); err != nil {
 		t.Fatal(err)
 	}
 	if !waitLive(ctx, "Conflict.") {
@@ -659,7 +660,7 @@ func TestE2E_Sortable409EmptyBodyBackwardCompat(t *testing.T) {
 	if !pollTrue(ctx, sortableLoaded) {
 		t.Fatal("the sortable marker never loaded headless-sortablelist")
 	}
-	if err := chromedp.Run(ctx, kbCrossMove("k1")); err != nil {
+	if err := chromedp.Do(ctx, kbCrossMove("k1")); err != nil {
 		t.Fatal(err)
 	}
 	if !waitLive(ctx, "Conflict.") {
@@ -688,12 +689,12 @@ func TestE2E_SortableCrossBlockedDiffGroup(t *testing.T) {
 	if !pollTrue(ctx, sortableLoaded) {
 		t.Fatal("the sortable marker never loaded headless-sortablelist")
 	}
-	if err := chromedp.Run(ctx, dispatchDrag("k1", "k4")); err != nil {
+	if err := chromedp.Do(ctx, dispatchDrag("k1", "k4")); err != nil {
 		t.Fatal(err)
 	}
-	chromedp.Run(ctx, chromedp.Sleep(300*time.Millisecond))
+	chromedp.Do(ctx, chromedp.Sleep(300*time.Millisecond))
 	var containerAfter string
-	if err := chromedp.Run(ctx, chromedp.Evaluate(
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(
 		`(document.querySelector('[data-hui-sort-key="k1"]').closest('[data-hui-sortable-container]')||{}).getAttribute('data-hui-sortable-container') || 'none'`, &containerAfter)); err != nil {
 		t.Fatal(err)
 	}
@@ -716,7 +717,7 @@ func TestE2E_SortableSameContainerPayload(t *testing.T) {
 	if !pollTrue(ctx, sortableLoaded) {
 		t.Fatal("the sortable marker never loaded headless-sortablelist")
 	}
-	if err := chromedp.Run(ctx, kbReorder("k1")); err != nil {
+	if err := chromedp.Do(ctx, kbReorder("k1")); err != nil {
 		t.Fatal(err)
 	}
 	got := waitCommit(ctx, bodies)
@@ -751,7 +752,7 @@ func TestE2E_SortableCrossCommitNoContainer(t *testing.T) {
 	if !pollTrue(ctx, sortableLoaded) {
 		t.Fatal("the sortable marker never loaded headless-sortablelist")
 	}
-	if err := chromedp.Run(ctx, kbCrossMove("k1")); err != nil {
+	if err := chromedp.Do(ctx, kbCrossMove("k1")); err != nil {
 		t.Fatal(err)
 	}
 	got := waitCommit(ctx, bodies)
@@ -783,7 +784,7 @@ func TestE2E_SortableSameContainerDragWithContainer(t *testing.T) {
 	if !pollTrue(ctx, sortableLoaded) {
 		t.Fatal("the sortable marker never loaded headless-sortablelist")
 	}
-	if err := chromedp.Run(ctx, dispatchDrag("k1", "k2")); err != nil {
+	if err := chromedp.Do(ctx, dispatchDrag("k1", "k2")); err != nil {
 		t.Fatal(err)
 	}
 	got := waitCommit(ctx, bodies)
@@ -813,7 +814,7 @@ func TestE2E_SortableDragIntoEmptyColumn(t *testing.T) {
 	if !pollTrue(ctx, sortableLoaded) {
 		t.Fatal("the sortable marker never loaded headless-sortablelist")
 	}
-	if err := chromedp.Run(ctx, dispatchDragToColumn("k1", "b")); err != nil {
+	if err := chromedp.Do(ctx, dispatchDragToColumn("k1", "b")); err != nil {
 		t.Fatal(err)
 	}
 	if !pollTrue(ctx, `!!document.querySelector('[data-hui-sortable-container="b"] [data-hui-sort-key="k1"]')`) {
@@ -840,7 +841,7 @@ func TestE2E_SortableConflictToastShowsTheMessage(t *testing.T) {
 	if !pollTrue(ctx, sortableLoaded) {
 		t.Fatal("the sortable marker never loaded headless-sortablelist")
 	}
-	if err := chromedp.Run(ctx, kbCrossMove("k1")); err != nil {
+	if err := chromedp.Do(ctx, kbCrossMove("k1")); err != nil {
 		t.Fatal(err)
 	}
 	if !pollTrue(ctx, `(function(){
@@ -850,7 +851,7 @@ func TestE2E_SortableConflictToastShowsTheMessage(t *testing.T) {
 		t.Fatal("the conflict message never showed as a toast")
 	}
 	var props string
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`(function(){
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(`(function(){
 		var t = document.querySelector('[data-hui-toast]');
 		if (!t) return '';
 		// The lifetime rides the item row, the wrapper's parent.
@@ -879,9 +880,9 @@ func TestE2E_SortableConflictToastShowsTheMessage(t *testing.T) {
 // copy is announcement-only and must never toast.
 func assertNoToast(ctx context.Context, t *testing.T) {
 	t.Helper()
-	chromedp.Run(ctx, chromedp.Sleep(200*time.Millisecond))
+	chromedp.Do(ctx, chromedp.Sleep(200*time.Millisecond))
 	var n int
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`document.querySelectorAll('[data-hui-toast]').length`, &n)); err != nil {
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(`document.querySelectorAll('[data-hui-toast]').length`, &n)); err != nil {
 		t.Fatal(err)
 	}
 	if n != 0 {
@@ -905,8 +906,8 @@ func TestE2E_SortableDataShapedKeysReorderAndCommit(t *testing.T) {
 		t.Fatal("the sortable marker never loaded headless-sortablelist")
 	}
 	var orderAfter string
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`document.querySelector('[data-hui-sort-key="a b"]').focus()`, nil),
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](`document.querySelector('[data-hui-sort-key="a b"]').focus()`),
 		sortKey(" "),
 		sortKey("ArrowDown"),
 		sortKey(" "),
@@ -914,7 +915,7 @@ func TestE2E_SortableDataShapedKeysReorderAndCommit(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !pollTrue(ctx, `Array.from(document.querySelectorAll('[data-hui-sortable-item]')).map(function (li) { return li.getAttribute('data-hui-sort-key'); }).join(',') === 'x"y,a b'`) {
-		if err := chromedp.Run(ctx, chromedp.Evaluate(`Array.from(document.querySelectorAll('[data-hui-sortable-item]')).map(function (li) { return li.getAttribute('data-hui-sort-key'); }).join(',')`, &orderAfter)); err != nil {
+		if err := chromedp.Do(ctx, chromedptest.EvalInto(`Array.from(document.querySelectorAll('[data-hui-sortable-item]')).map(function (li) { return li.getAttribute('data-hui-sort-key'); }).join(',')`, &orderAfter)); err != nil {
 			t.Fatal(err)
 		}
 		t.Fatalf("data-shaped keys should reorder under the keyboard model, got %q", orderAfter)
@@ -923,7 +924,7 @@ func TestE2E_SortableDataShapedKeysReorderAndCommit(t *testing.T) {
 		if len(commits.get()) > 0 {
 			break
 		}
-		if err := chromedp.Run(ctx, chromedp.Sleep(100*time.Millisecond)); err != nil {
+		if err := chromedp.Do(ctx, chromedp.Sleep(100*time.Millisecond)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -953,20 +954,20 @@ func TestE2E_SortableGrabRevertsOnBlur(t *testing.T) {
 		t.Fatal("the sortable marker never loaded headless-sortablelist")
 	}
 	var mid, order, grabbed string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		// Focus events fire only in a focused page; the shared test
 		// browser's windows are not, so emulate it.
-		emulation.SetFocusEmulationEnabled(true),
-		chromedp.Evaluate(`document.querySelector('[data-hui-sort-key="a"]').focus()`, nil),
+		chromedptest.Send(emulation.SetFocusEmulationEnabled, emulation.SetFocusEmulationEnabledParams{Enabled: true}),
+		chromedp.Evaluate[chromedp.Void](`document.querySelector('[data-hui-sort-key="a"]').focus()`),
 		sortKey(" "),
 		sortKey("ArrowDown"),
 		sortKey("ArrowDown"),
 		chromedp.Sleep(50*time.Millisecond),
-		chromedp.Evaluate(sortOrder+` + (document.querySelector('[data-hui-sort-key="a"]').classList.contains('is-grabbed') ? 'true' : '')`, &mid),
-		chromedp.Evaluate(`document.getElementById('away').focus()`, nil),
+		chromedptest.EvalInto(sortOrder+` + (document.querySelector('[data-hui-sort-key="a"]').classList.contains('is-grabbed') ? 'true' : '')`, &mid),
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('away').focus()`),
 		chromedp.Sleep(50*time.Millisecond),
-		chromedp.Evaluate(sortOrder, &order),
-		chromedp.Evaluate(`document.querySelector('[data-hui-sort-key="a"]').classList.contains('is-grabbed') ? 'true' : ''`, &grabbed),
+		chromedptest.EvalInto(sortOrder, &order),
+		chromedptest.EvalInto(`document.querySelector('[data-hui-sort-key="a"]').classList.contains('is-grabbed') ? 'true' : ''`, &grabbed),
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -979,14 +980,14 @@ func TestE2E_SortableGrabRevertsOnBlur(t *testing.T) {
 	if grabbed != "" {
 		t.Fatalf("a grab that lost focus left the row grabbed (%q)", grabbed)
 	}
-	if err := chromedp.Run(ctx, kbReorder("b")); err != nil {
+	if err := chromedp.Do(ctx, kbReorder("b")); err != nil {
 		t.Fatal(err)
 	}
 	for range 10 {
 		if len(commits.get()) > 0 {
 			break
 		}
-		if err := chromedp.Run(ctx, chromedp.Sleep(100*time.Millisecond)); err != nil {
+		if err := chromedp.Do(ctx, chromedp.Sleep(100*time.Millisecond)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -1008,14 +1009,14 @@ func TestE2E_SortableNewGrabCancelsTheOld(t *testing.T) {
 	if !pollTrue(ctx, sortableLoaded) {
 		t.Fatal("the sortable marker never loaded headless-sortablelist")
 	}
-	on := func(key, k string) chromedp.Action {
-		return chromedp.Evaluate(`document.querySelector('[data-hui-sort-key="`+key+`"]').dispatchEvent(new KeyboardEvent('keydown',{key:'`+k+`',bubbles:true,cancelable:true}))`, nil)
+	on := func(key, k string) chromedp.Action[chromedp.Void] {
+		return chromedp.Evaluate[chromedp.Void](`document.querySelector('[data-hui-sort-key="` + key + `"]').dispatchEvent(new KeyboardEvent('keydown',{key:'` + k + `',bubbles:true,cancelable:true}))`)
 	}
 	var grabbed string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		on("a", " "), on("a", "ArrowDown"),
 		on("b", " "), on("b", "ArrowDown"), on("b", " "),
-		chromedp.Evaluate(`document.querySelector('[data-hui-sort-key="a"]').classList.contains('is-grabbed') ? 'true' : ''`, &grabbed),
+		chromedptest.EvalInto(`document.querySelector('[data-hui-sort-key="a"]').classList.contains('is-grabbed') ? 'true' : ''`, &grabbed),
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -1026,7 +1027,7 @@ func TestE2E_SortableNewGrabCancelsTheOld(t *testing.T) {
 		if len(commits.get()) > 0 {
 			break
 		}
-		if err := chromedp.Run(ctx, chromedp.Sleep(100*time.Millisecond)); err != nil {
+		if err := chromedp.Do(ctx, chromedp.Sleep(100*time.Millisecond)); err != nil {
 			t.Fatal(err)
 		}
 	}

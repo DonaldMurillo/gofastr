@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
-	cdpruntime "github.com/chromedp/cdproto/runtime"
 	"github.com/chromedp/chromedp"
 )
 
@@ -124,22 +123,22 @@ func midNavOpenCase(t *testing.T, held string, modal bool) {
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
 	var mounted bool
 	var search, who string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/a"),
-		chromedp.WaitVisible(`#screen-a`, chromedp.ByID),
-		chromedp.Poll(`!!(window.__gofastr._widgetCatalog && window.__gofastr._widgetCatalog.late)`, nil, chromedp.WithPollingTimeout(10*time.Second)),
+		chromedp.WaitVisible(chromedp.ID(`screen-a`)),
+		chromedp.Poll[chromedp.Void](`!!(window.__gofastr._widgetCatalog && window.__gofastr._widgetCatalog.late)`, chromedp.WithPollingTimeout(10*time.Second)),
 		// A script click, not chromedp.Click: no hover, so no prefetch
 		// answers /b around the held navigation request.
-		chromedp.Evaluate(`document.getElementById('to-b').click(); true`, nil),
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('to-b').click(); true`),
 		// The navigation is in flight: the URL moved, the DOM did not.
-		chromedp.Poll(`location.pathname === '/b' && !!document.getElementById('screen-a')`, nil, chromedp.WithPollingTimeout(10*time.Second)),
+		chromedp.Poll[chromedp.Void](`location.pathname === '/b' && !!document.getElementById('screen-a')`, chromedp.WithPollingTimeout(10*time.Second)),
 		// Not awaited: the request at held hangs until freeOpen.
-		chromedp.Evaluate(`window.__gofastr.openWidget('late', {pushUrl: true, params: {who: 'fresh'}}); true`, nil),
-		chromedp.ActionFunc(func(c context.Context) error {
+		chromedp.Evaluate[chromedp.Void](`window.__gofastr.openWidget('late', {pushUrl: true, params: {who: 'fresh'}}); true`),
+		chromedp.Func(func(c context.Context, _ *chromedp.Target) error {
 			if modal {
 				// The modal's chrome and deep link land while /b is held.
-				return chromedp.Poll(`!!window.__gofastr._widgets.late && location.search !== ''`, nil,
-					chromedp.WithPollingTimeout(5*time.Second)).Do(c)
+				return chromedp.Do(c, chromedp.Poll[chromedp.Void](`!!window.__gofastr._widgets.late && location.search !== ''`,
+					chromedp.WithPollingTimeout(5*time.Second)))
 			}
 			select {
 			case <-reached:
@@ -152,16 +151,16 @@ func midNavOpenCase(t *testing.T, held string, modal bool) {
 		// for /b, right after its deep-link sync: the one pass that could
 		// close the widget. synced resolves then, with whether the widget
 		// was still open.
-		chromedp.Evaluate(`window.__synced = new Promise((done) => {
+		chromedp.Evaluate[chromedp.Void](`window.__synced = new Promise((done) => {
 			addEventListener('gofastr:widgets-synced', function on(e) {
 				if (e.detail.path !== '/b') return;
 				removeEventListener('gofastr:widgets-synced', on);
 				done(!!window.__gofastr._widgets.late);
 			});
-		}); true`, nil),
-		chromedp.ActionFunc(func(context.Context) error { freeNav(); return nil }),
-		chromedp.WaitVisible(`#screen-b`, chromedp.ByID),
-		chromedp.ActionFunc(func(c context.Context) error {
+		}); true`),
+		chromedp.Func(func(context.Context, *chromedp.Target) error { freeNav(); return nil }),
+		chromedp.WaitVisible(chromedp.ID(`screen-b`)),
+		chromedp.Func(func(c context.Context, _ *chromedp.Target) error {
 			if held != "/__gofastr/runtime/widgetlinks.js" {
 				return nil
 			}
@@ -179,35 +178,35 @@ func midNavOpenCase(t *testing.T, held string, modal bool) {
 			}
 			return nil
 		}),
-		chromedp.ActionFunc(func(context.Context) error { freeOpen(); return nil }),
-		chromedp.Poll(`!!window.__gofastr._widgets.late && String(window.__gofastr.getSignal('who') ?? '') === 'fresh'`, nil,
+		chromedp.Func(func(context.Context, *chromedp.Target) error { freeOpen(); return nil }),
+		chromedp.Poll[chromedp.Void](`!!window.__gofastr._widgets.late && String(window.__gofastr.getSignal('who') ?? '') === 'fresh'`,
 			chromedp.WithPollingTimeout(5*time.Second)),
 		// Read the outcome only once the commit's catalog re-fetch has
 		// synced deep links: the one sync that could close the widget.
-		chromedp.ActionFunc(func(c context.Context) error {
+		chromedp.Func(func(c context.Context, _ *chromedp.Target) error {
 			var kept bool
 			return awaitSynced(c, &kept)
 		}),
 		// And for the open's own deep-link write, the last step it takes.
-		chromedp.ActionFunc(func(c context.Context) error {
-			err := chromedp.Poll(`location.pathname + location.search === '/b?panel=late&who=fresh'`, nil,
-				chromedp.WithPollingTimeout(5*time.Second)).Do(c)
+		chromedp.Func(func(c context.Context, _ *chromedp.Target) error {
+			err := chromedp.Do(c, chromedp.Poll[chromedp.Void](`location.pathname + location.search === '/b?panel=late&who=fresh'`,
+				chromedp.WithPollingTimeout(5*time.Second)))
 			if err != nil {
 				return fmt.Errorf("the open never wrote its deep link on /b: %w", err)
 			}
 			return nil
 		}),
 	); err != nil {
-		_ = chromedp.Run(ctx,
-			chromedp.Evaluate(`!!document.querySelector('[data-cui-widget="late"]') && !!window.__gofastr._widgets.late`, &mounted),
-			chromedp.Evaluate(`location.search`, &search),
-			chromedp.Evaluate(`String(window.__gofastr.getSignal('who') ?? '')`, &who))
+		_ = chromedp.Do(ctx,
+			chromedptest.EvalInto(`!!document.querySelector('[data-cui-widget="late"]') && !!window.__gofastr._widgets.late`, &mounted),
+			chromedptest.EvalInto(`location.search`, &search),
+			chromedptest.EvalInto(`String(window.__gofastr.getSignal('who') ?? '')`, &who))
 		t.Fatalf("an open issued during the navigation to /b was dropped when /b committed "+
 			"(mounted=%v search=%q who=%q): %v", mounted, search, who, err)
 	}
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`!!document.querySelector('[data-cui-widget="late"]') && !!window.__gofastr._widgets.late`, &mounted),
-		chromedp.Evaluate(`location.pathname + location.search`, &search),
+	if err := chromedp.Do(ctx,
+		chromedptest.EvalInto(`!!document.querySelector('[data-cui-widget="late"]') && !!window.__gofastr._widgets.late`, &mounted),
+		chromedptest.EvalInto(`location.pathname + location.search`, &search),
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -224,9 +223,7 @@ func midNavOpenCase(t *testing.T, held string, modal bool) {
 func awaitSynced(c context.Context, kept *bool) error {
 	c, cancel := context.WithTimeout(c, 5*time.Second)
 	defer cancel()
-	if err := chromedp.Evaluate(`window.__synced`, kept, func(p *cdpruntime.EvaluateParams) *cdpruntime.EvaluateParams {
-		return p.WithAwaitPromise(true)
-	}).Do(c); err != nil {
+	if err := chromedp.Do(c, chromedptest.EvalInto(`window.__synced`, kept, chromedp.EvalAwaitPromise)); err != nil {
 		return fmt.Errorf("no gofastr:widgets-synced for /b after the commit: %w", err)
 	}
 	return nil
@@ -235,5 +232,5 @@ func awaitSynced(c context.Context, kept *bool) error {
 // hasLate reports whether the widget is open now.
 func hasLate(c context.Context) bool {
 	var open bool
-	return chromedp.Evaluate(`!!window.__gofastr._widgets.late`, &open).Do(c) == nil && open
+	return chromedp.Do(c, chromedptest.EvalInto(`!!window.__gofastr._widgets.late`, &open)) == nil && open
 }

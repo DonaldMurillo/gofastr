@@ -39,7 +39,7 @@ func newSSENetLog() *sseNetLog {
 }
 
 func (l *sseNetLog) listen(ctx context.Context) {
-	chromedp.ListenTarget(ctx, func(ev interface{}) {
+	chromedp.Listen(ctx, func(ev interface{}) {
 		switch e := ev.(type) {
 		case *network.EventRequestWillBeSent:
 			if strings.Contains(e.Request.URL, "/__gofastr/sse") {
@@ -147,11 +147,11 @@ func TestSSEClosedOnPageWithoutPushTargets(t *testing.T) {
 	log := newSSENetLog()
 	log.listen(ctx)
 
-	if err := chromedp.Run(ctx,
-		network.Enable(),
+	if err := chromedp.Do(ctx,
+		chromedptest.Send(network.Enable, network.EnableParams{}),
 		// The plain page: meta, no push target anywhere.
 		chromedp.Navigate(srv.URL+"/plain"),
-		chromedp.WaitVisible(`#plain`, chromedp.ByID),
+		chromedp.WaitVisible(chromedp.ID(`plain`)),
 		// The module loader defers idle loads (requestIdleCallback /
 		// setTimeout(0)); give the idle slot and any would-be connect
 		// time to fire before judging.
@@ -172,13 +172,12 @@ func TestSSEOpensForIsland(t *testing.T) {
 	log := newSSENetLog()
 	log.listen(ctx)
 
-	if err := chromedp.Run(ctx,
-		network.Enable(),
+	if err := chromedp.Do(ctx,
+		chromedptest.Send(network.Enable, network.EnableParams{}),
 		chromedp.Navigate(srv.URL+"/"),
-		chromedp.WaitVisible(`#home`, chromedp.ByID),
+		chromedp.WaitVisible(chromedp.ID(`home`)),
 		// The module idle-loads, then connects.
-		chromedp.Poll(`window.__gofastr && window.__gofastr.sseStatus && window.__gofastr.sseStatus.connected === true`,
-			nil, chromedp.WithPollingTimeout(15*time.Second), chromedp.WithPollingInterval(100*time.Millisecond)),
+		chromedp.Poll[chromedp.Void](`window.__gofastr && window.__gofastr.sseStatus && window.__gofastr.sseStatus.connected === true`, chromedp.WithPollingTimeout(15*time.Second), chromedp.WithPollingInterval(100*time.Millisecond)),
 		// Settle: a duplicate open (one per rescan) would land here.
 		chromedp.Sleep(1500*time.Millisecond),
 	); err != nil {
@@ -204,12 +203,11 @@ func TestSSEClosesAndReopensAcrossNavigation(t *testing.T) {
 	log := newSSENetLog()
 	log.listen(ctx)
 
-	if err := chromedp.Run(ctx,
-		network.Enable(),
+	if err := chromedp.Do(ctx,
+		chromedptest.Send(network.Enable, network.EnableParams{}),
 		chromedp.Navigate(srv.URL+"/"),
-		chromedp.WaitVisible(`#home`, chromedp.ByID),
-		chromedp.Poll(`window.__gofastr && window.__gofastr.sseStatus && window.__gofastr.sseStatus.connected === true`,
-			nil, chromedp.WithPollingTimeout(15*time.Second), chromedp.WithPollingInterval(100*time.Millisecond)),
+		chromedp.WaitVisible(chromedp.ID(`home`)),
+		chromedp.Poll[chromedp.Void](`window.__gofastr && window.__gofastr.sseStatus && window.__gofastr.sseStatus.connected === true`, chromedp.WithPollingTimeout(15*time.Second), chromedp.WithPollingInterval(100*time.Millisecond)),
 	); err != nil {
 		t.Fatalf("chromedp (island page): %v", err)
 	}
@@ -219,11 +217,10 @@ func TestSSEClosesAndReopensAcrossNavigation(t *testing.T) {
 
 	// Navigate to the page with no push targets: the apply fires the
 	// rescan, the stream must close.
-	if err := chromedp.Run(ctx,
-		chromedp.Click(`#to-plain`, chromedp.ByID),
-		chromedp.WaitVisible(`#plain`, chromedp.ByID),
-		chromedp.Poll(`window.__gofastr && window.__gofastr.sseStatus && window.__gofastr.sseStatus.connected === false`,
-			nil, chromedp.WithPollingTimeout(10*time.Second), chromedp.WithPollingInterval(100*time.Millisecond)),
+	if err := chromedp.Do(ctx,
+		chromedp.Click(chromedp.ID(`to-plain`)),
+		chromedp.WaitVisible(chromedp.ID(`plain`)),
+		chromedp.Poll[chromedp.Void](`window.__gofastr && window.__gofastr.sseStatus && window.__gofastr.sseStatus.connected === false`, chromedp.WithPollingTimeout(10*time.Second), chromedp.WithPollingInterval(100*time.Millisecond)),
 	); err != nil {
 		t.Fatalf("chromedp (plain page): %v", err)
 	}
@@ -232,14 +229,14 @@ func TestSSEClosesAndReopensAcrossNavigation(t *testing.T) {
 	// reports ERR_ABORTED), and no second stream was opened.
 	deadline := time.Now().Add(10 * time.Second)
 	for log.finishedCount() < 1 && time.Now().Before(deadline) {
-		if err := chromedp.Run(ctx, chromedp.Sleep(100*time.Millisecond)); err != nil {
+		if err := chromedp.Do(ctx, chromedp.Sleep(100*time.Millisecond)); err != nil {
 			t.Fatalf("chromedp (waiting for stream close): %v", err)
 		}
 	}
 	if log.finishedCount() < 1 {
 		t.Fatalf("the SSE request never finished after leaving the last push target (finished=%d, opened=%v) — the stream stayed open", log.finishedCount(), log.opened)
 	}
-	if err := chromedp.Run(ctx, chromedp.Sleep(1500*time.Millisecond)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Sleep(1500*time.Millisecond)); err != nil {
 		t.Fatalf("chromedp (settle on plain page): %v", err)
 	}
 	if got := log.count(); got != 1 {
@@ -248,11 +245,10 @@ func TestSSEClosesAndReopensAcrossNavigation(t *testing.T) {
 
 	// Back to the island page (a cached replay for the runtime): the
 	// stream reopens, with the rolled-over session id.
-	if err := chromedp.Run(ctx,
-		chromedp.Click(`#to-home`, chromedp.ByID),
-		chromedp.WaitVisible(`#home`, chromedp.ByID),
-		chromedp.Poll(`window.__gofastr && window.__gofastr.sseStatus && window.__gofastr.sseStatus.connected === true`,
-			nil, chromedp.WithPollingTimeout(10*time.Second), chromedp.WithPollingInterval(100*time.Millisecond)),
+	if err := chromedp.Do(ctx,
+		chromedp.Click(chromedp.ID(`to-home`)),
+		chromedp.WaitVisible(chromedp.ID(`home`)),
+		chromedp.Poll[chromedp.Void](`window.__gofastr && window.__gofastr.sseStatus && window.__gofastr.sseStatus.connected === true`, chromedp.WithPollingTimeout(10*time.Second), chromedp.WithPollingInterval(100*time.Millisecond)),
 	); err != nil {
 		t.Fatalf("chromedp (back to island page): %v", err)
 	}
@@ -275,21 +271,19 @@ func TestSSEClosesWhenLastIslandRemoved(t *testing.T) {
 	log := newSSENetLog()
 	log.listen(ctx)
 
-	if err := chromedp.Run(ctx,
-		network.Enable(),
+	if err := chromedp.Do(ctx,
+		chromedptest.Send(network.Enable, network.EnableParams{}),
 		chromedp.Navigate(srv.URL+"/"),
-		chromedp.WaitVisible(`#home`, chromedp.ByID),
-		chromedp.Poll(`window.__gofastr && window.__gofastr.sseStatus && window.__gofastr.sseStatus.connected === true`,
-			nil, chromedp.WithPollingTimeout(15*time.Second), chromedp.WithPollingInterval(100*time.Millisecond)),
-		chromedp.Evaluate(`document.querySelector('[data-island]').remove(); true`, nil),
-		chromedp.Poll(`window.__gofastr.sseStatus.connected === false`,
-			nil, chromedp.WithPollingTimeout(5*time.Second), chromedp.WithPollingInterval(100*time.Millisecond)),
+		chromedp.WaitVisible(chromedp.ID(`home`)),
+		chromedp.Poll[chromedp.Void](`window.__gofastr && window.__gofastr.sseStatus && window.__gofastr.sseStatus.connected === true`, chromedp.WithPollingTimeout(15*time.Second), chromedp.WithPollingInterval(100*time.Millisecond)),
+		chromedp.Evaluate[chromedp.Void](`document.querySelector('[data-island]').remove(); true`),
+		chromedp.Poll[chromedp.Void](`window.__gofastr.sseStatus.connected === false`, chromedp.WithPollingTimeout(5*time.Second), chromedp.WithPollingInterval(100*time.Millisecond)),
 	); err != nil {
 		t.Fatalf("chromedp: %v (the stream stayed open after its last island left)", err)
 	}
 	deadline := time.Now().Add(5 * time.Second)
 	for log.finishedCount() < 1 && time.Now().Before(deadline) {
-		if err := chromedp.Run(ctx, chromedp.Sleep(100*time.Millisecond)); err != nil {
+		if err := chromedp.Do(ctx, chromedp.Sleep(100*time.Millisecond)); err != nil {
 			t.Fatal(err)
 		}
 	}

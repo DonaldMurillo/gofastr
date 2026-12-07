@@ -30,6 +30,7 @@ import (
 	"github.com/chromedp/chromedp"
 
 	"github.com/DonaldMurillo/gofastr/framework/testkit/axetest"
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 )
 
 // axeAllowlist names axe-core rule IDs deliberately skipped, with a
@@ -49,11 +50,11 @@ func axeFirstDetailID(t *testing.T, browser context.Context, base, listPath, bas
 	// Login once set the session cookie for the whole browser, so this fresh
 	// tab is already authenticated.
 	var href string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+listPath),
-		chromedp.WaitVisible(`.fui-data-table`, chromedp.ByQuery),
+		chromedp.WaitVisible(chromedp.CSS(`.fui-data-table`)),
 		axetest.WaitReady(),
-		chromedp.Evaluate(`(() => {
+		chromedptest.EvalInto(`(() => {
 			const sel = '.fui-data-table a[href^="`+basePath+`/"]';
 			const links = [...document.querySelectorAll(sel)];
 			// Skip /create (and the retired /new, /edit) paths — the link
@@ -85,12 +86,12 @@ func axeAdminEntityTables(t *testing.T, browser context.Context, base string) []
 	ctx, cancel := axetest.NewTab(t, browser)
 	defer cancel()
 	var raw string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/admin/entities/customers"),
 		axetest.WaitReady(),
 		// Collect entity-base hrefs (exactly /admin/entities/<table>, no /create
 		// or /<id> suffix) from the page, dedupe, sort.
-		chromedp.Evaluate(`(() => {
+		chromedptest.EvalInto(`(() => {
 			const re = /^\/admin\/entities\/[^/?]+$/;
 			const seen = new Set();
 			for (const a of document.querySelectorAll('a[href^="/admin/entities/"]')) {
@@ -121,10 +122,10 @@ func axeAdminRowID(t *testing.T, browser context.Context, base, table string) st
 	ctx, cancel := axetest.NewTab(t, browser)
 	defer cancel()
 	var id string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+listPath),
-		chromedp.WaitVisible(`tbody tr[id]`, chromedp.ByQuery),
-		chromedp.Evaluate(`document.querySelector('tbody tr[id]')?.id || ''`, &id),
+		chromedp.WaitVisible(chromedp.CSS(`tbody tr[id]`)),
+		chromedptest.EvalInto(`document.querySelector('tbody tr[id]')?.id || ''`, &id),
 	); err != nil {
 		t.Fatalf("discover admin row id on %s: %v", listPath, err)
 	}
@@ -199,7 +200,7 @@ func axeScanPage(t *testing.T, browser context.Context, base, path string) []axe
 	t.Helper()
 	ctx, cancel := axetest.NewTab(t, browser)
 	defer cancel()
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+path),
 		axetest.WaitReady(),
 	); err != nil {
@@ -222,7 +223,7 @@ func TestAxeMeridianClean(t *testing.T) {
 	}
 	base := e2eBootApp(t)
 	browser := axetest.NewBrowser(t)
-	if err := chromedp.Run(browser, chromedp.Navigate("about:blank")); err != nil {
+	if err := chromedp.Do(browser, chromedp.Navigate("about:blank")); err != nil {
 		t.Fatalf("chrome warm-up failed: %v", err)
 	}
 
@@ -276,12 +277,12 @@ func TestAxeMeridianClean(t *testing.T) {
 	// final state; ScanSchemes then flips the scheme with the modal open.
 	ctx, cancel := axetest.NewTab(t, browser)
 	defer cancel()
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/app/customers"),
 		axetest.WaitReady(),
 		axetest.Prepare(axetest.Schemes[0]),
-		chromedp.Click(`button[data-cui-open="customer-quick-add"]`, chromedp.ByQuery),
-		chromedp.WaitVisible(`#qa-name`, chromedp.ByQuery),
+		chromedp.Click(chromedp.CSS(`button[data-cui-open="customer-quick-add"]`)),
+		chromedp.WaitVisible(chromedp.CSS(`#qa-name`)),
 		axetest.WaitReady(),
 	); err != nil {
 		t.Errorf("open-widget setup: %v", err)

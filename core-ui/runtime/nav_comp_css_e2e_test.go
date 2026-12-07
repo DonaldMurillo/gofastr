@@ -116,18 +116,18 @@ func (c navCSSSite) serve(t *testing.T) (*httptest.Server, *atomic.Int32) {
 // DOM: 7px when its sheet already applied, the whole row when it did not.
 // It fails the test when the click reloaded the document instead of
 // navigating in place.
-func probeWidth(t *testing.T, ctx context.Context, actions ...chromedp.Action) float64 {
+func probeWidth(t *testing.T, ctx context.Context, actions ...chromedp.Action[chromedp.Void]) float64 {
 	t.Helper()
 	var width float64
 	var spa bool
-	all := append([]chromedp.Action{chromedp.Evaluate(`window.__spa = true; delete window.__probeW`, nil)}, actions...)
+	all := append([]chromedp.Action[chromedp.Void]{chromedp.Evaluate[chromedp.Void](`window.__spa = true; delete window.__probeW`)}, actions...)
 	all = append(all,
-		chromedp.Click(`#go`, chromedp.ByID),
-		chromedp.WaitVisible(`#probe`, chromedp.ByID),
-		chromedp.Evaluate(`window.__probeW`, &width),
-		chromedp.Evaluate(`window.__spa === true`, &spa),
+		chromedp.Click(chromedp.ID(`go`)),
+		chromedp.WaitVisible(chromedp.ID(`probe`)),
+		chromedptest.EvalInto(`window.__probeW`, &width),
+		chromedptest.EvalInto(`window.__spa === true`, &spa),
 	)
-	if err := chromedp.Run(ctx, all...); err != nil {
+	if err := chromedp.Do(ctx, all...); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
 	if !spa {
@@ -159,7 +159,7 @@ func TestNavWaitsForIncomingSheet(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			srv, _ := tc.site.serve(t)
 			ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
-			if err := chromedp.Run(ctx, chromedp.Navigate(srv.URL+"/a"), chromedp.WaitVisible(`#ready`, chromedp.ByID)); err != nil {
+			if err := chromedp.Do(ctx, chromedp.Navigate(srv.URL+"/a"), chromedp.WaitVisible(chromedp.ID(`ready`))); err != nil {
 				t.Fatal(err)
 			}
 			if w := probeWidth(t, ctx); w != 7 {
@@ -191,15 +191,15 @@ func TestCachedNavWaitsForSheet(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			srv, fetches := tc.site.serve(t)
 			ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
-			if err := chromedp.Run(ctx, chromedp.Navigate(srv.URL+"/a"), chromedp.WaitVisible(`#ready`, chromedp.ByID)); err != nil {
+			if err := chromedp.Do(ctx, chromedp.Navigate(srv.URL+"/a"), chromedp.WaitVisible(chromedp.ID(`ready`))); err != nil {
 				t.Fatal(err)
 			}
 			probeWidth(t, ctx)
 			var ok bool
-			if err := chromedp.Run(ctx,
-				chromedp.Click(`#back`, chromedp.ByID),
-				chromedp.WaitVisible(`#ready`, chromedp.ByID),
-				chromedp.Evaluate(unloadProbeSheet, &ok),
+			if err := chromedp.Do(ctx,
+				chromedp.Click(chromedp.ID(`back`)),
+				chromedp.WaitVisible(chromedp.ID(`ready`)),
+				chromedptest.EvalInto(unloadProbeSheet, &ok),
 			); err != nil {
 				t.Fatal(err)
 			}
@@ -222,10 +222,10 @@ func TestPrefetchedNavWaitsForSheet(t *testing.T) {
 		t.Run(fmt.Sprintf("outlet=%v", outlet), func(t *testing.T) {
 			srv, fetches := navCSSSite{aChain: true, bChain: true, partial: true, preload: true, outlet: outlet, envelope: outlet}.serve(t)
 			ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
-			if err := chromedp.Run(ctx,
+			if err := chromedp.Do(ctx,
 				chromedp.Navigate(srv.URL+"/a"),
-				chromedp.WaitVisible(`#ready`, chromedp.ByID),
-				chromedp.Evaluate(`document.getElementById('go').dispatchEvent(new PointerEvent('pointerover', { bubbles: true })); true`, nil),
+				chromedp.WaitVisible(chromedp.ID(`ready`)),
+				chromedp.Evaluate[chromedp.Void](`document.getElementById('go').dispatchEvent(new PointerEvent('pointerover', { bubbles: true })); true`),
 			); err != nil {
 				t.Fatal(err)
 			}
@@ -234,8 +234,8 @@ func TestPrefetchedNavWaitsForSheet(t *testing.T) {
 			}
 			// The prefetch answered; give the entry a moment to land.
 			var warmed bool
-			if err := chromedp.Run(ctx, chromedp.Sleep(100*time.Millisecond),
-				chromedp.Evaluate(`!!document.querySelector('link[data-cui-style="slow-probe"]')`, &warmed)); err != nil {
+			if err := chromedp.Do(ctx, chromedp.Sleep(100*time.Millisecond),
+				chromedptest.EvalInto(`!!document.querySelector('link[data-cui-style="slow-probe"]')`, &warmed)); err != nil {
 				t.Fatal(err)
 			}
 			if w := probeWidth(t, ctx); w != 7 {
@@ -259,16 +259,16 @@ func TestNavIgnoresUnrelatedSheet(t *testing.T) {
 	srv, _ := navCSSSite{aChain: true, bChain: true, partial: true}.serve(t)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
 	var ms float64
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/a"),
-		chromedp.WaitVisible(`#ready`, chromedp.ByID),
+		chromedp.WaitVisible(chromedp.ID(`ready`)),
 		// /b's own sheet is already loaded; the stalled one is not /b's.
-		chromedp.Evaluate(`window.__gofastr.loadComponentCSS('slow-probe'); true`, nil),
-		chromedp.Poll(`!!document.querySelector('link[data-cui-style="slow-probe"]').sheet`, nil),
-		chromedp.Evaluate(`window.__gofastr.loadComponentCSS('stall-probe'); window.__t0 = performance.now(); true`, nil),
-		chromedp.Click(`#go`, chromedp.ByID),
-		chromedp.WaitVisible(`#probe`, chromedp.ByID),
-		chromedp.Evaluate(`performance.now() - window.__t0`, &ms),
+		chromedp.Evaluate[chromedp.Void](`window.__gofastr.loadComponentCSS('slow-probe'); true`),
+		chromedp.Poll[chromedp.Void](`!!document.querySelector('link[data-cui-style="slow-probe"]').sheet`),
+		chromedp.Evaluate[chromedp.Void](`window.__gofastr.loadComponentCSS('stall-probe'); window.__t0 = performance.now(); true`),
+		chromedp.Click(chromedp.ID(`go`)),
+		chromedp.WaitVisible(chromedp.ID(`probe`)),
+		chromedptest.EvalInto(`performance.now() - window.__t0`, &ms),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
@@ -284,8 +284,8 @@ func TestNavIgnoresUnrelatedSheet(t *testing.T) {
 func TestEnvelopeNavOnOlderKernel(t *testing.T) {
 	srv, _ := navCSSSite{aChain: true, bChain: true, outlet: true, partial: true, envelope: true}.serve(t)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(30*time.Second))
-	if err := chromedp.Run(ctx, chromedp.Navigate(srv.URL+"/a"), chromedp.WaitVisible(`#ready`, chromedp.ByID)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Navigate(srv.URL+"/a"), chromedp.WaitVisible(chromedp.ID(`ready`))); err != nil {
 		t.Fatal(err)
 	}
-	probeWidth(t, ctx, chromedp.Evaluate(`delete window.__gofastr._cssReady; true`, nil))
+	probeWidth(t, ctx, chromedp.Evaluate[chromedp.Void](`delete window.__gofastr._cssReady; true`))
 }

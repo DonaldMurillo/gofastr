@@ -76,16 +76,15 @@ func TestCodeBlockCopyKeepsBlankLines(t *testing.T) {
 	for _, name := range []string{"lines", "code"} {
 		var copied, selected string
 		sel := `[data-cb="` + name + `"]`
-		if err := chromedp.Run(ctx,
+		if err := chromedp.Do(ctx,
 			chromedp.Navigate(srv.URL),
-			chromedp.WaitVisible(sel+` [data-hui-copy] button`, chromedp.ByQuery),
-			chromedp.Evaluate(stub, nil),
-			chromedp.Poll(`!!(window.__gofastr && window.__gofastr.loadedModules && window.__gofastr.loadedModules['headless-copy'])`,
-				nil, chromedp.WithPollingTimeout(15*time.Second)),
-			chromedp.Click(sel+` [data-hui-copy] button`, chromedp.ByQuery),
-			chromedp.Poll(`typeof window.__copied === 'string'`, nil, chromedp.WithPollingTimeout(5*time.Second)),
-			chromedp.Evaluate(`window.__copied`, &copied),
-			chromedp.Evaluate(`(() => { const s = getSelection(); s.removeAllRanges();
+			chromedp.WaitVisible(chromedp.CSS(sel+` [data-hui-copy] button`)),
+			chromedp.Evaluate[chromedp.Void](stub),
+			chromedp.Poll[chromedp.Void](`!!(window.__gofastr && window.__gofastr.loadedModules && window.__gofastr.loadedModules['headless-copy'])`, chromedp.WithPollingTimeout(15*time.Second)),
+			chromedp.Click(chromedp.CSS(sel+` [data-hui-copy] button`)),
+			chromedp.Poll[chromedp.Void](`typeof window.__copied === 'string'`, chromedp.WithPollingTimeout(5*time.Second)),
+			chromedptest.EvalInto(`window.__copied`, &copied),
+			chromedptest.EvalInto(`(() => { const s = getSelection(); s.removeAllRanges();
 				s.selectAllChildren(document.querySelector('`+sel+` pre')); return s.toString().replace(/\n+$/, ''); })()`, &selected),
 		); err != nil {
 			t.Fatalf("%s: %v", name, err)
@@ -100,7 +99,7 @@ func TestCodeBlockCopyKeepsBlankLines(t *testing.T) {
 	// The newline each line span now carries must not draw a row of its
 	// own: keep a picture of both blocks for review (go test -artifacts).
 	var shot []byte
-	if err := chromedp.Run(ctx, chromedp.FullScreenshot(&shot, 90)); err != nil {
+	if err := chromedp.Do(ctx, chromedptest.Into(&shot, chromedp.FullScreenshot(90))); err != nil {
 		t.Fatalf("screenshot: %v", err)
 	}
 	if err := os.WriteFile(filepath.Join(t.ArtifactDir(), "codeblocks.png"), shot, 0o600); err != nil {

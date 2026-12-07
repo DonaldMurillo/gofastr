@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"testing"
 
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 	"github.com/chromedp/chromedp"
 )
 
@@ -43,7 +44,7 @@ func TestE2E_ThemeToggleArrivingAsASwapRootIsInitialised(t *testing.T) {
 	if !pollTrue(ctx, controlsLoadedExpr(NavigationBehaviorName)) {
 		t.Fatal("the back-to-top marker never loaded headless-navigation")
 	}
-	if err := chromedp.Run(ctx, chromedp.Click(`#swap`, chromedp.ByID)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Click(chromedp.ID(`swap`))); err != nil {
 		t.Fatalf("clicking the island anchor: %v", err)
 	}
 	// The stored scheme is the default (auto) on a fresh profile, so
@@ -83,15 +84,15 @@ func TestE2E_ChordSkipsRichTextEditors(t *testing.T) {
 		K    int  `json:"k"`
 		Help int  `json:"help"`
 	}
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(press("ed", `key:'/'`), nil),
-		chromedp.Evaluate(`window.__ed = document.activeElement === document.getElementById('ed')`, nil),
-		chromedp.Evaluate(press("tb", `key:'/'`), nil),
-		chromedp.Evaluate(`window.__tb = document.activeElement === document.getElementById('tb')`, nil),
-		chromedp.Evaluate(`document.body.focus(); document.activeElement.blur && document.activeElement.blur();`+
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](press("ed", `key:'/'`)),
+		chromedp.Evaluate[chromedp.Void](`window.__ed = document.activeElement === document.getElementById('ed')`),
+		chromedp.Evaluate[chromedp.Void](press("tb", `key:'/'`)),
+		chromedp.Evaluate[chromedp.Void](`window.__tb = document.activeElement === document.getElementById('tb')`),
+		chromedp.Evaluate[chromedp.Void](`document.body.focus(); document.activeElement.blur && document.activeElement.blur();`+
 			`document.dispatchEvent(new KeyboardEvent('keydown',{key:'K',shiftKey:true,bubbles:true,cancelable:true}));`+
-			`document.dispatchEvent(new KeyboardEvent('keydown',{key:'?',shiftKey:true,bubbles:true,cancelable:true}));`, nil),
-		chromedp.Evaluate(`({ed: window.__ed, tb: window.__tb, k: window.__k||0, help: window.__help||0})`, &got),
+			`document.dispatchEvent(new KeyboardEvent('keydown',{key:'?',shiftKey:true,bubbles:true,cancelable:true}));`),
+		chromedptest.EvalInto(`({ed: window.__ed, tb: window.__tb, k: window.__k||0, help: window.__help||0})`, &got),
 	); err != nil {
 		t.Fatal(err)
 	}

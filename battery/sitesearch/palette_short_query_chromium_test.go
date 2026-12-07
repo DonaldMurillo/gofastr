@@ -46,16 +46,16 @@ func TestPaletteShortQueryCloses(t *testing.T) {
 	server := httptest.NewServer(mux)
 	t.Cleanup(server.Close)
 	ctx := chromedptest.Context(t)
-	if err := chromedp.Run(ctx, chromedp.Navigate(server.URL), chromedp.Poll(`!!window.__gofastr._sitesearch`, nil)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Navigate(server.URL), chromedp.Poll[chromedp.Void](`!!window.__gofastr._sitesearch`)); err != nil {
 		t.Fatal(err)
 	}
 	for _, short := range []string{"x", "!", "𐐀", ""} {
 		var closed bool
-		if err := chromedp.Run(ctx,
-			chromedp.Evaluate(`document.getElementById('q').value = 'cedar'; document.getElementById('q').dispatchEvent(new Event('input', {bubbles: true}))`, nil),
-			chromedp.Poll(`!!document.querySelector('#lb [data-search-result]')`, nil, chromedp.WithPollingTimeout(5*time.Second)),
-			chromedp.Evaluate(`document.getElementById('q').value = `+jsString(short)+`; document.getElementById('q').dispatchEvent(new Event('input', {bubbles: true}))`, nil),
-			chromedp.Evaluate(`document.getElementById('q').getAttribute('aria-expanded') === 'false' && !document.getElementById('q').getAttribute('aria-activedescendant') && document.getElementById('lb').hidden && !document.querySelector('#lb [data-search-result]') && document.querySelector('[data-hui-combobox-status]').textContent === ''`, &closed),
+		if err := chromedp.Do(ctx,
+			chromedp.Evaluate[chromedp.Void](`document.getElementById('q').value = 'cedar'; document.getElementById('q').dispatchEvent(new Event('input', {bubbles: true}))`),
+			chromedp.Poll[chromedp.Void](`!!document.querySelector('#lb [data-search-result]')`, chromedp.WithPollingTimeout(5*time.Second)),
+			chromedp.Evaluate[chromedp.Void](`document.getElementById('q').value = `+jsString(short)+`; document.getElementById('q').dispatchEvent(new Event('input', {bubbles: true}))`),
+			chromedptest.EvalInto(`document.getElementById('q').getAttribute('aria-expanded') === 'false' && !document.getElementById('q').getAttribute('aria-activedescendant') && document.getElementById('lb').hidden && !document.querySelector('#lb [data-search-result]') && document.querySelector('[data-hui-combobox-status]').textContent === ''`, &closed),
 		); err != nil {
 			t.Fatal(err)
 		}
@@ -64,15 +64,15 @@ func TestPaletteShortQueryCloses(t *testing.T) {
 		}
 	}
 	var commands bool
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`(() => {
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](`(() => {
 			const command = document.createElement('li');
 			command.id = 'catalog'; command.setAttribute('role', 'option'); command.textContent = 'Catalog';
 			document.getElementById('lb').append(command);
 			document.getElementById('q').value = 'c';
 			document.getElementById('q').dispatchEvent(new Event('input', {bubbles: true}));
-		})()`, nil),
-		chromedp.Evaluate(`document.getElementById('q').getAttribute('aria-expanded') === 'true' && !document.getElementById('catalog').hidden && document.querySelector('[data-hui-combobox-status]').textContent === '1 results'`, &commands),
+		})()`),
+		chromedptest.EvalInto(`document.getElementById('q').getAttribute('aria-expanded') === 'true' && !document.getElementById('catalog').hidden && document.querySelector('[data-hui-combobox-status]').textContent === '1 results'`, &commands),
 	); err != nil {
 		t.Fatal(err)
 	}

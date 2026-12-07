@@ -70,15 +70,15 @@ func TestWidgetOpenWithOtherCtxRemounts(t *testing.T) {
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
 	var mark string
 	var roots int
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(url),
-		chromedp.WaitVisible(`#ready`, chromedp.ByID),
-		chromedp.Click(`#a`, chromedp.ByID),
-		chromedp.Poll(`(document.getElementById('rowmark') || {}).textContent === '1'`, nil, chromedp.WithPollingTimeout(10*time.Second)),
-		chromedp.Click(`#b`, chromedp.ByID),
+		chromedp.WaitVisible(chromedp.ID(`ready`)),
+		chromedp.Click(chromedp.ID(`a`)),
+		chromedp.Poll[chromedp.Void](`(document.getElementById('rowmark') || {}).textContent === '1'`, chromedp.WithPollingTimeout(10*time.Second)),
+		chromedp.Click(chromedp.ID(`b`)),
 		chromedp.Sleep(600*time.Millisecond),
-		chromedp.Evaluate(`(document.getElementById('rowmark') || {}).textContent || ''`, &mark),
-		chromedp.Evaluate(`document.querySelectorAll('[data-cui-widget="row"]').length`, &roots),
+		chromedptest.EvalInto(`(document.getElementById('rowmark') || {}).textContent || ''`, &mark),
+		chromedptest.EvalInto(`document.querySelectorAll('[data-cui-widget="row"]').length`, &roots),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
@@ -89,14 +89,14 @@ func TestWidgetOpenWithOtherCtxRemounts(t *testing.T) {
 	// and an outside click still closes it.
 	var again string
 	var left int
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`window.__mountedRoot = document.querySelector('[data-cui-widget="row"]'); true`, nil),
-		chromedp.Click(`#b`, chromedp.ByID),
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](`window.__mountedRoot = document.querySelector('[data-cui-widget="row"]'); true`),
+		chromedp.Click(chromedp.ID(`b`)),
 		chromedp.Sleep(300*time.Millisecond),
-		chromedp.Evaluate(`document.querySelector('[data-cui-widget="row"]') === window.__mountedRoot ? 'same' : 'remounted'`, &again),
-		chromedp.Click(`#away`, chromedp.ByID),
+		chromedptest.EvalInto(`document.querySelector('[data-cui-widget="row"]') === window.__mountedRoot ? 'same' : 'remounted'`, &again),
+		chromedp.Click(chromedp.ID(`away`)),
 		chromedp.Sleep(300*time.Millisecond),
-		chromedp.Evaluate(`document.querySelectorAll('[data-cui-widget="row"]').length`, &left),
+		chromedptest.EvalInto(`document.querySelectorAll('[data-cui-widget="row"]').length`, &left),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
@@ -135,17 +135,17 @@ func TestWidgetDismissedAtMountLeavesNoOutsideHandler(t *testing.T) {
 </script>`)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
 	var runs int
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(url),
-		chromedp.WaitVisible(`#ready`, chromedp.ByID),
-		chromedp.Evaluate(`window.__closeAtOnce = true`, nil),
-		chromedp.Click(`#a`, chromedp.ByID),
-		chromedp.Poll(`!!window.__gofastr._widgetCatalog && !window.__gofastr._widgets.row && !!window.__gofastr._chromeCache['row\u00001']`, nil, chromedp.WithPollingTimeout(10*time.Second)),
+		chromedp.WaitVisible(chromedp.ID(`ready`)),
+		chromedp.Evaluate[chromedp.Void](`window.__closeAtOnce = true`),
+		chromedp.Click(chromedp.ID(`a`)),
+		chromedp.Poll[chromedp.Void](`!!window.__gofastr._widgetCatalog && !window.__gofastr._widgets.row && !!window.__gofastr._chromeCache['row\u00001']`, chromedp.WithPollingTimeout(10*time.Second)),
 		chromedp.Sleep(300*time.Millisecond),
-		chromedp.Evaluate(`window.__outsideRuns = 0; true`, nil),
-		chromedp.Click(`#away`, chromedp.ByID),
+		chromedp.Evaluate[chromedp.Void](`window.__outsideRuns = 0; true`),
+		chromedp.Click(chromedp.ID(`away`)),
 		chromedp.Sleep(200*time.Millisecond),
-		chromedp.Evaluate(`window.__outsideRuns`, &runs),
+		chromedptest.EvalInto(`window.__outsideRuns`, &runs),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
@@ -163,14 +163,14 @@ func TestWidgetLateChromeOfEarlierOpenMountsNothing(t *testing.T) {
 	url := ctxSwitchServer(t, "")
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
 	var mark string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(url),
-		chromedp.WaitVisible(`#ready`, chromedp.ByID),
-		chromedp.Poll(`!!window.__gofastr._widgetCatalog && !!window.__gofastr._mountByName`, nil, chromedp.WithPollingTimeout(10*time.Second)),
+		chromedp.WaitVisible(chromedp.ID(`ready`)),
+		chromedp.Poll[chromedp.Void](`!!window.__gofastr._widgetCatalog && !!window.__gofastr._mountByName`, chromedp.WithPollingTimeout(10*time.Second)),
 		// One turn, so both opens start before either chrome lands.
-		chromedp.Evaluate(`document.getElementById('s').click(); document.getElementById('t').click(); true`, nil),
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('s').click(); document.getElementById('t').click(); true`),
 		chromedp.Sleep(1600*time.Millisecond),
-		chromedp.Evaluate(`[...document.querySelectorAll('#rowmark')].map((n) => n.textContent).join(',')`, &mark),
+		chromedptest.EvalInto(`[...document.querySelectorAll('#rowmark')].map((n) => n.textContent).join(',')`, &mark),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
