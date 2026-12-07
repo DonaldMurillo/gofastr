@@ -264,7 +264,8 @@ func TestSignalRightAfterTheLockLeavesNoLock(t *testing.T) {
 
 // hangingGo puts a go on PATH that marks the given file and sleeps when
 // its arguments contain hang, and runs the real go otherwise; the sleep is
-// a child, so it holds the output pipe after the script is killed.
+// a child, started before the marker is written, so it holds the output
+// pipe whenever the test cancels and after the script is killed.
 func hangingGo(t *testing.T, hang, marker string) {
 	t.Helper()
 	real, err := exec.LookPath("go")
@@ -273,7 +274,7 @@ func hangingGo(t *testing.T, hang, marker string) {
 	}
 	dir := t.TempDir()
 	script := "#!/bin/sh\ncase \"$*\" in *'" + hang + "'*) ;; *) exec '" + real + "' \"$@\" ;; esac\n" +
-		"echo started > '" + marker + "'\nsleep 60\n"
+		"sleep 60 &\necho \"$!\" > '" + marker + "'\nwait\n"
 	if err := os.WriteFile(filepath.Join(dir, "go"), []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
