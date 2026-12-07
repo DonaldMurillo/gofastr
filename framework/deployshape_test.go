@@ -171,6 +171,11 @@ func TestDeployShapeReplicasNeedASecret(t *testing.T) {
 	if err := api.checkDeployShape(context.Background(), true); err != nil {
 		t.Fatalf("an app that signs nothing with the secret was refused: %v", err)
 	}
+	worker := shapeApp(t, nil, &logs, shape, WithRole(RoleWorker))
+	worker.Mount(shapeSessionHost{})
+	if err := worker.checkDeployShape(context.Background(), true); err != nil {
+		t.Fatalf("worker replicas, which serve no UI sessions, were refused: %v", err)
+	}
 }
 
 func TestDeployShapeWarnsWithoutFanout(t *testing.T) {
@@ -371,5 +376,28 @@ func TestDeployShapeEarlyPassChecksOnlyTheDatabase(t *testing.T) {
 	app.RegisterBattery(shapeStoreBattery{ready: &ready})
 	if code, stderr := shapeMigrate(t, app); code != 0 {
 		t.Fatalf("the early pass judged a battery before its Init: exit %d, stderr %q", code, stderr)
+	}
+}
+
+type sliceChecker struct{ v any }
+
+func (sliceChecker) CheckDeployShape(DeployShape) []DeployFinding { return nil }
+
+func TestDeployShapeCheckersWithUncomparableValues(t *testing.T) {
+	var logs bytes.Buffer
+	app := shapeApp(t, nil, &logs, WithDeployShape(DeployShape{Replicas: 1}))
+	app.AddDeployShapeChecker(sliceChecker{v: []int{1}})
+	app.AddDeployShapeChecker(sliceChecker{v: []int{1}})
+	if got := len(app.deployShapeCheckers()); got != 2 {
+		t.Fatalf("%d checkers, want 2", got)
+	}
+}
+
+func TestDeployShapeOptionHidesABadVariable(t *testing.T) {
+	t.Setenv("GOFASTR_REPLICAS", "two")
+	t.Setenv("GOFASTR_DISK", "tmpfs")
+	got, err := resolveDeployShape(DeployShape{Replicas: 1, Disk: DiskPersistent}, true)
+	if err != nil || got.Replicas != 1 || got.Disk != DiskPersistent {
+		t.Fatalf("an option that sets both fields failed on their variables: %+v, %v", got, err)
 	}
 }
