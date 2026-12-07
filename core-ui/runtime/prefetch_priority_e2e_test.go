@@ -22,8 +22,35 @@ import (
 func TestPrefetchPriorityFollowsIntent(t *testing.T) {
 	srv, _ := newPreloadSite(t)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
-	var mu sync.Mutex
-	prio := map[string]string{}
+	prio := listenPrefetchPriorities(ctx)
+	mustDof(t, ctx, "chromedp",
+		chromedptest.Send(network.Enable, network.EnableParams{}),
+		chromedp.Navigate(srv.URL+"/hub"),
+		chromedp.WaitVisible(chromedp.ID(`hub-screen`)),
+		prio.seen("/eager"),
+		chromedp.Poll[chromedp.Void](`!!window.__gofastr?.loadedModules?.preload`),
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('to-detail').dispatchEvent(new PointerEvent('pointerover', {bubbles: true}))`),
+		prio.seen("/detail"),
+	)
+	eager, _ := prio.get("/eager")
+	hover, _ := prio.get("/detail")
+	if !strings.Contains(eager, "Low") {
+		t.Errorf("eager prefetch priority = %q, want Low or VeryLow", eager)
+	}
+	if strings.Contains(hover, "Low") {
+		t.Errorf("hover prefetch priority = %q; a hover is about to be a click and must not yield", hover)
+	}
+}
+
+// prefetchPriorities records the initial priority of each prefetch
+// request, by path.
+type prefetchPriorities struct {
+	mu   sync.Mutex
+	prio map[string]string
+}
+
+func listenPrefetchPriorities(ctx context.Context) *prefetchPriorities {
+	p := &prefetchPriorities{prio: map[string]string{}}
 	chromedp.Listen(ctx, func(ev any) {
 		e, ok := ev.(*network.EventRequestWillBeSent)
 		if !ok {
@@ -36,47 +63,34 @@ func TestPrefetchPriorityFollowsIntent(t *testing.T) {
 		if err != nil {
 			return
 		}
-		mu.Lock()
-		prio[u.Path] = string(e.Request.InitialPriority)
-		mu.Unlock()
+		p.mu.Lock()
+		p.prio[u.Path] = string(e.Request.InitialPriority)
+		p.mu.Unlock()
 	})
-	seen := func(path string) chromedp.Action[chromedp.Void] {
-		return chromedp.Func(func(ctx context.Context, _ *chromedp.Target) error {
-			for {
-				mu.Lock()
-				_, ok := prio[path]
-				mu.Unlock()
-				if ok {
-					return nil
-				}
-				select {
-				case <-ctx.Done():
-					return fmt.Errorf("no prefetch of %s: %w", path, ctx.Err())
-				case <-time.After(50 * time.Millisecond):
-				}
+	return p
+}
+
+func (p *prefetchPriorities) get(path string) (string, bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	v, ok := p.prio[path]
+	return v, ok
+}
+
+// seen waits, as a step of chromedp.Do, for a prefetch of path.
+func (p *prefetchPriorities) seen(path string) chromedp.Action[chromedp.Void] {
+	return chromedp.Func(func(ctx context.Context, _ *chromedp.Target) error {
+		for {
+			if _, ok := p.get(path); ok {
+				return nil
 			}
-		})
-	}
-	if err := chromedp.Do(ctx,
-		chromedptest.Send(network.Enable, network.EnableParams{}),
-		chromedp.Navigate(srv.URL+"/hub"),
-		chromedp.WaitVisible(chromedp.ID(`hub-screen`)),
-		seen("/eager"),
-		chromedp.Poll[chromedp.Void](`!!window.__gofastr?.loadedModules?.preload`),
-		chromedp.Evaluate[chromedp.Void](`document.getElementById('to-detail').dispatchEvent(new PointerEvent('pointerover', {bubbles: true}))`),
-		seen("/detail"),
-	); err != nil {
-		t.Fatalf("chromedp: %v", err)
-	}
-	mu.Lock()
-	defer mu.Unlock()
-	eager, hover := prio["/eager"], prio["/detail"]
-	if !strings.Contains(eager, "Low") {
-		t.Errorf("eager prefetch priority = %q, want Low or VeryLow", eager)
-	}
-	if strings.Contains(hover, "Low") {
-		t.Errorf("hover prefetch priority = %q; a hover is about to be a click and must not yield", hover)
-	}
+			select {
+			case <-ctx.Done():
+				return fmt.Errorf("no prefetch of %s: %w", path, ctx.Err())
+			case <-time.After(50 * time.Millisecond):
+			}
+		}
+	})
 }
 
 // A poll is background freshness: its fetch asks for a low priority so
@@ -143,39 +157,15 @@ func TestWidgetPollFetchIsLowPriority(t *testing.T) {
 		},
 	})
 	ctx := chromedptest.Context(t)
-	var mu sync.Mutex
-	var prios []string
-	chromedp.Listen(ctx, func(ev any) {
-		if e, ok := ev.(*network.EventRequestWillBeSent); ok && strings.HasSuffix(e.Request.URL, "/poller/state") {
-			mu.Lock()
-			prios = append(prios, string(e.Request.InitialPriority))
-			mu.Unlock()
-		}
-	})
-	if err := chromedp.Do(ctx,
+	reqs := listenStateRequests(ctx)
+	mustDof(t, ctx, "chromedp",
 		chromedptest.Send(network.Enable, network.EnableParams{}),
 		chromedp.Navigate(base+"/"),
-		chromedp.Func(func(ctx context.Context, _ *chromedp.Target) error {
-			for {
-				mu.Lock()
-				n := len(prios)
-				mu.Unlock()
-				if n >= 3 {
-					return nil
-				}
-				select {
-				case <-ctx.Done():
-					return fmt.Errorf("saw %d state requests: %w", n, ctx.Err())
-				case <-time.After(100 * time.Millisecond):
-				}
-			}
+		reqs.await(3, 100*time.Millisecond, func(n int, err error) error {
+			return fmt.Errorf("saw %d state requests: %w", n, err)
 		}),
-	); err != nil {
-		t.Fatalf("chromedp: %v", err)
-	}
-	mu.Lock()
-	ticks := append([]string(nil), prios...)
-	mu.Unlock()
+	)
+	ticks := reqs.snapshot()
 	for i, p := range ticks[1:] {
 		if !strings.Contains(p, "Low") {
 			t.Errorf("scheduled state poll %d priority = %q, want Low or VeryLow (all: %v)", i+1, p, ticks)
@@ -183,29 +173,57 @@ func TestWidgetPollFetchIsLowPriority(t *testing.T) {
 	}
 
 	// pollNow is the refresh after the user's own write: it must not yield.
-	if err := chromedp.Do(ctx,
+	mustDof(t, ctx, "chromedp",
 		chromedp.Evaluate[chromedp.Void](`window.__gofastr._widgets.poller.pollNow()`),
-		chromedp.Func(func(ctx context.Context, _ *chromedp.Target) error {
-			for {
-				mu.Lock()
-				n := len(prios)
-				mu.Unlock()
-				if n > len(ticks) {
-					return nil
-				}
-				select {
-				case <-ctx.Done():
-					return fmt.Errorf("pollNow sent no state request: %w", ctx.Err())
-				case <-time.After(20 * time.Millisecond):
-				}
-			}
+		reqs.await(len(ticks)+1, 20*time.Millisecond, func(_ int, err error) error {
+			return fmt.Errorf("pollNow sent no state request: %w", err)
 		}),
-	); err != nil {
-		t.Fatalf("chromedp: %v", err)
-	}
-	mu.Lock()
-	defer mu.Unlock()
-	if p := prios[len(ticks)]; strings.Contains(p, "Low") {
+	)
+	if p := reqs.snapshot()[len(ticks)]; strings.Contains(p, "Low") {
 		t.Errorf("pollNow state request priority = %q; the refresh after a write must not yield", p)
 	}
+}
+
+// stateRequests records the initial priority of each poller state
+// request, in order.
+type stateRequests struct {
+	mu    sync.Mutex
+	prios []string
+}
+
+func listenStateRequests(ctx context.Context) *stateRequests {
+	s := &stateRequests{}
+	chromedp.Listen(ctx, func(ev any) {
+		if e, ok := ev.(*network.EventRequestWillBeSent); ok && strings.HasSuffix(e.Request.URL, "/poller/state") {
+			s.mu.Lock()
+			s.prios = append(s.prios, string(e.Request.InitialPriority))
+			s.mu.Unlock()
+		}
+	})
+	return s
+}
+
+func (s *stateRequests) snapshot() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]string(nil), s.prios...)
+}
+
+// await waits, as a step of chromedp.Do, checking every interval, until
+// want state requests have been seen; fail words the error when ctx ends
+// first, given the count seen.
+func (s *stateRequests) await(want int, every time.Duration, fail func(n int, err error) error) chromedp.Action[chromedp.Void] {
+	return chromedp.Func(func(ctx context.Context, _ *chromedp.Target) error {
+		for {
+			n := len(s.snapshot())
+			if n >= want {
+				return nil
+			}
+			select {
+			case <-ctx.Done():
+				return fail(n, ctx.Err())
+			case <-time.After(every):
+			}
+		}
+	})
 }

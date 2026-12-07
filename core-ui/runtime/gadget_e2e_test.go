@@ -321,45 +321,49 @@ func TestPrefetchAttrRejectsForeignModule(t *testing.T) {
 		{"happy-path", `poll`},          // real module; the loader must still work (menu and its kin retired)
 	}
 	for _, tc := range cases {
-		t.Run(tc.label, func(t *testing.T) {
-			g := startGadgetServer(t, `[]`, `<div id="host"></div>`)
+		t.Run(tc.label, func(t *testing.T) { prefetchAttrStaysInRuntime(t, tc.label, tc.attr) })
+	}
+}
 
-			ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
-			var pwned, other, pollLoaded bool
-			if err := chromedp.Do(ctx,
-				chromedp.Navigate(g.Srv.URL+"/"),
-				chromedp.WaitVisible(chromedp.ID(`ready`)),
-				// Insert AFTER boot, the reachable shape: markup arriving
-				// from an island swap, an RPC innerHTML replacement, or an
-				// SPA page merge.
-				chromedp.Evaluate[chromedp.Void](fmt.Sprintf(
-					`document.getElementById('host').innerHTML = '<div id="pf" data-cui-prefetch="%s" tabindex="0">pf</div>'; true`, tc.attr)),
-				chromedp.Sleep(150*time.Millisecond),
-				chromedp.Evaluate[chromedp.Void](`document.getElementById('pf').dispatchEvent(new Event('pointerover', {bubbles: true})); true`),
-				chromedp.Sleep(500*time.Millisecond),
-				chromedptest.EvalInto(`window.__pwned === true`, &pwned),
-				chromedptest.EvalInto(`window.__other === true`, &other),
-				chromedptest.EvalInto(`!!(window.__gofastr && window.__gofastr.loadedModules && window.__gofastr.loadedModules.poll)`, &pollLoaded),
-			); err != nil {
-				t.Fatal(err)
-			}
-			switch tc.label {
-			case "traversal":
-				if pwned || g.EvilJS.Load() > 0 {
-					t.Errorf("SECURITY: [module-src] data-cui-prefetch=%q loaded a foreign script (requests=%d, executed=%v). Attack: attribute traversal normalizes the module URL onto an arbitrary same-origin JS route",
-						tc.attr, g.EvilJS.Load(), pwned)
-				}
-			case "relative-escape":
-				if other || g.OtherJS.Load() > 0 {
-					t.Errorf("SECURITY: [module-src] data-cui-prefetch=%q escaped the runtime-module path (requests=%d, executed=%v)",
-						tc.attr, g.OtherJS.Load(), other)
-				}
-			case "happy-path":
-				if !pollLoaded {
-					t.Errorf("data-cui-prefetch=%q no longer loads the real module 'poll' — a name guard must not reject the emitted shape",
-						tc.attr)
-				}
-			}
-		})
+// prefetchAttrStaysInRuntime hovers a data-cui-prefetch=attr inserted
+// after boot and checks the label case's outcome.
+func prefetchAttrStaysInRuntime(t *testing.T, label, attr string) {
+	g := startGadgetServer(t, `[]`, `<div id="host"></div>`)
+
+	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
+	var pwned, other, pollLoaded bool
+	if err := chromedp.Do(ctx,
+		chromedp.Navigate(g.Srv.URL+"/"),
+		chromedp.WaitVisible(chromedp.ID(`ready`)),
+		// Insert AFTER boot, the reachable shape: markup arriving
+		// from an island swap, an RPC innerHTML replacement, or an
+		// SPA page merge.
+		chromedp.Evaluate[chromedp.Void](fmt.Sprintf(
+			`document.getElementById('host').innerHTML = '<div id="pf" data-cui-prefetch="%s" tabindex="0">pf</div>'; true`, attr)),
+		chromedp.Sleep(150*time.Millisecond),
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('pf').dispatchEvent(new Event('pointerover', {bubbles: true})); true`),
+		chromedp.Sleep(500*time.Millisecond),
+		chromedptest.EvalInto(`window.__pwned === true`, &pwned),
+		chromedptest.EvalInto(`window.__other === true`, &other),
+		chromedptest.EvalInto(`!!(window.__gofastr && window.__gofastr.loadedModules && window.__gofastr.loadedModules.poll)`, &pollLoaded),
+	); err != nil {
+		t.Fatal(err)
+	}
+	switch label {
+	case "traversal":
+		if pwned || g.EvilJS.Load() > 0 {
+			t.Errorf("SECURITY: [module-src] data-cui-prefetch=%q loaded a foreign script (requests=%d, executed=%v). Attack: attribute traversal normalizes the module URL onto an arbitrary same-origin JS route",
+				attr, g.EvilJS.Load(), pwned)
+		}
+	case "relative-escape":
+		if other || g.OtherJS.Load() > 0 {
+			t.Errorf("SECURITY: [module-src] data-cui-prefetch=%q escaped the runtime-module path (requests=%d, executed=%v)",
+				attr, g.OtherJS.Load(), other)
+		}
+	case "happy-path":
+		if !pollLoaded {
+			t.Errorf("data-cui-prefetch=%q no longer loads the real module 'poll' — a name guard must not reject the emitted shape",
+				attr)
+		}
 	}
 }

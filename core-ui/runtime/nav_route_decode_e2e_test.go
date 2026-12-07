@@ -22,12 +22,63 @@ import (
 // sides, and the lookup must not throw on it: /things has no document
 // scripts, so a lookup that throws turns its partial swap into a load.
 func TestRouteLookupDecodesSegment(t *testing.T) {
+	s := newRouteDecodeSite(t)
+
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	var sameAfterEnc, sameAfterBad bool
+	var errs string
+	mustDof(t, ctx, "chromedp",
+		chromedp.Navigate(s.srv.URL+"/orders/12"),
+		chromedp.WaitVisible(chromedp.ID(`screen-12`)),
+		chromedp.Poll[chromedp.Void](`window.__cap === true`, chromedp.WithPollingTimeout(10*time.Second)),
+		chromedp.Evaluate[chromedp.Void](`window.__sameDoc = true; window.__errs = []; window.addEventListener('error', function (e) { window.__errs.push(String(e.message)); }); true`),
+		// %33%34 is 34: the int route, same scripts, a partial swap.
+		chromedp.Click(chromedp.ID(`to-enc`)),
+		chromedp.WaitVisible(chromedp.ID(`screen-34`)),
+		chromedptest.EvalInto(`window.__sameDoc === true`, &sameAfterEnc),
+		chromedptest.EvalInto(`(window.__errs || []).join('; ')`, &errs),
+	)
+	s.mu.Lock()
+	encPartials := s.partials["%33%34"]
+	s.mu.Unlock()
+	if !sameAfterEnc || encPartials != 1 {
+		t.Fatalf("/orders/12 → /orders/%%33%%34 reloaded the document (partials %d), want a partial swap: the client tested the raw segment against :id:int", encPartials)
+	}
+	if errs != "" {
+		t.Fatalf("navigation threw: %s", errs)
+	}
+	mustDof(t, ctx, "chromedp",
+		chromedp.Navigate(s.srv.URL+"/things/1"),
+		chromedp.WaitVisible(chromedp.ID(`screen-1`)),
+		chromedp.Poll[chromedp.Void](`!!(window.__gofastr && window.__gofastr.loadModule)`, chromedp.WithPollingTimeout(10*time.Second)),
+		chromedp.Evaluate[chromedp.Void](`window.__sameDoc = true`),
+		// x%E0%A4 does not decode: the slug route, the same document.
+		chromedp.Click(chromedp.ID(`to-bad`)),
+		chromedp.WaitVisible(chromedp.ID(`screen-slug`)),
+		chromedptest.EvalInto(`window.__sameDoc === true`, &sameAfterBad),
+	)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !sameAfterBad || s.partials["x%E0%A4"] != 1 {
+		t.Errorf("/things/1 → /things/x%%E0%%A4 reloaded the document (partials %v), want a partial swap: the lookup threw on a malformed escape", s.partials)
+	}
+}
+
+// routeDecodeSite serves /orders/ and /things/ pages, each with an int
+// and a slug route, counting partial requests by raw segment.
+type routeDecodeSite struct {
+	srv      *httptest.Server
+	mu       sync.Mutex
+	partials map[string]int
+}
+
+func newRouteDecodeSite(t *testing.T) *routeDecodeSite {
+	t.Helper()
 	js, err := RuntimeJS()
 	if err != nil {
 		t.Fatal(err)
 	}
-	var mu sync.Mutex
-	partials := map[string]int{}
+	s := &routeDecodeSite{partials: map[string]int{}}
 	routes := `<script type="application/json" id="gofastr-routes">[` +
 		`{"path":"/orders/:id:int","docScripts":["/cap.js"]},{"path":"/orders/:slug"},` +
 		`{"path":"/things/:id:int"},{"path":"/things/:slug"}]</script>`
@@ -58,9 +109,9 @@ func TestRouteLookupDecodesSegment(t *testing.T) {
 		body := `<h1 id="screen-` + id + `">` + id + `</h1>` + links
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		if r.Header.Get("X-Gofastr-Navigate") == "1" {
-			mu.Lock()
-			partials[raw]++
-			mu.Unlock()
+			s.mu.Lock()
+			s.partials[raw]++
+			s.mu.Unlock()
 			w.Header().Set("X-Gofastr-Partial", "true")
 			fmt.Fprint(w, body)
 			return
@@ -75,49 +126,7 @@ func TestRouteLookupDecodesSegment(t *testing.T) {
 	}
 	mux.HandleFunc("/orders/", page)
 	mux.HandleFunc("/things/", page)
-	srv := httptest.NewServer(mux)
-	t.Cleanup(srv.Close)
-
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
-	var sameAfterEnc, sameAfterBad bool
-	var errs string
-	if err := chromedp.Do(ctx,
-		chromedp.Navigate(srv.URL+"/orders/12"),
-		chromedp.WaitVisible(chromedp.ID(`screen-12`)),
-		chromedp.Poll[chromedp.Void](`window.__cap === true`, chromedp.WithPollingTimeout(10*time.Second)),
-		chromedp.Evaluate[chromedp.Void](`window.__sameDoc = true; window.__errs = []; window.addEventListener('error', function (e) { window.__errs.push(String(e.message)); }); true`),
-		// %33%34 is 34: the int route, same scripts, a partial swap.
-		chromedp.Click(chromedp.ID(`to-enc`)),
-		chromedp.WaitVisible(chromedp.ID(`screen-34`)),
-		chromedptest.EvalInto(`window.__sameDoc === true`, &sameAfterEnc),
-		chromedptest.EvalInto(`(window.__errs || []).join('; ')`, &errs),
-	); err != nil {
-		t.Fatalf("chromedp: %v", err)
-	}
-	mu.Lock()
-	encPartials := partials["%33%34"]
-	mu.Unlock()
-	if !sameAfterEnc || encPartials != 1 {
-		t.Fatalf("/orders/12 → /orders/%%33%%34 reloaded the document (partials %d), want a partial swap: the client tested the raw segment against :id:int", encPartials)
-	}
-	if errs != "" {
-		t.Fatalf("navigation threw: %s", errs)
-	}
-	if err := chromedp.Do(ctx,
-		chromedp.Navigate(srv.URL+"/things/1"),
-		chromedp.WaitVisible(chromedp.ID(`screen-1`)),
-		chromedp.Poll[chromedp.Void](`!!(window.__gofastr && window.__gofastr.loadModule)`, chromedp.WithPollingTimeout(10*time.Second)),
-		chromedp.Evaluate[chromedp.Void](`window.__sameDoc = true`),
-		// x%E0%A4 does not decode: the slug route, the same document.
-		chromedp.Click(chromedp.ID(`to-bad`)),
-		chromedp.WaitVisible(chromedp.ID(`screen-slug`)),
-		chromedptest.EvalInto(`window.__sameDoc === true`, &sameAfterBad),
-	); err != nil {
-		t.Fatalf("chromedp: %v", err)
-	}
-	mu.Lock()
-	defer mu.Unlock()
-	if !sameAfterBad || partials["x%E0%A4"] != 1 {
-		t.Errorf("/things/1 → /things/x%%E0%%A4 reloaded the document (partials %v), want a partial swap: the lookup threw on a malformed escape", partials)
-	}
+	s.srv = httptest.NewServer(mux)
+	t.Cleanup(s.srv.Close)
+	return s
 }

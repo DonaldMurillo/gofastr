@@ -39,7 +39,7 @@ func TestInterceptGuardsUnsupportedModal(t *testing.T) {
 		t.Run(key, func(t *testing.T) {
 			server := startInterceptStackServer(t)
 			ctx := chromedptest.Context(t)
-			if err := chromedp.Do(ctx, chromedp.Navigate(server.srv.URL+"/list"),
+			mustDo(t, ctx, chromedp.Navigate(server.srv.URL+"/list"),
 				chromedp.Click("#to-a"), chromedp.WaitVisible("#rec-a"),
 				chromedp.Evaluate[chromedp.Void](`(()=>{
 const query=document.querySelector.bind(document);
@@ -47,9 +47,7 @@ document.querySelector=selector=>{if(selector.includes(':modal')) throw new DOME
 const pane=document.getElementById('rec-a').parentElement;
 window.paneItems=[...pane.querySelectorAll(__gofastr._focusSel)].filter(item=>item.offsetParent!==null);
 window.paneItems[window.paneItems.length-1].focus();
-})()`)); err != nil {
-				t.Fatal(err)
-			}
+})()`))
 			var handled bool
 			expression := `(()=>{
 const key=` + fmt.Sprintf("%q", key) + `,reverse=key==='ShiftTab';
@@ -58,16 +56,12 @@ const event=new KeyboardEvent('keydown',{key:reverse?'Tab':key,shiftKey:reverse,
 document.activeElement.dispatchEvent(event);
 return event.defaultPrevented && (key==='Escape' || document.activeElement===window.paneItems[reverse?window.paneItems.length-1:0]);
 })()`
-			if err := chromedp.Do(ctx, chromedptest.EvalInto(expression, &handled)); err != nil {
-				t.Fatal(err)
-			}
+			mustDo(t, ctx, chromedptest.EvalInto(expression, &handled))
 			if !handled {
 				t.Fatalf("%s was not handled when :modal rejects", key)
 			}
 			if key == "Escape" {
-				if err := chromedp.Do(ctx, chromedp.Poll[chromedp.Void](`!document.getElementById('rec-a')`, chromedp.WithPollingTimeout(3*time.Second))); err != nil {
-					t.Fatal(err)
-				}
+				mustDo(t, ctx, chromedp.Poll[chromedp.Void](`!document.getElementById('rec-a')`, chromedp.WithPollingTimeout(3*time.Second)))
 			}
 		})
 	}

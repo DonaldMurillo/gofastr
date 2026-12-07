@@ -82,6 +82,21 @@ func stringsNavPartial(lang, strs, id, next string) string {
 }
 
 func TestNavSwapsRuntimeStrings(t *testing.T) {
+	srv := stringsNavServer(t)
+	for _, base := range []string{"/s", "/k", "/e", "/f"} {
+		stringsNavFlips(t, srv, base)
+	}
+	for _, base := range []string{"/g", "/h"} {
+		stringsNavChain(t, srv, base)
+	}
+}
+
+const stringsNavProbe = `__gofastr.say('runtime.load_failed', 'Could not load {{path}}', {path: '/x'})`
+
+// stringsNavServer serves en and es pages under /s, /e, /k, /f, /g and
+// /h, each base with its own layer keys.
+func stringsNavServer(t *testing.T) *httptest.Server {
+	t.Helper()
 	js, err := RuntimeJS()
 	if err != nil {
 		t.Fatal(err)
@@ -123,61 +138,66 @@ func TestNavSwapsRuntimeStrings(t *testing.T) {
 	mux.HandleFunc("/h/en2", shell("l:h-es", "en", "", "h-en2", "/h/es"))
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
+	return srv
+}
 
-	const probe = `__gofastr.say('runtime.load_failed', 'Could not load {{path}}', {path: '/x'})`
-	for _, base := range []string{"/s", "/k", "/e", "/f"} {
-		ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
-		var en1, es, en2, esBack, errEN, errES string
-		id := base[1:]
-		if err := chromedp.Do(ctx,
-			chromedp.Navigate(srv.URL+base+"/en"),
-			chromedp.WaitVisible(chromedp.ID(`#`+id+`-en`)),
-			chromedptest.EvalInto(probe, &en1),
-			chromedptest.EvalInto(rpcErrProbe, &errEN),
-			chromedp.Click(chromedp.ID(`#go-`+id+`-en`)),
-			chromedp.WaitVisible(chromedp.ID(`#`+id+`-es`)),
-			chromedptest.EvalInto(probe, &es),
-			chromedptest.EvalInto(rpcErrProbe, &errES),
-			chromedp.Click(chromedp.ID(`#go-`+id+`-es`)),
-			chromedp.WaitVisible(chromedp.ID(`#`+id+`-en`)),
-			chromedptest.EvalInto(probe, &en2),
-			chromedp.NavigateBack(),
-			chromedp.WaitVisible(chromedp.ID(`#`+id+`-es`)),
-			chromedptest.EvalInto(probe, &esBack),
-		); err != nil {
-			t.Fatalf("%s: chromedp: %v", base, err)
-		}
-		if en1 != "Could not load /x" || es != "No se pudo cargar /x" || en2 != "Could not load /x" || esBack != es {
-			t.Errorf("%s: say across en → es → en → back = %q / %q / %q / %q", base, en1, es, en2, esBack)
-		}
-		if errEN != "Request failed (500) \u2014 boom" || errES != "Error en la solicitud (500) \u2014 boom" {
-			t.Errorf("%s: failed-RPC signal text en / es = %q / %q", base, errEN, errES)
-		}
+// stringsNavFlips follows links en → es → en, then Back, under base and
+// checks the runtime strings follow each page's language.
+func stringsNavFlips(t *testing.T, srv *httptest.Server, base string) {
+	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
+	var en1, es, en2, esBack, errEN, errES string
+	id := base[1:]
+	if err := chromedp.Do(ctx,
+		chromedp.Navigate(srv.URL+base+"/en"),
+		chromedp.WaitVisible(chromedp.ID(`#`+id+`-en`)),
+		chromedptest.EvalInto(stringsNavProbe, &en1),
+		chromedptest.EvalInto(rpcErrProbe, &errEN),
+		chromedp.Click(chromedp.ID(`#go-`+id+`-en`)),
+		chromedp.WaitVisible(chromedp.ID(`#`+id+`-es`)),
+		chromedptest.EvalInto(stringsNavProbe, &es),
+		chromedptest.EvalInto(rpcErrProbe, &errES),
+		chromedp.Click(chromedp.ID(`#go-`+id+`-es`)),
+		chromedp.WaitVisible(chromedp.ID(`#`+id+`-en`)),
+		chromedptest.EvalInto(stringsNavProbe, &en2),
+		chromedp.NavigateBack(),
+		chromedp.WaitVisible(chromedp.ID(`#`+id+`-es`)),
+		chromedptest.EvalInto(stringsNavProbe, &esBack),
+	); err != nil {
+		t.Fatalf("%s: chromedp: %v", base, err)
 	}
-	for _, base := range []string{"/g", "/h"} {
-		ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
-		id := base[1:]
-		step := func(path, want string, out *string) chromedp.Action[chromedp.Void] {
-			return chromedp.Steps(
-				chromedp.Evaluate[chromedp.Void](`__gofastr.navigate('`+base+path+`')`),
-				chromedp.WaitVisible(chromedp.ID(`#`+id+want)),
-				chromedptest.EvalInto(probe, out),
-			)
-		}
-		var en1, es, enMid, en2, esAgain string
-		if err := chromedp.Do(ctx,
-			chromedp.Navigate(srv.URL+base+"/en"),
-			chromedp.WaitVisible(chromedp.ID(`#`+id+`-en`)),
-			chromedptest.EvalInto(probe, &en1),
-			step("/es", "-es", &es),
-			step("/en", "-en", &enMid),
-			step("/en2", "-en2", &en2),
-			step("/es", "-es", &esAgain),
-		); err != nil {
-			t.Fatalf("%s: chromedp: %v", base, err)
-		}
-		if es != "No se pudo cargar /x" || en2 != "Could not load /x" || esAgain != es {
-			t.Errorf("%s: say across en → es → en → en2 → es = %q / %q / %q / %q / %q", base, en1, es, enMid, en2, esAgain)
-		}
+	if en1 != "Could not load /x" || es != "No se pudo cargar /x" || en2 != "Could not load /x" || esBack != es {
+		t.Errorf("%s: say across en → es → en → back = %q / %q / %q / %q", base, en1, es, en2, esBack)
+	}
+	if errEN != "Request failed (500) \u2014 boom" || errES != "Error en la solicitud (500) \u2014 boom" {
+		t.Errorf("%s: failed-RPC signal text en / es = %q / %q", base, errEN, errES)
+	}
+}
+
+// stringsNavChain navigates en → es → en → en2 → es under base and checks
+// the runtime strings follow each page's language.
+func stringsNavChain(t *testing.T, srv *httptest.Server, base string) {
+	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
+	id := base[1:]
+	step := func(path, want string, out *string) chromedp.Action[chromedp.Void] {
+		return chromedp.Steps(
+			chromedp.Evaluate[chromedp.Void](`__gofastr.navigate('`+base+path+`')`),
+			chromedp.WaitVisible(chromedp.ID(`#`+id+want)),
+			chromedptest.EvalInto(stringsNavProbe, out),
+		)
+	}
+	var en1, es, enMid, en2, esAgain string
+	if err := chromedp.Do(ctx,
+		chromedp.Navigate(srv.URL+base+"/en"),
+		chromedp.WaitVisible(chromedp.ID(`#`+id+`-en`)),
+		chromedptest.EvalInto(stringsNavProbe, &en1),
+		step("/es", "-es", &es),
+		step("/en", "-en", &enMid),
+		step("/en2", "-en2", &en2),
+		step("/es", "-es", &esAgain),
+	); err != nil {
+		t.Fatalf("%s: chromedp: %v", base, err)
+	}
+	if es != "No se pudo cargar /x" || en2 != "Could not load /x" || esAgain != es {
+		t.Errorf("%s: say across en → es → en → en2 → es = %q / %q / %q / %q / %q", base, en1, es, enMid, en2, esAgain)
 	}
 }

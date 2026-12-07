@@ -328,12 +328,10 @@ func idListHas(ids []string, want string) bool {
 func TestInterceptStacksFourLayersThenRefuses(t *testing.T) {
 	s := startInterceptStackServer(t)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
-	if err := chromedp.Do(ctx,
+	mustDof(t, ctx, "run",
 		chromedp.Navigate(s.srv.URL+"/list"),
 		chromedp.WaitVisible(chromedp.ID(`to-a`)),
-	); err != nil {
-		t.Fatalf("run: %v", err)
-	}
+	)
 
 	// Four layers deep. Lower layers keep their DOM (unsaved edits in
 	// the record's note input survive) and go inert + aria-hidden; only
@@ -342,9 +340,7 @@ func TestInterceptStacksFourLayersThenRefuses(t *testing.T) {
 	if !interceptWait(ctx, `!!document.getElementById('rec-a')`) {
 		t.Fatal("layer 1 never mounted")
 	}
-	if err := chromedp.Do(ctx, chromedp.SetValue(chromedp.ID(`rec-note`), "unsaved")); err != nil {
-		t.Fatalf("set note: %v", err)
-	}
+	mustDof(t, ctx, "set note", chromedp.SetValue(chromedp.ID(`rec-note`), "unsaved"))
 	want := []string{"rec-a", "rel-r1", "deep-d1", "deepest-x1"}
 	for i := 1; i < len(want); i++ {
 		stackStep(t, ctx, i)
@@ -352,21 +348,20 @@ func TestInterceptStacksFourLayersThenRefuses(t *testing.T) {
 			t.Fatalf("layer %d never mounted", i+1)
 		}
 	}
+	interceptCheckFourLayers(t, ctx, want)
+	interceptFifthOpenRefused(t, ctx, s)
+}
+
+// interceptCheckFourLayers checks the stack holds the want layers, each
+// under the top inert and aria-hidden, over the list page, with the
+// first layer's edits kept and focus on the top layer.
+func interceptCheckFourLayers(t *testing.T, ctx context.Context, want []string) {
+	t.Helper()
 	snap := readStack(ctx)
 	if len(snap.Layers) != 4 {
 		t.Fatalf("want 4 layers, got %d (%s)", len(snap.Layers), snap.URL)
 	}
-	for i, id := range want {
-		if !idListHas(snap.Layers[i].IDs, id) {
-			t.Errorf("layer %d holds %v, want %s", i+1, snap.Layers[i].IDs, id)
-		}
-		if i < 3 && !snap.Layers[i].Inert {
-			t.Errorf("layer %d must be inert under the open top layer", i+1)
-		}
-		if i < 3 && snap.Layers[i].AriaHidden != "true" {
-			t.Errorf("layer %d must carry aria-hidden under the open top layer", i+1)
-		}
-	}
+	interceptCheckLayers(t, snap, want)
 	if snap.Layers[3].Inert {
 		t.Error("the top layer must never be inert")
 	}
@@ -380,17 +375,36 @@ func TestInterceptStacksFourLayersThenRefuses(t *testing.T) {
 	if snap.Focus == "BODY" || snap.Focus == "" {
 		t.Error("the top layer must take focus")
 	}
+}
 
-	// A fifth open is refused: a toast says why, nothing is fetched, and
-	// the stack, the URL and every layer's content stay as they were.
-	before := len(s.overlayFroms())
-	if err := chromedp.Do(ctx, chromedp.Click(chromedp.ID("x-to-beyond"))); err != nil {
-		t.Fatalf("click beyond: %v", err)
+// interceptCheckLayers checks each layer of snap holds its want id, and
+// each under the top is inert and aria-hidden.
+func interceptCheckLayers(t *testing.T, snap stackSnapshot, want []string) {
+	t.Helper()
+	for i, id := range want {
+		if !idListHas(snap.Layers[i].IDs, id) {
+			t.Errorf("layer %d holds %v, want %s", i+1, snap.Layers[i].IDs, id)
+		}
+		if i < 3 && !snap.Layers[i].Inert {
+			t.Errorf("layer %d must be inert under the open top layer", i+1)
+		}
+		if i < 3 && snap.Layers[i].AriaHidden != "true" {
+			t.Errorf("layer %d must carry aria-hidden under the open top layer", i+1)
+		}
 	}
+}
+
+// interceptFifthOpenRefused checks a fifth open is refused: a toast says
+// why, nothing is fetched, and the stack, the URL and every layer's
+// content stay as they were.
+func interceptFifthOpenRefused(t *testing.T, ctx context.Context, s *interceptStackServer) {
+	t.Helper()
+	before := len(s.overlayFroms())
+	mustDof(t, ctx, "click beyond", chromedp.Click(chromedp.ID("x-to-beyond")))
 	if !interceptWait(ctx, `/panels is the limit/.test(document.body.textContent)`) {
 		t.Fatal("the refused fifth open showed no toast")
 	}
-	snap = readStack(ctx)
+	snap := readStack(ctx)
 	if len(snap.Layers) != 4 || snap.URL != "/deepest/x1" {
 		t.Fatalf("a refused open changed the stack: %d layers at %q", len(snap.Layers), snap.URL)
 	}
