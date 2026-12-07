@@ -47,7 +47,7 @@ type FormAnswer struct {
 type formCallKey struct{}
 type formCall struct {
 	name      string
-	args      map[string]any
+	args      json.RawMessage
 	meta      json.RawMessage
 	responses json.RawMessage
 	state     string
