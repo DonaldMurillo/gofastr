@@ -2,6 +2,9 @@ package store
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
+	"math"
 	"strings"
 	"testing"
 )
@@ -106,6 +109,164 @@ func TestDuplicateConflictingDefaultPanics(t *testing.T) {
 	New("a").String("b", "DIFFERENT")
 }
 
+func TestJSONDefaultSnapshot(t *testing.T) {
+	for _, source := range []string{"caller", "Default", "Value", "ResolveSeed"} {
+		t.Run(source, func(t *testing.T) {
+			resetForTest()
+			def := map[string][]string{"theme": {"original"}}
+			sl := JSON(New("prefs"), "settings", def)
+			ctx := context.Background()
+			readSeed := func() map[string][]string {
+				v := ResolveSeed(ctx, []string{sl.Name()})[sl.Name()]
+				m, ok := v.(map[string][]string)
+				if !ok {
+					t.Fatalf("seed has type %T, want map[string][]string", v)
+				}
+				return m
+			}
+			switch source {
+			case "Default":
+				def = sl.Default()
+			case "Value":
+				def = sl.Value(ctx)
+			case "ResolveSeed":
+				def = readSeed()
+			}
+			def["theme"][0] = "edited"
+			if got := sl.Default()["theme"][0]; got != "original" {
+				t.Errorf("Default theme after %s mutation = %q, want original", source, got)
+			}
+			if got := readSeed()["theme"][0]; got != "original" {
+				t.Errorf("seed theme after %s mutation = %q, want original", source, got)
+			}
+		})
+	}
+}
+
+type withCallback struct {
+	Theme    string
+	Callback func() string `json:"-"`
+}
+
+type receiver struct{ v string }
+
+func (r *receiver) Value() string { return r.v }
+
+func capture(v string) func() string { return func() string { return v } }
+
+func callbackA() string { return "a" }
+
+func TestJSONRedeclareComparesDeclaredValues(t *testing.T) {
+	shared := &withCallback{Theme: "dark", Callback: callbackA}
+	sharedSlice := []withCallback{*shared}
+	nanMap := map[string]float64{"x": math.NaN()}
+	nanPtr := &struct{ F float64 }{math.NaN()}
+	cyclic := map[string]any{"k": 1, "cb": callbackA}
+	cyclic["self"] = cyclic
+	otherCyclic := map[string]any{"k": 2, "cb": callbackA}
+	otherCyclic["self"] = otherCyclic
+	a, b := &receiver{"a"}, &receiver{"b"}
+	for _, tt := range []struct {
+		name        string
+		first, next any
+		panics      bool
+	}{
+		{"same pointer with func", shared, shared, false},
+		{"same slice with func", sharedSlice, sharedSlice, false},
+		{"same map holding NaN", nanMap, nanMap, false},
+		{"same pointer holding NaN", nanPtr, nanPtr, false},
+		{"same cyclic map with func", cyclic, cyclic, false},
+		{"equal pointer with func", shared, &withCallback{Theme: "dark", Callback: callbackA}, true},
+		{"closures over other captures", &withCallback{Theme: "dark", Callback: capture("a")}, &withCallback{Theme: "dark", Callback: capture("b")}, true},
+		{"method values on other receivers", &withCallback{Theme: "dark", Callback: a.Value}, &withCallback{Theme: "dark", Callback: b.Value}, true},
+		{"other theme", &withCallback{Theme: "dark"}, &withCallback{Theme: "light"}, true},
+		{"other cyclic map", cyclic, otherCyclic, true},
+		{"nil slice vs empty", []string(nil), []string{}, true},
+		{"other key", map[string]int{"a": 1}, map[string]int{"b": 1}, true},
+		{"nil vs value", nil, map[string]int{}, true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			resetForTest()
+			s := New("prefs")
+			JSON(s, "cb", tt.first)
+			want := ""
+			if tt.panics {
+				want = fmt.Sprintf("store: slice \"prefs.cb\" re-declared with a different default (%T vs %T)", tt.first, tt.next)
+			}
+			defer func() {
+				got := ""
+				if r := recover(); r != nil {
+					got = fmt.Sprint(r)
+				}
+				if got != want {
+					t.Fatalf("redeclare panic = %q, want %q", got, want)
+				}
+			}()
+			JSON(s, "cb", tt.next)
+		})
+	}
+}
+
+type inner struct{ Tags []string }
+
+type withEmbed struct {
+	inner
+	Name string
+}
+
+func TestJSONDefaultPreservesGoValues(t *testing.T) {
+	resetForTest()
+	type config struct {
+		Items [1]any
+		Count int64
+	}
+	const count int64 = 1<<53 + 1
+	items := []string{"original"}
+	original := &config{Items: [1]any{items}, Count: count}
+	s := New("prefs")
+	sl := JSON[any](s, "config", original)
+	items[0] = "edited"
+	got, ok := sl.Default().(*config)
+	if !ok || got == original || got.Count != count || got.Items[0].([]string)[0] != "original" {
+		t.Fatalf("Default = %#v, want a detached *config preserving the exact int64 and nested slice", got)
+	}
+
+	embedded := JSON(s, "embedded", withEmbed{inner: inner{Tags: []string{"a"}}, Name: "n"})
+	embedded.Default().Tags[0] = "edited"
+	if got := embedded.Default().Tags[0]; got != "a" {
+		t.Fatalf("Default promoted Tags after mutation = %q, want a", got)
+	}
+
+	cycle := map[string]any{}
+	cycle["self"] = cycle
+	cyclic := JSON(s, "cyclic", cycle)
+	copied := cyclic.Default()
+	copied["self"].(map[string]any)["marker"] = true
+	if copied["marker"] != true || cycle["marker"] != nil || cyclic.Default()["marker"] != nil {
+		t.Fatal("copy did not preserve and detach the cycle")
+	}
+}
+
+func BenchmarkResolveJSONDefault(b *testing.B) {
+	resetForTest()
+	b.Cleanup(resetForTest)
+	st := New("prefs")
+	sl := JSON(st, "settings", map[string][]string{"themes": {"light", "dark"}, "languages": {"en-US", "es-MX"}})
+	count := st.Int("count", 7)
+	ctx := WithValues(context.Background())
+	for _, name := range []string{sl.Name(), count.Name()} {
+		b.Run(name, func(b *testing.B) {
+			names := []string{name}
+			b.ReportAllocs()
+			for b.Loop() {
+				if _, err := json.Marshal(ResolveSeed(ctx, names)); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
+	}
+}
+
 func TestInvalidNamePanics(t *testing.T) {
 	resetForTest()
 	for _, bad := range []string{`a"b`, "a<b", "a b", "a\nb", "a]b"} {
@@ -188,4 +349,29 @@ func TestGlobalNamesOnlyGlobalScope(t *testing.T) {
 	if len(names) != 1 || names[0] != "a.glob" {
 		t.Fatalf("GlobalNames = %v, want [a.glob]", names)
 	}
+}
+
+func TestJSONRedeclareAfterEditSharesFirstSnapshot(t *testing.T) {
+	resetForTest()
+	s := New("")
+	m := map[string]string{"theme": "original"}
+	h1 := JSON(s, "edited", m)
+	m["theme"] = "edited"
+	h2 := JSON(s, "edited", m)
+	ctx := context.Background()
+	seed := ResolveSeed(ctx, []string{"edited"})["edited"]
+	for name, got := range map[string]map[string]string{
+		"h1.Default": h1.Default(), "h2.Default": h2.Default(),
+		"h2.Value": h2.Value(ctx), "seed": seed.(map[string]string),
+	} {
+		if got["theme"] != "original" {
+			t.Errorf("%s theme = %q, want the first snapshot's %q", name, got["theme"], "original")
+		}
+	}
+	defer func() {
+		if recover() == nil {
+			t.Error("redeclaring with the original value after an in-place edit did not panic; the check should read the edited first value")
+		}
+	}()
+	JSON(s, "edited", map[string]string{"theme": "original"})
 }

@@ -34,6 +34,10 @@ invariants:
       - test: cmd/gofastr/internal/harnesscmd.TestRepoSecretsFlagAllowsOneRun
       - test: cmd/gofastr/internal/harnesscmd.TestRepoSecretsPromptAndRefusalCarryNoLiveEscapes
       - test: cmd/gofastr/internal/harnesscmd.TestRepoSecretsHostileKeyNameStoppedAtSource
+  - id: repo-secrets-error-is-not-prefixed-with-path
+    rule: For a malformed line in the repository secrets file, the CLI prints the parser error directly after the gofastr harness prefix, with no extra path separator.
+    enforced_by:
+      - test: cmd/gofastr/internal/harnesscmd.TestHarnessMCPReportsRepoSecretsErrorOnce
   - id: mcp-never-prompts
     rule: gofastr harness mcp loads repository keys with nobody to ask, because its stdin carries the MCP protocol.
     judge: Does this change let gofastr harness mcp prompt for consent or read anything from stdin before the MCP server takes it?

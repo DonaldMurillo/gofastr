@@ -60,11 +60,14 @@ func TestDocsHandlerWithCustomPaths(t *testing.T) {
 // The page lists the operations, grouped by tag with untagged last,
 // with every spec value escaped.
 func TestDocsPageListsOperations(t *testing.T) {
-	body := serveDocs(DocsHandlerWith(docsSpec(), DocsConfig{BasePath: "/docs", Public: true}), "/docs/", false).Body.String()
+	s := docsSpec()
+	s.AddPath(http.MethodGet, "/status<detail", Operation{})
+	body := serveDocs(DocsHandlerWith(s, DocsConfig{BasePath: "/docs", Public: true}), "/docs/", false).Body.String()
 	for _, want := range []string{
 		"<h1>Orders — API reference</h1>", "Version 2.1.0", "<p>Order intake.</p>", "<p>Second paragraph.</p>",
 		`<h2 id="ops-0">orders</h2>`, "<code>GET</code></td><td><code>/orders</code></td><td>List orders</td>",
 		"Create &lt;script&gt;alert(1)&lt;/script&gt;", `<h2 id="ops-1">Other operations</h2>`, "<code>/ping</code>",
+		"<code>/status&lt;detail</code>",
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("page lacks %q", want)
@@ -75,6 +78,23 @@ func TestDocsPageListsOperations(t *testing.T) {
 	}
 	if strings.Index(body, "Other operations") < strings.Index(body, ">orders<") {
 		t.Fatal("untagged operations must come after the tagged groups")
+	}
+}
+
+func TestDocsPageListsCatchAllOperations(t *testing.T) {
+	s := NewSpec("Files", "1")
+	s.AddPath(http.MethodGet, "/files/{file}", Operation{Summary: "Read one file"})
+	s.AddPath(http.MethodGet, "/files/{path...}", Operation{Summary: "Read a nested file"})
+	s.AddPath(http.MethodPost, "/files/{path...}", Operation{Summary: "Write a nested <file>"})
+	body := serveDocs(DocsHandler(s, "/docs", true), "/docs/", false).Body.String()
+	for _, want := range []string{
+		"<code>GET</code></td><td><code>/files/{file}</code></td><td>Read one file</td>",
+		"<code>GET</code></td><td><code>/files/{path}</code></td><td>Read a nested file</td>",
+		"<code>POST</code></td><td><code>/files/{path}</code></td><td>Write a nested &lt;file&gt;</td>",
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("page lacks %q", want)
+		}
 	}
 }
 

@@ -39,6 +39,7 @@ Run `gofastr help` for an overview or `gofastr <command> --help` for every flag.
 
 - **`gofastr dev`**: run the dev loop—rebuilds on save, live-reloads the browser, runs contract checks on changed files, and mounts dev MCP tools for Claude Code or Codex ([dev-livereload](dev-livereload.md)).
   - Flags: `--dir <path>`, `--pkg <pkg>`, `--addr <host:port>` / `-p <port>`, `--no-a11y`.
+  - Previews: `--share=lan|cloudflare`, `--share-routes` (Cloudflare), `--share-qr`, and `--json`. See [Development previews](local-network.md#development-previews).
   - While building or after a compile error, the server responds `503` with the build error rather than dropping connections.
 - **`gofastr build`**: run codegen, `go vet`, accessibility checks, embed checks, contract verification, and `go build` (default output `bin/server`).
   - Flags: `-o`/`--output`, `--pkg`, `--no-generate`, `--no-a11y`, `--no-embed-check`, `--no-contracts`, `--allow-unverified-embeds`.
@@ -70,14 +71,14 @@ Run `gofastr help` for an overview or `gofastr <command> --help` for every flag.
 - **`gofastr generate client`**: rebuild `entities/client/client.go` from `entities/*.go` (`--force`, `--dry-run`, `--json`).
 - **`gofastr generate sdk`**: generate a Go module and JS/TS client from your entities or `--from-openapi <path|url>` ([sdk](sdk.md)).
 - **`gofastr generate cli`**: generate a branded customer terminal client with scoped API-token auth ([app-cli](app-cli.md)).
-- **`gofastr pack [app-dir]`**: export a best-effort, lossy `gofastr.yml` snapshot of an app's declarable shape.
+- **`gofastr pack [app-dir]`**: export a best-effort, lossy `gofastr.yml` snapshot of an app's declarable shape (reads secrets back from `.env` when present, and fails if `.env` is malformed or unreadable).
 - **`gofastr unmount <package>`** / **`gofastr remount <package>`**: copy a GoFastr package into your repo to customize it, or switch back ([unmount](unmount.md)).
 
 ## Database & shipping
 
 - **`gofastr migrate up|down|status|generate|force|repair`**: manage versioned SQL migrations with checksum and dirty-state guards ([migrations](migrations.md)); `repair` fixes legacy SQLite owner keys ([SQLite driver](sqlite-driver.md)). An app that ends `main` with `framework.Main`, as `gofastr init` scaffolds it, also runs its own migrations with `./app migrate`, without this CLI ([deploy](deploy.md#running-migrations-from-the-app-binary)).
 - **`gofastr export [--base /sub] [--pkg ./cmd/web] <dir>`**: render every route to static HTML + assets (and site search index if mounted) ([static export](static-export.md)).
-- **`gofastr deploy <user@host>`**: cross-build for Linux, copy over SSH, install/restart a systemd unit, and verify `/healthz` with automatic rollback on failure ([deploy](deploy.md)).
+- **`gofastr deploy <user@host>`**: cross-build for the server's Linux CPU (x86_64, aarch64, 32-bit ARM), copy over SSH, install/restart a systemd unit, and verify `/healthz` with automatic rollback on failure ([deploy](deploy.md)).
   - Subcommands: `deploy rollback <user@host>`, `deploy status <user@host>`.
   - Flags: `--name`, `--pkg`, `--bin`, `--env-file`, `--port`, `--health`, `--wait`, `--keep`, `--ssh-port`, `-i`.
 - **`gofastr release --version=<semver> [--pkg <pkg>] [--url <https-url>]`**: cross-build macOS/Linux/Windows archives, `checksums.txt`, and `install.sh` / `install.ps1` installers (`--service` wires OS service install) ([release](release.md)).

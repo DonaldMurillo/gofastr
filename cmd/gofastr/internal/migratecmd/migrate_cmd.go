@@ -184,36 +184,19 @@ func runMigrateRepair(args []string) {
 		cli.Info("The scan reads the entity declarations to know each table's owner column.")
 		cli.OsExit(2)
 	}
-	dbURL := getMigrateDBURL(args)
-	if dbURL == "" {
-		cli.Fail("database URL is required; set DATABASE_URL or pass --db-url=<url>")
-		cli.OsExit(1)
-	}
-	driver := getMigrateDriver(args)
-	if err := ensureDriverRegistered(driver); err != nil {
-		cli.Fail("%v", err)
-		cli.OsExit(1)
-	}
-	db, err := sql.Open(driver, dbURL)
+	db, err := openRepairDB(args)
 	if err != nil {
 		cli.Fail("%v", err)
 		cli.OsExit(1)
+		return
 	}
 	defer func() { _ = db.Close() }()
 
-	reg := framework.NewRegistry()
-	bp, err := appspec.LoadAppSpec(from)
+	reg, err := loadRepairRegistry(from)
 	if err != nil {
-		cli.Fail("Failed to load app spec %s: %v", from, err)
-		cli.OsExit(1)
-	}
-	if len(bp.Entities) == 0 {
-		cli.Fail("App spec %s declares no entities.", from)
-		cli.OsExit(1)
-	}
-	if err := registerSpecEntities(reg, bp.Entities); err != nil {
 		cli.Fail("%v", err)
 		cli.OsExit(1)
+		return
 	}
 
 	stale, err := fwmigrate.FindStaleOwnerForeignKeys(context.Background(), db, reg)
@@ -256,27 +239,55 @@ func runMigrateRepair(args []string) {
 	cli.Success("Rebuilt %d table(s); re-scan clean", len(stale))
 }
 
+func openRepairDB(args []string) (*sql.DB, error) {
+	dbURL, err := requireMigrateDBURL(args)
+	if err != nil {
+		return nil, err
+	}
+	driver := migrateDriverForURL(args, dbURL)
+	if err := ensureDriverRegistered(driver); err != nil {
+		return nil, err
+	}
+	return sql.Open(driver, dbURL)
+}
+
+func loadRepairRegistry(from string) (*framework.Registry, error) {
+	reg := framework.NewRegistry()
+	bp, err := appspec.LoadAppSpec(from)
+	if err != nil {
+		return nil, fmt.Errorf("Failed to load app spec %s: %w", from, err)
+	}
+	if len(bp.Entities) == 0 {
+		return nil, fmt.Errorf("App spec %s declares no entities.", from)
+	}
+	if err := registerSpecEntities(reg, bp.Entities); err != nil {
+		return nil, err
+	}
+	return reg, nil
+}
+
 var repairStaleOwnerKeys = fwmigrate.RepairStaleOwnerForeignKeys
 
 func runMigrateUp(args []string) {
 	fmt.Printf("\n  %s\n\n", cli.Bold("Running migrations..."))
 
 	if hasFlag(args, "--create-db") {
-		if err := migrateArgsError(args); err != nil {
+		if err := migrateDirError(); err != nil {
 			cli.Fail("%v", err)
 			cli.OsExit(1)
 			return
 		}
-		driver := getMigrateDriver(args)
-		dbURL := getMigrateDBURL(args)
-		if err := ensureDriverRegistered(driver); err != nil {
+		dbURL, driver, err := resolveMigrateTarget(args)
+		if err != nil {
 			cli.Fail("%v", err)
 			cli.OsExit(1)
+			return
 		}
 		created, err := migrate.EnsureDatabase(driver, dbURL)
 		if err != nil {
 			cli.Fail("Could not ensure database exists: %v", err)
 			cli.OsExit(1)
+			return
 		}
 		if created {
 			cli.Success("Created database")
@@ -397,20 +408,39 @@ func runMigrateStatus(args []string) {
 	}
 }
 
-func migrateArgsError(args []string) error {
+func migrateDirError() error {
 	if _, err := os.Stat("migrations"); os.IsNotExist(err) {
 		return fmt.Errorf("directory 'migrations/' not found.\n" +
 			"This subcommand reads file-based migrations (migrations/*.sql), but apps scaffolded by `gofastr init` register migrations inline in Go (entities/entities.go → RegisterMigrations) and apply them at boot or with `./<app binary> migrate`: there may be nothing on disk to read.\n" +
 			"Review inline migrations in your entities package; to adopt file-based migrations, generate one with `gofastr migrate generate <name> --from=<gofastr.yml>` (see `gofastr docs migrations`).")
 	}
-	if getMigrateDBURL(args) == "" {
-		return fmt.Errorf("database URL is required; set DATABASE_URL or pass --db-url=<url>")
+	return nil
+}
+
+func requireMigrateDBURL(args []string) (string, error) {
+	dbURL, err := getMigrateDBURL(args)
+	if err != nil {
+		return "", err
 	}
-	driver := getMigrateDriver(args)
+	if dbURL == "" {
+		return "", fmt.Errorf("database URL is required; set DATABASE_URL or pass --db-url=<url>")
+	}
+	return dbURL, nil
+}
+
+func resolveMigrateTarget(args []string) (dbURL, driver string, err error) {
+	dbURL, err = requireMigrateDBURL(args)
+	if err != nil {
+		return "", "", err
+	}
+	driver = migrateDriverForURL(args, dbURL)
 	if !hasMigrationDialect(driver) {
-		return fmt.Errorf("the migration runner speaks SQLite and Postgres; --db=%q is neither (use sqlite or postgres)", driver)
+		return "", "", fmt.Errorf("the migration runner speaks SQLite and Postgres; --db=%q is neither (use sqlite or postgres)", driver)
 	}
-	return ensureDriverRegistered(driver)
+	if err := ensureDriverRegistered(driver); err != nil {
+		return "", "", err
+	}
+	return dbURL, driver, nil
 }
 
 func hasMigrationDialect(driver string) bool {
@@ -422,11 +452,13 @@ func hasMigrationDialect(driver string) bool {
 }
 
 func migratorFromArgs(args []string) (*migrate.Migrator, func(), error) {
-	if err := migrateArgsError(args); err != nil {
+	if err := migrateDirError(); err != nil {
 		return nil, nil, err
 	}
-	dbURL := getMigrateDBURL(args)
-	driver := getMigrateDriver(args)
+	dbURL, driver, err := resolveMigrateTarget(args)
+	if err != nil {
+		return nil, nil, err
+	}
 	db, err := sql.Open(driver, dbURL)
 	if err != nil {
 		return nil, nil, err
@@ -477,21 +509,20 @@ func loadMigrationFiles(migrator *migrate.Migrator, dir string) error {
 	return nil
 }
 
-func getMigrateDBURL(args []string) string {
+func getMigrateDBURL(args []string) (string, error) {
 	for _, a := range args {
 		if strings.HasPrefix(a, "--db-url=") {
-			return strings.TrimPrefix(a, "--db-url=")
+			return strings.TrimPrefix(a, "--db-url="), nil
 		}
 	}
 	if v := os.Getenv("DATABASE_URL"); v != "" {
-		return v
+		return v, nil
 	}
-	if vals, err := dotenv.Load(framework.DefaultDotEnvPaths()...); err == nil {
-		if v, ok := vals["DATABASE_URL"]; ok {
-			return v
-		}
+	vals, err := dotenv.Load(framework.DefaultDotEnvPaths()...)
+	if err != nil {
+		return "", err
 	}
-	return ""
+	return vals["DATABASE_URL"], nil
 }
 
 func ensureDriverRegistered(driver string) error {
@@ -512,13 +543,13 @@ func hasFlag(args []string, flag string) bool {
 	return false
 }
 
-func getMigrateDriver(args []string) string {
+func migrateDriverForURL(args []string, dbURL string) string {
 	for _, a := range args {
 		if v, ok := migrateDriverFlag(a); ok {
 			return project.CanonicalDBDriver(v)
 		}
 	}
-	if isPostgresURL(getMigrateDBURL(args)) {
+	if isPostgresURL(dbURL) {
 		return "postgres"
 	}
 	return "sqlite3"

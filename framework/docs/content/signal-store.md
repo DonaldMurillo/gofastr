@@ -33,7 +33,7 @@ items := store.JSON[[]Item](s, "items", nil) // generic free function
 count.Global() // preserve across SPA navigations
 ```
 
-- Names allow letters, digits, `.`, `_`, `-`. Re-declaring a name with a different default panics; identical re-declaration is idempotent.
+- Names allow letters, digits, `.`, `_`, `-`. Re-declaring a name with a different default panics; identical re-declaration is idempotent. The check is `reflect.DeepEqual` between the value you pass and the value first passed (not the `store.JSON` snapshot): passing the same pointer, map or slice again always matches, while two separate non-nil funcs never do, even closures over the same data. The check reads the first value as it is when you re-declare, so editing it in place changes what a later declaration must match: treat a declared default as read-only. An accepted re-declaration shares the first snapshot, so every handle keeps the same default and seed.
 - **Page-scoped (default):** Seeded only on pages that reference the slice; resets on navigation and restores on Back/Forward.
 - **App-global (`.Global()`):** Seeded on every page and preserved across client-side navigations (for cart counts, org name, UI state).
 
@@ -58,6 +58,19 @@ ui.Counter(ui.CounterConfig{Slice: cartCount, Ctx: ctx}) // renders 7
 
 Read the resolved per-request value in custom components with `slice.Value(ctx)` (not `Default()`).
 
+`store.JSON` snapshots its default at declaration without changing its Go type.
+`Default()`, the default fallback of `Value(ctx)`, and seed resolution each
+copy that snapshot. The copy follows maps, slices, arrays, pointers, interfaces
+and exported struct fields, including fields promoted from an embedded
+unexported struct. A struct embedded by pointer (`*inner`) stays shared with
+the original when its type is unexported. Map keys retain their identity; keep
+any state reachable only through keys, unexported fields, closures, an
+unexported struct embedded by pointer or custom marshalers immutable.
+A copied slice keeps its length but not its spare capacity, so a custom
+`MarshalJSON` that reads past `len` may encode differently; give such a value
+to each request with `Seed(ctx, value)`.
+To set a value for a request, use `Seed(ctx, value)` instead of editing the default.
+
 For `BindAttr`: boolean HTML attributes (`disabled`, `hidden`, `checked`, `open`, `selected`) are omitted/removed for falsy values (`false`, `null`, `""`, `0`, `"false"`) and set with live DOM property sync for `checked`, `selected`, and `value`. URL-bearing attributes enforce `javascript:`/`data:` scheme blocking.
 
 ## Computed (derived) values
@@ -68,6 +81,11 @@ Derive client-side values from other slices with `store.Computed` (cycles panic 
 var Greeting = store.Computed[string](Org, "greeting", "greet", "org.companyName")
 greetEl := Greeting.Bind(ctx, "h1", nil)
 ```
+
+If you pass dependencies as `deps...`, later edits to that slice do not change
+which dependencies the binding uses.
+Redeclaring the same computed name panics if the reducer or the ordered list
+of dependencies differs from the first declaration.
 
 Register the reducer as a real JS function (**no `eval`, CSP-safe**) via `WithExtraScripts` so it loads **after** `runtime.js`:
 

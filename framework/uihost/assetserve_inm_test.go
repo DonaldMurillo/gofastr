@@ -27,6 +27,14 @@ func TestAssetRevalidatesETagList(t *testing.T) {
 		}
 	}
 	req := httptest.NewRequest(http.MethodGet, "/x.js", nil)
+	req.Header.Add("If-None-Match", `"other"`)
+	req.Header.Add("If-None-Match", etag)
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusNotModified {
+		t.Errorf("split If-None-Match = %d, want 304", rec.Code)
+	}
+	req = httptest.NewRequest(http.MethodGet, "/x.js", nil)
 	req.Header.Set("If-None-Match", `"other"`)
 	rec = httptest.NewRecorder()
 	h.ServeHTTP(rec, req)

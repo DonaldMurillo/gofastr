@@ -76,12 +76,19 @@ invariants:
       - test: core/static.TestLargeDiskFileETagLandsAfterQuickAnswers
       - test: core/static.TestSweepBackgroundHashPanicCostsOnlyTheETag
   - id: preconditions-in-rfc-order
-    rule: If-Match (strong) and If-Unmodified-Since answer 412 before If-None-Match (weak) and If-Modified-Since answer 304, dates compared at one-second precision, and an empty ETag matches only *.
+    rule: If-Match (strong) and If-Unmodified-Since answer 412 before If-None-Match (weak) and If-Modified-Since answer 304 (a matching If-None-Match answers 412 for unsafe methods), reading every field line of If-Match and If-None-Match across PreconditionStatus and the http.ServeContent and http.ServeFileFS calls that NormalizeETagPreconditions feeds, dates compared at one-second precision, a zero or Unix-epoch modtime sends no Last-Modified and skips both date preconditions, and an empty ETag matches only *.
     enforced_by:
       - test: core/static.TestPreconditionOrder
+      - test: core/static.TestSplitETagPreconditionHeaders
+      - test: core/static.TestEpochModTimeOmitsLastModified
+      - test: framework/uihost.TestStaticPreconditionSplitHeadersParity
       - test: core/static.Test304ForMatchingIfNoneMatch
       - test: core/static.Test304ForWildcardIfNoneMatch
       - test: core/static.TestRangeWithMatchingETagIs304
+  - id: blank-etag-preconditions-fall-back-to-dates
+    rule: An If-Match or If-None-Match consisting only of empty or space-and-tab-only field lines is absent for precondition evaluation, including in http.ServeContent and http.ServeFileFS, so the corresponding date precondition can run.
+    enforced_by:
+      - test: core/static.TestBlankETagPreconditionsFallBackToDates
   - id: ranges-and-unseekable
     rule: A seekable file goes through http.ServeContent for Range, multi-range and If-Range, a HEAD ignores Range, and a handle that cannot seek gets the whole body with a Content-Length, reopened when the ETag read consumed it.
     enforced_by:

@@ -17,6 +17,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 	_ "github.com/DonaldMurillo/gofastr/sqlite/stdlib"
 
+	"github.com/DonaldMurillo/gofastr/battery/auth"
 	"github.com/DonaldMurillo/gofastr/framework"
 	"github.com/DonaldMurillo/gofastr/kiln/journal"
 	"github.com/DonaldMurillo/gofastr/kiln/live"
@@ -71,6 +72,60 @@ func TestFallbackMixedCaseHTML(t *testing.T) {
 		l.ServeHTTP(rec, req)
 		if got := rec.Body.String() == fallback; got != tc.want {
 			t.Errorf("%s Accept %q: fallback = %v, want %v", tc.method, tc.accept, got, tc.want)
+		}
+	}
+}
+
+func TestHTMLAcceptFieldLineParity(t *testing.T) {
+	const login = "/login"
+	const fallback = "<p>fallback</p>"
+	l, _ := newTestLive(t, journal.NewMemory())
+	l.SetFallbackHTML(fallback)
+	requireSession := auth.RequireSession(auth.WithRedirectOnFail(login))(http.NotFoundHandler())
+
+	cases := []struct {
+		name   string
+		lines  []string
+		accept bool
+	}{
+		{"split", []string{"application/json", "text/html"}, true},
+		{"combined", []string{"application/json, text/html"}, true},
+		{"JSON only", []string{"application/json"}, false},
+		{"blank before JSON", []string{"", "application/json"}, false},
+		{"blank before HTML", []string{" ", "text/html"}, true},
+		{"split with zero quality", []string{"application/json", "text/html;q=0"}, true},
+	}
+	type response struct {
+		status   int
+		location string
+		fallback bool
+	}
+	for _, site := range []struct {
+		name        string
+		handler     http.Handler
+		html, other response
+	}{
+		{"auth", requireSession, response{status: http.StatusSeeOther, location: login}, response{status: http.StatusUnauthorized}},
+		{"kiln", l, response{status: http.StatusOK, fallback: true}, response{status: http.StatusNotFound}},
+	} {
+		for _, tc := range cases {
+			t.Run(site.name+"/"+tc.name, func(t *testing.T) {
+				req := httptest.NewRequest(http.MethodGet, "/missing", nil)
+				for _, line := range tc.lines {
+					req.Header.Add("Accept", line)
+				}
+				rec := httptest.NewRecorder()
+				site.handler.ServeHTTP(rec, req)
+				want := site.other
+				if tc.accept {
+					want = site.html
+				}
+				got := response{rec.Code, rec.Header().Get("Location"), rec.Body.String() == fallback}
+				t.Logf("status=%d Location=%q fallback=%t", got.status, got.location, got.fallback)
+				if got != want {
+					t.Errorf("want status=%d Location=%q fallback=%t", want.status, want.location, want.fallback)
+				}
+			})
 		}
 	}
 }

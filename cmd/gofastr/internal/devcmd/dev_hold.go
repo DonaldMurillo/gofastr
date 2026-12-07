@@ -45,7 +45,7 @@ type devHold struct {
 	listenMu sync.Mutex
 }
 
-func newDevHold(addr string) (*devHold, error) {
+func newDevHold(addr string, noReload ...bool) (*devHold, error) {
 	ln, err := net.Listen("tcp", addr)
 	if err != nil {
 		return nil, err
@@ -57,7 +57,7 @@ func newDevHold(addr string) (*devHold, error) {
 		addr:       ln.Addr().String(),
 		idPrefix:   fmt.Sprintf("gofastr-dev-hold-%d-", time.Now().UnixNano()),
 		exposed:    exposed,
-		liveReload: dev.LiveReloadKept(!exposed),
+		liveReload: (len(noReload) == 0 || !noReload[0]) && dev.LiveReloadKept(!exposed),
 		phase:      holdBuilding,
 		changed:    make(chan struct{}),
 	}
@@ -167,7 +167,7 @@ func (h *devHold) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Retry-After", "1")
 	w.Header().Set("X-Gofastr-Dev", phase)
 	var body string
-	if strings.Contains(mediatype.Fold(r.Header.Get("Accept")), "text/html") {
+	if strings.Contains(mediatype.Fold(strings.Join(r.Header.Values("Accept"), ",")), "text/html") {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		body = holdPage(title, lead, detail, h.idPrefix+fmt.Sprint(gen))
 	} else {

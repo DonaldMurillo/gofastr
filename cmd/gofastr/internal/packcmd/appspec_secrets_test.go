@@ -52,7 +52,10 @@ func TestEnvValuesRoundTrip(t *testing.T) {
 
 	path := filepath.Join(t.TempDir(), ".env")
 	clitest.WriteTestFile(t, path, env)
-	packed := packReadDotEnv(path)
+	packed, err := packReadDotEnv(path)
+	if err != nil {
+		t.Fatalf("packReadDotEnv: %v", err)
+	}
 	for k, v := range want {
 		if packed[k] != v {
 			t.Errorf("pack round-trip %s = %q, want %q", k, packed[k], v)
