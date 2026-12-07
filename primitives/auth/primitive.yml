@@ -17,6 +17,7 @@ invariants:
       - test: battery/auth.TestCheckDeployShapeNamesEveryMemoryStore
       - test: battery/auth.TestInitAppChecksTheDeployShape
       - test: battery/auth.TestDeployShapeSeesASessionStoreSwappedInInit
+      - test: battery/auth.TestDeployShapeAcceptsASessionStoreMadeDurableInInit
   - id: an-unset-password-keeps-the-last-oauth-link
     rule: The entity user store treats a NULL password flag as unset on SQLite and Postgres and refuses to remove the last link from that account.
     enforced_by:

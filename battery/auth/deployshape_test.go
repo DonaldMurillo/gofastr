@@ -1,6 +1,8 @@
 package auth
 
 import (
+	"context"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -63,6 +65,35 @@ func TestDeployShapeSeesASessionStoreSwappedInInit(t *testing.T) {
 	app.RegisterBattery(m)
 	if err := bootErr(t, app); err == nil || !strings.Contains(err.Error(), "auth keeps sessions in memory") {
 		t.Fatalf("an auth plugin swapped in memory sessions on 2 replicas: %v", err)
+	}
+}
+
+// durableSessionsPlugin replaces the in-memory session store with a shared
+// one in its Init.
+type durableSessionsPlugin struct{}
+
+func (durableSessionsPlugin) Name() string { return "durable-sessions" }
+func (durableSessionsPlugin) Init(m *AuthManager) error {
+	m.SetSessionStore(stubDurableSessions{m.SessionStore()})
+	return nil
+}
+
+func TestDeployShapeAcceptsASessionStoreMadeDurableInInit(t *testing.T) {
+	app := framework.NewApp(framework.WithoutDefaultMiddleware(),
+		framework.WithSecret("0123456789abcdef0123456789abcdef"),
+		framework.WithDeployShape(framework.DeployShape{Replicas: 2}))
+	m := New(AuthConfig{JWTSecret: "test-secret-0123456789abcdef0123", AllowInMemoryStores: true})
+	m.Use(durableSessionsPlugin{})
+	app.RegisterBattery(m)
+	// Serving renames os.Args[0] for the process title; tests that re-run
+	// this binary read it, so put it back.
+	argv0 := os.Args[0]
+	t.Cleanup(func() { os.Args[0] = argv0 })
+	app.OnReady(func(string) {
+		go func() { _ = app.Shutdown(context.Background()) }()
+	})
+	if err := bootErr(t, app); err != nil {
+		t.Fatalf("a durable store installed in Init was refused: %v", err)
 	}
 }
 
