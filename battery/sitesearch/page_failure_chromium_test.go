@@ -5,7 +5,6 @@ package sitesearch
 import (
 	"context"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"strings"
 	"sync/atomic"
@@ -58,77 +57,82 @@ document.querySelector('[data-search-page]').getAttribute('data-search-page-quer
 
 func TestPageClearsFailedLiveSearch(t *testing.T) {
 	for _, failure := range []string{"status", "transport", "markup", "translated"} {
-		t.Run(failure, func(t *testing.T) {
-			app, _ := searchSite(t, 25)
-			handler := app.Router()
-			message := reasonIndexUnavailable.English()
-			catalog := i18n.NewMapCatalog()
-			catalog.Set("fr", reasonIndexUnavailable.Key(), i18n.Message{Text: "Index indisponible"})
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if r.Header.Get("X-Gofastr-Navigate") != "" && r.URL.Query().Get("q") == "valid" {
-					if failure == "markup" {
-						_, _ = w.Write([]byte("<main>not a search page</main>"))
-					} else {
-						w.WriteHeader(http.StatusServiceUnavailable)
-					}
-					return
-				}
-				if failure == "translated" {
-					ctx := i18n.WithContext(r.Context(), i18n.Locale{Tag: "fr"})
-					r = r.WithContext(i18n.WithTranslator(ctx, i18n.NewTranslator(catalog, "en")))
-				}
-				handler.ServeHTTP(w, r)
-			}))
-			t.Cleanup(server.Close)
-			ctx := chromedptest.Context(t)
-			if err := chromedp.Do(ctx,
-				chromedp.Navigate(server.URL+"/search?q=walrus"),
-				chromedp.Poll[chromedp.Void](`!!window.__gofastr?.loadedModules?.['sitesearch-page'] && !!document.querySelector('[data-search-page-pager]')`),
-			); err != nil {
-				t.Fatal(err)
-			}
-			if failure == "transport" {
-				if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`window.__gofastr.fetch = function () { return Promise.reject(new Error('offline')); };`)); err != nil {
-					t.Fatal(err)
-				}
-			}
-			if err := chromedp.Do(ctx, typeQuery("valid")); err != nil {
-				t.Fatal(err)
-			}
-			if failure == "translated" {
-				message = "Index indisponible"
-			}
-			pageUnavailable(t, ctx, "valid", message)
-		})
+		t.Run(failure, func(t *testing.T) { clearsFailedLiveSearch(t, failure) })
 	}
+}
+
+func clearsFailedLiveSearch(t *testing.T, failure string) {
+	message := reasonIndexUnavailable.English()
+	server := searchServer(t, 25, func(site http.Handler) http.Handler { return failLiveSearch(failure, site) })
+	ctx := chromedptest.Context(t)
+	mustDo(t, ctx,
+		chromedp.Navigate(server.URL+"/search?q=walrus"),
+		chromedp.Poll[chromedp.Void](`!!window.__gofastr?.loadedModules?.['sitesearch-page'] && !!document.querySelector('[data-search-page-pager]')`),
+	)
+	if failure == "transport" {
+		mustDo(t, ctx, chromedp.Evaluate[chromedp.Void](`window.__gofastr.fetch = function () { return Promise.reject(new Error('offline')); };`))
+	}
+	mustDo(t, ctx, typeQuery("valid"))
+	if failure == "translated" {
+		message = "Index indisponible"
+	}
+	pageUnavailable(t, ctx, "valid", message)
+}
+
+// failLiveSearch answers the live search for "valid" with the failure
+// asked for, and serves the rest from site (in French for "translated").
+func failLiveSearch(failure string, site http.Handler) http.Handler {
+	catalog := i18n.NewMapCatalog()
+	catalog.Set("fr", reasonIndexUnavailable.Key(), i18n.Message{Text: "Index indisponible"})
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("X-Gofastr-Navigate") != "" && r.URL.Query().Get("q") == "valid" {
+			if failure == "markup" {
+				_, _ = w.Write([]byte("<main>not a search page</main>"))
+			} else {
+				w.WriteHeader(http.StatusServiceUnavailable)
+			}
+			return
+		}
+		if failure == "translated" {
+			ctx := i18n.WithContext(r.Context(), i18n.Locale{Tag: "fr"})
+			r = r.WithContext(i18n.WithTranslator(ctx, i18n.NewTranslator(catalog, "en")))
+		}
+		site.ServeHTTP(w, r)
+	})
 }
 
 func TestPageReportsExportLoadFailure(t *testing.T) {
 	for _, failure := range []string{"module", "manifest", "shard"} {
-		t.Run(failure, func(t *testing.T) {
-			var failing atomic.Bool
-			failing.Store(true)
-			server := staticPage(t, "/search", 1, func(next http.Handler) http.Handler {
-				return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-					match := failure == "module" && r.URL.Path == "/sitesearch-static.js" ||
-						failure == "manifest" && r.URL.Path == Root+"manifest.json" ||
-						failure == "shard" && strings.HasPrefix(r.URL.Path, Root+"t-")
-					if match && failing.Load() {
-						w.WriteHeader(http.StatusServiceUnavailable)
-						return
-					}
-					next.ServeHTTP(w, r)
-				})
-			})
-			ctx := chromedptest.Context(t)
-			if err := chromedp.Do(ctx, chromedp.Navigate(server.URL+"/search?q=form")); err != nil {
-				t.Fatal(err)
+		t.Run(failure, func(t *testing.T) { reportsExportLoadFailure(t, failure) })
+	}
+}
+
+func reportsExportLoadFailure(t *testing.T, failure string) {
+	var failing atomic.Bool
+	failing.Store(true)
+	server := staticPage(t, "/search", 1, failExportFile(failure, &failing))
+	ctx := chromedptest.Context(t)
+	mustDo(t, ctx, chromedp.Navigate(server.URL+"/search?q=form"))
+	pageUnavailable(t, ctx, "form", reasonIndexUnavailable.English())
+	failing.Store(false)
+	if err := chromedp.Do(ctx, typeQuery("form"), chromedp.Poll[chromedp.Void](pageTitles+` !== ''`)); err != nil {
+		t.Fatalf("retry: %v", err)
+	}
+}
+
+// failExportFile answers 503 for the export file failure names while
+// failing holds.
+func failExportFile(failure string, failing *atomic.Bool) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			match := failure == "module" && r.URL.Path == "/sitesearch-static.js" ||
+				failure == "manifest" && r.URL.Path == Root+"manifest.json" ||
+				failure == "shard" && strings.HasPrefix(r.URL.Path, Root+"t-")
+			if match && failing.Load() {
+				w.WriteHeader(http.StatusServiceUnavailable)
+				return
 			}
-			pageUnavailable(t, ctx, "form", reasonIndexUnavailable.English())
-			failing.Store(false)
-			if err := chromedp.Do(ctx, typeQuery("form"), chromedp.Poll[chromedp.Void](pageTitles+` !== ''`)); err != nil {
-				t.Fatalf("retry: %v", err)
-			}
+			next.ServeHTTP(w, r)
 		})
 	}
 }
