@@ -34,3 +34,12 @@ func killTreeOnCancel(cmd *exec.Cmd) {
 		return syscall.Kill(group, syscall.SIGINT)
 	}
 }
+
+// sweepGroup kills what is left of a cancelled go test's group right after
+// cmd.Wait has reaped its go: a process the test started that ignores
+// SIGINT outlives go, and holds the group id while it runs.
+func sweepGroup(cmd *exec.Cmd) {
+	if cmd.Process != nil && cmd.SysProcAttr != nil && cmd.SysProcAttr.Setpgid {
+		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+	}
+}

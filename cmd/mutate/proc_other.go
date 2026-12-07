@@ -11,3 +11,5 @@ import (
 var stopSignals = []os.Signal{os.Interrupt, syscall.SIGTERM}
 
 func killTreeOnCancel(*exec.Cmd) {}
+
+func sweepGroup(*exec.Cmd) {}
