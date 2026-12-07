@@ -26,6 +26,11 @@
     controls.forEach(function (control) { control.disabled = !enabled; });
   }
 
+  function setStatus(text, failed) {
+    status.textContent = text;
+    status.toggleAttribute("data-error", failed === true);
+  }
+
   function render(result) {
     const value = result && result.structuredContent && result.structuredContent.note;
     if (typeof value !== "string" || result.isError) throw new Error("Tool did not return a valid note.");
@@ -37,13 +42,13 @@
     if (busy) return;
     busy = true;
     enable(false);
-    status.textContent = "Validating with MCP…";
+    setStatus("Validating with MCP…");
     try {
       const result = await app.callTool({name: "lab_validate_note", arguments: {note: value}});
       render(result);
-      status.textContent = "MCP round trip succeeded.";
+      setStatus("MCP round trip succeeded.");
     } catch (error) {
-      status.textContent = error && error.message ? error.message : "MCP call failed.";
+      setStatus(error && error.message ? error.message : "MCP call failed.", true);
     } finally {
       busy = false;
       enable(true);
@@ -57,6 +62,15 @@
   });
   document.getElementById("clear").addEventListener("click", function () { submit(""); });
 
+  document.getElementById("save").addEventListener("click", function () { submit(note.value); });
+  note.addEventListener("keydown", function (event) {
+    if (event.isComposing || event.keyCode === 229) return;
+    if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
+      event.preventDefault();
+      submit(note.value);
+    }
+  });
+
   app.connect({availableDisplayModes: ["inline", "fullscreen"]}).then(function (result) {
     extension = window.__gofastrOpenAI(app, result);
     const caps = result.hostCapabilities || {};
@@ -67,13 +81,15 @@
     showDeepLink();
     const info = result.hostInfo || {};
     host.textContent = (info.name || "Unknown host") + " · " + (info.version || "unknown version");
-    status.textContent = "Connected. Enter a synthetic note to test the bridge.";
+    setStatus("Connected. Enter a synthetic note to test the bridge.");
     enable(true);
+    observeSize();
   }).catch(function () {
-    status.textContent = "MCP host unavailable. Open this widget in a compatible client.";
+    setStatus("MCP host unavailable. Open this widget in a compatible client.", true);
   });
 
-  if (typeof ResizeObserver === "function") {
+  function observeSize() {
+    if (typeof ResizeObserver !== "function") return;
     const observer = new ResizeObserver(function () {
       app.sizeChanged({height: document.documentElement.scrollHeight});
     });

@@ -34,7 +34,7 @@ invariants:
       - test: framework.TestSweepPMHostProxyNeverForwardsCredentials
       - test: framework.TestBuildHTTPRequestParams_carriesQueryAndBody
   - id: request-list-header-lines-are-preserved
-    rule: The proxy joins all Accept, Accept-Language and Accept-Encoding field lines in request order with a comma and space for the child's scalar header map.
+    rule: The proxy joins non-empty Accept, Accept-Language and Accept-Encoding field lines in request order with a comma and space for the child's scalar header map, omitting each header with no non-empty lines.
     enforced_by:
       - test: framework.TestProxyPreservesListHeaderLines
   - id: response-headers-allow-listed
