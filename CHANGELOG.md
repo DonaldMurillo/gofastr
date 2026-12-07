@@ -60,6 +60,19 @@ few lines, and link the PR or the docs page for the rest.
   `tools/call` enforces
   ([#1036](https://github.com/DonaldMurillo/gofastr/pull/1036)).
 
+- **OpenAI file entrypoints and widget WebMCP**
+  ([agent-host](framework/docs/content/agent-host.md)).
+  `openai.FileInputSchema()` describes a file entrypoint's arguments and
+  `openai.ParseFileInput(args)` returns its `openai.FileInput` (a display
+  name and an opaque host `resourceUri`) without resolving it; a name with a
+  path separator, `.` or `..`, or a URI that is a local path or a `file:` URL
+  is refused. `openai.FileBridgeJS()` adds two opt-in widget globals:
+  `window.__gofastrOpenAIFile` reads and saves the host file by its exact URI,
+  only after an explicit confirmation and against the version last read, and
+  `window.__gofastrOpenAIWebMCP` lists an explicit set of read-only tools on
+  `document.modelContext`, each run through `app.callTool`
+  ([#1037](https://github.com/DonaldMurillo/gofastr/pull/1037)).
+
 - **`dotenv.SplitAssignment`, `dotenv.ParseLiteralValue` and
   `dotenv.ValidateLine`.** Split an assignment with an optional `export`
   prefix, read its quotes and escapes without expanding variable references,
