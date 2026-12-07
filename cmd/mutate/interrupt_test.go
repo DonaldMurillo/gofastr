@@ -156,19 +156,26 @@ const childNotReady = "the child shell never set its INT trap"
 
 func TestTheChildFixtureFailsWhenTheChildNeverSetsItsTrap(t *testing.T) {
 	fixture := writeGuardFixture(t, sleeperFixture("true", startAChildImports, startAChild("exec sleep 120")))
+	killTheChildAtCleanup(t, fixture)
 	command := exec.Command("go", "test", "-count=1", "-timeout=60s", ".")
 	command.Dir = fixture
 	command.Env = append(os.Environ(), "GOWORK=off")
 	output, err := command.CombinedOutput()
-	if raw, _ := os.ReadFile(filepath.Join(fixture, "childpid")); len(raw) > 0 {
-		if child, convErr := strconv.Atoi(string(raw)); convErr == nil {
-			_ = syscall.Kill(child, syscall.SIGKILL)
-		}
-	}
 	raw, _ := os.ReadFile(filepath.Join(fixture, "testpid"))
 	if err == nil || string(raw) != childNotReady {
 		t.Errorf("a child that never set its trap left testpid %q and go test %v, want %q and a failure\n%s", raw, err, childNotReady, output)
 	}
+}
+
+// killTheChildAtCleanup kills the fixture's child, if it recorded one,
+// when the test ends, so a run that fails early leaves no sleep behind.
+func killTheChildAtCleanup(t *testing.T, fixture string) {
+	t.Cleanup(func() {
+		raw, _ := os.ReadFile(filepath.Join(fixture, "childpid"))
+		if child, err := strconv.Atoi(string(raw)); err == nil {
+			_ = syscall.Kill(child, syscall.SIGKILL)
+		}
+	})
 }
 
 const (
@@ -265,6 +272,7 @@ func TestInterruptKillsWhatTheTestStarted(t *testing.T) {
 	for run, condition := range map[string]string{"baseline": onTheBaseline, "mutant": onAMutant} {
 		t.Run(run, func(t *testing.T) {
 			fixture := writeGuardFixture(t, sleeperFixture(condition, startAChildImports, startAChild(childTrapsINT)))
+			killTheChildAtCleanup(t, fixture)
 			interruptTheFixture(t, fixture, "TestInterruptKillsWhatTheTestStarted", syscall.SIGTERM)
 			childIsGone(t, fixture)
 		})
