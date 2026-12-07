@@ -18,7 +18,6 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/ui"
 	"github.com/DonaldMurillo/gofastr/framework/ui/theme"
 	"github.com/DonaldMurillo/gofastr/framework/uihost"
-	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 
 	"github.com/DonaldMurillo/gofastr/cmd/gofastr/packages/sitefooter"
 	"github.com/chromedp/cdproto/cdp"
@@ -29,7 +28,10 @@ import (
 // front is the first action every measurement tab runs: axetest tabs
 // are background targets (visibilityState hidden), and a hidden tab
 // throttles the page clock, which starves polls and settles.
-var front = chromedptest.Send(page.BringToFront, cdp.Empty{})
+var front = chromedp.Func(func(ctx context.Context, t *chromedp.Target) error {
+	_, err := cdp.Call(ctx, t, page.BringToFront, cdp.Empty{})
+	return err
+})
 
 // geometry is what the page JS reports, in CSS pixels.
 type geometry struct {
@@ -132,9 +134,11 @@ func (l *footerLab) at(t *testing.T, width int64, scheme string, act ...chromedp
 		actions = append(actions, axetest.Prepare(scheme))
 	}
 	actions = append(actions, act...)
-	var raw string
-	actions = append(actions, chromedptest.EvalInto(footerMeasure, &raw))
 	if err := chromedp.Do(ctx, actions...); err != nil {
+		t.Fatalf("chromedp at %d: %v", width, err)
+	}
+	raw, err := chromedp.Run(ctx, chromedp.Evaluate[string](footerMeasure))
+	if err != nil {
 		t.Fatalf("chromedp at %d: %v", width, err)
 	}
 	var g geometry

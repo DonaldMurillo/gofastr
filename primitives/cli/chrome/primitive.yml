@@ -10,6 +10,10 @@ on_change:
   - examples/site and examples/meridian keep customised copies of these packages; a fix here that they also need is made there by hand.
   - Judge the packages by screenshots of examples/meridian and run their chromium tests (go test -tags chromium ./cmd/gofastr/packages/...).
 invariants:
+  - id: shipped-files-import-no-internal
+    rule: No Go file in a package here, test files included, imports an internal package of this module, since the app's copy lives in another module where that import does not compile.
+    enforced_by:
+      - test: cmd/gofastr/packages.TestShippedPackagesImportNoInternal
   - id: no-local-state-in-the-binary
     rule: FS embeds no file under a top-level name starting with "." or "_", so local state such as an ignored .gofastr/ next to the packages never ships in the binary.
     enforced_by:
