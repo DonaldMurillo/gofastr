@@ -522,18 +522,16 @@ func writeMainGo(name, appName, modulePath string, noEntity bool, dbDriver, dbUR
 		content = fmt.Sprintf(mainGoTemplate+"\n", modulePath, appName)
 	} else {
 		driverImport := `_ "github.com/DonaldMurillo/gofastr/sqlite/stdlib"`
-		migrateDialect := "migrate.DialectSQLite"
 		sqlDriver := "sqlite3"
 		if dbDriver == "postgres" {
 			driverImport = `_ "github.com/lib/pq"`
-			migrateDialect = "migrate.DialectPostgres"
 			sqlDriver = "postgres"
 		}
 		dsnFallback := dbURL
 		if dsnredact.HasSecret(dbURL) {
 			dsnFallback = ""
 		}
-		content = fmt.Sprintf(mainEntitiesGoTemplate+"\n", modulePath, appName, driverImport, sqlDriver, dsnFallback, migrateDialect)
+		content = fmt.Sprintf(mainEntitiesGoTemplate+"\n", modulePath, appName, driverImport, sqlDriver, dsnFallback)
 	}
 	if err := writeScaffoldFile(name, "main.go", []byte(content+project.GetEnvSource)); err != nil {
 		cli.Fail("Failed to write main.go: %v", err)

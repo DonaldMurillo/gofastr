@@ -96,7 +96,24 @@ Both session and JWT keys support dual verification during a rotation window—s
 
 ## Migrations
 
-`App.Start` runs additive auto-migrations on boot (creating missing tables and adding missing columns—never drops, renames, or retypes). For controlled rollouts or destructive changes, generate and run versioned migrations as a separate deploy step:
+`App.Start` runs additive auto-migrations on boot (creating missing tables and adding missing columns—never drops, renames, or retypes). For controlled rollouts or destructive changes, use versioned migrations.
+
+### Running migrations from the app binary
+
+Pass versioned migrations to the app with `framework.WithMigrations` and end `main` with `framework.Main` instead of `app.Start`. The binary then has a `migrate` command:
+
+```bash
+./app             # serve on addr; Start applies pending migrations first
+./app migrate     # apply the schema and exit without serving (same as: ./app migrate up)
+```
+
+`./app migrate` runs the same database steps as a boot: versioned migrations, then auto-migrate, seeds and the schema batteries add in `Init`. It exits `0` when the schema is current, `1` when a step fails, the app has no database or a signal stops it first, and `2` on any other `migrate` argument. It needs no `gofastr` CLI and no shell, so it works as a platform's pre-deploy or release command in the distroless image above. `gofastr init` scaffolds `main.go` this way. See [Migrations](migrations.md#versioned-migrations-in-the-app-binary) for the code.
+
+Run it before the new release starts serving. Postgres takes an advisory lock and SQLite a lease row, so replicas that boot at the same time still apply each migration once.
+
+### Running migrations with the CLI
+
+Where the `gofastr` CLI and the `migrations/` directory are available, it runs the `.sql` files directly:
 
 ```bash
 gofastr migrate up --db-url="$DATABASE_URL"
@@ -215,7 +232,7 @@ Because `WriteTimeout` bounds an entire response, SSE streams reconnect when it 
 - [ ] `CGO_ENABLED` matches your DB driver (`0` for `pgx`/`modernc`, `1` for `go-sqlite3`).
 - [ ] `AuthConfig.JWTSecret` set from env (not dev fallback).
 - [ ] `GOFASTR_SECRET` set before running multiple replicas (required with `WithFanout`).
-- [ ] Migrations run as a deploy step (or additive auto-migrate accepted for single replica).
+- [ ] Migrations run as a deploy step (`./app migrate` or `gofastr migrate up`), or additive auto-migrate accepted for a single replica.
 - [ ] `/healthz` and `/readyz` wired in your orchestrator; `/metrics` restricted to internal network.
 - [ ] TLS terminated at ingress or configured via `framework.WithTLS`.
 - [ ] Backups scheduled and restore tested (see [Backups and restore](backups.md)).

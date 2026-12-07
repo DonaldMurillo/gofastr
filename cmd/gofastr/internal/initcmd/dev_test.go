@@ -41,8 +41,9 @@ func TestInitGeneratedMainUsesIsolationHelpers(t *testing.T) {
 }
 
 // TestInitSQLiteDriverAgreesEndToEnd pins that the generated app wires ONE
-// consistent SQLite driver: the name passed to isolation.Database, the
-// blank-imported driver package, and the migration dialect all agree. Both
+// consistent SQLite driver: the name passed to isolation.Database and the
+// blank-imported driver package agree, and the versioned migrations go
+// through WithMigrations, which reads the dialect from the database. Both
 // the friendly "sqlite" spelling and the wire "sqlite3" spelling must yield
 // identical, self-consistent pure-Go SQLite wiring.
 func TestInitSQLiteDriverAgreesEndToEnd(t *testing.T) {
@@ -62,7 +63,8 @@ func TestInitSQLiteDriverAgreesEndToEnd(t *testing.T) {
 			for _, want := range []string{
 				`runtimeIsolation.Database("sqlite3",`,
 				`_ "github.com/DonaldMurillo/gofastr/sqlite/stdlib"`,
-				`migrate.WithDialect(migrate.DialectSQLite)`,
+				`framework.WithMigrations(entities.RegisterMigrations)`,
+				`framework.Main(fwApp, addr)`,
 			} {
 				if !strings.Contains(src, want) {
 					t.Errorf("dbDriver=%q: generated main.go missing %q\n%s", dbDriver, want, src)
