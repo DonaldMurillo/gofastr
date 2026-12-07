@@ -1,5 +1,5 @@
 primitive: headerlist
-summary: Reading a list-valued HTTP header across all its field lines as one comma-separated value, shared by core/static, core/middleware's Compress and the process-module proxy, in internal/headerlist.
+summary: Reading a list-valued HTTP header across all its field lines as one comma-separated value, and parsing and matching the entity tags of an If-Match or If-None-Match list, shared by core/static, core/middleware's Compress and the process-module proxy, in internal/headerlist.
 code:
   - internal/headerlist/
 invariants:
@@ -28,7 +28,27 @@ invariants:
       - core/static/cache.go
       - core/middleware/compress.go
       - framework/processmodule_proxy.go
+  - id: one-etag-parser
+    rule: core/static's If-Match and If-None-Match checks and Compress's gzip tag rewrite parse entity-tag lists with headerlist.ETags and compare tags with headerlist.ETagMatch or ETagListMatch, which apply RFC 9110 weak and strong comparison, and keep no parser of their own.
+    enforced_by:
+      - test: internal/headerlist.TestETagsAndMatch
+      - test: core/middleware.TestCompressRelabels304OnlyForAMatchedGzipTag
+      - test: core/static.TestSplitETagPreconditionHeaders
+    judge: Does a change add a second loop that scans quoted entity tags out of an If-Match or If-None-Match value instead of calling headerlist.ETags?
+    applies:
+      - core/static/cache.go
+      - core/middleware/compress.go
 decisions:
+  - id: etag-parser-lives-under-internal
+    date: 2026-12-07
+    status: accepted
+    decision: The entity-tag list parser moved from core/static to internal/headerlist so Compress can match a 304's ETag against the gzip tags it rewrote (#1027).
+    rejected:
+      - option: Import core/static from core/middleware.
+        why: core/static already imports core/middleware, so that would be an import cycle.
+      - option: Write a second, smaller tag scanner in compress.go.
+        why: Two parsers for one grammar drift apart, which is the twin this registry exists to stop.
+    upholds: [one-etag-parser]
   - id: joiner-lives-under-internal
     date: 2026-12-06
     status: accepted
