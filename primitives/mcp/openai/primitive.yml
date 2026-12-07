@@ -9,6 +9,17 @@ imports:
     from: [core/mcp]
     why: Standard MCP core carries no vendor extension code (#1029), so an app that never opts into OpenAI's extensions links none of it.
     instead: Build the extension metadata in core/mcp/openai and pass it to core/mcp as plain maps (AppConfig.ToolMeta, WithResourceMeta).
+twins:
+  - job: Validate a file entrypoint's {file {name, resourceUri}} input.
+    why: ParseFileInput runs in the Go tool handler and the file adapter runs in the widget's browser frame, so the same rule is written once in Go and once in JavaScript.
+    status: apart
+    parity:
+      - core/mcp.TestOpenAIFileBridgeGuards
+    sites:
+      - path: core/mcp/openai/file.go
+        note: ParseFileInput, validFileName and validOpaqueURI.
+      - path: core/mcp/openai/filebridge.js
+        note: fileURI, behind window.__gofastrOpenAIFile.
 invariants:
   - id: entrypoints-validated
     rule: Entrypoints returns fresh metadata and rejects an empty list, unknown or repeated entrypoint types, extensions on a global or thread entrypoint, and a file extension that is shorter than two bytes, lacks a leading dot, repeats another case-insensitively, or holds a slash, backslash, comma, asterisk, question mark, whitespace or control character.
@@ -42,12 +53,16 @@ invariants:
       - test: core/mcp/openai.TestMentionsRollBackOnDuplicateCapability
       - test: core/mcp/openai.TestMentionResultBounds
   - id: host-file-opaque
-    rule: File entrypoint input stays opaque, and host writes use the exact file URI, an explicit confirmation, and a writable version; conflicts invalidate the version.
+    rule: ParseFileInput and the FileBridgeJS file adapter accept only {file {name, resourceUri}} with no other key, a name of 1 to 1024 UTF-8 bytes that is valid UTF-8, is not . or .., and holds no slash, backslash or control character, and a resourceUri of at most 8192 valid UTF-8 bytes that starts with a scheme of at least two characters other than file and holds no whitespace, backslash, control character or U+FEFF; neither resolves the URI.
     enforced_by:
       - test: core/mcp/openai.TestFileInputOpaque
       - test: core/mcp.TestOpenAIFileBridgeGuards
+  - id: host-file-writes-versioned
+    rule: The file adapter runs one read or save at a time, writes only the exact file URI with an explicit confirmation and ifMatch set to the writable version from the last read, and drops that version before every write, on a conflict or too-large outcome, on an update notification for that URI, and when an update lands during a read (the read fails) or a save (the saved etag is not kept); an unknown outcome or a saved outcome without an etag fails.
+    enforced_by:
+      - test: core/mcp.TestOpenAIFileBridgeGuards
   - id: webmcp-via-bridge
-    rule: The optional widget WebMCP adapter exposes an explicit read-only allowlist through tools/call and aborts registrations on disposal.
+    rule: The optional widget WebMCP adapter registers only an array of uniquely named tools, each with a non-blank name and description, an object inputSchema and readOnly true, runs each through app.callTool with object arguments only, aborts the registrations already made when one is refused, and aborts every registration on disposal.
     enforced_by:
       - test: core/mcp.TestOpenAIFileBridgeGuards
 decisions:
@@ -96,3 +111,12 @@ decisions:
         why: An app built with WithMCPApp could not declare display modes without dropping to RegisterResource and rebuilding the linkage RegisterApp already keeps.
     revisit_if: The upstream spec moves display modes off the resource, or AppConfig gains a dedicated display field.
     upholds: [display-modes-validated, mcp.apps/resource-metadata-policy]
+  - id: file-uri-needs-scheme
+    date: 2026-12-07
+    status: accepted
+    decision: A file entrypoint resourceUri must start with a scheme of at least two characters other than file and must not hold a backslash, so a local path, a Windows drive or UNC path or a file URL is refused before it reaches a widget or a handler.
+    rejected:
+      - option: Accept any non-blank string, as the spec's "opaque URI" reads.
+        why: The spec says the URI never maps to a filesystem path and every example carries a scheme, so a path-shaped value is a client that is not the host or a host bug, and an app that mistook it for a path would read local files.
+    revisit_if: A real host sends file entrypoint URIs without a scheme, with a one-letter scheme or with the file scheme.
+    upholds: [host-file-opaque]

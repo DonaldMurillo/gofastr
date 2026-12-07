@@ -24,8 +24,8 @@ func FileInputSchema() map[string]any {
 
 // ParseFileInput validates the host's arguments without resolving the URI.
 func ParseFileInput(args map[string]any) (FileInput, error) {
-	f, ok := args["file"].(map[string]any)
-	if !ok || len(args) != 1 || len(f) != 2 {
+	f, _ := args["file"].(map[string]any)
+	if len(args) != 1 || len(f) != 2 {
 		return FileInput{}, fmt.Errorf("openai: expected a file argument")
 	}
 	name, _ := f["name"].(string)
@@ -43,6 +43,27 @@ func validFileName(name string) bool {
 }
 
 func validOpaqueURI(uri string) bool {
-	return nonblank(uri) && len(uri) <= 8192 && utf8.ValidString(uri) &&
-		strings.IndexFunc(uri, func(r rune) bool { return unicode.IsControl(r) || unicode.IsSpace(r) }) < 0
+	scheme, ok := uriScheme(uri)
+	return ok && !strings.EqualFold(scheme, "file") && len(uri) <= 8192 && utf8.ValidString(uri) &&
+		strings.IndexFunc(uri, unsafeURIRune) < 0
+}
+
+func unsafeURIRune(r rune) bool {
+	return unicode.IsControl(r) || unicode.IsSpace(r) || r == '\ufeff' || r == '\\'
+}
+
+// uriScheme returns the scheme of a URI whose scheme is at least two
+// characters, so a Windows drive letter is not read as one.
+func uriScheme(uri string) (string, bool) {
+	scheme, _, ok := strings.Cut(uri, ":")
+	if !ok || len(scheme) < 2 {
+		return "", false
+	}
+	for i, r := range scheme {
+		letter := 'a' <= r|0x20 && r|0x20 <= 'z'
+		if !letter && (i == 0 || !strings.ContainsRune("0123456789+.-", r)) {
+			return "", false
+		}
+	}
+	return scheme, true
 }
