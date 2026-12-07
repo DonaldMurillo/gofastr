@@ -189,6 +189,19 @@ func TestLocalEntityFormsInBrowser(t *testing.T) {
 		t.Fatalf("load: %v", err)
 	}
 
+	localCreateThenEditEmpties(t, tab)
+	localEditKeepsDisabledControls(t, tab)
+	localDatesAreStoredStrictly(t, tab)
+	localDoubleSubmitSavesOnce(t, tab)
+	localPatternRefusesSave(t, tab)
+	localEditOfDeletedRecordSavesNew(t, tab)
+	localFormOnlyTabReachesTheList(t, tab, base)
+	localFailedReadKeepsRows(t, tab)
+	localListRearmsAfterFailedOpen(t, tab)
+	localRequiredWithoutControlCannotCreate(t, tab, base)
+}
+
+func localCreateThenEditEmpties(t *testing.T, tab context.Context) {
 	// Create: a checkbox whose value is "yes" saves true; a true
 	// default whose box stays checked saves true; three emoji fit
 	// Max 3 (code points, as core/schema counts).
@@ -233,7 +246,9 @@ func TestLocalEntityFormsInBrowser(t *testing.T) {
 	if err := chromedp.Do(tab, chromedptest.EvalInto(`document.querySelector('#`+noteForm+` form').getAttribute('enctype')`, &enctype)); err != nil || enctype != "application/json" {
 		t.Fatalf("local form enctype = %q (%v), want application/json", enctype, err)
 	}
+}
 
+func localEditKeepsDisabledControls(t *testing.T, tab context.Context) {
 	// Disabled controls are not "emptied": an edit with memo and the
 	// checked visible box disabled keeps both stored values.
 	if err := chromedp.Do(tab,
@@ -256,7 +271,9 @@ func TestLocalEntityFormsInBrowser(t *testing.T) {
 	if r := records(t, tab)[0]; r["title"] != "abc" || r["memo"] != "kept" || r["visible"] != true {
 		t.Fatalf("an edit with disabled controls changed them: %v", r)
 	}
+}
 
+func localDatesAreStoredStrictly(t *testing.T, tab context.Context) {
 	// Dates must be real calendar dates; a datetime-local value is
 	// stored as RFC 3339 UTC.
 	if err := chromedp.Do(tab,
@@ -279,7 +296,9 @@ func TestLocalEntityFormsInBrowser(t *testing.T) {
 	if stamp["due"] != "2024-02-29" || len(at) != len("2024-05-01T14:30:00.000Z") || at[len(at)-1] != 'Z' {
 		t.Fatalf("stored due/at = %v / %v, want the date as given and the time as RFC 3339 UTC", stamp["due"], stamp["at"])
 	}
+}
 
+func localDoubleSubmitSavesOnce(t *testing.T, tab context.Context) {
 	// Two submits before the first save resets the form save once.
 	if err := chromedp.Do(tab,
 		chromedp.SetValue(chromedp.CSS(`#f-title`), "dup"),
@@ -307,7 +326,9 @@ func TestLocalEntityFormsInBrowser(t *testing.T) {
 	})`, chromedp.EvalAwaitPromise), countIs(1)); err != nil {
 		t.Fatal(err)
 	}
+}
 
+func localPatternRefusesSave(t *testing.T, tab context.Context) {
 	// Pattern: a value the pattern refuses never saves.
 	if err := chromedp.Do(tab,
 		chromedp.Evaluate[chromedp.Void](`document.querySelector('#`+noteForm+` form').noValidate = true`),
@@ -322,7 +343,9 @@ func TestLocalEntityFormsInBrowser(t *testing.T) {
 	if n := len(records(t, tab)); n != 1 {
 		t.Fatalf("a value the pattern refuses was saved: %d records", n)
 	}
+}
 
+func localEditOfDeletedRecordSavesNew(t *testing.T, tab context.Context) {
 	// Edit a record, then delete it before saving: the save keeps the
 	// visitor's words as a new record instead of failing forever.
 	if err := chromedp.Do(tab,
@@ -342,18 +365,15 @@ func TestLocalEntityFormsInBrowser(t *testing.T) {
 	if got := records(t, tab); len(got) != 1 || got[0]["title"] != "new" {
 		t.Fatalf("records = %v", got)
 	}
+}
 
+func localFormOnlyTabReachesTheList(t *testing.T, tab context.Context, base string) {
 	// A tab that only shows the form (it watches nothing) still
 	// reaches this tab's list.
-	front := func(ctx context.Context) chromedp.Action[chromedp.Void] {
-		return chromedp.Func(func(c context.Context, _ *chromedp.Target) error {
-			return chromedp.Do(c, chromedptest.Send(target.ActivateTarget, target.ActivateTargetParams{TargetID: chromedp.FromContext(ctx).Target.TargetID}))
-		})
-	}
 	formTab, cancel := chromedp.NewContext(tab)
-	defer cancel()
+	t.Cleanup(cancel)
 	if err := chromedp.Do(formTab,
-		front(formTab),
+		bringToFront(formTab),
 		chromedp.Navigate(base+"/form"),
 		chromedp.WaitVisible(chromedp.CSS(`#f-title`)),
 		chromedp.SetValue(chromedp.CSS(`#f-title`), "far"),
@@ -362,10 +382,12 @@ func TestLocalEntityFormsInBrowser(t *testing.T) {
 	); err != nil {
 		t.Fatalf("form-only tab: %v", err)
 	}
-	if err := chromedp.Do(tab, front(tab), countIs(2)); err != nil {
+	if err := chromedp.Do(tab, bringToFront(tab), countIs(2)); err != nil {
 		t.Fatalf("the list tab never heard the form-only tab's save: %v", err)
 	}
+}
 
+func localFailedReadKeepsRows(t *testing.T, tab context.Context) {
 	// A failed read keeps the rows on screen and says so.
 	if err := chromedp.Do(tab,
 		poll(`document.querySelectorAll('[data-fui-local-item][data-fui-local-key]').length === 2`),
@@ -386,7 +408,9 @@ func TestLocalEntityFormsInBrowser(t *testing.T) {
 	if rows != 2 || empty {
 		t.Fatalf("a failed read changed the list: %d rows, empty state %v", rows, empty)
 	}
+}
 
+func localListRearmsAfterFailedOpen(t *testing.T, tab context.Context) {
 	// A list that arrives while the database will not open gets no
 	// watch. Once it opens again, the next arrival pass re-arms the
 	// watch: the list renders, and later writes refresh it.
@@ -403,12 +427,14 @@ func TestLocalEntityFormsInBrowser(t *testing.T) {
 	); err != nil {
 		t.Fatalf("a list bound while the database failed never recovered: %v", err)
 	}
+}
 
+func localRequiredWithoutControlCannotCreate(t *testing.T, tab context.Context, base string) {
 	// A form with no control for a Required field cannot create.
 	partial, cancelP := chromedp.NewContext(tab)
-	defer cancelP()
+	t.Cleanup(cancelP)
 	if err := chromedp.Do(partial,
-		front(partial),
+		bringToFront(partial),
 		chromedp.Navigate(base+"/partial"),
 		chromedp.WaitVisible(chromedp.CSS(`#p-memo`)),
 		chromedp.SetValue(chromedp.CSS(`#p-memo`), "orphan"),
@@ -422,6 +448,13 @@ func TestLocalEntityFormsInBrowser(t *testing.T) {
 			t.Fatalf("a record without its Required title was created: %v", r)
 		}
 	}
+}
+
+// bringToFront activates ctx's tab, so its page clock runs.
+func bringToFront(ctx context.Context) chromedp.Action[chromedp.Void] {
+	return chromedp.Func(func(c context.Context, _ *chromedp.Target) error {
+		return chromedp.Do(c, chromedptest.Send(target.ActivateTarget, target.ActivateTargetParams{TargetID: chromedp.FromContext(ctx).Target.TargetID}))
+	})
 }
 
 // A datetime-local control shows minutes. Fill wrote the stored stamp at
