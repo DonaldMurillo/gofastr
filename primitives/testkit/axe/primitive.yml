@@ -123,7 +123,7 @@ decisions:
   - id: ci-chrome-flags
     date: 2026-11-17
     status: accepted
-    decision: The browser runs with disable-dev-shm-usage and a 90-second websocket URL deadline, which bounds a websocket start; the default pipe start has no wait of its own.
+    decision: The browser runs with disable-dev-shm-usage and a 90-second start budget, through chromedptest.StartWithin for the default pipe start and the websocket URL deadline for a websocket start.
     rejected:
       - option: The chromedp defaults.
         why: Hosted runners have an undersized /dev/shm that hangs large captures, and their Chrome can take more than the default 20s to start.
