@@ -7,10 +7,11 @@ docs:
   - framework/docs/content/scaling.md
 invariants:
   - id: shape-option-wins-and-bad-values-fail-the-boot
-    rule: Each field WithDeployShape sets wins over its variable, and a field it leaves at the zero value is read from GOFASTR_REPLICAS, GOFASTR_DISK (read case-insensitively) or GOFASTR_SCALE_TO_ZERO, each trimmed of spaces; the boot fails, before migrations, on a replica count that is not a whole number, a negative one, an unknown disk or a scale-to-zero value that is not a boolean.
+    rule: Each field WithDeployShape sets wins over its variable, and a field it leaves at the zero value is read from GOFASTR_REPLICAS, GOFASTR_DISK (read case-insensitively) or GOFASTR_SCALE_TO_ZERO, each trimmed of spaces, and a variable whose field the option sets is not read; the boot fails, before migrations, on a replica count that is not a whole number, a negative one, an unknown disk or a scale-to-zero value that is not a boolean.
     enforced_by:
       - test: framework.TestDeployShapeFromEnv
       - test: framework.TestDeployShapeRefusesBadValues
+      - test: framework.TestDeployShapeOptionHidesABadVariable
   - id: undeclared-shape-checks-nothing
     rule: An app whose shape declares nothing runs no deploy shape check and logs nothing about it.
     enforced_by:
@@ -31,7 +32,7 @@ invariants:
       - test: framework.TestDeployShapeWarnsWithoutFanout
       - test: framework.TestDeployShapeAllowsSQLiteOnOnePersistentReplica
   - id: core-findings
-    rule: SQLite (a file or in memory, confirmed by PRAGMA database_list) is refused on more than one replica and on an ephemeral disk, and in-memory SQLite is warned on a host that scales to zero; more than one replica without an app secret is refused when a mounted host signs sessions with it (SetSessionKey or SetSessionKeys), and without a fanout is warned; an AddCron scheduler without leader election in a process that runs workers is refused on more than one replica, and any AddCron scheduler is warned on a host that scales to zero.
+    rule: SQLite (a file or in memory, confirmed by PRAGMA database_list) is refused on more than one replica and on an ephemeral disk, and in-memory SQLite is warned on a host that scales to zero; more than one replica without an app secret is refused when a mounted host signs sessions with it (SetSessionKey or SetSessionKeys), except in a GOFASTR_ROLE=worker process, which serves no sessions, and without a fanout is warned; an AddCron scheduler without leader election in a process that runs workers is refused on more than one replica, and any AddCron scheduler is warned on a host that scales to zero.
     enforced_by:
       - test: framework.TestDeployShapeRefusesSQLiteOnReplicasBeforeMigrating
       - test: framework.TestDeployShapeRefusesSQLiteOnEphemeralDisk
@@ -40,10 +41,11 @@ invariants:
       - test: framework.TestDeployShapeCron
       - test: framework.TestDeployShapeWarnsInMemorySQLiteScaledToZero
   - id: plugins-and-batteries-are-asked
-    rule: Every registered plugin and battery that implements DeployShapeChecker is asked after Init, in registration order, then every checker added with AddDeployShapeChecker; a checker both registered and added is asked once.
+    rule: Every registered plugin and battery that implements DeployShapeChecker is asked after Init, in registration order, then every checker added with AddDeployShapeChecker; a checker both registered and added is asked once, and two checkers whose == would panic count as different.
     enforced_by:
       - test: framework.TestDeployShapeAsksPluginsAndBatteries
       - test: framework.TestDeployShapeAddedCheckerIsAskedOnce
+      - test: framework.TestDeployShapeCheckersWithUncomparableValues
   - id: checker-panic-fails-the-boot
     rule: A checker that panics fails the boot with an error naming its type, through callModuleSafe, as a panicking Init does.
     enforced_by:

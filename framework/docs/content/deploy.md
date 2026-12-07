@@ -238,7 +238,7 @@ On a platform, set them in its environment settings or `.env`.
 
 `GOFASTR_REPLICAS=0` or unset leaves the count undeclared. Each process declares the count of its own kind: a single `GOFASTR_ROLE=worker` process next to 3 serve replicas sets `GOFASTR_REPLICAS=1`, or its cron is refused.
 
-Or declare it in code. A field set in `WithDeployShape` overrides its variable; a field left at its zero value is read from the variable:
+Or declare it in code. A field set in `WithDeployShape` overrides its variable, which is then not read; a field left at its zero value is read from the variable. `ScaleToZero: true` in code turns scale to zero on, but `false` does not turn off `GOFASTR_SCALE_TO_ZERO=true`:
 
 <!-- gofastr:compile
 import "github.com/DonaldMurillo/gofastr/framework"
@@ -257,9 +257,9 @@ The app checks its database against the shape before migrations, and the rest of
 | SQLite database (file or in-memory) | more than 1 replica | refused: each copy has its own data |
 | SQLite database | ephemeral disk | refused: the data is lost on redeploy |
 | In-memory SQLite database | scales to zero | warning: the data is lost at each stop |
-| A mounted UI host (`uihost`) with no `GOFASTR_SECRET` or `WithSecret` | more than 1 replica | refused: sessions signed on one replica fail on the others |
+| A mounted UI host (`uihost`) with no `GOFASTR_SECRET` or `WithSecret`, outside `GOFASTR_ROLE=worker` | more than 1 replica | refused: sessions signed on one replica fail on the others |
 | `AddCron` scheduler without `WithLeaderElection`, in a process that runs workers | more than 1 replica | refused: each job runs once per replica |
-| `battery/auth` with any in-memory store (sessions, 2FA, passkeys, link and code tokens), `AllowInMemoryStores` or not | more than 1 replica | refused: users are signed out, lose 2FA or get invalid links on another replica |
+| `battery/auth` with any in-memory store (sessions, 2FA, passkeys, link and code tokens), `AllowInMemoryStores` or not, outside `GOFASTR_ROLE=worker` | more than 1 replica | refused: users are signed out, lose 2FA or get invalid links on another replica |
 | `battery/auth` with any in-memory store | scales to zero | warning: the stores are emptied at each stop |
 | No `WithFanout` | more than 1 replica | warning: SSE push reaches only the browsers on the replica that sent it |
 | `AddCron` scheduler | scales to zero | warning: jobs do not fire while the app is stopped |
