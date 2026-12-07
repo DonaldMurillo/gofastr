@@ -711,15 +711,7 @@ func TestComponentOptionSelectReachesPreviewAndWriteBack(t *testing.T) {
 
 	// The preview's rendered CSS must change: outline draws a
 	// transparent background where filled drew the primary colour.
-	deadline := time.Now().Add(12 * time.Second)
-	var after string
-	for time.Now().Before(deadline) {
-		_ = chromedp.Do(ctx, chromedptest.EvalInto(tePreviewButtonBgJS, &after))
-		if after == "rgba(0, 0, 0, 0)" {
-			break
-		}
-		time.Sleep(100 * time.Millisecond)
-	}
+	after := tePreviewButtonBgWithin(ctx, "rgba(0, 0, 0, 0)", 12*time.Second)
 	if after != "rgba(0, 0, 0, 0)" {
 		t.Fatalf("preview primary button background never went transparent: %q before, %q after — the treatment option did not reach the rendered variant CSS", before, after)
 	}
@@ -737,12 +729,34 @@ func TestComponentOptionSelectReachesPreviewAndWriteBack(t *testing.T) {
 		t.Fatalf("written theme does not carry the outline treatment:\n%s", clitest.Truncate(string(src), 400))
 	}
 	// The four options nobody touched survive the write too.
+	teCheckUntouchedOptions(t, string(src), "button.treatment")
+}
+
+// tePreviewButtonBgWithin polls the preview's primary button background
+// until it reads want or the timeout passes, and returns the last read.
+func tePreviewButtonBgWithin(ctx context.Context, want string, timeout time.Duration) string {
+	deadline := time.Now().Add(timeout)
+	var got string
+	for time.Now().Before(deadline) {
+		_ = chromedp.Do(ctx, chromedptest.EvalInto(tePreviewButtonBgJS, &got))
+		if got == want {
+			break
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	return got
+}
+
+// teCheckUntouchedOptions checks the written theme src still sets every
+// component option but the one the test changed.
+func teCheckUntouchedOptions(t *testing.T, src, changed string) {
+	t.Helper()
 	for _, o := range uitheme.Options() {
-		if o.Key == "button.treatment" {
+		if o.Key == changed {
 			continue
 		}
-		if !regexp.MustCompile(regexp.QuoteMeta(`"`+o.Key+`":`) + `\s+"`).MatchString(string(src)) {
-			t.Errorf("written theme dropped the untouched option %q:\n%s", o.Key, clitest.Truncate(string(src), 400))
+		if !regexp.MustCompile(regexp.QuoteMeta(`"`+o.Key+`":`) + `\s+"`).MatchString(src) {
+			t.Errorf("written theme dropped the untouched option %q:\n%s", o.Key, clitest.Truncate(src, 400))
 		}
 	}
 }
