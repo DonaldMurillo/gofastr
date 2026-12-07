@@ -16,14 +16,47 @@ import (
 
 func TestPaneDeclinedLinkKeepsForwardTransition(t *testing.T) {
 	const first = "transition"
-	kernel, err := RuntimeJS()
-	if err != nil {
-		t.Fatal(err)
-	}
 	ready := make(chan struct{})
 	var release sync.Once
 	unblock := func() { release.Do(func() { close(ready) }) }
 	t.Cleanup(unblock)
+	server := paneDeclinedServer(t, first, ready)
+	ctx := chromedptest.Context(t)
+	if err := chromedp.Do(ctx, chromedp.Func(func(ctx context.Context, _ *chromedp.Target) error {
+		_, err := chromedp.Call(ctx, page.Navigate, page.NavigateParams{URL: server.URL})
+		return err
+	}), chromedp.WaitReady(chromedp.CSS("main")), chromedp.Poll[chromedp.Void](fmt.Sprintf(`!!window.__gofastr?.loadedModules?.[%q]`, first))); err != nil {
+		unblock()
+		t.Fatal(err)
+	}
+	unblock()
+	mustDo(t, ctx,
+		chromedp.Poll[chromedp.Void](`!!window.__gofastr.loadedModules.intercept && !!window.__gofastr.loadedModules.transition`),
+		chromedp.Click(chromedp.ID("to-list")),
+		chromedp.Poll[chromedp.Void](`document.getElementById('page')?.textContent === '/list' && !document.documentElement.hasAttribute('aria-busy')`),
+		chromedp.Click(chromedp.ID("to-record")),
+		chromedp.WaitVisible(chromedp.ID("record")),
+	)
+	var underPath string
+	mustDo(t, ctx, chromedptest.EvalInto(`window.__gofastr._pushURL('?p=2');window.__gofastr.currentPath`, &underPath))
+	if underPath != "/list" {
+		t.Fatalf("pane URL write changed under-page path to %q", underPath)
+	}
+	readTypes := captureTypes(ctx)
+	mustDo(t, ctx, chromedp.Click(chromedp.ID("to-plain")), chromedp.Poll[chromedp.Void](`document.getElementById('page')?.textContent === '/plain' && !document.documentElement.hasAttribute('aria-busy')`))
+	if types := readTypes(); len(types) != 1 || strings.Join(types[0], ",") != "forward,fade" {
+		t.Fatalf("ordinary link transition = %v, want forward,fade", types)
+	}
+}
+
+// paneDeclinedServer serves a list whose records open in a drawer pane;
+// the transition and intercept modules, all but first, wait for ready.
+func paneDeclinedServer(t *testing.T, first string, ready <-chan struct{}) *httptest.Server {
+	t.Helper()
+	kernel, err := RuntimeJS()
+	if err != nil {
+		t.Fatal(err)
+	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("/__gofastr/runtime.js", func(w http.ResponseWriter, req *http.Request) {
 		w.Header().Set("Content-Type", "application/javascript")
@@ -62,36 +95,5 @@ func TestPaneDeclinedLinkKeepsForwardTransition(t *testing.T) {
 	})
 	server := httptest.NewServer(mux)
 	t.Cleanup(server.Close)
-	ctx := chromedptest.Context(t)
-	if err := chromedp.Do(ctx, chromedp.Func(func(ctx context.Context, _ *chromedp.Target) error {
-		_, err := chromedp.Call(ctx, page.Navigate, page.NavigateParams{URL: server.URL})
-		return err
-	}), chromedp.WaitReady(chromedp.CSS("main")), chromedp.Poll[chromedp.Void](fmt.Sprintf(`!!window.__gofastr?.loadedModules?.[%q]`, first))); err != nil {
-		unblock()
-		t.Fatal(err)
-	}
-	unblock()
-	if err := chromedp.Do(ctx,
-		chromedp.Poll[chromedp.Void](`!!window.__gofastr.loadedModules.intercept && !!window.__gofastr.loadedModules.transition`),
-		chromedp.Click(chromedp.ID("to-list")),
-		chromedp.Poll[chromedp.Void](`document.getElementById('page')?.textContent === '/list' && !document.documentElement.hasAttribute('aria-busy')`),
-		chromedp.Click(chromedp.ID("to-record")),
-		chromedp.WaitVisible(chromedp.ID("record")),
-	); err != nil {
-		t.Fatal(err)
-	}
-	var underPath string
-	if err := chromedp.Do(ctx, chromedptest.EvalInto(`window.__gofastr._pushURL('?p=2');window.__gofastr.currentPath`, &underPath)); err != nil {
-		t.Fatal(err)
-	}
-	if underPath != "/list" {
-		t.Fatalf("pane URL write changed under-page path to %q", underPath)
-	}
-	readTypes := captureTypes(ctx)
-	if err := chromedp.Do(ctx, chromedp.Click(chromedp.ID("to-plain")), chromedp.Poll[chromedp.Void](`document.getElementById('page')?.textContent === '/plain' && !document.documentElement.hasAttribute('aria-busy')`)); err != nil {
-		t.Fatal(err)
-	}
-	if types := readTypes(); len(types) != 1 || strings.Join(types[0], ",") != "forward,fade" {
-		t.Fatalf("ordinary link transition = %v, want forward,fade", types)
-	}
+	return server
 }

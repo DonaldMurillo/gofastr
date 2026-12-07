@@ -109,12 +109,10 @@ func TestPrefetchedBarePageLeavesShell(t *testing.T) {
 				"/bare": {inner: okPage(`<p id="bare">BARE</p>`)},
 			})
 			ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
-			if err := chromedp.Do(ctx,
+			mustDo(t, ctx,
 				chromedp.Navigate(s.srv.URL+"/hub"),
 				chromedp.WaitVisible(chromedp.ID(`hub`)),
-			); err != nil {
-				t.Fatal(err)
-			}
+			)
 			deadline := time.Now().Add(10 * time.Second)
 			for s.count("/bare") == 0 {
 				if time.Now().After(deadline) {
@@ -124,14 +122,12 @@ func TestPrefetchedBarePageLeavesShell(t *testing.T) {
 			}
 			time.Sleep(200 * time.Millisecond)
 			var shells int
-			if err := chromedp.Do(ctx,
+			mustDo(t, ctx,
 				chromedp.Evaluate[chromedp.Void](`document.getElementById('to-bare').click()`),
 				chromedp.WaitVisible(chromedp.ID(`bare`)),
 				chromedp.Sleep(300*time.Millisecond),
 				chromedptest.EvalInto(`document.querySelectorAll('[data-cui-layout-key]').length`, &shells),
-			); err != nil {
-				t.Fatal(err)
-			}
+			)
 			if shells != 0 {
 				t.Errorf("the layout-less page kept %d layout shell(s) around it", shells)
 			}

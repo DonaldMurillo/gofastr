@@ -313,33 +313,23 @@ func newParamSite(t *testing.T) *paramSite {
 func TestParamGroupLayerKeyedByResolvedValue(t *testing.T) {
 	s := newParamSite(t)
 	ctx := chromedptest.Context(t)
-	if err := chromedp.Do(ctx, chromedp.Navigate(s.srv.URL+"/projects/billing")); err != nil {
-		t.Fatal(err)
-	}
+	mustDo(t, ctx, chromedp.Navigate(s.srv.URL+"/projects/billing"))
 	waitTextContent(t, ctx, `#page`, "/projects/billing")
 
 	// Type into the project layer's filter: the layer's DOM must
 	// survive the navigations below.
-	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](
-		`document.querySelector('#proj-filter').value = 'BIL-keep'`)); err != nil {
-		t.Fatal(err)
-	}
+	mustDo(t, ctx, chromedp.Evaluate[chromedp.Void](
+		`document.querySelector('#proj-filter').value = 'BIL-keep'`))
 
 	// A deeper page of the SAME project: the layer is kept — no
 	// request under X-Gofastr-From was needed to know it, and the
 	// filter's typed value survives.
-	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](
-		`document.querySelector('nav').insertAdjacentHTML('beforeend', ' <a id="deep" href="/projects/billing/issues/42">i42</a>')`)); err != nil {
-		t.Fatal(err)
-	}
-	if err := chromedp.Do(ctx, chromedp.Click(chromedp.CSS(`#deep`))); err != nil {
-		t.Fatal(err)
-	}
+	mustDo(t, ctx, chromedp.Evaluate[chromedp.Void](
+		`document.querySelector('nav').insertAdjacentHTML('beforeend', ' <a id="deep" href="/projects/billing/issues/42">i42</a>')`))
+	mustDo(t, ctx, chromedp.Click(chromedp.CSS(`#deep`)))
 	waitTextContent(t, ctx, `#page`, "/projects/billing/issues/42")
 	var filterVal string
-	if err := chromedp.Do(ctx, chromedptest.EvalInto(`document.querySelector('#proj-filter').value`, &filterVal)); err != nil {
-		t.Fatal(err)
-	}
+	mustDo(t, ctx, chromedptest.EvalInto(`document.querySelector('#proj-filter').value`, &filterVal))
 	if filterVal != "BIL-keep" {
 		t.Fatalf("the same project's layer must be KEPT (filter value lost: %q)", filterVal)
 	}
@@ -356,35 +346,25 @@ func TestParamGroupLayerKeyedByResolvedValue(t *testing.T) {
 	// prefix returns while the deep page's #page still reads
 	// "/projects/billing/issues/42", before the replay committed, and
 	// the filter read below would race it.
-	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`history.back(); true`)); err != nil {
-		t.Fatal(err)
-	}
+	mustDo(t, ctx, chromedp.Evaluate[chromedp.Void](`history.back(); true`))
 	waitTextExact(t, ctx, `#page`, "/projects/billing")
 	var afterBack string
-	if err := chromedp.Do(ctx, chromedptest.EvalInto(`document.querySelector('#proj-filter').value`, &afterBack)); err != nil {
-		t.Fatal(err)
-	}
+	mustDo(t, ctx, chromedptest.EvalInto(`document.querySelector('#proj-filter').value`, &afterBack))
 	if afterBack != "billing-typed" {
 		t.Fatalf("the plain navigator's Back must replay the boot capture at layer 0 (filter value %q, want the captured %q)", afterBack, "billing-typed")
 	}
 	// Forward again, then leave for ANOTHER project.
-	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`history.forward(); true`)); err != nil {
-		t.Fatal(err)
-	}
+	mustDo(t, ctx, chromedp.Evaluate[chromedp.Void](`history.forward(); true`))
 	waitTextContent(t, ctx, `#page`, "/projects/billing/issues/42")
 
 	// ANOTHER project: the layer re-renders — the new key replaces the
 	// old, the filter is the new project's.
-	if err := chromedp.Do(ctx, chromedp.Click(chromedp.CSS(`#toSearch`))); err != nil {
-		t.Fatal(err)
-	}
+	mustDo(t, ctx, chromedp.Click(chromedp.CSS(`#toSearch`)))
 	waitTextContent(t, ctx, `#page`, "/projects/search")
-	if err := chromedp.Do(ctx, chromedptest.EvalInto(`(() => {
+	mustDo(t, ctx, chromedptest.EvalInto(`(() => {
       const el = document.querySelector('[data-cui-layout-key^="g:/projects/"]');
       return el ? el.getAttribute('data-cui-layout-key') : '!missing';
-    })()`, &filterVal)); err != nil {
-		t.Fatal(err)
-	}
+    })()`, &filterVal))
 	if filterVal != "g:/projects/search/:site" {
 		t.Fatalf("another project re-renders the layer under its own key, got %q", filterVal)
 	}
@@ -392,17 +372,13 @@ func TestParamGroupLayerKeyedByResolvedValue(t *testing.T) {
 	// Back across the project edge: the Billing layer is RE-RENDERED
 	// (the Search navigation replaced it), the fresh filter carries the
 	// served attribute value — the typed value cannot outlive its node.
-	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`history.back(); true`)); err != nil {
-		t.Fatal(err)
-	}
+	mustDo(t, ctx, chromedp.Evaluate[chromedp.Void](`history.back(); true`))
 	waitTextContent(t, ctx, `#page`, "/projects/billing/issues/42")
 	var reKey string
-	if err := chromedp.Do(ctx, chromedptest.EvalInto(`(() => {
+	mustDo(t, ctx, chromedptest.EvalInto(`(() => {
       const el = document.querySelector('[data-cui-layout-key^="g:/projects/"]');
       return el ? el.getAttribute('data-cui-layout-key') : '!missing';
-    })()`, &reKey)); err != nil {
-		t.Fatal(err)
-	}
+    })()`, &reKey))
 	if reKey != "g:/projects/billing/:site" {
 		t.Fatalf("Back re-renders the Billing layer under its key, got %q", reKey)
 	}

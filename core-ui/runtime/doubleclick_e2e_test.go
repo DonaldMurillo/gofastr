@@ -418,65 +418,65 @@ func TestRepeatNavFetchesOnce(t *testing.T) {
 func TestStaleNavKeepsDedup(t *testing.T) {
 	for _, plain := range []bool{true, false} {
 		name := map[bool]string{true: "core", false: "envelope"}[plain]
-		t.Run(name, func(t *testing.T) {
-			r := newDoubleClickRig(t, false, plain)
-			ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
-			if err := chromedp.Do(ctx,
-				chromedp.Navigate(r.srv.URL+"/"),
-				chromedp.WaitVisible(chromedp.ID(`goA`)),
-			); err != nil {
-				t.Fatalf("navigate: %v", err)
-			}
-			hitsA := func(n int) chromedp.Action[chromedp.Void] {
-				return chromedp.Func(func(context.Context, *chromedp.Target) error {
-					for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
-						r.mu.Lock()
-						got := r.hits["/a"]
-						r.mu.Unlock()
-						if got >= n {
-							return nil
-						}
-					}
-					return fmt.Errorf("never saw %d requests for /a", n)
-				})
-			}
-			r.hold("/a")
-			r.hold("/b")
-			r.mu.Lock()
-			first := r.gates["/a"]
-			r.mu.Unlock()
-			var once sync.Once
-			freeFirst := func() { once.Do(func() { close(first) }) }
-			t.Cleanup(func() { freeFirst(); r.release("/a"); r.release("/b") })
-			if err := chromedp.Do(ctx,
-				chromedp.Click(chromedp.ID(`goA`)),
-				hitsA(1),
-				chromedp.Click(chromedp.ID(`goB`)),
-				chromedp.Func(func(context.Context, *chromedp.Target) error { r.hold("/a"); return nil }),
-				chromedp.Click(chromedp.ID(`goA`)),
-				chromedp.Func(func(context.Context, *chromedp.Target) error { freeFirst(); return nil }),
-				hitsA(2),
-				// The first A's answer is in and stale; its cleanup has run.
-				chromedp.Sleep(300*time.Millisecond),
-				chromedp.Evaluate[chromedp.Void](`window.__gofastr.navigate('/a', { force: true }); true`),
-				chromedp.Sleep(300*time.Millisecond),
-			); err != nil {
-				t.Fatalf("navigations: %v", err)
-			}
-			r.release("/a")
-			r.release("/b")
-			if err := chromedp.Do(ctx,
-				chromedptest.PollInto(`document.getElementById('main').textContent.includes('MAIN-A')`, new(bool), chromedp.WithPollingTimeout(10*time.Second)),
-				chromedp.Sleep(500*time.Millisecond),
-			); err != nil {
-				t.Fatal(err)
-			}
-			r.mu.Lock()
-			n := r.hits["/a"]
-			r.mu.Unlock()
-			if n != 2 {
-				t.Errorf("sent %d requests for /a, want 2: the stale navigation's cleanup dropped the live one's dedup entry", n)
-			}
-		})
+		t.Run(name, func(t *testing.T) { staleNavKeepsDedup(t, plain) })
 	}
+}
+
+func staleNavKeepsDedup(t *testing.T, plain bool) {
+	r := newDoubleClickRig(t, false, plain)
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	mustDof(t, ctx, "navigate",
+		chromedp.Navigate(r.srv.URL+"/"),
+		chromedp.WaitVisible(chromedp.ID(`goA`)),
+	)
+	r.hold("/a")
+	r.hold("/b")
+	r.mu.Lock()
+	first := r.gates["/a"]
+	r.mu.Unlock()
+	var once sync.Once
+	freeFirst := func() { once.Do(func() { close(first) }) }
+	t.Cleanup(func() { freeFirst(); r.release("/a"); r.release("/b") })
+	mustDof(t, ctx, "navigations",
+		chromedp.Click(chromedp.ID(`goA`)),
+		r.awaitHits("/a", 1),
+		chromedp.Click(chromedp.ID(`goB`)),
+		chromedp.Func(func(context.Context, *chromedp.Target) error { r.hold("/a"); return nil }),
+		chromedp.Click(chromedp.ID(`goA`)),
+		chromedp.Func(func(context.Context, *chromedp.Target) error { freeFirst(); return nil }),
+		r.awaitHits("/a", 2),
+		// The first A's answer is in and stale; its cleanup has run.
+		chromedp.Sleep(300*time.Millisecond),
+		chromedp.Evaluate[chromedp.Void](`window.__gofastr.navigate('/a', { force: true }); true`),
+		chromedp.Sleep(300*time.Millisecond),
+	)
+	r.release("/a")
+	r.release("/b")
+	mustDo(t, ctx,
+		chromedptest.PollInto(`document.getElementById('main').textContent.includes('MAIN-A')`, new(bool), chromedp.WithPollingTimeout(10*time.Second)),
+		chromedp.Sleep(500*time.Millisecond),
+	)
+	if n := r.count("/a"); n != 2 {
+		t.Errorf("sent %d requests for /a, want 2: the stale navigation's cleanup dropped the live one's dedup entry", n)
+	}
+}
+
+// count reports the navigate requests the rig has seen for path.
+func (r *dcRig) count(path string) int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.hits[path]
+}
+
+// awaitHits waits, as a step of chromedp.Do, until the rig has seen n
+// navigate requests for path.
+func (r *dcRig) awaitHits(path string, n int) chromedp.Action[chromedp.Void] {
+	return chromedp.Func(func(context.Context, *chromedp.Target) error {
+		for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+			if r.count(path) >= n {
+				return nil
+			}
+		}
+		return fmt.Errorf("never saw %d requests for %s", n, path)
+	})
 }

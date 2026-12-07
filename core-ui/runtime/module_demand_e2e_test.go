@@ -221,107 +221,114 @@ func TestDemandModuleTriggers(t *testing.T) {
 		{"parts", "parts"},
 		{"vt", "transition"},
 	} {
-		t.Run(tc.variant, func(t *testing.T) {
-			s := newDemandSite(t, tc.variant)
-			ctx := chromedptest.Context(t, chromedptest.Timeout(30*time.Second))
-			if err := chromedp.Do(ctx,
-				chromedp.Navigate(s.srv.URL+"/"),
-				chromedp.WaitVisible(chromedp.ID(`goA`)),
-			); err != nil {
-				t.Fatalf("navigate: %v", err)
-			}
-			if err := chromedp.Do(ctx,
-				chromedptest.PollInto(`window.__gofastr && window.__gofastr.loadedModules && !!window.__gofastr.loadedModules[`+fmt.Sprintf("%q", tc.want)+`]`, new(bool), chromedp.WithPollingTimeout(10*time.Second)),
-			); err != nil {
-				t.Fatalf("module %s never loaded (requests: %v)", tc.want, s.moduleReqs)
-			}
-			// Exactly one request for it, none for the others.
-			if n := s.moduleCount(tc.want); n != 1 {
-				t.Errorf("module %s requested %d times, want exactly 1", tc.want, n)
-			}
-			for _, other := range []string{"envelope", "loading", "parts", "transition"} {
-				if other == tc.want {
-					continue
-				}
-				if n := s.moduleCount(other); n != 0 {
-					t.Errorf("module %s requested %d times on a %s page, want 0", other, n, tc.variant)
-				}
-			}
-		})
+		t.Run(tc.variant, func(t *testing.T) { demandTriggerLoads(t, tc.variant, tc.want) })
 	}
-	t.Run("loading", func(t *testing.T) {
-		s := newDemandSite(t, "loading")
-		ctx := chromedptest.Context(t, chromedptest.Timeout(30*time.Second))
-		if err := chromedp.Do(ctx,
-			chromedp.Navigate(s.srv.URL+"/"),
-			chromedp.WaitVisible(chromedp.ID(`goA`)),
-			chromedp.Sleep(300*time.Millisecond),
-		); err != nil {
-			t.Fatalf("navigate: %v", err)
+	t.Run("loading", demandLoadingNotAtBoot)
+	t.Run("outlet+loading", demandOutletLoadingOnNav)
+	t.Run("outlet", demandOutletOnNav)
+}
+
+// demandOutletOnNav checks an outlet page loads the envelope module on its first navigation,
+// not at boot.
+func demandOutletOnNav(t *testing.T) {
+	s := newDemandSite(t, "outlet")
+	ctx := chromedptest.Context(t, chromedptest.Timeout(30*time.Second))
+	mustDof(t, ctx, "navigate",
+		chromedp.Navigate(s.srv.URL+"/"),
+		chromedp.WaitVisible(chromedp.ID(`goA`)),
+	)
+	// First paint requests NO layout module: the outlet marker is
+	// not a boot trigger. Mutation it catches: restoring a boot
+	// row for the marker makes this count 1.
+	if n := s.moduleCount("envelope"); n != 0 {
+		t.Errorf("envelope requested %d times at boot on an outlet page, want 0 (the outlet costs nothing until the first navigation)", n)
+	}
+	if err := chromedp.Do(ctx,
+		chromedp.Click(chromedp.ID(`goA`)),
+		chromedptest.PollInto(`window.__gofastr && window.__gofastr.loadedModules && !!window.__gofastr.loadedModules["envelope"]`, new(bool), chromedp.WithPollingTimeout(10*time.Second)),
+		chromedptest.PollInto(`document.getElementById('aside').textContent === 'ENVELOPE-ASIDE'`, new(bool), chromedp.WithPollingTimeout(10*time.Second)),
+	); err != nil {
+		t.Fatalf("first click loads the envelope module and applies the fills: %v (requests: %v)", err, s.moduleReqs)
+	}
+	if n := s.moduleCount("envelope"); n != 1 {
+		t.Errorf("envelope requested %d times, want exactly 1", n)
+	}
+}
+
+// demandOutletLoadingOnNav checks an outlet page with a loading template loads the loading module
+// with the envelope module on its first navigation, not at boot.
+func demandOutletLoadingOnNav(t *testing.T) {
+	s := newDemandSite(t, "outlet+loading")
+	ctx := chromedptest.Context(t, chromedptest.Timeout(30*time.Second))
+	mustDof(t, ctx, "navigate",
+		chromedp.Navigate(s.srv.URL+"/"),
+		chromedp.WaitVisible(chromedp.ID(`goA`)),
+		chromedp.Sleep(300*time.Millisecond),
+	)
+	if n := s.moduleCount("loading"); n != 0 {
+		t.Errorf("loading requested %d times at BOOT on a marker page, want 0 (the envelope module brings it at its evaluation)", n)
+	}
+	if err := chromedp.Do(ctx,
+		chromedp.Click(chromedp.ID(`goA`)),
+		chromedptest.PollInto(`window.__gofastr.loadedModules && !!window.__gofastr.loadedModules["loading"] && !!window.__gofastr.loadedModules["envelope"]`, new(bool), chromedp.WithPollingTimeout(10*time.Second)),
+	); err != nil {
+		t.Fatalf("the first navigation loads the envelope module and, at its evaluation, the loading module: %v (requests: %v)", err, s.moduleReqs)
+	}
+	if n := s.moduleCount("loading"); n != 1 {
+		t.Errorf("loading requested %d times, want exactly 1", n)
+	}
+}
+
+// demandLoadingNotAtBoot checks a template-only page loads no layout module at boot.
+func demandLoadingNotAtBoot(t *testing.T) {
+	s := newDemandSite(t, "loading")
+	ctx := chromedptest.Context(t, chromedptest.Timeout(30*time.Second))
+	mustDof(t, ctx, "navigate",
+		chromedp.Navigate(s.srv.URL+"/"),
+		chromedp.WaitVisible(chromedp.ID(`goA`)),
+		chromedp.Sleep(300*time.Millisecond),
+	)
+	// The loading module's scheduler is the ENVELOPE navigator's;
+	// a template without an outlet marker is a page that can never
+	// schedule it, and it loads NOTHING at boot (the trigger lives
+	// in the envelope module's evaluation). Mutation it catches: a
+	// boot row for the template makes this count 1.
+	if n := s.moduleCount("loading"); n != 0 {
+		t.Errorf("loading requested %d times at boot on a template-only page, want 0 (the scheduler is the envelope navigator's)", n)
+	}
+	for _, other := range []string{"envelope", "parts", "transition"} {
+		if n := s.moduleCount(other); n != 0 {
+			t.Errorf("module %s requested %d times on a template-only page, want 0", other, n)
 		}
-		// The loading module's scheduler is the ENVELOPE navigator's;
-		// a template without an outlet marker is a page that can never
-		// schedule it, and it loads NOTHING at boot (the trigger lives
-		// in the envelope module's evaluation). Mutation it catches: a
-		// boot row for the template makes this count 1.
-		if n := s.moduleCount("loading"); n != 0 {
-			t.Errorf("loading requested %d times at boot on a template-only page, want 0 (the scheduler is the envelope navigator's)", n)
+	}
+}
+
+// demandTriggerLoads checks a navigation on a variant page loads the
+// want module once and no other.
+func demandTriggerLoads(t *testing.T, variant, want string) {
+	s := newDemandSite(t, variant)
+	ctx := chromedptest.Context(t, chromedptest.Timeout(30*time.Second))
+	mustDof(t, ctx, "navigate",
+		chromedp.Navigate(s.srv.URL+"/"),
+		chromedp.WaitVisible(chromedp.ID(`goA`)),
+	)
+	if err := chromedp.Do(ctx,
+		chromedptest.PollInto(`window.__gofastr && window.__gofastr.loadedModules && !!window.__gofastr.loadedModules[`+fmt.Sprintf("%q", want)+`]`, new(bool), chromedp.WithPollingTimeout(10*time.Second)),
+	); err != nil {
+		t.Fatalf("module %s never loaded (requests: %v)", want, s.moduleReqs)
+	}
+	// Exactly one request for it, none for the others.
+	if n := s.moduleCount(want); n != 1 {
+		t.Errorf("module %s requested %d times, want exactly 1", want, n)
+	}
+	for _, other := range []string{"envelope", "loading", "parts", "transition"} {
+		if other == want {
+			continue
 		}
-		for _, other := range []string{"envelope", "parts", "transition"} {
-			if n := s.moduleCount(other); n != 0 {
-				t.Errorf("module %s requested %d times on a template-only page, want 0", other, n)
-			}
+		if n := s.moduleCount(other); n != 0 {
+			t.Errorf("module %s requested %d times on a %s page, want 0", other, n, variant)
 		}
-	})
-	t.Run("outlet+loading", func(t *testing.T) {
-		s := newDemandSite(t, "outlet+loading")
-		ctx := chromedptest.Context(t, chromedptest.Timeout(30*time.Second))
-		if err := chromedp.Do(ctx,
-			chromedp.Navigate(s.srv.URL+"/"),
-			chromedp.WaitVisible(chromedp.ID(`goA`)),
-			chromedp.Sleep(300*time.Millisecond),
-		); err != nil {
-			t.Fatalf("navigate: %v", err)
-		}
-		if n := s.moduleCount("loading"); n != 0 {
-			t.Errorf("loading requested %d times at BOOT on a marker page, want 0 (the envelope module brings it at its evaluation)", n)
-		}
-		if err := chromedp.Do(ctx,
-			chromedp.Click(chromedp.ID(`goA`)),
-			chromedptest.PollInto(`window.__gofastr.loadedModules && !!window.__gofastr.loadedModules["loading"] && !!window.__gofastr.loadedModules["envelope"]`, new(bool), chromedp.WithPollingTimeout(10*time.Second)),
-		); err != nil {
-			t.Fatalf("the first navigation loads the envelope module and, at its evaluation, the loading module: %v (requests: %v)", err, s.moduleReqs)
-		}
-		if n := s.moduleCount("loading"); n != 1 {
-			t.Errorf("loading requested %d times, want exactly 1", n)
-		}
-	})
-	t.Run("outlet", func(t *testing.T) {
-		s := newDemandSite(t, "outlet")
-		ctx := chromedptest.Context(t, chromedptest.Timeout(30*time.Second))
-		if err := chromedp.Do(ctx,
-			chromedp.Navigate(s.srv.URL+"/"),
-			chromedp.WaitVisible(chromedp.ID(`goA`)),
-		); err != nil {
-			t.Fatalf("navigate: %v", err)
-		}
-		// First paint requests NO layout module: the outlet marker is
-		// not a boot trigger. Mutation it catches: restoring a boot
-		// row for the marker makes this count 1.
-		if n := s.moduleCount("envelope"); n != 0 {
-			t.Errorf("envelope requested %d times at boot on an outlet page, want 0 (the outlet costs nothing until the first navigation)", n)
-		}
-		if err := chromedp.Do(ctx,
-			chromedp.Click(chromedp.ID(`goA`)),
-			chromedptest.PollInto(`window.__gofastr && window.__gofastr.loadedModules && !!window.__gofastr.loadedModules["envelope"]`, new(bool), chromedp.WithPollingTimeout(10*time.Second)),
-			chromedptest.PollInto(`document.getElementById('aside').textContent === 'ENVELOPE-ASIDE'`, new(bool), chromedp.WithPollingTimeout(10*time.Second)),
-		); err != nil {
-			t.Fatalf("first click loads the envelope module and applies the fills: %v (requests: %v)", err, s.moduleReqs)
-		}
-		if n := s.moduleCount("envelope"); n != 1 {
-			t.Errorf("envelope requested %d times, want exactly 1", n)
-		}
-	})
+	}
 }
 
 // TestDemandModuleBeforeLoad pins the Opt-in table's before-load
@@ -342,127 +349,124 @@ func TestDemandModuleTriggers(t *testing.T) {
 //   - loading blocked: the busy dim alone — the region is marked
 //     aria-busy while in flight, no loading clone parks.
 func TestDemandModuleBeforeLoad(t *testing.T) {
-	t.Run("envelope", func(t *testing.T) {
-		s := newDemandSite(t, "outlet")
-		ctx := chromedptest.Context(t, chromedptest.Timeout(30*time.Second))
-		blockModule(ctx, t, "envelope")
-		if err := chromedp.Do(ctx,
-			chromedp.Navigate(s.srv.URL+"/"),
-			chromedp.WaitVisible(chromedp.ID(`goA`)),
-			chromedp.Click(chromedp.ID(`goA`)),
-			chromedptest.PollInto(`document.getElementById('main').textContent.includes('A-CONTENT')`, new(bool), chromedp.WithPollingTimeout(10*time.Second)),
-		); err != nil {
-			t.Fatalf("whole-document fallback with envelope blocked: %v", err)
-		}
-		if navs := s.navs(); len(navs) != 0 {
-			t.Errorf("%d navigation requests reached the server with the envelope module unavailable (the stand-down owns the negotiation; the fallback is a bare whole-document fetch)", len(navs))
-		}
-		var aside string
-		_ = chromedp.Do(ctx, chromedptest.EvalInto(`document.getElementById('aside').textContent`, &aside))
-		if aside != "ENVELOPE-ASIDE" {
-			t.Errorf("outlet content = %q after the whole-document fallback, want the fresh document's ENVELOPE-ASIDE", aside)
-		}
-	})
-	t.Run("parts", func(t *testing.T) {
-		s := newDemandSite(t, "outlet+defer")
-		ctx := chromedptest.Context(t, chromedptest.Timeout(30*time.Second))
-		blockModule(ctx, t, "parts")
-		if err := chromedp.Do(ctx,
-			chromedp.Navigate(s.srv.URL+"/"),
-			chromedp.WaitVisible(chromedp.ID(`goA`)),
-			chromedp.Click(chromedp.ID(`goA`)),
-			chromedptest.PollInto(`document.getElementById('main').textContent.includes('A-CONTENT')`, new(bool), chromedp.WithPollingTimeout(10*time.Second)),
-		); err != nil {
-			t.Fatalf("navigation with parts blocked: %v", err)
-		}
-		for i, n := range s.navs() {
-			if n["defer"] != "" {
-				t.Errorf("navigation %d sent X-Gofastr-Defer=%q with the parts module unavailable", i, n["defer"])
-			}
-		}
-	})
-	t.Run("transition", func(t *testing.T) {
-		s := newDemandSite(t, "vt")
-		ctx := chromedptest.Context(t, chromedptest.Timeout(30*time.Second))
-		blockModule(ctx, t, "transition")
-		if err := chromedp.Do(ctx,
-			chromedp.Navigate(s.srv.URL+"/"),
-			chromedp.WaitVisible(chromedp.ID(`goA`)),
-		); err != nil {
-			t.Fatalf("navigate: %v", err)
-		}
-		// Arm on the REAL page, before the click. The old shape of
-		// this guard installed the listener before Navigate and so
-		// observed only about:blank — vacuously green while core
-		// still wrapped every swap in a view transition. Beside the
-		// event counter, wrap document.startViewTransition itself: a
-		// navigation on a page the module never reached must call it
-		// zero times, the pre-layout behavior.
-		if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`(() => {
-			window.__vtEvents = 0;
-			document.addEventListener('gofastr:transition', () => window.__vtEvents++);
-			window.__svtCalls = 0;
-			const orig = document.startViewTransition;
-			if (orig) document.startViewTransition = function (cb) { window.__svtCalls++; return orig.call(this, cb); };
-			return true;
-		})()`)); err != nil {
-			t.Fatalf("arm transition probes: %v", err)
-		}
-		if err := chromedp.Do(ctx,
-			chromedp.Click(chromedp.ID(`goA`)),
-			chromedptest.PollInto(`document.getElementById('main').textContent.includes('A-CONTENT')`, new(bool), chromedp.WithPollingTimeout(10*time.Second)),
-		); err != nil {
-			t.Fatalf("navigation with transition blocked: %v", err)
-		}
-		var counts []float64
-		if err := chromedp.Do(ctx, chromedptest.EvalInto(`[window.__vtEvents, window.__svtCalls]`, &counts)); err != nil {
-			t.Fatalf("read transition probes: %v", err)
-		}
-		if len(counts) != 2 || counts[0] != 0 {
-			t.Errorf("gofastr:transition fired %v times with the transition module unavailable", counts[0])
-		}
-		if len(counts) != 2 || counts[1] != 0 {
-			t.Errorf("document.startViewTransition called %v times with the transition module unavailable — before the module loads the swap applies directly", counts[1])
-		}
-	})
-	t.Run("loading", func(t *testing.T) {
-		s := newDemandSite(t, "outlet+loading")
-		ctx := chromedptest.Context(t, chromedptest.Timeout(30*time.Second))
-		blockModule(ctx, t, "loading")
-		if err := chromedp.Do(ctx,
-			chromedp.Navigate(s.srv.URL+"/"),
-			chromedp.WaitVisible(chromedp.ID(`goA`)),
-		); err != nil {
-			t.Fatalf("navigate: %v", err)
-		}
-		// Hold the page answer in flight: since the opt-in handoff the
-		// marks arm when the envelope module lands beside the fetch,
-		// so the busy window needs a genuinely slow answer to be
-		// observable. The region is marked, and no clone ever parks:
-		// the skeleton must not appear (the loading module owns the
-		// clone).
-		s.holdPages()
-		if err := chromedp.Do(ctx, chromedp.Click(chromedp.ID(`goA`))); err != nil {
-			t.Fatalf("click: %v", err)
-		}
-		if err := chromedp.Do(ctx,
-			chromedptest.PollInto(`document.getElementById('aside').getAttribute('aria-busy') === 'true'`, new(bool), chromedp.WithPollingTimeout(5*time.Second)),
-		); err != nil {
-			s.releasePages()
-			t.Fatal("the busy dim never showed while in flight")
-		}
+	t.Run("envelope", demandEnvelopeBlocked)
+	t.Run("parts", demandPartsBlocked)
+	t.Run("transition", demandTransitionBlocked)
+	t.Run("loading", demandLoadingBlocked)
+}
+
+// demandLoadingBlocked checks a navigation with the loading module blocked dims the region but
+// parks no skeleton.
+func demandLoadingBlocked(t *testing.T) {
+	s := newDemandSite(t, "outlet+loading")
+	ctx := chromedptest.Context(t, chromedptest.Timeout(30*time.Second))
+	blockModule(ctx, t, "loading")
+	mustDof(t, ctx, "navigate",
+		chromedp.Navigate(s.srv.URL+"/"),
+		chromedp.WaitVisible(chromedp.ID(`goA`)),
+	)
+	// Hold the page answer in flight: since the opt-in handoff the
+	// marks arm when the envelope module lands beside the fetch,
+	// so the busy window needs a genuinely slow answer to be
+	// observable. The region is marked, and no clone ever parks:
+	// the skeleton must not appear (the loading module owns the
+	// clone).
+	s.holdPages()
+	mustDof(t, ctx, "click", chromedp.Click(chromedp.ID(`goA`)))
+	if err := chromedp.Do(ctx,
+		chromedptest.PollInto(`document.getElementById('aside').getAttribute('aria-busy') === 'true'`, new(bool), chromedp.WithPollingTimeout(5*time.Second)),
+	); err != nil {
 		s.releasePages()
-		var skeleton string
-		if err := chromedp.Do(ctx,
-			chromedptest.PollInto(`document.getElementById('main').textContent.includes('A-CONTENT')`, new(bool), chromedp.WithPollingTimeout(10*time.Second)),
-		); err != nil {
-			t.Fatalf("navigation never landed: %v", err)
+		t.Fatal("the busy dim never showed while in flight")
+	}
+	s.releasePages()
+	var skeleton string
+	mustDof(t, ctx, "navigation never landed",
+		chromedptest.PollInto(`document.getElementById('main').textContent.includes('A-CONTENT')`, new(bool), chromedp.WithPollingTimeout(10*time.Second)),
+	)
+	_ = chromedp.Do(ctx, chromedptest.EvalInto(`(document.getElementById('skeleton') !== null) ? 'SKELETON-APPEARED' : 'no-skeleton'`, &skeleton))
+	if skeleton != "no-skeleton" {
+		t.Errorf("loading content appeared with the loading module unavailable: %s", skeleton)
+	}
+}
+
+// demandTransitionBlocked checks a navigation with the transition module blocked runs no view
+// transition.
+func demandTransitionBlocked(t *testing.T) {
+	s := newDemandSite(t, "vt")
+	ctx := chromedptest.Context(t, chromedptest.Timeout(30*time.Second))
+	blockModule(ctx, t, "transition")
+	mustDof(t, ctx, "navigate",
+		chromedp.Navigate(s.srv.URL+"/"),
+		chromedp.WaitVisible(chromedp.ID(`goA`)),
+	)
+	// Arm on the REAL page, before the click. The old shape of
+	// this guard installed the listener before Navigate and so
+	// observed only about:blank — vacuously green while core
+	// still wrapped every swap in a view transition. Beside the
+	// event counter, wrap document.startViewTransition itself: a
+	// navigation on a page the module never reached must call it
+	// zero times, the pre-layout behavior.
+	mustDof(t, ctx, "arm transition probes", chromedp.Evaluate[chromedp.Void](`(() => {
+		window.__vtEvents = 0;
+		document.addEventListener('gofastr:transition', () => window.__vtEvents++);
+		window.__svtCalls = 0;
+		const orig = document.startViewTransition;
+		if (orig) document.startViewTransition = function (cb) { window.__svtCalls++; return orig.call(this, cb); };
+		return true;
+	})()`))
+	mustDof(t, ctx, "navigation with transition blocked",
+		chromedp.Click(chromedp.ID(`goA`)),
+		chromedptest.PollInto(`document.getElementById('main').textContent.includes('A-CONTENT')`, new(bool), chromedp.WithPollingTimeout(10*time.Second)),
+	)
+	var counts []float64
+	mustDof(t, ctx, "read transition probes", chromedptest.EvalInto(`[window.__vtEvents, window.__svtCalls]`, &counts))
+	if len(counts) != 2 || counts[0] != 0 {
+		t.Errorf("gofastr:transition fired %v times with the transition module unavailable", counts[0])
+	}
+	if len(counts) != 2 || counts[1] != 0 {
+		t.Errorf("document.startViewTransition called %v times with the transition module unavailable — before the module loads the swap applies directly", counts[1])
+	}
+}
+
+// demandPartsBlocked checks a navigation with the parts module blocked asks for no deferred parts.
+func demandPartsBlocked(t *testing.T) {
+	s := newDemandSite(t, "outlet+defer")
+	ctx := chromedptest.Context(t, chromedptest.Timeout(30*time.Second))
+	blockModule(ctx, t, "parts")
+	mustDof(t, ctx, "navigation with parts blocked",
+		chromedp.Navigate(s.srv.URL+"/"),
+		chromedp.WaitVisible(chromedp.ID(`goA`)),
+		chromedp.Click(chromedp.ID(`goA`)),
+		chromedptest.PollInto(`document.getElementById('main').textContent.includes('A-CONTENT')`, new(bool), chromedp.WithPollingTimeout(10*time.Second)),
+	)
+	for i, n := range s.navs() {
+		if n["defer"] != "" {
+			t.Errorf("navigation %d sent X-Gofastr-Defer=%q with the parts module unavailable", i, n["defer"])
 		}
-		_ = chromedp.Do(ctx, chromedptest.EvalInto(`(document.getElementById('skeleton') !== null) ? 'SKELETON-APPEARED' : 'no-skeleton'`, &skeleton))
-		if skeleton != "no-skeleton" {
-			t.Errorf("loading content appeared with the loading module unavailable: %s", skeleton)
-		}
-	})
+	}
+}
+
+// demandEnvelopeBlocked checks a navigation with the envelope module blocked falls back to a bare
+// whole-document fetch.
+func demandEnvelopeBlocked(t *testing.T) {
+	s := newDemandSite(t, "outlet")
+	ctx := chromedptest.Context(t, chromedptest.Timeout(30*time.Second))
+	blockModule(ctx, t, "envelope")
+	mustDof(t, ctx, "whole-document fallback with envelope blocked",
+		chromedp.Navigate(s.srv.URL+"/"),
+		chromedp.WaitVisible(chromedp.ID(`goA`)),
+		chromedp.Click(chromedp.ID(`goA`)),
+		chromedptest.PollInto(`document.getElementById('main').textContent.includes('A-CONTENT')`, new(bool), chromedp.WithPollingTimeout(10*time.Second)),
+	)
+	if navs := s.navs(); len(navs) != 0 {
+		t.Errorf("%d navigation requests reached the server with the envelope module unavailable (the stand-down owns the negotiation; the fallback is a bare whole-document fetch)", len(navs))
+	}
+	var aside string
+	_ = chromedp.Do(ctx, chromedptest.EvalInto(`document.getElementById('aside').textContent`, &aside))
+	if aside != "ENVELOPE-ASIDE" {
+		t.Errorf("outlet content = %q after the whole-document fallback, want the fresh document's ENVELOPE-ASIDE", aside)
+	}
 }
 
 // TestDeferredMarkerPageBootLoadsEnvelope pins the deferred trigger's
