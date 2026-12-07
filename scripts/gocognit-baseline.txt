@@ -1106,16 +1106,13 @@
 31 cmd/kiln/main.go run
 16 cmd/kiln/pickport_test.go busyRange
 25 cmd/kiln/process_rules_test.go TestRunAgentStartsServeWithServeArgs
-19 cmd/mutate/filter_e2e_test.go TestFilterNeedsGuard
 16 cmd/mutate/interrupt_test.go TestInterruptMidRunRestoresTheSourceAndExits130
 16 cmd/mutate/interrupt_test.go TestInterruptStopsBeforeItRestores
-34 cmd/mutate/main.go run
 18 cmd/mutate/run_test.go TestRunRefusesBeforeAnyMutant
 42 cmd/primitives/harness.go docsNotices
 42 cmd/primitives/harness.go stopCheck
 17 cmd/primitives/main.go gen
 34 cmd/primitives/main.go printPrimitive
-43 cmd/primitives/main.go run
 26 cmd/primitives/main_test.go TestAppliedRulesReachForAndStop
 21 cmd/primitives/main_test.go TestHook
 42 cmd/primitives/main_test.go TestStop
