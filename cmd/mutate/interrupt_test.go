@@ -115,11 +115,12 @@ func TestInterruptStopsBeforeItRestores(t *testing.T) {
 	}
 }
 
-// Against a mutant the fixture's test records its pid and sleeps far past
-// the interrupt, so only a run that stops its go test child ends it.
+// Against a mutant the fixture's test records its pid, renaming it into
+// place so the reader never sees an empty file, and sleeps far past the
+// interrupt, so only a run that stops its go test child ends it.
 const sleeperGuardTest = "package guards\n\nimport (\n\t\"os\"\n\t\"strconv\"\n\t\"testing\"\n\t\"time\"\n)\n\n" +
 	"func TestChoose(t *testing.T) {\n\tif choose(1) != 1 || choose(-1) != 0 {\n" +
-	"\t\t_ = os.WriteFile(\"testpid\", []byte(strconv.Itoa(os.Getpid())), 0o600)\n\t\ttime.Sleep(2 * time.Minute)\n\t\tt.Fatal(\"wrong branch\")\n\t}\n}\n"
+	"\t\t_ = os.WriteFile(\"testpid.tmp\", []byte(strconv.Itoa(os.Getpid())), 0o600)\n\t\t_ = os.Rename(\"testpid.tmp\", \"testpid\")\n\t\ttime.Sleep(2 * time.Minute)\n\t\tt.Fatal(\"wrong branch\")\n\t}\n}\n"
 
 func writeGuardFixture(t *testing.T, test string) string {
 	t.Helper()
