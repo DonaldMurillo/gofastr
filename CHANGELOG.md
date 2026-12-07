@@ -26,6 +26,19 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Added
 
+- **Deploy shape: the boot refuses a setup the host breaks.** Set
+  `GOFASTR_REPLICAS`, `GOFASTR_DISK` (`persistent` or `ephemeral`) and
+  `GOFASTR_SCALE_TO_ZERO`, or `framework.WithDeployShape`, and the app
+  checks its own setup at boot, before migrations: SQLite on more than
+  one replica or on an ephemeral disk, more than one replica without an
+  app secret, cron without leader election on more than one replica, and
+  `battery/auth` in-memory sessions on more than one replica stop the
+  boot with the fix; no fanout across replicas and cron on a host that
+  scales to zero log a warning. A plugin or battery adds checks with
+  `framework.DeployShapeChecker`. An app that declares no shape is not
+  checked. See
+  [Deploy shape](framework/docs/content/deploy.md#deploy-shape-check-the-setup-against-the-host).
+
 - **`framework.WithMigrations` and `framework.Main`: the app binary runs
   its own migrations.** `WithMigrations(register)` gives the app its
   versioned migrations; `Start` applies them before auto-migrate.

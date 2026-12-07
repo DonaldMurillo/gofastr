@@ -47,6 +47,7 @@ Standard 5-field cron (`minute hour day-of-month month day-of-week`, supporting 
 - **Minute resolution & per-job goroutines:** wakes on minute boundaries and runs each job in its own goroutine without overlap protection (guard long jobs with a mutex or DB lock if overlap is unsafe).
 - **Vixie-cron DST & late ticks:** fixed-time specs (like `"30 1 * * *"`) fire once per wall-clock day across DST shifts and catch up missed minutes up to 2 hours; wildcard/step specs (`"*/15 * * * *"`) evaluate at the current minute only.
 - **Postgres leader election:** `cron.NewPostgresAdvisoryLease(db, key)` combines an advisory lock with a `gofastr_cron_ticks` minute-claim row so each tick fires **at most once** across replicas without holding the lock while long jobs run. Pick a fixed `key` distinct from migration locks and keep replicas in the same timezone.
+- **Deploy shape check:** `Scheduler.HasLeaderElection()` reports whether a lease is installed. When the app declares more than one replica (`GOFASTR_REPLICAS`, see [deploy](deploy.md)), the boot refuses a scheduler added with `App.AddCron` that has none.
 - **Tracing & error handling:** with `framework.WithTracing()`, each run starts a `cron <name>` trace. A job's returned error is forwarded to `Scheduler.OnError` if set, otherwise logged to `slog.Default()`.
 
 ## Common mistakes

@@ -223,6 +223,59 @@ Note that `WriteTimeout` still caps the whole response, so a route budget above 
 
 Because `WriteTimeout` bounds an entire response, SSE streams reconnect when it lapses. On `/__gofastr/sse`, `EventSource` reconnects automatically, so the 60s default works out of the box. For long-lived presence streams where you want fewer reconnects, raise `WriteTimeout` or set it to `0`. Flushing responses already bypass the per-request `Timeout` middleware (see [Reactivity](reactivity.md)).
 
+## Deploy shape: check the setup against the host
+
+Hosts differ in three ways that change how an app must be set up: how many copies of the app run at once, whether the disk keeps its files across a redeploy, and whether the host stops the app when no requests come. Tell the app with environment variables:
+
+```bash
+GOFASTR_REPLICAS=2          # copies that run at once
+GOFASTR_DISK=ephemeral      # or persistent: a server's disk or a mounted volume
+GOFASTR_SCALE_TO_ZERO=true  # the host stops the app while it is idle
+```
+
+or in code, which wins over the variables:
+
+<!-- gofastr:compile
+import "github.com/DonaldMurillo/gofastr/framework"
+-->
+```go
+app := framework.NewApp(
+	framework.WithDeployShape(framework.DeployShape{Replicas: 2, Disk: framework.DiskEphemeral}),
+)
+framework.Main(app, ":8080")
+```
+
+At boot, before migrations, the app compares its setup with the shape. A refusal stops the boot with an error that names each problem and its fix, so `./app migrate` in a pre-deploy step fails before the new release goes live. A warning is logged and the boot goes on. An app that declares no shape is not checked.
+
+| Setup | Shape | Result |
+| --- | --- | --- |
+| SQLite database (file or in-memory) | more than 1 replica | refused: each copy has its own data |
+| SQLite database | ephemeral disk | refused: the data is lost on redeploy |
+| No `GOFASTR_SECRET` or `WithSecret` | more than 1 replica | refused: sessions signed on one replica fail on the others |
+| `AddCron` scheduler without `WithLeaderElection`, in a process that runs workers | more than 1 replica | refused: each job runs once per replica |
+| `battery/auth` on its in-memory session store, `AllowInMemoryStores` or not | more than 1 replica | refused: users are signed out when they reach another replica |
+| No `WithFanout` | more than 1 replica | warning: SSE push reaches only the browsers on the replica that sent it |
+| `AddCron` scheduler | scales to zero | warning: jobs do not fire while the app is stopped |
+
+A plugin or battery adds its own checks by implementing `framework.DeployShapeChecker`:
+
+<!-- gofastr:compile
+import "github.com/DonaldMurillo/gofastr/framework"
+type uploads struct{ local bool }
+-->
+```go
+func (u *uploads) CheckDeployShape(s framework.DeployShape) []framework.DeployFinding {
+	if !u.local || s.Disk != framework.DiskEphemeral {
+		return nil
+	}
+	return []framework.DeployFinding{{
+		Refuse:  true,
+		Problem: "Uploads on the local disk are lost on every redeploy.",
+		Fix:     "Store uploads in S3-compatible storage.",
+	}}
+}
+```
+
 ## Multi-replica deployments, health & metrics
 
 - **Scaling out:** Sessions, rate limits, cron, in-memory queues, and SSE push are process-local by default. See [Horizontal scaling](scaling.md) before running more than one replica.
@@ -234,6 +287,7 @@ Because `WriteTimeout` bounds an entire response, SSE streams reconnect when it 
 - [ ] `CGO_ENABLED` matches your DB driver (`0` for `pgx`/`modernc`, `1` for `go-sqlite3`).
 - [ ] `AuthConfig.JWTSecret` set from env (not dev fallback).
 - [ ] `GOFASTR_SECRET` set before running multiple replicas (required with `WithFanout`).
+- [ ] `GOFASTR_REPLICAS` and `GOFASTR_DISK` set to what the host gives the app, so the boot refuses a setup that does not fit it ([deploy shape](#deploy-shape-check-the-setup-against-the-host)).
 - [ ] Migrations run as a deploy step (`./app migrate` or `gofastr migrate up`), or additive auto-migrate accepted for a single replica.
 - [ ] `/healthz` and `/readyz` wired in your orchestrator; `/metrics` restricted to internal network.
 - [ ] TLS terminated at ingress or configured via `framework.WithTLS`.
