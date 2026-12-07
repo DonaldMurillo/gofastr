@@ -24,6 +24,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -61,6 +62,33 @@ func run() int {
 	}
 	pkg := flag.Arg(0)
 
+	// Signals are handled before the lock is taken, so no signal can end
+	// the process between taking the lock and releasing it.
+	restoreAll := newRestoreSet()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	sigs := make(chan os.Signal, 1)
+	signal.Notify(sigs, os.Interrupt, syscall.SIGTERM)
+	defer signal.Stop(sigs)
+	var caught atomic.Value
+	go func() {
+		caught.Store(<-sigs)
+		restoreAll.stop()
+		cancel()
+	}()
+	code := runPackage(ctx, pkg, opts, restoreAll)
+	if restoreAll.stopped() {
+		restoreAll.interrupt()
+		fmt.Fprintf(os.Stderr, "\ninterrupted (%s): source files restored\n", caught.Load())
+		return 130
+	}
+	return code
+}
+
+// runPackage holds the package lock for the whole run; a signal cancels
+// ctx, which kills the go test in flight, and the run returns through
+// the deferred unlock like any other.
+func runPackage(ctx context.Context, pkg string, opts options, restoreAll *restoreSet) int {
 	dir, files, err := packageFiles(pkg)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
@@ -73,24 +101,15 @@ func run() int {
 		return 1
 	}
 	defer unlock()
+	lockTaken()
 
-	restoreAll := newRestoreSet()
-	stop := make(chan os.Signal, 1)
-	signal.Notify(stop, os.Interrupt, syscall.SIGTERM)
-	go func() {
-		sig := <-stop
-		restoreAll.interrupt()
-		unlock()
-		fmt.Fprintf(os.Stderr, "\ninterrupted (%s): source files restored\n", sig)
-		os.Exit(130)
-	}()
 	root, err := moduleDir()
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
 	}
 
-	if err := checkBaseline(pkg, opts.run, root, opts.timeout); err != nil {
+	if err := checkBaseline(ctx, pkg, opts.run, root, opts.timeout); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
 	}
@@ -100,7 +119,7 @@ func run() int {
 		if opts.file != "" && filepath.Base(name) != opts.file {
 			continue
 		}
-		if err := mutateFile(filepath.Join(dir, name), name, pkg, root, opts, restoreAll, &t); err != nil {
+		if err := mutateFile(ctx, filepath.Join(dir, name), name, pkg, root, opts, restoreAll, &t); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			return 1
 		}
@@ -108,7 +127,7 @@ func run() int {
 	return report(os.Stdout, os.Stderr, t, opts)
 }
 
-func mutateFile(path, name, pkg, root string, opts options, restoreAll *restoreSet, t *tally) error {
+func mutateFile(ctx context.Context, path, name, pkg, root string, opts options, restoreAll *restoreSet, t *tally) error {
 	original, err := os.ReadFile(path)
 	if err != nil {
 		return fmt.Errorf("read %s: %w", path, err)
@@ -122,7 +141,7 @@ func mutateFile(path, name, pkg, root string, opts options, restoreAll *restoreS
 		if !opts.lines.selects(g.Line, g.EndLine) {
 			continue
 		}
-		status, err := runMutant(path, original, g, pkg, opts.run, root, opts.timeout, restoreAll)
+		status, err := runMutant(ctx, path, original, g, pkg, opts.run, root, opts.timeout, restoreAll)
 		if err != nil {
 			return err
 		}
@@ -194,7 +213,7 @@ const (
 	brokenStatus
 )
 
-func runMutant(path string, original []byte, g guardmut.Guard, pkg, run, moduleRoot string, timeout time.Duration, pending *restoreSet) (status, error) {
+func runMutant(parent context.Context, path string, original []byte, g guardmut.Guard, pkg, run, moduleRoot string, timeout time.Duration, pending *restoreSet) (status, error) {
 	mutated, err := guardmut.Apply(original, g)
 	if err != nil {
 		return 0, err
@@ -207,9 +226,12 @@ func runMutant(path string, original []byte, g guardmut.Guard, pkg, run, moduleR
 		pending.remove(path)
 	}()
 
-	ctx, cancel := context.WithTimeout(context.Background(), timeout+baselineBuildGrace)
+	ctx, cancel := context.WithTimeout(parent, timeout+baselineBuildGrace)
 	defer cancel()
 	out, testErr := newGoTest(ctx, moduleRoot, testArgs(pkg, run, timeout)).CombinedOutput()
+	if parent.Err() != nil {
+		return 0, fmt.Errorf("%s: %w", g, parent.Err())
+	}
 	if ctx.Err() != nil {
 		st, err := expiredVerdict(string(out), timeout+baselineBuildGrace)
 		if err != nil {
@@ -263,17 +285,25 @@ func testArgs(pkg, run string, timeout time.Duration) []string {
 
 var newGoTest = goTest
 
+// lockTaken runs right after the package lock is taken; a test sets it to
+// signal the run inside that window.
+var lockTaken = func() {}
+
 func goTest(ctx context.Context, moduleRoot string, args []string) *exec.Cmd {
 	cmd := exec.CommandContext(ctx, "go", args...)
 	cmd.Dir = moduleRoot
 	cmd.WaitDelay = 5 * time.Second
+	killTreeOnCancel(cmd)
 	return cmd
 }
 
-func checkBaseline(pkg, run, moduleRoot string, timeout time.Duration) error {
-	ctx, cancel := context.WithTimeout(context.Background(), timeout+baselineBuildGrace)
+func checkBaseline(parent context.Context, pkg, run, moduleRoot string, timeout time.Duration) error {
+	ctx, cancel := context.WithTimeout(parent, timeout+baselineBuildGrace)
 	defer cancel()
 	out, err := newGoTest(ctx, moduleRoot, testArgs(pkg, run, timeout)).CombinedOutput()
+	if parent.Err() != nil {
+		return parent.Err()
+	}
 	if ctx.Err() != nil {
 		return fmt.Errorf("the baseline suite did not finish within %s (build plus -timeout=%s), so no verdict below would mean anything:\n%s",
 			timeout+baselineBuildGrace, timeout, truncate(string(out)))
