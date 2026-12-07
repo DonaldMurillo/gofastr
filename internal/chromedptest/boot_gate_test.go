@@ -47,7 +47,7 @@ func TestHandBootedChromeKeepsLaunchAllowance(t *testing.T) {
 // no limit, so a Chrome that starts and never answers would hang the a11y
 // audit or the eval runner forever.
 //
-//gofastr:test-reads *.go importers:github.com/chromedp/chromedp
+//gofastr:test-reads importers:github.com/chromedp/chromedp
 func TestLibraryChromeStartIsBounded(t *testing.T) {
 	root := filepath.Join("..", "..")
 	var bad []string
@@ -75,6 +75,11 @@ func TestLibraryChromeStartIsBounded(t *testing.T) {
 	}
 	for _, p := range bad {
 		t.Errorf("%s starts Chrome with no limit on the wait: start it with chromedptest.StartWithin", p)
+	}
+	for p := range startUnderDeadline {
+		if _, err := os.Stat(p); err != nil {
+			t.Errorf("startUnderDeadline lists %s, which is gone: %v", p, err)
+		}
 	}
 }
 
