@@ -26,7 +26,7 @@ func paneCloseDismissesOwnedModals(t *testing.T, action string) {
 	}
 	site := ownedModalSite(t, action, pending, pendingName)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(45*time.Second))
-	mustDo(t, ctx,
+	chromedptest.MustDo(t, ctx,
 		chromedp.Navigate(site.URL+"/list"),
 		chromedp.WaitVisible(chromedp.ID(`ready`)),
 		chromedp.Evaluate[chromedp.Void](`document.querySelector('main').insertAdjacentHTML('beforeend','<button id="outside" data-cui-open="unrelated">Outside</button>'); true`),
@@ -39,15 +39,15 @@ func paneCloseDismissesOwnedModals(t *testing.T, action string) {
 		returnClick(t, ctx, "a-to-rel", `!!document.getElementById('rel-r1')`)
 		owner = "r-to-deep"
 	}
-	mustDo(t, ctx,
+	chromedptest.MustDo(t, ctx,
 		chromedp.Evaluate[chromedp.Void](`window.__gofastr.openWidget('unrelated', {btn: document.getElementById('outside')})`, chromedp.EvalAsValue),
 		chromedp.Evaluate[chromedp.Void](fmt.Sprintf(`window.__oldPane = document.getElementById('rec-a'); window.__gofastr.openWidget('owned', {btn: document.getElementById(%q), pushUrl: %t, params: {record: 'obsolete'}}); true`, owner, pending)),
 	)
 	settleOwnedOpen(t, ctx, action, pending, pendingName)
-	mustDo(t, ctx, chromedp.Evaluate[chromedp.Void](`window.__gofastr.setSignal('record', 'current')`))
+	chromedptest.MustDo(t, ctx, chromedp.Evaluate[chromedp.Void](`window.__gofastr.setSignal('record', 'current')`))
 	closeJS, closed := ownedModalClose(action)
 	var open string
-	mustDo(t, ctx,
+	chromedptest.MustDo(t, ctx,
 		chromedp.Evaluate[chromedp.Void](closeJS),
 		chromedp.Poll[chromedp.Void](closed),
 		chromedp.Sleep(600*time.Millisecond),
@@ -101,16 +101,16 @@ func settleOwnedOpen(t *testing.T, ctx context.Context, action string, pending b
 		// widgetlinks and writes its record. Wait for that write,
 		// or the record set below can land before it and be
 		// overwritten on a slow runner.
-		mustDo(t, ctx,
+		chromedptest.MustDo(t, ctx,
 			chromedp.Poll[chromedp.Void](`!!window.__gofastr._widgets.owned && window.__gofastr.getSignal('record') === 'obsolete'`),
 			chromedp.Evaluate[chromedp.Void](`window.__gofastr.openWidget('nested', {btn: document.getElementById('owned-action')})`, chromedp.EvalAsValue),
 		)
 		if !pending {
-			mustDo(t, ctx, chromedp.Poll[chromedp.Void](`!!window.__gofastr._widgets.nested`))
+			chromedptest.MustDo(t, ctx, chromedp.Poll[chromedp.Void](`!!window.__gofastr._widgets.nested`))
 		}
 	}
 	if action == "pending-links-refresh" {
-		mustDo(t, ctx, chromedp.Poll[chromedp.Void](`!!window.__gofastr._widgets.owned`))
+		chromedptest.MustDo(t, ctx, chromedp.Poll[chromedp.Void](`!!window.__gofastr._widgets.owned`))
 	}
 }
 
@@ -136,18 +136,18 @@ func ownedModalClose(action string) (closeJS, closed string) {
 func assertOwnedModalGone(t *testing.T, ctx context.Context, pending bool) {
 	t.Helper()
 	var backdrops int
-	mustDo(t, ctx, chromedptest.EvalInto(`document.querySelectorAll('[data-cui-backdrop]').length`, &backdrops))
+	chromedptest.MustDo(t, ctx, chromedptest.EvalInto(`document.querySelectorAll('[data-cui-backdrop]').length`, &backdrops))
 	if backdrops != 1 {
 		t.Fatalf("backdrops = %d, want unrelated only", backdrops)
 	}
 	var query string
-	mustDo(t, ctx, chromedptest.EvalInto(`location.search`, &query))
+	chromedptest.MustDo(t, ctx, chromedptest.EvalInto(`location.search`, &query))
 	if query != "" {
 		t.Fatalf("closed layer wrote widget URL %q", query)
 	}
 	if pending {
 		var record string
-		mustDo(t, ctx, chromedptest.EvalInto(`window.__gofastr.getSignal('record')`, &record))
+		chromedptest.MustDo(t, ctx, chromedptest.EvalInto(`window.__gofastr.getSignal('record')`, &record))
 		if record != "current" {
 			t.Fatalf("stale open applied deep-link record %q", record)
 		}

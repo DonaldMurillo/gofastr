@@ -26,17 +26,17 @@ func TestPaletteMiddleClickOpensTab(t *testing.T) {
 	server := httptest.NewServer(paletteMux(module))
 	t.Cleanup(server.Close)
 	ctx := chromedptest.Context(t)
-	mustDo(t, ctx, chromedp.Navigate(server.URL), chromedp.Poll[chromedp.Void](`!!window.__gofastr._sitesearch`),
+	chromedptest.MustDo(t, ctx, chromedp.Navigate(server.URL), chromedp.Poll[chromedp.Void](`!!window.__gofastr._sitesearch`),
 		chromedp.SendKeys(`#q`, "birch"), chromedp.Poll[chromedp.Void](`document.querySelectorAll('#lb [role="option"]').length === 3`))
 	for index, path := range []string{"/birch", "/birch#leaves", "/search?q=birch"} {
 		middleClickOpens(t, ctx, index, server.URL, path)
 	}
 	var intact bool
-	mustDo(t, ctx, chromedptest.EvalInto(`window.picks.length === 0 && document.getElementById('q').value === 'birch' && [...document.querySelectorAll('#lb [role="option"]')].every(row => row.matches('a[href][tabindex="-1"]') && row.parentElement.matches('li[role="none"]'))`, &intact))
+	chromedptest.MustDo(t, ctx, chromedptest.EvalInto(`window.picks.length === 0 && document.getElementById('q').value === 'birch' && [...document.querySelectorAll('#lb [role="option"]')].every(row => row.matches('a[href][tabindex="-1"]') && row.parentElement.matches('li[role="none"]'))`, &intact))
 	if !intact {
 		t.Error("result links changed the picker or lost native option semantics")
 	}
-	mustDo(t, ctx, chromedp.Click(`#lb [role="option"] span`), chromedp.Poll[chromedp.Void](`window.picks.length === 1 && window.picks[0] === '/birch'`))
+	chromedptest.MustDo(t, ctx, chromedp.Click(`#lb [role="option"] span`), chromedp.Poll[chromedp.Void](`window.picks.length === 1 && window.picks[0] === '/birch'`))
 }
 
 // paletteMux serves a combobox page with the search client, and a
@@ -71,7 +71,7 @@ func paletteMux(module string) *http.ServeMux {
 func middleClickOpens(t *testing.T, ctx context.Context, index int, serverURL, path string) {
 	t.Helper()
 	var point []float64
-	mustDo(t, ctx, chromedptest.EvalInto(fmt.Sprintf(`(() => { const row = document.querySelectorAll('#lb [role="option"]')[%d]; const rect = row.firstElementChild.getBoundingClientRect(); return [rect.x + rect.width / 2, rect.y + rect.height / 2]; })()`, index), &point))
+	chromedptest.MustDo(t, ctx, chromedptest.EvalInto(fmt.Sprintf(`(() => { const row = document.querySelectorAll('#lb [role="option"]')[%d]; const rect = row.firstElementChild.getBoundingClientRect(); return [rect.x + rect.width / 2, rect.y + rect.height / 2]; })()`, index), &point))
 	waitCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	opened := make(chan target.ID, 1)
@@ -83,7 +83,7 @@ func middleClickOpens(t *testing.T, ctx context.Context, index int, serverURL, p
 			}
 		}
 	})
-	mustDo(t, ctx, chromedp.Func(func(ctx context.Context, _ *chromedp.Target) error {
+	chromedptest.MustDo(t, ctx, chromedp.Func(func(ctx context.Context, _ *chromedp.Target) error {
 		return middleClick(ctx, point)
 	}))
 	select {

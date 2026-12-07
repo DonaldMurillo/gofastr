@@ -60,6 +60,10 @@ invariants:
     enforced_by:
       - test: internal/chromedptest.TestEvalIntoKeepsNullSemantics
       - test: internal/chromedptest.TestStepHelpersStoreValues
+  - id: must-do-is-the-one-run-and-fail
+    rule: MustDo runs a chromedp.Do list and stops the test with the first error, and MustDof does the same with what the list was doing in front of the error; tests call these rather than a package-local run-and-fail helper.
+    enforced_by:
+      - test: internal/chromedptest.TestMustDoStopsOnTheFirstError
 decisions:
   - id: share-chrome-isolate-contexts
     date: 2026-11-29

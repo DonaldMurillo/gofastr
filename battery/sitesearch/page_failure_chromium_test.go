@@ -65,14 +65,14 @@ func clearsFailedLiveSearch(t *testing.T, failure string) {
 	message := reasonIndexUnavailable.English()
 	server := searchServer(t, 25, func(site http.Handler) http.Handler { return failLiveSearch(failure, site) })
 	ctx := chromedptest.Context(t)
-	mustDo(t, ctx,
+	chromedptest.MustDo(t, ctx,
 		chromedp.Navigate(server.URL+"/search?q=walrus"),
 		chromedp.Poll[chromedp.Void](`!!window.__gofastr?.loadedModules?.['sitesearch-page'] && !!document.querySelector('[data-search-page-pager]')`),
 	)
 	if failure == "transport" {
-		mustDo(t, ctx, chromedp.Evaluate[chromedp.Void](`window.__gofastr.fetch = function () { return Promise.reject(new Error('offline')); };`))
+		chromedptest.MustDo(t, ctx, chromedp.Evaluate[chromedp.Void](`window.__gofastr.fetch = function () { return Promise.reject(new Error('offline')); };`))
 	}
-	mustDo(t, ctx, typeQuery("valid"))
+	chromedptest.MustDo(t, ctx, typeQuery("valid"))
 	if failure == "translated" {
 		message = "Index indisponible"
 	}
@@ -112,7 +112,7 @@ func reportsExportLoadFailure(t *testing.T, failure string) {
 	failing.Store(true)
 	server := staticPage(t, "/search", 1, failExportFile(failure, &failing))
 	ctx := chromedptest.Context(t)
-	mustDo(t, ctx, chromedp.Navigate(server.URL+"/search?q=form"))
+	chromedptest.MustDo(t, ctx, chromedp.Navigate(server.URL+"/search?q=form"))
 	pageUnavailable(t, ctx, "form", reasonIndexUnavailable.English())
 	failing.Store(false)
 	if err := chromedp.Do(ctx, typeQuery("form"), chromedp.Poll[chromedp.Void](pageTitles+` !== ''`)); err != nil {

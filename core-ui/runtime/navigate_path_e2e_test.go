@@ -305,7 +305,7 @@ func offOriginRedirectLoadsNothing(t *testing.T, envelope bool) {
 
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
 	var shownA bool
-	mustDo(t, ctx,
+	chromedptest.MustDo(t, ctx,
 		chromedp.Navigate(srv.URL+"/a"),
 		chromedp.WaitVisible(chromedp.ID(`screen-a`)),
 		chromedp.Click(chromedp.ID(`to-old`)),

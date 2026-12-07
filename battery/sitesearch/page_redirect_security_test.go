@@ -34,7 +34,7 @@ func followsPolicyRedirect(t *testing.T, mode string) {
 	}
 	var sameDocument bool
 	var query string
-	mustDo(t, ctx,
+	chromedptest.MustDo(t, ctx,
 		chromedptest.EvalInto(`window.searchDocument === true`, &sameDocument),
 		chromedptest.EvalInto(`location.search`, &query),
 	)

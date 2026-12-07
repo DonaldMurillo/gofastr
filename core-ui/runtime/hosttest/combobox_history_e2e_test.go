@@ -55,15 +55,15 @@ func comboboxPickWritesHistoryOnce(t *testing.T, rows, method string) {
 	recordComboboxHistory(t, ctx)
 	const option = `#links-listbox a[href="/birch?view=tree#leaves"]`
 	var label string
-	run(t, ctx, chromedptest.EvalInto(`document.querySelector('`+option+`').getAttribute('data-value')`, &label))
+	chromedptest.MustDo(t, ctx, chromedptest.EvalInto(`document.querySelector('`+option+`').getAttribute('data-value')`, &label))
 	if method == "click" {
-		run(t, ctx, chromedp.Click(option+` span`))
+		chromedptest.MustDo(t, ctx, chromedp.Click(option+` span`))
 	} else {
 		pickComboboxOptionByKeyboard(t, ctx, option)
 	}
 	checkComboboxPick(t, ctx, method, label)
 	var destination string
-	run(t, ctx,
+	chromedptest.MustDo(t, ctx,
 		chromedp.NavigateBack(),
 		chromedp.Poll[chromedp.Void](`window.historyPops === 1`),
 		chromedptest.EvalInto(`location.pathname + location.search + location.hash`, &destination),
@@ -77,19 +77,19 @@ func comboboxPickWritesHistoryOnce(t *testing.T, rows, method string) {
 // and presses Enter on it.
 func pickComboboxOptionByKeyboard(t *testing.T, ctx context.Context, option string) {
 	t.Helper()
-	run(t, ctx, chromedp.Click(`#links`))
+	chromedptest.MustDo(t, ctx, chromedp.Click(`#links`))
 	var active bool
 	for attempts := 0; attempts < 6; attempts++ {
-		run(t, ctx, chromedptest.EvalInto(`document.getElementById('links').getAttribute('aria-activedescendant') === document.querySelector('`+option+`').id`, &active))
+		chromedptest.MustDo(t, ctx, chromedptest.EvalInto(`document.getElementById('links').getAttribute('aria-activedescendant') === document.querySelector('`+option+`').id`, &active))
 		if active {
 			break
 		}
-		run(t, ctx, chromedp.KeyEvent(kb.ArrowDown))
+		chromedptest.MustDo(t, ctx, chromedp.KeyEvent(kb.ArrowDown))
 	}
 	if !active {
 		t.Fatal("keyboard did not reach the destination option")
 	}
-	run(t, ctx, rawEnter())
+	chromedptest.MustDo(t, ctx, rawEnter())
 }
 
 // checkComboboxPick checks that the pick of label by method navigated
@@ -100,7 +100,7 @@ func checkComboboxPick(t *testing.T, ctx context.Context, method, label string) 
 	var pushes int
 	var programmatic int
 	var picked bool
-	run(t, ctx,
+	chromedptest.MustDo(t, ctx,
 		chromedp.Poll[chromedp.Void](`window.navEvents > 0 && location.pathname + location.search + location.hash === '/birch?view=tree#leaves' && !!document.getElementById('leaves')`),
 		chromedptest.EvalInto(`window.historyPushes`, &pushes),
 		chromedptest.EvalInto(`window.programmaticPicks`, &programmatic),

@@ -2,6 +2,7 @@ package headless
 
 import (
 	"fmt"
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 	"net/http"
 	"testing"
 
@@ -54,11 +55,11 @@ func backToTopRemovalLowersThreshold(t *testing.T, thresholds [2]int) {
 	if !pollTrue(ctx, fmt.Sprintf(`document.getElementById('cui-backtotop-sentinel')?.style.height === '%dpx'`, thresholds[1])) {
 		t.Fatal("initial threshold was not armed")
 	}
-	run(t, ctx, chromedp.Evaluate[chromedp.Void](`window.__gofastr.setSignal('threshold', '')`))
+	chromedptest.MustDo(t, ctx, chromedp.Evaluate[chromedp.Void](`window.__gofastr.setSignal('threshold', '')`))
 	if !pollTrue(ctx, fmt.Sprintf(`document.getElementById('cui-backtotop-sentinel').style.height === '%dpx'`, thresholds[0])) {
 		t.Fatalf("removal-only island did not lower threshold to %d", thresholds[0])
 	}
-	run(t, ctx, chromedp.Evaluate[chromedp.Void](`document.querySelector('[data-hui-back-to-top]').remove()`))
+	chromedptest.MustDo(t, ctx, chromedp.Evaluate[chromedp.Void](`document.querySelector('[data-hui-back-to-top]').remove()`))
 	if !pollTrue(ctx, `document.getElementById('cui-backtotop-sentinel').style.height === '0px'`) {
 		t.Fatal("removing the final link did not clear its threshold")
 	}

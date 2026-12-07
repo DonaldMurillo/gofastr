@@ -23,7 +23,7 @@ func TestPrefetchPriorityFollowsIntent(t *testing.T) {
 	srv, _ := newPreloadSite(t)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 	prio := listenPrefetchPriorities(ctx)
-	mustDof(t, ctx, "chromedp",
+	chromedptest.MustDof(t, ctx, "chromedp",
 		chromedptest.Send(network.Enable, network.EnableParams{}),
 		chromedp.Navigate(srv.URL+"/hub"),
 		chromedp.WaitVisible(chromedp.ID(`hub-screen`)),
@@ -158,7 +158,7 @@ func TestWidgetPollFetchIsLowPriority(t *testing.T) {
 	})
 	ctx := chromedptest.Context(t)
 	reqs := listenStateRequests(ctx)
-	mustDof(t, ctx, "chromedp",
+	chromedptest.MustDof(t, ctx, "chromedp",
 		chromedptest.Send(network.Enable, network.EnableParams{}),
 		chromedp.Navigate(base+"/"),
 		reqs.await(3, 100*time.Millisecond, func(n int, err error) error {
@@ -173,7 +173,7 @@ func TestWidgetPollFetchIsLowPriority(t *testing.T) {
 	}
 
 	// pollNow is the refresh after the user's own write: it must not yield.
-	mustDof(t, ctx, "chromedp",
+	chromedptest.MustDof(t, ctx, "chromedp",
 		chromedp.Evaluate[chromedp.Void](`window.__gofastr._widgets.poller.pollNow()`),
 		reqs.await(len(ticks)+1, 20*time.Millisecond, func(_ int, err error) error {
 			return fmt.Errorf("pollNow sent no state request: %w", err)

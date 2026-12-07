@@ -33,12 +33,12 @@ func TestSupersededNavKeepsPark(t *testing.T) {
 			r := newGapRig(t, tpl, "", "/d")
 			ctx := chromedptest.Context(t, chromedptest.Timeout(120*time.Second))
 			warmModule(t, ctx, r)
-			mustDo(t, ctx,
+			chromedptest.MustDo(t, ctx,
 				chromedp.Evaluate[chromedp.Void](`document.getElementById('main').firstChild.__orig = true`),
 			)
 			r.hold("/x3")
 			r.hold("/d")
-			mustDo(t, ctx,
+			chromedptest.MustDo(t, ctx,
 				chromedp.Click(chromedp.ID(`goX3`)),
 				chromedptest.PollInto(`document.getElementById('skeleton') !== null`, new(bool), chromedp.WithPollingTimeout(5*time.Second)),
 				chromedp.Click(chromedp.ID(`goD`)),
@@ -50,7 +50,7 @@ func TestSupersededNavKeepsPark(t *testing.T) {
 			_ = chromedp.Do(ctx, chromedp.Sleep(600*time.Millisecond))
 			r.release("/d")
 			var orig, skeleton bool
-			mustDo(t, ctx,
+			chromedptest.MustDo(t, ctx,
 				chromedp.Sleep(600*time.Millisecond),
 				chromedptest.EvalInto(`document.getElementById('main').firstChild?.__orig === true`, &orig),
 				chromedptest.EvalInto(`document.getElementById('skeleton') !== null`, &skeleton),

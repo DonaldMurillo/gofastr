@@ -62,7 +62,7 @@ func TestPageContainerUsesPageGutter(t *testing.T) {
 			out.measure = m.getBoundingClientRect().width;
 			return out;
 		})()`
-		runf(t, ctx, "probe", chromedptest.EvalInto(probe, &got))
+		chromedptest.MustDof(t, ctx, "probe", chromedptest.EvalInto(probe, &got))
 		checkPageGutters(t, vw, got)
 	}
 }

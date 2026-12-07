@@ -3,6 +3,7 @@ package headless
 import (
 	"context"
 	"fmt"
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 	"net/http"
 	"slices"
 	"strings"
@@ -203,9 +204,9 @@ func sortableIgnoresLateConflictRefresh(t *testing.T, tc lateRefreshCase) {
 	if !pollTrue(ctx, sortableLoaded) {
 		t.Fatal("sortable module never loaded")
 	}
-	run(t, ctx, tc.first)
+	chromedptest.MustDo(t, ctx, tc.first)
 	waitSignal(t, refreshStarted, 4*time.Second, "conflict refresh never reached the server")
-	run(t, ctx, tc.next)
+	chromedptest.MustDo(t, ctx, tc.next)
 	if tc.pending != "" {
 		release()
 	} else {

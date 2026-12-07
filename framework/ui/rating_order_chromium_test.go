@@ -54,7 +54,7 @@ func TestRatingInputFillAndOrderFollowReadingOrder(t *testing.T) {
 			return {X: ls.map(l => { const r = l.getBoundingClientRect(); return r.x + r.width / 2; }),
 				Lit: ls.map(l => getComputedStyle(l).color !== off)};
 		})()`
-		run(t, ctx, chromedptest.EvalInto(js, &out))
+		chromedptest.MustDo(t, ctx, chromedptest.EvalInto(js, &out))
 		return out.X, out.Lit
 	}
 	wantLit := func(label string, lit []bool, n int) {
@@ -66,7 +66,7 @@ func TestRatingInputFillAndOrderFollowReadingOrder(t *testing.T) {
 			}
 		}
 	}
-	run(t, ctx, chromedp.Navigate(srv.URL))
+	chromedptest.MustDo(t, ctx, chromedp.Navigate(srv.URL))
 
 	xs, lit := state("ltr")
 	if len(xs) != 5 {
@@ -88,20 +88,20 @@ func TestRatingInputFillAndOrderFollowReadingOrder(t *testing.T) {
 	wantLit("RTL checked 2", rlit, 2)
 
 	// Hover star 4 over a checked 2: stars 1..4 light.
-	run(t, ctx, chromedp.Func(func(ctx context.Context, _ *chromedp.Target) error {
+	chromedptest.MustDo(t, ctx, chromedp.Func(func(ctx context.Context, _ *chromedp.Target) error {
 		return chromedp.Do(ctx, chromedptest.Send(input.DispatchMouseEvent, input.DispatchMouseEventParams{Type: input.DispatchMouseEventTypeMouseMoved, X: xs[3], Y: ltrRowY(ctx, t)}))
 	}))
 	_, lit = state("ltr")
 	wantLit("LTR hover 4 over checked 2", lit, 4)
-	run(t, ctx, chromedp.Func(func(ctx context.Context, _ *chromedp.Target) error {
+	chromedptest.MustDo(t, ctx, chromedp.Func(func(ctx context.Context, _ *chromedp.Target) error {
 		return chromedp.Do(ctx, chromedptest.Send(input.DispatchMouseEvent, input.DispatchMouseEventParams{Type: input.DispatchMouseEventTypeMouseMoved, X: 1, Y: 1}))
 	}))
 
 	// ArrowRight from the checked star moves to the star drawn to its
 	// right, and the fill follows.
-	run(t, ctx, chromedp.Focus(chromedp.CSS(`#ltr-2`)), chromedp.KeyEvent(kb.ArrowRight))
+	chromedptest.MustDo(t, ctx, chromedp.Focus(chromedp.CSS(`#ltr-2`)), chromedp.KeyEvent(kb.ArrowRight))
 	var now string
-	run(t, ctx, chromedptest.EvalInto(`document.querySelector('input[name=ltr]:checked').value`, &now))
+	chromedptest.MustDo(t, ctx, chromedptest.EvalInto(`document.querySelector('input[name=ltr]:checked').value`, &now))
 	if now != "3" {
 		t.Fatalf("ArrowRight from star 2 checked %s, want 3, the star drawn to its right", now)
 	}

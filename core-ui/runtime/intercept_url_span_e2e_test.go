@@ -28,12 +28,12 @@ func TestPaneURLWritesKeepQueryInPane(t *testing.T) {
 func paneURLWriteKeepsQuery(t *testing.T, url string, replace bool) {
 	site := startInterceptStackServer(t)
 	ctx := chromedptest.Context(t)
-	mustDo(t, ctx, chromedp.Navigate(site.srv.URL+"/list"), chromedp.WaitVisible(chromedp.ID(`ready`)))
+	chromedptest.MustDo(t, ctx, chromedp.Navigate(site.srv.URL+"/list"), chromedp.WaitVisible(chromedp.ID(`ready`)))
 	stackStep(t, ctx, 0)
 	if !interceptWait(ctx, `!!document.getElementById('a-sort')`) {
 		t.Fatal("record pane did not open")
 	}
-	mustDo(t, ctx,
+	chromedptest.MustDo(t, ctx,
 		chromedp.Evaluate[chromedp.Void](fmt.Sprintf(`window.__gofastr._pushURL(%s,{replace:%t})`, url, replace)),
 		chromedp.Click(chromedp.ID("a-sort")),
 		chromedp.Poll[chromedp.Void](`location.search==='?sort=name'`),
@@ -42,7 +42,7 @@ func paneURLWriteKeepsQuery(t *testing.T, url string, replace bool) {
 	if len(snapshot.Layers) != 1 || snapshot.Main != "list-main" || !idListHas(snapshot.Layers[0].IDs, "rec-a-sorted") {
 		t.Fatalf("resolved pane URL lost its query navigation: %+v", snapshot)
 	}
-	mustDo(t, ctx, chromedp.Evaluate[chromedp.Void](`document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))`))
+	chromedptest.MustDo(t, ctx, chromedp.Evaluate[chromedp.Void](`document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))`))
 	if !interceptWait(ctx, `location.pathname==='/list' && !document.getElementById('cui-intercept')`) {
 		t.Fatalf("closing the pane did not consume its URL writes: %+v", readStack(ctx))
 	}
@@ -59,7 +59,7 @@ func TestPaneURLWritesCloseToBase(t *testing.T) {
 func paneURLWritesCloseToBase(t *testing.T, nested bool) {
 	site := startInterceptStackServer(t)
 	ctx := chromedptest.Context(t)
-	mustDo(t, ctx, chromedp.Navigate(site.srv.URL+"/list"), chromedp.WaitVisible(chromedp.ID(`ready`)))
+	chromedptest.MustDo(t, ctx, chromedp.Navigate(site.srv.URL+"/list"), chromedp.WaitVisible(chromedp.ID(`ready`)))
 	stackStep(t, ctx, 0)
 	if !interceptWait(ctx, `!!document.getElementById('rec-a')`) {
 		t.Fatal("record pane did not open")
@@ -70,7 +70,7 @@ func paneURLWritesCloseToBase(t *testing.T, nested bool) {
 			t.Fatal("nested pane did not open")
 		}
 	}
-	mustDo(t, ctx, chromedp.Evaluate[chromedp.Void](`window.__gofastr._pushURL(location.pathname+'?page=2');window.__gofastr._pushURL(location.pathname+'?page=3');window.__gofastr._pushURL(location.pathname+'?page=4',{replace:true});document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));true`))
+	chromedptest.MustDo(t, ctx, chromedp.Evaluate[chromedp.Void](`window.__gofastr._pushURL(location.pathname+'?page=2');window.__gofastr._pushURL(location.pathname+'?page=3');window.__gofastr._pushURL(location.pathname+'?page=4',{replace:true});document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));true`))
 	want := `location.pathname==='/list' && !document.getElementById('rec-a')`
 	if nested {
 		want = `location.pathname==='/rec/a' && !location.search && !!document.getElementById('rec-a') && !document.getElementById('rel-r1')`

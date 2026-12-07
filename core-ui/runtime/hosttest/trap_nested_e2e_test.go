@@ -33,7 +33,7 @@ func TestTrapKeepsNestedTabOrder(t *testing.T) {
 func trapKeepsNestedTabOrder(t *testing.T, nested render.HTML, surface, position string) {
 	server := comboboxLinkSite(t, "ssr", surface, "")
 	ctx := comboboxLinkPage(t, server, "ssr", surface)
-	run(t, ctx, chromedp.Evaluate[chromedp.Void](fmt.Sprintf(`
+	chromedptest.MustDo(t, ctx, chromedp.Evaluate[chromedp.Void](fmt.Sprintf(`
 		window.trapRoot = document.getElementById('links').closest('[data-cui-widget],[data-hui-disclosure],[data-hui-pane]') || document.getElementById('cui-intercept').lastElementChild;
 		if (%q === 'only') trapRoot.querySelectorAll(__gofastr._focusSel).forEach(control => control.tabIndex = -1);
 		trapRoot.insertAdjacentHTML('beforeend', %q);
@@ -60,7 +60,7 @@ func trapKeepsNestedTabOrder(t *testing.T, nested render.HTML, surface, position
 		{start: "nested-second", want: next},
 	} {
 		var focused string
-		run(t, ctx,
+		chromedptest.MustDo(t, ctx,
 			focusAndTab(step.start, step.reverse),
 			chromedptest.EvalInto(activeElementExpr, &focused),
 		)

@@ -30,7 +30,7 @@ func TestPaneDeclinedLinkKeepsForwardTransition(t *testing.T) {
 		t.Fatal(err)
 	}
 	unblock()
-	mustDo(t, ctx,
+	chromedptest.MustDo(t, ctx,
 		chromedp.Poll[chromedp.Void](`!!window.__gofastr.loadedModules.intercept && !!window.__gofastr.loadedModules.transition`),
 		chromedp.Click(chromedp.ID("to-list")),
 		chromedp.Poll[chromedp.Void](`document.getElementById('page')?.textContent === '/list' && !document.documentElement.hasAttribute('aria-busy')`),
@@ -38,12 +38,12 @@ func TestPaneDeclinedLinkKeepsForwardTransition(t *testing.T) {
 		chromedp.WaitVisible(chromedp.ID("record")),
 	)
 	var underPath string
-	mustDo(t, ctx, chromedptest.EvalInto(`window.__gofastr._pushURL('?p=2');window.__gofastr.currentPath`, &underPath))
+	chromedptest.MustDo(t, ctx, chromedptest.EvalInto(`window.__gofastr._pushURL('?p=2');window.__gofastr.currentPath`, &underPath))
 	if underPath != "/list" {
 		t.Fatalf("pane URL write changed under-page path to %q", underPath)
 	}
 	readTypes := captureTypes(ctx)
-	mustDo(t, ctx, chromedp.Click(chromedp.ID("to-plain")), chromedp.Poll[chromedp.Void](`document.getElementById('page')?.textContent === '/plain' && !document.documentElement.hasAttribute('aria-busy')`))
+	chromedptest.MustDo(t, ctx, chromedp.Click(chromedp.ID("to-plain")), chromedp.Poll[chromedp.Void](`document.getElementById('page')?.textContent === '/plain' && !document.documentElement.hasAttribute('aria-busy')`))
 	if types := readTypes(); len(types) != 1 || strings.Join(types[0], ",") != "forward,fade" {
 		t.Fatalf("ordinary link transition = %v, want forward,fade", types)
 	}

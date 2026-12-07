@@ -35,7 +35,7 @@ func navigationRefreshesCSRF(t *testing.T, options csrfNavOptions) {
 	var rotated atomic.Bool
 	base := csrfNavPage(t, options, &rotated)
 	ctx := chromedptest.Context(t)
-	mustDo(t, ctx, chromedp.Navigate(base), chromedp.WaitVisible(`#go`),
+	chromedptest.MustDo(t, ctx, chromedp.Navigate(base), chromedp.WaitVisible(`#go`),
 		chromedp.Evaluate[chromedp.Void](`window.stamp=1;window.naved='';
 window.addEventListener('gofastr:navigate',event=>{
   window.naved=location.pathname;
@@ -195,7 +195,7 @@ func prefetchReplayKeepsCSRF(t *testing.T, navigator string) {
 		w.WriteHeader(http.StatusNoContent)
 	}), prefetchCSRFAnswer(navigator, &requests, &prefetches))
 	ctx := chromedptest.Context(t)
-	mustDo(t, ctx,
+	chromedptest.MustDo(t, ctx,
 		chromedp.Navigate(base), chromedp.WaitVisible(`#next`),
 		chromedp.Evaluate[chromedp.Void](`document.querySelector('[data-cui-outlet]') && window.__gofastr.loadModule('envelope')`),
 		chromedp.Poll[chromedp.Void](fmt.Sprintf(`window.__gofastr.loadedModules?.preload && Boolean(window.__gofastr._navHooks?.envelope) === %t`, navigator == "envelope")),
@@ -221,7 +221,7 @@ document.querySelector('#next').dispatchEvent(new PointerEvent('pointerover', {b
 		Description string `json:"description"`
 		Cached      bool   `json:"cached"`
 	}
-	mustDo(t, ctx, chromedptest.EvalInto(`({token:document.querySelector('meta[name="csrf-token"]').content, atNavigate:window.prefetchNavigation.token, cached:window.prefetchNavigation.cached, description:document.querySelector('meta[name="description"]')?.content})`, &state))
+	chromedptest.MustDo(t, ctx, chromedptest.EvalInto(`({token:document.querySelector('meta[name="csrf-token"]').content, atNavigate:window.prefetchNavigation.token, cached:window.prefetchNavigation.cached, description:document.querySelector('meta[name="description"]')?.content})`, &state))
 	if state.Token != "rotated-token" || state.AtNavigate != "rotated-token" {
 		t.Errorf("prefetch replay restored stale CSRF state: meta=%q, navigate=%q", state.Token, state.AtNavigate)
 	}

@@ -23,7 +23,7 @@ func TestTransitionFailureRestoresURL(t *testing.T) {
 func transitionFailureRestoresURL(t *testing.T, navigator string) {
 	server := transitionFailureServer(t, navigator)
 	ctx := chromedptest.Context(t)
-	mustDo(t, ctx, chromedp.Navigate(server.URL))
+	chromedptest.MustDo(t, ctx, chromedp.Navigate(server.URL))
 	if !pollTrue(ctx, `!!window.__gofastr.loadedModules?.transition`) {
 		t.Fatal("transition module did not load")
 	}
@@ -31,7 +31,7 @@ func transitionFailureRestoresURL(t *testing.T, navigator string) {
 	if navigator == "envelope after primary" {
 		failureTarget = "aside"
 	}
-	mustDo(t, ctx, chromedp.Evaluate[chromedp.Void](fmt.Sprintf(`(() => {
+	chromedptest.MustDo(t, ctx, chromedp.Evaluate[chromedp.Void](fmt.Sprintf(`(() => {
 		if (!document.startViewTransition) throw new Error('view transitions unavailable');
 		const descriptor = Object.getOwnPropertyDescriptor(Element.prototype, 'innerHTML');
 		Object.defineProperty(document.getElementById(%q), 'innerHTML', {
@@ -39,9 +39,9 @@ func transitionFailureRestoresURL(t *testing.T, navigator string) {
 			set() { window.__applyThrew = true; throw new Error('apply failed'); }
 		});
 	})()`, failureTarget)), chromedp.Click(chromedp.ID(`go`)), chromedp.Poll[chromedp.Void](`window.__applyThrew === true`, chromedp.WithPollingTimeout(3*time.Second)))
-	mustDof(t, ctx, "failed transition did not restore URL and show failure", chromedp.Poll[chromedp.Void](`location.pathname === '/' && !!document.getElementById('cui-nav-toast') && !document.documentElement.hasAttribute('aria-busy')`, chromedp.WithPollingTimeout(3*time.Second)))
+	chromedptest.MustDof(t, ctx, "failed transition did not restore URL and show failure", chromedp.Poll[chromedp.Void](`location.pathname === '/' && !!document.getElementById('cui-nav-toast') && !document.documentElement.hasAttribute('aria-busy')`, chromedp.WithPollingTimeout(3*time.Second)))
 	var displayed string
-	mustDo(t, ctx, chromedptest.EvalInto(`document.getElementById('main').textContent`, &displayed))
+	chromedptest.MustDo(t, ctx, chromedptest.EvalInto(`document.getElementById('main').textContent`, &displayed))
 	want := "HOME"
 	if failureTarget == "aside" {
 		want = "NEXT"

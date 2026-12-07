@@ -290,14 +290,14 @@ func TestWSReconnectFreshEventNotDiscarded(t *testing.T) {
 	base := wsTestPage(t, mux, script)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 
-	mustDof(t, ctx, "chromedp",
+	chromedptest.MustDof(t, ctx, "chromedp",
 		wsBooted(base),
 		// Generation 1 gets its pulse and dies; the module reconnects
 		// (first retry ~1s) and generation 2 delivers snapshot + pulse.
 		chromedp.Poll[chromedp.Void](`window.__probe && window.__probe().protocol.acceptedReady.length === 2 && window.__probe().status.phase === 'resynced'`, chromedp.WithPollingTimeout(20*time.Second), chromedp.WithPollingInterval(250*time.Millisecond)),
 	)
 	var raw string
-	mustDof(t, ctx, "probe", chromedptest.EvalInto(`JSON.stringify(window.__probe())`, &raw))
+	chromedptest.MustDof(t, ctx, "probe", chromedptest.EvalInto(`JSON.stringify(window.__probe())`, &raw))
 	var p wsProbe
 	if err := json.Unmarshal([]byte(raw), &p); err != nil {
 		t.Fatalf("decode probe: %v", err)

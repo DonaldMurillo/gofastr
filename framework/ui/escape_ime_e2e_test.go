@@ -65,7 +65,7 @@ func TestIMEKeepsEscapeConsumers(t *testing.T) {
 					width = 1280
 				}
 				var preserved bool
-				run(t, ctx,
+				chromedptest.MustDo(t, ctx,
 					chromedptest.Send(emulation.SetDeviceMetricsOverride, emulation.SetDeviceMetricsOverrideParams{Width: width, Height: 844, DeviceScaleFactor: 1, Mobile: false}),
 					chromedp.Navigate(server.URL),
 					chromedp.Evaluate[chromedp.Void](fmt.Sprintf(`window.__gofastr.loadModule(%q)`, fixture.module), chromedp.EvalAsValue),
@@ -81,7 +81,7 @@ func TestIMEKeepsEscapeConsumers(t *testing.T) {
 				if !preserved {
 					t.Fatal("Escape consumer answered an IME key")
 				}
-				run(t, ctx, chromedp.KeyEvent(kb.Escape), chromedp.Poll[chromedp.Void](fixture.closed))
+				chromedptest.MustDo(t, ctx, chromedp.KeyEvent(kb.Escape), chromedp.Poll[chromedp.Void](fixture.closed))
 			})
 		}
 	}

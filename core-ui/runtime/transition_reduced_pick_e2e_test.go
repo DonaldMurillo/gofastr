@@ -16,7 +16,7 @@ func TestReducedMotionRetainsCachedTransitionPick(t *testing.T) {
 			site.pickOf["/a"] = "slide"
 			site.pickOf["/b"] = "fade"
 			ctx := chromedptest.Context(t)
-			mustDo(t, ctx,
+			chromedptest.MustDo(t, ctx,
 				chromedptest.Send(emulation.SetEmulatedMedia, emulation.SetEmulatedMediaParams{Features: []*emulation.MediaFeature{{Name: "prefers-reduced-motion", Value: "reduce"}}}),
 				chromedp.Navigate(site.srv.URL),
 				chromedp.Poll[chromedp.Void](`!!window.__gofastr?.loadedModules?.transition`),
@@ -25,10 +25,10 @@ func TestReducedMotionRetainsCachedTransitionPick(t *testing.T) {
 			for _, destination := range []struct{ selector, text, pick string }{
 				{"#goA", "A", "slide"}, {"#goB", "B", "fade"},
 			} {
-				mustDo(t, ctx, chromedp.Click(chromedp.CSS(destination.selector)))
+				chromedptest.MustDo(t, ctx, chromedp.Click(chromedp.CSS(destination.selector)))
 				waitTextContent(t, ctx, "#main", destination.text)
 				var pick string
-				mustDo(t, ctx, chromedptest.EvalInto(`history.state.vt || ''`, &pick))
+				chromedptest.MustDo(t, ctx, chromedptest.EvalInto(`history.state.vt || ''`, &pick))
 				if pick != destination.pick {
 					t.Errorf("reduced-motion history pick = %q, want %q", pick, destination.pick)
 				}
@@ -37,7 +37,7 @@ func TestReducedMotionRetainsCachedTransitionPick(t *testing.T) {
 				t.Fatalf("reduced motion animated: %v", types)
 			}
 			var cached bool
-			mustDo(t, ctx,
+			chromedptest.MustDo(t, ctx,
 				chromedptest.Send(emulation.SetEmulatedMedia, emulation.SetEmulatedMediaParams{Features: []*emulation.MediaFeature{{Name: "prefers-reduced-motion", Value: "no-preference"}}}),
 				chromedp.Evaluate[chromedp.Void](`addEventListener('gofastr:navigate', event => window.__replayed = event.detail.cached)`),
 				chromedp.Click(chromedp.CSS("#goA")),

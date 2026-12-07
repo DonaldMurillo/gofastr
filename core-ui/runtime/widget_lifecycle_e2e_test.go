@@ -148,7 +148,7 @@ func TestAppwideWidgetRootsSurviveShellSwap(t *testing.T) {
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 
 	var panelHydrated map[string]any
-	mustDof(t, ctx, "chromedp",
+	chromedptest.MustDof(t, ctx, "chromedp",
 		chromedp.Navigate(site.srv.URL+"/one/a"),
 		chromedp.WaitVisible(chromedp.ID(`screen-one-a`)),
 		chromedp.Poll[chromedp.Void](`!!(window.__gofastr&&window.__gofastr._widgets&&window.__gofastr._widgets['appwide-panel'])`, widgetPollOpts),
@@ -167,7 +167,7 @@ return o.length===1&&o[0].root===root&&o[0].hydrated===true&&o[0].reinserted===f
 
 	// Open the drawer: fetched chrome, root on <body>.
 	var drawerOpen bool
-	mustDof(t, ctx, "chromedp",
+	chromedptest.MustDof(t, ctx, "chromedp",
 		chromedp.Click(chromedp.ID(`open-drawer`)),
 		chromedp.Poll[chromedp.Void](`!!document.querySelector('[data-cui-widget="appwide-drawer"]')`, widgetPollOpts),
 		chromedptest.EvalInto(`(function(){
@@ -187,7 +187,7 @@ return o.length===1&&o[0].root===root&&o[0].hydrated===false&&o[0].reinserted===
 	// In-chain navigation: the open drawer (modal) is closed and its
 	// root dropped; the panel above the swap slot is untouched.
 	var inChain map[string]any
-	mustDof(t, ctx, "chromedp",
+	chromedptest.MustDof(t, ctx, "chromedp",
 		chromedp.Click(chromedp.ID(`to-b`)),
 		chromedp.WaitVisible(chromedp.ID(`screen-one-b`)),
 		chromedp.Sleep(200*time.Millisecond),
@@ -213,7 +213,7 @@ return {
 	// Reopen on /one/b: the navigate cleared the chrome cache, so this
 	// re-fetches (the documented drawer lifetime) and fires open again.
 	var reopened bool
-	mustDof(t, ctx, "chromedp",
+	chromedptest.MustDof(t, ctx, "chromedp",
 		chromedp.Click(chromedp.ID(`open-drawer`)),
 		chromedp.Poll[chromedp.Void](`!!document.querySelector('[data-cui-widget="appwide-drawer"]')`, widgetPollOpts),
 		chromedptest.EvalInto(`window.__wopens.filter(function(d){return d.name==='appwide-drawer';}).length===2`, &reopened),
@@ -229,7 +229,7 @@ return {
 	// closes again; the panel root, torn out with the old shell, must be
 	// re-appended to <body> and re-announced with reinserted: true.
 	var crossChain map[string]any
-	mustDof(t, ctx, "chromedp",
+	chromedptest.MustDof(t, ctx, "chromedp",
 		chromedp.Click(chromedp.ID(`to-two`)),
 		chromedp.WaitVisible(chromedp.ID(`screen-two`)),
 		chromedp.Sleep(200*time.Millisecond),
@@ -252,7 +252,7 @@ return {
 	// In-chain on the new chain: the reattached root sits on <body>,
 	// outside the swapped slot, so it stays put with no new event.
 	var settled bool
-	mustDof(t, ctx, "chromedp",
+	chromedptest.MustDof(t, ctx, "chromedp",
 		chromedp.Click(chromedp.ID(`to-two-b`)),
 		chromedp.WaitVisible(chromedp.ID(`screen-two-b`)),
 		chromedp.Sleep(200*time.Millisecond),

@@ -102,19 +102,19 @@ func heldClickServer(t *testing.T) *httptest.Server {
 // wantPath showing wantText.
 func heldClickOrder(t *testing.T, srv *httptest.Server, between, wantPath, wantText string) {
 	ctx := chromedptest.Context(t)
-	mustDo(t, ctx, chromedp.Navigate(srv.URL+"/"))
+	chromedptest.MustDo(t, ctx, chromedp.Navigate(srv.URL+"/"))
 	if !pollTrue(ctx, `!!(window.__gofastr.loadedModules && window.__gofastr.loadedModules.transition)`) {
 		t.Fatal("the transition module never loaded on a page with a [data-cui-vt] cell")
 	}
 	var armed bool
-	mustDo(t, ctx, chromedptest.EvalInto(heldClickScript, &armed))
+	chromedptest.MustDo(t, ctx, chromedptest.EvalInto(heldClickScript, &armed))
 	if !armed {
 		t.Skip("this browser has no view transitions with document.activeViewTransition")
 	}
 	if !pollTrue(ctx, `typeof window.__release === 'function'`) {
 		t.Fatal("the held transition's update never ran, so no click was held behind it")
 	}
-	mustDo(t, ctx,
+	chromedptest.MustDo(t, ctx,
 		chromedp.Evaluate[chromedp.Void](between+` 1`),
 		chromedp.Evaluate[chromedp.Void](`window.__release(); 1`),
 	)
@@ -122,7 +122,7 @@ func heldClickOrder(t *testing.T, srv *httptest.Server, between, wantPath, wantT
 	// A held click delivered late would navigate again after the
 	// page settled; give it the time to.
 	var path, text string
-	mustDo(t, ctx,
+	chromedptest.MustDo(t, ctx,
 		chromedp.Sleep(500*time.Millisecond),
 		chromedptest.EvalInto(`window.__gofastr.currentPath`, &path),
 		chromedptest.EvalInto(`document.querySelector('#main').textContent`, &text),

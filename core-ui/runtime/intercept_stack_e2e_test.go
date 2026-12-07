@@ -328,7 +328,7 @@ func idListHas(ids []string, want string) bool {
 func TestInterceptStacksFourLayersThenRefuses(t *testing.T) {
 	s := startInterceptStackServer(t)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
-	mustDof(t, ctx, "run",
+	chromedptest.MustDof(t, ctx, "run",
 		chromedp.Navigate(s.srv.URL+"/list"),
 		chromedp.WaitVisible(chromedp.ID(`to-a`)),
 	)
@@ -340,7 +340,7 @@ func TestInterceptStacksFourLayersThenRefuses(t *testing.T) {
 	if !interceptWait(ctx, `!!document.getElementById('rec-a')`) {
 		t.Fatal("layer 1 never mounted")
 	}
-	mustDof(t, ctx, "set note", chromedp.SetValue(chromedp.ID(`rec-note`), "unsaved"))
+	chromedptest.MustDof(t, ctx, "set note", chromedp.SetValue(chromedp.ID(`rec-note`), "unsaved"))
 	want := []string{"rec-a", "rel-r1", "deep-d1", "deepest-x1"}
 	for i := 1; i < len(want); i++ {
 		stackStep(t, ctx, i)
@@ -400,7 +400,7 @@ func interceptCheckLayers(t *testing.T, snap stackSnapshot, want []string) {
 func interceptFifthOpenRefused(t *testing.T, ctx context.Context, s *interceptStackServer) {
 	t.Helper()
 	before := len(s.overlayFroms())
-	mustDof(t, ctx, "click beyond", chromedp.Click(chromedp.ID("x-to-beyond")))
+	chromedptest.MustDof(t, ctx, "click beyond", chromedp.Click(chromedp.ID("x-to-beyond")))
 	if !interceptWait(ctx, `/panels is the limit/.test(document.body.textContent)`) {
 		t.Fatal("the refused fifth open showed no toast")
 	}

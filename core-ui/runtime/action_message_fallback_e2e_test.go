@@ -29,7 +29,7 @@ func TestStringActionMessageFallsBack(t *testing.T) {
 			srv := stringMessageServer(t, arm.moduleFailing)
 			ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
 			var answer string
-			mustDof(t, ctx, "no fallback notice for the action's string message",
+			chromedptest.MustDof(t, ctx, "no fallback notice for the action's string message",
 				chromedp.Navigate(srv.URL+"/"),
 				chromedp.WaitVisible(chromedp.ID(`m`)),
 				chromedptest.EvalInto(`__gofastr._serverActionFor('orders', 'save').then((result) => result && result.message)`, &answer, chromedp.EvalAwaitPromise),
@@ -37,7 +37,7 @@ func TestStringActionMessageFallsBack(t *testing.T) {
 			)
 			var text string
 			var loaded bool
-			mustDo(t, ctx,
+			chromedptest.MustDo(t, ctx,
 				chromedptest.EvalInto(`document.querySelector('[data-cui-toast-fallback]').textContent`, &text),
 				chromedptest.EvalInto(`!!(__gofastr.loadedModules || {})['headless-feedback']`, &loaded),
 			)

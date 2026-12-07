@@ -26,7 +26,7 @@ func usesKernelMarkup(t *testing.T, markup string) {
 	received := make(chan string, 1)
 	server := searchServer(t, 3, func(site http.Handler) http.Handler { return reportMarkup(received, site) })
 	ctx := chromedptest.Context(t)
-	mustDo(t, ctx,
+	chromedptest.MustDo(t, ctx,
 		chromedp.Navigate(server.URL+"/search"),
 		chromedp.Poll[chromedp.Void](`!!window.__gofastr?.loadedModules?.['sitesearch-page']`),
 		chromedp.Evaluate[chromedp.Void](`window.__gofastr._markup = `+jsString(markup)+`;`),

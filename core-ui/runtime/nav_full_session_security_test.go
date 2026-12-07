@@ -35,18 +35,18 @@ func fullNavSessionClearsCache(t *testing.T, marker, session string, changed boo
 		"/b":      {stream: newStream, inner: okPage(`<p id="new-page">New identity</p>`)},
 	})
 	ctx := chromedptest.Context(t)
-	mustDo(t, ctx,
+	chromedptest.MustDo(t, ctx,
 		chromedp.Navigate(site.srv.URL+"/"),
 		chromedp.Poll[chromedp.Void](`!!window.__gofastr?.navigate`),
 	)
 	if marker != "" {
-		mustDo(t, ctx,
+		chromedptest.MustDo(t, ctx,
 			chromedp.Evaluate[chromedp.Void](`window.__gofastr.loadModule('envelope')`),
 			chromedp.Poll[chromedp.Void](`!!window.__gofastr.loadedModules.envelope`),
 		)
 	}
 	var stream string
-	mustDo(t, ctx,
+	chromedptest.MustDo(t, ctx,
 		chromedp.Evaluate[chromedp.Void](`document.getElementById('to-a').click()`),
 		chromedp.WaitVisible(chromedp.ID(`to-bridge`)),
 		chromedp.Evaluate[chromedp.Void](`document.getElementById('to-bridge').click()`),

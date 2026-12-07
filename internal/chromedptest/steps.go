@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"reflect"
+	"testing"
 
 	"github.com/chromedp/cdproto/cdp"
 	"github.com/chromedp/cdproto/runtime"
@@ -89,5 +90,22 @@ func AttrInto(dst *string, a chromedp.Action[chromedp.AttributeResult]) chromedp
 			*dst = r.Value
 		}
 		return chromedp.Void{}, err
+	}
+}
+
+// MustDo runs actions in ctx and stops the test on the first error.
+func MustDo(t testing.TB, ctx context.Context, actions ...chromedp.Action[chromedp.Void]) {
+	t.Helper()
+	if err := chromedp.Do(ctx, actions...); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// MustDof runs actions in ctx and stops the test on the first error,
+// prefixed with what the actions were doing.
+func MustDof(t testing.TB, ctx context.Context, what string, actions ...chromedp.Action[chromedp.Void]) {
+	t.Helper()
+	if err := chromedp.Do(ctx, actions...); err != nil {
+		t.Fatalf("%s: %v", what, err)
 	}
 }

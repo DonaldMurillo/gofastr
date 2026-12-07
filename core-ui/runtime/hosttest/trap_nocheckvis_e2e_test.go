@@ -23,7 +23,7 @@ func TestTrapWorksWithoutCheckVisibility(t *testing.T) {
 func trapWorksWithoutCheckVisibility(t *testing.T, surface string) {
 	server := comboboxLinkSite(t, "ssr", surface, "")
 	ctx := comboboxLinkPage(t, server, "ssr", surface)
-	run(t, ctx, chromedp.Evaluate[chromedp.Void](`
+	chromedptest.MustDo(t, ctx, chromedp.Evaluate[chromedp.Void](`
 		delete Element.prototype.checkVisibility;
 		window.trapRoot = document.getElementById('links').closest('[data-cui-widget],[data-hui-disclosure],[data-hui-pane]') || document.getElementById('cui-intercept').lastElementChild;
 		trapRoot.querySelectorAll(__gofastr._focusSel).forEach(control => control.tabIndex = -1);
@@ -38,7 +38,7 @@ func trapWorksWithoutCheckVisibility(t *testing.T, surface string) {
 			start, want = "outer-first", "outer-last"
 		}
 		var focused string
-		run(t, ctx,
+		chromedptest.MustDo(t, ctx,
 			focusAndTab(start, reverse),
 			chromedptest.EvalInto(activeElementExpr, &focused),
 		)

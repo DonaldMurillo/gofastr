@@ -109,7 +109,7 @@ func TestPrefetchedBarePageLeavesShell(t *testing.T) {
 				"/bare": {inner: okPage(`<p id="bare">BARE</p>`)},
 			})
 			ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
-			mustDo(t, ctx,
+			chromedptest.MustDo(t, ctx,
 				chromedp.Navigate(s.srv.URL+"/hub"),
 				chromedp.WaitVisible(chromedp.ID(`hub`)),
 			)
@@ -122,7 +122,7 @@ func TestPrefetchedBarePageLeavesShell(t *testing.T) {
 			}
 			time.Sleep(200 * time.Millisecond)
 			var shells int
-			mustDo(t, ctx,
+			chromedptest.MustDo(t, ctx,
 				chromedp.Evaluate[chromedp.Void](`document.getElementById('to-bare').click()`),
 				chromedp.WaitVisible(chromedp.ID(`bare`)),
 				chromedp.Sleep(300*time.Millisecond),

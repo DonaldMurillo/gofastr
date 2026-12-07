@@ -22,12 +22,12 @@ func trapKeepsProgrammaticFocus(t *testing.T, surface string) {
 	ctx := comboboxLinkPage(t, server, "ssr", surface)
 	if surface == "widget" {
 		var initial string
-		run(t, ctx, chromedptest.EvalInto(`trapInitialFocus`, &initial))
+		chromedptest.MustDo(t, ctx, chromedptest.EvalInto(`trapInitialFocus`, &initial))
 		if initial != "BUTTON" {
 			t.Errorf("autofocus target was not selected on open: %q", initial)
 		}
 	}
-	run(t, ctx, chromedp.Evaluate[chromedp.Void](`
+	chromedptest.MustDo(t, ctx, chromedp.Evaluate[chromedp.Void](`
 		window.trapRoot = document.getElementById('links').closest('[data-cui-widget],[data-hui-disclosure],[data-hui-pane]') || document.getElementById('cui-intercept').lastElementChild;
 		window.trapTarget = trapRoot.querySelector('[autofocus]');
 		window.trapFirst = document.createElement('input'); trapFirst.id = 'trap-first';
@@ -47,7 +47,7 @@ func trapKeepsProgrammaticFocus(t *testing.T, surface string) {
 	}
 	for _, reverse := range []bool{true, false} {
 		var retained bool
-		run(t, ctx,
+		chromedptest.MustDo(t, ctx,
 			chromedp.Evaluate[chromedp.Void](`trapRoot.querySelectorAll(__gofastr._focusSel).forEach(control => control.tabIndex = -1); trapTarget.focus()`),
 			tab(reverse),
 			chromedptest.EvalInto(`document.activeElement === trapTarget`, &retained),
@@ -64,7 +64,7 @@ func trapKeepsProgrammaticFocus(t *testing.T, surface string) {
 func tabFromProgrammaticTarget(t *testing.T, ctx context.Context, tabindex, position string, reverse bool) {
 	t.Helper()
 	var focused string
-	run(t, ctx,
+	chromedptest.MustDo(t, ctx,
 		chromedp.Evaluate[chromedp.Void](fmt.Sprintf(`
 			trapTarget.setAttribute('tabindex', %q);
 			if (%q === 'before') trapFirst.before(trapTarget);

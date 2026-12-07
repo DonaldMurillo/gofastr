@@ -52,9 +52,9 @@ func leaveGuardDeclineRestoresInflight(t *testing.T, envelope, themed bool) {
 	}
 	checkDeclinedNavigation(t, ctx, "declined")
 	unblock()
-	run(t, ctx, chromedp.Poll[chromedp.Void](`!!window.__slowSettled`))
+	chromedptest.MustDo(t, ctx, chromedp.Poll[chromedp.Void](`!!window.__slowSettled`))
 	checkDeclinedNavigation(t, ctx, "request settled")
-	run(t, ctx,
+	chromedptest.MustDo(t, ctx,
 		chromedp.Evaluate[chromedp.Void](`document.getElementById('gf').reset()`),
 		chromedp.Click(chromedp.ID("next")),
 		chromedp.Poll[chromedp.Void](`document.getElementById('arrived')?.textContent==='/next' && !document.querySelector('[aria-busy]')`),
@@ -109,7 +109,7 @@ func checkDeclinedNavigation(t *testing.T, ctx context.Context, stage string) {
 		Path, Current, Value string
 		Busy                 bool
 	}
-	run(t, ctx, chromedptest.EvalInto(`({Path:location.pathname,Current:window.__gofastr.currentPath,Value:document.getElementById('gf-name')?.value || '',Busy:!!document.querySelector('[aria-busy]')})`, &state))
+	chromedptest.MustDo(t, ctx, chromedptest.EvalInto(`({Path:location.pathname,Current:window.__gofastr.currentPath,Value:document.getElementById('gf-name')?.value || '',Busy:!!document.querySelector('[aria-busy]')})`, &state))
 	if state.Path != "/" || state.Current != "/" || state.Value != "typed" || state.Busy {
 		t.Errorf("%s: cancelled navigation state = %+v, want prior URL, edits, and no busy flag", stage, state)
 	}

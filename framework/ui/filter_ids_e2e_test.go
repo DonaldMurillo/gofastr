@@ -23,12 +23,12 @@ func filterToolbarScopesControlIDs(t *testing.T, mode string) {
 	server := themeTestPageWithHead(t, "", string(render.Join(toolbars...)))
 	browser := moduleTestCtxURL(t, server.URL)
 	var duplicates []string
-	run(t, browser, chromedptest.EvalInto(`(() => { const seen = new Set(); return [...document.querySelectorAll('[id]')].map(node => node.id).filter(id => seen.has(id) || !seen.add(id)); })()`, &duplicates))
+	chromedptest.MustDo(t, browser, chromedptest.EvalInto(`(() => { const seen = new Set(); return [...document.querySelectorAll('[id]')].map(node => node.id).filter(id => seen.has(id) || !seen.add(id)); })()`, &duplicates))
 	if len(duplicates) > 0 {
 		t.Fatalf("toolbar controls share IDs: %q", duplicates)
 	}
 	var labelFocus, submitted bool
-	run(t, browser, chromedptest.EvalInto(`(() => { const form = document.querySelectorAll('form')[1]; const input = form.querySelector('input[type="search"]'); form.querySelector('label[for="' + input.id + '"]').click(); return document.activeElement === input; })()`, &labelFocus), chromedptest.EvalInto(`(() => { const data = new FormData(document.querySelectorAll('form')[1]); return data.get('q') === 'client' && data.get('status') === 'open' && data.get('plan') === 'pro' && data.get('sort') === 'newest'; })()`, &submitted), chromedp.Evaluate[chromedp.Void](`document.activeElement.blur()`), chromedp.KeyEvent("/"))
+	chromedptest.MustDo(t, browser, chromedptest.EvalInto(`(() => { const form = document.querySelectorAll('form')[1]; const input = form.querySelector('input[type="search"]'); form.querySelector('label[for="' + input.id + '"]').click(); return document.activeElement === input; })()`, &labelFocus), chromedptest.EvalInto(`(() => { const data = new FormData(document.querySelectorAll('form')[1]); return data.get('q') === 'client' && data.get('status') === 'open' && data.get('plan') === 'pro' && data.get('sort') === 'newest'; })()`, &submitted), chromedp.Evaluate[chromedp.Void](`document.activeElement.blur()`), chromedp.KeyEvent("/"))
 	if !labelFocus || !submitted {
 		t.Fatalf("second search label focuses own input: %v; unchanged native form names: %v", labelFocus, submitted)
 	}

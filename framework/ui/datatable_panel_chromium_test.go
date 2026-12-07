@@ -2,6 +2,7 @@ package ui_test
 
 import (
 	"context"
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 	"strings"
 	"testing"
 	"time"
@@ -67,7 +68,7 @@ func dataTablePanelEscapes(t *testing.T, head string, table render.HTML, tc tabl
 		t.Fatal("headless-disclosure never loaded")
 	}
 	open := `(() => { const d = (document.getElementById("` + tc.id + `") || document.getElementById("` + tc.id + `-panel")).closest("details"); d.scrollIntoView({block: "nearest"}); d.querySelector(":scope > summary").click(); return true; })()`
-	run(t, ctx, chromedp.Evaluate[chromedp.Void](open))
+	chromedptest.MustDo(t, ctx, chromedp.Evaluate[chromedp.Void](open))
 	settled := `(() => {
 		const d = (document.getElementById("` + tc.id + `") || document.getElementById("` + tc.id + `-panel")).closest("details");
 		const p = d.querySelector(":scope > :not(summary)");
@@ -91,7 +92,7 @@ func dataTablePanelEscapes(t *testing.T, head string, table render.HTML, tc tabl
 		t.Fatal("the panel never opened")
 	}
 	// Past the open animation, whose scale shrinks the panel.
-	run(t, ctx, chromedp.Sleep(300*time.Millisecond))
+	chromedptest.MustDo(t, ctx, chromedp.Sleep(300*time.Millisecond))
 	got = evalString(ctx, settled)
 	for _, want := range []string{`"shown":true`, `"boxScrolled":0`, `"boxGrew":0`, `"inView":true`, `"endAligned":true`} {
 		if !strings.Contains(got, want) {
@@ -114,7 +115,7 @@ func dataTablePanelEscapes(t *testing.T, head string, table render.HTML, tc tabl
 		d.querySelector(":scope > summary").click();
 		return true;
 	})()`
-	run(t, ctx, chromedp.Evaluate[chromedp.Void](closeJS))
+	chromedptest.MustDo(t, ctx, chromedp.Evaluate[chromedp.Void](closeJS))
 	cleared := `(() => {
 		const d = (document.getElementById("` + tc.id + `") || document.getElementById("` + tc.id + `-panel")).closest("details");
 		return !d.open && d.querySelector(":scope > :not(summary)").style.position === "";

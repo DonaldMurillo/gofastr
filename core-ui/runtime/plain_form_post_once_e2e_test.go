@@ -39,7 +39,7 @@ func plainFormResubmitSendsOnce(t *testing.T, attrs, thrice string, want int32) 
 	srv, hits, hold := busyRig(t, `<form id="f" action="/rpc" `+attrs+`><input id="title" name="title" value="x"><button type="submit">Save</button></form>`)
 	ctx := chromedptest.Context(t)
 	var busy bool
-	mustDo(t, ctx,
+	chromedptest.MustDo(t, ctx,
 		chromedp.Navigate(srv.URL),
 		chromedp.WaitReady(chromedp.CSS(`#f`)),
 		chromedp.Evaluate[chromedp.Void](thrice),
@@ -57,7 +57,7 @@ func plainFormResubmitSendsOnce(t *testing.T, attrs, thrice string, want int32) 
 	}
 	// A different payload while the first is out: queued, sent
 	// when the first settles.
-	mustDo(t, ctx,
+	chromedptest.MustDo(t, ctx,
 		chromedp.Evaluate[chromedp.Void](`(() => { const f = document.getElementById('f'); document.getElementById('title').value = 'y'; f.requestSubmit(); })()`),
 		chromedp.Sleep(300*time.Millisecond),
 	)
@@ -65,14 +65,14 @@ func plainFormResubmitSendsOnce(t *testing.T, attrs, thrice string, want int32) 
 		t.Fatalf("a changed submit while the first is in flight: %d requests, want it held behind the first", n)
 	}
 	close(hold)
-	mustDo(t, ctx,
+	chromedptest.MustDo(t, ctx,
 		chromedp.Poll[chromedp.Void](`!document.getElementById('f').hasAttribute('aria-busy')`, chromedp.WithPollingTimeout(5*time.Second)),
 		chromedp.Sleep(200*time.Millisecond),
 	)
 	if n := hits.Load(); n != 2 {
 		t.Fatalf("after the first POST settled: %d requests in total, want 2 (the first and the changed one)", n)
 	}
-	mustDo(t, ctx,
+	chromedptest.MustDo(t, ctx,
 		chromedp.Evaluate[chromedp.Void](`document.getElementById('f').requestSubmit()`),
 		chromedp.Sleep(300*time.Millisecond),
 	)

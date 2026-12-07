@@ -101,7 +101,7 @@ func TestEncodedHashScrollsToTarget(t *testing.T) {
 			ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
 			var y float64
 			var errs []string
-			mustDof(t, ctx, "chromedp",
+			chromedptest.MustDof(t, ctx, "chromedp",
 				chromedp.Navigate(srv.URL+"/a"),
 				chromedp.WaitVisible(chromedp.ID(`screen-a`)),
 				chromedp.Click(chromedp.ID(`to-bad`)),

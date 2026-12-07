@@ -110,7 +110,7 @@ func TestFormPOSTResubmitInFlightSendsOnce(t *testing.T) {
 		t.Run(tc.method, func(t *testing.T) {
 			srv, hits, hold := busyRig(t, `<form id="f" data-cui-rpc="/rpc" data-cui-rpc-method="`+tc.method+`"><input name="title" value="x"><button type="submit">Save</button></form>`)
 			ctx := chromedptest.Context(t)
-			mustDo(t, ctx,
+			chromedptest.MustDo(t, ctx,
 				chromedp.Navigate(srv.URL),
 				chromedp.Evaluate[chromedp.Void](thrice),
 				chromedp.Sleep(400*time.Millisecond),
@@ -122,7 +122,7 @@ func TestFormPOSTResubmitInFlightSendsOnce(t *testing.T) {
 				return
 			}
 			close(hold)
-			mustDo(t, ctx,
+			chromedptest.MustDo(t, ctx,
 				chromedp.Poll[chromedp.Void](`!document.getElementById('f').hasAttribute('aria-busy')`, chromedp.WithPollingTimeout(5*time.Second)),
 				chromedp.Evaluate[chromedp.Void](`document.getElementById('f').requestSubmit()`),
 				chromedp.Sleep(300*time.Millisecond),

@@ -28,7 +28,7 @@ func rpcRequestContentType(t *testing.T, method string) {
 	var received atomic.Pointer[formRequest]
 	srv := rpcContentTypeServer(t, method, &received)
 	ctx := chromedptest.Context(t)
-	mustDo(t, ctx,
+	chromedptest.MustDo(t, ctx,
 		chromedp.Navigate(srv.URL),
 		chromedp.Click(chromedp.ID(`go`)),
 		chromedp.Poll[chromedp.Void](`document.body.textContent.includes('Done')`, chromedp.WithPollingTimeout(5*time.Second)),

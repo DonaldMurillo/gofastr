@@ -26,7 +26,7 @@ func signalComboboxLinkNavigates(t *testing.T, absolute bool) {
 	}
 	var landed string
 	var selected bool
-	run(t, ctx,
+	chromedptest.MustDo(t, ctx,
 		chromedp.Evaluate[chromedp.Void](fmt.Sprintf(`
 			const option = document.querySelector('#links-listbox a');
 			option.setAttribute('href', %q); option.setAttribute('data-cui-push-state', %q);
@@ -39,9 +39,9 @@ func signalComboboxLinkNavigates(t *testing.T, absolute bool) {
 	if landed != "/birch?view=tree#leaves" || !selected {
 		t.Fatalf("signal-bearing pick landed on %q, committed signal/value/list/history=%t", landed, selected)
 	}
-	run(t, ctx, chromedp.Poll[chromedp.Void](`navEvents === 1 && !!document.getElementById('leaves')`))
+	chromedptest.MustDo(t, ctx, chromedp.Poll[chromedp.Void](`navEvents === 1 && !!document.getElementById('leaves')`))
 	var programmatic int
-	run(t, ctx, chromedptest.EvalInto(`programmaticPicks`, &programmatic))
+	chromedptest.MustDo(t, ctx, chromedptest.EvalInto(`programmaticPicks`, &programmatic))
 	want := 0
 	if absolute {
 		want = 1

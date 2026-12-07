@@ -33,9 +33,9 @@ func cancelledEnterKeepsCombobox(t *testing.T, rows, listener string) {
 	recordComboboxHistory(t, ctx)
 	enter := rawEnter()
 	if listener == "input" {
-		run(t, ctx, chromedp.Evaluate[chromedp.Void](`pickedInput.addEventListener('keydown', `+cancel+`);`))
+		chromedptest.MustDo(t, ctx, chromedp.Evaluate[chromedp.Void](`pickedInput.addEventListener('keydown', `+cancel+`);`))
 	}
-	run(t, ctx,
+	chromedptest.MustDo(t, ctx,
 		chromedp.KeyEvent(kb.Home),
 		chromedp.Evaluate[chromedp.Void](`window.enterInputValue = pickedInput.value; window.enterActiveOption = pickedInput.getAttribute('aria-activedescendant')`),
 		chromedp.Poll[chromedp.Void](`!!enterActiveOption && !!document.getElementById(enterActiveOption).getAttribute('href')`),
@@ -46,7 +46,7 @@ func cancelledEnterKeepsCombobox(t *testing.T, rows, listener string) {
 		Pushes, Replaces, Navigations, Programmatic int
 		Trusted, Unchanged                          bool
 	}
-	run(t, ctx, chromedptest.EvalInto(`({
+	chromedptest.MustDo(t, ctx, chromedptest.EvalInto(`({
 		Path: location.pathname + location.search + location.hash,
 		Pushes: historyPushes, Replaces: historyReplaces, Navigations: navEvents,
 		Programmatic: programmaticPicks, Trusted: cancelledEnterTrusted,

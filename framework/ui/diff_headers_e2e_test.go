@@ -16,7 +16,7 @@ func TestDiffHeadersStayOutsideHunks(t *testing.T) {
 			ctx := moduleTestCtxURL(t, server.URL)
 			var files int
 			var code []string
-			run(t, ctx,
+			chromedptest.MustDo(t, ctx,
 				chromedptest.EvalInto(`document.querySelectorAll('.fui-diff-viewer__file').length`, &files),
 				chromedptest.EvalInto(`[...document.querySelectorAll('.fui-diff-viewer__code')].map(node => node.textContent)`, &code),
 			)

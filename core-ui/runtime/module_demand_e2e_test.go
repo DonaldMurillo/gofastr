@@ -233,7 +233,7 @@ func TestDemandModuleTriggers(t *testing.T) {
 func demandOutletOnNav(t *testing.T) {
 	s := newDemandSite(t, "outlet")
 	ctx := chromedptest.Context(t, chromedptest.Timeout(30*time.Second))
-	mustDof(t, ctx, "navigate",
+	chromedptest.MustDof(t, ctx, "navigate",
 		chromedp.Navigate(s.srv.URL+"/"),
 		chromedp.WaitVisible(chromedp.ID(`goA`)),
 	)
@@ -260,7 +260,7 @@ func demandOutletOnNav(t *testing.T) {
 func demandOutletLoadingOnNav(t *testing.T) {
 	s := newDemandSite(t, "outlet+loading")
 	ctx := chromedptest.Context(t, chromedptest.Timeout(30*time.Second))
-	mustDof(t, ctx, "navigate",
+	chromedptest.MustDof(t, ctx, "navigate",
 		chromedp.Navigate(s.srv.URL+"/"),
 		chromedp.WaitVisible(chromedp.ID(`goA`)),
 		chromedp.Sleep(300*time.Millisecond),
@@ -283,7 +283,7 @@ func demandOutletLoadingOnNav(t *testing.T) {
 func demandLoadingNotAtBoot(t *testing.T) {
 	s := newDemandSite(t, "loading")
 	ctx := chromedptest.Context(t, chromedptest.Timeout(30*time.Second))
-	mustDof(t, ctx, "navigate",
+	chromedptest.MustDof(t, ctx, "navigate",
 		chromedp.Navigate(s.srv.URL+"/"),
 		chromedp.WaitVisible(chromedp.ID(`goA`)),
 		chromedp.Sleep(300*time.Millisecond),
@@ -308,7 +308,7 @@ func demandLoadingNotAtBoot(t *testing.T) {
 func demandTriggerLoads(t *testing.T, variant, want string) {
 	s := newDemandSite(t, variant)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(30*time.Second))
-	mustDof(t, ctx, "navigate",
+	chromedptest.MustDof(t, ctx, "navigate",
 		chromedp.Navigate(s.srv.URL+"/"),
 		chromedp.WaitVisible(chromedp.ID(`goA`)),
 	)
@@ -361,7 +361,7 @@ func demandLoadingBlocked(t *testing.T) {
 	s := newDemandSite(t, "outlet+loading")
 	ctx := chromedptest.Context(t, chromedptest.Timeout(30*time.Second))
 	blockModule(ctx, t, "loading")
-	mustDof(t, ctx, "navigate",
+	chromedptest.MustDof(t, ctx, "navigate",
 		chromedp.Navigate(s.srv.URL+"/"),
 		chromedp.WaitVisible(chromedp.ID(`goA`)),
 	)
@@ -372,7 +372,7 @@ func demandLoadingBlocked(t *testing.T) {
 	// the skeleton must not appear (the loading module owns the
 	// clone).
 	s.holdPages()
-	mustDof(t, ctx, "click", chromedp.Click(chromedp.ID(`goA`)))
+	chromedptest.MustDof(t, ctx, "click", chromedp.Click(chromedp.ID(`goA`)))
 	if err := chromedp.Do(ctx,
 		chromedptest.PollInto(`document.getElementById('aside').getAttribute('aria-busy') === 'true'`, new(bool), chromedp.WithPollingTimeout(5*time.Second)),
 	); err != nil {
@@ -381,7 +381,7 @@ func demandLoadingBlocked(t *testing.T) {
 	}
 	s.releasePages()
 	var skeleton string
-	mustDof(t, ctx, "navigation never landed",
+	chromedptest.MustDof(t, ctx, "navigation never landed",
 		chromedptest.PollInto(`document.getElementById('main').textContent.includes('A-CONTENT')`, new(bool), chromedp.WithPollingTimeout(10*time.Second)),
 	)
 	_ = chromedp.Do(ctx, chromedptest.EvalInto(`(document.getElementById('skeleton') !== null) ? 'SKELETON-APPEARED' : 'no-skeleton'`, &skeleton))
@@ -396,7 +396,7 @@ func demandTransitionBlocked(t *testing.T) {
 	s := newDemandSite(t, "vt")
 	ctx := chromedptest.Context(t, chromedptest.Timeout(30*time.Second))
 	blockModule(ctx, t, "transition")
-	mustDof(t, ctx, "navigate",
+	chromedptest.MustDof(t, ctx, "navigate",
 		chromedp.Navigate(s.srv.URL+"/"),
 		chromedp.WaitVisible(chromedp.ID(`goA`)),
 	)
@@ -407,7 +407,7 @@ func demandTransitionBlocked(t *testing.T) {
 	// event counter, wrap document.startViewTransition itself: a
 	// navigation on a page the module never reached must call it
 	// zero times, the pre-layout behavior.
-	mustDof(t, ctx, "arm transition probes", chromedp.Evaluate[chromedp.Void](`(() => {
+	chromedptest.MustDof(t, ctx, "arm transition probes", chromedp.Evaluate[chromedp.Void](`(() => {
 		window.__vtEvents = 0;
 		document.addEventListener('gofastr:transition', () => window.__vtEvents++);
 		window.__svtCalls = 0;
@@ -415,12 +415,12 @@ func demandTransitionBlocked(t *testing.T) {
 		if (orig) document.startViewTransition = function (cb) { window.__svtCalls++; return orig.call(this, cb); };
 		return true;
 	})()`))
-	mustDof(t, ctx, "navigation with transition blocked",
+	chromedptest.MustDof(t, ctx, "navigation with transition blocked",
 		chromedp.Click(chromedp.ID(`goA`)),
 		chromedptest.PollInto(`document.getElementById('main').textContent.includes('A-CONTENT')`, new(bool), chromedp.WithPollingTimeout(10*time.Second)),
 	)
 	var counts []float64
-	mustDof(t, ctx, "read transition probes", chromedptest.EvalInto(`[window.__vtEvents, window.__svtCalls]`, &counts))
+	chromedptest.MustDof(t, ctx, "read transition probes", chromedptest.EvalInto(`[window.__vtEvents, window.__svtCalls]`, &counts))
 	if len(counts) != 2 || counts[0] != 0 {
 		t.Errorf("gofastr:transition fired %v times with the transition module unavailable", counts[0])
 	}
@@ -434,7 +434,7 @@ func demandPartsBlocked(t *testing.T) {
 	s := newDemandSite(t, "outlet+defer")
 	ctx := chromedptest.Context(t, chromedptest.Timeout(30*time.Second))
 	blockModule(ctx, t, "parts")
-	mustDof(t, ctx, "navigation with parts blocked",
+	chromedptest.MustDof(t, ctx, "navigation with parts blocked",
 		chromedp.Navigate(s.srv.URL+"/"),
 		chromedp.WaitVisible(chromedp.ID(`goA`)),
 		chromedp.Click(chromedp.ID(`goA`)),
@@ -453,7 +453,7 @@ func demandEnvelopeBlocked(t *testing.T) {
 	s := newDemandSite(t, "outlet")
 	ctx := chromedptest.Context(t, chromedptest.Timeout(30*time.Second))
 	blockModule(ctx, t, "envelope")
-	mustDof(t, ctx, "whole-document fallback with envelope blocked",
+	chromedptest.MustDof(t, ctx, "whole-document fallback with envelope blocked",
 		chromedp.Navigate(s.srv.URL+"/"),
 		chromedp.WaitVisible(chromedp.ID(`goA`)),
 		chromedp.Click(chromedp.ID(`goA`)),

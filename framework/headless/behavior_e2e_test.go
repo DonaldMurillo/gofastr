@@ -207,7 +207,7 @@ func TestE2E_RevealTogglesWithAStableName(t *testing.T) {
 	if !pollTrue(ctx, moduleLoadedExpr) {
 		t.Fatal("the module never loaded")
 	}
-	runf(t, ctx, "typing into the password", chromedp.SendKeys(chromedp.CSS(`[data-hui-affix-input]`), "hunter2"))
+	chromedptest.MustDof(t, ctx, "typing into the password", chromedp.SendKeys(chromedp.CSS(`[data-hui-affix-input]`), "hunter2"))
 
 	var state struct {
 		Type    string `json:"type"`
@@ -220,7 +220,7 @@ func TestE2E_RevealTogglesWithAStableName(t *testing.T) {
 	}
 	probe := func() {
 		t.Helper()
-		runf(t, ctx, "reading the control's state", chromedptest.EvalInto(`(() => {
+		chromedptest.MustDof(t, ctx, "reading the control's state", chromedptest.EvalInto(`(() => {
 			const input = document.querySelector('[data-hui-affix-input]');
 			const btn = document.querySelector('[data-hui-reveal]');
 			return {
@@ -235,7 +235,7 @@ func TestE2E_RevealTogglesWithAStableName(t *testing.T) {
 		})()`, &state))
 	}
 
-	runf(t, ctx, "clicking reveal", chromedp.Click(chromedp.CSS(`[data-hui-reveal]`)))
+	chromedptest.MustDof(t, ctx, "clicking reveal", chromedp.Click(chromedp.CSS(`[data-hui-reveal]`)))
 	probe()
 	if state.Type != "text" || state.Pressed != "true" {
 		t.Fatalf("after the first click: type=%q aria-pressed=%q, want text and true", state.Type, state.Pressed)
@@ -247,7 +247,7 @@ func TestE2E_RevealTogglesWithAStableName(t *testing.T) {
 		t.Fatalf("after the first click: focused=%v caret=%d len=%d, want focus at the end of 7 characters", state.Focused, state.At, state.Len)
 	}
 
-	runf(t, ctx, "clicking reveal again", chromedp.Click(chromedp.CSS(`[data-hui-reveal]`)))
+	chromedptest.MustDof(t, ctx, "clicking reveal again", chromedp.Click(chromedp.CSS(`[data-hui-reveal]`)))
 	probe()
 	if state.Type != "password" || state.Pressed != "false" {
 		t.Fatalf("after the second click: type=%q aria-pressed=%q, want password and false", state.Type, state.Pressed)
@@ -489,7 +489,7 @@ func TestE2E_DropListsFilesAndSaysHowMany(t *testing.T) {
 	}
 	probe := func() {
 		t.Helper()
-		runf(t, ctx, "reading the drop zone", chromedptest.EvalInto(`(() => {
+		chromedptest.MustDof(t, ctx, "reading the drop zone", chromedptest.EvalInto(`(() => {
 			const root = document.querySelector('[data-hui-drop]');
 			return {
 				items: [...root.querySelectorAll('[data-hui-drop-list] li')].map((li) => li.textContent),
@@ -499,7 +499,7 @@ func TestE2E_DropListsFilesAndSaysHowMany(t *testing.T) {
 		})()`, &state))
 	}
 
-	runf(t, ctx, "choosing two files", chromedp.Evaluate[chromedp.Void](`(() => {
+	chromedptest.MustDof(t, ctx, "choosing two files", chromedp.Evaluate[chromedp.Void](`(() => {
 		const dt = new DataTransfer();
 		dt.items.add(new File(['a'], 'one.txt', {type: 'text/plain'}));
 		dt.items.add(new File(['b'], 'two.txt', {type: 'text/plain'}));
@@ -515,7 +515,7 @@ func TestE2E_DropListsFilesAndSaysHowMany(t *testing.T) {
 		t.Fatalf("the many sentence was %q, want %q", state.Status, want)
 	}
 
-	runf(t, ctx, "choosing one file", chromedp.Evaluate[chromedp.Void](`(() => {
+	chromedptest.MustDof(t, ctx, "choosing one file", chromedp.Evaluate[chromedp.Void](`(() => {
 		const dt = new DataTransfer();
 		dt.items.add(new File(['a'], 'solo.csv', {type: 'text/csv'}));
 		const input = document.getElementById('backup');
@@ -532,7 +532,7 @@ func TestE2E_DropListsFilesAndSaysHowMany(t *testing.T) {
 
 	// A drop on the zone assigns the files and repaints the list, the
 	// path a reader who never opens the picker takes.
-	runf(t, ctx, "dropping on the zone", chromedp.Evaluate[chromedp.Void](`(() => {
+	chromedptest.MustDof(t, ctx, "dropping on the zone", chromedp.Evaluate[chromedp.Void](`(() => {
 		const dt = new DataTransfer();
 		dt.items.add(new File(['x'], 'dropped.md', {type: 'text/markdown'}));
 		dt.items.add(new File(['y'], 'second.md', {type: 'text/markdown'}));
@@ -555,7 +555,7 @@ func TestE2E_DropListsFilesAndSaysHowMany(t *testing.T) {
 		Count  int    `json:"count"`
 		Status string `json:"status"`
 	}
-	runf(t, ctx, "dropping two files on a single-file zone", chromedptest.EvalInto(`(() => {
+	chromedptest.MustDof(t, ctx, "dropping two files on a single-file zone", chromedptest.EvalInto(`(() => {
 		const dt = new DataTransfer();
 		dt.items.add(new File(['x'], 'first.md', {type: 'text/markdown'}));
 		dt.items.add(new File(['y'], 'extra.md', {type: 'text/markdown'}));

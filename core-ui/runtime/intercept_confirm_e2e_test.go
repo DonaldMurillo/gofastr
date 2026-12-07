@@ -39,7 +39,7 @@ func TestInterceptGuardsUnsupportedModal(t *testing.T) {
 		t.Run(key, func(t *testing.T) {
 			server := startInterceptStackServer(t)
 			ctx := chromedptest.Context(t)
-			mustDo(t, ctx, chromedp.Navigate(server.srv.URL+"/list"),
+			chromedptest.MustDo(t, ctx, chromedp.Navigate(server.srv.URL+"/list"),
 				chromedp.Click("#to-a"), chromedp.WaitVisible("#rec-a"),
 				chromedp.Evaluate[chromedp.Void](`(()=>{
 const query=document.querySelector.bind(document);
@@ -56,12 +56,12 @@ const event=new KeyboardEvent('keydown',{key:reverse?'Tab':key,shiftKey:reverse,
 document.activeElement.dispatchEvent(event);
 return event.defaultPrevented && (key==='Escape' || document.activeElement===window.paneItems[reverse?window.paneItems.length-1:0]);
 })()`
-			mustDo(t, ctx, chromedptest.EvalInto(expression, &handled))
+			chromedptest.MustDo(t, ctx, chromedptest.EvalInto(expression, &handled))
 			if !handled {
 				t.Fatalf("%s was not handled when :modal rejects", key)
 			}
 			if key == "Escape" {
-				mustDo(t, ctx, chromedp.Poll[chromedp.Void](`!document.getElementById('rec-a')`, chromedp.WithPollingTimeout(3*time.Second)))
+				chromedptest.MustDo(t, ctx, chromedp.Poll[chromedp.Void](`!document.getElementById('rec-a')`, chromedp.WithPollingTimeout(3*time.Second)))
 			}
 		})
 	}

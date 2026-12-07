@@ -27,7 +27,7 @@ func TestRouteLookupDecodesSegment(t *testing.T) {
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
 	var sameAfterEnc, sameAfterBad bool
 	var errs string
-	mustDof(t, ctx, "chromedp",
+	chromedptest.MustDof(t, ctx, "chromedp",
 		chromedp.Navigate(s.srv.URL+"/orders/12"),
 		chromedp.WaitVisible(chromedp.ID(`screen-12`)),
 		chromedp.Poll[chromedp.Void](`window.__cap === true`, chromedp.WithPollingTimeout(10*time.Second)),
@@ -47,7 +47,7 @@ func TestRouteLookupDecodesSegment(t *testing.T) {
 	if errs != "" {
 		t.Fatalf("navigation threw: %s", errs)
 	}
-	mustDof(t, ctx, "chromedp",
+	chromedptest.MustDof(t, ctx, "chromedp",
 		chromedp.Navigate(s.srv.URL+"/things/1"),
 		chromedp.WaitVisible(chromedp.ID(`screen-1`)),
 		chromedp.Poll[chromedp.Void](`!!(window.__gofastr && window.__gofastr.loadModule)`, chromedp.WithPollingTimeout(10*time.Second)),
