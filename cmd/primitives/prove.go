@@ -41,7 +41,7 @@ func parseProveArgs(args []string) (proveArgs, bool) {
 		switch {
 		case args[i] == "--plan":
 			a.planOnly = true
-		case args[i] == "--base" && i+1 < len(args):
+		case args[i] == "--base" && i+1 < len(args) && !strings.HasPrefix(args[i+1], "-"):
 			i++
 			a.base = args[i]
 		default:
@@ -257,18 +257,19 @@ func changedLines(root, base string) (map[string][]int, error) {
 		}
 		return out, nil
 	}
-	if _, err := git("rev-parse", "--verify", "--quiet", base); err != nil {
-		base = "HEAD"
-	}
 	mb, err := git("merge-base", base, "HEAD")
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("--base %s shares no commit with HEAD here; fetch it or pass another ref (%w)", base, err)
 	}
-	diff, err := git("diff", "-U0", "--no-color", "--no-ext-diff", "--no-renames", strings.TrimSpace(string(mb)), "--", "*.go")
+	diff, err := git("diff", "-U0", "--no-color", "--no-ext-diff", "--no-renames",
+		"--src-prefix=a/", "--dst-prefix=b/", strings.TrimSpace(string(mb)), "--", "*.go")
 	if err != nil {
 		return nil, err
 	}
-	out := parseZeroContextDiff(diff)
+	out, err := parseZeroContextDiff(diff)
+	if err != nil {
+		return nil, err
+	}
 	untracked, err := git("ls-files", "--others", "--exclude-standard", "-z", "--", "*.go")
 	if err != nil {
 		return nil, err
@@ -283,7 +284,7 @@ func changedLines(root, base string) (map[string][]int, error) {
 
 var hunkHeader = regexp.MustCompile(`^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@`)
 
-func parseZeroContextDiff(diff []byte) map[string][]int {
+func parseZeroContextDiff(diff []byte) (map[string][]int, error) {
 	out := map[string][]int{}
 	file := ""
 	sc := bufio.NewScanner(bytes.NewReader(diff))
@@ -291,7 +292,11 @@ func parseZeroContextDiff(diff []byte) map[string][]int {
 	for sc.Scan() {
 		line := sc.Text()
 		if strings.HasPrefix(line, "+++ ") {
-			file = newSideName(line)
+			name, err := newSideName(line)
+			if err != nil {
+				return nil, err
+			}
+			file = name
 			continue
 		}
 		lines, ok := hunkLines(line)
@@ -303,15 +308,22 @@ func parseZeroContextDiff(diff []byte) map[string][]int {
 		}
 		out[file] = append(out[file], lines...)
 	}
-	return out
+	return out, nil
 }
 
-func newSideName(line string) string {
-	name, ok := strings.CutPrefix(line, "+++ b/")
-	if !ok {
-		return ""
+func newSideName(line string) (string, error) {
+	rest := strings.TrimSuffix(strings.TrimPrefix(line, "+++ "), "\t")
+	if rest == "/dev/null" {
+		return "", nil
 	}
-	return name
+	if strings.HasPrefix(rest, `"`) {
+		rest, _ = strconv.Unquote(rest)
+	}
+	name, ok := strings.CutPrefix(rest, "b/")
+	if !ok || name == "" {
+		return "", fmt.Errorf("diff names a file prove cannot read: %q", line)
+	}
+	return name, nil
 }
 
 func hunkLines(line string) ([]int, bool) {

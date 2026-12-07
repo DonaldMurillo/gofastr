@@ -228,8 +228,11 @@ chain and the rules applied to it, in the file's own package.
 
 A `SURVIVED` guard is one no named test catches: add the case that
 does, name the test that already does, or delete the guard. `UNPROVEN`
-means the file's package holds no named test at all. Either makes it
-exit 1. `--plan` lists the guards and tests without running anything.
+means no named test was shown to catch the file's guards: its package
+holds no named test, or `cmd/mutate` failed on it (a survivor, a mutant
+that does not build, or a red baseline). Either makes it exit 1, and a
+`--base` that shares no commit with HEAD makes it exit 2. `--plan` lists
+the guards and tests without running anything.
 Each guard costs two test runs, so the stop hook does not run it; run it
 before opening a pull request. It proves guards only: a rule that claims
 more inputs than its tests try still needs a reviewer.

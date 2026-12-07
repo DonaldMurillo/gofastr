@@ -35,11 +35,20 @@ func TestParseZeroContextDiffKeepsNewSideLines(t *testing.T) {
 		"--- /dev/null",
 		"+++ b/b/new.go",
 		"@@ -0,0 +1,2 @@",
+		"+++ b/sp ace/s.go\t",
+		"@@ -0,0 +3 @@",
+		`+++ "b/q\"t/\303\251.go"`,
+		"@@ -0,0 +4 @@",
 	}, "\n")
-	got := parseZeroContextDiff([]byte(diff))
-	want := map[string][]int{"a/a.go": {12, 13, 14, 44}, "a/cut.go": {}, "b/new.go": {1, 2}}
-	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("parseZeroContextDiff = %v, want %v", got, want)
+	got, err := parseZeroContextDiff([]byte(diff))
+	want := map[string][]int{"a/a.go": {12, 13, 14, 44}, "a/cut.go": {}, "b/new.go": {1, 2}, "sp ace/s.go": {3}, "q\"t/é.go": {4}}
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("parseZeroContextDiff = %v, %v, want %v", got, err, want)
+	}
+	for _, bad := range []string{"+++ a/x.go", "+++ x.go", `+++ "b/unclosed`, "+++ b/"} {
+		if got, err := parseZeroContextDiff([]byte(bad + "\n@@ -0,0 +1 @@")); err == nil {
+			t.Errorf("parseZeroContextDiff(%q) = %v, want an error", bad, got)
+		}
 	}
 }
 
@@ -162,7 +171,7 @@ func TestProveRefusesAnUnknownArgument(t *testing.T) {
 	root := proveFixture(t)
 	writeGuarded(t, root, "a/a.go")
 	stubs := stubProve(t, false)
-	for _, args := range [][]string{{"--bogus"}, {"--base"}} {
+	for _, args := range [][]string{{"--bogus"}, {"--base"}, {"--base", "--plan"}, {"--base", "-x"}} {
 		var stdout, stderr bytes.Buffer
 		code := run(root, append([]string{"prove"}, args...), strings.NewReader(""), &stdout, &stderr)
 		if code != 2 || !strings.Contains(stderr.String(), "usage: primitives prove") || len(stubs.built)+len(stubs.ran) > 0 {
@@ -225,6 +234,66 @@ func TestChangedLinesSeesEditsCommitsAndNewFiles(t *testing.T) {
 	}
 }
 
+func TestChangedLinesRefusesABaseThatDoesNotResolve(t *testing.T) {
+	root := proveFixture(t)
+	writeGuarded(t, root, "a/a.go")
+	if got, err := changedLines(root, "nosuchref"); err == nil || !strings.Contains(err.Error(), "nosuchref") {
+		t.Fatalf("changedLines(nosuchref) = %v, %v, want an error naming the ref", got, err)
+	}
+	stubs := stubProve(t, false)
+	var stdout, stderr bytes.Buffer
+	if code := run(root, []string{"prove", "--plan", "--base", "nosuchref"}, strings.NewReader(""), &stdout, &stderr); code != 2 || len(stubs.built)+len(stubs.ran) > 0 {
+		t.Fatalf("prove --base nosuchref: exit %d, built %v, ran %v\n%s%s", code, stubs.built, stubs.ran, stdout.String(), stderr.String())
+	}
+}
+
+func TestChangedLinesReadsAnyDiffConfigAndPathName(t *testing.T) {
+	root := proveFixture(t)
+	start := strings.TrimSpace(gitOut(t, root, "rev-parse", "HEAD"))
+	files := map[string]string{"sp ace/s.go": "package s\n", "é/e.go": "package e\n", `q"t/q.go`: "package q\n", "ign/i.go": "package i\n", ".gitignore": "ign/\n"}
+	for name, body := range files {
+		if err := os.MkdirAll(filepath.Join(root, filepath.Dir(name)), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(root, name), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	gitOut(t, root, "add", "sp ace", "é", ".gitignore")
+	gitOut(t, root, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "-m", "odd names")
+	want := map[string][]int{"sp ace/s.go": {1}, "é/e.go": {1}, `q"t/q.go`: nil}
+	for _, cfg := range [][]string{nil, {"diff.noprefix", "true"}, {"diff.mnemonicPrefix", "true"}, {"core.quotePath", "true"}} {
+		if cfg != nil {
+			gitOut(t, root, "config", cfg[0], cfg[1])
+		}
+		got, err := changedLines(root, start)
+		if err != nil || !reflect.DeepEqual(got, want) {
+			t.Fatalf("with %v: changedLines = %#v, %v, want %#v", cfg, got, err, want)
+		}
+		if cfg != nil {
+			gitOut(t, root, "config", "--unset", cfg[0])
+		}
+	}
+}
+
+func TestChangedLinesDiffsFromTheMergeBase(t *testing.T) {
+	root := proveFixture(t)
+	commit := func(file, body, msg string) {
+		if err := os.WriteFile(filepath.Join(root, file), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		gitOut(t, root, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "-am", msg)
+	}
+	gitOut(t, root, "checkout", "-q", "-b", "upstream")
+	commit("c/c.go", "package c\n\nvar C = 1\n", "upstream moves on")
+	gitOut(t, root, "checkout", "-q", "-")
+	commit("a/a.go", "package a\n\nvar A = 1\n", "branch work")
+	got, err := changedLines(root, "upstream")
+	if want := map[string][]int{"a/a.go": {2, 3}}; err != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("changedLines(upstream) = %#v, %v, want %#v", got, err, want)
+	}
+}
+
 func TestProveReportsTheGuardItsNamedTestsMiss(t *testing.T) {
 	bin := filepath.Join(t.TempDir(), "mutate")
 	if out, err := exec.Command("go", "build", "-o", bin, "../mutate").CombinedOutput(); err != nil {
@@ -236,7 +305,7 @@ func TestProveReportsTheGuardItsNamedTestsMiss(t *testing.T) {
 	root := fixtureRepo(t, map[string]string{
 		"go.mod":                     "module example.test/m\n\ngo 1.21\n",
 		"a/a.go":                     "package a\n",
-		"a/a_test.go":                "package a\n\nimport \"testing\"\n\nfunc TestPick(t *testing.T) {\n\tif Pick(11) != 2 || Pick(0) != 0 {\n\t\tt.Fatal(\"wrong band\")\n\t}\n}\n",
+		"a/a_test.go":                "package a\n\nimport \"testing\"\n\nfunc TestPick(t *testing.T) {\n\tif Pick(11) != 2 || Pick(0) != 0 {\n\t\tt.Fatal(\"wrong band\")\n\t}\n}\n\nfunc TestPickAll(t *testing.T) {\n\tif Pick(-11) != 1 {\n\t\tt.Fatal(\"wrong band\")\n\t}\n}\n",
 		"primitives/x/primitive.yml": proveRegistry,
 	})
 	start := strings.TrimSpace(gitOut(t, root, "rev-parse", "HEAD"))
