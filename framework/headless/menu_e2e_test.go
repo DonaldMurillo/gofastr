@@ -95,11 +95,11 @@ func TestE2E_MenuSubmenuKeyboardContract(t *testing.T) {
 
 	var label string
 	open := `document.querySelector('details[data-hui-menu="um"] > summary').click()`
-	run(t, ctx, chromedp.Evaluate[chromedp.Void](open))
+	chromedptest.MustDo(t, ctx, chromedp.Evaluate[chromedp.Void](open))
 	if !pollTrue(ctx, `document.activeElement && document.activeElement.getAttribute('role') === 'menuitem'`) {
 		t.Fatal("opening the menu did not focus the first row")
 	}
-	run(t, ctx, menuFocusLabel(&label))
+	chromedptest.MustDo(t, ctx, menuFocusLabel(&label))
 	if label != "Profile" {
 		t.Fatalf("focus after open = %q, want Profile", label)
 	}
@@ -112,7 +112,7 @@ func TestE2E_MenuSubmenuKeyboardContract(t *testing.T) {
 func menuSteps(t *testing.T, ctx context.Context, keys ...string) {
 	t.Helper()
 	for _, k := range keys {
-		run(t, ctx, menuKey(k))
+		chromedptest.MustDo(t, ctx, menuKey(k))
 	}
 }
 
@@ -120,7 +120,7 @@ func menuSteps(t *testing.T, ctx context.Context, keys ...string) {
 func menuFocused(t *testing.T, ctx context.Context) string {
 	t.Helper()
 	var label string
-	run(t, ctx, menuFocusLabel(&label))
+	chromedptest.MustDo(t, ctx, menuFocusLabel(&label))
 	return label
 }
 
@@ -157,7 +157,7 @@ func checkMenuArrowsOpenAndCloseSubmenu(t *testing.T, ctx context.Context) {
 	// closes it and returns focus to the parent row.
 	menuSteps(t, ctx, "ArrowDown", "ArrowRight")
 	var subOpen bool
-	run(t, ctx, chromedptest.EvalInto(
+	chromedptest.MustDo(t, ctx, chromedptest.EvalInto(
 		`document.querySelector('details[data-hui-menu="um-panel-sub-1"]').open`, &subOpen))
 	if !subOpen {
 		t.Fatal("ArrowRight did not open the submenu")
@@ -171,7 +171,7 @@ func checkMenuArrowsOpenAndCloseSubmenu(t *testing.T, ctx context.Context) {
 		t.Fatalf("ArrowUp from Light = %q, want Dark (the rotation wraps within the own panel)", got)
 	}
 	menuSteps(t, ctx, "ArrowLeft")
-	run(t, ctx, chromedptest.EvalInto(
+	chromedptest.MustDo(t, ctx, chromedptest.EvalInto(
 		`document.querySelector('details[data-hui-menu="um-panel-sub-1"]').open`, &subOpen))
 	if subOpen {
 		t.Fatal("ArrowLeft did not close the submenu")
@@ -185,7 +185,7 @@ func checkMenuArrowsOpenAndCloseSubmenu(t *testing.T, ctx context.Context) {
 func menuChainOpen(t *testing.T, ctx context.Context) []bool {
 	t.Helper()
 	var label string
-	run(t, ctx, chromedptest.EvalInto(
+	chromedptest.MustDo(t, ctx, chromedptest.EvalInto(
 		`JSON.stringify([document.querySelector('details[data-hui-menu="um"]').open,
 		  document.querySelector('details[data-hui-menu="um-panel-sub-1"]').open])`, &label))
 	var pair []bool
@@ -744,7 +744,7 @@ func TestE2E_MenuCallerOwnedTriggerKeyboard(t *testing.T) {
 	// SendKeys here.
 	open := func() {
 		t.Helper()
-		run(t, ctx,
+		chromedptest.MustDo(t, ctx,
 			chromedp.Focus(chromedp.CSS(`#tk-trigger`)),
 			chromedp.SendKeys(chromedp.CSS(`#tk-trigger`), "\r"),
 		)
@@ -755,12 +755,12 @@ func TestE2E_MenuCallerOwnedTriggerKeyboard(t *testing.T) {
 		t.Fatal("Enter on the button trigger did not open the panel and focus the first row")
 	}
 	// Tab from inside the panel closes the chain.
-	run(t, ctx, menuKey("Tab"))
+	chromedptest.MustDo(t, ctx, menuKey("Tab"))
 	if !pollTrue(ctx, `!document.querySelector('details[data-hui-menu="tk"]').open`) {
 		t.Fatal("Tab from inside the panel did not close the menu")
 	}
 	// Space opens too (a real keypress, for the same reason).
-	run(t, ctx,
+	chromedptest.MustDo(t, ctx,
 		chromedp.Focus(chromedp.CSS(`#tk-trigger`)),
 		chromedp.SendKeys(chromedp.CSS(`#tk-trigger`), " "),
 	)
@@ -768,7 +768,7 @@ func TestE2E_MenuCallerOwnedTriggerKeyboard(t *testing.T) {
 		t.Fatal("Space on the button trigger did not open the panel")
 	}
 	// Tab ON the trigger closes an open menu before focus moves on.
-	run(t, ctx,
+	chromedptest.MustDo(t, ctx,
 		chromedp.Evaluate[chromedp.Void](`document.getElementById('tk-trigger').focus()`),
 		menuKey("Tab"),
 	)
@@ -776,24 +776,24 @@ func TestE2E_MenuCallerOwnedTriggerKeyboard(t *testing.T) {
 		t.Fatal("Tab on the trigger did not close the open menu")
 	}
 	// Open, walk into the submenu, then Tab: the whole chain closes.
-	run(t, ctx,
+	chromedptest.MustDo(t, ctx,
 		chromedp.Evaluate[chromedp.Void](`document.getElementById('tk-trigger').click()`),
 	)
 	if !pollTrue(ctx, `document.activeElement && document.activeElement.textContent.trim() === 'Row one'`) {
 		t.Fatal("the click did not focus the first row")
 	}
-	run(t, ctx, menuKey("ArrowDown"), menuKey("ArrowRight"))
+	chromedptest.MustDo(t, ctx, menuKey("ArrowDown"), menuKey("ArrowRight"))
 	if !pollTrue(ctx, `document.querySelector('details[data-hui-menu="tk-panel-sub-1"]').open`) {
 		t.Fatal("ArrowRight did not open the submenu")
 	}
-	run(t, ctx, menuKey("Tab"))
+	chromedptest.MustDo(t, ctx, menuKey("Tab"))
 	if !pollTrue(ctx, `!document.querySelector('details[data-hui-menu="tk"]').open &&
 		!document.querySelector('details[data-hui-menu="tk-panel-sub-1"]').open`) {
 		t.Fatal("Tab inside the submenu did not close the whole chain")
 	}
 	// Escape from a submenu row closes ONE level and focuses that
 	// submenu's summary.
-	run(t, ctx,
+	chromedptest.MustDo(t, ctx,
 		chromedp.Evaluate[chromedp.Void](`document.getElementById('tk-trigger').click()`),
 		menuKey("ArrowDown"),
 		menuKey("ArrowRight"),
@@ -801,7 +801,7 @@ func TestE2E_MenuCallerOwnedTriggerKeyboard(t *testing.T) {
 	if !pollTrue(ctx, `document.activeElement && document.activeElement.textContent.trim() === 'Inner'`) {
 		t.Fatal("ArrowRight did not focus the submenu's first row")
 	}
-	run(t, ctx, menuKey("Escape"))
+	chromedptest.MustDo(t, ctx, menuKey("Escape"))
 	if !pollTrue(ctx, `document.querySelector('details[data-hui-menu="tk"]').open &&
 		!document.querySelector('details[data-hui-menu="tk-panel-sub-1"]').open &&
 		document.activeElement && document.activeElement.getAttribute('role') === 'menuitem'`) {

@@ -73,15 +73,6 @@ func TestBrokerFollowsSwappedMarkers(t *testing.T) {
 // brokerQuick bounds each wait on the broker.
 var brokerQuick = chromedp.WithPollingTimeout(3 * time.Second)
 
-// brokerStep runs actions on ctx and stops the test, naming what, on an
-// error.
-func brokerStep(t *testing.T, ctx context.Context, what string, actions ...chromedp.Action[chromedp.Void]) {
-	t.Helper()
-	if err := chromedp.Do(ctx, actions...); err != nil {
-		t.Fatalf("%s: %v", what, err)
-	}
-}
-
 // brokerFollowsSwappedMarkers loads url in a fresh tab, swaps one of its
 // two markers in a navigation, and checks the broker mounted the new
 // one, tore down the gone one and kept the other; with an observer it
@@ -93,7 +84,7 @@ func brokerFollowsSwappedMarkers(t *testing.T, browser context.Context, url stri
 	defer cancelTab()
 	step := func(what string, actions ...chromedp.Action[chromedp.Void]) {
 		t.Helper()
-		brokerStep(t, ctx, what, actions...)
+		chromedptest.MustDof(t, ctx, what, actions...)
 	}
 	step("boot mounts both markers",
 		chromedp.Navigate(url),
@@ -126,17 +117,17 @@ func brokerFollowsSwappedMarkers(t *testing.T, browser context.Context, url stri
 // brokerFollowsIslandMarkers inserts, removes and re-adds markers with
 // no navigation, and checks the observer mounts and tears them down.
 func brokerFollowsIslandMarkers(t *testing.T, ctx context.Context) {
-	brokerStep(t, ctx, "an island insert mounts without a navigation",
+	chromedptest.MustDof(t, ctx, "an island insert mounts without a navigation",
 		chromedp.Evaluate[chromedp.Void](`document.body.insertAdjacentHTML("beforeend", '<div data-fui-plugin="test" id="island"></div>')`),
 		chromedp.Poll[chromedp.Void](`!!document.querySelector("#island iframe")`, brokerQuick))
-	brokerStep(t, ctx, "an island removal tears down without a navigation",
+	chromedptest.MustDof(t, ctx, "an island removal tears down without a navigation",
 		chromedp.Evaluate[chromedp.Void](`window.islandMarker = document.querySelector("#island"); window.islandMarker.remove()`),
 		chromedp.Poll[chromedp.Void](`window.islandMarker.querySelector("iframe") === null`, brokerQuick))
-	brokerStep(t, ctx, "the same marker mounts again when it returns",
+	chromedptest.MustDof(t, ctx, "the same marker mounts again when it returns",
 		chromedp.Evaluate[chromedp.Void](`document.body.appendChild(window.islandMarker)`),
 		chromedp.Poll[chromedp.Void](`window.islandMarker.querySelectorAll("iframe").length === 1`, brokerQuick))
 	var leaked bool
-	brokerStep(t, ctx, "a marker added and removed in one batch stays unmounted",
+	chromedptest.MustDof(t, ctx, "a marker added and removed in one batch stays unmounted",
 		chromedp.Evaluate[chromedp.Void](`window.blink = document.createElement("div");
 			window.blink.setAttribute("data-fui-plugin", "test");
 			document.body.appendChild(window.blink); window.blink.remove();`),

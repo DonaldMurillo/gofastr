@@ -290,7 +290,7 @@ func iaPressEnter(t *testing.T, head, body, init, what string) (*iaServer, conte
 	iaWaitRequested(t, s)
 
 	var prevented bool
-	mustDof(t, ctx, "chromedp "+what,
+	chromedptest.MustDof(t, ctx, "chromedp "+what,
 		chromedp.Evaluate[chromedp.Void](`document.getElementById('in').focus(); document.getElementById('in').dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', `+init+`bubbles: true, cancelable: true}))`),
 		chromedptest.EvalInto(`window.__keyPrevented`, &prevented),
 	)

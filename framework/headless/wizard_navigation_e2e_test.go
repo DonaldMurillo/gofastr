@@ -34,8 +34,8 @@ func wizardNavDropsPendingFocus(t *testing.T, pending bool) {
 	if !pollTrue(ctx, controlsLoadedExpr(WizardBehaviorName)) || !pollTrue(ctx, controlsLoadedExpr("rpc")) {
 		t.Fatal("wizard or RPC module did not load")
 	}
-	run(t, ctx, chromedp.Evaluate[chromedp.Void](`Promise.all(['rpc', 'headless-wizard'].map(name => window.__gofastr.loadModule(name)))`, chromedp.EvalAwaitPromise))
-	run(t, ctx, chromedp.Evaluate[chromedp.Void](`
+	chromedptest.MustDo(t, ctx, chromedp.Evaluate[chromedp.Void](`Promise.all(['rpc', 'headless-wizard'].map(name => window.__gofastr.loadModule(name)))`, chromedp.EvalAwaitPromise))
+	chromedptest.MustDo(t, ctx, chromedp.Evaluate[chromedp.Void](`
 		window.__answered = false;
 		const send = window.__gofastr.fetch;
 		window.__gofastr.fetch = (...args) => send(...args).finally(() => { window.__answered = true; });
@@ -44,13 +44,13 @@ func wizardNavDropsPendingFocus(t *testing.T, pending bool) {
 	if !pending && !pollTrue(ctx, `window.__answered`) {
 		t.Fatal("failed request did not finish")
 	}
-	run(t, ctx,
+	chromedptest.MustDo(t, ctx,
 		chromedp.Evaluate[chromedp.Void](`window.__gofastr.navigate('/other')`),
 		chromedp.Poll[chromedp.Void](`location.pathname === '/other' && document.getElementById('other') !== null`),
 		chromedp.Evaluate[chromedp.Void](`new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))`, chromedp.EvalAwaitPromise),
 	)
 	var focused bool
-	run(t, ctx, chromedptest.EvalInto(`document.activeElement.matches('h2')`, &focused))
+	chromedptest.MustDo(t, ctx, chromedptest.EvalInto(`document.activeElement.matches('h2')`, &focused))
 	if focused {
 		t.Fatal("unrelated navigation focused the wizard heading")
 	}

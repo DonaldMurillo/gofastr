@@ -29,7 +29,7 @@ func staticActionsSkipRequests(t *testing.T, static bool) {
 	ctx := chromedptest.Context(t, chromedptest.Timeout(45*time.Second))
 	var mounts, localClicks int
 	var notice bool
-	mustDo(t, ctx,
+	chromedptest.MustDo(t, ctx,
 		chromedp.Navigate(srv.URL),
 		chromedp.Poll[chromedp.Void](`document.readyState === 'complete' && !!window.__gofastr.loadedModules.actionloader`),
 		chromedp.Click("#save"),
@@ -54,7 +54,7 @@ func staticActionsSkipRequests(t *testing.T, static bool) {
 	wantMounts, wantPosts := int32(3), int32(4)
 	if static {
 		wantMounts, wantPosts = 0, 0
-		mustDo(t, ctx, chromedp.Sleep(150*time.Millisecond))
+		chromedptest.MustDo(t, ctx, chromedp.Sleep(150*time.Millisecond))
 	}
 	mounts = staticActionsMounts(t, ctx, static, &posts, wantMounts, wantPosts)
 	if localClicks != 1 {
@@ -120,7 +120,7 @@ func staticActionsMounts(t *testing.T, ctx context.Context, static bool, posts *
 	var mounts int
 	deadline := time.Now().Add(10 * time.Second)
 	for {
-		mustDo(t, ctx, chromedptest.EvalInto(`window.mounts`, &mounts))
+		chromedptest.MustDo(t, ctx, chromedptest.EvalInto(`window.mounts`, &mounts))
 		if static || (int32(mounts) >= wantMounts && posts.Load() >= wantPosts) || time.Now().After(deadline) {
 			break
 		}

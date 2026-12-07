@@ -162,14 +162,6 @@ func TestRemoteAssistFlow(t *testing.T) {
 	assistLeave(t, support)
 }
 
-// assistDo runs actions on ctx and stops the test on an error.
-func assistDo(t *testing.T, ctx context.Context, actions ...chromedp.Action[chromedp.Void]) {
-	t.Helper()
-	if err := chromedp.Do(ctx, actions...); err != nil {
-		t.Fatal(err)
-	}
-}
-
 // assistTool runs the named WebMCP tool on ctx and stops the test on an
 // error.
 func assistTool(t *testing.T, ctx context.Context, name, inputJSON string) {
@@ -183,13 +175,13 @@ func assistTool(t *testing.T, ctx context.Context, name, inputJSON string) {
 // and creates a session, and returns its id and join link.
 func assistSignIn(t *testing.T, support context.Context, srvURL string) (string, string) {
 	// ── 1. Landing: zero tools in the document ───────────────────
-	assistDo(t, support, chromedp.Navigate(srvURL+"/"))
+	chromedptest.MustDo(t, support, chromedp.Navigate(srvURL+"/"))
 	pollExpr(t, support, toolNamesExpr, "", 15*time.Second)
 
 	// ── 2. Support signs in, creates a session ───────────────────
-	assistDo(t, support, chromedp.Navigate(srvURL+"/support/login"))
+	chromedptest.MustDo(t, support, chromedp.Navigate(srvURL+"/support/login"))
 	waitReady(t, support, `form[action="/support/login"] button[type=submit]`)
-	assistDo(t, support, chromedp.SetValue(chromedp.ID("assist-support-key"), assist.supportKey))
+	chromedptest.MustDo(t, support, chromedp.SetValue(chromedp.ID("assist-support-key"), assist.supportKey))
 	clickSel(t, support, `form[action="/support/login"] button[type=submit]`)
 	waitReady(t, support, `form[action="/support/sessions"] button[type=submit]`)
 	clickSel(t, support, `form[action="/support/sessions"] button[type=submit]`)
@@ -215,7 +207,7 @@ func assistJoin(t *testing.T, support, operator context.Context, joinURL string)
 	// ── 4. Operator joins: the link opens a confirmation page (a
 	// previewer fetching it spends nothing); the button's POST is
 	// the one-time exchange. Zero tools on the operator document.
-	assistDo(t, operator, chromedp.Navigate(joinURL))
+	chromedptest.MustDo(t, operator, chromedp.Navigate(joinURL))
 	waitReady(t, operator, `form[action^="/join/"] button[type=submit]`)
 	clickSel(t, operator, `form[action^="/join/"] button[type=submit]`)
 	waitReady(t, operator, "#assist-share")
@@ -235,7 +227,7 @@ func assistCamera(t *testing.T, support, operator context.Context) {
 	pollExpr(t, support, `'' + window.__assist?.pcState`, "connected", 30*time.Second)
 	pollExpr(t, support, `'' + !!document.getElementById('assist-remote').srcObject`, "true", 15*time.Second)
 	pollExpr(t, support, `'' + !document.getElementById('assist-pill-media-on').hidden`, "true", 15*time.Second)
-	assistDo(t, support, chromedp.Reload())
+	chromedptest.MustDo(t, support, chromedp.Reload())
 	pollExpr(t, support, `'' + window.__assist?.phase`, "hydrated", 15*time.Second)
 	pollExpr(t, support, `'' + window.__assist?.pcState`, "connected", 15*time.Second)
 	pollExpr(t, support, `'' + !!document.getElementById('assist-remote').srcObject`, "true", 15*time.Second)
@@ -254,7 +246,7 @@ func assistCamera(t *testing.T, support, operator context.Context) {
 // the agent tool, and checks both reach the operator.
 func assistInstruct(t *testing.T, support, operator context.Context, sid string) {
 	// ── 6. Manual button and agent tool share one command path ────
-	assistDo(t, support, chromedp.SetValue(chromedp.ID("assist-instruction-input"),
+	chromedptest.MustDo(t, support, chromedp.SetValue(chromedp.ID("assist-instruction-input"),
 		"Turn the dial to three."))
 	clickSel(t, support, `#assist-manual-form button[type=submit]`)
 	pollExpr(t, operator, `document.getElementById('assist-instruction-text').textContent`,
@@ -365,7 +357,7 @@ func assistMissedWhileOffline(t *testing.T, support, operator context.Context, s
 // its tools retire.
 func assistLeave(t *testing.T, support context.Context) {
 	// ── 9. Leaving support is a hard navigation; tools retire ────
-	assistDo(t, support, chromedp.Evaluate[chromedp.Void](`window.__marker = 'support-doc'`))
+	chromedptest.MustDo(t, support, chromedp.Evaluate[chromedp.Void](`window.__marker = 'support-doc'`))
 	clickSel(t, support, `nav a[href="/"]`)
 	pollExpr(t, support, `'' + (typeof window.__marker)`, "undefined", 30*time.Second)
 	pollExpr(t, support, toolNamesExpr, "", 15*time.Second)

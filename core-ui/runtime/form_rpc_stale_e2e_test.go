@@ -217,7 +217,7 @@ func runStaleCase(t *testing.T, js string, tc staleCase) {
   %s
 })()`, script)
 	var ok bool
-	mustDof(t, ctx, "chromedp",
+	chromedptest.MustDof(t, ctx, "chromedp",
 		chromedp.Navigate(srv.URL+"/"),
 		chromedp.WaitVisible(chromedp.ID(`f`)),
 		chromedp.Evaluate[chromedp.Void](submit),

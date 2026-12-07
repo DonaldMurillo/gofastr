@@ -48,7 +48,7 @@ type paneDeepLinkCase struct {
 // that the load replays c's trigger without adding a history entry.
 func paneHostDeepLinkReload(t *testing.T, ctx context.Context, b *behaviorServer, c paneDeepLinkCase) {
 	var before int
-	run(t, ctx,
+	chromedptest.MustDo(t, ctx,
 		chromedptest.EvalInto(`history.length`, &before),
 		chromedp.Navigate(b.srv.URL+"/?pane="+url.QueryEscape(c.value)),
 		chromedp.WaitVisible(chromedp.ID(`ready`)),
@@ -61,7 +61,7 @@ func paneHostDeepLinkReload(t *testing.T, ctx context.Context, b *behaviorServer
 		t.Fatal("the deep-linked pane did not open on load")
 	}
 	var raw string
-	run(t, ctx, chromedptest.EvalInto(`JSON.stringify({
+	chromedptest.MustDo(t, ctx, chromedptest.EvalInto(`JSON.stringify({
 			clicked: (function () {
 				var m = document.querySelector('[data-hui-panehost]').__huiPaneTrigger;
 				var el = m && m.get('`+slot+`');

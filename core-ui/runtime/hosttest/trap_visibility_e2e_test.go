@@ -31,7 +31,7 @@ func TestTrapSkipsUnfocusable(t *testing.T) {
 func trapSkipsUnfocusable(t *testing.T, nested render.HTML, surface string) {
 	server := comboboxLinkSite(t, "ssr", surface, "")
 	ctx := comboboxLinkPage(t, server, "ssr", surface)
-	run(t, ctx, chromedp.Evaluate[chromedp.Void](`
+	chromedptest.MustDo(t, ctx, chromedp.Evaluate[chromedp.Void](`
 		window.trapRoot = document.getElementById('links').closest('[data-cui-widget],[data-hui-disclosure],[data-hui-pane]') || document.getElementById('cui-intercept').lastElementChild;
 		trapRoot.querySelectorAll(__gofastr._focusSel).forEach(control => control.tabIndex = -1);
 		const first = document.createElement('input'); first.id = 'outer-first'; trapRoot.append(first);
@@ -48,7 +48,7 @@ func trapSkipsUnfocusable(t *testing.T, nested render.HTML, surface string) {
 	// pass deletes it, as WebKit before Safari 17.4 has none.
 	for _, path := range []string{"native", "fallback"} {
 		if path == "fallback" {
-			run(t, ctx, chromedp.Evaluate[chromedp.Void](`delete Element.prototype.checkVisibility`))
+			chromedptest.MustDo(t, ctx, chromedp.Evaluate[chromedp.Void](`delete Element.prototype.checkVisibility`))
 		}
 		for _, mode := range []string{"closed", "closed-summary", "closed-second-summary", "visibility-hidden", "content-visibility-hidden", "inert", "hidden", "display-none", "closed-css-visible", "visible", "disabled-fieldset", "disabled-tabindex"} {
 			// ::details-content arrived after checkVisibility in every
@@ -69,7 +69,7 @@ func trapSkipsUnfocusable(t *testing.T, nested render.HTML, surface string) {
 // its panel unfocusable as mode says, and checks that Tab and Shift+Tab
 // wrap between the trap's first and last focusable controls.
 func trapSkipsUnfocusableMode(t *testing.T, ctx context.Context, nested render.HTML, mode, position string) {
-	run(t, ctx, chromedp.Evaluate[chromedp.Void](fmt.Sprintf(`{
+	chromedptest.MustDo(t, ctx, chromedp.Evaluate[chromedp.Void](fmt.Sprintf(`{
 		document.getElementById('nested')?.remove(); document.getElementById('nested-style')?.remove();
 		trapRoot.insertAdjacentHTML(%q === 'first' ? 'afterbegin' : 'beforeend', %q);
 		const nested = document.getElementById('nested'), panel = nested.querySelector('summary').nextElementSibling;
@@ -117,7 +117,7 @@ func trapSkipsUnfocusableMode(t *testing.T, ctx context.Context, nested render.H
 			Focused string
 			Trusted bool
 		}
-		run(t, ctx,
+		chromedptest.MustDo(t, ctx,
 			focusAndTab(start, reverse),
 			chromedptest.EvalInto(`({Focused: document.activeElement.id || document.activeElement.tagName, Trusted: trapTabTrusted})`, &state),
 		)

@@ -31,23 +31,23 @@ func TestE2E_ComboboxPickInsideAForm(t *testing.T) {
 	}
 	formJS := `JSON.stringify(Object.fromEntries(new FormData(document.getElementById('host'))))`
 	var form string
-	run(t, ctx, chromedptest.EvalInto(formJS, &form))
+	chromedptest.MustDo(t, ctx, chromedptest.EvalInto(formJS, &form))
 	if form != `{"customer_id":"c1"}` {
 		t.Fatalf("the host form submits %s, want only the hidden value", form)
 	}
-	run(t, ctx,
+	chromedptest.MustDo(t, ctx,
 		chromedp.Click(chromedp.CSS(`#pc`)),
 		chromedp.SendKeys(chromedp.CSS(`#pc`), "gr"),
 	)
 	if !pollTrue(ctx, `document.querySelector('#pc-listbox [data-value="c2"]') !== null && document.querySelector('#pc-listbox [data-value="c1"]') === null`) {
 		t.Fatal("the search never swapped the server's rows in")
 	}
-	run(t, ctx, chromedp.Click(chromedp.CSS(`#pc-listbox [data-value="c2"]`)))
+	chromedptest.MustDo(t, ctx, chromedp.Click(chromedp.CSS(`#pc-listbox [data-value="c2"]`)))
 	if !pollTrue(ctx, `document.querySelector('[data-hui-combobox-value]').value === 'c2' && document.getElementById('pc').value === 'Grace'`) {
 		t.Fatal("a click did not pick Grace")
 	}
 	// Typing that is not a pick goes back on blur.
-	run(t, ctx,
+	chromedptest.MustDo(t, ctx,
 		chromedp.SendKeys(chromedp.CSS(`#pc`), "zz"),
 		chromedp.Evaluate[chromedp.Void](`document.getElementById('pc').blur()`),
 	)
@@ -55,7 +55,7 @@ func TestE2E_ComboboxPickInsideAForm(t *testing.T) {
 		t.Fatal("unpicked typing did not go back to the picked label")
 	}
 	// Emptying the input clears the value.
-	run(t, ctx,
+	chromedptest.MustDo(t, ctx,
 		chromedp.Evaluate[chromedp.Void](`(() => { const i = document.getElementById('pc'); i.focus(); i.value = ''; i.blur(); })()`),
 	)
 	if !pollTrue(ctx, `document.querySelector('[data-hui-combobox-value]').value === ''`) {

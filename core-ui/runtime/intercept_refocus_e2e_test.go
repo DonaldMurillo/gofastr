@@ -41,12 +41,12 @@ func TestHistoryRefocusesFreshPane(t *testing.T) {
 				returnClick(t, ctx, "sorted-to-rel", `!!document.getElementById('rel-r1')`)
 				move = `history.go(-2); true`
 			}
-			mustDo(t, ctx, chromedp.Evaluate[chromedp.Void](move))
+			chromedptest.MustDo(t, ctx, chromedp.Evaluate[chromedp.Void](move))
 			if !interceptWait(ctx, `!!document.getElementById('rec-a') && !document.getElementById('rel-r1')`) {
 				t.Fatal("Back did not re-render the record")
 			}
 			var focused string
-			mustDo(t, ctx, chromedptest.EvalInto(`document.activeElement.id || document.activeElement.tagName`, &focused))
+			chromedptest.MustDo(t, ctx, chromedptest.EvalInto(`document.activeElement.id || document.activeElement.tagName`, &focused))
 			if focused != "rec-note" {
 				t.Fatalf("Back focus = %q, want first fresh control rec-note", focused)
 			}

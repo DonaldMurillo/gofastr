@@ -81,11 +81,11 @@ func TestDataTableRowsOnPhone(t *testing.T) {
 		_ = os.WriteFile(filepath.Join(t.ArtifactDir(), "rows.png"), png, 0o600)
 	}
 	var got map[string]any
-	runf(t, phone, "geometry", chromedptest.EvalInto(geom, &got))
+	chromedptest.MustDof(t, phone, "geometry", chromedptest.EvalInto(geom, &got))
 	checkPhoneRows(t, got)
 
 	desk := moduleTestCtxURL(t, srv.URL, chromedp.EmulateViewport(1280, 800), prefersScheme("light"))
-	runf(t, desk, "geometry", chromedptest.EvalInto(geom, &got))
+	chromedptest.MustDof(t, desk, "geometry", chromedptest.EvalInto(geom, &got))
 	if got["theadHidden"] == true || got["coShown"] != true {
 		t.Errorf("a wide rows-mode table is not a table: %v", got)
 	}

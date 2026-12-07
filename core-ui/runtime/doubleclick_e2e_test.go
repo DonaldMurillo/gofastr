@@ -425,7 +425,7 @@ func TestStaleNavKeepsDedup(t *testing.T) {
 func staleNavKeepsDedup(t *testing.T, plain bool) {
 	r := newDoubleClickRig(t, false, plain)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
-	mustDof(t, ctx, "navigate",
+	chromedptest.MustDof(t, ctx, "navigate",
 		chromedp.Navigate(r.srv.URL+"/"),
 		chromedp.WaitVisible(chromedp.ID(`goA`)),
 	)
@@ -437,7 +437,7 @@ func staleNavKeepsDedup(t *testing.T, plain bool) {
 	var once sync.Once
 	freeFirst := func() { once.Do(func() { close(first) }) }
 	t.Cleanup(func() { freeFirst(); r.release("/a"); r.release("/b") })
-	mustDof(t, ctx, "navigations",
+	chromedptest.MustDof(t, ctx, "navigations",
 		chromedp.Click(chromedp.ID(`goA`)),
 		r.awaitHits("/a", 1),
 		chromedp.Click(chromedp.ID(`goB`)),
@@ -452,7 +452,7 @@ func staleNavKeepsDedup(t *testing.T, plain bool) {
 	)
 	r.release("/a")
 	r.release("/b")
-	mustDo(t, ctx,
+	chromedptest.MustDo(t, ctx,
 		chromedptest.PollInto(`document.getElementById('main').textContent.includes('MAIN-A')`, new(bool), chromedp.WithPollingTimeout(10*time.Second)),
 		chromedp.Sleep(500*time.Millisecond),
 	)

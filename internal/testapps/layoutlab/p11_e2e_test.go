@@ -93,14 +93,14 @@ func TestViewTransitionWrapperE2E(t *testing.T) {
 	tctx, tcancel := context.WithTimeout(ctx, 120*time.Second)
 	t.Cleanup(tcancel)
 
-	labDo(t, tctx, "navigate", chromedp.Navigate(base+"/settings"))
+	chromedptest.MustDof(t, tctx, "navigate", chromedp.Navigate(base+"/settings"))
 	labVTArm(t, tctx)
 
 	wait := chromedp.Sleep(200 * time.Millisecond)
 
 	// Forward: click nav to /inbox.
 	labClickNav(t, tctx, "/inbox")
-	labDo(t, tctx, "inbox", chromedp.WaitVisible(chromedp.CSS(`#lab-SCREEN-INBOX`)), wait)
+	chromedptest.MustDof(t, tctx, "inbox", chromedp.WaitVisible(chromedp.CSS(`#lab-SCREEN-INBOX`)), wait)
 	if got := labVTActive(t, tctx); got != "forward" {
 		t.Errorf("after click nav: activeViewTransition.types = %q, want %q", got, "forward")
 	}
@@ -114,7 +114,7 @@ func TestViewTransitionWrapperE2E(t *testing.T) {
 	// Back: popstate to /settings carries the 'back' type (the running
 	// forward transition is skipped, not awaited).
 	labBack(t, tctx)
-	labDo(t, tctx, "settings", chromedp.WaitVisible(chromedp.CSS(`#lab-SCREEN-SETTINGS`)), wait)
+	chromedptest.MustDof(t, tctx, "settings", chromedp.WaitVisible(chromedp.CSS(`#lab-SCREEN-SETTINGS`)), wait)
 	if got := labVTActive(t, tctx); got != "back" {
 		t.Errorf("after Back: activeViewTransition.types = %q, want %q", got, "back")
 	}
@@ -124,8 +124,8 @@ func TestViewTransitionWrapperE2E(t *testing.T) {
 	}
 
 	// reload: refresh() re-renders the current screen.
-	labDo(t, tctx, "refresh", chromedptest.Send(page.BringToFront, cdp.Empty{}), chromedp.Evaluate[chromedp.Void](`window.__gofastr.refresh()`), wait)
-	labDo(t, tctx, "refresh settings", chromedp.WaitVisible(chromedp.CSS(`#lab-SCREEN-SETTINGS`)))
+	chromedptest.MustDof(t, tctx, "refresh", chromedptest.Send(page.BringToFront, cdp.Empty{}), chromedp.Evaluate[chromedp.Void](`window.__gofastr.refresh()`), wait)
+	chromedptest.MustDof(t, tctx, "refresh settings", chromedp.WaitVisible(chromedp.CSS(`#lab-SCREEN-SETTINGS`)))
 	if got := labVTActive(t, tctx); got != "reload" {
 		t.Errorf("after refresh(): activeViewTransition.types = %q, want %q", got, "reload")
 	}
@@ -137,17 +137,17 @@ func TestViewTransitionWrapperE2E(t *testing.T) {
 	// (elementFromPoint at a link returns <html>), so a coordinate
 	// click would be eaten by the platform. That platform behavior is
 	// itself part of the P11 measurement (see the report).
-	labDo(t, tctx, "arm cancel",
+	chromedptest.MustDof(t, tctx, "arm cancel",
 		chromedp.Evaluate[chromedp.Void](`document.addEventListener('gofastr:transition', (e) => e.preventDefault(), { once: true }); true`),
 	)
-	labDo(t, tctx, "click inbox", chromedp.Evaluate[chromedp.Void](`document.querySelector('a[data-nav="/inbox"]').click(); true`))
-	labDo(t, tctx, "inbox (cancelled)", chromedp.WaitVisible(chromedp.CSS(`#lab-SCREEN-INBOX`)), wait)
+	chromedptest.MustDof(t, tctx, "click inbox", chromedp.Evaluate[chromedp.Void](`document.querySelector('a[data-nav="/inbox"]').click(); true`))
+	chromedptest.MustDof(t, tctx, "inbox (cancelled)", chromedp.WaitVisible(chromedp.CSS(`#lab-SCREEN-INBOX`)), wait)
 	// No NEW transition: the refresh() reload transition is still
 	// active (30s-armed), so "no active transition" cannot be asserted
 	// directly — assert the active one is still that SAME object and
 	// not a transition this navigation started.
 	var same string
-	labDo(t, tctx, "same check", chromedptest.EvalInto(
+	chromedptest.MustDof(t, tctx, "same check", chromedptest.EvalInto(
 		`(() => { const vt = document.activeViewTransition; return vt && vt.types && vt.types.has ? (vt.types.has('reload') ? 'reload-still' : 'new:' + [...vt.types].join(',')) : 'none'; })()`, &same))
 	if same != "reload-still" {
 		t.Errorf("a cancelled transition must not start one; activeViewTransition reads %q", same)

@@ -453,7 +453,7 @@ func tooltipOpensForEarlyTrigger(t *testing.T, how string) {
 	// The held module holds back the load event, so navigate
 	// without waiting for it.
 	ctx := chromedptest.Context(t)
-	run(t, ctx, emulateFocus(), chromedp.EmulateViewport(900, 600),
+	chromedptest.MustDo(t, ctx, emulateFocus(), chromedp.EmulateViewport(900, 600),
 		chromedp.Func(func(ctx context.Context, _ *chromedp.Target) error {
 			_, err := chromedp.Call(ctx, page.Navigate, page.NavigateParams{URL: url})
 			return err
@@ -466,13 +466,13 @@ func tooltipOpensForEarlyTrigger(t *testing.T, how string) {
 		t.Fatal("the page never asked for headless-tooltip")
 	}
 	if how == "focus here, hover there" {
-		run(t, ctx, chromedp.Evaluate[chromedp.Void](cloneTooltip))
+		chromedptest.MustDo(t, ctx, chromedp.Evaluate[chromedp.Void](cloneTooltip))
 		hoverID(t, ctx, "trigger2")
 	} else if how != "focus" {
 		hoverID(t, ctx, "trigger")
 	}
 	if how != "hover" {
-		run(t, ctx, chromedp.Focus(chromedp.CSS(`#trigger`)))
+		chromedptest.MustDo(t, ctx, chromedp.Focus(chromedp.CSS(`#trigger`)))
 	}
 	if tipOpen(ctx, "tip") {
 		t.Fatal("the pop is a popover before the module loaded, so the test proves nothing")
@@ -486,13 +486,13 @@ func tooltipOpensForEarlyTrigger(t *testing.T, how string) {
 	}
 	if how == "focus here, hover there" {
 		var drawn bool
-		run(t, ctx, chromedptest.EvalInto(`(() => { const s = getComputedStyle(document.getElementById('tip2')); return s.display !== 'none' && s.visibility === 'visible' && parseFloat(s.opacity) > 0; })()`, &drawn))
+		chromedptest.MustDo(t, ctx, chromedptest.EvalInto(`(() => { const s = getComputedStyle(document.getElementById('tip2')); return s.display !== 'none' && s.visibility === 'visible' && parseFloat(s.opacity) > 0; })()`, &drawn))
 		if drawn {
 			t.Fatal("the hovered tooltip is still drawn while the focused one is open: two tooltips show at once")
 		}
 	}
 	if how == "focus and hover" {
-		run(t, ctx, chromedp.Focus(chromedp.CSS(`#elsewhere`)))
+		chromedptest.MustDo(t, ctx, chromedp.Focus(chromedp.CSS(`#elsewhere`)))
 		settle()
 		if !tipOpen(ctx, "tip") {
 			t.Fatal("the pop closed when focus left while the pointer stayed on the trigger")

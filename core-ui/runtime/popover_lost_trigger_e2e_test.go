@@ -22,7 +22,7 @@ func TestPopoverClosesWithoutTrigger(t *testing.T) {
 func popoverClosesWithoutTrigger(t *testing.T, phase, change string) {
 	url := ctxSwitchServer(t, "")
 	ctx := chromedptest.Context(t, chromedptest.Timeout(30*time.Second))
-	mustDo(t, ctx,
+	chromedptest.MustDo(t, ctx,
 		chromedp.Navigate(url),
 		chromedp.WaitVisible(chromedp.ID(`ready`)),
 		chromedp.Click(chromedp.ID(`a`)),
@@ -32,7 +32,7 @@ func popoverClosesWithoutTrigger(t *testing.T, phase, change string) {
 	)
 	anchor := `window.__gofastr._anchorPopover('row', window.__trigger, 'bottom')`
 	if phase == "scroll" {
-		mustDo(t, ctx,
+		chromedptest.MustDo(t, ctx,
 			chromedp.Evaluate[chromedp.Void](anchor, chromedp.EvalAsValue),
 			chromedp.Poll[chromedp.Void](`!!window.__gofastr._widgets.row.anchorTrigger`),
 		)
@@ -47,7 +47,7 @@ func popoverClosesWithoutTrigger(t *testing.T, phase, change string) {
 		mutation += `window.dispatchEvent(new Event('scroll'));`
 	}
 	var state string
-	mustDo(t, ctx,
+	chromedptest.MustDo(t, ctx,
 		chromedp.Evaluate[chromedp.Void](mutation, chromedp.EvalAsValue),
 		chromedp.Sleep(100*time.Millisecond),
 		chromedptest.EvalInto(`JSON.stringify({open: !!window.__gofastr._widgets.row, active: window.__trigger.classList.contains('is-popover-trigger-active'), mark: window.__trigger.hasAttribute('data-cui-popover-trigger')})`, &state),
@@ -63,7 +63,7 @@ func TestPopoverIgnoresStalePlacement(t *testing.T) {
 		t.Run(action, func(t *testing.T) {
 			url := ctxSwitchServer(t, "")
 			ctx := chromedptest.Context(t, chromedptest.Timeout(30*time.Second))
-			mustDo(t, ctx,
+			chromedptest.MustDo(t, ctx,
 				chromedp.Navigate(url),
 				chromedp.WaitVisible(chromedp.ID(`ready`)),
 				chromedp.Click(chromedp.ID(`a`)),
@@ -75,14 +75,14 @@ func TestPopoverIgnoresStalePlacement(t *testing.T) {
 				chromedp.Evaluate[chromedp.Void](`window.__raf = window.requestAnimationFrame; window.requestAnimationFrame = callback => { window.__place = callback; return 1 }; window.__oldTrigger.remove(); window.dispatchEvent(new Event('scroll')); window.requestAnimationFrame = window.__raf`),
 			)
 			if action == "reopen" {
-				mustDo(t, ctx,
+				chromedptest.MustDo(t, ctx,
 					chromedp.Evaluate[chromedp.Void](`window.__gofastr.closeWidget('row')`),
 					chromedp.Click(chromedp.ID(`b`)),
 					chromedp.Poll[chromedp.Void](`!!window.__gofastr._widgets?.row`),
 				)
 			}
 			var open bool
-			mustDo(t, ctx,
+			chromedptest.MustDo(t, ctx,
 				chromedp.Evaluate[chromedp.Void](`window.__gofastr._anchorPopover('row', document.getElementById('b'), 'bottom')`, chromedp.EvalAsValue),
 				chromedp.Poll[chromedp.Void](`window.__gofastr._widgets?.row?.anchorTrigger?.id === 'b'`),
 				chromedptest.EvalInto(`window.__place(); !!window.__gofastr._widgets.row`, &open),

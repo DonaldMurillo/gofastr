@@ -36,17 +36,17 @@ func barePrimaryLoading(t *testing.T, scenario string) {
 	base := barePrimaryServer(t, loading, gate, started, finished)
 	t.Cleanup(release)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(30*time.Second))
-	mustDo(t, ctx,
+	chromedptest.MustDo(t, ctx,
 		chromedp.Navigate(base),
 		chromedp.Poll[chromedp.Void](`!!window.__gofastr?.navigate`),
 		chromedp.Evaluate[chromedp.Void](`window.__originalPrimary = document.getElementById('original')`),
 	)
 	var bootModules bool
-	mustDo(t, ctx, chromedptest.EvalInto(`!!window.__gofastr.loadedModules.envelope || !!window.__gofastr.loadedModules.loading`, &bootModules))
+	chromedptest.MustDo(t, ctx, chromedptest.EvalInto(`!!window.__gofastr.loadedModules.envelope || !!window.__gofastr.loadedModules.loading`, &bootModules))
 	if bootModules {
 		t.Fatal("bare-primary layout fetched navigation modules before navigation")
 	}
-	mustDo(t, ctx, chromedp.Click(chromedp.ID(`slow`)))
+	chromedptest.MustDo(t, ctx, chromedp.Click(chromedp.ID(`slow`)))
 	select {
 	case <-started:
 	case <-ctx.Done():
@@ -58,11 +58,11 @@ func barePrimaryLoading(t *testing.T, scenario string) {
 	winner := "slow-result"
 	if scenario == "supersede" {
 		winner = "fast-result"
-		mustDo(t, ctx, chromedp.Click(chromedp.ID(`fast`)))
+		chromedptest.MustDo(t, ctx, chromedp.Click(chromedp.ID(`fast`)))
 	} else {
 		release()
 	}
-	mustDof(t, ctx, "navigation did not replace loading content and discard its park",
+	chromedptest.MustDof(t, ctx, "navigation did not replace loading content and discard its park",
 		chromedp.WaitVisible(chromedp.ID(`#`+winner)),
 		chromedp.Poll[chromedp.Void](`!document.getElementById('primary-loading') && !document.querySelector('[data-cui-loadstate],[aria-busy="true"]') && !window.__originalPrimary.isConnected`),
 	)
@@ -72,14 +72,14 @@ func barePrimaryLoading(t *testing.T, scenario string) {
 	case <-ctx.Done():
 		t.Fatal("held response did not finish")
 	}
-	mustDof(t, ctx, "the superseded response changed the winning page",
+	chromedptest.MustDof(t, ctx, "the superseded response changed the winning page",
 		chromedp.Poll[chromedp.Void](`!document.documentElement.hasAttribute('aria-busy')`),
 		chromedp.Sleep(100*time.Millisecond),
 		chromedp.WaitVisible(chromedp.ID(`#`+winner)),
 	)
 	if scenario == "no-loading" {
 		var fetched bool
-		mustDo(t, ctx, chromedptest.EvalInto(`performance.getEntriesByType('resource').some(entry => /\/runtime\/(loading|envelope)\.js(?:\?|$)/.test(entry.name)) || !!document.querySelector('script[src*="/runtime/loading.js"],script[src*="/runtime/envelope.js"]')`, &fetched))
+		chromedptest.MustDo(t, ctx, chromedptest.EvalInto(`performance.getEntriesByType('resource').some(entry => /\/runtime\/(loading|envelope)\.js(?:\?|$)/.test(entry.name)) || !!document.querySelector('script[src*="/runtime/loading.js"],script[src*="/runtime/envelope.js"]')`, &fetched))
 		if fetched {
 			t.Fatal("a layout without Loading fetched a loading or envelope module")
 		}
@@ -122,13 +122,13 @@ func barePrimaryServer(t *testing.T, loading string, gate, started, finished cha
 // content, and saves a screenshot when GOFASTR_PRIMARY_VISUAL_DIR is set.
 func barePrimaryShowsLoading(t *testing.T, ctx context.Context, scenario string) {
 	t.Helper()
-	mustDof(t, ctx, "held bare-primary navigation never showed its loading content",
+	chromedptest.MustDof(t, ctx, "held bare-primary navigation never showed its loading content",
 		chromedp.Poll[chromedp.Void](`document.getElementById('primary-loading') !== null`, chromedp.WithPollingTimeout(3*time.Second)),
 		chromedp.WaitVisible(chromedp.ID(`primary-loading`)),
 	)
 	if directory := os.Getenv("GOFASTR_PRIMARY_VISUAL_DIR"); directory != "" {
 		var screenshot []byte
-		mustDo(t, ctx, chromedptest.Into(&screenshot, chromedp.FullScreenshot(90)))
+		chromedptest.MustDo(t, ctx, chromedptest.Into(&screenshot, chromedp.FullScreenshot(90)))
 		if err := os.WriteFile(filepath.Join(directory, "primary-"+scenario+".png"), screenshot, 0o600); err != nil {
 			t.Fatal(err)
 		}

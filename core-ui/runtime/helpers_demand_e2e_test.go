@@ -50,14 +50,14 @@ func helpersLoadOnDemand(t *testing.T, name, markup, body string, inserted bool)
 	}
 	url := widgetHelpersServer(t, body)
 	ctx := chromedptest.Context(t)
-	mustDo(t, ctx,
+	chromedptest.MustDo(t, ctx,
 		chromedp.Navigate(url),
 		chromedp.Poll[chromedp.Void](`typeof window.__gofastr?.loadModule === 'function'`),
 	)
 	if inserted {
 		insertHelperMarkup(t, ctx, markup)
 	}
-	mustDof(t, ctx, markup+" did not demand-load helpers", chromedp.Poll[chromedp.Void](`!!window.__gofastr.loadedModules?.widgethelpers`,
+	chromedptest.MustDof(t, ctx, markup+" did not demand-load helpers", chromedp.Poll[chromedp.Void](`!!window.__gofastr.loadedModules?.widgethelpers`,
 		chromedp.WithPollingTimeout(2*time.Second)))
 	if strings.HasPrefix(name, "invalid") {
 		helpersFollowValidity(t, ctx, name)
@@ -70,7 +70,7 @@ func insertHelperMarkup(t *testing.T, ctx context.Context, markup string) {
 	t.Helper()
 	var loaded bool
 	encoded, _ := json.Marshal(markup)
-	mustDo(t, ctx,
+	chromedptest.MustDo(t, ctx,
 		chromedptest.EvalInto(`!!window.__gofastr.loadedModules?.widgethelpers`, &loaded),
 		chromedp.Evaluate[chromedp.Void](`document.querySelector('main').insertAdjacentHTML('beforeend', `+string(encoded)+`)`),
 	)
@@ -89,7 +89,7 @@ func helpersFollowValidity(t *testing.T, ctx context.Context, name string) {
 			t.Fatalf("unmarked sibling disabled=%v, err=%v", disabled, err)
 		}
 	}
-	mustDof(t, ctx, "invalid-state helper did not follow form validity",
+	chromedptest.MustDof(t, ctx, "invalid-state helper did not follow form validity",
 		chromedp.Poll[chromedp.Void](`document.querySelector('button,input[type="image"]').disabled`, chromedp.WithPollingTimeout(2*time.Second)),
 		chromedp.Evaluate[chromedp.Void](`(() => { const field = document.querySelector('input:not([type="image"])'); field.value = 'valid'; field.dispatchEvent(new Event('input', {bubbles:true})); })()`),
 		chromedp.Poll[chromedp.Void](`!document.querySelector('button,input[type="image"]').disabled`, chromedp.WithPollingTimeout(2*time.Second)),

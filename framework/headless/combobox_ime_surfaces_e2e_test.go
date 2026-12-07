@@ -37,7 +37,7 @@ func comboboxIMEKeepsSurface(t *testing.T, surface, composition string, expanded
 	})
 	ctx := behaviorPage(t, server)
 	if surface == "drawer" {
-		run(t, ctx, chromedp.Click(`#open-drawer`), chromedp.WaitVisible(`#surface`))
+		chromedptest.MustDo(t, ctx, chromedp.Click(`#open-drawer`), chromedp.WaitVisible(`#surface`))
 	}
 	if !pollTrue(ctx, comboboxLoaded) {
 		t.Fatal("combobox module did not load")
@@ -46,7 +46,7 @@ func comboboxIMEKeepsSurface(t *testing.T, surface, composition string, expanded
 		t.Fatal("disclosure module did not load")
 	}
 	var intact bool
-	run(t, ctx,
+	chromedptest.MustDo(t, ctx,
 		chromedp.Focus(`#ime`),
 		chromedptest.EvalInto(fmt.Sprintf(`(() => {
 			const input = document.getElementById('ime'), list = document.getElementById('ime-listbox');
@@ -60,7 +60,7 @@ func comboboxIMEKeepsSurface(t *testing.T, surface, composition string, expanded
 	if !intact {
 		t.Fatal("IME Escape closed the enclosing surface or changed the combobox")
 	}
-	run(t, ctx,
+	chromedptest.MustDo(t, ctx,
 		chromedp.Evaluate[chromedp.Void](`document.getElementById('ime').value = ''; document.getElementById('ime').focus();`),
 		chromedp.KeyEvent(kb.ArrowDown), chromedp.KeyEvent(kb.Escape),
 		chromedp.Poll[chromedp.Void](`document.getElementById('ime').getAttribute('aria-expanded') === 'false' && !!document.getElementById('surface')`),

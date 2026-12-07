@@ -206,7 +206,7 @@ func checkPaletteBounds(t *testing.T, ctx context.Context, heightBudget float64)
 		ListboxClientH int64   `json:"listboxClientH"`
 		Options        int64   `json:"options"`
 	}
-	run(t, ctx, chromedptest.EvalInto(`(() => {
+	chromedptest.MustDo(t, ctx, chromedptest.EvalInto(`(() => {
 		const pal = document.querySelector('[data-cui-comp="ui-cmd-palette"]');
 		const r = pal.getBoundingClientRect();
 		const input = document.getElementById('command-palette-input').getBoundingClientRect();
@@ -263,7 +263,7 @@ func checkPaletteTailReachable(t *testing.T, ctx context.Context) {
 		ListBottom float64 `json:"listBottom"`
 		LastLabel  string  `json:"lastLabel"`
 	}
-	run(t, ctx, chromedptest.EvalInto(`(() => {
+	chromedptest.MustDo(t, ctx, chromedptest.EvalInto(`(() => {
 		const list = document.getElementById('command-palette-input-listbox');
 		list.scrollTop = list.scrollHeight;
 		const lb = list.getBoundingClientRect();
@@ -286,7 +286,7 @@ func checkPaletteTailReachable(t *testing.T, ctx context.Context) {
 func savePaletteShot(t *testing.T, ctx context.Context, name string) {
 	t.Helper()
 	var shot []byte
-	run(t, ctx, chromedptest.Into(&shot, chromedp.FullScreenshot(100)))
+	chromedptest.MustDo(t, ctx, chromedptest.Into(&shot, chromedp.FullScreenshot(100)))
 	if len(shot) == 0 {
 		t.Fatal("empty screenshot")
 	}
@@ -435,7 +435,7 @@ func TestCommandPaletteStaticFilteringPaintsOnlyMatchesChromium(t *testing.T) {
 	// A catalog pointing at an unserved URL once left every palette test
 	// running with no CSS at all, invisible to every other assertion.
 	var sheetRules int64
-	run(t, ctx, chromedptest.EvalInto(`(() => {
+	chromedptest.MustDo(t, ctx, chromedptest.EvalInto(`(() => {
 		const link = document.querySelector('link[data-cui-style="ui-cmd-palette"]');
 		return (link && link.sheet) ? link.sheet.cssRules.length : -1;
 	})()`, &sheetRules))
@@ -444,7 +444,7 @@ func TestCommandPaletteStaticFilteringPaintsOnlyMatchesChromium(t *testing.T) {
 	}
 
 	// "command 05" matches Command 050–059: 10 of 80 options.
-	run(t, ctx,
+	chromedptest.MustDo(t, ctx,
 		chromedp.SendKeys(chromedp.ID(`command-palette-input`), "command 05"),
 		chromedp.Sleep(300*time.Millisecond),
 	)
@@ -470,13 +470,13 @@ func TestCommandPaletteStaticFilteringPaintsOnlyMatchesChromium(t *testing.T) {
 		FirstPainted string `json:"firstPainted"`
 		LastPainted  string `json:"lastPainted"`
 	}
-	run(t, ctx, chromedptest.EvalInto(measure, &m))
+	chromedptest.MustDo(t, ctx, chromedptest.EvalInto(measure, &m))
 	t.Logf("filter \"command 05\": total=%d hiddenAttr=%d painted=%d first=%q last=%q",
 		m.Total, m.HiddenAttr, m.Painted, m.FirstPainted, m.LastPainted)
 
 	shot := func(name string) {
 		var png []byte
-		run(t, ctx, chromedptest.Into(&png, chromedp.FullScreenshot(100)))
+		chromedptest.MustDo(t, ctx, chromedptest.Into(&png, chromedp.FullScreenshot(100)))
 		out := "/tmp/gofastr-palette-filter-" + name + ".png"
 		if err := os.WriteFile(out, png, 0o644); err != nil {
 			t.Fatalf("save screenshot: %v", err)
@@ -504,13 +504,13 @@ func TestCommandPaletteStaticFilteringPaintsOnlyMatchesChromium(t *testing.T) {
 	// options inside @media (pointer: coarse). If the [hidden] guard
 	// doesn't out-specify THAT rule too, phones filter nothing while
 	// desktop works.
-	run(t, ctx,
+	chromedptest.MustDo(t, ctx,
 		chromedp.Func(func(ctx context.Context, _ *chromedp.Target) error {
 			return chromedp.Do(ctx, chromedptest.Send(emulation.SetEmulatedMedia, emulation.SetEmulatedMediaParams{Features: []*emulation.MediaFeature{{Name: "pointer", Value: "coarse"}}}))
 		}),
 		chromedp.Sleep(150*time.Millisecond),
 	)
-	run(t, ctx, chromedptest.EvalInto(measure, &m))
+	chromedptest.MustDo(t, ctx, chromedptest.EvalInto(measure, &m))
 	shot("coarse")
 	if m.Painted != 10 {
 		t.Errorf("coarse pointer (touch) must also leave 10 painted rows, got %d — the @media (pointer: coarse) display:flex rule beats the [hidden] guard", m.Painted)

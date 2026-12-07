@@ -35,7 +35,7 @@ func TestProgrammaticNavigationLeavesFocusRingToBrowser(t *testing.T) {
 func programmaticNavFocusRing(t *testing.T, plain bool) {
 	r := newDoubleClickRig(t, false, plain)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
-	mustDof(t, ctx, "mouse leg",
+	chromedptest.MustDof(t, ctx, "mouse leg",
 		chromedp.Navigate(r.srv.URL+"/"),
 		chromedp.WaitVisible(chromedp.ID(`goA`)),
 		chromedp.Evaluate[chromedp.Void](`(() => {
@@ -61,7 +61,7 @@ func programmaticNavFocusRing(t *testing.T, plain bool) {
 	if ring {
 		t.Error("a mouse-started programmatic navigation painted the focus ring on the swapped region")
 	}
-	mustDof(t, ctx, "keyboard leg",
+	chromedptest.MustDof(t, ctx, "keyboard leg",
 		chromedp.Focus(chromedp.ID(`prog`)),
 		chromedp.KeyEvent(kb.Enter),
 	)

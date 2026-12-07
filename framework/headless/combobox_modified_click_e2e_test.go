@@ -25,7 +25,7 @@ func TestComboboxMiddleClickOpensTab(t *testing.T) {
 		t.Fatal("combobox module did not load")
 	}
 	var point struct{ X, Y float64 }
-	run(t, ctx,
+	chromedptest.MustDo(t, ctx,
 		chromedp.Click(chromedp.ID(`links`)),
 		chromedp.Evaluate[chromedp.Void](`window.picks = 0; window.__gofastr.navigate = () => window.picks++;`),
 		chromedptest.EvalInto(`(() => { const box = document.querySelector('#links-listbox [role="option"] span').getBoundingClientRect(); return {X: box.x + box.width / 2, Y: box.y + box.height / 2}; })()`, &point),
@@ -34,7 +34,7 @@ func TestComboboxMiddleClickOpensTab(t *testing.T) {
 	waitCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	opened := watchOpenedTarget(waitCtx, server.srv.URL+"/birch?view=tree#leaves")
-	run(t, ctx, chromedp.Func(func(ctx context.Context, _ *chromedp.Target) error {
+	chromedptest.MustDo(t, ctx, chromedp.Func(func(ctx context.Context, _ *chromedp.Target) error {
 		return middleClickAt(ctx, point.X, point.Y)
 	}))
 	select {
@@ -50,11 +50,11 @@ func TestComboboxMiddleClickOpensTab(t *testing.T) {
 		t.Fatal("middle-click did not open the option destination")
 	}
 	var untouched bool
-	run(t, ctx, chromedptest.EvalInto(`window.picks === 0 && document.getElementById('links').value === '' && document.activeElement.id === 'links' && document.querySelector('#links-listbox a[role="option"]').tabIndex === -1`, &untouched))
+	chromedptest.MustDo(t, ctx, chromedptest.EvalInto(`window.picks === 0 && document.getElementById('links').value === '' && document.activeElement.id === 'links' && document.querySelector('#links-listbox a[role="option"]').tabIndex === -1`, &untouched))
 	if !untouched {
 		t.Fatal("native navigation picked a value or moved combobox focus")
 	}
-	run(t, ctx, chromedp.KeyEvent(kb.ArrowDown), chromedp.KeyEvent(kb.Enter), chromedp.Poll[chromedp.Void](`window.picks === 1 && document.getElementById('links').value === 'Birch'`))
+	chromedptest.MustDo(t, ctx, chromedp.KeyEvent(kb.ArrowDown), chromedp.KeyEvent(kb.Enter), chromedp.Poll[chromedp.Void](`window.picks === 1 && document.getElementById('links').value === 'Birch'`))
 }
 
 // screenshotComboboxLinks saves the page as combobox-links.png in
@@ -66,7 +66,7 @@ func screenshotComboboxLinks(t *testing.T, ctx context.Context) {
 		return
 	}
 	var image []byte
-	run(t, ctx, chromedptest.Into(&image, chromedp.FullScreenshot(90)))
+	chromedptest.MustDo(t, ctx, chromedptest.Into(&image, chromedp.FullScreenshot(90)))
 	if err := os.WriteFile(filepath.Join(directory, "combobox-links.png"), image, 0600); err != nil {
 		t.Fatal(err)
 	}

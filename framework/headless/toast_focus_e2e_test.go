@@ -34,18 +34,18 @@ func toastDismissRestoresFocus(t *testing.T, control string, testCase toastFocus
 			w.WriteHeader(http.StatusNoContent)
 		})
 	}))
-	run(t, ctx, chromedptest.Send(emulation.SetFocusEmulationEnabled, emulation.SetFocusEmulationEnabledParams{Enabled: true}))
+	chromedptest.MustDo(t, ctx, chromedptest.Send(emulation.SetFocusEmulationEnabled, emulation.SetFocusEmulationEnabledParams{Enabled: true}))
 	if !pollTrue(ctx, controlsLoadedExpr(FeedbackBehaviorName)) {
 		t.Fatal("feedback did not load")
 	}
-	run(t, ctx, chromedp.Evaluate[chromedp.Void](`document.getElementById('origin').focus();
+	chromedptest.MustDo(t, ctx, chromedp.Evaluate[chromedp.Void](`document.getElementById('origin').focus();
 		window.__firstToast = window.__gofastr.toast({title:'First', ttl:60000, action:{label:'Undo', attrs:{'data-cui-rpc':'/undo'}}});
 		window.__firstRow = document.querySelector('[data-hui-toast-id="' + window.__firstToast + '"]');
 		window.__firstTimer = window.__gofastr._toastTimers.get(window.__firstToast);`))
 	if testCase.neighbor {
-		run(t, ctx, chromedp.Evaluate[chromedp.Void](`window.__nextToast = window.__gofastr.toast({title:'Next'});`))
+		chromedptest.MustDo(t, ctx, chromedp.Evaluate[chromedp.Void](`window.__nextToast = window.__gofastr.toast({title:'Next'});`))
 	}
-	run(t, ctx,
+	chromedptest.MustDo(t, ctx,
 		chromedp.Evaluate[chromedp.Void](`window.__firstRow.querySelector('[data-hui-toast-`+control+`]').focus()`),
 		chromedp.KeyEvent("\r"),
 	)

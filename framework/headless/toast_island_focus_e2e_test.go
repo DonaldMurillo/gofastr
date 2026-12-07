@@ -45,11 +45,11 @@ func islandToastReturnsFocus(t *testing.T, test islandToastCase) {
 	})
 	t.Cleanup(func() { close(release) })
 	ctx := behaviorPage(t, server)
-	run(t, ctx, chromedptest.Send(emulation.SetFocusEmulationEnabled, emulation.SetFocusEmulationEnabledParams{Enabled: true}))
+	chromedptest.MustDo(t, ctx, chromedptest.Send(emulation.SetFocusEmulationEnabled, emulation.SetFocusEmulationEnabledParams{Enabled: true}))
 	if !pollTrue(ctx, controlsLoadedExpr(FeedbackBehaviorName)) {
 		t.Fatal("feedback did not load")
 	}
-	run(t, ctx,
+	chromedptest.MustDo(t, ctx,
 		chromedp.Evaluate[chromedp.Void](`document.getElementById('origin').focus(); document.querySelector('#server-toast [data-hui-toast-dismiss]').focus()`),
 		chromedp.KeyEvent("\r"),
 	)
@@ -57,7 +57,7 @@ func islandToastReturnsFocus(t *testing.T, test islandToastCase) {
 	want := "origin"
 	if test.moveFocus {
 		want = "other"
-		run(t, ctx, chromedp.Evaluate[chromedp.Void](`document.getElementById('other').focus()`))
+		chromedptest.MustDo(t, ctx, chromedp.Evaluate[chromedp.Void](`document.getElementById('other').focus()`))
 	}
 	release <- struct{}{}
 	if test.refuse {

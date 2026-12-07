@@ -364,7 +364,7 @@ func TestPartsAreSeparateRequestsWithBodies(t *testing.T) {
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
 	nl := newNetLog(ctx, t)
 
-	mustDof(t, ctx, "navigate",
+	chromedptest.MustDof(t, ctx, "navigate",
 		chromedp.Navigate(s.srv.URL+"/"),
 		chromedptest.Send(network.Enable, network.EnableParams{}),
 		chromedp.WaitVisible(chromedp.ID(`goA`)),
@@ -923,7 +923,7 @@ func runPartReset(t *testing.T, ok bool) *partsSite {
 	s.setPartResp("/a|aside", partResetAnswer)
 	s.setPartResp("/a|rail", partResetAnswer)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
-	mustDof(t, ctx, "navigate",
+	chromedptest.MustDof(t, ctx, "navigate",
 		chromedp.Navigate(s.srv.URL+"/"),
 		chromedp.WaitVisible(chromedp.ID(`goA`)),
 	)

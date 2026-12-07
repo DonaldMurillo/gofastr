@@ -31,7 +31,7 @@ func fallbackToastUsesRoleOnly(test *testing.T, blocked bool) {
 		HasLive bool   `json:"hasLive"`
 	}
 	var loaded bool
-	mustDo(test, ctx,
+	chromedptest.MustDo(test, ctx,
 		chromedp.Navigate(base),
 		chromedp.Click(chromedp.ID(`notify`)),
 		chromedp.Poll[chromedp.Void](`document.querySelector('[data-cui-toast-fallback]')?.children.length === 6`),
@@ -104,17 +104,17 @@ func TestSignalRolesAvoidDuplicateLive(test *testing.T) {
 		<span id="html" data-cui-signal="html" data-cui-signal-mode="html">0</span>
 		</main><script src="/__gofastr/runtime.js"></script></body></html>`, nil)
 	ctx := chromedptest.Context(test)
-	mustDo(test, ctx, chromedp.Navigate(base))
+	chromedptest.MustDo(test, ctx, chromedp.Navigate(base))
 	for _, path := range []string{"/", "/next"} {
 		if path != "/" {
-			mustDo(test, ctx,
+			chromedptest.MustDo(test, ctx,
 				chromedp.Evaluate[chromedp.Void](`window.__signalBeforeNav = document.getElementById('plain')`),
 				chromedp.Evaluate[chromedp.Void](`window.__gofastr.navigate('/next')`),
 				chromedp.Poll[chromedp.Void](`location.pathname === '/next' && document.getElementById('plain') !== window.__signalBeforeNav`),
 			)
 		}
 		var nodes []signalNode
-		mustDo(test, ctx,
+		chromedptest.MustDo(test, ctx,
 			chromedp.Poll[chromedp.Void](`document.getElementById('plain')?.getAttribute('aria-atomic') === 'true'`),
 			chromedptest.EvalInto(`Array.from(document.querySelectorAll('[data-cui-signal]'), node => ({
 				id: node.id, role: node.getAttribute('role') || '',

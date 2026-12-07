@@ -271,7 +271,7 @@ type ngBlocked struct {
 
 func ngRun(t *testing.T, ctx context.Context, actions ...chromedp.Action[chromedp.Void]) {
 	t.Helper()
-	mustDof(t, ctx, "chromedp", actions...)
+	chromedptest.MustDof(t, ctx, "chromedp", actions...)
 }
 
 func ngEval(t *testing.T, ctx context.Context, js string, out any) {

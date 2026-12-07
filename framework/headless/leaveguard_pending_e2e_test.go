@@ -44,13 +44,13 @@ func guardStopsPendingPaneMount(t *testing.T, accept bool) {
 	if !pollTrue(ctx, `!!window.__gofastr.loadedModules.intercept`) {
 		t.Fatal("intercept module did not load")
 	}
-	run(t, ctx, chromedp.Click(chromedp.ID(`open`)), leaveGuardEdit(`#gf-name`, "edited"), chromedp.Evaluate[chromedp.Void](`
+	chromedptest.MustDo(t, ctx, chromedp.Click(chromedp.ID(`open`)), leaveGuardEdit(`#gf-name`, "edited"), chromedp.Evaluate[chromedp.Void](`
 		document.getElementById('gf-name').dispatchEvent(new Event('input',{bubbles:true}));
 		const original = window.__gofastr.fetch;
 		window.__gofastr.fetch = async (...args) => { const response = await original(...args); if(args[0] === '/new') window.__overlayAnswered = true; return response; };
 		document.getElementById('new').click();`))
 	waitSignal(t, started, 4*time.Second, "pending pane request never started")
-	run(t, ctx, chromedp.Click(chromedp.ID(`page`)))
+	chromedptest.MustDo(t, ctx, chromedp.Click(chromedp.ID(`page`)))
 	if !pollTrue(ctx, `!!document.querySelector('body > dialog[open]')`) {
 		t.Fatal("query move did not open the discard dialog")
 	}
@@ -59,7 +59,7 @@ func guardStopsPendingPaneMount(t *testing.T, accept bool) {
 		t.Fatal("pending pane response never arrived")
 	}
 	var mounted bool
-	run(t, ctx, chromedp.Sleep(150*time.Millisecond), chromedptest.EvalInto(`!!document.getElementById('pending-pane')`, &mounted))
+	chromedptest.MustDo(t, ctx, chromedp.Sleep(150*time.Millisecond), chromedptest.EvalInto(`!!document.getElementById('pending-pane')`, &mounted))
 	if mounted {
 		t.Fatal("pending overlay mounted behind the discard dialog")
 	}
@@ -67,7 +67,7 @@ func guardStopsPendingPaneMount(t *testing.T, accept bool) {
 	if accept {
 		part, want = "accept-danger", `location.search === '?page=2' && !!document.getElementById('next-page') && document.querySelectorAll('#cui-intercept > *').length === 1`
 	}
-	run(t, ctx, leaveDialogClick(part))
+	chromedptest.MustDo(t, ctx, leaveDialogClick(part))
 	if !pollTrue(ctx, want) {
 		t.Fatal("dialog replay lost its original pane scope")
 	}

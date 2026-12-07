@@ -121,7 +121,7 @@ func TestInterceptDrawersStackOverlapped(t *testing.T) {
 	const probe = interceptStackProbe
 	var got interceptStackBoxes
 	var shot []byte
-	run(t, ctx,
+	chromedptest.MustDo(t, ctx,
 		chromedptest.EvalInto(probe, &got),
 		chromedptest.Into(&shot, chromedp.CaptureScreenshot()),
 	)
@@ -143,7 +143,7 @@ func TestInterceptDrawersStackOverlapped(t *testing.T) {
 	checkStackDimming(t, shot, got)
 	interceptStackShots(t, ctx, "")
 
-	run(t, ctx, chromedp.EmulateViewport(390, 844), chromedptest.EvalInto(probe, &got))
+	chromedptest.MustDo(t, ctx, chromedp.EmulateViewport(390, 844), chromedptest.EvalInto(probe, &got))
 	for i, l := range got.Layers {
 		if l.L != 0 || l.W != got.VW || l.B != got.VH {
 			t.Errorf("phone layer %d is not a full-width sheet at the bottom edge: %+v (viewport %.0fx%.0f)", i+1, l, got.VW, got.VH)

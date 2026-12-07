@@ -4,6 +4,7 @@ package headless
 // the stepper's to what the input accepts.
 
 import (
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 	"testing"
 
 	"github.com/chromedp/chromedp"
@@ -55,23 +56,23 @@ window.requestAnimationFrame = callback => window.__counterFrames.push({callback
 	}
 	t.Log("module loaded: shows|holds 10|10; first animation frame queued, not run")
 	if testCase.firstFrame {
-		run(t, ctx, chromedp.Evaluate[chromedp.Void](`window.__counterFrames.splice(0).forEach(frame => frame.callback(frame.requested))`))
+		chromedptest.MustDo(t, ctx, chromedp.Evaluate[chromedp.Void](`window.__counterFrames.splice(0).forEach(frame => frame.callback(frame.requested))`))
 		if got := evalString(t, ctx, read); got != "0|10" {
 			t.Fatalf("the first frame shows|holds %q, want 0|10", got)
 		}
 		t.Log("first animation frame: shows|holds 0|10")
 	}
-	run(t, ctx, chromedp.Evaluate[chromedp.Void](`window.__gofastr.setSignal('seats', `+testCase.liveValue+`)`))
+	chromedptest.MustDo(t, ctx, chromedp.Evaluate[chromedp.Void](`window.__gofastr.setSignal('seats', `+testCase.liveValue+`)`))
 	want := testCase.liveValue + "|" + testCase.liveValue
 	if got := evalString(t, ctx, read); got != want {
 		t.Fatalf("the live write shows|holds %q, want %s", got, want)
 	}
 	t.Logf("live write before queued frame: shows|holds %s", want)
-	run(t, ctx, chromedp.Evaluate[chromedp.Void](`window.__counterFrames.splice(0).forEach(frame => frame.callback(frame.requested + 1200))`))
+	chromedptest.MustDo(t, ctx, chromedp.Evaluate[chromedp.Void](`window.__counterFrames.splice(0).forEach(frame => frame.callback(frame.requested + 1200))`))
 	if got := evalString(t, ctx, read); got != want {
 		t.Fatalf("after the queued frame the counter shows|holds %q, want %s", got, want)
 	}
-	run(t, ctx, chromedp.Evaluate[chromedp.Void](`window.__gofastr._moduleScanners['headless-controls'](document)`))
+	chromedptest.MustDo(t, ctx, chromedp.Evaluate[chromedp.Void](`window.__gofastr._moduleScanners['headless-controls'](document)`))
 	if got := evalString(t, ctx, queued); got != "0" {
 		t.Fatalf("a rescan queued %s animation frames, want 0", got)
 	}

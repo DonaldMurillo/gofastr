@@ -39,7 +39,7 @@ func TestFillErrorContainedToOutlet(t *testing.T) {
 // that the screen renders, only the aside degrades, and no toast or
 // hostile text shows.
 func fillErrorContained(t *testing.T, ctx context.Context, base, route, screen, aside string) {
-	labDo(t, ctx, "navigate home",
+	chromedptest.MustDof(t, ctx, "navigate home",
 		chromedptest.Send(page.BringToFront, cdp.Empty{}),
 		chromedp.Navigate(base+"/"),
 		chromedp.WaitVisible(chromedp.CSS(`#lab-SCREEN-HOME`)),

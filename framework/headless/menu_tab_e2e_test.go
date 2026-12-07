@@ -1,6 +1,7 @@
 package headless
 
 import (
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 	"strconv"
 	"testing"
 
@@ -66,7 +67,7 @@ func menuTabCloses(t *testing.T, tc menuTabCase, back bool) {
 	if tc.trigger != "" {
 		trigger = `#cmds-trigger`
 	}
-	run(t, ctx,
+	chromedptest.MustDo(t, ctx,
 		chromedp.Focus(chromedp.CSS(trigger)),
 		chromedp.KeyEvent(kb.Enter),
 	)
@@ -86,7 +87,7 @@ func menuTabCloses(t *testing.T, tc menuTabCase, back bool) {
 	if back {
 		tab = chromedp.KeyEvent(kb.Tab, chromedp.KeyModifiers(chromedp.ModifierShift))
 	}
-	run(t, ctx, tab)
+	chromedptest.MustDo(t, ctx, tab)
 	if !pollTrue(ctx, `!document.querySelector('details[data-hui-menu="cmds"]').open`) {
 		t.Fatalf("the menu stayed open after the key; focus is on %q", evalString(t, ctx, focused))
 	}

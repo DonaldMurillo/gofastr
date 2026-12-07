@@ -47,12 +47,12 @@ func trapHiddenByBreakpointLetsGo(t *testing.T, observer bool) {
 	b := startBehaviorServer(t, body)
 	ctx := behaviorBrowserCtx(t)
 	if !observer {
-		run(t, ctx, chromedp.Func(func(ctx context.Context, _ *chromedp.Target) error {
+		chromedptest.MustDo(t, ctx, chromedp.Func(func(ctx context.Context, _ *chromedp.Target) error {
 			_, err := chromedp.Call(ctx, page.AddScriptToEvaluateOnNewDocument, page.AddScriptToEvaluateOnNewDocumentParams{Source: `Object.defineProperty(window, 'ResizeObserver', { value: undefined, configurable: true });`})
 			return err
 		}))
 	}
-	run(t, ctx,
+	chromedptest.MustDo(t, ctx,
 		chromedptest.Send(emulation.SetDeviceMetricsOverride, emulation.SetDeviceMetricsOverrideParams{Width: 400, Height: 800, DeviceScaleFactor: 1, Mobile: false}),
 		chromedp.Navigate(b.srv.URL+"/"),
 		chromedp.WaitVisible(chromedp.ID(`ready`)),
@@ -65,7 +65,7 @@ func trapHiddenByBreakpointLetsGo(t *testing.T, observer bool) {
 	}
 	// A body-level region beside the page, as the toast stack is.
 	const armed = `document.getElementById('menu').open && document.getElementById('region').hasAttribute('inert')`
-	run(t, ctx,
+	chromedptest.MustDo(t, ctx,
 		chromedp.Evaluate[chromedp.Void](`(() => { const r = document.createElement('div'); r.id = 'region'; r.innerHTML = '<button id="dismiss" type="button">Dismiss</button>'; document.body.appendChild(r); })()`),
 		chromedp.Click(chromedp.CSS(`#menu > summary`)),
 	)
@@ -74,7 +74,7 @@ func trapHiddenByBreakpointLetsGo(t *testing.T, observer bool) {
 	}
 
 	// The viewport widens past the breakpoint: the menu is no longer drawn.
-	run(t, ctx, chromedptest.Send(emulation.SetDeviceMetricsOverride, emulation.SetDeviceMetricsOverrideParams{Width: 1000, Height: 800, DeviceScaleFactor: 1, Mobile: false}))
+	chromedptest.MustDo(t, ctx, chromedptest.Send(emulation.SetDeviceMetricsOverride, emulation.SetDeviceMetricsOverrideParams{Width: 1000, Height: 800, DeviceScaleFactor: 1, Mobile: false}))
 	if !pollTrue(ctx, `getComputedStyle(document.getElementById('menu')).display === 'none'`) {
 		t.Fatal("setup: the wide viewport did not hide the menu")
 	}
@@ -83,7 +83,7 @@ func trapHiddenByBreakpointLetsGo(t *testing.T, observer bool) {
 		t.Fatal("the trap disclosure stopped being drawn and, with no key pressed, it is still open or the body-level region is still inert")
 	}
 
-	run(t, ctx,
+	chromedptest.MustDo(t, ctx,
 		chromedp.Evaluate[chromedp.Void](`document.activeElement && document.activeElement.blur()`),
 		chromedp.KeyEvent(kb.Tab),
 	)
@@ -102,7 +102,7 @@ func trapHiddenByBreakpointLetsGo(t *testing.T, observer bool) {
 
 	// Narrow again: the menu is back, closed, and opening it traps
 	// the page as before (the release left nothing half-armed).
-	run(t, ctx,
+	chromedptest.MustDo(t, ctx,
 		chromedptest.Send(emulation.SetDeviceMetricsOverride, emulation.SetDeviceMetricsOverrideParams{Width: 400, Height: 800, DeviceScaleFactor: 1, Mobile: false}),
 		chromedp.WaitVisible(chromedp.CSS(`#menu > summary`)),
 		chromedp.Click(chromedp.CSS(`#menu > summary`)),
@@ -110,7 +110,7 @@ func trapHiddenByBreakpointLetsGo(t *testing.T, observer bool) {
 	if !pollTrue(ctx, armed) {
 		t.Fatal("back on the narrow viewport, opening the menu did not trap the page again")
 	}
-	run(t, ctx, chromedp.Click(chromedp.CSS(`#menu > summary`)))
+	chromedptest.MustDo(t, ctx, chromedp.Click(chromedp.CSS(`#menu > summary`)))
 	if !pollTrue(ctx, free) {
 		t.Fatal("closing the re-opened menu left the page inert")
 	}

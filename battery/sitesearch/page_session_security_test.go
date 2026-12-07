@@ -45,7 +45,7 @@ func keepsFreshSession(t *testing.T, withMeta bool) {
 	if withMeta {
 		metaSetup += `document.head.appendChild(Object.assign(document.createElement('meta'), {name: 'gofastr-sse', content: '/__gofastr/sse?session=initial'}));`
 	}
-	mustDo(t, ctx,
+	chromedptest.MustDo(t, ctx,
 		chromedp.Navigate(server.URL+"/search"),
 		chromedp.Poll[chromedp.Void](`!!window.__gofastr?.loadedModules?.['sitesearch-page']`, chromedp.WithPollingTimeout(10*time.Second)),
 		chromedp.Evaluate[chromedp.Void](metaSetup+sessionSpy),
@@ -57,7 +57,7 @@ func keepsFreshSession(t *testing.T, withMeta bool) {
 	unblock()
 	var token string
 	var invalidations []string
-	mustDo(t, ctx,
+	chromedptest.MustDo(t, ctx,
 		chromedp.Poll[chromedp.Void](`window.received.includes('val')`),
 		chromedptest.EvalInto(`document.querySelector('meta[name="gofastr-sse"]')?.content || ''`, &token),
 		chromedptest.EvalInto(`window.invalidations`, &invalidations),

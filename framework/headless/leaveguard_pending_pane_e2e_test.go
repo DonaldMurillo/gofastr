@@ -42,7 +42,7 @@ func paneDeclineDropsPendingReply(t *testing.T, action, reply string) {
 	})
 	t.Cleanup(unblock)
 	ctx := behaviorPage(t, server)
-	run(t, ctx,
+	chromedptest.MustDo(t, ctx,
 		chromedp.Poll[chromedp.Void](`!!window.__gofastr?.loadedModules?.intercept`),
 		chromedp.Click(chromedp.ID(`open`)),
 		chromedp.Poll[chromedp.Void](`!!document.getElementById('gf-name') && !!window.__gofastr.loadedModules['headless-leaveguard']`),
@@ -54,19 +54,19 @@ func paneDeclineDropsPendingReply(t *testing.T, action, reply string) {
 	if action == "return" {
 		gesture = `window.__gofastr._interceptReturn('/', document.getElementById('gf-name'))`
 	}
-	run(t, ctx,
+	chromedptest.MustDo(t, ctx,
 		leaveGuardEdit(`#gf-name`, "unsaved"),
 		chromedp.Evaluate[chromedp.Void](gesture),
 		chromedp.Poll[chromedp.Void](`!!document.querySelector('body > dialog[open]')`),
 	)
 	unblock()
-	run(t, ctx, chromedp.Poll[chromedp.Void](`window.replySeen === true`))
+	chromedptest.MustDo(t, ctx, chromedp.Poll[chromedp.Void](`window.replySeen === true`))
 	var intact bool
-	run(t, ctx, chromedptest.EvalInto(`!document.getElementById('late-pane') && !!document.getElementById('gf-name') && document.getElementById('gf-name').value === 'unsaved'`, &intact))
+	chromedptest.MustDo(t, ctx, chromedptest.EvalInto(`!document.getElementById('late-pane') && !!document.getElementById('gf-name') && document.getElementById('gf-name').value === 'unsaved'`, &intact))
 	if !intact {
 		t.Error("pending reply replaced or covered the guarded pane while its dialog was open")
 	}
-	run(t, ctx, leaveDialogClick("accept-danger"))
+	chromedptest.MustDo(t, ctx, leaveDialogClick("accept-danger"))
 	if !pollTrue(ctx, `location.pathname === '/' && !document.getElementById('cui-intercept')`) {
 		t.Error("Discard did not close the captured pane and return to the page")
 	}

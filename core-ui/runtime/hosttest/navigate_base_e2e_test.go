@@ -19,7 +19,7 @@ func TestNavigateRespectsDocumentBase(t *testing.T) {
 func navigateRespectsDocumentBase(t *testing.T, base string) {
 	server := comboboxLinkSite(t, "ssr", "", "")
 	ctx := comboboxLinkPage(t, server, "ssr", "")
-	run(t, ctx,
+	chromedptest.MustDo(t, ctx,
 		chromedp.Navigate(server.URL+"/?view=tree"),
 		chromedp.Poll[chromedp.Void](`!!window.__gofastr?.navigate`),
 		chromedp.Evaluate[chromedp.Void](fmt.Sprintf(`const base = document.createElement('base'); base.href = %q; document.head.prepend(base)`, base)),
@@ -27,7 +27,7 @@ func navigateRespectsDocumentBase(t *testing.T, base string) {
 	recordComboboxHistory(t, ctx)
 	var expected string
 	var destination string
-	run(t, ctx,
+	chromedptest.MustDo(t, ctx,
 		chromedptest.EvalInto(`new URL('?view=tree', document.baseURI).href`, &expected),
 		chromedptest.EvalInto(`__gofastr.navigate('?view=tree'); location.href`, &destination),
 	)
@@ -35,7 +35,7 @@ func navigateRespectsDocumentBase(t *testing.T, base string) {
 		t.Fatalf("navigate with base=%q left %q, want %q", base, destination, expected)
 	}
 	var pushes int
-	run(t, ctx,
+	chromedptest.MustDo(t, ctx,
 		chromedp.Poll[chromedp.Void](`navEvents === 1 && !!document.querySelector('#leaves,#needles')`),
 		chromedptest.EvalInto(`__gofastr.navigate('?view=tree'); historyPushes`, &pushes),
 	)

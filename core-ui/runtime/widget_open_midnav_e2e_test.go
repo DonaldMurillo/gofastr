@@ -93,7 +93,7 @@ func midNavOpenCase(t *testing.T, held string, modal bool) {
 		t.Fatalf("an open issued during the navigation to /b was dropped when /b committed "+
 			"(mounted=%v search=%q who=%q): %v", mounted, search, who, err)
 	}
-	mustDo(t, ctx,
+	chromedptest.MustDo(t, ctx,
 		chromedptest.EvalInto(`!!document.querySelector('[data-cui-widget="late"]') && !!window.__gofastr._widgets.late`, &mounted),
 		chromedptest.EvalInto(`location.pathname + location.search`, &search),
 	)

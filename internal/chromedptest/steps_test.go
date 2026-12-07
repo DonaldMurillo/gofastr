@@ -2,6 +2,9 @@ package chromedptest
 
 import (
 	"errors"
+	"fmt"
+	goruntime "runtime"
+	"strings"
 	"testing"
 
 	"github.com/chromedp/cdproto/emulation"
@@ -74,4 +77,50 @@ func TestStepHelpersStoreValues(t *testing.T) {
 	if missing != "kept" {
 		t.Errorf("a missing attribute changed the destination to %q", missing)
 	}
+}
+
+// TestMustDoStopsOnTheFirstError: MustDo and MustDof run their actions
+// and, when one fails, stop the test with its error, MustDof with what it
+// was doing in front.
+func TestMustDoStopsOnTheFirstError(t *testing.T) {
+	ctx := Context(t)
+	var ran bool
+	MustDo(t, ctx, EvalInto(`true`, &ran))
+	if !ran {
+		t.Fatal("MustDo did not run its action")
+	}
+	fail := EvalInto(`(() => { throw new Error("boom") })()`, nil)
+	for name, run := range map[string]func(testing.TB){
+		"MustDo":  func(tb testing.TB) { MustDo(tb, ctx, fail) },
+		"MustDof": func(tb testing.TB) { MustDof(tb, ctx, "clicking save", fail) },
+	} {
+		rec := &fatalRecorder{TB: t}
+		done := make(chan struct{})
+		go func() { defer close(done); run(rec) }()
+		<-done
+		wantPrefix := map[string]string{"MustDo": "", "MustDof": "clicking save: "}[name]
+		if !rec.failed || !strings.Contains(rec.msg, "boom") || !strings.HasPrefix(rec.msg, wantPrefix) {
+			t.Errorf("%s on a failing action: failed=%v msg=%q", name, rec.failed, rec.msg)
+		}
+	}
+}
+
+// fatalRecorder records Fatal and Fatalf and ends its goroutine, as
+// testing.T does, without failing the real test.
+type fatalRecorder struct {
+	testing.TB
+	failed bool
+	msg    string
+}
+
+func (r *fatalRecorder) Helper() {}
+
+func (r *fatalRecorder) Fatal(args ...any) {
+	r.failed, r.msg = true, fmt.Sprint(args...)
+	goruntime.Goexit()
+}
+
+func (r *fatalRecorder) Fatalf(format string, args ...any) {
+	r.failed, r.msg = true, fmt.Sprintf(format, args...)
+	goruntime.Goexit()
 }

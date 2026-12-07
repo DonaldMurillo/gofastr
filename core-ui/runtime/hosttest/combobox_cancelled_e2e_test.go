@@ -30,7 +30,7 @@ func cancelledComboboxLinkStaysPut(t *testing.T, rows string, signal, absolute b
 	}
 	const option = `#links-listbox a[href="/birch?view=tree#leaves"]`
 	var label string
-	run(t, ctx, chromedptest.EvalInto(fmt.Sprintf(`
+	chromedptest.MustDo(t, ctx, chromedptest.EvalInto(fmt.Sprintf(`
 		const option = document.querySelector('%s');
 		option.setAttribute('href', %q);
 		option.setAttribute('data-cui-push-state', %q);
@@ -50,7 +50,7 @@ func cancelledComboboxLinkStaysPut(t *testing.T, rows string, signal, absolute b
 		Observed     bool
 		Picked       bool
 	}
-	run(t, ctx,
+	chromedptest.MustDo(t, ctx,
 		chromedp.Click(`#links-listbox a[href="`+destination+`"] span`),
 		chromedptest.EvalInto(fmt.Sprintf(`({
 			Path: location.pathname + location.search + location.hash,
