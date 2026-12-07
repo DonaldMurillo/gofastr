@@ -83,7 +83,11 @@ func (s *Server) handleToolsCall(ctx context.Context, req Request) Response {
 	}
 	ctx = context.WithValue(ctx, requestMetaKey{}, meta)
 	if isModern(ctx) {
-		ctx = context.WithValue(ctx, formCallKey{}, formCall{name: params.Name, args: args, meta: params.Meta, responses: params.InputResponses, state: params.RequestState})
+		snapshot, err := json.Marshal(args)
+		if err != nil {
+			return newErrorResponse(req.ID, ErrInvalidParams, "invalid form arguments")
+		}
+		ctx = context.WithValue(ctx, formCallKey{}, formCall{name: params.Name, args: snapshot, meta: params.Meta, responses: params.InputResponses, state: params.RequestState})
 	}
 
 	result, err := s.callTool(ctx, params.Name, args)
