@@ -10,6 +10,15 @@ imports:
     why: authui imports battery/auth to draw the battery's pages through a UIHost, so the battery reaches those pages only through the Pages interface a host sets.
     instead: Let the host pass authui.Pages(host) as AuthConfig.Pages.
 invariants:
+  - id: memory-sessions-refused-on-replicas
+    rule: With a deploy shape of more than one replica, the auth battery refuses every in-memory store at boot (sessions, and the 2FA, passkey, magic-link, email-code, verification and reset stores) even when AllowInMemoryStores is set, since that flag acknowledges a single-node deployment; on a host that scales to zero it warns. A GOFASTR_ROLE=worker process, which resolves no sessions, gets no finding. Init(app) adds the manager with AddDeployShapeChecker, so the check runs whether or not auth is registered as a battery.
+    enforced_by:
+      - test: battery/auth.TestCheckDeployShapeRefusesMemorySessionsOnReplicas
+      - test: battery/auth.TestCheckDeployShapeNamesEveryMemoryStore
+      - test: battery/auth.TestInitAppChecksTheDeployShape
+      - test: battery/auth.TestDeployShapeSeesASessionStoreSwappedInInit
+      - test: battery/auth.TestDeployShapeAcceptsASessionStoreMadeDurableInInit
+      - test: battery/auth.TestCheckDeployShapeSkipsWorkers
   - id: an-unset-password-keeps-the-last-oauth-link
     rule: The entity user store treats a NULL password flag as unset on SQLite and Postgres and refuses to remove the last link from that account.
     enforced_by:

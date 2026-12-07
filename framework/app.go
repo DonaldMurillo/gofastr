@@ -331,6 +331,11 @@ type App struct {
 	roleOpt Role
 	roleSet bool
 
+	deployShapeOpt DeployShape
+	deployShapeSet bool
+	crons          []*cron.Scheduler
+	shapeCheckers  []DeployShapeChecker
+
 	configDiscards []string
 
 	setup SetupRunner
@@ -2108,6 +2113,7 @@ func (a *App) AddCron(s *cron.Scheduler) *App {
 	if mod := a.modules.currentModule(); mod != "" {
 		s.SetGate(a.modules.cronGate(mod))
 	}
+	a.crons = append(a.crons, s)
 	a.OnStart(func(ctx context.Context) error {
 		s.Start(ctx)
 		return nil

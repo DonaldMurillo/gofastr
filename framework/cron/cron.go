@@ -124,6 +124,13 @@ func (s *Scheduler) WithLeaderElection(le LeaderElection) {
 	s.leader = le
 }
 
+// HasLeaderElection reports whether WithLeaderElection installed a lease.
+func (s *Scheduler) HasLeaderElection() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.leader != nil
+}
+
 func (s *Scheduler) runTick(ctx context.Context, now time.Time) bool {
 	w := s.beginWalk()
 	defer w.end()
