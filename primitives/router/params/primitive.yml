@@ -2,6 +2,7 @@ primitive: router.params
 summary: Reading path parameters off a matched request, truncated at any byte the mux could not have routed.
 code:
   - core/router/params.go
+  - internal/routepattern/wildcard.go
 docs:
   - framework/docs/content/core-packages.md
 invariants:
