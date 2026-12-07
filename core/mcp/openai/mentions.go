@@ -33,8 +33,12 @@ func RegisterMentions(s *mcp.Server, cfg MentionsConfig) error {
 		return fmt.Errorf("openai: invalid mentions registration")
 	}
 	input := objectSchema(map[string]any{"query": map[string]any{"type": "string", "maxLength": 512}}, "query")
-	item := map[string]any{"type": "object", "required": []string{"type", "uri", "name"}}
-	output := objectSchema(map[string]any{"items": map[string]any{"type": "array", "items": item}}, "items")
+	item := objectSchema(map[string]any{
+		"type": map[string]any{"type": "string", "enum": []string{"resource_link"}},
+		"uri":  map[string]any{"type": "string"}, "name": map[string]any{"type": "string"},
+		"title": map[string]any{"type": "string"}, "description": map[string]any{"type": "string"}, "mimeType": map[string]any{"type": "string"},
+	}, "type", "uri", "name")
+	output := objectSchema(map[string]any{"items": map[string]any{"type": "array", "items": item, "maxItems": 100}}, "items")
 	meta := map[string]any{"ui": map[string]any{"visibility": []string{"app"}}}
 	err := s.RegisterTool(cfg.SearchTool, "Search resources for composer mentions", input,
 		mentionsHandler(cfg), mcp.WithToolGate(cfg.Gate), mcp.WithToolMeta(meta),
@@ -78,10 +82,19 @@ func mentionResult(found []Mention) (mcp.ToolResult, error) {
 	return mcp.ToolResult{Structured: map[string]any{"items": items}}, nil
 }
 
+// refusedScheme reports schemes that run code or reach local files when a
+// host turns the link into something clickable. url.Parse lowercases the scheme.
+func refusedScheme(scheme string) bool {
+	switch scheme {
+	case "javascript", "vbscript", "data", "blob", "file", "search-ms":
+		return true
+	}
+	return strings.HasPrefix(scheme, "ms-")
+}
+
 func mentionLink(m Mention) (map[string]any, error) {
 	uri, err := url.Parse(m.URI)
-	if err != nil || !uri.IsAbs() || !nonblank(m.URI) || !nonblank(m.Name) ||
-		strings.EqualFold(uri.Scheme, "javascript") || strings.EqualFold(uri.Scheme, "data") {
+	if err != nil || !uri.IsAbs() || !nonblank(m.URI) || !nonblank(m.Name) || refusedScheme(uri.Scheme) {
 		return nil, fmt.Errorf("openai: invalid mention resource link")
 	}
 	item := map[string]any{"type": "resource_link", "uri": m.URI, "name": m.Name}
