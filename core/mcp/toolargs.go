@@ -14,6 +14,8 @@ import (
 )
 
 // ValidateToolArguments checks a value using the same schema subset as tools/call.
+// Values must use the decoded JSON representation: map[string]any for
+// objects and []any for arrays, including nested containers.
 // Applications remain responsible for constraints outside that subset.
 func ValidateToolArguments(schema map[string]any, args map[string]any) error {
 	return validateToolArgs(schema, args)
