@@ -262,9 +262,6 @@ func TestASecondSignalKillsTheGoTestAtOnce(t *testing.T) {
 	interruptTheRunningTest(t, sleeperFixture(onTheBaseline, ignoreSIGINTImports, ignoreSIGINT), "TestASecondSignalKillsTheGoTestAtOnce", syscall.SIGTERM, syscall.SIGTERM)
 }
 
-// interruptTheRunningTest sends mutate each signal, 300ms apart, once the
-// fixture's test binary is running, checks the run ended as an interrupt
-// and nothing else, and returns the GOTMPDIR its go test ran under.
 // interrupted is what interruptTheFixture saw: the GOTMPDIR the go test
 // ran under, and how long mutate took to exit after the last signal.
 type interrupted struct {
@@ -272,6 +269,9 @@ type interrupted struct {
 	took  time.Duration
 }
 
+// interruptTheRunningTest writes the fixture, sends mutate each signal,
+// 300ms apart, once the fixture's test binary is running, and checks the
+// run ended as an interrupt and nothing else.
 func interruptTheRunningTest(t *testing.T, fixtureTest, name string, sigs ...syscall.Signal) interrupted {
 	t.Helper()
 	return interruptTheFixture(t, writeGuardFixture(t, fixtureTest), name, sigs...)
