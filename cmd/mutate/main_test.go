@@ -423,7 +423,7 @@ func TestPackageFilesHandlesANewlineInAFilename(t *testing.T) {
 
 func TestLineFilterTakesOnlyPositiveLineNumbers(t *testing.T) {
 	var lines lineSet
-	if err := lines.Set("3, 12"); err != nil || lines.String() != "3,12" || !lines.selects(12) || lines.selects(4) {
+	if err := lines.Set("3, 12"); err != nil || lines.String() != "3,12" || !lines.selects(12, 12) || lines.selects(4, 4) || !lines.selects(10, 13) || !lines.selects(2, 3) || lines.selects(4, 11) || lines.selects(13, 20) {
 		t.Fatalf("Set(\"3, 12\") = %v, lines %v", err, lines)
 	}
 	for _, bad := range []string{"0", "-2", "x", "3,", ""} {

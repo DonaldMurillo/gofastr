@@ -45,6 +45,7 @@ invariants:
     rule: A step-up accepts only a passkey of the session's account whose whole second of creation ended before the session signed in and that is at least ReauthMinAge old; the options call lists only those (filtered into a new slice, leaving the store's), answers 404 when the account has no passkey and 403 passkey_too_new when it has some but none qualifies, and the step-up judges the same passkey read its other checks use and refuses any other with the same 403 before its signature is checked.
     enforced_by:
       - test: battery/auth.TestPasskeyReauthRefusesNewPasskeys
+      - test: battery/auth.TestPasskeyReauthOptionsTellTooNewFromNone
       - test: battery/auth.TestPasskeyReauthNeedsAPasskeyOlderThanTheSession
       - test: battery/auth.TestReauthLookupErrorFailsClosed
       - test: battery/auth.TestSQLPasskeyKeepsPredateOrder

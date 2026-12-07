@@ -50,17 +50,26 @@ func TestForSeparatesPathsWithOneBlankLine(t *testing.T) {
 }
 
 func TestLintCountsJudgedOnlyInvariants(t *testing.T) {
+	twin := func(job, status string) string {
+		return "  - job: " + job + "\n    why: Not merged yet.\n" + status + "    sites:\n      - path: a/a.go\n        note: one\n      - path: a/b.go\n        note: two\n"
+	}
 	root := fixtureRepo(t, map[string]string{
 		"go.mod":      "module example.test/m\n",
 		"a/a.go":      "package a\n",
+		"a/b.go":      "package a\n",
 		"a/a_test.go": "package a\n\nimport \"testing\"\n\nfunc TestA(t *testing.T) {}\n",
-		"primitives/x/primitive.yml": "primitive: x\nsummary: Does x.\ncode:\n  - a/\ninvariants:\n" +
+		"primitives/x/primitive.yml": "primitive: x\nsummary: Does x.\ncode:\n  - a/\ntwins:\n" +
+			twin("Waiting one", "") + twin("Waiting two", "") + twin("Apart", "    status: apart\n    parity:\n      - a.TestA\n") +
+			"invariants:\n" +
 			"  - id: tested\n    rule: A is tested.\n    enforced_by:\n      - test: a.TestA\n" +
-			"  - id: judged\n    rule: A is judged.\n    judge: Is A wrong?\n",
+			"  - id: judged\n    rule: A is judged.\n    judge: Is A wrong?\n" +
+			"  - id: judged-too\n    rule: A is judged again.\n    judge: Is A still wrong?\n" +
+			"decisions:\n  - id: tested\n    date: 2026-12-07\n    status: accepted\n    decision: Test A.\n    upholds: [tested]\n",
 	})
 	var stdout, stderr bytes.Buffer
-	if code := run(root, []string{"lint"}, strings.NewReader(""), &stdout, &stderr); code != 0 || !strings.Contains(stdout.String(), "2 invariants (1 judged only)") {
-		t.Fatalf("lint: exit %d\n%s%s", code, stdout.String(), stderr.String())
+	want := "primitives: 1 primitives, 3 invariants (2 judged only), 1 decisions, 2 twins left to merge, 1 kept apart: clean\n"
+	if code := run(root, []string{"lint"}, strings.NewReader(""), &stdout, &stderr); code != 0 || stdout.String() != want {
+		t.Fatalf("lint: exit %d, stdout %q, want %q\n%s", code, stdout.String(), want, stderr.String())
 	}
 }
 
