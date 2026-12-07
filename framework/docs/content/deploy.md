@@ -107,7 +107,7 @@ Pass versioned migrations to the app with `framework.WithMigrations` and end `ma
 ./app migrate     # apply the schema and exit without serving (same as: ./app migrate up)
 ```
 
-`./app migrate` runs the same database steps as a boot: versioned migrations, then auto-migrate, seeds and the schema batteries add in `Init`. It exits `0` when the schema is current, `1` when a step fails, the app has no database or a signal stops it first, and `2` on any other `migrate` argument. It needs no `gofastr` CLI and no shell, so it works as a platform's pre-deploy or release command in the distroless image above. `gofastr init` scaffolds `main.go` this way. See [Migrations](migrations.md#versioned-migrations-in-the-app-binary) for the code.
+`./app migrate` runs the same database steps as a boot: versioned migrations, then auto-migrate, seeds and the schema batteries add in `Init`. It exits `0` when the schema is current, `1` when a step fails, the app has no database or a signal stops it first, and `2` on any other `migrate` argument or when `migrate` is not the first argument. It needs no `gofastr` CLI and no shell, so it works as a platform's pre-deploy or release command in the distroless image above. `gofastr init` scaffolds `main.go` this way. See [Migrations](migrations.md#versioned-migrations-in-the-app-binary) for the code.
 
 Run it before the new release starts serving. Postgres takes an advisory lock and SQLite a lease row, so replicas that boot at the same time still apply each migration once.
 

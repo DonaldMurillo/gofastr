@@ -48,7 +48,6 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	defer db.Close()
 
 	fwApp := framework.NewApp(
 		// WithConfig replaces the whole AppConfig, so it goes FIRST: a

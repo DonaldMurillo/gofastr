@@ -100,9 +100,11 @@ A register function can also call `m.Register(migrate.Migration{...})` directly.
 |---|---|---|
 | `./app` | `Start(addr)`: applies pending migrations, auto-migrates, seeds, serves | `0` after a clean shutdown, `1` if `Start` fails |
 | `./app migrate`, `./app migrate up` | The same database steps (versioned migrations, auto-migrate, seeds, schema a battery declares in `Init`), then exits without binding a port or running `OnStart` or `OnReady` hooks | `0` when done, `1` when a step fails, the app has no database, or a signal stops it first |
-| `./app migrate <anything else>` | Prints usage and touches nothing | `2` (`-h`, `--help` and `help` print usage and exit `0`) |
+| `./app migrate <anything else>`, `./app -v migrate` | Prints usage and touches nothing | `2` (`-h`, `--help` and `help` print usage and exit `0`) |
 
-`Main` reads only the first argument `migrate`. An app with its own commands checks them before calling `Main`, as in the example below. The binary has no `down`, `status` or `force`: run those with the `gofastr migrate` CLI against the same database.
+`migrate` must be the first argument: a command line that has `migrate` anywhere else exits `2` instead of serving. An app with its own commands checks them before calling `Main`, as in the example below. `OnStop` hooks still run when `migrate` exits, so a hook that closes a connection or flushes a buffer works the same as after serving. SIGINT or SIGTERM during `migrate` shuts the app down and exits `1`, unless `Config.DisableSignalHandling` is set.
+
+The binary has no `down`, `status` or `force`. Run those with the `gofastr migrate` CLI against the same database. The CLI reads the SQL files in `migrations/`, not the Go code that `WithMigrations` registers: without that directory it exits `1` with `directory 'migrations/' not found`, and `down` rolls back only versions that a file there registers, in the same group, with `Down` SQL.
 
 ## Declarative migration generation
 
