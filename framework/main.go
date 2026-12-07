@@ -10,6 +10,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"slices"
+	"sync"
 	"syscall"
 
 	coremig "github.com/DonaldMurillo/gofastr/core/migrate"
@@ -130,13 +131,18 @@ func runMigrate(app *App, args []string, addr, name, usage string, stdout, stder
 }
 
 // shutdownOnSignal shuts the app down on SIGINT or SIGTERM, which cancels
-// the migration in flight. The returned func stops listening.
+// the migration in flight. It stops listening at the first signal, so a
+// second one kills the process if the shutdown hangs. The returned func
+// stops listening.
 func (a *App) shutdownOnSignal() func() {
-	sigs, stopSignals := migrateSignals()
+	sigs, stop := migrateSignals()
+	var once sync.Once
+	stopSignals := func() { once.Do(stop) }
 	done := make(chan struct{})
 	go func() {
 		select {
 		case <-sigs:
+			stopSignals()
 			ctx, cancel := context.WithTimeout(context.Background(), a.signalShutdownTimeout())
 			defer cancel()
 			_ = a.Shutdown(ctx)

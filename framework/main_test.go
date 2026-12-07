@@ -271,3 +271,47 @@ func TestMainMigrateSignalStopsTheRun(t *testing.T) {
 		t.Fatal("the migration ran after the signal")
 	}
 }
+
+func TestMainMigrateStopsCatchingSignalsAfterTheFirst(t *testing.T) {
+	sigs := make(chan os.Signal, 1)
+	released := make(chan struct{})
+	prev := migrateSignals
+	migrateSignals = func() (<-chan os.Signal, func()) { return sigs, func() { close(released) } }
+	t.Cleanup(func() { migrateSignals = prev })
+
+	db := openTestDB(t, DialectSQLite)
+	freed := false
+	app := NewApp(WithoutDefaultMiddleware(), WithDB(db), WithMigrations(func(m *coremig.Migrator) {
+		sigs <- syscall.SIGTERM
+		select {
+		case <-released:
+			freed = true
+		case <-time.After(5 * time.Second):
+		}
+		registerWidgets(m)
+	}))
+	var stdout, stderr bytes.Buffer
+	if code := runMain(app, []string{"app", "migrate"}, "127.0.0.1:0", &stdout, &stderr); code != 1 {
+		t.Fatalf("exit %d, want 1; stdout %q", code, stdout.String())
+	}
+	if !freed {
+		t.Fatal("migrate kept catching signals while the run was still going, so a second Ctrl-C could not kill it")
+	}
+}
+
+func TestMainMigrateLeavesSignalsToTheHost(t *testing.T) {
+	prev := migrateSignals
+	migrateSignals = func() (<-chan os.Signal, func()) {
+		t.Error("migrate listened for signals with DisableSignalHandling set")
+		return make(chan os.Signal), func() {}
+	}
+	t.Cleanup(func() { migrateSignals = prev })
+
+	db := openTestDB(t, DialectSQLite)
+	app := NewApp(WithoutDefaultMiddleware(), WithDB(db), WithMigrations(registerWidgets))
+	app.Config.DisableSignalHandling = true
+	var stdout, stderr bytes.Buffer
+	if code := runMain(app, []string{"app", "migrate"}, "127.0.0.1:0", &stdout, &stderr); code != 0 {
+		t.Fatalf("exit %d, stderr %q", code, stderr.String())
+	}
+}
