@@ -35,7 +35,7 @@ func RegisterMentions(s *mcp.Server, cfg MentionsConfig) error {
 	input := objectSchema(map[string]any{"query": map[string]any{"type": "string", "maxLength": 512}}, "query")
 	item := objectSchema(map[string]any{
 		"type": map[string]any{"type": "string", "enum": []string{"resource_link"}},
-		"uri": map[string]any{"type": "string"}, "name": map[string]any{"type": "string"},
+		"uri":  map[string]any{"type": "string"}, "name": map[string]any{"type": "string"},
 		"title": map[string]any{"type": "string"}, "description": map[string]any{"type": "string"}, "mimeType": map[string]any{"type": "string"},
 	}, "type", "uri", "name")
 	output := objectSchema(map[string]any{"items": map[string]any{"type": "array", "items": item, "maxItems": 100}}, "items")

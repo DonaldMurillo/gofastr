@@ -26,16 +26,21 @@ invariants:
     enforced_by:
       - test: core/mcp.TestOpenAIBridgeHostGuards
   - id: settings-authorized
-    rule: Native settings tools require caller-specific gates and return complete effective values, rejecting invalid updates and rolling back duplicate capability registration.
+    rule: RegisterSettings returns an error, registering nothing, for a nil read or update gate, a nil callback, blank or padded tool names, one name for both tools, fewer than 1 or more than 100 fields, a blank or padded field name, a blank title, a type other than boolean, string, number or integer, or an enum on a non-string type; it rolls back its tools when the update name or the openai/settings capability is taken, gates reads and updates separately, refuses an empty or invalid patch, and refuses a read or update result that misses an effective value.
     enforced_by:
       - test: core/mcp/openai.TestSettingsWire
       - test: core/mcp/openai.TestSettingsAuthorizationAndRegistration
       - test: core/mcp/openai.TestSettingsRejectsIncompleteValues
+      - test: core/mcp/openai.TestSettingsRefusesInvalidRegistration
+      - test: core/mcp/openai.TestSettingsRefusesOneToolForReadAndUpdate
   - id: mentions-authorized
-    rule: Composer mention searches require caller-specific gates, expose an app-visible read-only tool, and refuse invalid resource links or oversized results.
+    rule: RegisterMentions returns an error, registering nothing, for a nil gate or search callback or a blank or padded tool name, and unregisters its search tool when the openai/mentions capability is taken; the tool is read-only and app-visible, refuses a query over 512 runes, and refuses more than 100 results or any result whose URI is not absolute or is javascript or data, or whose name is blank or padded.
     enforced_by:
       - test: core/mcp/openai.TestMentionsWireAndGate
       - test: core/mcp/openai.TestMentionRejectsInvalidLinks
+      - test: core/mcp/openai.TestMentionsRefuseInvalidRegistration
+      - test: core/mcp/openai.TestMentionsRollBackOnDuplicateCapability
+      - test: core/mcp/openai.TestMentionResultBounds
 decisions:
   - id: entrypoint-types-unique
     date: 2026-12-07
