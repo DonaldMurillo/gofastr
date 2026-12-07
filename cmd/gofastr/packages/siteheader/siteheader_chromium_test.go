@@ -19,7 +19,6 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/ui"
 	"github.com/DonaldMurillo/gofastr/framework/ui/theme"
 	"github.com/DonaldMurillo/gofastr/framework/uihost"
-	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 
 	"github.com/DonaldMurillo/gofastr/cmd/gofastr/packages/siteheader"
 	"github.com/chromedp/cdproto/cdp"
@@ -32,7 +31,10 @@ import (
 // are background targets (visibilityState hidden), and a hidden tab's
 // animation clock never ticks, so the menu's transitions would sit at
 // their starting values forever and the settle poll below starve.
-var front = chromedptest.Send(page.BringToFront, cdp.Empty{})
+var front = chromedp.Func(func(ctx context.Context, t *chromedp.Target) error {
+	_, err := cdp.Call(ctx, t, page.BringToFront, cdp.Empty{})
+	return err
+})
 
 // geometry is what the page JS reports, in CSS pixels.
 type geometry struct {
@@ -129,9 +131,11 @@ func (l *headerLab) at(t *testing.T, width int64, act ...chromedp.Action[chromed
 		chromedp.Poll[chromedp.Void](`!!window.__gofastr`),
 	}
 	actions = append(actions, act...)
-	var raw string
-	actions = append(actions, chromedptest.EvalInto(headerMeasure, &raw))
 	if err := chromedp.Do(ctx, actions...); err != nil {
+		t.Fatalf("chromedp at %d: %v", width, err)
+	}
+	raw, err := chromedp.Run(ctx, chromedp.Evaluate[string](headerMeasure))
+	if err != nil {
 		t.Fatalf("chromedp at %d: %v", width, err)
 	}
 	var g geometry
@@ -229,7 +233,10 @@ func (l *headerLab) run(t *testing.T, reduce, closing bool) motion {
 	actions := []chromedp.Action[chromedp.Void]{
 		front,
 		chromedp.EmulateViewport(390, 800),
-		chromedptest.Send(emulation.SetEmulatedMedia, emulation.SetEmulatedMediaParams{Features: []*emulation.MediaFeature{{Name: "prefers-reduced-motion", Value: pref}}}),
+		chromedp.Func(func(ctx context.Context, t *chromedp.Target) error {
+			_, err := cdp.Call(ctx, t, emulation.SetEmulatedMedia, emulation.SetEmulatedMediaParams{Features: []*emulation.MediaFeature{{Name: "prefers-reduced-motion", Value: pref}}})
+			return err
+		}),
 		chromedp.Navigate(l.srv.URL + "/"),
 		chromedp.Poll[chromedp.Void](`!!window.__gofastr`),
 		menuToggle,
@@ -237,9 +244,11 @@ func (l *headerLab) run(t *testing.T, reduce, closing bool) motion {
 	if closing {
 		actions = append(actions, menuSettled, menuToggle)
 	}
-	var raw string
-	actions = append(actions, chromedptest.EvalInto(motionProbe, &raw))
 	if err := chromedp.Do(ctx, actions...); err != nil {
+		t.Fatalf("chromedp: %v", err)
+	}
+	raw, err := chromedp.Run(ctx, chromedp.Evaluate[string](motionProbe))
+	if err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
 	var m motion
