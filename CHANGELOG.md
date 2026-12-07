@@ -83,7 +83,9 @@ few lines, and link the PR or the docs page for the rest.
   elicitation (and, with `extended`, `openai/elicitation`); without it
   `ElicitForm` answers -32021. The request state is a signed, expiring token
   bound to the caller, tool, arguments and form. It can be replayed until it
-  expires, so make side effects idempotent
+  expires, so make side effects idempotent. Only the tool the client called
+  can ask a form: a tool run through `CallTool` from another tool's handler
+  gets -32603
   ([#1038](https://github.com/DonaldMurillo/gofastr/pull/1038)).
 
 - **`dotenv.SplitAssignment`, `dotenv.ParseLiteralValue` and

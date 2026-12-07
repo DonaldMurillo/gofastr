@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 const extendedFormCapability = "openai/elicitation"
@@ -50,6 +51,22 @@ type formCall struct {
 	meta      json.RawMessage
 	responses json.RawMessage
 	state     string
+	depth     int
+}
+
+// enterTool counts the tool handlers ctx is inside; ElicitForm serves only the top-level one.
+func enterTool(ctx context.Context) context.Context {
+	call, ok := ctx.Value(formCallKey{}).(formCall)
+	if !ok {
+		return ctx
+	}
+	call.depth++
+	return context.WithValue(ctx, formCallKey{}, call)
+}
+
+func nestedForm(ctx context.Context) bool {
+	call, ok := ctx.Value(formCallKey{}).(formCall)
+	return ok && call.depth > 1
 }
 
 type formPending struct {
@@ -66,7 +83,7 @@ func invalidForm(message string) error {
 // The legacy server-initiated transport is deliberately not emulated.
 func SupportsForm(ctx context.Context, extended bool) bool {
 	call, ok := ctx.Value(formCallKey{}).(formCall)
-	if !ok || !isModern(ctx) {
+	if !ok || !isModern(ctx) || call.depth > 1 {
 		return false
 	}
 	meta, err := decodeRequestMeta(call.meta)
@@ -111,7 +128,7 @@ func missingFormCapability(extended bool) error {
 }
 
 func checkFormConfig(cfg *FormConfig) error {
-	if cfg.Key == "" || len(cfg.Key) > maxFormKey || strings.TrimSpace(cfg.Message) == "" || cfg.Principal == "" || len(cfg.Secret) < minFormSecret || cfg.Validate == nil {
+	if cfg.Key == "" || len(cfg.Key) > maxFormKey || strings.TrimSpace(cfg.Message) == "" || cfg.Principal == "" || !utf8.ValidString(cfg.Principal) || len(cfg.Secret) < minFormSecret || cfg.Validate == nil {
 		return fmt.Errorf("mcp: invalid form configuration")
 	}
 	if cfg.Schema["type"] != "object" {
@@ -133,6 +150,9 @@ func checkFormConfig(cfg *FormConfig) error {
 func ElicitForm(ctx context.Context, cfg FormConfig) (*FormAnswer, any, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, nil, err
+	}
+	if nestedForm(ctx) {
+		return nil, nil, &RPCError{Code: ErrInternalError, Message: "form elicitation is refused in a nested tool call"}
 	}
 	if !SupportsForm(ctx, cfg.Extended) {
 		return nil, nil, missingFormCapability(cfg.Extended)

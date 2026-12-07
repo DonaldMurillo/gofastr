@@ -109,10 +109,14 @@ invariants:
       - test: core/mcp.TestFormRefusesClientWithoutFormCapability
       - test: core/mcp.TestExtendedFormCapabilityAndWire
   - id: form-config-checked
-    rule: ElicitForm refuses, as an internal tool error, a FormConfig without a Secret of at least 32 bytes, a Principal, a Validate, a Schema whose type is object, a Key of 1 to 128 bytes, a non-blank Message, or a TTL from 1s to 15m, and a zero TTL means 5m.
+    rule: ElicitForm refuses, as an internal tool error, a FormConfig without a Secret of at least 32 bytes, a Principal that is valid UTF-8, a Validate, a Schema whose type is object, a Key of 1 to 128 bytes, a non-blank Message, or a TTL from 1s to 15m, and a zero TTL means 5m.
     enforced_by:
       - test: core/mcp.TestFormConfigRefused
       - test: core/mcp.TestFormStateExpiry
+  - id: form-only-at-top-level
+    rule: A tool handler that another tool's handler runs through CallTool or CallToolFor during a modern tools/call cannot ask a form; there SupportsForm reports false and ElicitForm answers -32603 before signing or reading any state, so one answer cannot be spent by several nested calls, while a nested call that asks no form runs as before.
+    enforced_by:
+      - test: core/mcp.TestNestedCallCannotAskForm
   - id: form-state-binds-the-call
     rule: "A form's requestState is the expiry in Unix seconds, a dot and an HMAC-SHA256 under FormConfig.Secret over a domain prefix, the expiry and a JSON array of the principal, tool name, arguments, key, message, schema and extended flag; it is compared with hmac.Equal, and a state that is tampered, non-canonical, at or past its expiry, or minted for any other value of one of those fields answers -32602."
     enforced_by:
@@ -340,9 +344,13 @@ decisions:
       - option: Encrypt the state.
         why: It carries only the expiry and the MAC; the bound fields are not in it.
       - option: Support several forms per call by chaining keys in one state.
-        why: One form per call covers the use; a second ElicitForm in one call is refused as an invalid state.
+        why: One form per call covers the use; a second form with another key, message, schema or mode in one call is refused as an invalid state.
+      - option: Let a nested tool call ask a form under the top-level call's state.
+        why: The state binds the top-level tool and arguments, so every nested call asking the same form would accept the one answer, and a batch tool could run two deletes on one confirmation.
+      - option: Bind the nested call chain into the state so each nested call gets its own form.
+        why: The client answers one round under one state, so the second nested form would fail after the first nested call had already acted; refusing every nested form fails before any work.
     revisit_if: Key rotation is needed without voiding open forms, or the spec requires a server to keep continuation state.
-    upholds: [form-state-binds-the-call, form-config-checked]
+    upholds: [form-state-binds-the-call, form-config-checked, form-only-at-top-level]
   - id: replayable-form-state
     date: 2026-12-07
     status: accepted
