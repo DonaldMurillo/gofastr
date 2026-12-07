@@ -20,6 +20,8 @@ import (
 	"os/signal"
 	"path/filepath"
 	"regexp"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -34,13 +36,14 @@ func main() {
 
 func run() int {
 	var (
-		fileFlag = flag.String("file", "", "only mutate guards in this file (base name or suffix match)")
-		lineFlag = flag.Int("line", 0, "only mutate the guard on this line")
+		fileFlag = flag.String("file", "", "only mutate guards in the file with this base name")
+		lines    lineSet
 		runFlag  = flag.String("run", "", "pass -run to go test (narrows the suite per mutant)")
 		errFlag  = flag.Bool("err", false, "also mutate `if err != nil` guards (noisy: error paths are rarely asserted)")
 		timeout  = flag.Duration("timeout", 10*time.Minute, "per-mutant test timeout")
 		verbose  = flag.Bool("v", false, "print every mutant, not just survivors")
 	)
+	flag.Var(&lines, "line", "only mutate the guards on these lines (comma-separated)")
 	flag.Parse()
 	if flag.NArg() != 1 {
 		fmt.Fprintln(os.Stderr, "usage: mutate [flags] <package>")
@@ -85,7 +88,7 @@ func run() int {
 
 	var survived, broken, caught int
 	for _, name := range files {
-		if *fileFlag != "" && !strings.HasSuffix(name, *fileFlag) && filepath.Base(name) != *fileFlag {
+		if *fileFlag != "" && filepath.Base(name) != *fileFlag {
 			continue
 		}
 		path := filepath.Join(dir, name)
@@ -100,7 +103,7 @@ func run() int {
 			return 1
 		}
 		for _, g := range guards {
-			if *lineFlag != 0 && g.Line != *lineFlag {
+			if !lines.selects(g.Line) {
 				continue
 			}
 			status, err := runMutant(path, original, g, pkg, *runFlag, root, *timeout, restoreAll)
@@ -127,8 +130,8 @@ func run() int {
 	}
 
 	fmt.Printf("\n%d caught, %d survived, %d broken\n", caught, survived, broken)
-	if (*fileFlag != "" || *lineFlag != 0) && caught+survived+broken == 0 {
-		fmt.Fprintf(os.Stderr, "no guards matched -file=%q -line=%d\n", *fileFlag, *lineFlag)
+	if (*fileFlag != "" || len(lines) > 0) && caught+survived+broken == 0 {
+		fmt.Fprintf(os.Stderr, "no guards matched -file=%q -line=%s\n", *fileFlag, lines.String())
 		return 1
 	}
 	if survived > 0 || broken > 0 {
@@ -138,6 +141,29 @@ func run() int {
 	}
 	return 0
 }
+
+type lineSet []int
+
+func (l *lineSet) String() string {
+	parts := make([]string, len(*l))
+	for i, n := range *l {
+		parts[i] = strconv.Itoa(n)
+	}
+	return strings.Join(parts, ",")
+}
+
+func (l *lineSet) Set(v string) error {
+	for part := range strings.SplitSeq(v, ",") {
+		n, err := strconv.Atoi(strings.TrimSpace(part))
+		if err != nil || n < 1 {
+			return fmt.Errorf("line %q is not a positive line number", part)
+		}
+		*l = append(*l, n)
+	}
+	return nil
+}
+
+func (l lineSet) selects(line int) bool { return len(l) == 0 || slices.Contains(l, line) }
 
 type status int
 

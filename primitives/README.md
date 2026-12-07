@@ -19,6 +19,7 @@ reviewer instead (`judge`).
 go run ./cmd/primitives                 # the top-level primitives, one line each
 go run ./cmd/primitives for <path>...   # what governs these files
 go run ./cmd/primitives show <id>       # one primitive's details and its children
+go run ./cmd/primitives prove           # break the guards your change touched against their named tests
 ```
 
 Run `primitives for` on the files you are about to change. It prints the owner
@@ -214,13 +215,33 @@ and files, for a reviewer model to answer. It asks nothing itself and
 costs nothing: questions are limited to changed files on judged
 invariants.
 
+## Proving the named tests
+
+`lint` checks that an `enforced_by` test exists, not that it fails when
+the rule breaks. `go run ./cmd/primitives prove` checks that for the
+guards a change adds or edits. It takes every `if` condition with a
+changed line in the diff against the merge base of `origin/main` (or
+`--base <ref>`), leaving out `err != nil` checks, test files, testdata
+and nested modules. It breaks each one both ways with `cmd/mutate` and
+runs only the tests the registry names for that file, from its owner
+chain and the rules applied to it, in the file's own package.
+
+A `SURVIVED` guard is one no named test catches: add the case that
+does, name the test that already does, or delete the guard. `UNPROVEN`
+means the file's package holds no named test at all. Either makes it
+exit 1. `--plan` lists the guards and tests without running anything.
+Each guard costs two test runs, so the stop hook does not run it; run it
+before opening a pull request. It proves guards only: a rule that claims
+more inputs than its tests try still needs a reviewer.
+
 ## Adding an entry
 
 1. Find the owner with `primitives for <path>`. If the path has none, add a
    primitive, under an existing parent where one fits.
 2. Write the invariant as a sentence that can be false.
 3. Name what enforces it. If nothing does, write the test first, break
-   the code, and watch the test fail.
+   the code, and watch the test fail. `primitives prove` does this for
+   the guards your change touched.
 4. Record a decision only where an alternative was considered and lost.
 5. Run `go run ./cmd/primitives lint` and `go run ./cmd/primitives gen`.
 6. Delete the comment or prose the entry replaces.

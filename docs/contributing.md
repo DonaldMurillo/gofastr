@@ -212,6 +212,9 @@ These are the guide's Hard rules 10 to 13 in full.
     an owner refusal, and an anti-vacuity gate that skipped its own assertion
     on a populated table. Each took one mutation to expose and none had cost
     more than a minute to prove.
+    `go run ./cmd/primitives prove` breaks every guard your change adds or
+    edits and runs the tests the registry names for its file against it;
+    run it before opening the PR.
 
 12. **Watch every PR you open, without asking.** Right after creating a
     PR, subscribe to its activity (`subscribe_pr_activity`) so review
