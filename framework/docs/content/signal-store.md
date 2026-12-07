@@ -33,7 +33,7 @@ items := store.JSON[[]Item](s, "items", nil) // generic free function
 count.Global() // preserve across SPA navigations
 ```
 
-- Names allow letters, digits, `.`, `_`, `-`. Re-declaring a name with a different default panics; identical re-declaration is idempotent. The check is `reflect.DeepEqual` between the value you pass and the value first passed (not the `store.JSON` snapshot): passing the same pointer, map or slice again always matches, while two separate non-nil funcs never do, even closures over the same data. An edit made to the first value after declaration is not seen by the check, and an accepted re-declaration shares the first snapshot, so every handle keeps the same default and seed.
+- Names allow letters, digits, `.`, `_`, `-`. Re-declaring a name with a different default panics; identical re-declaration is idempotent. The check is `reflect.DeepEqual` between the value you pass and the value first passed (not the `store.JSON` snapshot): passing the same pointer, map or slice again always matches, while two separate non-nil funcs never do, even closures over the same data. The check reads the first value as it is when you re-declare, so editing it in place changes what a later declaration must match: treat a declared default as read-only. An accepted re-declaration shares the first snapshot, so every handle keeps the same default and seed.
 - **Page-scoped (default):** Seeded only on pages that reference the slice; resets on navigation and restores on Back/Forward.
 - **App-global (`.Global()`):** Seeded on every page and preserved across client-side navigations (for cart counts, org name, UI state).
 
@@ -64,8 +64,8 @@ copy that snapshot. The copy follows maps, slices, arrays, pointers, interfaces
 and exported struct fields, including fields promoted from an embedded
 unexported struct. A struct embedded by pointer (`*inner`) stays shared with
 the original when its type is unexported. Map keys retain their identity; keep
-any state reachable only through keys, unexported fields, an unexported struct
-embedded by pointer or custom marshalers immutable.
+any state reachable only through keys, unexported fields, closures, an
+unexported struct embedded by pointer or custom marshalers immutable.
 A copied slice keeps its length but not its spare capacity, so a custom
 `MarshalJSON` that reads past `len` may encode differently; give such a value
 to each request with `Seed(ctx, value)`.
