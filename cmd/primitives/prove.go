@@ -140,12 +140,17 @@ func proveOne(root, bin string, t proveTarget, planOnly bool, stdout, stderr io.
 }
 
 func provePlan(c *primitives.Registry, changed map[string][]int) ([]proveTarget, error) {
+	tree, err := os.OpenRoot(c.Root)
+	if err != nil {
+		return nil, err
+	}
+	defer tree.Close()
 	var out []proveTarget
 	for _, file := range slices.Sorted(maps.Keys(changed)) {
 		if !provable(c.Root, file) {
 			continue
 		}
-		picked, err := changedGuards(c.Root, file, changed[file])
+		picked, err := changedGuards(tree, file, changed[file])
 		if err != nil {
 			return nil, err
 		}
@@ -170,8 +175,8 @@ func provable(root, file string) bool {
 	return err == nil && match
 }
 
-func changedGuards(root, file string, changed []int) ([]int, error) {
-	src, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(file)))
+func changedGuards(tree *os.Root, file string, changed []int) ([]int, error) {
+	src, err := tree.ReadFile(file)
 	if err != nil {
 		return nil, err
 	}
