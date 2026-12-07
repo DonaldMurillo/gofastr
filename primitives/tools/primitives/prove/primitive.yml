@@ -26,9 +26,24 @@ invariants:
       - test: cmd/primitives.TestParseZeroContextDiffKeepsNewSideLines
       - test: cmd/primitives.TestChangedLinesReadsAnyDiffConfigAndPathName
   - id: reads-stay-in-the-repo
-    rule: prove reads a changed file through an os.Root on the repository, so a path whose directory is a symlink out of the repository is an error, not a read.
+    rule: prove reads a changed file through an os.Root on the repository, and judges its build constraints on the bytes read that way, so a path through a symlink out of the repository is an error, not a read.
     enforced_by:
       - test: cmd/primitives.TestProvePlanReadsNothingOutsideTheRepo
+  - id: hunk-body-is-not-a-header
+    rule: A line inside a hunk's body is never read as a file or hunk header, even when its text starts with +++ or @@, and a "\ No newline" marker counts as no body line.
+    enforced_by:
+      - test: cmd/primitives.TestParseZeroContextDiffKeepsNewSideLines
+  - id: excluded-files-are-listed
+    rule: A file with changed guards that the build constraints leave out on this platform is printed as SKIPPED and counted in the summary, runs no mutant, and leaves the exit code as it is.
+    enforced_by:
+      - test: cmd/primitives.TestProveListsFilesTheBuildConstraintsLeaveOut
+      - test: cmd/primitives.TestProvePlanPicksTheChangedGuardsAndTheirNamedTests
+  - id: a-signal-restores-before-exit
+    rule: On SIGINT or SIGTERM prove passes the signal to the running mutate and waits for it to exit, runs no further mutant, removes its build directory and exits 130.
+    enforced_by:
+      - test: cmd/primitives.TestProveStopsOnASignal
+      - test: cmd/primitives.TestWaitForwardingPassesTheSignalToMutate
+      - test: cmd/primitives.TestRunMutateReportsAnInterrupt
   - id: deletion-adds-no-line
     rule: A hunk that only deletes lines, and a deleted file, add no changed line.
     enforced_by:
@@ -43,7 +58,7 @@ invariants:
     enforced_by:
       - test: cmd/primitives.TestProvePlanPicksTheChangedGuardsAndTheirNamedTests
   - id: tests-testdata-and-nested-modules-are-skipped
-    rule: prove picks no guard in a _test.go file, under a testdata directory, in a nested module or in a file the build constraints leave out on this platform.
+    rule: prove picks no guard in a _test.go file, under a testdata directory or in a nested module.
     enforced_by:
       - test: cmd/primitives.TestProvePlanPicksTheChangedGuardsAndTheirNamedTests
   - id: runs-only-the-named-tests-of-the-package

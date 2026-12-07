@@ -3,18 +3,21 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"errors"
 	"fmt"
 	"go/build"
 	"io"
 	"maps"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 
 	"github.com/DonaldMurillo/gofastr/cmd/mutate/guardmut"
 	"github.com/DonaldMurillo/gofastr/internal/primitives"
@@ -26,6 +29,7 @@ type proveTarget struct {
 	Guards    int
 	Tests     []string
 	Elsewhere []string
+	Excluded  bool
 }
 
 type proveArgs struct {
@@ -33,7 +37,17 @@ type proveArgs struct {
 	planOnly bool
 }
 
-type proveTally struct{ proven, unproven, unnamed int }
+type proveTally struct{ proven, unproven, unnamed, excluded int }
+
+var errProveInterrupted = errors.New("interrupted")
+
+// notifySignals is a var so a test can hand prove a signal without
+// sending one to its own process.
+var notifySignals = func() (<-chan os.Signal, func()) {
+	sigs := make(chan os.Signal, 1)
+	signal.Notify(sigs, os.Interrupt, syscall.SIGTERM)
+	return sigs, func() { signal.Stop(sigs) }
+}
 
 func parseProveArgs(args []string) (proveArgs, bool) {
 	a := proveArgs{base: "origin/main"}
@@ -63,7 +77,11 @@ func prove(c *primitives.Registry, args []string, stdout, stderr io.Writer) int 
 		return 2
 	}
 	bin := ""
+	var sigs <-chan os.Signal
 	if !a.planOnly && slices.ContainsFunc(targets, func(t proveTarget) bool { return len(t.Tests) > 0 }) {
+		var stop func()
+		sigs, stop = notifySignals()
+		defer stop()
 		tmp, err := os.MkdirTemp("", "primitives-prove-")
 		if err != nil {
 			fmt.Fprintf(stderr, "primitives: %v\n", err)
@@ -75,20 +93,40 @@ func prove(c *primitives.Registry, args []string, stdout, stderr io.Writer) int 
 			return 2
 		}
 	}
-	var n proveTally
-	for _, t := range targets {
-		n.add(proveOne(c.Root, bin, t, a.planOnly, stdout, stderr))
+	n, ok := proveAll(c.Root, bin, targets, a.planOnly, sigs, stdout, stderr)
+	if !ok {
+		fmt.Fprintln(stderr, "primitives prove: interrupted; every file mutate was changing is restored")
+		return 130
 	}
 	if a.planOnly {
-		fmt.Fprintf(stdout, "primitives prove: %d file(s) with changed guards against %s (plan only)\n", len(targets), a.base)
+		fmt.Fprintf(stdout, "primitives prove: %d file(s) with changed guards against %s (plan only)", len(targets), a.base)
 	} else {
-		fmt.Fprintf(stdout, "primitives prove: %d file(s) with changed guards against %s: %d proven, %d with a guard no named test catches, %d with no named test in the package\n",
+		fmt.Fprintf(stdout, "primitives prove: %d file(s) with changed guards against %s: %d proven, %d with a guard no named test catches, %d with no named test in the package",
 			len(targets), a.base, n.proven, n.unproven, n.unnamed)
 	}
+	fmt.Fprintf(stdout, ", %d left out by build constraints\n", n.excluded)
 	if n.unproven+n.unnamed > 0 {
 		return 1
 	}
 	return 0
+}
+
+// proveAll reports false when a signal stopped the run.
+func proveAll(root, bin string, targets []proveTarget, planOnly bool, sigs <-chan os.Signal, stdout, stderr io.Writer) (proveTally, bool) {
+	var n proveTally
+	for _, t := range targets {
+		select {
+		case <-sigs:
+			return n, false
+		default:
+		}
+		o := proveOne(root, bin, t, planOnly, sigs, stdout, stderr)
+		if o == outcomeInterrupted {
+			return n, false
+		}
+		n.add(o)
+	}
+	return n, true
 }
 
 func proveTargets(c *primitives.Registry, base string) ([]proveTarget, error) {
@@ -106,6 +144,8 @@ const (
 	outcomeProven
 	outcomeUnproven
 	outcomeUnnamed
+	outcomeExcluded
+	outcomeInterrupted
 )
 
 func (n *proveTally) add(o proveOutcome) {
@@ -116,11 +156,17 @@ func (n *proveTally) add(o proveOutcome) {
 		n.unproven++
 	case outcomeUnnamed:
 		n.unnamed++
+	case outcomeExcluded:
+		n.excluded++
 	}
 }
 
-func proveOne(root, bin string, t proveTarget, planOnly bool, stdout, stderr io.Writer) proveOutcome {
+func proveOne(root, bin string, t proveTarget, planOnly bool, sigs <-chan os.Signal, stdout, stderr io.Writer) proveOutcome {
 	fmt.Fprintf(stdout, "%s: %d guard(s) on changed lines %s\n", t.File, t.Guards, joinInts(t.Lines))
+	if t.Excluded {
+		fmt.Fprintf(stdout, "  SKIPPED  the build constraints leave this file out on %s/%s; run prove where it builds\n", build.Default.GOOS, build.Default.GOARCH)
+		return outcomeExcluded
+	}
 	if len(t.Tests) == 0 {
 		fmt.Fprintf(stdout, "  UNPROVEN  no test the registry names for this file runs in ./%s/\n", path.Dir(t.File))
 		if len(t.Elsewhere) > 0 {
@@ -132,7 +178,9 @@ func proveOne(root, bin string, t proveTarget, planOnly bool, stdout, stderr io.
 	if planOnly {
 		return outcomePlanned
 	}
-	if err := runMutate(bin, root, t, stdout, stderr); err != nil {
+	if err := runMutate(bin, root, t, sigs, stdout, stderr); errors.Is(err, errProveInterrupted) {
+		return outcomeInterrupted
+	} else if err != nil {
 		fmt.Fprintf(stdout, "  UNPROVEN  %v\n", err)
 		return outcomeUnproven
 	}
@@ -150,36 +198,52 @@ func provePlan(c *primitives.Registry, changed map[string][]int) ([]proveTarget,
 		if !provable(c.Root, file) {
 			continue
 		}
-		picked, err := changedGuards(tree, file, changed[file])
+		t, err := planFile(c, tree, file, changed[file])
 		if err != nil {
 			return nil, err
 		}
-		if len(picked) == 0 {
-			continue
+		if t.Guards > 0 {
+			out = append(out, t)
 		}
-		tests, elsewhere := namedTests(c, file)
-		out = append(out, proveTarget{File: file, Lines: slices.Compact(picked), Guards: len(picked), Tests: tests, Elsewhere: elsewhere})
 	}
 	return out, nil
+}
+
+func planFile(c *primitives.Registry, tree *os.Root, file string, changed []int) (proveTarget, error) {
+	src, err := tree.ReadFile(file)
+	if err != nil {
+		return proveTarget{}, err
+	}
+	picked, err := changedGuards(file, src, changed)
+	if err != nil || len(picked) == 0 {
+		return proveTarget{}, err
+	}
+	t := proveTarget{File: file, Lines: slices.Compact(picked), Guards: len(picked)}
+	if !builds(c.Root, file, src) {
+		t.Excluded = true
+		return t, nil
+	}
+	t.Tests, t.Elsewhere = namedTests(c, file)
+	return t, nil
 }
 
 func provable(root, file string) bool {
 	if !strings.HasSuffix(file, ".go") || strings.HasSuffix(file, "_test.go") || testdataPath(file) {
 		return false
 	}
-	dir := filepath.Join(root, filepath.FromSlash(path.Dir(file)))
-	if enclosingModule(root, dir) != root {
-		return false
-	}
-	match, err := build.Default.MatchFile(dir, path.Base(file))
+	return enclosingModule(root, filepath.Join(root, filepath.FromSlash(path.Dir(file)))) == root
+}
+
+// builds judges the build constraints on src, the bytes already read
+// through the repository's os.Root, so MatchFile opens nothing itself.
+func builds(root, file string, src []byte) bool {
+	ctx := build.Default
+	ctx.OpenFile = func(string) (io.ReadCloser, error) { return io.NopCloser(bytes.NewReader(src)), nil }
+	match, err := ctx.MatchFile(filepath.Join(root, filepath.FromSlash(path.Dir(file))), path.Base(file))
 	return err == nil && match
 }
 
-func changedGuards(tree *os.Root, file string, changed []int) ([]int, error) {
-	src, err := tree.ReadFile(file)
-	if err != nil {
-		return nil, err
-	}
+func changedGuards(file string, src []byte, changed []int) ([]int, error) {
 	guards, err := guardmut.Find(file, src, guardmut.Options{SkipErrNil: true})
 	if err != nil {
 		return nil, err
@@ -237,7 +301,7 @@ var buildMutate = func(root, dir string) (string, error) {
 	return bin, nil
 }
 
-var runMutate = func(bin, root string, t proveTarget, stdout, stderr io.Writer) error {
+var runMutate = func(bin, root string, t proveTarget, sigs <-chan os.Signal, stdout, stderr io.Writer) error {
 	quoted := make([]string, len(t.Tests))
 	for i, name := range t.Tests {
 		quoted[i] = regexp.QuoteMeta(name)
@@ -246,10 +310,35 @@ var runMutate = func(bin, root string, t proveTarget, stdout, stderr io.Writer) 
 		"-run", "^("+strings.Join(quoted, "|")+")$", "./"+path.Dir(t.File)+"/")
 	cmd.Dir = root
 	cmd.Stdout, cmd.Stderr = stdout, stderr
-	if err := cmd.Run(); err != nil {
+	if err := cmd.Start(); err != nil {
+		return fmt.Errorf("mutate: %w", err)
+	}
+	got, err := waitForwarding(cmd, sigs)
+	if got != nil {
+		return errProveInterrupted
+	}
+	if err != nil {
 		return fmt.Errorf("mutate: %w", err)
 	}
 	return nil
+}
+
+// waitForwarding waits for cmd and passes it every signal prove gets:
+// mutate restores the file it is changing on SIGINT or SIGTERM, so prove
+// must not exit before its child has.
+func waitForwarding(cmd *exec.Cmd, sigs <-chan os.Signal) (os.Signal, error) {
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+	var got os.Signal
+	for {
+		select {
+		case err := <-done:
+			return got, err
+		case s := <-sigs:
+			got = s
+			_ = cmd.Process.Signal(s)
+		}
+	}
 }
 
 func changedLines(root, base string) (map[string][]int, error) {
@@ -287,33 +376,53 @@ func changedLines(root, base string) (map[string][]int, error) {
 	return out, nil
 }
 
-var hunkHeader = regexp.MustCompile(`^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@`)
+var hunkHeader = regexp.MustCompile(`^@@ -\d+(?:,(\d+))? \+(\d+)(?:,(\d+))? @@`)
 
 func parseZeroContextDiff(diff []byte) (map[string][]int, error) {
-	out := map[string][]int{}
-	file := ""
+	p := diffParser{out: map[string][]int{}}
 	sc := bufio.NewScanner(bytes.NewReader(diff))
 	sc.Buffer(make([]byte, 0, 64*1024), 16*1024*1024)
 	for sc.Scan() {
-		line := sc.Text()
-		if strings.HasPrefix(line, "+++ ") {
-			name, err := newSideName(line)
-			if err != nil {
-				return nil, err
-			}
-			file = name
-			continue
+		if err := p.line(sc.Text()); err != nil {
+			return nil, err
 		}
-		lines, ok := hunkLines(line)
-		if !ok || file == "" {
-			continue
-		}
-		if _, seen := out[file]; !seen {
-			out[file] = []int{}
-		}
-		out[file] = append(out[file], lines...)
 	}
-	return out, nil
+	return p.out, nil
+}
+
+// diffParser reads a zero-context diff one line at a time; body counts
+// the lines of the current hunk still to come, which are never headers.
+type diffParser struct {
+	out  map[string][]int
+	file string
+	body int
+}
+
+func (p *diffParser) line(line string) error {
+	if p.body > 0 {
+		if !strings.HasPrefix(line, `\`) {
+			p.body--
+		}
+		return nil
+	}
+	if strings.HasPrefix(line, "+++ ") {
+		name, err := newSideName(line)
+		p.file = name
+		return err
+	}
+	lines, old, ok := hunkLines(line)
+	if !ok {
+		return nil
+	}
+	p.body = old + len(lines)
+	if p.file == "" {
+		return nil
+	}
+	if _, seen := p.out[p.file]; !seen {
+		p.out[p.file] = []int{}
+	}
+	p.out[p.file] = append(p.out[p.file], lines...)
+	return nil
 }
 
 func newSideName(line string) (string, error) {
@@ -331,21 +440,27 @@ func newSideName(line string) (string, error) {
 	return name, nil
 }
 
-func hunkLines(line string) ([]int, bool) {
+// hunkLines reads a hunk header: the new-side lines it covers and how
+// many old-side lines its body removes.
+func hunkLines(line string) ([]int, int, bool) {
 	m := hunkHeader.FindStringSubmatch(line)
 	if m == nil {
-		return nil, false
+		return nil, 0, false
 	}
-	start, _ := strconv.Atoi(m[1])
-	count := 1
-	if m[2] != "" {
-		count, _ = strconv.Atoi(m[2])
-	}
-	var lines []int
-	for l := start; l < start+count; l++ {
+	start, _ := strconv.Atoi(m[2])
+	lines := []int{}
+	for l := start; l < start+hunkCount(m[3]); l++ {
 		lines = append(lines, l)
 	}
-	return lines, true
+	return lines, hunkCount(m[1]), true
+}
+
+func hunkCount(s string) int {
+	if s == "" {
+		return 1
+	}
+	n, _ := strconv.Atoi(s)
+	return n
 }
 
 func joinInts(ns []int) string {
