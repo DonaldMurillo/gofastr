@@ -150,6 +150,8 @@ notes:
     hits: edit
     guidance: "Run them with chromedp.Do(tab, ...) instead of chromedp.Run(tab, ...); they wait and prepare exactly as before."
     find:
-      uses:
-        - gofastr/framework/testkit/axetest.WaitReady
-        - gofastr/framework/testkit/axetest.Prepare
+      shapes:
+        - symbol: gofastr/framework/testkit/axetest.WaitReady
+          type: '^func\(\) chromedp\.Action$'
+        - symbol: gofastr/framework/testkit/axetest.Prepare
+          type: '^func\(scheme string\) chromedp\.Action$'
