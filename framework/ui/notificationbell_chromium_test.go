@@ -76,21 +76,29 @@ func TestBellBadgeCoversAtMostAQuarterOfTheGlyph(t *testing.T) {
 			); err != nil {
 				t.Fatalf("%s %dx%d: %v", scheme, vp[0], vp[1], err)
 			}
-			if len(rows) != 2 {
-				t.Fatalf("%s %dx%d: measured %d bells, want 2", scheme, vp[0], vp[1], len(rows))
-			}
-			for i, row := range rows {
-				if row["svgArea"].(float64) <= 0 {
-					t.Errorf("%s %dx%d bell %d: the svg has no box — the glyph is hidden", scheme, vp[0], vp[1], i)
-				}
-				if s := row["share"].(float64); s > 0.25 {
-					t.Errorf("%s %dx%d bell %d: the badge covers %.0f%% of the glyph (want ≤ 25%%)",
-						scheme, vp[0], vp[1], i, s*100)
-				}
-				if !row["inBtn"].(bool) {
-					t.Errorf("%s %dx%d bell %d: the badge extends past the button", scheme, vp[0], vp[1], i)
-				}
-			}
+			checkBellBadges(t, scheme, vp, rows)
+		}
+	}
+}
+
+// checkBellBadges checks the two bells measured in scheme at viewport
+// vp: each glyph is drawn, its badge covers at most a quarter of it and
+// stays inside the button.
+func checkBellBadges(t *testing.T, scheme string, vp [2]int, rows []map[string]any) {
+	t.Helper()
+	if len(rows) != 2 {
+		t.Fatalf("%s %dx%d: measured %d bells, want 2", scheme, vp[0], vp[1], len(rows))
+	}
+	for i, row := range rows {
+		if row["svgArea"].(float64) <= 0 {
+			t.Errorf("%s %dx%d bell %d: the svg has no box — the glyph is hidden", scheme, vp[0], vp[1], i)
+		}
+		if s := row["share"].(float64); s > 0.25 {
+			t.Errorf("%s %dx%d bell %d: the badge covers %.0f%% of the glyph (want ≤ 25%%)",
+				scheme, vp[0], vp[1], i, s*100)
+		}
+		if !row["inBtn"].(bool) {
+			t.Errorf("%s %dx%d bell %d: the badge extends past the button", scheme, vp[0], vp[1], i)
 		}
 	}
 }

@@ -442,67 +442,61 @@ func gateModule(requested, release chan struct{}) func(mux *http.ServeMux) {
 func TestTooltipOpensForATriggerUsedBeforeTheModuleLoads(t *testing.T) {
 	for _, how := range []string{"focus", "hover", "focus and hover", "focus here, hover there"} {
 		t.Run(how, func(t *testing.T) {
-			requested, release := make(chan struct{}), make(chan struct{})
-			url := tooltipServer(t, true, gateModule(requested, release))
-			// The held module holds back the load event, so navigate
-			// without waiting for it.
-			ctx := chromedptest.Context(t)
-			if err := chromedp.Do(ctx, emulateFocus(), chromedp.EmulateViewport(900, 600),
-				chromedp.Func(func(ctx context.Context, _ *chromedp.Target) error {
-					_, err := chromedp.Call(ctx, page.Navigate, page.NavigateParams{URL: url})
-					return err
-				}),
-				chromedp.WaitVisible(chromedp.ID(`ready`)),
-			); err != nil {
-				t.Fatal(err)
-			}
-			select {
-			case <-requested:
-			case <-time.After(10 * time.Second):
-				t.Fatal("the page never asked for headless-tooltip")
-			}
-			if how == "focus here, hover there" {
-				if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](cloneTooltip)); err != nil {
-					t.Fatal(err)
-				}
-				hoverID(t, ctx, "trigger2")
-			} else if how != "focus" {
-				hoverID(t, ctx, "trigger")
-			}
-			if how != "hover" {
-				if err := chromedp.Do(ctx, chromedp.Focus(chromedp.CSS(`#trigger`))); err != nil {
-					t.Fatal(err)
-				}
-			}
-			if tipOpen(ctx, "tip") {
-				t.Fatal("the pop is a popover before the module loaded, so the test proves nothing")
-			}
-			close(release)
-			if !pollJS(ctx, moduleLoaded("headless-tooltip")) {
-				t.Fatal("headless-tooltip did not load")
-			}
-			if !pollJS(ctx, `document.getElementById('tip').matches(':popover-open')`) {
-				t.Fatalf("the trigger that had %s before the module loaded did not open on the top layer", how)
-			}
-			if how == "focus here, hover there" {
-				var drawn bool
-				if err := chromedp.Do(ctx, chromedptest.EvalInto(`(() => { const s = getComputedStyle(document.getElementById('tip2')); return s.display !== 'none' && s.visibility === 'visible' && parseFloat(s.opacity) > 0; })()`, &drawn)); err != nil {
-					t.Fatal(err)
-				}
-				if drawn {
-					t.Fatal("the hovered tooltip is still drawn while the focused one is open: two tooltips show at once")
-				}
-			}
-			if how == "focus and hover" {
-				if err := chromedp.Do(ctx, chromedp.Focus(chromedp.CSS(`#elsewhere`))); err != nil {
-					t.Fatal(err)
-				}
-				settle()
-				if !tipOpen(ctx, "tip") {
-					t.Fatal("the pop closed when focus left while the pointer stayed on the trigger")
-				}
-			}
+			tooltipOpensForEarlyTrigger(t, how)
 		})
+	}
+}
+
+func tooltipOpensForEarlyTrigger(t *testing.T, how string) {
+	requested, release := make(chan struct{}), make(chan struct{})
+	url := tooltipServer(t, true, gateModule(requested, release))
+	// The held module holds back the load event, so navigate
+	// without waiting for it.
+	ctx := chromedptest.Context(t)
+	run(t, ctx, emulateFocus(), chromedp.EmulateViewport(900, 600),
+		chromedp.Func(func(ctx context.Context, _ *chromedp.Target) error {
+			_, err := chromedp.Call(ctx, page.Navigate, page.NavigateParams{URL: url})
+			return err
+		}),
+		chromedp.WaitVisible(chromedp.ID(`ready`)),
+	)
+	select {
+	case <-requested:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the page never asked for headless-tooltip")
+	}
+	if how == "focus here, hover there" {
+		run(t, ctx, chromedp.Evaluate[chromedp.Void](cloneTooltip))
+		hoverID(t, ctx, "trigger2")
+	} else if how != "focus" {
+		hoverID(t, ctx, "trigger")
+	}
+	if how != "hover" {
+		run(t, ctx, chromedp.Focus(chromedp.CSS(`#trigger`)))
+	}
+	if tipOpen(ctx, "tip") {
+		t.Fatal("the pop is a popover before the module loaded, so the test proves nothing")
+	}
+	close(release)
+	if !pollJS(ctx, moduleLoaded("headless-tooltip")) {
+		t.Fatal("headless-tooltip did not load")
+	}
+	if !pollJS(ctx, `document.getElementById('tip').matches(':popover-open')`) {
+		t.Fatalf("the trigger that had %s before the module loaded did not open on the top layer", how)
+	}
+	if how == "focus here, hover there" {
+		var drawn bool
+		run(t, ctx, chromedptest.EvalInto(`(() => { const s = getComputedStyle(document.getElementById('tip2')); return s.display !== 'none' && s.visibility === 'visible' && parseFloat(s.opacity) > 0; })()`, &drawn))
+		if drawn {
+			t.Fatal("the hovered tooltip is still drawn while the focused one is open: two tooltips show at once")
+		}
+	}
+	if how == "focus and hover" {
+		run(t, ctx, chromedp.Focus(chromedp.CSS(`#elsewhere`)))
+		settle()
+		if !tipOpen(ctx, "tip") {
+			t.Fatal("the pop closed when focus left while the pointer stayed on the trigger")
+		}
 	}
 }
 
