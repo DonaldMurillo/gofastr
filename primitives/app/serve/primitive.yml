@@ -10,6 +10,7 @@ code:
   - framework/seed.go
   - framework/localrun_app.go
   - framework/export.go
+  - framework/main.go
 docs:
   - framework/docs/content/application-hosts.md
   - framework/docs/content/deploy.md
@@ -173,6 +174,25 @@ invariants:
     enforced_by:
       - test: framework.TestTLSReloadsRenewedCert
       - test: framework.TestSweepServeTLSKeepsLastGoodPair
+  - id: main-migrate-exits-without-serving
+    rule: Main with "migrate" or "migrate up" as the first arguments runs the boot's database steps (versioned migrations, auto-migrate, seeds, plugin schema) and exits 0 without binding or firing OnStart or OnReady, and still runs the OnStop hooks; other migrate arguments, or migrate anywhere but first, exit 2 before the database is touched; help exits 0; and a failed step, a panicking register function, a missing database, SIGINT or SIGTERM (caught once, so a second one kills the process; not caught at all under DisableSignalHandling), or any other stop before the schema is applied exits 1.
+    enforced_by:
+      - test: framework.TestMainMigrateAppliesSchemaWithoutServing
+      - test: framework.TestMainMigrateRefusesUnknownArguments
+      - test: framework.TestMainMigrateWithoutDatabaseFails
+      - test: framework.TestMainMigrateFailureExitsOne
+      - test: framework.TestMainMigrateRegisterPanicExitsOne
+      - test: framework.TestMainMigrateStoppedBeforeTheSchemaExitsOne
+      - test: framework.TestMainMigrateHelpPrintsUsage
+      - test: framework.TestMainRefusesMigrateAfterAnotherArgument
+      - test: framework.TestMainMigrateSignalStopsTheRun
+      - test: framework.TestMainMigrateStopsCatchingSignalsAfterTheFirst
+      - test: framework.TestMainMigrateLeavesSignalsToTheHost
+  - id: versioned-migrations-before-auto-migrate
+    rule: Start applies the WithMigrations migrations before auto-migrate, and refuses to boot when WithMigrations has no database.
+    enforced_by:
+      - test: framework.TestStartAppliesVersionedMigrationsBeforeAutoMigrate
+      - test: framework.TestWithMigrationsWithoutDatabaseFailsStart
   - id: role-resolution
     rule: WithRole wins over GOFASTR_ROLE, read case-insensitively, which wins over RoleAll, and an unknown value in either panics in NewApp.
     enforced_by:
@@ -322,3 +342,23 @@ decisions:
       - option: Keep serving without the hooks.
         why: The app would be half up, without its consumers.
     upholds: [deferred-start-ends-on-every-path]
+  - id: main-owns-only-migrate
+    date: 2026-12-06
+    status: accepted
+    decision: The app binary runs its own migrations through framework.Main, which claims only the first argument "migrate" and otherwise calls Start, so a platform's pre-deploy step can run "/app migrate" in a distroless image that has no gofastr CLI and no shell.
+    rejected:
+      - option: Start reads os.Args itself.
+        why: Every app would lose the word "migrate" on its command line without opting in, including apps that already parse "migrate generate" before Start.
+      - option: A GOFASTR_ROLE=migrate role.
+        why: A pre-deploy step often shares the service's environment, and a distroless image has no shell to set the variable inline.
+    upholds: [main-migrate-exits-without-serving]
+  - id: misplaced-migrate-refuses-over-flag-values
+    date: 2026-12-07
+    status: accepted
+    decision: Main refuses with exit 2 any command line that has "migrate" after the first argument, and migrate itself takes no app flags, so a migrate run is configured through environment variables. A flag value that is the word "migrate" ("--name migrate") is refused too and is written "--name=migrate".
+    rejected:
+      - option: Serve whenever "migrate" is not the first argument.
+        why: A mistyped "./app -v migrate" would start the server when the caller meant to migrate, and a pre-deploy step that serves never exits, so the deploy hangs.
+      - option: Skip leading flags to find the command.
+        why: Main cannot tell which flags take a value without the app's flag set, so it cannot know where the command starts.
+    upholds: [main-migrate-exits-without-serving]

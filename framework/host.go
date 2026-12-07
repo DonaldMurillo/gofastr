@@ -92,25 +92,8 @@ func (a *App) Run(ctx context.Context, host Host) error {
 }
 
 func (a *App) run(ctx context.Context, host Host) (err error) {
-	if a.oauthResource != nil {
-		if err := a.oauthResource.validate(); err != nil {
-			return err
-		}
-	}
-	a.enableSemanticCoverageFromEnv()
-
-	if err := a.checkQueuedEndpointsClaimed(); err != nil {
-		return err
-	}
 	web, _ := host.(*httpHost)
-	if web != nil {
-		if err := web.preflight(); err != nil {
-			return err
-		}
-	} else if err := a.refuseReadyHooks(); err != nil {
-		return err
-	}
-	if err := ctx.Err(); err != nil {
+	if err := a.preflightRun(ctx, web); err != nil {
 		return err
 	}
 	if admitted, err := a.admit(ctx, host); !admitted {
@@ -119,98 +102,22 @@ func (a *App) run(ctx context.Context, host Host) (err error) {
 
 	join := a.shutdownWhenDone(ctx)
 	defer func() { err = joinErrors(err, join()) }()
-	defer func() {
-		if v := recover(); v != nil {
-			_ = a.abortRun(nil)
-			panic(v)
-		}
-	}()
+	defer a.abortOnPanic()
 
-	a.warnUnresolvableRelations()
-	if web != nil {
-		web.prepare()
-	}
-
-	if err := a.migrateAndSeed(); err != nil {
+	if stop, err := a.bootSchema(web); stop {
 		return a.abortRun(err)
 	}
-	if a.stopRequestedNow() {
-		return a.abortRun(nil)
-	}
-	if err := a.runSeedHooksSerialized(); err != nil {
-		return a.abortRun(fmt.Errorf("seed hooks: %w", err))
-	}
-	if a.stopRequestedNow() {
-		return a.abortRun(nil)
-	}
-
-	schemaBefore := a.schemaSize()
-	if err := a.InitPlugins(); err != nil {
-		return a.abortRun(fmt.Errorf("init plugins: %w", err))
-	}
-	if a.schemaSize() != schemaBefore {
-		if err := a.migrateAndSeed(); err != nil {
-			return a.abortRun(fmt.Errorf("after init plugins: %w", err))
-		}
-	}
-	if web == nil {
-		if err := a.refuseReadyHooks(); err != nil {
-			return a.abortRun(err)
-		}
-	}
-	if a.stopRequestedNow() {
-		return a.abortRun(nil)
-	}
-
-	if dir := os.Getenv(envExport); dir != "" {
-		res, err := a.exportStatic(a.appCtx, dir, os.Getenv(envExportBase))
-		if err != nil {
-			return a.abortRun(fmt.Errorf("export: %w", err))
-		}
-		if err := writeExportReceipt(dir, os.Getenv(envExportRun), len(res.Pages)); err != nil {
-			return a.abortRun(fmt.Errorf("export receipt: %w", err))
-		}
-		a.Logger().Info("static export written", "dir", dir)
-		return a.abortRun(nil)
-	}
-
-	setupInteractive, err := a.bootSetup(web != nil)
-	if err != nil {
+	if stop, err := a.endsBeforeServing(); stop {
 		return a.abortRun(err)
 	}
-	if !setupInteractive {
-		if err := a.runStartHooks(); err != nil {
-			return a.abortRun(fmt.Errorf("start hooks: %w", err))
-		}
-		a.startOutboxRelay()
-	}
-	if a.stopRequestedNow() {
-		return a.abortRun(nil)
-	}
-
-	hasAPI, hasLLMMD, err := a.finalizeRoutes()
-	if err != nil {
+	setupInteractive, stop, err := a.bootStart(web)
+	if stop {
 		return a.abortRun(err)
 	}
-	if web == nil {
-		if err := a.refuseReadyHooks(); err != nil {
-			return a.abortRun(err)
-		}
+	s, hostCtx, err := a.bootRoutes(web, setupInteractive)
+	if s == nil {
+		return a.abortRun(err)
 	}
-
-	a.serverMu.Lock()
-	if a.stopRequestedLocked() {
-		a.serverMu.Unlock()
-		return a.abortRun(nil)
-	}
-	a.booting = false
-	if !setupInteractive {
-		a.markServicesReadyLocked()
-	}
-	hostCtx := a.appCtx
-	a.serverMu.Unlock()
-
-	s := &Session{app: a, setupInteractive: setupInteractive, hasAPI: hasAPI, hasLLMMD: hasLLMMD}
 	if err := host.Run(hostCtx, s); err != nil {
 		return a.abortRun(err)
 	}
@@ -222,7 +129,140 @@ func (a *App) run(ctx context.Context, host Host) (err error) {
 	return a.Shutdown(sctx)
 }
 
+func (a *App) preflightRun(ctx context.Context, web *httpHost) error {
+	if a.oauthResource != nil {
+		if err := a.oauthResource.validate(); err != nil {
+			return err
+		}
+	}
+	a.enableSemanticCoverageFromEnv()
+
+	if err := a.checkQueuedEndpointsClaimed(); err != nil {
+		return err
+	}
+	if web != nil {
+		if err := web.preflight(); err != nil {
+			return err
+		}
+	} else if err := a.refuseReadyHooks(); err != nil {
+		return err
+	}
+	return ctx.Err()
+}
+
+func (a *App) abortOnPanic() {
+	if v := recover(); v != nil {
+		_ = a.abortRun(nil)
+		panic(v)
+	}
+}
+
+// bootSchema migrates, seeds and initializes plugins. stop reports that
+// the run ends here, with err (nil when a stop was requested).
+func (a *App) bootSchema(web *httpHost) (stop bool, err error) {
+	a.warnUnresolvableRelations()
+	if web != nil {
+		web.prepare()
+	}
+
+	if err := a.runVersionedMigrations(); err != nil {
+		return true, err
+	}
+	if err := a.migrateAndSeed(); err != nil {
+		return true, err
+	}
+	if a.stopRequestedNow() {
+		return true, nil
+	}
+	if err := a.runSeedHooksSerialized(); err != nil {
+		return true, fmt.Errorf("seed hooks: %w", err)
+	}
+	if a.stopRequestedNow() {
+		return true, nil
+	}
+
+	schemaBefore := a.schemaSize()
+	if err := a.InitPlugins(); err != nil {
+		return true, fmt.Errorf("init plugins: %w", err)
+	}
+	if a.schemaSize() != schemaBefore {
+		if err := a.migrateAndSeed(); err != nil {
+			return true, fmt.Errorf("after init plugins: %w", err)
+		}
+	}
+	if web == nil {
+		if err := a.refuseReadyHooks(); err != nil {
+			return true, err
+		}
+	}
+	return a.stopRequestedNow(), nil
+}
+
+// bootStart runs first-run setup, or the start hooks and the outbox relay.
+func (a *App) bootStart(web *httpHost) (setupInteractive, stop bool, err error) {
+	setupInteractive, err = a.bootSetup(web != nil)
+	if err != nil {
+		return false, true, err
+	}
+	if !setupInteractive {
+		if err := a.runStartHooks(); err != nil {
+			return false, true, fmt.Errorf("start hooks: %w", err)
+		}
+		a.startOutboxRelay()
+	}
+	return setupInteractive, a.stopRequestedNow(), nil
+}
+
+// bootRoutes finalizes the routes and ends the boot. A nil Session means
+// the run ends here, with err (nil when a stop was requested).
+func (a *App) bootRoutes(web *httpHost, setupInteractive bool) (*Session, context.Context, error) {
+	hasAPI, hasLLMMD, err := a.finalizeRoutes()
+	if err != nil {
+		return nil, nil, err
+	}
+	if web == nil {
+		if err := a.refuseReadyHooks(); err != nil {
+			return nil, nil, err
+		}
+	}
+
+	a.serverMu.Lock()
+	defer a.serverMu.Unlock()
+	if a.stopRequestedLocked() {
+		return nil, nil, nil
+	}
+	a.booting = false
+	if !setupInteractive {
+		a.markServicesReadyLocked()
+	}
+	s := &Session{app: a, setupInteractive: setupInteractive, hasAPI: hasAPI, hasLLMMD: hasLLMMD}
+	return s, a.appCtx, nil
+}
+
 const rollbackTimeout = 5 * time.Second
+
+// endsBeforeServing reports whether this run stops once the schema is in
+// place: under Main's migrate command, or a static export.
+func (a *App) endsBeforeServing() (bool, error) {
+	if a.migrateOnly {
+		a.migrateDone = true
+		a.Logger().Info("schema applied; not serving (migrate)")
+		return true, nil
+	}
+	dir := os.Getenv(envExport)
+	if dir == "" {
+		return false, nil
+	}
+	res, err := a.exportStatic(a.appCtx, dir, os.Getenv(envExportBase))
+	if err != nil {
+		return true, fmt.Errorf("export: %w", err)
+	}
+	if err := writeExportReceipt(dir, os.Getenv(envExportRun), len(res.Pages)); err != nil {
+		return true, fmt.Errorf("export receipt: %w", err)
+	}
+	a.Logger().Info("static export written", "dir", dir)
+	return true, nil
+}
 
 func (a *App) admit(ctx context.Context, host Host) (bool, error) {
 	a.serverMu.Lock()
