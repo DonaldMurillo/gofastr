@@ -50,30 +50,35 @@ func TestScanSchemesCatchesSchemeOnlyViolations(t *testing.T) {
 	}
 	browser := NewBrowser(t)
 	for _, only := range Schemes {
-		t.Run(only+"-only", func(t *testing.T) {
-			url, loads := schemeFixture(t, only, "")
-			ctx, cancel := NewTab(t, browser)
-			defer cancel()
-			if err := chromedp.Do(ctx, chromedp.Navigate(url), WaitReady()); err != nil {
-				t.Fatalf("load fixture: %v", err)
-			}
-			vs, err := ScanSchemes(ctx, Schemes, nil)
-			if err != nil {
-				t.Fatalf("ScanSchemes: %v", err)
-			}
-			var got []string
-			for _, v := range vs {
-				if v.ID == "color-contrast" {
-					got = append(got, v.Scheme)
-				}
-			}
-			if len(got) != 1 || got[0] != only {
-				t.Errorf("color-contrast violations by scheme = %v, want exactly [%s]", got, only)
-			}
-			if n := loads.Load(); n != 1 {
-				t.Errorf("fixture page requested %d times, want 1 (one load for every scheme)", n)
-			}
-		})
+		t.Run(only+"-only", func(t *testing.T) { scanSchemesCatchesOnly(t, browser, only) })
+	}
+}
+
+// scanSchemesCatchesOnly scans a fixture that fails contrast under the
+// scheme only, and checks every scheme ran on one load and only that
+// one failed.
+func scanSchemesCatchesOnly(t *testing.T, browser context.Context, only string) {
+	url, loads := schemeFixture(t, only, "")
+	ctx, cancel := NewTab(t, browser)
+	defer cancel()
+	if err := chromedp.Do(ctx, chromedp.Navigate(url), WaitReady()); err != nil {
+		t.Fatalf("load fixture: %v", err)
+	}
+	vs, err := ScanSchemes(ctx, Schemes, nil)
+	if err != nil {
+		t.Fatalf("ScanSchemes: %v", err)
+	}
+	var got []string
+	for _, v := range vs {
+		if v.ID == "color-contrast" {
+			got = append(got, v.Scheme)
+		}
+	}
+	if len(got) != 1 || got[0] != only {
+		t.Errorf("color-contrast violations by scheme = %v, want exactly [%s]", got, only)
+	}
+	if n := loads.Load(); n != 1 {
+		t.Errorf("fixture page requested %d times, want 1 (one load for every scheme)", n)
 	}
 }
 

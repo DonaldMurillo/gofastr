@@ -534,152 +534,176 @@ type widgetE2EMessageParams struct {
 // ── The test ────────────────────────────────────────────────────────────────
 
 func TestWidgetClientE2E(t *testing.T) {
-	t.Run("handshake and tool round trip", func(t *testing.T) {
-		env := startWidgetE2E(t, widgetE2EClientIntact)
-
-		// Bounded wait (≤20s) for the flow to complete: the widget's
-		// final ui/message carrying the echo result.
-		var done string
-		if err := chromedp.Do(env.ctx,
-			chromedptest.PollInto(`(function () {
-				var msgs = window.__log.filter(function (m) { return m.method === "ui/message"; });
-				for (var i = 0; i < msgs.length; i++) {
-					var t = msgs[i].params && msgs[i].params.content && msgs[i].params.content[0] && msgs[i].params.content[0].text;
-					if (t && t.indexOf("echo-result:") === 0) return "done";
-					if (t && t.indexOf("error:") === 0) return "widget-error";
-				}
-				return "";
-			})()`, &done, chromedp.WithPollingInterval(100*time.Millisecond), chromedp.WithPollingTimeout(20*time.Second)),
-		); err != nil {
-			env.dump(t)
-			t.Fatalf("widget flow never completed: %v", err)
-		}
-		if done != "done" {
-			env.dump(t)
-			t.Fatalf("widget reported failure instead of the echo result")
-		}
-
-		entries := env.log(t)
-		iInit := logIndex(entries, "ui/initialize")
-		iReady := notificationIndex(entries, "ui/notifications/initialized")
-		iCall := logIndex(entries, "tools/call")
-		iMsg := logIndex(entries, "ui/message")
-		if iInit < 0 || iReady < 0 || iCall < 0 || iMsg < 0 {
-			env.dump(t)
-			t.Fatalf("missing protocol steps: initialize=%d initialized=%d tools/call=%d ui/message=%d",
-				iInit, iReady, iCall, iMsg)
-		}
-		// The order the protocol requires: handshake completes (request
-		// + ready notification) before the app acts, and the report
-		// lands after the call it describes.
-		if !(iInit < iReady && iReady < iCall && iCall < iMsg) {
-			env.dump(t)
-			t.Fatalf("protocol steps out of order: initialize=%d initialized=%d tools/call=%d ui/message=%d",
-				iInit, iReady, iCall, iMsg)
-		}
-
-		// The client's ui/initialize params, per widgetclient.js.
-		var initParams struct {
-			AppCapabilities map[string]any `json:"appCapabilities"`
-			AppInfo         struct {
-				Name    string `json:"name"`
-				Version string `json:"version"`
-			} `json:"appInfo"`
-			ProtocolVersion string `json:"protocolVersion"`
-		}
-		if err := json.Unmarshal(entries[iInit].Params, &initParams); err != nil {
-			t.Fatalf("decode ui/initialize params %s: %v", entries[iInit].Params, err)
-		}
-		if _, ok := initParams.AppCapabilities["availableDisplayModes"]; !ok {
-			t.Errorf("ui/initialize params must carry the appCapabilities the widget passed, got %s", entries[iInit].Params)
-		}
-		// The widget passed no appInfo, so the client's default goes out.
-		if initParams.AppInfo.Name != "gofastr-mcp-app" || initParams.AppInfo.Version != "0.0.0" ||
-			initParams.ProtocolVersion != "2026-01-26" {
-			t.Errorf("ui/initialize params must carry the default appInfo and protocolVersion 2026-01-26, got %s", entries[iInit].Params)
-		}
-
-		// The tools/call the HOST saw on the wire, exactly as the client
-		// sent it: name + arguments verbatim.
-		var call widgetE2EToolCallParams
-		if err := json.Unmarshal(entries[iCall].Params, &call); err != nil {
-			t.Fatalf("decode tools/call params %s: %v", entries[iCall].Params, err)
-		}
-		if call.Name != "echo" {
-			t.Errorf("tools/call name = %q, want echo", call.Name)
-		}
-		if call.Arguments["value"] != "ping" {
-			t.Errorf("tools/call arguments = %v, want value:ping", call.Arguments)
-		}
-
-		// The ui/message text: the serialized tools/call RESULT the host
-		// posted back (the real toolsCallResult wire shape: content[]
-		// with the plain-map handler return JSON in text) plus the
-		// document root's data-theme, proving the host-theme application.
-		var msg widgetE2EMessageParams
-		if err := json.Unmarshal(entries[iMsg].Params, &msg); err != nil {
-			t.Fatalf("decode ui/message params %s: %v", entries[iMsg].Params, err)
-		}
-		if msg.Role != "user" {
-			t.Errorf("ui/message role = %q, want user", msg.Role)
-		}
-		if len(msg.Content) != 1 || msg.Content[0].Type != "text" {
-			t.Fatalf("ui/message content must be one text block, got %+v", msg.Content)
-		}
-		text := msg.Content[0].Text
-		t.Logf("ui/message text: %s", text)
-		if !strings.HasPrefix(text, "echo-result:") {
-			t.Errorf("ui/message text must start with echo-result:, got %q", text)
-		}
-		if !strings.Contains(text, "theme=dark") {
-			t.Errorf("ui/message text must carry the applied data-theme (theme=dark), got %q", text)
-		}
-		// JSON.stringify escapes the inner JSON's quotes; unescape before
-		// asserting the echoed pair came through the whole round trip.
-		flat := strings.ReplaceAll(text, `\"`, `"`)
-		if !strings.Contains(flat, `"echoed":"ping"`) {
-			t.Errorf("ui/message text must carry the echo tool result with echoed:ping, got %q", text)
-		}
-
-		// Server side: the MCP endpoint actually executed the tool the
-		// frame asked for (not just a host-side echo).
-		calls := env.echoCalls()
-		if len(calls) != 1 {
-			t.Errorf("server saw %d echo calls, want exactly 1: %+v", len(calls), calls)
-		} else if calls[0]["value"] != "ping" {
-			t.Errorf("server saw echo arguments %v, want value:ping", calls[0])
-		}
-
-		// The frame's own instrumentation must have stayed quiet.
-		if errs := env.eval(t, `JSON.stringify(window.__harnessErrors)`); errs != "[]" {
-			env.dump(t)
-			t.Errorf("harness errors must be empty on the happy path, got %s", errs)
-		}
-	})
-
+	t.Run("handshake and tool round trip", widgetRoundTrip)
 	// Negative, hard rule 11: the retired hot-link. The MCP server serves
 	// the client at the root-relative path, CORP relaxed, yet the srcdoc
 	// frame resolves the path against the chat host's origin, where it
 	// 404s: the client never loads and the handshake never starts. This
 	// is the production failure the same-origin harness used to hide.
-	t.Run("hot-linked client never initializes", func(t *testing.T) {
-		env := startWidgetE2E(t, widgetE2EClientHotLink)
+	t.Run("hot-linked client never initializes", widgetHotLinkedClientNeverInitializes)
+}
 
-		var arrived string
-		err := chromedp.Do(env.ctx,
-			chromedptest.PollInto(`window.__log.some(function (m) { return m.method === "ui/initialize"; }) ? "arrived" : ""`,
-				&arrived, chromedp.WithPollingInterval(50*time.Millisecond), chromedp.WithPollingTimeout(3*time.Second)),
-		)
-		if err == nil || arrived == "arrived" {
-			env.dump(t)
-			t.Fatalf("ui/initialize arrived although the client was hot-linked from the MCP server")
-		}
-		// The frame RAN but its client never loaded — the exact silent
-		// failure mode, reported by the frame's own instrumentation.
-		errs := env.eval(t, `JSON.stringify(window.__harnessErrors)`)
-		if !strings.Contains(errs, "widget client missing") {
-			env.dump(t)
-			t.Errorf("the frame must report the missing client, got harness errors %s", errs)
-		}
-	})
+func widgetRoundTrip(t *testing.T) {
+	env := startWidgetE2E(t, widgetE2EClientIntact)
+	widgetFlowCompletes(t, env)
+
+	entries := env.log(t)
+	iInit, iCall, iMsg := widgetProtocolSteps(t, env, entries)
+	checkWidgetInitParams(t, entries[iInit].Params)
+	checkWidgetToolCall(t, entries[iCall].Params)
+	checkWidgetMessage(t, entries[iMsg].Params)
+
+	// Server side: the MCP endpoint actually executed the tool the
+	// frame asked for (not just a host-side echo).
+	calls := env.echoCalls()
+	if len(calls) != 1 {
+		t.Errorf("server saw %d echo calls, want exactly 1: %+v", len(calls), calls)
+	} else if calls[0]["value"] != "ping" {
+		t.Errorf("server saw echo arguments %v, want value:ping", calls[0])
+	}
+
+	// The frame's own instrumentation must have stayed quiet.
+	if errs := env.eval(t, `JSON.stringify(window.__harnessErrors)`); errs != "[]" {
+		env.dump(t)
+		t.Errorf("harness errors must be empty on the happy path, got %s", errs)
+	}
+}
+
+// widgetFlowCompletes waits for the widget's final report of the echo.
+func widgetFlowCompletes(t *testing.T, env *widgetE2EEnv) {
+	// Bounded wait (≤20s) for the flow to complete: the widget's
+	// final ui/message carrying the echo result.
+	var done string
+	if err := chromedp.Do(env.ctx,
+		chromedptest.PollInto(`(function () {
+			var msgs = window.__log.filter(function (m) { return m.method === "ui/message"; });
+			for (var i = 0; i < msgs.length; i++) {
+				var t = msgs[i].params && msgs[i].params.content && msgs[i].params.content[0] && msgs[i].params.content[0].text;
+				if (t && t.indexOf("echo-result:") === 0) return "done";
+				if (t && t.indexOf("error:") === 0) return "widget-error";
+			}
+			return "";
+		})()`, &done, chromedp.WithPollingInterval(100*time.Millisecond), chromedp.WithPollingTimeout(20*time.Second)),
+	); err != nil {
+		env.dump(t)
+		t.Fatalf("widget flow never completed: %v", err)
+	}
+	if done != "done" {
+		env.dump(t)
+		t.Fatalf("widget reported failure instead of the echo result")
+	}
+}
+
+// widgetProtocolSteps finds the handshake, call and report in the log,
+// in the order the protocol requires, and returns where the initialize
+// request, the call and the report sit.
+func widgetProtocolSteps(t *testing.T, env *widgetE2EEnv, entries []widgetE2ELogEntry) (iInit, iCall, iMsg int) {
+	iInit = logIndex(entries, "ui/initialize")
+	iReady := notificationIndex(entries, "ui/notifications/initialized")
+	iCall = logIndex(entries, "tools/call")
+	iMsg = logIndex(entries, "ui/message")
+	if iInit < 0 || iReady < 0 || iCall < 0 || iMsg < 0 {
+		env.dump(t)
+		t.Fatalf("missing protocol steps: initialize=%d initialized=%d tools/call=%d ui/message=%d",
+			iInit, iReady, iCall, iMsg)
+	}
+	// The order the protocol requires: handshake completes (request
+	// + ready notification) before the app acts, and the report
+	// lands after the call it describes.
+	if !(iInit < iReady && iReady < iCall && iCall < iMsg) {
+		env.dump(t)
+		t.Fatalf("protocol steps out of order: initialize=%d initialized=%d tools/call=%d ui/message=%d",
+			iInit, iReady, iCall, iMsg)
+	}
+	return iInit, iCall, iMsg
+}
+
+func checkWidgetInitParams(t *testing.T, raw json.RawMessage) {
+	// The client's ui/initialize params, per widgetclient.js.
+	var initParams struct {
+		AppCapabilities map[string]any `json:"appCapabilities"`
+		AppInfo         struct {
+			Name    string `json:"name"`
+			Version string `json:"version"`
+		} `json:"appInfo"`
+		ProtocolVersion string `json:"protocolVersion"`
+	}
+	if err := json.Unmarshal(raw, &initParams); err != nil {
+		t.Fatalf("decode ui/initialize params %s: %v", raw, err)
+	}
+	if _, ok := initParams.AppCapabilities["availableDisplayModes"]; !ok {
+		t.Errorf("ui/initialize params must carry the appCapabilities the widget passed, got %s", raw)
+	}
+	// The widget passed no appInfo, so the client's default goes out.
+	if initParams.AppInfo.Name != "gofastr-mcp-app" || initParams.AppInfo.Version != "0.0.0" ||
+		initParams.ProtocolVersion != "2026-01-26" {
+		t.Errorf("ui/initialize params must carry the default appInfo and protocolVersion 2026-01-26, got %s", raw)
+	}
+}
+
+func checkWidgetToolCall(t *testing.T, raw json.RawMessage) {
+	// The tools/call the HOST saw on the wire, exactly as the client
+	// sent it: name + arguments verbatim.
+	var call widgetE2EToolCallParams
+	if err := json.Unmarshal(raw, &call); err != nil {
+		t.Fatalf("decode tools/call params %s: %v", raw, err)
+	}
+	if call.Name != "echo" {
+		t.Errorf("tools/call name = %q, want echo", call.Name)
+	}
+	if call.Arguments["value"] != "ping" {
+		t.Errorf("tools/call arguments = %v, want value:ping", call.Arguments)
+	}
+}
+
+func checkWidgetMessage(t *testing.T, raw json.RawMessage) {
+	// The ui/message text: the serialized tools/call RESULT the host
+	// posted back (the real toolsCallResult wire shape: content[]
+	// with the plain-map handler return JSON in text) plus the
+	// document root's data-theme, proving the host-theme application.
+	var msg widgetE2EMessageParams
+	if err := json.Unmarshal(raw, &msg); err != nil {
+		t.Fatalf("decode ui/message params %s: %v", raw, err)
+	}
+	if msg.Role != "user" {
+		t.Errorf("ui/message role = %q, want user", msg.Role)
+	}
+	if len(msg.Content) != 1 || msg.Content[0].Type != "text" {
+		t.Fatalf("ui/message content must be one text block, got %+v", msg.Content)
+	}
+	text := msg.Content[0].Text
+	t.Logf("ui/message text: %s", text)
+	if !strings.HasPrefix(text, "echo-result:") {
+		t.Errorf("ui/message text must start with echo-result:, got %q", text)
+	}
+	if !strings.Contains(text, "theme=dark") {
+		t.Errorf("ui/message text must carry the applied data-theme (theme=dark), got %q", text)
+	}
+	// JSON.stringify escapes the inner JSON's quotes; unescape before
+	// asserting the echoed pair came through the whole round trip.
+	flat := strings.ReplaceAll(text, `\"`, `"`)
+	if !strings.Contains(flat, `"echoed":"ping"`) {
+		t.Errorf("ui/message text must carry the echo tool result with echoed:ping, got %q", text)
+	}
+}
+
+func widgetHotLinkedClientNeverInitializes(t *testing.T) {
+	env := startWidgetE2E(t, widgetE2EClientHotLink)
+
+	var arrived string
+	err := chromedp.Do(env.ctx,
+		chromedptest.PollInto(`window.__log.some(function (m) { return m.method === "ui/initialize"; }) ? "arrived" : ""`,
+			&arrived, chromedp.WithPollingInterval(50*time.Millisecond), chromedp.WithPollingTimeout(3*time.Second)),
+	)
+	if err == nil || arrived == "arrived" {
+		env.dump(t)
+		t.Fatalf("ui/initialize arrived although the client was hot-linked from the MCP server")
+	}
+	// The frame RAN but its client never loaded — the exact silent
+	// failure mode, reported by the frame's own instrumentation.
+	errs := env.eval(t, `JSON.stringify(window.__harnessErrors)`)
+	if !strings.Contains(errs, "widget client missing") {
+		env.dump(t)
+		t.Errorf("the frame must report the missing client, got harness errors %s", errs)
+	}
 }

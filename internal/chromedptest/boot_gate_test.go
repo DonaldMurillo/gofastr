@@ -26,31 +26,13 @@ func TestHandBootedChromeKeepsLaunchAllowance(t *testing.T) {
 			return err
 		}
 		if d.IsDir() {
-			// Hidden and "_" directories are tooling state and scratch
-			// packages; Go skips the same ones.
-			if path != root && (strings.HasPrefix(d.Name(), ".") || strings.HasPrefix(d.Name(), "_")) {
-				return filepath.SkipDir
-			}
-			switch d.Name() {
-			case "node_modules", "dist", "testdata":
-				return filepath.SkipDir
-			}
-			if path == filepath.Join(root, "internal", "chromedptest") {
-				return filepath.SkipDir
-			}
-			return nil
+			return skipUnscannedDir(root, path, d.Name())
 		}
-		if !strings.HasSuffix(path, ".go") {
-			return nil
-		}
-		src, err := os.ReadFile(path)
-		if err != nil {
-			return err
-		}
-		if lacksLaunchAllowance(string(src)) {
+		lacks, err := goFileLacksLaunchAllowance(path)
+		if lacks {
 			bad = append(bad, path)
 		}
-		return nil
+		return err
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -58,6 +40,37 @@ func TestHandBootedChromeKeepsLaunchAllowance(t *testing.T) {
 	for _, p := range bad {
 		t.Errorf("%s boots Chrome on chromedp's short start waits: use chromedptest.Context, or pass chromedp.WSURLReadTimeout to the allocator that starts Chrome", p)
 	}
+}
+
+// skipUnscannedDir answers filepath.SkipDir for a directory the gate
+// does not read, and nil for one it walks into.
+func skipUnscannedDir(root, path, name string) error {
+	// Hidden and "_" directories are tooling state and scratch
+	// packages; Go skips the same ones.
+	if path != root && (strings.HasPrefix(name, ".") || strings.HasPrefix(name, "_")) {
+		return filepath.SkipDir
+	}
+	switch name {
+	case "node_modules", "dist", "testdata":
+		return filepath.SkipDir
+	}
+	if path == filepath.Join(root, "internal", "chromedptest") {
+		return filepath.SkipDir
+	}
+	return nil
+}
+
+// goFileLacksLaunchAllowance reports whether path is a .go file that
+// boots Chrome more times than it raises the start wait.
+func goFileLacksLaunchAllowance(path string) (bool, error) {
+	if !strings.HasSuffix(path, ".go") {
+		return false, nil
+	}
+	src, err := os.ReadFile(path)
+	if err != nil {
+		return false, err
+	}
+	return lacksLaunchAllowance(string(src)), nil
 }
 
 // lacksLaunchAllowance reports whether a file boots Chrome more times
