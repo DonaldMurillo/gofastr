@@ -25,12 +25,14 @@ const (
 
 // Guard is one mutable condition in a source file.
 type Guard struct {
-	File  string
-	Line  int
-	Kind  Kind
-	Cond  string // the condition's source text, for the report
-	start int    // byte offset of the condition
-	end   int
+	File string
+	Line int
+	// EndLine is the line the condition ends on.
+	EndLine int
+	Kind    Kind
+	Cond    string // the condition's source text, for the report
+	start   int    // byte offset of the condition
+	end     int
 }
 
 // String identifies a guard in output.
@@ -63,9 +65,9 @@ func Find(file string, src []byte, opts Options) ([]Guard, error) {
 		if opts.SkipErrNil && isErrNil(ifs.Cond) {
 			return true
 		}
-		line := fset.Position(ifs.Cond.Pos()).Line
+		line, endLine := fset.Position(ifs.Cond.Pos()).Line, fset.Position(ifs.Cond.End()).Line
 		for _, k := range []Kind{Never, Always} {
-			out = append(out, Guard{File: file, Line: line, Kind: k, Cond: cond, start: start, end: end})
+			out = append(out, Guard{File: file, Line: line, EndLine: endLine, Kind: k, Cond: cond, start: start, end: end})
 		}
 		return true
 	})

@@ -94,6 +94,14 @@ few lines, and link the PR or the docs page for the rest.
   or check a line for NUL bytes
   ([#1018](https://github.com/DonaldMurillo/gofastr/pull/1018)).
 
+- **`go run ./cmd/primitives prove`** breaks each `if` guard a change adds
+  or edits, both ways, and runs the tests the registry names for its file
+  against it. A guard none of them catches fails the run
+  ([primitives/README.md](primitives/README.md#proving-the-named-tests)).
+  `cmd/mutate`'s `-line` now takes a comma-separated list, and `-file`
+  matches only the exact base name (`-file a.go` no longer selects
+  `data.go`).
+
 - **Apps on a local network** ([local-network](framework/docs/content/local-network.md)).
   `framework.TLSConfig.LocalCA` serves HTTPS from a private certificate
   authority limited to local names and private addresses; install its

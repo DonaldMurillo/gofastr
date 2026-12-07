@@ -20,6 +20,8 @@ import (
 	"os/signal"
 	"path/filepath"
 	"regexp"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -32,15 +34,25 @@ func main() {
 	os.Exit(run())
 }
 
+type options struct {
+	file    string
+	lines   lineSet
+	run     string
+	err     bool
+	timeout time.Duration
+	verbose bool
+}
+
+type tally struct{ caught, survived, broken int }
+
 func run() int {
-	var (
-		fileFlag = flag.String("file", "", "only mutate guards in this file (base name or suffix match)")
-		lineFlag = flag.Int("line", 0, "only mutate the guard on this line")
-		runFlag  = flag.String("run", "", "pass -run to go test (narrows the suite per mutant)")
-		errFlag  = flag.Bool("err", false, "also mutate `if err != nil` guards (noisy: error paths are rarely asserted)")
-		timeout  = flag.Duration("timeout", 10*time.Minute, "per-mutant test timeout")
-		verbose  = flag.Bool("v", false, "print every mutant, not just survivors")
-	)
+	var opts options
+	flag.StringVar(&opts.file, "file", "", "only mutate guards in the file with this base name")
+	flag.Var(&opts.lines, "line", "only mutate the guards whose condition covers one of these lines (comma-separated; may repeat)")
+	flag.StringVar(&opts.run, "run", "", "pass -run to go test (narrows the suite per mutant)")
+	flag.BoolVar(&opts.err, "err", false, "also mutate `if err != nil` guards (noisy: error paths are rarely asserted)")
+	flag.DurationVar(&opts.timeout, "timeout", 10*time.Minute, "per-mutant test timeout")
+	flag.BoolVar(&opts.verbose, "v", false, "print every mutant, not just survivors")
 	flag.Parse()
 	if flag.NArg() != 1 {
 		fmt.Fprintln(os.Stderr, "usage: mutate [flags] <package>")
@@ -78,65 +90,100 @@ func run() int {
 		return 1
 	}
 
-	if err := checkBaseline(pkg, *runFlag, root, *timeout); err != nil {
+	if err := checkBaseline(pkg, opts.run, root, opts.timeout); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
 	}
 
-	var survived, broken, caught int
+	var t tally
 	for _, name := range files {
-		if *fileFlag != "" && !strings.HasSuffix(name, *fileFlag) && filepath.Base(name) != *fileFlag {
+		if opts.file != "" && filepath.Base(name) != opts.file {
 			continue
 		}
-		path := filepath.Join(dir, name)
-		original, err := os.ReadFile(path)
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "read %s: %v\n", path, err)
-			return 1
-		}
-		guards, err := guardmut.Find(name, original, guardmut.Options{SkipErrNil: !*errFlag})
-		if err != nil {
+		if err := mutateFile(filepath.Join(dir, name), name, pkg, root, opts, restoreAll, &t); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			return 1
 		}
-		for _, g := range guards {
-			if *lineFlag != 0 && g.Line != *lineFlag {
-				continue
-			}
-			status, err := runMutant(path, original, g, pkg, *runFlag, root, *timeout, restoreAll)
-			if err != nil {
-				restore(path, original)
-				fmt.Fprintln(os.Stderr, err)
-				return 1
-			}
-			switch status {
-			case caughtStatus:
-				caught++
-				if *verbose {
-					fmt.Printf("  caught    %s\n", g)
-				}
-			case brokenStatus:
-				broken++
-				fmt.Printf("  BROKEN    %s: mutant did not compile; nothing was proven\n", g)
-			case survivedStatus:
-				survived++
-				fmt.Printf("  SURVIVED  %s\n", g)
-			}
-		}
-		restore(path, original)
 	}
+	return report(os.Stdout, os.Stderr, t, opts)
+}
 
-	fmt.Printf("\n%d caught, %d survived, %d broken\n", caught, survived, broken)
-	if (*fileFlag != "" || *lineFlag != 0) && caught+survived+broken == 0 {
-		fmt.Fprintf(os.Stderr, "no guards matched -file=%q -line=%d\n", *fileFlag, *lineFlag)
+func mutateFile(path, name, pkg, root string, opts options, restoreAll *restoreSet, t *tally) error {
+	original, err := os.ReadFile(path)
+	if err != nil {
+		return fmt.Errorf("read %s: %w", path, err)
+	}
+	defer restore(path, original)
+	guards, err := guardmut.Find(name, original, guardmut.Options{SkipErrNil: !opts.err})
+	if err != nil {
+		return err
+	}
+	for _, g := range guards {
+		if !opts.lines.selects(g.Line, g.EndLine) {
+			continue
+		}
+		status, err := runMutant(path, original, g, pkg, opts.run, root, opts.timeout, restoreAll)
+		if err != nil {
+			return err
+		}
+		t.record(os.Stdout, status, g, opts.verbose)
+	}
+	return nil
+}
+
+func (t *tally) record(w io.Writer, st status, g guardmut.Guard, verbose bool) {
+	switch st {
+	case caughtStatus:
+		t.caught++
+		if verbose {
+			fmt.Fprintf(w, "  caught    %s\n", g)
+		}
+	case brokenStatus:
+		t.broken++
+		fmt.Fprintf(w, "  BROKEN    %s: mutant did not compile; nothing was proven\n", g)
+	case survivedStatus:
+		t.survived++
+		fmt.Fprintf(w, "  SURVIVED  %s\n", g)
+	}
+}
+
+func report(stdout, stderr io.Writer, t tally, opts options) int {
+	fmt.Fprintf(stdout, "\n%d caught, %d survived, %d broken\n", t.caught, t.survived, t.broken)
+	if (opts.file != "" || len(opts.lines) > 0) && t.caught+t.survived+t.broken == 0 {
+		fmt.Fprintf(stderr, "no guards matched -file=%q -line=%s\n", opts.file, opts.lines.String())
 		return 1
 	}
-	if survived > 0 || broken > 0 {
-		fmt.Println("\nA SURVIVED guard is one no test distinguishes. Either add the case that\n" +
+	if t.survived > 0 || t.broken > 0 {
+		fmt.Fprintln(stdout, "\nA SURVIVED guard is one no test distinguishes. Either add the case that\n"+
 			"separates it from the guards around it, or delete the guard as redundant.")
 		return 1
 	}
 	return 0
+}
+
+type lineSet []int
+
+func (l *lineSet) String() string {
+	parts := make([]string, len(*l))
+	for i, n := range *l {
+		parts[i] = strconv.Itoa(n)
+	}
+	return strings.Join(parts, ",")
+}
+
+func (l *lineSet) Set(v string) error {
+	for part := range strings.SplitSeq(v, ",") {
+		n, err := strconv.Atoi(strings.TrimSpace(part))
+		if err != nil || n < 1 {
+			return fmt.Errorf("line %q is not a positive line number", part)
+		}
+		*l = append(*l, n)
+	}
+	return nil
+}
+
+func (l lineSet) selects(from, to int) bool {
+	return len(l) == 0 || slices.ContainsFunc(l, func(n int) bool { return n >= from && n <= to })
 }
 
 type status int

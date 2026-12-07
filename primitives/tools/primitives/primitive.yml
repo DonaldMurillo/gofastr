@@ -16,6 +16,8 @@ invariants:
     enforced_by:
       - test: cmd/primitives.TestCommands
       - test: cmd/primitives.TestAppliedRulesReachForAndStop
+      - test: cmd/primitives.TestLintCountsJudgedOnlyInvariants
+      - test: cmd/primitives.TestForSeparatesPathsWithOneBlankLine
   - id: lint-counts-twins-by-kind
     rule: lint's clean line counts the twins left to merge apart from those kept apart, for prints a twin's kind and its parity tests with every site, and show lists each of the primitive's twins with its kind and parity tests.
     enforced_by:

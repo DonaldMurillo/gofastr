@@ -1,0 +1,137 @@
+primitive: tools.primitives.prove
+summary: The primitives prove command - it breaks each if-guard a change adds or edits, through cmd/mutate, and runs against it only the tests the registry names for the guard's file.
+code:
+  - cmd/primitives/prove.go
+  - cmd/primitives/prove_test.go
+docs:
+  - primitives/README.md
+invariants:
+  - id: unknown-argument-is-refused
+    rule: prove refuses an argument other than --plan and --base <ref>, and a ref that starts with a dash, with exit 2 and its usage, and builds and runs nothing.
+    enforced_by:
+      - test: cmd/primitives.TestProveRefusesAnUnknownArgument
+  - id: changed-lines-are-the-new-side
+    rule: The changed lines are the new-side lines of a zero-context diff of the working tree against the merge base of --base and HEAD.
+    enforced_by:
+      - test: cmd/primitives.TestParseZeroContextDiffKeepsNewSideLines
+      - test: cmd/primitives.TestProveReportsTheGuardItsNamedTestsMiss
+      - test: cmd/primitives.TestChangedLinesDiffsFromTheMergeBase
+  - id: base-must-share-a-commit
+    rule: A --base that shares no commit with HEAD makes prove exit 2, naming the ref, and build and run nothing.
+    enforced_by:
+      - test: cmd/primitives.TestChangedLinesRefusesABaseThatDoesNotResolve
+  - id: any-file-name-is-read
+    rule: A changed file is read whatever its name holds (spaces, quotes, non-ASCII) and whatever diff prefix or path quoting the git config sets, and a new-side file name prove cannot read is an error, not a skipped file.
+    enforced_by:
+      - test: cmd/primitives.TestParseZeroContextDiffKeepsNewSideLines
+      - test: cmd/primitives.TestChangedLinesReadsAnyDiffConfigAndPathName
+  - id: reads-stay-in-the-repo
+    rule: prove reads a changed file through an os.Root on the repository, and judges its build constraints on the bytes read that way, so a path through a symlink out of the repository is an error, not a read.
+    enforced_by:
+      - test: cmd/primitives.TestProvePlanReadsNothingOutsideTheRepo
+      - test: cmd/primitives.TestBuildsJudgesTheBytesItIsGiven
+  - id: hunk-body-is-not-a-header
+    rule: A line inside a hunk's body is never read as a file or hunk header, even when its text starts with +++ or @@, and a "\ No newline" marker counts as no body line.
+    enforced_by:
+      - test: cmd/primitives.TestParseZeroContextDiffKeepsNewSideLines
+  - id: excluded-files-are-listed
+    rule: A file with changed guards that the build constraints leave out on this platform is printed as SKIPPED and counted in the summary, runs no mutant, and leaves the exit code as it is.
+    enforced_by:
+      - test: cmd/primitives.TestProveListsFilesTheBuildConstraintsLeaveOut
+      - test: cmd/primitives.TestProvePlanPicksTheChangedGuardsAndTheirNamedTests
+  - id: a-signal-restores-before-exit
+    rule: On SIGINT or SIGTERM prove passes the signal to the running mutate and waits for it to exit, runs no further mutant, removes its build directory and exits 130.
+    enforced_by:
+      - test: cmd/primitives.TestProveStopsOnASignal
+      - test: cmd/primitives.TestWaitForwardingPassesTheSignalToMutate
+      - test: cmd/primitives.TestRunMutateReportsAnInterrupt
+  - id: unparsable-file-is-an-error
+    rule: A changed Go file that does not parse makes prove exit 2 naming it, instead of being dropped from the run.
+    enforced_by:
+      - test: cmd/primitives.TestProvePlanRefusesAFileThatDoesNotParse
+  - id: deletion-adds-no-line
+    rule: A hunk that only deletes lines, and a deleted file, add no changed line.
+    enforced_by:
+      - test: cmd/primitives.TestParseZeroContextDiffKeepsNewSideLines
+  - id: committed-edited-and-new-go-files-count
+    rule: The changed files are the Go files committed since the merge base, edited in the working tree, or new, untracked and not ignored by git, and every line of an untracked file counts.
+    enforced_by:
+      - test: cmd/primitives.TestChangedLinesSeesEditsCommitsAndNewFiles
+      - test: cmd/primitives.TestChangedLinesReadsAnyDiffConfigAndPathName
+  - id: guard-is-picked-by-any-line-of-its-condition
+    rule: prove picks a guard when a changed line falls on any line of its condition, and every guard of an untracked file.
+    enforced_by:
+      - test: cmd/primitives.TestProvePlanPicksTheChangedGuardsAndTheirNamedTests
+  - id: tests-testdata-and-nested-modules-are-skipped
+    rule: prove picks no guard in a _test.go file, under a testdata directory or in a nested module.
+    enforced_by:
+      - test: cmd/primitives.TestProvePlanPicksTheChangedGuardsAndTheirNamedTests
+  - id: runs-only-the-named-tests-of-the-package
+    rule: mutate runs with -run matching exactly the tests that invariants on the file's owner chain, or applied to it, name in the file's own package, each once, and no analyzer or contract.
+    enforced_by:
+      - test: cmd/primitives.TestProvePlanPicksTheChangedGuardsAndTheirNamedTests
+      - test: cmd/primitives.TestProveReportsTheGuardItsNamedTestsMiss
+  - id: no-named-test-is-unproven
+    rule: A file with a changed guard and no named test in its package is reported UNPROVEN, makes prove exit 1 and runs no mutant.
+    enforced_by:
+      - test: cmd/primitives.TestProveRefusesAGuardNoNamedTestCanReach
+  - id: other-package-tests-are-listed
+    rule: For such a file prove lists the tests named for it in other packages, and prints no such line when there are none.
+    enforced_by:
+      - test: cmd/primitives.TestProveRefusesAGuardNoNamedTestCanReach
+  - id: plan-runs-nothing
+    rule: --plan builds and runs no mutant and exits 1 only when a file has no named test in its package.
+    enforced_by:
+      - test: cmd/primitives.TestProvePlanRunsNothing
+  - id: clean-run-passes
+    rule: prove builds cmd/mutate once, exits 0 when every mutate run passes, and exits 2 without running any when the build fails.
+    enforced_by:
+      - test: cmd/primitives.TestProvePassesWhenEveryRunPasses
+  - id: a-survivor-fails-the-run
+    rule: A mutant the named tests do not catch is printed as SURVIVED and makes prove exit 1.
+    enforced_by:
+      - test: cmd/primitives.TestProveReportsTheGuardItsNamedTestsMiss
+decisions:
+  - id: forward-signals-without-a-death-signal
+    date: 2026-12-07
+    status: accepted
+    decision: prove passes SIGINT and SIGTERM to the running mutate and waits for it, and sets no parent-death signal on the child, so a SIGKILL to prove alone leaves mutate running until its own run ends and restores the file.
+    rejected:
+      - option: Set SysProcAttr.Pdeathsig on Linux so the child gets SIGTERM when prove dies.
+        why: Linux sends it when the thread that started the child exits, not the process, so a Go runtime thread change could stop a healthy run; it is Linux-only and no test here can kill prove and watch the child.
+    revisit_if: A SIGKILLed prove leaves a mutant that its orphaned mutate never restores.
+    upholds: [a-signal-restores-before-exit]
+  - id: key-on-guards-not-invariants
+    date: 2026-12-07
+    status: accepted
+    decision: prove breaks the guards a change touches and runs every test the registry names for their file, rather than mapping each invariant to the guards it covers.
+    rejected:
+      - option: Record each invariant's guard locations in the registry and break those.
+        why: Line numbers move with every edit, and an invariant's code is rarely one guard, so the mapping would be stale or wrong more often than right.
+    revisit_if: A survivor turns out to be covered by a test the registry names for another file.
+    upholds: [runs-only-the-named-tests-of-the-package]
+  - id: same-package-tests-only
+    date: 2026-12-07
+    status: accepted
+    decision: prove runs only the named tests in the guard's own package and lists those named in other packages without running them.
+    rejected:
+      - option: Run every named test, whatever its package, against each mutant.
+        why: cmd/mutate takes one package per run, and a mutant tested across packages would cost a build of each for every guard.
+    revisit_if: Files whose only named tests live in another package, such as an example app's, show up often as UNPROVEN.
+    upholds: [runs-only-the-named-tests-of-the-package, no-named-test-is-unproven]
+  - id: tests-never-prove-the-real-tree
+    date: 2026-12-07
+    status: accepted
+    decision: Every test that reaches prove's run path does so in a fixture repository with buildMutate and runMutate stubbed, or with a mutate built from this tree, never against the repository itself.
+    rejected:
+      - option: Check prove's argument refusal through TestCommands, which runs against the repository root.
+        why: A mutant that disabled the refusal made that case start a real prove over the repository, whose orphaned mutate kept writing mutants into cmd/mutate after the test ended.
+    upholds: [unknown-argument-is-refused]
+  - id: not-in-the-stop-hook
+    date: 2026-12-07
+    status: accepted
+    decision: prove is run by hand before a pull request, not by the stop hook.
+    rejected:
+      - option: Run prove in primitives stop.
+        why: Each guard costs two test runs, so a change of a few dozen guards takes minutes, past the stop hook's budget.
+    revisit_if: A change ships a guard no named test catches after prove was available to the author.
