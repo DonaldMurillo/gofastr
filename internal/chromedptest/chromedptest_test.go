@@ -307,3 +307,22 @@ func TestNormalMotionBaseline(t *testing.T) {
 		t.Error("the window prefers reduced motion")
 	}
 }
+
+// TestWindowSizeIsTheViewport: the size a test asks for is the size its
+// page lays out at, whatever room the Chrome build's window gives the page.
+func TestWindowSizeIsTheViewport(t *testing.T) {
+	url := originServer(t)
+	for _, size := range [][2]int{{390, 800}, {1024, 768}} {
+		ctx := Context(t, WindowSize(size[0], size[1]))
+		var got [2]int
+		if err := chromedp.Run(ctx,
+			chromedp.Navigate(url),
+			chromedp.Evaluate(`[innerWidth, innerHeight]`, &got),
+		); err != nil {
+			t.Fatalf("chromedp: %v", err)
+		}
+		if got != size {
+			t.Errorf("WindowSize(%d, %d) lays the page out at %dx%d", size[0], size[1], got[0], got[1])
+		}
+	}
+}
