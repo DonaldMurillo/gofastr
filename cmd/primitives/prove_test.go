@@ -167,6 +167,24 @@ func TestProveRefusesAGuardNoNamedTestCanReach(t *testing.T) {
 	}
 }
 
+func TestProvePlanReadsNothingOutsideTheRepo(t *testing.T) {
+	root := proveFixture(t)
+	outside := t.TempDir()
+	if err := os.WriteFile(filepath.Join(outside, "x.go"), []byte(proveSource), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(root, "a", "out")); err != nil {
+		t.Skipf("no symlinks here: %v", err)
+	}
+	c, findings, err := primitives.Load(root)
+	if err != nil || len(findings) > 0 {
+		t.Fatalf("load: %v %v", err, findings)
+	}
+	if got, err := provePlan(c, map[string][]int{"a/out/x.go": nil}); err == nil {
+		t.Fatalf("provePlan read a file through a symlink out of the repo: %+v", got)
+	}
+}
+
 func TestProveRefusesAnUnknownArgument(t *testing.T) {
 	root := proveFixture(t)
 	writeGuarded(t, root, "a/a.go")

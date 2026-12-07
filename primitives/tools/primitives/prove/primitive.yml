@@ -25,6 +25,10 @@ invariants:
     enforced_by:
       - test: cmd/primitives.TestParseZeroContextDiffKeepsNewSideLines
       - test: cmd/primitives.TestChangedLinesReadsAnyDiffConfigAndPathName
+  - id: reads-stay-in-the-repo
+    rule: prove reads a changed file through an os.Root on the repository, so a path whose directory is a symlink out of the repository is an error, not a read.
+    enforced_by:
+      - test: cmd/primitives.TestProvePlanReadsNothingOutsideTheRepo
   - id: deletion-adds-no-line
     rule: A hunk that only deletes lines, and a deleted file, add no changed line.
     enforced_by:
