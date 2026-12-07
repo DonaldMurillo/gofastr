@@ -23,6 +23,7 @@ type processGroup struct {
 	holder   *exec.Cmd
 	mu       sync.Mutex
 	released bool
+	done     chan struct{}
 }
 
 func newProcessGroup() (*processGroup, error) {
@@ -36,7 +37,7 @@ func newProcessGroup() (*processGroup, error) {
 	if err := holder.Start(); err != nil {
 		return nil, fmt.Errorf("start the go test's process group: %w", err)
 	}
-	return &processGroup{holder: holder}, nil
+	return &processGroup{holder: holder, done: make(chan struct{})}, nil
 }
 
 // adopt starts cmd in the group. On cancel the group gets SIGINT, on
@@ -45,10 +46,13 @@ func newProcessGroup() (*processGroup, error) {
 func (g *processGroup) adopt(cmd *exec.Cmd) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true, Pgid: g.holder.Process.Pid}
 	cmd.Cancel = func() error {
+		grace := time.After(killGrace)
 		go func() {
 			select {
-			case <-time.After(killGrace):
+			case <-grace:
 			case <-hurry:
+			case <-g.done:
+				return
 			}
 			_ = g.signal(syscall.SIGKILL)
 		}()
@@ -67,7 +71,8 @@ func (g *processGroup) signal(sig syscall.Signal) error {
 
 // release runs once the go test's Wait has returned. With sweep it kills
 // what is left of the group, such as a process the test started that
-// ignores SIGINT; then it reaps the holder.
+// ignores SIGINT; then it reaps the holder and ends a pending delayed
+// kill.
 func (g *processGroup) release(sweep bool) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -78,4 +83,5 @@ func (g *processGroup) release(sweep bool) {
 	}
 	_ = g.holder.Wait()
 	g.released = true
+	close(g.done)
 }
