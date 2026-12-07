@@ -3,6 +3,8 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -96,5 +98,53 @@ func TestLabOversizedNote(t *testing.T) {
 	resp := srv.HandleRequest(context.Background(), mcp.Request{JSONRPC: "2.0", ID: 1, Method: "tools/call", Params: raw})
 	if resp.Error == nil || resp.Error.Code != mcp.ErrInvalidParams || !strings.Contains(resp.Error.Message, "240") {
 		t.Fatalf("expected caller-facing length error, got %v", resp.Error)
+	}
+}
+
+func TestLabNoteLimitCountsCharacters(t *testing.T) {
+	srv, err := newLab()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, note := range []string{strings.Repeat("é", 240), strings.Repeat("é", 121)} {
+		result := request(t, srv, "tools/call", map[string]any{"name": "lab_validate_note", "arguments": map[string]any{"note": note}})
+		if result["structuredContent"].(map[string]any)["note"] != note {
+			t.Fatalf("refused a note of %d characters (%d bytes): %v", len([]rune(note)), len(note), result)
+		}
+	}
+}
+
+func TestLabRefusesInvalidUTF8InProcess(t *testing.T) {
+	srv, err := newLab()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := srv.CallTool(context.Background(), "lab_validate_note", map[string]any{"note": "ok\xff"}); err == nil {
+		t.Fatal("accepted a note that is not valid UTF-8")
+	}
+}
+
+func TestLabRequiresLoopbackHost(t *testing.T) {
+	srv, err := newLab()
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler := srv.ServeSSE("/mcp")
+	post := func(host string) int {
+		r := httptest.NewRequest(http.MethodPost, "http://"+host+"/mcp",
+			strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`))
+		r.Host = host
+		r.Header.Set("Origin", "http://"+host)
+		r.Header.Set("Content-Type", "application/json")
+		r.Header.Set("Accept", "application/json, text/event-stream")
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, r)
+		return w.Code
+	}
+	if got := post("rebind.attacker.test:8089"); got != http.StatusForbidden {
+		t.Fatalf("DNS-rebound Host with matching Origin got %d, want 403", got)
+	}
+	if got := post("127.0.0.1:8089"); got != http.StatusOK {
+		t.Fatalf("loopback Host got %d, want 200", got)
 	}
 }
