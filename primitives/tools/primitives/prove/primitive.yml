@@ -7,7 +7,7 @@ docs:
   - primitives/README.md
 invariants:
   - id: unknown-argument-is-refused
-    rule: prove refuses an argument other than --plan and --base <ref> with exit 2 and its usage, and builds and runs nothing.
+    rule: prove refuses an argument other than --plan and --base <ref>, and a ref that starts with a dash, with exit 2 and its usage, and builds and runs nothing.
     enforced_by:
       - test: cmd/primitives.TestProveRefusesAnUnknownArgument
   - id: changed-lines-are-the-new-side
@@ -15,14 +15,25 @@ invariants:
     enforced_by:
       - test: cmd/primitives.TestParseZeroContextDiffKeepsNewSideLines
       - test: cmd/primitives.TestProveReportsTheGuardItsNamedTestsMiss
+      - test: cmd/primitives.TestChangedLinesDiffsFromTheMergeBase
+  - id: base-must-share-a-commit
+    rule: A --base that shares no commit with HEAD makes prove exit 2, naming the ref, and build and run nothing.
+    enforced_by:
+      - test: cmd/primitives.TestChangedLinesRefusesABaseThatDoesNotResolve
+  - id: any-file-name-is-read
+    rule: A changed file is read whatever its name holds (spaces, quotes, non-ASCII) and whatever diff prefix or path quoting the git config sets, and a new-side file name prove cannot read is an error, not a skipped file.
+    enforced_by:
+      - test: cmd/primitives.TestParseZeroContextDiffKeepsNewSideLines
+      - test: cmd/primitives.TestChangedLinesReadsAnyDiffConfigAndPathName
   - id: deletion-adds-no-line
     rule: A hunk that only deletes lines, and a deleted file, add no changed line.
     enforced_by:
       - test: cmd/primitives.TestParseZeroContextDiffKeepsNewSideLines
   - id: committed-edited-and-new-go-files-count
-    rule: The changed files are the Go files committed since the merge base, edited in the working tree, or new and untracked, and every line of an untracked file counts.
+    rule: The changed files are the Go files committed since the merge base, edited in the working tree, or new, untracked and not ignored by git, and every line of an untracked file counts.
     enforced_by:
       - test: cmd/primitives.TestChangedLinesSeesEditsCommitsAndNewFiles
+      - test: cmd/primitives.TestChangedLinesReadsAnyDiffConfigAndPathName
   - id: guard-is-picked-by-any-line-of-its-condition
     rule: prove picks a guard when a changed line falls on any line of its condition, and every guard of an untracked file.
     enforced_by:
