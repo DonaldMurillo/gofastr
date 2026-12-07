@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/DonaldMurillo/gofastr/internal/deepcopy"
 	"github.com/DonaldMurillo/gofastr/internal/reservedkey"
 )
 
@@ -30,16 +31,26 @@ type Store struct{ ns string }
 func New(namespace string) *Store { return &Store{ns: namespace} }
 
 // String declares a string-typed slice.
-func (s *Store) String(name, def string) *Slice[string] { return declare(s, name, def) }
+func (s *Store) String(name, def string) *Slice[string] { return declare(s, name, def, def) }
 
 // Int declares an int-typed slice.
-func (s *Store) Int(name string, def int) *Slice[int] { return declare(s, name, def) }
+func (s *Store) Int(name string, def int) *Slice[int] { return declare(s, name, def, def) }
 
 // Bool declares a bool-typed slice.
-func (s *Store) Bool(name string, def bool) *Slice[bool] { return declare(s, name, def) }
+func (s *Store) Bool(name string, def bool) *Slice[bool] { return declare(s, name, def, def) }
 
-// JSON declares a slice of a JSON-serialisable type.
-func JSON[T any](s *Store, name string, def T) *Slice[T] { return declare(s, name, def) }
+// JSON declares a slice of a JSON-serialisable type and snapshots its default.
+// State hidden in unexported fields or custom marshalers must stay immutable.
+func JSON[T any](s *Store, name string, def T) *Slice[T] {
+	return declare(s, name, copyDefault(def), def)
+}
+
+func copyDefault[T any](def T) T {
+	if copied := deepcopy.Exported(def); copied != nil {
+		return copied.(T)
+	}
+	return def
+}
 
 // Computed declares a slice the runtime derives on the client by running the
 // registered reducer over deps; it is never seeded.
@@ -50,10 +61,11 @@ func Computed[T any](s *Store, name, reducer string, deps ...string) *Slice[T] {
 	}
 	validateName(full)
 	validateName(reducer)
+	deps = slices.Clone(deps)
 	for _, dep := range deps {
 		validateDep(dep)
 	}
-	registerComputed(full, deps)
+	registerComputed(full, reducer, deps)
 	var zero T
 	return &Slice[T]{name: full, scope: ScopePage, def: zero, comp: &computedCfg{reducer: reducer, deps: deps}}
 }
@@ -62,7 +74,9 @@ type decl struct {
 	name     string
 	scope    Scope
 	def      any
+	declared any
 	computed bool
+	reducer  string
 	deps     []string
 }
 
@@ -71,38 +85,46 @@ var (
 	declRegistry = map[string]*decl{}
 )
 
-func declare[T any](s *Store, name string, def T) *Slice[T] {
+func declare[T any](s *Store, name string, def T, declared any) *Slice[T] {
 	full := name
 	if s.ns != "" {
 		full = s.ns + "." + name
 	}
 	validateName(full)
-	register(full, ScopePage, any(def))
+	if stored, ok := register(full, ScopePage, any(def), declared).(T); ok {
+		def = stored
+	}
 	return &Slice[T]{name: full, scope: ScopePage, def: def}
 }
 
-func register(name string, scope Scope, def any) {
+// register returns the default the name was first declared with, so an
+// accepted redeclaration shares the first snapshot and its seed.
+func register(name string, scope Scope, def, declared any) any {
 	regMu.Lock()
 	defer regMu.Unlock()
 	if d, ok := declRegistry[name]; ok {
-		if !reflect.DeepEqual(d.def, def) {
-			panic(fmt.Sprintf("store: slice %q re-declared with a different default (%v vs %v)", name, d.def, def))
+		if !reflect.DeepEqual(d.declared, declared) {
+			panic(fmt.Sprintf("store: slice %q re-declared with a different default (%T vs %T)", name, d.declared, declared))
 		}
-		return
+		return d.def
 	}
-	declRegistry[name] = &decl{name: name, scope: scope, def: def}
+	declRegistry[name] = &decl{name: name, scope: scope, def: def, declared: declared}
+	return def
 }
 
-func registerComputed(name string, deps []string) {
+func registerComputed(name, reducer string, deps []string) {
 	regMu.Lock()
 	defer regMu.Unlock()
 	if d, ok := declRegistry[name]; ok {
 		if !d.computed {
 			panic(fmt.Sprintf("store: %q is already a value slice; cannot redeclare as computed", name))
 		}
+		if d.reducer != reducer || !slices.Equal(d.deps, deps) {
+			panic(fmt.Sprintf("store: computed %q re-declared with a different reducer or dependencies (%q %q vs %q %q)", name, d.reducer, d.deps, reducer, deps))
+		}
 		return
 	}
-	declRegistry[name] = &decl{name: name, scope: ScopePage, def: nil, computed: true, deps: slices.Clone(deps)}
+	declRegistry[name] = &decl{name: name, scope: ScopePage, def: nil, computed: true, reducer: reducer, deps: deps}
 	if path := computedCycle(name); path != nil {
 		delete(declRegistry, name)
 		panic(fmt.Sprintf("store: computed %q has a dependency cycle: %s", name, strings.Join(path, " -> ")))
@@ -192,7 +214,7 @@ func resetForTest() {
 	regMu.Lock()
 	declRegistry = map[string]*decl{}
 	for _, n := range RouteNames() {
-		declRegistry[n] = &decl{name: n, scope: ScopePage, def: ""}
+		declRegistry[n] = &decl{name: n, scope: ScopePage, def: "", declared: ""}
 	}
 	regMu.Unlock()
 }

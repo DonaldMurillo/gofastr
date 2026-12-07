@@ -39,6 +39,14 @@ invariants:
     rule: An id that is empty once cut writes no "id:" line, because an empty id field resets the client's Last-Event-ID.
     enforced_by:
       - test: core/stream.TestSSE_ControlOnlyIDEmitsNoIDField
+  - id: initial-flush-commits-sse-headers
+    rule: SSEWriter.Flush before the first event commits the response with the SSE headers without writing an event.
+    enforced_by:
+      - test: core/stream.TestSSEWriterInitialFlushCommitsHeaders
+  - id: sse-headers-preserve-valid-presets
+    rule: SSEWriter defaults Cache-Control and Connection only when absent and sets Content-Type to text/event-stream unless the caller set a valid Content-Type with that media type.
+    enforced_by:
+      - test: core/stream.TestSSEWriterPreservesPresetHeaders
   - id: each-write-has-its-own-deadline
     rule: SSEWriter arms a write deadline (sseWriteTimeout) before every write and flush and clears it after, and writes without one when the writer chain answers http.ErrNotSupported.
     enforced_by:

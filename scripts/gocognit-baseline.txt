@@ -433,7 +433,6 @@
 17 battery/rtc/turn.go validEndpointPort
 23 battery/rtc/turn.go validICEURLs
 28 battery/rtc/wsclient_test.go (*wsClient).recv
-23 battery/search/match_parity_test.go TestSearchMatchParity
 23 battery/search/memory.go (*Memory).Search
 18 battery/search/memory_words_test.go TestMemoryMatchesWholeWords
 21 battery/search/postgres.go (*PostgresSearch).ensurePrefixColumn
@@ -870,7 +869,6 @@
 42 cmd/gofastr/internal/clitest/pack.go diffValue
 19 cmd/gofastr/internal/clitest/vettool_reads_test.go TestRepoVettoolCallersDeclareTheirReads
 17 cmd/gofastr/internal/deploycmd/deploy.go Run
-28 cmd/gofastr/internal/deploycmd/deploy.go deploy
 43 cmd/gofastr/internal/deploycmd/deploy_test.go TestActivationFailureRecoversTheRunningRelease
 68 cmd/gofastr/internal/deploycmd/deploy_test.go TestDeployAndRollbackWaitForTheAppLock
 39 cmd/gofastr/internal/deploycmd/deploy_test.go TestDeployCleansFailedUploads
@@ -916,7 +914,6 @@
 18 cmd/gofastr/internal/desktopcmd/desktop_verbs_test.go TestDesktopFeedWritesVerifiedPair
 28 cmd/gofastr/internal/desktopcmd/desktop_zip.go zipAppBundle
 28 cmd/gofastr/internal/desktopcmd/desktop_zip_test.go TestZipBundleRoundTripModes
-21 cmd/gofastr/internal/devcmd/dev.go RunDev
 16 cmd/gofastr/internal/devcmd/dev_examples_e2e_test.go TestE2E_DevLoop_Examples
 20 cmd/gofastr/internal/devcmd/dev_examples_e2e_test.go waitForDevServe
 25 cmd/gofastr/internal/devcmd/dev_hold_test.go TestLoopbackHoldWithholdsBuildOutputFromAForeignHost
@@ -953,7 +950,6 @@
 23 cmd/gofastr/internal/initcmd/init_windows_regression_test.go TestInitGoDirectives
 18 cmd/gofastr/internal/initcmd/init_windows_regression_test.go TestInitKeepsHigherExistingGoRequirements
 22 cmd/gofastr/internal/migratecmd/generate_security_test.go TestGenerateRejectsInvalidEntities
-18 cmd/gofastr/internal/migratecmd/migrate_cmd.go runMigrateRepair
 26 cmd/gofastr/internal/migratecmd/migrate_cmd.go runMigrateStatus
 22 cmd/gofastr/internal/migratecmd/migrate_generate.go runMigrateGenerate
 46 cmd/gofastr/internal/migratecmd/migrate_generate.go walkSQL
@@ -1074,7 +1070,6 @@
 17 cmd/gofastr/internal/verifycmd/verify.go runGoVet
 27 cmd/gofastr/internal/verifycmd/verify_test.go TestParseVerifyArgs
 32 cmd/gofastr/json_stdout_test.go TestJSONFlagOwnersRegistered
-73 cmd/gofastr/json_stdout_test.go TestJSONStdoutParity
 52 cmd/gofastr/lms_lessons_security_test.go TestLmsLessonsRedCreateGated
 47 cmd/gofastr/lms_records_security_test.go TestLmsGatesStudentRecords
 56 cmd/gofastr/main.go dispatch
@@ -1545,8 +1540,6 @@
 20 core/config/scope_regression_test.go TestContradictoryBounds
 19 core/config/scope_regression_test.go TestRepeatedBounds
 19 core/dotenv/dotenv.go isValidKey
-22 core/dotenv/dotenv.go parse
-29 core/dotenv/expand.go (*expander).expand
 24 core/fanout/subscriber_queue.go dropOldestQueue
 19 core/featureflag/sweep_featureflag_test.go TestSweepFeatureflagStoreParity
 22 core/handler/bind.go Bind
@@ -1563,9 +1556,7 @@
 36 core/handler/tool.go bindToolParams
 28 core/i18n/check.go CheckCatalog
 35 core/i18n/date.go (cldrMatch).dateField
-27 core/i18n/i18n.go Negotiate
 19 core/i18n/i18n.go flatten
-37 core/i18n/i18n.go parseAcceptLanguage
 24 core/i18n/internal/cldrgen/main.go (*supplemental).periodsFor
 25 core/i18n/internal/cldrgen/main.go load
 27 core/i18n/internal/cldrgen/main.go loadSupplemental
@@ -1619,7 +1610,6 @@
 21 core/mediatype/accept.go acceptRanges
 22 core/middleware/compress.go (*compressWriter).Write
 21 core/middleware/compress.go (*compressWriter).finish
-28 core/middleware/compress.go Compress
 20 core/middleware/compress.go acceptsGzip
 46 core/middleware/compress_readfrom_test.go TestCompressCopyKeepsFinalReadError
 34 core/middleware/compress_readfrom_test.go TestCompressEmptyCopyKeepsStatus
@@ -1654,7 +1644,6 @@
 28 core/middleware/tracing.go Tracing
 26 core/middleware/tracing_security_test.go TestTracing_InjectedHeadersNoCtrlBytes
 57 core/migrate/emptydown_test.go TestDownRefusesMigrationWithoutDown
-17 core/migrate/lock.go withLeasedLock
 38 core/migrate/migrate.go parseMigration
 27 core/migrate/migrate_security_test.go TestForceClearsDirtyOnBothShapes
 37 core/migrate/migrate_security_test.go TestForceDoesNotRefreshDriftedChecksum
@@ -1676,7 +1665,6 @@
 21 core/moduleproto/peer_test.go TestInterleavedBidirectional
 37 core/netguard/netguard_test.go TestIsInternal
 20 core/openapi/docspage.go DocsHandlerWith
-26 core/openapi/docspage.go renderDocsPage
 18 core/openapi/sweep_openapi_test.go TestSweepOpenAPIFieldSchemaAgreesWithJSONSchema
 25 core/query/casekept_pg_test.go TestRefuseCaseKeptTables
 30 core/query/orwhere_scope_security_test.go TestWhereChainsMatchALeftFoldOnSQLite
@@ -1699,14 +1687,12 @@
 23 core/settings/unmounted.go setSection
 23 core/settings/unmounted.go withoutSection
 27 core/settings/unmounted_crlf_test.go TestUnmountedHeaderLineEndings
-16 core/static/cache.go preconditionStatus
 16 core/static/dir_redirect_test.go TestDirectoryWithoutSlashRedirects
 18 core/static/mount_test.go TestMountWithPrefixServes
 17 core/static/range_test.go TestHeadIgnoresRange
 28 core/static/range_test.go TestRangeAnswers206
 23 core/static/spa_extension_test.go TestSPAFallbackOnlyForExtensionlessPaths
 45 core/static/static.go Handler
-35 core/static/static.go serveFile
 16 core/static/sweep_static_test.go TestSweepBackgroundHashPanicCostsOnlyTheETag
 20 core/stream/closehook_panic_security_test.go TestWSCloseHookRedPanicScrubbed
 19 core/stream/connset_test.go TestConnSetUnregisterEndsEachWatcher
@@ -2720,7 +2706,6 @@
 27 framework/openapi/hidden_fields_security_test.go TestHiddenFieldAbsentFromEverySurface
 22 framework/openapi/hidden_fields_security_test.go forEachOpPayload
 41 framework/openapi/hidden_fields_security_test.go schemaPropertyNames
-35 framework/openapi/openapi.go addCustomEndpoints
 166 framework/openapi/openapi.go entityOpenAPI
 23 framework/openapi/openapi.go excludeFieldsByBehavior
 21 framework/openapi/openapi.go readSchema
@@ -2884,7 +2869,6 @@
 18 framework/testkit/cssweight/cssweight.go Measure
 39 framework/testkit/cssweight/cssweight.go collect
 19 framework/testkit/postgres_test.go TestNewIsolatedDBDSNCarvesAndDrops
-37 framework/tls.go (*App).serverTLSConfig
 29 framework/tx_join_savepoint_test.go TestFailedJoinedCreateLeavesNoRow
 17 framework/tx_savepoint_test.go TestNestedRollbackDropsEvents
 17 framework/tx_test.go TestApp_InTx_JoinsAmbientTx
@@ -3032,7 +3016,6 @@
 16 framework/uihost/manifestjs.go (*UIHost).manifestFor
 29 framework/uihost/mount.go (*UIHost).Mount
 25 framework/uihost/mount.go (*UIHost).mountPageLLMMD
-34 framework/uihost/mount.go (*UIHost).serveOrRender
 20 framework/uihost/nav_csp_e2e_test.go TestCrossShellNavigationRaisesNoPolicyViolation
 34 framework/uihost/notfound_effective_title_test.go TestNotFoundEffectiveTitles
 18 framework/uihost/notfound_route_meta_test.go TestNotFoundOutcomeCarriesNoRouteMeta
@@ -3539,7 +3522,6 @@
 23 internal/chromedptest/boot_gate_test.go TestHandBootedChromeKeepsLaunchAllowance
 32 internal/chromedptest/chromedptest_test.go TestDeadChromeIsReplaced
 17 internal/deepcopy/deepcopy.go Value
-19 internal/deepcopy/deepcopy.go reflectCopy
 16 internal/deepcopy/deepcopy_test.go TestValuePreservesNilnessOnTypedPaths
 21 internal/dsnredact/dsnredact.go HasSecret
 27 internal/dsnredact/dsnredact.go Redact

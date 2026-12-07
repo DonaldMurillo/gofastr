@@ -33,7 +33,35 @@ few lines, and link the PR or the docs page for the rest.
   `./app migrate`, which applies the schema and exits without serving, so
   a platform's pre-deploy step can run it in a distroless image.
   `gofastr init` scaffolds both. See
-  [Migrations](framework/docs/content/migrations.md#versioned-migrations-in-the-app-binary).
+  [Migrations](framework/docs/content/migrations.md#versioned-migrations-in-the-app-binary),
+  [#1041](https://github.com/DonaldMurillo/gofastr/pull/1041).
+- **`dotenv.SplitAssignment`, `dotenv.ParseLiteralValue` and
+  `dotenv.ValidateLine`.** Split an assignment with an optional `export`
+  prefix, read its quotes and escapes without expanding variable references,
+  or check a line for NUL bytes
+  ([#1018](https://github.com/DonaldMurillo/gofastr/pull/1018)).
+
+- **Apps on a local network** ([local-network](framework/docs/content/local-network.md)).
+  `framework.TLSConfig.LocalCA` serves HTTPS from a private certificate
+  authority limited to local names and private addresses; install its
+  `ca.crt` once on each device. `battery/mdns` answers multicast DNS for
+  one `.local` name.
+- **Open a `gofastr dev` app from another device with `--share`**
+  ([local-network](framework/docs/content/local-network.md),
+  [#1022](https://github.com/DonaldMurillo/gofastr/pull/1022)).
+  `--share=lan` with an explicit `--addr`, such as `0.0.0.0:8080`, prints
+  the app's addresses on your private network; set up app sign-in
+  (`battery/auth` or your own) before you open the listener to other
+  devices. `--share=cloudflare` opens
+  a one-hour Cloudflare Quick Tunnel (it needs `cloudflared` on PATH);
+  each device enters a pairing code, read from the file named on stderr,
+  and reaches only `/`, the core assets, the runtime modules components
+  load and the paths you list in `--share-routes`. `--share-qr` prints a
+  QR code (it needs `qrencode`), and `--json` writes one readiness
+  document to stdout, or one `{"error": ...}` document if the command
+  fails before it is ready. Both modes turn
+  off live reload, the dev MCP and the layout overlay, so refresh by hand.
+  Plain `gofastr dev` shares nothing.
 - **A cognitive-complexity gate** (`scripts/gocognit.sh`, `make gocognit`,
   CI and the pre-commit hook). It runs gocognit v1.3.0 over the same Go
   files as `scripts/dupl.sh`, test files included.
@@ -252,6 +280,9 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Changed
 
+- **`gofastr deploy` builds for 32-bit ARM servers** (`armv6l`,
+  `armv7l`, `armv8l`), so it covers every Raspberry Pi
+  ([deploy](framework/docs/content/deploy.md)).
 - **The generated Go client is shorter.** `gofastr generate client` (and
   the Go SDK's client) now emits small generic helpers, `jsonAs` and
   `singleAs`, plus `withFilesAs` when an entity has a file or image
@@ -522,13 +553,105 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- **`store.JSON` defaults** are snapshotted at declaration. Editing the
+  input or a returned default no longer changes later defaults or seeds,
+  except through an unexported struct embedded by pointer, which stays
+  shared ([Signal store](framework/docs/content/signal-store.md)).
+  Redeclaring a name still compares the value passed with the first value
+  passed, as it is now, using `reflect.DeepEqual`, as before; keep a
+  declared default unchanged.
+  ([#1026](https://github.com/DonaldMurillo/gofastr/issues/1026), [#1040](https://github.com/DonaldMurillo/gofastr/pull/1040))
+- **`stream.SSEWriter`** preserves caller-set `Cache-Control`, `Connection`, and
+  valid `text/event-stream` content types, replacing missing or invalid-for-SSE
+  content types with `text/event-stream`. ([#1033](https://github.com/DonaldMurillo/gofastr/pull/1033))
+- **`static.Handler` and `middleware.Compress`** skip space-and-tab-only lines
+  when combining ETag precondition headers.
+  For static files, a wholly blank `If-Match` or `If-None-Match` is treated
+  as absent, so the corresponding date precondition can apply. This also
+  applies to `framework/uihost` static assets and direct callers of
+  `static.PreconditionStatus` and `static.NormalizeETagPreconditions`.
+  ([#1035](https://github.com/DonaldMurillo/gofastr/pull/1035))
+- **`stream.SSEWriter.Flush`** now sends the SSE headers even when called
+  before the first event. ([#1023](https://github.com/DonaldMurillo/gofastr/pull/1023))
+- **`ProcessModuleSupervisor.ProxyHandler`** joins `Accept`, `Accept-Language`,
+  and `Accept-Encoding` field lines in request order before forwarding them to
+  the child. It skips empty lines and lines containing only spaces or tabs,
+  and omits a header if no lines remain.
+  See [Process modules](framework/docs/content/process-modules.md).
+  ([#1021](https://github.com/DonaldMurillo/gofastr/pull/1021), [#1028](https://github.com/DonaldMurillo/gofastr/pull/1028), [#1035](https://github.com/DonaldMurillo/gofastr/pull/1035))
+- **`search.Backend.Search` keeps prefix-matching the final query term when it
+  repeats an earlier one.** `foo bar foo` no longer prefix-matches `bar` and
+  returns `foo barn` on the Memory, SQLite FTS5 and Postgres backends
+  ([#1020](https://github.com/DonaldMurillo/gofastr/pull/1020)).
+- **BREAKING:** `gofastr harness` reads `export KEY=value` and decodes
+  double-quoted escapes in `.harness-secrets/env`. A provider-key line
+  with an unclosed quote, a trailing backslash inside double quotes, or
+  any text after the closing quote, including a comment, now rejects the
+  file. Move comments to their own lines and use single quotes when
+  escapes should stay literal. A newly read `export` key can change the
+  set of keys the harness asks you to approve. The harness also rejects
+  NUL bytes before asking for consent
+  ([#1018](https://github.com/DonaldMurillo/gofastr/pull/1018)).
+- **BREAKING:** `store.Computed` panics if the same name is redeclared with a
+  different reducer or ordered dependency list. Use the same reducer and
+  dependencies for that name, or give the other computed value a new name.
+  Later edits to the caller's dependency slice no longer change the rendered
+  list. ([#1024](https://github.com/DonaldMurillo/gofastr/pull/1024))
+- **`framework.EntityOpenAPI` and `openapi.Spec.AddPath`** document
+  catch-all routes with one required path parameter instead of adding a
+  separate `path...` parameter. A catch-all that shares a path item with a
+  same-method single-segment operation, or whose template differs from the
+  path item's, is listed under `x-gofastr-catch-all-operations`; the
+  single-segment operation keeps its standard method key in either
+  registration order.
+  Regenerate external clients from the updated OpenAPI document.
+  ([#1025](https://github.com/DonaldMurillo/gofastr/pull/1025))
+- **`i18n.Negotiate`** now honors every `Accept-Language` header line, so
+  a higher-quality locale on a later line can win. ([#1014](https://github.com/DonaldMurillo/gofastr/pull/1014))
+- **Static ETag preconditions now read every `If-Match` and `If-None-Match`
+  header line.** `core/static` (`static.PreconditionStatus`,
+  `static.NormalizeETagPreconditions`, `static.IfNoneMatch`),
+  `framework/uihost` (`StaticFS`, `StaticDir`, and versioned assets), and
+  `core/middleware` (`middleware.Compress`) now read all field lines instead of only
+  `Header.Get`, preventing false `412`s and missed `304`s on split header
+  lists across seekable and non-seekable paths. Two changes reach
+  single-line requests too, both as net/http does it: a malformed entry
+  ends the list, so `If-None-Match: junk, "<etag>"` is a `200` and
+  `If-Match: junk, "<etag>"` a `412`; and a Unix-epoch modtime counts as
+  unknown, so no `Last-Modified` is sent and the date preconditions are
+  skipped
+  ([#1016](https://github.com/DonaldMurillo/gofastr/pull/1016)).
+- **Session redirects, Kiln's HTML fallback, and the `gofastr dev` hold
+  page honor split `Accept` headers.** `auth.RequireSession(auth.WithRedirectOnFail(...))`,
+  Kiln's `live.Live` fallback, and the hold page now recognize HTML on a
+  later field line just as they do on one comma-separated line.
+  ([#1013](https://github.com/DonaldMurillo/gofastr/pull/1013))
+- **`gofastr migrate` and `gofastr pack` surface `.env` parse and open errors.**
+  Malformed or unreadable dotenv files (`.env.local`, `.env.<APP_ENV>`, `.env`
+  in `migrate`; `.env` in `pack`) now fail with the parse or open error instead
+  of reporting `"database URL is required"` or packing with empty secrets.
+  Missing dotenv files are still skipped, and `--db-url` / `DATABASE_URL`
+  precedence in `migrate` is unchanged
+  ([#1012](https://github.com/DonaldMurillo/gofastr/pull/1012)).
+- **`gofastr harness` and `gofastr harness mcp` read the first key from a
+  UTF-8 BOM-prefixed `.harness-secrets/env`.** Read errors now include the
+  secrets file path
+  ([#1011](https://github.com/DonaldMurillo/gofastr/pull/1011)).
 - **`live.Live.ServeHTTP` preserves app route streaming with Kiln's HTML
   fallback enabled.** Non-404 responses pass through as the handler writes and
   flushes. App headers such as CSP replace matching Kiln headers instead of
   being appended, just as without the fallback. Eligible HTML `GET` and
   `HEAD` requests that return 404 still receive the widget host page
   ([#1010](https://github.com/DonaldMurillo/gofastr/pull/1010)).
-
+- **`migrate.WithAdvisoryLock`, `migrate.WithAdvisoryLockKey`, and
+  `migrate.RunSeeds` honor SQLite lock-wait cancellation.** `Migrator.Up`,
+  `Down`, `Force`, and `RunSeeds` can now return on context cancellation or
+  deadline while waiting for a process-wide lock. Migrations and `RunSeeds`
+  each wait on their own process-wide lock. ([#1015](https://github.com/DonaldMurillo/gofastr/pull/1015))
+- **`gofastr deploy` no longer rolls back an app that serves HTTPS on
+  its port, on a server with `curl`.** When the plain-HTTP health probe gets `400`, it asks again
+  over HTTPS with `curl` on the server; a server without `curl` fails the
+  check and says to install it.
 - **`ui.LineChart`, `ui.PieChart` and `ui.Sparkline` mark their insides
   internal.** Their lines, areas, slices, axis and legend labels, legend
   swatches and a donut's center text now carry `data-cui-internal`, as

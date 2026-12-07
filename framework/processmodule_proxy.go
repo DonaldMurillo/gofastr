@@ -23,18 +23,19 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/router"
 	"github.com/DonaldMurillo/gofastr/framework/tenant"
 	"github.com/DonaldMurillo/gofastr/framework/uihost/uinoderender"
+	"github.com/DonaldMurillo/gofastr/internal/headerlist"
 )
 
 const proxyRetryAfter = "1"
 
-var moduleProxyAllowedHeaders = map[string]struct{}{
-	"Content-Type":     {},
-	"Accept":           {},
-	"Accept-Language":  {},
-	"Accept-Encoding":  {},
-	"User-Agent":       {},
-	"X-Request-ID":     {},
-	"X-Correlation-ID": {},
+var moduleProxyAllowedHeaders = map[string]bool{
+	"Content-Type":     false,
+	"Accept":           true,
+	"Accept-Language":  true,
+	"Accept-Encoding":  true,
+	"User-Agent":       false,
+	"X-Request-ID":     false,
+	"X-Correlation-ID": false,
 }
 
 var moduleResponseHeaders = map[string]struct{}{
@@ -151,8 +152,14 @@ func buildHTTPRequestParams(r *http.Request, moduleName, routeID, requestID, del
 		return moduleproto.HTTPRequestParams{}, errModuleBodyTooLarge
 	}
 	headers := make(map[string]string, len(moduleProxyAllowedHeaders))
-	for k := range moduleProxyAllowedHeaders {
-		if v := r.Header.Get(k); v != "" {
+	for k, listValued := range moduleProxyAllowedHeaders {
+		var v string
+		if listValued {
+			v = headerlist.Combined(r.Header, k)
+		} else {
+			v = r.Header.Get(k)
+		}
+		if v != "" {
 			headers[k] = v
 		}
 	}

@@ -2,6 +2,7 @@ primitive: migrate.lock
 summary: The cross-process migration lock of core/migrate - a Postgres advisory lock or a fenced SQLite lease row, held on one pinned connection - and the SQLite lease the seed runner shares.
 code:
   - core/migrate/lock.go
+  - core/migrate/lock_test.go
 docs:
   - framework/docs/content/migrations.md
 invariants:
@@ -22,6 +23,31 @@ invariants:
       - test: core/migrate.TestWithAdvisoryLock_PostgresRetriesUntilAcquired
       - test: core/migrate.TestWithAdvisoryLock_PostgresCtxCancelWhileWaiting
       - test: core/migrate.TestPG_AdvisoryLockCtxCancelWhileWaiting
+  - id: sqlite-process-lock-wait-honors-ctx
+    rule: 'SQLite migrations are serialized within the process, but a caller whose context ends while waiting for the process lock returns "migrate lock: waiting for SQLite process lock:" followed by the wrapped context error, without running its callback or waiting for the holder to finish.'
+    enforced_by:
+      - test: core/migrate.TestWithAdvisoryLock_SQLiteContextDoneWhileWaiting
+      - test: core/migrate.TestWithAdvisoryLock_SQLiteAlreadyCanceledWithFreeGate
+  - id: sqlite-process-lock-released-on-cancel
+    rule: A SQLite migration caller that acquires the process lock before observing cancellation releases it before returning.
+    enforced_by:
+      - test: core/migrate.TestWithAdvisoryLock_SQLiteAlreadyCanceledWithFreeGate
+  - id: sqlite-seed-process-lock-wait-honors-ctx
+    rule: 'SQLite seeds are serialized within the process, but a caller whose context ends while waiting for the process lock returns "seed: waiting for SQLite process lock:" followed by the wrapped context error, without running its Seed or waiting for the holder to finish.'
+    enforced_by:
+      - test: framework/migrate.TestRunSeeds_SQLiteDeadlineWhileWaiting
+      - test: framework/migrate.TestRunSeeds_SQLiteCancelWhileWaiting
+      - test: framework/migrate.TestRunSQLiteSeeds_AlreadyCanceledWithFreeGate
+    applies:
+      - framework/migrate/seed.go
+      - framework/migrate/seed_race_security_test.go
+  - id: sqlite-seed-process-lock-released-on-cancel
+    rule: A SQLite seed caller that acquires the process lock before observing cancellation releases it before returning.
+    enforced_by:
+      - test: framework/migrate.TestRunSQLiteSeeds_AlreadyCanceledWithFreeGate
+    applies:
+      - framework/migrate/seed.go
+      - framework/migrate/seed_race_security_test.go
   - id: unlock-always-releases
     rule: The unlock runs on a background context, and a connection whose unlock fails is retired so its session ends and releases the lock.
     enforced_by:
@@ -36,6 +62,19 @@ invariants:
     rule: AcquireSQLiteLease renews its row every third of the lease until release, so work longer than the lease keeps it.
     enforced_by:
       - test: core/migrate.TestSweepMigrateHeartbeatOutlivesTheLease
+twins:
+  - job: Wait for an in-process SQLite serialize gate until the caller's context ends.
+    why: Seed and migrate must not share one gate (decision separate-seed-key); a shared wait helper would only carry the caller's error prefix.
+    status: apart
+    parity:
+      - core/migrate.TestWithAdvisoryLock_SQLiteContextDoneWhileWaiting
+      - framework/migrate.TestRunSeeds_SQLiteDeadlineWhileWaiting
+      - framework/migrate.TestRunSeeds_SQLiteCancelWhileWaiting
+    sites:
+      - path: core/migrate/lock.go
+        note: withLeasedLock waits on sqliteMigrateGate.
+      - path: framework/migrate/seed.go
+        note: RunSeeds calls runSQLiteSeeds, which waits on sqliteSeedGate.
 decisions:
   - id: poll-not-block
     date: 2026-11-19

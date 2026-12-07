@@ -1524,6 +1524,12 @@ client-side with no per-consumer round-trip.
   `<script type="application/json" id="gofastr-signals">{name:value}</script>`
   (same CSP-safe data-island pattern as `gofastr-routes`/`gofastr-catalog`).
   `runtime.js` reads it on boot and seeds `_signals` **before hydration**.
+  JSON defaults are declaration-time snapshots; reading a default or seeding
+  from it copies its exported Go data, so request code cannot edit the stored
+  default through it. State reachable only through unexported fields, map
+  keys, closures, custom marshalers or an unexported struct embedded by
+  pointer stays shared and must not be edited; see
+  [Signal store](../framework/docs/content/signal-store.md).
 - **Scope.** Page-scoped slices seed only on pages that reference them;
   app-global slices (`.Global()`) seed on every page and survive SPA nav.
 - **SPA-nav merge.** Partial responses carry a scope-split
@@ -1544,9 +1550,11 @@ client-side with no per-consumer round-trip.
   arrived with, so a cached Back or Forward on either navigator
   restores the values that page arrived with.
 - **Computed.** `store.Computed` derives a value client-side from dependency
-  slices via a host-registered JS reducer (CSP-safe, no `eval`). Register
-  reducers on `window.__gofastr._reducers` from a script loaded **after**
-  `runtime.js` (e.g. via `WithExtraScripts`). The runtime is now composed
+  slices via a host-registered JS reducer (CSP-safe, no `eval`). The store
+  validates and renders from a snapshot of the declared dependencies.
+  Redeclaring a computed name with a different reducer or dependency list
+  panics. Register reducers on `window.__gofastr._reducers` from a script
+  loaded **after** `runtime.js` (e.g. via `WithExtraScripts`). The runtime is now composed
   from fragments (`core-ui/runtime/frag/*.js`, see [§ Fragments](#fragments-runtime-composition)):
   the `kernel` fragment assigns `window.__gofastr` as a fresh object during
   boot, and `rpc`/`signals`/`nav` extend it via `Object.assign`. A

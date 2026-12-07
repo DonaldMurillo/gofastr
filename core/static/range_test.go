@@ -455,6 +455,117 @@ func TestPreconditionOrder(t *testing.T) {
 	}
 }
 
+func serveWithMulti(h http.Handler, method, target string, hdr http.Header) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(method, target, nil)
+	for k, vals := range hdr {
+		for _, v := range vals {
+			req.Header.Add(k, v)
+		}
+	}
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	return rec
+}
+
+// RFC 9110 §5.3: multiple If-Match or If-None-Match field lines carry one
+// combined list, across both seekable (ServeContent) and non-seekable paths.
+func TestSplitETagPreconditionHeaders(t *testing.T) {
+	past := "Mon, 02 Jan 2006 15:04:05 GMT"
+	for name, h := range conditionalHandlers(t) {
+		t.Run(name, func(t *testing.T) {
+			full := serveWith(h, http.MethodGet, "/clip.mp4", nil)
+			etag, lastMod := full.Header().Get("ETag"), full.Header().Get("Last-Modified")
+			seekable := name != "non-seekable"
+			runSplitPreconditionCases(t, h, etag, lastMod, past, seekable)
+		})
+	}
+
+	t.Run("IfNoneMatch helper", func(t *testing.T) {
+		const etag = `"abc123"`
+		for _, tc := range []struct {
+			name string
+			vals []string
+			want bool
+		}{
+			{"split match", []string{`"other"`, etag}, true},
+			{"split weak match", []string{`"other"`, "W/" + etag}, true},
+			{"split blank first line", []string{"", etag}, true},
+			{"split wildcard", []string{`"other"`, "*"}, true},
+			{"split malformed before wildcard", []string{"junk", "*"}, false},
+			{"split miss", []string{`"a"`, `"b"`}, false},
+			{"split all blank", []string{"", ""}, false},
+		} {
+			req := httptest.NewRequest(http.MethodGet, "/", nil)
+			for _, v := range tc.vals {
+				req.Header.Add("If-None-Match", v)
+			}
+			if got := IfNoneMatch(req, etag); got != tc.want {
+				t.Errorf("%s: IfNoneMatch = %v, want %v", tc.name, got, tc.want)
+			}
+		}
+	})
+}
+
+func TestBlankETagPreconditionsFallBackToDates(t *testing.T) {
+	for name, h := range conditionalHandlers(t) {
+		t.Run(name, func(t *testing.T) {
+			lastMod := serveWith(h, http.MethodGet, "/clip.mp4", nil).Header().Get("Last-Modified")
+			for _, tc := range []struct {
+				name string
+				hdr  http.Header
+				want int
+			}{
+				{"single blank If-Match", http.Header{"If-Match": {" \t"}}, http.StatusOK},
+				{"blank If-Match with current date", http.Header{"If-Match": {" \t", " "}, "If-Unmodified-Since": {lastMod}}, http.StatusOK},
+				{"blank If-Match with stale date", http.Header{"If-Match": {" \t"}, "If-Unmodified-Since": {"Mon, 02 Jan 2006 15:04:05 GMT"}}, http.StatusPreconditionFailed},
+				{"single blank If-None-Match", http.Header{"If-None-Match": {" \t"}, "If-Modified-Since": {lastMod}}, http.StatusNotModified},
+				{"multiple blank If-None-Match", http.Header{"If-None-Match": {" \t", " "}, "If-Modified-Since": {lastMod}}, http.StatusNotModified},
+			} {
+				if got := serveWithMulti(h, http.MethodGet, "/clip.mp4", tc.hdr).Code; got != tc.want {
+					t.Errorf("%s: status %d, want %d", tc.name, got, tc.want)
+				}
+			}
+		})
+	}
+}
+
+func runSplitPreconditionCases(t *testing.T, h http.Handler, etag, lastMod, past string, seekable bool) {
+	t.Helper()
+	cases := []struct {
+		name string
+		hdr  http.Header
+		want int
+	}{
+		{"If-Match split match", http.Header{"If-Match": {`"other"`, etag}}, http.StatusOK},
+		{"If-Match blank then stale", http.Header{"If-Match": {"", `"other"`}}, http.StatusPreconditionFailed},
+		{"If-Match blank then match", http.Header{"If-Match": {"", etag}}, http.StatusOK},
+		{"If-Match split wildcard", http.Header{"If-Match": {`"other"`, "*"}}, http.StatusOK},
+		{"If-Match malformed then wildcard", http.Header{"If-Match": {"junk", "*"}}, http.StatusPreconditionFailed},
+		{"If-Match split beats unmodified-since", http.Header{"If-Match": {`"other"`, etag}, "If-Unmodified-Since": {past}}, http.StatusOK},
+		{"If-Match all blank ignored", http.Header{"If-Match": {"", ""}}, http.StatusOK},
+		{"If-None-Match split match", http.Header{"If-None-Match": {`"other"`, etag}}, http.StatusNotModified},
+		{"If-None-Match split weak match", http.Header{"If-None-Match": {`"other"`, "W/" + etag}}, http.StatusNotModified},
+		{"If-None-Match blank then match", http.Header{"If-None-Match": {"", etag}}, http.StatusNotModified},
+		{"If-None-Match split wildcard", http.Header{"If-None-Match": {`"other"`, "*"}}, http.StatusNotModified},
+		{"If-None-Match split miss beats modified-since", http.Header{"If-None-Match": {`"a"`, `"b"`}, "If-Modified-Since": {lastMod}}, http.StatusOK},
+		{"If-None-Match all blank ignored", http.Header{"If-None-Match": {"", ""}}, http.StatusOK},
+	}
+	for _, tc := range cases {
+		if got := serveWithMulti(h, http.MethodGet, "/clip.mp4", tc.hdr).Code; got != tc.want {
+			t.Errorf("%s: status %d, want %d", tc.name, got, tc.want)
+		}
+	}
+	if seekable {
+		rec := serveWithMulti(h, http.MethodGet, "/clip.mp4", http.Header{
+			"If-Match": {`"other"`, etag},
+			"Range":    {"bytes=0-9"},
+		})
+		if rec.Code != http.StatusPartialContent || rec.Body.Len() != 10 {
+			t.Errorf("If-Match split + Range: status %d len %d, want 206 len 10", rec.Code, rec.Body.Len())
+		}
+	}
+}
+
 // rewindOnlyFS hands out files whose Seek supports only SeekStart, which
 // is all the handler needed before ServeContent; ServeContent also seeks
 // to the end.
@@ -548,5 +659,25 @@ func TestDigestRevisionSettled(t *testing.T) {
 				t.Errorf("settled = %v, want %v", got, tc.want)
 			}
 		})
+	}
+}
+
+func TestEpochModTimeOmitsLastModified(t *testing.T) {
+	fsys := fstest.MapFS{
+		"epoch.txt": {Data: []byte("epoch"), ModTime: time.Unix(0, 0)},
+	}
+	h := Handler(Config{FS: fsys})
+	rec := serveWith(h, http.MethodGet, "/epoch.txt", nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status %d, want 200", rec.Code)
+	}
+	if got := rec.Header().Get("Last-Modified"); got != "" {
+		t.Errorf("Last-Modified = %q for Unix epoch modtime, want empty", got)
+	}
+	ims := serveWith(h, http.MethodGet, "/epoch.txt", map[string]string{
+		"If-Modified-Since": time.Unix(0, 0).UTC().Format(http.TimeFormat),
+	})
+	if ims.Code != http.StatusOK {
+		t.Errorf("If-Modified-Since on Unix epoch modtime: status %d, want 200", ims.Code)
 	}
 }

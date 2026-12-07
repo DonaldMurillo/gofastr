@@ -11,20 +11,67 @@ import (
 	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/clitest"
 	"github.com/DonaldMurillo/gofastr/core/textsafe"
 	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/secrets"
+	"github.com/DonaldMurillo/gofastr/internal/bom"
 )
 
 func TestHarnessMCPReadsRepoSecretsAfterLongLine(t *testing.T) {
 	repo, xdg := clonedRepo(t)
+	const commentSize = bufio.MaxScanTokenSize + (6 << 10)
+	const want = "fixture-key"
+	writeRepoEnv(t, repo, "#"+strings.Repeat("x", commentSize)+"\r\nOPENROUTER_API_KEY=\""+want+"\"")
+
+	code, stderr := runHarnessMCPWithRepoSecrets(t, xdg)
+	if code != -1 || os.Getenv("OPENROUTER_API_KEY") != want {
+		t.Fatalf("harness mcp exit = %d; want normal exit with the fixture key loaded, stderr:\n%.500s", code, stderr)
+	}
+}
+
+func TestHarnessMCPReadsRepoSecretsWithBOM(t *testing.T) {
+	repo, xdg := clonedRepo(t)
+	const want = "fixture-key"
+	writeRepoEnv(t, repo, bom.UTF8+"OPENROUTER_API_KEY="+want+"\n")
+
+	code, stderr := runHarnessMCPWithRepoSecrets(t, xdg)
+	if code != -1 || os.Getenv("OPENROUTER_API_KEY") != want {
+		t.Fatalf("harness mcp exit = %d; want normal exit with the first key from the BOM-prefixed file loaded, stderr:\n%.500s", code, stderr)
+	}
+}
+
+func TestHarnessMCPReportsRepoSecretsErrorOnce(t *testing.T) {
+	repo, xdg := clonedRepo(t)
+	writeRepoEnv(t, repo, "no equals sign\n")
+	wd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	code, stderr := runHarnessMCPWithRepoSecrets(t, xdg)
+	path := filepath.Join(wd, ".harness-secrets", "env")
+	want := "gofastr harness: secrets: " + path + ":1: missing '='\n"
+	if code != -1 || stderr != want {
+		t.Fatalf("harness mcp exit = %d, stderr = %q; want normal exit and %q", code, stderr, want)
+	}
+}
+
+func TestHarnessMCPReadsExportedRepoSecret(t *testing.T) {
+	repo, xdg := clonedRepo(t)
+	const want = "fixture-key"
+	writeRepoEnv(t, repo, "export OPENROUTER_API_KEY="+want+"\n")
+
+	code, stderr := runHarnessMCPWithRepoSecrets(t, xdg)
+	if code != -1 || os.Getenv("OPENROUTER_API_KEY") != want {
+		t.Fatalf("harness mcp exit = %d; want normal exit with the exported fixture key loaded, stderr:\n%.500s", code, stderr)
+	}
+}
+
+func runHarnessMCPWithRepoSecrets(t *testing.T, xdg string) (int, string) {
+	t.Helper()
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
 	t.Setenv("XDG_CONFIG_HOME", xdg)
 	t.Setenv("GOFASTR_HARNESS_PASSPHRASE", "fixture-pass")
 	t.Setenv("GOFASTR_HARNESS_MACHINE_KEY", "")
-	const commentSize = bufio.MaxScanTokenSize + (6 << 10)
-	const want = "fixture-key"
-	writeRepoEnv(t, repo, "#"+strings.Repeat("x", commentSize)+"\r\nOPENROUTER_API_KEY=\""+want+"\"")
-
 	in, err := os.Open(os.DevNull)
 	if err != nil {
 		t.Fatal(err)
@@ -38,9 +85,7 @@ func TestHarnessMCPReadsRepoSecretsAfterLongLine(t *testing.T) {
 	stderr := clitest.CovT_capStderr(t, func() {
 		code = clitest.CovT_capExit(t, func() { RunHarness([]string{"mcp", "--allow-repo-secrets"}) })
 	})
-	if code != -1 || os.Getenv("OPENROUTER_API_KEY") != want {
-		t.Fatalf("harness mcp exit = %d; want normal exit with the fixture key loaded, stderr:\n%.500s", code, stderr)
-	}
+	return code, stderr
 }
 
 // clonedRepo makes a repository whose .harness-secrets/env carries the

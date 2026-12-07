@@ -36,13 +36,21 @@ invariants:
       - test: core-ui/store.TestStoreRefusesRoutePrefix
       - test: core-ui/store.TestComputedValidatesDeps
   - id: one-declaration-per-name
-    rule: Re-declaring a slice with the same default returns quietly, with another default panics, as a computed over a value slice panics, and a computed whose dependencies lead back to it through computed slices panics and is not registered.
+    rule: Re-declaring a value slice with a default that reflect.DeepEqual finds equal to the value first passed, or a computed slice with the same reducer and ordered dependency list returns quietly, while changing any of those, declaring a computed over a value slice, or declaring a computed with a dependency cycle panics and leaves the registry unchanged.
     enforced_by:
       - test: core-ui/store.TestDuplicateSameDefaultIsIdempotent
       - test: core-ui/store.TestDuplicateConflictingDefaultPanics
+      - test: core-ui/store.TestJSONRedeclareComparesDeclaredValues
       - test: core-ui/store.TestComputedNameConflictPanics
+      - test: core-ui/store.TestComputedRedeclareDifferentDepsPanics
       - test: core-ui/store.TestComputedRefusesCycles
       - test: core-ui/store.TestRace_ConcurrentIdenticalRegistration
+  - id: json-defaults-are-snapshots
+    rule: JSON takes a typed declaration-time snapshot, which an accepted redeclaration reuses, and copies it for Default, the Value fallback and seed resolution, preserving map key identity and requiring callers to keep state reachable only through keys, unexported fields, a pointer-embedded unexported struct or custom marshalers immutable.
+    enforced_by:
+      - test: core-ui/store.TestJSONDefaultSnapshot
+      - test: core-ui/store.TestJSONDefaultPreservesGoValues
+      - test: core-ui/store.TestJSONRedeclareAfterEditSharesFirstSnapshot
   - id: stamp-equals-seed
     rule: Bind, BindAttr, BindHTML and Value stamp the request's seeded value, else the default, written as the runtime would paint it (ECMAScript number spelling, JSON.stringify with unescaped <>& and its key order, null as empty), so the server markup and the seeded client store agree.
     enforced_by:
@@ -71,10 +79,12 @@ invariants:
     enforced_by:
       - test: core-ui/store.TestRouteFamilyRefusesBindHTML
   - id: computed-binds-wire-the-module
-    rule: Every bind of a Computed slice stamps data-cui-computed with its reducer and data-cui-computed-deps with its dependencies comma-joined, and a computed slice is never seeded while its dependencies are.
+    rule: Every bind of a Computed slice stamps data-cui-computed with its reducer and data-cui-computed-deps with its validated dependency snapshot comma-joined, unaffected by later caller changes, and a computed slice is never seeded while its dependencies are.
     enforced_by:
       - test: core-ui/store.TestComputedEmitsWiringAttrs
       - test: core-ui/store.TestComputedMultipleDeps
+      - test: core-ui/store.TestComputedSnapshotsDeps
+      - test: core-ui/store.TestComputedRedeclareDifferentDepsPanics
       - test: core-ui/store.TestComputedAttrAndHTMLBindsWire
       - test: core-ui/store.TestComputedExcludedFromSeedButDepsSeeded
   - id: publish-sets-the-signal
@@ -86,6 +96,19 @@ invariants:
     enforced_by:
       - test: core-ui/store.TestIslandSeedSettlesWithoutPage
 decisions:
+  - id: redeclare-compares-declared-values
+    date: 2026-12-06
+    status: accepted
+    decision: Redeclaration compares the value passed with the value first passed, not with the JSON snapshot, using reflect.DeepEqual, so it behaves as it did before snapshots; the same pointer, map or slice always matches, funcs and NaN included, and separate funcs never do.
+    rejected:
+      - option: Compare a copy of the new value with the stored snapshot by reflect.DeepEqual.
+        why: Copies lose DeepEqual's same-pointer shortcut, so passing the very same pointer again panicked when its data held a func or a NaN.
+      - option: Compare copies, counting two funcs as equal when they share a code pointer.
+        why: Two closures from one func literal, or two method values on different receivers, share a code pointer, so a default holding other captured data passed as the same and was dropped without a panic.
+      - option: Compare JSON encodings.
+        why: Unexported fields and json:"-" fields would drop out of the check, and a value that cannot be encoded would need a second rule.
+    revisit_if: Callers need the check to keep comparing against the value as declared after they edit it in place; today an in-place edit changes what later redeclarations must match, as before snapshots, and an accepted one still gets the first snapshot.
+    upholds: [one-declaration-per-name]
   - id: declaration-global-value-per-request
     date: 2026-11-20
     status: accepted
