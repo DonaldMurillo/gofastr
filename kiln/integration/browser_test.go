@@ -551,33 +551,9 @@ func TestBrowser_BuildBannerFlashesAndToolRowSummary(t *testing.T) {
 	); err != nil {
 		t.Fatalf("navigate: %v", err)
 	}
-	pollCtx, pollCancel := context.WithTimeout(ctx, 8*time.Second)
-	defer pollCancel()
-	for {
-		var ready bool
-		if err := chromedp.Do(pollCtx, chromedptest.EvalInto(`!!(window.__gofastr && window.__gofastr.pollStatus && window.__gofastr.pollStatus.ticks > 0)`, &ready)); err == nil && ready {
-			break
-		}
-		if pollCtx.Err() != nil {
-			t.Fatalf("panel poll never ticked")
-		}
-		time.Sleep(100 * time.Millisecond)
-	}
+	waitForPanelPoll(t, ctx)
 
-	// Banner exists in DOM but starts hidden.
-	var hasBanner, bannerOn bool
-	if err := chromedp.Do(ctx,
-		chromedptest.EvalInto(`!!document.getElementById("kiln-build-banner")`, &hasBanner),
-		chromedptest.EvalInto(`!!document.querySelector("#kiln-build-label.cui-flash")`, &bannerOn),
-	); err != nil {
-		t.Fatalf("read initial banner state: %v", err)
-	}
-	if !hasBanner {
-		t.Fatalf("build banner not in DOM")
-	}
-	if bannerOn {
-		t.Fatalf("banner already active before any edit")
-	}
+	checkBuildBannerIdle(t, ctx)
 
 	// Trigger an external add_entity. SSE should flash the banner.
 	res := tools.AddEntity(t.Context(), protocol.AddEntityArgs{Entity: &world.Entity{
@@ -592,6 +568,41 @@ func TestBrowser_BuildBannerFlashesAndToolRowSummary(t *testing.T) {
 	}
 
 	// Poll for the banner to turn on (SSE round-trip + flashBuildBanner).
+	label := waitBuildBannerFlash(t, ctx)
+	// Mid-flash label is either "applying add_entity…" or "agent is building…"
+	if !strings.Contains(label, "add_entity") && !strings.Contains(label, "building") {
+		t.Errorf("banner label unexpected mid-flash: %q", label)
+	}
+
+	checkToolRowsSummarized(t, ctx)
+
+	// Banner should auto-clear within ~2s after the flash window expires.
+	waitBuildBannerCleared(t, ctx)
+}
+
+// checkBuildBannerIdle checks the build banner is in the DOM and not
+// flashing.
+func checkBuildBannerIdle(t *testing.T, ctx context.Context) {
+	t.Helper()
+	var hasBanner, bannerOn bool
+	if err := chromedp.Do(ctx,
+		chromedptest.EvalInto(`!!document.getElementById("kiln-build-banner")`, &hasBanner),
+		chromedptest.EvalInto(`!!document.querySelector("#kiln-build-label.cui-flash")`, &bannerOn),
+	); err != nil {
+		t.Fatalf("read initial banner state: %v", err)
+	}
+	if !hasBanner {
+		t.Fatalf("build banner not in DOM")
+	}
+	if bannerOn {
+		t.Fatalf("banner already active before any edit")
+	}
+}
+
+// waitBuildBannerFlash polls for the build banner to turn on (SSE
+// round-trip + flashBuildBanner) and returns its label.
+func waitBuildBannerFlash(t *testing.T, ctx context.Context) string {
+	t.Helper()
 	flashCtx, flashCancel := context.WithTimeout(ctx, 5*time.Second)
 	defer flashCancel()
 	var label string
@@ -609,12 +620,13 @@ func TestBrowser_BuildBannerFlashesAndToolRowSummary(t *testing.T) {
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
-	// Mid-flash label is either "applying add_entity…" or "agent is building…"
-	if !strings.Contains(label, "add_entity") && !strings.Contains(label, "building") {
-		t.Errorf("banner label unexpected mid-flash: %q", label)
-	}
+	return label
+}
 
-	// Tool-call row in the panel should render the summarized args, not raw JSON.
+// checkToolRowsSummarized checks the panel's tool-call rows render the
+// summarized args, not raw JSON.
+func checkToolRowsSummarized(t *testing.T, ctx context.Context) {
+	t.Helper()
 	if err := chromedp.Do(ctx,
 		chromedp.WaitVisible(chromedp.CSS(`.kiln-msg-tool`)),
 	); err != nil {
@@ -641,8 +653,12 @@ func TestBrowser_BuildBannerFlashesAndToolRowSummary(t *testing.T) {
 			t.Errorf("tool rows missing summarized arg %q in:\n%s", want, joined)
 		}
 	}
+}
 
-	// Banner should auto-clear within ~2s after the flash window expires.
+// waitBuildBannerCleared waits for the banner to auto-clear within ~2s
+// after the flash window expires.
+func waitBuildBannerCleared(t *testing.T, ctx context.Context) {
+	t.Helper()
 	clearCtx, clearCancel := context.WithTimeout(ctx, 4*time.Second)
 	defer clearCancel()
 	for {
@@ -671,6 +687,46 @@ func TestBrowser_ApprovePlanButton(t *testing.T) {
 	ctx := chromedptest.Context(t)
 
 	// Seed: an entity to delete + an agent-proposed plan covering it.
+	seedTrashPlan(t, tools)
+
+	// Open the panel and wait for the plan card.
+	if err := chromedp.Do(ctx,
+		chromedp.Navigate(urlBase+"/"),
+		chromedp.WaitVisible(chromedp.CSS(`.kiln-widget`)),
+	); err != nil {
+		t.Fatalf("navigate: %v", err)
+	}
+
+	// Wait for the plan card to render via SSE → refresh.
+	waitPlanCard(t, ctx)
+
+	// Click Approve.
+	if err := chromedp.Do(ctx,
+		chromedp.Click(chromedp.CSS(`[data-plan-action="approve"][data-plan-id="p1"]`)),
+	); err != nil {
+		t.Fatalf("click approve: %v", err)
+	}
+
+	// Plan should journal as approved, poll session.Plans.
+	waitPlanApproved(t, tools)
+
+	// And the destructive op must now succeed when called with plan_id.
+	res := tools.DeleteEntity(t.Context(), protocol.DeleteEntityArgs{Name: "trash", PlanID: "p1"})
+	if !res.OK {
+		t.Fatalf("delete_entity with approved plan failed: %+v", res)
+	}
+	if _, exists := tools.Live().Session().World.Entities["trash"]; exists {
+		t.Error("entity still present after approved delete")
+	}
+
+	// Re-render the plan card; it should now show Approved status.
+	waitPlanStatusApproved(t, ctx)
+}
+
+// seedTrashPlan adds the entity "trash" and an agent-proposed plan p1
+// that deletes it.
+func seedTrashPlan(t *testing.T, tools *protocol.Tools) {
+	t.Helper()
 	if r := tools.AddEntity(t.Context(), protocol.AddEntityArgs{Entity: &world.Entity{
 		Name: "trash", Fields: []world.Field{{Name: "x", Type: "string"}},
 	}}); !r.OK {
@@ -684,16 +740,12 @@ func TestBrowser_ApprovePlanButton(t *testing.T) {
 	}); !r.OK {
 		t.Fatal(r)
 	}
+}
 
-	// Open the panel and wait for the plan card.
-	if err := chromedp.Do(ctx,
-		chromedp.Navigate(urlBase+"/"),
-		chromedp.WaitVisible(chromedp.CSS(`.kiln-widget`)),
-	); err != nil {
-		t.Fatalf("navigate: %v", err)
-	}
-
-	// Wait for the plan card to render via SSE → refresh.
+// waitPlanCard waits for plan p1's card to render via SSE and refresh,
+// and checks it lists the step, the target and both buttons.
+func waitPlanCard(t *testing.T, ctx context.Context) {
+	t.Helper()
 	deadline := time.Now().Add(8 * time.Second)
 	var planText string
 	for time.Now().Before(deadline) {
@@ -712,15 +764,11 @@ func TestBrowser_ApprovePlanButton(t *testing.T) {
 			t.Errorf("plan card missing %q in:\n%s", want, planText)
 		}
 	}
+}
 
-	// Click Approve.
-	if err := chromedp.Do(ctx,
-		chromedp.Click(chromedp.CSS(`[data-plan-action="approve"][data-plan-id="p1"]`)),
-	); err != nil {
-		t.Fatalf("click approve: %v", err)
-	}
-
-	// Plan should journal as approved, poll session.Plans.
+// waitPlanApproved waits for plan p1 to journal as approved.
+func waitPlanApproved(t *testing.T, tools *protocol.Tools) {
+	t.Helper()
 	approvedDeadline := time.Now().Add(5 * time.Second) // 2s±10% poll cadence needs headroom
 	for time.Now().Before(approvedDeadline) {
 		plans := tools.Live().Session().Plans
@@ -733,17 +781,12 @@ func TestBrowser_ApprovePlanButton(t *testing.T) {
 		t.Fatalf("plan p1 not approved in journal after click; plans=%+v",
 			tools.Live().Session().Plans)
 	}
+}
 
-	// And the destructive op must now succeed when called with plan_id.
-	res := tools.DeleteEntity(t.Context(), protocol.DeleteEntityArgs{Name: "trash", PlanID: "p1"})
-	if !res.OK {
-		t.Fatalf("delete_entity with approved plan failed: %+v", res)
-	}
-	if _, exists := tools.Live().Session().World.Entities["trash"]; exists {
-		t.Error("entity still present after approved delete")
-	}
-
-	// Re-render the plan card; it should now show Approved status.
+// waitPlanStatusApproved waits for the re-rendered plan card to show
+// the Approved status.
+func waitPlanStatusApproved(t *testing.T, ctx context.Context) {
+	t.Helper()
 	var statusText string
 	statusDeadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(statusDeadline) {
@@ -777,18 +820,7 @@ func TestBrowser_HTTPDispatchJournalsToolCallAndResult(t *testing.T) {
 	); err != nil {
 		t.Fatalf("navigate: %v", err)
 	}
-	pollCtx, pollCancel := context.WithTimeout(ctx, 8*time.Second)
-	defer pollCancel()
-	for {
-		var ready bool
-		if err := chromedp.Do(pollCtx, chromedptest.EvalInto(`!!(window.__gofastr && window.__gofastr.pollStatus && window.__gofastr.pollStatus.ticks > 0)`, &ready)); err == nil && ready {
-			break
-		}
-		if pollCtx.Err() != nil {
-			t.Fatalf("panel poll never ticked")
-		}
-		time.Sleep(100 * time.Millisecond)
-	}
+	waitForPanelPoll(t, ctx)
 
 	// Hit the HTTP dispatcher directly with an add_entity call.
 	body := strings.NewReader(`{"entity":{"name":"items","fields":[{"name":"label","type":"string"},{"name":"qty","type":"int"}]}}`)
@@ -1861,16 +1893,7 @@ func TestBrowser_ToolCallShowsElapsedTimeAndResultEchosName(t *testing.T) {
 		_ = chromedp.Do(ctx, chromedptest.EvalInto(
 			`Array.from(document.querySelectorAll('.kiln-msg-tool, .kiln-msg-tool-error')).map(el=>el.textContent)`,
 			&rows))
-		var sawElapsed, sawNameEcho bool
-		for _, r := range rows {
-			if strings.Contains(r, "▢ add_entity") && (strings.Contains(r, "ms)") || strings.Contains(r, "<1ms") || strings.Contains(r, "s)")) {
-				sawElapsed = true
-			}
-			if strings.Contains(r, "← ok · add_entity") {
-				sawNameEcho = true
-			}
-		}
-		if sawElapsed && sawNameEcho {
+		if toolRowsShowElapsedAndNameEcho(rows) {
 			return
 		}
 		time.Sleep(80 * time.Millisecond)
@@ -1880,6 +1903,22 @@ func TestBrowser_ToolCallShowsElapsedTimeAndResultEchosName(t *testing.T) {
 		`Array.from(document.querySelectorAll('.kiln-msg-tool, .kiln-msg-tool-error')).map(el=>el.textContent)`,
 		&rows))
 	t.Errorf("missing elapsed-time and/or name-echo annotations; rows=%v", rows)
+}
+
+// toolRowsShowElapsedAndNameEcho reports whether the panel's tool rows
+// include an add_entity call row carrying its elapsed time and a result
+// row echoing the tool's name.
+func toolRowsShowElapsedAndNameEcho(rows []string) bool {
+	var sawElapsed, sawNameEcho bool
+	for _, r := range rows {
+		if strings.Contains(r, "▢ add_entity") && (strings.Contains(r, "ms)") || strings.Contains(r, "<1ms") || strings.Contains(r, "s)")) {
+			sawElapsed = true
+		}
+		if strings.Contains(r, "← ok · add_entity") {
+			sawNameEcho = true
+		}
+	}
+	return sawElapsed && sawNameEcho
 }
 
 // Pressing Enter (no Shift) inside the chat textarea submits the
@@ -2749,18 +2788,7 @@ func TestBrowser_StopButtonCancelsInFlightTurn(t *testing.T) {
 	); err != nil {
 		t.Fatal(err)
 	}
-	pollCtx, pollCancel := context.WithTimeout(ctx, 8*time.Second)
-	defer pollCancel()
-	for {
-		var ready bool
-		if err := chromedp.Do(pollCtx, chromedptest.EvalInto(`!!(window.__gofastr && window.__gofastr.pollStatus && window.__gofastr.pollStatus.ticks > 0)`, &ready)); err == nil && ready {
-			break
-		}
-		if pollCtx.Err() != nil {
-			t.Fatal("panel poll never ticked")
-		}
-		time.Sleep(80 * time.Millisecond)
-	}
+	waitForPanelPoll(t, ctx)
 
 	// Stop button must be hidden by default.
 	var preDisplay string
