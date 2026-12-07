@@ -48,6 +48,18 @@ few lines, and link the PR or the docs page for the rest.
   action the host does not advertise
   ([#1032](https://github.com/DonaldMurillo/gofastr/pull/1032)).
 
+- **OpenAI native settings and composer mentions**
+  ([agent-host](framework/docs/content/agent-host.md),
+  [mcp](framework/docs/content/mcp.md)).
+  `openai.RegisterSettings(server, openai.SettingsConfig{...})` installs a
+  read tool and an update tool for `openai.Setting` fields and advertises
+  `openai/settings`; `openai.RegisterMentions(server, openai.MentionsConfig{...})`
+  installs a read-only, app-visible search tool that returns `openai.Mention`
+  resource links and advertises `openai/mentions`. Every gate is required.
+  `mcp.ValidateToolArguments` checks a value against the schema subset
+  `tools/call` enforces
+  ([#1036](https://github.com/DonaldMurillo/gofastr/pull/1036)).
+
 - **`dotenv.SplitAssignment`, `dotenv.ParseLiteralValue` and
   `dotenv.ValidateLine`.** Split an assignment with an optional `export`
   prefix, read its quotes and escapes without expanding variable references,

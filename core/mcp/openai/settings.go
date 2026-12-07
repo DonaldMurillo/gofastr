@@ -109,6 +109,7 @@ func settingsReadHandler(cfg SettingsConfig, schema map[string]any) mcp.ToolHand
 
 func settingsUpdateHandler(cfg SettingsConfig, patchSchema, completeSchema map[string]any) mcp.ToolHandler {
 	return func(ctx context.Context, args map[string]any) (any, error) {
+		//gofastr:allow(laxcoerce) the !ok branch refuses the call with an isError result; it never reads a wrong type as no patch
 		patch, ok := args["set"].(map[string]any)
 		if !ok || len(patch) == 0 {
 			return mcp.ToolResult{IsError: true, Content: []mcp.Content{mcp.TextContent("settings patch must not be empty")}}, nil
