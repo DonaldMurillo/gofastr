@@ -368,4 +368,10 @@ func TestJSONRedeclareAfterEditSharesFirstSnapshot(t *testing.T) {
 			t.Errorf("%s theme = %q, want the first snapshot's %q", name, got["theme"], "original")
 		}
 	}
+	defer func() {
+		if recover() == nil {
+			t.Error("redeclaring with the original value after an in-place edit did not panic; the check should read the edited first value")
+		}
+	}()
+	JSON(s, "edited", map[string]string{"theme": "original"})
 }

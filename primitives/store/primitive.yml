@@ -107,7 +107,7 @@ decisions:
         why: Two closures from one func literal, or two method values on different receivers, share a code pointer, so a default holding other captured data passed as the same and was dropped without a panic.
       - option: Compare JSON encodings.
         why: Unexported fields and json:"-" fields would drop out of the check, and a value that cannot be encoded would need a second rule.
-    revisit_if: Callers need an edit made to the first value after declaration to make a later identical redeclaration panic; this check does not see that edit, as before snapshots.
+    revisit_if: Callers need the check to keep comparing against the value as declared after they edit it in place; today an in-place edit changes what later redeclarations must match, as before snapshots, and an accepted one still gets the first snapshot.
     upholds: [one-declaration-per-name]
   - id: declaration-global-value-per-request
     date: 2026-11-20

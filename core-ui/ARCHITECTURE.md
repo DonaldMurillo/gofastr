@@ -1525,10 +1525,11 @@ client-side with no per-consumer round-trip.
   (same CSP-safe data-island pattern as `gofastr-routes`/`gofastr-catalog`).
   `runtime.js` reads it on boot and seeds `_signals` **before hydration**.
   JSON defaults are declaration-time snapshots; reading a default or seeding
-  from it copies its Go data, so request code cannot edit the stored default,
-  except through an unexported struct embedded by pointer, which stays shared.
-  See [Signal store](../framework/docs/content/signal-store.md) for that and
-  the other opaque state.
+  from it copies its exported Go data, so request code cannot edit the stored
+  default through it. State reachable only through unexported fields, map
+  keys, closures, custom marshalers or an unexported struct embedded by
+  pointer stays shared and must not be edited; see
+  [Signal store](../framework/docs/content/signal-store.md).
 - **Scope.** Page-scoped slices seed only on pages that reference them;
   app-global slices (`.Global()`) seed on every page and survive SPA nav.
 - **SPA-nav merge.** Partial responses carry a scope-split
