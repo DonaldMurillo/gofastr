@@ -138,8 +138,14 @@ const (
 	startAChildImports  = "\t\"os/exec\"\n"
 	startAChild         = "\t\tchild := exec.Command(\"sh\", \"-c\", \"trap '' INT; : > childready; exec sleep 120\")\n" +
 		"\t\tif child.Start() == nil {\n\t\t\t_ = os.WriteFile(\"childpid\", []byte(strconv.Itoa(child.Process.Pid)), 0o600)\n\t\t}\n" +
-		"\t\tfor i := 0; i < 500; i++ {\n\t\t\tif _, err := os.Stat(\"childready\"); err == nil {\n\t\t\t\tbreak\n\t\t\t}\n" +
+		"\t\tfor i := 0; ; i++ {\n\t\t\tif _, err := os.Stat(\"childready\"); err == nil {\n\t\t\t\tbreak\n\t\t\t}\n" +
+		"\t\t\tif i == 500 {\n\t\t\t\t_ = os.WriteFile(\"testpid.tmp\", []byte(\"" + childNotReady + "\"), 0o600)\n" +
+		"\t\t\t\t_ = os.Rename(\"testpid.tmp\", \"testpid\")\n\t\t\t\tt.Fatal(\"" + childNotReady + "\")\n\t\t\t}\n" +
 		"\t\t\ttime.Sleep(10 * time.Millisecond)\n\t\t}\n"
+	// childNotReady is what the fixture writes in place of its pid when
+	// the child never sets its trap, so the harness fails rather than
+	// interrupting a child that SIGINT alone would end.
+	childNotReady = "the child shell never set its INT trap"
 )
 
 const (
@@ -339,7 +345,9 @@ func testBinaryPid(t *testing.T, command *exec.Cmd, output *strings.Builder, fix
 	raw, _ := os.ReadFile(pidFile)
 	pid, err := strconv.Atoi(string(raw))
 	if err != nil {
-		t.Fatalf("pid file %q: %v", raw, err)
+		_ = command.Process.Kill()
+		_ = command.Wait()
+		t.Fatalf("pid file %q: %v\n%s", raw, err, output.String())
 	}
 	t.Cleanup(func() {
 		if t.Failed() && processAlive(pid) {
