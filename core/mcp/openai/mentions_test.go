@@ -45,9 +45,14 @@ func TestMentionsWireAndGate(t *testing.T) {
 }
 
 func TestMentionRejectsInvalidLinks(t *testing.T) {
-	for _, uri := range []string{"", "relative/path", "javascript:alert(1)", "data:text/html,x"} {
+	for _, uri := range []string{"", "relative/path", "javascript:alert(1)", "JavaScript:alert(1)", "data:text/html,x", "vbscript:msgbox(1)", "blob:https://a.example/x", "file:///etc/passwd", "search-ms:query=x", "ms-settings:privacy"} {
 		if _, err := mentionResult([]Mention{{URI: uri, Name: "test"}}); err == nil {
 			t.Fatalf("invalid resource URI accepted: %q", uri)
+		}
+	}
+	for _, uri := range []string{"cad://parts/hex-bolt", "https://example.com/doc"} {
+		if _, err := mentionResult([]Mention{{URI: uri, Name: "test"}}); err != nil {
+			t.Fatalf("valid resource URI refused: %q: %v", uri, err)
 		}
 	}
 }

@@ -34,7 +34,7 @@ invariants:
       - test: core/mcp/openai.TestSettingsRefusesInvalidRegistration
       - test: core/mcp/openai.TestSettingsRefusesOneToolForReadAndUpdate
   - id: mentions-authorized
-    rule: RegisterMentions returns an error, registering nothing, for a nil gate or search callback or a blank or padded tool name, and unregisters its search tool when the openai/mentions capability is taken; the tool is read-only and app-visible, refuses a query over 512 runes, and refuses more than 100 results or any result whose URI is not absolute or is javascript or data, or whose name is blank or padded.
+    rule: RegisterMentions returns an error, registering nothing, for a nil gate or search callback or a blank or padded tool name, and unregisters its search tool when the openai/mentions capability is taken; the tool is read-only and app-visible, refuses a query over 512 runes, and refuses more than 100 results or any result whose URI is not absolute or uses a javascript, vbscript, data, blob, file, search-ms or ms-* scheme, or whose name is blank or padded.
     enforced_by:
       - test: core/mcp/openai.TestMentionsWireAndGate
       - test: core/mcp/openai.TestMentionRejectsInvalidLinks
