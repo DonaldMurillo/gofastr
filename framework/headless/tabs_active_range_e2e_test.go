@@ -90,29 +90,33 @@ func TestE2E_TabsLiveIndexSettlesToExistingTab(t *testing.T) {
 		t.Fatal("the strip marker never loaded headless-tabs")
 	}
 	for _, tc := range []struct {
-		name, value, index, panel string
+		name  string
+		value float64
+		index int
+		panel string
 	}{
-		{name: "past last tab", value: "7", index: "0", panel: "One panel"},
-		{name: "disabled index", value: "1", index: "1", panel: "Two panel"},
-		{name: "negative index", value: "-1", index: "0", panel: "One panel"},
-		{name: "fractional index", value: "1.5", index: "0", panel: "One panel"},
+		{name: "past last tab", value: 7, index: 0, panel: "One panel"},
+		{name: "disabled index", value: 1, index: 1, panel: "Two panel"},
+		{name: "negative index", value: -1, index: 0, panel: "One panel"},
+		{name: "fractional index", value: 1.5, index: 0, panel: "One panel"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			chromedptest.MustDo(t, ctx, chromedp.Evaluate[chromedp.Void](`window.__gofastr.setSignal('live', `+tc.value+`)`))
+			chromedptest.MustDo(t, ctx, chromedp.Evaluate[chromedp.Void](fmt.Sprintf(`window.__gofastr.setSignal('live', %g)`, tc.value)))
 			if !pollTrue(ctx, fmt.Sprintf(`(() => {
-				const tab = document.getElementById('live-tab-%[1]s');
-				const panel = document.getElementById('live-panel-%[1]s');
+				const index = %d;
+				const tab = document.getElementById('live-tab-' + index);
+				const panel = document.getElementById('live-panel-' + index);
 				const strip = tab.closest('[data-hui-tabs]');
-				return window.__gofastr.getSignal('live') === %[1]s &&
-					document.getElementById('live-value').textContent === '%[1]s' &&
-					strip.getAttribute('data-active') === '%[1]s' &&
+				return window.__gofastr.getSignal('live') === index &&
+					document.getElementById('live-value').textContent === String(index) &&
+					strip.getAttribute('data-active') === String(index) &&
 					strip.querySelectorAll('[role="tab"][tabindex="0"]').length === 1 &&
 					tab.tabIndex === 0 && tab.getAttribute('aria-selected') === 'true' &&
 					strip.querySelectorAll('[role="tabpanel"]:not([hidden])').length === 1 &&
 					!panel.hasAttribute('hidden') && !panel.hasAttribute('aria-hidden') &&
-					panel.textContent === '%[2]s';
+					panel.textContent === %q;
 			})()`, tc.index, tc.panel)) {
-				t.Fatalf("signal %s did not settle on tab %s and show %q", tc.value, tc.index, tc.panel)
+				t.Fatalf("signal %g did not settle on tab %d and show %q", tc.value, tc.index, tc.panel)
 			}
 		})
 	}
