@@ -81,35 +81,97 @@ func Main(app *App, addr string) {
 	mainExit(runMain(app, os.Args, addr, os.Stdout, os.Stderr))
 }
 
-func runMain(app *App, argv []string, addr string, stdout, stderr io.Writer) int {
-	name := "app"
+// MainFunc is Main for an app whose setup touches the database, such as
+// WithAuditLog, an auth manager's Init or a database queue. It reads the
+// command line first, so "app migrate --help" and a malformed command
+// exit without building the app; then it calls build for the app and the
+// address to serve on. An error or a panic from build exits 1 with one
+// line naming it.
+func MainFunc(build func() (*App, string, error)) {
+	mainExit(runMainFunc(build, os.Args, os.Stdout, os.Stderr))
+}
+
+// mainCommand is what a command line asks Main to do.
+type mainCommand struct {
+	name, usage string
+	migrate     bool
+}
+
+// parseMain reads argv. done reports that the command was answered (help
+// or a malformed command), with code as the exit status.
+func parseMain(argv []string, stdout, stderr io.Writer) (cmd mainCommand, code int, done bool) {
+	cmd.name = "app"
 	if len(argv) > 0 {
-		name = filepath.Base(argv[0])
+		cmd.name = filepath.Base(argv[0])
 	}
-	usage := fmt.Sprintf("usage: %s migrate [up]\n\nApplies the app's schema (versioned migrations, auto-migrate, seeds) and exits.\n", name)
+	cmd.usage = fmt.Sprintf("usage: %s migrate [up]\n\nApplies the app's schema (versioned migrations, auto-migrate, seeds) and exits.\n", cmd.name)
 	if len(argv) >= 2 && argv[1] == "migrate" {
-		return runMigrate(app, argv[2:], addr, name, usage, stdout, stderr)
+		args := argv[2:]
+		if len(args) == 1 && (args[0] == "-h" || args[0] == "--help" || args[0] == "help") {
+			fmt.Fprint(stdout, cmd.usage)
+			return cmd, 0, true
+		}
+		if len(args) > 1 || (len(args) == 1 && args[0] != "up") {
+			fmt.Fprintf(stderr, "%s: unknown migrate arguments %q\n%s", cmd.name, args, cmd.usage)
+			return cmd, 2, true
+		}
+		cmd.migrate = true
+		return cmd, 0, false
 	}
 	if len(argv) > 1 && slices.Contains(argv[2:], "migrate") {
-		fmt.Fprintf(stderr, "%s: migrate must be the first argument, got %q\n%s", name, argv[1:], usage)
-		return 2
+		fmt.Fprintf(stderr, "%s: migrate must be the first argument, got %q\n%s", cmd.name, argv[1:], cmd.usage)
+		return cmd, 2, true
+	}
+	return cmd, 0, false
+}
+
+func runMain(app *App, argv []string, addr string, stdout, stderr io.Writer) int {
+	cmd, code, done := parseMain(argv, stdout, stderr)
+	if done {
+		return code
+	}
+	return cmd.run(app, addr, stdout, stderr)
+}
+
+func runMainFunc(build func() (*App, string, error), argv []string, stdout, stderr io.Writer) int {
+	cmd, code, done := parseMain(argv, stdout, stderr)
+	if done {
+		return code
+	}
+	app, addr, err := buildSafe(build)
+	if err != nil {
+		fmt.Fprintf(stderr, "%s: %v\n", cmd.name, err)
+		return 1
+	}
+	return cmd.run(app, addr, stdout, stderr)
+}
+
+// buildSafe calls build, turning a panic, or a nil App, into an error.
+func buildSafe(build func() (*App, string, error)) (app *App, addr string, err error) {
+	defer func() {
+		if v := recover(); v != nil {
+			app, err = nil, fmt.Errorf("build: %v", v)
+		}
+	}()
+	app, addr, err = build()
+	if err == nil && app == nil {
+		err = errors.New("build returned no App")
+	}
+	return app, addr, err
+}
+
+func (cmd mainCommand) run(app *App, addr string, stdout, stderr io.Writer) int {
+	if cmd.migrate {
+		return runMigrate(app, addr, cmd.name, stdout, stderr)
 	}
 	if err := app.Start(addr); err != nil && !errors.Is(err, http.ErrServerClosed) {
-		fmt.Fprintf(stderr, "%s: %v\n", name, err)
+		fmt.Fprintf(stderr, "%s: %v\n", cmd.name, err)
 		return 1
 	}
 	return 0
 }
 
-func runMigrate(app *App, args []string, addr, name, usage string, stdout, stderr io.Writer) int {
-	if len(args) == 1 && (args[0] == "-h" || args[0] == "--help" || args[0] == "help") {
-		fmt.Fprint(stdout, usage)
-		return 0
-	}
-	if len(args) > 1 || (len(args) == 1 && args[0] != "up") {
-		fmt.Fprintf(stderr, "%s: unknown migrate arguments %q\n%s", name, args, usage)
-		return 2
-	}
+func runMigrate(app *App, addr, name string, stdout, stderr io.Writer) int {
 	if app.DB == nil {
 		fmt.Fprintf(stderr, "%s migrate: the app has no database; pass framework.WithDB\n", name)
 		return 1

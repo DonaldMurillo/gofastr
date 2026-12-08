@@ -1,4 +1,4 @@
-//gofastr:generated generator=app kind=scaffold version=dev sum=584e0d17329fc005
+//gofastr:generated generator=app kind=scaffold version=dev sum=6221aee2acfaa5e1
 
 package main
 
@@ -7,7 +7,6 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"log"
 	"os"
 	"sort"
 	"strings"
@@ -30,7 +29,13 @@ import (
 	"github.com/DonaldMurillo/gofastr/internal/testapps/ecommerce/app/entities"
 )
 
+// main reads the command line before buildApp opens the database, so
+// `--help` and a bad argument answer without one.
 func main() {
+	framework.MainFunc(buildApp)
+}
+
+func buildApp() (*framework.App, string, error) {
 	// Load .env before anything reads the environment: the DB (and
 	// its DATABASE_URL) opens before NewApp's own dotenv auto-load
 	// would run. Existing process env always wins over the files.
@@ -42,11 +47,11 @@ func main() {
 	_ = dotenv.LoadAndApply(framework.DefaultDotEnvPaths()...)
 	runtimeIsolation, err := isolation.Resolve(".")
 	if err != nil {
-		log.Fatal(err)
+		return nil, "", err
 	}
 	db, err := openDB(runtimeIsolation)
 	if err != nil {
-		log.Fatal(err)
+		return nil, "", err
 	}
 
 	options := []framework.AppOption{
@@ -100,7 +105,7 @@ func main() {
 	fwApp.Mount(uihost.New(site, uihost.WithCustomCSS(fontFaceCSS), uihost.WithDescription("ShopFront: manage categories, products, orders, order_items, and reviews."), uihost.WithAppIcon(appIconPNG()), uihost.WithSitemap(uihost.SitemapConfig{BaseURL: appBaseURL()}), uihost.WithRobots(uihost.RobotsConfig{Disallow: []string{"/__gofastr/"}}), uihost.WithStrict()))
 	addr, err := runtimeIsolation.Addr(getEnv("PORT", "localhost:8080"))
 	if err != nil {
-		log.Fatal(err)
+		return nil, "", err
 	}
 	// Banner fires via OnReady: only after auto-migrate, hooks, and the
 	// port bind all succeeded. Printing before Main would announce a
@@ -108,10 +113,10 @@ func main() {
 	fwApp.OnReady(func(boundAddr string) {
 		fmt.Printf("Server running at http://%s\n", boundAddr)
 	})
-	// framework.Main serves at addr. `./<binary> migrate` instead applies
-	// the schema (auto-migrate and seeds) and exits without serving, for a
-	// platform's pre-deploy step. Main exits the process when it returns.
-	framework.Main(fwApp, addr)
+	// framework.MainFunc serves the App at addr. `./<binary> migrate` instead
+	// applies the schema (auto-migrate and seeds) and exits without serving,
+	// for a platform's pre-deploy step.
+	return fwApp, addr, nil
 }
 
 func openDB(runtimeIsolation *isolation.Runtime) (*sql.DB, error) {
