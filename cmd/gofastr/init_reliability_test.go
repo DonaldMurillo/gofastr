@@ -17,7 +17,7 @@ import (
 // initScaffoldTree, which the flat-layout check and the scaffold boot gate
 // share; the others get a tree of their own.
 func TestInitGeneratedProjectsBuild(t *testing.T) {
-	clitest.VariantBuild(t, "cmd/gofastr/internal/initcmd/", "internal/analyzers/", "cmd/vettool/")
+	clitest.VariantBuild(t, "cmd/gofastr/internal/initcmd/", "cmd/gofastr/internal/newcmd/", "internal/analyzers/", "cmd/vettool/")
 	repoRoot, err := filepath.Abs(filepath.Join("..", ".."))
 	if err != nil {
 		t.Fatal(err)

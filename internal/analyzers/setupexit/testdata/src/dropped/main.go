@@ -39,6 +39,15 @@ func buildApp() (*framework.App, string, error) {
 	(os.Remove("tmp")) // want `os.Remove drops the error it returns`
 	f, _ := os.Create("log")
 	fmt.Fprintf(f, "a file write can fail\n") // want `fmt.Fprintf drops the error it returns`
+	func() {
+		os.Remove("now") // want `os.Remove drops the error it returns`
+	}()
+	defer func() {
+		os.Remove("at return") // want `os.Remove drops the error it returns`
+	}()
+	go func() {
+		os.Remove("beside setup") // a goroutine's error has no way back
+	}()
 	http.HandleFunc("/hello", hello)
 	http.HandleFunc("/inline", func(w http.ResponseWriter, r *http.Request) {
 		w.Write([]byte("a handler literal runs later, not in setup"))
