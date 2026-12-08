@@ -186,7 +186,9 @@ func main() {
 
 	addr := ":" + getEnv("PORT", "18082")
 	log.Printf("full listening on %s (OpenAPI at /openapi.json, Swagger at /docs/)", addr)
-	if err := fwApp.Start(addr); err != nil {
+	err = fwApp.Start(addr)
+	_ = os.RemoveAll(uploadDir)
+	if err != nil {
 		log.Fatal(err)
 	}
 }

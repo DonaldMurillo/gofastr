@@ -251,12 +251,14 @@ func arrival(src *net.UDPAddr, idx int, ifaces []net.Interface) int {
 }
 
 // onLinkFrom reports whether src is on ifc's link: an IPv6 link-local
-// sender zoned to it, or an address in one of its subnets.
+// sender zoned to it, or an address in one of its subnets. An unzoned
+// link-local address is on no link: every interface holds fe80::/64, and
+// macOS gives loopback fe80::1.
 func onLinkFrom(ifc net.Interface, src *net.UDPAddr) bool {
 	if src.Zone != "" {
 		return src.Zone == ifc.Name || src.Zone == strconv.Itoa(ifc.Index)
 	}
-	return onLink(ifc, src.IP)
+	return !isLinkLocal6(src.IP) && onLink(ifc, src.IP)
 }
 
 func isLinkLocal6(ip net.IP) bool { return ip.To4() == nil && ip.IsLinkLocalUnicast() }

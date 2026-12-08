@@ -683,7 +683,12 @@ few lines, and link the PR or the docs page for the rest.
 - **Serving no longer rewrites `os.Args[0]`.** `Start` and `Serve` set it to
   `gofastr-<name>`, which never changed the process name `ps` shows and
   broke a test that re-runs its own binary after serving an app.
-
+- **Local runs and process modules stop filling the disk with leftovers.**
+  `localrun.Register` now prunes the records of dead runs, which piled up
+  in `<UserConfigDir>/gofastr/runs` when nothing called `List`.
+  `ProcessModuleSupervisor.Close` now reaps the children it kills, so each
+  one's `gofastr-module-*` scratch dir in `TMPDIR` is removed. See
+  [local runs](framework/docs/content/local-runs.md).
 - **MCP list cursors work across replicas.** With an app secret, every
   replica signs list cursors with a key derived from it
   (`mcp.Server.SetCursorSecret`), so page two can reach any replica.

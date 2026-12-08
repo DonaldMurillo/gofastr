@@ -1,5 +1,5 @@
 primitive: localrun
-summary: The machine-local registry of running apps - Register writes one owner-only record per run, List reads the live ones back and drops those whose process is gone.
+summary: The machine-local registry of running apps - Register writes one owner-only record per run, List reads the live ones back, and both drop the records of runs whose process is gone.
 code:
   - framework/localrun/
 docs:
@@ -24,6 +24,10 @@ invariants:
       - test: framework/localrun.TestListDropsRecycledPID
       - test: framework/localrun.TestListNewestFirst
       - test: framework/localrun.TestListRaceKeepsRecycledDead
+  - id: register-sweeps-dead-runs
+    rule: Register removes the records of runs that are gone, as List does, before it writes its own, so records of killed runs do not pile up on a machine where nothing calls List.
+    enforced_by:
+      - test: framework/localrun.TestRegisterSweepsDeadRuns
   - id: list-skips-bad-records
     rule: List skips a record that is over 16 KiB, has an unknown field, a wrong version, an ID that differs from its file name or pid, a URL that is not http(s) with a host, or an MCPPath without a leading slash, and a missing directory is an empty list.
     enforced_by:
