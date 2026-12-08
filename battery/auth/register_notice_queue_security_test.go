@@ -2,6 +2,7 @@ package auth
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"sync/atomic"
@@ -71,12 +72,17 @@ func TestDuplicateNoticeBoundedAndStopped(t *testing.T) {
 		t.Errorf("%d of %d sends ran with a deadline; want all", sender.deadlines.Load(), sender.peak.Load())
 	}
 
-	stopCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	// The sends stall, so stop waits out its deadline, then cancels them.
+	stopCtx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
 	defer cancel()
-	if err := mgr.OnStop(stopCtx); err != nil {
-		t.Fatalf("OnStop: %v", err)
+	if err := mgr.OnStop(stopCtx); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("OnStop with stalled sends = %v, want the deadline", err)
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for sender.inFlight.Load() != 0 && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
 	}
 	if n := sender.inFlight.Load(); n != 0 {
-		t.Fatalf("%d notice sends still running after OnStop", n)
+		t.Fatalf("%d notice sends still running after OnStop cancelled them", n)
 	}
 }

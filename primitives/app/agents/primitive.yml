@@ -11,6 +11,12 @@ docs:
   - framework/docs/content/agent-ready.md
   - framework/docs/content/a2a.md
 invariants:
+  - id: a2a-store-resolved-once
+    rule: The A2A store WithA2A serves is resolved once, and the deploy shape check judges that store.
+    enforced_by:
+      - test: framework.TestA2AStoreIsResolvedOnce
+      - test: framework.TestDeployShapeAsksHeldValues
+      - test: framework.TestDeployShapeJudgesDefaultStores
   - id: a2a-anonymous-refused
     rule: An A2A request whose owner extractor resolves no owner answers 401 before any method runs, and is never put in a shared anonymous owner.
     enforced_by:

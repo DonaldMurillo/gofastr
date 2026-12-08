@@ -7,6 +7,8 @@ import (
 	"sort"
 	"sync"
 	"time"
+
+	"github.com/DonaldMurillo/gofastr/core/deploy"
 )
 
 // MemoryStore is the in-process Store, for single-instance apps and tests.
@@ -315,4 +317,26 @@ func reapMatching[K comparable, V any](m map[K]V, match func(V) bool) int64 {
 		}
 	}
 	return n
+}
+
+// CheckDeployShape refuses replicas, which each keep their own subscribers
+// and deliveries, and a host that stops the app, which loses pending
+// retries.
+func (m *MemoryStore) CheckDeployShape(shape deploy.Shape) []deploy.Finding {
+	var out []deploy.Finding
+	if shape.Replicated() {
+		out = append(out, deploy.Finding{
+			Refuse:  true,
+			Problem: "The in-memory webhook store keeps subscribers and deliveries in one process, so a subscriber added on one replica gets no events another replica sends.",
+			Fix:     "Use webhook.NewSQLStore.",
+		})
+	}
+	if shape.ScaleToZero {
+		out = append(out, deploy.Finding{
+			Refuse:  true,
+			Problem: "The in-memory webhook store loses every subscriber and pending retry each time the host stops the idle app.",
+			Fix:     "Use webhook.NewSQLStore.",
+		})
+	}
+	return out
 }

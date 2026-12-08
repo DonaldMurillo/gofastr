@@ -18,6 +18,11 @@ twins:
       - path: battery/auth/sql_ratelimit_store.go
         note: SQLRateLimitStore.Allow, the shared window.
 invariants:
+  - id: memory-limiter-judges-the-deploy-shape
+    rule: A Limiter without a Store, outside DevMode, warns on more than one replica and on a host that scales to zero; Shared reports a Store or DevMode, and Scope returns Config.Scope.
+    enforced_by:
+      - test: framework/ratelimit.TestLimiterDeployShape
+      - test: framework/ratelimit.TestLimiterWithAStoreFitsAnyShape
   - id: sql-sweeps-keep-sibling-scopes
     rule: SQLRateLimitStore sweeps only the exact case-sensitive namespace, including its delimiter, on SQLite and Postgres.
     enforced_by:

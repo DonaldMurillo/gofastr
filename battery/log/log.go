@@ -14,6 +14,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/DonaldMurillo/gofastr/core/deploy"
 	"github.com/DonaldMurillo/gofastr/core/router"
 	"github.com/DonaldMurillo/gofastr/core/textsafe"
 	"github.com/DonaldMurillo/gofastr/framework"
@@ -81,6 +82,7 @@ type Plugin struct {
 	level *slog.LevelVar
 
 	resolvedFilePath string
+	console          bool
 
 	reporter ErrorReporter
 
@@ -167,34 +169,9 @@ func (p *Plugin) Init(app *framework.App) error {
 		cfg.AllowMCPMutation = true
 	}
 
-	sinks := cfg.Sinks
-	if len(sinks) == 0 {
-		dir, err := stateDir(app.Config.Name)
-		if err != nil {
-			return fmt.Errorf("log: default sink: %w", err)
-		}
-		path := filepath.Join(dir, "server.log")
-		s, err := FileSink(path, FileOpts{})
-		if err != nil {
-			return fmt.Errorf("log: default sink: %w", err)
-		}
-		sinks = []Sink{s}
-		p.resolvedFilePath = path
-	}
-
-	switch cfg.Console {
-	case ConsoleOff:
-	case ConsoleOn:
-		sinks = append(sinks, ConsoleSink(ConsoleOpts{}))
-	default:
-		if shouldColor(os.Stderr) {
-			sinks = append(sinks, ConsoleSink(ConsoleOpts{}))
-		}
-	}
-
-	if cfg.EnableMCP {
-		p.ring = NewRingSink(cfg.MCPRingSize)
-		sinks = append([]Sink{p.ring}, sinks...)
+	sinks, err := p.buildSinks(app, cfg)
+	if err != nil {
+		return err
 	}
 
 	p.level = new(slog.LevelVar)
@@ -220,6 +197,48 @@ func (p *Plugin) Init(app *framework.App) error {
 	}
 	app.Use(router.Middleware(recoveryMiddleware(p.reporter)))
 
+	p.registerLifecycle(app, cfg, handler)
+
+	if cfg.EnableMCP {
+		if err := p.registerMCPTools(app); err != nil {
+			return fmt.Errorf("log: register MCP tools: %w", err)
+		}
+	}
+
+	return nil
+}
+
+// buildSinks returns cfg's sinks, or the default file sink when it has
+// none, plus the console sink when it is on and the MCP ring when MCP is.
+func (p *Plugin) buildSinks(app *framework.App, cfg Config) ([]Sink, error) {
+	sinks := cfg.Sinks
+	if len(sinks) == 0 {
+		dir, err := stateDir(app.Config.Name)
+		if err != nil {
+			return nil, fmt.Errorf("log: default sink: %w", err)
+		}
+		path := filepath.Join(dir, "server.log")
+		s, err := FileSink(path, FileOpts{})
+		if err != nil {
+			return nil, fmt.Errorf("log: default sink: %w", err)
+		}
+		sinks = []Sink{s}
+		p.resolvedFilePath = path
+	}
+
+	p.console = cfg.Console == ConsoleOn || (cfg.Console != ConsoleOff && shouldColor(os.Stderr))
+	if p.console {
+		sinks = append(sinks, ConsoleSink(ConsoleOpts{}))
+	}
+
+	if cfg.EnableMCP {
+		p.ring = NewRingSink(cfg.MCPRingSize)
+		sinks = append([]Sink{p.ring}, sinks...)
+	}
+	return sinks, nil
+}
+
+func (p *Plugin) registerLifecycle(app *framework.App, cfg Config, handler *fanoutHandler) {
 	if !cfg.DisableLifecycleEvents {
 		appName := app.Config.Name
 		if appName == "" {
@@ -243,14 +262,6 @@ func (p *Plugin) Init(app *framework.App) error {
 			return p.closeReporter(handler.close())
 		})
 	}
-
-	if cfg.EnableMCP {
-		if err := p.registerMCPTools(app); err != nil {
-			return fmt.Errorf("log: register MCP tools: %w", err)
-		}
-	}
-
-	return nil
 }
 
 type fanoutHandler struct {
@@ -418,4 +429,26 @@ func stateDir(appName string) (string, error) {
 		return "", err
 	}
 	return filepath.Join(home, ".local", "state", appName), nil
+}
+
+// CheckDeployShape warns when the default file sink is the only place logs
+// go and the disk is wiped on redeploy, and when replicas may share it.
+func (p *Plugin) CheckDeployShape(shape deploy.Shape) []deploy.Finding {
+	if p.resolvedFilePath == "" {
+		return nil
+	}
+	var out []deploy.Finding
+	if !p.console && shape.Disk == deploy.Ephemeral {
+		out = append(out, deploy.Finding{
+			Problem: "Logs go only to " + p.resolvedFilePath + ", which an ephemeral disk loses on every redeploy, and the host's log view shows nothing.",
+			Fix:     "Set log.Config.Console to ConsoleOn, or add a sink (log.JSONSink on os.Stdout).",
+		})
+	}
+	if shape.Replicated() && shape.Disk == deploy.Shared {
+		out = append(out, deploy.Finding{
+			Problem: "If " + p.resolvedFilePath + " is on the shared disk, every replica appends to and rotates one log file.",
+			Fix:     "Add a sink of your own (log.JSONSink on os.Stdout), which replaces the default file, or give each replica its own XDG_STATE_HOME.",
+		})
+	}
+	return out
 }

@@ -5,6 +5,10 @@ code:
 docs:
   - framework/docs/content/auth.md
 invariants:
+  - id: challenge-limit-shares-the-verify-store
+    rule: The per-challenge guess limit counts in VerifyRateLimit.Store.
+    enforced_by:
+      - test: battery/auth.TestEmailCodeChallengeLimitSharesTheVerifyStore
   - id: code-bound-to-requesting-browser
     rule: Verify accepts a code only beside the challenge cookie send set for it; no cookie, another challenge's cookie or a made-up one answers 401 and signs in nobody.
     enforced_by:

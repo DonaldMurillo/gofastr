@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/DonaldMurillo/gofastr/core/deploy"
 	"github.com/DonaldMurillo/gofastr/core/upload"
 )
 
@@ -123,4 +124,25 @@ func (ms *MemoryStorage) Exists(ctx context.Context, key string) (bool, error) {
 	_, ok := ms.files[key]
 	ms.mu.RUnlock()
 	return ok, nil
+}
+
+// CheckDeployShape refuses replicas, which each hold their own files, and
+// a host that stops the app, which loses them all.
+func (ms *MemoryStorage) CheckDeployShape(shape deploy.Shape) []deploy.Finding {
+	var out []deploy.Finding
+	if shape.Replicated() {
+		out = append(out, deploy.Finding{
+			Refuse:  true,
+			Problem: "MemoryStorage keeps uploads in one process, so the other replicas cannot read them.",
+			Fix:     "Use NewS3Storage.",
+		})
+	}
+	if shape.ScaleToZero {
+		out = append(out, deploy.Finding{
+			Refuse:  true,
+			Problem: "MemoryStorage loses every upload each time the host stops the idle app.",
+			Fix:     "Use NewS3Storage.",
+		})
+	}
+	return out
 }

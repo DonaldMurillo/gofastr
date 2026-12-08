@@ -1,17 +1,29 @@
 primitive: app.deployshape
-summary: The deploy shape an app declares (replicas, disk lifetime, scale to zero) and the boot check that refuses a setup the shape breaks.
+summary: The deploy shape an app declares (replicas, disk lifetime, scale to zero), the core/deploy types a component uses to say how it fits one, and the boot check that refuses a setup the shape breaks.
 code:
   - framework/deployshape.go
+  - core/deploy/
+  - core/deploy/deploytest/
 docs:
   - framework/docs/content/deploy.md
   - framework/docs/content/scaling.md
 invariants:
+  - id: shape-facts
+    rule: Replicated is more than one replica, SplitsFiles is more than one replica on a disk not declared shared, and String names each declared field in words and says undeclared when none is.
+    enforced_by:
+      - test: core/deploy.TestShapeFacts
+  - id: deploytest-wants-every-verdict
+    rule: deploytest.Run fails a case unless the checker's findings carry exactly the verdicts Want lists, in order, each with a problem and a fix, so a table built on it tells one finding from two; deploytest.Grid builds the four cases a store kept in memory is judged on (1 replica on an ephemeral disk, which fits, 2 replicas, 1 that scales to zero, 2 that do).
+    enforced_by:
+      - test: core/deploy/deploytest.TestRunWantsEveryVerdictInOrder
+      - test: core/deploy/deploytest.TestGridCoversTheFourShapes
   - id: shape-option-wins-and-bad-values-fail-the-boot
-    rule: Each field WithDeployShape sets wins over its variable, and a field it leaves at the zero value is read from GOFASTR_REPLICAS, GOFASTR_DISK (read case-insensitively) or GOFASTR_SCALE_TO_ZERO, each trimmed of spaces, and a variable whose field the option sets is not read; the boot fails, before migrations, on a replica count that is not a whole number, a negative one, an unknown disk or a scale-to-zero value that is not a boolean.
+    rule: Each field WithDeployShape sets wins over its variable, and a field it leaves at the zero value is read from GOFASTR_REPLICAS, GOFASTR_DISK (persistent, shared or ephemeral, read case-insensitively) or GOFASTR_SCALE_TO_ZERO, each trimmed of spaces, and a variable whose field the option sets is not read; the boot fails, before migrations, on a replica count that is not a whole number, a negative one, an unknown disk or a scale-to-zero value that is not a boolean.
     enforced_by:
       - test: framework.TestDeployShapeFromEnv
       - test: framework.TestDeployShapeRefusesBadValues
       - test: framework.TestDeployShapeOptionHidesABadVariable
+      - test: framework.TestDeployShapeDiskShared
   - id: undeclared-shape-checks-nothing
     rule: An app whose shape declares nothing runs no deploy shape check and logs nothing about it.
     enforced_by:
@@ -41,11 +53,63 @@ invariants:
       - test: framework.TestDeployShapeCron
       - test: framework.TestDeployShapeWarnsInMemorySQLiteScaledToZero
   - id: plugins-and-batteries-are-asked
-    rule: Every registered plugin and battery that implements DeployShapeChecker is asked after Init, in registration order, then every checker added with AddDeployShapeChecker; a checker both registered and added is asked once, and two checkers whose == would panic count as different.
+    rule: Every registered plugin, battery and component mounted with Mount that implements DeployShapeChecker is asked after Init, in that order, then every value the app holds (file storage, the flag store once Flags or SetFlagStore ran, the mounted embed host, the idempotency store, the A2A store WithA2A serves, each queue AddQueue runs in a process that runs workers), then every checker added with AddDeployShapeChecker; a GOFASTR_ROLE=worker process, which answers only /healthz and /readyz, skips mounted components, the embed host and the idempotency and A2A stores; a checker held in two places is asked once (deploy.Same), two checkers whose == would panic count as different, a nil pointer is skipped, a finding equal to an earlier one (a part asked through its holder and on its own) is reported once, and the flag store is read under its lock.
     enforced_by:
+      - test: framework.TestDeployShapeAsksMountedComponents
+      - test: framework.TestDeployShapeReportsAFindingOnce
+      - test: framework.TestDeployShapeReadsTheFlagStoreUnderItsLock
+      - test: framework.TestDeployShapeAsksHeldValues
+      - test: framework.TestDeployShapeJudgesDefaultStores
+      - test: framework.TestDeployShapeAsksTheMountedEmbedHost
+      - test: framework.TestDeployShapeServeRoleSkipsQueues
+      - test: framework.TestDeployShapeWorkerSkipsRequestStores
+      - test: framework.TestDeployShapeWorkersPassWithInMemoryRequestStores
+      - test: core/deploy.TestAsk
+      - test: core/deploy.TestSame
       - test: framework.TestDeployShapeAsksPluginsAndBatteries
       - test: framework.TestDeployShapeAddedCheckerIsAskedOnce
       - test: framework.TestDeployShapeCheckersWithUncomparableValues
+  - id: shared-state-findings
+    rule: On more than one replica a WithGrantStore without a fanout is refused, registered modules without a database are refused and with a database but no fanout are warned, and WithMCP without an app secret is warned except in a GOFASTR_ROLE=worker process, which serves no MCP; TLS AutoCert is refused on more than one replica and on an ephemeral disk, TLS LocalCA is warned on either; a setup runner that would serve the interactive wizard (planSetup, the plan the boot itself follows) is refused on more than one replica and warned on a host that scales to zero, and is not judged under migrate, the static export or in a worker process, which never serve it.
+    enforced_by:
+      - test: framework.TestDeployShapeSharedStateAndHostFindings
+      - test: framework.TestDeployShapeJudgesSetupOnlyWhereItIsServed
+      - test: framework.TestDeployShapeWarnsModulesWithoutAFanout
+  - id: mcp-cursor-key-follows-the-secret
+    rule: With an app secret NewApp gives the MCP server a list-cursor key derived from it, so a page cursor one replica issued is accepted by another.
+    enforced_by:
+      - test: framework.TestMCPCursorKeyFollowsTheAppSecret
+      - test: core/mcp.TestCursorSecretIsSharedAcrossServers
+  - id: components-judge-themselves
+    rule: Each type that keeps state in one process or on the local disk implements CheckDeployShape - upload.LocalStorage (refused on replicas unless the disk is shared, and on an ephemeral disk), storage.MemoryStorage (refused on replicas and scale to zero), the in-memory idempotency store (refused on replicas, warned on scale to zero), featureflag.MemoryStore (warned on replicas), a2a.MemoryStore (refused on replicas, warned on scale to zero), embed.MemoryBurnStore (refused on replicas), queue.MemoryQueue (refused on scale to zero, warned on replicas), queue.Scheduler (refused on replicas, warned on scale to zero), cache.MemoryCache (warned on replicas), search.Memory (warned on replicas and scale to zero), ratelimit.Limiter without a Store (warned on replicas and scale to zero), the webhook memory and inbound memory stores (refused on replicas and scale to zero), rtc.Signaler without a fanout (refused on replicas), the semantic index on a store no replica shares (warned on replicas, on an ephemeral disk with a Path, on replicas sharing a disk with a Path, and on scale to zero without one), the log plugin's default file sink (warned on an ephemeral disk with no console, and on replicas sharing a disk) and the telemetry plugin (warned on an ephemeral disk, on replicas sharing a disk, on replicas with alerts, and on scale to zero with a heartbeat); every finding carries a problem and a fix.
+    enforced_by:
+      - test: core/upload.TestLocalStorageDeployShape
+      - test: battery/storage.TestMemoryStorageDeployShape
+      - test: core/middleware.TestMemoryIdempotencyStoreDeployShape
+      - test: core/featureflag.TestMemoryStoreDeployShape
+      - test: core/a2a.TestMemoryStoreDeployShape
+      - test: framework/embed.TestMemoryBurnStoreDeployShape
+      - test: battery/queue.TestMemoryQueueDeployShape
+      - test: battery/queue.TestSchedulerDeployShape
+      - test: battery/cache.TestMemoryCacheDeployShape
+      - test: battery/search.TestMemoryDeployShape
+      - test: framework/ratelimit.TestLimiterDeployShape
+      - test: framework/ratelimit.TestLimiterWithAStoreFitsAnyShape
+      - test: battery/webhook.TestManagerAsksItsStoresAboutTheDeployShape
+      - test: battery/rtc.TestSignalerNeedsAFanoutOnReplicas
+      - test: battery/semantic.TestIndexDeployShapeWarnings
+      - test: battery/log.TestDefaultFileSinkDeployShape
+      - test: battery/telemetry.TestTelemetryDeployShapeWarnings
+  - id: holders-pass-the-question-on
+    rule: A component that holds a checker asks it - the cache battery its cache, the search battery its backend, the Scheduler each queue it dispatches to, the admin battery its Jobs queue and its bulk jobs' queue (once when they are one queue), the webhook API its Manager, the Manager its delivery and inbound stores, an embed Host its burn store, the semantic plugin its index, and AuthManager each auth plugin that implements CheckDeployShape.
+    enforced_by:
+      - test: battery/cache.TestMemoryCacheDeployShape
+      - test: battery/admin.TestBatteryAsksItsQueuesOnce
+      - test: battery/search.TestMemoryDeployShape
+      - test: battery/queue.TestSchedulerAsksItsQueues
+      - test: battery/webhook/webhookapi.TestAPIAsksItsManagerAboutTheDeployShape
+      - test: framework/embed.TestHostAsksItsBurnStore
+      - test: battery/auth.TestOAuth2NeedsAStateSecretOnReplicas
   - id: checker-panic-fails-the-boot
     rule: A checker that panics fails the boot with an error naming its type, through callModuleSafe, as a panicking Init does.
     enforced_by:
@@ -78,3 +142,30 @@ decisions:
     rejected:
       - option: Resolve it in NewApp beside GOFASTR_ROLE.
         why: NewApp is over the cognitive complexity limit, and a panic gives a stack trace where a message naming the variable is enough.
+  - id: types-in-a-core-leaf
+    date: 2026-12-07
+    status: accepted
+    decision: The shape, finding and checker types live in core/deploy, a stdlib-only leaf, and framework keeps its names as aliases, so a core or battery type below the framework can say how it fits a shape without importing the framework.
+    rejected:
+      - option: Keep the types in framework and judge core types from the framework by type switch.
+        why: The framework would have to import every battery, and a rule about a store would live away from the store.
+  - id: the-type-that-holds-the-state-judges-it
+    date: 2026-12-07
+    status: accepted
+    decision: A type that keeps state in one process or on local disk implements CheckDeployShape itself, the app asks the values it holds, and a holder passes the question to what it holds; a component wired only by hand in OnStart is checked when the app registers it with AddDeployShapeChecker.
+    rejected:
+      - option: A process-wide registry that every memory constructor adds itself to.
+        why: Global state would mix the components of two apps in one process, as tests build them, and of components built but never used.
+  - id: refuse-wrong-warn-degraded
+    date: 2026-12-07
+    status: accepted
+    decision: A finding refuses the boot when the setup is wrong on that shape - a feature fails when its requests reach different replicas or cross a redeploy (a session, a wizard token, an AutoCert challenge, a call), work runs once per replica (a cron job), a record the app saved is missing on another replica, a security check is weaker than configured (a nonce or revoked grant that replays on another replica), or work the app accepted is lost on a routine event of the shape with no one told (a queued job at a stop, an upload at a redeploy) - and warns when it only degrades - a rate limit N times looser, a cache, flag or module toggle stale until it expires or the app restarts, a search index, live update or job that reaches one replica while its source is still saved, history lost, a heartbeat that stops, or state in progress lost where the user sees it and can redo it (a session or an A2A task at a stop, a setup wizard, an MCP list page after the first). An in-memory SQLite database on scale to zero is warned, since the app chose to keep its data in memory.
+  - id: shared-disk
+    date: 2026-12-07
+    status: accepted
+    decision: GOFASTR_DISK takes shared, a persistent volume every replica mounts, so local file storage is accepted on several replicas only when the operator says they share it; SQLite is refused on several replicas whatever the disk, since several writers on a network volume corrupt it.
+  - id: not-checked
+    date: 2026-12-07
+    status: accepted
+    decision: Some per-process state is documented in scaling.md instead of checked, because the app never holds it or nothing replica-safe exists yet - auth.CSRF's random key (a middleware closure; set WithCSRFSecret), core/middleware.RateLimit, the per-principal stream seat caps, the auth mail queue (drained on a graceful stop until the shutdown deadline), the OAuth2 used-state set, entity events sent with EmitAsync, bus.Subscribe handlers under a fanout, stream.StateChannel and MCP notifications without a fanout, semantic.Watcher, uihost theme variants, a ratelimit.Limiter used only as middleware, a flag store that Flags builds after boot, and a component wired by hand that is not passed to AddDeployShapeChecker.
+    revisit_if: One of them gets a value the app holds or a shared store.

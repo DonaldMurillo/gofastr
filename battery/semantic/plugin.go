@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/DonaldMurillo/gofastr/core/deploy"
 	"github.com/DonaldMurillo/gofastr/framework"
 )
 
@@ -67,6 +68,11 @@ func (p *Plugin) Init(app *framework.App) error {
 	app.Router().Delete(p.prefix+"/doc/{id}", stripped)
 	app.Router().Delete(p.prefix+"/doc", stripped)
 	return nil
+}
+
+// CheckDeployShape asks the index.
+func (p *Plugin) CheckDeployShape(shape deploy.Shape) []deploy.Finding {
+	return deploy.Ask(p.idx, shape)
 }
 
 // Index returns the underlying Index.

@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -75,6 +76,31 @@ func TestMailQueueRecoversSenderPanic(t *testing.T) {
 	}
 	if out := logs.String(); !strings.Contains(out, "email delivery panicked") || strings.Contains(out, "takeover-secret-xyz") {
 		t.Errorf("SECURITY: the panic backstop must log the panic without its value (which can hold the mailed link):\n%s", out)
+	}
+}
+
+// A graceful stop sends what was queued before it: a reset link answered
+// with 200 just before a deploy still goes out.
+func TestMailQueueDrainsOnStop(t *testing.T) {
+	q := newMailQueue("test")
+	var sent atomic.Int32
+	const queued = mailQueueWorkers * 3
+	for range queued {
+		q.enqueue(context.Background(), "a@example.com", func(ctx context.Context) {
+			select {
+			case <-time.After(20 * time.Millisecond):
+				sent.Add(1)
+			case <-ctx.Done():
+			}
+		})
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := q.stop(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if n := sent.Load(); n != queued {
+		t.Fatalf("a graceful stop sent %d of %d queued mails", n, queued)
 	}
 }
 

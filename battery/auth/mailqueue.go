@@ -86,12 +86,13 @@ func scrubbedNoticeSend(plugin, panicMsg, failMsg, to string, sender EmailSender
 	}
 }
 
+// stop refuses new sends and lets the queued and running ones finish until
+// ctx ends, then cancels the rest.
 func (q *mailQueue) stop(ctx context.Context) error {
 	q.mu.Lock()
 	if !q.stopped {
 		q.stopped = true
 		if q.started {
-			q.cancel()
 			close(q.queue)
 		}
 	}
@@ -109,6 +110,7 @@ func (q *mailQueue) stop(ctx context.Context) error {
 	case <-done:
 		return nil
 	case <-ctx.Done():
+		q.cancel()
 		return ctx.Err()
 	}
 }

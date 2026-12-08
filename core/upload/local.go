@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/DonaldMurillo/gofastr/core/deploy"
 	"github.com/DonaldMurillo/gofastr/internal/fileperm"
 	"github.com/DonaldMurillo/gofastr/internal/localseam"
 )
@@ -543,4 +544,25 @@ func (s *LocalStorage) Exists(ctx context.Context, key string) (bool, error) {
 		return false, fmt.Errorf("storage: stat %q: %w", key, scrubPathError(err, "<file>"))
 	}
 	return !fi.IsDir(), nil
+}
+
+// CheckDeployShape refuses a shape where a saved file can be missing when
+// it is read: a disk wiped on redeploy, or replicas that do not share one.
+func (s *LocalStorage) CheckDeployShape(shape deploy.Shape) []deploy.Finding {
+	var out []deploy.Finding
+	if shape.SplitsFiles() {
+		out = append(out, deploy.Finding{
+			Refuse:  true,
+			Problem: fmt.Sprintf("Uploads saved under %s on one of the %d replicas are missing on the others.", s.BaseDir, shape.Replicas),
+			Fix:     "Use object storage (battery/storage.NewS3Storage), or mount one volume on every replica and declare GOFASTR_DISK=shared.",
+		})
+	}
+	if shape.Disk == deploy.Ephemeral {
+		out = append(out, deploy.Finding{
+			Refuse:  true,
+			Problem: "Uploads saved under " + s.BaseDir + " are lost on every redeploy of an ephemeral disk.",
+			Fix:     "Use object storage (battery/storage.NewS3Storage), or put the directory on a persistent volume and declare the disk persistent.",
+		})
+	}
+	return out
 }

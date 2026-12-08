@@ -21,6 +21,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/DonaldMurillo/gofastr/core/deploy"
 	"github.com/DonaldMurillo/gofastr/core/i18n"
 	"github.com/DonaldMurillo/gofastr/core/textsafe"
 	"github.com/DonaldMurillo/gofastr/internal/expiryheap"
@@ -578,4 +579,24 @@ func printableASCII(s string) bool {
 		}
 	}
 	return true
+}
+
+// CheckDeployShape refuses replicas, where a retry that reaches another
+// replica runs the write again, and warns on a host that stops the app.
+func (s *memoryIdempotencyStore) CheckDeployShape(shape deploy.Shape) []deploy.Finding {
+	var out []deploy.Finding
+	if shape.Replicated() {
+		out = append(out, deploy.Finding{
+			Refuse:  true,
+			Problem: "The in-memory idempotency store keeps keys in one process, so a retry that reaches another replica runs the write again.",
+			Fix:     "Set IdempotencyConfig.Store to middleware.NewSQLIdempotencyStore.",
+		})
+	}
+	if shape.ScaleToZero {
+		out = append(out, deploy.Finding{
+			Problem: "The in-memory idempotency store forgets its keys each time the host stops the idle app, so a late retry runs the write again.",
+			Fix:     "Set IdempotencyConfig.Store to middleware.NewSQLIdempotencyStore.",
+		})
+	}
+	return out
 }

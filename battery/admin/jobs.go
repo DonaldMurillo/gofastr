@@ -11,6 +11,7 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/battery/auth"
 	"github.com/DonaldMurillo/gofastr/battery/queue"
+	"github.com/DonaldMurillo/gofastr/core/deploy"
 	"github.com/DonaldMurillo/gofastr/core/handler"
 	"github.com/DonaldMurillo/gofastr/framework/access"
 	"github.com/DonaldMurillo/gofastr/framework/entityui"
@@ -183,4 +184,9 @@ func AuthPrincipal(am *auth.AuthManager, member TenantMember) PrincipalFunc {
 		}
 		return c, nil
 	}
+}
+
+// CheckDeployShape asks the queue the bulk jobs run on.
+func (j *BulkJobs) CheckDeployShape(shape deploy.Shape) []deploy.Finding {
+	return deploy.Ask(j.q, shape)
 }

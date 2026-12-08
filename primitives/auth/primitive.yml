@@ -19,6 +19,17 @@ invariants:
       - test: battery/auth.TestDeployShapeSeesASessionStoreSwappedInInit
       - test: battery/auth.TestDeployShapeAcceptsASessionStoreMadeDurableInInit
       - test: battery/auth.TestCheckDeployShapeSkipsWorkers
+  - id: memory-rate-limits-warned
+    rule: The auth battery logs one warning for more than one replica and one for a host that scales to zero, each naming the scope of every rate limiter of the manager and its plugins that counts in memory, and none whose Config has a Store; every *RateLimiter field of a plugin is listed. The email-code per-challenge guess limit counts in VerifyRateLimit's Store, so a shared store covers it too. The manager's per-address mail limit is left out on purpose, because auth.md advises keeping it in memory.
+    enforced_by:
+      - test: battery/auth.TestCheckDeployShapeNamesInMemoryRateLimiters
+      - test: battery/auth.TestLimiterFindingsFollowTheShape
+      - test: battery/auth.TestRateLimitersListsEveryPluginLimiter
+      - test: battery/auth.TestEmailCodeChallengeLimitSharesTheVerifyStore
+  - id: oauth2-random-state-key-refused-on-replicas
+    rule: An OAuth2Plugin without a StateSecret, which signs its state with a random key of its own, is refused on more than one replica and warned on a host that scales to zero, through the manager, which asks every plugin that implements CheckDeployShape.
+    enforced_by:
+      - test: battery/auth.TestOAuth2NeedsAStateSecretOnReplicas
   - id: an-unset-password-keeps-the-last-oauth-link
     rule: The entity user store treats a NULL password flag as unset on SQLite and Postgres and refuses to remove the last link from that account.
     enforced_by:

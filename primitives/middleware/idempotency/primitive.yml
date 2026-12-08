@@ -28,6 +28,10 @@ twins:
       - path: battery/cache/memory.go
         note: MemoryCache.evictExpiredLocked uses the heap when capped; battery/cache.TestMemoryCacheSetAtCapacityBoundsExpiryChecks pins the Set expiry-check budget.
 invariants:
+  - id: memory-store-judges-the-deploy-shape
+    rule: The in-memory idempotency store refuses more than one replica and warns on a host that scales to zero.
+    enforced_by:
+      - test: core/middleware.TestMemoryIdempotencyStoreDeployShape
   - id: one-expiry-heap
     rule: The memory idempotency store and the memory cache keep their deadlines in internal/expiryheap's Heap, which orders entries earliest first, keeps each entry's slot equal to its position and sets it to -1 once the entry leaves.
     enforced_by:

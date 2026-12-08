@@ -5,6 +5,11 @@ code:
 docs:
   - framework/docs/content/mcp.md
 invariants:
+  - id: cursor-secret-is-shared
+    rule: SetCursorSecret sets the list-cursor key, so servers given one key accept each other's cursors and a server with its own random key refuses them.
+    enforced_by:
+      - test: core/mcp.TestCursorSecretIsSharedAcrossServers
+      - test: core/mcp.TestCursorSecretIsCopied
   - id: one-recover-guard
     rule: Every app-supplied gate, handler and callback core/mcp runs (listing, tool, call, server, Gated, prompt, resource and notification gates, tool and prompt handlers, resource contents) runs inside guarded, which logs the recovered panic scrubbed with its operation, the item's name and the stack and reports it, and each caller turns a report into its own fail-closed answer.
     enforced_by:

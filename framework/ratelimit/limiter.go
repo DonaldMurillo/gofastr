@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"fmt"
 	"log/slog"
 	"net"
 	"net/http"
@@ -14,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/DonaldMurillo/gofastr/core/deploy"
 	"github.com/DonaldMurillo/gofastr/core/i18n"
 	"github.com/DonaldMurillo/gofastr/core/textsafe"
 	"github.com/DonaldMurillo/gofastr/internal/clientip"
@@ -288,4 +290,37 @@ func clientIPFor(r *http.Request, trustXFF bool, proxies clientip.Proxies) strin
 		return ip.String()
 	}
 	return peer
+}
+
+// Scope returns the limiter's Config.Scope.
+func (rl *Limiter) Scope() string { return rl.cfg.Scope }
+
+// Shared reports whether the limiter counts in a Store every replica
+// shares, or admits everything in DevMode, rather than counting in memory.
+func (rl *Limiter) Shared() bool { return rl.cfg.Store != nil || rl.cfg.DevMode }
+
+// CheckDeployShape warns when the limiter counts in memory: each replica
+// admits the full budget, and a stop forgets every count.
+func (rl *Limiter) CheckDeployShape(shape deploy.Shape) []deploy.Finding {
+	if rl.Shared() {
+		return nil
+	}
+	name := "A rate limiter"
+	if rl.cfg.Scope != "" {
+		name = "The " + rl.cfg.Scope + " rate limiter"
+	}
+	var out []deploy.Finding
+	if shape.Replicated() {
+		out = append(out, deploy.Finding{
+			Problem: fmt.Sprintf("%s counts attempts in memory, so each of the %d replicas admits the full budget.", name, shape.Replicas),
+			Fix:     "Set its Config.Store to a shared store (battery/auth.NewSQLRateLimitStore).",
+		})
+	}
+	if shape.ScaleToZero {
+		out = append(out, deploy.Finding{
+			Problem: name + " counts attempts in memory and forgets them each time the host stops the idle app.",
+			Fix:     "Set its Config.Store to a shared store (battery/auth.NewSQLRateLimitStore).",
+		})
+	}
+	return out
 }

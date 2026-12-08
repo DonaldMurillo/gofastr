@@ -33,7 +33,7 @@ app := framework.NewApp(framework.WithIdempotency(middleware.IdempotencyConfig{}
 
 ## Stores (single-node vs. multi-replica)
 
-- `NewMemoryIdempotencyStore(ttl)` — default bounded single-process store (100,000 entries, 1 MiB max per cached response, 24h TTL). At capacity, a new key reclaims expired entries before evicting live entries. If the store is still full, it sheds completed responses before in-flight claims, least recently used first within each group. Warns if paired with `WithFanout`.
+- `NewMemoryIdempotencyStore(ttl)` — default bounded single-process store (100,000 entries, 1 MiB max per cached response, 24h TTL). At capacity, a new key reclaims expired entries before evicting live entries. If the store is still full, it sheds completed responses before in-flight claims, least recently used first within each group. Warns if paired with `WithFanout`. A declared [deploy shape](deploy.md#deploy-shape-check-the-setup-against-the-host) of more than 1 replica refuses it, and one that scales to zero warns.
 - `NewSQLIdempotencyStore(db, opts...)` — SQLite/Postgres (`idempotency_keys`), safe across replicas using atomic `INSERT ... ON CONFLICT DO NOTHING`, and integrated with `App.ExportData` / `App.EraseUserData`. Because its default in-flight claim TTL is `30s` — equal to the framework's default `30s` `RequestTimeout` — **always raise the in-flight TTL strictly above `RequestTimeout`** (or boot fails):
 
 ```go
