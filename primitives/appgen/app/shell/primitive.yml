@@ -2,6 +2,7 @@ primitive: appgen.app.shell
 summary: Renders the generated app.go - the layouts and their chrome, the theme, the sidebar, the auth battery and access policy, and RegisterGenerated, which wires them and mounts the screens.
 code:
   - cmd/gofastr/internal/appgen/appspec_shell.go
+  - cmd/gofastr/internal/appgen/appspec_shell_register.go
 docs:
   - framework/docs/content/app-spec.md
 on_change:
@@ -20,10 +21,10 @@ invariants:
     enforced_by:
       - test: cmd/gofastr/internal/appgen.TestNavIconGoesThroughTheIconRegistry
   - id: auth-init-failure-stops-the-boot
-    rule: app.go stops the boot with log.Fatal when the auth battery's Init fails, and reads the signing key from JWT_SECRET rather than a literal.
+    rule: app.go's registerAuth returns the auth battery's Init error and RegisterGenerated returns it to buildApp, so a failed Init stops the boot through MainFunc, and registerAuth reads the signing key from JWT_SECRET rather than a literal.
     enforced_by:
-      - test: cmd/gofastr/internal/appgen.TestAuthInitErrorFailsBoot
-      - test: cmd/gofastr/internal/appgen.TestAuthInitFailureStopsTheBoot
+      - test: cmd/gofastr/internal/appgen.TestSetupErrorsReturnToBuildApp
+      - analyzer: setupexit
       - test: cmd/gofastr/internal/appgen.TestAppSpecNeverInlinesSecrets
   - id: theme-less-marketing-is-adaptive
     rule: A marketing app with no app.theme takes framework/ui/theme.Default, extended with the siteheader tokens.

@@ -76,7 +76,11 @@ func buildApp() (*framework.App, string, error) {
 	// the plain paths.
 	// WithTracing gives every request a span; the telemetry plugin below
 	// keeps the failed and slow ones, and a sample of the rest, on disk.
-	options := []framework.AppOption{framework.WithConfig(framework.AppConfig{Name: appName, APIPrefix: apiPrefix}), fileStorageOption(), translatorOption(), framework.WithLocalePrefixes(), framework.WithTracing()}
+	translator, err := translatorOption()
+	if err != nil {
+		return nil, "", err
+	}
+	options := []framework.AppOption{framework.WithConfig(framework.AppConfig{Name: appName, APIPrefix: apiPrefix}), fileStorageOption(), translator, framework.WithLocalePrefixes(), framework.WithTracing()}
 	if db != nil {
 		options = append(options, framework.WithDB(db))
 	}
@@ -127,11 +131,17 @@ func buildApp() (*framework.App, string, error) {
 	site := uiapp.NewApp(appName)
 	// The queue first: its bulk runner joins the entity UI's extensions,
 	// which RegisterGenerated builds the UI from.
-	setupQueue(fwApp, db)
+	if err := setupQueue(fwApp, db); err != nil {
+		return nil, "", err
+	}
 	// Before RegisterGenerated, which mounts the Webhooks screen over it.
-	setupWebhooks(fwApp, db)
+	if err := setupWebhooks(fwApp, db); err != nil {
+		return nil, "", err
+	}
 	appExtensions.FilesURL = filesURL
-	RegisterGenerated(fwApp, site, db)
+	if err := RegisterGenerated(fwApp, site, db); err != nil {
+		return nil, "", err
+	}
 	mountFiles(fwApp)
 	// SEO surface: sitewide description/OG defaults (per-screen values
 	// override, see screen_home.go / screen_pricing.go), a sitemap of the
@@ -174,7 +184,11 @@ func buildApp() (*framework.App, string, error) {
 	if db != nil {
 		fwApp.WithAuditLog(framework.AuditConfig{})
 	}
-	fwApp.RegisterBattery(admin.New(admin.Config{PathPrefix: "/admin", Title: appName, AdminRole: "admin", LoginPath: "/login", UI: appUI, DB: db, AuditTable: "audit_log", AllEntities: true, SavedViews: true, Auth: authMgr, Policy: rolePolicy, GrantStore: adminGrantStore(db, rolePolicy), Metrics: adminMetrics, Attention: adminAttention, Queue: adminBrowsable(), BulkJobs: adminBulkJobs, Themes: adminThemes, Pages: append([]admin.Page{revenuePage}, telemetryadmin.Pages(tel, "/admin")...), EmailPreviews: adminEmails(), DashboardNew: "customers"}))
+	grants, err := adminGrantStore(db, rolePolicy)
+	if err != nil {
+		return nil, "", err
+	}
+	fwApp.RegisterBattery(admin.New(admin.Config{PathPrefix: "/admin", Title: appName, AdminRole: "admin", LoginPath: "/login", UI: appUI, DB: db, AuditTable: "audit_log", AllEntities: true, SavedViews: true, Auth: authMgr, Policy: rolePolicy, GrantStore: grants, Metrics: adminMetrics, Attention: adminAttention, Queue: adminBrowsable(), BulkJobs: adminBulkJobs, Themes: adminThemes, Pages: append([]admin.Page{revenuePage}, telemetryadmin.Pages(tel, "/admin")...), EmailPreviews: adminEmails(), DashboardNew: "customers"}))
 	addr, err := runtimeIsolation.Addr(getEnv("PORT", "localhost:8080"))
 	if err != nil {
 		return nil, "", err
