@@ -109,9 +109,22 @@ func ChildArtifact(t testing.TB) (string, string) {
 
 var (
 	demoBinOnce sync.Once
+	demoBinDir  string
 	demoBinPath string
 	demoBinErr  error
 )
+
+// Main runs a test package that uses the kit: a module child re-exec runs
+// its child loop and exits, otherwise the tests run and the demo binary's
+// build dir is removed before the exit.
+func Main(m *testing.M) {
+	MaybeChild()
+	code := m.Run()
+	if demoBinDir != "" {
+		_ = os.RemoveAll(demoBinDir)
+	}
+	os.Exit(code)
+}
 
 // DemoBinary builds internal/testapps/processmodule-demo once per test
 // binary and returns (path, sha256).
@@ -129,6 +142,7 @@ func DemoBinary(t testing.TB) (string, string) {
 			demoBinErr = fmt.Errorf("mkdtemp: %w", err)
 			return
 		}
+		demoBinDir = dir
 		bin := filepath.Join(dir, ExecutablePath("demo"))
 		cmd := exec.Command("go", "build", "-o", bin, "./internal/testapps/processmodule-demo")
 		cmd.Dir = repoRoot

@@ -2453,7 +2453,6 @@
 40 framework/localentity/localentity.go checkPattern
 56 framework/localentity/localentity.go validDefault
 21 framework/localeprefix.go routeLocale
-16 framework/localrun/localrun.go Register
 17 framework/localrun_app.go (*App).registerLocalRun
 16 framework/mcp_endpoint_hidden_security_test.go TestMCPEndpointToolSchemaExcludesHidden
 17 framework/mcp_readiness_timeout_test.go TestReadinessToolUsesProbeDeadline

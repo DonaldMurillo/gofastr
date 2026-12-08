@@ -17,7 +17,7 @@ for _, r := range recs {
 }
 ```
 
-Each record includes `id`, `name`, `pid`, `url`, `mcp_path`, `mcp_command`, `service`, `dev`, `dir`, `exe`, and `started`. `localrun.List()` validates file ownership and schema strictly, verifies each PID (and OS process start time via `<id>.start` so recycled PIDs aren't mistaken for live runs), and prunes dead records automatically.
+Each record includes `id`, `name`, `pid`, `url`, `mcp_path`, `mcp_command`, `service`, `dev`, `dir`, `exe`, and `started`. `localrun.List()` validates file ownership and schema strictly, verifies each PID (and OS process start time via `<id>.start` so recycled PIDs aren't mistaken for live runs), and prunes dead records automatically. Every new registration prunes them too, so records left by killed runs do not pile up on a machine where nothing calls `List`.
 
 When connecting an MCP client to a listed run, prefer `MCPCommand` when set (for example `battery/service` sets `<exe> service mcp --state-dir <dir>` because its HTTP `/mcp` sits behind browser auth — see [Services](service.md#agents-over-mcp)); otherwise use `MCPURL()`.
 
