@@ -667,6 +667,12 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- **Local runs and process modules stop filling the disk with leftovers.**
+  `localrun.Register` now prunes the records of dead runs, which piled up
+  in `<UserConfigDir>/gofastr/runs` when nothing called `List`.
+  `ProcessModuleSupervisor.Close` now reaps the children it kills, so each
+  one's `gofastr-module-*` scratch dir in `TMPDIR` is removed. See
+  [local runs](framework/docs/content/local-runs.md).
 - **MCP list cursors work across replicas.** With an app secret, every
   replica signs list cursors with a key derived from it
   (`mcp.Server.SetCursorSecret`), so page two can reach any replica.

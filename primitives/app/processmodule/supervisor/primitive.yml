@@ -103,6 +103,10 @@ invariants:
     enforced_by:
       - test: framework.TestDrainClearsTheSlotBeforeBatteriesStop
       - test: framework.TestCloseRefusesALateChild
+  - id: close-reaps-children
+    rule: Close kills every running child and waits for each to be reaped until its context ends, so the runner removes the child's scratch dir.
+    enforced_by:
+      - test: framework.TestCloseRemovesChildScratch
   - id: no-spawn-before-start
     rule: Enable before StartLoops records the desired state and spawns nothing; after StartLoops each slot runs exactly one supervise loop.
     enforced_by:

@@ -295,16 +295,30 @@ func NewProcessModuleSupervisor(cfg SupervisorConfig) (*ProcessModuleSupervisor,
 // Closed reports whether Close or Drain has run.
 func (s *ProcessModuleSupervisor) Closed() bool { return s.closed.Load() }
 
-// Close stops the loops and kills every running child. It is idempotent and leaves
+// Close stops the loops, kills every running child and reaps it until ctx
+// ends; reaping removes the child's scratch dir. It is idempotent and leaves
 // the store open.
 func (s *ProcessModuleSupervisor) Close(ctx context.Context) error {
 	slots := s.stopLoops(ctx)
+	var killed []RunningChild
 	for _, sl := range slots {
 		sl.mu.Lock()
 		if sl.child != nil {
 			_ = sl.child.Kill()
+			killed = append(killed, sl.child)
 		}
 		sl.mu.Unlock()
+	}
+	reaped := make(chan struct{})
+	go func() {
+		for _, c := range killed {
+			_ = c.Wait()
+		}
+		close(reaped)
+	}()
+	select {
+	case <-reaped:
+	case <-ctx.Done():
 	}
 	return nil
 }
