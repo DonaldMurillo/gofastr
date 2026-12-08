@@ -119,7 +119,7 @@ func numberInputCSS(_ style.Theme) string {
   border-radius: var(--radii-md, 8px);
   background: var(--color-surface, #FFFFFF);
   box-shadow: var(--shadow-xs);
-  overflow: hidden;
+  overflow: clip;
   width: fit-content;
 }
 /* The row is the control: typing in the value rings the whole group. */

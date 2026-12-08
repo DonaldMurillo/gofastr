@@ -49,6 +49,7 @@ func (ds *UIHost) subsetBlockFor(b bundleBlock, markup ...string) (bundleBlock, 
 	out := bundleBlock{names: b.names, key: b.key, href: b.fullURL}
 	if ok {
 		out.inlineBlock, out.ok = newInlineBlock(css)
+		out.fitsHead = out.ok && ds.fullInlineHeadFits(out.inlineBlock)
 	}
 	if c.nSubsets.Load() < maxCachedBundles {
 		if _, loaded := c.subsets.LoadOrStore(key, out); !loaded {

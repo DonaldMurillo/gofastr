@@ -71,7 +71,7 @@ func progressCSS(_ style.Theme) string {
   border: 0;
   border-radius: var(--radii-full, 9999px);
   background: var(--color-border, #E4E4E7);
-  overflow: hidden;
+  overflow: clip;
 }
 [data-cui-comp="ui-progress"] .fui-progress__bar::-webkit-progress-bar {
   background: var(--color-border, #E4E4E7);

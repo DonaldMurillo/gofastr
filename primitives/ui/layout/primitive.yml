@@ -32,6 +32,19 @@ twins:
       - path: framework/headless/panehost.js
         note: The MQ constant that switches an open pane to overlay mode.
 invariants:
+  - id: size-contained-leaves-have-an-intrinsic-width
+    rule: Size-contained StatStrip, Banner, Hero with media and HeroSplit have usable widths in shrink-to-fit and auto-track layouts.
+    enforced_by:
+      - test: framework/ui.TestLeafContainersKeepIntrinsicWidth
+  - id: compact-breadcrumbs-size-to-their-text
+    rule: Compact breadcrumbs grow to fit their text and respect toolbar alignment. A phone viewport shows only the last two steps.
+    enforced_by:
+      - test: framework/ui.TestCompactTrailSharesWrappingToolbar
+      - test: framework/ui.TestCompactTrailStaysOneLine
+  - id: stacked-list-detail-follows-document-order
+    rule: When ListDetail stacks both panes on a phone, the list is above the detail in the same order as the markup.
+    enforced_by:
+      - test: framework/ui.TestWorkspaceKeptListAndEmptyAside
   - id: layout-enums-are-validated
     rule: An unknown Center MinHeight, Box Pad, Sticky Edge, Offset or ZIndexTier, AspectRatio Ratio, Container Width or Pad, HeroSplit Ratio, FactBox Style, Workbench RailWidth, or ContentRow or Responsive breakpoint panics at render instead of emitting a class no rule styles.
     enforced_by:

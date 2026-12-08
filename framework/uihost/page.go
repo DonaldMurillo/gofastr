@@ -232,7 +232,7 @@ func (ds *UIHost) finishPageDocument(w http.ResponseWriter, r *http.Request, ctx
 		markup: widgets,
 		sheets: toastSheets,
 	}
-	out = ds.injectChromeDoc(ctx, out, path, sessionID, boundedPresenceParam(r), true, comp, inline, status)
+	out = ds.injectChromeDoc(ctx, coverSafeArea(out), path, sessionID, boundedPresenceParam(r), true, comp, inline, status)
 	out = injectHeadData(ctx, out)
 	out = injectWidgetSSR(out, widgets)
 
@@ -389,7 +389,16 @@ func (ds *UIHost) injectChromeMode(ctx context.Context, page, pagePath, sessionI
 }
 
 func (ds *UIHost) injectChromeModeFor(ctx context.Context, page, pagePath, sessionID, presenceTopic string, bundle bool, comp component.Component) string {
-	return ds.injectChromeDoc(ctx, page, pagePath, sessionID, presenceTopic, bundle, comp, nil, 0)
+	return ds.injectChromeDoc(ctx, coverSafeArea(page), pagePath, sessionID, presenceTopic, bundle, comp, nil, 0)
+}
+
+func coverSafeArea(page string) string {
+	head, body, ok := strings.Cut(page, "</head>")
+	if !ok {
+		return page
+	}
+	return strings.Replace(head, `content="width=device-width, initial-scale=1.0" name="viewport"`,
+		`content="width=device-width, initial-scale=1.0, viewport-fit=cover" name="viewport"`, 1) + "</head>" + body
 }
 
 type inlineHead struct {
@@ -580,7 +589,7 @@ func (ds *UIHost) documentShellLang(ctx context.Context, path, lang, title, body
 		lang = ds.LangFor(ctx, path)
 	}
 	return fmt.Sprintf(
-		`<!DOCTYPE html><html dir="%s" lang="%s"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><meta name="text-scale" content="scale"><title>%s</title></head><body>%s</body></html>`,
+		`<!DOCTYPE html><html dir="%s" lang="%s"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, viewport-fit=cover, initial-scale=1.0"><meta name="text-scale" content="scale"><title>%s</title></head><body>%s</body></html>`,
 		i18n.Dir(lang), stdhtml.EscapeString(lang), stdhtml.EscapeString(title), body)
 }
 

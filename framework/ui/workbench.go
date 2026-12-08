@@ -77,7 +77,7 @@ func workbenchCSS(_ style.Theme) string {
   align-items: stretch;
   block-size: 100dvh;
   inline-size: 100%;
-  overflow: hidden;
+  overflow: clip;
   box-sizing: border-box;
 }
 
@@ -110,7 +110,7 @@ func workbenchCSS(_ style.Theme) string {
   flex: 1 1 auto;
   min-inline-size: 0;
   block-size: 100%;
-  overflow: hidden;
+  overflow: clip;
   background-color: var(--color-background, #FFFFFF);
 }
 
@@ -139,6 +139,7 @@ func workbenchCSS(_ style.Theme) string {
   }
   [data-cui-comp="ui-workbench"] .fui-workbench__pane {
     block-size: 70vh;
+    block-size: 70dvh;
   }
 }`
 }

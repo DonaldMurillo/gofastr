@@ -446,7 +446,7 @@ sheet), `data-fui-network-retry-*`, `data-fui-plugin*`
 | `data-cui-rpc-success-toast="<title>"` | On a 2xx RPC answer (button or form), a success toast titled `<title>` fires through `_toastOrFallback` BEFORE the trigger's `data-cui-rpc-navigate` runs: the toast stack lives outside the swapped region, so the toast survives the SPA navigation its own RPC triggered — a save that lands the reader back on the record page still says "Saved". An empty value titles it `Done`. Set from Go with `interactive.Action.OnSuccessToast`. |
 | `data-cui-rpc-success-action='{"label":"<label>","attrs":{…}}'` | Puts one button on the toast `data-cui-rpc-success-toast` shows on a 2xx answer; without that toast it shows nothing. The button is labelled `<label>` and carries `attrs`, so pressing it fires that RPC through the toast stack's own widget dispatch, and closes the toast. `headless-feedback` copies only `data-cui-rpc` and `data-cui-rpc-*` keys onto the button and leaves the button out when the label or `data-cui-rpc` is missing; JSON that does not parse shows the toast without it. `rpc.js` passes the JSON through as the toast's `action`, which `__gofastr.toast(cfg)` also takes as an object; a toast that keeps its button stays up at least 10 s, paused while hovered or focused. The kernel's fallback region draws no button. Set from Go with `interactive.Action.OnSuccessToastAction`; `headless.Button` and `headless.Form` refuse one that is not a label and an RPC, whose wiring fails a button's own checks, or that has no success toast to ride. |
 | `data-cui-comp="<name>"` | Marks an instance of a registered styled component. The runtime scans for it on every DOM insertion and lazily loads `/__gofastr/comp/<name>.css` once per session via a `<link data-cui-style="<name>">` (dedup'd, never re-fetched). See "Component CSS" below. |
-| `data-cui-scope="<name>"` | Marks the root of an owned style: a layout root (`LayoutSpec.Style`), a screen's wrapper (`Screen.WithStyle`: its `<article>`, or one plain `<div>`, never the primary cell), or a component root (`Style.Scope`). The server writes it; the runtime never does. It is two things at once: the root of the style's compiled `@scope`, whose lower bound stops at the children of any nested owner, and a loader marker, read exactly like `data-cui-comp`: the SSR head scan (`registry.Scan`) links `/__gofastr/comp/<name>.css` for every name on the page, and the runtime's `scanAndLoadCSS` loads it on insertion (a cross-layout `swapShell` scans the new shell's parent, because the shell root carries its layout's scope). An element may carry both markers (`Style.Scope(ui.Card(...))`) and loads both sheets. `interactive.Reveal` also uses the scope marker to load `cui-reveal` alongside an existing component sheet. Owned rules are scoped, so they beat an equal-specificity kit rule by scope proximity whatever order the sheets load in. App markup cannot set it: `html.SafeExtraAttrs` drops every `data-cui-*` key. |
+| `data-cui-scope="<name>"` | Marks the root of an owned style: a layout root (`LayoutSpec.Style`), a screen's wrapper (`Screen.WithStyle`: its `<article>`, or one plain `<div>`, never the primary cell), or a component root (`Style.Scope`). The server writes it; the runtime never does. It is two things at once: the root of the style's compiled `@scope`, whose lower bound stops at the children of any nested owner, and a loader marker, read exactly like `data-cui-comp`: the SSR head scan (`registry.Scan`) links `/__gofastr/comp/<name>.css` for every name on the page, and the runtime's `scanAndLoadCSS` loads it on insertion (a cross-layout `swapShell` scans the new shell's parent, because the shell root carries its layout's scope). An element may carry both markers (`Style.Scope(ui.Card(...))`) and loads both sheets. `interactive.Reveal` also uses the scope marker to load `cui-reveal` alongside an existing component sheet. Owned rules have cascade priority over normal kit rules regardless of load order. Their scopes limit which elements they can match. App markup cannot set it: `html.SafeExtraAttrs` drops every `data-cui-*` key. |
 | `data-cui-internal` | Marks kit component markup that holds none of the caller's content: a label or title built from a string field, a control's input, a dismiss button, an icon the component draws. Every compiled owned style's `@scope` lower bound stops at it, so an owner styles the content it passes into a component and never the component's insides. Components set it through `headless.Internal`, and a component that builds markup and hands it to another as slot content marks it with `headless.Own`, which also marks the element holding that slot. Never on a component's root (an owner may place the root), never on an element that holds a slot or on an ancestor of one; a mark inside a marked subtree is allowed and inert. `TestKitMarksInternalSubtrees` (framework/ui) renders every kit component with every slot filled and every slot empty and fails on unmarked internal markup, a marked root, or caller content under a mark. The server writes it; the runtime never reads it. App markup cannot set it: `html.SafeExtraAttrs` drops every `data-cui-*` key. |
 | `data-cui-bundle="<a,b,c>"` | Set on the SSR-emitted bundle, a `<link>` or, when the page inlines its first-paint head, a `<style>`, to list the components it covers. The runtime reads it from either element at boot and seeds `_pendingLinks` so the per-component scan never double-loads anything already in the bundle. |
 | `data-cui-bundle-href="<url>"` | Set beside `data-cui-bundle` on an inline `<style>` that carries only the rules the page's markup can match (see "First-paint inlining"). The value is the URL a linked head would name for the same sheets. The `fullbundle` behaviour, a registered module `framework/uihost` ships, links that URL right after the `<style>` at boot and removes the attribute. It reads the attribute in `<head>` only, links nothing for a URL other than a component-sheet route (`/__gofastr/comp-bundle.css?…`, `/__gofastr/comp/<name>.css?…`), and joins the link to the kernel's stylesheet wait. |
@@ -2763,6 +2763,31 @@ spelling (`minmax(0,1fr)`), so compare tokens, not spacing.
 
 ## Component CSS
 
+The host declares the cascade layers in order: `gofastr-reset`,
+`gofastr-kit`, `gofastr-app`. The global border-box and `[hidden]` reset
+live in the first layer. Served kit styles carry the same layer order
+whether the host inlines, bundles, links or lazy-loads them. Owned styles
+remain unlayered by default, so their normal declarations win over kit
+declarations regardless of specificity and load order. Owned styles still
+use `@scope` to restrict which elements they may style.
+Standalone documents, the setup wizard, and print documents use the same
+served kit sheets. Print table defaults sit in `gofastr-reset`, so kit tables
+keep their alignment and cell styles in print.
+
+Leaf layouts use named inline-size containers. A query styles descendants
+of the container, so a component that changes its own grid places the grid
+inside its root. Give size-contained leaves a usable intrinsic inline size
+for shrink-to-fit parents. `CompactMobile` breadcrumbs use the viewport
+breakpoint so the trail's text still determines its width in a toolbar.
+`StepRail` queries the nearest `ui.Container`, with the hosted page body as
+its fallback. Viewport queries still belong to behavior that depends on the
+browser window, such as the sidebar drawer and form controls' phone zoom
+floor.
+
+Hosted pages expose the logical safe-area insets to fixed controls. The skip
+link, floating notifications, and back-to-top button add those insets to
+their normal edge spacing.
+
 ComponentSheet preserves keyframe step selectors inside every enclosing
 media or container query; only ordinary component selectors are scoped.
 StyleSheet keeps an open rule active across Keyframes calls, so subsequent
@@ -2868,7 +2893,8 @@ Shift+Tab never leave it behind the bars (WCAG 2.4.11).
 
 `ui.ContentRow` owns an optional labelled aside and toolbar placement.
 Its aside observes an empty outlet by the same CSS rule. `ui.ListDetail`
-owns a list scroll container beside a detail region, with detail first on phones.
+owns a list scroll container beside a detail region. When both panes stack
+on a phone, the list comes first in both the document and the layout.
 The group layout, not the component, determines whether that list stays
 mounted across detail navigation; putting it in an outlet replaces it.
 `ContentRowConfig.Viewport` confines desktop scrolling to the row's regions
@@ -3068,7 +3094,10 @@ holding a relative URL (in `url()`, an `@import` string or
 `image-set()`), which would resolve against the page's address once
 inlined instead of the sheet's. The budget counts gzipped bytes, the
 way they cross the wire once the app (`AppConfig.Compression`) or a
-proxy in front of it compresses. The budget weighs a first
+proxy in front of it compresses. When the blocks' individual sizes add
+up to more than the budget, the host measures the three together in one
+gzip stream before it drops rules or links a stylesheet. It caches that
+decision with the bundle or subset. The budget weighs a first
 visit against a return visit: linked sheets come from the HTTP cache on
 the next full load, inlined ones arrive again inside every document, and
 16 KiB is about one round trip on a slow mobile link (400 kbps, 300 ms),

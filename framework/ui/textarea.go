@@ -132,7 +132,7 @@ func textAreaCSS(_ style.Theme) string {
 .fui-textarea[data-cui-autogrow] {
   /* Autogrow rules the height; user resize would fight the JS. */
   resize: none;
-  overflow: hidden;
+  overflow: clip;
 }
 .fui-textarea::placeholder { color: var(--color-text-subtle); }
 .fui-textarea:focus-visible {
