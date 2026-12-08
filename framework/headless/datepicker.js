@@ -14,9 +14,9 @@
   'use strict';
   const NAME = 'headless-datepicker';
   const NS = window.__gofastr = window.__gofastr || {};
-  const modules = NS.loadedModules ||= {};
-  if (Object.hasOwn(modules, NAME)) return;
-  modules[NAME] = true;
+  NS.loadedModules ||= {};
+  if (Object.hasOwn(NS.loadedModules, NAME)) return;
+  NS.loadedModules[NAME] = true;
 
   const DAY = 864e5;
   const STALE = 5000;
@@ -44,7 +44,7 @@
   }
 
   function input(root, which) {
-    return root.querySelector('[data-hui-datepicker-input="' + which + '"]');
+    return root.querySelector('[data-hui-datepicker-input="' + CSS.escape(which) + '"]');
   }
 
   function calOf(root) {
@@ -54,15 +54,15 @@
   function values(root) {
     const s = input(root, 'start');
     if (s) {
-      return { range: true, start: valid(s.value), end: valid(input(root, 'end')?.value) };
+      return { start: valid(s.value), end: valid(input(root, 'end')?.value) };
     }
-    return { range: false, value: valid(input(root, 'single')?.value) };
+    return { value: valid(input(root, 'single')?.value) };
   }
 
   // Where day d sits in the value: "single", "start", "end", "inside"
   // or "" — the server's DatePickerProps.selected, in the browser.
   function place(v, d) {
-    if (!v.range) return d === v.value ? 'single' : '';
+    if (Object.hasOwn(v, 'value')) return d === v.value ? 'single' : '';
     if (d === v.start) return 'start';
     if (!v.start || d < v.start || d > v.end) return '';
     return d === v.end ? 'end' : 'inside';
@@ -87,7 +87,7 @@
     let focused = null, sel = null, today = null, open = null;
     for (const btn of days) {
       const p = place(v, btn.dataset.huiDate);
-      const selected = String(Boolean(p));
+      const selected = p ? 'true' : 'false';
       btn.setAttribute('aria-pressed', selected);
       const cell = btn.closest('td');
       if (cell) {
@@ -129,7 +129,7 @@
     if (!lang) return d;
     try {
       const formatter = new Intl.DateTimeFormat(lang, { dateStyle: 'full', timeZone: 'UTC', calendar: calendar || undefined });
-      return calendar && formatter.resolvedOptions().calendar !== calendar ? d : formatter.format(new Date(parse(d)));
+      return calendar && formatter.resolvedOptions().calendar !== calendar ? d : formatter.format(parse(d));
     } catch {
       return d;
     }
@@ -139,8 +139,9 @@
     if (!el || el.value === v) return;
     el.value = v;
     // The host form hears the edit (its leave guard, its watchers).
-    el.dispatchEvent(new Event('input', { bubbles: true }));
-    el.dispatchEvent(new Event('change', { bubbles: true }));
+    for (const type of ['input', 'change']) {
+      el.dispatchEvent(new Event(type, { bubbles: true }));
+    }
   }
 
   function pick(root, btn) {
@@ -255,7 +256,7 @@
     const a = closest(e.target, '[data-hui-datepicker-nav]');
     const cal = closest(a, '[data-hui-datepicker-calendar]');
     if (cal && a.getAttribute('aria-disabled') !== 'true') {
-      pending.set(cal, { nav: a.getAttribute('data-hui-datepicker-nav'), at: Date.now() });
+      pending.set(cal, { nav: a.dataset.huiDatepickerNav });
     }
   }, true);
 
