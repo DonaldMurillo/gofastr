@@ -9,7 +9,7 @@ import (
 )
 
 func TestSetupExit(t *testing.T) {
-	analysistest.Run(t, analysistest.TestData(), setupexit.Analyzer, "a", "plain", "lib", "noentry", "indirect", "valueref", "direct", "othermain", "testref", "dropped", "litbuild")
+	analysistest.Run(t, analysistest.TestData(), setupexit.Analyzer, "a", "plain", "lib", "noentry", "indirect", "valueref", "direct", "othermain", "testref", "dropped", "litbuild", "splitbuild", "dotos")
 }
 
 // Diagnostics come out in source order, so two runs print the same text.

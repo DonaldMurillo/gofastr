@@ -207,6 +207,7 @@ invariants:
       - test: cmd/gofastr/internal/appgen.TestUnionApp
       - test: cmd/gofastr.TestExampleAppSpecsBoot
       - test: cmd/gofastr.TestInitGeneratedProjectsBuild
+      - test: cmd/gofastr.TestAppSpecSeed_OwnerScopedRowsOnFreshDB
     applies:
       - cmd/gofastr/internal/appgen/appspec.go
       - cmd/gofastr/internal/appgen/appspec_main.go

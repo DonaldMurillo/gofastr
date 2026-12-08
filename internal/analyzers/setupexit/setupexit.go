@@ -63,14 +63,20 @@ func reportExits(pass *analysis.Pass, body *span, lits []span) {
 // handler or hook it builds runs later, if at all.
 func setupBodies(pass *analysis.Pass) []*ast.BlockStmt {
 	decls := map[*types.Func]*ast.FuncDecl{}
+	var files []*ast.File
 	var bodies []*ast.BlockStmt
 	for _, f := range pass.Files {
 		if pathflow.IsTestFile(pass, f) {
 			continue
 		}
+		files = append(files, f)
 		if main := indexDecls(pass, f, decls); main != nil {
 			bodies = append(bodies, main)
 		}
+	}
+	// Every file is indexed before any argument is resolved, so a build
+	// function declared in a later file than the MainFunc call is found.
+	for _, f := range files {
 		bodies = append(bodies, buildArgs(pass, f, decls)...)
 	}
 	return reachable(pass, bodies, decls)
@@ -225,12 +231,19 @@ func neverFails(pass *analysis.Pass, call *ast.CallExpr) bool {
 	return false
 }
 
+// isStdStream reports whether e is os.Stdout or os.Stderr, written as a
+// selector or, under a dot import of os, as a bare name.
 func isStdStream(pass *analysis.Pass, e ast.Expr) bool {
-	sel, ok := ast.Unparen(e).(*ast.SelectorExpr)
-	if !ok {
+	var id *ast.Ident
+	switch x := ast.Unparen(e).(type) {
+	case *ast.SelectorExpr:
+		id = x.Sel
+	case *ast.Ident:
+		id = x
+	default:
 		return false
 	}
-	v, ok := pass.TypesInfo.Uses[sel.Sel].(*types.Var)
+	v, ok := pass.TypesInfo.Uses[id].(*types.Var)
 	return ok && v.Pkg() != nil && v.Pkg().Path() == "os" && (v.Name() == "Stdout" || v.Name() == "Stderr")
 }
 

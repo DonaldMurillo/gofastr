@@ -11,6 +11,7 @@ invariants:
       - test: cmd/gofastr/internal/appgen.TestUnionApp
       - test: cmd/gofastr/internal/appgen.TestMainBannerAfterBind
       - test: cmd/gofastr/internal/appgen.TestMainBuildsTheAppInsideMainFunc
+      - test: cmd/gofastr.TestAppSpecSeed_OwnerScopedRowsOnFreshDB
   - id: owner-scoped-seed-runs-as-the-admin
     rule: When an entity declares owner_field and the spec seeds an admin, the generated data seed looks the admin up and runs as that user, so the demo rows are the admin's and a fresh signup starts empty.
     enforced_by:
