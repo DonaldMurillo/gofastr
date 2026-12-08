@@ -14,15 +14,11 @@
   'use strict';
   const NAME = 'headless-datepicker';
   const NS = window.__gofastr = window.__gofastr || {};
-  if (NS.loadedModules && Object.prototype.hasOwnProperty.call(NS.loadedModules, NAME)) return;
-  NS.loadedModules = NS.loadedModules || {};
-  NS.loadedModules[NAME] = true;
+  const modules = NS.loadedModules ||= {};
+  if (Object.hasOwn(modules, NAME)) return;
+  modules[NAME] = true;
 
   const DAY = 864e5;
-  // A month request older than this is taken as lost: the kernel says
-  // nothing to a module when an anchor's fetch fails (the anchor's
-  // error toast tells the reader), so a move waiting on it must not
-  // wait forever.
   const STALE = 5000;
   // In-flight navigation keeps the day or anchor to focus on arrival.
   // Key presses during a day move replay against the newly rendered grid.
@@ -35,13 +31,8 @@
     return el?.closest?.(sel);
   }
 
-  function parse(s) {
-    return Date.parse(s + 'T00:00:00Z');
-  }
-
-  function iso(t) {
-    return new Date(t).toISOString().slice(0, 10);
-  }
+  const parse = s => Date.parse(s + 'T00:00:00Z');
+  const iso = t => new Date(t).toISOString().slice(0, 10);
 
   function valid(s) {
     const t = parse(s);
@@ -53,7 +44,7 @@
   }
 
   function input(root, which) {
-    return root.querySelector('[data-hui-datepicker-input="' + CSS.escape(which) + '"]');
+    return root.querySelector('[data-hui-datepicker-input="' + which + '"]');
   }
 
   function calOf(root) {
@@ -63,22 +54,18 @@
   function values(root) {
     const s = input(root, 'start');
     if (s) {
-      const e = input(root, 'end');
-      return { range: true, start: valid(s.value), end: valid(e && e.value) };
+      return { range: true, start: valid(s.value), end: valid(input(root, 'end')?.value) };
     }
-    const i = input(root, 'single');
-    return { range: false, value: valid(i && i.value) };
+    return { range: false, value: valid(input(root, 'single')?.value) };
   }
 
   // Where day d sits in the value: "single", "start", "end", "inside"
   // or "" — the server's DatePickerProps.selected, in the browser.
   function place(v, d) {
-    if (!v.range) return v.value && d === v.value ? 'single' : '';
-    if (!v.start) return '';
-    if (!v.end || v.end < v.start) return d === v.start ? 'start' : '';
+    if (!v.range) return d === v.value ? 'single' : '';
     if (d === v.start) return 'start';
-    if (d === v.end) return 'end';
-    return d > v.start && d < v.end ? 'inside' : '';
+    if (!v.start || d < v.start || d > v.end) return '';
+    return d === v.end ? 'end' : 'inside';
   }
 
   function rove(cal, btn) {
@@ -138,12 +125,12 @@
     if (label) return label;
     const grid = cal && cal.querySelector('[data-hui-datepicker-grid]');
     const lang = grid?.lang || document.documentElement.lang;
-    const calendar = grid?.getAttribute('data-hui-datepicker-calendar-id');
+    const calendar = grid?.dataset.huiDatepickerCalendarId;
     if (!lang) return d;
     try {
       const formatter = new Intl.DateTimeFormat(lang, { dateStyle: 'full', timeZone: 'UTC', calendar: calendar || undefined });
       return calendar && formatter.resolvedOptions().calendar !== calendar ? d : formatter.format(new Date(parse(d)));
-    } catch (_) {
+    } catch {
       return d;
     }
   }
@@ -185,13 +172,13 @@
   }
 
   function navLink(cal, which) {
-    return cal.querySelector('[data-hui-datepicker-nav="' + CSS.escape(which) + '"][data-hui-datepicker-nav-range]');
+    return cal.querySelector('[data-hui-datepicker-nav="' + CSS.escape(which) + '"][href]');
   }
 
-  function requestMonth(cal, link, date) {
+  function requestMonth(cal, link, date, keys = []) {
     if (!link) return;
     link.click();
-    pending.set(cal, { date, keys: [], at: Date.now() });
+    pending.set(cal, { link, date, keys, at: Date.now() });
   }
 
   function moveToDay(cal, target) {
@@ -203,19 +190,23 @@
       return;
     }
     const first = cal.querySelector('[data-hui-date]');
-    if (!first) return;
     const dir = target < first.dataset.huiDate ? 'prev-month' : 'next-month';
     requestMonth(cal, navLink(cal, dir), target);
   }
 
   function movePage(cal, d, key, shift) {
     const dir = key === 'PageUp' ? 'prev-' : 'next-';
-    const a = navLink(cal, dir + (shift ? 'year' : 'month'));
-    const first = cal.querySelector('[data-hui-date]');
-    if (!a || !first) return;
-    const [start, end] = a.getAttribute('data-hui-datepicker-nav-range').split('/');
-    const offset = parse(d) - parse(first.dataset.huiDate);
-    requestMonth(cal, a, iso(Math.min(parse(start) + offset, parse(end))));
+    const link = navLink(cal, dir + (shift ? 'year' : 'month'));
+    if (!link) return;
+    const grid = cal.querySelector('[data-hui-datepicker-grid]');
+    const [currentStart] = monthSpan(grid);
+    const [monthStart, first, last] = monthSpan(link);
+    const target = monthStart + parse(d) - currentStart;
+    requestMonth(cal, link, iso(Math.max(first, Math.min(target, last))));
+  }
+
+  function monthSpan(el) {
+    return el.dataset.huiDatepickerMonthSpan.split('/').map(parse);
   }
 
   const arrowDays = new Map([['ArrowLeft', -1], ['ArrowRight', 1], ['ArrowUp', -7], ['ArrowDown', 7]]);
@@ -241,8 +232,12 @@
 
   function moveOrQueue(cal, btn, key, shift) {
     const p = pending.get(cal);
-    if (p?.date && Date.now() - p.at < STALE) p.keys.push([key, shift]);
-    else if (btn && cal.contains(btn)) moveKey(cal, btn, key, shift);
+    if (p?.date) {
+      p.keys.push([key, shift]);
+      if (Date.now() - p.at >= STALE) requestMonth(cal, p.link, p.date, p.keys);
+    } else if (btn && cal.contains(btn)) {
+      moveKey(cal, btn, key, shift);
+    }
   }
 
   document.addEventListener('keydown', function (e) {
@@ -322,7 +317,7 @@
     const name = cal.getAttribute('data-cui-signal');
     const store = NS._signals;
     if (!store || !name || name === '__proto__' || name === 'constructor' || name === 'prototype') return;
-    const slot = Object.prototype.hasOwnProperty.call(store, name) ? store[name] : (store[name] = { value: undefined, listeners: [] });
+    const slot = Object.hasOwn(store, name) ? store[name] : (store[name] = { value: undefined, listeners: [] });
     slot.listeners.push(v => { if (typeof v !== 'string') pending.delete(cal); });
   }
 
@@ -339,6 +334,5 @@
   }
 
   scan(document);
-  NS._moduleScanners = NS._moduleScanners || {};
-  NS._moduleScanners[NAME] = scan;
+  (NS._moduleScanners ||= {})[NAME] = scan;
 })();

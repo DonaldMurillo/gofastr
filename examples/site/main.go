@@ -664,8 +664,7 @@ func setupServer() *framework.App {
 	// gallery tile renders, so the page and the island agree on the days.
 	// A read with no state, like the workspace lookups below.
 	fwApp.Router().Get(gallery.DatePickerDemoEndpoint, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		cfg := gallery.DatePickerDemo(r.URL.Query().Get("month"))
-		cfg.Ctx = r.Context()
+		cfg := gallery.DatePickerDemoFor(r.Context(), r.URL.Query().Get("month"))
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		fmt.Fprint(w, string(ui.DatePickerMonth(cfg)))
 	}))

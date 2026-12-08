@@ -1,6 +1,8 @@
 package i18n
 
 import (
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -15,7 +17,7 @@ type localeCalendarCase struct {
 func TestLocaleCalendarMonthAndDate(t *testing.T) {
 	cases := []localeCalendarCase{
 		{"th-TH", "buddhist", "2026-03-21", "2026-03-01", "2026-04-01", 21, []string{"มีนาคม", "2569"}},
-		{"fa-IR", "persian", "2026-03-21", "2026-03-21", "2026-04-21", 1, []string{"فروردین", "۱۴۰۵", "۱"}},
+		{"fa-IR", "persian", "2026-03-21", "2026-03-21", "2026-04-21", 1, []string{"۱۴۰۵ فروردین ۱, شنبه"}},
 		{"fa-IR", "persian", "2026-03-20", "2026-02-20", "2026-03-21", 29, []string{"اسفند", "۱۴۰۴"}},
 		{"ja-JP-u-ca-japanese", "japanese", "2019-05-01", "2019-05-01", "2019-06-01", 1, []string{"令和元年", "5月"}},
 		{"ar-SA-u-ca-islamic-umalqura", "islamic-umalqura", "2026-02-18", "2026-02-18", "2026-03-20", 1, []string{"رمضان", "١٤٤٧"}},
@@ -25,6 +27,81 @@ func TestLocaleCalendarMonthAndDate(t *testing.T) {
 		t.Run(tc.tag+"/"+tc.date, func(t *testing.T) {
 			tc.check(t)
 		})
+	}
+}
+
+func TestCalendarForTagLength(t *testing.T) {
+	prefix := "th-TH-x-" + strings.Repeat("abcdefgh-", 6)
+	atLimit := prefix + strings.Repeat("a", maxCLDRTag-len(prefix))
+	for _, tc := range []struct {
+		tag  string
+		want Calendar
+	}{{atLimit, buddhist}, {atLimit + "b", gregory}} {
+		ctx := WithContext(t.Context(), Locale{Tag: tc.tag})
+		if got := CalendarFor(ctx); got != tc.want {
+			t.Errorf("%d-byte tag uses %s, want %s", len(tc.tag), got, tc.want)
+		}
+	}
+}
+
+func TestNegotiateRetainsCalendarOverride(t *testing.T) {
+	catalog := NewMapCatalog()
+	catalog.Set("th-TH", "hello", Message{Text: "สวัสดี"})
+	tr := NewTranslator(catalog, "en")
+	for _, tc := range []struct {
+		name, tag string
+		resolver  bool
+		calendar  Calendar
+	}{
+		{"header", "th-TH-u-ca-gregory", false, gregory},
+		{"resolver", "th-TH-u-ca-gregory", true, gregory},
+		{"default", "th-TH", false, buddhist},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := httptest.NewRequest(http.MethodGet, "/", nil)
+			var opts []NegotiateOption
+			if tc.resolver {
+				opts = append(opts, WithLocaleResolver(LocaleResolver{Resolve: func(*http.Request) (string, bool) {
+					return tc.tag, true
+				}}))
+			} else {
+				r.Header.Set("Accept-Language", tc.tag)
+			}
+			ctx := WithContext(t.Context(), Negotiate(tr, r, opts...))
+			if got := CalendarFor(ctx); got != tc.calendar {
+				t.Errorf("calendar = %s, want %s", got, tc.calendar)
+			}
+			if got := tr.T(ctx, "hello"); got != "สวัสดี" {
+				t.Errorf("translation = %q, want Thai catalog entry", got)
+			}
+		})
+	}
+}
+
+func TestDateTimeUsesCalendarJoin(t *testing.T) {
+	stamp := time.Date(2026, time.February, 18, 14, 0, 0, 0, time.UTC)
+	for _, tc := range []struct{ tag, separator string }{
+		{"ar-SA-u-ca-islamic-umalqura", ", "},
+		{"ar-SA-u-ca-gregory", "، "},
+	} {
+		ctx := WithContext(t.Context(), Locale{Tag: tc.tag})
+		want := Date(ctx, stamp, DateShort) + tc.separator + Time(ctx, stamp, TimeShort)
+		if got := DateTime(ctx, stamp, DateShort, TimeShort); got != want {
+			t.Errorf("%s: DateTime = %q, want %q", tc.tag, got, want)
+		}
+	}
+}
+
+func TestCalendarYearMonthLongUsesWideMonth(t *testing.T) {
+	stamp := time.Date(2026, time.March, 21, 0, 0, 0, 0, time.UTC)
+	for _, tc := range []struct{ tag, month string }{
+		{"ru-u-ca-buddhist", "март"},
+		{"eu-u-ca-persian", "Farvardin"},
+	} {
+		ctx := WithContext(t.Context(), Locale{Tag: tc.tag})
+		if got := Date(ctx, stamp, DateYearMonthLong); !strings.Contains(got, tc.month) {
+			t.Errorf("%s: DateYearMonthLong = %q, want %q", tc.tag, got, tc.month)
+		}
 	}
 }
 

@@ -77,7 +77,7 @@ func TestSweepPickersDatePickerMonthNavIsAnIsland(t *testing.T) {
 	}
 	later := string(DatePicker(DatePickerProps{ID: "d", Label: "Due", Name: "due",
 		Month: "2027-03", Min: "2026-11-01", Island: isl}, nil))
-	if !strings.Contains(later, `data-hui-datepicker-nav="prev-year" data-hui-datepicker-nav-range="2026-11-01/2026-11-30" href="?month=2026-11"`) {
+	if !strings.Contains(later, `data-hui-datepicker-month-span="2026-11-01/2026-11-01/2026-11-30" data-hui-datepicker-nav="prev-year" href="?month=2026-11"`) {
 		t.Errorf("a year back past Min did not land on Min's month")
 	}
 }
@@ -125,9 +125,11 @@ func TestSweepPickersDatePickerHalfRangeSelectsStartOnly(t *testing.T) {
 }
 
 func TestSweepPickersDatePickerYearZeroMonthFallsBack(t *testing.T) {
-	got := sweepPickersDay(DatePickerProps{Month: "0000-01", Value: "2026-11-05"})
-	if !strings.Contains(got, `data-hui-datepicker-grid="2026-11"`) {
-		t.Errorf("a year-zero Month did not fall back to the value's month")
+	for _, month := range []string{"0000-01", "0000-01-01"} {
+		got := sweepPickersDay(DatePickerProps{Month: month, Value: "2026-05-09"})
+		if !strings.Contains(got, `data-hui-datepicker-grid="2026-05"`) {
+			t.Errorf("Month %q did not fall back to the value's month", month)
+		}
 	}
 }
 

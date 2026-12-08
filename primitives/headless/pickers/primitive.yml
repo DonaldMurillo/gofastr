@@ -125,6 +125,7 @@ invariants:
     enforced_by:
       - test: framework/headless.TestDatePickerRefusals
       - test: framework/headless.TestDatePickerUserInputFallsBack
+      - test: framework/headless.TestSweepPickersDatePickerYearZeroMonthFallsBack
   - id: datepicker-month-nav-is-an-island
     rule: Each enabled month anchor carries a real href, data-cui-rpc with an error toast and no data-cui-push-state, and every anchor is named by visually hidden text, never aria-label.
     enforced_by:
@@ -160,7 +161,13 @@ invariants:
     enforced_by:
       - test: framework/headless.TestE2E_DatePickerLocaleCalendarsPostISO
       - test: framework/headless.TestE2E_DatePickerNavigatesPersianMonths
+      - test: framework/headless.TestE2E_DatePickerPageKeysUseTheUnclippedMonth
       - test: framework/headless.TestDateRangeUsesGridCalendar
+  - id: datepicker-replays-month-keys-in-order
+    rule: A slow keyboard month request keeps later key presses in order, including when the next key retries the request after five seconds.
+    enforced_by:
+      - test: framework/headless.TestE2E_DatePickerKeepsUpWithTheReader
+      - test: framework/headless.TestE2E_DatePickerPreservesKeyOrderAfterTimeout
   - id: tag-input-field-has-its-own-id
     rule: With an ID, TagInput's draft field takes <ID>-field, so the label's for never names the root div.
     enforced_by:

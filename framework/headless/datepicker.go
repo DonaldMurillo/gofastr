@@ -237,6 +237,11 @@ func (m pickerMonth) span() (first, last time.Time) {
 	return first, last
 }
 
+func (m pickerMonth) keyboardSpan() string {
+	first, last := m.span()
+	return m.start.Format(isoDate) + "/" + first.Format(isoDate) + "/" + last.Format(isoDate)
+}
+
 func (m pickerMonth) key() string {
 	if m.calendar.OffsetMonths() {
 		first, _ := m.span()
@@ -346,8 +351,7 @@ func datePickerNav(b Box, p DatePickerProps, w *Strings, target pickerMonth, dis
 		attrs["aria-disabled"] = "true"
 	} else {
 		href := p.monthHref(target.key())
-		first, last := target.span()
-		attrs["data-hui-datepicker-nav-range"] = first.Format(isoDate) + "/" + last.Format(isoDate)
+		attrs["data-hui-datepicker-month-span"] = target.keyboardSpan()
 		attrs["href"] = href
 		attrs["data-cui-rpc"] = mergeQuery(p.Island.Endpoint, href)
 		attrs["data-cui-rpc-method"] = "GET"
@@ -378,6 +382,7 @@ func datePickerGrid(b Box, p DatePickerProps, w *Strings, month pickerMonth, cap
 		"lang":                            i18n.FromContext(w.ctx).Tag,
 		"data-hui-datepicker-grid":        month.key(),
 		"data-hui-datepicker-calendar-id": string(month.calendar),
+		"data-hui-datepicker-month-span":  month.keyboardSpan(),
 	})
 	if p.Range != nil {
 		gridAttrs["aria-multiselectable"] = "true"
@@ -482,7 +487,7 @@ func init() {
 			PartDatePickerCell, PartDatePickerDay, PartDatePickerNote, PartDatePickerStatus},
 		Hooks: []string{"data-hui-datepicker", "data-hui-datepicker-input",
 			"data-hui-datepicker-calendar", "data-hui-datepicker-nav",
-			"data-hui-datepicker-calendar-id", "data-hui-datepicker-nav-range",
+			"data-hui-datepicker-calendar-id", "data-hui-datepicker-month-span",
 			"data-hui-datepicker-caption", "data-hui-datepicker-grid",
 			"data-hui-date", "data-hui-datepicker-range",
 			"data-hui-datepicker-status", "data-hui-datepicker-range-mode",

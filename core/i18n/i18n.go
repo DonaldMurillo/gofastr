@@ -464,7 +464,7 @@ func Negotiate(tr *Translator, r *http.Request, opts ...NegotiateOption) Locale 
 			return Locale{Tag: tag}
 		}
 		if hit := matchCatalog(tag, available); hit != "" {
-			return Locale{Tag: hit}
+			return Locale{Tag: retainCalendar(hit, tag)}
 		}
 	}
 
@@ -493,7 +493,7 @@ func negotiateAcceptedLocale(tr *Translator, available map[string]struct{}, tags
 			continue
 		}
 		if hit := matchAccepted(want, available, refused); hit != "" {
-			return Locale{Tag: hit}
+			return Locale{Tag: retainCalendar(hit, want)}
 		}
 	}
 

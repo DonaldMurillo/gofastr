@@ -64,9 +64,13 @@ invariants:
       - test: core/i18n.TestLanguageNameIsEndonym
       - test: core/i18n.TestLanguageNameSplitsRegionTwins
   - id: calendar-dates-and-months-agree
-    rule: The date formatter and calendar arithmetic share the selected CLDR calendar, with a supported Unicode calendar override ahead of the regional preference. The first day and adjacent month remain Gregorian timestamps of those civil dates.
+    rule: Date patterns, date-time joins and calendar arithmetic use the selected CLDR calendar. A supported Unicode calendar override survives catalog matching and takes precedence over the regional preference.
     enforced_by:
       - test: core/i18n.TestLocaleCalendarMonthAndDate
+      - test: core/i18n.TestCalendarForTagLength
+      - test: core/i18n.TestNegotiateRetainsCalendarOverride
+      - test: core/i18n.TestDateTimeUsesCalendarJoin
+      - test: core/i18n.TestCalendarYearMonthLongUsesWideMonth
 decisions:
   - id: own-cldr-table
     date: 2026-11-19

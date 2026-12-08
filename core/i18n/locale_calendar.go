@@ -67,6 +67,29 @@ func calendarOverride(tag language.Tag) string {
 	return strings.Join(parts[i+1:end], "-")
 }
 
+func retainCalendar(matched, requested string) string {
+	if matched == requested || !strings.Contains(requested, "-u-") {
+		return matched
+	}
+	preference, err := language.Parse(requested)
+	if err != nil {
+		return matched
+	}
+	id := calendarOverride(preference)
+	if id == "" {
+		return matched
+	}
+	base, err := language.Parse(matched)
+	if err != nil {
+		return matched
+	}
+	tag, err := base.SetTypeForKey("ca", id)
+	if err != nil || len(tag.String()) > maxCLDRTag {
+		return matched
+	}
+	return strings.ToLower(tag.String())
+}
+
 // MonthStart returns the first civil day of t's calendar month at midnight in
 // t's location. The returned time.Time is still a Gregorian timestamp.
 func (c Calendar) MonthStart(t time.Time) time.Time { return c.AddMonths(t, 0) }
@@ -170,19 +193,20 @@ func floorDiv(n, d int) int {
 }
 
 type calendarText struct {
-	date, skeletons            [4]string
+	date, dateTime, skeletons  [4]string
 	months, monthsAbbr         [12]string
 	standalone, standaloneAbbr [12]string
 	eras                       map[int][3]string
 }
 
-func (m cldrMatch) calendarDate(c Calendar, style DateStyle, t time.Time) string {
+func (m cldrMatch) calendarDate(c Calendar, style DateStyle, t time.Time) (date, join string) {
+	join = m.loc.dateTime[style.lengthIndex()]
 	names := cldrCalendarText[c]
 	if c == ummAlQura || c == hijriCivil || c == hijriTabular {
 		names = cldrCalendarText["islamic"]
 	}
 	if names == nil {
-		return m.formatDate(m.loc.datePattern(style), t)
+		return m.formatDate(m.loc.datePattern(style), t), join
 	}
 	index, ok := names[m.id]
 	if !ok {
@@ -193,15 +217,19 @@ func (m cldrMatch) calendarDate(c Calendar, style DateStyle, t time.Time) string
 	}
 	words := &cldrCalendarRecords[index]
 	fallback := &cldrCalendarRecords[names["en"]]
+	if pattern := words.dateTime[style.lengthIndex()]; pattern != "" {
+		join = pattern
+	}
 	p := datePattern(style, &words.date, &words.skeletons)
 	if p == "" {
 		p = m.loc.datePattern(style)
 	}
 	d := c.parts(t)
 	japaneseYearOne := c == japanese && m.lang() == "ja" && d.year == 1 && strings.Contains(p, "y年")
-	return formatDatePattern(p, func(field byte, n int) string {
+	date = formatDatePattern(p, func(field byte, n int) string {
 		return m.calendarField(field, n, t, d, words, fallback, japaneseYearOne)
 	})
+	return date, join
 }
 
 func (m cldrMatch) calendarField(field byte, n int, t time.Time, d calendarParts, words, fallback *calendarText, japaneseYearOne bool) string {
