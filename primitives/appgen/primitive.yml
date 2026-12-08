@@ -2,6 +2,7 @@ primitive: appgen
 summary: The gofastr generate driver, which reads the project, plans and runs each generator, and writes their files; each child renders one kind of output.
 code:
   - cmd/gofastr/internal/appgen/generate.go
+  - cmd/gofastr/internal/appgen/generate_starter_screen.go
   - cmd/gofastr/internal/appgen/generators.go
   - cmd/gofastr/internal/appgen/codegen_entries.go
   - cmd/gofastr/internal/appgen/validate.go
