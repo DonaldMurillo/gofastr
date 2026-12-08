@@ -734,11 +734,12 @@ built in: no internet needed, always matches your installed version.
   creates the table at boot; add a versioned migration to
   ` + "`" + `RegisterMigrations` + "`" + ` before a deploy. See
   ` + "`" + `gofastr docs entity-declarations` + "`" + `.
-- **Add a screen**: add a type with a ` + "`" + `Render() render.HTML` + "`" + ` method
-  next to ` + "`" + `HomeScreen` + "`" + ` in ` + "`" + `screens.go` + "`" + ` (or its own file) and register it
-  in ` + "`" + `main.go` + "`" + ` with ` + "`" + `site.Register("/about", &AboutScreen{}, nil)` + "`" + `.
-- The app generator scaffolds (` + "`" + `gofastr docs app-spec` + "`" + `) extend apps made by
-  ` + "`" + `gofastr generate app <spec.yml>` + "`" + `, not this layout.
+- **Add a screen**: run ` + "`" + `gofastr generate screen about` + "`" + `. It creates
+  ` + "`" + `screen_about.go` + "`" + ` and adds ` + "`" + `site.Register` + "`" + ` to
+  ` + "`" + `main.go` + "`" + ` when it can safely identify the mount. Edit the new screen
+  and add navigation links where needed.
+- ` + "`" + `gofastr generate entity` + "`" + ` and ` + "`" + `gofastr generate app --add` + "`" + `
+  extend app-spec projects, not this layout. See ` + "`" + `gofastr docs app-spec` + "`" + `.
 - **UI: prefer the typed ` + "`" + `core-ui/html` + "`" + ` config structs**
   (` + "`" + `html.Div(html.DivConfig{...})` + "`" + `, ` + "`" + `html.Heading(...)` + "`" + `, …) over raw
   ` + "`" + `render.Tag(...)` + "`" + ` calls. ` + "`" + `render.Tag` + "`" + ` is the escape hatch for

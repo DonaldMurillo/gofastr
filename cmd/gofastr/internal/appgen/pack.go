@@ -294,12 +294,7 @@ func packHasPerScreenFiles(dir string) bool {
 
 func packHasAggregatedScreens(dir string) bool {
 	if packHasPerScreenFiles(dir) {
-		root, err := os.OpenRoot(dir)
-		if err != nil {
-			return false
-		}
-		defer root.Close()
-		return isStarterLayout(root)
+		return false
 	}
 	if _, err := os.Stat(filepath.Join(dir, "screens.go")); err != nil {
 		return false

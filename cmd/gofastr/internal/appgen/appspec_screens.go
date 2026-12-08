@@ -29,7 +29,7 @@ func RenderAppSpecScreens(bp appspec.AppSpec) string {
 	bp.SetPhraseCollector(appSpecScreenPhrases(bp.PhraseApp(), "screens", "screens"))
 	var bodies strings.Builder
 	for _, screen := range bp.Screens {
-		bodies.WriteString(appSpecScreenBody(bp, screen, entityMap, apiBase))
+		bodies.WriteString(appSpecScreenBody(bp, screen, entityMap, apiBase, false))
 	}
 	needs := appSpecScreenImports(bp)
 	needs.readCode(bodies.String(), bp.PhraseCollector())
@@ -127,13 +127,13 @@ func writeScreenImportBlock(sb *strings.Builder, needs screenImportNeeds, withMo
 	sb.WriteString(")\n\n")
 }
 
-func appSpecScreenBody(bp appspec.AppSpec, screen appspec.AppSpecScreen, entityMap map[string]framework.EntityDeclaration, apiBase string) string {
+func appSpecScreenBody(bp appspec.AppSpec, screen appspec.AppSpecScreen, entityMap map[string]framework.EntityDeclaration, apiBase string, starter bool) string {
 	var sb strings.Builder
 	typeName := appspec.ToCamelCase(screen.Name) + "Screen"
 	hasActions := screenHasActions(screen, entityMap, apiBase)
 	writeScreenType(&sb, bp, screen, typeName)
 	sb.WriteString(fmt.Sprintf("func (s *%s) ScreenTitle(ctx context.Context) string { return %s }\n", typeName, appSpecTx(bp, screen.TitleOrName())))
-	writeScreenSEO(&sb, bp, screen, typeName)
+	writeScreenSEO(&sb, bp, screen, typeName, starter)
 	typeConst, _ := appspec.ScreenTypeConst(screen.Type)
 	sb.WriteString(fmt.Sprintf("func (s *%s) ScreenType() app.ScreenType { return %s }\n", typeName, typeConst))
 	if hasActions {
@@ -190,12 +190,16 @@ func writeScreenType(sb *strings.Builder, bp appspec.AppSpec, screen appspec.App
 	}
 }
 
-func writeScreenSEO(sb *strings.Builder, bp appspec.AppSpec, screen appspec.AppSpecScreen, typeName string) {
+func writeScreenSEO(sb *strings.Builder, bp appspec.AppSpec, screen appspec.AppSpecScreen, typeName string, starter bool) {
 	if screen.Description != "" {
 		sb.WriteString(fmt.Sprintf("func (s *%s) ScreenDescription(ctx context.Context) string { return %s }\n", typeName, appSpecTx(bp, screen.Description)))
-	} else {
-		sb.WriteString(fmt.Sprintf("func (s *%s) ScreenSEO(ctx context.Context) uihost.SEO { return uihost.SEO{} } // deliberate SEO opt-out: replace with real copy\n", typeName))
+		return
 	}
+	hint := "set description in the app spec or replace with real copy"
+	if starter {
+		hint = "replace with real copy"
+	}
+	sb.WriteString(fmt.Sprintf("func (s *%s) ScreenSEO(ctx context.Context) uihost.SEO { return uihost.SEO{} } // deliberate SEO opt-out: %s\n", typeName, hint))
 }
 
 func writeScreenActions(sb *strings.Builder, screen appspec.AppSpecScreen, entityMap map[string]framework.EntityDeclaration, apiBase, typeName string) {
@@ -425,7 +429,7 @@ func renderAppSpecScreenSource(screen appspec.AppSpecScreen, bp appspec.AppSpec,
 	var sb strings.Builder
 	sb.WriteString("package main\n\n")
 	bp.SetPhraseCollector(appSpecScreenPhrases(bp.PhraseApp(), screen.Name, appSpecScreenScope(bp, screen.Name)))
-	body := appSpecScreenBody(bp, screen, entityMap, apiBase)
+	body := appSpecScreenBody(bp, screen, entityMap, apiBase, !withMount)
 	mount := ""
 	if withMount {
 		mount = appSpecScreenInvalidation(screen, bp) + appSpecSourceChecks(screen) + AppSpecScreenMountStmt(screen, bp)
@@ -524,7 +528,7 @@ func renderAppSpecCrudFile(entity string, screens []appspec.AppSpecScreen, bp ap
 	bp.SetPhraseCollector(appSpecCrudPhrases(bp.PhraseApp(), entity, appSpecCrudScope(bp, entity)))
 	var bodies strings.Builder
 	for _, s := range screens {
-		bodies.WriteString(appSpecScreenBody(bp, s, entityMap, apiBase))
+		bodies.WriteString(appSpecScreenBody(bp, s, entityMap, apiBase, false))
 	}
 	needs := appSpecScreensImportNeeds(bp, screens, entityMap, apiBase)
 	needs.readCode(bodies.String(), bp.PhraseCollector())

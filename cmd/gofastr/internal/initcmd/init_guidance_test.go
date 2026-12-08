@@ -67,58 +67,33 @@ func TestPrintInitNextStepsTeachesPublicEscapeHatch(t *testing.T) {
 	}
 }
 
-// The CLAUDE.md an init app ships tells agents how to add an entity or
-// a screen. Every scaffold command it advises must run against that
-// same init output, and the hand-edit seams it names must exist there.
-// It used to advise generate app --add / entity / screen, which refuse the
-// init layout, and their refusal advised `gofastr pack`, which fails
-// on it too.
 func TestInitAdviceWorksOnInitApp(t *testing.T) {
 	dir := t.TempDir()
 	clitest.CovT_chdir(t, dir)
 	clitest.CovT_capStdout(t, func() { RunInit([]string{"myapp"}) })
 	root := filepath.Join(dir, "myapp")
-	clitest.CovT_chdir(t, root) // the scaffolds write into the working directory
-	read := func(rel string) string {
-		t.Helper()
-		b, err := os.ReadFile(filepath.Join(root, rel))
-		if err != nil {
-			t.Fatal(err)
-		}
-		return string(b)
-	}
-	guide := read("CLAUDE.md")
-	for cmd, run := range map[string]func(){
-		"gofastr generate entity":    func() { appgen.GenerateScaffoldEntity([]string{"note"}) },
-		"gofastr generate screen":    func() { appgen.GenerateScaffoldScreen([]string{"about"}) },
-		"gofastr generate app --add": func() { appgen.GenerateScaffoldScreen([]string{"contact"}) },
-	} {
-		if !strings.Contains(guide, cmd) {
-			continue
-		}
-		var code int
-		out := clitest.CovT_capStdout(t, func() { code = clitest.CovT_capExit(t, run) })
-		if code > 0 {
-			t.Errorf("CLAUDE.md advises %s, which refuses the init app (exit %d):\n%s", cmd, code, out)
-		}
-	}
-	for _, want := range []string{"entities/entities.go", "site.Register"} {
+	clitest.CovT_chdir(t, root)
+	guide := clitest.ReadFile(t, root, "CLAUDE.md")
+	for _, want := range []string{"entities/entities.go", "site.Register", "gofastr generate screen about"} {
 		if !strings.Contains(guide, want) {
-			t.Errorf("CLAUDE.md does not name the init seam %q", want)
+			t.Errorf("CLAUDE.md does not name the init seam or command %q", want)
 		}
 	}
-	if !strings.Contains(read("entities/entities.go"), "func RegisterAll(") || !strings.Contains(read("main.go"), "site.Register(") {
-		t.Fatal("the seams CLAUDE.md names are missing from the init output")
+	if !strings.Contains(clitest.ReadFile(t, root, "entities/entities.go"), "func RegisterAll(") {
+		t.Fatal("the entity seam CLAUDE.md names is missing from the init output")
 	}
-
-	// The scaffolds' refusal on this layout names it and the way
-	// forward, not `gofastr pack` (which cannot read an init app).
+	if code := clitest.CovT_capExit(t, func() { appgen.GenerateScaffoldScreen([]string{"about"}) }); code > 0 {
+		t.Fatalf("the documented screen command refused the init app (exit %d)", code)
+	}
+	if !strings.Contains(clitest.ReadFile(t, root, "main.go"), `site.Register("/about", &AboutScreen{}, nil)`) || !clitest.FileExists(root, "screen_about.go") {
+		t.Fatal("the documented screen command did not create and register About")
+	}
 	var code int
 	out := clitest.CovT_capOutput(t, func() {
-		code = clitest.CovT_capExit(t, func() { appgen.GenerateScaffoldScreen([]string{"about"}) })
+		code = clitest.CovT_capExit(t, func() { appgen.GenerateScaffoldEntity([]string{"notes"}) })
 	})
 	if code != 1 || strings.Contains(out, "gofastr pack") || !strings.Contains(out, "gofastr init") {
-		t.Errorf("refusal on an init app (exit %d) must name the init layout, not gofastr pack:\n%s", code, out)
+		t.Errorf("entity refusal (exit %d) must name the init layout, not gofastr pack:\n%s", code, out)
 	}
 }
 
