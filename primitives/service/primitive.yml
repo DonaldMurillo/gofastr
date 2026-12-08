@@ -18,6 +18,7 @@ invariants:
     enforced_by:
       - test: battery/service.TestFollowClosesTheLogBetweenReads
       - test: battery/service.TestFollowReopensRecreatedLog
+      - test: battery/service.TestReadFromRejectsAnotherFile
   - id: tool-output-and-logs-are-scrubbed
     rule: A service tool's output folded into an error and every log line the logs command prints pass through textsafe.ScrubTerminal first.
     enforced_by:
