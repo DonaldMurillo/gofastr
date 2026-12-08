@@ -306,7 +306,7 @@ clean:
 	@# repo root, and screenshots leave *.png there. A root *.db can be an
 	@# app's dev data, so it stays.
 	@for f in $(notdir $(patsubst %/main.go,%,$(wildcard cmd/*/main.go examples/*/main.go internal/testapps/*/main.go))) ./*.png; do \
-		[ -f "$$f" ] && ! git ls-files --error-unmatch "$$f" >/dev/null 2>&1 && rm -f "$$f"; \
+		[ -f "$$f" ] && ! git ls-files -- ":(literal)$$f" | grep -qxF "$$f" && rm -f "$$f"; \
 	done; true
 	@# The coverage manifests cmd/affected keeps outside the module. The
 	@# variable is cleared so an exported override is never deleted.
