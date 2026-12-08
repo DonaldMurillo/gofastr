@@ -3,17 +3,20 @@ summary: The CLDR 47 locale data generated into cldr_tables.gen.go by internal/c
 code:
   - core/i18n/cldr.go
   - core/i18n/cldr_tables.gen.go
+  - core/i18n/cldr_calendars.gen.go
   - core/i18n/plural.go
   - core/i18n/number.go
   - core/i18n/date.go
   - core/i18n/calendar.go
+  - core/i18n/locale_calendar.go
+  - core/i18n/locale_calendar_test.go
   - core/i18n/list.go
   - core/i18n/langname.go
   - core/i18n/internal/cldrgen/
 docs:
   - framework/docs/content/i18n.md
 on_change:
-  - A CLDR upgrade bumps cldrVersion in core/i18n/internal/cldrgen and reruns go generate ./core/i18n/, which rewrites the table and its plural samples test.
+  - A CLDR upgrade bumps cldrVersion in core/i18n/internal/cldrgen and reruns go run ./core/i18n/internal/cldrgen from the repository root, which rewrites the locale and calendar tables and the plural samples test.
 invariants:
   - id: plural-rules-match-cldr
     rule: Every plural rule in the table puts each of CLDR's samples in its category, and a count is an integer, a finite float or a plain decimal string, anything else being no count.
@@ -60,6 +63,17 @@ invariants:
       - test: core/i18n.TestList
       - test: core/i18n.TestLanguageNameIsEndonym
       - test: core/i18n.TestLanguageNameSplitsRegionTwins
+  - id: calendar-dates-and-months-agree
+    rule: Date patterns, date-time joins and calendar arithmetic use the request's calendar through catalog fallback. A supported Unicode override takes precedence over the regional default.
+    enforced_by:
+      - test: core/i18n.TestLocaleCalendarMonthAndDate
+      - test: core/i18n.TestCalendarForTagLength
+      - test: core/i18n.TestNegotiateRetainsCalendarOverride
+      - test: core/i18n.TestNegotiateRetainsRegionalCalendar
+      - test: core/i18n.TestNegotiatedRegionalCalendarKeepsCatalogMatch
+      - test: core/i18n.TestNegotiateRetainsLocaleCalendarWithCatalogFallback
+      - test: core/i18n.TestDateTimeUsesCalendarJoin
+      - test: core/i18n.TestCalendarYearMonthLongUsesWideMonth
 decisions:
   - id: own-cldr-table
     date: 2026-11-19
