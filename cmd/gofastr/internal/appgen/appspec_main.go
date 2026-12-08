@@ -395,7 +395,7 @@ func writeAppSpecMainStart(sb *strings.Builder, p appSpecMainPlan) {
 	sb.WriteString("\taddr, err := runtimeIsolation.Addr(getEnv(\"PORT\", \"localhost:8080\"))\n")
 	sb.WriteString("\tif err != nil {\n\t\treturn nil, \"\", err\n\t}\n")
 	sb.WriteString("\t// Banner fires via OnReady: only after auto-migrate, hooks, and the\n")
-	sb.WriteString("\t// port bind all succeeded. Printing before Main would announce a\n")
+	sb.WriteString("\t// port bind all succeeded. Printing before serving would announce a\n")
 	sb.WriteString("\t// server that may never come up.\n")
 	sb.WriteString("\tfwApp.OnReady(func(boundAddr string) {\n\t\tfmt.Printf(\"Server running at http://%s\\n\", boundAddr)\n\t})\n")
 	if p.driver == "" && p.dbURL == "" {

@@ -1,4 +1,4 @@
-//gofastr:generated generator=app kind=scaffold version=dev sum=004956797c3e9903
+//gofastr:generated generator=app kind=scaffold version=dev sum=f47a67b8bf83fd48
 
 package main
 
@@ -108,7 +108,7 @@ func buildApp() (*framework.App, string, error) {
 		return nil, "", err
 	}
 	// Banner fires via OnReady: only after auto-migrate, hooks, and the
-	// port bind all succeeded. Printing before Main would announce a
+	// port bind all succeeded. Printing before serving would announce a
 	// server that may never come up.
 	fwApp.OnReady(func(boundAddr string) {
 		fmt.Printf("Server running at http://%s\n", boundAddr)
