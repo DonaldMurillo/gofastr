@@ -64,11 +64,13 @@ invariants:
       - test: core/i18n.TestLanguageNameIsEndonym
       - test: core/i18n.TestLanguageNameSplitsRegionTwins
   - id: calendar-dates-and-months-agree
-    rule: Date patterns, date-time joins and calendar arithmetic use the selected CLDR calendar. A supported Unicode calendar override survives catalog matching and takes precedence over the regional preference.
+    rule: Date patterns, date-time joins and calendar arithmetic use the request's calendar through catalog fallback. A supported Unicode override takes precedence over the regional default.
     enforced_by:
       - test: core/i18n.TestLocaleCalendarMonthAndDate
       - test: core/i18n.TestCalendarForTagLength
       - test: core/i18n.TestNegotiateRetainsCalendarOverride
+      - test: core/i18n.TestNegotiateRetainsRegionalCalendar
+      - test: core/i18n.TestNegotiatedRegionalCalendarKeepsCatalogMatch
       - test: core/i18n.TestDateTimeUsesCalendarJoin
       - test: core/i18n.TestCalendarYearMonthLongUsesWideMonth
 decisions:
