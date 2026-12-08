@@ -33,3 +33,21 @@ func TestKitBuilderMediaWidth(t *testing.T) {
 		t.Errorf("diagnostic points to %s:%d:%d, want %s:3:27", d.File, d.Line, d.Column, kit)
 	}
 }
+
+func TestKitMediaWidthAcrossGoConcatenation(t *testing.T) {
+	const kit = "framework/ui/probe.go"
+	ds := fixture(t, map[string]string{kit: `package ui
+const fixed = "@media (max-width: " + "600px" + ") { .probe {} }"
+func adaptive(width string) string {
+	return "@media (width <= " + width + ") { .probe {} }"
+}
+const allowed = "@container (width <= " + "600px" + ") { .probe {} }"
+const named = "@media (--above-" + "md" + ") { .probe {} }"
+func builder(sheet *StyleSheet) {
+	sheet.Media("(max-width: " + "600px" + ")", func(*StyleSheet){})
+}
+`})
+	if got := rules(ds)[contracts.RuleRawMediaWidth]; got != 3 {
+		t.Fatalf("want raw width diagnostics for literal, dynamic and builder concatenations, got %d: %+v", got, ds)
+	}
+}

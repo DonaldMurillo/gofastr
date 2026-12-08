@@ -22,14 +22,14 @@ func WithComponentCSS(document render.HTML, theme style.Theme) render.HTML {
 	return render.Join(render.Raw(block), document)
 }
 
-// ComponentCSS returns the sheets of the components document renders; the host
-// still emits the theme's custom properties.
+// ComponentCSS returns the served sheets of the components document renders.
+// The host still emits the theme's custom properties.
 func ComponentCSS(document render.HTML, theme style.Theme) string {
 	var css strings.Builder
 	hash := style.ThemeHash(theme)
 	for _, name := range registry.Scan(string(document)) {
 		if entry, ok := registry.Lookup(name); ok {
-			css.WriteString(entry.CSSForHash(theme, hash))
+			css.WriteString(entry.ServedCSSForHash(theme, hash))
 			css.WriteByte('\n')
 		}
 	}

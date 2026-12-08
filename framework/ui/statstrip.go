@@ -51,6 +51,7 @@ var statStripStyle = registry.RegisterStyle("ui-stat-strip", statStripCSS)
 func statStripCSS(_ style.Theme) string {
 	return `:where([data-cui-comp="ui-stat-strip"]).fui-stat-strip {
   container: fui-stat-strip / inline-size;
+  contain-intrinsic-inline-size: 24rem;
   inline-size: 100%;
   overflow: clip;
   background: var(--color-surface);
@@ -58,7 +59,7 @@ func statStripCSS(_ style.Theme) string {
   border-radius: var(--radii-xl, 14px);
   box-shadow: var(--shadow-xs);
 }
-[data-cui-comp="ui-stat-strip"].fui-stat-strip--1 { --ui-stat-strip-columns: 1; }
+[data-cui-comp="ui-stat-strip"].fui-stat-strip--1 { --ui-stat-strip-columns: 1; contain-intrinsic-inline-size: 12rem; }
 [data-cui-comp="ui-stat-strip"] > .fui-stat-strip__grid {
   display: grid;
   grid-template-columns: repeat(var(--ui-stat-strip-columns, 1), minmax(0, 1fr));

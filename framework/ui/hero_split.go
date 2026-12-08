@@ -86,6 +86,7 @@ var heroSplitStyle = registry.RegisterStyle("ui-hero-split", heroSplitCSS)
 func heroSplitCSS(_ style.Theme) string {
 	return `[data-cui-comp="ui-hero-split"] {
   container: fui-hero-split / inline-size;
+  contain-intrinsic-inline-size: 36rem;
   inline-size: 100%;
 }
 [data-cui-comp="ui-hero-split"] > .fui-hero-split__grid {

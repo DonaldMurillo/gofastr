@@ -10,6 +10,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
 	"github.com/DonaldMurillo/gofastr/core-ui/registry"
 	"github.com/DonaldMurillo/gofastr/core-ui/runtime/minify"
+	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/i18n"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/headless"
@@ -217,12 +218,13 @@ func (r *Runner) serveCSS(w http.ResponseWriter) {
 	w.Header().Set("Cache-Control", "public, max-age=3600")
 
 	theme := r.cfg.theme()
+	hash := style.ThemeHash(theme)
 	var b strings.Builder
-	b.WriteString(theme.CSSCustomProperties())
+	b.WriteString(minify.ServedCSS(theme.CSSCustomProperties()))
 	b.WriteString("\n")
 	for _, e := range registry.All() {
-		b.WriteString(e.CSSFor(theme))
+		b.WriteString(e.ServedCSSForHash(theme, hash))
 		b.WriteString("\n")
 	}
-	_, _ = fmt.Fprint(w, minify.ServedCSS(b.String()))
+	_, _ = fmt.Fprint(w, b.String())
 }

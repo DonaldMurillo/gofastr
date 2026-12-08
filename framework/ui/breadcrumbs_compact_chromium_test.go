@@ -69,4 +69,13 @@ func TestCompactTrailStaysOneLine(t *testing.T) {
 	if got["endRight"] > got["W"] || got["pageScroll"] > got["W"] {
 		t.Errorf("the row overflows the phone: %v", got)
 	}
+	var visible int
+	if err := chromedp.Do(ctx, chromedp.EmulateViewport(1200, 800), chromedptest.EvalInto(`
+		Array.from(document.querySelectorAll('.fui-breadcrumbs__item'))
+			.filter(item => getComputedStyle(item).display !== 'none').length`, &visible)); err != nil {
+		t.Fatal(err)
+	}
+	if visible != 3 {
+		t.Errorf("wide toolbar shows %d crumbs, want all three", visible)
+	}
 }

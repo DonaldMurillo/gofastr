@@ -11,7 +11,7 @@ import (
 func TestStandaloneDocumentIncludesOnlyRenderedComponentCSS(t *testing.T) {
 	doc := render.Join(render.Raw("<!doctype html><html><head></head><body>"), Button(ButtonConfig{Label: "Save"}), render.Raw("</body></html>"))
 	out := string(WithComponentCSS(doc, style.DefaultTheme()))
-	if !strings.Contains(out, ".fui-button") || strings.Contains(out, ".fui-carousel") {
+	if !strings.Contains(out, "@layer gofastr-kit") || !strings.Contains(out, ".fui-button") || strings.Contains(out, ".fui-carousel") {
 		t.Fatalf("incorrect standalone component styles")
 	}
 	css, head, end := strings.Index(out, ".fui-button"), strings.Index(out, "<head>"), strings.Index(out, "</head>")

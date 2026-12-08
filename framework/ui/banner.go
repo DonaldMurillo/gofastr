@@ -177,6 +177,7 @@ func bannerIcon(v BannerVariant) string {
 func bannerCSS(_ style.Theme) string {
 	return `[data-cui-comp="ui-banner"] {
   container: fui-banner / inline-size;
+  contain-intrinsic-inline-size: 24rem;
   inline-size: 100%;
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto auto;
