@@ -368,12 +368,21 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Changed
 
+- **BREAKING: chromedp moves to v0.24.3 and cdproto to v0.161.1.** Both
+  have a new API, and your module builds with at least these versions, so
+  tests that call chromedp, a generated `axe_test.go` included, must be
+  ported: `chromedp.Do` runs steps, `chromedp.Run` returns a value,
+  selectors are typed, and protocol commands go through `chromedp.Call`.
+  `axetest.WaitReady` and `axetest.Prepare` now return
+  `chromedp.Action[chromedp.Void]`; run them with `chromedp.Do`.
+  `gofastr generate app` emits the new API. Chrome starts over a pipe,
+  so chromedp's websocket dependency `github.com/gobwas/ws` is gone
+  ([upgrading](framework/docs/content/upgrading.md)).
 - **`gofastr generate app` writes `main.go` ending with `framework.Main`.**
   The built binary now runs `./app migrate` (auto-migrate and seeds, then
   exit without serving), like a `gofastr init` project. A generated
   `main.go` from an earlier release keeps calling `Start` until it is
   regenerated or edited by hand.
-
 - **`gofastr deploy` builds for 32-bit ARM servers** (`armv6l`,
   `armv7l`, `armv8l`), so it covers every Raspberry Pi
   ([deploy](framework/docs/content/deploy.md)).

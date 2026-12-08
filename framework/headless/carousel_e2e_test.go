@@ -15,6 +15,7 @@ import (
 	"github.com/chromedp/chromedp"
 
 	"github.com/DonaldMurillo/gofastr/core/render"
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 )
 
 const carouselLoaded = `!!(window.__gofastr && window.__gofastr.loadedModules && window.__gofastr.loadedModules['headless-carousel'])`
@@ -29,7 +30,7 @@ func carouselHTML(id string, n int, loop bool) render.HTML {
 
 func carouselCurrent(ctx context.Context, id string) int {
 	var cur int
-	_ = chromedp.Run(ctx, chromedp.Evaluate(
+	_ = chromedp.Do(ctx, chromedptest.EvalInto(
 		`(() => { const root = document.getElementById('`+id+`');
 			const slides = root.querySelectorAll('[data-hui-carousel-track] > [aria-label]');
 			for (let i = 0; i < slides.length; i++) if (slides[i].getAttribute('aria-current') === 'true') return i;
@@ -47,7 +48,7 @@ func TestE2E_CarouselControlsAndStatus(t *testing.T) {
 	}
 	click := func(sel string) {
 		t.Helper()
-		if err := chromedp.Run(ctx, chromedp.Click(sel, chromedp.ByQuery)); err != nil {
+		if err := chromedp.Do(ctx, chromedp.Click(chromedp.CSS(sel))); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -59,7 +60,7 @@ func TestE2E_CarouselControlsAndStatus(t *testing.T) {
 		t.Fatal("Next did not step to the second slide")
 	}
 	var status string
-	if err := chromedp.Run(ctx, chromedp.Evaluate(
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(
 		`document.querySelector('#ctl [data-hui-carousel-track]').getAttribute('data-hui-carousel-status')`, &status)); err != nil {
 		t.Fatal(err)
 	}
@@ -93,9 +94,9 @@ func TestE2E_CarouselLoopsAtTheEnds(t *testing.T) {
 	if !pollTrue(ctx, carouselLoaded) {
 		t.Fatal("the module never loaded")
 	}
-	if err := chromedp.Run(ctx,
-		chromedp.Click(`#loop [data-hui-carousel-next]`, chromedp.ByQuery),
-		chromedp.Click(`#loop [data-hui-carousel-next]`, chromedp.ByQuery),
+	if err := chromedp.Do(ctx,
+		chromedp.Click(chromedp.CSS(`#loop [data-hui-carousel-next]`)),
+		chromedp.Click(chromedp.CSS(`#loop [data-hui-carousel-next]`)),
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -114,16 +115,16 @@ func TestE2E_CarouselKeyboardAndRTL(t *testing.T) {
 	}
 	key := func(k string) {
 		t.Helper()
-		if err := chromedp.Run(ctx,
-			chromedp.Evaluate(`document.querySelector('#kb [data-hui-carousel-track]').focus()`, nil),
-			chromedp.Evaluate(`document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'`+k+`',bubbles:true,cancelable:true}))`, nil),
+		if err := chromedp.Do(ctx,
+			chromedp.Evaluate[chromedp.Void](`document.querySelector('#kb [data-hui-carousel-track]').focus()`),
+			chromedp.Evaluate[chromedp.Void](`document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'`+k+`',bubbles:true,cancelable:true}))`),
 		); err != nil {
 			t.Fatal(err)
 		}
 	}
 	isCur := func(i int) bool {
 		var ok bool
-		_ = chromedp.Run(ctx, chromedp.Evaluate(
+		_ = chromedp.Do(ctx, chromedptest.EvalInto(
 			`document.querySelectorAll('#kb [data-hui-carousel-track] > [aria-label]')[`+string(rune('0'+i))+`].getAttribute('aria-current') === 'true'`, &ok))
 		return ok
 	}
@@ -153,11 +154,11 @@ func TestE2E_CarouselInsertedAfterLoadIsArmed(t *testing.T) {
 	if !pollTrue(ctx, carouselLoaded) {
 		t.Fatal("the module never loaded")
 	}
-	if err := chromedp.Run(ctx, chromedp.Evaluate(
-		`(() => { const d = document.createElement('div'); d.innerHTML = `+jsCarousel("late", 2)+`; document.body.appendChild(d.firstElementChild); return true; })()`, nil)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](
+		`(() => { const d = document.createElement('div'); d.innerHTML = `+jsCarousel("late", 2)+`; document.body.appendChild(d.firstElementChild); return true; })()`)); err != nil {
 		t.Fatal(err)
 	}
-	if err := chromedp.Run(ctx, chromedp.Click(`#late [data-hui-carousel-next]`, chromedp.ByQuery)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Click(chromedp.CSS(`#late [data-hui-carousel-next]`))); err != nil {
 		t.Fatal(err)
 	}
 	if !pollTrue(ctx, `document.querySelectorAll('#late [data-hui-carousel-track] > [aria-label]')[1].getAttribute('aria-current') === 'true'`) {
@@ -188,12 +189,12 @@ func TestE2E_CarouselDetachClearsItsTimer(t *testing.T) {
 	if !pollTrue(ctx, `document.querySelectorAll('#rot-gone [data-hui-carousel-track] > [aria-label]')[1].getAttribute('aria-current') === 'true'`) {
 		t.Fatal("the 300ms carousel did not advance — no live timer to clear")
 	}
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`(() => {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`(() => {
 		window.__clearSpy = [];
 		const orig = window.clearInterval;
 		window.clearInterval = function (id) { window.__clearSpy.push(id); return orig.call(window, id); };
 		document.getElementById('rot-gone').remove();
-	})()`, nil)); err != nil {
+	})()`)); err != nil {
 		t.Fatal(err)
 	}
 	if !pollTrue(ctx, `window.__clearSpy.length >= 1`) {
@@ -201,8 +202,8 @@ func TestE2E_CarouselDetachClearsItsTimer(t *testing.T) {
 	}
 	// The survivor still rotates: reset it to its first slide and wait
 	// past a cadence. Only a live interval can advance it again.
-	if err := chromedp.Run(ctx, chromedp.Evaluate(
-		`document.querySelector('#rot-stays [data-hui-carousel-goto="0"]').click()`, nil)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](
+		`document.querySelector('#rot-stays [data-hui-carousel-goto="0"]').click()`)); err != nil {
 		t.Fatal(err)
 	}
 	if !pollTrue(ctx, `document.querySelectorAll('#rot-stays [data-hui-carousel-track] > [aria-label]')[1].getAttribute('aria-current') === 'true'`) {
@@ -234,7 +235,7 @@ func TestE2E_CarouselRotationAdvancesAndPauses(t *testing.T) {
 	cur := func(id string) func() bool {
 		return func() bool {
 			var ok bool
-			_ = chromedp.Run(ctx, chromedp.Evaluate(
+			_ = chromedp.Do(ctx, chromedptest.EvalInto(
 				`document.querySelectorAll('#`+id+` [data-hui-carousel-track] > [aria-label]')[1].getAttribute('aria-current') === 'true'`, &ok))
 			return ok
 		}
@@ -247,7 +248,7 @@ func TestE2E_CarouselRotationAdvancesAndPauses(t *testing.T) {
 	// immediate read, no polling — a poll would wait out the cadence
 	// and see a legitimate tick.
 	var slowStepped bool
-	_ = chromedp.Run(ctx, chromedp.Evaluate(
+	_ = chromedp.Do(ctx, chromedptest.EvalInto(
 		`document.querySelectorAll('#rot-slow [data-hui-carousel-track] > [aria-label]')[1].getAttribute('aria-current') === 'true'`, &slowStepped))
 	if slowStepped {
 		t.Fatal("the 4000ms carousel stepped when the 300ms one did — one timer per carousel, not a shared sweep")
@@ -257,15 +258,15 @@ func TestE2E_CarouselRotationAdvancesAndPauses(t *testing.T) {
 	// number of times in the wait lands back on slide 0 and looks paused.
 	steps := func() int {
 		var n int
-		_ = chromedp.Run(ctx, chromedp.Evaluate(`window.__rotSteps`, &n))
+		_ = chromedp.Do(ctx, chromedptest.EvalInto(`window.__rotSteps`, &n))
 		return n
 	}
 	// Focus inside the fast carousel pauses it. One script resets to
 	// slide 0, focuses the track and starts counting, so no unpaused gap
 	// sits between the steps.
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`document.querySelector('#rot-fast [data-hui-carousel-goto="0"]').click();
-			document.querySelector('#rot-fast [data-hui-carousel-track]').focus();`+countRotStepsJS, nil),
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](`document.querySelector('#rot-fast [data-hui-carousel-goto="0"]').click();
+			document.querySelector('#rot-fast [data-hui-carousel-track]').focus();`+countRotStepsJS),
 		chromedp.Sleep(1100*1e6),
 	); err != nil {
 		t.Fatal(err)
@@ -277,9 +278,9 @@ func TestE2E_CarouselRotationAdvancesAndPauses(t *testing.T) {
 	// focus pause: the other order leaves a gap of one CDP round trip in
 	// which the carousel is legitimately unpaused, and under load that
 	// gap outlasts the 300ms interval.
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		emulateReducedMotion(),
-		chromedp.Evaluate(`document.activeElement.blur();`+countRotStepsJS, nil),
+		chromedp.Evaluate[chromedp.Void](`document.activeElement.blur();`+countRotStepsJS),
 		chromedp.Sleep(1100*1e6),
 	); err != nil {
 		t.Fatal(err)
@@ -304,11 +305,9 @@ const countRotStepsJS = `
 })();`
 
 // emulateReducedMotion sets the media emulation for the tab.
-func emulateReducedMotion() chromedp.Action {
-	return chromedp.ActionFunc(func(ctx context.Context) error {
+func emulateReducedMotion() chromedp.Action[chromedp.Void] {
+	return chromedp.Func(func(ctx context.Context, _ *chromedp.Target) error {
 		feat := &emulation.MediaFeature{Name: "prefers-reduced-motion", Value: "reduce"}
-		return emulation.SetEmulatedMedia().
-			WithFeatures([]*emulation.MediaFeature{feat}).
-			Do(ctx)
+		return chromedp.Do(ctx, chromedptest.Send(emulation.SetEmulatedMedia, emulation.SetEmulatedMediaParams{Features: []*emulation.MediaFeature{feat}}))
 	})
 }

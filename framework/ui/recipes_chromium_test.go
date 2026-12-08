@@ -92,7 +92,54 @@ type recipeSnapshot struct {
 //     viewport bottom, and main is centered at the page measure.
 func TestRecipeShapesKeepTheFrameGuarantees(t *testing.T) {
 	site := app.NewApp("Frame recipes")
+	for path, body := range recipePages(t) {
+		site.RegisterScreen(app.NewScreen(path, app.NewStaticComponent(body)), nil)
+	}
 
+	host := uihost.New(site)
+	fw := framework.NewApp()
+	fw.Use(host.RouteMatchMiddleware())
+	fw.Mount(host)
+	if err := fw.InitPlugins(); err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(fw.Router())
+	defer srv.Close()
+	ctx := chromedptest.Context(t)
+
+	snapshot := func(path string, width, height int64, sels []string, cols []string) recipeSnapshot {
+		t.Helper()
+		return recipeSnapshotAt(t, ctx, srv.URL, path, width, height, sels, cols)
+	}
+
+	// Tracker at 1280: the document does not scroll, each column does,
+	// and the header band's height is the token the row subtracts.
+	t.Run("tracker/viewport-scroll", func(t *testing.T) {
+		cols := []string{`.fui-content-row__nav`, `.fui-content-row main`, `.fui-content-row__aside`}
+		s := snapshot("/tracker", 1280, 800, nil, cols)
+		checkTrackerScroll(t, s)
+	})
+
+	// Meridian at both sizes: a short page's footer anchors to the
+	// viewport bottom; main's content starts on the header brand's
+	// edge (the page container and the bands share one measure and one
+	// gutter), and Pad keeps the first block off the header's rule.
+	for _, sz := range [][2]int64{{1280, 800}, {390, 844}} {
+		w, h := sz[0], sz[1]
+		t.Run(fmt.Sprintf("meridian/%d", w), func(t *testing.T) {
+			brand := `header[role="banner"] a[href="/"]`
+			heading := `#main-content main h1`
+			s := snapshot("/meridian", w, h, []string{`#main-content main`, `footer[role="contentinfo"]`, brand, heading, `header[role="banner"]`}, nil)
+			checkMeridianFrame(t, s, h, brand, heading)
+		})
+	}
+
+}
+
+// recipePages renders the tracker and meridian recipes, each with
+// enough content to test the frame.
+func recipePages(t *testing.T) map[string]render.HTML {
+	t.Helper()
 	// ── shared content ─────────────────────────────────────────────
 	navCfg := ui.SidebarConfig{
 		NavLabel: "Primary", DrawerTitle: "Acme Tracker",
@@ -148,101 +195,89 @@ func TestRecipeShapesKeepTheFrameGuarantees(t *testing.T) {
 		"/meridian": meridianRecipe(
 			meridianHeader, meridianMain, meridianFooter),
 	}
-	for path, body := range pages {
-		site.RegisterScreen(app.NewScreen(path, app.NewStaticComponent(body)), nil)
+	return pages
+}
+
+// recipeSnapshotJS is the page JS that measures the regions sels name
+// and reports whether each column cols names scrolls.
+func recipeSnapshotJS(sels, cols []string) string {
+	js := `(()=>{const q=s=>document.querySelector(s);const r=e=>{if(!e)return null;const b=e.getBoundingClientRect();return [b.x,b.y,b.width,b.height]};const out={regions:{`
+	for i, s := range sels {
+		if i > 0 {
+			js += ","
+		}
+		js += fmt.Sprintf("%q:r(q(%q))", s, s)
 	}
-
-	host := uihost.New(site)
-	fw := framework.NewApp()
-	fw.Use(host.RouteMatchMiddleware())
-	fw.Mount(host)
-	if err := fw.InitPlugins(); err != nil {
-		t.Fatal(err)
+	js += `},docScroll:document.documentElement.scrollHeight,docView:document.documentElement.clientHeight,`
+	js += `headerH:(()=>{const h=q('header[role="banner"]');return h?h.getBoundingClientRect().height:null})(),`
+	js += `token:getComputedStyle(document.documentElement).getPropertyValue('--size-header-height').trim(),cols:[`
+	for j, s := range cols {
+		if j > 0 {
+			js += ","
+		}
+		js += fmt.Sprintf(`(()=>{const e=q(%q);return e?e.scrollHeight>e.clientHeight:null})()`, s)
 	}
-	srv := httptest.NewServer(fw.Router())
-	defer srv.Close()
-	ctx := chromedptest.Context(t)
+	js += `]};return JSON.stringify(out)})()`
+	return js
+}
 
-	snapshot := func(path string, width, height int64, sels []string, cols []string) recipeSnapshot {
-		t.Helper()
-		js := `(()=>{const q=s=>document.querySelector(s);const r=e=>{if(!e)return null;const b=e.getBoundingClientRect();return [b.x,b.y,b.width,b.height]};const out={regions:{`
-		for i, s := range sels {
-			if i > 0 {
-				js += ","
-			}
-			js += fmt.Sprintf("%q:r(q(%q))", s, s)
-		}
-		js += `},docScroll:document.documentElement.scrollHeight,docView:document.documentElement.clientHeight,`
-		js += `headerH:(()=>{const h=q('header[role="banner"]');return h?h.getBoundingClientRect().height:null})(),`
-		js += `token:getComputedStyle(document.documentElement).getPropertyValue('--size-header-height').trim(),cols:[`
-		for j, s := range cols {
-			if j > 0 {
-				js += ","
-			}
-			js += fmt.Sprintf(`(()=>{const e=q(%q);return e?e.scrollHeight>e.clientHeight:null})()`, s)
-		}
-		js += `]};return JSON.stringify(out)})()`
-		var raw string
-		if err := chromedp.Run(ctx,
-			chromedp.EmulateViewport(width, height),
-			chromedp.Navigate(srv.URL+path),
-			chromedp.Poll(`!!window.__gofastr`, nil),
-			chromedp.Evaluate(js, &raw),
-		); err != nil {
-			t.Fatalf("chromedp (%s at %d): %v", path, width, err)
-		}
-		var snap recipeSnapshot
-		if err := json.Unmarshal([]byte(raw), &snap); err != nil {
-			t.Fatalf("snapshot decode (%s): %v", path, err)
-		}
-		return snap
+// recipeSnapshotAt loads path from the server at base in a width by
+// height viewport and measures it.
+func recipeSnapshotAt(t *testing.T, ctx context.Context, base, path string, width, height int64, sels, cols []string) recipeSnapshot {
+	t.Helper()
+	js := recipeSnapshotJS(sels, cols)
+	var raw string
+	if err := chromedp.Do(ctx,
+		chromedp.EmulateViewport(width, height),
+		chromedp.Navigate(base+path),
+		chromedp.Poll[chromedp.Void](`!!window.__gofastr`),
+		chromedptest.EvalInto(js, &raw),
+	); err != nil {
+		t.Fatalf("chromedp (%s at %d): %v", path, width, err)
 	}
-
-	// Tracker at 1280: the document does not scroll, each column does,
-	// and the header band's height is the token the row subtracts.
-	t.Run("tracker/viewport-scroll", func(t *testing.T) {
-		cols := []string{`.fui-content-row__nav`, `.fui-content-row main`, `.fui-content-row__aside`}
-		s := snapshot("/tracker", 1280, 800, nil, cols)
-		if s.DocScroll > s.DocView+1 {
-			t.Errorf("document should not scroll at 1280 (scrollHeight=%v clientHeight=%v)", s.DocScroll, s.DocView)
-		}
-		for i, scrolls := range s.Cols {
-			if !scrolls {
-				t.Errorf("column %d should scroll on its own at 1280", i)
-			}
-		}
-	})
-
-	// Meridian at both sizes: a short page's footer anchors to the
-	// viewport bottom; main's content starts on the header brand's
-	// edge (the page container and the bands share one measure and one
-	// gutter), and Pad keeps the first block off the header's rule.
-	for _, sz := range [][2]int64{{1280, 800}, {390, 844}} {
-		w, h := sz[0], sz[1]
-		t.Run(fmt.Sprintf("meridian/%d", w), func(t *testing.T) {
-			brand := `header[role="banner"] a[href="/"]`
-			heading := `#main-content main h1`
-			s := snapshot("/meridian", w, h, []string{`#main-content main`, `footer[role="contentinfo"]`, brand, heading, `header[role="banner"]`}, nil)
-			foot := s.Regions[`footer[role="contentinfo"]`]
-			if foot == nil {
-				t.Fatal("footer missing")
-			}
-			if foot.Y+foot.H < float64(h)-1 {
-				t.Errorf("footer should sit at the viewport bottom, got bottom=%v (viewport %d)", foot.Y+foot.H, h)
-			}
-			b, h1, hdr := s.Regions[brand], s.Regions[heading], s.Regions[`header[role="banner"]`]
-			if b == nil || h1 == nil || hdr == nil {
-				t.Fatalf("brand=%v h1=%v header=%v", b, h1, hdr)
-			}
-			if d := h1.X - b.X; d > 1 || d < -1 {
-				t.Errorf("main's content should start on the header brand's edge: h1 x=%v, brand x=%v", h1.X, b.X)
-			}
-			if gap := h1.Y - (hdr.Y + hdr.H); gap < 40 {
-				t.Errorf("Pad should keep the first block at least 40px under the header, got %v", gap)
-			}
-		})
+	var snap recipeSnapshot
+	if err := json.Unmarshal([]byte(raw), &snap); err != nil {
+		t.Fatalf("snapshot decode (%s): %v", path, err)
 	}
+	return snap
+}
 
+// checkTrackerScroll checks that the tracker's document does not scroll
+// and that each of its columns does.
+func checkTrackerScroll(t *testing.T, s recipeSnapshot) {
+	t.Helper()
+	if s.DocScroll > s.DocView+1 {
+		t.Errorf("document should not scroll at 1280 (scrollHeight=%v clientHeight=%v)", s.DocScroll, s.DocView)
+	}
+	for i, scrolls := range s.Cols {
+		if !scrolls {
+			t.Errorf("column %d should scroll on its own at 1280", i)
+		}
+	}
+}
+
+// checkMeridianFrame checks, in a viewport h tall, that meridian's
+// footer sits at the viewport bottom and that main's heading starts on
+// the brand's edge and at least 40px under the header.
+func checkMeridianFrame(t *testing.T, s recipeSnapshot, h int64, brand, heading string) {
+	t.Helper()
+	foot := s.Regions[`footer[role="contentinfo"]`]
+	if foot == nil {
+		t.Fatal("footer missing")
+	}
+	if foot.Y+foot.H < float64(h)-1 {
+		t.Errorf("footer should sit at the viewport bottom, got bottom=%v (viewport %d)", foot.Y+foot.H, h)
+	}
+	b, h1, hdr := s.Regions[brand], s.Regions[heading], s.Regions[`header[role="banner"]`]
+	if b == nil || h1 == nil || hdr == nil {
+		t.Fatalf("brand=%v h1=%v header=%v", b, h1, hdr)
+	}
+	if d := h1.X - b.X; d > 1 || d < -1 {
+		t.Errorf("main's content should start on the header brand's edge: h1 x=%v, brand x=%v", h1.X, b.X)
+	}
+	if gap := h1.Y - (hdr.Y + hdr.H); gap < 40 {
+		t.Errorf("Pad should keep the first block at least 40px under the header, got %v", gap)
+	}
 }
 
 // The aside releases its width when it holds only an empty outlet —
@@ -267,11 +302,11 @@ func TestAsideReleasesEmptyOutlet(t *testing.T) {
 	defer srv.Close()
 	ctx := chromedptest.Context(t)
 	var display string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.EmulateViewport(1280, 800),
 		chromedp.Navigate(srv.URL+"/recipe"),
-		chromedp.Poll(`!!window.__gofastr`, nil),
-		chromedp.Evaluate(`getComputedStyle(document.querySelector('aside[aria-label="Context"]')).display`, &display),
+		chromedp.Poll[chromedp.Void](`!!window.__gofastr`),
+		chromedptest.EvalInto(`getComputedStyle(document.querySelector('aside[aria-label="Context"]')).display`, &display),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
@@ -313,11 +348,11 @@ func TestRowUnderHeaderHasNoDeadScroll(t *testing.T) {
 	var got struct {
 		Scroll, View, FooterTop, FooterBottom, NavBottom float64
 	}
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.EmulateViewport(1280, 800),
 		chromedp.Navigate(srv.URL+"/row"),
-		chromedp.Poll(`!!window.__gofastr`, nil),
-		chromedp.Evaluate(`(() => {
+		chromedp.Poll[chromedp.Void](`!!window.__gofastr`),
+		chromedptest.EvalInto(`(() => {
 			const f = document.querySelector('footer[role="contentinfo"]').getBoundingClientRect();
 			const n = document.querySelector('.fui-content-row__nav').getBoundingClientRect();
 			return {Scroll: document.documentElement.scrollHeight, View: document.documentElement.clientHeight,

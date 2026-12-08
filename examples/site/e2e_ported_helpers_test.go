@@ -19,6 +19,7 @@ import (
 	"github.com/chromedp/chromedp"
 
 	"github.com/DonaldMurillo/gofastr/framework/testkit/axetest"
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 )
 
 // startE2EServer boots site against an httptest server and returns the base
@@ -51,7 +52,7 @@ func (c *consoleSink) hasErrors() []string {
 // listenConsoleErrors subscribes to runtime console events and records
 // error-level lines. Call once per browser context.
 func listenConsoleErrors(browserCtx context.Context, sink *consoleSink) {
-	chromedp.ListenTarget(browserCtx, func(ev any) {
+	chromedp.Listen(browserCtx, func(ev any) {
 		if e, ok := ev.(*runtime.EventConsoleAPICalled); ok && e.Type == "error" {
 			parts := make([]string, 0, len(e.Args))
 			for _, a := range e.Args {
@@ -68,7 +69,7 @@ func listenConsoleErrors(browserCtx context.Context, sink *consoleSink) {
 // the load event fired, fonts loaded, the runtime booted, no client
 // navigation is in flight and every runtime module the page requested has
 // registered. It fails naming the unmet condition after 10s.
-func pageReady() chromedp.Action { return axetest.WaitReady() }
+func pageReady() chromedp.Action[chromedp.Void] { return axetest.WaitReady() }
 
 // waitForTimeout bounds waitFor. Generous next to what any condition in
 // this suite needs (tens of milliseconds), small next to the 45s tab
@@ -81,13 +82,13 @@ const waitForTimeout = 10 * time.Second
 // as false. After waitForTimeout it fails with the expression and the last
 // evaluation error, never by hanging until the tab deadline. The loop runs
 // in Go, so a throttled tab's timers cannot stretch it.
-func waitFor(js string) chromedp.Action {
-	return chromedp.ActionFunc(func(ctx context.Context) error {
+func waitFor(js string) chromedp.Action[chromedp.Void] {
+	return chromedp.Func(func(ctx context.Context, _ *chromedp.Target) error {
 		deadline := time.Now().Add(waitForTimeout)
 		var lastErr error
 		for {
 			var ok bool
-			err := chromedp.Evaluate(js, &ok).Do(ctx)
+			err := chromedp.Do(ctx, chromedptest.EvalInto(js, &ok))
 			if err == nil && ok {
 				return nil
 			}

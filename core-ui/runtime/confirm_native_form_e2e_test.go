@@ -51,14 +51,14 @@ func TestConfirmNativeFormCancelBlocks(t *testing.T) {
 
 	ctx := chromedptest.Context(t)
 	var confirmCalls int
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/"),
-		chromedp.WaitVisible(`#b`, chromedp.ByID),
-		chromedp.Evaluate(confirmStubJS(false), nil),
-		chromedp.Click(`#b`, chromedp.ByID),
+		chromedp.WaitVisible(chromedp.ID(`b`)),
+		chromedp.Evaluate[chromedp.Void](confirmStubJS(false)),
+		chromedp.Click(chromedp.ID(`b`)),
 		// Give an ungated submit time to land before counting.
 		chromedp.Sleep(700*time.Millisecond),
-		chromedp.Evaluate(`window.__confirmCalls`, &confirmCalls),
+		chromedptest.EvalInto(`window.__confirmCalls`, &confirmCalls),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
@@ -87,13 +87,13 @@ func TestConfirmNativeFormAcceptSubmits(t *testing.T) {
 	})
 
 	ctx := chromedptest.Context(t)
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/"),
-		chromedp.WaitVisible(`#b`, chromedp.ByID),
-		chromedp.Evaluate(confirmStubJS(true), nil),
+		chromedp.WaitVisible(chromedp.ID(`b`)),
+		chromedp.Evaluate[chromedp.Void](confirmStubJS(true)),
 		// The native submit navigates; wait for the response page.
-		chromedp.Click(`#b`, chromedp.ByID),
-		chromedp.WaitVisible(`#done`, chromedp.ByID),
+		chromedp.Click(chromedp.ID(`b`)),
+		chromedp.WaitVisible(chromedp.ID(`done`)),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
@@ -115,14 +115,14 @@ func driveConfirmFixture(t *testing.T, accept bool, formBody string, routes map[
 	ctx := chromedptest.Context(t)
 	var confirmCalls int
 	var confirmMsgs []string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/"),
-		chromedp.WaitVisible(`#b`, chromedp.ByID),
-		chromedp.Evaluate(confirmStubJS(accept), nil),
-		chromedp.Click(`#b`, chromedp.ByID),
+		chromedp.WaitVisible(chromedp.ID(`b`)),
+		chromedp.Evaluate[chromedp.Void](confirmStubJS(accept)),
+		chromedp.Click(chromedp.ID(`b`)),
 		chromedp.Sleep(700*time.Millisecond),
-		chromedp.Evaluate(`window.__confirmCalls`, &confirmCalls),
-		chromedp.Evaluate(`window.__confirmMsgs`, &confirmMsgs),
+		chromedptest.EvalInto(`window.__confirmCalls`, &confirmCalls),
+		chromedptest.EvalInto(`window.__confirmMsgs`, &confirmMsgs),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
@@ -262,13 +262,13 @@ func TestConfirmWidgetPlainFormGated(t *testing.T) {
 
 	ctx := chromedptest.Context(t)
 	var confirmCalls int
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/"),
-		chromedp.WaitVisible(`#b`, chromedp.ByID),
-		chromedp.Evaluate(confirmStubJS(false), nil),
-		chromedp.Click(`#b`, chromedp.ByID),
+		chromedp.WaitVisible(chromedp.ID(`b`)),
+		chromedp.Evaluate[chromedp.Void](confirmStubJS(false)),
+		chromedp.Click(chromedp.ID(`b`)),
 		chromedp.Sleep(700*time.Millisecond),
-		chromedp.Evaluate(`window.__confirmCalls`, &confirmCalls),
+		chromedptest.EvalInto(`window.__confirmCalls`, &confirmCalls),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}

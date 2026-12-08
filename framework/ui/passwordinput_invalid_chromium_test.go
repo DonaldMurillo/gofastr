@@ -11,6 +11,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/headless"
 	"github.com/DonaldMurillo/gofastr/framework/ui"
 	"github.com/DonaldMurillo/gofastr/framework/ui/theme"
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 )
 
 // A password field the server refuses after a submit turns red like
@@ -51,7 +52,7 @@ func TestPasswordInvalidAfterSubmitMarksShell(t *testing.T) {
 				ssr: shell("ssr"), late: shell("late"), good: shell("good"),
 			};
 		})()`
-		if err := chromedp.Run(ctx, chromedp.Evaluate(probe, &got)); err != nil {
+		if err := chromedp.Do(ctx, chromedptest.EvalInto(probe, &got)); err != nil {
 			t.Fatalf("probe: %v", err)
 		}
 		if got["ssr"] != got["danger"] {

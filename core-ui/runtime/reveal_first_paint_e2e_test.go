@@ -32,12 +32,12 @@ new MutationObserver((ms) => { for (const m of ms) if ((m.oldValue || '').split(
 	ctx := chromedptest.Context(t, chromedptest.Timeout(45*time.Second))
 	var hid []string
 	var heroClass, belowClass, insertedClass string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(url+"/"),
-		chromedp.Poll(`!!(window.__gofastr && window.__gofastr.loadedModules && window.__gofastr.loadedModules.reveal)`, nil),
-		chromedp.Evaluate(`window.__hid`, &hid),
-		chromedp.Evaluate(`document.getElementById('hero').className`, &heroClass),
-		chromedp.Evaluate(`document.getElementById('below').className`, &belowClass),
+		chromedp.Poll[chromedp.Void](`!!(window.__gofastr && window.__gofastr.loadedModules && window.__gofastr.loadedModules.reveal)`),
+		chromedptest.EvalInto(`window.__hid`, &hid),
+		chromedptest.EvalInto(`document.getElementById('hero').className`, &heroClass),
+		chromedptest.EvalInto(`document.getElementById('below').className`, &belowClass),
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -49,18 +49,18 @@ new MutationObserver((ms) => { for (const m of ms) if ((m.oldValue || '').split(
 	if belowClass != "cui-hidden" {
 		t.Errorf("below-the-fold element classes = %q, want cui-hidden until it scrolls in", belowClass)
 	}
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`document.getElementById('below').scrollIntoView(); 0`, nil),
-		chromedp.Poll(`document.getElementById('below').classList.contains('cui-revealed')`, nil),
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('below').scrollIntoView(); 0`),
+		chromedp.Poll[chromedp.Void](`document.getElementById('below').classList.contains('cui-revealed')`),
 		// Inserted content is scanned before it paints, so it keeps the
 		// entrance even when it lands in the viewport.
-		chromedp.Evaluate(`window.__hid = []; const n = document.createElement('p'); n.id = 'late'; n.setAttribute('data-cui-reveal', 'fade-in'); n.textContent = 'late'; document.getElementById('below').before(n); 0`, nil),
-		chromedp.Poll(`window.__hid.includes('late')`, nil),
-		chromedp.Poll(`document.getElementById('late').classList.contains('cui-revealed')`, nil),
-		chromedp.Evaluate(`document.getElementById('late').className`, &insertedClass),
+		chromedp.Evaluate[chromedp.Void](`window.__hid = []; const n = document.createElement('p'); n.id = 'late'; n.setAttribute('data-cui-reveal', 'fade-in'); n.textContent = 'late'; document.getElementById('below').before(n); 0`),
+		chromedp.Poll[chromedp.Void](`window.__hid.includes('late')`),
+		chromedp.Poll[chromedp.Void](`document.getElementById('late').classList.contains('cui-revealed')`),
+		chromedptest.EvalInto(`document.getElementById('late').className`, &insertedClass),
 	); err != nil {
 		var dbg string
-		_ = chromedp.Run(ctx, chromedp.Evaluate(`JSON.stringify({hid: window.__hid, below: document.getElementById('below').className, late: (document.getElementById('late')||{}).className, y: scrollY})`, &dbg))
+		_ = chromedp.Do(ctx, chromedptest.EvalInto(`JSON.stringify({hid: window.__hid, below: document.getElementById('below').className, late: (document.getElementById('late')||{}).className, y: scrollY})`, &dbg))
 		t.Fatalf("scroll-in / inserted reveal: %v (%s)", err, dbg)
 	}
 }

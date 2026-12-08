@@ -46,14 +46,14 @@ new MutationObserver(() => {
 }).observe(document.body, {childList: true, subtree: true, attributes: true});`
 	ctx := chromedptest.Context(t)
 	var atOpen string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/"),
-		chromedp.WaitVisible(`#b`, chromedp.ByID),
-		chromedp.Evaluate(watch, nil),
-		chromedp.Evaluate(confirmStubJS(true), nil),
-		chromedp.Click(`#b`, chromedp.ByID),
-		chromedp.Poll(`window.__atOpen !== null`, nil, chromedp.WithPollingTimeout(5*time.Second)),
-		chromedp.Evaluate(`window.__atOpen`, &atOpen),
+		chromedp.WaitVisible(chromedp.ID(`b`)),
+		chromedp.Evaluate[chromedp.Void](watch),
+		chromedp.Evaluate[chromedp.Void](confirmStubJS(true)),
+		chromedp.Click(chromedp.ID(`b`)),
+		chromedp.Poll[chromedp.Void](`window.__atOpen !== null`, chromedp.WithPollingTimeout(5*time.Second)),
+		chromedptest.EvalInto(`window.__atOpen`, &atOpen),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
@@ -108,13 +108,13 @@ func TestConfirmLoadsRootScopeSheet(t *testing.T) {
 		map[string]time.Duration{"confirm-scope": 800 * time.Millisecond}, okJSON)
 	ctx := chromedptest.Context(t)
 	var atOpen string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/"),
-		chromedp.WaitVisible(`#b`, chromedp.ByID),
-		chromedp.Evaluate(atOpenJS, nil),
-		chromedp.Click(`#b`, chromedp.ByID),
-		chromedp.Poll(`window.__atOpen !== null`, nil, chromedp.WithPollingTimeout(5*time.Second)),
-		chromedp.Evaluate(`window.__atOpen`, &atOpen),
+		chromedp.WaitVisible(chromedp.ID(`b`)),
+		chromedp.Evaluate[chromedp.Void](atOpenJS),
+		chromedp.Click(chromedp.ID(`b`)),
+		chromedp.Poll[chromedp.Void](`window.__atOpen !== null`, chromedp.WithPollingTimeout(5*time.Second)),
+		chromedptest.EvalInto(`window.__atOpen`, &atOpen),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
@@ -133,15 +133,15 @@ func TestConfirmAsksOneAtATime(t *testing.T) {
 		func(w http.ResponseWriter, r *http.Request) { hits.Add(1); okJSON(w, r) })
 	ctx := chromedptest.Context(t)
 	var dialogs int
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/"),
-		chromedp.WaitVisible(`#b`, chromedp.ByID),
-		chromedp.Click(`#b`, chromedp.ByID),
-		chromedp.Click(`#b`, chromedp.ByID),
-		chromedp.Poll(`!!document.querySelector('body > dialog[open]')`, nil, chromedp.WithPollingTimeout(5*time.Second)),
+		chromedp.WaitVisible(chromedp.ID(`b`)),
+		chromedp.Click(chromedp.ID(`b`)),
+		chromedp.Click(chromedp.ID(`b`)),
+		chromedp.Poll[chromedp.Void](`!!document.querySelector('body > dialog[open]')`, chromedp.WithPollingTimeout(5*time.Second)),
 		chromedp.Sleep(300*time.Millisecond),
-		chromedp.Evaluate(`document.querySelectorAll('body > dialog').length`, &dialogs),
-		chromedp.Click(`body > dialog [data-cui-confirm-part="accept"]`, chromedp.ByQuery),
+		chromedptest.EvalInto(`document.querySelectorAll('body > dialog').length`, &dialogs),
+		chromedp.Click(chromedp.CSS(`body > dialog [data-cui-confirm-part="accept"]`)),
 		chromedp.Sleep(500*time.Millisecond),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
@@ -162,15 +162,15 @@ func TestConfirmIgnoresUnrelatedPrewarm(t *testing.T) {
 		map[string]time.Duration{"confirm-probe": 0, "slow-prewarm": 2500 * time.Millisecond}, okJSON)
 	ctx := chromedptest.Context(t)
 	var waited float64
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/"),
-		chromedp.WaitVisible(`#b`, chromedp.ByID),
+		chromedp.WaitVisible(chromedp.ID(`b`)),
 		// The prewarm link is in flight before the click.
-		chromedp.Poll(`!!document.querySelector('link[data-cui-style="slow-prewarm"]')`, nil, chromedp.WithPollingTimeout(5*time.Second)),
-		chromedp.Evaluate(atOpenJS+`;window.__clickAt = performance.now();`, nil),
-		chromedp.Click(`#b`, chromedp.ByID),
-		chromedp.Poll(`window.__atOpen !== null`, nil, chromedp.WithPollingTimeout(5*time.Second)),
-		chromedp.Evaluate(`window.__openAt - window.__clickAt`, &waited),
+		chromedp.Poll[chromedp.Void](`!!document.querySelector('link[data-cui-style="slow-prewarm"]')`, chromedp.WithPollingTimeout(5*time.Second)),
+		chromedp.Evaluate[chromedp.Void](atOpenJS+`;window.__clickAt = performance.now();`),
+		chromedp.Click(chromedp.ID(`b`)),
+		chromedp.Poll[chromedp.Void](`window.__atOpen !== null`, chromedp.WithPollingTimeout(5*time.Second)),
+		chromedptest.EvalInto(`window.__openAt - window.__clickAt`, &waited),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
@@ -188,14 +188,14 @@ func TestConfirmRemovedDialogFreesNextAsk(t *testing.T) {
 		map[string]time.Duration{"confirm-probe": 0}, okJSON)
 	ctx := chromedptest.Context(t)
 	var reopened bool
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/"),
-		chromedp.Poll(`!!(window.__gofastr && window.__gofastr.loadComponentCSS)`, nil, chromedp.WithPollingTimeout(5*time.Second)),
-		chromedp.Click(`#b`, chromedp.ByID),
-		chromedp.Poll(`!!document.querySelector('body > dialog[open]')`, nil, chromedp.WithPollingTimeout(5*time.Second)),
-		chromedp.Evaluate(`document.querySelector('body > dialog').remove()`, nil),
-		chromedp.Evaluate(`window.__gofastr.askWords({message: 'again'}); null`, nil),
-		chromedp.Poll(`!!document.querySelector('body > dialog[open]')`, &reopened, chromedp.WithPollingTimeout(5*time.Second)),
+		chromedp.Poll[chromedp.Void](`!!(window.__gofastr && window.__gofastr.loadComponentCSS)`, chromedp.WithPollingTimeout(5*time.Second)),
+		chromedp.Click(chromedp.ID(`b`)),
+		chromedp.Poll[chromedp.Void](`!!document.querySelector('body > dialog[open]')`, chromedp.WithPollingTimeout(5*time.Second)),
+		chromedp.Evaluate[chromedp.Void](`document.querySelector('body > dialog').remove()`),
+		chromedp.Evaluate[chromedp.Void](`window.__gofastr.askWords({message: 'again'}); null`),
+		chromedptest.PollInto(`!!document.querySelector('body > dialog[open]')`, &reopened, chromedp.WithPollingTimeout(5*time.Second)),
 	); err != nil {
 		t.Fatalf("the next question never opened after the first dialog was removed: %v", err)
 	}

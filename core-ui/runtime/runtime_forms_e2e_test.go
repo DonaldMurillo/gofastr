@@ -40,19 +40,19 @@ func TestFormIntercept_GETUsesClientNavigation(t *testing.T) {
 	base := startFormE2EServer(t, &recv)
 	ctx := chromedptest.Context(t)
 	var destination string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/?spa=1"),
-		chromedp.WaitVisible(`#go`, chromedp.ByID),
-		chromedp.Poll(`typeof __gofastr.navigate === 'function'`, nil),
-		chromedp.Evaluate(`(() => {
+		chromedp.WaitVisible(chromedp.ID(`go`)),
+		chromedp.Poll[chromedp.Void](`typeof __gofastr.navigate === 'function'`),
+		chromedp.Evaluate[chromedp.Void](`(() => {
 			const form = document.getElementById('f');
 			form.method = 'post'; form.action = '/wrong';
 			form.innerHTML = '<input name="q" value="arrow &amp; down"><input name="tag" value="files"><input name="tag" value="arrows"><input name="ignored" value="disabled" disabled><button id="go" type="submit" name="view" value="grid" formaction="/landing?stale=1#results" formmethod="get" formtarget="_SELF">Search</button>';
 			window.__gofastr.navigate = async path => { window.getFormDestination = path; };
-		})()`, nil),
-		chromedp.Click(`#go`, chromedp.ByID),
-		chromedp.Poll(`typeof window.getFormDestination === 'string'`, nil),
-		chromedp.Evaluate(`window.getFormDestination`, &destination),
+		})()`),
+		chromedp.Click(chromedp.ID(`go`)),
+		chromedp.Poll[chromedp.Void](`typeof window.getFormDestination === 'string'`),
+		chromedptest.EvalInto(`window.getFormDestination`, &destination),
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -164,12 +164,12 @@ func TestFormIntercept_FormEnctypeSendsFormEncoded(t *testing.T) {
 	ctx := chromedptest.Context(t)
 
 	var finalURL string
-	err := chromedp.Run(ctx,
+	err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/?enctype=application/x-www-form-urlencoded"),
-		chromedp.WaitVisible(`#go`, chromedp.ByID),
-		chromedp.Click(`#go`, chromedp.ByID),
-		chromedp.WaitVisible(`#landed`, chromedp.ByID),
-		chromedp.Location(&finalURL),
+		chromedp.WaitVisible(chromedp.ID(`go`)),
+		chromedp.Click(chromedp.ID(`go`)),
+		chromedp.WaitVisible(chromedp.ID(`landed`)),
+		chromedptest.Into(&finalURL, chromedp.Location()),
 	)
 	if err != nil {
 		t.Fatalf("chromedp: %v", err)
@@ -200,11 +200,11 @@ func submitFormE2E(t *testing.T, query string) *formRequest {
 	base := startFormE2EServer(t, &recv)
 	ctx := chromedptest.Context(t)
 
-	err := chromedp.Run(ctx,
+	err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/"+query),
-		chromedp.WaitVisible(`#go`, chromedp.ByID),
-		chromedp.Click(`#go`, chromedp.ByID),
-		chromedp.WaitVisible(`#landed`, chromedp.ByID),
+		chromedp.WaitVisible(chromedp.ID(`go`)),
+		chromedp.Click(chromedp.ID(`go`)),
+		chromedp.WaitVisible(chromedp.ID(`landed`)),
 	)
 	if err != nil {
 		t.Fatalf("chromedp: %v", err)

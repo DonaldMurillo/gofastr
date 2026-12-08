@@ -76,12 +76,12 @@ func dialogCfg(name string, escape, click bool) string {
 	return fmt.Sprintf(`{"hidden":true,"cfg":{"name":%q,"chromePath":"/chrome/%s","backdrop":true,"closeOnEscape":%t,"closeOnClick":%t}}`, name, name, escape, click)
 }
 
-func openDialog(name string) chromedp.Tasks {
-	return chromedp.Tasks{
-		chromedp.Focus(`#trigger`, chromedp.ByID),
-		chromedp.Evaluate(`window.__gofastr.openWidget('`+name+`')`, nil, chromedp.EvalAsValue),
-		chromedp.Poll(`document.activeElement?.id === '`+name+`-a'`, nil, chromedp.WithPollingTimeout(10*time.Second)),
-	}
+func openDialog(name string) chromedp.Action[chromedp.Void] {
+	return chromedp.Steps(
+		chromedp.Focus(chromedp.ID(`trigger`)),
+		chromedp.Evaluate[chromedp.Void](`window.__gofastr.openWidget('`+name+`')`, chromedp.EvalAsValue),
+		chromedp.Poll[chromedp.Void](`document.activeElement?.id === '`+name+`-a'`, chromedp.WithPollingTimeout(10*time.Second)),
+	)
 }
 
 // A default-chrome modal opens as a modal <dialog>: in the top layer, no
@@ -92,11 +92,11 @@ func TestModalWidgetOpensAsNativeDialog(t *testing.T) {
 	var got struct {
 		Modal, Backdrop, Locked bool
 	}
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(url+"/"),
-		chromedp.WaitVisible(`#ready`, chromedp.ByID),
+		chromedp.WaitVisible(chromedp.ID(`ready`)),
 		openDialog("dlg"),
-		chromedp.Evaluate(`({
+		chromedptest.EvalInto(`({
 			Modal: document.querySelector('[data-cui-widget="dlg"]').matches(':modal'),
 			Backdrop: !!document.querySelector('[data-cui-backdrop]'),
 			Locked: document.documentElement.style.overflow === 'hidden',
@@ -121,11 +121,11 @@ func TestTabBeforeFocusModuleStaysInDialog(t *testing.T) {
 	url, _ := dialogServer(t, "["+dialogCfg("dlg", true, true)+"]", map[string]string{"dlg": dialogChrome("dlg", "")})
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
 	var escaped []string
-	tabs := chromedp.Tasks{}
+	var tabs []chromedp.Action[chromedp.Void]
 	for range 5 {
-		tabs = append(tabs, chromedp.KeyEvent(kb.Tab), chromedp.ActionFunc(func(ctx context.Context) error {
+		tabs = append(tabs, chromedp.KeyEvent(kb.Tab), chromedp.Func(func(ctx context.Context, _ *chromedp.Target) error {
 			var id string
-			if err := chromedp.Evaluate(`(() => { const a = document.activeElement; return a && a.closest('main') ? a.id : ''; })()`, &id).Do(ctx); err != nil {
+			if err := chromedp.Do(ctx, chromedptest.EvalInto(`(() => { const a = document.activeElement; return a && a.closest('main') ? a.id : ''; })()`, &id)); err != nil {
 				return err
 			}
 			if id != "" {
@@ -135,12 +135,12 @@ func TestTabBeforeFocusModuleStaysInDialog(t *testing.T) {
 		}))
 	}
 	var loaded bool
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(url+"/"),
-		chromedp.WaitVisible(`#ready`, chromedp.ByID),
+		chromedp.WaitVisible(chromedp.ID(`ready`)),
 		openDialog("dlg"),
-		tabs,
-		chromedp.Evaluate(`!!window.__gofastr.loadedModules.widgetfocus`, &loaded),
+		chromedp.Steps(tabs...),
+		chromedptest.EvalInto(`!!window.__gofastr.loadedModules.widgetfocus`, &loaded),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
@@ -161,18 +161,18 @@ func TestDialogEscapeClosesWithoutFocusModule(t *testing.T) {
 	})
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
 	var closed, back, stayOpen, unlocked bool
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(url+"/"),
-		chromedp.WaitVisible(`#ready`, chromedp.ByID),
+		chromedp.WaitVisible(chromedp.ID(`ready`)),
 		openDialog("dlg"),
 		chromedp.KeyEvent(kb.Escape),
-		chromedp.Poll(`!document.querySelector('[data-cui-widget="dlg"]')`, &closed, chromedp.WithPollingTimeout(5*time.Second)),
-		chromedp.Evaluate(`document.activeElement?.id === 'trigger'`, &back),
-		chromedp.Evaluate(`document.documentElement.style.overflow === ''`, &unlocked),
+		chromedptest.PollInto(`!document.querySelector('[data-cui-widget="dlg"]')`, &closed, chromedp.WithPollingTimeout(5*time.Second)),
+		chromedptest.EvalInto(`document.activeElement?.id === 'trigger'`, &back),
+		chromedptest.EvalInto(`document.documentElement.style.overflow === ''`, &unlocked),
 		openDialog("stay"),
 		chromedp.KeyEvent(kb.Escape),
 		chromedp.Sleep(300*time.Millisecond),
-		chromedp.Evaluate(`!!document.querySelector('[data-cui-widget="stay"]')?.matches(':modal')`, &stayOpen),
+		chromedptest.EvalInto(`!!document.querySelector('[data-cui-widget="stay"]')?.matches(':modal')`, &stayOpen),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
@@ -196,27 +196,27 @@ func TestDialogBackdropClickCloses(t *testing.T) {
 	url, _ := dialogServer(t, "["+dialogCfg("dlg", true, true)+"]", map[string]string{"dlg": dialogChrome("dlg", "")})
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
 	var afterDrag, afterClick bool
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.EmulateViewport(800, 600),
 		chromedp.Navigate(url+"/"),
-		chromedp.WaitVisible(`#ready`, chromedp.ByID),
+		chromedp.WaitVisible(chromedp.ID(`ready`)),
 		openDialog("dlg"),
-		chromedp.ActionFunc(func(ctx context.Context) error {
+		chromedp.Func(func(ctx context.Context, _ *chromedp.Target) error {
 			var r struct{ X, Y float64 }
-			if err := chromedp.Evaluate(`(() => { const b = document.getElementById('dlg-a').getBoundingClientRect(); return {X: b.x + 2, Y: b.y + 2}; })()`, &r).Do(ctx); err != nil {
+			if err := chromedp.Do(ctx, chromedptest.EvalInto(`(() => { const b = document.getElementById('dlg-a').getBoundingClientRect(); return {X: b.x + 2, Y: b.y + 2}; })()`, &r)); err != nil {
 				return err
 			}
-			return chromedp.Tasks{
+			return chromedp.Do(ctx,
 				chromedp.MouseEvent("mousePressed", r.X, r.Y, chromedp.ButtonLeft, chromedp.ClickCount(1)),
 				chromedp.MouseEvent("mouseMoved", 5, 5, chromedp.ButtonLeft),
 				chromedp.MouseEvent("mouseReleased", 5, 5, chromedp.ButtonLeft, chromedp.ClickCount(1)),
-			}.Do(ctx)
+			)
 		}),
 		chromedp.Sleep(200*time.Millisecond),
-		chromedp.Evaluate(`!!document.querySelector('[data-cui-widget="dlg"]')`, &afterDrag),
+		chromedptest.EvalInto(`!!document.querySelector('[data-cui-widget="dlg"]')`, &afterDrag),
 		chromedp.MouseClickXY(5, 5),
 		chromedp.Sleep(300*time.Millisecond),
-		chromedp.Evaluate(`!!document.querySelector('[data-cui-widget="dlg"]')`, &afterClick),
+		chromedptest.EvalInto(`!!document.querySelector('[data-cui-widget="dlg"]')`, &afterClick),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
@@ -239,26 +239,26 @@ func TestPanelOverDialogMountsInside(t *testing.T) {
 	free()
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
 	var inside, clickable, popEsc, dlgOpen, outBody bool
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(url+"/"),
-		chromedp.WaitVisible(`#ready`, chromedp.ByID),
+		chromedp.WaitVisible(chromedp.ID(`ready`)),
 		openDialog("dlg"),
-		chromedp.Evaluate(`window.__gofastr.openWidget('pop')`, nil, chromedp.EvalAsValue),
-		chromedp.WaitVisible(`#pop-btn`, chromedp.ByID),
-		chromedp.Evaluate(`document.querySelector('[data-cui-widget="dlg"]').contains(document.getElementById('pop-btn'))`, &inside),
-		chromedp.Evaluate(`(() => { const b = document.getElementById('pop-btn').getBoundingClientRect(); return document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2)?.id === 'pop-btn'; })()`, &clickable),
+		chromedp.Evaluate[chromedp.Void](`window.__gofastr.openWidget('pop')`, chromedp.EvalAsValue),
+		chromedp.WaitVisible(chromedp.ID(`pop-btn`)),
+		chromedptest.EvalInto(`document.querySelector('[data-cui-widget="dlg"]').contains(document.getElementById('pop-btn'))`, &inside),
+		chromedptest.EvalInto(`(() => { const b = document.getElementById('pop-btn').getBoundingClientRect(); return document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2)?.id === 'pop-btn'; })()`, &clickable),
 		// Escape closes the panel above the modal, and only the panel.
-		chromedp.Poll(`!!window.__gofastr.loadedModules.widgetfocus`, nil, chromedp.WithPollingTimeout(10*time.Second)),
-		chromedp.Focus(`#pop-btn`, chromedp.ByID),
+		chromedp.Poll[chromedp.Void](`!!window.__gofastr.loadedModules.widgetfocus`, chromedp.WithPollingTimeout(10*time.Second)),
+		chromedp.Focus(chromedp.ID(`pop-btn`)),
 		chromedp.KeyEvent(kb.Escape),
 		chromedp.Sleep(300*time.Millisecond),
-		chromedp.Evaluate(`!document.querySelector('[data-cui-widget="pop"]')`, &popEsc),
-		chromedp.Evaluate(`!!document.querySelector('[data-cui-widget="dlg"]')?.matches(':modal')`, &dlgOpen),
+		chromedptest.EvalInto(`!document.querySelector('[data-cui-widget="pop"]')`, &popEsc),
+		chromedptest.EvalInto(`!!document.querySelector('[data-cui-widget="dlg"]')?.matches(':modal')`, &dlgOpen),
 		// Reopen the panel, close the modal under it: the panel lands in <body>.
-		chromedp.Evaluate(`window.__gofastr.openWidget('pop')`, nil, chromedp.EvalAsValue),
-		chromedp.WaitVisible(`#pop-btn`, chromedp.ByID),
-		chromedp.Evaluate(`window.__gofastr.closeWidget('dlg')`, nil),
-		chromedp.Evaluate(`document.querySelector('[data-cui-widget="pop"]')?.parentElement === document.body`, &outBody),
+		chromedp.Evaluate[chromedp.Void](`window.__gofastr.openWidget('pop')`, chromedp.EvalAsValue),
+		chromedp.WaitVisible(chromedp.ID(`pop-btn`)),
+		chromedp.Evaluate[chromedp.Void](`window.__gofastr.closeWidget('dlg')`),
+		chromedptest.EvalInto(`document.querySelector('[data-cui-widget="pop"]')?.parentElement === document.body`, &outBody),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
@@ -299,24 +299,24 @@ func TestStackedDialogsCloseOneAtATime(t *testing.T) {
 			BOnTop: !!r && !!document.elementFromPoint(r.x + 2, r.y + 2)?.closest('[data-cui-widget="b"]'),
 			Locked: document.documentElement.style.overflow === 'hidden',
 			Active: document.activeElement?.id || '' }; })()`
-	openB := chromedp.Tasks{
-		chromedp.Click(`#a-b`, chromedp.ByID),
-		chromedp.Poll(`document.activeElement?.id === 'b-a'`, nil, chromedp.WithPollingTimeout(10*time.Second)),
-	}
+	openB := chromedp.Steps(
+		chromedp.Click(chromedp.ID(`a-b`)),
+		chromedp.Poll[chromedp.Void](`document.activeElement?.id === 'b-a'`, chromedp.WithPollingTimeout(10*time.Second)),
+	)
 	var open, tabbed, esc, scrim, last state
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.EmulateViewport(800, 600),
 		chromedp.Navigate(url+"/"),
-		chromedp.WaitVisible(`#ready`, chromedp.ByID),
+		chromedp.WaitVisible(chromedp.ID(`ready`)),
 		openDialog("a"),
-		chromedp.Poll(`!!window.__gofastr.loadedModules.widgetfocus`, nil, chromedp.WithPollingTimeout(10*time.Second)),
+		chromedp.Poll[chromedp.Void](`!!window.__gofastr.loadedModules.widgetfocus`, chromedp.WithPollingTimeout(10*time.Second)),
 		openB,
-		chromedp.Evaluate(read, &open),
+		chromedptest.EvalInto(read, &open),
 		chromedp.KeyEvent(kb.Tab), chromedp.KeyEvent(kb.Tab), chromedp.KeyEvent(kb.Tab),
-		chromedp.Evaluate(read, &tabbed),
+		chromedptest.EvalInto(read, &tabbed),
 		chromedp.KeyEvent(kb.Escape),
 		chromedp.Sleep(300*time.Millisecond),
-		chromedp.Evaluate(read, &esc),
+		chromedptest.EvalInto(read, &esc),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
@@ -329,14 +329,14 @@ func TestStackedDialogsCloseOneAtATime(t *testing.T) {
 	if !esc.A || esc.B || esc.Active != "a-b" || !esc.Locked {
 		t.Fatalf("Escape must close only b and return focus to its trigger in a; got %+v", esc)
 	}
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		openB,
 		chromedp.MouseClickXY(5, 5),
 		chromedp.Sleep(300*time.Millisecond),
-		chromedp.Evaluate(read, &scrim),
+		chromedptest.EvalInto(read, &scrim),
 		chromedp.KeyEvent(kb.Escape),
 		chromedp.Sleep(300*time.Millisecond),
-		chromedp.Evaluate(read, &last),
+		chromedptest.EvalInto(read, &last),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}

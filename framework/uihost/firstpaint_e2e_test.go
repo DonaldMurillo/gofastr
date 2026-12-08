@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/chromedp/cdproto/page"
-	"github.com/chromedp/cdproto/runtime"
 	"github.com/chromedp/chromedp"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/app"
@@ -37,14 +36,14 @@ func TestInlinedHeadAppliesUnderCSP(t *testing.T) {
 		Scheme     string   `json:"scheme"`
 		Violations []string `json:"violations"`
 	}
-	if err := chromedp.Run(ctx,
-		chromedp.ActionFunc(func(ctx context.Context) error {
-			_, err := page.AddScriptToEvaluateOnNewDocument(`window.__v=[];document.addEventListener('securitypolicyviolation',e=>window.__v.push(e.violatedDirective+' '+(e.sample||'')),true);`).Do(ctx)
+	if err := chromedp.Do(ctx,
+		chromedp.Func(func(ctx context.Context, _ *chromedp.Target) error {
+			_, err := chromedp.Call(ctx, page.AddScriptToEvaluateOnNewDocument, page.AddScriptToEvaluateOnNewDocumentParams{Source: `window.__v=[];document.addEventListener('securitypolicyviolation',e=>window.__v.push(e.violatedDirective+' '+(e.sample||'')),true);`})
 			return err
 		}),
 		chromedp.Navigate(srv.URL+"/"),
-		chromedp.WaitReady(`body`, chromedp.ByQuery),
-		chromedp.Evaluate(`(() => {
+		chromedp.WaitReady(chromedp.CSS(`body`)),
+		chromedptest.EvalInto(`(() => {
 			const els = [...document.querySelectorAll('style[data-cui-bundle], style#cui-app-css')];
 			return {
 				inline: els.length,
@@ -112,12 +111,12 @@ func TestSubsetCompletesInTheBrowser(t *testing.T) {
 		PerComp    []string `json:"perComp"`
 		Violations []string `json:"violations"`
 	}
-	if err := chromedp.Run(ctx,
-		chromedp.ActionFunc(func(ctx context.Context) error {
+	if err := chromedp.Do(ctx,
+		chromedp.Func(func(ctx context.Context, _ *chromedp.Target) error {
 			// A second marked block naming a foreign sheet, as injected
 			// markup would: the module must spend its marker and link
 			// nothing for it.
-			_, err := page.AddScriptToEvaluateOnNewDocument(`window.__v=[];document.addEventListener('securitypolicyviolation',e=>window.__v.push(e.violatedDirective+' '+(e.sample||'')),true);
+			_, err := chromedp.Call(ctx, page.AddScriptToEvaluateOnNewDocument, page.AddScriptToEvaluateOnNewDocumentParams{Source: `window.__v=[];document.addEventListener('securitypolicyviolation',e=>window.__v.push(e.violatedDirective+' '+(e.sample||'')),true);
 				new MutationObserver((_, o) => {
 					const s = document.querySelector('style[data-cui-bundle-href]');
 					if (!s) return;
@@ -151,12 +150,12 @@ func TestSubsetCompletesInTheBrowser(t *testing.T) {
 						const l = document.querySelector('link[data-cui-bundle]');
 						window.__earlyNav = !!n && !!l && !!l.sheet;
 					});
-				}));`).Do(ctx)
+				}));`})
 			return err
 		}),
 		chromedp.Navigate(srv.URL+"/"),
-		chromedp.WaitReady(`link[rel="stylesheet"][href^="/__gofastr/comp-bundle.css"]`, chromedp.ByQuery),
-		chromedp.Evaluate(`(async () => {
+		chromedp.WaitReady(chromedp.CSS(`link[rel="stylesheet"][href^="/__gofastr/comp-bundle.css"]`)),
+		chromedptest.EvalInto(`(async () => {
 			const link = document.querySelector('link[rel="stylesheet"][href^="/__gofastr/comp-bundle.css"]');
 			await window.__gofastr._sheetsFor(document);
 			const waited = window.__waited === true;
@@ -180,7 +179,7 @@ func TestSubsetCompletesInTheBrowser(t *testing.T) {
 				perComp: performance.getEntriesByType('resource').map(e => e.name).filter(n => n.includes('/__gofastr/comp/')),
 				violations: window.__v,
 			};
-		})()`, &got, func(p *runtime.EvaluateParams) *runtime.EvaluateParams { return p.WithAwaitPromise(true) }),
+		})()`, &got, chromedp.EvalAwaitPromise),
 	); err != nil {
 		t.Fatal(err)
 	}

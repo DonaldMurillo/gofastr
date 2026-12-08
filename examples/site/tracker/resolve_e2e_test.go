@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 	"github.com/chromedp/chromedp"
 )
 
@@ -58,45 +59,45 @@ func TestTrackerProjectLayerKeyedByProject(t *testing.T) {
 	base := trackerServe(t)
 	ctx, _ := trackerTab(t, trackerBrowser(t, 1280, 800), 120*time.Second)
 
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/projects/billing"),
-		chromedp.WaitVisible(filterSel, chromedp.ByQuery),
+		chromedp.WaitVisible(chromedp.CSS(filterSel)),
 	); err != nil {
 		t.Fatalf("navigate billing: %v", err)
 	}
 	// Mark the layer's live element: a kept layer is the same node.
 	layerEl := `document.querySelector('[data-cui-layout-key^="g:/projects/"]')`
-	if err := chromedp.Run(ctx, chromedp.Evaluate(layerEl+`.__keptMark = 'billing'`, nil)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](layerEl+`.__keptMark = 'billing'`)); err != nil {
 		t.Fatalf("mark layer: %v", err)
 	}
 	// Same project, deeper: kept.
-	if err := chromedp.Run(ctx,
-		chromedp.Click(`a.fui-card[data-key][data-key="BIL-42"]`, chromedp.ByQuery),
-		chromedp.WaitVisible(`#issue-detail h2`, chromedp.ByQuery),
+	if err := chromedp.Do(ctx,
+		chromedp.Click(chromedp.CSS(`a.fui-card[data-key][data-key="BIL-42"]`)),
+		chromedp.WaitVisible(chromedp.CSS(`#issue-detail h2`)),
 	); err != nil {
 		t.Fatalf("open BIL-42: %v", err)
 	}
 	var kept string
-	if err := chromedp.Run(ctx, chromedp.Evaluate(
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(
 		`(`+layerEl+` || {}).__keptMark || ''`, &kept)); err != nil {
 		t.Fatal(err)
 	}
 	if kept != "billing" {
 		t.Fatalf("same project must keep the layer (mark = %q, want billing)", kept)
 	}
-	if err := chromedp.Run(ctx, chromedp.SendKeys(filterSel, "retry")); err != nil {
+	if err := chromedp.Do(ctx, chromedp.SendKeys(filterSel, "retry")); err != nil {
 		t.Fatalf("filter: %v", err)
 	}
 	// Another project: the layer re-renders under the new key.
-	if err := chromedp.Run(ctx,
-		chromedp.Click(`.fui-content-row__nav a[href="/projects/search"]`, chromedp.ByQuery),
-		chromedp.WaitVisible(`main h1`, chromedp.ByQuery),
+	if err := chromedp.Do(ctx,
+		chromedp.Click(chromedp.CSS(`.fui-content-row__nav a[href="/projects/search"]`)),
+		chromedp.WaitVisible(chromedp.CSS(`main h1`)),
 	); err != nil {
 		t.Fatalf("navigate search: %v", err)
 	}
 	waitText(t, ctx, `main h1`, "Search")
 	var reset string
-	if err := chromedp.Run(ctx, chromedp.Evaluate(
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(
 		`document.getElementById('filter-search-filter').value`, &reset)); err != nil {
 		t.Fatal(err)
 	}
@@ -104,7 +105,7 @@ func TestTrackerProjectLayerKeyedByProject(t *testing.T) {
 		t.Fatalf("another project must re-render the layer (filter = %q, want empty)", reset)
 	}
 	var gone string
-	if err := chromedp.Run(ctx, chromedp.Evaluate(
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(
 		`(`+layerEl+` || {}).__keptMark || ''`, &gone)); err != nil {
 		t.Fatal(err)
 	}
@@ -112,7 +113,7 @@ func TestTrackerProjectLayerKeyedByProject(t *testing.T) {
 		t.Fatalf("another project must re-render the layer, but its element is the kept one (mark = %q)", gone)
 	}
 	var key string
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`(() => {
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(`(() => {
 		const el = document.querySelector('[data-cui-layout-key^="g:/projects/"]');
 		return el ? el.getAttribute('data-cui-layout-key') : '!missing';
 	})()`, &key)); err != nil {
@@ -154,27 +155,27 @@ func TestTrackerProjectTransitionsFollowProject(t *testing.T) {
 	// And through the browser: a cross-project click carries the
 	// destination's pick beside 'forward'.
 	ctx, _ := trackerTab(t, trackerBrowser(t, 1280, 800), 120*time.Second)
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/projects/billing"),
-		chromedp.WaitVisible(filterSel, chromedp.ByQuery),
+		chromedp.WaitVisible(chromedp.CSS(filterSel)),
 	); err != nil {
 		t.Fatalf("navigate billing: %v", err)
 	}
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`(() => {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`(() => {
 		window.__vtTypes = [];
 		document.addEventListener('gofastr:transition', (e) => window.__vtTypes.push(e.detail.types.slice()));
-	})()`, nil)); err != nil {
+	})()`)); err != nil {
 		t.Fatal(err)
 	}
-	if err := chromedp.Run(ctx,
-		chromedp.Click(`.fui-content-row__nav a[href="/projects/search"]`, chromedp.ByQuery),
-		chromedp.WaitVisible(`main h1`, chromedp.ByQuery),
+	if err := chromedp.Do(ctx,
+		chromedp.Click(chromedp.CSS(`.fui-content-row__nav a[href="/projects/search"]`)),
+		chromedp.WaitVisible(chromedp.CSS(`main h1`)),
 	); err != nil {
 		t.Fatalf("navigate search: %v", err)
 	}
 	waitText(t, ctx, `main h1`, "Search")
 	var types [][]string
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`window.__vtTypes || []`, &types)); err != nil {
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(`window.__vtTypes || []`, &types)); err != nil {
 		t.Fatal(err)
 	}
 	if len(types) == 0 || strings.Join(types[len(types)-1], ",") != "forward,fade-through" {
@@ -223,9 +224,9 @@ func TestTrackerMalformedActivityBoundary(t *testing.T) {
 
 	// In the browser: the page renders, the aside lands the notice.
 	ctx, _ := trackerTab(t, trackerBrowser(t, 1280, 800), 60*time.Second)
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/projects/billing/issues/63"),
-		chromedp.WaitVisible(`#issue-detail h2`, chromedp.ByQuery),
+		chromedp.WaitVisible(chromedp.CSS(`#issue-detail h2`)),
 	); err != nil {
 		t.Fatalf("navigate BIL-63: %v", err)
 	}
@@ -263,14 +264,14 @@ func TestTrackerLegacyStoreUnavailable500(t *testing.T) {
 	// By click: the Legacy list's LEG-40 row, a soft navigation — the
 	// partial's 500 body applies inside the live shell.
 	ctx, _ := trackerTab(t, trackerBrowser(t, 1280, 800), 60*time.Second)
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/projects/legacy"),
-		chromedp.WaitVisible(filterSel, chromedp.ByQuery),
+		chromedp.WaitVisible(chromedp.CSS(filterSel)),
 	); err != nil {
 		t.Fatalf("navigate legacy: %v", err)
 	}
-	if err := chromedp.Run(ctx,
-		chromedp.Click(`a.fui-card[data-key][data-key="LEG-40"]`, chromedp.ByQuery),
+	if err := chromedp.Do(ctx,
+		chromedp.Click(chromedp.CSS(`a.fui-card[data-key][data-key="LEG-40"]`)),
 	); err != nil {
 		t.Fatalf("click LEG-40: %v", err)
 	}
@@ -300,7 +301,7 @@ func waitPageText(t *testing.T, ctx context.Context, sel, want string) {
 	deadline := time.Now().Add(20 * time.Second)
 	for time.Now().Before(deadline) {
 		var txt string
-		if err := chromedp.Run(ctx, chromedp.Evaluate(
+		if err := chromedp.Do(ctx, chromedptest.EvalInto(
 			`(() => { const el = document.querySelector('`+sel+`'); return el ? el.textContent.trim() : ''; })()`, &txt)); err == nil && strings.Contains(txt, want) {
 			return
 		}
@@ -316,9 +317,9 @@ func TestTrackerExportDownToasts(t *testing.T) {
 	base := trackerServe(t)
 	ctx, _ := trackerTab(t, trackerBrowser(t, 1280, 800), 60*time.Second)
 
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/reports"),
-		chromedp.WaitVisible(`main h1`, chromedp.ByQuery),
+		chromedp.WaitVisible(chromedp.CSS(`main h1`)),
 	); err != nil {
 		t.Fatalf("navigate reports: %v", err)
 	}
@@ -329,11 +330,11 @@ func TestTrackerExportDownToasts(t *testing.T) {
 	// The no-reload marker: a document reload wipes it (nothing on the
 	// reports page sets it back), so reading it after the toast proves
 	// the blocked navigation never reloaded — the 409 part-reset race.
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`window.__noReload = true`, nil)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`window.__noReload = true`)); err != nil {
 		t.Fatalf("set no-reload marker: %v", err)
 	}
-	if err := chromedp.Run(ctx,
-		chromedp.Click(`a[href="/reports/export"]`, chromedp.ByQuery),
+	if err := chromedp.Do(ctx,
+		chromedp.Click(chromedp.CSS(`a[href="/reports/export"]`)),
 	); err != nil {
 		t.Fatalf("click export: %v", err)
 	}
@@ -342,7 +343,7 @@ func TestTrackerExportDownToasts(t *testing.T) {
 	deadline := time.Now().Add(15 * time.Second)
 	for time.Now().Before(deadline) {
 		var toast string
-		if err := chromedp.Run(ctx, chromedp.Evaluate(
+		if err := chromedp.Do(ctx, chromedptest.EvalInto(
 			`(() => { const t = document.getElementById('cui-nav-toast'); return t ? t.textContent : ''; })()`, &toast)); err == nil && strings.Contains(toast, "503") {
 			break
 		}
@@ -355,7 +356,7 @@ func TestTrackerExportDownToasts(t *testing.T) {
 		t.Fatalf("the toast names the target: %q", got)
 	}
 	var path string
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`location.pathname`, &path)); err != nil {
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(`location.pathname`, &path)); err != nil {
 		t.Fatal(err)
 	}
 	if path != "/reports" {
@@ -366,7 +367,7 @@ func TestTrackerExportDownToasts(t *testing.T) {
 	// race its window, then require the marker to have survived.
 	time.Sleep(1500 * time.Millisecond)
 	var noReload bool
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`window.__noReload === true`, &noReload)); err != nil {
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(`window.__noReload === true`, &noReload)); err != nil {
 		t.Fatalf("read no-reload marker: %v", err)
 	}
 	if !noReload {

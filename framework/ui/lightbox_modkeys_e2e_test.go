@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 	"github.com/chromedp/chromedp"
 )
 
@@ -26,8 +27,8 @@ func TestE2E_LightboxSkipsModifiedArrows(t *testing.T) {
 	}
 	var prevented string
 	var calls string
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`(function(){
+	if err := chromedp.Do(ctx,
+		chromedptest.EvalInto(`(function(){
 			var G = window.__gofastr;
 			G._signals = G._signals || {};
 			G._signals.group = {value: 'g'}; G._signals.src = {value: '1.jpg'};
@@ -47,17 +48,17 @@ func TestE2E_LightboxSkipsModifiedArrows(t *testing.T) {
 			return out.join(',');
 		})()`, &prevented),
 		chromedp.Sleep(100*time.Millisecond),
-		chromedp.Evaluate(`window.__lbCalls.join(',')`, &calls),
+		chromedptest.EvalInto(`window.__lbCalls.join(',')`, &calls),
 	); err != nil {
 		t.Fatal(err)
 	}
 	if calls != "" || prevented != "" {
 		t.Fatalf("a modified arrow drove the lightbox: calls %q, prevented %q", calls, prevented)
 	}
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`document.body.dispatchEvent(new KeyboardEvent('keydown', {key:'ArrowRight', bubbles:true, cancelable:true}))`, nil),
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](`document.body.dispatchEvent(new KeyboardEvent('keydown', {key:'ArrowRight', bubbles:true, cancelable:true}))`),
 		chromedp.Sleep(100*time.Millisecond),
-		chromedp.Evaluate(`window.__lbCalls.join(',')`, &calls),
+		chromedptest.EvalInto(`window.__lbCalls.join(',')`, &calls),
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -83,8 +84,8 @@ func TestE2E_LightboxStepResetsZoom(t *testing.T) {
 		t.Fatal("the lightbox marker never loaded the lightbox module")
 	}
 	var zoomed, after string
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`(function(){
+	if err := chromedp.Do(ctx,
+		chromedptest.EvalInto(`(function(){
 			var G = window.__gofastr;
 			G._signals = G._signals || {};
 			G._signals.group = {value: 'g'}; G._signals.src = {value: '1.jpg'};
@@ -97,9 +98,9 @@ func TestE2E_LightboxStepResetsZoom(t *testing.T) {
 			}
 			return (img.hasAttribute('data-fui-zoomed') ? 'zoomed' : 'flat') + '|' + img.style.transform;
 		})()`, &zoomed),
-		chromedp.Evaluate(`document.querySelector('[data-fui-lightbox-next]').click()`, nil),
+		chromedp.Evaluate[chromedp.Void](`document.querySelector('[data-fui-lightbox-next]').click()`),
 		chromedp.Sleep(50*time.Millisecond),
-		chromedp.Evaluate(`(function(){
+		chromedptest.EvalInto(`(function(){
 			var img = document.querySelector('[data-fui-lightbox-image]');
 			return (img.hasAttribute('data-fui-zoomed') ? 'zoomed' : 'flat') + '|' + img.style.transform;
 		})()`, &after),

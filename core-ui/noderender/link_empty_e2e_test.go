@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/node"
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 	"github.com/chromedp/chromedp"
 )
 
@@ -23,7 +24,7 @@ func TestLinksRequireAccessibleContent(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			ctx := nodeBrowser(t, test.tree)
 			var linked bool
-			if err := chromedp.Run(ctx, chromedp.Evaluate(`!!document.querySelector('a[href="/target"]')`, &linked)); err != nil {
+			if err := chromedp.Do(ctx, chromedptest.EvalInto(`!!document.querySelector('a[href="/target"]')`, &linked)); err != nil {
 				t.Fatal(err)
 			}
 			if linked != test.link {

@@ -8,6 +8,7 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/core/i18n"
 	"github.com/DonaldMurillo/gofastr/framework/ui"
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 	"github.com/chromedp/chromedp"
 )
 
@@ -39,7 +40,7 @@ func TestDiffLabelsFollowReader(t *testing.T) {
 			server := themeTestPageWithHead(t, "", string(ui.DiffViewer(config)))
 			ctx := moduleTestCtxURL(t, server.URL)
 			var labels []string
-			if err := chromedp.Run(ctx, chromedp.Evaluate(`[...document.querySelectorAll('.fui-diff-viewer__header-cell')].map(node => node.textContent)`, &labels)); err != nil {
+			if err := chromedp.Do(ctx, chromedptest.EvalInto(`[...document.querySelectorAll('.fui-diff-viewer__header-cell')].map(node => node.textContent)`, &labels)); err != nil {
 				t.Fatal(err)
 			}
 			if !slices.Equal(labels, test.want) {

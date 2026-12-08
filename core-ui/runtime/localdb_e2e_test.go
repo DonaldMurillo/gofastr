@@ -13,7 +13,6 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/core-ui/localdb"
 	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
-	cdpruntime "github.com/chromedp/cdproto/runtime"
 	"github.com/chromedp/cdproto/target"
 	"github.com/chromedp/chromedp"
 )
@@ -64,22 +63,22 @@ func ldbServer(t *testing.T, pages map[string][2]string) string {
 // ldbRun navigates, waits for window.__done, and decodes window.__res.
 func ldbRun(t *testing.T, ctx context.Context, url string, out any) {
 	t.Helper()
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(url),
-		chromedp.WaitVisible(`#ready`, chromedp.ByID),
-		chromedp.Poll(`window.__done === true`, nil, chromedp.WithPollingInterval(25*time.Millisecond), chromedp.WithPollingTimeout(15*time.Second)),
+		chromedp.WaitVisible(chromedp.ID(`ready`)),
+		chromedp.Poll[chromedp.Void](`window.__done === true`, chromedp.WithPollingInterval(25*time.Millisecond), chromedp.WithPollingTimeout(15*time.Second)),
 	); err != nil {
 		t.Fatalf("chromedp %s: %v", url, err)
 	}
 	var raw string
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`JSON.stringify(window.__res)`, &raw)); err != nil {
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(`JSON.stringify(window.__res)`, &raw)); err != nil {
 		t.Fatalf("probe: %v", err)
 	}
 	if err := json.Unmarshal([]byte(raw), out); err != nil {
 		t.Fatalf("decode %s: %v", raw, err)
 	}
 	var logs []string
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`window.__logs || []`, &logs)); err == nil {
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(`window.__logs || []`, &logs)); err == nil {
 		for _, l := range logs {
 			if strings.Contains(l, "SECRET-RECORD") {
 				t.Fatalf("a record value reached the console: %s", l)
@@ -454,8 +453,8 @@ func TestLocalDBCrossTabWatchAndUpgrade(t *testing.T) {
 	// Chromium; bring each to the front before driving it.
 	front := func(ctx context.Context) {
 		t.Helper()
-		if err := chromedp.Run(ctx, chromedp.ActionFunc(func(c context.Context) error {
-			return target.ActivateTarget(chromedp.FromContext(ctx).Target.TargetID).Do(c)
+		if err := chromedp.Do(ctx, chromedp.Func(func(c context.Context, _ *chromedp.Target) error {
+			return chromedp.Do(c, chromedptest.Send(target.ActivateTarget, target.ActivateTargetParams{TargetID: chromedp.FromContext(ctx).Target.TargetID}))
 		})); err != nil {
 			t.Fatalf("activate tab: %v", err)
 		}
@@ -473,9 +472,9 @@ func TestLocalDBCrossTabWatchAndUpgrade(t *testing.T) {
 
 	front(tabA)
 	var seen []string
-	if err := chromedp.Run(tabA,
-		chromedp.Poll(`window.__seen.length > 0`, nil, chromedp.WithPollingInterval(25*time.Millisecond), chromedp.WithPollingTimeout(10*time.Second)),
-		chromedp.Evaluate(`window.__seen`, &seen),
+	if err := chromedp.Do(tabA,
+		chromedp.Poll[chromedp.Void](`window.__seen.length > 0`, chromedp.WithPollingInterval(25*time.Millisecond), chromedp.WithPollingTimeout(10*time.Second)),
+		chromedptest.EvalInto(`window.__seen`, &seen),
 	); err != nil {
 		t.Fatalf("watcher tab never heard the write: %v", err)
 	}
@@ -483,19 +482,19 @@ func TestLocalDBCrossTabWatchAndUpgrade(t *testing.T) {
 		t.Fatalf("watcher saw %v, want [remote:put] (and never the forged messages)", seen)
 	}
 	var bulk int
-	if err := chromedp.Run(tabA,
-		chromedp.Poll(`window.__bulk >= 1001`, nil, chromedp.WithPollingInterval(25*time.Millisecond), chromedp.WithPollingTimeout(10*time.Second)),
-		chromedp.Evaluate(`window.__bulk`, &bulk),
+	if err := chromedp.Do(tabA,
+		chromedp.Poll[chromedp.Void](`window.__bulk >= 1001`, chromedp.WithPollingInterval(25*time.Millisecond), chromedp.WithPollingTimeout(10*time.Second)),
+		chromedptest.EvalInto(`window.__bulk`, &bulk),
 	); err != nil || bulk != 1001 {
 		t.Fatalf("a 1001-write transaction reached the other tab as %d changes (%v); want all 1001", bulk, err)
 	}
 	// A tab on an older deploy hears the stores it declares even when a
 	// newer tab's message also names a store it lacks.
 	var mixed []string
-	if err := chromedp.Run(tabA,
-		chromedp.Evaluate(`window.__seen = []; new BroadcastChannel('gofastr.localdb.e2e').postMessage({ v: 1, changes: [{ store: 'members', op: 'delete', key: 'x' }, { store: 'from-a-newer-deploy', op: 'put', key: 'y' }] });`, nil),
-		chromedp.Poll(`window.__seen.length > 0`, nil, chromedp.WithPollingInterval(25*time.Millisecond), chromedp.WithPollingTimeout(5*time.Second)),
-		chromedp.Evaluate(`window.__seen`, &mixed),
+	if err := chromedp.Do(tabA,
+		chromedp.Evaluate[chromedp.Void](`window.__seen = []; new BroadcastChannel('gofastr.localdb.e2e').postMessage({ v: 1, changes: [{ store: 'members', op: 'delete', key: 'x' }, { store: 'from-a-newer-deploy', op: 'put', key: 'y' }] });`),
+		chromedp.Poll[chromedp.Void](`window.__seen.length > 0`, chromedp.WithPollingInterval(25*time.Millisecond), chromedp.WithPollingTimeout(5*time.Second)),
+		chromedptest.EvalInto(`window.__seen`, &mixed),
 	); err != nil || strings.Join(mixed, ",") != "remote:delete" {
 		t.Fatalf("mixed message reached the watcher as %v (%v); want the declared store's change", mixed, err)
 	}
@@ -513,9 +512,9 @@ func TestLocalDBCrossTabWatchAndUpgrade(t *testing.T) {
 	}
 	front(tabA)
 	var count int
-	if err := chromedp.Run(tabA, chromedp.Evaluate(
+	if err := chromedp.Do(tabA, chromedptest.EvalInto(
 		`__gofastr.localdb.open('e2e').then((db) => db.count('members'))`, &count,
-		func(p *cdpruntime.EvaluateParams) *cdpruntime.EvaluateParams { return p.WithAwaitPromise(true) },
+		chromedp.EvalAwaitPromise,
 	)); err != nil {
 		t.Fatalf("tab A after the upgrade: %v", err)
 	}

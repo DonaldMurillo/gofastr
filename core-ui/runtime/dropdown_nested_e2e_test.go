@@ -18,27 +18,27 @@ func TestNestedDropdownKeepsAncestors(t *testing.T) {
 </div></div>
 <button id="outside">Outside</button><script src="/__gofastr/runtime.js"></script></body></html>`, nil)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(45*time.Second))
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base),
-		chromedp.Poll(`window.__gofastr?.loadedModules?.dropdown`, nil),
-		chromedp.Click(`#outer`, chromedp.ByID),
-		chromedp.Click(`#middle`, chromedp.ByID),
-		chromedp.Evaluate(`document.getElementById('inner').firstElementChild.click()`, nil),
+		chromedp.Poll[chromedp.Void](`window.__gofastr?.loadedModules?.dropdown`),
+		chromedp.Click(chromedp.ID(`outer`)),
+		chromedp.Click(chromedp.ID(`middle`)),
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('inner').firstElementChild.click()`),
 	); err != nil {
 		t.Fatal(err)
 	}
 	var state string
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`['outer','middle','inner'].map(id => document.getElementById(id).getAttribute('aria-expanded') + ':' + !document.getElementById(id+'-panel').hidden).join('|')`, &state)); err != nil {
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(`['outer','middle','inner'].map(id => document.getElementById(id).getAttribute('aria-expanded') + ':' + !document.getElementById(id+'-panel').hidden).join('|')`, &state)); err != nil {
 		t.Fatal(err)
 	}
 	if state != "true:true|true:true|true:true" {
 		t.Fatalf("nested opening hid its ancestors: %s", state)
 	}
-	if err := chromedp.Run(ctx,
-		chromedp.Click(`#sibling`, chromedp.ByID),
-		chromedp.Focus(`#sibling-item`, chromedp.ByID),
+	if err := chromedp.Do(ctx,
+		chromedp.Click(chromedp.ID(`sibling`)),
+		chromedp.Focus(chromedp.ID(`sibling-item`)),
 		chromedp.KeyEvent("\x1b"),
-		chromedp.Evaluate(`['outer','middle','inner','sibling'].map(id => document.getElementById(id+'-panel').hidden).join('|')+'|'+document.activeElement.id`, &state),
+		chromedptest.EvalInto(`['outer','middle','inner','sibling'].map(id => document.getElementById(id+'-panel').hidden).join('|')+'|'+document.activeElement.id`, &state),
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -47,20 +47,20 @@ func TestNestedDropdownKeepsAncestors(t *testing.T) {
 	}
 	// Focus on a nested trigger sits inside its ancestors' panels, not its
 	// own: Escape still closes the dropdown that trigger owns.
-	if err := chromedp.Run(ctx,
-		chromedp.Click(`#sibling`, chromedp.ByID),
-		chromedp.Focus(`#sibling`, chromedp.ByID),
+	if err := chromedp.Do(ctx,
+		chromedp.Click(chromedp.ID(`sibling`)),
+		chromedp.Focus(chromedp.ID(`sibling`)),
 		chromedp.KeyEvent("\x1b"),
-		chromedp.Evaluate(`['outer','middle','sibling'].map(id => document.getElementById(id+'-panel').hidden).join('|')+'|'+document.activeElement.id`, &state),
+		chromedptest.EvalInto(`['outer','middle','sibling'].map(id => document.getElementById(id+'-panel').hidden).join('|')+'|'+document.activeElement.id`, &state),
 	); err != nil {
 		t.Fatal(err)
 	}
 	if state != "false|false|true|sibling" {
 		t.Fatalf("Escape on a nested trigger closed the wrong dropdown: %s", state)
 	}
-	if err := chromedp.Run(ctx,
-		chromedp.Click(`#outside`, chromedp.ByID),
-		chromedp.Evaluate(`String(document.querySelectorAll('[data-cui-dropdown-open]').length)`, &state),
+	if err := chromedp.Do(ctx,
+		chromedp.Click(chromedp.ID(`outside`)),
+		chromedptest.EvalInto(`String(document.querySelectorAll('[data-cui-dropdown-open]').length)`, &state),
 	); err != nil {
 		t.Fatal(err)
 	}

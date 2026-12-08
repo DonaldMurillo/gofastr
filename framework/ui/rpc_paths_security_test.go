@@ -7,6 +7,7 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/ui"
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 	"github.com/chromedp/chromedp"
 )
 
@@ -46,9 +47,9 @@ func TestRPCControlsKeepNativePaths(t *testing.T) {
 	server := themeTestPageWithHead(t, "", string(body))
 	ctx := moduleTestCtxURL(t, server.URL)
 	var href, endpoint string
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`document.querySelector('.fui-filter-bar__clear').getAttribute('href')`, &href),
-		chromedp.Evaluate(`document.querySelector('.fui-filter-bar__clear').getAttribute('data-cui-rpc')`, &endpoint),
+	if err := chromedp.Do(ctx,
+		chromedptest.EvalInto(`document.querySelector('.fui-filter-bar__clear').getAttribute('href')`, &href),
+		chromedptest.EvalInto(`document.querySelector('.fui-filter-bar__clear').getAttribute('data-cui-rpc')`, &endpoint),
 	); err != nil {
 		t.Fatal(err)
 	}

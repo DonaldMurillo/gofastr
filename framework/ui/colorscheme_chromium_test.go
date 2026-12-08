@@ -41,7 +41,7 @@ func TestColorSchemeSubtreeOverride(t *testing.T) {
 	// rgb resolves a theme value the way the browser paints it.
 	rgb := func(v string) string {
 		var out string
-		if err := chromedp.Run(ctx, chromedp.Evaluate(fmt.Sprintf(
+		if err := chromedp.Do(ctx, chromedptest.EvalInto(fmt.Sprintf(
 			`(() => { const p = document.createElement('i'); p.style.color = %q; document.body.append(p); const c = getComputedStyle(p).color; p.remove(); return c; })()`, v), &out)); err != nil {
 			t.Fatal(err)
 		}
@@ -49,7 +49,7 @@ func TestColorSchemeSubtreeOverride(t *testing.T) {
 	}
 	probe := func(sel, prop string) string {
 		var out string
-		if err := chromedp.Run(ctx, chromedp.Evaluate(fmt.Sprintf(`getComputedStyle(document.querySelector(%q))[%q]`, sel, prop), &out)); err != nil {
+		if err := chromedp.Do(ctx, chromedptest.EvalInto(fmt.Sprintf(`getComputedStyle(document.querySelector(%q))[%q]`, sel, prop), &out)); err != nil {
 			t.Fatal(err)
 		}
 		return out
@@ -57,7 +57,7 @@ func TestColorSchemeSubtreeOverride(t *testing.T) {
 	wrapper := `[data-color-scheme="dark"]:not(html)`
 	nested := `[data-color-scheme="light"]:not(html)`
 
-	if err := chromedp.Run(ctx, chromedp.Navigate(srv.URL+"/?page=light")); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Navigate(srv.URL+"/?page=light")); err != nil {
 		t.Fatal(err)
 	}
 	checks := []struct{ what, got, want string }{
@@ -69,7 +69,7 @@ func TestColorSchemeSubtreeOverride(t *testing.T) {
 		{"the light card's background inside the dark band", probe(nested, "backgroundColor"), rgb(th.Colors.Background.Value)},
 		{"the light card's primary button", probe("#nested-btn .fui-button", "backgroundColor"), rgb(th.Colors.Primary.Value)},
 	}
-	if err := chromedp.Run(ctx, chromedp.Navigate(srv.URL+"/?page=dark")); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Navigate(srv.URL+"/?page=dark")); err != nil {
 		t.Fatal(err)
 	}
 	checks = append(checks,

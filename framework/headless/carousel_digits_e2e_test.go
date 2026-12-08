@@ -25,9 +25,9 @@ func TestCarouselUsesLocalizedTotal(t *testing.T) {
 	if !pollTrue(ctx, carouselLoaded) {
 		t.Fatal("carousel module did not load")
 	}
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`document.documentElement.lang = 'ar-EG'`, nil),
-		chromedp.Click(`#slides [data-hui-carousel-next]`, chromedp.ByQuery),
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](`document.documentElement.lang = 'ar-EG'`),
+		chromedp.Click(chromedp.CSS(`#slides [data-hui-carousel-next]`)),
 	); err != nil {
 		t.Fatal(err)
 	}

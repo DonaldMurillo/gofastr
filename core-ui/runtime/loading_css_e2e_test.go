@@ -32,18 +32,18 @@ func TestLoadingMinSpansSheetWait(t *testing.T) {
 			ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
 			warmModule(t, ctx, r)
 			var shownFor float64
-			if err := chromedp.Run(ctx,
-				chromedp.Evaluate(`(() => { const G = window.__gofastr; `+arm.setup+`
+			if err := chromedp.Do(ctx,
+				chromedp.Evaluate[chromedp.Void](`(() => { const G = window.__gofastr; `+arm.setup+`
 					G._cssReady = () => new Promise((r) => setTimeout(r, 700));
 					window.__sk = 0; window.__main = 0;
 					new MutationObserver(() => {
 						if (!window.__sk && document.getElementById('skeleton')) window.__sk = performance.now();
 						if (!window.__main && !document.getElementById('skeleton') && document.getElementById('main').textContent.includes('`+arm.main+`')) window.__main = performance.now();
 					}).observe(document.body, { childList: true, subtree: true, characterData: true });
-					return true; })()`, nil),
-				chromedp.Click(arm.link, chromedp.ByQuery),
-				chromedp.Poll(`window.__main > 0`, nil, chromedp.WithPollingTimeout(10*time.Second)),
-				chromedp.Evaluate(`window.__sk ? window.__main - window.__sk : -1`, &shownFor),
+					return true; })()`),
+				chromedp.Click(chromedp.CSS(arm.link)),
+				chromedp.Poll[chromedp.Void](`window.__main > 0`, chromedp.WithPollingTimeout(10*time.Second)),
+				chromedptest.EvalInto(`window.__sk ? window.__main - window.__sk : -1`, &shownFor),
 			); err != nil {
 				t.Fatalf("chromedp: %v", err)
 			}

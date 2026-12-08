@@ -32,13 +32,13 @@ func TestWidgetOpenMarksCurrentLink(t *testing.T) {
 		return true;
 	})()`
 	var orders, settings string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/settings/profile"),
-		chromedp.WaitVisible(`#main`, chromedp.ByID),
-		chromedp.Poll(activelinkLoaded, nil, chromedp.WithPollingTimeout(10*time.Second)),
-		chromedp.Evaluate(mount, nil),
-		chromedp.Evaluate(ariaCurrent("d-orders"), &orders),
-		chromedp.Evaluate(ariaCurrent("d-sub"), &settings),
+		chromedp.WaitVisible(chromedp.ID(`main`)),
+		chromedp.Poll[chromedp.Void](activelinkLoaded, chromedp.WithPollingTimeout(10*time.Second)),
+		chromedp.Evaluate[chromedp.Void](mount),
+		chromedptest.EvalInto(ariaCurrent("d-orders"), &orders),
+		chromedptest.EvalInto(ariaCurrent("d-sub"), &settings),
 	); err != nil {
 		t.Fatalf("mount drawer: %v", err)
 	}

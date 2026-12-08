@@ -5,33 +5,34 @@ import (
 	"testing"
 	"time"
 
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 	"github.com/chromedp/chromedp"
 	"github.com/chromedp/chromedp/kb"
 )
 
 // validityPage loads body and waits for headless-validity, which a
 // Field or Choice marker loads.
-func validityPage(t *testing.T, body string) func(...chromedp.Action) {
+func validityPage(t *testing.T, body string) func(...chromedp.Action[chromedp.Void]) {
 	t.Helper()
 	ctx := behaviorPage(t, startBehaviorServer(t, body))
 	if !pollTrue(ctx, controlsLoadedExpr(ValidityBehaviorName)) {
 		t.Fatal("a headless field did not load headless-validity")
 	}
-	return func(a ...chromedp.Action) {
+	return func(a ...chromedp.Action[chromedp.Void]) {
 		t.Helper()
-		if err := chromedp.Run(ctx, a...); err != nil {
+		if err := chromedp.Do(ctx, a...); err != nil {
 			t.Fatal(err)
 		}
 	}
 }
 
-func invalidOf(id string, out *string) chromedp.Action {
-	return chromedp.Evaluate(`String(document.getElementById('`+id+`').getAttribute('aria-invalid'))`, out)
+func invalidOf(id string, out *string) chromedp.Action[chromedp.Void] {
+	return chromedptest.EvalInto(`String(document.getElementById('`+id+`').getAttribute('aria-invalid'))`, out)
 }
 
-func waitFor(js string) chromedp.Action {
-	return chromedp.ActionFunc(func(ctx context.Context) error {
-		return chromedp.Poll(js, nil, chromedp.WithPollingTimeout(2*time.Second)).Do(ctx)
+func waitFor(js string) chromedp.Action[chromedp.Void] {
+	return chromedp.Func(func(ctx context.Context, _ *chromedp.Target) error {
+		return chromedp.Do(ctx, chromedp.Poll[chromedp.Void](js, chromedp.WithPollingTimeout(2*time.Second)))
 	})
 }
 
@@ -46,14 +47,14 @@ func TestE2E_UserInvalidMirrorsToAriaInvalid(t *testing.T) {
 	var before, typing, left, fixed string
 	run(
 		invalidOf("email", &before),
-		chromedp.Click(`#email`, chromedp.ByID),
-		chromedp.SendKeys(`#email`, "nope", chromedp.ByID),
+		chromedp.Click(chromedp.ID(`email`)),
+		chromedp.SendKeys(chromedp.ID(`email`), "nope"),
 		invalidOf("email", &typing),
 		chromedp.KeyEvent(kb.Tab),
 		waitFor(`document.getElementById('email').getAttribute('aria-invalid') === 'true'`),
 		invalidOf("email", &left),
-		chromedp.Click(`#email`, chromedp.ByID),
-		chromedp.SendKeys(`#email`, "@example.com", chromedp.ByID),
+		chromedp.Click(chromedp.ID(`email`)),
+		chromedp.SendKeys(chromedp.ID(`email`), "@example.com"),
 		waitFor(`document.getElementById('email').getAttribute('aria-invalid') !== 'true'`),
 		invalidOf("email", &fixed),
 	)
@@ -78,10 +79,10 @@ func TestE2E_BlockedSubmitMarksRefusedControls(t *testing.T) {
 </form>`)
 	var scripted, name, code string
 	run(
-		chromedp.Evaluate(`document.getElementById('f').checkValidity()`, nil),
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('f').checkValidity()`),
 		chromedp.Sleep(50*time.Millisecond),
 		invalidOf("name", &scripted),
-		chromedp.Click(`#go`, chromedp.ByID),
+		chromedp.Click(chromedp.ID(`go`)),
 		waitFor(`document.getElementById('code').getAttribute('aria-invalid') === 'true'`),
 		invalidOf("name", &name),
 		invalidOf("code", &code),
@@ -103,9 +104,9 @@ func TestE2E_ServerVerdictStandsOverNativeValid(t *testing.T) {
 </form>`)
 	var got string
 	run(
-		chromedp.Click(`#slug`, chromedp.ByID),
-		chromedp.SendKeys(`#slug`, "-2", chromedp.ByID),
-		chromedp.Click(`#other`, chromedp.ByID),
+		chromedp.Click(chromedp.ID(`slug`)),
+		chromedp.SendKeys(chromedp.ID(`slug`), "-2"),
+		chromedp.Click(chromedp.ID(`other`)),
 		chromedp.Sleep(100*time.Millisecond),
 		invalidOf("slug", &got),
 	)
@@ -128,12 +129,12 @@ func TestE2E_RadioGroupSharesOneVerdict(t *testing.T) {
 	var refused, picked string
 	all := `['pa','pb','pc'].map((id) => String(document.getElementById(id).getAttribute('aria-invalid'))).join(',')`
 	run(
-		chromedp.Click(`#go`, chromedp.ByID),
+		chromedp.Click(chromedp.ID(`go`)),
 		waitFor(all+` === 'true,true,true'`),
-		chromedp.Evaluate(all, &refused),
-		chromedp.Click(`#pb`, chromedp.ByID),
+		chromedptest.EvalInto(all, &refused),
+		chromedp.Click(chromedp.ID(`pb`)),
 		waitFor(all+` === 'false,false,false'`),
-		chromedp.Evaluate(all, &picked),
+		chromedptest.EvalInto(all, &picked),
 	)
 	if refused != "true,true,true" || picked != "false,false,false" {
 		t.Errorf("radio verdicts: after the blocked submit %s, after a pick %s; want all true, then all false", refused, picked)
@@ -149,11 +150,11 @@ func TestE2E_ServerVerdictStandsWithoutAnID(t *testing.T) {
 </form>`)
 	var got string
 	run(
-		chromedp.Click(`[name=slug]`, chromedp.ByQuery),
-		chromedp.SendKeys(`[name=slug]`, "-2", chromedp.ByQuery),
-		chromedp.Click(`#other`, chromedp.ByID),
+		chromedp.Click(chromedp.CSS(`[name=slug]`)),
+		chromedp.SendKeys(chromedp.CSS(`[name=slug]`), "-2"),
+		chromedp.Click(chromedp.ID(`other`)),
 		chromedp.Sleep(100*time.Millisecond),
-		chromedp.Evaluate(`String(document.querySelector('[name=slug]').getAttribute('aria-invalid'))`, &got),
+		chromedptest.EvalInto(`String(document.querySelector('[name=slug]').getAttribute('aria-invalid'))`, &got),
 	)
 	if got != "true" {
 		t.Errorf("a native valid overwrote the server's verdict on a control with no id: aria-invalid=%q", got)

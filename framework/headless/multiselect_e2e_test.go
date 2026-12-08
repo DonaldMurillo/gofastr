@@ -17,6 +17,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 	"github.com/chromedp/chromedp"
 )
 
@@ -50,8 +51,8 @@ func TestE2E_MultiSelectChipsFollowCheckboxes(t *testing.T) {
 		t.Fatal("the pre-checked option never rendered its chip")
 	}
 	var chips []string
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`Array.from(document.querySelectorAll('#ms [data-hui-multiselect-chip-text]')).map(function (s) { return s.textContent; })`, &chips),
+	if err := chromedp.Do(ctx,
+		chromedptest.EvalInto(`Array.from(document.querySelectorAll('#ms [data-hui-multiselect-chip-text]')).map(function (s) { return s.textContent; })`, &chips),
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -61,9 +62,9 @@ func TestE2E_MultiSelectChipsFollowCheckboxes(t *testing.T) {
 
 	// Checking another option adds its chip; the label text is the
 	// chip text even when the value is symbol-heavy.
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`document.getElementById('ms-opt-1').click()`, nil),
-		chromedp.Evaluate(`Array.from(document.querySelectorAll('#ms [data-hui-multiselect-chip-text]')).map(function (s) { return s.textContent; })`, &chips),
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('ms-opt-1').click()`),
+		chromedptest.EvalInto(`Array.from(document.querySelectorAll('#ms [data-hui-multiselect-chip-text]')).map(function (s) { return s.textContent; })`, &chips),
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -72,8 +73,8 @@ func TestE2E_MultiSelectChipsFollowCheckboxes(t *testing.T) {
 	}
 
 	// A chip's × unchecks its option and the chip goes.
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`document.querySelector('#ms [data-hui-multiselect-remove]').click()`, nil),
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](`document.querySelector('#ms [data-hui-multiselect-remove]').click()`),
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -81,8 +82,8 @@ func TestE2E_MultiSelectChipsFollowCheckboxes(t *testing.T) {
 		t.Fatal("removing a chip never unchecked its option")
 	}
 	var checked bool
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`document.getElementById('ms-opt-0').checked`, &checked),
+	if err := chromedp.Do(ctx,
+		chromedptest.EvalInto(`document.getElementById('ms-opt-0').checked`, &checked),
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -116,11 +117,11 @@ func TestE2E_MultiSelectSubmitsAsAPlainForm(t *testing.T) {
 	t.Cleanup(srv.Close)
 
 	ctx := behaviorBrowserCtx(t)
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/"),
-		chromedp.WaitVisible(`#ready`, chromedp.ByID),
-		chromedp.Evaluate(`!!(window.__gofastr && window.__gofastr.loadedModules)`, new(bool)),
-		chromedp.Evaluate(`document.getElementById('ms-opt-1').checked = true; document.getElementById('f').submit()`, nil),
+		chromedp.WaitVisible(chromedp.ID(`ready`)),
+		chromedptest.EvalInto(`!!(window.__gofastr && window.__gofastr.loadedModules)`, new(bool)),
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('ms-opt-1').checked = true; document.getElementById('f').submit()`),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
@@ -131,7 +132,7 @@ func TestE2E_MultiSelectSubmitsAsAPlainForm(t *testing.T) {
 		if n > 0 {
 			break
 		}
-		if err := chromedp.Run(ctx, chromedp.Evaluate(`1`, nil)); err != nil {
+		if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`1`)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -170,8 +171,8 @@ func TestE2E_MultiSelectChipRemovesItsOwnOption(t *testing.T) {
 		t.Fatal("the second multiselect never drew its two chips")
 	}
 	// The C++ chip, the second option's.
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`document.querySelectorAll('#f2 [data-hui-multiselect-remove]')[1].click()`, nil),
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](`document.querySelectorAll('#f2 [data-hui-multiselect-remove]')[1].click()`),
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -179,7 +180,7 @@ func TestE2E_MultiSelectChipRemovesItsOwnOption(t *testing.T) {
 	// f1's Go and C++, then f2's: only f2's C++ comes off.
 	if !pollTrue(ctx, state+` === '1110'`) {
 		var got string
-		_ = chromedp.Run(ctx, chromedp.Evaluate(state, &got))
+		_ = chromedp.Do(ctx, chromedptest.EvalInto(state, &got))
 		t.Fatalf("the second form's C++ chip did not uncheck its own option: checked = %s, want 1110", got)
 	}
 }
@@ -205,9 +206,9 @@ func TestE2E_MultiSelectChipRemoveKeepsFocus(t *testing.T) {
 	press := `(function(){var b=document.querySelector('#ms [data-hui-multiselect-remove]');b.focus();b.click();` +
 		`var a=document.activeElement;return a.getAttribute('data-hui-multiselect-remove')||a.tagName;})()`
 	var first, second string
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(press, &first),
-		chromedp.Evaluate(press, &second),
+	if err := chromedp.Do(ctx,
+		chromedptest.EvalInto(press, &first),
+		chromedptest.EvalInto(press, &second),
 	); err != nil {
 		t.Fatal(err)
 	}

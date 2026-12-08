@@ -44,10 +44,10 @@ func TestPartSessionResetRetriesOnce(t *testing.T) {
 	})
 
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(s.srv.URL+"/"),
-		chromedp.WaitVisible(`#goA`, chromedp.ByID),
-		chromedp.Evaluate(`window.__marker = 42`, nil),
+		chromedp.WaitVisible(chromedp.ID(`goA`)),
+		chromedp.Evaluate[chromedp.Void](`window.__marker = 42`),
 	); err != nil {
 		t.Fatalf("navigate: %v", err)
 	}
@@ -66,7 +66,7 @@ func TestPartSessionResetRetriesOnce(t *testing.T) {
 		t.Errorf("document loads of /a = %d, want 0 (a session reset must not reload)", got)
 	}
 	var marker int
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`window.__marker || 0`, &marker)); err != nil {
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(`window.__marker || 0`, &marker)); err != nil {
 		t.Fatal(err)
 	}
 	if marker != 42 {
@@ -79,9 +79,9 @@ func TestPartSessionResetRetriesOnce(t *testing.T) {
 	s2.setPartResp("/a|rail", func(w http.ResponseWriter, _ *http.Request) { sessionReset(w) })
 
 	ctx2 := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
-	if err := chromedp.Run(ctx2,
+	if err := chromedp.Do(ctx2,
 		chromedp.Navigate(s2.srv.URL+"/"),
-		chromedp.WaitVisible(`#goA`, chromedp.ByID),
+		chromedp.WaitVisible(chromedp.ID(`goA`)),
 	); err != nil {
 		t.Fatalf("navigate (retry-resets rig): %v", err)
 	}
@@ -96,7 +96,7 @@ func TestPartSessionResetRetriesOnce(t *testing.T) {
 		t.Errorf("aside part requests = %d, want exactly 2 (the reset + the one retry; no loop)", got)
 	}
 	var path string
-	if err := chromedp.Run(ctx2, chromedp.Evaluate(`location.pathname`, &path)); err != nil {
+	if err := chromedp.Do(ctx2, chromedptest.EvalInto(`location.pathname`, &path)); err != nil {
 		t.Fatal(err)
 	}
 	if path != "/a" {
@@ -116,10 +116,10 @@ func TestPartSessionResetRespectsSupersede(t *testing.T) {
 	s.setPartResp("/a|aside", func(w http.ResponseWriter, _ *http.Request) { sessionReset(w) })
 
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(s.srv.URL+"/"),
-		chromedp.WaitVisible(`#goA`, chromedp.ByID),
-		chromedp.Evaluate(`window.__marker = 42`, nil),
+		chromedp.WaitVisible(chromedp.ID(`goA`)),
+		chromedp.Evaluate[chromedp.Void](`window.__marker = 42`),
 	); err != nil {
 		t.Fatalf("navigate: %v", err)
 	}
@@ -145,14 +145,14 @@ func TestPartSessionResetRespectsSupersede(t *testing.T) {
 		t.Errorf("aside after supersede = %q, want PART-B-ASIDE (the newer navigation's own part; the superseded retry never fired)", got)
 	}
 	var marker int
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`window.__marker || 0`, &marker)); err != nil {
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(`window.__marker || 0`, &marker)); err != nil {
 		t.Fatal(err)
 	}
 	if marker != 42 {
 		t.Error("the document reloaded (marker gone)")
 	}
 	var path string
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`location.pathname`, &path)); err != nil {
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(`location.pathname`, &path)); err != nil {
 		t.Fatal(err)
 	}
 	if path != "/b" {

@@ -3,6 +3,7 @@ package main
 import (
 	"testing"
 
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 	"github.com/chromedp/chromedp"
 )
 
@@ -20,22 +21,22 @@ func TestE2E_ModalSlotPaintsSurface(t *testing.T) {
 	ctx := newE2EBrowserCtx(t)
 
 	var bg, padTop, radius string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/components/modal"),
 		pageReady(),
-		chromedp.Evaluate(`document.querySelector('button[data-cui-open="site-demo-modal"]').click()`, nil),
+		chromedp.Evaluate[chromedp.Void](`document.querySelector('button[data-cui-open="site-demo-modal"]').click()`),
 		// Lazy-fetched widget: wait for the chrome request + mount and
 		// the panel's painted surface.
 		waitFor(`(s => !!s && !['rgba(0, 0, 0, 0)', 'transparent'].includes(getComputedStyle(s).backgroundColor) && getComputedStyle(s).paddingTop !== '0px' && getComputedStyle(s).borderTopLeftRadius !== '0px')(document.querySelector('[data-cui-widget="site-demo-modal"] .cui-panel'))`),
-		chromedp.Evaluate(`(() => {
+		chromedptest.EvalInto(`(() => {
             const s = document.querySelector('[data-cui-widget="site-demo-modal"] .cui-panel');
             return s ? getComputedStyle(s).backgroundColor : '';
         })()`, &bg),
-		chromedp.Evaluate(`(() => {
+		chromedptest.EvalInto(`(() => {
             const s = document.querySelector('[data-cui-widget="site-demo-modal"] .cui-panel');
             return s ? getComputedStyle(s).paddingTop : '';
         })()`, &padTop),
-		chromedp.Evaluate(`(() => {
+		chromedptest.EvalInto(`(() => {
             const s = document.querySelector('[data-cui-widget="site-demo-modal"] .cui-panel');
             return s ? getComputedStyle(s).borderTopLeftRadius : '';
         })()`, &radius),
@@ -68,12 +69,12 @@ func TestE2E_SheetPaintsSurface(t *testing.T) {
 	ctx := newE2EBrowserCtx(t)
 
 	var bg string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/components/bottomsheet"),
 		pageReady(),
-		chromedp.Evaluate(`document.querySelector('button[data-cui-open="site-demo-bottomsheet"]').click()`, nil),
+		chromedp.Evaluate[chromedp.Void](`document.querySelector('button[data-cui-open="site-demo-bottomsheet"]').click()`),
 		waitFor(`(w => !!w && !['rgba(0, 0, 0, 0)', 'transparent'].includes(getComputedStyle(w).backgroundColor))(document.querySelector('[data-cui-widget="site-demo-bottomsheet"]'))`),
-		chromedp.Evaluate(`(() => {
+		chromedptest.EvalInto(`(() => {
             const w = document.querySelector('[data-cui-widget="site-demo-bottomsheet"]');
             return w ? getComputedStyle(w).backgroundColor : '';
         })()`, &bg),
@@ -100,18 +101,18 @@ func TestE2E_PaletteSlotUnstyled(t *testing.T) {
 	ctx := newE2EBrowserCtx(t)
 
 	var panelBG, paletteBG string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/"),
 		pageReady(),
-		chromedp.Evaluate(`document.querySelector('[data-cui-open="site-command-palette"]').click()`, nil),
+		chromedp.Evaluate[chromedp.Void](`document.querySelector('[data-cui-open="site-command-palette"]').click()`),
 		// Mounted, the palette painting its own surface, and every
 		// stylesheet loaded so the panel's opt-out is already in force.
 		waitFor(`(p => !!p && !!document.querySelector('[data-cui-widget="site-command-palette"] .cui-panel') && !['rgba(0, 0, 0, 0)', 'transparent', ''].includes(getComputedStyle(p).backgroundColor) && [...document.querySelectorAll('link[rel="stylesheet"]')].every(l => !!l.sheet))(document.querySelector('[data-cui-widget="site-command-palette"] [data-cui-comp="ui-cmd-palette"]'))`),
-		chromedp.Evaluate(`(() => {
+		chromedptest.EvalInto(`(() => {
             const p = document.querySelector('[data-cui-widget="site-command-palette"] .cui-panel');
             return p ? getComputedStyle(p).backgroundColor : '';
         })()`, &panelBG),
-		chromedp.Evaluate(`(() => {
+		chromedptest.EvalInto(`(() => {
             const c = document.querySelector('[data-cui-widget="site-command-palette"] [data-cui-comp="ui-cmd-palette"]');
             return c ? getComputedStyle(c).backgroundColor : '';
         })()`, &paletteBG),

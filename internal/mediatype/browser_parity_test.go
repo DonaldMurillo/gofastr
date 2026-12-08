@@ -26,7 +26,7 @@ const html = r => { try { htmlOnly(r); return true; } catch { return false; } };
 return ` + string(enc) + `.map(ct => { const r = { status: 200, headers: { get: () => ct } }; return [isJSON(r), html(r)]; });
 })()`
 	var got [][2]bool
-	if err := chromedp.Run(chromedptest.Context(t), chromedp.Evaluate(script, &got)); err != nil {
+	if err := chromedp.Do(chromedptest.Context(t), chromedptest.EvalInto(script, &got)); err != nil {
 		t.Fatal(err)
 	}
 	for i, ct := range types {

@@ -40,6 +40,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/middleware"
 	"github.com/DonaldMurillo/gofastr/core/router"
 	"github.com/DonaldMurillo/gofastr/internal/browserpath"
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 	"github.com/chromedp/chromedp"
 )
 
@@ -150,15 +151,15 @@ func TestWorkerProfileLoadsAndCompiles(t *testing.T) {
 			chromedp.ExecPath(path),
 		)...)
 	defer cancelAlloc()
-	browserCtx, cancelBrowser := chromedp.NewContext(allocCtx, chromedp.WithBrowserOption(chromedp.WithDialTimeout(90*time.Second)))
+	browserCtx, cancelBrowser := chromedp.NewContext(allocCtx)
 	defer cancelBrowser()
 	ctx, cancel := context.WithTimeout(browserCtx, 60*time.Second)
 	defer cancel()
 
 	var hostEval, on, off string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(hs.URL+"/__wp/host.html"),
-		chromedp.Poll(`(function () {
+		chromedptest.PollInto(`(function () {
 			var a = document.getElementById('hosteval').textContent;
 			var b = document.getElementById('on').textContent;
 			var c = document.getElementById('off').textContent;

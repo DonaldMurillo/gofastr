@@ -86,21 +86,21 @@ func prefetchEncodedSwapKey(t *testing.T, outlet bool) {
 
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
 	var stamp string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/hub"),
-		chromedp.WaitVisible(`#hub`, chromedp.ByID),
-		chromedp.Evaluate(`window.__stamp = 'alive'`, nil),
-		chromedp.Poll(`!!(window.__gofastr.loadedModules && window.__gofastr.loadedModules.preload)`, new(bool), chromedp.WithPollingTimeout(10*time.Second)),
+		chromedp.WaitVisible(chromedp.ID(`hub`)),
+		chromedp.Evaluate[chromedp.Void](`window.__stamp = 'alive'`),
+		chromedptest.PollInto(`!!(window.__gofastr.loadedModules && window.__gofastr.loadedModules.preload)`, new(bool), chromedp.WithPollingTimeout(10*time.Second)),
 		// Warm the envelope module first when there is one, so the
 		// prefetch asks for the same envelope shape the click takes.
-		chromedp.Evaluate(`window.__gofastr._navHooks.envelope || (document.querySelector('[data-cui-outlet]') && window.__gofastr.loadModule('envelope'))`, nil),
+		chromedp.Evaluate[chromedp.Void](`window.__gofastr._navHooks.envelope || (document.querySelector('[data-cui-outlet]') && window.__gofastr.loadModule('envelope'))`),
 		chromedp.Sleep(300*time.Millisecond),
-		chromedp.Evaluate(`document.getElementById('to-detail').dispatchEvent(new PointerEvent('pointerover', {bubbles: true}))`, nil),
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('to-detail').dispatchEvent(new PointerEvent('pointerover', {bubbles: true}))`),
 		chromedp.Sleep(500*time.Millisecond),
-		chromedp.Click(`#to-detail`, chromedp.ByID),
-		chromedp.WaitVisible(`#detail`, chromedp.ByID),
+		chromedp.Click(chromedp.ID(`to-detail`)),
+		chromedp.WaitVisible(chromedp.ID(`detail`)),
 		chromedp.Sleep(200*time.Millisecond),
-		chromedp.Evaluate(`window.__stamp || 'gone'`, &stamp),
+		chromedptest.EvalInto(`window.__stamp || 'gone'`, &stamp),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}

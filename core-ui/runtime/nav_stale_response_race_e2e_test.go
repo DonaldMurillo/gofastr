@@ -74,22 +74,22 @@ func TestNav_RejectsStaleResponseRace(t *testing.T) {
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 
 	var marker, urlBar string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/"),
-		chromedp.WaitVisible(`#ready`, chromedp.ByID),
+		chromedp.WaitVisible(chromedp.ID(`ready`)),
 		// Click A, kicks off the SLOW /a fetch.
-		chromedp.Click(`#goA`, chromedp.ByID),
+		chromedp.Click(chromedp.ID(`goA`)),
 		// Wait until the /a handler is mid-flight, then click B so B's
 		// fetch overlaps and resolves first.
-		chromedp.ActionFunc(func(ctx context.Context) error { aBegun.Wait(); return nil }),
-		chromedp.Click(`#goB`, chromedp.ByID),
+		chromedp.Func(func(ctx context.Context, _ *chromedp.Target) error { aBegun.Wait(); return nil }),
+		chromedp.Click(chromedp.ID(`goB`)),
 		// B resolved → DOM should be PAGE-B.
-		chromedp.WaitVisible(`#marker`, chromedp.ByID),
+		chromedp.WaitVisible(chromedp.ID(`marker`)),
 		// Now release A's delayed response and let its (stale) swap run.
-		chromedp.ActionFunc(func(ctx context.Context) error { close(releaseA); return nil }),
+		chromedp.Func(func(ctx context.Context, _ *chromedp.Target) error { close(releaseA); return nil }),
 		chromedp.Sleep(700*time.Millisecond),
-		chromedp.Text(`#marker`, &marker, chromedp.ByID),
-		chromedp.Location(&urlBar),
+		chromedptest.Into(&marker, chromedp.Text(chromedp.ID(`marker`))),
+		chromedptest.Into(&urlBar, chromedp.Location()),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}

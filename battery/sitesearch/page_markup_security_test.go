@@ -4,7 +4,6 @@ package sitesearch
 
 import (
 	"net/http"
-	"net/http/httptest"
 	"testing"
 	"time"
 
@@ -19,37 +18,40 @@ func TestPageUsesKernelMarkup(t *testing.T) {
 		if name == "" {
 			name = "older kernel"
 		}
-		t.Run(name, func(t *testing.T) {
-			app, _ := searchSite(t, 3)
-			handler := app.Router()
-			received := make(chan string, 1)
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if r.Header.Get("X-Gofastr-Navigate") != "" {
-					select {
-					case received <- r.Header.Get("X-Gofastr-Markup"):
-					default:
-					}
-				}
-				handler.ServeHTTP(w, r)
-			}))
-			t.Cleanup(server.Close)
-			ctx := chromedptest.Context(t)
-			if err := chromedp.Run(ctx,
-				chromedp.Navigate(server.URL+"/search"),
-				chromedp.Poll(`!!window.__gofastr?.loadedModules?.['sitesearch-page']`, nil),
-				chromedp.Evaluate(`window.__gofastr._markup = `+jsString(markup)+`;`, nil),
-				typeQuery("valid"),
-			); err != nil {
-				t.Fatal(err)
-			}
-			select {
-			case got := <-received:
-				if got != markup {
-					t.Fatalf("markup header = %q, live kernel supports %q", got, markup)
-				}
-			case <-time.After(5 * time.Second):
-				t.Fatal("typing never fetched search results")
-			}
-		})
+		t.Run(name, func(t *testing.T) { usesKernelMarkup(t, markup) })
 	}
+}
+
+func usesKernelMarkup(t *testing.T, markup string) {
+	received := make(chan string, 1)
+	server := searchServer(t, 3, func(site http.Handler) http.Handler { return reportMarkup(received, site) })
+	ctx := chromedptest.Context(t)
+	chromedptest.MustDo(t, ctx,
+		chromedp.Navigate(server.URL+"/search"),
+		chromedp.Poll[chromedp.Void](`!!window.__gofastr?.loadedModules?.['sitesearch-page']`),
+		chromedp.Evaluate[chromedp.Void](`window.__gofastr._markup = `+jsString(markup)+`;`),
+		typeQuery("valid"),
+	)
+	select {
+	case got := <-received:
+		if got != markup {
+			t.Fatalf("markup header = %q, live kernel supports %q", got, markup)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("typing never fetched search results")
+	}
+}
+
+// reportMarkup sends the first navigate request's X-Gofastr-Markup on
+// received and serves every request from site.
+func reportMarkup(received chan<- string, site http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("X-Gofastr-Navigate") != "" {
+			select {
+			case received <- r.Header.Get("X-Gofastr-Markup"):
+			default:
+			}
+		}
+		site.ServeHTTP(w, r)
+	})
 }

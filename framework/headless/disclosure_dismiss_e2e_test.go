@@ -9,6 +9,7 @@ import (
 	"github.com/chromedp/chromedp"
 
 	"github.com/DonaldMurillo/gofastr/core/render"
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 )
 
 func TestE2E_DisclosureRestoreKeepsCurrentSidebarRouteVisible(t *testing.T) {
@@ -17,7 +18,7 @@ func TestE2E_DisclosureRestoreKeepsCurrentSidebarRouteVisible(t *testing.T) {
 	if !pollTrue(ctx, disclosureLoaded) {
 		t.Fatal("disclosure module did not load")
 	}
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`sessionStorage.setItem('gofastr.disclosure.current-section','0');sessionStorage.setItem('gofastr.disclosure.other-section','0');document.getElementById('section').open=false;document.getElementById('other').open=false;window.dispatchEvent(new CustomEvent('gofastr:navigate',{detail:{path:'/'}}));`, nil)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`sessionStorage.setItem('gofastr.disclosure.current-section','0');sessionStorage.setItem('gofastr.disclosure.other-section','0');document.getElementById('section').open=false;document.getElementById('other').open=false;window.dispatchEvent(new CustomEvent('gofastr:navigate',{detail:{path:'/'}}));`)); err != nil {
 		t.Fatal(err)
 	}
 	if !pollTrue(ctx, `document.getElementById('section').open && !document.getElementById('other').open`) {
@@ -40,21 +41,21 @@ func TestE2E_DisclosureDismissOutside(t *testing.T) {
 	if !pollTrue(ctx, disclosureLoaded) {
 		t.Fatal("the disclosure marker never loaded headless-disclosure")
 	}
-	if err := chromedp.Run(ctx, chromedp.Click(`#inside`, chromedp.ByQuery)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Click(chromedp.CSS(`#inside`))); err != nil {
 		t.Fatal(err)
 	}
 	if !pollTrue(ctx, `document.getElementById('pop').open`) {
 		t.Fatal("a press inside the panel closed the dismissable disclosure")
 	}
-	if err := chromedp.Run(ctx,
-		chromedp.Click(`details[data-hui-menu="m"] > summary`, chromedp.ByQuery),
+	if err := chromedp.Do(ctx,
+		chromedp.Click(chromedp.CSS(`details[data-hui-menu="m"] > summary`)),
 	); err != nil {
 		t.Fatal(err)
 	}
 	if !pollTrue(ctx, `document.querySelector('details[data-hui-menu="m"]').open && !document.getElementById('pop').open`) {
 		t.Fatal("opening the menu did not dismiss the open popup beside it")
 	}
-	if err := chromedp.Run(ctx, chromedp.Click(`#outside`, chromedp.ByQuery)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Click(chromedp.CSS(`#outside`))); err != nil {
 		t.Fatal(err)
 	}
 	if !pollTrue(ctx, `!document.querySelector('details[data-hui-menu="m"]').open`) {
@@ -80,27 +81,27 @@ func TestE2E_DisclosureDismissOnTouchRelease(t *testing.T) {
 		t.Fatal("the disclosure marker never loaded headless-disclosure")
 	}
 	const release = `document.getElementById(%q).dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerType: %q })); true`
-	if err := chromedp.Run(ctx, chromedp.Evaluate(fmt.Sprintf(release, "outside", "mouse"), nil)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](fmt.Sprintf(release, "outside", "mouse"))); err != nil {
 		t.Fatal(err)
 	}
 	if !pollTrue(ctx, `document.getElementById('pop').open`) {
 		t.Fatal("a mouse release closed the popup; a mouse dismisses on its click")
 	}
-	if err := chromedp.Run(ctx, chromedp.Evaluate(fmt.Sprintf(release, "pop", "touch"), nil)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](fmt.Sprintf(release, "pop", "touch"))); err != nil {
 		t.Fatal(err)
 	}
 	if !pollTrue(ctx, `document.getElementById('pop').open`) {
 		t.Fatal("a touch release inside the popup closed it")
 	}
-	if err := chromedp.Run(ctx, chromedp.Evaluate(fmt.Sprintf(release, "outside", "touch"), nil)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](fmt.Sprintf(release, "outside", "touch"))); err != nil {
 		t.Fatal(err)
 	}
 	if !pollTrue(ctx, `!document.getElementById('pop').open`) {
 		t.Fatal("a touch release outside the popup left it open")
 	}
 	// A disabled control sends no click, so its release dismisses too.
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`document.getElementById('pop').open = true; true`, nil),
-		chromedp.Evaluate(fmt.Sprintf(release, "off", "touch"), nil)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`document.getElementById('pop').open = true; true`),
+		chromedp.Evaluate[chromedp.Void](fmt.Sprintf(release, "off", "touch"))); err != nil {
 		t.Fatal(err)
 	}
 	if !pollTrue(ctx, `!document.getElementById('pop').open`) {
@@ -121,16 +122,16 @@ func TestE2E_TapBelowPopupHitsTarget(t *testing.T) {
 		t.Fatal("the disclosure marker never loaded headless-disclosure")
 	}
 	var at []float64
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`window.hits = 0; document.getElementById('below').addEventListener('click', () => window.hits++); true`, nil),
-		chromedp.Evaluate(`(() => { const r = document.getElementById('below').getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })()`, &at),
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](`window.hits = 0; document.getElementById('below').addEventListener('click', () => window.hits++); true`),
+		chromedptest.EvalInto(`(() => { const r = document.getElementById('below').getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })()`, &at),
 	); err != nil {
 		t.Fatal(err)
 	}
-	if err := chromedp.Run(ctx,
-		emulation.SetTouchEmulationEnabled(true),
-		input.DispatchTouchEvent(input.TouchStart, []*input.TouchPoint{{X: at[0], Y: at[1]}}),
-		input.DispatchTouchEvent(input.TouchEnd, []*input.TouchPoint{}),
+	if err := chromedp.Do(ctx,
+		chromedptest.Send(emulation.SetTouchEmulationEnabled, emulation.SetTouchEmulationEnabledParams{Enabled: true}),
+		chromedptest.Send(input.DispatchTouchEvent, input.DispatchTouchEventParams{Type: input.DispatchTouchEventTypeTouchStart, TouchPoints: []*input.TouchPoint{{X: at[0], Y: at[1]}}}),
+		chromedptest.Send(input.DispatchTouchEvent, input.DispatchTouchEventParams{Type: input.DispatchTouchEventTypeTouchEnd, TouchPoints: []*input.TouchPoint{}}),
 	); err != nil {
 		t.Fatal(err)
 	}

@@ -3,6 +3,7 @@ package main
 import (
 	"testing"
 
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 	"github.com/chromedp/chromedp"
 )
 
@@ -13,11 +14,11 @@ func TestIncidentCountsStayLive(t *testing.T) {
 	base := siteE2EServer(t)
 	ctx := siteBrowserCtx(t)
 	var bound bool
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/examples/live-dashboard"),
 		pageReady(),
-		chromedp.Poll(`typeof (window.__gofastr || {}).setSignal === 'function'`, nil),
-		chromedp.Evaluate(`!!document.querySelector('[data-cui-signal="dash.incidentsOpen"]')`, &bound),
+		chromedp.Poll[chromedp.Void](`typeof (window.__gofastr || {}).setSignal === 'function'`),
+		chromedptest.EvalInto(`!!document.querySelector('[data-cui-signal="dash.incidentsOpen"]')`, &bound),
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -35,10 +36,10 @@ func TestIncidentCountsStayLive(t *testing.T) {
 		{"dash.incidentsAckd:1", "1", "1"},
 	} {
 		var open, ackd string
-		if err := chromedp.Run(ctx,
-			chromedp.Click(`button[data-cui-signal-inc="`+step.button+`"]`, chromedp.ByQuery),
-			chromedp.Text(`[data-cui-signal="dash.incidentsOpen"]`, &open, chromedp.ByQuery),
-			chromedp.Text(`[data-cui-signal="dash.incidentsAckd"]`, &ackd, chromedp.ByQuery),
+		if err := chromedp.Do(ctx,
+			chromedp.Click(chromedp.CSS(`button[data-cui-signal-inc="`+step.button+`"]`)),
+			chromedptest.Into(&open, chromedp.Text(chromedp.CSS(`[data-cui-signal="dash.incidentsOpen"]`))),
+			chromedptest.Into(&ackd, chromedp.Text(chromedp.CSS(`[data-cui-signal="dash.incidentsAckd"]`))),
 		); err != nil {
 			t.Fatal(err)
 		}

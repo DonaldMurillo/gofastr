@@ -25,7 +25,7 @@ func TestE2E_TreeArrowsFlipInRTL(t *testing.T) {
 	state := func() string {
 		return evalString(t, ctx, `document.activeElement.id + ':' + document.getElementById('r-branch').getAttribute('aria-expanded')`)
 	}
-	if err := chromedp.Run(ctx, chromedp.Focus(`#r-branch`, chromedp.ByID)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Focus(chromedp.ID(`r-branch`))); err != nil {
 		t.Fatal(err)
 	}
 	for _, step := range []struct{ name, key, want string }{
@@ -34,7 +34,7 @@ func TestE2E_TreeArrowsFlipInRTL(t *testing.T) {
 		{"ArrowRight", kb.ArrowRight, "r-branch:true"},
 		{"ArrowRight", kb.ArrowRight, "r-branch:false"},
 	} {
-		if err := chromedp.Run(ctx, chromedp.KeyEvent(step.key)); err != nil {
+		if err := chromedp.Do(ctx, chromedp.KeyEvent(step.key)); err != nil {
 			t.Fatal(err)
 		}
 		if !pollTrue(ctx, `document.activeElement.id + ':' + document.getElementById('r-branch').getAttribute('aria-expanded') === '`+step.want+`'`) {

@@ -48,13 +48,13 @@ func TestActiveLinkOptInOutsideNav(t *testing.T) {
 	ctx := chromedptest.Context(t)
 
 	var issues, plain string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/issues/42"),
-		chromedp.WaitVisible(`#issues`, chromedp.ByID),
+		chromedp.WaitVisible(chromedp.ID(`issues`)),
 		// The module loads idle: wait for its sweep to mark the link, then
 		// read the plain link, which that same sweep would have touched.
-		chromedp.Poll(`document.getElementById('issues').getAttribute('aria-current')`, &issues, chromedp.WithPollingTimeout(5*time.Second)),
-		chromedp.Evaluate(`document.getElementById('plain').getAttribute('aria-current')`, &plain),
+		chromedptest.PollInto(`document.getElementById('issues').getAttribute('aria-current')`, &issues, chromedp.WithPollingTimeout(5*time.Second)),
+		chromedptest.EvalInto(`document.getElementById('plain').getAttribute('aria-current')`, &plain),
 	); err != nil {
 		t.Fatalf("chromedp /issues/42: %v", err)
 	}
@@ -66,10 +66,10 @@ func TestActiveLinkOptInOutsideNav(t *testing.T) {
 	}
 
 	var board string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/board"),
-		chromedp.WaitVisible(`#board`, chromedp.ByID),
-		chromedp.Poll(`document.getElementById('board').getAttribute('aria-current')`, &board, chromedp.WithPollingTimeout(5*time.Second)),
+		chromedp.WaitVisible(chromedp.ID(`board`)),
+		chromedptest.PollInto(`document.getElementById('board').getAttribute('aria-current')`, &board, chromedp.WithPollingTimeout(5*time.Second)),
 	); err != nil {
 		t.Fatalf("chromedp /board: %v", err)
 	}

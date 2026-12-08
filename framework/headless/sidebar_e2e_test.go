@@ -16,6 +16,7 @@ import (
 	"github.com/chromedp/chromedp"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/runtime"
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 )
 
 // A server-owned collapsible sidebar: collapse state on the root, NO
@@ -40,24 +41,24 @@ func TestE2E_SidebarServerOwnedCollapseIgnoresStorage(t *testing.T) {
 	}
 	var collapsed, expandedAttr, label, storageLen string
 	var afterCollapsed, afterExpanded, afterLabel string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		// Poison both spellings first.
-		chromedp.Evaluate(`(function () {
+		chromedp.Evaluate[chromedp.Void](`(function () {
 			localStorage.setItem('gofastr.sidebar.ui-sidebar-drawer.collapsed', 'false');
 			localStorage.setItem('gofastr.sidebar-collapse.' + encodeURIComponent('gofastr.sidebar.ui-sidebar-drawer.collapsed'), 'false');
 			return true;
-		})()`, nil),
-		chromedp.Evaluate(`String(document.getElementById('srv').getAttribute('data-collapsed'))`, &collapsed),
-		chromedp.Evaluate(`String(document.getElementById('srv-toggle').getAttribute('aria-expanded'))`, &expandedAttr),
-		chromedp.Evaluate(`String(document.getElementById('srv-toggle').getAttribute('aria-label'))`, &label),
+		})()`),
+		chromedptest.EvalInto(`String(document.getElementById('srv').getAttribute('data-collapsed'))`, &collapsed),
+		chromedptest.EvalInto(`String(document.getElementById('srv-toggle').getAttribute('aria-expanded'))`, &expandedAttr),
+		chromedptest.EvalInto(`String(document.getElementById('srv-toggle').getAttribute('aria-label'))`, &label),
 
 		// An in-session toggle still works (the user can expand), but
 		// nothing may reach localStorage.
-		chromedp.Click(`#srv-toggle`, chromedp.ByID),
-		chromedp.Evaluate(`String(document.getElementById('srv').getAttribute('data-collapsed'))`, &afterCollapsed),
-		chromedp.Evaluate(`String(document.getElementById('srv-toggle').getAttribute('aria-expanded'))`, &afterExpanded),
-		chromedp.Evaluate(`String(document.getElementById('srv-toggle').getAttribute('aria-label'))`, &afterLabel),
-		chromedp.Evaluate(`String(localStorage.length)`, &storageLen),
+		chromedp.Click(chromedp.ID(`srv-toggle`)),
+		chromedptest.EvalInto(`String(document.getElementById('srv').getAttribute('data-collapsed'))`, &afterCollapsed),
+		chromedptest.EvalInto(`String(document.getElementById('srv-toggle').getAttribute('aria-expanded'))`, &afterExpanded),
+		chromedptest.EvalInto(`String(document.getElementById('srv-toggle').getAttribute('aria-label'))`, &afterLabel),
+		chromedptest.EvalInto(`String(localStorage.length)`, &storageLen),
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -118,8 +119,8 @@ func TestE2E_SidebarAutoRestoreAndGroupToggle(t *testing.T) {
 	// marker-free page runs no module), then move to the sidebar page
 	// so the boot scan restores the seeded state.
 	ctx := behaviorPage(t, b)
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`localStorage.setItem('gofastr.sidebar-collapse.' + encodeURIComponent('test.sidebar.key'), 'true'); true`, nil),
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](`localStorage.setItem('gofastr.sidebar-collapse.' + encodeURIComponent('test.sidebar.key'), 'true'); true`),
 		chromedp.Navigate(b.srv.URL+"/auto"),
 	); err != nil {
 		t.Fatal(err)
@@ -129,19 +130,19 @@ func TestE2E_SidebarAutoRestoreAndGroupToggle(t *testing.T) {
 	}
 	var autoCollapsed, autoLabel, storageAfterToggle string
 	var grpExpanded, grpHidden, grpDisplay string
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`String(document.getElementById('auto').getAttribute('data-collapsed'))`, &autoCollapsed),
-		chromedp.Evaluate(`String(document.getElementById('auto-toggle').getAttribute('aria-label'))`, &autoLabel),
+	if err := chromedp.Do(ctx,
+		chromedptest.EvalInto(`String(document.getElementById('auto').getAttribute('data-collapsed'))`, &autoCollapsed),
+		chromedptest.EvalInto(`String(document.getElementById('auto-toggle').getAttribute('aria-label'))`, &autoLabel),
 
 		// Auto mode persists: toggling writes the key.
-		chromedp.Click(`#auto-toggle`, chromedp.ByID),
-		chromedp.Evaluate(`String(localStorage.getItem('gofastr.sidebar-collapse.' + encodeURIComponent('test.sidebar.key')))`, &storageAfterToggle),
+		chromedp.Click(chromedp.ID(`auto-toggle`)),
+		chromedptest.EvalInto(`String(localStorage.getItem('gofastr.sidebar-collapse.' + encodeURIComponent('test.sidebar.key')))`, &storageAfterToggle),
 
 		// The group dialect: button owns aria-expanded, panel owns hidden.
-		chromedp.Evaluate(`getComputedStyle(document.getElementById('groups-inline-g1')).display`, &grpDisplay),
-		chromedp.Click(`#grp`, chromedp.ByID),
-		chromedp.Evaluate(`String(document.getElementById('grp').getAttribute('aria-expanded'))`, &grpExpanded),
-		chromedp.Evaluate(`String(document.getElementById('groups-inline-g1').hasAttribute('hidden'))`, &grpHidden),
+		chromedptest.EvalInto(`getComputedStyle(document.getElementById('groups-inline-g1')).display`, &grpDisplay),
+		chromedp.Click(chromedp.ID(`grp`)),
+		chromedptest.EvalInto(`String(document.getElementById('grp').getAttribute('aria-expanded'))`, &grpExpanded),
+		chromedptest.EvalInto(`String(document.getElementById('groups-inline-g1').hasAttribute('hidden'))`, &grpHidden),
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -178,14 +179,14 @@ func TestE2E_SidebarStorageKeyIsEncoded(t *testing.T) {
 	// Post-boot injection: the reachable shape for attribute injection
 	// (island swap / RPC innerHTML / SPA page merge). The kernel's
 	// demand scan loads the module from the injected marker alone.
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`document.getElementById('host').innerHTML =
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`document.getElementById('host').innerHTML =
 			'<div data-hui-sidebar id="sbx" data-hui-sidebar-storage="gofastr.planted-by-attr">' +
-			'<button type="button" id="sbxc" data-hui-sidebar-toggle>Collapse</button></div>'; true`, nil),
+			'<button type="button" id="sbxc" data-hui-sidebar-toggle>Collapse</button></div>'; true`),
 		chromedp.Sleep(300*1e6),
-		chromedp.Evaluate(`document.getElementById('sbxc').click(); true`, nil),
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('sbxc').click(); true`),
 		chromedp.Sleep(300*1e6),
-		chromedp.Evaluate(`String(localStorage.getItem('gofastr.planted-by-attr'))`, &foreign),
-		chromedp.Evaluate(`String(localStorage.getItem('gofastr.sidebar-collapse.' + encodeURIComponent('gofastr.planted-by-attr')))`, &namespaced),
+		chromedptest.EvalInto(`String(localStorage.getItem('gofastr.planted-by-attr'))`, &foreign),
+		chromedptest.EvalInto(`String(localStorage.getItem('gofastr.sidebar-collapse.' + encodeURIComponent('gofastr.planted-by-attr')))`, &namespaced),
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -221,13 +222,13 @@ func TestE2E_SidebarLinkClickIsNavigationNotCollapse(t *testing.T) {
 		t.Fatal("the sidebar marker never loaded headless-sidebar")
 	}
 	var before, afterLink, afterToggle string
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`window.__prev = 'unset'; document.addEventListener('click', function (e) { window.__prev = e.defaultPrevented; });`, nil),
-		chromedp.Evaluate(`String(document.getElementById('sb').getAttribute('data-collapsed'))`, &before),
-		chromedp.Evaluate(`document.querySelector('#sb a[href="#intro"]').click()`, nil),
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](`window.__prev = 'unset'; document.addEventListener('click', function (e) { window.__prev = e.defaultPrevented; });`),
+		chromedptest.EvalInto(`String(document.getElementById('sb').getAttribute('data-collapsed'))`, &before),
+		chromedp.Evaluate[chromedp.Void](`document.querySelector('#sb a[href="#intro"]').click()`),
 		chromedp.Sleep(150*1e6),
-		chromedp.Evaluate(`String(window.__prev)`, &afterLink),
-		chromedp.Evaluate(`String(document.getElementById('sb').getAttribute('data-collapsed'))`, &afterToggle),
+		chromedptest.EvalInto(`String(window.__prev)`, &afterLink),
+		chromedptest.EvalInto(`String(document.getElementById('sb').getAttribute('data-collapsed'))`, &afterToggle),
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -238,11 +239,11 @@ func TestE2E_SidebarLinkClickIsNavigationNotCollapse(t *testing.T) {
 		t.Errorf("the link click changed data-collapsed: before=%q after=%q", before, afterToggle)
 	}
 	var flipped, labelAfter string
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`document.querySelector('#sb [data-hui-sidebar-toggle]').click()`, nil),
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](`document.querySelector('#sb [data-hui-sidebar-toggle]').click()`),
 		chromedp.Sleep(150*1e6),
-		chromedp.Evaluate(`String(document.getElementById('sb').getAttribute('data-collapsed'))`, &flipped),
-		chromedp.Evaluate(`String(document.querySelector('#sb [data-hui-sidebar-toggle]').getAttribute('aria-label'))`, &labelAfter),
+		chromedptest.EvalInto(`String(document.getElementById('sb').getAttribute('data-collapsed'))`, &flipped),
+		chromedptest.EvalInto(`String(document.querySelector('#sb [data-hui-sidebar-toggle]').getAttribute('aria-label'))`, &labelAfter),
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -278,7 +279,7 @@ func TestE2E_BareRegionGroupToggleOpens(t *testing.T) {
 	if !pollTrue(ctx, sidebarLoaded) {
 		t.Fatal("a bare region's group toggle never loaded headless-sidebar")
 	}
-	if err := chromedp.Run(ctx, chromedp.Evaluate(toggle+`.click()`, nil)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](toggle+`.click()`)); err != nil {
 		t.Fatal(err)
 	}
 	if !pollTrue(ctx, toggle+`.getAttribute('aria-expanded') === 'true' && !`+panel+`.hidden`) {

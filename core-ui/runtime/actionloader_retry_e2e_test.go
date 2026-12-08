@@ -26,11 +26,45 @@ func TestSSRActionScriptRetries(t *testing.T) {
 
 func testActionScriptRetry(t *testing.T, ssr bool) {
 	t.Helper()
+	var hits atomic.Int32
+	srv := actionRetryServer(t, ssr, &hits)
+
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	chromedptest.MustDof(t, ctx, "chromedp",
+		chromedp.Navigate(srv.URL+"/"),
+		chromedp.WaitVisible(chromedp.ID(`ready`)),
+	)
+	if !pollTrue(ctx, `window.__ready === true`) {
+		t.Fatal("the actionloader module never loaded")
+	}
+	// The first fetch answers 502; wait until the browser has given up on it.
+	deadline := time.Now().Add(4 * time.Second)
+	for hits.Load() < 1 && time.Now().Before(deadline) {
+		time.Sleep(50 * time.Millisecond)
+	}
+	if !ssr && hits.Load() != 1 {
+		t.Fatalf("the component script was fetched %d times on boot, want 1", hits.Load())
+	}
+	time.Sleep(300 * time.Millisecond)
+	chromedptest.MustDof(t, ctx, "chromedp", chromedp.Evaluate[chromedp.Void](`window.dispatchEvent(new CustomEvent('gofastr:navigate', { detail: { root: document } }))`))
+	if !pollTrue(ctx, `window.__cmpLoaded === 1`) {
+		t.Fatalf("after a failed load the next navigation fetched the script %d times in total, want a second fetch that loads it", hits.Load())
+	}
+	var scripts int
+	chromedptest.MustDof(t, ctx, "chromedp", chromedptest.EvalInto(`document.querySelectorAll('script[src^="/__gofastr/widget/cmp.js"]').length`, &scripts))
+	if scripts != 1 {
+		t.Fatalf("%d component script elements on the page, want 1: the failed one is removed", scripts)
+	}
+}
+
+// actionRetryServer serves a page whose component script answers 502 on
+// its first fetch, counting fetches in hits; ssr seeds the script tag.
+func actionRetryServer(t *testing.T, ssr bool, hits *atomic.Int32) *httptest.Server {
+	t.Helper()
 	js, err := RuntimeJS()
 	if err != nil {
 		t.Fatal(err)
 	}
-	var hits atomic.Int32
 	mux := http.NewServeMux()
 	mux.HandleFunc("/__gofastr/runtime.js", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/javascript")
@@ -69,37 +103,5 @@ func testActionScriptRetry(t *testing.T, ssr bool) {
 	})
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
-
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
-	if err := chromedp.Run(ctx,
-		chromedp.Navigate(srv.URL+"/"),
-		chromedp.WaitVisible(`#ready`, chromedp.ByID),
-	); err != nil {
-		t.Fatalf("chromedp: %v", err)
-	}
-	if !pollTrue(ctx, `window.__ready === true`) {
-		t.Fatal("the actionloader module never loaded")
-	}
-	// The first fetch answers 502; wait until the browser has given up on it.
-	deadline := time.Now().Add(4 * time.Second)
-	for hits.Load() < 1 && time.Now().Before(deadline) {
-		time.Sleep(50 * time.Millisecond)
-	}
-	if !ssr && hits.Load() != 1 {
-		t.Fatalf("the component script was fetched %d times on boot, want 1", hits.Load())
-	}
-	time.Sleep(300 * time.Millisecond)
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`window.dispatchEvent(new CustomEvent('gofastr:navigate', { detail: { root: document } }))`, nil)); err != nil {
-		t.Fatalf("chromedp: %v", err)
-	}
-	if !pollTrue(ctx, `window.__cmpLoaded === 1`) {
-		t.Fatalf("after a failed load the next navigation fetched the script %d times in total, want a second fetch that loads it", hits.Load())
-	}
-	var scripts int
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`document.querySelectorAll('script[src^="/__gofastr/widget/cmp.js"]').length`, &scripts)); err != nil {
-		t.Fatalf("chromedp: %v", err)
-	}
-	if scripts != 1 {
-		t.Fatalf("%d component script elements on the page, want 1: the failed one is removed", scripts)
-	}
+	return srv
 }

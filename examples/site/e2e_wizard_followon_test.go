@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 	"github.com/chromedp/chromedp"
 )
 
@@ -38,17 +39,17 @@ func TestE2E_Wizard_HappyPath(t *testing.T) {
 	wizardDemoReset()
 
 	var raw string
-	err := chromedp.Run(ctx,
+	err := chromedp.Do(ctx,
 		// Navigate to /forms/wizard (site route).
 		chromedp.Navigate(base+"/forms/wizard"),
-		chromedp.WaitVisible(`#wd-name`, chromedp.ByQuery),
+		chromedp.WaitVisible(chromedp.CSS(`#wd-name`)),
 		// Step 1: fill name + email then Continue.
-		chromedp.SetValue(`#wd-name`, "Ada Lovelace", chromedp.ByQuery),
-		chromedp.SetValue(`#wd-email`, "ada@example.com", chromedp.ByQuery),
-		chromedp.Click(`button[name="wizard_action"][value="next"]:not([hidden])`, chromedp.ByQuery),
-		chromedp.WaitVisible(`input[name="wd-theme"]`, chromedp.ByQuery),
+		chromedp.SetValue(chromedp.CSS(`#wd-name`), "Ada Lovelace"),
+		chromedp.SetValue(chromedp.CSS(`#wd-email`), "ada@example.com"),
+		chromedp.Click(chromedp.CSS(`button[name="wizard_action"][value="next"]:not([hidden])`)),
+		chromedp.WaitVisible(chromedp.CSS(`input[name="wd-theme"]`)),
 		// Step 2 visible: assert the step heading, indicator state.
-		chromedp.Evaluate(`JSON.stringify((() => {
+		chromedptest.EvalInto(`JSON.stringify((() => {
 			var heading = document.querySelector('.fui-step-wizard__heading');
 			var dots = document.querySelectorAll('.fui-step-wizard__step-dot');
 			return {
@@ -80,16 +81,16 @@ func TestE2E_Wizard_HappyPath(t *testing.T) {
 	}
 
 	// Step 2: fill theme then Continue.
-	err = chromedp.Run(ctx,
-		chromedp.Evaluate(`(() => {
+	err = chromedp.Do(ctx,
+		chromedptest.EvalInto(`(() => {
 			var r = document.querySelector('input[name="wd-theme"][value="dark"]');
 			if (r) r.checked = true;
 			return true;
 		})()`, new(bool)),
-		chromedp.Click(`button[name="wizard_action"][value="next"]:not([hidden])`, chromedp.ByQuery),
-		chromedp.WaitVisible(`#wd-comments`, chromedp.ByQuery),
+		chromedp.Click(chromedp.CSS(`button[name="wizard_action"][value="next"]:not([hidden])`)),
+		chromedp.WaitVisible(chromedp.CSS(`#wd-comments`)),
 		// Step 3: assert heading + Submit visible (no Continue).
-		chromedp.Evaluate(`JSON.stringify((() => {
+		chromedptest.EvalInto(`JSON.stringify((() => {
 			var heading = document.querySelector('.fui-step-wizard__heading');
 			var btns = document.querySelectorAll('button[name="wizard_action"]');
 			var labels = Array.from(btns).map(b => b.textContent.trim());
@@ -117,10 +118,10 @@ func TestE2E_Wizard_HappyPath(t *testing.T) {
 	}
 
 	// Final: fill comments, Submit.
-	err = chromedp.Run(ctx,
-		chromedp.SetValue(`#wd-comments`, "Looks good!", chromedp.ByQuery),
-		chromedp.Click(`button[name="wizard_action"][value="next"]:not([hidden])`, chromedp.ByQuery),
-		chromedp.WaitVisible(`body[data-wizard-confirm="true"]`, chromedp.ByQuery),
+	err = chromedp.Do(ctx,
+		chromedp.SetValue(chromedp.CSS(`#wd-comments`), "Looks good!"),
+		chromedp.Click(chromedp.CSS(`button[name="wizard_action"][value="next"]:not([hidden])`)),
+		chromedp.WaitVisible(chromedp.CSS(`body[data-wizard-confirm="true"]`)),
 	)
 	if err != nil {
 		t.Fatalf("chromedp submit: %v", err)
@@ -157,12 +158,12 @@ func TestE2E_Wizard_EmptySubmitStaysOnStepOne(t *testing.T) {
 
 	wizardDemoReset()
 	var raw string
-	err := chromedp.Run(ctx,
+	err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/forms/wizard"),
 		pageReady(),
 		// Continue with BOTH required fields empty (Click, not Submit:
 		// chromedp.Submit does not fire the submit event).
-		chromedp.Click(`button[name="wizard_action"][value="next"]:not([hidden])`, chromedp.ByQuery),
+		chromedp.Click(chromedp.CSS(`button[name="wizard_action"][value="next"]:not([hidden])`)),
 	)
 	if err != nil {
 		t.Fatalf("chromedp empty submit: %v", err)
@@ -171,14 +172,14 @@ func TestE2E_Wizard_EmptySubmitStaysOnStepOne(t *testing.T) {
 	// The click is a full-page POST, and an evaluate that starts
 	// mid-navigation dies with "target navigated": waitFor counts that
 	// as false and polls on until the failed step's summary renders.
-	if err := chromedp.Run(ctx, waitFor(
+	if err := chromedp.Do(ctx, waitFor(
 		`document.readyState === 'complete' && document.getElementById('wd-form-errors') !== null`,
 	)); err != nil {
 		t.Fatalf("the failed step's summary never rendered after the empty submit: %v", err)
 	}
 
-	err = chromedp.Run(ctx,
-		chromedp.Evaluate(`JSON.stringify((() => {
+	err = chromedp.Do(ctx,
+		chromedptest.EvalInto(`JSON.stringify((() => {
 			var heading = document.querySelector('.fui-step-wizard__heading');
 			var summary = document.querySelector('[data-hui-form-errors] [role="alert"], #wd-form-errors');
 			var nameErr = document.getElementById('wd-name-error');
@@ -240,30 +241,30 @@ func TestE2E_Wizard_BackPreservesState(t *testing.T) {
 	wizardDemoReset()
 
 	var raw string
-	err := chromedp.Run(ctx,
+	err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/forms/wizard"),
 		pageReady(),
 		// Step 1 → 2
-		chromedp.SetValue(`#wd-name`, "Grace", chromedp.ByQuery),
-		chromedp.SetValue(`#wd-email`, "grace@example.com", chromedp.ByQuery),
-		chromedp.Click(`button[name="wizard_action"][value="next"]:not([hidden])`, chromedp.ByQuery),
+		chromedp.SetValue(chromedp.CSS(`#wd-name`), "Grace"),
+		chromedp.SetValue(chromedp.CSS(`#wd-email`), "grace@example.com"),
+		chromedp.Click(chromedp.CSS(`button[name="wizard_action"][value="next"]:not([hidden])`)),
 		waitFor(`document.querySelector('input[type="hidden"][name="_step"]')?.value === '1'`),
 		pageReady(),
 		// Step 2 → 3 (pick light)
-		chromedp.Evaluate(`(() => {
+		chromedptest.EvalInto(`(() => {
 			var r = document.querySelector('input[name="wd-theme"][value="light"]');
 			if (r) r.checked = true;
 			return true;
 		})()`, new(bool)),
-		chromedp.Click(`button[name="wizard_action"][value="next"]:not([hidden])`, chromedp.ByQuery),
+		chromedp.Click(chromedp.CSS(`button[name="wizard_action"][value="next"]:not([hidden])`)),
 		waitFor(`document.querySelector('input[type="hidden"][name="_step"]')?.value === '2'`),
 		pageReady(),
 		// Step 3 → Back to step 2
-		chromedp.Click(`button[name="wizard_action"][value="back"]:not([hidden])`, chromedp.ByQuery),
+		chromedp.Click(chromedp.CSS(`button[name="wizard_action"][value="back"]:not([hidden])`)),
 		waitFor(`document.querySelector('input[type="hidden"][name="_step"]')?.value === '1'`),
 		pageReady(),
 		// Step 2 must show the previously-checked radio.
-		chromedp.Evaluate(`JSON.stringify((() => {
+		chromedptest.EvalInto(`JSON.stringify((() => {
 			var checked = document.querySelector('input[name="wd-theme"]:checked');
 			var heading = document.querySelector('.fui-step-wizard__heading');
 			return {
@@ -304,15 +305,15 @@ func TestE2E_Wizard_FinalStepNoOverflow(t *testing.T) {
 	// Drive to step 3, then simulate a stale POST with step=3 and wizard_action=next.
 	// Step one is filled: the handler validates before advancing, so an
 	// empty submit would (correctly) stay on step one.
-	err := chromedp.Run(ctx,
+	err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/forms/wizard"),
 		pageReady(),
-		chromedp.SetValue(`#wd-name`, "Ada Lovelace", chromedp.ByQuery),
-		chromedp.SetValue(`#wd-email`, "ada@example.com", chromedp.ByQuery),
-		chromedp.Click(`button[name="wizard_action"][value="next"]:not([hidden])`, chromedp.ByQuery),
+		chromedp.SetValue(chromedp.CSS(`#wd-name`), "Ada Lovelace"),
+		chromedp.SetValue(chromedp.CSS(`#wd-email`), "ada@example.com"),
+		chromedp.Click(chromedp.CSS(`button[name="wizard_action"][value="next"]:not([hidden])`)),
 		waitFor(`document.querySelector('input[type="hidden"][name="_step"]')?.value === '1'`),
 		pageReady(),
-		chromedp.Click(`button[name="wizard_action"][value="next"]:not([hidden])`, chromedp.ByQuery),
+		chromedp.Click(chromedp.CSS(`button[name="wizard_action"][value="next"]:not([hidden])`)),
 		waitFor(`document.querySelector('input[type="hidden"][name="_step"]')?.value === '2'`),
 		pageReady(),
 	)
@@ -322,8 +323,8 @@ func TestE2E_Wizard_FinalStepNoOverflow(t *testing.T) {
 
 	// On step 3, query for buttons, confirm Submit is the active action.
 	var raw string
-	err = chromedp.Run(ctx,
-		chromedp.Evaluate(`JSON.stringify((() => {
+	err = chromedp.Do(ctx,
+		chromedptest.EvalInto(`JSON.stringify((() => {
 			var dots = document.querySelectorAll('.fui-step-wizard__step-dot');
 			var current = -1;
 			dots.forEach((d, i) => { if (d.getAttribute('data-state') === 'current') current = i; });
@@ -352,11 +353,11 @@ func TestE2E_Wizard_FinalStepNoOverflow(t *testing.T) {
 
 	// Now click Submit and confirm the wizard either submits OR re-renders
 	// at the final step, never advances to a non-existent step 4.
-	err = chromedp.Run(ctx,
-		chromedp.Click(`button[name="wizard_action"][value="next"]:not([hidden])`, chromedp.ByQuery),
+	err = chromedp.Do(ctx,
+		chromedp.Click(chromedp.CSS(`button[name="wizard_action"][value="next"]:not([hidden])`)),
 		waitFor(`!!document.querySelector('[data-wizard-confirm]')`),
 		pageReady(),
-		chromedp.Evaluate(`JSON.stringify((() => {
+		chromedptest.EvalInto(`JSON.stringify((() => {
 			// After submit, either confirmation page or still wizard step 2.
 			var confirm = document.querySelector('[data-wizard-confirm]');
 			var dots = document.querySelectorAll('.fui-step-wizard__step-dot');
@@ -399,10 +400,10 @@ func TestE2E_PasswordInputToggle(t *testing.T) {
 	ctx := newE2EBrowserCtx(t)
 
 	var raw string
-	err := chromedp.Run(ctx,
+	err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/components/passwordinput"),
 		pageReady(),
-		chromedp.Evaluate(`JSON.stringify((() => {
+		chromedptest.EvalInto(`JSON.stringify((() => {
 			var btn = document.querySelector('[data-hui-reveal]');
 			var input = document.querySelector('[data-hui-affix-input]');
 			if (!btn || !input) return {ok: false};
@@ -451,11 +452,11 @@ func TestE2E_SearchInputClearOnEsc(t *testing.T) {
 	ctx := newE2EBrowserCtx(t)
 
 	var raw string
-	err := chromedp.Run(ctx,
+	err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/components/searchinput"),
 		pageReady(),
 		// Type a value into the SearchInput.
-		chromedp.Evaluate(`(() => {
+		chromedptest.EvalInto(`(() => {
 			var input = document.querySelector('[data-cui-comp="ui-search-input"] input');
 			if (!input) return false;
 			input.focus();
@@ -464,7 +465,7 @@ func TestE2E_SearchInputClearOnEsc(t *testing.T) {
 			return true;
 		})()`, new(bool)),
 		// Now press Escape on the input via keyboard event.
-		chromedp.Evaluate(`(() => {
+		chromedptest.EvalInto(`(() => {
 			var input = document.querySelector('[data-cui-comp="ui-search-input"] input');
 			if (!input) return '';
 			input.focus();

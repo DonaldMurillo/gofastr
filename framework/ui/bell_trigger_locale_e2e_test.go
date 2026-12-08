@@ -3,6 +3,7 @@ package ui_test
 import (
 	"context"
 	"fmt"
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 	"testing"
 
 	"github.com/chromedp/chromedp"
@@ -36,9 +37,7 @@ func TestBellRequestLocaleLiveCount(t *testing.T) {
 				t.Fatalf("SSR label = %q, want %q", got, want)
 			}
 			for _, count := range []int{23, 0, 7} {
-				if err := chromedp.Run(browser, chromedp.Evaluate(fmt.Sprintf(`window.__gofastr.setSignal('inbox.unread', %d)`, count), nil)); err != nil {
-					t.Fatal(err)
-				}
+				chromedptest.MustDo(t, browser, chromedp.Evaluate[chromedp.Void](fmt.Sprintf(`window.__gofastr.setSignal('inbox.unread', %d)`, count)))
 				want := fmt.Sprintf("Inbox {{n}} & news: %d %s", count, request.suffix)
 				if !pollJS(browser, fmt.Sprintf(`document.getElementById('bell').getAttribute('aria-label') === %q && document.querySelector('#bell [data-hui-notification-count]').textContent === %q`, want, fmt.Sprint(count))) {
 					t.Fatalf("signal %d lost the request locale or caller label: %s", count, evalString(browser, `document.getElementById('bell').outerHTML`))

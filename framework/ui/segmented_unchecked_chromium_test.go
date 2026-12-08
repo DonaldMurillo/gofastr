@@ -9,6 +9,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core-ui/registry"
 	"github.com/DonaldMurillo/gofastr/framework/ui"
 	"github.com/DonaldMurillo/gofastr/framework/ui/theme"
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 )
 
 // A segmented control whose Selected matches no segment checks none,
@@ -34,7 +35,7 @@ func TestSegmentedUncheckedHidesPill(t *testing.T) {
 	srv := themeTestPageWithHead(t, head, body)
 	ctx := moduleTestCtxURL(t, srv.URL, chromedp.EmulateViewport(400, 200))
 	var got map[string]any
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`(() => {
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(`(() => {
 		const vis = id => getComputedStyle(document.querySelector("#" + id + " .fui-segmented__indicator")).visibility;
 		return {unlisted: vis("unlisted"), listed: vis("listed")};
 	})()`, &got)); err != nil {

@@ -47,20 +47,20 @@ func TestEmbedLoaderDestroyStopsWatchdog(t *testing.T) {
 
 	ctx := chromedptest.Context(t)
 	var errs []string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/"),
-		chromedp.Poll(`!!window.GoFastrEmbed`, nil, chromedp.WithPollingTimeout(5*time.Second)),
-		chromedp.Evaluate(`(() => {
+		chromedp.Poll[chromedp.Void](`!!window.GoFastrEmbed`, chromedp.WithPollingTimeout(5*time.Second)),
+		chromedp.Evaluate[chromedp.Void](`(() => {
 			const mount = (name) => GoFastrEmbed.mount({
 				origin: location.origin, surface: name, token: 't', target: '#' + name,
 				onError: (d) => window.__errors.push(name + ':' + d.code),
 			});
 			mount('kept');
 			mount('gone').destroy();
-		})()`, nil),
-		chromedp.Poll(`window.__errors.includes('kept:no-ready')`, nil, chromedp.WithPollingTimeout(5*time.Second)),
+		})()`),
+		chromedp.Poll[chromedp.Void](`window.__errors.includes('kept:no-ready')`, chromedp.WithPollingTimeout(5*time.Second)),
 		chromedp.Sleep(300*time.Millisecond),
-		chromedp.Evaluate(`window.__errors`, &errs),
+		chromedptest.EvalInto(`window.__errors`, &errs),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}

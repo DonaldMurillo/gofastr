@@ -1,6 +1,7 @@
 package appgen
 
 import (
+	"context"
 	"fmt"
 	"net"
 	"net/http"
@@ -73,11 +74,28 @@ func TestGeneratedEntityFormInvalidatesScreens(t *testing.T) {
 	if testing.Short() {
 		t.Skip("builds and boots a generated app in Chrome")
 	}
+	dir, bin := buildFreshnessApp(t)
+	base := startFreshnessApp(t, dir, bin)
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	waitFreshnessAppReady(t, dir, base)
+	rejectedCreateKeepsTheCache(t, ctx, base)
+	for i := 1; i <= 2; i++ {
+		authoredCreateRefreshesScreens(t, ctx, fmt.Sprintf("fresh-row-%d", i))
+	}
+	var sameDocument bool
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(`window.__freshnessDocument === true`, &sameDocument)); err != nil || !sameDocument {
+		t.Fatalf("create caused a full reload: sameDocument=%v, err=%v", sameDocument, err)
+	}
+}
+
+// buildFreshnessApp generates the freshness app into a temp dir against
+// this repo and builds it.
+func buildFreshnessApp(t *testing.T) (dir, bin string) {
 	repo, err := filepath.Abs("../../../..")
 	if err != nil {
 		t.Fatal(err)
 	}
-	dir := t.TempDir()
+	dir = t.TempDir()
 	version, err := clitest.RepoGoVersion(repo)
 	if err != nil {
 		t.Fatal(err)
@@ -89,12 +107,18 @@ func TestGeneratedEntityFormInvalidatesScreens(t *testing.T) {
 	for _, f := range mustRenderAppSpecFiles(t, freshnessAppSpec(t)) {
 		clitest.WriteFileAll(t, filepath.Join(dir, f.Name), f.Content)
 	}
-	bin := filepath.Join(dir, "app")
+	bin = filepath.Join(dir, "app")
 	build := exec.Command("go", "build", "-mod=mod", "-o", bin, ".")
 	build.Dir = dir
 	if out, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("build generated app: %v\n%s", err, out)
 	}
+	return dir, bin
+}
+
+// startFreshnessApp runs bin on a free port, logging to server.log, and
+// returns its base URL.
+func startFreshnessApp(t *testing.T, dir, bin string) string {
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -108,14 +132,19 @@ func TestGeneratedEntityFormInvalidatesScreens(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer log.Close()
+	t.Cleanup(func() { _ = log.Close() })
 	server.Stdout, server.Stderr = log, log
 	if err := server.Start(); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = server.Process.Kill(); _, _ = server.Process.Wait() })
 	base := "http://" + addr
-	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	return base
+}
+
+// waitFreshnessAppReady waits up to 15s for the app to answer its home
+// page, failing with its log.
+func waitFreshnessAppReady(t *testing.T, dir, base string) {
 	client := &http.Client{Timeout: time.Second}
 	ready := false
 	for deadline := time.Now().Add(15 * time.Second); time.Now().Before(deadline); {
@@ -133,14 +162,19 @@ func TestGeneratedEntityFormInvalidatesScreens(t *testing.T) {
 		out, _ := os.ReadFile(filepath.Join(dir, "server.log"))
 		t.Fatalf("app not ready: %s", out)
 	}
-	if err := chromedp.Run(ctx, chromedp.Navigate(base+"/"), chromedp.Poll(`!!window.__gofastr?.navigate`, nil), chromedp.Evaluate(`window.__freshnessDocument = true`, nil)); err != nil {
+}
+
+// rejectedCreateKeepsTheCache submits an invalid create, which the server
+// refuses, and checks no cached screen was evicted.
+func rejectedCreateKeepsTheCache(t *testing.T, ctx context.Context, base string) {
+	if err := chromedp.Do(ctx, chromedp.Navigate(base+"/"), chromedp.Poll[chromedp.Void](`!!window.__gofastr?.navigate`), chromedp.Evaluate[chromedp.Void](`window.__freshnessDocument = true`)); err != nil {
 		t.Fatal(err)
 	}
 	var evictions int
-	if err := chromedp.Run(ctx,
-		chromedp.Click(`a[href="/notes/new"]`, chromedp.ByQuery),
-		chromedp.WaitVisible(`input[name="title"]`, chromedp.ByQuery),
-		chromedp.Evaluate(`(() => {
+	if err := chromedp.Do(ctx,
+		chromedp.Click(chromedp.CSS(`a[href="/notes/new"]`)),
+		chromedp.WaitVisible(chromedp.CSS(`input[name="title"]`)),
+		chromedp.Evaluate[chromedp.Void](`(() => {
 			window.__freshnessEvictions = [];
 			const invalidate = __gofastr.invalidate.bind(__gofastr);
 			__gofastr.invalidate = (...paths) => { __freshnessEvictions.push(paths); invalidate(...paths); };
@@ -148,52 +182,50 @@ func TestGeneratedEntityFormInvalidatesScreens(t *testing.T) {
 			__gofastr.fetch = (...args) => fetch(...args).then(r => { if (r.status >= 400) window.__freshnessRejected = r.status; return r; });
 			document.querySelector('form[data-entity-form="notes"]').noValidate = true;
 			document.querySelector('input[name="title"]').removeAttribute('required');
-		})()`, nil),
-		chromedp.Click(`form[data-entity-form="notes"] button[type="submit"]`, chromedp.ByQuery),
-		chromedp.Poll(`window.__freshnessRejected >= 400 && document.querySelector('form[data-entity-form="notes"]').getAttribute('aria-busy') !== 'true'`, nil),
-		chromedp.Evaluate(`__freshnessEvictions.length`, &evictions),
-		chromedp.Evaluate(`history.back()`, nil),
-		chromedp.WaitVisible(`a[href="/notes/new"]`, chromedp.ByQuery),
+		})()`),
+		chromedp.Click(chromedp.CSS(`form[data-entity-form="notes"] button[type="submit"]`)),
+		chromedp.Poll[chromedp.Void](`window.__freshnessRejected >= 400 && document.querySelector('form[data-entity-form="notes"]').getAttribute('aria-busy') !== 'true'`),
+		chromedptest.EvalInto(`__freshnessEvictions.length`, &evictions),
+		chromedp.Evaluate[chromedp.Void](`history.back()`),
+		chromedp.WaitVisible(chromedp.CSS(`a[href="/notes/new"]`)),
 	); err != nil {
 		t.Fatal(err)
 	}
 	if evictions != 0 {
 		t.Fatalf("rejected create evicted %d cache entries", evictions)
 	}
-	for i := 1; i <= 2; i++ {
-		name := fmt.Sprintf("fresh-row-%d", i)
-		err := chromedp.Run(ctx,
-			chromedp.Evaluate(`__gofastr.navigate('/mirror')`, nil),
-			chromedp.Poll(`location.pathname === '/mirror' && !document.documentElement.hasAttribute('aria-busy')`, nil),
-			chromedp.Evaluate(`__gofastr.navigate('/')`, nil),
-			chromedp.WaitVisible(`a[href="/notes/new"]`, chromedp.ByQuery),
-			chromedp.Click(`a[href="/notes/new"]`, chromedp.ByQuery),
-			chromedp.WaitVisible(`input[name="title"]`, chromedp.ByQuery),
-			chromedp.SendKeys(`input[name="title"]`, name, chromedp.ByQuery),
-			chromedp.Click(`form[data-entity-form="notes"] button[type="submit"]`, chromedp.ByQuery),
-			chromedp.Poll(`document.querySelector('input[name="title"]')?.value === '' && !document.querySelector('form[aria-busy="true"]')`, nil),
-			chromedp.Evaluate(`history.back()`, nil),
-			chromedp.WaitVisible(`a[href="/notes/new"]`, chromedp.ByQuery),
-		)
-		if err != nil {
-			t.Fatal(err)
-		}
-		var text string
-		if err := chromedp.Run(ctx, chromedp.Text("main", &text)); err != nil {
-			t.Fatal(err)
-		}
-		if !strings.Contains(text, name) {
-			t.Fatalf("home after authored create shows stale rows: missing %q in %q", name, text)
-		}
-		if err := chromedp.Run(ctx, chromedp.Evaluate(`__gofastr.navigate('/mirror')`, nil), chromedp.Poll(`location.pathname === '/mirror' && document.querySelector('main').textContent.includes(`+fmt.Sprintf("%q", name)+`)`, nil)); err != nil {
-			t.Fatalf("second cached screen stayed stale: %v", err)
-		}
-		if err := chromedp.Run(ctx, chromedp.Evaluate(`__gofastr.navigate('/')`, nil), chromedp.WaitVisible(`a[href="/notes/new"]`, chromedp.ByQuery)); err != nil {
-			t.Fatal(err)
-		}
+}
+
+// authoredCreateRefreshesScreens creates a row named name with both
+// screens cached, and checks both show it.
+func authoredCreateRefreshesScreens(t *testing.T, ctx context.Context, name string) {
+	err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](`__gofastr.navigate('/mirror')`),
+		chromedp.Poll[chromedp.Void](`location.pathname === '/mirror' && !document.documentElement.hasAttribute('aria-busy')`),
+		chromedp.Evaluate[chromedp.Void](`__gofastr.navigate('/')`),
+		chromedp.WaitVisible(chromedp.CSS(`a[href="/notes/new"]`)),
+		chromedp.Click(chromedp.CSS(`a[href="/notes/new"]`)),
+		chromedp.WaitVisible(chromedp.CSS(`input[name="title"]`)),
+		chromedp.SendKeys(chromedp.CSS(`input[name="title"]`), name),
+		chromedp.Click(chromedp.CSS(`form[data-entity-form="notes"] button[type="submit"]`)),
+		chromedp.Poll[chromedp.Void](`document.querySelector('input[name="title"]')?.value === '' && !document.querySelector('form[aria-busy="true"]')`),
+		chromedp.Evaluate[chromedp.Void](`history.back()`),
+		chromedp.WaitVisible(chromedp.CSS(`a[href="/notes/new"]`)),
+	)
+	if err != nil {
+		t.Fatal(err)
 	}
-	var sameDocument bool
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`window.__freshnessDocument === true`, &sameDocument)); err != nil || !sameDocument {
-		t.Fatalf("create caused a full reload: sameDocument=%v, err=%v", sameDocument, err)
+	var text string
+	if err := chromedp.Do(ctx, chromedptest.Into(&text, chromedp.Text("main"))); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(text, name) {
+		t.Fatalf("home after authored create shows stale rows: missing %q in %q", name, text)
+	}
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`__gofastr.navigate('/mirror')`), chromedp.Poll[chromedp.Void](`location.pathname === '/mirror' && document.querySelector('main').textContent.includes(`+fmt.Sprintf("%q", name)+`)`)); err != nil {
+		t.Fatalf("second cached screen stayed stale: %v", err)
+	}
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`__gofastr.navigate('/')`), chromedp.WaitVisible(chromedp.CSS(`a[href="/notes/new"]`))); err != nil {
+		t.Fatal(err)
 	}
 }

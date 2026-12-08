@@ -10,6 +10,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/ui"
 	"github.com/DonaldMurillo/gofastr/framework/ui/theme"
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 )
 
 // A table wider than a phone scrolls inside its own box. A cell's
@@ -46,7 +47,7 @@ func TestDataTableScrollKeepsPageWidth(t *testing.T) {
 		view: document.documentElement.clientWidth,
 		table: document.querySelector(".fui-data-table__scroll").scrollWidth,
 	}))()`
-	if err := chromedp.Run(ctx, chromedp.Evaluate(geom, &got)); err != nil {
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(geom, &got)); err != nil {
 		t.Fatalf("geometry: %v", err)
 	}
 	if got["table"] <= got["view"] {
@@ -97,7 +98,7 @@ func TestDataTableCellsHoldOneLine(t *testing.T) {
 			page: document.documentElement.scrollWidth, view: document.documentElement.clientWidth,
 			end: getComputedStyle(document.getElementById("amount").closest("td")).textAlign === "end" ? 1 : 0};
 	})()`
-	if err := chromedp.Run(ctx, chromedp.Evaluate(geom, &got)); err != nil {
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(geom, &got)); err != nil {
 		t.Fatalf("geometry: %v", err)
 	}
 	if got["time"] != 1 || got["amount"] != 1 {

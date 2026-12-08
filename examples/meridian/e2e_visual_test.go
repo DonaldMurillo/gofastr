@@ -10,11 +10,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/chromedp/cdproto/cdp"
 	"github.com/chromedp/cdproto/page"
-	cdpruntime "github.com/chromedp/cdproto/runtime"
 	"github.com/chromedp/chromedp"
 
 	"github.com/DonaldMurillo/gofastr/framework/testkit/axetest"
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 )
 
 type visualViewportMetrics struct {
@@ -37,7 +38,7 @@ func TestE2EVisualSurfaces(t *testing.T) {
 	}
 	base := e2eBootApp(t)
 	browser := axetest.NewBrowser(t)
-	if err := chromedp.Run(browser, chromedp.Navigate("about:blank")); err != nil {
+	if err := chromedp.Do(browser, chromedp.Navigate("about:blank")); err != nil {
 		t.Fatalf("chrome warm-up: %v", err)
 	}
 
@@ -106,9 +107,7 @@ func seedVisualRecords(t *testing.T, ctx context.Context) string {
 		return invoice;
 	})()`
 	var id string
-	if err := chromedp.Run(ctx, chromedp.Evaluate(js, &id, func(p *cdpruntime.EvaluateParams) *cdpruntime.EvaluateParams {
-		return p.WithAwaitPromise(true)
-	})); err != nil {
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(js, &id, chromedp.EvalAwaitPromise)); err != nil {
 		t.Fatalf("seed visual records: %v", err)
 	}
 	if id == "" {
@@ -140,10 +139,10 @@ func captureMeridianSurface(t *testing.T, browser context.Context, base, surface
 					// there burns every attempt and times the package out.
 					ctx, timeoutCancel := context.WithTimeout(tab, 30*time.Second)
 					shot = nil
-					actions := []chromedp.Action{
+					actions := []chromedp.Action[chromedp.Void]{
 						chromedp.EmulateViewport(viewport.width, viewport.height),
 						chromedp.Navigate(base + path),
-						chromedp.WaitReady("body", chromedp.ByQuery),
+						chromedp.WaitReady(chromedp.CSS("body")),
 						// New-headless Chrome produces compositor frames only
 						// for the active target. A fresh tab opened while
 						// another target held focus (the warm-up tab, the
@@ -151,8 +150,8 @@ func captureMeridianSurface(t *testing.T, browser context.Context, base, surface
 						// screenshot below then waits forever for a frame that
 						// never comes, deterministic on CI, invisible on
 						// macOS. Activate the tab before capturing.
-						chromedp.ActionFunc(func(ctx context.Context) error {
-							return page.BringToFront().Do(ctx)
+						chromedp.Func(func(ctx context.Context, _ *chromedp.Target) error {
+							return chromedp.Do(ctx, chromedptest.Send(page.BringToFront, cdp.Empty{}))
 						}),
 						axetest.Prepare(scheme),
 						// Prepare changes the scheme attribute. Let Chromium commit the
@@ -162,7 +161,7 @@ func captureMeridianSurface(t *testing.T, browser context.Context, base, surface
 						chromedp.Sleep(300 * time.Millisecond),
 					}
 					if surface == "marketing" {
-						actions = append(actions, chromedp.Evaluate(`(() => {
+						actions = append(actions, chromedptest.EvalInto(`(() => {
 							const heading = [...document.querySelectorAll('.fui-card__heading')].find(h => h.textContent.trim() === "Simple, honest pricing");
 							const card = heading && heading.closest('[data-cui-comp="ui-card"]');
 							const paragraph = heading && heading.nextElementSibling;
@@ -175,19 +174,16 @@ func captureMeridianSurface(t *testing.T, browser context.Context, base, surface
 						})()`, &inkBand))
 					}
 					actions = append(actions,
-						chromedp.Evaluate(`({viewportWidth: innerWidth, documentWidth: document.documentElement.scrollWidth})`, &metrics),
+						chromedptest.EvalInto(`({viewportWidth: innerWidth, documentWidth: document.documentElement.scrollWidth})`, &metrics),
 						// Viewport capture is deliberate: full-page capture can wait on
 						// Meridian's long-lived SSE document and never complete.
-						chromedp.ActionFunc(func(ctx context.Context) error {
-							var err error
-							shot, err = page.CaptureScreenshot().
-								WithFromSurface(true).
-								WithOptimizeForSpeed(true).
-								Do(ctx)
+						chromedp.Func(func(ctx context.Context, _ *chromedp.Target) error {
+							res, err := chromedp.Call(ctx, page.CaptureScreenshot, page.CaptureScreenshotParams{FromSurface: new(true), OptimizeForSpeed: new(true)})
+							shot = res.Data
 							return err
 						}),
 					)
-					lastErr = chromedp.Run(ctx, actions...)
+					lastErr = chromedp.Do(ctx, actions...)
 					timeoutCancel()
 					tabCancel()
 					if lastErr == nil && surface == "marketing" &&

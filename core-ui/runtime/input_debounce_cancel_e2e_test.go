@@ -50,12 +50,12 @@ func debounceServer(t *testing.T, hits *atomic.Int32) string {
 
 // typeAndWaitForTimer types into the field and waits until the rpc
 // module has loaded, so the debounce timer is armed.
-func typeAndWaitForTimer() chromedp.Action {
-	return chromedp.Tasks{
-		chromedp.SendKeys(`#q`, "abc", chromedp.ByID),
-		chromedp.Poll(`!!(window.__gofastr.loadedModules || {}).rpc`, nil, chromedp.WithPollingTimeout(5*time.Second)),
-		chromedp.Sleep(50 * time.Millisecond),
-	}
+func typeAndWaitForTimer() chromedp.Action[chromedp.Void] {
+	return chromedp.Steps(
+		chromedp.SendKeys(chromedp.ID(`q`), "abc"),
+		chromedp.Poll[chromedp.Void](`!!(window.__gofastr.loadedModules || {}).rpc`, chromedp.WithPollingTimeout(5*time.Second)),
+		chromedp.Sleep(50*time.Millisecond),
+	)
 }
 
 // A submit that lands inside the debounce window sends the form once.
@@ -65,11 +65,11 @@ func TestSubmitCancelsPendingInputRPC(t *testing.T) {
 	var hits atomic.Int32
 	url := debounceServer(t, &hits)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(url),
-		chromedp.WaitVisible(`#ready`, chromedp.ByID),
+		chromedp.WaitVisible(chromedp.ID(`ready`)),
 		typeAndWaitForTimer(),
-		chromedp.Click(`#go`, chromedp.ByID),
+		chromedp.Click(chromedp.ID(`go`)),
 		chromedp.Sleep(1200*time.Millisecond),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
@@ -86,11 +86,11 @@ func TestDetachedFormSkipsPendingInputRPC(t *testing.T) {
 	var hits atomic.Int32
 	url := debounceServer(t, &hits)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(url),
-		chromedp.WaitVisible(`#ready`, chromedp.ByID),
+		chromedp.WaitVisible(chromedp.ID(`ready`)),
 		typeAndWaitForTimer(),
-		chromedp.Evaluate(`document.getElementById('host').innerHTML = '<p>next page</p>'; true`, nil),
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('host').innerHTML = '<p>next page</p>'; true`),
 		chromedp.Sleep(1200*time.Millisecond),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)

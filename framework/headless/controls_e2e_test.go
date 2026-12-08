@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"testing"
 
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 	"github.com/chromedp/chromedp"
 )
 
@@ -29,14 +30,14 @@ func TestE2E_ControlsStepperStepsAndClamps(t *testing.T) {
 		t.Fatal("the stepper marker never loaded headless-controls")
 	}
 	click := `document.querySelector('[data-hui-number-input-increment]').click()`
-	if err := chromedp.Run(ctx, chromedp.Evaluate(click, nil)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](click)); err != nil {
 		t.Fatal(err)
 	}
 	if !pollTrue(ctx, `document.getElementById('replicas').value === '3'`) {
 		t.Fatal("one increment did not step 2 to 3")
 	}
 	// At the ceiling the step clamps: the input said max=3.
-	if err := chromedp.Run(ctx, chromedp.Evaluate(click, nil)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](click)); err != nil {
 		t.Fatal(err)
 	}
 	if !pollTrue(ctx, `document.getElementById('replicas').value === '3'`) {
@@ -44,12 +45,12 @@ func TestE2E_ControlsStepperStepsAndClamps(t *testing.T) {
 	}
 	// The change reached the page as a real input event, the thing
 	// every form pipeline listens for.
-	if err := chromedp.Run(ctx, chromedp.Evaluate(
-		`window.__huiSaw = 0; document.getElementById('replicas').addEventListener('input', () => window.__huiSaw++)`, nil)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](
+		`window.__huiSaw = 0; document.getElementById('replicas').addEventListener('input', () => window.__huiSaw++)`)); err != nil {
 		t.Fatal(err)
 	}
 	dec := `document.querySelector('[data-hui-number-input-decrement]').click()`
-	if err := chromedp.Run(ctx, chromedp.Evaluate(dec, nil)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](dec)); err != nil {
 		t.Fatal(err)
 	}
 	if !pollTrue(ctx, `window.__huiSaw === 1 && document.getElementById('replicas').value === '2'`) {
@@ -66,8 +67,8 @@ func TestE2E_ControlsSliderMirrorsItsOutput(t *testing.T) {
 	if !pollTrue(ctx, controlsLoadedExpr(ControlsBehaviorName)) {
 		t.Fatal("the output marker never loaded headless-controls")
 	}
-	if err := chromedp.Run(ctx, chromedp.Evaluate(
-		`const i = document.getElementById('cpu'); i.value = 70; i.dispatchEvent(new Event('input', {bubbles:true}))`, nil)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](
+		`const i = document.getElementById('cpu'); i.value = 70; i.dispatchEvent(new Event('input', {bubbles:true}))`)); err != nil {
 		t.Fatal(err)
 	}
 	if !pollTrue(ctx, `document.querySelector('[data-hui-slider-output]').textContent === '70'`) {
@@ -79,11 +80,11 @@ func TestE2E_ControlsSliderMirrorsItsOutput(t *testing.T) {
 
 	bare := startBehaviorServer(t, string(Slider(SliderProps{Name: "mem", Label: "Memory"}, nil)))
 	bctx := behaviorPage(t, bare)
-	if err := chromedp.Run(bctx, chromedp.Sleep(0)); err != nil {
+	if err := chromedp.Do(bctx, chromedp.Sleep(0)); err != nil {
 		t.Fatal(err)
 	}
 	var loaded bool
-	if err := chromedp.Run(bctx, chromedp.Evaluate(controlsLoadedExpr(ControlsBehaviorName), &loaded)); err != nil {
+	if err := chromedp.Do(bctx, chromedptest.EvalInto(controlsLoadedExpr(ControlsBehaviorName), &loaded)); err != nil {
 		t.Fatal(err)
 	}
 	if loaded {
@@ -109,8 +110,8 @@ func TestE2E_SliderOutputsUsePageDigits(t *testing.T) {
 	if !pollTrue(ctx, `document.querySelector('[data-hui-range-slider-output]').textContent === '٢٠ to ٨٠'`) {
 		t.Fatal("the range pair's sentence carries raw digits")
 	}
-	if err := chromedp.Run(ctx, chromedp.Evaluate(
-		`const i = document.getElementById('cpu'); i.value = 70; i.dispatchEvent(new Event('input', {bubbles:true}))`, nil)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](
+		`const i = document.getElementById('cpu'); i.value = 70; i.dispatchEvent(new Event('input', {bubbles:true}))`)); err != nil {
 		t.Fatal(err)
 	}
 	if !pollTrue(ctx, `document.querySelector('[data-hui-slider-output]').textContent === '٧٠' && document.querySelector('[data-hui-slider] input').getAttribute('aria-valuetext') === '٧٠'`) {
@@ -129,8 +130,8 @@ func TestE2E_ControlsRangePairClampsAndSpeaksInServerWords(t *testing.T) {
 	if !pollTrue(ctx, controlsLoadedExpr(ControlsBehaviorName)) {
 		t.Fatal("the pair marker never loaded headless-controls")
 	}
-	if err := chromedp.Run(ctx, chromedp.Evaluate(
-		`const lo = document.getElementById('price-min'); lo.value = 90; lo.dispatchEvent(new Event('input', {bubbles:true}))`, nil)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](
+		`const lo = document.getElementById('price-min'); lo.value = 90; lo.dispatchEvent(new Event('input', {bubbles:true}))`)); err != nil {
 		t.Fatal(err)
 	}
 	if !pollTrue(ctx, `document.getElementById('price-min').value === '80'`) {
@@ -169,18 +170,18 @@ func TestE2E_CounterNumbersFollowLang(t *testing.T) {
 		t.Fatal("the number-mode marker never loaded headless-numbers")
 	}
 	value := `document.querySelector('[data-cui-signal="seats"]').textContent`
-	if err := chromedp.Run(ctx, chromedp.Evaluate(
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](
 		`window.__gofastr.setSignal('seats', 4820); document.documentElement.lang = 'de';
-		 document.querySelector('[data-cui-signal-inc="seats"]').click()`, nil)); err != nil {
+		 document.querySelector('[data-cui-signal-inc="seats"]').click()`)); err != nil {
 		t.Fatal(err)
 	}
 	if !pollTrue(ctx, value+` === '4.821'`) {
 		var got string
-		_ = chromedp.Run(ctx, chromedp.Evaluate(value, &got))
+		_ = chromedp.Do(ctx, chromedptest.EvalInto(value, &got))
 		t.Fatalf("a German increment wrote %q, want 4.821", got)
 	}
 	// A word in a number binding stays a word.
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`window.__gofastr.setSignal('seats', 'soon')`, nil)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`window.__gofastr.setSignal('seats', 'soon')`)); err != nil {
 		t.Fatal(err)
 	}
 	if !pollTrue(ctx, value+` === 'soon'`) {
@@ -202,14 +203,14 @@ func TestE2E_ControlsStepperStepsItsOwnInput(t *testing.T) {
 		t.Fatal("the stepper marker never loaded headless-controls")
 	}
 	click := `document.querySelector('#f2 [data-hui-number-input-increment]').click()`
-	if err := chromedp.Run(ctx, chromedp.Evaluate(click, nil)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](click)); err != nil {
 		t.Fatal(err)
 	}
 	const stepped = `document.querySelector('#f2 input[name=replicas]').value === '3' &&
 		document.querySelector('#f1 input[name=replicas]').value === '2'`
 	if !pollTrue(ctx, stepped) {
 		var got string
-		_ = chromedp.Run(ctx, chromedp.Evaluate(`document.querySelector('#f1 input[name=replicas]').value + '/' + document.querySelector('#f2 input[name=replicas]').value`, &got))
+		_ = chromedp.Do(ctx, chromedptest.EvalInto(`document.querySelector('#f1 input[name=replicas]').value + '/' + document.querySelector('#f2 input[name=replicas]').value`, &got))
 		t.Fatalf("the second form's + did not step its own input (f1/f2 = %s)", got)
 	}
 }

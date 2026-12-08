@@ -52,17 +52,17 @@ func activelinkMarks(t *testing.T, page string, ids, paths []string) map[string]
 	t.Helper()
 	srv := activelinkServer(t, page)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/"),
-		chromedp.WaitVisible(`#main`, chromedp.ByID),
-		chromedp.Poll(`!!(window.__gofastr && window.__gofastr._updateActiveLink)`, nil),
+		chromedp.WaitVisible(chromedp.ID(`main`)),
+		chromedp.Poll[chromedp.Void](`!!(window.__gofastr && window.__gofastr._updateActiveLink)`),
 	); err != nil {
 		t.Fatalf("navigate: %v", err)
 	}
 	idsJS, _ := json.Marshal(ids)
 	pathsJS, _ := json.Marshal(paths)
 	var got map[string]string
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`(() => {
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(`(() => {
 		const u = window.__gofastr._updateActiveLink;
 		const out = {};
 		for (const p of `+string(pathsJS)+`) {

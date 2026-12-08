@@ -143,10 +143,10 @@ func TestWidgetChromeCtx_SSRInlinedDeepLinkOpensPerCtx(t *testing.T) {
 
 	// 1. Arrive on the deep-link URL. The inlined chrome paints with no
 	// ctx and NO chrome fetch: _syncDeepLinks hydrates the node.
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(s.Srv.URL+"/?modal=user-edit&user_id=42"),
-		chromedp.Poll(mounted, nil, chromedp.WithPollingTimeout(10_000)),
-		chromedp.Text(`#ctxmark`, &mark, chromedp.ByID),
+		chromedp.Poll[chromedp.Void](mounted, chromedp.WithPollingTimeout(10_000)),
+		chromedptest.Into(&mark, chromedp.Text(chromedp.ID(`ctxmark`))),
 	); err != nil {
 		t.Fatalf("navigate/hydrate: %v", err)
 	}
@@ -160,19 +160,19 @@ func TestWidgetChromeCtx_SSRInlinedDeepLinkOpensPerCtx(t *testing.T) {
 	// 2. Close it. A hydrated node stays in the DOM (hidden) after
 	// dismiss — that residual node is exactly what used to be
 	// short-circuited on below.
-	if err := chromedp.Run(ctx,
-		chromedp.Click(`#closer`, chromedp.ByID),
-		chromedp.Poll(unmounted+` && document.querySelector('[data-cui-widget="user-edit"]')`, nil, chromedp.WithPollingTimeout(10_000)),
+	if err := chromedp.Do(ctx,
+		chromedp.Click(chromedp.ID(`closer`)),
+		chromedp.Poll[chromedp.Void](unmounted+` && document.querySelector('[data-cui-widget="user-edit"]')`, chromedp.WithPollingTimeout(10_000)),
 	); err != nil {
 		t.Fatalf("close hydrated dialog: %v", err)
 	}
 
 	// 3. THE BUG: open from a trigger carrying ctx. Must render chrome
 	// for inv-42, not re-show the ctx-less inline.
-	if err := chromedp.Run(ctx,
-		chromedp.Click(`#open-a`, chromedp.ByID),
-		chromedp.WaitVisible(`#ctxmark`, chromedp.ByID),
-		chromedp.Text(`#ctxmark`, &mark, chromedp.ByID),
+	if err := chromedp.Do(ctx,
+		chromedp.Click(chromedp.ID(`open-a`)),
+		chromedp.WaitVisible(chromedp.ID(`ctxmark`)),
+		chromedptest.Into(&mark, chromedp.Text(chromedp.ID(`ctxmark`))),
 	); err != nil {
 		t.Fatalf("open with ctx inv-42: %v", err)
 	}
@@ -182,12 +182,12 @@ func TestWidgetChromeCtx_SSRInlinedDeepLinkOpensPerCtx(t *testing.T) {
 
 	// 4. Close (this chrome was fetched, so dismiss removes the node),
 	// then a second ctx must get its own distinct chrome.
-	if err := chromedp.Run(ctx,
-		chromedp.Click(`#closer`, chromedp.ByID),
-		chromedp.Poll(unmounted, nil, chromedp.WithPollingTimeout(10_000)),
-		chromedp.Click(`#open-b`, chromedp.ByID),
-		chromedp.WaitVisible(`#ctxmark`, chromedp.ByID),
-		chromedp.Text(`#ctxmark`, &mark, chromedp.ByID),
+	if err := chromedp.Do(ctx,
+		chromedp.Click(chromedp.ID(`closer`)),
+		chromedp.Poll[chromedp.Void](unmounted, chromedp.WithPollingTimeout(10_000)),
+		chromedp.Click(chromedp.ID(`open-b`)),
+		chromedp.WaitVisible(chromedp.ID(`ctxmark`)),
+		chromedptest.Into(&mark, chromedp.Text(chromedp.ID(`ctxmark`))),
 	); err != nil {
 		t.Fatalf("close + reopen with ctx inv-99: %v", err)
 	}

@@ -5,13 +5,14 @@ package auth
 import (
 	"context"
 	"fmt"
-	"net"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/chromedp/cdproto/cdp"
 	"github.com/chromedp/cdproto/network"
 	"github.com/chromedp/chromedp"
 
@@ -23,26 +24,29 @@ import (
 // sign in with it after the session is gone, then remove it. This is
 // the wire shape a real browser sends, not one shaped by hand.
 func TestPasskeyBrowserRoundTrip(t *testing.T) {
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	port := ln.Addr().(*net.TCPAddr).Port
 	// WebAuthn refuses an IP address as the RP ID; localhost is a
 	// secure context over plain HTTP.
-	origin := fmt.Sprintf("http://localhost:%d", port)
+	ln, origin := listenLocalhost(t)
 	f := newPasskeyFixtureFor(t, "localhost", origin)
+	posts := &postLog{}
+	// CSRF is mounted the way WithBFFPosture mounts it, so every
+	// POST the module makes has to carry the page's token.
+	serveOn(t, ln, posts.record(CSRF()(roundTripMux(t, f))))
 
+	ctx := chromedptest.Context(t)
+	enableVirtualAuthenticator(t, ctx)
+
+	roundTripRegister(t, ctx, f, origin)
+	roundTripSignIn(t, ctx, f, origin)
+	roundTripDelete(t, ctx, f, origin)
+	posts.check(t)
+}
+
+// roundTripMux serves the module and a page whose buttons drive it.
+func roundTripMux(t *testing.T, f *passkeyFixture) *http.ServeMux {
 	mux := http.NewServeMux()
 	mux.Handle("/auth/", f.r)
-	mux.HandleFunc("/passkey.js", func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "text/javascript")
-		fmt.Fprint(w, passkeyJS)
-	})
-	mux.HandleFunc("/passkey-manage.js", func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "text/javascript")
-		fmt.Fprint(w, passkeyManageJS)
-	})
+	handlePasskeyScripts(mux)
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Query().Get("as") == "alice" {
 			mintSessionCookie(w, f.mgr.Config(), f.session(t, "u-alice"), time.Now().Add(time.Hour))
@@ -66,43 +70,53 @@ window.__gofastr = {navigate: function (p) { window.navs.push(p); }, invalidate:
 <button id="evil" data-passkey-login="//evil.example" hidden>Elsewhere</button>
 %s<script src="/passkey.js"></script><script src="/passkey-manage.js"></script>`, CSRFToken(r), del.String())
 	})
-	// CSRF is mounted the way WithBFFPosture mounts it, so every
-	// POST the module makes has to carry the page's token.
-	// Every request the module sends goes through the page's
-	// window.__gofastr.fetch (the host transport's entry point), which
-	// the stub marks with X-Via-Host.
-	var viaMu sync.Mutex
-	var posts []string
-	recordVia := func(next http.Handler) http.Handler {
-		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if r.Method == http.MethodPost {
-				viaMu.Lock()
-				posts = append(posts, r.URL.Path+" via="+r.Header.Get("X-Via-Host"))
-				viaMu.Unlock()
-			}
-			next.ServeHTTP(w, r)
-		})
-	}
-	srv := &http.Server{Handler: recordVia(CSRF()(mux))}
-	go func() { _ = srv.Serve(ln) }()
-	t.Cleanup(func() { _ = srv.Close() })
+	return mux
+}
 
-	ctx := chromedptest.Context(t)
-	enableVirtualAuthenticator(t, ctx)
+// postLog records every POST the server sees, with whether it came
+// through the page's host transport. Every request the module sends goes through the page's
+// window.__gofastr.fetch (the host transport's entry point), which
+// the stub marks with X-Via-Host.
+type postLog struct {
+	mu    sync.Mutex
+	posts []string
+}
 
-	wait := func(expr string) chromedp.Action {
-		return chromedp.Poll(expr, nil, chromedp.WithPollingTimeout(10*time.Second))
+func (l *postLog) record(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost {
+			l.mu.Lock()
+			l.posts = append(l.posts, r.URL.Path+" via="+r.Header.Get("X-Via-Host"))
+			l.mu.Unlock()
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func (l *postLog) check(t *testing.T) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if len(l.posts) < 5 {
+		t.Errorf("the server saw %d passkey POSTs, want register, login and delete: %v", len(l.posts), l.posts)
 	}
+	for _, p := range l.posts {
+		if !strings.HasSuffix(p, " via=1") {
+			t.Errorf("POST bypassed window.__gofastr.fetch: %s", p)
+		}
+	}
+}
+
+func roundTripRegister(t *testing.T, ctx context.Context, f *passkeyFixture, origin string) {
 	var shown, evilHidden bool
 	var toasts []string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(origin+"/?as=alice"),
-		wait(`!!window.__gofastr.loadedModules.passkey`),
-		chromedp.Evaluate(`!document.getElementById('add').hidden && !document.getElementById('in').hidden`, &shown),
-		chromedp.Evaluate(`document.getElementById('evil').hidden`, &evilHidden),
-		chromedp.Click(`#add`, chromedp.ByQuery),
-		wait(`window.navs.length === 1`),
-		chromedp.Evaluate(`window.toasts`, &toasts),
+		passkeyWait(`!!window.__gofastr.loadedModules.passkey`),
+		chromedptest.EvalInto(`!document.getElementById('add').hidden && !document.getElementById('in').hidden`, &shown),
+		chromedptest.EvalInto(`document.getElementById('evil').hidden`, &evilHidden),
+		chromedp.Click(chromedp.CSS(`#add`)),
+		passkeyWait(`window.navs.length === 1`),
+		chromedptest.EvalInto(`window.toasts`, &toasts),
 	); err != nil {
 		t.Fatalf("register: %v (toasts %v)", err, toasts)
 	}
@@ -116,52 +130,44 @@ window.__gofastr = {navigate: function (p) { window.navs.push(p); }, invalidate:
 	if err != nil || len(creds) != 1 || creds[0].Name != "Laptop" {
 		t.Fatalf("after register: %+v, %v; want one passkey named Laptop", creds, err)
 	}
+}
 
-	var navs []string
-	if err := chromedp.Run(ctx,
-		network.ClearBrowserCookies(),
+func roundTripSignIn(t *testing.T, ctx context.Context, f *passkeyFixture, origin string) {
+	var navs, toasts []string
+	if err := chromedp.Do(ctx,
+		chromedptest.Send(network.ClearBrowserCookies, cdp.Empty{}),
 		chromedp.Navigate(origin+"/"),
-		wait(`!!window.__gofastr.loadedModules.passkey`),
-		chromedp.Click(`#in`, chromedp.ByQuery),
-		wait(`window.navs.length === 1`),
-		chromedp.Evaluate(`window.navs`, &navs),
-		chromedp.Evaluate(`window.toasts`, &toasts),
+		passkeyWait(`!!window.__gofastr.loadedModules.passkey`),
+		chromedp.Click(chromedp.CSS(`#in`)),
+		passkeyWait(`window.navs.length === 1`),
+		chromedptest.EvalInto(`window.navs`, &navs),
+		chromedptest.EvalInto(`window.toasts`, &toasts),
 	); err != nil {
 		t.Fatalf("sign in: %v (toasts %v)", err, toasts)
 	}
 	if len(navs) != 1 || navs[0] != "/app" {
 		t.Errorf("sign-in navigated to %v, want [/app]", navs)
 	}
-	signedIn := false
-	for _, ev := range f.sink.snapshot() {
-		if ev.Kind == "login.succeeded" && ev.UserID == "u-alice" && ev.Meta["via"] == "passkey" {
-			signedIn = true
-		}
-	}
+	signedIn := slices.ContainsFunc(f.sink.snapshot(), func(ev SecurityEvent) bool {
+		return ev.Kind == "login.succeeded" && ev.UserID == "u-alice" && ev.Meta["via"] == "passkey"
+	})
 	if !signedIn {
 		t.Errorf("no passkey login.succeeded for u-alice; events %+v", f.sink.snapshot())
 	}
+}
 
-	if err := chromedp.Run(ctx,
+func roundTripDelete(t *testing.T, ctx context.Context, f *passkeyFixture, origin string) {
+	var toasts []string
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(origin+"/?as=alice"),
-		wait(`!!window.__gofastr.loadedModules.passkey && !document.getElementById('del').hidden`),
-		chromedp.Click(`#del`, chromedp.ByQuery),
-		wait(`window.navs.length === 1`),
-		chromedp.Evaluate(`window.toasts`, &toasts),
+		passkeyWait(`!!window.__gofastr.loadedModules.passkey && !document.getElementById('del').hidden`),
+		chromedp.Click(chromedp.CSS(`#del`)),
+		passkeyWait(`window.navs.length === 1`),
+		chromedptest.EvalInto(`window.toasts`, &toasts),
 	); err != nil {
 		t.Fatalf("delete: %v (toasts %v)", err, toasts)
 	}
 	if creds, _ := f.pk.store.ListPasskeys(context.Background(), "u-alice"); len(creds) != 0 {
 		t.Errorf("after delete: %d passkeys, want 0", len(creds))
-	}
-	viaMu.Lock()
-	defer viaMu.Unlock()
-	if len(posts) < 5 {
-		t.Errorf("the server saw %d passkey POSTs, want register, login and delete: %v", len(posts), posts)
-	}
-	for _, p := range posts {
-		if !strings.HasSuffix(p, " via=1") {
-			t.Errorf("POST bypassed window.__gofastr.fetch: %s", p)
-		}
 	}
 }

@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/DonaldMurillo/gofastr/framework/ui"
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 	"github.com/chromedp/chromedp"
 )
 
@@ -33,7 +34,7 @@ func TestTimelinePreservesTimestamps(t *testing.T) {
 			Machine string `json:"machine"`
 			Meta    string `json:"meta"`
 		}
-		if err := chromedp.Run(ctx, chromedp.Evaluate(`(() => { const item = document.querySelector('.fui-timeline__content'); const stamp = item.firstElementChild; return {tag:stamp.tagName, text:stamp.textContent, machine:stamp.getAttribute('datetime') || '', meta:item.querySelector('.fui-timeline__header .fui-timeline__meta').textContent}; })()`, &result)); err != nil {
+		if err := chromedp.Do(ctx, chromedptest.EvalInto(`(() => { const item = document.querySelector('.fui-timeline__content'); const stamp = item.firstElementChild; return {tag:stamp.tagName, text:stamp.textContent, machine:stamp.getAttribute('datetime') || '', meta:item.querySelector('.fui-timeline__header .fui-timeline__meta').textContent}; })()`, &result)); err != nil {
 			t.Fatal(err)
 		}
 		expectedTag := "TIME"

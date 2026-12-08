@@ -40,10 +40,10 @@ func TestConsoleGateCatchesModuleWarnings(t *testing.T) {
 	ctx := siteBrowserCtx(t)
 	sink := &consoleErrSink{}
 	sink.listen(ctx)
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(server.URL),
-		chromedp.Click(`#invoke`, chromedp.ByQuery),
-		chromedp.Poll(`window.__unregisteredModuleRan && window.__runtimeWarningSeen`, nil, chromedp.WithPollingTimeout(3*time.Second)),
+		chromedp.Click(chromedp.CSS(`#invoke`)),
+		chromedp.Poll[chromedp.Void](`window.__unregisteredModuleRan && window.__runtimeWarningSeen`, chromedp.WithPollingTimeout(3*time.Second)),
 		chromedp.Sleep(50*time.Millisecond),
 	); err != nil {
 		t.Fatal(err)
@@ -57,10 +57,10 @@ func TestConsoleGateCatchesModuleWarnings(t *testing.T) {
 func TestConsoleGateFiltersLogWarnings(t *testing.T) {
 	sink := &consoleErrSink{}
 	for _, entry := range []cdplog.Entry{
-		{Level: cdplog.LevelWarning, Text: "vendor advisory"},
-		{Level: cdplog.LevelInfo, Text: "[gofastr] ordinary progress"},
-		{Level: cdplog.LevelWarning, Text: "[gofastr] module unavailable"},
-		{Level: cdplog.LevelError, Text: "unrelated error"},
+		{Level: cdplog.EntryLevelWarning, Text: "vendor advisory"},
+		{Level: cdplog.EntryLevelInfo, Text: "[gofastr] ordinary progress"},
+		{Level: cdplog.EntryLevelWarning, Text: "[gofastr] module unavailable"},
+		{Level: cdplog.EntryLevelError, Text: "unrelated error"},
 	} {
 		sink.record(&cdplog.EventEntryAdded{Entry: &entry})
 	}

@@ -89,13 +89,13 @@ func e2eBootAppIn(t *testing.T, prepare func(dir string)) string {
 // chromedp.Submit doesn't fire the submit event, click the button.
 func e2eLogin(t *testing.T, ctx context.Context, base string) {
 	t.Helper()
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/login"),
-		chromedp.WaitVisible(`#auth-email`, chromedp.ByQuery),
-		chromedp.SendKeys(`#auth-email`, "admin@meridian.dev", chromedp.ByQuery),
-		chromedp.SendKeys(`#auth-password`, os.Getenv("ADMIN_SEED_PASSWORD"), chromedp.ByQuery),
-		chromedp.Click(`button[type="submit"]`, chromedp.ByQuery),
-		chromedp.WaitVisible(`a[href="/app/customers"]`, chromedp.ByQuery),
+		chromedp.WaitVisible(chromedp.CSS(`#auth-email`)),
+		chromedp.SendKeys(chromedp.CSS(`#auth-email`), "admin@meridian.dev"),
+		chromedp.SendKeys(chromedp.CSS(`#auth-password`), os.Getenv("ADMIN_SEED_PASSWORD")),
+		chromedp.Click(chromedp.CSS(`button[type="submit"]`)),
+		chromedp.WaitVisible(chromedp.CSS(`a[href="/app/customers"]`)),
 	); err != nil {
 		t.Fatalf("login: %v", err)
 	}
@@ -117,34 +117,34 @@ func TestE2E_QuickAddModal(t *testing.T) {
 	})()`
 	var panelBG string
 	var closedAfterEsc, closedAfterSave, countBumped bool
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/app/customers"),
-		chromedp.WaitVisible(`button[data-cui-open="customer-quick-add"]`, chromedp.ByQuery),
-		chromedp.Click(`button[data-cui-open="customer-quick-add"]`, chromedp.ByQuery),
-		chromedp.WaitVisible(`#qa-name`, chromedp.ByQuery),
+		chromedp.WaitVisible(chromedp.CSS(`button[data-cui-open="customer-quick-add"]`)),
+		chromedp.Click(chromedp.CSS(`button[data-cui-open="customer-quick-add"]`)),
+		chromedp.WaitVisible(chromedp.CSS(`#qa-name`)),
 		// The default centered panel must paint a surface behind the form.
-		chromedp.Evaluate(`(() => {
+		chromedptest.EvalInto(`(() => {
 			const s = document.querySelector('[data-cui-widget="customer-quick-add"] .cui-panel');
 			return s ? getComputedStyle(s).backgroundColor : "";
 		})()`, &panelBG),
 		// ESC dismisses…
 		chromedp.KeyEvent(kb.Escape),
 		chromedp.Sleep(400*time.Millisecond),
-		chromedp.Evaluate(closedJS, &closedAfterEsc),
+		chromedptest.EvalInto(closedJS, &closedAfterEsc),
 		// …and re-opening + submitting creates the customer and closes.
-		chromedp.Click(`button[data-cui-open="customer-quick-add"]`, chromedp.ByQuery),
-		chromedp.WaitVisible(`#qa-name`, chromedp.ByQuery),
-		chromedp.SendKeys(`#qa-name`, "Modal E2E", chromedp.ByQuery),
-		chromedp.SendKeys(`#qa-email`, "modal-e2e@example.com", chromedp.ByQuery),
-		chromedp.Click(`[data-cui-widget="customer-quick-add"] button[type="submit"]`, chromedp.ByQuery),
+		chromedp.Click(chromedp.CSS(`button[data-cui-open="customer-quick-add"]`)),
+		chromedp.WaitVisible(chromedp.CSS(`#qa-name`)),
+		chromedp.SendKeys(chromedp.CSS(`#qa-name`), "Modal E2E"),
+		chromedp.SendKeys(chromedp.CSS(`#qa-email`), "modal-e2e@example.com"),
+		chromedp.Click(chromedp.CSS(`[data-cui-widget="customer-quick-add"] button[type="submit"]`)),
 		// The submit's 2xx closes the widget and data-cui-rpc-navigate
 		// re-fetches the page (page partial + widget catalog), so the
 		// close and the re-rendered count land after a fetch round-trip:
 		// poll for both instead of sleeping a fixed window.
-		chromedp.Poll(closedJS, &closedAfterSave, chromedp.WithPollingTimeout(8*time.Second)),
+		chromedptest.PollInto(closedJS, &closedAfterSave, chromedp.WithPollingTimeout(8*time.Second)),
 		// The count subtitle is entityui's "{{count}} {{plural}}" with the
 		// title-cased plural label.
-		chromedp.Poll(`document.body.innerText.includes("11 customers")`, &countBumped, chromedp.WithPollingTimeout(8*time.Second)),
+		chromedptest.PollInto(`document.body.innerText.includes("11 customers")`, &countBumped, chromedp.WithPollingTimeout(8*time.Second)),
 	); err != nil {
 		t.Fatalf("modal flow: %v", err)
 	}
@@ -174,20 +174,20 @@ func TestE2E_CustomersSortQueryNav(t *testing.T) {
 	sortAnchor := `.fui-data-table th:first-child a.fui-data-table__sort`
 	var mark int
 	var first, loc string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/app/customers"),
-		chromedp.WaitVisible(`.fui-data-table`, chromedp.ByQuery),
-		chromedp.Evaluate(`window.__e2eMark = 1`, nil),
+		chromedp.WaitVisible(chromedp.CSS(`.fui-data-table`)),
+		chromedp.Evaluate[chromedp.Void](`window.__e2eMark = 1`),
 		// Two clicks on the Name anchor: asc, then desc. Each click is a
 		// client-side navigation (the anchor's ?sort=&dir= ride the page's
 		// own URL), so re-query the anchor per click: the swap replaced it.
-		chromedp.Click(sortAnchor, chromedp.ByQuery),
+		chromedp.Click(chromedp.CSS(sortAnchor)),
 		chromedp.Sleep(700*time.Millisecond),
-		chromedp.Click(sortAnchor, chromedp.ByQuery),
+		chromedp.Click(chromedp.CSS(sortAnchor)),
 		chromedp.Sleep(700*time.Millisecond),
-		chromedp.Evaluate(`document.querySelector('.fui-data-table tbody tr td').innerText`, &first),
-		chromedp.Evaluate(`window.__e2eMark || 0`, &mark),
-		chromedp.Evaluate(`location.search`, &loc),
+		chromedptest.EvalInto(`document.querySelector('.fui-data-table tbody tr td').innerText`, &first),
+		chromedptest.EvalInto(`window.__e2eMark || 0`, &mark),
+		chromedptest.EvalInto(`location.search`, &loc),
 	); err != nil {
 		t.Fatalf("sort flow: %v", err)
 	}
@@ -214,19 +214,19 @@ func TestE2E_CustomersPageQueryNav(t *testing.T) {
 
 	var mark, rows int
 	var loc string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/app/customers"),
-		chromedp.WaitVisible(`.fui-data-table`, chromedp.ByQuery),
-		chromedp.Evaluate(`window.__e2eMark = 1`, nil),
+		chromedp.WaitVisible(chromedp.CSS(`.fui-data-table`)),
+		chromedp.Evaluate[chromedp.Void](`window.__e2eMark = 1`),
 		// 10 seeded customers at page size 8 → the seed data alone
 		// paginates. Page 2 holds the last two rows. The pager is a
 		// plain link whose ?page= rides the page's own URL: the click
 		// is a client-side navigation that swaps the screen partial.
-		chromedp.Click(`.fui-data-table__footer a[href$="page=2"]`, chromedp.ByQuery),
+		chromedp.Click(chromedp.CSS(`.fui-data-table__footer a[href$="page=2"]`)),
 		chromedp.Sleep(700*time.Millisecond),
-		chromedp.Evaluate(`document.querySelectorAll('.fui-data-table tbody tr').length`, &rows),
-		chromedp.Evaluate(`window.__e2eMark || 0`, &mark),
-		chromedp.Evaluate(`location.search`, &loc),
+		chromedptest.EvalInto(`document.querySelectorAll('.fui-data-table tbody tr').length`, &rows),
+		chromedptest.EvalInto(`window.__e2eMark || 0`, &mark),
+		chromedptest.EvalInto(`location.search`, &loc),
 	); err != nil {
 		t.Fatalf("page flow: %v", err)
 	}

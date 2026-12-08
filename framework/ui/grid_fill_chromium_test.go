@@ -12,6 +12,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/ui"
 	"github.com/DonaldMurillo/gofastr/framework/ui/theme"
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 )
 
 // A dashboard's card groups: an overline section heading reads as a
@@ -61,7 +62,7 @@ func TestCardGroupsKeepTheirColumns(t *testing.T) {
 			loneW: lone.width, gridW: grid.width, h0: w[0], h1: w[1], cell: cell,
 		};
 	})()`
-	if err := chromedp.Run(ctx, chromedp.Evaluate(probe, &got)); err != nil {
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(probe, &got)); err != nil {
 		t.Fatalf("probe: %v", err)
 	}
 	f := func(k string) float64 { v, _ := got[k].(float64); return v }

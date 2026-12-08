@@ -81,30 +81,30 @@ func forcedNavigateNotDeduped(t *testing.T, outlet bool) {
 	t.Cleanup(srv.Close)
 
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
-	mainHas := func(s string) chromedp.Action {
-		return chromedp.Poll(`document.getElementById('main').textContent.includes('`+s+`')`, new(bool), chromedp.WithPollingTimeout(10*time.Second))
+	mainHas := func(s string) chromedp.Action[chromedp.Void] {
+		return chromedptest.PollInto(`document.getElementById('main').textContent.includes('`+s+`')`, new(bool), chromedp.WithPollingTimeout(10*time.Second))
 	}
 	var main string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/a"),
-		chromedp.WaitVisible(`#goB`, chromedp.ByID),
-		chromedp.Click(`#goB`, chromedp.ByID),
+		chromedp.WaitVisible(chromedp.ID(`goB`)),
+		chromedp.Click(chromedp.ID(`goB`)),
 		mainHas("MAIN-B-1"),
-		chromedp.Click(`#goA`, chromedp.ByID),
+		chromedp.Click(chromedp.ID(`goA`)),
 		mainHas("MAIN-A"),
 		chromedp.Sleep(200*time.Millisecond),
 		// Every sheet wait from here on holds until released.
-		chromedp.Evaluate(`(() => { const G = window.__gofastr, orig = G._cssReady;
+		chromedp.Evaluate[chromedp.Void](`(() => { const G = window.__gofastr, orig = G._cssReady;
 			G.__held = new Promise((r) => { G.__release = r; });
 			G.__holding = true;
-			G._cssReady = (h) => G.__holding ? G.__held : orig.call(G, h); })()`, nil),
-		chromedp.Click(`#goB`, chromedp.ByID), // the cached replay of MAIN-B-1, held
+			G._cssReady = (h) => G.__holding ? G.__held : orig.call(G, h); })()`),
+		chromedp.Click(chromedp.ID(`goB`)), // the cached replay of MAIN-B-1, held
 		chromedp.Sleep(200*time.Millisecond),
-		chromedp.Evaluate(`window.__gofastr.__holding = false; window.__gofastr.navigate('/b', {force: true})`, nil),
+		chromedp.Evaluate[chromedp.Void](`window.__gofastr.__holding = false; window.__gofastr.navigate('/b', {force: true})`),
 		chromedp.Sleep(800*time.Millisecond),
-		chromedp.Evaluate(`window.__gofastr.__release()`, nil),
+		chromedp.Evaluate[chromedp.Void](`window.__gofastr.__release()`),
 		chromedp.Sleep(500*time.Millisecond),
-		chromedp.Evaluate(`document.getElementById('main').textContent`, &main),
+		chromedptest.EvalInto(`document.getElementById('main').textContent`, &main),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}

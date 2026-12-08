@@ -49,7 +49,7 @@ func TestBoolCardsUseLocale(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 	var text string
-	if err := chromedp.Run(chromedptest.Context(t), chromedp.Navigate(server.URL), chromedp.Text("body", &text)); err != nil {
+	if err := chromedp.Do(chromedptest.Context(t), chromedp.Navigate(server.URL), chromedptest.Into(&text, chromedp.Text("body"))); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(text, "Active: Oui") || !strings.Contains(text, "Active: Non") || strings.Contains(text, "true") || strings.Contains(text, "false") {

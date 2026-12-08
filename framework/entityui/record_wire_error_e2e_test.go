@@ -35,10 +35,10 @@ func TestRecordWireErrorsReachControls(t *testing.T) {
 				Invalid string `json:"invalid"`
 				Message string `json:"message"`
 			}
-			if err := chromedp.Run(ctx, chromedp.Navigate(url),
-				chromedp.Evaluate(fmt.Sprintf(`const input = document.getElementById(%q); input.value = 'x'; const form = input.form; form.noValidate = true; form.requestSubmit();`, "eui-f-"+scenario.field.Name), nil),
-				chromedp.Poll(`!!window.__gofastr.loadedModules.formerrors`, nil),
-				chromedp.Evaluate(fmt.Sprintf(`(() => { const input = document.getElementById(%q); return {name: input.name, invalid: input.getAttribute('aria-invalid') || '', message: input.closest('[data-hui-field]').querySelector('[data-hui-field-error]')?.textContent || ''}; })()`, "eui-f-"+scenario.field.Name), &state),
+			if err := chromedp.Do(ctx, chromedp.Navigate(url),
+				chromedp.Evaluate[chromedp.Void](fmt.Sprintf(`const input = document.getElementById(%q); input.value = 'x'; const form = input.form; form.noValidate = true; form.requestSubmit();`, "eui-f-"+scenario.field.Name)),
+				chromedp.Poll[chromedp.Void](`!!window.__gofastr.loadedModules.formerrors`),
+				chromedptest.EvalInto(fmt.Sprintf(`(() => { const input = document.getElementById(%q); return {name: input.name, invalid: input.getAttribute('aria-invalid') || '', message: input.closest('[data-hui-field]').querySelector('[data-hui-field-error]')?.textContent || ''}; })()`, "eui-f-"+scenario.field.Name), &state),
 			); err != nil {
 				t.Fatal(err)
 			}

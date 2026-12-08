@@ -129,14 +129,14 @@ func TestPatternAttrMatchesLikeTheServer(t *testing.T) {
 	}))
 	defer srv.Close()
 	ctx := chromedptest.Context(t)
-	if err := chromedp.Run(ctx, chromedp.Navigate(srv.URL)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Navigate(srv.URL)); err != nil {
 		t.Fatal(err)
 	}
 	re := regexp.MustCompile(pattern)
 	for _, v := range []string{"AB", "xxABxx", "ab", "A", "a\nAB", ""} {
 		var ok bool
 		js := `(() => { const f = document.getElementById("f"); f.value = ` + jsString(v) + `; return f.validity.valid; })()`
-		if err := chromedp.Run(ctx, chromedp.Evaluate(js, &ok)); err != nil {
+		if err := chromedp.Do(ctx, chromedptest.EvalInto(js, &ok)); err != nil {
 			t.Fatal(err)
 		}
 		// An empty value is the required attribute's to refuse.

@@ -13,7 +13,6 @@ import (
 	"github.com/DonaldMurillo/gofastr/core-ui/runtime"
 	_ "github.com/DonaldMurillo/gofastr/framework/headless"
 	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
-	"github.com/chromedp/cdproto/cdp"
 	"github.com/chromedp/cdproto/input"
 	"github.com/chromedp/cdproto/target"
 	"github.com/chromedp/chromedp"
@@ -24,6 +23,25 @@ func TestPaletteMiddleClickOpensTab(t *testing.T) {
 	if !ok {
 		t.Fatal("combobox module is not registered")
 	}
+	server := httptest.NewServer(paletteMux(module))
+	t.Cleanup(server.Close)
+	ctx := chromedptest.Context(t)
+	chromedptest.MustDo(t, ctx, chromedp.Navigate(server.URL), chromedp.Poll[chromedp.Void](`!!window.__gofastr._sitesearch`),
+		chromedp.SendKeys(`#q`, "birch"), chromedp.Poll[chromedp.Void](`document.querySelectorAll('#lb [role="option"]').length === 3`))
+	for index, path := range []string{"/birch", "/birch#leaves", "/search?q=birch"} {
+		middleClickOpens(t, ctx, index, server.URL, path)
+	}
+	var intact bool
+	chromedptest.MustDo(t, ctx, chromedptest.EvalInto(`window.picks.length === 0 && document.getElementById('q').value === 'birch' && [...document.querySelectorAll('#lb [role="option"]')].every(row => row.matches('a[href][tabindex="-1"]') && row.parentElement.matches('li[role="none"]'))`, &intact))
+	if !intact {
+		t.Error("result links changed the picker or lost native option semantics")
+	}
+	chromedptest.MustDo(t, ctx, chromedp.Click(`#lb [role="option"] span`), chromedp.Poll[chromedp.Void](`window.picks.length === 1 && window.picks[0] === '/birch'`))
+}
+
+// paletteMux serves a combobox page with the search client, and a
+// query endpoint that answers one page with one section.
+func paletteMux(module string) *http.ServeMux {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
@@ -45,60 +63,47 @@ func TestPaletteMiddleClickOpensTab(t *testing.T) {
 		w.Header().Set("Content-Type", "application/json")
 		fmt.Fprint(w, `{"results":[{"url":"/birch","title":"Birch","sections":[{"heading":"Leaves","id":"leaves"}]}]}`)
 	})
-	server := httptest.NewServer(mux)
-	t.Cleanup(server.Close)
-	ctx := chromedptest.Context(t)
-	if err := chromedp.Run(ctx, chromedp.Navigate(server.URL), chromedp.Poll(`!!window.__gofastr._sitesearch`, nil),
-		chromedp.SendKeys(`#q`, "birch"), chromedp.Poll(`document.querySelectorAll('#lb [role="option"]').length === 3`, nil)); err != nil {
-		t.Fatal(err)
-	}
-	for index, path := range []string{"/birch", "/birch#leaves", "/search?q=birch"} {
-		var point []float64
-		if err := chromedp.Run(ctx, chromedp.Evaluate(fmt.Sprintf(`(() => { const row = document.querySelectorAll('#lb [role="option"]')[%d]; const rect = row.firstElementChild.getBoundingClientRect(); return [rect.x + rect.width / 2, rect.y + rect.height / 2]; })()`, index), &point)); err != nil {
-			t.Fatal(err)
+	return mux
+}
+
+// middleClickOpens middle-clicks the index-th option and checks that a
+// tab opens at the server's path, then closes it.
+func middleClickOpens(t *testing.T, ctx context.Context, index int, serverURL, path string) {
+	t.Helper()
+	var point []float64
+	chromedptest.MustDo(t, ctx, chromedptest.EvalInto(fmt.Sprintf(`(() => { const row = document.querySelectorAll('#lb [role="option"]')[%d]; const rect = row.firstElementChild.getBoundingClientRect(); return [rect.x + rect.width / 2, rect.y + rect.height / 2]; })()`, index), &point))
+	waitCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	opened := make(chan target.ID, 1)
+	chromedp.ListenBrowser(waitCtx, func(event any) {
+		if changed, ok := event.(*target.EventTargetInfoChanged); ok && changed.TargetInfo.URL == serverURL+path {
+			select {
+			case opened <- changed.TargetInfo.TargetID:
+			default:
+			}
 		}
-		waitCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
-		opened := make(chan target.ID, 1)
-		chromedp.ListenBrowser(waitCtx, func(event any) {
-			if changed, ok := event.(*target.EventTargetInfoChanged); ok && changed.TargetInfo.URL == server.URL+path {
-				select {
-				case opened <- changed.TargetInfo.TargetID:
-				default:
-				}
-			}
-		})
-		err := chromedp.Run(ctx, chromedp.ActionFunc(func(ctx context.Context) error {
-			for _, eventType := range []input.MouseType{input.MousePressed, input.MouseReleased} {
-				if err := input.DispatchMouseEvent(eventType, point[0], point[1]).WithButton(input.Middle).WithClickCount(1).Do(ctx); err != nil {
-					return err
-				}
-			}
-			return nil
-		}))
-		if err != nil {
-			cancel()
-			t.Fatal(err)
-		}
-		select {
-		case targetID := <-opened:
-			if targetID == "" {
-				t.Errorf("middle-click did not open %s", path)
-			} else if err := target.CloseTarget(targetID).Do(cdp.WithExecutor(ctx, chromedp.FromContext(ctx).Browser)); err != nil {
-				t.Error(err)
-			}
-		case <-waitCtx.Done():
+	})
+	chromedptest.MustDo(t, ctx, chromedp.Func(func(ctx context.Context, _ *chromedp.Target) error {
+		return middleClick(ctx, point)
+	}))
+	select {
+	case targetID := <-opened:
+		if targetID == "" {
 			t.Errorf("middle-click did not open %s", path)
+		} else if _, err := chromedp.CallBrowser(ctx, target.CloseTarget, target.CloseTargetParams{TargetID: targetID}); err != nil {
+			t.Error(err)
 		}
-		cancel()
+	case <-waitCtx.Done():
+		t.Errorf("middle-click did not open %s", path)
 	}
-	var intact bool
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`window.picks.length === 0 && document.getElementById('q').value === 'birch' && [...document.querySelectorAll('#lb [role="option"]')].every(row => row.matches('a[href][tabindex="-1"]') && row.parentElement.matches('li[role="none"]'))`, &intact)); err != nil {
-		t.Fatal(err)
+}
+
+// middleClick presses and releases the middle button at point.
+func middleClick(ctx context.Context, point []float64) error {
+	for _, eventType := range []input.DispatchMouseEventType{input.DispatchMouseEventTypeMousePressed, input.DispatchMouseEventTypeMouseReleased} {
+		if err := chromedp.Do(ctx, chromedptest.Send(input.DispatchMouseEvent, input.DispatchMouseEventParams{Type: eventType, X: point[0], Y: point[1], Button: input.MouseButtonMiddle, ClickCount: 1})); err != nil {
+			return err
+		}
 	}
-	if !intact {
-		t.Error("result links changed the picker or lost native option semantics")
-	}
-	if err := chromedp.Run(ctx, chromedp.Click(`#lb [role="option"] span`), chromedp.Poll(`window.picks.length === 1 && window.picks[0] === '/birch'`, nil)); err != nil {
-		t.Fatal(err)
-	}
+	return nil
 }

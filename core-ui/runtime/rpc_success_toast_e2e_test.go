@@ -69,20 +69,20 @@ func TestRPCSuccessToastShowsTitleAndSurvivesNavigate(t *testing.T) {
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 	var path, toastText string
 	var toastConnected bool
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/"),
-		chromedp.WaitVisible(`#save`, chromedp.ByID),
-		chromedp.Click(`#save`, chromedp.ByID),
+		chromedp.WaitVisible(chromedp.ID(`save`)),
+		chromedp.Click(chromedp.ID(`save`)),
 		// The navigation target's marker proves the SPA swap ran before
 		// the toast is judged: a toast that only lived long enough to be
 		// created would pass a check taken too early.
-		chromedp.WaitVisible(`#landed`, chromedp.ByID),
-		chromedp.Evaluate(`location.pathname`, &path),
-		chromedp.Evaluate(`(() => {
+		chromedp.WaitVisible(chromedp.ID(`landed`)),
+		chromedptest.EvalInto(`location.pathname`, &path),
+		chromedptest.EvalInto(`(() => {
   const t = document.querySelector('[data-hui-toast-id]');
   return t ? t.textContent : '';
 })()`, &toastText),
-		chromedp.Evaluate(`!!(document.querySelector('[data-hui-toast-id]') || {}).isConnected`, &toastConnected),
+		chromedptest.EvalInto(`!!(document.querySelector('[data-hui-toast-id]') || {}).isConnected`, &toastConnected),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}

@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 	"github.com/chromedp/chromedp"
 )
 
@@ -26,11 +27,11 @@ func TestE2E_Select_BasicRenders(t *testing.T) {
 	ctx := newE2EBrowserCtx(t)
 	var count int
 	var hasLabel bool
-	err := chromedp.Run(ctx,
+	err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/components/select"),
 		pageReady(),
-		chromedp.Evaluate(`document.querySelectorAll('[data-cui-comp="ui-select"]').length`, &count),
-		chromedp.Evaluate(`document.querySelector('[data-cui-comp="ui-form-field"] label.fui-field__label') !== null`, &hasLabel),
+		chromedptest.EvalInto(`document.querySelectorAll('[data-cui-comp="ui-select"]').length`, &count),
+		chromedptest.EvalInto(`document.querySelector('[data-cui-comp="ui-form-field"] label.fui-field__label') !== null`, &hasLabel),
 	)
 	if err != nil {
 		t.Fatalf("chromedp: %v", err)
@@ -47,10 +48,10 @@ func TestE2E_Select_HasOptions(t *testing.T) {
 	base := startE2EServer(t)
 	ctx := newE2EBrowserCtx(t)
 	var optCount int
-	err := chromedp.Run(ctx,
+	err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/components/select"),
 		pageReady(),
-		chromedp.Evaluate(`document.querySelectorAll('select[data-cui-comp="ui-select"] option').length`, &optCount),
+		chromedptest.EvalInto(`document.querySelectorAll('select[data-cui-comp="ui-select"] option').length`, &optCount),
 	)
 	if err != nil {
 		t.Fatalf("chromedp: %v", err)
@@ -64,10 +65,10 @@ func TestE2E_Select_CustomArrow(t *testing.T) {
 	base := startE2EServer(t)
 	ctx := newE2EBrowserCtx(t)
 	var bgImage string
-	err := chromedp.Run(ctx,
+	err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/components/select"),
 		pageReady(),
-		chromedp.Evaluate(`(function() {
+		chromedptest.EvalInto(`(function() {
 			var sel = document.querySelector('select[data-cui-comp="ui-select"]');
 			return sel ? getComputedStyle(sel).backgroundImage : '';
 		})()`, &bgImage),
@@ -86,10 +87,10 @@ func TestE2E_AspectRatio_RendersBoxes(t *testing.T) {
 	base := startE2EServer(t)
 	ctx := newE2EBrowserCtx(t)
 	var count int
-	err := chromedp.Run(ctx,
+	err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/components/aspectratio"),
 		pageReady(),
-		chromedp.Evaluate(`document.querySelectorAll('[data-cui-comp="ui-aspect-ratio"]').length`, &count),
+		chromedptest.EvalInto(`document.querySelectorAll('[data-cui-comp="ui-aspect-ratio"]').length`, &count),
 	)
 	if err != nil {
 		t.Fatalf("chromedp: %v", err)
@@ -103,10 +104,10 @@ func TestE2E_AspectRatio_CSSAppliesAspectRatio(t *testing.T) {
 	base := startE2EServer(t)
 	ctx := newE2EBrowserCtx(t)
 	var ar string
-	err := chromedp.Run(ctx,
+	err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/components/aspectratio"),
 		pageReady(),
-		chromedp.Evaluate(`(function() {
+		chromedptest.EvalInto(`(function() {
 			var el = document.querySelector('[data-cui-comp="ui-aspect-ratio"]');
 			return el ? getComputedStyle(el).aspectRatio : '';
 		})()`, &ar),
@@ -125,11 +126,11 @@ func TestE2E_SkipLink_Renders(t *testing.T) {
 	base := startE2EServer(t)
 	ctx := newE2EBrowserCtx(t)
 	var href, text string
-	err := chromedp.Run(ctx,
+	err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/components/skiplink"),
 		pageReady(),
-		chromedp.Evaluate(`document.querySelector('a[data-cui-comp="ui-skip-link"]')?.getAttribute('href') || ''`, &href),
-		chromedp.Evaluate(`document.querySelector('a[data-cui-comp="ui-skip-link"]')?.textContent || ''`, &text),
+		chromedptest.EvalInto(`document.querySelector('a[data-cui-comp="ui-skip-link"]')?.getAttribute('href') || ''`, &href),
+		chromedptest.EvalInto(`document.querySelector('a[data-cui-comp="ui-skip-link"]')?.textContent || ''`, &text),
 	)
 	if err != nil {
 		t.Fatalf("chromedp: %v", err)
@@ -146,10 +147,10 @@ func TestE2E_SkipLink_HiddenByDefault(t *testing.T) {
 	base := startE2EServer(t)
 	ctx := newE2EBrowserCtx(t)
 	var offScreen bool
-	err := chromedp.Run(ctx,
+	err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/components/skiplink"),
 		pageReady(),
-		chromedp.Evaluate(`(function() {
+		chromedptest.EvalInto(`(function() {
 			var link = document.querySelector('a[data-cui-comp="ui-skip-link"]');
 			if (!link) return false;
 			var rect = link.getBoundingClientRect();
@@ -170,10 +171,10 @@ func TestE2E_ThemeToggle_Renders(t *testing.T) {
 	base := startE2EServer(t)
 	ctx := newE2EBrowserCtx(t)
 	var iconPresent bool
-	err := chromedp.Run(ctx,
+	err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/components/themetoggle"),
 		pageReady(),
-		chromedp.Evaluate(`document.querySelector('[data-hui-theme-cycle]') !== null || document.querySelector('[data-hui-theme-toggle]') !== null`, &iconPresent),
+		chromedptest.EvalInto(`document.querySelector('[data-hui-theme-cycle]') !== null || document.querySelector('[data-hui-theme-toggle]') !== null`, &iconPresent),
 	)
 	if err != nil {
 		t.Fatalf("chromedp: %v", err)
@@ -187,16 +188,16 @@ func TestE2E_ThemeToggle_ClickCyclesScheme(t *testing.T) {
 	base := startE2EServer(t)
 	ctx := newE2EBrowserCtx(t)
 	var schemeBefore, schemeAfter string
-	err := chromedp.Run(ctx,
+	err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/components/themetoggle"),
 		pageReady(),
-		chromedp.Evaluate(`window.__schemeBefore = document.documentElement.getAttribute('data-color-scheme') || ''`, &schemeBefore),
+		chromedptest.EvalInto(`window.__schemeBefore = document.documentElement.getAttribute('data-color-scheme') || ''`, &schemeBefore),
 		// The cycle button changes the scheme the reader sees on every
 		// click (headless navigation.js skips a step that would look the
 		// same), so the attribute must change.
-		chromedp.Evaluate(`document.querySelector('[data-hui-theme-cycle]').click()`, nil),
+		chromedp.Evaluate[chromedp.Void](`document.querySelector('[data-hui-theme-cycle]').click()`),
 		waitFor(`(document.documentElement.getAttribute('data-color-scheme') || '') !== window.__schemeBefore`),
-		chromedp.Evaluate(`document.documentElement.getAttribute('data-color-scheme') || ''`, &schemeAfter),
+		chromedptest.EvalInto(`document.documentElement.getAttribute('data-color-scheme') || ''`, &schemeAfter),
 	)
 	if err != nil {
 		t.Fatalf("chromedp: %v", err)
@@ -212,10 +213,10 @@ func TestE2E_Sticky_Renders(t *testing.T) {
 	base := startE2EServer(t)
 	ctx := newE2EBrowserCtx(t)
 	var count int
-	err := chromedp.Run(ctx,
+	err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/components/sticky"),
 		pageReady(),
-		chromedp.Evaluate(`document.querySelectorAll('[data-cui-comp="ui-sticky"]').length`, &count),
+		chromedptest.EvalInto(`document.querySelectorAll('[data-cui-comp="ui-sticky"]').length`, &count),
 	)
 	if err != nil {
 		t.Fatalf("chromedp: %v", err)
@@ -229,10 +230,10 @@ func TestE2E_Sticky_TopHasStickyCSS(t *testing.T) {
 	base := startE2EServer(t)
 	ctx := newE2EBrowserCtx(t)
 	var pos string
-	err := chromedp.Run(ctx,
+	err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/components/sticky"),
 		pageReady(),
-		chromedp.Evaluate(`(function() {
+		chromedptest.EvalInto(`(function() {
 			var el = document.querySelector('[data-cui-comp="ui-sticky"].fui-sticky--top');
 			return el ? getComputedStyle(el).position : 'none';
 		})()`, &pos),
@@ -252,12 +253,12 @@ func TestE2E_BackToTop_Renders(t *testing.T) {
 	ctx := newE2EBrowserCtx(t)
 	var exists bool
 	var tag, ariaLabel string
-	err := chromedp.Run(ctx,
+	err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/components/backtotop"),
 		pageReady(),
-		chromedp.Evaluate(`document.querySelector('[data-hui-back-to-top]') !== null`, &exists),
-		chromedp.Evaluate(`document.querySelector('[data-hui-back-to-top]')?.tagName?.toLowerCase() || ''`, &tag),
-		chromedp.Evaluate(`document.querySelector('[data-hui-back-to-top]')?.getAttribute('aria-label') || ''`, &ariaLabel),
+		chromedptest.EvalInto(`document.querySelector('[data-hui-back-to-top]') !== null`, &exists),
+		chromedptest.EvalInto(`document.querySelector('[data-hui-back-to-top]')?.tagName?.toLowerCase() || ''`, &tag),
+		chromedptest.EvalInto(`document.querySelector('[data-hui-back-to-top]')?.getAttribute('aria-label') || ''`, &ariaLabel),
 	)
 	if err != nil {
 		t.Fatal(err)
@@ -279,10 +280,10 @@ func TestE2E_BackToTop_HiddenByDefault(t *testing.T) {
 	base := startE2EServer(t)
 	ctx := newE2EBrowserCtx(t)
 	var visible bool
-	err := chromedp.Run(ctx,
+	err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/components/backtotop"),
 		pageReady(),
-		chromedp.Evaluate(`document.querySelector('[data-hui-back-to-top]')?.hasAttribute('data-hui-back-to-top-visible') || false`, &visible),
+		chromedptest.EvalInto(`document.querySelector('[data-hui-back-to-top]')?.hasAttribute('data-hui-back-to-top-visible') || false`, &visible),
 	)
 	if err != nil {
 		t.Fatal(err)
@@ -296,11 +297,11 @@ func TestE2E_BackToTop_RuntimeModuleLoads(t *testing.T) {
 	base := startE2EServer(t)
 	ctx := newE2EBrowserCtx(t)
 	var loaded bool
-	err := chromedp.Run(ctx,
+	err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/components/backtotop"),
 		pageReady(),
 		waitFor(`!!(window.__gofastr && window.__gofastr.loadedModules && window.__gofastr.loadedModules['headless-navigation'])`),
-		chromedp.Evaluate(`(window.__gofastr && window.__gofastr.loadedModules && window.__gofastr.loadedModules['headless-navigation']) || false`, &loaded),
+		chromedptest.EvalInto(`(window.__gofastr && window.__gofastr.loadedModules && window.__gofastr.loadedModules['headless-navigation']) || false`, &loaded),
 	)
 	if err != nil {
 		t.Fatal(err)
@@ -314,12 +315,12 @@ func TestE2E_BackToTop_ScrollShowsButton(t *testing.T) {
 	base := startE2EServer(t)
 	ctx := newE2EBrowserCtx(t)
 	var visible bool
-	err := chromedp.Run(ctx,
+	err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/components/backtotop"),
 		pageReady(),
-		chromedp.Evaluate(`window.scrollTo(0, 600)`, nil),
+		chromedp.Evaluate[chromedp.Void](`window.scrollTo(0, 600)`),
 		waitFor(`!!document.querySelector('[data-hui-back-to-top]')?.hasAttribute('data-hui-back-to-top-visible')`),
-		chromedp.Evaluate(`document.querySelector('[data-hui-back-to-top]')?.hasAttribute('data-hui-back-to-top-visible') || false`, &visible),
+		chromedptest.EvalInto(`document.querySelector('[data-hui-back-to-top]')?.hasAttribute('data-hui-back-to-top-visible') || false`, &visible),
 	)
 	if err != nil {
 		t.Fatal(err)
@@ -336,14 +337,14 @@ func TestE2E_BackToTop_ClickScrollsToTop(t *testing.T) {
 	base := startE2EServer(t)
 	ctx := newE2EBrowserCtx(t)
 	var scrollY int64
-	err := chromedp.Run(ctx,
+	err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/components/backtotop"),
 		pageReady(),
-		chromedp.Evaluate(`window.scrollTo(0, 800)`, nil),
+		chromedp.Evaluate[chromedp.Void](`window.scrollTo(0, 800)`),
 		waitFor(`!!document.querySelector('[data-hui-back-to-top][data-hui-back-to-top-visible]')`),
-		chromedp.Evaluate(`document.querySelector('[data-hui-back-to-top][data-hui-back-to-top-visible]')?.click()`, nil),
+		chromedp.Evaluate[chromedp.Void](`document.querySelector('[data-hui-back-to-top][data-hui-back-to-top-visible]')?.click()`),
 		waitFor(`window.scrollY <= 50`),
-		chromedp.Evaluate(`window.scrollY`, &scrollY),
+		chromedptest.EvalInto(`window.scrollY`, &scrollY),
 	)
 	if err != nil {
 		t.Fatal(err)

@@ -64,10 +64,10 @@ func TestWireErrorsMatchNamesExactly(t *testing.T) {
 			ctx := chromedptest.Context(t)
 			var invalid string
 			var toasts int
-			if err := chromedp.Run(ctx, chromedp.Navigate(url), chromedp.Click(`#save`, chromedp.ByID),
-				chromedp.Poll(`!!window.__gofastr.loadedModules.formerrors && (!!document.getElementById('author').getAttribute('aria-invalid') || window.__toasts.length>0)`, nil),
-				chromedp.Evaluate(`document.getElementById('author').getAttribute('aria-invalid') || ''`, &invalid),
-				chromedp.Evaluate(`window.__toasts.length`, &toasts),
+			if err := chromedp.Do(ctx, chromedp.Navigate(url), chromedp.Click(chromedp.ID(`save`)),
+				chromedp.Poll[chromedp.Void](`!!window.__gofastr.loadedModules.formerrors && (!!document.getElementById('author').getAttribute('aria-invalid') || window.__toasts.length>0)`),
+				chromedptest.EvalInto(`document.getElementById('author').getAttribute('aria-invalid') || ''`, &invalid),
+				chromedptest.EvalInto(`window.__toasts.length`, &toasts),
 			); err != nil {
 				t.Fatal(err)
 			}
@@ -101,16 +101,16 @@ func TestFormErrorsReadTypedHandlerEnvelope(t *testing.T) {
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
 	var invalid, msg string
 	var toastTitle string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(url),
-		chromedp.WaitVisible(`#ready`, chromedp.ByID),
-		chromedp.Click(`#go`, chromedp.ByID),
-		chromedp.Poll(`window.__gofastr.loadedModules.formerrors === true && (document.getElementById('f-title').getAttribute('aria-invalid') === 'true' || window.__toasts.length > 0)`, nil, chromedp.WithPollingTimeout(10*time.Second)),
-		chromedp.Evaluate(`document.getElementById('f-title').getAttribute('aria-invalid') || ''`, &invalid),
-		chromedp.Evaluate(`(document.getElementById('f-title-error') || {}).textContent || ''`, &msg),
-		chromedp.Click(`#go2`, chromedp.ByID),
-		chromedp.Poll(`window.__toasts.length > 0`, nil, chromedp.WithPollingTimeout(10*time.Second)),
-		chromedp.Evaluate(`window.__toasts[window.__toasts.length - 1].title`, &toastTitle),
+		chromedp.WaitVisible(chromedp.ID(`ready`)),
+		chromedp.Click(chromedp.ID(`go`)),
+		chromedp.Poll[chromedp.Void](`window.__gofastr.loadedModules.formerrors === true && (document.getElementById('f-title').getAttribute('aria-invalid') === 'true' || window.__toasts.length > 0)`, chromedp.WithPollingTimeout(10*time.Second)),
+		chromedptest.EvalInto(`document.getElementById('f-title').getAttribute('aria-invalid') || ''`, &invalid),
+		chromedptest.EvalInto(`(document.getElementById('f-title-error') || {}).textContent || ''`, &msg),
+		chromedp.Click(chromedp.ID(`go2`)),
+		chromedp.Poll[chromedp.Void](`window.__toasts.length > 0`, chromedp.WithPollingTimeout(10*time.Second)),
+		chromedptest.EvalInto(`window.__toasts[window.__toasts.length - 1].title`, &toastTitle),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
@@ -128,12 +128,12 @@ func TestRPCErrorToastReadsTypedHandlerEnvelope(t *testing.T) {
 	url := typedRefusalServer(t, `<button id="b" data-cui-rpc="/rpc/plain" data-cui-rpc-error-toast="Could not save">Go</button>`)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
 	var body string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(url),
-		chromedp.WaitVisible(`#ready`, chromedp.ByID),
-		chromedp.Click(`#b`, chromedp.ByID),
-		chromedp.Poll(`window.__toasts.length > 0`, nil, chromedp.WithPollingTimeout(10*time.Second)),
-		chromedp.Evaluate(`window.__toasts[0].body`, &body),
+		chromedp.WaitVisible(chromedp.ID(`ready`)),
+		chromedp.Click(chromedp.ID(`b`)),
+		chromedp.Poll[chromedp.Void](`window.__toasts.length > 0`, chromedp.WithPollingTimeout(10*time.Second)),
+		chromedptest.EvalInto(`window.__toasts[0].body`, &body),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}

@@ -4,7 +4,8 @@ code:
   - internal/chromedptest/
 on_change:
   - The package imports only chromedp, cdproto, internal/browserpath and the standard library, so core-ui packages, which must not import framework, can use it.
-  - A test that boots Chrome by hand gives it the same 90s WSURLReadTimeout and WithDialTimeout allowance; TestHandBootedChromeKeepsLaunchAllowance walks the tree for those that do not.
+  - A test that boots Chrome by hand gives it the same 90s WSURLReadTimeout allowance; TestHandBootedChromeKeepsLaunchAllowance walks the tree for those that do not.
+  - Code a generator emits into an app calls chromedp directly, since internal/chromedptest is internal to this module; app-importable library code in this module, such as axetest, may use StartWithin.
 invariants:
   - id: one-browser-context-per-test
     rule: Each Context call opens its own BrowserContext, so tests share no cookies, storage or cache, and its own window at the requested size; a tab opened from the returned context stays in that BrowserContext.
@@ -49,11 +50,25 @@ invariants:
     enforced_by:
       - test: internal/chromedptest.TestNoSharingOnWindows
   - id: startup-allowance
-    rule: The DevTools websocket-URL read and the websocket dial both get the start timeout, 90s by default, and a hand-booted Chrome elsewhere in the tree gets both too.
+    rule: Only the start timeout, 90s by default, bounds Chrome's start; the pipe transport adds no wait of its own, and the websocket-URL read, which a websocket start would wait on, gets the start timeout too, here and in every hand-booted Chrome in the tree.
     enforced_by:
-      - test: internal/chromedptest.TestSlowDialWithinStartTimeout
+      - test: internal/chromedptest.TestSlowStartWithinStartTimeout
       - test: internal/chromedptest.TestHandBootedChromeKeepsLaunchAllowance
       - test: internal/chromedptest.TestLaunchAllowanceCountsEachAllocator
+  - id: library-start-is-bounded
+    rule: Library code that boots Chrome starts it through StartWithin, which gives up after its budget on a Chrome that never answers, since the pipe transport waits for Chrome's first answer with no limit; only a file whose Chrome lives under a context deadline is exempt, by name.
+    enforced_by:
+      - test: internal/chromedptest.TestStartWithinGivesUpOnSilentChrome
+      - test: internal/chromedptest.TestLibraryChromeStartIsBounded
+  - id: steps-keep-v015-reads
+    rule: The step helpers run inside one chromedp.Do list and store their action's value, AttrInto only when the attribute exists, Send runs its command, and EvalInto decodes as chromedp.Evaluate does except that a JavaScript null leaves a destination that cannot be nil unchanged, as chromedp v0.15 did.
+    enforced_by:
+      - test: internal/chromedptest.TestEvalIntoKeepsNullSemantics
+      - test: internal/chromedptest.TestStepHelpersStoreValues
+  - id: must-do-is-the-one-run-and-fail
+    rule: MustDo runs a chromedp.Do list and stops the test with the first error, and MustDof does the same with what the list was doing in front of the error; tests call these rather than a package-local run-and-fail helper.
+    enforced_by:
+      - test: internal/chromedptest.TestMustDoStopsOnTheFirstError
 decisions:
   - id: share-chrome-isolate-contexts
     date: 2026-11-29
@@ -97,3 +112,11 @@ decisions:
       - option: Start Chrome on the test's deadline context.
         why: chromedp ties the process to the context its first Run gets, so Chrome would die with the first test's deadline, and a hung cold launch would hang the suite instead of failing the test.
     upholds: [startup-allowance]
+  - id: step-helpers-for-the-v024-port
+    date: 2026-12-07
+    status: accepted
+    decision: Tests ported to chromedp v0.24 keep each sequence as one chromedp.Do list, reading values mid-list through Into, EvalInto, PollInto and AttrInto and sending protocol commands through Send.
+    rejected:
+      - option: Split every value read into its own chromedp.Run call.
+        why: Hundreds of tests read values in the middle of a sequence, so each would be reordered by hand, and v0.24's Evaluate fails on a JavaScript null that v0.15 read as no change.
+    upholds: [steps-keep-v015-reads]

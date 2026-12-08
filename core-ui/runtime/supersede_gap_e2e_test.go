@@ -187,11 +187,11 @@ func newGapRig(t *testing.T, loadingTpl, deferredRoute string, failPath string) 
 // nothing.)
 func warmModule(t *testing.T, ctx context.Context, r *gapRig) {
 	t.Helper()
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(r.srv.URL+"/x"),
-		chromedp.WaitVisible(`#boot-x`, chromedp.ByID),
-		chromedp.Evaluate(`window.__gofastr.navigate('/x2')`, nil),
-		chromedp.Poll(`window.__gofastr && window.__gofastr.loadedModules && !!window.__gofastr.loadedModules["envelope"] && document.getElementById('main').textContent.includes('MAIN-X2')`, new(bool), chromedp.WithPollingTimeout(10*time.Second)),
+		chromedp.WaitVisible(chromedp.ID(`boot-x`)),
+		chromedp.Evaluate[chromedp.Void](`window.__gofastr.navigate('/x2')`),
+		chromedptest.PollInto(`window.__gofastr && window.__gofastr.loadedModules && !!window.__gofastr.loadedModules["envelope"] && document.getElementById('main').textContent.includes('MAIN-X2')`, new(bool), chromedp.WithPollingTimeout(10*time.Second)),
 	); err != nil {
 		t.Fatalf("warm-up: %v", err)
 	}
@@ -206,26 +206,26 @@ func warmModule(t *testing.T, ctx context.Context, r *gapRig) {
 func TestDoubleClickCrossChainPlain(t *testing.T) {
 	r := newGapRig(t, "", "", "")
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(r.srv.URL+"/"),
-		chromedp.WaitVisible(`#goX`, chromedp.ByID),
+		chromedp.WaitVisible(chromedp.ID(`goX`)),
 	); err != nil {
 		t.Fatalf("navigate: %v", err)
 	}
 	r.hold("/x")
-	if err := chromedp.Run(ctx,
-		chromedp.Click(`#goX`, chromedp.ByID),
-		chromedp.Click(`#goY`, chromedp.ByID),
-		chromedp.Poll(`document.getElementById('mk-y') !== null`, new(bool), chromedp.WithPollingTimeout(10*time.Second)),
+	if err := chromedp.Do(ctx,
+		chromedp.Click(chromedp.ID(`goX`)),
+		chromedp.Click(chromedp.ID(`goY`)),
+		chromedptest.PollInto(`document.getElementById('mk-y') !== null`, new(bool), chromedp.WithPollingTimeout(10*time.Second)),
 	); err != nil {
 		t.Fatalf("winner (cross-chain to plain) never applied: %v", err)
 	}
 	r.release("/x")
-	if err := chromedp.Run(ctx, chromedp.Sleep(500*time.Millisecond)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Sleep(500*time.Millisecond)); err != nil {
 		t.Fatal(err)
 	}
 	var main string
-	_ = chromedp.Run(ctx, chromedp.Evaluate(`document.getElementById('main').textContent`, &main))
+	_ = chromedp.Do(ctx, chromedptest.EvalInto(`document.getElementById('main').textContent`, &main))
 	if !strings.Contains(main, "MAIN-Y") {
 		t.Errorf("main = %q after the superseded cross-chain response landed last — the stale full-page answer swapped the shell back over the winner", main)
 	}
@@ -242,22 +242,22 @@ func TestDoubleClickCrossChainEnvelope(t *testing.T) {
 	// replays from the cache and never fetches): the winner's
 	// cross-chain answer applies first, the loser's arrives last.
 	r.hold("/x3")
-	if err := chromedp.Run(ctx,
-		chromedp.Click(`#goX3`, chromedp.ByID),
+	if err := chromedp.Do(ctx,
+		chromedp.Click(chromedp.ID(`goX3`)),
 		chromedp.Sleep(100*time.Millisecond),
-		chromedp.Click(`#goY`, chromedp.ByID),
-		chromedp.Poll(`document.getElementById('mk-y') !== null`, new(bool), chromedp.WithPollingTimeout(10*time.Second)),
+		chromedp.Click(chromedp.ID(`goY`)),
+		chromedptest.PollInto(`document.getElementById('mk-y') !== null`, new(bool), chromedp.WithPollingTimeout(10*time.Second)),
 	); err != nil {
 		t.Fatalf("winner never applied: %v", err)
 	}
 	r.release("/x3")
-	if err := chromedp.Run(ctx, chromedp.Sleep(500*time.Millisecond)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Sleep(500*time.Millisecond)); err != nil {
 		t.Fatal(err)
 	}
 	var main, title string
-	_ = chromedp.Run(ctx,
-		chromedp.Evaluate(`document.getElementById('main').textContent`, &main),
-		chromedp.Evaluate(`document.title`, &title),
+	_ = chromedp.Do(ctx,
+		chromedptest.EvalInto(`document.getElementById('main').textContent`, &main),
+		chromedptest.EvalInto(`document.title`, &title),
 	)
 	if !strings.Contains(main, "MAIN-Y") {
 		t.Errorf("main = %q after the superseded cross-chain response landed last — the stale full-page answer swapped the shell back over the winner", main)
@@ -275,9 +275,9 @@ func TestDoubleClickCrossChainEnvelope(t *testing.T) {
 func TestSupersededNavKeepsBusy(t *testing.T) {
 	r := newGapRig(t, "", "", "")
 	ctx := chromedptest.Context(t, chromedptest.Timeout(120*time.Second))
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(r.srv.URL+"/"),
-		chromedp.WaitVisible(`#goX`, chromedp.ByID),
+		chromedp.WaitVisible(chromedp.ID(`goX`)),
 	); err != nil {
 		t.Fatalf("navigate: %v", err)
 	}
@@ -287,24 +287,24 @@ func TestSupersededNavKeepsBusy(t *testing.T) {
 	// still held.
 	r.hold("/x")
 	r.hold("/y")
-	if err := chromedp.Run(ctx,
-		chromedp.Click(`#goX`, chromedp.ByID),
+	if err := chromedp.Do(ctx,
+		chromedp.Click(chromedp.ID(`goX`)),
 		chromedp.Sleep(100*time.Millisecond),
-		chromedp.Click(`#goY`, chromedp.ByID),
+		chromedp.Click(chromedp.ID(`goY`)),
 		chromedp.Sleep(100*time.Millisecond),
 	); err != nil {
 		t.Fatalf("cold round clicks: %v", err)
 	}
 	r.release("/x")
 	var busy string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Sleep(300*time.Millisecond),
-		chromedp.Evaluate(`String(document.documentElement.getAttribute('aria-busy'))`, &busy),
+		chromedptest.EvalInto(`String(document.documentElement.getAttribute('aria-busy'))`, &busy),
 	); err != nil {
 		t.Fatal(err)
 	}
 	r.release("/y")
-	_ = chromedp.Run(ctx, chromedp.Poll(`document.getElementById('mk-y') !== null`, new(bool), chromedp.WithPollingTimeout(10*time.Second)))
+	_ = chromedp.Do(ctx, chromedptest.PollInto(`document.getElementById('mk-y') !== null`, new(bool), chromedp.WithPollingTimeout(10*time.Second)))
 	if busy != "true" {
 		t.Errorf("cold round: html aria-busy = %q while the winner was still in flight — the superseded navigation's finally cleared the mark it no longer owned", busy)
 	}
@@ -312,33 +312,33 @@ func TestSupersededNavKeepsBusy(t *testing.T) {
 	// a whole shell swap), then load the module through a same-chain
 	// partial, then the same shape — both navigations run the module's
 	// navigator and its finally guard.
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`window.__gofastr.navigate('/x')`, nil),
-		chromedp.Poll(`document.getElementById('main').textContent.includes('BOOT-X')`, new(bool), chromedp.WithPollingTimeout(10*time.Second)),
-		chromedp.Evaluate(`window.__gofastr.navigate('/x2')`, nil),
-		chromedp.Poll(`window.__gofastr.loadedModules && !!window.__gofastr.loadedModules["envelope"] && document.getElementById('main').textContent.includes('MAIN-X2')`, new(bool), chromedp.WithPollingTimeout(10*time.Second)),
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](`window.__gofastr.navigate('/x')`),
+		chromedptest.PollInto(`document.getElementById('main').textContent.includes('BOOT-X')`, new(bool), chromedp.WithPollingTimeout(10*time.Second)),
+		chromedp.Evaluate[chromedp.Void](`window.__gofastr.navigate('/x2')`),
+		chromedptest.PollInto(`window.__gofastr.loadedModules && !!window.__gofastr.loadedModules["envelope"] && document.getElementById('main').textContent.includes('MAIN-X2')`, new(bool), chromedp.WithPollingTimeout(10*time.Second)),
 	); err != nil {
 		t.Fatalf("warm round entry: %v", err)
 	}
 	r.hold("/x3")
 	r.hold("/y")
-	if err := chromedp.Run(ctx,
-		chromedp.Click(`#goX3`, chromedp.ByID),
+	if err := chromedp.Do(ctx,
+		chromedp.Click(chromedp.ID(`goX3`)),
 		chromedp.Sleep(100*time.Millisecond),
-		chromedp.Click(`#goY`, chromedp.ByID),
+		chromedp.Click(chromedp.ID(`goY`)),
 	); err != nil {
 		t.Fatalf("warm round clicks: %v", err)
 	}
 	r.release("/x3")
 	busy = ""
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Sleep(300*time.Millisecond),
-		chromedp.Evaluate(`String(document.documentElement.getAttribute('aria-busy'))`, &busy),
+		chromedptest.EvalInto(`String(document.documentElement.getAttribute('aria-busy'))`, &busy),
 	); err != nil {
 		t.Fatal(err)
 	}
 	r.release("/y")
-	_ = chromedp.Run(ctx, chromedp.Poll(`document.getElementById('mk-y') !== null`, new(bool), chromedp.WithPollingTimeout(10*time.Second)))
+	_ = chromedp.Do(ctx, chromedptest.PollInto(`document.getElementById('mk-y') !== null`, new(bool), chromedp.WithPollingTimeout(10*time.Second)))
 	if busy != "true" {
 		t.Errorf("warm round: html aria-busy = %q while the winner was still in flight — the superseded navigation's finally cleared the mark it no longer owned", busy)
 	}
@@ -355,28 +355,28 @@ func TestDoubleClickDuringLoadingHold(t *testing.T) {
 	// The loser's answer arrives and its Min hold runs; the winner
 	// supersedes DURING the hold.
 	r.hold("/x3")
-	if err := chromedp.Run(ctx,
-		chromedp.Click(`#goX3`, chromedp.ByID),
+	if err := chromedp.Do(ctx,
+		chromedp.Click(chromedp.ID(`goX3`)),
 	); err != nil {
 		t.Fatal(err)
 	}
-	if err := chromedp.Run(ctx,
-		chromedp.Poll(`document.getElementById('skeleton') !== null`, new(bool), chromedp.WithPollingTimeout(5*time.Second)),
-		chromedp.Click(`#goX2`, chromedp.ByID),
+	if err := chromedp.Do(ctx,
+		chromedptest.PollInto(`document.getElementById('skeleton') !== null`, new(bool), chromedp.WithPollingTimeout(5*time.Second)),
+		chromedp.Click(chromedp.ID(`goX2`)),
 	); err != nil {
 		t.Fatal(err)
 	}
 	r.release("/x3")
-	if err := chromedp.Run(ctx,
-		chromedp.Poll(`document.getElementById('main').textContent.includes('MAIN-X2')`, new(bool), chromedp.WithPollingTimeout(10*time.Second)),
+	if err := chromedp.Do(ctx,
+		chromedptest.PollInto(`document.getElementById('main').textContent.includes('MAIN-X2')`, new(bool), chromedp.WithPollingTimeout(10*time.Second)),
 		chromedp.Sleep(900*time.Millisecond),
 	); err != nil {
 		t.Fatalf("winner never applied: %v", err)
 	}
 	var main, aside string
-	_ = chromedp.Run(ctx,
-		chromedp.Evaluate(`document.getElementById('main').textContent`, &main),
-		chromedp.Evaluate(`document.getElementById('aside').textContent`, &aside),
+	_ = chromedp.Do(ctx,
+		chromedptest.EvalInto(`document.getElementById('main').textContent`, &main),
+		chromedptest.EvalInto(`document.getElementById('aside').textContent`, &aside),
 	)
 	if strings.Contains(main, "MAIN-X3") || !strings.Contains(main, "MAIN-X2") || aside == "ASIDE-X3" {
 		t.Errorf("main=%q aside=%q after the loser's loading hold elapsed — the navigation superseded during its own Min hold applied over the winner", main, aside)
@@ -392,11 +392,11 @@ func TestSupersededLoadingTimerSleeps(t *testing.T) {
 	ctx := chromedptest.Context(t, chromedptest.Timeout(120*time.Second))
 	warmModule(t, ctx, r)
 	r.hold("/x3")
-	if err := chromedp.Run(ctx,
-		chromedp.Click(`#goX3`, chromedp.ByID),
+	if err := chromedp.Do(ctx,
+		chromedp.Click(chromedp.ID(`goX3`)),
 		chromedp.Sleep(150*time.Millisecond), // inside the 500ms After window
-		chromedp.Click(`#goY`, chromedp.ByID),
-		chromedp.Poll(`document.getElementById('mk-y') !== null`, new(bool), chromedp.WithPollingTimeout(10*time.Second)),
+		chromedp.Click(chromedp.ID(`goY`)),
+		chromedptest.PollInto(`document.getElementById('mk-y') !== null`, new(bool), chromedp.WithPollingTimeout(10*time.Second)),
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -423,31 +423,31 @@ func TestSupersededPartDoesNotShowLoading(t *testing.T) {
 	// Boot on the deferred page: its address is live in the document,
 	// so parts AND envelope boot-load and every navigation launches
 	// parts through the module navigator.
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(r.srv.URL+"/d"),
-		chromedp.WaitVisible(`#boot-x`, chromedp.ByID),
-		chromedp.Poll(`window.__gofastr && window.__gofastr.loadedModules && !!window.__gofastr.loadedModules["envelope"] && !!window.__gofastr.loadedModules["parts"]`, new(bool), chromedp.WithPollingTimeout(10*time.Second)),
+		chromedp.WaitVisible(chromedp.ID(`boot-x`)),
+		chromedptest.PollInto(`window.__gofastr && window.__gofastr.loadedModules && !!window.__gofastr.loadedModules["envelope"] && !!window.__gofastr.loadedModules["parts"]`, new(bool), chromedp.WithPollingTimeout(10*time.Second)),
 	); err != nil {
 		t.Fatalf("navigate: %v", err)
 	}
 	// Warm the chain, then a deferred navigation whose PART is held.
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`window.__gofastr.navigate('/x')`, nil),
-		chromedp.Poll(`document.getElementById('main').textContent.includes('MAIN-X')`, new(bool), chromedp.WithPollingTimeout(10*time.Second)),
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](`window.__gofastr.navigate('/x')`),
+		chromedptest.PollInto(`document.getElementById('main').textContent.includes('MAIN-X')`, new(bool), chromedp.WithPollingTimeout(10*time.Second)),
 	); err != nil {
 		t.Fatalf("warm navigation: %v", err)
 	}
 	r.holdParts()
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`window.__gofastr.navigate('/d2')`, nil),
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](`window.__gofastr.navigate('/d2')`),
 		// The page lands (ungated); the claimed region waits on the
 		// held part.
-		chromedp.Poll(`document.getElementById('main').textContent.includes('MAIN-D2')`, new(bool), chromedp.WithPollingTimeout(10*time.Second)),
+		chromedptest.PollInto(`document.getElementById('main').textContent.includes('MAIN-D2')`, new(bool), chromedp.WithPollingTimeout(10*time.Second)),
 		chromedp.Sleep(200*time.Millisecond),
 		// Supersede while the part still flies: the winner applies
 		// (ungated) and the part stays held.
-		chromedp.Click(`#goY`, chromedp.ByID),
-		chromedp.Poll(`document.getElementById('mk-y') !== null`, new(bool), chromedp.WithPollingTimeout(10*time.Second)),
+		chromedp.Click(chromedp.ID(`goY`)),
+		chromedptest.PollInto(`document.getElementById('mk-y') !== null`, new(bool), chromedp.WithPollingTimeout(10*time.Second)),
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -472,30 +472,30 @@ func TestSupersededNavKeepsRegionBusy(t *testing.T) {
 	warmModule(t, ctx, r)
 	r.hold("/x3")
 	r.hold("/d")
-	if err := chromedp.Run(ctx,
-		chromedp.Click(`#goX3`, chromedp.ByID),
+	if err := chromedp.Do(ctx,
+		chromedp.Click(chromedp.ID(`goX3`)),
 		chromedp.Sleep(100*time.Millisecond),
-		chromedp.Click(`#goD`, chromedp.ByID),
+		chromedp.Click(chromedp.ID(`goD`)),
 		chromedp.Sleep(100*time.Millisecond),
 	); err != nil {
 		t.Fatal(err)
 	}
 	r.release("/x3")
 	var main, aside string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Sleep(300*time.Millisecond),
-		chromedp.Evaluate(`String(document.getElementById('main').getAttribute('aria-busy'))`, &main),
-		chromedp.Evaluate(`String(document.getElementById('aside').getAttribute('aria-busy'))`, &aside),
+		chromedptest.EvalInto(`String(document.getElementById('main').getAttribute('aria-busy'))`, &main),
+		chromedptest.EvalInto(`String(document.getElementById('aside').getAttribute('aria-busy'))`, &aside),
 	); err != nil {
 		t.Fatal(err)
 	}
 	r.release("/d")
 	var after, asideAfter string
-	_ = chromedp.Run(ctx,
-		chromedp.Poll(`document.getElementById('main').textContent.includes('MAIN-D')`, new(bool), chromedp.WithPollingTimeout(10*time.Second)),
+	_ = chromedp.Do(ctx,
+		chromedptest.PollInto(`document.getElementById('main').textContent.includes('MAIN-D')`, new(bool), chromedp.WithPollingTimeout(10*time.Second)),
 		chromedp.Sleep(200*time.Millisecond),
-		chromedp.Evaluate(`String(document.getElementById('main').getAttribute('aria-busy'))`, &after),
-		chromedp.Evaluate(`String(document.getElementById('aside').getAttribute('aria-busy'))`, &asideAfter),
+		chromedptest.EvalInto(`String(document.getElementById('main').getAttribute('aria-busy'))`, &after),
+		chromedptest.EvalInto(`String(document.getElementById('aside').getAttribute('aria-busy'))`, &asideAfter),
 	)
 	if main != "true" || aside != "true" {
 		t.Errorf("main aria-busy = %q, aside = %q while the winner was in flight — the superseded navigation cleared marks the winner set", main, aside)

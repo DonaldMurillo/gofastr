@@ -66,20 +66,20 @@ func TestTypedSegmentPicksServerRoute(t *testing.T) {
 
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
 	var sameAfter34, sameAfterHelp, capAfterHelp bool
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/orders/12"),
-		chromedp.WaitVisible(`#screen-12`, chromedp.ByID),
-		chromedp.Poll(`window.__cap === true`, nil, chromedp.WithPollingTimeout(10*time.Second)),
-		chromedp.Evaluate(`window.__sameDoc = true`, nil),
+		chromedp.WaitVisible(chromedp.ID(`screen-12`)),
+		chromedp.Poll[chromedp.Void](`window.__cap === true`, chromedp.WithPollingTimeout(10*time.Second)),
+		chromedp.Evaluate[chromedp.Void](`window.__sameDoc = true`),
 		// Same route, same scripts: a partial swap.
-		chromedp.Click(`#to-34`, chromedp.ByID),
-		chromedp.WaitVisible(`#screen-34`, chromedp.ByID),
-		chromedp.Evaluate(`window.__sameDoc === true`, &sameAfter34),
+		chromedp.Click(chromedp.ID(`to-34`)),
+		chromedp.WaitVisible(chromedp.ID(`screen-34`)),
+		chromedptest.EvalInto(`window.__sameDoc === true`, &sameAfter34),
 		// The slug route: another document.
-		chromedp.Click(`#to-help`, chromedp.ByID),
-		chromedp.WaitVisible(`#screen-help`, chromedp.ByID),
-		chromedp.Evaluate(`window.__sameDoc === true`, &sameAfterHelp),
-		chromedp.Evaluate(`window.__cap === true`, &capAfterHelp),
+		chromedp.Click(chromedp.ID(`to-help`)),
+		chromedp.WaitVisible(chromedp.ID(`screen-help`)),
+		chromedptest.EvalInto(`window.__sameDoc === true`, &sameAfterHelp),
+		chromedptest.EvalInto(`window.__cap === true`, &capAfterHelp),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}

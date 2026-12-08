@@ -70,21 +70,21 @@ func TestStatefulQueryBackForwardZeroFetch(t *testing.T) {
 
 	var stampKept bool
 	var afterBack, afterForward string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/list"),
-		chromedp.WaitVisible(`#list-screen`, chromedp.ByID),
-		chromedp.Evaluate(`document.getElementById('list-screen').dataset.stamp = 'kept'`, nil),
+		chromedp.WaitVisible(chromedp.ID(`list-screen`)),
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('list-screen').dataset.stamp = 'kept'`),
 		// The pane/widget modules record in-page state via the router's
 		// choke point; drive it the way they do.
-		chromedp.Evaluate(`__gofastr._pushURL('/list?pane=secondary:41')`, nil),
+		chromedp.Evaluate[chromedp.Void](`__gofastr._pushURL('/list?pane=secondary:41')`),
 		chromedp.Sleep(100*time.Millisecond),
-		chromedp.Evaluate(`history.back()`, nil),
+		chromedp.Evaluate[chromedp.Void](`history.back()`),
 		chromedp.Sleep(300*time.Millisecond),
-		chromedp.Evaluate(`location.search`, &afterBack),
-		chromedp.Evaluate(`history.forward()`, nil),
+		chromedptest.EvalInto(`location.search`, &afterBack),
+		chromedp.Evaluate[chromedp.Void](`history.forward()`),
 		chromedp.Sleep(300*time.Millisecond),
-		chromedp.Evaluate(`location.search`, &afterForward),
-		chromedp.Evaluate(`document.getElementById('list-screen').dataset.stamp === 'kept'`, &stampKept),
+		chromedptest.EvalInto(`location.search`, &afterForward),
+		chromedptest.EvalInto(`document.getElementById('list-screen').dataset.stamp === 'kept'`, &stampKept),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
@@ -109,15 +109,15 @@ func TestIdentityQueryBackRefetches(t *testing.T) {
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 
 	var stamp bool
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/list"),
-		chromedp.WaitVisible(`#list-screen`, chromedp.ByID),
-		chromedp.Evaluate(`document.getElementById('list-screen').dataset.stamp = 'kept'`, nil),
-		chromedp.Evaluate(`__gofastr._pushURL('/list?p=2')`, nil),
+		chromedp.WaitVisible(chromedp.ID(`list-screen`)),
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('list-screen').dataset.stamp = 'kept'`),
+		chromedp.Evaluate[chromedp.Void](`__gofastr._pushURL('/list?p=2')`),
 		chromedp.Sleep(100*time.Millisecond),
-		chromedp.Evaluate(`history.back()`, nil),
+		chromedp.Evaluate[chromedp.Void](`history.back()`),
 		chromedp.Sleep(400*time.Millisecond),
-		chromedp.Evaluate(`document.getElementById('list-screen').dataset.stamp === 'kept'`, &stamp),
+		chromedptest.EvalInto(`document.getElementById('list-screen').dataset.stamp === 'kept'`, &stamp),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
@@ -142,14 +142,14 @@ func TestRepeatedQueryBackRefetches(t *testing.T) {
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 
 	var tags string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/list?tag=a&tag=b"),
-		chromedp.WaitVisible(`#list-screen`, chromedp.ByID),
-		chromedp.Evaluate(`__gofastr.navigate('/list?tag=a&tag=c')`, nil),
+		chromedp.WaitVisible(chromedp.ID(`list-screen`)),
+		chromedp.Evaluate[chromedp.Void](`__gofastr.navigate('/list?tag=a&tag=c')`),
 		chromedp.WaitVisible(`//p[@id="tags"][text()='["a" "c"]']`),
-		chromedp.Evaluate(`history.back()`, nil),
+		chromedp.Evaluate[chromedp.Void](`history.back()`),
 		chromedp.Sleep(400*time.Millisecond),
-		chromedp.Text(`#tags`, &tags, chromedp.ByID),
+		chromedptest.Into(&tags, chromedp.Text(chromedp.ID(`tags`))),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
@@ -166,17 +166,17 @@ func TestEmptyQueryValueBackRefetches(t *testing.T) {
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 
 	var afterBack, afterForward string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/list"),
-		chromedp.WaitVisible(`#list-screen`, chromedp.ByID),
-		chromedp.Evaluate(`__gofastr.navigate('/list?tag=')`, nil),
+		chromedp.WaitVisible(chromedp.ID(`list-screen`)),
+		chromedp.Evaluate[chromedp.Void](`__gofastr.navigate('/list?tag=')`),
 		chromedp.WaitVisible(`//p[@id="tags"][text()='[""]']`),
-		chromedp.Evaluate(`history.back()`, nil),
+		chromedp.Evaluate[chromedp.Void](`history.back()`),
 		chromedp.Sleep(400*time.Millisecond),
-		chromedp.Text(`#tags`, &afterBack, chromedp.ByID),
-		chromedp.Evaluate(`history.forward()`, nil),
+		chromedptest.Into(&afterBack, chromedp.Text(chromedp.ID(`tags`))),
+		chromedp.Evaluate[chromedp.Void](`history.forward()`),
 		chromedp.Sleep(400*time.Millisecond),
-		chromedp.Text(`#tags`, &afterForward, chromedp.ByID),
+		chromedptest.Into(&afterForward, chromedp.Text(chromedp.ID(`tags`))),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}

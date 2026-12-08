@@ -15,11 +15,11 @@ func TestOptimisticButtonDoesNotSubmit(t *testing.T) {
 	url := menuPage(t, body.String(), false)
 	ctx := chromedptest.Context(t)
 	var submits int
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(url),
-		chromedp.Evaluate(`window.submits = 0; document.querySelector('form').addEventListener('submit', e => { e.preventDefault(); window.submits++; });`, nil),
-		chromedp.Click("button", chromedp.ByQuery),
-		chromedp.Evaluate(`window.submits`, &submits),
+		chromedp.Evaluate[chromedp.Void](`window.submits = 0; document.querySelector('form').addEventListener('submit', e => { e.preventDefault(); window.submits++; });`),
+		chromedp.Click(chromedp.CSS("button")),
+		chromedptest.EvalInto(`window.submits`, &submits),
 	); err != nil {
 		t.Fatal(err)
 	}

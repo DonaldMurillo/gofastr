@@ -20,6 +20,7 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/core-ui/app"
 	"github.com/DonaldMurillo/gofastr/framework/ui/theme"
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 )
 
 // interceptStackPage draws the markup the intercept module mounts for
@@ -100,15 +101,13 @@ func interceptStackBrowser(t *testing.T, as ...string) context.Context {
 			chromedp.WSURLReadTimeout(90*time.Second),
 			chromedp.NoSandbox, chromedp.WindowSize(1280, 800))...)
 	t.Cleanup(cancelAlloc)
-	ctx, cancel := chromedp.NewContext(allocCtx, chromedp.WithBrowserOption(chromedp.WithDialTimeout(90*time.Second)))
+	ctx, cancel := chromedp.NewContext(allocCtx)
 	t.Cleanup(cancel)
 	ctx, cancelTimeout := context.WithTimeout(ctx, 60*time.Second)
 	t.Cleanup(cancelTimeout)
-	if err := chromedp.Run(ctx,
-		chromedp.ActionFunc(func(ctx context.Context) error {
-			return emulation.SetEmulatedMedia().
-				WithFeatures([]*emulation.MediaFeature{{Name: "prefers-reduced-motion", Value: "reduce"}}).
-				Do(ctx)
+	if err := chromedp.Do(ctx,
+		chromedp.Func(func(ctx context.Context, _ *chromedp.Target) error {
+			return chromedp.Do(ctx, chromedptest.Send(emulation.SetEmulatedMedia, emulation.SetEmulatedMediaParams{Features: []*emulation.MediaFeature{{Name: "prefers-reduced-motion", Value: "reduce"}}}))
 		}),
 		chromedp.Navigate(srv.URL),
 	); err != nil {
@@ -122,12 +121,10 @@ func TestInterceptDrawersStackOverlapped(t *testing.T) {
 	const probe = interceptStackProbe
 	var got interceptStackBoxes
 	var shot []byte
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(probe, &got),
-		chromedp.CaptureScreenshot(&shot),
-	); err != nil {
-		t.Fatal(err)
-	}
+	chromedptest.MustDo(t, ctx,
+		chromedptest.EvalInto(probe, &got),
+		chromedptest.Into(&shot, chromedp.CaptureScreenshot()),
+	)
 	if len(got.Layers) != 4 {
 		t.Fatalf("want 4 layers, got %d", len(got.Layers))
 	}
@@ -143,6 +140,23 @@ func TestInterceptDrawersStackOverlapped(t *testing.T) {
 		t.Errorf("the bottom drawer is %.0fpx wide, want the %.0fpx default", got.Layers[0].W, want)
 	}
 
+	checkStackDimming(t, shot, got)
+	interceptStackShots(t, ctx, "")
+
+	chromedptest.MustDo(t, ctx, chromedp.EmulateViewport(390, 844), chromedptest.EvalInto(probe, &got))
+	for i, l := range got.Layers {
+		if l.L != 0 || l.W != got.VW || l.B != got.VH {
+			t.Errorf("phone layer %d is not a full-width sheet at the bottom edge: %+v (viewport %.0fx%.0f)", i+1, l, got.VW, got.VH)
+		}
+	}
+	interceptStackShots(t, ctx, "-mobile")
+}
+
+// checkStackDimming checks, in the screenshot shot of the stack got
+// describes, that each layer's visible strip is darker than the one
+// above it.
+func checkStackDimming(t *testing.T, shot []byte, got interceptStackBoxes) {
+	t.Helper()
 	// Pixels: sample each layer's visible strip (between its own inline
 	// start and the next layer's) low in the drawer, below any text, and
 	// the top layer's surface. Deeper is darker, one step per layer.
@@ -164,17 +178,6 @@ func TestInterceptDrawersStackOverlapped(t *testing.T) {
 			t.Errorf("layer %d's strip (luma %d) is not darker than layer %d's (luma %d): every layer must dim the layers under it", i, lum[i-1], i+1, lum[i])
 		}
 	}
-	interceptStackShots(t, ctx, "")
-
-	if err := chromedp.Run(ctx, chromedp.EmulateViewport(390, 844), chromedp.Evaluate(probe, &got)); err != nil {
-		t.Fatal(err)
-	}
-	for i, l := range got.Layers {
-		if l.L != 0 || l.W != got.VW || l.B != got.VH {
-			t.Errorf("phone layer %d is not a full-width sheet at the bottom edge: %+v (viewport %.0fx%.0f)", i+1, l, got.VW, got.VH)
-		}
-	}
-	interceptStackShots(t, ctx, "-mobile")
 }
 
 // interceptStackShots saves light and dark screenshots when
@@ -191,9 +194,9 @@ func interceptStackShots(t *testing.T, ctx context.Context, suffix string) {
 	}
 	for _, scheme := range []string{"light", "dark"} {
 		var buf []byte
-		if err := chromedp.Run(ctx,
-			chromedp.Evaluate(`document.documentElement.setAttribute('data-color-scheme', '`+scheme+`')`, nil),
-			chromedp.CaptureScreenshot(&buf),
+		if err := chromedp.Do(ctx,
+			chromedp.Evaluate[chromedp.Void](`document.documentElement.setAttribute('data-color-scheme', '`+scheme+`')`),
+			chromedptest.Into(&buf, chromedp.CaptureScreenshot()),
 		); err != nil {
 			t.Fatal(err)
 		}
@@ -203,7 +206,7 @@ func interceptStackShots(t *testing.T, ctx context.Context, suffix string) {
 		}
 		t.Logf("screenshot: %s", name)
 	}
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`document.documentElement.setAttribute('data-color-scheme', 'light')`, nil)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`document.documentElement.setAttribute('data-color-scheme', 'light')`)); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -214,7 +217,7 @@ func interceptStackShots(t *testing.T, ctx context.Context, suffix string) {
 func TestInterceptMixedStackDocksEachLayer(t *testing.T) {
 	ctx := interceptStackBrowser(t, "drawer", "sheet", "sheet")
 	var got interceptStackBoxes
-	if err := chromedp.Run(ctx, chromedp.Evaluate(interceptStackProbe, &got)); err != nil {
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(interceptStackProbe, &got)); err != nil {
 		t.Fatal(err)
 	}
 	if len(got.Layers) != 3 {

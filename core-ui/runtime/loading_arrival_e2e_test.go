@@ -43,22 +43,22 @@ func TestLoadingArrivesWithNavigation(t *testing.T) {
 	})
 	t.Cleanup(release)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(45*time.Second))
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base),
-		chromedp.Click(`#warm`, chromedp.ByID),
-		chromedp.WaitVisible(`#warmed`, chromedp.ByID),
-		chromedp.Poll(`window.__gofastr?.loadedModules?.envelope && !window.__gofastr.loadedModules.loading`, nil),
-		chromedp.Click(`#introduce`, chromedp.ByID),
-		chromedp.WaitVisible(`#introduced`, chromedp.ByID),
-		chromedp.Click(`#slow`, chromedp.ByID),
-		chromedp.Poll(`document.getElementById('late-loading') !== null`, nil, chromedp.WithPollingTimeout(3*time.Second)),
+		chromedp.Click(chromedp.ID(`warm`)),
+		chromedp.WaitVisible(chromedp.ID(`warmed`)),
+		chromedp.Poll[chromedp.Void](`window.__gofastr?.loadedModules?.envelope && !window.__gofastr.loadedModules.loading`),
+		chromedp.Click(chromedp.ID(`introduce`)),
+		chromedp.WaitVisible(chromedp.ID(`introduced`)),
+		chromedp.Click(chromedp.ID(`slow`)),
+		chromedp.Poll[chromedp.Void](`document.getElementById('late-loading') !== null`, chromedp.WithPollingTimeout(3*time.Second)),
 	); err != nil {
 		t.Fatalf("a loading layout reached by navigation did not schedule its content: %v", err)
 	}
 	release()
-	if err := chromedp.Run(ctx,
-		chromedp.WaitVisible(`#finished`, chromedp.ByID),
-		chromedp.Poll(`!document.getElementById('late-loading') && !document.querySelector('[data-cui-loadstate]')`, nil),
+	if err := chromedp.Do(ctx,
+		chromedp.WaitVisible(chromedp.ID(`finished`)),
+		chromedp.Poll[chromedp.Void](`!document.getElementById('late-loading') && !document.querySelector('[data-cui-loadstate]')`),
 	); err != nil {
 		t.Fatal(err)
 	}

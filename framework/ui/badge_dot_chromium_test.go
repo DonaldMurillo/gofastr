@@ -9,6 +9,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core-ui/registry"
 	"github.com/DonaldMurillo/gofastr/framework/ui"
 	"github.com/DonaldMurillo/gofastr/framework/ui/theme"
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 )
 
 // A Dot badge draws a circle in its label's tone before the word; a
@@ -29,7 +30,7 @@ func TestStatusBadgeDotDrawsCircle(t *testing.T) {
 	srv := themeTestPageWithHead(t, head, body)
 	ctx := moduleTestCtxURL(t, srv.URL, chromedp.EmulateViewport(600, 300))
 	var got map[string]any
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`(() => {
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(`(() => {
 		const dot = document.querySelector("#dot"), plain = document.querySelector("#plain");
 		const b = getComputedStyle(dot, "::before");
 		return {w: b.width, h: b.height, radius: b.borderTopLeftRadius, bg: b.backgroundColor, color: getComputedStyle(dot).color,

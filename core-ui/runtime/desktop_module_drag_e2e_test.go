@@ -27,11 +27,11 @@ func TestDesktopStartDragUsesWebView2Channel(t *testing.T) {
 	t.Cleanup(server.Close)
 
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
-	if err := chromedp.Run(ctx, chromedp.Navigate(server.URL)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Navigate(server.URL)); err != nil {
 		t.Fatalf("chromedp navigate: %v", err)
 	}
 	var got string
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`window.__dragMessages[0]`, &got)); err != nil {
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(`window.__dragMessages[0]`, &got)); err != nil {
 		t.Fatalf("chromedp evaluate: %v", err)
 	}
 	if got != `{"type":"drag"}` {
@@ -66,7 +66,7 @@ func TestWindowDragSkipsControlsAndRightClick(t *testing.T) {
 	t.Cleanup(server.Close)
 
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
-	if err := chromedp.Run(ctx, chromedp.Navigate(server.URL)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Navigate(server.URL)); err != nil {
 		t.Fatalf("chromedp navigate: %v", err)
 	}
 	press := func(id string, button int) int {
@@ -77,7 +77,7 @@ func TestWindowDragSkipsControlsAndRightClick(t *testing.T) {
   document.getElementById(%q).dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: %d }));
   return window.__dragMessages.length;
 })()`, id, button)
-		if err := chromedp.Run(ctx, chromedp.Evaluate(js, &n)); err != nil {
+		if err := chromedp.Do(ctx, chromedptest.EvalInto(js, &n)); err != nil {
 			t.Fatalf("chromedp evaluate: %v", err)
 		}
 		return n

@@ -34,6 +34,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 	"github.com/chromedp/chromedp"
 	"github.com/chromedp/chromedp/kb"
 )
@@ -340,24 +341,24 @@ type kbgateReport struct {
 func kbgateWalk(t *testing.T, ctx context.Context, maxPresses int) (kbgateEnum, []kbgateFocus) {
 	t.Helper()
 	var enum kbgateEnum
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(kbgateSetupJS, nil),
-		chromedp.Evaluate(`window.__kbgate.enumerate()`, &enum),
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](kbgateSetupJS),
+		chromedptest.EvalInto(`window.__kbgate.enumerate()`, &enum),
 	); err != nil {
 		t.Fatalf("kbgate enumerate: %v", err)
 	}
 	var visits []kbgateFocus
 	for i := range maxPresses {
-		if err := chromedp.Run(ctx, chromedp.KeyEvent(kb.Tab)); err != nil {
+		if err := chromedp.Do(ctx, chromedp.KeyEvent(kb.Tab)); err != nil {
 			t.Fatalf("tab press %d: %v", i, err)
 		}
 		// Let the browser's synchronous scroll-on-focus + any lazy hydration settle.
 		var f kbgateFocus
-		if err := chromedp.Run(ctx,
+		if err := chromedp.Do(ctx,
 			// deliberate: a focus indicator that transitions in reads as its
 			// blurred start value at t=0, so the style is sampled a beat in.
 			chromedp.Sleep(25*time.Millisecond),
-			chromedp.Evaluate(`window.__kbgate.recordFocus()`, &f),
+			chromedptest.EvalInto(`window.__kbgate.recordFocus()`, &f),
 		); err != nil {
 			t.Fatalf("record focus %d: %v", i, err)
 		}
@@ -478,7 +479,7 @@ func reportGate(t *testing.T, r kbgateReport) {
 func kbgatePage(t *testing.T, base, path string) {
 	t.Helper()
 	ctx := siteBrowserCtx(t)
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+path),
 		pageReady(),
 	); err != nil {

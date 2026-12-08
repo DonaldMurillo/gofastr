@@ -8,6 +8,7 @@ import (
 	"github.com/chromedp/chromedp"
 
 	"github.com/DonaldMurillo/gofastr/core/render"
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 )
 
 func enterWizard(current int) render.HTML {
@@ -46,13 +47,13 @@ func TestStepWizardDefaultButtonIsNext(t *testing.T) {
 func TestE2E_StepWizardEnterInAFieldSubmitsNext(t *testing.T) {
 	b := startBehaviorServer(t, string(enterWizard(1)))
 	ctx := behaviorPage(t, b)
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`document.querySelector('form').addEventListener('submit', (e) => {
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](`document.querySelector('form').addEventListener('submit', (e) => {
 			e.preventDefault();
 			const fd = new FormData(e.target, e.submitter);
 			window.__by = String(fd.getAll('wizard_action'));
-		})`, nil),
-		chromedp.Focus(`#wf`, chromedp.ByID),
+		})`),
+		chromedp.Focus(chromedp.ID(`wf`)),
 		chromedp.KeyEvent("\r"),
 	); err != nil {
 		t.Fatal(err)
@@ -61,7 +62,7 @@ func TestE2E_StepWizardEnterInAFieldSubmitsNext(t *testing.T) {
 		t.Fatal("Enter in the step's field submitted nothing")
 	}
 	var got string
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`window.__by`, &got)); err != nil {
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(`window.__by`, &got)); err != nil {
 		t.Fatal(err)
 	}
 	if got != "next" {
@@ -70,10 +71,10 @@ func TestE2E_StepWizardEnterInAFieldSubmitsNext(t *testing.T) {
 	// Tab from the field reaches Back, the first visible control, not
 	// the hidden twin.
 	var focused string
-	if err := chromedp.Run(ctx,
-		chromedp.Focus(`#wf`, chromedp.ByID),
+	if err := chromedp.Do(ctx,
+		chromedp.Focus(chromedp.ID(`wf`)),
 		chromedp.KeyEvent("\t"),
-		chromedp.Evaluate(`document.activeElement.value || document.activeElement.tagName`, &focused),
+		chromedptest.EvalInto(`document.activeElement.value || document.activeElement.tagName`, &focused),
 	); err != nil {
 		t.Fatal(err)
 	}

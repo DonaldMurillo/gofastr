@@ -41,15 +41,15 @@ func TestSetupLinkClickedOnAnotherSite(t *testing.T) {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	var body, location string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(viewer.URL),
-		chromedp.Click(`#setup-link`, chromedp.ByID),
-		chromedp.WaitVisible(`#setup-field-FOO`, chromedp.ByID),
-		chromedp.Location(&location),
-		chromedp.Text(`body`, &body, chromedp.ByQuery),
+		chromedp.Click(chromedp.ID(`setup-link`)),
+		chromedp.WaitVisible(chromedp.ID(`setup-field-FOO`)),
+		chromedptest.Into(&location, chromedp.Location()),
+		chromedptest.Into(&body, chromedp.Text(chromedp.CSS(`body`))),
 	); err != nil {
 		var text string
-		_ = chromedp.Run(ctx, chromedp.Text(`body`, &text, chromedp.ByQuery))
+		_ = chromedp.Do(ctx, chromedptest.Into(&text, chromedp.Text(chromedp.CSS(`body`))))
 		t.Fatalf("the wizard never appeared after the click: %v\npage: %q", err, text)
 	}
 	if location != "http://localhost:"+port+"/setup" {

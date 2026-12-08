@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 	"github.com/chromedp/chromedp"
 )
 
@@ -28,18 +29,18 @@ func TestE2E_Modal_OpensWithCorrectARIA(t *testing.T) {
 
 	var role, ariaModal, labelledBy string
 	var backdrop bool
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/components/modal"),
 		pageReady(),
-		chromedp.Evaluate(`document.querySelector('button[data-cui-open="site-demo-modal"]').click()`, nil),
+		chromedp.Evaluate[chromedp.Void](`document.querySelector('button[data-cui-open="site-demo-modal"]').click()`),
 		waitFor(`(() => {
             const el = document.querySelector('[data-cui-widget="site-demo-modal"]');
             return !!el && !el.hasAttribute('hidden') && getComputedStyle(el).display !== 'none' && !!document.querySelector('[data-cui-widget="site-demo-modal"]')?.matches(':modal');
         })()`),
-		chromedp.Evaluate(`document.querySelector('[data-cui-widget="site-demo-modal"]')?.tagName.toLowerCase()`, &role),
-		chromedp.Evaluate(`String(!!document.querySelector('[data-cui-widget="site-demo-modal"]')?.matches(':modal'))`, &ariaModal),
-		chromedp.Evaluate(`document.querySelector('[data-cui-widget="site-demo-modal"]')?.getAttribute('aria-labelledby')`, &labelledBy),
-		chromedp.Evaluate(`!!document.querySelector('[data-cui-widget="site-demo-modal"]')?.matches(':modal')`, &backdrop),
+		chromedptest.EvalInto(`document.querySelector('[data-cui-widget="site-demo-modal"]')?.tagName.toLowerCase()`, &role),
+		chromedptest.EvalInto(`String(!!document.querySelector('[data-cui-widget="site-demo-modal"]')?.matches(':modal'))`, &ariaModal),
+		chromedptest.EvalInto(`document.querySelector('[data-cui-widget="site-demo-modal"]')?.getAttribute('aria-labelledby')`, &labelledBy),
+		chromedptest.EvalInto(`!!document.querySelector('[data-cui-widget="site-demo-modal"]')?.matches(':modal')`, &backdrop),
 	); err != nil {
 		t.Fatalf("modal: %v", err)
 	}
@@ -67,11 +68,11 @@ func TestE2E_Modal_EscClosesAndReturnsFocus(t *testing.T) {
 	var dismissed bool
 	var bodyOverflow string
 	var focusReturned bool
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/components/modal"),
 		pageReady(),
-		chromedp.Evaluate(`document.querySelector('button[data-cui-open="site-demo-modal"]').focus()`, nil),
-		chromedp.Evaluate(`document.querySelector('button[data-cui-open="site-demo-modal"]').click()`, nil),
+		chromedp.Evaluate[chromedp.Void](`document.querySelector('button[data-cui-open="site-demo-modal"]').focus()`),
+		chromedp.Evaluate[chromedp.Void](`document.querySelector('button[data-cui-open="site-demo-modal"]').click()`),
 		// Lazy-fetched widget needs time for the chrome request + mount.
 		waitFor(`(() => {
             const el = document.querySelector('[data-cui-widget="site-demo-modal"]');
@@ -81,7 +82,7 @@ func TestE2E_Modal_EscClosesAndReturnsFocus(t *testing.T) {
 		// handler, and does not wait for it. An Escape sent before it
 		// registers is lost, so wait for the page's modules again.
 		pageReady(),
-		chromedp.Evaluate(`document.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true}))`, nil),
+		chromedp.Evaluate[chromedp.Void](`document.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true}))`),
 		waitFor(`(() => {
             const el = document.querySelector('[data-cui-widget="site-demo-modal"]');
             const closed = !el || el.hasAttribute('hidden') || getComputedStyle(el).display === 'none';
@@ -90,12 +91,12 @@ func TestE2E_Modal_EscClosesAndReturnsFocus(t *testing.T) {
 		// Lazy-fetched (non-hydrated) widgets are detached on close;
 		// SSR-inlined (hydrated) widgets are hidden in place. Either
 		// way the widget should NOT be visible after Esc.
-		chromedp.Evaluate(`(() => {
+		chromedptest.EvalInto(`(() => {
             const el = document.querySelector('[data-cui-widget="site-demo-modal"]');
             return !el || el.hasAttribute('hidden') || getComputedStyle(el).display === 'none';
         })()`, &dismissed),
-		chromedp.Evaluate(`document.documentElement.style.overflow`, &bodyOverflow),
-		chromedp.Evaluate(`document.activeElement === document.querySelector('button[data-cui-open="site-demo-modal"]')`, &focusReturned),
+		chromedptest.EvalInto(`document.documentElement.style.overflow`, &bodyOverflow),
+		chromedptest.EvalInto(`document.activeElement === document.querySelector('button[data-cui-open="site-demo-modal"]')`, &focusReturned),
 	); err != nil {
 		t.Fatalf("modal Esc: %v", err)
 	}
@@ -118,12 +119,12 @@ func TestE2E_Modal_DeepLinkOpensFromURL(t *testing.T) {
 	ctx := newE2EBrowserCtx(t)
 
 	var heading string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		// site-demo-modal deep-link: ?modal=user-edit&user_id=42
 		chromedp.Navigate(base+"/components/modal?modal=user-edit&user_id=42"),
 		pageReady(),
 		waitFor(`(document.querySelector('[data-cui-widget="site-demo-modal"] h3')?.textContent || '').includes('Edit user')`), // boot-time deep-link sync
-		chromedp.Evaluate(`document.querySelector('[data-cui-widget="site-demo-modal"] h3')?.textContent`, &heading),
+		chromedptest.EvalInto(`document.querySelector('[data-cui-widget="site-demo-modal"] h3')?.textContent`, &heading),
 	); err != nil {
 		t.Fatalf("modal deeplink: %v", err)
 	}
@@ -146,15 +147,15 @@ func TestE2E_Drawer_OpensWithBackdropAndScrollLock(t *testing.T) {
 	var role, ariaModal string
 	var backdrop bool
 	var overflow string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/components/drawer"),
 		pageReady(),
-		chromedp.Evaluate(`document.querySelector('button[data-cui-open="site-demo-drawer"]').click()`, nil),
+		chromedp.Evaluate[chromedp.Void](`document.querySelector('button[data-cui-open="site-demo-drawer"]').click()`),
 		waitFor(`!!document.querySelector('[data-cui-widget="site-demo-drawer"]') && !!document.querySelector('[data-cui-widget="site-demo-drawer"]')?.matches(':modal') && document.documentElement.style.overflow === 'hidden'`),
-		chromedp.Evaluate(`document.querySelector('[data-cui-widget="site-demo-drawer"]')?.tagName.toLowerCase()`, &role),
-		chromedp.Evaluate(`String(!!document.querySelector('[data-cui-widget="site-demo-drawer"]')?.matches(':modal'))`, &ariaModal),
-		chromedp.Evaluate(`!!document.querySelector('[data-cui-widget="site-demo-drawer"]')?.matches(':modal')`, &backdrop),
-		chromedp.Evaluate(`document.documentElement.style.overflow`, &overflow),
+		chromedptest.EvalInto(`document.querySelector('[data-cui-widget="site-demo-drawer"]')?.tagName.toLowerCase()`, &role),
+		chromedptest.EvalInto(`String(!!document.querySelector('[data-cui-widget="site-demo-drawer"]')?.matches(':modal'))`, &ariaModal),
+		chromedptest.EvalInto(`!!document.querySelector('[data-cui-widget="site-demo-drawer"]')?.matches(':modal')`, &backdrop),
+		chromedptest.EvalInto(`document.documentElement.style.overflow`, &overflow),
 	); err != nil {
 		t.Fatalf("drawer: %v", err)
 	}
@@ -182,13 +183,13 @@ func TestE2E_Toast_ServerHeaderFiresToast(t *testing.T) {
 	ctx := newE2EBrowserCtx(t)
 
 	var titles string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/components/toast"),
 		pageReady(),
 		// The server-toast button on site is labelled "Server: header".
-		chromedp.Evaluate(`Array.from(document.querySelectorAll('button')).find(b => b.textContent.includes('Server: header')).click()`, nil),
+		chromedp.Evaluate[chromedp.Void](`Array.from(document.querySelectorAll('button')).find(b => b.textContent.includes('Server: header')).click()`),
 		waitFor(`Array.from(document.querySelectorAll('.fui-notification__title')).some(n => n.textContent.includes('Saved'))`),
-		chromedp.Evaluate(`Array.from(document.querySelectorAll('.fui-notification__title')).map(n => n.textContent).join(',')`, &titles),
+		chromedptest.EvalInto(`Array.from(document.querySelectorAll('.fui-notification__title')).map(n => n.textContent).join(',')`, &titles),
 	); err != nil {
 		t.Fatalf("toast server: %v", err)
 	}
@@ -206,14 +207,14 @@ func TestE2E_Toast_ClientJSAPIFiresToast(t *testing.T) {
 
 	var title, role string
 	var hasLive bool
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/components/toast"),
 		pageReady(),
-		chromedp.Evaluate(`window.__gofastr.toast({variant: 'danger', title: 'Test alert', body: 'body'})`, nil),
+		chromedp.Evaluate[chromedp.Void](`window.__gofastr.toast({variant: 'danger', title: 'Test alert', body: 'body'})`),
 		waitFor(`document.querySelector('.fui-notification__title')?.textContent === 'Test alert'`),
-		chromedp.Evaluate(`document.querySelector('.fui-notification__title')?.textContent`, &title),
-		chromedp.Evaluate(`document.querySelector('.fui-notification')?.getAttribute('role')`, &role),
-		chromedp.Evaluate(`document.querySelector('.fui-notification')?.hasAttribute('aria-live')`, &hasLive),
+		chromedptest.EvalInto(`document.querySelector('.fui-notification__title')?.textContent`, &title),
+		chromedptest.EvalInto(`document.querySelector('.fui-notification')?.getAttribute('role')`, &role),
+		chromedptest.EvalInto(`document.querySelector('.fui-notification')?.hasAttribute('aria-live')`, &hasLive),
 	); err != nil {
 		t.Fatalf("toast client: %v", err)
 	}
@@ -241,31 +242,31 @@ func TestE2E_Menu_RolesAndKeyboardNav(t *testing.T) {
 	ctx := newE2EBrowserCtx(t)
 
 	var triggerHasPopup, panelRole, afterArrowDown, afterEnd, afterTypeS string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/components/menu"),
 		pageReady(),
-		chromedp.Evaluate(`document.querySelector('summary.fui-menu__trigger')?.getAttribute('aria-haspopup')`, &triggerHasPopup),
-		chromedp.Evaluate(`document.querySelector('summary.fui-menu__trigger').click()`, nil),
+		chromedptest.EvalInto(`document.querySelector('summary.fui-menu__trigger')?.getAttribute('aria-haspopup')`, &triggerHasPopup),
+		chromedp.Evaluate[chromedp.Void](`document.querySelector('summary.fui-menu__trigger').click()`),
 		waitFor(`(() => {
             const d = document.querySelector('summary.fui-menu__trigger').closest('details');
             const item = document.querySelector('[role="menuitem"]');
             return d.open && !!item && item.getClientRects().length > 0;
         })()`),
-		chromedp.Evaluate(`document.querySelector('[role="menu"]')?.getAttribute('role')`, &panelRole),
+		chromedptest.EvalInto(`document.querySelector('[role="menu"]')?.getAttribute('role')`, &panelRole),
 		// Keyboard nav: dispatch on the focused item so e.target.closest works.
 		// Site menu items: Profile → Settings → Sign out
-		chromedp.Evaluate(`(() => {
+		chromedptest.EvalInto(`(() => {
             const items = document.querySelectorAll('[role="menuitem"]');
             items[0].focus();
             items[0].dispatchEvent(new KeyboardEvent('keydown', {key:'ArrowDown', bubbles:true, cancelable:true}));
             return document.activeElement?.textContent.trim();
         })()`, &afterArrowDown),
-		chromedp.Evaluate(`(() => {
+		chromedptest.EvalInto(`(() => {
             document.activeElement.dispatchEvent(new KeyboardEvent('keydown', {key:'End', bubbles:true, cancelable:true}));
             return document.activeElement?.textContent.trim();
         })()`, &afterEnd),
 		// Type-ahead 's' from first item should jump to Settings.
-		chromedp.Evaluate(`(() => {
+		chromedptest.EvalInto(`(() => {
             const items = document.querySelectorAll('[role="menuitem"]');
             items[0].focus();
             items[0].dispatchEvent(new KeyboardEvent('keydown', {key:'s', bubbles:true, cancelable:true}));
@@ -308,19 +309,19 @@ func TestE2E_Sidebar_HamburgerOpensDrawer(t *testing.T) {
 
 	var triggerExists, drawerPresent bool
 	var role, ariaModal string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/components/sidebar"),
 		pageReady(),
-		chromedp.Evaluate(`!!document.querySelector('button.fui-sidebar__hamburger[data-cui-open="ui-sidebar-drawer"]')`, &triggerExists),
+		chromedptest.EvalInto(`!!document.querySelector('button.fui-sidebar__hamburger[data-cui-open="ui-sidebar-drawer"]')`, &triggerExists),
 		// Click via JS so the test is viewport-independent, the open is gated
 		// on the runtime handler, not CSS visibility.
-		chromedp.Evaluate(`document.querySelector('button.fui-sidebar__hamburger[data-cui-open="ui-sidebar-drawer"]')?.click()`, nil),
+		chromedp.Evaluate[chromedp.Void](`document.querySelector('button.fui-sidebar__hamburger[data-cui-open="ui-sidebar-drawer"]')?.click()`),
 		waitFor(`!!document.querySelector('[data-cui-widget="ui-sidebar-drawer"]')`),
-		chromedp.Evaluate(`!!document.querySelector('[data-cui-widget="ui-sidebar-drawer"]')`, &drawerPresent),
+		chromedptest.EvalInto(`!!document.querySelector('[data-cui-widget="ui-sidebar-drawer"]')`, &drawerPresent),
 		// Coalesce undefined→'' so an absent drawer fails on the assertion below
 		// rather than a chromedp "undefined value" error.
-		chromedp.Evaluate(`document.querySelector('[data-cui-widget="ui-sidebar-drawer"]')?.tagName.toLowerCase() ?? ''`, &role),
-		chromedp.Evaluate(`String(!!document.querySelector('[data-cui-widget="ui-sidebar-drawer"]')?.matches(':modal')) ?? ''`, &ariaModal),
+		chromedptest.EvalInto(`document.querySelector('[data-cui-widget="ui-sidebar-drawer"]')?.tagName.toLowerCase() ?? ''`, &role),
+		chromedptest.EvalInto(`String(!!document.querySelector('[data-cui-widget="ui-sidebar-drawer"]')?.matches(':modal')) ?? ''`, &ariaModal),
 	); err != nil {
 		t.Fatalf("sidebar hamburger: %v", err)
 	}
@@ -350,28 +351,28 @@ func TestE2E_SidebarVariantsAdaptAndPersist(t *testing.T) {
 	var offCanvasState []bool
 	var expanded string
 	var inlineWidth float64
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/components/sidebar"),
 		pageReady(),
-		chromedp.Evaluate(`localStorage.removeItem("`+storageKey+`")`, nil),
+		chromedp.Evaluate[chromedp.Void](`localStorage.removeItem("`+storageKey+`")`),
 		chromedp.Reload(),
 		pageReady(),
-		chromedp.WaitVisible(`[data-hui-sidebar-toggle]`, chromedp.ByQuery),
-		chromedp.Click(`[data-hui-sidebar-toggle]`, chromedp.ByQuery),
-		chromedp.Evaluate(`document.querySelector('[data-hui-sidebar]')?.dataset.collapsed === 'true'`, &collapsed),
-		chromedp.Evaluate(`document.querySelector('[data-hui-sidebar-toggle]')?.getAttribute('aria-expanded') ?? ''`, &expanded),
+		chromedp.WaitVisible(chromedp.CSS(`[data-hui-sidebar-toggle]`)),
+		chromedp.Click(chromedp.CSS(`[data-hui-sidebar-toggle]`)),
+		chromedptest.EvalInto(`document.querySelector('[data-hui-sidebar]')?.dataset.collapsed === 'true'`, &collapsed),
+		chromedptest.EvalInto(`document.querySelector('[data-hui-sidebar-toggle]')?.getAttribute('aria-expanded') ?? ''`, &expanded),
 		// Labels are clipped (visually-hidden pattern), NOT display:none,
 		// focusable links must keep their accessible names when collapsed.
-		chromedp.Evaluate(`(() => {
+		chromedptest.EvalInto(`(() => {
 			const l = document.querySelector('[data-hui-sidebar] .fui-sidebar__label');
 			const cs = getComputedStyle(l);
 			return cs.position === 'absolute' && l.getBoundingClientRect().width <= 1 && cs.display !== 'none';
 		})()`, &labelHidden),
-		chromedp.Evaluate(`document.querySelector('[data-hui-sidebar] .fui-sidebar__inline').getBoundingClientRect().width`, &inlineWidth),
+		chromedptest.EvalInto(`document.querySelector('[data-hui-sidebar] .fui-sidebar__inline').getBoundingClientRect().width`, &inlineWidth),
 		chromedp.Reload(),
 		pageReady(),
-		chromedp.Evaluate(`document.querySelector('[data-hui-sidebar]')?.dataset.collapsed === 'true'`, &persisted),
-		chromedp.Evaluate(`
+		chromedptest.EvalInto(`document.querySelector('[data-hui-sidebar]')?.dataset.collapsed === 'true'`, &persisted),
+		chromedptest.EvalInto(`
 			const sidebar = document.querySelector('[data-hui-sidebar]');
 			// An off-canvas render names the variant on the root AND on the
 			// drawer hamburger (its visibility keys on its own modifier, so

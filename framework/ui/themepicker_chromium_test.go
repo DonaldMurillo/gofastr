@@ -69,13 +69,13 @@ func TestThemePickerSwitchesThePage(t *testing.T) {
 	}
 	run := func(js string) {
 		t.Helper()
-		if err := chromedp.Run(ctx, chromedp.Evaluate(js, nil)); err != nil {
+		if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](js)); err != nil {
 			t.Fatal(err)
 		}
 	}
 	reload := func() {
 		t.Helper()
-		if err := chromedp.Run(ctx, chromedp.Reload(), chromedp.WaitVisible(`#ready`, chromedp.ByID)); err != nil {
+		if err := chromedp.Do(ctx, chromedp.Reload(), chromedp.WaitVisible(chromedp.ID(`ready`))); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -129,9 +129,9 @@ func TestThemePickerStaleStoreShowsDefault(t *testing.T) {
 	srv := themeTestPageWithHead(t, head, body)
 
 	ctx := moduleTestCtxURL(t, srv.URL, prefersScheme("light"))
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`localStorage.setItem('gofastr.theme', 'cui-theme-0123abcd')`, nil),
-		chromedp.Reload(), chromedp.WaitVisible(`#ready`, chromedp.ByID)); err != nil {
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](`localStorage.setItem('gofastr.theme', 'cui-theme-0123abcd')`),
+		chromedp.Reload(), chromedp.WaitVisible(chromedp.ID(`ready`))); err != nil {
 		t.Fatal(err)
 	}
 	if !pollJS(ctx, moduleLoaded("headless-navigation")) {
@@ -174,14 +174,14 @@ func TestThemePickerArrowKeysPick(t *testing.T) {
 	})()`
 	press := func(key, want string) {
 		t.Helper()
-		if err := chromedp.Run(ctx, chromedp.KeyEvent(key)); err != nil {
+		if err := chromedp.Do(ctx, chromedp.KeyEvent(key)); err != nil {
 			t.Fatal(err)
 		}
 		if !pollJS(ctx, state+` === `+strconv.Quote(want)) {
 			t.Fatalf("after %q: checked|focused = %q, want %q", key, evalString(ctx, state), want)
 		}
 	}
-	if err := chromedp.Run(ctx, chromedp.Focus(`[data-hui-theme-pick=""]`, chromedp.ByQuery)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Focus(chromedp.CSS(`[data-hui-theme-pick=""]`))); err != nil {
 		t.Fatal(err)
 	}
 	press(kb.ArrowRight, cls+"|"+cls)

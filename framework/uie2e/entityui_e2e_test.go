@@ -15,6 +15,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/entity"
 	"github.com/DonaldMurillo/gofastr/framework/entityui"
 	"github.com/DonaldMurillo/gofastr/framework/uihost"
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 
 	"github.com/chromedp/chromedp"
@@ -82,11 +83,11 @@ func TestEntityUIStateMoveBrowser(t *testing.T) {
 	srv, db := entityUIE2EApp(t, nil)
 	ctx := newE2EChrome(t, 30*time.Second)
 	selector := `[data-cui-rpc="/api/deals/d1/transitions/qualify"]`
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/deals/d1"),
-		chromedp.WaitVisible(selector, chromedp.ByQuery),
-		chromedp.Click(selector, chromedp.ByQuery),
-		chromedp.Poll(`document.querySelector('main').textContent.includes('Qualified')`, nil, chromedp.WithPollingTimeout(5*time.Second)),
+		chromedp.WaitVisible(chromedp.CSS(selector)),
+		chromedp.Click(chromedp.CSS(selector)),
+		chromedp.Poll[chromedp.Void](`document.querySelector('main').textContent.includes('Qualified')`, chromedp.WithPollingTimeout(5*time.Second)),
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -106,14 +107,14 @@ func TestEntityUICustomCreatePathBrowser(t *testing.T) {
 		})
 	})
 	ctx := newE2EChrome(t, 30*time.Second)
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/deals"),
-		chromedp.WaitVisible(`a[href="/deals/new"]`, chromedp.ByQuery),
-		chromedp.Click(`a[href="/deals/new"]`, chromedp.ByQuery),
-		chromedp.WaitVisible(`form[data-cui-rpc="/api/deals"]`, chromedp.ByQuery),
-		chromedp.SendKeys(`input[name="title"]`, "Second deal", chromedp.ByQuery),
-		chromedp.Click(`button[type="submit"]`, chromedp.ByQuery),
-		chromedp.Poll(`location.pathname === '/deals' && document.querySelector('main').textContent.includes('Second deal')`, nil, chromedp.WithPollingTimeout(5*time.Second)),
+		chromedp.WaitVisible(chromedp.CSS(`a[href="/deals/new"]`)),
+		chromedp.Click(chromedp.CSS(`a[href="/deals/new"]`)),
+		chromedp.WaitVisible(chromedp.CSS(`form[data-cui-rpc="/api/deals"]`)),
+		chromedp.SendKeys(chromedp.CSS(`input[name="title"]`), "Second deal"),
+		chromedp.Click(chromedp.CSS(`button[type="submit"]`)),
+		chromedp.Poll[chromedp.Void](`location.pathname === '/deals' && document.querySelector('main').textContent.includes('Second deal')`, chromedp.WithPollingTimeout(5*time.Second)),
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -126,9 +127,9 @@ func TestEntityUICustomCreatePathBrowser(t *testing.T) {
 	}
 	// Duplicate and Create another use the same route on the record screen.
 	var links bool
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/deals/d1"),
-		chromedp.Poll(`!!document.querySelector('a[href="/deals/new?duplicate=d1"]') && !!document.querySelector('a[href="/deals/new"]')`, &links, chromedp.WithPollingTimeout(5*time.Second)),
+		chromedptest.PollInto(`!!document.querySelector('a[href="/deals/new?duplicate=d1"]') && !!document.querySelector('a[href="/deals/new"]')`, &links, chromedp.WithPollingTimeout(5*time.Second)),
 	); err != nil || !links {
 		t.Fatalf("record create links missed the configured path: %v", err)
 	}

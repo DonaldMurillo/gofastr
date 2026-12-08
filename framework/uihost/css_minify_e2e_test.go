@@ -38,7 +38,7 @@ func TestMinifiedCSSParsesTheSame(t *testing.T) {
 	}
 
 	ctx := chromedptest.Context(t)
-	if err := chromedp.Run(ctx, chromedp.Navigate("about:blank")); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Navigate("about:blank")); err != nil {
 		t.Fatal(err)
 	}
 	for _, name := range sortedKeys(sheets) {
@@ -109,7 +109,7 @@ func parseInChrome(t *testing.T, ctx context.Context, css string) []string {
 		s.replaceSync(%s);
 		return Array.from(s.cssRules, r => tokenText(r.cssText));
 	})()`, lit)
-	if err := chromedp.Run(ctx, chromedp.Evaluate(expr, &rules)); err != nil {
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(expr, &rules)); err != nil {
 		t.Fatal(err)
 	}
 	return rules

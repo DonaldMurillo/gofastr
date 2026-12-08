@@ -20,8 +20,8 @@ import (
 
 // until waits for a JS expression to be true, failing with msg when it
 // never is.
-func until(expr string) chromedp.Action {
-	return chromedp.Poll(expr, nil, chromedp.WithPollingTimeout(10*time.Second))
+func until(expr string) chromedp.Action[chromedp.Void] {
+	return chromedp.Poll[chromedp.Void](expr, chromedp.WithPollingTimeout(10*time.Second))
 }
 
 const (
@@ -47,20 +47,20 @@ func TestAnchoredPopoverOpensAboveTheTopLayer(t *testing.T) {
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 	var first, second string
 	var gap float64
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/"),
-		chromedp.WaitVisible(`#ready`, chromedp.ByID),
+		chromedp.WaitVisible(chromedp.ID(`ready`)),
 		until(runtimeReady),
-		chromedp.Evaluate(coverPage, nil),
-		chromedp.Evaluate(`document.getElementById('bell').click()`, nil),
+		chromedp.Evaluate[chromedp.Void](coverPage),
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('bell').click()`),
 		until(notesRaised),
-		chromedp.Evaluate(onTop, &first),
-		chromedp.Evaluate(notesRoot+`.getBoundingClientRect().top - document.getElementById('bell').getBoundingClientRect().bottom`, &gap),
-		chromedp.Evaluate(`window.__gofastr.closeWidget('notes')`, nil),
+		chromedptest.EvalInto(onTop, &first),
+		chromedptest.EvalInto(notesRoot+`.getBoundingClientRect().top - document.getElementById('bell').getBoundingClientRect().bottom`, &gap),
+		chromedp.Evaluate[chromedp.Void](`window.__gofastr.closeWidget('notes')`),
 		until(`!`+notesRoot+` || !`+notesRoot+`.matches(':popover-open')`),
-		chromedp.Evaluate(`document.getElementById('bell').click()`, nil),
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('bell').click()`),
 		until(notesRaised),
-		chromedp.Evaluate(onTop, &second),
+		chromedptest.EvalInto(onTop, &second),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
@@ -81,17 +81,17 @@ func TestReattachedPopoverRisesAgain(t *testing.T) {
 	var fetches atomic.Int32
 	srv := openAnchorServer(t, &fetches)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/"),
-		chromedp.WaitVisible(`#ready`, chromedp.ByID),
+		chromedp.WaitVisible(chromedp.ID(`ready`)),
 		until(runtimeReady),
-		chromedp.Evaluate(`document.getElementById('bell').click()`, nil),
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('bell').click()`),
 		until(notesRaised),
-		chromedp.Evaluate(`(() => { `+notesRoot+`.remove(); window.__gofastr._reattachWidgets(); })()`, nil),
+		chromedp.Evaluate[chromedp.Void](`(() => { `+notesRoot+`.remove(); window.__gofastr._reattachWidgets(); })()`),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
-	if err := chromedp.Run(ctx, until(notesRaised)); err != nil {
+	if err := chromedp.Do(ctx, until(notesRaised)); err != nil {
 		t.Fatal("after a re-attach the popover did not rise again")
 	}
 }
@@ -105,23 +105,23 @@ func TestPopoverInAClosingDialogClosesWithIt(t *testing.T) {
 	srv := sheetAnchorServer(t)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 	var inside bool
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/"),
-		chromedp.WaitVisible(`#ready`, chromedp.ByID),
+		chromedp.WaitVisible(chromedp.ID(`ready`)),
 		until(runtimeReady),
-		chromedp.Evaluate(`window.__gofastr.openWidget('dlg')`, nil),
+		chromedp.Evaluate[chromedp.Void](`window.__gofastr.openWidget('dlg')`),
 		until(`!!document.querySelector('dialog[data-cui-widget="dlg"]')?.open`),
-		chromedp.Click(`#bell-dlg`, chromedp.ByID),
+		chromedp.Click(chromedp.ID(`bell-dlg`)),
 		until(notesRaised),
-		chromedp.Evaluate(`document.querySelector('dialog[data-cui-widget="dlg"]').contains(`+notesRoot+`)`, &inside),
-		chromedp.Evaluate(`window.__gofastr.closeWidget('dlg')`, nil),
+		chromedptest.EvalInto(`document.querySelector('dialog[data-cui-widget="dlg"]').contains(`+notesRoot+`)`, &inside),
+		chromedp.Evaluate[chromedp.Void](`window.__gofastr.closeWidget('dlg')`),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
 	if !inside {
 		t.Fatal("the popover did not mount inside the open dialog; the test needs it there")
 	}
-	if err := chromedp.Run(ctx, until(`!Object.prototype.hasOwnProperty.call(window.__gofastr._widgets, 'notes') && `+notesRoot+`.hasAttribute('hidden')`)); err != nil {
+	if err := chromedp.Do(ctx, until(`!Object.prototype.hasOwnProperty.call(window.__gofastr._widgets, 'notes') && `+notesRoot+`.hasAttribute('hidden')`)); err != nil {
 		t.Fatal("after its dialog closed the popover stayed open, out of the top layer and undrawn")
 	}
 }
@@ -169,19 +169,19 @@ func TestHydratedPopoverReopensAboveALaterPopover(t *testing.T) {
 	srv := inlineAnchorServer(t)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 	var first, second string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/"),
-		chromedp.WaitVisible(`#ready`, chromedp.ByID),
+		chromedp.WaitVisible(chromedp.ID(`ready`)),
 		until(runtimeReady),
-		chromedp.Evaluate(`document.getElementById('bell').click()`, nil),
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('bell').click()`),
 		until(notesRaised),
-		chromedp.Evaluate(onTop, &first),
-		chromedp.Evaluate(`window.__gofastr.closeWidget('notes')`, nil),
+		chromedptest.EvalInto(onTop, &first),
+		chromedp.Evaluate[chromedp.Void](`window.__gofastr.closeWidget('notes')`),
 		until(notesRoot+`.hasAttribute('hidden')`),
-		chromedp.Evaluate(coverPage, nil),
-		chromedp.Evaluate(`document.getElementById('bell').click()`, nil),
+		chromedp.Evaluate[chromedp.Void](coverPage),
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('bell').click()`),
 		until(`!`+notesRoot+`.hasAttribute('hidden') && `+notesRoot+`.hasAttribute('data-cui-popover-side')`),
-		chromedp.Evaluate(onTop, &second),
+		chromedptest.EvalInto(onTop, &second),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
@@ -201,14 +201,14 @@ func openStubbed(t *testing.T, stub, probe string) string {
 	srv := openAnchorServer(t, &fetches)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 	var out string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/"),
-		chromedp.WaitVisible(`#ready`, chromedp.ByID),
+		chromedp.WaitVisible(chromedp.ID(`ready`)),
 		until(runtimeReady),
-		chromedp.Evaluate(stub, nil),
-		chromedp.Evaluate(`document.getElementById('bell').click()`, nil),
+		chromedp.Evaluate[chromedp.Void](stub),
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('bell').click()`),
 		until(`!!`+notesRoot+` && `+notesRoot+`.hasAttribute('data-cui-popover-side')`),
-		chromedp.Evaluate(probe, &out),
+		chromedptest.EvalInto(probe, &out),
 	); err != nil {
 		t.Fatalf("chromedp: %v (placement did not run)", err)
 	}
@@ -303,17 +303,17 @@ func TestPopoverInsideASheetStaysWithTheSheet(t *testing.T) {
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 	var sheetAfterClick, focusInside bool
 	var parent string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/"),
-		chromedp.WaitVisible(`#ready`, chromedp.ByID),
+		chromedp.WaitVisible(chromedp.ID(`ready`)),
 		until(runtimeReady),
-		chromedp.Evaluate(`document.getElementById('sheet').showPopover()`, nil),
-		chromedp.Click(`#bell-in`, chromedp.ByID),
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('sheet').showPopover()`),
+		chromedp.Click(chromedp.ID(`bell-in`)),
 		until(notesRaised),
-		chromedp.Click(`#note-body`, chromedp.ByID),
+		chromedp.Click(chromedp.ID(`note-body`)),
 		chromedp.Sleep(200*time.Millisecond),
-		chromedp.Evaluate(sheetOpen+` && `+notesRaised, &sheetAfterClick),
-		chromedp.Evaluate(``+notesRoot+`.contains(document.activeElement)`, &focusInside),
+		chromedptest.EvalInto(sheetOpen+` && `+notesRaised, &sheetAfterClick),
+		chromedptest.EvalInto(``+notesRoot+`.contains(document.activeElement)`, &focusInside),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
@@ -323,18 +323,18 @@ func TestPopoverInsideASheetStaysWithTheSheet(t *testing.T) {
 	if !focusInside {
 		t.Fatal("a click on the popover's text moved focus out of it, behind the sheet")
 	}
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`document.getElementById('sheet').hidePopover()`, nil),
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('sheet').hidePopover()`),
 		until(notesRoot+`.hasAttribute('hidden')`),
 	); err != nil {
 		t.Fatalf("the popover stayed open after the sheet holding it closed (%v)", err)
 	}
 	var closedIn string
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(notesRoot+`.parentElement.tagName`, &closedIn),
-		chromedp.Click(`#bell-out`, chromedp.ByID),
+	if err := chromedp.Do(ctx,
+		chromedptest.EvalInto(notesRoot+`.parentElement.tagName`, &closedIn),
+		chromedp.Click(chromedp.ID(`bell-out`)),
 		until(notesRaised),
-		chromedp.Evaluate(notesRoot+`.parentElement.tagName`, &parent),
+		chromedptest.EvalInto(notesRoot+`.parentElement.tagName`, &parent),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
@@ -351,18 +351,18 @@ func TestPopoverInsideASheetStaysWithTheSheet(t *testing.T) {
 func TestNavigationAwayFromTheTriggerClosesThePopover(t *testing.T) {
 	srv := sheetAnchorServer(t)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/"),
-		chromedp.WaitVisible(`#ready`, chromedp.ByID),
+		chromedp.WaitVisible(chromedp.ID(`ready`)),
 		until(runtimeReady),
-		chromedp.Click(`#bell-main`, chromedp.ByID),
+		chromedp.Click(chromedp.ID(`bell-main`)),
 		until(notesRaised),
-		chromedp.Evaluate(`window.__gofastr.navigate('/inbox')`, nil),
+		chromedp.Evaluate[chromedp.Void](`window.__gofastr.navigate('/inbox')`),
 		until(`!!document.getElementById('inbox')`),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
-	if err := chromedp.Run(ctx, until(`!`+notesRoot+` || `+notesRoot+`.hasAttribute('hidden')`)); err != nil {
+	if err := chromedp.Do(ctx, until(`!`+notesRoot+` || `+notesRoot+`.hasAttribute('hidden')`)); err != nil {
 		t.Fatal("the popover stayed open after a navigation took its trigger off the page")
 	}
 }
@@ -375,16 +375,16 @@ func TestPopoverOpenedAsItsSheetClosesStaysClosed(t *testing.T) {
 	srv := sheetAnchorServer(t)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 	var state string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/"),
-		chromedp.WaitVisible(`#ready`, chromedp.ByID),
+		chromedp.WaitVisible(chromedp.ID(`ready`)),
 		until(runtimeReady),
-		chromedp.Evaluate(`(() => { const s = document.createElement('style');
+		chromedp.Evaluate[chromedp.Void](`(() => { const s = document.createElement('style');
 			s.textContent = '#sheet { transition: display 1s allow-discrete, overlay 1s allow-discrete; }';
-			document.head.append(s); document.getElementById('sheet').showPopover(); })()`, nil),
-		chromedp.Evaluate(`document.getElementById('sheet').hidePopover(); document.getElementById('bell-in').click()`, nil),
+			document.head.append(s); document.getElementById('sheet').showPopover(); })()`),
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('sheet').hidePopover(); document.getElementById('bell-in').click()`),
 		chromedp.Sleep(1500*time.Millisecond),
-		chromedp.Evaluate(`(() => { const r = `+notesRoot+`; return !r ? 'gone' : (r.hasAttribute('hidden') ? 'hidden' : 'shown') + '|' + (r.matches(':popover-open') ? 'raised' : 'down'); })()`, &state),
+		chromedptest.EvalInto(`(() => { const r = `+notesRoot+`; return !r ? 'gone' : (r.hasAttribute('hidden') ? 'hidden' : 'shown') + '|' + (r.matches(':popover-open') ? 'raised' : 'down'); })()`, &state),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
@@ -394,12 +394,12 @@ func TestPopoverOpenedAsItsSheetClosesStaysClosed(t *testing.T) {
 	// Above its swap width the closed sheet is page flow (display:
 	// contents), and a trigger in it opens the popover as usual.
 	var wide bool
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`(() => { const s = document.createElement('style');
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](`(() => { const s = document.createElement('style');
 			s.textContent = '#sheet:not(:popover-open) { display: contents; }';
-			document.head.append(s); })()`, nil),
-		chromedp.Click(`#bell-in`, chromedp.ByID),
-		chromedp.Poll(notesRaised, &wide, chromedp.WithPollingTimeout(5*time.Second)),
+			document.head.append(s); })()`),
+		chromedp.Click(chromedp.ID(`bell-in`)),
+		chromedptest.PollInto(notesRaised, &wide, chromedp.WithPollingTimeout(5*time.Second)),
 	); err != nil || !wide {
 		t.Fatalf("a trigger in a closed sheet laid out as page flow did not open its popover (err %v)", err)
 	}
@@ -414,17 +414,17 @@ func TestPopoverInADialogInsideASheetStaysLive(t *testing.T) {
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 	var inDialog bool
 	var hit string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/"),
-		chromedp.WaitVisible(`#ready`, chromedp.ByID),
+		chromedp.WaitVisible(chromedp.ID(`ready`)),
 		until(runtimeReady),
-		chromedp.Evaluate(`document.getElementById('sheet').showPopover()`, nil),
-		chromedp.Evaluate(`window.__gofastr.openWidget('sheetdlg')`, nil),
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('sheet').showPopover()`),
+		chromedp.Evaluate[chromedp.Void](`window.__gofastr.openWidget('sheetdlg')`),
 		until(`!!document.querySelector('dialog[data-cui-widget="sheetdlg"]').open`),
-		chromedp.Click(`#bell-sheetdlg`, chromedp.ByID),
+		chromedp.Click(chromedp.ID(`bell-sheetdlg`)),
 		until(notesRaised),
-		chromedp.Evaluate(`document.querySelector('dialog[data-cui-widget="sheetdlg"]').contains(`+notesRoot+`)`, &inDialog),
-		chromedp.Evaluate(onTop, &hit),
+		chromedptest.EvalInto(`document.querySelector('dialog[data-cui-widget="sheetdlg"]').contains(`+notesRoot+`)`, &inDialog),
+		chromedptest.EvalInto(onTop, &hit),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
@@ -508,19 +508,19 @@ func TestPopoverMovedIntoASheetIsNotCachedWithThePage(t *testing.T) {
 	srv := sheetCacheServer(t)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 	var state string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/"),
-		chromedp.WaitVisible(`#ready`, chromedp.ByID),
+		chromedp.WaitVisible(chromedp.ID(`ready`)),
 		until(runtimeReady),
-		chromedp.Evaluate(`document.getElementById('msheet').showPopover()`, nil),
-		chromedp.Click(`#bell-msheet`, chromedp.ByID),
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('msheet').showPopover()`),
+		chromedp.Click(chromedp.ID(`bell-msheet`)),
 		until(notesRaised+` && document.getElementById('msheet').contains(`+notesRoot+`)`),
-		chromedp.Click(`#goA`, chromedp.ByID),
+		chromedp.Click(chromedp.ID(`goA`)),
 		until(`!!document.getElementById('screen-a')`),
-		chromedp.Evaluate(`history.back()`, nil),
+		chromedp.Evaluate[chromedp.Void](`history.back()`),
 		until(`!!document.getElementById('bell-msheet')`),
 		chromedp.Sleep(300*time.Millisecond),
-		chromedp.Evaluate(`(() => { const all = document.querySelectorAll('[data-cui-widget="notes"]'); const m = document.querySelector('main'); return [all.length, [...all].filter((n) => m.contains(n)).length, [...all].filter((n) => n.hasAttribute('popover')).length].join('|'); })()`, &state),
+		chromedptest.EvalInto(`(() => { const all = document.querySelectorAll('[data-cui-widget="notes"]'); const m = document.querySelector('main'); return [all.length, [...all].filter((n) => m.contains(n)).length, [...all].filter((n) => n.hasAttribute('popover')).length].join('|'); })()`, &state),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
@@ -528,7 +528,7 @@ func TestPopoverMovedIntoASheetIsNotCachedWithThePage(t *testing.T) {
 		t.Fatalf("after Back the notes roots are (count|in <main>|still a popover) %s, want 1|0|0: one closed root, not a cached copy", state)
 	}
 	var marks string
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`(() => { const b = document.getElementById('bell-msheet');
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(`(() => { const b = document.getElementById('bell-msheet');
 		return [b.classList.contains('is-popover-trigger-active'), b.hasAttribute('data-cui-popover-trigger'), b.getAttribute('aria-expanded')].join('|'); })()`, &marks)); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
@@ -545,20 +545,20 @@ func TestModalTriggerIsNotExpandedAfterBack(t *testing.T) {
 	srv := sheetCacheServer(t)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 	var state string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/"),
-		chromedp.WaitVisible(`#ready`, chromedp.ByID),
+		chromedp.WaitVisible(chromedp.ID(`ready`)),
 		until(runtimeReady),
-		chromedp.Click(`#open-pnl`, chromedp.ByID),
+		chromedp.Click(chromedp.ID(`open-pnl`)),
 		until(`document.getElementById('open-pnl').getAttribute('aria-expanded') === 'true'`),
-		chromedp.Click(`#open-mdl`, chromedp.ByID),
+		chromedp.Click(chromedp.ID(`open-mdl`)),
 		until(`!!document.querySelector('dialog[data-cui-widget="mdl"]')?.open && document.getElementById('open-mdl').getAttribute('aria-expanded') === 'true'`),
-		chromedp.Click(`#mdl-go`, chromedp.ByID),
+		chromedp.Click(chromedp.ID(`mdl-go`)),
 		until(`!!document.getElementById('screen-a')`),
-		chromedp.Evaluate(`history.back()`, nil),
+		chromedp.Evaluate[chromedp.Void](`history.back()`),
 		until(`!!document.getElementById('open-mdl')`),
 		chromedp.Sleep(300*time.Millisecond),
-		chromedp.Evaluate(`(() => { const d = document.querySelector('dialog[data-cui-widget="mdl"]');
+		chromedptest.EvalInto(`(() => { const d = document.querySelector('dialog[data-cui-widget="mdl"]');
 			const p = document.querySelector('[data-cui-widget="pnl"]');
 			return [d && d.open ? 'open' : 'closed', document.getElementById('open-mdl').getAttribute('aria-expanded'),
 				p && !p.hidden ? 'open' : 'closed', document.getElementById('open-pnl').getAttribute('aria-expanded')].join('|'); })()`, &state),
@@ -578,16 +578,16 @@ func TestPopoverWithItsTriggerInSharedChromeKeepsItsMarks(t *testing.T) {
 	srv := sheetCacheServer(t)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 	var marks string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/"),
-		chromedp.WaitVisible(`#ready`, chromedp.ByID),
+		chromedp.WaitVisible(chromedp.ID(`ready`)),
 		until(runtimeReady),
-		chromedp.Click(`#bell-hdr`, chromedp.ByID),
+		chromedp.Click(chromedp.ID(`bell-hdr`)),
 		until(notesRaised),
-		chromedp.Click(`#note-go`, chromedp.ByID),
+		chromedp.Click(chromedp.ID(`note-go`)),
 		until(`!!document.getElementById('screen-a')`),
 		chromedp.Sleep(300*time.Millisecond),
-		chromedp.Evaluate(`(() => { const b = document.getElementById('bell-hdr');
+		chromedptest.EvalInto(`(() => { const b = document.getElementById('bell-hdr');
 			return [`+notesRaised+`, b.classList.contains('is-popover-trigger-active'), b.hasAttribute('data-cui-popover-trigger'), b.getAttribute('aria-expanded')].join('|'); })()`, &marks),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
@@ -603,16 +603,16 @@ func TestFetchedTriggerOfAnOpenPanelSaysExpanded(t *testing.T) {
 	srv := sheetCacheServer(t)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 	var state string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/a"),
-		chromedp.WaitVisible(`#ready`, chromedp.ByID),
+		chromedp.WaitVisible(chromedp.ID(`ready`)),
 		until(runtimeReady),
-		chromedp.Evaluate(`window.__gofastr.openWidget('pnl')`, nil),
+		chromedp.Evaluate[chromedp.Void](`window.__gofastr.openWidget('pnl')`),
 		until(`!!document.querySelector('[data-cui-widget="pnl"]') && !document.querySelector('[data-cui-widget="pnl"]').hidden`),
-		chromedp.Click(`#goHome`, chromedp.ByID),
+		chromedp.Click(chromedp.ID(`goHome`)),
 		until(`!!document.getElementById('open-pnl')`),
 		chromedp.Sleep(300*time.Millisecond),
-		chromedp.Evaluate(`(() => { const p = document.querySelector('[data-cui-widget="pnl"]');
+		chromedptest.EvalInto(`(() => { const p = document.querySelector('[data-cui-widget="pnl"]');
 			return (p && !p.hidden ? 'open' : 'closed') + '|' + document.getElementById('open-pnl').getAttribute('aria-expanded'); })()`, &state),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)

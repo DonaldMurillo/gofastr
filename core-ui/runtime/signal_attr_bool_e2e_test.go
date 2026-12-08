@@ -60,25 +60,25 @@ func TestSignalAttrFalseRemovesBoolean(t *testing.T) {
     aria: $('tog').getAttribute('aria-expanded'),
   };
 })()`
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/"),
-		chromedp.WaitVisible(`#ready`, chromedp.ByID),
+		chromedp.WaitVisible(chromedp.ID(`ready`)),
 		// The reader dirties the checkbox, both options (picking b, then
 		// a) and the text field first: from here their attributes no
 		// longer drive what they show.
-		chromedp.Click(`#box`, chromedp.ByID),
-		chromedp.SetValue(`#sel`, "b", chromedp.ByID),
-		chromedp.SetValue(`#sel`, "a", chromedp.ByID),
-		chromedp.Click(`#name`, chromedp.ByID),
-		chromedp.SendKeys(`#name`, "typed", chromedp.ByID),
-		chromedp.Evaluate(`(() => { const G = window.__gofastr;
+		chromedp.Click(chromedp.ID(`box`)),
+		chromedp.SetValue(chromedp.ID(`sel`), "b"),
+		chromedp.SetValue(chromedp.ID(`sel`), "a"),
+		chromedp.Click(chromedp.ID(`name`)),
+		chromedp.SendKeys(chromedp.ID(`name`), "typed"),
+		chromedp.Evaluate[chromedp.Void](`(() => { const G = window.__gofastr;
   for (const n of ['busy', 'gone', 'expanded', 'pick', 'agree', 'exp']) G.setSignal(n, false);
-  G.setSignal('name', 'second'); return true; })()`, nil),
-		chromedp.Evaluate(read, &off),
-		chromedp.Evaluate(`(() => { const G = window.__gofastr;
+  G.setSignal('name', 'second'); return true; })()`),
+		chromedptest.EvalInto(read, &off),
+		chromedp.Evaluate[chromedp.Void](`(() => { const G = window.__gofastr;
   for (const n of ['busy', 'gone', 'expanded', 'pick', 'agree', 'exp']) G.setSignal(n, true);
-  return true; })()`, nil),
-		chromedp.Evaluate(read, &on),
+  return true; })()`),
+		chromedptest.EvalInto(read, &on),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}

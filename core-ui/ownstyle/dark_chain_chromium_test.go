@@ -52,7 +52,7 @@ func TestDarkChainMatchesInBrowser(t *testing.T) {
 	want := map[string]bool{"t1": true, "t2": true, "t3": false, "u1": true, "u2": true, "u3": false, "v1": true, "v2": true, "v3": false, "w1": true, "w2": false, "z1": true}
 	for _, scheme := range []string{"dark", "light"} {
 		var got map[string]bool
-		if err := chromedp.Run(ctx, chromedp.EmulateViewport(1024, 700), chromedp.Navigate(srv.URL+"?s="+scheme), chromedp.Evaluate(js, &got)); err != nil {
+		if err := chromedp.Do(ctx, chromedp.EmulateViewport(1024, 700), chromedp.Navigate(srv.URL+"?s="+scheme), chromedptest.EvalInto(js, &got)); err != nil {
 			t.Fatal(err)
 		}
 		for id, w := range want {

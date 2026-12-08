@@ -66,33 +66,33 @@ func TestEnvelopeBackRestoresEarlierVisitScroll(t *testing.T) {
 	ctx := chromedptest.Context(t, chromedptest.WindowSize(1280, 800), chromedptest.Timeout(90*time.Second))
 	settle := chromedp.Sleep(400 * time.Millisecond)
 	var second, first float64
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/list"),
-		chromedp.WaitVisible(`#list`, chromedp.ByID),
-		chromedp.Evaluate(`window.scrollTo(0, 2000)`, nil),
+		chromedp.WaitVisible(chromedp.ID(`list`)),
+		chromedp.Evaluate[chromedp.Void](`window.scrollTo(0, 2000)`),
 		chromedp.Sleep(250*time.Millisecond),
-		chromedp.Click(`#nav`, chromedp.ByID), // → /item
-		chromedp.WaitVisible(`#item`, chromedp.ByID),
+		chromedp.Click(chromedp.ID(`nav`)), // → /item
+		chromedp.WaitVisible(chromedp.ID(`item`)),
 		settle,
-		chromedp.Click(`#nav`, chromedp.ByID), // → /list, a new entry
-		chromedp.WaitVisible(`#list`, chromedp.ByID),
+		chromedp.Click(chromedp.ID(`nav`)), // → /list, a new entry
+		chromedp.WaitVisible(chromedp.ID(`list`)),
 		settle,
-		chromedp.Evaluate(`window.scrollTo(0, 500)`, nil),
+		chromedp.Evaluate[chromedp.Void](`window.scrollTo(0, 500)`),
 		chromedp.Sleep(250*time.Millisecond),
-		chromedp.Evaluate(`history.back()`, nil), // → /item
-		chromedp.WaitVisible(`#item`, chromedp.ByID),
+		chromedp.Evaluate[chromedp.Void](`history.back()`), // → /item
+		chromedp.WaitVisible(chromedp.ID(`item`)),
 		settle,
-		chromedp.Evaluate(`history.forward()`, nil), // → the second /list entry
-		chromedp.WaitVisible(`#list`, chromedp.ByID),
+		chromedp.Evaluate[chromedp.Void](`history.forward()`), // → the second /list entry
+		chromedp.WaitVisible(chromedp.ID(`list`)),
 		settle,
-		chromedp.Evaluate(`window.scrollY`, &second),
-		chromedp.Evaluate(`history.back()`, nil), // → /item
-		chromedp.WaitVisible(`#item`, chromedp.ByID),
+		chromedptest.EvalInto(`window.scrollY`, &second),
+		chromedp.Evaluate[chromedp.Void](`history.back()`), // → /item
+		chromedp.WaitVisible(chromedp.ID(`item`)),
 		settle,
-		chromedp.Evaluate(`history.back()`, nil), // → the first /list entry
-		chromedp.WaitVisible(`#list`, chromedp.ByID),
+		chromedp.Evaluate[chromedp.Void](`history.back()`), // → the first /list entry
+		chromedp.WaitVisible(chromedp.ID(`list`)),
 		settle,
-		chromedp.Evaluate(`window.scrollY`, &first),
+		chromedptest.EvalInto(`window.scrollY`, &first),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}

@@ -147,11 +147,11 @@ document.getElementById('viewer').innerHTML =
 	t.Cleanup(srv.Close)
 
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		// Use location assignment so this setup action does not wait for the
 		// deliberately held dynamic module response to finish the load event.
-		chromedp.Evaluate(fmt.Sprintf("location.href = %q", srv.URL+"/"), nil),
-		chromedp.WaitVisible(`#next`, chromedp.ByID),
+		chromedp.Evaluate[chromedp.Void](fmt.Sprintf("location.href = %q", srv.URL+"/")),
+		chromedp.WaitVisible(chromedp.ID(`next`)),
 	); err != nil {
 		t.Fatalf("chromedp setup: %v", err)
 	}
@@ -163,9 +163,9 @@ document.getElementById('viewer').innerHTML =
 	}
 
 	var prevented bool
-	if err := chromedp.Run(ctx,
-		chromedp.Click(`#next`, chromedp.ByID),
-		chromedp.Evaluate(`window.__nextDefaultPrevented`, &prevented),
+	if err := chromedp.Do(ctx,
+		chromedp.Click(chromedp.ID(`next`)),
+		chromedptest.EvalInto(`window.__nextDefaultPrevented`, &prevented),
 	); err != nil {
 		t.Fatalf("chromedp cold-cache click: %v", err)
 	}
@@ -174,13 +174,13 @@ document.getElementById('viewer').innerHTML =
 	}
 
 	releaseModule()
-	if err := chromedp.Run(ctx,
-		chromedp.Poll(`!!(window.__gofastr&&window.__gofastr.loadedModules&&window.__gofastr.loadedModules.lightbox)`, nil,
+	if err := chromedp.Do(ctx,
+		chromedp.Poll[chromedp.Void](`!!(window.__gofastr&&window.__gofastr.loadedModules&&window.__gofastr.loadedModules.lightbox)`,
 			chromedp.WithPollingTimeout(5*time.Second), chromedp.WithPollingInterval(25*time.Millisecond)),
-		chromedp.Poll(`window.__lbCall === 'viewer:two.jpg'`, nil,
+		chromedp.Poll[chromedp.Void](`window.__lbCall === 'viewer:two.jpg'`,
 			chromedp.WithPollingTimeout(5*time.Second), chromedp.WithPollingInterval(25*time.Millisecond)),
-		chromedp.Evaluate(`document.getElementById('next').click()`, nil),
-		chromedp.Poll(`window.__lbCallCount === 2`, nil,
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('next').click()`),
+		chromedp.Poll[chromedp.Void](`window.__lbCallCount === 2`,
 			chromedp.WithPollingTimeout(5*time.Second), chromedp.WithPollingInterval(25*time.Millisecond)),
 	); err != nil {
 		t.Fatalf("chromedp replay: %v", err)

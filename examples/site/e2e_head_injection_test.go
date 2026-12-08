@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 	"github.com/chromedp/chromedp"
 )
 
@@ -28,10 +29,10 @@ import (
 func collectHeadHTML(t *testing.T, ctx context.Context, url string) string {
 	t.Helper()
 	var headHTML string
-	err := chromedp.Run(ctx,
+	err := chromedp.Do(ctx,
 		chromedp.Navigate(url),
 		pageReady(),
-		chromedp.Evaluate(`document.head.innerHTML`, &headHTML),
+		chromedptest.EvalInto(`document.head.innerHTML`, &headHTML),
 	)
 	if err != nil {
 		t.Fatalf("chromedp: %v", err)
@@ -85,7 +86,7 @@ func TestE2E_HeadInjection_CanonicalOnSEOPage(t *testing.T) {
 	// /seo implements ScreenCanonical, must emit a canonical link.
 	seoHead := collectHeadHTML(t, ctx, base+"/seo")
 	var canonical string
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`document.head.querySelector('link[rel="canonical"]')?.href || ""`, &canonical)); err != nil {
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(`document.head.querySelector('link[rel="canonical"]')?.href || ""`, &canonical)); err != nil {
 		t.Fatal(err)
 	}
 	if canonical != siteOrigin+"/seo" {
@@ -94,7 +95,7 @@ func TestE2E_HeadInjection_CanonicalOnSEOPage(t *testing.T) {
 
 	// Home page has no canonical configured, must NOT emit one.
 	homeHead := collectHeadHTML(t, ctx, base+"/")
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`document.head.querySelector('link[rel="canonical"]')?.href || ""`, &canonical)); err != nil {
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(`document.head.querySelector('link[rel="canonical"]')?.href || ""`, &canonical)); err != nil {
 		t.Fatal(err)
 	}
 	if canonical != "" {
@@ -155,10 +156,10 @@ func TestE2E_HeadInjection_TitleTag(t *testing.T) {
 	ctx := newE2EBrowserCtx(t)
 
 	var title string
-	err := chromedp.Run(ctx,
+	err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/"),
 		pageReady(),
-		chromedp.Evaluate(`document.title`, &title),
+		chromedptest.EvalInto(`document.title`, &title),
 	)
 	if err != nil {
 		t.Fatalf("chromedp: %v", err)
@@ -169,10 +170,10 @@ func TestE2E_HeadInjection_TitleTag(t *testing.T) {
 
 	// Verify the components/collapsible page title too.
 	var collapsibleTitle string
-	err = chromedp.Run(ctx,
+	err = chromedp.Do(ctx,
 		chromedp.Navigate(base+"/components/collapsible"),
 		pageReady(),
-		chromedp.Evaluate(`document.title`, &collapsibleTitle),
+		chromedptest.EvalInto(`document.title`, &collapsibleTitle),
 	)
 	if err != nil {
 		t.Fatalf("chromedp collapsible: %v", err)

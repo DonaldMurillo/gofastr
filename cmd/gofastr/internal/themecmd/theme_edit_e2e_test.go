@@ -14,6 +14,7 @@ import (
 	uitheme "github.com/DonaldMurillo/gofastr/framework/ui/theme"
 	"github.com/DonaldMurillo/gofastr/framework/uihost"
 	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
+	"github.com/chromedp/cdproto/cdp"
 	"github.com/chromedp/cdproto/page"
 	"github.com/chromedp/chromedp"
 )
@@ -30,7 +31,7 @@ func TestMain(m *testing.M) {
 func themeBrowserCtx(t *testing.T) context.Context {
 	t.Helper()
 	ctx := chromedptest.Context(t, chromedptest.WindowSize(1280, 800))
-	if err := chromedp.Run(ctx, page.BringToFront()); err != nil {
+	if err := chromedp.Do(ctx, chromedptest.Send(page.BringToFront, cdp.Empty{})); err != nil {
 		t.Fatalf("bring tab to front: %v", err)
 	}
 	return ctx
@@ -76,10 +77,10 @@ func newThemeEditE2EServer(t *testing.T) (srv *ThemeEditServer, base string) {
 // every test waits here first.
 func navigateEditor(t *testing.T, ctx context.Context, base string) {
 	t.Helper()
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/"),
-		chromedp.WaitReady("body", chromedp.ByQuery),
-		chromedp.Poll(previewReadyJS, nil),
+		chromedp.WaitReady(chromedp.CSS("body")),
+		chromedp.Poll[chromedp.Void](previewReadyJS),
 	); err != nil {
 		t.Fatalf("navigate editor: %v", err)
 	}
@@ -171,7 +172,7 @@ func contrastPanelLacksJS(pair string) string {
 func evalString(t *testing.T, ctx context.Context, expr string) string {
 	t.Helper()
 	var s string
-	if err := chromedp.Run(ctx, chromedp.Evaluate(expr, &s)); err != nil {
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(expr, &s)); err != nil {
 		t.Fatalf("evaluate: %v", err)
 	}
 	return s
@@ -181,7 +182,7 @@ func evalString(t *testing.T, ctx context.Context, expr string) string {
 func evalPanel(t *testing.T, ctx context.Context) contrastPanelState {
 	t.Helper()
 	var p contrastPanelState
-	if err := chromedp.Run(ctx, chromedp.Evaluate(contrastPanelJS, &p)); err != nil {
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(contrastPanelJS, &p)); err != nil {
 		t.Fatalf("evaluate panel: %v", err)
 	}
 	return p
@@ -207,9 +208,9 @@ func TestThemeEditPreviewReceivesEdit(t *testing.T) {
 	// #166534 = rgb(22, 101, 52); the default primary is near-black (#18181B),
 	// so a change here is unambiguous, and the green clears 7.13:1 under
 	// white ink: the theme guard refuses a primary pair below 4.5:1.
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(setTokenInputJS("color-primary", "#166534"), nil),
-		chromedp.Poll(primaryColorIsJS("rgb(22, 101, 52)"), nil),
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](setTokenInputJS("color-primary", "#166534")),
+		chromedp.Poll[chromedp.Void](primaryColorIsJS("rgb(22, 101, 52)")),
 	); err != nil {
 		t.Fatalf("edit never reached the rendered preview: %v", err)
 	}
@@ -250,9 +251,9 @@ func TestThemeEditContrastPanelReportsFailure(t *testing.T) {
 
 	// #999999 on the default light surface (#FFFFFF) is ~2.85:1, below the
 	// 4.5 threshold the checker enforces.
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(setTokenInputJS("color-text", "#999999"), nil),
-		chromedp.Poll(contrastPanelMentionsJS("text|surface"), nil),
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](setTokenInputJS("color-text", "#999999")),
+		chromedp.Poll[chromedp.Void](contrastPanelMentionsJS("text|surface")),
 	); err != nil {
 		t.Fatalf("contrast panel never reported the failing pair: %v", err)
 	}
@@ -265,9 +266,9 @@ func TestThemeEditContrastPanelReportsFailure(t *testing.T) {
 	}
 
 	// Restore a passing value; the panel must drop the pair it reported.
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(setTokenInputJS("color-text", "#000000"), nil),
-		chromedp.Poll(contrastPanelLacksJS("text|surface"), nil),
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](setTokenInputJS("color-text", "#000000")),
+		chromedp.Poll[chromedp.Void](contrastPanelLacksJS("text|surface")),
 	); err != nil {
 		t.Fatalf("contrast panel never dropped the pair after restoring a passing value: %v", err)
 	}

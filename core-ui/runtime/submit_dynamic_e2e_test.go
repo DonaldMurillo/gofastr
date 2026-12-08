@@ -15,10 +15,10 @@ func TestEnterSubmitsInsertedTextareas(t *testing.T) {
 <script src="/__gofastr/runtime.js"></script></body></html>`, nil)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(45*time.Second))
 	var got string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base),
-		chromedp.Poll(`window.__gofastr?.loadedModules?.widgethelpers`, nil),
-		chromedp.Evaluate(`(() => {
+		chromedp.Poll[chromedp.Void](`window.__gofastr?.loadedModules?.widgethelpers`),
+		chromedptest.EvalInto(`(() => {
 			const counts = {compose: 0, peer: 0};
 			for (const id of Object.keys(counts)) document.getElementById(id).addEventListener('submit', event => { event.preventDefault(); counts[id]++; });
 			const key = (id, type, options = {}) => {

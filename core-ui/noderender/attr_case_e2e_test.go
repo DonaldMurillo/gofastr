@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/node"
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 	"github.com/chromedp/chromedp"
 )
 
@@ -12,7 +13,7 @@ func TestOwnedAttrsIgnoreCaseVariants(t *testing.T) {
 		"id": "right", "ID": "wrong", "class": "chosen", "Class": "discarded",
 	}})
 	var correct bool
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`document.body.firstElementChild.id === 'right' && document.body.firstElementChild.className === 'chosen'`, &correct)); err != nil {
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(`document.body.firstElementChild.id === 'right' && document.body.firstElementChild.className === 'chosen'`, &correct)); err != nil {
 		t.Fatal(err)
 	}
 	if !correct {

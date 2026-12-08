@@ -44,14 +44,14 @@ const confirmDialogState = `(() => {
 
 // confirmOpenActions navigates to the page, stubs window.confirm, clicks
 // #b, waits for the confirm dialog to open, and captures its state.
-func confirmOpenActions(base string, opened *map[string]any) []chromedp.Action {
-	return []chromedp.Action{
+func confirmOpenActions(base string, opened *map[string]any) []chromedp.Action[chromedp.Void] {
+	return []chromedp.Action[chromedp.Void]{
 		chromedp.Navigate(base + "/"),
-		chromedp.WaitVisible(`#b`, chromedp.ByID),
-		chromedp.Evaluate(confirmStubJS(true), nil),
-		chromedp.Click(`#b`, chromedp.ByID),
-		chromedp.Poll(`!!document.querySelector('body > dialog[open]')`, nil),
-		chromedp.Evaluate(confirmDialogState, opened),
+		chromedp.WaitVisible(chromedp.ID(`b`)),
+		chromedp.Evaluate[chromedp.Void](confirmStubJS(true)),
+		chromedp.Click(chromedp.ID(`b`)),
+		chromedp.Poll[chromedp.Void](`!!document.querySelector('body > dialog[open]')`),
+		chromedptest.EvalInto(confirmDialogState, opened),
 	}
 }
 
@@ -73,10 +73,10 @@ func TestConfirmDialogGatesRPCButton(t *testing.T) {
 	ctx := chromedptest.Context(t)
 	var opened map[string]any
 	var afterCancel, afterAccept bool
-	if err := chromedp.Run(ctx, append(confirmOpenActions(base, &opened),
+	if err := chromedp.Do(ctx, append(confirmOpenActions(base, &opened),
 		chromedp.Click(`body > dialog [data-cui-confirm-part="cancel"]`),
 		chromedp.Sleep(400*time.Millisecond),
-		chromedp.Evaluate(`!document.querySelector('body > dialog')`, &afterCancel),
+		chromedptest.EvalInto(`!document.querySelector('body > dialog')`, &afterCancel),
 	)...); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
@@ -93,12 +93,12 @@ func TestConfirmDialogGatesRPCButton(t *testing.T) {
 		t.Fatalf("cancel: dialog removed %v, POST /act hit %d time(s), want removed and 0", afterCancel, hits.Load())
 	}
 
-	if err := chromedp.Run(ctx,
-		chromedp.Click(`#b`, chromedp.ByID),
-		chromedp.Poll(`!!document.querySelector('body > dialog[open]')`, nil),
+	if err := chromedp.Do(ctx,
+		chromedp.Click(chromedp.ID(`b`)),
+		chromedp.Poll[chromedp.Void](`!!document.querySelector('body > dialog[open]')`),
 		chromedp.Click(`body > dialog [data-cui-confirm-part="accept-danger"]`),
 		chromedp.Sleep(600*time.Millisecond),
-		chromedp.Evaluate(`!document.querySelector('body > dialog')`, &afterAccept),
+		chromedptest.EvalInto(`!document.querySelector('body > dialog')`, &afterAccept),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
@@ -106,7 +106,7 @@ func TestConfirmDialogGatesRPCButton(t *testing.T) {
 		t.Errorf("accept: dialog removed %v, POST /act hit %d time(s), want removed and 1", afterAccept, hits.Load())
 	}
 	var native int
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`window.__confirmCalls`, &native)); err != nil {
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(`window.__confirmCalls`, &native)); err != nil {
 		t.Fatal(err)
 	}
 	if native != 0 {
@@ -129,10 +129,10 @@ func TestConfirmDialogEscapeDeclines(t *testing.T) {
 	ctx := chromedptest.Context(t)
 	var opened map[string]any
 	var gone bool
-	if err := chromedp.Run(ctx, append(confirmOpenActions(base, &opened),
+	if err := chromedp.Do(ctx, append(confirmOpenActions(base, &opened),
 		chromedp.KeyEvent("\x1b"),
 		chromedp.Sleep(500*time.Millisecond),
-		chromedp.Evaluate(`!document.querySelector('body > dialog')`, &gone),
+		chromedptest.EvalInto(`!document.querySelector('body > dialog')`, &gone),
 	)...); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
@@ -166,12 +166,12 @@ func TestConfirmDialogGatesRPCForm(t *testing.T) {
 
 	ctx := chromedptest.Context(t)
 	var url string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/"),
-		chromedp.WaitVisible(`#b`, chromedp.ByID),
-		chromedp.Evaluate(confirmStubJS(true), nil),
-		chromedp.Click(`#b`, chromedp.ByID),
-		chromedp.Poll(`!!document.querySelector('body > dialog[open]')`, nil),
+		chromedp.WaitVisible(chromedp.ID(`b`)),
+		chromedp.Evaluate[chromedp.Void](confirmStubJS(true)),
+		chromedp.Click(chromedp.ID(`b`)),
+		chromedp.Poll[chromedp.Void](`!!document.querySelector('body > dialog[open]')`),
 		chromedp.Sleep(300*time.Millisecond),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
@@ -179,10 +179,10 @@ func TestConfirmDialogGatesRPCForm(t *testing.T) {
 	if h := hits.Load(); h != 0 {
 		t.Fatalf("the form sent %d request(s) before the dialog answered, want 0", h)
 	}
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Click(`body > dialog [data-cui-confirm-part="accept"]`),
 		chromedp.Sleep(800*time.Millisecond),
-		chromedp.Evaluate(`location.pathname`, &url),
+		chromedptest.EvalInto(`location.pathname`, &url),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
@@ -212,14 +212,14 @@ func TestConfirmDialogGatesNativeForm(t *testing.T) {
 	})
 
 	ctx := chromedptest.Context(t)
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/"),
-		chromedp.WaitVisible(`#b`, chromedp.ByID),
-		chromedp.Evaluate(confirmStubJS(true), nil),
-		chromedp.Click(`#b`, chromedp.ByID),
-		chromedp.Poll(`!!document.querySelector('body > dialog[open]')`, nil),
+		chromedp.WaitVisible(chromedp.ID(`b`)),
+		chromedp.Evaluate[chromedp.Void](confirmStubJS(true)),
+		chromedp.Click(chromedp.ID(`b`)),
+		chromedp.Poll[chromedp.Void](`!!document.querySelector('body > dialog[open]')`),
 		chromedp.Click(`body > dialog [data-cui-confirm-part="accept"]`),
-		chromedp.WaitVisible(`#done`, chromedp.ByID),
+		chromedp.WaitVisible(chromedp.ID(`done`)),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}

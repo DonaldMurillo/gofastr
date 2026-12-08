@@ -11,6 +11,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/headless"
 	"github.com/DonaldMurillo/gofastr/framework/ui"
 	"github.com/DonaldMurillo/gofastr/framework/ui/theme"
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 )
 
 // An invalid control inside an InputGroup marks the whole group, the
@@ -59,7 +60,7 @@ func TestInputGroupInvalidMarksTheGroup(t *testing.T) {
 				errorCase: cs(document.getElementById("bad").closest(".fui-field").querySelector(".fui-field__error"), "::first-letter").textTransform,
 			};
 		})()`
-		if err := chromedp.Run(ctx, chromedp.Evaluate(probe, &got)); err != nil {
+		if err := chromedp.Do(ctx, chromedptest.EvalInto(probe, &got)); err != nil {
 			t.Fatalf("probe: %v", err)
 		}
 		if got["invalid"] != "true" {
