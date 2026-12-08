@@ -2883,7 +2883,8 @@ Shift+Tab never leave it behind the bars (WCAG 2.4.11).
 
 `ui.ContentRow` owns an optional labelled aside and toolbar placement.
 Its aside observes an empty outlet by the same CSS rule. `ui.ListDetail`
-owns a list scroll container beside a detail region, with detail first on phones.
+owns a list scroll container beside a detail region. When both panes stack
+on a phone, the list comes first in both the document and the layout.
 The group layout, not the component, determines whether that list stays
 mounted across detail navigation; putting it in an outlet replaces it.
 `ContentRowConfig.Viewport` confines desktop scrolling to the row's regions
@@ -3083,7 +3084,10 @@ holding a relative URL (in `url()`, an `@import` string or
 `image-set()`), which would resolve against the page's address once
 inlined instead of the sheet's. The budget counts gzipped bytes, the
 way they cross the wire once the app (`AppConfig.Compression`) or a
-proxy in front of it compresses. The budget weighs a first
+proxy in front of it compresses. When the blocks' individual sizes add
+up to more than the budget, the host measures the three together in one
+gzip stream before it drops rules or links a stylesheet. It caches that
+decision with the bundle or subset. The budget weighs a first
 visit against a return visit: linked sheets come from the HTTP cache on
 the next full load, inlined ones arrive again inside every document, and
 16 KiB is about one round trip on a slow mobile link (400 kbps, 300 ms),

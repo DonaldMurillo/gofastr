@@ -1463,7 +1463,7 @@ func dataTableCSS(_ style.Theme) string {
     box-sizing: border-box;
     inline-size: 100%;
   }
-  [data-cui-comp="ui-data-table"].fui-data-table--responsive-cards .fui-data-table__table thead thead {
+  [data-cui-comp="ui-data-table"].fui-data-table--responsive-cards .fui-data-table__table thead {
     /* Visually hide the header row — labels travel with each cell via
        data-label and the ::before pseudo. Keep it accessible for screen
        readers via clip-path so column semantics aren't lost. */
@@ -1477,7 +1477,7 @@ func dataTableCSS(_ style.Theme) string {
   /* Clipped, not removed: a header control that takes focus (a sort
      link, the select-all box) draws the row, the way a skip link
      appears, so a keyboard user sees where focus is and can sort. */
-  [data-cui-comp="ui-data-table"].fui-data-table--responsive-cards .fui-data-table__table thead thead:focus-within {
+  [data-cui-comp="ui-data-table"].fui-data-table--responsive-cards .fui-data-table__table thead:focus-within {
     position: static;
     display: block;
     inline-size: auto;
@@ -1487,18 +1487,18 @@ func dataTableCSS(_ style.Theme) string {
     /* Room for the focus ring inside the scroll wrapper's clip. */
     padding-block-start: var(--spacing-sm, 4px);
   }
-  [data-cui-comp="ui-data-table"].fui-data-table--responsive-cards .fui-data-table__table thead thead:focus-within tr {
+  [data-cui-comp="ui-data-table"].fui-data-table--responsive-cards .fui-data-table__table thead:focus-within tr {
     display: flex;
     flex-wrap: wrap;
     column-gap: var(--spacing-md, 8px);
   }
-  [data-cui-comp="ui-data-table"].fui-data-table--responsive-cards .fui-data-table__table thead thead:focus-within th {
+  [data-cui-comp="ui-data-table"].fui-data-table--responsive-cards .fui-data-table__table thead:focus-within th {
     display: block;
     border: 0;
     background: transparent;
     box-shadow: none;
   }
-  [data-cui-comp="ui-data-table"].fui-data-table--responsive-cards .fui-data-table__table thead thead:focus-within th:empty {
+  [data-cui-comp="ui-data-table"].fui-data-table--responsive-cards .fui-data-table__table thead:focus-within th:empty {
     display: none;
   }
   [data-cui-comp="ui-data-table"].fui-data-table--responsive-cards .fui-data-table__table tr {
@@ -1579,7 +1579,7 @@ func dataTableCSS(_ style.Theme) string {
     display: block;
     inline-size: 100%;
   }
-  [data-cui-comp="ui-data-table"].fui-data-table--responsive-rows .fui-data-table__table thead thead {
+  [data-cui-comp="ui-data-table"].fui-data-table--responsive-rows .fui-data-table__table thead {
     position: absolute;
     inline-size: 1px;
     block-size: 1px;
@@ -1590,7 +1590,7 @@ func dataTableCSS(_ style.Theme) string {
   /* Clipped, not removed: a header control that takes focus (a sort
      link, the select-all box) draws the row, the way a skip link
      appears, so a keyboard user sees where focus is and can sort. */
-  [data-cui-comp="ui-data-table"].fui-data-table--responsive-rows .fui-data-table__table thead thead:focus-within {
+  [data-cui-comp="ui-data-table"].fui-data-table--responsive-rows .fui-data-table__table thead:focus-within {
     position: static;
     display: block;
     inline-size: auto;
@@ -1600,18 +1600,18 @@ func dataTableCSS(_ style.Theme) string {
     /* Room for the focus ring inside the scroll wrapper's clip. */
     padding-block-start: var(--spacing-sm, 4px);
   }
-  [data-cui-comp="ui-data-table"].fui-data-table--responsive-rows .fui-data-table__table thead thead:focus-within tr {
+  [data-cui-comp="ui-data-table"].fui-data-table--responsive-rows .fui-data-table__table thead:focus-within tr {
     display: flex;
     flex-wrap: wrap;
     column-gap: var(--spacing-md, 8px);
   }
-  [data-cui-comp="ui-data-table"].fui-data-table--responsive-rows .fui-data-table__table thead thead:focus-within th {
+  [data-cui-comp="ui-data-table"].fui-data-table--responsive-rows .fui-data-table__table thead:focus-within th {
     display: block;
     border: 0;
     background: transparent;
     box-shadow: none;
   }
-  [data-cui-comp="ui-data-table"].fui-data-table--responsive-rows .fui-data-table__table thead thead:focus-within th:empty {
+  [data-cui-comp="ui-data-table"].fui-data-table--responsive-rows .fui-data-table__table thead:focus-within th:empty {
     display: none;
   }
   [data-cui-comp="ui-data-table"].fui-data-table--responsive-rows .fui-data-table__table tbody tr {
