@@ -145,9 +145,7 @@ func renderShell(in shellInput) string {
 }
 
 const printBaseCSS = registry.CSSLayerOrder + `
-@layer gofastr-reset {
 :root { color-scheme: light; }
-* { box-sizing: border-box; }
 html, body { margin: 0; padding: 0; }
 body.print-doc {
   font-family: var(--font-sans, ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif);
@@ -158,6 +156,8 @@ body.print-doc {
   -webkit-print-color-adjust: exact;
   print-color-adjust: exact;
 }
+@layer gofastr-reset {
+* { box-sizing: border-box; }
 body.print-doc h1, body.print-doc h2, body.print-doc h3 {
   line-height: var(--leading-tight, 1.2);
   margin: 0 0 0.4em;
