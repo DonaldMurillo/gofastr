@@ -174,7 +174,7 @@ func TestAlterTableQuotesHostileIdentifiers(t *testing.T) {
 	}
 
 	// The witness table must survive every attempt above.
-	if _, err := d.Query(`SELECT id FROM posts LIMIT 1`); err != nil {
+	if _, err := d.Exec(`SELECT id FROM posts LIMIT 1`); err != nil {
 		t.Fatalf("posts table did not survive the hostile identifiers: %v", err)
 	}
 }

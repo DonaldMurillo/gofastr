@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 // realHome is HOME as the test binary started.
@@ -79,12 +80,29 @@ func shortTempDir(t *testing.T) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { os.RemoveAll(dir) })
+	t.Cleanup(func() { removeStateDir(t, dir) })
 	// /tmp is a symlink on macOS; the daemon reports resolved paths.
 	if r, err := filepath.EvalSymlinks(dir); err == nil {
 		dir = r
 	}
 	return dir
+}
+
+// removeStateDir fails the test when dir outlives it, retrying as
+// t.TempDir does while a closing handle still holds a file on Windows.
+func removeStateDir(t *testing.T, dir string) {
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		err := os.RemoveAll(dir)
+		if err == nil {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Errorf("state dir left behind, a file in it is still open: %v", err)
+			return
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
 }
 
 // testBattery is a Battery for goos with fake tools and a private
