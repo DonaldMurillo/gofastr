@@ -1,0 +1,35 @@
+package analyzers_test
+
+import (
+	"testing"
+
+	"github.com/DonaldMurillo/gofastr/framework/contracts"
+)
+
+func TestKitMediaWidth(t *testing.T) {
+	const kit = "framework/ui/probe.go"
+	ds := fixture(t, map[string]string{
+		kit: "package ui\nconst css = `\n@layer kit {\n@media (900px >= width) { .probe { display: grid } }\n" +
+			"@container (width < 900px) { .probe { display: block } }\n" +
+			"/* @media (min-width: 700px) { .probe {} } */\n" +
+			"@media (forced-colors: active) { .probe {} }\n}`\n",
+	})
+	if got := rules(ds)[contracts.RuleRawMediaWidth]; got != 1 {
+		t.Fatalf("want one raw viewport width diagnostic, got %d: %+v", got, ds)
+	}
+	d := assertHas(t, ds, contracts.RuleRawMediaWidth)
+	if d.File != kit || d.Line != 4 || d.Column != 9 {
+		t.Errorf("diagnostic points to %s:%d:%d, want %s:4:9", d.File, d.Line, d.Column, kit)
+	}
+}
+
+func TestKitBuilderMediaWidth(t *testing.T) {
+	const kit = "framework/ui/probe.go"
+	ds := fixture(t, map[string]string{
+		kit: "package ui\nfunc create(sheet *StyleSheet) {\n\tsheet.Media(\"(max-width: 760px)\", func(*StyleSheet){})\n}\n",
+	})
+	d := assertHas(t, ds, contracts.RuleRawMediaWidth)
+	if d.File != kit || d.Line != 3 || d.Column != 27 {
+		t.Errorf("diagnostic points to %s:%d:%d, want %s:3:27", d.File, d.Line, d.Column, kit)
+	}
+}

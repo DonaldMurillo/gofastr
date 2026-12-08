@@ -531,7 +531,7 @@ func (ds *UIHost) handleEmbedShell(w http.ResponseWriter, r *http.Request) {
 	lang := ds.LangFor(r.Context(), page)
 	b.WriteString("<!DOCTYPE html>\n<html dir=\"" + i18n.Dir(lang) + "\" lang=\"" + stdhtml.EscapeString(lang) + "\">\n<head>\n")
 	b.WriteString(`<meta charset="utf-8">` + "\n")
-	b.WriteString(`<meta name="viewport" content="width=device-width, initial-scale=1">` + "\n")
+	b.WriteString(`<meta name="viewport" content="width=device-width, viewport-fit=cover, initial-scale=1">` + "\n")
 	b.WriteString(`<meta name="robots" content="noindex, nofollow">` + "\n")
 	fmt.Fprintf(&b, `<meta name="gofastr-embed" content="%s">`+"\n", stdhtml.EscapeString(string(cfgJSON)))
 	b.WriteString(colorSchemeMeta + "\n")

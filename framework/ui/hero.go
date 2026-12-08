@@ -35,6 +35,31 @@ type HeroConfig struct {
 
 // Hero renders a single-column (or copy+media split) hero section.
 func Hero(cfg HeroConfig) render.HTML {
+	cls := "fui-hero"
+	if cfg.Media != "" {
+		cls += " fui-hero--split"
+	}
+	if cfg.Class != "" {
+		cls = cls + " " + cfg.Class
+	}
+	label := orDefaultStr(cfg.AriaLabel, cfg.Title)
+	attrs := html.SafeExtraAttrs(cfg.ExtraAttrs, "aria-label")
+	if attrs == nil {
+		attrs = map[string]string{}
+	}
+	attrs["class"] = cls
+	if label != "" {
+		attrs["aria-label"] = label
+	}
+	copy := heroCopy(cfg)
+	if cfg.Media != "" {
+		copy = html.Div(html.DivConfig{Class: "fui-hero__grid"},
+			copy, html.Div(html.DivConfig{Class: "fui-hero__media"}, cfg.Media))
+	}
+	return heroStyle.WrapHTML(render.Tag("section", attrs, copy))
+}
+
+func heroCopy(cfg HeroConfig) render.HTML {
 	var copyOwn, partsOwn html.Attrs
 	if len(cfg.Actions) > 0 || cfg.Lede != "" || cfg.Footer != "" {
 		partsOwn = html.Attrs{"data-cui-internal": ""}
@@ -61,32 +86,7 @@ func Hero(cfg HeroConfig) render.HTML {
 	if cfg.Footer != "" {
 		copyParts = append(copyParts, html.Div(html.DivConfig{Class: "fui-hero__footer"}, cfg.Footer))
 	}
-	copy := html.Div(html.DivConfig{Class: "fui-hero__copy", ExtraAttrs: copyOwn}, copyParts...)
-
-	cls := "fui-hero"
-	if cfg.Media != "" {
-		cls += " fui-hero--split"
-	}
-	if cfg.Class != "" {
-		cls = cls + " " + cfg.Class
-	}
-	label := cfg.AriaLabel
-	if label == "" {
-		label = cfg.Title
-	}
-	attrs := html.SafeExtraAttrs(cfg.ExtraAttrs, "aria-label")
-	if attrs == nil {
-		attrs = map[string]string{}
-	}
-	attrs["class"] = cls
-	if label != "" {
-		attrs["aria-label"] = label
-	}
-	children := []render.HTML{copy}
-	if cfg.Media != "" {
-		children = append(children, html.Div(html.DivConfig{Class: "fui-hero__media"}, cfg.Media))
-	}
-	return heroStyle.WrapHTML(render.Tag("section", attrs, children...))
+	return html.Div(html.DivConfig{Class: "fui-hero__copy", ExtraAttrs: copyOwn}, copyParts...)
 }
 
 var heroStyle = registry.RegisterStyle("ui-hero", heroCSS)
@@ -94,6 +94,11 @@ var heroStyle = registry.RegisterStyle("ui-hero", heroCSS)
 func heroCSS(_ style.Theme) string {
 	return `[data-cui-comp="ui-hero"] { display: flex; }
 :where([data-cui-comp="ui-hero"]).fui-hero--split {
+  display: block;
+  container: fui-hero / inline-size;
+  inline-size: 100%;
+}
+[data-cui-comp="ui-hero"] > .fui-hero__grid {
   display: grid;
   grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
   gap: var(--spacing-2xl, 32px);
@@ -145,8 +150,8 @@ func heroCSS(_ style.Theme) string {
   height: auto;
   border-radius: var(--radii-lg, 10px);
 }
-@media (max-width: 980px) {
-  :where([data-cui-comp="ui-hero"]).fui-hero--split { grid-template-columns: minmax(0, 1fr); gap: var(--spacing-lg, 16px); }
+@container fui-hero (inline-size <= 980px) {
+  [data-cui-comp="ui-hero"] > .fui-hero__grid { grid-template-columns: minmax(0, 1fr); gap: var(--spacing-lg, 16px); }
 }
 `
 }

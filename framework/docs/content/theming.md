@@ -192,9 +192,16 @@ hash := host.RegisterThemeVariant(brand) // serve by content hash
 
 Round-tripping `ApplyTokens(t, ThemeToTokens(t))` preserves `ThemeHash(t)` identically.
 
-## Why you shouldn't override component CSS directly
+## Cascade layers and component customization
 
-At first paint, component CSS loads before `app.css`; on lazy island/widget/SPA arrival, component CSS appends *after* `app.css`. Equal-specificity overrides like `.fui-button { ... }` therefore win on some pages and silently lose on others. Customize through:
+The host declares `gofastr-reset`, `gofastr-kit`, and `gofastr-app` in that order.
+Normal declarations in a later layer take precedence over earlier layers.
+Existing unlayered owned styles and `WithCustomCSS` take precedence over
+normal kit declarations, including CSS loaded during client-side navigation.
+An app can opt a block into `@layer gofastr-app` to give its own unlayered rules
+precedence over that block.
+
+Customize component internals through these APIs.
 1. Theme tokens (`style.Theme`) and component options (`theme.Overrides.Components`).
 2. `--ui-*` knobs (`Theme.Knobs`).
 3. Registered variants (`ui.RegisterButtonVariant`, `ui.RegisterCardVariant`, `ui.RegisterStatusVariant`, …) — see [ui-getting-started.md](ui-getting-started.md).
@@ -204,6 +211,6 @@ At first paint, component CSS loads before `app.css`; on lazy island/widget/SPA 
 - **Applying external brand colors without `style.ApplyTokens`.** Assigning request strings directly onto `Theme` fields creates CSS injection; always validate through `ApplyTokens` (and call `Theme.Validate()` for semantic checks).
 - **Gating dark mode on `prefers-color-scheme` alone.** It ignores `ui.ThemeToggle`; put dark values in `DarkColors` or `:root[data-color-scheme="dark"]`.
 - **Hardcoding hex colors in CSS.** They break in dark mode and `ui.Themed` scopes—reference `var(--color-*)` tokens.
-- **Overriding `.fui-*` internals in site CSS or writing `.fui-*` on custom markup.** `fui-` is reserved for `framework/ui`, and lazy stylesheet ordering makes selector overrides unreliable.
+- **Overriding `.fui-*` internals or writing `.fui-*` on custom markup.** `fui-` belongs to `framework/ui`. Use component options, knobs, or variants to change its appearance.
 - **Expecting a `ui.Themed` scope without `DarkColors` to turn dark.** Scopes without a dark palette intentionally stay light.
 - **Confusing `Variant` with `Treatment`.** Variant (`ButtonPrimary`, `ButtonDanger`) is semantic meaning; Treatment (`Filled`, `Outline`, `Soft`) is visual style across all variants.

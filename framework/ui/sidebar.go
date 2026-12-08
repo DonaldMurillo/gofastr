@@ -895,7 +895,7 @@ func sidebarCSS(_ style.Theme) string {
   block-size: 1px;
   padding: 0;
   margin: -1px;
-  overflow: hidden;
+  overflow: clip;
   clip-path: inset(50%);
   white-space: nowrap;
   border: 0;
@@ -955,8 +955,8 @@ func sidebarCSS(_ style.Theme) string {
   inline-size: var(--ui-sidebar-chevron-size, 12px);
   block-size: var(--ui-sidebar-chevron-size, 12px);
   background: currentColor;
-  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M3 4.5l3 3 3-3' fill='none' stroke='black' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / contain no-repeat;
-  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M3 4.5l3 3 3-3' fill='none' stroke='black' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / contain no-repeat;
+  -webkit-mask: var(--fui-chevron-down-mask) center / contain no-repeat;
+  mask: var(--fui-chevron-down-mask) center / contain no-repeat;
   transition: rotate var(--duration-fast, 150ms) var(--easing-ease-in-out, ease);
 }
 /* A mask icon is painted by its background, which forced colours turn
@@ -1034,7 +1034,7 @@ func sidebarCSS(_ style.Theme) string {
   block-size: 1px;
   padding: 0;
   margin: -1px;
-  overflow: hidden;
+  overflow: clip;
   clip-path: inset(50%);
   white-space: nowrap;
   border: 0;

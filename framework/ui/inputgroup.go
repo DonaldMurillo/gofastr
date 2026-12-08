@@ -63,7 +63,7 @@ func inputGroupCSS(_ style.Theme) string {
   border-radius: var(--fui-field-radius);
   background: var(--color-surface, #FFFFFF);
   box-shadow: var(--shadow-xs);
-  overflow: hidden;
+  overflow: clip;
 }
 /* The group is the control: it takes the focus ring its input would. */
 .fui-input-group:focus-within {

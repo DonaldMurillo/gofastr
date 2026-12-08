@@ -240,7 +240,7 @@ func TestCarouselCSSControlsContract(t *testing.T) {
 	css := carouselCSS(style.Theme{})
 	for _, want := range []string{
 		"@media (scripting: none) {\n  [data-cui-comp=\"ui-carousel\"] :is(.fui-carousel__prev, .fui-carousel__next, .fui-carousel__dots, .fui-carousel__pause) { display: none; }",
-		"scrollbar-width: none;\n  touch-action: manipulation;",
+		"scrollbar-width: thin;\n  touch-action: manipulation;",
 		"cursor: pointer;\n  touch-action: manipulation;\n  transition:",
 		"background: transparent;\n  cursor: pointer;\n  touch-action: manipulation;\n  font-size: 0;",
 		"color: var(--color-text-muted, #52525B);\n  cursor: pointer;\n  touch-action: manipulation;",

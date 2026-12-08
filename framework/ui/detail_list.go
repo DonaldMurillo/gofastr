@@ -90,7 +90,7 @@ func detailListCSS(_ style.Theme) string {
 	return `[data-cui-comp="ui-detail-list"] {
   display: flex;
   flex-direction: column;
-  container-type: inline-size;
+  container: fui-detail-list / inline-size;
   max-width: var(--ui-detail-list-max-width, 44rem);
   margin: 0;
   font-size: var(--text-sm, 0.875rem);
@@ -116,10 +116,7 @@ func detailListCSS(_ style.Theme) string {
   color: var(--color-text, inherit);
   font-weight: var(--font-weight-medium);
 }
-@container (max-width: 30rem) {
-  [data-cui-comp="ui-detail-list"] .fui-detail-list__row { grid-template-columns: 1fr; gap: var(--spacing-xs, 2px); }
-}
-@media (max-width: 30rem) {
+@container fui-detail-list (inline-size <= 30rem) {
   [data-cui-comp="ui-detail-list"] .fui-detail-list__row { grid-template-columns: 1fr; gap: var(--spacing-xs, 2px); }
 }
 [data-cui-comp="ui-detail-list"].fui-detail-list--inline .fui-detail-list__row { grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: var(--spacing-sm); }
