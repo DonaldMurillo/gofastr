@@ -87,3 +87,17 @@ func TestReleaseEndsThePendingDelayedKill(t *testing.T) {
 		}
 	}
 }
+
+func TestASecondReleaseIsHarmless(t *testing.T) {
+	group, err := newProcessGroup()
+	if err != nil {
+		t.Fatal(err)
+	}
+	group.release(false)
+	defer func() {
+		if r := recover(); r != nil {
+			t.Errorf("a second release panicked: %v", r)
+		}
+	}()
+	group.release(true)
+}

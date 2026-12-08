@@ -76,6 +76,9 @@ func (g *processGroup) signal(sig syscall.Signal) error {
 func (g *processGroup) release(sweep bool) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	if g.released {
+		return
+	}
 	if sweep {
 		_ = syscall.Kill(-g.holder.Process.Pid, syscall.SIGKILL)
 	} else {
