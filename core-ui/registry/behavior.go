@@ -97,7 +97,9 @@ var (
 	iaAttr     = `\[(?:[A-Za-z][A-Za-z0-9_-]*)(?:="[^"\\\x00-\x1f\x7f]*")?\]`
 	iaWS       = `[ \t\n\f\r]`
 	iaCompound = `(?:` + iaAttr + `|:not\(` + iaAttr + `\))+`
-	iaSelector = regexp.MustCompile(`^` + iaWS + `*` + iaCompound + `(?:` + iaWS + `*(?:` + iaWS + `+|[>+~]` + iaWS + `*)` + iaCompound + `)*` + iaWS + `*(?:,` + iaWS + `*` + iaCompound + `(?:` + iaWS + `*(?:` + iaWS + `+|[>+~]` + iaWS + `*)` + iaCompound + `)*` + iaWS + `*)*$`)
+	iaChain    = iaCompound + `(?:` + iaWS + `*(?:` + iaWS + `+|[>+~]` + iaWS + `*)` + iaCompound + `)*`
+	iaItem     = iaWS + `*` + iaChain + `(?::focus)?` + iaWS + `*`
+	iaSelector = regexp.MustCompile(`^` + iaItem + `(?:,` + iaItem + `)*$`)
 )
 
 // ReserveBehaviorNames records the embedded runtime modules' names, which no behaviour may take.

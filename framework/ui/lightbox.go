@@ -30,6 +30,11 @@ var _ = registry.RegisterBehavior("lightbox", lightboxJS,
 			Scope: "[data-cui-widget]:not([hidden]) [data-fui-lightbox]",
 			Keys:  []string{"ArrowLeft", "ArrowRight"},
 		},
+		registry.Interaction{
+			Event: "keydown",
+			Scope: "[data-cui-widget]:not([hidden]) [data-fui-lightbox-viewport]:focus",
+			Keys:  []string{"Enter"},
+		},
 	),
 )
 

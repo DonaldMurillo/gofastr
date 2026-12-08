@@ -139,6 +139,8 @@ document.addEventListener('click', function (e) {
 });
 document.getElementById('viewer').innerHTML =
   '<div data-cui-comp="ui-lightbox" data-fui-lightbox="viewer" data-fui-lightbox-nav="true">' +
+  '<div id="zoom-viewport" data-fui-lightbox-viewport tabindex="0">' +
+  '<img id="zoom-image" data-fui-lightbox-image width="200" height="200" src="data:image/gif;base64,R0lGODlhAQABAAAAACw="></div>' +
   '<button id="next" type="button" data-fui-lightbox-next>Next</button></div>';
 </script>
 </body></html>`)
@@ -172,12 +174,27 @@ document.getElementById('viewer').innerHTML =
 	if !prevented {
 		t.Fatal("lightbox navigation click was not prevented synchronously while the module was loading")
 	}
+	var enterPrevention []bool
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(`['next', 'zoom-viewport'].map(id => {
+		const target = document.getElementById(id);
+		target.focus();
+		const event = new KeyboardEvent('keydown', {key: 'Enter', bubbles: true, cancelable: true});
+		target.dispatchEvent(event);
+		return event.defaultPrevented;
+	})`, &enterPrevention)); err != nil {
+		t.Fatalf("chromedp cold-cache Enter: %v", err)
+	}
+	if len(enterPrevention) != 2 || enterPrevention[0] || !enterPrevention[1] {
+		t.Fatalf("cold-cache Enter prevented = %v for Next and viewport, want [false true]", enterPrevention)
+	}
 
 	releaseModule()
 	if err := chromedp.Do(ctx,
 		chromedp.Poll[chromedp.Void](`!!(window.__gofastr&&window.__gofastr.loadedModules&&window.__gofastr.loadedModules.lightbox)`,
 			chromedp.WithPollingTimeout(5*time.Second), chromedp.WithPollingInterval(25*time.Millisecond)),
 		chromedp.Poll[chromedp.Void](`window.__lbCall === 'viewer:two.jpg'`,
+			chromedp.WithPollingTimeout(5*time.Second), chromedp.WithPollingInterval(25*time.Millisecond)),
+		chromedp.Poll[chromedp.Void](`document.getElementById('zoom-image').hasAttribute('data-fui-zoomed')`,
 			chromedp.WithPollingTimeout(5*time.Second), chromedp.WithPollingInterval(25*time.Millisecond)),
 		chromedp.Evaluate[chromedp.Void](`document.getElementById('next').click()`),
 		chromedp.Poll[chromedp.Void](`window.__lbCallCount === 2`,

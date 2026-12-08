@@ -72,18 +72,10 @@ func TestE2E_LightboxSkipsModifiedArrows(t *testing.T) {
 }
 
 func TestE2E_LightboxStepResetsZoom(t *testing.T) {
-	body := render.HTML(`<div data-cui-widget="lb">
-  <div data-cui-comp="ui-lightbox" data-fui-lightbox="lb" data-fui-lightbox-nav="true">
-    <figure class="fui-lightbox__figure">
-      <div class="fui-lightbox__viewport" data-fui-lightbox-viewport tabindex="0">
-        <img class="fui-lightbox__full" data-fui-lightbox-image src="data:image/gif;base64,R0lGODlhAQABAAAAACw=" alt="" width="200" height="200">
-      </div>
-    </figure>
-    <button data-fui-lightbox-prev>prev</button><button id="lightbox-next" data-fui-lightbox-next>next</button>
-  </div>
-</div>
+	def := ui.Lightbox(ui.LightboxConfig{Name: "lb", NavArrows: true}).Build()
+	body := render.Join(render.HTML(`<div data-cui-widget="lb">`), def.Slots[0].Component.Render(), render.HTML(`</div>
 <a data-fui-lightbox-group="g" data-cui-deeplink="src=1.jpg&group=g">1</a>
-<a data-fui-lightbox-group="g" data-cui-deeplink="src=2.jpg&group=g">2</a>`)
+<a data-fui-lightbox-group="g" data-cui-deeplink="src=2.jpg&group=g">2</a>`))
 	srv := themeTestPageWithHead(t, "<style>"+ui.ComponentCSS(body, style.DefaultTheme())+"</style>", string(body))
 	ctx := moduleTestCtxURL(t, srv.URL)
 	if !pollJS(ctx, moduleLoaded("lightbox")+" && "+moduleLoaded("widgets")) {
@@ -100,6 +92,20 @@ func TestE2E_LightboxStepResetsZoom(t *testing.T) {
 
 		const viewport = document.querySelector('[data-fui-lightbox-viewport]');
 		const img = viewport.firstElementChild;
+		img.src = 'data:image/gif;base64,R0lGODlhAQABAAAAACw=';
+		img.width = img.height = 200;
+		viewport.focus();
+		if (document.activeElement !== viewport) throw new Error('the viewport did not take focus');
+		const enter = (repeat = false) => viewport.dispatchEvent(new KeyboardEvent('keydown', {
+			key: 'Enter', repeat, bubbles: true, cancelable: true,
+		}));
+		enter();
+		if (!img.hasAttribute('data-fui-zoomed')) throw new Error('Enter did not zoom');
+		enter(true);
+		if (!img.hasAttribute('data-fui-zoomed')) throw new Error('repeated Enter reset zoom');
+		enter();
+		if (img.hasAttribute('data-fui-zoomed')) throw new Error('second Enter did not reset zoom');
+
 		const bounds = viewport.getBoundingClientRect();
 		const touch = (id, x) => new Touch({identifier: id, target: img, clientX: bounds.left + x, clientY: bounds.top + 65});
 		const send = (type, touches, changedTouches = touches) => img.dispatchEvent(new TouchEvent(type, {
@@ -139,7 +145,7 @@ func TestE2E_LightboxStepResetsZoom(t *testing.T) {
 	if !pollJS(ctx, `window.steppedTo === undefined && document.querySelector('[data-fui-lightbox-viewport]').scrollLeft > 50`) {
 		t.Fatal("right arrow did not pan the focused zoomed viewport")
 	}
-	if err := chromedp.Do(ctx, chromedp.Click(chromedp.ID("lightbox-next"))); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`document.querySelector('[data-fui-lightbox-next]').click()`)); err != nil {
 		t.Fatal(err)
 	}
 	if !pollJS(ctx, `(() => {
