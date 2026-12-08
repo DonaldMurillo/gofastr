@@ -18,7 +18,7 @@ middleware.SecurityHeaders(middleware.SecurityHeadersConfig{})
 middleware.Timeout(30 * time.Second)
 ```
 
-When enabled, `WithI18n` sits between `RequestID` and `SecurityHeaders`, and `WithIdempotency` mounts innermost via `router.UseInner` (after your auth and tenant middleware).
+When enabled, `WithI18n` sits between `RequestID` and `SecurityHeaders`, and `WithIdempotency` mounts innermost via `router.UseInner` (after your auth and tenant middleware). A declared [deploy shape](deploy.md#deploy-shape-check-the-setup-against-the-host) refuses its default in-memory store on more than 1 replica, where a retry that reaches another replica runs twice, and warns on a host that scales to zero (see [Idempotency](idempotency.md)).
 
 - **`Recovery`** catches panics and responds with `500` (`Cache-Control: no-store`, stripping handler representation headers like `ETag` or `Content-Type` so a panicking asset handler is never cached as the asset). If a panic occurs after headers/bytes were already sent, it logs the stack and closes the connection so error text is never appended to a `200` body.
 - **`RequestID`** generates or echoes `X-Request-ID` so downstream logs share a trace ID.

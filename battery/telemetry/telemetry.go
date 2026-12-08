@@ -17,6 +17,7 @@ import (
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 
 	"github.com/DonaldMurillo/gofastr/battery/log"
+	"github.com/DonaldMurillo/gofastr/core/deploy"
 	"github.com/DonaldMurillo/gofastr/framework"
 	itel "github.com/DonaldMurillo/gofastr/internal/telemetry"
 	"github.com/DonaldMurillo/gofastr/internal/telemetry/otelspan"
@@ -90,6 +91,7 @@ type Plugin struct {
 	alerts        atomic.Pointer[itel.Alerts]
 	heartbeat     *url.URL
 	heartbeatDown bool
+	dir           string
 	run           context.Context
 	inited        atomic.Bool
 	notifyTimeout time.Duration
@@ -130,6 +132,7 @@ func (p *Plugin) Init(app *framework.App) error {
 			return fmt.Errorf("telemetry: %w", err)
 		}
 	}
+	p.dir = dir
 	cfg, err := itel.Config{
 		Dir: dir, Retention: p.cfg.Retention, MaxDiskBytes: p.cfg.MaxDiskBytes,
 		SampleRate: p.cfg.SampleRate, KeepNoOrdinary: p.cfg.KeepNoOrdinary,
@@ -291,3 +294,34 @@ func (s spanProcessor) OnEnd(span sdktrace.ReadOnlySpan) {
 
 func (spanProcessor) Shutdown(context.Context) error   { return nil }
 func (spanProcessor) ForceFlush(context.Context) error { return nil }
+
+// CheckDeployShape warns where telemetry's files, alerts or heartbeat do
+// not fit the shape. Each warning only loses history or adds noise.
+func (p *Plugin) CheckDeployShape(shape deploy.Shape) []deploy.Finding {
+	var out []deploy.Finding
+	if shape.Disk == deploy.Ephemeral {
+		out = append(out, deploy.Finding{
+			Problem: "Telemetry keeps traces, logs and stats in " + p.dir + ", which an ephemeral disk loses on every redeploy.",
+			Fix:     "Set telemetry.Config.Dir to a persistent volume and declare the disk persistent, or accept that history starts over at each deploy.",
+		})
+	}
+	if shape.Replicated() && shape.Disk == deploy.Shared {
+		out = append(out, deploy.Finding{
+			Problem: "If " + p.dir + " is on the shared disk, every replica writes and seals the same telemetry day files.",
+			Fix:     "Give each replica its own telemetry.Config.Dir.",
+		})
+	}
+	if shape.Replicated() && !p.cfg.NoAlerts {
+		out = append(out, deploy.Finding{
+			Problem: fmt.Sprintf("Each of the %d replicas checks telemetry alerts against its own share of the traffic and notifies on its own.", shape.Replicas),
+			Fix:     "Set NoAlerts on all but one replica, or alert from a tool that reads every replica.",
+		})
+	}
+	if shape.ScaleToZero && p.heartbeat != nil {
+		out = append(out, deploy.Finding{
+			Problem: "The telemetry heartbeat stops while the host has the app stopped, so the monitor reports an outage.",
+			Fix:     "Drop Heartbeat, or keep one copy running.",
+		})
+	}
+	return out
+}

@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/battery/webhook"
+	"github.com/DonaldMurillo/gofastr/core/deploy"
 	"github.com/DonaldMurillo/gofastr/core/handler"
 	"github.com/DonaldMurillo/gofastr/core/router"
 	"github.com/DonaldMurillo/gofastr/core/textsafe"
@@ -311,4 +312,9 @@ func newSecret() (string, error) {
 		return "", err
 	}
 	return "whsec_" + base64.RawURLEncoding.EncodeToString(b), nil
+}
+
+// CheckDeployShape asks the webhook manager.
+func (a *API) CheckDeployShape(shape deploy.Shape) []deploy.Finding {
+	return a.cfg.Manager.CheckDeployShape(shape)
 }

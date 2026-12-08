@@ -7,6 +7,10 @@ code:
 docs:
   - framework/docs/content/semantic-search.md
 invariants:
+  - id: local-index-judges-the-deploy-shape
+    rule: An index on a store no replica shares warns on more than one replica, on an ephemeral disk with a Path, on more than one replica sharing a disk with a Path (the replicas would open one index), and on a host that scales to zero without one.
+    enforced_by:
+      - test: battery/semantic.TestIndexDeployShapeWarnings
   - id: open-fails-closed
     rule: Open errors without an Embedder, on ReadOnly without Path, on Path over a store that cannot snapshot, on Keyword over a store that cannot list chunks, and on a MemoryKeyword over a store other processes share.
     enforced_by:

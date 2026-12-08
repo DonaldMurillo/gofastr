@@ -56,6 +56,8 @@ Evaluation order:
 - `NewMemoryStore()` — in-process concurrent map.
 - `NewSQLStore(db, opts...)` — SQLite/Postgres table (`feature_flags`), implements `MutableStore` for `battery/admin`, and registers automatically with `App.ExportData` and `App.EraseUserData` (scrubbing erased user IDs from `users` allowlists — see [Data export](data-export.md#registering-an-eraser)).
 
+A flag changed while the app runs on the default in-memory store changes on one replica only. A declared [deploy shape](deploy.md#deploy-shape-check-the-setup-against-the-host) of more than 1 replica warns when `app.Flags()` ran before boot; a store that `Flags` builds first inside a handler is not checked. Back the flags with `featureflag.NewSQLStore` through `app.SetFlagStore`.
+
 ## Common mistakes
 
 - **Using feature flags as access control:** flags are for rollouts, not security boundaries (FNV-1a is not adversary-resistant). Use `framework/access` for permissions.

@@ -8,6 +8,10 @@ docs:
   - framework/docs/content/hooks-and-transactions.md
   - framework/docs/content/embed.md
 invariants:
+  - id: cursor-key-from-the-secret
+    rule: With an app secret NewApp gives the MCP server a list-cursor key derived from it.
+    enforced_by:
+      - test: framework.TestMCPCursorKeyFollowsTheAppSecret
   - id: secret-length-floor
     rule: WithSecret and WithSecretRotation panic on a current or previous secret shorter than 32 characters.
     enforced_by:

@@ -230,11 +230,17 @@ Hosts differ in three ways that change how an app must be set up: how many copie
 
 ```bash
 export GOFASTR_REPLICAS=2          # copies that run at once
-export GOFASTR_DISK=ephemeral      # or persistent: a server's disk or a mounted volume
+export GOFASTR_DISK=ephemeral      # persistent, shared or ephemeral
 export GOFASTR_SCALE_TO_ZERO=true  # the host stops the app while it is idle
 ```
 
 On a platform, set them in its environment settings or `.env`.
+
+`GOFASTR_DISK` takes three values:
+
+- `persistent`: the files survive a redeploy, and each replica has its own disk (a server's disk, or a volume mounted on one replica).
+- `shared`: persistent, and every replica mounts the same volume.
+- `ephemeral`: the files are wiped on a redeploy (a container's own filesystem).
 
 `GOFASTR_REPLICAS=0` or unset leaves the count undeclared. Each process declares the count of its own kind: a single `GOFASTR_ROLE=worker` process next to 3 serve replicas sets `GOFASTR_REPLICAS=1`, or its cron is refused.
 
@@ -252,19 +258,127 @@ framework.Main(app, ":8080")
 
 The app checks its database against the shape before migrations, and the rest of its setup after every plugin and battery `Init`, which can add cron jobs or replace stores. A refusal stops the boot with an error that names each problem and its fix, so `./app migrate` in a pre-deploy step fails before the new release goes live. A warning is logged and the boot goes on. An app that declares no shape is not checked.
 
+A refusal means the setup is wrong on that shape:
+
+- a feature fails when its requests reach different replicas or cross a redeploy: a signed-in session, a setup wizard's token, an AutoCert challenge, two peers in one call;
+- a record the app saved is missing on another replica, such as an upload, a task or a webhook subscription;
+- a security check is weaker than configured, such as a nonce that can be spent again or a retried write that runs twice;
+- work runs once per replica instead of once, such as a cron job;
+- or work the app accepted is lost on a routine event of the shape (a redeploy of an ephemeral disk, a stop on a host that scales to zero) and no one is told, such as a queued job or a saved upload.
+
+A warning means it works worse, for example:
+
+- a limit is looser;
+- a value stays stale until it expires or the app restarts, such as a cached value, a flag or a module toggle;
+- a search index, a live update or a job reaches only one replica, and the data it comes from is still saved;
+- history is lost;
+- or state in progress is lost where the user sees it and can do it again, such as a session at a stop, a setup wizard's progress, an MCP list page after the first or an A2A task at a stop.
+
+An in-memory SQLite database on a host that scales to zero is warned: an app that keeps its database in memory has chosen to lose it at a stop.
+
+### What is checked
+
+"Replicas" below means more than 1 replica.
+
+**Database, secrets and the app's own state**
+
 | Setup | Shape | Result |
 | --- | --- | --- |
-| SQLite database (file or in-memory) | more than 1 replica | refused: each copy has its own data |
+| SQLite database (file or in-memory) | replicas | refused: each copy has its own data, even on a shared disk |
 | SQLite database | ephemeral disk | refused: the data is lost on redeploy |
 | In-memory SQLite database | scales to zero | warning: the data is lost at each stop |
-| A mounted UI host (`uihost`) with no `GOFASTR_SECRET` or `WithSecret`, outside `GOFASTR_ROLE=worker` | more than 1 replica | refused: sessions signed on one replica fail on the others |
-| `AddCron` scheduler without `WithLeaderElection`, in a process that runs workers | more than 1 replica | refused: each job runs once per replica |
-| `battery/auth` with any in-memory store (sessions, 2FA, passkeys, link and code tokens), `AllowInMemoryStores` or not, outside `GOFASTR_ROLE=worker` | more than 1 replica | refused: users are signed out, lose 2FA or get invalid links on another replica |
-| `battery/auth` with any in-memory store | scales to zero | warning: the stores are emptied at each stop |
-| No `WithFanout` | more than 1 replica | warning: SSE push reaches only the browsers on the replica that sent it |
-| `AddCron` scheduler | scales to zero | warning: jobs do not fire while the app is stopped |
+| A mounted UI host (`uihost`) with no `GOFASTR_SECRET` or `WithSecret`, outside `GOFASTR_ROLE=worker` | replicas | refused: sessions signed on one replica fail on the others |
+| `WithMCP` with no app secret | replicas | warning: an MCP list page after the first fails on another replica. With a secret every replica signs list cursors with the same key. |
+| No `WithFanout` | replicas | warning: SSE push reaches only the browsers on the replica that sent it |
+| `WithGrantStore` without `WithFanout` | replicas | refused: a revoked permission stays live on the other replicas until they restart |
+| Registered modules without `WithDB` | replicas | refused: each replica has its own module toggles |
+| Registered modules with `WithDB` but no `WithFanout` | replicas | warning: a toggle reaches the other replicas when they restart |
+| `WithIdempotency` without `IdempotencyConfig.Store` | replicas | refused: a retry that reaches another replica runs the write again |
+| `WithIdempotency` without `IdempotencyConfig.Store` | scales to zero | warning: a retry after a stop runs the write again |
+| `app.Flags()` called before boot, on the default in-memory store | replicas | warning: a flag changed while the app runs changes on one replica |
+| `WithA2A` with no `WithDB` and no `A2AConfig.Store` | replicas | refused: a task is unknown on the other replicas |
+| `WithA2A` with no `WithDB` and no `A2AConfig.Store` | scales to zero | warning: tasks are lost at each stop |
+| An embed host on `embed.NewMemoryBurnStore` | replicas | refused: a nonce spent on one replica can be spent again on another |
+| `WithSetup` that would serve the setup wizard | replicas | refused: the wizard's token and progress live in one process |
+| `WithSetup` that would serve the setup wizard | scales to zero | warning: progress is lost if the app stops before setup ends |
+| TLS `AutoCert` | replicas | refused: each replica orders its own certificate, and a challenge sent to another replica fails |
+| TLS `AutoCert` | ephemeral disk | refused: every redeploy orders new certificates and soon hits the issuer's rate limit |
+| TLS `LocalCA` | replicas or ephemeral disk | warning: devices must trust a new CA for each replica or redeploy |
 
-A plugin or battery adds its own checks by implementing `framework.DeployShapeChecker`. A component the app sets up without registering it, as `authMgr.Init(app)` does, is added with `app.AddDeployShapeChecker(c)`. A checker that panics fails the boot with an error that names it.
+**Files, jobs and caches**
+
+| Setup | Shape | Result |
+| --- | --- | --- |
+| `WithFileStorage(upload.NewLocalStorage(...))` | replicas, unless the disk is `shared` | refused: an upload saved on one replica is missing on the others |
+| `WithFileStorage(upload.NewLocalStorage(...))` | ephemeral disk | refused: uploads are lost on redeploy |
+| `WithFileStorage(storage.NewMemoryStorage())` | replicas or scales to zero | refused |
+| `AddCron` scheduler without `WithLeaderElection`, in a process that runs workers | replicas | refused: each job runs once per replica |
+| `AddCron` scheduler | scales to zero | warning: jobs do not fire while the app is stopped |
+| `AddQueue(queue.NewScheduler(...))`, in a process that runs workers | replicas | refused: each schedule queues its job once per replica. `queue.NewDurableScheduler` holds a lease. |
+| `AddQueue(queue.NewScheduler(...))` | scales to zero | warning |
+| `queue.NewMemoryQueue`, when the app holds it (`AddQueue`, the admin battery, a `Scheduler`, `AddDeployShapeChecker`) | scales to zero | refused: queued jobs are lost at each stop |
+| `queue.NewMemoryQueue`, when the app holds it | replicas | warning: a job runs only on the replica that queued it |
+| `search.NewMemory` in the search battery | replicas or scales to zero | warning: each replica finds only what was indexed through it, and a stop loses the index |
+| `cache.NewMemoryCache`, when the app holds it (the cache battery, `AddDeployShapeChecker`) | replicas | warning: a `Delete` reaches one replica; the others serve the old value until it expires |
+| `ratelimit.NewLimiter` without `Config.Store`, added with `AddDeployShapeChecker` | replicas or scales to zero | warning: each replica admits the full budget |
+
+**Batteries**
+
+| Setup | Shape | Result |
+| --- | --- | --- |
+| `battery/auth` with any in-memory store (sessions, 2FA, passkeys, link and code tokens), `AllowInMemoryStores` or not, outside `GOFASTR_ROLE=worker` | replicas | refused: users are signed out, lose 2FA or get invalid links on another replica |
+| `battery/auth` with any in-memory store | scales to zero | warning: the stores are emptied at each stop |
+| `battery/auth` rate limiters without a `Store` | replicas or scales to zero | warning, naming each limiter: a guesser gets as many tries per replica |
+| `auth.OAuth2Plugin` with no `StateSecret` | replicas | refused: a sign-in started on one replica fails its callback on another |
+| `auth.OAuth2Plugin` with no `StateSecret` | scales to zero | warning: a sign-in under way at a stop fails its callback |
+| `webhook.NewMemoryStore` or `webhook.NewMemoryInboundStore` | replicas or scales to zero | refused: subscribers, retries and envelopes stay in one process |
+| `rtc.Signaler` without `WithFanout` | replicas | refused: peers in one room on different replicas never meet |
+| `semantic` index not on `semantic.NewPgVector` | replicas | warning: a document added through one replica is not found through another |
+| `semantic` index | ephemeral disk with `Options.Path`, or scales to zero without it | warning: the index is lost |
+| `semantic` index with `Options.Path` | replicas on a `shared` disk | warning: if the path is on the shared disk, the second replica fails with `ErrIndexLocked` |
+| `battery/log` default file sink with the console off | ephemeral disk | warning: logs are lost and the host's log view is empty |
+| `battery/log` default file sink | replicas on a `shared` disk | warning: if the file is on the shared disk, every replica appends to and rotates it |
+| `battery/telemetry` | ephemeral disk | warning: history is lost on redeploy |
+| `battery/telemetry` | replicas on a `shared` disk | warning: if `Config.Dir` is on the shared disk, every replica writes the same day files |
+| `battery/telemetry` with alerts on | replicas | warning: each replica alerts on its own share of traffic |
+| `battery/telemetry` with `Heartbeat` | scales to zero | warning: the monitor reports an outage while the app is stopped |
+
+[Scaling](scaling.md) lists the per-process state the check cannot see.
+
+### How a component is checked
+
+A type that keeps state in one process or on the local disk says how it fits a shape: it implements `CheckDeployShape`. The types are in `core/deploy`, so a package below the framework can implement it; `framework.DeployShape`, `framework.DeployFinding` and `framework.DeployShapeChecker` are the same types.
+
+The app asks:
+
+1. every registered plugin and battery that implements it;
+2. every mounted component (`app.Mount`);
+3. the values it holds: file storage, the flag, idempotency and A2A stores, the mounted embed host, and each queue given to `AddQueue`;
+4. each checker added with `app.AddDeployShapeChecker(c)`.
+
+A `GOFASTR_ROLE=worker` process answers only `/healthz` and `/readyz`, so it skips mounted components, the embed host and the idempotency and A2A stores. It still asks file storage, the flag store and the queues, which jobs use.
+
+A component that holds another asks it in turn: the cache battery asks its cache, the search battery its backend, a `queue.Scheduler` its queues, the admin battery its queues, the webhook API its manager, the auth manager its plugins. A holder of your own calls `deploy.Ask(v, shape)`, which skips a value that is not a checker or is a nil pointer (`deploy.NilPointer`). A checker held in two places is asked once, and a finding equal to an earlier one is reported once.
+
+The `WithSetup` wizard is judged only in a process that serves it: `./app migrate`, a static export and a `GOFASTR_ROLE=worker` process skip it.
+
+The flag store is checked when the app has one at boot. `app.Flags()` called first inside a handler builds the default store after the check, so that store is not checked. A checker that panics fails the boot with an error that names it.
+
+A component wired by hand in `OnStart` is not held by the app, so add it:
+
+<!-- gofastr:compile
+import "context"
+import "github.com/DonaldMurillo/gofastr/battery/queue"
+import "github.com/DonaldMurillo/gofastr/framework"
+var app *framework.App
+-->
+```go
+q := queue.NewMemoryQueue(4)
+app.AddDeployShapeChecker(q)
+app.OnStart(func(context.Context) error { q.Start(); return nil })
+```
+
+A component of your own implements the method:
 
 <!-- gofastr:compile
 import "github.com/DonaldMurillo/gofastr/framework"
@@ -280,6 +394,43 @@ func (u *uploads) CheckDeployShape(s framework.DeployShape) []framework.DeployFi
 		Problem: "Uploads on the local disk are lost on every redeploy.",
 		Fix:     "Store uploads in S3-compatible storage.",
 	}}
+}
+```
+
+Test it with `core/deploy/deploytest`. `Run` fails unless the findings for each shape have exactly the verdicts listed, in order, and each has a problem and a fix:
+
+<!-- gofastr:compile
+import "testing"
+import "github.com/DonaldMurillo/gofastr/core/deploy"
+import "github.com/DonaldMurillo/gofastr/core/deploy/deploytest"
+type uploads struct{ local bool }
+func (u *uploads) CheckDeployShape(deploy.Shape) []deploy.Finding { return nil }
+-->
+```go
+func TestUploadsDeployShape(t *testing.T) {
+	deploytest.Run(t, &uploads{local: true}, []deploytest.Case{
+		{Shape: deploy.Shape{Replicas: 1, Disk: deploy.Persistent}, Want: nil},
+		{Shape: deploy.Shape{Replicas: 1, Disk: deploy.Ephemeral}, Want: []string{deploytest.Refuse}},
+	})
+}
+```
+
+`deploytest.Grid(replicas, scaleToZero, both)` builds the four cases a store kept in memory is judged on: 1 replica on an ephemeral disk, which must fit, then 2 replicas, 1 replica that scales to zero, and 2 that scale to zero, with the verdicts for each:
+
+<!-- gofastr:compile
+import "testing"
+import "github.com/DonaldMurillo/gofastr/core/deploy"
+import "github.com/DonaldMurillo/gofastr/core/deploy/deploytest"
+type store struct{}
+func (s *store) CheckDeployShape(deploy.Shape) []deploy.Finding { return nil }
+-->
+```go
+func TestStoreDeployShape(t *testing.T) {
+	deploytest.Run(t, &store{}, deploytest.Grid(
+		[]string{deploytest.Refuse},
+		[]string{deploytest.Warn},
+		[]string{deploytest.Refuse, deploytest.Warn},
+	))
 }
 ```
 

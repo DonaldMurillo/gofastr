@@ -327,7 +327,6 @@
 17 battery/log/file.go (*fileSink).rotateLocked
 19 battery/log/file_mode_security_test.go TestFileSinkTightensExistingLooseFile
 29 battery/log/invisible_security_test.go TestAccessInvisibleCharsScrubbed
-18 battery/log/log.go (*Plugin).Init
 23 battery/log/log.go (*fanoutHandler).Handle
 57 battery/log/mcp.go (*Plugin).toolFilter
 24 battery/log/rotation_index_test.go TestRotationTreatsZeroPaddedBackupsAsForeign
@@ -1661,7 +1660,6 @@
 22 framework/app.go (*App).shutdown
 30 framework/app.go (*App).validateEntityRegistration
 27 framework/app.go DefaultMiddleware
-84 framework/app.go NewApp
 45 framework/app_security_test.go TestDevMCPRefusesExposedStartLive
 21 framework/app_serve_test.go TestServeClosesTheListenerOnce
 32 framework/app_shutdown_test.go TestShutdownBoundsAccessFanoutStop

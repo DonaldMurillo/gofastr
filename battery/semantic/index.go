@@ -13,6 +13,7 @@ import (
 	"sync/atomic"
 
 	"github.com/DonaldMurillo/gofastr/core/datexport"
+	"github.com/DonaldMurillo/gofastr/core/deploy"
 	"github.com/DonaldMurillo/gofastr/core/textsafe"
 	"github.com/DonaldMurillo/gofastr/internal/atomicfile"
 )
@@ -864,4 +865,40 @@ func (i *index) keywordSearch(ctx context.Context, text string, top int) (out []
 		}
 	}()
 	return i.keyword.Search(ctx, text, top)
+}
+
+// CheckDeployShape warns when the index lives in this process or on its
+// disk: replicas search their own copies, an ephemeral disk loses the
+// snapshot, and a host that stops the app loses an index kept in memory.
+func (ix *index) CheckDeployShape(shape deploy.Shape) []deploy.Finding {
+	if _, shared := ix.store.(sharedStore); shared {
+		return nil
+	}
+	fix := "Use semantic.NewPgVector, which every replica shares."
+	var out []deploy.Finding
+	if shape.Replicated() {
+		out = append(out, deploy.Finding{
+			Problem: fmt.Sprintf("Each of the %d replicas keeps its own semantic index, so a document added through one is not found through the others.", shape.Replicas),
+			Fix:     fix,
+		})
+	}
+	if ix.path != "" && shape.Disk == deploy.Ephemeral {
+		out = append(out, deploy.Finding{
+			Problem: "The semantic index snapshot in " + ix.path + " is lost on every redeploy of an ephemeral disk.",
+			Fix:     fix + " Or put Options.Path on a persistent volume and declare the disk persistent.",
+		})
+	}
+	if ix.path != "" && shape.Replicated() && shape.Disk == deploy.Shared {
+		out = append(out, deploy.Finding{
+			Problem: "If " + ix.path + " is on the shared disk, the replicas open one index: the second fails with ErrIndexLocked, or, where the file system ignores the lock, two of them write one log.",
+			Fix:     fix + " Or give each replica its own Options.Path.",
+		})
+	}
+	if ix.path == "" && shape.ScaleToZero {
+		out = append(out, deploy.Finding{
+			Problem: "The semantic index lives in memory and is lost each time the host stops the idle app.",
+			Fix:     fix + " Or set Options.Path on a persistent disk.",
+		})
+	}
+	return out
 }

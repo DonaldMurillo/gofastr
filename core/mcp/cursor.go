@@ -60,6 +60,15 @@ func (s *Server) decodeListCursor(method, cursor string) (int, error) {
 	return p.Offset, nil
 }
 
+// SetCursorSecret sets the key that signs list cursors. Every replica must
+// share it, or a page cursor one replica issued fails on another; unset,
+// the server picks a random key on first use.
+func (s *Server) SetCursorSecret(key []byte) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.cursorSecret = append([]byte(nil), key...)
+}
+
 func (s *Server) cursorKey() []byte {
 	s.mu.Lock()
 	defer s.mu.Unlock()

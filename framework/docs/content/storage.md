@@ -69,7 +69,7 @@ Key safety guarantees across both local and S3 backends:
 
 ## Common mistakes
 
-- **Using `LocalStorage` across multiple replicas without a shared volume:** uploads on replica A 404 from replica B; move to `S3Storage`.
+- **Using `LocalStorage` across multiple replicas without a shared volume:** uploads on replica A 404 from replica B; move to `S3Storage`, or mount one volume on every replica and declare `GOFASTR_DISK=shared`. A declared [deploy shape](deploy.md#deploy-shape-check-the-setup-against-the-host) refuses `LocalStorage` given to `WithFileStorage` on replicas that do not share a disk and on an ephemeral disk, and `MemoryStorage` on replicas or a host that scales to zero.
 - **Constructing `NewS3Storage` without `WithS3Client`:** the constructor does not dial; the first operation fails until a client is supplied.
 - **Streaming large S3 objects through Go instead of using `WithPresigner`:** `S3Storage` declines `RangeGetter`; use presigned URLs for big files.
 - **Forgetting `store.Close()` on `LocalStorage`:** releases pinned `os.Root` directory handles cleanly (especially important on Windows).

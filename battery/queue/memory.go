@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/core/datexport"
+	"github.com/DonaldMurillo/gofastr/core/deploy"
 )
 
 const defaultHandlerTimeout = 30 * time.Second
@@ -748,4 +749,25 @@ func (q *MemoryQueue) Close() error {
 		q.logger.Warn("queue: closed with jobs not yet due; dropped", "count", held)
 	}
 	return nil
+}
+
+// CheckDeployShape refuses a host that stops the app, which loses every
+// queued job, and warns on replicas, where a job runs only on the replica
+// that queued it.
+func (q *MemoryQueue) CheckDeployShape(shape deploy.Shape) []deploy.Finding {
+	var out []deploy.Finding
+	if shape.ScaleToZero {
+		out = append(out, deploy.Finding{
+			Refuse:  true,
+			Problem: "MemoryQueue loses every queued job each time the host stops the idle app.",
+			Fix:     "Use queue.NewDBQueue.",
+		})
+	}
+	if shape.Replicated() {
+		out = append(out, deploy.Finding{
+			Problem: "MemoryQueue runs a job only on the replica that queued it, lists only that replica's jobs, and deduplicates a UniqueKey per replica, so the same unique job queued on two replicas runs twice.",
+			Fix:     "Use queue.NewDBQueue.",
+		})
+	}
+	return out
 }

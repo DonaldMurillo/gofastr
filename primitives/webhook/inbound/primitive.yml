@@ -19,6 +19,10 @@ twins:
       - path: battery/webhook/inbound_sql.go
         note: MarkEnvelopeProcessing and UpdateEnvelope, with status <> processed in the WHERE clause.
 invariants:
+  - id: memory-inbound-store-judges-the-deploy-shape
+    rule: MemoryInboundStore refuses more than one replica and a host that scales to zero.
+    enforced_by:
+      - test: battery/webhook.TestManagerAsksItsStoresAboutTheDeployShape
   - id: verify-before-persist
     rule: IngestHandler caps the body at MaxBodyBytes (413 past it) and verifies before anything persists, answering a failed check 401 with a generic body.
     enforced_by:

@@ -14,6 +14,7 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/battery/auth"
 	"github.com/DonaldMurillo/gofastr/battery/queue"
+	"github.com/DonaldMurillo/gofastr/core/deploy"
 	"github.com/DonaldMurillo/gofastr/core/i18n"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/core/router"
@@ -436,4 +437,14 @@ func (b *Battery) refuseBodyError(w http.ResponseWriter, r *http.Request, page s
 		return
 	}
 	b.refuse(w, r, page, http.StatusBadRequest, "bad-input")
+}
+
+// CheckDeployShape asks the Jobs page's queue and the bulk jobs' queue,
+// once when they are the same queue.
+func (b *Battery) CheckDeployShape(shape deploy.Shape) []deploy.Finding {
+	out := deploy.Ask(b.cfg.Queue, shape)
+	if b.cfg.BulkJobs != nil && !deploy.Same(b.cfg.BulkJobs.q, b.cfg.Queue) {
+		out = append(out, b.cfg.BulkJobs.CheckDeployShape(shape)...)
+	}
+	return out
 }

@@ -18,6 +18,10 @@ twins:
       - path: core/featureflag/sql.go
         note: SQLStore.
 invariants:
+  - id: memory-store-judges-the-deploy-shape
+    rule: MemoryStore warns on more than one replica, where a flag changed at runtime changes on one replica only.
+    enforced_by:
+      - test: core/featureflag.TestMemoryStoreDeployShape
   - id: one-flag-check
     rule: MemoryStore.Set and SQLStore.Set check a flag only through checkFlag, which refuses an empty key or a malformed Users entry and clamps Rollout to 0..100.
     enforced_by:
