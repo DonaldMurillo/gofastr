@@ -141,6 +141,41 @@ func TestMCPCursorKeyFollowsTheAppSecret(t *testing.T) {
 	}
 }
 
+// A worker answers only /healthz and /readyz, so the stores that serve
+// requests (idempotency, A2A, the embed host, mounted components) are not
+// judged there; the stores a job can use still are.
+func TestDeployShapeWorkerSkipsRequestStores(t *testing.T) {
+	clearShapeEnv(t)
+	base := []AppOption{WithDeployShape(DeployShape{Replicas: 2}), WithSecret(shapeTestSecret), WithRole(RoleWorker)}
+	cases := []struct {
+		tag   string
+		opts  []AppOption
+		then  func(*testing.T, *App)
+		asked bool
+	}{
+		{tag: "idempotency", opts: []AppOption{WithIdempotency(middleware.IdempotencyConfig{Store: heldIdempotency{}})}},
+		{tag: "a2a", opts: []AppOption{WithA2A(A2AConfig{Store: heldA2A{}})}},
+		{tag: "embed burn store", then: func(t *testing.T, a *App) { a.Mount(&embedMountable{host: newTestEmbedHost(t)}) }},
+		{tag: "mounted", then: func(_ *testing.T, a *App) { a.Mount(&mountedChecker{}) }},
+		{tag: "storage", opts: []AppOption{WithFileStorage(heldStorage{})}, asked: true},
+		{tag: "flags", then: func(_ *testing.T, a *App) { a.SetFlagStore(heldFlags{}) }, asked: true},
+		{tag: "queue", then: func(_ *testing.T, a *App) { a.AddQueue(heldQueue{}) }, asked: true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.tag, func(t *testing.T) {
+			var logs bytes.Buffer
+			app := shapeApp(t, nil, &logs, append(append([]AppOption{}, base...), tc.opts...)...)
+			if tc.then != nil {
+				tc.then(t, app)
+			}
+			err := app.checkDeployShape(context.Background(), true)
+			if asked := err != nil && strings.Contains(err.Error(), tc.tag); asked != tc.asked {
+				t.Fatalf("worker asked %s = %v, want %v: %v", tc.tag, asked, tc.asked, err)
+			}
+		})
+	}
+}
+
 // The stores the framework builds by default are judged too, not only the
 // ones an app passes in.
 func TestDeployShapeJudgesDefaultStores(t *testing.T) {

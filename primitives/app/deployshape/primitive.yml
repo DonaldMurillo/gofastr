@@ -53,7 +53,7 @@ invariants:
       - test: framework.TestDeployShapeCron
       - test: framework.TestDeployShapeWarnsInMemorySQLiteScaledToZero
   - id: plugins-and-batteries-are-asked
-    rule: Every registered plugin, battery and component mounted with Mount that implements DeployShapeChecker is asked after Init, in that order, then every value the app holds (file storage, the flag store once Flags or SetFlagStore ran, the mounted embed host, the idempotency store, the A2A store WithA2A serves, each queue AddQueue runs in a process that runs workers), then every checker added with AddDeployShapeChecker; a checker held in two places is asked once (deploy.Same), two checkers whose == would panic count as different, a nil pointer is skipped, a finding equal to an earlier one (a part asked through its holder and on its own) is reported once, and the flag store is read under its lock.
+    rule: Every registered plugin, battery and component mounted with Mount that implements DeployShapeChecker is asked after Init, in that order, then every value the app holds (file storage, the flag store once Flags or SetFlagStore ran, the mounted embed host, the idempotency store, the A2A store WithA2A serves, each queue AddQueue runs in a process that runs workers), then every checker added with AddDeployShapeChecker; a GOFASTR_ROLE=worker process, which answers only /healthz and /readyz, skips mounted components, the embed host and the idempotency and A2A stores; a checker held in two places is asked once (deploy.Same), two checkers whose == would panic count as different, a nil pointer is skipped, a finding equal to an earlier one (a part asked through its holder and on its own) is reported once, and the flag store is read under its lock.
     enforced_by:
       - test: framework.TestDeployShapeAsksMountedComponents
       - test: framework.TestDeployShapeReportsAFindingOnce
@@ -62,6 +62,7 @@ invariants:
       - test: framework.TestDeployShapeJudgesDefaultStores
       - test: framework.TestDeployShapeAsksTheMountedEmbedHost
       - test: framework.TestDeployShapeServeRoleSkipsQueues
+      - test: framework.TestDeployShapeWorkerSkipsRequestStores
       - test: core/deploy.TestAsk
       - test: core/deploy.TestSame
       - test: framework.TestDeployShapeAsksPluginsAndBatteries

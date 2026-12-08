@@ -356,6 +356,8 @@ The app asks:
 3. the values it holds: file storage, the flag, idempotency and A2A stores, the mounted embed host, and each queue given to `AddQueue`;
 4. each checker added with `app.AddDeployShapeChecker(c)`.
 
+A `GOFASTR_ROLE=worker` process answers only `/healthz` and `/readyz`, so it skips mounted components, the embed host and the idempotency and A2A stores. It still asks file storage, the flag store and the queues, which jobs use.
+
 A component that holds another asks it in turn: the cache battery asks its cache, the search battery its backend, a `queue.Scheduler` its queues, the admin battery its queues, the webhook API its manager, the auth manager its plugins. A holder of your own calls `deploy.Ask(v, shape)`, which skips a value that is not a checker or is a nil pointer (`deploy.NilPointer`). A checker held in two places is asked once, and a finding equal to an earlier one is reported once.
 
 The `WithSetup` wizard is judged only in a process that serves it: `./app migrate`, a static export and a `GOFASTR_ROLE=worker` process skip it.

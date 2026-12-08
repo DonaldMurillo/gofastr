@@ -14,6 +14,10 @@ docs:
 on_change:
   - "A new or changed AppOption, App method or AppConfig field is exported API: document it in framework/docs/content and note a breaking change in upgrading.md."
 invariants:
+  - id: local-module-toggles-warned
+    rule: NewApp warns that module toggles stay local when it has a fanout but no database, and not when it has a database.
+    enforced_by:
+      - test: framework.TestMemoryModulesWarnWithFanout
   - id: every-file-has-an-owner
     rule: Every non-test Go file under framework/, core/, core-ui/, battery/, cmd/ and internal/, outside testdata, is in the code list of exactly one primitive chain.
     enforced_by:

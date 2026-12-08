@@ -14,6 +14,12 @@ docs:
 on_change:
   - A new Config field, sink option or MCP tool goes in log.md.
 invariants:
+  - id: mcp-follows-enable
+    rule: With EnableMCP the plugin registers its log_* MCP tools and keeps a ring sink for them; without it, it registers no tool and keeps no ring.
+    enforced_by:
+      - test: battery/log.TestMCPToolsRegistered
+      - test: battery/log.TestMCPToolsDisabledWhenNotEnabled
+      - test: battery/log.TestRingSinkOnlyWithMCP
   - id: console-follows-the-config
     rule: ConsoleOn adds the console sink, ConsoleOff never does, and ConsoleAuto (the zero value) adds it only when stderr takes colour, so NO_COLOR keeps it off; the deploy shape check reads the same decision.
     enforced_by:
