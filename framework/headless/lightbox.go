@@ -8,6 +8,7 @@ import (
 // Lightbox viewer parts.
 const (
 	PartFigure   Part = "figure"
+	PartViewport Part = "viewport"
 	PartImage    Part = "image"
 	PartCaption  Part = "caption"
 	PartToolbar  Part = "toolbar"
@@ -86,8 +87,15 @@ func LightboxViewer(p LightboxViewerProps, s Classes) render.HTML {
 		zoomAttr = "data-fui-lightbox-image"
 	}
 	img := Mark(Attrs(map[string]string{"alt": ""}), zoomAttr)
-	figKids = append(figKids,
-		b.El("img", PartImage, Merge(img, Bind{Signal: "src", Mode: "attr", Attr: "src"}.attrs())))
+	image := b.El("img", PartImage, Merge(img, Bind{Signal: "src", Mode: "attr", Attr: "src"}.attrs()))
+	if wired {
+		viewport := Attrs(map[string]string{
+			"role": "region", "aria-labelledby": p.Name + "-title", "tabindex": "0", "aria-keyshortcuts": "Enter",
+		})
+		//gofastr:allow(layerprefix) Wiring renders the framework lightbox module's scroll viewport
+		image = b.El("div", PartViewport, Mark(viewport, "data-fui-lightbox-viewport"), image)
+	}
+	figKids = append(figKids, image)
 	if p.Caption {
 		figKids = append(figKids,
 			b.El("figcaption", PartCaption, Bind{Signal: "caption"}.attrs()))
@@ -141,7 +149,7 @@ func LightboxViewer(p LightboxViewerProps, s Classes) render.HTML {
 func init() {
 	Register(Spec{
 		Name: "LightboxViewer",
-		Anatomy: []Part{PartRoot, PartVisuallyHidden, PartFigure, PartImage, PartCaption,
+		Anatomy: []Part{PartRoot, PartVisuallyHidden, PartFigure, PartViewport, PartImage, PartCaption,
 			PartToolbar, PartPrev, PartNext, PartDownload},
 		Hooks: []string{
 			"data-hui-lightbox",

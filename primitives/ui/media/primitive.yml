@@ -373,7 +373,8 @@ decisions:
         why: Headings would not bind to the text they introduce.
   - id: lightbox-image-owns-its-gestures
     date: 2026-11-23
-    status: accepted
+    status: superseded
+    superseded_by: lightbox-pans-in-a-scroll-viewport
     decision: The lightbox's full image keeps touch-action none at every zoom, so the pinch-zoom module's pointer events see a pinch from its first finger.
     rejected:
       - option: touch-action pan-x pan-y while the image is at 1x.
@@ -381,3 +382,7 @@ decisions:
       - option: Pan the zoomed image in a native scroll container.
         why: It is the better model, but it replaces the pinch, pan and double-tap module and can only be judged on a real touch device.
     revisit_if: The lightbox's zoom is rebuilt as a scroll container with native panning.
+  - id: lightbox-pans-in-a-scroll-viewport
+    date: 2026-12-08
+    status: accepted
+    decision: Zoom resizes the image around the gesture point inside a focusable native scroll viewport. One-finger touch motion and keyboard panning use browser scrolling. The module handles two-finger pinch and double-tap while the gallery's Prev, Next and Escape keep their existing behavior.
