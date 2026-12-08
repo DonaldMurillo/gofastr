@@ -2,9 +2,10 @@ package featureflag
 
 import (
 	"context"
-	"github.com/DonaldMurillo/gofastr/core/deploy"
 	"slices"
 	"sync"
+
+	"github.com/DonaldMurillo/gofastr/core/deploy"
 )
 
 // MemoryStore is the in-memory MutableStore.

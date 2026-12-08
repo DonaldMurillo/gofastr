@@ -3,11 +3,12 @@ package webhook
 import (
 	"context"
 	"fmt"
-	"github.com/DonaldMurillo/gofastr/core/deploy"
 	"slices"
 	"sort"
 	"sync"
 	"time"
+
+	"github.com/DonaldMurillo/gofastr/core/deploy"
 )
 
 // MemoryStore is the in-process Store, for single-instance apps and tests.

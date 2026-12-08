@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/DonaldMurillo/gofastr/core/deploy"
 	"log/slog"
 	"math"
 	"os"
@@ -14,6 +13,7 @@ import (
 	"sync/atomic"
 
 	"github.com/DonaldMurillo/gofastr/core/datexport"
+	"github.com/DonaldMurillo/gofastr/core/deploy"
 	"github.com/DonaldMurillo/gofastr/core/textsafe"
 	"github.com/DonaldMurillo/gofastr/internal/atomicfile"
 )
@@ -885,7 +885,13 @@ func (ix *index) CheckDeployShape(shape deploy.Shape) []deploy.Finding {
 	if ix.path != "" && shape.Disk == deploy.Ephemeral {
 		out = append(out, deploy.Finding{
 			Problem: "The semantic index snapshot in " + ix.path + " is lost on every redeploy of an ephemeral disk.",
-			Fix:     fix + " Or put Options.Path on a persistent volume.",
+			Fix:     fix + " Or put Options.Path on a persistent volume and declare the disk persistent.",
+		})
+	}
+	if ix.path != "" && shape.Replicated() && shape.Disk == deploy.Shared {
+		out = append(out, deploy.Finding{
+			Problem: "If " + ix.path + " is on the shared disk, the replicas open one index: the second fails with ErrIndexLocked, or, where the file system ignores the lock, two of them write one log.",
+			Fix:     fix + " Or give each replica its own Options.Path.",
 		})
 	}
 	if ix.path == "" && shape.ScaleToZero {

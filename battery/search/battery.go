@@ -4,6 +4,7 @@ import (
 	"context"
 	"io"
 
+	"github.com/DonaldMurillo/gofastr/core/deploy"
 	"github.com/DonaldMurillo/gofastr/framework"
 )
 
@@ -37,6 +38,11 @@ func (bat *Battery) OnStop(_ context.Context) error {
 		return c.Close()
 	}
 	return nil
+}
+
+// CheckDeployShape asks the backend.
+func (bat *Battery) CheckDeployShape(shape deploy.Shape) []deploy.Finding {
+	return deploy.Ask(bat.b, shape)
 }
 
 var _ framework.BatteryLifecycle = (*Battery)(nil)

@@ -73,8 +73,9 @@ invariants:
       - test: battery/auth.TestNonPeekingStoreRefusesResetTokenElsewhere
       - test: battery/auth.TestResetDropsMagicLinks
   - id: mail-queue-bounded
-    rule: The mail queue detaches sends from the request, gives each a 30-second deadline cancelled by stop, drops a send when full or stopped instead of blocking, and recovers a panicking sender, logging the panic without its value because the value can hold the mailed link.
+    rule: The mail queue detaches sends from the request, gives each a 30-second deadline, drops a send when full or stopped instead of blocking, and recovers a panicking sender, logging the panic without its value because the value can hold the mailed link; stop refuses new sends, lets the queued and running ones finish until its context ends, then cancels the rest and returns the context's error.
     enforced_by:
+      - test: battery/auth.TestMailQueueDrainsOnStop
       - test: battery/auth.TestForgotPasswordReturnsBeforeEmailDelivery
       - test: battery/auth.TestDuplicateNoticeBoundedAndStopped
       - test: battery/auth.TestPasswordResetDeliveryDroppedWhenQueueFull
@@ -82,6 +83,16 @@ invariants:
       - test: battery/auth.TestMailQueueRecoversSenderPanic
       - test: battery/auth.TestDuplicateNoticeSenderPanicRecovered
 decisions:
+  - id: stop-drains-the-mail-queue
+    date: 2026-12-07
+    status: accepted
+    decision: A stop lets queued and running sends finish until the stop context ends, and only then cancels them, so a reset link answered with 200 just before a deploy or a scale-to-zero stop still goes out.
+    rejected:
+      - option: Cancel every send when stop begins.
+        why: Every graceful stop dropped the mail queued before it, with no error to the user who was told the link was sent.
+      - option: Wait for every send however long it takes.
+        why: A stuck mail provider would hold the shutdown past the host's grace period; the stop context already carries the app's drain deadline.
+    upholds: [mail-queue-bounded]
   - id: confirmation-step
     date: 2026-11-20
     status: accepted

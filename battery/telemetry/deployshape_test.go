@@ -19,6 +19,8 @@ func TestTelemetryDeployShapeWarnings(t *testing.T) {
 		{name: "ephemeral disk", shape: deploy.Shape{Replicas: 1, Disk: deploy.Ephemeral}, says: []string{"ephemeral disk loses"}},
 		{name: "replicas with alerts", shape: deploy.Shape{Replicas: 3}, says: []string{"Each of the 3 replicas checks telemetry alerts"}},
 		{name: "replicas without alerts", cfg: telemetry.Config{NoAlerts: true}, shape: deploy.Shape{Replicas: 3}},
+		{name: "scaled to zero without a heartbeat", shape: deploy.Shape{Replicas: 1, ScaleToZero: true}},
+		{name: "replicas on a shared disk", cfg: telemetry.Config{NoAlerts: true}, shape: deploy.Shape{Replicas: 2, Disk: deploy.Shared}, says: []string{"is on the shared disk"}},
 		{name: "heartbeat scaled to zero", cfg: telemetry.Config{Heartbeat: "https://hc.example.com/ping"}, shape: deploy.Shape{Replicas: 1, ScaleToZero: true}, says: []string{"heartbeat stops"}},
 	}
 	for _, tc := range cases {

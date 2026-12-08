@@ -97,10 +97,6 @@ func TestDeployShapeAcceptsASessionStoreMadeDurableInInit(t *testing.T) {
 	m := New(AuthConfig{JWTSecret: "test-secret-0123456789abcdef0123", AllowInMemoryStores: true})
 	m.Use(durableSessionsPlugin{})
 	app.RegisterBattery(m)
-	// Serving renames os.Args[0] for the process title; tests that re-run
-	// this binary read it, so put it back.
-	argv0 := os.Args[0]
-	t.Cleanup(func() { os.Args[0] = argv0 })
 	app.OnReady(func(string) {
 		go func() { _ = app.Shutdown(context.Background()) }()
 	})
@@ -113,6 +109,10 @@ func TestDeployShapeAcceptsASessionStoreMadeDurableInInit(t *testing.T) {
 // serves instead fails the test.
 func bootErr(t *testing.T, app *framework.App) error {
 	t.Helper()
+	// Serving renames os.Args[0] for the process title; tests that re-run
+	// this binary read it, so put it back even when an app serves.
+	argv0 := os.Args[0]
+	t.Cleanup(func() { os.Args[0] = argv0 })
 	done := make(chan error, 1)
 	go func() { done <- app.Start("127.0.0.1:0") }()
 	select {

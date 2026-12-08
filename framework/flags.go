@@ -22,6 +22,14 @@ func (a *App) Flags() *featureflag.Evaluator {
 	return a.flagEval
 }
 
+// currentFlagStore returns the flag store Flags or SetFlagStore installed,
+// or nil before either ran.
+func (a *App) currentFlagStore() featureflag.Store {
+	a.flagMu.Lock()
+	defer a.flagMu.Unlock()
+	return a.flagStore
+}
+
 // SetFlagStore backs the evaluator with s. Panics once Flags, IsEnabled or an
 // earlier SetFlagStore has run.
 func (a *App) SetFlagStore(s featureflag.Store) *App {

@@ -1,6 +1,7 @@
 package deploytest
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/DonaldMurillo/gofastr/core/deploy"
@@ -41,6 +42,25 @@ func TestRunWantsEveryVerdictInOrder(t *testing.T) {
 		Run(r, tc.c, []Case{{Shape: shape, Want: tc.want}})
 		if r.errors != tc.errors {
 			t.Errorf("%s: %d errors, want %d", tc.name, r.errors, tc.errors)
+		}
+	}
+}
+
+func TestGridCoversTheFourShapes(t *testing.T) {
+	r, w := []string{Refuse}, []string{Warn}
+	got := Grid(r, w, []string{Refuse, Warn})
+	want := []Case{
+		{Shape: deploy.Shape{Replicas: 1, Disk: deploy.Ephemeral}},
+		{Shape: deploy.Shape{Replicas: 2}, Want: r},
+		{Shape: deploy.Shape{Replicas: 1, ScaleToZero: true}, Want: w},
+		{Shape: deploy.Shape{Replicas: 2, ScaleToZero: true}, Want: []string{Refuse, Warn}},
+	}
+	if len(got) != len(want) {
+		t.Fatalf("got %d cases, want %d", len(got), len(want))
+	}
+	for i := range want {
+		if got[i].Shape != want[i].Shape || !slices.Equal(got[i].Want, want[i].Want) {
+			t.Errorf("case %d: got %+v, want %+v", i, got[i], want[i])
 		}
 	}
 }

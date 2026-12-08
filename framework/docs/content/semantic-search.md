@@ -42,7 +42,7 @@ Scope semantic search results to a tenant, user, or document type via `Filter.Me
 - Every key in `MetaMatch` must exist in the chunk's metadata with an equal JSON value (`5` matches `5.0`).
 - Always enforce caller tenant/owner filters server-side before returning hits from multi-user indexes.
 
-An index on a store no replica shares (the default flat store) warns on a declared [deploy shape](deploy.md#deploy-shape-check-the-setup-against-the-host) of more than 1 replica, on an ephemeral disk with `Options.Path`, and on a host that scales to zero without one. `semantic.NewPgVector` is shared by every replica.
+An index on a store no replica shares (the default flat store) warns on a declared [deploy shape](deploy.md#deploy-shape-check-the-setup-against-the-host) of more than 1 replica, on an ephemeral disk with `Options.Path`, on more than 1 replica on a `shared` disk with `Options.Path` (if the path is on it, the second replica gets `ErrIndexLocked`), and on a host that scales to zero without one. `semantic.NewPgVector` is shared by every replica.
 
 ## Common mistakes
 

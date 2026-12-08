@@ -5,10 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/DonaldMurillo/gofastr/core/deploy"
 	"sort"
 	"sync"
 	"time"
+
+	"github.com/DonaldMurillo/gofastr/core/deploy"
 )
 
 // MemoryStore is the in-process Store: a mutex, two maps, deep copies at the

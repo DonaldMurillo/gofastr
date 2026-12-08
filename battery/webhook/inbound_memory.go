@@ -2,11 +2,12 @@ package webhook
 
 import (
 	"context"
-	"github.com/DonaldMurillo/gofastr/core/deploy"
 	"maps"
 	"sort"
 	"sync"
 	"time"
+
+	"github.com/DonaldMurillo/gofastr/core/deploy"
 )
 
 // MemoryInboundStore is the in-process InboundStore, for single-instance apps

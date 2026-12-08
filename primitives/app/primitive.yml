@@ -171,6 +171,10 @@ invariants:
       - test: framework.TestWithConfigSilentWhenLaterOptionRestoresField
       - test: framework.TestOutboxConsumer_WithoutOutboxPanics
       - test: framework.TestSweepApp2OutboxWithoutDBPanicsByName
+  - id: registry-gets-the-app-db
+    rule: NewApp gives the entity registry the database WithDB set, so an entity registered without a DB of its own uses the app's.
+    enforced_by:
+      - test: framework.TestNewAppGivesTheRegistryItsDB
   - id: registry-hands-out-the-app-handler
     rule: The App's Registry hands out the CRUD handler the App wires, so code holding only app.Registry runs the app's hooks, events and storage.
     enforced_by:

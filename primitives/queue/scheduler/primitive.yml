@@ -11,9 +11,10 @@ docs:
   - framework/docs/content/queue.md
 invariants:
   - id: scheduler-judges-the-deploy-shape
-    rule: The in-process Scheduler refuses more than one replica and warns on a host that scales to zero.
+    rule: The in-process Scheduler refuses more than one replica and warns on a host that scales to zero, then asks each queue it dispatches to, read under its lock.
     enforced_by:
       - test: battery/queue.TestSchedulerDeployShape
+      - test: battery/queue.TestSchedulerAsksItsQueues
   - id: in-memory-schedule-owns-its-payload
     rule: The in-memory scheduler copies byte payloads at registration and for each queue on each run without normalizing or validating them, so changes to the caller's buffer or to a dispatched payload cannot affect other jobs.
     enforced_by:

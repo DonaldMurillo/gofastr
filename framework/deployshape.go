@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -186,17 +185,29 @@ func (a *App) deployShapeFindings(ctx context.Context, s DeployShape) ([]DeployF
 		}
 		out = append(out, got...)
 	}
-	return out, nil
+	return uniqueFindings(out), nil
 }
 
-// deployShapeCheckers lists the registered plugins and batteries that check
-// the shape, then the values the app holds, then the added checkers, each
-// once.
+// uniqueFindings drops a finding equal to an earlier one, as when a part is
+// asked through its holder and on its own.
+func uniqueFindings(in []DeployFinding) []DeployFinding {
+	var out []DeployFinding
+	for _, f := range in {
+		if !slices.Contains(out, f) {
+			out = append(out, f)
+		}
+	}
+	return out
+}
+
+// deployShapeCheckers lists the registered plugins, batteries and mounted
+// components that check the shape, then the values the app holds, then the
+// added checkers, each once.
 func (a *App) deployShapeCheckers() ([]DeployShapeChecker, error) {
 	var out []DeployShapeChecker
 	add := func(v any) {
 		c, ok := v.(DeployShapeChecker)
-		if !ok || isNilPointer(c) {
+		if !ok || deploy.NilPointer(c) {
 			return
 		}
 		if slices.ContainsFunc(out, func(o DeployShapeChecker) bool { return deploy.Same(o, c) }) {
@@ -209,6 +220,9 @@ func (a *App) deployShapeCheckers() ([]DeployShapeChecker, error) {
 	}
 	for _, b := range a.Batteries.registered() {
 		add(b)
+	}
+	for _, m := range a.Mountables() {
+		add(m)
 	}
 	held, err := a.heldShapeValues()
 	if err != nil {
@@ -227,7 +241,7 @@ func (a *App) deployShapeCheckers() ([]DeployShapeChecker, error) {
 // file storage, the idempotency and flag stores, the A2A store, the
 // queues it runs and the embed host.
 func (a *App) heldShapeValues() ([]any, error) {
-	held := []any{a.Storage, a.flagStore, a.embedHost}
+	held := []any{a.Storage, a.currentFlagStore(), a.embedHost}
 	if a.idempotency != nil {
 		held = append(held, a.idempotency.Store)
 	}
@@ -242,11 +256,6 @@ func (a *App) heldShapeValues() ([]any, error) {
 		held = append(held, q)
 	}
 	return held, nil
-}
-
-func isNilPointer(v any) bool {
-	rv := reflect.ValueOf(v)
-	return rv.Kind() == reflect.Pointer && rv.IsNil()
 }
 
 // sqliteFile reports whether the app's database is SQLite and, when it is
@@ -383,7 +392,7 @@ func (a *App) sharedStateShapeFindings(s DeployShape) []DeployFinding {
 			})
 		}
 	}
-	if len(a.secret) == 0 && a.mcpAutoMount {
+	if len(a.secret) == 0 && a.mcpAutoMount && a.role != RoleWorker {
 		out = append(out, DeployFinding{
 			Problem: "Without an app secret each replica signs MCP list cursors with its own key, so a page after the first fails when it reaches another replica.",
 			Fix:     "Set GOFASTR_SECRET (or WithSecret) to the same random value of 32 characters or more on every replica.",
@@ -426,6 +435,9 @@ func (a *App) tlsShapeFindings(s DeployShape) []DeployFinding {
 // setupShapeFindings refuses an unfinished setup wizard on replicas: its
 // token and progress live in the process that printed the token.
 func (a *App) setupShapeFindings(ctx context.Context, s DeployShape) ([]DeployFinding, error) {
+	if !a.servesSetup() {
+		return nil, nil
+	}
 	plan, err := a.planSetup(ctx)
 	if err != nil || plan != setupWizard {
 		return nil, err
@@ -445,4 +457,11 @@ func (a *App) setupShapeFindings(ctx context.Context, s DeployShape) ([]DeployFi
 		})
 	}
 	return out, nil
+}
+
+// servesSetup reports whether this run reaches setup: migrate and the
+// static export stop before it, and a worker refuses an unfinished setup
+// at boot on its own.
+func (a *App) servesSetup() bool {
+	return !a.migrateOnly && os.Getenv(envExport) == "" && a.role != RoleWorker
 }

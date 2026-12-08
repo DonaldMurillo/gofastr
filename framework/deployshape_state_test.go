@@ -67,6 +67,16 @@ func TestDeployShapeSharedStateAndHostFindings(t *testing.T) {
 			opts: func(*testing.T) []AppOption {
 				return []AppOption{WithTLS(TLSConfig{AutoCert: &AutoCertConfig{Domains: []string{"example.com"}, CacheDir: "certs"}})}
 			}},
+		{name: "mcp with a secret", shape: replicas, want: "",
+			opts: func(*testing.T) []AppOption { return []AppOption{WithFanout(fanout.NewInProcess()), WithMCP()} }},
+		{name: "mcp in a worker", shape: replicas, want: "", noSecret: true,
+			opts: func(*testing.T) []AppOption {
+				return []AppOption{WithRole(RoleWorker), WithFanout(fanout.NewInProcess()), WithMCP()}
+			}},
+		{name: "local CA on an ephemeral disk", shape: DeployShape{Replicas: 1, Disk: DiskEphemeral}, want: "warn", says: "LocalCA",
+			opts: func(*testing.T) []AppOption {
+				return []AppOption{WithTLS(TLSConfig{LocalCA: &LocalCAConfig{Dir: "ca"}})}
+			}},
 		{name: "local CA on replicas", shape: replicas, want: "warn", says: "LocalCA",
 			opts: func(*testing.T) []AppOption {
 				return []AppOption{WithTLS(TLSConfig{LocalCA: &LocalCAConfig{Dir: "ca"}})}

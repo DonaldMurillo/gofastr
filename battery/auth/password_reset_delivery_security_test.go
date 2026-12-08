@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"sync/atomic"
@@ -90,10 +91,19 @@ func TestForgotPasswordReturnsBeforeEmailDelivery(t *testing.T) {
 		t.Fatal("reset email was not delivered")
 	}
 
-	stopCtx, cancel := context.WithTimeout(context.Background(), time.Second)
+	// The send is stuck, so stop waits out its deadline, cancels it and
+	// says so rather than hanging.
+	stopCtx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
 	defer cancel()
-	if err := mgr.OnStop(stopCtx); err != nil {
-		t.Fatalf("AuthManager.OnStop did not stop email delivery workers: %v", err)
+	stopped := make(chan error, 1)
+	go func() { stopped <- mgr.OnStop(stopCtx) }()
+	select {
+	case err := <-stopped:
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("AuthManager.OnStop with a stuck send = %v, want the deadline", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("AuthManager.OnStop hung on a stuck email send")
 	}
 	close(sender.release)
 }

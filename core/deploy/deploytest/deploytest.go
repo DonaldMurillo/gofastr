@@ -43,3 +43,15 @@ func Run(t testing.TB, c deploy.Checker, cases []Case) {
 		}
 	}
 }
+
+// Grid returns the four cases a store kept in memory is judged on: 1
+// replica on an ephemeral disk, which fits, then 2 replicas, 1 replica that
+// scales to zero, and 2 that scale to zero, with the verdicts given for each.
+func Grid(replicas, scaleToZero, both []string) []Case {
+	return []Case{
+		{Shape: deploy.Shape{Replicas: 1, Disk: deploy.Ephemeral}},
+		{Shape: deploy.Shape{Replicas: 2}, Want: replicas},
+		{Shape: deploy.Shape{Replicas: 1, ScaleToZero: true}, Want: scaleToZero},
+		{Shape: deploy.Shape{Replicas: 2, ScaleToZero: true}, Want: both},
+	}
+}

@@ -1,10 +1,10 @@
 package semantic
 
 import (
-	"github.com/DonaldMurillo/gofastr/core/deploy"
 	"net/http"
 	"strings"
 
+	"github.com/DonaldMurillo/gofastr/core/deploy"
 	"github.com/DonaldMurillo/gofastr/framework"
 )
 

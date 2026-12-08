@@ -6,7 +6,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/DonaldMurillo/gofastr/core/deploy"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -18,6 +17,7 @@ import (
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 
 	"github.com/DonaldMurillo/gofastr/battery/log"
+	"github.com/DonaldMurillo/gofastr/core/deploy"
 	"github.com/DonaldMurillo/gofastr/framework"
 	itel "github.com/DonaldMurillo/gofastr/internal/telemetry"
 	"github.com/DonaldMurillo/gofastr/internal/telemetry/otelspan"
@@ -302,7 +302,13 @@ func (p *Plugin) CheckDeployShape(shape deploy.Shape) []deploy.Finding {
 	if shape.Disk == deploy.Ephemeral {
 		out = append(out, deploy.Finding{
 			Problem: "Telemetry keeps traces, logs and stats in " + p.dir + ", which an ephemeral disk loses on every redeploy.",
-			Fix:     "Set telemetry.Config.Dir to a persistent volume, or accept that history starts over at each deploy.",
+			Fix:     "Set telemetry.Config.Dir to a persistent volume and declare the disk persistent, or accept that history starts over at each deploy.",
+		})
+	}
+	if shape.Replicated() && shape.Disk == deploy.Shared {
+		out = append(out, deploy.Finding{
+			Problem: "If " + p.dir + " is on the shared disk, every replica writes and seals the same telemetry day files.",
+			Fix:     "Give each replica its own telemetry.Config.Dir.",
 		})
 	}
 	if shape.Replicated() && !p.cfg.NoAlerts {
