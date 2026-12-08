@@ -405,7 +405,7 @@ func commandPaletteCSS(_ style.Theme) string {
   background: var(--color-surface, #fff);
   border-radius: var(--radii-md, 8px);
   box-shadow: var(--shadow-xl, 0 16px 48px rgba(0,0,0,0.18));
-  overflow: hidden;
+  overflow: clip;
 }
 [data-cui-comp="ui-cmd-palette"] .fui-cmd-palette__combobox {
   max-inline-size: none;

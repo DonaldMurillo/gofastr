@@ -33,3 +33,7 @@ invariants:
     rule: The print base sizes the screen column with var(--ui-print-doc-max-width, 820px).
     enforced_by:
       - test: battery/print.TestPrintBaseCSSHasTheColumnKnob
+  - id: kit-table-rules-win-in-print
+    rule: Print table defaults use the reset layer so a rendered DataTable keeps its own alignment and spacing.
+    enforced_by:
+      - test: battery/print.TestPrintPreservesDataTableCellStyles

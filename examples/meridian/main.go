@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io/fs"
 	"log"
-	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -47,7 +46,13 @@ import (
 //	-ldflags "-X 'main.siteOrigin=https://meridian.example.net'"
 var siteOrigin = "https://meridian.example.com"
 
+// main reads the command line before buildApp opens the database, so
+// `migrate --help` and a bad argument answer without one.
 func main() {
+	framework.MainFunc(buildApp)
+}
+
+func buildApp() (*framework.App, string, error) {
 	// Load .env before anything reads the environment, the DB (and
 	// its DATABASE_URL) opens before NewApp's own dotenv auto-load
 	// would run. Existing process env always wins over the files.
@@ -59,14 +64,11 @@ func main() {
 	_ = dotenv.LoadAndApply(framework.DefaultDotEnvPaths()...)
 	runtimeIsolation, err := isolation.Resolve(".")
 	if err != nil {
-		log.Fatal(err)
+		return nil, "", err
 	}
 	db, err := openDB(runtimeIsolation)
 	if err != nil {
-		log.Fatal(err)
-	}
-	if db != nil {
-		defer db.Close()
+		return nil, "", err
 	}
 
 	// WithLocalePrefixes serves each catalog locale under its own path
@@ -74,7 +76,11 @@ func main() {
 	// the plain paths.
 	// WithTracing gives every request a span; the telemetry plugin below
 	// keeps the failed and slow ones, and a sample of the rest, on disk.
-	options := []framework.AppOption{framework.WithConfig(framework.AppConfig{Name: appName, APIPrefix: apiPrefix}), fileStorageOption(), translatorOption(), framework.WithLocalePrefixes(), framework.WithTracing()}
+	translator, err := translatorOption()
+	if err != nil {
+		return nil, "", err
+	}
+	options := []framework.AppOption{framework.WithConfig(framework.AppConfig{Name: appName, APIPrefix: apiPrefix}), fileStorageOption(), translator, framework.WithLocalePrefixes(), framework.WithTracing()}
 	if db != nil {
 		options = append(options, framework.WithDB(db))
 	}
@@ -125,11 +131,17 @@ func main() {
 	site := uiapp.NewApp(appName)
 	// The queue first: its bulk runner joins the entity UI's extensions,
 	// which RegisterGenerated builds the UI from.
-	setupQueue(fwApp, db)
+	if err := setupQueue(fwApp, db); err != nil {
+		return nil, "", err
+	}
 	// Before RegisterGenerated, which mounts the Webhooks screen over it.
-	setupWebhooks(fwApp, db)
+	if err := setupWebhooks(fwApp, db); err != nil {
+		return nil, "", err
+	}
 	appExtensions.FilesURL = filesURL
-	RegisterGenerated(fwApp, site, db)
+	if err := RegisterGenerated(fwApp, site, db); err != nil {
+		return nil, "", err
+	}
 	mountFiles(fwApp)
 	// SEO surface: sitewide description/OG defaults (per-screen values
 	// override, see screen_home.go / screen_pricing.go), a sitemap of the
@@ -164,7 +176,7 @@ func main() {
 		HasAPITokens:    true,
 		IncludeGated:    true,
 	}); err != nil {
-		log.Fatal(err)
+		return nil, "", err
 	}
 	// The admin writes entities under elevation, and its Audit log page and
 	// dashboard read audit_log: record every entity write there
@@ -172,20 +184,24 @@ func main() {
 	if db != nil {
 		fwApp.WithAuditLog(framework.AuditConfig{})
 	}
-	fwApp.RegisterBattery(admin.New(admin.Config{PathPrefix: "/admin", Title: appName, AdminRole: "admin", LoginPath: "/login", UI: appUI, DB: db, AuditTable: "audit_log", AllEntities: true, SavedViews: true, Auth: authMgr, Policy: rolePolicy, GrantStore: adminGrantStore(db, rolePolicy), Metrics: adminMetrics, Attention: adminAttention, Queue: adminBrowsable(), BulkJobs: adminBulkJobs, Themes: adminThemes, Pages: append([]admin.Page{revenuePage}, telemetryadmin.Pages(tel, "/admin")...), EmailPreviews: adminEmails(), DashboardNew: "customers"}))
+	grants, err := adminGrantStore(db, rolePolicy)
+	if err != nil {
+		return nil, "", err
+	}
+	fwApp.RegisterBattery(admin.New(admin.Config{PathPrefix: "/admin", Title: appName, AdminRole: "admin", LoginPath: "/login", UI: appUI, DB: db, AuditTable: "audit_log", AllEntities: true, SavedViews: true, Auth: authMgr, Policy: rolePolicy, GrantStore: grants, Metrics: adminMetrics, Attention: adminAttention, Queue: adminBrowsable(), BulkJobs: adminBulkJobs, Themes: adminThemes, Pages: append([]admin.Page{revenuePage}, telemetryadmin.Pages(tel, "/admin")...), EmailPreviews: adminEmails(), DashboardNew: "customers"}))
 	addr, err := runtimeIsolation.Addr(getEnv("PORT", "localhost:8080"))
 	if err != nil {
-		log.Fatal(err)
+		return nil, "", err
 	}
 	// Banner fires via OnReady, only after auto-migrate, hooks, and the
-	// port bind all succeeded. Printing before Start would announce a
+	// port bind all succeeded. Printing before serving would announce a
 	// server that may never come up.
 	fwApp.OnReady(func(boundAddr string) {
 		fmt.Printf("Server running at http://%s\n", boundAddr)
 	})
-	if err := fwApp.Start(addr); err != nil && err != http.ErrServerClosed {
-		log.Fatal(err)
-	}
+	// framework.MainFunc serves the App at addr. `./meridian migrate` instead
+	// applies the schema (auto-migrate and seeds) and exits without serving.
+	return fwApp, addr, nil
 }
 
 func openDB(runtimeIsolation *isolation.Runtime) (*sql.DB, error) {

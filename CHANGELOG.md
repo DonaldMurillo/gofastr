@@ -54,6 +54,38 @@ few lines, and link the PR or the docs page for the rest.
   [Deploy shape](framework/docs/content/deploy.md#deploy-shape-check-the-setup-against-the-host)
   and [Scaling](framework/docs/content/scaling.md) for what is not checked.
 
+- **`framework.MainFunc`: the command line is read before setup touches
+  the database.** `framework.MainFunc(build)` answers `./app migrate --help`
+  and a malformed `migrate` command without calling `build`, then serves or
+  migrates the App `build` returns. An error or panic in `build` exits `1`
+  with one line. `gofastr init`, `--no-entity` included, and
+  `gofastr generate app` now write `main.go` as
+  `framework.MainFunc(buildApp)`. An existing generated app
+  keeps working. To get the same behavior, move the body of `main` into
+  `func buildApp() (*framework.App, string, error)`, change each
+  `log.Fatal(err)` there to `return nil, "", err`, and end it with
+  `return fwApp, addr, nil` in place of `framework.Main(fwApp, addr)`. See
+  [Migrations](framework/docs/content/migrations.md#when-setup-touches-the-database-frameworkmainfunc).
+
+- **`setupexit` analyzer: setup errors reach `MainFunc`.** In a package
+  whose `main` calls `framework.Main` or `framework.MainFunc`, it reports
+  `log.Fatal`, `log.Fatalf`, `log.Fatalln`, `os.Exit` and `syscall.Exit`
+  anywhere outside `func main`. In setup code, it also reports a call
+  statement that drops the error it returns, such as
+  `rolePolicy.Grant("admin", access.Wildcard)`. Setup code is `func
+  main`, the build function passed to `MainFunc`, and the functions and
+  function literals of the package they call directly. A handler is passed as a value, not
+  called, so a handler in package main is not checked for dropped errors. `fmt.Print*`,
+  `fmt.Fprint*` to `os.Stdout` or `os.Stderr`, and the write methods of
+  `strings.Builder` and `bytes.Buffer` are exempt. Write `_ = f()` to
+  drop an error on purpose. `gofastr verify` runs it. Fix a finding by
+  returning the error up to `buildApp`. An app generated before this
+  release gets up to three findings, `log.Fatal` in `app.go`,
+  `log.Fatalf` in `i18n.go` and, with `access:` permissions, the
+  unchecked `rolePolicy.Grant` in `app.go`. They stay until you
+  regenerate it with `gofastr generate app --force` (`--add` leaves those
+  files alone) or fix them by hand.
+
 - **`framework.WithMigrations` and `framework.Main`: the app binary runs
   its own migrations.** `WithMigrations(register)` gives the app its
   versioned migrations; `Start` applies them before auto-migrate.
@@ -385,6 +417,19 @@ few lines, and link the PR or the docs page for the rest.
   `-u-ca-gregory` to keep Gregorian display. Stored dates and form values
   remain Gregorian ISO dates. See [Upgrading](framework/docs/content/upgrading.md#locale-calendars).
 
+- **BREAKING: generated `RegisterGenerated` and `translatorOption` return
+  errors.** `gofastr generate app` now writes
+  `func RegisterGenerated(...) error`, with the auth setup in its own
+  `registerAuth` and the admin seed in `seedBootstrapAdmin`, and
+  `func translatorOption() (framework.AppOption, error)`. A failed auth
+  `Init` or unreadable `locales/` now reaches `MainFunc`, which prints it
+  and exits `1`, instead of `log.Fatal`. Regenerating writes `main.go`
+  to match. Code of your own that calls `RegisterGenerated` should check
+  its error: a bare call still compiles and drops it. A spec hook whose
+  `handler:` is `registerAuth`, `seedBootstrapAdmin` or
+  `verifyBootstrapAdmin` is now refused, since the generated app declares
+  those names; rename the handler.
+
 - **BREAKING: chromedp moves to v0.24.3 and cdproto to v0.161.1.** Both
   have a new API, and your module builds with at least these versions, so
   tests that call chromedp, a generated `axe_test.go` included, must be
@@ -673,6 +718,15 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- **Serving no longer rewrites `os.Args[0]`.** `Start` and `Serve` set it to
+  `gofastr-<name>`, which never changed the process name `ps` shows and
+  broke a test that re-runs its own binary after serving an app.
+- **Local runs and process modules stop filling the disk with leftovers.**
+  `localrun.Register` now prunes the records of dead runs, which piled up
+  in `<UserConfigDir>/gofastr/runs` when nothing called `List`.
+  `ProcessModuleSupervisor.Close` now reaps the children it kills, so each
+  one's `gofastr-module-*` scratch dir in `TMPDIR` is removed. See
+  [local runs](framework/docs/content/local-runs.md).
 - **MCP list cursors work across replicas.** With an app secret, every
   replica signs list cursors with a key derived from it
   (`mcp.Server.SetCursorSecret`), so page two can reach any replica.

@@ -54,6 +54,22 @@ func TestDataTableActionsColumnEmptyHeaderOK(t *testing.T) {
 	}
 }
 
+func TestDataTableRowHeader(t *testing.T) {
+	h := string(DataTable(DataTableConfig{
+		Columns: []Column{{Key: "name", Header: "Name", RowHeader: true}, {Key: "price", Header: "Price"}},
+		Rows:    []Row{{Cells: map[string]render.HTML{"name": render.Text("Ada"), "price": render.Text("9")}}},
+	}))
+	for _, want := range []string{
+		`role="columnheader" scope="col"`,
+		`<th data-label="Name" role="rowheader" scope="row">Ada</th>`,
+		`<td data-label="Price" role="cell">9</td>`,
+	} {
+		if !strings.Contains(h, want) {
+			t.Errorf("missing %q in %s", want, h)
+		}
+	}
+}
+
 func TestDataTableSortableDefaultsSortParams(t *testing.T) {
 	// A sortable column with no custom parameter names renders the
 	// default sort and dir parameters, with no pattern required.

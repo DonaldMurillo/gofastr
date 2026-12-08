@@ -22,6 +22,10 @@ docs:
 on_change:
   - "A change to start or shutdown order is a change to what every battery sees at boot: run the battery start and stop tests, not only this package's."
 invariants:
+  - id: serving-keeps-argv0
+    rule: Serving leaves os.Args[0] as it was; a test that re-runs its own binary reads it, and rewriting it in Go never changed the process name ps shows.
+    enforced_by:
+      - test: framework.TestServeLeavesArgv0Alone
   - id: setup-callbacks-outside-runner-lock
     rule: Headless and interactive setup invoke completion and step callbacks without holding Runner.mu.
     enforced_by:
@@ -188,6 +192,30 @@ invariants:
       - test: framework.TestMainMigrateSignalStopsTheRun
       - test: framework.TestMainMigrateStopsCatchingSignalsAfterTheFirst
       - test: framework.TestMainMigrateLeavesSignalsToTheHost
+  - id: mainfunc-reads-argv-before-building
+    rule: MainFunc answers migrate's help and every malformed command line before it calls build, and once it calls build, a returned error, a panic or a nil App exits 1 with a first line naming the binary and the error (a panic adds its stack), and neither serves nor migrates, even an App returned with the error; otherwise it runs the built App as Main would.
+    enforced_by:
+      - test: framework.TestMainFuncAnswersBeforeBuilding
+      - test: framework.TestMainFuncReportsABuildFailure
+      - test: framework.TestMainFuncDropsAnAppReturnedWithAnError
+      - test: framework.TestMainFuncMigratesTheBuiltApp
+      - test: framework.TestMainFuncRefusesANilApp
+  - id: setup-errors-reach-mainfunc
+    rule: In every app the repo ships or generates that runs through framework.Main or framework.MainFunc (the generated app, both gofastr init templates, examples/meridian and the ecommerce fixture), func main is the only code that ends the process and no call statement in setup code (func main, the build function it hands to MainFunc, and the package's functions they call directly) drops a returned error, so a setup error returns up to MainFunc, which prints it and exits 1; func main calls MainFunc itself, so the analyzer sees the hand-off.
+    enforced_by:
+      - analyzer: setupexit
+      - test: cmd/gofastr/internal/appgen.TestUnionApp
+      - test: cmd/gofastr.TestExampleAppSpecsBoot
+      - test: cmd/gofastr.TestInitGeneratedProjectsBuild
+      - test: cmd/gofastr.TestAppSpecSeed_OwnerScopedRowsOnFreshDB
+    applies:
+      - cmd/gofastr/internal/appgen/appspec.go
+      - cmd/gofastr/internal/appgen/appspec_main.go
+      - cmd/gofastr/internal/appgen/appspec_shell.go
+      - cmd/gofastr/internal/appgen/appspec_shell_register.go
+      - cmd/gofastr/internal/initcmd/scaffold/
+      - examples/meridian/
+      - internal/testapps/ecommerce/app/
   - id: versioned-migrations-before-auto-migrate
     rule: Start applies the WithMigrations migrations before auto-migrate, and refuses to boot when WithMigrations has no database.
     enforced_by:
@@ -352,6 +380,26 @@ decisions:
       - option: A GOFASTR_ROLE=migrate role.
         why: A pre-deploy step often shares the service's environment, and a distroless image has no shell to set the variable inline.
     upholds: [main-migrate-exits-without-serving]
+  - id: setup-runs-inside-mainfunc
+    date: 2026-12-08
+    status: accepted
+    decision: An app whose setup writes to the database (WithAuditLog, an auth manager's Init, a database queue) hands that setup to framework.MainFunc as a build function, so the command line is read before the database is touched; gofastr init and gofastr generate app write main.go this way, and Main stays for an app built without the database.
+    rejected:
+      - option: Defer WithAuditLog's table and the other call-time DDL to Start.
+        why: Apps and tests rely on the table existing as soon as the call returns, without Start, so every caller would break.
+      - option: Keep Main and document that setup before it runs for every argument.
+        why: Then "./app migrate --help" needs a reachable database, and a panic in setup exits 2 as if the arguments were wrong.
+    upholds: [mainfunc-reads-argv-before-building]
+  - id: setup-returns-errors-instead-of-exiting
+    date: 2026-12-08
+    status: accepted
+    decision: Setup code in an app run by MainFunc returns its errors (RegisterGenerated, registerAuth and translatorOption in the generated app, the helpers meridian's buildApp calls), and the setupexit analyzer reports any process exit outside func main and any call statement in setup code that drops an error.
+    rejected:
+      - option: Keep log.Fatal in helpers that only run during setup.
+        why: log.Fatal ends the process inside build, so MainFunc never prints the error with the binary's name, a deferred cleanup never runs, and a test that calls the helper dies with the whole test binary.
+      - option: Check the generated text for log.Fatal.
+        why: A text check covers only the file it reads; the analyzer covers every package main that calls MainFunc, hand-written code and user apps under gofastr verify included.
+    upholds: [setup-errors-reach-mainfunc]
   - id: misplaced-migrate-refuses-over-flag-values
     date: 2026-12-07
     status: accepted

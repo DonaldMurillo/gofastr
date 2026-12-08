@@ -93,13 +93,12 @@ var listDetailStyle = registry.RegisterStyle("ui-list-detail", listDetailCSS)
 func listDetailCSS(_ style.Theme) string {
 	return `
 .fui-list-detail { display: grid; grid-template-columns: minmax(0, var(--ui-list-detail-list-width, 20rem)) minmax(0, 1fr); min-inline-size: 0; gap: var(--spacing-lg); }
-.fui-list-detail__list { min-inline-size: 0; max-block-size: var(--ui-list-detail-list-height, 70vh); overflow-y: auto; overscroll-behavior: contain; --ui-sticky-top: 0px; }
+.fui-list-detail__list { min-inline-size: 0; max-block-size: var(--ui-list-detail-list-height, 70vh); max-block-size: var(--ui-list-detail-list-height, 70dvh); overflow-y: auto; overscroll-behavior: contain; scrollbar-gutter: stable; --ui-sticky-top: 0px; }
 .fui-list-detail__detail { min-inline-size: 0; }
 .fui-list-detail__back { display: none; margin-block-end: var(--spacing-md); }
 @media (max-width: 47.99rem) {
   .fui-list-detail--single-mobile > .fui-list-detail__detail > .fui-list-detail__back { display: block; }
   .fui-list-detail { grid-template-columns: minmax(0, 1fr); }
-  .fui-list-detail__detail { order: -1; }
   .fui-list-detail--single-mobile:has(> .fui-list-detail__detail .fui-list-detail__placeholder) > .fui-list-detail__detail { display: none; }
   .fui-list-detail--single-mobile:not(:has(> .fui-list-detail__detail .fui-list-detail__placeholder)) > .fui-list-detail__list { display: none; }
 }

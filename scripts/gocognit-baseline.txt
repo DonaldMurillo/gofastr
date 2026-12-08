@@ -603,7 +603,6 @@
 22 cmd/gofastr/agents_snippets_test.go extractStructLiteralFields
 41 cmd/gofastr/agents_snippets_test.go loadPackageAPI
 19 cmd/gofastr/appspec_phrases_test.go inlinePhrases
-28 cmd/gofastr/appspec_seed_order_test.go TestAppSpecSeed_OwnerScopedRowsOnFreshDB
 50 cmd/gofastr/appspec_test.go TestAppSpecCLIGeneratesEntireWorkingAppE2E
 24 cmd/gofastr/dev_appspec_e2e_test.go TestE2E_DevLoop_AppSpecApp
 32 cmd/gofastr/dev_live_test.go TestLivereloadFullLifecycle
@@ -646,7 +645,6 @@
 28 cmd/gofastr/internal/appgen/appspec_screens.go writeScreenImportBlock
 23 cmd/gofastr/internal/appgen/appspec_secrets_test.go TestAppSpecNeverInlinesSecrets
 16 cmd/gofastr/internal/appgen/appspec_seed_parity_security_test.go TestSeedComplexValueEmittedNotNulled
-170 cmd/gofastr/internal/appgen/appspec_shell.go RenderAppSpecApp
 52 cmd/gofastr/internal/appgen/appspec_stubs.go RenderAppSpecStubs
 20 cmd/gofastr/internal/appgen/appspec_stubs_imports_test.go TestStubsImportOnlyWhatTheEmittedStubsUse
 69 cmd/gofastr/internal/appgen/appspec_type_spelled_test.go TestTypeSpelledCatalogBlockGeneratesAsKind
@@ -907,7 +905,6 @@
 16 cmd/gofastr/internal/generatecmd/generate_cli_wire_test.go TestCLILoginReplacesCorruptConfig
 23 cmd/gofastr/internal/generatecmd/generate_endpoints_test.go TestEndpointResolverRefusals
 33 cmd/gofastr/internal/generatecmd/generate_watch.go hashGenerateInputs
-26 cmd/gofastr/internal/generatecmd/watch_json_test.go TestWatchJSONCyclesStayReadable
 28 cmd/gofastr/internal/generatecmd/watch_module_test.go TestWatchTracksEnclosingModule
 17 cmd/gofastr/internal/generatecmd/watch_styles_test.go TestWatchTracksOwnedStyleInputs
 21 cmd/gofastr/internal/harnesscmd/creds_parity_test.go TestCredsAddIsReadByTheHarness
@@ -2396,7 +2393,6 @@
 26 framework/health.go runReadinessChecks
 18 framework/health_test.go TestReadiness_FailingCheckReturns503
 18 framework/hook/hook_security_test.go TestExecuteHooksRecoversPanicShapes
-37 framework/host_http.go (*httpHost).Run
 32 framework/host_lifecycle_test.go TestRunCancelledDatabaseWorkIsGraceful
 22 framework/host_lifecycle_test.go TestRunReportsBootAndTeardownFailures
 16 framework/host_lifecycle_test.go TestRunReportsIndependentBootErrorDuringStop
@@ -2450,7 +2446,6 @@
 40 framework/localentity/localentity.go checkPattern
 56 framework/localentity/localentity.go validDefault
 21 framework/localeprefix.go routeLocale
-16 framework/localrun/localrun.go Register
 17 framework/localrun_app.go (*App).registerLocalRun
 16 framework/mcp_endpoint_hidden_security_test.go TestMCPEndpointToolSchemaExcludesHidden
 17 framework/mcp_readiness_timeout_test.go TestReadinessToolUsesProbeDeadline
@@ -2752,7 +2747,6 @@
 22 framework/ui/content_row.go ContentRow
 46 framework/ui/copybutton.go CopyButton
 22 framework/ui/css_wellformed_test.go TestRegisteredStylesheetsAreWellFormed
-60 framework/ui/datatable.go DataTable
 20 framework/ui/datatable_variant_test.go TestDataTableEveryAlignAndWidthVariantIsDressed
 50 framework/ui/diffviewer.go DiffViewer
 19 framework/ui/diffviewer.go diffFileHeaders
@@ -2769,7 +2763,6 @@
 17 framework/ui/globalsearch.go GlobalSearch
 17 framework/ui/grid_min_chromium_test.go TestGridMinSetsColumnCount
 32 framework/ui/heatmap.go Heatmap
-16 framework/ui/hero.go Hero
 18 framework/ui/highlight.go classifyWord
 42 framework/ui/highlight.go tokenize
 134 framework/ui/icon_usage_test.go TestSiteAndFrameworkIconNamesAreVendored
@@ -2842,7 +2835,6 @@
 16 framework/uihost/exposure_headers_security_test.go TestDiscoveryURLsIgnoreForwardedProto
 19 framework/uihost/exposure_headers_security_test.go TestLinkAlternatePathControlBytes
 18 framework/uihost/first_load_contract_test.go TestOnlyColorSchemeScriptBlocks
-18 framework/uihost/firstpaint.go (*UIHost).planFirstPaint
 27 framework/uihost/firstpaint.go patchPolicy
 33 framework/uihost/firstpaint_prune.go pruneBlock
 30 framework/uihost/firstpaint_prune.go selectorMayMatch
@@ -3451,7 +3443,6 @@
 19 internal/telemetry/writer_review_internal_test.go TestWindowEndKeepsTheNewestLongLines
 17 internal/telemetry/writer_test.go TestWriterHoldsTheDiskCap
 20 internal/telemetry/writer_test.go TestWriterWritesDayFilesTheStoreReads
-27 internal/testapps/ecommerce/app/app.go RegisterGenerated
 22 internal/testapps/ecommerce/app/axe_test.go TestAxeEveryScreen
 27 internal/testapps/ecommerce/app/entities/client/client.go (*Client).watchSSE
 25 internal/testapps/ecommerce/app/entities/client/client.go encodeMultipart

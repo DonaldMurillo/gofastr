@@ -129,7 +129,9 @@ func writeAppSpecMainImports(sb *strings.Builder, bp appspec.AppSpec, p appSpecM
 	}
 	sb.WriteString("\t\"database/sql\"\n")
 	sb.WriteString("\t\"fmt\"\n")
-	sb.WriteString("\t\"log\"\n")
+	if len(appSpecConfiguredFontFamilies(bp.App.Theme)) > 0 {
+		sb.WriteString("\t\"log\"\n")
+	}
 	sb.WriteString("\t\"os\"\n")
 	if p.hasSeed {
 		sb.WriteString("\t\"sort\"\n")
@@ -168,13 +170,16 @@ func writeAppSpecMainImports(sb *strings.Builder, bp appspec.AppSpec, p appSpecM
 }
 
 func writeAppSpecMainFunc(sb *strings.Builder, bp appspec.AppSpec, p appSpecMainPlan) {
-	sb.WriteString("func main() {\n")
+	sb.WriteString("// main reads the command line before buildApp opens the database, so\n")
+	sb.WriteString("// `migrate --help` and a bad argument answer without one.\n")
+	sb.WriteString("func main() {\n\tframework.MainFunc(buildApp)\n}\n\n")
+	sb.WriteString("func buildApp() (*framework.App, string, error) {\n")
 	writeAppSpecMainPrelude(sb)
 	writeAppSpecMainOptions(sb, bp)
 	writeAppSpecMainLogAndFonts(sb, bp)
 	writeAppSpecMainAuditAndHooks(sb, bp, p)
 	sb.WriteString("\tsite := uiapp.NewApp(appName)\n")
-	sb.WriteString("\tRegisterGenerated(fwApp, site, db)\n")
+	sb.WriteString("\tif err := RegisterGenerated(fwApp, site, db); err != nil {\n\t\treturn nil, \"\", err\n\t}\n")
 	if p.hasSeed {
 		writeAppSpecMainSeed(sb)
 	}
@@ -195,12 +200,14 @@ func writeAppSpecMainPrelude(sb *strings.Builder) {
 	sb.WriteString("\t// .env.<APP_ENV> could no longer win.\n")
 	sb.WriteString("\t_ = dotenv.LoadAndApply(framework.DefaultDotEnvPaths()...)\n")
 	sb.WriteString("\truntimeIsolation, err := isolation.Resolve(\".\")\n")
-	sb.WriteString("\tif err != nil {\n\t\tlog.Fatal(err)\n\t}\n")
+	sb.WriteString("\tif err != nil {\n\t\treturn nil, \"\", err\n\t}\n")
 	sb.WriteString("\tdb, err := openDB(runtimeIsolation)\n")
-	sb.WriteString("\tif err != nil {\n\t\tlog.Fatal(err)\n\t}\n\n")
+	sb.WriteString("\tif err != nil {\n\t\treturn nil, \"\", err\n\t}\n\n")
 }
 
 func writeAppSpecMainOptions(sb *strings.Builder, bp appspec.AppSpec) {
+	sb.WriteString("\ttranslator, err := translatorOption()\n")
+	sb.WriteString("\tif err != nil {\n\t\treturn nil, \"\", err\n\t}\n")
 	sb.WriteString("\toptions := []framework.AppOption{\n")
 	sb.WriteString("\t\tframework.WithConfig(framework.AppConfig{Name: appName, APIPrefix: apiPrefix")
 	if bp.App.EntityLLMMD != nil {
@@ -209,7 +216,7 @@ func writeAppSpecMainOptions(sb *strings.Builder, bp appspec.AppSpec) {
 	sb.WriteString("}),\n")
 	sb.WriteString("\t\t// The app's translations (i18n.go): locales/<tag>.json, picked\n")
 	sb.WriteString("\t\t// by the browser's Accept-Language.\n")
-	sb.WriteString("\t\ttranslatorOption(),\n")
+	sb.WriteString("\t\ttranslator,\n")
 	if bp.App.LocalePrefixes {
 		sb.WriteString("\t\t// Each locale under its own path (/es/pricing), with hreflang,\n")
 		sb.WriteString("\t\t// sitemap and robots entries; English keeps the plain paths.\n")
@@ -388,19 +395,19 @@ func writeAppSpecMainAdmin(sb *strings.Builder, bp appspec.AppSpec) {
 
 func writeAppSpecMainStart(sb *strings.Builder, p appSpecMainPlan) {
 	sb.WriteString("\taddr, err := runtimeIsolation.Addr(getEnv(\"PORT\", \"localhost:8080\"))\n")
-	sb.WriteString("\tif err != nil {\n\t\tlog.Fatal(err)\n\t}\n")
+	sb.WriteString("\tif err != nil {\n\t\treturn nil, \"\", err\n\t}\n")
 	sb.WriteString("\t// Banner fires via OnReady: only after auto-migrate, hooks, and the\n")
-	sb.WriteString("\t// port bind all succeeded. Printing before Main would announce a\n")
+	sb.WriteString("\t// port bind all succeeded. Printing before serving would announce a\n")
 	sb.WriteString("\t// server that may never come up.\n")
 	sb.WriteString("\tfwApp.OnReady(func(boundAddr string) {\n\t\tfmt.Printf(\"Server running at http://%s\\n\", boundAddr)\n\t})\n")
 	if p.driver == "" && p.dbURL == "" {
-		sb.WriteString("\t// framework.Main serves at addr and exits the process when it returns.\n")
+		sb.WriteString("\t// framework.MainFunc serves the App at addr and exits when it returns.\n")
 	} else {
-		sb.WriteString("\t// framework.Main serves at addr. `./<binary> migrate` instead applies\n")
-		sb.WriteString("\t// the schema (auto-migrate and seeds) and exits without serving, for a\n")
-		sb.WriteString("\t// platform's pre-deploy step. Main exits the process when it returns.\n")
+		sb.WriteString("\t// framework.MainFunc serves the App at addr. `./<binary> migrate` instead\n")
+		sb.WriteString("\t// applies the schema (auto-migrate and seeds) and exits without serving,\n")
+		sb.WriteString("\t// for a platform's pre-deploy step.\n")
 	}
-	sb.WriteString("\tframework.Main(fwApp, addr)\n")
+	sb.WriteString("\treturn fwApp, addr, nil\n")
 }
 
 func writeAppSpecOpenDB(sb *strings.Builder, p appSpecMainPlan) {

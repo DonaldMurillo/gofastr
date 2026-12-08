@@ -15,7 +15,7 @@ import (
 // banner's own comment promises it fires only after migrations succeeded.
 // The scaffold now hands its migrations to framework.WithMigrations, whose
 // failure fails Start (framework.TestMainMigrateFailureExitsOne), and exits
-// through framework.Main, which exits non-zero when Start fails.
+// through framework.MainFunc, which exits non-zero when Start fails.
 func TestInitMainFailsClosedOnMigrationError(t *testing.T) {
 	bin := BuildGofastrBin(t)
 	work := t.TempDir()
@@ -32,7 +32,7 @@ func TestInitMainFailsClosedOnMigrationError(t *testing.T) {
 	if strings.Contains(mainSrc, "Migration warning") {
 		t.Fatalf("generated main.go warns and boots on a failed migration (fail-open):\n%s", mainSrc)
 	}
-	for _, want := range []string{"framework.WithMigrations(entities.RegisterMigrations)", "framework.Main(fwApp, addr)"} {
+	for _, want := range []string{"framework.WithMigrations(entities.RegisterMigrations)", "framework.MainFunc(buildApp)", "return fwApp, addr, nil"} {
 		if !strings.Contains(mainSrc, want) {
 			t.Fatalf("generated main.go does not contain %q, so a failed migration may not fail the boot:\n%s", want, mainSrc)
 		}

@@ -222,7 +222,7 @@ func (b rowBreakpointCSS) stickyCSS() string {
 
 func (b rowBreakpointCSS) viewportCSS() string {
 	css := fmt.Sprintf(`@media (min-width: %s) {
-  :where(.fui-content-row--viewport):SCOPE: { block-size: calc(100dvh - var(--size-header-height, 56px)); min-block-size: 0; flex: 1 1 auto; overflow: hidden; }
+  :where(.fui-content-row--viewport):SCOPE: { block-size: calc(100dvh - var(--size-header-height, 56px)); min-block-size: 0; flex: 1 1 auto; overflow: clip; }
   .fui-content-row--viewport:SCOPE: .fui-content-row__workspace { min-block-size: 0; }
   .fui-content-row--viewport:SCOPE: .fui-content-row__nav,
   .fui-content-row--viewport:SCOPE: .fui-content-row__aside,

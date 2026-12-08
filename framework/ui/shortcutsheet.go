@@ -191,7 +191,7 @@ func shortcutSheetCSS(_ style.Theme) string {
   display: grid;
   gap: var(--spacing-md, 8px);
   padding: var(--spacing-lg, 16px);
-  min-inline-size: min(var(--ui-shortcut-sheet-min-inline-size, 26rem), calc(100vw - 2 * var(--spacing-lg, 16px)));
+  min-inline-size: min(var(--ui-shortcut-sheet-min-inline-size, 26rem), calc(100vi - 2 * var(--spacing-lg, 16px)));
 }
 [data-cui-comp="ui-shortcut-sheet"] .fui-shortcut-sheet__head {
   display: flex;

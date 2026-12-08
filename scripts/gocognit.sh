@@ -257,7 +257,8 @@ func die(err error) {
 }
 GO
   touched=$(sed -n 's/^+++ b\///p' "$tmp/change.diff")
-  awk -v t="$touched" 'BEGIN { n = split(t, a, "\n"); for (i = 1; i <= n; i++) keep[a[i]] = 1 } keep[$2] { print $2, $3 }' "$tmp/found.raw" >"$tmp/spans.in"
+  # Through the environment: BSD awk refuses a -v value with a newline.
+  t="$touched" awk 'BEGIN { n = split(ENVIRON["t"], a, "\n"); for (i = 1; i <= n; i++) keep[a[i]] = 1 } keep[$2] { print $2, $3 }' "$tmp/found.raw" >"$tmp/spans.in"
   : >"$tmp/spans"
   if [ -s "$tmp/spans.in" ]; then
     (cd "$tmp/span" && export GOWORK=off GOFLAGS= GO111MODULE=on && go mod init span >/dev/null 2>&1 && go build -o span .) ||

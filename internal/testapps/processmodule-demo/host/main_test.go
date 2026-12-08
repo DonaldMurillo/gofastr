@@ -178,6 +178,13 @@ func startHost(t *testing.T, host, module, tier string) hostServer {
 	ctx, cancel := context.WithCancel(context.Background())
 	cmd := exec.CommandContext(ctx, host, "-module", module, "-trust", tier, "-addr", addr)
 	cmd.Dir = t.TempDir()
+	tmp := hostTempDir(t)
+	cmd.Env = append(os.Environ(), "TMPDIR="+tmp, "TMP="+tmp, "TEMP="+tmp)
+	// A killed host never removes the module scratch and its DB dir;
+	// SIGINT takes the shutdown path that does. WaitDelay still kills.
+	if runtime.GOOS != "windows" {
+		cmd.Cancel = func() error { return cmd.Process.Signal(os.Interrupt) }
+	}
 	out := &bytes.Buffer{}
 	cmd.Stdout = out
 	cmd.Stderr = out
@@ -189,6 +196,9 @@ func startHost(t *testing.T, host, module, tier string) hostServer {
 	t.Cleanup(func() {
 		cancel()
 		_ = cmd.Wait()
+		if left, _ := os.ReadDir(tmp); len(left) > 0 && runtime.GOOS != "windows" {
+			t.Errorf("stopped host left %d entries in its temp dir, first %s", len(left), left[0].Name())
+		}
 		if t.Failed() {
 			t.Logf("host output:\n%s", out.String())
 		}
@@ -230,4 +240,19 @@ func freeAddr(t *testing.T) string {
 	addr := ln.Addr().String()
 	_ = ln.Close()
 	return addr
+}
+
+// hostTempDir is the host's TMPDIR for one test, readable by the sandbox
+// account like the build dir, and removed when the test ends.
+func hostTempDir(t *testing.T) string {
+	t.Helper()
+	dir, err := os.MkdirTemp("", "pmdemo-host-tmp-*")
+	if err == nil {
+		err = os.Chmod(dir, 0o755)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	return dir
 }
