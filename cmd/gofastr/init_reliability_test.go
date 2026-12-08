@@ -2,9 +2,6 @@ package main
 
 import (
 	"fmt"
-	"go/ast"
-	"go/parser"
-	"go/token"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -61,49 +58,29 @@ func TestInitGeneratedProjectsBuild(t *testing.T) {
 				t.Fatalf("generated project did not build: %v\n%s", err, out)
 			}
 			checkMainHandsOff(t, project)
+			// A handler from gofastr new handler is not setup code, so
+			// the vettool stays quiet on it: init, new handler, verify.
+			newHandler := exec.Command(bin, "new", "handler", "Hello")
+			newHandler.Dir = project
+			if out, err := newHandler.CombinedOutput(); err != nil {
+				t.Fatalf("gofastr new handler: %v\n%s", err, out)
+			}
 			vetWithRepoVettool(t, project)
 		})
 	}
 }
 
 // checkMainHandsOff fails unless the project's func main is the single
-// statement framework.MainFunc(buildApp), so the setupexit analyzer that
-// vetWithRepoVettool runs covers every setup line the project has.
+// statement framework.MainFunc(buildApp).
 func checkMainHandsOff(t *testing.T, project string) {
 	t.Helper()
-	file, err := parser.ParseFile(token.NewFileSet(), filepath.Join(project, "main.go"), nil, 0)
+	src, err := os.ReadFile(filepath.Join(project, "main.go"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, d := range file.Decls {
-		fd, ok := d.(*ast.FuncDecl)
-		if !ok || fd.Recv != nil || fd.Name.Name != "main" {
-			continue
-		}
-		if len(fd.Body.List) == 1 && isMainFuncCall(fd.Body.List[0]) {
-			return
-		}
-		t.Fatalf("%s: func main is not the single statement framework.MainFunc(buildApp)", project)
+	if err := clitest.MainHandsOff(src); err != nil {
+		t.Fatalf("%s: %v", project, err)
 	}
-	t.Fatalf("%s: main.go has no func main", project)
-}
-
-func isMainFuncCall(stmt ast.Stmt) bool {
-	es, ok := stmt.(*ast.ExprStmt)
-	if !ok {
-		return false
-	}
-	call, ok := es.X.(*ast.CallExpr)
-	if !ok || len(call.Args) != 1 {
-		return false
-	}
-	sel, ok := call.Fun.(*ast.SelectorExpr)
-	if !ok || sel.Sel.Name != "MainFunc" {
-		return false
-	}
-	pkg, ok := sel.X.(*ast.Ident)
-	arg, argOK := call.Args[0].(*ast.Ident)
-	return ok && argOK && pkg.Name == "framework" && arg.Name == "buildApp"
 }
 
 func TestInitGeneratedSQLiteMigrationsRunFromCLI(t *testing.T) {
