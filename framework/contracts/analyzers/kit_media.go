@@ -40,6 +40,7 @@ func checkGoKitMedia(p *contracts.Pass, path string) []contracts.Diagnostic {
 	if !ok {
 		return nil
 	}
+	imports := importAliases(file)
 	var out []contracts.Diagnostic
 	ast.Inspect(file, func(node ast.Node) bool {
 		switch n := node.(type) {
@@ -51,11 +52,35 @@ func checkGoKitMedia(p *contracts.Pass, path string) []contracts.Diagnostic {
 				return false
 			}
 		case *ast.CallExpr:
+			if css, ok := kitFormattedMedia(n, imports); ok {
+				pos := p.FileSet().PositionFor(n.Args[0].Pos(), false)
+				out = append(out, kitMediaDiagnostics(path, css, pos.Line, pos.Column+1)...)
+				return false
+			}
 			out = append(out, kitBuilderMedia(p, path, n)...)
 		}
 		return true
 	})
 	return out
+}
+
+var kitFormatVerb = regexp.MustCompile(`%%|%(?:\[[1-9][0-9]*\])?[-+# 0]*[0-9]*(?:\.[0-9]+)?[a-zA-Z]`)
+
+func kitFormattedMedia(n *ast.CallExpr, imports map[string]string) (string, bool) {
+	call, ok := qualifiedCall(n, imports, "fmt", "Sprintf")
+	if !ok || len(call.Args) < 2 {
+		return "", false
+	}
+	format, ok := stringLit(call.Args[0])
+	if !ok || !strings.Contains(strings.ToLower(format), "@media") {
+		return "", false
+	}
+	return kitFormatVerb.ReplaceAllStringFunc(format, func(verb string) string {
+		if verb == "%%" {
+			return "%"
+		}
+		return "0px"
+	}), true
 }
 
 func kitMediaSource(expr ast.Expr) (string, bool) {

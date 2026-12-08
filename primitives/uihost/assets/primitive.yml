@@ -31,9 +31,10 @@ invariants:
     enforced_by:
       - test: framework/uihost.TestHostedSafeAreaViewport
   - id: fixed-kit-controls-use-safe-area
-    rule: The focused skip link, floating notifications and back-to-top controls add the corresponding host safe-area inset to their edge offsets.
+    rule: Focused host and kit skip links, floating notifications and back-to-top controls add the corresponding host safe-area inset to their edge offsets.
     enforced_by:
       - test: framework/ui.TestFixedKitControlsRespectSafeArea
+      - test: framework/uihost.TestHostSkipLinkHasSafeArea
   - id: app-css-root-floor
     rule: app.css always begins with the theme's :root custom properties, the default theme's when App.Theme is unset, because component CSS references bare var(--*) tokens.
     enforced_by:

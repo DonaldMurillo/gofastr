@@ -2777,8 +2777,8 @@ keep their alignment and cell styles in print.
 Leaf layouts use named inline-size containers. A query styles descendants
 of the container, so a component that changes its own grid places the grid
 inside its root. Give size-contained leaves a usable intrinsic inline size
-for shrink-to-fit parents. Compact breadcrumbs take the space left by other
-toolbar controls and prefer room for the whole trail in a `Shrink` cluster.
+for shrink-to-fit parents. `CompactMobile` breadcrumbs use the viewport
+breakpoint so the trail's text still determines its width in a toolbar.
 `StepRail` queries the nearest `ui.Container`, with the hosted page body as
 its fallback. Viewport queries still belong to behavior that depends on the
 browser window, such as the sidebar drawer and form controls' phone zoom

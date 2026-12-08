@@ -27,7 +27,7 @@ type BreadcrumbsConfig struct {
 
 	// Label names the nav landmark; empty is the i18n "Breadcrumb".
 	Label string
-	// CompactMobile shows only the last two steps in a narrow trail.
+	// CompactMobile shows only the last two steps on narrow viewports.
 	CompactMobile bool
 
 	ID    string
@@ -75,13 +75,7 @@ var breadcrumbsStyle = registry.RegisterStyle("ui-breadcrumbs", breadcrumbsCSS)
 
 func breadcrumbsCSS(_ style.Theme) string {
 	return `:where([data-cui-comp="ui-breadcrumbs"]).fui-breadcrumbs--compact-mobile {
-  container: fui-breadcrumbs / inline-size;
-  contain-intrinsic-inline-size: 24rem;
-  flex-grow: 1;
   min-inline-size: 0;
-}
-:where([data-cui-comp="ui-layout"].fui-cluster--shrink) :where([data-cui-comp="ui-breadcrumbs"]).fui-breadcrumbs--compact-mobile {
-  contain-intrinsic-inline-size: 48rem;
 }
 [data-cui-comp="ui-breadcrumbs"] .fui-breadcrumbs__list {
   display: flex;
@@ -121,7 +115,11 @@ func breadcrumbsCSS(_ style.Theme) string {
   font-weight: var(--font-weight-semibold);
   text-decoration: none;
 }
-@container fui-breadcrumbs (inline-size < 48rem) {
+` + compactBreadcrumbsCSS
+}
+
+//gofastr:allow(GOFASTR1812) phone compaction uses the viewport so trail text keeps its natural width in a toolbar
+const compactBreadcrumbsCSS = `@media (max-width: 47.99rem) {
   [data-cui-comp="ui-breadcrumbs"].fui-breadcrumbs--compact-mobile .fui-breadcrumbs__item:not(:nth-last-child(-n+2)) { display: none; }
   [data-cui-comp="ui-breadcrumbs"].fui-breadcrumbs--compact-mobile .fui-breadcrumbs__item:nth-last-child(2)::before { content: none; }
   /* One line on a phone: the crumbs ellipsize instead of stacking the
@@ -138,4 +136,3 @@ func breadcrumbsCSS(_ style.Theme) string {
     white-space: nowrap;
   }
 }`
-}

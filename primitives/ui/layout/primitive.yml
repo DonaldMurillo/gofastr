@@ -33,16 +33,14 @@ twins:
         note: The MQ constant that switches an open pane to overlay mode.
 invariants:
   - id: size-contained-leaves-have-an-intrinsic-width
-    rule: Size-contained StatStrip, Banner, Hero with media and HeroSplit have usable widths in shrink-to-fit and auto-track layouts. Compact breadcrumbs can share a wrapping toolbar with its actions, and show the whole trail in a wide Shrink cluster.
+    rule: Size-contained StatStrip, Banner, Hero with media and HeroSplit have usable widths in shrink-to-fit and auto-track layouts.
     enforced_by:
       - test: framework/ui.TestLeafContainersKeepIntrinsicWidth
+  - id: compact-breadcrumbs-size-to-their-text
+    rule: Compact breadcrumbs grow to fit their text and respect toolbar alignment. A phone viewport shows only the last two steps.
+    enforced_by:
       - test: framework/ui.TestCompactTrailSharesWrappingToolbar
       - test: framework/ui.TestCompactTrailStaysOneLine
-  - id: wrapping-cluster-contains-its-items
-    rule: A wrapping Cluster caps its flex items at the Cluster's inline size, so the preferred width of a compact breadcrumb wrapper cannot create page overflow.
-    enforced_by:
-      - test: examples/site/tracker.TestTrackerMobileE2E
-      - test: examples/site/tracker.TestTrackerPhoneCrumbsSeparatorE2E
   - id: stacked-list-detail-follows-document-order
     rule: When ListDetail stacks both panes on a phone, the list is above the detail in the same order as the markup.
     enforced_by:

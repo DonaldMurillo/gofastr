@@ -51,3 +51,19 @@ func builder(sheet *StyleSheet) {
 		t.Fatalf("want raw width diagnostics for literal, dynamic and builder concatenations, got %d: %+v", got, ds)
 	}
 }
+
+func TestKitMediaWidthInSprintf(t *testing.T) {
+	const kit = "framework/ui/probe.go"
+	ds := fixture(t, map[string]string{kit: `package ui
+import format "fmt"
+func widthCSS(width string, n int) string {
+	return format.Sprintf("@media (min-width: %s) { .probe {} }", width) +
+		format.Sprintf("@media (width < %[1]dpx) { .probe {} }", n) +
+		format.Sprintf("@container (width < %s) { .probe {} }", width) +
+		format.Sprintf("@media (hover: hover) { .probe { opacity: %d%% } }", n)
+}
+`})
+	if got := rules(ds)[contracts.RuleRawMediaWidth]; got != 2 {
+		t.Fatalf("want two raw width diagnostics in format strings, got %d: %+v", got, ds)
+	}
+}

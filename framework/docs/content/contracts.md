@@ -38,8 +38,8 @@ gofastr verify --sarif verify.sarif       # SARIF 2.1.0 for GitHub code scanning
 `gofastr build` also runs contracts and fails on error-severity findings (`--no-contracts` skips it).
 
 `GOFASTR1812` checks raw viewport widths in owned styles and in kit CSS.
-For kit CSS assembled with Go string concatenation, it checks width conditions
-with both literal and interpolated values.
+For kit CSS assembled with Go string concatenation or `fmt.Sprintf`, it checks
+width conditions with both literal and interpolated values.
 Use a container query when a component needs to adapt to the space it has.
 In an owned style, use a named breakpoint such as `@media (--above-md)`
 when the viewport controls the layout.
