@@ -40,9 +40,9 @@ func TestDateRangeUsesGridCalendar(t *testing.T) {
 }
 
 func TestE2E_DatePickerLocaleCalendarsPostISO(t *testing.T) {
-	for _, tc := range []struct{ tag, calendar, month, year, first, firstDay, picked string }{
-		{"th-TH", "buddhist", "มีนาคม", "2569", "2026-03-01", "1", "2026-03-21"},
-		{"fa-IR", "persian", "فروردین", "۱۴۰۵", "2026-03-21", "۱", "2026-04-02"},
+	for _, tc := range []struct{ tag, calendar, month, year, first, firstDay, dayLabel, picked string }{
+		{"th-TH", "buddhist", "มีนาคม", "2569", "2026-03-01", "1", "1 มีนาคม", "2026-03-21"},
+		{"fa-IR", "persian", "فروردین", "۱۴۰۵", "2026-03-21", "۱", "۱۴۰۵ فروردین ۱, شنبه", "2026-04-02"},
 	} {
 		t.Run(tc.tag, func(t *testing.T) {
 			locale := i18n.WithContext(t.Context(), i18n.Locale{Tag: tc.tag})
@@ -56,10 +56,14 @@ func TestE2E_DatePickerLocaleCalendarsPostISO(t *testing.T) {
 				const cap = document.querySelector('[data-hui-datepicker-caption]').textContent;
 				return grid.dataset.huiDatepickerCalendarId === %q && first.dataset.huiDate === %q && first.textContent.trim() === %q &&
 				  cap.includes(%q) && cap.includes(%q) && first.getAttribute('aria-label').includes(%q);
-			})()`, tc.calendar, tc.first, tc.firstDay, tc.month, tc.year, tc.year)) {
+			})()`, tc.calendar, tc.first, tc.firstDay, tc.month, tc.year, tc.dayLabel)) {
 				t.Fatalf("the grid did not render %s %s starting at %s", tc.month, tc.year, tc.first)
 			}
-			chromedptest.MustDo(t, ctx, chromedp.Click(chromedp.CSS(`[data-hui-date="`+tc.picked+`"]`)), chromedp.Click(chromedp.ID("save")))
+			chromedptest.MustDo(t, ctx, chromedp.Click(chromedp.CSS(`[data-hui-date="`+tc.picked+`"]`)))
+			if !pollTrue(ctx, `document.getElementById('due-status').textContent.trim().length > 0`) {
+				t.Fatal("the date selection was not announced")
+			}
+			chromedptest.MustDo(t, ctx, chromedp.Click(chromedp.ID("save")))
 			if !pollTrue(ctx, fmt.Sprintf(`document.getElementById('got')?.textContent === %q`, "due="+tc.picked)) {
 				t.Fatalf("the selected day did not submit as %s", tc.picked)
 			}
@@ -81,6 +85,44 @@ func TestE2E_DatePickerNavigatesPersianMonths(t *testing.T) {
 	chromedptest.MustDo(t, ctx, dpShiftKey(kb.PageUp))
 	if !pollTrue(ctx, `document.activeElement.dataset.huiDate === '2025-05-22'`) {
 		t.Fatal("Shift+PageUp did not move back one Persian year")
+	}
+}
+
+func TestE2E_DatePickerPageKeysUseTheUnclippedMonth(t *testing.T) {
+	locale := i18n.WithContext(t.Context(), i18n.Locale{Tag: "fa-IR"})
+	ctx := datePickerServer(t, func(month string) DatePickerProps {
+		return DatePickerProps{ID: "due", Label: "Due", Name: "due", Month: orDefault(month, "0001-01-21"),
+			Strings: DefaultStrings().ForRequest(locale), Island: Island{Endpoint: "/island/cal", Signal: "due-cal"}}
+	})
+	chromedptest.MustDo(t, ctx, chromedp.Focus(chromedp.CSS(`[data-hui-date="0001-01-21"]`)), dpKey(kb.PageUp))
+	if !pollTrue(ctx, `document.activeElement.dataset.huiDate === '0001-01-01'`) {
+		t.Fatal("PageUp did not clamp focus to the first rendered day")
+	}
+	chromedptest.MustDo(t, ctx, dpKey(kb.PageDown))
+	if !pollTrue(ctx, `document.activeElement.dataset.huiDate === '0001-01-31'`) {
+		t.Fatal("PageDown did not preserve day eleven of the Persian month")
+	}
+}
+
+func TestE2E_DatePickerPreservesKeyOrderAfterTimeout(t *testing.T) {
+	ctx := datePickerServerWith(t, func(month string) DatePickerProps {
+		return DatePickerProps{ID: "due", Label: "Due", Name: "due", Month: orDefault(month, "2026-11"),
+			Island: Island{Endpoint: "/island/cal", Signal: "due-cal"}}
+	}, 400*time.Millisecond, "")
+	chromedptest.MustDo(t, ctx, chromedp.Focus(chromedp.CSS(`[data-hui-date="2026-11-15"]`)),
+		dpKey(kb.PageDown), dpKey(kb.PageDown), chromedptest.EvalInto(`(() => {
+			const now = Date.now;
+			Date.now = () => now() + 6000;
+			try {
+				document.activeElement.dispatchEvent(new KeyboardEvent('keydown', {
+					key: 'ArrowRight', bubbles: true, cancelable: true
+				}));
+			} finally {
+				Date.now = now;
+			}
+		})()`, nil))
+	if !pollTrue(ctx, `document.activeElement.dataset.huiDate === '2027-01-16'`) {
+		t.Fatal("the calendar lost a key pressed after the month request timed out")
 	}
 }
 

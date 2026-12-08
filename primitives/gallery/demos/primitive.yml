@@ -17,9 +17,10 @@ invariants:
     enforced_by:
       - test: framework/gallery.TestSweepEmptyOptimisticListsStillRender
   - id: datepicker-days-follow-the-shown-month
-    rule: DatePickerDemo builds its full and nearly-full days for the month the picker shows, November 2026 for an empty, unparsable or earlier month.
+    rule: The booking demo builds availability for the whole month in the reader's calendar. An empty, unparsable or earlier reference uses the month containing November 1, 2026.
     enforced_by:
       - test: framework/gallery.TestDatePickerDemoDaysMatchTheShownMonth
+      - test: framework/gallery.TestDatePickerDemoDaysCrossGregorianMonth
 decisions:
   - id: seed-and-live-share-one-render
     date: 2026-11-17

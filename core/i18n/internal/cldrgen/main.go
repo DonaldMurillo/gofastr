@@ -64,10 +64,7 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	if err := writeTables(locales, records, sup, modern); err != nil {
-		log.Fatal(err)
-	}
-	if err := generateCalendars(cache, locales); err != nil {
+	if err := writeTables(cache, locales, records, sup, modern); err != nil {
 		log.Fatal(err)
 	}
 }
@@ -128,24 +125,29 @@ func addSupplementalRecords(records []record, locales []string, sup *supplementa
 	return modern, nil
 }
 
-func writeTables(locales []string, records []record, sup *supplemental, modern map[string]bool) error {
+func writeTables(cache string, locales []string, records []record, sup *supplemental, modern map[string]bool) error {
 	src, err := render(locales, records, sup, modern)
 	if err != nil {
-		return err
-	}
-	//gofastr:allow(worldreadable) a generated Go source file checked into the repo is public by nature
-	if err := os.WriteFile(outFile, src, 0o644); err != nil {
 		return err
 	}
 	samples, err := renderSamples(sup)
 	if err != nil {
 		return err
 	}
-	//gofastr:allow(worldreadable) a generated Go test file checked into the repo is public by nature
-	if err := os.WriteFile(samplesFile, samples, 0o644); err != nil {
+	calendars, err := renderCalendars(cache, locales)
+	if err != nil {
 		return err
 	}
-	log.Printf("cldrgen: %d locales from CLDR %s → %s, %s", len(locales), cldrVersion, outFile, samplesFile)
+	for _, output := range []struct {
+		name string
+		data []byte
+	}{{outFile, src}, {samplesFile, samples}, {calendarFile, calendars}} {
+		//gofastr:allow(worldreadable) generated files checked into the repo are public
+		if err := os.WriteFile(output.name, output.data, 0o644); err != nil {
+			return err
+		}
+	}
+	log.Printf("cldrgen: %d locales from CLDR %s → %s, %s, %s", len(locales), cldrVersion, outFile, samplesFile, calendarFile)
 	return nil
 }
 

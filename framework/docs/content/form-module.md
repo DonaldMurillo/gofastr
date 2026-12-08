@@ -71,6 +71,8 @@ Pass the page's constant `Path` (never `r.URL.Path`), read `?month=` in both the
 
 Pass the same request locale to the page and month endpoint. The grid, caption, day labels, and month navigation follow that locale's calendar. Pass `Month` through from the query as shown above. Calendars with Gregorian month boundaries use `YYYY-MM` links. Calendars with different month boundaries use a `YYYY-MM-DD` reference date for the displayed month. Form values, bounds, and keys in `Days` all use Gregorian `YYYY-MM-DD`.
 
+An empty or invalid `Month` uses `Value`, `Range.Start`, `Today`, or the current date, in that order. For an example of generating `Days` across a locale's month boundaries, see `gallery.DatePickerDemoFor(ctx, month)`, which the component gallery uses for its booking demo.
+
 ## Validation
 
 Use `ui.FieldErrors` (`map[string]string` keyed by HTML `name`) with `ui.Form` (set `ID` so focus jumps to the summary on failed submit) and `ui.FormFieldFor`:

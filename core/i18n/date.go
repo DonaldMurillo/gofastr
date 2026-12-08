@@ -88,7 +88,8 @@ func datePattern(s DateStyle, dates, skeletons *[4]string) string {
 // Date writes t's date in ctx's locale and t's own zone.
 func Date(ctx context.Context, t time.Time, style DateStyle) string {
 	m := cldrFor(ctx)
-	return m.calendarDate(CalendarFor(ctx), style, t)
+	d, _ := m.calendarDate(CalendarFor(ctx), style, t)
+	return d
 }
 
 // Time writes t's time of day in ctx's locale and t's zone.
@@ -100,9 +101,9 @@ func Time(ctx context.Context, t time.Time, style TimeStyle) string {
 // DateTime writes t's date and time joined the locale's way.
 func DateTime(ctx context.Context, t time.Time, date DateStyle, tm TimeStyle) string {
 	m := cldrFor(ctx)
-	d := m.calendarDate(CalendarFor(ctx), date, t)
+	d, join := m.calendarDate(CalendarFor(ctx), date, t)
 	c := m.formatDate(m.loc.time[tm.lengthIndex()], t)
-	return joinPattern(m.loc.dateTime[date.lengthIndex()], c, d, true)
+	return joinPattern(join, c, d, true)
 }
 
 func joinPattern(p, a0, a1 string, quoted bool) string {

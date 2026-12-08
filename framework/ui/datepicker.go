@@ -45,8 +45,9 @@ type DatePickerConfig struct {
 	// DatePickerMonth.
 	Endpoint string
 	// Month is the Gregorian reference date from the query, YYYY-MM or YYYY-MM-DD.
-	// Empty or invalid uses the value, Today or the current date. The picker shows
-	// that date's month in the reader's calendar, held in Min..Max.
+	// If empty or invalid, the picker falls back to Value, Range.Start, Today,
+	// then the current date. It shows that date's month in the reader's calendar,
+	// held in Min..Max.
 	Month string
 	// MonthParam names the month query parameter. Default "month".
 	MonthParam string
