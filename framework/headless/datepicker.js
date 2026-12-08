@@ -31,30 +31,12 @@
   const startName = new WeakMap();
   const watched = new WeakSet();
 
-  function within(root, sel) {
-    const out = [];
-    if (root.matches && root.matches(sel)) out.push(root);
-    if (root.querySelectorAll) out.push(...root.querySelectorAll(sel));
-    return out;
-  }
-
   function closest(el, sel) {
-    return el && el.closest ? el.closest(sel) : null;
-  }
-
-  // utc builds a UTC time without Date.UTC's quirk of reading years
-  // 0-99 as 1900-1999.
-  function utc(y, m, d) {
-    const t = new Date(0);
-    t.setUTCFullYear(y, m, d);
-    return t.getTime();
+    return el?.closest?.(sel);
   }
 
   function parse(s) {
-    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s || '');
-    if (!m) return null;
-    const t = utc(+m[1], +m[2] - 1, +m[3]);
-    return iso(t) === s ? t : null;
+    return Date.parse(s + 'T00:00:00Z');
   }
 
   function iso(t) {
@@ -62,13 +44,13 @@
   }
 
   function valid(s) {
-    return parse(s) === null ? '' : s;
+    const t = parse(s);
+    return Number.isFinite(t) && iso(t) === s ? s : '';
   }
 
-  function addDays(s, n) {
-    return iso(parse(s) + n * DAY);
+  function dayButton(cal, date) {
+    return cal.querySelector('[data-hui-date="' + CSS.escape(date) + '"]');
   }
-
 
   function input(root, which) {
     return root.querySelector('[data-hui-datepicker-input="' + CSS.escape(which) + '"]');
@@ -102,9 +84,9 @@
   function rove(cal, btn) {
     if (!btn) return;
     for (const b of cal.querySelectorAll('[data-hui-date][tabindex="0"]')) {
-      if (b !== btn) b.setAttribute('tabindex', '-1');
+      if (b !== btn) b.tabIndex = -1;
     }
-    btn.setAttribute('tabindex', '0');
+    btn.tabIndex = 0;
   }
 
   // sync marks the grid from the inputs and keeps one day in the tab
@@ -117,11 +99,12 @@
     const days = cal.querySelectorAll('[data-hui-date]');
     let focused = null, sel = null, today = null, open = null;
     for (const btn of days) {
-      const p = place(v, btn.getAttribute('data-hui-date'));
-      btn.setAttribute('aria-pressed', p ? 'true' : 'false');
+      const p = place(v, btn.dataset.huiDate);
+      const selected = String(Boolean(p));
+      btn.setAttribute('aria-pressed', selected);
       const cell = btn.closest('td');
       if (cell) {
-        cell.setAttribute('aria-selected', p ? 'true' : 'false');
+        cell.setAttribute('aria-selected', selected);
         if (p && p !== 'single') cell.setAttribute('data-hui-datepicker-range', p);
         else cell.removeAttribute('data-hui-datepicker-range');
       }
@@ -139,20 +122,20 @@
     const status = root.querySelector('[data-hui-datepicker-status]');
     if (!status) return;
     status.textContent = '';
-    requestAnimationFrame(function () { status.textContent = text || ''; });
+    requestAnimationFrame(() => { status.textContent = text || ''; });
   }
 
   function fill(fmt, pairs) {
     let out = fmt || '';
-    for (const k of Object.keys(pairs)) out = out.replaceAll('{{' + k + '}}', function () { return pairs[k]; });
+    for (const [key, value] of Object.entries(pairs)) out = out.replaceAll('{{' + key + '}}', () => value);
     return out;
   }
 
   // nameOf is a day's full name: its button's, when the day is drawn,
   // else the page language's own long date.
   function nameOf(cal, d) {
-    const b = cal && cal.querySelector('[data-hui-date="' + CSS.escape(d) + '"]');
-    if (b && b.getAttribute('aria-label')) return b.getAttribute('aria-label');
+    const label = cal && dayButton(cal, d)?.getAttribute('aria-label');
+    if (label) return label;
     const grid = cal && cal.querySelector('[data-hui-datepicker-grid]');
     const lang = grid?.lang || document.documentElement.lang;
     const calendar = grid?.getAttribute('data-hui-datepicker-calendar-id');
@@ -175,7 +158,7 @@
 
   function pick(root, btn) {
     const cal = calOf(root);
-    const d = btn.getAttribute('data-hui-date');
+    const d = btn.dataset.huiDate;
     const name = btn.getAttribute('aria-label') || d;
     if (!root.hasAttribute('data-hui-datepicker-range-mode')) {
       setValue(input(root, 'single'), d);
@@ -201,42 +184,28 @@
     if (cal) rove(cal, btn);
   }
 
-  function inFlight(cal) {
-    const p = pending.get(cal);
-    return p && Date.now() - p.at < STALE ? p : null;
-  }
-
   function navLink(cal, which) {
     return cal.querySelector('[data-hui-datepicker-nav="' + CSS.escape(which) + '"][data-hui-datepicker-nav-range]');
   }
 
-  function navSpan(a) {
-    return a ? a.getAttribute('data-hui-datepicker-nav-range').split('/') : [];
+  function requestMonth(cal, link, date) {
+    if (!link) return;
+    link.click();
+    pending.set(cal, { date, keys: [], at: Date.now() });
   }
 
-  function requestMonth(cal, a, date, keys) {
-    if (!a) return false;
-    a.click();
-    pending.set(cal, { date: date, keys: keys, at: Date.now() });
-    return true;
-  }
-
-  function moveTo(cal, target, keys) {
-    if (!valid(target)) return false;
-    const btn = cal.querySelector('[data-hui-date="' + CSS.escape(target) + '"]');
+  function moveToDay(cal, target) {
+    if (!valid(target)) return;
+    const btn = dayButton(cal, target);
     if (btn) {
       rove(cal, btn);
       btn.focus();
-      return false;
+      return;
     }
     const first = cal.querySelector('[data-hui-date]');
-    if (!first) return false;
-    const prev = target < first.getAttribute('data-hui-date');
-    const dir = prev ? 'prev-' : 'next-';
-    const year = navLink(cal, dir + 'year');
-    const [start, end] = navSpan(year);
-    const useYear = year && (prev ? target <= end : target >= start);
-    return requestMonth(cal, useYear ? year : navLink(cal, dir + 'month'), target, keys);
+    if (!first) return;
+    const dir = target < first.dataset.huiDate ? 'prev-month' : 'next-month';
+    requestMonth(cal, navLink(cal, dir), target);
   }
 
   function movePage(cal, d, key, shift) {
@@ -244,43 +213,45 @@
     const a = navLink(cal, dir + (shift ? 'year' : 'month'));
     const first = cal.querySelector('[data-hui-date]');
     if (!a || !first) return;
-    const [start, end] = navSpan(a);
-    const offset = (parse(d) - parse(first.getAttribute('data-hui-date'))) / DAY;
-    requestMonth(cal, a, addDays(start, Math.min(offset, (parse(end) - parse(start)) / DAY)), []);
+    const [start, end] = a.getAttribute('data-hui-datepicker-nav-range').split('/');
+    const offset = parse(d) - parse(first.dataset.huiDate);
+    requestMonth(cal, a, iso(Math.min(parse(start) + offset, parse(end))));
   }
 
+  const arrowDays = new Map([['ArrowLeft', -1], ['ArrowRight', 1], ['ArrowUp', -7], ['ArrowDown', 7]]);
+  const otherDayKeys = ['Home', 'End', 'PageUp', 'PageDown'];
+
   function moveKey(cal, btn, key, shift) {
-    const d = btn.getAttribute('data-hui-date');
+    const d = btn.dataset.huiDate;
     if (!valid(d)) return;
     if (key === 'PageUp' || key === 'PageDown') {
       movePage(cal, d, key, shift);
       return;
     }
-    const rtl = getComputedStyle(btn).direction === 'rtl';
-    const row = btn.closest('tr');
-    const inRow = row ? row.querySelectorAll('[data-hui-date]') : [];
-    let target;
-    switch (key) {
-      case 'ArrowLeft': target = addDays(d, rtl ? 1 : -1); break;
-      case 'ArrowRight': target = addDays(d, rtl ? -1 : 1); break;
-      case 'ArrowUp': target = addDays(d, -7); break;
-      case 'ArrowDown': target = addDays(d, 7); break;
-      case 'Home': target = inRow[0]?.getAttribute('data-hui-date'); break;
-      case 'End': target = inRow[inRow.length - 1]?.getAttribute('data-hui-date'); break;
+    let days = arrowDays.get(key);
+    if (days) {
+      if (Math.abs(days) === 1 && getComputedStyle(btn).direction === 'rtl') days = -days;
+      moveToDay(cal, iso(parse(d) + days * DAY));
+    } else {
+      const row = btn.closest('tr')?.querySelectorAll('[data-hui-date]');
+      const edge = row && row[key === 'Home' ? 0 : row.length - 1];
+      moveToDay(cal, edge?.dataset.huiDate);
     }
-    moveTo(cal, target, []);
   }
 
-  const dayKeys = new Set(['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End', 'PageUp', 'PageDown']);
+  function moveOrQueue(cal, btn, key, shift) {
+    const p = pending.get(cal);
+    if (p?.date && Date.now() - p.at < STALE) p.keys.push([key, shift]);
+    else if (btn && cal.contains(btn)) moveKey(cal, btn, key, shift);
+  }
 
   document.addEventListener('keydown', function (e) {
     const btn = closest(e.target, '[data-hui-date]');
     const cal = closest(btn, '[data-hui-datepicker-calendar]');
-    if (!cal || e.altKey || e.ctrlKey || e.metaKey || e.isComposing || !dayKeys.has(e.key)) return;
+    if (!cal || e.altKey || e.ctrlKey || e.metaKey || e.isComposing) return;
+    if (!arrowDays.has(e.key) && !otherDayKeys.includes(e.key)) return;
     e.preventDefault();
-    const p = inFlight(cal);
-    if (p && p.date) p.keys.push([e.key, e.shiftKey]);
-    else moveKey(cal, btn, e.key, e.shiftKey);
+    moveOrQueue(cal, btn, e.key, e.shiftKey);
   });
 
   // A nav anchor records itself before the kernel's delegate fetches
@@ -327,29 +298,24 @@
     // focus comes back only when it was lost with the old month.
     const active = document.activeElement;
     if (active && active !== document.body && !cal.contains(active)) return;
-    let to = p.date ? cal.querySelector('[data-hui-date="' + CSS.escape(p.date) + '"]') : null;
-    if (!to && p.date) {
-      if (moveTo(cal, p.date, p.keys)) return;
+    let to = p.date ? dayButton(cal, p.date) : navLink(cal, p.nav);
+    if (p.date && !to) {
       const days = cal.querySelectorAll('[data-hui-date]');
-      const first = days[0];
-      to = first && p.date < first.getAttribute('data-hui-date') ? first : days[days.length - 1];
+      to = p.date < days[0]?.dataset.huiDate ? days[0] : days[days.length - 1];
     }
-    if (to) rove(cal, to);
-    if (!to && p.nav) to = navLink(cal, p.nav);
+    if (to && p.date) rove(cal, to);
     if (!to) to = cal.querySelector('[data-hui-date][tabindex="0"]');
     if (to) to.focus();
     for (const [key, shift] of p.keys || []) {
-      const next = inFlight(cal);
       const day = closest(document.activeElement, '[data-hui-date]');
-      if (next && next.date) next.keys.push([key, shift]);
-      else if (day && cal.contains(day)) moveKey(cal, day, key, shift);
+      moveOrQueue(cal, day, key, shift);
     }
   }
 
   function watch(cal) {
     if (watched.has(cal) || typeof MutationObserver !== 'function') return;
     watched.add(cal);
-    new MutationObserver(function () { arrived(cal); }).observe(cal, { childList: true });
+    new MutationObserver(() => arrived(cal)).observe(cal, { childList: true });
     // A failed month reaches the calendar's signal as an error object,
     // which the html swap ignores; hearing it here ends the wait at
     // once, so the next key moves instead of queueing.
@@ -357,11 +323,15 @@
     const store = NS._signals;
     if (!store || !name || name === '__proto__' || name === 'constructor' || name === 'prototype') return;
     const slot = Object.prototype.hasOwnProperty.call(store, name) ? store[name] : (store[name] = { value: undefined, listeners: [] });
-    slot.listeners.push(function (v) { if (typeof v !== 'string') pending.delete(cal); });
+    slot.listeners.push(v => { if (typeof v !== 'string') pending.delete(cal); });
   }
 
   function scan(scope) {
-    for (const root of within(scope && scope.querySelectorAll ? scope : document, '[data-hui-datepicker]')) {
+    const selector = '[data-hui-datepicker]';
+    scope = scope?.querySelectorAll ? scope : document;
+    const roots = [...scope.querySelectorAll(selector)];
+    if (scope.matches?.(selector)) roots.unshift(scope);
+    for (const root of roots) {
       const cal = calOf(root);
       if (cal) watch(cal);
       sync(root);
