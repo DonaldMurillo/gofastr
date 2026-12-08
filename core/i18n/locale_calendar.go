@@ -72,18 +72,15 @@ func retainCalendar(matched, requested string) string {
 		return matched
 	}
 	preference, err := language.Parse(requested)
-	if err != nil {
-		return matched
-	}
-	id := calendarOverride(preference)
-	if id == "" {
+	if err != nil || calendarOverride(preference) == "" {
 		return matched
 	}
 	base, err := language.Parse(matched)
 	if err != nil {
 		return matched
 	}
-	tag, err := base.SetTypeForKey("ca", id)
+	extension, _ := preference.Extension('u')
+	tag, err := language.Compose(base, extension)
 	if err != nil || len(tag.String()) > maxCLDRTag {
 		return matched
 	}

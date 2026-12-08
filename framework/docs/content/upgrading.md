@@ -37,6 +37,18 @@ Notes on `gofastr upgrade`:
 4. Verify the resolved version (MVS may select a higher version): `go list -m github.com/DonaldMurillo/gofastr`
 5. Build, test, and review `go.mod` / `go.sum`: `go build ./... && go test ./...`
 
+## Locale calendars
+
+`i18n.Date`, the date in `i18n.DateTime`, and the date picker now use the
+request locale's calendar. Thai locales default to Buddhist dates, and
+Iranian and Afghan locales default to Persian dates. Check date display in
+your templates, reports, and admin pages if you use these locales.
+
+If your app needs Gregorian display, pass a locale such as
+`th-TH-u-ca-gregory` through the request's locale resolver. Stored dates
+and date-picker form values still use Gregorian `YYYY-MM-DD`. See
+[Localization](i18n.md) for calendar overrides.
+
 ## Tests that drive Chrome
 
 GoFastr's `go.mod` pins chromedp, and Go's minimal version selection gives your module at least that version. Tests that call chromedp directly, such as a generated `axe_test.go`, must compile against it. When a release moves chromedp, `gofastr upgrade` lists every file that imports it, and a fresh `gofastr generate app` into an empty directory shows the generated tests in the current API.

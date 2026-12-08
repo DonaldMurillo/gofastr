@@ -47,15 +47,20 @@ func TestCalendarForTagLength(t *testing.T) {
 func TestNegotiateRetainsCalendarOverride(t *testing.T) {
 	catalog := NewMapCatalog()
 	catalog.Set("th-TH", "hello", Message{Text: "สวัสดี"})
+	catalog.Set("ar", "hello", Message{Text: "مرحبا"})
 	tr := NewTranslator(catalog, "en")
 	for _, tc := range []struct {
-		name, tag string
-		resolver  bool
-		calendar  Calendar
+		name, tag, greeting string
+		resolver, monday    bool
+		calendar            Calendar
 	}{
-		{"header", "th-TH-u-ca-gregory", false, gregory},
-		{"resolver", "th-TH-u-ca-gregory", true, gregory},
-		{"default", "th-TH", false, buddhist},
+		{"header", "th-TH-u-ca-gregory", "สวัสดี", false, false, gregory},
+		{"resolver", "th-TH-u-ca-gregory", "สวัสดี", true, false, gregory},
+		{"default", "th-TH", "สวัสดี", false, false, buddhist},
+		{"weekday", "th-TH-u-fw-mon-ca-gregory", "สวัสดี", false, true, gregory},
+		{"umm-al-qura", "ar-SA-u-ca-islamic-umalqura", "مرحبا", false, false, ummAlQura},
+		{"civil", "ar-SA-u-ca-islamic-civil", "مرحبا", true, false, hijriCivil},
+		{"tabular", "ar-SA-u-ca-islamic-tbla", "مرحبا", false, false, hijriTabular},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := httptest.NewRequest(http.MethodGet, "/", nil)
@@ -71,10 +76,26 @@ func TestNegotiateRetainsCalendarOverride(t *testing.T) {
 			if got := CalendarFor(ctx); got != tc.calendar {
 				t.Errorf("calendar = %s, want %s", got, tc.calendar)
 			}
-			if got := tr.T(ctx, "hello"); got != "สวัสดี" {
-				t.Errorf("translation = %q, want Thai catalog entry", got)
+			if tc.monday && FirstWeekday(ctx) != time.Monday {
+				t.Error("the negotiated calendar override lost the Monday week start")
+			}
+			if got := tr.T(ctx, "hello"); got != tc.greeting {
+				t.Errorf("translation = %q, want %q", got, tc.greeting)
 			}
 		})
+	}
+}
+
+func TestRetainCalendarTagLength(t *testing.T) {
+	atLimit := "th-th-x-" + strings.Repeat("abcdefgh-", 4) + "abcdefg"
+	want := strings.Replace(atLimit, "-x-", "-u-ca-gregory-x-", 1)
+	if len(want) != maxCLDRTag {
+		t.Fatalf("fixture makes a %d-byte tag, want %d", len(want), maxCLDRTag)
+	}
+	for _, tc := range []struct{ matched, want string }{{atLimit, want}, {atLimit + "c", atLimit + "c"}} {
+		if got := retainCalendar(tc.matched, "th-TH-u-ca-gregory"); got != tc.want {
+			t.Errorf("retainCalendar(%q) = %q, want %q", tc.matched, got, tc.want)
+		}
 	}
 }
 
