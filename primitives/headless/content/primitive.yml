@@ -10,6 +10,7 @@ code:
   - framework/headless/jsontree.go
   - framework/headless/sortablelist.go
   - framework/headless/sortablelist_behavior.go
+  - framework/headless/sortabledrag.js
   - framework/headless/sortabledrag_behavior.go
   - framework/headless/selection.go
   - framework/headless/carousel.go
@@ -255,6 +256,14 @@ invariants:
       - test: framework/headless.TestE2E_SortablePointerDragEndsWhenTheListIsReRendered
       - test: framework/headless.TestE2E_SortableKeyboardGrabWaitsOutAPointerDrag
       - test: framework/headless.TestE2E_SortableDropOnANestedListStaysInIt
+  - id: sortable-drag-scrolls-at-edges
+    rule: Holding a dragged row near a vertical edge scrolls the nearest scrollable container under the pointer or the viewport, updates the landing marker under the still pointer, and sends a single reorder on release.
+    enforced_by:
+      - test: framework/headless.TestE2E_SortablePointerDragScrollsAtEdge
+  - id: sortable-edge-scroll-ends-with-drag
+    rule: Sortable edge scrolling stops when the pointer releases, Escape cancels the drag, capture is lost, or a re-render replaces the dragged row.
+    enforced_by:
+      - test: framework/headless.TestE2E_SortablePointerDragStopsEdgeScroll
   - id: sortable-wiring-as-given
     rule: An empty SortableList still renders its <ol> and wiring, SortableItems renders the rows without it, and Group, Container, Version and ConflictRPC render only when set.
     enforced_by:
