@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 	"github.com/chromedp/chromedp"
 )
 
@@ -46,12 +47,12 @@ func TestE2E_SortableRedirectedCommitNotSaved(t *testing.T) {
 	if !pollTrue(ctx, sortableLoaded) {
 		t.Fatal("the sortable marker never loaded headless-sortablelist")
 	}
-	if err := chromedp.Run(ctx, kbReorder("a")); err != nil {
+	if err := chromedp.Do(ctx, kbReorder("a")); err != nil {
 		t.Fatal(err)
 	}
 	if !pollTrue(ctx, raOrder+` === 'a,b'`) {
 		var order string
-		_ = chromedp.Run(ctx, chromedp.Evaluate(raOrder, &order))
+		_ = chromedp.Do(ctx, chromedptest.EvalInto(raOrder, &order))
 		t.Fatalf("a redirected commit must revert the rows; order is %q", order)
 	}
 	var live string
@@ -85,7 +86,7 @@ func TestE2E_SortableRedirectedConflictRefreshMountsNothing(t *testing.T) {
 	if !pollTrue(ctx, sortableLoaded) {
 		t.Fatal("the sortable marker never loaded headless-sortablelist")
 	}
-	if err := chromedp.Run(ctx, kbCrossMove("k1")); err != nil {
+	if err := chromedp.Do(ctx, kbCrossMove("k1")); err != nil {
 		t.Fatal(err)
 	}
 	deadline := time.Now().Add(5 * time.Second)
@@ -99,7 +100,7 @@ func TestE2E_SortableRedirectedConflictRefreshMountsNothing(t *testing.T) {
 		t.Error("the move must roll back to column A")
 	}
 	var k9 bool
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`!!document.querySelector('[data-hui-sort-key="k9"]')`, &k9)); err != nil {
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(`!!document.querySelector('[data-hui-sort-key="k9"]')`, &k9)); err != nil {
 		t.Fatal(err)
 	}
 	if k9 {
@@ -123,8 +124,8 @@ func TestE2E_SelectionCopyRedirectedFails(t *testing.T) {
 		t.Fatal("headless-selection-copy never loaded")
 	}
 	var clip, toast string
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`(() => {
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](`(() => {
 			window.__clip = ''; window.__toasts = [];
 			Object.defineProperty(navigator, 'clipboard', {configurable: true, value: {
 				write: (items) => items[0].getType('text/plain').then((b) => b.text()).then((t) => { window.__clip = t; }),
@@ -132,10 +133,10 @@ func TestE2E_SelectionCopyRedirectedFails(t *testing.T) {
 			}});
 			window.__gofastr.toast = (cfg) => { window.__toasts.push(cfg); return 't'; };
 			document.getElementById('copy').click();
-		})()`, nil),
-		chromedp.Poll(`window.__toasts.length > 0`, nil, chromedp.WithPollingTimeout(10*time.Second)),
-		chromedp.Evaluate(`window.__clip`, &clip),
-		chromedp.Evaluate(`window.__toasts[0].title`, &toast),
+		})()`),
+		chromedp.Poll[chromedp.Void](`window.__toasts.length > 0`, chromedp.WithPollingTimeout(10*time.Second)),
+		chromedptest.EvalInto(`window.__clip`, &clip),
+		chromedptest.EvalInto(`window.__toasts[0].title`, &toast),
 	); err != nil {
 		t.Fatal(err)
 	}

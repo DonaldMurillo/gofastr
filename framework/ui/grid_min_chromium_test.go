@@ -16,6 +16,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/ui/theme"
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 )
 
 // GridConfig.Min rides on data-min, and for a long time nothing read
@@ -83,14 +84,14 @@ func renderGridColumns(t *testing.T, css, body string) map[string]float64 {
 			chromedp.WSURLReadTimeout(90*time.Second),
 			chromedp.NoSandbox, chromedp.WindowSize(1400, 900))...)
 	defer cancelAlloc()
-	ctx, cancel := chromedp.NewContext(allocCtx, chromedp.WithBrowserOption(chromedp.WithDialTimeout(90*time.Second)))
+	ctx, cancel := chromedp.NewContext(allocCtx)
 	defer cancel()
 	ctx, cancelTimeout := context.WithTimeout(ctx, 60*time.Second)
 	defer cancelTimeout()
 	var m map[string]float64
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL),
-		chromedp.Evaluate(`(() => {
+		chromedptest.EvalInto(`(() => {
 			const out = {};
 			for (const g of document.querySelectorAll('[data-grid]')) {
 				const top = g.children[0].getBoundingClientRect().top;

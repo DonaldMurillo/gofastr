@@ -9,6 +9,7 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/core/mcp/openai"
 	"github.com/DonaldMurillo/gofastr/internal/browserpath"
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 	"github.com/chromedp/chromedp"
 )
 
@@ -20,15 +21,15 @@ func TestOpenAIBridgeHostGuards(t *testing.T) {
 	alloc, cancelAlloc := chromedp.NewExecAllocator(context.Background(),
 		append(chromedp.DefaultExecAllocatorOptions[:], chromedp.ExecPath(path), chromedp.NoSandbox, chromedp.WSURLReadTimeout(90*time.Second))...)
 	defer cancelAlloc()
-	tab, cancelTab := chromedp.NewContext(alloc, chromedp.WithBrowserOption(chromedp.WithDialTimeout(90*time.Second)))
+	tab, cancelTab := chromedp.NewContext(alloc)
 	defer cancelTab()
 	ctx, cancel := context.WithTimeout(tab, 60*time.Second)
 	defer cancel()
 	var outcome string
-	if err := chromedp.Run(ctx, chromedp.Navigate("about:blank"),
-		chromedp.Evaluate(openai.BridgeJS(), nil),
-		chromedp.Evaluate(bridgeAssertions, nil),
-		chromedp.Poll("window.__bridgeOutcome || false", &outcome)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Navigate("about:blank"),
+		chromedp.Evaluate[chromedp.Void](openai.BridgeJS()),
+		chromedp.Evaluate[chromedp.Void](bridgeAssertions),
+		chromedptest.PollInto("window.__bridgeOutcome || false", &outcome)); err != nil {
 		t.Fatal(err)
 	}
 	if outcome != "ok" {

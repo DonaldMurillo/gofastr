@@ -15,6 +15,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/framework/ui"
 	"github.com/DonaldMurillo/gofastr/framework/ui/theme"
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 )
 
 // A picker with more or longer labels than its row holds stays inside
@@ -50,7 +51,7 @@ func TestThemePickerFitsANarrowRow(t *testing.T) {
 		t.Helper()
 		var png []byte
 		// Past the kit's transitions, so the picture is the settled state.
-		if err := chromedp.Run(ctx, chromedp.Sleep(400*time.Millisecond), chromedp.FullScreenshot(&png, 100)); err != nil {
+		if err := chromedp.Do(ctx, chromedp.Sleep(400*time.Millisecond), chromedptest.Into(&png, chromedp.FullScreenshot(100))); err != nil {
 			t.Fatalf("screenshot: %v", err)
 		}
 		if err := os.WriteFile(filepath.Join(t.ArtifactDir(), name), png, 0o600); err != nil {
@@ -69,13 +70,13 @@ func TestThemePickerFitsANarrowRow(t *testing.T) {
 		t.Fatalf("page fits, picker fits, track scrolls = %s, want true,true,true", got)
 	}
 	shot("picker-narrow-light.png")
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`window.__gofastr_colorScheme.set('dark')`, nil)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`window.__gofastr_colorScheme.set('dark')`)); err != nil {
 		t.Fatal(err)
 	}
 	shot("picker-narrow-dark.png")
 
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`document.querySelector('#tp [aria-checked="true"]').focus()`, nil),
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](`document.querySelector('#tp [aria-checked="true"]').focus()`),
 		chromedp.KeyEvent(kb.End),
 	); err != nil {
 		t.Fatal(err)

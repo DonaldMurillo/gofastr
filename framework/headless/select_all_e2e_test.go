@@ -6,6 +6,7 @@ import (
 	"github.com/chromedp/chromedp"
 
 	"github.com/DonaldMurillo/gofastr/core/render"
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 )
 
 // A select-all header checks and clears its own table's row boxes,
@@ -32,7 +33,7 @@ func TestE2E_SelectAllGovernsItsRows(t *testing.T) {
 	}
 	state := func() map[string]any {
 		var got map[string]any
-		if err := chromedp.Run(ctx, chromedp.Evaluate(`(() => {
+		if err := chromedp.Do(ctx, chromedptest.EvalInto(`(() => {
 			const all = document.querySelector('#one [data-hui-table-select-all]');
 			const rows = [...document.querySelectorAll('#one input[name=ids]')].map(b => b.checked);
 			return {checked: all.checked, mixed: all.indeterminate, rows: rows.join(','),
@@ -43,7 +44,7 @@ func TestE2E_SelectAllGovernsItsRows(t *testing.T) {
 		return got
 	}
 	click := func(sel string) {
-		if err := chromedp.Run(ctx, chromedp.Click(sel, chromedp.ByQuery)); err != nil {
+		if err := chromedp.Do(ctx, chromedp.Click(chromedp.CSS(sel))); err != nil {
 			t.Fatalf("clicking %s: %v", sel, err)
 		}
 	}

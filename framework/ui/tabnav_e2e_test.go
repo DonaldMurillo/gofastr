@@ -9,6 +9,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/testkit/axetest"
 	"github.com/DonaldMurillo/gofastr/framework/ui"
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 )
 
 // The strip's rules reach the <nav> in both shapes: as the root, and
@@ -32,12 +33,12 @@ func TestE2E_TabNavStyledInBothShapes(t *testing.T) {
 		return {Plain: s(document.getElementById('plain')), InRow: s(document.getElementById('inrow')),
 			Row: s(document.getElementById('inrow').parentElement)};
 	})()`
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/"),
-		chromedp.WaitVisible(`#ready`, chromedp.ByID),
-		chromedp.Poll(`getComputedStyle(document.getElementById('plain')).display === 'flex'`, nil,
+		chromedp.WaitVisible(chromedp.ID(`ready`)),
+		chromedp.Poll[chromedp.Void](`getComputedStyle(document.getElementById('plain')).display === 'flex'`,
 			chromedp.WithPollingTimeout(5*time.Second)),
-		chromedp.Evaluate(probe, &got),
+		chromedptest.EvalInto(probe, &got),
 	); err != nil {
 		t.Fatalf("the root <nav> never took the strip's display: %v (got %+v)", err, got)
 	}

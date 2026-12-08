@@ -6,7 +6,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/chromedp/cdproto/input"
 	"github.com/chromedp/chromedp"
 	"github.com/chromedp/chromedp/kb"
 
@@ -14,6 +13,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/ui"
 	"github.com/DonaldMurillo/gofastr/framework/ui/theme"
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 )
 
 // stickyFocusPage serves thirty labelled fields under the given frame
@@ -45,15 +45,15 @@ func stickyHeader() render.HTML {
 func shiftTabBehindBars(t *testing.T, ctx context.Context, at int) float64 {
 	t.Helper()
 	var res map[string]float64
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`(() => {
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](`(() => {
 			const f = document.getElementById('f10');
 			window.scrollTo(0, f.getBoundingClientRect().top + window.scrollY - `+fmt.Sprint(at)+`);
 			document.getElementById('f11').focus({preventScroll: true});
 			return true;
-		})()`, nil),
-		chromedp.KeyEvent(kb.Tab, chromedp.KeyModifiers(input.ModifierShift)),
-		chromedp.Evaluate(`({top: document.activeElement.getBoundingClientRect().top, idx: Number(document.activeElement.id.slice(1))})`, &res),
+		})()`),
+		chromedp.KeyEvent(kb.Tab, chromedp.KeyModifiers(chromedp.ModifierShift)),
+		chromedptest.EvalInto(`({top: document.activeElement.getBoundingClientRect().top, idx: Number(document.activeElement.id.slice(1))})`, &res),
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -66,7 +66,7 @@ func shiftTabBehindBars(t *testing.T, ctx context.Context, at int) float64 {
 func barBottom(t *testing.T, ctx context.Context, sel string) float64 {
 	t.Helper()
 	var b float64
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`document.querySelector(`+"`"+sel+"`"+`).getBoundingClientRect().bottom`, &b)); err != nil {
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(`document.querySelector(`+"`"+sel+"`"+`).getBoundingClientRect().bottom`, &b)); err != nil {
 		t.Fatal(err)
 	}
 	return b
@@ -123,9 +123,9 @@ func TestStickyBarControlsDoNotScroll(t *testing.T) {
 	})
 	for _, id := range []string{"home", "tb"} {
 		var before, after float64
-		if err := chromedp.Run(ctx,
-			chromedp.Evaluate(`window.scrollTo(0, 600); window.scrollY`, &before),
-			chromedp.Evaluate(`document.getElementById('`+id+`').focus(); window.scrollY`, &after),
+		if err := chromedp.Do(ctx,
+			chromedptest.EvalInto(`window.scrollTo(0, 600); window.scrollY`, &before),
+			chromedptest.EvalInto(`document.getElementById('`+id+`').focus(); window.scrollY`, &after),
 		); err != nil {
 			t.Fatal(err)
 		}

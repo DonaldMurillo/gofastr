@@ -30,7 +30,7 @@ func TestCollapsibleOpensOnFieldError(t *testing.T) {
 	if !pollJS(ctx, moduleLoaded("headless-disclosure")) {
 		t.Fatal("the collapsible never loaded headless-disclosure")
 	}
-	if err := chromedp.Run(ctx, chromedp.Click(`#go`, chromedp.ByID)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Click(chromedp.ID(`go`))); err != nil {
 		t.Fatal(err)
 	}
 	if !pollJS(ctx, `document.querySelector('#f-estimate').getAttribute('aria-invalid')==='true'`) {

@@ -126,23 +126,23 @@ func TestOutlet404FromOtherChainAndRepair(t *testing.T) {
 
 	var layout, url, homeBack string
 	var siteShellGone bool
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(rig.srv.URL+"/home"),
-		chromedp.WaitVisible(`#screen-home`, chromedp.ByID),
+		chromedp.WaitVisible(chromedp.ID(`screen-home`)),
 
 		// Cross-chain click: no shared root, the runtime fetches the
 		// FULL document; the server answers 404 + the not-found page.
-		chromedp.Click(`#cross-gone`, chromedp.ByID),
-		chromedp.WaitVisible(`#nf-body`, chromedp.ByID),
-		chromedp.Evaluate(`document.querySelector('[data-cui-layout]').getAttribute('data-cui-layout')`, &layout),
-		chromedp.Evaluate(`location.pathname`, &url),
-		chromedp.Evaluate(`!document.querySelector('[data-cui-layout-key="l:site"]')`, &siteShellGone),
+		chromedp.Click(chromedp.ID(`cross-gone`)),
+		chromedp.WaitVisible(chromedp.ID(`nf-body`)),
+		chromedptest.EvalInto(`document.querySelector('[data-cui-layout]').getAttribute('data-cui-layout')`, &layout),
+		chromedptest.EvalInto(`location.pathname`, &url),
+		chromedptest.EvalInto(`!document.querySelector('[data-cui-layout-key="l:site"]')`, &siteShellGone),
 
 		// The repair round-trips: home is cross-chain from the help
 		// shell too, and its 200 full document swaps the shell back.
-		chromedp.Click(`#to-home`, chromedp.ByID),
-		chromedp.WaitVisible(`#screen-home`, chromedp.ByID),
-		chromedp.Evaluate(`document.querySelector('[data-cui-layout]').getAttribute('data-cui-layout')`, &homeBack),
+		chromedp.Click(chromedp.ID(`to-home`)),
+		chromedp.WaitVisible(chromedp.ID(`screen-home`)),
+		chromedptest.EvalInto(`document.querySelector('[data-cui-layout]').getAttribute('data-cui-layout')`, &homeBack),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
@@ -174,34 +174,34 @@ func TestPartial404NotCached(t *testing.T) {
 
 	var status float64
 	var urlAfterBack string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(rig.srv.URL+"/help/present"),
-		chromedp.WaitVisible(`#screen-present`, chromedp.ByID),
+		chromedp.WaitVisible(chromedp.ID(`screen-present`)),
 
 		// The partial branch answers 404-shaped; the status is the
 		// server's own decision (writePartialResult).
-		chromedp.Evaluate(`fetch('/help/gone', {headers: {'X-Gofastr-Navigate': '1', 'X-Gofastr-Markup': '2', 'X-Gofastr-Fills': '2', 'X-Gofastr-From': '/help/present'}}).then(r => r.status).then(s => { window.__nfStatus = s; }), 0`, &status),
+		chromedptest.EvalInto(`fetch('/help/gone', {headers: {'X-Gofastr-Navigate': '1', 'X-Gofastr-Markup': '2', 'X-Gofastr-Fills': '2', 'X-Gofastr-From': '/help/present'}}).then(r => r.status).then(s => { window.__nfStatus = s; }), 0`, &status),
 
 		// Same-chain click: the envelope partial applies the 404 page
 		// into the live shell (no full reload).
-		chromedp.Click(`#to-gone`, chromedp.ByID),
-		chromedp.WaitVisible(`#nf-body`, chromedp.ByID),
+		chromedp.Click(chromedp.ID(`to-gone`)),
+		chromedp.WaitVisible(chromedp.ID(`nf-body`)),
 
 		// Away, then Back: the 404 partial must be refetched, never
 		// replayed from the cache.
-		chromedp.Click(`#to-present`, chromedp.ByID),
-		chromedp.WaitVisible(`#screen-present`, chromedp.ByID),
+		chromedp.Click(chromedp.ID(`to-present`)),
+		chromedp.WaitVisible(chromedp.ID(`screen-present`)),
 		chromedp.Sleep(200*time.Millisecond),
-		chromedp.Evaluate(`history.back()`, nil),
-		chromedp.WaitVisible(`#nf-body`, chromedp.ByID),
-		chromedp.Evaluate(`location.pathname`, &urlAfterBack),
+		chromedp.Evaluate[chromedp.Void](`history.back()`),
+		chromedp.WaitVisible(chromedp.ID(`nf-body`)),
+		chromedptest.EvalInto(`location.pathname`, &urlAfterBack),
 		chromedp.Sleep(200*time.Millisecond),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
 
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`window.__nfStatus`, &status),
+	if err := chromedp.Do(ctx,
+		chromedptest.EvalInto(`window.__nfStatus`, &status),
 	); err != nil {
 		t.Fatalf("chromedp (status read): %v", err)
 	}

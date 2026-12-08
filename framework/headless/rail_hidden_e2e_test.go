@@ -4,7 +4,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/chromedp/cdproto/runtime"
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 	"github.com/chromedp/chromedp"
 )
 
@@ -38,18 +38,18 @@ func testRailSkipsHiddenTargets(t *testing.T, prefix string) {
 				t.Fatal("rail module did not load")
 			}
 			var concealed bool
-			if err := chromedp.Run(ctx, chromedp.Evaluate(railActiveExpr("[data-hui-rail]", "concealed"), &concealed)); err != nil {
+			if err := chromedp.Do(ctx, chromedptest.EvalInto(railActiveExpr("[data-hui-rail]", "concealed"), &concealed)); err != nil {
 				t.Fatal(err)
 			}
 			if concealed {
 				t.Error("hidden target became active above every section")
 			}
-			if err := chromedp.Run(ctx,
-				chromedp.Evaluate(`(() => { const section = document.getElementById('visible'); scrollTo(0, section.offsetTop + section.offsetHeight + 100); })()`, nil),
-				chromedp.Poll(railActiveExpr("[data-hui-rail]", "visible"), nil, chromedp.WithPollingTimeout(2*time.Second)),
+			if err := chromedp.Do(ctx,
+				chromedp.Evaluate[chromedp.Void](`(() => { const section = document.getElementById('visible'); scrollTo(0, section.offsetTop + section.offsetHeight + 100); })()`),
+				chromedp.Poll[chromedp.Void](railActiveExpr("[data-hui-rail]", "visible"), chromedp.WithPollingTimeout(2*time.Second)),
 			); err != nil {
 				var state string
-				_ = chromedp.Run(ctx, chromedp.Evaluate(`JSON.stringify({scrollY, targets: ['visible', 'concealed'].map(id => { const target = document.getElementById(id); return {id, rect: target.getBoundingClientRect().toJSON(), rects: target.getClientRects().length,  active: document.querySelector('a.is-active')?.getAttribute('href')}; })})`, &state))
+				_ = chromedp.Do(ctx, chromedptest.EvalInto(`JSON.stringify({scrollY, targets: ['visible', 'concealed'].map(id => { const target = document.getElementById(id); return {id, rect: target.getBoundingClientRect().toJSON(), rects: target.getClientRects().length,  active: document.querySelector('a.is-active')?.getAttribute('href')}; })})`, &state))
 				t.Fatalf("rail must retain the last visible section, not the hidden target: %v; state: %s", err, state)
 			}
 		})
@@ -83,9 +83,9 @@ func testRailBootSkipsHiddenTargets(t *testing.T, prefix string) {
 				t.Fatal("rail module did not load")
 			}
 			var active string
-			if err := chromedp.Run(ctx,
-				chromedp.Evaluate(`new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))`, nil, func(params *runtime.EvaluateParams) *runtime.EvaluateParams { return params.WithAwaitPromise(true) }),
-				chromedp.Evaluate(`document.querySelector('[data-hui-rail] a.is-active')?.getAttribute('href').slice(1) || ''`, &active),
+			if err := chromedp.Do(ctx,
+				chromedp.Evaluate[chromedp.Void](`new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))`, chromedp.EvalAwaitPromise),
+				chromedptest.EvalInto(`document.querySelector('[data-hui-rail] a.is-active')?.getAttribute('href').slice(1) || ''`, &active),
 			); err != nil {
 				t.Fatal(err)
 			}

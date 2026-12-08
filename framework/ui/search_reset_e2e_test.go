@@ -7,6 +7,7 @@ import (
 	"github.com/chromedp/chromedp"
 
 	"github.com/DonaldMurillo/gofastr/framework/ui"
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 )
 
 func TestSearchClearTracksFormReset(t *testing.T) {
@@ -17,9 +18,9 @@ func TestSearchClearTracksFormReset(t *testing.T) {
 			if !pollJS(ctx, moduleLoaded("searchinput")) {
 				t.Fatal("searchinput did not load")
 			}
-			if err := chromedp.Run(ctx,
-				chromedp.Evaluate(`(() => { const input = document.getElementById('query'); input.value = input.defaultValue ? '' : 'new search'; input.dispatchEvent(new Event('input', {bubbles:true})); document.getElementById('search-form').reset(); })()`, nil),
-				chromedp.Poll(`document.querySelector('.fui-search__clear').hidden === (document.getElementById('query').value === '')`, nil, chromedp.WithPollingTimeout(time.Second)),
+			if err := chromedp.Do(ctx,
+				chromedp.Evaluate[chromedp.Void](`(() => { const input = document.getElementById('query'); input.value = input.defaultValue ? '' : 'new search'; input.dispatchEvent(new Event('input', {bubbles:true})); document.getElementById('search-form').reset(); })()`),
+				chromedp.Poll[chromedp.Void](`document.querySelector('.fui-search__clear').hidden === (document.getElementById('query').value === '')`, chromedp.WithPollingTimeout(time.Second)),
 			); err != nil {
 				t.Fatalf("reset left clear-button visibility stale: %v", err)
 			}
@@ -44,7 +45,7 @@ func TestSearchClearWithNamedFormControl(t *testing.T) {
 				t.Fatal("searchinput did not load")
 			}
 			var got string
-			if err := chromedp.Run(ctx, chromedp.Evaluate(`(() => {
+			if err := chromedp.Do(ctx, chromedptest.EvalInto(`(() => {
 				const input = document.getElementById('query');
 				history.replaceState(null, '', '?' + input.name + '=books');
 				let submitted = 'missing';

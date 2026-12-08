@@ -16,6 +16,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/ui/theme"
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 )
 
 // Hard rule 9: the featured plan's "Recommended" badge sat on its own
@@ -50,15 +51,15 @@ func TestPricingBadgeKeepsPricesAligned(t *testing.T) {
 			chromedp.WSURLReadTimeout(90*time.Second),
 			chromedp.NoSandbox, chromedp.WindowSize(1000, 800))...)
 	defer cancelAlloc()
-	ctx, cancel := chromedp.NewContext(allocCtx, chromedp.WithBrowserOption(chromedp.WithDialTimeout(90*time.Second)))
+	ctx, cancel := chromedp.NewContext(allocCtx)
 	defer cancel()
 	ctx, cancelTimeout := context.WithTimeout(ctx, 60*time.Second)
 	defer cancelTimeout()
 
 	var m map[string]float64
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL),
-		chromedp.Evaluate(`(() => {
+		chromedptest.EvalInto(`(() => {
 			const top = (card, sel) => document.querySelector('[data-card="' + card + '"] ' + sel).getBoundingClientRect().top;
 			const badge = document.querySelector('[data-card="featured"] .fui-pricing-card__badge').getBoundingClientRect();
 			const name = document.querySelector('[data-card="featured"] .fui-pricing-card__name').getBoundingClientRect();

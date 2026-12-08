@@ -14,6 +14,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 	"github.com/chromedp/chromedp"
 )
 
@@ -25,26 +26,26 @@ func sectionLayerNav(t *testing.T, from, keep, click, probe string) (path string
 	t.Helper()
 	base := siteE2EServer(t)
 	ctx := siteBrowserCtx(t)
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+from),
-		chromedp.WaitReady(keep, chromedp.ByQuery),
+		chromedp.WaitReady(chromedp.CSS(keep)),
 		waitModule("window.__gofastr && window.__gofastr.loadedModules"),
-		chromedp.Evaluate(`document.querySelector(`+jsString(keep)+`).__keepTag = 1`, nil),
+		chromedp.Evaluate[chromedp.Void](`document.querySelector(`+jsString(keep)+`).__keepTag = 1`),
 		sectionLayerClick(click),
-		chromedp.Evaluate(`location.pathname`, &path),
-		chromedp.Evaluate(`(document.querySelector(`+jsString(keep)+`) || {}).__keepTag === 1`, &kept),
-		chromedp.Evaluate(`(document.querySelector(`+jsString(probe)+`) || {textContent: ""}).textContent`, &probed),
+		chromedptest.EvalInto(`location.pathname`, &path),
+		chromedptest.EvalInto(`(document.querySelector(`+jsString(keep)+`) || {}).__keepTag === 1`, &kept),
+		chromedptest.EvalInto(`(document.querySelector(`+jsString(probe)+`) || {textContent: ""}).textContent`, &probed),
 	); err != nil {
 		t.Fatalf("section layer nav %s → %s: %v", from, click, err)
 	}
 	return path, kept, probed
 }
 
-func sectionLayerClick(selector string) chromedp.Action {
-	return chromedp.Tasks{
-		chromedp.Evaluate(`window.__sectionNavDone = false; window.addEventListener('gofastr:navigate', () => { window.__sectionNavDone = true; }, {once: true}); document.querySelector(`+jsString(selector)+`).click()`, nil),
-		chromedp.Poll(`window.__sectionNavDone === true`, nil),
-	}
+func sectionLayerClick(selector string) chromedp.Action[chromedp.Void] {
+	return chromedp.Steps(
+		chromedp.Evaluate[chromedp.Void](`window.__sectionNavDone = false; window.addEventListener('gofastr:navigate', () => { window.__sectionNavDone = true; }, {once: true}); document.querySelector(`+jsString(selector)+`).click()`),
+		chromedp.Poll[chromedp.Void](`window.__sectionNavDone === true`),
+	)
 }
 
 // jsString quotes s as a JS single-quoted string literal (selectors here
@@ -163,19 +164,19 @@ func TestE2E_SectionLayers_DocsNavKeptAcrossDocs(t *testing.T) {
 	var scrollBefore, scrollAfter float64
 	// The rail's list scrolls under its filter box.
 	list := rail + " > .cui-section-menu__body"
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/docs/query-dsl"),
-		chromedp.WaitReady(rail, chromedp.ByQuery),
+		chromedp.WaitReady(chromedp.CSS(rail)),
 		waitModule("window.__gofastr && window.__gofastr.loadedModules"),
-		chromedp.Evaluate(`(()=>{const r=document.querySelector(`+jsString(rail)+`); r.__keepTag=1; const l=document.querySelector(`+jsString(list)+`); l.scrollTop=l.scrollHeight; return l.scrollTop})()`, &scrollBefore),
+		chromedptest.EvalInto(`(()=>{const r=document.querySelector(`+jsString(rail)+`); r.__keepTag=1; const l=document.querySelector(`+jsString(list)+`); l.scrollTop=l.scrollHeight; return l.scrollTop})()`, &scrollBefore),
 		sectionLayerClick(destLink),
-		chromedp.Poll(`document.querySelector(`+jsString(rail+` a[aria-current="page"]`)+`)?.getAttribute('href') === `+jsString("/docs/"+dest.Slug), nil),
-		chromedp.Evaluate(`location.pathname`, &path),
-		chromedp.Evaluate(`(document.querySelector(`+jsString(rail)+`) || {}).__keepTag === 1`, &kept),
-		chromedp.Evaluate(`(document.querySelector(`+jsString(list)+`) || {scrollTop: -1}).scrollTop`, &scrollAfter),
-		chromedp.Evaluate(`(document.querySelector(`+jsString(rail+` a[aria-current="page"]`)+`) || {}).getAttribute ? document.querySelector(`+jsString(rail+` a[aria-current="page"]`)+`).getAttribute("href") : ""`, &current),
-		chromedp.Evaluate(`(document.querySelector(`+jsString(layer+` [data-cui-outlet$="#crumbs"]`)+`) || {textContent: ""}).textContent`, &crumbs),
-		chromedp.Evaluate(`(()=>{const a=document.querySelector(`+jsString(layer+` [data-cui-outlet$="#pager"] a`)+`);return a?a.getAttribute("href"):""})()`, &prevHref),
+		chromedp.Poll[chromedp.Void](`document.querySelector(`+jsString(rail+` a[aria-current="page"]`)+`)?.getAttribute('href') === `+jsString("/docs/"+dest.Slug)),
+		chromedptest.EvalInto(`location.pathname`, &path),
+		chromedptest.EvalInto(`(document.querySelector(`+jsString(rail)+`) || {}).__keepTag === 1`, &kept),
+		chromedptest.EvalInto(`(document.querySelector(`+jsString(list)+`) || {scrollTop: -1}).scrollTop`, &scrollAfter),
+		chromedptest.EvalInto(`(document.querySelector(`+jsString(rail+` a[aria-current="page"]`)+`) || {}).getAttribute ? document.querySelector(`+jsString(rail+` a[aria-current="page"]`)+`).getAttribute("href") : ""`, &current),
+		chromedptest.EvalInto(`(document.querySelector(`+jsString(layer+` [data-cui-outlet$="#crumbs"]`)+`) || {textContent: ""}).textContent`, &crumbs),
+		chromedptest.EvalInto(`(()=>{const a=document.querySelector(`+jsString(layer+` [data-cui-outlet$="#pager"] a`)+`);return a?a.getAttribute("href"):""})()`, &prevHref),
 	); err != nil {
 		t.Fatalf("docs layer nav: %v", err)
 	}

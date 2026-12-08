@@ -77,18 +77,18 @@ func TestFanout_ProducerUpdatesConsumersWithoutPerConsumerRequests(t *testing.T)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 
 	var c1Before, c2Before, c1After, c2After string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/"),
-		chromedp.WaitVisible(`#ready`, chromedp.ByID),
+		chromedp.WaitVisible(chromedp.ID(`ready`)),
 		// Seeded value is present before interaction.
-		chromedp.Text(`#c1`, &c1Before, chromedp.ByID),
-		chromedp.Text(`#c2`, &c2Before, chromedp.ByID),
+		chromedptest.Into(&c1Before, chromedp.Text(chromedp.ID(`c1`))),
+		chromedptest.Into(&c2Before, chromedp.Text(chromedp.ID(`c2`))),
 		// One producer click.
-		chromedp.Click(`#producer`, chromedp.ByID),
+		chromedp.Click(chromedp.ID(`producer`)),
 		// Wait until the fan-out lands.
-		chromedp.Poll(`document.getElementById('c1').textContent === 'NewCo'`, nil),
-		chromedp.Text(`#c1`, &c1After, chromedp.ByID),
-		chromedp.Text(`#c2`, &c2After, chromedp.ByID),
+		chromedp.Poll[chromedp.Void](`document.getElementById('c1').textContent === 'NewCo'`),
+		chromedptest.Into(&c1After, chromedp.Text(chromedp.ID(`c1`))),
+		chromedptest.Into(&c2After, chromedp.Text(chromedp.ID(`c2`))),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}

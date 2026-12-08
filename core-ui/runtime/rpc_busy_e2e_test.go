@@ -56,9 +56,9 @@ func TestBusyRPCTriggerSendsOnce(t *testing.T) {
 	ctx := chromedptest.Context(t)
 
 	twice := `(() => { const g = document.getElementById('go'); g.click(); g.click(); })()`
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL),
-		chromedp.Evaluate(twice, nil),
+		chromedp.Evaluate[chromedp.Void](twice),
 		chromedp.Sleep(400*time.Millisecond),
 	); err != nil {
 		t.Fatal(err)
@@ -67,9 +67,9 @@ func TestBusyRPCTriggerSendsOnce(t *testing.T) {
 		t.Fatalf("cold double click sent %d requests, want 1", n)
 	}
 	close(hold)
-	if err := chromedp.Run(ctx,
-		chromedp.Poll(`!document.getElementById('go').hasAttribute('aria-busy')`, nil, chromedp.WithPollingTimeout(5*time.Second)),
-		chromedp.Evaluate(twice, nil),
+	if err := chromedp.Do(ctx,
+		chromedp.Poll[chromedp.Void](`!document.getElementById('go').hasAttribute('aria-busy')`, chromedp.WithPollingTimeout(5*time.Second)),
+		chromedp.Evaluate[chromedp.Void](twice),
 		chromedp.Sleep(300*time.Millisecond),
 	); err != nil {
 		t.Fatal(err)
@@ -84,9 +84,9 @@ func TestBusyRPCTriggerSendsOnce(t *testing.T) {
 func TestControlRPCSendsEveryChange(t *testing.T) {
 	srv, hits, _ := busyRig(t, `<input type="checkbox" id="go" name="on" data-cui-rpc="/rpc">`)
 	ctx := chromedptest.Context(t)
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL),
-		chromedp.Evaluate(`(() => { const g = document.getElementById('go'); g.click(); g.click(); })()`, nil),
+		chromedp.Evaluate[chromedp.Void](`(() => { const g = document.getElementById('go'); g.click(); g.click(); })()`),
 		chromedp.Sleep(400*time.Millisecond),
 	); err != nil {
 		t.Fatal(err)
@@ -110,13 +110,11 @@ func TestFormPOSTResubmitInFlightSendsOnce(t *testing.T) {
 		t.Run(tc.method, func(t *testing.T) {
 			srv, hits, hold := busyRig(t, `<form id="f" data-cui-rpc="/rpc" data-cui-rpc-method="`+tc.method+`"><input name="title" value="x"><button type="submit">Save</button></form>`)
 			ctx := chromedptest.Context(t)
-			if err := chromedp.Run(ctx,
+			chromedptest.MustDo(t, ctx,
 				chromedp.Navigate(srv.URL),
-				chromedp.Evaluate(thrice, nil),
+				chromedp.Evaluate[chromedp.Void](thrice),
 				chromedp.Sleep(400*time.Millisecond),
-			); err != nil {
-				t.Fatal(err)
-			}
+			)
 			if n := hits.Load(); n != tc.want {
 				t.Fatalf("three submits of a %s form sent %d requests, want %d", tc.method, n, tc.want)
 			}
@@ -124,13 +122,11 @@ func TestFormPOSTResubmitInFlightSendsOnce(t *testing.T) {
 				return
 			}
 			close(hold)
-			if err := chromedp.Run(ctx,
-				chromedp.Poll(`!document.getElementById('f').hasAttribute('aria-busy')`, nil, chromedp.WithPollingTimeout(5*time.Second)),
-				chromedp.Evaluate(`document.getElementById('f').requestSubmit()`, nil),
+			chromedptest.MustDo(t, ctx,
+				chromedp.Poll[chromedp.Void](`!document.getElementById('f').hasAttribute('aria-busy')`, chromedp.WithPollingTimeout(5*time.Second)),
+				chromedp.Evaluate[chromedp.Void](`document.getElementById('f').requestSubmit()`),
 				chromedp.Sleep(300*time.Millisecond),
-			); err != nil {
-				t.Fatal(err)
-			}
+			)
 			if n := hits.Load(); n != 2 {
 				t.Fatalf("a submit after the first POST settled: %d requests in total, want 2", n)
 			}

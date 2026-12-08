@@ -32,24 +32,24 @@ func TestE2E_CounterSliceSeedWinsOverTheMarkup(t *testing.T) {
 	// stepping, so a late seed would have had its chance to land.
 	pollJS(ctx, `document.readyState === 'complete'`)
 	time.Sleep(300 * time.Millisecond)
-	if err := chromedp.Run(ctx, chromedp.Evaluate(inc, nil)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](inc)); err != nil {
 		t.Fatal(err)
 	}
 	if !pollJS(ctx, read+` === '8'`) {
 		t.Fatalf("one + over the page's seed of 7 shows %q, want 8: the counter's markup default raced the page's seed", evalString(ctx, read))
 	}
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`(() => {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`(() => {
 		const isl = document.getElementById('isl');
 		isl.innerHTML = document.getElementById('next').innerHTML;
 		window.__gofastr._mergeSeed(isl);
-	})()`, nil)); err != nil {
+	})()`)); err != nil {
 		t.Fatal(err)
 	}
 	if !pollJS(ctx, `window.__gofastr.getSignal('seedtest.qty') === 12`) {
 		t.Fatalf("after the swap's partial seed of 12 the signal holds %s", evalString(ctx, `String(window.__gofastr.getSignal('seedtest.qty'))`))
 	}
 	time.Sleep(300 * time.Millisecond) // the arrival scan of the swapped markup
-	if err := chromedp.Run(ctx, chromedp.Evaluate(inc, nil)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](inc)); err != nil {
 		t.Fatal(err)
 	}
 	if !pollJS(ctx, read+` === '13'`) {

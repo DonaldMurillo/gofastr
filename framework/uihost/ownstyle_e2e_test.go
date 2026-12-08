@@ -101,7 +101,7 @@ func ownProp(t *testing.T, ctx context.Context, prop string, ids ...string) map[
 	t.Helper()
 	var got map[string]string
 	js := `Object.fromEntries(` + jsStringArray(ids) + `.map(id => [id, getComputedStyle(document.getElementById(id))['` + prop + `']]))`
-	if err := chromedp.Run(ctx, chromedp.Evaluate(js, &got)); err != nil {
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(js, &got)); err != nil {
 		t.Fatalf("read %s: %v", prop, err)
 	}
 	return got
@@ -145,10 +145,10 @@ func TestAppStyleReachesEveryHead(t *testing.T) {
 func TestOwnedStyleScopeInBrowser(t *testing.T) {
 	srv := ownedStyleServer(t)
 	ctx := ownedStyleContext(t)
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/styled/a"),
-		chromedp.WaitVisible(`#slot`, chromedp.ByID),
-		chromedp.Evaluate(`document.documentElement.setAttribute('data-color-scheme','light')`, nil),
+		chromedp.WaitVisible(chromedp.ID(`slot`)),
+		chromedp.Evaluate[chromedp.Void](`document.documentElement.setAttribute('data-color-scheme','light')`),
 	); err != nil {
 		t.Fatalf("navigate: %v", err)
 	}
@@ -166,7 +166,7 @@ func TestOwnedStyleScopeInBrowser(t *testing.T) {
 	// .nest at equal specificity, whichever sheet loaded last.
 	wantProps(t, "outline", ownProp(t, ctx, "outlineColor", "nested-root"), map[string]string{"nested-root": ownGreen})
 
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`document.documentElement.setAttribute('data-color-scheme','dark')`, nil)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`document.documentElement.setAttribute('data-color-scheme','dark')`)); err != nil {
 		t.Fatal(err)
 	}
 	wantProps(t, "dark background", ownProp(t, ctx, "backgroundColor", "dark"), map[string]string{"dark": ownGreen})
@@ -187,10 +187,10 @@ func TestOwnedRuleWinsTieInEitherOrder(t *testing.T) {
 
 	t.Run("ssr-head", func(t *testing.T) {
 		var href string
-		if err := chromedp.Run(ctx,
+		if err := chromedp.Do(ctx,
 			chromedp.Navigate(srv.URL+"/styled/a"),
-			chromedp.WaitVisible(`#slot`, chromedp.ByID),
-			chromedp.Evaluate(`(document.querySelector('[data-cui-bundle*="own-layout"]') || {getAttribute: () => ''}).getAttribute('data-cui-bundle')`, &href),
+			chromedp.WaitVisible(chromedp.ID(`slot`)),
+			chromedptest.EvalInto(`(document.querySelector('[data-cui-bundle*="own-layout"]') || {getAttribute: () => ''}).getAttribute('data-cui-bundle')`, &href),
 		); err != nil {
 			t.Fatal(err)
 		}
@@ -208,10 +208,10 @@ func TestOwnedRuleWinsTieInEitherOrder(t *testing.T) {
 
 	t.Run("runtime-load-after", func(t *testing.T) {
 		var loaded bool
-		if err := chromedp.Run(ctx,
+		if err := chromedp.Do(ctx,
 			chromedp.Navigate(srv.URL+"/styled/lazy"),
-			chromedp.WaitVisible(`#lazy`, chromedp.ByID),
-			chromedp.Evaluate(`(() => {
+			chromedp.WaitVisible(chromedp.ID(`lazy`)),
+			chromedp.Evaluate[chromedp.Void](`(() => {
 				if (document.querySelector('link[href*="tie-kit"], [data-cui-bundle*="tie-kit"]')) return 'kit already in head';
 				const p = document.getElementById('lazy');
 				p.insertAdjacentHTML('afterend', window.__gofastr._html(
@@ -219,15 +219,15 @@ func TestOwnedRuleWinsTieInEitherOrder(t *testing.T) {
 					'<div data-cui-internal data-cui-comp="tie-kit"><p class="tie" id="lazy-out">k</p></div>'));
 				window.__gofastr.scanAndLoadCSS(p.parentNode);
 				return 'ok';
-			})()`, nil),
-			chromedp.Poll(`getComputedStyle(document.getElementById('lazy-out')).color === '`+ownRed+`'`, &loaded, chromedp.WithPollingTimeout(10*time.Second)),
+			})()`),
+			chromedptest.PollInto(`getComputedStyle(document.getElementById('lazy-out')).color === '`+ownRed+`'`, &loaded, chromedp.WithPollingTimeout(10*time.Second)),
 		); err != nil {
 			t.Fatalf("lazy kit load: %v", err)
 		}
 		var order []string
 		// The head's sheets in document order, each by what it carries: a
 		// link's URL, or the names an inline bundle lists.
-		if err := chromedp.Run(ctx, chromedp.Evaluate(`[...document.querySelectorAll('link[rel=stylesheet], style[data-cui-bundle]')].map(l => l.href || l.getAttribute('data-cui-bundle')).filter(h => h.includes('own-layout') || h.includes('tie-kit'))`, &order)); err != nil {
+		if err := chromedp.Do(ctx, chromedptest.EvalInto(`[...document.querySelectorAll('link[rel=stylesheet], style[data-cui-bundle]')].map(l => l.href || l.getAttribute('data-cui-bundle')).filter(h => h.includes('own-layout') || h.includes('tie-kit'))`, &order)); err != nil {
 			t.Fatal(err)
 		}
 		if len(order) != 2 || !strings.Contains(order[0], "own-layout") || !strings.Contains(order[1], "tie-kit") {
@@ -254,10 +254,10 @@ func TestOwnedStylesLoadOnSoftNav(t *testing.T) {
 	srv := ownedStyleServer(t)
 	ctx := ownedStyleContext(t)
 	var ok bool
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/plain"),
-		chromedp.WaitVisible(`#goA`, chromedp.ByID),
-		chromedp.Evaluate(`window.__stay = 1; !document.querySelector('link[href*="own-"]')`, &ok),
+		chromedp.WaitVisible(chromedp.ID(`goA`)),
+		chromedptest.EvalInto(`window.__stay = 1; !document.querySelector('link[href*="own-"]')`, &ok),
 	); err != nil {
 		t.Fatalf("navigate plain: %v", err)
 	}
@@ -274,19 +274,19 @@ func TestOwnedStylesLoadOnSoftNav(t *testing.T) {
 	}
 	for _, s := range steps {
 		if s.envelope {
-			if err := chromedp.Run(ctx, chromedp.Poll(`!!window.__gofastr._navHooks?.envelope`, &ok, chromedp.WithPollingTimeout(10*time.Second))); err != nil {
+			if err := chromedp.Do(ctx, chromedptest.PollInto(`!!window.__gofastr._navHooks?.envelope`, &ok, chromedp.WithPollingTimeout(10*time.Second))); err != nil {
 				t.Fatalf("before %s: the envelope module never loaded: %v", s.link, err)
 			}
 		}
-		if err := chromedp.Run(ctx,
-			chromedp.Click(s.link, chromedp.ByQuery),
-			chromedp.WaitVisible(`#`+s.probe, chromedp.ByQuery),
-			chromedp.Poll(`getComputedStyle(document.getElementById('`+s.probe+`')).backgroundColor === '`+ownGreen+`'`, &ok, chromedp.WithPollingTimeout(10*time.Second)),
+		if err := chromedp.Do(ctx,
+			chromedp.Click(chromedp.CSS(s.link)),
+			chromedp.WaitVisible(chromedp.CSS(`#`+s.probe)),
+			chromedptest.PollInto(`getComputedStyle(document.getElementById('`+s.probe+`')).backgroundColor === '`+ownGreen+`'`, &ok, chromedp.WithPollingTimeout(10*time.Second)),
 		); err != nil {
 			t.Fatalf("after %s, #%s never took its owned style: %v", s.link, s.probe, err)
 		}
 		var stay int
-		if err := chromedp.Run(ctx, chromedp.Evaluate(`window.__stay || 0`, &stay)); err != nil {
+		if err := chromedp.Do(ctx, chromedptest.EvalInto(`window.__stay || 0`, &stay)); err != nil {
 			t.Fatal(err)
 		}
 		if stay != 1 {

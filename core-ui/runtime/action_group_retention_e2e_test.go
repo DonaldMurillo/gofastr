@@ -25,9 +25,9 @@ import (
 func TestActionPrunesGroupMembersOnNavigate(t *testing.T) {
 	srv := startGroupRetentionSrv(t)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/"),
-		chromedp.WaitVisible(`#ready`, chromedp.ByID),
+		chromedp.WaitVisible(chromedp.ID(`ready`)),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
@@ -41,9 +41,9 @@ func TestActionPrunesGroupMembersOnNavigate(t *testing.T) {
 	// main's content, THEN dispatches gofastr:navigate — by which time
 	// the button is already detached, exactly the state the prune runs
 	// against.
-	if err := chromedp.Run(ctx,
-		chromedp.Click(`#nav`, chromedp.ByID),
-		chromedp.WaitVisible(`#bmark`, chromedp.ByID),
+	if err := chromedp.Do(ctx,
+		chromedp.Click(chromedp.ID(`nav`)),
+		chromedp.WaitVisible(chromedp.ID(`bmark`)),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}

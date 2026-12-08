@@ -11,6 +11,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/testkit/axetest"
 	"github.com/DonaldMurillo/gofastr/framework/ui"
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 )
 
 // A dropdown inside a GET form: its panel floats (it does not push the
@@ -26,21 +27,21 @@ func TestE2E_DropdownInsideAForm(t *testing.T) {
 	browser := axetest.NewBrowser(t)
 	ctx, cancel := axetest.NewTab(t, browser)
 	defer cancel()
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/"),
-		chromedp.WaitVisible(`#ready`, chromedp.ByID),
+		chromedp.WaitVisible(chromedp.ID(`ready`)),
 		chromedp.Sleep(700*time.Millisecond),
 	); err != nil {
 		t.Fatal(err)
 	}
 	var before, after float64
 	var open bool
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`document.getElementById('below').getBoundingClientRect().top`, &before),
-		chromedp.Click(`#dd > summary`, chromedp.ByQuery),
+	if err := chromedp.Do(ctx,
+		chromedptest.EvalInto(`document.getElementById('below').getBoundingClientRect().top`, &before),
+		chromedp.Click(chromedp.CSS(`#dd > summary`)),
 		chromedp.Sleep(200*time.Millisecond),
-		chromedp.Evaluate(`document.getElementById('below').getBoundingClientRect().top`, &after),
-		chromedp.Evaluate(`document.getElementById('dd').open`, &open),
+		chromedptest.EvalInto(`document.getElementById('below').getBoundingClientRect().top`, &after),
+		chromedptest.EvalInto(`document.getElementById('dd').open`, &open),
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -50,10 +51,10 @@ func TestE2E_DropdownInsideAForm(t *testing.T) {
 	if after != before {
 		t.Errorf("the open panel moved the content below it from %v to %v; it must float", before, after)
 	}
-	if err := chromedp.Run(ctx,
-		chromedp.Click(`#below`, chromedp.ByQuery),
+	if err := chromedp.Do(ctx,
+		chromedp.Click(chromedp.CSS(`#below`)),
 		chromedp.Sleep(200*time.Millisecond),
-		chromedp.Evaluate(`document.getElementById('dd').open`, &open),
+		chromedptest.EvalInto(`document.getElementById('dd').open`, &open),
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -61,11 +62,11 @@ func TestE2E_DropdownInsideAForm(t *testing.T) {
 		t.Fatal("a click outside left the dropdown open")
 	}
 	var search string
-	if err := chromedp.Run(ctx,
-		chromedp.SendKeys(`#q`, "acme"+kb.Enter, chromedp.ByQuery),
-		chromedp.WaitVisible(`#ready`, chromedp.ByID),
+	if err := chromedp.Do(ctx,
+		chromedp.SendKeys(chromedp.CSS(`#q`), "acme"+kb.Enter),
+		chromedp.WaitVisible(chromedp.ID(`ready`)),
 		chromedp.Sleep(300*time.Millisecond),
-		chromedp.Evaluate(`location.search`, &search),
+		chromedptest.EvalInto(`location.search`, &search),
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -88,22 +89,22 @@ func TestE2E_PopupPanelStaysInTheViewport(t *testing.T) {
 	browser := axetest.NewBrowser(t)
 	ctx, cancel := axetest.NewTab(t, browser)
 	defer cancel()
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.EmulateViewport(390, 700),
 		chromedp.Navigate(srv.URL+"/"),
-		chromedp.WaitVisible(`#ready`, chromedp.ByID),
+		chromedp.WaitVisible(chromedp.ID(`ready`)),
 		chromedp.Sleep(700*time.Millisecond),
 	); err != nil {
 		t.Fatal(err)
 	}
 	for id, root := range map[string]string{"dd": "#dd", "mn": `[data-hui-menu="mn"]`} {
 		var edges []float64
-		if err := chromedp.Run(ctx,
-			chromedp.Click(root+` > summary`, chromedp.ByQuery),
+		if err := chromedp.Do(ctx,
+			chromedp.Click(chromedp.CSS(root+` > summary`)),
 			chromedp.Sleep(300*time.Millisecond),
-			chromedp.Evaluate(`(() => { const r = document.querySelector('`+root+` > :not(summary)').getBoundingClientRect();
+			chromedptest.EvalInto(`(() => { const r = document.querySelector('`+root+` > :not(summary)').getBoundingClientRect();
 				return [r.left, r.right, document.documentElement.clientWidth]; })()`, &edges),
-			chromedp.Click(`body`, chromedp.ByQuery),
+			chromedp.Click(chromedp.CSS(`body`)),
 			chromedp.Sleep(200*time.Millisecond),
 		); err != nil {
 			t.Fatal(err)

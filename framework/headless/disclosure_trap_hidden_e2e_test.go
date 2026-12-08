@@ -6,11 +6,11 @@ import (
 
 	"github.com/chromedp/cdproto/emulation"
 	"github.com/chromedp/cdproto/page"
-	cdpruntime "github.com/chromedp/cdproto/runtime"
 	"github.com/chromedp/chromedp"
 	"github.com/chromedp/chromedp/kb"
 
 	"github.com/DonaldMurillo/gofastr/core/render"
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 )
 
 // The trap posture is for a phone drawer: the site header's menu
@@ -33,96 +33,86 @@ func TestE2E_TrapHiddenByBreakpointLetsGo(t *testing.T) {
 		observer bool
 	}{{"resize-observer", true}, {"no-resize-observer", false}} {
 		t.Run(tc.name, func(t *testing.T) {
-			menu := Disclosure(DisclosureProps{ID: "menu", Summary: render.Text("Menu"), Trap: true,
-				Content: render.Raw(`<a id="in-menu" href="#x">Pricing</a>`)}, nil)
-			body := `<style>@media (min-width: 700px) { #menu { display: none; } }</style>` +
-				string(menu) +
-				`<a id="desktop-link" href="#y">Pricing</a><button id="outside" type="button">Save</button>`
-			b := startBehaviorServer(t, body)
-			ctx := behaviorBrowserCtx(t)
-			if !tc.observer {
-				if err := chromedp.Run(ctx, chromedp.ActionFunc(func(ctx context.Context) error {
-					_, err := page.AddScriptToEvaluateOnNewDocument(`Object.defineProperty(window, 'ResizeObserver', { value: undefined, configurable: true });`).Do(ctx)
-					return err
-				})); err != nil {
-					t.Fatal(err)
-				}
-			}
-			if err := chromedp.Run(ctx,
-				emulation.SetDeviceMetricsOverride(400, 800, 1, false),
-				chromedp.Navigate(b.srv.URL+"/"),
-				chromedp.WaitVisible(`#ready`, chromedp.ByID),
-			); err != nil {
-				t.Fatal(err)
-			}
-			if !pollTrue(ctx, disclosureLoaded) {
-				t.Fatal("module never loaded")
-			}
-			if got := evalString(t, ctx, `String(!!window.ResizeObserver)`); got != map[bool]string{true: "true", false: "false"}[tc.observer] {
-				t.Fatalf("setup: window.ResizeObserver present = %s, want %v", got, tc.observer)
-			}
-			// A body-level region beside the page, as the toast stack is.
-			const armed = `document.getElementById('menu').open && document.getElementById('region').hasAttribute('inert')`
-			if err := chromedp.Run(ctx,
-				chromedp.Evaluate(`(() => { const r = document.createElement('div'); r.id = 'region'; r.innerHTML = '<button id="dismiss" type="button">Dismiss</button>'; document.body.appendChild(r); })()`, nil),
-				chromedp.Click(`#menu > summary`, chromedp.ByQuery),
-			); err != nil {
-				t.Fatal(err)
-			}
-			if !pollTrue(ctx, armed) {
-				t.Fatal("setup: opening the trap disclosure on the narrow viewport did not arm it")
-			}
-
-			// The viewport widens past the breakpoint: the menu is no longer drawn.
-			if err := chromedp.Run(ctx, emulation.SetDeviceMetricsOverride(1000, 800, 1, false)); err != nil {
-				t.Fatal(err)
-			}
-			if !pollTrue(ctx, `getComputedStyle(document.getElementById('menu')).display === 'none'`) {
-				t.Fatal("setup: the wide viewport did not hide the menu")
-			}
-			const free = `!document.getElementById('region').hasAttribute('inert') && !document.getElementById('menu').open`
-			if tc.observer && !pollTrue(ctx, free) {
-				t.Fatal("the trap disclosure stopped being drawn and, with no key pressed, it is still open or the body-level region is still inert")
-			}
-
-			if err := chromedp.Run(ctx,
-				chromedp.Evaluate(`document.activeElement && document.activeElement.blur()`, nil),
-				chromedp.KeyEvent(kb.Tab),
-			); err != nil {
-				t.Fatal(err)
-			}
-			focused := evalString(t, ctx, `document.activeElement.id || document.activeElement.tagName`)
-			if focused != "desktop-link" {
-				t.Fatalf("with the trap disclosure hidden by its breakpoint, Tab put focus on %q, want desktop-link (the first control on screen)", focused)
-			}
-			if !pollTrue(ctx, free) {
-				t.Fatalf("after a Tab with the trap disclosure hidden: menu open = %s, body-level region inert = %s (want both false)",
-					evalString(t, ctx, `String(document.getElementById('menu').open)`),
-					evalString(t, ctx, `String(document.getElementById('region').hasAttribute('inert'))`))
-			}
-			if !pollTrue(ctx, `document.querySelector('#menu > summary').getAttribute('aria-expanded') === 'false'`) {
-				t.Error("the closed menu's summary still reads aria-expanded=true")
-			}
-
-			// Narrow again: the menu is back, closed, and opening it traps
-			// the page as before (the release left nothing half-armed).
-			if err := chromedp.Run(ctx,
-				emulation.SetDeviceMetricsOverride(400, 800, 1, false),
-				chromedp.WaitVisible(`#menu > summary`, chromedp.ByQuery),
-				chromedp.Click(`#menu > summary`, chromedp.ByQuery),
-			); err != nil {
-				t.Fatal(err)
-			}
-			if !pollTrue(ctx, armed) {
-				t.Fatal("back on the narrow viewport, opening the menu did not trap the page again")
-			}
-			if err := chromedp.Run(ctx, chromedp.Click(`#menu > summary`, chromedp.ByQuery)); err != nil {
-				t.Fatal(err)
-			}
-			if !pollTrue(ctx, free) {
-				t.Fatal("closing the re-opened menu left the page inert")
-			}
+			trapHiddenByBreakpointLetsGo(t, tc.observer)
 		})
+	}
+}
+
+func trapHiddenByBreakpointLetsGo(t *testing.T, observer bool) {
+	menu := Disclosure(DisclosureProps{ID: "menu", Summary: render.Text("Menu"), Trap: true,
+		Content: render.Raw(`<a id="in-menu" href="#x">Pricing</a>`)}, nil)
+	body := `<style>@media (min-width: 700px) { #menu { display: none; } }</style>` +
+		string(menu) +
+		`<a id="desktop-link" href="#y">Pricing</a><button id="outside" type="button">Save</button>`
+	b := startBehaviorServer(t, body)
+	ctx := behaviorBrowserCtx(t)
+	if !observer {
+		chromedptest.MustDo(t, ctx, chromedp.Func(func(ctx context.Context, _ *chromedp.Target) error {
+			_, err := chromedp.Call(ctx, page.AddScriptToEvaluateOnNewDocument, page.AddScriptToEvaluateOnNewDocumentParams{Source: `Object.defineProperty(window, 'ResizeObserver', { value: undefined, configurable: true });`})
+			return err
+		}))
+	}
+	chromedptest.MustDo(t, ctx,
+		chromedptest.Send(emulation.SetDeviceMetricsOverride, emulation.SetDeviceMetricsOverrideParams{Width: 400, Height: 800, DeviceScaleFactor: 1, Mobile: false}),
+		chromedp.Navigate(b.srv.URL+"/"),
+		chromedp.WaitVisible(chromedp.ID(`ready`)),
+	)
+	if !pollTrue(ctx, disclosureLoaded) {
+		t.Fatal("module never loaded")
+	}
+	if got := evalString(t, ctx, `String(!!window.ResizeObserver)`); got != map[bool]string{true: "true", false: "false"}[observer] {
+		t.Fatalf("setup: window.ResizeObserver present = %s, want %v", got, observer)
+	}
+	// A body-level region beside the page, as the toast stack is.
+	const armed = `document.getElementById('menu').open && document.getElementById('region').hasAttribute('inert')`
+	chromedptest.MustDo(t, ctx,
+		chromedp.Evaluate[chromedp.Void](`(() => { const r = document.createElement('div'); r.id = 'region'; r.innerHTML = '<button id="dismiss" type="button">Dismiss</button>'; document.body.appendChild(r); })()`),
+		chromedp.Click(chromedp.CSS(`#menu > summary`)),
+	)
+	if !pollTrue(ctx, armed) {
+		t.Fatal("setup: opening the trap disclosure on the narrow viewport did not arm it")
+	}
+
+	// The viewport widens past the breakpoint: the menu is no longer drawn.
+	chromedptest.MustDo(t, ctx, chromedptest.Send(emulation.SetDeviceMetricsOverride, emulation.SetDeviceMetricsOverrideParams{Width: 1000, Height: 800, DeviceScaleFactor: 1, Mobile: false}))
+	if !pollTrue(ctx, `getComputedStyle(document.getElementById('menu')).display === 'none'`) {
+		t.Fatal("setup: the wide viewport did not hide the menu")
+	}
+	const free = `!document.getElementById('region').hasAttribute('inert') && !document.getElementById('menu').open`
+	if observer && !pollTrue(ctx, free) {
+		t.Fatal("the trap disclosure stopped being drawn and, with no key pressed, it is still open or the body-level region is still inert")
+	}
+
+	chromedptest.MustDo(t, ctx,
+		chromedp.Evaluate[chromedp.Void](`document.activeElement && document.activeElement.blur()`),
+		chromedp.KeyEvent(kb.Tab),
+	)
+	focused := evalString(t, ctx, `document.activeElement.id || document.activeElement.tagName`)
+	if focused != "desktop-link" {
+		t.Fatalf("with the trap disclosure hidden by its breakpoint, Tab put focus on %q, want desktop-link (the first control on screen)", focused)
+	}
+	if !pollTrue(ctx, free) {
+		t.Fatalf("after a Tab with the trap disclosure hidden: menu open = %s, body-level region inert = %s (want both false)",
+			evalString(t, ctx, `String(document.getElementById('menu').open)`),
+			evalString(t, ctx, `String(document.getElementById('region').hasAttribute('inert'))`))
+	}
+	if !pollTrue(ctx, `document.querySelector('#menu > summary').getAttribute('aria-expanded') === 'false'`) {
+		t.Error("the closed menu's summary still reads aria-expanded=true")
+	}
+
+	// Narrow again: the menu is back, closed, and opening it traps
+	// the page as before (the release left nothing half-armed).
+	chromedptest.MustDo(t, ctx,
+		chromedptest.Send(emulation.SetDeviceMetricsOverride, emulation.SetDeviceMetricsOverrideParams{Width: 400, Height: 800, DeviceScaleFactor: 1, Mobile: false}),
+		chromedp.WaitVisible(chromedp.CSS(`#menu > summary`)),
+		chromedp.Click(chromedp.CSS(`#menu > summary`)),
+	)
+	if !pollTrue(ctx, armed) {
+		t.Fatal("back on the narrow viewport, opening the menu did not trap the page again")
+	}
+	chromedptest.MustDo(t, ctx, chromedp.Click(chromedp.CSS(`#menu > summary`)))
+	if !pollTrue(ctx, free) {
+		t.Fatal("closing the re-opened menu left the page inert")
 	}
 }
 
@@ -134,10 +124,10 @@ func TestE2E_TrapDrawnSurvivesResize(t *testing.T) {
 		Content: render.Raw(`<a id="in-menu" href="#x">Pricing</a>`)}, nil)
 	b := startBehaviorServer(t, string(menu)+`<button id="outside" type="button">Save</button>`)
 	ctx := behaviorBrowserCtx(t)
-	if err := chromedp.Run(ctx,
-		emulation.SetDeviceMetricsOverride(400, 800, 1, false),
+	if err := chromedp.Do(ctx,
+		chromedptest.Send(emulation.SetDeviceMetricsOverride, emulation.SetDeviceMetricsOverrideParams{Width: 400, Height: 800, DeviceScaleFactor: 1, Mobile: false}),
 		chromedp.Navigate(b.srv.URL+"/"),
-		chromedp.WaitVisible(`#ready`, chromedp.ByID),
+		chromedp.WaitVisible(chromedp.ID(`ready`)),
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -145,20 +135,20 @@ func TestE2E_TrapDrawnSurvivesResize(t *testing.T) {
 		t.Fatal("module never loaded")
 	}
 	const armed = `document.getElementById('menu').open && document.getElementById('region').hasAttribute('inert')`
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`(() => { const r = document.createElement('div'); r.id = 'region'; document.body.appendChild(r); })()`, nil),
-		chromedp.Click(`#menu > summary`, chromedp.ByQuery),
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](`(() => { const r = document.createElement('div'); r.id = 'region'; document.body.appendChild(r); })()`),
+		chromedp.Click(chromedp.CSS(`#menu > summary`)),
 	); err != nil {
 		t.Fatal(err)
 	}
 	if !pollTrue(ctx, armed) {
 		t.Fatal("setup: the trap never armed")
 	}
-	if err := chromedp.Run(ctx,
-		emulation.SetDeviceMetricsOverride(1000, 600, 1, false),
+	if err := chromedp.Do(ctx,
+		chromedptest.Send(emulation.SetDeviceMetricsOverride, emulation.SetDeviceMetricsOverrideParams{Width: 1000, Height: 600, DeviceScaleFactor: 1, Mobile: false}),
 		// Two frames: the observer has reported the new size.
-		chromedp.Evaluate(`new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(true))))`, nil,
-			func(p *cdpruntime.EvaluateParams) *cdpruntime.EvaluateParams { return p.WithAwaitPromise(true) }),
+		chromedp.Evaluate[chromedp.Void](`new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(true))))`,
+			chromedp.EvalAwaitPromise),
 		chromedp.KeyEvent(kb.Tab),
 	); err != nil {
 		t.Fatal(err)

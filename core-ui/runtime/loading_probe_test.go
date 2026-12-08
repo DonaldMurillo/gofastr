@@ -6,14 +6,15 @@ import (
 	"testing"
 	"time"
 
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 	"github.com/chromedp/chromedp"
 )
 
 func loadingProbe(ctx context.Context, delay time.Duration, id string) (string, error) {
 	var skeleton string
-	err := chromedp.Run(ctx,
+	err := chromedp.Do(ctx,
 		chromedp.Sleep(delay),
-		chromedp.Evaluate(fmt.Sprintf(`String(document.getElementById(%q) !== null)`, id), &skeleton),
+		chromedptest.EvalInto(fmt.Sprintf(`String(document.getElementById(%q) !== null)`, id), &skeleton),
 	)
 	return skeleton, err
 }

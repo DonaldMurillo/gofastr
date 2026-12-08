@@ -9,6 +9,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core-ui/registry"
 	"github.com/DonaldMurillo/gofastr/framework/ui"
 	"github.com/DonaldMurillo/gofastr/framework/ui/theme"
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 )
 
 // An outer strip's active index styles only its own tabs and panels:
@@ -37,8 +38,8 @@ func TestNestedTabsKeepTheirOwnPanel(t *testing.T) {
 	if !pollJS(ctx, `!!(window.__gofastr && window.__gofastr.loadedModules && window.__gofastr.loadedModules['headless-tabs'])`) {
 		t.Fatal("headless-tabs never loaded")
 	}
-	if err := chromedp.Run(ctx, chromedp.Evaluate(
-		`document.querySelector('[data-cui-signal="outer"]').setAttribute("data-active", "1")`, nil)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](
+		`document.querySelector('[data-cui-signal="outer"]').setAttribute("data-active", "1")`)); err != nil {
 		t.Fatal(err)
 	}
 	// checkVisibility is false inside a hidden="until-found" panel, which
@@ -47,7 +48,7 @@ func TestNestedTabsKeepTheirOwnPanel(t *testing.T) {
 		t.Fatal("the outer strip's second panel never showed")
 	}
 	var got map[string]any
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`(() => {
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(`(() => {
 		const shown = el => el.checkVisibility();
 		const tab = document.querySelectorAll('[data-cui-signal="inner"] .fui-tab');
 		return {in0: shown(document.querySelector("#in0")), in1: shown(document.querySelector("#in1")),

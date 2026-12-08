@@ -5,6 +5,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
+	"github.com/chromedp/cdproto/cdp"
 	"github.com/chromedp/cdproto/input"
 	"github.com/chromedp/cdproto/page"
 	"github.com/chromedp/chromedp"
@@ -26,15 +28,13 @@ import (
 // physical mouse produces (detail 1, real hit testing).
 func mouseClickAt(t *testing.T, ctx context.Context, x, y float64) {
 	t.Helper()
-	click := func(p *input.DispatchMouseEventParams) {
-		if err := chromedp.Run(ctx, chromedp.ActionFunc(func(c context.Context) error {
-			return p.Do(c)
-		})); err != nil {
+	click := func(p input.DispatchMouseEventParams) {
+		if err := chromedp.Do(ctx, chromedptest.Send(input.DispatchMouseEvent, p)); err != nil {
 			t.Fatalf("dispatch mouse event: %v", err)
 		}
 	}
-	click(input.DispatchMouseEvent(input.MousePressed, x, y).WithButton(input.Left).WithClickCount(1))
-	click(input.DispatchMouseEvent(input.MouseReleased, x, y).WithButton(input.Left).WithClickCount(1))
+	click(input.DispatchMouseEventParams{Type: input.DispatchMouseEventTypeMousePressed, X: x, Y: y, Button: input.MouseButtonLeft, ClickCount: 1})
+	click(input.DispatchMouseEventParams{Type: input.DispatchMouseEventTypeMouseReleased, X: x, Y: y, Button: input.MouseButtonLeft, ClickCount: 1})
 }
 
 // nodeCenter returns the viewport centre of the first element
@@ -47,7 +47,7 @@ func nodeCenter(t *testing.T, ctx context.Context, sel string) (float64, float64
 		W float64 `json:"width"`
 		H float64 `json:"height"`
 	}
-	if err := chromedp.Run(ctx, chromedp.Evaluate(
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(
 		`(() => { const r = document.querySelector(`+"`"+sel+"`"+`).getBoundingClientRect();`+
 			`return {x:r.x, y:r.y, width:r.width, height:r.height}; })()`, &box)); err != nil {
 		t.Fatalf("box %s: %v", sel, err)
@@ -63,7 +63,7 @@ func nodeCenter(t *testing.T, ctx context.Context, sel string) (float64, float64
 func focusVisible(t *testing.T, ctx context.Context) bool {
 	t.Helper()
 	var ring bool
-	if err := chromedp.Run(ctx, chromedp.Evaluate(
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(
 		`!!(document.activeElement && document.activeElement.matches(':focus-visible'))`, &ring)); err != nil {
 		t.Fatalf("read :focus-visible: %v", err)
 	}
@@ -87,25 +87,25 @@ func TestTrackerSupersedingPointerClicksKeepRingOff(t *testing.T) {
 	// first of the two clicks replays from the screen cache (an
 	// in-flight fetch would not have committed — no transition to
 	// interrupt — and the second click would be an ordinary one).
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/projects/billing"),
-		chromedp.WaitVisible(`a.fui-card[data-key][data-key="BIL-31"]`, chromedp.ByQuery),
-		chromedp.Click(`a.fui-card[data-key][data-key="BIL-31"]`, chromedp.ByQuery),
-		chromedp.WaitVisible(`#issue-detail`, chromedp.ByQuery),
-		chromedp.Evaluate(`history.back()`, nil),
-		chromedp.Poll(`window.__gofastr.currentPath === '/projects/billing'`, nil),
-		chromedp.WaitVisible(`a.fui-card[data-key][data-key="BIL-63"]`, chromedp.ByQuery),
+		chromedp.WaitVisible(chromedp.CSS(`a.fui-card[data-key][data-key="BIL-31"]`)),
+		chromedp.Click(chromedp.CSS(`a.fui-card[data-key][data-key="BIL-31"]`)),
+		chromedp.WaitVisible(chromedp.CSS(`#issue-detail`)),
+		chromedp.Evaluate[chromedp.Void](`history.back()`),
+		chromedp.Poll[chromedp.Void](`window.__gofastr.currentPath === '/projects/billing'`),
+		chromedp.WaitVisible(chromedp.CSS(`a.fui-card[data-key][data-key="BIL-63"]`)),
 	); err != nil {
 		t.Fatalf("setup: %v", err)
 	}
 
 	x1, y1 := nodeCenter(t, ctx, `a.fui-card[data-key][data-key="BIL-31"]`)
 	x2, y2 := nodeCenter(t, ctx, `a.fui-card[data-key][data-key="BIL-63"]`)
-	if err := chromedp.Run(ctx, page.BringToFront()); err != nil {
+	if err := chromedp.Do(ctx, chromedptest.Send(page.BringToFront, cdp.Empty{})); err != nil {
 		t.Fatalf("bring to front: %v", err)
 	}
 	mouseClickAt(t, ctx, x1, y1)
-	if err := chromedp.Run(ctx, chromedp.Sleep(40*time.Millisecond)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Sleep(40*time.Millisecond)); err != nil {
 		t.Fatalf("gap: %v", err)
 	}
 	mouseClickAt(t, ctx, x2, y2)
@@ -113,9 +113,9 @@ func TestTrackerSupersedingPointerClicksKeepRingOff(t *testing.T) {
 	// The second navigation lands on BIL-63; let its transition and
 	// focus settle before reading the ring.
 	waitText(t, ctx, "#issue-detail h2", "Dunning emails stop after the first reminder")
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Sleep(400*time.Millisecond),
-		chromedp.Poll(`window.__gofastr.currentPath === '/projects/billing/issues/63'`, nil),
+		chromedp.Poll[chromedp.Void](`window.__gofastr.currentPath === '/projects/billing/issues/63'`),
 	); err != nil {
 		t.Fatalf("settle: %v", err)
 	}
@@ -132,19 +132,19 @@ func TestTrackerKeyboardNavigationKeepsFocusRing(t *testing.T) {
 	base := trackerServe(t)
 	ctx, _ := trackerTab(t, trackerBrowser(t, 1280, 800), 120*time.Second)
 
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/projects/billing"),
-		chromedp.WaitVisible(`a.fui-card[data-key][data-key="BIL-31"]`, chromedp.ByQuery),
-		chromedp.Evaluate(`document.querySelector('a.fui-card[data-key][data-key="BIL-31"]').focus()`, nil),
-		page.BringToFront(),
+		chromedp.WaitVisible(chromedp.CSS(`a.fui-card[data-key][data-key="BIL-31"]`)),
+		chromedp.Evaluate[chromedp.Void](`document.querySelector('a.fui-card[data-key][data-key="BIL-31"]').focus()`),
+		chromedptest.Send(page.BringToFront, cdp.Empty{}),
 		chromedp.KeyEvent(kb.Enter),
 	); err != nil {
 		t.Fatalf("keyboard navigate: %v", err)
 	}
 	waitText(t, ctx, "#issue-detail h2", "Proration credit drops the last day of a mid-month plan change")
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Sleep(400*time.Millisecond),
-		chromedp.Poll(`window.__gofastr.currentPath === '/projects/billing/issues/31'`, nil),
+		chromedp.Poll[chromedp.Void](`window.__gofastr.currentPath === '/projects/billing/issues/31'`),
 	); err != nil {
 		t.Fatalf("settle: %v", err)
 	}

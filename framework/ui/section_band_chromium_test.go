@@ -10,6 +10,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/ui"
 	"github.com/DonaldMurillo/gofastr/framework/ui/theme"
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 )
 
 // A page band (Band, or an eyebrow) sets its own heading at display
@@ -41,7 +42,7 @@ func TestBandHeadingSkipsNestedSection(t *testing.T) {
 		for (const h of document.querySelectorAll('.fui-section__heading')) out[h.id] = parseFloat(getComputedStyle(h).fontSize);
 		return out;
 	})()`
-	if err := chromedp.Run(ctx, chromedp.Evaluate(probe, &got)); err != nil {
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(probe, &got)); err != nil {
 		t.Fatalf("probe: %v", err)
 	}
 	for _, id := range []string{"band-title", "brow-title"} {

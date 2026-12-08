@@ -99,25 +99,25 @@ func TestScrollAnchoringDriftDoesNotCancelHashScroll(t *testing.T) {
 	srv := scrollAnchorSite(t, 1200, 1500)
 	ctx := chromedptest.Context(t, chromedptest.WindowSize(1280, 800), chromedptest.Timeout(90*time.Second))
 	var yDuringWait, deepEarly, yFinal, deepFinal float64
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/a"),
-		chromedp.WaitVisible(`#screen-a`, chromedp.ByID),
-		chromedp.Evaluate(`window.scrollTo(0, 1200)`, nil),
-		chromedp.Evaluate(`window.__gofastr._cssReady = () => Promise.resolve()`, nil),
+		chromedp.WaitVisible(chromedp.ID(`screen-a`)),
+		chromedp.Evaluate[chromedp.Void](`window.scrollTo(0, 1200)`),
+		chromedp.Evaluate[chromedp.Void](`window.__gofastr._cssReady = () => Promise.resolve()`),
 		chromedp.Sleep(250*time.Millisecond),
 		// The navigation whose destination grows above the viewport when
 		// its cold stylesheet finally arrives (~1.2s after the swap).
-		chromedp.Click(`#to-b`, chromedp.ByID),
-		chromedp.WaitVisible(`#screen-b`, chromedp.ByID),
+		chromedp.Click(chromedp.ID(`to-b`)),
+		chromedp.WaitVisible(chromedp.ID(`screen-b`)),
 		// Still inside the stylesheet wait: the position the previous
 		// page was left at, with the destination's pre-CSS layout.
-		chromedp.Evaluate(`window.scrollY`, &yDuringWait),
-		chromedp.Evaluate(`document.getElementById('deep').offsetTop`, &deepEarly),
+		chromedptest.EvalInto(`window.scrollY`, &yDuringWait),
+		chromedptest.EvalInto(`document.getElementById('deep').offsetTop`, &deepEarly),
 		// Let the cold CSS land (well inside the 3s bound), the anchor
 		// drift happen, and the settle write follow it.
 		chromedp.Sleep(2500*time.Millisecond),
-		chromedp.Evaluate(`window.scrollY`, &yFinal),
-		chromedp.Evaluate(`document.getElementById('deep').offsetTop`, &deepFinal),
+		chromedptest.EvalInto(`window.scrollY`, &yFinal),
+		chromedptest.EvalInto(`document.getElementById('deep').offsetTop`, &deepFinal),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
@@ -141,20 +141,20 @@ func TestHashNavLandsWithSheetWait(t *testing.T) {
 	srv := scrollAnchorSite(t, 1200, 1500)
 	ctx := chromedptest.Context(t, chromedptest.WindowSize(1280, 800), chromedptest.Timeout(90*time.Second))
 	var deepAtSwap, yFinal, deepFinal float64
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/a"),
-		chromedp.WaitVisible(`#screen-a`, chromedp.ByID),
-		chromedp.Evaluate(`window.scrollTo(0, 1200);
+		chromedp.WaitVisible(chromedp.ID(`screen-a`)),
+		chromedp.Evaluate[chromedp.Void](`window.scrollTo(0, 1200);
 			new MutationObserver(() => { const d = document.getElementById('screen-b') && document.getElementById('deep');
 				if (d && window.__deepAtSwap === undefined) window.__deepAtSwap = d.offsetTop; })
-				.observe(document.body, { childList: true, subtree: true }); true`, nil),
+				.observe(document.body, { childList: true, subtree: true }); true`),
 		chromedp.Sleep(250*time.Millisecond),
-		chromedp.Click(`#to-b`, chromedp.ByID),
-		chromedp.WaitVisible(`#screen-b`, chromedp.ByID),
+		chromedp.Click(chromedp.ID(`to-b`)),
+		chromedp.WaitVisible(chromedp.ID(`screen-b`)),
 		chromedp.Sleep(500*time.Millisecond),
-		chromedp.Evaluate(`window.__deepAtSwap`, &deepAtSwap),
-		chromedp.Evaluate(`window.scrollY`, &yFinal),
-		chromedp.Evaluate(`document.getElementById('deep').offsetTop`, &deepFinal),
+		chromedptest.EvalInto(`window.__deepAtSwap`, &deepAtSwap),
+		chromedptest.EvalInto(`window.scrollY`, &yFinal),
+		chromedptest.EvalInto(`document.getElementById('deep').offsetTop`, &deepFinal),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}

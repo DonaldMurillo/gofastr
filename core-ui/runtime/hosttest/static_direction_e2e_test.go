@@ -50,20 +50,20 @@ func TestStaticEnvelopeLoadsDirection(t *testing.T) {
 	server := httptest.NewServer(mux)
 	t.Cleanup(server.Close)
 	ctx := chromedptest.Context(t)
-	if err := chromedp.Run(ctx, chromedp.Navigate(server.URL), chromedp.WaitVisible(`#arabic`, chromedp.ByID)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Navigate(server.URL), chromedp.WaitVisible(chromedp.ID(`arabic`))); err != nil {
 		t.Fatal(err)
 	}
 	var loaded bool
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`!!window.__gofastr.loadedModules?.['doc-dir']`, &loaded)); err != nil {
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(`!!window.__gofastr.loadedModules?.['doc-dir']`, &loaded)); err != nil {
 		t.Fatal(err)
 	}
 	if loaded {
 		t.Fatal("LTR boot loaded direction behavior")
 	}
-	if err := chromedp.Run(ctx, chromedp.Click(`#arabic`, chromedp.ByID), chromedp.Poll(`document.documentElement.lang === 'ar' && document.documentElement.dir === 'rtl'`, nil, chromedp.WithPollingTimeout(4*time.Second))); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Click(chromedp.ID(`arabic`)), chromedp.Poll[chromedp.Void](`document.documentElement.lang === 'ar' && document.documentElement.dir === 'rtl'`, chromedp.WithPollingTimeout(4*time.Second))); err != nil {
 		t.Fatalf("static envelope did not switch to RTL: %v", err)
 	}
-	if err := chromedp.Run(ctx, chromedp.Click(`#english`, chromedp.ByID), chromedp.Poll(`document.documentElement.lang === 'en' && document.documentElement.dir === 'ltr'`, nil, chromedp.WithPollingTimeout(4*time.Second))); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Click(chromedp.ID(`english`)), chromedp.Poll[chromedp.Void](`document.documentElement.lang === 'en' && document.documentElement.dir === 'ltr'`, chromedp.WithPollingTimeout(4*time.Second))); err != nil {
 		t.Fatalf("cached English page did not restore LTR: %v", err)
 	}
 }

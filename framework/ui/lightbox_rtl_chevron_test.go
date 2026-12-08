@@ -32,9 +32,9 @@ func TestLightboxChevronsFlipInRTL(t *testing.T) {
 	t.Cleanup(srv.Close)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
 	var got map[string]string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL),
-		chromedp.Evaluate(`(() => {
+		chromedptest.EvalInto(`(() => {
 			const tf = sel => { const el = document.querySelector(sel); return el ? getComputedStyle(el).transform : "missing"; };
 			return {
 				ltrPrev: tf('#ltr .fui-lightbox__nav--prev svg'), ltrNext: tf('#ltr .fui-lightbox__nav--next svg'),

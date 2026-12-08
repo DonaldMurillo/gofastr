@@ -16,6 +16,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/ui/theme"
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 )
 
 // Hard rule 9: a three-up testimonial carousel stayed three-up on a
@@ -51,7 +52,7 @@ func TestCarouselDropsSlidesWhenNarrow(t *testing.T) {
 			chromedp.WSURLReadTimeout(90*time.Second),
 			chromedp.NoSandbox, chromedp.WindowSize(1200, 800))...)
 	defer cancelAlloc()
-	ctx, cancel := chromedp.NewContext(allocCtx, chromedp.WithBrowserOption(chromedp.WithDialTimeout(90*time.Second)))
+	ctx, cancel := chromedp.NewContext(allocCtx)
 	defer cancel()
 	ctx, cancelTimeout := context.WithTimeout(ctx, 60*time.Second)
 	defer cancelTimeout()
@@ -59,9 +60,9 @@ func TestCarouselDropsSlidesWhenNarrow(t *testing.T) {
 	// perView is the track's width over one slide's pitch (slide plus
 	// gap), so a gap does not count as a sliver of another slide.
 	var m map[string]float64
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL),
-		chromedp.Evaluate(`(() => {
+		chromedptest.EvalInto(`(() => {
 			const perView = id => {
 				const track = document.querySelector('#' + id + ' .fui-carousel__track');
 				const [a, b] = track.querySelectorAll('.fui-carousel__slide');

@@ -20,7 +20,7 @@ func nodeBrowser(t *testing.T, tree node.Node) context.Context {
 	}))
 	t.Cleanup(server.Close)
 	ctx := chromedptest.Context(t)
-	if err := chromedp.Run(ctx, chromedp.Navigate(server.URL)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Navigate(server.URL)); err != nil {
 		t.Fatal(err)
 	}
 	return ctx
@@ -32,7 +32,7 @@ func TestFalseAttrsStayFalse(t *testing.T) {
 		{Kind: "select", Props: map[string]any{"id": "select", "required": false, "multiple": false}},
 	}})
 	var correct bool
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`(() => {
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(`(() => {
 		const field = document.getElementById('field'), select = document.getElementById('select');
 		return !field.disabled && !field.checked && !select.required && !select.multiple && field.getAttribute('aria-hidden') === 'false';
 	})()`, &correct)); err != nil {

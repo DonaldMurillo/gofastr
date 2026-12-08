@@ -57,14 +57,14 @@ func countStaticProbeLinks(t *testing.T, srv *httptest.Server) int {
 	t.Helper()
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 	var links int
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/"),
-		chromedp.WaitVisible(`#ready`, chromedp.ByID),
+		chromedp.WaitVisible(chromedp.ID(`ready`)),
 		// The boot scan runs after the runtime script; a second link would
 		// be appended synchronously by loadComponentCSS, so one more scan
 		// from here settles it either way.
-		chromedp.Evaluate(`window.__gofastr && window.__gofastr.scanAndLoadCSS && window.__gofastr.scanAndLoadCSS(document.body); true`, nil),
-		chromedp.Evaluate(`document.querySelectorAll('link[rel="stylesheet"][href^="/css/static-probe.css"]').length`, &links),
+		chromedp.Evaluate[chromedp.Void](`window.__gofastr && window.__gofastr.scanAndLoadCSS && window.__gofastr.scanAndLoadCSS(document.body); true`),
+		chromedptest.EvalInto(`document.querySelectorAll('link[rel="stylesheet"][href^="/css/static-probe.css"]').length`, &links),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}

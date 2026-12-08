@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
+	"github.com/chromedp/cdproto/cdp"
 	"github.com/chromedp/cdproto/page"
 	"github.com/chromedp/chromedp"
 )
@@ -30,7 +32,7 @@ func labServer(t *testing.T, h http.Handler) *httptest.Server {
 // gofastr:transition event into window.__labVT.
 func labVTArm(t *testing.T, ctx context.Context) {
 	t.Helper()
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`(() => {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`(() => {
 		const sheet = new CSSStyleSheet();
 		sheet.replaceSync('::view-transition-group(*), ::view-transition-image-pair(*) { animation-duration: 30s; }');
 		document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
@@ -39,7 +41,7 @@ func labVTArm(t *testing.T, ctx context.Context) {
 			window.__labVT.push({ from: e.detail.from, to: e.detail.to, types: [...e.detail.types] });
 		});
 		return true;
-	})()`, nil)); err != nil {
+	})()`)); err != nil {
 		t.Fatalf("arm: %v", err)
 	}
 }
@@ -52,7 +54,7 @@ func labVTArm(t *testing.T, ctx context.Context) {
 func labVTActive(t *testing.T, ctx context.Context) string {
 	t.Helper()
 	var out string
-	if err := chromedp.Run(ctx, chromedp.Evaluate(
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(
 		`(() => { const vt = document.activeViewTransition; return vt ? [...(vt.types || [])].join(',') : ''; })()`, &out)); err != nil {
 		t.Fatalf("active: %v", err)
 	}
@@ -63,7 +65,7 @@ func labVTActive(t *testing.T, ctx context.Context) string {
 func labVTEvents(t *testing.T, ctx context.Context) []map[string]any {
 	t.Helper()
 	var raw string
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`JSON.stringify(window.__labVT || [])`, &raw)); err != nil {
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(`JSON.stringify(window.__labVT || [])`, &raw)); err != nil {
 		t.Fatalf("events: %v", err)
 	}
 	var out []map[string]any
@@ -91,18 +93,14 @@ func TestViewTransitionWrapperE2E(t *testing.T) {
 	tctx, tcancel := context.WithTimeout(ctx, 120*time.Second)
 	t.Cleanup(tcancel)
 
-	if err := chromedp.Run(tctx, chromedp.Navigate(base+"/settings")); err != nil {
-		t.Fatalf("navigate: %v", err)
-	}
+	chromedptest.MustDof(t, tctx, "navigate", chromedp.Navigate(base+"/settings"))
 	labVTArm(t, tctx)
 
 	wait := chromedp.Sleep(200 * time.Millisecond)
 
 	// Forward: click nav to /inbox.
 	labClickNav(t, tctx, "/inbox")
-	if err := chromedp.Run(tctx, chromedp.WaitVisible(`#lab-SCREEN-INBOX`, chromedp.ByQuery), wait); err != nil {
-		t.Fatalf("inbox: %v", err)
-	}
+	chromedptest.MustDof(t, tctx, "inbox", chromedp.WaitVisible(chromedp.CSS(`#lab-SCREEN-INBOX`)), wait)
 	if got := labVTActive(t, tctx); got != "forward" {
 		t.Errorf("after click nav: activeViewTransition.types = %q, want %q", got, "forward")
 	}
@@ -116,9 +114,7 @@ func TestViewTransitionWrapperE2E(t *testing.T) {
 	// Back: popstate to /settings carries the 'back' type (the running
 	// forward transition is skipped, not awaited).
 	labBack(t, tctx)
-	if err := chromedp.Run(tctx, chromedp.WaitVisible(`#lab-SCREEN-SETTINGS`, chromedp.ByQuery), wait); err != nil {
-		t.Fatalf("settings: %v", err)
-	}
+	chromedptest.MustDof(t, tctx, "settings", chromedp.WaitVisible(chromedp.CSS(`#lab-SCREEN-SETTINGS`)), wait)
 	if got := labVTActive(t, tctx); got != "back" {
 		t.Errorf("after Back: activeViewTransition.types = %q, want %q", got, "back")
 	}
@@ -128,12 +124,8 @@ func TestViewTransitionWrapperE2E(t *testing.T) {
 	}
 
 	// reload: refresh() re-renders the current screen.
-	if err := chromedp.Run(tctx, page.BringToFront(), chromedp.Evaluate(`window.__gofastr.refresh()`, nil), wait); err != nil {
-		t.Fatalf("refresh: %v", err)
-	}
-	if err := chromedp.Run(tctx, chromedp.WaitVisible(`#lab-SCREEN-SETTINGS`, chromedp.ByQuery)); err != nil {
-		t.Fatalf("refresh settings: %v", err)
-	}
+	chromedptest.MustDof(t, tctx, "refresh", chromedptest.Send(page.BringToFront, cdp.Empty{}), chromedp.Evaluate[chromedp.Void](`window.__gofastr.refresh()`), wait)
+	chromedptest.MustDof(t, tctx, "refresh settings", chromedp.WaitVisible(chromedp.CSS(`#lab-SCREEN-SETTINGS`)))
 	if got := labVTActive(t, tctx); got != "reload" {
 		t.Errorf("after refresh(): activeViewTransition.types = %q, want %q", got, "reload")
 	}
@@ -145,26 +137,18 @@ func TestViewTransitionWrapperE2E(t *testing.T) {
 	// (elementFromPoint at a link returns <html>), so a coordinate
 	// click would be eaten by the platform. That platform behavior is
 	// itself part of the P11 measurement (see the report).
-	if err := chromedp.Run(tctx,
-		chromedp.Evaluate(`document.addEventListener('gofastr:transition', (e) => e.preventDefault(), { once: true }); true`, nil),
-	); err != nil {
-		t.Fatalf("arm cancel: %v", err)
-	}
-	if err := chromedp.Run(tctx, chromedp.Evaluate(`document.querySelector('a[data-nav="/inbox"]').click(); true`, nil)); err != nil {
-		t.Fatalf("click inbox: %v", err)
-	}
-	if err := chromedp.Run(tctx, chromedp.WaitVisible(`#lab-SCREEN-INBOX`, chromedp.ByQuery), wait); err != nil {
-		t.Fatalf("inbox (cancelled): %v", err)
-	}
+	chromedptest.MustDof(t, tctx, "arm cancel",
+		chromedp.Evaluate[chromedp.Void](`document.addEventListener('gofastr:transition', (e) => e.preventDefault(), { once: true }); true`),
+	)
+	chromedptest.MustDof(t, tctx, "click inbox", chromedp.Evaluate[chromedp.Void](`document.querySelector('a[data-nav="/inbox"]').click(); true`))
+	chromedptest.MustDof(t, tctx, "inbox (cancelled)", chromedp.WaitVisible(chromedp.CSS(`#lab-SCREEN-INBOX`)), wait)
 	// No NEW transition: the refresh() reload transition is still
 	// active (30s-armed), so "no active transition" cannot be asserted
 	// directly — assert the active one is still that SAME object and
 	// not a transition this navigation started.
 	var same string
-	if err := chromedp.Run(tctx, chromedp.Evaluate(
-		`(() => { const vt = document.activeViewTransition; return vt && vt.types && vt.types.has ? (vt.types.has('reload') ? 'reload-still' : 'new:' + [...vt.types].join(',')) : 'none'; })()`, &same)); err != nil {
-		t.Fatalf("same check: %v", err)
-	}
+	chromedptest.MustDof(t, tctx, "same check", chromedptest.EvalInto(
+		`(() => { const vt = document.activeViewTransition; return vt && vt.types && vt.types.has ? (vt.types.has('reload') ? 'reload-still' : 'new:' + [...vt.types].join(',')) : 'none'; })()`, &same))
 	if same != "reload-still" {
 		t.Errorf("a cancelled transition must not start one; activeViewTransition reads %q", same)
 	}
@@ -227,19 +211,19 @@ func TestViewTransitionMirrorE2E(t *testing.T) {
 	t.Cleanup(cancel)
 	tctx, tcancel := context.WithTimeout(ctx, 120*time.Second)
 	t.Cleanup(tcancel)
-	if err := chromedp.Run(tctx, chromedp.Navigate(base+"/settings")); err != nil {
+	if err := chromedp.Do(tctx, chromedp.Navigate(base+"/settings")); err != nil {
 		t.Fatalf("navigate: %v", err)
 	}
 	labVTArm(t, tctx)
 	labClickNav(t, tctx, "/items/1")
-	if err := chromedp.Run(tctx,
-		chromedp.WaitVisible(`#lab-SCREEN-DETAIL-1`, chromedp.ByQuery),
+	if err := chromedp.Do(tctx,
+		chromedp.WaitVisible(chromedp.CSS(`#lab-SCREEN-DETAIL-1`)),
 		chromedp.Sleep(200*time.Millisecond),
 	); err != nil {
 		t.Fatalf("detail: %v", err)
 	}
 	var name string
-	if err := chromedp.Run(tctx, chromedp.Evaluate(
+	if err := chromedp.Do(tctx, chromedptest.EvalInto(
 		`(() => { const el = document.querySelector('[data-cui-vt="vt-items-primary"]'); return el ? el.getAttribute('data-cui-vt') + '=' + el.style.viewTransitionName : '!missing'; })()`, &name)); err != nil {
 		t.Fatalf("mirror read: %v", err)
 	}
@@ -265,9 +249,9 @@ func TestViewTransitionReducedMotionE2E(t *testing.T) {
 	)
 	allocCtx, allocCancel := chromedp.NewExecAllocator(context.Background(), opts...)
 	t.Cleanup(allocCancel)
-	root, cancel := chromedp.NewContext(allocCtx, chromedp.WithBrowserOption(chromedp.WithDialTimeout(90*time.Second)))
+	root, cancel := chromedp.NewContext(allocCtx)
 	t.Cleanup(cancel)
-	if err := chromedp.Run(root); err != nil {
+	if err := chromedp.Do(root); err != nil {
 		t.Fatalf("browser failed to start: %v", err)
 	}
 
@@ -282,13 +266,13 @@ func TestViewTransitionReducedMotionE2E(t *testing.T) {
 	tctx, tcancel := context.WithTimeout(ctx, 120*time.Second)
 	t.Cleanup(tcancel)
 
-	if err := chromedp.Run(tctx, chromedp.Navigate(base+"/settings")); err != nil {
+	if err := chromedp.Do(tctx, chromedp.Navigate(base+"/settings")); err != nil {
 		t.Fatalf("navigate: %v", err)
 	}
 	labVTArm(t, tctx)
 	labClickNav(t, tctx, "/inbox")
-	if err := chromedp.Run(tctx,
-		chromedp.WaitVisible(`#lab-SCREEN-INBOX`, chromedp.ByQuery),
+	if err := chromedp.Do(tctx,
+		chromedp.WaitVisible(chromedp.CSS(`#lab-SCREEN-INBOX`)),
 		chromedp.Sleep(200*time.Millisecond),
 	); err != nil {
 		t.Fatalf("inbox: %v", err)

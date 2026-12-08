@@ -134,9 +134,9 @@ func startIAServer(t *testing.T, head, body, tail string) *iaServer {
 // would stall.
 func iaGoto(t *testing.T, ctx context.Context, url string) {
 	t.Helper()
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(fmt.Sprintf("location.href = %q", url), nil),
-		chromedp.WaitVisible(`#ready`, chromedp.ByID),
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](fmt.Sprintf("location.href = %q", url)),
+		chromedp.WaitVisible(chromedp.ID(`ready`)),
 	); err != nil {
 		t.Fatalf("chromedp setup: %v", err)
 	}
@@ -192,9 +192,9 @@ func TestBehaviorInteractionClickRetainedAndReplayed(t *testing.T) {
 	iaWaitRequested(t, s)
 
 	var prevented bool
-	if err := chromedp.Run(ctx,
-		chromedp.Click(`#go`, chromedp.ByID),
-		chromedp.Evaluate(`window.__clickPrevented`, &prevented),
+	if err := chromedp.Do(ctx,
+		chromedp.Click(chromedp.ID(`go`)),
+		chromedptest.EvalInto(`window.__clickPrevented`, &prevented),
 	); err != nil {
 		t.Fatalf("chromedp cold-cache click: %v", err)
 	}
@@ -210,11 +210,11 @@ func TestBehaviorInteractionClickRetainedAndReplayed(t *testing.T) {
 		t.Fatal("the retained click was not replayed through the module's own handler")
 	}
 	var clicked string
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`window.__iaClicked`, &clicked)); err != nil || clicked != "go" {
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(`window.__iaClicked`, &clicked)); err != nil || clicked != "go" {
 		t.Fatalf("the replay missed the original node: __iaClicked = %q (err %v)", clicked, err)
 	}
 	// Not doubled: one more real click, exactly one more call.
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`document.getElementById('go').click()`, nil)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`document.getElementById('go').click()`)); err != nil {
 		t.Fatalf("chromedp second click: %v", err)
 	}
 	if !pollTrue(ctx, `window.__iaClicks === 2`) {
@@ -233,54 +233,26 @@ func TestBehaviorInteractionKeydownScopeGatesRetention(t *testing.T) {
 	head := inlineBehaviorsBlock(t)
 
 	t.Run("armed while the scope exists", func(t *testing.T) {
-		s := startIAServer(t, head, `
+		s, ctx, prevented := iaPressEnter(t, head, `
 <p data-ia>probe target</p>
-<div data-ia-scope><input id="in" type="text"></div>`, iaKeyObserver)
-		ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
-		iaGoto(t, ctx, s.srv.URL+"/")
-		iaWaitRequested(t, s)
-
-		var prevented bool
-		if err := chromedp.Run(ctx,
-			chromedp.Evaluate(`document.getElementById('in').focus(); document.getElementById('in').dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', bubbles: true, cancelable: true}))`, nil),
-			chromedp.Evaluate(`window.__keyPrevented`, &prevented),
-		); err != nil {
-			t.Fatalf("chromedp cold-cache keydown: %v", err)
-		}
+<div data-ia-scope><input id="in" type="text"></div>`, "", "cold-cache keydown")
 		if !prevented {
 			t.Fatal("the keydown was not prevented while the scope matched and the module was fetching")
 		}
-		s.release()
-		if !pollTrue(ctx, iaLoadedExpr) {
-			t.Fatal("the registered module never loaded after the gate opened")
-		}
+		iaReleaseLoads(t, ctx, s)
 		if !pollTrue(ctx, `window.__iaKeys && window.__iaKeys.join(',') === 'Enter'`) {
 			t.Fatal("the retained keydown was not replayed through the module's own handler")
 		}
 	})
 
 	t.Run("inert while the scope does not", func(t *testing.T) {
-		s := startIAServer(t, head, `
+		s, ctx, prevented := iaPressEnter(t, head, `
 <p data-ia>probe target</p>
-<input id="in" type="text">`, iaKeyObserver)
-		ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
-		iaGoto(t, ctx, s.srv.URL+"/")
-		iaWaitRequested(t, s)
-
-		var prevented bool
-		if err := chromedp.Run(ctx,
-			chromedp.Evaluate(`document.getElementById('in').focus(); document.getElementById('in').dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', bubbles: true, cancelable: true}))`, nil),
-			chromedp.Evaluate(`window.__keyPrevented`, &prevented),
-		); err != nil {
-			t.Fatalf("chromedp scopeless keydown: %v", err)
-		}
+<input id="in" type="text">`, "", "scopeless keydown")
 		if prevented {
 			t.Fatal("the keydown was prevented although the scope selector matched nothing")
 		}
-		s.release()
-		if !pollTrue(ctx, iaLoadedExpr) {
-			t.Fatal("the registered module never loaded after the gate opened")
-		}
+		iaReleaseLoads(t, ctx, s)
 		// Nothing was retained, so nothing replays: the module's own
 		// keydown handler never fires.
 		if pollTrue(ctx, `window.__iaKeys !== undefined`) {
@@ -293,31 +265,44 @@ func TestBehaviorInteractionKeydownScopeGatesRetention(t *testing.T) {
 	// behaviour's key: the bridge leaves it alone while the scope exists.
 	for _, mod := range []string{"altKey", "ctrlKey", "metaKey", "shiftKey"} {
 		t.Run("modified key passes "+mod, func(t *testing.T) {
-			s := startIAServer(t, head, `
+			s, ctx, prevented := iaPressEnter(t, head, `
 <p data-ia>probe target</p>
-<div data-ia-scope><input id="in" type="text"></div>`, iaKeyObserver)
-			ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
-			iaGoto(t, ctx, s.srv.URL+"/")
-			iaWaitRequested(t, s)
-
-			var prevented bool
-			if err := chromedp.Run(ctx,
-				chromedp.Evaluate(`document.getElementById('in').focus(); document.getElementById('in').dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', `+mod+`: true, bubbles: true, cancelable: true}))`, nil),
-				chromedp.Evaluate(`window.__keyPrevented`, &prevented),
-			); err != nil {
-				t.Fatalf("chromedp modified keydown: %v", err)
-			}
+<div data-ia-scope><input id="in" type="text"></div>`, mod+`: true, `, "modified keydown")
 			if prevented {
 				t.Fatalf("the bridge prevented Enter with %s held", mod)
 			}
-			s.release()
-			if !pollTrue(ctx, iaLoadedExpr) {
-				t.Fatal("the registered module never loaded after the gate opened")
-			}
+			iaReleaseLoads(t, ctx, s)
 			if pollTrue(ctx, `window.__iaKeys !== undefined`) {
 				t.Fatalf("Enter with %s held was replayed", mod)
 			}
 		})
+	}
+}
+
+// iaPressEnter loads body with the probe module held, dispatches Enter
+// on #in with the extra KeyboardEvent init fields in init, and reports
+// whether it arrived prevented; what names the step in a failure.
+func iaPressEnter(t *testing.T, head, body, init, what string) (*iaServer, context.Context, bool) {
+	t.Helper()
+	s := startIAServer(t, head, body, iaKeyObserver)
+	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
+	iaGoto(t, ctx, s.srv.URL+"/")
+	iaWaitRequested(t, s)
+
+	var prevented bool
+	chromedptest.MustDof(t, ctx, "chromedp "+what,
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('in').focus(); document.getElementById('in').dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', `+init+`bubbles: true, cancelable: true}))`),
+		chromedptest.EvalInto(`window.__keyPrevented`, &prevented),
+	)
+	return s, ctx, prevented
+}
+
+// iaReleaseLoads opens the module gate and waits for the module to load.
+func iaReleaseLoads(t *testing.T, ctx context.Context, s *iaServer) {
+	t.Helper()
+	s.release()
+	if !pollTrue(ctx, iaLoadedExpr) {
+		t.Fatal("the registered module never loaded after the gate opened")
 	}
 }
 
@@ -335,9 +320,9 @@ func TestBehaviorWithoutInteractionsGetsNoBridgeListener(t *testing.T) {
 	iaWaitRequested(t, s)
 
 	var prevented bool
-	if err := chromedp.Run(ctx,
-		chromedp.Click(`#go`, chromedp.ByID),
-		chromedp.Evaluate(`window.__clickPrevented`, &prevented),
+	if err := chromedp.Do(ctx,
+		chromedp.Click(chromedp.ID(`go`)),
+		chromedptest.EvalInto(`window.__clickPrevented`, &prevented),
 	); err != nil {
 		t.Fatalf("chromedp cold-cache click: %v", err)
 	}
@@ -414,16 +399,16 @@ func TestBehaviorUnresolvableSelectorLeavesThePageWorking(t *testing.T) {
 		t.Fatal("the kernel stopped loading its own modules after an unresolvable selector")
 	}
 	// Record anything the listeners throw, then drive both events.
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`
 		window.__iaErrors = [];
 		window.addEventListener('error', (e) => window.__iaErrors.push(String(e.message)));
 		window.addEventListener('unhandledrejection', (e) => window.__iaErrors.push(String(e.reason)));
-		true;`, nil)); err != nil {
+		true;`)); err != nil {
 		t.Fatalf("install the error sink: %v", err)
 	}
-	if err := chromedp.Run(ctx,
-		chromedp.Click("#go", chromedp.ByID),
-		chromedp.SendKeys("#k", "\r", chromedp.ByID),
+	if err := chromedp.Do(ctx,
+		chromedp.Click(chromedp.ID("go")),
+		chromedp.SendKeys(chromedp.ID("k"), "\r"),
 	); err != nil {
 		t.Fatalf("drive the events: %v", err)
 	}
@@ -433,8 +418,8 @@ func TestBehaviorUnresolvableSelectorLeavesThePageWorking(t *testing.T) {
 	// is there or not.
 	var errs []string
 	for i := 0; i < 40; i++ {
-		if err := chromedp.Run(ctx, chromedp.Sleep(50*time.Millisecond),
-			chromedp.Evaluate(`window.__iaErrors`, &errs)); err != nil {
+		if err := chromedp.Do(ctx, chromedp.Sleep(50*time.Millisecond),
+			chromedptest.EvalInto(`window.__iaErrors`, &errs)); err != nil {
 			t.Fatalf("read the error sink: %v", err)
 		}
 		if len(errs) != 0 {

@@ -14,6 +14,7 @@ import (
 	"github.com/chromedp/chromedp"
 
 	"github.com/DonaldMurillo/gofastr/framework/ui"
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 )
 
 // A SearchInput appended after the module loaded arrives as its own
@@ -26,20 +27,20 @@ func TestE2E_SearchInputWiresAsSwapRoot(t *testing.T) {
 	if !pollJS(ctx, moduleLoaded("searchinput")) {
 		t.Fatal("the SearchInput marker never loaded the searchinput module")
 	}
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`(function(){
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`(function(){
 		var w = document.getElementById('tpl').content.firstElementChild.cloneNode(true);
 		document.getElementById('slot').appendChild(w);
-	})()`, nil)); err != nil {
+	})()`)); err != nil {
 		t.Fatal(err)
 	}
 	if !pollJS(ctx, `document.getElementById('second').__searchWired === true`) {
 		t.Fatal("a SearchInput whose wrapper was the inserted node was never wired")
 	}
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`(function(){
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`(function(){
 		var i = document.getElementById('second');
 		i.value = 'abc';
 		i.dispatchEvent(new KeyboardEvent('keydown', {key:'Escape', bubbles:true, cancelable:true}));
-	})()`, nil)); err != nil {
+	})()`)); err != nil {
 		t.Fatal(err)
 	}
 	if !pollJS(ctx, `document.getElementById('second').value === ''`) {
@@ -55,14 +56,14 @@ func TestE2E_DropzonePreviewsAsSwapRoot(t *testing.T) {
 	if !pollJS(ctx, moduleLoaded("filedropzone")) {
 		t.Fatal("the preview marker never loaded the filedropzone module")
 	}
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`(function(){
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`(function(){
 		var i = document.createElement('input');
 		i.type = 'file'; i.id = 'late'; i.setAttribute('data-fui-dropzone-preview', '');
 		var dt = new DataTransfer();
 		dt.items.add(new File([new Uint8Array([137,80,78,71])], 'a.png', {type:'image/png'}));
 		i.files = dt.files;
 		document.getElementById('slot').appendChild(i);
-	})()`, nil)); err != nil {
+	})()`)); err != nil {
 		t.Fatal(err)
 	}
 	if !pollJS(ctx, `document.querySelectorAll('[data-fui-dropzone-preview-for="late"] img').length === 1`) {
@@ -92,8 +93,8 @@ func TestE2E_LightboxArrowsDeferToTopModal(t *testing.T) {
 	}
 	var prevented bool
 	var calls string
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`(function(){
+	if err := chromedp.Do(ctx,
+		chromedptest.EvalInto(`(function(){
 			var G = window.__gofastr;
 			G._signals = G._signals || {};
 			G._signals.group = {value: 'g'}; G._signals.src = {value: '1.jpg'};
@@ -106,21 +107,21 @@ func TestE2E_LightboxArrowsDeferToTopModal(t *testing.T) {
 			return e.defaultPrevented;
 		})()`, &prevented),
 		chromedp.Sleep(100*time.Millisecond),
-		chromedp.Evaluate(`window.__lbCalls.join(',')`, &calls),
+		chromedptest.EvalInto(`window.__lbCalls.join(',')`, &calls),
 	); err != nil {
 		t.Fatal(err)
 	}
 	if calls != "" || prevented {
 		t.Fatalf("ArrowRight under a newer modal drove the lightbox: calls %q, prevented %v", calls, prevented)
 	}
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`(function(){
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](`(function(){
 			var G = window.__gofastr;
 			G._modalStack.length = 0; G._modalStack.push('lb');
 			document.body.dispatchEvent(new KeyboardEvent('keydown', {key:'ArrowRight', bubbles:true, cancelable:true}));
-		})()`, nil),
+		})()`),
 		chromedp.Sleep(100*time.Millisecond),
-		chromedp.Evaluate(`window.__lbCalls.join(',')`, &calls),
+		chromedptest.EvalInto(`window.__lbCalls.join(',')`, &calls),
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -150,14 +151,14 @@ func TestE2E_SearchInputClearResubmitsAGetForm(t *testing.T) {
 	if !pollJS(ctx, moduleLoaded("searchinput")) {
 		t.Fatal("the SearchInput marker never loaded the searchinput module")
 	}
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`(function(){
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`(function(){
 		history.replaceState(null, '', location.pathname + '?q=sku&page=2');
 		window.__sent = [];
 		for (const f of document.forms) f.addEventListener('submit', function(e){ e.preventDefault(); e.stopImmediatePropagation(); window.__sent.push(f.id); }, true);
 		document.getElementById('b').value = 'typed';
 		document.getElementById('b').dispatchEvent(new Event('input', {bubbles:true}));
 		for (const b of document.querySelectorAll('.fui-search__clear')) b.click();
-	})()`, nil)); err != nil {
+	})()`)); err != nil {
 		t.Fatal(err)
 	}
 	if !pollJS(ctx, `document.getElementById('f').value === ''`) {

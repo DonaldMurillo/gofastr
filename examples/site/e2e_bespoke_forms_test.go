@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 	"github.com/chromedp/chromedp"
 )
 
@@ -27,13 +28,13 @@ func TestE2E_ConditionalField_HiddenUntilTheWatchedControlMatches(t *testing.T) 
 	ctx := newE2EBrowserCtx(t)
 
 	var regionHidden, couponDisabled bool
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/components/conditionalfield"),
 		pageReady(),
 		// The module arms with its first sync: region hidden, coupon off.
 		waitFor(`document.querySelector('[data-hui-when]').hidden && document.querySelector('input[name="coupon"]').disabled`),
-		chromedp.Evaluate(`document.querySelector('[data-hui-when]')?.hidden || false`, &regionHidden),
-		chromedp.Evaluate(`document.querySelector('input[name="coupon"]')?.disabled || false`, &couponDisabled),
+		chromedptest.EvalInto(`document.querySelector('[data-hui-when]')?.hidden || false`, &regionHidden),
+		chromedptest.EvalInto(`document.querySelector('input[name="coupon"]')?.disabled || false`, &couponDisabled),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
@@ -47,14 +48,14 @@ func TestE2E_ConditionalField_HiddenUntilTheWatchedControlMatches(t *testing.T) 
 	// Choosing the watched value shows the region again and hands
 	// the control back.
 	var shown, couponEnabled bool
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`(() => {
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](`(() => {
 			const pro = document.querySelector('input[name="plan"][value="pro"]');
 			if (pro) pro.click();
-		})()`, nil),
+		})()`),
 		waitFor(`!document.querySelector('[data-hui-when]').hidden && !document.querySelector('input[name="coupon"]').disabled`),
-		chromedp.Evaluate(`!document.querySelector('[data-hui-when]').hidden`, &shown),
-		chromedp.Evaluate(`!document.querySelector('input[name="coupon"]').disabled`, &couponEnabled),
+		chromedptest.EvalInto(`!document.querySelector('[data-hui-when]').hidden`, &shown),
+		chromedptest.EvalInto(`!document.querySelector('input[name="coupon"]').disabled`, &couponEnabled),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
@@ -80,13 +81,13 @@ func TestE2E_FileDropzone_PreviewStripRendersThumbnails(t *testing.T) {
 	ctx := newE2EBrowserCtx(t)
 
 	var raw string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/components/dropzone"),
 		pageReady(),
 		// The marker scan idle-loads the filedropzone (thumbnails) and
 		// headless (names list) modules; both must be bound before change.
 		waitFor(`!!window.__gofastr.loadedModules?.filedropzone && !!window.__gofastr.loadedModules?.headless`),
-		chromedp.Evaluate(`(() => {
+		chromedp.Evaluate[chromedp.Void](`(() => {
 			const input = document.querySelector('input[data-fui-dropzone-preview]');
 			if (!input) return '';
 			const dt = new DataTransfer();
@@ -100,13 +101,13 @@ func TestE2E_FileDropzone_PreviewStripRendersThumbnails(t *testing.T) {
 			input.files = dt.files;
 			input.dispatchEvent(new Event('change', {bubbles: true}));
 			return '';
-		})()`, nil),
+		})()`),
 		waitFor(`(() => {
 			const img = document.querySelector('[data-fui-dropzone-preview-for] img');
 			const list = document.querySelector('[data-cui-comp="ui-dropzone"] [data-hui-drop-list]');
 			return !!img && img.src.startsWith('data:image') && !!list && list.textContent.includes('notes.txt');
 		})()`),
-		chromedp.Evaluate(`JSON.stringify((() => {
+		chromedptest.EvalInto(`JSON.stringify((() => {
 			const strip = document.querySelector('[data-fui-dropzone-preview-for]');
 			const imgs = strip ? [...strip.querySelectorAll('img')] : [];
 			return {

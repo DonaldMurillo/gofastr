@@ -10,6 +10,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core-ui/registry"
 	"github.com/DonaldMurillo/gofastr/framework/ui"
 	"github.com/DonaldMurillo/gofastr/framework/ui/theme"
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 )
 
 // An event with an Icon draws a bordered circle around the icon, the
@@ -60,7 +61,7 @@ func TestTimelineIconMarker(t *testing.T) {
 			borderColor: ds.borderTopColor, borderToken: borderToken,
 		};
 	})()`
-	if err := chromedp.Run(ctx, chromedp.Evaluate(probe, &got)); err != nil {
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(probe, &got)); err != nil {
 		t.Fatalf("probe: %v", err)
 	}
 	f := func(k string) float64 { v, _ := got[k].(float64); return v }

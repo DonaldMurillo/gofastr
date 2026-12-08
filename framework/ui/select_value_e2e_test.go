@@ -7,6 +7,7 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/framework/testkit/axetest"
 	"github.com/DonaldMurillo/gofastr/framework/ui"
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 )
 
 func TestSelectKeepsRetiredValue(t *testing.T) {
@@ -21,9 +22,9 @@ func TestSelectKeepsRetiredValue(t *testing.T) {
 			ctx, cancel := axetest.NewTab(t, browser)
 			defer cancel()
 			var value string
-			if err := chromedp.Run(ctx,
+			if err := chromedp.Do(ctx,
 				chromedp.Navigate(server.URL+"/"),
-				chromedp.Evaluate(`new FormData(document.getElementById('edit')).get('plan')`, &value),
+				chromedptest.EvalInto(`new FormData(document.getElementById('edit')).get('plan')`, &value),
 			); err != nil {
 				t.Fatal(err)
 			}

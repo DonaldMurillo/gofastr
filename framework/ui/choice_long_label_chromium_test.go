@@ -14,6 +14,7 @@ import (
 	"github.com/chromedp/chromedp"
 
 	"github.com/DonaldMurillo/gofastr/framework/ui/theme"
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 )
 
 // A checkbox whose label is longer than its line keeps the label beside
@@ -34,17 +35,17 @@ func TestLongChoiceLabelStaysBesideItsBox(t *testing.T) {
 	allocCtx, cancelAlloc := chromedp.NewExecAllocator(context.Background(),
 		append(chromedp.DefaultExecAllocatorOptions[:], chromedp.WSURLReadTimeout(90*time.Second), chromedp.NoSandbox, chromedp.WindowSize(320, 600))...)
 	defer cancelAlloc()
-	ctx, cancel := chromedp.NewContext(allocCtx, chromedp.WithBrowserOption(chromedp.WithDialTimeout(90*time.Second)))
+	ctx, cancel := chromedp.NewContext(allocCtx)
 	defer cancel()
 	ctx, cancelTimeout := context.WithTimeout(ctx, 60*time.Second)
 	defer cancelTimeout()
 
 	var box, text map[string]float64
 	rect := `(s => { const r = document.querySelector(s).getBoundingClientRect(); return {top: r.top, bottom: r.bottom, left: r.left, right: r.right}; })`
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL),
-		chromedp.Evaluate(rect+`('.fui-choice__input')`, &box),
-		chromedp.Evaluate(rect+`('.fui-choice__text')`, &text),
+		chromedptest.EvalInto(rect+`('.fui-choice__input')`, &box),
+		chromedptest.EvalInto(rect+`('.fui-choice__text')`, &text),
 	); err != nil {
 		t.Fatal(err)
 	}

@@ -269,7 +269,7 @@ func readText(t *testing.T, ctx context.Context, sel string) string {
 	var out string
 	expr := `(() => { const el = document.querySelector('` + sel + `'); ` +
 		`return el ? el.textContent.trim() : '!missing'; })()`
-	if err := chromedp.Run(ctx, chromedp.Evaluate(expr, &out)); err != nil {
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(expr, &out)); err != nil {
 		t.Fatalf("read %s: %v", sel, err)
 	}
 	return out
@@ -289,8 +289,8 @@ func waitContains(t *testing.T, ctx context.Context, sel, want string) {
 
 func jsClick(t *testing.T, ctx context.Context, sel string) {
 	t.Helper()
-	if err := chromedp.Run(ctx, chromedp.Evaluate(
-		`document.querySelector('`+sel+`').click()`, nil)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](
+		`document.querySelector('`+sel+`').click()`)); err != nil {
 		t.Fatalf("click %s: %v", sel, err)
 	}
 }
@@ -313,7 +313,7 @@ type netReq struct {
 func newNetLog(ctx context.Context, t *testing.T) *netLog {
 	t.Helper()
 	nl := &netLog{requests: map[string]*netReq{}}
-	chromedp.ListenTarget(ctx, func(ev interface{}) {
+	chromedp.Listen(ctx, func(ev interface{}) {
 		switch e := ev.(type) {
 		case *network.EventRequestWillBeSent:
 			part, _ := e.Request.Headers["X-Gofastr-Part"].(string)
@@ -364,13 +364,11 @@ func TestPartsAreSeparateRequestsWithBodies(t *testing.T) {
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
 	nl := newNetLog(ctx, t)
 
-	if err := chromedp.Run(ctx,
+	chromedptest.MustDof(t, ctx, "navigate",
 		chromedp.Navigate(s.srv.URL+"/"),
-		network.Enable(),
-		chromedp.WaitVisible(`#goA`, chromedp.ByID),
-	); err != nil {
-		t.Fatalf("navigate: %v", err)
-	}
+		chromedptest.Send(network.Enable, network.EnableParams{}),
+		chromedp.WaitVisible(chromedp.ID(`goA`)),
+	)
 	jsClick(t, ctx, `#goA`)
 	waitContains(t, ctx, `#aside`, "PART-A-ASIDE")
 	waitContains(t, ctx, `#rail`, "PART-A-RAIL")
@@ -381,36 +379,46 @@ func TestPartsAreSeparateRequestsWithBodies(t *testing.T) {
 	}
 	var bodies []string
 	for id, r := range reqs {
-		if !r.finished {
-			t.Errorf("part %s did not reach loadingFinished (failed=%q)", r.partAddr, r.failed)
+		if body, ok := checkPartRequest(t, ctx, id, r); ok {
+			bodies = append(bodies, r.partAddr+":"+body)
 		}
-		if r.failed != "" {
-			t.Errorf("part %s loadingFailed: %s (a text() read must finish cleanly)", r.partAddr, r.failed)
-			continue
-		}
-		if strings.Contains(r.priority, "High") {
-			t.Errorf("part %s resource priority = %q; the parts must not contend with the page's High", r.partAddr, r.priority)
-		}
-		var body string
-		if err := chromedp.Run(ctx, chromedp.ActionFunc(func(c context.Context) error {
-			raw, err := network.GetResponseBody(network.RequestID(id)).Do(c)
-			if err != nil {
-				return err
-			}
-			body = string(raw)
-			return nil
-		})); err != nil {
-			t.Errorf("part %s: Network.getResponseBody: %v (the DevTools body must survive)", r.partAddr, err)
-			continue
-		}
-		if !strings.Contains(body, `data-cui-fill="l:site#`+r.partAddr+`"`) {
-			t.Errorf("part %s body = %q, want its fill template", r.partAddr, body)
-		}
-		bodies = append(bodies, r.partAddr+":"+body)
 	}
 	if len(bodies) != 2 {
 		t.Fatalf("read %d/2 part bodies through CDP", len(bodies))
 	}
+}
+
+// checkPartRequest checks the part request id the CDP log saw finished
+// cleanly below High priority, and returns its body when DevTools still
+// holds it.
+func checkPartRequest(t *testing.T, ctx context.Context, id string, r *netReq) (string, bool) {
+	t.Helper()
+	if !r.finished {
+		t.Errorf("part %s did not reach loadingFinished (failed=%q)", r.partAddr, r.failed)
+	}
+	if r.failed != "" {
+		t.Errorf("part %s loadingFailed: %s (a text() read must finish cleanly)", r.partAddr, r.failed)
+		return "", false
+	}
+	if strings.Contains(r.priority, "High") {
+		t.Errorf("part %s resource priority = %q; the parts must not contend with the page's High", r.partAddr, r.priority)
+	}
+	var body string
+	if err := chromedp.Do(ctx, chromedp.Func(func(c context.Context, _ *chromedp.Target) error {
+		raw, err := chromedp.Call(c, network.GetResponseBody, network.GetResponseBodyParams{RequestID: network.RequestID(id)})
+		if err != nil {
+			return err
+		}
+		body = string(raw.Body)
+		return nil
+	})); err != nil {
+		t.Errorf("part %s: Network.getResponseBody: %v (the DevTools body must survive)", r.partAddr, err)
+		return "", false
+	}
+	if !strings.Contains(body, `data-cui-fill="l:site#`+r.partAddr+`"`) {
+		t.Errorf("part %s body = %q, want its fill template", r.partAddr, body)
+	}
+	return body, true
 }
 
 // TestPartLandsBeforePageHeldUntilCommit: a fast part landing while
@@ -421,9 +429,9 @@ func TestPartLandsBeforePageHeldUntilCommit(t *testing.T) {
 	pageGate := s.gatePage(t, "/a")
 
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(s.srv.URL+"/"),
-		chromedp.WaitVisible(`#goA`, chromedp.ByID),
+		chromedp.WaitVisible(chromedp.ID(`goA`)),
 	); err != nil {
 		t.Fatalf("navigate: %v", err)
 	}
@@ -461,10 +469,10 @@ func TestSupersededNavAbortsParts(t *testing.T) {
 
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
 	nl := newNetLog(ctx, t)
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(s.srv.URL+"/"),
-		network.Enable(),
-		chromedp.WaitVisible(`#goA`, chromedp.ByID),
+		chromedptest.Send(network.Enable, network.EnableParams{}),
+		chromedp.WaitVisible(chromedp.ID(`goA`)),
 	); err != nil {
 		t.Fatalf("navigate: %v", err)
 	}
@@ -510,9 +518,9 @@ func TestPageRedirectDropsParts(t *testing.T) {
 	})
 
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(s.srv.URL+"/"),
-		chromedp.WaitVisible(`#goA`, chromedp.ByID),
+		chromedp.WaitVisible(chromedp.ID(`goA`)),
 	); err != nil {
 		t.Fatalf("navigate: %v", err)
 	}
@@ -537,9 +545,9 @@ func TestPartFailureContained(t *testing.T) {
 		fmt.Fprint(w, `<template data-cui-fill="l:site#aside">CONTAINED-FALLBACK</template>`)
 	})
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(s.srv.URL+"/"),
-		chromedp.WaitVisible(`#goA`, chromedp.ByID),
+		chromedp.WaitVisible(chromedp.ID(`goA`)),
 	); err != nil {
 		t.Fatalf("navigate: %v", err)
 	}
@@ -548,7 +556,7 @@ func TestPartFailureContained(t *testing.T) {
 	waitContains(t, ctx, `#main`, "A-PRIMARY")
 	waitContains(t, ctx, `#rail`, "PART-A-RAIL")
 	var toast bool
-	if err := chromedp.Run(ctx, chromedp.Evaluate(
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(
 		`!!document.querySelector('.cui-nav-toast.is-visible')`, &toast)); err != nil {
 		t.Fatal(err)
 	}
@@ -568,14 +576,14 @@ func TestPartLoadingRestoredOnAbort(t *testing.T) {
 	s.gatePage(t, "/a") // the /a page never lands; /b flows free
 
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(s.srv.URL+"/"),
-		chromedp.WaitVisible(`#goA`, chromedp.ByID),
+		chromedp.WaitVisible(chromedp.ID(`goA`)),
 	); err != nil {
 		t.Fatalf("navigate: %v", err)
 	}
 	var btnBefore string
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`(() => {
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(`(() => {
 		window.__btn = document.getElementById('in-aside');
 		return window.__btn.isConnected ? 'live' : 'dead';
 	})()`, &btnBefore)); err != nil {
@@ -600,7 +608,7 @@ func TestPartLoadingRestoredOnAbort(t *testing.T) {
 		t.Errorf("aside after abort = %q, want the parked OLD-ASIDE nodes back (the /c page has no aside fill; only the restore wrote it)", got)
 	}
 	var btnAfter string
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`window.__btn && window.__btn.isConnected ? 'live' : 'dead'`, &btnAfter)); err != nil {
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(`window.__btn && window.__btn.isConnected ? 'live' : 'dead'`, &btnAfter)); err != nil {
 		t.Fatal(err)
 	}
 	if btnBefore == "live" && btnAfter != "live" {
@@ -623,9 +631,9 @@ func TestPartResetReloadsOnce(t *testing.T) {
 	s.setPartResp("/a|rail", func(w http.ResponseWriter, _ *http.Request) { reset(w) })
 
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(s.srv.URL+"/"),
-		chromedp.WaitVisible(`#goA`, chromedp.ByID),
+		chromedp.WaitVisible(chromedp.ID(`goA`)),
 	); err != nil {
 		t.Fatalf("navigate: %v", err)
 	}
@@ -635,7 +643,7 @@ func TestPartResetReloadsOnce(t *testing.T) {
 	// load, and a poll that lands mid-reload fails with "Inspected target
 	// navigated or closed" where the query action retries onto the new
 	// document.
-	if err := chromedp.Run(ctx, chromedp.WaitVisible(`#doc-a`, chromedp.ByID)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.WaitVisible(chromedp.ID(`doc-a`))); err != nil {
 		t.Fatalf("wait for the /a document: %v", err)
 	}
 	time.Sleep(700 * time.Millisecond) // wait out any would-be second reload
@@ -646,7 +654,7 @@ func TestPartResetReloadsOnce(t *testing.T) {
 		t.Errorf("aside after reset = %q; the 409 body must never apply", got)
 	}
 	var path string
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`location.pathname`, &path)); err != nil {
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(`location.pathname`, &path)); err != nil {
 		t.Fatal(err)
 	}
 	if path != "/a" {
@@ -666,14 +674,14 @@ func TestPartLandingDoesNotSkipPageTransition(t *testing.T) {
 	relAside := s.gatePart(t, "/a|aside")
 	relRail := s.gatePart(t, "/a|rail")
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(s.srv.URL+"/"),
-		chromedp.WaitVisible(`#goA`, chromedp.ByID),
-		chromedp.Evaluate(`(() => {
+		chromedp.WaitVisible(chromedp.ID(`goA`)),
+		chromedp.Evaluate[chromedp.Void](`(() => {
 			window.__vtEvents = 0;
 			document.addEventListener('gofastr:transition', () => { window.__vtEvents++; });
 			return true;
-		})()`, nil),
+		})()`),
 	); err != nil {
 		t.Fatalf("navigate: %v", err)
 	}
@@ -685,7 +693,7 @@ func TestPartLandingDoesNotSkipPageTransition(t *testing.T) {
 	waitContains(t, ctx, `#rail`, "PART-A-RAIL")
 	time.Sleep(300 * time.Millisecond)
 	var events int
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`window.__vtEvents`, &events)); err != nil {
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(`window.__vtEvents`, &events)); err != nil {
 		t.Fatal(err)
 	}
 	if events != 1 {
@@ -702,9 +710,9 @@ func TestBackToEntryWithUnlandedParts(t *testing.T) {
 	relRail := s.gatePart(t, "/a|rail")
 
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(s.srv.URL+"/"),
-		chromedp.WaitVisible(`#goA`, chromedp.ByID),
+		chromedp.WaitVisible(chromedp.ID(`goA`)),
 	); err != nil {
 		t.Fatalf("navigate: %v", err)
 	}
@@ -721,7 +729,7 @@ func TestBackToEntryWithUnlandedParts(t *testing.T) {
 	waitContains(t, ctx, `#main`, "B-PRIMARY")
 	relAside()
 	relRail()
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`history.back()`, nil)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`history.back()`)); err != nil {
 		t.Fatal(err)
 	}
 	waitContains(t, ctx, `#main`, "A-PRIMARY")
@@ -757,9 +765,9 @@ func TestFailedPartNotCached(t *testing.T) {
 	})
 
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(s.srv.URL+"/"),
-		chromedp.WaitVisible(`#goA`, chromedp.ByID),
+		chromedp.WaitVisible(chromedp.ID(`goA`)),
 	); err != nil {
 		t.Fatalf("navigate: %v", err)
 	}
@@ -772,7 +780,7 @@ func TestFailedPartNotCached(t *testing.T) {
 
 	jsClick(t, ctx, `#goB`)
 	waitContains(t, ctx, `#main`, "B-PRIMARY")
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`history.back()`, nil)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`history.back()`)); err != nil {
 		t.Fatal(err)
 	}
 	waitContains(t, ctx, `#main`, "A-PRIMARY")
@@ -788,18 +796,18 @@ func TestFailedPartNotCached(t *testing.T) {
 func TestPrefetchedEntryRequestsParts(t *testing.T) {
 	s := newPartsSite(t, 10000)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(s.srv.URL+"/"),
-		chromedp.WaitVisible(`#goA`, chromedp.ByID),
+		chromedp.WaitVisible(chromedp.ID(`goA`)),
 	); err != nil {
 		t.Fatalf("navigate: %v", err)
 	}
 	// A real pointerover on the link triggers the hover prefetch.
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`(() => {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`(() => {
 		const a = document.querySelector('#goA');
 		a.dispatchEvent(new PointerEvent('pointerover', {bubbles: true}));
 		return true;
-	})()`, nil)); err != nil {
+	})()`)); err != nil {
 		t.Fatal(err)
 	}
 	// The prefetch fetches the page only: exactly one request to /a
@@ -843,9 +851,9 @@ func TestCacheClearedOnSessionChange(t *testing.T) {
 	})
 
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(s.srv.URL+"/"),
-		chromedp.WaitVisible(`#goA`, chromedp.ByID),
+		chromedp.WaitVisible(chromedp.ID(`goA`)),
 	); err != nil {
 		t.Fatalf("navigate: %v", err)
 	}
@@ -859,7 +867,7 @@ func TestCacheClearedOnSessionChange(t *testing.T) {
 	waitContains(t, ctx, `#main`, "B-PRIMARY")
 	// Back to /a must REFETCH (a replayed entry would be one identity's
 	// page under another).
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`history.back()`, nil)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`history.back()`)); err != nil {
 		t.Fatal(err)
 	}
 	waitContains(t, ctx, `#main`, "A-PRIMARY")
@@ -873,66 +881,71 @@ func TestCacheClearedOnSessionChange(t *testing.T) {
 // it; a page answering an error page (the resolver 500 in the tracker)
 // discards its parts, so no reload replaces the error page.
 func TestPartResetWaitsForThePage(t *testing.T) {
-	errorPage := func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		w.Header().Set("X-Gofastr-Partial", "true")
-		w.Header().Set("X-Gofastr-Title", "Error")
-		w.Header().Set("X-Gofastr-Swap", "l:site")
-		w.Header().Set("X-Gofastr-Envelope", "2")
-		w.WriteHeader(http.StatusInternalServerError)
-		fmt.Fprint(w, `<template data-cui-fill="l:site">ERROR-PAGE</template>`)
-	}
-	reset := func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("X-Gofastr-Part-Reset", "1")
-		w.WriteHeader(http.StatusConflict)
-	}
-	run := func(t *testing.T, ok bool) *partsSite {
-		s := newPartsSite(t, 10000)
-		if !ok {
-			s.setPageResp("/a", errorPage)
-		}
-		release := s.gatePage(t, "/a")
-		s.setPartResp("/a|aside", reset)
-		s.setPartResp("/a|rail", reset)
-		ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
-		if err := chromedp.Run(ctx,
-			chromedp.Navigate(s.srv.URL+"/"),
-			chromedp.WaitVisible(`#goA`, chromedp.ByID),
-		); err != nil {
-			t.Fatalf("navigate: %v", err)
-		}
-		jsClick(t, ctx, `#goA`)
-		// Both resets land while the page is held.
-		deadline := time.Now().Add(10 * time.Second)
-		for s.count("part", "/a|aside") == 0 || s.count("part", "/a|rail") == 0 {
-			if time.Now().After(deadline) {
-				t.Fatal("the parts were never requested")
-			}
-			time.Sleep(20 * time.Millisecond)
-		}
-		time.Sleep(300 * time.Millisecond)
-		if n := s.count("doc", "/a"); n != 0 {
-			t.Fatalf("document loads of /a before the page answered = %d, want 0 (a reset waits for the page)", n)
-		}
-		release()
-		if !ok {
-			waitContains(t, ctx, `#main`, "ERROR-PAGE")
-		}
-		time.Sleep(700 * time.Millisecond)
-		return s
-	}
 	t.Run("error page keeps its page", func(t *testing.T) {
-		s := run(t, false)
+		s := runPartReset(t, false)
 		if n := s.count("doc", "/a"); n != 0 {
 			t.Errorf("document loads of /a after an error page = %d, want 0 (its parts die with it)", n)
 		}
 	})
 	t.Run("ok page reloads once", func(t *testing.T) {
-		s := run(t, true)
+		s := runPartReset(t, true)
 		if n := s.count("doc", "/a"); n != 1 {
 			t.Errorf("document loads of /a after an OK page = %d, want 1", n)
 		}
 	})
+}
+
+// partErrorPage answers a navigation with a 500 error page.
+func partErrorPage(w http.ResponseWriter, _ *http.Request) {
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("X-Gofastr-Partial", "true")
+	w.Header().Set("X-Gofastr-Title", "Error")
+	w.Header().Set("X-Gofastr-Swap", "l:site")
+	w.Header().Set("X-Gofastr-Envelope", "2")
+	w.WriteHeader(http.StatusInternalServerError)
+	fmt.Fprint(w, `<template data-cui-fill="l:site">ERROR-PAGE</template>`)
+}
+
+// partResetAnswer answers a part request with a reset.
+func partResetAnswer(w http.ResponseWriter, _ *http.Request) {
+	w.Header().Set("X-Gofastr-Part-Reset", "1")
+	w.WriteHeader(http.StatusConflict)
+}
+
+// runPartReset navigates to /a, whose parts both answer a reset while
+// the page is held, then releases the page, an error page unless ok.
+func runPartReset(t *testing.T, ok bool) *partsSite {
+	s := newPartsSite(t, 10000)
+	if !ok {
+		s.setPageResp("/a", partErrorPage)
+	}
+	release := s.gatePage(t, "/a")
+	s.setPartResp("/a|aside", partResetAnswer)
+	s.setPartResp("/a|rail", partResetAnswer)
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	chromedptest.MustDof(t, ctx, "navigate",
+		chromedp.Navigate(s.srv.URL+"/"),
+		chromedp.WaitVisible(chromedp.ID(`goA`)),
+	)
+	jsClick(t, ctx, `#goA`)
+	// Both resets land while the page is held.
+	deadline := time.Now().Add(10 * time.Second)
+	for s.count("part", "/a|aside") == 0 || s.count("part", "/a|rail") == 0 {
+		if time.Now().After(deadline) {
+			t.Fatal("the parts were never requested")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	time.Sleep(300 * time.Millisecond)
+	if n := s.count("doc", "/a"); n != 0 {
+		t.Fatalf("document loads of /a before the page answered = %d, want 0 (a reset waits for the page)", n)
+	}
+	release()
+	if !ok {
+		waitContains(t, ctx, `#main`, "ERROR-PAGE")
+	}
+	time.Sleep(700 * time.Millisecond)
+	return s
 }
 
 // A deferred part's seed adds to the page's seed; it never replaces it.
@@ -963,9 +976,9 @@ func TestPartSeedKeepsPageSeed(t *testing.T) {
 	})
 
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(s.srv.URL+"/"),
-		chromedp.WaitVisible(`#goA`, chromedp.ByID),
+		chromedp.WaitVisible(chromedp.ID(`goA`)),
 	); err != nil {
 		t.Fatalf("navigate: %v", err)
 	}
@@ -973,9 +986,9 @@ func TestPartSeedKeepsPageSeed(t *testing.T) {
 	waitContains(t, ctx, `#main`, "A-PRIMARY")
 	waitContains(t, ctx, `#aside`, "PART-A-ASIDE")
 	var badge, back string
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`String(__gofastr.getSignal('badge'))`, &badge),
-		chromedp.Evaluate(`__gofastr.invalidate('/a'); true`, nil),
+	if err := chromedp.Do(ctx,
+		chromedptest.EvalInto(`String(__gofastr.getSignal('badge'))`, &badge),
+		chromedp.Evaluate[chromedp.Void](`__gofastr.invalidate('/a'); true`),
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -984,15 +997,15 @@ func TestPartSeedKeepsPageSeed(t *testing.T) {
 	}
 	jsClick(t, ctx, `#goB`)
 	waitContains(t, ctx, `#main`, "B-PRIMARY")
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`history.back()`, nil),
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](`history.back()`),
 	); err != nil {
 		t.Fatal(err)
 	}
 	waitContains(t, ctx, `#main`, "A-PRIMARY")
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Sleep(200*time.Millisecond),
-		chromedp.Evaluate(`String(__gofastr.getSignal('quantity'))`, &back),
+		chromedptest.EvalInto(`String(__gofastr.getSignal('quantity'))`, &back),
 	); err != nil {
 		t.Fatal(err)
 	}

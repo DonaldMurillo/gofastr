@@ -365,21 +365,21 @@ type kbgateReport struct {
 func kbgateWalk(t *testing.T, ctx context.Context, maxPresses int) (kbgateEnum, []kbgateFocus) {
 	t.Helper()
 	var enum kbgateEnum
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(kbgateSetupJS, nil),
-		chromedp.Evaluate(`window.__kbgate.enumerate()`, &enum),
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](kbgateSetupJS),
+		chromedptest.EvalInto(`window.__kbgate.enumerate()`, &enum),
 	); err != nil {
 		t.Fatalf("kbgate enumerate: %v", err)
 	}
 	var visits []kbgateFocus
 	for i := range maxPresses {
-		if err := chromedp.Run(ctx, chromedp.KeyEvent(kb.Tab)); err != nil {
+		if err := chromedp.Do(ctx, chromedp.KeyEvent(kb.Tab)); err != nil {
 			t.Fatalf("tab press %d: %v", i, err)
 		}
 		var f kbgateFocus
-		if err := chromedp.Run(ctx,
+		if err := chromedp.Do(ctx,
 			chromedp.Sleep(25*time.Millisecond),
-			chromedp.Evaluate(`window.__kbgate.recordFocus()`, &f),
+			chromedptest.EvalInto(`window.__kbgate.recordFocus()`, &f),
 		); err != nil {
 			t.Fatalf("record focus %d: %v", i, err)
 		}
@@ -484,9 +484,9 @@ func reportGate(t *testing.T, r kbgateReport) {
 
 func kbgatePage(t *testing.T, ctx context.Context, base, path string, settle time.Duration) {
 	t.Helper()
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+path),
-		chromedp.WaitReady("body", chromedp.ByQuery),
+		chromedp.WaitReady(chromedp.CSS("body")),
 		chromedp.Sleep(settle),
 	); err != nil {
 		t.Fatalf("navigate %s: %v", path, err)
@@ -560,13 +560,13 @@ func TestModalFocusTrap(t *testing.T) {
 
 	// 1. Open the modal with Enter on the trigger (focus positioned, then a
 	//    real Enter keypress. Enter on a focused <button> fires click).
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/app/customers"),
-		chromedp.WaitVisible(triggerSel, chromedp.ByQuery),
+		chromedp.WaitVisible(chromedp.CSS(triggerSel)),
 		chromedp.Sleep(800*time.Millisecond),
-		chromedp.Evaluate(`document.querySelector('`+triggerSel+`').focus()`, nil),
+		chromedp.Evaluate[chromedp.Void](`document.querySelector('`+triggerSel+`').focus()`),
 		chromedp.KeyEvent(kb.Enter),
-		chromedp.WaitVisible(`#qa-name`, chromedp.ByQuery),
+		chromedp.WaitVisible(chromedp.CSS(`#qa-name`)),
 		chromedp.Sleep(450*time.Millisecond),
 	); err != nil {
 		t.Fatalf("open modal: %v", err)
@@ -575,9 +575,9 @@ func TestModalFocusTrap(t *testing.T) {
 	// 2. Enumerate the modal's focusables (blurred snapshot) and Tab-cycle,
 	//    asserting focus stays contained every press.
 	var menum modalEnum
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(kbgateSetupJS, nil),
-		chromedp.Evaluate(`window.__kbgate.enumerateIn('`+widgetSel+`')`, &menum),
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](kbgateSetupJS),
+		chromedptest.EvalInto(`window.__kbgate.enumerateIn('`+widgetSel+`')`, &menum),
 	); err != nil {
 		t.Fatalf("modal enumerate: %v", err)
 	}
@@ -591,13 +591,13 @@ func TestModalFocusTrap(t *testing.T) {
 	cycled := false
 	presses := 0
 	for i := range 40 {
-		if err := chromedp.Run(ctx, chromedp.KeyEvent(kb.Tab)); err != nil {
+		if err := chromedp.Do(ctx, chromedp.KeyEvent(kb.Tab)); err != nil {
 			t.Fatalf("modal tab %d: %v", i, err)
 		}
 		var mf modalFocus
-		if err := chromedp.Run(ctx,
+		if err := chromedp.Do(ctx,
 			chromedp.Sleep(25*time.Millisecond),
-			chromedp.Evaluate(`window.__kbgate.recordModalFocus()`, &mf),
+			chromedptest.EvalInto(`window.__kbgate.recordModalFocus()`, &mf),
 		); err != nil {
 			t.Fatalf("modal record %d: %v", i, err)
 		}
@@ -619,11 +619,11 @@ func TestModalFocusTrap(t *testing.T) {
 
 	// 3. Escape closes the modal and focus returns to the trigger.
 	var closed, focusReturned bool
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.KeyEvent(kb.Escape),
 		chromedp.Sleep(450*time.Millisecond),
-		chromedp.Evaluate(`(() => { const w = document.querySelector('`+widgetSel+`'); return !w || w.hidden || getComputedStyle(w).display === 'none'; })()`, &closed),
-		chromedp.Evaluate(`document.activeElement === document.querySelector('`+triggerSel+`')`, &focusReturned),
+		chromedptest.EvalInto(`(() => { const w = document.querySelector('`+widgetSel+`'); return !w || w.hidden || getComputedStyle(w).display === 'none'; })()`, &closed),
+		chromedptest.EvalInto(`document.activeElement === document.querySelector('`+triggerSel+`')`, &focusReturned),
 	); err != nil {
 		t.Fatalf("escape: %v", err)
 	}

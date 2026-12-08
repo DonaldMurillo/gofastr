@@ -46,8 +46,8 @@ func TestE2E_CarouselPauseButtonHolds(t *testing.T) {
 	}
 	// Pressed by script and blurred: no hover or focus pause is left, so
 	// only the button's choice can hold the rotation.
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`document.querySelector('#pz [data-hui-carousel-pause]').click(); document.activeElement.blur();`+countStepsJS("pz"), nil),
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](`document.querySelector('#pz [data-hui-carousel-pause]').click(); document.activeElement.blur();`+countStepsJS("pz")),
 		chromedp.Sleep(900*time.Millisecond),
 	); err != nil {
 		t.Fatal(err)
@@ -63,9 +63,9 @@ func TestE2E_CarouselPauseButtonHolds(t *testing.T) {
 	}
 	// A real click on play leaves the pointer and the focus on the
 	// button: the rotation still runs.
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(countStepsJS("pz"), nil),
-		chromedp.Click(`#pz [data-hui-carousel-pause]`, chromedp.ByQuery),
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](countStepsJS("pz")),
+		chromedp.Click(chromedp.CSS(`#pz [data-hui-carousel-pause]`)),
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -80,10 +80,10 @@ func TestE2E_CarouselPauseButtonHolds(t *testing.T) {
 func TestE2E_CarouselReducedMotionStartsHeld(t *testing.T) {
 	b := startBehaviorServer(t, rotatingCarousel("rm"))
 	ctx := behaviorBrowserCtx(t)
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		emulateReducedMotion(),
 		chromedp.Navigate(b.srv.URL+"/"),
-		chromedp.WaitVisible(`#ready`, chromedp.ByID),
+		chromedp.WaitVisible(chromedp.ID(`ready`)),
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -93,8 +93,8 @@ func TestE2E_CarouselReducedMotionStartsHeld(t *testing.T) {
 	if !pollTrue(ctx, `document.querySelector('#rm [data-hui-carousel-pause]').getAttribute('aria-pressed') === 'true'`) {
 		t.Fatal("under reduced motion the rotation button does not say the slides are held")
 	}
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(countStepsJS("rm"), nil),
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](countStepsJS("rm")),
 		chromedp.Sleep(700*time.Millisecond),
 	); err != nil {
 		t.Fatal(err)
@@ -103,8 +103,8 @@ func TestE2E_CarouselReducedMotionStartsHeld(t *testing.T) {
 		t.Fatalf("the carousel stepped %s times under reduced motion", got)
 	}
 	// The reader's own play wins over the default.
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`document.querySelector('#rm [data-hui-carousel-pause]').click(); document.activeElement.blur();`, nil),
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](`document.querySelector('#rm [data-hui-carousel-pause]').click(); document.activeElement.blur();`),
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -123,7 +123,7 @@ func TestE2E_CarouselArrowsDisableAtTheEnds(t *testing.T) {
 	if got := evalString(t, ctx, state); got != `["true",null]` {
 		t.Fatalf("at the first slide [prev, next] aria-disabled = %s, want [\"true\",null]", got)
 	}
-	if err := chromedp.Run(ctx, chromedp.Click(`#ends [data-hui-carousel-goto="2"]`, chromedp.ByQuery)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Click(chromedp.CSS(`#ends [data-hui-carousel-goto="2"]`))); err != nil {
 		t.Fatal(err)
 	}
 	if !pollTrue(ctx, state+` === '[null,"true"]'`) {
@@ -145,13 +145,13 @@ func TestE2E_CarouselEndsFollowTheLayout(t *testing.T) {
 	if !pollTrue(ctx, next+` === 'true'`) {
 		t.Fatalf("with every slide in view Next aria-disabled = %s, want true", evalString(t, ctx, next))
 	}
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`document.getElementById('w').textContent = document.getElementById('w').textContent.replace('flex:0 0 300px', 'flex:0 0 900px')`, nil)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`document.getElementById('w').textContent = document.getElementById('w').textContent.replace('flex:0 0 300px', 'flex:0 0 900px')`)); err != nil {
 		t.Fatal(err)
 	}
 	if !pollTrue(ctx, next+` === null`) {
 		t.Fatalf("with one slide in view Next aria-disabled = %s, want none", evalString(t, ctx, next))
 	}
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`document.getElementById('w').textContent = document.getElementById('w').textContent.replace('flex:0 0 900px', 'flex:0 0 300px')`, nil)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`document.getElementById('w').textContent = document.getElementById('w').textContent.replace('flex:0 0 900px', 'flex:0 0 300px')`)); err != nil {
 		t.Fatal(err)
 	}
 	if !pollTrue(ctx, next+` === 'true'`) {

@@ -69,19 +69,19 @@ func TestRedirectNavBypassesStaleCache(t *testing.T) {
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 
 	var v string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/"),
-		chromedp.WaitVisible(`#ready`, chromedp.ByID),
+		chromedp.WaitVisible(chromedp.ID(`ready`)),
 		// Visit /stale (v1) so it lands in the screen cache…
-		chromedp.Click(`#tostale`, chromedp.ByID),
-		chromedp.WaitVisible(`#v`, chromedp.ByID),
+		chromedp.Click(chromedp.ID(`tostale`)),
+		chromedp.WaitVisible(chromedp.ID(`v`)),
 		// …then go home again.
-		chromedp.Click(`#home`, chromedp.ByID),
-		chromedp.WaitVisible(`#mut`, chromedp.ByID),
+		chromedp.Click(chromedp.ID(`home`)),
+		chromedp.WaitVisible(chromedp.ID(`mut`)),
 		// Post-mutation navigate to /redir, which redirects to /stale.
-		chromedp.Click(`#mut`, chromedp.ByID),
+		chromedp.Click(chromedp.ID(`mut`)),
 		chromedp.Sleep(700*time.Millisecond),
-		chromedp.Text(`#v`, &v, chromedp.ByID),
+		chromedptest.Into(&v, chromedp.Text(chromedp.ID(`v`))),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}

@@ -299,11 +299,11 @@ func TestE2E_HotReload_BrowserAutoRefreshes(t *testing.T) {
 
 	// Phase 1: load page, verify initial content + livereload wired.
 	var initialTitle string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base),
-		chromedp.WaitReady("h1", chromedp.ByQuery),
+		chromedp.WaitReady(chromedp.CSS("h1")),
 		chromedp.Sleep(1*time.Second), // let EventSource connect
-		chromedp.Text("h1", &initialTitle, chromedp.ByQuery),
+		chromedptest.Into(&initialTitle, chromedp.Text(chromedp.CSS("h1"))),
 	); err != nil {
 		t.Fatalf("initial load: %v", err)
 	}
@@ -313,8 +313,8 @@ func TestE2E_HotReload_BrowserAutoRefreshes(t *testing.T) {
 
 	// Verify livereload script tag is present.
 	var hasLivereload bool
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`document.querySelector('script[src="/__livereload.js"]') !== null`, &hasLivereload),
+	if err := chromedp.Do(ctx,
+		chromedptest.EvalInto(`document.querySelector('script[src="/__livereload.js"]') !== null`, &hasLivereload),
 	); err != nil {
 		t.Fatalf("check livereload script: %v", err)
 	}
@@ -324,10 +324,10 @@ func TestE2E_HotReload_BrowserAutoRefreshes(t *testing.T) {
 
 	// Verify the EventSource connected (everConnected should be true in JS land).
 	var esConnected bool
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		// The livereload script doesn't expose state, but we can check that
 		// the EventSource exists and is in OPEN state (readyState === 0).
-		chromedp.Evaluate(`(function(){ try { var es = document.querySelector('script[src="/__livereload.js"]'); return performance.getEntriesByType("resource").some(function(e){return e.name.includes("__livereload");}); } catch(e) { return false; } })()`, &esConnected),
+		chromedptest.EvalInto(`(function(){ try { var es = document.querySelector('script[src="/__livereload.js"]'); return performance.getEntriesByType("resource").some(function(e){return e.name.includes("__livereload");}); } catch(e) { return false; } })()`, &esConnected),
 	); err != nil {
 		t.Fatalf("check EventSource: %v", err)
 	}
@@ -356,9 +356,9 @@ func TestE2E_HotReload_BrowserAutoRefreshes(t *testing.T) {
 	deadline := time.Now().Add(45 * time.Second)
 	for time.Now().Before(deadline) {
 		var title string
-		err := chromedp.Run(ctx,
-			chromedp.WaitReady("h1", chromedp.ByQuery),
-			chromedp.Text("h1", &title, chromedp.ByQuery),
+		err := chromedp.Do(ctx,
+			chromedp.WaitReady(chromedp.CSS("h1")),
+			chromedptest.Into(&title, chromedp.Text(chromedp.CSS("h1"))),
 		)
 		if err == nil && strings.Contains(title, "RELOADED_TITLE") {
 			t.Logf("browser saw updated content: h1 = %q", title)
@@ -370,7 +370,7 @@ func TestE2E_HotReload_BrowserAutoRefreshes(t *testing.T) {
 
 	// Failure: dump diagnostics.
 	var finalTitle string
-	_ = chromedp.Run(ctx, chromedp.Text("h1", &finalTitle, chromedp.ByQuery))
+	_ = chromedp.Do(ctx, chromedptest.Into(&finalTitle, chromedp.Text(chromedp.CSS("h1"))))
 	t.Fatalf("browser never saw 'RELOADED_TITLE' after 45s. Final h1 = %q.\nDev output:\n%s",
 		finalTitle, h.output.String())
 }

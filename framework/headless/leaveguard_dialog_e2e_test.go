@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 	"github.com/chromedp/chromedp"
 )
 
@@ -41,8 +42,8 @@ const leaveNavCount = `window.__navs = 0; window.addEventListener('gofastr:navig
 
 const leaveGuardYes = `window.__confirms = []; window.confirm = function (m) { window.__confirms.push(String(m)); return true; };`
 
-func leaveDialogClick(part string) chromedp.Action {
-	return chromedp.Evaluate(`document.querySelector('body > dialog [data-cui-confirm-part="`+part+`"]').click()`, nil)
+func leaveDialogClick(part string) chromedp.Action[chromedp.Void] {
+	return chromedp.Evaluate[chromedp.Void](`document.querySelector('body > dialog [data-cui-confirm-part="` + part + `"]').click()`)
 }
 
 const leaveDialogForm = `<form id="gf" data-hui-leave-guard data-hui-leave-guard-message="Your edits will be lost."` +
@@ -56,19 +57,19 @@ func TestLeaveGuardLinkAsksInKitDialog(t *testing.T) {
 		t.Fatal("the guard marker never loaded headless-leaveguard")
 	}
 	var state, path, dirty string
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(leaveGuardYes, nil),
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](leaveGuardYes),
 		leaveGuardEdit(`#gf-name`, "typed"),
-		chromedp.Click(`#go`, chromedp.ByID),
+		chromedp.Click(chromedp.ID(`go`)),
 	); err != nil {
 		t.Fatalf("run: %v", err)
 	}
 	if !pollTrue(ctx, `!!document.querySelector('body > dialog[open]')`) {
 		t.Fatal("a dirty link never opened the kit's dialog")
 	}
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(leaveDialogState, &state),
-		chromedp.Evaluate(`location.pathname`, &path),
+	if err := chromedp.Do(ctx,
+		chromedptest.EvalInto(leaveDialogState, &state),
+		chromedptest.EvalInto(`location.pathname`, &path),
 	); err != nil {
 		t.Fatalf("read: %v", err)
 	}
@@ -79,11 +80,11 @@ func TestLeaveGuardLinkAsksInKitDialog(t *testing.T) {
 		t.Errorf("the link moved while its dialog was open: at %q", path)
 	}
 	// Cancel: the page and the edit stay, still dirty.
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		leaveDialogClick("cancel"),
 		chromedp.Sleep(400*time.Millisecond),
-		chromedp.Evaluate(leaveDialogState, &state),
-		chromedp.Evaluate(`location.pathname + '|' + document.getElementById('gf-name').value + '|' + document.getElementById('gf').hasAttribute('data-hui-dirty')`, &dirty),
+		chromedptest.EvalInto(leaveDialogState, &state),
+		chromedptest.EvalInto(`location.pathname + '|' + document.getElementById('gf-name').value + '|' + document.getElementById('gf').hasAttribute('data-hui-dirty')`, &dirty),
 	); err != nil {
 		t.Fatalf("cancel: %v", err)
 	}
@@ -91,20 +92,20 @@ func TestLeaveGuardLinkAsksInKitDialog(t *testing.T) {
 		t.Errorf("Cancel must close the dialog and keep the dirty edit: dialog %q, page %q", state, dirty)
 	}
 	// Discard: the same link goes through.
-	if err := chromedp.Run(ctx, chromedp.Click(`#go`, chromedp.ByID)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Click(chromedp.ID(`go`))); err != nil {
 		t.Fatalf("again: %v", err)
 	}
 	if !pollTrue(ctx, `!!document.querySelector('body > dialog[open]')`) {
 		t.Fatal("the second click never opened the dialog")
 	}
-	if err := chromedp.Run(ctx, leaveDialogClick("accept-danger")); err != nil {
+	if err := chromedp.Do(ctx, leaveDialogClick("accept-danger")); err != nil {
 		t.Fatalf("discard: %v", err)
 	}
 	if !pollTrue(ctx, `location.pathname === '/away'`) {
 		t.Fatal("Discard did not make the move")
 	}
 	var asks int
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`window.__confirms.length`, &asks)); err != nil {
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(`window.__confirms.length`, &asks)); err != nil {
 		t.Fatal(err)
 	}
 	if asks != 0 {
@@ -118,9 +119,9 @@ func TestLeaveGuardPageBackDiscardReplays(t *testing.T) {
 	if !pollTrue(ctx, `!!window.__gofastr.loadedModules['headless-leaveguard']`) {
 		t.Fatal("the guard marker never loaded headless-leaveguard")
 	}
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(leaveNavCount, nil),
-		chromedp.Click(`#go`, chromedp.ByID),
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](leaveNavCount),
+		chromedp.Click(chromedp.ID(`go`)),
 	); err != nil {
 		t.Fatalf("go: %v", err)
 	}
@@ -128,28 +129,28 @@ func TestLeaveGuardPageBackDiscardReplays(t *testing.T) {
 		t.Fatal("the clean page never navigated to /away")
 	}
 	var lenBefore, lenAfter int
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(leaveGuardYes, nil),
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](leaveGuardYes),
 		leaveGuardEdit(`#gf-name`, "typed"),
-		chromedp.Evaluate(`document.getElementById('gf-name').dispatchEvent(new Event('input', {bubbles: true}))`, nil),
-		chromedp.Evaluate(`history.length`, &lenBefore),
-		chromedp.Evaluate(`history.back()`, nil),
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('gf-name').dispatchEvent(new Event('input', {bubbles: true}))`),
+		chromedptest.EvalInto(`history.length`, &lenBefore),
+		chromedp.Evaluate[chromedp.Void](`history.back()`),
 	); err != nil {
 		t.Fatalf("back: %v", err)
 	}
 	if !pollTrue(ctx, `!!document.querySelector('body > dialog[open]') && location.pathname === '/away'`) {
 		t.Fatal("Back from a dirty page never opened the dialog on the page it left")
 	}
-	if err := chromedp.Run(ctx, leaveDialogClick("accept-danger")); err != nil {
+	if err := chromedp.Do(ctx, leaveDialogClick("accept-danger")); err != nil {
 		t.Fatalf("discard: %v", err)
 	}
 	if !pollTrue(ctx, `location.pathname === '/'`) {
 		t.Fatal("Discard did not make the Back move again")
 	}
 	var asks int
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`history.length`, &lenAfter),
-		chromedp.Evaluate(`window.__confirms.length`, &asks),
+	if err := chromedp.Do(ctx,
+		chromedptest.EvalInto(`history.length`, &lenAfter),
+		chromedptest.EvalInto(`window.__confirms.length`, &asks),
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -169,12 +170,12 @@ func TestLeaveGuardLayerCloseDiscardCloses(t *testing.T) {
 	}
 	layer := `location.pathname + ':' + (document.getElementById('cui-intercept') ? 'open' : 'closed')`
 	var at string
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(leaveGuardYes, nil),
-		chromedp.Click(`#open`, chromedp.ByID),
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](leaveGuardYes),
+		chromedp.Click(chromedp.ID(`open`)),
 		chromedp.Sleep(500*time.Millisecond),
 		leaveGuardEdit(`#gf-name`, "edited"),
-		chromedp.Click(`#layer-close`, chromedp.ByID),
+		chromedp.Click(chromedp.ID(`layer-close`)),
 	); err != nil {
 		t.Fatalf("run: %v", err)
 	}
@@ -184,11 +185,11 @@ func TestLeaveGuardLayerCloseDiscardCloses(t *testing.T) {
 	// A second close while the dialog is open is declined without a
 	// second dialog.
 	var dialogs int
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`document.getElementById('layer-close').click()`, nil),
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('layer-close').click()`),
 		chromedp.Sleep(300*time.Millisecond),
-		chromedp.Evaluate(`document.querySelectorAll('body > dialog').length`, &dialogs),
-		chromedp.Evaluate(layer, &at),
+		chromedptest.EvalInto(`document.querySelectorAll('body > dialog').length`, &dialogs),
+		chromedptest.EvalInto(layer, &at),
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -198,11 +199,11 @@ func TestLeaveGuardLayerCloseDiscardCloses(t *testing.T) {
 	if at != "/rec/1:open" {
 		t.Errorf("the layer closed while its dialog was open: %q", at)
 	}
-	if err := chromedp.Run(ctx, leaveDialogClick("accept-danger")); err != nil {
+	if err := chromedp.Do(ctx, leaveDialogClick("accept-danger")); err != nil {
 		t.Fatalf("discard: %v", err)
 	}
 	if !pollTrue(ctx, layer+` === '/:closed'`) {
-		chromedp.Run(ctx, chromedp.Evaluate(layer, &at))
+		chromedp.Do(ctx, chromedptest.EvalInto(layer, &at))
 		t.Fatalf("Discard must close the layer back to /, at %q", at)
 	}
 }
@@ -216,28 +217,28 @@ func TestLeaveGuardLayerBackDiscardCloses(t *testing.T) {
 	layer := `location.pathname + ':' + (document.getElementById('cui-intercept') ? 'open' : 'closed')`
 	var at string
 	var lenBefore, lenAfter int
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(leaveGuardYes, nil),
-		chromedp.Evaluate(`history.length`, &lenBefore),
-		chromedp.Click(`#open`, chromedp.ByID),
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](leaveGuardYes),
+		chromedptest.EvalInto(`history.length`, &lenBefore),
+		chromedp.Click(chromedp.ID(`open`)),
 		chromedp.Sleep(500*time.Millisecond),
 		leaveGuardEdit(`#gf-name`, "edited"),
-		chromedp.Evaluate(`history.back()`, nil),
+		chromedp.Evaluate[chromedp.Void](`history.back()`),
 	); err != nil {
 		t.Fatalf("run: %v", err)
 	}
 	if !pollTrue(ctx, `!!document.querySelector('body > dialog[open]') && location.pathname === '/rec/1'`) {
-		chromedp.Run(ctx, chromedp.Evaluate(layer, &at))
+		chromedp.Do(ctx, chromedptest.EvalInto(layer, &at))
 		t.Fatalf("Back from a dirty layer never opened the dialog over the layer (at %q)", at)
 	}
-	if err := chromedp.Run(ctx, leaveDialogClick("accept-danger")); err != nil {
+	if err := chromedp.Do(ctx, leaveDialogClick("accept-danger")); err != nil {
 		t.Fatalf("discard: %v", err)
 	}
 	if !pollTrue(ctx, layer+` === '/:closed'`) {
-		chromedp.Run(ctx, chromedp.Evaluate(layer, &at))
+		chromedp.Do(ctx, chromedptest.EvalInto(layer, &at))
 		t.Fatalf("Discard must make the Back move and close the layer, at %q", at)
 	}
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`history.length`, &lenAfter)); err != nil {
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(`history.length`, &lenAfter)); err != nil {
 		t.Fatal(err)
 	}
 	if lenAfter != lenBefore+1 {
@@ -254,40 +255,40 @@ func TestLeaveGuardLayerForwardDiscardReplays(t *testing.T) {
 	if !pollTrue(ctx, `!!(window.__gofastr.loadedModules.intercept)`) {
 		t.Fatal("the intercept route never loaded the intercept module")
 	}
-	if err := chromedp.Run(ctx, chromedp.Evaluate(leaveGuardYes, nil), chromedp.Click(`#open`, chromedp.ByID)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](leaveGuardYes), chromedp.Click(chromedp.ID(`open`))); err != nil {
 		t.Fatalf("open: %v", err)
 	}
 	if !pollTrue(ctx, `!!document.getElementById('gf-name')`) {
 		t.Fatal("the record layer never mounted")
 	}
-	if err := chromedp.Run(ctx, chromedp.Click(`#tab`, chromedp.ByID)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Click(chromedp.ID(`tab`))); err != nil {
 		t.Fatalf("tab: %v", err)
 	}
 	if !pollTrue(ctx, `!!document.getElementById('rec-history')`) {
 		t.Fatal("the history tab never rendered in the layer")
 	}
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`history.back()`, nil)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`history.back()`)); err != nil {
 		t.Fatal(err)
 	}
 	if !pollTrue(ctx, `!!document.getElementById('gf-name')`) {
 		t.Fatal("Back never brought the form back")
 	}
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		leaveGuardEdit(`#gf-name`, "edited"),
-		chromedp.Evaluate(`document.getElementById('gf-name').dispatchEvent(new Event('input', {bubbles: true}))`, nil),
-		chromedp.Evaluate(`history.forward()`, nil),
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('gf-name').dispatchEvent(new Event('input', {bubbles: true}))`),
+		chromedp.Evaluate[chromedp.Void](`history.forward()`),
 	); err != nil {
 		t.Fatal(err)
 	}
 	if !pollTrue(ctx, `!!document.querySelector('body > dialog[open]') && location.search === '' && !!document.getElementById('gf-name')`) {
 		t.Fatal("Forward from a dirty layer never opened the dialog over the form")
 	}
-	if err := chromedp.Run(ctx, leaveDialogClick("accept-danger")); err != nil {
+	if err := chromedp.Do(ctx, leaveDialogClick("accept-danger")); err != nil {
 		t.Fatalf("discard: %v", err)
 	}
 	if !pollTrue(ctx, `location.search === '?tab=history' && !!document.getElementById('rec-history')`) {
 		var at string
-		chromedp.Run(ctx, chromedp.Evaluate(`location.pathname + location.search`, &at))
+		chromedp.Do(ctx, chromedptest.EvalInto(`location.pathname + location.search`, &at))
 		t.Fatalf("Discard must go forward again to the history tab, at %q", at)
 	}
 }
@@ -322,39 +323,39 @@ func TestLeaveGuardSaveReturnDiscardReturns(t *testing.T) {
 	if !pollTrue(ctx, `!!(window.__gofastr.loadedModules.intercept)`) {
 		t.Fatal("the intercept route never loaded the intercept module")
 	}
-	if err := chromedp.Run(ctx, chromedp.Evaluate(leaveGuardYes, nil), chromedp.Click(`#open`, chromedp.ByID)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](leaveGuardYes), chromedp.Click(chromedp.ID(`open`))); err != nil {
 		t.Fatalf("open: %v", err)
 	}
 	if !pollTrue(ctx, `!!document.getElementById('gf-name') && !!window.__gofastr.loadedModules['headless-leaveguard']`) {
 		t.Fatal("the record layer and its leave guard never became ready")
 	}
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		leaveGuardEdit(`#gf-name`, "edited"),
-		chromedp.Evaluate(`document.getElementById('gf-name').dispatchEvent(new Event('input', {bubbles: true}))`, nil),
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('gf-name').dispatchEvent(new Event('input', {bubbles: true}))`),
 	); err != nil {
 		t.Fatal(err)
 	}
 	if !pollTrue(ctx, `document.getElementById('gf').hasAttribute('data-hui-dirty')`) {
 		t.Fatal("the record's edit never armed its leave guard")
 	}
-	if err := chromedp.Run(ctx, chromedp.Click(`#new`, chromedp.ByID)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Click(chromedp.ID(`new`))); err != nil {
 		t.Fatal(err)
 	}
 	if !pollTrue(ctx, `!!document.getElementById('new-save') && !!window.__gofastr.loadedModules.rpc`) {
 		t.Fatal("the create layer never stacked over the record")
 	}
-	if err := chromedp.Run(ctx, chromedp.Click(`#new-save`, chromedp.ByID)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Click(chromedp.ID(`new-save`))); err != nil {
 		t.Fatal(err)
 	}
 	if !pollTrue(ctx, `!!document.querySelector('body > dialog[open]') && !!document.getElementById('new-pane')`) {
 		t.Fatal("the save's return over a dirty record never opened the dialog")
 	}
-	if err := chromedp.Run(ctx, leaveDialogClick("accept-danger")); err != nil {
+	if err := chromedp.Do(ctx, leaveDialogClick("accept-danger")); err != nil {
 		t.Fatalf("discard: %v", err)
 	}
 	if !pollTrue(ctx, `!document.getElementById('new-pane') && location.pathname === '/rec/1' && document.getElementById('gf-name') && document.getElementById('gf-name').value === ''`) {
 		var at string
-		chromedp.Run(ctx, chromedp.Evaluate(`location.pathname + ':' + !!document.getElementById('new-pane')`, &at))
+		chromedp.Do(ctx, chromedptest.EvalInto(`location.pathname + ':' + !!document.getElementById('new-pane')`, &at))
 		t.Fatalf("Discard must close the create layer and re-render the record, at %q", at)
 	}
 }
@@ -368,28 +369,28 @@ func TestLeaveGuardUntaggedBackDiscardNavigates(t *testing.T) {
 	if !pollTrue(ctx, `!!window.__gofastr.loadedModules['headless-leaveguard']`) {
 		t.Fatal("the guard marker never loaded headless-leaveguard")
 	}
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(leaveNavCount, nil),
-		chromedp.Evaluate(`history.replaceState(null, '', location.href)`, nil),
-		chromedp.Click(`#go`, chromedp.ByID),
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](leaveNavCount),
+		chromedp.Evaluate[chromedp.Void](`history.replaceState(null, '', location.href)`),
+		chromedp.Click(chromedp.ID(`go`)),
 	); err != nil {
 		t.Fatalf("go: %v", err)
 	}
 	if !pollTrue(ctx, `window.__navs > 0 && location.pathname === '/away'`) {
 		t.Fatal("the clean page never navigated to /away")
 	}
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(leaveGuardYes, nil),
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](leaveGuardYes),
 		leaveGuardEdit(`#gf-name`, "typed"),
-		chromedp.Evaluate(`document.getElementById('gf-name').dispatchEvent(new Event('input', {bubbles: true}))`, nil),
-		chromedp.Evaluate(`history.back()`, nil),
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('gf-name').dispatchEvent(new Event('input', {bubbles: true}))`),
+		chromedp.Evaluate[chromedp.Void](`history.back()`),
 	); err != nil {
 		t.Fatalf("back: %v", err)
 	}
 	if !pollTrue(ctx, `!!document.querySelector('body > dialog[open]') && location.pathname === '/away'`) {
 		t.Fatal("Back onto an untagged entry never opened the dialog on the page it left")
 	}
-	if err := chromedp.Run(ctx, leaveDialogClick("accept-danger")); err != nil {
+	if err := chromedp.Do(ctx, leaveDialogClick("accept-danger")); err != nil {
 		t.Fatalf("discard: %v", err)
 	}
 	if !pollTrue(ctx, `location.pathname === '/'`) {

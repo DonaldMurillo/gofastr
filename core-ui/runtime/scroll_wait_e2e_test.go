@@ -91,17 +91,17 @@ func TestStalledComponentCSSDoesNotBlockHashScroll(t *testing.T) {
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 	var reached bool
 	var y float64
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/tall-a"),
-		chromedp.WaitVisible(`#screen-a`, chromedp.ByID),
+		chromedp.WaitVisible(chromedp.ID(`screen-a`)),
 		// Navigate to the deep target. Its stylesheet stalls; the swap
 		// and the hash write must still happen once the per-link bound
 		// expires.
-		chromedp.Click(`#to-other`, chromedp.ByID),
-		chromedp.WaitVisible(`#screen-b`, chromedp.ByID),
-		chromedp.Poll(`window.scrollY > 400`, &reached,
+		chromedp.Click(chromedp.ID(`to-other`)),
+		chromedp.WaitVisible(chromedp.ID(`screen-b`)),
+		chromedptest.PollInto(`window.scrollY > 400`, &reached,
 			chromedp.WithPollingTimeout(10*time.Second), chromedp.WithPollingInterval(200*time.Millisecond)),
-		chromedp.Evaluate(`window.scrollY`, &y),
+		chromedptest.EvalInto(`window.scrollY`, &y),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}

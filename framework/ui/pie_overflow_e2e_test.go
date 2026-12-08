@@ -7,6 +7,7 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
 	"github.com/DonaldMurillo/gofastr/framework/ui"
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 	"github.com/chromedp/chromedp"
 )
 
@@ -23,7 +24,7 @@ func TestPieOverflowShowsEmptyState(t *testing.T) {
 		server := themeTestPageWithHead(t, "", `<h2 id="chart-title">Revenue</h2>`+markup)
 		ctx := moduleTestCtxURL(t, server.URL)
 		var valid bool
-		if err := chromedp.Run(ctx, chromedp.Evaluate(`(() => { const chart = document.getElementById('overflow-pie'); return chart.matches('[data-cui-comp="ui-chart-empty"].report-chart') && chart.getAttribute('role') === 'img' && chart.getAttribute('aria-labelledby') === 'chart-title' && chart.dataset.report === 'revenue' && chart.textContent.trim().length > 0 && !chart.querySelector('svg'); })()`, &valid)); err != nil {
+		if err := chromedp.Do(ctx, chromedptest.EvalInto(`(() => { const chart = document.getElementById('overflow-pie'); return chart.matches('[data-cui-comp="ui-chart-empty"].report-chart') && chart.getAttribute('role') === 'img' && chart.getAttribute('aria-labelledby') === 'chart-title' && chart.dataset.report === 'revenue' && chart.textContent.trim().length > 0 && !chart.querySelector('svg'); })()`, &valid)); err != nil {
 			t.Fatal(err)
 		}
 		if !valid {

@@ -31,14 +31,14 @@ func TestBrowser_PageEditRefreshesScreen(t *testing.T) {
 	}}); !res.OK {
 		t.Fatalf("add_page: %+v", res)
 	}
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(urlBase+"/dashboard"),
-		chromedp.WaitVisible(`h1`, chromedp.ByQuery),
+		chromedp.WaitVisible(chromedp.CSS(`h1`)),
 	); err != nil {
 		t.Fatalf("navigate: %v", err)
 	}
 	waitJS(t, ctx, `document.body.classList.contains('cui-sse-up')`, "reload client never connected")
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`window.__kilnNoHardReload = 1`, nil)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`window.__kilnNoHardReload = 1`)); err != nil {
 		t.Fatal(err)
 	}
 
@@ -57,7 +57,7 @@ func TestBrowser_PageEditRefreshesScreen(t *testing.T) {
 	waitH1(t, ctx, "Before edit")
 
 	var marker bool
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`window.__kilnNoHardReload === 1`, &marker)); err != nil {
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(`window.__kilnNoHardReload === 1`, &marker)); err != nil {
 		t.Fatal(err)
 	}
 	if !marker {
@@ -70,7 +70,7 @@ func waitH1(t *testing.T, ctx context.Context, want string) {
 	var got string
 	deadline := time.Now().Add(6 * time.Second)
 	for time.Now().Before(deadline) {
-		if err := chromedp.Run(ctx, chromedp.Evaluate(
+		if err := chromedp.Do(ctx, chromedptest.EvalInto(
 			`(document.querySelector('h1') || {}).textContent || ''`, &got)); err == nil &&
 			strings.Contains(got, want) {
 			return
@@ -85,7 +85,7 @@ func waitJS(t *testing.T, ctx context.Context, expr, msg string) {
 	deadline := time.Now().Add(6 * time.Second)
 	for time.Now().Before(deadline) {
 		var ok bool
-		if err := chromedp.Run(ctx, chromedp.Evaluate(expr, &ok)); err == nil && ok {
+		if err := chromedp.Do(ctx, chromedptest.EvalInto(expr, &ok)); err == nil && ok {
 			return
 		}
 		time.Sleep(80 * time.Millisecond)
@@ -110,9 +110,9 @@ func TestBrowser_ShellEditRefreshesDocument(t *testing.T) {
 	}}); !res.OK {
 		t.Fatalf("add_page: %+v", res)
 	}
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(urlBase+"/dashboard"),
-		chromedp.WaitVisible(`h1`, chromedp.ByQuery),
+		chromedp.WaitVisible(chromedp.CSS(`h1`)),
 	); err != nil {
 		t.Fatalf("navigate: %v", err)
 	}
@@ -161,15 +161,15 @@ func TestBrowser_EditBeforeConnectReloads(t *testing.T) {
 	}
 
 	held := make(chan fetch.RequestID, 8)
-	chromedp.ListenTarget(ctx, func(ev any) {
+	chromedp.Listen(ctx, func(ev any) {
 		if e, ok := ev.(*fetch.EventRequestPaused); ok {
 			held <- e.RequestID
 		}
 	})
-	if err := chromedp.Run(ctx,
-		fetch.Enable().WithPatterns([]*fetch.RequestPattern{{URLPattern: "*/.kiln/events*"}}),
+	if err := chromedp.Do(ctx,
+		chromedptest.Send(fetch.Enable, fetch.EnableParams{Patterns: []*fetch.RequestPattern{{URLPattern: "*/.kiln/events*"}}}),
 		chromedp.Navigate(urlBase+"/dashboard"),
-		chromedp.WaitVisible(`h1`, chromedp.ByQuery),
+		chromedp.WaitVisible(chromedp.CSS(`h1`)),
 	); err != nil {
 		t.Fatalf("navigate: %v", err)
 	}
@@ -188,7 +188,7 @@ func TestBrowser_EditBeforeConnectReloads(t *testing.T) {
 	go func() {
 		id := first
 		for {
-			if err := chromedp.Run(ctx, fetch.ContinueRequest(id)); err != nil {
+			if err := chromedp.Do(ctx, chromedptest.Send(fetch.ContinueRequest, fetch.ContinueRequestParams{RequestID: id})); err != nil {
 				return
 			}
 			select {

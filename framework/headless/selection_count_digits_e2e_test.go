@@ -25,7 +25,7 @@ func TestE2E_SelectionCountUsesPageDigits(t *testing.T) {
 	if !pollTrue(ctx, moduleLoadedExpr) {
 		t.Fatal("module never loaded")
 	}
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`document.documentElement.lang = 'ar-EG'`, nil), chromedp.Click(`#r1`, chromedp.ByID)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`document.documentElement.lang = 'ar-EG'`), chromedp.Click(chromedp.ID(`r1`))); err != nil {
 		t.Fatal(err)
 	}
 	time.Sleep(200 * time.Millisecond)

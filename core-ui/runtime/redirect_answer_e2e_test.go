@@ -11,7 +11,6 @@ import (
 	"testing"
 	"time"
 
-	cdpruntime "github.com/chromedp/cdproto/runtime"
 	"github.com/chromedp/chromedp"
 
 	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
@@ -84,6 +83,17 @@ func raHTML(body string) http.HandlerFunc {
 	}
 }
 
+// embedTokenGiven opens the page at base, waits for the embed in its
+// #fr frame to boot, and posts the frame its token.
+func embedTokenGiven(base string) chromedp.Action[chromedp.Void] {
+	return chromedp.Steps(
+		chromedp.Navigate(base+"/"),
+		chromedp.Poll[chromedp.Void](`(() => { const d = document.getElementById('fr').contentDocument; return !!d && !!d.getElementById('gofastr-embed-root') && !!d.defaultView.__gofastr; })()`,
+			chromedp.WithPollingTimeout(10*time.Second)),
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('fr').contentWindow.postMessage({ proto: 'gofastr-embed/1', type: 'token', token: 'nonce' }, '*')`),
+	)
+}
+
 func newRASite(t *testing.T, js, page string, routes map[string]http.HandlerFunc) *raSite {
 	t.Helper()
 	s := &raSite{hits: map[string]int{}}
@@ -128,10 +138,8 @@ func raFullJS(t *testing.T) string {
 	return js
 }
 
-func raAwait(expr string, out any) chromedp.Action {
-	return chromedp.Evaluate(expr, out, func(p *cdpruntime.EvaluateParams) *cdpruntime.EvaluateParams {
-		return p.WithAwaitPromise(true)
-	})
+func raAwait(expr string, out any) chromedp.Action[chromedp.Void] {
+	return chromedptest.EvalInto(expr, out, chromedp.EvalAwaitPromise)
 }
 
 // raCapture records toasts and the page's identity: __marker survives a
@@ -143,11 +151,11 @@ window.__gofastr._toastOrFallback = (o) => { window.__toasts.push(o); };`
 func raOpen(t *testing.T, s *raSite) (ctx context.Context) {
 	t.Helper()
 	ctx = chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(s.srv.URL+"/"),
-		chromedp.WaitVisible(`#ready`, chromedp.ByID),
-		chromedp.Poll(`!!(window.__gofastr && window.__gofastr.loadModule)`, nil),
-		chromedp.Evaluate(raCapture, nil),
+		chromedp.WaitVisible(chromedp.ID(`ready`)),
+		chromedp.Poll[chromedp.Void](`!!(window.__gofastr && window.__gofastr.loadModule)`),
+		chromedp.Evaluate[chromedp.Void](raCapture),
 	); err != nil {
 		t.Fatalf("open: %v", err)
 	}
@@ -179,7 +187,7 @@ const raStateExpr = `JSON.stringify({
 func raRead(t *testing.T, ctx context.Context) raState {
 	t.Helper()
 	var raw string
-	if err := chromedp.Run(ctx, chromedp.Evaluate(raStateExpr, &raw)); err != nil {
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(raStateExpr, &raw)); err != nil {
 		t.Fatalf("read state: %v", err)
 	}
 	var st raState
@@ -199,12 +207,12 @@ func TestRedirectedRPCFormKeepsInput(t *testing.T) {
 		`<input id="note" name="note"><button id="go" type="submit">Save</button></form>`)
 	s := newRASite(t, raFullJS(t), page, map[string]http.HandlerFunc{"/api/save": raSeeOther("/login")})
 	ctx := raOpen(t, s)
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`window.__results = [];
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](`window.__results = [];
 document.addEventListener('gofastr:formresult', (e) => window.__results.push(e.detail.ok));
 document.getElementById('note').value = 'half a novel';
-document.getElementById('go').click();`, nil),
-		chromedp.Poll(`window.__results.length > 0`, nil, chromedp.WithPollingTimeout(15*time.Second)),
+document.getElementById('go').click();`),
+		chromedp.Poll[chromedp.Void](`window.__results.length > 0`, chromedp.WithPollingTimeout(15*time.Second)),
 		chromedp.Sleep(500*time.Millisecond),
 	); err != nil {
 		t.Fatalf("submit: %v", err)
@@ -240,9 +248,9 @@ func TestRedirectedRPCButtonHandsOffToNavigator(t *testing.T) {
 	page := raDoc("Home", "", `<button id="b" type="button" data-cui-rpc="/api/act" data-cui-rpc-signal="out" data-cui-rpc-success-toast="Done">Act</button>`)
 	s := newRASite(t, raFullJS(t), page, map[string]http.HandlerFunc{"/api/act": raSeeOther("/login")})
 	ctx := raOpen(t, s)
-	err := chromedp.Run(ctx,
-		chromedp.Evaluate(`document.getElementById('b').click()`, nil),
-		chromedp.Poll(`location.pathname === '/login' && !!document.getElementById('login')`, nil,
+	err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('b').click()`),
+		chromedp.Poll[chromedp.Void](`location.pathname === '/login' && !!document.getElementById('login')`,
 			chromedp.WithPollingTimeout(10*time.Second)),
 		chromedp.Sleep(300*time.Millisecond),
 	)
@@ -270,7 +278,7 @@ func TestRedirectedOptimisticActionRollsBack(t *testing.T) {
 	page := raDoc("Home", "", `<button id="t" type="button"><span id="idle">Follow</span><span id="done" hidden>Following</span></button>`)
 	s := newRASite(t, raFullJS(t), page, map[string]http.HandlerFunc{"/api/toggle": raSeeOther("/login")})
 	ctx := raOpen(t, s)
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		raAwait(`window.__gofastr.loadModule('action').then(() => {
 	const b = document.getElementById('t');
 	window.__ev = [];
@@ -279,7 +287,7 @@ func TestRedirectedOptimisticActionRollsBack(t *testing.T) {
 	b.click();
 	return true;
 })`, nil),
-		chromedp.Poll(`window.__ev.length > 0`, nil, chromedp.WithPollingTimeout(10*time.Second)),
+		chromedp.Poll[chromedp.Void](`window.__ev.length > 0`, chromedp.WithPollingTimeout(10*time.Second)),
 	); err != nil {
 		t.Fatalf("click: %v", err)
 	}
@@ -287,7 +295,7 @@ func TestRedirectedOptimisticActionRollsBack(t *testing.T) {
 	if len(st.Events) != 1 || st.Events[0] != "action:rolled-back" {
 		t.Fatalf("events = %v, want [action:rolled-back]: a redirected answer is not a commit", st.Events)
 	}
-	if err := chromedp.Run(ctx, chromedp.Poll(`location.pathname === '/login' && !!document.getElementById('login')`, nil,
+	if err := chromedp.Do(ctx, chromedp.Poll[chromedp.Void](`location.pathname === '/login' && !!document.getElementById('login')`,
 		chromedp.WithPollingTimeout(10*time.Second))); err != nil {
 		t.Fatalf("the reader was not handed to /login: %v (state %+v)", err, raRead(t, ctx))
 	}
@@ -340,7 +348,7 @@ func TestRedirectedWidgetStateSetsNothing(t *testing.T) {
 	s.waitHits(t, "/w/other", 1)
 	time.Sleep(500 * time.Millisecond)
 	var count string
-	if err := chromedp.Run(ctx, chromedp.Evaluate(raCountExpr, &count)); err != nil {
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(raCountExpr, &count)); err != nil {
 		t.Fatal(err)
 	}
 	if count == "99" {
@@ -373,7 +381,7 @@ func TestRedirectedWidgetPollSetsNothing(t *testing.T) {
 	s.waitHits(t, "/w/other", 2)
 	time.Sleep(300 * time.Millisecond)
 	var count string
-	if err := chromedp.Run(ctx, chromedp.Evaluate(raCountExpr, &count)); err != nil {
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(raCountExpr, &count)); err != nil {
 		t.Fatal(err)
 	}
 	if count != "1" {
@@ -392,16 +400,16 @@ func TestRedirectedWidgetChromeMountsNothing(t *testing.T) {
 		"/w/chrome2":         raHTML(`<div class="cui-widget cui-pos-center" data-cui-widget="panel" role="dialog"><p id="stolen">STOLEN</p></div>`),
 	})
 	ctx := raOpen(t, s)
-	if err := chromedp.Run(ctx,
-		chromedp.Poll(`!!window.__gofastr._widgetCatalog && !!window.__gofastr._widgetCatalog.panel`, nil, chromedp.WithPollingTimeout(10*time.Second)),
-		chromedp.Evaluate(`document.getElementById('open').click()`, nil),
+	if err := chromedp.Do(ctx,
+		chromedp.Poll[chromedp.Void](`!!window.__gofastr._widgetCatalog && !!window.__gofastr._widgetCatalog.panel`, chromedp.WithPollingTimeout(10*time.Second)),
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('open').click()`),
 	); err != nil {
 		t.Fatal(err)
 	}
 	s.waitHits(t, "/w/chrome2", 1)
 	time.Sleep(500 * time.Millisecond)
 	var stolen bool
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`!!document.getElementById('stolen')`, &stolen)); err != nil {
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(`!!document.getElementById('stolen')`, &stolen)); err != nil {
 		t.Fatal(err)
 	}
 	if stolen {
@@ -443,8 +451,8 @@ func TestRedirectedWidgetDiscoveryMountsNothing(t *testing.T) {
 	if n := s.count("/w/intruder-boot"); n != 0 {
 		t.Errorf("boot discovery mounted the redirect target's widget (%d chrome fetches)", n)
 	}
-	if err := chromedp.Run(ctx, chromedp.Evaluate(
-		`window.dispatchEvent(new CustomEvent('gofastr:navigate', { detail: { path: '/next' } }))`, nil)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](
+		`window.dispatchEvent(new CustomEvent('gofastr:navigate', { detail: { path: '/next' } }))`)); err != nil {
 		t.Fatal(err)
 	}
 	s.waitHits(t, "/w/catalog", 2)
@@ -478,7 +486,7 @@ func TestRedirectedFetchPageInjectsNothing(t *testing.T) {
 	})
 	ctx := raOpen(t, s)
 	var got string
-	if err := chromedp.Run(ctx, raAwait(`window.__gofastr.fetchPage('/frag', '#slot')`, &got)); err != nil {
+	if err := chromedp.Do(ctx, raAwait(`window.__gofastr.fetchPage('/frag', '#slot')`, &got)); err != nil {
 		t.Fatal(err)
 	}
 	if got != "" {
@@ -498,7 +506,7 @@ func TestRedirectedServerActionIsNull(t *testing.T) {
 	})
 	ctx := raOpen(t, s)
 	var got string
-	if err := chromedp.Run(ctx, raAwait(`window.__gofastr._serverActionFor('c1', 'save', {}).then((r) => JSON.stringify(r))`, &got)); err != nil {
+	if err := chromedp.Do(ctx, raAwait(`window.__gofastr._serverActionFor('c1', 'save', {}).then((r) => JSON.stringify(r))`, &got)); err != nil {
 		t.Fatal(err)
 	}
 	if got != "null" {
@@ -515,9 +523,9 @@ func TestRedirectedPartAppliesNothing(t *testing.T) {
 		http.Redirect(w, r, "/c", http.StatusSeeOther)
 	})
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(s.srv.URL+"/"),
-		chromedp.WaitVisible(`#goA`, chromedp.ByID),
+		chromedp.WaitVisible(chromedp.ID(`goA`)),
 	); err != nil {
 		t.Fatalf("navigate: %v", err)
 	}
@@ -534,7 +542,7 @@ func TestRedirectedPartAppliesNothing(t *testing.T) {
 	}
 	jsClick(t, ctx, `#goB`)
 	waitContains(t, ctx, `#main`, "B-PRIMARY")
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`history.back()`, nil)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`history.back()`)); err != nil {
 		t.Fatal(err)
 	}
 	waitContains(t, ctx, `#main`, "A-PRIMARY")
@@ -562,16 +570,16 @@ func TestRedirectedSessionRemintIgnored(t *testing.T) {
 		`<body><div data-island="recover"></div><span id="ready">ready</span><script src="/__gofastr/runtime.js"></script></body></html>`
 	s := newRASite(t, raFullJS(t), page, mux)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(s.srv.URL+"/"),
-		chromedp.WaitVisible(`#ready`, chromedp.ByID),
+		chromedp.WaitVisible(chromedp.ID(`ready`)),
 	); err != nil {
 		t.Fatal(err)
 	}
 	s.waitHits(t, "/w/session2", 1)
 	time.Sleep(500 * time.Millisecond)
 	var meta string
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`document.querySelector('meta[name="gofastr-sse"]').getAttribute('content')`, &meta)); err != nil {
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(`document.querySelector('meta[name="gofastr-sse"]').getAttribute('content')`, &meta)); err != nil {
 		t.Fatal(err)
 	}
 	if strings.Contains(meta, "STOLEN") {
@@ -589,7 +597,7 @@ func TestRedirectedDesktopCallRejects(t *testing.T) {
 	})
 	ctx := raOpen(t, s)
 	var got string
-	if err := chromedp.Run(ctx, raAwait(`window.__gofastr.loadModule('desktop')
+	if err := chromedp.Do(ctx, raAwait(`window.__gofastr.loadModule('desktop')
 	.then(() => window.__gofastr.desktop.call('clip', 'read', {}))
 	.then((v) => 'resolved:' + JSON.stringify(v), (e) => 'rejected:' + e.code)`, &got)); err != nil {
 		t.Fatal(err)
@@ -617,14 +625,11 @@ func TestRedirectedEmbedHandshakeFails(t *testing.T) {
 		s := newRASite(t, raFullJS(t), `<!doctype html><html><body><iframe id="fr" src="/frame"></iframe></body></html>`, routes)
 		ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
 		var state string
-		if err := chromedp.Run(ctx,
-			chromedp.Navigate(s.srv.URL+"/"),
-			chromedp.Poll(`(() => { const d = document.getElementById('fr').contentDocument; return !!d && !!d.getElementById('gofastr-embed-root') && !!d.defaultView.__gofastr; })()`, nil,
-				chromedp.WithPollingTimeout(10*time.Second)),
-			chromedp.Evaluate(`document.getElementById('fr').contentWindow.postMessage({ proto: 'gofastr-embed/1', type: 'token', token: 'nonce' }, '*')`, nil),
-			chromedp.Poll(`document.getElementById('fr').contentDocument.getElementById('gofastr-embed-root').getAttribute('data-cui-embed-state') !== 'loading'`, nil,
+		if err := chromedp.Do(ctx,
+			embedTokenGiven(s.srv.URL),
+			chromedp.Poll[chromedp.Void](`document.getElementById('fr').contentDocument.getElementById('gofastr-embed-root').getAttribute('data-cui-embed-state') !== 'loading'`,
 				chromedp.WithPollingTimeout(20*time.Second)),
-			chromedp.Evaluate(`document.getElementById('fr').contentDocument.getElementById('gofastr-embed-root').getAttribute('data-cui-embed-state')`, &state),
+			chromedptest.EvalInto(`document.getElementById('fr').contentDocument.getElementById('gofastr-embed-root').getAttribute('data-cui-embed-state')`, &state),
 		); err != nil {
 			t.Fatal(err)
 		}

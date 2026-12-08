@@ -82,12 +82,12 @@ func TestActiveLinkKeepsUnmanagedAriaCurrent(t *testing.T) {
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 
 	var cur string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/"),
-		chromedp.WaitVisible(`#ready`, chromedp.ByID),
+		chromedp.WaitVisible(chromedp.ID(`ready`)),
 		// Give the idle-loaded module time for its initial pass.
 		chromedp.Sleep(700*time.Millisecond),
-		chromedp.Evaluate(`document.getElementById('page1').getAttribute('aria-current')`, &cur),
+		chromedptest.EvalInto(`document.getElementById('page1').getAttribute('aria-current')`, &cur),
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -106,16 +106,16 @@ func TestActiveLinkSkipKeepsAuthorState(t *testing.T) {
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 
 	var state string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/"),
-		chromedp.WaitVisible(`#ready`, chromedp.ByID),
+		chromedp.WaitVisible(chromedp.ID(`ready`)),
 		// Let the idle-loaded activelink module run its initial pass
 		// before navigating, so the test also covers its load-time
 		// clearing, not just the gofastr:navigate pass.
 		chromedp.Sleep(500*time.Millisecond),
-		chromedp.Click(`#other`, chromedp.ByID),
+		chromedp.Click(chromedp.ID(`other`)),
 		chromedp.Sleep(700*time.Millisecond),
-		chromedp.Evaluate(`JSON.stringify({
+		chromedptest.EvalInto(`JSON.stringify({
 			path: location.pathname,
 			pinned: document.getElementById('pinned').getAttribute('aria-current'),
 			pinnedActive: document.getElementById('pinned').classList.contains('active'),

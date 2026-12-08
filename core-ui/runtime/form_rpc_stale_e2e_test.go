@@ -64,21 +64,8 @@ func TestDispatchRPC_StaleFormResponseDropped(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	const slowModule = 600 * time.Millisecond
 	ms := time.Millisecond
-	for _, tc := range []struct {
-		name string
-		// first and second answer the two requests; gap is how long after
-		// the first the default script sends the second.
-		first, second staleStep
-		gap           time.Duration
-		formAttrs     string
-		inner         string        // extra markup inside the form
-		script        string        // replaces the two-submit sequence
-		slow          string        // runtime module served after slowModule
-		probeAt       time.Duration // when to read the page
-		probe         string        // JS expression that must be true
-	}{
+	for _, tc := range []staleCase{
 		{name: "late refusal", first: staleStep{wait: 700 * ms, refuse: true}, gap: 100 * ms, probeAt: 1500 * ms,
 			probe: `document.getElementById('title').getAttribute('aria-invalid') !== 'true'`},
 		{name: "late success", first: staleStep{wait: 700 * ms}, second: staleStep{refuse: true}, gap: 100 * ms, probeAt: 1500 * ms,
@@ -142,38 +129,61 @@ func TestDispatchRPC_StaleFormResponseDropped(t *testing.T) {
   f.requestSubmit();`,
 			probe: `window.__toastReleased && window.__results.join() === 'true,false' && window.__navigations.length === 0`},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			var hits atomic.Int32
-			mux := http.NewServeMux()
-			mux.HandleFunc("/__gofastr/runtime.js", func(w http.ResponseWriter, _ *http.Request) {
-				w.Header().Set("Content-Type", "application/javascript")
-				w.Write([]byte(js))
-			})
-			mux.HandleFunc("/__gofastr/runtime/", func(w http.ResponseWriter, r *http.Request) {
-				name := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/__gofastr/runtime/"), ".js")
-				src, ok := Module(name)
-				if !ok {
-					http.NotFound(w, r)
-					return
-				}
-				if name == tc.slow {
-					time.Sleep(slowModule)
-				}
-				w.Header().Set("Content-Type", "application/javascript")
-				w.Write([]byte(src))
-			})
-			other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {}))
-			t.Cleanup(other.Close)
-			mux.HandleFunc("/rpc/", func(w http.ResponseWriter, r *http.Request) {
-				if hits.Add(1) == 1 {
-					tc.first.serve(w, r, other.URL)
-					return
-				}
-				tc.second.serve(w, r, other.URL)
-			})
-			mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {
-				w.Header().Set("Content-Type", "text/html")
-				fmt.Fprint(w, `<!doctype html><html><head><title>stale</title></head><body>
+		t.Run(tc.name, func(t *testing.T) { runStaleCase(t, js, tc) })
+	}
+}
+
+const staleSlowModule = 600 * time.Millisecond
+
+type staleCase struct {
+	name string
+	// first and second answer the two requests; gap is how long after
+	// the first the default script sends the second.
+	first, second staleStep
+	gap           time.Duration
+	formAttrs     string
+	inner         string        // extra markup inside the form
+	script        string        // replaces the two-submit sequence
+	slow          string        // runtime module served after staleSlowModule
+	probeAt       time.Duration // when to read the page
+	probe         string        // JS expression that must be true
+}
+
+// staleCaseServer serves the case's PATCH form, answering its first RPC
+// with tc.first and every later one with tc.second.
+func staleCaseServer(t *testing.T, js string, tc staleCase) *httptest.Server {
+	t.Helper()
+	var hits atomic.Int32
+	mux := http.NewServeMux()
+	mux.HandleFunc("/__gofastr/runtime.js", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/javascript")
+		w.Write([]byte(js))
+	})
+	mux.HandleFunc("/__gofastr/runtime/", func(w http.ResponseWriter, r *http.Request) {
+		name := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/__gofastr/runtime/"), ".js")
+		src, ok := Module(name)
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
+		if name == tc.slow {
+			time.Sleep(staleSlowModule)
+		}
+		w.Header().Set("Content-Type", "application/javascript")
+		w.Write([]byte(src))
+	})
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {}))
+	t.Cleanup(other.Close)
+	mux.HandleFunc("/rpc/", func(w http.ResponseWriter, r *http.Request) {
+		if hits.Add(1) == 1 {
+			tc.first.serve(w, r, other.URL)
+			return
+		}
+		tc.second.serve(w, r, other.URL)
+	})
+	mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		fmt.Fprint(w, `<!doctype html><html><head><title>stale</title></head><body>
 <form id="f" data-cui-rpc="/rpc/save" data-cui-rpc-method="PATCH"`+tc.formAttrs+`>
   <div class="fui-field" data-hui-field="" data-cui-comp="ui-form-field">
     <label class="fui-field__label" for="title">Title</label>
@@ -183,17 +193,22 @@ func TestDispatchRPC_StaleFormResponseDropped(t *testing.T) {
 </form>
 <script src="/__gofastr/runtime.js"></script>
 </body></html>`)
-			})
-			srv := httptest.NewServer(mux)
-			t.Cleanup(srv.Close)
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	return srv
+}
 
-			ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
-			script := tc.script
-			if script == "" {
-				script = fmt.Sprintf(`f.requestSubmit();
+func runStaleCase(t *testing.T, js string, tc staleCase) {
+	srv := staleCaseServer(t, js, tc)
+
+	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
+	script := tc.script
+	if script == "" {
+		script = fmt.Sprintf(`f.requestSubmit();
   setTimeout(() => { document.getElementById('title').value = 'kept'; f.requestSubmit(); }, %d);`, tc.gap.Milliseconds())
-			}
-			submit := fmt.Sprintf(`(() => {
+	}
+	submit := fmt.Sprintf(`(() => {
   window.__toasts = [];
   window.__results = [];
   document.addEventListener('gofastr:formresult', (e) => window.__results.push(e.detail.ok));
@@ -201,19 +216,15 @@ func TestDispatchRPC_StaleFormResponseDropped(t *testing.T) {
   const f = document.getElementById('f');
   %s
 })()`, script)
-			var ok bool
-			if err := chromedp.Run(ctx,
-				chromedp.Navigate(srv.URL+"/"),
-				chromedp.WaitVisible(`#f`, chromedp.ByID),
-				chromedp.Evaluate(submit, nil),
-				chromedp.Sleep(tc.probeAt),
-				chromedp.Evaluate(tc.probe, &ok),
-			); err != nil {
-				t.Fatalf("chromedp: %v", err)
-			}
-			if !ok {
-				t.Errorf("after %v: %s is false", tc.probeAt, tc.probe)
-			}
-		})
+	var ok bool
+	chromedptest.MustDof(t, ctx, "chromedp",
+		chromedp.Navigate(srv.URL+"/"),
+		chromedp.WaitVisible(chromedp.ID(`f`)),
+		chromedp.Evaluate[chromedp.Void](submit),
+		chromedp.Sleep(tc.probeAt),
+		chromedptest.EvalInto(tc.probe, &ok),
+	)
+	if !ok {
+		t.Errorf("after %v: %s is false", tc.probeAt, tc.probe)
 	}
 }

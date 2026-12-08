@@ -16,6 +16,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/ui/theme"
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 )
 
 // Hard rule 9: footer placement is layout, invisible to markup dumps. A
@@ -62,7 +63,7 @@ func TestCardFooterPinsToBottomInGrid(t *testing.T) {
 			chromedp.WSURLReadTimeout(90*time.Second),
 			chromedp.NoSandbox, chromedp.WindowSize(800, 600))...)
 	defer cancelAlloc()
-	ctx, cancel := chromedp.NewContext(allocCtx, chromedp.WithBrowserOption(chromedp.WithDialTimeout(90*time.Second)))
+	ctx, cancel := chromedp.NewContext(allocCtx)
 	defer cancel()
 	// 60s to match every other chromium test in this package, which is the
 	// evidence: the four siblings use 60s and none of them flakes, while
@@ -80,9 +81,9 @@ func TestCardFooterPinsToBottomInGrid(t *testing.T) {
 	// (≈0); the regression showed up as the short card's footer floating
 	// far above.
 	var cards []map[string]float64
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL),
-		chromedp.Evaluate(`Array.from(document.querySelectorAll('[data-cui-comp="ui-card"]')).map(c => {
+		chromedptest.EvalInto(`Array.from(document.querySelectorAll('[data-cui-comp="ui-card"]')).map(c => {
 			const f = c.querySelector('.fui-card__footer');
 			return {top: c.getBoundingClientRect().top,
 				gap: c.getBoundingClientRect().bottom - f.getBoundingClientRect().bottom};

@@ -59,15 +59,15 @@ func TestSwapKeyDecodesNonASCII(t *testing.T) {
 
 	ctx := chromedptest.Context(t)
 	var kept bool
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/p/a"),
-		chromedp.WaitVisible(`#to-b`, chromedp.ByID),
-		chromedp.Poll(`typeof __gofastr.navigate === 'function'`, nil),
-		chromedp.Evaluate(`document.getElementById('side').__mark = 1`, nil),
-		chromedp.Click(`#to-b`, chromedp.ByID),
-		chromedp.WaitVisible(`#b`, chromedp.ByID),
+		chromedp.WaitVisible(chromedp.ID(`to-b`)),
+		chromedp.Poll[chromedp.Void](`typeof __gofastr.navigate === 'function'`),
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('side').__mark = 1`),
+		chromedp.Click(chromedp.ID(`to-b`)),
+		chromedp.WaitVisible(chromedp.ID(`b`)),
 		chromedp.Sleep(300*time.Millisecond),
-		chromedp.Evaluate(`document.getElementById('side')?.__mark === 1`, &kept),
+		chromedptest.EvalInto(`document.getElementById('side')?.__mark === 1`, &kept),
 	); err != nil {
 		t.Fatal(err)
 	}

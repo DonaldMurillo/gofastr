@@ -16,7 +16,6 @@ import (
 	"testing"
 	"time"
 
-	cdpruntime "github.com/chromedp/cdproto/runtime"
 	"github.com/chromedp/chromedp"
 
 	coreapp "github.com/DonaldMurillo/gofastr/core-ui/app"
@@ -56,9 +55,9 @@ func TestPWAStaticChromeE2E(t *testing.T) {
 
 	// Land once on the home page; the worker installs and precaches the
 	// whole export. Never touch the product pages while online.
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/"),
-		chromedp.WaitReady("body", chromedp.ByQuery),
+		chromedp.WaitReady(chromedp.CSS("body")),
 	); err != nil {
 		t.Fatalf("navigate: %v", err)
 	}
@@ -73,14 +72,14 @@ func TestPWAStaticChromeE2E(t *testing.T) {
 	}
 
 	// Offline navigation to a page this browser has NEVER loaded.
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/products/beta"),
-		chromedp.WaitReady("body", chromedp.ByQuery),
+		chromedp.WaitReady(chromedp.CSS("body")),
 	); err != nil {
 		t.Fatalf("offline navigation: %v", err)
 	}
 	var body string
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`document.body.innerText`, &body)); err != nil {
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(`document.body.innerText`, &body)); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(body, "product-beta") {
@@ -94,8 +93,8 @@ func TestPWAStaticChromeE2E(t *testing.T) {
 	// which the export writes with a trailing slash; the worker matches
 	// a fetch exactly, so the precache must hold that form.
 	var spa string
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`fetch('/products/alpha/').then((r) => r.text(), (e) => 'failed: ' + e)`, &spa,
-		func(p *cdpruntime.EvaluateParams) *cdpruntime.EvaluateParams { return p.WithAwaitPromise(true) })); err != nil {
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(`fetch('/products/alpha/').then((r) => r.text(), (e) => 'failed: ' + e)`, &spa,
+		chromedp.EvalAwaitPromise)); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(spa, "product-alpha") {

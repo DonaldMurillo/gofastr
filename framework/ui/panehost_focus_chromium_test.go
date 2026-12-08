@@ -28,23 +28,23 @@ func TestSSROpenDrawerTakesFocus(t *testing.T) {
 	srv := paneHostTestPage(t, string(body))
 	ctx := chromedptest.Context(t)
 	var onLoad, afterTab, afterShiftTab string
-	tab := func(shift string) chromedp.Action {
-		return chromedp.Evaluate(`document.dispatchEvent(new KeyboardEvent('keydown', {key: 'Tab', shiftKey: `+shift+`, bubbles: true, cancelable: true}))`, nil)
+	tab := func(shift string) chromedp.Action[chromedp.Void] {
+		return chromedp.Evaluate[chromedp.Void](`document.dispatchEvent(new KeyboardEvent('keydown', {key: 'Tab', shiftKey: ` + shift + `, bubbles: true, cancelable: true}))`)
 	}
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.EmulateViewport(390, 844),
 		chromedp.Navigate(srv.URL),
-		chromedp.Poll(paneHostDrawerLoaded, nil, chromedp.WithPollingTimeout(15*time.Second)),
+		chromedp.Poll[chromedp.Void](paneHostDrawerLoaded, chromedp.WithPollingTimeout(15*time.Second)),
 		chromedp.Sleep(200*time.Millisecond),
-		chromedp.Evaluate(`document.activeElement.id`, &onLoad),
+		chromedptest.EvalInto(`document.activeElement.id`, &onLoad),
 		// Focus behind the drawer: Tab enters the drawer at its first
 		// tabbable, Shift+Tab at its last.
-		chromedp.Evaluate(`document.getElementById('bg-nav').focus()`, nil),
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('bg-nav').focus()`),
 		tab("false"),
-		chromedp.Evaluate(`document.activeElement.id`, &afterTab),
-		chromedp.Evaluate(`document.activeElement.blur()`, nil),
+		chromedptest.EvalInto(`document.activeElement.id`, &afterTab),
+		chromedp.Evaluate[chromedp.Void](`document.activeElement.blur()`),
 		tab("true"),
-		chromedp.Evaluate(`document.activeElement.id`, &afterShiftTab),
+		chromedptest.EvalInto(`document.activeElement.id`, &afterShiftTab),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
@@ -76,14 +76,14 @@ func TestResizeKeepsModalFocus(t *testing.T) {
 	srv := paneHostTestPage(t, string(body))
 	ctx := chromedptest.Context(t)
 	var before, after string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.EmulateViewport(1280, 900),
 		chromedp.Navigate(srv.URL),
-		chromedp.Poll(paneHostDrawerLoaded, nil, chromedp.WithPollingTimeout(15*time.Second)),
-		chromedp.Evaluate(`window.__gofastr._modalStack.push('m'); document.getElementById('modal-btn').focus(); document.activeElement.id`, &before),
+		chromedp.Poll[chromedp.Void](paneHostDrawerLoaded, chromedp.WithPollingTimeout(15*time.Second)),
+		chromedptest.EvalInto(`window.__gofastr._modalStack.push('m'); document.getElementById('modal-btn').focus(); document.activeElement.id`, &before),
 		chromedp.EmulateViewport(390, 844),
 		chromedp.Sleep(300*time.Millisecond),
-		chromedp.Evaluate(`document.activeElement.id`, &after),
+		chromedptest.EvalInto(`document.activeElement.id`, &after),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}

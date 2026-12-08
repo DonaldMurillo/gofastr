@@ -47,10 +47,10 @@ func twoMoves(t *testing.T, b *behaviorServer) func() string {
 	if !pollTrue(ctx, controlsLoadedExpr("headless-sortablelist")) {
 		t.Fatal("module never loaded")
 	}
-	if err := chromedp.Run(ctx,
-		chromedp.Focus(`[data-hui-sort-key="a"]`, chromedp.ByQuery),
+	if err := chromedp.Do(ctx,
+		chromedp.Focus(chromedp.CSS(`[data-hui-sort-key="a"]`)),
 		chromedp.KeyEvent(" "), chromedp.KeyEvent(kb.ArrowDown), chromedp.KeyEvent(" "),
-		chromedp.Focus(`[data-hui-sort-key="c"]`, chromedp.ByQuery),
+		chromedp.Focus(chromedp.CSS(`[data-hui-sort-key="c"]`)),
 		chromedp.KeyEvent(" "), chromedp.KeyEvent(kb.ArrowUp), chromedp.KeyEvent(" "),
 	); err != nil {
 		t.Fatal(err)

@@ -186,7 +186,7 @@ func waitPreviewReady(t *testing.T, ctx context.Context) {
 	deadline := time.Now().Add(15 * time.Second)
 	for time.Now().Before(deadline) {
 		var ready bool
-		if err := chromedp.Run(ctx, chromedp.Evaluate(tePreviewReadyJS, &ready)); err == nil && ready {
+		if err := chromedp.Do(ctx, chromedptest.EvalInto(tePreviewReadyJS, &ready)); err == nil && ready {
 			return
 		}
 		time.Sleep(100 * time.Millisecond)
@@ -200,7 +200,7 @@ func waitStatusContains(t *testing.T, ctx context.Context, want string, timeout 
 	var last string
 	for time.Now().Before(deadline) {
 		var status string
-		if err := chromedp.Run(ctx, chromedp.Evaluate(teStatusTextJS, &status)); err == nil {
+		if err := chromedp.Do(ctx, chromedptest.EvalInto(teStatusTextJS, &status)); err == nil {
 			last = status
 			if strings.Contains(status, want) {
 				return
@@ -214,7 +214,7 @@ func waitStatusContains(t *testing.T, ctx context.Context, want string, timeout 
 func contrastVisible(t *testing.T, ctx context.Context) bool {
 	t.Helper()
 	var visible bool
-	if err := chromedp.Run(ctx, chromedp.Evaluate(teContrastVisibleJS, &visible)); err != nil {
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(teContrastVisibleJS, &visible)); err != nil {
 		t.Fatalf("read contrast visibility: %v", err)
 	}
 	return visible
@@ -223,7 +223,7 @@ func contrastVisible(t *testing.T, ctx context.Context) bool {
 func contrastText(t *testing.T, ctx context.Context) string {
 	t.Helper()
 	var text string
-	if err := chromedp.Run(ctx, chromedp.Evaluate(teContrastTextJS, &text)); err != nil {
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(teContrastTextJS, &text)); err != nil {
 		t.Fatalf("read contrast panel: %v", err)
 	}
 	return text
@@ -231,9 +231,9 @@ func contrastText(t *testing.T, ctx context.Context) string {
 
 func navigateToEditor(t *testing.T, ctx context.Context, httpSrv *httptest.Server) {
 	t.Helper()
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(httpSrv.URL+"/"),
-		chromedp.WaitVisible(`#te-write`, chromedp.ByID),
+		chromedp.WaitVisible(chromedp.ID(`te-write`)),
 	); err != nil {
 		t.Fatalf("navigate to editor: %v", err)
 	}
@@ -256,17 +256,17 @@ func TestEditReachesPreview(t *testing.T) {
 
 	// Sanity: capture a non-default baseline so "changed" is unambiguous.
 	var before string
-	_ = chromedp.Run(ctx, chromedp.Evaluate(tePreviewTokenJS("--color-primary"), &before))
+	_ = chromedp.Do(ctx, chromedptest.EvalInto(tePreviewTokenJS("--color-primary"), &before))
 
 	const want = "#166534" // distinct from the default #18181B, and AA-safe under white ink (7.13:1): the theme guard refuses a lower pair
-	if err := chromedp.Run(ctx, chromedp.Evaluate(teSetControlJS("color-primary", want), nil)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](teSetControlJS("color-primary", want))); err != nil {
 		t.Fatalf("set color-primary: %v", err)
 	}
 
 	deadline := time.Now().Add(12 * time.Second)
 	var got string
 	for time.Now().Before(deadline) {
-		_ = chromedp.Run(ctx, chromedp.Evaluate(tePreviewTokenJS("--color-primary"), &got))
+		_ = chromedp.Do(ctx, chromedptest.EvalInto(tePreviewTokenJS("--color-primary"), &got))
 		if strings.EqualFold(strings.TrimSpace(got), want) {
 			return // pass
 		}
@@ -293,7 +293,7 @@ func TestSwatchPickSyncsThroughHeadless(t *testing.T) {
 	navigateToEditor(t, ctx, httpSrv)
 
 	var synced bool
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`(function () {
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(`(function () {
 		var swatch = document.querySelector('[data-token="color-primary"][data-type="color-swatch"]'); // not-a-secret: a selector for the editor's colour-primary row; data-token is the theme TOKEN NAME, not a credential
 		var shell = swatch && swatch.closest('[data-hui-color]');
 		if (!swatch || !shell) return false;
@@ -309,14 +309,14 @@ func TestSwatchPickSyncsThroughHeadless(t *testing.T) {
 	for time.Now().Before(deadline) {
 		var text, preview string
 		var markedInvalid bool
-		if err := chromedp.Run(ctx,
-			chromedp.Evaluate(teReadControlJS("color-primary"), &text),
-			chromedp.Evaluate(`(function () {
+		if err := chromedp.Do(ctx,
+			chromedptest.EvalInto(teReadControlJS("color-primary"), &text),
+			chromedptest.EvalInto(`(function () {
 				var s = document.querySelector('[data-token="color-primary"][data-type="color-swatch"]'); // not-a-secret: a selector for the editor's colour-primary row; data-token is the theme TOKEN NAME, not a credential
 				var shell = s && s.closest('[data-hui-color]');
 				return shell ? shell.hasAttribute('data-invalid') : true;
 			})()`, &markedInvalid),
-			chromedp.Evaluate(tePreviewTokenJS("--color-primary"), &preview),
+			chromedptest.EvalInto(tePreviewTokenJS("--color-primary"), &preview),
 		); err != nil {
 			t.Fatalf("read state: %v", err)
 		}
@@ -355,8 +355,8 @@ func TestContrastPanelReportsFailure(t *testing.T) {
 
 	// #999999 on the default #FFFFFF surface is ~2.7:1, below the 4.5 bar.
 	var original string
-	_ = chromedp.Run(ctx, chromedp.Evaluate(teReadControlJS("color-text"), &original))
-	if err := chromedp.Run(ctx, chromedp.Evaluate(teSetControlJS("color-text", "#999999"), nil)); err != nil {
+	_ = chromedp.Do(ctx, chromedptest.EvalInto(teReadControlJS("color-text"), &original))
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](teSetControlJS("color-text", "#999999"))); err != nil {
 		t.Fatalf("set color-text to low-contrast value: %v", err)
 	}
 
@@ -381,7 +381,7 @@ func TestContrastPanelReportsFailure(t *testing.T) {
 	// panel must not stay frozen on the old reading, the separate "panel
 	// kept whatever it last showed" bug). Pre-existing dark findings may
 	// remain; only OUR finding is required to disappear.
-	if err := chromedp.Run(ctx, chromedp.Evaluate(teSetControlJS("color-text", original), nil)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](teSetControlJS("color-text", original))); err != nil {
 		t.Fatalf("restore color-text: %v", err)
 	}
 	deadline = time.Now().Add(12 * time.Second)
@@ -412,7 +412,7 @@ func TestWriteIncludesLastEdit(t *testing.T) {
 	const want = "#1D4ED8"
 	// Type + click in ONE round-trip: the click beats the 300ms timer.
 	raceStart := time.Now()
-	if err := chromedp.Run(ctx, chromedp.Evaluate(teTypeAndWriteJS("color-primary", want), nil)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](teTypeAndWriteJS("color-primary", want))); err != nil {
 		t.Fatalf("type-and-write race: %v", err)
 	}
 	waitStatusContains(t, ctx, "wrote", 12*time.Second)
@@ -451,7 +451,7 @@ func TestWriteBlocksOnInvalidPendingEdit(t *testing.T) {
 	// Type an invalid value AND click Write in ONE round-trip: the click
 	// lands inside the 300ms debounce window, exactly the race in which the
 	// old code certified the previous theme.
-	if err := chromedp.Run(ctx, chromedp.Evaluate(teTypeAndWriteJS("color-primary", "red;}"), nil)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](teTypeAndWriteJS("color-primary", "red;}"))); err != nil {
 		t.Fatalf("type-and-write race: %v", err)
 	}
 
@@ -460,7 +460,7 @@ func TestWriteBlocksOnInvalidPendingEdit(t *testing.T) {
 	deadline := time.Now().Add(12 * time.Second)
 	var status string
 	for time.Now().Before(deadline) {
-		if err := chromedp.Run(ctx, chromedp.Evaluate(teStatusTextJS, &status)); err == nil {
+		if err := chromedp.Do(ctx, chromedptest.EvalInto(teStatusTextJS, &status)); err == nil {
 			status = strings.TrimSpace(status)
 			// Terminal: status mentions the token (blocked) OR "wrote" (the bug).
 			if strings.Contains(status, "color-primary") || strings.Contains(status, "wrote") {
@@ -522,7 +522,7 @@ func TestContrastCheckRunsAfterLateStylesheetLoad(t *testing.T) {
 	}
 
 	// Edit color-text to a low-contrast value (#999999 on #FFFFFF ≈ 2.7:1).
-	if err := chromedp.Run(ctx, chromedp.Evaluate(teSetControlJS("color-text", "#999999"), nil)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](teSetControlJS("color-text", "#999999"))); err != nil {
 		t.Fatalf("set color-text to low-contrast value: %v", err)
 	}
 
@@ -575,11 +575,11 @@ func TestWriteTwiceInSession(t *testing.T) {
 // isolates "write twice" from the debounce race covered by TestWriteIncludesLastEdit.
 func writeTwiceStep(t *testing.T, ctx context.Context, key, value, statusSub string) {
 	t.Helper()
-	if err := chromedp.Run(ctx, chromedp.Evaluate(teSetControlJS(key, value), nil)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](teSetControlJS(key, value))); err != nil {
 		t.Fatalf("set %s=%s: %v", key, value, err)
 	}
 	waitStatusContains(t, ctx, "updated", 8*time.Second)
-	if err := chromedp.Run(ctx, chromedp.Click(`#te-write`, chromedp.ByID)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Click(chromedp.ID(`te-write`))); err != nil {
 		t.Fatalf("click Write: %v", err)
 	}
 	waitStatusContains(t, ctx, statusSub, 12*time.Second)
@@ -610,14 +610,14 @@ func TestReservedErrorNodeFillsAndClears(t *testing.T) {
 
 	// An invalid colour: the apply endpoint rejects it, the reserved
 	// node fills, the control is marked invalid.
-	if err := chromedp.Run(ctx, chromedp.Evaluate(teSetControlJS("color-primary", "not-a-color"), nil)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](teSetControlJS("color-primary", "not-a-color"))); err != nil {
 		t.Fatalf("set invalid color-primary: %v", err)
 	}
 	var state struct{ Msg, Invalid string }
 	deadline := time.Now().Add(12 * time.Second)
 	var raw string
 	for time.Now().Before(deadline) {
-		_ = chromedp.Run(ctx, chromedp.Evaluate(probe, &raw))
+		_ = chromedp.Do(ctx, chromedptest.EvalInto(probe, &raw))
 		state.Msg, state.Invalid = stateOf(raw)
 		if state.Msg != "" && state.Invalid == "true" {
 			break
@@ -632,12 +632,12 @@ func TestReservedErrorNodeFillsAndClears(t *testing.T) {
 	}
 
 	// A valid value clears both: the message empties, the state goes.
-	if err := chromedp.Run(ctx, chromedp.Evaluate(teSetControlJS("color-primary", "#166534"), nil)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](teSetControlJS("color-primary", "#166534"))); err != nil {
 		t.Fatalf("set valid color-primary: %v", err)
 	}
 	deadline = time.Now().Add(12 * time.Second)
 	for time.Now().Before(deadline) {
-		_ = chromedp.Run(ctx, chromedp.Evaluate(probe, &raw))
+		_ = chromedp.Do(ctx, chromedptest.EvalInto(probe, &raw))
 		state.Msg, state.Invalid = stateOf(raw)
 		if state.Msg == "" && state.Invalid == "" {
 			return // pass
@@ -694,7 +694,7 @@ func TestComponentOptionSelectReachesPreviewAndWriteBack(t *testing.T) {
 	// Baseline: the default treatment is filled, so the primary button
 	// paints a real colour, not transparency.
 	var before string
-	if err := chromedp.Run(ctx, chromedp.Evaluate(tePreviewButtonBgJS, &before)); err != nil {
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(tePreviewButtonBgJS, &before)); err != nil {
 		t.Fatalf("read baseline button background: %v", err)
 	}
 	if before == "" {
@@ -704,28 +704,20 @@ func TestComponentOptionSelectReachesPreviewAndWriteBack(t *testing.T) {
 		t.Fatalf("baseline primary button is already transparent (%q) — the filled default is not what the preview shows", before)
 	}
 
-	if err := chromedp.Run(ctx, chromedp.Evaluate(tePickSelectJS("component.button.treatment", "outline"), nil)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](tePickSelectJS("component.button.treatment", "outline"))); err != nil {
 		t.Fatalf("pick outline on the button treatment select: %v", err)
 	}
 	waitStatusContains(t, ctx, "updated component.button.treatment", 12*time.Second)
 
 	// The preview's rendered CSS must change: outline draws a
 	// transparent background where filled drew the primary colour.
-	deadline := time.Now().Add(12 * time.Second)
-	var after string
-	for time.Now().Before(deadline) {
-		_ = chromedp.Run(ctx, chromedp.Evaluate(tePreviewButtonBgJS, &after))
-		if after == "rgba(0, 0, 0, 0)" {
-			break
-		}
-		time.Sleep(100 * time.Millisecond)
-	}
+	after := tePreviewButtonBgWithin(ctx, "rgba(0, 0, 0, 0)", 12*time.Second)
 	if after != "rgba(0, 0, 0, 0)" {
 		t.Fatalf("preview primary button background never went transparent: %q before, %q after — the treatment option did not reach the rendered variant CSS", before, after)
 	}
 
 	// Write-back carries the option into the emitted theme.go.
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`document.getElementById('te-write').click()`, nil)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`document.getElementById('te-write').click()`)); err != nil {
 		t.Fatalf("click Write: %v", err)
 	}
 	waitStatusContains(t, ctx, "wrote", 12*time.Second)
@@ -737,12 +729,34 @@ func TestComponentOptionSelectReachesPreviewAndWriteBack(t *testing.T) {
 		t.Fatalf("written theme does not carry the outline treatment:\n%s", clitest.Truncate(string(src), 400))
 	}
 	// The four options nobody touched survive the write too.
+	teCheckUntouchedOptions(t, string(src), "button.treatment")
+}
+
+// tePreviewButtonBgWithin polls the preview's primary button background
+// until it reads want or the timeout passes, and returns the last read.
+func tePreviewButtonBgWithin(ctx context.Context, want string, timeout time.Duration) string {
+	deadline := time.Now().Add(timeout)
+	var got string
+	for time.Now().Before(deadline) {
+		_ = chromedp.Do(ctx, chromedptest.EvalInto(tePreviewButtonBgJS, &got))
+		if got == want {
+			break
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	return got
+}
+
+// teCheckUntouchedOptions checks the written theme src still sets every
+// component option but the one the test changed.
+func teCheckUntouchedOptions(t *testing.T, src, changed string) {
+	t.Helper()
 	for _, o := range uitheme.Options() {
-		if o.Key == "button.treatment" {
+		if o.Key == changed {
 			continue
 		}
-		if !regexp.MustCompile(regexp.QuoteMeta(`"`+o.Key+`":`) + `\s+"`).MatchString(string(src)) {
-			t.Errorf("written theme dropped the untouched option %q:\n%s", o.Key, clitest.Truncate(string(src), 400))
+		if !regexp.MustCompile(regexp.QuoteMeta(`"`+o.Key+`":`) + `\s+"`).MatchString(src) {
+			t.Errorf("written theme dropped the untouched option %q:\n%s", o.Key, clitest.Truncate(src, 400))
 		}
 	}
 }

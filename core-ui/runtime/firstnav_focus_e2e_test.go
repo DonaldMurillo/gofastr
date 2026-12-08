@@ -28,7 +28,7 @@ import (
 // match in one round trip.
 func swapFocusState(ctx context.Context) (id string, ring bool, err error) {
 	var m map[string]any
-	if err = chromedp.Run(ctx, chromedp.Evaluate(`(() => {
+	if err = chromedp.Do(ctx, chromedptest.EvalInto(`(() => {
 		const el = document.activeElement;
 		return {id: el ? (el.id || el.tagName) : '',
 			ring: !!(el && el.matches(':focus-visible'))};
@@ -47,9 +47,9 @@ func swapFocusState(ctx context.Context) (id string, ring bool, err error) {
 func TestFirstOutletNavigationFocusModality(t *testing.T) {
 	r := newDoubleClickRig(t, false)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(r.srv.URL+"/"),
-		chromedp.WaitVisible(`#goA`, chromedp.ByID),
+		chromedp.WaitVisible(chromedp.ID(`goA`)),
 	); err != nil {
 		t.Fatalf("navigate: %v", err)
 	}
@@ -58,7 +58,7 @@ func TestFirstOutletNavigationFocusModality(t *testing.T) {
 	// handoff), so the first navigation is the one whose click the
 	// module's old listener missed.
 	var warm bool
-	if err := chromedp.Run(ctx, chromedp.Evaluate(
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(
 		`!!(window.__gofastr.loadedModules && window.__gofastr.loadedModules['envelope'])`, &warm)); err != nil {
 		t.Fatalf("read module state: %v", err)
 	}
@@ -67,7 +67,7 @@ func TestFirstOutletNavigationFocusModality(t *testing.T) {
 	}
 
 	// Mouse leg: a real click on the first navigation.
-	if err := chromedp.Run(ctx, chromedp.Click(`#goA`, chromedp.ByID)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Click(chromedp.ID(`goA`))); err != nil {
 		t.Fatalf("click #goA: %v", err)
 	}
 	if !pollTrue(ctx, `document.querySelector('#main') && document.querySelector('#main').textContent.indexOf('MAIN-A') >= 0`) {
@@ -86,8 +86,8 @@ func TestFirstOutletNavigationFocusModality(t *testing.T) {
 
 	// Keyboard leg: focus the second link, press Enter. The ring is
 	// keyboard signal and must stay.
-	if err := chromedp.Run(ctx,
-		chromedp.Focus(`#goB`, chromedp.ByID),
+	if err := chromedp.Do(ctx,
+		chromedp.Focus(chromedp.ID(`goB`)),
 		chromedp.KeyEvent(kb.Enter),
 	); err != nil {
 		t.Fatalf("keyboard activation: %v", err)

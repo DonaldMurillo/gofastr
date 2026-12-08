@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 	"github.com/chromedp/cdproto/network"
 	"github.com/chromedp/chromedp"
 )
@@ -25,10 +26,10 @@ func TestE2E_SetSignalRejectsJavascriptHref(t *testing.T) {
 	ctx := newE2EBrowserCtx(t)
 
 	var dangerous, benign string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/"),
 		pageReady(),
-		chromedp.Evaluate(`(() => {
+		chromedp.Evaluate[chromedp.Void](`(() => {
             // Two anchors bound to distinct signals via data-cui-signal*
             // attrs. Runtime writes each signal value into the href.
             const a1 = document.createElement('a');
@@ -48,12 +49,12 @@ func TestE2E_SetSignalRejectsJavascriptHref(t *testing.T) {
             // Drive the API the test cares about.
             window.__gofastr.setSignal('danger_href', 'javascript:alert(1)');
             window.__gofastr.setSignal('benign_href', '/safe-path');
-        })()`, nil),
+        })()`),
 		// Signals apply in order: the benign href landing means the
 		// dangerous one was already processed (written or refused).
 		waitFor(`document.getElementById('sig-benign').getAttribute('href') === '/safe-path'`),
-		chromedp.Evaluate(`document.getElementById('sig-danger').getAttribute('href') || ''`, &dangerous),
-		chromedp.Evaluate(`document.getElementById('sig-benign').getAttribute('href') || ''`, &benign),
+		chromedptest.EvalInto(`document.getElementById('sig-danger').getAttribute('href') || ''`, &dangerous),
+		chromedptest.EvalInto(`document.getElementById('sig-benign').getAttribute('href') || ''`, &benign),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
@@ -80,11 +81,11 @@ func TestE2E_AnchorDownloadSkipsSPA(t *testing.T) {
 	var navigateFired bool
 	var urlAfterClick string
 
-	if err := chromedp.Run(ctx,
-		network.Enable(),
+	if err := chromedp.Do(ctx,
+		chromedptest.Send(network.Enable, network.EnableParams{}),
 		chromedp.Navigate(base+"/"),
 		pageReady(),
-		chromedp.Evaluate(`(() => {
+		chromedp.Evaluate[chromedp.Void](`(() => {
             window.__navigateFired = false;
             window.addEventListener('gofastr:navigate', () => { window.__navigateFired = true; });
             const a = document.createElement('a');
@@ -97,10 +98,10 @@ func TestE2E_AnchorDownloadSkipsSPA(t *testing.T) {
             // returnValue lets us read state right after.
             const ev = new MouseEvent('click', { bubbles: true, cancelable: true });
             a.dispatchEvent(ev);
-        })()`, nil),
+        })()`),
 		chromedp.Sleep(200*time.Millisecond), // negative window: gofastr:navigate must not fire for <a download>
-		chromedp.Evaluate(`window.__navigateFired === true`, &navigateFired),
-		chromedp.Evaluate(`location.pathname`, &urlAfterClick),
+		chromedptest.EvalInto(`window.__navigateFired === true`, &navigateFired),
+		chromedptest.EvalInto(`location.pathname`, &urlAfterClick),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
@@ -131,11 +132,11 @@ func TestE2E_HoverPrefetchLoadsModule(t *testing.T) {
 	urls, cancel := collectRuntimeModuleURLs(ctx)
 	defer cancel()
 	var loads int
-	if err := chromedp.Run(ctx,
-		network.Enable(),
+	if err := chromedp.Do(ctx,
+		chromedptest.Send(network.Enable, network.EnableParams{}),
 		chromedp.Navigate(base+"/"),
 		pageReady(),
-		chromedp.Evaluate(`(() => {
+		chromedp.Evaluate[chromedp.Void](`(() => {
             const btn = document.createElement('button');
             btn.id = 'prefetch-btn';
             btn.setAttribute('data-cui-prefetch', 'popover');
@@ -144,11 +145,11 @@ func TestE2E_HoverPrefetchLoadsModule(t *testing.T) {
             btn.dispatchEvent(new PointerEvent('pointerover', { bubbles: true }));
             // Fire pointerover twice — runtime must de-dup per element.
             btn.dispatchEvent(new PointerEvent('pointerover', { bubbles: true }));
-        })()`, nil),
+        })()`),
 		waitFor(`!!window.__gofastr.loadedModules?.popover`),
 		// The module registered, so both hovers' loads have run: a
 		// duplicate's script element went in beside the first.
-		chromedp.Evaluate(`document.querySelectorAll('script[src*="/runtime/popover.js"]').length`, &loads),
+		chromedptest.EvalInto(`document.querySelectorAll('script[src*="/runtime/popover.js"]').length`, &loads),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
@@ -184,10 +185,10 @@ func TestE2E_IdleFallbackUsesRIC(t *testing.T) {
 	ctx := newE2EBrowserCtx(t)
 
 	var rICUsed, timeoutZeroSeen bool
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/"),
 		pageReady(),
-		chromedp.Evaluate(`(() => {
+		chromedp.Evaluate[chromedp.Void](`(() => {
             window.__rICUsed = false;
             window.__timeoutZeroSeen = false;
             // Force fallback path.
@@ -220,10 +221,10 @@ func TestE2E_IdleFallbackUsesRIC(t *testing.T) {
             // → _scheduleIdleModules → setTimeout(fn, 0) on the
             // fallback path.
             window.dispatchEvent(new CustomEvent('gofastr:navigate', { detail: { path: '/x' } }));
-        })()`, nil),
+        })()`),
 		waitFor(`window.__timeoutZeroSeen === true`),
-		chromedp.Evaluate(`window.__rICUsed === true`, &rICUsed),
-		chromedp.Evaluate(`window.__timeoutZeroSeen === true`, &timeoutZeroSeen),
+		chromedptest.EvalInto(`window.__rICUsed === true`, &rICUsed),
+		chromedptest.EvalInto(`window.__timeoutZeroSeen === true`, &timeoutZeroSeen),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}

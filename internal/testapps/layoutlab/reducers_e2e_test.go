@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"testing"
 
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 	"github.com/chromedp/chromedp"
 )
 
@@ -23,7 +24,7 @@ func TestReducersMatchTheirFirstPaint(t *testing.T) {
 		const r = window.__gofastr._reducers, deps = {'route.path': c.path, 'route.params.id': c.id};
 		return {Crumbs: r['lab.crumbs'](deps), Mix: r['lab.mix'](deps)};
 	})`
-	if err := chromedp.Run(ctx, chromedp.Navigate("about:blank"), chromedp.Evaluate(expr, &got)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Navigate("about:blank"), chromedptest.EvalInto(expr, &got)); err != nil {
 		t.Fatal(err)
 	}
 	for i, c := range cases {

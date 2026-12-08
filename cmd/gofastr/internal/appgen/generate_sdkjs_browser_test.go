@@ -208,19 +208,19 @@ func runBrowserRoundTripScenario(t *testing.T, base string) map[string]any {
 	t.Helper()
 	ctx := chromedptest.Context(t, chromedptest.Timeout(120*time.Second))
 
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/harness"),
-		chromedp.WaitReady("body", chromedp.ByQuery),
+		chromedp.WaitReady(chromedp.CSS("body")),
 	); err != nil {
 		t.Fatalf("navigate: %v", err)
 	}
-	if err := chromedp.Run(ctx, chromedp.Evaluate(browserRoundTripScenario, nil)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](browserRoundTripScenario)); err != nil {
 		t.Fatalf("start scenario: %v", err)
 	}
 	deadline := time.Now().Add(60 * time.Second)
 	for {
 		var done bool
-		if err := chromedp.Run(ctx, chromedp.Evaluate(`!!window.__result`, &done)); err != nil {
+		if err := chromedp.Do(ctx, chromedptest.EvalInto(`!!window.__result`, &done)); err != nil {
 			t.Fatal(err)
 		}
 		if done {
@@ -232,7 +232,7 @@ func runBrowserRoundTripScenario(t *testing.T, base string) map[string]any {
 		time.Sleep(200 * time.Millisecond)
 	}
 	var r map[string]any
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`window.__result`, &r)); err != nil {
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(`window.__result`, &r)); err != nil {
 		t.Fatal(err)
 	}
 	if fatal, ok := r["fatal"]; ok {

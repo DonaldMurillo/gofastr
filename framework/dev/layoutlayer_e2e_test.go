@@ -58,27 +58,27 @@ func TestLayoutLayerDrawsAndFlags(t *testing.T) {
 	ctx := chromedptest.Context(t,
 		chromedptest.WindowSize(400, 800),
 		chromedptest.AllocatorOptions(chromedp.ExecPath(path)))
-	press := chromedp.ActionFunc(func(ctx context.Context) error {
-		mods := input.ModifierAlt | input.ModifierShift
-		if err := input.DispatchKeyEvent(input.KeyRawDown).WithCode("KeyL").WithKey("L").WithModifiers(mods).Do(ctx); err != nil {
+	press := chromedp.Func(func(ctx context.Context, _ *chromedp.Target) error {
+		mods := chromedp.ModifierAlt | chromedp.ModifierShift
+		if err := chromedp.Do(ctx, chromedptest.Send(input.DispatchKeyEvent, input.DispatchKeyEventParams{Type: input.DispatchKeyEventTypeRawKeyDown, Code: "KeyL", Key: "L", Modifiers: int64(mods)})); err != nil {
 			return err
 		}
-		return input.DispatchKeyEvent(input.KeyUp).WithCode("KeyL").WithKey("L").WithModifiers(mods).Do(ctx)
+		return chromedp.Do(ctx, chromedptest.Send(input.DispatchKeyEvent, input.DispatchKeyEventParams{Type: input.DispatchKeyEventTypeKeyUp, Code: "KeyL", Key: "L", Modifiers: int64(mods)}))
 	})
 	const layer = `document.querySelector('fui-dev-layout')`
 	var on bool
 	var labels, findings []string
 	var border string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/"),
-		chromedp.WaitReady(`.drawer`, chromedp.ByQuery),
-		chromedp.Poll(`!!window.__gofastrDevLayout`, nil),
+		chromedp.WaitReady(chromedp.CSS(`.drawer`)),
+		chromedp.Poll[chromedp.Void](`!!window.__gofastrDevLayout`),
 		press,
-		chromedp.Poll(`!!`+layer, nil),
-		chromedp.Evaluate(`window.__gofastrDevLayout.on`, &on),
-		chromedp.Evaluate(`[...`+layer+`.shadowRoot.children].map(e => e.textContent).filter(Boolean)`, &labels),
-		chromedp.Evaluate(`window.__gofastrDevLayout.findings`, &findings),
-		chromedp.Evaluate(`getComputedStyle(`+layer+`.shadowRoot.firstElementChild).borderTopColor`, &border),
+		chromedp.Poll[chromedp.Void](`!!`+layer),
+		chromedptest.EvalInto(`window.__gofastrDevLayout.on`, &on),
+		chromedptest.EvalInto(`[...`+layer+`.shadowRoot.children].map(e => e.textContent).filter(Boolean)`, &labels),
+		chromedptest.EvalInto(`window.__gofastrDevLayout.findings`, &findings),
+		chromedptest.EvalInto(`getComputedStyle(`+layer+`.shadowRoot.firstElementChild).borderTopColor`, &border),
 	); err != nil {
 		t.Fatalf("show the layer: %v", err)
 	}
@@ -101,15 +101,15 @@ func TestLayoutLayerDrawsAndFlags(t *testing.T) {
 	}
 
 	var afterReload, afterHide, afterSecondReload bool
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Reload(),
-		chromedp.Poll(`!!window.__gofastrDevLayout`, nil),
-		chromedp.Evaluate(`window.__gofastrDevLayout.on`, &afterReload),
+		chromedp.Poll[chromedp.Void](`!!window.__gofastrDevLayout`),
+		chromedptest.EvalInto(`window.__gofastrDevLayout.on`, &afterReload),
 		press,
-		chromedp.Evaluate(`!!`+layer, &afterHide),
+		chromedptest.EvalInto(`!!`+layer, &afterHide),
 		chromedp.Reload(),
-		chromedp.Poll(`!!window.__gofastrDevLayout`, nil),
-		chromedp.Evaluate(`window.__gofastrDevLayout.on`, &afterSecondReload),
+		chromedp.Poll[chromedp.Void](`!!window.__gofastrDevLayout`),
+		chromedptest.EvalInto(`window.__gofastrDevLayout.on`, &afterSecondReload),
 	); err != nil {
 		t.Fatalf("reload and hide: %v", err)
 	}
@@ -165,11 +165,11 @@ func TestLayoutLayerPaintsOverTopLayer(t *testing.T) {
 		var shot []byte
 		var labelled bool
 		var vw float64
-		if err := chromedp.Run(ctx,
-			chromedp.Poll(`[...document.querySelector('fui-dev-layout').shadowRoot.children].some(e => e.textContent === 'island `+name+`')`, &labelled),
+		if err := chromedp.Do(ctx,
+			chromedptest.PollInto(`[...document.querySelector('fui-dev-layout').shadowRoot.children].some(e => e.textContent === 'island `+name+`')`, &labelled),
 			chromedp.Sleep(100*time.Millisecond),
-			chromedp.Evaluate(`innerWidth`, &vw),
-			chromedp.CaptureScreenshot(&shot),
+			chromedptest.EvalInto(`innerWidth`, &vw),
+			chromedptest.Into(&shot, chromedp.CaptureScreenshot()),
 		); err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
@@ -183,20 +183,20 @@ func TestLayoutLayerPaintsOverTopLayer(t *testing.T) {
 			t.Errorf("%s: pixel on the island label is rgb%v, want the layer's green: the layer paints under it", name, got)
 		}
 	}
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/"),
-		chromedp.Poll(`!!window.__gofastrDevLayout`, nil),
-		chromedp.Evaluate(`window.__gofastrDevLayout.show()`, nil),
-		chromedp.Evaluate(`document.getElementById('sheet').showPopover()`, nil),
+		chromedp.Poll[chromedp.Void](`!!window.__gofastrDevLayout`),
+		chromedp.Evaluate[chromedp.Void](`window.__gofastrDevLayout.show()`),
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('sheet').showPopover()`),
 	); err != nil {
 		t.Fatalf("open the sheet: %v", err)
 	}
 	edge("in-sheet")
 	var sheetOpen bool
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`document.getElementById('sheet').matches(':popover-open')`, &sheetOpen),
-		chromedp.Evaluate(`document.getElementById('sheet').hidePopover()`, nil),
-		chromedp.Evaluate(`document.getElementById('modal').showModal()`, nil),
+	if err := chromedp.Do(ctx,
+		chromedptest.EvalInto(`document.getElementById('sheet').matches(':popover-open')`, &sheetOpen),
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('sheet').hidePopover()`),
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('modal').showModal()`),
 	); err != nil {
 		t.Fatalf("open the dialog: %v", err)
 	}
@@ -207,11 +207,11 @@ func TestLayoutLayerPaintsOverTopLayer(t *testing.T) {
 
 	// A browser that fires no toggle event for showModal() still flips the
 	// dialog's open attribute; the layer has to come back on top from that.
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`document.getElementById('modal').close()`, nil),
-		chromedp.Poll(`![...document.querySelector('fui-dev-layout').shadowRoot.children].some(e => e.textContent === 'island in-modal')`, nil),
-		chromedp.Evaluate(`addEventListener('toggle', (e) => { if (e.target.localName === 'dialog') e.stopImmediatePropagation(); }, true)`, nil),
-		chromedp.Evaluate(`document.getElementById('modal').showModal()`, nil),
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('modal').close()`),
+		chromedp.Poll[chromedp.Void](`![...document.querySelector('fui-dev-layout').shadowRoot.children].some(e => e.textContent === 'island in-modal')`),
+		chromedp.Evaluate[chromedp.Void](`addEventListener('toggle', (e) => { if (e.target.localName === 'dialog') e.stopImmediatePropagation(); }, true)`),
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('modal').showModal()`),
 	); err != nil {
 		t.Fatalf("reopen the dialog: %v", err)
 	}

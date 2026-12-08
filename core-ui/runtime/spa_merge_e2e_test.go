@@ -56,20 +56,20 @@ func TestSPAMerge_GlobalSurvivesNavPageScopedReseeds(t *testing.T) {
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 
 	var countAfterInc, gAfterNav, bLocal string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/"),
-		chromedp.WaitVisible(`#ready`, chromedp.ByID),
+		chromedp.WaitVisible(chromedp.ID(`ready`)),
 		// Mutate the global twice → 2.
-		chromedp.Click(`#inc`, chromedp.ByID),
-		chromedp.Click(`#inc`, chromedp.ByID),
-		chromedp.Text(`#count`, &countAfterInc, chromedp.ByID),
+		chromedp.Click(chromedp.ID(`inc`)),
+		chromedp.Click(chromedp.ID(`inc`)),
+		chromedptest.Into(&countAfterInc, chromedp.Text(chromedp.ID(`count`))),
 		// SPA-navigate to /b.
-		chromedp.Click(`#tob`, chromedp.ByID),
-		chromedp.WaitVisible(`#pageB`, chromedp.ByID),
+		chromedp.Click(chromedp.ID(`tob`)),
+		chromedp.WaitVisible(chromedp.ID(`pageB`)),
 		// Global must survive (still 2), NOT reset to the partial's 0.
-		chromedp.Evaluate(`String(window.__gofastr.getSignal('g.count'))`, &gAfterNav),
+		chromedptest.EvalInto(`String(window.__gofastr.getSignal('g.count'))`, &gAfterNav),
 		// Page-scoped slice from the new page must be seeded.
-		chromedp.Evaluate(`String(window.__gofastr.getSignal('b.local'))`, &bLocal),
+		chromedptest.EvalInto(`String(window.__gofastr.getSignal('b.local'))`, &bLocal),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}

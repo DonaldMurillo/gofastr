@@ -2,12 +2,13 @@ package runtime
 
 import (
 	"fmt"
-	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 	"net/http"
 	"net/http/httptest"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 
 	"github.com/chromedp/chromedp"
 )
@@ -74,22 +75,22 @@ func TestDispatchRPC_FormFailureShowsFieldErrors(t *testing.T) {
 	var liveMsg, liveID, liveDescribedBy, boxMsg string
 	var boxAfterLabel bool
 	var classedLive int
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/"),
-		chromedp.WaitVisible(`#go`, chromedp.ByID),
-		chromedp.Click(`#go`, chromedp.ByID),
-		chromedp.Poll(`document.getElementById('f-estimate-error').getAttribute('data-hui-field-error') === 'filled'`, nil, chromedp.WithPollingTimeout(10*time.Second)),
-		chromedp.Text(`#f-estimate-error`, &reservedMsg, chromedp.ByID),
-		chromedp.Evaluate(`document.getElementById('f-estimate-error').getAttribute('data-hui-field-error')`, &reservedState),
-		chromedp.Evaluate(`document.getElementById('f-estimate').closest('[data-hui-field]').querySelectorAll('[data-hui-field-error]').length`, &reservedNodes),
-		chromedp.AttributeValue(`#f-estimate`, "aria-invalid", &invalid, nil, chromedp.ByID),
-		chromedp.AttributeValue(`#f-estimate`, "aria-describedby", &describedBy, nil, chromedp.ByID),
-		chromedp.Evaluate(`document.getElementById('f-title').closest('[data-hui-field]').lastElementChild.textContent`, &liveMsg),
-		chromedp.Evaluate(`document.getElementById('f-title').closest('[data-hui-field]').lastElementChild.id`, &liveID),
-		chromedp.AttributeValue(`#f-title`, "aria-describedby", &liveDescribedBy, nil, chromedp.ByID),
-		chromedp.Evaluate(`document.querySelector('[data-hui-choice]').nextElementSibling.textContent`, &boxMsg),
-		chromedp.Evaluate(`document.querySelector('[data-hui-choice]').nextElementSibling.matches('p[data-hui-field-error="live"]:not([role])')`, &boxAfterLabel),
-		chromedp.Evaluate(`document.querySelectorAll('[data-hui-field-error="live"][class]').length`, &classedLive),
+		chromedp.WaitVisible(chromedp.ID(`go`)),
+		chromedp.Click(chromedp.ID(`go`)),
+		chromedp.Poll[chromedp.Void](`document.getElementById('f-estimate-error').getAttribute('data-hui-field-error') === 'filled'`, chromedp.WithPollingTimeout(10*time.Second)),
+		chromedptest.Into(&reservedMsg, chromedp.Text(chromedp.ID(`f-estimate-error`))),
+		chromedptest.EvalInto(`document.getElementById('f-estimate-error').getAttribute('data-hui-field-error')`, &reservedState),
+		chromedptest.EvalInto(`document.getElementById('f-estimate').closest('[data-hui-field]').querySelectorAll('[data-hui-field-error]').length`, &reservedNodes),
+		chromedptest.AttrInto(&invalid, chromedp.AttributeValue(chromedp.ID(`f-estimate`), "aria-invalid")),
+		chromedptest.AttrInto(&describedBy, chromedp.AttributeValue(chromedp.ID(`f-estimate`), "aria-describedby")),
+		chromedptest.EvalInto(`document.getElementById('f-title').closest('[data-hui-field]').lastElementChild.textContent`, &liveMsg),
+		chromedptest.EvalInto(`document.getElementById('f-title').closest('[data-hui-field]').lastElementChild.id`, &liveID),
+		chromedptest.AttrInto(&liveDescribedBy, chromedp.AttributeValue(chromedp.ID(`f-title`), "aria-describedby")),
+		chromedptest.EvalInto(`document.querySelector('[data-hui-choice]').nextElementSibling.textContent`, &boxMsg),
+		chromedptest.EvalInto(`document.querySelector('[data-hui-choice]').nextElementSibling.matches('p[data-hui-field-error="live"]:not([role])')`, &boxAfterLabel),
+		chromedptest.EvalInto(`document.querySelectorAll('[data-hui-field-error="live"][class]').length`, &classedLive),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
@@ -110,11 +111,11 @@ func TestDispatchRPC_FormFailureShowsFieldErrors(t *testing.T) {
 	// are removed, the reserved node is reserved again.
 	var errCount int
 	var reservedText string
-	if err := chromedp.Run(ctx,
-		chromedp.Click(`#go`, chromedp.ByID),
-		chromedp.Poll(`document.querySelectorAll('[data-hui-field-error="live"], [data-hui-field-error="filled"]').length === 0`, nil, chromedp.WithPollingTimeout(10*time.Second)),
-		chromedp.Evaluate(`document.querySelectorAll('[aria-invalid="true"]').length`, &errCount),
-		chromedp.Evaluate(`document.getElementById('f-estimate-error').textContent + '|' + document.getElementById('f-estimate-error').getAttribute('data-hui-field-error')`, &reservedText),
+	if err := chromedp.Do(ctx,
+		chromedp.Click(chromedp.ID(`go`)),
+		chromedp.Poll[chromedp.Void](`document.querySelectorAll('[data-hui-field-error="live"], [data-hui-field-error="filled"]').length === 0`, chromedp.WithPollingTimeout(10*time.Second)),
+		chromedptest.EvalInto(`document.querySelectorAll('[aria-invalid="true"]').length`, &errCount),
+		chromedptest.EvalInto(`document.getElementById('f-estimate-error').textContent + '|' + document.getElementById('f-estimate-error').getAttribute('data-hui-field-error')`, &reservedText),
 	); err != nil {
 		t.Fatalf("second submit: %v", err)
 	}

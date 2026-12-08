@@ -14,6 +14,7 @@ import (
 	"github.com/chromedp/chromedp"
 
 	"github.com/DonaldMurillo/gofastr/framework/ui/theme"
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 )
 
 // Hard rule 9: which box the focus ring paints is layout, invisible to
@@ -42,20 +43,20 @@ func TestSearchFocusRingOnTheInput(t *testing.T) {
 			chromedp.WSURLReadTimeout(90*time.Second),
 			chromedp.NoSandbox)...)
 	defer cancelAlloc()
-	ctx, cancel := chromedp.NewContext(allocCtx, chromedp.WithBrowserOption(chromedp.WithDialTimeout(90*time.Second)))
+	ctx, cancel := chromedp.NewContext(allocCtx)
 	defer cancel()
 	ctx, cancelTimeout := context.WithTimeout(ctx, 60*time.Second)
 	defer cancelTimeout()
 
 	var m map[string]any
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL),
-		chromedp.WaitVisible("#find", chromedp.ByQuery),
+		chromedp.WaitVisible(chromedp.CSS("#find")),
 		// A real click into the field: a text input matches
 		// :focus-visible on ANY focus, not only keyboard, so the ring
 		// shows for mouse users too (the ring IS the indicator).
-		chromedp.Click("#find", chromedp.ByQuery),
-		chromedp.Evaluate(`(() => {
+		chromedp.Click(chromedp.CSS("#find")),
+		chromedptest.EvalInto(`(() => {
 			const input = document.getElementById('find');
 			const frame = input.closest('.fui-search');
 			const i = getComputedStyle(input);

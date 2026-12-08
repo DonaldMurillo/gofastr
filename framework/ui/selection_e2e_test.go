@@ -11,6 +11,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/testkit/axetest"
 	"github.com/DonaldMurillo/gofastr/framework/ui"
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 )
 
 // The bar is hidden until a row's checkbox is checked, shows while one
@@ -27,21 +28,21 @@ func TestE2E_SelectionBarFollowsTheChecks(t *testing.T) {
 	defer cancel()
 	shown := `getComputedStyle(document.getElementById('bar')).display !== 'none' && document.getElementById('bar').offsetParent !== null`
 	var atRest, oneChecked, twoChecked, oneCleared, allCleared bool
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/"),
-		chromedp.WaitVisible(`#ready`, chromedp.ByID),
-		chromedp.Poll(`!!document.querySelector('style[data-cui-style="ui-selection"], link[data-cui-style="ui-selection"]')`, nil,
+		chromedp.WaitVisible(chromedp.ID(`ready`)),
+		chromedp.Poll[chromedp.Void](`!!document.querySelector('style[data-cui-style="ui-selection"], link[data-cui-style="ui-selection"]')`,
 			chromedp.WithPollingTimeout(5*time.Second)),
 		chromedp.Sleep(300*time.Millisecond),
-		chromedp.Evaluate(shown, &atRest),
-		chromedp.Click(`#r1`, chromedp.ByID),
-		chromedp.Evaluate(shown, &oneChecked),
-		chromedp.Click(`#r2`, chromedp.ByID),
-		chromedp.Evaluate(shown, &twoChecked),
-		chromedp.Click(`#r1`, chromedp.ByID),
-		chromedp.Evaluate(shown, &oneCleared),
-		chromedp.Click(`#r2`, chromedp.ByID),
-		chromedp.Evaluate(shown, &allCleared),
+		chromedptest.EvalInto(shown, &atRest),
+		chromedp.Click(chromedp.ID(`r1`)),
+		chromedptest.EvalInto(shown, &oneChecked),
+		chromedp.Click(chromedp.ID(`r2`)),
+		chromedptest.EvalInto(shown, &twoChecked),
+		chromedp.Click(chromedp.ID(`r1`)),
+		chromedptest.EvalInto(shown, &oneCleared),
+		chromedp.Click(chromedp.ID(`r2`)),
+		chromedptest.EvalInto(shown, &allCleared),
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -73,23 +74,23 @@ func TestE2E_FloatingSelectionCountsAndClears(t *testing.T) {
 	defer cancel()
 	var two, pos string
 	var shownAfter bool
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/"),
-		chromedp.WaitVisible(`#ready`, chromedp.ByID),
-		chromedp.Poll(`!!document.querySelector('style[data-cui-style="ui-selection"], link[data-cui-style="ui-selection"]')`, nil,
+		chromedp.WaitVisible(chromedp.ID(`ready`)),
+		chromedp.Poll[chromedp.Void](`!!document.querySelector('style[data-cui-style="ui-selection"], link[data-cui-style="ui-selection"]')`,
 			chromedp.WithPollingTimeout(5*time.Second)),
 		// The select-all box checks both rows; their changes recount
 		// with it checked too, which must not add it.
-		chromedp.Click(`#all`, chromedp.ByID),
+		chromedp.Click(chromedp.ID(`all`)),
 		// The module's scan (what the kernel runs over inserted markup
 		// and after a navigation) recounts with the select-all box
 		// checked beside both rows.
-		chromedp.Evaluate(`window.__gofastr._moduleScanners.headless(document)`, nil),
-		chromedp.Evaluate(`document.querySelector('.fui-selection__count').textContent.trim()`, &two),
-		chromedp.Evaluate(`getComputedStyle(document.querySelector('.fui-selection__bar')).position`, &pos),
-		chromedp.Click(`.fui-selection__clear`, chromedp.ByQuery),
+		chromedp.Evaluate[chromedp.Void](`window.__gofastr._moduleScanners.headless(document)`),
+		chromedptest.EvalInto(`document.querySelector('.fui-selection__count').textContent.trim()`, &two),
+		chromedptest.EvalInto(`getComputedStyle(document.querySelector('.fui-selection__bar')).position`, &pos),
+		chromedp.Click(chromedp.CSS(`.fui-selection__clear`)),
 		chromedp.Sleep(100*time.Millisecond),
-		chromedp.Evaluate(`document.querySelector('.fui-selection__bar').offsetParent !== null`, &shownAfter),
+		chromedptest.EvalInto(`document.querySelector('.fui-selection__bar').offsetParent !== null`, &shownAfter),
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -119,16 +120,16 @@ func TestE2E_SelectionIgnoresABodyFormsCheckbox(t *testing.T) {
 	defer cancel()
 	var count string
 	var shown, shownWithRow bool
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/"),
-		chromedp.WaitVisible(`#ready`, chromedp.ByID),
-		chromedp.Poll(`!!document.querySelector('style[data-cui-style="ui-selection"], link[data-cui-style="ui-selection"]')`, nil,
+		chromedp.WaitVisible(chromedp.ID(`ready`)),
+		chromedp.Poll[chromedp.Void](`!!document.querySelector('style[data-cui-style="ui-selection"], link[data-cui-style="ui-selection"]')`,
 			chromedp.WithPollingTimeout(5*time.Second)),
-		chromedp.Evaluate(`window.__gofastr._moduleScanners.headless(document)`, nil),
-		chromedp.Evaluate(`document.querySelector('.fui-selection__count').textContent.trim()`, &count),
-		chromedp.Evaluate(`document.querySelector('.fui-selection__bar').offsetParent !== null`, &shown),
-		chromedp.Click(`#r1`, chromedp.ByID),
-		chromedp.Evaluate(`document.querySelector('.fui-selection__bar').offsetParent !== null`, &shownWithRow),
+		chromedp.Evaluate[chromedp.Void](`window.__gofastr._moduleScanners.headless(document)`),
+		chromedptest.EvalInto(`document.querySelector('.fui-selection__count').textContent.trim()`, &count),
+		chromedptest.EvalInto(`document.querySelector('.fui-selection__bar').offsetParent !== null`, &shown),
+		chromedp.Click(chromedp.ID(`r1`)),
+		chromedptest.EvalInto(`document.querySelector('.fui-selection__bar').offsetParent !== null`, &shownWithRow),
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -161,7 +162,7 @@ func TestE2E_SelectionCopiesCheckedRows(t *testing.T) {
 	defer cancel()
 	// Open the tab on the tab's own context: chromedp attaches the target
 	// on the first Run, and a step's shorter context must not own it.
-	if err := chromedp.Run(ctx); err != nil {
+	if err := chromedp.Do(ctx); err != nil {
 		t.Fatal(err)
 	}
 	stub := `(() => {
@@ -182,16 +183,16 @@ func TestE2E_SelectionCopiesCheckedRows(t *testing.T) {
 	// Each step gets its own budget under the tab's, so a step that
 	// stalls still leaves the tab alive to report the page, and each
 	// logs how long it took.
-	step := func(name string, actions ...chromedp.Action) {
+	step := func(name string, actions ...chromedp.Action[chromedp.Void]) {
 		t.Helper()
 		began := time.Now()
 		sctx, scancel := context.WithTimeout(ctx, 15*time.Second)
 		defer scancel()
-		err := chromedp.Run(sctx, actions...)
+		err := chromedp.Do(sctx, actions...)
 		t.Logf("step %s: %v", name, time.Since(began).Round(time.Millisecond))
 		if err != nil {
 			var state string
-			_ = chromedp.Run(ctx, chromedp.Evaluate(`JSON.stringify({mods: Object.keys((window.__gofastr||{}).loadedModules||{}), bar: !!document.querySelector('.fui-selection__bar') && document.querySelector('.fui-selection__bar').offsetParent !== null, copy: (document.querySelector('[data-hui-selection-copy]')||{}).outerHTML, fetched: window.__fetched, toasts: window.__toasts})`, &state))
+			_ = chromedp.Do(ctx, chromedptest.EvalInto(`JSON.stringify({mods: Object.keys((window.__gofastr||{}).loadedModules||{}), bar: !!document.querySelector('.fui-selection__bar') && document.querySelector('.fui-selection__bar').offsetParent !== null, copy: (document.querySelector('[data-hui-selection-copy]')||{}).outerHTML, fetched: window.__fetched, toasts: window.__toasts})`, &state))
 			t.Fatalf("%s: %v\npage: %s", name, err, state)
 		}
 	}
@@ -203,33 +204,33 @@ func TestE2E_SelectionCopiesCheckedRows(t *testing.T) {
 	interval := chromedp.WithPollingInterval(50 * time.Millisecond)
 	step("load",
 		chromedp.Navigate(srv.URL+"/"),
-		chromedp.WaitVisible(`#ready`, chromedp.ByID),
-		chromedp.Poll(`!!document.querySelector('style[data-cui-style="ui-selection"], link[data-cui-style="ui-selection"]')`, nil,
+		chromedp.WaitVisible(chromedp.ID(`ready`)),
+		chromedp.Poll[chromedp.Void](`!!document.querySelector('style[data-cui-style="ui-selection"], link[data-cui-style="ui-selection"]')`,
 			chromedp.WithPollingTimeout(5*time.Second), interval))
 	// Both behaviours must be bound before the stub replaces toast and
 	// before a click: the count module shows the floating bar, and the
 	// copy module owns the click. A fixed sleep raced them on a slow CI
 	// runner.
 	step("modules bound",
-		chromedp.Poll(`!!(window.__gofastr.loadedModules || {})['headless'] && !!(window.__gofastr.loadedModules || {})['headless-selection-copy']`, nil,
+		chromedp.Poll[chromedp.Void](`!!(window.__gofastr.loadedModules || {})['headless'] && !!(window.__gofastr.loadedModules || {})['headless-selection-copy']`,
 			chromedp.WithPollingTimeout(10*time.Second), interval),
-		chromedp.Evaluate(stub, nil))
+		chromedp.Evaluate[chromedp.Void](stub))
 	step("check a row",
-		chromedp.Evaluate(`document.getElementById('r2').click()`, nil),
-		chromedp.Poll(`document.querySelector('[data-hui-selection-copy]').offsetParent !== null`, nil,
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('r2').click()`),
+		chromedp.Poll[chromedp.Void](`document.querySelector('[data-hui-selection-copy]').offsetParent !== null`,
 			chromedp.WithPollingTimeout(5*time.Second), interval))
 	step("copy",
-		chromedp.Evaluate(`document.querySelector('[data-hui-selection-copy]').click()`, nil),
-		chromedp.Poll(`window.__toasts.length > 0`, nil, chromedp.WithPollingTimeout(5*time.Second), interval))
+		chromedp.Evaluate[chromedp.Void](`document.querySelector('[data-hui-selection-copy]').click()`),
+		chromedp.Poll[chromedp.Void](`window.__toasts.length > 0`, chromedp.WithPollingTimeout(5*time.Second), interval))
 	step("read the copy",
-		chromedp.Evaluate(`window.__fetched`, &fetched),
-		chromedp.Evaluate(`window.__clip`, &clip),
-		chromedp.Evaluate(`window.__toasts[0].title`, &toast))
+		chromedptest.EvalInto(`window.__fetched`, &fetched),
+		chromedptest.EvalInto(`window.__clip`, &clip),
+		chromedptest.EvalInto(`window.__toasts[0].title`, &toast))
 	step("copy from another origin",
-		chromedp.Evaluate(`document.querySelector('[data-hui-selection-copy]').setAttribute('data-hui-selection-copy', 'https://evil.example/x.csv'); window.__fetched = []`, nil),
-		chromedp.Evaluate(`document.querySelector('[data-hui-selection-copy]').click()`, nil),
+		chromedp.Evaluate[chromedp.Void](`document.querySelector('[data-hui-selection-copy]').setAttribute('data-hui-selection-copy', 'https://evil.example/x.csv'); window.__fetched = []`),
+		chromedp.Evaluate[chromedp.Void](`document.querySelector('[data-hui-selection-copy]').click()`),
 		chromedp.Sleep(200*time.Millisecond),
-		chromedp.Evaluate(`window.__fetched.length`, &crossFetched))
+		chromedptest.EvalInto(`window.__fetched.length`, &crossFetched))
 	if len(fetched) != 1 || !strings.HasSuffix(fetched[0], "/api/apps/_export.csv?_id=r2") {
 		t.Errorf("fetched %v, want the export route with _id=r2 alone", fetched)
 	}

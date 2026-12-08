@@ -5,13 +5,13 @@ package auth
 import (
 	"context"
 	"fmt"
-	"net"
 	"net/http"
 	"slices"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/chromedp/cdproto/cdp"
 	"github.com/chromedp/cdproto/network"
 	"github.com/chromedp/chromedp"
 
@@ -24,31 +24,46 @@ import (
 // password manager to drop it, and the autofill field gains the
 // webauthn token without blocking a button sign-in.
 func TestPasskeyBrowserManageAndReauth(t *testing.T) {
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	port := ln.Addr().(*net.TCPAddr).Port
-	origin := fmt.Sprintf("http://localhost:%d", port)
-	f := newPasskeyFixtureFor(t, "localhost", origin)
+	ln, origin := listenLocalhost(t)
+	l := &manageLab{origin: origin, f: newPasskeyFixtureFor(t, "localhost", origin)}
+	serveOn(t, ln, CSRF()(l.mux(t)))
 
-	var mu sync.Mutex
-	var redeemed []error
+	l.ctx = chromedptest.Context(t)
+	enableVirtualAuthenticator(t, l.ctx)
+
+	cred := l.addKeepsTransport(t)
+	l.secondAddIsRefused(t)
+
+	// The step-up below uses the passkey this test registered moments
+	// earlier: from here only the predate rule applies, so it signs in
+	// again first. (With the age rule on, the second add above ran before
+	// the account's gate applied and met the browser's own refusal.)
+	l.f.pk.config.ReauthMinAge = 0
+
+	l.renameThenStepUp(t, cred)
+	l.unknownCredentialIsDropped(t, cred)
+}
+
+// manageLab is the served management page and the tab that drives it.
+type manageLab struct {
+	ctx    context.Context
+	origin string
+	f      *passkeyFixture
+
+	mu       sync.Mutex
+	redeemed []error
+}
+
+func (l *manageLab) mux(t *testing.T) *http.ServeMux {
+	f := l.f
 	mux := http.NewServeMux()
 	mux.Handle("/auth/", f.r)
-	mux.HandleFunc("/passkey.js", func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "text/javascript")
-		fmt.Fprint(w, passkeyJS)
-	})
-	mux.HandleFunc("/passkey-manage.js", func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "text/javascript")
-		fmt.Fprint(w, passkeyManageJS)
-	})
+	handlePasskeyScripts(mux)
 	mux.HandleFunc("POST /sensitive", func(w http.ResponseWriter, r *http.Request) {
 		err := f.pk.RedeemReauthProof(r, r.FormValue(PasskeyReauthField))
-		mu.Lock()
-		redeemed = append(redeemed, err)
-		mu.Unlock()
+		l.mu.Lock()
+		l.redeemed = append(l.redeemed, err)
+		l.mu.Unlock()
 		fmt.Fprint(w, "<!doctype html><p id=done>done</p>")
 	})
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
@@ -85,107 +100,105 @@ for (const k of ['signalUnknownCredential', 'signalAllAcceptedCredentials', 'sig
 <div data-passkey-list="/auth"></div>
 <script src="/passkey.js"></script><script src="/passkey-manage.js"></script>`, CSRFToken(r), id, autofill)
 	})
-	srv := &http.Server{Handler: CSRF()(mux)}
-	go func() { _ = srv.Serve(ln) }()
-	t.Cleanup(func() { _ = srv.Close() })
+	return mux
+}
 
-	ctx := chromedptest.Context(t)
-	enableVirtualAuthenticator(t, ctx)
-	wait := func(expr string) chromedp.Action {
-		return chromedp.Poll(expr, nil, chromedp.WithPollingTimeout(10*time.Second))
-	}
+// fail stops the test at step, with the toasts the page showed.
+func (l *manageLab) fail(t *testing.T, step string, err error) {
+	t.Helper()
 	var toasts []string
-	fail := func(step string, err error) {
-		t.Helper()
-		_ = chromedp.Run(ctx, chromedp.Evaluate(`window.toasts`, &toasts))
-		t.Fatalf("%s: %v (toasts %v)", step, err, toasts)
-	}
+	_ = chromedp.Do(l.ctx, chromedptest.EvalInto(`window.toasts`, &toasts))
+	t.Fatalf("%s: %v (toasts %v)", step, err, toasts)
+}
 
-	// Add, and the store keeps the transport Chrome reported.
-	if err := chromedp.Run(ctx,
-		chromedp.Navigate(origin+"/?as=alice"),
-		wait(`!!window.__gofastr.loadedModules.passkey && !document.getElementById('add').hidden`),
-		chromedp.Click(`#add`, chromedp.ByQuery),
-		wait(`window.navs.length === 1`),
+// Add, and the store keeps the transport Chrome reported.
+func (l *manageLab) addKeepsTransport(t *testing.T) PasskeyCredential {
+	if err := chromedp.Do(l.ctx,
+		chromedp.Navigate(l.origin+"/?as=alice"),
+		passkeyWait(`!!window.__gofastr.loadedModules.passkey && !document.getElementById('add').hidden`),
+		chromedp.Click(chromedp.CSS(`#add`)),
+		passkeyWait(`window.navs.length === 1`),
 	); err != nil {
-		fail("register", err)
+		l.fail(t, "register", err)
 	}
-	creds, _ := f.pk.store.ListPasskeys(context.Background(), "u-alice")
+	creds, _ := l.f.pk.store.ListPasskeys(context.Background(), "u-alice")
 	if len(creds) != 1 || !slices.Contains(creds[0].Transports, "internal") {
 		t.Fatalf("after register: %+v; want one passkey with transport internal", creds)
 	}
+	return creds[0]
+}
 
-	// A second add from the same authenticator matches excludeCredentials;
-	// the browser's InvalidStateError gets its own message.
-	if err := chromedp.Run(ctx,
-		chromedp.Navigate(origin+"/"),
-		wait(`!!window.__gofastr.loadedModules.passkey && !document.getElementById('add').hidden`),
-		chromedp.Click(`#add`, chromedp.ByQuery),
-		wait(`window.toasts.length === 1`),
-		chromedp.Evaluate(`window.toasts`, &toasts),
+// A second add from the same authenticator matches excludeCredentials;
+// the browser's InvalidStateError gets its own message.
+func (l *manageLab) secondAddIsRefused(t *testing.T) {
+	var toasts []string
+	if err := chromedp.Do(l.ctx,
+		chromedp.Navigate(l.origin+"/"),
+		passkeyWait(`!!window.__gofastr.loadedModules.passkey && !document.getElementById('add').hidden`),
+		chromedp.Click(chromedp.CSS(`#add`)),
+		passkeyWait(`window.toasts.length === 1`),
+		chromedptest.EvalInto(`window.toasts`, &toasts),
 	); err != nil {
-		fail("second register", err)
+		l.fail(t, "second register", err)
 	}
 	if len(toasts) != 1 || toasts[0] != "This device already holds a passkey for this account" {
 		t.Errorf("second add toasts %v, want the already-registered message", toasts)
 	}
+}
 
-	// The step-up below uses the passkey this test registered moments
-	// earlier: from here only the predate rule applies, so it signs in
-	// again first. (With the age rule on, the second add above ran before
-	// the account's gate applied and met the browser's own refusal.)
-	f.pk.config.ReauthMinAge = 0
-
-	// Rename, then step up: the form posts a proof the handler spends.
+// Rename, then step up: the form posts a proof the handler spends.
+func (l *manageLab) renameThenStepUp(t *testing.T, cred PasskeyCredential) {
 	var listSignals int
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(l.ctx,
 		// Stores keep whole seconds: the new session must start in a
 		// later second than the passkey for the passkey to predate it.
 		chromedp.Sleep(1100*time.Millisecond),
-		chromedp.Navigate(origin+"/?as=alice"),
-		wait(`!!window.__gofastr.loadedModules.passkey && !document.getElementById('ren').hidden`),
+		chromedp.Navigate(l.origin+"/?as=alice"),
+		passkeyWait(`!!window.__gofastr.loadedModules.passkey && !document.getElementById('ren').hidden`),
 		// The page's list told the password manager what is current.
-		wait(`window.signals.some(s => s[0] === 'signalAllAcceptedCredentials')`),
-		chromedp.Evaluate(`window.signals.filter(s => s[0] === 'signalAllAcceptedCredentials' && s[1].allAcceptedCredentialIds.length === 1).length`, &listSignals),
-		chromedp.SetValue(`[data-passkey-name]`, "Work laptop", chromedp.ByQuery),
-		chromedp.Click(`#ren`, chromedp.ByQuery),
-		wait(`window.navs.length === 1`),
-		chromedp.Click(`#re`, chromedp.ByQuery),
-		chromedp.WaitReady(`#done`, chromedp.ByQuery),
+		passkeyWait(`window.signals.some(s => s[0] === 'signalAllAcceptedCredentials')`),
+		chromedptest.EvalInto(`window.signals.filter(s => s[0] === 'signalAllAcceptedCredentials' && s[1].allAcceptedCredentialIds.length === 1).length`, &listSignals),
+		chromedp.SetValue(chromedp.CSS(`[data-passkey-name]`), "Work laptop"),
+		chromedp.Click(chromedp.CSS(`#ren`)),
+		passkeyWait(`window.navs.length === 1`),
+		chromedp.Click(chromedp.CSS(`#re`)),
+		chromedp.WaitReady(chromedp.CSS(`#done`)),
 	); err != nil {
-		fail("rename and reauth", err)
+		l.fail(t, "rename and reauth", err)
 	}
 	if listSignals == 0 {
 		t.Error("the list did not signal the account's accepted passkeys")
 	}
-	if c, _ := f.pk.store.GetPasskey(context.Background(), creds[0].ID); c.Name != "Work laptop" {
+	if c, _ := l.f.pk.store.GetPasskey(context.Background(), cred.ID); c.Name != "Work laptop" {
 		t.Errorf("after rename: %q", c.Name)
 	}
-	mu.Lock()
-	if len(redeemed) != 1 || redeemed[0] != nil {
-		t.Errorf("the step-up form's proof: %v, want one accepted", redeemed)
+	l.mu.Lock()
+	if len(l.redeemed) != 1 || l.redeemed[0] != nil {
+		t.Errorf("the step-up form's proof: %v, want one accepted", l.redeemed)
 	}
-	mu.Unlock()
+	l.mu.Unlock()
+}
 
-	// Removed on the server, still on the device: a sign-in answers 404
-	// and the module tells the password manager to drop it. The autofill
-	// field's own request waits meanwhile and must not block the button.
-	if _, err := f.pk.store.DeletePasskey(context.Background(), "u-alice", creds[0].ID); err != nil {
+// Removed on the server, still on the device: a sign-in answers 404
+// and the module tells the password manager to drop it. The autofill
+// field's own request waits meanwhile and must not block the button.
+func (l *manageLab) unknownCredentialIsDropped(t *testing.T, cred PasskeyCredential) {
+	if _, err := l.f.pk.store.DeletePasskey(context.Background(), "u-alice", cred.ID); err != nil {
 		t.Fatal(err)
 	}
 	var ac string
 	var unknown []any
-	if err := chromedp.Run(ctx,
-		network.ClearBrowserCookies(),
-		chromedp.Navigate(origin+"/?autofill=1"),
-		wait(`!!window.__gofastr.loadedModules.passkey && !document.getElementById('in').hidden`),
-		wait(`document.getElementById('who').autocomplete.includes('webauthn')`),
-		chromedp.AttributeValue(`#who`, "autocomplete", &ac, nil, chromedp.ByQuery),
-		chromedp.Click(`#in`, chromedp.ByQuery),
-		wait(`window.signals.some(s => s[0] === 'signalUnknownCredential')`),
-		chromedp.Evaluate(`window.signals.filter(s => s[0] === 'signalUnknownCredential').map(s => s[1].credentialId)`, &unknown),
+	if err := chromedp.Do(l.ctx,
+		chromedptest.Send(network.ClearBrowserCookies, cdp.Empty{}),
+		chromedp.Navigate(l.origin+"/?autofill=1"),
+		passkeyWait(`!!window.__gofastr.loadedModules.passkey && !document.getElementById('in').hidden`),
+		passkeyWait(`document.getElementById('who').autocomplete.includes('webauthn')`),
+		chromedptest.AttrInto(&ac, chromedp.AttributeValue(chromedp.CSS(`#who`), "autocomplete")),
+		chromedp.Click(chromedp.CSS(`#in`)),
+		passkeyWait(`window.signals.some(s => s[0] === 'signalUnknownCredential')`),
+		chromedptest.EvalInto(`window.signals.filter(s => s[0] === 'signalUnknownCredential').map(s => s[1].credentialId)`, &unknown),
 	); err != nil {
-		fail("unknown credential", err)
+		l.fail(t, "unknown credential", err)
 	}
 	if ac != "username webauthn" {
 		t.Errorf("autofill field autocomplete = %q, want %q", ac, "username webauthn")
@@ -193,7 +206,7 @@ for (const k of ['signalUnknownCredential', 'signalAllAcceptedCredentials', 'sig
 	// Chrome's virtual authenticator answers the autofill request too, so
 	// it may report the same passkey more than once; every report must
 	// name it.
-	if len(unknown) == 0 || slices.ContainsFunc(unknown, func(id any) bool { return id != PasskeyID(creds[0].ID) }) {
-		t.Errorf("signalUnknownCredential ids %v, want only %s", unknown, PasskeyID(creds[0].ID))
+	if len(unknown) == 0 || slices.ContainsFunc(unknown, func(id any) bool { return id != PasskeyID(cred.ID) }) {
+		t.Errorf("signalUnknownCredential ids %v, want only %s", unknown, PasskeyID(cred.ID))
 	}
 }

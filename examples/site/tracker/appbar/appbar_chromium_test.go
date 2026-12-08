@@ -75,11 +75,11 @@ Toggle:r(h+' .fui-theme-toggle'),Menu:r(h+' .fui-sidebar__hamburger')})})()`
 	at := func(width int64) geometry {
 		t.Helper()
 		var raw string
-		if err := chromedp.Run(ctx,
+		if err := chromedp.Do(ctx,
 			chromedp.EmulateViewport(width, 800),
 			chromedp.Navigate(srv.URL+"/"),
-			chromedp.Poll(`!!window.__gofastr`, nil),
-			chromedp.Evaluate(measure, &raw),
+			chromedp.Poll[chromedp.Void](`!!window.__gofastr`),
+			chromedptest.EvalInto(measure, &raw),
 		); err != nil {
 			t.Fatalf("chromedp at %d: %v", width, err)
 		}

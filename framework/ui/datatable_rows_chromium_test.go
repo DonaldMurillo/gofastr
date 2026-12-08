@@ -13,6 +13,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/ui"
 	"github.com/DonaldMurillo/gofastr/framework/ui/theme"
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 )
 
 // On a phone a rows-mode table is a list of two-line rows: the title
@@ -76,46 +77,15 @@ func TestDataTableRowsOnPhone(t *testing.T) {
 
 	phone := moduleTestCtxURL(t, srv.URL, chromedp.EmulateViewport(375, 812), prefersScheme("light"))
 	var png []byte
-	if err := chromedp.Run(phone, chromedp.FullScreenshot(&png, 100)); err == nil {
+	if err := chromedp.Do(phone, chromedptest.Into(&png, chromedp.FullScreenshot(100))); err == nil {
 		_ = os.WriteFile(filepath.Join(t.ArtifactDir(), "rows.png"), png, 0o600)
 	}
 	var got map[string]any
-	if err := chromedp.Run(phone, chromedp.Evaluate(geom, &got)); err != nil {
-		t.Fatalf("geometry: %v", err)
-	}
-	f := func(k string) float64 { v, _ := got[k].(float64); return v }
-	if got["theadHidden"] != true {
-		t.Fatalf("the header row shows on a phone: %v", got)
-	}
-	if f("wide") > 1 {
-		t.Errorf("the phone rows scroll %vpx sideways", f("wide"))
-	}
-	if got["coShown"] == true {
-		t.Errorf("an unslotted column is drawn on a phone")
-	}
-	if f("subTop") < f("titleBottom")-1 || f("subLeft")-f("titleLeft") > 1 || f("titleLeft")-f("subLeft") > 1 {
-		t.Errorf("the subtitle is not under the title: %v", got)
-	}
-	if f("selWidth") < 12 || got["selClipped"] == true {
-		t.Errorf("the selection box is clipped on a phone: %v", got)
-	}
-	if f("titleLeft") < f("selRight") {
-		t.Errorf("the selection box is not before the title: %v", got)
-	}
-	if f("metaLeft") < f("titleRight") {
-		t.Errorf("the meta is not after the title: %v", got)
-	}
-	if f("detailTop") < f("metaBottom")-1 {
-		t.Errorf("the detail is not under the meta: %v", got)
-	}
-	if f("menuLeft") < f("detailRight") {
-		t.Errorf("the row menu is not at the end: %v", got)
-	}
+	chromedptest.MustDof(t, phone, "geometry", chromedptest.EvalInto(geom, &got))
+	checkPhoneRows(t, got)
 
 	desk := moduleTestCtxURL(t, srv.URL, chromedp.EmulateViewport(1280, 800), prefersScheme("light"))
-	if err := chromedp.Run(desk, chromedp.Evaluate(geom, &got)); err != nil {
-		t.Fatalf("geometry: %v", err)
-	}
+	chromedptest.MustDof(t, desk, "geometry", chromedptest.EvalInto(geom, &got))
 	if got["theadHidden"] == true || got["coShown"] != true {
 		t.Errorf("a wide rows-mode table is not a table: %v", got)
 	}
@@ -144,7 +114,7 @@ func TestDataTableTruncatedColumn(t *testing.T) {
 	srv := themeTestPageWithHead(t, head, `<div id="t" style="inline-size: 900px">`+string(table)+`</div>`)
 	ctx := moduleTestCtxURL(t, srv.URL, chromedp.EmulateViewport(1280, 800), prefersScheme("light"))
 	var got map[string]any
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`(() => {
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(`(() => {
 		const td = document.querySelector("#t td.is-truncate");
 		const sc = document.querySelector("#t .fui-data-table__scroll");
 		return {w: td.getBoundingClientRect().width, cut: td.scrollWidth > td.clientWidth, h: td.getBoundingClientRect().height, wide: sc.scrollWidth - sc.clientWidth};
@@ -201,7 +171,7 @@ func TestDataTableRowsNarrowKeepTitle(t *testing.T) {
 	srv := themeTestPageWithHead(t, head, `<div id="t" style="padding-inline: 24px">`+string(table)+`</div>`)
 	ctx := moduleTestCtxURL(t, srv.URL, chromedp.EmulateViewport(320, 720), prefersScheme("light"))
 	var got map[string]any
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`(() => {
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(`(() => {
 		const cell = id => document.getElementById(id).closest("td");
 		const box = id => document.getElementById(id).getBoundingClientRect();
 		const sc = document.querySelector("#t .fui-data-table__scroll");
@@ -270,7 +240,7 @@ func TestDataTableRowsFitCellsKeepTheirContent(t *testing.T) {
 		srv := themeTestPageWithHead(t, head, `<div id="t">`+string(table)+`</div>`)
 		ctx := moduleTestCtxURL(t, srv.URL, chromedp.EmulateViewport(width, 720), prefersScheme("light"))
 		var cut []string
-		if err := chromedp.Run(ctx, chromedp.Evaluate(`["meta", "detail", "sub"].filter(id => {
+		if err := chromedp.Do(ctx, chromedptest.EvalInto(`["meta", "detail", "sub"].filter(id => {
 			const e = document.getElementById(id), td = e.closest("td");
 			return td.scrollWidth > td.clientWidth + 0.5 || td.getBoundingClientRect().width < e.scrollWidth - 0.5;
 		})`, &cut)); err != nil {
@@ -279,5 +249,40 @@ func TestDataTableRowsFitCellsKeepTheirContent(t *testing.T) {
 		if len(cut) > 0 {
 			t.Errorf("at %dpx these Fit cells are cut: %v", width, cut)
 		}
+	}
+}
+
+// checkPhoneRows checks a rows-mode table's geometry on a phone: no
+// header row or sideways scroll, unslotted columns hidden, and each
+// slotted cell where its slot puts it.
+func checkPhoneRows(t *testing.T, got map[string]any) {
+	t.Helper()
+	f := func(k string) float64 { v, _ := got[k].(float64); return v }
+	if got["theadHidden"] != true {
+		t.Fatalf("the header row shows on a phone: %v", got)
+	}
+	if f("wide") > 1 {
+		t.Errorf("the phone rows scroll %vpx sideways", f("wide"))
+	}
+	if got["coShown"] == true {
+		t.Errorf("an unslotted column is drawn on a phone")
+	}
+	if f("subTop") < f("titleBottom")-1 || f("subLeft")-f("titleLeft") > 1 || f("titleLeft")-f("subLeft") > 1 {
+		t.Errorf("the subtitle is not under the title: %v", got)
+	}
+	if f("selWidth") < 12 || got["selClipped"] == true {
+		t.Errorf("the selection box is clipped on a phone: %v", got)
+	}
+	if f("titleLeft") < f("selRight") {
+		t.Errorf("the selection box is not before the title: %v", got)
+	}
+	if f("metaLeft") < f("titleRight") {
+		t.Errorf("the meta is not after the title: %v", got)
+	}
+	if f("detailTop") < f("metaBottom")-1 {
+		t.Errorf("the detail is not under the meta: %v", got)
+	}
+	if f("menuLeft") < f("detailRight") {
+		t.Errorf("the row menu is not at the end: %v", got)
 	}
 }

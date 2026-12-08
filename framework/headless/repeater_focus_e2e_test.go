@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/DonaldMurillo/gofastr/core/render"
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 	"github.com/chromedp/chromedp"
 )
 
@@ -35,7 +36,7 @@ func TestRepeaterLastRemovalFocusesPreviousRow(t *testing.T) {
 func TestRepeaterCanFocusTransparentControl(t *testing.T) {
 	ctx := testRepeaterFocus(t, render.Tag("input", map[string]string{"data-focus-opacity": "", "data-focus-target": ""}), false, false)
 	var transparent bool
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`document.activeElement.hasAttribute('data-focus-opacity') && getComputedStyle(document.activeElement).opacity === '0'`, &transparent)); err != nil {
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(`document.activeElement.hasAttribute('data-focus-opacity') && getComputedStyle(document.activeElement).opacity === '0'`, &transparent)); err != nil {
 		t.Fatal(err)
 	}
 	if !transparent {
@@ -80,7 +81,7 @@ func testRepeaterFocus(t *testing.T, blocked render.HTML, fallback, removeLast b
 	if removeLast {
 		remove = `Array.from(document.querySelectorAll('[data-hui-repeater-action="remove"]')).at(-1)`
 	}
-	if err := chromedp.Run(ctx, chromedp.Evaluate(remove+`.click()`, nil)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](remove+`.click()`)); err != nil {
 		t.Fatal(err)
 	}
 	target := `document.activeElement.hasAttribute('data-focus-target')`

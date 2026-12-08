@@ -25,7 +25,7 @@ func TestBridgeScriptsIgnoreChildFrames(t *testing.T) {
 		Main, Child bool
 		Loads       int
 	}
-	if err := chromedp.Run(ctx, chromedp.Navigate(server.URL), chromedp.Poll(`document.querySelector('iframe').contentWindow.document.readyState === 'complete'`, nil), chromedp.Evaluate(`({Main:!!window.__gofastr_desktop,Child:!!frames[0].__gofastr_desktop,Loads:frames[0].loads})`, &result)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Navigate(server.URL), chromedp.Poll[chromedp.Void](`document.querySelector('iframe').contentWindow.document.readyState === 'complete'`), chromedptest.EvalInto(`({Main:!!window.__gofastr_desktop,Child:!!frames[0].__gofastr_desktop,Loads:frames[0].loads})`, &result)); err != nil {
 		t.Fatal(err)
 	}
 	if !result.Main || result.Child || result.Loads != 0 {

@@ -82,19 +82,19 @@ func TestSupersededLoadingWaitClearsItsMarks(t *testing.T) {
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
 	var busy []string
 	var loaded bool
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/x"),
-		chromedp.WaitVisible(`#goY`, chromedp.ByID),
+		chromedp.WaitVisible(chromedp.ID(`goY`)),
 		// The envelope module first, alone: the loading module it starts
 		// at evaluation then arrives 1.5s later.
-		chromedp.Evaluate(`window.__gofastr.loadModule('envelope')`, nil),
-		chromedp.Poll(`!!window.__gofastr._navHooks.envelope`, new(bool), chromedp.WithPollingTimeout(5*time.Second)),
-		chromedp.Click(`#goY`, chromedp.ByID), // marks #inner, waits on the loading module
-		chromedp.Poll(`document.getElementById('inner').getAttribute('aria-busy') === 'true'`, new(bool), chromedp.WithPollingTimeout(5*time.Second)),
-		chromedp.Click(`#goZ`, chromedp.ByID), // supersedes; its answer fails
+		chromedp.Evaluate[chromedp.Void](`window.__gofastr.loadModule('envelope')`),
+		chromedptest.PollInto(`!!window.__gofastr._navHooks.envelope`, new(bool), chromedp.WithPollingTimeout(5*time.Second)),
+		chromedp.Click(chromedp.ID(`goY`)), // marks #inner, waits on the loading module
+		chromedptest.PollInto(`document.getElementById('inner').getAttribute('aria-busy') === 'true'`, new(bool), chromedp.WithPollingTimeout(5*time.Second)),
+		chromedp.Click(chromedp.ID(`goZ`)), // supersedes; its answer fails
 		chromedp.Sleep(2500*time.Millisecond),
-		chromedp.Evaluate(`!!window.__gofastr._navHooks.loading`, &loaded),
-		chromedp.Evaluate(`[...document.querySelectorAll('[aria-busy="true"]')].map((e) => e.id || e.tagName)`, &busy),
+		chromedptest.EvalInto(`!!window.__gofastr._navHooks.loading`, &loaded),
+		chromedptest.EvalInto(`[...document.querySelectorAll('[aria-busy="true"]')].map((e) => e.id || e.tagName)`, &busy),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}

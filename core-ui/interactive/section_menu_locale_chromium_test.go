@@ -21,10 +21,10 @@ func TestMenuFilterKeepsLocaleDigits(t *testing.T) {
 	body := `<script>document.documentElement.lang = 'ar-EG';</script>` + SectionMenu(cfg).String()
 	ctx := chromedptest.Context(t)
 	var filtered, cleared string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(menuPage(t, body, true)),
-		chromedp.Evaluate(`(() => { const input = document.querySelector('.cui-section-menu__filter-input'); input.value = 'Alpha'; input.dispatchEvent(new Event('input')); return document.querySelector('.cui-section-menu__count').textContent; })()`, &filtered),
-		chromedp.Evaluate(`(() => { const input = document.querySelector('.cui-section-menu__filter-input'); input.value = ''; input.dispatchEvent(new Event('input')); return document.querySelector('.cui-section-menu__count').textContent; })()`, &cleared),
+		chromedptest.EvalInto(`(() => { const input = document.querySelector('.cui-section-menu__filter-input'); input.value = 'Alpha'; input.dispatchEvent(new Event('input')); return document.querySelector('.cui-section-menu__count').textContent; })()`, &filtered),
+		chromedptest.EvalInto(`(() => { const input = document.querySelector('.cui-section-menu__filter-input'); input.value = ''; input.dispatchEvent(new Event('input')); return document.querySelector('.cui-section-menu__count').textContent; })()`, &cleared),
 	); err != nil {
 		t.Fatal(err)
 	}

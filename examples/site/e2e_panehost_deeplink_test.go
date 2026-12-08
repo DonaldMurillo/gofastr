@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 	"github.com/chromedp/chromedp"
 )
 
@@ -130,7 +131,7 @@ func TestWorkspaceDeepLinkRoundTrip(t *testing.T) {
 	var openState, backState, fwdState bool
 	var detailAfterFwd, paramAfterTertiary string
 
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/examples/workspace"),
 		pageReady(),
 		chromedp.WaitVisible(`button[data-hui-pane-key="4021"]`),
@@ -138,36 +139,36 @@ func TestWorkspaceDeepLinkRoundTrip(t *testing.T) {
 		// Open: pane shows and the URL records which one. The row's RPC
 		// fills the detail region; it lands before the next step so it
 		// cannot race the Back below.
-		chromedp.Evaluate(row+`.click()`, nil),
+		chromedp.Evaluate[chromedp.Void](row+`.click()`),
 		waitFor(paneParam+` === 'secondary:4021' && `+secOpen+` && `+detail+`.includes('SSO login')`),
 		pageReady(),
-		chromedp.Evaluate(paneParam, &afterOpen),
-		chromedp.Evaluate(secOpen, &openState),
+		chromedptest.EvalInto(paneParam, &afterOpen),
+		chromedptest.EvalInto(secOpen, &openState),
 
 		// The customer pane carries no key, so it must not disturb the
 		// ticket's deep link.
-		chromedp.Evaluate(`document.querySelector('[data-hui-pane-open-control="tertiary"]').click()`, nil),
+		chromedp.Evaluate[chromedp.Void](`document.querySelector('[data-hui-pane-open-control="tertiary"]').click()`),
 		// The URL write happens synchronously inside the open, so once
 		// the tertiary pane shows, any URL change it made is visible.
 		waitFor(terOpen),
 		pageReady(),
-		chromedp.Evaluate(paneParam, &paramAfterTertiary),
+		chromedptest.EvalInto(paneParam, &paramAfterTertiary),
 
 		// Back closes.
-		chromedp.Evaluate(`history.back()`, nil),
+		chromedp.Evaluate[chromedp.Void](`history.back()`),
 		waitFor(`!`+paneParam+` && !(`+secOpen+`)`),
 		pageReady(),
-		chromedp.Evaluate(paneParam, &afterBack),
-		chromedp.Evaluate(secOpen, &backState),
+		chromedptest.EvalInto(paneParam, &afterBack),
+		chromedptest.EvalInto(secOpen, &backState),
 
 		// Forward reopens, and refills, which is the part a naive
 		// implementation gets wrong (column back, content blank).
-		chromedp.Evaluate(`history.forward()`, nil),
+		chromedp.Evaluate[chromedp.Void](`history.forward()`),
 		waitFor(paneParam+` === 'secondary:4021' && `+secOpen+` && `+detail+`.includes('SSO login')`),
 		pageReady(),
-		chromedp.Evaluate(paneParam, &afterFwd),
-		chromedp.Evaluate(secOpen, &fwdState),
-		chromedp.Evaluate(detail, &detailAfterFwd),
+		chromedptest.EvalInto(paneParam, &afterFwd),
+		chromedptest.EvalInto(secOpen, &fwdState),
+		chromedptest.EvalInto(detail, &detailAfterFwd),
 	); err != nil {
 		t.Fatal(err)
 	}

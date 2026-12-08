@@ -80,20 +80,20 @@ func queryNavKeepsScroll(t *testing.T, envelope bool) {
 	var heading string
 	var loaded bool
 	var sortY, awayY float64
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/list"),
-		chromedp.WaitVisible(`#list`, chromedp.ByID),
-		chromedp.Evaluate(`window.scrollTo(0, 1200)`, nil),
+		chromedp.WaitVisible(chromedp.ID(`list`)),
+		chromedp.Evaluate[chromedp.Void](`window.scrollTo(0, 1200)`),
 		chromedp.Sleep(250*time.Millisecond),
-		chromedp.Click(`#sort`, chromedp.ByID),
-		chromedp.WaitVisible(`#list`, chromedp.ByID),
+		chromedp.Click(chromedp.ID(`sort`)),
+		chromedp.WaitVisible(chromedp.ID(`list`)),
 		chromedp.Sleep(400*time.Millisecond),
-		chromedp.Text(`#list`, &heading, chromedp.ByID),
-		chromedp.Evaluate(`!!window.__gofastr._navHooks.envelope`, &loaded),
-		chromedp.Evaluate(`window.scrollY`, &sortY),
-		chromedp.Click(`#away`, chromedp.ByID),
+		chromedptest.Into(&heading, chromedp.Text(chromedp.ID(`list`))),
+		chromedptest.EvalInto(`!!window.__gofastr._navHooks.envelope`, &loaded),
+		chromedptest.EvalInto(`window.scrollY`, &sortY),
+		chromedp.Click(chromedp.ID(`away`)),
 		chromedp.Sleep(400*time.Millisecond),
-		chromedp.Evaluate(`window.scrollY`, &awayY),
+		chromedptest.EvalInto(`window.scrollY`, &awayY),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}

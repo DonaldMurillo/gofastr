@@ -2,6 +2,7 @@ package headless
 
 import (
 	"fmt"
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 	"net/http"
 	"testing"
 
@@ -30,7 +31,7 @@ func TestBackToTopThresholdTracksPage(t *testing.T) {
 		path string
 		want int
 	}{{"/next", 370}, {"/empty", 0}} {
-		if err := chromedp.Run(ctx, chromedp.Evaluate(`window.__gofastr.navigate('`+next.path+`')`, nil)); err != nil {
+		if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`window.__gofastr.navigate('`+next.path+`')`)); err != nil {
 			t.Fatal(err)
 		}
 		if !pollTrue(ctx, fmt.Sprintf(`location.pathname === %q && document.getElementById('cui-backtotop-sentinel').style.height === '%dpx'`, next.path, next.want)) {
@@ -42,25 +43,25 @@ func TestBackToTopThresholdTracksPage(t *testing.T) {
 func TestBackToTopRemovalLowersThreshold(t *testing.T) {
 	for _, thresholds := range [][2]int{{100, 800}, {170, 640}} {
 		t.Run(fmt.Sprint(thresholds), func(t *testing.T) {
-			page := fmt.Sprintf(`<a href="#" data-hui-back-to-top data-hui-back-to-top-threshold="%d">Top</a>
-				<div data-cui-signal="threshold" data-cui-signal-mode="html"><a href="#" data-hui-back-to-top data-hui-back-to-top-threshold="%d">Top</a></div>`, thresholds[0], thresholds[1])
-			ctx := behaviorPage(t, startBehaviorServer(t, page))
-			if !pollTrue(ctx, fmt.Sprintf(`document.getElementById('cui-backtotop-sentinel')?.style.height === '%dpx'`, thresholds[1])) {
-				t.Fatal("initial threshold was not armed")
-			}
-			if err := chromedp.Run(ctx, chromedp.Evaluate(`window.__gofastr.setSignal('threshold', '')`, nil)); err != nil {
-				t.Fatal(err)
-			}
-			if !pollTrue(ctx, fmt.Sprintf(`document.getElementById('cui-backtotop-sentinel').style.height === '%dpx'`, thresholds[0])) {
-				t.Fatalf("removal-only island did not lower threshold to %d", thresholds[0])
-			}
-			if err := chromedp.Run(ctx, chromedp.Evaluate(`document.querySelector('[data-hui-back-to-top]').remove()`, nil)); err != nil {
-				t.Fatal(err)
-			}
-			if !pollTrue(ctx, `document.getElementById('cui-backtotop-sentinel').style.height === '0px'`) {
-				t.Fatal("removing the final link did not clear its threshold")
-			}
+			backToTopRemovalLowersThreshold(t, thresholds)
 		})
+	}
+}
+
+func backToTopRemovalLowersThreshold(t *testing.T, thresholds [2]int) {
+	page := fmt.Sprintf(`<a href="#" data-hui-back-to-top data-hui-back-to-top-threshold="%d">Top</a>
+		<div data-cui-signal="threshold" data-cui-signal-mode="html"><a href="#" data-hui-back-to-top data-hui-back-to-top-threshold="%d">Top</a></div>`, thresholds[0], thresholds[1])
+	ctx := behaviorPage(t, startBehaviorServer(t, page))
+	if !pollTrue(ctx, fmt.Sprintf(`document.getElementById('cui-backtotop-sentinel')?.style.height === '%dpx'`, thresholds[1])) {
+		t.Fatal("initial threshold was not armed")
+	}
+	chromedptest.MustDo(t, ctx, chromedp.Evaluate[chromedp.Void](`window.__gofastr.setSignal('threshold', '')`))
+	if !pollTrue(ctx, fmt.Sprintf(`document.getElementById('cui-backtotop-sentinel').style.height === '%dpx'`, thresholds[0])) {
+		t.Fatalf("removal-only island did not lower threshold to %d", thresholds[0])
+	}
+	chromedptest.MustDo(t, ctx, chromedp.Evaluate[chromedp.Void](`document.querySelector('[data-hui-back-to-top]').remove()`))
+	if !pollTrue(ctx, `document.getElementById('cui-backtotop-sentinel').style.height === '0px'`) {
+		t.Fatal("removing the final link did not clear its threshold")
 	}
 }
 
@@ -69,13 +70,13 @@ func TestBackToTopReattachedLinkRearms(t *testing.T) {
 	if !pollTrue(ctx, `document.getElementById('cui-backtotop-sentinel')?.style.height === '800px'`) {
 		t.Fatal("initial threshold was not armed")
 	}
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`window.detachedTop = document.getElementById('high'); window.detachedTop.remove()`, nil)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`window.detachedTop = document.getElementById('high'); window.detachedTop.remove()`)); err != nil {
 		t.Fatal(err)
 	}
 	if !pollTrue(ctx, `document.getElementById('cui-backtotop-sentinel').style.height === '100px'`) {
 		t.Fatal("removing the 800px link did not lower the threshold")
 	}
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`document.querySelector('main').append(window.detachedTop)`, nil)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`document.querySelector('main').append(window.detachedTop)`)); err != nil {
 		t.Fatal(err)
 	}
 	if !pollTrue(ctx, `document.getElementById('cui-backtotop-sentinel').style.height === '800px'`) {

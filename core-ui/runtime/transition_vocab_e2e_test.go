@@ -66,35 +66,25 @@ func TestTransitionPickUsesIncomingVocab(t *testing.T) {
 	t.Cleanup(srv.Close)
 
 	ctx := chromedptest.Context(t)
-	if err := chromedp.Run(ctx, chromedp.Navigate(srv.URL+"/")); err != nil {
-		t.Fatal(err)
-	}
+	chromedptest.MustDo(t, ctx, chromedp.Navigate(srv.URL+"/"))
 	if !pollTrue(ctx, `!!(window.__gofastr.loadedModules && window.__gofastr.loadedModules.transition)`) {
 		t.Fatal("the transition module never loaded on a page with a [data-cui-vt] cell")
 	}
 	read := captureTypes(ctx)
-	if err := chromedp.Run(ctx, chromedp.Click(`#goA`, chromedp.ByQuery)); err != nil {
-		t.Fatalf("click: %v", err)
-	}
+	chromedptest.MustDof(t, ctx, "click", chromedp.Click(chromedp.CSS(`#goA`)))
 	waitTextContent(t, ctx, `#main`, "A")
 	got := read()
 	if len(got) != 1 || strings.Join(got[0], ",") != "forward,slide" {
 		t.Fatalf("transition types = %v, want [[forward slide]]: the pick was gated by the outgoing page's vocabulary", got)
 	}
 	var vt string
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`(history.state && history.state.vt) || ''`, &vt)); err != nil {
-		t.Fatal(err)
-	}
+	chromedptest.MustDo(t, ctx, chromedptest.EvalInto(`(history.state && history.state.vt) || ''`, &vt))
 	if vt != "slide" {
 		t.Fatalf("the entry recorded vt %q, want slide (the Back edge mirrors it)", vt)
 	}
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`window.__gofastr.navigate('/'); true`, nil)); err != nil {
-		t.Fatal(err)
-	}
+	chromedptest.MustDo(t, ctx, chromedp.Evaluate[chromedp.Void](`window.__gofastr.navigate('/'); true`))
 	waitTextExact(t, ctx, `#main`, "HOME")
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`window.__gofastr.navigate('/a'); true`, nil)); err != nil {
-		t.Fatal(err)
-	}
+	chromedptest.MustDo(t, ctx, chromedp.Evaluate[chromedp.Void](`window.__gofastr.navigate('/a'); true`))
 	waitTextExact(t, ctx, `#main`, "A")
 	got = read()
 	if len(got) < 3 || strings.Join(got[len(got)-1], ",") != "forward,slide" {
