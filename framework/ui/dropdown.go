@@ -185,8 +185,8 @@ func dropdownCSS(_ style.Theme) string {
   z-index: var(--z-dropdown, 100);
   top: calc(100% + var(--spacing-sm, 4px));
   box-sizing: border-box;
-  min-inline-size: min(var(--ui-dropdown-min-width, 14rem), calc(100vw - var(--spacing-2xl, 32px)));
-  max-inline-size: min(var(--ui-dropdown-max-width, 28rem), calc(100vw - var(--spacing-2xl, 32px)));
+  min-inline-size: min(var(--ui-dropdown-min-width, 14rem), calc(100vi - var(--spacing-2xl, 32px)));
+  max-inline-size: min(var(--ui-dropdown-max-width, 28rem), calc(100vi - var(--spacing-2xl, 32px)));
   padding: var(--spacing-md, 8px);
   background: var(--color-surface, #FFF);
   color: var(--color-text, #09090B);

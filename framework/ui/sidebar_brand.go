@@ -63,7 +63,7 @@ func sidebarBrandCSS(_ style.Theme) string {
   inline-size: 1px;
   block-size: 1px;
   margin: -1px;
-  overflow: hidden;
+  overflow: clip;
   clip-path: inset(50%);
   white-space: nowrap;
 }

@@ -2752,7 +2752,6 @@
 22 framework/ui/content_row.go ContentRow
 46 framework/ui/copybutton.go CopyButton
 22 framework/ui/css_wellformed_test.go TestRegisteredStylesheetsAreWellFormed
-60 framework/ui/datatable.go DataTable
 20 framework/ui/datatable_variant_test.go TestDataTableEveryAlignAndWidthVariantIsDressed
 50 framework/ui/diffviewer.go DiffViewer
 19 framework/ui/diffviewer.go diffFileHeaders
@@ -2769,7 +2768,6 @@
 17 framework/ui/globalsearch.go GlobalSearch
 17 framework/ui/grid_min_chromium_test.go TestGridMinSetsColumnCount
 32 framework/ui/heatmap.go Heatmap
-16 framework/ui/hero.go Hero
 18 framework/ui/highlight.go classifyWord
 42 framework/ui/highlight.go tokenize
 134 framework/ui/icon_usage_test.go TestSiteAndFrameworkIconNamesAreVendored

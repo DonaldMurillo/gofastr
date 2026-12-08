@@ -23,7 +23,7 @@ func TestWorkbenchRailScrollsIndependently(t *testing.T) {
 	if !strings.Contains(root, "block-size: 100dvh") {
 		t.Fatalf("the shell is not viewport-height, so the rail has nothing to scroll within:\n%s", root)
 	}
-	if !strings.Contains(root, "overflow: hidden") {
+	if !strings.Contains(root, "overflow: clip") {
 		t.Fatalf("the shell scrolls as a page, which defeats the rail's own scroll:\n%s", root)
 	}
 }

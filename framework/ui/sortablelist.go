@@ -172,7 +172,7 @@ func sortablelistCSS(_ style.Theme) string {
   position: absolute;
   width: 1px;
   height: 1px;
-  overflow: hidden;
+  overflow: clip;
   clip-path: inset(50%);
   white-space: nowrap;
 }`

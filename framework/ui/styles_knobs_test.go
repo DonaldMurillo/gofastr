@@ -61,6 +61,10 @@ func TestPressKnobsReachClickables(t *testing.T) {
 		{"menu-trigger", menuCSS(th), `[data-cui-comp="ui-menu"] > summary.fui-menu__trigger:hover`, `[data-cui-comp="ui-menu"] > summary.fui-menu__trigger:active`, "menu-trigger", "var(--shadow-xs)", "box-shadow"},
 	} {
 		hoverT, activeT, hoverS, activeS := pressChain(c.comp, c.rest)
+		if c.comp == "button" {
+			hoverT = strings.Replace(hoverT, "none", "0", 1)
+			activeT = strings.Replace(activeT, "none", "0", 1)
+		}
 		hover := ruleBody(t, c.css, c.hover)
 		active := ruleBody(t, c.css, c.active)
 		for _, w := range []struct{ rule, want string }{

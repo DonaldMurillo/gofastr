@@ -131,7 +131,7 @@ func sheetPillCSS(_ style.Theme) string {
   display: inline-flex;
   align-items: center;
   gap: var(--spacing-md, 8px);
-  max-inline-size: calc(100vw - 2 * var(--spacing-lg, 16px));
+  max-inline-size: calc(100vi - 2 * var(--spacing-lg, 16px));
   box-sizing: border-box;
   cursor: pointer;
   padding-block: calc(var(--spacing-sm, 4px) * 2.25);
@@ -219,7 +219,7 @@ func sheetPillCSS(_ style.Theme) string {
   block-size: 1px;
   margin: -1px;
   padding: 0;
-  overflow: hidden;
+  overflow: clip;
   clip-path: inset(50%);
   white-space: nowrap;
   border: 0;
@@ -358,19 +358,23 @@ func phoneSheetCSS(_ style.Theme) string {
   inline-size: auto;
   max-inline-size: none;
   max-block-size: var(--ui-sheet-max-height, 75vh);
+  max-block-size: var(--ui-sheet-max-height, 75dvh);
   margin: 0;
   box-sizing: border-box;
   overflow-y: auto;
   overscroll-behavior: contain;
   padding: 0 var(--spacing-lg, 16px) calc(var(--spacing-lg, 16px) + env(safe-area-inset-bottom, 0px));
+  padding-inline-start: max(var(--spacing-lg, 16px), var(--fui-safe-inline-start, 0px));
+  padding-inline-end: max(var(--spacing-lg, 16px), var(--fui-safe-inline-end, 0px));
   border: 0;
   border-radius: var(--radii-lg, 10px) var(--radii-lg, 10px) 0 0;
   background: var(--color-surface, #fff);
   box-shadow: var(--shadow-xl, 0 20px 40px rgba(0,0,0,0.2));
   color: var(--color-text, currentColor);
   transition: translate var(--duration-normal, 250ms) var(--easing-ease-out, ease-out),
-    overlay var(--duration-normal, 250ms) allow-discrete,
-    display var(--duration-normal, 250ms) allow-discrete;
+    overlay var(--duration-normal, 250ms),
+    display var(--duration-normal, 250ms);
+    transition-behavior: allow-discrete;
 }
 [data-cui-comp="cui-phone-sheet"] .cui-phone-sheet__sheet:not(:popover-open) { translate: 0 100%; }
 @starting-style {
@@ -392,9 +396,11 @@ func phoneSheetCSS(_ style.Theme) string {
    Without script the sheet hangs where the pinned bar ends. */
 [data-cui-comp="cui-phone-sheet"].cui-phone-sheet--top .cui-phone-sheet__sheet {
   inset: var(--cui-sheet-hang, calc(var(--ui-sticky-top, 0px) + var(--ui-sheet-bar-height, 2.75rem))) 0 auto 0;
-  max-block-size: min(var(--ui-sheet-max-height, 75vh), calc(100dvh - var(--cui-sheet-hang, calc(var(--ui-sticky-top, 0px) + var(--ui-sheet-bar-height, 2.75rem))) - var(--spacing-lg, 16px)));
+  max-block-size: min(var(--ui-sheet-max-height, 75vh), calc(100vh - var(--cui-sheet-hang, calc(var(--ui-sticky-top, 0px) + var(--ui-sheet-bar-height, 2.75rem))) - var(--spacing-lg, 16px)));
+  max-block-size: min(var(--ui-sheet-max-height, 75dvh), calc(100dvh - var(--cui-sheet-hang, calc(var(--ui-sticky-top, 0px) + var(--ui-sheet-bar-height, 2.75rem))) - var(--spacing-lg, 16px)));
   padding-block: var(--spacing-sm, 4px) var(--spacing-lg, 16px);
-  padding-inline: max(var(--spacing-lg, 16px), var(--ui-sheet-bar-bleed, 0px));
+  padding-inline-start: max(var(--spacing-lg, 16px), var(--ui-sheet-bar-bleed, 0px), var(--fui-safe-inline-start, 0px));
+  padding-inline-end: max(var(--spacing-lg, 16px), var(--ui-sheet-bar-bleed, 0px), var(--fui-safe-inline-end, 0px));
   border-radius: 0 0 var(--radii-lg, 10px) var(--radii-lg, 10px);
 }
 [data-cui-comp="cui-phone-sheet"].cui-phone-sheet--top .cui-phone-sheet__sheet::backdrop {
@@ -410,8 +416,9 @@ func phoneSheetCSS(_ style.Theme) string {
   translate: none;
   clip-path: inset(0 -4rem -4rem -4rem);
   transition: clip-path var(--duration-normal, 250ms) var(--easing-ease-out, ease-out),
-    overlay var(--duration-normal, 250ms) allow-discrete,
-    display var(--duration-normal, 250ms) allow-discrete;
+    overlay var(--duration-normal, 250ms),
+    display var(--duration-normal, 250ms);
+    transition-behavior: allow-discrete;
 }
 [data-cui-comp="cui-phone-sheet"].cui-phone-sheet--top .cui-phone-sheet__sheet:not(:popover-open) { translate: none; clip-path: inset(0 -4rem 100% -4rem); }
 @starting-style {

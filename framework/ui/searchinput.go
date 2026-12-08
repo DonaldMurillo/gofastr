@@ -125,7 +125,7 @@ func searchInputCSS(_ style.Theme) string {
   border-radius: var(--radii-md, 8px);
   background: var(--color-surface, #FFFFFF);
   box-shadow: var(--shadow-xs);
-  overflow: hidden;
+  overflow: clip;
   /* The frame is the control: its height counts the border, so the
      field lines up with the buttons beside it. The input and the clear
      button stretch to fill it. */

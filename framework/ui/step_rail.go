@@ -189,7 +189,7 @@ func stepRailCSS(_ style.Theme) string {
    the rail flows inline. Hosts that want it hidden behind a
    disclosure can override .fui-step-rail with display: none in their
    mobile breakpoint. */
-@media (max-width: 720px) {
+@container gofastr-page (inline-size <= 720px) {
   [data-cui-comp="ui-step-rail"] {
     position: static;
   }

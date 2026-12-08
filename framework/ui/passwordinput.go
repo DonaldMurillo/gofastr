@@ -92,7 +92,7 @@ func passwordInputCSS(_ style.Theme) string {
   border-radius: var(--fui-field-radius);
   background: var(--color-surface, #FFFFFF);
   box-shadow: var(--shadow-xs);
-  overflow: hidden;
+  overflow: clip;
 }
 /* The shell is the control: typing in the input rings the whole field. */
 .fui-password:has(.fui-password__input:focus-visible) {

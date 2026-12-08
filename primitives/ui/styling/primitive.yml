@@ -8,6 +8,22 @@ docs:
 on_change:
   - Screenshot the rendered examples/meridian (marketing, app, auth, admin, phone width, light and dark) and look at it; a DOM dump or computed style cannot show layout.
 invariants:
+  - id: kit-layers-yield-to-owned-css
+    rule: Served kit rules use the gofastr-kit layer and owned sheets remain unlayered by default, so an owned declaration wins over a more specific normal kit declaration regardless of the stylesheet load order.
+    enforced_by:
+      - test: framework/uihost.TestOwnedRuleWinsAgainstMoreSpecificKit
+    applies:
+      - core-ui/registry/registry.go
+      - framework/uihost/css.go
+  - id: raw-viewport-widths-are-checked-in-kit-css
+    rule: GOFASTR1812 finds a raw viewport width in kit CSS, including within a cascade layer, and permits raw lengths in container queries.
+    enforced_by:
+      - contract: GOFASTR1812
+      - test: framework/contracts/analyzers.TestKitMediaWidth
+      - test: framework/contracts/analyzers.TestKitBuilderMediaWidth
+    applies:
+      - framework/contracts/analyzers/kit_media.go
+      - framework/ui/
   - id: owned-css-waiver-skips-comment-only-lines
     rule: A standalone CSS waiver reaches the next line that contains a significant CSS token, across blank and comment-only lines. A trailing waiver stays on its own line.
     enforced_by:

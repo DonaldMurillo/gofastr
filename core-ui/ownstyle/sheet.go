@@ -55,7 +55,7 @@ func Must(name string, kind Kind, css string) *Sheet {
 			name))
 	}
 	s := &Sheet{name: name, kind: kind, css: css, sheet: sheet}
-	var opts []registry.Option
+	opts := []registry.Option{registry.WithUnlayeredCSS()}
 	if kind == KindApp {
 		opts = append(opts, registry.WithLoad(registry.LoadAlways))
 	}

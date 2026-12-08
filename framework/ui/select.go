@@ -85,7 +85,7 @@ func Select(cfg SelectConfig) render.HTML {
 			Extra: html.SafeExtraAttrs(cfg.ExtraAttrs,
 				"name", "disabled", "required", "aria-invalid", "aria-describedby"),
 		}, selectClasses))
-		sel = headless.Own(sel)
+		sel = render.Tag("div", map[string]string{"class": "fui-select__control", "data-cui-internal": ""}, sel)
 		if cfg.Action == "" {
 			return sel
 		}
@@ -104,7 +104,25 @@ func Select(cfg SelectConfig) render.HTML {
 var selectStyle = registry.RegisterStyle("ui-select", selectCSS)
 
 func selectCSS(_ style.Theme) string {
-	return `.fui-select {
+	return `.fui-select__control { position: relative; min-inline-size: 0; }
+.fui-select__control::after {
+  content: "";
+  position: absolute;
+  inset-inline-end: calc(var(--spacing-sm, 4px) * 3);
+  inset-block: 0;
+  margin-block: auto;
+  inline-size: var(--ui-select-chevron-size, 12px);
+  block-size: var(--ui-select-chevron-size, 12px);
+  background: var(--color-text-muted, currentColor);
+  -webkit-mask: var(--fui-chevron-down-mask) center / contain no-repeat;
+  mask: var(--fui-chevron-down-mask) center / contain no-repeat;
+  pointer-events: none;
+}
+.fui-select__control:has(> .fui-select:disabled)::after { opacity: var(--opacity-disabled, 0.5); }
+@media (forced-colors: active) {
+  .fui-select__control::after { forced-color-adjust: none; background: CanvasText; }
+}
+.fui-select {
   font: inherit;
   font-size: var(--text-sm, 0.875rem);
   padding: var(--ui-control-padding-y, 10px) calc(var(--spacing-sm, 4px) * 3);
@@ -119,16 +137,11 @@ func selectCSS(_ style.Theme) string {
   color: var(--color-text, #09090B);
   appearance: none;
   -webkit-appearance: none;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath d='M3 4.5l3 3 3-3' fill='none' stroke='%2371717A' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
-  background-repeat: no-repeat;
-  background-position: right 12px center;
   padding-inline-end: calc(var(--spacing-sm, 4px) * 9);
   cursor: pointer;
   min-block-size: var(--fui-density-control-h);
-  max-inline-size: 100%;
+  inline-size: 100%;
 }
-/* The chevron sits at the end of the field: the left, right to left. */
-.fui-select:dir(rtl) { background-position: left 12px center; }
 .fui-select:focus-visible {
   outline: var(--stroke-focus, 2px) solid var(--color-text-subtle);
   outline-offset: var(--stroke-focus-offset, 2px);
@@ -150,5 +163,5 @@ func selectCSS(_ style.Theme) string {
   align-items: center;
   gap: var(--spacing-sm, 4px);
 }
-.fui-select__row > .fui-select { flex: 1; min-inline-size: 0; }`
+.fui-select__row > .fui-select__control { flex: 1; }`
 }

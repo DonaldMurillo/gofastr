@@ -49,7 +49,7 @@ func init() {
 			contracts.RuleBareThemeLiteral, contracts.RulePhysicalSide,
 			contracts.RuleFlexReverse,
 		},
-		Run: runRendering,
+		Run: runRenderingAndKitMedia,
 	})
 }
 

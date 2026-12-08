@@ -37,6 +37,11 @@ gofastr verify --sarif verify.sarif       # SARIF 2.1.0 for GitHub code scanning
 
 `gofastr build` also runs contracts and fails on error-severity findings (`--no-contracts` skips it).
 
+`GOFASTR1812` checks raw viewport widths in owned styles and in kit CSS.
+Use a container query when a component needs to adapt to the space it has.
+In an owned style, use a named breakpoint such as `@media (--above-md)`
+when the viewport controls the layout.
+
 ### The `vet` stage
 
 Before running contract analyzers, `gofastr verify` runs `go vet` followed by GoFastr's type-aware vettool analyzers (unbounded body reads, `==` secret compares, world-readable secret files, HTTP clients without timeouts, `discardeddecode`, `textbind`, required JSON arrays, plus extra `x/tools` checks). Use `--no-vet` to skip both passes.

@@ -191,7 +191,7 @@ func ratingCSS(_ style.Theme) string {
   padding: 0;
   border: 0;
   clip-path: inset(50%);
-  overflow: hidden;
+  overflow: clip;
   white-space: nowrap;
 }
 [data-cui-comp="ui-rating"] .fui-rating__choice {

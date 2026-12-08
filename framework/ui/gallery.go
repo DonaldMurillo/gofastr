@@ -207,7 +207,7 @@ func galleryCSS(_ style.Theme) string {
 [data-cui-comp="ui-gallery"] .fui-gallery__item {
   display: block;
   border-radius: var(--radii-md, 8px);
-  overflow: hidden;
+  overflow: clip;
   border: var(--stroke-thin, 1px) solid var(--color-border, #E4E4E7);
   background: var(--color-surface, #FFFFFF);
   text-decoration: none;

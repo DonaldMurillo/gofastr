@@ -147,7 +147,8 @@
    The open-state values are the resting ones; @starting-style gives
    the values each opening starts from. */
 .menu::details-content {
-  transition: content-visibility var(--duration-overlay-exit) allow-discrete;
+  transition: content-visibility var(--duration-overlay-exit);
+  transition-behavior: allow-discrete;
 }
 .panel {
   /* The resting clip is spelled out: none and inset() do not

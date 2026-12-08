@@ -44,8 +44,8 @@ func layoutCSS(_ style.Theme) string {
    banner's height as --ui-sticky-top, the offset every sticky part
    below it reads. The banner paints one step above content stickies:
    at a container's end they move above their offset and behind it. */
-:where([data-cui-comp="ui-layout"]).fui-stack--sticky-header { --ui-sticky-top: var(--size-header-height, 56px); }
-:where([data-cui-comp="ui-layout"]).fui-stack--sticky-header > header { position: sticky; inset-block-start: 0; z-index: calc(var(--z-sticky, 200) + 1); }
+:where([data-cui-comp="ui-layout"]).fui-stack--sticky-header { --ui-sticky-top: calc(var(--size-header-height, 56px) + var(--fui-safe-block-start, 0px)); }
+:where([data-cui-comp="ui-layout"]).fui-stack--sticky-header > header { position: sticky; inset-block-start: var(--fui-safe-block-start, 0px); z-index: calc(var(--z-sticky, 200) + 1); }
 /* A focused control scrolls clear of the sticky bars (WCAG 2.4.11).
    The browser counts a control behind the header as in view and leaves
    it there; a scroll margin of the published offset (plus a phone
@@ -99,7 +99,7 @@ func layoutCSS(_ style.Theme) string {
   align-items: center;
   justify-content: center;
 }
-:where([data-cui-comp="ui-layout"]).fui-center--viewport { min-block-size: 100vh; }
+:where([data-cui-comp="ui-layout"]).fui-center--viewport { min-block-size: 100vh; min-block-size: 100dvh; }
 :where([data-cui-comp="ui-layout"]).fui-center--screen   { min-block-size: 100dvh; }
 
 :where([data-cui-comp="ui-layout"]).fui-spacer {
@@ -165,7 +165,7 @@ func cardCSS(t style.Theme) string {
   border: var(--stroke-thin, 1px) solid var(--color-border);
   border-radius: var(--radii-xl);
   box-shadow: var(--shadow-xs);
-  overflow: hidden;
+  overflow: clip;
   text-decoration: none;
 }
 [data-cui-comp="ui-card"].fui-card--outlined {
@@ -962,7 +962,7 @@ func spinnerCSS(_ style.Theme) string {
   block-size: 1px;
   padding: 0;
   margin: -1px;
-  overflow: hidden;
+  overflow: clip;
   clip-path: inset(50%);
   white-space: nowrap;
   border: 0;

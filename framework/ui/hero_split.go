@@ -64,16 +64,20 @@ func HeroSplit(cfg HeroSplitConfig) render.HTML {
 	} else if cfg.HeadingID != "" {
 		attrs["aria-labelledby"] = cfg.HeadingID
 	}
-	var copyOwn, mediaOwn html.Attrs
+	var copyOwn, mediaOwn, gridOwn html.Attrs
 	if cfg.Copy == "" {
 		copyOwn = html.Attrs{"data-cui-internal": ""}
 	}
 	if cfg.Media == "" {
 		mediaOwn = html.Attrs{"data-cui-internal": ""}
 	}
+	if cfg.Copy == "" && cfg.Media == "" {
+		gridOwn = copyOwn
+	}
 	return heroSplitStyle.WrapHTML(render.Tag("section", attrs,
-		html.Div(html.DivConfig{Class: "fui-hero-split__copy", ExtraAttrs: copyOwn}, cfg.Copy),
-		html.Div(html.DivConfig{Class: "fui-hero-split__media", ExtraAttrs: mediaOwn}, cfg.Media),
+		html.Div(html.DivConfig{Class: "fui-hero-split__grid", ExtraAttrs: gridOwn},
+			html.Div(html.DivConfig{Class: "fui-hero-split__copy", ExtraAttrs: copyOwn}, cfg.Copy),
+			html.Div(html.DivConfig{Class: "fui-hero-split__media", ExtraAttrs: mediaOwn}, cfg.Media)),
 	))
 }
 
@@ -81,25 +85,27 @@ var heroSplitStyle = registry.RegisterStyle("ui-hero-split", heroSplitCSS)
 
 func heroSplitCSS(_ style.Theme) string {
 	return `[data-cui-comp="ui-hero-split"] {
+  container: fui-hero-split / inline-size;
+  inline-size: 100%;
+}
+[data-cui-comp="ui-hero-split"] > .fui-hero-split__grid {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  grid-template-columns: var(--ui-hero-split-tracks, minmax(0, 1fr) minmax(0, 1fr));
   gap: var(--spacing-2xl, 32px);
   align-items: start;
 }
 [data-cui-comp="ui-hero-split"].fui-hero-split--copy {
-  grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
+  --ui-hero-split-tracks: minmax(0, 1.4fr) minmax(0, 1fr);
 }
 [data-cui-comp="ui-hero-split"].fui-hero-split--media {
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr);
+  --ui-hero-split-tracks: minmax(0, 1fr) minmax(0, 1.2fr);
 }
 [data-cui-comp="ui-hero-split"] .fui-hero-split__copy,
 [data-cui-comp="ui-hero-split"] .fui-hero-split__media {
   min-inline-size: 0;
 }
-@media (max-width: 980px) {
-  [data-cui-comp="ui-hero-split"],
-  [data-cui-comp="ui-hero-split"].fui-hero-split--copy,
-  [data-cui-comp="ui-hero-split"].fui-hero-split--media {
+@container fui-hero-split (inline-size <= 980px) {
+  [data-cui-comp="ui-hero-split"] > .fui-hero-split__grid {
     grid-template-columns: minmax(0, 1fr);
     gap: var(--spacing-lg, 16px);
   }

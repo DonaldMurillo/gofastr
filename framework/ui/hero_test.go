@@ -13,7 +13,8 @@ import (
 // the page past a 390px viewport.
 func TestHeroSplitMobileTrackCanShrink(t *testing.T) {
 	css := heroCSS(style.Theme{})
-	if !strings.Contains(css, "fui-hero--split { grid-template-columns: minmax(0, 1fr);") {
+	_, narrow, ok := strings.Cut(css, "@container fui-hero (inline-size <= 980px)")
+	if !ok || !strings.Contains(narrow, "fui-hero__grid { grid-template-columns: minmax(0, 1fr);") {
 		t.Errorf("hero split mobile track must be minmax(0, 1fr):\n%s", css)
 	}
 }

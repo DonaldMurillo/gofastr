@@ -151,7 +151,8 @@ func lightboxCSS(_ style.Theme) string {
 [data-cui-comp="ui-lightbox"] .fui-lightbox__full {
   display: block;
   max-inline-size: 100%;
-  max-block-size: min(75vh, 80vh);
+  max-block-size: 75vh;
+  max-block-size: 75dvh;
   object-fit: contain;
   border-radius: var(--radii-md, 8px);
   /* touch-action: none lets the pinch-zoom runtime own all gestures

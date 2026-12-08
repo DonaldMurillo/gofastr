@@ -46,6 +46,8 @@ func TestCompactTrailStaysOneLine(t *testing.T) {
 		const r = s => document.querySelector(s).getBoundingClientRect();
 		return {
 			trailH: r("[data-cui-comp=ui-breadcrumbs]").height,
+			trailW: r("[data-cui-comp=ui-breadcrumbs]").width,
+			currentW: r("[aria-current=page]").width,
 			lineH: parseFloat(getComputedStyle(document.querySelector(".fui-breadcrumbs__list")).fontSize) * 2,
 			menuH: r("#menu").height,
 			endRight: r("#end").right, W: document.documentElement.clientWidth,
@@ -57,6 +59,9 @@ func TestCompactTrailStaysOneLine(t *testing.T) {
 	}
 	if got["trailH"] >= got["lineH"] {
 		t.Errorf("the trail wraps: %vpx tall at a %vpx line pair", got["trailH"], got["lineH"])
+	}
+	if got["trailW"] < 24 || got["currentW"] < 16 {
+		t.Errorf("the toolbar collapses the trail or its current crumb: %v", got)
 	}
 	if got["menuH"] >= got["lineH"] {
 		t.Errorf("the lead control was squeezed onto two lines: %vpx tall", got["menuH"])

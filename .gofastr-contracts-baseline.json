@@ -10,6 +10,29 @@
     "GOFASTR1502": {
       "framework/experimental/harness/session/sqlite/sqlite.go": 1
     },
+    "GOFASTR1812": {
+      "core-ui/app/layout_css.go": 1,
+      "framework/ui/barchart.go": 1,
+      "framework/ui/combobox.go": 1,
+      "framework/ui/commandpalette.go": 2,
+      "framework/ui/container.go": 2,
+      "framework/ui/inputgroup.go": 1,
+      "framework/ui/list_detail.go": 1,
+      "framework/ui/numberinput.go": 1,
+      "framework/ui/panehost.go": 1,
+      "framework/ui/passwordinput.go": 1,
+      "framework/ui/record_summary.go": 2,
+      "framework/ui/responsive.go": 4,
+      "framework/ui/searchinput.go": 1,
+      "framework/ui/select.go": 1,
+      "framework/ui/selection.go": 1,
+      "framework/ui/sidebar.go": 6,
+      "framework/ui/styles_components.go": 3,
+      "framework/ui/taginput.go": 1,
+      "framework/ui/textarea.go": 1,
+      "framework/ui/timepicker.go": 1,
+      "framework/ui/workbench.go": 1
+    },
     "GOFASTR1901": {
       "evals/upgrade-fixtures/fixtures/v0.38.0-app/entities/users.go": 1,
       "evals/upgrade-fixtures/fixtures/v0.53.0-app/entities/users.go": 1

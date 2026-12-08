@@ -55,7 +55,7 @@ var confirmDialogStyle = registry.RegisterStyle("ui-confirm-dialog", confirmDial
 func confirmDialogCSS(_ style.Theme) string {
 	return `[data-cui-comp="ui-confirm-dialog"] {
   box-sizing: border-box;
-  inline-size: min(var(--ui-confirm-dialog-max-width, 28rem), calc(100vw - 2 * var(--spacing-lg, 16px)));
+  inline-size: min(var(--ui-confirm-dialog-max-width, 28rem), calc(100vi - 2 * var(--spacing-lg, 16px)));
   max-inline-size: none;
   margin: auto;
   padding: var(--spacing-lg, 16px);
