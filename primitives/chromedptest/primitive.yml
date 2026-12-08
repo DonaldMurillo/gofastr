@@ -37,6 +37,10 @@ invariants:
     rule: Closing a Chrome stops its reaper before it cancels Chrome, so the reaper never kills a process ID the system has reused.
     enforced_by:
       - test: internal/chromedptest.TestCloseDisarmsTheReaperBeforeCancellingChrome
+  - id: close-removes-the-profile
+    rule: Closing a Chrome deletes its profile, retrying for up to 5s while a file in it is still open, as a Chrome helper keeps one open on Windows for a moment after the browser exits.
+    enforced_by:
+      - test: internal/chromedptest.TestRemoveProfileWaitsForAHeldFile
   - id: failed-dispose-retires
     rule: A test whose BrowserContext fails to dispose, or does not answer within disposeTimeout (10s), retires the Chrome it ran on, so the next call starts a fresh one while other windows on it keep running.
     enforced_by:

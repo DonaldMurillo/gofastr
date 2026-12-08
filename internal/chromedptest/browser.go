@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strconv"
 	"sync"
+	"time"
 
 	"github.com/chromedp/chromedp"
 )
@@ -202,6 +203,21 @@ func (b *browser) close() {
 		b.disarm()
 		b.cancel()
 		b.allocCancel()
-		_ = os.RemoveAll(b.dataDir)
+		_ = removeProfile(b.dataDir, profileRemoveWait)
 	})
+}
+
+const profileRemoveWait = 5 * time.Second
+
+// removeProfile retries because a Chrome helper can hold a profile file
+// for a moment after the browser exits, and Windows refuses to delete it.
+func removeProfile(dir string, wait time.Duration) error {
+	deadline := time.Now().Add(wait)
+	for {
+		err := os.RemoveAll(dir)
+		if err == nil || time.Now().After(deadline) {
+			return err
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
 }

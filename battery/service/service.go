@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"io"
@@ -71,6 +72,37 @@ type Runtime struct {
 	Secret string
 	// Dev is true for the foreground dev run.
 	Dev bool
+
+	opened *openedDBs
+}
+
+// openedDBs holds the databases AppOptions opened, which Run closes before it returns.
+type openedDBs struct {
+	mu  sync.Mutex
+	dbs []*sql.DB
+}
+
+func (o *openedDBs) add(db *sql.DB) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.dbs = append(o.dbs, db)
+}
+
+// track returns build with AppOptions reporting the databases it opens to o.
+func (o *openedDBs) track(build Builder) Builder {
+	return func(rt Runtime) (*framework.App, error) {
+		rt.opened = o
+		return build(rt)
+	}
+}
+
+func (o *openedDBs) close() {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	for _, db := range o.dbs {
+		_ = db.Close()
+	}
+	o.dbs = nil
 }
 
 // MCPCommand is the argv an agent's MCP config runs to reach this daemon
@@ -81,11 +113,14 @@ func (rt Runtime) MCPCommand() []string {
 
 // AppOptions opens the mode's SQLite database (app.db in DataDir) and
 // returns it with the persisted secret, so sessions and signed tokens
-// survive a restart.
+// survive a restart. Run closes the database before it returns.
 func (rt Runtime) AppOptions() ([]framework.AppOption, error) {
 	db, err := localapp.OpenDB(rt.DataDir)
 	if err != nil {
 		return nil, fmt.Errorf("service: %w", err)
+	}
+	if rt.opened != nil {
+		rt.opened.add(db)
 	}
 	return []framework.AppOption{framework.WithDB(db), framework.WithSecret(rt.Secret)}, nil
 }

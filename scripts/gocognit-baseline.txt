@@ -476,7 +476,6 @@
 22 battery/service/daemon_test.go TestDevRunEndToEnd
 31 battery/service/daemon_test.go startRun
 19 battery/service/gate.go (*gate).wrap
-38 battery/service/logs.go tailFile
 18 battery/service/logs_bound_security_test.go TestTrimLogBoundsArchivedTail
 23 battery/service/manager_test.go parseWindowsArgs
 17 battery/service/openprefix_security_test.go TestBindAddressHosts
