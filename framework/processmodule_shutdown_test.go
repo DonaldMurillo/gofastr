@@ -3,6 +3,7 @@ package framework
 import (
 	"context"
 	"os"
+	"path/filepath"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -262,5 +263,36 @@ func TestCloseRefusesALateChild(t *testing.T) {
 	}
 	if runner.child.Load() == nil {
 		t.Fatal("the runner never started the late child, so the refusal went untested")
+	}
+}
+
+// Close killed the children but never reaped them, and the runner removes
+// a child's scratch dir only when it reaps it, so every Close left one
+// gofastr-module-* dir in TMPDIR.
+func TestCloseRemovesChildScratch(t *testing.T) {
+	if os.Getenv(pmtestkit.EnvName) != "" {
+		return
+	}
+	tmp := t.TempDir()
+	t.Setenv("TMPDIR", tmp)
+	runner := &envRunner{inner: &TrustedProcessRunner{}, env: pmtestkit.Env(pmtestkit.ModeEcho, nil)}
+	sup := newBareTestSupervisor(t, newTestStore(t), runner)
+	d := descriptorForChild(t, pmtestkit.ModeEcho)
+	if _, err := sup.Register(context.Background(), d, ApprovedGrants{"articles:read"}); err != nil {
+		t.Fatal(err)
+	}
+	sup.StartLoops()
+	if err := sup.Enable(context.Background(), d.Name); err != nil {
+		t.Fatal(err)
+	}
+	waitForStateOn(t, sup, d.Name, StateReady, 10*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := sup.Close(ctx); err != nil {
+		t.Fatal(err)
+	}
+	left, _ := filepath.Glob(filepath.Join(tmp, "gofastr-module-*"))
+	if len(left) > 0 {
+		t.Fatalf("Close left scratch dirs: %v", left)
 	}
 }
