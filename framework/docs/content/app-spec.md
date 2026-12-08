@@ -295,12 +295,16 @@ gofastr generate screen reports
 
 `generate screen` also works after `gofastr init`, with or without the sample
 entity. It creates `screen_<name>.go` and inserts one `site.Register` call
-before the starter's UI host mount in `main.go`. If you changed the mount
-layout and it cannot locate it, the CLI generates the screen and prints the
-registration line for you to place. Existing screen files and registered
-routes are not overwritten. Use `--dry-run` to see which files would change.
-Add navigation links separately. `generate entity` and `generate app --add`
-still use the app-spec layout.
+before the starter's UI host mount in `main.go`. If the mount is ambiguous
+or an existing registration uses a nonliteral route, the CLI generates the
+screen without changing `main.go`. Check for route conflicts before adding
+the suggested line. With `--json`, the line is in `manual_registration` and
+`updated` is empty when the screen still needs wiring.
+Existing screen files and detected route collisions are refused. Use
+`--dry-run` to see which files would change. If another screen generator
+is writing in the same project, retry after it finishes. Add navigation
+links separately. `generate entity` and `generate app --add` still require
+the app-spec layout, even after you generate a screen in an init project.
 
 ## Common mistakes
 
