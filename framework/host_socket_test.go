@@ -43,7 +43,6 @@ func TestStartServesOnASocketFromSystemd(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Not os.Args[0]: another test in the package may have rewritten it.
 	self, err := os.Executable()
 	if err != nil {
 		t.Skip(err)

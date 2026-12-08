@@ -8,7 +8,7 @@ GoFastr does not force a directory layout. `gofastr init` scaffolds a flat proje
 
 ```text
 myapp/
-├── main.go                 # entrypoint, wiring, and framework.Main
+├── main.go                 # entrypoint, wiring, and framework.MainFunc
 ├── screens.go              # sample home screen (package main)
 ├── screens_auth.go         # /login and /register screens (skipped with --no-entity)
 ├── entities/               # optional Go entity declarations (skipped with --no-entity)

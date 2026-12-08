@@ -110,11 +110,12 @@ func TestFontsBootCheckEmitted(t *testing.T) {
 		t.Fatalf("main.go should boot-check the font file:\n%s", main)
 	}
 	if !mainFuncCalls(t, main, "warnMissingWebfonts") {
-		t.Fatalf("main() never calls warnMissingWebfonts, so the font check does not run at boot:\n%s", main)
+		t.Fatalf("buildApp never calls warnMissingWebfonts, so the font check does not run at boot:\n%s", main)
 	}
 }
 
-// mainFuncCalls reports whether the body of func main in src calls name.
+// mainFuncCalls reports whether the body of buildApp, the setup that
+// framework.MainFunc runs, calls name.
 func mainFuncCalls(t *testing.T, src, name string) bool {
 	t.Helper()
 	f, err := parser.ParseFile(token.NewFileSet(), "main.go", src, 0)
@@ -124,7 +125,7 @@ func mainFuncCalls(t *testing.T, src, name string) bool {
 	found := false
 	for _, d := range f.Decls {
 		fn, ok := d.(*ast.FuncDecl)
-		if !ok || fn.Name.Name != "main" || fn.Recv != nil {
+		if !ok || fn.Name.Name != "buildApp" || fn.Recv != nil {
 			continue
 		}
 		ast.Inspect(fn.Body, func(n ast.Node) bool {

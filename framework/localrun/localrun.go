@@ -123,35 +123,10 @@ func Forced() bool {
 // ID, PID (this process), ProcStart, Version and a zero Started. URL is
 // required.
 func Register(rec Record) (unregister func(), err error) {
-	if rec.PID == 0 {
-		rec.PID = os.Getpid()
-	}
-	if rec.ProcStart == 0 {
-		rec.ProcStart = procalive.Identify(rec.PID).Start
-	}
-	if rec.Started.IsZero() {
-		rec.Started = time.Now().UTC()
-	}
-	var nonce [4]byte
-	if _, err := rand.Read(nonce[:]); err != nil {
-		return nil, fmt.Errorf("localrun: %w", err)
-	}
-	rec.Version = recordVersion
-	rec.ID = fmt.Sprintf("%d-%s", rec.PID, hex.EncodeToString(nonce[:]))
-	if !idPattern.MatchString(rec.ID) {
-		return nil, fmt.Errorf("localrun: pid %d out of range", rec.PID)
-	}
-	body, err := json.Marshal(rec)
+	rec, body, err := newRecord(rec)
 	if err != nil {
-		return nil, fmt.Errorf("localrun: %w", err)
-	}
-	if len(body) > maxRecordBytes {
-		return nil, fmt.Errorf("localrun: record is %d bytes, over the %d List reads", len(body), maxRecordBytes)
-	}
-	if err := recordMetaErr(rec); err != nil {
 		return nil, err
 	}
-
 	dir, err := Dir()
 	if err != nil {
 		return nil, err
@@ -161,6 +136,7 @@ func Register(rec Record) (unregister func(), err error) {
 		return nil, err
 	}
 	defer root.Close()
+	_, _ = sweep(root)
 	name := rec.ID + recordExt
 	start := rec.ID + startExt
 	if rec.ProcStart != 0 {
@@ -183,6 +159,40 @@ func Register(rec Record) (unregister func(), err error) {
 		_ = root.Remove(name)
 		_ = root.Remove(start)
 	}, nil
+}
+
+// newRecord fills rec's defaults and ID and returns it with its JSON,
+// refusing what List would not read back.
+func newRecord(rec Record) (Record, []byte, error) {
+	if rec.PID == 0 {
+		rec.PID = os.Getpid()
+	}
+	if rec.ProcStart == 0 {
+		rec.ProcStart = procalive.Identify(rec.PID).Start
+	}
+	if rec.Started.IsZero() {
+		rec.Started = time.Now().UTC()
+	}
+	var nonce [4]byte
+	if _, err := rand.Read(nonce[:]); err != nil {
+		return Record{}, nil, fmt.Errorf("localrun: %w", err)
+	}
+	rec.Version = recordVersion
+	rec.ID = fmt.Sprintf("%d-%s", rec.PID, hex.EncodeToString(nonce[:]))
+	if !idPattern.MatchString(rec.ID) {
+		return Record{}, nil, fmt.Errorf("localrun: pid %d out of range", rec.PID)
+	}
+	body, err := json.Marshal(rec)
+	if err != nil {
+		return Record{}, nil, fmt.Errorf("localrun: %w", err)
+	}
+	if len(body) > maxRecordBytes {
+		return Record{}, nil, fmt.Errorf("localrun: record is %d bytes, over the %d List reads", len(body), maxRecordBytes)
+	}
+	if err := recordMetaErr(rec); err != nil {
+		return Record{}, nil, err
+	}
+	return rec, body, nil
 }
 
 func writeFile(root *os.Root, name, body string) error {
@@ -216,6 +226,13 @@ func List() ([]Record, error) {
 		return nil, err
 	}
 	defer root.Close()
+	return sweep(root)
+}
+
+// sweep reads every record in root, removing those of runs that are
+// gone, and returns the live ones newest first. Register sweeps too, so
+// records of killed runs do not pile up when nothing calls List.
+func sweep(root *os.Root) ([]Record, error) {
 	d, err := root.Open(".")
 	if err != nil {
 		return nil, fmt.Errorf("localrun: %w", err)

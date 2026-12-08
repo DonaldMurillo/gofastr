@@ -35,8 +35,6 @@ func TestServicesHostOpensNoTransport(t *testing.T) {
 		servicesHostChild(t)
 		return
 	}
-	// os.Executable, not os.Args[0]: Start retitles the process by
-	// rewriting os.Args[0], and an earlier test in this binary may have.
 	exe, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)

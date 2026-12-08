@@ -188,7 +188,7 @@ func Grid(cfg GridConfig, children ...render.HTML) render.HTML {
 
 // CenterConfig configures a centered region.
 type CenterConfig struct {
-	// MinHeight is "", "viewport" (100vh) or "screen" (100dvh); anything else panics.
+	// MinHeight is "", "viewport" or "screen" (both follow the dynamic viewport); anything else panics.
 	MinHeight string
 	ID        string
 	Class     string

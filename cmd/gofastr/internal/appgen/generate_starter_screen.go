@@ -209,11 +209,12 @@ func checkStarterScreenDecls(root *os.Root, file GeneratedFile) error {
 
 func insertStarterMount(fset *token.FileSet, main *ast.File, src []byte, mount string) []byte {
 	host := starterImportAlias(main, "github.com/DonaldMurillo/gofastr/framework/uihost")
-	if host == "" || len(FuncBody(main, "main")) == 0 {
+	body := slices.Concat(FuncBody(main, "main"), FuncBody(main, "buildApp"))
+	if host == "" || len(body) == 0 {
 		return nil
 	}
 	var pos token.Pos
-	for _, stmt := range FuncBody(main, "main") {
+	for _, stmt := range body {
 		if starterHostMount(stmt, host) {
 			if pos.IsValid() {
 				return nil

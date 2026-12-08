@@ -87,8 +87,8 @@ func TestCollapsibleChevronTurnsOnlyWithoutReducedMotion(t *testing.T) {
 	if strings.Contains(outside, "transition") {
 		t.Errorf("a collapsible transition sits outside the no-preference block:\n%s", outside)
 	}
-	if len(inside) != 1 || !strings.Contains(inside[0], "transition:transform") {
-		t.Errorf("the chevron's transform transition is not gated on no-preference: %q", inside)
+	if len(inside) != 1 || !strings.Contains(inside[0], "transition:rotate") {
+		t.Errorf("the chevron's rotate transition is not gated on no-preference: %q", inside)
 	}
 }
 

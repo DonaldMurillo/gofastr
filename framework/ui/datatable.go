@@ -20,6 +20,8 @@ type Column struct {
 	Header string
 	// Sortable makes the header an anchor to the next sort direction.
 	Sortable bool
+	// RowHeader identifies each row with a header cell in this column.
+	RowHeader bool
 	// Align is "start" (default), "center" or "end".
 	Align string
 	// Wrap lets the cells wrap; other cells hold one line. Excludes Fit.
@@ -223,40 +225,71 @@ func DataTable(cfg DataTableConfig) render.HTML {
 		panic("ui: DataTableConfig.CaptionHidden without Caption — there is no caption to hide; the caption is what names the table and its scroll region for assistive technology, so set Caption or drop CaptionHidden")
 	}
 
+	if cfg.Responsive == ResponsiveRows && !hasPhoneTitle(cfg.Columns) {
+		panic("ui: DataTable ResponsiveRows needs one Column with Phone: PhoneTitle; the phone row has no line that names the record")
+	}
+
+	return dataTableStyle.WrapHTML(headless.Table(headless.TableProps{
+		Columns:    dataTableColumns(cfg),
+		Rows:       dataTableRows(cfg),
+		Caption:    cfg.Caption,
+		SortBy:     cfg.SortBy,
+		Summary:    cfg.Summary,
+		SortDir:    headless.SortDir(cfg.SortDir),
+		Path:       cfg.Path,
+		Query:      cfg.Query,
+		SortParam:  cfg.SortParam,
+		DirParam:   cfg.DirParam,
+		Island:     cfg.Island,
+		Empty:      dataTableEmpty(ctx, cfg),
+		Footer:     dataTableFooter(ctx, cfg),
+		ID:         cfg.ID,
+		ExtraAttrs: headless.Safe(cfg.ExtraAttrs, "class", "id"),
+		Parts:      dataTableParts(cfg),
+		Strings:    StringsFor(ctx),
+	}, dataTableClasses))
+}
+
+func dataTableColumns(cfg DataTableConfig) []headless.Column {
 	cols := make([]headless.Column, len(cfg.Columns))
 	for i, c := range cfg.Columns {
-		var variant string
-		switch c.Align {
-		case "center", "end":
-			variant = c.Align
-		}
-		if c.Wrap && c.Fit {
-			panic("ui: DataTable Column " + c.Key + " sets Fit and Wrap; a fitted column holds one line")
-		}
-		if c.Truncate && (c.Wrap || c.Fit) {
-			panic("ui: DataTable Column " + c.Key + " sets Truncate with Wrap or Fit; a truncated column is one capped line")
-		}
-		if c.Truncate {
-			variant = strings.TrimPrefix(variant+"-truncate", "-")
-		}
-		if c.Wrap {
-			variant = strings.TrimPrefix(variant+"-wrap", "-")
-		}
-		if c.Fit {
-			variant = strings.TrimPrefix(variant+"-fit", "-")
-		}
-		selectAll := c.SelectAll
-		if len(cfg.Rows) == 0 {
-			selectAll = ""
-		}
-		cols[i] = headless.Column{Key: c.Key, Header: c.Header, Sortable: c.Sortable, SelectAll: selectAll, Variant: variant}
+		cols[i] = dataTableColumn(c, len(cfg.Rows) == 0)
 		if cfg.Responsive == ResponsiveRows && c.Phone != PhoneNone {
 			cols[i].Variant = strings.TrimPrefix(cols[i].Variant+"-phone-"+string(c.Phone), "-")
 		}
 	}
-	if cfg.Responsive == ResponsiveRows && !hasPhoneTitle(cfg.Columns) {
-		panic("ui: DataTable ResponsiveRows needs one Column with Phone: PhoneTitle; the phone row has no line that names the record")
+	return cols
+}
+
+func dataTableColumn(c Column, empty bool) headless.Column {
+	var variant string
+	switch c.Align {
+	case "center", "end":
+		variant = c.Align
 	}
+	if c.Wrap && c.Fit {
+		panic("ui: DataTable Column " + c.Key + " sets Fit and Wrap; a fitted column holds one line")
+	}
+	if c.Truncate && (c.Wrap || c.Fit) {
+		panic("ui: DataTable Column " + c.Key + " sets Truncate with Wrap or Fit; a truncated column is one capped line")
+	}
+	if c.Truncate {
+		variant = strings.TrimPrefix(variant+"-truncate", "-")
+	}
+	if c.Wrap {
+		variant = strings.TrimPrefix(variant+"-wrap", "-")
+	}
+	if c.Fit {
+		variant = strings.TrimPrefix(variant+"-fit", "-")
+	}
+	selectAll := c.SelectAll
+	if empty {
+		selectAll = ""
+	}
+	return headless.Column{Key: c.Key, Header: c.Header, Sortable: c.Sortable, RowHeader: c.RowHeader, SelectAll: selectAll, Variant: variant}
+}
+
+func dataTableRows(cfg DataTableConfig) []headless.Row {
 	rows := make([]headless.Row, len(cfg.Rows))
 	for i, r := range cfg.Rows {
 		cells := r.Cells
@@ -265,7 +298,10 @@ func DataTable(cfg DataTableConfig) render.HTML {
 		}
 		rows[i] = headless.Row{ID: r.ID, Cells: cells}
 	}
+	return rows
+}
 
+func dataTableEmpty(ctx context.Context, cfg DataTableConfig) render.HTML {
 	var empty render.HTML
 	if len(cfg.Rows) == 0 {
 		e := cfg.Empty
@@ -277,7 +313,10 @@ func DataTable(cfg DataTableConfig) render.HTML {
 		}
 		empty = EmptyState(e)
 	}
+	return empty
+}
 
+func dataTableFooter(ctx context.Context, cfg DataTableConfig) render.HTML {
 	var footer, pager render.HTML
 	if cfg.Pagination != nil {
 		pag := *cfg.Pagination
@@ -306,7 +345,10 @@ func DataTable(cfg DataTableConfig) render.HTML {
 	if cfg.Note != "" {
 		footer = render.Join(footer, render.Tag("p", map[string]string{"class": "fui-data-table__note", "data-cui-internal": ""}, render.Text(cfg.Note)))
 	}
+	return footer
+}
 
+func dataTableParts(cfg DataTableConfig) headless.Parts {
 	rootClass := cfg.Class
 	switch cfg.Responsive {
 	case ResponsiveCards:
@@ -330,24 +372,5 @@ func DataTable(cfg DataTableConfig) render.HTML {
 		}
 		parts.Attrs[headless.PartCaption] = html.Attrs{"class": "fui-visually-hidden"}
 	}
-
-	return dataTableStyle.WrapHTML(headless.Table(headless.TableProps{
-		Columns:    cols,
-		Rows:       rows,
-		Caption:    cfg.Caption,
-		SortBy:     cfg.SortBy,
-		Summary:    cfg.Summary,
-		SortDir:    headless.SortDir(cfg.SortDir),
-		Path:       cfg.Path,
-		Query:      cfg.Query,
-		SortParam:  cfg.SortParam,
-		DirParam:   cfg.DirParam,
-		Island:     cfg.Island,
-		Empty:      empty,
-		Footer:     footer,
-		ID:         cfg.ID,
-		ExtraAttrs: headless.Safe(cfg.ExtraAttrs, "class", "id"),
-		Parts:      parts,
-		Strings:    StringsFor(ctx),
-	}, dataTableClasses))
+	return parts
 }

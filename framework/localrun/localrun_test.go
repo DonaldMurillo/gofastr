@@ -342,3 +342,24 @@ func TestListRaceKeepsRecycledDead(t *testing.T) {
 		t.Fatalf("List = %+v; the recycled-pid run was listed live", recs)
 	}
 }
+
+func TestRegisterSweepsDeadRuns(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv(EnvDir, dir)
+	cmd := exec.Command(os.Args[0], "-test.run=^$")
+	if err := cmd.Run(); err != nil {
+		t.Fatal(err)
+	}
+	dead := cmd.Process.Pid
+	id := fmt.Sprintf("%d-0000beef", dead)
+	writeRaw(t, dir, id, Record{Version: 1, ID: id, PID: dead, URL: "http://127.0.0.1:1"})
+
+	unregister, err := Register(Record{Name: "app", URL: "http://127.0.0.1:2"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unregister()
+	if _, err := os.Stat(filepath.Join(dir, id+".json")); !os.IsNotExist(err) {
+		t.Fatalf("Register left a dead run's record: %v", err)
+	}
+}

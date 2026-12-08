@@ -997,12 +997,12 @@ func renderingRules() []Rule {
 	}, {
 		ID: RuleRawMediaWidth, Slug: "rendering/raw-media-width",
 		Title: "@media width that is not a theme breakpoint", Severity: SeverityError,
-		Summary: "An @media query in a *.style.css tests min-width, max-width or width against a raw length instead of a custom media name.",
+		Summary: "An @media query in an owned style or a kit stylesheet tests min-width, max-width or width against a raw length.",
 		Why: "Breakpoints are theme tokens. A raw 768px drifts from the theme the day the breakpoint moves, and two sheets " +
 			"writing 767px and 768px disagree about which layout a window between them gets. var() is invalid in a media query, " +
 			"so the owned-style compiler expands custom media names (--above-md, --below-lg) against the running theme's " +
 			"breakpoints instead. Raw widths stay legal in @container, which measures a container, not the viewport.",
-		Fix: "Write @media (--above-md) or (--below-lg); combine a custom medium with other features using `and`, e.g. (--above-md) and (hover: hover).",
+		Fix: "Use @container for components that respond to available space. For viewport queries in owned styles, use @media (--above-md) or (--below-lg).",
 		Doc: "contracts",
 		Examples: example("@media (min-width: 768px) { .board { grid-template-columns: 1fr 1fr; } }",
 			"@media (--above-md) { .board { grid-template-columns: 1fr 1fr; } }"),

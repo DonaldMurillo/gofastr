@@ -2,7 +2,6 @@ package auth
 
 import (
 	"context"
-	"os"
 	"strings"
 	"testing"
 	"time"
@@ -109,10 +108,6 @@ func TestDeployShapeAcceptsASessionStoreMadeDurableInInit(t *testing.T) {
 // serves instead fails the test.
 func bootErr(t *testing.T, app *framework.App) error {
 	t.Helper()
-	// Serving renames os.Args[0] for the process title; tests that re-run
-	// this binary read it, so put it back even when an app serves.
-	argv0 := os.Args[0]
-	t.Cleanup(func() { os.Args[0] = argv0 })
 	done := make(chan error, 1)
 	go func() { done <- app.Start("127.0.0.1:0") }()
 	select {

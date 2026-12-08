@@ -2,6 +2,7 @@ primitive: appgen.app.shell
 summary: Renders the generated app.go - the layouts and their chrome, the theme, the sidebar, the auth battery and access policy, and RegisterGenerated, which wires them and mounts the screens.
 code:
   - cmd/gofastr/internal/appgen/appspec_shell.go
+  - cmd/gofastr/internal/appgen/appspec_shell_register.go
 docs:
   - framework/docs/content/app-spec.md
 on_change:
@@ -20,11 +21,12 @@ invariants:
     enforced_by:
       - test: cmd/gofastr/internal/appgen.TestNavIconGoesThroughTheIconRegistry
   - id: auth-init-failure-stops-the-boot
-    rule: app.go stops the boot with log.Fatal when the auth battery's Init fails, and reads the signing key from JWT_SECRET rather than a literal.
+    rule: app.go's registerAuth returns the auth battery's Init error and RegisterGenerated returns it to buildApp, so a failed Init stops the boot through MainFunc, and registerAuth reads the signing key from JWT_SECRET rather than a literal.
     enforced_by:
-      - test: cmd/gofastr/internal/appgen.TestAuthInitErrorFailsBoot
-      - test: cmd/gofastr/internal/appgen.TestAuthInitFailureStopsTheBoot
+      - test: cmd/gofastr/internal/appgen.TestSetupErrorsReturnToBuildApp
+      - analyzer: setupexit
       - test: cmd/gofastr/internal/appgen.TestAppSpecNeverInlinesSecrets
+      - test: cmd/gofastr.TestAppSpecSeed_OwnerScopedRowsOnFreshDB
   - id: theme-less-marketing-is-adaptive
     rule: A marketing app with no app.theme takes framework/ui/theme.Default, extended with the siteheader tokens.
     enforced_by:
@@ -72,7 +74,7 @@ decisions:
   - id: import-conditions-above-the-import-block
     date: 2026-11-30
     status: accepted
-    decision: RenderAppSpecApp computes rbac and authSidebar before it writes the import block, since the block's conditions can see only what is declared above them.
+    decision: newShellGen computes rbac and authSidebar before RenderAppSpecApp writes the import block, since the block's conditions can see only what is declared above them.
     rejected:
       - option: Compute each where its code is emitted, below the imports.
         why: An app with access entities and no auth-gated screen once shipped an app.go that used context.Context without importing context, so it did not compile.

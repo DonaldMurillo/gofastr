@@ -376,8 +376,5 @@ func TestSupervisor_Disabled404_EnableDown503(t *testing.T) {
 // dispatch here: the probe machinery is unexported in framework root, so
 // the tests that spawn probe children stayed there.
 func TestMain(m *testing.M) {
-	if pmtestkit.MaybeChild() {
-		return
-	}
-	os.Exit(m.Run())
+	pmtestkit.Main(m)
 }

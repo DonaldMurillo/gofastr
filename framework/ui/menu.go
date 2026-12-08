@@ -313,8 +313,8 @@ func menuCSS(_ style.Theme) string {
   font-size: 0;
   background: currentColor;
   opacity: var(--opacity-muted, 0.6);
-  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M3 4.5l3 3 3-3' fill='none' stroke='black' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / contain no-repeat;
-  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M3 4.5l3 3 3-3' fill='none' stroke='black' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / contain no-repeat;
+  -webkit-mask: var(--fui-chevron-down-mask) center / contain no-repeat;
+  mask: var(--fui-chevron-down-mask) center / contain no-repeat;
 }
 /* A mask icon is painted by its background, which forced colours turn
    to Canvas; opting out and painting CanvasText keeps it visible. */
@@ -327,7 +327,7 @@ func menuCSS(_ style.Theme) string {
   position: absolute;
   z-index: var(--z-dropdown, 100);
   min-width: var(--ui-menu-min-width, 12rem);
-  max-width: min(var(--ui-menu-max-width, 20rem), calc(100vw - var(--spacing-2xl, 32px)));
+  max-width: min(var(--ui-menu-max-width, 20rem), calc(100vi - var(--spacing-2xl, 32px)));
   padding: var(--spacing-sm, 4px);
   background: var(--color-surface, #FFF);
   border: var(--stroke-thin, 1px) solid var(--color-border, #E4E4E7);

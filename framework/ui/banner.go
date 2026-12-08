@@ -176,8 +176,11 @@ func bannerIcon(v BannerVariant) string {
 
 func bannerCSS(_ style.Theme) string {
 	return `[data-cui-comp="ui-banner"] {
+  container: fui-banner / inline-size;
+  contain-intrinsic-inline-size: 24rem;
+  inline-size: 100%;
   display: grid;
-  grid-template-columns: auto 1fr auto auto;
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
   column-gap: var(--spacing-md, 8px);
   row-gap: var(--spacing-xs, 2px);
   align-items: start;
@@ -194,7 +197,7 @@ func bannerCSS(_ style.Theme) string {
   block-size: 1px;
   padding: 0;
   margin: -1px;
-  overflow: hidden;
+  overflow: clip;
   clip-path: inset(50%);
   white-space: nowrap;
 }
@@ -260,16 +263,12 @@ func bannerCSS(_ style.Theme) string {
 /* A phone has no room for four columns: the copy ends up the
    narrowest of them. Below 30rem the action drops under the body and
    the dismiss spans the whole stack. */
-@media (max-width: 30rem) {
-  [data-cui-comp="ui-banner"] {
-    grid-template-columns: auto 1fr auto;
-  }
+@container fui-banner (inline-size <= 30rem) {
+  [data-cui-comp="ui-banner"] :is(.fui-banner__title, .fui-banner__body, .fui-banner__action) { grid-column: 2 / 4; }
   [data-cui-comp="ui-banner"] .fui-banner__action {
-    grid-column: 2;
     grid-row: 3;
   }
   [data-cui-comp="ui-banner"] .fui-banner__dismiss {
-    grid-column: 3;
     grid-row: 1 / span 3;
   }
 }

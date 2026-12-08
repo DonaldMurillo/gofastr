@@ -226,7 +226,7 @@ func TestFirstPaintSubsetLinksAppWhenCombinedHeadExceedsBudget(t *testing.T) {
 	}
 	app, _ := ds.appCSSBlock()
 	t.Logf("subset %d, scheme %d, app %d", gzipLen(m[3]), gzipLen(scheme[1]), app.gz)
-	if gzipLen(m[3])+gzipLen(scheme[1])+app.gz <= firstPaintBudget {
+	if gzipLen(scheme[1], m[3], app.body) <= firstPaintBudget {
 		t.Fatal("fixture does not cross the combined-head budget")
 	}
 	if inlineAppRe.MatchString(body) || !strings.Contains(body, `id="cui-app-css"`) || !strings.Contains(body, `href="/__gofastr/app.css?v=`) {

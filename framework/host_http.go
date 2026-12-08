@@ -11,6 +11,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"syscall"
+	"time"
 
 	"github.com/DonaldMurillo/gofastr/internal/devpreview"
 	"github.com/DonaldMurillo/gofastr/internal/sdlisten"
@@ -61,9 +62,43 @@ func (h *httpHost) Run(_ context.Context, s *Session) error {
 	if name == "" {
 		name = "gofastr"
 	}
+	srv, err := h.newServer(s)
+	if err != nil {
+		return err
+	}
+	ln, stopped := h.claimServer(srv)
+	if stopped {
+		return nil
+	}
+	if ln == nil {
+		bound, err := net.Listen("tcp", listenAddrFor(h.addr))
+		if err != nil {
+			return fmt.Errorf("listen and serve: %w", err)
+		}
+		ln = bound
+	}
+	defer func() { _ = ln.Close() }()
+	a.recordBound(ln.Addr())
+	if !a.Config.DisableSignalHandling {
+		defer a.drainOnSignal()()
+	}
+	defer a.registerLocalRun(ln.Addr().String())()
 
-	os.Args[0] = "gofastr-" + name
+	var setupURL string
+	if s.setupInteractive {
+		setupURL = a.setup.SetupURL(a.urlScheme(), ln.Addr().String())
+	}
+	a.printStartupBanner(ln.Addr().String(), ln.Addr().Network(), name, s.hasAPI, s.hasLLMMD, setupURL)
+	if err := a.runReadyHooks(ln.Addr().String()); err != nil {
+		return err
+	}
+	return serveListener(srv, ln)
+}
 
+// newServer builds the http.Server Run serves on, with the configured
+// timeouts, protocols and TLS.
+func (h *httpHost) newServer(s *Session) (*http.Server, error) {
+	a := h.app
 	srv := &http.Server{
 		Addr:              h.addr,
 		Handler:           h.handler(s),
@@ -74,19 +109,25 @@ func (h *httpHost) Run(_ context.Context, s *Session) error {
 		IdleTimeout:       defaultServerIdleTimeout,
 	}
 	srv.RegisterOnShutdown(a.closeNewConns)
+	a.applyServerTimeouts(srv)
+	if p := a.Config.HTTPProtocols; p != nil {
+		protos := *p
+		srv.Protocols = &protos
+	}
+	tlsCfg, err := a.serverTLSConfig()
+	if err != nil {
+		return nil, err
+	}
+	srv.TLSConfig = tlsCfg
+	return srv, nil
+}
+
+func (a *App) applyServerTimeouts(srv *http.Server) {
 	to := a.Config.HTTPServerTimeouts
-	if to.ReadHeaderTimeout != nil {
-		srv.ReadHeaderTimeout = *to.ReadHeaderTimeout
-	}
-	if to.ReadTimeout != nil {
-		srv.ReadTimeout = *to.ReadTimeout
-	}
-	if to.WriteTimeout != nil {
-		srv.WriteTimeout = *to.WriteTimeout
-	}
-	if to.IdleTimeout != nil {
-		srv.IdleTimeout = *to.IdleTimeout
-	}
+	setDuration(&srv.ReadHeaderTimeout, to.ReadHeaderTimeout)
+	setDuration(&srv.ReadTimeout, to.ReadTimeout)
+	setDuration(&srv.WriteTimeout, to.WriteTimeout)
+	setDuration(&srv.IdleTimeout, to.IdleTimeout)
 	if a.Config.DisableRequestTimeout {
 		if to.ReadTimeout == nil {
 			srv.ReadTimeout = 0
@@ -98,82 +139,80 @@ func (h *httpHost) Run(_ context.Context, s *Session) error {
 	if budget := a.requestBudget(); budget > 0 && to.WriteTimeout == nil && srv.WriteTimeout <= budget {
 		srv.WriteTimeout = budget + requestTimeoutWriteSlack
 	}
-	if p := a.Config.HTTPProtocols; p != nil {
-		protos := *p
-		srv.Protocols = &protos
+}
+
+func setDuration(dst *time.Duration, v *time.Duration) {
+	if v != nil {
+		*dst = *v
 	}
-	tlsCfg, err := a.serverTLSConfig()
-	if err != nil {
-		return err
-	}
-	srv.TLSConfig = tlsCfg
+}
+
+// claimServer records srv as the app's server and returns the listener
+// to serve on, or stopped when a stop was requested first.
+func (h *httpHost) claimServer(srv *http.Server) (ln net.Listener, stopped bool) {
+	a := h.app
 	a.serverMu.Lock()
+	defer a.serverMu.Unlock()
 	if a.stopRequestedLocked() {
-		a.serverMu.Unlock()
-		return nil
+		return nil, true
 	}
 	a.server = srv
 	h.srv = srv
-	ln := h.ln
-	a.serverMu.Unlock()
-	if ln == nil {
-		bound, err := net.Listen("tcp", listenAddrFor(h.addr))
-		if err != nil {
-			return fmt.Errorf("listen and serve: %w", err)
-		}
-		ln = bound
-	}
-	defer func() { _ = ln.Close() }()
+	return h.ln, false
+}
+
+func (a *App) recordBound(addr net.Addr) {
 	a.serverMu.Lock()
-	network := ln.Addr().Network()
-	if host, _, splitErr := net.SplitHostPort(ln.Addr().String()); splitErr == nil && tcpNetwork(network) {
+	defer a.serverMu.Unlock()
+	network := addr.Network()
+	if host, _, splitErr := net.SplitHostPort(addr.String()); splitErr == nil && tcpNetwork(network) {
 		a.boundHost = host
 	}
 	a.boundInProcess = inProcessNetwork(network)
-	a.serverMu.Unlock()
+}
 
-	if !a.Config.DisableSignalHandling {
-		sigCh := make(chan os.Signal, 1)
-		signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
-		sigQuit := make(chan struct{})
-		sigDone := make(chan struct{})
-		go func() {
-			defer close(sigDone)
-			defer signal.Stop(sigCh)
-			select {
-			case sig := <-sigCh:
-				timeout := a.signalShutdownTimeout()
-				a.Logger().Info("shutdown signal received; draining",
-					"signal", sig.String(), "timeout", timeout.String())
-				ctx, cancel := context.WithTimeout(context.Background(), timeout)
-				defer cancel()
-				if err := a.Shutdown(ctx); err != nil {
-					a.Logger().Error("graceful shutdown incomplete", "error", err)
-				}
-			case <-sigQuit:
+// drainOnSignal shuts the app down on the first SIGINT or SIGTERM, and
+// returns the func that stops watching.
+func (a *App) drainOnSignal() func() {
+	sigCh := make(chan os.Signal, 1)
+	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
+	sigQuit := make(chan struct{})
+	sigDone := make(chan struct{})
+	go func() {
+		defer close(sigDone)
+		defer signal.Stop(sigCh)
+		select {
+		case sig := <-sigCh:
+			timeout := a.signalShutdownTimeout()
+			a.Logger().Info("shutdown signal received; draining",
+				"signal", sig.String(), "timeout", timeout.String())
+			ctx, cancel := context.WithTimeout(context.Background(), timeout)
+			defer cancel()
+			if err := a.Shutdown(ctx); err != nil {
+				a.Logger().Error("graceful shutdown incomplete", "error", err)
 			}
-		}()
-		defer func() {
-			close(sigQuit)
-			<-sigDone
-		}()
+		case <-sigQuit:
+		}
+	}()
+	return func() {
+		close(sigQuit)
+		<-sigDone
 	}
+}
 
-	defer a.registerLocalRun(ln.Addr().String())()
-
-	var setupURL string
-	if s.setupInteractive {
-		setupURL = a.setup.SetupURL(a.urlScheme(), ln.Addr().String())
-	}
-	a.printStartupBanner(ln.Addr().String(), ln.Addr().Network(), name, s.hasAPI, s.hasLLMMD, setupURL)
+func (a *App) runReadyHooks(addr string) error {
 	for _, fn := range a.readyHooks {
 		if a.stopRequestedNow() {
-			break
+			return nil
 		}
-		if rerr := a.runReadyHookSafe(fn, ln.Addr().String()); rerr != nil {
-			return rerr
+		if err := a.runReadyHookSafe(fn, addr); err != nil {
+			return err
 		}
 	}
+	return nil
+}
+
+func serveListener(srv *http.Server, ln net.Listener) error {
 	serve := srv.Serve
 	if srv.TLSConfig != nil {
 		serve = func(ln net.Listener) error { return srv.ServeTLS(ln, "", "") }

@@ -346,8 +346,5 @@ func waitForStateOn(t *testing.T, sup *ProcessModuleSupervisor, name string, wan
 // never reaches TestMain: the package init in processmodule_probe_child.go
 // runs it and exits first, the same dispatch a host app binary gets.
 func TestMain(m *testing.M) {
-	if pmtestkit.MaybeChild() {
-		return
-	}
-	os.Exit(m.Run())
+	pmtestkit.Main(m)
 }

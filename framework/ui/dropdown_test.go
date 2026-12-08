@@ -86,7 +86,7 @@ func TestDropdownCSSFloatsInsideTheViewport(t *testing.T) {
 	for _, want := range []string{
 		"position: absolute",
 		"z-index: var(--z-dropdown, 100)",
-		"calc(100vw - var(--spacing-2xl, 32px))",
+		"calc(100vi - var(--spacing-2xl, 32px))",
 		"prefers-reduced-motion",
 	} {
 		if !strings.Contains(css, want) {

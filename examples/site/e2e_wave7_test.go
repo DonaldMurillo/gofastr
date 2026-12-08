@@ -64,20 +64,20 @@ func TestE2E_Select_HasOptions(t *testing.T) {
 func TestE2E_Select_CustomArrow(t *testing.T) {
 	base := startE2EServer(t)
 	ctx := newE2EBrowserCtx(t)
-	var bgImage string
+	var maskImage string
 	err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/components/select"),
 		pageReady(),
 		chromedptest.EvalInto(`(function() {
 			var sel = document.querySelector('select[data-cui-comp="ui-select"]');
-			return sel ? getComputedStyle(sel).backgroundImage : '';
-		})()`, &bgImage),
+			return sel ? getComputedStyle(sel.parentElement, '::after').maskImage : '';
+		})()`, &maskImage),
 	)
 	if err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
-	if bgImage == "" || bgImage == "none" {
-		t.Error("expected custom chevron background-image on the <select>")
+	if maskImage == "" || maskImage == "none" {
+		t.Error("expected a chevron mask on the select control's trailing pseudo-element")
 	}
 }
 

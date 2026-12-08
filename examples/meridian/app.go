@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"log"
 	"os"
 	"slices"
@@ -331,7 +332,7 @@ var (
 var appUI *entityui.UI
 
 // RegisterGenerated wires generated screens, endpoints, middleware, and plugins.
-func RegisterGenerated(fwApp *framework.App, site *app.App, db *sql.DB) {
+func RegisterGenerated(fwApp *framework.App, site *app.App, db *sql.DB) error {
 	if site == nil {
 		site = app.NewApp("Meridian")
 	}
@@ -372,7 +373,7 @@ func RegisterGenerated(fwApp *framework.App, site *app.App, db *sql.DB) {
 	// the boot naming it, as EntityUI does for a bad name above.
 	for _, check := range []func(*entityui.UI) error{checkBillingPanel, checkRevenueReport} {
 		if err := check(appUI); err != nil {
-			panic(err)
+			return err
 		}
 	}
 	// mountGenerated mounts every screen; the screens render through the
@@ -413,15 +414,15 @@ func RegisterGenerated(fwApp *framework.App, site *app.App, db *sql.DB) {
 		// Authorization: Bearer gfsk_… on every request.
 		apiTokens, err := auth.NewSQLAPITokenStore(db)
 		if err != nil {
-			log.Fatalf("api token store: %v", err)
+			return fmt.Errorf("api token store: %w", err)
 		}
 		serviceAccounts, err := auth.NewSQLServiceAccountStore(db)
 		if err != nil {
-			log.Fatalf("service account store: %v", err)
+			return fmt.Errorf("service account store: %w", err)
 		}
 		authMgr.Use(auth.NewTokensPlugin(apiTokens))
 		if err := authMgr.Init(fwApp); err != nil {
-			log.Fatal(err)
+			return err
 		}
 		auth.SetDefaultLoginErrorPath("/login")
 		auth.SetDefaultRegisterErrorPath("/signup")
@@ -485,8 +486,12 @@ func RegisterGenerated(fwApp *framework.App, site *app.App, db *sql.DB) {
 		// resolves nothing and reads stay open. seedRoles
 		// (admin_access.go) adds the billing and support roles.
 		rolePolicy = access.NewRolePolicy()
-		rolePolicy.Grant("admin", access.Wildcard)
-		seedRoles(rolePolicy)
+		if err := rolePolicy.Grant("admin", access.Wildcard); err != nil {
+			return err
+		}
+		if err := seedRoles(rolePolicy); err != nil {
+			return err
+		}
 		fwApp.Use(access.Middleware(rolePolicy, func(ctx context.Context) []string {
 			if u, ok := handler.GetUser(ctx); ok && u != nil {
 				if rh, ok := u.(interface{ GetRoles() []string }); ok {
@@ -513,6 +518,7 @@ func RegisterGenerated(fwApp *framework.App, site *app.App, db *sql.DB) {
 		// (Auth section) and `gofastr docs auth`.
 	}
 	_ = routerMounter{}
+	return nil
 }
 
 // routerMounter adapts framework's *router.Router to ui.WidgetMounter.

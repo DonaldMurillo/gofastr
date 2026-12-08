@@ -1,7 +1,8 @@
 primitive: cli.clitest.run
-summary: The run harness CLI test packages share - Main's short temp root and cleanup, the module root, the gofastr binary and vettool built once per test binary, generated trees shared by key, process-tree control and the helpers that boot and wait on a child server.
+summary: The run harness CLI test packages share - Main's short temp root and cleanup, the module root, the gofastr binary and vettool built once per test binary, MainHandsOff (func main is the single call framework.MainFunc(buildApp), so the vettool's setupexit check reaches every setup line), generated trees shared by key, process-tree control and the helpers that boot and wait on a child server.
 code:
   - cmd/gofastr/internal/clitest/main.go
+  - cmd/gofastr/internal/clitest/mainhandoff.go
   - cmd/gofastr/internal/clitest/root.go
   - cmd/gofastr/internal/clitest/testbin.go
   - cmd/gofastr/internal/clitest/vettool.go

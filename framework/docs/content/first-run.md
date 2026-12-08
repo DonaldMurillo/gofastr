@@ -45,6 +45,8 @@ app.SetSetup(runner)
 
 ## Custom steps
 
+The wizard serves the same layered component CSS as a hosted app.
+
 Declare steps with `setup.Step{Name, Title, Fields, Run}` using `i18n.Define` phrases so the wizard localizes automatically. Mark sensitive fields `Secret: true` (rendered as password inputs, never prefilled, logged, or space-trimmed). Include `setup.HealthStep(app)` to verify the app's registered readiness probes (`App.RegisterReadiness` — DB is registered automatically; register readiness probes for storage or email if you want `HealthStep` to verify them too).
 
 ## Common mistakes
