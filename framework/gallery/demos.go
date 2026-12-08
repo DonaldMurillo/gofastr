@@ -1,6 +1,7 @@
 package gallery
 
 import (
+	"context"
 	"fmt"
 	"time"
 
@@ -8,6 +9,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core-ui/interactive"
 	"github.com/DonaldMurillo/gofastr/core-ui/store"
 	"github.com/DonaldMurillo/gofastr/core-ui/widget"
+	"github.com/DonaldMurillo/gofastr/core/i18n"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/ui"
 )
@@ -253,22 +255,32 @@ func DemoSectionMenuConfig() interactive.SectionMenuConfig {
 var DemoCompany = store.New("sitedemo").String("company", "Acme Corp")
 
 // DatePickerDemoEndpoint is the path a host serves the demo's month
-// changes on, answering ui.DatePickerMonth(DatePickerDemo(month)).
+// changes on, answering ui.DatePickerMonth(DatePickerDemoFor(ctx, month)).
 const DatePickerDemoEndpoint = "/__site/datepicker/month"
 
-// DatePickerDemo is the booking-calendar demo's config for month
-// ("2006-01"; empty is November 2026).
+// DatePickerDemo is the booking-calendar demo's Gregorian config for month.
 func DatePickerDemo(month string) ui.DatePickerConfig {
+	return DatePickerDemoFor(context.Background(), month)
+}
+
+// DatePickerDemoFor generates availability for the month shown in ctx's calendar.
+// Month is a Gregorian reference in YYYY-MM or YYYY-MM-DD form.
+func DatePickerDemoFor(ctx context.Context, month string) ui.DatePickerConfig {
 	if month == "" {
 		month = "2026-11"
 	}
 	first := time.Date(2026, time.November, 1, 0, 0, 0, 0, time.UTC)
 	shown, err := time.Parse("2006-01", month)
+	if err != nil {
+		shown, err = time.Parse(time.DateOnly, month)
+	}
 	if err != nil || shown.Before(first) {
 		shown = first
 	}
+	calendar := i18n.CalendarFor(ctx)
 	days := map[string]ui.DatePickerDay{}
-	for d := shown; d.Month() == shown.Month(); d = d.AddDate(0, 0, 1) {
+	end := calendar.AddMonths(shown, 1)
+	for d := calendar.MonthStart(shown); d.Before(end) && d.Year() <= 9999; d = d.AddDate(0, 0, 1) {
 		switch {
 		case d.Day()%9 == 4:
 			days[d.Format("2006-01-02")] = ui.DatePickerDay{Disabled: true, Note: "Full"}
@@ -285,5 +297,6 @@ func DatePickerDemo(month string) ui.DatePickerConfig {
 		Min:      "2026-11-01",
 		Days:     days,
 		Help:     "Full nights cannot be booked.",
+		Ctx:      ctx,
 	}
 }

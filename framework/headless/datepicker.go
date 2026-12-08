@@ -67,7 +67,8 @@ type DatePickerProps struct {
 	// Range makes this a range picker; Name and Value are then refused.
 	Range *DateRange
 
-	// Month is the month shown, YYYY-MM; a non-month falls back to the value's, Today's or the current one.
+	// Month is a Gregorian reference date (YYYY-MM or YYYY-MM-DD). Its locale calendar month is shown.
+	// Empty or invalid falls back to the value, Today or the current date.
 	Month string
 	// Today is the reader's today, YYYY-MM-DD; a non-date panics.
 	Today string
@@ -222,33 +223,54 @@ func (p DatePickerProps) check() {
 	}
 }
 
-func (p DatePickerProps) shownMonth() time.Time {
-	lo, hi := p.monthBounds()
-	if m, err := time.Parse(isoMonth, p.Month); err == nil && m.Year() >= 1 {
-		return clampMonth(m, lo, hi)
+var firstPickerDate = time.Date(1, 1, 1, 0, 0, 0, 0, time.UTC)
+var lastPickerDate = time.Date(9999, 12, 31, 0, 0, 0, 0, time.UTC)
+
+type pickerMonth struct {
+	calendar i18n.Calendar
+	start    time.Time
+}
+
+func (m pickerMonth) span() (first, last time.Time) {
+	first = clampMonth(m.start, firstPickerDate, lastPickerDate)
+	last = clampMonth(m.calendar.AddMonths(m.start, 1).AddDate(0, 0, -1), firstPickerDate, lastPickerDate)
+	return first, last
+}
+
+func (m pickerMonth) keyboardSpan() string {
+	first, last := m.span()
+	return m.start.Format(isoDate) + "/" + first.Format(isoDate) + "/" + last.Format(isoDate)
+}
+
+func (m pickerMonth) key() string {
+	if m.calendar.OffsetMonths() {
+		first, _ := m.span()
+		return first.Format(isoDate)
 	}
-	for _, v := range []string{p.Value, p.rangeStart(), p.Today} {
+	return m.start.Format(isoMonth)
+}
+
+func (p DatePickerProps) monthReference() time.Time {
+	if m, err := time.Parse(isoMonth, p.Month); err == nil && m.Year() >= 1 {
+		return m
+	}
+	for _, v := range []string{p.Month, p.Value, p.rangeStart(), p.Today} {
 		if d, err := time.Parse(isoDate, v); err == nil && d.Year() >= 1 {
-			return clampMonth(monthOf(d), lo, hi)
+			return d
 		}
 	}
-	return clampMonth(monthOf(time.Now().UTC()), lo, hi)
+	return time.Now().UTC()
 }
 
-func (p DatePickerProps) monthBounds() (lo, hi time.Time) {
-	lo = time.Date(1, time.January, 1, 0, 0, 0, 0, time.UTC)
-	hi = time.Date(9999, time.December, 1, 0, 0, 0, 0, time.UTC)
+func (p DatePickerProps) monthBounds(calendar i18n.Calendar) (lo, hi time.Time) {
+	lo, hi = firstPickerDate, lastPickerDate
 	if d, err := time.Parse(isoDate, p.Min); err == nil && d.Year() >= 1 {
-		lo = monthOf(d)
+		lo = d
 	}
-	if d, err := time.Parse(isoDate, p.Max); err == nil {
-		hi = monthOf(d)
+	if d, err := time.Parse(isoDate, p.Max); err == nil && d.Year() >= 1 {
+		hi = d
 	}
-	return lo, hi
-}
-
-func monthOf(d time.Time) time.Time {
-	return time.Date(d.Year(), d.Month(), 1, 0, 0, 0, 0, time.UTC)
+	return calendar.MonthStart(lo), calendar.MonthStart(hi)
 }
 
 func clampMonth(m, lo, hi time.Time) time.Time {
@@ -300,43 +322,49 @@ func validDate(s string) string {
 }
 
 func datePickerMonth(b Box, p DatePickerProps, w *Strings) render.HTML {
-	month := p.shownMonth()
-	ctx := w.ctx
-	first := month
-	last := month.AddDate(0, 1, -1)
+	c := i18n.CalendarFor(w.ctx)
+	lo, hi := p.monthBounds(c)
+	month := pickerMonth{calendar: c, start: clampMonth(c.MonthStart(p.monthReference()), lo, hi)}
 	captionID := p.ID + "-caption"
+	header := datePickerHeader(b, p, w, month, lo, hi, captionID)
+	return b.El("div", PartDatePickerMonth, nil, header, datePickerGrid(b, p, w, month, captionID))
+}
 
-	lo, hi := p.monthBounds()
-	nav := func(which, label, glyph string, target time.Time) render.HTML {
-		tFirst := clampMonth(target, lo, hi)
-		disabled := p.Disabled || tFirst.Equal(month)
-		attrs := html.Attrs{"data-hui-datepicker-nav": which}
-		if disabled {
-			attrs["aria-disabled"] = "true"
-		} else {
-			href := p.monthHref(tFirst)
-			attrs["href"] = href
-			attrs["data-cui-rpc"] = mergeQuery(p.Island.Endpoint, href)
-			attrs["data-cui-rpc-method"] = "GET"
-			attrs["data-cui-rpc-signal"] = p.Island.Signal
-			attrs["data-cui-rpc-error-toast"] = w.DatePickerMonthFailed
-		}
-		return b.El("a", PartDatePickerNav, attrs,
-			render.Tag("span", map[string]string{"aria-hidden": "true"}, render.Text(glyph)),
-			b.El("span", PartVisuallyHidden, nil, render.Text(label)))
+func datePickerHeader(b Box, p DatePickerProps, w *Strings, month pickerMonth, lo, hi time.Time, captionID string) render.HTML {
+	nav := func(which, label, glyph string, delta int) render.HTML {
+		target := pickerMonth{calendar: month.calendar, start: clampMonth(month.calendar.AddMonths(month.start, delta), lo, hi)}
+		return datePickerNav(b, p, w, target, p.Disabled || target.start.Equal(month.start), which, label, glyph)
 	}
+	captionAttrs := Mark(Attrs(map[string]string{"id": captionID}), "data-hui-datepicker-caption")
+	first, _ := month.span()
+	return b.El("div", PartDatePickerHeader, Internal(nil),
+		nav("prev-year", w.DatePickerPrevYear, "«", -12),
+		nav("prev-month", w.DatePickerPrevMonth, "‹", -1),
+		b.El("span", PartDatePickerCaption, captionAttrs, render.Text(i18n.Date(w.ctx, first, i18n.DateYearMonthLong))),
+		nav("next-month", w.DatePickerNextMonth, "›", 1),
+		nav("next-year", w.DatePickerNextYear, "»", 12))
+}
 
-	captionAttrs := Attrs(map[string]string{"id": captionID})
-	Mark(captionAttrs, "data-hui-datepicker-caption")
-	header := b.El("div", PartDatePickerHeader, Internal(nil),
-		nav("prev-year", w.DatePickerPrevYear, "«", month.AddDate(-1, 0, 0)),
-		nav("prev-month", w.DatePickerPrevMonth, "‹", month.AddDate(0, -1, 0)),
-		b.El("span", PartDatePickerCaption, captionAttrs,
-			render.Text(i18n.Date(ctx, month, i18n.DateYearMonthLong))),
-		nav("next-month", w.DatePickerNextMonth, "›", month.AddDate(0, 1, 0)),
-		nav("next-year", w.DatePickerNextYear, "»", month.AddDate(1, 0, 0)))
+func datePickerNav(b Box, p DatePickerProps, w *Strings, target pickerMonth, disabled bool, which, label, glyph string) render.HTML {
+	attrs := html.Attrs{"data-hui-datepicker-nav": which}
+	if disabled {
+		attrs["aria-disabled"] = "true"
+	} else {
+		href := p.monthHref(target.key())
+		attrs["data-hui-datepicker-month-span"] = target.keyboardSpan()
+		attrs["href"] = href
+		attrs["data-cui-rpc"] = mergeQuery(p.Island.Endpoint, href)
+		attrs["data-cui-rpc-method"] = "GET"
+		attrs["data-cui-rpc-signal"] = p.Island.Signal
+		attrs["data-cui-rpc-error-toast"] = w.DatePickerMonthFailed
+	}
+	return b.El("a", PartDatePickerNav, attrs,
+		render.Tag("span", map[string]string{"aria-hidden": "true"}, render.Text(glyph)),
+		b.El("span", PartVisuallyHidden, nil, render.Text(label)))
+}
 
-	weekStart := i18n.FirstWeekday(ctx)
+func datePickerGrid(b Box, p DatePickerProps, w *Strings, month pickerMonth, captionID string) render.HTML {
+	weekStart := i18n.FirstWeekday(w.ctx)
 	if p.WeekStart != nil {
 		weekStart = *p.WeekStart
 	}
@@ -345,39 +373,35 @@ func datePickerMonth(b Box, p DatePickerProps, w *Strings) render.HTML {
 		wd := time.Weekday((int(weekStart) + i) % 7)
 		heads = append(heads, b.El("th", PartDatePickerWeekday, Attrs(map[string]string{
 			"scope": "col",
-			"abbr":  i18n.WeekdayName(ctx, wd),
-		}), render.Text(i18n.WeekdayAbbr(ctx, wd))))
+			"abbr":  i18n.WeekdayName(w.ctx, wd),
+		}), render.Text(i18n.WeekdayAbbr(w.ctx, wd))))
 	}
+	gridAttrs := Attrs(map[string]string{
+		"role":                            "grid",
+		"aria-labelledby":                 captionID,
+		"lang":                            i18n.FromContext(w.ctx).Tag,
+		"data-hui-datepicker-grid":        month.key(),
+		"data-hui-datepicker-calendar-id": string(month.calendar),
+		"data-hui-datepicker-month-span":  month.keyboardSpan(),
+	})
+	if p.Range != nil {
+		gridAttrs["aria-multiselectable"] = "true"
+	}
+	return b.El("table", PartDatePickerGrid, Internal(gridAttrs),
+		render.Tag("thead", nil, render.Tag("tr", nil, heads...)),
+		render.Tag("tbody", nil, datePickerRows(b, p, w, month, weekStart)...))
+}
 
-	tabDay := ""
-	for d := first; !d.After(last); d = d.AddDate(0, 0, 1) {
-		if sel, place := p.selected(d.Format(isoDate)); sel && (place == "" || place == "start") {
-			tabDay = d.Format(isoDate)
-			break
-		}
-	}
-	if tabDay == "" && strings.HasPrefix(p.Today, month.Format(isoMonth)) {
-		tabDay = p.Today
-	}
-	if tabDay == "" {
-		for d := first; !d.After(last); d = d.AddDate(0, 0, 1) {
-			if !p.refused(d.Format(isoDate)) {
-				tabDay = d.Format(isoDate)
-				break
-			}
-		}
-	}
-	if tabDay == "" {
-		tabDay = first.Format(isoDate)
-	}
-
+func datePickerRows(b Box, p DatePickerProps, w *Strings, month pickerMonth, weekStart time.Weekday) []render.HTML {
+	first, last := month.span()
+	tabDay := p.monthTabDay(first, last)
 	lead := (int(first.Weekday()) - int(weekStart) + 7) % 7
 	cells := make([]render.HTML, 0, 42)
 	for range lead {
 		cells = append(cells, b.El("td", PartDatePickerCell, nil))
 	}
 	for d := first; !d.After(last); d = d.AddDate(0, 0, 1) {
-		cells = append(cells, datePickerDay(b, p, w, d, tabDay))
+		cells = append(cells, datePickerDay(b, p, w, d, tabDay, month.calendar.Day(d)))
 	}
 	for len(cells)%7 != 0 {
 		cells = append(cells, b.El("td", PartDatePickerCell, nil))
@@ -386,19 +410,25 @@ func datePickerMonth(b Box, p DatePickerProps, w *Strings) render.HTML {
 	for i := 0; i < len(cells); i += 7 {
 		rows = append(rows, render.Tag("tr", nil, cells[i:i+7]...))
 	}
+	return rows
+}
 
-	gridAttrs := Attrs(map[string]string{
-		"role":            "grid",
-		"aria-labelledby": captionID,
-	})
-	gridAttrs["data-hui-datepicker-grid"] = month.Format(isoMonth)
-	if p.Range != nil {
-		gridAttrs["aria-multiselectable"] = "true"
+func (p DatePickerProps) monthTabDay(first, last time.Time) string {
+	for d := first; !d.After(last); d = d.AddDate(0, 0, 1) {
+		iso := d.Format(isoDate)
+		if sel, place := p.selected(iso); sel && (place == "" || place == "start") {
+			return iso
+		}
 	}
-	grid := b.El("table", PartDatePickerGrid, Internal(gridAttrs),
-		render.Tag("thead", nil, render.Tag("tr", nil, heads...)),
-		render.Tag("tbody", nil, rows...))
-	return b.El("div", PartDatePickerMonth, nil, header, grid)
+	if p.Today >= first.Format(isoDate) && p.Today <= last.Format(isoDate) {
+		return p.Today
+	}
+	for d := first; !d.After(last); d = d.AddDate(0, 0, 1) {
+		if iso := d.Format(isoDate); !p.refused(iso) {
+			return iso
+		}
+	}
+	return first.Format(isoDate)
 }
 
 func (p DatePickerProps) refused(d string) bool {
@@ -408,7 +438,7 @@ func (p DatePickerProps) refused(d string) bool {
 	return p.Days[d].Disabled
 }
 
-func datePickerDay(b Box, p DatePickerProps, w *Strings, d time.Time, tabDay string) render.HTML {
+func datePickerDay(b Box, p DatePickerProps, w *Strings, d time.Time, tabDay string, day int) render.HTML {
 	iso := d.Format(isoDate)
 	sel, place := p.selected(iso)
 	cellAttrs := Attrs(map[string]string{"aria-selected": strconv.FormatBool(sel)})
@@ -431,7 +461,7 @@ func datePickerDay(b Box, p DatePickerProps, w *Strings, d time.Time, tabDay str
 	if p.refused(iso) {
 		dayAttrs["aria-disabled"] = "true"
 	}
-	kids := []render.HTML{render.Tag("span", nil, render.Text(w.Number(d.Day())))}
+	kids := []render.HTML{render.Tag("span", nil, render.Text(w.Number(day)))}
 	if note := scrubControlBytes(p.Days[iso].Note); note != "" {
 		noteID := p.ID + "-note-" + iso
 		dayAttrs["aria-describedby"] = noteID
@@ -440,9 +470,9 @@ func datePickerDay(b Box, p DatePickerProps, w *Strings, d time.Time, tabDay str
 	return b.El("td", PartDatePickerCell, cellAttrs, b.El("button", PartDatePickerDay, dayAttrs, kids...))
 }
 
-func (p DatePickerProps) monthHref(month time.Time) string {
+func (p DatePickerProps) monthHref(key string) string {
 	q := scrubbedQuery(p.Query)
-	q.Set(orDefault(p.MonthParam, "month"), month.Format(isoMonth))
+	q.Set(orDefault(p.MonthParam, "month"), key)
 	return queryHref("DatePicker", p.Path, q)
 }
 
@@ -457,6 +487,7 @@ func init() {
 			PartDatePickerCell, PartDatePickerDay, PartDatePickerNote, PartDatePickerStatus},
 		Hooks: []string{"data-hui-datepicker", "data-hui-datepicker-input",
 			"data-hui-datepicker-calendar", "data-hui-datepicker-nav",
+			"data-hui-datepicker-calendar-id", "data-hui-datepicker-month-span",
 			"data-hui-datepicker-caption", "data-hui-datepicker-grid",
 			"data-hui-date", "data-hui-datepicker-range",
 			"data-hui-datepicker-status", "data-hui-datepicker-range-mode",

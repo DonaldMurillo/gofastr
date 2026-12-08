@@ -411,6 +411,12 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Changed
 
+- **Date formatting follows the locale calendar.** The date picker,
+  `i18n.Date`, and `i18n.DateTime` use Buddhist dates for Thai locales
+  and Persian dates for Iranian and Afghan locales by default. Use
+  `-u-ca-gregory` to keep Gregorian display. Stored dates and form values
+  remain Gregorian ISO dates. See [Upgrading](framework/docs/content/upgrading.md#locale-calendars).
+
 - **BREAKING: generated `RegisterGenerated` and `translatorOption` return
   errors.** `gofastr generate app` now writes
   `func RegisterGenerated(...) error`, with the auth setup in its own
