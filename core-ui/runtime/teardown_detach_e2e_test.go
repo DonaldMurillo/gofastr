@@ -33,17 +33,16 @@ func TestAnimate_TearsDownOnNonNavigateDetach(t *testing.T) {
 
 	ctx := chromedptest.Context(t)
 	var before, after float64
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/"),
-		chromedp.WaitVisible(`#ready`, chromedp.ByID),
-		chromedp.Poll(`(window.__gofastr?._signals?.["a"]?.listeners?.length ?? -1) >= 1`,
-			nil, chromedp.WithPollingTimeout(10*time.Second), chromedp.WithPollingInterval(100*time.Millisecond)),
-		chromedp.Evaluate(`window.__gofastr._signals["a"].listeners.length`, &before),
+		chromedp.WaitVisible(chromedp.ID(`ready`)),
+		chromedp.Poll[chromedp.Void](`(window.__gofastr?._signals?.["a"]?.listeners?.length ?? -1) >= 1`, chromedp.WithPollingTimeout(10*time.Second), chromedp.WithPollingInterval(100*time.Millisecond)),
+		chromedptest.EvalInto(`window.__gofastr._signals["a"].listeners.length`, &before),
 		// Detach via innerHTML swap on the parent, the island/poll/signal
 		// swap path. NO gofastr:navigate fires.
-		chromedp.Evaluate(`document.getElementById('host').innerHTML='<span>swapped</span>'`, nil),
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('host').innerHTML='<span>swapped</span>'`),
 		chromedp.Sleep(400*time.Millisecond),
-		chromedp.Evaluate(`window.__gofastr._signals["a"].listeners.length`, &after),
+		chromedptest.EvalInto(`window.__gofastr._signals["a"].listeners.length`, &after),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
@@ -64,19 +63,18 @@ func TestComputed_TearsDownOnNonNavigateDetach(t *testing.T) {
 
 	ctx := chromedptest.Context(t)
 	var before, after float64
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/"),
-		chromedp.WaitVisible(`#ready`, chromedp.ByID),
+		chromedp.WaitVisible(chromedp.ID(`ready`)),
 		// Register the reducer the computed node names, then ensure the
 		// module is loaded so the node wires (the marker scanner also
 		// idle-loads it; this is belt-and-suspenders).
-		chromedp.Evaluate(`window.__gofastr._reducers={echo:function(v){return v.a}}; window.__gofastr.loadModule && window.__gofastr.loadModule('computed');`, nil),
-		chromedp.Poll(`(window.__gofastr?._signals?.["a"]?.listeners?.length ?? -1) >= 1`,
-			nil, chromedp.WithPollingTimeout(10*time.Second), chromedp.WithPollingInterval(100*time.Millisecond)),
-		chromedp.Evaluate(`window.__gofastr._signals["a"].listeners.length`, &before),
-		chromedp.Evaluate(`document.getElementById('host').innerHTML='<span>swapped</span>'`, nil),
+		chromedp.Evaluate[chromedp.Void](`window.__gofastr._reducers={echo:function(v){return v.a}}; window.__gofastr.loadModule && window.__gofastr.loadModule('computed');`),
+		chromedp.Poll[chromedp.Void](`(window.__gofastr?._signals?.["a"]?.listeners?.length ?? -1) >= 1`, chromedp.WithPollingTimeout(10*time.Second), chromedp.WithPollingInterval(100*time.Millisecond)),
+		chromedptest.EvalInto(`window.__gofastr._signals["a"].listeners.length`, &before),
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('host').innerHTML='<span>swapped</span>'`),
 		chromedp.Sleep(400*time.Millisecond),
-		chromedp.Evaluate(`window.__gofastr._signals["a"].listeners.length`, &after),
+		chromedptest.EvalInto(`window.__gofastr._signals["a"].listeners.length`, &after),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}

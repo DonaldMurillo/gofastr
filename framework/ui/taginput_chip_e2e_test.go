@@ -25,8 +25,8 @@ func TestTagInputAddedChipMatchesSSRChip(t *testing.T) {
 	if !pollJS(ctx, moduleLoaded("headless-collections")) {
 		t.Fatal("the tag field marker never loaded headless-collections")
 	}
-	if err := chromedp.Run(ctx, chromedp.Evaluate(
-		`(function(){const f=document.querySelector('[data-hui-tag-input-field]');f.value='css';f.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}));})()`, nil)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](
+		`(function(){const f=document.querySelector('[data-hui-tag-input-field]');f.value='css';f.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}));})()`)); err != nil {
 		t.Fatal(err)
 	}
 	if !pollJS(ctx, `document.querySelectorAll('[data-hui-tag-input-remove]').length === 2`) {

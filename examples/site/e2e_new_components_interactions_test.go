@@ -6,6 +6,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 	cdnetwork "github.com/chromedp/cdproto/network"
 	"github.com/chromedp/chromedp"
 	"github.com/chromedp/chromedp/kb"
@@ -31,14 +32,14 @@ func TestE2E_SegmentedControl_ClickSlidesIndicator(t *testing.T) {
 	base := startE2EServer(t)
 	ctx := newE2EBrowserCtx(t)
 	var initialChecked, afterClick string
-	err := chromedp.Run(ctx,
+	err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/components/segmented"),
 		pageReady(),
-		chromedp.Evaluate(`document.querySelector('.fui-segmented input:checked')?.value || ''`, &initialChecked),
+		chromedptest.EvalInto(`document.querySelector('.fui-segmented input:checked')?.value || ''`, &initialChecked),
 		// Click the 3rd option (index 2 = "Month")
-		chromedp.Evaluate(`document.querySelectorAll('.fui-segmented')[0].querySelectorAll('input[type="radio"]')[2].click()`, nil),
+		chromedp.Evaluate[chromedp.Void](`document.querySelectorAll('.fui-segmented')[0].querySelectorAll('input[type="radio"]')[2].click()`),
 		waitFor(`document.querySelector('.fui-segmented input:checked')?.value === 'month'`),
-		chromedp.Evaluate(`document.querySelector('.fui-segmented input:checked')?.value || ''`, &afterClick),
+		chromedptest.EvalInto(`document.querySelector('.fui-segmented input:checked')?.value || ''`, &afterClick),
 	)
 	if err != nil {
 		t.Fatalf("chromedp: %v", err)
@@ -55,10 +56,10 @@ func TestE2E_SegmentedControl_EqualWidthColumns(t *testing.T) {
 	base := startE2EServer(t)
 	ctx := newE2EBrowserCtx(t)
 	var widthsJSON string
-	err := chromedp.Run(ctx,
+	err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/components/segmented"),
 		pageReady(),
-		chromedp.Evaluate(`JSON.stringify(
+		chromedptest.EvalInto(`JSON.stringify(
 			Array.from(document.querySelector('.fui-segmented').querySelectorAll('.fui-segmented__option'))
 				.map(o => Math.round(o.getBoundingClientRect().width))
 		)`, &widthsJSON),
@@ -84,22 +85,22 @@ func TestE2E_Slider_OutputMirrorsValue(t *testing.T) {
 	base := startE2EServer(t)
 	ctx := newE2EBrowserCtx(t)
 	var before, after string
-	err := chromedp.Run(ctx,
+	err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/components/slider"),
 		pageReady(),
-		chromedp.Evaluate(`document.querySelector('input[type=range]')?.value || ''`, &before),
-		chromedp.Evaluate(`(function(){
+		chromedptest.EvalInto(`document.querySelector('input[type=range]')?.value || ''`, &before),
+		chromedp.Evaluate[chromedp.Void](`(function(){
 			const r = document.querySelector('input[type=range]');
 			if (!r) return;
 			r.value = '77';
 			r.dispatchEvent(new Event('input', {bubbles: true}));
-		})()`, nil),
+		})()`),
 		waitFor(`(function(){
 			const r = document.querySelector('input[type=range]');
 			const out = r && document.querySelector('output[for="' + r.id + '"]');
 			return !!out && out.textContent === '77';
 		})()`),
-		chromedp.Evaluate(`(function(){
+		chromedptest.EvalInto(`(function(){
 			const r = document.querySelector('input[type=range]');
 			if (!r) return '';
 			const out = document.querySelector('output[for="' + r.id + '"]');
@@ -123,13 +124,13 @@ func TestE2E_NumberInput_PlusIncrementsValue(t *testing.T) {
 	base := startE2EServer(t)
 	ctx := newE2EBrowserCtx(t)
 	var before, after string
-	err := chromedp.Run(ctx,
+	err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/components/numberinput"),
 		pageReady(),
-		chromedp.Evaluate(`(window.__qty0 = document.querySelector('input[type=number][name="qty"]')?.value || '')`, &before),
-		chromedp.Evaluate(`document.querySelector('[data-hui-number-input-increment]')?.click()`, nil),
+		chromedptest.EvalInto(`(window.__qty0 = document.querySelector('input[type=number][name="qty"]')?.value || '')`, &before),
+		chromedp.Evaluate[chromedp.Void](`document.querySelector('[data-hui-number-input-increment]')?.click()`),
 		waitFor(`document.querySelector('input[type=number][name="qty"]').value !== window.__qty0`),
-		chromedp.Evaluate(`document.querySelector('input[type=number][name="qty"]')?.value || ''`, &after),
+		chromedptest.EvalInto(`document.querySelector('input[type=number][name="qty"]')?.value || ''`, &after),
 	)
 	if err != nil {
 		t.Fatalf("chromedp: %v", err)
@@ -146,18 +147,18 @@ func TestE2E_NumberInput_MinusClampsToMin(t *testing.T) {
 	base := startE2EServer(t)
 	ctx := newE2EBrowserCtx(t)
 	var value string
-	err := chromedp.Run(ctx,
+	err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/components/numberinput"),
 		pageReady(),
 		// qty: Min=0, Value=1, click − 3x should clamp at 0
-		chromedp.Evaluate(`(function(){
+		chromedp.Evaluate[chromedp.Void](`(function(){
 			window.__qty0 = document.querySelector('input[type=number][name="qty"]')?.value;
 			const btn = document.querySelector('[data-hui-number-input-decrement]');
 			if (!btn) return;
 			btn.click(); btn.click(); btn.click();
-		})()`, nil),
+		})()`),
 		waitFor(`document.querySelector('input[type=number][name="qty"]').value !== window.__qty0`),
-		chromedp.Evaluate(`document.querySelector('input[type=number][name="qty"]')?.value || ''`, &value),
+		chromedptest.EvalInto(`document.querySelector('input[type=number][name="qty"]')?.value || ''`, &value),
 	)
 	if err != nil {
 		t.Fatalf("chromedp: %v", err)
@@ -179,15 +180,15 @@ func TestE2E_TagInput_EnterCommitsChip(t *testing.T) {
 	base := startE2EServer(t)
 	ctx := newE2EBrowserCtx(t)
 	var chipsBefore, chipsAfter int
-	err := chromedp.Run(ctx,
+	err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/components/taginput"),
 		pageReady(),
-		chromedp.Evaluate(`(window.__chips0 = document.querySelectorAll('[data-cui-comp="ui-tag-input"] [data-hui-tag-input-remove]').length)`, &chipsBefore),
+		chromedptest.EvalInto(`(window.__chips0 = document.querySelectorAll('[data-cui-comp="ui-tag-input"] [data-hui-tag-input-remove]').length)`, &chipsBefore),
 		chromedp.Focus(`[data-hui-tag-input-field]`),
 		chromedp.SendKeys(`[data-hui-tag-input-field]`, "rust"),
 		chromedp.KeyEvent(kb.Enter),
 		waitFor(`document.querySelectorAll('[data-cui-comp="ui-tag-input"] [data-hui-tag-input-remove]').length !== window.__chips0`),
-		chromedp.Evaluate(`document.querySelectorAll('[data-cui-comp="ui-tag-input"] [data-hui-tag-input-remove]').length`, &chipsAfter),
+		chromedptest.EvalInto(`document.querySelectorAll('[data-cui-comp="ui-tag-input"] [data-hui-tag-input-remove]').length`, &chipsAfter),
 	)
 	if err != nil {
 		t.Fatalf("chromedp: %v", err)
@@ -201,7 +202,7 @@ func TestE2E_TagInput_LegitSubmitNotEatenAfterEnter(t *testing.T) {
 	base := startE2EServer(t)
 	ctx := newE2EBrowserCtx(t)
 	var submitReached bool
-	err := chromedp.Run(ctx,
+	err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/components/taginput"),
 		pageReady(),
 		chromedp.Focus(`[data-hui-tag-input-field]`),
@@ -211,9 +212,9 @@ func TestE2E_TagInput_LegitSubmitNotEatenAfterEnter(t *testing.T) {
 		// a setTimeout(0) that drops it. A timer queued now fires after
 		// that one, so once it has run the suppression is spent and the
 		// submit below lands in a later task, the case under test.
-		chromedp.Evaluate(`window.__laterTask = false; setTimeout(() => { window.__laterTask = true; }, 0)`, nil),
+		chromedp.Evaluate[chromedp.Void](`window.__laterTask = false; setTimeout(() => { window.__laterTask = true; }, 0)`),
 		waitFor(`window.__laterTask === true`),
-		chromedp.Evaluate(`
+		chromedptest.EvalInto(`
 		  (function(){
 		    const f = document.querySelector('[data-hui-tag-input-field]').form;
 		    if (!f) return false;
@@ -235,14 +236,14 @@ func TestE2E_TagInput_BackspaceRemovesLast(t *testing.T) {
 	base := startE2EServer(t)
 	ctx := newE2EBrowserCtx(t)
 	var chipsBefore, chipsAfter int
-	err := chromedp.Run(ctx,
+	err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/components/taginput"),
 		pageReady(),
-		chromedp.Evaluate(`(window.__chips0 = document.querySelectorAll('[data-cui-comp="ui-tag-input"] [data-hui-tag-input-remove]').length)`, &chipsBefore),
+		chromedptest.EvalInto(`(window.__chips0 = document.querySelectorAll('[data-cui-comp="ui-tag-input"] [data-hui-tag-input-remove]').length)`, &chipsBefore),
 		chromedp.Focus(`[data-hui-tag-input-field]`),
 		chromedp.KeyEvent(kb.Backspace),
 		waitFor(`document.querySelectorAll('[data-cui-comp="ui-tag-input"] [data-hui-tag-input-remove]').length !== window.__chips0`),
-		chromedp.Evaluate(`document.querySelectorAll('[data-cui-comp="ui-tag-input"] [data-hui-tag-input-remove]').length`, &chipsAfter),
+		chromedptest.EvalInto(`document.querySelectorAll('[data-cui-comp="ui-tag-input"] [data-hui-tag-input-remove]').length`, &chipsAfter),
 	)
 	if err != nil {
 		t.Fatalf("chromedp: %v", err)
@@ -258,10 +259,10 @@ func TestE2E_AnimatedCounter_SSRRendersValue(t *testing.T) {
 	base := startE2EServer(t)
 	ctx := newE2EBrowserCtx(t)
 	var text string
-	err := chromedp.Run(ctx,
+	err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/components/animatedcounter"),
 		pageReady(),
-		chromedp.Evaluate(`document.querySelector('[data-hui-counter-animate] .fui-animated-counter__value')?.textContent || ''`, &text),
+		chromedptest.EvalInto(`document.querySelector('[data-hui-counter-animate] .fui-animated-counter__value')?.textContent || ''`, &text),
 	)
 	if err != nil {
 		t.Fatalf("chromedp: %v", err)
@@ -277,13 +278,13 @@ func TestE2E_Disclosure_ClickSummaryToggles(t *testing.T) {
 	base := startE2EServer(t)
 	ctx := newE2EBrowserCtx(t)
 	var openA, openB bool
-	err := chromedp.Run(ctx,
+	err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/components/disclosure"),
 		pageReady(),
-		chromedp.Evaluate(`(window.__open0 = document.querySelectorAll('[data-cui-comp="fui-collapsible"]')[0].hasAttribute('open'))`, &openA),
-		chromedp.Evaluate(`document.querySelectorAll('[data-cui-comp="fui-collapsible"]')[0].querySelector('.fui-collapsible__summary').click()`, nil),
+		chromedptest.EvalInto(`(window.__open0 = document.querySelectorAll('[data-cui-comp="fui-collapsible"]')[0].hasAttribute('open'))`, &openA),
+		chromedp.Evaluate[chromedp.Void](`document.querySelectorAll('[data-cui-comp="fui-collapsible"]')[0].querySelector('.fui-collapsible__summary').click()`),
 		waitFor(`document.querySelectorAll('[data-cui-comp="fui-collapsible"]')[0].hasAttribute('open') !== window.__open0`),
-		chromedp.Evaluate(`document.querySelectorAll('[data-cui-comp="fui-collapsible"]')[0].hasAttribute('open')`, &openB),
+		chromedptest.EvalInto(`document.querySelectorAll('[data-cui-comp="fui-collapsible"]')[0].hasAttribute('open')`, &openB),
 	)
 	if err != nil {
 		t.Fatalf("chromedp: %v", err)
@@ -299,19 +300,19 @@ func TestE2E_RangeSlider_CrossClampPreventsCross(t *testing.T) {
 	base := startE2EServer(t)
 	ctx := newE2EBrowserCtx(t)
 	var lo, hi string
-	err := chromedp.Run(ctx,
+	err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/components/rangeslider"),
 		pageReady(),
-		chromedp.Evaluate(`(function(){
+		chromedp.Evaluate[chromedp.Void](`(function(){
 			const lo = document.querySelector('input[name="price-min"]');
 			const hi = document.querySelector('input[name="price-max"]');
 			if (!lo || !hi) return;
 			lo.value = String(parseFloat(hi.value) + 100);
 			lo.dispatchEvent(new Event('input', {bubbles: true}));
-		})()`, nil),
+		})()`),
 		waitFor(`parseFloat(document.querySelector('input[name="price-min"]').value) <= parseFloat(document.querySelector('input[name="price-max"]').value)`),
-		chromedp.Evaluate(`document.querySelector('input[name="price-min"]')?.value || ''`, &lo),
-		chromedp.Evaluate(`document.querySelector('input[name="price-max"]')?.value || ''`, &hi),
+		chromedptest.EvalInto(`document.querySelector('input[name="price-min"]')?.value || ''`, &lo),
+		chromedptest.EvalInto(`document.querySelector('input[name="price-max"]')?.value || ''`, &hi),
 	)
 	if err != nil {
 		t.Fatalf("chromedp: %v", err)
@@ -330,18 +331,18 @@ func TestE2E_RangeSlider_ValueMirrorUpdates(t *testing.T) {
 	base := startE2EServer(t)
 	ctx := newE2EBrowserCtx(t)
 	var before, after string
-	err := chromedp.Run(ctx,
+	err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/components/rangeslider"),
 		pageReady(),
-		chromedp.Evaluate(`(window.__out0 = document.querySelector('[data-hui-range-slider-output]')?.textContent || '')`, &before),
-		chromedp.Evaluate(`(function(){
+		chromedptest.EvalInto(`(window.__out0 = document.querySelector('[data-hui-range-slider-output]')?.textContent || '')`, &before),
+		chromedp.Evaluate[chromedp.Void](`(function(){
 			const lo = document.querySelector('input[name="price-min"]');
 			if (!lo) return;
 			lo.value = '120';
 			lo.dispatchEvent(new Event('input', {bubbles: true}));
-		})()`, nil),
+		})()`),
 		waitFor(`document.querySelector('[data-hui-range-slider-output]').textContent !== window.__out0`),
-		chromedp.Evaluate(`document.querySelector('[data-hui-range-slider-output]')?.textContent || ''`, &after),
+		chromedptest.EvalInto(`document.querySelector('[data-hui-range-slider-output]')?.textContent || ''`, &after),
 	)
 	if err != nil {
 		t.Fatalf("chromedp: %v", err)
@@ -360,17 +361,17 @@ func TestE2E_Banner_DismissHidesElement(t *testing.T) {
 	base := startE2EServer(t)
 	ctx := newE2EBrowserCtx(t)
 	var hiddenBefore, hiddenAfter string
-	err := chromedp.Run(ctx,
+	err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/components/banner"),
 		pageReady(),
 		// Clear any previous dismiss in localStorage.
-		chromedp.Evaluate(`localStorage.removeItem("hui.system.dismissed"); document.cookie = "gofastr.banner-dismiss.feature-filter-chips-2026-05=;path=/;max-age=0"`, nil),
+		chromedp.Evaluate[chromedp.Void](`localStorage.removeItem("hui.system.dismissed"); document.cookie = "gofastr.banner-dismiss.feature-filter-chips-2026-05=;path=/;max-age=0"`),
 		chromedp.Reload(),
 		pageReady(),
-		chromedp.Evaluate(`(document.querySelector("[data-hui-system-id]")?.closest("[data-cui-comp=\"ui-banner\"]")?.hasAttribute("hidden") ?? null) + ""`, &hiddenBefore),
-		chromedp.Evaluate(`document.querySelector("[data-hui-system-dismiss]")?.click()`, nil),
+		chromedptest.EvalInto(`(document.querySelector("[data-hui-system-id]")?.closest("[data-cui-comp=\"ui-banner\"]")?.hasAttribute("hidden") ?? null) + ""`, &hiddenBefore),
+		chromedp.Evaluate[chromedp.Void](`document.querySelector("[data-hui-system-dismiss]")?.click()`),
 		waitFor(`document.querySelector("[data-hui-system-id]").closest("[data-cui-comp=\"ui-banner\"]").hasAttribute("hidden")`),
-		chromedp.Evaluate(`(document.querySelector("[data-hui-system-id]")?.closest("[data-cui-comp=\"ui-banner\"]")?.hasAttribute("hidden") ?? null) + ""`, &hiddenAfter),
+		chromedptest.EvalInto(`(document.querySelector("[data-hui-system-id]")?.closest("[data-cui-comp=\"ui-banner\"]")?.hasAttribute("hidden") ?? null) + ""`, &hiddenAfter),
 	)
 	if err != nil {
 		t.Fatalf("chromedp: %v", err)
@@ -393,15 +394,15 @@ func TestE2E_TreeView_ArrowRightExpandsLazyBranch(t *testing.T) {
 	ctx := newE2EBrowserCtx(t)
 	var expandedBefore, expandedAfter string
 	var childCountAfter int
-	err := chromedp.Run(ctx,
+	err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/components/tree"),
 		pageReady(),
 		// Site tree: vendor node is collapsed by default
-		chromedp.Evaluate(`document.getElementById('vendor')?.getAttribute('aria-expanded') || ''`, &expandedBefore),
-		chromedp.Evaluate(`document.querySelector('#vendor [data-hui-tree-toggle]')?.click()`, nil),
+		chromedptest.EvalInto(`document.getElementById('vendor')?.getAttribute('aria-expanded') || ''`, &expandedBefore),
+		chromedp.Evaluate[chromedp.Void](`document.querySelector('#vendor [data-hui-tree-toggle]')?.click()`),
 		waitFor(`document.getElementById('vendor').getAttribute('aria-expanded') === 'true'`),
-		chromedp.Evaluate(`document.getElementById('vendor')?.getAttribute('aria-expanded') || ''`, &expandedAfter),
-		chromedp.Evaluate(`document.querySelectorAll('#vendor > [role="group"] > [role="treeitem"]').length`, &childCountAfter),
+		chromedptest.EvalInto(`document.getElementById('vendor')?.getAttribute('aria-expanded') || ''`, &expandedAfter),
+		chromedptest.EvalInto(`document.querySelectorAll('#vendor > [role="group"] > [role="treeitem"]').length`, &childCountAfter),
 	)
 	if err != nil {
 		t.Fatalf("chromedp: %v", err)
@@ -419,14 +420,14 @@ func TestE2E_TreeView_ArrowDownMovesFocus(t *testing.T) {
 	base := startE2EServer(t)
 	ctx := newE2EBrowserCtx(t)
 	var focusedID string
-	err := chromedp.Run(ctx,
+	err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/components/tree"),
 		pageReady(),
 		chromedp.Focus(`#src`),
 		waitFor(`document.activeElement && document.activeElement.id === 'src'`),
 		chromedp.KeyEvent(kb.ArrowDown),
 		waitFor(`document.activeElement && document.activeElement.id === 'src-main'`),
-		chromedp.Evaluate(`document.activeElement.id`, &focusedID),
+		chromedptest.EvalInto(`document.activeElement.id`, &focusedID),
 	)
 	if err != nil {
 		t.Fatalf("chromedp: %v", err)
@@ -444,25 +445,25 @@ func TestE2E_FileDropzone_AriaRegionAndDragoverClass(t *testing.T) {
 	ctx := newE2EBrowserCtx(t)
 	var role string
 	var dragoverClassAfterEnter, dragoverClassAfterLeave bool
-	err := chromedp.Run(ctx,
+	err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/components/dropzone"),
 		pageReady(),
-		chromedp.Evaluate(`document.querySelector('.fui-drop__zone')?.getAttribute('role') || ''`, &role),
-		chromedp.Evaluate(`(function(){
+		chromedptest.EvalInto(`document.querySelector('.fui-drop__zone')?.getAttribute('role') || ''`, &role),
+		chromedp.Evaluate[chromedp.Void](`(function(){
 			const z = document.querySelector('.fui-drop__zone');
 			if (!z) return;
 			const dt = new DataTransfer();
 			z.dispatchEvent(new DragEvent('dragenter', {bubbles: true, cancelable: true, dataTransfer: dt}));
-		})()`, nil),
+		})()`),
 		waitFor(`document.querySelector('.fui-drop').hasAttribute('data-hui-drop-over')`),
-		chromedp.Evaluate(`document.querySelector('.fui-drop').hasAttribute('data-hui-drop-over')`, &dragoverClassAfterEnter),
-		chromedp.Evaluate(`(function(){
+		chromedptest.EvalInto(`document.querySelector('.fui-drop').hasAttribute('data-hui-drop-over')`, &dragoverClassAfterEnter),
+		chromedp.Evaluate[chromedp.Void](`(function(){
 			const z = document.querySelector('.fui-drop__zone');
 			if (!z) return;
 			z.dispatchEvent(new DragEvent('dragleave', {bubbles: true, cancelable: true, relatedTarget: document.body}));
-		})()`, nil),
+		})()`),
 		waitFor(`!document.querySelector('.fui-drop').hasAttribute('data-hui-drop-over')`),
-		chromedp.Evaluate(`document.querySelector('.fui-drop').hasAttribute('data-hui-drop-over')`, &dragoverClassAfterLeave),
+		chromedptest.EvalInto(`document.querySelector('.fui-drop').hasAttribute('data-hui-drop-over')`, &dragoverClassAfterLeave),
 	)
 	if err != nil {
 		t.Fatalf("chromedp: %v", err)
@@ -488,19 +489,19 @@ func TestE2E_ToggleAction_CommitUntoggle(t *testing.T) {
 	const btn = `document.querySelector('[data-hui-action][data-hui-action-endpoint]:not([data-hui-action-group])')`
 	var initial, afterCommit, pressed, afterUntoggle string
 	var committedVisible bool
-	err := chromedp.Run(ctx,
+	err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/components/toggleaction"),
 		pageReady(),
-		chromedp.Evaluate(btn+`.getAttribute('data-state')`, &initial),
-		chromedp.Evaluate(btn+`.click()`, nil),
+		chromedptest.EvalInto(btn+`.getAttribute('data-state')`, &initial),
+		chromedp.Evaluate[chromedp.Void](btn+`.click()`),
 		// pending → committed only once the server accepted the commit.
 		waitFor(btn+`.getAttribute('data-state') === 'committed'`),
-		chromedp.Evaluate(btn+`.getAttribute('data-state')`, &afterCommit),
-		chromedp.Evaluate(btn+`.getAttribute('aria-pressed')`, &pressed),
-		chromedp.Evaluate(`!`+btn+`.querySelector('[data-hui-action-done]').hidden`, &committedVisible),
-		chromedp.Evaluate(btn+`.click()`, nil),
+		chromedptest.EvalInto(btn+`.getAttribute('data-state')`, &afterCommit),
+		chromedptest.EvalInto(btn+`.getAttribute('aria-pressed')`, &pressed),
+		chromedptest.EvalInto(`!`+btn+`.querySelector('[data-hui-action-done]').hidden`, &committedVisible),
+		chromedp.Evaluate[chromedp.Void](btn+`.click()`),
 		waitFor(btn+`.getAttribute('data-state') === 'idle'`),
-		chromedp.Evaluate(btn+`.getAttribute('data-state')`, &afterUntoggle),
+		chromedptest.EvalInto(btn+`.getAttribute('data-state')`, &afterUntoggle),
 	)
 	if err != nil {
 		t.Fatalf("chromedp: %v", err)
@@ -527,16 +528,16 @@ func TestE2E_ToggleAction_GroupMutex(t *testing.T) {
 	ctx := newE2EBrowserCtx(t)
 	const group = `document.querySelectorAll('[data-hui-action-group="demo-plan"]')`
 	var freeInitial, proInitial, freeAfter, proAfter string
-	err := chromedp.Run(ctx,
+	err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/components/toggleaction"),
 		pageReady(),
-		chromedp.Evaluate(group+`[0].getAttribute('data-state')`, &freeInitial),
-		chromedp.Evaluate(group+`[1].getAttribute('data-state')`, &proInitial),
+		chromedptest.EvalInto(group+`[0].getAttribute('data-state')`, &freeInitial),
+		chromedptest.EvalInto(group+`[1].getAttribute('data-state')`, &proInitial),
 		// Committing "Pro" must optimistically revoke "Free".
-		chromedp.Evaluate(group+`[1].click()`, nil),
+		chromedp.Evaluate[chromedp.Void](group+`[1].click()`),
 		waitFor(group+`[1].getAttribute('data-state') === 'committed' && `+group+`[0].getAttribute('data-state') === 'idle'`),
-		chromedp.Evaluate(group+`[0].getAttribute('data-state')`, &freeAfter),
-		chromedp.Evaluate(group+`[1].getAttribute('data-state')`, &proAfter),
+		chromedptest.EvalInto(group+`[0].getAttribute('data-state')`, &freeAfter),
+		chromedptest.EvalInto(group+`[1].getAttribute('data-state')`, &proAfter),
 	)
 	if err != nil {
 		t.Fatalf("chromedp: %v", err)
@@ -564,7 +565,7 @@ func TestE2E_ToggleAction_RebindAfterSwap(t *testing.T) {
 	ctx := newE2EBrowserCtx(t)
 	const btn = `document.querySelector('[data-hui-action][data-hui-action-endpoint]:not([data-hui-action-group])')`
 	var state string
-	err := chromedp.Run(ctx,
+	err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/components/toggleaction"),
 		pageReady(),
 		waitModule(`!!(window.__gofastr && window.__gofastr.loadedModules && window.__gofastr.loadedModules.headless)`),
@@ -572,11 +573,11 @@ func TestE2E_ToggleAction_RebindAfterSwap(t *testing.T) {
 		// the swap. A timer queued by the swap fires in a later task, so
 		// once it has run the scan has bound the new node and the click
 		// below exercises the rebind, not a race.
-		chromedp.Evaluate(`(() => { window.__swapScanned = false; const b = `+btn+`; b.outerHTML = window.__gofastr._html(b.outerHTML); setTimeout(() => { window.__swapScanned = true; }, 0); })()`, nil),
+		chromedp.Evaluate[chromedp.Void](`(() => { window.__swapScanned = false; const b = `+btn+`; b.outerHTML = window.__gofastr._html(b.outerHTML); setTimeout(() => { window.__swapScanned = true; }, 0); })()`),
 		waitFor(`window.__swapScanned === true`),
-		chromedp.Evaluate(btn+`.click()`, nil),
+		chromedp.Evaluate[chromedp.Void](btn+`.click()`),
 		waitFor(btn+`.getAttribute('data-state') === 'committed'`),
-		chromedp.Evaluate(btn+`.getAttribute('data-state')`, &state),
+		chromedptest.EvalInto(btn+`.getAttribute('data-state')`, &state),
 	)
 	if err != nil {
 		t.Fatalf("chromedp: %v", err)
@@ -594,7 +595,7 @@ func TestE2E_OptimisticAction_RebindAfterSwap(t *testing.T) {
 	// every inserted subtree refetches the module instead of handing it
 	// the DOM. Counting fetches pins that.
 	var fetches atomic.Int32
-	chromedp.ListenTarget(ctx, func(ev any) {
+	chromedp.Listen(ctx, func(ev any) {
 		if req, ok := ev.(*cdnetwork.EventRequestWillBeSent); ok &&
 			strings.Contains(req.Request.URL, "/headless.js") {
 			fetches.Add(1)
@@ -602,19 +603,19 @@ func TestE2E_OptimisticAction_RebindAfterSwap(t *testing.T) {
 	})
 	const btn = `document.querySelector('[data-hui-action-endpoint="/__site/optimistic/edit/ok"]')`
 	var state string
-	err := chromedp.Run(ctx,
-		cdnetwork.Enable(),
+	err := chromedp.Do(ctx,
+		chromedptest.Send(cdnetwork.Enable, cdnetwork.EnableParams{}),
 		chromedp.Navigate(base+"/components/optimisticinlineedit"),
 		waitModule(`!!(window.__gofastr && window.__gofastr.loadedModules && window.__gofastr.loadedModules.headless)`),
 		// The insertion scan runs in the MutationObserver microtask after
 		// the swap. A timer queued by the swap fires in a later task, so
 		// once it has run the scan has bound the new node and the click
 		// below exercises the rebind, not a race.
-		chromedp.Evaluate(`(() => { window.__swapScanned = false; const b = `+btn+`; b.outerHTML = window.__gofastr._html(b.outerHTML); setTimeout(() => { window.__swapScanned = true; }, 0); })()`, nil),
+		chromedp.Evaluate[chromedp.Void](`(() => { window.__swapScanned = false; const b = `+btn+`; b.outerHTML = window.__gofastr._html(b.outerHTML); setTimeout(() => { window.__swapScanned = true; }, 0); })()`),
 		waitFor(`window.__swapScanned === true`),
-		chromedp.Evaluate(btn+`.click()`, nil),
+		chromedp.Evaluate[chromedp.Void](btn+`.click()`),
 		waitFor(btn+`.getAttribute('data-state') === 'committed'`),
-		chromedp.Evaluate(btn+`.getAttribute('data-state')`, &state),
+		chromedptest.EvalInto(btn+`.getAttribute('data-state')`, &state),
 	)
 	if err != nil {
 		t.Fatalf("chromedp: %v", err)
@@ -623,8 +624,8 @@ func TestE2E_OptimisticAction_RebindAfterSwap(t *testing.T) {
 		t.Errorf("data-state after swap-and-click = %q, want committed (the swapped-in button must rebind)", state)
 	}
 	var armed bool
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`!!(window.__gofastr.loadedModules && window.__gofastr.loadedModules['headless'])`, &armed),
+	if err := chromedp.Do(ctx,
+		chromedptest.EvalInto(`!!(window.__gofastr.loadedModules && window.__gofastr.loadedModules['headless'])`, &armed),
 	); err != nil {
 		t.Fatalf("reading the armed flag: %v", err)
 	}

@@ -751,12 +751,12 @@ func TestBannerDismissCookieEncodesId(t *testing.T) {
 
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 	var raw string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(g.Srv.URL+"/"),
-		chromedp.WaitVisible(`#ready`, chromedp.ByID),
-		chromedp.Poll(`!!(window.__gofastr&&window.__gofastr.loadedModules&&window.__gofastr.loadedModules.headless)`, nil,
+		chromedp.WaitVisible(chromedp.ID(`ready`)),
+		chromedp.Poll[chromedp.Void](`!!(window.__gofastr&&window.__gofastr.loadedModules&&window.__gofastr.loadedModules.headless)`,
 			chromedp.WithPollingTimeout(10*time.Second), chromedp.WithPollingInterval(50*time.Millisecond)),
-		chromedp.Evaluate(`(function () {
+		chromedptest.EvalInto(`(function () {
 			var bn = document.createElement('div');
 			bn.setAttribute('data-hui-system', '');
 			bn.setAttribute('data-hui-system-id', 'probe=x; Path=/');
@@ -811,15 +811,15 @@ func TestRpcScrollSelectorDegradesOnly(t *testing.T) {
 
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 	var raw string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(g.Srv.URL+"/"),
-		chromedp.WaitVisible(`#ready`, chromedp.ByID),
-		chromedp.Poll(`!!(window.__gofastr&&window.__gofastr.loadedModules&&window.__gofastr.loadedModules.rpc)`, nil,
+		chromedp.WaitVisible(chromedp.ID(`ready`)),
+		chromedp.Poll[chromedp.Void](`!!(window.__gofastr&&window.__gofastr.loadedModules&&window.__gofastr.loadedModules.rpc)`,
 			chromedp.WithPollingTimeout(10*time.Second), chromedp.WithPollingInterval(50*time.Millisecond)),
-		chromedp.Click(`#rpcbtn`, chromedp.ByID),
-		chromedp.Poll(`window.__gofastr && window.__gofastr.getSignal && window.__gofastr.getSignal('result') !== undefined`, nil,
+		chromedp.Click(chromedp.ID(`rpcbtn`)),
+		chromedp.Poll[chromedp.Void](`window.__gofastr && window.__gofastr.getSignal && window.__gofastr.getSignal('result') !== undefined`,
 			chromedp.WithPollingTimeout(10*time.Second), chromedp.WithPollingInterval(50*time.Millisecond)),
-		chromedp.Evaluate(`(function () {
+		chromedptest.EvalInto(`(function () {
 			var s = window.__gofastr.getSignal('result');
 			if (s && typeof s === 'object') {
 				return JSON.stringify({ object: true, ok: s.ok, status: s.status, text: String(s.text || '') });

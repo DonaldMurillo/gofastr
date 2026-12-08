@@ -48,30 +48,30 @@ func TestSidebarKeepsScrollAndOpenGroup(t *testing.T) {
 	})()`
 	var stamp, groupOpenAfterDeep, groupOpenAfterSibling string
 	var scrollAfterDeep, scrollAfterSibling int
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(url+"/"),
-		chromedp.WaitVisible(`.fui-content-row__nav`, chromedp.ByQuery),
-		chromedp.Evaluate(setup, nil),
+		chromedp.WaitVisible(chromedp.CSS(`.fui-content-row__nav`)),
+		chromedp.Evaluate[chromedp.Void](setup),
 
 		// Deep navigation into the (now collapsed) group's section,
 		// through the home page's own project card — the sidebar's
 		// link is hidden inside the closed group, which is the point.
-		chromedp.Click(`main a[href="/projects/billing"]`, chromedp.ByQuery),
-		chromedp.WaitVisible(`#filter-search-filter`, chromedp.ByQuery),
+		chromedp.Click(chromedp.CSS(`main a[href="/projects/billing"]`)),
+		chromedp.WaitVisible(chromedp.CSS(`#filter-search-filter`)),
 		chromedp.Sleep(600*time.Millisecond),
-		chromedp.Evaluate(`document.querySelector('.fui-content-row__nav nav')?.getAttribute('data-keep-stamp') || ''`, &stamp),
-		chromedp.Evaluate(`document.querySelector('.fui-content-row__nav nav details')?.open ? 'open' : 'closed'`, &groupOpenAfterDeep),
-		chromedp.Evaluate(`document.querySelector('.fui-content-row__nav')?.scrollTop ?? -1`, &scrollAfterDeep),
+		chromedptest.EvalInto(`document.querySelector('.fui-content-row__nav nav')?.getAttribute('data-keep-stamp') || ''`, &stamp),
+		chromedptest.EvalInto(`document.querySelector('.fui-content-row__nav nav details')?.open ? 'open' : 'closed'`, &groupOpenAfterDeep),
+		chromedptest.EvalInto(`document.querySelector('.fui-content-row__nav')?.scrollTop ?? -1`, &scrollAfterDeep),
 
 		// Sibling navigation within the same group: the layer (and the
 		// sidebar with it) is kept. The click is dispatched in JS so
 		// chromedp's scroll-into-view does not move the very scrollTop
 		// under test (the delegated handler catches it all the same).
-		chromedp.Evaluate(`document.querySelector('.fui-content-row__nav a[href="/projects/search"]').click(); true`, nil),
+		chromedp.Evaluate[chromedp.Void](`document.querySelector('.fui-content-row__nav a[href="/projects/search"]').click(); true`),
 		chromedp.Sleep(600*time.Millisecond),
-		chromedp.Evaluate(`document.querySelector('.fui-content-row__nav nav')?.getAttribute('data-keep-stamp') || ''`, &stamp),
-		chromedp.Evaluate(`document.querySelector('.fui-content-row__nav nav details')?.open ? 'open' : 'closed'`, &groupOpenAfterSibling),
-		chromedp.Evaluate(`document.querySelector('.fui-content-row__nav')?.scrollTop ?? -1`, &scrollAfterSibling),
+		chromedptest.EvalInto(`document.querySelector('.fui-content-row__nav nav')?.getAttribute('data-keep-stamp') || ''`, &stamp),
+		chromedptest.EvalInto(`document.querySelector('.fui-content-row__nav nav details')?.open ? 'open' : 'closed'`, &groupOpenAfterSibling),
+		chromedptest.EvalInto(`document.querySelector('.fui-content-row__nav')?.scrollTop ?? -1`, &scrollAfterSibling),
 	); err != nil {
 		t.Fatalf("run: %v", err)
 	}

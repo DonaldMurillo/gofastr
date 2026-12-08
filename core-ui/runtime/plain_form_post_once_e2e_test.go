@@ -28,58 +28,55 @@ func TestPlainFormPOSTResubmitInFlightSendsOnce(t *testing.T) {
 		{"spa no method", `data-cui-spa`, 1},
 		{"json put", `method="put" enctype="application/json"`, 3},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			srv, hits, hold := busyRig(t, `<form id="f" action="/rpc" `+tc.attrs+`><input id="title" name="title" value="x"><button type="submit">Save</button></form>`)
-			ctx := chromedptest.Context(t)
-			var busy bool
-			if err := chromedp.Run(ctx,
-				chromedp.Navigate(srv.URL),
-				chromedp.WaitReady(`#f`, chromedp.ByQuery),
-				chromedp.Evaluate(thrice, nil),
-				chromedp.Sleep(500*time.Millisecond),
-				chromedp.Evaluate(`document.getElementById('f').getAttribute('aria-busy') === 'true'`, &busy),
-			); err != nil {
-				t.Fatal(err)
-			}
-			if n := hits.Load(); n != tc.want {
-				t.Fatalf("three submits sent %d requests, want %d", n, tc.want)
-			}
-			if tc.want != 1 {
-				return
-			}
-			if !busy {
-				t.Error("the form is not aria-busy while its POST is in flight")
-			}
-			// A different payload while the first is out: queued, sent
-			// when the first settles.
-			if err := chromedp.Run(ctx,
-				chromedp.Evaluate(`(() => { const f = document.getElementById('f'); document.getElementById('title').value = 'y'; f.requestSubmit(); })()`, nil),
-				chromedp.Sleep(300*time.Millisecond),
-			); err != nil {
-				t.Fatal(err)
-			}
-			if n := hits.Load(); n != 1 {
-				t.Fatalf("a changed submit while the first is in flight: %d requests, want it held behind the first", n)
-			}
-			close(hold)
-			if err := chromedp.Run(ctx,
-				chromedp.Poll(`!document.getElementById('f').hasAttribute('aria-busy')`, nil, chromedp.WithPollingTimeout(5*time.Second)),
-				chromedp.Sleep(200*time.Millisecond),
-			); err != nil {
-				t.Fatal(err)
-			}
-			if n := hits.Load(); n != 2 {
-				t.Fatalf("after the first POST settled: %d requests in total, want 2 (the first and the changed one)", n)
-			}
-			if err := chromedp.Run(ctx,
-				chromedp.Evaluate(`document.getElementById('f').requestSubmit()`, nil),
-				chromedp.Sleep(300*time.Millisecond),
-			); err != nil {
-				t.Fatal(err)
-			}
-			if n := hits.Load(); n != 3 {
-				t.Fatalf("a submit after everything settled: %d requests in total, want 3", n)
-			}
-		})
+		t.Run(tc.name, func(t *testing.T) { plainFormResubmitSendsOnce(t, tc.attrs, thrice, tc.want) })
+	}
+}
+
+// plainFormResubmitSendsOnce submits a form with attrs three times at
+// once, wanting want requests, and for a POST checks a changed submit
+// waits behind the one in flight.
+func plainFormResubmitSendsOnce(t *testing.T, attrs, thrice string, want int32) {
+	srv, hits, hold := busyRig(t, `<form id="f" action="/rpc" `+attrs+`><input id="title" name="title" value="x"><button type="submit">Save</button></form>`)
+	ctx := chromedptest.Context(t)
+	var busy bool
+	chromedptest.MustDo(t, ctx,
+		chromedp.Navigate(srv.URL),
+		chromedp.WaitReady(chromedp.CSS(`#f`)),
+		chromedp.Evaluate[chromedp.Void](thrice),
+		chromedp.Sleep(500*time.Millisecond),
+		chromedptest.EvalInto(`document.getElementById('f').getAttribute('aria-busy') === 'true'`, &busy),
+	)
+	if n := hits.Load(); n != want {
+		t.Fatalf("three submits sent %d requests, want %d", n, want)
+	}
+	if want != 1 {
+		return
+	}
+	if !busy {
+		t.Error("the form is not aria-busy while its POST is in flight")
+	}
+	// A different payload while the first is out: queued, sent
+	// when the first settles.
+	chromedptest.MustDo(t, ctx,
+		chromedp.Evaluate[chromedp.Void](`(() => { const f = document.getElementById('f'); document.getElementById('title').value = 'y'; f.requestSubmit(); })()`),
+		chromedp.Sleep(300*time.Millisecond),
+	)
+	if n := hits.Load(); n != 1 {
+		t.Fatalf("a changed submit while the first is in flight: %d requests, want it held behind the first", n)
+	}
+	close(hold)
+	chromedptest.MustDo(t, ctx,
+		chromedp.Poll[chromedp.Void](`!document.getElementById('f').hasAttribute('aria-busy')`, chromedp.WithPollingTimeout(5*time.Second)),
+		chromedp.Sleep(200*time.Millisecond),
+	)
+	if n := hits.Load(); n != 2 {
+		t.Fatalf("after the first POST settled: %d requests in total, want 2 (the first and the changed one)", n)
+	}
+	chromedptest.MustDo(t, ctx,
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('f').requestSubmit()`),
+		chromedp.Sleep(300*time.Millisecond),
+	)
+	if n := hits.Load(); n != 3 {
+		t.Fatalf("a submit after everything settled: %d requests in total, want 3", n)
 	}
 }

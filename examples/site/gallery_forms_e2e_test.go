@@ -10,6 +10,7 @@ import (
 	"github.com/chromedp/chromedp"
 
 	"github.com/DonaldMurillo/gofastr/framework/gallery"
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 )
 
 // Each demo form posts to the gallery's demo-form route and is sent back
@@ -21,7 +22,7 @@ func TestGalleryFormPostsSucceed(t *testing.T) {
 			ctx := newE2EBrowserCtx(t)
 			var posts sync.Map
 			responses := make(chan int, 4)
-			chromedp.ListenTarget(ctx, func(event any) {
+			chromedp.Listen(ctx, func(event any) {
 				switch event := event.(type) {
 				case *network.EventRequestWillBeSent:
 					// The redirect's response arrives on the follow-up
@@ -40,12 +41,12 @@ func TestGalleryFormPostsSucceed(t *testing.T) {
 					}
 				}
 			})
-			if err := chromedp.Run(ctx, network.Enable(), chromedp.Navigate(base+"/components/"+slug), pageReady(),
-				chromedp.Evaluate(`(()=>{const form=document.querySelector('main #demo-conditional') || document.querySelector('main input[name="email"]')?.form || document.querySelector('main .fui-repeater__add')?.form;
+			if err := chromedp.Do(ctx, chromedptest.Send(network.Enable, network.EnableParams{}), chromedp.Navigate(base+"/components/"+slug), pageReady(),
+				chromedp.Evaluate[chromedp.Void](`(()=>{const form=document.querySelector('main #demo-conditional') || document.querySelector('main input[name="email"]')?.form || document.querySelector('main .fui-repeater__add')?.form;
 if(!form){const alternate=document.querySelector('main .fui-form-repeater__add')?.form;if(!alternate)throw Error('demo form missing');return alternate.querySelector('.fui-form-repeater__add').click()}
 form.querySelectorAll('input[type="email"]').forEach(input=>input.value='demo@example.test');
 form.querySelectorAll('input[type="password"]').forEach(input=>input.value='example-password');
-(form.querySelector('.fui-repeater__add')||form.querySelector('button[type="submit"]')).click()})()`, nil)); err != nil {
+(form.querySelector('.fui-repeater__add')||form.querySelector('button[type="submit"]')).click()})()`)); err != nil {
 				t.Fatal(err)
 			}
 			select {

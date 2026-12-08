@@ -1,6 +1,7 @@
 package headless
 
 import (
+	"context"
 	"encoding/json"
 	"net/url"
 	"strings"
@@ -10,6 +11,7 @@ import (
 	"github.com/chromedp/chromedp"
 
 	"github.com/DonaldMurillo/gofastr/core/render"
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 )
 
 // TestE2E_PaneHostDeepLinkReload pins the load half of the deep link's
@@ -23,9 +25,7 @@ import (
 func TestE2E_PaneHostDeepLinkReload(t *testing.T) {
 	b := startBehaviorServer(t, string(sharedKeyPaneHost()))
 	ctx := behaviorPage(t, b)
-	for _, c := range []struct {
-		name, value, trigger string // trigger: the id the load clicked, "" for none
-	}{
+	for _, c := range []paneDeepLinkCase{
 		{name: "keyed", value: "secondary:k1", trigger: "keyed"},
 		{name: "unknown key", value: "secondary:nope"},
 		{name: "crafted key", value: `secondary:k1"], [data-hui-pane-key="k2`},
@@ -33,53 +33,61 @@ func TestE2E_PaneHostDeepLinkReload(t *testing.T) {
 		{name: "keyed swap", value: "tertiary:sw", trigger: "swap"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			var before int
-			if err := chromedp.Run(ctx,
-				chromedp.Evaluate(`history.length`, &before),
-				chromedp.Navigate(b.srv.URL+"/?pane="+url.QueryEscape(c.value)),
-				chromedp.WaitVisible(`#ready`, chromedp.ByID),
-			); err != nil {
-				t.Fatal(err)
-			}
-			if !pollTrue(ctx, paneHostLoaded) {
-				t.Fatal("the host marker never loaded headless-panehost")
-			}
-			slot := strings.SplitN(c.value, ":", 2)[0]
-			if !pollTrue(ctx, `!document.querySelector('[data-hui-pane="`+slot+`"]').hasAttribute('hidden')`) {
-				t.Fatal("the deep-linked pane did not open on load")
-			}
-			var raw string
-			if err := chromedp.Run(ctx, chromedp.Evaluate(`JSON.stringify({
-					clicked: (function () {
-						var m = document.querySelector('[data-hui-panehost]').__huiPaneTrigger;
-						var el = m && m.get('`+slot+`');
-						return el ? el.id : '';
-					})(),
-					param: new URL(location.href).searchParams.get('pane'),
-					entries: history.length,
-				})`, &raw)); err != nil {
-				t.Fatal(err)
-			}
-			var got struct {
-				Clicked string `json:"clicked"`
-				Param   string `json:"param"`
-				Entries int    `json:"entries"`
-			}
-			if err := json.Unmarshal([]byte(raw), &got); err != nil {
-				t.Fatalf("probe returned %q: %v", raw, err)
-			}
-			if got.Clicked != c.trigger {
-				t.Errorf("the load clicked %q, want %q", got.Clicked, c.trigger)
-			}
-			if got.Param != c.value {
-				t.Errorf("the load rewrote the parameter to %q", got.Param)
-			}
-			// The navigation is one entry; a replay that pushed would add
-			// a second.
-			if got.Entries != before+1 {
-				t.Errorf("history.length %d after the load, %d before it: the replay pushed an entry", got.Entries, before)
-			}
+			paneHostDeepLinkReload(t, ctx, b, c)
 		})
+	}
+}
+
+// paneDeepLinkCase is a deep-link value to load and the id of the
+// trigger the load should click, "" for none.
+type paneDeepLinkCase struct {
+	name, value, trigger string // trigger: the id the load clicked, "" for none
+}
+
+// paneHostDeepLinkReload loads the page with c's deep link and checks
+// that the load replays c's trigger without adding a history entry.
+func paneHostDeepLinkReload(t *testing.T, ctx context.Context, b *behaviorServer, c paneDeepLinkCase) {
+	var before int
+	chromedptest.MustDo(t, ctx,
+		chromedptest.EvalInto(`history.length`, &before),
+		chromedp.Navigate(b.srv.URL+"/?pane="+url.QueryEscape(c.value)),
+		chromedp.WaitVisible(chromedp.ID(`ready`)),
+	)
+	if !pollTrue(ctx, paneHostLoaded) {
+		t.Fatal("the host marker never loaded headless-panehost")
+	}
+	slot := strings.SplitN(c.value, ":", 2)[0]
+	if !pollTrue(ctx, `!document.querySelector('[data-hui-pane="`+slot+`"]').hasAttribute('hidden')`) {
+		t.Fatal("the deep-linked pane did not open on load")
+	}
+	var raw string
+	chromedptest.MustDo(t, ctx, chromedptest.EvalInto(`JSON.stringify({
+			clicked: (function () {
+				var m = document.querySelector('[data-hui-panehost]').__huiPaneTrigger;
+				var el = m && m.get('`+slot+`');
+				return el ? el.id : '';
+			})(),
+			param: new URL(location.href).searchParams.get('pane'),
+			entries: history.length,
+		})`, &raw))
+	var got struct {
+		Clicked string `json:"clicked"`
+		Param   string `json:"param"`
+		Entries int    `json:"entries"`
+	}
+	if err := json.Unmarshal([]byte(raw), &got); err != nil {
+		t.Fatalf("probe returned %q: %v", raw, err)
+	}
+	if got.Clicked != c.trigger {
+		t.Errorf("the load clicked %q, want %q", got.Clicked, c.trigger)
+	}
+	if got.Param != c.value {
+		t.Errorf("the load rewrote the parameter to %q", got.Param)
+	}
+	// The navigation is one entry; a replay that pushed would add
+	// a second.
+	if got.Entries != before+1 {
+		t.Errorf("history.length %d after the load, %d before it: the replay pushed an entry", got.Entries, before)
 	}
 }
 
@@ -112,20 +120,20 @@ func TestE2E_PaneHostPopstateMatchesPane(t *testing.T) {
 	}
 	var param, clicked string
 	var terOpen bool
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Click(`#dup-sec`),
 		chromedp.Sleep(300*time.Millisecond),
 		chromedp.Click(`#close-sec`),
 		chromedp.Sleep(300*time.Millisecond),
-		chromedp.Evaluate(`delete document.querySelector('[data-hui-panehost]').__huiPaneTrigger; history.back()`, nil),
+		chromedp.Evaluate[chromedp.Void](`delete document.querySelector('[data-hui-panehost]').__huiPaneTrigger; history.back()`),
 		chromedp.Sleep(time.Second),
-		chromedp.Evaluate(`new URL(location.href).searchParams.get('pane')`, &param),
-		chromedp.Evaluate(`(function () {
+		chromedptest.EvalInto(`new URL(location.href).searchParams.get('pane')`, &param),
+		chromedptest.EvalInto(`(function () {
 				var m = document.querySelector('[data-hui-panehost]').__huiPaneTrigger;
 				var el = m && m.get('secondary');
 				return el ? el.id : '';
 			})()`, &clicked),
-		chromedp.Evaluate(`!document.querySelector('[data-hui-pane="tertiary"]').hasAttribute('hidden')`, &terOpen),
+		chromedptest.EvalInto(`!document.querySelector('[data-hui-pane="tertiary"]').hasAttribute('hidden')`, &terOpen),
 	); err != nil {
 		t.Fatal(err)
 	}

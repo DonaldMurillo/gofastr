@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 	"github.com/chromedp/chromedp"
 )
 
@@ -29,10 +30,10 @@ func copiedFrom(t *testing.T, field, edit string) string {
 	if !pollTrue(ctx, controlsLoadedExpr(CopyBehaviorName)) {
 		t.Fatal("module never loaded")
 	}
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`window.__copied = null;
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`window.__copied = null;
 		Object.defineProperty(navigator, 'clipboard', {configurable: true, value: {writeText: (t) => { window.__copied = t; return Promise.resolve(); }}});
 		`+edit+`;
-		document.getElementById('cp').click()`, nil)); err != nil {
+		document.getElementById('cp').click()`)); err != nil {
 		t.Fatal(err)
 	}
 	time.Sleep(200 * time.Millisecond)
@@ -56,7 +57,7 @@ func TestE2E_CopySaysWhatTheClipboardAnswered(t *testing.T) {
 			if !pollTrue(ctx, controlsLoadedExpr(CopyBehaviorName)) {
 				t.Fatal("module never loaded")
 			}
-			if err := chromedp.Run(ctx, chromedp.Evaluate(`Object.defineProperty(navigator, 'clipboard', {configurable: true, value: `+c.clipboard+`}); document.getElementById('cp').click()`, nil)); err != nil {
+			if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`Object.defineProperty(navigator, 'clipboard', {configurable: true, value: `+c.clipboard+`}); document.getElementById('cp').click()`)); err != nil {
 				t.Fatal(err)
 			}
 			time.Sleep(300 * time.Millisecond)
@@ -110,7 +111,7 @@ func TestE2E_CopyToastCrossesTheModuleSplit(t *testing.T) {
 			if !pollTrue(ctx, controlsLoadedExpr(CopyBehaviorName)) {
 				t.Fatal("the copy marker never loaded headless-copy")
 			}
-			if err := chromedp.Run(ctx, chromedp.Evaluate(`Object.defineProperty(navigator, 'clipboard', {configurable: true, value: {writeText: () => Promise.resolve()}}); document.getElementById('cp').click()`, nil)); err != nil {
+			if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`Object.defineProperty(navigator, 'clipboard', {configurable: true, value: {writeText: () => Promise.resolve()}}); document.getElementById('cp').click()`)); err != nil {
 				t.Fatal(err)
 			}
 			if !pollTrue(ctx, `(function(){var t=document.querySelector('`+c.row+`');return !!t && t.textContent==='Copied it';})()`) {
@@ -147,7 +148,7 @@ func TestCopyPreservesPreformattedText(t *testing.T) {
 				t.Fatal("module never loaded")
 			}
 			var got string
-			if err := chromedp.Run(ctx, chromedp.Evaluate(`(() => {
+			if err := chromedp.Do(ctx, chromedptest.EvalInto(`(() => {
 				let copied = '';
 				Object.defineProperty(navigator, 'clipboard', {value: {writeText: text => { copied = text; return Promise.resolve(); }}});
 				document.getElementById('cp').click();
@@ -171,13 +172,13 @@ func TestE2E_CopyFailureAfterSuccessRestoresTheLabel(t *testing.T) {
 	if !pollTrue(ctx, controlsLoadedExpr(CopyBehaviorName)) {
 		t.Fatal("module never loaded")
 	}
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`
 		Object.defineProperty(navigator, 'clipboard', {configurable: true, value: {writeText: () => Promise.resolve()}});
 		document.getElementById('cp').click();
 		setTimeout(() => {
 			Object.defineProperty(navigator, 'clipboard', {configurable: true, value: {writeText: () => Promise.reject(new DOMException('denied', 'NotAllowedError'))}});
 			document.getElementById('cp').click();
-		}, 200)`, nil)); err != nil {
+		}, 200)`)); err != nil {
 		t.Fatal(err)
 	}
 	time.Sleep(4 * time.Second)

@@ -13,6 +13,7 @@ import (
 	"github.com/chromedp/chromedp"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/runtime"
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 )
 
 // shellPage writes a page in the harness's shell, for a second route a
@@ -44,7 +45,7 @@ const awayRoutes = `<script type="application/json" id="gofastr-routes">[{"path"
 func evalString(t *testing.T, ctx context.Context, js string) string {
 	t.Helper()
 	var s string
-	if err := chromedp.Run(ctx, chromedp.Evaluate(js, &s)); err != nil {
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(js, &s)); err != nil {
 		t.Fatalf("eval %s: %v", js, err)
 	}
 	return s

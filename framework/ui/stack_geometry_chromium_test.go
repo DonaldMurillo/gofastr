@@ -15,6 +15,7 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/ui/theme"
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 )
 
 // geometryOf renders page with css at a 900px body, under the
@@ -35,13 +36,13 @@ func geometryOf(t *testing.T, css string, page render.HTML, probe string) map[st
 			chromedp.WSURLReadTimeout(90*time.Second),
 			chromedp.NoSandbox, chromedp.WindowSize(1000, 800))...)
 	defer cancelAlloc()
-	ctx, cancel := chromedp.NewContext(allocCtx, chromedp.WithBrowserOption(chromedp.WithDialTimeout(90*time.Second)))
+	ctx, cancel := chromedp.NewContext(allocCtx)
 	defer cancel()
 	ctx, cancelTimeout := context.WithTimeout(ctx, 60*time.Second)
 	defer cancelTimeout()
 
 	var m map[string]float64
-	if err := chromedp.Run(ctx, chromedp.Navigate(srv.URL), chromedp.Evaluate(probe, &m)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Navigate(srv.URL), chromedptest.EvalInto(probe, &m)); err != nil {
 		t.Fatal(err)
 	}
 	return m

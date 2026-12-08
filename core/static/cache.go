@@ -7,7 +7,6 @@ import (
 	"io"
 	"io/fs"
 	"net/http"
-	"net/textproto"
 	"path"
 	"strings"
 	"sync"
@@ -177,7 +176,7 @@ func PreconditionStatus(r *http.Request, etag string, modTime time.Time) int {
 
 func preconditionFailed(r *http.Request, etag string, modTime time.Time, known bool) bool {
 	if im := headerlist.Combined(r.Header, "If-Match"); im != "" {
-		return !etagListMatch(im, etag, false)
+		return !headerlist.ETagListMatch(im, etag, false)
 	}
 	if !known {
 		return false
@@ -188,7 +187,7 @@ func preconditionFailed(r *http.Request, etag string, modTime time.Time, known b
 
 func preconditionNotModified(r *http.Request, etag string, modTime time.Time, known, safe bool) bool {
 	if inm := headerlist.Combined(r.Header, "If-None-Match"); inm != "" {
-		return etagListMatch(inm, etag, true)
+		return headerlist.ETagListMatch(inm, etag, true)
 	}
 	if !safe || !known {
 		return false
@@ -237,57 +236,7 @@ func setETagHeader(h http.Header, name, joined string) {
 // IfNoneMatch reports whether r's If-None-Match header lines name etag
 // or "*", comparing weakly.
 func IfNoneMatch(r *http.Request, etag string) bool {
-	return etagListMatch(headerlist.Combined(r.Header, "If-None-Match"), etag, true)
-}
-
-func etagListMatch(list, etag string, weak bool) bool {
-	for {
-		list = textproto.TrimString(list)
-		switch {
-		case list == "":
-			return false
-		case list[0] == ',':
-			list = list[1:]
-		case list[0] == '*':
-			return true
-		default:
-			tag, rest, ok := scanETag(list)
-			if !ok {
-				return false
-			}
-			if etagMatches(tag, etag, weak) {
-				return true
-			}
-			list = rest
-		}
-	}
-}
-
-func etagMatches(tag, current string, weak bool) bool {
-	if current == "" {
-		return false
-	}
-	if weak {
-		return strings.TrimPrefix(tag, "W/") == strings.TrimPrefix(current, "W/")
-	}
-	return tag == current && tag[0] == '"'
-}
-
-func scanETag(s string) (tag, rest string, ok bool) {
-	start := len(s) - len(strings.TrimPrefix(s, "W/"))
-	if len(s) < start+2 || s[start] != '"' {
-		return "", "", false
-	}
-	for i := start + 1; i < len(s); i++ {
-		switch c := s[i]; {
-		case c == '"':
-			return s[:i+1], s[i+1:], true
-		case c == 0x21 || c >= 0x23 && c <= 0x7E || c >= 0x80:
-		default:
-			return "", "", false
-		}
-	}
-	return "", "", false
+	return headerlist.ETagListMatch(headerlist.Combined(r.Header, "If-None-Match"), etag, true)
 }
 
 // FingerprintURL inserts hash before filePath's extension:

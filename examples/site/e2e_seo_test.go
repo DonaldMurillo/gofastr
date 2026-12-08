@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 	"github.com/chromedp/chromedp"
 	"golang.org/x/net/html"
 )
@@ -182,10 +183,10 @@ func TestE2EJSONLDArticleAndBreadcrumb(t *testing.T) {
 	ctx := newE2EBrowserCtx(t)
 
 	var raw string
-	err := chromedp.Run(ctx,
+	err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/seo"),
 		pageReady(),
-		chromedp.Evaluate(`JSON.stringify(
+		chromedptest.EvalInto(`JSON.stringify(
 			Array.from(document.querySelectorAll('script[type="application/ld+json"]'))
 				.map(s => s.textContent)
 		)`, &raw),

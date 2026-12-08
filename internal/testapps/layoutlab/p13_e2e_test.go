@@ -19,12 +19,14 @@ import (
 	"testing"
 	"time"
 
+	"github.com/chromedp/cdproto/cdp"
 	"github.com/chromedp/cdproto/page"
 	"github.com/chromedp/chromedp"
 
 	framework "github.com/DonaldMurillo/gofastr/framework"
 	"github.com/DonaldMurillo/gofastr/framework/static"
 	"github.com/DonaldMurillo/gofastr/framework/uihost"
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 )
 
 // labHost extracts the lab's mounted UIHost (the same lookup
@@ -98,7 +100,7 @@ func labExportStatic(t *testing.T, exclude ...string) *httptest.Server {
 func labJSON(t *testing.T, ctx context.Context, expr string, out any) {
 	t.Helper()
 	var raw string
-	if err := chromedp.Run(ctx, chromedp.Evaluate(expr, &raw)); err != nil {
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(expr, &raw)); err != nil {
 		t.Fatalf("eval: %v", err)
 	}
 	if err := json.Unmarshal([]byte(raw), out); err != nil {
@@ -120,19 +122,19 @@ func TestP13LiveBackKeepsGroupLayer(t *testing.T) {
 	t.Cleanup(tcancel)
 
 	var filter, inputs string
-	if err := chromedp.Run(tctx,
+	if err := chromedp.Do(tctx,
 		chromedp.Navigate(srv.URL+"/items/1"),
-		chromedp.WaitVisible(`#lab-SCREEN-DETAIL-1`, chromedp.ByQuery),
-		page.BringToFront(),
-		chromedp.SetValue(`#lab-filter`, "typed on first page", chromedp.ByQuery),
-		chromedp.Evaluate(`window.__gofastr.navigate('/items/2')`, nil),
-		chromedp.WaitVisible(`#lab-SCREEN-DETAIL-2`, chromedp.ByQuery),
+		chromedp.WaitVisible(chromedp.CSS(`#lab-SCREEN-DETAIL-1`)),
+		chromedptest.Send(page.BringToFront, cdp.Empty{}),
+		chromedp.SetValue(chromedp.CSS(`#lab-filter`), "typed on first page"),
+		chromedp.Evaluate[chromedp.Void](`window.__gofastr.navigate('/items/2')`),
+		chromedp.WaitVisible(chromedp.CSS(`#lab-SCREEN-DETAIL-2`)),
 		chromedp.Sleep(200*time.Millisecond),
-		chromedp.Evaluate(`history.back()`, nil),
-		chromedp.WaitVisible(`#lab-SCREEN-DETAIL-1`, chromedp.ByQuery),
+		chromedp.Evaluate[chromedp.Void](`history.back()`),
+		chromedp.WaitVisible(chromedp.CSS(`#lab-SCREEN-DETAIL-1`)),
 		chromedp.Sleep(300*time.Millisecond),
-		chromedp.Value(`#lab-filter`, &filter, chromedp.ByQuery),
-		chromedp.Evaluate(`document.querySelectorAll('#lab-filter').length + ''`, &inputs),
+		chromedptest.Into(&filter, chromedp.Value(chromedp.CSS(`#lab-filter`))),
+		chromedptest.EvalInto(`document.querySelectorAll('#lab-filter').length + ''`, &inputs),
 	); err != nil {
 		t.Fatalf("run: %v", err)
 	}
@@ -159,14 +161,14 @@ func TestP13StaticNavKeepsLayerAndFills(t *testing.T) {
 	t.Cleanup(tcancel)
 
 	var filter string
-	if err := chromedp.Run(tctx,
+	if err := chromedp.Do(tctx,
 		chromedp.Navigate(srv.URL+"/items/1"),
-		chromedp.WaitVisible(`#lab-SCREEN-DETAIL-1`, chromedp.ByQuery),
-		page.BringToFront(),
-		chromedp.SetValue(`#lab-filter`, "static typed", chromedp.ByQuery),
+		chromedp.WaitVisible(chromedp.CSS(`#lab-SCREEN-DETAIL-1`)),
+		chromedptest.Send(page.BringToFront, cdp.Empty{}),
+		chromedp.SetValue(chromedp.CSS(`#lab-filter`), "static typed"),
 		// Programmatic click: a coordinate click scrolls the pane first.
-		chromedp.Evaluate(`document.querySelector('a[data-row="3"]').click(); true`, nil),
-		chromedp.WaitVisible(`#lab-SCREEN-DETAIL-3`, chromedp.ByQuery),
+		chromedp.Evaluate[chromedp.Void](`document.querySelector('a[data-row="3"]').click(); true`),
+		chromedp.WaitVisible(chromedp.CSS(`#lab-SCREEN-DETAIL-3`)),
 		chromedp.Sleep(300*time.Millisecond),
 	); err != nil {
 		t.Fatalf("nav to /items/3: %v", err)
@@ -185,7 +187,7 @@ func TestP13StaticNavKeepsLayerAndFills(t *testing.T) {
 	if got := labRead(t, tctx, "#lab-crumbs-bind"); !strings.HasSuffix(strings.TrimRight(got, "/ "), "3") {
 		t.Errorf("crumbs chip after /items/3 = %q, want it to end in 3 (the reducer must run on a static host)", got)
 	}
-	if err := chromedp.Run(tctx, chromedp.Value(`#lab-filter`, &filter, chromedp.ByQuery)); err != nil {
+	if err := chromedp.Do(tctx, chromedptest.Into(&filter, chromedp.Value(chromedp.CSS(`#lab-filter`)))); err != nil {
 		t.Fatalf("read filter: %v", err)
 	}
 	if filter != "static typed" {
@@ -194,11 +196,11 @@ func TestP13StaticNavKeepsLayerAndFills(t *testing.T) {
 
 	// Back: the captured entry replays at the same layer — item 1's
 	// fills return, the list layer (and the filter) never moves.
-	if err := chromedp.Run(tctx,
-		chromedp.Evaluate(`history.back()`, nil),
-		chromedp.WaitVisible(`#lab-SCREEN-DETAIL-1`, chromedp.ByQuery),
+	if err := chromedp.Do(tctx,
+		chromedp.Evaluate[chromedp.Void](`history.back()`),
+		chromedp.WaitVisible(chromedp.CSS(`#lab-SCREEN-DETAIL-1`)),
 		chromedp.Sleep(300*time.Millisecond),
-		chromedp.Value(`#lab-filter`, &filter, chromedp.ByQuery),
+		chromedptest.Into(&filter, chromedp.Value(chromedp.CSS(`#lab-filter`))),
 	); err != nil {
 		t.Fatalf("back: %v", err)
 	}
@@ -225,12 +227,12 @@ func TestP13StaticCrossGroupSwapsAtSharedLayer(t *testing.T) {
 	tctx, tcancel := context.WithTimeout(ctx, 120*time.Second)
 	t.Cleanup(tcancel)
 
-	if err := chromedp.Run(tctx,
+	if err := chromedp.Do(tctx,
 		chromedp.Navigate(srv.URL+"/inbox/1"),
-		chromedp.WaitVisible(`#lab-SCREEN-MESSAGE-1`, chromedp.ByQuery),
-		page.BringToFront(),
-		chromedp.Evaluate(`window.__gofastr.navigate('/items/2')`, nil),
-		chromedp.WaitVisible(`#lab-SCREEN-DETAIL-2`, chromedp.ByQuery),
+		chromedp.WaitVisible(chromedp.CSS(`#lab-SCREEN-MESSAGE-1`)),
+		chromedptest.Send(page.BringToFront, cdp.Empty{}),
+		chromedp.Evaluate[chromedp.Void](`window.__gofastr.navigate('/items/2')`),
+		chromedp.WaitVisible(chromedp.CSS(`#lab-SCREEN-DETAIL-2`)),
 		chromedp.Sleep(300*time.Millisecond),
 	); err != nil {
 		t.Fatalf("nav /inbox/1 → /items/2: %v", err)
@@ -285,11 +287,11 @@ func TestP13LoadingShowsOutsideTransition(t *testing.T) {
 	tctx, tcancel := context.WithTimeout(ctx, 120*time.Second)
 	t.Cleanup(tcancel)
 
-	if err := chromedp.Run(tctx,
+	if err := chromedp.Do(tctx,
 		chromedp.Navigate(srv.URL+"/settings"),
-		chromedp.WaitVisible(`#lab-SCREEN-SETTINGS`, chromedp.ByQuery),
-		page.BringToFront(),
-		chromedp.Evaluate(`(() => {
+		chromedp.WaitVisible(chromedp.CSS(`#lab-SCREEN-SETTINGS`)),
+		chromedptest.Send(page.BringToFront, cdp.Empty{}),
+		chromedp.Evaluate[chromedp.Void](`(() => {
 			window.__p13 = { events: 0, duringSwap: null };
 			document.addEventListener('gofastr:transition', () => {
 				window.__p13.events++;
@@ -298,8 +300,8 @@ func TestP13LoadingShowsOutsideTransition(t *testing.T) {
 				});
 			});
 			return true;
-		})()`, nil),
-		chromedp.Evaluate(`window.__gofastr.navigate('/slow/900')`, nil),
+		})()`),
+		chromedp.Evaluate[chromedp.Void](`window.__gofastr.navigate('/slow/900')`),
 		// The slot's loading content (After=150ms) is up while the
 		// 900ms aside fill still holds the response.
 		chromedp.Sleep(500*time.Millisecond),
@@ -324,8 +326,8 @@ func TestP13LoadingShowsOutsideTransition(t *testing.T) {
 		Events    int  `json:"events"`
 		DuringSel bool `json:"duringSwap"`
 	}
-	if err := chromedp.Run(tctx,
-		chromedp.WaitVisible(`#lab-SCREEN-SLOW-900`, chromedp.ByQuery),
+	if err := chromedp.Do(tctx,
+		chromedp.WaitVisible(chromedp.CSS(`#lab-SCREEN-SLOW-900`)),
 		chromedp.Sleep(200*time.Millisecond),
 	); err != nil {
 		t.Fatalf("settle: %v", err)
@@ -350,19 +352,19 @@ func TestP13PartLandingSkipsNoPageTransition(t *testing.T) {
 	t.Cleanup(tcancel)
 
 	var out string
-	if err := chromedp.Run(tctx,
+	if err := chromedp.Do(tctx,
 		chromedp.Navigate(srv.URL+"/parts"),
-		chromedp.WaitVisible(`#lab-SCREEN-PARTS`, chromedp.ByQuery),
-		page.BringToFront(),
-		chromedp.Evaluate(`(() => {
+		chromedp.WaitVisible(chromedp.CSS(`#lab-SCREEN-PARTS`)),
+		chromedptest.Send(page.BringToFront, cdp.Empty{}),
+		chromedp.Evaluate[chromedp.Void](`(() => {
 			window.__p13ev = 0;
 			document.addEventListener('gofastr:transition', () => { window.__p13ev++; });
 			return true;
-		})()`, nil),
-		chromedp.Evaluate(`window.__gofastr.navigate('/parts2')`, nil),
-		chromedp.WaitVisible(`#lab-ASIDE-PARTS2-SLOW`, chromedp.ByQuery),
+		})()`),
+		chromedp.Evaluate[chromedp.Void](`window.__gofastr.navigate('/parts2')`),
+		chromedp.WaitVisible(chromedp.CSS(`#lab-ASIDE-PARTS2-SLOW`)),
 		chromedp.Sleep(300*time.Millisecond),
-		chromedp.Evaluate(`window.__p13ev + ''`, &out),
+		chromedptest.EvalInto(`window.__p13ev + ''`, &out),
 	); err != nil {
 		t.Fatalf("nav to /parts2: %v", err)
 	}
@@ -386,20 +388,20 @@ func TestP13SupersededNavDoesNotPoisonCache(t *testing.T) {
 	tctx, tcancel := context.WithTimeout(ctx, 120*time.Second)
 	t.Cleanup(tcancel)
 
-	if err := chromedp.Run(tctx,
+	if err := chromedp.Do(tctx,
 		chromedp.Navigate(srv.URL+"/inbox"),
-		chromedp.WaitVisible(`#lab-SCREEN-INBOX`, chromedp.ByQuery),
-		page.BringToFront(),
+		chromedp.WaitVisible(chromedp.CSS(`#lab-SCREEN-INBOX`)),
+		chromedptest.Send(page.BringToFront, cdp.Empty{}),
 		// /mix's 800ms aside fill holds the first nav's response; the
 		// second nav supersedes it before anything swaps.
-		chromedp.Evaluate(`window.__gofastr.navigate('/mix')`, nil),
+		chromedp.Evaluate[chromedp.Void](`window.__gofastr.navigate('/mix')`),
 		chromedp.Sleep(50*time.Millisecond),
-		chromedp.Evaluate(`window.__gofastr.navigate('/settings')`, nil),
-		chromedp.WaitVisible(`#lab-SCREEN-SETTINGS`, chromedp.ByQuery),
+		chromedp.Evaluate[chromedp.Void](`window.__gofastr.navigate('/settings')`),
+		chromedp.WaitVisible(chromedp.CSS(`#lab-SCREEN-SETTINGS`)),
 		// Back to the dropped destination: no poisoned entry may
 		// replay — the page must be /mix's own content.
-		chromedp.Evaluate(`history.back()`, nil),
-		chromedp.WaitVisible(`#lab-SCREEN-MIX`, chromedp.ByQuery),
+		chromedp.Evaluate[chromedp.Void](`history.back()`),
+		chromedp.WaitVisible(chromedp.CSS(`#lab-SCREEN-MIX`)),
 		chromedp.Sleep(300*time.Millisecond),
 	); err != nil {
 		t.Fatalf("run: %v", err)

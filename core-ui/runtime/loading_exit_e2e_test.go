@@ -15,10 +15,10 @@ func TestLoadingExitSurvivesSupersede(t *testing.T) {
 	warmModule(t, ctx, rig)
 	rig.hold("/x3")
 	t.Cleanup(func() { rig.release("/x3") })
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`window.__gofastr.loadModule('loading')`, nil),
-		chromedp.Poll(`!!window.__gofastr._navHooks.loading`, nil),
-		chromedp.Evaluate(`(() => {
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](`window.__gofastr.loadModule('loading')`),
+		chromedp.Poll[chromedp.Void](`!!window.__gofastr._navHooks.loading`),
+		chromedp.Evaluate[chromedp.Void](`(() => {
 			const loading = window.__gofastr._navHooks.loading;
 			const schedule = loading.schedule;
 			window.__finished = 0;
@@ -28,16 +28,16 @@ func TestLoadingExitSurvivesSupersede(t *testing.T) {
 				return state;
 			};
 			window.__gofastr.navigate('/x3');
-		})()`, nil),
-		chromedp.Poll(`document.querySelector('[data-cui-loadstate="shown"]') !== null`, nil),
+		})()`),
+		chromedp.Poll[chromedp.Void](`document.querySelector('[data-cui-loadstate="shown"]') !== null`),
 	); err != nil {
 		t.Fatal(err)
 	}
 	rig.release("/x3")
-	if err := chromedp.Run(ctx,
-		chromedp.Poll(`document.querySelector('[data-cui-loadstate="exit"]') !== null`, nil),
-		chromedp.Evaluate(`window.__gofastr.navigate('/x')`, nil),
-		chromedp.Poll(`location.pathname === '/x' && window.__finished >= 2`, nil, chromedp.WithPollingTimeout(3*time.Second)),
+	if err := chromedp.Do(ctx,
+		chromedp.Poll[chromedp.Void](`document.querySelector('[data-cui-loadstate="exit"]') !== null`),
+		chromedp.Evaluate[chromedp.Void](`window.__gofastr.navigate('/x')`),
+		chromedp.Poll[chromedp.Void](`location.pathname === '/x' && window.__finished >= 2`, chromedp.WithPollingTimeout(3*time.Second)),
 	); err != nil {
 		t.Fatalf("superseded exit did not run both navigation finalizers: %v", err)
 	}

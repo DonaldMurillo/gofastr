@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/DonaldMurillo/gofastr/core/render"
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 	"github.com/chromedp/chromedp"
 
 	"github.com/DonaldMurillo/gofastr/framework/testkit/axetest"
@@ -26,7 +27,7 @@ func TestChoiceIDsSurviveSlugClashes(t *testing.T) {
 	page, cancel := axetest.NewTab(t, browser)
 	defer cancel()
 	var valid bool
-	if err := chromedp.Run(page, chromedp.Navigate(server.URL+"/"), chromedp.Evaluate(`(() => {
+	if err := chromedp.Do(page, chromedp.Navigate(server.URL+"/"), chromedptest.EvalInto(`(() => {
 		const controls = [...document.querySelectorAll('input')];
 		const ids = [...document.querySelectorAll('[id]')].map(node => node.id);
 		return controls.length === 9 && new Set(ids).size === ids.length && controls.every(control => {
@@ -57,7 +58,7 @@ func TestChoiceFamiliesStayScoped(t *testing.T) {
 	page, cancel := axetest.NewTab(t, browser)
 	defer cancel()
 	var valid bool
-	if err := chromedp.Run(page, chromedp.Navigate(server.URL+"/"), chromedp.Evaluate(`(() => {
+	if err := chromedp.Do(page, chromedp.Navigate(server.URL+"/"), chromedptest.EvalInto(`(() => {
 		const ids = [...document.querySelectorAll('[id]')].map(node => node.id);
 		const switches = [...document.querySelectorAll('input[role="switch"]')];
 		return new Set(ids).size === ids.length && document.querySelector('fieldset').id === 'language-group' &&

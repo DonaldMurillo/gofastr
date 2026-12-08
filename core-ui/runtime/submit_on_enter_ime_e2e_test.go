@@ -20,14 +20,14 @@ func TestSubmitOnEnterSkipsComposing(t *testing.T) {
 	base := startPollServer(t, page, nil)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
 	var got string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/"),
-		chromedp.Poll(`!!(window.__gofastr && window.__gofastr.loadModule)`, nil, chromedp.WithPollingTimeout(10*time.Second)),
-		chromedp.Evaluate(`window.__subs = 0; document.getElementById('f').addEventListener('submit', (e) => { e.preventDefault(); window.__subs++; }); true`, nil),
-		chromedp.Evaluate(`window.__gofastr.loadModule('widgethelpers'), true`, nil),
-		chromedp.Poll(`!!(window.__gofastr.loadedModules && window.__gofastr.loadedModules.widgethelpers)`, nil, chromedp.WithPollingTimeout(10*time.Second)),
+		chromedp.Poll[chromedp.Void](`!!(window.__gofastr && window.__gofastr.loadModule)`, chromedp.WithPollingTimeout(10*time.Second)),
+		chromedp.Evaluate[chromedp.Void](`window.__subs = 0; document.getElementById('f').addEventListener('submit', (e) => { e.preventDefault(); window.__subs++; }); true`),
+		chromedp.Evaluate[chromedp.Void](`window.__gofastr.loadModule('widgethelpers'), true`),
+		chromedp.Poll[chromedp.Void](`!!(window.__gofastr.loadedModules && window.__gofastr.loadedModules.widgethelpers)`, chromedp.WithPollingTimeout(10*time.Second)),
 		chromedp.Sleep(200*time.Millisecond),
-		chromedp.Evaluate(`(function(){
+		chromedptest.EvalInto(`(function(){
 			var ta = document.getElementById('ta');
 			ta.dispatchEvent(new KeyboardEvent('keydown', {key:'Enter', bubbles:true, cancelable:true, isComposing:true}));
 			var chrome = window.__subs;

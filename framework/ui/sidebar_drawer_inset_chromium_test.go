@@ -40,9 +40,9 @@ func TestDrawerBodyTitleAlignsWithRows(t *testing.T) {
 		// Content-box left edge: border-box left plus the inline-start
 		// padding and border, where the element's own text begins.
 		var got map[string]float64
-		err := chromedp.Run(ctx,
+		err := chromedp.Do(ctx,
 			chromedp.Navigate(srv.URL),
-			chromedp.Evaluate(`(() => {
+			chromedptest.EvalInto(`(() => {
 				const left = (el) => { const s = getComputedStyle(el);
 					return el.getBoundingClientRect().left + parseFloat(s.paddingLeft) + parseFloat(s.borderLeftWidth); };
 				const q = (s) => document.querySelector('#drawer ' + s);

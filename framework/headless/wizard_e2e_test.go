@@ -14,6 +14,7 @@ import (
 	"github.com/chromedp/chromedp"
 
 	"github.com/DonaldMurillo/gofastr/core/render"
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 )
 
 func wizardIslandPage(t *testing.T, current int, errors string) string {
@@ -47,16 +48,16 @@ func TestWizardSwapAnnouncesStep(t *testing.T) {
 	if !pollTrue(ctx, controlsLoadedExpr("rpc")) {
 		t.Fatal("the rpc kernel module never loaded for the island form")
 	}
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`window.wizardStatusChanges = [];
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`window.wizardStatusChanges = [];
 		new MutationObserver(records => records.forEach(record => {
 			if (record.target.matches?.('[data-hui-step-wizard-status]')) {
 				window.wizardStatusChanges.push(record.target.textContent);
 			}
-		})).observe(document, {childList: true, subtree: true});`, nil)); err != nil {
+		})).observe(document, {childList: true, subtree: true});`)); err != nil {
 		t.Fatal(err)
 	}
-	if err := chromedp.Run(ctx, chromedp.Evaluate(
-		`document.querySelector('[data-hui-step-wizard-action="next"]').click()`, nil)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](
+		`document.querySelector('[data-hui-step-wizard-action="next"]').click()`)); err != nil {
 		t.Fatal(err)
 	}
 	if !pollTrue(ctx, `document.activeElement && document.activeElement.tagName === 'H2' &&
@@ -88,29 +89,29 @@ func TestE2E_WizardFailedSubmitFocusesTheSummary(t *testing.T) {
 	if !pollTrue(ctx, controlsLoadedExpr(WizardBehaviorName)) {
 		t.Fatal("the wizard marker never loaded headless-wizard")
 	}
-	if err := chromedp.Run(ctx, chromedp.Evaluate(
-		`document.querySelector('[data-hui-step-wizard-action="next"]').click()`, nil)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](
+		`document.querySelector('[data-hui-step-wizard-action="next"]').click()`)); err != nil {
 		t.Fatal(err)
 	}
 	if !pollTrue(ctx, `document.activeElement && document.activeElement.getAttribute('role') === 'alert'`) {
 		t.Fatal("focus did not land on the failed submit's summary")
 	}
 	var announced int
-	if err := chromedp.Run(ctx, chromedp.Evaluate(
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](
 		`window.__huiWizStatusSaid = 0;
 		 const s = document.querySelector('[data-hui-step-wizard-status]');
-		 new MutationObserver(() => window.__huiWizStatusSaid++).observe(s, {childList: true, characterData: true, subtree: true});`, nil)); err != nil {
+		 new MutationObserver(() => window.__huiWizStatusSaid++).observe(s, {childList: true, characterData: true, subtree: true});`)); err != nil {
 		t.Fatal(err)
 	}
-	if err := chromedp.Run(ctx, chromedp.Evaluate(
-		`document.querySelector('[data-hui-step-wizard-action="next"]').click()`, nil)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](
+		`document.querySelector('[data-hui-step-wizard-action="next"]').click()`)); err != nil {
 		t.Fatal(err)
 	}
-	chromedp.Run(ctx, chromedp.Sleep(0))
+	chromedp.Do(ctx, chromedp.Sleep(0))
 	if !pollTrue(ctx, `document.querySelector('[data-hui-form-errors]') !== null`) {
 		t.Fatal("the failed answer did not arrive")
 	}
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`window.__huiWizStatusSaid`, &announced)); err != nil {
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(`window.__huiWizStatusSaid`, &announced)); err != nil {
 		t.Fatal(err)
 	}
 	if announced != 0 {

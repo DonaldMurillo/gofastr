@@ -62,10 +62,10 @@ func TestComputeTaskRoundTrip(t *testing.T) {
 	base := startComputeServer(t)
 	ctx := chromedptest.Context(t)
 	var raw string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/"),
-		chromedp.Poll(`window.__gofastr && window.__gofastr.compute`, nil),
-		chromedp.Evaluate(`window.__computeRoundTrip = 'pending'; (async function () {
+		chromedp.Poll[chromedp.Void](`window.__gofastr && window.__gofastr.compute`),
+		chromedp.Evaluate[chromedp.Void](`window.__computeRoundTrip = 'pending'; (async function () {
   var c = window.__gofastr.compute;
   var first = await c.task('e2e-worker', 'count', null);
   var second = await c.task('e2e-worker', 'count', null);
@@ -75,9 +75,9 @@ func TestComputeTaskRoundTrip(t *testing.T) {
   var afterDispose = await c.task('e2e-worker', 'count', null);
   return JSON.stringify({ first: first, second: second, afterDispose: afterDispose, wasmURL: wasmURL, sum: sum });
 })().then(function (result) { window.__computeRoundTrip = result; },
-          function (error) { window.__computeRoundTrip = 'ERROR:' + error.message; });`, nil),
-		chromedp.Poll(`window.__computeRoundTrip !== 'pending'`, nil),
-		chromedp.Evaluate(`window.__computeRoundTrip`, &raw),
+          function (error) { window.__computeRoundTrip = 'ERROR:' + error.message; });`),
+		chromedp.Poll[chromedp.Void](`window.__computeRoundTrip !== 'pending'`),
+		chromedptest.EvalInto(`window.__computeRoundTrip`, &raw),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
@@ -108,10 +108,10 @@ func TestComputeTaskRejects(t *testing.T) {
 	base := startComputeServer(t)
 	ctx := chromedptest.Context(t)
 	var raw string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/"),
-		chromedp.Poll(`window.__gofastr && window.__gofastr.compute`, nil),
-		chromedp.Evaluate(`window.__computeRejects = 'pending'; (async function () {
+		chromedp.Poll[chromedp.Void](`window.__gofastr && window.__gofastr.compute`),
+		chromedp.Evaluate[chromedp.Void](`window.__computeRejects = 'pending'; (async function () {
   var c = window.__gofastr.compute;
   var out = {};
   try { await c.task('e2e-worker', 'fail', null); } catch (err) { out.protocol = err.message; }
@@ -124,9 +124,9 @@ func TestComputeTaskRejects(t *testing.T) {
   finally { window.setTimeout = realSetTimeout; }
   return JSON.stringify(out);
 })().then(function (result) { window.__computeRejects = result; },
-          function (error) { window.__computeRejects = 'ERROR:' + error.message; });`, nil),
-		chromedp.Poll(`window.__computeRejects !== 'pending'`, nil),
-		chromedp.Evaluate(`window.__computeRejects`, &raw),
+          function (error) { window.__computeRejects = 'ERROR:' + error.message; });`),
+		chromedp.Poll[chromedp.Void](`window.__computeRejects !== 'pending'`),
+		chromedptest.EvalInto(`window.__computeRejects`, &raw),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}

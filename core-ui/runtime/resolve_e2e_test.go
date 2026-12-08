@@ -105,15 +105,15 @@ func newResolveSite(t *testing.T, withOutlet ...bool) *resolveSite {
 // captureTypes installs a gofastr:transition listener that records
 // every event's detail.types, and returns a reader for the log.
 func captureTypes(ctx context.Context) func() [][]string {
-	chromedp.Run(ctx, chromedp.Evaluate(`(() => {
+	chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`(() => {
     window.__vtTypes = [];
     document.addEventListener('gofastr:transition', (e) => {
       window.__vtTypes.push(e.detail.types.slice());
     });
-  })()`, nil))
+  })()`))
 	read := func() [][]string {
 		var out [][]string
-		chromedp.Run(ctx, chromedp.Evaluate(`window.__vtTypes || []`, &out))
+		chromedp.Do(ctx, chromedptest.EvalInto(`window.__vtTypes || []`, &out))
 		return out
 	}
 	return read
@@ -124,7 +124,7 @@ func waitTextContent(t *testing.T, ctx context.Context, sel, want string) {
 	deadline := time.Now().Add(15 * time.Second)
 	for time.Now().Before(deadline) {
 		var txt string
-		if err := chromedp.Run(ctx, chromedp.Evaluate(
+		if err := chromedp.Do(ctx, chromedptest.EvalInto(
 			`(() => { const el = document.querySelector('`+sel+`'); return el ? el.textContent.trim() : '!missing'; })()`, &txt)); err == nil && strings.Contains(txt, want) {
 			return
 		}
@@ -143,7 +143,7 @@ func waitTextExact(t *testing.T, ctx context.Context, sel, want string) {
 	deadline := time.Now().Add(15 * time.Second)
 	for time.Now().Before(deadline) {
 		var txt string
-		if err := chromedp.Run(ctx, chromedp.Evaluate(
+		if err := chromedp.Do(ctx, chromedptest.EvalInto(
 			`(() => { const el = document.querySelector('`+sel+`'); return el ? el.textContent.trim() : '!missing'; })()`, &txt)); err == nil && txt == want {
 			return
 		}
@@ -163,13 +163,13 @@ func TestTransitionPickedByDestination(t *testing.T) {
 	s.pickOf["/b"] = "fade"
 
 	ctx := chromedptest.Context(t)
-	if err := chromedp.Run(ctx, chromedp.Navigate(s.srv.URL+"/")); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Navigate(s.srv.URL+"/")); err != nil {
 		t.Fatal(err)
 	}
 	read := captureTypes(ctx)
 
 	click := func(sel string) {
-		if err := chromedp.Run(ctx, chromedp.Click(sel, chromedp.ByQuery)); err != nil {
+		if err := chromedp.Do(ctx, chromedp.Click(chromedp.CSS(sel))); err != nil {
 			t.Fatalf("click %s: %v", sel, err)
 		}
 	}
@@ -181,23 +181,23 @@ func TestTransitionPickedByDestination(t *testing.T) {
 	waitTextContent(t, ctx, `#main`, "B")
 	// Back to /a: the EDGE mirrors — the pick recorded on the entry
 	// being LEFT (/b, fade) with type back.
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`history.back(); true`, nil)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`history.back(); true`)); err != nil {
 		t.Fatal(err)
 	}
 	waitTextContent(t, ctx, `#main`, "A")
 	// Forward to /b: the destination entry's pick (fade).
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`history.forward(); true`, nil)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`history.forward(); true`)); err != nil {
 		t.Fatal(err)
 	}
 	waitTextContent(t, ctx, `#main`, "B")
 
 	// Home (Back, Back): the HOME entry was reached as a whole
 	// document — the default, no pick beside the direction.
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`history.back(); true`, nil)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`history.back(); true`)); err != nil {
 		t.Fatal(err)
 	}
 	waitTextContent(t, ctx, `#main`, "A")
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`history.back(); true`, nil)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`history.back(); true`)); err != nil {
 		t.Fatal(err)
 	}
 	waitTextContent(t, ctx, `#main`, "HOME")
@@ -223,7 +223,7 @@ func TestTransitionPickedByDestination(t *testing.T) {
 	// An unknown pick is ignored: the vocabulary gate drops it, the
 	// navigation keeps the direction only.
 	s.pickOf["/a"] = "spin"
-	if err := chromedp.Run(ctx, chromedp.Navigate(s.srv.URL+"/")); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Navigate(s.srv.URL+"/")); err != nil {
 		t.Fatal(err)
 	}
 	waitTextContent(t, ctx, `#main`, "HOME")
@@ -313,33 +313,23 @@ func newParamSite(t *testing.T) *paramSite {
 func TestParamGroupLayerKeyedByResolvedValue(t *testing.T) {
 	s := newParamSite(t)
 	ctx := chromedptest.Context(t)
-	if err := chromedp.Run(ctx, chromedp.Navigate(s.srv.URL+"/projects/billing")); err != nil {
-		t.Fatal(err)
-	}
+	chromedptest.MustDo(t, ctx, chromedp.Navigate(s.srv.URL+"/projects/billing"))
 	waitTextContent(t, ctx, `#page`, "/projects/billing")
 
 	// Type into the project layer's filter: the layer's DOM must
 	// survive the navigations below.
-	if err := chromedp.Run(ctx, chromedp.Evaluate(
-		`document.querySelector('#proj-filter').value = 'BIL-keep'`, nil)); err != nil {
-		t.Fatal(err)
-	}
+	chromedptest.MustDo(t, ctx, chromedp.Evaluate[chromedp.Void](
+		`document.querySelector('#proj-filter').value = 'BIL-keep'`))
 
 	// A deeper page of the SAME project: the layer is kept — no
 	// request under X-Gofastr-From was needed to know it, and the
 	// filter's typed value survives.
-	if err := chromedp.Run(ctx, chromedp.Evaluate(
-		`document.querySelector('nav').insertAdjacentHTML('beforeend', ' <a id="deep" href="/projects/billing/issues/42">i42</a>')`, nil)); err != nil {
-		t.Fatal(err)
-	}
-	if err := chromedp.Run(ctx, chromedp.Click(`#deep`, chromedp.ByQuery)); err != nil {
-		t.Fatal(err)
-	}
+	chromedptest.MustDo(t, ctx, chromedp.Evaluate[chromedp.Void](
+		`document.querySelector('nav').insertAdjacentHTML('beforeend', ' <a id="deep" href="/projects/billing/issues/42">i42</a>')`))
+	chromedptest.MustDo(t, ctx, chromedp.Click(chromedp.CSS(`#deep`)))
 	waitTextContent(t, ctx, `#page`, "/projects/billing/issues/42")
 	var filterVal string
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`document.querySelector('#proj-filter').value`, &filterVal)); err != nil {
-		t.Fatal(err)
-	}
+	chromedptest.MustDo(t, ctx, chromedptest.EvalInto(`document.querySelector('#proj-filter').value`, &filterVal))
 	if filterVal != "BIL-keep" {
 		t.Fatalf("the same project's layer must be KEPT (filter value lost: %q)", filterVal)
 	}
@@ -356,35 +346,25 @@ func TestParamGroupLayerKeyedByResolvedValue(t *testing.T) {
 	// prefix returns while the deep page's #page still reads
 	// "/projects/billing/issues/42", before the replay committed, and
 	// the filter read below would race it.
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`history.back(); true`, nil)); err != nil {
-		t.Fatal(err)
-	}
+	chromedptest.MustDo(t, ctx, chromedp.Evaluate[chromedp.Void](`history.back(); true`))
 	waitTextExact(t, ctx, `#page`, "/projects/billing")
 	var afterBack string
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`document.querySelector('#proj-filter').value`, &afterBack)); err != nil {
-		t.Fatal(err)
-	}
+	chromedptest.MustDo(t, ctx, chromedptest.EvalInto(`document.querySelector('#proj-filter').value`, &afterBack))
 	if afterBack != "billing-typed" {
 		t.Fatalf("the plain navigator's Back must replay the boot capture at layer 0 (filter value %q, want the captured %q)", afterBack, "billing-typed")
 	}
 	// Forward again, then leave for ANOTHER project.
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`history.forward(); true`, nil)); err != nil {
-		t.Fatal(err)
-	}
+	chromedptest.MustDo(t, ctx, chromedp.Evaluate[chromedp.Void](`history.forward(); true`))
 	waitTextContent(t, ctx, `#page`, "/projects/billing/issues/42")
 
 	// ANOTHER project: the layer re-renders — the new key replaces the
 	// old, the filter is the new project's.
-	if err := chromedp.Run(ctx, chromedp.Click(`#toSearch`, chromedp.ByQuery)); err != nil {
-		t.Fatal(err)
-	}
+	chromedptest.MustDo(t, ctx, chromedp.Click(chromedp.CSS(`#toSearch`)))
 	waitTextContent(t, ctx, `#page`, "/projects/search")
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`(() => {
+	chromedptest.MustDo(t, ctx, chromedptest.EvalInto(`(() => {
       const el = document.querySelector('[data-cui-layout-key^="g:/projects/"]');
       return el ? el.getAttribute('data-cui-layout-key') : '!missing';
-    })()`, &filterVal)); err != nil {
-		t.Fatal(err)
-	}
+    })()`, &filterVal))
 	if filterVal != "g:/projects/search/:site" {
 		t.Fatalf("another project re-renders the layer under its own key, got %q", filterVal)
 	}
@@ -392,17 +372,13 @@ func TestParamGroupLayerKeyedByResolvedValue(t *testing.T) {
 	// Back across the project edge: the Billing layer is RE-RENDERED
 	// (the Search navigation replaced it), the fresh filter carries the
 	// served attribute value — the typed value cannot outlive its node.
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`history.back(); true`, nil)); err != nil {
-		t.Fatal(err)
-	}
+	chromedptest.MustDo(t, ctx, chromedp.Evaluate[chromedp.Void](`history.back(); true`))
 	waitTextContent(t, ctx, `#page`, "/projects/billing/issues/42")
 	var reKey string
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`(() => {
+	chromedptest.MustDo(t, ctx, chromedptest.EvalInto(`(() => {
       const el = document.querySelector('[data-cui-layout-key^="g:/projects/"]');
       return el ? el.getAttribute('data-cui-layout-key') : '!missing';
-    })()`, &reKey)); err != nil {
-		t.Fatal(err)
-	}
+    })()`, &reKey))
 	if reKey != "g:/projects/billing/:site" {
 		t.Fatalf("Back re-renders the Billing layer under its key, got %q", reKey)
 	}
@@ -419,22 +395,22 @@ func TestParamGroupLayerKeyedByResolvedValue(t *testing.T) {
 func TestTransitionVocabularyCopyIsModuleOwned(t *testing.T) {
 	s := newResolveSite(t)
 	ctx := chromedptest.Context(t)
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(s.srv.URL+"/"),
-		chromedp.Poll(`window.__gofastr && window.__gofastr.loadedModules && !!window.__gofastr.loadedModules["transition"]`, new(bool), chromedp.WithPollingTimeout(10*time.Second)),
-		chromedp.Evaluate(`(() => {
+		chromedptest.PollInto(`window.__gofastr && window.__gofastr.loadedModules && !!window.__gofastr.loadedModules["transition"]`, new(bool), chromedp.WithPollingTimeout(10*time.Second)),
+		chromedp.Evaluate[chromedp.Void](`(() => {
 			document.documentElement.setAttribute('data-cui-vt-kinds', 'fade');
 			const root = document.createElement('div');
 			root.setAttribute('data-cui-vt-kinds', 'fade slide');
 			window.dispatchEvent(new CustomEvent('gofastr:navigate', { detail: { path: '/x', prevPath: '/', cached: false, root } }));
 			return true;
-		})()`, nil),
-		chromedp.Evaluate(`document.documentElement.getAttribute('data-cui-vt-kinds')`, new(string)),
+		})()`),
+		chromedptest.EvalInto(`document.documentElement.getAttribute('data-cui-vt-kinds')`, new(string)),
 	); err != nil {
 		t.Fatal(err)
 	}
 	var kinds string
-	_ = chromedp.Run(ctx, chromedp.Evaluate(`document.documentElement.getAttribute('data-cui-vt-kinds')`, &kinds))
+	_ = chromedp.Do(ctx, chromedptest.EvalInto(`document.documentElement.getAttribute('data-cui-vt-kinds')`, &kinds))
 	if !strings.Contains(kinds, "slide") {
 		t.Errorf("documentElement vocabulary = %q after a swap whose payload declared the full set; the module-side copy (gofastr:navigate listener, direct setAttribute) did not run", kinds)
 	}

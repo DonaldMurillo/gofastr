@@ -44,9 +44,9 @@ func TestListDetailBackLinkOnlyOnPhoneDetail(t *testing.T) {
 	check := func(t *testing.T, path string, width int64, js string) {
 		t.Helper()
 		var result string
-		if err := chromedp.Run(ctx, chromedp.EmulateViewport(width, 844), chromedp.Navigate(srv.URL+path),
-			chromedp.Poll(`!!window.__gofastr`, nil),
-			chromedp.Evaluate(`(()=>{const q=s=>document.querySelector(s), shown=e=>!!e&&getComputedStyle(e).display!=='none'&&e.getBoundingClientRect().height>0;`+js+`;return ""})()`, &result)); err != nil {
+		if err := chromedp.Do(ctx, chromedp.EmulateViewport(width, 844), chromedp.Navigate(srv.URL+path),
+			chromedp.Poll[chromedp.Void](`!!window.__gofastr`),
+			chromedptest.EvalInto(`(()=>{const q=s=>document.querySelector(s), shown=e=>!!e&&getComputedStyle(e).display!=='none'&&e.getBoundingClientRect().height>0;`+js+`;return ""})()`, &result)); err != nil {
 			t.Fatal(err)
 		}
 		if result != "" {

@@ -3,12 +3,13 @@ package runtime
 import (
 	"encoding/json"
 	"fmt"
-	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 	"net/http"
 	"net/http/httptest"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 
 	"github.com/chromedp/chromedp"
 )
@@ -65,15 +66,15 @@ func TestDispatchRPC_HiddenCheckboxPairIsScalar(t *testing.T) {
 	t.Cleanup(srv.Close)
 
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/"),
-		chromedp.WaitVisible(`#go`, chromedp.ByID),
-		chromedp.Click(`#go`, chromedp.ByID),
+		chromedp.WaitVisible(chromedp.ID(`go`)),
+		chromedp.Click(chromedp.ID(`go`)),
 		chromedp.Sleep(700*time.Millisecond),
 		// Flip both boxes and submit again.
-		chromedp.Click(`#on`, chromedp.ByID),
-		chromedp.Click(`#off`, chromedp.ByID),
-		chromedp.Click(`#go`, chromedp.ByID),
+		chromedp.Click(chromedp.ID(`on`)),
+		chromedp.Click(chromedp.ID(`off`)),
+		chromedp.Click(chromedp.ID(`go`)),
 		chromedp.Sleep(700*time.Millisecond),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)

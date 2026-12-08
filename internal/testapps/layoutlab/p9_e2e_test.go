@@ -12,10 +12,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
+	"github.com/chromedp/cdproto/cdp"
 	"github.com/chromedp/cdproto/fetch"
 	"github.com/chromedp/cdproto/network"
 	"github.com/chromedp/cdproto/page"
-	cdpruntime "github.com/chromedp/cdproto/runtime"
 	"github.com/chromedp/chromedp"
 )
 
@@ -37,7 +38,7 @@ func p9CrumbsProbe(t *testing.T, ctx context.Context) (text, state string, parke
 func p9Probe(t *testing.T, ctx context.Context, sel string) (text, state string, parked int) {
 	t.Helper()
 	var out string
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`JSON.stringify({
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(`JSON.stringify({
 		t: document.querySelector('`+sel+`').textContent.trim(),
 		s: document.querySelector('`+sel+`').getAttribute('data-cui-loadstate') || '',
 		p: document.querySelectorAll('body > div[hidden]').length,
@@ -59,11 +60,11 @@ func p9Probe(t *testing.T, ctx context.Context, sel string) (text, state string,
 // timer starts only once the module is in, so a first navigation that
 // beats its download shows nothing at the probe on a slow runner. The
 // poll runs on an interval: a background tab never runs rAF.
-func p9LoadingReady() chromedp.Tasks {
-	return chromedp.Tasks{
-		chromedp.Evaluate(`window.__gofastr.loadModule('loading')`, nil),
-		chromedp.Poll(`!!window.__gofastr._navHooks.loading`, nil, chromedp.WithPollingInterval(20*time.Millisecond)),
-	}
+func p9LoadingReady() chromedp.Action[chromedp.Void] {
+	return chromedp.Steps(
+		chromedp.Evaluate[chromedp.Void](`window.__gofastr.loadModule('loading')`),
+		chromedp.Poll[chromedp.Void](`!!window.__gofastr._navHooks.loading`, chromedp.WithPollingInterval(20*time.Millisecond)),
+	)
 }
 
 // TestP9AreaLoadingShowAndParkE2E: an AREA takes loading content the
@@ -81,9 +82,9 @@ func TestP9AreaLoadingShowAndParkE2E(t *testing.T) {
 	tctx, tcancel := context.WithTimeout(ctx, 120*time.Second)
 	t.Cleanup(tcancel)
 
-	if err := chromedp.Run(tctx,
+	if err := chromedp.Do(tctx,
 		chromedp.Navigate(srv.URL+"/inbox"),
-		chromedp.WaitVisible(`#lab-SCREEN-INBOX`, chromedp.ByQuery),
+		chromedp.WaitVisible(chromedp.CSS(`#lab-SCREEN-INBOX`)),
 		p9LoadingReady(),
 	); err != nil {
 		t.Fatalf("navigate: %v", err)
@@ -92,9 +93,9 @@ func TestP9AreaLoadingShowAndParkE2E(t *testing.T) {
 	// During the slow flight (/slow/700 sleeps 700ms): past the
 	// area's After (150ms) the skeleton line shows, the old trail is
 	// parked away, the region is marked shown.
-	if err := chromedp.Run(tctx,
-		page.BringToFront(),
-		chromedp.Evaluate(`window.__gofastr.navigate('/slow/700')`, nil),
+	if err := chromedp.Do(tctx,
+		chromedptest.Send(page.BringToFront, cdp.Empty{}),
+		chromedp.Evaluate[chromedp.Void](`window.__gofastr.navigate('/slow/700')`),
 		chromedp.Sleep(400*time.Millisecond),
 	); err != nil {
 		t.Fatalf("navigate slow: %v", err)
@@ -115,8 +116,8 @@ func TestP9AreaLoadingShowAndParkE2E(t *testing.T) {
 
 	// Settle: the fresh area fill replaces the clone, the mark and
 	// park are gone.
-	if err := chromedp.Run(tctx,
-		chromedp.WaitVisible(`#lab-SCREEN-SLOW-700`, chromedp.ByQuery),
+	if err := chromedp.Do(tctx,
+		chromedp.WaitVisible(chromedp.CSS(`#lab-SCREEN-SLOW-700`)),
 		chromedp.Sleep(150*time.Millisecond),
 	); err != nil {
 		t.Fatalf("settle: %v", err)
@@ -146,9 +147,9 @@ func TestP9LoadingShowAndParkE2E(t *testing.T) {
 	tctx, tcancel := context.WithTimeout(ctx, 120*time.Second)
 	t.Cleanup(tcancel)
 
-	if err := chromedp.Run(tctx,
+	if err := chromedp.Do(tctx,
 		chromedp.Navigate(srv.URL+"/inbox"),
-		chromedp.WaitVisible(`#lab-SCREEN-INBOX`, chromedp.ByQuery),
+		chromedp.WaitVisible(chromedp.CSS(`#lab-SCREEN-INBOX`)),
 		p9LoadingReady(),
 	); err != nil {
 		t.Fatalf("navigate: %v", err)
@@ -157,9 +158,9 @@ func TestP9LoadingShowAndParkE2E(t *testing.T) {
 	// During the slow flight (aside sleeps 700ms): the toolbar shows
 	// the Spinner clone (fui-spinner markup), the old TOOLBAR-INBOX is
 	// parked away, the region is marked shown.
-	if err := chromedp.Run(tctx,
-		page.BringToFront(),
-		chromedp.Evaluate(`window.__gofastr.navigate('/slow/700')`, nil),
+	if err := chromedp.Do(tctx,
+		chromedptest.Send(page.BringToFront, cdp.Empty{}),
+		chromedp.Evaluate[chromedp.Void](`window.__gofastr.navigate('/slow/700')`),
 		chromedp.Sleep(400*time.Millisecond),
 	); err != nil {
 		t.Fatalf("navigate slow: %v", err)
@@ -183,14 +184,12 @@ func TestP9LoadingShowAndParkE2E(t *testing.T) {
 	// opacity once the region's own animations finish: a fixed sleep
 	// lands mid-fade on a slow runner (0.997).
 	var op string
-	if err := chromedp.Run(tctx, chromedp.Evaluate(
+	if err := chromedp.Do(tctx, chromedptest.EvalInto(
 		`(async () => {
 			const el = document.querySelector('[data-cui-outlet="l:shell#toolbar"]');
 			await Promise.all(el.getAnimations().map(a => a.finished.catch(() => {})));
 			return getComputedStyle(el).opacity;
-		})()`, &op, func(p *cdpruntime.EvaluateParams) *cdpruntime.EvaluateParams {
-			return p.WithAwaitPromise(true)
-		})); err != nil {
+		})()`, &op, chromedp.EvalAwaitPromise)); err != nil {
 		t.Fatal(err)
 	}
 	if op != "1" {
@@ -198,8 +197,8 @@ func TestP9LoadingShowAndParkE2E(t *testing.T) {
 	}
 
 	// Settle: the fill replaces the clone, the mark and park are gone.
-	if err := chromedp.Run(tctx,
-		chromedp.WaitVisible(`#lab-SCREEN-SLOW-700`, chromedp.ByQuery),
+	if err := chromedp.Do(tctx,
+		chromedp.WaitVisible(chromedp.CSS(`#lab-SCREEN-SLOW-700`)),
 		chromedp.Sleep(150*time.Millisecond),
 	); err != nil {
 		t.Fatalf("settle: %v", err)
@@ -228,11 +227,11 @@ func TestP9LoadingFastPaintsNothingE2E(t *testing.T) {
 	tctx, tcancel := context.WithTimeout(ctx, 120*time.Second)
 	t.Cleanup(tcancel)
 
-	if err := chromedp.Run(tctx,
+	if err := chromedp.Do(tctx,
 		chromedp.Navigate(srv.URL+"/inbox"),
-		chromedp.WaitVisible(`#lab-SCREEN-INBOX`, chromedp.ByQuery),
+		chromedp.WaitVisible(chromedp.CSS(`#lab-SCREEN-INBOX`)),
 		p9LoadingReady(),
-		chromedp.Evaluate(`(() => {
+		chromedp.Evaluate[chromedp.Void](`(() => {
 			window.__s = { shown: 0, frames: 0, done: false };
 			const tick = () => {
 				if (document.querySelector('[data-cui-loadstate]')) window.__s.shown++;
@@ -241,21 +240,21 @@ func TestP9LoadingFastPaintsNothingE2E(t *testing.T) {
 			};
 			requestAnimationFrame(tick);
 			return true;
-		})()`, nil),
+		})()`),
 	); err != nil {
 		t.Fatalf("navigate: %v", err)
 	}
-	if err := chromedp.Run(tctx,
-		page.BringToFront(),
-		chromedp.Evaluate(`window.__gofastr.navigate('/settings')`, nil),
-		chromedp.WaitVisible(`#lab-SCREEN-SETTINGS`, chromedp.ByQuery),
+	if err := chromedp.Do(tctx,
+		chromedptest.Send(page.BringToFront, cdp.Empty{}),
+		chromedp.Evaluate[chromedp.Void](`window.__gofastr.navigate('/settings')`),
+		chromedp.WaitVisible(chromedp.CSS(`#lab-SCREEN-SETTINGS`)),
 		chromedp.Sleep(400*time.Millisecond),
-		chromedp.Evaluate(`window.__s.done = true`, nil),
+		chromedp.Evaluate[chromedp.Void](`window.__s.done = true`),
 	); err != nil {
 		t.Fatalf("fast nav: %v", err)
 	}
 	var out string
-	if err := chromedp.Run(tctx, chromedp.Evaluate(`JSON.stringify(window.__s)`, &out)); err != nil {
+	if err := chromedp.Do(tctx, chromedptest.EvalInto(`JSON.stringify(window.__s)`, &out)); err != nil {
 		t.Fatal(err)
 	}
 	var s struct {
@@ -285,17 +284,17 @@ func TestP9LoadingMinHoldE2E(t *testing.T) {
 	tctx, tcancel := context.WithTimeout(ctx, 120*time.Second)
 	t.Cleanup(tcancel)
 
-	if err := chromedp.Run(tctx,
+	if err := chromedp.Do(tctx,
 		chromedp.Navigate(srv.URL+"/inbox"),
-		chromedp.WaitVisible(`#lab-SCREEN-INBOX`, chromedp.ByQuery),
+		chromedp.WaitVisible(chromedp.CSS(`#lab-SCREEN-INBOX`)),
 		p9LoadingReady(),
 	); err != nil {
 		t.Fatalf("navigate: %v", err)
 	}
 	var heldMS float64
-	if err := chromedp.Run(tctx,
-		page.BringToFront(),
-		chromedp.Evaluate(`(() => {
+	if err := chromedp.Do(tctx,
+		chromedptest.Send(page.BringToFront, cdp.Empty{}),
+		chromedp.Evaluate[chromedp.Void](`(() => {
 			const el = document.querySelector('[data-cui-outlet="l:shell#toolbar"]');
 			window.__minHold = { shown: 0, ended: 0, loading: false };
 			const observer = new MutationObserver(() => {
@@ -310,9 +309,9 @@ func TestP9LoadingMinHoldE2E(t *testing.T) {
 			});
 			observer.observe(el, { attributes: true, attributeFilter: ['data-cui-loadstate'] });
 			window.__gofastr.navigate('/slow/300');
-		})()`, nil),
-		chromedp.WaitVisible(`#lab-SCREEN-SLOW-300`, chromedp.ByQuery),
-		chromedp.Evaluate(`window.__minHold.loading && window.__minHold.ended
+		})()`),
+		chromedp.WaitVisible(chromedp.CSS(`#lab-SCREEN-SLOW-300`)),
+		chromedptest.EvalInto(`window.__minHold.loading && window.__minHold.ended
 			? window.__minHold.ended - window.__minHold.shown : -1`, &heldMS),
 	); err != nil {
 		t.Fatalf("settle: %v", err)
@@ -345,9 +344,9 @@ func TestP9LoadingRestoreOnFailureE2E(t *testing.T) {
 	tctx, tcancel := context.WithTimeout(ctx, 120*time.Second)
 	t.Cleanup(tcancel)
 
-	if err := chromedp.Run(tctx,
+	if err := chromedp.Do(tctx,
 		chromedp.Navigate(srv.URL+"/items"),
-		chromedp.WaitVisible(`#lab-SCREEN-ITEMS`, chromedp.ByQuery),
+		chromedp.WaitVisible(chromedp.CSS(`#lab-SCREEN-ITEMS`)),
 		p9LoadingReady(),
 		chromedp.Sleep(200*time.Millisecond),
 	); err != nil {
@@ -356,23 +355,23 @@ func TestP9LoadingRestoreOnFailureE2E(t *testing.T) {
 	// Type into the toolbar outlet's input; then navigate to a route
 	// whose fetch is HELD at the network level and failed late (page
 	// policy's 404 no longer fails the fetch — see the comment above),
-	chromedp.ListenTarget(tctx, func(ev interface{}) {
+	chromedp.Listen(tctx, func(ev interface{}) {
 		if fs, ok := ev.(*fetch.EventRequestPaused); ok && fs.Request.URL == srv.URL+"/slowfail" {
 			go func() {
 				time.Sleep(700 * time.Millisecond)
-				_ = chromedp.Run(tctx, fetch.FailRequest(fs.RequestID, network.ErrorReasonBlockedByClient))
+				_ = chromedp.Do(tctx, chromedptest.Send(fetch.FailRequest, fetch.FailRequestParams{RequestID: fs.RequestID, ErrorReason: network.ErrorReasonBlockedByClient}))
 			}()
 		}
 	})
-	if err := chromedp.Run(tctx,
-		chromedp.WaitVisible(`#lab-tool-input`, chromedp.ByQuery),
+	if err := chromedp.Do(tctx,
+		chromedp.WaitVisible(chromedp.CSS(`#lab-tool-input`)),
 		chromedp.SendKeys(`#lab-tool-input`, "keepme"),
-		chromedp.Evaluate(`document.getElementById('lab-tool-input').__labIdentity = true`, nil),
-		fetch.Enable().WithPatterns([]*fetch.RequestPattern{
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('lab-tool-input').__labIdentity = true`),
+		chromedptest.Send(fetch.Enable, fetch.EnableParams{Patterns: []*fetch.RequestPattern{
 			{RequestStage: fetch.RequestStageRequest, URLPattern: "*slowfail*"},
-		}),
-		page.BringToFront(),
-		chromedp.Evaluate(`window.__gofastr.navigate('/slowfail')`, nil),
+		}}),
+		chromedptest.Send(page.BringToFront, cdp.Empty{}),
+		chromedp.Evaluate[chromedp.Void](`window.__gofastr.navigate('/slowfail')`),
 		chromedp.Sleep(400*time.Millisecond),
 	); err != nil {
 		t.Fatalf("type + navigate: %v", err)
@@ -383,15 +382,15 @@ func TestP9LoadingRestoreOnFailureE2E(t *testing.T) {
 	if _, state, parked := p9ToolbarProbe(t, tctx); state == "" || parked == 0 {
 		t.Fatalf("mid-flight: loadstate=%q parked=%d, want the toolbar's loading content up and its nodes parked", state, parked)
 	}
-	if err := chromedp.Run(tctx, chromedp.Sleep(600*time.Millisecond)); err != nil {
+	if err := chromedp.Do(tctx, chromedp.Sleep(600*time.Millisecond)); err != nil {
 		t.Fatal(err)
 	}
 	var val, identity string
-	if err := chromedp.Run(tctx,
-		chromedp.Evaluate(`document.getElementById('lab-tool-input').value`, &val),
+	if err := chromedp.Do(tctx,
+		chromedptest.EvalInto(`document.getElementById('lab-tool-input').value`, &val),
 		// The restored node is the SAME node (its identity stamp from
 		// before the navigation survives).
-		chromedp.Evaluate(`(() => {
+		chromedptest.EvalInto(`(() => {
 			const i = document.getElementById('lab-tool-input');
 			return i && i.__labIdentity ? 'kept' : (i ? 'new-node' : 'gone');
 		})()`, &identity),
@@ -407,8 +406,8 @@ func TestP9LoadingRestoreOnFailureE2E(t *testing.T) {
 	if got := labRead(t, tctx, toolbarSel); got != "TOOLBAR-ITEMS" {
 		t.Errorf("toolbar after failed nav = %q, want TOOLBAR-ITEMS restored", got)
 	}
-	if err := chromedp.Run(tctx,
-		chromedp.WaitVisible(`.cui-nav-toast.is-visible`, chromedp.ByQuery),
+	if err := chromedp.Do(tctx,
+		chromedp.WaitVisible(chromedp.CSS(`.cui-nav-toast.is-visible`)),
 	); err != nil {
 		t.Fatalf("failure toast must appear: %v", err)
 	}
@@ -429,25 +428,25 @@ func TestP9LoadingSupersededSettlesE2E(t *testing.T) {
 	tctx, tcancel := context.WithTimeout(ctx, 120*time.Second)
 	t.Cleanup(tcancel)
 
-	if err := chromedp.Run(tctx,
+	if err := chromedp.Do(tctx,
 		chromedp.Navigate(srv.URL+"/inbox"),
-		chromedp.WaitVisible(`#lab-SCREEN-INBOX`, chromedp.ByQuery),
+		chromedp.WaitVisible(chromedp.CSS(`#lab-SCREEN-INBOX`)),
 		p9LoadingReady(),
 	); err != nil {
 		t.Fatalf("navigate: %v", err)
 	}
-	if err := chromedp.Run(tctx,
-		page.BringToFront(),
-		chromedp.Evaluate(`window.__gofastr.navigate('/slow/900')`, nil),
+	if err := chromedp.Do(tctx,
+		chromedptest.Send(page.BringToFront, cdp.Empty{}),
+		chromedp.Evaluate[chromedp.Void](`window.__gofastr.navigate('/slow/900')`),
 		chromedp.Sleep(300*time.Millisecond), // the slow nav's spinner is up
-		chromedp.Evaluate(`window.__gofastr.navigate('/settings')`, nil),
-		chromedp.WaitVisible(`#lab-SCREEN-SETTINGS`, chromedp.ByQuery),
+		chromedp.Evaluate[chromedp.Void](`window.__gofastr.navigate('/settings')`),
+		chromedp.WaitVisible(chromedp.CSS(`#lab-SCREEN-SETTINGS`)),
 		chromedp.Sleep(200*time.Millisecond),
 	); err != nil {
 		t.Fatalf("supersede: %v", err)
 	}
 	var stale int
-	if err := chromedp.Run(tctx, chromedp.Evaluate(
+	if err := chromedp.Do(tctx, chromedptest.EvalInto(
 		`document.querySelectorAll('[data-cui-loadstate]').length`, &stale)); err != nil {
 		t.Fatal(err)
 	}
@@ -472,24 +471,24 @@ func TestP9ItemsSkeletonE2E(t *testing.T) {
 	tctx, tcancel := context.WithTimeout(ctx, 120*time.Second)
 	t.Cleanup(tcancel)
 
-	if err := chromedp.Run(tctx,
+	if err := chromedp.Do(tctx,
 		chromedp.Navigate(srv.URL+"/items/1"),
-		chromedp.WaitVisible(`#lab-SCREEN-DETAIL-1`, chromedp.ByQuery),
+		chromedp.WaitVisible(chromedp.CSS(`#lab-SCREEN-DETAIL-1`)),
 		p9LoadingReady(),
 		chromedp.Sleep(200*time.Millisecond),
 	); err != nil {
 		t.Fatalf("navigate: %v", err)
 	}
-	if err := chromedp.Run(tctx,
-		page.BringToFront(),
-		chromedp.Click(`a[data-row="2"]`, chromedp.ByQuery),
-		chromedp.WaitVisible(`#lab-SCREEN-DETAIL-2`, chromedp.ByQuery),
+	if err := chromedp.Do(tctx,
+		chromedptest.Send(page.BringToFront, cdp.Empty{}),
+		chromedp.Click(chromedp.CSS(`a[data-row="2"]`)),
+		chromedp.WaitVisible(chromedp.CSS(`#lab-SCREEN-DETAIL-2`)),
 		chromedp.Sleep(150*time.Millisecond),
 	); err != nil {
 		t.Fatalf("row click: %v", err)
 	}
 	var stale int
-	if err := chromedp.Run(tctx, chromedp.Evaluate(
+	if err := chromedp.Do(tctx, chromedptest.EvalInto(
 		`document.querySelectorAll('[data-cui-loadstate]').length`, &stale)); err != nil {
 		t.Fatal(err)
 	}
@@ -499,7 +498,7 @@ func TestP9ItemsSkeletonE2E(t *testing.T) {
 	// The filter input survived the navigation and still takes input
 	// (P8's layer contract still holds with loading templates beside
 	// the outlets).
-	if err := chromedp.Run(tctx,
+	if err := chromedp.Do(tctx,
 		chromedp.SendKeys(`#lab-filter`, "f"),
 	); err != nil {
 		t.Fatalf("filter input broken after loading-template navigation: %v", err)
@@ -518,9 +517,9 @@ func TestP9PageLoadingComponentE2E(t *testing.T) {
 	tctx, tcancel := context.WithTimeout(ctx, 120*time.Second)
 	t.Cleanup(tcancel)
 
-	if err := chromedp.Run(tctx,
+	if err := chromedp.Do(tctx,
 		chromedp.Navigate(srv.URL+"/inbox"),
-		chromedp.WaitVisible(`#lab-SCREEN-INBOX`, chromedp.ByQuery),
+		chromedp.WaitVisible(chromedp.CSS(`#lab-SCREEN-INBOX`)),
 		p9LoadingReady(),
 	); err != nil {
 		t.Fatalf("navigate: %v", err)
@@ -532,7 +531,7 @@ func TestP9PageLoadingComponentE2E(t *testing.T) {
 	}
 	read := func(target interface{}) {
 		t.Helper()
-		if err := chromedp.Run(tctx, chromedp.Evaluate(`(() => {
+		if err := chromedp.Do(tctx, chromedptest.EvalInto(`(() => {
 			const el = document.querySelector('[data-fui-page-loading]');
 			return {
 				exists: !!el,
@@ -557,9 +556,9 @@ func TestP9PageLoadingComponentE2E(t *testing.T) {
 		t.Errorf("page loading component content = %q, want PAGE-BAR", got)
 	}
 
-	if err := chromedp.Run(tctx,
-		page.BringToFront(),
-		chromedp.Evaluate(`window.__gofastr.navigate('/slow/700')`, nil),
+	if err := chromedp.Do(tctx,
+		chromedptest.Send(page.BringToFront, cdp.Empty{}),
+		chromedp.Evaluate[chromedp.Void](`window.__gofastr.navigate('/slow/700')`),
 		chromedp.Sleep(400*time.Millisecond),
 	); err != nil {
 		t.Fatalf("navigate slow: %v", err)
@@ -568,8 +567,8 @@ func TestP9PageLoadingComponentE2E(t *testing.T) {
 	if probe.Vis != "visible" {
 		t.Errorf("page-loading visibility during flight = %q, want visible", probe.Vis)
 	}
-	if err := chromedp.Run(tctx,
-		chromedp.WaitVisible(`#lab-SCREEN-SLOW-700`, chromedp.ByQuery),
+	if err := chromedp.Do(tctx,
+		chromedp.WaitVisible(chromedp.CSS(`#lab-SCREEN-SLOW-700`)),
 		chromedp.Sleep(250*time.Millisecond),
 	); err != nil {
 		t.Fatalf("settle: %v", err)
@@ -594,27 +593,27 @@ func TestP9LoadingAnimStatesE2E(t *testing.T) {
 	t.Cleanup(tcancel)
 
 	var states string
-	if err := chromedp.Run(tctx,
+	if err := chromedp.Do(tctx,
 		chromedp.Navigate(srv.URL+"/inbox"),
-		chromedp.WaitVisible(`#lab-SCREEN-INBOX`, chromedp.ByQuery),
+		chromedp.WaitVisible(chromedp.CSS(`#lab-SCREEN-INBOX`)),
 		p9LoadingReady(),
-		chromedp.Evaluate(`(() => {
+		chromedp.Evaluate[chromedp.Void](`(() => {
 			window.__states = [];
 			const el = document.querySelector('[data-cui-outlet="l:shell#toolbar"]');
 			new MutationObserver((muts) => {
 				for (const m of muts) window.__states.push(m.target.getAttribute('data-cui-loadstate') || 'gone');
 			}).observe(el, { attributes: true, attributeFilter: ['data-cui-loadstate'] });
 			return true;
-		})()`, nil),
+		})()`),
 	); err != nil {
 		t.Fatalf("navigate: %v", err)
 	}
-	if err := chromedp.Run(tctx,
-		page.BringToFront(),
-		chromedp.Evaluate(`window.__gofastr.navigate('/slow/700')`, nil),
-		chromedp.WaitVisible(`#lab-SCREEN-SLOW-700`, chromedp.ByQuery),
+	if err := chromedp.Do(tctx,
+		chromedptest.Send(page.BringToFront, cdp.Empty{}),
+		chromedp.Evaluate[chromedp.Void](`window.__gofastr.navigate('/slow/700')`),
+		chromedp.WaitVisible(chromedp.CSS(`#lab-SCREEN-SLOW-700`)),
 		chromedp.Sleep(300*time.Millisecond),
-		chromedp.Evaluate(`JSON.stringify(window.__states)`, &states),
+		chromedptest.EvalInto(`JSON.stringify(window.__states)`, &states),
 	); err != nil {
 		t.Fatalf("nav: %v", err)
 	}
@@ -642,16 +641,16 @@ func TestP9BManifestLoadingE2E(t *testing.T) {
 	tctx, tcancel := context.WithTimeout(ctx, 120*time.Second)
 	t.Cleanup(tcancel)
 
-	if err := chromedp.Run(tctx,
+	if err := chromedp.Do(tctx,
 		chromedp.Navigate(srv.URL+"/inbox"),
-		chromedp.WaitVisible(`#lab-SCREEN-INBOX`, chromedp.ByQuery),
+		chromedp.WaitVisible(chromedp.CSS(`#lab-SCREEN-INBOX`)),
 		p9LoadingReady(),
 	); err != nil {
 		t.Fatalf("navigate: %v", err)
 	}
-	if err := chromedp.Run(tctx,
-		page.BringToFront(),
-		chromedp.Evaluate(`window.__gofastr.navigate('/slow/700')`, nil),
+	if err := chromedp.Do(tctx,
+		chromedptest.Send(page.BringToFront, cdp.Empty{}),
+		chromedp.Evaluate[chromedp.Void](`window.__gofastr.navigate('/slow/700')`),
 		chromedp.Sleep(400*time.Millisecond),
 	); err != nil {
 		t.Fatalf("navigate slow: %v", err)
@@ -661,7 +660,7 @@ func TestP9BManifestLoadingE2E(t *testing.T) {
 		SlotHas   bool   `json:"slotHas"`
 		SlotOld   bool   `json:"slotOld"`
 	}
-	if err := chromedp.Run(tctx, chromedp.Evaluate(`(() => {
+	if err := chromedp.Do(tctx, chromedptest.EvalInto(`(() => {
 		const s = document.querySelector('main[data-cui-layout-slot="l:shell"]');
 		return {
 			slotState: s.getAttribute('data-cui-loadstate') || '',
@@ -677,15 +676,15 @@ func TestP9BManifestLoadingE2E(t *testing.T) {
 	if probe.SlotOld {
 		t.Error("old screen content still in the slot during flight; it must be parked")
 	}
-	if err := chromedp.Run(tctx,
-		chromedp.WaitVisible(`#lab-SCREEN-SLOW-700`, chromedp.ByQuery),
+	if err := chromedp.Do(tctx,
+		chromedp.WaitVisible(chromedp.CSS(`#lab-SCREEN-SLOW-700`)),
 		chromedp.Sleep(200*time.Millisecond),
 	); err != nil {
 		t.Fatalf("settle: %v", err)
 	}
 	labState(t, tctx, "SCREEN-SLOW-700", "", "ASIDE-SLOW-700", "crumbs:/slow/700")
 	var stale int
-	if err := chromedp.Run(tctx, chromedp.Evaluate(
+	if err := chromedp.Do(tctx, chromedptest.EvalInto(
 		`document.querySelectorAll('[data-cui-loadstate]').length`, &stale)); err != nil {
 		t.Fatal(err)
 	}

@@ -123,22 +123,22 @@ func TestStaticMode_SkipsServerBackedRequests(t *testing.T) {
 
 	var ready string
 	var stayed bool
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/"),
-		chromedp.WaitVisible(`#ready`, chromedp.ByID),
-		chromedp.Evaluate(`document.getElementById('ready').textContent`, &ready),
-		chromedp.Click(`#rpc`, chromedp.ByID),
-		chromedp.Click(`#opener`, chromedp.ByID),
+		chromedp.WaitVisible(chromedp.ID(`ready`)),
+		chromedptest.EvalInto(`document.getElementById('ready').textContent`, &ready),
+		chromedp.Click(chromedp.ID(`rpc`)),
+		chromedp.Click(chromedp.ID(`opener`)),
 		// One client-side navigation: gofastr:navigate must not reach
 		// the live catalog endpoint either. The window mark proves the
 		// navigation stayed in the document (a hard load would pass
 		// vacuously).
-		chromedp.Evaluate(`window.__staticNavMark = 1`, nil),
-		chromedp.Click(`#nav`, chromedp.ByID),
-		chromedp.Poll(`location.pathname === '/next'`, nil, chromedp.WithPollingTimeout(10*time.Second)),
+		chromedp.Evaluate[chromedp.Void](`window.__staticNavMark = 1`),
+		chromedp.Click(chromedp.ID(`nav`)),
+		chromedp.Poll[chromedp.Void](`location.pathname === '/next'`, chromedp.WithPollingTimeout(10*time.Second)),
 		// Let any in-flight fetches land.
 		chromedp.Sleep(600*time.Millisecond),
-		chromedp.Evaluate(`window.__staticNavMark === 1`, &stayed),
+		chromedptest.EvalInto(`window.__staticNavMark === 1`, &stayed),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
@@ -163,16 +163,16 @@ func TestStaticMode_LiveStillFiresRequests(t *testing.T) {
 	base, widgetHits, moduleHits, rpcHits, navHits := startStaticModeServerNav(t, false)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/"),
-		chromedp.WaitVisible(`#ready`, chromedp.ByID),
+		chromedp.WaitVisible(chromedp.ID(`ready`)),
 		// Catalog fetch fires on boot; give it a beat.
 		chromedp.Sleep(400*time.Millisecond),
-		chromedp.Click(`#rpc`, chromedp.ByID),
+		chromedp.Click(chromedp.ID(`rpc`)),
 		chromedp.Sleep(400*time.Millisecond),
 		// A client-side navigation re-fetches the page-scoped catalog.
-		chromedp.Click(`#nav`, chromedp.ByID),
-		chromedp.Poll(`location.pathname === '/next'`, nil, chromedp.WithPollingTimeout(10*time.Second)),
+		chromedp.Click(chromedp.ID(`nav`)),
+		chromedp.Poll[chromedp.Void](`location.pathname === '/next'`, chromedp.WithPollingTimeout(10*time.Second)),
 		chromedp.Sleep(400*time.Millisecond),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
@@ -200,14 +200,14 @@ func TestStaticMode_RPCShowsNotice(t *testing.T) {
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 
 	var toastText string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/"),
-		chromedp.WaitVisible(`#ready`, chromedp.ByID),
-		chromedp.Click(`#rpc`, chromedp.ByID),
+		chromedp.WaitVisible(chromedp.ID(`ready`)),
+		chromedp.Click(chromedp.ID(`rpc`)),
 		// _showNavToast renders synchronously into #cui-nav-toast (no
 		// async module fetch) so it's visible immediately after click.
-		chromedp.WaitVisible(`#cui-nav-toast`, chromedp.ByID),
-		chromedp.Evaluate(`document.getElementById('cui-nav-toast').textContent`, &toastText),
+		chromedp.WaitVisible(chromedp.ID(`cui-nav-toast`)),
+		chromedptest.EvalInto(`document.getElementById('cui-nav-toast').textContent`, &toastText),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
@@ -301,18 +301,18 @@ func TestStaticMode_WidgetOpensFromStaticCatalog(t *testing.T) {
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 
 	var mountedText string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/"),
-		chromedp.WaitVisible(`#ready`, chromedp.ByID),
+		chromedp.WaitVisible(chromedp.ID(`ready`)),
 		// Let widgets-boot-static's catalog fetch + loadModule('widgets')
 		// settle so the eager click delegator's _wready has resolved.
 		chromedp.Sleep(500*time.Millisecond),
-		chromedp.Click(`#opener`, chromedp.ByID),
+		chromedp.Click(chromedp.ID(`opener`)),
 		// Click chains through loadModule('widgets') → _wready →
 		// openWidget → _mountByName → chrome fetch → mountWidget DOM
 		// insertion. Wait for the marker that proves the chrome mounted.
-		chromedp.WaitVisible(`#palette-marker`, chromedp.ByID),
-		chromedp.Evaluate(`document.getElementById('palette-marker').textContent`, &mountedText),
+		chromedp.WaitVisible(chromedp.ID(`palette-marker`)),
+		chromedptest.EvalInto(`document.getElementById('palette-marker').textContent`, &mountedText),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}

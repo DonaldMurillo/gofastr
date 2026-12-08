@@ -36,17 +36,17 @@ func TestBackToTopDarkHoverBorder(t *testing.T) {
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
 	var box map[string]float64
 	var rest, hover string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL),
 		// The navigation runtime writes the visible state; there is no
 		// runtime here, so set it.
-		chromedp.Evaluate(`document.querySelector('[data-cui-comp="ui-back-to-top"]').setAttribute('data-hui-back-to-top-visible', '')`, nil),
-		chromedp.Evaluate(`(() => { const b = document.querySelector('.fui-back-to-top').getBoundingClientRect(); return {x: b.x + b.width/2, y: b.y + b.height/2}; })()`, &box),
-		chromedp.Evaluate(`getComputedStyle(document.querySelector('.fui-back-to-top')).borderTopColor`, &rest),
-		chromedp.ActionFunc(func(ctx context.Context) error {
-			return input.DispatchMouseEvent(input.MouseMoved, box["x"], box["y"]).Do(ctx)
+		chromedp.Evaluate[chromedp.Void](`document.querySelector('[data-cui-comp="ui-back-to-top"]').setAttribute('data-hui-back-to-top-visible', '')`),
+		chromedptest.EvalInto(`(() => { const b = document.querySelector('.fui-back-to-top').getBoundingClientRect(); return {x: b.x + b.width/2, y: b.y + b.height/2}; })()`, &box),
+		chromedptest.EvalInto(`getComputedStyle(document.querySelector('.fui-back-to-top')).borderTopColor`, &rest),
+		chromedp.Func(func(ctx context.Context, _ *chromedp.Target) error {
+			return chromedp.Do(ctx, chromedptest.Send(input.DispatchMouseEvent, input.DispatchMouseEventParams{Type: input.DispatchMouseEventTypeMouseMoved, X: box["x"], Y: box["y"]}))
 		}),
-		chromedp.Evaluate(`getComputedStyle(document.querySelector('.fui-back-to-top')).borderTopColor`, &hover),
+		chromedptest.EvalInto(`getComputedStyle(document.querySelector('.fui-back-to-top')).borderTopColor`, &hover),
 	); err != nil {
 		t.Fatal(err)
 	}

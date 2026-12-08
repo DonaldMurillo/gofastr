@@ -311,25 +311,25 @@ func runBrowserUIE2E(t *testing.T, baseURL, wantEntityTitle string) {
 	var before, after, clicked string
 	var backgroundToken, primaryToken, textToken string
 	var entityListBody string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(baseURL+"/"),
-		chromedp.WaitReady("body", chromedp.ByQuery),
-		chromedp.Evaluate(`!!window.__gofastr`, &hasRuntime),
-		chromedp.Evaluate(`!!(window.__gofastr && window.__gofastr.handlers && window.__gofastr.handlers["screen-home"])`, &hasActions),
-		chromedp.Evaluate(`!!document.querySelector('[data-island="live_status"]')`, &hasIsland),
-		chromedp.Evaluate(`!!document.querySelector('[data-widget="save_button"]')`, &hasWidget),
+		chromedp.WaitReady(chromedp.CSS("body")),
+		chromedptest.EvalInto(`!!window.__gofastr`, &hasRuntime),
+		chromedptest.EvalInto(`!!(window.__gofastr && window.__gofastr.handlers && window.__gofastr.handlers["screen-home"])`, &hasActions),
+		chromedptest.EvalInto(`!!document.querySelector('[data-island="live_status"]')`, &hasIsland),
+		chromedptest.EvalInto(`!!document.querySelector('[data-widget="save_button"]')`, &hasWidget),
 		// The entity_list is server-rendered into a ui.DataTable on first paint
 		// (no client fetch / refresh button); the CRUD rows are already in the DOM.
-		chromedp.WaitVisible(`[data-cui-comp="ui-data-table"]`, chromedp.ByQuery),
-		chromedp.Text(`[data-action-result]`, &before, chromedp.ByQuery),
-		chromedp.Click(`#save-action`, chromedp.ByID),
+		chromedp.WaitVisible(chromedp.CSS(`[data-cui-comp="ui-data-table"]`)),
+		chromedptest.Into(&before, chromedp.Text(chromedp.CSS(`[data-action-result]`))),
+		chromedp.Click(chromedp.ID(`save-action`)),
 		chromedp.Sleep(300*time.Millisecond),
-		chromedp.Text(`[data-action-result]`, &after, chromedp.ByQuery),
-		chromedp.Evaluate(`document.body.getAttribute('data-appspec-clicked') || ''`, &clicked),
-		chromedp.Text(`[data-cui-comp="ui-data-table"]`, &entityListBody, chromedp.ByQuery),
-		chromedp.Evaluate(`getComputedStyle(document.documentElement).getPropertyValue('--color-background').trim()`, &backgroundToken),
-		chromedp.Evaluate(`getComputedStyle(document.documentElement).getPropertyValue('--color-primary').trim()`, &primaryToken),
-		chromedp.Evaluate(`getComputedStyle(document.documentElement).getPropertyValue('--color-text').trim()`, &textToken),
+		chromedptest.Into(&after, chromedp.Text(chromedp.CSS(`[data-action-result]`))),
+		chromedptest.EvalInto(`document.body.getAttribute('data-appspec-clicked') || ''`, &clicked),
+		chromedptest.Into(&entityListBody, chromedp.Text(chromedp.CSS(`[data-cui-comp="ui-data-table"]`))),
+		chromedptest.EvalInto(`getComputedStyle(document.documentElement).getPropertyValue('--color-background').trim()`, &backgroundToken),
+		chromedptest.EvalInto(`getComputedStyle(document.documentElement).getPropertyValue('--color-primary').trim()`, &primaryToken),
+		chromedptest.EvalInto(`getComputedStyle(document.documentElement).getPropertyValue('--color-text').trim()`, &textToken),
 	); err != nil {
 		t.Fatalf("browser UI e2e failed: %v", err)
 	}

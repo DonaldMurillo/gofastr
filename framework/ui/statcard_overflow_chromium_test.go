@@ -10,6 +10,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/ui"
 	"github.com/DonaldMurillo/gofastr/framework/ui/theme"
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 )
 
 // A figure has no break opportunity ("$1,000,000,001,193.00" is one
@@ -48,7 +49,7 @@ func TestStatCardLongValueStaysInCard(t *testing.T) {
 		return {soloValueRight: sv.right, soloCardRight: sc.right, cellValueRight: cv.right, cellRight: cc.right,
 			pageWidth: document.documentElement.scrollWidth, viewport: document.documentElement.clientWidth};
 	})()`
-	if err := chromedp.Run(ctx, chromedp.Evaluate(probe, &got)); err != nil {
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(probe, &got)); err != nil {
 		t.Fatalf("probe: %v", err)
 	}
 	if got["soloValueRight"] > got["soloCardRight"] {

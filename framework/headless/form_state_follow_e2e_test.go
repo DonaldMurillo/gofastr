@@ -23,13 +23,13 @@ func TestE2E_WhenRegionFollowsAFormReset(t *testing.T) {
 	if !pollTrue(ctx, controlsLoadedExpr("headless-when")) || !pollTrue(ctx, `document.getElementById('pro-only').hidden`) {
 		t.Fatal("the region never hid for the free plan")
 	}
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`(() => { const s = document.getElementById('plan'); s.value = 'pro'; s.dispatchEvent(new Event('change', {bubbles: true})); })()`, nil)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`(() => { const s = document.getElementById('plan'); s.value = 'pro'; s.dispatchEvent(new Event('change', {bubbles: true})); })()`)); err != nil {
 		t.Fatal(err)
 	}
 	if !pollTrue(ctx, `!document.getElementById('pro-only').hidden`) {
 		t.Fatal("the region never showed for pro")
 	}
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`document.getElementById('f').reset()`, nil)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`document.getElementById('f').reset()`)); err != nil {
 		t.Fatal(err)
 	}
 	time.Sleep(300 * time.Millisecond)
@@ -49,14 +49,14 @@ func TestE2E_LeaveGuardCountsAFormAssociatedControl(t *testing.T) {
 	if !pollTrue(ctx, controlsLoadedExpr("headless-leaveguard")) {
 		t.Fatal("module never loaded")
 	}
-	if err := chromedp.Run(ctx, chromedp.SendKeys(`#outside`, "x", chromedp.ByID)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.SendKeys(chromedp.ID(`outside`), "x")); err != nil {
 		t.Fatal(err)
 	}
 	time.Sleep(200 * time.Millisecond)
 	if evalString(t, ctx, `String(document.getElementById('lf').hasAttribute('data-hui-dirty'))`) != "true" {
 		t.Fatal("typing into a form=lf control outside the form element left the guarded form clean: leaving discards it unasked")
 	}
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`document.getElementById('lf').reset()`, nil)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`document.getElementById('lf').reset()`)); err != nil {
 		t.Fatal(err)
 	}
 	if !pollTrue(ctx, `!document.getElementById('lf').hasAttribute('data-hui-dirty')`) {

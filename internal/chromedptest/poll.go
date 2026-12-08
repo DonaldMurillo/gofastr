@@ -14,7 +14,7 @@ func Poll(ctx context.Context, expr string, timeout time.Duration) error {
 	deadline := time.Now().Add(timeout)
 	for {
 		var ok bool
-		if err := chromedp.Run(ctx, chromedp.Evaluate(expr, &ok)); err != nil {
+		if err := chromedp.Do(ctx, EvalInto(expr, &ok)); err != nil {
 			return err
 		}
 		if ok {

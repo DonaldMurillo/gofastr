@@ -54,7 +54,7 @@ func TestSkippedTransitionRaisesNoUnhandledRejection(t *testing.T) {
 	t.Cleanup(srv.Close)
 
 	ctx := chromedptest.Context(t)
-	if err := chromedp.Run(ctx, chromedp.Navigate(srv.URL+"/")); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Navigate(srv.URL+"/")); err != nil {
 		t.Fatal(err)
 	}
 	if !pollTrue(ctx, `!!(window.__gofastr.loadedModules && window.__gofastr.loadedModules.transition)`) {
@@ -64,7 +64,7 @@ func TestSkippedTransitionRaisesNoUnhandledRejection(t *testing.T) {
 	// the moment it starts, through the runtime's own click-during-
 	// animation path: a click that lands on <html>.
 	var armed bool
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`(() => {
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(`(() => {
 		window.__rejections = [];
 		window.__started = 0;
 		window.addEventListener('unhandledrejection', (e) => {
@@ -85,7 +85,7 @@ func TestSkippedTransitionRaisesNoUnhandledRejection(t *testing.T) {
 	if !armed {
 		t.Skip("this browser has no view transitions with document.activeViewTransition")
 	}
-	if err := chromedp.Run(ctx, chromedp.Click(`#goA`, chromedp.ByQuery)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Click(chromedp.CSS(`#goA`))); err != nil {
 		t.Fatalf("click: %v", err)
 	}
 	waitTextContent(t, ctx, `#main`, "A")
@@ -93,11 +93,11 @@ func TestSkippedTransitionRaisesNoUnhandledRejection(t *testing.T) {
 		t.Fatal("the navigation never started a view transition, so nothing was skipped")
 	}
 	// Let the skipped promises settle and any unhandled rejection fire.
-	if err := chromedp.Run(ctx, chromedp.Sleep(300*time.Millisecond)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Sleep(300*time.Millisecond)); err != nil {
 		t.Fatal(err)
 	}
 	var rejections []string
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`window.__rejections`, &rejections)); err != nil {
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(`window.__rejections`, &rejections)); err != nil {
 		t.Fatal(err)
 	}
 	if len(rejections) != 0 {

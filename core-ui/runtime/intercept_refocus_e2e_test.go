@@ -3,6 +3,7 @@ package runtime
 import (
 	"testing"
 
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 	"github.com/chromedp/chromedp"
 )
 
@@ -20,7 +21,7 @@ func TestReturnRefocusesFreshPane(t *testing.T) {
 				returnClick(t, ctx, "rec-save", `document.getElementById('rec-count').textContent === 'REC 1'`)
 			}
 			var focused string
-			if err := chromedp.Run(ctx, chromedp.Evaluate(`document.activeElement.id || document.activeElement.tagName`, &focused)); err != nil {
+			if err := chromedp.Do(ctx, chromedptest.EvalInto(`document.activeElement.id || document.activeElement.tagName`, &focused)); err != nil {
 				t.Fatal(err)
 			}
 			if focused != want {
@@ -40,16 +41,12 @@ func TestHistoryRefocusesFreshPane(t *testing.T) {
 				returnClick(t, ctx, "sorted-to-rel", `!!document.getElementById('rel-r1')`)
 				move = `history.go(-2); true`
 			}
-			if err := chromedp.Run(ctx, chromedp.Evaluate(move, nil)); err != nil {
-				t.Fatal(err)
-			}
+			chromedptest.MustDo(t, ctx, chromedp.Evaluate[chromedp.Void](move))
 			if !interceptWait(ctx, `!!document.getElementById('rec-a') && !document.getElementById('rel-r1')`) {
 				t.Fatal("Back did not re-render the record")
 			}
 			var focused string
-			if err := chromedp.Run(ctx, chromedp.Evaluate(`document.activeElement.id || document.activeElement.tagName`, &focused)); err != nil {
-				t.Fatal(err)
-			}
+			chromedptest.MustDo(t, ctx, chromedptest.EvalInto(`document.activeElement.id || document.activeElement.tagName`, &focused))
 			if focused != "rec-note" {
 				t.Fatalf("Back focus = %q, want first fresh control rec-note", focused)
 			}

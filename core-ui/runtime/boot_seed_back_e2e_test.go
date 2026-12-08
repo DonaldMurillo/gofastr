@@ -60,22 +60,22 @@ func TestBackRestoresFirstPageSignals(t *testing.T) {
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 	var qtyBack, shownAfterInc, cart, note string
 	var pwn bool
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/"),
-		chromedp.WaitVisible(`#ready`, chromedp.ByID),
+		chromedp.WaitVisible(chromedp.ID(`ready`)),
 		// A global the user changed on A must survive the round trip.
-		chromedp.Click(`#cart`, chromedp.ByID),
-		chromedp.Click(`#tob`, chromedp.ByID),
-		chromedp.WaitVisible(`#pageB`, chromedp.ByID),
-		chromedp.Evaluate(`history.back()`, nil),
-		chromedp.WaitVisible(`#pageA`, chromedp.ByID),
+		chromedp.Click(chromedp.ID(`cart`)),
+		chromedp.Click(chromedp.ID(`tob`)),
+		chromedp.WaitVisible(chromedp.ID(`pageB`)),
+		chromedp.Evaluate[chromedp.Void](`history.back()`),
+		chromedp.WaitVisible(chromedp.ID(`pageA`)),
 		chromedp.Sleep(200*time.Millisecond),
-		chromedp.Evaluate(`String(__gofastr.getSignal('quantity'))`, &qtyBack),
-		chromedp.Evaluate(`String(__gofastr.getSignal('note'))`, &note),
-		chromedp.Evaluate(`!!document.getElementById('pwn')`, &pwn),
-		chromedp.Click(`#inc`, chromedp.ByID),
-		chromedp.Text(`#qty`, &shownAfterInc, chromedp.ByID),
-		chromedp.Evaluate(`String(__gofastr.getSignal('cart'))`, &cart),
+		chromedptest.EvalInto(`String(__gofastr.getSignal('quantity'))`, &qtyBack),
+		chromedptest.EvalInto(`String(__gofastr.getSignal('note'))`, &note),
+		chromedptest.EvalInto(`!!document.getElementById('pwn')`, &pwn),
+		chromedp.Click(chromedp.ID(`inc`)),
+		chromedptest.Into(&shownAfterInc, chromedp.Text(chromedp.ID(`qty`))),
+		chromedptest.EvalInto(`String(__gofastr.getSignal('cart'))`, &cart),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
@@ -153,17 +153,17 @@ func TestFullDocNavAppliesPageSignals(t *testing.T) {
 			ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 			var qty, cart string
 			var soft bool
-			if err := chromedp.Run(ctx,
+			if err := chromedp.Do(ctx,
 				chromedp.Navigate(srv.URL+"/"),
-				chromedp.WaitVisible(`#ready`, chromedp.ByID),
-				chromedp.Evaluate(`window.__softMark = 1`, nil),
-				chromedp.Click(`#cart`, chromedp.ByID),
-				chromedp.Click(tc.link, chromedp.ByQuery),
-				chromedp.WaitVisible(tc.page, chromedp.ByQuery),
+				chromedp.WaitVisible(chromedp.ID(`ready`)),
+				chromedp.Evaluate[chromedp.Void](`window.__softMark = 1`),
+				chromedp.Click(chromedp.ID(`cart`)),
+				chromedp.Click(chromedp.CSS(tc.link)),
+				chromedp.WaitVisible(chromedp.CSS(tc.page)),
 				chromedp.Sleep(200*time.Millisecond),
-				chromedp.Evaluate(`window.__softMark === 1`, &soft),
-				chromedp.Evaluate(`String(__gofastr.getSignal('quantity'))`, &qty),
-				chromedp.Evaluate(`String(__gofastr.getSignal('cart'))`, &cart),
+				chromedptest.EvalInto(`window.__softMark === 1`, &soft),
+				chromedptest.EvalInto(`String(__gofastr.getSignal('quantity'))`, &qty),
+				chromedptest.EvalInto(`String(__gofastr.getSignal('cart'))`, &cart),
 			); err != nil {
 				t.Fatalf("chromedp: %v", err)
 			}

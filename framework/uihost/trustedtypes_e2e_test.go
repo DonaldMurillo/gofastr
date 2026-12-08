@@ -12,6 +12,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core-ui/registry"
 	"github.com/DonaldMurillo/gofastr/core/middleware"
 	"github.com/DonaldMurillo/gofastr/core/render"
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 	"github.com/chromedp/cdproto/page"
 	"github.com/chromedp/chromedp"
 )
@@ -56,38 +57,38 @@ func TestRuntimeSwapsUnderTrustedTypes(t *testing.T) {
 	}
 
 	ctx := ownedStyleContext(t)
-	wait := func(js string) chromedp.Action {
-		return chromedp.Poll(js, nil, chromedp.WithPollingTimeout(15*time.Second))
+	wait := func(js string) chromedp.Action[chromedp.Void] {
+		return chromedp.Poll[chromedp.Void](js, chromedp.WithPollingTimeout(15*time.Second))
 	}
 	var got struct {
 		Path     string   `json:"path"`
 		Soft     bool     `json:"soft"`
 		Problems []string `json:"problems"`
 	}
-	if err := chromedp.Run(ctx,
-		chromedp.ActionFunc(func(ctx context.Context) error {
-			_, err := page.AddScriptToEvaluateOnNewDocument(`window.__tt=[];` +
+	if err := chromedp.Do(ctx,
+		chromedp.Func(func(ctx context.Context, _ *chromedp.Target) error {
+			_, err := chromedp.Call(ctx, page.AddScriptToEvaluateOnNewDocument, page.AddScriptToEvaluateOnNewDocumentParams{Source: `window.__tt=[];` +
 				`document.addEventListener('securitypolicyviolation',e=>__tt.push(e.violatedDirective+' '+e.blockedURI+' '+e.sample),true);` +
 				`addEventListener('error',e=>__tt.push('error '+e.message));` +
-				`addEventListener('unhandledrejection',e=>__tt.push('rejection '+(e.reason&&e.reason.message||e.reason)));`).Do(ctx)
+				`addEventListener('unhandledrejection',e=>__tt.push('rejection '+(e.reason&&e.reason.message||e.reason)));`})
 			return err
 		}),
 		chromedp.Navigate(srv.URL+"/"),
 		wait(`!!(window.__gofastr && window.__gofastr.navigate) && document.readyState === 'complete'`),
-		chromedp.Evaluate(`window.__soft = 1`, nil),
+		chromedp.Evaluate[chromedp.Void](`window.__soft = 1`),
 		wait(`!!document.getElementById('polled')`),
-		chromedp.Evaluate(`window.__gofastr.setSignal('tt', '<b id="sigb">bold</b>')`, nil),
+		chromedp.Evaluate[chromedp.Void](`window.__gofastr.setSignal('tt', '<b id="sigb">bold</b>')`),
 		wait(`!!document.getElementById('sigb')`),
-		chromedp.Click(`#goB`, chromedp.ByQuery),
+		chromedp.Click(chromedp.CSS(`#goB`)),
 		wait(`!!document.getElementById('b') && location.pathname === '/b'`),
-		chromedp.Click(`#goC`, chromedp.ByQuery),
+		chromedp.Click(chromedp.CSS(`#goC`)),
 		wait(`!!document.getElementById('c') && location.pathname === '/c'`),
-		chromedp.Evaluate(`history.back()`, nil),
+		chromedp.Evaluate[chromedp.Void](`history.back()`),
 		wait(`!!document.getElementById('b') && location.pathname === '/b'`),
-		chromedp.Evaluate(`history.back()`, nil),
+		chromedp.Evaluate[chromedp.Void](`history.back()`),
 		wait(`!!document.getElementById('home') && location.pathname === '/'`),
 		chromedp.Sleep(300*time.Millisecond),
-		chromedp.Evaluate(`({path: location.pathname, soft: window.__soft === 1, problems: window.__tt})`, &got),
+		chromedptest.EvalInto(`({path: location.pathname, soft: window.__soft === 1, problems: window.__tt})`, &got),
 	); err != nil {
 		t.Fatalf("drive the runtime: %v (state %+v)", err, got)
 	}
@@ -100,7 +101,7 @@ func TestRuntimeSwapsUnderTrustedTypes(t *testing.T) {
 
 	// Anti-vacuity: the page enforces, so a raw string at a sink throws.
 	var raw string
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`(() => { try { document.createElement('div').innerHTML = '<i>x</i>'; return 'accepted'; } catch (e) { return 'refused'; } })()`, &raw)); err != nil {
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(`(() => { try { document.createElement('div').innerHTML = '<i>x</i>'; return 'accepted'; } catch (e) { return 'refused'; } })()`, &raw)); err != nil {
 		t.Fatal(err)
 	}
 	if raw != "refused" {

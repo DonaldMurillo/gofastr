@@ -58,10 +58,10 @@ func TestFormSubmitSurvivesMissingRPCModule(t *testing.T) {
 	t.Cleanup(srv.Close)
 
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/"),
-		chromedp.WaitVisible(`#go`, chromedp.ByID),
-		chromedp.Click(`#go`, chromedp.ByID),
+		chromedp.WaitVisible(chromedp.ID(`go`)),
+		chromedp.Click(chromedp.ID(`go`)),
 		chromedp.Sleep(1200*time.Millisecond),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
@@ -116,13 +116,13 @@ func TestRPCFormIsNotNativelySubmittedWhenModuleMissing(t *testing.T) {
 
 	var stillThere string
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/"),
-		chromedp.WaitVisible(`#go`, chromedp.ByID),
-		chromedp.Click(`#go`, chromedp.ByID),
+		chromedp.WaitVisible(chromedp.ID(`go`)),
+		chromedp.Click(chromedp.ID(`go`)),
 		chromedp.Sleep(1200*time.Millisecond),
 		// The user must still be on the form with their input intact.
-		chromedp.Evaluate(`(document.getElementById('note')||{}).value || ''`, &stillThere),
+		chromedptest.EvalInto(`(document.getElementById('note')||{}).value || ''`, &stillThere),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}

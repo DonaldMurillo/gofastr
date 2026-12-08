@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 	"github.com/chromedp/chromedp"
 )
 
@@ -123,25 +124,25 @@ func TestInterceptOpensAsDrawerAndClosesToList(t *testing.T) {
 	var urlOpen, urlClosed, overlayAs, overlayText string
 	var overlayOpen, listStillThere, overlayGone, listAfter bool
 
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/examples/catalog"),
 		chromedp.WaitVisible(`a[href="/examples/catalog/kettle"]`),
 
-		chromedp.Click(`a[href="/examples/catalog/kettle"]`, chromedp.ByQuery),
+		chromedp.Click(chromedp.CSS(`a[href="/examples/catalog/kettle"]`)),
 		waitFor(`location.pathname === '`+catalogDetail+`' && (document.querySelector('[data-cui-intercept-overlay]')?.textContent || '').includes('Pour-over kettle')`),
-		chromedp.Location(&urlOpen),
-		chromedp.Evaluate(overlay, &overlayOpen),
-		chromedp.Evaluate(`document.querySelector('[data-cui-intercept-overlay] > :last-child')?.getAttribute('data-cui-intercept-as') || ""`, &overlayAs),
-		chromedp.Evaluate(`document.querySelector('[data-cui-intercept-overlay]')?.textContent || ""`, &overlayText),
+		chromedptest.Into(&urlOpen, chromedp.Location()),
+		chromedptest.EvalInto(overlay, &overlayOpen),
+		chromedptest.EvalInto(`document.querySelector('[data-cui-intercept-overlay] > :last-child')?.getAttribute('data-cui-intercept-as') || ""`, &overlayAs),
+		chromedptest.EvalInto(`document.querySelector('[data-cui-intercept-overlay]')?.textContent || ""`, &overlayText),
 		// The list is still mounted underneath, that is what makes the
 		// close cheap and the scroll position survive.
-		chromedp.Evaluate(listAlive, &listStillThere),
+		chromedptest.EvalInto(listAlive, &listStillThere),
 
 		chromedp.KeyEvent(""), // Escape
 		waitFor(`location.pathname === '/examples/catalog' && !`+overlay),
-		chromedp.Location(&urlClosed),
-		chromedp.Evaluate(overlay, &overlayGone),
-		chromedp.Evaluate(listAlive, &listAfter),
+		chromedptest.Into(&urlClosed, chromedp.Location()),
+		chromedptest.EvalInto(overlay, &overlayGone),
+		chromedptest.EvalInto(listAlive, &listAfter),
 	); err != nil {
 		t.Fatal(err)
 	}

@@ -16,18 +16,18 @@ func TestLocalFormMarksInsertedForm(t *testing.T) {
 	base := startHost(t)
 	tab := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
 	var enctype string
-	if err := chromedp.Run(tab,
+	if err := chromedp.Do(tab,
 		chromedp.Navigate(base+"/form"),
 		poll(`!!(window.__gofastr && window.__gofastr.loadedModules && window.__gofastr.loadedModules['localentity-form'])`),
-		chromedp.Evaluate(`(function(){
+		chromedp.Evaluate[chromedp.Void](`(function(){
 			var wrap = document.getElementById('`+noteForm+`');
 			var f = wrap.querySelector('form');
 			f.remove();
 			f.removeAttribute('enctype');
 			wrap.appendChild(f);
-		})()`, nil),
+		})()`),
 		chromedp.Sleep(200*time.Millisecond),
-		chromedp.Evaluate(`document.querySelector('#`+noteForm+` form').getAttribute('enctype') || ''`, &enctype),
+		chromedptest.EvalInto(`document.querySelector('#`+noteForm+` form').getAttribute('enctype') || ''`, &enctype),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}

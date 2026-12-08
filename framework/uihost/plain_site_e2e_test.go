@@ -66,11 +66,67 @@ func TestPlainSiteShipsCoreOnly(t *testing.T) {
 	}
 	execPath := chromedptest.BrowserPath(t)
 
-	var mu sync.Mutex
-	moduleReqs := map[string]int{}
-	fillsHdrs := 0
-	resolverRuns := 0
+	seen := &plainSiteSeen{moduleReqs: map[string]int{}}
+	host := New(plainSiteApp(seen))
+	obs := httptest.NewServer(seen.observe(host))
+	t.Cleanup(obs.Close)
 
+	ctx := chromedptest.Context(t,
+		chromedptest.Timeout(60*time.Second),
+		chromedptest.AllocatorOptions(chromedp.ExecPath(execPath)),
+	)
+	_ = chromedp.Do(ctx, chromedptest.Send(network.Enable, network.EnableParams{}))
+
+	plainSiteClicksStartNoTransition(t, ctx, obs.URL)
+	seen.check(t)
+	plainSiteCoreFitsItsLine(t, obs.URL)
+}
+
+// plainSiteSeen is what the server saw: the runtime modules asked for,
+// the click navigations that sent X-Gofastr-Fills, and the resolver runs.
+type plainSiteSeen struct {
+	mu           sync.Mutex
+	moduleReqs   map[string]int
+	fillsHdrs    int
+	resolverRuns int
+}
+
+// observe serves host, counting module requests and Fills headers.
+func (s *plainSiteSeen) observe(host http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/__gofastr/runtime/") {
+			name := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/__gofastr/runtime/"), ".js")
+			s.mu.Lock()
+			s.moduleReqs[name]++
+			s.mu.Unlock()
+		}
+		if r.Header.Get("X-Gofastr-Navigate") == "1" && r.Header.Get("X-Gofastr-Fills") != "" {
+			s.mu.Lock()
+			s.fillsHdrs++
+			s.mu.Unlock()
+		}
+		host.ServeHTTP(w, r)
+	})
+}
+
+func (s *plainSiteSeen) check(t *testing.T) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, name := range []string{"envelope", "loading", "parts", "transition"} {
+		if s.moduleReqs[name] != 0 {
+			t.Errorf("layout module %q was requested %d times on a plain site — the opt-in is broken", name, s.moduleReqs[name])
+		}
+	}
+	if s.fillsHdrs != 0 {
+		t.Errorf("%d click navigations sent X-Gofastr-Fills on a page with no outlet/area marker", s.fillsHdrs)
+	}
+	if s.resolverRuns != 0 {
+		t.Errorf("resolver ran %d times on navigations that never read it", s.resolverRuns)
+	}
+}
+
+// plainSiteApp is two plain pages and a static-cell layout.
+func plainSiteApp(seen *plainSiteSeen) *app.App {
 	application := app.NewApp("PlainSite")
 
 	home := &plainSiteComp{marker: "HOME", links: [][2]string{{"goAbout", "/about"}, {"goZone", "/zone/a"}}}
@@ -87,40 +143,21 @@ func TestPlainSiteShipsCoreOnly(t *testing.T) {
 	zone := app.NewScreenGroup("/zone", headerLayout("zone", &plainSiteComp{marker: "ZONE-HEADER"}))
 	zone.Screen(app.NewScreen("/zone/a", &plainSiteComp{marker: "ZONE-A", links: [][2]string{{"goHome2", "/"}}}).WithTitle("Zone A"), nil)
 	zone.Resolve(app.NewKey[string]("never").From(func(_ context.Context) (string, error) {
-		mu.Lock()
-		resolverRuns++
-		mu.Unlock()
+		seen.mu.Lock()
+		seen.resolverRuns++
+		seen.mu.Unlock()
 		return "resolved", nil
 	}))
 	application.Router.ScreenGroup(zone)
+	return application
+}
 
-	host := New(application)
-
-	obs := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if strings.HasPrefix(r.URL.Path, "/__gofastr/runtime/") {
-			name := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/__gofastr/runtime/"), ".js")
-			mu.Lock()
-			moduleReqs[name]++
-			mu.Unlock()
-		}
-		if r.Header.Get("X-Gofastr-Navigate") == "1" && r.Header.Get("X-Gofastr-Fills") != "" {
-			mu.Lock()
-			fillsHdrs++
-			mu.Unlock()
-		}
-		host.ServeHTTP(w, r)
-	}))
-	t.Cleanup(obs.Close)
-
-	ctx := chromedptest.Context(t,
-		chromedptest.Timeout(60*time.Second),
-		chromedptest.AllocatorOptions(chromedp.ExecPath(execPath)),
-	)
-	_ = chromedp.Run(ctx, network.Enable())
-
-	if err := chromedp.Run(ctx,
-		chromedp.Navigate(obs.URL+"/"),
-		chromedp.WaitVisible(`#goAbout`, chromedp.ByID),
+// plainSiteClicksStartNoTransition clicks between the plain pages and
+// through the static-cell layout, and checks no view transition ran.
+func plainSiteClicksStartNoTransition(t *testing.T, ctx context.Context, base string) {
+	if err := chromedp.Do(ctx,
+		chromedp.Navigate(base+"/"),
+		chromedp.WaitVisible(chromedp.ID(`goAbout`)),
 	); err != nil {
 		t.Fatalf("navigate home: %v", err)
 	}
@@ -131,14 +168,14 @@ func TestPlainSiteShipsCoreOnly(t *testing.T) {
 	// gofastr:transition event is counted. The runtime once wrapped
 	// every swap in a view transition unconditionally; this is the
 	// guard against that returning.
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`(() => {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`(() => {
 		window.__vtEvents = 0;
 		document.addEventListener('gofastr:transition', () => window.__vtEvents++);
 		window.__svtCalls = 0;
 		const orig = document.startViewTransition;
 		if (orig) document.startViewTransition = function (cb) { window.__svtCalls++; return orig.call(this, cb); };
 		return true;
-	})()`, nil)); err != nil {
+	})()`)); err != nil {
 		t.Fatalf("arm view-transition probes: %v", err)
 	}
 	// Click between the two plain pages, then into and out of the
@@ -150,45 +187,35 @@ func TestPlainSiteShipsCoreOnly(t *testing.T) {
 		{"#goHome2", "HOME"},
 	} {
 		var ok bool
-		if err := chromedp.Run(ctx,
-			chromedp.Click(step.link, chromedp.ByID),
-			chromedp.Poll(`document.getElementById('mk-`+step.marker+`') !== null`, &ok, chromedp.WithPollingTimeout(15*time.Second)),
+		if err := chromedp.Do(ctx,
+			chromedp.Click(chromedp.ID(step.link)),
+			chromedptest.PollInto(`document.getElementById('mk-`+step.marker+`') !== null`, &ok, chromedp.WithPollingTimeout(15*time.Second)),
 		); err != nil {
 			t.Fatalf("click %s: %v", step.link, err)
 		}
 	}
 
 	var vtCounts []float64
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`[window.__vtEvents, window.__svtCalls]`, &vtCounts)); err != nil {
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(`[window.__vtEvents, window.__svtCalls]`, &vtCounts)); err != nil {
 		t.Fatalf("read view-transition probes: %v", err)
 	}
 	if len(vtCounts) != 2 || vtCounts[0] != 0 || vtCounts[1] != 0 {
 		t.Errorf("plain-page clicks started %v view transitions and fired %v gofastr:transition events; a page that declares none must start none", vtCounts[1], vtCounts[0])
 	}
-	mu.Lock()
-	defer mu.Unlock()
-	for _, name := range []string{"envelope", "loading", "parts", "transition"} {
-		if moduleReqs[name] != 0 {
-			t.Errorf("layout module %q was requested %d times on a plain site — the opt-in is broken", name, moduleReqs[name])
-		}
-	}
-	if fillsHdrs != 0 {
-		t.Errorf("%d click navigations sent X-Gofastr-Fills on a page with no outlet/area marker", fillsHdrs)
-	}
-	if resolverRuns != 0 {
-		t.Errorf("resolver ran %d times on navigations that never read it", resolverRuns)
-	}
-	// The byte half: the core this plain page loaded — fetched from
-	// the same server the browser used, so the SERVED artifact is
-	// what is measured — sits inside the itemised budget line (the
-	// derivation lives in core-ui/runtime/budget_test.go: pre-layout
-	// 12718 plus the measured, named pieces plus clearance;
-	// TestPlainSiteLineMatchesCoreBudget there keeps this copy in step).
-	// Mutation it catches: a carve that regresses, or an un-itemised
-	// addition to frag/*.js, ships bytes to every plain page and
-	// crosses the line here first.
+}
+
+// plainSiteCoreFitsItsLine is the byte half: the core this plain page
+// loaded — fetched from the same server the browser used, so the SERVED
+// artifact is what is measured — sits inside the itemised budget line
+// (the derivation lives in core-ui/runtime/budget_test.go: pre-layout
+// 12718 plus the measured, named pieces plus clearance;
+// TestPlainSiteLineMatchesCoreBudget there keeps this copy in step).
+// Mutation it catches: a carve that regresses, or an un-itemised
+// addition to frag/*.js, ships bytes to every plain page and
+// crosses the line here first.
+func plainSiteCoreFitsItsLine(t *testing.T, base string) {
 	const coreLineGZ = 17065
-	resp, err := http.Get(obs.URL + "/__gofastr/runtime.js")
+	resp, err := http.Get(base + "/__gofastr/runtime.js")
 	if err != nil {
 		t.Fatalf("fetch runtime.js: %v", err)
 	}

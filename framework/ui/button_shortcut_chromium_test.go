@@ -4,12 +4,12 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/chromedp/cdproto/input"
 	"github.com/chromedp/chromedp"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/registry"
 	"github.com/DonaldMurillo/gofastr/framework/ui"
 	"github.com/DonaldMurillo/gofastr/framework/ui/theme"
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 )
 
 // A button's chord clicks it while focus sits in a field, and a copy
@@ -41,10 +41,10 @@ func TestButtonShortcutSkipsInertLayers(t *testing.T) {
 		Name    string
 		Keys    string
 	}
-	if err := chromedp.Run(ctx,
-		chromedp.Focus(`#top-in`, chromedp.ByQuery),
-		chromedp.KeyEvent("s", chromedp.KeyModifiers(input.ModifierCtrl)),
-		chromedp.Evaluate(`({
+	if err := chromedp.Do(ctx,
+		chromedp.Focus(chromedp.CSS(`#top-in`)),
+		chromedp.KeyEvent("s", chromedp.KeyModifiers(chromedp.ModifierCtrl)),
+		chromedptest.EvalInto(`({
 			clicked: window.__clicked || "",
 			name: document.querySelector("#top-save").getAttribute("aria-label") || "",
 			keys: document.querySelector("#top-save").getAttribute("aria-keyshortcuts") || "",

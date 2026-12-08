@@ -88,14 +88,14 @@ func TestScopedDarkModeFollowsTheDocument(t *testing.T) {
 	srv := themeOptServer(t, root, body)
 	chCtx := themeOptContext(t)
 	readVars := map[string]string{}
-	err := chromedp.Run(chCtx,
+	err := chromedp.Do(chCtx,
 		chromedp.Navigate(srv.URL+"/"),
-		chromedp.WaitVisible(`#in-scope`, chromedp.ByID),
+		chromedp.WaitVisible(chromedp.ID(`in-scope`)),
 		// Light mode: force the explicit attribute, the strongest
 		// signal — neither dark block matches while it says "light",
 		// whatever the OS preference reports.
-		chromedp.Evaluate(`document.documentElement.setAttribute('data-color-scheme','light')`, nil),
-		chromedp.Evaluate(`(() => {
+		chromedp.Evaluate[chromedp.Void](`document.documentElement.setAttribute('data-color-scheme','light')`),
+		chromedptest.EvalInto(`(() => {
 			const cs = getComputedStyle(document.getElementById('in-scope'));
 			return { in: cs.getPropertyValue('--color-background').trim() };
 		})()`, &readVars),
@@ -109,9 +109,9 @@ func TestScopedDarkModeFollowsTheDocument(t *testing.T) {
 
 	// Flip the document to dark the way the color-scheme module does:
 	// data-color-scheme on <html>.
-	err = chromedp.Run(chCtx,
-		chromedp.Evaluate(`document.documentElement.setAttribute('data-color-scheme','dark')`, nil),
-		chromedp.Evaluate(`(() => {
+	err = chromedp.Do(chCtx,
+		chromedp.Evaluate[chromedp.Void](`document.documentElement.setAttribute('data-color-scheme','dark')`),
+		chromedptest.EvalInto(`(() => {
 			const inScope = getComputedStyle(document.getElementById('in-scope'));
 			const out = getComputedStyle(document.getElementById('out-of-scope'));
 			return {
@@ -165,10 +165,10 @@ func TestNestedScopedThemeOptionsWinByProximity(t *testing.T) {
 	chCtx := themeOptContext(t)
 
 	var got map[string]string
-	err := chromedp.Run(chCtx,
+	err := chromedp.Do(chCtx,
 		chromedp.Navigate(srv.URL+"/"),
-		chromedp.WaitVisible(`#probe-a2`, chromedp.ByID),
-		chromedp.Evaluate(`(() => {
+		chromedp.WaitVisible(chromedp.ID(`probe-a2`)),
+		chromedptest.EvalInto(`(() => {
 			const read = (id) => {
 				const cs = getComputedStyle(document.getElementById(id));
 				return cs.getPropertyValue('--fui-button-radius').trim() + '|' + cs.getPropertyValue('--fui-density-control-h').trim();
@@ -229,10 +229,10 @@ func TestNestedFieldOptionsWinByProximity(t *testing.T) {
 	chCtx := themeOptContext(t)
 
 	var got map[string]string
-	err := chromedp.Run(chCtx,
+	err := chromedp.Do(chCtx,
 		chromedp.Navigate(srv.URL+"/"),
-		chromedp.WaitVisible(`#fprobe-b`, chromedp.ByID),
-		chromedp.Evaluate(`(() => {
+		chromedp.WaitVisible(chromedp.ID(`fprobe-b`)),
+		chromedptest.EvalInto(`(() => {
 			const read = (id) => {
 				const cs = getComputedStyle(document.getElementById(id));
 				return cs.getPropertyValue('--fui-field-columns').trim() + '|' + cs.getPropertyValue('--fui-field-radius').trim();

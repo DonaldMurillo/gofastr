@@ -112,29 +112,32 @@ func openWindow(t testing.TB, b *browser, cfg config) (context.Context, error) {
 	}
 	opCtx, opCancel := b.command(context.Background(), cfg.startTimeout)
 	defer opCancel()
-	bcID, err := target.CreateBrowserContext().Do(opCtx)
+	bc, err := cdp.Call(opCtx, b.session(), target.CreateBrowserContext, target.CreateBrowserContextParams{})
 	if err != nil {
 		return nil, fmt.Errorf("create browser context: %w", err)
 	}
 	dispose := func() error {
 		ctx, cancel := b.command(context.Background(), disposeTimeout)
 		defer cancel()
-		return target.DisposeBrowserContext(bcID).Do(ctx)
+		_, err := cdp.Call(ctx, b.session(), target.DisposeBrowserContext, target.DisposeBrowserContextParams{BrowserContextID: bc.BrowserContextID})
+		return err
 	}
-	targetID, err := target.CreateTarget("about:blank").
-		WithBrowserContextID(bcID).
-		WithNewWindow(true).
-		WithWidth(int64(cfg.windowW)).
-		WithHeight(int64(cfg.windowH)).
-		Do(opCtx)
+	created, err := cdp.Call(opCtx, b.session(), target.CreateTarget, target.CreateTargetParams{
+		URL:              "about:blank",
+		BrowserContextID: bc.BrowserContextID,
+		NewWindow:        new(true),
+		Focus:            new(false),
+		Width:            int64(cfg.windowW),
+		Height:           int64(cfg.windowH),
+	})
 	if err != nil {
 		_ = dispose()
 		return nil, fmt.Errorf("create window: %w", err)
 	}
-	tab, tabCancel := chromedp.NewContext(b.ctx, chromedp.WithTargetID(targetID))
-	chromedp.FromContext(tab).BrowserContextID = bcID
+	tab, tabCancel := chromedp.NewContext(b.ctx, chromedp.WithTargetID(created.TargetID))
+	chromedp.FromContext(tab).BrowserContextID = bc.BrowserContextID
 	attached := make(chan error, 1)
-	go func() { attached <- chromedp.Run(tab) }()
+	go func() { attached <- chromedp.Do(tab) }()
 	select {
 	case err = <-attached:
 	case <-b.lost():
@@ -173,8 +176,8 @@ func openWindow(t testing.TB, b *browser, cfg config) (context.Context, error) {
 func fitViewport(tab context.Context, cfg config) error {
 	ctx, cancel := context.WithTimeout(tab, cfg.startTimeout)
 	defer cancel()
-	override := emulation.SetDeviceMetricsOverride(int64(cfg.windowW), int64(cfg.windowH), 0, false)
-	if err := chromedp.Run(ctx, override); err != nil {
+	override := emulation.SetDeviceMetricsOverrideParams{Width: int64(cfg.windowW), Height: int64(cfg.windowH)}
+	if _, err := chromedp.Call(ctx, emulation.SetDeviceMetricsOverride, override); err != nil {
 		return fmt.Errorf("set viewport: %w", err)
 	}
 	return nil
@@ -189,5 +192,9 @@ func (b *browser) command(parent context.Context, d time.Duration) (context.Cont
 		case <-ctx.Done():
 		}
 	}()
-	return cdp.WithExecutor(ctx, chromedp.FromContext(b.ctx).Browser), cancel
+	return ctx, cancel
+}
+
+func (b *browser) session() *chromedp.Browser {
+	return chromedp.FromContext(b.ctx).Browser
 }

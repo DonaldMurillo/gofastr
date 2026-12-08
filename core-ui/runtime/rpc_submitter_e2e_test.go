@@ -57,10 +57,10 @@ func TestRPCFormSendsClickedSubmitter(t *testing.T) {
 	t.Cleanup(srv.Close)
 
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/"),
-		chromedp.WaitVisible(`#publish`, chromedp.ByID),
-		chromedp.Click(`#publish`, chromedp.ByID),
+		chromedp.WaitVisible(chromedp.ID(`publish`)),
+		chromedp.Click(chromedp.ID(`publish`)),
 		chromedp.Sleep(700*time.Millisecond),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)

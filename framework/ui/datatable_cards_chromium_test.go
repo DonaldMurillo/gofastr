@@ -12,6 +12,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/ui"
 	"github.com/DonaldMurillo/gofastr/framework/ui/theme"
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 )
 
 // In cards mode a cell grows to its content. The table's 52px row
@@ -58,7 +59,7 @@ func TestDataTableCardsCellsFitContent(t *testing.T) {
 	ctx := moduleTestCtxURL(t, srv.URL, chromedp.EmulateViewport(390, 844), prefersScheme("light"))
 
 	var png []byte
-	if err := chromedp.Run(ctx, chromedp.FullScreenshot(&png, 100)); err == nil {
+	if err := chromedp.Do(ctx, chromedptest.Into(&png, chromedp.FullScreenshot(100))); err == nil {
 		_ = os.WriteFile(filepath.Join(t.ArtifactDir(), "cards.png"), png, 0o600)
 	}
 	var got map[string]any
@@ -82,7 +83,7 @@ func TestDataTableCardsCellsFitContent(t *testing.T) {
 		out.controlGap = r("c2").left - r("c1").right;
 		return out;
 	})()`
-	if err := chromedp.Run(ctx, chromedp.Evaluate(geom, &got)); err != nil {
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(geom, &got)); err != nil {
 		t.Fatalf("geometry: %v", err)
 	}
 	for _, id := range []string{"empty", "tall"} {

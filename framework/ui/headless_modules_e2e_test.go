@@ -27,14 +27,14 @@ import (
 
 // moduleTestCtx opens the page body renders on and waits for #ready.
 // pre runs before the navigation (an emulated media feature, say).
-func moduleTestCtx(t *testing.T, body string, pre ...chromedp.Action) context.Context {
+func moduleTestCtx(t *testing.T, body string, pre ...chromedp.Action[chromedp.Void]) context.Context {
 	t.Helper()
 	return moduleTestCtxMux(t, body, nil, pre...)
 }
 
 // moduleTestCtxMux is moduleTestCtx with extra handlers on the
 // server (the endpoint an island posts to).
-func moduleTestCtxMux(t *testing.T, body string, extra func(mux *http.ServeMux), pre ...chromedp.Action) context.Context {
+func moduleTestCtxMux(t *testing.T, body string, extra func(mux *http.ServeMux), pre ...chromedp.Action[chromedp.Void]) context.Context {
 	t.Helper()
 	if testing.Short() {
 		t.Skip("browser E2E disabled in short mode")
@@ -49,14 +49,14 @@ func moduleTestCtxMux(t *testing.T, body string, extra func(mux *http.ServeMux),
 
 // moduleTestCtxURL opens a page some other harness serves and waits
 // for its #ready marker.
-func moduleTestCtxURL(t *testing.T, url string, pre ...chromedp.Action) context.Context {
+func moduleTestCtxURL(t *testing.T, url string, pre ...chromedp.Action[chromedp.Void]) context.Context {
 	t.Helper()
 	ctx := chromedptest.Context(t)
-	actions := append(append([]chromedp.Action{}, pre...),
+	actions := append(append([]chromedp.Action[chromedp.Void]{}, pre...),
 		chromedp.Navigate(url),
-		chromedp.WaitVisible(`#ready`, chromedp.ByID),
+		chromedp.WaitVisible(chromedp.ID(`ready`)),
 	)
-	if err := chromedp.Run(ctx, actions...); err != nil {
+	if err := chromedp.Do(ctx, actions...); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
 	return ctx
@@ -64,10 +64,10 @@ func moduleTestCtxURL(t *testing.T, url string, pre ...chromedp.Action) context.
 
 // prefersScheme emulates the OS colour scheme, so a test does not
 // depend on the machine's own appearance setting.
-func prefersScheme(scheme string) chromedp.Action {
-	return emulation.SetEmulatedMedia().WithFeatures([]*emulation.MediaFeature{
+func prefersScheme(scheme string) chromedp.Action[chromedp.Void] {
+	return chromedptest.Send(emulation.SetEmulatedMedia, emulation.SetEmulatedMediaParams{Features: []*emulation.MediaFeature{
 		{Name: "prefers-color-scheme", Value: scheme},
-	})
+	}})
 }
 
 // pollJS evaluates a boolean expression until it is true or about
@@ -75,7 +75,7 @@ func prefersScheme(scheme string) chromedp.Action {
 func pollJS(ctx context.Context, js string) bool {
 	for range 40 {
 		var v bool
-		if err := chromedp.Run(ctx, chromedp.Evaluate(js, &v)); err == nil && v {
+		if err := chromedp.Do(ctx, chromedptest.EvalInto(js, &v)); err == nil && v {
 			return true
 		}
 		time.Sleep(100 * time.Millisecond)
@@ -86,7 +86,7 @@ func pollJS(ctx context.Context, js string) bool {
 // evalString reads a string expression, empty on error.
 func evalString(ctx context.Context, js string) string {
 	var s string
-	_ = chromedp.Run(ctx, chromedp.Evaluate(js, &s))
+	_ = chromedp.Do(ctx, chromedptest.EvalInto(js, &s))
 	return s
 }
 
@@ -110,7 +110,7 @@ func TestCopyButtonToastOnCopyShowsAToast(t *testing.T) {
 	}
 	// The toast is the clipboard's answer, so the write is stubbed to
 	// succeed: a headless page's real clipboard refuses a scripted click.
-	if err := chromedp.Run(ctx, chromedp.Evaluate(clipboardOK+`; document.querySelector('[data-hui-copy] button').click()`, nil)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](clipboardOK+`; document.querySelector('[data-hui-copy] button').click()`)); err != nil {
 		t.Fatal(err)
 	}
 	if !pollJS(ctx, `(function(){var t=document.querySelector('[data-cui-toast-stack] [data-hui-toast-id] [data-hui-toast-title]');`+
@@ -133,9 +133,9 @@ func TestMenuCopyRowShowsAToast(t *testing.T) {
 	if !pollJS(ctx, moduleLoaded("headless-copy")) {
 		t.Fatal("the copy row never loaded headless-copy")
 	}
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`document.querySelector('[data-cui-comp="ui-menu"] > summary').click()`, nil),
-		chromedp.Evaluate(clipboardOK+`; document.querySelector('[data-hui-copy]').click()`, nil),
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](`document.querySelector('[data-cui-comp="ui-menu"] > summary').click()`),
+		chromedp.Evaluate[chromedp.Void](clipboardOK+`; document.querySelector('[data-hui-copy]').click()`),
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -174,7 +174,7 @@ func TestThemeChoiceSetsSchemeAndMeta(t *testing.T) {
 		t.Fatalf("on a light OS the page booted as %q, want \"light|light dark\"", got)
 	}
 	click := func(opt string) {
-		if err := chromedp.Run(ctx, chromedp.Evaluate(`document.querySelector('[data-hui-theme-option="`+opt+`"]').click()`, nil)); err != nil {
+		if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`document.querySelector('[data-hui-theme-option="`+opt+`"]').click()`)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -196,8 +196,8 @@ func TestThemeAutoWithoutBootstrapResolves(t *testing.T) {
 	if !pollJS(ctx, moduleLoaded("headless-navigation")) {
 		t.Fatal("the theme toggle never loaded headless-navigation")
 	}
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`document.querySelector('[data-hui-theme-option="dark"]').click();`+
-		`document.querySelector('[data-hui-theme-option="auto"]').click()`, nil)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`document.querySelector('[data-hui-theme-option="dark"]').click();`+
+		`document.querySelector('[data-hui-theme-option="auto"]').click()`)); err != nil {
 		t.Fatal(err)
 	}
 	if got := evalString(ctx, `document.documentElement.getAttribute('data-color-scheme')`); got != "light" {
@@ -219,7 +219,7 @@ func TestThemeCycleFirstClickChangesScheme(t *testing.T) {
 	}
 	seen := []string{}
 	for range 3 {
-		if err := chromedp.Run(ctx, chromedp.Evaluate(`document.getElementById('tt').click()`, nil)); err != nil {
+		if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`document.getElementById('tt').click()`)); err != nil {
 			t.Fatal(err)
 		}
 		seen = append(seen, evalString(ctx, schemeState))
@@ -245,7 +245,7 @@ func TestThemeCycleStoresNoChoiceTheOSShows(t *testing.T) {
 	}
 	stored := `String(localStorage.getItem('gofastr.colorScheme'))`
 	click := func() {
-		if err := chromedp.Run(ctx, chromedp.Evaluate(`document.getElementById('tt').click()`, nil)); err != nil {
+		if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`document.getElementById('tt').click()`)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -280,7 +280,7 @@ func TestIslandComboboxAnnouncesResults(t *testing.T) {
 	}
 	const status = `document.querySelector('[data-hui-combobox-status]').textContent`
 	want := evalString(ctx, `document.getElementById('q-listbox').getAttribute('data-hui-combobox-count').replace('{{n}}','2')`)
-	if err := chromedp.Run(ctx, chromedp.SendKeys(`#q`, "al", chromedp.ByID)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.SendKeys(chromedp.ID(`q`), "al")); err != nil {
 		t.Fatal(err)
 	}
 	if !pollJS(ctx, `document.querySelectorAll('#q-listbox [role="option"]').length === 2`) {
@@ -290,7 +290,7 @@ func TestIslandComboboxAnnouncesResults(t *testing.T) {
 		t.Fatalf("after two rows landed the status reads %q, want %q", evalString(ctx, status), want)
 	}
 	none := evalString(ctx, `document.querySelector('[data-hui-combobox-status]').getAttribute('data-hui-combobox-no-results')`)
-	if err := chromedp.Run(ctx, chromedp.SendKeys(`#q`, "zz", chromedp.ByID)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.SendKeys(chromedp.ID(`q`), "zz")); err != nil {
 		t.Fatal(err)
 	}
 	if !pollJS(ctx, status+` === '`+none+`'`) {
@@ -311,7 +311,7 @@ func TestBellLabelFollowsUnreadSignal(t *testing.T) {
 	if got := evalString(ctx, `document.getElementById('bell').getAttribute('aria-label')`); got != "Notifications: 2 unread notifications" {
 		t.Fatalf("SSR aria-label = %q, want \"Notifications: 2 unread notifications\"", got)
 	}
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`window.__gofastr.setSignal('unread', '7')`, nil)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`window.__gofastr.setSignal('unread', '7')`)); err != nil {
 		t.Fatal(err)
 	}
 	if !pollJS(ctx, `document.querySelector('#bell [data-hui-notification-count]').textContent === '7'`) {
@@ -324,13 +324,13 @@ func TestBellLabelFollowsUnreadSignal(t *testing.T) {
 	// A badge that is not a whole count ("12x") leaves the spoken
 	// number and the count hook alone: parseInt's leading-digits read
 	// would announce 12 for a badge that shows something else.
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`window.__gofastr.setSignal('unread', '12x')`, nil)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`window.__gofastr.setSignal('unread', '12x')`)); err != nil {
 		t.Fatal(err)
 	}
 	if !pollJS(ctx, `document.querySelector('#bell [data-hui-notification-count]').textContent === '12x'`) {
 		t.Fatal("the kernel never wrote 12x into the badge")
 	}
-	if err := chromedp.Run(ctx, chromedp.Sleep(150*time.Millisecond)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Sleep(150*time.Millisecond)); err != nil {
 		t.Fatal(err)
 	}
 	if got := evalString(ctx, `document.getElementById('bell').getAttribute('aria-label')`); got != "Notifications: 7 unread notifications" {
@@ -362,14 +362,14 @@ func TestNestedTabsKeepTheirOwnState(t *testing.T) {
 	if got := evalString(ctx, innerTabsState); got != want {
 		t.Fatalf("inner strip at boot = %q, want %q", got, want)
 	}
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`document.getElementById('outer-tab-1').click()`, nil)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`document.getElementById('outer-tab-1').click()`)); err != nil {
 		t.Fatal(err)
 	}
 	if got := evalString(ctx, innerTabsState); got != want {
 		t.Errorf("after clicking outer tab B the inner strip reads %q, want %q", got, want)
 	}
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`(function(){var t=document.getElementById('outer-tab-0'); t.focus();`+
-		`t.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowLeft',bubbles:true,cancelable:true}));})()`, nil)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`(function(){var t=document.getElementById('outer-tab-0'); t.focus();`+
+		`t.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowLeft',bubbles:true,cancelable:true}));})()`)); err != nil {
 		t.Fatal(err)
 	}
 	if got := evalString(ctx, `document.activeElement.id`); got != "outer-tab-2" {
@@ -390,7 +390,7 @@ func TestTabsSignalMovesRovingTabindex(t *testing.T) {
 	if !pollJS(ctx, moduleLoaded("headless-tabs")) {
 		t.Fatal("the tabs marker never loaded headless-tabs")
 	}
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`window.__gofastr.setSignal('tb', '2')`, nil)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`window.__gofastr.setSignal('tb', '2')`)); err != nil {
 		t.Fatal(err)
 	}
 	const state = `[0,1,2].map(function(i){var t=document.getElementById('tb-tab-'+i);` +
@@ -417,8 +417,8 @@ func TestRuntimeToastKeepsItsVariant(t *testing.T) {
 	if !pollJS(ctx, moduleLoaded("headless-feedback")) {
 		t.Fatal("the stack marker never loaded headless-feedback")
 	}
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`(function(){var T=window.__gofastr.toast;`+
-		`T({variant:'neutral', title:'N'}); T({variant:'error', title:'E'}); T({variant:'`+string(toastProbeStatus)+`', title:'G'});})()`, nil)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`(function(){var T=window.__gofastr.toast;`+
+		`T({variant:'neutral', title:'N'}); T({variant:'error', title:'E'}); T({variant:'`+string(toastProbeStatus)+`', title:'G'});})()`)); err != nil {
 		t.Fatal(err)
 	}
 	if !pollJS(ctx, `document.querySelectorAll('[data-cui-toast-stack] [data-hui-toast-id]').length === 3`) {
@@ -454,8 +454,8 @@ func TestInsertedMultiSelectRendersChips(t *testing.T) {
 	if !pollJS(ctx, moduleLoaded("headless-multiselect")) {
 		t.Fatal("the multiselect marker never loaded headless-multiselect")
 	}
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`document.body.appendChild(`+
-		`document.getElementById('later').content.firstElementChild.cloneNode(true))`, nil)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`document.body.appendChild(`+
+		`document.getElementById('later').content.firstElementChild.cloneNode(true))`)); err != nil {
 		t.Fatal(err)
 	}
 	const chips = `document.querySelectorAll('#ms-b [data-hui-multiselect-chip-text]')`
@@ -471,7 +471,7 @@ func TestInsertedMultiSelectRendersChips(t *testing.T) {
 func TestDismissedBannerCookieIsTheOneBannerReads(t *testing.T) {
 	cfg := ui.BannerConfig{Title: "Sale", Dismissible: true, DismissID: "promo 2026/é(1)!'*;x=y"}
 	ctx := moduleTestCtx(t, string(ui.Banner(cfg)))
-	if err := chromedp.Run(ctx, chromedp.Click(`.fui-banner__dismiss`, chromedp.ByQuery)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Click(chromedp.CSS(`.fui-banner__dismiss`))); err != nil {
 		t.Fatal(err)
 	}
 	if !pollJS(ctx, `document.cookie.includes('gofastr.banner-dismiss.')`) {

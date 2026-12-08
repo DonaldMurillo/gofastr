@@ -38,10 +38,10 @@ func TestBootSeedCreatesPrototypeNamedSignals(t *testing.T) {
 
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
 	var got map[string]any
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/"),
-		chromedp.WaitVisible(`#ready`, chromedp.ByID),
-		chromedp.Evaluate(`(() => {
+		chromedp.WaitVisible(chromedp.ID(`ready`)),
+		chromedptest.EvalInto(`(() => {
 			const G = window.__gofastr;
 			return {
 				ts: G.getSignal('toString') ?? null,

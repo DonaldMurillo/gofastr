@@ -8,6 +8,7 @@ import (
 	"github.com/chromedp/chromedp"
 
 	"github.com/DonaldMurillo/gofastr/core/render"
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 )
 
 // A seed past the strip's last tab (5 on a three-tab strip) is painted
@@ -34,11 +35,11 @@ func TestE2E_TabsOutOfRangeSeedSettlesToPaintedTab(t *testing.T) {
 	}
 	if !pollTrue(ctx, `String(window.__gofastr.getSignal('oor')) === '0'`) {
 		var v string
-		_ = chromedp.Run(ctx, chromedp.Evaluate(`String(window.__gofastr.getSignal('oor'))`, &v))
+		_ = chromedp.Do(ctx, chromedptest.EvalInto(`String(window.__gofastr.getSignal('oor'))`, &v))
 		t.Fatalf("an out-of-range seed stayed %s in the store; the strip paints tab 0", v)
 	}
 	var raw string
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`(() => {
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(`(() => {
 		const strip = (id) => document.getElementById(id + '-tab-0').closest('[data-hui-tabs]');
 		const sel = (id) => strip(id).querySelector('[aria-selected="true"]').textContent;
 		return JSON.stringify({

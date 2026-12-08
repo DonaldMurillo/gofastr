@@ -11,6 +11,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/ui"
 	"github.com/DonaldMurillo/gofastr/framework/ui/theme"
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 )
 
 // On a phone the cards and rows modes clip the header row away, but its
@@ -55,15 +56,15 @@ func TestDataTablePhoneHeaderShownWhileFocused(t *testing.T) {
 				return hit && a.contains(hit) ? "" : "the focused sort link is not drawn: " + JSON.stringify(r);
 			})()`
 			var got, hidden string
-			if err := chromedp.Run(ctx,
-				chromedp.Focus("#before", chromedp.ByQuery),
+			if err := chromedp.Do(ctx,
+				chromedp.Focus(chromedp.CSS("#before")),
 				// The scroll region is the first stop, the sort link the next.
 				chromedp.KeyEvent(kb.Tab),
 				chromedp.KeyEvent(kb.Tab),
-				chromedp.Evaluate(probe, &got),
+				chromedptest.EvalInto(probe, &got),
 				// Away from it, the header is clipped again.
-				chromedp.Focus("#before", chromedp.ByQuery),
-				chromedp.Evaluate(`(() => { const a = document.querySelector(".fui-data-table__sort"), r = a.getBoundingClientRect();
+				chromedp.Focus(chromedp.CSS("#before")),
+				chromedptest.EvalInto(`(() => { const a = document.querySelector(".fui-data-table__sort"), r = a.getBoundingClientRect();
 					const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
 					return hit && a.contains(hit) ? "the unfocused header is drawn on a phone" : ""; })()`, &hidden),
 			); err != nil {

@@ -29,14 +29,14 @@ func TestPhoneMenuDismisses(t *testing.T) {
 
 	var below, toggleHit, openAfter bool
 	var panelBottom float64
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		openMenu(srv.URL),
-		chromedp.Evaluate(`(() => { const d = document.querySelector('`+menu+`');
+		chromedptest.EvalInto(`(() => { const d = document.querySelector('`+menu+`');
 			const bar = d.closest('header').getBoundingClientRect(), p = d.querySelector(':scope > summary + *').getBoundingClientRect();
 			return p.top >= bar.bottom - 1; })()`, &below),
-		chromedp.Evaluate(`(() => { const s = document.querySelector('`+menu+` > summary'), r = s.getBoundingClientRect();
+		chromedptest.EvalInto(`(() => { const s = document.querySelector('`+menu+` > summary'), r = s.getBoundingClientRect();
 			return s.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)); })()`, &toggleHit),
-		chromedp.Evaluate(`document.querySelector('`+menu+` > summary + *').getBoundingClientRect().bottom`, &panelBottom),
+		chromedptest.EvalInto(`document.querySelector('`+menu+` > summary + *').getBoundingClientRect().bottom`, &panelBottom),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
@@ -49,10 +49,10 @@ func TestPhoneMenuDismisses(t *testing.T) {
 	if panelBottom > 780 {
 		t.Fatalf("the panel reaches %v; the test needs page below it to tap", panelBottom)
 	}
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.MouseClickXY(200, (panelBottom+800)/2),
 		chromedp.Sleep(200*time.Millisecond),
-		chromedp.Evaluate(`document.querySelector('`+menu+`').open`, &openAfter),
+		chromedptest.EvalInto(`document.querySelector('`+menu+`').open`, &openAfter),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
@@ -72,13 +72,13 @@ func TestPhoneMenuFitsShortScreen(t *testing.T) {
 		Height  float64 `json:"height"`
 		Reached bool    `json:"reached"`
 	}
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/"),
 		// The bar at the top of the viewport, where the sticky header
 		// sits once the page scrolls.
-		chromedp.Evaluate(`window.scrollTo(0, document.querySelector('header').getBoundingClientRect().top + scrollY); true`, nil),
+		chromedp.Evaluate[chromedp.Void](`window.scrollTo(0, document.querySelector('header').getBoundingClientRect().top + scrollY); true`),
 		openMenu(""),
-		chromedp.Evaluate(`(() => { const p = document.querySelector('`+menu+` > summary + *');
+		chromedptest.EvalInto(`(() => { const p = document.querySelector('`+menu+` > summary + *');
 			const last = [...p.querySelectorAll('a')].pop();
 			last.scrollIntoView({ block: 'nearest' });
 			const r = last.getBoundingClientRect();
@@ -104,9 +104,9 @@ func TestPhoneMenuRowsAreTapTargets(t *testing.T) {
 		Text string  `json:"text"`
 		H    float64 `json:"h"`
 	}
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		openMenu(srv.URL),
-		chromedp.Evaluate(`[...document.querySelectorAll('`+menu+` > summary + * a')].filter((a) => a.offsetParent)
+		chromedptest.EvalInto(`[...document.querySelectorAll('`+menu+` > summary + * a')].filter((a) => a.offsetParent)
 			.map((a) => ({ text: a.textContent.trim(), h: a.getBoundingClientRect().height }))`, &rows),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
@@ -128,9 +128,9 @@ func TestPhoneMenuOverPinnedChrome(t *testing.T) {
 	srv := menuSite(t)
 	ctx := chromedptest.Context(t, chromedptest.WindowSize(390, 800), chromedptest.Timeout(60*time.Second))
 	var onTop bool
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		openMenu(srv.URL),
-		chromedp.Evaluate(`(() => { const d = document.createElement('div');
+		chromedptest.EvalInto(`(() => { const d = document.createElement('div');
 			Object.assign(d.style, { position: 'fixed', insetInline: '0', insetBlockEnd: '0', blockSize: '90vh', zIndex: 'var(--z-sticky)' });
 			document.body.append(d);
 			const last = [...document.querySelectorAll('`+menu+` > summary + * a')].filter((a) => a.offsetParent).pop();
@@ -148,17 +148,17 @@ const menu = `[data-cui-scope="docsite-header"] details`
 
 // openMenu loads url (when given), waits for the disclosure module and
 // opens the phone menu, letting its entrance animation finish.
-func openMenu(url string) chromedp.Action {
-	return chromedp.ActionFunc(func(ctx context.Context) error {
+func openMenu(url string) chromedp.Action[chromedp.Void] {
+	return chromedp.Func(func(ctx context.Context, _ *chromedp.Target) error {
 		if url != "" {
-			if err := chromedp.Navigate(url + "/").Do(ctx); err != nil {
+			if err := chromedp.Do(ctx, chromedp.Navigate(url+"/")); err != nil {
 				return err
 			}
 		}
-		return chromedp.Run(ctx,
-			chromedp.Poll(`!!(window.__gofastr && window.__gofastr.loadedModules && window.__gofastr.loadedModules['headless-disclosure'])`, nil),
+		return chromedp.Do(ctx,
+			chromedp.Poll[chromedp.Void](`!!(window.__gofastr && window.__gofastr.loadedModules && window.__gofastr.loadedModules['headless-disclosure'])`),
 			chromedp.Click(menu+` > summary`, chromedp.NodeVisible),
-			chromedp.Poll(`document.querySelector('`+menu+`').open && document.getAnimations().every(a => a.playState === 'finished')`, nil),
+			chromedp.Poll[chromedp.Void](`document.querySelector('`+menu+`').open && document.getAnimations().every(a => a.playState === 'finished')`),
 		)
 	})
 }

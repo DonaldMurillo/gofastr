@@ -63,15 +63,15 @@ func TestBeforeNavigateCancelStopsRouter(t *testing.T) {
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 
 	var path, stamp string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/"),
-		chromedp.WaitVisible(`#ready`, chromedp.ByID),
-		chromedp.Evaluate(`window.__bnStamp = 'alive';
-			document.addEventListener('gofastr:beforenavigate', function (e) { e.preventDefault(); });`, nil),
-		chromedp.Click(`#go`, chromedp.ByID),
+		chromedp.WaitVisible(chromedp.ID(`ready`)),
+		chromedp.Evaluate[chromedp.Void](`window.__bnStamp = 'alive';
+			document.addEventListener('gofastr:beforenavigate', function (e) { e.preventDefault(); });`),
+		chromedp.Click(chromedp.ID(`go`)),
 		chromedp.Sleep(700*time.Millisecond),
-		chromedp.Evaluate(`location.pathname`, &path),
-		chromedp.Evaluate(`window.__bnStamp || 'gone'`, &stamp),
+		chromedptest.EvalInto(`location.pathname`, &path),
+		chromedptest.EvalInto(`window.__bnStamp || 'gone'`, &stamp),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
@@ -95,21 +95,21 @@ func TestBeforeNavigateDetailProceeds(t *testing.T) {
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 
 	var detail, path string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/"),
-		chromedp.WaitVisible(`#ready`, chromedp.ByID),
-		chromedp.Evaluate(`window.__bn = [];
+		chromedp.WaitVisible(chromedp.ID(`ready`)),
+		chromedp.Evaluate[chromedp.Void](`window.__bn = [];
 			document.addEventListener('gofastr:beforenavigate', function (e) {
 				window.__bn.push({
 					href: e.detail.href, path: e.detail.path, hash: e.detail.hash,
 					anchorId: e.detail.anchor && e.detail.anchor.id,
 					bubbles: e.bubbles, cancelable: e.cancelable,
 				});
-			});`, nil),
-		chromedp.Click(`#go`, chromedp.ByID),
+			});`),
+		chromedp.Click(chromedp.ID(`go`)),
 		chromedp.Sleep(700*time.Millisecond),
-		chromedp.Evaluate(`JSON.stringify(window.__bn[0] || null)`, &detail),
-		chromedp.Evaluate(`location.pathname + location.hash`, &path),
+		chromedptest.EvalInto(`JSON.stringify(window.__bn[0] || null)`, &detail),
+		chromedptest.EvalInto(`location.pathname + location.hash`, &path),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
@@ -151,18 +151,18 @@ func TestBeforeNavigateSkipsSamePathFragment(t *testing.T) {
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 
 	var seen, path, stamp string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/"),
-		chromedp.WaitVisible(`#ready`, chromedp.ByID),
-		chromedp.Evaluate(`window.__bnStamp = 'alive';
+		chromedp.WaitVisible(chromedp.ID(`ready`)),
+		chromedp.Evaluate[chromedp.Void](`window.__bnStamp = 'alive';
 			document.addEventListener('gofastr:beforenavigate', function () {
 				window.__bnSeen = (window.__bnSeen || 0) + 1;
-			});`, nil),
-		chromedp.Click(`#selfhash`, chromedp.ByID),
+			});`),
+		chromedp.Click(chromedp.ID(`selfhash`)),
 		chromedp.Sleep(500*time.Millisecond),
-		chromedp.Evaluate(`String(window.__bnSeen || 0)`, &seen),
-		chromedp.Evaluate(`location.pathname + location.hash`, &path),
-		chromedp.Evaluate(`window.__bnStamp || 'gone'`, &stamp),
+		chromedptest.EvalInto(`String(window.__bnSeen || 0)`, &seen),
+		chromedptest.EvalInto(`location.pathname + location.hash`, &path),
+		chromedptest.EvalInto(`window.__bnStamp || 'gone'`, &stamp),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
@@ -192,14 +192,14 @@ func TestUppercaseSelfTargetIsSoftNavigated(t *testing.T) {
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 
 	var path, stamp string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/"),
-		chromedp.WaitVisible(`#ready`, chromedp.ByID),
-		chromedp.Evaluate(`window.__upStamp = 'alive'`, nil),
-		chromedp.Click(`#upper`, chromedp.ByID),
+		chromedp.WaitVisible(chromedp.ID(`ready`)),
+		chromedp.Evaluate[chromedp.Void](`window.__upStamp = 'alive'`),
+		chromedp.Click(chromedp.ID(`upper`)),
 		chromedp.Sleep(700*time.Millisecond),
-		chromedp.Evaluate(`location.pathname`, &path),
-		chromedp.Evaluate(`window.__upStamp || 'gone'`, &stamp),
+		chromedptest.EvalInto(`location.pathname`, &path),
+		chromedptest.EvalInto(`window.__upStamp || 'gone'`, &stamp),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
@@ -223,15 +223,15 @@ func TestBlankTargetStillEscapesTheRouter(t *testing.T) {
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 
 	var path, fired string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/"),
-		chromedp.WaitVisible(`#ready`, chromedp.ByID),
-		chromedp.Evaluate(`window.__bnFired = 'no';
-			document.addEventListener('gofastr:beforenavigate', function () { window.__bnFired = 'yes'; });`, nil),
-		chromedp.Click(`#blank`, chromedp.ByID),
+		chromedp.WaitVisible(chromedp.ID(`ready`)),
+		chromedp.Evaluate[chromedp.Void](`window.__bnFired = 'no';
+			document.addEventListener('gofastr:beforenavigate', function () { window.__bnFired = 'yes'; });`),
+		chromedp.Click(chromedp.ID(`blank`)),
 		chromedp.Sleep(500*time.Millisecond),
-		chromedp.Evaluate(`location.pathname`, &path),
-		chromedp.Evaluate(`window.__bnFired`, &fired),
+		chromedptest.EvalInto(`location.pathname`, &path),
+		chromedptest.EvalInto(`window.__bnFired`, &fired),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
@@ -263,22 +263,22 @@ func TestSVGAnchorDoesNotBreakTheClickPath(t *testing.T) {
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 
 	var errs, path string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/"),
-		chromedp.WaitVisible(`#ready`, chromedp.ByID),
+		chromedp.WaitVisible(chromedp.ID(`ready`)),
 		// Collect uncaught errors, and stop the browser from actually
 		// leaving the page on the SVG click. The runtime's own listener
 		// is registered first and has already run by this point in the
 		// dispatch, so its guard is exercised either way.
-		chromedp.Evaluate(`window.__errs = [];
+		chromedp.Evaluate[chromedp.Void](`window.__errs = [];
 			window.addEventListener('error', function (e) { window.__errs.push(String(e.message)); });
 			document.addEventListener('click', function (e) {
 				if (e.target.closest && e.target.closest('svg')) e.preventDefault();
-			});`, nil),
-		chromedp.Click(`#svgrect`, chromedp.ByID),
+			});`),
+		chromedp.Click(chromedp.ID(`svgrect`)),
 		chromedp.Sleep(400*time.Millisecond),
-		chromedp.Evaluate(`JSON.stringify(window.__errs || ['COLLECTOR-GONE'])`, &errs),
-		chromedp.Evaluate(`location.pathname`, &path),
+		chromedptest.EvalInto(`JSON.stringify(window.__errs || ['COLLECTOR-GONE'])`, &errs),
+		chromedptest.EvalInto(`location.pathname`, &path),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}

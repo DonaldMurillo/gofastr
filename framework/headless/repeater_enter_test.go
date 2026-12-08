@@ -8,6 +8,7 @@ import (
 	"github.com/chromedp/chromedp"
 
 	"github.com/DonaldMurillo/gofastr/core/render"
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 )
 
 func enterRepeater() render.HTML {
@@ -67,13 +68,13 @@ func enterInRepeaterRow(t *testing.T, body, field, record string) string {
 	if !pollTrue(ctx, controlsLoadedExpr(CollectionsBehaviorName)) {
 		t.Fatal("the repeater marker never loaded headless-collections")
 	}
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`document.getElementById('rf').addEventListener('submit', (e) => {
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('rf').addEventListener('submit', (e) => {
 			e.preventDefault();
 			const fd = new FormData(e.target, e.submitter);
 			window.__by = `+record+`;
-		})`, nil),
-		chromedp.Focus(`#`+field, chromedp.ByID),
+		})`),
+		chromedp.Focus(chromedp.ID(`#`+field)),
 		chromedp.KeyEvent("\r"),
 	); err != nil {
 		t.Fatal(err)
@@ -82,7 +83,7 @@ func enterInRepeaterRow(t *testing.T, body, field, record string) string {
 		t.Fatal("Enter submitted nothing")
 	}
 	var got string
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`window.__by`, &got)); err != nil {
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(`window.__by`, &got)); err != nil {
 		t.Fatal(err)
 	}
 	return got

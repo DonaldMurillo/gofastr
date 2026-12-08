@@ -16,11 +16,11 @@ func TestEnvelopeRouteMatchesNav(t *testing.T) {
 {"path":"/codes/:id:alnum"},{"path":"/codes/:slug"},
 {"path":"/café"},{"path":"/files/:name"},{"path":"/tree/:rest*"}]</script>`)
 	ctx := chromedptest.Context(t)
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base),
-		chromedp.Poll(`!!window.__gofastr?.loadModule`, nil),
-		chromedp.Evaluate(`__gofastr.loadModule('envelope')`, nil),
-		chromedp.Poll(`!!__gofastr._navHooks.envelope`, nil),
+		chromedp.Poll[chromedp.Void](`!!window.__gofastr?.loadModule`),
+		chromedp.Evaluate[chromedp.Void](`__gofastr.loadModule('envelope')`),
+		chromedp.Poll[chromedp.Void](`!!__gofastr._navHooks.envelope`),
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -43,7 +43,7 @@ func TestEnvelopeRouteMatchesNav(t *testing.T) {
 				Param   string `json:"param"`
 			}
 			expression := `(()=>{const found=__gofastr._navHooks.envelope.manifest(` + strconv.Quote(example.path) + `);return {pattern:found?.entry.path,param:Object.values(found?.params||{})[0]||''}})()`
-			if err := chromedp.Run(ctx, chromedp.Evaluate(expression, &result)); err != nil {
+			if err := chromedp.Do(ctx, chromedptest.EvalInto(expression, &result)); err != nil {
 				t.Fatal(err)
 			}
 			if result.Pattern != example.pattern || result.Param != example.param {

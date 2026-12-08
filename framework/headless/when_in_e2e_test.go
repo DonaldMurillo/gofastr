@@ -12,6 +12,7 @@ import (
 	"context"
 	"testing"
 
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 	"github.com/chromedp/chromedp"
 )
 
@@ -20,11 +21,11 @@ import (
 // string literal, so a value holding a quote survives the trip.
 func setSelectValue(t *testing.T, ctx context.Context, id, val string) {
 	t.Helper()
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`(() => {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`(() => {
 		const sel = document.getElementById('`+id+`');
 		sel.value = `+string(mustJSON(val))+`;
 		sel.dispatchEvent(new Event('change', {bubbles: true}));
-	})()`, nil)); err != nil {
+	})()`)); err != nil {
 		t.Fatalf("changing %s: %v", id, err)
 	}
 }
@@ -47,7 +48,7 @@ func TestE2E_WhenFollowsBoolPair(t *testing.T) {
 	if !pollTrue(ctx, regions+`.length === 2 && `+regions+`[0].hidden && !`+regions+`[1].hidden`) {
 		t.Fatal(`unchecked, the field's value is "false": the true region must hide and the false region show`)
 	}
-	if err := chromedp.Run(ctx, chromedp.Click("#rush", chromedp.ByID)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Click(chromedp.ID("rush"))); err != nil {
 		t.Fatalf("click: %v", err)
 	}
 	if !pollTrue(ctx, `!`+regions+`[0].hidden && `+regions+`[1].hidden`) {
@@ -77,7 +78,7 @@ func TestE2E_WhenInShowsEachListedValue(t *testing.T) {
 		t.Fatal("the region was never hidden for the unlisted value")
 	}
 	var disabled bool
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`document.getElementById('in-addr').disabled`, &disabled)); err != nil {
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(`document.getElementById('in-addr').disabled`, &disabled)); err != nil {
 		t.Fatal(err)
 	}
 	if !disabled {
@@ -89,7 +90,7 @@ func TestE2E_WhenInShowsEachListedValue(t *testing.T) {
 		if !pollTrue(ctx, `!document.querySelector('[data-hui-when]').hidden`) {
 			t.Fatalf("the region never showed for the listed value %q", v)
 		}
-		if err := chromedp.Run(ctx, chromedp.Evaluate(`document.getElementById('in-addr').disabled`, &disabled)); err != nil {
+		if err := chromedp.Do(ctx, chromedptest.EvalInto(`document.getElementById('in-addr').disabled`, &disabled)); err != nil {
 			t.Fatal(err)
 		}
 		if disabled {
@@ -127,7 +128,7 @@ func TestE2E_WhenInFollowsRadioAndCheckbox(t *testing.T) {
 
 	click := func(id string) {
 		t.Helper()
-		if err := chromedp.Run(ctx, chromedp.Click("#"+id, chromedp.ByID)); err != nil {
+		if err := chromedp.Do(ctx, chromedp.Click(chromedp.ID("#"+id))); err != nil {
 			t.Fatalf("clicking %s: %v", id, err)
 		}
 	}
@@ -160,11 +161,11 @@ func TestE2E_WhenInHidesOnAnUnparsableList(t *testing.T) {
 	if !pollTrue(ctx, `document.querySelector('[data-hui-when]').hidden`) {
 		t.Fatal("a region whose list cannot be parsed must hide, not show on a guess")
 	}
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`(() => {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`(() => {
 		const sel = document.getElementById('plan');
 		sel.value = 'pro';
 		sel.dispatchEvent(new Event('change', {bubbles: true}));
-	})()`, nil)); err != nil {
+	})()`)); err != nil {
 		t.Fatal(err)
 	}
 	if !pollTrue(ctx, `document.querySelector('[data-hui-when]').hidden && document.getElementById('seats').disabled`) {

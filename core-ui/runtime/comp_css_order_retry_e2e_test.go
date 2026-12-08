@@ -71,12 +71,12 @@ func TestLazyComponentSheetLandsBeforeAppCSS(t *testing.T) {
 	srv, _ := compCSSServer(t, 0)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(45*time.Second))
 	var color string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/"),
-		chromedp.Poll(`!!window.__gofastr`, nil),
-		chromedp.Evaluate(insertLazy, nil),
-		chromedp.Poll(`getComputedStyle(document.querySelector('[data-cui-comp=lazy] .x')).fontWeight === '700'`, nil),
-		chromedp.Evaluate(`getComputedStyle(document.querySelector('[data-cui-comp=lazy] .x')).color`, &color),
+		chromedp.Poll[chromedp.Void](`!!window.__gofastr`),
+		chromedp.Evaluate[chromedp.Void](insertLazy),
+		chromedp.Poll[chromedp.Void](`getComputedStyle(document.querySelector('[data-cui-comp=lazy] .x')).fontWeight === '700'`),
+		chromedptest.EvalInto(`getComputedStyle(document.querySelector('[data-cui-comp=lazy] .x')).color`, &color),
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -91,10 +91,10 @@ func TestLazyComponentSheetLandsBeforeAppCSS(t *testing.T) {
 func TestFailedComponentSheetIsRetried(t *testing.T) {
 	srv, hits := compCSSServer(t, 1)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(45*time.Second))
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/"),
-		chromedp.Poll(`!!window.__gofastr`, nil),
-		chromedp.Evaluate(insertLazy, nil),
+		chromedp.Poll[chromedp.Void](`!!window.__gofastr`),
+		chromedp.Evaluate[chromedp.Void](insertLazy),
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -106,7 +106,7 @@ func TestFailedComponentSheetIsRetried(t *testing.T) {
 	// region swapping): the failed sheet is not re-requested on every
 	// swap.
 	for range 5 {
-		if err := chromedp.Run(ctx, chromedp.Evaluate(insertLazy, nil)); err != nil {
+		if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](insertLazy)); err != nil {
 			t.Fatal(err)
 		}
 		time.Sleep(100 * time.Millisecond)
@@ -116,9 +116,9 @@ func TestFailedComponentSheetIsRetried(t *testing.T) {
 	}
 	// After the cooldown, the marker appearing again asks again.
 	time.Sleep(3 * time.Second)
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(insertLazy, nil),
-		chromedp.Poll(`getComputedStyle(document.querySelector('[data-cui-comp=lazy] .x')).fontWeight === '700'`, nil, chromedp.WithPollingTimeout(5*time.Second)),
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](insertLazy),
+		chromedp.Poll[chromedp.Void](`getComputedStyle(document.querySelector('[data-cui-comp=lazy] .x')).fontWeight === '700'`, chromedp.WithPollingTimeout(5*time.Second)),
 	); err != nil {
 		t.Fatalf("the failed sheet was never fetched again (%d requests): %v", hits.Load(), err)
 	}
@@ -133,9 +133,9 @@ func TestFailedBundleLeavesItsNamesToTheScanner(t *testing.T) {
 		`<link rel="stylesheet" href="/bundle-down.css" data-cui-bundle="lazy">`,
 		`<div data-cui-comp="lazy"><span class="x">x</span></div>`)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(45*time.Second))
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/"),
-		chromedp.Poll(`getComputedStyle(document.querySelector('[data-cui-comp=lazy] .x')).fontWeight === '700'`, nil, chromedp.WithPollingTimeout(5*time.Second)),
+		chromedp.Poll[chromedp.Void](`getComputedStyle(document.querySelector('[data-cui-comp=lazy] .x')).fontWeight === '700'`, chromedp.WithPollingTimeout(5*time.Second)),
 	); err != nil {
 		t.Fatalf("the component stayed unstyled behind its failed bundle (%d own-sheet requests): %v", hits.Load(), err)
 	}
@@ -148,11 +148,11 @@ func TestFailedBundleLeavesItsNamesToTheScanner(t *testing.T) {
 func TestInsertedMarkupLoadsItsSheets(t *testing.T) {
 	srv, _ := compCSSServer(t, 0)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(45*time.Second))
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/"),
-		chromedp.Poll(`!!window.__gofastr`, nil),
-		chromedp.Evaluate(`window.__gofastr.updateHTML('#host', '<div data-cui-comp="lazy"><span class="x">x</span></div>'); 0`, nil),
-		chromedp.Poll(`getComputedStyle(document.querySelector('[data-cui-comp=lazy] .x')).fontWeight === '700'`, nil, chromedp.WithPollingTimeout(5*time.Second)),
+		chromedp.Poll[chromedp.Void](`!!window.__gofastr`),
+		chromedp.Evaluate[chromedp.Void](`window.__gofastr.updateHTML('#host', '<div data-cui-comp="lazy"><span class="x">x</span></div>'); 0`),
+		chromedp.Poll[chromedp.Void](`getComputedStyle(document.querySelector('[data-cui-comp=lazy] .x')).fontWeight === '700'`, chromedp.WithPollingTimeout(5*time.Second)),
 	); err != nil {
 		t.Fatalf("markup from updateHTML never loaded its component sheet: %v", err)
 	}

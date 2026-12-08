@@ -8,6 +8,7 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/framework/testkit/axetest"
 	"github.com/DonaldMurillo/gofastr/framework/ui"
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 )
 
 // A title link reads as the record's name: the text colour, semibold,
@@ -23,12 +24,12 @@ func TestE2E_LinkTitleReadsAsAName(t *testing.T) {
 	var got struct {
 		Deco, InlineDeco, Weight, Color, Text, InlineColor, Primary string
 	}
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/"),
-		chromedp.WaitVisible(`#ready`, chromedp.ByID),
-		chromedp.Poll(`!!document.querySelector('style[data-cui-style="ui-link"], link[data-cui-style="ui-link"]')`, nil,
+		chromedp.WaitVisible(chromedp.ID(`ready`)),
+		chromedp.Poll[chromedp.Void](`!!document.querySelector('style[data-cui-style="ui-link"], link[data-cui-style="ui-link"]')`,
 			chromedp.WithPollingTimeout(5*time.Second)),
-		chromedp.Evaluate(`(()=>{
+		chromedptest.EvalInto(`(()=>{
 const s=id=>getComputedStyle(document.getElementById(id));
 const probe=document.createElement('span');document.body.append(probe);
 probe.style.color='var(--color-text)';const text=getComputedStyle(probe).color;

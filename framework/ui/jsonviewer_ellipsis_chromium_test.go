@@ -9,6 +9,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core-ui/registry"
 	"github.com/DonaldMurillo/gofastr/framework/ui"
 	"github.com/DonaldMurillo/gofastr/framework/ui/theme"
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 )
 
 // EllipsizeStrings cuts a long string to one line in a narrow box, both
@@ -31,7 +32,7 @@ func TestJSONViewerEllipsizesRootAndMemberStrings(t *testing.T) {
 	srv := themeTestPageWithHead(t, head, body)
 	ctx := moduleTestCtxURL(t, srv.URL, chromedp.EmulateViewport(800, 600))
 	var got map[string]bool
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`(() => {
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(`(() => {
 		const cut = sel => { const s = document.querySelector(sel + ' .fui-json-viewer__str');
 			const cs = getComputedStyle(s);
 			return cs.textOverflow === 'ellipsis' && cs.whiteSpace === 'nowrap' && cs.overflowX === 'hidden' &&

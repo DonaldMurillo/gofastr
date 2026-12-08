@@ -1200,15 +1200,48 @@ func TestLive_FreezeAndGenerateGo(t *testing.T) {
 Stop after world_get confirms the app config, both entities, the home page, and navigation.`,
 		liveTimeout(),
 		3,
-		func() bool {
-			w := srv.world()
-			_, hasPosts := w.Entities["posts"]
-			_, hasCategories := w.Entities["categories"]
-			_, hasHome := w.Pages["/"]
-			return hasPosts && hasCategories && hasHome && len(w.Nav) == 1 && w.App["name"] == "Live Forge"
-		},
+		func() bool { return liveForgeBuilt(srv.world()) },
 	)
-	w := srv.world()
+	checkLiveForgeWorld(t, srv.world())
+
+	renderLiveForge(t, srv)
+
+	appDir := freezeLiveForge(t, srv)
+
+	writeLiveGoMod(t, appDir)
+
+	gofastrPath := buildCurrentGofastr(t, srv)
+
+	appSpec := filepath.Join(appDir, "gofastr.yml")
+	validateCmd := exec.Command(gofastrPath, "validate", appSpec)
+	validateCmd.Dir = appDir
+	runLogged(t, validateCmd, "validate", "frozen app spec did not validate: %v")
+
+	genCmd := exec.Command(gofastrPath, "generate", "app", "gofastr.yml")
+	genCmd.Dir = appDir
+	runLogged(t, genCmd, "generate", "gofastr generate failed: %v")
+	checkGeneratedLiveForge(t, appDir)
+
+	build := exec.Command("go", "build", "./...")
+	build.Dir = appDir
+	build.Env = append(os.Environ(), "GOFLAGS=-mod=mod")
+	runLogged(t, build, "go-build-generated", "generated app did not compile: %v")
+	t.Logf("OMP/GLM-5.2 world froze, validated, generated, and compiled at %s", appDir)
+}
+
+// liveForgeBuilt reports whether w holds the Live Forge world: the app
+// config, both entities, the home page and its navigation.
+func liveForgeBuilt(w worldDump) bool {
+	_, hasPosts := w.Entities["posts"]
+	_, hasCategories := w.Entities["categories"]
+	_, hasHome := w.Pages["/"]
+	return hasPosts && hasCategories && hasHome && len(w.Nav) == 1 && w.App["name"] == "Live Forge"
+}
+
+// checkLiveForgeWorld stops the test, naming what is missing, unless w
+// is the built Live Forge world.
+func checkLiveForgeWorld(t *testing.T, w worldDump) {
+	t.Helper()
 	if _, ok := w.Entities["posts"]; !ok {
 		t.Fatalf("agent never built posts; world=%+v", w.Entities)
 	}
@@ -1221,24 +1254,28 @@ Stop after world_get confirms the app config, both entities, the home page, and 
 	if _, ok := w.Pages["/"]; !ok || len(w.Nav) != 1 {
 		t.Fatalf("agent never built the live home/navigation surface; pages=%+v nav=%+v", w.Pages, w.Nav)
 	}
+}
 
-	// Read pixels from the actual OMP-built world before graduation. The
-	// screenshot is intentionally retained under testdata for human review.
+// renderLiveForge renders the home page of the agent-built world in
+// the browser, checks its content survived hydration, and saves a
+// screenshot.
+func renderLiveForge(t *testing.T, srv *liveServer) {
+	t.Helper()
 	ctx := chromedptest.Context(t)
 	var shot []byte
 	var renderedBody string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.EmulateViewport(1280, 900),
 		chromedp.Navigate(srv.URL+"/"),
-		chromedp.WaitVisible(`h1`, chromedp.ByQuery),
+		chromedp.WaitVisible(chromedp.CSS(`h1`)),
 		// Widget chrome is SSR-inlined from the server's initial empty world;
 		// hydration must replace it with the current journal/snapshot state.
-		chromedp.WaitVisible(`.kiln-msg-user`, chromedp.ByQuery),
-		chromedp.Poll(`document.querySelector('.kiln-panel-snapshot')?.textContent.includes('2 entities')`, nil,
+		chromedp.WaitVisible(chromedp.CSS(`.kiln-msg-user`)),
+		chromedp.Poll[chromedp.Void](`document.querySelector('.kiln-panel-snapshot')?.textContent.includes('2 entities')`,
 			chromedp.WithPollingInterval(100*time.Millisecond)),
-		chromedp.Text(`body`, &renderedBody, chromedp.ByQuery),
-		chromedp.Evaluate(`window.scrollTo(0, 0)`, nil),
-		chromedp.FullScreenshot(&shot, 90),
+		chromedptest.Into(&renderedBody, chromedp.Text(chromedp.CSS(`body`))),
+		chromedp.Evaluate[chromedp.Void](`window.scrollTo(0, 0)`),
+		chromedptest.Into(&shot, chromedp.FullScreenshot(90)),
 	); err != nil {
 		t.Fatalf("render OMP-built page: %v", err)
 	}
@@ -1246,24 +1283,30 @@ Stop after world_get confirms the app config, both entities, the home page, and 
 		t.Fatalf("hydrated OMP-built page lost its screen content: %.800s", renderedBody)
 	}
 	saveShot(t, "09_live_omp_forge_desktop", shot)
+}
 
-	// Freeze into the future app root. A go.mod beside the app spec lets both
-	// validate and generation prove module-path consistency.
+// freezeLiveForge freezes the session journal into the future app root
+// and returns it.
+func freezeLiveForge(t *testing.T, srv *liveServer) string {
+	t.Helper()
 	appDir := filepath.Join(srv.Dir, "app")
 	freezeCmd := exec.Command(kilnBin(t), "freeze",
 		"--journal", filepath.Join(srv.Dir, ".kiln.session.jsonl"),
 		"--dir", appDir)
-	freezeCmd.Stdout = newLogPipe(t, "freeze")
-	freezeCmd.Stderr = newLogPipe(t, "freeze")
-	if err := freezeCmd.Run(); err != nil {
-		t.Fatalf("kiln freeze failed: %v", err)
-	}
+	runLogged(t, freezeCmd, "freeze", "kiln freeze failed: %v")
 	for _, name := range []string{"gofastr.yml", "world.json"} {
 		if _, err := os.Stat(filepath.Join(appDir, name)); err != nil {
 			t.Fatalf("freeze missing %s: %v", name, err)
 		}
 	}
+	return appDir
+}
 
+// writeLiveGoMod writes a go.mod beside the app spec, resolving gofastr
+// to this repository, so both validate and generation prove module-path
+// consistency.
+func writeLiveGoMod(t *testing.T, appDir string) {
+	t.Helper()
 	repoRoot, err := exec.Command("git", "rev-parse", "--show-toplevel").Output()
 	if err != nil {
 		t.Fatalf("git rev-parse: %v", err)
@@ -1275,37 +1318,27 @@ Stop after world_get confirms the app config, both entities, the home page, and 
 	if err := os.WriteFile(filepath.Join(appDir, "go.mod"), []byte(goMod), 0o644); err != nil {
 		t.Fatalf("write generated-app go.mod: %v", err)
 	}
+}
 
-	// Always build the CLI from this worktree; an installed older gofastr must
-	// never make a parity test pass or fail for the wrong version.
+// buildCurrentGofastr builds the CLI from this worktree; an installed
+// older gofastr must never make a parity test pass or fail for the
+// wrong version.
+func buildCurrentGofastr(t *testing.T, srv *liveServer) string {
+	t.Helper()
 	gofastrPath := filepath.Join(srv.Dir, "gofastr")
 	if os.PathSeparator == '\\' {
 		gofastrPath += ".exe"
 	}
 	cliBuild := exec.Command("go", "build", "-o", gofastrPath,
 		"github.com/DonaldMurillo/gofastr/cmd/gofastr")
-	cliBuild.Stdout = newLogPipe(t, "go-build-gofastr")
-	cliBuild.Stderr = newLogPipe(t, "go-build-gofastr")
-	if err := cliBuild.Run(); err != nil {
-		t.Fatalf("build current gofastr: %v", err)
-	}
+	runLogged(t, cliBuild, "go-build-gofastr", "build current gofastr: %v")
+	return gofastrPath
+}
 
-	appSpec := filepath.Join(appDir, "gofastr.yml")
-	validateCmd := exec.Command(gofastrPath, "validate", appSpec)
-	validateCmd.Dir = appDir
-	validateCmd.Stdout = newLogPipe(t, "validate")
-	validateCmd.Stderr = newLogPipe(t, "validate")
-	if err := validateCmd.Run(); err != nil {
-		t.Fatalf("frozen app spec did not validate: %v", err)
-	}
-
-	genCmd := exec.Command(gofastrPath, "generate", "app", "gofastr.yml")
-	genCmd.Dir = appDir
-	genCmd.Stdout = newLogPipe(t, "generate")
-	genCmd.Stderr = newLogPipe(t, "generate")
-	if err := genCmd.Run(); err != nil {
-		t.Fatalf("gofastr generate failed: %v", err)
-	}
+// checkGeneratedLiveForge checks gofastr generated every expected file
+// and that posts.go carries the entity's fields.
+func checkGeneratedLiveForge(t *testing.T, appDir string) {
+	t.Helper()
 	for _, want := range []string{
 		"main.go", "app.go", "stubs.go", filepath.Join("entities", "posts.go"),
 		filepath.Join("entities", "categories.go"), filepath.Join("entities", "register.go"),
@@ -1325,16 +1358,17 @@ Stop after world_get confirms the app config, both entities, the home page, and 
 			t.Errorf("posts.go missing %q: %.800s", want, postsBody)
 		}
 	}
+}
 
-	build := exec.Command("go", "build", "./...")
-	build.Dir = appDir
-	build.Env = append(os.Environ(), "GOFLAGS=-mod=mod")
-	build.Stdout = newLogPipe(t, "go-build-generated")
-	build.Stderr = newLogPipe(t, "go-build-generated")
-	if err := build.Run(); err != nil {
-		t.Fatalf("generated app did not compile: %v", err)
+// runLogged runs cmd with its output logged under label and stops the
+// test with msg, a format taking the error, on a failure.
+func runLogged(t *testing.T, cmd *exec.Cmd, label, msg string) {
+	t.Helper()
+	cmd.Stdout = newLogPipe(t, label)
+	cmd.Stderr = newLogPipe(t, label)
+	if err := cmd.Run(); err != nil {
+		t.Fatalf(msg, err)
 	}
-	t.Logf("OMP/GLM-5.2 world froze, validated, generated, and compiled at %s", appDir)
 }
 
 // --- world dump helper ----------------------------------------------

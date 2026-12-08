@@ -73,20 +73,20 @@ func TestSignalControlsWorkInWidget(t *testing.T) {
 	ctx := chromedptest.Context(t)
 	var count, tab string
 	var on bool
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/"),
-		chromedp.WaitVisible(`#open`, chromedp.ByID),
-		chromedp.Poll(`typeof __gofastr.loadModule === 'function'`, nil),
-		chromedp.Click(`#open`, chromedp.ByID),
-		chromedp.Poll(shown, nil, chromedp.WithPollingTimeout(5*time.Second)),
-		chromedp.Click(`#inc`, chromedp.ByID),
-		chromedp.Click(`#inc`, chromedp.ByID),
-		chromedp.Click(`#set`, chromedp.ByID),
-		chromedp.Click(`#toggle`, chromedp.ByID),
+		chromedp.WaitVisible(chromedp.ID(`open`)),
+		chromedp.Poll[chromedp.Void](`typeof __gofastr.loadModule === 'function'`),
+		chromedp.Click(chromedp.ID(`open`)),
+		chromedp.Poll[chromedp.Void](shown, chromedp.WithPollingTimeout(5*time.Second)),
+		chromedp.Click(chromedp.ID(`inc`)),
+		chromedp.Click(chromedp.ID(`inc`)),
+		chromedp.Click(chromedp.ID(`set`)),
+		chromedp.Click(chromedp.ID(`toggle`)),
 		chromedp.Sleep(200*time.Millisecond),
-		chromedp.Text(`#count`, &count, chromedp.ByID),
-		chromedp.Evaluate(`String(__gofastr.getSignal('tab'))`, &tab),
-		chromedp.Evaluate(`__gofastr.getSignal('on') === true`, &on),
+		chromedptest.Into(&count, chromedp.Text(chromedp.ID(`count`))),
+		chromedptest.EvalInto(`String(__gofastr.getSignal('tab'))`, &tab),
+		chromedptest.EvalInto(`__gofastr.getSignal('on') === true`, &on),
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -100,10 +100,10 @@ func TestSignalControlsWorkInWidget(t *testing.T) {
 		t.Error("a signal-toggle click in a widget did not flip the signal")
 	}
 
-	if err := chromedp.Run(ctx,
-		chromedp.Click(`#both`, chromedp.ByID),
+	if err := chromedp.Do(ctx,
+		chromedp.Click(chromedp.ID(`both`)),
 		chromedp.Sleep(400*time.Millisecond),
-		chromedp.Evaluate(`String(__gofastr.getSignal('tab'))`, &tab),
+		chromedptest.EvalInto(`String(__gofastr.getSignal('tab'))`, &tab),
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -114,9 +114,9 @@ func TestSignalControlsWorkInWidget(t *testing.T) {
 		t.Errorf("a signal-and-rpc node in a widget sent %d requests, want 0 (the signal wins)", n)
 	}
 
-	if err := chromedp.Run(ctx,
-		chromedp.Click(`#act`, chromedp.ByID),
-		chromedp.Poll(`true`, nil),
+	if err := chromedp.Do(ctx,
+		chromedp.Click(chromedp.ID(`act`)),
+		chromedp.Poll[chromedp.Void](`true`),
 		chromedp.Sleep(400*time.Millisecond),
 	); err != nil {
 		t.Fatal(err)

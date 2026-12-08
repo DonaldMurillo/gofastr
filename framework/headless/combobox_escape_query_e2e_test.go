@@ -3,6 +3,7 @@ package headless
 import (
 	"testing"
 
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 	"github.com/chromedp/chromedp"
 )
 
@@ -16,16 +17,16 @@ func TestComboboxClearStaysClosed(t *testing.T) {
 	}
 	for _, query := range []string{"jun", "map"} {
 		var closed bool
-		if err := chromedp.Run(ctx,
-			chromedp.Click(`#clear`, chromedp.ByID),
-			chromedp.SendKeys(`#clear`, query, chromedp.ByID),
-			chromedp.Evaluate(`(() => {
+		if err := chromedp.Do(ctx,
+			chromedp.Click(chromedp.ID(`clear`)),
+			chromedp.SendKeys(chromedp.ID(`clear`), query),
+			chromedp.Evaluate[chromedp.Void](`(() => {
 				const input = document.getElementById('clear');
 				window.clears = 0;
 				input.addEventListener('input', () => window.clears++, {once: true});
 				for (const count of [1, 2]) input.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true, cancelable: true}));
-			})()`, nil),
-			chromedp.Evaluate(`document.getElementById('clear').value === '' && document.getElementById('clear').getAttribute('aria-expanded') === 'false' && !document.getElementById('clear').getAttribute('aria-activedescendant') && document.getElementById('clear-listbox').hidden && window.clears === 1`, &closed),
+			})()`),
+			chromedptest.EvalInto(`document.getElementById('clear').value === '' && document.getElementById('clear').getAttribute('aria-expanded') === 'false' && !document.getElementById('clear').getAttribute('aria-activedescendant') && document.getElementById('clear-listbox').hidden && window.clears === 1`, &closed),
 		); err != nil {
 			t.Fatal(err)
 		}

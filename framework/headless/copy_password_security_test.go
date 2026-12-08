@@ -3,6 +3,7 @@ package headless
 import (
 	"testing"
 
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 	"github.com/chromedp/chromedp"
 )
 
@@ -16,7 +17,7 @@ func TestCopySkipsRevealedPassword(t *testing.T) {
 		Type   string
 		Writes int
 	}
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`(() => {
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(`(() => {
 		let writes = 0;
 		Object.defineProperty(navigator, 'clipboard', {value: {writeText: () => { writes++; return Promise.resolve(); }}});
 		const input = document.getElementById('code');

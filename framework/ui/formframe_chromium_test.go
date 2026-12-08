@@ -16,6 +16,7 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/ui/theme"
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 )
 
 // formFramePage is one record form drawn through the frame, wrapped in
@@ -86,7 +87,7 @@ func TestFormFrameSideDropsUnderOnItsOwnWidth(t *testing.T) {
 			chromedp.WSURLReadTimeout(90*time.Second),
 			chromedp.NoSandbox, chromedp.WindowSize(1400, 900))...)
 	defer cancelAlloc()
-	ctx, cancel := chromedp.NewContext(allocCtx, chromedp.WithBrowserOption(chromedp.WithDialTimeout(90*time.Second)))
+	ctx, cancel := chromedp.NewContext(allocCtx)
 	defer cancel()
 	ctx, cancelTimeout := context.WithTimeout(ctx, 60*time.Second)
 	defer cancelTimeout()
@@ -96,7 +97,7 @@ func TestFormFrameSideDropsUnderOnItsOwnWidth(t *testing.T) {
 			MainL, MainR, MainT, SideL, SideT, SideW, FrameW float64
 		}
 	}
-	if err := chromedp.Run(ctx, chromedp.Navigate(srv.URL), chromedp.Evaluate(probe, &got)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Navigate(srv.URL), chromedptest.EvalInto(probe, &got)); err != nil {
 		t.Fatal(err)
 	}
 
@@ -149,9 +150,9 @@ func formFrameShots(t *testing.T, ctx context.Context, url string) {
 		{"dark", "formframe-dark.png"},
 	} {
 		var buf []byte
-		if err := chromedp.Run(ctx,
-			chromedp.Evaluate(`document.documentElement.setAttribute('data-color-scheme', '`+tc.scheme+`')`, nil),
-			chromedp.FullScreenshot(&buf, 90),
+		if err := chromedp.Do(ctx,
+			chromedp.Evaluate[chromedp.Void](`document.documentElement.setAttribute('data-color-scheme', '`+tc.scheme+`')`),
+			chromedptest.Into(&buf, chromedp.FullScreenshot(90)),
 		); err != nil {
 			t.Fatal(err)
 		}

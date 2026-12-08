@@ -12,6 +12,7 @@ import (
 	"github.com/chromedp/chromedp"
 
 	"github.com/DonaldMurillo/gofastr/core/render"
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 )
 
 // A link inside the open drawer navigates client-side to a page
@@ -31,17 +32,17 @@ func TestE2E_PaneDrawerNavigationReleasesScrollLock(t *testing.T) {
 		})
 	})
 	ctx := behaviorBrowserCtx(t)
-	if err := chromedp.Run(ctx,
-		emulation.SetDeviceMetricsOverride(400, 800, 1, false),
+	if err := chromedp.Do(ctx,
+		chromedptest.Send(emulation.SetDeviceMetricsOverride, emulation.SetDeviceMetricsOverrideParams{Width: 400, Height: 800, DeviceScaleFactor: 1, Mobile: false}),
 		chromedp.Navigate(b.srv.URL+"/"),
-		chromedp.WaitVisible(`#ready`, chromedp.ByID),
+		chromedp.WaitVisible(chromedp.ID(`ready`)),
 	); err != nil {
 		t.Fatal(err)
 	}
 	if !pollTrue(ctx, `document.documentElement.style.overflow === 'hidden' && document.getElementById('ph').getAttribute('data-hui-pane-mode') === 'overlay'`) {
 		t.Fatal("the open pane never became the scroll-locking drawer at phone width")
 	}
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`window.__stay = 1`, nil), chromedp.Click(`#away`, chromedp.ByID)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`window.__stay = 1`), chromedp.Click(chromedp.ID(`away`))); err != nil {
 		t.Fatal(err)
 	}
 	if !pollTrue(ctx, `location.pathname === "/away" && !!document.getElementById("arrived") && window.__stay === 1`) {
@@ -71,10 +72,10 @@ func TestE2E_PaneDrawerInKeptChromeKeepsItsLock(t *testing.T) {
 		})
 	})
 	ctx := behaviorBrowserCtx(t)
-	if err := chromedp.Run(ctx,
-		emulation.SetDeviceMetricsOverride(400, 800, 1, false),
+	if err := chromedp.Do(ctx,
+		chromedptest.Send(emulation.SetDeviceMetricsOverride, emulation.SetDeviceMetricsOverrideParams{Width: 400, Height: 800, DeviceScaleFactor: 1, Mobile: false}),
 		chromedp.Navigate(b.srv.URL+"/p1"),
-		chromedp.WaitVisible(`#ready`, chromedp.ByID),
+		chromedp.WaitVisible(chromedp.ID(`ready`)),
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -83,7 +84,7 @@ func TestE2E_PaneDrawerInKeptChromeKeepsItsLock(t *testing.T) {
 	}
 	// The drawer's scrim covers the page link: the navigation is the
 	// router's, driven the way a link inside the drawer would drive it.
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`window.__stay = 1; window.__ph = document.getElementById('ph'); window.__gofastr.navigate('/p2')`, nil)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`window.__stay = 1; window.__ph = document.getElementById('ph'); window.__gofastr.navigate('/p2')`)); err != nil {
 		t.Fatal(err)
 	}
 	if !pollTrue(ctx, `!!document.getElementById('arrived') && window.__stay === 1 && document.getElementById('ph') === window.__ph`) {

@@ -52,13 +52,13 @@ func TestE2E_DocDirFollowsNavigation(t *testing.T) {
 	)
 	dirIs := func(want string) bool {
 		var ok bool
-		_ = chromedp.Run(ctx, chromedp.Poll(`document.documentElement.dir === '`+want+`'`, &ok,
+		_ = chromedp.Do(ctx, chromedptest.PollInto(`document.documentElement.dir === '`+want+`'`, &ok,
 			chromedp.WithPollingTimeout(10*time.Second)))
 		return ok
 	}
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/"),
-		chromedp.WaitVisible(`#goAr`, chromedp.ByID),
+		chromedp.WaitVisible(chromedp.ID(`goAr`)),
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -76,16 +76,16 @@ func TestE2E_DocDirFollowsNavigation(t *testing.T) {
 		{"#goEn", "EN", "ltr", "en"},
 	} {
 		var ok bool
-		if err := chromedp.Run(ctx,
-			chromedp.Click(step.link, chromedp.ByID),
-			chromedp.Poll(`document.getElementById('mk-`+step.marker+`') !== null && document.documentElement.lang === '`+step.lang+`'`, &ok,
+		if err := chromedp.Do(ctx,
+			chromedp.Click(chromedp.ID(step.link)),
+			chromedptest.PollInto(`document.getElementById('mk-`+step.marker+`') !== null && document.documentElement.lang === '`+step.lang+`'`, &ok,
 				chromedp.WithPollingTimeout(15*time.Second)),
 		); err != nil {
 			t.Fatalf("click %s: %v", step.link, err)
 		}
 		if !dirIs(step.dir) {
 			var got string
-			_ = chromedp.Run(ctx, chromedp.Evaluate(`document.documentElement.dir + ' ' + document.documentElement.lang + ' ' + JSON.stringify([...document.querySelectorAll('[data-cui-lang]')].map(e => e.tagName + ':' + e.getAttribute('data-cui-lang') + ':' + e.getAttribute('data-cui-dir'))) + ' ' + JSON.stringify(window.__gofastr.loadedModules)`, &got))
+			_ = chromedp.Do(ctx, chromedptest.EvalInto(`document.documentElement.dir + ' ' + document.documentElement.lang + ' ' + JSON.stringify([...document.querySelectorAll('[data-cui-lang]')].map(e => e.tagName + ':' + e.getAttribute('data-cui-lang') + ':' + e.getAttribute('data-cui-dir'))) + ' ' + JSON.stringify(window.__gofastr.loadedModules)`, &got))
 			t.Fatalf("after %s the document is dir=%q, want %s", step.link, got, step.dir)
 		}
 	}

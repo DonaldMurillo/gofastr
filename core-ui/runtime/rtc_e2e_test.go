@@ -24,6 +24,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/chromedp/cdproto/cdp"
 	"github.com/chromedp/cdproto/page"
 	"github.com/chromedp/chromedp"
 
@@ -537,7 +538,7 @@ func rtcTab(t *testing.T, browser context.Context, url string) context.Context {
 	t.Helper()
 	ctx, cancel := chromedp.NewContext(browser)
 	t.Cleanup(cancel)
-	if err := chromedp.Run(ctx, page.BringToFront(), chromedp.Navigate(url), chromedp.WaitVisible(`#ready`, chromedp.ByID)); err != nil {
+	if err := chromedp.Do(ctx, chromedptest.Send(page.BringToFront, cdp.Empty{}), chromedp.Navigate(url), chromedp.WaitVisible(chromedp.ID(`ready`))); err != nil {
 		t.Fatalf("tab %s: %v", url, err)
 	}
 	return ctx
@@ -545,10 +546,10 @@ func rtcTab(t *testing.T, browser context.Context, url string) context.Context {
 
 // rtcFront brings the tab to front, then runs the actions: two tabs on
 // one browser must never be driven concurrently (chromedp CI notes).
-func rtcFront(t *testing.T, ctx context.Context, acts ...chromedp.Action) {
+func rtcFront(t *testing.T, ctx context.Context, acts ...chromedp.Action[chromedp.Void]) {
 	t.Helper()
-	all := append([]chromedp.Action{page.BringToFront()}, acts...)
-	if err := chromedp.Run(ctx, all...); err != nil {
+	all := append([]chromedp.Action[chromedp.Void]{chromedptest.Send(page.BringToFront, cdp.Empty{})}, acts...)
+	if err := chromedp.Do(ctx, all...); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
 }
@@ -557,14 +558,14 @@ func rtcFront(t *testing.T, ctx context.Context, acts ...chromedp.Action) {
 func rtcEval(t *testing.T, ctx context.Context, expr string) string {
 	t.Helper()
 	var got string
-	rtcFront(t, ctx, chromedp.Evaluate(expr, &got))
+	rtcFront(t, ctx, chromedptest.EvalInto(expr, &got))
 	return got
 }
 
 // rtcPollTrue polls a boolean expression until it is true.
 func rtcPollTrue(t *testing.T, ctx context.Context, expr string, timeout time.Duration) {
 	t.Helper()
-	rtcFront(t, ctx, chromedp.Poll(expr, nil,
+	rtcFront(t, ctx, chromedp.Poll[chromedp.Void](expr,
 		chromedp.WithPollingTimeout(timeout), chromedp.WithPollingInterval(200*time.Millisecond)))
 }
 
@@ -684,11 +685,11 @@ func TestRTCMediaConnects(t *testing.T) {
 	rtcPollTrue(t, env.a, `!!(window.__room && window.__room.peers.size === 1)`, 10*time.Second)
 	rtcPollTrue(t, env.b, `!!(window.__room && window.__room.peers.size === 1)`, 10*time.Second)
 
-	rtcFront(t, env.a, chromedp.Evaluate(`navigator.mediaDevices.getUserMedia({ video: true, audio: false }).then((s) => {
+	rtcFront(t, env.a, chromedp.Evaluate[chromedp.Void](`navigator.mediaDevices.getUserMedia({ video: true, audio: false }).then((s) => {
       window.__stream = s;
       window.__room.addTrack(s.getVideoTracks()[0], s);
       window.__added = true;
-    }, (e) => { window.__mediaErr = String(e); })`, nil))
+    }, (e) => { window.__mediaErr = String(e); })`))
 	rtcPollTrue(t, env.a, `!!(window.__added === true || window.__mediaErr)`, 15*time.Second)
 	if e := rtcEval(t, env.a, `String(window.__mediaErr || '')`); e != "" {
 		t.Fatalf("getUserMedia failed on tab A: %s", e)
@@ -706,13 +707,13 @@ func TestRTCChannelRoundTrip(t *testing.T) {
 	rtcPollTrue(t, env.a, `window.__rtc.chanOpen.some((c) => c.startsWith('bravo:chat:'))`, 15*time.Second)
 	rtcPollTrue(t, env.b, `window.__rtc.chanOpen.some((c) => c.startsWith('alpha:chat:'))`, 15*time.Second)
 
-	rtcFront(t, env.a, chromedp.Evaluate(`window.__sent = window.__room.send('chat', 'a2b')`, nil))
+	rtcFront(t, env.a, chromedp.Evaluate[chromedp.Void](`window.__sent = window.__room.send('chat', 'a2b')`))
 	rtcPollTrue(t, env.b, `window.__rtc.chanMsgs.indexOf('alpha:chat:a2b') >= 0`, 10*time.Second)
 	if got := rtcEval(t, env.a, `String(window.__sent)`); got != "1" {
 		t.Fatalf("send on tab A returned %s, want 1 open channel", got)
 	}
 
-	rtcFront(t, env.b, chromedp.Evaluate(`window.__sent = window.__room.send('chat', 'b2a')`, nil))
+	rtcFront(t, env.b, chromedp.Evaluate[chromedp.Void](`window.__sent = window.__room.send('chat', 'b2a')`))
 	rtcPollTrue(t, env.a, `window.__rtc.chanMsgs.indexOf('bravo:chat:b2a') >= 0`, 10*time.Second)
 	if got := rtcEval(t, env.b, `String(window.__sent)`); got != "1" {
 		t.Fatalf("send on tab B returned %s, want 1 open channel", got)
@@ -726,7 +727,7 @@ func TestRTCStatusPropagates(t *testing.T) {
 	rtcPollTrue(t, env.a, `!!(window.__room && window.__room.peers.size === 1)`, 10*time.Second)
 	rtcPollTrue(t, env.b, `!!(window.__room && window.__room.peers.size === 1)`, 10*time.Second)
 
-	rtcFront(t, env.a, chromedp.Evaluate(`window.__room.setStatus({ muted: true })`, nil))
+	rtcFront(t, env.a, chromedp.Evaluate[chromedp.Void](`window.__room.setStatus({ muted: true })`))
 	rtcPollTrue(t, env.b, `window.__rtc.statuses.length > 0`, 10*time.Second)
 	if got := rtcEval(t, env.b, `JSON.stringify(window.__rtc.statuses[window.__rtc.statuses.length - 1])`); got != `{"id":"alpha","status":{"muted":true}}` {
 		t.Fatalf("tab B last status = %s, want the exact document tab A set", got)
@@ -745,9 +746,9 @@ func TestRTCReconnectKeepsConnectedPeer(t *testing.T) {
 	rtcPollTrue(t, env.b, `window.__rtc.chanOpen.some((c) => c.startsWith('alpha:chat:'))`, 15*time.Second)
 
 	// Baseline before the kill: the pc object and the offer count.
-	rtcFront(t, env.a, chromedp.Evaluate(`window.__pcB = window.__room.peers.get('bravo').pc;
+	rtcFront(t, env.a, chromedp.Evaluate[chromedp.Void](`window.__pcB = window.__room.peers.get('bravo').pc;
       window.__offers0 = window.__rtc.offers;
-      window.__gen0 = window.__room.status.generation;`, nil))
+      window.__gen0 = window.__room.status.generation;`))
 
 	if !env.room.kill("alpha") {
 		t.Fatal("no alpha socket to kill")
@@ -765,9 +766,9 @@ func TestRTCReconnectKeepsConnectedPeer(t *testing.T) {
 	// them on the live pc: chat has to work both ways after the
 	// reconnect, not only video.
 	rtcPollTrue(t, env.a, `!!(window.__room.peers.get('bravo').channels.chat && window.__room.peers.get('bravo').channels.chat.readyState === 'open')`, 15*time.Second)
-	rtcFront(t, env.b, chromedp.Evaluate(`window.__room.send('chat', 'after-reconnect-b2a')`, nil))
+	rtcFront(t, env.b, chromedp.Evaluate[chromedp.Void](`window.__room.send('chat', 'after-reconnect-b2a')`))
 	rtcPollTrue(t, env.a, `window.__rtc.chanMsgs.indexOf('bravo:chat:after-reconnect-b2a') >= 0`, 10*time.Second)
-	rtcFront(t, env.a, chromedp.Evaluate(`window.__sent = window.__room.send('chat', 'after-reconnect-a2b')`, nil))
+	rtcFront(t, env.a, chromedp.Evaluate[chromedp.Void](`window.__sent = window.__room.send('chat', 'after-reconnect-a2b')`))
 	rtcPollTrue(t, env.b, `window.__rtc.chanMsgs.indexOf('alpha:chat:after-reconnect-a2b') >= 0`, 10*time.Second)
 	if got := rtcEval(t, env.a, `String(window.__sent)`); got != "1" {
 		t.Fatalf("send after reconnect returned %s, want 1 open channel", got)
@@ -782,7 +783,7 @@ func TestRTCCloseRemovesPeer(t *testing.T) {
 	rtcPollTrue(t, env.a, `!!(window.__room && window.__room.peers.size === 1)`, 10*time.Second)
 	rtcPollTrue(t, env.b, `!!(window.__room && window.__room.peers.size === 1)`, 10*time.Second)
 
-	rtcFront(t, env.b, chromedp.Evaluate(`window.__room.close()`, nil))
+	rtcFront(t, env.b, chromedp.Evaluate[chromedp.Void](`window.__room.close()`))
 	rtcPollTrue(t, env.a, `!!(window.__rtc.leaves.indexOf('bravo') >= 0 && window.__room.peers.size === 0)`, 10*time.Second)
 	rtcPollTrue(t, env.b, `window.__rtc.phases.indexOf('closed:stop') >= 0`, 10*time.Second)
 }
@@ -799,11 +800,11 @@ func TestRTCNothingSensitiveLogged(t *testing.T) {
 	rtcPollTrue(t, env.a, `window.__rtc.chanOpen.some((c) => c.startsWith('bravo:chat:'))`, 15*time.Second)
 	rtcPollTrue(t, env.b, `window.__rtc.chanOpen.some((c) => c.startsWith('alpha:chat:'))`, 15*time.Second)
 
-	rtcFront(t, env.a, chromedp.Evaluate(`(() => {
+	rtcFront(t, env.a, chromedp.Evaluate[chromedp.Void](`(() => {
       window.__rawReason = '';
       const k = new WebSocket('ws://' + location.host + '/kill-reason');
       k.onclose = (ev) => { window.__rawReason = ev.reason || '(none)'; };
-    })()`, nil))
+    })()`))
 	rtcPollTrue(t, env.a, `window.__rawReason.indexOf('PLANTED-CLOSE-REASON-7f3a') >= 0`, 10*time.Second)
 
 	// Kill A's room socket too, so close and reconnect traffic flows
@@ -836,10 +837,10 @@ func TestRTCRenegotiateBothSidesAtOnce(t *testing.T) {
 
 	for round := 1; round <= 2; round++ {
 		for _, ctx := range []context.Context{env.a, env.b} {
-			rtcFront(t, ctx, chromedp.Evaluate(fmt.Sprintf(`navigator.mediaDevices.getUserMedia({ video: true, audio: false }).then((s) => {
+			rtcFront(t, ctx, chromedp.Evaluate[chromedp.Void](fmt.Sprintf(`navigator.mediaDevices.getUserMedia({ video: true, audio: false }).then((s) => {
       window.__room.addTrack(s.getVideoTracks()[0], s);
       window.__added%d = true;
-    }, (e) => { window.__mediaErr = String(e); })`, round), nil))
+    }, (e) => { window.__mediaErr = String(e); })`, round)))
 		}
 		for _, ctx := range []context.Context{env.a, env.b} {
 			rtcPollTrue(t, ctx, fmt.Sprintf(`!!(window.__added%d === true || window.__mediaErr)`, round), 15*time.Second)
@@ -867,10 +868,10 @@ func TestRTCNewerPeerBroadcastsToSilentOlder(t *testing.T) {
 	rtcPollTrue(t, env.a, `!!(window.__room && window.__room.status.phase === 'hydrated' && window.__room.peers.size === 1)`, 10*time.Second)
 	rtcPollTrue(t, env.b, `!!(window.__room && window.__room.status.phase === 'hydrated' && window.__room.peers.size === 1)`, 10*time.Second)
 
-	rtcFront(t, env.b, chromedp.Evaluate(`navigator.mediaDevices.getUserMedia({ video: true, audio: false }).then((s) => {
+	rtcFront(t, env.b, chromedp.Evaluate[chromedp.Void](`navigator.mediaDevices.getUserMedia({ video: true, audio: false }).then((s) => {
       window.__room.addTrack(s.getVideoTracks()[0], s);
       window.__added = true;
-    }, (e) => { window.__mediaErr = String(e); })`, nil))
+    }, (e) => { window.__mediaErr = String(e); })`))
 	rtcPollTrue(t, env.b, `!!(window.__added === true || window.__mediaErr)`, 15*time.Second)
 	if e := rtcEval(t, env.b, `String(window.__mediaErr || '')`); e != "" {
 		t.Fatalf("getUserMedia failed on tab B: %s", e)
@@ -892,7 +893,7 @@ func TestRTCUnreliableChannelOpens(t *testing.T) {
 	rtcPollTrue(t, env.a, `window.__rtc.chanOpen.indexOf('bravo:pose:unordered:0') >= 0 && window.__rtc.chanOpen.some((c) => c.startsWith('bravo:chat:ordered:'))`, 15*time.Second)
 	rtcPollTrue(t, env.b, `window.__rtc.chanOpen.indexOf('alpha:pose:unordered:0') >= 0 && window.__rtc.chanOpen.some((c) => c.startsWith('alpha:chat:ordered:'))`, 15*time.Second)
 
-	rtcFront(t, env.a, chromedp.Evaluate(`window.__sent = window.__room.send('pose', JSON.stringify({ alpha: 1 }))`, nil))
+	rtcFront(t, env.a, chromedp.Evaluate[chromedp.Void](`window.__sent = window.__room.send('pose', JSON.stringify({ alpha: 1 }))`))
 	rtcPollTrue(t, env.b, `window.__rtc.chanMsgs.indexOf('alpha:pose:{"alpha":1}') >= 0`, 10*time.Second)
 	if got := rtcEval(t, env.a, `String(window.__sent)`); got != "1" {
 		t.Fatalf("send on the pose channel returned %s, want 1", got)
@@ -917,8 +918,8 @@ func TestRTCFirstOfferGlareConverges(t *testing.T) {
 	rtcPollTrue(t, env.a, `window.__rtc.states.indexOf('bravo:connected') >= 0`, 15*time.Second)
 	rtcPollTrue(t, env.b, `window.__rtc.states.indexOf('alpha:connected') >= 0`, 15*time.Second)
 
-	rtcFront(t, env.a, chromedp.Evaluate(`window.__offersA = window.__rtc.offers`, nil))
-	rtcFront(t, env.b, chromedp.Evaluate(`window.__offersB = window.__rtc.offers`, nil))
+	rtcFront(t, env.a, chromedp.Evaluate[chromedp.Void](`window.__offersA = window.__rtc.offers`))
+	rtcFront(t, env.b, chromedp.Evaluate[chromedp.Void](`window.__offersB = window.__rtc.offers`))
 	time.Sleep(3 * time.Second)
 	if got := rtcEval(t, env.a, `String(window.__rtc.offers - window.__offersA)`); got != "0" {
 		t.Fatalf("alpha sent %s offers after settling, want 0 (offer loop)", got)
@@ -929,7 +930,7 @@ func TestRTCFirstOfferGlareConverges(t *testing.T) {
 	if got := rtcEval(t, env.b, `String(window.__rtc.offers)`); got == "0" {
 		t.Fatal("bravo never offered: the hold did not produce a crossing, the test proves nothing")
 	}
-	rtcFront(t, env.a, chromedp.Evaluate(`window.__sent = window.__room.send('chat', 'glare-ok')`, nil))
+	rtcFront(t, env.a, chromedp.Evaluate[chromedp.Void](`window.__sent = window.__room.send('chat', 'glare-ok')`))
 	rtcPollTrue(t, env.b, `window.__rtc.chanMsgs.indexOf('alpha:chat:glare-ok') >= 0`, 10*time.Second)
 }
 
@@ -940,7 +941,7 @@ func TestRTCDuplicateSnapshotHydratesOnce(t *testing.T) {
 	env := rtcSetup(t)
 	rtcPollTrue(t, env.a, `window.__rtc.phases.indexOf('hydrated') >= 0 && window.__room.peers.size === 1`, 10*time.Second)
 
-	rtcFront(t, env.a, chromedp.Evaluate(`window.__resnap = 'pending'; fetch('/resnap?peer=alpha').then((r) => { window.__resnap = String(r.status); })`, nil))
+	rtcFront(t, env.a, chromedp.Evaluate[chromedp.Void](`window.__resnap = 'pending'; fetch('/resnap?peer=alpha').then((r) => { window.__resnap = String(r.status); })`))
 	rtcPollTrue(t, env.a, `window.__resnap === '204'`, 10*time.Second)
 	time.Sleep(500 * time.Millisecond)
 	if got := rtcEval(t, env.a, `String(window.__rtc.phases.filter((p) => p === 'hydrated').length)`); got != "1" {
@@ -959,10 +960,10 @@ func TestRTCLateJoinerSeesStatus(t *testing.T) {
 	rtcPollTrue(t, env.a, `!!(window.__room && window.__room.peers.size === 1)`, 10*time.Second)
 	rtcPollTrue(t, env.b, `!!(window.__room && window.__room.peers.size === 1)`, 10*time.Second)
 
-	rtcFront(t, env.a, chromedp.Evaluate(`window.__room.setStatus({ muted: true })`, nil))
+	rtcFront(t, env.a, chromedp.Evaluate[chromedp.Void](`window.__room.setStatus({ muted: true })`))
 	rtcPollTrue(t, env.b, `window.__rtc.statuses.length > 0`, 10*time.Second)
 
-	rtcFront(t, env.b, chromedp.Reload(), chromedp.WaitVisible(`#ready`, chromedp.ByID))
+	rtcFront(t, env.b, chromedp.Reload(), chromedp.WaitVisible(chromedp.ID(`ready`)))
 	rtcPollTrue(t, env.b, `!!(window.__rtc && window.__rtc.booted === true && window.__room && window.__room.status.phase === 'hydrated')`, 15*time.Second)
 	rtcPollTrue(t, env.b, `window.__rtc.statuses.some((s) => s.id === 'alpha' && s.status && s.status.muted === true)`, 10*time.Second)
 }
@@ -990,10 +991,10 @@ func TestRTCOfferDuringPendingAnswer(t *testing.T) {
 
 	// Bravo adds a camera track: negotiationneeded fires, bravo offers,
 	// and the server releases [answer, offer] back to back to alpha.
-	rtcFront(t, env.b, chromedp.Evaluate(`navigator.mediaDevices.getUserMedia({ video: true, audio: false }).then((s) => {
+	rtcFront(t, env.b, chromedp.Evaluate[chromedp.Void](`navigator.mediaDevices.getUserMedia({ video: true, audio: false }).then((s) => {
       window.__room.addTrack(s.getVideoTracks()[0], s);
       window.__added = true;
-    }, (e) => { window.__mediaErr = String(e); })`, nil))
+    }, (e) => { window.__mediaErr = String(e); })`))
 	rtcPollTrue(t, env.b, `!!(window.__added === true || window.__mediaErr)`, 20*time.Second)
 	if e := rtcEval(t, env.b, `String(window.__mediaErr || '')`); e != "" {
 		t.Fatalf("getUserMedia failed on tab B: %s", e)
@@ -1025,7 +1026,7 @@ func TestRTCIceServersRefreshApplied(t *testing.T) {
 	rtcPollTrue(t, env.a, `!!(window.__room && window.__room.peers.get('bravo') && window.__room.peers.get('bravo').state === 'connected')`, 20*time.Second)
 
 	const fresh = "stun:refreshed.example:3478"
-	rtcFront(t, env.a, chromedp.Evaluate(`window.__push = 'pending'; fetch('/push-ice?peer=alpha&url=`+fresh+`').then((r) => { window.__push = String(r.status); })`, nil))
+	rtcFront(t, env.a, chromedp.Evaluate[chromedp.Void](`window.__push = 'pending'; fetch('/push-ice?peer=alpha&url=`+fresh+`').then((r) => { window.__push = String(r.status); })`))
 	rtcPollTrue(t, env.a, `window.__push === '204'`, 10*time.Second)
 
 	rtcPollTrue(t, env.a, `window.__rtc.cfgs.some((c) => c.indexOf('`+fresh+`') >= 0)`, 10*time.Second)
@@ -1077,25 +1078,25 @@ func TestRTCReplaceTrackKeepsTrackList(t *testing.T) {
 	env := rtcSetup(t)
 	rtcPollTrue(t, env.a, `window.__rtc.chanOpen.some((c) => c.startsWith('bravo:chat:'))`, 15*time.Second)
 
-	rtcFront(t, env.a, chromedp.Evaluate(`navigator.mediaDevices.getUserMedia({ video: true, audio: false }).then((s) => {
+	rtcFront(t, env.a, chromedp.Evaluate[chromedp.Void](`navigator.mediaDevices.getUserMedia({ video: true, audio: false }).then((s) => {
       window.__old = s.getVideoTracks()[0];
       window.__room.addTrack(window.__old, s);
       window.__added = true;
-    }, (e) => { window.__mediaErr = String(e); })`, nil))
+    }, (e) => { window.__mediaErr = String(e); })`))
 	rtcPollTrue(t, env.a, `!!(window.__added === true || window.__mediaErr)`, 20*time.Second)
 	if e := rtcEval(t, env.a, `String(window.__mediaErr || '')`); e != "" {
 		t.Fatalf("getUserMedia failed on tab A: %s", e)
 	}
 	rtcPollTrue(t, env.b, `window.__rtc.tracks.indexOf('alpha') >= 0`, 20*time.Second)
 
-	rtcFront(t, env.a, chromedp.Evaluate(`(() => {
+	rtcFront(t, env.a, chromedp.Evaluate[chromedp.Void](`(() => {
       window.__offers0 = window.__rtc.offers;
       window.__pcB = window.__room.peers.get('bravo').pc;
       const c = document.createElement('canvas'); c.width = 64; c.height = 64;
       c.getContext('2d').fillRect(0, 0, 64, 64);
       window.__new = c.captureStream(5).getVideoTracks()[0];
       Promise.resolve(window.__room.replaceTrack(window.__old, window.__new)).then(() => { window.__replaced = true; }, (e) => { window.__replaceErr = String(e); });
-    })()`, nil))
+    })()`))
 	rtcPollTrue(t, env.a, `!!(window.__replaced === true || window.__replaceErr)`, 10*time.Second)
 	if e := rtcEval(t, env.a, `String(window.__replaceErr || '')`); e != "" {
 		t.Fatalf("replaceTrack failed: %s", e)
@@ -1138,19 +1139,19 @@ func TestRTCReplaceTrackNullDropsEntry(t *testing.T) {
 	rtcPollTrue(t, env.a, `window.__rtc.chanOpen.some((c) => c.startsWith('bravo:chat:'))`, 20*time.Second)
 	rtcPollTrue(t, env.b, `window.__rtc.chanOpen.some((c) => c.startsWith('alpha:chat:'))`, 20*time.Second)
 
-	rtcFront(t, env.a, chromedp.Evaluate(`navigator.mediaDevices.getUserMedia({ video: true, audio: false }).then((s) => {
+	rtcFront(t, env.a, chromedp.Evaluate[chromedp.Void](`navigator.mediaDevices.getUserMedia({ video: true, audio: false }).then((s) => {
       window.__old = s.getVideoTracks()[0];
       window.__room.addTrack(window.__old, s);
       window.__added = true;
-    }, (e) => { window.__mediaErr = String(e); })`, nil))
+    }, (e) => { window.__mediaErr = String(e); })`))
 	rtcPollTrue(t, env.a, `!!(window.__added === true || window.__mediaErr)`, 20*time.Second)
 	if e := rtcEval(t, env.a, `String(window.__mediaErr || '')`); e != "" {
 		t.Fatalf("getUserMedia failed on tab A: %s", e)
 	}
 	rtcPollTrue(t, env.b, `window.__rtc.tracks.indexOf('alpha') >= 0`, 20*time.Second)
 
-	rtcFront(t, env.a, chromedp.Evaluate(`Promise.resolve(window.__room.replaceTrack(window.__old, null))
-      .then(() => { window.__nulled = true; }, (e) => { window.__nullErr = String(e); })`, nil))
+	rtcFront(t, env.a, chromedp.Evaluate[chromedp.Void](`Promise.resolve(window.__room.replaceTrack(window.__old, null))
+      .then(() => { window.__nulled = true; }, (e) => { window.__nullErr = String(e); })`))
 	rtcPollTrue(t, env.a, `!!(window.__nulled === true || window.__nullErr)`, 15*time.Second)
 	if e := rtcEval(t, env.a, `String(window.__nullErr || '')`); e != "" {
 		t.Fatalf("replaceTrack(old, null) rejected: %s", e)
@@ -1159,7 +1160,7 @@ func TestRTCReplaceTrackNullDropsEntry(t *testing.T) {
 		t.Fatal("no sender was cleared")
 	}
 
-	rtcFront(t, env.a, chromedp.Evaluate(`window.__pcB = window.__room.peers.get('bravo').pc;`, nil))
+	rtcFront(t, env.a, chromedp.Evaluate[chromedp.Void](`window.__pcB = window.__room.peers.get('bravo').pc;`))
 	if !env.room.kill("bravo") {
 		t.Fatal("no bravo socket to kill")
 	}
@@ -1184,22 +1185,22 @@ func TestRTCAsymmetricMidCallGlare(t *testing.T) {
 	rtcPollTrue(t, env.a, `window.__rtc.chanOpen.some((c) => c.startsWith('bravo:chat:'))`, 25*time.Second)
 	rtcPollTrue(t, env.b, `window.__rtc.chanOpen.some((c) => c.startsWith('alpha:chat:'))`, 25*time.Second)
 
-	rtcFront(t, env.a, chromedp.Evaluate(`navigator.mediaDevices.getUserMedia({ video: true, audio: false }).then((s) => {
+	rtcFront(t, env.a, chromedp.Evaluate[chromedp.Void](`navigator.mediaDevices.getUserMedia({ video: true, audio: false }).then((s) => {
       const c = document.createElement('canvas'); c.width = 64; c.height = 64;
       c.getContext('2d').fillRect(0, 0, 64, 64);
       window.__t1 = s.getVideoTracks()[0]; window.__s1 = s;
       window.__c = c.captureStream(5); window.__t2 = window.__c.getVideoTracks()[0];
       window.__armed = true;
-    }, (e) => { window.__mediaErr = String(e); })`, nil))
-	rtcFront(t, env.b, chromedp.Evaluate(`navigator.mediaDevices.getUserMedia({ video: true, audio: false }).then((s) => {
+    }, (e) => { window.__mediaErr = String(e); })`))
+	rtcFront(t, env.b, chromedp.Evaluate[chromedp.Void](`navigator.mediaDevices.getUserMedia({ video: true, audio: false }).then((s) => {
       window.__t1 = s.getVideoTracks()[0]; window.__s1 = s;
       window.__armed = true;
-    }, (e) => { window.__mediaErr = String(e); })`, nil))
+    }, (e) => { window.__mediaErr = String(e); })`))
 	rtcPollTrue(t, env.a, `!!(window.__armed === true || window.__mediaErr)`, 25*time.Second)
 	rtcPollTrue(t, env.b, `!!(window.__armed === true || window.__mediaErr)`, 25*time.Second)
 	fire := time.Now().Add(4 * time.Second).UnixMilli()
-	rtcFront(t, env.a, chromedp.Evaluate(fmt.Sprintf(`setTimeout(() => { window.__room.addTrack(window.__t1, window.__s1); window.__room.addTrack(window.__t2, window.__c); window.__fired = true; }, %d - Date.now())`, fire), nil))
-	rtcFront(t, env.b, chromedp.Evaluate(fmt.Sprintf(`setTimeout(() => { window.__room.addTrack(window.__t1, window.__s1); window.__fired = true; }, %d - Date.now())`, fire), nil))
+	rtcFront(t, env.a, chromedp.Evaluate[chromedp.Void](fmt.Sprintf(`setTimeout(() => { window.__room.addTrack(window.__t1, window.__s1); window.__room.addTrack(window.__t2, window.__c); window.__fired = true; }, %d - Date.now())`, fire)))
+	rtcFront(t, env.b, chromedp.Evaluate[chromedp.Void](fmt.Sprintf(`setTimeout(() => { window.__room.addTrack(window.__t1, window.__s1); window.__fired = true; }, %d - Date.now())`, fire)))
 	rtcPollTrue(t, env.a, `window.__fired === true`, 20*time.Second)
 	rtcPollTrue(t, env.b, `window.__fired === true`, 20*time.Second)
 
@@ -1225,7 +1226,7 @@ func TestRTCNewSelfIdRebuildsConnections(t *testing.T) {
 	env := rtcSetup(t, "&rotate=1", "")
 	rtcPollTrue(t, env.a, `window.__rtc.chanOpen.some((c) => c.startsWith('bravo:chat:'))`, 20*time.Second)
 	rtcPollTrue(t, env.b, `window.__rtc.chanOpen.some((c) => c.startsWith('alpha-1:chat:'))`, 20*time.Second)
-	rtcFront(t, env.a, chromedp.Evaluate(`window.__pcB = window.__room.peers.get('bravo').pc;`, nil))
+	rtcFront(t, env.a, chromedp.Evaluate[chromedp.Void](`window.__pcB = window.__room.peers.get('bravo').pc;`))
 
 	if !env.room.kill("alpha-1") {
 		t.Fatal("no alpha-1 socket to kill")
@@ -1234,8 +1235,8 @@ func TestRTCNewSelfIdRebuildsConnections(t *testing.T) {
 	rtcPollTrue(t, env.a, `(() => { const p = window.__room.peers.get('bravo'); return !!(p && p.pc && p.pc !== window.__pcB); })()`, 15*time.Second)
 
 	rtcPollTrue(t, env.b, `window.__rtc.chanOpen.some((c) => c.startsWith('alpha-2:chat:'))`, 30*time.Second)
-	rtcFront(t, env.b, chromedp.Evaluate(`window.__room.send('chat', 'b2a-rotated')`, nil))
+	rtcFront(t, env.b, chromedp.Evaluate[chromedp.Void](`window.__room.send('chat', 'b2a-rotated')`))
 	rtcPollTrue(t, env.a, `window.__rtc.chanMsgs.indexOf('bravo:chat:b2a-rotated') >= 0`, 15*time.Second)
-	rtcFront(t, env.a, chromedp.Evaluate(`window.__sent = window.__room.send('chat', 'a2b-rotated')`, nil))
+	rtcFront(t, env.a, chromedp.Evaluate[chromedp.Void](`window.__sent = window.__room.send('chat', 'a2b-rotated')`))
 	rtcPollTrue(t, env.b, `window.__rtc.chanMsgs.indexOf('alpha-2:chat:a2b-rotated') >= 0`, 15*time.Second)
 }

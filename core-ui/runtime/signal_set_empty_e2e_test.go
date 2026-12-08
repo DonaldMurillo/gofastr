@@ -26,19 +26,19 @@ func TestSignalSetBareNameSetsEmptyString(t *testing.T) {
 			Text  string `json:"text"`
 			Value any    `json:"value"`
 		}
-		if err := chromedp.Run(ctx, chromedp.Evaluate(`({text: document.getElementById('out').textContent, value: window.__gofastr.getSignal('draft')})`, &got)); err != nil {
+		if err := chromedp.Do(ctx, chromedptest.EvalInto(`({text: document.getElementById('out').textContent, value: window.__gofastr.getSignal('draft')})`, &got)); err != nil {
 			t.Fatalf("%s: %v", what, err)
 		}
 		return got.Text, got.Value
 	}
 	click := func(id string) {
 		t.Helper()
-		if err := chromedp.Run(ctx, chromedp.Click(`#`+id, chromedp.ByQuery), chromedp.Sleep(100*time.Millisecond)); err != nil {
+		if err := chromedp.Do(ctx, chromedp.Click(chromedp.CSS(`#`+id)), chromedp.Sleep(100*time.Millisecond)); err != nil {
 			t.Fatalf("click %s: %v", id, err)
 		}
 	}
-	if err := chromedp.Run(ctx, chromedp.Navigate(srv.URL), chromedp.WaitReady(`#clear`, chromedp.ByQuery),
-		chromedp.Poll(`!!(window.__gofastr && window.__gofastr.getSignal)`, nil, chromedp.WithPollingTimeout(5*time.Second))); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Navigate(srv.URL), chromedp.WaitReady(chromedp.CSS(`#clear`)),
+		chromedp.Poll[chromedp.Void](`!!(window.__gofastr && window.__gofastr.getSignal)`, chromedp.WithPollingTimeout(5*time.Second))); err != nil {
 		t.Fatal(err)
 	}
 	click("fill")

@@ -10,8 +10,8 @@ import (
 	"encoding/json"
 	"testing"
 
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 	"github.com/chromedp/cdproto/accessibility"
-	"github.com/chromedp/cdproto/cdp"
 	"github.com/chromedp/chromedp"
 )
 
@@ -19,20 +19,20 @@ import (
 // matching sel.
 func axNameOf(t *testing.T, ctx context.Context, sel string) string {
 	t.Helper()
-	var nodes []*cdp.Node
-	if err := chromedp.Run(ctx, chromedp.Nodes(sel, &nodes, chromedp.ByQuery)); err != nil {
+	var nodes []*chromedp.Node
+	if err := chromedp.Do(ctx, chromedptest.Into(&nodes, chromedp.Nodes(chromedp.CSS(sel)))); err != nil {
 		t.Fatalf("finding %s: %v", sel, err)
 	}
 	var name string
-	if err := chromedp.Run(ctx, chromedp.ActionFunc(func(ctx context.Context) error {
-		ax, err := accessibility.GetPartialAXTree().WithBackendNodeID(nodes[0].BackendNodeID).WithFetchRelatives(false).Do(ctx)
+	if err := chromedp.Do(ctx, chromedp.Func(func(ctx context.Context, _ *chromedp.Target) error {
+		ax, err := chromedp.Call(ctx, accessibility.GetPartialAXTree, accessibility.GetPartialAXTreeParams{BackendNodeID: nodes[0].BackendNodeID, FetchRelatives: new(false)})
 		if err != nil {
 			return err
 		}
-		if len(ax) == 0 || ax[0].Name == nil {
+		if len(ax.Nodes) == 0 || ax.Nodes[0].Name == nil {
 			return nil
 		}
-		return json.Unmarshal(ax[0].Name.Value, &name)
+		return json.Unmarshal(ax.Nodes[0].Name.Value, &name)
 	})); err != nil {
 		t.Fatalf("reading the accessible name of %s: %v", sel, err)
 	}
@@ -54,7 +54,7 @@ func TestE2E_ToggleButtonsKeepOneAccessibleName(t *testing.T) {
 	if got := axNameOf(t, ctx, btn); got != "Watch" {
 		t.Fatalf("idle toggle is named %q, want Watch", got)
 	}
-	if err := chromedp.Run(ctx, chromedp.Click(btn, chromedp.ByQuery)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Click(chromedp.CSS(btn))); err != nil {
 		t.Fatal(err)
 	}
 	if !pollTrue(ctx, `document.querySelector('[data-hui-action]').getAttribute('data-state') === 'committed'`) {
@@ -69,7 +69,7 @@ func TestE2E_ToggleButtonsKeepOneAccessibleName(t *testing.T) {
 	if got := evalString(t, ctx, `String(document.querySelector('[data-hui-action-done]').hidden)`); got != "false" {
 		t.Fatal("the committed label is not shown: the visible label still flips")
 	}
-	if err := chromedp.Run(ctx, chromedp.Click(btn, chromedp.ByQuery)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Click(chromedp.CSS(btn))); err != nil {
 		t.Fatal(err)
 	}
 	if !pollTrue(ctx, `document.querySelector('[data-hui-action]').getAttribute('data-state') === 'idle'`) {
@@ -80,7 +80,7 @@ func TestE2E_ToggleButtonsKeepOneAccessibleName(t *testing.T) {
 	}
 
 	const reveal = `[data-hui-reveal]`
-	if err := chromedp.Run(ctx, chromedp.Click(reveal, chromedp.ByQuery)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Click(chromedp.CSS(reveal))); err != nil {
 		t.Fatal(err)
 	}
 	if got := evalString(t, ctx, `document.querySelector('[data-hui-reveal]').getAttribute('aria-pressed')`); got != "true" {

@@ -62,7 +62,7 @@ invariants:
     enforced_by:
       - test: framework/testkit/axetest.TestSweepNewBrowserContextStartsTheBrowserEagerly
   - id: node-event-noise-filtered
-    rule: The browser's error logger drops chromedp's "unhandled node event" lines, which the stylesheet freeze triggers on every page, and logs every other error.
+    rule: The browser's error logger drops chromedp's "unhandled node event" lines, which a DOM event chromedp does not handle yet logs on every page that sends it, and logs every other error.
     enforced_by:
       - test: framework/testkit/axetest.TestSweepFilteredErrorfDropsNodeEventNoise
 decisions:
@@ -88,7 +88,7 @@ decisions:
     decision: A test starts one long-lived browser with no timeout child and opens a fresh tab per page, which also closes the previous page's SSE socket.
     rejected:
       - option: A browser per page.
-        why: Starting many browsers in a row overruns the websocket dial deadline.
+        why: Starting many browsers in a row overran chromedp's start waits, and each start costs far more than a tab.
       - option: A timeout child on the browser context.
         why: Its expiry kills the browser and cancels every later page.
     upholds: [tabs-carry-no-browser-options]
@@ -123,7 +123,7 @@ decisions:
   - id: ci-chrome-flags
     date: 2026-11-17
     status: accepted
-    decision: The browser runs with disable-dev-shm-usage and a 90-second websocket URL and dial deadline.
+    decision: The browser runs with disable-dev-shm-usage and a 90-second start budget, through chromedptest.StartWithin for the default pipe start and the websocket URL deadline for a websocket start.
     rejected:
       - option: The chromedp defaults.
         why: Hosted runners have an undersized /dev/shm that hangs large captures, and their Chrome can take more than the default 20s to start.

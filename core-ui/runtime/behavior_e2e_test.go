@@ -12,6 +12,7 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/core-ui/registry"
 	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
+	"github.com/chromedp/cdproto/cdp"
 	cdruntime "github.com/chromedp/cdproto/runtime"
 	"github.com/chromedp/chromedp"
 )
@@ -136,7 +137,7 @@ func inlineBehaviorsBlock(t *testing.T) string {
 func pollTrue(ctx context.Context, js string) bool {
 	for range 40 {
 		var v bool
-		if err := chromedp.Run(ctx, chromedp.Evaluate(js, &v)); err == nil && v {
+		if err := chromedp.Do(ctx, chromedptest.EvalInto(js, &v)); err == nil && v {
 			return true
 		}
 		time.Sleep(100 * time.Millisecond)
@@ -153,9 +154,9 @@ func TestBehaviorLoadsOnMarker(t *testing.T) {
 	p := startProbeServer(t, inlineBehaviorsBlock(t), `<p data-probe>probe target</p>`, false)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
 
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(p.srv.URL+"/"),
-		chromedp.WaitVisible(`#ready`, chromedp.ByID),
+		chromedp.WaitVisible(chromedp.ID(`ready`)),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
@@ -173,9 +174,9 @@ func TestBehaviorNoMarkerNoFetch(t *testing.T) {
 	p := startProbeServer(t, inlineBehaviorsBlock(t), ``, false)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
 
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(p.srv.URL+"/"),
-		chromedp.WaitVisible(`#ready`, chromedp.ByID),
+		chromedp.WaitVisible(chromedp.ID(`ready`)),
 		chromedp.Sleep(700*time.Millisecond),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
@@ -192,16 +193,16 @@ func TestBehaviorLoadsOnInsertedMarker(t *testing.T) {
 	p := startProbeServer(t, inlineBehaviorsBlock(t), ``, false)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
 
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(p.srv.URL+"/"),
-		chromedp.WaitVisible(`#ready`, chromedp.ByID),
-		chromedp.Evaluate(`(() => {
+		chromedp.WaitVisible(chromedp.ID(`ready`)),
+		chromedp.Evaluate[chromedp.Void](`(() => {
             const el = document.createElement('p');
             el.setAttribute('data-probe', '1');
             el.id = 'inserted';
             el.textContent = 'late marker';
             document.body.appendChild(el);
-        })()`, nil),
+        })()`),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
@@ -221,9 +222,9 @@ func TestBehaviorScannerRunsAfterNavigate(t *testing.T) {
 	p := startProbeServer(t, inlineBehaviorsBlock(t), `<p data-probe>first page marker</p>`, false)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
 
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(p.srv.URL+"/"),
-		chromedp.WaitVisible(`#ready`, chromedp.ByID),
+		chromedp.WaitVisible(chromedp.ID(`ready`)),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
@@ -232,12 +233,12 @@ func TestBehaviorScannerRunsAfterNavigate(t *testing.T) {
 	}
 	// Swap in a fresh document body (what a SPA nav does to <main>),
 	// then fire the navigate event the runtime dispatches after a swap.
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`(() => {
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](`(() => {
             const main = document.querySelector('main');
             main.innerHTML = '<span id="ready">ready</span><p data-probe>new document marker</p>';
             window.dispatchEvent(new CustomEvent('gofastr:navigate', { detail: { path: '/next' } }));
-        })()`, nil),
+        })()`),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
@@ -261,9 +262,9 @@ func TestBehaviorLoadIdleAttaches(t *testing.T) {
 			registerProbe(t, registry.LoadIdle())
 			p := startProbeServer(t, head+inlineBehaviorsBlock(t), `<p data-probe>idle target</p>`, false)
 			ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
-			if err := chromedp.Run(ctx,
+			if err := chromedp.Do(ctx,
 				chromedp.Navigate(p.srv.URL+"/"),
-				chromedp.WaitVisible(`#ready`, chromedp.ByID),
+				chromedp.WaitVisible(chromedp.ID(`ready`)),
 			); err != nil {
 				t.Fatalf("chromedp: %v", err)
 			}
@@ -284,16 +285,16 @@ func TestBehaviorHoverPrefetch(t *testing.T) {
 	p := startProbeServer(t, inlineBehaviorsBlock(t), ``, false)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
 
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(p.srv.URL+"/"),
-		chromedp.WaitVisible(`#ready`, chromedp.ByID),
-		chromedp.Evaluate(`(() => {
+		chromedp.WaitVisible(chromedp.ID(`ready`)),
+		chromedp.Evaluate[chromedp.Void](`(() => {
             const btn = document.createElement('button');
             btn.setAttribute('data-cui-prefetch', 'probe-beh');
             btn.textContent = 'prefetch probe';
             document.body.appendChild(btn);
             btn.dispatchEvent(new PointerEvent('pointerover', { bubbles: true }));
-        })()`, nil),
+        })()`),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
@@ -315,21 +316,21 @@ func TestBehaviorFailedFetchLeavesPageUsable(t *testing.T) {
 
 	var exceptions atomic.Int32
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
-	chromedp.ListenTarget(ctx, func(ev any) {
+	chromedp.Listen(ctx, func(ev any) {
 		if _, ok := ev.(*cdruntime.EventExceptionThrown); ok {
 			exceptions.Add(1)
 		}
 	})
 
 	var stillThere, loaded, alive bool
-	if err := chromedp.Run(ctx,
-		cdruntime.Enable(),
+	if err := chromedp.Do(ctx,
+		chromedptest.Send(cdruntime.Enable, cdp.Empty{}),
 		chromedp.Navigate(p.srv.URL+"/"),
-		chromedp.WaitVisible(`#ready`, chromedp.ByID),
+		chromedp.WaitVisible(chromedp.ID(`ready`)),
 		chromedp.Sleep(800*time.Millisecond),
-		chromedp.Evaluate(`!!document.querySelector('[data-probe]')`, &stillThere),
-		chromedp.Evaluate(`!!(window.__gofastr.loadedModules && window.__gofastr.loadedModules['probe-beh'])`, &loaded),
-		chromedp.Evaluate(`1 + 1 === 2`, &alive),
+		chromedptest.EvalInto(`!!document.querySelector('[data-probe]')`, &stillThere),
+		chromedptest.EvalInto(`!!(window.__gofastr.loadedModules && window.__gofastr.loadedModules['probe-beh'])`, &loaded),
+		chromedptest.EvalInto(`1 + 1 === 2`, &alive),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
@@ -358,9 +359,9 @@ func TestBehaviorGlobalManifestPath(t *testing.T) {
 	p := startProbeServer(t, head, `<p data-probe>global path</p>`, false)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
 
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(p.srv.URL+"/"),
-		chromedp.WaitVisible(`#ready`, chromedp.ByID),
+		chromedp.WaitVisible(chromedp.ID(`ready`)),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
@@ -385,9 +386,9 @@ func TestBehaviorFetchCarriesManifestHash(t *testing.T) {
 	p := startProbeServer(t, head, `<p data-probe>versioned</p>`, false)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
 
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(p.srv.URL+"/"),
-		chromedp.WaitVisible(`#ready`, chromedp.ByID),
+		chromedp.WaitVisible(chromedp.ID(`ready`)),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
@@ -491,9 +492,9 @@ func TestBehaviorRequiresLoadsTheRequirementFirst(t *testing.T) {
 
 	p := startDepProbeServer(t, inlineBehaviorsBlock(t), `<p data-probe>dependent</p>`)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(p.srv.URL+"/"),
-		chromedp.WaitVisible(`#ready`, chromedp.ByID),
+		chromedp.WaitVisible(chromedp.ID(`ready`)),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
@@ -527,10 +528,10 @@ func TestBehaviorThatNeverRegistersRejectsAndRetries(t *testing.T) {
 	p.broken.Store(true)
 	var armed string
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(p.srv.URL+"/"),
-		chromedp.WaitVisible(`#ready`, chromedp.ByID),
-		chromedp.Evaluate(`(() => {
+		chromedp.WaitVisible(chromedp.ID(`ready`)),
+		chromedptest.EvalInto(`(() => {
             window.__gofastr.loadModule('probe-beh')
               .then(() => { window.__retry = 'resolved'; },
                     (e) => { window.__retry = 'rejected:' + e.message; });
@@ -549,8 +550,8 @@ func TestBehaviorThatNeverRegistersRejectsAndRetries(t *testing.T) {
 	// means a fresh fetch, not a fulfilled promise for the missing
 	// module.
 	p.broken.Store(false)
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`(() => {
+	if err := chromedp.Do(ctx,
+		chromedptest.EvalInto(`(() => {
             window.__retry = '';
             window.__gofastr.loadModule('probe-beh')
               .then(() => { window.__retry = 'resolved'; },
@@ -579,16 +580,16 @@ func TestBehaviorPrefetchWarmsRequirements(t *testing.T) {
 
 	p := startDepProbeServer(t, inlineBehaviorsBlock(t), ``)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(p.srv.URL+"/"),
-		chromedp.WaitVisible(`#ready`, chromedp.ByID),
-		chromedp.Evaluate(`(() => {
+		chromedp.WaitVisible(chromedp.ID(`ready`)),
+		chromedp.Evaluate[chromedp.Void](`(() => {
             const btn = document.createElement('button');
             btn.setAttribute('data-cui-prefetch', 'probe-beh');
             btn.textContent = 'prefetch';
             document.body.appendChild(btn);
             btn.dispatchEvent(new PointerEvent('pointerover', { bubbles: true }));
-        })()`, nil),
+        })()`),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
@@ -631,9 +632,9 @@ func TestBehaviorMalformedManifestsLeaveTheKernelStanding(t *testing.T) {
 			registerProbe(t)
 			p := startProbeServer(t, tc.head, `<p data-probe>probe marker</p><p data-cui-reveal="fade-up" id="rev">reveal marker</p>`, false)
 			ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
-			if err := chromedp.Run(ctx,
+			if err := chromedp.Do(ctx,
 				chromedp.Navigate(p.srv.URL+"/"),
-				chromedp.WaitVisible(`#ready`, chromedp.ByID),
+				chromedp.WaitVisible(chromedp.ID(`ready`)),
 			); err != nil {
 				t.Fatalf("chromedp: %v", err)
 			}

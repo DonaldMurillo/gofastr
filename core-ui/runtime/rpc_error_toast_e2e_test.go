@@ -33,12 +33,12 @@ func TestRPCErrorToastShowsServerMessage(t *testing.T) {
 
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 	var text string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(url+"/"),
-		chromedp.WaitVisible(`#del`, chromedp.ByID),
-		chromedp.Click(`#del`, chromedp.ByID),
-		chromedp.WaitVisible(`[data-hui-toast-id]`, chromedp.ByQuery),
-		chromedp.Evaluate(`document.querySelector('[data-hui-toast-id]').textContent`, &text),
+		chromedp.WaitVisible(chromedp.ID(`del`)),
+		chromedp.Click(chromedp.ID(`del`)),
+		chromedp.WaitVisible(chromedp.CSS(`[data-hui-toast-id]`)),
+		chromedptest.EvalInto(`document.querySelector('[data-hui-toast-id]').textContent`, &text),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}

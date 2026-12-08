@@ -56,10 +56,10 @@ func mountBarePage(t *testing.T, bodyHTML string) string {
 func barePanelBackgroundRGB(t *testing.T, ctx context.Context, url string) string {
 	t.Helper()
 	var bg string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(url),
-		chromedp.WaitVisible(`#r`, chromedp.ByID),
-		chromedp.Evaluate(`getComputedStyle(document.querySelector('.cui-panel')).backgroundColor`, &bg),
+		chromedp.WaitVisible(chromedp.ID(`r`)),
+		chromedptest.EvalInto(`getComputedStyle(document.querySelector('.cui-panel')).backgroundColor`, &bg),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
@@ -129,22 +129,22 @@ func TestBottomSheetDragHandleCursor(t *testing.T) {
 	const cursor = `getComputedStyle(document.querySelector('[data-cui-drag-handle]')).cursor`
 	var at struct{ X, Y float64 }
 	var before, during, after string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL),
-		chromedp.WaitVisible(selector, chromedp.ByQuery),
-		chromedp.Evaluate(`(() => {
+		chromedp.WaitVisible(chromedp.CSS(selector)),
+		chromedptest.EvalInto(`(() => {
 			const r = document.querySelector('[data-cui-drag-handle]').getBoundingClientRect();
 			return {X: r.left + r.width / 2, Y: r.top + r.height / 2};
 		})()`, &at),
-		chromedp.Evaluate(cursor, &before),
+		chromedptest.EvalInto(cursor, &before),
 	); err != nil {
 		t.Fatal(err)
 	}
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.MouseEvent("mousePressed", at.X, at.Y, chromedp.ButtonLeft, chromedp.ClickCount(1)),
-		chromedp.Evaluate(cursor, &during),
+		chromedptest.EvalInto(cursor, &during),
 		chromedp.MouseEvent("mouseReleased", at.X, at.Y, chromedp.ButtonLeft, chromedp.ClickCount(1)),
-		chromedp.Evaluate(cursor, &after),
+		chromedptest.EvalInto(cursor, &after),
 	); err != nil {
 		t.Fatal(err)
 	}

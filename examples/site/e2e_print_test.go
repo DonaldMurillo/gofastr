@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 	"github.com/chromedp/chromedp"
 )
 
@@ -18,14 +19,14 @@ func TestE2EPrintRendersChromeFree(t *testing.T) {
 
 	var h1, bodyClass, atPageCSS string
 	var hasRuntime, navCount bool
-	err := chromedp.Run(ctx,
+	err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/print/invoice/42"),
-		chromedp.WaitVisible("body.print-doc", chromedp.ByQuery),
-		chromedp.Text("h1", &h1, chromedp.ByQuery),
-		chromedp.Evaluate(`document.body.className`, &bodyClass),
-		chromedp.Evaluate(`!!document.querySelector('script[src*="runtime"]')`, &hasRuntime),
-		chromedp.Evaluate(`document.querySelectorAll('nav').length > 0`, &navCount),
-		chromedp.Evaluate(`([...document.querySelectorAll('style')].find(s => s.textContent.includes('@page'))?.textContent) || ''`, &atPageCSS),
+		chromedp.WaitVisible(chromedp.CSS("body.print-doc")),
+		chromedptest.Into(&h1, chromedp.Text(chromedp.CSS("h1"))),
+		chromedptest.EvalInto(`document.body.className`, &bodyClass),
+		chromedptest.EvalInto(`!!document.querySelector('script[src*="runtime"]')`, &hasRuntime),
+		chromedptest.EvalInto(`document.querySelectorAll('nav').length > 0`, &navCount),
+		chromedptest.EvalInto(`([...document.querySelectorAll('style')].find(s => s.textContent.includes('@page'))?.textContent) || ''`, &atPageCSS),
 	)
 	if err != nil {
 		t.Fatalf("chromedp: %v", err)
@@ -56,9 +57,9 @@ func TestE2EPrintNoConsoleErrors(t *testing.T) {
 	sink := &consoleSink{}
 	listenConsoleErrors(ctx, sink)
 
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/print/receipt"),
-		chromedp.WaitVisible("body.print-doc", chromedp.ByQuery),
+		chromedp.WaitVisible(chromedp.CSS("body.print-doc")),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}

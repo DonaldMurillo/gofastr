@@ -64,21 +64,21 @@ func TestLateEnvelopeKeepsTheBootPage(t *testing.T) {
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
 	var plainFirst, envelopeLoaded bool
 	var got string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/q/0"),
-		chromedp.WaitVisible(`#q-0`, chromedp.ByID),
-		chromedp.Evaluate(`__gofastr.navigate('/q/1')`, nil),
-		chromedp.WaitVisible(`#q-1`, chromedp.ByID),
-		chromedp.Evaluate(`!__gofastr._navHooks.envelope`, &plainFirst),
-		chromedp.Evaluate(`__gofastr.navigate('/q/2')`, nil),
-		chromedp.WaitVisible(`#q-2`, chromedp.ByID),
-		chromedp.Evaluate(`!!__gofastr._navHooks.envelope`, &envelopeLoaded),
+		chromedp.WaitVisible(chromedp.ID(`q-0`)),
+		chromedp.Evaluate[chromedp.Void](`__gofastr.navigate('/q/1')`),
+		chromedp.WaitVisible(chromedp.ID(`q-1`)),
+		chromedptest.EvalInto(`!__gofastr._navHooks.envelope`, &plainFirst),
+		chromedp.Evaluate[chromedp.Void](`__gofastr.navigate('/q/2')`),
+		chromedp.WaitVisible(chromedp.ID(`q-2`)),
+		chromedptest.EvalInto(`!!__gofastr._navHooks.envelope`, &envelopeLoaded),
 		chromedp.NavigateBack(),
-		chromedp.WaitVisible(`#q-1`, chromedp.ByID),
-		chromedp.Evaluate(`window.__navs = 0; addEventListener('gofastr:navigate', () => window.__navs++)`, nil),
+		chromedp.WaitVisible(chromedp.ID(`q-1`)),
+		chromedp.Evaluate[chromedp.Void](`window.__navs = 0; addEventListener('gofastr:navigate', () => window.__navs++)`),
 		chromedp.NavigateBack(),
-		chromedp.Poll(`window.__navs > 0 && !document.documentElement.hasAttribute('aria-busy')`, nil),
-		chromedp.Evaluate(`location.pathname + ' ' + !!document.getElementById('q-0')`, &got),
+		chromedp.Poll[chromedp.Void](`window.__navs > 0 && !document.documentElement.hasAttribute('aria-busy')`),
+		chromedptest.EvalInto(`location.pathname + ' ' + !!document.getElementById('q-0')`, &got),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}

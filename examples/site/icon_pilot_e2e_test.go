@@ -10,6 +10,8 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/framework/testkit/axetest"
 	"github.com/DonaldMurillo/gofastr/framework/ui/icons"
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
+	"github.com/chromedp/cdproto/cdp"
 	"github.com/chromedp/cdproto/emulation"
 	"github.com/chromedp/cdproto/page"
 	"github.com/chromedp/chromedp"
@@ -30,13 +32,13 @@ func TestIconCatalogBrowser(t *testing.T) {
 					Samples  int  `json:"samples"`
 					Overflow bool `json:"overflow"`
 				}
-				if err := chromedp.Run(ctx,
-					page.BringToFront(),
+				if err := chromedp.Do(ctx,
+					chromedptest.Send(page.BringToFront, cdp.Empty{}),
 					chromedp.EmulateViewport(int64(width), 844),
 					chromedp.Navigate(base+"/components/icon"),
 					pageReady(),
 					axetest.Prepare(scheme),
-					chromedp.Evaluate(`({
+					chromedptest.EvalInto(`({
                         tiles: document.querySelectorAll('[data-icon-name]').length,
                         samples: document.querySelectorAll('[data-icon-name] svg').length,
                         overflow: document.documentElement.scrollWidth > window.innerWidth
@@ -58,9 +60,9 @@ func TestIconCatalogBrowser(t *testing.T) {
 					Top, Expected, Bottom, Scroll, Height float64
 					TwoColumns                            bool
 				}
-				if err := chromedp.Run(ctx,
-					chromedp.Evaluate(`window.scrollTo(0, 1400)`, nil),
-					chromedp.Evaluate(`(() => {
+				if err := chromedp.Do(ctx,
+					chromedp.Evaluate[chromedp.Void](`window.scrollTo(0, 1400)`),
+					chromedptest.EvalInto(`(() => {
 						const el = document.getElementById('icon-catalog-header');
 						const r = el.getBoundingClientRect();
 						const tiles = document.querySelectorAll('[data-icon-name]');
@@ -78,9 +80,9 @@ func TestIconCatalogBrowser(t *testing.T) {
 				}
 				if dir := os.Getenv("GOFASTR_VISUAL_DIR"); dir != "" {
 					var png []byte
-					if err := chromedp.Run(ctx, chromedp.ActionFunc(func(ctx context.Context) error {
-						var err error
-						png, err = page.CaptureScreenshot().WithCaptureBeyondViewport(false).Do(ctx)
+					if err := chromedp.Do(ctx, chromedp.Func(func(ctx context.Context, _ *chromedp.Target) error {
+						res, err := chromedp.Call(ctx, page.CaptureScreenshot, page.CaptureScreenshotParams{FromSurface: new(false), CaptureBeyondViewport: new(false)})
+						png = res.Data
 						return err
 					})); err != nil {
 						t.Fatal(err)
@@ -92,43 +94,43 @@ func TestIconCatalogBrowser(t *testing.T) {
 						t.Fatal(err)
 					}
 				}
-				if err := chromedp.Run(ctx,
-					chromedp.Evaluate(`window.iconNavigationProbe = 'same-document'`, nil),
-					chromedp.SetValue(`#icon-filters input[name="q"]`, "pencil", chromedp.ByQuery),
-					chromedp.Click(`#icon-filters summary`, chromedp.ByQuery),
-					chromedp.SetValue(`#icon-filters select[name="category"]`, "actions", chromedp.ByQuery),
-					chromedp.Click(`#icon-filters .fui-filter-toolbar__apply`, chromedp.ByQuery),
+				if err := chromedp.Do(ctx,
+					chromedp.Evaluate[chromedp.Void](`window.iconNavigationProbe = 'same-document'`),
+					chromedp.SetValue(chromedp.CSS(`#icon-filters input[name="q"]`), "pencil"),
+					chromedp.Click(chromedp.CSS(`#icon-filters summary`)),
+					chromedp.SetValue(chromedp.CSS(`#icon-filters select[name="category"]`), "actions"),
+					chromedp.Click(chromedp.CSS(`#icon-filters .fui-filter-toolbar__apply`)),
 				); err != nil {
 					t.Fatalf("submit search and category: %v", err)
 				}
-				if err := chromedp.Run(ctx,
-					chromedp.Poll(`document.querySelectorAll('[data-icon-name]').length === 1 && !!document.querySelector('[data-icon-name="edit"]') && new URLSearchParams(location.search).get('category') === 'actions'`, nil, iconWait),
-					chromedp.Evaluate(`(() => { if (window.iconNavigationProbe !== 'same-document') throw new Error('icon search reloaded the page'); })()`, nil),
+				if err := chromedp.Do(ctx,
+					chromedp.Poll[chromedp.Void](`document.querySelectorAll('[data-icon-name]').length === 1 && !!document.querySelector('[data-icon-name="edit"]') && new URLSearchParams(location.search).get('category') === 'actions'`, iconWait),
+					chromedp.Evaluate[chromedp.Void](`(() => { if (window.iconNavigationProbe !== 'same-document') throw new Error('icon search reloaded the page'); })()`),
 				); err != nil {
 					t.Fatalf("search/category result: %v (%s)", err, iconCatalogState(ctx))
 				}
-				if err := chromedp.Run(ctx,
+				if err := chromedp.Do(ctx,
 					chromedp.Reload(), pageReady(),
-					chromedp.Poll(`document.querySelectorAll('[data-icon-name]').length === 1 && document.querySelector('#icon-filters input[name="q"]').value === 'pencil' && document.querySelector('#icon-filters select').value === 'actions'`, nil, iconWait),
+					chromedp.Poll[chromedp.Void](`document.querySelectorAll('[data-icon-name]').length === 1 && document.querySelector('#icon-filters input[name="q"]').value === 'pencil' && document.querySelector('#icon-filters select').value === 'actions'`, iconWait),
 				); err != nil {
 					t.Fatalf("search/category after refresh: %v (%s)", err, iconCatalogState(ctx))
 				}
-				if err := chromedp.Run(ctx,
+				if err := chromedp.Do(ctx,
 					// Capture the clipboard argument so the test does not depend on
 					// browser permission prompts or the host's shared clipboard.
-					chromedp.Evaluate(`Object.defineProperty(navigator, 'clipboard', {configurable:true, value:{writeText:async value => {window.iconCopiedValue = value}}})`, nil),
-					chromedp.Click(`[data-icon-name="edit"] button`, chromedp.ByQuery),
-					chromedp.Poll(`window.iconCopiedValue === 'edit' && document.querySelector('[data-icon-name="edit"] [data-hui-copy-state="done"]') !== null`, nil, iconWait),
+					chromedp.Evaluate[chromedp.Void](`Object.defineProperty(navigator, 'clipboard', {configurable:true, value:{writeText:async value => {window.iconCopiedValue = value}}})`),
+					chromedp.Click(chromedp.CSS(`[data-icon-name="edit"] button`)),
+					chromedp.Poll[chromedp.Void](`window.iconCopiedValue === 'edit' && document.querySelector('[data-icon-name="edit"] [data-hui-copy-state="done"]') !== null`, iconWait),
 				); err != nil {
 					t.Fatalf("copy icon name: %v (%s)", err, iconCatalogState(ctx))
 				}
-				if err := chromedp.Run(ctx,
+				if err := chromedp.Do(ctx,
 					chromedp.Navigate(base+"/components/icon?q=folder&category=security"), pageReady(),
-					chromedp.WaitVisible(`.fui-empty-state`, chromedp.ByQuery),
-					chromedp.Click(`#icon-filters summary`, chromedp.ByQuery),
+					chromedp.WaitVisible(chromedp.CSS(`.fui-empty-state`)),
+					chromedp.Click(chromedp.CSS(`#icon-filters summary`)),
 					pageReady(), // wait for the disclosure's viewport shift before clicking its small reset link
-					chromedp.Click(`#icon-filters a`, chromedp.ByQuery),
-					chromedp.Poll(fmt.Sprintf(`document.querySelectorAll('[data-icon-name]').length === %d && !location.search`, len(icons.Names())), nil),
+					chromedp.Click(chromedp.CSS(`#icon-filters a`)),
+					chromedp.Poll[chromedp.Void](fmt.Sprintf(`document.querySelectorAll('[data-icon-name]').length === %d && !location.search`, len(icons.Names()))),
 				); err != nil {
 					t.Fatalf("empty results or clear: %v", err)
 				}
@@ -148,7 +150,7 @@ func iconCatalogState(ctx context.Context) string {
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	var state string
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`JSON.stringify({
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(`JSON.stringify({
 		url: location.href,
 		ready: document.readyState,
 		tiles: document.querySelectorAll('[data-icon-name]').length,
@@ -171,22 +173,22 @@ func TestIconCatalogNativeGETWithoutRuntime(t *testing.T) {
 	browser := axetest.NewBrowser(t)
 	ctx, cancel := axetest.NewTab(t, browser)
 	defer cancel()
-	if err := chromedp.Run(ctx,
-		emulation.SetScriptExecutionDisabled(true),
+	if err := chromedp.Do(ctx,
+		chromedptest.Send(emulation.SetScriptExecutionDisabled, emulation.SetScriptExecutionDisabledParams{Value: true}),
 		chromedp.Navigate(base+"/components/icon"),
-		chromedp.WaitVisible(`#icon-filters`, chromedp.ByID),
-		chromedp.Click(`#icon-filters summary`, chromedp.ByQuery),
-		chromedp.SetValue(`#icon-filters select[name="category"]`, "files", chromedp.ByQuery),
+		chromedp.WaitVisible(chromedp.ID(`icon-filters`)),
+		chromedp.Click(chromedp.CSS(`#icon-filters summary`)),
+		chromedp.SetValue(chromedp.CSS(`#icon-filters select[name="category"]`), "files"),
 	); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := chromedp.RunResponse(ctx, chromedp.Click(`#icon-filters .fui-filter-toolbar__apply`, chromedp.ByQuery)); err != nil {
+	if _, err := chromedp.RunResponse(ctx, chromedp.Click(chromedp.CSS(`#icon-filters .fui-filter-toolbar__apply`))); err != nil {
 		t.Fatal(err)
 	}
 	var nativeFiles bool
-	if err := chromedp.Run(ctx,
-		chromedp.WaitVisible(`[data-icon-name="folder"]`, chromedp.ByQuery),
-		chromedp.Evaluate(`new URLSearchParams(location.search).get('category') === 'files' && typeof window.__gofastr?.navigate === 'undefined' && [...document.querySelectorAll('[data-icon-name]')].every(el => el.dataset.iconCategory === 'files')`, &nativeFiles),
+	if err := chromedp.Do(ctx,
+		chromedp.WaitVisible(chromedp.CSS(`[data-icon-name="folder"]`)),
+		chromedptest.EvalInto(`new URLSearchParams(location.search).get('category') === 'files' && typeof window.__gofastr?.navigate === 'undefined' && [...document.querySelectorAll('[data-icon-name]')].every(el => el.dataset.iconCategory === 'files')`, &nativeFiles),
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -209,10 +211,10 @@ func TestIconCatalogStickyHeaderBoundary(t *testing.T) {
 					Overlaps, HeaderOnTop     bool
 					Top, Bottom, HeaderBottom float64
 				}
-				if err := chromedp.Run(ctx,
-					page.BringToFront(), chromedp.EmulateViewport(int64(width), 844),
+				if err := chromedp.Do(ctx,
+					chromedptest.Send(page.BringToFront, cdp.Empty{}), chromedp.EmulateViewport(int64(width), 844),
 					chromedp.Navigate(base+"/components/icon?category=files"), pageReady(), axetest.Prepare(scheme),
-					chromedp.Evaluate(`(() => {
+					chromedptest.EvalInto(`(() => {
 						const bar = document.getElementById('icon-catalog-header');
 						const header = document.querySelector('.fui-stack--sticky-header > header');
 						const h = header.getBoundingClientRect();
@@ -231,7 +233,7 @@ func TestIconCatalogStickyHeaderBoundary(t *testing.T) {
 				}
 				if dir := os.Getenv("GOFASTR_VISUAL_DIR"); dir != "" {
 					var png []byte
-					if err := chromedp.Run(ctx, chromedp.CaptureScreenshot(&png)); err != nil {
+					if err := chromedp.Do(ctx, chromedptest.Into(&png, chromedp.CaptureScreenshot())); err != nil {
 						t.Fatal(err)
 					}
 					if err := os.MkdirAll(dir, 0755); err != nil {

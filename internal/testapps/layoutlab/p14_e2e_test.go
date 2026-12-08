@@ -17,6 +17,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
+	"github.com/chromedp/cdproto/cdp"
 	"github.com/chromedp/cdproto/page"
 	"github.com/chromedp/chromedp"
 )
@@ -25,7 +27,7 @@ import (
 func toastText(t *testing.T, ctx context.Context) (string, bool) {
 	t.Helper()
 	var out string
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`(() => {
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(`(() => {
 		const el = document.querySelector('.cui-nav-toast');
 		if (!el) return '';
 		return (el.classList.contains('is-visible') ? '1' : '0') + el.textContent;
@@ -51,7 +53,7 @@ func assertNoToast(t *testing.T, ctx context.Context, where string) {
 // so the region's textContent stays exact — the labelled-region trick).
 func labBadgeAttr(t *testing.T, ctx context.Context) (attr, css string) {
 	t.Helper()
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`(() => {
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(`(() => {
 		const el = document.querySelector('[data-cui-outlet="l:shell#aside"] [data-lab-badge]');
 		if (!el) return '|';
 		const cs = getComputedStyle(el, '::before');
@@ -109,13 +111,13 @@ func TestP14LiveNotFoundShowsInShell(t *testing.T) {
 	// --- SPA path: navigate() fetches a non-OK partial, the runtime
 	// applies it inside the live shell. ---
 	var url string
-	if err := chromedp.Run(tctx,
+	if err := chromedp.Do(tctx,
 		chromedp.Navigate(srv.URL+"/items/2"),
-		chromedp.WaitVisible(`#lab-SCREEN-DETAIL-2`, chromedp.ByQuery),
-		page.BringToFront(),
-		chromedp.Evaluate(`window.__gofastr.navigate('/nope')`, nil),
+		chromedp.WaitVisible(chromedp.CSS(`#lab-SCREEN-DETAIL-2`)),
+		chromedptest.Send(page.BringToFront, cdp.Empty{}),
+		chromedp.Evaluate[chromedp.Void](`window.__gofastr.navigate('/nope')`),
 		chromedp.Sleep(500*time.Millisecond),
-		chromedp.Location(&url),
+		chromedptest.Into(&url, chromedp.Location()),
 	); err != nil {
 		t.Fatalf("navigate to /nope: %v", err)
 	}
@@ -127,8 +129,8 @@ func TestP14LiveNotFoundShowsInShell(t *testing.T) {
 	// Back returns to the item page with its content (same document,
 	// the entry replays from the screen cache).
 	labBack(t, tctx)
-	if err := chromedp.Run(tctx,
-		chromedp.WaitVisible(`#lab-SCREEN-DETAIL-2`, chromedp.ByQuery),
+	if err := chromedp.Do(tctx,
+		chromedp.WaitVisible(chromedp.CSS(`#lab-SCREEN-DETAIL-2`)),
 		chromedp.Sleep(300*time.Millisecond),
 	); err != nil {
 		t.Fatalf("back to items/2: %v", err)
@@ -141,9 +143,9 @@ func TestP14LiveNotFoundShowsInShell(t *testing.T) {
 	// falls through to a full document load; the 404 document itself
 	// now renders through the shell. ---
 	labClickNav(t, tctx, "/nope")
-	if err := chromedp.Run(tctx,
+	if err := chromedp.Do(tctx,
 		chromedp.Sleep(600*time.Millisecond),
-		chromedp.Location(&url),
+		chromedptest.Into(&url, chromedp.Location()),
 	); err != nil {
 		t.Fatalf("settle after click: %v", err)
 	}
@@ -192,16 +194,16 @@ func TestP14StaticServes404Page(t *testing.T) {
 	// 404.html with status 404 and the runtime applies the non-OK
 	// document through the doc-envelope reader, inside the shell.
 	var url string
-	if err := chromedp.Run(tctx,
+	if err := chromedp.Do(tctx,
 		chromedp.Navigate(srv.URL+"/items/1"),
-		chromedp.WaitVisible(`#lab-SCREEN-DETAIL-1`, chromedp.ByQuery),
+		chromedp.WaitVisible(chromedp.CSS(`#lab-SCREEN-DETAIL-1`)),
 	); err != nil {
 		t.Fatalf("navigate items/1: %v", err)
 	}
 	labClickNav(t, tctx, "/broken/load")
-	if err := chromedp.Run(tctx,
+	if err := chromedp.Do(tctx,
 		chromedp.Sleep(600*time.Millisecond),
-		chromedp.Location(&url),
+		chromedptest.Into(&url, chromedp.Location()),
 	); err != nil {
 		t.Fatalf("settle: %v", err)
 	}
@@ -235,11 +237,11 @@ func TestP14NonHTML404ToastsStatus(t *testing.T) {
 	tctx, tcancel := context.WithTimeout(ctx, 120*time.Second)
 	t.Cleanup(tcancel)
 
-	if err := chromedp.Run(tctx,
+	if err := chromedp.Do(tctx,
 		chromedp.Navigate(srv.URL+"/settings"),
-		chromedp.WaitVisible(`#lab-SCREEN-SETTINGS`, chromedp.ByQuery),
-		page.BringToFront(),
-		chromedp.Evaluate(`window.__gofastr.navigate('/nope-plain')`, nil),
+		chromedp.WaitVisible(chromedp.CSS(`#lab-SCREEN-SETTINGS`)),
+		chromedptest.Send(page.BringToFront, cdp.Empty{}),
+		chromedp.Evaluate[chromedp.Void](`window.__gofastr.navigate('/nope-plain')`),
 		chromedp.Sleep(500*time.Millisecond),
 	); err != nil {
 		t.Fatalf("navigate to plain 404: %v", err)
@@ -255,7 +257,7 @@ func TestP14NonHTML404ToastsStatus(t *testing.T) {
 		t.Errorf("toast = %q, must not claim a connection problem for an HTTP status error", txt)
 	}
 	var url string
-	if err := chromedp.Run(tctx, chromedp.Location(&url)); err != nil {
+	if err := chromedp.Do(tctx, chromedptest.Into(&url, chromedp.Location())); err != nil {
 		t.Fatalf("location: %v", err)
 	}
 	if !strings.HasSuffix(url, "/settings") {
@@ -274,9 +276,9 @@ func TestP14FallbacksLabelled(t *testing.T) {
 	tctx, tcancel := context.WithTimeout(ctx, 120*time.Second)
 	t.Cleanup(tcancel)
 
-	if err := chromedp.Run(tctx,
+	if err := chromedp.Do(tctx,
 		chromedp.Navigate(srv.URL+"/broken/load"),
-		chromedp.WaitVisible(`#lab-SCREEN-BROKEN-LOAD`, chromedp.ByQuery),
+		chromedp.WaitVisible(chromedp.CSS(`#lab-SCREEN-BROKEN-LOAD`)),
 		chromedp.Sleep(200*time.Millisecond),
 	); err != nil {
 		t.Fatalf("navigate broken/load: %v", err)
@@ -292,9 +294,9 @@ func TestP14FallbacksLabelled(t *testing.T) {
 		t.Errorf("badge CSS content = %q, want the label to render", css)
 	}
 
-	if err := chromedp.Run(tctx,
+	if err := chromedp.Do(tctx,
 		chromedp.Navigate(srv.URL+"/broken/boundary"),
-		chromedp.WaitVisible(`#lab-SCREEN-BROKEN-BOUNDARY`, chromedp.ByQuery),
+		chromedp.WaitVisible(chromedp.CSS(`#lab-SCREEN-BROKEN-BOUNDARY`)),
 		chromedp.Sleep(200*time.Millisecond),
 	); err != nil {
 		t.Fatalf("navigate broken/boundary: %v", err)

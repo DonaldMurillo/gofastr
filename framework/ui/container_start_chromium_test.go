@@ -10,6 +10,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/ui"
 	"github.com/DonaldMurillo/gofastr/framework/ui/theme"
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 )
 
 // A Start container sits on its frame's start edge with no gutter of
@@ -41,7 +42,7 @@ func TestContainerStartPinsToFrameEdge(t *testing.T) {
 			return {sibling: r("sibling").left, start: r("start").left, startPad: pad("start"),
 				centered: r("centered").left, centeredRight: innerWidth - r("centered").right};
 		})()`
-		if err := chromedp.Run(ctx, chromedp.Evaluate(probe, &got)); err != nil {
+		if err := chromedp.Do(ctx, chromedptest.EvalInto(probe, &got)); err != nil {
 			t.Fatalf("probe: %v", err)
 		}
 		if got["start"] != got["sibling"] || got["startPad"] != 0 {

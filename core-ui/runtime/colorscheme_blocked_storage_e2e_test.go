@@ -29,13 +29,13 @@ Object.defineProperty(window, 'localStorage', { configurable: true, get() { thro
 	defer srv.Close()
 	ctx := chromedptest.Context(t, chromedptest.Timeout(45*time.Second))
 	var scheme, got, theme, themeGot string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL),
-		chromedp.Evaluate(`__gofastr_colorScheme.set(document.documentElement.dataset.colorScheme === 'dark' ? 'light' : 'dark'); 0`, nil),
-		chromedp.Evaluate(`document.documentElement.dataset.colorScheme`, &scheme),
-		chromedp.Evaluate(`__gofastr_colorScheme.get()`, &got),
-		chromedp.Evaluate(`__gofastr_theme.set('cui-theme-abc'); [...document.documentElement.classList].join(' ')`, &theme),
-		chromedp.Evaluate(`__gofastr_theme.get()`, &themeGot),
+		chromedp.Evaluate[chromedp.Void](`__gofastr_colorScheme.set(document.documentElement.dataset.colorScheme === 'dark' ? 'light' : 'dark'); 0`),
+		chromedptest.EvalInto(`document.documentElement.dataset.colorScheme`, &scheme),
+		chromedptest.EvalInto(`__gofastr_colorScheme.get()`, &got),
+		chromedptest.EvalInto(`__gofastr_theme.set('cui-theme-abc'); [...document.documentElement.classList].join(' ')`, &theme),
+		chromedptest.EvalInto(`__gofastr_theme.get()`, &themeGot),
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -46,8 +46,8 @@ Object.defineProperty(window, 'localStorage', { configurable: true, get() { thro
 		t.Errorf("theme.set with storage blocked: classes %q, get() %q; want cui-theme-abc for both", theme, themeGot)
 	}
 	var light string
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`__gofastr_colorScheme.set('light'); __gofastr_colorScheme.set('dark'); document.documentElement.dataset.colorScheme`, &light),
+	if err := chromedp.Do(ctx,
+		chromedptest.EvalInto(`__gofastr_colorScheme.set('light'); __gofastr_colorScheme.set('dark'); document.documentElement.dataset.colorScheme`, &light),
 	); err != nil {
 		t.Fatal(err)
 	}

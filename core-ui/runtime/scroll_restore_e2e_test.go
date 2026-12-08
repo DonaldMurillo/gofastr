@@ -68,22 +68,22 @@ func TestBackRestoresScrollOffset(t *testing.T) {
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 
 	var backY, forwardTopY float64
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/tall-a"),
-		chromedp.WaitVisible(`#screen-a`, chromedp.ByID),
-		chromedp.Evaluate(`window.scrollTo(0, 1200)`, nil),
+		chromedp.WaitVisible(chromedp.ID(`screen-a`)),
+		chromedp.Evaluate[chromedp.Void](`window.scrollTo(0, 1200)`),
 		chromedp.Sleep(250*time.Millisecond), // capture + persist throttle
-		chromedp.Click(`#to-other`, chromedp.ByID),
-		chromedp.WaitVisible(`#screen-b`, chromedp.ByID),
+		chromedp.Click(chromedp.ID(`to-other`)),
+		chromedp.WaitVisible(chromedp.ID(`screen-b`)),
 		chromedp.Sleep(150*time.Millisecond),
-		chromedp.Evaluate(`history.back()`, nil),
-		chromedp.WaitVisible(`#screen-a`, chromedp.ByID),
+		chromedp.Evaluate[chromedp.Void](`history.back()`),
+		chromedp.WaitVisible(chromedp.ID(`screen-a`)),
 		chromedp.Sleep(300*time.Millisecond), // double-rAF settle
-		chromedp.Evaluate(`window.scrollY`, &backY),
-		chromedp.Evaluate(`history.forward()`, nil),
-		chromedp.WaitVisible(`#screen-b`, chromedp.ByID),
+		chromedptest.EvalInto(`window.scrollY`, &backY),
+		chromedp.Evaluate[chromedp.Void](`history.forward()`),
+		chromedp.WaitVisible(chromedp.ID(`screen-b`)),
 		chromedp.Sleep(300*time.Millisecond),
-		chromedp.Evaluate(`window.scrollY`, &forwardTopY),
+		chromedptest.EvalInto(`window.scrollY`, &forwardTopY),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
@@ -106,23 +106,23 @@ func TestForwardRestoresScrollOffset(t *testing.T) {
 	snap := `JSON.stringify({st: history.state, ss: sessionStorage.getItem('gofastr:scroll'), y: scrollY, path: location.pathname})`
 	var onB, afterBack, afterForward string
 	var y float64
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/tall-a"),
-		chromedp.WaitVisible(`#screen-a`, chromedp.ByID),
-		chromedp.Click(`#to-other`, chromedp.ByID),
-		chromedp.WaitVisible(`#screen-b`, chromedp.ByID),
-		chromedp.Evaluate(`window.scrollTo(0, 800)`, nil),
+		chromedp.WaitVisible(chromedp.ID(`screen-a`)),
+		chromedp.Click(chromedp.ID(`to-other`)),
+		chromedp.WaitVisible(chromedp.ID(`screen-b`)),
+		chromedp.Evaluate[chromedp.Void](`window.scrollTo(0, 800)`),
 		chromedp.Sleep(250*time.Millisecond),
-		chromedp.Evaluate(snap, &onB),
-		chromedp.Evaluate(`history.back()`, nil),
-		chromedp.WaitVisible(`#screen-a`, chromedp.ByID),
+		chromedptest.EvalInto(snap, &onB),
+		chromedp.Evaluate[chromedp.Void](`history.back()`),
+		chromedp.WaitVisible(chromedp.ID(`screen-a`)),
 		chromedp.Sleep(200*time.Millisecond),
-		chromedp.Evaluate(snap, &afterBack),
-		chromedp.Evaluate(`history.forward()`, nil),
-		chromedp.WaitVisible(`#screen-b`, chromedp.ByID),
+		chromedptest.EvalInto(snap, &afterBack),
+		chromedp.Evaluate[chromedp.Void](`history.forward()`),
+		chromedp.WaitVisible(chromedp.ID(`screen-b`)),
 		chromedp.Sleep(300*time.Millisecond),
-		chromedp.Evaluate(snap, &afterForward),
-		chromedp.Evaluate(`window.scrollY`, &y),
+		chromedptest.EvalInto(snap, &afterForward),
+		chromedptest.EvalInto(`window.scrollY`, &y),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
@@ -142,19 +142,19 @@ func TestRapidBackForwardKeepsForwardScroll(t *testing.T) {
 	snap := `JSON.stringify({st: history.state, ss: sessionStorage.getItem('gofastr:scroll'), y: scrollY, path: location.pathname})`
 	var after string
 	var y float64
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/tall-a"),
-		chromedp.WaitVisible(`#screen-a`, chromedp.ByID),
-		chromedp.Click(`#to-other`, chromedp.ByID),
-		chromedp.WaitVisible(`#screen-b`, chromedp.ByID),
-		chromedp.Evaluate(`window.scrollTo(0, 800)`, nil),
+		chromedp.WaitVisible(chromedp.ID(`screen-a`)),
+		chromedp.Click(chromedp.ID(`to-other`)),
+		chromedp.WaitVisible(chromedp.ID(`screen-b`)),
+		chromedp.Evaluate[chromedp.Void](`window.scrollTo(0, 800)`),
 		chromedp.Sleep(250*time.Millisecond),
 		// No settling time between the two moves, the back nav's
 		// double-rAF settle pass is still queued when forward lands.
-		chromedp.Evaluate(`history.back(); setTimeout(() => history.forward(), 30)`, nil),
+		chromedp.Evaluate[chromedp.Void](`history.back(); setTimeout(() => history.forward(), 30)`),
 		chromedp.Sleep(600*time.Millisecond),
-		chromedp.Evaluate(snap, &after),
-		chromedp.Evaluate(`window.scrollY`, &y),
+		chromedptest.EvalInto(snap, &after),
+		chromedptest.EvalInto(`window.scrollY`, &y),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
@@ -168,15 +168,15 @@ func TestReloadRestoresScrollViaSessionStorage(t *testing.T) {
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 
 	var y float64
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/tall-a"),
-		chromedp.WaitVisible(`#screen-a`, chromedp.ByID),
-		chromedp.Evaluate(`window.scrollTo(0, 900)`, nil),
+		chromedp.WaitVisible(chromedp.ID(`screen-a`)),
+		chromedp.Evaluate[chromedp.Void](`window.scrollTo(0, 900)`),
 		chromedp.Sleep(300*time.Millisecond), // persist throttle (150ms)
 		chromedp.Reload(),
-		chromedp.WaitVisible(`#screen-a`, chromedp.ByID),
+		chromedp.WaitVisible(chromedp.ID(`screen-a`)),
 		chromedp.Sleep(300*time.Millisecond),
-		chromedp.Evaluate(`window.scrollY`, &y),
+		chromedptest.EvalInto(`window.scrollY`, &y),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
@@ -197,10 +197,10 @@ func TestScrollPersistsOncePerGesture(t *testing.T) {
 		Y      float64 `json:"y"`
 		Stored float64 `json:"stored"`
 	}
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/tall-a"),
-		chromedp.WaitVisible(`#screen-a`, chromedp.ByID),
-		chromedp.Evaluate(`(() => {
+		chromedp.WaitVisible(chromedp.ID(`screen-a`)),
+		chromedp.Evaluate[chromedp.Void](`(() => {
 			window.__writes = 0;
 			const set = Storage.prototype.setItem;
 			Storage.prototype.setItem = function (k, v) {
@@ -208,10 +208,10 @@ func TestScrollPersistsOncePerGesture(t *testing.T) {
 				return set.call(this, k, v);
 			};
 			window.scrollTo({ top: 3000, behavior: 'smooth' });
-		})()`, nil),
-		chromedp.Poll(`window.scrollY >= 2990`, nil, chromedp.WithPollingInterval(50*time.Millisecond)),
+		})()`),
+		chromedp.Poll[chromedp.Void](`window.scrollY >= 2990`, chromedp.WithPollingInterval(50*time.Millisecond)),
 		chromedp.Sleep(400*time.Millisecond),
-		chromedp.Evaluate(`(() => {
+		chromedptest.EvalInto(`(() => {
 			const st = JSON.parse(sessionStorage.getItem('gofastr:scroll')) || {};
 			return { writes: window.__writes, y: scrollY, stored: (st[history.state.__fui] || [0, 0])[1] };
 		})()`, &got),
@@ -234,25 +234,25 @@ func TestReloadRestoresScrollWithoutScrollEnd(t *testing.T) {
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 
 	var y float64
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/tall-a"),
-		chromedp.WaitVisible(`#screen-a`, chromedp.ByID),
+		chromedp.WaitVisible(chromedp.ID(`screen-a`)),
 		// Capture listeners at the target run first: the runtime never
 		// hears scrollend.
-		chromedp.Evaluate(`addEventListener('scrollend', (e) => e.stopImmediatePropagation(), { capture: true }); window.scrollTo(0, 900)`, nil),
+		chromedp.Evaluate[chromedp.Void](`addEventListener('scrollend', (e) => e.stopImmediatePropagation(), { capture: true }); window.scrollTo(0, 900)`),
 		chromedp.Sleep(300*time.Millisecond),
-		chromedp.Evaluate(`(JSON.parse(sessionStorage.getItem('gofastr:scroll')) || {})[history.state.__fui] ? 1 : 0`, &y),
+		chromedptest.EvalInto(`(JSON.parse(sessionStorage.getItem('gofastr:scroll')) || {})[history.state.__fui] ? 1 : 0`, &y),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
 	if y != 0 {
 		t.Fatalf("the position was stored before the page went hidden; scrollend was not blocked")
 	}
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Reload(),
-		chromedp.WaitVisible(`#screen-a`, chromedp.ByID),
+		chromedp.WaitVisible(chromedp.ID(`screen-a`)),
 		chromedp.Sleep(300*time.Millisecond),
-		chromedp.Evaluate(`window.scrollY`, &y),
+		chromedptest.EvalInto(`window.scrollY`, &y),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}

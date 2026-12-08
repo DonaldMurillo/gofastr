@@ -16,25 +16,19 @@ func TestReducedMotionRetainsCachedTransitionPick(t *testing.T) {
 			site.pickOf["/a"] = "slide"
 			site.pickOf["/b"] = "fade"
 			ctx := chromedptest.Context(t)
-			if err := chromedp.Run(ctx,
-				emulation.SetEmulatedMedia().WithFeatures([]*emulation.MediaFeature{{Name: "prefers-reduced-motion", Value: "reduce"}}),
+			chromedptest.MustDo(t, ctx,
+				chromedptest.Send(emulation.SetEmulatedMedia, emulation.SetEmulatedMediaParams{Features: []*emulation.MediaFeature{{Name: "prefers-reduced-motion", Value: "reduce"}}}),
 				chromedp.Navigate(site.srv.URL),
-				chromedp.Poll(`!!window.__gofastr?.loadedModules?.transition`, nil),
-			); err != nil {
-				t.Fatal(err)
-			}
+				chromedp.Poll[chromedp.Void](`!!window.__gofastr?.loadedModules?.transition`),
+			)
 			readTypes := captureTypes(ctx)
 			for _, destination := range []struct{ selector, text, pick string }{
 				{"#goA", "A", "slide"}, {"#goB", "B", "fade"},
 			} {
-				if err := chromedp.Run(ctx, chromedp.Click(destination.selector, chromedp.ByQuery)); err != nil {
-					t.Fatal(err)
-				}
+				chromedptest.MustDo(t, ctx, chromedp.Click(chromedp.CSS(destination.selector)))
 				waitTextContent(t, ctx, "#main", destination.text)
 				var pick string
-				if err := chromedp.Run(ctx, chromedp.Evaluate(`history.state.vt || ''`, &pick)); err != nil {
-					t.Fatal(err)
-				}
+				chromedptest.MustDo(t, ctx, chromedptest.EvalInto(`history.state.vt || ''`, &pick))
 				if pick != destination.pick {
 					t.Errorf("reduced-motion history pick = %q, want %q", pick, destination.pick)
 				}
@@ -43,16 +37,14 @@ func TestReducedMotionRetainsCachedTransitionPick(t *testing.T) {
 				t.Fatalf("reduced motion animated: %v", types)
 			}
 			var cached bool
-			if err := chromedp.Run(ctx,
-				emulation.SetEmulatedMedia().WithFeatures([]*emulation.MediaFeature{{Name: "prefers-reduced-motion", Value: "no-preference"}}),
-				chromedp.Evaluate(`addEventListener('gofastr:navigate', event => window.__replayed = event.detail.cached)`, nil),
-				chromedp.Click("#goA", chromedp.ByQuery),
-				chromedp.WaitVisible("#page-a", chromedp.ByID),
-				chromedp.Poll(`!document.documentElement.hasAttribute('aria-busy')`, nil),
-				chromedp.Evaluate(`window.__replayed`, &cached),
-			); err != nil {
-				t.Fatal(err)
-			}
+			chromedptest.MustDo(t, ctx,
+				chromedptest.Send(emulation.SetEmulatedMedia, emulation.SetEmulatedMediaParams{Features: []*emulation.MediaFeature{{Name: "prefers-reduced-motion", Value: "no-preference"}}}),
+				chromedp.Evaluate[chromedp.Void](`addEventListener('gofastr:navigate', event => window.__replayed = event.detail.cached)`),
+				chromedp.Click(chromedp.CSS("#goA")),
+				chromedp.WaitVisible(chromedp.ID("page-a")),
+				chromedp.Poll[chromedp.Void](`!document.documentElement.hasAttribute('aria-busy')`),
+				chromedptest.EvalInto(`window.__replayed`, &cached),
+			)
 			if types := readTypes(); !cached || len(types) != 1 || strings.Join(types[0], ",") != "forward,slide" {
 				t.Fatalf("cached=%v transition types=%v, want cached forward,slide", cached, types)
 			}

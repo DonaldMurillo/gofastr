@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 	"github.com/chromedp/chromedp"
 )
 
@@ -32,12 +33,12 @@ func TestRefusalIsReadFromOnePoliteRegion(t *testing.T) {
 	var after string
 	refuseThenRetry(t, page, `{"email":["is required"],"city":["is required","too short"],"plan":["pick one"]}`,
 		`(document.getElementById('cui-form-errors')?.textContent || '') !== ''`,
-		chromedp.Evaluate(`(() => { const r = document.getElementById('cui-form-errors');
+		chromedptest.EvalInto(`(() => { const r = document.getElementById('cui-form-errors');
 			return { text: r.textContent, role: r.getAttribute('role'), live: r.getAttribute('aria-live'),
 				alerts: document.querySelectorAll('[role="alert"]').length,
 				count: document.querySelectorAll('#cui-form-errors').length }; })()`, &got),
 		`!document.getElementById('email').hasAttribute('aria-invalid')`,
-		chromedp.Evaluate(`document.getElementById('cui-form-errors').textContent`, &after))
+		chromedptest.EvalInto(`document.getElementById('cui-form-errors').textContent`, &after))
 	if want := "Email: is required. City: is required, too short. Plan: pick one"; got.Text != want {
 		t.Errorf("the region reads %q, want %q", got.Text, want)
 	}
@@ -68,14 +69,14 @@ func TestRefusalNamesTheGroupAndClearsOnNavigation(t *testing.T) {
 	var text, nickDescribed, after string
 	refuseThenRetry(t, page, `{"plan":["pick one"],"nick":["is required"]}`,
 		`(document.getElementById('cui-form-errors')?.textContent || '') !== ''`,
-		chromedp.Tasks{
-			chromedp.Evaluate(`document.getElementById('cui-form-errors').textContent`, &text),
-			chromedp.Evaluate(`(() => { const i = document.querySelector('[name=nick]'); const id = i.getAttribute('aria-describedby'); const n = id && document.getElementById(id); return n ? n.textContent : ''; })()`, &nickDescribed),
-			chromedp.Evaluate(`window.dispatchEvent(new Event('gofastr:navigate'))`, nil),
-			chromedp.Sleep(100 * time.Millisecond),
-			chromedp.Evaluate(`document.getElementById('cui-form-errors').textContent`, &after),
-		},
-		`true`, chromedp.Tasks{})
+		chromedp.Steps(
+			chromedptest.EvalInto(`document.getElementById('cui-form-errors').textContent`, &text),
+			chromedptest.EvalInto(`(() => { const i = document.querySelector('[name=nick]'); const id = i.getAttribute('aria-describedby'); const n = id && document.getElementById(id); return n ? n.textContent : ''; })()`, &nickDescribed),
+			chromedp.Evaluate[chromedp.Void](`window.dispatchEvent(new Event('gofastr:navigate'))`),
+			chromedp.Sleep(100*time.Millisecond),
+			chromedptest.EvalInto(`document.getElementById('cui-form-errors').textContent`, &after),
+		),
+		`true`, chromedp.Steps())
 	if want := "Plan: pick one. Nickname: is required"; text != want {
 		t.Errorf("the region reads %q, want %q", text, want)
 	}

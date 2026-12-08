@@ -177,16 +177,18 @@ func auditA11yURL(base string, pages []string, credentials a11yCredentials) (axe
 func loginA11y(browser context.Context, base string, credentials a11yCredentials) error {
 	ctx, cancel := axetest.NewTabContext(browser, 30*time.Second)
 	defer cancel()
-	var finalURL string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/login"),
-		chromedp.WaitVisible(`input[name="email"]`, chromedp.ByQuery),
-		chromedp.SetValue(`input[name="email"]`, credentials.Email, chromedp.ByQuery),
-		chromedp.SetValue(`input[name="password"]`, credentials.Password, chromedp.ByQuery),
-		chromedp.Click(`button[type="submit"], input[type="submit"]`, chromedp.ByQuery),
+		chromedp.WaitVisible(chromedp.CSS(`input[name="email"]`)),
+		chromedp.SetValue(chromedp.CSS(`input[name="email"]`), credentials.Email),
+		chromedp.SetValue(chromedp.CSS(`input[name="password"]`), credentials.Password),
+		chromedp.Click(chromedp.CSS(`button[type="submit"], input[type="submit"]`)),
 		chromedp.Sleep(750*time.Millisecond),
-		chromedp.Location(&finalURL),
 	); err != nil {
+		return fmt.Errorf("login through /login: %w", err)
+	}
+	finalURL, err := chromedp.Run(ctx, chromedp.Location())
+	if err != nil {
 		return fmt.Errorf("login through /login: %w", err)
 	}
 	if cleanPagePath(finalURL) == "/login" {
@@ -203,9 +205,12 @@ func discoverA11yPagesFromBrowser(browser context.Context, base string) ([]strin
 		// Chrome's XML viewer moves the original document under its source element.
 		resp, err := chromedp.RunResponse(ctx,
 			chromedp.Navigate(base+path),
-			chromedp.Evaluate(`new XMLSerializer().serializeToString(
-				document.getElementById('webkit-xml-viewer-source-xml')?.firstElementChild ?? document.documentElement
-			)`, &source),
+			chromedp.Func(func(ctx context.Context, t *chromedp.Target) (err error) {
+				source, err = chromedp.Evaluate[string](`new XMLSerializer().serializeToString(
+					document.getElementById('webkit-xml-viewer-source-xml')?.firstElementChild ?? document.documentElement
+				)`)(ctx, t)
+				return err
+			}),
 		)
 		if err != nil {
 			return a11ySitemap{}, err
@@ -230,13 +235,17 @@ func discoverA11yPagesFromBrowser(browser context.Context, base string) ([]strin
 func axeScanPage(browser context.Context, base, page, scheme string) ([]axetest.Violation, string, error) {
 	ctx, cancel := axetest.NewTabContext(browser, 30*time.Second)
 	defer cancel()
-	var finalURL string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+page),
 		chromedp.Sleep(400*time.Millisecond), // hydration settle
-		chromedp.Location(&finalURL),
-		axetest.Prepare(scheme),
 	); err != nil {
+		return nil, "", err
+	}
+	finalURL, err := chromedp.Run(ctx, chromedp.Location())
+	if err == nil {
+		err = chromedp.Do(ctx, axetest.Prepare(scheme))
+	}
+	if err != nil {
 		return nil, finalURL, err
 	}
 	vs, err := axetest.Scan(ctx, scheme, nil)

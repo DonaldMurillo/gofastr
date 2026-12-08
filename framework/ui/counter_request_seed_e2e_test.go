@@ -17,6 +17,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core-ui/store"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/ui"
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 )
 
 var counterRequestSeedQty = store.New("reqseed").Int("qty", 0)
@@ -42,7 +43,7 @@ func TestE2E_CounterSliceRequestSeedIsTheFirstPaint(t *testing.T) {
 	read := `document.querySelector('[data-cui-signal="reqseed.qty"]').textContent`
 
 	// No script: the server's text is all the reader gets.
-	nojs := moduleTestCtx(t, body, emulation.SetScriptExecutionDisabled(true))
+	nojs := moduleTestCtx(t, body, chromedptest.Send(emulation.SetScriptExecutionDisabled, emulation.SetScriptExecutionDisabledParams{Value: true}))
 	if got := evalString(nojs, read); got != "7" {
 		t.Fatalf("without script a request that seeds 7 shows %q, want 7: the server painted the slice default", got)
 	}
@@ -53,7 +54,7 @@ func TestE2E_CounterSliceRequestSeedIsTheFirstPaint(t *testing.T) {
 	if got := evalString(ctx, read); got != "7" {
 		t.Fatalf("after boot the counter shows %q, want the seeded 7", got)
 	}
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`document.querySelector('[data-cui-signal-inc="reqseed.qty"]').click()`, nil)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`document.querySelector('[data-cui-signal-inc="reqseed.qty"]').click()`)); err != nil {
 		t.Fatal(err)
 	}
 	if !pollJS(ctx, read+` === '8'`) {

@@ -17,7 +17,7 @@ import (
 	"testing"
 	"time"
 
-	cdruntime "github.com/chromedp/cdproto/runtime"
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 	"github.com/chromedp/chromedp"
 )
 
@@ -86,16 +86,14 @@ func TestE2E_HeadlessLanding_NewThemeComputedStyles(t *testing.T) {
 			t.Run(tc.seg+"-"+scheme.name, func(t *testing.T) {
 				ctx := newE2EBrowserCtx(t)
 				var m hlThemeMetrics
-				if err := chromedp.Run(ctx,
+				if err := chromedp.Do(ctx,
 					chromedp.Navigate(base+landingRoutePath(tc.seg)),
 					pageReady(),
-					chromedp.Evaluate(scheme.force, nil),
+					chromedp.Evaluate[chromedp.Void](scheme.force),
 					// The button transitions its colours, so a probe taken
 					// right after the scheme flip reads the old scheme's.
-					chromedp.Evaluate(hlSettleTransitions, nil, func(p *cdruntime.EvaluateParams) *cdruntime.EvaluateParams {
-						return p.WithAwaitPromise(true)
-					}),
-					chromedp.Evaluate(hlThemeProbe, &m),
+					chromedp.Evaluate[chromedp.Void](hlSettleTransitions, chromedp.EvalAwaitPromise),
+					chromedptest.EvalInto(hlThemeProbe, &m),
 				); err != nil {
 					t.Fatalf("chromedp: %v", err)
 				}
@@ -215,7 +213,7 @@ func TestE2E_HeadlessLanding_ThemeSwitcher(t *testing.T) {
 		{"dashboard", dashboardRoutePath},
 	} {
 		for _, r := range landingRoutes {
-			if err := chromedp.Run(ctx,
+			if err := chromedp.Do(ctx,
 				chromedp.Navigate(base+page.pathOf(r.Segment)),
 				pageReady(),
 			); err != nil {
@@ -229,12 +227,12 @@ func TestE2E_HeadlessLanding_ThemeSwitcher(t *testing.T) {
 				target = landingRoutes[0]
 			}
 			var landed string
-			if err := chromedp.Run(ctx,
-				chromedp.Evaluate(`document.querySelector('#hl-theme-nav a[href="`+page.pathOf(target.Segment)+`"]').click()`, nil),
+			if err := chromedp.Do(ctx,
+				chromedp.Evaluate[chromedp.Void](`document.querySelector('#hl-theme-nav a[href="`+page.pathOf(target.Segment)+`"]').click()`),
 				// The current document satisfies any ready wait, so wait
 				// until the click's navigation has committed.
 				waitLocation(func(u string) bool { return strings.HasPrefix(u, base+page.pathOf(target.Segment)) }),
-				chromedp.Location(&landed),
+				chromedptest.Into(&landed, chromedp.Location()),
 			); err != nil {
 				t.Fatalf("chromedp click: %v", err)
 			}
@@ -258,10 +256,10 @@ func TestE2E_HeadlessLanding_NestingLabelIsOtherName(t *testing.T) {
 	ctx := newE2EBrowserCtx(t)
 	for _, r := range landingRoutes {
 		var labels []string
-		if err := chromedp.Run(ctx,
+		if err := chromedp.Do(ctx,
 			chromedp.Navigate(base+landingRoutePath(r.Segment)),
 			pageReady(),
-			chromedp.Evaluate(`Array.from(document.querySelectorAll('#hl-nesting h3')).map(h => h.textContent.trim())`, &labels),
+			chromedptest.EvalInto(`Array.from(document.querySelectorAll('#hl-nesting h3')).map(h => h.textContent.trim())`, &labels),
 		); err != nil {
 			t.Fatalf("chromedp: %v", err)
 		}
@@ -286,12 +284,12 @@ func TestE2E_HeadlessLanding_NestingLabelIsOtherName(t *testing.T) {
 // waitLocation reads the tab's URL from Go until ok accepts it: a click
 // that navigates leaves the old document answering every ready or
 // visibility wait, and a JS poll dies with the old document's context.
-func waitLocation(ok func(string) bool) chromedp.Action {
-	return chromedp.ActionFunc(func(ctx context.Context) error {
+func waitLocation(ok func(string) bool) chromedp.Action[chromedp.Void] {
+	return chromedp.Func(func(ctx context.Context, _ *chromedp.Target) error {
 		deadline := time.Now().Add(10 * time.Second)
 		var u string
 		for time.Now().Before(deadline) {
-			if err := chromedp.Location(&u).Do(ctx); err == nil && ok(u) {
+			if err := chromedp.Do(ctx, chromedptest.Into(&u, chromedp.Location())); err == nil && ok(u) {
 				return nil
 			}
 			time.Sleep(50 * time.Millisecond)

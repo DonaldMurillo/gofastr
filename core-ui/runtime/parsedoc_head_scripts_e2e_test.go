@@ -37,10 +37,10 @@ func TestParseDocSkipsHeadScriptText(t *testing.T) {
 				`<meta name="csrf-token" content="new"><meta data-cui-page-meta name="description" content="d">` +
 				`<style>.a{color:red}</style><!-- <style> --></head><body><style>.b{}</style><p>x</p></body></html>`
 			var got parsed
-			if err := chromedp.Run(ctx,
+			if err := chromedp.Do(ctx,
 				chromedp.Navigate(base+"/"),
-				chromedp.WaitVisible(`#ready`, chromedp.ByID),
-				chromedp.Evaluate(`(() => { const d = window.__gofastr._parseDoc(`+"`"+doc+"`"+`); return {
+				chromedp.WaitVisible(chromedp.ID(`ready`)),
+				chromedptest.EvalInto(`(() => { const d = window.__gofastr._parseDoc(`+"`"+doc+"`"+`); return {
 					csrf: !!d.querySelector('meta[name="csrf-token"]'),
 					pageMeta: !!d.querySelector('meta[data-cui-page-meta]'),
 					headStyles: d.head.querySelectorAll('style').length,

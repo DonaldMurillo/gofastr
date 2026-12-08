@@ -225,6 +225,48 @@ func TestCompressRevalidatesGzipETag(t *testing.T) {
 	}
 }
 
+func TestCompressRelabels304OnlyForAMatchedGzipTag(t *testing.T) {
+	listHandler := func(etag string) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/javascript")
+			w.Header().Set("ETag", etag)
+			if strings.Contains(r.Header.Get("If-None-Match"), strings.TrimPrefix(etag, "W/")) {
+				w.WriteHeader(http.StatusNotModified)
+				return
+			}
+			_, _ = io.WriteString(w, bigHTML)
+		})
+	}
+	cases := []struct {
+		name    string
+		lines   []string
+		handler string
+		want    string
+	}{
+		{"identity tag matched, stale gzip tag on the same line", []string{`"abc", "other-gzip"`}, `"abc"`, `"abc"`},
+		{"identity tag matched, stale gzip tag on another line", []string{`"abc"`, `"other-gzip"`}, `"abc"`, `"abc"`},
+		{"gzip tag matched beside an unrelated identity tag", []string{`"other", "abc-gzip"`}, `"abc"`, `"abc-gzip"`},
+		{"weak gzip tag matches a strong handler tag", []string{`W/"abc-gzip"`}, `"abc"`, `"abc-gzip"`},
+		{"weak handler tag matches a strong gzip tag", []string{`"abc-gzip"`}, `W/"abc"`, `W/"abc-gzip"`},
+		{"both representations named", []string{`"abc", "abc-gzip"`}, `"abc"`, `"abc-gzip"`},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			r := gzipReq("/a.js")
+			for _, l := range c.lines {
+				r.Header.Add("If-None-Match", l)
+			}
+			rec := serveCompress(listHandler(c.handler), r)
+			if rec.Code != http.StatusNotModified {
+				t.Fatalf("status = %d, want 304", rec.Code)
+			}
+			if got := rec.Header().Get("ETag"); got != c.want {
+				t.Fatalf("304 ETag = %q, want %q", got, c.want)
+			}
+		})
+	}
+}
+
 func TestCompressReusesImmutableBodies(t *testing.T) {
 	calls := 0
 	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

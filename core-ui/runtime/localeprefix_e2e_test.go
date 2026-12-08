@@ -145,16 +145,16 @@ func TestPrefixedLinkNavigatesSoftly(t *testing.T) {
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
 	var mark bool
 	var back string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/es/a"),
 		waitText("#v", "/es/a 1"),
-		chromedp.Evaluate(`window.__mark = 1`, nil),
-		chromedp.Click("#to-b", chromedp.ByID),
+		chromedp.Evaluate[chromedp.Void](`window.__mark = 1`),
+		chromedp.Click(chromedp.ID("to-b")),
 		waitText("#v", "/es/b 1"),
-		chromedp.Evaluate(`window.__mark === 1`, &mark),
+		chromedptest.EvalInto(`window.__mark === 1`, &mark),
 		chromedp.NavigateBack(),
 		waitText("#v", "/es/a 1"),
-		chromedp.Evaluate(`location.pathname`, &back),
+		chromedptest.EvalInto(`location.pathname`, &back),
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -169,11 +169,11 @@ func TestPrefixedLinkNavigatesSoftly(t *testing.T) {
 func TestLocaleSwitchLoadsDocument(t *testing.T) {
 	srv, seen := localePrefixSrv(t)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/es/a"),
 		waitText("#v", "/es/a 1"),
-		chromedp.Evaluate(`window.__mark = 1`, nil),
-		chromedp.Click("#to-en", chromedp.ByID),
+		chromedp.Evaluate[chromedp.Void](`window.__mark = 1`),
+		chromedp.Click(chromedp.ID("to-en")),
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -182,9 +182,9 @@ func TestLocaleSwitchLoadsDocument(t *testing.T) {
 	var mark bool
 	for deadline := time.Now().Add(10 * time.Second); ; {
 		var v string
-		err := chromedp.Run(ctx,
-			chromedp.Evaluate(`document.querySelector('#v')?.textContent ?? ''`, &v),
-			chromedp.Evaluate(`window.__mark === 1`, &mark))
+		err := chromedp.Do(ctx,
+			chromedptest.EvalInto(`document.querySelector('#v')?.textContent ?? ''`, &v),
+			chromedptest.EvalInto(`window.__mark === 1`, &mark))
 		if err == nil && v == "/b 1" {
 			break
 		}
@@ -245,15 +245,15 @@ func TestDocumentHeaderRefusesScript(t *testing.T) {
 			ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
 			var pwned, mark bool
 			var path string
-			if err := chromedp.Run(ctx,
+			if err := chromedp.Do(ctx,
 				chromedp.Navigate(srv.URL+"/es/a"),
 				waitText("#v", "/es/a 1"),
-				chromedp.Evaluate(`window.__mark = 1`, nil),
-				chromedp.Click("#to-doc-bad", chromedp.ByID),
+				chromedp.Evaluate[chromedp.Void](`window.__mark = 1`),
+				chromedp.Click(chromedp.ID("to-doc-bad")),
 				chromedp.Sleep(800*time.Millisecond),
-				chromedp.Evaluate(`window.__pwned === 1`, &pwned),
-				chromedp.Evaluate(`window.__mark === 1`, &mark),
-				chromedp.Evaluate(`location.pathname`, &path),
+				chromedptest.EvalInto(`window.__pwned === 1`, &pwned),
+				chromedptest.EvalInto(`window.__mark === 1`, &mark),
+				chromedptest.EvalInto(`location.pathname`, &path),
 			); err != nil {
 				t.Fatal(err)
 			}
@@ -267,27 +267,27 @@ func TestDocumentHeaderRefusesScript(t *testing.T) {
 func redirectLands(t *testing.T, outlet, link, text string, soft bool) {
 	srv, _ := localePrefixSrvWith(t, outlet)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/es/a"),
 		waitText("#v", "/es/a 1"),
-		chromedp.Evaluate(`window.__mark = 1`, nil),
-		chromedp.Click("#"+link, chromedp.ByID),
+		chromedp.Evaluate[chromedp.Void](`window.__mark = 1`),
+		chromedp.Click(chromedp.ID("#"+link)),
 	); err != nil {
 		t.Fatal(err)
 	}
 	var mark bool
 	var v, origin string
 	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(50 * time.Millisecond) {
-		err := chromedp.Run(ctx,
-			chromedp.Evaluate(`document.querySelector('#v')?.textContent ?? ''`, &v),
-			chromedp.Evaluate(`location.origin`, &origin),
-			chromedp.Evaluate(`window.__mark === 1`, &mark))
+		err := chromedp.Do(ctx,
+			chromedptest.EvalInto(`document.querySelector('#v')?.textContent ?? ''`, &v),
+			chromedptest.EvalInto(`location.origin`, &origin),
+			chromedptest.EvalInto(`window.__mark === 1`, &mark))
 		if err == nil && strings.HasPrefix(v, text) {
 			break
 		}
 		if time.Now().After(deadline) {
 			var body string
-			_ = chromedp.Run(ctx, chromedp.Evaluate(`location.href + ' ' + document.body.innerHTML.slice(0, 600)`, &body))
+			_ = chromedp.Do(ctx, chromedptest.EvalInto(`location.href + ' ' + document.body.innerHTML.slice(0, 600)`, &body))
 			t.Fatalf("%q never rendered: %q %v\n%s", text, v, err, body)
 		}
 	}
@@ -303,10 +303,10 @@ func TestSwitcherFollowsSoftNav(t *testing.T) {
 	srv, _ := localePrefixSrv(t)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
 	const read = `['alt-en','alt-es','plain-es','alt-de'].map((id) => document.getElementById(id).getAttribute('href')).join(' ')`
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/es/a"),
 		waitText("#v", "/es/a 1"),
-		chromedp.Click("#to-b", chromedp.ByID),
+		chromedp.Click(chromedp.ID("to-b")),
 		waitText("#v", "/es/b 1"),
 	); err != nil {
 		t.Fatal(err)
@@ -314,7 +314,7 @@ func TestSwitcherFollowsSoftNav(t *testing.T) {
 	const want = "/b /es/b /es/a https://de.example/a"
 	var got string
 	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
-		if err := chromedp.Run(ctx, chromedp.Evaluate(read, &got)); err == nil && got == want {
+		if err := chromedp.Do(ctx, chromedptest.EvalInto(read, &got)); err == nil && got == want {
 			return
 		}
 	}
@@ -328,15 +328,15 @@ func TestInvalidateMatchesPrefixedKey(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			srv, _ := localePrefixSrvWith(t, outlet)
 			ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
-			if err := chromedp.Run(ctx,
+			if err := chromedp.Do(ctx,
 				chromedp.Navigate(srv.URL+"/es/a"),
 				waitText("#v", "/es/a 1"),
-				chromedp.Click("#to-b", chromedp.ByID),
+				chromedp.Click(chromedp.ID("to-b")),
 				waitText("#v", "/es/b 1"),
-				chromedp.Click("#to-a", chromedp.ByID),
+				chromedp.Click(chromedp.ID("to-a")),
 				waitText("#v", "/es/a 1"),
-				chromedp.Evaluate(`__gofastr.invalidate('/b')`, nil),
-				chromedp.Click("#to-b", chromedp.ByID),
+				chromedp.Evaluate[chromedp.Void](`__gofastr.invalidate('/b')`),
+				chromedp.Click(chromedp.ID("to-b")),
 				waitText("#v", "/es/b 2"),
 			); err != nil {
 				t.Fatalf("invalidate('/b') left the cached /es/b: %v", err)
@@ -350,10 +350,10 @@ func TestInvalidateMatchesPrefixedKey(t *testing.T) {
 func TestPrefixedHomeIsNoSection(t *testing.T) {
 	srv, _ := localePrefixSrv(t)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/es/a"),
 		waitText("#v", "/es/a 1"),
-		chromedp.Click("#to-b", chromedp.ByID),
+		chromedp.Click(chromedp.ID("to-b")),
 		waitText("#v", "/es/b 1"),
 	); err != nil {
 		t.Fatal(err)
@@ -362,7 +362,7 @@ func TestPrefixedHomeIsNoSection(t *testing.T) {
 	const want = "- - page"
 	var got string
 	for deadline := time.Now().Add(10 * time.Second); got != want && time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
-		_ = chromedp.Run(ctx, chromedp.Evaluate(read, &got))
+		_ = chromedp.Do(ctx, chromedptest.EvalInto(read, &got))
 	}
 	if got != want {
 		t.Fatalf("on /es/b home, bare home and the /b section read %q, want %q", got, want)
@@ -373,7 +373,7 @@ func TestPrefixedHomeIsNoSection(t *testing.T) {
 		`for (const [id, h, m] of [['home', '/site/es', '/site/es'], ['home-bare', '/site/es/', null], ['sec', '/site/es/b/start', '/site/es/b']]) {` +
 		` const a = document.getElementById(id); a.setAttribute('href', h); if (m) a.setAttribute('data-cui-match-prefix', m); a.removeAttribute('aria-current'); }` +
 		`__gofastr._updateActiveLink('/site/es/b', true);`
-	if err := chromedp.Run(ctx, chromedp.Evaluate(based, nil), chromedp.Evaluate(read, &got)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](based), chromedptest.EvalInto(read, &got)); err != nil {
 		t.Fatal(err)
 	}
 	if got != want {
@@ -387,13 +387,13 @@ func TestEndpointFetchesCarryPrefix(t *testing.T) {
 	var es, en []string
 	const probe = `[__gofastr._lp('/__gofastr/action'), __gofastr._lp('/es/x'), __gofastr._lp('//h/x'),` +
 		` __gofastr._lp('rel'), __gofastr._unlocalize('/es?q=1'), __gofastr._localeOf('/esx/y')]`
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/es/a"),
 		waitText("#v", "/es/a 1"),
-		chromedp.Evaluate(probe, &es),
+		chromedptest.EvalInto(probe, &es),
 		chromedp.Navigate(srv.URL+"/a"),
 		waitText("#v", "/a 1"),
-		chromedp.Evaluate(probe, &en),
+		chromedptest.EvalInto(probe, &en),
 	); err != nil {
 		t.Fatal(err)
 	}

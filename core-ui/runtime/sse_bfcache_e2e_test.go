@@ -75,9 +75,9 @@ func TestSSEClosesStreamOnHardNav(t *testing.T) {
 	t.Cleanup(srv.Close)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/a"),
-		chromedp.WaitVisible(`#ready-a`, chromedp.ByID),
+		chromedp.WaitVisible(chromedp.ID(`ready-a`)),
 	); err != nil {
 		t.Fatalf("chromedp (page A): %v", err)
 	}
@@ -97,9 +97,9 @@ func TestSSEClosesStreamOnHardNav(t *testing.T) {
 
 	// Hard navigation: a full document load of /b, which puts page A into
 	// the back/forward cache. A's stream must close promptly.
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/b"),
-		chromedp.WaitVisible(`#ready-b`, chromedp.ByID),
+		chromedp.WaitVisible(chromedp.ID(`ready-b`)),
 	); err != nil {
 		t.Fatalf("chromedp (page B): %v", err)
 	}

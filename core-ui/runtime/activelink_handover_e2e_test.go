@@ -91,9 +91,9 @@ func TestActiveLinkClearsHandedOverMarks(t *testing.T) {
 	srv := activelinkHandoverServer(t)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
 
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/"),
-		chromedp.WaitVisible(`#main`, chromedp.ByID),
+		chromedp.WaitVisible(chromedp.ID(`main`)),
 	); err != nil {
 		t.Fatalf("navigate: %v", err)
 	}
@@ -102,7 +102,7 @@ func TestActiveLinkClearsHandedOverMarks(t *testing.T) {
 	time.Sleep(600 * time.Millisecond)
 
 	var marks map[string]string
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`(() => {
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(`(() => {
 		const g = (id) => document.getElementById(id).getAttribute('aria-current') || '';
 		return { home: g('home'), other: g('other'), owned: g('owned'), leaf: g('leaf') };
 	})()`, &marks)); err != nil {

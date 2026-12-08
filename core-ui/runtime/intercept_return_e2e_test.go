@@ -94,9 +94,9 @@ func returnRig(t *testing.T) context.Context {
 	t.Helper()
 	srv := startInterceptReturnServer(t)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/list"),
-		chromedp.WaitVisible(`#to-a`, chromedp.ByID),
+		chromedp.WaitVisible(chromedp.ID(`to-a`)),
 	); err != nil {
 		t.Fatalf("run: %v", err)
 	}
@@ -105,7 +105,7 @@ func returnRig(t *testing.T) context.Context {
 
 func returnClick(t *testing.T, ctx context.Context, id, waitFor string) {
 	t.Helper()
-	if err := chromedp.Run(ctx, chromedp.Click("#"+id, chromedp.ByID)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Click(chromedp.ID("#"+id))); err != nil {
 		t.Fatalf("click #%s: %v", id, err)
 	}
 	if !interceptWait(ctx, waitFor) {
@@ -117,7 +117,7 @@ func returnClick(t *testing.T, ctx context.Context, id, waitFor string) {
 func historyLen(t *testing.T, ctx context.Context) int {
 	t.Helper()
 	var n int
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`history.length`, &n)); err != nil {
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(`history.length`, &n)); err != nil {
 		t.Fatal(err)
 	}
 	return n
@@ -140,7 +140,7 @@ func TestCreateOverRecordReturnsToIt(t *testing.T) {
 	if got := historyLen(t, ctx); got != h+1 {
 		t.Errorf("history length = %d, want %d (the create's entry, now forward)", got, h+1)
 	}
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`history.back()`, nil)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`history.back()`)); err != nil {
 		t.Fatal(err)
 	}
 	if !interceptWait(ctx, `location.pathname === '/list' && !document.getElementById('rec-a')`) {
@@ -181,21 +181,21 @@ func TestSaveInPaneKeepsIt(t *testing.T) {
 func TestSaveInPaneRefreshesTheListOnClose(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
-		close chromedp.Action
+		close chromedp.Action[chromedp.Void]
 	}{
 		{"escape", chromedp.KeyEvent(kb.Escape)},
-		{"back", chromedp.Evaluate(`history.back()`, nil)},
+		{"back", chromedp.Evaluate[chromedp.Void](`history.back()`)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := returnRig(t)
 			returnClick(t, ctx, "to-a", `!!document.getElementById('rec-a')`)
 			returnClick(t, ctx, "rec-save", fmt.Sprintf(textIs, "rec-count", "REC 1"))
-			if err := chromedp.Run(ctx, tc.close); err != nil {
+			if err := chromedp.Do(ctx, tc.close); err != nil {
 				t.Fatal(err)
 			}
 			if !interceptWait(ctx, `!document.getElementById('rec-a') && `+fmt.Sprintf(textIs, "list-count", "LIST 1")) {
 				var list string
-				_ = chromedp.Run(ctx, chromedp.Text(`#list-count`, &list, chromedp.ByID))
+				_ = chromedp.Do(ctx, chromedptest.Into(&list, chromedp.Text(chromedp.ID(`list-count`))))
 				t.Fatalf("after the save and close the list reads %q, want LIST 1 (%+v)", list, readStack(ctx))
 			}
 		})
@@ -210,13 +210,13 @@ func TestSaveInUpperPaneRefreshesTheLayersUnder(t *testing.T) {
 	returnClick(t, ctx, "to-a", `!!document.getElementById('rec-a')`)
 	returnClick(t, ctx, "rec-to-b", `!!document.getElementById('rec-b')`)
 	returnClick(t, ctx, "rec-b-save", fmt.Sprintf(textIs, "rec-b-count", "REC 1"))
-	if err := chromedp.Run(ctx, chromedp.KeyEvent(kb.Escape)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.KeyEvent(kb.Escape)); err != nil {
 		t.Fatal(err)
 	}
 	if !interceptWait(ctx, `!document.getElementById('rec-b') && `+fmt.Sprintf(textIs, "rec-count", "REC 1")) {
 		t.Fatalf("closing the upper record left the lower one stale: %+v", readStack(ctx))
 	}
-	if err := chromedp.Run(ctx, chromedp.KeyEvent(kb.Escape)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.KeyEvent(kb.Escape)); err != nil {
 		t.Fatal(err)
 	}
 	if !interceptWait(ctx, `!document.getElementById('rec-a') && `+fmt.Sprintf(textIs, "list-count", "LIST 1")) {
@@ -301,8 +301,8 @@ func TestUncoveredStaleLayerAsksTheLeaveGuard(t *testing.T) {
 	returnClick(t, ctx, "to-a", `!!document.getElementById('rec-a')`)
 	returnClick(t, ctx, "rec-to-b", `!!document.getElementById('rec-b')`)
 	returnClick(t, ctx, "rec-b-save", fmt.Sprintf(textIs, "rec-b-count", "REC 1"))
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`window.__asked = 0; __gofastr._leaveGuard = { ok: (s) => !(s.querySelector && s.querySelector('#rec-a') && ++window.__asked) }`, nil),
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](`window.__asked = 0; __gofastr._leaveGuard = { ok: (s) => !(s.querySelector && s.querySelector('#rec-a') && ++window.__asked) }`),
 		chromedp.KeyEvent(kb.Escape),
 	); err != nil {
 		t.Fatal(err)
@@ -312,7 +312,7 @@ func TestUncoveredStaleLayerAsksTheLeaveGuard(t *testing.T) {
 	}
 	time.Sleep(300 * time.Millisecond)
 	var count string
-	if err := chromedp.Run(ctx, chromedp.Text(`#rec-count`, &count, chromedp.ByID)); err != nil {
+	if err := chromedp.Do(ctx, chromedptest.Into(&count, chromedp.Text(chromedp.ID(`rec-count`)))); err != nil {
 		t.Fatal(err)
 	}
 	if count != "REC 0" {
@@ -380,9 +380,9 @@ func TestUncoveredStaleLayerFallsBackWhenItsRefetchFails(t *testing.T) {
 	returnClick(t, ctx, "to-a", `!!document.getElementById('rec-a')`)
 	returnClick(t, ctx, "rec-to-b", `!!document.getElementById('rec-b')`)
 	returnClick(t, ctx, "rec-b-save", fmt.Sprintf(textIs, "rec-b-count", "REC 1"))
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`{ const f = __gofastr.fetch; let once = true;
-			__gofastr.fetch = (u, o) => once && String(u).endsWith('/rec/a') && o?.headers?.['X-Gofastr-Intercept'] ? (once = false, Promise.reject(new Error('down'))) : f(u, o); }`, nil),
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](`{ const f = __gofastr.fetch; let once = true;
+			__gofastr.fetch = (u, o) => once && String(u).endsWith('/rec/a') && o?.headers?.['X-Gofastr-Intercept'] ? (once = false, Promise.reject(new Error('down'))) : f(u, o); }`),
 		chromedp.KeyEvent(kb.Escape),
 	); err != nil {
 		t.Fatal(err)

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 	cdnetwork "github.com/chromedp/cdproto/network"
 	"github.com/chromedp/chromedp"
 )
@@ -31,18 +32,18 @@ func TestE2E_DashboardSettingsJourney(t *testing.T) {
 	// conditional regions whose watched fields do not match (notify
 	// defaults to none), and disables what it hides.
 	var outerHidden, hookDisabled bool
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/examples/headless/default/dashboard"),
 		pageReady(),
 		waitFor(`(() => {
 			const regions = document.querySelectorAll('#hd-settings [data-hui-when]');
 			return regions.length >= 2 && regions[0].hidden && regions[1].hidden && document.querySelector('input[name="webhook"]').disabled;
 		})()`),
-		chromedp.Evaluate(`(() => {
+		chromedptest.EvalInto(`(() => {
 			const regions = document.querySelectorAll('#hd-settings [data-hui-when]');
 			return regions.length >= 2 && regions[0].hidden && regions[1].hidden;
 		})()`, &outerHidden),
-		chromedp.Evaluate(`document.querySelector('input[name="webhook"]').disabled`, &hookDisabled),
+		chromedptest.EvalInto(`document.querySelector('input[name="webhook"]').disabled`, &hookDisabled),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
@@ -56,12 +57,12 @@ func TestE2E_DashboardSettingsJourney(t *testing.T) {
 	// Choose webhook: the outer region shows, the inner one stays
 	// hidden (its checkbox is unchecked), and its control comes back.
 	var outerShown, innerStillHidden, hookEnabled bool
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`document.querySelector('input[name="notify"][value="webhook"]').click()`, nil),
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](`document.querySelector('input[name="notify"][value="webhook"]').click()`),
 		waitFor(`(r => !r[0].hidden && r[1].hidden && !document.querySelector('input[name="webhook"]').disabled)(document.querySelectorAll('#hd-settings [data-hui-when]'))`),
-		chromedp.Evaluate(`!document.querySelectorAll('#hd-settings [data-hui-when]')[0].hidden`, &outerShown),
-		chromedp.Evaluate(`document.querySelectorAll('#hd-settings [data-hui-when]')[1].hidden`, &innerStillHidden),
-		chromedp.Evaluate(`!document.querySelector('input[name="webhook"]').disabled`, &hookEnabled),
+		chromedptest.EvalInto(`!document.querySelectorAll('#hd-settings [data-hui-when]')[0].hidden`, &outerShown),
+		chromedptest.EvalInto(`document.querySelectorAll('#hd-settings [data-hui-when]')[1].hidden`, &innerStillHidden),
+		chromedptest.EvalInto(`!document.querySelector('input[name="webhook"]').disabled`, &hookEnabled),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
@@ -74,10 +75,10 @@ func TestE2E_DashboardSettingsJourney(t *testing.T) {
 
 	// Check retries: the NESTED region shows.
 	var innerShown bool
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`document.getElementById('hd-retries').click()`, nil),
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('hd-retries').click()`),
 		waitFor(`!document.querySelectorAll('#hd-settings [data-hui-when]')[1].hidden`),
-		chromedp.Evaluate(`!document.querySelectorAll('#hd-settings [data-hui-when]')[1].hidden`, &innerShown),
+		chromedptest.EvalInto(`!document.querySelectorAll('#hd-settings [data-hui-when]')[1].hidden`, &innerShown),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
@@ -90,13 +91,13 @@ func TestE2E_DashboardSettingsJourney(t *testing.T) {
 	// with the error, the summary is focused, the control is marked,
 	// and the URL never moved.
 	var focused, marked, urlAfter, summaryText string
-	if err := chromedp.Run(ctx,
-		chromedp.Click(`#hd-settings button[type="submit"]`, chromedp.ByQuery),
+	if err := chromedp.Do(ctx,
+		chromedp.Click(chromedp.CSS(`#hd-settings button[type="submit"]`)),
 		waitModule(`!!document.getElementById('hd-settings-errors')`),
-		chromedp.Evaluate(`(document.activeElement || {}).id || document.activeElement.tagName`, &focused),
-		chromedp.Evaluate(`document.getElementById('hd-display').getAttribute('aria-invalid') || ''`, &marked),
-		chromedp.Evaluate(`location.pathname+location.search`, &urlAfter),
-		chromedp.Evaluate(`(document.getElementById('hd-settings-errors') || {}).textContent || ''`, &summaryText),
+		chromedptest.EvalInto(`(document.activeElement || {}).id || document.activeElement.tagName`, &focused),
+		chromedptest.EvalInto(`document.getElementById('hd-display').getAttribute('aria-invalid') || ''`, &marked),
+		chromedptest.EvalInto(`location.pathname+location.search`, &urlAfter),
+		chromedptest.EvalInto(`(document.getElementById('hd-settings-errors') || {}).textContent || ''`, &summaryText),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
@@ -116,14 +117,14 @@ func TestE2E_DashboardSettingsJourney(t *testing.T) {
 	// Fix the name and submit again: the region answers with the
 	// success callout.
 	var done bool
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`(() => {
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](`(() => {
 			const input = document.getElementById('hd-display');
 			input.value = 'Ada';
-		})()`, nil),
-		chromedp.Click(`#hd-settings button[type="submit"]`, chromedp.ByQuery),
+		})()`),
+		chromedp.Click(chromedp.CSS(`#hd-settings button[type="submit"]`)),
 		waitModule(`!!document.getElementById('hd-settings-done')`),
-		chromedp.Evaluate(`document.getElementById('hd-settings-done') !== null`, &done),
+		chromedptest.EvalInto(`document.getElementById('hd-settings-done') !== null`, &done),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
@@ -278,22 +279,22 @@ func TestE2E_HeadlessDashboard_SortLinkRoundTripsNoScript(t *testing.T) {
 	base := startE2EServer(t)
 	ctx := newE2EBrowserCtx(t)
 	var afterURL, firstRow string
-	err := chromedp.Run(ctx,
-		cdnetwork.Enable(),
-		cdnetwork.SetBlockedURLs().WithURLPatterns([]*cdnetwork.BlockPattern{
+	err := chromedp.Do(ctx,
+		chromedptest.Send(cdnetwork.Enable, cdnetwork.EnableParams{}),
+		chromedptest.Send(cdnetwork.SetBlockedURLs, cdnetwork.SetBlockedURLsParams{URLPatterns: []*cdnetwork.BlockPattern{
 			{URLPattern: "*://*:*/*runtime.js*", Block: true},
 			{URLPattern: "*://*:*/*__gofastr/runtime/*", Block: true},
-		}),
+		}}),
 		chromedp.Navigate(base+dashboardRoutePath("contrast")),
 		pageReady(),
 		// The inactive Amount column's first click sorts ascending.
-		chromedp.Click(`#hd-invoices-table th a[href*="sort=amount"]`, chromedp.ByQuery),
+		chromedp.Click(chromedp.CSS(`#hd-invoices-table th a[href*="sort=amount"]`)),
 		// The pre-click table already satisfies a visibility wait, so
 		// wait until the anchor's navigation has committed.
 		waitLocation(func(u string) bool { return strings.Contains(u, "sort=amount") }),
-		chromedp.WaitVisible(`#hd-invoices-table`, chromedp.ByQuery),
-		chromedp.Location(&afterURL),
-		chromedp.Evaluate(`document.querySelector('#hd-invoices-table tbody tr td').textContent.trim()`, &firstRow),
+		chromedp.WaitVisible(chromedp.CSS(`#hd-invoices-table`)),
+		chromedptest.Into(&afterURL, chromedp.Location()),
+		chromedptest.EvalInto(`document.querySelector('#hd-invoices-table tbody tr td').textContent.trim()`, &firstRow),
 	)
 	if err != nil {
 		t.Fatalf("chromedp: %v", err)

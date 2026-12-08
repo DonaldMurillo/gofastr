@@ -96,12 +96,12 @@ func clickAfterPrefetch(t *testing.T, expiresIn string, bodyDelay, wait time.Dur
 
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 	var got string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/hub"),
-		chromedp.WaitVisible(`#hub-screen`, chromedp.ByID),
+		chromedp.WaitVisible(chromedp.ID(`hub-screen`)),
 		chromedp.Sleep(400*time.Millisecond), // preload module load
-		chromedp.Evaluate(`document.getElementById('to-orders').dispatchEvent(new PointerEvent('pointerover', {bubbles: true}))`, nil),
-		chromedp.ActionFunc(func(context.Context) error {
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('to-orders').dispatchEvent(new PointerEvent('pointerover', {bubbles: true}))`),
+		chromedp.Func(func(context.Context, *chromedp.Target) error {
 			select {
 			case <-landed:
 				return nil
@@ -110,9 +110,9 @@ func clickAfterPrefetch(t *testing.T, expiresIn string, bodyDelay, wait time.Dur
 			}
 		}),
 		chromedp.Sleep(wait),
-		chromedp.Click(`#to-orders`, chromedp.ByID),
-		chromedp.WaitVisible(`#orders-screen`, chromedp.ByID),
-		chromedp.Text(`#orders-screen`, &got, chromedp.ByID),
+		chromedp.Click(chromedp.ID(`to-orders`)),
+		chromedp.WaitVisible(chromedp.ID(`orders-screen`)),
+		chromedptest.Into(&got, chromedp.Text(chromedp.ID(`orders-screen`))),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}

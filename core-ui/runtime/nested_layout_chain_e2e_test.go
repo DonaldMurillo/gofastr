@@ -87,6 +87,14 @@ func appPage() string {
 
 // newChainSite wires the fixture server. Partial responses follow the
 // X-Gofastr-From/X-Gofastr-Swap contract exactly as uihost emits it.
+// openDocsA opens /docs/a and waits for its screen.
+func (s *chainSite) openDocsA() chromedp.Action[chromedp.Void] {
+	return chromedp.Steps(
+		chromedp.Navigate(s.srv.URL+"/docs/a"),
+		chromedp.WaitVisible(chromedp.ID(`screen-a`)),
+	)
+}
+
 func newChainSite(t *testing.T) *chainSite {
 	t.Helper()
 	js, err := RuntimeJS()
@@ -186,15 +194,14 @@ func TestSiblingNavSwapsInnermostLayer(t *testing.T) {
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 
 	var headerKept, sidebarKept bool
-	if err := chromedp.Run(ctx,
-		chromedp.Navigate(site.srv.URL+"/docs/a"),
-		chromedp.WaitVisible(`#screen-a`, chromedp.ByID),
-		chromedp.Evaluate(`document.getElementById('site-header').dataset.stamp = 'kept';
-			document.getElementById('docs-sidebar').dataset.stamp = 'kept'`, nil),
-		chromedp.Click(`#to-b`, chromedp.ByID),
-		chromedp.WaitVisible(`#screen-b`, chromedp.ByID),
-		chromedp.Evaluate(`document.getElementById('site-header').dataset.stamp === 'kept'`, &headerKept),
-		chromedp.Evaluate(`document.getElementById('docs-sidebar').dataset.stamp === 'kept'`, &sidebarKept),
+	if err := chromedp.Do(ctx,
+		site.openDocsA(),
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('site-header').dataset.stamp = 'kept';
+			document.getElementById('docs-sidebar').dataset.stamp = 'kept'`),
+		chromedp.Click(chromedp.ID(`to-b`)),
+		chromedp.WaitVisible(chromedp.ID(`screen-b`)),
+		chromedptest.EvalInto(`document.getElementById('site-header').dataset.stamp === 'kept'`, &headerKept),
+		chromedptest.EvalInto(`document.getElementById('docs-sidebar').dataset.stamp === 'kept'`, &sidebarKept),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
@@ -216,14 +223,13 @@ func TestMidChainNavRendersDelta(t *testing.T) {
 
 	var headerKept bool
 	var sidebarCount int
-	if err := chromedp.Run(ctx,
-		chromedp.Navigate(site.srv.URL+"/docs/a"),
-		chromedp.WaitVisible(`#screen-a`, chromedp.ByID),
-		chromedp.Evaluate(`document.getElementById('site-header').dataset.stamp = 'kept'`, nil),
-		chromedp.Click(`#to-account`, chromedp.ByID),
-		chromedp.WaitVisible(`#account-screen`, chromedp.ByID),
-		chromedp.Evaluate(`document.getElementById('site-header').dataset.stamp === 'kept'`, &headerKept),
-		chromedp.Evaluate(`document.querySelectorAll('#docs-sidebar').length`, &sidebarCount),
+	if err := chromedp.Do(ctx,
+		site.openDocsA(),
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('site-header').dataset.stamp = 'kept'`),
+		chromedp.Click(chromedp.ID(`to-account`)),
+		chromedp.WaitVisible(chromedp.ID(`account-screen`)),
+		chromedptest.EvalInto(`document.getElementById('site-header').dataset.stamp === 'kept'`, &headerKept),
+		chromedptest.EvalInto(`document.querySelectorAll('#docs-sidebar').length`, &sidebarCount),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
@@ -242,13 +248,12 @@ func TestCrossChainNavSwapsShell(t *testing.T) {
 
 	var appVisible bool
 	var siteHeaderCount int
-	if err := chromedp.Run(ctx,
-		chromedp.Navigate(site.srv.URL+"/docs/a"),
-		chromedp.WaitVisible(`#screen-a`, chromedp.ByID),
-		chromedp.Click(`#to-app`, chromedp.ByID),
-		chromedp.WaitVisible(`#app-screen`, chromedp.ByID),
-		chromedp.Evaluate(`!!document.getElementById('app-screen')`, &appVisible),
-		chromedp.Evaluate(`document.querySelectorAll('#site-header').length`, &siteHeaderCount),
+	if err := chromedp.Do(ctx,
+		site.openDocsA(),
+		chromedp.Click(chromedp.ID(`to-app`)),
+		chromedp.WaitVisible(chromedp.ID(`app-screen`)),
+		chromedptest.EvalInto(`!!document.getElementById('app-screen')`, &appVisible),
+		chromedptest.EvalInto(`document.querySelectorAll('#site-header').length`, &siteHeaderCount),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
@@ -274,13 +279,12 @@ func TestDynamicRouteResolvesChain(t *testing.T) {
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 
 	var headerKept bool
-	if err := chromedp.Run(ctx,
-		chromedp.Navigate(site.srv.URL+"/docs/a"),
-		chromedp.WaitVisible(`#screen-a`, chromedp.ByID),
-		chromedp.Evaluate(`document.getElementById('site-header').dataset.stamp = 'kept'`, nil),
-		chromedp.Click(`#to-item`, chromedp.ByID),
-		chromedp.WaitVisible(`#item-screen`, chromedp.ByID),
-		chromedp.Evaluate(`document.getElementById('site-header').dataset.stamp === 'kept'`, &headerKept),
+	if err := chromedp.Do(ctx,
+		site.openDocsA(),
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('site-header').dataset.stamp = 'kept'`),
+		chromedp.Click(chromedp.ID(`to-item`)),
+		chromedp.WaitVisible(chromedp.ID(`item-screen`)),
+		chromedptest.EvalInto(`document.getElementById('site-header').dataset.stamp === 'kept'`, &headerKept),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
@@ -302,16 +306,15 @@ func TestCachedRevisitReplaysAtLayer(t *testing.T) {
 
 	var sidebarCount, mainCount int
 	var aVisible bool
-	if err := chromedp.Run(ctx,
-		chromedp.Navigate(site.srv.URL+"/docs/a"),
-		chromedp.WaitVisible(`#screen-a`, chromedp.ByID),
-		chromedp.Click(`#to-b`, chromedp.ByID),
-		chromedp.WaitVisible(`#screen-b`, chromedp.ByID),
-		chromedp.Click(`#to-a`, chromedp.ByID),
-		chromedp.WaitVisible(`#screen-a`, chromedp.ByID),
-		chromedp.Evaluate(`!!document.getElementById('screen-a')`, &aVisible),
-		chromedp.Evaluate(`document.querySelectorAll('#docs-sidebar').length`, &sidebarCount),
-		chromedp.Evaluate(`document.querySelectorAll('main').length`, &mainCount),
+	if err := chromedp.Do(ctx,
+		site.openDocsA(),
+		chromedp.Click(chromedp.ID(`to-b`)),
+		chromedp.WaitVisible(chromedp.ID(`screen-b`)),
+		chromedp.Click(chromedp.ID(`to-a`)),
+		chromedp.WaitVisible(chromedp.ID(`screen-a`)),
+		chromedptest.EvalInto(`!!document.getElementById('screen-a')`, &aVisible),
+		chromedptest.EvalInto(`document.querySelectorAll('#docs-sidebar').length`, &sidebarCount),
+		chromedptest.EvalInto(`document.querySelectorAll('main').length`, &mainCount),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
@@ -341,13 +344,12 @@ func TestChainToPlainPageDropsShell(t *testing.T) {
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 
 	var headerCount, keyCount int
-	if err := chromedp.Run(ctx,
-		chromedp.Navigate(site.srv.URL+"/docs/a"),
-		chromedp.WaitVisible(`#screen-a`, chromedp.ByID),
-		chromedp.Click(`#to-legal`, chromedp.ByID),
-		chromedp.WaitVisible(`#legal-screen`, chromedp.ByID),
-		chromedp.Evaluate(`document.querySelectorAll('#site-header').length`, &headerCount),
-		chromedp.Evaluate(`document.querySelectorAll('[data-cui-layout-key]').length`, &keyCount),
+	if err := chromedp.Do(ctx,
+		site.openDocsA(),
+		chromedp.Click(chromedp.ID(`to-legal`)),
+		chromedp.WaitVisible(chromedp.ID(`legal-screen`)),
+		chromedptest.EvalInto(`document.querySelectorAll('#site-header').length`, &headerCount),
+		chromedptest.EvalInto(`document.querySelectorAll('[data-cui-layout-key]').length`, &keyCount),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
@@ -404,11 +406,11 @@ func TestSwapEchoMismatchRecovers(t *testing.T) {
 	t.Cleanup(srv.Close)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(90*time.Second))
 
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/x"),
-		chromedp.WaitVisible(`#x-screen`, chromedp.ByID),
-		chromedp.Click(`#to-y`, chromedp.ByID),
-		chromedp.WaitVisible(`#y-screen`, chromedp.ByID),
+		chromedp.WaitVisible(chromedp.ID(`x-screen`)),
+		chromedp.Click(chromedp.ID(`to-y`)),
+		chromedp.WaitVisible(chromedp.ID(`y-screen`)),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}

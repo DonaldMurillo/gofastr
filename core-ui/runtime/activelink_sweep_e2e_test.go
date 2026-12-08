@@ -104,11 +104,11 @@ func TestActiveLeafKeepsMarkOnQueryLoad(t *testing.T) {
 
 	var loaded bool
 	var orders string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/orders?page=2"),
-		chromedp.WaitVisible(`#main`, chromedp.ByID),
-		chromedp.Poll(activelinkLoaded, &loaded, chromedp.WithPollingTimeout(10*time.Second)),
-		chromedp.Evaluate(ariaCurrent("orders"), &orders),
+		chromedp.WaitVisible(chromedp.ID(`main`)),
+		chromedptest.PollInto(activelinkLoaded, &loaded, chromedp.WithPollingTimeout(10*time.Second)),
+		chromedptest.EvalInto(ariaCurrent("orders"), &orders),
 	); err != nil {
 		t.Fatalf("load: %v", err)
 	}
@@ -117,14 +117,14 @@ func TestActiveLeafKeepsMarkOnQueryLoad(t *testing.T) {
 	}
 
 	var path, settings string
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`window.__softNav = 1`, nil),
-		chromedp.Click(`#go-settings`, chromedp.ByID),
-		chromedp.Poll(navLanded, nil, chromedp.WithPollingTimeout(10*time.Second)),
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](`window.__softNav = 1`),
+		chromedp.Click(chromedp.ID(`go-settings`)),
+		chromedp.Poll[chromedp.Void](navLanded, chromedp.WithPollingTimeout(10*time.Second)),
 		chromedp.Sleep(300*time.Millisecond),
-		chromedp.Evaluate(`window.__softNav === 1 ? location.pathname : 'full load'`, &path),
-		chromedp.Evaluate(ariaCurrent("orders"), &orders),
-		chromedp.Evaluate(ariaCurrent("settings"), &settings),
+		chromedptest.EvalInto(`window.__softNav === 1 ? location.pathname : 'full load'`, &path),
+		chromedptest.EvalInto(ariaCurrent("orders"), &orders),
+		chromedptest.EvalInto(ariaCurrent("settings"), &settings),
 	); err != nil {
 		t.Fatalf("client nav: %v", err)
 	}
@@ -150,16 +150,16 @@ func TestLeafMarkClearedIfNavBeforeLoad(t *testing.T) {
 
 	var loaded, soft bool
 	var orders, settings string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/orders"),
-		chromedp.WaitVisible(`#main`, chromedp.ByID),
-		chromedp.Poll(`document.readyState === 'complete'`, nil, chromedp.WithPollingTimeout(10*time.Second)),
-		chromedp.Evaluate(`window.__softNav = 1`, nil),
-		chromedp.Click(`#go-settings`, chromedp.ByID),
-		chromedp.Poll(navLanded, nil, chromedp.WithPollingTimeout(10*time.Second)),
-		chromedp.Evaluate(`window.__softNav === 1`, &soft),
-		chromedp.Evaluate(activelinkLoaded, &loaded),
-		chromedp.Evaluate(ariaCurrent("orders"), &orders),
+		chromedp.WaitVisible(chromedp.ID(`main`)),
+		chromedp.Poll[chromedp.Void](`document.readyState === 'complete'`, chromedp.WithPollingTimeout(10*time.Second)),
+		chromedp.Evaluate[chromedp.Void](`window.__softNav = 1`),
+		chromedp.Click(chromedp.ID(`go-settings`)),
+		chromedp.Poll[chromedp.Void](navLanded, chromedp.WithPollingTimeout(10*time.Second)),
+		chromedptest.EvalInto(`window.__softNav === 1`, &soft),
+		chromedptest.EvalInto(activelinkLoaded, &loaded),
+		chromedptest.EvalInto(ariaCurrent("orders"), &orders),
 	); err != nil {
 		t.Fatalf("navigate before load: %v", err)
 	}
@@ -173,10 +173,10 @@ func TestLeafMarkClearedIfNavBeforeLoad(t *testing.T) {
 		t.Fatalf("the navigation itself moved the mark (aria-current=%q): the fixture no longer isolates the module's sweep", orders)
 	}
 	close(hold)
-	if err := chromedp.Run(ctx,
-		chromedp.Poll(activelinkLoaded, &loaded, chromedp.WithPollingTimeout(10*time.Second)),
-		chromedp.Evaluate(ariaCurrent("orders"), &orders),
-		chromedp.Evaluate(ariaCurrent("settings"), &settings),
+	if err := chromedp.Do(ctx,
+		chromedptest.PollInto(activelinkLoaded, &loaded, chromedp.WithPollingTimeout(10*time.Second)),
+		chromedptest.EvalInto(ariaCurrent("orders"), &orders),
+		chromedptest.EvalInto(ariaCurrent("settings"), &settings),
 	); err != nil {
 		t.Fatalf("module load: %v", err)
 	}

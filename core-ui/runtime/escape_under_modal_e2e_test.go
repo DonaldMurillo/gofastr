@@ -50,21 +50,21 @@ func TestEscapeSparesPopoverUnderModal(t *testing.T) {
 	esc := `document.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true})); true`
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
 	var afterUnder, afterOver string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/"),
-		chromedp.WaitVisible(`#ready`, chromedp.ByID),
-		chromedp.Evaluate(`window.__gofastr.openWidget('under')`, nil, chromedp.EvalAsValue),
-		chromedp.Poll(`!!document.querySelector('[data-cui-widget="under"]')`, nil, chromedp.WithPollingTimeout(10*time.Second)),
-		chromedp.Evaluate(`window.__gofastr.openWidget('lock')`, nil, chromedp.EvalAsValue),
-		chromedp.Poll(`window.__gofastr._modalStack.length === 1`, nil, chromedp.WithPollingTimeout(10*time.Second)),
-		chromedp.Evaluate(esc, nil),
+		chromedp.WaitVisible(chromedp.ID(`ready`)),
+		chromedp.Evaluate[chromedp.Void](`window.__gofastr.openWidget('under')`, chromedp.EvalAsValue),
+		chromedp.Poll[chromedp.Void](`!!document.querySelector('[data-cui-widget="under"]')`, chromedp.WithPollingTimeout(10*time.Second)),
+		chromedp.Evaluate[chromedp.Void](`window.__gofastr.openWidget('lock')`, chromedp.EvalAsValue),
+		chromedp.Poll[chromedp.Void](`window.__gofastr._modalStack.length === 1`, chromedp.WithPollingTimeout(10*time.Second)),
+		chromedp.Evaluate[chromedp.Void](esc),
 		chromedp.Sleep(200*time.Millisecond),
-		chromedp.Evaluate(open, &afterUnder),
-		chromedp.Evaluate(`window.__gofastr.openWidget('over')`, nil, chromedp.EvalAsValue),
-		chromedp.Poll(`!!document.querySelector('[data-cui-widget="over"]')`, nil, chromedp.WithPollingTimeout(10*time.Second)),
-		chromedp.Evaluate(esc, nil),
+		chromedptest.EvalInto(open, &afterUnder),
+		chromedp.Evaluate[chromedp.Void](`window.__gofastr.openWidget('over')`, chromedp.EvalAsValue),
+		chromedp.Poll[chromedp.Void](`!!document.querySelector('[data-cui-widget="over"]')`, chromedp.WithPollingTimeout(10*time.Second)),
+		chromedp.Evaluate[chromedp.Void](esc),
 		chromedp.Sleep(200*time.Millisecond),
-		chromedp.Evaluate(open, &afterOver),
+		chromedptest.EvalInto(open, &afterOver),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
@@ -114,14 +114,14 @@ func TestEscapeClosesPopoverAboveModal(t *testing.T) {
 	esc := `document.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true})); true`
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
 	var first, second string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/"),
-		chromedp.WaitVisible(`#ready`, chromedp.ByID),
-		chromedp.Evaluate(`window.__gofastr.openWidget('dlg')`, nil, chromedp.EvalAsValue),
-		chromedp.Poll(`window.__gofastr._modalStack.length === 1`, nil, chromedp.WithPollingTimeout(10*time.Second)),
-		chromedp.Evaluate(`window.__gofastr.openWidget('pop')`, nil, chromedp.EvalAsValue),
-		chromedp.Poll(`!!document.querySelector('[data-cui-widget="pop"]')`, nil, chromedp.WithPollingTimeout(10*time.Second)),
-		chromedp.Evaluate(`(() => {
+		chromedp.WaitVisible(chromedp.ID(`ready`)),
+		chromedp.Evaluate[chromedp.Void](`window.__gofastr.openWidget('dlg')`, chromedp.EvalAsValue),
+		chromedp.Poll[chromedp.Void](`window.__gofastr._modalStack.length === 1`, chromedp.WithPollingTimeout(10*time.Second)),
+		chromedp.Evaluate[chromedp.Void](`window.__gofastr.openWidget('pop')`, chromedp.EvalAsValue),
+		chromedp.Poll[chromedp.Void](`!!document.querySelector('[data-cui-widget="pop"]')`, chromedp.WithPollingTimeout(10*time.Second)),
+		chromedp.Evaluate[chromedp.Void](`(() => {
 			window.imeEscapeKeptWidgets = true;
 			for (const composition of [{isComposing: true}, {isComposing: false, keyCode: 229}]) {
 				const event = new KeyboardEvent('keydown', {key: 'Escape', bubbles: true, cancelable: true, ...composition});
@@ -129,14 +129,14 @@ func TestEscapeClosesPopoverAboveModal(t *testing.T) {
 				window.imeEscapeKeptWidgets &&= !event.defaultPrevented && Object.keys(window.__gofastr._widgets).sort().join(',') === 'dlg,pop';
 			}
 			if (!window.imeEscapeKeptWidgets) throw new Error('IME Escape dismissed a widget');
-		})()`, nil),
-		chromedp.Poll(`window.imeEscapeKeptWidgets === true`, nil),
-		chromedp.Evaluate(esc, nil),
+		})()`),
+		chromedp.Poll[chromedp.Void](`window.imeEscapeKeptWidgets === true`),
+		chromedp.Evaluate[chromedp.Void](esc),
 		chromedp.Sleep(200*time.Millisecond),
-		chromedp.Evaluate(open, &first),
-		chromedp.Evaluate(esc, nil),
+		chromedptest.EvalInto(open, &first),
+		chromedp.Evaluate[chromedp.Void](esc),
 		chromedp.Sleep(200*time.Millisecond),
-		chromedp.Evaluate(open, &second),
+		chromedptest.EvalInto(open, &second),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}

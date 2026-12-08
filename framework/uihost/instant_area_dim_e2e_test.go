@@ -7,7 +7,6 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	cdpruntime "github.com/chromedp/cdproto/runtime"
 	"github.com/chromedp/chromedp"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/app"
@@ -46,8 +45,8 @@ func TestInstantAreaDoesNotDimWhileBusy(t *testing.T) {
 			instant: getComputedStyle(document.getElementById("instant")).opacity,
 			plain: getComputedStyle(document.getElementById("plain")).opacity,
 		}), 600))`
-		err := chromedp.Run(ctx, chromedp.Navigate(srv.URL+"/"),
-			chromedp.Evaluate(probe, &got, func(p *cdpruntime.EvaluateParams) *cdpruntime.EvaluateParams { return p.WithAwaitPromise(true) }))
+		err := chromedp.Do(ctx, chromedp.Navigate(srv.URL+"/"),
+			chromedptest.EvalInto(probe, &got, chromedp.EvalAwaitPromise))
 		srv.Close()
 		if err != nil {
 			t.Fatalf("probe: %v", err)

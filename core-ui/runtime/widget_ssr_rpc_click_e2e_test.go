@@ -68,10 +68,10 @@ func TestSSRWidgetRPCWorksBeforeMount(t *testing.T) {
 	})
 
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/"),
-		chromedp.WaitVisible(`#act`, chromedp.ByID),
-		chromedp.Click(`#act`, chromedp.ByID),
+		chromedp.WaitVisible(chromedp.ID(`act`)),
+		chromedp.Click(chromedp.ID(`act`)),
 		chromedp.Sleep(800*time.Millisecond),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
@@ -80,9 +80,9 @@ func TestSSRWidgetRPCWorksBeforeMount(t *testing.T) {
 		t.Fatalf("a click on unmounted SSR widget chrome sent %d requests, want 1", n)
 	}
 	close(release)
-	if err := chromedp.Run(ctx,
-		chromedp.Poll(`!!(window.__gofastr._widgets.panel && window.__gofastr._widgets.panel.root)`, nil, chromedp.WithPollingTimeout(10*time.Second)),
-		chromedp.Click(`#act`, chromedp.ByID),
+	if err := chromedp.Do(ctx,
+		chromedp.Poll[chromedp.Void](`!!(window.__gofastr._widgets.panel && window.__gofastr._widgets.panel.root)`, chromedp.WithPollingTimeout(10*time.Second)),
+		chromedp.Click(chromedp.ID(`act`)),
 		chromedp.Sleep(800*time.Millisecond),
 	); err != nil {
 		t.Fatalf("after mount: %v", err)
@@ -92,9 +92,9 @@ func TestSSRWidgetRPCWorksBeforeMount(t *testing.T) {
 	}
 	// A dismissed hydrated root keeps its node (hidden) but loses its
 	// listener: shown again by anything but a mount, the bridge serves it.
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`window.__gofastr.closeWidget('panel'); document.querySelector('[data-cui-widget="panel"]').removeAttribute('hidden'); true`, nil),
-		chromedp.Click(`#act`, chromedp.ByID),
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](`window.__gofastr.closeWidget('panel'); document.querySelector('[data-cui-widget="panel"]').removeAttribute('hidden'); true`),
+		chromedp.Click(chromedp.ID(`act`)),
 		chromedp.Sleep(800*time.Millisecond),
 	); err != nil {
 		t.Fatalf("after dismiss: %v", err)

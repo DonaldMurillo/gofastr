@@ -22,7 +22,7 @@ func chartBoundsPage(t *testing.T, markup string) context.Context {
 	}))
 	t.Cleanup(server.Close)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(45*time.Second))
-	if err := chromedp.Run(ctx, chromedp.Navigate(server.URL)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Navigate(server.URL)); err != nil {
 		t.Fatal(err)
 	}
 	return ctx
@@ -40,7 +40,7 @@ func TestBarChartExtremeScaleStaysFinite(t *testing.T) {
 	}
 	ctx := chartBoundsPage(t, markup.String())
 	var failures []string
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`Array.from(document.querySelectorAll('svg')).flatMap((svg, index) => {
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(`Array.from(document.querySelectorAll('svg')).flatMap((svg, index) => {
 		if (/\b(?:NaN|Infinity|Inf)\b/.test(svg.outerHTML)) return ['chart '+index+' contains a nonfinite value'];
 		const bars = svg.querySelectorAll('rect');
 		const height = bars[0].height.baseVal.value;
@@ -66,7 +66,7 @@ func TestLineChartTinyHeightKeepsPlot(t *testing.T) {
 	}
 	ctx := chartBoundsPage(t, markup.String())
 	var failures []string
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`Array.from(document.querySelectorAll('svg')).flatMap((svg, index) => {
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(`Array.from(document.querySelectorAll('svg')).flatMap((svg, index) => {
 		const height = svg.viewBox.baseVal.height;
 		return Array.from(svg.querySelectorAll('line,path,circle,text')).flatMap(node => {
 			const box = node.getBBox();
@@ -98,7 +98,7 @@ func TestLineChartLegendWrapsByRunes(t *testing.T) {
 	}
 	ctx := chartBoundsPage(t, markup.String())
 	var failures []string
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`Array.from(document.querySelectorAll('svg')).flatMap((svg, index) => {
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(`Array.from(document.querySelectorAll('svg')).flatMap((svg, index) => {
 		const labels = Array.from(svg.querySelectorAll('.fui-line-chart__legend'));
 		const rows = new Set(labels.map(label => label.getAttribute('y')));
 		const failures = rows.size < 2 ? ['chart '+index+' did not wrap'] : [];

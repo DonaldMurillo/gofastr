@@ -24,7 +24,7 @@ invariants:
     enforced_by:
       - test: battery/print/chromepdf.TestRenderPDFWaitsForStylesheet
   - id: timeout-covers-chrome-start
-    rule: Options.Timeout also bounds chromedp's DevTools-URL wait and websocket dial, so a slow Chrome start within it does not fail.
+    rule: Options.Timeout bounds the whole render, Chrome's start included, and no shorter start wait inside chromedp fails a start that fits within it.
     enforced_by:
       - test: battery/print/chromepdf.TestSlowStartWithinTimeout
   - id: allowed-hosts-doc-names-the-csp

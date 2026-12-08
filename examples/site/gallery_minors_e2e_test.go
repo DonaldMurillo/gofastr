@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 	"github.com/chromedp/cdproto/network"
 	"github.com/chromedp/chromedp"
 )
@@ -28,15 +29,15 @@ func TestFilterChipNoScriptNoopSupportsGETAndPOST(t *testing.T) {
 func TestTagDemoDismisses(t *testing.T) {
 	base := startE2EServer(t)
 	ctx := newE2EBrowserCtx(t)
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/components/tag"), pageReady(),
 		chromedp.Click(`a[aria-label="Remove beta"]`),
-		chromedp.Poll(`!document.querySelector('a[aria-label="Remove beta"]') && document.querySelectorAll('main').length===1 && document.querySelectorAll('[data-cui-signal="tag-demo"]').length===1`, nil, chromedp.WithPollingTimeout(3*time.Second)),
+		chromedp.Poll[chromedp.Void](`!document.querySelector('a[aria-label="Remove beta"]') && document.querySelectorAll('main').length===1 && document.querySelectorAll('[data-cui-signal="tag-demo"]').length===1`, chromedp.WithPollingTimeout(3*time.Second)),
 	); err != nil {
 		t.Fatal(err)
 	}
-	if err := chromedp.Run(ctx, chromedp.Navigate(base+"/components/tag?dismissed=beta"), pageReady(),
-		chromedp.Poll(`!document.querySelector('a[aria-label="Remove beta"]')`, nil, chromedp.WithPollingTimeout(3*time.Second))); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Navigate(base+"/components/tag?dismissed=beta"), pageReady(),
+		chromedp.Poll[chromedp.Void](`!document.querySelector('a[aria-label="Remove beta"]')`, chromedp.WithPollingTimeout(3*time.Second))); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -45,17 +46,17 @@ func TestFilterChipDemoPostsSucceed(t *testing.T) {
 	base := startE2EServer(t)
 	ctx := newE2EBrowserCtx(t)
 	responses := make(chan int, 4)
-	chromedp.ListenTarget(ctx, func(event any) {
+	chromedp.Listen(ctx, func(event any) {
 		if response, ok := event.(*network.EventResponseReceived); ok && response.Type == network.ResourceTypeFetch &&
 			(strings.Contains(response.Response.URL, "/components/filterchipbar?") || strings.Contains(response.Response.URL, "/__site/toggle/noop")) {
 			responses <- int(response.Response.Status)
 		}
 	})
-	if err := chromedp.Run(ctx, network.Enable(), chromedp.Navigate(base+"/components/filterchipbar"), pageReady()); err != nil {
+	if err := chromedp.Do(ctx, chromedptest.Send(network.Enable, network.EnableParams{}), chromedp.Navigate(base+"/components/filterchipbar"), pageReady()); err != nil {
 		t.Fatal(err)
 	}
 	for _, selector := range []string{`.fui-filter-bar a[aria-label]:not(.fui-filter-bar__clear)`, `.fui-filter-bar__clear`} {
-		if err := chromedp.Run(ctx, chromedp.Evaluate(`document.querySelector(`+fmt.Sprintf("%q", selector)+`).click()`, nil)); err != nil {
+		if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`document.querySelector(`+fmt.Sprintf("%q", selector)+`).click()`)); err != nil {
 			t.Fatalf("%s: %v", selector, err)
 		}
 		select {

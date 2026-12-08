@@ -43,13 +43,13 @@ func TestActionMountFiresForInsertedComponent(t *testing.T) {
 	t.Cleanup(srv.Close)
 	ctx := chromedptest.Context(t, chromedptest.Timeout(45*time.Second))
 	var fires int
-	err = chromedp.Run(ctx,
+	err = chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/"),
-		chromedp.Poll(`window.__fires === 0 && !!(window.__gofastr.loadedModules && window.__gofastr.loadedModules.actionloader)`, nil),
-		chromedp.Evaluate(`document.getElementById('host').innerHTML = '<div data-component="test-comp"><section data-action-mount="fill-on-mount" data-param-label="ok"></section><span class="out">idle</span></div>'; 0`, nil),
-		chromedp.Poll(`document.querySelector('.out').textContent === 'mounted:ok'`, nil, chromedp.WithPollingTimeout(3*time.Second)),
+		chromedp.Poll[chromedp.Void](`window.__fires === 0 && !!(window.__gofastr.loadedModules && window.__gofastr.loadedModules.actionloader)`),
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('host').innerHTML = '<div data-component="test-comp"><section data-action-mount="fill-on-mount" data-param-label="ok"></section><span class="out">idle</span></div>'; 0`),
+		chromedp.Poll[chromedp.Void](`document.querySelector('.out').textContent === 'mounted:ok'`, chromedp.WithPollingTimeout(3*time.Second)),
 		chromedp.Sleep(300*time.Millisecond),
-		chromedp.Evaluate(`window.__fires`, &fires),
+		chromedptest.EvalInto(`window.__fires`, &fires),
 	)
 	if err != nil {
 		t.Fatalf("an inserted component's data-action-mount never fired: %v", err)
@@ -59,13 +59,13 @@ func TestActionMountFiresForInsertedComponent(t *testing.T) {
 	}
 	// A navigation swaps the DOM and dispatches gofastr:navigate in the
 	// same task; the observer then sees the same nodes. One fire, still.
-	err = chromedp.Run(ctx,
-		chromedp.Evaluate(`window.__fires = 0;
+	err = chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](`window.__fires = 0;
 document.getElementById('host').innerHTML = '<div data-component="test-comp"><section data-action-mount="fill-on-mount" data-param-label="nav"></section><span class="out">idle</span></div>';
-window.dispatchEvent(new CustomEvent('gofastr:navigate', { detail: {} })); 0`, nil),
-		chromedp.Poll(`document.querySelector('.out').textContent === 'mounted:nav'`, nil, chromedp.WithPollingTimeout(3*time.Second)),
+window.dispatchEvent(new CustomEvent('gofastr:navigate', { detail: {} })); 0`),
+		chromedp.Poll[chromedp.Void](`document.querySelector('.out').textContent === 'mounted:nav'`, chromedp.WithPollingTimeout(3*time.Second)),
 		chromedp.Sleep(300*time.Millisecond),
-		chromedp.Evaluate(`window.__fires`, &fires),
+		chromedptest.EvalInto(`window.__fires`, &fires),
 	)
 	if err != nil {
 		t.Fatal(err)

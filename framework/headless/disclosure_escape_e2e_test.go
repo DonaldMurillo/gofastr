@@ -27,13 +27,13 @@ func TestE2E_ComboboxEscapeInsideDisclosureClosesOneLevel(t *testing.T) {
 	if !pollTrue(ctx, disclosureLoaded) || !pollTrue(ctx, comboboxLoaded) {
 		t.Fatal("modules never loaded")
 	}
-	if err := chromedp.Run(ctx, chromedp.Click(`#cq`, chromedp.ByQuery)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Click(chromedp.CSS(`#cq`))); err != nil {
 		t.Fatal(err)
 	}
 	if !pollTrue(ctx, `document.getElementById('cq').getAttribute('aria-expanded') === 'true'`) {
 		t.Fatal("listbox never opened")
 	}
-	if err := chromedp.Run(ctx, chromedp.KeyEvent("\u001b")); err != nil {
+	if err := chromedp.Do(ctx, chromedp.KeyEvent("\u001b")); err != nil {
 		t.Fatal(err)
 	}
 	time.Sleep(200 * time.Millisecond)
@@ -41,7 +41,7 @@ func TestE2E_ComboboxEscapeInsideDisclosureClosesOneLevel(t *testing.T) {
 	if got := evalString(t, ctx, state); got != `["false",true]` {
 		t.Fatalf("one Escape in the combobox left [listbox expanded, disclosure open] = %s, want [\"false\",true]", got)
 	}
-	if err := chromedp.Run(ctx, chromedp.KeyEvent("\u001b")); err != nil {
+	if err := chromedp.Do(ctx, chromedp.KeyEvent("\u001b")); err != nil {
 		t.Fatal(err)
 	}
 	if !pollTrue(ctx, `!document.getElementById('pop').open`) {
@@ -61,8 +61,8 @@ func TestE2E_EscapeElsewhereClosesPopupsNotSections(t *testing.T) {
 	if !pollTrue(ctx, disclosureLoaded) {
 		t.Fatal("module never loaded")
 	}
-	if err := chromedp.Run(ctx,
-		chromedp.Focus(`#other`, chromedp.ByQuery),
+	if err := chromedp.Do(ctx,
+		chromedp.Focus(chromedp.CSS(`#other`)),
 		chromedp.KeyEvent("\u001b"),
 	); err != nil {
 		t.Fatal(err)

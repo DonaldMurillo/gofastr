@@ -16,6 +16,7 @@ import (
 	"github.com/chromedp/chromedp"
 
 	"github.com/DonaldMurillo/gofastr/core/render"
+	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 )
 
 const comboboxLoaded = `!!(window.__gofastr && window.__gofastr.loadedModules && window.__gofastr.loadedModules['headless-combobox'])`
@@ -36,24 +37,18 @@ func TestE2E_ComboboxKeyboardContract(t *testing.T) {
 	var active string
 	readActive := func() {
 		t.Helper()
-		if err := chromedp.Run(ctx, chromedp.Evaluate(
-			`document.getElementById('kb').getAttribute('aria-activedescendant')`, &active)); err != nil {
-			t.Fatal(err)
-		}
+		chromedptest.MustDo(t, ctx, chromedptest.EvalInto(
+			`document.getElementById('kb').getAttribute('aria-activedescendant')`, &active))
 	}
 	key := func(k string) {
 		t.Helper()
-		if err := chromedp.Run(ctx,
-			chromedp.Evaluate(`document.getElementById('kb').dispatchEvent(new KeyboardEvent('keydown',{key:'`+k+`',bubbles:true,cancelable:true}))`, nil),
-		); err != nil {
-			t.Fatal(err)
-		}
+		chromedptest.MustDo(t, ctx,
+			chromedp.Evaluate[chromedp.Void](`document.getElementById('kb').dispatchEvent(new KeyboardEvent('keydown',{key:'`+k+`',bubbles:true,cancelable:true}))`),
+		)
 	}
 	// Focusing the input auto-opens the populated listbox and
 	// highlights the first option; ArrowDown then moves to the second.
-	if err := chromedp.Run(ctx, chromedp.Click(`#kb`, chromedp.ByQuery)); err != nil {
-		t.Fatal(err)
-	}
+	chromedptest.MustDo(t, ctx, chromedp.Click(chromedp.CSS(`#kb`)))
 	if !pollTrue(ctx, `document.getElementById('kb').getAttribute('aria-expanded') === 'true'`) {
 		t.Fatal("focus did not auto-open the populated listbox")
 	}
@@ -98,12 +93,10 @@ func TestE2E_ComboboxKeyboardContract(t *testing.T) {
 	// closes, and focus never left the input.
 	key("Enter")
 	var value, expanded, focused string
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`JSON.stringify([
+	chromedptest.MustDo(t, ctx, chromedptest.EvalInto(`JSON.stringify([
 		document.getElementById('kb').value,
 		document.getElementById('kb').getAttribute('aria-expanded'),
-		document.activeElement.id])`, &focused)); err != nil {
-		t.Fatal(err)
-	}
+		document.activeElement.id])`, &focused))
 	if err := jsonUnmarshalStrings(focused, &value, &expanded, &active); err != nil {
 		t.Fatal(err)
 	}
@@ -139,22 +132,18 @@ func TestE2E_ComboboxStaticFilterAndAnnouncement(t *testing.T) {
 	if !pollTrue(ctx, comboboxLoaded) {
 		t.Fatal("the module never loaded")
 	}
-	if err := chromedp.Run(ctx, chromedp.Click(`#st`, chromedp.ByQuery)); err != nil {
-		t.Fatal(err)
-	}
+	chromedptest.MustDo(t, ctx, chromedp.Click(chromedp.CSS(`#st`)))
 	if !pollTrue(ctx, `document.getElementById('st').getAttribute('aria-expanded') === 'true'`) {
 		t.Fatal("focus did not auto-open the populated listbox")
 	}
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`(() => {
+	chromedptest.MustDo(t, ctx,
+		chromedp.Evaluate[chromedp.Void](`(() => {
 			const i = document.getElementById('st');
 			i.value = 'do';
 			i.dispatchEvent(new Event('input', {bubbles: true}));
-		})()`, nil),
+		})()`),
 		chromedp.Sleep(100*1e6),
-	); err != nil {
-		t.Fatal(err)
-	}
+	)
 	if !pollTrue(ctx, `document.getElementById('st-listbox-opt-0').hidden === true &&
 		document.getElementById('st-listbox-opt-1').hidden === false &&
 		document.getElementById('st-listbox-opt-2').hidden === false`) {
@@ -162,21 +151,17 @@ func TestE2E_ComboboxStaticFilterAndAnnouncement(t *testing.T) {
 	}
 	// The rotation skips the hidden row: End highlights the last
 	// VISIBLE option (Domain), never the hidden Deployment.
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'End',bubbles:true,cancelable:true}))`, nil),
-	); err != nil {
-		t.Fatal(err)
-	}
+	chromedptest.MustDo(t, ctx,
+		chromedp.Evaluate[chromedp.Void](`document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'End',bubbles:true,cancelable:true}))`),
+	)
 	if !pollTrue(ctx, `document.getElementById('st').getAttribute('aria-activedescendant') === 'st-listbox-opt-2'`) {
 		t.Fatal("End highlighted a filtered-out row")
 	}
 	// Clearing the query shows all and announces the count through the
 	// server's sentence.
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`const i=document.getElementById('st'); i.value=''; i.dispatchEvent(new Event('input',{bubbles:true}))`, nil),
-	); err != nil {
-		t.Fatal(err)
-	}
+	chromedptest.MustDo(t, ctx,
+		chromedp.Evaluate[chromedp.Void](`const i=document.getElementById('st'); i.value=''; i.dispatchEvent(new Event('input',{bubbles:true}))`),
+	)
 	if !pollTrue(ctx, `document.querySelector('[data-hui-combobox-status]').textContent === '3 results'`) {
 		t.Fatal("the count sentence never arrived in the status region")
 	}
@@ -195,9 +180,9 @@ func TestE2E_ShortcutChordFocusesTarget(t *testing.T) {
 		t.Fatal("the chord marker never loaded headless-navigation")
 	}
 	// Focus something else, press the chord: the input receives focus.
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`document.body.focus ? document.body.focus() : true`, nil),
-		chromedp.Evaluate(`document.dispatchEvent(new KeyboardEvent('keydown',{key:'/',bubbles:true,cancelable:true}))`, nil),
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](`document.body.focus ? document.body.focus() : true`),
+		chromedp.Evaluate[chromedp.Void](`document.dispatchEvent(new KeyboardEvent('keydown',{key:'/',bubbles:true,cancelable:true}))`),
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -218,22 +203,22 @@ func TestE2E_ShortcutChordClicksTargetAndSkipsComposing(t *testing.T) {
 		t.Fatal("the module never loaded")
 	}
 	// A composing keydown must not fire the chord.
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`document.dispatchEvent(new KeyboardEvent('keydown',{key:'?',bubbles:true,cancelable:true,isComposing:true}))`, nil),
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](`document.dispatchEvent(new KeyboardEvent('keydown',{key:'?',bubbles:true,cancelable:true,isComposing:true}))`),
 		chromedp.Sleep(100*1e6),
 	); err != nil {
 		t.Fatal(err)
 	}
 	var went bool
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`window.__went === true`, &went)); err != nil {
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(`window.__went === true`, &went)); err != nil {
 		t.Fatal(err)
 	}
 	if went {
 		t.Fatal("a composing keydown fired the chord — an IME confirmation is not a hotkey")
 	}
 	// The real chord clicks the selector's match.
-	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`document.dispatchEvent(new KeyboardEvent('keydown',{key:'?',bubbles:true,cancelable:true}))`, nil),
+	if err := chromedp.Do(ctx,
+		chromedp.Evaluate[chromedp.Void](`document.dispatchEvent(new KeyboardEvent('keydown',{key:'?',bubbles:true,cancelable:true}))`),
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -277,14 +262,14 @@ func TestE2E_ComboboxKeyboardSkipsFilteredOutRows(t *testing.T) {
 		t.Fatal("the module never loaded")
 	}
 	var afterFilterActive, afterDownActive, afterDownHidden, afterEnterValue, afterEnterExpanded string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		// Type "cha": Alpha/Bravo/Delta hide, only Charlie matches.
-		chromedp.Evaluate(`(() => {
+		chromedp.Evaluate[chromedp.Void](`(() => {
 			const el = document.getElementById('pick');
 			el.focus();
 			el.value = 'cha';
 			el.dispatchEvent(new Event('input', { bubbles: true }));
-		})()`, nil),
+		})()`),
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -294,14 +279,14 @@ func TestE2E_ComboboxKeyboardSkipsFilteredOutRows(t *testing.T) {
 	}
 	press := func(k string) {
 		t.Helper()
-		if err := chromedp.Run(ctx, chromedp.Evaluate(
-			`document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'`+k+`',bubbles:true,cancelable:true}))`, nil)); err != nil {
+		if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](
+			`document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'`+k+`',bubbles:true,cancelable:true}))`)); err != nil {
 			t.Fatal(err)
 		}
 	}
 	read := func(expr string, dst *string) {
 		t.Helper()
-		if err := chromedp.Run(ctx, chromedp.Evaluate(expr, dst)); err != nil {
+		if err := chromedp.Do(ctx, chromedptest.EvalInto(expr, dst)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -347,7 +332,7 @@ func TestE2E_ComboboxSkipsComposingKeys(t *testing.T) {
 	if !pollTrue(ctx, comboboxLoaded) {
 		t.Fatal("the input marker never loaded headless-combobox")
 	}
-	if err := chromedp.Run(ctx, chromedp.Click(`#ime`, chromedp.ByQuery)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Click(chromedp.CSS(`#ime`))); err != nil {
 		t.Fatal(err)
 	}
 	// Focus opens the list with no highlight; a plain ArrowDown puts it
@@ -355,15 +340,15 @@ func TestE2E_ComboboxSkipsComposingKeys(t *testing.T) {
 	if !pollTrue(ctx, `document.getElementById('ime').getAttribute('aria-expanded') === 'true'`) {
 		t.Fatal("focus did not open the listbox")
 	}
-	if err := chromedp.Run(ctx, chromedp.Evaluate(
-		`document.getElementById('ime').dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowDown',bubbles:true,cancelable:true}))`, nil)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](
+		`document.getElementById('ime').dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowDown',bubbles:true,cancelable:true}))`)); err != nil {
 		t.Fatal(err)
 	}
 	if !pollTrue(ctx, `document.getElementById('ime').getAttribute('aria-activedescendant') === 'ime-listbox-opt-0'`) {
 		t.Fatal("ArrowDown did not highlight the first option")
 	}
 	var composingEcho string
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`(function(){
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(`(function(){
 		var seen = null, i = document.getElementById('ime');
 		var f = function(e){ seen = e.isComposing; };
 		i.addEventListener('keydown', f);
@@ -380,7 +365,7 @@ func TestE2E_ComboboxSkipsComposingKeys(t *testing.T) {
 		Value, Active string
 		Prevented     bool
 	}
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`(function(){
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(`(function(){
 		var i = document.getElementById('ime');
 		i.dispatchEvent(new CompositionEvent('compositionstart', {bubbles:true}));
 		i.value = 'きょうと';
@@ -395,8 +380,8 @@ func TestE2E_ComboboxSkipsComposingKeys(t *testing.T) {
 	if got.Value != "きょうと" || got.Active != "ime-listbox-opt-0" || got.Prevented {
 		t.Fatalf("keys mid-composition drove the combobox: value %q, active %q, prevented %v", got.Value, got.Active, got.Prevented)
 	}
-	if err := chromedp.Run(ctx, chromedp.Evaluate(
-		`document.getElementById('ime').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}))`, nil)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](
+		`document.getElementById('ime').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}))`)); err != nil {
 		t.Fatal(err)
 	}
 	if !pollTrue(ctx, `document.getElementById('ime').value === 'Tokyo'`) {
@@ -420,19 +405,19 @@ func TestE2E_ComboboxEscapeStaysInListbox(t *testing.T) {
 	if !pollTrue(ctx, comboboxLoaded) || !pollTrue(ctx, controlsLoadedExpr(DisclosureBehaviorName)) {
 		t.Fatal("the combobox or disclosure module never loaded")
 	}
-	if err := chromedp.Run(ctx, chromedp.Click(`#esc`, chromedp.ByQuery)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Click(chromedp.CSS(`#esc`))); err != nil {
 		t.Fatal(err)
 	}
 	if !pollTrue(ctx, `document.getElementById('esc').getAttribute('aria-expanded') === 'true'`) {
 		t.Fatal("focus did not open the listbox")
 	}
-	escape := chromedp.Evaluate(`document.getElementById('esc').dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}))`, nil)
+	escape := chromedp.Evaluate[chromedp.Void](`document.getElementById('esc').dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}))`)
 	var st struct {
 		Expanded string `json:"expanded"`
 		Open     bool   `json:"open"`
 	}
-	read := chromedp.Evaluate(`({expanded: document.getElementById('esc').getAttribute('aria-expanded'), open: document.getElementById('wrap').open})`, &st)
-	if err := chromedp.Run(ctx, escape, read); err != nil {
+	read := chromedptest.EvalInto(`({expanded: document.getElementById('esc').getAttribute('aria-expanded'), open: document.getElementById('wrap').open})`, &st)
+	if err := chromedp.Do(ctx, escape, read); err != nil {
 		t.Fatal(err)
 	}
 	if st.Expanded != "false" {
@@ -441,7 +426,7 @@ func TestE2E_ComboboxEscapeStaysInListbox(t *testing.T) {
 	if !st.Open {
 		t.Fatal("Escape on the open listbox also closed the disclosure around it")
 	}
-	if err := chromedp.Run(ctx, escape, read); err != nil {
+	if err := chromedp.Do(ctx, escape, read); err != nil {
 		t.Fatal(err)
 	}
 	if st.Open {

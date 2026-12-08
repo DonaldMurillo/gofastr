@@ -41,12 +41,12 @@ func TestToastButtonFallsBackWithoutStack(t *testing.T) {
 
 	ctx := chromedptest.Context(t, chromedptest.Timeout(60*time.Second))
 	var text string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(srv.URL+"/"),
-		chromedp.WaitVisible(`#tb`, chromedp.ByID),
-		chromedp.Click(`#tb`, chromedp.ByID),
+		chromedp.WaitVisible(chromedp.ID(`tb`)),
+		chromedp.Click(chromedp.ID(`tb`)),
 		chromedp.Sleep(1500*time.Millisecond),
-		chromedp.Evaluate(`(document.querySelector('[data-cui-toast-fallback]') || {}).textContent || ''`, &text),
+		chromedptest.EvalInto(`(document.querySelector('[data-cui-toast-fallback]') || {}).textContent || ''`, &text),
 	); err != nil {
 		t.Fatalf("chromedp: %v", err)
 	}
