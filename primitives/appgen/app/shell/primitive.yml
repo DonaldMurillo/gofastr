@@ -26,6 +26,7 @@ invariants:
       - test: cmd/gofastr/internal/appgen.TestSetupErrorsReturnToBuildApp
       - analyzer: setupexit
       - test: cmd/gofastr/internal/appgen.TestAppSpecNeverInlinesSecrets
+      - test: cmd/gofastr.TestAppSpecSeed_OwnerScopedRowsOnFreshDB
   - id: theme-less-marketing-is-adaptive
     rule: A marketing app with no app.theme takes framework/ui/theme.Default, extended with the siteheader tokens.
     enforced_by:

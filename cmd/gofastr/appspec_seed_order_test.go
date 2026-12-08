@@ -3,9 +3,12 @@ package main
 import (
 	"context"
 	"database/sql"
+	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -22,6 +25,8 @@ const seedOrderAppSpecYAML = `app:
     url: file:seedorder.db
   auth:
     enabled: true
+    dev_mode: false
+    jwt_secret: ${JWT_SECRET}
   admin:
     enabled: true
     seed_email: admin@example.com
@@ -52,7 +57,7 @@ func TestAppSpecSeed_OwnerScopedRowsOnFreshDB(t *testing.T) {
 	if testing.Short() {
 		t.Skip("boots a generated app against a fresh DB")
 	}
-	clitest.VariantBuild(t, "cmd/gofastr/internal/appgen/appspec_shell_register.go")
+	clitest.VariantBuild(t, "cmd/gofastr/internal/appgen/appspec_shell_register.go", "cmd/gofastr/internal/appgen/appspec_main.go", "cmd/gofastr/internal/appgen/appspec.go")
 	dir, appBin := buildSeedOrderApp(t)
 	a := &seedOrderApp{t: t, dir: dir, bin: appBin, dbFile: filepath.Join(dir, "seedorder.db")}
 	stop := a.boot()
@@ -83,6 +88,51 @@ func TestAppSpecSeed_OwnerScopedRowsOnFreshDB(t *testing.T) {
 	// seeded: someone else registered it, and it must stay unproven.
 	if a.rebootVerified(`["user"]`) {
 		t.Errorf("the seed marked a non-admin account at the seed address verified")
+	}
+
+	// A setup error returns to MainFunc, which prints it and exits 1:
+	// production auth without a JWT secret, and a locale file that is
+	// not JSON.
+	a.bootFails(a.bin, "JWT_SECRET", "", "JWTSecret")
+	clitest.WriteTestFile(t, filepath.Join(dir, "locales", "es.json"), "{not json")
+	brokenBin := clitest.TestExecutablePath(filepath.Join(dir, "app-broken-locale"))
+	build := exec.Command("go", "build", "-o", brokenBin, ".")
+	build.Dir = dir
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("go build with a broken locale: %v\n%s", err, out)
+	}
+	a.bootFails(brokenBin, "", "", "locales:")
+}
+
+// bootFails runs bin with env name set to value (when name is set) and
+// requires it to exit 1 before serving, printing want.
+func (a *seedOrderApp) bootFails(bin, name, value, want string) {
+	t := a.t
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, bin)
+	cmd.Dir = a.dir
+	cmd.Env = append(os.Environ(),
+		"PORT=localhost:"+clitest.NextE2EPort(t),
+		"DATABASE_URL=file:"+a.dbFile,
+		"DB_DRIVER=sqlite3",
+		"ADMIN_SEED_PASSWORD=seed-pw-123",
+		"JWT_SECRET=test-jwt-secret-for-seed-order",
+		"GOFASTR_ISOLATION=off",
+	)
+	run := filepath.Base(bin)
+	if name != "" {
+		cmd.Env = append(cmd.Env, name+"="+value)
+		run += fmt.Sprintf(" with %s=%q", name, value)
+	}
+	out, err := cmd.CombinedOutput()
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) || exit.ExitCode() != 1 {
+		t.Fatalf("%s: want exit 1, got %v\n%s", run, err, out)
+	}
+	if !strings.Contains(string(out), want) {
+		t.Errorf("%s exited 1 without naming %q:\n%s", run, want, out)
 	}
 }
 
