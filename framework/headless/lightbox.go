@@ -100,8 +100,15 @@ func LightboxViewer(p LightboxViewerProps, s Classes) render.HTML {
 		figKids = append(figKids,
 			b.El("figcaption", PartCaption, Bind{Signal: "caption"}.attrs()))
 	}
+	kids := []render.HTML{b.El("figure", PartFigure, Internal(nil), figKids...)}
+	if p.Nav || p.Download {
+		kids = append(kids, lightboxToolbar(p, w, b, wired))
+	}
+	return b.El("div", PartRoot, own, kids...)
+}
 
-	tools := []render.HTML{}
+func lightboxToolbar(p LightboxViewerProps, w *Strings, b Box, wired bool) render.HTML {
+	var tools []render.HTML
 	if p.Nav {
 		prevAttr, nextAttr := "data-hui-lightbox-prev", "data-hui-lightbox-next"
 		prevName, nextName := p.Name, p.Name
@@ -139,11 +146,7 @@ func LightboxViewer(p LightboxViewerProps, s Classes) render.HTML {
 		tools = append(tools, b.El("a", PartDownload, dlAttrs, p.DownloadIcon))
 	}
 
-	kids := []render.HTML{b.El("figure", PartFigure, Internal(nil), figKids...)}
-	if len(tools) > 0 {
-		kids = append(kids, b.El("div", PartToolbar, nil, tools...))
-	}
-	return b.El("div", PartRoot, own, kids...)
+	return b.El("div", PartToolbar, nil, tools...)
 }
 
 func init() {

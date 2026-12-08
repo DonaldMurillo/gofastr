@@ -233,19 +233,20 @@ func TestRegisterBehaviorInteractions(t *testing.T) {
 	// combinators and comma lists pass; anything querySelector would
 	// throw on, and the selector kinds no descriptor needs, refuse.
 	for _, bad := range []string{
-		"a[href]",             // type selector
-		".nav",                // class selector
-		"#go",                 // id selector
-		"[data-x='v']",        // single-quoted value
-		"[data-x=\"a\nb\"]",   // control character (newline) in value
-		"[data-x=\"a\x7fb\"]", // DEL in value
-		`[data-x="a\"]`,       // backslash in value
-		"[data-x",             // unbalanced bracket
-		":not([hidden]",       // unbalanced paren
-		":not(.nav)",          // :not of a non-attribute
-		":hover",              // pseudo-class
-		"[data-x] >",          // trailing combinator
-		"[data-x],[data-y",    // unbalanced list
+		"a[href]",                 // type selector
+		".nav",                    // class selector
+		"#go",                     // id selector
+		"[data-x='v']",            // single-quoted value
+		"[data-x=\"a\nb\"]",       // control character (newline) in value
+		"[data-x=\"a\x7fb\"]",     // DEL in value
+		`[data-x="a\"]`,           // backslash in value
+		"[data-x",                 // unbalanced bracket
+		":not([hidden]",           // unbalanced paren
+		":not(.nav)",              // :not of a non-attribute
+		":hover",                  // unsupported pseudo-class
+		"[data-x]:focus [data-y]", // focus is permitted only at the end
+		"[data-x] >",              // trailing combinator
+		"[data-x],[data-y",        // unbalanced list
 	} {
 		mustPanic(t, "selector list of attribute selectors", func() {
 			RegisterBehavior("ia-sel", "x", Markers("[data-x]"), Interactions(Interaction{Event: "click", Selector: bad}))
@@ -256,6 +257,11 @@ func TestRegisterBehaviorInteractions(t *testing.T) {
 		})
 		IsolateForTest(t)
 	}
+	RegisterBehavior("ia-focused", "x", Markers("[data-x]"), Interactions(
+		Interaction{Event: "click", Selector: "[data-x]:focus"},
+		Interaction{Event: "keydown", Keys: []string{"Enter"}, Scope: "[data-x]:not([hidden]) [data-x-target]:focus, [data-y]:focus"},
+	))
+	IsolateForTest(t)
 	// CSS whitespace is all five characters, not just space and tab:
 	// a selector written across two source lines is browser-valid and
 	// must register. The quoted value still refuses every control

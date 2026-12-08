@@ -259,6 +259,7 @@ func TestLightboxBehaviorRegistration(t *testing.T) {
 	want := []registry.Interaction{
 		{Event: "click", Selector: "[data-fui-lightbox-prev],[data-fui-lightbox-next]"},
 		{Event: "keydown", Scope: "[data-cui-widget]:not([hidden]) [data-fui-lightbox]", Keys: []string{"ArrowLeft", "ArrowRight"}},
+		{Event: "keydown", Scope: "[data-cui-widget]:not([hidden]) [data-fui-lightbox-viewport]:focus", Keys: []string{"Enter"}},
 	}
 	if !reflect.DeepEqual(e.Interactions, want) {
 		t.Errorf("interactions = %#v, want %#v", e.Interactions, want)
