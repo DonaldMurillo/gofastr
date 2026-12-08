@@ -203,18 +203,18 @@ func (b *browser) close() {
 		b.disarm()
 		b.cancel()
 		b.allocCancel()
-		_ = removeProfile(b.dataDir, profileRemoveWait)
+		_ = removeProfile(b.dataDir, profileRemoveWait, os.RemoveAll)
 	})
 }
 
 const profileRemoveWait = 5 * time.Second
 
-// removeProfile retries because a Chrome helper can hold a profile file
-// for a moment after the browser exits, and Windows refuses to delete it.
-func removeProfile(dir string, wait time.Duration) error {
+// removeProfile retries remove because a Chrome helper can hold a profile
+// file for a moment after the browser exits, and Windows refuses to delete it.
+func removeProfile(dir string, wait time.Duration, remove func(string) error) error {
 	deadline := time.Now().Add(wait)
 	for {
-		err := os.RemoveAll(dir)
+		err := remove(dir)
 		if err == nil || time.Now().After(deadline) {
 			return err
 		}

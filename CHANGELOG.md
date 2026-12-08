@@ -411,6 +411,13 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Changed
 
+- **`service.Run` closes `app.DB` before it returns.** The database
+  `rt.AppOptions()` opened is closed whether the run stopped or the
+  builder failed, so Windows can delete the state directory afterwards.
+  Code that uses `app.DB` after `Run` returns gets `sql: database is
+  closed`; do that work inside the run instead. See
+  [Background services](framework/docs/content/service.md). (#1066)
+
 - **Date formatting follows the locale calendar.** The date picker,
   `i18n.Date`, and `i18n.DateTime` use Buddhist dates for Thai locales
   and Persian dates for Iranian and Afghan locales by default. Use

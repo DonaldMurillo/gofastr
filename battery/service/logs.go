@@ -46,8 +46,17 @@ func tailFile(w io.Writer, path string, n int, follow bool) error {
 	if err != nil || fi == nil || !follow {
 		return err
 	}
-	return followLog(w, path, fi)
+	return followLog(w, path, fi, openLog)
 }
+
+// logFile is the part of *os.File a follow reads through.
+type logFile interface {
+	io.ReaderAt
+	io.Closer
+	Stat() (os.FileInfo, error)
+}
+
+func openLog(path string) (logFile, error) { return os.Open(path) }
 
 // printTail prints the last n lines of path and returns its info, or nil
 // when there is no log yet.
@@ -94,7 +103,7 @@ func printLastLines(w io.Writer, buf []byte, cut bool, n int) error {
 
 // followLog prints what is appended to path after cur, holding the file
 // open only while it reads (service/logs-follow-holds-no-handle).
-func followLog(w io.Writer, path string, cur os.FileInfo) error {
+func followLog(w io.Writer, path string, cur os.FileInfo, open func(string) (logFile, error)) error {
 	off := cur.Size()
 	for {
 		time.Sleep(500 * time.Millisecond)
@@ -108,7 +117,7 @@ func followLog(w io.Writer, path string, cur os.FileInfo) error {
 		if fi.Size() == off {
 			continue
 		}
-		chunk, err := readFrom(path, cur, off, fi.Size())
+		chunk, err := readFrom(open, path, cur, off, fi.Size())
 		if err != nil {
 			return err
 		}
@@ -121,8 +130,8 @@ func followLog(w io.Writer, path string, cur os.FileInfo) error {
 
 // readFrom reads path from off to size, or nothing when path no longer
 // names the file cur describes.
-func readFrom(path string, cur os.FileInfo, off, size int64) ([]byte, error) {
-	f, err := os.Open(path)
+func readFrom(open func(string) (logFile, error), path string, cur os.FileInfo, off, size int64) ([]byte, error) {
+	f, err := open(path)
 	if err != nil {
 		return nil, nil
 	}

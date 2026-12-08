@@ -16,6 +16,7 @@ invariants:
   - id: logs-follow-holds-no-handle
     rule: logs -f opens the log for each read and closes it again, so uninstall --purge can delete the log on Windows while a follow runs, and the follow then prints the recreated log.
     enforced_by:
+      - test: battery/service.TestFollowClosesTheLogBetweenReads
       - test: battery/service.TestFollowReopensRecreatedLog
   - id: tool-output-and-logs-are-scrubbed
     rule: A service tool's output folded into an error and every log line the logs command prints pass through textsafe.ScrubTerminal first.
