@@ -1169,9 +1169,9 @@ gofastr verify --explain <id>   full description, why it matters, and the fix
       "title": "@media width that is not a theme breakpoint",
       "capability": "rendering",
       "severity": "error",
-      "summary": "An @media query in a *.style.css tests min-width, max-width or width against a raw length instead of a custom media name.",
+      "summary": "An @media query in an owned style or a kit stylesheet tests min-width, max-width or width against a raw length.",
       "why": "Breakpoints are theme tokens. A raw 768px drifts from the theme the day the breakpoint moves, and two sheets writing 767px and 768px disagree about which layout a window between them gets. var() is invalid in a media query, so the owned-style compiler expands custom media names (--above-md, --below-lg) against the running theme's breakpoints instead. Raw widths stay legal in @container, which measures a container, not the viewport.",
-      "fix": "Write @media (--above-md) or (--below-lg); combine a custom medium with other features using `and`, e.g. (--above-md) and (hover: hover).",
+      "fix": "Use @container for components that respond to available space. For viewport queries in owned styles, use @media (--above-md) or (--below-lg).",
       "examples": [
         {
           "bad": "@media (min-width: 768px) { .board { grid-template-columns: 1fr 1fr; } }",
@@ -5371,8 +5371,8 @@ GOFASTR1812  @media width that is not a theme breakpoint
 rendering · rendering/raw-media-width · default severity: error
 
 What
-  An @media query in a *.style.css tests min-width, max-width or width against
-  a raw length instead of a custom media name.
+  An @media query in an owned style or a kit stylesheet tests min-width,
+  max-width or width against a raw length.
 
 Why
   Breakpoints are theme tokens. A raw 768px drifts from the theme the day the
@@ -5383,8 +5383,8 @@ Why
   legal in @container, which measures a container, not the viewport.
 
 Fix
-  Write @media (--above-md) or (--below-lg); combine a custom medium with
-  other features using `and`, e.g. (--above-md) and (hover: hover).
+  Use @container for components that respond to available space. For viewport
+  queries in owned styles, use @media (--above-md) or (--below-lg).
 
 Example
   ✗ @media (min-width: 768px) { .board { grid-template-columns: 1fr 1fr; } }
@@ -5412,9 +5412,9 @@ Relax project-wide
       "title": "@media width that is not a theme breakpoint",
       "capability": "rendering",
       "severity": "error",
-      "summary": "An @media query in a *.style.css tests min-width, max-width or width against a raw length instead of a custom media name.",
+      "summary": "An @media query in an owned style or a kit stylesheet tests min-width, max-width or width against a raw length.",
       "why": "Breakpoints are theme tokens. A raw 768px drifts from the theme the day the breakpoint moves, and two sheets writing 767px and 768px disagree about which layout a window between them gets. var() is invalid in a media query, so the owned-style compiler expands custom media names (--above-md, --below-lg) against the running theme's breakpoints instead. Raw widths stay legal in @container, which measures a container, not the viewport.",
-      "fix": "Write @media (--above-md) or (--below-lg); combine a custom medium with other features using `and`, e.g. (--above-md) and (hover: hover).",
+      "fix": "Use @container for components that respond to available space. For viewport queries in owned styles, use @media (--above-md) or (--below-lg).",
       "examples": [
         {
           "bad": "@media (min-width: 768px) { .board { grid-template-columns: 1fr 1fr; } }",
