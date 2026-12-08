@@ -68,23 +68,27 @@ func (s TimeStyle) lengthIndex() int {
 }
 
 func (l *cldrLocale) datePattern(s DateStyle) string {
+	return datePattern(s, &l.date, &l.skeletons)
+}
+
+func datePattern(s DateStyle, dates, skeletons *[4]string) string {
 	switch s {
 	case DateYearMonth:
-		return l.skeletons[0]
+		return skeletons[0]
 	case DateMonthDay:
-		return l.skeletons[1]
+		return skeletons[1]
 	case DateWeekdayMonthDay:
-		return l.skeletons[2]
+		return skeletons[2]
 	case DateYearMonthLong:
-		return l.skeletons[3]
+		return skeletons[3]
 	}
-	return l.date[s.lengthIndex()]
+	return dates[s.lengthIndex()]
 }
 
 // Date writes t's date in ctx's locale and t's own zone.
 func Date(ctx context.Context, t time.Time, style DateStyle) string {
 	m := cldrFor(ctx)
-	return m.formatDate(m.loc.datePattern(style), t)
+	return m.calendarDate(CalendarFor(ctx), style, t)
 }
 
 // Time writes t's time of day in ctx's locale and t's zone.
@@ -96,7 +100,7 @@ func Time(ctx context.Context, t time.Time, style TimeStyle) string {
 // DateTime writes t's date and time joined the locale's way.
 func DateTime(ctx context.Context, t time.Time, date DateStyle, tm TimeStyle) string {
 	m := cldrFor(ctx)
-	d := m.formatDate(m.loc.datePattern(date), t)
+	d := m.calendarDate(CalendarFor(ctx), date, t)
 	c := m.formatDate(m.loc.time[tm.lengthIndex()], t)
 	return joinPattern(m.loc.dateTime[date.lengthIndex()], c, d, true)
 }
@@ -142,6 +146,10 @@ func writeQuoted(b *strings.Builder, p string, i int) int {
 }
 
 func (m cldrMatch) formatDate(p string, t time.Time) string {
+	return formatDatePattern(p, func(c byte, n int) string { return m.dateField(c, n, t) })
+}
+
+func formatDatePattern(p string, field func(byte, int) string) string {
 	var b strings.Builder
 	for i := 0; i < len(p); i++ {
 		c := p[i]
@@ -153,7 +161,7 @@ func (m cldrMatch) formatDate(p string, t time.Time) string {
 			for j < len(p) && p[j] == c {
 				j++
 			}
-			b.WriteString(m.dateField(c, j-i, t))
+			b.WriteString(field(c, j-i))
 			i = j - 1
 		default:
 			b.WriteByte(c)
@@ -163,96 +171,129 @@ func (m cldrMatch) formatDate(p string, t time.Time) string {
 }
 
 func (m cldrMatch) dateField(c byte, n int, t time.Time) string {
-	l := m.loc
-	num := func(v, width int) string {
-		s := strconv.Itoa(v)
-		if len(s) < width {
-			s = strings.Repeat("0", width-len(s)) + s
-		}
-		return l.localDigits(s)
+	switch c {
+	case 'G', 'y', 'Y', 'u':
+		return m.gregorianYear(c, n, t)
+	case 'M', 'L':
+		return m.gregorianMonth(c, n, t.Month())
+	case 'd', 'D', 'E', 'c', 'e':
+		return m.gregorianDay(c, n, t)
+	case 'Q', 'q':
+		return m.dateNumber((int(t.Month())+2)/3, n)
+	case 'w':
+		_, w := t.ISOWeek()
+		return m.dateNumber(w, n)
+	default:
+		return m.timeField(c, n, t)
 	}
+}
+
+func (m cldrMatch) gregorianYear(c byte, n int, t time.Time) string {
 	year := t.Year()
 	switch c {
 	case 'G':
 		if year > 0 {
-			return l.eras[1]
+			return m.loc.eras[1]
 		}
-		return l.eras[0]
-	case 'y', 'Y':
-		if c == 'Y' {
-			year, _ = t.ISOWeek()
-		}
-		if year <= 0 {
-			year = 1 - year
-		}
-		if n == 2 {
-			return num(year%100, 2)
-		}
-		return num(year, n)
+		return m.loc.eras[0]
 	case 'u':
-		return num(t.Year(), n)
-	case 'M', 'L':
-		mo := int(t.Month()) - 1
-		switch {
-		case n <= 2:
-			return num(mo+1, n)
-		case c == 'M' && n == 4:
-			return l.months[mo]
-		case c == 'L' && n == 4:
-			return l.monthsStandalone[mo]
-		case c == 'L':
-			return l.monthsStandaloneAbbr[mo]
-		}
-		return l.monthsAbbr[mo]
+		return m.dateNumber(year, n)
+	case 'Y':
+		year, _ = t.ISOWeek()
+	}
+	if year <= 0 {
+		year = 1 - year
+	}
+	if n == 2 {
+		year %= 100
+	}
+	return m.dateNumber(year, n)
+}
+
+func (m cldrMatch) gregorianMonth(c byte, n int, month time.Month) string {
+	mo := int(month) - 1
+	switch {
+	case n <= 2:
+		return m.dateNumber(mo+1, n)
+	case c == 'M' && n == 4:
+		return m.loc.months[mo]
+	case c == 'L' && n == 4:
+		return m.loc.monthsStandalone[mo]
+	case c == 'L':
+		return m.loc.monthsStandaloneAbbr[mo]
+	default:
+		return m.loc.monthsAbbr[mo]
+	}
+}
+
+func (m cldrMatch) gregorianDay(c byte, n int, t time.Time) string {
+	switch c {
 	case 'd':
-		return num(t.Day(), n)
+		return m.dateNumber(t.Day(), n)
 	case 'D':
-		return num(t.YearDay(), n)
-	case 'E', 'c', 'e':
-		wd := int(t.Weekday())
-		switch {
-		case c != 'E' && n <= 2:
-			return num(wd+1, n)
-		case n == 4:
-			return l.days[wd]
-		}
-		return l.daysAbbr[wd]
-	case 'B':
-		if name := l.flexiblePeriod(t); name != "" {
-			return name
-		}
-		fallthrough
-	case 'a', 'b':
-		if t.Hour() < 12 {
-			return l.am
-		}
-		return l.pm
+		return m.dateNumber(t.YearDay(), n)
+	}
+	wd := int(t.Weekday())
+	switch {
+	case c != 'E' && n <= 2:
+		return m.dateNumber(wd+1, n)
+	case n == 4:
+		return m.loc.days[wd]
+	default:
+		return m.loc.daysAbbr[wd]
+	}
+}
+
+func (m cldrMatch) timeField(c byte, n int, t time.Time) string {
+	switch c {
+	case 'a', 'b', 'B':
+		return m.periodField(c, t)
 	case 'h':
 		h := t.Hour() % 12
 		if h == 0 {
 			h = 12
 		}
-		return num(h, n)
+		return m.dateNumber(h, n)
 	case 'H':
-		return num(t.Hour(), n)
+		return m.dateNumber(t.Hour(), n)
 	case 'K':
-		return num(t.Hour()%12, n)
+		return m.dateNumber(t.Hour()%12, n)
 	case 'k':
 		h := t.Hour()
 		if h == 0 {
 			h = 24
 		}
-		return num(h, n)
+		return m.dateNumber(h, n)
 	case 'm':
-		return num(t.Minute(), n)
+		return m.dateNumber(t.Minute(), n)
 	case 's':
-		return num(t.Second(), n)
+		return m.dateNumber(t.Second(), n)
 	case 'S':
 		frac := strconv.Itoa(t.Nanosecond() + 1_000_000_000)[1:]
 		if n < len(frac) {
 			frac = frac[:n]
 		}
-		return l.localDigits(frac)
+		return m.loc.localDigits(frac)
+	case 'z', 'v', 'O', 'Z', 'X', 'x':
+		return m.zoneField(c, n, t)
+	}
+	return strings.Repeat(string(c), n)
+}
+
+func (m cldrMatch) periodField(c byte, t time.Time) string {
+	if c == 'B' {
+		if name := m.loc.flexiblePeriod(t); name != "" {
+			return name
+		}
+	}
+	if t.Hour() < 12 {
+		return m.loc.am
+	}
+	return m.loc.pm
+}
+
+func (m cldrMatch) zoneField(c byte, n int, t time.Time) string {
+	switch c {
 	case 'z', 'v':
 		if n < 4 {
 			return m.shortZone(t)
@@ -260,7 +301,7 @@ func (m cldrMatch) dateField(c byte, n int, t time.Time) string {
 		return m.gmtOffset(t, false)
 	case 'O':
 		return m.gmtOffset(t, n < 4)
-	case 'Z', 'X', 'x':
+	default:
 		_, off := t.Zone()
 		if c == 'X' && off == 0 {
 			return "Z"
@@ -269,14 +310,16 @@ func (m cldrMatch) dateField(c byte, n int, t time.Time) string {
 		if off < 0 {
 			sign, off = "-", -off
 		}
-		return sign + num(off/3600, 2) + ":" + num(off/60%60, 2)
-	case 'Q', 'q':
-		return num((int(t.Month())+2)/3, n)
-	case 'w':
-		_, w := t.ISOWeek()
-		return num(w, n)
+		return sign + m.dateNumber(off/3600, 2) + ":" + m.dateNumber(off/60%60, 2)
 	}
-	return strings.Repeat(string(c), n)
+}
+
+func (m cldrMatch) dateNumber(v, width int) string {
+	s := strconv.Itoa(v)
+	if len(s) < width {
+		s = strings.Repeat("0", width-len(s)) + s
+	}
+	return m.loc.localDigits(s)
 }
 
 func (m cldrMatch) shortZone(t time.Time) string {

@@ -1447,12 +1447,10 @@
 17 core/handler/json_detail_test.go TestJSONErrorDetailOtherShapes
 36 core/handler/tool.go bindToolParams
 28 core/i18n/check.go CheckCatalog
-35 core/i18n/date.go (cldrMatch).dateField
 19 core/i18n/i18n.go flatten
 24 core/i18n/internal/cldrgen/main.go (*supplemental).periodsFor
 25 core/i18n/internal/cldrgen/main.go load
 27 core/i18n/internal/cldrgen/main.go loadSupplemental
-21 core/i18n/internal/cldrgen/main.go main
 26 core/i18n/internal/cldrgen/main.go render
 24 core/i18n/number.go (*cldrLocale).affix
 19 core/i18n/number.go (*cldrLocale).formatNumber
@@ -2356,7 +2354,6 @@
 16 framework/headless/controls.go RangeSlider
 20 framework/headless/counter.go Counter
 26 framework/headless/datepicker.go (DatePickerProps).check
-25 framework/headless/datepicker.go datePickerMonth
 17 framework/headless/drophooks_test.go TestDropHooksHaveOneWriter
 21 framework/headless/feedback.go Alert
 39 framework/headless/form.go formRequestAttrs

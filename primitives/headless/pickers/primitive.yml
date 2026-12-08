@@ -8,6 +8,7 @@ code:
   - framework/headless/multiselect.go
   - framework/headless/multiselect_behavior.go
   - framework/headless/datepicker.go
+  - framework/headless/datepicker.js
   - framework/headless/datepicker_behavior.go
   - framework/headless/collections.go
   - framework/headless/collections_behavior.go
@@ -154,6 +155,12 @@ invariants:
     rule: headless-datepicker declares click interactions on [data-hui-date] and [data-hui-datepicker-nav], so a click before the module loads is replayed.
     enforced_by:
       - test: framework/headless.TestSweepPickersDatePickerReplaysColdClicks
+  - id: datepicker-calendar-agrees-with-the-grid
+    rule: Captions, day numbers, day labels, undrawn range announcements and month navigation use the calendar the server selects. Form submission carries the selected Gregorian ISO day.
+    enforced_by:
+      - test: framework/headless.TestE2E_DatePickerLocaleCalendarsPostISO
+      - test: framework/headless.TestE2E_DatePickerNavigatesPersianMonths
+      - test: framework/headless.TestDateRangeUsesGridCalendar
   - id: tag-input-field-has-its-own-id
     rule: With an ID, TagInput's draft field takes <ID>-field, so the label's for never names the root div.
     enforced_by:
@@ -370,9 +377,14 @@ decisions:
     upholds: [numbers-loads-on-number-signals]
   - id: datepicker-names-days-in-gregorian
     date: 2026-11-23
-    status: accepted
+    status: superseded
+    superseded_by: datepicker-uses-the-server-calendar
     decision: The date picker's fallback day name in headless-datepicker formats with calendar gregory, the calendar the server's grid and day labels are drawn in.
+  - id: datepicker-uses-the-server-calendar
+    date: 2026-12-07
+    status: accepted
+    decision: The server renders the month spans and sends the calendar identifier so keyboard navigation and announcements follow its choice.
     rejected:
-      - option: Format with the locale's default calendar.
-        why: The grid, its month caption and every day button's aria-label are Gregorian CLDR output from core/i18n, so a th-TH or fa-IR reader would hear a Buddhist or Persian date for an undrawn day beside Gregorian dates for the drawn ones.
-    revisit_if: core/i18n formats dates in non-Gregorian calendars and the server grid follows the locale's calendar.
+      - option: Repeat calendar calculations in the browser or use its default calendar for announcements.
+        why: A browser's locale data can differ from the server's pinned CLDR, and Gregorian month arithmetic misses the Persian and Hijri month boundaries.
+    upholds: [datepicker-calendar-agrees-with-the-grid]
