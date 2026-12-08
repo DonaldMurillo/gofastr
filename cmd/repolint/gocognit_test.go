@@ -248,6 +248,16 @@ func cognitEditsInsideAListedFunctionFail(r *cognitEditRepo) {
 	r.fail("an added line in a listed function", "--base", r.base)
 	r.edit("\treturn 0\n", "")
 	r.fail("a deleted line in a listed function", "--base", r.base)
+	// Two changed files make the touched list span lines, which BSD awk
+	// refused as a -v value.
+	r.write("b/b.go", "package p\n\nfunc B() int {\n\treturn 1\n}\n")
+	r.git("add", "-N", "b/b.go")
+	r.edit("\treturn 0\n", "\treturn 2\n")
+	r.fail("a listed function edited beside another file", "--base", r.base)
+	r.git("rm", "-q", "--cached", "b/b.go")
+	if err := os.Remove(filepath.Join(r.dir, "b", "b.go")); err != nil {
+		r.t.Fatal(err)
+	}
 }
 
 // CI's pull request base and the merge-base with main are used too; git's

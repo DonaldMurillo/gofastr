@@ -65,7 +65,7 @@ invariants:
     enforced_by:
       - test: battery/mdns.TestOpenSkipsAnInterfaceThatCannotJoin
   - id: answers-from-the-arrival-interface
-    rule: A reply carries the addresses of the interface the query came in on, as the platform names it, else the one joined interface whose link holds the sender (an IPv6 sender's zone or a subnet), and only the bound address, its zone dropped, when the app listens on one. On Linux a unicast reply names that interface in its write's control message, since IP_MULTICAST_IF steers only multicast; multicast, and any send elsewhere, carries no control message.
+    rule: A reply carries the addresses of the interface the query came in on, as the platform names it, else the one joined interface whose link holds the sender (an IPv6 sender's zone, or a subnet for a sender that is not IPv6 link-local, since every interface holds fe80::/64), and only the bound address, its zone dropped, when the app listens on one. On Linux a unicast reply names that interface in its write's control message, since IP_MULTICAST_IF steers only multicast; multicast, and any send elsewhere, carries no control message.
     enforced_by:
       - test: battery/mdns.TestArrival
       - test: battery/mdns.TestBoundAddr
