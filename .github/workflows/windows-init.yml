@@ -43,6 +43,13 @@ jobs:
           go test ./cmd/gofastr ./cmd/gofastr/internal/initcmd
           -run '^(TestInitFreshDirectory|TestInitWindowsShells|TestInitGoDirectives|TestProjectNameWindowsDevices|TestInitKeepsHigherExistingGoRequirements|TestInitKeepsGoAboveFloor|TestInitRaisesGoBelowFloor|TestScaffoldGoRequirementsToolchainMeetsHigherMinimum)$'
           -count=1 -v
+      - name: Starter screen generation
+        env:
+          GOFASTR_TEST_ALL: "1"
+        run: >-
+          go test ./cmd/gofastr ./cmd/gofastr/internal/appgen
+          -run '^(TestGenerateScreenInInitBuilds|TestStarterScreen.*)$'
+          -count=1 -v
       # The generated install.ps1, run for real: download over HTTPS,
       # checksum, install, an in-place upgrade, the user Path edit (the
       # test puts the old value back), and a tampered archive refused.

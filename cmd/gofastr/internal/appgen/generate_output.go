@@ -56,14 +56,20 @@ func printGeneratedFilesJSON(files []GeneratedFile) {
 }
 
 func printAdditiveFilesJSON(written []GeneratedFile, skipped, updated []string) {
+	printAdditiveFilesWithRegistrationJSON(written, skipped, updated, "")
+}
+
+func printAdditiveFilesWithRegistrationJSON(written []GeneratedFile, skipped, updated []string, manual string) {
 	emitGeneratedJSON(struct {
-		Files           []generatedFileJSON `json:"files"`
-		SkippedExisting []string            `json:"skipped_existing"`
-		Updated         []string            `json:"updated"`
+		Files              []generatedFileJSON `json:"files"`
+		ManualRegistration string              `json:"manual_registration,omitempty"`
+		SkippedExisting    []string            `json:"skipped_existing"`
+		Updated            []string            `json:"updated"`
 	}{
-		Files:           generatedFilesJSON(written),
-		SkippedExisting: append([]string{}, skipped...),
-		Updated:         append([]string{}, updated...),
+		Files:              generatedFilesJSON(written),
+		ManualRegistration: manual,
+		SkippedExisting:    append([]string{}, skipped...),
+		Updated:            append([]string{}, updated...),
 	})
 }
 

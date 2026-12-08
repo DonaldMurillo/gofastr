@@ -46,6 +46,9 @@ func GenerateScaffoldEntity(args []string) {
 		}},
 	}
 	opts.add = true
+	if refuseStarterAppSpecAdd(bp, opts) {
+		return
+	}
 	generateAppSpec(bp, opts)
 	if !opts.dryRun && !opts.json {
 		cli.Info("Next: rename the placeholder field in entities/%s, then run your app.", entityFileName(name))
@@ -89,6 +92,13 @@ func GenerateScaffoldScreen(args []string) {
 			Title: title,
 			Body:  body,
 		}},
+	}
+	if handled, err := generateStarterScreen(bp, opts); handled {
+		if err != nil {
+			failGenerate(opts.json, err)
+			cli.OsExit(1)
+		}
+		return
 	}
 	opts.add = true
 	generateAppSpec(bp, opts)
@@ -620,6 +630,9 @@ func GenerateFromAppSpec(options GenerateOptions) {
 	if err != nil {
 		failGenerate(options.json, fmt.Errorf("Failed to load app spec: %v", err))
 		cli.OsExit(1)
+	}
+	if refuseStarterAppSpecAdd(bp, options) {
+		return
 	}
 	generateAppSpec(bp, options)
 }
@@ -1398,15 +1411,21 @@ func readLegacyRegisterUnder(writeRoot string) ([]framework.EntityDeclaration, e
 }
 
 func registeredScreenRoutes(writeRoot string) map[string]bool {
-	routes := map[string]bool{}
 	root, err := os.OpenRoot(writeRoot)
 	if err != nil {
-		return routes
+		return map[string]bool{}
 	}
 	defer root.Close()
+	routes, _ := inspectScreenRoutes(root)
+	return routes
+}
+
+func inspectScreenRoutes(root *os.Root) (map[string]bool, bool) {
+	routes := map[string]bool{}
+	uncertain := false
 	entries, err := RootReadDirEntries(root, ".")
 	if err != nil {
-		return routes
+		return routes, true
 	}
 
 	for _, e := range entries {
@@ -1414,32 +1433,51 @@ func registeredScreenRoutes(writeRoot string) map[string]bool {
 		if e.IsDir() || !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
 			continue
 		}
-		src, rerr := root.ReadFile(name)
+		src, rerr := ReadRegularSource(root, name)
 		if rerr != nil {
+			uncertain = true
 			continue
 		}
 		file, perr := parser.ParseFile(token.NewFileSet(), name, src, 0)
 		if perr != nil {
+			uncertain = true
 			continue
 		}
-		ast.Inspect(file, func(n ast.Node) bool {
-			call, ok := n.(*ast.CallExpr)
-			if !ok {
-				return true
-			}
-			sel, ok := call.Fun.(*ast.SelectorExpr)
-			if !ok || len(call.Args) == 0 {
-				return true
-			}
-			if sel.Sel.Name == "Register" || sel.Sel.Name == "NewScreen" {
-				if r := appspec.AstString(call.Args[0]); strings.HasPrefix(r, "/") {
-					routes[appspec.RouteShape(r)] = true
-				}
-			}
-			return true
-		})
+		if inspectScreenRouteCalls(file, routes) {
+			uncertain = true
+		}
 	}
-	return routes
+	return routes, uncertain
+}
+
+func inspectScreenRouteCalls(file *ast.File, routes map[string]bool) bool {
+	uncertain := false
+	ast.Inspect(file, func(n ast.Node) bool {
+		call, ok := n.(*ast.CallExpr)
+		if !ok || len(call.Args) == 0 {
+			return true
+		}
+		sel, ok := call.Fun.(*ast.SelectorExpr)
+		if !ok {
+			return true
+		}
+		switch sel.Sel.Name {
+		case "RegisterScreen":
+			uncertain = true
+			return true
+		case "Register", "NewScreen":
+		default:
+			return true
+		}
+		if r := appspec.AstString(call.Args[0]); strings.HasPrefix(r, "/") {
+			routes[appspec.RouteShape(r)] = true
+		} else if sel.Sel.Name == "NewScreen" || len(call.Args) >= 3 {
+			literal, ok := call.Args[0].(*ast.BasicLit)
+			uncertain = uncertain || !ok || literal.Kind != token.STRING
+		}
+		return true
+	})
+	return uncertain
 }
 
 func missingCallSite(writeRoot, rel, call string) bool {
