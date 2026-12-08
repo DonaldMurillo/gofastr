@@ -59,9 +59,12 @@ few lines, and link the PR or the docs page for the rest.
   and a malformed `migrate` command without calling `build`, then serves or
   migrates the App `build` returns. An error or panic in `build` exits `1`
   with one line. `gofastr init` and `gofastr generate app` now write
-  `main.go` as `framework.MainFunc(buildApp)`. An existing generated app
-  keeps working; to get the same behavior, move the body of `main` into
-  `buildApp`, as `gofastr init` writes it. See
+  `main.go` as `framework.MainFunc(buildApp)` (`gofastr init --no-entity`,
+  which opens no database, still calls `Start`). An existing generated app
+  keeps working. To get the same behavior, move the body of `main` into
+  `func buildApp() (*framework.App, string, error)`, change each
+  `log.Fatal(err)` there to `return nil, "", err`, and end it with
+  `return fwApp, addr, nil` in place of `framework.Main(fwApp, addr)`. See
   [Migrations](framework/docs/content/migrations.md#when-setup-touches-the-database-frameworkmainfunc).
 
 - **`framework.WithMigrations` and `framework.Main`: the app binary runs
