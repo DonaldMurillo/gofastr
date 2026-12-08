@@ -2,7 +2,11 @@ package appgen
 
 import (
 	"encoding/json"
+	"os"
+
+	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/appspec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -44,7 +48,7 @@ func TestStarterScreenGeneration(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &dry); status != -1 || err != nil || strings.Join(dry.Updated, "") != "main.go" {
 		t.Fatalf("dry-run result: exit %d, err %v, output %s", status, err, out)
 	}
-	if clitest.FileExists(dir, "screen_about.go") || clitest.ReadFile(t, dir, "main.go") != starterWithMount {
+	if clitest.FileExists(dir, starterScreenLock) || clitest.FileExists(dir, "screen_about.go") || clitest.ReadFile(t, dir, "main.go") != starterWithMount {
 		t.Fatal("dry run changed files")
 	}
 	if status, output := runStarterScreen(t, "about"); status != -1 {
@@ -68,10 +72,10 @@ func TestStarterScreenRefusesCollisions(t *testing.T) {
 				main = strings.Replace(main, `Register("/"`, `Register("/about"`, 1)
 			}
 			dir := starterScreenTestDir(t, main)
-			if name == "file" {
+			switch name {
+			case "file":
 				clitest.WriteFileAll(t, filepath.Join(dir, "screen_about.go"), "package main\n// Owner edits\n")
-			}
-			if name == "type" {
+			case "type":
 				clitest.WriteFileAll(t, filepath.Join(dir, "existing.go"), "package main\ntype AboutScreen struct{}\n")
 			}
 			if status, _ := runStarterScreen(t, "about"); status != 1 {
@@ -80,14 +84,19 @@ func TestStarterScreenRefusesCollisions(t *testing.T) {
 			if clitest.ReadFile(t, dir, "main.go") != main {
 				t.Fatal("conflict altered main.go")
 			}
-			if name == "file" {
-				if clitest.ReadFile(t, dir, "screen_about.go") != "package main\n// Owner edits\n" {
-					t.Fatal("conflict replaced owned screen")
-				}
-			} else if clitest.FileExists(dir, "screen_about.go") {
-				t.Fatal("conflict left a new screen file")
-			}
+			assertStarterCollisionFile(t, dir, name == "file")
 		})
+	}
+}
+
+func assertStarterCollisionFile(t *testing.T, dir string, existed bool) {
+	t.Helper()
+	if existed {
+		if clitest.ReadFile(t, dir, "screen_about.go") != "package main\n// Owner edits\n" {
+			t.Fatal("conflict replaced owned screen")
+		}
+	} else if clitest.FileExists(dir, "screen_about.go") {
+		t.Fatal("conflict left a new screen file")
 	}
 }
 
@@ -99,5 +108,119 @@ func TestStarterScreenUnknownMountStillScaffolds(t *testing.T) {
 	}
 	if !clitest.FileExists(dir, "screen_about.go") || clitest.ReadFile(t, dir, "main.go") != main {
 		t.Fatal("custom mount must receive the new file without altering main.go")
+	}
+}
+
+func TestStarterScreenPreservesLayoutGuard(t *testing.T) {
+	dir := starterScreenTestDir(t, starterWithMount)
+	if status, output := runStarterScreen(t, "about"); status != -1 {
+		t.Fatalf("generate screen: %d %s", status, output)
+	}
+	frag := filepath.Join(dir, "fragment.yml")
+	clitest.WriteFileAll(t, frag, addScreenFragment())
+	for _, tc := range []struct {
+		name string
+		run  func()
+	}{
+		{"entity", func() { GenerateScaffoldEntity([]string{"invoices", "--json"}) }},
+		{"app --add", func() { GenerateFromAppSpec(GenerateOptions{Spec: frag, add: true, json: true}) }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			status := clitest.CovT_capExit(t, tc.run)
+			if status != 1 {
+				t.Fatalf("expected init layout refusal, got %d", status)
+			}
+			if clitest.FileExists(dir, "entities/invoices.go") || clitest.FileExists(dir, "entities/register.go") || clitest.FileExists(dir, "screen_contact.go") {
+				t.Fatal("unsupported generator wrote files")
+			}
+		})
+	}
+}
+
+func TestStarterScreenRequiresManualRegistrationForNonliteralRoute(t *testing.T) {
+	main := strings.Replace(starterWithMount, "func main() {", "const existing = \"/about\"\nfunc main() {", 1)
+	main = strings.Replace(main, `Register("/"`, `Register(existing`, 1)
+	dir := starterScreenTestDir(t, main)
+	status, output := runStarterScreen(t, "about", "--json")
+	if status != -1 || !strings.Contains(output, "manual_registration") {
+		t.Fatalf("expected a manual registration warning, got %d %s", status, output)
+	}
+	if !clitest.FileExists(dir, "screen_about.go") || clitest.ReadFile(t, dir, "main.go") != main {
+		t.Fatal("must scaffold without shadowing the existing route")
+	}
+}
+
+func TestStarterScreenRollsBackWhenMainChanges(t *testing.T) {
+	dir := starterScreenTestDir(t, starterWithMount)
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	bp := appspec.AppSpec{Screens: []appspec.AppSpecScreen{{Name: "about", Route: "/about", Type: "page"}}}
+	plan, err := planStarterScreen(root, dir, bp)
+	if err != nil || plan.mainAfter == nil {
+		t.Fatalf("plan not ready: %v", err)
+	}
+	want := starterWithMount + "\n// An intervening edit.\n"
+	clitest.WriteFileAll(t, filepath.Join(dir, "main.go"), want)
+	if err := writeStarterScreen(root, ".", plan); err == nil || !strings.Contains(err.Error(), "changed while generating") {
+		t.Fatalf("expected stale plan rejection: %v", err)
+	}
+	if clitest.ReadFile(t, dir, "main.go") != want || clitest.FileExists(dir, "screen_about.go") {
+		t.Fatal("failed generation did not roll back cleanly")
+	}
+}
+
+func TestStarterScreenLockPreventsOverlappingWrites(t *testing.T) {
+	switch runtime.GOOS {
+	case "darwin", "linux", "freebsd", "netbsd", "openbsd", "dragonfly", "windows":
+	default:
+		t.Skip("filelock has no backend on this OS")
+	}
+	dir := starterScreenTestDir(t, starterWithMount)
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	lock, err := lockStarterScreens(root, ".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Close()
+	if status, _ := runStarterScreen(t, "about"); status != 1 {
+		t.Fatalf("overlapping generator was not refused: %d", status)
+	}
+	if clitest.FileExists(dir, "screen_about.go") || clitest.ReadFile(t, dir, "main.go") != starterWithMount {
+		t.Fatal("overlapping generator wrote source files")
+	}
+	if err := lock.Close(); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"about", "contact"} {
+		if status, output := runStarterScreen(t, name); status != -1 {
+			t.Fatalf("retry failed: %d %s", status, output)
+		}
+		if !clitest.FileExists(dir, "screen_"+name+".go") {
+			t.Fatalf("missing screen file for %s", name)
+		}
+	}
+	main := clitest.ReadFile(t, dir, "main.go")
+	if !strings.Contains(main, `Register("/about"`) || !strings.Contains(main, `Register("/contact"`) {
+		t.Fatal("retry lost a registration")
+	}
+}
+
+func TestStarterScreenDryRunRefusesReadOnlyMain(t *testing.T) {
+	dir := starterScreenTestDir(t, starterWithMount)
+	if err := os.Chmod(filepath.Join(dir, "main.go"), 0o444); err != nil {
+		t.Fatal(err)
+	}
+	if status, _ := runStarterScreen(t, "about", "--dry-run"); status != 1 {
+		t.Fatalf("dry run accepted a read-only registration target: %d", status)
+	}
+	if clitest.FileExists(dir, starterScreenLock) || clitest.FileExists(dir, "screen_about.go") {
+		t.Fatal("dry run wrote files")
 	}
 }

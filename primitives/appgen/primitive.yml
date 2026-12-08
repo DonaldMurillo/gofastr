@@ -50,6 +50,13 @@ invariants:
     enforced_by:
       - test: cmd/gofastr/internal/appgen.TestStarterScreenGeneration
       - test: cmd/gofastr/internal/appgen.TestStarterScreenRefusesCollisions
+      - test: cmd/gofastr/internal/appgen.TestStarterScreenUnknownMountStillScaffolds
+      - test: cmd/gofastr/internal/appgen.TestStarterScreenPreservesLayoutGuard
+      - test: cmd/gofastr/internal/appgen.TestStarterScreenRequiresManualRegistrationForNonliteralRoute
+      - test: cmd/gofastr/internal/appgen.TestStarterScreenRollsBackWhenMainChanges
+      - test: cmd/gofastr/internal/appgen.TestStarterScreenLockPreventsOverlappingWrites
+      - test: cmd/gofastr/internal/appgen.TestStarterScreenDryRunRefusesReadOnlyMain
+      - test: cmd/gofastr.TestGenerateScreenInInitBuilds
   - id: config-lists-only-derived-generators
     rule: A codegen config that lists a scaffold generator (app, entity, screen or package, and no other) by name is refused, since plain gofastr generate and every build re-run the config, while an extension that shares the name is allowed.
     enforced_by:

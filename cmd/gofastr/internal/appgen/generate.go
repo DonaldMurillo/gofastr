@@ -46,6 +46,9 @@ func GenerateScaffoldEntity(args []string) {
 		}},
 	}
 	opts.add = true
+	if refuseStarterAppSpecAdd(bp, opts) {
+		return
+	}
 	generateAppSpec(bp, opts)
 	if !opts.dryRun && !opts.json {
 		cli.Info("Next: rename the placeholder field in entities/%s, then run your app.", entityFileName(name))
@@ -628,6 +631,9 @@ func GenerateFromAppSpec(options GenerateOptions) {
 		failGenerate(options.json, fmt.Errorf("Failed to load app spec: %v", err))
 		cli.OsExit(1)
 	}
+	if refuseStarterAppSpecAdd(bp, options) {
+		return
+	}
 	generateAppSpec(bp, options)
 }
 
@@ -709,7 +715,7 @@ func generateAppSpec(bp appspec.AppSpec, options GenerateOptions) {
 		if packHasAggregatedScreens(writeRoot) {
 			serr := fmt.Errorf("screens use the pre-per-screen aggregated layout (screens.go), which --add cannot extend. Recover your app spec with `gofastr pack`, merge the new pieces into it, and regenerate with `gofastr generate app <spec.yml> --force`")
 			if !fileExistsUnder(writeRoot, "app.go") {
-				serr = fmt.Errorf("this project uses the `gofastr init` layout (screens.go, main.go, entities/entities.go), which `generate app --add` and `generate entity` cannot extend. Use `gofastr generate screen <name>` for screens, or add an entity with another app.Entity call in entities/entities.go's RegisterAll")
+				serr = fmt.Errorf("this project uses the `gofastr init` layout (screens.go, main.go, entities/entities.go), which --add and `generate entity|screen` cannot extend; they extend apps made by `gofastr generate app <spec.yml>`. Add an entity with another app.Entity call in entities/entities.go's RegisterAll, and a screen with a type in screens.go plus a site.Register call in main.go")
 			}
 			failGenerate(options.json, serr)
 			cli.OsExit(1)
@@ -1405,15 +1411,21 @@ func readLegacyRegisterUnder(writeRoot string) ([]framework.EntityDeclaration, e
 }
 
 func registeredScreenRoutes(writeRoot string) map[string]bool {
-	routes := map[string]bool{}
 	root, err := os.OpenRoot(writeRoot)
 	if err != nil {
-		return routes
+		return map[string]bool{}
 	}
 	defer root.Close()
+	routes, _ := inspectScreenRoutes(root)
+	return routes
+}
+
+func inspectScreenRoutes(root *os.Root) (map[string]bool, bool) {
+	routes := map[string]bool{}
+	uncertain := false
 	entries, err := RootReadDirEntries(root, ".")
 	if err != nil {
-		return routes
+		return routes, true
 	}
 
 	for _, e := range entries {
@@ -1421,32 +1433,43 @@ func registeredScreenRoutes(writeRoot string) map[string]bool {
 		if e.IsDir() || !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
 			continue
 		}
-		src, rerr := root.ReadFile(name)
+		src, rerr := ReadRegularSource(root, name)
 		if rerr != nil {
+			uncertain = true
 			continue
 		}
 		file, perr := parser.ParseFile(token.NewFileSet(), name, src, 0)
 		if perr != nil {
+			uncertain = true
 			continue
 		}
-		ast.Inspect(file, func(n ast.Node) bool {
-			call, ok := n.(*ast.CallExpr)
-			if !ok {
-				return true
-			}
-			sel, ok := call.Fun.(*ast.SelectorExpr)
-			if !ok || len(call.Args) == 0 {
-				return true
-			}
-			if sel.Sel.Name == "Register" || sel.Sel.Name == "NewScreen" {
-				if r := appspec.AstString(call.Args[0]); strings.HasPrefix(r, "/") {
-					routes[appspec.RouteShape(r)] = true
-				}
-			}
-			return true
-		})
+		if inspectScreenRouteCalls(file, routes) {
+			uncertain = true
+		}
 	}
-	return routes
+	return routes, uncertain
+}
+
+func inspectScreenRouteCalls(file *ast.File, routes map[string]bool) bool {
+	uncertain := false
+	ast.Inspect(file, func(n ast.Node) bool {
+		call, ok := n.(*ast.CallExpr)
+		if !ok || len(call.Args) == 0 {
+			return true
+		}
+		sel, ok := call.Fun.(*ast.SelectorExpr)
+		if !ok || (sel.Sel.Name != "Register" && sel.Sel.Name != "NewScreen") {
+			return true
+		}
+		if r := appspec.AstString(call.Args[0]); strings.HasPrefix(r, "/") {
+			routes[appspec.RouteShape(r)] = true
+		} else if sel.Sel.Name == "NewScreen" || len(call.Args) >= 3 {
+			literal, ok := call.Args[0].(*ast.BasicLit)
+			uncertain = uncertain || !ok || literal.Kind != token.STRING
+		}
+		return true
+	})
+	return uncertain
 }
 
 func missingCallSite(writeRoot, rel, call string) bool {

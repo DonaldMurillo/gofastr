@@ -8,6 +8,7 @@ import (
 	"go/parser"
 	"go/token"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -16,17 +17,16 @@ import (
 	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/cli"
 	"github.com/DonaldMurillo/gofastr/codegen"
 	"github.com/DonaldMurillo/gofastr/internal/atomicfile"
+	"github.com/DonaldMurillo/gofastr/internal/filelock"
 )
 
 const starterMain = "main.go"
+const starterScreenLock = ".gofastr/screen-generation.lock"
 
 func generateStarterScreen(bp appspec.AppSpec, opts GenerateOptions) (bool, error) {
-	dir := "."
-	if opts.outputSet && filepath.Clean(opts.outputDir) != "." {
-		if err := validateOutputDir(opts.outputDir); err != nil {
-			return true, err
-		}
-		dir = opts.outputDir
+	dir, err := starterOutputDir(opts)
+	if err != nil {
+		return true, err
 	}
 	root, err := os.OpenRoot(dir)
 	if err != nil {
@@ -41,6 +41,13 @@ func generateStarterScreen(bp appspec.AppSpec, opts GenerateOptions) (bool, erro
 	}
 	if err := codegen.EnsureNoSymlinkPath(dir); err != nil {
 		return true, err
+	}
+	if !opts.dryRun {
+		lock, err := lockStarterScreens(root, dir)
+		if err != nil {
+			return true, err
+		}
+		defer lock.Close()
 	}
 	plan, err := planStarterScreen(root, dir, bp)
 	if err != nil {
@@ -57,6 +64,65 @@ func generateStarterScreen(bp appspec.AppSpec, opts GenerateOptions) (bool, erro
 	}
 	reportStarterScreen(plan, updated, opts)
 	return true, nil
+}
+
+func starterOutputDir(opts GenerateOptions) (string, error) {
+	if opts.outputSet && filepath.Clean(opts.outputDir) != "." {
+		return opts.outputDir, validateOutputDir(opts.outputDir)
+	}
+	return ".", nil
+}
+
+func refuseStarterAppSpecAdd(bp appspec.AppSpec, opts GenerateOptions) bool {
+	if !opts.add {
+		return false
+	}
+	dir := bp.App.OutputDir
+	if opts.outputSet {
+		dir = opts.outputDir
+	}
+	if dir == "" {
+		dir = "."
+	}
+	if filepath.Clean(dir) != "." && validateOutputDir(dir) != nil {
+		return false
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return false
+	}
+	defer root.Close()
+	if !isStarterLayout(root) {
+		return false
+	}
+	failGenerate(opts.json, errors.New("this project uses the gofastr init layout, which generate app --add and generate entity cannot extend; use gofastr generate screen <name> for screens, or add an entity in entities/entities.go"))
+	cli.OsExit(1)
+	return true
+}
+
+func lockStarterScreens(root *os.Root, dir string) (*os.File, error) {
+	if err := root.Mkdir(".gofastr", 0o700); err != nil && !errors.Is(err, os.ErrExist) {
+		return nil, err
+	}
+	if err := codegen.EnsureNoSymlinkPath(filepath.Join(dir, starterScreenLock)); err != nil {
+		return nil, err
+	}
+	if info, err := root.Lstat(starterScreenLock); err == nil && !info.Mode().IsRegular() {
+		return nil, errors.New("screen generation lock is not a regular file")
+	}
+	lock, err := root.OpenFile(starterScreenLock, os.O_RDWR|os.O_CREATE, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	held, err := filelock.TryLock(lock)
+	if err != nil || !held {
+		lock.Close()
+		if err != nil {
+			return nil, fmt.Errorf("lock screen generation: %w", err)
+		}
+		return nil, errors.New("another screen is being generated in this project; retry")
+	}
+	return lock, nil
 }
 
 func isStarterLayout(root *os.Root) bool {
@@ -101,7 +167,8 @@ func planStarterScreen(root *os.Root, dir string, bp appspec.AppSpec) (starterSc
 		}
 		return plan, fmt.Errorf("%s already exists; not overwriting an owned screen", file.Name)
 	}
-	if registeredScreenRoutes(dir)[appspec.RouteShape(screen.Route)] {
+	routes, uncertain := inspectScreenRoutes(root)
+	if routes[appspec.RouteShape(screen.Route)] {
 		return plan, fmt.Errorf("screen route %q is already registered", screen.Route)
 	}
 	if err := checkStarterScreenDecls(root, file); err != nil {
@@ -115,7 +182,14 @@ func planStarterScreen(root *os.Root, dir string, bp appspec.AppSpec) (starterSc
 	typeName := appspec.ToCamelCase(screen.Name) + "Screen"
 	plan.mount = fmt.Sprintf("site.Register(%q, &%s{}, nil)", screen.Route, typeName)
 	plan.mainBefore = mainSrc
-	plan.mainAfter = insertStarterMount(fset, main, mainSrc, plan.mount)
+	if !uncertain {
+		plan.mainAfter = insertStarterMount(fset, main, mainSrc, plan.mount)
+	}
+	if plan.mainAfter != nil {
+		if _, err := writableStarterMain(root); err != nil {
+			return plan, err
+		}
+	}
 	return plan, nil
 }
 
@@ -155,12 +229,12 @@ func insertStarterMount(fset *token.FileSet, main *ast.File, src []byte, mount s
 
 func starterImportAlias(file *ast.File, importPath string) string {
 	for _, imp := range file.Imports {
-		path, _ := strconv.Unquote(imp.Path.Value)
-		if path != importPath {
+		imported, _ := strconv.Unquote(imp.Path.Value)
+		if imported != importPath {
 			continue
 		}
 		if imp.Name == nil {
-			return filepath.Base(path)
+			return path.Base(imported)
 		}
 		if token.IsIdentifier(imp.Name.Name) && imp.Name.Name != "_" {
 			return imp.Name.Name
@@ -232,13 +306,21 @@ func writeStarterScreen(root *os.Root, dir string, plan starterScreenPlan) error
 	return nil
 }
 
-func updateStarterMain(root *os.Root, plan starterScreenPlan) error {
+func writableStarterMain(root *os.Root) (os.FileInfo, error) {
 	info, err := root.Lstat(starterMain)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if !info.Mode().IsRegular() || info.Mode().Perm()&0o200 == 0 {
-		return fmt.Errorf("%s is not a writable regular file", starterMain)
+		return nil, fmt.Errorf("%s is not a writable regular file", starterMain)
+	}
+	return info, nil
+}
+
+func updateStarterMain(root *os.Root, plan starterScreenPlan) error {
+	info, err := writableStarterMain(root)
+	if err != nil {
+		return err
 	}
 	current, err := ReadRegularSource(root, starterMain)
 	if err != nil {
@@ -254,7 +336,11 @@ func updateStarterMain(root *os.Root, plan starterScreenPlan) error {
 
 func reportStarterScreen(plan starterScreenPlan, updated []string, opts GenerateOptions) {
 	if opts.json {
-		printAdditiveFilesJSON([]GeneratedFile{plan.file}, nil, updated)
+		var manual string
+		if len(updated) == 0 {
+			manual = plan.mount
+		}
+		printAdditiveFilesWithRegistrationJSON([]GeneratedFile{plan.file}, nil, updated, manual)
 	} else if opts.dryRun {
 		cli.Info("Would add %s.", plan.file.Name)
 		if len(updated) != 0 {
@@ -267,6 +353,6 @@ func reportStarterScreen(plan starterScreenPlan, updated []string, opts Generate
 		}
 	}
 	if len(updated) == 0 {
-		cli.Fprintf(os.Stderr, "Couldn't identify the starter's UI mount. Register the screen before mounting your UI host: %s\n", plan.mount)
+		cli.Fprintf(os.Stderr, "Couldn't safely register this route automatically. Check for collisions before adding this line ahead of the UI host mount: %s\n", plan.mount)
 	}
 }

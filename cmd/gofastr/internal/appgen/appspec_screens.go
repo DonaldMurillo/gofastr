@@ -131,30 +131,13 @@ func appSpecScreenBody(bp appspec.AppSpec, screen appspec.AppSpecScreen, entityM
 	var sb strings.Builder
 	typeName := appspec.ToCamelCase(screen.Name) + "Screen"
 	hasActions := screenHasActions(screen, entityMap, apiBase)
-	if screenRecordBase(bp, screen) != "" {
-		sb.WriteString(fmt.Sprintf("type %s struct {\n\tcomponent.ContextOnly\n\tid, base string\n}\n\n", typeName))
-		sb.WriteString(screenSetParams(bp, screen, typeName))
-	} else if screenNeedsParams(screen) {
-		sb.WriteString(fmt.Sprintf("type %s struct{ component.ContextOnly; id string }\n\n", typeName))
-		sb.WriteString(screenSetParams(bp, screen, typeName))
-	} else {
-		sb.WriteString(fmt.Sprintf("type %s struct{ component.ContextOnly }\n\n", typeName))
-	}
+	writeScreenType(&sb, bp, screen, typeName)
 	sb.WriteString(fmt.Sprintf("func (s *%s) ScreenTitle(ctx context.Context) string { return %s }\n", typeName, appSpecTx(bp, screen.TitleOrName())))
-	if screen.Description != "" {
-		sb.WriteString(fmt.Sprintf("func (s *%s) ScreenDescription(ctx context.Context) string { return %s }\n", typeName, appSpecTx(bp, screen.Description)))
-	} else {
-		sb.WriteString(fmt.Sprintf("func (s *%s) ScreenSEO(ctx context.Context) uihost.SEO { return uihost.SEO{} } // deliberate SEO opt-out: set description in the app spec or replace with real copy\n", typeName))
-	}
+	writeScreenSEO(&sb, bp, screen, typeName)
 	typeConst, _ := appspec.ScreenTypeConst(screen.Type)
 	sb.WriteString(fmt.Sprintf("func (s *%s) ScreenType() app.ScreenType { return %s }\n", typeName, typeConst))
 	if hasActions {
-		sb.WriteString(fmt.Sprintf("func (s *%s) ComponentID() string { return %q }\n", typeName, screenActionComponentID(screen)))
-		sb.WriteString(fmt.Sprintf("func (s *%s) Actions() {\n", typeName))
-		for _, action := range screenActions(screen, entityMap, apiBase) {
-			sb.WriteString(fmt.Sprintf("\tcomponent.On(%q, func(ctx *component.ComponentContext) { _ = ctx }, component.WithClientJS(%q))\n", appSpecActionName(action), action.ClientJS))
-		}
-		sb.WriteString("}\n")
+		writeScreenActions(&sb, screen, entityMap, apiBase, typeName)
 	}
 	sb.WriteString("\n")
 	sb.WriteString(fmt.Sprintf("func (s *%s) RenderCtx(ctx context.Context) render.HTML {\n", typeName))
@@ -193,6 +176,35 @@ func appSpecScreenBody(bp appspec.AppSpec, screen appspec.AppSpecScreen, entityM
 	}
 	sb.WriteString("}\n\n")
 	return sb.String()
+}
+
+func writeScreenType(sb *strings.Builder, bp appspec.AppSpec, screen appspec.AppSpecScreen, typeName string) {
+	if screenRecordBase(bp, screen) != "" {
+		sb.WriteString(fmt.Sprintf("type %s struct {\n\tcomponent.ContextOnly\n\tid, base string\n}\n\n", typeName))
+		sb.WriteString(screenSetParams(bp, screen, typeName))
+	} else if screenNeedsParams(screen) {
+		sb.WriteString(fmt.Sprintf("type %s struct{ component.ContextOnly; id string }\n\n", typeName))
+		sb.WriteString(screenSetParams(bp, screen, typeName))
+	} else {
+		sb.WriteString(fmt.Sprintf("type %s struct{ component.ContextOnly }\n\n", typeName))
+	}
+}
+
+func writeScreenSEO(sb *strings.Builder, bp appspec.AppSpec, screen appspec.AppSpecScreen, typeName string) {
+	if screen.Description != "" {
+		sb.WriteString(fmt.Sprintf("func (s *%s) ScreenDescription(ctx context.Context) string { return %s }\n", typeName, appSpecTx(bp, screen.Description)))
+	} else {
+		sb.WriteString(fmt.Sprintf("func (s *%s) ScreenSEO(ctx context.Context) uihost.SEO { return uihost.SEO{} } // deliberate SEO opt-out: replace with real copy\n", typeName))
+	}
+}
+
+func writeScreenActions(sb *strings.Builder, screen appspec.AppSpecScreen, entityMap map[string]framework.EntityDeclaration, apiBase, typeName string) {
+	sb.WriteString(fmt.Sprintf("func (s *%s) ComponentID() string { return %q }\n", typeName, screenActionComponentID(screen)))
+	sb.WriteString(fmt.Sprintf("func (s *%s) Actions() {\n", typeName))
+	for _, action := range screenActions(screen, entityMap, apiBase) {
+		sb.WriteString(fmt.Sprintf("\tcomponent.On(%q, func(ctx *component.ComponentContext) { _ = ctx }, component.WithClientJS(%q))\n", appSpecActionName(action), action.ClientJS))
+	}
+	sb.WriteString("}\n")
 }
 
 const appSpecScreensRegisterGo = `package main
