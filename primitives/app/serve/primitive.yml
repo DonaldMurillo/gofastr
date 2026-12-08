@@ -22,6 +22,10 @@ docs:
 on_change:
   - "A change to start or shutdown order is a change to what every battery sees at boot: run the battery start and stop tests, not only this package's."
 invariants:
+  - id: serving-keeps-argv0
+    rule: Serving leaves os.Args[0] as it was; a test that re-runs its own binary reads it, and rewriting it in Go never changed the process name ps shows.
+    enforced_by:
+      - test: framework.TestServeLeavesArgv0Alone
   - id: setup-callbacks-outside-runner-lock
     rule: Headless and interactive setup invoke completion and step callbacks without holding Runner.mu.
     enforced_by:
@@ -188,6 +192,13 @@ invariants:
       - test: framework.TestMainMigrateSignalStopsTheRun
       - test: framework.TestMainMigrateStopsCatchingSignalsAfterTheFirst
       - test: framework.TestMainMigrateLeavesSignalsToTheHost
+  - id: mainfunc-reads-argv-before-building
+    rule: MainFunc answers help and every command Main refuses before it calls build, and once it calls build, a returned error, a panic or a nil App exits 1 with one line naming the binary and the error, and neither serves nor migrates; otherwise it runs the built App as Main would.
+    enforced_by:
+      - test: framework.TestMainFuncAnswersBeforeBuilding
+      - test: framework.TestMainFuncReportsABuildFailure
+      - test: framework.TestMainFuncMigratesTheBuiltApp
+      - test: framework.TestMainFuncRefusesANilApp
   - id: versioned-migrations-before-auto-migrate
     rule: Start applies the WithMigrations migrations before auto-migrate, and refuses to boot when WithMigrations has no database.
     enforced_by:
@@ -352,6 +363,16 @@ decisions:
       - option: A GOFASTR_ROLE=migrate role.
         why: A pre-deploy step often shares the service's environment, and a distroless image has no shell to set the variable inline.
     upholds: [main-migrate-exits-without-serving]
+  - id: setup-runs-inside-mainfunc
+    date: 2026-12-08
+    status: accepted
+    decision: An app whose setup writes to the database (WithAuditLog, an auth manager's Init, a database queue) hands that setup to framework.MainFunc as a build function, so the command line is read before the database is touched; gofastr init and gofastr generate app write main.go this way, and Main stays for an app built without the database.
+    rejected:
+      - option: Defer WithAuditLog's table and the other call-time DDL to Start.
+        why: Apps and tests rely on the table existing as soon as the call returns, without Start, so every caller would break.
+      - option: Keep Main and document that setup before it runs for every argument.
+        why: Then "./app migrate --help" needs a reachable database, and a panic in setup exits 2 as if the arguments were wrong.
+    upholds: [mainfunc-reads-argv-before-building]
   - id: misplaced-migrate-refuses-over-flag-values
     date: 2026-12-07
     status: accepted

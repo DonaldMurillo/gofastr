@@ -64,7 +64,8 @@ func TestInitSQLiteDriverAgreesEndToEnd(t *testing.T) {
 				`runtimeIsolation.Database("sqlite3",`,
 				`_ "github.com/DonaldMurillo/gofastr/sqlite/stdlib"`,
 				`framework.WithMigrations(entities.RegisterMigrations)`,
-				`framework.Main(fwApp, addr)`,
+				`framework.MainFunc(buildApp)`,
+				`return fwApp, addr, nil`,
 			} {
 				if !strings.Contains(src, want) {
 					t.Errorf("dbDriver=%q: generated main.go missing %q\n%s", dbDriver, want, src)

@@ -2,8 +2,8 @@ package main
 
 import (
 	"database/sql"
+	"errors"
 	"fmt"
-	"log"
 	"os"
 
 	"github.com/DonaldMurillo/gofastr/battery/auth"
@@ -20,7 +20,15 @@ import (
 	"%[1]s/entities"
 )
 
+// main reads the command line before buildApp opens the database, so
+// `--help` and a bad argument answer without one. framework.MainFunc then
+// serves the App buildApp returns, or with `migrate` as the first argument
+// applies the schema and exits. A build error exits 1 with one line.
 func main() {
+	framework.MainFunc(buildApp)
+}
+
+func buildApp() (*framework.App, string, error) {
 	// Load .env BEFORE any getEnv read. framework.NewApp also loads it, but
 	// DATABASE_URL is consumed here, above NewApp, so without this the
 	// scaffolded .env was half-live: PORT applied, DATABASE_URL silently did
@@ -34,19 +42,19 @@ func main() {
 
 	runtimeIsolation, err := isolation.Resolve(".")
 	if err != nil {
-		log.Fatal(err)
+		return nil, "", err
 	}
 	dsn := getEnv("DATABASE_URL", "%[5]s")
 	if dsn == "" {
-		log.Fatal("DATABASE_URL is not set: the scaffolded .env (0600, gitignored) carries it; copy it next to the binary or export the variable")
+		return nil, "", errors.New("DATABASE_URL is not set: the scaffolded .env (0600, gitignored) carries it; copy it next to the binary or export the variable")
 	}
 	driver, resolvedDSN, err := runtimeIsolation.Database("%[4]s", dsn)
 	if err != nil {
-		log.Fatal(err)
+		return nil, "", err
 	}
 	db, err := sql.Open(driver, resolvedDSN)
 	if err != nil {
-		log.Fatal(err)
+		return nil, "", err
 	}
 
 	fwApp := framework.NewApp(
@@ -101,7 +109,7 @@ func main() {
 	})
 	authMgr.Use(auth.NewCorePlugin())
 	if err := authMgr.Init(fwApp); err != nil {
-		log.Fatal(err)
+		return nil, "", err
 	}
 	// A failed form post with no usable Referer lands back on its own
 	// form with ?error= instead of a raw JSON body: sign-in on /login,
@@ -120,14 +128,12 @@ func main() {
 
 	addr, err := runtimeIsolation.Addr(getEnv("PORT", "localhost:8080"))
 	if err != nil {
-		log.Fatal(err)
+		return nil, "", err
 	}
 	// Banner fires via OnReady: only after migrations, hooks, and the
 	// port bind all succeeded (never under `migrate`).
 	fwApp.OnReady(func(boundAddr string) {
 		fmt.Printf("  %%s Server running at http://%%s\n", "✓", boundAddr)
 	})
-	// Main serves on addr, or with `migrate` as the first argument applies
-	// the schema and exits.
-	framework.Main(fwApp, addr)
+	return fwApp, addr, nil
 }

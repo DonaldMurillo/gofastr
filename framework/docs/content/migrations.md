@@ -94,6 +94,35 @@ func main() {
 
 Declare `migrationFiles` with `//go:embed migrations/*.sql` as an `embed.FS`, so the `.sql` files ship inside the binary. A panic in a register function fails `Start` and `migrate` like a failed migration does.
 
+### When setup touches the database: `framework.MainFunc`
+
+`framework.Main` reads the command line only after `main` has built the app. Some setup already writes to the database: `app.WithAuditLog`, an auth manager's `Init` and `queue.NewDBQueue` create their tables when called. With the database down, `./app migrate --help` then fails or panics before it can print the help.
+
+`framework.MainFunc(build)` reads the command line first. `--help` and a malformed `migrate` command answer without calling `build`. Otherwise it calls `build`, then serves or migrates the App it returns, like `Main`. When `build` returns an error, panics, or returns a nil App, it prints `<binary>: <error>` and exits `1`:
+
+<!-- gofastr:compile
+import "database/sql"
+import "github.com/DonaldMurillo/gofastr/framework"
+func openDB() (*sql.DB, error) { return nil, nil }
+-->
+```go
+func main() {
+    framework.MainFunc(buildApp)
+}
+
+func buildApp() (*framework.App, string, error) {
+    db, err := openDB()
+    if err != nil {
+        return nil, "", err
+    }
+    app := framework.NewApp(framework.WithDB(db))
+    app.WithAuditLog(framework.AuditConfig{})
+    return app, ":8080", nil
+}
+```
+
+`gofastr init` and `gofastr generate app` write `main.go` this way.
+
 A register function can also call `m.Register(migrate.Migration{...})` directly. The RegisterMigrations function `gofastr init` writes in `entities/entities.go` does that.
 
 | Command | What it does | Exit code |

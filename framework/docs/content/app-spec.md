@@ -246,7 +246,7 @@ Block rules enforced at generation time:
 
 By default, `gofastr generate app` writes a flat `package main` at the module root (or `--out=<dir>` / `app.output_dir`):
 
-- `main.go` — entrypoint and server startup; it ends with `framework.Main`, so the built binary also runs `./app migrate` ([deploy](deploy.md#running-migrations-from-the-app-binary))
+- `main.go` — entrypoint and server startup; `main` calls `framework.MainFunc(buildApp)`, so the built binary also runs `./app migrate`, and `buildApp` holds the setup ([deploy](deploy.md#running-migrations-from-the-app-binary))
 - `app.go` — `RegisterGenerated` wiring (DB, auth, theme, admin, entityui)
 - `screens_register.go` — mounts every screen in declaration order
 - `screen_<name>.go` — one file per screen

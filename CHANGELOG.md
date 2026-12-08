@@ -54,6 +54,16 @@ few lines, and link the PR or the docs page for the rest.
   [Deploy shape](framework/docs/content/deploy.md#deploy-shape-check-the-setup-against-the-host)
   and [Scaling](framework/docs/content/scaling.md) for what is not checked.
 
+- **`framework.MainFunc`: the command line is read before setup touches
+  the database.** `framework.MainFunc(build)` answers `./app migrate --help`
+  and a malformed `migrate` command without calling `build`, then serves or
+  migrates the App `build` returns. An error or panic in `build` exits `1`
+  with one line. `gofastr init` and `gofastr generate app` now write
+  `main.go` as `framework.MainFunc(buildApp)`. An existing generated app
+  keeps working; to get the same behavior, move the body of `main` into
+  `buildApp`, as `gofastr init` writes it. See
+  [Migrations](framework/docs/content/migrations.md#when-setup-touches-the-database-frameworkmainfunc).
+
 - **`framework.WithMigrations` and `framework.Main`: the app binary runs
   its own migrations.** `WithMigrations(register)` gives the app its
   versioned migrations; `Start` applies them before auto-migrate.
@@ -666,6 +676,10 @@ few lines, and link the PR or the docs page for the rest.
   v5 leaves dotfiles out.
 
 ### Fixed
+
+- **Serving no longer rewrites `os.Args[0]`.** `Start` and `Serve` set it to
+  `gofastr-<name>`, which never changed the process name `ps` shows and
+  broke a test that re-runs its own binary after serving an app.
 
 - **MCP list cursors work across replicas.** With an app secret, every
   replica signs list cursors with a key derived from it

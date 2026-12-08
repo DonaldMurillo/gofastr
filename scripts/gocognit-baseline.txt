@@ -2399,7 +2399,6 @@
 26 framework/health.go runReadinessChecks
 18 framework/health_test.go TestReadiness_FailingCheckReturns503
 18 framework/hook/hook_security_test.go TestExecuteHooksRecoversPanicShapes
-37 framework/host_http.go (*httpHost).Run
 32 framework/host_lifecycle_test.go TestRunCancelledDatabaseWorkIsGraceful
 22 framework/host_lifecycle_test.go TestRunReportsBootAndTeardownFailures
 16 framework/host_lifecycle_test.go TestRunReportsIndependentBootErrorDuringStop
