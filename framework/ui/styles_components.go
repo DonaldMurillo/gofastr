@@ -1251,7 +1251,7 @@ func dataTableCSS(_ style.Theme) string {
 /* A cell's height counts its inset and rule: content-box sizing would
    add them on top of the row height. */
 [data-cui-comp="ui-data-table"] .fui-data-table__table th,
-[data-cui-comp="ui-data-table"] .fui-data-table__table :is(td, th[scope="row"]) {
+[data-cui-comp="ui-data-table"] .fui-data-table__table :is(td, th:where([scope="row"])) {
   box-sizing: border-box;
   padding: calc(var(--spacing-sm, 4px) * 3) var(--spacing-lg, 16px);
   text-align: start;
@@ -1262,7 +1262,7 @@ func dataTableCSS(_ style.Theme) string {
    comfortable density, 44px at the compact one): a row action (View,
    Edit) fits inside the inset instead of stretching its row, and a
    text-only row lands on the same height. */
-[data-cui-comp="ui-data-table"] .fui-data-table__table :is(td, th[scope="row"]) {
+[data-cui-comp="ui-data-table"] .fui-data-table__table :is(td, th:where([scope="row"])) {
   padding-block: var(--spacing-sm, 4px);
   block-size: calc(var(--fui-density-control-h, var(--spacing-touch-target)) + 2 * var(--spacing-sm, 4px));
   white-space: nowrap;
@@ -1274,13 +1274,13 @@ func dataTableCSS(_ style.Theme) string {
    The empty state stays in view at the scroll region's width instead
    of scrolling off with the head, and wraps. */
 [data-cui-comp="ui-data-table"].is-empty .fui-data-table__scroll { container-type: inline-size; }
-[data-cui-comp="ui-data-table"] .fui-data-table__table :is(td, th[scope="row"]).fui-data-table__empty { white-space: normal; }
+[data-cui-comp="ui-data-table"] .fui-data-table__table :is(td, th:where([scope="row"])).fui-data-table__empty { white-space: normal; }
 [data-cui-comp="ui-data-table"] .fui-data-table__empty > * {
   position: sticky;
   inset-inline-start: var(--spacing-lg, 16px);
   max-inline-size: calc(100cqi - 2 * var(--spacing-lg, 16px));
 }
-[data-cui-comp="ui-data-table"] .fui-data-table__table :is(td, th[scope="row"]).is-wrap {
+[data-cui-comp="ui-data-table"] .fui-data-table__table :is(td, th:where([scope="row"])).is-wrap {
   white-space: normal;
   /* A route, a URL or an id is one long word: it breaks where it must,
      or it widens the table past its frame and pushes the last columns
@@ -1288,7 +1288,7 @@ func dataTableCSS(_ style.Theme) string {
   overflow-wrap: anywhere;
   min-inline-size: var(--ui-data-table-wrap-width, 16rem);
 }
-[data-cui-comp="ui-data-table"] .fui-data-table__table :is(td, th[scope="row"]).is-truncate {
+[data-cui-comp="ui-data-table"] .fui-data-table__table :is(td, th:where([scope="row"])).is-truncate {
   max-inline-size: var(--ui-data-table-truncate-width, 20rem);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1299,14 +1299,14 @@ func dataTableCSS(_ style.Theme) string {
    with its end edge cut off. Code only: the same rule on every child
    drew a hidden one (it out-ranks [hidden]) and collapsed a row of
    controls to a few pixels. */
-[data-cui-comp="ui-data-table"] .fui-data-table__table :is(td, th[scope="row"]).is-truncate > code:not([hidden]) {
+[data-cui-comp="ui-data-table"] .fui-data-table__table :is(td, th:where([scope="row"])).is-truncate > code:not([hidden]) {
   display: inline-block;
   max-inline-size: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
   vertical-align: middle;
 }
-[data-cui-comp="ui-data-table"] .fui-data-table__table tbody tr:last-child :is(td, th[scope="row"]) {
+[data-cui-comp="ui-data-table"] .fui-data-table__table tbody tr:last-child :is(td, th:where([scope="row"])) {
   border-bottom: 0;
 }
 /* A table cell's height is a minimum: the header row holds the
@@ -1447,7 +1447,7 @@ func dataTableCSS(_ style.Theme) string {
   [data-cui-comp="ui-data-table"].fui-data-table--responsive-cards .fui-data-table__table,
   [data-cui-comp="ui-data-table"].fui-data-table--responsive-cards .fui-data-table__table tbody,
   [data-cui-comp="ui-data-table"].fui-data-table--responsive-cards .fui-data-table__table tr,
-  [data-cui-comp="ui-data-table"].fui-data-table--responsive-cards .fui-data-table__table :is(td, th[scope="row"]) {
+  [data-cui-comp="ui-data-table"].fui-data-table--responsive-cards .fui-data-table__table :is(td, th:where([scope="row"])) {
     display: block;
     inline-size: 100%;
     /* The card's padding and border sit inside that width. */
@@ -1511,7 +1511,7 @@ func dataTableCSS(_ style.Theme) string {
   [data-cui-comp="ui-data-table"].fui-data-table--responsive-cards .fui-data-table__table tbody tr:hover {
     background: var(--color-surface, #FFFFFF);
   }
-  [data-cui-comp="ui-data-table"].fui-data-table--responsive-cards .fui-data-table__table :is(td, th[scope="row"]) {
+  [data-cui-comp="ui-data-table"].fui-data-table--responsive-cards .fui-data-table__table :is(td, th:where([scope="row"])) {
     display: flex;
     align-items: baseline;
     justify-content: space-between;
@@ -1524,10 +1524,10 @@ func dataTableCSS(_ style.Theme) string {
     border-block-end: var(--stroke-thin, 1px) solid var(--color-border, #E4E4E7);
     text-align: end;
   }
-  [data-cui-comp="ui-data-table"].fui-data-table--responsive-cards .fui-data-table__table :is(td, th[scope="row"]):last-child {
+  [data-cui-comp="ui-data-table"].fui-data-table--responsive-cards .fui-data-table__table :is(td, th:where([scope="row"])):last-child {
     border-block-end: 0;
   }
-  [data-cui-comp="ui-data-table"].fui-data-table--responsive-cards .fui-data-table__table :is(td, th[scope="row"])::before {
+  [data-cui-comp="ui-data-table"].fui-data-table--responsive-cards .fui-data-table__table :is(td, th:where([scope="row"]))::before {
     content: attr(data-label);
     font-weight: var(--font-weight-medium);
     color: var(--color-text-muted);
@@ -1536,10 +1536,10 @@ func dataTableCSS(_ style.Theme) string {
   }
   /* Cells without a data-label (e.g. the Actions column) drop the
      header pseudo and fill the row. */
-  [data-cui-comp="ui-data-table"].fui-data-table--responsive-cards .fui-data-table__table :is(td, th[scope="row"]):not([data-label])::before {
+  [data-cui-comp="ui-data-table"].fui-data-table--responsive-cards .fui-data-table__table :is(td, th:where([scope="row"])):not([data-label])::before {
     content: none;
   }
-  [data-cui-comp="ui-data-table"].fui-data-table--responsive-cards .fui-data-table__table :is(td, th[scope="row"]):not([data-label]) {
+  [data-cui-comp="ui-data-table"].fui-data-table--responsive-cards .fui-data-table__table :is(td, th:where([scope="row"])):not([data-label]) {
     justify-content: flex-end;
   }
   /* A labelled cell's value is one part, however many it is made of,
@@ -1548,12 +1548,12 @@ func dataTableCSS(_ style.Theme) string {
   [data-cui-comp="ui-data-table"].fui-data-table--responsive-cards .fui-data-table__value {
     min-inline-size: 0;
   }
-  [data-cui-comp="ui-data-table"].fui-data-table--responsive-cards .fui-data-table__table :is(td, th[scope="row"]):not([data-label]) > .fui-data-table__value {
+  [data-cui-comp="ui-data-table"].fui-data-table--responsive-cards .fui-data-table__table :is(td, th:where([scope="row"])):not([data-label]) > .fui-data-table__value {
     display: contents;
   }
   /* The empty row's one spanning cell holds the empty state, which
      fills the card rather than aligning to its end. */
-  [data-cui-comp="ui-data-table"].fui-data-table--responsive-cards .fui-data-table__table :is(td, th[scope="row"])[colspan] {
+  [data-cui-comp="ui-data-table"].fui-data-table--responsive-cards .fui-data-table__table :is(td, th:where([scope="row"]))[colspan] {
     display: block;
     text-align: start;
   }
@@ -1636,10 +1636,10 @@ func dataTableCSS(_ style.Theme) string {
   [data-cui-comp="ui-data-table"].fui-data-table--responsive-rows .fui-data-table__table tbody tr:last-child {
     border-block-end: 0;
   }
-  [data-cui-comp="ui-data-table"].fui-data-table--responsive-rows .fui-data-table__table :is(td, th[scope="row"]) {
+  [data-cui-comp="ui-data-table"].fui-data-table--responsive-rows .fui-data-table__table :is(td, th:where([scope="row"])) {
     display: none;
   }
-  [data-cui-comp="ui-data-table"].fui-data-table--responsive-rows .fui-data-table__table :is(td, th[scope="row"])[class*="is-phone-"] {
+  [data-cui-comp="ui-data-table"].fui-data-table--responsive-rows .fui-data-table__table :is(td, th:where([scope="row"]))[class*="is-phone-"] {
     display: block;
     inline-size: auto;
     block-size: auto;
@@ -1653,38 +1653,38 @@ func dataTableCSS(_ style.Theme) string {
   /* A column that wraps on a wide screen wraps in its slot too: an
      error message or a log line cut to one line on a phone cannot be
      read anywhere else. */
-  [data-cui-comp="ui-data-table"].fui-data-table--responsive-rows .fui-data-table__table :is(td, th[scope="row"]).is-wrap[class*="is-phone-"] {
+  [data-cui-comp="ui-data-table"].fui-data-table--responsive-rows .fui-data-table__table :is(td, th:where([scope="row"])).is-wrap[class*="is-phone-"] {
     white-space: normal;
     overflow-wrap: anywhere;
   }
   /* A chip or an id in a slot is one atomic box the cell's ellipsis
      cannot reach: it is held to the cell's width and ends its own text
      instead. */
-  [data-cui-comp="ui-data-table"].fui-data-table--responsive-rows .fui-data-table__table :is(td, th[scope="row"])[class*="is-phone-"] > * {
+  [data-cui-comp="ui-data-table"].fui-data-table--responsive-rows .fui-data-table__table :is(td, th:where([scope="row"]))[class*="is-phone-"] > * {
     max-inline-size: 100%;
     vertical-align: middle;
   }
   /* The checkbox and the row menu are controls, never clipped. */
-  [data-cui-comp="ui-data-table"].fui-data-table--responsive-rows .fui-data-table__table :is(td, th[scope="row"]).is-phone-lead {
+  [data-cui-comp="ui-data-table"].fui-data-table--responsive-rows .fui-data-table__table :is(td, th:where([scope="row"])).is-phone-lead {
     grid-area: lead;
     display: flex;
     min-inline-size: max-content;
     overflow: visible;
   }
-  [data-cui-comp="ui-data-table"].fui-data-table--responsive-rows .fui-data-table__table :is(td, th[scope="row"]).is-phone-title { grid-area: title; font-weight: var(--font-weight-medium); }
-  [data-cui-comp="ui-data-table"].fui-data-table--responsive-rows .fui-data-table__table :is(td, th[scope="row"]).is-phone-subtitle {
+  [data-cui-comp="ui-data-table"].fui-data-table--responsive-rows .fui-data-table__table :is(td, th:where([scope="row"])).is-phone-title { grid-area: title; font-weight: var(--font-weight-medium); }
+  [data-cui-comp="ui-data-table"].fui-data-table--responsive-rows .fui-data-table__table :is(td, th:where([scope="row"])).is-phone-subtitle {
     grid-area: subtitle;
     color: var(--color-text-muted);
     font-size: var(--text-sm, 0.875rem);
   }
-  [data-cui-comp="ui-data-table"].fui-data-table--responsive-rows .fui-data-table__table :is(td, th[scope="row"]).is-phone-meta { grid-area: meta; justify-self: end; }
-  [data-cui-comp="ui-data-table"].fui-data-table--responsive-rows .fui-data-table__table :is(td, th[scope="row"]).is-phone-detail {
+  [data-cui-comp="ui-data-table"].fui-data-table--responsive-rows .fui-data-table__table :is(td, th:where([scope="row"])).is-phone-meta { grid-area: meta; justify-self: end; }
+  [data-cui-comp="ui-data-table"].fui-data-table--responsive-rows .fui-data-table__table :is(td, th:where([scope="row"])).is-phone-detail {
     grid-area: detail;
     justify-self: end;
     color: var(--color-text-muted);
     font-size: var(--text-sm, 0.875rem);
   }
-  [data-cui-comp="ui-data-table"].fui-data-table--responsive-rows .fui-data-table__table :is(td, th[scope="row"]).is-phone-end {
+  [data-cui-comp="ui-data-table"].fui-data-table--responsive-rows .fui-data-table__table :is(td, th:where([scope="row"])).is-phone-end {
     grid-area: end;
     min-inline-size: max-content;
     overflow: visible;
@@ -1692,11 +1692,11 @@ func dataTableCSS(_ style.Theme) string {
   /* A row with no subtitle or detail centres its one line. */
   [data-cui-comp="ui-data-table"].fui-data-table--responsive-rows .fui-data-table__table .is-phone-title:last-child { grid-row: 1 / span 2; }
   /* The empty row's one spanning cell holds the empty state. */
-  [data-cui-comp="ui-data-table"].fui-data-table--responsive-rows .fui-data-table__table tbody tr:has(> :is(td, th[scope="row"])[colspan]) {
+  [data-cui-comp="ui-data-table"].fui-data-table--responsive-rows .fui-data-table__table tbody tr:has(> :is(td, th:where([scope="row"]))[colspan]) {
     display: block;
     padding: 0;
   }
-  [data-cui-comp="ui-data-table"].fui-data-table--responsive-rows .fui-data-table__table :is(td, th[scope="row"])[colspan] {
+  [data-cui-comp="ui-data-table"].fui-data-table--responsive-rows .fui-data-table__table :is(td, th:where([scope="row"]))[colspan] {
     display: block;
     text-align: start;
   }
@@ -1717,8 +1717,8 @@ func dataTableCSS(_ style.Theme) string {
     grid-template-columns: minmax(0, 1fr) auto;
     grid-template-areas: "title end" "subtitle end" "meta end" "detail end";
   }
-  [data-cui-comp="ui-data-table"].fui-data-table--responsive-rows .fui-data-table__table :is(td, th[scope="row"]).is-phone-detail,
-  [data-cui-comp="ui-data-table"].fui-data-table--responsive-rows .fui-data-table__table :is(td, th[scope="row"]).is-phone-meta { justify-self: start; }
+  [data-cui-comp="ui-data-table"].fui-data-table--responsive-rows .fui-data-table__table :is(td, th:where([scope="row"])).is-phone-detail,
+  [data-cui-comp="ui-data-table"].fui-data-table--responsive-rows .fui-data-table__table :is(td, th:where([scope="row"])).is-phone-meta { justify-self: start; }
 }` + inlineScrollEdgesCSS(`[data-cui-comp="ui-data-table"] .fui-data-table__scroll`)
 }
 
