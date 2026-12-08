@@ -221,8 +221,10 @@ func (a *App) deployShapeCheckers() ([]DeployShapeChecker, error) {
 	for _, b := range a.Batteries.registered() {
 		add(b)
 	}
-	for _, m := range a.Mountables() {
-		add(m)
+	if a.role != RoleWorker {
+		for _, m := range a.Mountables() {
+			add(m)
+		}
 	}
 	held, err := a.heldShapeValues()
 	if err != nil {
@@ -238,19 +240,22 @@ func (a *App) deployShapeCheckers() ([]DeployShapeChecker, error) {
 }
 
 // heldShapeValues lists the stores and workers the app itself holds:
-// file storage, the idempotency and flag stores, the A2A store, the
-// queues it runs and the embed host.
+// file storage, the flag store, the embed host and the idempotency and A2A
+// stores (left out in a worker, which serves no requests), and the queues.
 func (a *App) heldShapeValues() ([]any, error) {
-	held := []any{a.Storage, a.currentFlagStore(), a.embedHost}
-	if a.idempotency != nil {
-		held = append(held, a.idempotency.Store)
-	}
-	if a.a2aCfg != nil {
-		store, err := a.resolveA2AStore()
-		if err != nil {
-			return nil, err
+	held := []any{a.Storage, a.currentFlagStore()}
+	if a.role != RoleWorker {
+		held = append(held, a.embedHost)
+		if a.idempotency != nil {
+			held = append(held, a.idempotency.Store)
 		}
-		held = append(held, store)
+		if a.a2aCfg != nil {
+			store, err := a.resolveA2AStore()
+			if err != nil {
+				return nil, err
+			}
+			held = append(held, store)
+		}
 	}
 	for _, q := range a.queues {
 		held = append(held, q)
