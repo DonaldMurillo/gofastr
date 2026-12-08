@@ -17,7 +17,8 @@ import (
 
 // bootFigures runs RegisterGenerated, the boot path that builds appUI
 // and mounts every screen, over the real registry on an in-memory
-// database, and returns what it panicked with (nil for a clean boot).
+// database, and returns the error it returned or what it panicked with
+// (nil for a clean boot).
 func bootFigures(t *testing.T) (r any) {
 	t.Helper()
 	db := sqltest.OpenMemory(t)
@@ -25,9 +26,13 @@ func bootFigures(t *testing.T) (r any) {
 	entities.RegisterAll(fwApp)
 	saved := appUI
 	t.Cleanup(func() { appUI = saved })
-	defer func() { r = recover() }()
+	defer func() {
+		if p := recover(); p != nil {
+			r = p
+		}
+	}()
 	if err := RegisterGenerated(fwApp, nil, db); err != nil {
-		t.Fatal(err)
+		return err
 	}
 	return nil
 }

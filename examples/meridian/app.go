@@ -373,7 +373,7 @@ func RegisterGenerated(fwApp *framework.App, site *app.App, db *sql.DB) error {
 	// the boot naming it, as EntityUI does for a bad name above.
 	for _, check := range []func(*entityui.UI) error{checkBillingPanel, checkRevenueReport} {
 		if err := check(appUI); err != nil {
-			panic(err)
+			return err
 		}
 	}
 	// mountGenerated mounts every screen; the screens render through the
@@ -486,7 +486,9 @@ func RegisterGenerated(fwApp *framework.App, site *app.App, db *sql.DB) error {
 		// resolves nothing and reads stay open. seedRoles
 		// (admin_access.go) adds the billing and support roles.
 		rolePolicy = access.NewRolePolicy()
-		rolePolicy.Grant("admin", access.Wildcard)
+		if err := rolePolicy.Grant("admin", access.Wildcard); err != nil {
+			return err
+		}
 		if err := seedRoles(rolePolicy); err != nil {
 			return err
 		}

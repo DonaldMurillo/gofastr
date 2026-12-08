@@ -4,10 +4,11 @@ code:
   - internal/analyzers/setupexit/
 invariants:
   - id: exits-outside-main-are-reported
-    rule: In a package main whose func main calls framework.Main or framework.MainFunc, every use of os.Exit, syscall.Exit, or log's Fatal, Fatalf and Fatalln (the package functions and the *log.Logger methods, called or taken as a value) outside func main's own body is reported, and a function literal inside main counts as outside.
+    rule: In a package main whose non-test code refers to framework.Main or framework.MainFunc (called from main, from a function main calls, or taken as a value), every use of os.Exit, syscall.Exit, or log's Fatal, Fatalf and Fatalln (the package functions and the *log.Logger methods, called or taken as a value) outside func main's own body is reported in source order, and a function literal inside main or a method named main counts as outside.
     enforced_by:
       - test: internal/analyzers/setupexit.TestSetupExit
+      - test: internal/analyzers/setupexit.TestSetupExitReportsInSourceOrder
   - id: what-stays-quiet
-    rule: A package other than main, a main that calls neither framework.Main nor MainFunc, func main's own body, panic and log.Panic (MainFunc recovers both during build), and _test.go files are not reported.
+    rule: A package other than main, a package whose only reference to framework.Main or MainFunc is in a _test.go file or that uses another package's Main, func main's own body, other os and syscall functions, panic and log.Panic (MainFunc recovers both during build), a Fatal method called through an interface value, and _test.go files are not reported.
     enforced_by:
       - test: internal/analyzers/setupexit.TestSetupExit

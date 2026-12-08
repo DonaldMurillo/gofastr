@@ -73,7 +73,10 @@ few lines, and link the PR or the docs page for the rest.
   `syscall.Exit` anywhere outside `func main`, so a setup error returns to
   `MainFunc` instead of ending the process before it is printed.
   `gofastr verify` runs it. Fix a finding by returning the error up to
-  `buildApp`.
+  `buildApp`. An app generated before this release gets two findings,
+  `log.Fatal` in `app.go` and `log.Fatalf` in `i18n.go`, until you
+  regenerate it with `gofastr generate app --force` (`--add` leaves those
+  files alone) or return the errors by hand.
 
 - **`framework.WithMigrations` and `framework.Main`: the app binary runs
   its own migrations.** `WithMigrations(register)` gives the app its
