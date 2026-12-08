@@ -302,6 +302,12 @@ dev:
 
 clean:
 	rm -rf $(DIST_DIR)/ bin/ gen/ .gofastr/
+	@# A bare `go build ./cmd/x` or `./examples/x` drops its binary in the
+	@# repo root, and screenshots leave *.png there. A root *.db can be an
+	@# app's dev data, so it stays.
+	@for f in $(notdir $(patsubst %/main.go,%,$(wildcard cmd/*/main.go examples/*/main.go internal/testapps/*/main.go))) *.png; do \
+		[ -f "$$f" ] && ! git ls-files -- ":(literal)$$f" | grep -qxF "$$f" && rm -f -- "$$f"; \
+	done; true
 	@# The coverage manifests cmd/affected keeps outside the module. The
 	@# variable is cleared so an exported override is never deleted.
 	@d="$$(GOFASTR_AXE_COVERAGE_DIR= go run ./cmd/affected -coverage-dir)"; [ -z "$$d" ] || rm -rf "$$d"
