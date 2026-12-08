@@ -29,6 +29,85 @@ func TestMainBuildsTheAppInsideMainFunc(t *testing.T) {
 	}
 }
 
+// Every setup error the generated app can meet returns up to MainFunc: the
+// auth battery's Init error through registerAuth and RegisterGenerated, and
+// an unreadable locales/ through translatorOption, into buildApp's return.
+func TestSetupErrorsReturnToBuildApp(t *testing.T) {
+	bp := appspec.AppSpec{App: appspec.AppSpecApp{Name: "Demo", Module: "example.com/demo", Auth: appspec.AppSpecAuth{Enabled: true}}}
+	app := renderedFuncs(t, RenderAppSpecApp(bp))
+	main := renderedFuncs(t, RenderAppSpecMain(bp))
+	i18n := renderedFuncs(t, appSpecI18nGo)
+	for _, c := range []struct {
+		fn     *ast.FuncDecl
+		callee string
+	}{
+		{app["registerAuth"], "authMgr.Init"},
+		{app["RegisterGenerated"], "registerAuth"},
+		{main["buildApp"], "RegisterGenerated"},
+		{main["buildApp"], "translatorOption"},
+		{i18n["translatorOption"], "i18n.LoadJSONCatalog"},
+	} {
+		if c.fn == nil {
+			t.Fatalf("no function calls %s", c.callee)
+		}
+		if !returnsErrorOf(c.fn, c.callee) {
+			t.Errorf("%s does not return the error of %s:\n%s", c.fn.Name.Name, c.callee, bodyText(c.fn))
+		}
+	}
+}
+
+// returnsErrorOf reports whether fn takes err from a call of callee and
+// returns it from the if that tests it, in either the
+// `if err := callee(); err != nil` form or `x, err := callee()` followed
+// by `if err != nil`.
+func returnsErrorOf(fn *ast.FuncDecl, callee string) bool {
+	list := fn.Body.List
+	for i, st := range list {
+		if ifs, ok := st.(*ast.IfStmt); ok && assignsErrFrom(ifs.Init, callee) && returnsErr(ifs) {
+			return true
+		}
+		if assignsErrFrom(st, callee) && i+1 < len(list) {
+			if ifs, ok := list[i+1].(*ast.IfStmt); ok && ifs.Init == nil && returnsErr(ifs) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func assignsErrFrom(st ast.Stmt, callee string) bool {
+	as, ok := st.(*ast.AssignStmt)
+	if !ok || len(as.Rhs) != 1 {
+		return false
+	}
+	call, ok := as.Rhs[0].(*ast.CallExpr)
+	if !ok || exprText(call.Fun) != callee {
+		return false
+	}
+	last, ok := as.Lhs[len(as.Lhs)-1].(*ast.Ident)
+	return ok && last.Name == "err"
+}
+
+// returnsErr reports whether ifs tests err != nil and its body returns a
+// last result that holds err.
+func returnsErr(ifs *ast.IfStmt) bool {
+	if exprText(ifs.Cond) != "err != nil" || len(ifs.Body.List) != 1 {
+		return false
+	}
+	ret, ok := ifs.Body.List[0].(*ast.ReturnStmt)
+	if !ok || len(ret.Results) == 0 {
+		return false
+	}
+	holds := false
+	ast.Inspect(ret.Results[len(ret.Results)-1], func(n ast.Node) bool {
+		if id, ok := n.(*ast.Ident); ok && id.Name == "err" {
+			holds = true
+		}
+		return !holds
+	})
+	return holds
+}
+
 func renderedFuncs(t *testing.T, src string) map[string]*ast.FuncDecl {
 	t.Helper()
 	file, err := parser.ParseFile(token.NewFileSet(), "main.go", src, 0)

@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/base64"
+	"fmt"
 	"log"
 	"os"
 	"time"
@@ -56,19 +57,19 @@ var webhookCatalog = []struct {
 // setupWebhooks opens the webhook store on the app's database, bridges
 // the entity events into it and mounts the self-service routes. The
 // delivery workers start with the app and stop with it.
-func setupWebhooks(fwApp *framework.App, db *sql.DB) {
+func setupWebhooks(fwApp *framework.App, db *sql.DB) error {
 	if db == nil {
-		return
+		return nil
 	}
 	codec := webhook.WithSQLAllowPlaintext()
 	if raw := os.Getenv(webhookKeyEnv); raw != "" {
 		key, err := base64.StdEncoding.DecodeString(raw)
 		if err != nil {
-			log.Fatalf("%s: %v", webhookKeyEnv, err)
+			return fmt.Errorf("%s: %w", webhookKeyEnv, err)
 		}
 		c, err := webhook.NewAESGCMSecretCodec(key)
 		if err != nil {
-			log.Fatalf("%s: %v", webhookKeyEnv, err)
+			return fmt.Errorf("%s: %w", webhookKeyEnv, err)
 		}
 		codec = webhook.WithSQLSecretCodec(c)
 	} else {
@@ -78,7 +79,7 @@ func setupWebhooks(fwApp *framework.App, db *sql.DB) {
 	}
 	store, err := webhook.NewSQLStore(db, codec, webhook.WithSQLScoping())
 	if err != nil {
-		log.Fatalf("webhook store: %v", err)
+		return fmt.Errorf("webhook store: %w", err)
 	}
 	mgr := webhook.New(store, webhookOptions(webhookUsers))
 	events := make([]webhookapi.Event, len(webhookCatalog))
@@ -87,7 +88,7 @@ func setupWebhooks(fwApp *framework.App, db *sql.DB) {
 	}
 	api, err := webhookapi.New(webhookapi.Config{Manager: mgr, Events: events, Prefix: "/" + apiPrefix + "/webhooks"})
 	if err != nil {
-		log.Fatalf("webhook api: %v", err)
+		return fmt.Errorf("webhook api: %w", err)
 	}
 	fwApp.RegisterPlugin(api)
 	webhookAPI, webhookMgr = api, mgr
@@ -103,6 +104,7 @@ func setupWebhooks(fwApp *framework.App, db *sql.DB) {
 		defer cancel()
 		return mgr.Stop(ctx)
 	})
+	return nil
 }
 
 // webhookOptions is the Manager's configuration. AutoPauseAfter: an

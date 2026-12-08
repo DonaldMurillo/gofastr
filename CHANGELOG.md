@@ -58,14 +58,22 @@ few lines, and link the PR or the docs page for the rest.
   the database.** `framework.MainFunc(build)` answers `./app migrate --help`
   and a malformed `migrate` command without calling `build`, then serves or
   migrates the App `build` returns. An error or panic in `build` exits `1`
-  with one line. `gofastr init` and `gofastr generate app` now write
-  `main.go` as `framework.MainFunc(buildApp)` (`gofastr init --no-entity`,
-  which opens no database, still calls `Start`). An existing generated app
+  with one line. `gofastr init`, `--no-entity` included, and
+  `gofastr generate app` now write `main.go` as
+  `framework.MainFunc(buildApp)`. An existing generated app
   keeps working. To get the same behavior, move the body of `main` into
   `func buildApp() (*framework.App, string, error)`, change each
   `log.Fatal(err)` there to `return nil, "", err`, and end it with
   `return fwApp, addr, nil` in place of `framework.Main(fwApp, addr)`. See
   [Migrations](framework/docs/content/migrations.md#when-setup-touches-the-database-frameworkmainfunc).
+
+- **`setupexit` analyzer: only `func main` ends the process.** In a
+  package whose `main` calls `framework.Main` or `framework.MainFunc`, it
+  reports `log.Fatal`, `log.Fatalf`, `log.Fatalln`, `os.Exit` and
+  `syscall.Exit` anywhere outside `func main`, so a setup error returns to
+  `MainFunc` instead of ending the process before it is printed.
+  `gofastr verify` runs it. Fix a finding by returning the error up to
+  `buildApp`.
 
 - **`framework.WithMigrations` and `framework.Main`: the app binary runs
   its own migrations.** `WithMigrations(register)` gives the app its
@@ -391,6 +399,16 @@ few lines, and link the PR or the docs page for the rest.
   ([#992](https://github.com/DonaldMurillo/gofastr/pull/992)).
 
 ### Changed
+
+- **BREAKING: generated `RegisterGenerated` and `translatorOption` return
+  errors.** `gofastr generate app` now writes
+  `func RegisterGenerated(...) error`, with the auth setup in its own
+  `registerAuth` and the admin seed in `seedBootstrapAdmin`, and
+  `func translatorOption() (framework.AppOption, error)`. A failed auth
+  `Init` or unreadable `locales/` now reaches `MainFunc`, which prints it
+  and exits `1`, instead of `log.Fatal`. Regenerating writes `main.go`
+  to match. Code of your own that calls `RegisterGenerated` should check
+  its error: a bare call still compiles and drops it.
 
 - **BREAKING: chromedp moves to v0.24.3 and cdproto to v0.161.1.** Both
   have a new API, and your module builds with at least these versions, so

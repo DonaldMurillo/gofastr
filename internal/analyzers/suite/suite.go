@@ -58,6 +58,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/internal/analyzers/rootwrite"
 	"github.com/DonaldMurillo/gofastr/internal/analyzers/secretcompare"
 	"github.com/DonaldMurillo/gofastr/internal/analyzers/settlectx"
+	"github.com/DonaldMurillo/gofastr/internal/analyzers/setupexit"
 	"github.com/DonaldMurillo/gofastr/internal/analyzers/tightenshared"
 	"github.com/DonaldMurillo/gofastr/internal/analyzers/timestampid"
 	"github.com/DonaldMurillo/gofastr/internal/analyzers/unboundedbody"
@@ -128,6 +129,7 @@ var repoAnalyzers = []*analysis.Analyzer{
 
 	allow.Guard(recoverlog.Analyzer),
 	allow.Guard(nowaitdelay.Analyzer),
+	allow.Guard(setupexit.Analyzer),
 	allow.Guard(unboundedresp.Analyzer),
 	allow.Guard(nostore.Analyzer),
 	allow.Guard(unseated.Analyzer),

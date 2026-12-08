@@ -135,6 +135,8 @@ func buildApp() (*framework.App, string, error) {
 
 `gofastr init` and `gofastr generate app` write `main.go` this way. With `Main`, a panic in the setup before it exits `2`, the code Go gives an unrecovered panic.
 
+Return setup errors from `buildApp` and from every function it calls. `log.Fatal` or `os.Exit` in a helper ends the process inside `build`, so `MainFunc` never prints the error and deferred cleanup never runs. The `setupexit` check reports `log.Fatal`, `log.Fatalf`, `log.Fatalln`, `os.Exit` and `syscall.Exit` anywhere outside `func main` in a package whose `main` calls `framework.Main` or `framework.MainFunc`. `gofastr verify` runs it with the other analyzers. A panic is not reported: `MainFunc` recovers one in `build` and prints its stack.
+
 ## Declarative migration generation
 
 `gofastr migrate generate <name> --from=gofastr.yml` diffs your app spec entities offline against `migrations/schema.snapshot.json`, writes the next numbered `.sql` file, and updates the snapshot. Commit both files, review the SQL, then run `gofastr migrate up`.

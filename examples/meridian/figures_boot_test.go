@@ -26,7 +26,9 @@ func bootFigures(t *testing.T) (r any) {
 	saved := appUI
 	t.Cleanup(func() { appUI = saved })
 	defer func() { r = recover() }()
-	RegisterGenerated(fwApp, nil, db)
+	if err := RegisterGenerated(fwApp, nil, db); err != nil {
+		t.Fatal(err)
+	}
 	return nil
 }
 

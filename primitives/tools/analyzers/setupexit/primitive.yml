@@ -1,0 +1,13 @@
+primitive: tools.analyzers.setupexit
+summary: The setupexit analyzer, which reports a process exit outside func main in an app whose main hands the process to framework.Main or framework.MainFunc, since the exit skips MainFunc's error report, the deferred cleanup and the drain.
+code:
+  - internal/analyzers/setupexit/
+invariants:
+  - id: exits-outside-main-are-reported
+    rule: In a package main whose func main calls framework.Main or framework.MainFunc, every use of os.Exit, syscall.Exit, or log's Fatal, Fatalf and Fatalln (the package functions and the *log.Logger methods, called or taken as a value) outside func main's own body is reported, and a function literal inside main counts as outside.
+    enforced_by:
+      - test: internal/analyzers/setupexit.TestSetupExit
+  - id: what-stays-quiet
+    rule: A package other than main, a main that calls neither framework.Main nor MainFunc, func main's own body, panic and log.Panic (MainFunc recovers both during build), and _test.go files are not reported.
+    enforced_by:
+      - test: internal/analyzers/setupexit.TestSetupExit

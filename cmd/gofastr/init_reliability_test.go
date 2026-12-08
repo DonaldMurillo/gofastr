@@ -2,6 +2,9 @@ package main
 
 import (
 	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -12,11 +15,12 @@ import (
 )
 
 // TestInitGeneratedProjectsBuild builds what `gofastr init` emits for each
-// set of flags. The default (sqlite, the sample entity) is
+// set of flags, checks that func main hands off to framework.MainFunc, and
+// vets the project with the repo vettool. The default (sqlite, the sample entity) is
 // initScaffoldTree, which the flat-layout check and the scaffold boot gate
 // share; the others get a tree of their own.
 func TestInitGeneratedProjectsBuild(t *testing.T) {
-	clitest.VariantBuild(t, "cmd/gofastr/internal/initcmd/")
+	clitest.VariantBuild(t, "cmd/gofastr/internal/initcmd/", "internal/analyzers/", "cmd/vettool/")
 	repoRoot, err := filepath.Abs(filepath.Join("..", ".."))
 	if err != nil {
 		t.Fatal(err)
@@ -24,7 +28,9 @@ func TestInitGeneratedProjectsBuild(t *testing.T) {
 	bin := BuildGofastrBin(t)
 
 	t.Run("sqlite_default", func(t *testing.T) {
-		initScaffoldTree(t)
+		project, _ := initScaffoldTree(t)
+		checkMainHandsOff(t, project)
+		vetWithRepoVettool(t, project)
 	})
 	cases := []struct {
 		name string
@@ -54,8 +60,50 @@ func TestInitGeneratedProjectsBuild(t *testing.T) {
 			if err != nil {
 				t.Fatalf("generated project did not build: %v\n%s", err, out)
 			}
+			checkMainHandsOff(t, project)
+			vetWithRepoVettool(t, project)
 		})
 	}
+}
+
+// checkMainHandsOff fails unless the project's func main is the single
+// statement framework.MainFunc(buildApp), so the setupexit analyzer that
+// vetWithRepoVettool runs covers every setup line the project has.
+func checkMainHandsOff(t *testing.T, project string) {
+	t.Helper()
+	file, err := parser.ParseFile(token.NewFileSet(), filepath.Join(project, "main.go"), nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range file.Decls {
+		fd, ok := d.(*ast.FuncDecl)
+		if !ok || fd.Recv != nil || fd.Name.Name != "main" {
+			continue
+		}
+		if len(fd.Body.List) == 1 && isMainFuncCall(fd.Body.List[0]) {
+			return
+		}
+		t.Fatalf("%s: func main is not the single statement framework.MainFunc(buildApp)", project)
+	}
+	t.Fatalf("%s: main.go has no func main", project)
+}
+
+func isMainFuncCall(stmt ast.Stmt) bool {
+	es, ok := stmt.(*ast.ExprStmt)
+	if !ok {
+		return false
+	}
+	call, ok := es.X.(*ast.CallExpr)
+	if !ok || len(call.Args) != 1 {
+		return false
+	}
+	sel, ok := call.Fun.(*ast.SelectorExpr)
+	if !ok || sel.Sel.Name != "MainFunc" {
+		return false
+	}
+	pkg, ok := sel.X.(*ast.Ident)
+	arg, argOK := call.Args[0].(*ast.Ident)
+	return ok && argOK && pkg.Name == "framework" && arg.Name == "buildApp"
 }
 
 func TestInitGeneratedSQLiteMigrationsRunFromCLI(t *testing.T) {

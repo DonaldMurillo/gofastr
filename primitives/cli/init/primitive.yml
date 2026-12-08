@@ -76,9 +76,10 @@ invariants:
       - test: cmd/gofastr/internal/initcmd.TestRunInitPinsFrameworkToCLIRelease
       - test: cmd/gofastr/internal/initcmd.TestInitReleaseWithoutGoModExits
   - id: scaffold-builds-and-composes
-    rule: The scaffolded app builds, puts WithConfig first among the NewApp options, wires battery/auth and the /api prefix when it has entities, resolves its address through isolation, and composes framework/ui with no CSS of its own.
+    rule: The scaffolded app builds, hands the process to framework.MainFunc(buildApp) with or without entities, passes the repo vettool, puts WithConfig first among the NewApp options, wires battery/auth and the /api prefix when it has entities, resolves its address through isolation, and composes framework/ui with no CSS of its own.
     enforced_by:
       - test: cmd/gofastr/internal/initcmd.TestRunInitGeneratesBuildableApp
+      - test: cmd/gofastr.TestInitGeneratedProjectsBuild
       - test: cmd/gofastr/internal/initcmd.TestInitScaffoldsWithConfigFirst
       - test: cmd/gofastr/internal/initcmd.TestInitWiresAuthAndAPIPrefix
       - test: cmd/gofastr/internal/initcmd.TestInitNoEntitySkipsAuth
